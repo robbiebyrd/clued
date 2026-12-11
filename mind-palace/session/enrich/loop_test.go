@@ -211,17 +211,17 @@ func TestPassRespectsBatchLimit(t *testing.T) {
 	}
 }
 
-// failingQueries wraps a real store and fails Unenriched for one collection.
+// failingQueries wraps a real store and fails the enrichment queries for one collection.
 type failingQueries struct {
 	session.Store
 	collection string
 }
 
-func (f failingQueries) Unenriched(ctx context.Context, collection, enricher string, limit int) ([]session.Doc, error) {
+func (f failingQueries) UnenrichedSince(ctx context.Context, collection, enricher string, since time.Time, limit int) ([]session.Doc, error) {
 	if collection == f.collection {
 		return nil, errors.New("query exploded")
 	}
-	return f.Store.Unenriched(ctx, collection, enricher, limit)
+	return f.Store.UnenrichedSince(ctx, collection, enricher, since, limit)
 }
 
 func TestPassLogsQueryErrorAndContinuesWithNextEnricher(t *testing.T) {

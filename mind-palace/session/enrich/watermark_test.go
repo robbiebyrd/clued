@@ -1,0 +1,176 @@
+package enrich
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
+)
+
+// recordingQueries wraps a real store and records the since of every
+// enrichment query, per enricher.
+type recordingQueries struct {
+	session.Store
+	mu     sync.Mutex
+	sinces map[string][]time.Time
+	fail   bool
+}
+
+func (r *recordingQueries) UnenrichedSince(ctx context.Context, collection, enricher string, since time.Time, limit int) ([]session.Doc, error) {
+	r.mu.Lock()
+	r.sinces[enricher] = append(r.sinces[enricher], since)
+	fail := r.fail
+	r.mu.Unlock()
+	if fail {
+		return nil, errors.New("query exploded")
+	}
+	return r.Store.UnenrichedSince(ctx, collection, enricher, since, limit)
+}
+
+// fakeClock is a clock the test moves by hand.
+type fakeClock struct{ t time.Time }
+
+func (c *fakeClock) now() time.Time { return c.t }
+
+func newRecording() *recordingQueries {
+	return &recordingQueries{Store: memsession.New(), sinces: map[string][]time.Time{}}
+}
+
+func TestPassReadsTheWholeQueue(t *testing.T) {
+	store := newRecording()
+	for range 2 {
+		if err := Pass(context.Background(), store, []session.Enricher{echoEnricher("echo", 0, matchAll)}, discardLogger()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, since := range store.sinces["echo"] {
+		if !since.IsZero() {
+			t.Errorf("pass %d read from %v, want the whole queue", i, since)
+		}
+	}
+}
+
+func TestWatermarkMovesOnlyWhenTheQueueDrains(t *testing.T) {
+	store := newRecording()
+	seedEvents(t, store, "s1", "Bash", "Read", "Edit")
+	clock := &fakeClock{t: time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)}
+	enrichers := []session.Enricher{echoEnricher("echo", 2, matchAll)}
+	marks := newWatermarks(1, clock.now())
+	run := func() {
+		t.Helper()
+		if err := pass(context.Background(), store, enrichers, nil, marks, clock.now, discardLogger()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	run() // 2 of 3: a full batch, the queue is not drained
+	clock.t = clock.t.Add(5 * time.Second)
+	run() // the third: drained
+	drainedAt := clock.t
+	clock.t = clock.t.Add(5 * time.Second)
+	run()
+
+	got := store.sinces["echo"]
+	want := []time.Time{{}, {}, drainedAt.Add(-WatermarkLag)}
+	if len(got) != len(want) {
+		t.Fatalf("queries from %v, want %v", got, want)
+	}
+	for i := range want {
+		if !got[i].Equal(want[i]) {
+			t.Errorf("query %d from %v, want %v", i, got[i], want[i])
+		}
+	}
+	if n := len(storedEvents(t, store, "s1")); n != 3 {
+		t.Fatalf("stored %d events", n)
+	}
+}
+
+func TestWatermarkStaysWhenTheQueryFails(t *testing.T) {
+	store := newRecording()
+	clock := &fakeClock{t: time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)}
+	enrichers := []session.Enricher{echoEnricher("echo", 0, matchAll)}
+	marks := newWatermarks(1, clock.now())
+
+	_ = pass(context.Background(), store, enrichers, nil, marks, clock.now, discardLogger()) // drained at 12:00
+	store.fail = true
+	clock.t = clock.t.Add(time.Minute)
+	_ = pass(context.Background(), store, enrichers, nil, marks, clock.now, discardLogger())
+	store.fail = false
+	clock.t = clock.t.Add(time.Minute)
+	_ = pass(context.Background(), store, enrichers, nil, marks, clock.now, discardLogger())
+
+	got := store.sinces["echo"]
+	want := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC).Add(-WatermarkLag)
+	if !got[1].Equal(want) || !got[2].Equal(want) {
+		t.Errorf("queries from %v, want the failed one and the next from %v", got, want)
+	}
+}
+
+func TestFullSweepsAreDueEveryPeriodAndSpreadOverIt(t *testing.T) {
+	store := newRecording()
+	start := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	clock := &fakeClock{t: start}
+	enrichers := []session.Enricher{echoEnricher("a", 0, matchAll), echoEnricher("b", 0, matchAll), echoEnricher("c", 0, matchAll)}
+	marks := newWatermarks(len(enrichers), clock.now())
+
+	// One pass a minute for two periods.
+	for clock.t.Before(start.Add(2 * FullSweepEvery)) {
+		if err := pass(context.Background(), store, enrichers, nil, marks, clock.now, discardLogger()); err != nil {
+			t.Fatal(err)
+		}
+		clock.t = clock.t.Add(time.Minute)
+	}
+
+	// The first pass of each enricher reads the whole queue, then one sweep
+	// per period at its own offset: a at 0 and 15, b at 5 and 20, c at 10 and 25 minutes.
+	offsets := map[string][]int{"a": {0, 15}, "b": {0, 5, 20}, "c": {0, 10, 25}}
+	for name, want := range offsets {
+		var sweeps []int
+		for minute, since := range store.sinces[name] {
+			if since.IsZero() {
+				sweeps = append(sweeps, minute)
+			}
+		}
+		if len(sweeps) != len(want) {
+			t.Errorf("%s swept at minutes %v, want %v", name, sweeps, want)
+			continue
+		}
+		for i := range want {
+			if sweeps[i] != want[i] {
+				t.Errorf("%s swept at minutes %v, want %v", name, sweeps, want)
+				break
+			}
+		}
+	}
+}
+
+func TestLoopFindsDocumentsStoredAfterTheWatermark(t *testing.T) {
+	store := memsession.New()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		Loop(ctx, store, []session.Enricher{echoEnricher("echo", 0, matchAll)}, 10*time.Millisecond, discardLogger())
+		close(done)
+	}()
+
+	time.Sleep(50 * time.Millisecond) // a few drained passes: the watermark has moved
+	seedEvents(t, store, "s1", "Bash")
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		events := storedEvents(t, store, "s1")
+		if len(events) == 1 && events[0]["enrichments"] != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("event stored after the watermark was never enriched: %v", events)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-done
+}

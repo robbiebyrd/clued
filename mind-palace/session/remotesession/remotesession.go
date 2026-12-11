@@ -326,6 +326,10 @@ func (s *Store) Unenriched(context.Context, string, string, int) ([]session.Doc,
 	return nil, session.ErrUnsupported
 }
 
+func (s *Store) UnenrichedSince(context.Context, string, string, time.Time, int) ([]session.Doc, error) {
+	return nil, session.ErrUnsupported
+}
+
 func (s *Store) SetEnrichment(context.Context, string, any, string, any) error {
 	return session.ErrUnsupported
 }
