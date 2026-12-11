@@ -495,7 +495,7 @@ type Store interface {
 	// enrichments.<enricher>_skipped.
 	Unenriched(ctx context.Context, collection, enricher string, limit int) ([]Doc, error)
 	// UnenrichedSince is Unenriched restricted to documents stored at or
-	// after since, oldest first; a zero since is Unenriched. It must never
+	// after since, in no particular order; a zero since is Unenriched. It must never
 	// leave out a pending document stored after since, and may return some
 	// stored up to a second before it (the Mongo store compares ObjectID
 	// timestamps, whose precision is a second). It exists so the

@@ -47,6 +47,9 @@ func TestPassReadsTheWholeQueue(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if n := len(store.sinces["echo"]); n != 2 {
+		t.Fatalf("%d queries, want one per pass", n)
+	}
 	for i, since := range store.sinces["echo"] {
 		if !since.IsZero() {
 			t.Errorf("pass %d read from %v, want the whole queue", i, since)
@@ -107,6 +110,54 @@ func TestWatermarkStaysWhenTheQueryFails(t *testing.T) {
 	want := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC).Add(-WatermarkLag)
 	if !got[1].Equal(want) || !got[2].Equal(want) {
 		t.Errorf("queries from %v, want the failed one and the next from %v", got, want)
+	}
+}
+
+func TestAFailedSweepFallsBackToTheWatermark(t *testing.T) {
+	store := newRecording()
+	start := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	clock := &fakeClock{t: start}
+	enrichers := []session.Enricher{echoEnricher("echo", 0, matchAll)}
+	marks := newWatermarks(1, clock.now())
+	at := func(d time.Duration, fail bool) {
+		clock.t, store.fail = start.Add(d), fail
+		_ = pass(context.Background(), store, enrichers, nil, marks, clock.now, discardLogger())
+	}
+
+	at(0, false)                          // first pass: whole queue, drained
+	at(time.Minute, false)                // from the watermark
+	at(FullSweepEvery, true)              // the sweep fails
+	at(FullSweepEvery+time.Minute, false) // back to the watermark, not another sweep
+
+	got := store.sinces["echo"]
+	mark := start.Add(time.Minute - WatermarkLag)
+	want := []time.Time{{}, start.Add(-WatermarkLag), {}, mark}
+	if len(got) != len(want) {
+		t.Fatalf("queries from %v, want %v", got, want)
+	}
+	for i := range want {
+		if !got[i].Equal(want[i]) {
+			t.Errorf("query %d from %v, want %v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestAFailedFirstPassDoesNotRereadTheWholeQueueEveryTick(t *testing.T) {
+	store := newRecording()
+	start := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	clock := &fakeClock{t: start}
+	enrichers := []session.Enricher{echoEnricher("echo", 0, matchAll)}
+	marks := newWatermarks(1, clock.now())
+
+	store.fail = true
+	_ = pass(context.Background(), store, enrichers, nil, marks, clock.now, discardLogger())
+	store.fail = false
+	clock.t = start.Add(time.Minute)
+	_ = pass(context.Background(), store, enrichers, nil, marks, clock.now, discardLogger())
+
+	got := store.sinces["echo"]
+	if len(got) != 2 || !got[0].IsZero() || !got[1].Equal(start.Add(-WatermarkLag)) {
+		t.Errorf("queries from %v, want the whole queue then %v", got, start.Add(-WatermarkLag))
 	}
 }
 

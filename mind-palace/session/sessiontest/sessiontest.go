@@ -927,7 +927,7 @@ func unenrichedSelection(t *testing.T, s session.Store) {
 }
 
 // unenrichedSince: a since before the writes sees every pending document,
-// oldest first, and only pending ones; one after them sees none; a zero
+// and only pending ones; one after them sees none; a zero
 // since is Unenriched. (Stores may round since down by up to a second, so
 // the exact boundary is not tested.)
 func unenrichedSince(t *testing.T, s session.Store) {
@@ -936,14 +936,15 @@ func unenrichedSince(t *testing.T, s session.Store) {
 	must(t, s.InsertHookEvent(ctx, session.Doc{"session_id": "s1", "account_id": "acc", "tool_name": "Bash"}))
 
 	all := ok(s.UnenrichedSince(ctx, "transcript_lines", "e", before, 10))
-	eq(t, "every document stored after since, oldest first", ints(all, "seq"), []int{0, 1, 2})
+	sort.Slice(all, func(i, j int) bool { return num(all[i]["seq"]) < num(all[j]["seq"]) })
+	eq(t, "every document stored after since", ints(all, "seq"), []int{0, 1, 2})
 	for _, d := range all {
 		if !hasKey(d, "_id") {
 			t.Fatalf("UnenrichedSince dropped _id: %#v", d)
 		}
 	}
 	eq(t, "limit", len(ok(s.UnenrichedSince(ctx, "transcript_lines", "e", before, 2))), 2)
-	eq(t, "zero since is the whole queue", ints(ok(s.UnenrichedSince(ctx, "transcript_lines", "e", time.Time{}, 10)), "seq"), []int{0, 1, 2})
+	eq(t, "zero since is the whole queue", len(ok(s.UnenrichedSince(ctx, "transcript_lines", "e", time.Time{}, 10))), 3)
 	eq(t, "since after every write", len(ok(s.UnenrichedSince(ctx, "transcript_lines", "e", time.Now().Add(time.Hour), 10))), 0)
 	eq(t, "other collection", len(ok(s.UnenrichedSince(ctx, "hook_events", "e", before, 10))), 1)
 

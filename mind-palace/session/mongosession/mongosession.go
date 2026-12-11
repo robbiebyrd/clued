@@ -1214,7 +1214,9 @@ func (s *Store) Unenriched(ctx context.Context, collection, enricher string, lim
 // read; no index can answer the $exists: false conditions alone, which
 // make Unenriched read the whole collection. Every document the store
 // writes gets an ObjectID _id (InsertOne from the driver, upserts from
-// the server), whose timestamp is when it was stored.
+// the server), whose timestamp is when it was stored. The sort on _id only
+// keeps the planner on that index; it is not a time order (ObjectIDs from
+// different writers in the same second order by their random bytes).
 func (s *Store) UnenrichedSince(ctx context.Context, collection, enricher string, since time.Time, limit int) ([]session.Doc, error) {
 	if since.IsZero() {
 		return s.Unenriched(ctx, collection, enricher, limit)

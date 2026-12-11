@@ -104,9 +104,9 @@ func pass(ctx context.Context, store session.Store, enrichers []session.Enricher
 		if marks != nil {
 			since = marks[i].start(started)
 		}
-		drained, err := runEnricher(ctx, store, e, policy, since, logger)
+		res, err := runEnricher(ctx, store, e, policy, since, logger)
 		if marks != nil {
-			marks[i].done(started, drained)
+			marks[i].done(started, res)
 		}
 		if err != nil && first == nil {
 			first = err
@@ -115,10 +115,20 @@ func pass(ctx context.Context, store session.Store, enrichers []session.Enricher
 	return first
 }
 
+// result is how an enricher's query went.
+type result int
+
+const (
+	queryFailed result = iota // the store returned an error
+	moreLeft                  // a full batch: more may be pending
+	drained                   // less than a batch: nothing else pending
+)
+
 // watermark is where an enricher's next query starts in its collection.
 type watermark struct {
 	since   time.Time // zero: read the whole queue
 	sweepAt time.Time // when the next whole-queue read is due
+	before  time.Time // since as it was when the current sweep began
 }
 
 // newWatermarks returns n watermarks that all read the whole queue first,
@@ -136,7 +146,7 @@ func newWatermarks(n int, now time.Time) []watermark {
 // (a zero since) when one is due.
 func (w *watermark) start(now time.Time) time.Time {
 	if !now.Before(w.sweepAt) {
-		w.since, w.sweepAt = time.Time{}, w.sweepAt.Add(FullSweepEvery)
+		w.before, w.since, w.sweepAt = w.since, time.Time{}, w.sweepAt.Add(FullSweepEvery)
 		if w.sweepAt.Before(now) {
 			w.sweepAt = now.Add(FullSweepEvery)
 		}
@@ -145,19 +155,28 @@ func (w *watermark) start(now time.Time) time.Time {
 }
 
 // done moves the watermark after a query that began at started: one that
-// drained the queue moves it to WatermarkLag before started; one that did
-// not (a full batch, or a failed query) leaves it, so the next query reads
-// the same range again.
-func (w *watermark) done(started time.Time, drained bool) {
-	if drained {
+// drained the queue moves it to WatermarkLag before started; a full batch
+// leaves it, so the next query reads the same range again. So does a
+// failed query, unless it read the whole queue: a store that is failing
+// (often one too loaded to answer) is not asked to read the whole
+// collection again on every tick, so the watermark goes back to where it
+// was before the sweep, or to WatermarkLag before started when there was
+// none (the first pass), and what the sweep missed waits for the next one.
+func (w *watermark) done(started time.Time, res result) {
+	switch {
+	case res == drained:
 		w.since = started.Add(-WatermarkLag)
+	case res == queryFailed && w.since.IsZero():
+		w.since = w.before
+		if w.since.IsZero() {
+			w.since = started.Add(-WatermarkLag)
+		}
 	}
 }
 
 // runEnricher enriches one batch of e's pending documents stored since
-// since (all of them when it is zero) and reports whether the batch was
-// the last: fewer documents than the limit.
-func runEnricher(ctx context.Context, store session.Store, e session.Enricher, policy Policy, since time.Time, logger *slog.Logger) (bool, error) {
+// since (all of them when it is zero) and reports how the query went.
+func runEnricher(ctx context.Context, store session.Store, e session.Enricher, policy Policy, since time.Time, logger *slog.Logger) (result, error) {
 	limit := e.BatchLimit
 	if limit <= 0 {
 		limit = defaultBatchLimit
@@ -165,9 +184,12 @@ func runEnricher(ctx context.Context, store session.Store, e session.Enricher, p
 	docs, err := store.UnenrichedSince(ctx, e.Collection, e.Name, since, limit)
 	if err != nil {
 		logger.Error("enricher query failed", "enricher", e.Name, "collection", e.Collection, "error", err)
-		return false, nil
+		return queryFailed, nil
 	}
-	drained := len(docs) < limit
+	res := moreLeft
+	if len(docs) < limit {
+		res = drained
+	}
 	var first error
 	var batch []session.Doc
 	for _, doc := range docs {
@@ -201,7 +223,7 @@ func runEnricher(ctx context.Context, store session.Store, e session.Enricher, p
 			first = err
 		}
 	}
-	return drained, first
+	return res, first
 }
 
 // enrichBatch calls EnrichBatch once over the matching docs and stores each
