@@ -96,6 +96,7 @@ func Run(t *testing.T, open func(*testing.T) session.Store) {
 		{"full session of a session with nothing else has empty arrays", fullSessionEmpty},
 		{"full session is not found for a missing or foreign session", fullSessionNotFound},
 		{"unenriched excludes documents that are enriched or failed", unenrichedSelection},
+		{"unenriched since bounds the queue by store time", unenrichedSince},
 		{"set enrichment writes enrichments.<name> on the matching document", setEnrichment},
 		{"set enrichment failure records message and time", setEnrichmentFailure},
 		{"set enrichment skipped marks the document and leaves the queue", setEnrichmentSkipped},
@@ -923,6 +924,34 @@ func unenrichedSelection(t *testing.T, s session.Store) {
 	eq(t, "a different enricher still sees all", len(ok(s.Unenriched(ctx, "transcript_lines", "other", 10))), 4)
 	eq(t, "limit", len(ok(s.Unenriched(ctx, "transcript_lines", "other", 2))), 2)
 	eq(t, "other collection is independent", len(ok(s.Unenriched(ctx, "hook_events", "hook-linker", 10))), 0)
+}
+
+// unenrichedSince: a since before the writes sees every pending document,
+// and only pending ones; one after them sees none; a zero
+// since is Unenriched. (Stores may round since down by up to a second, so
+// the exact boundary is not tested.)
+func unenrichedSince(t *testing.T, s session.Store) {
+	before := time.Now().Add(-2 * time.Second)
+	must(t, s.UpsertTranscriptLines(ctx, []session.TranscriptLine{tl("s1", 0, "a", "acc"), tl("s1", 1, "b", "acc"), tl("s1", 2, "c", "acc")}))
+	must(t, s.InsertHookEvent(ctx, session.Doc{"session_id": "s1", "account_id": "acc", "tool_name": "Bash"}))
+
+	all := ok(s.UnenrichedSince(ctx, "transcript_lines", "e", before, 10))
+	sort.Slice(all, func(i, j int) bool { return num(all[i]["seq"]) < num(all[j]["seq"]) })
+	eq(t, "every document stored after since", ints(all, "seq"), []int{0, 1, 2})
+	for _, d := range all {
+		if !hasKey(d, "_id") {
+			t.Fatalf("UnenrichedSince dropped _id: %#v", d)
+		}
+	}
+	eq(t, "limit", len(ok(s.UnenrichedSince(ctx, "transcript_lines", "e", before, 2))), 2)
+	eq(t, "zero since is the whole queue", len(ok(s.UnenrichedSince(ctx, "transcript_lines", "e", time.Time{}, 10))), 3)
+	eq(t, "since after every write", len(ok(s.UnenrichedSince(ctx, "transcript_lines", "e", time.Now().Add(time.Hour), 10))), 0)
+	eq(t, "other collection", len(ok(s.UnenrichedSince(ctx, "hook_events", "e", before, 10))), 1)
+
+	must(t, s.SetEnrichment(ctx, "transcript_lines", all[0]["_id"], "e", session.Doc{"ok": true}))
+	must(t, s.SetEnrichmentFailure(ctx, "transcript_lines", all[1]["_id"], "e", "boom", t0))
+	eq(t, "enriched and failed documents leave the bounded queue", ints(ok(s.UnenrichedSince(ctx, "transcript_lines", "e", before, 10)), "seq"), []int{2})
+	eq(t, "a different enricher still sees all", len(ok(s.UnenrichedSince(ctx, "transcript_lines", "other", before, 10))), 3)
 }
 
 func setEnrichment(t *testing.T, s session.Store) {

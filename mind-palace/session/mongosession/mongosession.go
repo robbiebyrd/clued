@@ -1206,8 +1206,29 @@ func (s *Store) Blobs(ctx context.Context, accountID, sessionID string) ([]sessi
 // --- enrichment ---
 
 func (s *Store) Unenriched(ctx context.Context, collection, enricher string, limit int) ([]session.Doc, error) {
-	filter := key("enrichments."+enricher, key("$exists", false), "enrichments."+enricher+"_failed", key("$exists", false), "enrichments."+enricher+"_skipped", key("$exists", false))
-	return s.find(ctx, collection, filter, nil, nil, 0, limit)
+	return s.find(ctx, collection, pendingFilter(enricher), nil, nil, 0, limit)
+}
+
+// UnenrichedSince bounds _id from below by the ObjectID of since, so the
+// _id index serves the query and only documents stored from then on are
+// read; no index can answer the $exists: false conditions alone, which
+// make Unenriched read the whole collection. Every document the store
+// writes gets an ObjectID _id (InsertOne from the driver, upserts from
+// the server), whose timestamp is when it was stored. The sort on _id only
+// keeps the planner on that index; it is not a time order (ObjectIDs from
+// different writers in the same second order by their random bytes).
+func (s *Store) UnenrichedSince(ctx context.Context, collection, enricher string, since time.Time, limit int) ([]session.Doc, error) {
+	if since.IsZero() {
+		return s.Unenriched(ctx, collection, enricher, limit)
+	}
+	filter := append(key("_id", key("$gte", bson.NewObjectIDFromTimestamp(since))), pendingFilter(enricher)...)
+	return s.find(ctx, collection, filter, nil, key("_id", 1), 0, limit)
+}
+
+// pendingFilter selects the documents enricher has neither enriched,
+// failed nor skipped.
+func pendingFilter(enricher string) bson.D {
+	return key("enrichments."+enricher, key("$exists", false), "enrichments."+enricher+"_failed", key("$exists", false), "enrichments."+enricher+"_skipped", key("$exists", false))
 }
 
 func (s *Store) SetEnrichment(ctx context.Context, collection string, id any, enricher string, result any) error {

@@ -253,7 +253,10 @@ output, or title.
 An enrichment loop runs inside the daemon every 5 seconds and stores results
 under `enrichments.<name>` on each matching document. Documents an enricher
 does not apply to are marked skipped so they leave its queue; transient write
-failures are retried; a panicking enricher is recorded, not fatal. Disable
+failures are retried; a panicking enricher is recorded, not fatal. Once an
+enricher's queue is empty it asks only for documents stored since its last
+query (an `_id` index read), and reads its whole queue again every 15
+minutes, which is when a retried write or a requeued document is picked up. Disable
 any of them with `disabledEnrichers` in the config; switch on the ones that
 ship disabled (`privacy-redact`, which also switches on its sibling
 `privacy-redact-memory`) with `enabledEnrichers`. A name in both lists stays

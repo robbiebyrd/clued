@@ -361,7 +361,12 @@ func (h *harness) FullSession(ctx context.Context, accountID, sessionID string) 
 // a hook event that carried none is removed again, so the suite sees what
 // it wrote.
 func (h *harness) Unenriched(ctx context.Context, collection, enricher string, limit int) ([]session.Doc, error) {
-	docs, err := h.server.backing.Unenriched(ctx, collection, enricher, limit)
+	return h.UnenrichedSince(ctx, collection, enricher, time.Time{}, limit)
+}
+
+// UnenrichedSince reads the backing store, as Unenriched does.
+func (h *harness) UnenrichedSince(ctx context.Context, collection, enricher string, since time.Time, limit int) ([]session.Doc, error) {
+	docs, err := h.server.backing.UnenrichedSince(ctx, collection, enricher, since, limit)
 	for _, d := range docs {
 		if d["account_id"] == unscopedAccount {
 			delete(d, "account_id")

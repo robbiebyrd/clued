@@ -494,6 +494,15 @@ type Store interface {
 	// enrichments.<enricher>, enrichments.<enricher>_failed and
 	// enrichments.<enricher>_skipped.
 	Unenriched(ctx context.Context, collection, enricher string, limit int) ([]Doc, error)
+	// UnenrichedSince is Unenriched restricted to documents stored at or
+	// after since, in no particular order; a zero since is Unenriched. It must never
+	// leave out a pending document stored after since, and may return some
+	// stored up to a second before it (the Mongo store compares ObjectID
+	// timestamps, whose precision is a second). It exists so the
+	// enrichment loop can poll from an index instead of scanning the
+	// collection: a document whose _id carries no store time (not an
+	// ObjectID in Mongo) is only found by Unenriched.
+	UnenrichedSince(ctx context.Context, collection, enricher string, since time.Time, limit int) ([]Doc, error)
 	SetEnrichment(ctx context.Context, collection string, id any, enricher string, result any) error
 	SetEnrichmentFailure(ctx context.Context, collection string, id any, enricher, message string, at time.Time) error
 	// SetEnrichmentSkipped marks a document the enricher does not apply to, so

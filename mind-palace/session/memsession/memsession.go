@@ -33,12 +33,14 @@ type Store struct {
 	mu     sync.Mutex
 	nextID int
 	cols   map[string][]session.Doc
+	// stored is when each document was inserted, by _id (UnenrichedSince).
+	stored map[any]time.Time
 }
 
 var _ session.Store = (*Store)(nil)
 
 // New returns an empty store.
-func New() *Store { return &Store{cols: map[string][]session.Doc{}} }
+func New() *Store { return &Store{cols: map[string][]session.Doc{}, stored: map[any]time.Time{}} }
 
 // DeleteSessions deletes the sessions the query selects with their
 // documents, oldest first under a limit, and orphaned captures when asked.
@@ -100,6 +102,7 @@ func (s *Store) DeleteSessions(_ context.Context, q session.ForgetQuery) (sessio
 		for _, d := range docs {
 			if owned(d, q.AccountID) && ids[strOf(d, "session_id")] {
 				out.Documents++
+				s.forget(d)
 				continue
 			}
 			kept = append(kept, d)
@@ -184,6 +187,7 @@ func (s *Store) PurgeContent(_ context.Context, accountID string, sessionIDs []s
 		for _, d := range docs {
 			if selected(d) {
 				out.Deleted++
+				s.forget(d)
 				continue
 			}
 			kept = append(kept, d)
@@ -230,6 +234,7 @@ func (s *Store) DeleteAccount(_ context.Context, accountID string) (int64, error
 		for _, d := range docs {
 			if owned(d, accountID) {
 				n++
+				s.forget(d)
 				continue
 			}
 			kept = append(kept, d)
@@ -247,8 +252,13 @@ func (s *Store) Close(context.Context) error { return nil }
 func (s *Store) insert(col string, d session.Doc) {
 	s.nextID++
 	d["_id"] = fmt.Sprint(s.nextID)
+	s.stored[d["_id"]] = time.Now()
 	s.cols[col] = append(s.cols[col], d)
 }
+
+// forget drops what the store keeps about a deleted document besides the
+// document itself.
+func (s *Store) forget(d session.Doc) { delete(s.stored, d["_id"]) }
 
 func (s *Store) find(col string, match func(session.Doc) bool) session.Doc {
 	for _, d := range s.cols[col] {
@@ -773,6 +783,7 @@ func (s *Store) DeleteMemory(_ context.Context, q session.MemoryDelete) (int, er
 		if strOf(d, "hook_event_name") == session.MemoryEventName && owned(d, q.AccountID) &&
 			(ids[strOf(mem, "id")] && strOf(mem, "id") != "" || hashes[strOf(mem, "hash")] && strOf(mem, "hash") != "") {
 			n++
+			s.forget(d)
 			continue
 		}
 		kept = append(kept, d)
@@ -1206,10 +1217,18 @@ func (s *Store) FullSession(_ context.Context, accountID, sessionID string) (ses
 
 // --- enrichment ---
 
-func (s *Store) Unenriched(_ context.Context, collection, enricher string, limit int) ([]session.Doc, error) {
+func (s *Store) Unenriched(ctx context.Context, collection, enricher string, limit int) ([]session.Doc, error) {
+	return s.UnenrichedSince(ctx, collection, enricher, time.Time{}, limit)
+}
+
+// UnenrichedSince returns the pending documents inserted at or after since.
+func (s *Store) UnenrichedSince(_ context.Context, collection, enricher string, since time.Time, limit int) ([]session.Doc, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	pending := s.filter(collection, func(d session.Doc) bool {
+		if !since.IsZero() && s.stored[d["_id"]].Before(since) {
+			return false
+		}
 		e := d.Map("enrichments")
 		return e[enricher] == nil && e[enricher+"_failed"] == nil && e[enricher+"_skipped"] == nil
 	})
