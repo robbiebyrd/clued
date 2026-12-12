@@ -370,8 +370,8 @@ func (h *harness) UnenrichedSince(ctx context.Context, collection, enricher stri
 }
 
 // UnenrichedAfter reads the backing store, as Unenriched does.
-func (h *harness) UnenrichedAfter(ctx context.Context, collection, enricher string, after any, limit int) ([]session.Doc, error) {
-	return unscoped(h.server.backing.UnenrichedAfter(ctx, collection, enricher, after, limit))
+func (h *harness) UnenrichedAfter(ctx context.Context, collection, enricher string, after any, before time.Time, limit int) ([]session.Doc, error) {
+	return unscoped(h.server.backing.UnenrichedAfter(ctx, collection, enricher, after, before, limit))
 }
 
 // unscoped removes the account_id the server stamped on a document that

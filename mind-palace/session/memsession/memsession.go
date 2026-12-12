@@ -1238,7 +1238,7 @@ func (s *Store) UnenrichedSince(_ context.Context, collection, enricher string, 
 
 // UnenrichedAfter orders documents by the number in their _id, which
 // insert counts up.
-func (s *Store) UnenrichedAfter(_ context.Context, collection, enricher string, after any, limit int) ([]session.Doc, error) {
+func (s *Store) UnenrichedAfter(_ context.Context, collection, enricher string, after any, before time.Time, limit int) ([]session.Doc, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	from := int64(-1)
@@ -1246,7 +1246,7 @@ func (s *Store) UnenrichedAfter(_ context.Context, collection, enricher string, 
 		from = idNumber(after)
 	}
 	pending := s.filter(collection, func(d session.Doc) bool {
-		if idNumber(d["_id"]) <= from {
+		if idNumber(d["_id"]) <= from || (!before.IsZero() && !s.stored[d["_id"]].Before(before)) {
 			return false
 		}
 		e := d.Map("enrichments")

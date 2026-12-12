@@ -330,7 +330,7 @@ func (s *Store) UnenrichedSince(context.Context, string, string, time.Time, int)
 	return nil, session.ErrUnsupported
 }
 
-func (s *Store) UnenrichedAfter(context.Context, string, string, any, int) ([]session.Doc, error) {
+func (s *Store) UnenrichedAfter(context.Context, string, string, any, time.Time, int) ([]session.Doc, error) {
 	return nil, session.ErrUnsupported
 }
 

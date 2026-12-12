@@ -1225,15 +1225,23 @@ func (s *Store) UnenrichedSince(ctx context.Context, collection, enricher string
 	return s.find(ctx, collection, filter, nil, key("_id", 1), 0, limit)
 }
 
-// UnenrichedAfter walks the _id index from after. Every _id the store
-// writes is an ObjectID, and $gt only matches _ids of after's BSON type,
-// so a page after an ObjectID reads ObjectIDs only. A page reads the index
-// from after up to its limit-th pending document, so the pages of one
-// sweep together read the collection once.
-func (s *Store) UnenrichedAfter(ctx context.Context, collection, enricher string, after any, limit int) ([]session.Doc, error) {
-	filter := pendingFilter(enricher)
+// UnenrichedAfter walks the _id index from after up to the ObjectID of
+// before. Every _id the store writes is an ObjectID, and $gt and $lt only
+// match _ids of their operand's BSON type, so a page reads ObjectIDs only
+// once either bound is set. A page reads the index from after up to its
+// limit-th pending document, so the pages of one sweep together read the
+// collection once.
+func (s *Store) UnenrichedAfter(ctx context.Context, collection, enricher string, after any, before time.Time, limit int) ([]session.Doc, error) {
+	var bounds bson.D
 	if after != nil {
-		filter = append(key("_id", key("$gt", objectID(after))), filter...)
+		bounds = append(bounds, bson.E{Key: "$gt", Value: objectID(after)})
+	}
+	if !before.IsZero() {
+		bounds = append(bounds, bson.E{Key: "$lt", Value: bson.NewObjectIDFromTimestamp(before)})
+	}
+	filter := pendingFilter(enricher)
+	if bounds != nil {
+		filter = append(key("_id", bounds), filter...)
 	}
 	return s.find(ctx, collection, filter, nil, key("_id", 1), 0, limit)
 }

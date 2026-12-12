@@ -972,7 +972,7 @@ func unenrichedAfter(t *testing.T, s session.Store) {
 		var pages [][]int
 		var after any
 		for range 10 {
-			docs := ok(s.UnenrichedAfter(ctx, "transcript_lines", enricher, after, limit))
+			docs := ok(s.UnenrichedAfter(ctx, "transcript_lines", enricher, after, time.Time{}, limit))
 			if len(docs) == 0 {
 				return pages
 			}
@@ -989,17 +989,21 @@ func unenrichedAfter(t *testing.T, s session.Store) {
 	}
 	eq(t, "pages of two in store order", walk("e", 2), [][]int{{0, 1}, {2, 3}, {4}})
 	eq(t, "one page holds all", walk("e", 10), [][]int{{0, 1, 2, 3, 4}})
-	eq(t, "other collection", len(ok(s.UnenrichedAfter(ctx, "hook_events", "e", nil, 10))), 1)
+	eq(t, "other collection", len(ok(s.UnenrichedAfter(ctx, "hook_events", "e", nil, time.Time{}, 10))), 1)
 
-	first := ok(s.UnenrichedAfter(ctx, "transcript_lines", "e", nil, 2))
+	first := ok(s.UnenrichedAfter(ctx, "transcript_lines", "e", nil, time.Time{}, 2))
 	must(t, s.SetEnrichment(ctx, "transcript_lines", first[0]["_id"], "e", session.Doc{"ok": true}))
 	must(t, s.SetEnrichmentSkipped(ctx, "transcript_lines", first[1]["_id"], "e"))
 	eq(t, "enriched and skipped documents leave the pages", walk("e", 2), [][]int{{2, 3}, {4}})
 	eq(t, "a different enricher still sees all", walk("other", 10), [][]int{{0, 1, 2, 3, 4}})
 
-	third := ok(s.UnenrichedAfter(ctx, "transcript_lines", "e", nil, 1))
+	third := ok(s.UnenrichedAfter(ctx, "transcript_lines", "e", nil, time.Time{}, 1))
 	must(t, s.UpsertTranscriptLines(ctx, []session.TranscriptLine{tl("s1", 5, "y", "acc")}))
-	eq(t, "a document stored after the walk passed is on a later page", ints(ok(s.UnenrichedAfter(ctx, "transcript_lines", "e", third[0]["_id"], 10)), "seq"), []int{3, 4, 5})
+	eq(t, "a document stored after the walk passed is on a later page", ints(ok(s.UnenrichedAfter(ctx, "transcript_lines", "e", third[0]["_id"], time.Time{}, 10)), "seq"), []int{3, 4, 5})
+
+	eq(t, "before ahead of every write bounds nothing", len(ok(s.UnenrichedAfter(ctx, "transcript_lines", "e", nil, time.Now().Add(time.Hour), 10))), 4)
+	eq(t, "before ahead of every write, after the last _id", len(ok(s.UnenrichedAfter(ctx, "transcript_lines", "e", third[0]["_id"], time.Now().Add(time.Hour), 10))), 3)
+	eq(t, "before every write sees none", len(ok(s.UnenrichedAfter(ctx, "transcript_lines", "e", nil, time.Now().Add(-time.Hour), 10))), 0)
 }
 
 func setEnrichment(t *testing.T, s session.Store) {

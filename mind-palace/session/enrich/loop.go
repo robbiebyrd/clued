@@ -137,6 +137,7 @@ type watermark struct {
 	since    time.Time // where a query outside a sweep starts; zero: none yet
 	sweepAt  time.Time // when the next sweep is due
 	sweeping bool      // a sweep is under way: queries page through the whole queue
+	began    time.Time // when the sweep began: it reads documents stored before then
 	after    any       // the last _id the sweep has read; nil: from the first
 }
 
@@ -146,7 +147,7 @@ type watermark struct {
 func newWatermarks(n int, now time.Time) []watermark {
 	marks := make([]watermark, n)
 	for i := range marks {
-		marks[i].sweeping = true
+		marks[i].sweeping, marks[i].began = true, now
 		marks[i].sweepAt = now.Add(time.Duration(i) * FullSweepEvery / time.Duration(n))
 		if i == 0 {
 			// Its offset is now: the sweep it starts with is that one.
@@ -161,7 +162,7 @@ func (w *watermark) start(now time.Time) {
 	if w.sweeping || now.Before(w.sweepAt) {
 		return
 	}
-	w.sweeping, w.after = true, nil
+	w.sweeping, w.began, w.after = true, now, nil
 	w.sweepAt = w.sweepAt.Add(FullSweepEvery)
 	if w.sweepAt.Before(now) {
 		w.sweepAt = now.Add(FullSweepEvery)
@@ -172,9 +173,9 @@ func (w *watermark) start(now time.Time) {
 // documents stored since the watermark.
 func (w *watermark) reader(ctx context.Context, store session.Store, e session.Enricher) func(limit int) ([]session.Doc, error) {
 	if w.sweeping {
-		after := w.after
+		after, before := w.after, w.began
 		return func(limit int) ([]session.Doc, error) {
-			return store.UnenrichedAfter(ctx, e.Collection, e.Name, after, limit)
+			return store.UnenrichedAfter(ctx, e.Collection, e.Name, after, before, limit)
 		}
 	}
 	since := w.since
@@ -186,15 +187,18 @@ func (w *watermark) reader(ctx context.Context, store session.Store, e session.E
 // done moves the watermark after a query that began at started; last is
 // the _id of the last document it returned.
 //
-// In a sweep, a full batch moves the sweep past last, so the next page
-// starts there and no page reads a document twice. A page that drains the
-// queue ends the sweep: every pending document stored up to started has
-// been read, so the watermark moves to WatermarkLag before started. A
-// failed page ends the sweep too and leaves the watermark where it was (a
-// store that is failing, often one too loaded to answer, is not asked to
-// read the collection again on every tick), or sets it to WatermarkLag
-// before started when there was none (the first pass); what the sweep
-// missed waits for the next one.
+// A sweep reads the documents stored before it began, so it ends however
+// fast new ones arrive. A full batch moves it past last, so the next page
+// starts there and no page reads a document twice; a document that becomes
+// pending behind the cursor (put back by RequeueSkipped, or a write that
+// failed) waits for the next sweep. A page that drains the queue ends the
+// sweep: every pending document stored before it began has been read, so
+// the watermark moves to WatermarkLag before then, and the documents
+// stored since are read from there. A failed page ends the sweep too and
+// leaves the watermark where it was (a store that is failing, often one too
+// loaded to answer, is not asked to read the collection again on every
+// tick), or sets it to WatermarkLag before the sweep began when there was
+// none (the first pass); what the sweep missed waits for the next one.
 //
 // Outside a sweep, a query that drained the queue moves the watermark to
 // WatermarkLag before started; a full batch or a failure leaves it, so the
@@ -206,7 +210,7 @@ func (w *watermark) done(started time.Time, res result, last any) {
 	case w.sweeping:
 		w.sweeping, w.after = false, nil
 		if res == drained || w.since.IsZero() {
-			w.since = started.Add(-WatermarkLag)
+			w.since = w.began.Add(-WatermarkLag)
 		}
 	case res == drained:
 		w.since = started.Add(-WatermarkLag)
