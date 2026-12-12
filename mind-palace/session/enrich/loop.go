@@ -15,12 +15,14 @@ const defaultBatchLimit = 100
 
 const (
 	// FullSweepEvery is how often Loop reads an enricher's whole queue
-	// (Store.Unenriched) rather than the part stored since its watermark
+	// rather than the part stored since its watermark
 	// (Store.UnenrichedSince). The sweep is what finds a document the
 	// watermark has passed: one whose result write failed, one put back by
 	// Store.RequeueSkipped, or one stamped by a writer whose clock is
-	// behind by more than WatermarkLag. Each sweep reads the collection
-	// end to end, so the enrichers' sweeps are spread over the period.
+	// behind by more than WatermarkLag. A sweep pages through the queue in
+	// _id order (Store.UnenrichedAfter), one batch a pass, so however many
+	// batches it takes it reads the collection end to end once; the
+	// enrichers' sweeps are spread over the period.
 	FullSweepEvery = 15 * time.Minute
 	// WatermarkLag is how far before the start of a query that drained an
 	// enricher's queue the next query begins, so a document stamped
@@ -47,7 +49,8 @@ type Policy func(ctx context.Context, accountID string, e session.Enricher) bool
 // the store answers from its _id index. Pending documents are always rare
 // next to enriched ones, so reading the whole queue on every tick would
 // read every document of the collection on every tick. The whole queue is
-// still read on the first pass and every FullSweepEvery after.
+// still swept, a page a pass, from the first pass and every FullSweepEvery
+// after.
 func Loop(ctx context.Context, store session.Store, enrichers []session.Enricher, interval time.Duration, logger *slog.Logger) {
 	LoopWithPolicy(ctx, store, enrichers, nil, interval, logger)
 }
@@ -99,14 +102,19 @@ func pass(ctx context.Context, store session.Store, enrichers []session.Enricher
 	}
 	var first error
 	for i, e := range enrichers {
-		var since time.Time
-		started := now()
-		if marks != nil {
-			since = marks[i].start(started)
+		read := func(limit int) ([]session.Doc, error) {
+			return store.UnenrichedSince(ctx, e.Collection, e.Name, time.Time{}, limit)
 		}
-		res, err := runEnricher(ctx, store, e, policy, since, logger)
+		started := now()
+		var mark *watermark
 		if marks != nil {
-			marks[i].done(started, res)
+			mark = &marks[i]
+			mark.start(started)
+			read = mark.reader(ctx, store, e)
+		}
+		res, last, err := runEnricher(ctx, store, e, policy, read, logger)
+		if mark != nil {
+			mark.done(started, res, last)
 		}
 		if err != nil && first == nil {
 			first = err
@@ -126,69 +134,108 @@ const (
 
 // watermark is where an enricher's next query starts in its collection.
 type watermark struct {
-	since   time.Time // zero: read the whole queue
-	sweepAt time.Time // when the next whole-queue read is due
-	before  time.Time // since as it was when the current sweep began
+	since    time.Time // where a query outside a sweep starts; zero: none yet
+	sweepAt  time.Time // when the next sweep is due
+	sweeping bool      // a sweep is under way: queries page through the whole queue
+	began    time.Time // when the sweep began: it reads documents stored before then
+	after    any       // the last _id the sweep has read; nil: from the first
 }
 
-// newWatermarks returns n watermarks that all read the whole queue first,
-// with their following sweeps spread evenly over FullSweepEvery from now,
-// so the enrichers do not all read their collections in the same pass.
+// newWatermarks returns n watermarks that all start with a sweep, with
+// their following sweeps spread evenly over FullSweepEvery from now, so
+// the enrichers do not all read their collections in the same pass.
 func newWatermarks(n int, now time.Time) []watermark {
 	marks := make([]watermark, n)
 	for i := range marks {
+		marks[i].sweeping, marks[i].began = true, now
 		marks[i].sweepAt = now.Add(time.Duration(i) * FullSweepEvery / time.Duration(n))
+		if i == 0 {
+			// Its offset is now: the sweep it starts with is that one.
+			marks[i].sweepAt = now.Add(FullSweepEvery)
+		}
 	}
 	return marks
 }
 
-// start returns the since of a query that begins at now, starting a sweep
-// (a zero since) when one is due.
-func (w *watermark) start(now time.Time) time.Time {
-	if !now.Before(w.sweepAt) {
-		w.before, w.since, w.sweepAt = w.since, time.Time{}, w.sweepAt.Add(FullSweepEvery)
-		if w.sweepAt.Before(now) {
-			w.sweepAt = now.Add(FullSweepEvery)
-		}
+// start begins a sweep when one is due at now and none is under way.
+func (w *watermark) start(now time.Time) {
+	if w.sweeping || now.Before(w.sweepAt) {
+		return
 	}
-	return w.since
+	w.sweeping, w.began, w.after = true, now, nil
+	w.sweepAt = w.sweepAt.Add(FullSweepEvery)
+	if w.sweepAt.Before(now) {
+		w.sweepAt = now.Add(FullSweepEvery)
+	}
 }
 
-// done moves the watermark after a query that began at started: one that
-// drained the queue moves it to WatermarkLag before started; a full batch
-// leaves it, so the next query reads the same range again. So does a
-// failed query, unless it read the whole queue: a store that is failing
-// (often one too loaded to answer) is not asked to read the whole
-// collection again on every tick, so the watermark goes back to where it
-// was before the sweep, or to WatermarkLag before started when there was
-// none (the first pass), and what the sweep missed waits for the next one.
-func (w *watermark) done(started time.Time, res result) {
+// reader returns the query of e's next batch: the sweep's next page, or the
+// documents stored since the watermark.
+func (w *watermark) reader(ctx context.Context, store session.Store, e session.Enricher) func(limit int) ([]session.Doc, error) {
+	if w.sweeping {
+		after, before := w.after, w.began
+		return func(limit int) ([]session.Doc, error) {
+			return store.UnenrichedAfter(ctx, e.Collection, e.Name, after, before, limit)
+		}
+	}
+	since := w.since
+	return func(limit int) ([]session.Doc, error) {
+		return store.UnenrichedSince(ctx, e.Collection, e.Name, since, limit)
+	}
+}
+
+// done moves the watermark after a query that began at started; last is
+// the _id of the last document it returned.
+//
+// A sweep reads the documents stored before it began, so it ends however
+// fast new ones arrive. A full batch moves it past last, so the next page
+// starts there and no page reads a document twice; a document that becomes
+// pending behind the cursor (put back by RequeueSkipped, or a write that
+// failed) waits for the next sweep. A page that drains the queue ends the
+// sweep: every pending document stored before it began has been read, so
+// the watermark moves to WatermarkLag before then, and the documents
+// stored since are read from there. A failed page ends the sweep too and
+// leaves the watermark where it was (a store that is failing, often one too
+// loaded to answer, is not asked to read the collection again on every
+// tick), or sets it to WatermarkLag before the sweep began when there was
+// none (the first pass); what the sweep missed waits for the next one.
+//
+// Outside a sweep, a query that drained the queue moves the watermark to
+// WatermarkLag before started; a full batch or a failure leaves it, so the
+// next query reads the same range again.
+func (w *watermark) done(started time.Time, res result, last any) {
 	switch {
+	case w.sweeping && res == moreLeft:
+		w.after = last
+	case w.sweeping:
+		w.sweeping, w.after = false, nil
+		if res == drained || w.since.IsZero() {
+			w.since = w.began.Add(-WatermarkLag)
+		}
 	case res == drained:
 		w.since = started.Add(-WatermarkLag)
-	case res == queryFailed && w.since.IsZero():
-		w.since = w.before
-		if w.since.IsZero() {
-			w.since = started.Add(-WatermarkLag)
-		}
 	}
 }
 
-// runEnricher enriches one batch of e's pending documents stored since
-// since (all of them when it is zero) and reports how the query went.
-func runEnricher(ctx context.Context, store session.Store, e session.Enricher, policy Policy, since time.Time, logger *slog.Logger) (result, error) {
+// runEnricher enriches the batch of e's pending documents read returns
+// and reports how the query went and the _id of the last document read.
+func runEnricher(ctx context.Context, store session.Store, e session.Enricher, policy Policy, read func(limit int) ([]session.Doc, error), logger *slog.Logger) (result, any, error) {
 	limit := e.BatchLimit
 	if limit <= 0 {
 		limit = defaultBatchLimit
 	}
-	docs, err := store.UnenrichedSince(ctx, e.Collection, e.Name, since, limit)
+	docs, err := read(limit)
 	if err != nil {
 		logger.Error("enricher query failed", "enricher", e.Name, "collection", e.Collection, "error", err)
-		return queryFailed, nil
+		return queryFailed, nil, nil
 	}
 	res := moreLeft
 	if len(docs) < limit {
 		res = drained
+	}
+	var last any
+	if len(docs) > 0 {
+		last = docs[len(docs)-1]["_id"]
 	}
 	var first error
 	var batch []session.Doc
@@ -223,7 +270,7 @@ func runEnricher(ctx context.Context, store session.Store, e session.Enricher, p
 			first = err
 		}
 	}
-	return res, first
+	return res, last, first
 }
 
 // enrichBatch calls EnrichBatch once over the matching docs and stores each

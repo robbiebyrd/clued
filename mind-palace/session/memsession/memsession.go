@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1233,6 +1234,35 @@ func (s *Store) UnenrichedSince(_ context.Context, collection, enricher string, 
 		return e[enricher] == nil && e[enricher+"_failed"] == nil && e[enricher+"_skipped"] == nil
 	})
 	return copies(page(pending, 0, limit)), nil
+}
+
+// UnenrichedAfter orders documents by the number in their _id, which
+// insert counts up.
+func (s *Store) UnenrichedAfter(_ context.Context, collection, enricher string, after any, before time.Time, limit int) ([]session.Doc, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	from := int64(-1)
+	if after != nil {
+		from = idNumber(after)
+	}
+	pending := s.filter(collection, func(d session.Doc) bool {
+		if idNumber(d["_id"]) <= from || (!before.IsZero() && !s.stored[d["_id"]].Before(before)) {
+			return false
+		}
+		e := d.Map("enrichments")
+		return e[enricher] == nil && e[enricher+"_failed"] == nil && e[enricher+"_skipped"] == nil
+	})
+	sort.SliceStable(pending, func(i, j int) bool { return idNumber(pending[i]["_id"]) < idNumber(pending[j]["_id"]) })
+	return copies(page(pending, 0, limit)), nil
+}
+
+// idNumber is the count insert put in an _id; -1 for any other _id.
+func idNumber(id any) int64 {
+	n, err := strconv.ParseInt(fmt.Sprint(id), 10, 64)
+	if err != nil {
+		return -1
+	}
+	return n
 }
 
 func (s *Store) SetEnrichment(_ context.Context, collection string, id any, enricher string, result any) error {

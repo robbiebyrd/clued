@@ -97,6 +97,7 @@ func Run(t *testing.T, open func(*testing.T) session.Store) {
 		{"full session is not found for a missing or foreign session", fullSessionNotFound},
 		{"unenriched excludes documents that are enriched or failed", unenrichedSelection},
 		{"unenriched since bounds the queue by store time", unenrichedSince},
+		{"unenriched after pages through the queue in _id order", unenrichedAfter},
 		{"set enrichment writes enrichments.<name> on the matching document", setEnrichment},
 		{"set enrichment failure records message and time", setEnrichmentFailure},
 		{"set enrichment skipped marks the document and leaves the queue", setEnrichmentSkipped},
@@ -952,6 +953,57 @@ func unenrichedSince(t *testing.T, s session.Store) {
 	must(t, s.SetEnrichmentFailure(ctx, "transcript_lines", all[1]["_id"], "e", "boom", t0))
 	eq(t, "enriched and failed documents leave the bounded queue", ints(ok(s.UnenrichedSince(ctx, "transcript_lines", "e", before, 10)), "seq"), []int{2})
 	eq(t, "a different enricher still sees all", len(ok(s.UnenrichedSince(ctx, "transcript_lines", "other", before, 10))), 3)
+}
+
+// unenrichedAfter: pages from a nil after, each starting after the last
+// _id of the one before, return every pending document exactly once, in
+// the order the documents were stored; documents that leave the queue
+// leave the pages, and one stored after the walk passed is on a later page.
+func unenrichedAfter(t *testing.T, s session.Store) {
+	var lines []session.TranscriptLine
+	for i := range 5 {
+		lines = append(lines, tl("s1", i, "x", "acc"))
+	}
+	must(t, s.UpsertTranscriptLines(ctx, lines))
+	must(t, s.InsertHookEvent(ctx, session.Doc{"session_id": "s1", "account_id": "acc", "tool_name": "Bash"}))
+
+	walk := func(enricher string, limit int) [][]int {
+		t.Helper()
+		var pages [][]int
+		var after any
+		for range 10 {
+			docs := ok(s.UnenrichedAfter(ctx, "transcript_lines", enricher, after, time.Time{}, limit))
+			if len(docs) == 0 {
+				return pages
+			}
+			for _, d := range docs {
+				if !hasKey(d, "_id") {
+					t.Fatalf("UnenrichedAfter dropped _id: %#v", d)
+				}
+			}
+			pages = append(pages, ints(docs, "seq"))
+			after = docs[len(docs)-1]["_id"]
+		}
+		t.Fatalf("UnenrichedAfter never ran out of pages: %v", pages)
+		return nil
+	}
+	eq(t, "pages of two in store order", walk("e", 2), [][]int{{0, 1}, {2, 3}, {4}})
+	eq(t, "one page holds all", walk("e", 10), [][]int{{0, 1, 2, 3, 4}})
+	eq(t, "other collection", len(ok(s.UnenrichedAfter(ctx, "hook_events", "e", nil, time.Time{}, 10))), 1)
+
+	first := ok(s.UnenrichedAfter(ctx, "transcript_lines", "e", nil, time.Time{}, 2))
+	must(t, s.SetEnrichment(ctx, "transcript_lines", first[0]["_id"], "e", session.Doc{"ok": true}))
+	must(t, s.SetEnrichmentSkipped(ctx, "transcript_lines", first[1]["_id"], "e"))
+	eq(t, "enriched and skipped documents leave the pages", walk("e", 2), [][]int{{2, 3}, {4}})
+	eq(t, "a different enricher still sees all", walk("other", 10), [][]int{{0, 1, 2, 3, 4}})
+
+	third := ok(s.UnenrichedAfter(ctx, "transcript_lines", "e", nil, time.Time{}, 1))
+	must(t, s.UpsertTranscriptLines(ctx, []session.TranscriptLine{tl("s1", 5, "y", "acc")}))
+	eq(t, "a document stored after the walk passed is on a later page", ints(ok(s.UnenrichedAfter(ctx, "transcript_lines", "e", third[0]["_id"], time.Time{}, 10)), "seq"), []int{3, 4, 5})
+
+	eq(t, "before ahead of every write bounds nothing", len(ok(s.UnenrichedAfter(ctx, "transcript_lines", "e", nil, time.Now().Add(time.Hour), 10))), 4)
+	eq(t, "before ahead of every write, after the last _id", len(ok(s.UnenrichedAfter(ctx, "transcript_lines", "e", third[0]["_id"], time.Now().Add(time.Hour), 10))), 3)
+	eq(t, "before every write sees none", len(ok(s.UnenrichedAfter(ctx, "transcript_lines", "e", nil, time.Now().Add(-time.Hour), 10))), 0)
 }
 
 func setEnrichment(t *testing.T, s session.Store) {

@@ -12,12 +12,31 @@ import (
 )
 
 // recordingQueries wraps a real store and records the since of every
-// enrichment query, per enricher.
+// enrichment query, per enricher: a sweep's page (UnenrichedAfter) is
+// recorded as a zero since, and its after in afters.
 type recordingQueries struct {
 	session.Store
 	mu     sync.Mutex
 	sinces map[string][]time.Time
+	afters map[string][]any
+	read   map[string]int // documents the queries returned
 	fail   bool
+}
+
+func (r *recordingQueries) UnenrichedAfter(ctx context.Context, collection, enricher string, after any, before time.Time, limit int) ([]session.Doc, error) {
+	r.mu.Lock()
+	r.sinces[enricher] = append(r.sinces[enricher], time.Time{})
+	r.afters[enricher] = append(r.afters[enricher], after)
+	fail := r.fail
+	r.mu.Unlock()
+	if fail {
+		return nil, errors.New("query exploded")
+	}
+	docs, err := r.Store.UnenrichedAfter(ctx, collection, enricher, after, before, limit)
+	r.mu.Lock()
+	r.read[enricher] += len(docs)
+	r.mu.Unlock()
+	return docs, err
 }
 
 func (r *recordingQueries) UnenrichedSince(ctx context.Context, collection, enricher string, since time.Time, limit int) ([]session.Doc, error) {
@@ -28,8 +47,17 @@ func (r *recordingQueries) UnenrichedSince(ctx context.Context, collection, enri
 	if fail {
 		return nil, errors.New("query exploded")
 	}
-	return r.Store.UnenrichedSince(ctx, collection, enricher, since, limit)
+	docs, err := r.Store.UnenrichedSince(ctx, collection, enricher, since, limit)
+	r.mu.Lock()
+	r.read[enricher] += len(docs)
+	r.mu.Unlock()
+	return docs, err
 }
+
+// clockStart is where a test's fake clock starts: ahead of the real clock,
+// which memsession stamps documents with, so the documents a test seeds
+// were stored before every sweep began.
+func clockStart() time.Time { return time.Now().Add(time.Hour).Truncate(time.Second) }
 
 // fakeClock is a clock the test moves by hand.
 type fakeClock struct{ t time.Time }
@@ -37,7 +65,7 @@ type fakeClock struct{ t time.Time }
 func (c *fakeClock) now() time.Time { return c.t }
 
 func newRecording() *recordingQueries {
-	return &recordingQueries{Store: memsession.New(), sinces: map[string][]time.Time{}}
+	return &recordingQueries{Store: memsession.New(), sinces: map[string][]time.Time{}, afters: map[string][]any{}, read: map[string]int{}}
 }
 
 func TestPassReadsTheWholeQueue(t *testing.T) {
@@ -60,7 +88,7 @@ func TestPassReadsTheWholeQueue(t *testing.T) {
 func TestWatermarkMovesOnlyWhenTheQueueDrains(t *testing.T) {
 	store := newRecording()
 	seedEvents(t, store, "s1", "Bash", "Read", "Edit")
-	clock := &fakeClock{t: time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)}
+	clock := &fakeClock{t: clockStart()}
 	enrichers := []session.Enricher{echoEnricher("echo", 2, matchAll)}
 	marks := newWatermarks(1, clock.now())
 	run := func() {
@@ -70,15 +98,17 @@ func TestWatermarkMovesOnlyWhenTheQueueDrains(t *testing.T) {
 		}
 	}
 
-	run() // 2 of 3: a full batch, the queue is not drained
+	began := clock.t
+	run() // the sweep's first page, 2 of 3: a full batch, the queue is not drained
 	clock.t = clock.t.Add(5 * time.Second)
-	run() // the third: drained
-	drainedAt := clock.t
+	run() // the third: drained, the sweep ends
 	clock.t = clock.t.Add(5 * time.Second)
 	run()
 
+	// The sweep read what was stored before it began, so the watermark
+	// starts WatermarkLag before then, not before the page that drained.
 	got := store.sinces["echo"]
-	want := []time.Time{{}, {}, drainedAt.Add(-WatermarkLag)}
+	want := []time.Time{{}, {}, began.Add(-WatermarkLag)}
 	if len(got) != len(want) {
 		t.Fatalf("queries from %v, want %v", got, want)
 	}
@@ -92,13 +122,73 @@ func TestWatermarkMovesOnlyWhenTheQueueDrains(t *testing.T) {
 	}
 }
 
+// unwritable fails every enrichment write, so nothing leaves the queue.
+type unwritable struct{ *recordingQueries }
+
+func (unwritable) SetEnrichment(context.Context, string, any, string, any) error {
+	return errors.New("write exploded")
+}
+
+func TestASweepReadsEachPendingDocumentOnce(t *testing.T) {
+	store := newRecording()
+	seedEvents(t, store, "s1", "Bash", "Read", "Edit", "Grep", "Glob")
+	clock := &fakeClock{t: clockStart()}
+	enrichers := []session.Enricher{echoEnricher("echo", 2, matchAll)}
+	marks := newWatermarks(1, clock.now())
+	// Every write fails, so all five stay pending: a sweep that read
+	// from the start again on each pass would never get past the first two.
+	failing := unwritable{store}
+	for range 4 {
+		_ = pass(context.Background(), failing, enrichers, nil, marks, clock.now, discardLogger())
+		clock.t = clock.t.Add(5 * time.Second)
+	}
+
+	afters := store.afters["echo"]
+	if len(afters) != 3 || afters[0] != nil || afters[1] == nil || afters[2] == nil || afters[1] == afters[2] {
+		t.Fatalf("sweep pages after %v, want nil then two distinct _ids", afters)
+	}
+	if n := store.read["echo"]; n != 5 {
+		// 5 over the sweep's three pages, then none from the watermark the
+		// drained sweep set, WatermarkLag before it began: they were stored
+		// before that, so only the next sweep reads them again.
+		t.Fatalf("read %d documents, want each once", n)
+	}
+	if got := store.sinces["echo"]; len(got) != 4 || got[3].IsZero() {
+		t.Fatalf("queries from %v, want three sweep pages then the watermark", got)
+	}
+}
+
+func TestASweepEndsWhileDocumentsKeepArriving(t *testing.T) {
+	store := newRecording()
+	seedEvents(t, store, "s1", "Bash", "Read", "Edit")
+	// The clock starts after the seeded events and before the ones the
+	// test adds mid-sweep, which the sweep must leave to the watermark.
+	clock := &fakeClock{t: time.Now()}
+	enrichers := []session.Enricher{echoEnricher("echo", 2, matchAll)}
+	marks := newWatermarks(1, clock.now())
+	failing := unwritable{store} // nothing leaves the queue
+
+	_ = pass(context.Background(), failing, enrichers, nil, marks, clock.now, discardLogger()) // a full page
+	seedEvents(t, store, "s2", "Grep", "Glob", "Write")
+	clock.t = clock.t.Add(5 * time.Second)
+	_ = pass(context.Background(), failing, enrichers, nil, marks, clock.now, discardLogger()) // the third only: drained
+
+	if marks[0].sweeping {
+		t.Fatalf("sweep still under way after pages %v: documents stored after it began kept its pages full", store.afters["echo"])
+	}
+	if n := store.read["echo"]; n != 3 {
+		t.Fatalf("the sweep read %d documents, want the 3 stored before it began", n)
+	}
+}
+
 func TestWatermarkStaysWhenTheQueryFails(t *testing.T) {
 	store := newRecording()
-	clock := &fakeClock{t: time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)}
+	start := clockStart()
+	clock := &fakeClock{t: start}
 	enrichers := []session.Enricher{echoEnricher("echo", 0, matchAll)}
 	marks := newWatermarks(1, clock.now())
 
-	_ = pass(context.Background(), store, enrichers, nil, marks, clock.now, discardLogger()) // drained at 12:00
+	_ = pass(context.Background(), store, enrichers, nil, marks, clock.now, discardLogger()) // the sweep drains at start
 	store.fail = true
 	clock.t = clock.t.Add(time.Minute)
 	_ = pass(context.Background(), store, enrichers, nil, marks, clock.now, discardLogger())
@@ -107,7 +197,7 @@ func TestWatermarkStaysWhenTheQueryFails(t *testing.T) {
 	_ = pass(context.Background(), store, enrichers, nil, marks, clock.now, discardLogger())
 
 	got := store.sinces["echo"]
-	want := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC).Add(-WatermarkLag)
+	want := start.Add(-WatermarkLag)
 	if !got[1].Equal(want) || !got[2].Equal(want) {
 		t.Errorf("queries from %v, want the failed one and the next from %v", got, want)
 	}
@@ -115,7 +205,7 @@ func TestWatermarkStaysWhenTheQueryFails(t *testing.T) {
 
 func TestAFailedSweepFallsBackToTheWatermark(t *testing.T) {
 	store := newRecording()
-	start := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	start := clockStart()
 	clock := &fakeClock{t: start}
 	enrichers := []session.Enricher{echoEnricher("echo", 0, matchAll)}
 	marks := newWatermarks(1, clock.now())
@@ -144,7 +234,7 @@ func TestAFailedSweepFallsBackToTheWatermark(t *testing.T) {
 
 func TestAFailedFirstPassDoesNotRereadTheWholeQueueEveryTick(t *testing.T) {
 	store := newRecording()
-	start := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	start := clockStart()
 	clock := &fakeClock{t: start}
 	enrichers := []session.Enricher{echoEnricher("echo", 0, matchAll)}
 	marks := newWatermarks(1, clock.now())
@@ -163,7 +253,7 @@ func TestAFailedFirstPassDoesNotRereadTheWholeQueueEveryTick(t *testing.T) {
 
 func TestFullSweepsAreDueEveryPeriodAndSpreadOverIt(t *testing.T) {
 	store := newRecording()
-	start := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	start := clockStart()
 	clock := &fakeClock{t: start}
 	enrichers := []session.Enricher{echoEnricher("a", 0, matchAll), echoEnricher("b", 0, matchAll), echoEnricher("c", 0, matchAll)}
 	marks := newWatermarks(len(enrichers), clock.now())
