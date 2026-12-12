@@ -87,8 +87,11 @@ type Lease struct {
 type Cursors interface {
 	// Acquire takes the project's lease for holder until now+ttl and
 	// returns it with the project's cursor (Seq 0 and no trees for a
-	// project never indexed). ErrLeased when another lease is current; the
-	// same holder re-acquiring gets a fresh lease.
+	// project never indexed). ErrLeased while any lease is current, the
+	// holder's own included: one process runs every operation on a project
+	// (index turns, checks, rebuilds, purges) under one holder, so handing
+	// the holder a fresh lease would take the project from the operation
+	// that holds it.
 	Acquire(ctx context.Context, project, holder string, ttl time.Duration) (Lease, Cursor, error)
 	// Save stores c (c.Project must be the lease's) and extends the lease
 	// to now+ttl, returning the extended lease. ErrLeaseLost when the lease
@@ -153,7 +156,7 @@ func (m *MemCursors) Acquire(ctx context.Context, project, holder string, ttl ti
 		d = &memCursor{cursor: Cursor{Project: project}}
 		m.docs[project] = d
 	}
-	if d.lease.Token != "" && now.Before(d.lease.Until) && d.lease.Holder != holder {
+	if d.lease.Token != "" && now.Before(d.lease.Until) {
 		return Lease{}, Cursor{}, ErrLeased
 	}
 	d.lease = Lease{Project: project, Holder: holder, Token: newToken(), Until: now.Add(ttl)}
@@ -282,9 +285,9 @@ func treeDocs(ts []TreeState) []treeDoc {
 func mongoTime(t time.Time) time.Time { return t.UTC().Truncate(time.Millisecond) }
 
 // Acquire implements Cursors: one conditional upsert that matches the
-// project's document only when its lease is free, expired or the holder's
-// own. When it matches nothing the upsert's insert collides with the
-// existing document's _id, which is how a current lease shows.
+// project's document only when its lease is free or expired. When it
+// matches nothing the upsert's insert collides with the existing
+// document's _id, which is how a current lease shows.
 func (m *MongoCursors) Acquire(ctx context.Context, project, holder string, ttl time.Duration) (Lease, Cursor, error) {
 	if project == "" || holder == "" || ttl <= 0 {
 		return Lease{}, Cursor{}, fmt.Errorf("codeindex: acquire needs a project, a holder and a positive ttl")
@@ -296,7 +299,6 @@ func (m *MongoCursors) Acquire(ctx context.Context, project, holder string, ttl 
 		{Key: "$or", Value: bson.A{
 			bson.D{{Key: "lease_until", Value: bson.D{{Key: "$lte", Value: now}}}},
 			bson.D{{Key: "lease_until", Value: bson.D{{Key: "$exists", Value: false}}}},
-			bson.D{{Key: "holder", Value: holder}},
 		}},
 	}
 	update := bson.D{{Key: "$set", Value: bson.D{
