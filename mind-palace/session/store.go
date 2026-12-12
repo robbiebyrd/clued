@@ -503,6 +503,13 @@ type Store interface {
 	// collection: a document whose _id carries no store time (not an
 	// ObjectID in Mongo) is only found by Unenriched.
 	UnenrichedSince(ctx context.Context, collection, enricher string, since time.Time, limit int) ([]Doc, error)
+	// UnenrichedAfter is one page of a walk over Unenriched in the store's
+	// _id order: the first limit pending documents whose _id comes after
+	// after (from the first document when after is nil), in that order, so
+	// the next page starts after the last _id returned. The enrichment
+	// loop's sweeps page this way, so a sweep that takes many batches still
+	// reads the collection once. after is an _id this method returned.
+	UnenrichedAfter(ctx context.Context, collection, enricher string, after any, limit int) ([]Doc, error)
 	SetEnrichment(ctx context.Context, collection string, id any, enricher string, result any) error
 	SetEnrichmentFailure(ctx context.Context, collection string, id any, enricher, message string, at time.Time) error
 	// SetEnrichmentSkipped marks a document the enricher does not apply to, so

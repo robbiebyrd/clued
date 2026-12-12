@@ -366,7 +366,17 @@ func (h *harness) Unenriched(ctx context.Context, collection, enricher string, l
 
 // UnenrichedSince reads the backing store, as Unenriched does.
 func (h *harness) UnenrichedSince(ctx context.Context, collection, enricher string, since time.Time, limit int) ([]session.Doc, error) {
-	docs, err := h.server.backing.UnenrichedSince(ctx, collection, enricher, since, limit)
+	return unscoped(h.server.backing.UnenrichedSince(ctx, collection, enricher, since, limit))
+}
+
+// UnenrichedAfter reads the backing store, as Unenriched does.
+func (h *harness) UnenrichedAfter(ctx context.Context, collection, enricher string, after any, limit int) ([]session.Doc, error) {
+	return unscoped(h.server.backing.UnenrichedAfter(ctx, collection, enricher, after, limit))
+}
+
+// unscoped removes the account_id the server stamped on a document that
+// carried none.
+func unscoped(docs []session.Doc, err error) ([]session.Doc, error) {
 	for _, d := range docs {
 		if d["account_id"] == unscopedAccount {
 			delete(d, "account_id")

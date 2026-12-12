@@ -224,6 +224,13 @@ func (f failingQueries) UnenrichedSince(ctx context.Context, collection, enriche
 	return f.Store.UnenrichedSince(ctx, collection, enricher, since, limit)
 }
 
+func (f failingQueries) UnenrichedAfter(ctx context.Context, collection, enricher string, after any, limit int) ([]session.Doc, error) {
+	if collection == f.collection {
+		return nil, errors.New("query exploded")
+	}
+	return f.Store.UnenrichedAfter(ctx, collection, enricher, after, limit)
+}
+
 func TestPassLogsQueryErrorAndContinuesWithNextEnricher(t *testing.T) {
 	inner := memsession.New()
 	seedEvents(t, inner, "s1", "Bash")

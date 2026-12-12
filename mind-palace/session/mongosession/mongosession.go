@@ -1225,6 +1225,19 @@ func (s *Store) UnenrichedSince(ctx context.Context, collection, enricher string
 	return s.find(ctx, collection, filter, nil, key("_id", 1), 0, limit)
 }
 
+// UnenrichedAfter walks the _id index from after. Every _id the store
+// writes is an ObjectID, and $gt only matches _ids of after's BSON type,
+// so a page after an ObjectID reads ObjectIDs only. A page reads the index
+// from after up to its limit-th pending document, so the pages of one
+// sweep together read the collection once.
+func (s *Store) UnenrichedAfter(ctx context.Context, collection, enricher string, after any, limit int) ([]session.Doc, error) {
+	filter := pendingFilter(enricher)
+	if after != nil {
+		filter = append(key("_id", key("$gt", objectID(after))), filter...)
+	}
+	return s.find(ctx, collection, filter, nil, key("_id", 1), 0, limit)
+}
+
 // pendingFilter selects the documents enricher has neither enriched,
 // failed nor skipped.
 func pendingFilter(enricher string) bson.D {
