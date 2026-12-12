@@ -958,24 +958,25 @@ func testCursors(t *testing.T, newCursors func(now func() time.Time) Cursors) {
 	if _, err := cs.Save(ctx, l1, Cursor{Project: "other", Seq: 1}, time.Minute); err == nil {
 		t.Error("Save of another project's cursor succeeded")
 	}
-	// The same holder may take a fresh lease; the old token is then lost.
-	l1b, cur, err := cs.Acquire(ctx, p, "w1", time.Minute)
-	if err != nil || cur.Seq != 7 || !reflect.DeepEqual(cur.Trees, trees) {
-		t.Fatalf("re-Acquire = %+v, %v", cur, err)
+	// The holder's own current lease is not handed out again: one process
+	// runs several operations under one holder, and a fresh token would
+	// take the project from the one holding it.
+	if _, _, err := cs.Acquire(ctx, p, "w1", time.Minute); !errors.Is(err, ErrLeased) {
+		t.Errorf("same holder while its lease is current = %v, want ErrLeased", err)
 	}
-	if _, err := cs.Save(ctx, l1, Cursor{Project: p, Seq: 8}, time.Minute); !errors.Is(err, ErrLeaseLost) {
-		t.Errorf("Save with a replaced lease = %v, want ErrLeaseLost", err)
+	if l1, err = cs.Save(ctx, l1, Cursor{Project: p, Seq: 7, Trees: trees}, time.Minute); err != nil {
+		t.Errorf("Save after the same holder was refused = %v, want the lease kept", err)
 	}
 	// Expiry: another worker takes over and the old lease is lost.
 	c.Add(2 * time.Minute)
 	l2, cur, err := cs.Acquire(ctx, p, "w2", time.Minute)
-	if err != nil || cur.Seq != 7 {
+	if err != nil || cur.Seq != 7 || !reflect.DeepEqual(cur.Trees, trees) {
 		t.Fatalf("Acquire after expiry = %+v, %v", cur, err)
 	}
-	if _, err := cs.Save(ctx, l1b, Cursor{Project: p, Seq: 9}, time.Minute); !errors.Is(err, ErrLeaseLost) {
+	if _, err := cs.Save(ctx, l1, Cursor{Project: p, Seq: 9}, time.Minute); !errors.Is(err, ErrLeaseLost) {
 		t.Errorf("Save with an expired lease = %v", err)
 	}
-	if err := cs.Release(ctx, l1b); err != nil {
+	if err := cs.Release(ctx, l1); err != nil {
 		t.Errorf("Release of a lost lease = %v", err)
 	}
 	// Save extends the lease.

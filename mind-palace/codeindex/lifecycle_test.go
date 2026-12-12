@@ -409,6 +409,36 @@ func TestPurgeDropsGraphAndCursor(t *testing.T) {
 	})
 }
 
+// One Service runs index turns, checks, rebuilds and purges under one
+// holder: none may take the project from another that holds it.
+func TestOperationsOfOneServiceDoNotTakeEachOthersLease(t *testing.T) {
+	e := newApplyEnv(t, memgraph.New(), nil)
+	lifecycleHistory(e)
+	turn, err := e.svc.begin(e.ctx, e.project) // an index turn mid-batch
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Check(e.ctx, e.project, true); !errors.Is(err, ErrLeased) {
+		t.Errorf("Check during a turn = %v, want ErrLeased", err)
+	}
+	if _, err := e.svc.Rebuild(e.ctx, e.project); !errors.Is(err, ErrLeased) {
+		t.Errorf("Rebuild during a turn = %v, want ErrLeased", err)
+	}
+	if err := e.svc.Purge(e.ctx, e.project); !errors.Is(err, ErrLeased) {
+		t.Errorf("Purge during a turn = %v, want ErrLeased", err)
+	}
+	if _, err := e.svc.Sync(e.ctx, e.project); !errors.Is(err, ErrLeased) {
+		t.Errorf("a second turn during a turn = %v, want ErrLeased", err)
+	}
+	if err := turn.save(turn.cursor()); err != nil {
+		t.Errorf("the turn's save after the others were refused = %v, want its lease kept", err)
+	}
+	turn.end()
+	if _, err := e.svc.Check(e.ctx, e.project, false); err != nil {
+		t.Errorf("Check after the turn ended = %v", err)
+	}
+}
+
 func TestLifecycleRespectsTheLease(t *testing.T) {
 	e := newApplyEnv(t, memgraph.New(), nil)
 	lifecycleHistory(e)
