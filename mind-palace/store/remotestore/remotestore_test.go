@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -13,11 +14,13 @@ import (
 	"testing"
 
 	"github.com/robbiebyrd/clued/mind-palace/config"
+	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/kind"
 	"github.com/robbiebyrd/clued/mind-palace/model"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
 	"github.com/robbiebyrd/clued/mind-palace/server/storeapi"
+	"github.com/robbiebyrd/clued/mind-palace/service"
 	"github.com/robbiebyrd/clued/mind-palace/store"
 	"github.com/robbiebyrd/clued/mind-palace/store/memstore"
 	"github.com/robbiebyrd/clued/mind-palace/store/storetest"
@@ -311,5 +314,73 @@ func TestPutSendsTheUpdatedLastRead(t *testing.T) {
 	ra.FrontMatter.Updated = "2026-01-06T00:00:00.000Z"
 	if err := a.Put(ctx, ra); err != nil {
 		t.Fatalf("A's put after a fresh read: %v", err)
+	}
+}
+
+// TestForcedWritesSendTheForceHeader: a write the service was told to
+// force reaches the server with storeapi.ForceHeader, so a server that
+// enforces the workflow itself (clued-cloud's BeforePut) gives way too;
+// every other write goes without it.
+func TestForcedWritesSendTheForceHeader(t *testing.T) {
+	var mu sync.Mutex
+	var forced []bool
+	o := &opener{stores: map[string]*memstore.Store{}}
+	h := storeapi.Handler(storeapi.Options{
+		Open: o.Open,
+		// The server's own workflow: pending may not jump to complete
+		// unless the write is forced.
+		BeforePut: func(ctx context.Context, prev, next *model.Document) error {
+			mu.Lock()
+			forced = append(forced, storeapi.Forced(ctx))
+			mu.Unlock()
+			if prev != nil && prev.FrontMatter.Status == "pending" && next.FrontMatter.Status == "complete" && !storeapi.Forced(ctx) {
+				return errors.New("pending cannot move to complete")
+			}
+			return nil
+		},
+	})
+	srv := httptest.NewServer(auth.Middleware(stubSource{})(h))
+	t.Cleanup(srv.Close)
+	rs, err := New(def(srv.URL, testToken, testProject+"-force"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := service.New(kind.Plan, config.Default(), store.NewMulti(rs), events.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	in, err := os.ReadFile("../../testdata/create-dsgn.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := svc.Create(ctx, in, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.FrontMatter.Status != "pending" {
+		t.Fatalf("created as %q", p.FrontMatter.Status)
+	}
+	if _, err := svc.SetStatus(ctx, p.ID(), "complete", false); !service.IsKind(err, service.KindInvalidTransition) {
+		t.Fatalf("unforced SetStatus = %v, want InvalidTransition", err)
+	}
+	got, err := svc.SetStatus(ctx, p.ID(), "complete", true)
+	if err != nil {
+		t.Fatalf("forced SetStatus = %v", err)
+	}
+	if got.FrontMatter.Status != "complete" {
+		t.Errorf("status = %q", got.FrontMatter.Status)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []bool{false, true}; !slices.Equal(forced, want) {
+		t.Errorf("forced per PUT = %v, want %v (the create, then the forced status)", forced, want)
+	}
+	if h := putHeader(ctx, "", false); h != nil {
+		t.Errorf("unforced, unconditional put headers = %v, want none", h)
+	}
+	h2 := putHeader(store.WithForce(ctx), "2026-01-01T00:00:00.000Z", true)
+	if h2.Get(storeapi.ForceHeader) != "1" || h2.Get("If-Match") == "" {
+		t.Errorf("forced conditional put headers = %v", h2)
 	}
 }

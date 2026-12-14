@@ -1349,7 +1349,12 @@ seen by every server process), else in the serving process.
 
 The `clued` storage plugin sends `If-Match` with the `updated` it last read
 for a document (a document it never read is written unconditionally) and
-maps 412 to a failed precondition. It takes the lock route as its claim
+maps 412 to a failed precondition. It sends `X-Clued-Force: 1` on the
+writes of an operation called with `force` (`setStatus`, `patchFrontMatter`,
+`claim`; `store.WithForce` on the context), so a server whose hook
+enforces the workflow or claims gives way as the client's own rules did;
+whether it does is the server's decision (clued-cloud honours it from a
+workspace admin or owner). It takes the lock route as its claim
 lock, so when the server is a project's primary store (a shared project,
 below) two members' claims serialise on the server. A client in remote
 mode asks `GET /api/v1/me/workspaces` (a clued cloud route; 404 elsewhere)

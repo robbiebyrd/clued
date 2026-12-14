@@ -209,6 +209,7 @@ func (s *Service) Claim(ctx context.Context, identifier, assignee string, force 
 	if !s.kind.HasAssignee {
 		return nil, newErr(KindBadRequest, "%ss have no assignee field", s.kind.Name)
 	}
+	ctx = forced(ctx, force)
 	a, err := normalizeAssignee(assignee)
 	if err != nil {
 		return nil, err
