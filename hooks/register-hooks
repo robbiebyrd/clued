@@ -121,7 +121,7 @@ is_clued_status() { [[ "$1" == *"/scripts/clued hook status"* || "$1" == *'/bin/
 if [[ "$want" == true ]]; then
   if [[ -n "$current" ]] && ! is_clued_status "$current"; then
     mkdir -p "$(dirname "$STATUS_THEN")"
-    jq -n --arg then "$current" '{then: $then}' > "$STATUS_THEN"
+    jq -n --arg cmd "$current" '{"then": $cmd}' > "$STATUS_THEN"
   fi
   if [[ "$current" != "$STATUS_CMD" ]]; then
     jq --arg cmd "$STATUS_CMD" '.statusLine = ((.statusLine // {}) + {"type": "command", "command": $cmd})' "$SETTINGS" > "$TMP" && mv "$TMP" "$SETTINGS"
