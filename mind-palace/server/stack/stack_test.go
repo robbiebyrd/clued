@@ -318,7 +318,7 @@ func TestInitTurnsTheCodeStoreOnInEveryRuntime(t *testing.T) {
 			if tc.runtime == RuntimeCompose {
 				var services []string
 				for _, line := range strings.Split(string(b), "\n") {
-					if strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   ") && strings.HasSuffix(line, ":") && !strings.HasPrefix(line, "  clued_mongo_data") {
+					if strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   ") && strings.HasSuffix(line, ":") && !strings.HasPrefix(line, "  clued_mongo_data") && !strings.HasPrefix(line, "  clued_falkordb_data") {
 						services = append(services, strings.TrimSuffix(strings.TrimSpace(line), ":"))
 					}
 				}
@@ -363,7 +363,7 @@ func TestInitRunsFalkorDBForTheCodeGraph(t *testing.T) {
 				}
 			}
 			falkorEnv, _ := os.ReadFile(filepath.Join(opts.Dir, FalkorDBEnvFile))
-			for _, want := range []string{"REDIS_ARGS=--requirepass " + password + " --save --appendonly no\n", "REDISCLI_AUTH=" + password + "\n"} {
+			for _, want := range []string{"REDIS_ARGS=--requirepass " + password + " --save --appendonly yes --appendfsync everysec\n", "REDISCLI_AUTH=" + password + "\n"} {
 				if !strings.Contains(string(falkorEnv), want) {
 					t.Errorf("%s lacks the password or the persistence settings", FalkorDBEnvFile)
 				}
@@ -400,14 +400,19 @@ func TestInitRunsFalkorDBForTheCodeGraph(t *testing.T) {
 				for _, want := range []string{
 					"image: " + DefaultFalkorDBImage + "\n", "container_name: clued-falkordb\n",
 					"env_file:\n      - ./falkordb.env\n", `BROWSER: "0"`, "test: redis-cli ping | grep -q PONG\n",
+					"volumes:\n      - clued_falkordb_data:/var/lib/falkordb/data\n",
 				} {
 					if !strings.Contains(falkor, want) {
 						t.Errorf("falkordb service lacks %q:\n%s", want, falkor)
 					}
 				}
-				// Stack network only, and nothing on disk: no port, no volume.
-				if strings.Contains(falkor, "ports:") || strings.Contains(falkor, "volumes:") {
-					t.Errorf("falkordb is published or persisted:\n%s", falkor)
+				// Stack network only: no port. The graphs persist on their
+				// own named volume, declared at the top level beside MongoDB's.
+				if strings.Contains(falkor, "ports:") {
+					t.Errorf("falkordb is published:\n%s", falkor)
+				}
+				if !strings.HasSuffix(string(compose), "volumes:\n  clued_mongo_data:\n  clued_falkordb_data:\n") {
+					t.Errorf("the compose file does not declare both volumes:\n%s", compose)
 				}
 				server := composeService(string(compose), "clued-server")
 				for _, want := range []string{"      falkordb:\n        condition: service_healthy\n", "env_file:\n      - ./graph.env\n"} {
@@ -435,7 +440,7 @@ func TestInitRunsFalkorDBForTheCodeGraph(t *testing.T) {
 				t.Fatalf("up.sh: %v\n%s", err, out)
 			}
 			calls, _ := os.ReadFile(logFile)
-			if !strings.Contains(string(calls), "run --detach --name clued-falkordb --env BROWSER=0 --env-file "+opts.Dir+"/falkordb.env "+DefaultFalkorDBImage+"\n") {
+			if !strings.Contains(string(calls), "run --detach --name clued-falkordb --env BROWSER=0 --env-file "+opts.Dir+"/falkordb.env --volume clued_falkordb_data:/var/lib/falkordb/data "+DefaultFalkorDBImage+"\n") {
 				t.Errorf("FalkorDB not started as expected:\n%s", calls)
 			}
 			if strings.Contains(string(calls), password) {

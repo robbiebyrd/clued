@@ -36,7 +36,8 @@ import (
 //     graph the incremental path converges to.
 //   - Check compares, per layer, the graph's file count and file hash with
 //     the selection's, and with repair writes the difference; RunChecks
-//     runs it periodically over every project.
+//     runs it periodically over every project, and at once when the graph
+//     store's instance changes (a restarted FalkorDB may come back empty).
 
 // OverlayIdle is how long an overlay with nothing dirty or unpushed is kept
 // after its worktree's last session activity (plan 0010's rule).
@@ -479,6 +480,15 @@ func compareLayers(want, have Plan) ([]LayerCheck, bool) {
 // until ctx is done; it returns ctx's error. A project leased by another
 // worker or behind its log is skipped until the next round; drift and
 // failures are logged.
+//
+// With Options.Instance it also checks every project as soon as the graph
+// store's instance differs from the one the last such round saw: when it
+// starts (the store may have restarted while nothing watched) and after
+// each restart, which may have emptied the graphs. The projects that round
+// found leased are checked again every InstanceInterval until each has
+// been checked, since the turn holding the lease may have read the graph
+// before the restart. A project behind its log needs no retry: the turn
+// that consumes its changes compares the selection with the graph it finds.
 func (s *Service) RunChecks(ctx context.Context, interval time.Duration, repair bool) error {
 	if s.opts.Projects == nil {
 		return errors.New("codeindex: RunChecks needs Options.Projects")
@@ -488,36 +498,72 @@ func (s *Service) RunChecks(ctx context.Context, interval time.Duration, repair 
 	}
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
+	var watch <-chan time.Time
+	if s.opts.Instance != nil {
+		w := time.NewTicker(s.opts.InstanceInterval)
+		defer w.Stop()
+		watch = w.C
+	}
+	var (
+		seen  string   // the instance the last restart round ran against
+		retry []string // the projects that round found leased
+	)
 	for {
+		if s.opts.Instance != nil {
+			// An unreachable or loading store answers an error: wait for
+			// it to serve before checking against it.
+			if id, err := s.opts.Instance(ctx); err == nil && id != seen {
+				if seen != "" {
+					s.log.Info("codeindex: the graph store restarted; checking every project")
+				}
+				seen = id
+				retry = s.checkRound(ctx, nil, repair)
+			} else if len(retry) > 0 {
+				retry = s.checkRound(ctx, retry, repair)
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-tick.C:
+			s.checkRound(ctx, nil, repair)
+		case <-watch:
 		}
-		projects, err := s.opts.Projects(ctx)
+	}
+}
+
+// checkRound checks projects, or every project Options.Projects lists when
+// projects is nil, and returns the ones another worker held the lease of.
+func (s *Service) checkRound(ctx context.Context, projects []string, repair bool) (leased []string) {
+	if projects == nil {
+		var err error
+		projects, err = s.opts.Projects(ctx)
 		if err != nil && ctx.Err() == nil {
 			s.log.Warn("codeindex: list projects", "error", err)
 		}
-		for _, p := range projects {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			rep, err := s.Check(ctx, p, repair)
-			switch {
-			case errors.Is(err, ErrLeased) || ctx.Err() != nil:
-			case err != nil:
-				s.log.Warn("codeindex: consistency check", "project", p, "error", err)
-			case !rep.Behind && !rep.Consistent:
-				var drifted []string
-				for _, l := range rep.Layers {
-					if !l.OK {
-						drifted = append(drifted, l.Layer)
-					}
+	}
+	for _, p := range projects {
+		if ctx.Err() != nil {
+			return nil
+		}
+		rep, err := s.Check(ctx, p, repair)
+		switch {
+		case ctx.Err() != nil:
+		case errors.Is(err, ErrLeased):
+			leased = append(leased, p)
+		case err != nil:
+			s.log.Warn("codeindex: consistency check", "project", p, "error", err)
+		case !rep.Behind && !rep.Consistent:
+			var drifted []string
+			for _, l := range rep.Layers {
+				if !l.OK {
+					drifted = append(drifted, l.Layer)
 				}
-				s.log.Warn("codeindex: graph drifted from the code store", "project", p, "layers", drifted, "repaired", rep.Repaired)
 			}
+			s.log.Warn("codeindex: graph drifted from the code store", "project", p, "layers", drifted, "repaired", rep.Repaired)
 		}
 	}
+	return leased
 }
 
 // LayerStatus is one layer of a graph as Status reports it.

@@ -109,7 +109,7 @@ func TestInitAppleRuntimeWritesTheScriptsAndTheAgent(t *testing.T) {
 
 // fakeContainer puts a `container` on PATH that logs its arguments, one
 // call per line, answers `inspect` with a running container whose address
-// depends on its name, and lists the data volume.
+// depends on its name, and lists the data volumes.
 func fakeContainer(t *testing.T) (binDir, logFile string) {
 	t.Helper()
 	binDir = t.TempDir()
@@ -126,7 +126,7 @@ case "$1" in
     echo '[{"status":{"state":"running","networks":[{"ipv4Address":"192.168.64.'$n'/24","network":"default"}]}}]'
     ;;
   volume)
-    [ "$2" = list ] && echo clued_mongo_data
+    [ "$2" = list ] && printf 'clued_mongo_data\nclued_falkordb_data\n'
     ;;
 esac
 exit 0
@@ -169,6 +169,7 @@ func TestUpAndDownScriptsDriveTheContainerCLI(t *testing.T) {
 		"system status\n",
 		"delete --force clued-mongo clued-falkordb clued-server clued-nginx\n",
 		"volume create clued_mongo_data\n",
+		"volume create clued_falkordb_data\n",
 		"run --detach --name clued-mongo --volume clued_mongo_data:/data/db " + DefaultMongoImage + "\n",
 		"exec clued-mongo mongosh --port 27017 --quiet --eval db.runCommand(\"ping\").ok\n",
 		"run --detach --name clued-server --user 0:0 --mount type=bind,source=" + opts.Dir + ",target=/etc/clued,readonly --env CLUED_SERVER_ADDR=0.0.0.0:8443 --env CLUED_SERVER_TOKENS=/etc/clued/tokens.json --env MIND_PALACE_CONFIG=/etc/clued/run/mind-palace.config.yaml --env CLUED_MONGO_URL=mongodb://192.168.64.3:27017 --env CLUED_DB_NAME=claude_sessions --env CLUED_SERVER_CODE_STORE=mongo --env-file " + opts.Dir + "/run/graph.env --env CLUED_SERVER_BEHIND_PROXY=true ghcr.io/robbiebyrd/clued-server:v9.9.9\n",
@@ -207,7 +208,7 @@ func TestUpAndDownScriptsDriveTheContainerCLI(t *testing.T) {
 	// down.sh removes the containers and keeps the data; --volumes deletes it.
 	os.Remove(logFile)
 	out, err = run(DownScript)
-	if err != nil || !strings.Contains(out, "is kept") {
+	if err != nil || !strings.Contains(out, "are kept") {
 		t.Fatalf("down.sh: %v\n%s", err, out)
 	}
 	calls, _ = os.ReadFile(logFile)
@@ -223,7 +224,7 @@ func TestUpAndDownScriptsDriveTheContainerCLI(t *testing.T) {
 		t.Fatalf("down.sh --volumes: %v\n%s", err, out)
 	}
 	calls, _ = os.ReadFile(logFile)
-	if !strings.Contains(string(calls), "volume delete clued_mongo_data\n") {
+	if !strings.Contains(string(calls), "volume delete clued_mongo_data\n") || !strings.Contains(string(calls), "volume delete clued_falkordb_data\n") {
 		t.Errorf("down.sh --volumes calls:\n%s", calls)
 	}
 	if out, err := run(DownScript, "--bogus"); err == nil || !strings.Contains(out, "usage: down.sh") {

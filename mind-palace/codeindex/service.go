@@ -35,6 +35,9 @@ const (
 	DefaultInterval   = 2 * time.Second
 	DefaultMaxBackoff = 5 * time.Minute
 	DefaultCacheSize  = 4096
+	// DefaultInstanceInterval is how often RunChecks asks the graph store
+	// for its instance (Options.Instance).
+	DefaultInstanceInterval = 10 * time.Second
 )
 
 // MinLease is the shortest lease New accepts: the keep-alive renews a lease
@@ -85,6 +88,17 @@ type Options struct {
 	Code func(ctx context.Context, project string) (code.Store, error)
 	// Graphs opens a project's graph by its namespace. Required.
 	Graphs codegraph.Opener
+	// Instance identifies the graph store's running instance
+	// (codegraph.Instancer): RunChecks checks every project as soon as it
+	// changes, since a restarted store may have lost its graphs. Nil means
+	// Graphs' own Instance when Graphs implements codegraph.Instancer
+	// (set it explicitly when Graphs is a wrapper that hides it), and no
+	// watching otherwise.
+	Instance func(ctx context.Context) (string, error)
+	// InstanceInterval is how often RunChecks calls Instance, and retries
+	// the projects a restart's checks found leased (default
+	// DefaultInstanceInterval).
+	InstanceInterval time.Duration
 	// Cursors holds the cursors and leases. Required.
 	Cursors Cursors
 	// Apply writes each batch's files. When nil the Service keeps the
@@ -168,6 +182,14 @@ func New(opts Options) (*Service, error) {
 	}
 	if opts.MaxBackoff <= 0 {
 		opts.MaxBackoff = DefaultMaxBackoff
+	}
+	if opts.Instance == nil {
+		if in, ok := opts.Graphs.(codegraph.Instancer); ok {
+			opts.Instance = in.Instance
+		}
+	}
+	if opts.InstanceInterval <= 0 {
+		opts.InstanceInterval = DefaultInstanceInterval
 	}
 	if opts.Holder == "" {
 		host, _ := os.Hostname()
