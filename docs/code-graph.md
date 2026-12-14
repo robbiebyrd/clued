@@ -65,8 +65,10 @@ client (code sync) ──► /api/v1/projects/{p}/code/   write-only code transp
 
 The graph is a **derived cache**. MongoDB's code store is the source of
 truth; any project's graph can be dropped and written again from it
-(`mind-palace server graph rebuild`), which is also why FalkorDB runs with
-persistence off and needs no backup.
+(`mind-palace server graph rebuild`), so FalkorDB needs no backup. It still
+persists its graphs (an append-only file on a volume): writing every graph
+again after each restart is slow for a large project, and the code tools
+answer from empty graphs until it finishes.
 
 ## Layers and views
 
@@ -539,7 +541,13 @@ takes longer than a lease period), and the cursor is saved after each batch.
 A write to the code transport wakes it at once, and it polls every 2 seconds
 otherwise. When FalkorDB cannot be reached it backs
 off (up to 5 minutes) and its cursor does not move. Every hour it also
-compares each project's graph with its current trees and repairs drift.
+compares each project's graph with its current trees and repairs drift. It
+does the same at once when it starts, and whenever FalkorDB's instance
+changes (its `run_id`, asked every 10 seconds and only once FalkorDB has
+finished loading its data): a FalkorDB that restarted without its data is
+written again within seconds, not within the hour. A project whose lease
+another turn held during that round is checked again every 10 seconds until
+its turn ends.
 
 The same work can be started by hand, beside a running server and against
 the same MongoDB and FalkorDB (they take the project's lease, so they never
@@ -572,17 +580,20 @@ next to the server and MongoDB, and turns the graph on:
 | File | Mode | Holds |
 |---|---|---|
 | `falkordb.password` | 0600 | FalkorDB's password: 32 random bytes as hex, generated once and kept on reruns (a hand-made one must be 16 or more letters and digits) |
-| `falkordb.env` | 0600 | FalkorDB's environment: `REDIS_ARGS=--requirepass … --save --appendonly no` (persistence off) and `REDISCLI_AUTH` for the health check |
+| `falkordb.env` | 0600 | FalkorDB's environment: `REDIS_ARGS=--requirepass … --save --appendonly yes --appendfsync everysec` (an append-only file fsynced every second, RDB snapshots off) and `REDISCLI_AUTH` for the health check |
 | `graph.env` | 0600 | The server's `CLUED_SERVER_GRAPH=redis://default:<password>@falkordb:6379` |
 
 The password never appears in the compose file, a command line or the
 `init` result (which says `"graph": "generated"` or `"kept"`). FalkorDB
 publishes no port and runs without its browser; the server waits for it to
 be healthy. Apple Containers get the same in `up.sh`, which renders
-`run/graph.env` with FalkorDB's address of that start. Since nothing is
-persisted, a restarted FalkorDB is empty; the server's hourly consistency
-check writes the graphs again from the code store, and `server graph
-rebuild` does it at once. See [server.md](server.md#the-code-graph).
+`run/graph.env` with FalkorDB's address of that start. FalkorDB keeps its
+graphs on the volume `clued_falkordb_data` (Compose names it
+`clued_clued_falkordb_data`), so a restart loses at most the last second of
+writes, which the server's next consistency check repairs. If the volume
+is lost, the server notices the new FalkorDB instance and writes every
+graph again from the code store; `server graph rebuild` does one project at
+once. See [server.md](server.md#the-code-graph).
 
 ## Evaluation
 

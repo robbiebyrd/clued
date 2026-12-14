@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -538,6 +539,123 @@ func TestRunChecksRepairsInTheBackground(t *testing.T) {
 	s, _ := New(Options{Code: e.svc.opts.Code, Graphs: e.graphs, Cursors: e.curs})
 	if err := s.RunChecks(e.ctx, time.Millisecond, false); err == nil {
 		t.Error("RunChecks without Projects succeeded")
+	}
+}
+
+// TestRunChecksAfterTheGraphStoreRestarts: with Options.Instance, RunChecks
+// checks every project when it starts and as soon as the store's instance
+// changes, not an interval later; never while the store answers an error
+// (down or loading); and again every InstanceInterval for the projects
+// that round found leased.
+func TestRunChecksAfterTheGraphStoreRestarts(t *testing.T) {
+	logs := &lockedLog{}
+	var instance atomic.Value // string; "" answers ErrUnavailable
+	instance.Store("first")
+	e := newApplyEnv(t, memgraph.New(), func(o *Options) {
+		o.Logger = slog.New(slog.NewTextHandler(logs, nil))
+		o.Instance = func(context.Context) (string, error) {
+			if id := instance.Load().(string); id != "" {
+				return id, nil
+			}
+			return "", codegraph.ErrUnavailable
+		}
+		o.InstanceInterval = 10 * time.Millisecond
+	})
+	e.svc.opts.Projects = func(context.Context) ([]string, error) { return []string{e.project}, nil }
+	lifecycleHistory(e)
+	want := dumpGraph(t, e.ctx, e.g)
+	consistent := func() bool {
+		rep, err := e.svc.Check(e.ctx, e.project, false)
+		return err == nil && rep.Consistent
+	}
+	waitFor := func(what string) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if consistent() {
+				return
+			}
+		}
+		t.Fatalf("%s: the graph was not repaired", what)
+	}
+
+	// Drift from before the start is repaired by the first round, an hour
+	// before the interval's.
+	if err := e.g.RemoveFile(e.ctx, "base", "a.go"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(e.ctx)
+	done := make(chan error, 1)
+	go func() { done <- e.svc.RunChecks(ctx, time.Hour, true) }()
+	waitFor("at start")
+
+	// A restart that lost the graph: nothing is written while the store is
+	// down or loading, everything once it serves its new instance.
+	instance.Store("")
+	if err := e.g.Drop(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if consistent() {
+		t.Fatal("the graph was written while the store answered an error")
+	}
+	instance.Store("second")
+	waitFor("after the restart")
+	if !strings.Contains(logs.String(), "the graph store restarted") {
+		t.Errorf("restart not logged: %s", logs.String())
+	}
+
+	// A project leased during the restart's round is checked again once
+	// its lease ends, with no further restart.
+	lease, _, err := e.curs.Acquire(e.ctx, e.project, "another-worker", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.g.Drop(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	instance.Store("third")
+	time.Sleep(50 * time.Millisecond)
+	if err := e.curs.Release(e.ctx, lease); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("after the lease ended")
+	diffDumps(t, "after the restarts", dumpGraph(t, e.ctx, e.g), want)
+
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Errorf("RunChecks = %v", err)
+	}
+}
+
+// instanceGraphs is an Opener that implements codegraph.Instancer.
+type instanceGraphs struct{ codegraph.Opener }
+
+func (instanceGraphs) Instance(context.Context) (string, error) { return "graphs", nil }
+
+// TestNewTakesTheInstanceOfGraphs: without Options.Instance, New uses the
+// Opener's Instance when it has one.
+func TestNewTakesTheInstanceOfGraphs(t *testing.T) {
+	opts := Options{Code: func(context.Context, string) (code.Store, error) { return nil, nil }, Cursors: NewMemCursors(nil)}
+	opts.Graphs = memgraph.New()
+	s, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.opts.Instance != nil {
+		t.Error("an Opener without Instance got one")
+	}
+	opts.Graphs = instanceGraphs{Opener: memgraph.New()}
+	if s, err = New(opts); err != nil {
+		t.Fatal(err)
+	}
+	if s.opts.Instance == nil {
+		t.Fatal("the Opener's Instance was not taken")
+	}
+	if id, err := s.opts.Instance(context.Background()); err != nil || id != "graphs" {
+		t.Errorf("Instance = %q, %v", id, err)
+	}
+	if s.opts.InstanceInterval != DefaultInstanceInterval {
+		t.Errorf("InstanceInterval = %v", s.opts.InstanceInterval)
 	}
 }
 

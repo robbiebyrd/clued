@@ -179,6 +179,9 @@ func TestUnavailable(t *testing.T) {
 	if err := o.Ping(ctx); !errors.Is(err, codegraph.ErrUnavailable) {
 		t.Errorf("Ping of a closed port: %v, want ErrUnavailable", err)
 	}
+	if _, err := o.Instance(ctx); !errors.Is(err, codegraph.ErrUnavailable) {
+		t.Errorf("Instance of a closed port: %v, want ErrUnavailable", err)
+	}
 	g, err := o.Open(ctx, "u0123456789abcdef__x")
 	if err != nil {
 		t.Fatal(err)
@@ -192,6 +195,34 @@ func TestUnavailable(t *testing.T) {
 	o.Close()
 	if _, err := o.Open(ctx, "u0123456789abcdef__x"); !errors.Is(err, codegraph.ErrUnavailable) {
 		t.Errorf("Open after Close: %v", err)
+	}
+}
+
+// TestInstance: the server's run_id, the same on every call to one
+// running server.
+func TestInstance(t *testing.T) {
+	o := newOpener(t)
+	defer o.Close()
+	ctx := context.Background()
+	a, err := o.Instance(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := o.Instance(ctx)
+	if err != nil || a != b || len(a) != 40 {
+		t.Errorf("Instance = %q then %q, %v; want one 40-character run_id", a, b, err)
+	}
+}
+
+func TestInfoField(t *testing.T) {
+	reply := "# Server\r\nredis_version:8.0.2\r\nrun_id:0123abcd\r\nloading:0\r\n"
+	for name, want := range map[string]string{"run_id": "0123abcd", "loading": "0", "redis_version": "8.0.2", "missing": "", "run": ""} {
+		if got := infoField(reply, name); got != want {
+			t.Errorf("infoField(%q) = %q, want %q", name, got, want)
+		}
+	}
+	if got := infoField(nil, "run_id"); got != "" {
+		t.Errorf("infoField of a nil reply = %q", got)
 	}
 }
 

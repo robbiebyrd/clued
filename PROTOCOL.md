@@ -2066,14 +2066,15 @@ Apple Containers; plus `stack.json` (the runtime and the commands),
 under `tls/` and the first token in `tokens.json`. The other runtime's
 files are removed. The stack runs a FalkorDB container for the code graph
 (`--falkordb-image`, default `falkordb/falkordb:v4.22.1`: no published
-port, no browser, persistence off) and the server with
+port, no browser, an append-only file on the volume `clued_falkordb_data`)
+and the server with
 `CLUED_SERVER_CODE_STORE=mongo` and `CLUED_SERVER_GRAPH` from `graph.env`,
 started once FalkorDB is healthy. Three files carry FalkorDB's password,
 all mode 0600 and never in the compose file, a command line or the result:
 `falkordb.password` (32 random bytes as hex, generated once and kept on
 reruns; a kept one must be 16 or more letters and digits, `BadRequest`
 otherwise), `falkordb.env` (`REDIS_ARGS=--requirepass <password> --save
---appendonly no` and `REDISCLI_AUTH=<password>` for the health check) and
+--appendonly yes --appendfsync everysec` and `REDISCLI_AUTH=<password>` for the health check) and
 `graph.env` (`CLUED_SERVER_GRAPH=redis://default:<password>@falkordb:6379`;
 `up.sh` renders `run/graph.env` with FalkorDB's address of that start). It
 prints `{"dir", "runtime", "compose_file" (compose only), "proxy", "port",
@@ -2122,8 +2123,9 @@ URL, `redis://[user:password@]host:port[/db]` (`rediss://` for TLS), or
 server then runs the indexer (`codeindex.Service`: each namespaced project's
 change log in batches of 500 under a one-minute lease and a cursor, woken by
 every commit to the code transport and polling every 2 s, parsed with
-`codeparse` and resolved per layer; an hourly consistency check that
-repairs drift) and serves the graph read routes (section 7.14). Cursors and
+`codeparse` and resolved per layer; a consistency check that repairs
+drift, hourly, at start and whenever FalkorDB's `run_id` changes, asked
+every 10 s once FalkorDB has loaded its data) and serves the graph read routes (section 7.14). Cursors and
 leases live in the session MongoDB's `code_index_cursors` under
 `--code-store mongo`, and parsed facts in its `code_parses` parse cache
 (30-day TTL after last use, shared with `graph rebuild` and `graph

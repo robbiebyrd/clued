@@ -52,6 +52,17 @@ type Opener interface {
 	Close() error
 }
 
+// Instancer is implemented by an Opener whose graphs live in a server of
+// their own, which can restart without the process that opens them.
+// Instance identifies the server's running instance: it changes on every
+// restart, and a restarted server may have come back without the graphs it
+// held (FalkorDB without persistence, or with its data lost). An adapter
+// answers ErrUnavailable while the server is down or still loading its
+// data, so a caller acts on a new instance only once it serves.
+type Instancer interface {
+	Instance(ctx context.Context) (string, error)
+}
+
 // keyRe matches a graph key: a namespace such as u0123456789abcdef__slug.
 var keyRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.\-]{0,254}$`)
 

@@ -82,7 +82,10 @@ type Opener struct {
 	locks map[string]*sync.Mutex
 }
 
-var _ codegraph.Opener = (*Opener)(nil)
+var (
+	_ codegraph.Opener    = (*Opener)(nil)
+	_ codegraph.Instancer = (*Opener)(nil)
+)
 
 // New returns an Opener for a FalkorDB URL: redis://[user:password@]host:port[/db],
 // or rediss:// for TLS. It does not connect; the first query does (see Ping).
@@ -158,6 +161,41 @@ func (o *Opener) Open(ctx context.Context, key string) (codegraph.Graph, error) 
 func (o *Opener) Ping(ctx context.Context) error {
 	_, err := o.do(ctx, "PING")
 	return err
+}
+
+// Instance implements codegraph.Instancer with the server's run_id (INFO
+// server), which Redis draws anew on every start. While the server loads
+// its persisted data (INFO persistence: loading:1) it answers
+// ErrUnavailable: its graphs are not all there yet.
+func (o *Opener) Instance(ctx context.Context) (string, error) {
+	reply, err := o.do(ctx, "INFO", "server")
+	if err != nil {
+		return "", err
+	}
+	id := infoField(reply, "run_id")
+	if id == "" {
+		return "", fmt.Errorf("falkor: INFO server has no run_id")
+	}
+	reply, err = o.do(ctx, "INFO", "persistence")
+	if err != nil {
+		return "", err
+	}
+	if infoField(reply, "loading") != "0" {
+		return "", fmt.Errorf("%w: falkordb is loading its data", codegraph.ErrUnavailable)
+	}
+	return id, nil
+}
+
+// infoField is the value of name in an INFO reply ("name:value" lines), or
+// "" when the reply is not a string or has no such line.
+func infoField(reply any, name string) string {
+	text, _ := reply.(string)
+	for line := range strings.SplitSeq(text, "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), name+":"); ok {
+			return v
+		}
+	}
+	return ""
 }
 
 // Close closes the pool's connections; graphs opened from it stop working.
