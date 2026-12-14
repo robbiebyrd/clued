@@ -10,6 +10,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/markdown"
 	"github.com/robbiebyrd/clued/mind-palace/model"
+	"github.com/robbiebyrd/clued/mind-palace/store"
 )
 
 // SetTitle changes the title and H1; the file keeps its slug unless renameFile.
@@ -63,8 +64,19 @@ func (s *Service) SetType(ctx context.Context, identifier, typ string) (*model.D
 	return s.save(ctx, d, "setType", events.ActionUpdated)
 }
 
+// forced marks ctx with store.WithForce when force is set, so a store that
+// enforces the workflow and claims itself (the clued server) is asked for
+// the same override the caller was granted here.
+func forced(ctx context.Context, force bool) context.Context {
+	if force {
+		return store.WithForce(ctx)
+	}
+	return ctx
+}
+
 // SetStatus moves the document through the workflow.
 func (s *Service) SetStatus(ctx context.Context, identifier, status string, force bool) (*model.Document, error) {
+	ctx = forced(ctx, force)
 	d, err := s.Resolve(ctx, identifier)
 	if err != nil {
 		return nil, err
@@ -202,6 +214,7 @@ func (s *Service) ClearEffort(ctx context.Context, identifier string) (*model.Do
 
 // PatchFrontMatter applies several field changes in one write.
 func (s *Service) PatchFrontMatter(ctx context.Context, identifier string, patch map[string]any, force bool) (*model.Document, error) {
+	ctx = forced(ctx, force)
 	d, err := s.Resolve(ctx, identifier)
 	if err != nil {
 		return nil, err

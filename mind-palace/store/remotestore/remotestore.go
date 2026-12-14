@@ -269,17 +269,33 @@ func (s *Store) Put(ctx context.Context, d *model.Document) error {
 	if d.ID() == "" {
 		return fmt.Errorf("remotestore: %s document has no id", d.Kind)
 	}
-	var header http.Header
-	if prev, ok := s.lastSeen(d.Kind, d.ID()); ok {
-		header = http.Header{"If-Match": {storeapi.ETag(prev)}}
-	}
+	prev, seen := s.lastSeen(d.Kind, d.ID())
+	header := putHeader(ctx, prev, seen)
 	if err := s.client.DoHeader(ctx, http.MethodPut, s.path(d.Kind, d.ID()), header, d, nil); err != nil {
 		return mapErr(err)
 	}
-	if header != nil {
+	if seen {
 		s.remember(d)
 	}
 	return nil
+}
+
+// putHeader is a document PUT's headers: If-Match with prevUpdated when
+// ifMatch is set, and storeapi.ForceHeader when ctx carries a forced write
+// (store.WithForce), so the server's own rules (the workflow, claims) give
+// way as the service's did. Nil when there is neither.
+func putHeader(ctx context.Context, prevUpdated string, ifMatch bool) http.Header {
+	var h http.Header
+	if ifMatch {
+		h = http.Header{"If-Match": {storeapi.ETag(prevUpdated)}}
+	}
+	if store.Forced(ctx) {
+		if h == nil {
+			h = http.Header{}
+		}
+		h.Set(storeapi.ForceHeader, "1")
+	}
+	return h
 }
 
 // PutIf writes d only while the server's copy has prevUpdated
@@ -292,7 +308,7 @@ func (s *Store) PutIf(ctx context.Context, d *model.Document, prevUpdated string
 	if err := checkKind(d.Kind); err != nil {
 		return err
 	}
-	header := http.Header{"If-Match": {storeapi.ETag(prevUpdated)}}
+	header := putHeader(ctx, prevUpdated, true)
 	if err := s.client.DoHeader(ctx, http.MethodPut, s.path(d.Kind, d.ID()), header, d, nil); err != nil {
 		return mapErr(err)
 	}

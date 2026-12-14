@@ -18,6 +18,25 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/model"
 )
 
+// forceKey marks a context whose writes were forced (WithForce).
+type forceKey struct{}
+
+// WithForce marks ctx as carrying a forced write: the service sets it when
+// a caller overrides one of its rules with force (a workflow transition, an
+// unfinished dependency, another assignee's claim). A store that enforces
+// such rules itself, the clued server behind remotestore, reads it with
+// Forced and asks for the same override (storeapi.ForceHeader); the other
+// stores persist what they are given and ignore it.
+func WithForce(ctx context.Context) context.Context {
+	return context.WithValue(ctx, forceKey{}, true)
+}
+
+// Forced reports whether ctx was marked with WithForce.
+func Forced(ctx context.Context) bool {
+	f, _ := ctx.Value(forceKey{}).(bool)
+	return f
+}
+
 // ErrNotFound is returned when a document or template does not exist in a store.
 var ErrNotFound = errors.New("not found")
 
