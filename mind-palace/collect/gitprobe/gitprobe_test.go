@@ -631,3 +631,27 @@ func TestRevisionsAreNotOptions(t *testing.T) {
 		t.Fatal("an option written as a revision created a file")
 	}
 }
+
+type errRunner struct{ err error }
+
+func (r errRunner) Run(context.Context, string, string, ...string) (string, error) {
+	return "", r.err
+}
+
+func TestHasBranch(t *testing.T) {
+	dir := newRepo(t)
+	p := Probe{Root: dir}
+	if ok, err := p.HasBranch(context.Background(), "main"); err != nil || !ok {
+		t.Fatalf("main: %v %v", ok, err)
+	}
+	if ok, err := p.HasBranch(context.Background(), "nope"); err != nil || ok {
+		t.Fatalf("nope: %v %v", ok, err)
+	}
+	if _, err := (Probe{Root: t.TempDir()}).HasBranch(context.Background(), "main"); !errors.Is(err, ErrNotRepo) {
+		t.Fatalf("not a repo: %v", err)
+	}
+	timeout := Probe{Root: dir, Runner: errRunner{fmt.Errorf("git: %w", context.DeadlineExceeded)}}
+	if _, err := timeout.HasBranch(context.Background(), "main"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("deadline: %v", err)
+	}
+}

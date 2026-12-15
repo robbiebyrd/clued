@@ -605,3 +605,84 @@ func TestATagNamedLikeTheDefaultBranchChangesNothing(t *testing.T) {
 		t.Fatalf("base log %d commits, diff stat %q", len(g.BaseLog), g.DiffStat)
 	}
 }
+
+// failingRunner runs git for real except for the commands whose arguments
+// contain every word of fail, which end in err.
+type failingRunner struct {
+	fail []string
+	err  error
+}
+
+func (f failingRunner) Run(ctx context.Context, dir, name string, args ...string) (string, error) {
+	if containsAll(args, f.fail) {
+		return "", f.err
+	}
+	return collect.ExecRunner{}.Run(ctx, dir, name, args...)
+}
+
+func containsAll(args, words []string) bool {
+	for _, w := range words {
+		found := false
+		for _, a := range args {
+			found = found || a == w
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+func TestGitSourceFailuresAreNotCachedAsEmpty(t *testing.T) {
+	root := newRepo(t)
+	timeout := fmt.Errorf("git: %w", context.DeadlineExceeded)
+	for _, c := range []struct {
+		name string
+		fail []string
+		err  error
+	}{
+		{"diff times out", []string{"diff"}, timeout},
+		{"base log times out", []string{"log", "refs/heads/main"}, timeout},
+		{"diff fails for real", []string{"diff"}, errors.New("git: fatal: bad object")},
+		{"base log fails for real", []string{"log", "refs/heads/main"}, errors.New("git: fatal: bad object")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			probe := &gitprobe.Probe{Root: root, Runner: failingRunner{c.fail, c.err}}
+			s, _ := New(Deps{Root: root, Git: probe}, Options{}).ByName("git")
+			if v, err := s.Collect(context.Background()); err == nil {
+				t.Fatalf("want an error, got %+v", v)
+			}
+		})
+	}
+}
+
+func TestDefaultBranchWithoutALocalRefIsEmptyAndFresh(t *testing.T) {
+	root := newRepo(t)
+	// origin/HEAD names "trunk", which exists only as a remote ref.
+	git(t, root, "update-ref", "refs/remotes/origin/trunk", "feat")
+	git(t, root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+	r := New(Deps{Root: root, Git: &gitprobe.Probe{Root: root}}, Options{})
+	g := collectOne(t, r, "git").(*ctxdata.Git)
+	if g.State != ctxdata.Fresh || g.DefaultBranch != "trunk" || len(g.BaseLog) != 0 || g.DiffStat != "" || len(g.HeadLog) != 3 {
+		t.Fatalf("git = %+v", g)
+	}
+}
+
+func TestStoreFingerprintsFollowNoStoreAndTheMissingPort(t *testing.T) {
+	sum := func(name string, d Deps, o Options) string {
+		t.Helper()
+		d.Root, d.ConfigDir = t.TempDir(), t.TempDir()
+		s, _ := New(d, o).ByName(name)
+		v, _ := s.Rule.Fingerprint(context.Background())
+		return v
+	}
+	for _, name := range []string{"session", "memory"} {
+		with := Deps{Sessions: &fakeSessions{}, Memory: &fakeMemory{}}
+		if sum(name, with, Options{}) == sum(name, with, Options{NoStore: true}) {
+			t.Errorf("%s: fingerprint ignores NoStore", name)
+		}
+		if sum(name, with, Options{}) == sum(name, Deps{}, Options{}) {
+			t.Errorf("%s: fingerprint ignores a missing port", name)
+		}
+	}
+}

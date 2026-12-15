@@ -116,8 +116,11 @@ type Source struct {
 	// nothing to read here, returns a Disabled value and a nil error; a
 	// failure is an error and no value.
 	Collect func(ctx context.Context) (ctxdata.Value, error)
-	// Sentinel is the text the prime report prints for the source when it
-	// could not be collected: err is the failure, or ErrBudget.
+	// Sentinel is the text for the source when it could not be collected:
+	// err is the failure, or ErrBudget. One source can feed several report
+	// sections, and a section may print its own fallback instead (the
+	// template prints Fallback("<section>") for LOG and DIFF-STAT when Git
+	// is not fresh).
 	Sentinel func(err error) string
 }
 

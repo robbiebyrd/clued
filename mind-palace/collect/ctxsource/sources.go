@@ -205,33 +205,41 @@ func gitSource(d Deps) Source {
 			if d.Git == nil {
 				return notRepo()
 			}
+			// The repository vanishing mid-collection is "not a repo" in
+			// every step; any other failure is the source's.
+			fail := func(err error) (ctxdata.Value, error) {
+				if errors.Is(err, gitprobe.ErrNotRepo) {
+					return notRepo()
+				}
+				return nil, err
+			}
 			g := &ctxdata.Git{}
 			// HEAD and the default branch are fully qualified, so a tag
 			// that bears the branch's name cannot change the answer.
 			head, err := d.Git.Commits(ctx, "HEAD", headLogCount)
-			if errors.Is(err, gitprobe.ErrNotRepo) {
-				return notRepo()
-			}
 			if err != nil {
-				return nil, err
+				return fail(err)
 			}
 			g.HeadLog = head
 			g.Origin, g.Branch = d.Git.Origin(ctx), d.Git.Branch(ctx)
 			if g.DefaultBranch = d.Git.DefaultBranch(ctx); g.DefaultBranch != "" {
-				ref := "refs/heads/" + g.DefaultBranch
 				// A default branch with no local branch (origin/HEAD names
 				// one that was never checked out) has no log and no diff, as
-				// it never had; a deadline is still a failure.
-				base, err := d.Git.Commits(ctx, ref, baseLogCount)
-				if err != nil && (ctx.Err() != nil || errors.Is(err, gitprobe.ErrNotRepo)) {
-					return nil, err
+				// it never had. Every other failure, a timeout included, is
+				// an error: nothing may cache an empty answer for it.
+				local, err := d.Git.HasBranch(ctx, g.DefaultBranch)
+				if err != nil {
+					return fail(err)
 				}
-				g.BaseLog = base
-				stat, err := d.Git.DiffStatAgainst(ctx, ref)
-				if err != nil && ctx.Err() != nil {
-					return nil, err
+				if local {
+					ref := "refs/heads/" + g.DefaultBranch
+					if g.BaseLog, err = d.Git.Commits(ctx, ref, baseLogCount); err != nil {
+						return fail(err)
+					}
+					if g.DiffStat, err = d.Git.DiffStatAgainst(ctx, ref); err != nil {
+						return fail(err)
+					}
 				}
-				g.DiffStat = stat
 			}
 			return fresh(g), nil
 		},
@@ -346,7 +354,7 @@ func sessionSource(d Deps, o Options) Source {
 	return Source{
 		Name: "session", Field: "Session",
 		Rule: Rule{MaxAge: sessionMaxAge, Fingerprint: func(context.Context) (string, bool) {
-			return fingerprint.Join(d.ServerURL, d.account()), true
+			return fingerprint.Join(strconv.FormatBool(o.NoStore || d.Sessions == nil), d.ServerURL, d.account()), true
 		}},
 		Timeout: d.storeTimeout(),
 		New:     func() ctxdata.Value { return &ctxdata.Session{} },
@@ -373,6 +381,7 @@ func memorySource(d Deps, o Options) Source {
 		Name: "memory", Field: "Memory", Warm: true,
 		Rule: Rule{MaxAge: memoryMaxAge, Fingerprint: func(context.Context) (string, bool) {
 			return fingerprint.Join(
+				strconv.FormatBool(o.NoStore || d.Memory == nil),
 				strconv.FormatBool(o.Compact),
 				strconv.Itoa(d.memoryBudget()),
 				d.ServerURL,

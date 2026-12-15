@@ -248,6 +248,21 @@ func (p Probe) DiffStatAgainst(ctx context.Context, base string) (string, error)
 	return out, nil
 }
 
+// HasBranch reports whether the local branch name exists. A repository
+// without it is false and no error; any other failure is an error.
+func (p Probe) HasBranch(ctx context.Context, name string) (bool, error) {
+	_, err := p.run(ctx, "rev-parse", "--verify", "--quiet", "--end-of-options", "refs/heads/"+name)
+	if err == nil {
+		return true, nil
+	}
+	err = p.typedErr(ctx, err)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && !isContextErr(err) && exit.ExitCode() == 1 {
+		return false, nil
+	}
+	return false, err
+}
+
 // Allowed reports whether args is a read-only git command: the first
 // argument must be an allowed subcommand and no argument may write a ref,
 // a file or redirect git to another repository.
