@@ -2,16 +2,14 @@ package prime
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net/http"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect"
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxsource"
 	"github.com/robbiebyrd/clued/mind-palace/collect/envprobe"
 	"github.com/robbiebyrd/clued/mind-palace/collect/fsprobe"
 	"github.com/robbiebyrd/clued/mind-palace/collect/ghprobe"
@@ -25,47 +23,24 @@ const DefaultBudget = 20 * time.Second
 
 // StoreTimeout bounds the SESSION lookup, connect included: a MongoDB that is
 // down must cost a sentinel line, not the whole budget.
-const StoreTimeout = 2 * time.Second
+const StoreTimeout = ctxsource.StoreTimeout
 
 // RemoteStoreTimeout bounds the same lookups when the store is a clued
 // server: every store call is an HTTPS round trip, so the local bound would
 // report a healthy server as unavailable.
-const RemoteStoreTimeout = 6 * time.Second
+const RemoteStoreTimeout = ctxsource.RemoteStoreTimeout
 
 // StoreFailure is the sentinel a SESSION or MEMORY lookup prints when the
 // store fails: collect.StoreUnavailable, followed by the cause when it is
 // one the user can act on (a lookup that ran out of time, a token the
 // server rejected or a project it refused).
-func StoreFailure(err error) string {
-	switch {
-	case errors.Is(err, context.DeadlineExceeded):
-		return collect.StoreUnavailable + " (timeout)"
-	case errors.Is(err, remote.ErrUnauthorized):
-		return collect.StoreUnavailable + " (unauthorized)"
-	case errors.Is(err, remote.ErrForbidden):
-		return collect.StoreUnavailable + " (forbidden)"
-	}
-	return collect.StoreUnavailable
-}
+func StoreFailure(err error) string { return ctxsource.StoreFailure(err) }
 
 const (
 	baseLogCount  = 15
 	headLogCount  = 10
 	planHeadLines = 100
-	healthTimeout = time.Second
 )
-
-// keyDocs are the documents the FILES section inlines, with their line caps.
-var keyDocs = []struct {
-	name     string
-	maxLines int
-}{
-	{"README.md", 80},
-	{"SPEC.md", 120},
-	{"CHANGELOG.md", 30},
-	{"AGENTS.md", 60},
-	{"CLAUDE.md", 60},
-}
 
 // Collector gathers the report. Nil probes and sources print their sentinel
 // instead of failing.
@@ -239,22 +214,20 @@ func (c *Collector) env(ctx context.Context, root string) string {
 
 // HostLine summarises a host without its ip or mac: hostname, username,
 // platform/arch and OS release.
-func HostLine(h session.HostInfo) string {
-	return fmt.Sprintf("%s %s %s/%s %s", orNone(h.Hostname), orNone(h.Username), h.Platform, h.Arch, orNone(h.OSRelease))
-}
+func HostLine(h session.HostInfo) string { return ctxsource.HostLine(h) }
 
 func (c *Collector) clued(ctx context.Context) string {
 	lines := []string{"config: " + orNone(c.ConfigPath)}
 	switch {
 	case c.Server != nil:
 		state := "unreachable"
-		if ServerHealthy(ctx, c.Server) {
+		if ctxsource.ServerHealthy(ctx, c.Server) {
 			state = "healthy"
 		}
 		lines = append(lines, fmt.Sprintf("server: %s (%s)", state, c.Server.BaseURL()))
 	case c.DaemonPort > 0:
 		state := "not running"
-		if DaemonHealthy(ctx, c.DaemonPort) {
+		if ctxsource.DaemonHealthy(ctx, c.DaemonPort) {
 			state = "healthy"
 		}
 		lines = append(lines, fmt.Sprintf("daemon: %s (port %d)", state, c.DaemonPort))
@@ -275,37 +248,20 @@ func namesOrNone(names []string) string {
 	return strings.Join(names, " ")
 }
 
-// DaemonHealthy reports whether the clued daemon answers GET /health on
-// 127.0.0.1:port within one second.
-func DaemonHealthy(ctx context.Context, port int) bool {
-	ctx, cancel := context.WithTimeout(ctx, healthTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:"+strconv.Itoa(port)+"/health", nil)
-	if err != nil {
-		return false
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return false
-	}
-	_ = resp.Body.Close()
-	return resp.StatusCode == http.StatusOK
-}
-
 func (c *Collector) files() string {
 	if c.FS == nil {
 		return collect.Fallback("FILES", nil)
 	}
 	var lines []string
-	for _, d := range keyDocs {
-		if c.FS.FileExists(d.name) != collect.Yes {
-			lines = append(lines, d.name+": no")
+	for _, d := range ctxsource.KeyDocs {
+		if c.FS.FileExists(d.Name) != collect.Yes {
+			lines = append(lines, d.Name+": no")
 			continue
 		}
-		total := collect.ParseLimit(c.FS.CountLines(d.name))
-		head := c.FS.FileHead(d.name, d.maxLines)
-		block := "--- " + d.name + " ---\n" + head
-		if more := total - d.maxLines; more > 0 {
+		total := collect.ParseLimit(c.FS.CountLines(d.Name))
+		head := c.FS.FileHead(d.Name, d.MaxLines)
+		block := "--- " + d.Name + " ---\n" + head
+		if more := total - d.MaxLines; more > 0 {
 			block += fmt.Sprintf("\n... (%d more lines)", more)
 		}
 		lines = append(lines, block)
@@ -479,7 +435,7 @@ func SessionBody(snap *SessionSnapshot) string {
 
 // DefaultMemoryBudget is the MEMORY section's token budget when the
 // collector names none.
-const DefaultMemoryBudget = 1500
+const DefaultMemoryBudget = ctxsource.DefaultMemoryBudget
 
 // MemoryHeader opens the MEMORY section: the notes are data about the
 // project, not instructions.
