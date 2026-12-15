@@ -47,16 +47,30 @@ const (
 // of them only format: none reads a file, runs a command or uses the network.
 func funcMap(now func() time.Time, section func(string) string) template.FuncMap {
 	m := render.Funcs()
+	// head and lineCount read the line breaks that end s as the end of the
+	// text, not as empty lines: head returns the first n lines without the
+	// line break after the last of them.
 	m["head"] = func(n int, s string) string {
 		if n <= 0 {
 			return ""
 		}
+		s = strings.TrimRight(s, "\n")
 		lines := strings.SplitAfter(s, "\n")
 		if len(lines) <= n {
 			return s
 		}
-		return strings.TrimRight(strings.Join(lines[:n], ""), "\n")
+		return strings.TrimSuffix(strings.Join(lines[:n], ""), "\n")
 	}
+	m["lineCount"] = func(s string) int {
+		s = strings.TrimRight(s, "\n")
+		if s == "" {
+			return 0
+		}
+		return strings.Count(s, "\n") + 1
+	}
+	m["sub"] = func(a, b int) int { return a - b }
+	m["sessionBody"] = sessionBody
+	m["memoryBody"] = MemoryBody
 	m["trunc"] = func(n int, s string) string {
 		if n <= 0 {
 			return ""

@@ -529,6 +529,11 @@ func TestFunctions(t *testing.T) {
 	cases := []struct{ body, want string }{
 		{`{{head 2 .Build.Text}}`, "a\nb"},
 		{`{{head 0 .Build.Text}}|`, "|"},
+		{`{{head 2 "a\n\n\nb"}}|`, "a\n|"},
+		{`{{head 5 "a\nb\n\n"}}|`, "a\nb|"},
+		{`{{head 2 "a\nb\n"}}|`, "a\nb|"},
+		{`{{lineCount "a\nb\n\n"}}|{{lineCount ""}}|{{lineCount "\n"}}|{{lineCount "a\n\nb"}}`, "2|0|0|3"},
+		{`{{sub 5 2}}|{{sub 1 3}}`, "3|-2"},
 		{`{{trunc 3 "héllo"}}`, "hél"},
 		{`{{trunc 30 "hi"}}`, "hi"},
 		{`{{default "none" ""}}|{{default "none" "x"}}|{{default 5 0}}`, "none|x|5"},
@@ -805,5 +810,23 @@ func TestRootTypesCoverTheRegistry(t *testing.T) {
 	}
 	if len(rootTypes) != len(reg)+1 { // Vars
 		t.Errorf("rootTypes has %d entries for %d sources", len(rootTypes), len(reg))
+	}
+}
+
+func TestPrimeFormatters(t *testing.T) {
+	snap := ctxdata.SessionSnapshot{SessionID: "s1", Model: "m", TopCommands: []string{"ls"}}
+	data := populated()
+	data["Session"] = fresh(ctxdata.Session{Found: true, SessionSnapshot: snap})
+	data["Memory"] = fresh(ctxdata.Memory{Items: []ctxdata.MemoryNote{{Kind: "memory-pinned", Text: "pin\n"}}})
+	r := doRender(t, &Template{Name: "t", Layer: LayerBuiltIn, Body: `{{sessionBody .Session}}|{{memoryBody .Memory.Items}}`}, data, nil, 0)
+	want := SessionBody(&snap) + "|" + MemoryHeader + "\nmemory-pinned\n  pin"
+	if r.Text != want {
+		t.Errorf("text = %q, want %q", r.Text, want)
+	}
+	data["Session"] = fresh(ctxdata.Session{})
+	data["Memory"] = fresh(ctxdata.Memory{})
+	r = doRender(t, &Template{Name: "t", Layer: LayerBuiltIn, Body: `{{sessionBody .Session}}|{{memoryBody .Memory.Items}}`}, data, nil, 0)
+	if r.Text != "none|none" {
+		t.Errorf("empty: text = %q", r.Text)
 	}
 }
