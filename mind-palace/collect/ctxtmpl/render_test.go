@@ -3,6 +3,7 @@ package ctxtmpl
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/collect"
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxsource"
 )
 
 var fixedNow = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
@@ -386,7 +388,7 @@ func TestRepositoryAllows(t *testing.T) {
 		`{{range .Worktree.Changed}}{{.}},{{end}}`,
 		`{{range .Git.HeadLog}}{{.SHA}}{{end}}{{range .Git.BaseLog}}{{.SHA}}{{end}}`,
 		`{{range .Stories.Items}}{{.ID}}{{end}}{{range .Plans.Items}}{{.ID}}{{end}}{{range .Memory.Items}}{{.Text}}{{end}}{{range .Files.Items}}{{.Name}}{{end}}`,
-		`{{range .Session.TopCommands}}{{.}}{{end}}{{range .Clued.DisabledEnrichers}}{{.}}{{end}}{{range .Vars}}{{.}}{{end}}`,
+		`{{range .Session.TopCommands}}{{.}}{{end}}{{range .Clued.DisabledEnrichers}}{{.}}{{end}}`,
 		`{{$l := .Git.HeadLog}}{{range $l}}{{.SHA}}{{end}}`,
 		`{{range $i, $c := .Git.HeadLog}}{{$i}}{{$c.SHA}}{{end}}`,
 		`{{range .Stories.Items}}{{range $.Plans.Items}}{{range $.Git.HeadLog}}x{{end}}{{end}}{{end}}`,
@@ -546,5 +548,111 @@ func TestPureFunctions(t *testing.T) {
 		if _, err := (&Template{Name: "t", Body: `{{` + name + ` "x"}}`}).Uses(allFields); err == nil {
 			t.Errorf("function %q must not exist", name)
 		}
+	}
+}
+
+func TestRepositoryVarsAreCapped(t *testing.T) {
+	vars := map[string]string{}
+	for i := 0; i < 5000; i++ {
+		vars[fmt.Sprintf("k%05d", i)] = "v"
+	}
+	tp := repo(`{{len .Vars}}`)
+	tp.Vars = vars
+	done := make(chan Result, 1)
+	go func() { done <- doRender(t, tp, populated(), nil, 0) }()
+	select {
+	case r := <-done:
+		if r.Text != "200" {
+			t.Errorf("exposed %q vars", r.Text)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("still running")
+	}
+	// The caller's variables count too.
+	tp = repo(`{{len .Vars}}`)
+	if r := doRender(t, tp, populated(), vars, 0); r.Text != "200" {
+		t.Errorf("exposed %q caller vars", r.Text)
+	}
+	// A trusted template sees them all.
+	u := &Template{Name: "t", Layer: LayerUser, Body: `{{len .Vars}}`, Vars: vars}
+	if r := doRender(t, u, populated(), nil, 0); r.Text != "5000" {
+		t.Errorf("user layer sees %q vars", r.Text)
+	}
+}
+
+func TestUnknownSourceRangedChainIsAlwaysAList(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{{if false}}`)
+	for i := 0; i < 3000; i++ {
+		fmt.Fprintf(&b, `{{.R.M.k%d}}`, i)
+	}
+	b.WriteString(`{{end}}{{range .R.M}}{{range $.R.M}}{{range $.R.M}}x{{end}}{{end}}{{end}}`)
+	done := make(chan error, 1)
+	go func() {
+		_, err := repo(b.String()).Render(context.Background(), populated(), nil, 0)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("err = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("still running")
+	}
+}
+
+func TestRepositoryRefusesMethodCallsWithArguments(t *testing.T) {
+	nested := `{{.Git.CollectedAt.Format (.Git.CollectedAt.Format (.Git.CollectedAt.Format "2006"))}}`
+	for name, body := range map[string]string{
+		"nested":   nested,
+		"variable": `{{$t := .Git.CollectedAt}}{{$t.Format "2006"}}`,
+		"piped":    `{{"2006" | .Git.CollectedAt.Format}}`,
+		"with":     `{{with .Git.CollectedAt}}{{.Format "2006"}}{{end}}`,
+	} {
+		_, err := repo(body).Render(context.Background(), populated(), nil, 0)
+		if err == nil || !strings.Contains(err.Error(), `"mine"`) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	for _, layer := range []string{LayerBuiltIn, LayerUser} {
+		tp := &Template{Name: "t", Layer: layer, Body: `{{.Git.CollectedAt.Format "2006"}}`}
+		if r, err := tp.Render(context.Background(), populated(), nil, 0); err != nil || r.Text != "2026" {
+			t.Errorf("%s: %q %v", layer, r.Text, err)
+		}
+	}
+	// Methods without arguments, and functions, stay.
+	if _, err := repo(`{{.Git.CollectedAt.IsZero}}{{.Git.Branch | trunc 3}}{{age .Git.CollectedAt}}`).Render(context.Background(), populated(), nil, 0); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestTrustedLayersSeeWholeLists(t *testing.T) {
+	var items []ctxdata.DocSummary
+	for i := 0; i < 5000; i++ {
+		items = append(items, ctxdata.DocSummary{ID: fmt.Sprint(i)})
+	}
+	data := populated()
+	data["Stories"] = fresh(ctxdata.Stories{Items: items})
+	for _, layer := range []string{LayerBuiltIn, LayerUser} {
+		r := doRender(t, &Template{Name: "t", Layer: layer, Body: `{{len .Stories.Items}}`}, data, nil, 0)
+		if r.Text != "5000" {
+			t.Errorf("%s sees %q", layer, r.Text)
+		}
+	}
+}
+
+func TestRootTypesCoverTheRegistry(t *testing.T) {
+	reg := ctxsource.New(ctxsource.Deps{}, ctxsource.Options{})
+	for _, s := range reg {
+		if _, ok := rootTypes[s.Field]; !ok {
+			t.Errorf("source %q (field %q) has no entry in rootTypes", s.Name, s.Field)
+		}
+		if v := s.New(); reflect.TypeOf(v).Elem() != rootTypes[s.Field] {
+			t.Errorf("field %q: rootTypes has %v, the source returns %T", s.Field, rootTypes[s.Field], v)
+		}
+	}
+	if len(rootTypes) != len(reg)+1 { // Vars
+		t.Errorf("rootTypes has %d entries for %d sources", len(rootTypes), len(reg))
 	}
 }

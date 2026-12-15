@@ -99,9 +99,9 @@ func funcMap(now func() time.Time, section func(string) string) template.FuncMap
 	// The builtins that make strings are replaced so none can grow one past
 	// maxOutput; a FuncMap entry takes precedence over a builtin. A result is
 	// checked after the call, except where the size is known before
-	// (join, heading, printf widths). Methods of data (a time's Format) are
-	// not checked: their output is bounded by a small multiple of an argument
-	// that is itself a checked string.
+	// (join, heading, printf widths). Methods of data are not checked: a
+	// repository template may not call one with arguments, and a trusted
+	// template is the user's own.
 	m["print"] = fmt.Sprint
 	m["println"] = fmt.Sprintln
 	m["printf"] = func(format string, args ...any) (string, error) {
@@ -238,7 +238,7 @@ func (t *Template) Render(ctx context.Context, data map[string]ctxdata.Value, va
 	root := map[string]any{}
 	missing := map[string]string{} // lower-case name -> error, for sources the footer names
 	for f, v := range data {
-		root[f] = exposed(v)
+		root[f] = exposed(v, t.strict())
 	}
 	var down []string
 	for _, f := range dedupe(used) {
@@ -265,6 +265,16 @@ func (t *Template) Render(ctx context.Context, data map[string]ctxdata.Value, va
 	}
 	for k, v := range vars {
 		allVars[k] = v
+	}
+	if t.strict() && len(allVars) > maxListLen {
+		keys := make([]string, 0, len(allVars))
+		for k := range allVars {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys[maxListLen:] {
+			delete(allVars, k)
+		}
 	}
 	root[varsField] = allVars
 
@@ -336,12 +346,15 @@ func errorOf(v ctxdata.Value) string {
 
 // exposed is what a template sees of a source: the value when it is fresh,
 // otherwise an empty value of the same type that carries the Meta only.
-func exposed(v ctxdata.Value) any {
+func exposed(v ctxdata.Value, strict bool) any {
 	if v == nil {
 		return map[string]any{"State": string(ctxdata.Unavailable)}
 	}
 	if v.Info().State == ctxdata.Fresh {
-		return capLists(v)
+		if strict {
+			return capLists(v)
+		}
+		return v
 	}
 	meta := *v.Info()
 	if meta.State == "" {
@@ -359,7 +372,9 @@ func exposed(v ctxdata.Value) any {
 
 // unknownStub is what a template sees of a source this binary does not know:
 // unavailable, with an empty list at Items and at every chain a range
-// iterates, and an empty string at every other field chain the body reads.
+// iterates (always a list, so what a range runs over is never a map built
+// from the body's own reads; a read beneath such a chain fails the render),
+// and an empty string at every other field chain the body reads.
 // A comparison against another type (gt .X.Count 3) still fails, as the
 // type of a field of an unknown source is not known.
 func unknownStub(chains, ranges [][]string) map[string]any {
@@ -385,9 +400,7 @@ func unknownStub(chains, ranges [][]string) map[string]any {
 		cur, ok := m, len(c) > 0
 		for i := 0; ok && i < len(c); i++ {
 			if i == len(c)-1 {
-				if sub, isMap := cur[c[i]].(map[string]any); !isMap || len(sub) == 0 {
-					cur[c[i]] = []any{}
-				}
+				cur[c[i]] = []any{}
 				break
 			}
 			cur, ok = cur[c[i]].(map[string]any)
@@ -399,8 +412,9 @@ func unknownStub(chains, ranges [][]string) map[string]any {
 	return m
 }
 
-// maxListLen is how many entries of a list a template sees: three nested
-// ranges then run at most 200^3 times. A list shown whole is shorter.
+// maxListLen is how many entries of a list (or of the variables) a repository
+// template sees (trusted templates see them all): three nested ranges then
+// run at most 200^3 times.
 const maxListLen = 200
 
 // capLists returns v, or a copy of it whose lists are cut to maxListLen; the

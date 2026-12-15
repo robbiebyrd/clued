@@ -353,7 +353,20 @@ func (w *walker) pipe(p *tparse.PipeNode, dot val, declare bool) val {
 	}
 	var out val
 	single := len(p.Cmds) == 1 && len(p.Cmds[0].Args) == 1
-	for _, c := range p.Cmds {
+	for ci, c := range p.Cmds {
+		if w.strict && len(c.Args) > 0 && (len(c.Args) > 1 || ci > 0) {
+			// A field, chain or variable path that takes arguments is a method
+			// of the data being called; nesting such calls (a time's Format)
+			// grows a string without any check.
+			switch f := c.Args[0].(type) {
+			case *tparse.FieldNode, *tparse.ChainNode:
+				w.fail("methods of data may not be called with arguments")
+			case *tparse.VariableNode:
+				if len(f.Ident) > 1 {
+					w.fail("methods of data may not be called with arguments")
+				}
+			}
+		}
 		for _, a := range c.Args {
 			v := w.arg(a, dot)
 			if single {
