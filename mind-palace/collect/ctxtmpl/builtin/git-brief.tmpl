@@ -3,10 +3,13 @@ description: Branch, working tree, pull request and recent commits
 maxChars: 1500
 sources: [git, worktree, pr]
 ---
-branch: {{.Git.Branch}}
-{{if .Worktree.Clean}}working tree: clean{{else}}changed files:
-{{range .Worktree.Changed}}  {{.}}
-{{end}}{{end}}pr: {{.PR.Title}}
-recent commits:
-{{range .Git.HeadLog}}  {{.SHA}} {{.Subject}}
-{{end}}
+branch: {{if .Git.Branch}}{{.Git.Branch}}{{else if eq .Git.State "fresh"}}(detached HEAD){{else}}unknown{{end}}
+{{if eq .Worktree.State "fresh"}}{{if .Worktree.Clean}}working tree: clean
+{{else}}changed files:
+{{range $i, $f := .Worktree.Changed}}{{if lt $i 20}}  {{$f}}
+{{end}}{{end}}{{if gt (len .Worktree.Changed) 20}}  … (more files changed)
+{{end}}{{end}}{{end}}{{if eq .PR.State "fresh"}}pr: {{if .PR.Number}}#{{.PR.Number}} {{.PR.Title}}{{else}}none{{end}}
+{{else if eq .PR.State "unavailable"}}pr: unavailable
+{{end}}{{if .Git.HeadLog}}recent commits:
+{{range $i, $c := .Git.HeadLog}}{{if lt $i 5}}  {{$c.SHA}} {{$c.Subject}}
+{{end}}{{end}}{{end}}

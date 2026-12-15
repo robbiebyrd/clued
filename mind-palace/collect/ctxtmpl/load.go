@@ -52,6 +52,15 @@ type Template struct {
 	Sources                  []string
 	HandlesUnavailable       bool
 	Body                     string
+	// Now is the clock the age function reads; nil is time.Now.
+	Now func() time.Time
+}
+
+func (t *Template) now() time.Time {
+	if t.Now != nil {
+		return t.Now()
+	}
+	return time.Now()
 }
 
 // Info describes one template file for listings. Ignored says why a file is

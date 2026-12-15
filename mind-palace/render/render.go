@@ -217,6 +217,16 @@ var funcs = template.FuncMap{
 	"dimensionTitle":  dimensionTitle,
 }
 
+// Funcs returns a copy of the template functions the plan templates use, for
+// other template sets that share them. All of them only format.
+func Funcs() template.FuncMap {
+	out := make(template.FuncMap, len(funcs))
+	for k, v := range funcs {
+		out[k] = v
+	}
+	return out
+}
+
 // Compile parses a template text.
 func Compile(id, text string) (*template.Template, error) {
 	return template.New(id).Funcs(funcs).Option("missingkey=zero").Parse(text)

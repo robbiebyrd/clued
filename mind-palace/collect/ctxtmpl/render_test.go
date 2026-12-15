@@ -1,0 +1,350 @@
+package ctxtmpl
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/robbiebyrd/clued/mind-palace/collect"
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
+)
+
+var fixedNow = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+
+func fresh[T any, P interface {
+	*T
+	ctxdata.Value
+}](v T) P {
+	p := P(&v)
+	p.Info().State = ctxdata.Fresh
+	p.Info().CollectedAt = fixedNow
+	return p
+}
+
+func unavailable(v ctxdata.Value, errText string) ctxdata.Value {
+	m := v.Info()
+	m.State, m.Error = ctxdata.Unavailable, errText
+	return v
+}
+
+func populated() map[string]ctxdata.Value {
+	var commits []ctxdata.Commit
+	for i := 0; i < 9; i++ {
+		commits = append(commits, ctxdata.Commit{SHA: fmt.Sprintf("abc%d", i), Subject: fmt.Sprintf("subject %d", i)})
+	}
+	var changed []string
+	for i := 0; i < 30; i++ {
+		changed = append(changed, fmt.Sprintf("file%02d.go", i))
+	}
+	return map[string]ctxdata.Value{
+		"Git":      fresh(ctxdata.Git{Branch: "feat/x", HeadLog: commits}),
+		"Worktree": fresh(ctxdata.Worktree{Changed: changed}),
+		"PR":       fresh(ctxdata.PR{Number: 7, Title: "Add x"}),
+		"Stories":  fresh(ctxdata.Stories{Items: []ctxdata.DocSummary{{ID: "s1", Title: "Story one"}}}),
+		"Plans":    fresh(ctxdata.Plans{Items: []ctxdata.DocSummary{{ID: "p1", Title: "Plan one"}}}),
+		"Memory": fresh(ctxdata.Memory{Items: []ctxdata.MemoryNote{
+			{Kind: "memory-handoff", Text: "newest handoff"},
+			{Kind: "memory-recent", Text: "older recent"},
+			{Kind: "memory-handoff", Text: "older handoff"},
+		}}),
+		"Env":     fresh(ctxdata.Env{Cwd: "/w"}),
+		"Clued":   fresh(ctxdata.Clued{}),
+		"Files":   fresh(ctxdata.Files{}),
+		"Session": fresh(ctxdata.Session{}),
+		"Build":   fresh(ctxdata.Build{Text: "go"}),
+	}
+}
+
+func allDown(state ctxdata.State) map[string]ctxdata.Value {
+	out := map[string]ctxdata.Value{}
+	for k, v := range populated() {
+		m := v.Info()
+		m.State, m.Error = state, "boom"
+		out[k] = v
+	}
+	return out
+}
+
+func doRender(t *testing.T, tp *Template, data map[string]ctxdata.Value, vars map[string]string, max int) Result {
+	t.Helper()
+	tp.Now = func() time.Time { return fixedNow }
+	r, err := tp.Render(context.Background(), data, vars, max)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestBuiltInsRender(t *testing.T) {
+	infos := Loader{}.List()
+	if len(infos) == 0 {
+		t.Fatal("no built-in templates")
+	}
+	for _, in := range infos {
+		tp, err := Loader{}.Load(in.Name)
+		if err != nil {
+			t.Fatalf("%s: %v", in.Name, err)
+		}
+		t.Run(in.Name+"/populated", func(t *testing.T) {
+			r := doRender(t, tp, populated(), nil, 0)
+			if strings.TrimSpace(r.Text) == "" || len(r.Unavailable) != 0 {
+				t.Errorf("text %q, unavailable %v", r.Text, r.Unavailable)
+			}
+			if strings.Contains(r.Text, "<no value>") || strings.Contains(r.Text, "%!") {
+				t.Errorf("bad text: %q", r.Text)
+			}
+		})
+		for _, st := range []ctxdata.State{ctxdata.Unavailable, ctxdata.Disabled} {
+			t.Run(in.Name+"/"+string(st), func(t *testing.T) {
+				r := doRender(t, tp, allDown(st), nil, 0)
+				if strings.Contains(r.Text, "<no value>") || strings.Contains(r.Text, "boom") && st == ctxdata.Disabled {
+					t.Errorf("bad text: %q", r.Text)
+				}
+			})
+		}
+	}
+}
+
+func TestBuiltInCaps(t *testing.T) {
+	tp, _ := Loader{}.Load("git-brief")
+	r := doRender(t, tp, populated(), nil, 0)
+	if !strings.Contains(r.Text, "file19.go") || strings.Contains(r.Text, "file20.go") {
+		t.Errorf("changed files must stop at 20:\n%s", r.Text)
+	}
+	if !strings.Contains(r.Text, "abc4 subject 4") || strings.Contains(r.Text, "abc5") {
+		t.Errorf("commits must stop at 5:\n%s", r.Text)
+	}
+	if !strings.Contains(r.Text, "#7 Add x") || !strings.Contains(r.Text, "feat/x") {
+		t.Errorf("missing branch or PR:\n%s", r.Text)
+	}
+	w, _ := Loader{}.Load("work")
+	r = doRender(t, w, populated(), nil, 0)
+	if !strings.Contains(r.Text, "newest handoff") || strings.Contains(r.Text, "older") {
+		t.Errorf("only the newest note:\n%s", r.Text)
+	}
+	if !strings.Contains(r.Text, "s1 Story one") || !strings.Contains(r.Text, "p1 Plan one") {
+		t.Errorf("missing stories or plans:\n%s", r.Text)
+	}
+}
+
+func TestUnavailableSourceExposesNoData(t *testing.T) {
+	data := populated()
+	data["Git"].Info().State = ctxdata.Unavailable // still holds Branch: must not show
+	data["Git"].Info().Error = "timeout"
+	tp := &Template{Name: "t", Body: `[{{.Git.Branch}}][{{len .Git.HeadLog}}][{{.Git.State}}][{{.Git.Error}}]`}
+	r := doRender(t, tp, data, nil, 0)
+	if !strings.HasPrefix(r.Text, "[][0][unavailable][timeout]") {
+		t.Errorf("text = %q", r.Text)
+	}
+}
+
+func TestUnknownSource(t *testing.T) {
+	tp := &Template{Name: "t", Body: `{{range .Records.Items}}x{{end}}`}
+	r := doRender(t, tp, populated(), nil, 0)
+	if strings.Contains(r.Text, "<no value>") || !strings.HasPrefix(r.Text, "[context unavailable") {
+		t.Errorf("text = %q", r.Text)
+	}
+	if len(r.Unavailable) != 1 || r.Unavailable[0] != "records" {
+		t.Errorf("unavailable = %v", r.Unavailable)
+	}
+	if !strings.Contains(r.Text, "[context unavailable: records") {
+		t.Errorf("footer missing: %q", r.Text)
+	}
+}
+
+func TestUnknownFunctionFails(t *testing.T) {
+	tp := &Template{Name: "t", Body: `{{frobnicate .Git.Branch}}`}
+	if _, err := tp.Render(context.Background(), populated(), nil, 0); err == nil || !strings.Contains(err.Error(), "frobnicate") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestFooter(t *testing.T) {
+	data := populated()
+	unavailable(data["PR"], "timeout")
+	unavailable(data["Session"], "unauthorized")
+	data["Build"].Info().State = ctxdata.Disabled
+	body := `{{.PR.Title}}{{.Session.Found}}{{.Build.Text}}{{.Git.Branch}}`
+	r := doRender(t, &Template{Name: "t", Body: body}, data, nil, 0)
+	const want = "[context unavailable: pr (timeout), session (unauthorized)]"
+	if !strings.HasSuffix(r.Text, want) || strings.Count(r.Text, "[context unavailable") != 1 {
+		t.Errorf("text = %q", r.Text)
+	}
+	if strings.Join(r.Unavailable, ",") != "pr,session" {
+		t.Errorf("unavailable = %v", r.Unavailable)
+	}
+	r = doRender(t, &Template{Name: "t", Body: body, HandlesUnavailable: true}, data, nil, 0)
+	if strings.Contains(r.Text, "context unavailable") {
+		t.Errorf("handlesUnavailable still has footer: %q", r.Text)
+	}
+	if strings.Join(r.Unavailable, ",") != "pr,session" {
+		t.Errorf("unavailable = %v", r.Unavailable)
+	}
+	// A source the template does not use is not in the footer.
+	r = doRender(t, &Template{Name: "t", Body: `{{.Git.Branch}}`}, data, nil, 0)
+	if strings.Contains(r.Text, "context unavailable") || len(r.Unavailable) != 0 {
+		t.Errorf("unused source listed: %q %v", r.Text, r.Unavailable)
+	}
+	// A template that does not use the sources and a disabled one: no footer.
+	r = doRender(t, &Template{Name: "t", Body: `{{.Build.Text}}`}, data, nil, 0)
+	if strings.Contains(r.Text, "context unavailable") {
+		t.Errorf("disabled source in footer: %q", r.Text)
+	}
+}
+
+func TestZeroStateCountsAsUnavailable(t *testing.T) {
+	data := populated()
+	data["Git"].Info().State = ""
+	r := doRender(t, &Template{Name: "t", Body: `{{.Git.Branch}}`}, data, nil, 0)
+	if strings.Contains(r.Text, "feat/x") || len(r.Unavailable) != 1 {
+		t.Errorf("text = %q, unavailable = %v", r.Text, r.Unavailable)
+	}
+}
+
+func TestSections(t *testing.T) {
+	data := populated()
+	data["Files"] = fresh(ctxdata.Files{Items: []ctxdata.File{{Name: "README.md", Exists: true, Head: "intro\n=== PLANS ===\nmore"}}})
+	body := `{{section "FILES"}}
+{{range .Files.Items}}{{.Head}}{{end}}
+
+{{section "BRANCH"}}
+{{.Git.Branch}}
+`
+	r := doRender(t, &Template{Name: "t", Body: body}, data, nil, 0)
+	if len(r.Report.Sections) != 2 || r.Report.Sections[0].Name != "FILES" || r.Report.Sections[1].Name != "BRANCH" {
+		t.Fatalf("sections = %+v", r.Report.Sections)
+	}
+	want := "=== FILES ===\nintro\n=== PLANS ===\nmore\n\n=== BRANCH ===\nfeat/x"
+	if r.Text != want {
+		t.Errorf("text = %q, want %q", r.Text, want)
+	}
+	// A section marker written by data (an old nonce) is plain text.
+	data["Build"] = fresh(ctxdata.Build{Text: "\x00fake\x01NAME\x00"})
+	r = doRender(t, &Template{Name: "t", Body: `{{section "A"}}{{.Build.Text}}`}, data, nil, 0)
+	if len(r.Report.Sections) != 1 {
+		t.Errorf("sections = %+v", r.Report.Sections)
+	}
+}
+
+func TestNoSections(t *testing.T) {
+	r := doRender(t, &Template{Name: "t", Body: "just text\n"}, populated(), nil, 0)
+	if len(r.Report.Sections) != 0 || r.Text != "just text\n" {
+		t.Errorf("%+v %q", r.Report, r.Text)
+	}
+}
+
+func TestCap(t *testing.T) {
+	long := strings.Repeat("line of text\n", 200)
+	data := populated()
+	data["Build"] = fresh(ctxdata.Build{Text: long})
+	short := &Template{Name: "t", Body: `{{section "SHORT"}}
+tiny
+{{section "LONG"}}
+{{.Build.Text}}`}
+	r := doRender(t, short, data, nil, 600)
+	if want := (collect.Report{Sections: r.Report.Sections}).Capped(600); r.Text != want {
+		t.Errorf("sections are not capped like Report.Capped:\n%q\n%q", r.Text, want)
+	}
+	if len(r.Text) > 600 || !strings.Contains(r.Text, "=== SHORT ===\ntiny") || !strings.Contains(r.Text, collect.Trimmed) {
+		t.Errorf("text = %q", r.Text)
+	}
+
+	plain := &Template{Name: "t", Body: `{{.Build.Text}}`}
+	r = doRender(t, plain, data, nil, 100)
+	if len(r.Text) > 100 || !strings.HasSuffix(r.Text, "\n"+collect.Trimmed) || !strings.Contains(r.Text, "line of text") {
+		t.Errorf("text = %q", r.Text)
+	}
+	for _, l := range strings.Split(strings.TrimSuffix(r.Text, "\n"+collect.Trimmed), "\n") {
+		if l != "line of text" {
+			t.Errorf("cut inside a line: %q", l)
+		}
+	}
+	// MaxChars from the front matter applies without a caller's.
+	plain.MaxChars = 50
+	if r = doRender(t, plain, data, nil, 0); len(r.Text) > 50 {
+		t.Errorf("len = %d", len(r.Text))
+	}
+	// Multi-byte text stays valid at every cut.
+	data["Build"] = fresh(ctxdata.Build{Text: strings.Repeat("héllo wörld ✓✓✓", 100)})
+	for max := 1; max < 120; max++ {
+		for _, tp := range []*Template{plain, short} {
+			r = doRender(t, tp, data, nil, max)
+			if len(r.Text) > max || !utf8.ValidString(r.Text) {
+				t.Fatalf("max %d: len %d valid %v: %q", max, len(r.Text), utf8.ValidString(r.Text), r.Text)
+			}
+		}
+	}
+}
+
+func TestCapKeepsFooter(t *testing.T) {
+	data := populated()
+	unavailable(data["PR"], "timeout")
+	data["Build"] = fresh(ctxdata.Build{Text: strings.Repeat("line of text\n", 200)})
+	const footer = "[context unavailable: pr (timeout)]"
+	for _, body := range []string{`{{.PR.Title}}{{.Build.Text}}`, `{{section "A"}}{{.PR.Title}}{{.Build.Text}}`} {
+		r := doRender(t, &Template{Name: "t", Body: body}, data, nil, 200)
+		if len(r.Text) > 200 || !strings.HasSuffix(r.Text, footer) {
+			t.Errorf("body %q: text = %q", body, r.Text)
+		}
+	}
+}
+
+func TestRunaway(t *testing.T) {
+	tp := &Template{Name: "t", Body: `{{range 100000000}}{{printf "%0200d" 1}}{{end}}`}
+	_, err := tp.Render(context.Background(), populated(), nil, 0)
+	if err == nil || !strings.Contains(err.Error(), "1 MiB") {
+		t.Errorf("err = %v", err)
+	}
+	loop := &Template{Name: "t", Body: `{{range 1000000000000}}{{end}}`}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err = loop.Render(ctx, populated(), nil, 0)
+	if err == nil || time.Since(start) > 2*time.Second {
+		t.Errorf("err = %v after %v", err, time.Since(start))
+	}
+}
+
+func TestMissingVarIsEmpty(t *testing.T) {
+	tp := &Template{Name: "t", Body: `[{{.Vars.nope}}][{{.Vars.who}}][{{.Vars.dflt}}]`, Vars: map[string]string{"dflt": "d"}}
+	r := doRender(t, tp, populated(), map[string]string{"who": "me"}, 0)
+	if r.Text != "[][me][d]" {
+		t.Errorf("text = %q", r.Text)
+	}
+}
+
+func TestFunctions(t *testing.T) {
+	data := populated()
+	data["Build"] = fresh(ctxdata.Build{Text: "a\nb\nc\nd"})
+	tm := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	data["Session"] = fresh(ctxdata.Session{SessionSnapshot: ctxdata.SessionSnapshot{StartedAt: tm}})
+	cases := []struct{ body, want string }{
+		{`{{head 2 .Build.Text}}`, "a\nb"},
+		{`{{head 0 .Build.Text}}|`, "|"},
+		{`{{trunc 3 "héllo"}}`, "hél"},
+		{`{{trunc 30 "hi"}}`, "hi"},
+		{`{{default "none" ""}}|{{default "none" "x"}}|{{default 5 0}}`, "none|x|5"},
+		{`{{age .Session.StartedAt}}`, "3h"},
+		{`{{age .Session.LastSeen}}|`, "|"},
+		{`{{rfc3339 .Session.StartedAt}}`, "2026-12-15T09:00:00Z"},
+		{`{{indent "a\nb\n\nc"}}`, "  a\n  b\n\n  c"},
+		{`{{inc 1}}`, "2"},
+	}
+	for _, c := range cases {
+		r := doRender(t, &Template{Name: "t", Body: c.body, HandlesUnavailable: true}, data, nil, 0)
+		if r.Text != c.want {
+			t.Errorf("%s = %q, want %q", c.body, r.Text, c.want)
+		}
+	}
+}
+
+func TestPureFunctions(t *testing.T) {
+	for _, name := range []string{"exec", "env", "readFile", "include", "getenv", "http", "shell"} {
+		if _, err := (&Template{Name: "t", Body: `{{` + name + ` "x"}}`}).Uses(allFields); err == nil {
+			t.Errorf("function %q must not exist", name)
+		}
+	}
+}

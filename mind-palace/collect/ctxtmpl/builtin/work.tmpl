@@ -3,11 +3,11 @@ description: Branch, active stories and plans, and the newest handoff or pinned 
 maxChars: 2500
 sources: [git, stories, plans, memory]
 ---
-branch: {{.Git.Branch}}
-stories:
-{{range .Stories.Items}}  {{.ID}} {{.Title}}
-{{end}}plans:
-{{range .Plans.Items}}  {{.ID}} {{.Title}}
-{{end}}note:
-{{range .Memory.Items}}{{.Text}}
-{{end}}
+branch: {{if .Git.Branch}}{{.Git.Branch}}{{else if eq .Git.State "fresh"}}(detached HEAD){{else}}unknown{{end}}
+{{if .Stories.Items}}stories:
+{{range .Stories.Items}}  {{.ID}} {{.Title}}{{if .Status}} [{{.Status}}]{{end}}
+{{end}}{{end}}{{if .Plans.Items}}plans:
+{{range .Plans.Items}}  {{.ID}} {{.Title}}{{if .Status}} [{{.Status}}]{{end}}
+{{end}}{{end}}{{$shown := false}}{{range .Memory.Items}}{{if and (not $shown) (or (eq .Kind "memory-handoff") (eq .Kind "memory-pinned"))}}{{$shown = true}}note:
+{{indent (trunc 800 .Text)}}
+{{end}}{{end}}
