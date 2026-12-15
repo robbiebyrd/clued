@@ -15,7 +15,7 @@ var configEnvKeys = []string{
 	"CLUED_FILE_HISTORY_DIR", "CLUED_CLAUDE_APP_CONFIG_PATH", "CLUED_WAL_PATH",
 	"CLUED_SERVER_URL", "CLUED_SERVER_TOKEN", "CLUED_SERVER_CA_FILE", "CLUED_SERVER_INSECURE",
 	"CLUED_SERVER_KEY", "CLUED_CAPTURE_CONTENT", "CLUED_CODE_SYNC", "CLUED_CODE_SYNC_MAX_FILE_BYTES",
-	"CLUED_MEMORY_ENGINE", "CLUED_MEMORY_BUDGET",
+	"CLUED_MEMORY_ENGINE", "CLUED_MEMORY_BUDGET", "CLUED_PRIME_TEMPLATE",
 }
 
 // cleanEnv unsets every CLUED_* variable for the test and restores them after.
@@ -540,5 +540,27 @@ func TestNoCapture(t *testing.T) {
 	t.Setenv(NoCaptureEnv, "0")
 	if NoCapture() {
 		t.Error("only 1 means no capture")
+	}
+}
+
+func TestPrimeTemplateName(t *testing.T) {
+	cleanEnv(t)
+	dir := t.TempDir()
+	if got := LoadConfig(filepath.Join(dir, "none.json")).PrimeTemplateName(); got != "prime" {
+		t.Errorf("default = %q", got)
+	}
+	p := writeConfig(t, dir, "config.json", `{"primeTemplate":"work"}`)
+	if got := LoadConfig(p).PrimeTemplateName(); got != "work" {
+		t.Errorf("from the file = %q", got)
+	}
+	t.Setenv("CLUED_PRIME_TEMPLATE", "git-brief")
+	if got := LoadConfig(p).PrimeTemplateName(); got != "git-brief" {
+		t.Errorf("env should win over the file, got %q", got)
+	}
+	for _, bad := range []string{"../etc/passwd", "Work", "a b", "-x", "a/b"} {
+		t.Setenv("CLUED_PRIME_TEMPLATE", bad)
+		if got := LoadConfig(p).PrimeTemplateName(); got != "prime" {
+			t.Errorf("invalid name %q should mean prime, got %q", bad, got)
+		}
 	}
 }

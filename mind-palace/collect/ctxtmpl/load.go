@@ -80,6 +80,9 @@ type frontMatter struct {
 	HandlesUnavailable bool              `yaml:"handlesUnavailable"`
 }
 
+// ValidName reports whether name is one a template can have.
+func ValidName(name string) bool { return checkName(name) == nil }
+
 func checkName(name string) error {
 	if !nameRE.MatchString(name) || !filepath.IsLocal(name+ext) || filepath.Clean(name+ext) != name+ext {
 		return fmt.Errorf("template %q: name must match %s", name, nameRE)

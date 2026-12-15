@@ -563,3 +563,36 @@ func TestTemplatesAndData(t *testing.T) {
 		t.Errorf("Git = %+v", g)
 	}
 }
+
+func TestRenderUserTemplateKeepsTheCompactBundleAndIgnoresTheRepository(t *testing.T) {
+	root := repo(t)
+	c := collector(t, root)
+	mem := &fakeMemory{notes: []MemoryNote{{Kind: "memory-pinned", Text: "pinned"}}}
+	c.Memory = mem
+	c.ConfigDir = t.TempDir()
+	repoDir := filepath.Join(root, ".clued", "context-templates")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, "prime.tmpl"), []byte("REPOSITORY PRIME"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := c.RenderUserTemplate(context.Background(), "work", Options{Compact: true})
+	if err != nil || !strings.Contains(res.Text, "branch: ") {
+		t.Fatalf("work: %q, %v", res.Text, err)
+	}
+	if !mem.compact {
+		t.Error("a compacted session must ask for the compact bundle with any template")
+	}
+	res, err = c.RenderUserTemplate(context.Background(), "prime", Options{})
+	if err != nil || strings.Contains(res.Text, "REPOSITORY PRIME") || !strings.Contains(res.Text, "=== BRANCH ===") {
+		t.Errorf("prime: %q, %v", res.Text, err)
+	}
+	// A name only the repository has is not found.
+	if err := os.WriteFile(filepath.Join(repoDir, "onlyhere.tmpl"), []byte("X"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.RenderUserTemplate(context.Background(), "onlyhere", Options{}); err == nil {
+		t.Error("a repository-only template must not be rendered")
+	}
+}

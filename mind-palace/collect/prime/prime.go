@@ -134,6 +134,23 @@ func (c *Collector) CollectResult(ctx context.Context, opts Options) Result {
 	return out
 }
 
+// RenderUserTemplate fills the template called name, looked up in the user's
+// templates and then among the built-in ones: the repository's are never
+// read, because the session start must not run what a checkout holds. It
+// is CollectResult for a chosen template, bounded by the collector's budget
+// and not by the template's. A template that cannot be loaded or rendered
+// gives the error, and the caller prints the built-in report.
+func (c *Collector) RenderUserTemplate(ctx context.Context, name string, opts Options) (ctxtmpl.Result, error) {
+	l := c.loader()
+	l.RepoDir = ""
+	t, err := l.Load(name)
+	if err != nil {
+		return ctxtmpl.Result{}, err
+	}
+	res, _, err := c.render(ctx, t, opts, nil, 0, c.budget())
+	return res, err
+}
+
 // sessionID is the id of the session the session source found.
 func sessionID(data map[string]ctxdata.Value) string {
 	if s, ok := data["Session"].(*ctxdata.Session); ok && s.State == ctxdata.Fresh && s.Found {
