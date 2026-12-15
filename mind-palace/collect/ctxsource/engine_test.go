@@ -397,3 +397,42 @@ func TestCorruptEntryCollects(t *testing.T) {
 		t.Errorf("calls=%d value=%+v", f.calls.Load(), b)
 	}
 }
+
+func TestBudgetEndIsErrBudgetForEverySource(t *testing.T) {
+	for i := 0; i < 50; i++ {
+		var gotErr atomic.Value
+		release := make(chan struct{})
+		a := newFake("a")
+		a.collect = func(context.Context, int) (ctxdata.Value, error) { <-release; return &ctxdata.Build{}, nil }
+		b := newFake("b")
+		b.collect = func(ctx context.Context, _ int) (ctxdata.Value, error) { <-ctx.Done(); return nil, ctx.Err() }
+		sb := b.source()
+		sb.Sentinel = func(err error) string { gotErr.Store(err); return "s" }
+		e := &Engine{Sources: Registry{a.source(), sb}, Budget: 20 * time.Millisecond, Now: time.Now}
+		e.Resolve(context.Background(), []string{"a", "b"})
+		close(release)
+		if err, _ := gotErr.Load().(error); !errors.Is(err, ErrBudget) {
+			t.Fatalf("iteration %d: sentinel error = %v, want ErrBudget", i, err)
+		}
+	}
+}
+
+func TestSwallowedOwnTimeoutIsNotAccepted(t *testing.T) {
+	f := newFake("x")
+	f.collect = func(ctx context.Context, _ int) (ctxdata.Value, error) {
+		<-ctx.Done() // swallow the deadline and answer anyway
+		b := &ctxdata.Build{Text: "late"}
+		b.State = ctxdata.Fresh
+		return b, nil
+	}
+	s := f.source()
+	s.Timeout = 30 * time.Millisecond
+	e := &Engine{Sources: Registry{s}, CachePath: filepath.Join(t.TempDir(), "c.json"), Budget: 5 * time.Second, Now: time.Now}
+	b := e.Resolve(context.Background(), []string{"x"})["Fx"].(*ctxdata.Build)
+	if b.State != ctxdata.Unavailable || b.Text != "" || b.Error != "timeout" {
+		t.Errorf("value = %+v", b)
+	}
+	if _, ok := ctxcache.Load(e.CachePath).Entries["x"]; ok {
+		t.Error("a value collected past the source's timeout was cached")
+	}
+}

@@ -141,12 +141,19 @@ func (e *Engine) resolveOne(ctx context.Context, s Source, cache ctxcache.File, 
 		}
 	}
 	v, err := s.Collect(sctx)
-	if err != nil {
-		o.err = err
+	// A collection that ran past the budget or the source's own timeout is
+	// not accepted, whatever it returned, and the cause is the same one the
+	// waiting side reports.
+	if ctx.Err() != nil {
+		o.err = abandonedErr(ctx)
 		return o
 	}
-	if err := sctx.Err(); err != nil && ctx.Err() != nil {
-		o.err = abandonedErr(ctx)
+	if sctx.Err() != nil {
+		o.err = context.DeadlineExceeded
+		return o
+	}
+	if err != nil {
+		o.err = err
 		return o
 	}
 	o.value = v
