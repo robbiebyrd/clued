@@ -13,6 +13,10 @@ import (
 // maxRefDepth bounds how many symbolic references are followed.
 const maxRefDepth = 5
 
+// afterPackedSnapshot, when set (tests only), runs between the first read of
+// packed-refs and the loose reads, where `git pack-refs` can run.
+var afterPackedSnapshot func()
+
 // maxConfigDepth bounds nested config includes.
 const maxConfigDepth = 10
 
@@ -57,8 +61,11 @@ func Git(root string) (sum string, ok bool) {
 		return Join("git", "no repository"), true
 	}
 	r := &refReader{gitDir: gitDir, common: common}
-	if r.packed, ok = readPacked(common); !ok {
+	if r.packed, r.packedRaw, ok = readPacked(common); !ok {
 		return "", false
+	}
+	if afterPackedSnapshot != nil {
+		afterPackedSnapshot()
 	}
 
 	parts := []string{"git"}
@@ -103,6 +110,13 @@ func Git(root string) (sum string, ok bool) {
 			return "", false
 		}
 		parts = append(parts, name, st.String())
+	}
+	// git reads a loose ref first and packed-refs after a miss, and
+	// `git pack-refs` writes packed-refs before it removes the loose files.
+	// If packed-refs moved while the refs were read, a loose miss may have
+	// been answered from the old snapshot.
+	if _, again, ok := readPacked(common); !ok || again != r.packedRaw {
+		return "", false
 	}
 	return Join(parts...), true
 }
@@ -201,7 +215,7 @@ func configParts(gitDir, common string) ([]string, bool) {
 	var files []string
 	if v, set := os.LookupEnv("GIT_CONFIG_SYSTEM"); set {
 		files = append(files, v)
-	} else if _, off := os.LookupEnv("GIT_CONFIG_NOSYSTEM"); !off {
+	} else if !envBool("GIT_CONFIG_NOSYSTEM") {
 		files = append(files, "/etc/gitconfig")
 	}
 	if v, set := os.LookupEnv("GIT_CONFIG_GLOBAL"); set {
@@ -234,6 +248,43 @@ func configParts(gitDir, common string) ([]string, bool) {
 	return parts, true
 }
 
+// envBool reads an environment variable the way git does: unset, empty, 0,
+// false, no and off are false, anything else true.
+func envBool(name string) bool {
+	switch strings.ToLower(os.Getenv(name)) {
+	case "", "0", "false", "no", "off":
+		return false
+	}
+	return true
+}
+
+// configValue reads the value of a config line the mini-parser fully
+// understands: one bare or one double-quoted string, then optionally a
+// comment. Backslash escapes, quotes anywhere else and an unterminated
+// quote are not understood (ok == false).
+func configValue(s string) (string, bool) {
+	s = strings.TrimSpace(s)
+	if strings.HasPrefix(s, `"`) {
+		end := strings.Index(s[1:], `"`)
+		if end < 0 {
+			return "", false
+		}
+		val, rest := s[1:1+end], strings.TrimSpace(s[2+end:])
+		if strings.Contains(val, `\`) || (rest != "" && rest[0] != ';' && rest[0] != '#') {
+			return "", false
+		}
+		return val, true
+	}
+	if i := strings.IndexAny(s, ";#"); i >= 0 {
+		s = s[:i]
+	}
+	s = strings.TrimSpace(s)
+	if strings.ContainsAny(s, `"\`) {
+		return "", false
+	}
+	return s, true
+}
+
 // addConfig appends a config file's content and, recursively, the files it
 // includes. Every include is hashed whether or not its condition applies:
 // that can only cost a cache miss.
@@ -262,12 +313,16 @@ func addConfig(parts []string, path string, depth int) ([]string, bool) {
 		}
 		key, val, hasVal := strings.Cut(line, "=")
 		key = strings.ToLower(strings.TrimSpace(key))
-		val = unquote(strings.TrimSpace(val))
-		if section == "[extensions]" && key == "refstorage" && hasVal && !strings.EqualFold(val, "files") {
-			return nil, false
+		if section == "[extensions]" && key == "refstorage" && hasVal {
+			if val, ok := configValue(val); !ok || !strings.EqualFold(val, "files") {
+				return nil, false
+			}
 		}
 		if strings.HasPrefix(section, "[include") && key == "path" && hasVal {
-			inc := val
+			inc, ok := configValue(val)
+			if !ok || inc == "" || (strings.HasPrefix(inc, "~") && !strings.HasPrefix(inc, "~/")) {
+				return nil, false
+			}
 			switch {
 			case strings.HasPrefix(inc, "~/"):
 				home, err := os.UserHomeDir()
@@ -278,7 +333,6 @@ func addConfig(parts []string, path string, depth int) ([]string, bool) {
 			case !filepath.IsAbs(inc):
 				inc = filepath.Join(filepath.Dir(path), filepath.FromSlash(inc))
 			}
-			var ok bool
 			if parts, ok = addConfig(parts, inc, depth+1); !ok {
 				return nil, false
 			}
@@ -287,24 +341,17 @@ func addConfig(parts []string, path string, depth int) ([]string, bool) {
 	return parts, true
 }
 
-func unquote(s string) string {
-	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
-		return s[1 : len(s)-1]
-	}
-	return s
-}
-
 // readPacked reads packed-refs into name -> object id. A missing file is an
 // empty set.
-func readPacked(common string) (map[string]string, bool) {
+func readPacked(common string) (refs map[string]string, raw string, ok bool) {
 	b, err := os.ReadFile(filepath.Join(common, "packed-refs"))
 	if errors.Is(err, fs.ErrNotExist) {
-		return map[string]string{}, true
+		return map[string]string{}, "", true
 	}
 	if err != nil {
-		return nil, false
+		return nil, "", false
 	}
-	refs := map[string]string{}
+	refs = map[string]string{}
 	for _, line := range bytes.Split(b, []byte("\n")) {
 		s := strings.TrimRight(string(line), "\r")
 		if s == "" || s[0] == '#' || s[0] == '^' {
@@ -312,11 +359,11 @@ func readPacked(common string) (map[string]string, bool) {
 		}
 		id, name, ok := strings.Cut(s, " ")
 		if !ok || !isObjectID(id) || name == "" {
-			return nil, false
+			return nil, "", false
 		}
 		refs[name] = id
 	}
-	return refs, true
+	return refs, string(b), true
 }
 
 func isObjectID(s string) bool {
@@ -334,6 +381,7 @@ func isObjectID(s string) bool {
 type refReader struct {
 	gitDir, common string
 	packed         map[string]string
+	packedRaw      string
 }
 
 // refState is where a reference ends: the chain of names it went through,

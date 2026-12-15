@@ -269,20 +269,138 @@ func TestFiles(t *testing.T) {
 		t.Error("a new mtime is not noticed")
 	}
 	withEntry, _ := Files(f, sub)
+	time.Sleep(30 * time.Millisecond)
 	if err := os.WriteFile(filepath.Join(sub, "x"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	future := time.Now().Add(2 * time.Hour)
-	if err := os.Chtimes(sub, future, future); err != nil {
 		t.Fatal(err)
 	}
 	if grown, _ := Files(f, sub); grown == withEntry {
 		t.Error("a change in a directory is not noticed")
 	}
+	beforeRemoval, _ := Files(f, sub)
 	if err := os.Remove(f); err != nil {
 		t.Fatal(err)
 	}
-	if removed, _ := Files(f, sub); removed == edited {
+	if removed, _ := Files(f, sub); removed == beforeRemoval {
 		t.Error("removing a file is not noticed")
 	}
+}
+
+// minimalRepo is a repository with one commit on main and no remote.
+func minimalRepo(t *testing.T) string {
+	t.Helper()
+	isolate(t)
+	dir := t.TempDir()
+	git(t, dir, "init", "-q", "-b", "main", ".")
+	commit(t, dir, "a.txt", "a")
+	return dir
+}
+
+func TestGitPackedRefsRaceFailsClosed(t *testing.T) {
+	dir := minimalRepo(t)
+	git(t, dir, "pack-refs", "--all")
+	commit(t, dir, "b.txt", "b") // loose main is newer than the packed one
+	if _, ok := Git(dir); !ok {
+		t.Fatal("unchanged packed-refs gave ok == false")
+	}
+	afterPackedSnapshot = func() {
+		afterPackedSnapshot = nil
+		git(t, dir, "pack-refs", "--all")
+	}
+	t.Cleanup(func() { afterPackedSnapshot = nil })
+	if sum, ok := Git(dir); ok {
+		t.Errorf("pack-refs between the snapshot and the loose reads gave ok == true (%s)", sum)
+	}
+}
+
+func TestGitPackedRefs(t *testing.T) {
+	t.Run("commit then pack", func(t *testing.T) {
+		dir := minimalRepo(t)
+		before := mustGit(t, dir)
+		commit(t, dir, "b.txt", "b")
+		git(t, dir, "pack-refs", "--all")
+		if mustGit(t, dir) == before {
+			t.Error("a commit followed by pack-refs is not noticed")
+		}
+	})
+	t.Run("packed only ref deleted", func(t *testing.T) {
+		dir := minimalRepo(t)
+		git(t, dir, "branch", "master")
+		git(t, dir, "pack-refs", "--all")
+		before := mustGit(t, dir)
+		git(t, dir, "branch", "-D", "master")
+		if mustGit(t, dir) == before {
+			t.Error("deleting a packed-only ref is not noticed")
+		}
+	})
+	t.Run("loose beats packed", func(t *testing.T) {
+		dir := minimalRepo(t)
+		git(t, dir, "pack-refs", "--all")
+		before := mustGit(t, dir)
+		commit(t, dir, "b.txt", "b")
+		if mustGit(t, dir) == before {
+			t.Error("a loose ref does not override the packed one")
+		}
+	})
+}
+
+func TestGitIncludeValues(t *testing.T) {
+	incPath := func(t *testing.T, dir string) string { return filepath.Join(t.TempDir(), "inc") }
+	t.Run("comment after the path is followed", func(t *testing.T) {
+		dir := minimalRepo(t)
+		inc := incPath(t, dir)
+		os.WriteFile(inc, []byte("[url \"https://a/\"]\n\tinsteadOf = https://b/\n"), 0o644)
+		f := filepath.Join(dir, ".git", "config")
+		cfg, _ := os.ReadFile(f)
+		for _, c := range []string{" ; work settings", " # work settings", "\t;x"} {
+			os.WriteFile(f, append(cfg, []byte("[include]\n\tpath = "+inc+c+"\n")...), 0o644)
+			before := mustGit(t, dir)
+			os.WriteFile(inc, []byte("[url \"https://c/\"]\n\tinsteadOf = https://b/\n"), 0o644)
+			if mustGit(t, dir) == before {
+				t.Errorf("edit of a file included with %q is not noticed", c)
+			}
+			os.WriteFile(inc, []byte("[url \"https://a/\"]\n\tinsteadOf = https://b/\n"), 0o644)
+		}
+	})
+	t.Run("quoted path is followed", func(t *testing.T) {
+		dir := minimalRepo(t)
+		inc := incPath(t, dir)
+		os.WriteFile(inc, []byte("# one\n"), 0o644)
+		f := filepath.Join(dir, ".git", "config")
+		cfg, _ := os.ReadFile(f)
+		os.WriteFile(f, append(cfg, []byte("[include]\n\tpath = \""+inc+"\" ; c\n")...), 0o644)
+		before := mustGit(t, dir)
+		os.WriteFile(inc, []byte("# two\n"), 0o644)
+		if mustGit(t, dir) == before {
+			t.Error("edit of a quoted include is not noticed")
+		}
+	})
+	for name, value := range map[string]string{
+		"user home":       "~bob/inc",
+		"backslash":       "/x/in\\c",
+		"inner quote":     "\"/x/in\"c\"",
+		"unterminated":    "\"/x/inc",
+		"quote in middle": "/x/\"inc\"",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := minimalRepo(t)
+			f := filepath.Join(dir, ".git", "config")
+			cfg, _ := os.ReadFile(f)
+			os.WriteFile(f, append(cfg, []byte("[include]\n\tpath = "+value+"\n")...), 0o644)
+			if _, ok := Git(dir); ok {
+				t.Errorf("include value %q gave ok == true", value)
+			}
+		})
+	}
+}
+
+func TestGitNoSystemIsBoolean(t *testing.T) {
+	dir := minimalRepo(t)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "0")
+	sys := filepath.Join(t.TempDir(), "sys")
+	// with the variable false git reads /etc/gitconfig, so the part exists
+	parts, ok := configParts(filepath.Join(dir, ".git"), filepath.Join(dir, ".git"))
+	if !ok || !strings.Contains(strings.Join(parts, "\x00"), "/etc/gitconfig") {
+		t.Errorf("GIT_CONFIG_NOSYSTEM=0 should keep the system config: %v", parts)
+	}
+	_ = sys
 }
