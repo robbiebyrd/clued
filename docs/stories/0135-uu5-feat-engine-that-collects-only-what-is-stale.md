@@ -3,11 +3,12 @@ id: 0135-uu5
 title: Engine that collects only what is stale
 purpose: A render is fast when nothing changed and never shows an old value.
 type: feat
-status: ready
+status: in_progress
 priority: "3"
 effort: L
 created: "2026-12-15T19:16:31.541Z"
-updated: "2026-12-15T19:18:32.090Z"
+updated: "2026-12-15T20:10:33.785Z"
+started: "2026-12-15T20:10:33.785Z"
 tags:
   - context
   - templates

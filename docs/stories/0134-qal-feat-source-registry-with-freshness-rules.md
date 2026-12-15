@@ -3,12 +3,13 @@ id: 0134-qal
 title: Source registry with freshness rules
 purpose: Each kind of context says how it is collected and when it is out of date.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 effort: L
 created: "2026-12-15T19:16:30.935Z"
-updated: "2026-12-15T19:58:23.928Z"
+updated: "2026-12-15T20:10:30.624Z"
 started: "2026-12-15T19:58:23.928Z"
+completed: "2026-12-15T20:10:30.624Z"
 tags:
   - context
   - templates
@@ -35,15 +36,15 @@ links:
     - ["0013-r1f", "included"]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
   "5":
-    status: pending
+    status: complete
 ---
 
 # Source registry with freshness rules
@@ -80,10 +81,10 @@ Rules: `env`, `worktree`, `pr`, `stories`, `plans` are `Always`. `git`: `fingerp
 
 ## Acceptance Criteria
 
-- [ ] The PR, plans, stories, worktree and env are always collected on use; the other rules match the table in plan 0014-tqk, 2.1
-- [ ] A source that cannot work here is `disabled`, with the text prime prints today
-- [ ] The memory fingerprint changes with the server, account, budget, compact flag and memory writes
-- [ ] VERIFY: `cd mind-palace && go test -race ./collect/...`
+- [x] The PR, plans, stories, worktree and env are always collected on use; the other rules match the table in plan 0014-tqk, 2.1
+- [x] A source that cannot work here is `disabled`, with the text prime prints today
+- [x] The memory fingerprint changes with the server, account, budget, compact flag and memory writes
+- [x] VERIFY: `cd mind-palace && go test -race ./collect/...`
 
 ## Files
 
