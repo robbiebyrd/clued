@@ -3,12 +3,13 @@ id: 0131-1jh
 title: Git and gh probes that report failure
 purpose: A failed check must not look like an empty answer.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 effort: M
 created: "2026-12-15T19:16:27.939Z"
-updated: "2026-12-15T19:25:02.487Z"
+updated: "2026-12-15T19:29:59.628Z"
 started: "2026-12-15T19:25:02.487Z"
+completed: "2026-12-15T19:29:59.628Z"
 tags:
   - context
   - templates
@@ -32,15 +33,15 @@ links:
     - ["0013-r1f", "included"]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
   "5":
-    status: pending
+    status: complete
 ---
 
 # Git and gh probes that report failure
@@ -77,10 +78,10 @@ Log format `%h%x1f%s%x1f%an%x1f%aI`. Status is `git status --porcelain -z` with 
 
 ## Acceptance Criteria
 
-- [ ] gh missing, gh logged out and no GitHub remote give `ErrNotSetUp`; a timeout or another failure does not
-- [ ] Outside a repository the git methods give `ErrNotRepo`; a cancelled context does not
-- [ ] The existing single probes print what they printed before
-- [ ] VERIFY: `cd mind-palace && go test -race ./collect/gitprobe/ ./collect/ghprobe/`
+- [x] gh missing, gh logged out and no GitHub remote give `ErrNotSetUp`; a timeout or another failure does not
+- [x] Outside a repository the git methods give `ErrNotRepo`; a cancelled context does not
+- [x] The existing single probes print what they printed before
+- [x] VERIFY: `cd mind-palace && go test -race ./collect/gitprobe/ ./collect/ghprobe/`
 
 ## Files
 

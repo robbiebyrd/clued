@@ -3,11 +3,12 @@ id: 0132-w1z
 title: Fingerprints of git refs and files
 purpose: A cheap check tells whether cached context is still true.
 type: feat
-status: ready
+status: in_progress
 priority: "3"
 effort: M
 created: "2026-12-15T19:16:28.462Z"
-updated: "2026-12-15T19:18:28.362Z"
+updated: "2026-12-15T19:30:00.861Z"
+started: "2026-12-15T19:30:00.861Z"
 tags:
   - context
   - templates
