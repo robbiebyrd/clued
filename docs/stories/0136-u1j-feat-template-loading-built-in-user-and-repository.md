@@ -3,12 +3,13 @@ id: 0136-u1j
 title: 'Template loading: built-in, user and repository'
 purpose: Users and teams add templates without a clued release.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 effort: M
 created: "2026-12-15T19:16:32.799Z"
-updated: "2026-12-15T20:19:57.993Z"
+updated: "2026-12-15T20:23:49.798Z"
 started: "2026-12-15T20:19:57.993Z"
+completed: "2026-12-15T20:23:49.798Z"
 tags:
   - context
   - templates
@@ -30,15 +31,15 @@ links:
     - ["0013-r1f", "included"]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
   "5":
-    status: pending
+    status: complete
 ---
 
 # Template loading: built-in, user and repository
@@ -75,10 +76,10 @@ Names match `^[a-z0-9][a-z0-9_-]*$`, with the inline `filepath.IsLocal` guard Co
 
 ## Acceptance Criteria
 
-- [ ] A user template replaces a built-in one; a repository template never replaces either, and the list says it is ignored
-- [ ] A name or symlink that leaves the template directory is refused
-- [ ] `git-brief` and `work` ship built in
-- [ ] VERIFY: `cd mind-palace && go test -race ./collect/ctxtmpl/`
+- [x] A user template replaces a built-in one; a repository template never replaces either, and the list says it is ignored
+- [x] A name or symlink that leaves the template directory is refused
+- [x] `git-brief` and `work` ship built in
+- [x] VERIFY: `cd mind-palace && go test -race ./collect/ctxtmpl/`
 
 ## Files
 

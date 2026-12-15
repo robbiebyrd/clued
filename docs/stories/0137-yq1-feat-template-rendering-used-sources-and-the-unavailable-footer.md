@@ -3,11 +3,12 @@ id: 0137-yq1
 title: Template rendering, used sources and the unavailable footer
 purpose: A template gets exactly the context it names, within its size, and says what is missing.
 type: feat
-status: ready
+status: in_progress
 priority: "3"
 effort: L
 created: "2026-12-15T19:16:33.844Z"
-updated: "2026-12-15T19:18:33.056Z"
+updated: "2026-12-15T20:23:51.740Z"
+started: "2026-12-15T20:23:51.740Z"
 tags:
   - context
   - templates
