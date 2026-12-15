@@ -3,12 +3,13 @@ id: 0138-7jj
 title: The prime report as a built-in template
 purpose: One collector and one renderer serve every context output.
 type: impr
-status: in_progress
+status: complete
 priority: "3"
 effort: XL
 created: "2026-12-15T19:16:34.937Z"
-updated: "2026-12-15T21:16:33.645Z"
+updated: "2026-12-15T21:48:20.127Z"
 started: "2026-12-15T21:16:33.645Z"
+completed: "2026-12-15T21:48:20.127Z"
 tags:
   - context
   - templates
@@ -34,17 +35,17 @@ links:
     - ["0013-r1f", "included"]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
   "5":
-    status: pending
+    status: complete
   "6":
-    status: pending
+    status: complete
 ---
 
 # The prime report as a built-in template
@@ -89,11 +90,11 @@ Report text in existing assertions may not change, except the `pr:` line on fail
 
 ## Acceptance Criteria
 
-- [ ] The report equals the golden file recorded before the change
-- [ ] When gh fails BRANCH keeps the branch and says `pr: unavailable`; with no open PR it says `pr: none`
-- [ ] `ContextCollected` always holds the built-in report
-- [ ] Rendering `git-brief` makes no session, memory or document lookup
-- [ ] VERIFY: `cd mind-palace && go test -race ./collect/... ./cli/ ./session/sessionmcp/`
+- [x] The report equals the golden file recorded before the change
+- [x] When gh fails BRANCH keeps the branch and says `pr: unavailable`; with no open PR it says `pr: none`
+- [x] `ContextCollected` always holds the built-in report
+- [x] Rendering `git-brief` makes no session, memory or document lookup
+- [x] VERIFY: `cd mind-palace && go test -race ./collect/... ./cli/ ./session/sessionmcp/`
 
 ## Files
 

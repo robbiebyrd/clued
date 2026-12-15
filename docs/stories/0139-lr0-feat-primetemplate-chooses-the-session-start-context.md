@@ -3,11 +3,12 @@ id: 0139-lr0
 title: primeTemplate chooses the session-start context
 purpose: Each user decides what a session starts with.
 type: feat
-status: ready
+status: in_progress
 priority: "3"
 effort: S
 created: "2026-12-15T19:16:36.935Z"
-updated: "2026-12-15T19:18:33.740Z"
+updated: "2026-12-15T21:48:21.547Z"
+started: "2026-12-15T21:48:21.547Z"
 tags:
   - context
   - templates
