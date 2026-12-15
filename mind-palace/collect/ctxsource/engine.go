@@ -80,7 +80,12 @@ func (e *Engine) Resolve(ctx context.Context, names []string) map[string]ctxdata
 		select {
 		case o = <-chans[i]:
 		case <-sctx.Done():
-			o = outcome{err: abandonedErr(ctx)}
+			// An answer already delivered wins over the deadline.
+			select {
+			case o = <-chans[i]:
+			default:
+				o = outcome{err: abandonedErr(ctx)}
+			}
 		}
 		cancel()
 		v := finish(s, o, now())
