@@ -316,6 +316,12 @@ func (w *walker) node(n tparse.Node, dot val, depth int) {
 				if !ok {
 					w.fail("range is allowed only over a list or map of data")
 				}
+				// A source itself is never a list (a known one is a struct),
+				// and an unknown one's stub is a map with a key per field
+				// the body reads.
+				if v.kind == kStub && len(v.prefix) < 2 {
+					w.fail("range over a whole source is not allowed")
+				}
 				if depth+1 > maxRangeDepth {
 					w.fail(fmt.Sprintf("ranges nest deeper than %d", maxRangeDepth))
 				}

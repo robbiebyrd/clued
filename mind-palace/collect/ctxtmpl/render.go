@@ -1,11 +1,12 @@
 package ctxtmpl
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
+	"net/url"
 	"reflect"
 	"sort"
 	"strings"
@@ -86,33 +87,52 @@ func funcMap(now func() time.Time, section func(string) string) template.FuncMap
 		}
 		return t.UTC().Format(time.RFC3339)
 	}
-	m["indent"] = func(s string) string {
+	m["indent"] = func(s string) (string, error) {
+		n := len(s)
+		for l := range strings.SplitSeq(s, "\n") {
+			if l != "" {
+				n += 2
+			}
+		}
+		if n > maxOutput {
+			return "", errTooLong
+		}
 		lines := strings.Split(s, "\n")
 		for i, l := range lines {
 			if l != "" {
 				lines[i] = "  " + l
 			}
 		}
-		return strings.Join(lines, "\n")
+		return strings.Join(lines, "\n"), nil
 	}
 	m["section"] = section
 	// The builtins that make strings are replaced so none can grow one past
-	// maxOutput; a FuncMap entry takes precedence over a builtin. A result is
-	// checked after the call, except where the size is known before
-	// (join, heading, printf widths). Methods of data are not checked: a
+	// maxOutput; a FuncMap entry takes precedence over a builtin. The
+	// variadic ones (print, println, printf, html, js, and the text urlquery
+	// escapes) are built piece by piece and stop at the first piece that
+	// would pass maxOutput, so no call allocates much more than that whatever
+	// it is given; join, heading and indent know their size before they
+	// build. Any other result (urlquery's included) is checked after the
+	// call: none is longer than three times its input. A render's functions
+	// may return maxBuilt bytes in all. Methods of data are not checked: a
 	// repository template may not call one with arguments, and a trusted
 	// template is the user's own.
-	m["print"] = fmt.Sprint
-	m["println"] = fmt.Sprintln
-	m["printf"] = func(format string, args ...any) (string, error) {
-		if err := checkFormat(format); err != nil {
+	m["print"] = sprint
+	m["println"] = sprintln
+	m["printf"] = sprintf
+	m["html"] = func(args ...any) (string, error) {
+		return escape(template.HTMLEscape, args)
+	}
+	m["js"] = func(args ...any) (string, error) {
+		return escape(template.JSEscape, args)
+	}
+	m["urlquery"] = func(args ...any) (string, error) {
+		s, err := evalArgs(args)
+		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf(format, args...), nil
+		return url.QueryEscape(s), nil
 	}
-	m["html"] = template.HTMLEscaper
-	m["js"] = template.JSEscaper
-	m["urlquery"] = template.URLQueryEscaper
 	m["join"] = func(elems []string, sep string) (string, error) {
 		n := len(sep) * len(elems)
 		for _, e := range elems {
@@ -129,8 +149,9 @@ func funcMap(now func() time.Time, section func(string) string) template.FuncMap
 		}
 		return "#" + strings.Repeat("#", max(depth, 1)+1), nil
 	}
+	built := 0 // bytes of the strings the functions returned in this render
 	for k, f := range m {
-		m[k] = guard(f)
+		m[k] = guard(f, &built)
 	}
 	return m
 }
@@ -164,9 +185,18 @@ func checkFormat(f string) error {
 	return nil
 }
 
+// maxBuilt bounds the bytes of strings one render's functions return in all:
+// a variable keeps the string it holds until its scope ends, so strings under
+// maxOutput each could otherwise add up without bound.
+const maxBuilt = 16 * maxOutput
+
+var errBuiltTooMuch = errors.New("template functions built more than 16 MiB")
+
 // guard wraps a template function so that a string it returns longer than
-// maxOutput is an error (the template package turns the panic into one).
-func guard(f any) any {
+// maxOutput, or one that takes the strings returned so far (counted in
+// built) past maxBuilt, is an error (the template package turns the panic
+// into one).
+func guard(f any, built *int) any {
 	fv := reflect.ValueOf(f)
 	ft := fv.Type()
 	if ft.Kind() != reflect.Func || ft.NumOut() == 0 || ft.Out(0).Kind() != reflect.String {
@@ -179,11 +209,200 @@ func guard(f any) any {
 		} else {
 			out = fv.Call(args)
 		}
-		if out[0].Len() > maxOutput {
+		n := out[0].Len()
+		if n > maxOutput {
 			panic(errTooLong)
+		}
+		*built += n
+		if *built > maxBuilt {
+			panic(errBuiltTooMuch)
 		}
 		return out
 	}).Interface()
+}
+
+// sprint is fmt.Sprint built one operand at a time: a space between operands
+// when neither is a string.
+func sprint(args ...any) (string, error) {
+	var b limitedBuffer
+	prevString := false
+	for i, a := range args {
+		isString := a != nil && reflect.TypeOf(a).Kind() == reflect.String
+		if i > 0 && !isString && !prevString {
+			b.WriteString(" ")
+		}
+		b.WriteString(operand(a))
+		prevString = isString
+		if b.full {
+			return "", errTooLong
+		}
+	}
+	return b.String(), nil
+}
+
+// sprintln is fmt.Sprintln built one operand at a time.
+func sprintln(args ...any) (string, error) {
+	var b limitedBuffer
+	for i, a := range args {
+		if i > 0 {
+			b.WriteString(" ")
+		}
+		b.WriteString(operand(a))
+		if b.full {
+			return "", errTooLong
+		}
+	}
+	b.WriteString("\n")
+	if b.full {
+		return "", errTooLong
+	}
+	return b.String(), nil
+}
+
+// operand is one operand as fmt.Sprint prints it (%v).
+func operand(a any) string {
+	if s, ok := a.(string); ok {
+		return s
+	}
+	return fmt.Sprint(a)
+}
+
+// sprintf is fmt.Sprintf built one verb at a time. checkFormat has refused
+// explicit argument indexes and widths or precisions taken from an argument,
+// so each verb takes at most one operand, in order, and fmt formats each
+// verb the same alone as in the whole format.
+func sprintf(format string, args ...any) (string, error) {
+	if err := checkFormat(format); err != nil {
+		return "", err
+	}
+	var b limitedBuffer
+	next := 0
+	for i := 0; i < len(format) && !b.full; {
+		pct := strings.IndexByte(format[i:], '%')
+		if pct < 0 {
+			b.WriteString(format[i:])
+			break
+		}
+		b.WriteString(format[i : i+pct])
+		i += pct
+		end, verb := verbEnd(format, i)
+		var operands []any // none for %%, a missing verb or a missing operand
+		if verb != 0 && verb != '%' && next < len(args) {
+			operands = args[next : next+1]
+			next++
+		}
+		b.WriteString(fmt.Sprintf(format[i:end], operands...))
+		i = end
+	}
+	if next < len(args) && !b.full {
+		b.WriteString("%!(EXTRA ")
+		for j, a := range args[next:] {
+			if j > 0 {
+				b.WriteString(", ")
+			}
+			if a == nil {
+				b.WriteString("<nil>")
+			} else {
+				b.WriteString(reflect.TypeOf(a).String() + "=")
+				b.WriteString(operand(a))
+			}
+			if b.full {
+				break
+			}
+		}
+		b.WriteString(")")
+	}
+	if b.full {
+		return "", errTooLong
+	}
+	return b.String(), nil
+}
+
+// verbEnd returns where the verb that starts with the % at format[i] ends,
+// and the verb (0 when the format ends first), parsed as fmt parses it:
+// flags, width, a precision when the dot is not the last byte, the verb.
+func verbEnd(format string, i int) (int, rune) {
+	i++
+	for i < len(format) && strings.IndexByte("#0+- ", format[i]) >= 0 {
+		i++
+	}
+	for i < len(format) && format[i] >= '0' && format[i] <= '9' {
+		i++
+	}
+	if i+1 < len(format) && format[i] == '.' {
+		i++
+		for i < len(format) && format[i] >= '0' && format[i] <= '9' {
+			i++
+		}
+	}
+	if i >= len(format) {
+		return len(format), 0
+	}
+	verb, size := utf8.DecodeRuneInString(format[i:])
+	return i + size, verb
+}
+
+// evalArgs is the text of a function's operands as the template package's
+// html, js and urlquery see it: one string as it is, else fmt.Sprint with
+// pointers followed (see printable), built within maxOutput.
+func evalArgs(args []any) (string, error) {
+	if len(args) == 1 {
+		if s, ok := args[0].(string); ok {
+			return s, nil
+		}
+	}
+	ops := make([]any, len(args))
+	for i, a := range args {
+		ops[i] = a
+		if p, ok := printable(reflect.ValueOf(a)); ok {
+			ops[i] = p
+		}
+	}
+	return sprint(ops...)
+}
+
+// printable is text/template's printableValue: a pointer is followed, no
+// value prints as "<no value>", and a value whose pointer is an error or a
+// Stringer is passed by pointer.
+func printable(v reflect.Value) (any, bool) {
+	if v.Kind() == reflect.Pointer {
+		for ; v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface; v = v.Elem() {
+			if v.IsNil() {
+				break
+			}
+		}
+	}
+	if !v.IsValid() {
+		return "<no value>", true
+	}
+	errorType := reflect.TypeFor[error]()
+	stringerType := reflect.TypeFor[fmt.Stringer]()
+	if !v.Type().Implements(errorType) && !v.Type().Implements(stringerType) {
+		if v.CanAddr() && (reflect.PointerTo(v.Type()).Implements(errorType) || reflect.PointerTo(v.Type()).Implements(stringerType)) {
+			v = v.Addr()
+		} else {
+			switch v.Kind() {
+			case reflect.Chan, reflect.Func:
+				return nil, false
+			}
+		}
+	}
+	return v.Interface(), true
+}
+
+// escape runs an escaper of the template package over the operands' text
+// into a buffer that holds at most maxOutput.
+func escape(esc func(io.Writer, []byte), args []any) (string, error) {
+	s, err := evalArgs(args)
+	if err != nil {
+		return "", err
+	}
+	var b limitedBuffer
+	esc(&b, []byte(s))
+	if b.full {
+		return "", errTooLong
+	}
+	return b.String(), nil
 }
 
 func isEmpty(v any) bool {
@@ -456,14 +675,27 @@ func cutLists(s reflect.Value) {
 	}
 }
 
-// limitedBuffer fails a write that would take the output past maxOutput.
-type limitedBuffer struct{ bytes.Buffer }
+// limitedBuffer holds at most maxOutput bytes: a write that would pass that
+// fails and marks the buffer full, and every write after it fails too.
+type limitedBuffer struct {
+	strings.Builder
+	full bool
+}
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > maxOutput {
+	if b.full || b.Len()+len(p) > maxOutput {
+		b.full = true
 		return 0, errTooLong
 	}
-	return b.Buffer.Write(p)
+	return b.Builder.Write(p)
+}
+
+func (b *limitedBuffer) WriteString(s string) (int, error) {
+	if b.full || b.Len()+len(s) > maxOutput {
+		b.full = true
+		return 0, errTooLong
+	}
+	return b.Builder.WriteString(s)
 }
 
 // execute runs the template, giving up at the context's end. The template

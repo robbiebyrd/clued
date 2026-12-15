@@ -2,10 +2,13 @@ package ctxtmpl
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
+	"text/template"
 	"time"
 	"unicode/utf8"
 
@@ -580,25 +583,173 @@ func TestRepositoryVarsAreCapped(t *testing.T) {
 	}
 }
 
-func TestUnknownSourceRangedChainIsAlwaysAList(t *testing.T) {
+// unknownReads is a body that reads many fields beneath chain of an unknown
+// source without printing them.
+func unknownReads(chain string) string {
 	var b strings.Builder
 	b.WriteString(`{{if false}}`)
 	for i := 0; i < 3000; i++ {
-		fmt.Fprintf(&b, `{{.R.M.k%d}}`, i)
+		fmt.Fprintf(&b, `{{%s.k%d}}`, chain, i)
 	}
-	b.WriteString(`{{end}}{{range .R.M}}{{range $.R.M}}{{range $.R.M}}x{{end}}{{end}}{{end}}`)
-	done := make(chan error, 1)
-	go func() {
-		_, err := repo(b.String()).Render(context.Background(), populated(), nil, 0)
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Errorf("err = %v", err)
+	b.WriteString(`{{end}}`)
+	return b.String()
+}
+
+func TestUnknownSourceRangedChainIsAlwaysAList(t *testing.T) {
+	for name, body := range map[string]string{
+		"nested":   `{{range .R.M}}{{range $.R.M}}{{range $.R.M}}Q{{end}}{{end}}{{end}}`,
+		"with dot": `{{with .R.M}}{{range .}}{{range $.R.M}}Q{{end}}{{end}}{{end}}`,
+		"variable": `{{$m := .R.M}}{{range $m}}{{range $m}}Q{{end}}{{end}}`,
+	} {
+		done := make(chan Result, 1)
+		go func() {
+			r, err := repo(unknownReads(".R.M")+body).Render(context.Background(), populated(), nil, 0)
+			if err != nil {
+				t.Errorf("%s: err = %v", name, err)
+			}
+			done <- r
+		}()
+		select {
+		case r := <-done:
+			if strings.Contains(r.Text, "Q") {
+				t.Errorf("%s: the range ran: %q", name, r.Text)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s: still running", name)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("still running")
+	}
+}
+
+func TestRepositoryRefusesRangeOverUnknownSourceRoot(t *testing.T) {
+	for name, body := range map[string]string{
+		"nested":   `{{range .R}}{{range $.R}}{{range $.R}}x{{end}}{{end}}{{end}}`,
+		"with dot": `{{with .R}}{{range .}}{{range $.R}}x{{end}}{{end}}{{end}}`,
+		"variable": `{{$r := .R}}{{range $r}}x{{end}}`,
+		"dollar":   `{{range $.R}}x{{end}}`,
+	} {
+		tp := repo(unknownReads(".R") + body)
+		done := make(chan error, 1)
+		start := time.Now()
+		go func() {
+			_, err := tp.Render(context.Background(), populated(), nil, 0)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err == nil || !strings.Contains(err.Error(), `"mine"`) || time.Since(start) > time.Second {
+				t.Errorf("%s: err = %v after %v", name, err, time.Since(start))
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s: still running", name)
+			continue
+		}
+		if _, err := tp.Uses(allFields); err == nil {
+			t.Errorf("%s: Uses accepted it", name)
+		}
+	}
+}
+
+// allocated is how many bytes f allocated.
+func allocated(f func()) uint64 {
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	f()
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
+}
+
+func TestStringFunctionsFailBeforeAllocating(t *testing.T) {
+	// $b is a string of 1,000,000 bytes, under the 1 MiB a string may hold.
+	var b strings.Builder
+	b.WriteString(`{{$a := printf "%1000s" ""}}{{$b := print`)
+	for i := 0; i < 1000; i++ {
+		b.WriteString(` $a`)
+	}
+	b.WriteString(`}}`)
+	setup := b.String()
+	many := strings.Repeat(` $b`, 300)
+	var hoard strings.Builder
+	for i := 0; i < 100; i++ {
+		fmt.Fprintf(&hoard, `{{$c%d := print $b "x"}}`, i)
+	}
+	for name, body := range map[string]string{
+		"print":    `{{print` + many + `}}`,
+		"println":  `{{println` + many + `}}`,
+		"printf":   `{{printf "` + strings.Repeat("%s", 300) + `"` + many + `}}`,
+		"html":     `{{html` + many + `}}`,
+		"js":       `{{js` + many + `}}`,
+		"urlquery": `{{urlquery` + many + `}}`,
+		"hoarded":  hoard.String(),
+	} {
+		for _, layer := range []string{LayerRepoName, LayerUser} {
+			tp := &Template{Name: "t", Layer: layer, Body: setup + body}
+			var err error
+			start := time.Now()
+			n := allocated(func() { _, err = tp.Render(context.Background(), populated(), nil, 0) })
+			if err == nil || n > 64<<20 || time.Since(start) > 2*time.Second {
+				t.Errorf("%s (%s): err = %.200v after %v and %d MiB", name, layer, err, time.Since(start), n>>20)
+			}
+		}
+	}
+}
+
+func TestStringFunctionsMatchTheBuiltins(t *testing.T) {
+	data := map[string]any{
+		"L": []int{1, 2, 3},
+		"P": &struct {
+			A int
+			S string
+		}{1, "<x>"},
+		"N": nil,
+		"T": fixedNow,
+		"E": errors.New("e<'>"),
+	}
+	for _, expr := range []string{
+		`printf "%d %s" 1 "a"`,
+		`printf "%5.2f|%-4d|%x|%q|%%|%v|%+v|%#v" 3.14159 7 "hi" "q\"" .L .P .L`,
+		`printf "%d %d" 1`,
+		`printf "%d" 1 2 "x" .N .P`,
+		`printf "abc%"`,
+		`printf "abc%-" 1`,
+		`printf "%5." 1`,
+		`printf "%5.d|%.3s" 1 "abcdef"`,
+		`printf "%z" 1`,
+		`printf "%é|%d" 1 2`,
+		`printf "%5%|%d" 3`,
+		`printf "% x|%#x|% #x|%+q|%08.3f|%-8s|" "hé" "hi" "ab" "é" 2.5 "s"`,
+		`printf "%v %s %d" .N .T .E`,
+		`printf "%w" .E`,
+		`printf ""`,
+		`printf "plain"`,
+		`print 1 2 "a" 3 "b" "c" .N .L`,
+		`print`,
+		`print "x"`,
+		`print .P .E .T`,
+		`println 1 "a" .N`,
+		`println`,
+		`html "<a href='x'>&</a>\x00"`,
+		`html 1 "<" .P .N .E`,
+		`html .N`,
+		`html .P`,
+		`html "plain"`,
+		`js "<'>\"\u2028é="`,
+		`js 1 .L .P`,
+		`urlquery "a b&c=é"`,
+		`urlquery 1 .P`,
+	} {
+		var want, got strings.Builder
+		if err := template.Must(template.New("x").Parse(`{{`+expr+`}}`)).Execute(&want, data); err != nil {
+			t.Fatalf("%s: %v", expr, err)
+		}
+		ours := template.Must(template.New("x").Funcs(funcMap(time.Now, func(string) string { return "" })).Parse(`{{` + expr + `}}`))
+		if err := ours.Execute(&got, data); err != nil {
+			t.Errorf("%s: %v", expr, err)
+			continue
+		}
+		if got.String() != want.String() {
+			t.Errorf("%s = %q, want %q", expr, got.String(), want.String())
+		}
 	}
 }
 
