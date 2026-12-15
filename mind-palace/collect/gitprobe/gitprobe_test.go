@@ -427,6 +427,21 @@ func TestDiffStat(t *testing.T) {
 	}
 }
 
+func TestLogAndDiffStatRefsAreNotOptions(t *testing.T) {
+	dir := newRepo(t)
+	out := filepath.Join(t.TempDir(), "written")
+	p := Probe{Root: dir}
+	if got := p.Log(context.Background(), "--output="+out, 1); got != "" {
+		t.Errorf("Log of an option = %q", got)
+	}
+	if got := p.DiffStat(context.Background(), "--output="+out); got != "" {
+		t.Errorf("DiffStat of an option = %q", got)
+	}
+	if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a ref read as an option wrote %s: %v", out, err)
+	}
+}
+
 func TestStatusSummary(t *testing.T) {
 	dir := newRepo(t)
 	p := Probe{Root: dir}

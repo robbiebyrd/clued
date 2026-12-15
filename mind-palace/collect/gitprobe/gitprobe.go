@@ -112,19 +112,21 @@ func (p Probe) DefaultBranch(ctx context.Context) string {
 	return gitinfo.DefaultBranchWith(ctx, p.run)
 }
 
-// Log is `git log --oneline -n <n> <ref>`, or "" when git fails.
+// Log is `git log --oneline -n <n> <ref>`, or "" when git fails. ref is
+// passed after --end-of-options, so it is never read as an option.
 func (p Probe) Log(ctx context.Context, ref string, n int) string {
-	out, err := p.run(ctx, "log", "--oneline", "-n", strconv.Itoa(n), ref)
+	out, err := p.run(ctx, "log", "--oneline", "-n", strconv.Itoa(n), "--end-of-options", ref, "--")
 	if err != nil {
 		return ""
 	}
 	return out
 }
 
-// DiffStat is `git diff <base>...HEAD --stat`, or "" when git fails or
-// there is no difference.
+// DiffStat is `git diff --stat <base>...HEAD`, or "" when git fails or
+// there is no difference. base is passed after --end-of-options, so it is
+// never read as an option.
 func (p Probe) DiffStat(ctx context.Context, base string) string {
-	out, err := p.run(ctx, "diff", base+"...HEAD", "--stat")
+	out, err := p.run(ctx, "diff", "--stat", "--end-of-options", base+"...HEAD")
 	if err != nil {
 		return ""
 	}
