@@ -3,12 +3,13 @@ id: 0132-w1z
 title: Fingerprints of git refs and files
 purpose: A cheap check tells whether cached context is still true.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 effort: M
 created: "2026-12-15T19:16:28.462Z"
-updated: "2026-12-15T19:30:00.861Z"
+updated: "2026-12-15T19:55:05.472Z"
 started: "2026-12-15T19:30:00.861Z"
+completed: "2026-12-15T19:55:05.472Z"
 tags:
   - context
   - templates
@@ -29,15 +30,15 @@ links:
     - ["0013-r1f", "included"]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
   "5":
-    status: pending
+    status: complete
 ---
 
 # Fingerprints of git refs and files
@@ -74,10 +75,10 @@ File reads only, no process. Walk up from root to `.git`; a `.git` file names th
 
 ## Acceptance Criteria
 
-- [ ] The git fingerprint changes after a commit, a checkout, a fetch or another worktree moving the base branch, packed refs and a new remote URL
-- [ ] It does not change after `git status` or an unstaged edit
-- [ ] An unknown ref storage format makes the caller collect again
-- [ ] VERIFY: `cd mind-palace && go test -race ./collect/fingerprint/`
+- [x] The git fingerprint changes after a commit, a checkout, a fetch or another worktree moving the base branch, packed refs and a new remote URL
+- [x] It does not change after `git status` or an unstaged edit
+- [x] An unknown ref storage format makes the caller collect again
+- [x] VERIFY: `cd mind-palace && go test -race ./collect/fingerprint/`
 
 ## Files
 

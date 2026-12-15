@@ -3,11 +3,12 @@ id: 0133-i1r
 title: Per-project context cache file
 purpose: Collected context is kept between processes, privately and without corruption.
 type: feat
-status: ready
+status: in_progress
 priority: "3"
 effort: M
 created: "2026-12-15T19:16:29.727Z"
-updated: "2026-12-15T19:18:29.583Z"
+updated: "2026-12-15T19:55:08.497Z"
+started: "2026-12-15T19:55:08.497Z"
 tags:
   - context
   - templates
