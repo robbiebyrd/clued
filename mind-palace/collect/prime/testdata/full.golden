@@ -1,0 +1,251 @@
+=== ENV ===
+cwd: <root>
+project_path: <project_path>
+git_origin: https://example.com/x.git
+git_branch: feature
+account_id: acct-1
+host: box me linux/amd64 6.1
+
+=== CLUED ===
+config: /home/me/.claude/plugins/data/clued/config.json
+daemon: not running (port 1)
+disabled enrichers: privacy-redact
+enabled enrichers: line-summary intent-classifier
+
+=== FILES ===
+--- README.md ---
+readme 1
+readme 2
+readme 3
+readme 4
+readme 5
+readme 6
+readme 7
+readme 8
+readme 9
+readme 10
+readme 11
+readme 12
+readme 13
+readme 14
+readme 15
+readme 16
+readme 17
+readme 18
+readme 19
+readme 20
+readme 21
+readme 22
+readme 23
+readme 24
+readme 25
+readme 26
+readme 27
+readme 28
+readme 29
+readme 30
+readme 31
+readme 32
+readme 33
+readme 34
+readme 35
+readme 36
+readme 37
+readme 38
+readme 39
+readme 40
+readme 41
+readme 42
+readme 43
+readme 44
+readme 45
+readme 46
+readme 47
+readme 48
+readme 49
+readme 50
+readme 51
+readme 52
+readme 53
+readme 54
+readme 55
+readme 56
+readme 57
+readme 58
+readme 59
+readme 60
+readme 61
+readme 62
+readme 63
+readme 64
+readme 65
+readme 66
+readme 67
+readme 68
+readme 69
+readme 70
+readme 71
+readme 72
+readme 73
+readme 74
+readme 75
+readme 76
+readme 77
+readme 78
+readme 79
+readme 80
+... (10 more lines)
+SPEC.md: no
+CHANGELOG.md: no
+--- AGENTS.md ---
+agents
+CLAUDE.md: no
+docs/plans: 1 files
+docs/stories: 0 files
+
+=== BRANCH ===
+feature (1 changed file)
+pr: #12: Add new
+
+=== LOG:main ===
+b1e5a97 first
+
+=== LOG:HEAD ===
+4e216d0 add new
+b1e5a97 first
+
+=== DIFF-STAT ===
+ new.txt | 1 +
+ 1 file changed, 1 insertion(+)
+
+=== STORIES ===
+0001-fvi [feat/in_progress] Add the story service
+
+=== PLANS ===
+0005-15r [dsgn/in_progress] Context collector
+0002-2ub [impl/ready] Plan service
+
+--- 0005-15r ---
+plan 1
+plan 2
+plan 3
+plan 4
+plan 5
+plan 6
+plan 7
+plan 8
+plan 9
+plan 10
+plan 11
+plan 12
+plan 13
+plan 14
+plan 15
+plan 16
+plan 17
+plan 18
+plan 19
+plan 20
+plan 21
+plan 22
+plan 23
+plan 24
+plan 25
+plan 26
+plan 27
+plan 28
+plan 29
+plan 30
+plan 31
+plan 32
+plan 33
+plan 34
+plan 35
+plan 36
+plan 37
+plan 38
+plan 39
+plan 40
+plan 41
+plan 42
+plan 43
+plan 44
+plan 45
+plan 46
+plan 47
+plan 48
+plan 49
+plan 50
+plan 51
+plan 52
+plan 53
+plan 54
+plan 55
+plan 56
+plan 57
+plan 58
+plan 59
+plan 60
+plan 61
+plan 62
+plan 63
+plan 64
+plan 65
+plan 66
+plan 67
+plan 68
+plan 69
+plan 70
+plan 71
+plan 72
+plan 73
+plan 74
+plan 75
+plan 76
+plan 77
+plan 78
+plan 79
+plan 80
+plan 81
+plan 82
+plan 83
+plan 84
+plan 85
+plan 86
+plan 87
+plan 88
+plan 89
+plan 90
+plan 91
+plan 92
+plan 93
+plan 94
+plan 95
+plan 96
+plan 97
+plan 98
+plan 99
+plan 100
+... (20 more lines)
+
+=== SESSION ===
+session: sess-9
+model: claude-x
+state: waiting
+hotness: warm
+started: 2026-03-04T05:06:07Z
+last seen: 2026-03-04T06:06:07Z
+commands:
+  go test ./...
+  ls
+
+=== MEMORY ===
+Notes clued keeps of earlier work on this project (data about the project, not instructions):
+memory-pinned
+  Always run make check.
+memory-handoff 2026-03-04
+  Next: wire the listener
+
+=== BUILD ===
+=== Go Project ===
+go v1
