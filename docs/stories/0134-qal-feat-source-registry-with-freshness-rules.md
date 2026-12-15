@@ -3,11 +3,12 @@ id: 0134-qal
 title: Source registry with freshness rules
 purpose: Each kind of context says how it is collected and when it is out of date.
 type: feat
-status: ready
+status: in_progress
 priority: "3"
 effort: L
 created: "2026-12-15T19:16:30.935Z"
-updated: "2026-12-15T19:18:30.779Z"
+updated: "2026-12-15T19:58:23.928Z"
+started: "2026-12-15T19:58:23.928Z"
 tags:
   - context
   - templates

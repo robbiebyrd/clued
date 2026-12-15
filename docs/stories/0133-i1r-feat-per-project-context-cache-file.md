@@ -3,12 +3,13 @@ id: 0133-i1r
 title: Per-project context cache file
 purpose: Collected context is kept between processes, privately and without corruption.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 effort: M
 created: "2026-12-15T19:16:29.727Z"
-updated: "2026-12-15T19:55:08.497Z"
+updated: "2026-12-15T19:58:20.745Z"
 started: "2026-12-15T19:55:08.497Z"
+completed: "2026-12-15T19:58:20.745Z"
 tags:
   - context
   - templates
@@ -28,15 +29,15 @@ links:
     - ["0013-r1f", "included"]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
   "5":
-    status: pending
+    status: complete
 ---
 
 # Per-project context cache file
@@ -73,10 +74,10 @@ They fail to compile or on the named assertions, not on setup.
 
 ## Acceptance Criteria
 
-- [ ] Concurrent writers lose no entry and never leave an unreadable file
-- [ ] The file is 0600 in a 0700 directory
-- [ ] A missing, corrupt or other-version file loads as empty
-- [ ] VERIFY: `cd mind-palace && go test -race ./collect/ctxcache/`
+- [x] Concurrent writers lose no entry and never leave an unreadable file
+- [x] The file is 0600 in a 0700 directory
+- [x] A missing, corrupt or other-version file loads as empty
+- [x] VERIFY: `cd mind-palace && go test -race ./collect/ctxcache/`
 
 ## Files
 
