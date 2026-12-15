@@ -1,0 +1,514 @@
+package prime
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/robbiebyrd/clued/mind-palace/collect"
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxtmpl"
+	"github.com/robbiebyrd/clued/mind-palace/collect/envprobe"
+	"github.com/robbiebyrd/clued/mind-palace/collect/ghprobe"
+	"github.com/robbiebyrd/clued/mind-palace/collect/gitprobe"
+	"github.com/robbiebyrd/clued/mind-palace/remote"
+	"github.com/robbiebyrd/clued/mind-palace/session"
+)
+
+// reportDiff names the first difference between two reports, section by
+// section; "" when they are byte for byte the same.
+func reportDiff(old, cur collect.Report) string {
+	for i := 0; i < max(len(old.Sections), len(cur.Sections)); i++ {
+		if i >= len(old.Sections) || i >= len(cur.Sections) {
+			return fmt.Sprintf("%d sections, want %d", len(cur.Sections), len(old.Sections))
+		}
+		o, c := old.Sections[i], cur.Sections[i]
+		if o.Name != c.Name {
+			return fmt.Sprintf("section %d is %q, want %q", i, c.Name, o.Name)
+		}
+		if o.Body != c.Body {
+			return fmt.Sprintf("%s body\n got %q\nwant %q", o.Name, c.Body, o.Body)
+		}
+	}
+	return ""
+}
+
+// sameAsOld collects with the old section functions and with the template,
+// and fails on any difference in the report or the session id.
+func sameAsOld(t *testing.T, c *Collector, opts Options) Result {
+	t.Helper()
+	old := (&legacyCollector{c}).CollectResult(context.Background(), opts)
+	cur := c.CollectResult(context.Background(), opts)
+	if d := reportDiff(old.Report, cur.Report); d != "" {
+		t.Errorf("the template's report differs from the old one: %s", d)
+	}
+	if old.SessionID != cur.SessionID {
+		t.Errorf("SessionID = %q, want %q", cur.SessionID, old.SessionID)
+	}
+	return cur
+}
+
+// errRunner fails the commands whose arguments include match, with err,
+// and runs every other command with git.
+type errRunner struct {
+	match string
+	err   error
+}
+
+func (r errRunner) Run(ctx context.Context, dir, name string, args ...string) (string, error) {
+	if slices.Contains(args, r.match) {
+		return "", r.err
+	}
+	return collect.ExecRunner{Timeout: 2 * time.Second}.Run(ctx, dir, name, args...)
+}
+
+// blockRunner waits for the context to end on the commands whose arguments
+// include match, and runs every other command with git.
+type blockRunner struct{ match string }
+
+func (r blockRunner) Run(ctx context.Context, dir, name string, args ...string) (string, error) {
+	if slices.Contains(args, r.match) {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	return collect.ExecRunner{Timeout: 2 * time.Second}.Run(ctx, dir, name, args...)
+}
+
+type spaceRunner struct{}
+
+func (spaceRunner) Run(_ context.Context, _ string, name string, _ ...string) (string, error) {
+	return "  " + name + " v1 \t", nil
+}
+
+func TestTemplateMatchesTheOldReport(t *testing.T) {
+	requireGit(t)
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T) (*Collector, Options)
+	}{
+		{"every section filled", func(t *testing.T) (*Collector, Options) {
+			c, _ := fullCollector(t)
+			return c, Options{}
+		}},
+		{"clean main", func(t *testing.T) (*Collector, Options) { return collector(t, repo(t)), Options{} }},
+		{"no store and no docs", func(t *testing.T) (*Collector, Options) {
+			c, _ := fullCollector(t)
+			return c, Options{NoStore: true, NoDocs: true}
+		}},
+		{"compact memory", func(t *testing.T) (*Collector, Options) {
+			c, _ := fullCollector(t)
+			return c, Options{Compact: true}
+		}},
+		{"no ports", func(t *testing.T) (*Collector, Options) {
+			c := collector(t, repo(t))
+			c.Sessions, c.Memory, c.Docs = nil, nil, nil
+			return c, Options{}
+		}},
+		{"no probes", func(t *testing.T) (*Collector, Options) { return &Collector{Root: t.TempDir()}, Options{} }},
+		{"not a repo", func(t *testing.T) (*Collector, Options) { return collector(t, t.TempDir()), Options{} }},
+		{"detached HEAD without a default branch", func(t *testing.T) (*Collector, Options) {
+			root := t.TempDir()
+			writeFile(t, root, "a.txt", "a\n")
+			runGit(t, root, "init", "-q", "-b", "trunk")
+			runGit(t, root, "add", ".")
+			runGit(t, root, "commit", "-q", "-m", "one")
+			runGit(t, root, "checkout", "-q", "--detach")
+			c := collector(t, root)
+			c.GH = &ghprobe.Probe{Root: root, Runner: ghRunner{out: `[]`}}
+			return c, Options{}
+		}},
+		{"no commits yet", func(t *testing.T) (*Collector, Options) {
+			root := t.TempDir()
+			writeFile(t, root, "a.txt", "a\n")
+			runGit(t, root, "init", "-q", "-b", "main")
+			return collector(t, root), Options{}
+		}},
+		{"default branch only on the remote", func(t *testing.T) (*Collector, Options) {
+			root := repo(t)
+			runGit(t, root, "update-ref", "refs/remotes/origin/trunk", "HEAD")
+			runGit(t, root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+			return collector(t, root), Options{}
+		}},
+		{"several changes and a rename", func(t *testing.T) (*Collector, Options) {
+			root := repo(t)
+			runGit(t, root, "mv", "AGENTS.md", "AGENTS2.md")
+			writeFile(t, root, "x.txt", "x\n")
+			writeFile(t, root, "go.mod", "module example.com/y\n")
+			return collector(t, root), Options{}
+		}},
+		{"README holding a section line", func(t *testing.T) (*Collector, Options) {
+			root := repo(t)
+			writeFile(t, root, "README.md", "intro\n=== PLANS ===\nnot a section\n")
+			writeFile(t, root, "AGENTS.md", "")
+			return collector(t, root), Options{}
+		}},
+		{"failing stores and docs", func(t *testing.T) (*Collector, Options) {
+			c := collector(t, repo(t))
+			c.Sessions = &fakeSessions{err: errors.New("mongo down")}
+			c.Memory = &fakeMemory{err: fmt.Errorf("GET: %w", remote.ErrUnauthorized)}
+			c.Docs = &fakeDocs{err: errors.New("boom")}
+			return c, Options{}
+		}},
+		{"forbidden session store", func(t *testing.T) (*Collector, Options) {
+			c := collector(t, repo(t))
+			c.Sessions = &fakeSessions{err: fmt.Errorf("GET: %w", remote.ErrForbidden)}
+			return c, Options{}
+		}},
+		{"empty stores and docs", func(t *testing.T) (*Collector, Options) {
+			c := collector(t, repo(t))
+			c.Sessions, c.Memory, c.Docs = &fakeSessions{}, &fakeMemory{}, &fakeDocs{}
+			return c, Options{}
+		}},
+		{"bare session and legacy memory", func(t *testing.T) (*Collector, Options) {
+			c := collector(t, repo(t))
+			c.Sessions = &fakeSessions{snap: &SessionSnapshot{SessionID: "s"}}
+			c.Memory = &fakeMemory{notes: []MemoryNote{
+				{Kind: "entry", Day: "2026-03-03", Time: "09:15", Branch: "feat/x", Text: "Fixed the daemon restart", Legacy: true},
+				{Text: "bare\nsecond line\n\n"},
+				{Kind: "memory-recent", CreatedAt: t0, Text: ""},
+			}}
+			return c, Options{}
+		}},
+		{"gh not set up", func(t *testing.T) (*Collector, Options) {
+			root := repo(t)
+			c := collector(t, root)
+			c.GH = &ghprobe.Probe{Root: root, Runner: ghRunner{err: fmt.Errorf("gh: %w", exec.ErrNotFound)}}
+			return c, Options{}
+		}},
+		{"no open pull request", func(t *testing.T) (*Collector, Options) {
+			root := repo(t)
+			c := collector(t, root)
+			c.GH = &ghprobe.Probe{Root: root, Runner: ghRunner{out: `[]`}}
+			return c, Options{}
+		}},
+		{"plan content without a block", func(t *testing.T) (*Collector, Options) {
+			c := collector(t, repo(t))
+			c.Docs.(*fakeDocs).content = nil
+			return c, Options{}
+		}},
+		{"build output with spaces", func(t *testing.T) (*Collector, Options) {
+			root := repo(t)
+			c := collector(t, root)
+			c.Env = &envprobe.Probe{Root: root, Runner: spaceRunner{}}
+			return c, Options{}
+		}},
+		{"server mode", func(t *testing.T) (*Collector, Options) {
+			srv, _ := whoamiServer(t, "tok")
+			client, err := remote.New(session.Config{ServerURL: srv.URL, ServerToken: "tok"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := collector(t, repo(t))
+			c.Server = client
+			return c, Options{}
+		}},
+		{"unreachable server", func(t *testing.T) (*Collector, Options) {
+			client, err := remote.New(session.Config{ServerURL: "http://127.0.0.1:1", ServerToken: "tok"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := collector(t, repo(t))
+			c.Server = client
+			return c, Options{}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, opts := tc.setup(t)
+			sameAsOld(t, c, opts)
+		})
+	}
+}
+
+func TestPlanContentMatchesTheOldReport(t *testing.T) {
+	root := repo(t)
+	blank99 := lines(98, "plan") + "\n\n" + lines(20, "more")
+	for name, content := range map[string]string{
+		"120 lines":                     lines(120, "plan"),
+		"exactly 100 lines":             lines(100, "plan"),
+		"101 lines":                     lines(101, "plan"),
+		"blank 99th and 100th lines":    blank99,
+		"trailing blank lines":          lines(3, "plan") + "\n\n\n",
+		"no final line break":           strings.TrimSuffix(lines(3, "plan"), "\n"),
+		"only line breaks":              "\n\n",
+		"blank lines past the 100th":    lines(99, "plan") + strings.Repeat("\n", 10),
+		"carriage returns":              "a\r\nb\r\n",
+		"a line holding a section mark": "=== SESSION ===\nx\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := collector(t, root)
+			c.Docs.(*fakeDocs).content = map[string]string{"0005-15r": content}
+			sameAsOld(t, c, Options{})
+		})
+	}
+}
+
+func TestFilesMatchTheOldReport(t *testing.T) {
+	root := repo(t)
+	writeFile(t, root, "SPEC.md", lines(200, "spec"))
+	writeFile(t, root, "CHANGELOG.md", "no final line break")
+	writeFile(t, root, "CLAUDE.md", "\n\n")
+	writeFile(t, root, "docs/stories/0001-x.md", "x\n")
+	sameAsOld(t, collector(t, root), Options{})
+}
+
+// TestGhFailureSaysUnavailable pins the one deliberate change: gh failing
+// for a reason other than not being set up prints "pr: unavailable" where
+// the old report printed "pr: none".
+func TestGhFailureSaysUnavailable(t *testing.T) {
+	root := repo(t)
+	c := collector(t, root)
+	c.GH = &ghprobe.Probe{Root: root, Runner: ghRunner{err: errors.New("gh: HTTP 502")}}
+	old := (&legacyCollector{c}).CollectResult(context.Background(), Options{}).Report
+	cur := c.CollectResult(context.Background(), Options{}).Report
+	for i := range old.Sections {
+		if old.Sections[i].Name == "BRANCH" {
+			old.Sections[i].Body = strings.Replace(old.Sections[i].Body, "pr: none", "pr: unavailable", 1)
+		}
+	}
+	if d := reportDiff(old, cur); d != "" {
+		t.Errorf("only the pr line may change: %s", d)
+	}
+	if got := sectionMap(t, cur)["BRANCH"]; got != "main (clean)\npr: unavailable" {
+		t.Errorf("BRANCH = %q", got)
+	}
+}
+
+func TestSlowGhKeepsTheBranch(t *testing.T) {
+	for name, gh := range map[string]ghRunner{
+		"gh's own timeout":       {err: fmt.Errorf("gh: %w", context.DeadlineExceeded)},
+		"the budget running out": {block: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := repo(t)
+			c := collector(t, root)
+			c.Budget = time.Second
+			c.GH = &ghprobe.Probe{Root: root, Runner: gh}
+			m := sectionMap(t, c.Collect(context.Background(), Options{}))
+			if m["BRANCH"] != "main (clean)\npr: unavailable" {
+				t.Errorf("BRANCH = %q", m["BRANCH"])
+			}
+			if !strings.HasSuffix(m["LOG:main"], " first") || m["SESSION"] == "[FALLBACK: SESSION]" {
+				t.Errorf("the other sections must render: LOG:main=%q SESSION=%q", m["LOG:main"], m["SESSION"])
+			}
+		})
+	}
+}
+
+func TestNoPRSaysNone(t *testing.T) {
+	root := repo(t)
+	c := collector(t, root)
+	c.GH = &ghprobe.Probe{Root: root, Runner: ghRunner{out: `[]`}}
+	if got := sectionMap(t, c.Collect(context.Background(), Options{}))["BRANCH"]; got != "main (clean)\npr: none" {
+		t.Errorf("BRANCH = %q", got)
+	}
+	c.GH = &ghprobe.Probe{Root: root, Runner: ghRunner{err: fmt.Errorf("gh: %w", exec.ErrNotFound)}}
+	if got := sectionMap(t, c.Collect(context.Background(), Options{}))["BRANCH"]; got != "main (clean)\npr: none" {
+		t.Errorf("gh missing: BRANCH = %q", got)
+	}
+}
+
+// TestBudgetEndPrintsTheSectionFallbacks: a git source the budget cut short
+// prints the fallback of each section it feeds; the others still render.
+func TestBudgetEndPrintsTheSectionFallbacks(t *testing.T) {
+	root := repo(t)
+	c := collector(t, root)
+	c.Budget = 500 * time.Millisecond
+	c.Git = &gitprobe.Probe{Root: root, Runner: blockRunner{match: "log"}}
+	start := time.Now()
+	r := c.CollectResult(context.Background(), Options{})
+	if time.Since(start) > 3*time.Second {
+		t.Fatal("the budget did not end the collection")
+	}
+	m := sectionMap(t, r.Report)
+	for name, want := range map[string]string{
+		"BRANCH":    "[FALLBACK: BRANCH]",
+		"LOG:base":  "[FALLBACK: LOG:base]",
+		"LOG:HEAD":  "[FALLBACK: LOG:HEAD]",
+		"DIFF-STAT": "[FALLBACK: DIFF-STAT]",
+	} {
+		if m[name] != want {
+			t.Errorf("%s = %q, want %q", name, m[name], want)
+		}
+	}
+	if len(r.Report.Sections) != 12 || !strings.HasPrefix(m["STORIES"], "0001-fvi") || r.SessionID != "sess-9" {
+		t.Errorf("the other sections must render: %v", m)
+	}
+}
+
+// TestGitStatusFailureIsNotNotARepo: git status failing in a repository is
+// the BRANCH section's fallback, not "not a git repo", and the logs still
+// render.
+func TestGitStatusFailureIsNotNotARepo(t *testing.T) {
+	root := repo(t)
+	c := collector(t, root)
+	c.Git = &gitprobe.Probe{Root: root, Runner: errRunner{match: "status", err: errors.New("index corrupt")}}
+	m := sectionMap(t, c.Collect(context.Background(), Options{}))
+	if m["BRANCH"] != "[FALLBACK: BRANCH]" {
+		t.Errorf("BRANCH = %q", m["BRANCH"])
+	}
+	if !strings.HasSuffix(m["LOG:main"], " first") || m["DIFF-STAT"] != "no diff (on main)" {
+		t.Errorf("logs: LOG:main=%q DIFF-STAT=%q", m["LOG:main"], m["DIFF-STAT"])
+	}
+}
+
+// TestRenderFailureFallsBack: a report the template cannot render (over its
+// output bound) prints every section's fallback instead of failing.
+func TestRenderFailureFallsBack(t *testing.T) {
+	root := repo(t)
+	writeFile(t, root, "README.md", strings.Repeat("x", 2<<20)+"\n")
+	r := collector(t, root).CollectResult(context.Background(), Options{})
+	want := []string{"ENV", "CLUED", "FILES", "BRANCH", "LOG:base", "LOG:HEAD", "DIFF-STAT", "STORIES", "PLANS", "SESSION", "MEMORY", "BUILD"}
+	if len(r.Report.Sections) != len(want) {
+		t.Fatalf("sections = %d", len(r.Report.Sections))
+	}
+	for i, s := range r.Report.Sections {
+		if s.Name != want[i] || s.Body != collect.Fallback(want[i], nil) {
+			t.Errorf("section %d = %q %q", i, s.Name, s.Body)
+		}
+	}
+	if r.SessionID != "sess-9" {
+		t.Errorf("SessionID = %q", r.SessionID)
+	}
+}
+
+// countingSessions, countingMemory and countingDocs count their lookups.
+type countingSessions struct{ n atomic.Int32 }
+
+func (c *countingSessions) Current(context.Context, string) (*SessionSnapshot, error) {
+	c.n.Add(1)
+	return nil, nil
+}
+
+type countingMemory struct{ n atomic.Int32 }
+
+func (c *countingMemory) Bundle(context.Context, string, int, bool) ([]MemoryNote, error) {
+	c.n.Add(1)
+	return nil, nil
+}
+
+type countingDocs struct{ n atomic.Int32 }
+
+func (c *countingDocs) ActiveStories(context.Context) ([]DocSummary, error) {
+	c.n.Add(1)
+	return nil, nil
+}
+func (c *countingDocs) ActivePlans(context.Context) ([]DocSummary, error) {
+	c.n.Add(1)
+	return nil, nil
+}
+func (c *countingDocs) PlanContent(context.Context, string) (string, error) {
+	c.n.Add(1)
+	return "", nil
+}
+
+func TestRenderNamedTemplate(t *testing.T) {
+	root := repo(t)
+	c := collector(t, root)
+	s, m, d := &countingSessions{}, &countingMemory{}, &countingDocs{}
+	c.Sessions, c.Memory, c.Docs = s, m, d
+	r, err := c.Render(context.Background(), "git-brief", RenderOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.Text, "branch: main") || !strings.Contains(r.Text, "working tree: clean") {
+		t.Errorf("text = %q", r.Text)
+	}
+	if n := s.n.Load() + m.n.Load() + d.n.Load(); n != 0 {
+		t.Errorf("git-brief ran %d session, memory or document lookups", n)
+	}
+}
+
+func TestUnusableTemplateFallsBack(t *testing.T) {
+	c := collector(t, repo(t))
+	r, err := c.Render(context.Background(), "nope", RenderOptions{})
+	if err == nil || !errors.Is(err, ctxtmpl.ErrNotFound) {
+		t.Errorf("err = %v, want ErrNotFound", err)
+	}
+	if r.Text != "[FALLBACK: template nope: not found]" {
+		t.Errorf("text = %q", r.Text)
+	}
+	dir := t.TempDir()
+	writeFile(t, dir, "context-templates/broken.tmpl", "{{if}}")
+	c.ConfigDir = dir
+	r, err = c.Render(context.Background(), "broken", RenderOptions{})
+	if err == nil || !strings.HasPrefix(r.Text, "[FALLBACK: template broken: ") {
+		t.Errorf("broken template: text %q, err %v", r.Text, err)
+	}
+}
+
+func TestRenderPrimeIsTheCappedReport(t *testing.T) {
+	c, _ := fullCollector(t)
+	c.Memory = &fakeMemory{notes: []MemoryNote{{Kind: "memory-pinned", Text: strings.Repeat("é ü 日本 ", 200)}}}
+	rep := c.Collect(context.Background(), Options{})
+	full, err := c.Render(context.Background(), "prime", RenderOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if full.Text != rep.String() {
+		t.Errorf("uncapped render differs from the report")
+	}
+	for _, n := range []int{500, 1999, 2000, 4001, 8000} {
+		r, err := c.Render(context.Background(), "prime", RenderOptions{MaxChars: n})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Text != rep.Capped(n) {
+			t.Errorf("MaxChars %d: text differs from Report.Capped", n)
+		}
+		if len(r.Text) > n || !utf8.ValidString(r.Text) {
+			t.Errorf("MaxChars %d: %d bytes, valid UTF-8 %v", n, len(r.Text), utf8.ValidString(r.Text))
+		}
+	}
+}
+
+func TestCollectAlwaysRendersTheBuiltInPrime(t *testing.T) {
+	root := repo(t)
+	c := collector(t, root)
+	c.ConfigDir = t.TempDir()
+	writeFile(t, c.ConfigDir, "context-templates/prime.tmpl", "{{section \"MINE\"}}\nmine\n")
+	writeFile(t, root, ".clued/context-templates/prime.tmpl", "{{section \"REPO\"}}\nrepo\n")
+	if got := c.Collect(context.Background(), Options{}).Sections[0].Name; got != "ENV" {
+		t.Errorf("Collect rendered a template other than the built-in prime: %q", got)
+	}
+	r, err := c.Render(context.Background(), "prime", RenderOptions{})
+	if err != nil || r.Text != "=== MINE ===\nmine" {
+		t.Errorf("Render(prime) must use the user's template: %q, %v", r.Text, err)
+	}
+	if _, err := os.Stat(filepath.Join(c.ConfigDir, "context")); err != nil {
+		t.Errorf("no cache written under the config dir: %v", err)
+	}
+}
+
+func TestTemplatesAndData(t *testing.T) {
+	root := repo(t)
+	c := collector(t, root)
+	writeFile(t, root, ".clued/context-templates/mine.tmpl", "x")
+	var names []string
+	for _, in := range c.Templates() {
+		names = append(names, in.Name+"/"+in.Layer)
+	}
+	for _, want := range []string{"prime/built-in", "git-brief/built-in", "mine/repository"} {
+		if !slices.Contains(names, want) {
+			t.Errorf("Templates() = %v, lacks %s", names, want)
+		}
+	}
+	data := c.Data(context.Background(), Options{})
+	for _, f := range []string{"Env", "Clued", "Files", "Git", "Worktree", "PR", "Stories", "Plans", "Session", "Memory", "Build"} {
+		v, ok := data[f]
+		if !ok || v.Info().State == "" {
+			t.Errorf("Data lacks %s: %v", f, v)
+		}
+	}
+	if g := data["Git"].(*ctxdata.Git); g.State != ctxdata.Fresh || g.Branch != "main" {
+		t.Errorf("Git = %+v", g)
+	}
+}

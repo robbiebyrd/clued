@@ -38,6 +38,9 @@ const DefaultMemoryBudget = 1500
 // render budget cut short.
 var ErrBudget = errors.New("render budget exhausted")
 
+// ErrPanic is the error the engine gives a source whose collection panicked.
+var ErrPanic = errors.New("panic")
+
 // StoreFailure is the sentinel a SESSION or MEMORY lookup prints when the
 // store fails: collect.StoreUnavailable, followed by the cause when it is
 // one the user can act on (a lookup that ran out of time, a token the

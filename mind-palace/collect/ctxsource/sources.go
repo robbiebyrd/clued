@@ -5,7 +5,6 @@ import (
 	"errors"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect"
@@ -93,10 +92,11 @@ func fallbackSentinel(section string) func(error) string {
 }
 
 // storeSentinel is the Sentinel of a store lookup: the cause when the user
-// can act on it, the section's fallback when the render budget ended.
+// can act on it, the section's fallback when the render budget ended or the
+// lookup panicked.
 func storeSentinel(section string) func(error) string {
 	return func(err error) string {
-		if errors.Is(err, ErrBudget) {
+		if errors.Is(err, ErrBudget) || errors.Is(err, ErrPanic) {
 			return collect.Fallback(section, nil)
 		}
 		return StoreFailure(err)
@@ -295,12 +295,9 @@ func prSource(d Deps) Source {
 			}
 			return fresh(pr), nil
 		},
-		Sentinel: func(err error) string {
-			if errors.Is(err, ErrBudget) {
-				return collect.Fallback("BRANCH", nil)
-			}
-			return prSentinel
-		},
+		// A pull request that could not be read, in time or at all, is
+		// "pr: unavailable": the branch it belongs to is still known.
+		Sentinel: func(error) string { return prSentinel },
 	}
 }
 
@@ -421,7 +418,7 @@ func buildSource(d Deps) Source {
 			if d.Env == nil {
 				return disabled(&ctxdata.Build{}, collect.NoBuildTool), nil
 			}
-			return fresh(&ctxdata.Build{Text: strings.TrimSpace(d.Env.DetectBuildTool(ctx))}), nil
+			return fresh(&ctxdata.Build{Text: d.Env.DetectBuildTool(ctx)}), nil
 		},
 		Sentinel: fallbackSentinel("BUILD"),
 	}

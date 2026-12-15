@@ -1,0 +1,94 @@
+---
+description: The report that primes a session (ENV, CLUED, FILES, BRANCH, LOG, DIFF-STAT, STORIES, PLANS, SESSION, MEMORY, BUILD)
+handlesUnavailable: true
+---
+{{- section "ENV"}}
+{{if ne .Env.State "fresh"}}{{.Env.Sentinel}}{{else}}cwd: {{.Env.Cwd}}
+project_path: {{.Env.ProjectPath}}
+git_origin: {{or .Git.Origin "none"}}
+git_branch: {{or .Git.Branch "none"}}
+{{- if .Env.HasAccount}}
+account_id: {{or .Env.AccountID "none"}}
+{{- end}}
+{{- if .Env.HasHost}}
+host: {{.Env.Host}}
+{{- end}}
+{{- end}}
+{{- section "CLUED"}}
+{{if ne .Clued.State "fresh"}}{{.Clued.Sentinel}}{{else}}config: {{or .Clued.ConfigPath "none"}}
+{{if eq .Clued.Mode "server"}}server: {{.Clued.Health}} ({{.Clued.ServerURL}}){{else if eq .Clued.Mode "daemon"}}daemon: {{.Clued.Health}} (port {{.Clued.DaemonPort}}){{else}}daemon: not configured{{end}}
+disabled enrichers: {{if .Clued.DisabledEnrichers}}{{join .Clued.DisabledEnrichers " "}}{{else}}none{{end}}
+enabled enrichers: {{if .Clued.EnabledEnrichers}}{{join .Clued.EnabledEnrichers " "}}{{else}}none{{end}}
+{{- end}}
+{{- section "FILES"}}
+{{if ne .Files.State "fresh"}}{{.Files.Sentinel}}{{else}}
+{{- range .Files.Items}}
+{{- if .Exists}}--- {{.Name}} ---
+{{.Head}}{{if gt .More 0}}
+... ({{.More}} more lines){{end}}
+{{- else}}{{.Name}}: no{{end}}
+{{end -}}
+docs/plans: {{.Files.PlanFiles}} files
+docs/stories: {{.Files.StoryFiles}} files
+{{- end}}
+{{- section "BRANCH"}}
+{{if ne .Worktree.State "fresh"}}{{.Worktree.Sentinel}}
+{{- else if ne .Git.State "fresh"}}{{.Git.Sentinel}}
+{{- else}}{{or .Git.Branch "detached HEAD"}} (
+{{- if .Worktree.Clean}}clean
+{{- else if eq (len .Worktree.Changed) 1}}1 changed file
+{{- else}}{{len .Worktree.Changed}} changed files{{end}})
+{{- if eq .PR.State "fresh"}}
+pr: {{if .PR.Number}}#{{.PR.Number}}: {{.PR.Title}}{{else}}none{{end}}
+{{- else if .PR.Sentinel}}
+pr: {{.PR.Sentinel}}
+{{- end}}
+{{- end}}
+{{- if ne .Git.State "fresh"}}
+{{- section "LOG:base"}}
+{{if eq .Git.State "disabled"}}{{.Git.Sentinel}}{{else}}[FALLBACK: LOG:base]{{end}}
+{{- else if not .Git.DefaultBranch}}
+{{- section "LOG:base"}}
+no default branch
+{{- else}}
+{{- section (print "LOG:" .Git.DefaultBranch)}}
+{{range $i, $c := .Git.BaseLog}}{{if $i}}
+{{end}}{{$c.SHA}} {{$c.Subject}}{{else}}none{{end}}
+{{- end}}
+{{- section "LOG:HEAD"}}
+{{if eq .Git.State "fresh"}}
+{{- range $i, $c := .Git.HeadLog}}{{if $i}}
+{{end}}{{$c.SHA}} {{$c.Subject}}{{else}}none{{end}}
+{{- else if eq .Git.State "disabled"}}{{.Git.Sentinel}}
+{{- else}}[FALLBACK: LOG:HEAD]{{end}}
+{{- section "DIFF-STAT"}}
+{{if eq .Git.State "fresh"}}
+{{- if not .Git.DefaultBranch}}no default branch
+{{- else if .Git.DiffStat}}{{.Git.DiffStat}}
+{{- else}}no diff (on {{.Git.DefaultBranch}}){{end}}
+{{- else if eq .Git.State "disabled"}}{{.Git.Sentinel}}
+{{- else}}[FALLBACK: DIFF-STAT]{{end}}
+{{- section "STORIES"}}
+{{if ne .Stories.State "fresh"}}{{.Stories.Sentinel}}{{else}}
+{{- range $i, $d := .Stories.Items}}{{if $i}}
+{{end}}{{$d.ID}} [{{$d.Type}}/{{$d.Status}}] {{$d.Title}}{{else}}none{{end}}
+{{- end}}
+{{- section "PLANS"}}
+{{if ne .Plans.State "fresh"}}{{.Plans.Sentinel}}{{else}}
+{{- range $i, $d := .Plans.Items}}{{if $i}}
+{{end}}{{$d.ID}} [{{$d.Type}}/{{$d.Status}}] {{$d.Title}}{{else}}none{{end}}
+{{- if and .Plans.Items .Plans.TopContent}}
+
+--- {{.Plans.TopID}} ---
+{{head 100 .Plans.TopContent}}
+{{- if gt (lineCount .Plans.TopContent) 100}}
+... ({{sub (lineCount .Plans.TopContent) 100}} more lines)
+{{- end}}
+{{- end}}
+{{- end}}
+{{- section "SESSION"}}
+{{if eq .Session.State "fresh"}}{{sessionBody .Session}}{{else}}{{.Session.Sentinel}}{{end}}
+{{- section "MEMORY"}}
+{{if eq .Memory.State "fresh"}}{{memoryBody .Memory.Items}}{{else}}{{.Memory.Sentinel}}{{end}}
+{{- section "BUILD"}}
+{{if eq .Build.State "fresh"}}{{.Build.Text}}{{else}}{{.Build.Sentinel}}{{end -}}

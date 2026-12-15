@@ -84,7 +84,7 @@ func TestRepoAdds(t *testing.T) {
 			t.Errorf("ignored: %q", in.Ignored)
 		}
 	}
-	if strings.Join(names, ",") != "git-brief,team,work" {
+	if strings.Join(names, ",") != "git-brief,prime,team,work" {
 		t.Errorf("names %v", names)
 	}
 	if _, err := l.Load("absent"); !errors.Is(err, ErrNotFound) {

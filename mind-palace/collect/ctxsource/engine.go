@@ -126,7 +126,7 @@ func (e *Engine) resolveOne(ctx context.Context, s Source, cache ctxcache.File, 
 	defer cancel()
 	defer func() {
 		if r := recover(); r != nil {
-			o = outcome{err: fmt.Errorf("panic: %v", r)}
+			o = outcome{err: fmt.Errorf("%w: %v", ErrPanic, r)}
 		}
 	}()
 

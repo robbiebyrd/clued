@@ -381,13 +381,14 @@ func TestSentinels(t *testing.T) {
 		want   string
 	}{
 		{"pr", errors.New("gh: HTTP 500"), "unavailable"},
-		{"pr", ErrBudget, "[FALLBACK: BRANCH]"},
+		{"pr", ErrBudget, "unavailable"},
 		{"session", deadline, "store unavailable (timeout)"},
 		{"session", remote.ErrUnauthorized, "store unavailable (unauthorized)"},
 		{"memory", remote.ErrForbidden, "store unavailable (forbidden)"},
 		{"memory", errors.New("x"), "store unavailable"},
 		{"session", ErrBudget, "[FALLBACK: SESSION]"},
 		{"memory", ErrBudget, "[FALLBACK: MEMORY]"},
+		{"session", fmt.Errorf("%w: boom", ErrPanic), "[FALLBACK: SESSION]"},
 		{"stories", errors.New("x"), "[FALLBACK: STORIES]"},
 		{"plans", ErrBudget, "[FALLBACK: PLANS]"},
 		{"env", ErrBudget, "[FALLBACK: ENV]"},
