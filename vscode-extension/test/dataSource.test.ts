@@ -1,0 +1,86 @@
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { CliDataSource } from '../src/cli/dataSource';
+import type { Runner } from '../src/cli/run';
+
+interface Call {
+  bin: string;
+  args: string[];
+  cwd: string;
+  timeoutMs: number;
+}
+
+function fake(reply: { stdout?: string; stderr?: string; code?: number | null }) {
+  const calls: Call[] = [];
+  const runner: Runner = async (bin, args, o) => {
+    calls.push({ bin, args, ...o });
+    return { stdout: reply.stdout ?? '', stderr: reply.stderr ?? '', code: reply.code ?? 0 };
+  };
+  return { calls, runner };
+}
+
+const fixture = (n: string) => readFileSync(join(__dirname, 'fixtures', n), 'utf8');
+
+describe('CliDataSource', () => {
+  it("list passes [kind, 'list', '--compact'] in the root and adds '--archived' when asked", async () => {
+    const f = fake({ stdout: fixture('story-list.json') });
+    const ds = new CliDataSource('/bin/mp', '/repo', f.runner);
+    const docs = await ds.list('story', { archived: false });
+    await ds.list('plan', { archived: true });
+    expect(f.calls.map((c) => c.args)).toEqual([
+      ['story', 'list', '--compact'],
+      ['plan', 'list', '--compact', '--archived'],
+    ]);
+    expect(f.calls[0]).toMatchObject({ bin: '/bin/mp', cwd: '/repo', timeoutMs: 120000 });
+    expect(docs.map((d) => d.id)).toContain('0130-9ob');
+  });
+
+  it("config passes ['config', '--compact']", async () => {
+    const f = fake({ stdout: fixture('config.json') });
+    const cfg = await new CliDataSource('/bin/mp', '/repo', f.runner).config();
+    expect(f.calls[0]?.args).toEqual(['config', '--compact']);
+    expect(cfg.story.dir).toBe('docs/stories');
+  });
+
+  it('transitions returns result.transitions', async () => {
+    const f = fake({ stdout: '{"ok":true,"result":{"id":"0130-9ob","status":"complete","transitions":["archived","in_progress"]}}' });
+    const t = await new CliDataSource('/bin/mp', '/repo', f.runner).transitions('story', '0130-9ob');
+    expect(f.calls[0]?.args).toEqual(['story', 'transitions', '0130-9ob', '--compact']);
+    expect(t).toEqual(['archived', 'in_progress']);
+  });
+
+  it("setStatus passes ['plan', 'set-status', '0015-x6g', 'ready', '--compact'] and never '--force'", async () => {
+    const f = fake({ stdout: '{"ok":true,"result":{}}' });
+    await new CliDataSource('/bin/mp', '/repo', f.runner).setStatus('plan', '0015-x6g', 'ready');
+    expect(f.calls[0]?.args).toEqual(['plan', 'set-status', '0015-x6g', 'ready', '--compact']);
+    expect(f.calls.flatMap((c) => c.args)).not.toContain('--force');
+  });
+
+  it("exit 4 with an ok:false envelope raises the envelope's kind and message", async () => {
+    const f = fake({
+      stdout: '{"error":{"kind":"NotFound","message":"\\"nope\\" is neither a story id nor a story file name"},"ok":false}',
+      code: 4,
+    });
+    await expect(new CliDataSource('/bin/mp', '/repo', f.runner).transitions('story', 'nope')).rejects.toMatchObject({
+      kind: 'NotFound',
+      message: '"nope" is neither a story id nor a story file name',
+      exitCode: 4,
+    });
+  });
+
+  it("exit 1 with empty stdout raises kind 'Exit' with the trimmed stderr, or 'exited with code 1' when stderr is empty", async () => {
+    const a = fake({ stderr: '  boom\n', code: 1 });
+    await expect(new CliDataSource('/bin/mp', '/repo', a.runner).config()).rejects.toMatchObject({ kind: 'Exit', message: 'boom' });
+    const b = fake({ code: 1 });
+    await expect(new CliDataSource('/bin/mp', '/repo', b.runner).config()).rejects.toMatchObject({
+      kind: 'Exit',
+      message: 'mind-palace exited with code 1',
+    });
+  });
+
+  it('stderr noise with exit 0 and an ok:true envelope still parses', async () => {
+    const f = fake({ stdout: '{"ok":true,"result":{"transitions":["ready"]}}', stderr: 'downloading mind-palace v1.2.31...\n' });
+    expect(await new CliDataSource('/bin/mp', '/repo', f.runner).transitions('plan', '0015-x6g')).toEqual(['ready']);
+  });
+});
