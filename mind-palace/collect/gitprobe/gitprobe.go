@@ -83,7 +83,9 @@ func (p Probe) CommitsSinceTag(ctx context.Context) string {
 	if err != nil || tag == "" {
 		return collect.Unknown
 	}
-	count, err := p.run(ctx, "rev-list", "--count", tag+"..HEAD")
+	// The tag is passed after --end-of-options: a tag named like an option
+	// is never read as one.
+	count, err := p.run(ctx, "rev-list", "--count", "--end-of-options", tag+"..HEAD")
 	if err != nil {
 		return collect.Unknown
 	}

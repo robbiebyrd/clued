@@ -442,6 +442,20 @@ func TestLogAndDiffStatRefsAreNotOptions(t *testing.T) {
 	}
 }
 
+func TestCommitsSinceTagIsNotAnOption(t *testing.T) {
+	dir := newRepo(t)
+	out := t.TempDir()
+	runGit(t, dir, "update-ref", "refs/tags/--output="+filepath.Join(out, "w"), "HEAD")
+	commit(t, dir, "second")
+	got := Probe{Root: dir}.CommitsSinceTag(context.Background())
+	if ents, _ := os.ReadDir(out); len(ents) != 0 {
+		t.Errorf("a tag read as an option wrote %s", ents[0].Name())
+	}
+	if got != "1" {
+		t.Errorf("CommitsSinceTag = %q, want 1", got)
+	}
+}
+
 func TestStatusSummary(t *testing.T) {
 	dir := newRepo(t)
 	p := Probe{Root: dir}
