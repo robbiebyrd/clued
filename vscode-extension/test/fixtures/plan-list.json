@@ -1,0 +1,324 @@
+{
+ "ok": true,
+ "result": [
+  {
+   "kind": "plan",
+   "path": "0012-cgi-dsgn-code-graph-indexer.md",
+   "frontMatter": {
+    "id": "0012-cgi",
+    "title": "Code graph indexer: tree-sitter parsing for 21 languages, a layered FalkorDB graph and agent tools",
+    "type": "dsgn",
+    "status": "complete",
+    "priority": "3",
+    "effort": "XL",
+    "created": "2026-10-19T17:49:42.286Z",
+    "updated": "2026-12-14T21:10:20.593Z",
+    "completed": "2026-12-14T21:10:20.593Z",
+    "tags": [
+     "code-graph",
+     "falkordb",
+     "tree-sitter",
+     "search",
+     "mcp",
+     "server",
+     "cloud"
+    ],
+    "milestone": "",
+    "due_date": "",
+    "planned_start": "",
+    "planned_end": "",
+    "order": 0,
+    "links": {
+     "repo": {
+      "remote": "https://github.com/robbiebyrd/clued"
+     },
+     "plans": [
+      [
+       "0010-awy",
+       "depends"
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "kind": "plan",
+   "path": "0013-r1f-dsgn-context-templates.md",
+   "frontMatter": {
+    "id": "0013-r1f",
+    "title": "Context templates over a fresh context snapshot",
+    "type": "dsgn",
+    "status": "ready",
+    "priority": "3",
+    "created": "2026-12-15T19:06:43.628Z",
+    "updated": "2026-12-15T19:14:56.505Z",
+    "tags": [
+     "context",
+     "templates",
+     "prime"
+    ],
+    "milestone": "",
+    "due_date": "",
+    "planned_start": "",
+    "planned_end": "",
+    "order": 0,
+    "links": {
+     "repo": {
+      "remote": "https://github.com/robbiebyrd/clued.git"
+     }
+    }
+   }
+  },
+  {
+   "kind": "plan",
+   "path": "0014-tqk-impl-context-templates.md",
+   "frontMatter": {
+    "id": "0014-tqk",
+    "title": "Implement context templates over a fresh context snapshot",
+    "type": "impl",
+    "status": "in_progress",
+    "priority": "3",
+    "effort": "XL",
+    "created": "2026-12-15T19:14:54.085Z",
+    "updated": "2026-12-15T21:16:34.047Z",
+    "tags": [
+     "context",
+     "templates",
+     "prime"
+    ],
+    "milestone": "",
+    "due_date": "",
+    "planned_start": "",
+    "planned_end": "",
+    "order": 0,
+    "links": {
+     "repo": {
+      "remote": "https://github.com/robbiebyrd/clued.git"
+     },
+     "specs": [
+      "./docs/plans/0013-r1f-dsgn-context-templates.md"
+     ],
+     "stories": [
+      [
+       "0130-9ob",
+       "included"
+      ],
+      [
+       "0131-1jh",
+       "included"
+      ],
+      [
+       "0132-w1z",
+       "included"
+      ],
+      [
+       "0133-i1r",
+       "included"
+      ],
+      [
+       "0134-qal",
+       "included"
+      ],
+      [
+       "0135-uu5",
+       "included"
+      ],
+      [
+       "0136-u1j",
+       "included"
+      ],
+      [
+       "0137-yq1",
+       "included"
+      ],
+      [
+       "0138-7jj",
+       "included"
+      ],
+      [
+       "0139-lr0",
+       "included"
+      ],
+      [
+       "0140-ikq",
+       "included"
+      ],
+      [
+       "0141-4zi",
+       "included"
+      ],
+      [
+       "0142-j72",
+       "included"
+      ],
+      [
+       "0143-mb7",
+       "included"
+      ],
+      [
+       "0144-xzo",
+       "included"
+      ],
+      [
+       "0145-b09",
+       "included"
+      ],
+      [
+       "0146-wjp",
+       "included"
+      ]
+     ],
+     "plans": [
+      [
+       "0013-r1f",
+       "parent"
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "kind": "plan",
+   "path": "0015-x6g-dsgn-vscode-side-panel-for-plans-and-stories.md",
+   "frontMatter": {
+    "id": "0015-x6g",
+    "title": "VSCode side panel for plans and stories",
+    "type": "dsgn",
+    "status": "ready",
+    "priority": "3",
+    "effort": "M",
+    "created": "2026-12-15T20:31:58.837Z",
+    "updated": "2026-12-15T21:27:05.739Z",
+    "tags": [
+     "vscode",
+     "extension",
+     "stories",
+     "plans"
+    ],
+    "milestone": "",
+    "due_date": "",
+    "planned_start": "",
+    "planned_end": "",
+    "order": 0,
+    "links": {
+     "repo": {
+      "remote": "https://github.com/robbiebyrd/clued.git"
+     }
+    }
+   }
+  },
+  {
+   "kind": "plan",
+   "path": "0016-1wn-impl-implement-the-vscode-side-panel-for-plans-and-stories.md",
+   "frontMatter": {
+    "id": "0016-1wn",
+    "title": "Implement the VSCode side panel for plans and stories",
+    "type": "impl",
+    "status": "pending",
+    "priority": "3",
+    "effort": "M",
+    "created": "2026-12-15T21:25:55.423Z",
+    "updated": "2026-12-15T21:26:59.352Z",
+    "tags": [
+     "vscode",
+     "extension",
+     "stories",
+     "plans"
+    ],
+    "milestone": "",
+    "due_date": "",
+    "planned_start": "",
+    "planned_end": "",
+    "order": 0,
+    "links": {
+     "repo": {
+      "remote": "https://github.com/robbiebyrd/clued.git"
+     },
+     "specs": [
+      "./docs/plans/0015-x6g-dsgn-vscode-side-panel-for-plans-and-stories.md"
+     ],
+     "stories": [
+      [
+       "0147-qm2",
+       "included"
+      ],
+      [
+       "0148-b0c",
+       "included"
+      ],
+      [
+       "0149-web",
+       "included"
+      ],
+      [
+       "0150-ax0",
+       "included"
+      ],
+      [
+       "0151-sb1",
+       "included"
+      ],
+      [
+       "0152-jnx",
+       "included"
+      ],
+      [
+       "0153-iv5",
+       "included"
+      ],
+      [
+       "0154-opo",
+       "included"
+      ]
+     ],
+     "plans": [
+      [
+       "0015-x6g",
+       "parent"
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "kind": "plan",
+   "path": "archive/0099-arc-drft-an-archived-plan.md",
+   "frontMatter": {
+    "id": "0099-arc",
+    "title": "An archived plan",
+    "type": "drft",
+    "status": "archived",
+    "priority": "3",
+    "effort": "XL",
+    "created": "2026-10-19T17:49:42.286Z",
+    "updated": "2026-12-14T21:10:20.593Z",
+    "completed": "2026-12-14T21:10:20.593Z",
+    "tags": [
+     "code-graph",
+     "falkordb",
+     "tree-sitter",
+     "search",
+     "mcp",
+     "server",
+     "cloud"
+    ],
+    "milestone": "",
+    "due_date": "",
+    "planned_start": "",
+    "planned_end": "",
+    "order": 0,
+    "links": {
+     "repo": {
+      "remote": "https://github.com/robbiebyrd/clued"
+     },
+     "plans": [
+      [
+       "0010-awy",
+       "depends"
+      ]
+     ]
+    }
+   }
+  }
+ ]
+}
