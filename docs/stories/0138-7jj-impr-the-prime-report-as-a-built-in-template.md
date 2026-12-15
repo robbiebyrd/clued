@@ -3,11 +3,12 @@ id: 0138-7jj
 title: The prime report as a built-in template
 purpose: One collector and one renderer serve every context output.
 type: impr
-status: ready
+status: in_progress
 priority: "3"
 effort: XL
 created: "2026-12-15T19:16:34.937Z"
-updated: "2026-12-15T19:18:33.361Z"
+updated: "2026-12-15T21:16:33.645Z"
+started: "2026-12-15T21:16:33.645Z"
 tags:
   - context
   - templates

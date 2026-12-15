@@ -3,12 +3,13 @@ id: 0137-yq1
 title: Template rendering, used sources and the unavailable footer
 purpose: A template gets exactly the context it names, within its size, and says what is missing.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 effort: L
 created: "2026-12-15T19:16:33.844Z"
-updated: "2026-12-15T20:23:51.740Z"
+updated: "2026-12-15T21:16:30.768Z"
 started: "2026-12-15T20:23:51.740Z"
+completed: "2026-12-15T21:16:30.768Z"
 tags:
   - context
   - templates
@@ -33,15 +34,15 @@ links:
     - ["0013-r1f", "included"]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
   "5":
-    status: pending
+    status: complete
 ---
 
 # Template rendering, used sources and the unavailable footer
@@ -78,12 +79,12 @@ Root is a `map[string]any` keyed by field, with `Vars` as `map[string]string`; a
 
 ## Acceptance Criteria
 
-- [ ] Used sources are found from the template, and all count as used when that cannot be told
-- [ ] Unavailable sources are named in a footer that trimming never removes; disabled ones are not
-- [ ] A README holding a line `=== PLANS ===` does not start a section
-- [ ] A template naming a source this version does not know still renders
-- [ ] Endless output stops at 1 MiB, and rendering returns at its deadline
-- [ ] VERIFY: `cd mind-palace && go test -race ./collect/ctxtmpl/ ./render/`
+- [x] Used sources are found from the template, and all count as used when that cannot be told
+- [x] Unavailable sources are named in a footer that trimming never removes; disabled ones are not
+- [x] A README holding a line `=== PLANS ===` does not start a section
+- [x] A template naming a source this version does not know still renders
+- [x] Endless output stops at 1 MiB, and rendering returns at its deadline
+- [x] VERIFY: `cd mind-palace && go test -race ./collect/ctxtmpl/ ./render/`
 
 ## Files
 
