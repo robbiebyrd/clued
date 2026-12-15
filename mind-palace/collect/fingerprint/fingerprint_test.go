@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -343,49 +344,86 @@ func TestGitPackedRefs(t *testing.T) {
 	})
 }
 
+// writeFile and readFile fail the test instead of dropping errors.
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+const (
+	incA = "[url \"https://a/\"]\n\tinsteadOf = https://b/\n"
+	incC = "[url \"https://c/\"]\n\tinsteadOf = https://b/\n"
+)
+
+// repoWithConfig appends config text to a minimal repository's config and
+// returns the repository.
+func repoWithConfig(t *testing.T, config string) string {
+	t.Helper()
+	dir := minimalRepo(t)
+	f := filepath.Join(dir, ".git", "config")
+	writeFile(t, f, readFile(t, f)+config)
+	return dir
+}
+
+// editedIncludeIsNoticed edits inc and reports whether the fingerprint
+// changed or became unknown.
+func editedIncludeIsNoticed(t *testing.T, dir, inc string) bool {
+	t.Helper()
+	writeFile(t, inc, incA)
+	before, ok := Git(dir)
+	if !ok {
+		return true
+	}
+	writeFile(t, inc, incC)
+	after, ok := Git(dir)
+	return !ok || after != before
+}
+
 func TestGitIncludeValues(t *testing.T) {
-	incPath := func(t *testing.T, dir string) string { return filepath.Join(t.TempDir(), "inc") }
-	t.Run("comment after the path is followed", func(t *testing.T) {
-		dir := minimalRepo(t)
-		inc := incPath(t, dir)
-		os.WriteFile(inc, []byte("[url \"https://a/\"]\n\tinsteadOf = https://b/\n"), 0o644)
-		f := filepath.Join(dir, ".git", "config")
-		cfg, _ := os.ReadFile(f)
-		for _, c := range []string{" ; work settings", " # work settings", "\t;x"} {
-			os.WriteFile(f, append(cfg, []byte("[include]\n\tpath = "+inc+c+"\n")...), 0o644)
+	for i, c := range []string{" ; work settings", " # work settings", "\t;x"} {
+		t.Run("comment"+strconv.Itoa(i), func(t *testing.T) {
+			inc := filepath.Join(t.TempDir(), "inc")
+			dir := repoWithConfig(t, "[include]\n\tpath = "+inc+c+"\n")
+			writeFile(t, inc, incA)
 			before := mustGit(t, dir)
-			os.WriteFile(inc, []byte("[url \"https://c/\"]\n\tinsteadOf = https://b/\n"), 0o644)
+			writeFile(t, inc, incC)
 			if mustGit(t, dir) == before {
 				t.Errorf("edit of a file included with %q is not noticed", c)
 			}
-			os.WriteFile(inc, []byte("[url \"https://a/\"]\n\tinsteadOf = https://b/\n"), 0o644)
-		}
-	})
+		})
+	}
 	t.Run("quoted path is followed", func(t *testing.T) {
-		dir := minimalRepo(t)
-		inc := incPath(t, dir)
-		os.WriteFile(inc, []byte("# one\n"), 0o644)
-		f := filepath.Join(dir, ".git", "config")
-		cfg, _ := os.ReadFile(f)
-		os.WriteFile(f, append(cfg, []byte("[include]\n\tpath = \""+inc+"\" ; c\n")...), 0o644)
+		inc := filepath.Join(t.TempDir(), "inc")
+		dir := repoWithConfig(t, "[include]\n\tpath = \""+inc+"\" ; c\n")
+		writeFile(t, inc, "# one\n")
 		before := mustGit(t, dir)
-		os.WriteFile(inc, []byte("# two\n"), 0o644)
+		writeFile(t, inc, "# two\n")
 		if mustGit(t, dir) == before {
 			t.Error("edit of a quoted include is not noticed")
 		}
 	})
 	for name, value := range map[string]string{
-		"user home":       "~bob/inc",
-		"backslash":       "/x/in\\c",
-		"inner quote":     "\"/x/in\"c\"",
-		"unterminated":    "\"/x/inc",
-		"quote in middle": "/x/\"inc\"",
+		"user home":        "~bob/inc",
+		"backslash":        "/x/in\\c",
+		"inner quote":      "\"/x/in\"c\"",
+		"unterminated":     "\"/x/inc",
+		"quote in middle":  "/x/\"inc\"",
+		"prefix expansion": "%(prefix)/etc/x",
+		"prefix in quotes": "\"%(prefix)/etc/x\"",
 	} {
 		t.Run(name, func(t *testing.T) {
-			dir := minimalRepo(t)
-			f := filepath.Join(dir, ".git", "config")
-			cfg, _ := os.ReadFile(f)
-			os.WriteFile(f, append(cfg, []byte("[include]\n\tpath = "+value+"\n")...), 0o644)
+			dir := repoWithConfig(t, "[include]\n\tpath = "+value+"\n")
 			if _, ok := Git(dir); ok {
 				t.Errorf("include value %q gave ok == true", value)
 			}
@@ -393,14 +431,50 @@ func TestGitIncludeValues(t *testing.T) {
 	}
 }
 
+func TestGitContinuedLines(t *testing.T) {
+	inc := filepath.Join(t.TempDir(), "inc")
+	// git reads include.foo = "x[core]" and include.path = inc
+	dir := repoWithConfig(t, "[include]\n\tfoo = x\\\n[core]\n\tpath = "+inc+"\n")
+	if !editedIncludeIsNoticed(t, dir, inc) {
+		t.Error("an include after a continued line is not noticed")
+	}
+	if out := git(t, dir, "config", "include.path"); out != inc {
+		t.Fatalf("test premise: git reads include.path %q", out)
+	}
+}
+
+func TestGitSectionHeaders(t *testing.T) {
+	inc := filepath.Join(t.TempDir(), "inc")
+	dir := repoWithConfig(t, "[includeIf \"gitdir:/a]b/\"] path = "+inc+"\n")
+	if !editedIncludeIsNoticed(t, dir, inc) {
+		t.Error("an include in a header with ] in its subsection is not noticed")
+	}
+}
+
 func TestGitNoSystemIsBoolean(t *testing.T) {
 	dir := minimalRepo(t)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "0")
-	sys := filepath.Join(t.TempDir(), "sys")
-	// with the variable false git reads /etc/gitconfig, so the part exists
-	parts, ok := configParts(filepath.Join(dir, ".git"), filepath.Join(dir, ".git"))
-	if !ok || !strings.Contains(strings.Join(parts, "\x00"), "/etc/gitconfig") {
-		t.Errorf("GIT_CONFIG_NOSYSTEM=0 should keep the system config: %v", parts)
+	gd := filepath.Join(dir, ".git")
+	for value, want := range map[string]string{
+		"0": "keep", "00": "keep", "0x0": "keep", "false": "keep", "off": "keep", "": "keep",
+		"1": "drop", "2": "drop", "yes": "drop", "true": "drop", "0x10": "drop",
+		"maybe": "unknown", "08": "unknown",
+	} {
+		t.Run("value "+value, func(t *testing.T) {
+			t.Setenv("GIT_CONFIG_NOSYSTEM", value)
+			parts, ok := configParts(gd, gd)
+			if want == "unknown" {
+				if ok {
+					t.Error("unparseable boolean gave ok == true")
+				}
+				return
+			}
+			if !ok {
+				t.Fatal("ok == false")
+			}
+			has := strings.Contains(strings.Join(parts, "\x00"), "/etc/gitconfig")
+			if has != (want == "keep") {
+				t.Errorf("system config read = %v, want %s", has, want)
+			}
+		})
 	}
-	_ = sys
 }

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -13,12 +14,12 @@ import (
 // maxRefDepth bounds how many symbolic references are followed.
 const maxRefDepth = 5
 
+// maxConfigDepth bounds nested config includes.
+const maxConfigDepth = 10
+
 // afterPackedSnapshot, when set (tests only), runs between the first read of
 // packed-refs and the loose reads, where `git pack-refs` can run.
 var afterPackedSnapshot func()
-
-// maxConfigDepth bounds nested config includes.
-const maxConfigDepth = 10
 
 // environment variables that make git look somewhere other than the
 // directory walk below, or change the configuration it reads, in ways the
@@ -215,8 +216,14 @@ func configParts(gitDir, common string) ([]string, bool) {
 	var files []string
 	if v, set := os.LookupEnv("GIT_CONFIG_SYSTEM"); set {
 		files = append(files, v)
-	} else if !envBool("GIT_CONFIG_NOSYSTEM") {
-		files = append(files, "/etc/gitconfig")
+	} else {
+		off, ok := envBool("GIT_CONFIG_NOSYSTEM")
+		if !ok {
+			return nil, false
+		}
+		if !off {
+			files = append(files, "/etc/gitconfig")
+		}
 	}
 	if v, set := os.LookupEnv("GIT_CONFIG_GLOBAL"); set {
 		files = append(files, v)
@@ -248,14 +255,25 @@ func configParts(gitDir, common string) ([]string, bool) {
 	return parts, true
 }
 
-// envBool reads an environment variable the way git does: unset, empty, 0,
-// false, no and off are false, anything else true.
-func envBool(name string) bool {
-	switch strings.ToLower(os.Getenv(name)) {
-	case "", "0", "false", "no", "off":
-		return false
+// envBool reads an environment variable the way git does: unset, empty,
+// false, no, off and an integer equal to zero are false; true, yes, on and
+// any other integer are true. ok is false for any other value.
+func envBool(name string) (val, ok bool) {
+	v := strings.ToLower(os.Getenv(name))
+	switch v {
+	case "", "false", "no", "off":
+		return false, true
+	case "true", "yes", "on":
+		return true, true
 	}
-	return true
+	if n := len(v); n > 0 && strings.ContainsRune("kmg", rune(v[n-1])) {
+		v = v[:n-1] // git's unit suffixes
+	}
+	n, err := strconv.ParseInt(v, 0, 64)
+	if err != nil {
+		return false, false
+	}
+	return n != 0, true
 }
 
 // configValue reads the value of a config line the mini-parser fully
@@ -303,13 +321,23 @@ func addConfig(parts []string, path string, depth int) ([]string, bool) {
 	section := ""
 	for _, line := range strings.Split(string(b), "\n") {
 		line = strings.TrimSpace(line)
+		// A backslash at the end of a line joins it to the next one, which
+		// moves keys between sections; the line model below cannot follow.
+		if strings.HasSuffix(line, `\`) && !strings.HasPrefix(line, ";") && !strings.HasPrefix(line, "#") {
+			return nil, false
+		}
 		if strings.HasPrefix(line, "[") {
-			section = strings.ToLower(line)
-			// "[include] path = x" on one line is not common but legal.
-			if i := strings.Index(line, "]"); i >= 0 {
-				section = strings.ToLower(line[:i+1])
-				line = strings.TrimSpace(line[i+1:])
+			// "[include] path = x" on one line is legal. A "]" inside a
+			// quoted subsection would end the header early here.
+			if strings.Contains(line, `"`) && strings.Count(line, "]") > 1 {
+				return nil, false
 			}
+			i := strings.Index(line, "]")
+			if i < 0 {
+				return nil, false
+			}
+			section = strings.ToLower(line[:i+1])
+			line = strings.TrimSpace(line[i+1:])
 		}
 		key, val, hasVal := strings.Cut(line, "=")
 		key = strings.ToLower(strings.TrimSpace(key))
@@ -320,7 +348,7 @@ func addConfig(parts []string, path string, depth int) ([]string, bool) {
 		}
 		if strings.HasPrefix(section, "[include") && key == "path" && hasVal {
 			inc, ok := configValue(val)
-			if !ok || inc == "" || (strings.HasPrefix(inc, "~") && !strings.HasPrefix(inc, "~/")) {
+			if !ok || inc == "" || strings.HasPrefix(inc, "%(") || (strings.HasPrefix(inc, "~") && !strings.HasPrefix(inc, "~/")) {
 				return nil, false
 			}
 			switch {
