@@ -310,7 +310,7 @@ func TestCapKeepsFooter(t *testing.T) {
 
 func TestRunaway(t *testing.T) {
 	// More than 1 MiB of output through ranges over data.
-	tp := &Template{Name: "t", Body: `{{range $a := .Worktree.Changed}}{{range $b := $.Worktree.Changed}}{{range $c := $.Worktree.Changed}}{{printf "%0900d" 1}}{{end}}{{end}}{{end}}`}
+	tp := &Template{Name: "t", Layer: LayerUser, Body: `{{range $a := .Worktree.Changed}}{{range $b := $.Worktree.Changed}}{{range $c := $.Worktree.Changed}}{{printf "%0900d" 1}}{{end}}{{end}}{{end}}`}
 	_, err := tp.Render(context.Background(), populated(), nil, 0)
 	if err == nil || !strings.Contains(err.Error(), "1 MiB") {
 		t.Errorf("err = %v", err)
@@ -330,7 +330,7 @@ func TestStringDoublingFails(t *testing.T) {
 	} {
 		done := make(chan error, 1)
 		go func() {
-			_, err := (&Template{Name: "t", Body: body}).Render(context.Background(), populated(), nil, 0)
+			_, err := (&Template{Name: "t", Layer: LayerUser, Body: body}).Render(context.Background(), populated(), nil, 0)
 			done <- err
 		}()
 		select {
@@ -344,18 +344,32 @@ func TestStringDoublingFails(t *testing.T) {
 	}
 }
 
-func TestRangeRestrictions(t *testing.T) {
+func repo(body string) *Template { return &Template{Name: "mine", Layer: LayerRepoName, Body: body} }
+
+func TestRepositoryRefusals(t *testing.T) {
 	bad := map[string]string{
 		"number literal":       `{{range 1000000000000}}{{end}}`,
-		"number in define":     `{{define "x"}}{{range 100000000}}{{end}}{{end}}{{template "x"}}`,
+		"with number then dot": `{{with 1000000000000}}{{range .}}{{end}}{{end}}`,
+		"define dot":           `{{define "x"}}{{range .}}{{end}}{{end}}{{template "x" 1000000000000}}`,
+		"define only":          `{{define "x"}}y{{end}}`,
+		"template call":        `{{template "x"}}`,
+		"block":                `{{block "x" .}}y{{end}}`,
+		"define recursion":     `{{define "mine"}}{{template "mine" .}}{{end}}`,
+		"loop-carried assign":  `{{$n := .Worktree.Changed}}{{range .Stories.Items}}{{range $n}}x{{end}}{{$n = 1000000000000}}{{end}}`,
+		"plain assign":         `{{$x := 1}}{{$x = 2}}`,
+		"int field":            `{{range .PR.Number}}x{{end}}`,
+		"port field":           `{{range .Clued.DaemonPort}}x{{end}}`,
+		"string field":         `{{range .Git.Branch}}x{{end}}`,
+		"index variable":       `{{range $i, $c := .Git.HeadLog}}{{range $i}}x{{end}}{{end}}`,
+		"root dot":             `{{range .}}x{{end}}`,
+		"root dollar":          `{{range $}}x{{end}}`,
 		"function result":      `{{range printf "%d" 5}}{{end}}`,
 		"variable from number": `{{$n := 1000000000000}}{{range $n}}{{end}}`,
-		"reassigned number":    `{{$n := .Worktree.Changed}}{{$n = 1000000000000}}{{range $n}}{{end}}`,
 		"too deep":             `{{range .Worktree.Changed}}{{range $.Worktree.Changed}}{{range $.Worktree.Changed}}{{range $.Worktree.Changed}}x{{end}}{{end}}{{end}}{{end}}`,
-		"template recursion":   `{{define "x"}}{{template "x"}}{{end}}{{template "x"}}`,
+		"element of a number":  `{{range .Git.HeadLog}}{{range .Time}}x{{end}}{{end}}`,
 	}
 	for name, body := range bad {
-		tp := &Template{Name: "mine", Body: body}
+		tp := repo(body)
 		start := time.Now()
 		_, err := tp.Render(context.Background(), populated(), nil, 0)
 		if err == nil || !strings.Contains(err.Error(), `"mine"`) || time.Since(start) > time.Second {
@@ -365,20 +379,92 @@ func TestRangeRestrictions(t *testing.T) {
 			t.Errorf("%s: Uses accepted it", name)
 		}
 	}
+}
+
+func TestRepositoryAllows(t *testing.T) {
 	good := []string{
 		`{{range .Worktree.Changed}}{{.}},{{end}}`,
+		`{{range .Git.HeadLog}}{{.SHA}}{{end}}{{range .Git.BaseLog}}{{.SHA}}{{end}}`,
+		`{{range .Stories.Items}}{{.ID}}{{end}}{{range .Plans.Items}}{{.ID}}{{end}}{{range .Memory.Items}}{{.Text}}{{end}}{{range .Files.Items}}{{.Name}}{{end}}`,
+		`{{range .Session.TopCommands}}{{.}}{{end}}{{range .Clued.DisabledEnrichers}}{{.}}{{end}}{{range .Vars}}{{.}}{{end}}`,
 		`{{$l := .Git.HeadLog}}{{range $l}}{{.SHA}}{{end}}`,
-		`{{range $i, $c := .Git.HeadLog}}{{$i}}{{end}}`,
+		`{{range $i, $c := .Git.HeadLog}}{{$i}}{{$c.SHA}}{{end}}`,
 		`{{range .Stories.Items}}{{range $.Plans.Items}}{{range $.Git.HeadLog}}x{{end}}{{end}}{{end}}`,
 		`{{with .Plans}}{{range .Items}}{{.ID}}{{end}}{{end}}`,
+		`{{range .Records.Items}}x{{end}}{{range .Records.Meta.List}}x{{end}}`,
+		`{{$r := .Records}}{{range $r.Items}}x{{end}}`,
+		`{{if .PR.Number}}#{{.PR.Number}}{{end}}{{$x := .Git.Branch}}{{$x}}`,
 	}
 	for _, body := range good {
-		if _, err := (&Template{Name: "t", Body: body}).Render(context.Background(), populated(), nil, 0); err != nil {
+		if _, err := repo(body).Render(context.Background(), populated(), nil, 0); err != nil {
 			t.Errorf("%s: %v", body, err)
 		}
 	}
-	r := doRender(t, &Template{Name: "t", Body: `{{range .Stories.Items}}{{.ID}}{{end}}`}, populated(), nil, 0)
+	r := doRender(t, repo(`{{range .Stories.Items}}{{.ID}}{{end}}`), populated(), nil, 0)
 	if r.Text != "s1" {
+		t.Errorf("text = %q", r.Text)
+	}
+}
+
+func TestTrustedLayersKeepOnlyOutputBounds(t *testing.T) {
+	for _, layer := range []string{LayerBuiltIn, LayerUser} {
+		tp := &Template{Name: "t", Layer: layer, Body: `{{define "x"}}[{{.}}]{{end}}{{$n := 1}}{{$n = 2}}{{template "x" $n}}{{range 3}}.{{end}}`}
+		r, err := tp.Render(context.Background(), populated(), nil, 0)
+		if err != nil || r.Text != "[2]..." {
+			t.Errorf("%s: %q %v", layer, r.Text, err)
+		}
+	}
+}
+
+func TestListsAreCapped(t *testing.T) {
+	var items []ctxdata.DocSummary
+	for i := 0; i < 5000; i++ {
+		items = append(items, ctxdata.DocSummary{ID: fmt.Sprint(i)})
+	}
+	data := populated()
+	stories := fresh(ctxdata.Stories{Items: items})
+	data["Stories"] = stories
+	r := doRender(t, repo(`{{len .Stories.Items}}`), data, nil, 0)
+	if r.Text != "200" {
+		t.Errorf("exposed %q entries", r.Text)
+	}
+	if len(stories.Items) != 5000 {
+		t.Error("the caller's value was changed")
+	}
+}
+
+func TestGuardsBeforeAllocation(t *testing.T) {
+	var big strings.Builder
+	big.WriteString(`{{$a := "xx"}}`)
+	prev := "$a"
+	for i := 0; i < 16; i++ {
+		v := fmt.Sprintf("$b%d", i)
+		fmt.Fprintf(&big, `{{%s := printf "%%s%%s" %s %s}}`, v, prev, prev)
+		prev = v
+	}
+	for name, body := range map[string]string{
+		"join":    big.String() + `{{join .Worktree.Changed ` + prev + `}}`,
+		"heading": `{{heading 1000000000000}}`,
+	} {
+		done := make(chan error, 1)
+		go func() {
+			_, err := repo(body).Render(context.Background(), populated(), nil, 0)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Errorf("%s: no error", name)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: still running", name)
+		}
+	}
+}
+
+func TestUnknownSourceAliasAndRange(t *testing.T) {
+	r := doRender(t, repo(`{{$r := .Records}}[{{len $r.Items}}][{{$r.Title}}]{{range .Records.Meta.List}}x{{end}}[{{len .Records.Meta.List}}]`), populated(), nil, 0)
+	if !strings.HasPrefix(r.Text, "[0][][0]") || strings.Contains(r.Text, "<no value>") {
 		t.Errorf("text = %q", r.Text)
 	}
 }

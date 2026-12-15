@@ -97,7 +97,11 @@ func funcMap(now func() time.Time, section func(string) string) template.FuncMap
 	}
 	m["section"] = section
 	// The builtins that make strings are replaced so none can grow one past
-	// maxOutput; a FuncMap entry takes precedence over a builtin.
+	// maxOutput; a FuncMap entry takes precedence over a builtin. A result is
+	// checked after the call, except where the size is known before
+	// (join, heading, printf widths). Methods of data (a time's Format) are
+	// not checked: their output is bounded by a small multiple of an argument
+	// that is itself a checked string.
 	m["print"] = fmt.Sprint
 	m["println"] = fmt.Sprintln
 	m["printf"] = func(format string, args ...any) (string, error) {
@@ -109,6 +113,22 @@ func funcMap(now func() time.Time, section func(string) string) template.FuncMap
 	m["html"] = template.HTMLEscaper
 	m["js"] = template.JSEscaper
 	m["urlquery"] = template.URLQueryEscaper
+	m["join"] = func(elems []string, sep string) (string, error) {
+		n := len(sep) * len(elems)
+		for _, e := range elems {
+			n += len(e)
+		}
+		if n > maxOutput {
+			return "", errTooLong
+		}
+		return strings.Join(elems, sep), nil
+	}
+	m["heading"] = func(depth int) (string, error) {
+		if depth > maxWidth {
+			return "", errTooLong
+		}
+		return "#" + strings.Repeat("#", max(depth, 1)+1), nil
+	}
 	for k, f := range m {
 		m[k] = guard(f)
 	}
@@ -224,7 +244,7 @@ func (t *Template) Render(ctx context.Context, data map[string]ctxdata.Value, va
 	for _, f := range dedupe(used) {
 		v, ok := data[f]
 		if !ok {
-			root[f] = unknownStub(body.chains[f])
+			root[f] = unknownStub(body.chains[f], body.ranges[f])
 			missing[strings.ToLower(f)] = unknownSource
 			continue
 		}
@@ -321,7 +341,7 @@ func exposed(v ctxdata.Value) any {
 		return map[string]any{"State": string(ctxdata.Unavailable)}
 	}
 	if v.Info().State == ctxdata.Fresh {
-		return v
+		return capLists(v)
 	}
 	meta := *v.Info()
 	if meta.State == "" {
@@ -338,9 +358,11 @@ func exposed(v ctxdata.Value) any {
 }
 
 // unknownStub is what a template sees of a source this binary does not know:
-// unavailable, with an empty list at Items and an empty string at every other
-// field chain the body reads, so reading it never fails the render.
-func unknownStub(chains [][]string) map[string]any {
+// unavailable, with an empty list at Items and at every chain a range
+// iterates, and an empty string at every other field chain the body reads.
+// A comparison against another type (gt .X.Count 3) still fails, as the
+// type of a field of an unknown source is not known.
+func unknownStub(chains, ranges [][]string) map[string]any {
 	m := map[string]any{}
 	for _, c := range chains {
 		cur := m
@@ -359,10 +381,65 @@ func unknownStub(chains [][]string) map[string]any {
 			cur = sub
 		}
 	}
+	for _, c := range ranges { // a chain a range iterates is an empty list
+		cur, ok := m, len(c) > 0
+		for i := 0; ok && i < len(c); i++ {
+			if i == len(c)-1 {
+				if sub, isMap := cur[c[i]].(map[string]any); !isMap || len(sub) == 0 {
+					cur[c[i]] = []any{}
+				}
+				break
+			}
+			cur, ok = cur[c[i]].(map[string]any)
+		}
+	}
 	m["Items"] = []any{}
 	m["State"] = string(ctxdata.Unavailable)
 	m["Error"] = unknownSource
 	return m
+}
+
+// maxListLen is how many entries of a list a template sees: three nested
+// ranges then run at most 200^3 times. A list shown whole is shorter.
+const maxListLen = 200
+
+// capLists returns v, or a copy of it whose lists are cut to maxListLen; the
+// collected value itself (which the cache and the caller keep) is not changed.
+func capLists(v ctxdata.Value) ctxdata.Value {
+	rv := reflect.ValueOf(v)
+	if rv.Kind() != reflect.Pointer || rv.Elem().Kind() != reflect.Struct || !longLists(rv.Elem()) {
+		return v
+	}
+	cp := reflect.New(rv.Elem().Type())
+	cp.Elem().Set(rv.Elem())
+	cutLists(cp.Elem())
+	return cp.Interface().(ctxdata.Value)
+}
+
+func longLists(s reflect.Value) bool {
+	for i := 0; i < s.NumField(); i++ {
+		f := s.Field(i)
+		switch {
+		case f.Kind() == reflect.Slice && f.Len() > maxListLen:
+			return true
+		case f.Kind() == reflect.Struct && longLists(f):
+			return true
+		}
+	}
+	return false
+}
+
+func cutLists(s reflect.Value) {
+	for i := 0; i < s.NumField(); i++ {
+		f := s.Field(i)
+		switch {
+		case !f.CanSet():
+		case f.Kind() == reflect.Slice && f.Len() > maxListLen:
+			f.Set(f.Slice(0, maxListLen))
+		case f.Kind() == reflect.Struct:
+			cutLists(f)
+		}
+	}
 }
 
 // limitedBuffer fails a write that would take the output past maxOutput.

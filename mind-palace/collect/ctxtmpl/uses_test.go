@@ -33,7 +33,7 @@ func TestUses(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			tp := &Template{Name: "t", Body: c.body, Sources: c.sources}
+			tp := &Template{Name: "t", Layer: LayerUser, Body: c.body, Sources: c.sources}
 			got, err := tp.Uses(allFields)
 			if err != nil {
 				t.Fatal(err)

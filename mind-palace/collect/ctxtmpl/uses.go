@@ -2,10 +2,13 @@ package ctxtmpl
 
 import (
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 	"text/template"
 	tparse "text/template/parse"
+
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
 )
 
 // varsField is the root field that holds the caller's variables; it is not a
@@ -71,50 +74,92 @@ type usage struct {
 	roots  []string
 	all    bool
 	chains map[string][][]string // root name -> field chains read under it
+	ranges map[string][][]string // root name -> chains a range iterates
 }
 
-// maxRangeDepth bounds how deep ranges may nest.
+// maxRangeDepth bounds how deep ranges may nest in a repository template.
 const maxRangeDepth = 3
 
-// bodyRoots walks the parse tree for the root fields it reads and refuses
-// the constructs that could run away: a range over anything but a data
-// field or a variable derived from one, ranges nested deeper than
-// maxRangeDepth, and a template call inside a definition (recursion).
+// strict reports whether the template comes from a layer that is not the
+// user's own: a repository template is whatever a checkout holds, so it may
+// not define or call templates, assign variables, or range over anything the
+// walk cannot type as a list or map of data.
+func (t *Template) strict() bool { return t.Layer != LayerUser && t.Layer != LayerBuiltIn }
+
+// rootTypes is the type of each data field; a root name not here is a
+// source this binary does not know.
+var rootTypes = map[string]reflect.Type{
+	"Env": reflect.TypeFor[ctxdata.Env](), "Clued": reflect.TypeFor[ctxdata.Clued](),
+	"Files": reflect.TypeFor[ctxdata.Files](), "Git": reflect.TypeFor[ctxdata.Git](),
+	"Worktree": reflect.TypeFor[ctxdata.Worktree](), "PR": reflect.TypeFor[ctxdata.PR](),
+	"Stories": reflect.TypeFor[ctxdata.Stories](), "Plans": reflect.TypeFor[ctxdata.Plans](),
+	"Session": reflect.TypeFor[ctxdata.Session](), "Memory": reflect.TypeFor[ctxdata.Memory](),
+	"Build":   reflect.TypeFor[ctxdata.Build](),
+	varsField: reflect.TypeFor[map[string]string](),
+}
+
+// bodyRoots walks the parse tree for the root fields it reads and, for a
+// repository template, refuses what could run away.
 func (t *Template) bodyRoots() (usage, error) {
 	tpl, err := t.parseBody(func(string) string { return "" })
 	if err != nil {
 		return usage{}, err
 	}
-	w := &walker{seen: map[string]bool{}, chains: map[string][][]string{}, okVars: map[string]bool{}}
+	w := &walker{
+		strict: t.strict(), seen: map[string]bool{},
+		chains: map[string][][]string{}, ranges: map[string][][]string{},
+		vars: map[string]val{},
+	}
+	if w.strict && len(tpl.Templates()) > 1 {
+		w.fail("define and block are not allowed")
+	}
 	for _, tt := range tpl.Templates() {
 		if tt.Tree == nil || tt.Tree.Root == nil {
 			continue
 		}
-		main := tt.Name() == tpl.Name()
-		w.inDefine = !main
-		w.list(tt.Tree.Root, dotctx{root: main}, 0)
+		dot := val{}
+		if tt.Name() == tpl.Name() {
+			dot = rootVal
+		}
+		w.root = dot
+		w.list(tt.Tree.Root, dot, 0)
 	}
 	if w.err != "" {
 		return usage{}, fmt.Errorf("template %q: %s", t.Name, w.err)
 	}
-	return usage{roots: w.roots, all: w.all, chains: w.chains}, nil
+	return usage{roots: w.roots, all: w.all, chains: w.chains, ranges: w.ranges}, nil
 }
 
-// dotctx says what "." is at a node: the data root, or the value at prefix
-// (a chain of fields from the root), or something else.
-type dotctx struct {
-	root   bool
-	prefix []string
+// val is what the walk knows of a value: its static type, and the chain of
+// fields from the root that leads to it when there is one.
+type val struct {
+	kind   kind
+	typ    reflect.Type // for kTyped
+	prefix []string     // chain from the root; nil when not rooted
+	rooted bool
 }
+
+type kind int
+
+const (
+	kNone  kind = iota // unknown
+	kRoot              // the data root
+	kTyped             // a value of typ
+	kStub              // a field of a source this binary does not know
+)
+
+var rootVal = val{kind: kRoot, rooted: true}
 
 type walker struct {
-	roots    []string
-	seen     map[string]bool
-	chains   map[string][][]string
-	all      bool
-	err      string
-	inDefine bool
-	okVars   map[string]bool // variables known to hold data, safe to range over
+	strict bool
+	roots  []string
+	seen   map[string]bool
+	chains map[string][][]string
+	ranges map[string][][]string
+	all    bool
+	err    string
+	root   val // what "$" is
+	vars   map[string]val
 }
 
 func (w *walker) fail(msg string) {
@@ -141,142 +186,213 @@ func (w *walker) chain(c []string) {
 	}
 }
 
-func (w *walker) list(l *tparse.ListNode, dc dotctx, depth int) {
+// field follows idents from base.
+func (w *walker) field(base val, idents []string) val {
+	if len(idents) == 0 {
+		return base
+	}
+	switch base.kind {
+	case kRoot:
+		name := idents[0]
+		var v val
+		if name == varsField {
+			v = val{kind: kTyped, typ: rootTypes[varsField]}
+		} else if rt, ok := rootTypes[name]; ok {
+			v = val{kind: kTyped, typ: rt, rooted: true, prefix: []string{name}}
+		} else {
+			v = val{kind: kStub, rooted: true, prefix: []string{name}}
+		}
+		if name != varsField {
+			w.chain(idents)
+		}
+		for _, id := range idents[1:] {
+			v = step(v, id)
+		}
+		if v.rooted {
+			v.prefix = append([]string{name}, idents[1:]...)
+		}
+		return v
+	case kTyped, kStub:
+		if base.rooted {
+			w.chain(append(append([]string(nil), base.prefix...), idents...))
+		}
+		v := base
+		for _, id := range idents {
+			v = step(v, id)
+		}
+		if base.rooted {
+			v.rooted, v.prefix = true, append(append([]string(nil), base.prefix...), idents...)
+		} else {
+			v.rooted, v.prefix = false, nil
+		}
+		return v
+	}
+	return val{}
+}
+
+// step follows one field name from a typed value.
+func step(v val, name string) val {
+	if v.kind != kTyped {
+		return v
+	}
+	t := v.typ
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch t.Kind() {
+	case reflect.Struct:
+		if f, ok := t.FieldByName(name); ok && f.IsExported() {
+			return val{kind: kTyped, typ: f.Type}
+		}
+	case reflect.Map:
+		if t.Key().Kind() == reflect.String {
+			return val{kind: kTyped, typ: t.Elem()}
+		}
+	}
+	return val{}
+}
+
+// element returns the value a range over v yields and whether v is a list or
+// map of data.
+func element(v val) (val, bool) {
+	switch v.kind {
+	case kStub:
+		return val{kind: kStub, rooted: v.rooted, prefix: v.prefix}, true
+	case kTyped:
+		t := v.typ
+		for t.Kind() == reflect.Pointer {
+			t = t.Elem()
+		}
+		switch t.Kind() {
+		case reflect.Slice, reflect.Array, reflect.Map:
+			return val{kind: kTyped, typ: t.Elem(), rooted: v.rooted, prefix: v.prefix}, true
+		}
+	}
+	return val{}, false
+}
+
+func (w *walker) list(l *tparse.ListNode, dot val, depth int) {
 	if l == nil {
 		return
 	}
 	for _, n := range l.Nodes {
-		w.node(n, dc, depth)
+		w.node(n, dot, depth)
 	}
 }
 
-func (w *walker) node(n tparse.Node, dc dotctx, depth int) {
+// scoped runs f with a copy of the variables, so what it declares goes out
+// of scope with it.
+func (w *walker) scoped(f func()) {
+	saved := w.vars
+	w.vars = make(map[string]val, len(saved))
+	for k, v := range saved {
+		w.vars[k] = v
+	}
+	f()
+	w.vars = saved
+}
+
+func (w *walker) node(n tparse.Node, dot val, depth int) {
 	switch n := n.(type) {
 	case *tparse.ActionNode:
-		w.pipe(n.Pipe, dc)
+		w.pipe(n.Pipe, dot, true)
 	case *tparse.IfNode:
-		w.pipe(n.Pipe, dc)
-		w.list(n.List, dc, depth)
-		w.list(n.ElseList, dc, depth)
+		w.scoped(func() {
+			w.pipe(n.Pipe, dot, true)
+			w.list(n.List, dot, depth)
+		})
+		w.list(n.ElseList, dot, depth)
 	case *tparse.WithNode:
-		w.pipe(n.Pipe, dc)
-		w.list(n.List, w.inner(n.Pipe, dc), depth)
-		w.list(n.ElseList, dc, depth)
+		w.scoped(func() {
+			v := w.pipe(n.Pipe, dot, true)
+			w.list(n.List, v, depth)
+		})
+		w.list(n.ElseList, dot, depth)
 	case *tparse.RangeNode:
-		if depth+1 > maxRangeDepth {
-			w.fail(fmt.Sprintf("ranges nest deeper than %d", maxRangeDepth))
-		}
-		if !w.rangeable(n.Pipe) {
-			w.fail("range is allowed only over a data field or a variable derived from one")
-		}
-		w.pipe(n.Pipe, dc)
-		for _, d := range n.Pipe.Decl {
-			w.okVars[d.Ident[0]] = true // an index or an element of data
-		}
-		w.list(n.List, w.inner(n.Pipe, dc), depth+1)
-		w.list(n.ElseList, dc, depth)
+		w.scoped(func() {
+			v := w.pipe(n.Pipe, dot, false)
+			elem, ok := element(v)
+			if w.strict {
+				if !ok {
+					w.fail("range is allowed only over a list or map of data")
+				}
+				if depth+1 > maxRangeDepth {
+					w.fail(fmt.Sprintf("ranges nest deeper than %d", maxRangeDepth))
+				}
+			}
+			if v.kind == kStub && v.rooted {
+				w.ranges[v.prefix[0]] = append(w.ranges[v.prefix[0]], v.prefix[1:])
+			}
+			decl := n.Pipe.Decl
+			switch len(decl) {
+			case 1:
+				w.vars[decl[0].Ident[0]] = elem
+			case 2:
+				w.vars[decl[0].Ident[0]] = val{kind: kTyped, typ: reflect.TypeFor[int]()}
+				w.vars[decl[1].Ident[0]] = elem
+			}
+			w.list(n.List, elem, depth+1)
+		})
+		w.list(n.ElseList, dot, depth)
 	case *tparse.TemplateNode:
-		if w.inDefine {
-			w.fail("a template definition may not call another template")
+		if w.strict {
+			w.fail("template calls are not allowed")
 		}
-		w.pipe(n.Pipe, dc)
+		w.pipe(n.Pipe, dot, true)
 	case *tparse.ListNode:
-		w.list(n, dc, depth)
+		w.list(n, dot, depth)
 	}
 }
 
-// fieldArg returns the single argument of a pipeline that is one command
-// with one argument.
-func singleArg(p *tparse.PipeNode) tparse.Node {
-	if p == nil || len(p.Cmds) != 1 || len(p.Cmds[0].Args) != 1 {
-		return nil
-	}
-	return p.Cmds[0].Args[0]
-}
-
-// rangeable reports whether a range may iterate the pipeline.
-func (w *walker) rangeable(p *tparse.PipeNode) bool {
-	switch a := singleArg(p).(type) {
-	case *tparse.FieldNode, *tparse.DotNode:
-		return true
-	case *tparse.ChainNode:
-		_, ok := a.Node.(*tparse.DotNode)
-		return ok
-	case *tparse.VariableNode:
-		return a.Ident[0] == "$" || w.okVars[a.Ident[0]]
-	}
-	return false
-}
-
-// inner is the dot inside a with or range over the pipeline.
-func (w *walker) inner(p *tparse.PipeNode, dc dotctx) dotctx {
-	switch a := singleArg(p).(type) {
-	case *tparse.DotNode:
-		return dc
-	case *tparse.FieldNode:
-		if dc.root {
-			return dotctx{prefix: append([]string(nil), a.Ident...)}
-		}
-		if dc.prefix != nil {
-			return dotctx{prefix: append(append([]string(nil), dc.prefix...), a.Ident...)}
-		}
-	case *tparse.VariableNode:
-		if a.Ident[0] == "$" && len(a.Ident) > 1 {
-			return dotctx{prefix: append([]string(nil), a.Ident[1:]...)}
-		}
-	}
-	return dotctx{}
-}
-
-func (w *walker) pipe(p *tparse.PipeNode, dc dotctx) {
+// pipe evaluates a pipeline: the type of its value when it is one field
+// chain or variable, else unknown. declare says whether its variable
+// declarations take effect (a range's are made by the range).
+func (w *walker) pipe(p *tparse.PipeNode, dot val, declare bool) val {
 	if p == nil {
-		return
+		return val{}
 	}
+	var out val
+	single := len(p.Cmds) == 1 && len(p.Cmds[0].Args) == 1
 	for _, c := range p.Cmds {
 		for _, a := range c.Args {
-			w.arg(a, dc)
+			v := w.arg(a, dot)
+			if single {
+				out = v
+			}
 		}
 	}
-	// A variable holds data only when it is declared from a field or another
-	// such variable; anything else (a number, a function's result) does not.
-	for _, d := range p.Decl {
-		ok := false
-		switch a := singleArg(p).(type) {
-		case *tparse.FieldNode:
-			ok = true
-		case *tparse.VariableNode:
-			ok = a.Ident[0] == "$" || w.okVars[a.Ident[0]]
-		}
-		if p.IsAssign {
-			ok = ok && w.okVars[d.Ident[0]]
-		}
-		w.okVars[d.Ident[0]] = ok
+	if w.strict && p.IsAssign {
+		w.fail("assignment is not allowed")
 	}
+	if declare {
+		for _, d := range p.Decl {
+			w.vars[d.Ident[0]] = out
+		}
+	}
+	return out
 }
 
-func (w *walker) arg(a tparse.Node, dc dotctx) {
+func (w *walker) arg(a tparse.Node, dot val) val {
 	switch a := a.(type) {
 	case *tparse.FieldNode:
-		switch {
-		case dc.root:
-			w.chain(a.Ident)
-		case dc.prefix != nil:
-			w.chain(append(append([]string(nil), dc.prefix...), a.Ident...))
-		}
+		return w.field(dot, a.Ident)
 	case *tparse.VariableNode:
-		switch {
-		case a.Ident[0] == "$" && len(a.Ident) == 1:
-			w.all = true
-		case a.Ident[0] == "$":
-			w.chain(a.Ident[1:])
+		if a.Ident[0] == "$" {
+			if len(a.Ident) == 1 {
+				w.all = true
+			}
+			return w.field(w.root, a.Ident[1:])
 		}
+		return w.field(w.vars[a.Ident[0]], a.Ident[1:])
 	case *tparse.DotNode:
-		if dc.root {
+		if dot.kind == kRoot {
 			w.all = true
 		}
+		return dot
 	case *tparse.ChainNode:
-		w.arg(a.Node, dc)
+		return w.field(w.arg(a.Node, dot), a.Field)
 	case *tparse.PipeNode:
-		w.pipe(a, dc)
+		return w.pipe(a, dot, true)
 	}
+	return val{}
 }
