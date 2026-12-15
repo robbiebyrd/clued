@@ -3,11 +3,12 @@ id: 0131-1jh
 title: Git and gh probes that report failure
 purpose: A failed check must not look like an empty answer.
 type: feat
-status: ready
+status: in_progress
 priority: "3"
 effort: M
 created: "2026-12-15T19:16:27.939Z"
-updated: "2026-12-15T19:18:27.907Z"
+updated: "2026-12-15T19:25:02.487Z"
+started: "2026-12-15T19:25:02.487Z"
 tags:
   - context
   - templates

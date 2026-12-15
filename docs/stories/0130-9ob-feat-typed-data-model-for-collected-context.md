@@ -3,11 +3,13 @@ id: 0130-9ob
 title: Typed data model for collected context
 purpose: Templates need values to pick from, not finished text.
 type: feat
-status: ready
+status: complete
 priority: "3"
 effort: S
 created: "2026-12-15T19:16:20.012Z"
-updated: "2026-12-15T19:18:26.721Z"
+updated: "2026-12-15T19:25:00.525Z"
+started: "2026-12-15T19:21:47.119Z"
+completed: "2026-12-15T19:25:00.525Z"
 tags:
   - context
   - templates
@@ -28,15 +30,15 @@ links:
     - ["0013-r1f", "included"]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
   "5":
-    status: pending
+    status: complete
 ---
 
 # Typed data model for collected context
@@ -73,9 +75,9 @@ Exactly the types under Produces. `SessionSnapshot`, `MemoryNote` and `DocSummar
 
 ## Acceptance Criteria
 
-- [ ] Every source has a type carrying `State`, `Error`, `Sentinel` and `CollectedAt`, and survives a JSON round trip
-- [ ] `docsource`, `sessionsource` and their tests compile unchanged through the aliases in `prime`
-- [ ] VERIFY: `cd mind-palace && go test ./collect/... ./session/sessionmcp/`
+- [x] Every source has a type carrying `State`, `Error`, `Sentinel` and `CollectedAt`, and survives a JSON round trip
+- [x] `docsource`, `sessionsource` and their tests compile unchanged through the aliases in `prime`
+- [x] VERIFY: `cd mind-palace && go test ./collect/... ./session/sessionmcp/`
 
 ## Files
 
