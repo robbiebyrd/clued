@@ -761,6 +761,17 @@ This repository uses it on itself: the plans that drove each piece of work
 are under `docs/plans`, the story tracker under `docs/stories`, and the
 original design documents under `docs/superpowers/specs`.
 
+### VSCode side panel
+
+`vscode-extension/` is a VSCode extension that shows a repository's plans
+and stories in a sidebar, with a Plans section and a Stories section. Each
+one groups by type, status, priority or effort (stories also by plan), sorts
+by any front matter field, shows archived documents in a separate Archived
+group on request, and moves a document to one of its workflow's next
+statuses. It reads and writes through the `mind-palace` CLI. See
+[vscode-extension/README.md](vscode-extension/README.md) to build and
+install it.
+
 ## Development
 
 ```bash

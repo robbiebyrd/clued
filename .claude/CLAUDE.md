@@ -3,8 +3,8 @@
 `clued` is a Claude Code plugin (bash hooks, a shim and two slash commands at
 the repository root) plus one Go module, `mind-palace/`, that holds all the
 logic: the session-capture daemon, the session MCP tools, and the plan and
-story service. There is no Node code left; `scripts/clued` runs the `mind-palace`
-binary.
+story service. `scripts/clued` runs the `mind-palace` binary. The only Node
+code is `vscode-extension/`, a VSCode side panel over the `mind-palace` CLI.
 
 ## Layout
 
@@ -58,6 +58,7 @@ binary.
 | `docs/server.md` | Running the clued server (binary, or the container stack from `server init`: Docker Compose, or Apple Containers), tokens, TLS, nginx and other front-ends, the HTTPS `/mcp` endpoint |
 | `docs/code-graph.md` | The code graph: layers and views, what the `code_*` tools return, privacy, the languages per plan 0012 and their state, rebuild and checks, FalkorDB in the stack |
 | `docs/github-app.md` | The clued GitHub App: permissions, events, claims, branch policy, code, plans and stories sync and conflicts, the activity log, what is stored, uninstall and deletion |
+| `vscode-extension/` | VSCode side panel for plans and stories (TypeScript, esbuild, vitest): Plans and Stories trees that group, sort, show archived documents apart and advance a status, all through the `mind-palace` CLI (`list`, `config`, `transitions`, `set-status`); not built or tested by CI; see its README |
 | `docs/plans/`, `docs/stories/` | This repository's own plans and stories, managed by `mind-palace` |
 | `docs/superpowers/specs/` | Design documents (brainstorm output); linked from plans with `plan_addSpec` |
 | `docs/superpowers/plans/` | Historical plans from the retired TypeScript implementation; writes here are blocked by the write guard |
@@ -80,6 +81,9 @@ Use port `27017` for a local `mongod` (what CI's service container uses) or
 - CI runs exactly those commands with a MongoDB service container, so run
   them before pushing. Without the env var the Mongo-backed tests skip and
   everything runs against the in-memory stores.
+- The VSCode extension is checked with `cd vscode-extension && npm ci &&
+  npm run typecheck && npm test && npm run build` (Node 20 or later); CI
+  does not run it.
 - Hook or shim changes are tested by `go test ./plugin/`; those tests run the
   real bash scripts and skip when `jq` is not installed.
 - Other store plugins (Postgres, MySQL, ClickHouse, Mongo, Firestore) run

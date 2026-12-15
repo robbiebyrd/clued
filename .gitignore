@@ -14,4 +14,4 @@ node_modules
 wiz-agents
 wiz-agents.zip
 .history
-__MACOSX
+__MACOSX*.vsix
