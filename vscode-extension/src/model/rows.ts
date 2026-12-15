@@ -54,7 +54,9 @@ export function docRow(doc: Doc, groupKey: string, cfg: KindConfig): RowSpec {
     ...lines.filter(([, v]) => v !== '').map(([k, v]) => `${k}: ${v}`),
   ].join('\n');
   return {
-    id: `${groupKey}/${doc.kind}/${doc.id}`,
+    // The file path, not the id: two files can share an id, and VSCode drops
+    // the whole tree on a duplicate.
+    id: `${groupKey}/${doc.kind}/${doc.path}`,
     label: doc.title || doc.id,
     description: [doc.id, priority, effort].filter((s) => s !== '').join(' · '),
     tooltip,

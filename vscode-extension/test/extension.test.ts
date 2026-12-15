@@ -54,6 +54,17 @@ describe('extension', () => {
     writeFileSync(log, '');
   });
 
+  it('says it is loading until the first load settles, never that the workspace is empty', async () => {
+    const context = { subscriptions: [] as { dispose(): void }[], workspaceState: memento() };
+    activate(context as never);
+    expect(stub.views.get('clued.plans')!.message).toBe('Loading plans and stories…');
+    expect(stub.views.get('clued.stories')!.message).toBe('Loading plans and stories…');
+    await new Promise((r) => setTimeout(r, 600));
+    expect(stub.views.get('clued.plans')!.message).toBeUndefined();
+    expect(stub.views.get('clued.stories')!.message).toBeUndefined();
+    context.subscriptions.forEach((s) => s.dispose());
+  });
+
   it('loads both views grouped by status', async () => {
     const ctx = await start();
     expect(labels('clued.plans')).toEqual(expect.arrayContaining(['Ready', 'Complete']));

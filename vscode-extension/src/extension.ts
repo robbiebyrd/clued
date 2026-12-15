@@ -76,7 +76,7 @@ export class Controller implements vscode.Disposable {
       plan: vscode.window.createTreeView('clued.plans', { treeDataProvider: this.providers.plan, showCollapseAll: true }),
       story: vscode.window.createTreeView('clued.stories', { treeDataProvider: this.providers.story, showCollapseAll: true }),
     };
-    this.refresher = new Refresher(() => this.load());
+    this.refresher = new Refresher(() => this.loadWithProgress());
     this.reset();
   }
 
@@ -100,10 +100,21 @@ export class Controller implements vscode.Disposable {
       });
       if (found) {
         this.ds = new CliDataSource(found.path, this.root.uri.fsPath);
+        // Until the first load settles the trees are empty, and VSCode would
+        // show the welcome text that says there is nothing here.
+        for (const k of KINDS) this.views[k].message = 'Loading plans and stories…';
         this.output.appendLine(`Using ${found.path} (${found.source}) in ${this.root.uri.fsPath}`);
       }
     }
     this.refresher.request();
+  }
+
+  private loadWithProgress(): Promise<void> {
+    const load = this.load();
+    for (const k of KINDS) {
+      void vscode.window.withProgress({ location: { viewId: `clued.${VIEW[k]}` } }, () => load);
+    }
+    return load;
   }
 
   private async load(): Promise<void> {
@@ -137,7 +148,10 @@ export class Controller implements vscode.Disposable {
       const message = e instanceof Error ? e.message : String(e);
       this.output.appendLine(`Load failed: ${message}`);
       if (e instanceof CliError && e.stderr) this.output.appendLine(e.stderr);
-      for (const k of KINDS) this.providers[k].setError(message);
+      for (const k of KINDS) {
+        this.views[k].message = undefined;
+        this.providers[k].setError(message);
+      }
     }
   }
 

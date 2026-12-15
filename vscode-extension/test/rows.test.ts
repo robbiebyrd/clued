@@ -10,7 +10,14 @@ describe('rows', () => {
     const a = docRow(s, '0014-tqk', cfg);
     const b = docRow(s, '0013-r1f', cfg);
     expect(a.id).not.toBe(b.id);
-    expect(a.id).toBe('0014-tqk/story/0130-9ob');
+    expect(a.id).toBe(`0014-tqk/story/${s.path}`);
+  });
+
+  it('two files that share an id get different row ids', () => {
+    const a = docRow(doc({ id: '0130-9ob', path: '0130-9ob-feat-a.md' }), 'ready', cfg);
+    const b = docRow(doc({ id: '0130-9ob', path: '0130-9ob-feat-a (conflict copy).md' }), 'ready', cfg);
+    const c = docRow(doc({ id: '', path: 'no-id.md' }), 'ready', cfg);
+    expect(new Set([a.id, b.id, c.id]).size).toBe(3);
   });
 
   it("description is id, priority label and effort joined by ' · ', skipping empties", () => {
