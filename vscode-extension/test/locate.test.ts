@@ -19,6 +19,11 @@ describe('locateBinary', () => {
     expect(r).toEqual({ path: shim, source: 'workspace' });
   });
 
+  it('a relative setting is ignored, so it cannot name a file inside the workspace', () => {
+    const r = locateBinary({ ...base, setting: 'tools/evil', exists: () => true });
+    expect(r).toEqual({ path: shim, source: 'workspace' });
+  });
+
   it("the workspace's scripts/clued is used only when trusted", () => {
     expect(locateBinary({ ...base, exists: existsOnly(shim) })).toEqual({ path: shim, source: 'workspace' });
     expect(locateBinary({ ...base, trusted: false, exists: existsOnly(shim) })).toBeUndefined();
@@ -32,6 +37,11 @@ describe('locateBinary', () => {
       exists: existsOnly(shim, '/usr/local/bin/mind-palace'),
     });
     expect(r).toEqual({ path: '/usr/local/bin/mind-palace', source: 'path' });
+  });
+
+  it('relative PATH entries are skipped, since they would resolve inside the workspace', () => {
+    const r = locateBinary({ ...base, trusted: false, env: { PATH: ['.', 'bin', '/b'].join(delimiter) }, exists: () => true });
+    expect(r).toEqual({ path: '/b/mind-palace', source: 'path' });
   });
 
   it('PATH lookup splits on the platform delimiter', () => {

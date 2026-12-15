@@ -1,4 +1,4 @@
-import { delimiter, join } from 'node:path';
+import { delimiter, isAbsolute, join } from 'node:path';
 
 export interface Located {
   path: string;
@@ -6,7 +6,10 @@ export interface Located {
 }
 
 export interface LocateOptions {
-  /** The `clued.binaryPath` setting; empty when unset. */
+  /**
+   * The `clued.binaryPath` setting; empty when unset. It is machine-scoped, so a
+   * workspace cannot set it, and only an absolute path is honoured.
+   */
   setting: string;
   /** The workspace folder the views read. */
   root: string;
@@ -26,7 +29,7 @@ export function locateBinary(o: LocateOptions): Located | undefined {
   const win = (o.platform ?? process.platform) === 'win32';
   const exe = win ? 'mind-palace.exe' : 'mind-palace';
 
-  if (o.setting && o.exists(o.setting)) return { path: o.setting, source: 'setting' };
+  if (o.setting && isAbsolute(o.setting) && o.exists(o.setting)) return { path: o.setting, source: 'setting' };
 
   // scripts/clued is a bash script, so it cannot run on Windows.
   if (o.trusted && !win) {
@@ -35,7 +38,7 @@ export function locateBinary(o: LocateOptions): Located | undefined {
   }
 
   for (const dir of (o.env.PATH ?? '').split(delimiter)) {
-    if (!dir) continue;
+    if (!dir || !isAbsolute(dir)) continue;
     const p = join(dir, exe);
     if (o.exists(p)) return { path: p, source: 'path' };
   }
