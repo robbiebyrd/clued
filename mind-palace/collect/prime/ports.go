@@ -4,20 +4,13 @@ package prime
 
 import (
 	"context"
-	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
 )
 
 // SessionSnapshot is what the SESSION section shows about the most recent
 // captured session of a working directory.
-type SessionSnapshot struct {
-	SessionID   string
-	Model       string    // the model last seen serving it; "" when unknown
-	LiveState   string    // working, waiting or ended; "" when unknown
-	Hotness     string    // hot, warm, cool or cold; "" when unknown
-	StartedAt   time.Time // zero when unknown
-	LastSeen    time.Time // zero when unknown
-	TopCommands []string  // most recent distinct Bash commands, newest first
-}
+type SessionSnapshot = ctxdata.SessionSnapshot
 
 // SessionSource looks up captured sessions. Current returns nil, nil when no
 // session was captured for cwd.
@@ -25,19 +18,8 @@ type SessionSource interface {
 	Current(ctx context.Context, cwd string) (*SessionSnapshot, error)
 }
 
-// MemoryNote is one record of the MEMORY section: a native memory record
-// (session/memory) or a claude-remember record captured before native
-// memory (Legacy).
-type MemoryNote struct {
-	ID        string
-	Kind      string // memory-pinned, memory-handoff, memory-recent, session-summary, …; entry, day, … for legacy records
-	Day       string // YYYY-MM-DD when the record carries one
-	Time      string // HH:MM for a legacy entry
-	Branch    string
-	Text      string
-	Legacy    bool
-	CreatedAt time.Time // when it was captured; zero when unknown
-}
+// MemoryNote is one record of the MEMORY section.
+type MemoryNote = ctxdata.MemoryNote
 
 // MemorySource reads the memory bundle of a working directory's project:
 // the notes to inject, in order, within budgetTokens (estimated at four
@@ -48,12 +30,7 @@ type MemorySource interface {
 }
 
 // DocSummary is one line of the STORIES or PLANS section.
-type DocSummary struct {
-	ID     string
-	Type   string
-	Status string
-	Title  string
-}
+type DocSummary = ctxdata.DocSummary
 
 // DocSource reads the plans and stories mind-palace holds for a project.
 type DocSource interface {
