@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { CliDataSource, type DataSource } from './cli/dataSource';
 import { locateBinary } from './cli/locate';
+import { advanceStatus, type Ui } from './commands/advanceStatus';
 import { CliError } from './model/parse';
 import { SORT_FIELDS, type Config, type GroupField, type Kind, type SortField, type ViewState } from './model/types';
 import { resolveFile } from './view/files';
@@ -226,6 +227,30 @@ export function activate(context: vscode.ExtensionContext): void {
     if (!cfg) return;
     const file = resolveFile(c.root.uri.fsPath, cfg.dir, node.doc, isFile);
     await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file));
+  });
+
+  const inFlight = new Set<string>();
+  const ui: Ui = {
+    pick: async (items, placeholder) => (await vscode.window.showQuickPick(items, { placeHolder: placeholder }))?.value,
+    info: (m) => void vscode.window.showInformationMessage(m),
+    error: (m) => void vscode.window.showErrorMessage(m),
+  };
+  register('clued.advanceStatus', async (node: Node) => {
+    if (node?.type !== 'doc') return;
+    if (!vscode.workspace.isTrusted) {
+      ui.info('Status changes are disabled in an untrusted workspace.');
+      return;
+    }
+    const ds = c.ds;
+    const cfg = c.providers[node.doc.kind].config;
+    if (!ds || !cfg) return;
+    const refresh = async () => {
+      c.refresher.request();
+      await c.refresher.idle();
+    };
+    await vscode.window.withProgress({ location: { viewId: `clued.${VIEW[node.doc.kind]}` } }, () =>
+      advanceStatus(node.doc, ds, cfg, ui, inFlight, refresh),
+    );
   });
 
   context.subscriptions.push(

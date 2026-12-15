@@ -122,6 +122,12 @@
         "command": "clued.open",
         "title": "Open",
         "category": "Clued"
+      },
+      {
+        "command": "clued.advanceStatus",
+        "title": "Advance Status",
+        "category": "Clued",
+        "icon": "$(arrow-right)"
       }
     ],
     "menus": {
@@ -181,6 +187,17 @@
         {
           "command": "clued.open",
           "when": "false"
+        },
+        {
+          "command": "clued.advanceStatus",
+          "when": "false"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "clued.advanceStatus",
+          "when": "(view == clued.plans || view == clued.stories) && viewItem == doc && isWorkspaceTrusted",
+          "group": "inline"
         }
       ]
     },
