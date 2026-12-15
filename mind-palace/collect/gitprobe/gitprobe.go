@@ -9,11 +9,14 @@ package gitprobe
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect"
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
 	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
 )
 
@@ -142,6 +145,97 @@ func (p Probe) StatusSummary(ctx context.Context) string {
 		return "1 changed file"
 	}
 	return strconv.Itoa(n) + " changed files"
+}
+
+// ErrNotRepo is returned by the typed probes when the directory is not in a
+// git repository. A deadline, a cancellation or any other failure is a
+// different error: "not here" and "failed this time" are not the same.
+var ErrNotRepo = errors.New("not a git repository")
+
+// typedErr classifies a failed git call: a context error passes through
+// unchanged, git's "not a git repository" is ErrNotRepo, everything else
+// keeps its own error.
+func typedErr(err error) error {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return err
+	}
+	if strings.Contains(err.Error(), "not a git repository") {
+		return fmt.Errorf("%w: %v", ErrNotRepo, err)
+	}
+	return err
+}
+
+// Commits is the newest n commits reachable from ref, newest first. A
+// repository with no commits yet is a repository: it has none, so the answer
+// is an empty list and no error.
+func (p Probe) Commits(ctx context.Context, ref string, n int) ([]ctxdata.Commit, error) {
+	out, err := p.run(ctx, "log", "--format=%h%x1f%s%x1f%an%x1f%aI", "-n", strconv.Itoa(n), ref, "--")
+	if err != nil {
+		err = typedErr(err)
+		if errors.Is(err, ErrNotRepo) || ctx.Err() != nil {
+			return nil, err
+		}
+		if _, headErr := p.run(ctx, "rev-parse", "--verify", "--quiet", "HEAD"); headErr != nil && ctx.Err() == nil {
+			return []ctxdata.Commit{}, nil
+		}
+		return nil, err
+	}
+	commits := []ctxdata.Commit{}
+	for _, line := range strings.Split(out, "\n") {
+		if line == "" {
+			continue
+		}
+		f := strings.Split(line, "\x1f")
+		if len(f) != 4 {
+			return nil, fmt.Errorf("git log: unexpected line %q", line)
+		}
+		t, err := time.Parse(time.RFC3339, f[3])
+		if err != nil {
+			return nil, fmt.Errorf("git log: %w", err)
+		}
+		commits = append(commits, ctxdata.Commit{SHA: f[0], Subject: f[1], Author: f[2], Time: t})
+	}
+	return commits, nil
+}
+
+// Changed lists the paths `git status` reports as changed, one entry each: a
+// rename is its new path. It never takes the index lock, so it does not
+// rewrite the index.
+func (p Probe) Changed(ctx context.Context) ([]string, error) {
+	out, err := p.run(ctx, "--no-optional-locks", "status", "--porcelain", "-z")
+	if err != nil {
+		return nil, typedErr(err)
+	}
+	paths := []string{}
+	fields := strings.Split(out, "\x00")
+	for i := 0; i < len(fields); i++ {
+		f := fields[i]
+		if len(f) < 4 {
+			continue
+		}
+		paths = append(paths, f[3:])
+		if f[0] == 'R' || f[0] == 'C' || f[1] == 'R' || f[1] == 'C' {
+			i++ // the original path follows as its own field
+		}
+	}
+	return paths, nil
+}
+
+// DiffStatAgainst is `git diff <base>...HEAD --stat`; unlike DiffStat a
+// failure is an error, and an empty difference is "" with no error.
+func (p Probe) DiffStatAgainst(ctx context.Context, base string) (string, error) {
+	out, err := p.run(ctx, "diff", base+"...HEAD", "--stat")
+	if err != nil {
+		// Outside a repository diff falls back to comparing two files and
+		// complains about usage, so ask rev-parse what the directory is.
+		if _, rpErr := p.run(ctx, "rev-parse", "--git-dir"); rpErr != nil {
+			if classified := typedErr(rpErr); errors.Is(classified, ErrNotRepo) {
+				return "", classified
+			}
+		}
+		return "", typedErr(err)
+	}
+	return out, nil
 }
 
 // Allowed reports whether args is a read-only git command: the first

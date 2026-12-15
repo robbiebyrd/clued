@@ -444,3 +444,117 @@ func TestStatusSummaryOutsideRepo(t *testing.T) {
 		t.Fatalf("StatusSummary outside a repo = %q, want empty", got)
 	}
 }
+
+func TestCommits(t *testing.T) {
+	dir := newRepo(t)
+	commit(t, dir, "fix: a | b\tc")
+	commit(t, dir, "third")
+	p := Probe{Root: dir}
+	got, err := p.Commits(context.Background(), "HEAD", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Subject != "third" || got[1].Subject != "fix: a | b\tc" {
+		t.Fatalf("commits = %+v", got)
+	}
+	if got[0].Author != "t" || got[0].SHA == "" || got[0].Time.IsZero() {
+		t.Fatalf("fields = %+v", got[0])
+	}
+}
+
+func TestCommitsNoCommitsYet(t *testing.T) {
+	requireGit(t)
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q", "-b", "main")
+	got, err := Probe{Root: dir}.Commits(context.Background(), "HEAD", 5)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("got %v, %v; want none and no error", got, err)
+	}
+}
+
+func TestCommitsUnknownRef(t *testing.T) {
+	dir := newRepo(t)
+	_, err := Probe{Root: dir}.Commits(context.Background(), "nosuchbranch", 5)
+	if err == nil || errors.Is(err, ErrNotRepo) {
+		t.Fatalf("err = %v, want a failure that is not ErrNotRepo", err)
+	}
+}
+
+func TestChanged(t *testing.T) {
+	dir := newRepo(t)
+	writeFile(t, dir, "old name.txt", "x\n")
+	runGit(t, dir, "add", ".")
+	commit(t, dir, "add")
+	runGit(t, dir, "mv", "old name.txt", "new name.txt")
+	writeFile(t, dir, "README.md", "changed\n")
+	writeFile(t, dir, "spaced file.txt", "u\n")
+	got, err := Probe{Root: dir}.Changed(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"README.md": true, "new name.txt": true, "spaced file.txt": true}
+	if len(got) != len(want) {
+		t.Fatalf("changed = %q", got)
+	}
+	for _, g := range got {
+		if !want[g] {
+			t.Fatalf("changed = %q", got)
+		}
+	}
+}
+
+func TestChangedClean(t *testing.T) {
+	got, err := Probe{Root: newRepo(t)}.Changed(context.Background())
+	if err != nil || len(got) != 0 {
+		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+func TestDiffStatAgainst(t *testing.T) {
+	dir := newRepo(t)
+	runGit(t, dir, "checkout", "-q", "-b", "topic")
+	writeFile(t, dir, "b.txt", "b\n")
+	runGit(t, dir, "add", ".")
+	commit(t, dir, "b")
+	p := Probe{Root: dir}
+	out, err := p.DiffStatAgainst(context.Background(), "main")
+	if err != nil || !strings.Contains(out, "b.txt") {
+		t.Fatalf("out = %q, err = %v", out, err)
+	}
+	if _, err := p.DiffStatAgainst(context.Background(), "nosuch"); err == nil {
+		t.Fatal("unknown base must be an error")
+	}
+}
+
+func TestErrorsAreReported(t *testing.T) {
+	requireGit(t)
+	dir := t.TempDir() // not in a repository
+	p := Probe{Root: dir}
+	ctx := context.Background()
+	if _, err := p.Commits(ctx, "HEAD", 3); !errors.Is(err, ErrNotRepo) {
+		t.Errorf("Commits: %v", err)
+	}
+	if _, err := p.Changed(ctx); !errors.Is(err, ErrNotRepo) {
+		t.Errorf("Changed: %v", err)
+	}
+	if _, err := p.DiffStatAgainst(ctx, "main"); !errors.Is(err, ErrNotRepo) {
+		t.Errorf("DiffStatAgainst: %v", err)
+	}
+
+	repo := Probe{Root: newRepo(t)}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := repo.Commits(cancelled, "HEAD", 3); err == nil || errors.Is(err, ErrNotRepo) {
+		t.Errorf("Commits cancelled: %v", err)
+	}
+	if _, err := repo.Changed(cancelled); err == nil || errors.Is(err, ErrNotRepo) {
+		t.Errorf("Changed cancelled: %v", err)
+	}
+	if _, err := repo.DiffStatAgainst(cancelled, "main"); err == nil || errors.Is(err, ErrNotRepo) {
+		t.Errorf("DiffStatAgainst cancelled: %v", err)
+	}
+	// A cancelled context in a non-repository is still not "not a repository".
+	if _, err := p.Changed(cancelled); err == nil || errors.Is(err, ErrNotRepo) {
+		t.Errorf("Changed cancelled outside repo: %v", err)
+	}
+}
