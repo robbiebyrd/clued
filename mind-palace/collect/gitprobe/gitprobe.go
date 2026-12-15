@@ -3,14 +3,16 @@
 // a bounded log, a diff stat and a status summary, plus an escape hatch that
 // runs an arbitrary read-only git command through an allowlist.
 //
-// Every probe returns exactly one plain-text answer and never an error:
-// failures map to the sentinels of package collect or to "".
+// The text probes return exactly one plain-text answer and never an error:
+// failures map to the sentinels of package collect or to "". The typed
+// probes (Commits, Changed, DiffStatAgainst) return their failures as errors.
 package gitprobe
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -152,14 +154,23 @@ func (p Probe) StatusSummary(ctx context.Context) string {
 // different error: "not here" and "failed this time" are not the same.
 var ErrNotRepo = errors.New("not a git repository")
 
-// typedErr classifies a failed git call: a context error passes through
-// unchanged, git's "not a git repository" is ErrNotRepo, everything else
-// keeps its own error.
-func typedErr(err error) error {
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+// isContextErr reports a deadline or cancellation, which no probe may read
+// as an answer about the repository.
+func isContextErr(err error) bool {
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+}
+
+// typedErr classifies a failed git call without reading git's (localized)
+// text: a context error passes through unchanged; otherwise `rev-parse
+// --git-dir` decides, and only git exiting non-zero there means the
+// directory is no repository. Everything else keeps its own error.
+func (p Probe) typedErr(ctx context.Context, err error) error {
+	if isContextErr(err) {
 		return err
 	}
-	if strings.Contains(err.Error(), "not a git repository") {
+	_, rpErr := p.run(ctx, "rev-parse", "--git-dir")
+	var exit *exec.ExitError
+	if rpErr != nil && !isContextErr(rpErr) && errors.As(rpErr, &exit) {
 		return fmt.Errorf("%w: %v", ErrNotRepo, err)
 	}
 	return err
@@ -167,15 +178,21 @@ func typedErr(err error) error {
 
 // Commits is the newest n commits reachable from ref, newest first. A
 // repository with no commits yet is a repository: it has none, so the answer
-// is an empty list and no error.
+// is an empty list and no error; there an unknown ref other than HEAD or the
+// unborn branch is also answered with the empty list.
+// ref is passed after --end-of-options, so it is never read as an option.
 func (p Probe) Commits(ctx context.Context, ref string, n int) ([]ctxdata.Commit, error) {
-	out, err := p.run(ctx, "log", "--format=%h%x1f%s%x1f%an%x1f%aI", "-n", strconv.Itoa(n), ref, "--")
+	out, err := p.run(ctx, "log", "--format=%h%x1f%s%x1f%an%x1f%aI", "-n", strconv.Itoa(n), "--end-of-options", ref, "--")
 	if err != nil {
-		err = typedErr(err)
-		if errors.Is(err, ErrNotRepo) || ctx.Err() != nil {
+		err = p.typedErr(ctx, err)
+		if isContextErr(err) || errors.Is(err, ErrNotRepo) {
 			return nil, err
 		}
-		if _, headErr := p.run(ctx, "rev-parse", "--verify", "--quiet", "HEAD"); headErr != nil && ctx.Err() == nil {
+		// `rev-parse --verify --quiet HEAD` exits 1, silently, when HEAD names
+		// no commit; any other failure is a real one.
+		_, headErr := p.run(ctx, "rev-parse", "--verify", "--quiet", "HEAD")
+		var exit *exec.ExitError
+		if errors.As(headErr, &exit) && !isContextErr(headErr) && exit.ExitCode() == 1 {
 			return []ctxdata.Commit{}, nil
 		}
 		return nil, err
@@ -204,7 +221,7 @@ func (p Probe) Commits(ctx context.Context, ref string, n int) ([]ctxdata.Commit
 func (p Probe) Changed(ctx context.Context) ([]string, error) {
 	out, err := p.run(ctx, "--no-optional-locks", "status", "--porcelain", "-z")
 	if err != nil {
-		return nil, typedErr(err)
+		return nil, p.typedErr(ctx, err)
 	}
 	paths := []string{}
 	fields := strings.Split(out, "\x00")
@@ -224,16 +241,9 @@ func (p Probe) Changed(ctx context.Context) ([]string, error) {
 // DiffStatAgainst is `git diff <base>...HEAD --stat`; unlike DiffStat a
 // failure is an error, and an empty difference is "" with no error.
 func (p Probe) DiffStatAgainst(ctx context.Context, base string) (string, error) {
-	out, err := p.run(ctx, "diff", base+"...HEAD", "--stat")
+	out, err := p.run(ctx, "diff", "--stat", "--end-of-options", base+"...HEAD")
 	if err != nil {
-		// Outside a repository diff falls back to comparing two files and
-		// complains about usage, so ask rev-parse what the directory is.
-		if _, rpErr := p.run(ctx, "rev-parse", "--git-dir"); rpErr != nil {
-			if classified := typedErr(rpErr); errors.Is(classified, ErrNotRepo) {
-				return "", classified
-			}
-		}
-		return "", typedErr(err)
+		return "", p.typedErr(ctx, err)
 	}
 	return out, nil
 }

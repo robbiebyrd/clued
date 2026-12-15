@@ -3,9 +3,11 @@ package gitprobe
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -556,5 +558,76 @@ func TestErrorsAreReported(t *testing.T) {
 	// A cancelled context in a non-repository is still not "not a repository".
 	if _, err := p.Changed(cancelled); err == nil || errors.Is(err, ErrNotRepo) {
 		t.Errorf("Changed cancelled outside repo: %v", err)
+	}
+}
+
+// funcRunner answers each call from a function of its git arguments.
+type funcRunner func(args []string) (string, error)
+
+func (f funcRunner) Run(_ context.Context, _, _ string, args ...string) (string, error) {
+	return f(args)
+}
+
+func exitError(t *testing.T, code int) error {
+	t.Helper()
+	err := exec.Command("sh", "-c", "exit "+strconv.Itoa(code)).Run()
+	if err == nil {
+		t.Fatal("expected an exit error")
+	}
+	return fmt.Errorf("git: %w: fatal", err)
+}
+
+func TestCommitsDeadlineIsNotNoCommits(t *testing.T) {
+	r := funcRunner(func(args []string) (string, error) {
+		if len(args) > 2 && args[2] == "log" {
+			return "", fmt.Errorf("git: %w", context.DeadlineExceeded)
+		}
+		return "", exitError(t, 1)
+	})
+	got, err := Probe{Runner: r}.Commits(context.Background(), "HEAD", 3)
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrNotRepo) || got != nil {
+		t.Fatalf("got %v, %v", got, err)
+	}
+}
+
+func TestNotRepoWithoutEnglishText(t *testing.T) {
+	r := funcRunner(func(args []string) (string, error) {
+		return "", exitError(t, 128) // "fatal: kein Git-Repository"
+	})
+	p := Probe{Runner: r}
+	ctx := context.Background()
+	if _, err := p.Commits(ctx, "HEAD", 3); !errors.Is(err, ErrNotRepo) {
+		t.Errorf("Commits: %v", err)
+	}
+	if _, err := p.Changed(ctx); !errors.Is(err, ErrNotRepo) {
+		t.Errorf("Changed: %v", err)
+	}
+	if _, err := p.DiffStatAgainst(ctx, "main"); !errors.Is(err, ErrNotRepo) {
+		t.Errorf("DiffStatAgainst: %v", err)
+	}
+}
+
+func TestCommitsUnbornHead(t *testing.T) {
+	requireGit(t)
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q", "-b", "main")
+	got, err := Probe{Root: dir}.Commits(context.Background(), "HEAD", 3)
+	if err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("got %#v, %v", got, err)
+	}
+}
+
+func TestRevisionsAreNotOptions(t *testing.T) {
+	dir := newRepo(t)
+	out := filepath.Join(t.TempDir(), "out.txt")
+	p := Probe{Root: dir}
+	if _, err := p.DiffStatAgainst(context.Background(), "--output="+out); err == nil {
+		t.Error("DiffStatAgainst accepted an option as base")
+	}
+	if _, err := p.Commits(context.Background(), "--output="+out, 3); err == nil {
+		t.Error("Commits accepted an option as ref")
+	}
+	if _, err := os.Stat(out); err == nil {
+		t.Fatal("an option written as a revision created a file")
 	}
 }

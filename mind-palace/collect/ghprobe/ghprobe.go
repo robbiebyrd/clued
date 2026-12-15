@@ -5,7 +5,7 @@
 // Allowed is the gate: only nouns and verbs that read state pass, so a probe
 // can never merge, create, delete, log in or open a browser. Everything that
 // goes wrong (gh missing, not authenticated, offline, a disallowed command)
-// maps to a sentinel from package collect; no probe returns an error.
+// maps to a sentinel from package collect; only OpenPR returns an error.
 package ghprobe
 
 import (
