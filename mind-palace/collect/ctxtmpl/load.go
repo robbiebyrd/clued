@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -161,7 +162,26 @@ func readDir(dir, name, layer string) (*Template, error) {
 	if !filepath.IsLocal(file) || filepath.Clean(file) != file || strings.ContainsAny(file, `/\`) {
 		return nil, fmt.Errorf("template %q: name is not a plain file name", name)
 	}
-	f, err := os.OpenInRoot(dir, file)
+	root, err := os.OpenRoot(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("template %q (%s): %w", name, file, err)
+	}
+	defer root.Close()
+	// Stat first (it follows links but stays inside the root): opening a FIFO
+	// for reading blocks, and so does reading it.
+	if fi, err := root.Stat(file); errors.Is(err, fs.ErrNotExist) {
+		return nil, ErrNotFound
+	} else if err != nil {
+		return nil, fmt.Errorf("template %q (%s): %w", name, file, err)
+	} else if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("template %q (%s): not a regular file", name, file)
+	}
+	// O_NONBLOCK covers a file swapped for a FIFO after the stat; the check on
+	// the open descriptor catches it.
+	f, err := root.OpenFile(file, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, ErrNotFound
 	}
@@ -169,6 +189,9 @@ func readDir(dir, name, layer string) (*Template, error) {
 		return nil, fmt.Errorf("template %q (%s): %w", name, file, err)
 	}
 	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("template %q (%s): not a regular file", name, file)
+	}
 	return parse(name, layer, file, f)
 }
 
