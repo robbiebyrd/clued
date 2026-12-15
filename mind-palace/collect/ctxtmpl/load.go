@@ -1,0 +1,252 @@
+// Package ctxtmpl loads the context templates: the built-in ones embedded in
+// the binary, the user's own and the repository's. A name is looked up in the
+// user's directory first, then among the built-ins, then in the repository's,
+// so a repository can add a template but never replace one the user or clued
+// ships. This package reads and describes templates; it does not parse bodies.
+package ctxtmpl
+
+import (
+	"embed"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+const (
+	maxFileBytes = 256 * 1024
+	// maxRepoBudget caps what a repository template may ask for: the file comes
+	// from a checkout the user may not have written.
+	maxRepoBudget = 10 * time.Second
+	ext           = ".tmpl"
+
+	LayerUser     = "user"
+	LayerBuiltIn  = "built-in"
+	LayerRepoName = "repository"
+)
+
+//go:embed builtin/*.tmpl
+var builtinFS embed.FS
+
+// ErrNotFound is returned by Load when no layer has the template.
+var ErrNotFound = errors.New("template not found")
+
+var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+
+// Template is one loaded template. Layer is "user", "built-in" or
+// "repository". A zero MaxChars or Budget means the template sets none.
+type Template struct {
+	Name, Layer, Description string
+	MaxChars                 int
+	Budget                   time.Duration
+	Vars                     map[string]string
+	Sources                  []string
+	HandlesUnavailable       bool
+	Body                     string
+}
+
+// Info describes one template file for listings. Ignored says why a file is
+// not in effect ("" when it is).
+type Info struct{ Name, Layer, Description, Ignored string }
+
+// Loader reads templates from the user directory and the repository's
+// directory; either may be empty or missing.
+type Loader struct{ UserDir, RepoDir string }
+
+type frontMatter struct {
+	Description        string            `yaml:"description"`
+	MaxChars           int               `yaml:"maxChars"`
+	Budget             string            `yaml:"budget"`
+	Vars               map[string]string `yaml:"vars"`
+	Sources            []string          `yaml:"sources"`
+	HandlesUnavailable bool              `yaml:"handlesUnavailable"`
+}
+
+func checkName(name string) error {
+	if !nameRE.MatchString(name) || !filepath.IsLocal(name+ext) || filepath.Clean(name+ext) != name+ext {
+		return fmt.Errorf("template %q: name must match %s", name, nameRE)
+	}
+	return nil
+}
+
+// Load returns the template called name from the first layer that has it.
+func (l Loader) Load(name string) (*Template, error) {
+	if err := checkName(name); err != nil {
+		return nil, err
+	}
+	if t, err := readDir(l.UserDir, name, LayerUser); !errors.Is(err, ErrNotFound) {
+		return t, err
+	}
+	if t, err := readBuiltIn(name); !errors.Is(err, ErrNotFound) {
+		return t, err
+	}
+	return readDir(l.RepoDir, name, LayerRepoName)
+}
+
+// List returns every template file found, by name, the effective one first
+// when several layers have the same name; the others carry Ignored.
+func (l Loader) List() []Info {
+	var out []Info
+	seen := map[string]string{} // name -> layer in effect
+	add := func(layer string, names []string, load func(string) (*Template, error)) {
+		for _, n := range names {
+			in := Info{Name: n, Layer: layer}
+			if by, taken := seen[n]; taken {
+				in.Ignored = "name taken by " + by
+			} else if t, err := load(n); err != nil {
+				in.Ignored = err.Error()
+			} else {
+				in.Description = t.Description
+				seen[n] = layer
+			}
+			out = append(out, in)
+		}
+	}
+	add(LayerUser, dirNames(os.DirFS(orDot(l.UserDir)), l.UserDir), func(n string) (*Template, error) { return readDir(l.UserDir, n, LayerUser) })
+	add(LayerBuiltIn, dirNames(builtinFS, "builtin"), readBuiltIn)
+	add(LayerRepoName, dirNames(os.DirFS(orDot(l.RepoDir)), l.RepoDir), func(n string) (*Template, error) { return readDir(l.RepoDir, n, LayerRepoName) })
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return (out[i].Ignored == "") && (out[j].Ignored != "")
+	})
+	return out
+}
+
+func orDot(dir string) string {
+	if dir == "" {
+		return "."
+	}
+	return dir
+}
+
+// dirNames lists the valid template names in a directory; an empty dir (for
+// the OS file system) or a missing one lists none.
+func dirNames(fsys fs.FS, dir string) []string {
+	if dir == "" {
+		return nil
+	}
+	root := "."
+	if _, ok := fsys.(embed.FS); ok {
+		root = dir
+	}
+	ents, err := fs.ReadDir(fsys, root)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, e := range ents {
+		n, ok := strings.CutSuffix(e.Name(), ext)
+		if ok && !e.IsDir() && nameRE.MatchString(n) {
+			names = append(names, n)
+		}
+	}
+	return names
+}
+
+func readDir(dir, name, layer string) (*Template, error) {
+	if dir == "" {
+		return nil, ErrNotFound
+	}
+	file := name + ext
+	if !filepath.IsLocal(file) || filepath.Clean(file) != file || strings.ContainsAny(file, `/\`) {
+		return nil, fmt.Errorf("template %q: name is not a plain file name", name)
+	}
+	f, err := os.OpenInRoot(dir, file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("template %q (%s): %w", name, file, err)
+	}
+	defer f.Close()
+	return parse(name, layer, file, f)
+}
+
+func readBuiltIn(name string) (*Template, error) {
+	f, err := builtinFS.Open("builtin/" + name + ext)
+	if err != nil {
+		return nil, ErrNotFound
+	}
+	defer f.Close()
+	return parse(name, LayerBuiltIn, name+ext, f)
+}
+
+func parse(name, layer, file string, r io.Reader) (*Template, error) {
+	raw, err := io.ReadAll(io.LimitReader(r, maxFileBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("template %q (%s): %w", name, file, err)
+	}
+	if len(raw) > maxFileBytes {
+		return nil, fmt.Errorf("template %q (%s): larger than %d bytes", name, file, maxFileBytes)
+	}
+	t := &Template{Name: name, Layer: layer, Body: string(raw)}
+	head, body, hasFM, err := splitFrontMatter(string(raw))
+	if err != nil {
+		return nil, fmt.Errorf("template %q (%s): %w", name, file, err)
+	}
+	if !hasFM {
+		return t, nil
+	}
+	var fm frontMatter // not strict: keys a newer clued wrote are ignored
+	if err := yaml.Unmarshal([]byte(head), &fm); err != nil {
+		return nil, fmt.Errorf("template %q (%s): front matter: %w", name, file, err)
+	}
+	if fm.MaxChars < 0 {
+		return nil, fmt.Errorf("template %q (%s): maxChars must not be negative", name, file)
+	}
+	if fm.Budget != "" {
+		d, err := time.ParseDuration(fm.Budget)
+		if err != nil || d < 0 {
+			return nil, fmt.Errorf("template %q (%s): budget %q is not a duration", name, file, fm.Budget)
+		}
+		t.Budget = d
+	}
+	if layer == LayerRepoName && t.Budget > maxRepoBudget {
+		t.Budget = maxRepoBudget
+	}
+	t.Description, t.MaxChars, t.Vars, t.Sources, t.HandlesUnavailable, t.Body =
+		fm.Description, fm.MaxChars, fm.Vars, fm.Sources, fm.HandlesUnavailable, body
+	return t, nil
+}
+
+// splitFrontMatter separates a leading "---" block from the body; line
+// endings may be LF or CRLF.
+func splitFrontMatter(s string) (head, body string, ok bool, err error) {
+	rest, found := strings.CutPrefix(s, "---\n")
+	if !found {
+		rest, found = strings.CutPrefix(s, "---\r\n")
+	}
+	if !found {
+		return "", s, false, nil
+	}
+	pos := 0
+	for pos <= len(rest) {
+		end := strings.IndexByte(rest[pos:], '\n')
+		line := rest[pos:]
+		if end >= 0 {
+			line = rest[pos : pos+end]
+		}
+		if strings.TrimRight(line, "\r") == "---" {
+			next := len(rest)
+			if end >= 0 {
+				next = pos + end + 1
+			}
+			return rest[:pos], rest[next:], true, nil
+		}
+		if end < 0 {
+			break
+		}
+		pos += end + 1
+	}
+	return "", "", false, errors.New("front matter is not closed by ---")
+}

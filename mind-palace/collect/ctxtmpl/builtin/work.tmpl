@@ -1,0 +1,13 @@
+---
+description: Branch, active stories and plans, and the newest handoff or pinned note
+maxChars: 2500
+sources: [git, stories, plans, memory]
+---
+branch: {{.Git.Branch}}
+stories:
+{{range .Stories.Items}}  {{.ID}} {{.Title}}
+{{end}}plans:
+{{range .Plans.Items}}  {{.ID}} {{.Title}}
+{{end}}note:
+{{range .Memory.Items}}{{.Text}}
+{{end}}

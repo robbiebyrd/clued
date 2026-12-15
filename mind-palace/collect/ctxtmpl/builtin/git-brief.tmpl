@@ -1,0 +1,12 @@
+---
+description: Branch, working tree, pull request and recent commits
+maxChars: 1500
+sources: [git, worktree, pr]
+---
+branch: {{.Git.Branch}}
+{{if .Worktree.Clean}}working tree: clean{{else}}changed files:
+{{range .Worktree.Changed}}  {{.}}
+{{end}}{{end}}pr: {{.PR.Title}}
+recent commits:
+{{range .Git.HeadLog}}  {{.SHA}} {{.Subject}}
+{{end}}
