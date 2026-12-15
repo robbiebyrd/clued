@@ -1,0 +1,238 @@
+package ctxsource
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxcache"
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
+	"github.com/robbiebyrd/clued/mind-palace/remote"
+)
+
+// cacheWriteTries and cacheWriteWait bound how long a render waits for the
+// cache file's lock before it gives up on writing: the values it collected
+// are returned either way.
+const (
+	cacheWriteTries = 3
+	cacheWriteWait  = 20 * time.Millisecond
+)
+
+// Engine resolves sources to values, collecting only those whose cached
+// collection is stale.
+type Engine struct {
+	Sources   Registry
+	CachePath string // "" = no cache
+	// Budget bounds the whole resolution; a source still running when it
+	// ends is abandoned and reported unavailable. 0 is no bound.
+	Budget time.Duration
+	Now    func() time.Time // nil is time.Now
+}
+
+type outcome struct {
+	value  ctxdata.Value
+	err    error
+	cached bool   // the value came from the cache
+	store  bool   // the value is fresh and may be cached
+	sum    string // the fingerprint taken before collecting
+}
+
+// Resolve returns the value of each named source, keyed by Source.Field;
+// unknown names are skipped. Sources run side by side. A source that could
+// not be collected yields an unavailable value that holds no data.
+func (e *Engine) Resolve(ctx context.Context, names []string) map[string]ctxdata.Value {
+	now := e.Now
+	if now == nil {
+		now = time.Now
+	}
+	if e.Budget > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, e.Budget)
+		defer cancel()
+	}
+	var cache ctxcache.File
+	if e.CachePath != "" {
+		cache = ctxcache.Load(e.CachePath)
+	}
+
+	var run []Source
+	seen := map[string]bool{}
+	for _, n := range names {
+		if s, ok := e.Sources.ByName(n); ok && !seen[n] {
+			seen[n] = true
+			run = append(run, s)
+		}
+	}
+	chans := make([]chan outcome, len(run))
+	for i, s := range run {
+		chans[i] = make(chan outcome, 1) // buffered: an abandoned source can still deliver
+		go func() { chans[i] <- e.resolveOne(ctx, s, cache, now) }()
+	}
+
+	out := make(map[string]ctxdata.Value, len(run))
+	collected := map[string]ctxcache.Entry{}
+	for i, s := range run {
+		sctx, cancel := sourceContext(ctx, s)
+		var o outcome
+		select {
+		case o = <-chans[i]:
+		case <-sctx.Done():
+			o = outcome{err: abandonedErr(ctx)}
+		}
+		cancel()
+		v := finish(s, o, now())
+		out[s.Field] = v
+		if o.store && v.Info().State == ctxdata.Fresh {
+			if raw, err := json.Marshal(v); err == nil {
+				collected[s.Name] = ctxcache.Entry{Fingerprint: o.sum, CollectedAt: v.Info().CollectedAt, Data: raw}
+			}
+		}
+	}
+	e.write(collected)
+	return out
+}
+
+// sourceContext bounds ctx by the source's own timeout.
+func sourceContext(ctx context.Context, s Source) (context.Context, context.CancelFunc) {
+	if s.Timeout > 0 {
+		return context.WithTimeout(ctx, s.Timeout)
+	}
+	return context.WithCancel(ctx)
+}
+
+// abandonedErr says why a source was given up on: the render budget (or the
+// caller) ended, or the source's own timeout did.
+func abandonedErr(parent context.Context) error {
+	if parent.Err() != nil {
+		return fmt.Errorf("%w: %w", ErrBudget, parent.Err())
+	}
+	return context.DeadlineExceeded
+}
+
+// resolveOne takes the fingerprint, then serves the cache or collects. The
+// fingerprint comes first: a change that lands while collecting then makes
+// the next render collect again instead of vouching for a value that may
+// predate it.
+func (e *Engine) resolveOne(ctx context.Context, s Source, cache ctxcache.File, now func() time.Time) (o outcome) {
+	sctx, cancel := sourceContext(ctx, s)
+	defer cancel()
+	defer func() {
+		if r := recover(); r != nil {
+			o = outcome{err: fmt.Errorf("panic: %v", r)}
+		}
+	}()
+
+	cacheable := e.CachePath != "" && !s.Rule.Always
+	if cacheable {
+		var ok bool
+		if s.Rule.Fingerprint != nil {
+			o.sum, ok = s.Rule.Fingerprint(sctx)
+		} else {
+			ok = true
+		}
+		if !ok {
+			cacheable = false
+		} else if v, hit := fromCache(s, cache, o.sum, now()); hit {
+			o.value, o.cached = v, true
+			return o
+		}
+	}
+	v, err := s.Collect(sctx)
+	if err != nil {
+		o.err = err
+		return o
+	}
+	if err := sctx.Err(); err != nil && ctx.Err() != nil {
+		o.err = abandonedErr(ctx)
+		return o
+	}
+	o.value = v
+	o.store = cacheable
+	return o
+}
+
+// fromCache returns the cached value of s when its fingerprint holds, it is
+// within the rule's maximum age and it decodes as a fresh value.
+func fromCache(s Source, cache ctxcache.File, sum string, now time.Time) (ctxdata.Value, bool) {
+	en, ok := cache.Entries[s.Name]
+	if !ok || en.Fingerprint != sum {
+		return nil, false
+	}
+	if s.Rule.MaxAge > 0 {
+		// A collection stamped in the future (the clock moved back) is as
+		// good as expired.
+		if age := now.Sub(en.CollectedAt); age < 0 || age >= s.Rule.MaxAge {
+			return nil, false
+		}
+	}
+	v := s.New()
+	if err := json.Unmarshal(en.Data, v); err != nil || v.Info().State != ctxdata.Fresh {
+		return nil, false
+	}
+	return v, true
+}
+
+// finish turns an outcome into the value the caller sees. Anything that is
+// not Fresh or Disabled is replaced by an empty value of the source's type:
+// no partial data and never an old value.
+func finish(s Source, o outcome, at time.Time) ctxdata.Value {
+	if o.cached {
+		return o.value
+	}
+	if o.err == nil && o.value != nil {
+		switch o.value.Info().State {
+		case ctxdata.Fresh, ctxdata.Disabled:
+			o.value.Info().CollectedAt = at
+			return o.value
+		}
+		o.err = errors.New("source returned no state")
+	}
+	if o.err == nil {
+		o.err = errors.New("source returned no value")
+	}
+	v := s.New()
+	m := v.Info()
+	m.State = ctxdata.Unavailable
+	m.Error = errorText(o.err)
+	if s.Sentinel != nil {
+		m.Sentinel = s.Sentinel(o.err)
+	}
+	m.CollectedAt = at
+	return v
+}
+
+// errorText is the short cause kept in Meta.Error.
+func errorText(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, ErrBudget):
+		return "timeout"
+	case errors.Is(err, remote.ErrUnauthorized):
+		return "unauthorized"
+	case errors.Is(err, remote.ErrForbidden):
+		return "forbidden"
+	}
+	line, _, _ := strings.Cut(err.Error(), "\n")
+	return line
+}
+
+// write stores the collected entries in one update. A cache that stays
+// locked or cannot be written is skipped: the render already has its values.
+func (e *Engine) write(entries map[string]ctxcache.Entry) {
+	if e.CachePath == "" || len(entries) == 0 {
+		return
+	}
+	for try := 0; try < cacheWriteTries; try++ {
+		err := ctxcache.Update(e.CachePath, func(f *ctxcache.File) {
+			for name, en := range entries {
+				f.Entries[name] = en
+			}
+		})
+		if !errors.Is(err, ctxcache.ErrLocked) {
+			return
+		}
+		time.Sleep(cacheWriteWait)
+	}
+}
