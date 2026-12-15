@@ -3,11 +3,12 @@ id: 0136-u1j
 title: 'Template loading: built-in, user and repository'
 purpose: Users and teams add templates without a clued release.
 type: feat
-status: ready
+status: in_progress
 priority: "3"
 effort: M
 created: "2026-12-15T19:16:32.799Z"
-updated: "2026-12-15T19:18:32.666Z"
+updated: "2026-12-15T20:19:57.993Z"
+started: "2026-12-15T20:19:57.993Z"
 tags:
   - context
   - templates

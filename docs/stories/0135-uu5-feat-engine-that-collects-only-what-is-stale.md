@@ -3,12 +3,13 @@ id: 0135-uu5
 title: Engine that collects only what is stale
 purpose: A render is fast when nothing changed and never shows an old value.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 effort: L
 created: "2026-12-15T19:16:31.541Z"
-updated: "2026-12-15T20:10:33.785Z"
+updated: "2026-12-15T20:19:55.039Z"
 started: "2026-12-15T20:10:33.785Z"
+completed: "2026-12-15T20:19:55.039Z"
 tags:
   - context
   - templates
@@ -31,15 +32,15 @@ links:
     - ["0013-r1f", "included"]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
   "5":
-    status: pending
+    status: complete
 ---
 
 # Engine that collects only what is stale
@@ -76,10 +77,10 @@ Only `Fresh` values are cached. A goroutine that outlives the budget is abandone
 
 ## Acceptance Criteria
 
-- [ ] Only the named sources run, side by side
-- [ ] A source that fails or runs out of time is `unavailable` with every data field empty, even when an old value is cached
-- [ ] A value that changed while it was being collected is collected again next time
-- [ ] VERIFY: `cd mind-palace && go test -race ./collect/ctxsource/`
+- [x] Only the named sources run, side by side
+- [x] A source that fails or runs out of time is `unavailable` with every data field empty, even when an old value is cached
+- [x] A value that changed while it was being collected is collected again next time
+- [x] VERIFY: `cd mind-palace && go test -race ./collect/ctxsource/`
 
 ## Files
 
