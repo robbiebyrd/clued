@@ -457,7 +457,8 @@ func TestGitNoSystemIsBoolean(t *testing.T) {
 	for value, want := range map[string]string{
 		"0": "keep", "00": "keep", "0x0": "keep", "false": "keep", "off": "keep", "": "keep",
 		"1": "drop", "2": "drop", "yes": "drop", "true": "drop", "0x10": "drop",
-		"maybe": "unknown", "08": "unknown",
+		"maybe": "unknown", "08": "unknown", "0o7": "unknown", "0b1": "unknown", "1_0": "unknown",
+		"4294967296": "unknown", "4194304k": "unknown", "2097152k": "unknown", "2097151k": "drop",
 	} {
 		t.Run("value "+value, func(t *testing.T) {
 			t.Setenv("GIT_CONFIG_NOSYSTEM", value)
@@ -476,5 +477,26 @@ func TestGitNoSystemIsBoolean(t *testing.T) {
 				t.Errorf("system config read = %v, want %s", has, want)
 			}
 		})
+	}
+}
+
+func TestGitTwoSectionsOnOneLine(t *testing.T) {
+	inc := filepath.Join(t.TempDir(), "inc")
+	dir := repoWithConfig(t, "[core] [include] path = "+inc+"\n")
+	if out := git(t, dir, "config", "--get-all", "include.path"); out != inc {
+		t.Fatalf("test premise: git reads include.path %q", out)
+	}
+	if !editedIncludeIsNoticed(t, dir, inc) {
+		t.Error("an include in a second section on one line is not noticed")
+	}
+}
+
+func TestGitIncludeAfterByteOrderMark(t *testing.T) {
+	d := t.TempDir()
+	inc1, inc2 := filepath.Join(d, "inc1"), filepath.Join(d, "inc2")
+	writeFile(t, inc1, "\xEF\xBB\xBF[include]\n\tpath = "+inc2+"\n")
+	dir := repoWithConfig(t, "[include]\n\tpath = "+inc1+"\n")
+	if !editedIncludeIsNoticed(t, dir, inc2) {
+		t.Error("an include nested in a file with a byte order mark is not noticed")
 	}
 }

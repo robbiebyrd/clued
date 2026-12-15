@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -266,11 +267,24 @@ func envBool(name string) (val, ok bool) {
 	case "true", "yes", "on":
 		return true, true
 	}
+	factor := int64(1)
 	if n := len(v); n > 0 && strings.ContainsRune("kmg", rune(v[n-1])) {
-		v = v[:n-1] // git's unit suffixes
+		factor = map[byte]int64{'k': 1 << 10, 'm': 1 << 20, 'g': 1 << 30}[v[n-1]]
+		v = v[:n-1]
+	}
+	// Go's base-0 parse also takes 0o and 0b prefixes and underscores, which
+	// git's strtoimax does not.
+	if strings.Contains(v, "_") || strings.HasPrefix(strings.TrimLeft(v, "+-"), "0o") ||
+		strings.HasPrefix(strings.TrimLeft(v, "+-"), "0b") {
+		return false, false
 	}
 	n, err := strconv.ParseInt(v, 0, 64)
-	if err != nil {
+	if err != nil || n > math.MaxInt32 || n < math.MinInt32 {
+		return false, false
+	}
+	// git range-checks the value as a 32-bit integer after the factor.
+	n *= factor
+	if n > math.MaxInt32 || n < math.MinInt32 {
 		return false, false
 	}
 	return n != 0, true
@@ -319,7 +333,9 @@ func addConfig(parts []string, path string, depth int) ([]string, bool) {
 	}
 	parts = append(parts, "config", path, string(b))
 	section := ""
-	for _, line := range strings.Split(string(b), "\n") {
+	// git skips a UTF-8 byte order mark at the start of a config file.
+	text := strings.TrimPrefix(string(b), "\xEF\xBB\xBF")
+	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
 		// A backslash at the end of a line joins it to the next one, which
 		// moves keys between sections; the line model below cannot follow.
@@ -338,6 +354,9 @@ func addConfig(parts []string, path string, depth int) ([]string, bool) {
 			}
 			section = strings.ToLower(line[:i+1])
 			line = strings.TrimSpace(line[i+1:])
+			if strings.HasPrefix(line, "[") { // a second section on the line
+				return nil, false
+			}
 		}
 		key, val, hasVal := strings.Cut(line, "=")
 		key = strings.ToLower(strings.TrimSpace(key))
