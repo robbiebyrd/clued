@@ -41,6 +41,10 @@ func StoreFailure(err error) string { return ctxsource.StoreFailure(err) }
 // primeTemplate is the built-in template of the report.
 const primeTemplate = "prime"
 
+// builtinPrime loads the built-in prime template, and only it: the user's
+// and the repository's layers are never read.
+var builtinPrime = func() (*ctxtmpl.Template, error) { return ctxtmpl.Loader{}.Load(primeTemplate) }
+
 // Collector gathers the report. Nil probes and sources print their sentinel
 // instead of failing.
 type Collector struct {
@@ -114,7 +118,7 @@ func (c *Collector) Collect(ctx context.Context, opts Options) collect.Report {
 // always renders the built-in prime template, whatever the user's templates
 // hold, so every ContextCollected event has the same sections.
 func (c *Collector) CollectResult(ctx context.Context, opts Options) Result {
-	t, err := ctxtmpl.Loader{}.Load(primeTemplate)
+	t, err := builtinPrime()
 	var res ctxtmpl.Result
 	var data map[string]ctxdata.Value
 	if err == nil {

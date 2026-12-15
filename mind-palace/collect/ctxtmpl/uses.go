@@ -18,8 +18,15 @@ const varsField = "Vars"
 // parseBody parses the body with the shared functions and a stand-in for
 // section, which only the renderer gives a meaning.
 func (t *Template) parseBody(section func(string) string) (*template.Template, error) {
-	return template.New(t.Name).Funcs(funcMap(t.now, section)).Option("missingkey=zero").Parse(t.Body)
+	return template.New(t.Name).Funcs(funcMap(t.now, section, t.bounded())).Option("missingkey=zero").Parse(t.Body)
 }
+
+// bounded reports whether a render of the template is held to maxOutput and
+// maxBuilt. A built-in template is not: it ships with clued, prints only
+// what its sources collected, and its callers cap the text (the prime report
+// is cut with Report.Capped), so a large key document or plan must not cost
+// the whole report.
+func (t *Template) bounded() bool { return t.Layer != LayerBuiltIn }
 
 // Uses returns the fields of the data root the template needs: those of
 // fields it reads, then the root names it reads that are not among fields

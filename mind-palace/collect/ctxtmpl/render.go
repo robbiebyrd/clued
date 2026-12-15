@@ -19,7 +19,8 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/render"
 )
 
-// maxOutput bounds what one render may print, and any one string it builds.
+// maxOutput bounds what one render of a user or repository template may
+// print, and any one string it builds.
 const maxOutput = 1 << 20
 
 var errTooLong = errors.New("output exceeds 1 MiB")
@@ -45,7 +46,8 @@ const (
 
 // funcMap is the render package's functions plus the context formatters. All
 // of them only format: none reads a file, runs a command or uses the network.
-func funcMap(now func() time.Time, section func(string) string) template.FuncMap {
+// bounded applies maxOutput and maxBuilt to the strings they return.
+func funcMap(now func() time.Time, section func(string) string, bounded bool) template.FuncMap {
 	m := render.Funcs()
 	// head and lineCount read the line breaks that end s as the end of the
 	// text, not as empty lines: head returns the first n lines without the
@@ -162,6 +164,9 @@ func funcMap(now func() time.Time, section func(string) string) template.FuncMap
 			return "", errTooLong
 		}
 		return "#" + strings.Repeat("#", max(depth, 1)+1), nil
+	}
+	if !bounded {
+		return m
 	}
 	built := 0 // bytes of the strings the functions returned in this render
 	for k, f := range m {
@@ -522,7 +527,7 @@ func (t *Template) Render(ctx context.Context, data map[string]ctxdata.Value, va
 	if err != nil {
 		return Result{}, err
 	}
-	out, err := execute(ctx, tpl, root)
+	out, err := execute(ctx, tpl, root, t.bounded())
 	if err != nil {
 		return Result{}, err
 	}
@@ -690,13 +695,18 @@ func cutLists(s reflect.Value) {
 }
 
 // limitedBuffer holds at most maxOutput bytes: a write that would pass that
-// fails and marks the buffer full, and every write after it fails too.
+// fails and marks the buffer full, and every write after it fails too. An
+// unbounded one holds any amount.
 type limitedBuffer struct {
 	strings.Builder
-	full bool
+	full      bool
+	unbounded bool
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if b.unbounded {
+		return b.Builder.Write(p)
+	}
 	if b.full || b.Len()+len(p) > maxOutput {
 		b.full = true
 		return 0, errTooLong
@@ -705,6 +715,9 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 }
 
 func (b *limitedBuffer) WriteString(s string) (int, error) {
+	if b.unbounded {
+		return b.Builder.WriteString(s)
+	}
 	if b.full || b.Len()+len(s) > maxOutput {
 		b.full = true
 		return 0, errTooLong
@@ -715,14 +728,14 @@ func (b *limitedBuffer) WriteString(s string) (int, error) {
 // execute runs the template, giving up at the context's end. The template
 // language cannot be interrupted, so a loop that never prints is abandoned
 // to finish on its own goroutine; its buffer is not read again.
-func execute(ctx context.Context, tpl *template.Template, root map[string]any) (string, error) {
+func execute(ctx context.Context, tpl *template.Template, root map[string]any, bounded bool) (string, error) {
 	type outcome struct {
 		text string
 		err  error
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		var buf limitedBuffer
+		buf := limitedBuffer{unbounded: !bounded}
 		var o outcome
 		defer func() {
 			if r := recover(); r != nil {

@@ -360,12 +360,48 @@ func TestGitStatusFailureIsNotNotARepo(t *testing.T) {
 	}
 }
 
-// TestRenderFailureFallsBack: a report the template cannot render (over its
-// output bound) prints every section's fallback instead of failing.
+// TestRenderFailureFallsBack: a report far over 1 MiB (a key document or
+// the top plan with a 2 MiB line) still renders every section, as the old
+// collector did, and what the hook and prime_context print after Capped is
+// the same as before.
 func TestRenderFailureFallsBack(t *testing.T) {
-	root := repo(t)
-	writeFile(t, root, "README.md", strings.Repeat("x", 2<<20)+"\n")
-	r := collector(t, root).CollectResult(context.Background(), Options{})
+	for name, setup := range map[string]func(t *testing.T, root string, c *Collector){
+		"README line of 2 MiB": func(t *testing.T, root string, _ *Collector) {
+			writeFile(t, root, "README.md", "intro\n"+strings.Repeat("x", 2<<20)+"\nend\n")
+		},
+		"top plan line of 2 MiB": func(_ *testing.T, _ string, c *Collector) {
+			c.Docs.(*fakeDocs).content = map[string]string{"0005-15r": "plan\n" + strings.Repeat("p", 2<<20) + "\n" + lines(150, "plan")}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := repo(t)
+			c := collector(t, root)
+			setup(t, root, c)
+			r := sameAsOld(t, c, Options{})
+			old := (&legacyCollector{c}).CollectResult(context.Background(), Options{}).Report
+			if got, want := r.Report.Capped(8000), old.Capped(8000); got != want {
+				t.Errorf("capped report differs from the old one:\n got %q\nwant %q", got, want)
+			}
+			m := sectionMap(t, r.Report)
+			if !strings.HasPrefix(m["BRANCH"], "main (") || !strings.HasPrefix(m["SESSION"], "session: sess-9") || !strings.HasPrefix(m["PLANS"], "0005-15r") {
+				t.Errorf("sections lost: BRANCH=%q SESSION=%.40q PLANS=%.40q", m["BRANCH"], m["SESSION"], m["PLANS"])
+			}
+			if r.SessionID != "sess-9" {
+				t.Errorf("SessionID = %q", r.SessionID)
+			}
+		})
+	}
+}
+
+// TestUnrenderablePrimeFallsBack: a prime template that fails to execute
+// prints every section's fallback, deterministically, instead of failing.
+func TestUnrenderablePrimeFallsBack(t *testing.T) {
+	saved := builtinPrime
+	t.Cleanup(func() { builtinPrime = saved })
+	builtinPrime = func() (*ctxtmpl.Template, error) {
+		return &ctxtmpl.Template{Name: "prime", Layer: ctxtmpl.LayerBuiltIn, Body: `{{section "ENV"}}{{template "missing"}}`}, nil
+	}
+	r := collector(t, repo(t)).CollectResult(context.Background(), Options{})
 	want := []string{"ENV", "CLUED", "FILES", "BRANCH", "LOG:base", "LOG:HEAD", "DIFF-STAT", "STORIES", "PLANS", "SESSION", "MEMORY", "BUILD"}
 	if len(r.Report.Sections) != len(want) {
 		t.Fatalf("sections = %d", len(r.Report.Sections))
@@ -375,8 +411,23 @@ func TestRenderFailureFallsBack(t *testing.T) {
 			t.Errorf("section %d = %q %q", i, s.Name, s.Body)
 		}
 	}
-	if r.SessionID != "sess-9" {
-		t.Errorf("SessionID = %q", r.SessionID)
+}
+
+// TestUnavailableGitIsNotNone: when the git source fails, ENV says its origin
+// and branch are unavailable instead of claiming there are none.
+func TestUnavailableGitIsNotNone(t *testing.T) {
+	root := repo(t)
+	runGit(t, root, "remote", "add", "origin", "https://example.com/x.git")
+	c := collector(t, root)
+	c.Git = &gitprobe.Probe{Root: root, Runner: errRunner{match: "log", err: fmt.Errorf("git: %w", context.DeadlineExceeded)}}
+	env := sectionMap(t, c.Collect(context.Background(), Options{}))["ENV"]
+	if !strings.Contains(env, "git_origin: unavailable\ngit_branch: unavailable\n") {
+		t.Errorf("ENV = %q", env)
+	}
+	c = &Collector{Root: t.TempDir()}
+	env = sectionMap(t, c.Collect(context.Background(), Options{}))["ENV"]
+	if !strings.Contains(env, "git_origin: none\ngit_branch: none") {
+		t.Errorf("no repository: ENV = %q", env)
 	}
 }
 

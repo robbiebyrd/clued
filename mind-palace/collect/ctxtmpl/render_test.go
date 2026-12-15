@@ -747,7 +747,7 @@ func TestStringFunctionsMatchTheBuiltins(t *testing.T) {
 		if err := template.Must(template.New("x").Parse(`{{`+expr+`}}`)).Execute(&want, data); err != nil {
 			t.Fatalf("%s: %v", expr, err)
 		}
-		ours := template.Must(template.New("x").Funcs(funcMap(time.Now, func(string) string { return "" })).Parse(`{{` + expr + `}}`))
+		ours := template.Must(template.New("x").Funcs(funcMap(time.Now, func(string) string { return "" }, true)).Parse(`{{` + expr + `}}`))
 		if err := ours.Execute(&got, data); err != nil {
 			t.Errorf("%s: %v", expr, err)
 			continue
@@ -828,5 +828,24 @@ func TestPrimeFormatters(t *testing.T) {
 	r = doRender(t, &Template{Name: "t", Layer: LayerBuiltIn, Body: `{{sessionBody .Session}}|{{memoryBody .Memory.Items}}`}, data, nil, 0)
 	if r.Text != "none|none" {
 		t.Errorf("empty: text = %q", r.Text)
+	}
+}
+
+// TestOnlyBuiltInsPrintPastTheOutputBound: a built-in template prints what
+// its sources hold however large (its callers cap the text); user and
+// repository templates stay within maxOutput.
+func TestOnlyBuiltInsPrintPastTheOutputBound(t *testing.T) {
+	data := populated()
+	big := strings.Repeat("x", 2*maxOutput)
+	data["Build"] = fresh(ctxdata.Build{Text: big + "\nend"})
+	body := `{{.Build.Text}}|{{head 1 .Build.Text}}`
+	r, err := (&Template{Name: "t", Layer: LayerBuiltIn, Body: body}).Render(context.Background(), data, nil, 0)
+	if err != nil || r.Text != big+"\nend|"+big {
+		t.Errorf("built-in: %d bytes, %v", len(r.Text), err)
+	}
+	for _, layer := range []string{LayerUser, LayerRepoName} {
+		if _, err := (&Template{Name: "t", Layer: layer, Body: body}).Render(context.Background(), data, nil, 0); err == nil {
+			t.Errorf("%s: printed past the output bound", layer)
+		}
 	}
 }
