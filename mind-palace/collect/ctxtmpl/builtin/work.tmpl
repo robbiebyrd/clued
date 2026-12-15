@@ -8,6 +8,6 @@ branch: {{if .Git.Branch}}{{.Git.Branch}}{{else if eq .Git.State "fresh"}}(detac
 {{range .Stories.Items}}  {{.ID}} {{.Title}}{{if .Status}} [{{.Status}}]{{end}}
 {{end}}{{end}}{{if .Plans.Items}}plans:
 {{range .Plans.Items}}  {{.ID}} {{.Title}}{{if .Status}} [{{.Status}}]{{end}}
-{{end}}{{end}}{{$shown := false}}{{range .Memory.Items}}{{if and (not $shown) (or (eq .Kind "memory-handoff") (eq .Kind "memory-pinned"))}}{{$shown = true}}note:
-{{indent (trunc 800 .Text)}}
-{{end}}{{end}}
+{{end}}{{end}}{{$best := ""}}{{$found := false}}{{range .Memory.Items}}{{if or (eq .Kind "memory-handoff") (eq .Kind "memory-pinned")}}{{if or (not $found) (.CreatedAt.After $best.CreatedAt)}}{{$best = .}}{{$found = true}}{{end}}{{end}}{{end}}{{if $found}}note:
+{{indent (trunc 800 $best.Text)}}
+{{end}}

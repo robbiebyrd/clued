@@ -155,6 +155,22 @@ func TestUnknownSource(t *testing.T) {
 	}
 }
 
+func TestUnknownSourceChains(t *testing.T) {
+	body := `[{{.Records.Title}}][{{len .Records.Items}}][{{if .Records.Open}}y{{else}}n{{end}}][{{.Records.Meta.X}}][{{with .Records}}{{.Name}}{{end}}][{{.Records.Meta.Deep.Y}}]`
+	r := doRender(t, &Template{Name: "t", Body: body}, populated(), nil, 0)
+	if !strings.HasPrefix(r.Text, "[][0][n][][][]") || strings.Contains(r.Text, "<no value>") {
+		t.Errorf("text = %q", r.Text)
+	}
+	if len(r.Unavailable) != 1 || r.Unavailable[0] != "records" {
+		t.Errorf("unavailable = %v", r.Unavailable)
+	}
+	// Named only in the front matter.
+	r = doRender(t, &Template{Name: "t", Sources: []string{"records"}, Body: `[{{len .Records.Items}}]`}, populated(), nil, 0)
+	if !strings.HasPrefix(r.Text, "[0]") {
+		t.Errorf("text = %q", r.Text)
+	}
+}
+
 func TestUnknownFunctionFails(t *testing.T) {
 	tp := &Template{Name: "t", Body: `{{frobnicate .Git.Branch}}`}
 	if _, err := tp.Render(context.Background(), populated(), nil, 0); err == nil || !strings.Contains(err.Error(), "frobnicate") {
@@ -293,18 +309,116 @@ func TestCapKeepsFooter(t *testing.T) {
 }
 
 func TestRunaway(t *testing.T) {
-	tp := &Template{Name: "t", Body: `{{range 100000000}}{{printf "%0200d" 1}}{{end}}`}
+	// More than 1 MiB of output through ranges over data.
+	tp := &Template{Name: "t", Body: `{{range $a := .Worktree.Changed}}{{range $b := $.Worktree.Changed}}{{range $c := $.Worktree.Changed}}{{printf "%0900d" 1}}{{end}}{{end}}{{end}}`}
 	_, err := tp.Render(context.Background(), populated(), nil, 0)
 	if err == nil || !strings.Contains(err.Error(), "1 MiB") {
 		t.Errorf("err = %v", err)
 	}
-	loop := &Template{Name: "t", Body: `{{range 1000000000000}}{{end}}`}
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	_, err = loop.Render(ctx, populated(), nil, 0)
-	if err == nil || time.Since(start) > 2*time.Second {
-		t.Errorf("err = %v after %v", err, time.Since(start))
+}
+
+func TestStringDoublingFails(t *testing.T) {
+	for _, body := range []string{
+		`{{$s := "xx"}}{{range .Worktree.Changed}}{{$s = printf "%s%s" $s $s}}{{end}}`,
+		`{{$s := "xx"}}{{range .Worktree.Changed}}{{$s = print $s $s}}{{end}}`,
+		`{{$s := "xx"}}{{range .Worktree.Changed}}{{$s = println $s $s}}{{end}}`,
+		`{{$s := "xx"}}{{range .Worktree.Changed}}{{$s = printf "%s%s" $s $s | html}}{{end}}`,
+		`{{printf "%1000000000d" 1}}`,
+		`{{printf "%.1000000000f" 1.5}}`,
+		`{{printf "%*d" 1000000000 1}}`,
+		`{{$s := "xx"}}{{range .Worktree.Changed}}{{$s = indent (printf "%s\n%s" $s $s)}}{{end}}`,
+	} {
+		done := make(chan error, 1)
+		go func() {
+			_, err := (&Template{Name: "t", Body: body}).Render(context.Background(), populated(), nil, 0)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Errorf("%s: no error", body)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: still running", body)
+		}
+	}
+}
+
+func TestRangeRestrictions(t *testing.T) {
+	bad := map[string]string{
+		"number literal":       `{{range 1000000000000}}{{end}}`,
+		"number in define":     `{{define "x"}}{{range 100000000}}{{end}}{{end}}{{template "x"}}`,
+		"function result":      `{{range printf "%d" 5}}{{end}}`,
+		"variable from number": `{{$n := 1000000000000}}{{range $n}}{{end}}`,
+		"reassigned number":    `{{$n := .Worktree.Changed}}{{$n = 1000000000000}}{{range $n}}{{end}}`,
+		"too deep":             `{{range .Worktree.Changed}}{{range $.Worktree.Changed}}{{range $.Worktree.Changed}}{{range $.Worktree.Changed}}x{{end}}{{end}}{{end}}{{end}}`,
+		"template recursion":   `{{define "x"}}{{template "x"}}{{end}}{{template "x"}}`,
+	}
+	for name, body := range bad {
+		tp := &Template{Name: "mine", Body: body}
+		start := time.Now()
+		_, err := tp.Render(context.Background(), populated(), nil, 0)
+		if err == nil || !strings.Contains(err.Error(), `"mine"`) || time.Since(start) > time.Second {
+			t.Errorf("%s: err = %v after %v", name, err, time.Since(start))
+		}
+		if _, err := tp.Uses(allFields); err == nil {
+			t.Errorf("%s: Uses accepted it", name)
+		}
+	}
+	good := []string{
+		`{{range .Worktree.Changed}}{{.}},{{end}}`,
+		`{{$l := .Git.HeadLog}}{{range $l}}{{.SHA}}{{end}}`,
+		`{{range $i, $c := .Git.HeadLog}}{{$i}}{{end}}`,
+		`{{range .Stories.Items}}{{range $.Plans.Items}}{{range $.Git.HeadLog}}x{{end}}{{end}}{{end}}`,
+		`{{with .Plans}}{{range .Items}}{{.ID}}{{end}}{{end}}`,
+	}
+	for _, body := range good {
+		if _, err := (&Template{Name: "t", Body: body}).Render(context.Background(), populated(), nil, 0); err != nil {
+			t.Errorf("%s: %v", body, err)
+		}
+	}
+	r := doRender(t, &Template{Name: "t", Body: `{{range .Stories.Items}}{{.ID}}{{end}}`}, populated(), nil, 0)
+	if r.Text != "s1" {
+		t.Errorf("text = %q", r.Text)
+	}
+}
+
+func TestWorkNoteIsNewestOfHandoffAndPinned(t *testing.T) {
+	w, _ := Loader{}.Load("work")
+	old, newer := fixedNow.Add(-48*time.Hour), fixedNow.Add(-time.Hour)
+	for _, c := range []struct {
+		name  string
+		items []ctxdata.MemoryNote
+		want  string
+	}{
+		{"handoff newer, pinned first", []ctxdata.MemoryNote{
+			{Kind: "memory-pinned", Text: "pinned note", CreatedAt: old},
+			{Kind: "memory-handoff", Text: "handoff note", CreatedAt: newer},
+		}, "handoff note"},
+		{"pinned newer, handoff first", []ctxdata.MemoryNote{
+			{Kind: "memory-handoff", Text: "handoff note", CreatedAt: old},
+			{Kind: "memory-pinned", Text: "pinned note", CreatedAt: newer},
+		}, "pinned note"},
+		{"pinned newer, pinned first", []ctxdata.MemoryNote{
+			{Kind: "memory-pinned", Text: "pinned note", CreatedAt: newer},
+			{Kind: "memory-recent", Text: "recent note", CreatedAt: fixedNow},
+			{Kind: "memory-handoff", Text: "handoff note", CreatedAt: old},
+		}, "pinned note"},
+		{"unknown times keep bundle order", []ctxdata.MemoryNote{
+			{Kind: "memory-pinned", Text: "pinned note"},
+			{Kind: "memory-handoff", Text: "handoff note"},
+		}, "pinned note"},
+	} {
+		data := populated()
+		data["Memory"] = fresh(ctxdata.Memory{Items: c.items})
+		r := doRender(t, w, data, nil, 0)
+		other := "handoff note"
+		if c.want == other {
+			other = "pinned note"
+		}
+		if !strings.Contains(r.Text, c.want) || strings.Contains(r.Text, other) || strings.Contains(r.Text, "recent note") {
+			t.Errorf("%s:\n%s", c.name, r.Text)
+		}
 	}
 }
 

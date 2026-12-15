@@ -18,8 +18,10 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/render"
 )
 
-// maxOutput bounds what one render may print.
+// maxOutput bounds what one render may print, and any one string it builds.
 const maxOutput = 1 << 20
+
+var errTooLong = errors.New("output exceeds 1 MiB")
 
 // unknownSource is the error of a root name no source answers to: the
 // template was written for a newer clued.
@@ -94,7 +96,74 @@ func funcMap(now func() time.Time, section func(string) string) template.FuncMap
 		return strings.Join(lines, "\n")
 	}
 	m["section"] = section
+	// The builtins that make strings are replaced so none can grow one past
+	// maxOutput; a FuncMap entry takes precedence over a builtin.
+	m["print"] = fmt.Sprint
+	m["println"] = fmt.Sprintln
+	m["printf"] = func(format string, args ...any) (string, error) {
+		if err := checkFormat(format); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf(format, args...), nil
+	}
+	m["html"] = template.HTMLEscaper
+	m["js"] = template.JSEscaper
+	m["urlquery"] = template.URLQueryEscaper
+	for k, f := range m {
+		m[k] = guard(f)
+	}
 	return m
+}
+
+// maxWidth bounds a printf width or precision.
+const maxWidth = 1000
+
+// checkFormat refuses a printf verb whose width or precision could make a
+// huge string: a number past maxWidth, or one taken from an argument.
+func checkFormat(f string) error {
+	for i := 0; i < len(f); i++ {
+		if f[i] != '%' {
+			continue
+		}
+		i++
+		n := 0
+		for ; i < len(f) && strings.IndexByte("+-# 0123456789.*[]", f[i]) >= 0; i++ {
+			switch c := f[i]; {
+			case c == '*' || c == '[':
+				return errors.New("printf: width or precision from an argument is not allowed")
+			case c >= '0' && c <= '9':
+				n = n*10 + int(c-'0')
+				if n > maxWidth {
+					return fmt.Errorf("printf: width or precision above %d", maxWidth)
+				}
+			default:
+				n = 0
+			}
+		}
+	}
+	return nil
+}
+
+// guard wraps a template function so that a string it returns longer than
+// maxOutput is an error (the template package turns the panic into one).
+func guard(f any) any {
+	fv := reflect.ValueOf(f)
+	ft := fv.Type()
+	if ft.Kind() != reflect.Func || ft.NumOut() == 0 || ft.Out(0).Kind() != reflect.String {
+		return f
+	}
+	return reflect.MakeFunc(ft, func(args []reflect.Value) []reflect.Value {
+		var out []reflect.Value
+		if ft.IsVariadic() {
+			out = fv.CallSlice(args)
+		} else {
+			out = fv.Call(args)
+		}
+		if out[0].Len() > maxOutput {
+			panic(errTooLong)
+		}
+		return out
+	}).Interface()
 }
 
 func isEmpty(v any) bool {
@@ -138,12 +207,12 @@ func (t *Template) Render(ctx context.Context, data map[string]ctxdata.Value, va
 	if err != nil {
 		return Result{}, err
 	}
-	bodyRoots, all, err := t.bodyRoots()
+	body, err := t.bodyRoots()
 	if err != nil {
 		return Result{}, err
 	}
-	if !all {
-		used = append(used, resolveRoots(fields, bodyRoots, false)...)
+	if !body.all {
+		used = append(used, resolveRoots(fields, body.roots, false)...)
 	}
 
 	root := map[string]any{}
@@ -155,7 +224,7 @@ func (t *Template) Render(ctx context.Context, data map[string]ctxdata.Value, va
 	for _, f := range dedupe(used) {
 		v, ok := data[f]
 		if !ok {
-			root[f] = map[string]any{"State": string(ctxdata.Unavailable), "Error": unknownSource}
+			root[f] = unknownStub(body.chains[f])
 			missing[strings.ToLower(f)] = unknownSource
 			continue
 		}
@@ -268,10 +337,36 @@ func exposed(v ctxdata.Value) any {
 	return map[string]any{"State": string(meta.State), "Error": meta.Error}
 }
 
+// unknownStub is what a template sees of a source this binary does not know:
+// unavailable, with an empty list at Items and an empty string at every other
+// field chain the body reads, so reading it never fails the render.
+func unknownStub(chains [][]string) map[string]any {
+	m := map[string]any{}
+	for _, c := range chains {
+		cur := m
+		for i, k := range c {
+			if i == len(c)-1 {
+				if _, ok := cur[k]; !ok {
+					cur[k] = ""
+				}
+				break
+			}
+			sub, ok := cur[k].(map[string]any)
+			if !ok {
+				sub = map[string]any{}
+				cur[k] = sub
+			}
+			cur = sub
+		}
+	}
+	m["Items"] = []any{}
+	m["State"] = string(ctxdata.Unavailable)
+	m["Error"] = unknownSource
+	return m
+}
+
 // limitedBuffer fails a write that would take the output past maxOutput.
 type limitedBuffer struct{ bytes.Buffer }
-
-var errTooLong = errors.New("output exceeds 1 MiB")
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
 	if b.Len()+len(p) > maxOutput {
