@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest';
+import type { Header } from '../src/preview/header';
+import { linkHref, renderBody, renderMessage, renderPage, type PageAssets } from '../src/preview/page';
+
+const assets: PageAssets = {
+  cspSource: 'vscode-webview://abc',
+  styleUri: 'vscode-webview://abc/media/preview.css',
+  scriptUri: 'vscode-webview://abc/media/preview.js',
+  nonce: 'N0nce123',
+};
+
+const header = (over: Partial<Header> = {}): Header => ({
+  id: '0130-9ob',
+  title: 'Typed data model',
+  purpose: 'Templates need values.',
+  status: { name: 'complete', label: 'Complete', icon: 'pass-filled', color: 'charts.green' },
+  chips: ['P3 Medium', 'Effort S', 'Feature'],
+  rows: [
+    { label: 'Plans', parts: [{ text: '0014-tqk · Impl', link: { type: 'doc', kind: 'plan', id: '0014-tqk' } }] },
+    { label: 'Files', parts: [{ text: 'a b.go', link: { type: 'file', path: 'mind-palace/a b.go' } }] },
+    { label: 'Web', parts: [{ text: 'pr', link: { type: 'url', url: 'https://github.com/x?a=1&b=2' } }] },
+    { label: 'Tags', parts: [{ text: 'context' }, { text: 'templates' }] },
+  ],
+  ...over,
+});
+
+const scripts = (html: string) => html.match(/<script\b/g) ?? [];
+
+describe('renderBody', () => {
+  it('raw HTML in the body is shown as text', () => {
+    const html = renderBody('Hi <script>alert(1)</script> <img src=x onerror=alert(1)>', 'T');
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(html).not.toMatch(/<script|<img/);
+  });
+
+  it('the first H1 is dropped when it is the title', () => {
+    expect(renderBody('# Typed data model\n\nBody text.', 'Typed data model')).not.toContain('<h1');
+    expect(renderBody('# Something else\n\nBody.', 'Typed data model')).toContain('<h1>Something else</h1>');
+    expect(renderBody('Intro\n\n# Typed data model', 'Typed data model')).toContain('<h1>Typed data model</h1>');
+  });
+
+  it('linkify turns bare URLs into links', () => {
+    expect(renderBody('See https://example.com/x now.', 'T')).toContain('<a href="https://example.com/x">');
+  });
+});
+
+describe('linkHref', () => {
+  it('header links use clued:doc/ and clued:file/ hrefs and urls as they are', () => {
+    expect(linkHref({ type: 'doc', kind: 'story', id: '0130-9ob' })).toBe('clued:doc/story/0130-9ob');
+    expect(linkHref({ type: 'file', path: 'mind-palace/a b.go' })).toBe('clued:file/mind-palace/a%20b.go');
+    expect(linkHref({ type: 'url', url: 'https://github.com/x' })).toBe('https://github.com/x');
+  });
+});
+
+describe('renderPage', () => {
+  it('header values and titles are escaped', () => {
+    const html = renderPage(header({ title: 'A <b>bold</b> "q"', chips: ['<i>x</i>'] }), '', assets);
+    expect(html).toContain('A &lt;b&gt;bold&lt;/b&gt; &quot;q&quot;');
+    expect(html).toContain('&lt;i&gt;x&lt;/i&gt;');
+    expect(html).not.toContain('<b>bold</b>');
+  });
+
+  it('shows the id, purpose, status, chips and rows', () => {
+    const html = renderPage(header(), '# Typed data model\n\nBody text.', assets);
+    for (const s of ['0130-9ob', 'Templates need values.', 'Complete', 'data-color="charts.green"', 'P3 Medium', 'Effort S', 'Feature', '<dt>Plans</dt>', '<dt>Tags</dt>', 'Body text.']) {
+      expect(html).toContain(s);
+    }
+  });
+
+  it('header links carry their hrefs', () => {
+    const html = renderPage(header(), '', assets);
+    expect(html).toContain('href="clued:doc/plan/0014-tqk"');
+    expect(html).toContain('href="clued:file/mind-palace/a%20b.go"');
+    expect(html).toContain('href="https://github.com/x?a=1&amp;b=2"');
+  });
+
+  it('the CSP allows only the webview source and the nonce', () => {
+    const html = renderPage(header(), '', assets);
+    const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(html)?.[1] ?? '';
+    expect(csp.startsWith("default-src 'none'")).toBe(true);
+    expect(csp).toContain("script-src 'nonce-N0nce123'");
+    expect(csp).toContain('style-src vscode-webview://abc');
+    expect(csp).not.toContain('unsafe');
+    expect(scripts(html)).toHaveLength(1);
+    expect(html).toContain('<script nonce="N0nce123" src="vscode-webview://abc/media/preview.js"></script>');
+    expect(html).toContain('href="vscode-webview://abc/media/preview.css"');
+  });
+
+  it('the page has an Open as Text button', () => {
+    expect(renderPage(header(), '', assets)).toMatch(/<button[^>]*data-action="openText"[^>]*>Open as Text<\/button>/);
+  });
+});
+
+describe('renderMessage', () => {
+  it('renderMessage shows Retry only when asked', () => {
+    const withRetry = renderMessage('Could not load 0130-9ob', 'boom <x>', assets, true);
+    expect(withRetry).toContain('Could not load 0130-9ob');
+    expect(withRetry).toContain('boom &lt;x&gt;');
+    expect(withRetry).toMatch(/data-action="retry"/);
+    expect(renderMessage('Gone', 'missing', assets, false)).not.toMatch(/data-action="retry"/);
+    expect(scripts(withRetry)).toHaveLength(1);
+  });
+});

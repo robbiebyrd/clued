@@ -60,13 +60,13 @@
     "commands": [
       {
         "command": "clued.plans.groupBy",
-        "title": "Group By\u2026",
+        "title": "Group By…",
         "category": "Clued Plans",
         "icon": "$(list-tree)"
       },
       {
         "command": "clued.plans.sortBy",
-        "title": "Sort By\u2026",
+        "title": "Sort By…",
         "category": "Clued Plans",
         "icon": "$(list-ordered)"
       },
@@ -90,13 +90,13 @@
       },
       {
         "command": "clued.stories.groupBy",
-        "title": "Group By\u2026",
+        "title": "Group By…",
         "category": "Clued Stories",
         "icon": "$(list-tree)"
       },
       {
         "command": "clued.stories.sortBy",
-        "title": "Sort By\u2026",
+        "title": "Sort By…",
         "category": "Clued Stories",
         "icon": "$(list-ordered)"
       },
@@ -234,5 +234,8 @@
         "clued.binaryPath"
       ]
     }
+  },
+  "dependencies": {
+    "markdown-it": "^15.1.0"
   }
 }
