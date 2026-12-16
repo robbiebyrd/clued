@@ -139,7 +139,10 @@ export class Controller implements vscode.Disposable {
       this.providers.story.setData(stories, config.story, titles);
       for (const k of KINDS) this.views[k].message = undefined;
       this.watch(config);
-      await this.onLoaded?.();
+      // Not awaited: a slow or failing preview never holds up or fails the trees.
+      this.onLoaded?.().catch((e: unknown) =>
+        this.output.appendLine(`Preview refresh failed: ${e instanceof Error ? e.message : String(e)}`),
+      );
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       this.output.appendLine(`Load failed: ${message}`);

@@ -39,6 +39,23 @@ describe('renderBody', () => {
     expect(renderBody('Intro\n\n# Typed data model', 'Typed data model')).toContain('<h1>Typed data model</h1>');
   });
 
+  it('images load through the mapper, and unmapped ones show their alt text', () => {
+    const image = (src: string) => (src === 'img.png' ? 'vscode-webview://abc/repo/img.png' : undefined);
+    const html = renderBody('![a diagram](img.png) and ![gone](../x.png)', 'T', { image });
+    expect(html).toContain('<img src="vscode-webview://abc/repo/img.png" alt="a diagram">');
+    expect(html).toContain('gone');
+    expect(html.match(/<img/g)).toHaveLength(1);
+    expect(renderBody('![a](img.png)', 'T')).not.toContain('<img');
+  });
+
+  it('table alignment becomes a class, not a style the CSP would block', () => {
+    const html = renderBody('| a | b | c |\n|--:|:-:|:--|\n| 1 | 2 | 3 |', 'T');
+    expect(html).toContain('<th class="align-right">a</th>');
+    expect(html).toContain('<td class="align-center">2</td>');
+    expect(html).toContain('<td class="align-left">3</td>');
+    expect(html).not.toContain('style=');
+  });
+
   it('linkify turns bare URLs into links', () => {
     expect(renderBody('See https://example.com/x now.', 'T')).toContain('<a href="https://example.com/x">');
   });
@@ -80,6 +97,7 @@ describe('renderPage', () => {
     expect(csp.startsWith("default-src 'none'")).toBe(true);
     expect(csp).toContain("script-src 'nonce-N0nce123'");
     expect(csp).toContain('style-src vscode-webview://abc');
+    expect(csp).toContain('img-src vscode-webview://abc https: data:');
     expect(csp).not.toContain('unsafe');
     expect(scripts(html)).toHaveLength(1);
     expect(html).toContain('<script nonce="N0nce123" src="vscode-webview://abc/media/preview.js"></script>');
@@ -94,6 +112,7 @@ describe('renderPage', () => {
 describe('renderMessage', () => {
   it('renderMessage shows Retry only when asked', () => {
     const withRetry = renderMessage('Could not load 0130-9ob', 'boom <x>', assets, true);
+    expect(renderPage(header(), '![a](b.png)', assets, { image: () => 'vscode-webview://abc/b.png' })).toContain('<img src="vscode-webview://abc/b.png"');
     expect(withRetry).toContain('Could not load 0130-9ob');
     expect(withRetry).toContain('boom &lt;x&gt;');
     expect(withRetry).toMatch(/data-action="retry"/);

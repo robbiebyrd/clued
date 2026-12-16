@@ -165,6 +165,12 @@ button:hover {
   border: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, currentColor));
   padding: 0.25rem 0.6rem;
 }
+.markdown-body .align-left { text-align: left; }
+.markdown-body .align-center { text-align: center; }
+.markdown-body .align-right { text-align: right; }
+.markdown-body img {
+  max-width: 100%;
+}
 .markdown-body hr {
   border: 0;
   border-top: 1px solid var(--vscode-panel-border, currentColor);

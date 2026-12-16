@@ -22,7 +22,12 @@ case "$1 $2" in
   "plan list") cat '${fixtures}/plan-list.json' ;;
   "story list") cat '${fixtures}/story-list.json' ;;
   "story transitions") echo '{"ok":true,"result":{"transitions":["archived","in_progress"]}}' ;;
-  "story get") if [ "$3" = "0130-9ob" ]; then cat '${fixtures}/story-get.json'; else echo '{"ok":false,"error":{"kind":"NotFound","message":"no story '"$3"'"}}'; exit 4; fi ;;
+  "story get") case "$3" in
+      0130-9ob) [ -f '${root}/slow' ] && sleep 3; cat '${fixtures}/story-get.json' ;;
+      0201-dep) cat '${fixtures}/image-get.json' ;;
+      0129-dl2) echo '{"ok":false,"error":{"kind":"NotFound","message":"story 0129-dl2 not found"}}'; exit 4 ;;
+      *) echo "boom for $3" >&2; exit 1 ;;
+    esac ;;
   "plan get") cat '${fixtures}/plan-get.json' ;;
   "story set-status") echo '{"error":{"kind":"Conflict","message":"refused for the test"},"ok":false}'; exit 5 ;;
 esac
@@ -156,6 +161,7 @@ describe('extension', () => {
         expect(html).toContain(s);
       }
       expect(html).toContain('src="vscode-webview://test/ext/media/preview.js"');
+      expect(panel.showOptions).toMatchObject({ preserveFocus: true });
       expect(calls()).toContain('story get 0130-9ob --compact');
       ctx.subscriptions.forEach((s) => s.dispose());
     });
@@ -167,6 +173,7 @@ describe('extension', () => {
       expect(stub.panels).toHaveLength(1);
       expect(stub.panels[0]!.title).toBe('0014-tqk · Implement context templates over a fresh context snapshot');
       expect(stub.panels[0]!.revealed).toBeGreaterThan(0);
+      expect(stub.panels[0]!.lastReveal).toEqual([undefined, true]);
       ctx.subscriptions.forEach((s) => s.dispose());
     });
 
@@ -229,7 +236,7 @@ describe('extension', () => {
       await stub.commands.get('clued.open')!(row('clued.stories', '0200-bar'));
       const panel = stub.panels[0]!;
       expect(panel.webview.html).toContain('Could not load 0200-bar');
-      expect(panel.webview.html).toContain('no story 0200-bar');
+      expect(panel.webview.html).toContain('boom for 0200-bar');
       expect(panel.webview.html).toContain('data-action="retry"');
       expect(panel.webview.html).toContain('data-action="openText"');
       await panel.send({ type: 'openText' });
@@ -261,6 +268,73 @@ describe('extension', () => {
       await new Promise((r) => setTimeout(r, 600));
       expect(calls()).toContain('story get 0130-9ob --compact');
       expect(panel.htmlSets).toBe(1);
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('images load from the workspace through the webview, and from https', async () => {
+      const ctx = await start();
+      await stub.commands.get('clued.open')!(row('clued.stories', '0201-dep'));
+      const panel = stub.panels[0]!;
+      expect(panel.options.localResourceRoots.map((u: { fsPath: string }) => u.fsPath)).toEqual(['/ext/media', root]);
+      const html = panel.webview.html;
+      expect(html).toContain(`<img src="vscode-webview://test${join(root, 'docs', 'stories', 'img', 'd one.png')}" alt="diagram">`);
+      expect(html).toContain('<img src="https://example.com/x.png" alt="web">');
+      expect(html.match(/<img/g)).toHaveLength(2);
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('a deleted document says it no longer exists and offers no Open as Text', async () => {
+      const ctx = await start();
+      await stub.commands.get('clued.open')!(row('clued.stories', '0129-dl2'));
+      const html = stub.panels[0]!.webview.html;
+      expect(html).toContain('0129-dl2 no longer exists');
+      expect(html).not.toContain('data-action="openText"');
+      await stub.commands.get('clued.openText')!();
+      expect(stub.opened).toEqual([]);
+      expect(stub.infos).toEqual(['0129-dl2 has no file to open.']);
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('Open as Text with no preview open says so', async () => {
+      const ctx = await start();
+      await stub.commands.get('clued.openText')!();
+      expect(stub.infos).toEqual(['Open a plan or story first.']);
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('a doc link to an id the panel does not know does nothing', async () => {
+      const ctx = await start();
+      await stub.commands.get('clued.open')!(row('clued.stories', '0130-9ob'));
+      writeFileSync(log, '');
+      await stub.panels[0]!.send({ type: 'link', href: 'clued:doc/story/0999-zzz' });
+      expect(calls()).toBe('');
+      expect(stub.panels[0]!.title).toBe('0130-9ob · Typed data model for collected context');
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('a file that cannot be opened is reported', async () => {
+      const ctx = await start();
+      await stub.commands.get('clued.open')!(row('clued.stories', '0130-9ob'));
+      stub.failOpen = true;
+      await stub.panels[0]!.send({ type: 'link', href: 'clued:file/mind-palace/go.mod' });
+      expect(stub.errors).toEqual([`Could not open ${join(root, 'mind-palace', 'go.mod')}: cannot open`]);
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('a slow preview load does not hold up the next tree reload', async () => {
+      const ctx = await start();
+      await stub.commands.get('clued.open')!(row('clued.stories', '0130-9ob'));
+      writeFileSync(join(root, 'slow'), '');
+      try {
+        writeFileSync(log, '');
+        await stub.commands.get('clued.stories.refresh')!();
+        await new Promise((r) => setTimeout(r, 500));
+        await stub.commands.get('clued.stories.refresh')!();
+        await new Promise((r) => setTimeout(r, 600));
+        expect(calls().match(/story list/g)).toHaveLength(2);
+      } finally {
+        rmSync(join(root, 'slow'), { force: true });
+      }
       ctx.subscriptions.forEach((s) => s.dispose());
     });
   });

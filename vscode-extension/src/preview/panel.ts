@@ -1,12 +1,13 @@
 import * as vscode from 'vscode';
 import { randomBytes } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Controller } from '../extension';
-import { toDocs } from '../model/parse';
+import { CliError, toDocs } from '../model/parse';
 import type { Kind } from '../model/types';
 import { isFile, resolveFile } from '../view/files';
 import { buildHeader, parseFullDoc, type Lookup } from './header';
-import { resolveLink, type LinkContext } from './links';
+import { resolveImage, resolveLink, type LinkContext } from './links';
 import { renderMessage, renderPage, type PageAssets } from './page';
 
 const KINDS: Kind[] = ['plan', 'story'];
@@ -40,7 +41,8 @@ export class PreviewPanel implements vscode.Disposable {
   }
 
   async show(kind: Kind, id: string): Promise<void> {
-    if (this.panel) this.panel.reveal();
+    // preserveFocus keeps the tree focused, so the keyboard can walk it like Explorer previews.
+    if (this.panel) this.panel.reveal(undefined, true);
     else this.panel = this.create(id);
     await this.render(kind, id);
   }
@@ -56,17 +58,24 @@ export class PreviewPanel implements vscode.Disposable {
 
   private create(title: string): vscode.WebviewPanel {
     this.nonce = randomBytes(16).toString('base64');
-    const panel = vscode.window.createWebviewPanel('clued.preview', title, vscode.ViewColumn.Active, {
-      enableScripts: true,
-      localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, 'media')],
-    });
+    const roots = [vscode.Uri.joinPath(this.extensionUri, 'media')];
+    // The workspace folder too, so a document's own images can load.
+    if (this.c.root) roots.push(this.c.root.uri);
+    const panel = vscode.window.createWebviewPanel(
+      'clued.preview',
+      title,
+      { viewColumn: vscode.ViewColumn.Active, preserveFocus: true },
+      { enableScripts: true, localResourceRoots: roots },
+    );
     panel.onDidDispose(() => {
       if (this.panel === panel) {
         this.panel = undefined;
         this.shown = undefined;
       }
     });
-    panel.webview.onDidReceiveMessage((m: unknown) => this.onMessage(m));
+    panel.webview.onDidReceiveMessage((m: unknown) =>
+      this.onMessage(m).catch((e: unknown) => this.c.output.appendLine(`Preview message failed: ${e instanceof Error ? e.message : String(e)}`)),
+    );
     return panel;
   }
 
@@ -101,10 +110,22 @@ export class PreviewPanel implements vscode.Disposable {
       const listed = toDocs([result], kind)[0];
       if (listed) this.shown.file = resolveFile(root, cfg.dir, listed, isFile);
       const header = buildHeader(doc, cfg, this.lookup());
-      this.setPage(panel, `${id} · ${header.title}`, renderPage(header, doc.content, this.assets(panel.webview)));
+      const links = this.linkContext(root);
+      const image = (src: string) => {
+        const r = resolveImage(src, links);
+        if (r.type === 'url') return r.url;
+        if (r.type === 'file') return panel.webview.asWebviewUri(vscode.Uri.file(r.path)).toString();
+        return undefined;
+      };
+      this.setPage(panel, `${id} · ${header.title}`, renderPage(header, doc.content, this.assets(panel.webview), { image }));
     } catch (e) {
       if (seq !== this.seq || this.panel !== panel) return;
       const message = e instanceof Error ? e.message : String(e);
+      if (e instanceof CliError && e.kind === 'NotFound') {
+        this.shown.file = undefined;
+        this.setPage(panel, id, renderMessage(`${id} no longer exists`, message, this.assets(panel.webview), true, false));
+        return;
+      }
       this.setPage(panel, id, renderMessage(`Could not load ${id}`, message, this.assets(panel.webview), true, Boolean(this.shown?.file)));
     }
   }
@@ -139,13 +160,30 @@ export class PreviewPanel implements vscode.Disposable {
         }
         return undefined;
       },
+      realpath: (p) => realpathSync.native(p),
     };
   }
 
   /** Opens the shown document's file in a text editor. */
   async openText(): Promise<void> {
-    const file = this.shown?.file;
-    if (file) await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file));
+    if (!this.shown) {
+      void vscode.window.showInformationMessage('Open a plan or story first.');
+      return;
+    }
+    if (!this.shown.file) {
+      void vscode.window.showInformationMessage(`${this.shown.id} has no file to open.`);
+      return;
+    }
+    await this.open(this.shown.file);
+  }
+
+  /** Opens a file in an editor, and says so when that fails. */
+  private async open(file: string): Promise<void> {
+    try {
+      await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file));
+    } catch (e) {
+      void vscode.window.showErrorMessage(`Could not open ${file}: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 
   private async onMessage(m: unknown): Promise<void> {
@@ -159,12 +197,17 @@ export class PreviewPanel implements vscode.Disposable {
     const action = resolveLink(msg.href, this.linkContext(root));
     switch (action.type) {
       case 'preview':
+        // Only documents the panel has loaded; an id from a hand-written link is not passed to the CLI.
+        if (!this.c.providers[action.kind].documents.some((d) => d.id === action.id)) return;
         return this.show(action.kind, action.id);
       case 'openFile':
-        await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(action.path));
-        return;
+        return this.open(action.path);
       case 'external':
-        await vscode.env.openExternal(vscode.Uri.parse(action.url));
+        try {
+          await vscode.env.openExternal(vscode.Uri.parse(action.url));
+        } catch (e) {
+          void vscode.window.showErrorMessage(`Could not open ${action.url}: ${e instanceof Error ? e.message : String(e)}`);
+        }
         return;
     }
   }

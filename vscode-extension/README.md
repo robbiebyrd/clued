@@ -32,7 +32,9 @@ message is shown, and nothing changes. The extension writes nothing else.
 ## The preview
 
 A click on a row opens the document in a preview tab. The tab is reused, so
-a second click shows the next document in the same place. The top of the
+a second click shows the next document in the same place, and the focus
+stays in the tree, so the arrow keys and Enter walk through documents like
+Explorer previews. The top of the
 page is a header built from the front matter, not the raw YAML:
 
 - the id, the title and the purpose line;
@@ -43,24 +45,31 @@ page is a header built from the front matter, not the raw YAML:
   Progress is not shown.
 
 Below it the Markdown body is rendered in the editor's theme. Its first
-heading is left out when it repeats the title.
+heading is left out when it repeats the title. Images load when they are
+files in the workspace (relative to the document, or from the workspace
+folder when the path starts with `/`), `https` URLs or `data:image` URIs;
+any other image shows its alt text.
 
 Links decide what they open. A linked plan or story, in the header or as a
-relative link to its file in the body, opens in the same preview. Other
-files in the workspace open in an editor, and `http` and `https` links in
-the browser. Anything else, and any path outside the workspace folder, does
-nothing.
+relative link to its file in the body, opens in the same preview, as long
+as the panel has loaded it. Other files in the workspace open in an editor,
+and `http` and `https` links in the browser. Anything else does nothing:
+other schemes, ids the panel does not know, and any path outside the
+workspace folder, including one that leaves it through a symlink. A file
+that cannot be opened is reported.
 
 **Open as Text** opens the Markdown file in a normal editor. It is a button
 at the top of the page, in the preview tab's title bar, and on each row.
 
 The preview renders again when the sections reload, for example after a
-status change or an edit to the file. A document that cannot be loaded
-shows the error, a Retry button and, when its file is known, Open as Text.
+status change or an edit to the file; it never holds up the sections'
+own reload. A document that cannot be loaded shows the error, a Retry
+button and, when its file is known, Open as Text. A document that was
+deleted says it no longer exists.
 
 Raw HTML in a document is shown as text, and the page runs no script but
-its own. Images in a document are not loaded, and code blocks are not
-highlighted yet.
+its own. Table column alignment is kept. Code blocks are not highlighted
+yet.
 
 ## How it gets its data
 

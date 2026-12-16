@@ -34,13 +34,16 @@ export class FakePanel {
   constructor(
     public viewType: string,
     title: string,
+    public showOptions: any,
     public options: any,
   ) {
     this.title = title;
     panelOf.set(this.webview, this);
   }
-  reveal() {
+  lastReveal: unknown[] = [];
+  reveal(...args: unknown[]) {
     this.revealed += 1;
+    this.lastReveal = args;
   }
   onDidDispose(l: Fn) {
     this.disposeListeners.push(l);
@@ -67,6 +70,8 @@ export const stub = {
   infos: [] as string[],
   errors: [] as string[],
   opened: [] as string[],
+  /** When set, vscode.open rejects, as it does for a file that cannot be opened. */
+  failOpen: false,
   panels: [] as FakePanel[],
   external: [] as string[],
   reset() {
@@ -79,6 +84,7 @@ export const stub = {
     this.infos = [];
     this.errors = [];
     this.opened = [];
+    this.failOpen = false;
     this.panels = [];
     this.external = [];
   },
@@ -166,8 +172,8 @@ export const window = {
   showInformationMessage: async (m: string) => void stub.infos.push(m),
   showErrorMessage: async (m: string) => void stub.errors.push(m),
   withProgress: async (_o: unknown, fn: Fn) => fn(),
-  createWebviewPanel: (viewType: string, title: string, _column: unknown, options: unknown) => {
-    const p = new FakePanel(viewType, title, options);
+  createWebviewPanel: (viewType: string, title: string, showOptions: unknown, options: unknown) => {
+    const p = new FakePanel(viewType, title, showOptions, options);
     stub.panels.push(p);
     return p;
   },
@@ -200,6 +206,9 @@ export const commands = {
     return disposable;
   },
   executeCommand: async (id: string, ...args: any[]) => {
-    if (id === 'vscode.open') stub.opened.push(args[0].fsPath);
+    if (id === 'vscode.open') {
+      if (stub.failOpen) throw new Error('cannot open');
+      stub.opened.push(args[0].fsPath);
+    }
   },
 };

@@ -15,6 +15,34 @@ const md = new MarkdownIt({ html: false, linkify: true });
 
 const esc = (s: string) => md.utils.escapeHtml(s);
 
+/** How the body's images load: the src to use, or undefined to show the alt text instead. */
+export interface RenderOptions {
+  image?: (src: string) => string | undefined;
+}
+
+const defaultImage = md.renderer.rules.image!;
+md.renderer.rules.image = (tokens, idx, options, env, self) => {
+  const token = tokens[idx]!;
+  const src = (env as RenderOptions).image?.(String(token.attrGet('src') ?? ''));
+  if (src === undefined) return esc(self.renderInlineAsText(token.children ?? [], options, env));
+  token.attrSet('src', src);
+  return defaultImage(tokens, idx, options, env, self);
+};
+
+// markdown-it aligns table cells with a style attribute, which the CSP blocks;
+// a class does the same through preview.css.
+for (const rule of ['th_open', 'td_open']) {
+  md.renderer.rules[rule] = (tokens, idx, options, _env, self) => {
+    const token = tokens[idx]!;
+    const align = /text-align:(left|right|center)/.exec(String(token.attrGet('style') ?? ''));
+    if (align) {
+      token.attrs = (token.attrs ?? []).filter(([name]) => name !== 'style');
+      token.attrJoin('class', `align-${align[1]}`);
+    }
+    return self.renderToken(tokens, idx, options);
+  };
+}
+
 /** The href a header link carries; the extension decides what a click does. */
 export function linkHref(l: Link): string {
   switch (l.type) {
@@ -28,8 +56,8 @@ export function linkHref(l: Link): string {
 }
 
 /** The Markdown body as HTML, without its first heading when that heading is the title. */
-export function renderBody(markdown: string, title: string): string {
-  const env = {};
+export function renderBody(markdown: string, title: string, opts: RenderOptions = {}): string {
+  const env: Record<string, unknown> = { image: opts.image };
   const tokens = md.parse(markdown, env);
   const [open, inline, close] = tokens;
   if (open?.type === 'heading_open' && open.tag === 'h1' && inline?.content.trim() === title.trim() && close) {
@@ -42,7 +70,7 @@ const part = (p: Part) =>
   p.link ? `<a class="part" href="${esc(linkHref(p.link))}">${esc(p.text)}</a>` : `<span class="part">${esc(p.text)}</span>`;
 
 function shell(title: string, body: string, a: PageAssets): string {
-  const csp = `default-src 'none'; style-src ${a.cspSource}; script-src 'nonce-${a.nonce}';`;
+  const csp = `default-src 'none'; style-src ${a.cspSource}; img-src ${a.cspSource} https: data:; script-src 'nonce-${a.nonce}';`;
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -59,7 +87,7 @@ ${body}
 </html>`;
 }
 
-export function renderPage(h: Header, markdown: string, a: PageAssets): string {
+export function renderPage(h: Header, markdown: string, a: PageAssets, opts: RenderOptions = {}): string {
   const rows = h.rows
     .map((r) => {
       const list = r.parts.some((p) => p.link) ? ' class="list"' : '';
@@ -74,7 +102,7 @@ ${h.purpose ? `<p class="purpose">${esc(h.purpose)}</p>` : ''}
 <div class="badges"><span class="status" data-color="${esc(h.status.color)}">${esc(h.status.label)}</span>${chips}</div>
 ${rows ? `<dl class="fields">\n${rows}\n</dl>` : ''}
 </header>`;
-  return shell(`${h.id} · ${h.title}`, `${header}\n<main class="markdown-body">\n${renderBody(markdown, h.title)}</main>`, a);
+  return shell(`${h.id} · ${h.title}`, `${header}\n<main class="markdown-body">\n${renderBody(markdown, h.title, opts)}</main>`, a);
 }
 
 /** A page with only a message, for a document that could not be loaded. */

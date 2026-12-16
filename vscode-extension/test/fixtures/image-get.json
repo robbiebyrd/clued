@@ -1,0 +1,46 @@
+{
+ "ok": true,
+ "result": {
+  "kind": "story",
+  "path": "0201-dep-feat-depends-only.md",
+  "frontMatter": {
+   "id": "0201-dep",
+   "title": "Depends only",
+   "purpose": "Templates need values to pick from, not finished text.",
+   "type": "feat",
+   "status": "complete",
+   "priority": "3",
+   "effort": "XL",
+   "created": "2026-12-15T19:16:20.012Z",
+   "updated": "2026-12-15T19:25:00.525Z",
+   "started": "2026-12-15T19:21:47.119Z",
+   "completed": "2026-12-15T19:25:00.525Z",
+   "tags": [
+    "context",
+    "templates"
+   ],
+   "milestone": "",
+   "due_date": "",
+   "planned_start": "",
+   "planned_end": "",
+   "order": 1,
+   "links": {
+    "repo": {
+     "remote": "https://github.com/robbiebyrd/clued.git",
+     "files": [
+      "mind-palace/collect/ctxdata/ctxdata.go",
+      "mind-palace/collect/prime/ports.go",
+      "mind-palace/collect/ctxdata/ctxdata_test.go"
+     ]
+    },
+    "plans": [
+     [
+      "0014-tqk",
+      "depends"
+     ]
+    ]
+   }
+  },
+  "content": "# Depends only\n\n![diagram](img/d%20one.png)\n\n![web](https://example.com/x.png)\n\n![plain](http://example.com/y.png)\n\n![out](../../../outside.png)\n"
+ }
+}
