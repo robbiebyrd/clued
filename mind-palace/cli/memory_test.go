@@ -346,7 +346,8 @@ func TestMemoryRunMakesTheCachedBundleStale(t *testing.T) {
 }
 
 func TestMemoryWriteSucceedsWhenTheStampCannotBeWritten(t *testing.T) {
-	sessionEnv(t, memsession.New())
+	st := memsession.New()
+	sessionEnv(t, st)
 	cfg := memoryConfig(t, `{"engine": "extract"}`)
 	if err := os.WriteFile(filepath.Join(filepath.Dir(cfg), "context"), nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -354,6 +355,10 @@ func TestMemoryWriteSucceedsWhenTheStampCannotBeWritten(t *testing.T) {
 	r := exec(t, t.TempDir(), "session", "--config", cfg, "memory", "remember", "--cwd", t.TempDir(), "a note")
 	if r.code != 0 || result(t, r)["text"] != "a note" {
 		t.Errorf("remember: %+v", r)
+	}
+	events, err := st.MemoryEvents(context.Background(), session.MemoryQuery{AccountID: testAccount, Kinds: []string{"memory-note"}})
+	if err != nil || len(events) != 1 || events[0].Map("memory")["text"] != "a note" {
+		t.Errorf("stored: %v, %v", events, err)
 	}
 }
 

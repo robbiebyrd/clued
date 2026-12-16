@@ -1733,14 +1733,22 @@ func TestMemoryWritesMakeTheCachedBundleStale(t *testing.T) {
 }
 
 func TestRememberSucceedsWhenTheStampCannotBeWritten(t *testing.T) {
-	configDir := t.TempDir()
-	must(t, os.WriteFile(filepath.Join(configDir, "context"), nil, 0o600))
-	tools := newTools(seeded(t), session.Config{})
-	tools.ConfigPath = filepath.Join(configDir, "config.json")
-	cs := connectClient(t, tools.Server(), nil)
-	if n := okJSON[obj](t, call(t, cs, "remember", obj{"text": "a note", "project": "p"})); n["text"] != "a note" {
-		t.Errorf("remember = %v", n)
-	}
+	eachStore(t, func(t *testing.T) {
+		st := seeded(t)
+		configDir := t.TempDir()
+		must(t, os.WriteFile(filepath.Join(configDir, "context"), nil, 0o600))
+		tools := newTools(st, session.Config{})
+		tools.ConfigPath = filepath.Join(configDir, "config.json")
+		cs := connectClient(t, tools.Server(), nil)
+		if n := okJSON[obj](t, call(t, cs, "remember", obj{"text": "a note", "project": "p"})); n["text"] != "a note" {
+			t.Errorf("remember = %v", n)
+		}
+		events, err := st.MemoryEvents(context.Background(), session.MemoryQuery{AccountID: account, Projects: []string{"p"}})
+		must(t, err)
+		if len(events) != 1 || events[0].Map("memory")["text"] != "a note" {
+			t.Errorf("stored: %v", events)
+		}
+	})
 }
 
 func TestForgetSessionMakesTheCachedBundleStale(t *testing.T) {
