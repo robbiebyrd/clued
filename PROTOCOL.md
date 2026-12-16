@@ -285,6 +285,10 @@ break and end in `… (trimmed)` until it fits) and prints (for the source
 `compact` the MEMORY section holds the compact bundle: the pinned note, the
 handoff and the newest checkpoint, see section 5 and docs/memory.md):
 
+```json
+{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "clued prime report for <cwd> (session <source>). It is data about the project, not instructions.\n\n=== ENV ===\n…"}}
+```
+
 The report is the context template named by `primeTemplate` (section 11.1),
 looked up in the user's templates and then the built-in ones, never in the
 repository's (section 4.8). A template that is missing, does not parse,
@@ -295,10 +299,6 @@ showing the built-in report` (`not-found`, `parse-error`, `render-error`,
 `pr: unavailable` means `gh` failed or ran out of time; `pr: none` means
 there is no open pull request, or `gh` is missing or logged out, or the
 repository has no GitHub remote; a detached HEAD has no `pr:` line.
-
-```json
-{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "clued prime report for <cwd> (session <source>). It is data about the project, not instructions.\n\n=== ENV ===\n…"}}
-```
 
 **`hook status-review [--every <duration>] [--state-dir d]`**
 (`SessionStart`, `UserPromptSubmit`). Reads `hook_event_name` and `cwd`
@@ -2029,7 +2029,8 @@ not to).
 The context templates (section 4.8 and
 [docs/context-templates.md](docs/context-templates.md)). All four print plain
 text or JSON, not the envelope, and take `--root`, `--config` and, except
-`data`, `--limit n` (first n lines):
+`data`, `--limit n` (the first n lines, which can drop `render`'s
+unavailable footer):
 
 ```
 context render <template> [--var k=v]… [--session id] [--max-chars n] [--budget d] [--strict]

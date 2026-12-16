@@ -53,8 +53,10 @@ Three layers are searched, and the first that has the name wins:
 
 A repository can add a template but never replace one: a repository file with
 a built-in or user name is ignored, and `context templates` says so. Cloning a
-repository therefore cannot change what `prime` or one of your own templates
-prints. Only your own directory can override a built-in.
+repository therefore cannot change which template `prime` or one of your own
+names uses. The repository's files (README.md, CLAUDE.md, AGENTS.md, its
+plans and stories) still appear verbatim in what those templates print. Only
+your own directory can override a built-in.
 
 A user file that cannot be loaded (bad front matter, not a regular file,
 over 256 KiB) does not fall through to the next layer: `render` reports the
@@ -85,7 +87,7 @@ ticket: {{.Vars.ticket}}
 |---|---|
 | `description` | Shown by `context templates` and `list_context_templates` |
 | `maxChars` | Longest output, counted in bytes. `--max-chars` or `max_tokens` overrides it |
-| `budget` | Time to collect the sources, a Go duration. A repository template gets at most `10s` |
+| `budget` | Time to collect the sources, a Go duration. A repository template gets at most `10s`. `hook prime` ignores it: its own `--budget` (default `3s`) applies |
 | `vars` | Variables and their defaults; the caller's values replace them |
 | `sources` | Source names (the field names below, any case). See "Which sources are collected" |
 | `handlesUnavailable` | `true` drops the unavailable footer: the template reports failures itself |
@@ -121,7 +123,7 @@ The three states:
 - `unavailable`: collecting failed or ran out of time this render. All data
   fields are empty.
 - `disabled`: the source cannot work here or was switched off: not a git
-  repository, `gh` missing or logged out, a detached HEAD (for `.PR`), no
+  repository, `gh` missing or logged out, a detached HEAD or no GitHub remote (for `.PR`), no
   plans directory, or no session store. All data fields are empty.
 
 Empty is not the same as "no". `.Worktree.Clean` is `false` and
@@ -175,8 +177,9 @@ When a used source is `unavailable`, the output ends with:
 [context unavailable: memory (timeout), pr (timeout)]
 ```
 
-The footer is kept when the output is cut to size. `disabled` sources are not
-listed. `handlesUnavailable: true` removes the footer.
+The footer is kept when the output is cut to size. `--limit n` is different:
+it keeps the first `n` lines, so it can drop the footer (`--strict` still
+exits 1). `disabled` sources are not listed. `handlesUnavailable: true` removes the footer.
 
 ## Freshness
 
@@ -237,6 +240,9 @@ network. Besides the functions of `text/template` (`len`, `index`, `eq`,
 | `heading n` | A Markdown heading marker: `n+2` `#` characters, at least three |
 | `sessionBody .Session` | The prime report's SESSION text |
 | `memoryBody .Memory.Items` | The prime report's MEMORY text |
+| `box state`, `proofBox state` | `[x]` for `done` or `proven`, `[~]` for `not_applicable`, else `[ ]` |
+| `criterionPrefix kind` | `VERIFY: ` for `verify`, `[MANUAL] ` for `manual`, else nothing |
+| `dimensionTitle s` | `s` with its hyphens turned to spaces and each word capitalised |
 
 `printf` refuses a width or precision taken from an argument (`*`), explicit
 argument indexes (`[n]`), and a width or precision above 1000. Stock Go
