@@ -29,6 +29,7 @@ func document(k, id, typ, status string) *model.Document {
 			Created: "2026-01-01T00:00:00.000Z", Updated: "2026-01-01T00:00:00.000Z",
 			Tags: []string{"feature", "security"}, Milestone: "milestone_beta",
 			DueDate: "2026-03-01", PlannedStart: "2026-02-01", PlannedEnd: "2026-02-28", Order: 3,
+			Sessions: []string{"352f2a42-91c8-4af2-a448-4a4af0bcfac6"},
 			Links: &model.Links{
 				Repo:    &model.Repo{Remote: "git@github.com:org/p.git", Local: "~/p"},
 				Specs:   []string{"./docs/x.md"},
@@ -87,6 +88,9 @@ func Run(t *testing.T, newStore Factory) {
 			}
 			if len(got.FrontMatter.Tags) != 2 || got.FrontMatter.Milestone != "milestone_beta" || got.FrontMatter.DueDate != "2026-03-01" || got.FrontMatter.PlannedEnd != "2026-02-28" || got.FrontMatter.Order != 3 {
 				t.Errorf("planning fields lost: %+v", got.FrontMatter)
+			}
+			if len(got.FrontMatter.Sessions) != 1 || got.FrontMatter.Sessions[0] != "352f2a42-91c8-4af2-a448-4a4af0bcfac6" {
+				t.Errorf("sessions lost: %+v", got.FrontMatter.Sessions)
 			}
 			if k.Name == kind.Story && got.FrontMatter.Assignee != "github:octocat" {
 				t.Errorf("assignee lost: %+v", got.FrontMatter)

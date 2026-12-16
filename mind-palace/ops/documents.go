@@ -138,7 +138,7 @@ type SetAssigneeParams struct {
 
 type PatchParams struct {
 	Document string         `json:"document" jsonschema:"Document identifier"`
-	Patch    map[string]any `json:"patch" jsonschema:"Fields to set: title, purpose (stories), type, status, priority, effort (null clears), tags (list; null clears), milestone, due_date, planned_start, planned_end (YYYY-MM-DD; empty clears), order (integer), assignee (stories; empty clears), links (merged per kind: repo, specs, web, stories, plans; a kind set to null is cleared, kinds left out are kept), plans (shorthand for links.plans), progress. Managed fields (id, created, updated, started, completed) are rejected."`
+	Patch    map[string]any `json:"patch" jsonschema:"Fields to set: title, purpose (stories), type, status, priority, effort (null clears), tags (list; null clears), milestone, due_date, planned_start, planned_end (YYYY-MM-DD; empty clears), order (integer), assignee (stories; empty clears), links (merged per kind: repo, specs, web, stories, plans; a kind set to null is cleared, kinds left out are kept), plans (shorthand for links.plans), progress. Managed fields (id, created, updated, started, completed, sessions) are rejected."`
 	Force    bool           `json:"force,omitempty" jsonschema:"Skip the workflow check for status"`
 }
 

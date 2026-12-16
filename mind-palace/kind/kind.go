@@ -86,7 +86,7 @@ var (
 		StoryRelations:          []string{"included", "depends", "blocks"},
 		ProgressStories:         true,
 		LinkTargetsMustExist:    true,
-		Immutable:               []string{"id", "created", "updated", "completed"},
+		Immutable:               []string{"id", "created", "updated", "completed", "sessions"},
 		EventPrefix:             "plan",
 	}
 	storyKind = &Kind{
@@ -108,7 +108,7 @@ var (
 		RepoFiles:               true,
 		ProtectDefaultTemplate:  true,
 		LinkTargetsMustExist:    true,
-		Immutable:               []string{"id", "created", "updated", "started", "completed"},
+		Immutable:               []string{"id", "created", "updated", "started", "completed", "sessions"},
 		EventPrefix:             "story",
 	}
 	registry = map[string]*Kind{Plan: planKind, Story: storyKind}

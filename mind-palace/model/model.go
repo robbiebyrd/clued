@@ -102,6 +102,10 @@ type FrontMatter struct {
 	Assignee string   `yaml:"assignee,omitempty" json:"assignee,omitempty"`
 	Links    *Links   `yaml:"links,omitempty" json:"links,omitempty"`
 	Progress Progress `yaml:"progress,omitempty" json:"progress,omitempty"`
+	// Sessions lists the Claude Code sessions that wrote the document, in
+	// the order they first wrote it. The service manages it (see
+	// service.WithSession); it is omitted when empty.
+	Sessions []string `yaml:"sessions,omitempty" json:"sessions,omitempty"`
 }
 
 // Clone returns a deep copy.
@@ -112,6 +116,9 @@ func (f FrontMatter) Clone() FrontMatter {
 	}
 	if f.Links != nil {
 		c.Links = f.Links.Clone()
+	}
+	if f.Sessions != nil {
+		c.Sessions = append([]string(nil), f.Sessions...)
 	}
 	if f.Progress != nil {
 		c.Progress = make(Progress, len(f.Progress))

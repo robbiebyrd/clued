@@ -13,6 +13,8 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -42,10 +44,30 @@ type Palace struct {
 	// claimMu serialises claims within the process (see Service.Claim).
 	claimMu  sync.Mutex
 	services map[string]*Service
+	// session is the Claude Code session every write is credited to ("" for none).
+	session string
+}
+
+// PalaceOption tunes NewPalace.
+type PalaceOption func(*Palace)
+
+// sessionIDRe is the shape of a session id the schemas accept.
+var sessionIDRe = regexp.MustCompile(`^[A-Za-z0-9-]{8,64}$`)
+
+// WithSession credits every write of the palace to the Claude Code session
+// id: save appends it to the document's `sessions` once. An id that does
+// not look like one (empty, spaces, too short) is ignored, so writes go on
+// uncredited rather than failing.
+func WithSession(id string) PalaceOption {
+	return func(p *Palace) {
+		if sessionIDRe.MatchString(id) {
+			p.session = id
+		}
+	}
 }
 
 // NewPalace builds a service for every registered kind. bus may be nil.
-func NewPalace(cfg *config.Config, st store.Store, bus *events.Bus) (*Palace, error) {
+func NewPalace(cfg *config.Config, st store.Store, bus *events.Bus, opts ...PalaceOption) (*Palace, error) {
 	if cfg == nil {
 		cfg = config.Default()
 	}
@@ -53,6 +75,9 @@ func NewPalace(cfg *config.Config, st store.Store, bus *events.Bus) (*Palace, er
 		bus = events.New()
 	}
 	p := &Palace{cfg: cfg, store: st, bus: bus, now: time.Now, randomID: randomID, services: map[string]*Service{}}
+	for _, o := range opts {
+		o(p)
+	}
 	for _, k := range kind.All() {
 		kc := cfg.Kind(k.Name)
 		if kc == nil {
@@ -103,6 +128,9 @@ func (p *Palace) Services() []*Service {
 
 // Config returns the effective configuration.
 func (p *Palace) Config() *config.Config { return p.cfg }
+
+// Session returns the session id writes are credited to ("" for none).
+func (p *Palace) Session() string { return p.session }
 
 // Bus returns the event bus.
 func (p *Palace) Bus() *events.Bus { return p.bus }
@@ -333,9 +361,13 @@ func (s *Service) sameKindLinks(fm *model.FrontMatter) []model.Link {
 	return fm.PlanLinks()
 }
 
-// save stamps `updated`, validates and writes the document, then publishes.
+// save stamps `updated` and the palace's session, validates and writes the
+// document, then publishes.
 func (s *Service) save(ctx context.Context, d *model.Document, op string, action string) (*model.Document, error) {
 	d.Kind = s.kind.Name
+	if id := s.palace.session; id != "" && !slices.Contains(d.FrontMatter.Sessions, id) {
+		d.FrontMatter.Sessions = append(d.FrontMatter.Sessions, id)
+	}
 	if action == events.ActionCreated {
 		d.FrontMatter.Updated = d.FrontMatter.Created
 	} else {
