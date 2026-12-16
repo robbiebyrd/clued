@@ -752,6 +752,7 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
+			logger := slog.New(slog.NewTextHandler(a.Stderr, nil))
 			d := daemon.New(daemon.Options{
 				Config:    cfg,
 				Store:     store,
@@ -761,8 +762,9 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 				Git: func(ctx context.Context, dir string) (string, string) {
 					return gitinfo.Origin(ctx, dir), gitinfo.Branch(ctx, dir)
 				},
-				Logger: slog.New(slog.NewTextHandler(a.Stderr, nil)),
+				Logger: logger,
 				OTel:   otel.New(cfg),
+				Warm:   a.daemonWarm(logger),
 			})
 			// daemon.Run does not report the address it bound, so the configured one is printed.
 			fmt.Fprintf(a.Stderr, "clued daemon listening on http://%s\n", addr)
@@ -779,6 +781,20 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 	}
 	c.Flags().StringVar(&addr, "addr", "", "listen address (default 127.0.0.1:<port from the clued config>)")
 	return c
+}
+
+// daemonWarm is the daemon's cache warming: it collects the stale parts of
+// root's context cache. The daemon bounds ctx.
+func (a *App) daemonWarm(log *slog.Logger) func(ctx context.Context, root string) {
+	return func(ctx context.Context, root string) {
+		// Plans and stories are never cached, so their store is not opened.
+		collector, closeAll := a.primeCollector(ctx, root, prime.Options{NoDocs: true})
+		defer closeAll()
+		// A warming cut short by shutdown is not a failure.
+		if err := collector.Warm(ctx); err != nil && !errors.Is(ctx.Err(), context.Canceled) {
+			log.Warn("context warm failed", "err", err)
+		}
+	}
 }
 
 func (a *App) sessionMCPCmd() *cobra.Command {

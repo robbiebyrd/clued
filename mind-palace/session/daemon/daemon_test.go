@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,10 +15,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/otel"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessiontest"
 	"github.com/robbiebyrd/clued/mind-palace/session/tail"
@@ -845,4 +848,325 @@ func TestDaemonServesOTLPLogsForItsSessions(t *testing.T) {
 			t.Fatalf("a browser's POST: %v %v", res, err)
 		}
 	})
+}
+
+// warmRecorder is a Warm function that notes each call's root and, when
+// block is set, holds the call until release is closed or its context ends.
+type warmRecorder struct {
+	mu      sync.Mutex
+	calls   []string
+	ends    []error // ctx.Err() of each blocked call as it returned
+	block   bool
+	release chan struct{}
+}
+
+func newWarmRecorder(block bool) *warmRecorder {
+	return &warmRecorder{block: block, release: make(chan struct{})}
+}
+
+func (r *warmRecorder) warm(ctx context.Context, root string) {
+	r.mu.Lock()
+	r.calls = append(r.calls, root)
+	r.mu.Unlock()
+	if !r.block {
+		return
+	}
+	select {
+	case <-r.release:
+	case <-ctx.Done():
+	}
+	r.mu.Lock()
+	r.ends = append(r.ends, ctx.Err())
+	r.mu.Unlock()
+}
+
+func (r *warmRecorder) count(root string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for _, c := range r.calls {
+		if c == root {
+			n++
+		}
+	}
+	return n
+}
+
+func (r *warmRecorder) returned() []error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]error(nil), r.ends...)
+}
+
+// warmFixture is a daemon over a memory store with the given Warm, served
+// without the periodic loops.
+func warmFixture(t *testing.T, warm func(context.Context, string)) *fixture {
+	t.Helper()
+	logs := &syncBuffer{}
+	store := memsession.New()
+	opts, tmp := newOptions(t, store, logs)
+	opts.Warm = warm
+	d := New(opts)
+	srv := httptest.NewServer(d.Handler())
+	t.Cleanup(func() {
+		srv.Close()
+		d.shutdown()
+	})
+	return &fixture{d: d, store: store, srv: srv, logs: logs, tmp: tmp}
+}
+
+func (f *fixture) send(t *testing.T, event, sessionID, cwd string) {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{"hook_event_name": event, "session_id": sessionID, "cwd": cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, b := f.post(t, string(body)); code != http.StatusOK {
+		t.Fatalf("%s: %d %s", event, code, b)
+	}
+}
+
+// settle waits for every background goroutine started so far, warmings
+// included.
+func (f *fixture) settle() { f.d.bg.Wait() }
+
+func (f *fixture) warmRootCount() int {
+	f.d.mu.Lock()
+	defer f.d.mu.Unlock()
+	return len(f.d.warmRoots)
+}
+
+func TestWarmEventAnswersBeforeABlockedWarm(t *testing.T) {
+	r := newWarmRecorder(true)
+	f := warmFixture(t, r.warm)
+	root := t.TempDir()
+
+	// send returns only once the hook is answered, with Warm still held.
+	f.send(t, "UserPromptSubmit", "s1", root)
+
+	eventually(t, "the warm", func() bool { return r.count(root) == 1 })
+	if ended := r.returned(); len(ended) != 0 {
+		t.Fatalf("Warm had already returned: %v", ended)
+	}
+	close(r.release)
+}
+
+func TestWarmRunsOncePerRootAtATime(t *testing.T) {
+	r := newWarmRecorder(true)
+	f := warmFixture(t, r.warm)
+	one, two := t.TempDir(), t.TempDir()
+
+	for range 4 {
+		f.send(t, "PostToolUse", "s1", one)
+	}
+	f.send(t, "PostToolUse", "s2", two)
+	eventually(t, "both roots", func() bool { return r.count(one) == 1 && r.count(two) == 1 })
+	time.Sleep(50 * time.Millisecond)
+	if n := r.count(one); n != 1 {
+		t.Fatalf("%d warms of one root ran at once", n)
+	}
+
+	close(r.release)
+	f.settle()
+	f.send(t, "Stop", "s1", one)
+	eventually(t, "the next warm", func() bool { return r.count(one) == 2 })
+}
+
+func TestWarmContextIsBounded(t *testing.T) {
+	left := make(chan time.Duration, 1)
+	f := warmFixture(t, func(ctx context.Context, _ string) {
+		d, ok := ctx.Deadline()
+		if !ok {
+			left <- -1
+			return
+		}
+		left <- time.Until(d)
+	})
+	f.send(t, "SessionStart", "s1", t.TempDir())
+	select {
+	case d := <-left:
+		if d <= 0 || d > 2*time.Second {
+			t.Fatalf("time left for a warm = %v, want at most 2s", d)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no warm")
+	}
+}
+
+func TestWarmSkipsEventsAndDirectoriesThatWarmNothing(t *testing.T) {
+	r := newWarmRecorder(false)
+	f := warmFixture(t, r.warm)
+	root := t.TempDir()
+	file := filepath.Join(root, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	f.send(t, "SessionEnd", "s1", root)
+	f.send(t, "PreToolUse", "s1", root)
+	f.send(t, "Stop", "s1", "relative/dir")
+	f.send(t, "Stop", "s1", filepath.Join(root, "gone"))
+	f.send(t, "Stop", "s1", file)
+	f.settle()
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.calls) != 0 {
+		t.Fatalf("warmed %v", r.calls)
+	}
+}
+
+func TestWarmFollowsANewDirectory(t *testing.T) {
+	r := newWarmRecorder(false)
+	f := warmFixture(t, r.warm)
+	root := t.TempDir()
+	body := fmt.Sprintf(`{"hook_event_name":"CwdChanged","session_id":"s1","cwd":%q,"new_cwd":%q}`, t.TempDir(), root+"/sub/..")
+	if code, b := f.post(t, body); code != http.StatusOK {
+		t.Fatalf("%d %s", code, b)
+	}
+	if err := os.Mkdir(filepath.Join(root, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the cleaned new directory", func() bool { return r.count(root) == 1 })
+}
+
+// runWarmDaemon runs a daemon with its periodic loops, a 10 ms warm timer
+// and a clock the returned function moves forward.
+func runWarmDaemon(t *testing.T, warm func(context.Context, string)) (*fixture, func(time.Duration)) {
+	t.Helper()
+	logs := &syncBuffer{}
+	store := memsession.New()
+	opts, tmp := newOptions(t, store, logs)
+	opts.Warm = warm
+	opts.WarmInterval = 10 * time.Millisecond
+	d := New(opts)
+	var skew atomic.Int64
+	d.now = func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }
+	addr := freeAddr(t)
+	cancel, done := startRun(t, d, addr)
+	waitHealthy(t, addr)
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	f := &fixture{d: d, store: store, srv: &httptest.Server{URL: "http://" + addr}, logs: logs, tmp: tmp}
+	return f, func(by time.Duration) { skew.Add(int64(by)) }
+}
+
+// stops fails the test when root is still warmed after the warms under way
+// have had time to finish.
+func (r *warmRecorder) stops(t *testing.T, root string) {
+	t.Helper()
+	time.Sleep(50 * time.Millisecond)
+	before := r.count(root)
+	time.Sleep(100 * time.Millisecond)
+	if after := r.count(root); after != before {
+		t.Fatalf("the timer still warms: %d warms became %d", before, after)
+	}
+}
+
+func TestWarmTimerStopsAfterThirtyIdleMinutes(t *testing.T) {
+	r := newWarmRecorder(false)
+	f, advance := runWarmDaemon(t, r.warm)
+	root := t.TempDir()
+
+	f.send(t, "UserPromptSubmit", "s1", root)
+	eventually(t, "warms from the timer", func() bool { return r.count(root) >= 3 })
+	advance(29 * time.Minute)
+	n := r.count(root)
+	eventually(t, "warms within 30 minutes", func() bool { return r.count(root) >= n+3 })
+	advance(2 * time.Minute)
+	r.stops(t, root)
+	if got := f.warmRootCount(); got != 0 {
+		t.Errorf("%d idle roots are still tracked", got)
+	}
+}
+
+func TestWarmTimerStopsAtSessionEnd(t *testing.T) {
+	r := newWarmRecorder(false)
+	f, _ := runWarmDaemon(t, r.warm)
+	root := t.TempDir()
+
+	f.send(t, "UserPromptSubmit", "s1", root)
+	f.send(t, "UserPromptSubmit", "s2", root)
+	f.send(t, "SessionEnd", "s1", root)
+	n := r.count(root)
+	eventually(t, "warms for the session still open", func() bool { return r.count(root) >= n+3 })
+	f.send(t, "SessionEnd", "s2", root)
+	r.stops(t, root)
+	if got := f.warmRootCount(); got != 0 {
+		t.Errorf("%d ended roots are still tracked", got)
+	}
+}
+
+func TestWarmTrackedRootsAreBounded(t *testing.T) {
+	r := newWarmRecorder(false)
+	f := warmFixture(t, r.warm)
+	base := t.TempDir()
+	var last string
+	for i := range maxWarmRoots + 10 {
+		last = filepath.Join(base, fmt.Sprintf("p%d", i))
+		if err := os.Mkdir(last, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		f.send(t, "Stop", "s1", last)
+	}
+	f.settle()
+	if got := f.warmRootCount(); got != maxWarmRoots {
+		t.Errorf("tracked roots = %d, want %d", got, maxWarmRoots)
+	}
+	f.d.mu.Lock()
+	_, kept := f.d.warmRoots[last]
+	f.d.mu.Unlock()
+	if !kept {
+		t.Error("the newest root was not kept")
+	}
+}
+
+func TestShutdownCancelsARunningWarm(t *testing.T) {
+	r := newWarmRecorder(true)
+	f := warmFixture(t, r.warm)
+	root := t.TempDir()
+	f.send(t, "UserPromptSubmit", "s1", root)
+	eventually(t, "the warm", func() bool { return r.count(root) == 1 })
+
+	f.d.shutdown() // returns only once the warm's goroutine has
+
+	ended := r.returned()
+	if len(ended) != 1 || !errors.Is(ended[0], context.Canceled) {
+		t.Fatalf("warm ended with %v, want cancelled", ended)
+	}
+}
+
+func TestWarmPanicDoesNotStopTheDaemon(t *testing.T) {
+	var calls atomic.Int32
+	f := warmFixture(t, func(context.Context, string) {
+		calls.Add(1)
+		panic("secret-value")
+	})
+	root := t.TempDir()
+	f.send(t, "Stop", "s1", root)
+	f.settle()
+	f.send(t, "Stop", "s1", root)
+	f.settle()
+
+	if n := calls.Load(); n != 2 {
+		t.Errorf("calls = %d, want 2", n)
+	}
+	out := f.logs.String()
+	if strings.Count(out, "panic in context warm") != 2 || strings.Contains(out, "secret-value") {
+		t.Errorf("log = %q, want one content-free line per panic", out)
+	}
+}
+
+func TestNilWarmTracksNothing(t *testing.T) {
+	f := warmFixture(t, nil)
+	f.send(t, "UserPromptSubmit", "s1", t.TempDir())
+	f.settle()
+	if got := f.warmRootCount(); got != 0 {
+		t.Errorf("tracked roots = %d, want 0", got)
+	}
+	if out := f.logs.String(); out != "" {
+		t.Errorf("logs = %q", out)
+	}
 }

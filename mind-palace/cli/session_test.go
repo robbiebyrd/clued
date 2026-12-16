@@ -19,6 +19,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxcache"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
 	"github.com/robbiebyrd/clued/mind-palace/server/sessionapi"
@@ -728,5 +729,38 @@ func TestSessionMemoryIsStoredOnTheServerInRemoteMode(t *testing.T) {
 	}
 	if mine, _ := backing.MemoryEvents(context.Background(), session.MemoryQuery{AccountID: testAccount}); len(mine) != 0 {
 		t.Errorf("the caller's record is still there: %v", mine)
+	}
+}
+
+func TestSessionDaemonWarmsTheContextCache(t *testing.T) {
+	sessionEnv(t, memsession.New())
+	addr := freeAddr(t)
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(configPath, []byte(`{"port":`+port+`}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, cachePath := warmProject(t, configPath)
+	rc := startCommand(t, "session", "--config", configPath, "daemon", "--addr", addr)
+	waitFor(t, "daemon health", func() bool { return healthy(addr) })
+
+	res, err := http.Post("http://"+addr+"/event", "application/json", strings.NewReader(warmEvent("UserPromptSubmit", "sid-w", root)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+
+	waitFor(t, "the warmed cache", func() bool {
+		_, ok := ctxcache.Load(cachePath).Entries["files"]
+		return ok
+	})
+	if code := rc.stop(t); code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	if got := rc.stderr.String(); strings.Contains(got, "context warm") {
+		t.Errorf("stderr = %q", got)
 	}
 }
