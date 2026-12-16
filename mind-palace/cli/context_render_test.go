@@ -314,3 +314,56 @@ func TestContextConfigPathIsMadeAbsolute(t *testing.T) {
 		t.Errorf("session tools ConfigPath = %q", got)
 	}
 }
+
+// TestContextRenderWorkSeesEveryStoryAndPlanChange pins that stories and
+// plans are read on every render: a file added, edited, moved out of an
+// active status or removed shows on the next one.
+func TestContextRenderWorkSeesEveryStoryAndPlanChange(t *testing.T) {
+	e := newRenderEnv(t)
+	stories, plans := filepath.Join(e.root, "docs", "stories"), filepath.Join(e.root, "docs", "plans")
+	for _, dir := range []string{stories, plans} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	doc := func(dir, name, id, typ, status, title string) string {
+		path := filepath.Join(dir, name)
+		text := "---\nid: " + id + "\ntitle: " + title + "\ntype: " + typ + "\nstatus: " + status + "\npriority: \"1\"\n---\n\n# " + title + "\n"
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	render := func() string { return answerOf(t, e.run(t, "render", "work")) }
+	expect := func(step string, has, lacks []string) {
+		t.Helper()
+		got := render()
+		for _, s := range has {
+			if !strings.Contains(got, s) {
+				t.Errorf("%s: lacks %q:\n%s", step, s, got)
+			}
+		}
+		for _, s := range lacks {
+			if strings.Contains(got, s) {
+				t.Errorf("%s: still has %q:\n%s", step, s, got)
+			}
+		}
+	}
+	expect("empty", nil, []string{"stories:", "plans:"})
+	story := doc(stories, "0001-abc-feat-one.md", "0001-abc", "feat", "pending", "First story")
+	expect("story added", []string{"0001-abc First story [pending]"}, nil)
+	doc(stories, "0001-abc-feat-one.md", "0001-abc", "feat", "ready", "Renamed story")
+	expect("story edited", []string{"0001-abc Renamed story [ready]"}, []string{"First story"})
+	plan := doc(plans, "0001-xyz-impl-one.md", "0001-xyz", "impl", "in_progress", "A plan")
+	expect("plan added", []string{"0001-xyz A plan [in_progress]"}, nil)
+	doc(stories, "0001-abc-feat-one.md", "0001-abc", "feat", "blocked", "Renamed story")
+	expect("story blocked", []string{"0001-xyz A plan"}, []string{"Renamed story"})
+	doc(stories, "0001-abc-feat-one.md", "0001-abc", "feat", "in_progress", "Renamed story")
+	expect("story back", []string{"0001-abc Renamed story [in_progress]"}, nil)
+	for _, p := range []string{story, plan} {
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect("both removed", nil, []string{"Renamed story", "A plan"})
+}

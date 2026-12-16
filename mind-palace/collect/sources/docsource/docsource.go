@@ -98,29 +98,20 @@ func resolveAgainst(base, p string) string {
 
 // ActiveStories lists the pending, ready and in_progress stories by id.
 func (s *Source) ActiveStories(ctx context.Context) ([]prime.DocSummary, error) {
-	out := []prime.DocSummary{}
-	for _, status := range activeStatuses {
-		docs, err := s.list(ctx, s.palace.Stories(), status)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, docs...)
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out, nil
+	return s.list(ctx, s.palace.Stories(), activeStatuses)
 }
 
 // ActivePlans lists the in_progress plans by id, then the ready ones by id.
 func (s *Source) ActivePlans(ctx context.Context) ([]prime.DocSummary, error) {
-	out := []prime.DocSummary{}
-	for _, status := range []string{"in_progress", "ready"} {
-		docs, err := s.list(ctx, s.palace.Plans(), status)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, docs...)
+	svc := s.palace.Plans()
+	docs, err := s.list(ctx, svc, []string{"in_progress", "ready"})
+	if err != nil {
+		return nil, err
 	}
-	return out, nil
+	// The ready ones follow; within each status the id order is kept.
+	ready, _ := svc.KindConfig().NormalizeStatus("ready")
+	sort.SliceStable(docs, func(i, j int) bool { return docs[i].Status != ready && docs[j].Status == ready })
+	return docs, nil
 }
 
 // PlanContent returns the Markdown content of one plan.
@@ -138,9 +129,10 @@ func (s *Source) Close() error {
 	return err
 }
 
-// list returns the summaries of one status, by id as the service orders them.
-func (s *Source) list(ctx context.Context, svc *service.Service, status string) ([]prime.DocSummary, error) {
-	docs, err := svc.List(ctx, service.ListFilter{Status: status})
+// list returns the summaries in any of statuses, by id as the service
+// orders them. One List reads the store once, however many statuses.
+func (s *Source) list(ctx context.Context, svc *service.Service, statuses []string) ([]prime.DocSummary, error) {
+	docs, err := svc.List(ctx, service.ListFilter{Statuses: statuses})
 	if err != nil {
 		return nil, err
 	}

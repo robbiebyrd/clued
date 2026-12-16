@@ -75,6 +75,24 @@ func Parse(doc string) (model.FrontMatter, string, error) {
 // links.plans so older files keep parsing; they are rewritten in the current
 // layout on their next write.
 func ParseFrontMatter(raw string) (model.FrontMatter, error) {
+	// Most front matter is in the current layout and decodes strictly as it
+	// stands. A top-level plans key is no field of FrontMatter, so a legacy
+	// list fails this decode, and so does anything invalid: both take the
+	// migrating path below, which gives the same value or error for front
+	// matter that decodes here, at three times the cost.
+	var fm model.FrontMatter
+	dec := yaml.NewDecoder(strings.NewReader(raw))
+	dec.KnownFields(true)
+	if err := dec.Decode(&fm); err == nil || errors.Is(err, io.EOF) {
+		return fm, nil
+	}
+	return migrateFrontMatter(raw)
+}
+
+// migrateFrontMatter is ParseFrontMatter for front matter the strict decode
+// refused: it moves a legacy top-level plans list into links.plans and
+// reports anything else that is wrong.
+func migrateFrontMatter(raw string) (model.FrontMatter, error) {
 	var fm model.FrontMatter
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {

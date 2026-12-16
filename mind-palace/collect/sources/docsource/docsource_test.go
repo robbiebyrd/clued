@@ -149,6 +149,44 @@ func TestActivePlans(t *testing.T) {
 	}
 }
 
+// countingStore counts the List calls of each kind.
+type countingStore struct {
+	store.Store
+	mu    sync.Mutex
+	lists map[string]int
+}
+
+func (c *countingStore) List(ctx context.Context, kind string) ([]*model.Document, error) {
+	c.mu.Lock()
+	c.lists[kind]++
+	c.mu.Unlock()
+	return c.Store.List(ctx, kind)
+}
+
+// TestActiveDocumentsListTheStoreOnce pins that the stories and the plans
+// are each read from the store once, not once per status: every List reads
+// and parses every document of its kind.
+func TestActiveDocumentsListTheStoreOnce(t *testing.T) {
+	cs := &countingStore{Store: memstore.New(""), lists: map[string]int{}}
+	p, err := service.NewPalace(config.Default(), cs, events.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	createStory(t, p, "ready", "Ready")
+	createPlan(t, p, "ready", "Ready")
+	cs.lists = map[string]int{}
+	src := New(p)
+	if _, err := src.ActiveStories(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.ActivePlans(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if cs.lists["story"] != 1 || cs.lists["plan"] != 1 {
+		t.Fatalf("List calls = %v, want one per kind", cs.lists)
+	}
+}
+
 // writePlan renders a plan created in a memstore palace to a file, exactly
 // as the file store would write it.
 func writePlan(t *testing.T, dir, status, title string) *model.Document {
