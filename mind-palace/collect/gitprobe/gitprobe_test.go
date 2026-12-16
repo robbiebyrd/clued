@@ -746,6 +746,56 @@ func TestBranchNamesBesideSameNamedTags(t *testing.T) {
 	}
 }
 
+// oldGit runs real git in the test's repository except `remote get-url`,
+// which answers as an older git does: getURL is its exit code.
+func oldGit(t *testing.T, getURL int) funcRunner {
+	return func(args []string) (string, error) {
+		if hasAll(args, []string{"remote", "get-url"}) {
+			return "", exitError(t, getURL)
+		}
+		return collect.ExecRunner{}.Run(context.Background(), "", "git", args...)
+	}
+}
+
+// TestOriginURLOnOlderGit pins how a missing origin reads on git before
+// 2.30, where `remote get-url` dies with 128 for a missing remote, and
+// before 2.7, where get-url does not exist and git exits 129 with its
+// usage: no origin is "" and no error, an origin that is there is read
+// with its insteadOf rewriting, and a failure while origin exists stays an
+// error.
+func TestOriginURLOnOlderGit(t *testing.T) {
+	ctx := context.Background()
+	for _, code := range []int{128, 129} {
+		dir := newRepo(t)
+		p := Probe{Root: dir, Runner: oldGit(t, code)}
+		if got, err := p.OriginURL(ctx); err != nil || got != "" {
+			t.Fatalf("exit %d without origin = %q, %v", code, got, err)
+		}
+		runGit(t, dir, "config", "url.https://example.com/.insteadOf", "ex:")
+		runGit(t, dir, "remote", "add", "origin", "ex:x.git")
+		got, err := p.OriginURL(ctx)
+		switch code {
+		case 128: // get-url exists and failed though origin is there
+			if err == nil {
+				t.Errorf("exit 128 with origin = %q and no error", got)
+			}
+		case 129: // no get-url: read the URL another way
+			if err != nil || got != "https://example.com/x.git" {
+				t.Errorf("exit 129 with origin = %q, %v", got, err)
+			}
+		}
+	}
+}
+
+func TestOriginURLRewritesInsteadOf(t *testing.T) {
+	dir := newRepo(t)
+	runGit(t, dir, "config", "url.https://example.com/.insteadOf", "ex:")
+	runGit(t, dir, "remote", "add", "origin", "ex:x.git")
+	if got, err := (Probe{Root: dir}).OriginURL(context.Background()); err != nil || got != "https://example.com/x.git" {
+		t.Fatalf("OriginURL = %q, %v", got, err)
+	}
+}
+
 // TestTypedProbesReportFailures pins that a timeout or an unexpected exit
 // of each command the typed probes run is an error, never "no origin",
 // "detached HEAD" or "no default branch".
@@ -756,6 +806,7 @@ func TestTypedProbesReportFailures(t *testing.T) {
 	failures := map[string]func() error{
 		"timeout":  func() error { return fmt.Errorf("git: %w", context.DeadlineExceeded) },
 		"exit 129": func() error { return exitError(t, 129) },
+		"exit 128": func() error { return exitError(t, 128) },
 		"exit 2":   func() error { return exitError(t, 2) },
 		"exit 1":   func() error { return exitError(t, 1) },
 	}
@@ -765,7 +816,8 @@ func TestTypedProbesReportFailures(t *testing.T) {
 		expect []string // the failures that must stay errors
 		call   func(Probe, context.Context) (string, error)
 	}{
-		{"origin", []string{"remote", "get-url"}, []string{"timeout", "exit 129", "exit 1"}, Probe.OriginURL},
+		{"origin", []string{"remote", "get-url"}, []string{"timeout", "exit 128", "exit 1"}, Probe.OriginURL},
+		{"origin list", []string{"remote"}, []string{"timeout", "exit 129", "exit 128", "exit 1"}, Probe.OriginURL},
 		{"branch", []string{"symbolic-ref", "HEAD"}, []string{"timeout", "exit 129", "exit 2"}, Probe.CurrentBranch},
 		{"origin HEAD", []string{"symbolic-ref", "refs/remotes/origin/HEAD"}, []string{"timeout", "exit 129", "exit 2"}, Probe.DefaultBranchName},
 		{"local main", []string{"rev-parse", "refs/heads/main"}, []string{"timeout", "exit 129", "exit 2"}, Probe.DefaultBranchName},

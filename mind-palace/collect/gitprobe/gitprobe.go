@@ -114,9 +114,17 @@ func (p Probe) DefaultBranch(ctx context.Context) string {
 	return gitinfo.DefaultBranchWith(ctx, p.run)
 }
 
-// OriginURL is the URL of the "origin" remote (`remote get-url origin`),
-// and "" with no error when there is no such remote. Every other failure,
-// a timeout included, is an error: it says nothing about the remote.
+// OriginURL is the URL of the "origin" remote (`remote get-url origin`,
+// with url.*.insteadOf applied), and "" with no error when there is no such
+// remote. Every other failure, a timeout included, is an error: it says
+// nothing about the remote.
+//
+// get-url exits 2 for a missing remote only since git 2.30; older git
+// exits 128 as it does for any fatal error, and git before 2.7 has no
+// get-url and exits 129 with its usage. So when get-url fails otherwise,
+// the remote names `git remote` lists decide: origin is missing when it is
+// not among them. When it is there and git has no get-url, `ls-remote
+// --get-url` reads its URL with the same rewriting.
 func (p Probe) OriginURL(ctx context.Context) (string, error) {
 	out, err := p.run(ctx, "remote", "get-url", "origin")
 	switch {
@@ -124,8 +132,24 @@ func (p Probe) OriginURL(ctx context.Context) (string, error) {
 		return strings.TrimSpace(out), nil
 	case exitedWith(err, 2): // "No such remote"
 		return "", nil
+	case !exited(err): // a timeout, or git did not run
+		return "", p.typedErr(ctx, err)
 	}
-	return "", p.typedErr(ctx, err)
+	names, listErr := p.run(ctx, "remote")
+	if listErr != nil {
+		return "", p.typedErr(ctx, listErr)
+	}
+	if !containsAny(strings.Fields(names), "origin") {
+		return "", nil
+	}
+	if !exitedWith(err, 129) {
+		return "", p.typedErr(ctx, err)
+	}
+	out, err = p.run(ctx, "ls-remote", "--get-url", "origin")
+	if err != nil {
+		return "", p.typedErr(ctx, err)
+	}
+	return strings.TrimSpace(out), nil
 }
 
 // CurrentBranch is the checked-out branch (`symbolic-ref --quiet HEAD`
@@ -181,6 +205,13 @@ func (p Probe) DefaultBranchName(ctx context.Context) (string, error) {
 func exitedWith(err error, code int) bool {
 	var exit *exec.ExitError
 	return errors.As(err, &exit) && !isContextErr(err) && exit.ExitCode() == code
+}
+
+// exited reports whether git ran and exited non-zero, as opposed to running
+// out of time or failing to start.
+func exited(err error) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && !isContextErr(err)
 }
 
 // Log is `git log --oneline -n <n> <ref>`, or "" when git fails. ref is
