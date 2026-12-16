@@ -564,7 +564,18 @@ func TestTemplatesAndData(t *testing.T) {
 	}
 }
 
-func TestRenderUserTemplateKeepsTheCompactBundleAndIgnoresTheRepository(t *testing.T) {
+func writeUserTemplate(t *testing.T, c *Collector, name, body string) {
+	t.Helper()
+	dir := filepath.Join(c.ConfigDir, "context-templates")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name+".tmpl"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCollectChosenKeepsTheCompactBundleAndIgnoresTheRepository(t *testing.T) {
 	root := repo(t)
 	c := collector(t, root)
 	mem := &fakeMemory{notes: []MemoryNote{{Kind: "memory-pinned", Text: "pinned"}}}
@@ -574,25 +585,102 @@ func TestRenderUserTemplateKeepsTheCompactBundleAndIgnoresTheRepository(t *testi
 	if err := os.MkdirAll(repoDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(repoDir, "prime.tmpl"), []byte("REPOSITORY PRIME"), 0o644); err != nil {
-		t.Fatal(err)
+	for _, n := range []string{"prime", "onlyhere"} {
+		if err := os.WriteFile(filepath.Join(repoDir, n+".tmpl"), []byte("REPOSITORY"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	res, err := c.RenderUserTemplate(context.Background(), "work", Options{Compact: true})
-	if err != nil || !strings.Contains(res.Text, "branch: ") {
-		t.Fatalf("work: %q, %v", res.Text, err)
+	got := c.CollectChosen(context.Background(), "work", Options{Compact: true})
+	if got.Note != "" || !strings.Contains(got.Result.Text, "branch: ") {
+		t.Fatalf("work: %+v", got)
 	}
 	if !mem.compact {
 		t.Error("a compacted session must ask for the compact bundle with any template")
 	}
-	res, err = c.RenderUserTemplate(context.Background(), "prime", Options{})
-	if err != nil || strings.Contains(res.Text, "REPOSITORY PRIME") || !strings.Contains(res.Text, "=== BRANCH ===") {
-		t.Errorf("prime: %q, %v", res.Text, err)
+	got = c.CollectChosen(context.Background(), "prime", Options{})
+	if got.Note != "" || strings.Contains(got.Result.Text, "REPOSITORY") || !strings.Contains(got.Result.Text, "=== BRANCH ===") {
+		t.Errorf("prime: %+v", got)
 	}
-	// A name only the repository has is not found.
-	if err := os.WriteFile(filepath.Join(repoDir, "onlyhere.tmpl"), []byte("X"), 0o644); err != nil {
-		t.Fatal(err)
+	got = c.CollectChosen(context.Background(), "onlyhere", Options{})
+	if !strings.Contains(got.Note, "(not-found)") || strings.Contains(got.Result.Text, "REPOSITORY") {
+		t.Errorf("a repository-only template must not be rendered: %+v", got)
 	}
-	if _, err := c.RenderUserTemplate(context.Background(), "onlyhere", Options{}); err == nil {
-		t.Error("a repository-only template must not be rendered")
+}
+
+func TestCollectChosenFallbackNamesTheClass(t *testing.T) {
+	root := repo(t)
+	c := collector(t, root)
+	c.ConfigDir = t.TempDir()
+	writeUserTemplate(t, c, "broken", "{{if}}")
+	writeUserTemplate(t, c, "badfront", "---\nmaxChars: -1\n---\nx")
+	writeUserTemplate(t, c, "failing", "{{.Git.Branch.Nope}}")
+	writeUserTemplate(t, c, "blank", "  \n ")
+	want := c.CollectResult(context.Background(), Options{}).Report.String()
+	for name, class := range map[string]string{
+		"nothere": NotFound, "broken": ParseError, "badfront": ParseError, "failing": RenderError, "blank": Empty,
+	} {
+		got := c.CollectChosen(context.Background(), name, Options{})
+		wantNote := `note: template "` + name + `" not used (` + class + `); showing the built-in report`
+		if got.Note != wantNote {
+			t.Errorf("%s: note %q, want %q", name, got.Note, wantNote)
+		}
+		if got.Result.Text != want {
+			t.Errorf("%s: not the built-in report:\n%s", name, got.Result.Text)
+		}
+	}
+}
+
+// A template that outlives its budget gives the real built-in report, not
+// the report of sources that the expired budget turned into sentinels.
+func TestCollectChosenTimeoutFallsBackToTheRealReport(t *testing.T) {
+	root := repo(t)
+	want := collector(t, root).CollectResult(context.Background(), Options{}).Report.String()
+	c := collector(t, root)
+	c.ConfigDir = t.TempDir()
+	writeUserTemplate(t, c, "slow", "{{.Git.Branch}}")
+	c.Budget = time.Nanosecond
+	start := time.Now()
+	got := c.CollectChosen(context.Background(), "slow", Options{})
+	if !strings.Contains(got.Note, "(timeout)") {
+		t.Errorf("note = %q", got.Note)
+	}
+	if got.Result.Text != want {
+		t.Errorf("fallback differs from the built-in report:\n got %q\nwant %q", got.Result.Text, want)
+	}
+	if strings.Contains(got.Result.Text, "[FALLBACK") {
+		t.Errorf("the all-sentinel report: %q", got.Result.Text)
+	}
+	if d := time.Since(start); d > c.Budget*2+FallbackBound+2*time.Second {
+		t.Errorf("took %v", d)
+	}
+}
+
+type slowRunner struct {
+	collect.Runner
+	delay time.Duration
+}
+
+func (r slowRunner) Run(ctx context.Context, dir, name string, args ...string) (string, error) {
+	if slices.Contains(args, "log") {
+		select {
+		case <-time.After(r.delay):
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	return r.Runner.Run(ctx, dir, name, args...)
+}
+
+// A template that cannot be loaded has collected nothing, so the built-in
+// report still has the whole budget, not the short one of a late failure.
+func TestCollectChosenLoadFailureKeepsTheWholeBudget(t *testing.T) {
+	root := repo(t)
+	c := collector(t, root)
+	c.ConfigDir = t.TempDir()
+	c.Budget = 10 * time.Second
+	c.Git = &gitprobe.Probe{Root: root, Runner: slowRunner{Runner: collect.ExecRunner{Timeout: 5 * time.Second}, delay: FallbackBound + 300*time.Millisecond}}
+	got := c.CollectChosen(context.Background(), "nothere", Options{})
+	if log := sectionMap(t, got.Result.Report)["LOG:HEAD"]; !strings.HasSuffix(log, " first") {
+		t.Errorf("LOG:HEAD = %q", log)
 	}
 }

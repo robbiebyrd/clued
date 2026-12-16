@@ -733,6 +733,9 @@ func execute(ctx context.Context, tpl *template.Template, root map[string]any, b
 		text string
 		err  error
 	}
+	if err := ctx.Err(); err != nil {
+		return "", fmt.Errorf("render: %w", err)
+	}
 	done := make(chan outcome, 1)
 	go func() {
 		buf := limitedBuffer{unbounded: !bounded}

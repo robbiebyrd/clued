@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxtmpl"
 	"github.com/robbiebyrd/clued/mind-palace/session"
@@ -393,21 +394,35 @@ func TestHookPrimeEnvOverridesTheConfigTemplate(t *testing.T) {
 
 func TestHookPrimeFallsBackToTheBuiltInReport(t *testing.T) {
 	cases := map[string]struct {
-		name string
-		tmpl map[string]string
+		name, class string
+		tmpl        map[string]string
+		args        []string
 	}{
-		"missing":  {"nothere", nil},
-		"unparsed": {"broken", map[string]string{"broken": "{{if}}"}},
-		"failing":  {"failing", map[string]string{"failing": "{{.Git.Branch.Nope}}"}},
-		"bad name": {"../x", nil},
+		"missing":  {"nothere", "not-found", nil, nil},
+		"unparsed": {"broken", "parse-error", map[string]string{"broken": "{{if}}"}, nil},
+		"failing":  {"failing", "render-error", map[string]string{"failing": "{{.Git.Branch.Nope}}"}, nil},
+		"empty":    {"blank", "empty", map[string]string{"blank": " \n"}, nil},
+		"late":     {"slow", "timeout", map[string]string{"slow": "{{.Git.Branch}}"}, []string{"--budget", "1ns"}},
 	}
 	for label, c := range cases {
 		t.Run(label, func(t *testing.T) {
-			got := primeHookContext(t, "startup", `{"primeTemplate":"`+c.name+`"}`, c.tmpl)
+			got := primeHookContext(t, "startup", `{"primeTemplate":"`+c.name+`"}`, c.tmpl, c.args...)
+			note := `note: template "` + c.name + `" not used (` + c.class + `); showing the built-in report`
+			lines := strings.SplitN(got, "\n", 3)
+			if len(lines) < 3 || !strings.HasPrefix(lines[0], "clued prime report for ") || lines[1] != note || lines[2] != "\n"+strings.TrimPrefix(lines[2], "\n") {
+				t.Errorf("want the note right under the header line, got %q", got)
+			}
 			if !strings.Contains(got, "=== BRANCH ===") || !strings.Contains(got, "=== MEMORY ===") || strings.Contains(got, "REPOSITORY PRIME") {
 				t.Errorf("want the built-in report, got %q", got)
 			}
 		})
+	}
+}
+
+func TestHookPrimeInvalidNameMeansPrimeWithoutANote(t *testing.T) {
+	got := primeHookContext(t, "startup", `{"primeTemplate":"../x"}`, nil)
+	if strings.Contains(got, "note:") || !strings.Contains(got, "=== BRANCH ===") {
+		t.Errorf("got %q", got)
 	}
 }
 
@@ -430,6 +445,24 @@ func TestHookPrimeCapsATemplateText(t *testing.T) {
 	got := primeHookContext(t, "startup", `{"primeTemplate":"big"}`, map[string]string{"big": long}, "--max-chars", "500")
 	if len(got) > 500 || !strings.Contains(got, "(trimmed)") {
 		t.Errorf("additionalContext is %d characters: %q", len(got), got)
+	}
+	for _, unit := range []string{"…", "漢字かな"} {
+		wide := strings.Repeat(unit+unit+unit+"\n", 400)
+		got := primeHookContext(t, "startup", `{"primeTemplate":"big"}`, map[string]string{"big": wide}, "--max-chars", "400")
+		if !utf8.ValidString(got) || len(got) > 400 {
+			t.Errorf("%q: additionalContext is %d bytes, valid %v", unit, len(got), utf8.ValidString(got))
+		}
+	}
+}
+
+func TestCappedTextNeverSplitsACharacter(t *testing.T) {
+	for _, unit := range []string{"…", "漢", "é"} {
+		text := ctxtmpl.Result{Text: strings.Repeat(unit, 200)}
+		for max := 1; max < 60; max++ {
+			if got := cappedText(text, max); !utf8.ValidString(got) {
+				t.Errorf("%q max %d: invalid UTF-8 %q", unit, max, got)
+			}
+		}
 	}
 }
 
