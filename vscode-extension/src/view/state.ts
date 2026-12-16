@@ -26,3 +26,15 @@ export function loadState(store: Store, kind: Kind, showArchivedDefault: boolean
 export function saveState(store: Store, kind: Kind, s: ViewState): PromiseLike<void> {
   return store.update(key(kind), { ...s });
 }
+
+const SESSION_KEY = 'clued.view.session';
+
+/** The session the trees are filtered by, or undefined for all sessions. */
+export function loadSession(store: Store): string | undefined {
+  const v = store.get<unknown>(SESSION_KEY);
+  return typeof v === 'string' && v !== '' ? v : undefined;
+}
+
+export function saveSession(store: Store, id: string | undefined): PromiseLike<void> {
+  return store.update(SESSION_KEY, id);
+}

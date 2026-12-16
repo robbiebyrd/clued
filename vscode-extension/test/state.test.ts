@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { groupFields, loadState, saveState, type Store } from '../src/view/state';
+import { groupFields, loadSession, loadState, saveSession, saveState, type Store } from '../src/view/state';
 
 function memStore(init: Record<string, unknown> = {}): Store & { data: Record<string, unknown> } {
   const data = { ...init };
@@ -34,5 +34,16 @@ describe('view state', () => {
   it('only stories can group by plan', () => {
     expect(groupFields('plan')).toEqual(['none', 'type', 'status', 'priority', 'effort']);
     expect(groupFields('story')).toEqual(['none', 'type', 'status', 'priority', 'effort', 'plan']);
+  });
+
+  it('the selected session round-trips and undefined clears it', async () => {
+    const s = memStore();
+    expect(loadSession(s)).toBeUndefined();
+    await saveSession(s, '352f2a42-91c8-4af2-a448-4a4af0bcfac6');
+    expect(s.data['clued.view.session']).toBe('352f2a42-91c8-4af2-a448-4a4af0bcfac6');
+    expect(loadSession(s)).toBe('352f2a42-91c8-4af2-a448-4a4af0bcfac6');
+    await saveSession(s, undefined);
+    expect(loadSession(s)).toBeUndefined();
+    expect(loadSession(memStore({ 'clued.view.session': 42 }))).toBeUndefined();
   });
 });

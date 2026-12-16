@@ -204,7 +204,10 @@
      "repo": {
       "remote": "https://github.com/robbiebyrd/clued.git"
      }
-    }
+    },
+    "sessions": [
+     "352f2a42-91c8-4af2-a448-4a4af0bcfac6"
+    ]
    }
   },
   {
@@ -317,7 +320,10 @@
        "depends"
       ]
      ]
-    }
+    },
+    "sessions": [
+     "352f2a42-91c8-4af2-a448-4a4af0bcfac6"
+    ]
    }
   }
  ]

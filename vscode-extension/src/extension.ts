@@ -6,15 +6,23 @@ import { CliDataSource, type DataSource } from './cli/dataSource';
 import { locateBinary } from './cli/locate';
 import { advanceStatus, type Ui } from './commands/advanceStatus';
 import { CliError } from './model/parse';
+import type { RepoOrigin, Session } from './model/sessions';
 import { SORT_FIELDS, type Config, type GroupField, type Kind, type SortField, type ViewState } from './model/types';
 import { PreviewPanel } from './preview/panel';
 import { isFile, resolveFile } from './view/files';
 import { DocTreeProvider, type Node } from './view/provider';
 import { Refresher } from './view/refresher';
-import { groupFields, loadState, saveState } from './view/state';
+import { SessionTreeProvider, type SessionNode } from './view/sessions';
+import { groupFields, loadSession, loadState, saveSession, saveState } from './view/state';
 
 const VIEW: Record<Kind, string> = { plan: 'plans', story: 'stories' };
 const KINDS: Kind[] = ['plan', 'story'];
+const EMPTY: Record<Kind, string> = {
+  plan: 'No plans changed in this session.',
+  story: 'No stories changed in this session.',
+};
+/** How often the Sessions view lists the sessions again while it is visible (live states change). */
+export const SESSIONS_REFRESH_MS = 60_000;
 
 const GROUP_LABELS: Record<GroupField, string> = {
   none: 'None',
@@ -51,6 +59,8 @@ export class Controller implements vscode.Disposable {
   readonly views: Record<Kind, vscode.TreeView<Node>>;
   readonly refresher: Refresher;
   readonly output: vscode.OutputChannel;
+  readonly sessions: SessionTreeProvider;
+  readonly sessionsView: vscode.TreeView<SessionNode>;
 
   root: vscode.WorkspaceFolder | undefined;
   ds: DataSource | undefined;
@@ -59,6 +69,16 @@ export class Controller implements vscode.Disposable {
   onLoaded: (() => Promise<void>) | undefined;
   private watchers: vscode.Disposable[] = [];
   private watchedDirs = '';
+  /** The folder's git origin and repository top, looked up once per reset. */
+  private repo: RepoOrigin | undefined;
+  /** The sessions of the last successful list; undefined until one succeeds, or after a failure. */
+  private sessionList: Session[] | undefined;
+  /** The session the user chose (kept in workspace state); undefined for all sessions. */
+  private selected: string | undefined;
+  /** Whether the trees hold the documents of a successful load. */
+  private treesLoaded = false;
+  private timer: ReturnType<typeof setInterval> | undefined;
+  private readonly subscriptions: vscode.Disposable[] = [];
 
   constructor(private readonly context: vscode.ExtensionContext) {
     this.output = vscode.window.createOutputChannel('Clued');
@@ -71,8 +91,23 @@ export class Controller implements vscode.Disposable {
       plan: vscode.window.createTreeView('clued.plans', { treeDataProvider: this.providers.plan, showCollapseAll: true }),
       story: vscode.window.createTreeView('clued.stories', { treeDataProvider: this.providers.story, showCollapseAll: true }),
     };
+    this.sessions = new SessionTreeProvider();
+    this.sessionsView = vscode.window.createTreeView('clued.sessions', { treeDataProvider: this.sessions });
+    this.selected = loadSession(context.workspaceState);
+    this.subscriptions.push(this.sessionsView.onDidChangeVisibility(() => this.schedule()));
     this.refresher = new Refresher(() => this.loadWithProgress());
     this.reset();
+    this.schedule();
+  }
+
+  /** Lists the sessions again every minute while the Sessions view is visible. */
+  private schedule(): void {
+    if (this.sessionsView.visible && !this.timer) {
+      this.timer = setInterval(() => void this.refreshSessions(), SESSIONS_REFRESH_MS);
+    } else if (!this.sessionsView.visible && this.timer) {
+      clearInterval(this.timer);
+      this.timer = undefined;
+    }
   }
 
   /** Picks the folder and the binary again, then reloads. */
@@ -80,6 +115,9 @@ export class Controller implements vscode.Disposable {
     this.root = findRoot();
     this.ds = undefined;
     this.config = undefined;
+    this.repo = undefined;
+    this.sessionList = undefined;
+    this.treesLoaded = false;
     this.unwatch();
     const multi = (vscode.workspace.workspaceFolders?.length ?? 0) > 1;
     for (const k of KINDS) this.views[k].description = multi ? this.root?.name : undefined;
@@ -118,6 +156,7 @@ export class Controller implements vscode.Disposable {
         this.views[k].message = undefined;
         this.providers[k].clear();
       }
+      this.sessions.clear();
       return;
     }
     if (!this.ds) {
@@ -125,19 +164,27 @@ export class Controller implements vscode.Disposable {
         this.views[k].message = 'mind-palace was not found. Set clued.binaryPath.';
         this.providers[k].clear();
       }
+      this.sessions.clear();
       return;
     }
+    // Listed alongside the documents; it never rejects, and its failure only shows in the Sessions view.
+    const sessions = this.fetchSessions();
     try {
       const config = await this.ds.config();
       const [plans, stories] = await Promise.all([
         this.ds.list('plan', { archived: this.providers.plan.state.showArchived }),
         this.ds.list('story', { archived: this.providers.story.state.showArchived }),
       ]);
+      await sessions;
       this.config = config;
       const titles = new Map(plans.map((p) => [p.id, p.title]));
+      // The filter goes on before the data, so the trees never show everything first.
+      for (const k of KINDS) this.providers[k].setFilter(this.filter());
       this.providers.plan.setData(plans, config.plan, titles);
       this.providers.story.setData(stories, config.story, titles);
+      this.treesLoaded = true;
       for (const k of KINDS) this.views[k].message = undefined;
+      this.applySessions();
       this.watch(config);
       // Not awaited: a slow or failing preview never holds up or fails the trees.
       this.onLoaded?.().catch((e: unknown) =>
@@ -147,11 +194,85 @@ export class Controller implements vscode.Disposable {
       const message = e instanceof Error ? e.message : String(e);
       this.output.appendLine(`Load failed: ${message}`);
       if (e instanceof CliError && e.stderr) this.output.appendLine(e.stderr);
+      this.treesLoaded = false;
       for (const k of KINDS) {
         this.views[k].message = undefined;
         this.providers[k].setError(message);
       }
+      await sessions;
+      this.applySessions();
     }
+  }
+
+  /** Lists the repository's sessions; a failure shows in the Sessions view and turns the filter off. */
+  private async fetchSessions(): Promise<void> {
+    const ds = this.ds;
+    if (!ds) return;
+    try {
+      this.repo ??= await ds.origin();
+      this.sessionList = await ds.sessions(this.repo);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.output.appendLine(`Listing sessions failed: ${message}`);
+      if (e instanceof CliError && e.stderr) this.output.appendLine(e.stderr);
+      this.sessionList = undefined;
+      this.sessions.setError(message);
+    }
+  }
+
+  /** The Sessions view's refresh: the sessions only, then the filter, counts and descriptions again. */
+  async refreshSessions(): Promise<void> {
+    await this.fetchSessions();
+    this.applySessions();
+  }
+
+  /**
+   * The session the trees are filtered by: the chosen one while it is
+   * listed. A successful list without it forgets the choice; a failed list
+   * keeps it but filters nothing.
+   */
+  private filter(): string | undefined {
+    const id = this.selected;
+    if (id === undefined || this.sessionList === undefined) return undefined;
+    if (this.sessionList.some((s) => s.id === id)) return id;
+    this.selected = undefined;
+    void saveSession(this.context.workspaceState, undefined);
+    return undefined;
+  }
+
+  /** Applies the chosen session to both trees, their descriptions and empty messages, and the Sessions rows. */
+  private applySessions(): void {
+    const filter = this.filter();
+    for (const k of KINDS) this.providers[k].setFilter(filter);
+    if (this.sessionList && this.root) {
+      const counts = new Map<string, number>();
+      for (const k of KINDS) {
+        for (const d of this.providers[k].documents) {
+          for (const id of new Set(d.sessions)) counts.set(id, (counts.get(id) ?? 0) + 1);
+        }
+      }
+      this.sessions.setData(this.sessionList, {
+        counts,
+        selected: filter,
+        root: this.root.uri.fsPath,
+        top: this.repo?.top ?? this.root.uri.fsPath,
+      });
+    }
+    const session = filter ? this.sessionList?.find((s) => s.id === filter) : undefined;
+    const title = session ? session.title || session.id.slice(0, 8) : undefined;
+    const multi = (vscode.workspace.workspaceFolders?.length ?? 0) > 1;
+    const description = [multi ? this.root?.name : undefined, title].filter((p) => p).join(' · ');
+    for (const k of KINDS) {
+      this.views[k].description = description || undefined;
+      if (this.treesLoaded) this.views[k].message = filter && this.providers[k].isEmpty ? EMPTY[k] : undefined;
+    }
+  }
+
+  /** Filters the trees to one session, or shows everything for undefined; the choice is kept per workspace. */
+  async select(id: string | undefined): Promise<void> {
+    this.selected = id;
+    await saveSession(this.context.workspaceState, id);
+    this.applySessions();
   }
 
   /** Watches both kinds' directories and the config files; set up again when the directories change. */
@@ -185,10 +306,16 @@ export class Controller implements vscode.Disposable {
     const next = { ...p.state, ...change };
     await saveState(this.context.workspaceState, kind, next);
     p.setState(next);
+    this.applySessions();
   }
 
   dispose(): void {
     this.refresher.dispose();
+    if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
+    for (const s of this.subscriptions) s.dispose();
+    this.sessionsView.dispose();
+    this.sessions.dispose();
     this.unwatch();
     for (const k of KINDS) {
       this.views[k].dispose();
@@ -233,6 +360,11 @@ export function activate(context: vscode.ExtensionContext): void {
     });
     register(`clued.${v}.refresh`, () => c.refresher.request());
   }
+
+  register('clued.sessions.refresh', () => c.refreshSessions());
+  register('clued.sessions.select', (node?: SessionNode) =>
+    c.select(node?.type === 'session' ? node.session.id : undefined),
+  );
 
   const preview = new PreviewPanel(c, context.extensionUri);
   context.subscriptions.push(preview);

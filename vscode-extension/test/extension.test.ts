@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -34,6 +34,7 @@ case "$1 $2" in
       *) echo "boom for $3" >&2; exit 1 ;;
     esac ;;
   "plan get") [ -f '${root}/slow' ] && sleep 2; cat '${fixtures}/plan-get.json' ;;
+  "session find") [ -f '${root}/nosessions' ] && { echo "no session store is configured" >&2; exit 1; }; cat '${fixtures}/session-find.json' ;;
   "story set-status") echo '{"error":{"kind":"Conflict","message":"refused for the test"},"ok":false}'; exit 5 ;;
 esac
 `,
@@ -46,8 +47,8 @@ function memento() {
   return { get: (k: string) => data.get(k), update: async (k: string, v: unknown) => void data.set(k, v) };
 }
 
-async function start() {
-  const context = { subscriptions: [] as { dispose(): void }[], workspaceState: memento(), extensionUri: { fsPath: '/ext', scheme: 'file' } };
+async function start(workspaceState = memento()) {
+  const context = { subscriptions: [] as { dispose(): void }[], workspaceState, extensionUri: { fsPath: '/ext', scheme: 'file' } };
   activate(context as never);
   await new Promise((r) => setTimeout(r, 600));
   return context;
@@ -393,6 +394,163 @@ describe('extension', () => {
       } finally {
         rmSync(join(root, 'slow'), { force: true });
       }
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+  });
+
+  describe('sessions', () => {
+    const S1 = '352f2a42-91c8-4af2-a448-4a4af0bcfac6';
+    const S2 = '4cdd0fad-8b1a-49a4-8ee3-ab57ae55774f';
+    const wait = (ms = 600) => new Promise((r) => setTimeout(r, ms));
+    /** Every document id a view shows, across its groups. */
+    const ids = (view: string) => {
+      const p = stub.views.get(view)!.provider;
+      return p
+        .getChildren()
+        .flatMap((n: { type: string; doc?: { id: string } }) => (n.type === 'group' ? p.getChildren(n) : [n]))
+        .map((n: { doc: { id: string } }) => n.doc.id)
+        .sort();
+    };
+    const sessionNode = (id?: string) => {
+      const p = stub.views.get('clued.sessions')!.provider;
+      return p.getChildren().find((n: { type: string; session?: { id: string } }) => (id ? n.session?.id === id : n.type === 'all'));
+    };
+    const select = (id?: string) => stub.commands.get('clued.sessions.select')!(sessionNode(id));
+    const finds = () => (calls().match(/session find/g) ?? []).length;
+
+    it('lists All sessions first, then sessions newest first, by the folder when there is no git origin', async () => {
+      const ctx = await start();
+      expect(labels('clued.sessions')).toEqual([
+        'All sessions',
+        'Clued local-to-remote plan file linking',
+        'VSCode stories and plans extension',
+        '77777777',
+      ]);
+      expect(calls()).toContain(`session find --project-path ^${root.replace(/[.]/g, '\\.')}$ --limit 100 --compact`);
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('rows count the loaded documents each session changed', async () => {
+      const ctx = await start();
+      const p = stub.views.get('clued.sessions')!.provider;
+      expect(p.getTreeItem(sessionNode(S1)).description).toMatch(/ · 4 docs( · |$)/);
+      expect(p.getTreeItem(sessionNode(S2)).description).toMatch(/ · 2 docs( · |$)/);
+      expect(p.getTreeItem(sessionNode('77777777-old')).description).not.toMatch(/doc/);
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('selecting a session filters both trees to its documents, Archived included', async () => {
+      const ctx = await start();
+      await select(S1);
+      expect(ids('clued.stories')).toEqual(['0130-9ob']);
+      expect(ids('clued.plans')).toEqual(['0015-x6g']);
+      const p = stub.views.get('clued.sessions')!.provider;
+      expect(p.getTreeItem(sessionNode(S1)).iconPath.id).toBe('check');
+      expect(p.getTreeItem(sessionNode()).iconPath.id).not.toBe('check');
+      await stub.commands.get('clued.stories.toggleArchived')!();
+      await wait();
+      expect(ids('clued.stories')).toEqual(['0130-9ob', '0202-arc']);
+      expect(labels('clued.stories').at(-1)).toBe('Archived');
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it("the trees' description is the session title, after the folder name in a multi-root workspace", async () => {
+      let ctx = await start();
+      await select(S1);
+      expect(stub.views.get('clued.plans')!.description).toBe('VSCode stories and plans extension');
+      expect(stub.views.get('clued.stories')!.description).toBe('VSCode stories and plans extension');
+      ctx.subscriptions.forEach((s) => s.dispose());
+      stub.folders = [...stub.folders, { name: 'other', uri: { fsPath: tmpdir(), scheme: 'file' } }];
+      const state = memento();
+      await state.update('clued.view.session', S1);
+      ctx = await start(state);
+      expect(stub.views.get('clued.plans')!.description).toBe('repo · VSCode stories and plans extension');
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it("an empty filtered tree says 'No plans changed in this session.' (and stories)", async () => {
+      const ctx = await start();
+      await select(S2);
+      expect(stub.views.get('clued.plans')!.message).toBe('No plans changed in this session.');
+      expect(stub.views.get('clued.stories')!.message).toBeUndefined();
+      await select('77777777-old');
+      expect(stub.views.get('clued.stories')!.message).toBe('No stories changed in this session.');
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('All sessions clears the filter and the description', async () => {
+      const ctx = await start();
+      const all = ids('clued.stories');
+      await select('77777777-old');
+      await select();
+      expect(ids('clued.stories')).toEqual(all);
+      expect(stub.views.get('clued.stories')!.description).toBeUndefined();
+      expect(stub.views.get('clued.plans')!.message).toBeUndefined();
+      expect(stub.views.get('clued.sessions')!.provider.getTreeItem(sessionNode()).iconPath.id).toBe('check');
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('the selection survives a reload and resets to All sessions when the session is no longer listed', async () => {
+      const state = memento();
+      let ctx = await start(state);
+      await select(S1);
+      ctx.subscriptions.forEach((s) => s.dispose());
+      ctx = await start(state);
+      expect(ids('clued.plans')).toEqual(['0015-x6g']);
+      ctx.subscriptions.forEach((s) => s.dispose());
+      await state.update('clued.view.session', 'gone0000-session');
+      ctx = await start(state);
+      expect(ids('clued.plans')).toContain('0013-r1f');
+      expect(state.get('clued.view.session')).toBeUndefined();
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('a failing session find shows its message in Sessions only and leaves the trees unfiltered', async () => {
+      writeFileSync(join(root, 'nosessions'), '');
+      try {
+        const state = memento();
+        await state.update('clued.view.session', S1);
+        const ctx = await start(state);
+        const p = stub.views.get('clued.sessions')!.provider;
+        const [only, ...rest] = p.getChildren();
+        expect(rest).toEqual([]);
+        expect(p.getTreeItem(only).label).toContain('no session store is configured');
+        expect(ids('clued.plans')).toContain('0013-r1f');
+        expect(stub.views.get('clued.plans')!.message).toBeUndefined();
+        expect(state.get('clued.view.session')).toBe(S1);
+        ctx.subscriptions.forEach((s) => s.dispose());
+      } finally {
+        rmSync(join(root, 'nosessions'), { force: true });
+      }
+    });
+
+    it('sessions refresh every 60 s while the view is visible and not while hidden', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      try {
+        const ctx = await start();
+        expect(finds()).toBe(1);
+        vi.advanceTimersByTime(60_000);
+        await wait();
+        expect(finds()).toBe(2);
+        stub.setVisible('clued.sessions', false);
+        vi.advanceTimersByTime(120_000);
+        await wait();
+        expect(finds()).toBe(2);
+        stub.setVisible('clued.sessions', true);
+        vi.advanceTimersByTime(60_000);
+        await wait();
+        expect(finds()).toBe(3);
+        ctx.subscriptions.forEach((s) => s.dispose());
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('the refresh button lists the sessions again', async () => {
+      const ctx = await start();
+      await stub.commands.get('clued.sessions.refresh')!();
+      await wait(100);
+      expect(finds()).toBe(2);
       ctx.subscriptions.forEach((s) => s.dispose());
     });
   });

@@ -76,7 +76,11 @@
        "included"
       ]
      ]
-    }
+    },
+    "sessions": [
+     "4cdd0fad-8b1a-49a4-8ee3-ab57ae55774f",
+     "352f2a42-91c8-4af2-a448-4a4af0bcfac6"
+    ]
    }
   },
   {
@@ -132,7 +136,10 @@
        "included"
       ]
      ]
-    }
+    },
+    "sessions": [
+     "4cdd0fad-8b1a-49a4-8ee3-ab57ae55774f"
+    ]
    }
   },
   {
@@ -288,7 +295,10 @@
        "included"
       ]
      ]
-    }
+    },
+    "sessions": [
+     "352f2a42-91c8-4af2-a448-4a4af0bcfac6"
+    ]
    }
   }
  ]

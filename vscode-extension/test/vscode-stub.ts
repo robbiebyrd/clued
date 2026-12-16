@@ -76,7 +76,13 @@ export const stub = {
   trusted: true,
   settings: {} as Record<string, unknown>,
   commands: new Map<string, Fn>(),
-  views: new Map<string, { provider: any; message?: string; description?: string }>(),
+  views: new Map<string, { provider: any; message?: string; description?: string; visible: boolean; visibility: Fn[] }>(),
+  /** Shows or hides a view, as the user collapsing its section would. */
+  setVisible(id: string, visible: boolean) {
+    const v = this.views.get(id)!;
+    v.visible = visible;
+    for (const l of v.visibility) l({ visible });
+  },
   pick: undefined as undefined | ((items: any[]) => any),
   infos: [] as string[],
   errors: [] as string[],
@@ -175,7 +181,19 @@ const noopEvent = () => disposable;
 export const window = {
   createOutputChannel: () => ({ appendLine: () => undefined, dispose: () => undefined }),
   createTreeView: (id: string, o: { treeDataProvider: unknown }) => {
-    const v = { provider: o.treeDataProvider, message: undefined, description: undefined, dispose: () => undefined };
+    const visibility: Fn[] = [];
+    const v = {
+      provider: o.treeDataProvider,
+      message: undefined,
+      description: undefined,
+      visible: true,
+      visibility,
+      onDidChangeVisibility: (l: Fn) => {
+        visibility.push(l);
+        return disposable;
+      },
+      dispose: () => undefined,
+    };
     stub.views.set(id, v);
     return v;
   },

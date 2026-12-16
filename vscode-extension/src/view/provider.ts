@@ -17,6 +17,7 @@ export class DocTreeProvider implements vscode.TreeDataProvider<Node>, vscode.Di
   private cfg: KindConfig | undefined;
   private planTitles = new Map<string, string>();
   private error: string | undefined;
+  private session: string | undefined;
 
   constructor(
     readonly kind: Kind,
@@ -55,6 +56,18 @@ export class DocTreeProvider implements vscode.TreeDataProvider<Node>, vscode.Di
     this.emitter.fire();
   }
 
+  /** Keeps only the documents the session wrote (front matter `sessions`); undefined shows them all. */
+  setFilter(sessionId: string | undefined): void {
+    if (sessionId === this.session) return;
+    this.session = sessionId;
+    this.emitter.fire();
+  }
+
+  /** Whether the tree shows nothing: no error row, no group and no document. */
+  get isEmpty(): boolean {
+    return this.getChildren().length === 0;
+  }
+
   setState(state: ViewState): void {
     this.state = state;
     this.emitter.fire();
@@ -66,7 +79,9 @@ export class DocTreeProvider implements vscode.TreeDataProvider<Node>, vscode.Di
     }
     if (this.error !== undefined) return [{ type: 'error', message: this.error }];
     if (!this.cfg) return [];
-    return buildGroups(this.docs, this.state, this.cfg, this.planTitles).flatMap((group): Node[] =>
+    const session = this.session;
+    const docs = session === undefined ? this.docs : this.docs.filter((d) => d.sessions.includes(session));
+    return buildGroups(docs, this.state, this.cfg, this.planTitles).flatMap((group): Node[] =>
       group.key === ALL
         ? group.docs.map((doc) => ({ type: 'doc', doc, groupKey: ALL }))
         : [{ type: 'group', group }],

@@ -44,6 +44,10 @@
         {
           "id": "clued.stories",
           "name": "Stories"
+        },
+        {
+          "id": "clued.sessions",
+          "name": "Sessions"
         }
       ]
     },
@@ -55,6 +59,10 @@
       {
         "view": "clued.stories",
         "contents": "No plans or stories in this workspace."
+      },
+      {
+        "view": "clued.sessions",
+        "contents": "No sessions captured for this repository."
       }
     ],
     "commands": [
@@ -134,6 +142,17 @@
         "title": "Open as Text",
         "category": "Clued",
         "icon": "$(go-to-file)"
+      },
+      {
+        "command": "clued.sessions.refresh",
+        "title": "Refresh",
+        "category": "Clued Sessions",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "clued.sessions.select",
+        "title": "Show Session",
+        "category": "Clued Sessions"
       }
     ],
     "menus": {
@@ -187,6 +206,11 @@
           "command": "clued.stories.refresh",
           "when": "view == clued.stories",
           "group": "navigation@5"
+        },
+        {
+          "command": "clued.sessions.refresh",
+          "when": "view == clued.sessions",
+          "group": "navigation@1"
         }
       ],
       "commandPalette": [
@@ -200,6 +224,10 @@
         },
         {
           "command": "clued.openText",
+          "when": "false"
+        },
+        {
+          "command": "clued.sessions.select",
           "when": "false"
         }
       ],
