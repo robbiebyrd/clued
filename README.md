@@ -769,8 +769,10 @@ one groups by type, status, priority or effort (stories also by plan), sorts
 by any front matter field, shows archived documents in a separate Archived
 group on request, and moves a document to one of its workflow's next
 statuses. A click on a row opens a formatted preview with the front matter
-as a header, and Open as Text opens the Markdown file. It reads and writes
-through the `mind-palace` CLI. See
+as a header, and Open as Text opens the Markdown file. A Sessions section
+lists the repository's Claude Code sessions, and choosing one narrows both
+sections to the documents it wrote (the `sessions` front matter field). It
+reads and writes through the `mind-palace` CLI. See
 [vscode-extension/README.md](vscode-extension/README.md) to build and
 install it.
 

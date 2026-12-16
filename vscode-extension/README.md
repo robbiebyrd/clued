@@ -4,8 +4,8 @@ A sidebar for the plans and stories that
 [mind-palace](../README.md#plans-and-stories) keeps in a repository, so you
 can see each document's status without opening its file.
 
-The **Clued** activity-bar container holds two sections, **Plans** and
-**Stories**. Each row shows the title with a coloured status icon, and the
+The **Clued** activity-bar container holds three sections, **Plans**,
+**Stories** and **Sessions**. Each row shows the title with a coloured status icon, and the
 id, priority and effort beside it. Hover a row for every other field, and
 click it to open a formatted preview of the document.
 
@@ -28,6 +28,31 @@ which statuses the workflow allows next for that document, shows them in a
 dropdown, and applies the one you pick. The service can still refuse a move,
 for example completing a story with an open acceptance criterion. Its
 message is shown, and nothing changes. The extension writes nothing else.
+
+## Sessions
+
+The **Sessions** section lists the Claude Code sessions clued captured for
+this repository: every worktree's, and Claude Code cloud sessions with the
+same git origin. **All sessions** comes first, then the sessions with the
+most recent first. Each row shows the session's title (or the start of its
+id), its live state and when it was last seen (`working · now`,
+`waiting · 8m`, `ended · 2d`), how many of the listed plans and stories it
+changed, and the folder it ran in when that is not this one. Hover a row for
+the id, start time, model, folder and pull request.
+
+Click a session to narrow Plans and Stories to the documents it created or
+changed, Archived included; the session's title then shows beside each
+section's name. **All sessions** shows everything again. The choice is kept
+per workspace, and goes back to All sessions when the session is no longer
+listed. The list refreshes with the rest of the panel, with its own Refresh
+button, and every minute while the section is open.
+
+A document records the sessions that wrote it in its `sessions` front
+matter field, which mind-palace fills from the release that added it on:
+writes made earlier, and status moves made from VSCode, are not credited to
+any session, so an older session shows empty sections. If the sessions
+cannot be listed (no session store configured, the server is down) the
+message shows in this section only, and Plans and Stories stay unfiltered.
 
 ## The preview
 
@@ -79,9 +104,13 @@ yet.
 ## How it gets its data
 
 Every read and every status change runs the `mind-palace` CLI (`plan list`,
-`story list`, `config`, `get`, `transitions`, `set-status`) in the workspace
-folder, so the repository's `mind-palace.config.yaml` applies; the only
-other read is the preview's first look at a document's own file. The binary is
+`story list`, `config`, `get`, `transitions`, `set-status`, `session find`)
+in the workspace folder, so the repository's `mind-palace.config.yaml`
+applies; the other reads are the preview's first look at a document's own
+file and `git remote get-url origin` and `git rev-parse --git-common-dir`,
+which say whose sessions to list. The CLI runs without
+`CLAUDE_CODE_SESSION_ID` in its environment, so nothing VSCode writes is
+credited to a session. The binary is
 the first of these that exists:
 
 1. The `clued.binaryPath` setting. It must be an absolute path, and it can
@@ -133,9 +162,9 @@ a change without installing, open `vscode-extension/` in VSCode and start
 
 | Path | What it is |
 |---|---|
-| `src/model/` | Parsing the CLI's JSON, sorting, grouping and the text of each row; no VSCode imports |
+| `src/model/` | Parsing the CLI's JSON, sorting, grouping, the text of each row and of each session (`sessions.ts`); no VSCode imports |
 | `src/cli/` | Finding the binary, running it without a shell, and the `DataSource` over its commands |
-| `src/view/` | Per-section state, the debounced refresh, file paths and the tree provider |
+| `src/view/` | Per-section state, the debounced refresh, file paths and the tree providers (`provider.ts` for plans and stories, `sessions.ts` for sessions) |
 | `src/preview/` | The preview: the header model and link rules (`header.ts`, `links.ts`), the page HTML (`page.ts`) and the webview panel (`panel.ts`) |
 | `media/preview.css`, `media/preview.js` | The page's stylesheet, from theme variables only, and its one script, which posts clicks to the extension |
 | `src/commands/advanceStatus.ts` | The Advance Status flow |
