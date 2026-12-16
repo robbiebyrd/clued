@@ -44,10 +44,21 @@ type outcome struct {
 // unknown names are skipped. Sources run side by side. A source that could
 // not be collected yields an unavailable value that holds no data.
 func (e *Engine) Resolve(ctx context.Context, names []string) map[string]ctxdata.Value {
-	now := e.Now
-	if now == nil {
-		now = time.Now
+	// A cache that cannot be written is skipped: the render has its values.
+	values, _ := e.resolve(ctx, names)
+	return values
+}
+
+func (e *Engine) now() func() time.Time {
+	if e.Now != nil {
+		return e.Now
 	}
+	return time.Now
+}
+
+// resolve is Resolve with the error of caching what was collected.
+func (e *Engine) resolve(ctx context.Context, names []string) (map[string]ctxdata.Value, error) {
+	now := e.now()
 	if e.Budget > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, e.Budget)
@@ -96,8 +107,7 @@ func (e *Engine) Resolve(ctx context.Context, names []string) map[string]ctxdata
 			}
 		}
 	}
-	e.write(collected)
-	return out
+	return out, e.write(collected)
 }
 
 // sourceContext bounds ctx by the source's own timeout.
@@ -231,20 +241,30 @@ func errorText(err error) string {
 }
 
 // write stores the collected entries in one update. A cache that stays
-// locked or cannot be written is skipped: the render already has its values.
-func (e *Engine) write(entries map[string]ctxcache.Entry) {
+// locked is skipped: a later collection stores them.
+func (e *Engine) write(entries map[string]ctxcache.Entry) error {
 	if e.CachePath == "" || len(entries) == 0 {
-		return
+		return nil
 	}
+	err := updateCache(e.CachePath, func(f *ctxcache.File) {
+		for name, en := range entries {
+			f.Entries[name] = en
+		}
+	})
+	if errors.Is(err, ctxcache.ErrLocked) {
+		return nil
+	}
+	return err
+}
+
+// updateCache is ctxcache.Update, tried again while another writer holds the
+// file.
+func updateCache(path string, fn func(*ctxcache.File)) (err error) {
 	for try := 0; try < cacheWriteTries; try++ {
-		err := ctxcache.Update(e.CachePath, func(f *ctxcache.File) {
-			for name, en := range entries {
-				f.Entries[name] = en
-			}
-		})
-		if !errors.Is(err, ctxcache.ErrLocked) {
-			return
+		if err = ctxcache.Update(path, fn); !errors.Is(err, ctxcache.ErrLocked) {
+			return err
 		}
 		time.Sleep(cacheWriteWait)
 	}
+	return err
 }

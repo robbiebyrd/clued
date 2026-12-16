@@ -357,6 +357,12 @@ func (c *Collector) Data(ctx context.Context, o Options) map[string]ctxdata.Valu
 	return c.engine(reg, c.budget()).Resolve(ctx, names)
 }
 
+// Warm collects ahead of a render the sources worth it whose cached
+// collection is stale, bounded by ctx. It does nothing without a ConfigDir.
+func (c *Collector) Warm(ctx context.Context) error {
+	return c.engine(c.registry(Options{}), 0).Warm(ctx)
+}
+
 // render resolves the sources t uses within budget and fills t with them.
 // Every registered field is passed, so none reads as a source this binary
 // does not know; those t does not use are empty and switched off. The

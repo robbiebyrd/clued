@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/robbiebyrd/clued/mind-palace/collect/prime"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/catchup"
 	"github.com/robbiebyrd/clued/mind-palace/session/codesync"
@@ -30,6 +31,9 @@ const otelBudget = 3 * time.Second
 // catch-up and the WAL flush share it, and whatever is left when it ends is
 // retried by the next hook.
 const relayBudget = 5 * time.Second
+
+// warmBudget caps the warming of the context cache, the relay's last step.
+const warmBudget = 2 * time.Second
 
 // relayLogName is the file under the config directory that keeps one line
 // per failed relay run.
@@ -53,7 +57,10 @@ files to the server's code store for the events that change them
 (SessionStart, SessionEnd, PostToolUse of Write, Edit, MultiEdit,
 NotebookEdit and Bash, FileChanged, Stop, SubagentStop, CwdChanged,
 WorktreeCreate, WorktreeRemove), last and with what is left of the
-budget, at most 3 s. Everything shares a 5 s budget. The command prints nothing
+budget, at most 3 s. Last of all, for SessionStart, UserPromptSubmit,
+PostToolUse, CwdChanged, FileChanged and Stop, it collects the stale parts of
+the project's context cache with what is left, at most 2 s. Everything shares
+a 5 s budget. The command prints nothing
 and exits 0 whatever happened: a failed insert is buffered in the WAL, a
 failed catch-up resumes from the same place next time, and every failure is
 one line in relay.log next to the config file. In local mode (no server
@@ -149,8 +156,10 @@ func (a *App) relay(parent context.Context) {
 		}
 		cancel()
 	}
-	// Code sync runs last, with what is left of the budget.
+	// Code sync, then cache warming, run last, with what is left of the
+	// budget.
 	a.relayCodeSync(ctx, cfg, configDir, event, problems)
+	a.relayWarm(ctx, event, problems)
 	if msg := problems.String(); msg != "" {
 		log.write(fmt.Sprintf("%s session=%s: %s", name, sid, msg))
 	}
@@ -192,6 +201,31 @@ func (a *App) relayCodeSync(ctx context.Context, cfg session.Config, configDir s
 	}
 	if err != nil {
 		problems.add("code sync: " + err.Error())
+	}
+}
+
+// relayWarm keeps the context cache of the event's project warm within what
+// is left of the relay's budget, capped at warmBudget. Its failures are
+// problems of the run.
+func (a *App) relayWarm(ctx context.Context, event session.Doc, problems *problems) {
+	root, ok := session.WarmRoot(event)
+	if !ok || ctx.Err() != nil {
+		return // nothing to warm, or spent: the next event picks it up
+	}
+	root = filepath.Clean(root)
+	if !filepath.IsAbs(root) {
+		return
+	}
+	if info, err := os.Stat(root); err != nil || !info.IsDir() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, warmBudget)
+	defer cancel()
+	// Plans and stories are never cached, so their store is not opened.
+	collector, closeAll := a.primeCollector(ctx, root, prime.Options{NoDocs: true})
+	defer closeAll()
+	if err := collector.Warm(ctx); err != nil {
+		problems.add("context warm: " + err.Error())
 	}
 }
 
