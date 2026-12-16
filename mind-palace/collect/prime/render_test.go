@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -630,28 +631,111 @@ func TestCollectChosenFallbackNamesTheClass(t *testing.T) {
 	}
 }
 
-// A template that outlives its budget gives the real built-in report, not
-// the report of sources that the expired budget turned into sentinels.
-func TestCollectChosenTimeoutFallsBackToTheRealReport(t *testing.T) {
+// slowTemplate spins without printing until the render gives it up.
+const slowTemplate = "{{.Git.Branch}}{{range 300000000}}{{end}}"
+
+// A template that outlives the budget gives the built-in report over what
+// was collected within it: a source that did not make it keeps its own
+// sentinel and is not collected again.
+func TestCollectChosenTimeoutKeepsTheSentinelsOfTheBudget(t *testing.T) {
 	root := repo(t)
-	want := collector(t, root).CollectResult(context.Background(), Options{}).Report.String()
+	full := collector(t, root).CollectResult(context.Background(), Options{}).Report.String()
 	c := collector(t, root)
 	c.ConfigDir = t.TempDir()
-	writeUserTemplate(t, c, "slow", "{{.Git.Branch}}")
+	writeUserTemplate(t, c, "slow", slowTemplate)
 	c.Budget = time.Nanosecond
-	start := time.Now()
-	got := c.CollectChosen(context.Background(), "slow", Options{})
+	ctx, cancel := context.WithTimeout(context.Background(), c.Budget)
+	defer cancel()
+	got := c.CollectChosen(ctx, "slow", Options{})
 	if !strings.Contains(got.Note, "(timeout)") {
 		t.Errorf("note = %q", got.Note)
 	}
-	if got.Result.Text != want {
-		t.Errorf("fallback differs from the built-in report:\n got %q\nwant %q", got.Result.Text, want)
+	m := sectionMap(t, got.Result.Report)
+	for _, name := range primeSections {
+		if name != "LOG:base" && m[name] == "" {
+			t.Errorf("section %s is missing: %q", name, got.Result.Text)
+		}
 	}
-	if strings.Contains(got.Result.Text, "[FALLBACK") {
-		t.Errorf("the all-sentinel report: %q", got.Result.Text)
+	if m["BRANCH"] != "[FALLBACK: BRANCH]" || got.Result.Text == full {
+		t.Errorf("sources were collected again after the budget: %q", got.Result.Text)
 	}
-	if d := time.Since(start); d > c.Budget*2+FallbackBound+2*time.Second {
-		t.Errorf("took %v", d)
+}
+
+// The hook's budget bounds the whole report, also when a source hangs and
+// the chosen template then fails slowly.
+func TestCollectChosenWallTimeIsBoundedByTheBudget(t *testing.T) {
+	root := repo(t)
+	c := collector(t, root)
+	c.ConfigDir = t.TempDir()
+	writeUserTemplate(t, c, "slow", slowTemplate)
+	c.Budget = 4 * time.Second
+	c.Git = &gitprobe.Probe{Root: root, Runner: slowRunner{Runner: collect.ExecRunner{Timeout: 30 * time.Second}, delay: 30 * time.Second}}
+	ctx, cancel := context.WithTimeout(context.Background(), c.Budget)
+	defer cancel()
+	start := time.Now()
+	got := c.CollectChosen(ctx, "slow", Options{})
+	// B + B/2 is the margin for a loaded machine; a second budget for the
+	// render or the fallback would pass it.
+	if d, max := time.Since(start), c.Budget+c.Budget/2+renderFloor; d >= max {
+		t.Errorf("took %v, want under %v", d, max)
+	}
+	if !strings.Contains(got.Note, "(timeout)") || !strings.Contains(got.Result.Text, "=== BRANCH ===") {
+		t.Errorf("got %q: %q", got.Note, got.Result.Text)
+	}
+}
+
+type countingRunner struct {
+	mu    sync.Mutex
+	calls map[string]int
+}
+
+func (r *countingRunner) Run(_ context.Context, _ string, name string, args ...string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls[name+" "+strings.Join(args, " ")]++
+	return "", errors.New("gh is down")
+}
+
+type failingMemory struct{ calls atomic.Int32 }
+
+func (m *failingMemory) Bundle(context.Context, string, int, bool) ([]MemoryNote, error) {
+	m.calls.Add(1)
+	return nil, errors.New("store is down")
+}
+
+// However the chosen template ends, each source is collected once: an
+// unavailable one is not retried for the built-in report.
+func TestCollectChosenCollectsEachSourceOnce(t *testing.T) {
+	root := repo(t)
+	for name, body := range map[string]string{
+		"fails":   "{{.PR.Meta.State}}{{len .Memory.Items}}{{.Git.Branch.Nope}}",
+		"nothere": "",
+		"empty":   "---\nhandlesUnavailable: true\n---\n{{if false}}{{.PR.Meta.State}}{{len .Memory.Items}}{{end}}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := collector(t, root)
+			c.ConfigDir = t.TempDir()
+			if body != "" {
+				writeUserTemplate(t, c, name, body)
+			}
+			gh, mem := &countingRunner{calls: map[string]int{}}, &failingMemory{}
+			c.GH = &ghprobe.Probe{Root: root, Runner: gh}
+			c.Memory = mem
+			if got := c.CollectChosen(context.Background(), name, Options{}); got.Note == "" {
+				t.Fatalf("no fallback: %q", got.Result.Text)
+			}
+			if n := mem.calls.Load(); n != 1 {
+				t.Errorf("memory was asked %d times", n)
+			}
+			if len(gh.calls) == 0 {
+				t.Error("gh was never asked")
+			}
+			for call, n := range gh.calls {
+				if n != 1 {
+					t.Errorf("%q ran %d times", call, n)
+				}
+			}
+		})
 	}
 }
 

@@ -402,7 +402,7 @@ func TestHookPrimeFallsBackToTheBuiltInReport(t *testing.T) {
 		"unparsed": {"broken", "parse-error", map[string]string{"broken": "{{if}}"}, nil},
 		"failing":  {"failing", "render-error", map[string]string{"failing": "{{.Git.Branch.Nope}}"}, nil},
 		"empty":    {"blank", "empty", map[string]string{"blank": " \n"}, nil},
-		"late":     {"slow", "timeout", map[string]string{"slow": "{{.Git.Branch}}"}, []string{"--budget", "1ns"}},
+		"late":     {"slow", "timeout", map[string]string{"slow": "{{.Git.Branch}}{{range 300000000}}{{end}}"}, []string{"--budget", "500ms"}},
 	}
 	for label, c := range cases {
 		t.Run(label, func(t *testing.T) {

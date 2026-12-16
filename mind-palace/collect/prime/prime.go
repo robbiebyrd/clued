@@ -3,6 +3,7 @@ package prime
 import (
 	"context"
 	"errors"
+	"maps"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -144,10 +145,13 @@ const (
 	Empty       = "empty"
 )
 
-// FallbackBound is the time the built-in report may take once a chosen
-// template failed to render: the attempt may have used the whole budget,
-// and the report is still owed.
+// FallbackBound is the time the built-in report may take to render once a
+// chosen template was not used.
 const FallbackBound = time.Second
+
+// renderFloor is the least a chosen template gets to render, however little
+// of the budget its sources left.
+const renderFloor = 250 * time.Millisecond
 
 // Chosen is the report of a chosen template, or the built-in one when that
 // template was not used. Note is then a line saying so; it holds the
@@ -176,57 +180,92 @@ func failure(err error, rendering bool) string {
 // read, because the session start must not run what a checkout holds. It
 // is CollectResult for a chosen template, bounded by the collector's budget
 // and not by the template's. A template that is missing, does not parse,
-// fails or renders nothing gives the built-in report over the sources the
-// attempt already collected (only those the report needs on top are
-// collected, within FallbackBound; a template that does not load has
-// collected nothing, and the report gets the whole budget), with a Note.
+// fails or renders nothing gives the built-in report, with a Note.
+//
+// The sources of both are collected together, once, within the budget and
+// ctx; the built-in report shows what that gave. The chosen template renders
+// in what is left of ctx (renderFloor at least), so the whole call ends
+// about one budget after it began.
 func (c *Collector) CollectChosen(ctx context.Context, name string, opts Options) Chosen {
-	var data map[string]ctxdata.Value
-	class := ""
+	reg := c.registry(opts)
+	fields := make([]string, len(reg))
+	for i, s := range reg {
+		fields[i] = s.Field
+	}
+	var used map[string]bool
 	t, err := c.userLoader().Load(name)
+	if err == nil {
+		used, err = usedFields(t, fields)
+	}
+	class := ""
 	if err != nil {
 		class = failure(err, false)
-	} else {
-		var res ctxtmpl.Result
-		if data, err = c.resolve(ctx, t, opts, c.budget(), nil); err != nil {
-			class = failure(err, false)
-		} else if res, err = c.fill(ctx, t, data, nil, 0, c.budget()); err != nil {
+	}
+	builtin, berr := builtinPrime()
+	want := map[string]bool{}
+	if berr == nil {
+		var own map[string]bool
+		if own, berr = usedFields(builtin, fields); berr == nil {
+			maps.Copy(want, own)
+		}
+	}
+	maps.Copy(want, used)
+	data := c.collect(ctx, reg, want, c.budget())
+
+	if class == "" {
+		res, err := c.fill(ctx, t, only(reg, data, used), nil, 0, c.renderBound(ctx))
+		switch {
+		case err != nil:
 			class = failure(err, true)
-		} else if strings.TrimSpace(res.Text) == "" {
+		case strings.TrimSpace(res.Text) == "":
 			class = Empty
-		} else {
+		default:
 			return Chosen{Result: res}
 		}
 	}
-	note := "note: template " + strconv.Quote(name) + " not used (" + class + "); showing the built-in report"
-	res := c.builtinOver(context.WithoutCancel(ctx), opts, data)
-	return Chosen{Result: res, Note: note}
-}
-
-// builtinOver renders the built-in prime template over data, collecting
-// what it still lacks within FallbackBound; with no data at all (the chosen
-// template never loaded) this is the only collection, and has the whole
-// budget. Without the template it prints each section's fallback.
-func (c *Collector) builtinOver(ctx context.Context, opts Options, data map[string]ctxdata.Value) ctxtmpl.Result {
-	t, err := builtinPrime()
 	var res ctxtmpl.Result
-	bound := FallbackBound
-	if data == nil {
-		bound = c.budget()
+	if berr == nil {
+		res, berr = c.fill(ctx, builtin, data, nil, 0, FallbackBound)
 	}
-	if err == nil {
-		if data, err = c.resolve(ctx, t, opts, bound, data); err == nil {
-			res, err = c.fill(ctx, t, data, nil, 0, bound)
-		}
-	}
-	if err != nil {
+	if berr != nil {
 		var r collect.Report
-		for _, name := range primeSections {
-			r.Sections = append(r.Sections, collect.Section{Name: name, Body: collect.Fallback(name, nil)})
+		for _, section := range primeSections {
+			r.Sections = append(r.Sections, collect.Section{Name: section, Body: collect.Fallback(section, nil)})
 		}
 		res = ctxtmpl.Result{Report: r, Text: r.String()}
 	}
-	return res
+	note := "note: template " + strconv.Quote(name) + " not used (" + class + "); showing the built-in report"
+	return Chosen{Result: res, Note: note}
+}
+
+// renderBound is what is left until ctx's deadline, between renderFloor and
+// the budget.
+func (c *Collector) renderBound(ctx context.Context) time.Duration {
+	bound := c.budget()
+	if deadline, ok := ctx.Deadline(); ok {
+		bound = min(bound, time.Until(deadline))
+	}
+	return max(bound, renderFloor)
+}
+
+// only is data with every field outside used switched off, as a template
+// that does not use them gets it.
+func only(reg ctxsource.Registry, data map[string]ctxdata.Value, used map[string]bool) map[string]ctxdata.Value {
+	out := make(map[string]ctxdata.Value, len(reg))
+	for _, s := range reg {
+		if used[s.Field] {
+			out[s.Field] = data[s.Field]
+		} else {
+			out[s.Field] = disabled(s)
+		}
+	}
+	return out
+}
+
+func disabled(s ctxsource.Source) ctxdata.Value {
+	v := s.New()
+	v.Info().State = ctxdata.Disabled
+	return v
 }
 
 func (c *Collector) userLoader() ctxtmpl.Loader {
@@ -300,20 +339,6 @@ func (c *Collector) Data(ctx context.Context, o Options) map[string]ctxdata.Valu
 // template runs after the sources, with a budget of its own, so a render
 // whose sources ran out of time still prints their sentinels.
 func (c *Collector) render(ctx context.Context, t *ctxtmpl.Template, o Options, vars map[string]string, maxChars int, budget time.Duration) (ctxtmpl.Result, map[string]ctxdata.Value, error) {
-	data, err := c.resolve(ctx, t, o, budget, nil)
-	if err != nil {
-		return ctxtmpl.Result{}, nil, err
-	}
-	res, err := c.fill(ctx, t, data, vars, maxChars, budget)
-	return res, data, err
-}
-
-// resolve collects the sources t uses within budget. A source that have
-// already holds fresh is not collected again (one that came out unavailable
-// is, since the budget that failed it may be gone); the rest of the
-// registered fields are switched off, so none reads as a source this
-// binary does not know.
-func (c *Collector) resolve(ctx context.Context, t *ctxtmpl.Template, o Options, budget time.Duration, have map[string]ctxdata.Value) (map[string]ctxdata.Value, error) {
 	reg := c.registry(o)
 	fields := make([]string, len(reg))
 	for i, s := range reg {
@@ -321,31 +346,30 @@ func (c *Collector) resolve(ctx context.Context, t *ctxtmpl.Template, o Options,
 	}
 	used, err := usedFields(t, fields)
 	if err != nil {
-		return nil, err
+		return ctxtmpl.Result{}, nil, err
 	}
+	data := c.collect(ctx, reg, used, budget)
+	res, err := c.fill(ctx, t, data, vars, maxChars, budget)
+	return res, data, err
+}
+
+// collect resolves the sources of the used fields within budget and switches
+// off the rest of the registered ones, so none reads as a source this binary
+// does not know.
+func (c *Collector) collect(ctx context.Context, reg ctxsource.Registry, used map[string]bool, budget time.Duration) map[string]ctxdata.Value {
 	var names []string
 	for _, s := range reg {
-		if v := have[s.Field]; used[s.Field] && (v == nil || v.Info().State != ctxdata.Fresh) {
+		if used[s.Field] {
 			names = append(names, s.Name)
 		}
 	}
 	data := c.engine(reg, budget).Resolve(ctx, names)
-	if data == nil {
-		data = map[string]ctxdata.Value{}
-	}
-	for f, v := range have {
-		if _, ok := data[f]; !ok {
-			data[f] = v
-		}
-	}
 	for _, s := range reg {
 		if _, ok := data[s.Field]; !ok {
-			v := s.New()
-			v.Info().State = ctxdata.Disabled
-			data[s.Field] = v
+			data[s.Field] = disabled(s)
 		}
 	}
-	return data, nil
+	return data
 }
 
 // fill renders t over data. The template runs with a budget of its own, so
