@@ -357,6 +357,19 @@ func (c *Collector) Data(ctx context.Context, o Options) map[string]ctxdata.Valu
 	return c.engine(reg, c.budget()).Resolve(ctx, names)
 }
 
+// Refresh collects every source Data would, none from the cache, and
+// caches what can be cached.
+func (c *Collector) Refresh(ctx context.Context, o Options) {
+	reg := c.registry(o)
+	names := make([]string, len(reg))
+	for i, s := range reg {
+		names[i] = s.Name
+	}
+	e := c.engine(reg, c.budget())
+	e.Refresh = true
+	e.Resolve(ctx, names)
+}
+
 // Warm collects ahead of a render the sources worth it whose cached
 // collection is stale, bounded by ctx. It does nothing without a ConfigDir.
 func (c *Collector) Warm(ctx context.Context) error {

@@ -482,3 +482,23 @@ func TestValueIsNotCachedWhenTheSecondFingerprintFails(t *testing.T) {
 		t.Error("cached although the state could not be read after collecting")
 	}
 }
+
+func TestRefreshCollectsOverAUsableEntryAndCachesTheResult(t *testing.T) {
+	f := newFake("x")
+	e := engine(t, newClock(), f)
+	e.Resolve(context.Background(), []string{"x"})
+	_ = ctxcache.Update(e.CachePath, func(cf *ctxcache.File) {
+		en := cf.Entries["x"]
+		en.Data = []byte(`{"State": "fresh", "Text": "wrong"}`)
+		cf.Entries["x"] = en
+	})
+	e.Refresh = true
+	b := e.Resolve(context.Background(), []string{"x"})["Fx"].(*ctxdata.Build)
+	if f.calls.Load() != 2 || b.Text != "x" {
+		t.Fatalf("calls=%d value=%+v", f.calls.Load(), b)
+	}
+	e.Refresh = false
+	if b := e.Resolve(context.Background(), []string{"x"})["Fx"].(*ctxdata.Build); f.calls.Load() != 2 || b.Text != "x" {
+		t.Errorf("after refresh: calls=%d value=%+v", f.calls.Load(), b)
+	}
+}

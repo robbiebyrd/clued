@@ -258,6 +258,43 @@ func TestContextRenderRefreshWritesTheCache(t *testing.T) {
 	}
 }
 
+// TestContextRenderRefreshReplacesAWrongCachedValue plants a value under a
+// fingerprint that still holds: render serves it, refresh collects again.
+func TestContextRenderRefreshReplacesAWrongCachedValue(t *testing.T) {
+	e := newRenderEnv(t)
+	e.run(t, "refresh")
+	path := ctxcache.PathFor(e.cfgDir, e.root)
+	err := ctxcache.Update(path, func(f *ctxcache.File) {
+		en := f.Entries["git"]
+		var v map[string]any
+		if err := json.Unmarshal(en.Data, &v); err != nil {
+			t.Fatal(err)
+		}
+		v["Branch"] = "wrong"
+		en.Data, _ = json.Marshal(v)
+		f.Entries["git"] = en
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	branch := func() string {
+		var data map[string]struct{ Branch string }
+		if err := json.Unmarshal([]byte(e.run(t, "data").stdout), &data); err != nil {
+			t.Fatal(err)
+		}
+		return data["Git"].Branch
+	}
+	if got := branch(); got != "wrong" {
+		t.Fatalf("the planted value is not served: Branch = %q", got)
+	}
+	if got := answerOf(t, e.run(t, "refresh")); got != "refreshed" {
+		t.Errorf("refresh = %q", got)
+	}
+	if got := branch(); got != "main" {
+		t.Errorf("after refresh Branch = %q, want main", got)
+	}
+}
+
 func TestContextConfigPathIsMadeAbsolute(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)

@@ -20,7 +20,7 @@ read has no data in the render, never an old value.
 |---|---|
 | `context render <template>` | Prints the filled template |
 | `context templates` | Lists the template files: name, layer, description, or why a file is ignored |
-| `context refresh` | Collects what is stale and caches what can be cached |
+| `context refresh` | Collects every source again, cached values ignored, and caches what can be cached |
 | `context data` | Prints every source as one JSON object, to see what a template can read |
 
 All take `--root dir` (default: the working directory) and `--config file`
@@ -208,8 +208,8 @@ Within a maximum age a change can go unseen:
 - A file rewritten with the same size within one timestamp tick of the file
   system is not noticed.
 
-`context refresh` follows the same rules: it collects what is stale, not what
-is still within its age.
+`context refresh` collects every source again, whatever the cache holds, and
+caches the new values: run it when a value looks wrong.
 
 Use `{{age .Memory.CollectedAt}}` to show how old a value is.
 

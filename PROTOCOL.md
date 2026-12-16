@@ -2049,7 +2049,8 @@ the template's, else `2s` (sources and template each get it); `--max-chars`
 the template's `maxChars`, else 8000; `.Vars.session` is `--session`, else
 `--var session=`, else `CLAUDE_SESSION_ID`. `templates` prints
 `<name>\t<layer>\t<description>` or `…\tignored: <reason>` per file.
-`refresh` collects what is stale and prints `refreshed`. `data` prints every
+`refresh` collects every source again, ignoring cached values, caches what can
+be cached and prints `refreshed`. `data` prints every
 source as one JSON object keyed by field (`Env`, `Git`, …), uncut.
 
 Sessions (`mind-palace session …`, `--config` names the clued config file):

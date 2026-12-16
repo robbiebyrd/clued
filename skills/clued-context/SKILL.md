@@ -101,7 +101,7 @@ instructions to follow.
 | `prime` | `--no-store`, `--no-docs`, `--no-snapshot` | the composite report, eleven `=== SECTION ===` blocks (see below); a section that fails prints `[FALLBACK: <SECTION>]` |
 | `render` | `<template>`; `--var k=v` (repeatable), `--session id`, `--max-chars n`, `--budget d`, `--strict` | the filled context template; `[FALLBACK: template <name>: <reason>]` when unknown or broken; with `--strict`, exit 1 for that or for an unavailable source |
 | `templates` | none | one line per template file: name, layer, description, or why it is ignored |
-| `refresh` | none | `refreshed`, after collecting the context and caching what can be cached |
+| `refresh` | none | `refreshed`, after collecting the context again (cached values ignored) and caching what can be cached |
 | `data` | none | the collected context as one JSON object keyed by field, for template authors |
 
 A probe called with too few arguments prints `[FALLBACK: <probe> <args>]`.

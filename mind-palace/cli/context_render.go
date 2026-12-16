@@ -96,12 +96,12 @@ func (a *App) templatesCmd() *cobra.Command {
 }
 
 func (a *App) refreshCmd() *cobra.Command {
-	return a.probe("refresh", "Collect the context now and cache what can be cached", 0, func(ctx context.Context, _ []string) string {
+	return a.probe("refresh", "Collect the context now, cached values ignored, and cache what can be cached", 0, func(ctx context.Context, _ []string) string {
 		// Plans and stories are asked for on every render, never cached.
 		opts := prime.Options{NoDocs: true}
 		collector, closeAll := a.primeCollector(ctx, a.contextRoot(), opts)
 		defer closeAll()
-		collector.Data(ctx, opts)
+		collector.Refresh(ctx, opts)
 		return "refreshed"
 	})
 }

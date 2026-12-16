@@ -30,6 +30,9 @@ type Engine struct {
 	// ends is abandoned and reported unavailable. 0 is no bound.
 	Budget time.Duration
 	Now    func() time.Time // nil is time.Now
+	// Refresh collects every source, cached or not, and caches what it
+	// collected as usual.
+	Refresh bool
 }
 
 type outcome struct {
@@ -149,7 +152,7 @@ func (e *Engine) resolveOne(ctx context.Context, s Source, cache ctxcache.File, 
 		}
 		if !ok {
 			cacheable = false
-		} else if v, hit := fromCache(s, cache, o.sum, now()); hit {
+		} else if v, hit := fromCache(s, cache, o.sum, now()); hit && !e.Refresh {
 			o.value, o.cached = v, true
 			return o
 		}
