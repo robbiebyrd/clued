@@ -730,7 +730,9 @@ to warm from the event. It reads the event's `transcript_path` only when it
 is an existing regular file named `<session_id>.jsonl` under `projectsDir`,
 symlinks resolved, and warms the `cwd` of the newest complete line of that
 transcript that has one (only its last 1 MiB is read): a directory Claude
-Code recorded the user working in. An event naming no such transcript, or
+Code recorded the user working in. It reads one transcript per session at a
+time and at most 4 at once; an event that comes meanwhile waits, the latest
+of a session replacing an older one, and at most 64 sessions wait. An event naming no such transcript, or
 one with no absolute `cwd` there, warms nothing. As defence in depth the
 directory must also
 

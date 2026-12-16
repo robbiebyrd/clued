@@ -129,3 +129,29 @@ func BenchmarkParseFrontMatter(b *testing.B) {
 		}
 	}
 }
+
+// TestParseFrontMatterWhereReEncodingChangedTheValue pins the two shapes
+// where decoding front matter as written differs from the migrating path,
+// whose yaml.v3 re-encoding changed the value: the value read is the one
+// the YAML says.
+func TestParseFrontMatterWhereReEncodingChangedTheValue(t *testing.T) {
+	// A folded scalar keeps the line break before a more-indented line
+	// (YAML 1.2, example 8.10); re-encoded it gained an empty line.
+	folded := "title: >\n  a\n    b\n"
+	if fm, err := ParseFrontMatter(folded); err != nil || fm.Title != "a\n  b\n" {
+		t.Errorf("folded title = %q, %v; want %q", fm.Title, err, "a\n  b\n")
+	}
+	if fm, _ := migratingParse(folded); fm.Title != "a\n\n  b\n" {
+		t.Errorf("the re-encoded folded title is now %q", fm.Title)
+	}
+	// An empty explicit key is a null key, which is ignored as "~:" is;
+	// re-encoded it became the unknown string key "".
+	for _, raw := range []string{"? \nid: 0001-abc\n", "~: \nid: 0001-abc\n"} {
+		if fm, err := ParseFrontMatter(raw); err != nil || fm.ID != "0001-abc" {
+			t.Errorf("%q: id %q, %v", raw, fm.ID, err)
+		}
+	}
+	if _, err := migratingParse("? \nid: 0001-abc\n"); err == nil {
+		t.Error("the re-encoded null key now decodes")
+	}
+}

@@ -1627,3 +1627,68 @@ func TestWarmTimerRechecksSymlinks(t *testing.T) {
 	swapped.Store(true)
 	r.stops(t, root)
 }
+
+// TestWarmBoundsTheTranscriptChecks pins that a burst of events checks at
+// most one transcript per session at a time, then once more for the latest
+// event that came meanwhile, and at most maxTranscriptChecks across
+// sessions.
+func TestWarmBoundsTheTranscriptChecks(t *testing.T) {
+	r := newWarmRecorder(false)
+	f := warmFixture(t, r.warm)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseAll := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseAll) // runs before the fixture's shutdown
+	var mu sync.Mutex
+	inside, peak, calls := 0, 0, map[string]int{}
+	f.d.ownedByUser = func(info os.FileInfo) bool {
+		mu.Lock()
+		inside++
+		peak = max(peak, inside)
+		calls[info.Name()]++
+		mu.Unlock()
+		<-release
+		mu.Lock()
+		inside--
+		mu.Unlock()
+		return true
+	}
+	base := t.TempDir()
+	dir := func(i int) string {
+		d := filepath.Join(base, fmt.Sprintf("p%d", i))
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	burst := dir(0)
+	for range 20 {
+		f.send(t, "PostToolUse", "s0", burst)
+	}
+	for i := 1; i <= 3*maxTranscriptChecks; i++ {
+		f.send(t, "PostToolUse", fmt.Sprintf("s%d", i), dir(i))
+	}
+	eventually(t, "checks under way", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return inside >= maxTranscriptChecks
+	})
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	if peak > maxTranscriptChecks || calls["p0"] > 1 {
+		t.Errorf("%d checks at once (at most %d), %d of one session", peak, maxTranscriptChecks, calls["p0"])
+	}
+	mu.Unlock()
+	releaseAll()
+	f.settle()
+	mu.Lock()
+	defer mu.Unlock()
+	// Two checks of the burst's session, each followed by a warm, which
+	// checks the directory again.
+	if calls["p0"] > 4 {
+		t.Errorf("the burst of 20 events made %d checks", calls["p0"])
+	}
+	if got := f.tracked(); len(got) != 3*maxTranscriptChecks+1 {
+		t.Errorf("tracked %d directories, want every session's", len(got))
+	}
+}

@@ -78,8 +78,12 @@ func ParseFrontMatter(raw string) (model.FrontMatter, error) {
 	// Most front matter is in the current layout and decodes strictly as it
 	// stands. A top-level plans key is no field of FrontMatter, so a legacy
 	// list fails this decode, and so does anything invalid: both take the
-	// migrating path below, which gives the same value or error for front
-	// matter that decodes here, at three times the cost.
+	// migrating path below, at three times the cost. For front matter that
+	// decodes here that path gives the same value or error, except where
+	// its re-encoding changes the YAML: a folded scalar with a
+	// more-indented line gains an empty line there ("a\n\n  b\n" for
+	// "a\n  b\n"), and an empty explicit key ("? ", a null key ignored like
+	// "~:") becomes the unknown key "" and fails. Here both read as written.
 	var fm model.FrontMatter
 	dec := yaml.NewDecoder(strings.NewReader(raw))
 	dec.KnownFields(true)

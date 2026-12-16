@@ -96,8 +96,14 @@ type Daemon struct {
 	trustedLink func(os.FileInfo) bool
 	warmRoots   map[string]map[string]time.Time // directory -> session -> last event
 	warming     map[string]struct{}             // directories with a Warm call running
-	checking    map[*warmEvent]struct{}         // events whose paths are being checked
-	ended       []string                        // the sessions that ended last, oldest first
+	// Transcript checks: the latest waiting event per session (oldest
+	// session first), the event being checked per session, and how many
+	// checkers run.
+	pendingChecks map[string]*warmEvent
+	checkOrder    []string
+	checking      map[string]*warmEvent
+	checkers      int
+	ended         []string // the sessions that ended last, oldest first
 }
 
 // New builds a Daemon. Nothing runs until Run (or Handler) is used.
@@ -121,7 +127,8 @@ func New(opts Options) *Daemon {
 	d := &Daemon{
 		opts: opts, log: opts.Logger, ctx: ctx, cancel: cancel, tracked: map[string]struct{}{},
 		now: time.Now, ownedByUser: ownedByCurrentUser, trustedLink: ownedByUserOrRoot,
-		warmRoots: map[string]map[string]time.Time{}, warming: map[string]struct{}{}, checking: map[*warmEvent]struct{}{},
+		warmRoots: map[string]map[string]time.Time{}, warming: map[string]struct{}{},
+		pendingChecks: map[string]*warmEvent{}, checking: map[string]*warmEvent{},
 	}
 	d.ingest = &ingest.Service{
 		Store:     opts.Store,

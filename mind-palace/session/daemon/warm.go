@@ -27,6 +27,11 @@ const (
 	// maxEndedSessions bounds the ended sessions whose late events are
 	// ignored.
 	maxEndedSessions = 256
+	// maxTranscriptChecks bounds the transcripts read at once.
+	maxTranscriptChecks = 4
+	// maxPendingChecks bounds the sessions with an event waiting for its
+	// transcript check.
+	maxPendingChecks = 64
 )
 
 // warmEvent is a hook event on its way to being tracked. overtaken is set
@@ -50,7 +55,9 @@ func warmsOn(name string) bool {
 // noteEvent starts warming the directory of the event's session for the
 // warm timer. SessionEnd ends its session and CwdChanged takes it out of its
 // old directories. It only touches memory, so the hook waits for neither the
-// file system nor Warm: the event is checked in the background.
+// file system nor Warm: the event is checked in the background, one check
+// per session at a time (an event that comes meanwhile waits, the latest
+// replacing an older one) and at most maxTranscriptChecks in all.
 //
 // The directory is the cwd the session's transcript names last, never a path
 // from the event: /event is unauthenticated, so an event can only point at a
@@ -80,16 +87,55 @@ func (d *Daemon) noteEvent(event session.Doc) {
 	}
 	e := &warmEvent{session: sessionID, at: d.now()}
 	e.transcript, _ = event.String("transcript_path")
-	d.checking[e] = struct{}{}
+	// One event per session waits: the latest replaces an older one.
+	if _, waiting := d.pendingChecks[sessionID]; !waiting {
+		if len(d.checkOrder) >= maxPendingChecks {
+			delete(d.pendingChecks, d.checkOrder[0])
+			d.checkOrder = slices.Delete(d.checkOrder, 0, 1)
+		}
+		d.checkOrder = append(d.checkOrder, sessionID)
+	}
+	d.pendingChecks[sessionID] = e
+	start := d.checkers < maxTranscriptChecks
+	if start {
+		d.checkers++
+	}
 	d.mu.Unlock()
 
-	d.background(func() {
+	if start {
+		d.background(d.runChecks)
+	}
+}
+
+// runChecks checks waiting events until none is left that it may take.
+// At most maxTranscriptChecks run, each reading one transcript at a time.
+func (d *Daemon) runChecks() {
+	for e := d.nextCheck(); e != nil; e = d.nextCheck() {
 		root, ok := d.transcriptCwd(e.session, e.transcript)
 		usable := ok && d.usableRoot(root)
 		if d.track(e, root, usable) {
 			d.warmRoot(root)
 		}
-	})
+	}
+}
+
+// nextCheck takes the oldest waiting event whose session has no check under
+// way. With none it returns nil, and the checker stops.
+func (d *Daemon) nextCheck() *warmEvent {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for i, id := range d.checkOrder {
+		if _, busy := d.checking[id]; busy {
+			continue
+		}
+		e := d.pendingChecks[id]
+		delete(d.pendingChecks, id)
+		d.checkOrder = slices.Delete(d.checkOrder, i, i+1)
+		d.checking[id] = e
+		return e
+	}
+	d.checkers--
+	return nil
 }
 
 // track puts a checked event's session in root, its one directory, and
@@ -98,7 +144,7 @@ func (d *Daemon) noteEvent(event session.Doc) {
 func (d *Daemon) track(e *warmEvent, root string, usable bool) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	delete(d.checking, e)
+	delete(d.checking, e.session)
 	if !usable || e.overtaken {
 		return false
 	}
@@ -144,12 +190,14 @@ func (d *Daemon) endWarmSession(sessionID string) {
 }
 
 // leaveRoots takes the session out of every directory, those of events still
-// being checked included. The caller holds d.mu.
+// waiting or being checked included. The caller holds d.mu.
 func (d *Daemon) leaveRoots(sessionID string) {
-	for e := range d.checking {
-		if e.session == sessionID {
-			e.overtaken = true
-		}
+	if e := d.checking[sessionID]; e != nil {
+		e.overtaken = true
+	}
+	if _, waiting := d.pendingChecks[sessionID]; waiting {
+		delete(d.pendingChecks, sessionID)
+		d.checkOrder = slices.DeleteFunc(d.checkOrder, func(id string) bool { return id == sessionID })
 	}
 	for root, sessions := range d.warmRoots {
 		delete(sessions, sessionID)
