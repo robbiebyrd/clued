@@ -128,14 +128,20 @@ func (p Probe) OriginURL(ctx context.Context) (string, error) {
 	return "", p.typedErr(ctx, err)
 }
 
-// CurrentBranch is the checked-out branch (`symbolic-ref --quiet --short
-// HEAD`), and "" with no error on a detached HEAD. Every other failure is
-// an error.
+// CurrentBranch is the checked-out branch (`symbolic-ref --quiet HEAD`
+// without refs/heads/), and "" with no error on a detached HEAD. Every
+// other failure is an error. The full ref is read because --short
+// qualifies a name a tag shares ("heads/<branch>").
 func (p Probe) CurrentBranch(ctx context.Context) (string, error) {
-	out, err := p.run(ctx, "symbolic-ref", "--quiet", "--short", "HEAD")
+	out, err := p.run(ctx, "symbolic-ref", "--quiet", "HEAD")
 	switch {
 	case err == nil:
-		return strings.TrimSpace(out), nil
+		ref := strings.TrimSpace(out)
+		name, ok := strings.CutPrefix(ref, "refs/heads/")
+		if !ok || name == "" {
+			return "", fmt.Errorf("git symbolic-ref HEAD: %q is not a branch", ref)
+		}
+		return name, nil
 	case exitedWith(err, 1): // HEAD is no symbolic ref: detached
 		return "", nil
 	}
@@ -145,12 +151,13 @@ func (p Probe) CurrentBranch(ctx context.Context) (string, error) {
 // DefaultBranchName resolves the default branch as DefaultBranch does (the
 // branch origin/HEAD points at, else a local main or master), and is ""
 // with no error when there is none. A failure to read any of those refs is
-// an error, not "no default branch".
+// an error, not "no default branch". origin/HEAD is read as a full ref for
+// the reason CurrentBranch gives.
 func (p Probe) DefaultBranchName(ctx context.Context) (string, error) {
-	out, err := p.run(ctx, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+	out, err := p.run(ctx, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
 	switch {
 	case err == nil:
-		if name := strings.TrimPrefix(strings.TrimSpace(out), "origin/"); name != "" {
+		if name, ok := strings.CutPrefix(strings.TrimSpace(out), "refs/remotes/origin/"); ok && name != "" {
 			return name, nil
 		}
 	case exitedWith(err, 1): // no origin/HEAD, or not a symbolic ref

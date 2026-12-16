@@ -727,6 +727,25 @@ func TestTypedOriginBranchAndDefaultBranch(t *testing.T) {
 	}
 }
 
+// TestBranchNamesBesideSameNamedTags pins that a tag named like the current
+// branch or like origin's default branch changes neither name: a short ref
+// name would come back qualified ("heads/feat", "remotes/origin/main").
+func TestBranchNamesBesideSameNamedTags(t *testing.T) {
+	ctx := context.Background()
+	dir := newRepoOn(t, "feat")
+	runGit(t, dir, "tag", "feat")
+	runGit(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+	runGit(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	runGit(t, dir, "tag", "origin/main")
+	p := Probe{Root: dir}
+	if got, err := p.CurrentBranch(ctx); err != nil || got != "feat" {
+		t.Errorf("CurrentBranch = %q, %v; want feat", got, err)
+	}
+	if got, err := p.DefaultBranchName(ctx); err != nil || got != "main" {
+		t.Errorf("DefaultBranchName = %q, %v; want main", got, err)
+	}
+}
+
 // TestTypedProbesReportFailures pins that a timeout or an unexpected exit
 // of each command the typed probes run is an error, never "no origin",
 // "detached HEAD" or "no default branch".
