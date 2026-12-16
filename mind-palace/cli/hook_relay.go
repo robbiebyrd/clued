@@ -78,6 +78,13 @@ configured) it does nothing; hooks/event-relay posts to the daemon instead.`,
 // relay runs one relay. It never fails the command: every problem is a
 // line in relay.log.
 func (a *App) relay(parent context.Context) {
+	// A hook never fails: a panic is one line, without its value, which may
+	// hold what was being relayed.
+	defer func() {
+		if recover() != nil {
+			relayLog{path: filepath.Join(filepath.Dir(a.sess.configPath), relayLogName)}.write("panic in hook relay")
+		}
+	}()
 	raw, readErr := io.ReadAll(a.Stdin)
 	cfg := a.sessionConfig()
 	if !cfg.Remote() {

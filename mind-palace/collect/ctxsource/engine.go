@@ -128,9 +128,8 @@ func abandonedErr(parent context.Context) error {
 }
 
 // resolveOne takes the fingerprint, then serves the cache or collects. The
-// fingerprint comes first: a change that lands while collecting then makes
-// the next render collect again instead of vouching for a value that may
-// predate it.
+// fingerprint comes first, so a change that lands while collecting is never
+// vouched for by the sum taken after it.
 func (e *Engine) resolveOne(ctx context.Context, s Source, cache ctxcache.File, now func() time.Time) (o outcome) {
 	sctx, cancel := sourceContext(ctx, s)
 	defer cancel()
@@ -172,7 +171,14 @@ func (e *Engine) resolveOne(ctx context.Context, s Source, cache ctxcache.File, 
 		return o
 	}
 	o.value = v
+	// The value is cached only if the fingerprint still holds: a change while
+	// collecting (a branch switch) would file the new state's data under the
+	// old one's sum, to be served when that state comes back.
 	o.store = cacheable
+	if cacheable && s.Rule.Fingerprint != nil {
+		sum, ok := s.Rule.Fingerprint(sctx)
+		o.store = ok && sum == o.sum
+	}
 	return o
 }
 

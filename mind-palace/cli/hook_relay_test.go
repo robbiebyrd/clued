@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -640,5 +641,30 @@ func TestHookRelayLogsAWarmingFailure(t *testing.T) {
 	}
 	if strings.Contains(lines[0], relayToken) || strings.Contains(lines[0], "# alpha") {
 		t.Errorf("relay.log holds a token or cached content: %s", lines[0])
+	}
+}
+
+// panicReader is a hook input whose read panics.
+type panicReader struct{}
+
+func (panicReader) Read([]byte) (int, error) { panic("PLAN BODY sk-secret") }
+
+func TestHookRelaySurvivesAPanic(t *testing.T) {
+	configPath, _ := relayConfig(t, "http://127.0.0.1:1", relayToken)
+	app := New()
+	var out, errb bytes.Buffer
+	app.Stdout, app.Stderr, app.Stdin = &out, &errb, panicReader{}
+	root := app.Root()
+	root.SetArgs([]string{"hook", "relay", "--config", configPath})
+
+	err := root.Execute()
+	app.close()
+
+	if err != nil || out.Len() != 0 || errb.Len() != 0 {
+		t.Fatalf("relay must exit 0 and print nothing: %v %q %q", err, out.String(), errb.String())
+	}
+	lines := fileLines(t, filepath.Join(filepath.Dir(configPath), "relay.log"))
+	if len(lines) != 1 || !strings.HasSuffix(lines[0], " panic in hook relay") {
+		t.Fatalf("relay.log = %v, want one content-free line", lines)
 	}
 }

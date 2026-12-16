@@ -436,3 +436,49 @@ func TestSwallowedOwnTimeoutIsNotAccepted(t *testing.T) {
 		t.Error("a value collected past the source's timeout was cached")
 	}
 }
+
+func TestValueIsNotCachedWhenTheFingerprintChangesWhileCollecting(t *testing.T) {
+	f := newFake("x")
+	f.collect = func(_ context.Context, n int) (ctxdata.Value, error) {
+		if n == 1 {
+			f.fp.Store("b") // a branch switched under the collection
+		}
+		b := &ctxdata.Build{Text: f.fp.Load().(string)}
+		b.State = ctxdata.Fresh
+		return b, nil
+	}
+	e := engine(t, newClock(), f)
+
+	got := e.Resolve(context.Background(), []string{"x"})["Fx"].(*ctxdata.Build)
+	if got.State != ctxdata.Fresh || got.Text != "b" {
+		t.Errorf("value = %+v, want what was collected", got)
+	}
+	if _, ok := ctxcache.Load(e.CachePath).Entries["x"]; ok {
+		t.Fatal("a value collected across a fingerprint change was cached")
+	}
+
+	f.fp.Store("a") // switched back
+	got = e.Resolve(context.Background(), []string{"x"})["Fx"].(*ctxdata.Build)
+	if f.calls.Load() != 2 || got.Text != "a" {
+		t.Errorf("collected %d times, value %q, want a new collection", f.calls.Load(), got.Text)
+	}
+	if _, ok := ctxcache.Load(e.CachePath).Entries["x"]; !ok {
+		t.Error("a value with a stable fingerprint was not cached")
+	}
+}
+
+func TestValueIsNotCachedWhenTheSecondFingerprintFails(t *testing.T) {
+	f := newFake("x")
+	f.collect = func(context.Context, int) (ctxdata.Value, error) {
+		f.fpOK.Store(false)
+		b := &ctxdata.Build{}
+		b.State = ctxdata.Fresh
+		return b, nil
+	}
+	e := engine(t, newClock(), f)
+
+	e.Resolve(context.Background(), []string{"x"})
+	if _, ok := ctxcache.Load(e.CachePath).Entries["x"]; ok {
+		t.Error("cached although the state could not be read after collecting")
+	}
+}
