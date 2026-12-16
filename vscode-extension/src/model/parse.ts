@@ -66,11 +66,16 @@ const named = (v: unknown): Vocab[] =>
     .map((e) => ({ name: str(e.name), label: str(e.label) || str(e.name) }))
     .filter((e) => e.name !== '');
 
-/** Priorities carry `value` and `labels`; the first label (P0..P5) is the short one. */
+/** Priorities carry `value` and `labels`: the first label (P0..P5) is the short one, the last the long one. */
 const priorities = (v: unknown): Vocab[] =>
   arr(v)
     .filter(isObj)
-    .map((e) => ({ name: str(e.value), label: str(arr(e.labels)[0]) || str(e.value) }))
+    .map((e) => {
+      const labels = arr(e.labels).map(str).filter((l) => l !== '');
+      const vocab: Vocab = { name: str(e.value), label: labels[0] || str(e.value) };
+      if (labels.length > 1) vocab.long = labels[labels.length - 1];
+      return vocab;
+    })
     .filter((e) => e.name !== '');
 
 /** An effort's own name (XS..XL) is already its short label. */

@@ -84,10 +84,11 @@ describe('parseConfig', () => {
   it('parseConfig reads order and labels', () => {
     const cfg = parseConfig(parseEnvelope(fixture('config.json')));
     expect(cfg.story.statuses[3]).toEqual({ name: 'in_progress', label: 'In Progress' });
-    expect(cfg.plan.priorities[2]).toEqual({ name: '2', label: 'P2' });
+    expect(cfg.plan.priorities[2]).toEqual({ name: '2', label: 'P2', long: 'High' });
     expect(cfg.story.types[0]).toEqual({ name: 'bugs', label: 'Bug' });
     expect(cfg.plan.efforts[0]).toEqual({ name: 'XS', label: 'XS' });
     expect(cfg.story.efforts[0]).toEqual({ name: 'XS', label: 'XS' });
+    expect(cfg.plan.priorities[3]?.long).toBe('Medium');
     expect(cfg.plan.dir).toBe('docs/plans');
     expect(cfg.story.dir).toBe('docs/stories');
   });

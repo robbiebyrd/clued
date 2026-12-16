@@ -24,6 +24,8 @@ export interface Doc {
 export interface Vocab {
   name: string;
   label: string;
+  /** The longest form of the label (a priority's last label, e.g. Medium); priorities only. */
+  long?: string;
 }
 
 /** A kind's configured directory and vocabularies, in configured order. */
