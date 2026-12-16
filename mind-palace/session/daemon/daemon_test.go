@@ -919,22 +919,51 @@ func warmFixture(t *testing.T, warm func(context.Context, string)) *fixture {
 	return &fixture{d: d, store: store, srv: srv, logs: logs, tmp: tmp}
 }
 
-// transcript creates the session's transcript under the projects directory.
+// transcript creates the session's transcript under the projects directory
+// unless it exists.
 func (f *fixture) transcript(t *testing.T, sessionID string) string {
 	t.Helper()
 	path := filepath.Join(f.tmp, "projects", "p", sessionID+".jsonl")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, nil, 0o600); err != nil {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
 		t.Fatal(err)
 	}
+	file.Close()
 	return path
 }
 
+// appendLines appends transcript lines, as Claude Code writes them, to the
+// file at path.
+func appendLines(t *testing.T, path string, lines ...map[string]any) {
+	t.Helper()
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	enc := json.NewEncoder(file)
+	for _, line := range lines {
+		if err := enc.Encode(line); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// workIn records in the session's transcript that it works in cwd.
+func (f *fixture) workIn(t *testing.T, sessionID, cwd string) string {
+	t.Helper()
+	path := f.transcript(t, sessionID)
+	appendLines(t, path, map[string]any{"type": "user", "sessionId": sessionID, "cwd": cwd})
+	return path
+}
+
+// send records cwd in the session's transcript and posts the event.
 func (f *fixture) send(t *testing.T, event, sessionID, cwd string) {
 	t.Helper()
-	f.sendDoc(t, map[string]any{"hook_event_name": event, "session_id": sessionID, "cwd": cwd, "transcript_path": f.transcript(t, sessionID)})
+	f.sendDoc(t, map[string]any{"hook_event_name": event, "session_id": sessionID, "cwd": cwd, "transcript_path": f.workIn(t, sessionID, cwd)})
 }
 
 func (f *fixture) sendDoc(t *testing.T, doc map[string]any) {
@@ -1043,10 +1072,106 @@ func TestWarmFollowsANewDirectory(t *testing.T) {
 	f := warmFixture(t, r.warm)
 	root := t.TempDir()
 	f.sendDoc(t, map[string]any{
-		"hook_event_name": "CwdChanged", "session_id": "s1", "cwd": t.TempDir(), "new_cwd": root + "/sub/..",
-		"transcript_path": f.transcript(t, "s1"),
+		"hook_event_name": "CwdChanged", "session_id": "s1", "cwd": t.TempDir(), "new_cwd": root,
+		"transcript_path": f.workIn(t, "s1", root+"/sub/.."),
 	})
 	eventually(t, "the cleaned new directory", func() bool { return r.count(root) == 1 })
+}
+
+// TestWarmTakesTheDirectoryFromTheTranscript pins that the directory warmed
+// is the cwd the session's transcript names last, never one the event's
+// body names: /event is unauthenticated.
+func TestWarmTakesTheDirectoryFromTheTranscript(t *testing.T) {
+	r := newWarmRecorder(false)
+	f := warmFixture(t, r.warm)
+	first, last, named := t.TempDir(), t.TempDir(), t.TempDir()
+	path := f.transcript(t, "s1")
+	appendLines(t, path,
+		map[string]any{"type": "user", "sessionId": "s1", "cwd": first},
+		map[string]any{"type": "assistant", "sessionId": "s1", "cwd": last},
+		map[string]any{"type": "summary", "summary": "no cwd here"},
+	)
+	// A line still being written is not read.
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.WriteString(`{"type":"user","cwd":"` + named); err != nil {
+		t.Fatal(err)
+	}
+	file.Close()
+	for _, event := range []string{"UserPromptSubmit", "CwdChanged"} {
+		f.sendDoc(t, map[string]any{
+			"hook_event_name": event, "session_id": "s1", "cwd": named, "new_cwd": named, "transcript_path": path,
+		})
+	}
+	f.settle()
+	if r.count(last) != 2 || r.count(named) != 0 || r.count(first) != 0 {
+		t.Errorf("warmed %v, want only the transcript's last cwd", r.calls)
+	}
+	if got, want := f.tracked(), (map[string][]string{last: {"s1"}}); !reflect.DeepEqual(got, want) {
+		t.Errorf("tracked = %v, want %v", got, want)
+	}
+}
+
+func TestWarmNeedsACwdInTheTranscript(t *testing.T) {
+	for name, lines := range map[string][]map[string]any{
+		"empty":    nil,
+		"no cwd":   {{"type": "summary", "summary": "s"}},
+		"relative": {{"type": "user", "cwd": "relative/dir"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newWarmRecorder(false)
+			f := warmFixture(t, r.warm)
+			path := f.transcript(t, "s1")
+			appendLines(t, path, lines...)
+			f.sendDoc(t, map[string]any{"hook_event_name": "Stop", "session_id": "s1", "cwd": t.TempDir(), "transcript_path": path})
+			f.expectNothingWarmed(t, r)
+		})
+	}
+}
+
+// TestWarmReadsTheEndOfALongTranscript pins that the cwd is read from the
+// transcript's end, however long the file.
+func TestWarmReadsTheEndOfALongTranscript(t *testing.T) {
+	r := newWarmRecorder(false)
+	f := warmFixture(t, r.warm)
+	old, root := t.TempDir(), t.TempDir()
+	path := f.transcript(t, "s1")
+	filler := strings.Repeat("x", 64<<10)
+	for range 40 {
+		appendLines(t, path, map[string]any{"type": "assistant", "cwd": old, "text": filler})
+	}
+	appendLines(t, path, map[string]any{"type": "user", "cwd": root})
+	f.sendDoc(t, map[string]any{"hook_event_name": "Stop", "session_id": "s1", "transcript_path": path})
+	f.settle()
+	if r.count(root) != 1 || r.count(old) != 0 {
+		t.Errorf("warmed %v", r.calls)
+	}
+}
+
+// TestWarmSessionLeavesTheDirectoryItsTranscriptLeft pins that a session is
+// warmed in one directory, the one its transcript names last: one that
+// still names the old directory after a CwdChanged keeps it until the next
+// event finds the new one.
+func TestWarmSessionLeavesTheDirectoryItsTranscriptLeft(t *testing.T) {
+	r := newWarmRecorder(false)
+	f := warmFixture(t, r.warm)
+	old, next := t.TempDir(), t.TempDir()
+	f.send(t, "Stop", "s1", old)
+	f.settle()
+	f.sendDoc(t, map[string]any{
+		"hook_event_name": "CwdChanged", "session_id": "s1", "cwd": old, "new_cwd": next, "transcript_path": f.transcript(t, "s1"),
+	})
+	f.settle()
+	if got, want := f.tracked(), (map[string][]string{old: {"s1"}}); !reflect.DeepEqual(got, want) {
+		t.Errorf("before the transcript moved: tracked = %v, want %v", got, want)
+	}
+	f.send(t, "PostToolUse", "s1", next)
+	f.settle()
+	if got, want := f.tracked(), (map[string][]string{next: {"s1"}}); !reflect.DeepEqual(got, want) {
+		t.Errorf("after: tracked = %v, want %v", got, want)
+	}
 }
 
 // runWarmDaemon runs a daemon with its periodic loops, a 10 ms warm timer
@@ -1135,7 +1260,7 @@ func TestWarmTrackedRootsAreBounded(t *testing.T) {
 		if err := os.Mkdir(last, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		f.send(t, "Stop", "s1", last)
+		f.send(t, "Stop", fmt.Sprintf("s%d", i), last)
 	}
 	f.settle()
 	if got := f.warmRootCount(); got != maxWarmRoots {
@@ -1234,10 +1359,9 @@ func TestWarmSkipsADirectoryOfAnotherUser(t *testing.T) {
 }
 
 func TestWarmNeedsATranscriptUnderTheProjectsDirectory(t *testing.T) {
+	// The file outside names a usable directory: only its place refuses it.
 	outside := filepath.Join(t.TempDir(), "s1.jsonl")
-	if err := os.WriteFile(outside, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	appendLines(t, outside, map[string]any{"type": "user", "cwd": t.TempDir()})
 	for name, transcript := range map[string]func(projects string) string{
 		"none":     func(string) string { return "" },
 		"relative": func(string) string { return "projects/p/s1.jsonl" },
@@ -1307,7 +1431,7 @@ func TestWarmUnusableDirectoryTakesNoSlot(t *testing.T) {
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		f.send(t, "Stop", "s1", dir)
+		f.send(t, "Stop", fmt.Sprintf("s%d", i), dir)
 	}
 	f.settle()
 	before := f.tracked()
@@ -1316,8 +1440,8 @@ func TestWarmUnusableDirectoryTakesNoSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	f.send(t, "Stop", "s1", filepath.Join(base, "gone"))
-	f.send(t, "Stop", "s1", file)
+	f.send(t, "Stop", "late1", filepath.Join(base, "gone"))
+	f.send(t, "Stop", "late2", file)
 	f.settle()
 
 	if got := f.tracked(); !reflect.DeepEqual(got, before) {
@@ -1332,7 +1456,7 @@ func TestWarmCwdChangeLeavesTheOldDirectory(t *testing.T) {
 	move := func(sessionID, to string) {
 		f.sendDoc(t, map[string]any{
 			"hook_event_name": "CwdChanged", "session_id": sessionID, "cwd": old, "new_cwd": to,
-			"transcript_path": f.transcript(t, sessionID),
+			"transcript_path": f.workIn(t, sessionID, to),
 		})
 		f.settle()
 	}
@@ -1372,7 +1496,7 @@ func TestWarmEventOvertakenWhileBeingChecked(t *testing.T) {
 			<-held
 			f.sendDoc(t, map[string]any{
 				"hook_event_name": name, "session_id": "s1", "cwd": slow, "new_cwd": next,
-				"transcript_path": f.transcript(t, "s1"),
+				"transcript_path": f.workIn(t, "s1", next),
 			})
 			close(release)
 			f.settle()
@@ -1430,9 +1554,10 @@ func TestWarmNeedsATranscriptNamedForTheSession(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := newWarmRecorder(false)
 			f := warmFixture(t, r.warm)
+			dir := t.TempDir()
 			f.sendDoc(t, map[string]any{
-				"hook_event_name": "UserPromptSubmit", "session_id": ids.session, "cwd": t.TempDir(),
-				"transcript_path": f.transcript(t, ids.file),
+				"hook_event_name": "UserPromptSubmit", "session_id": ids.session, "cwd": dir,
+				"transcript_path": f.workIn(t, ids.file, dir),
 			})
 			f.expectNothingWarmed(t, r)
 		})

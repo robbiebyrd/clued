@@ -713,23 +713,29 @@ Warming collects the stale parts ahead of a render (the `clued`, `files`,
 ago. A render checks freshness itself, so warming only saves time.
 
 - **Daemon** (local mode): on `UserPromptSubmit`, `PostToolUse`,
-  `CwdChanged` (the new directory), `FileChanged` and `Stop`, and every 60 s
-  for directories with a session event in the last 30 minutes (at most 64
-  directories; `SessionEnd` drops the session). One warming per directory
-  runs at a time, for at most 2 s. The event is answered before anything is
-  checked or collected.
+  `CwdChanged`, `FileChanged` and `Stop`, the directory the session's
+  transcript names last (below), and every 60 s for directories with a
+  session event in the last 30 minutes (at most 64 directories; a session
+  counts in one directory, the latest its transcript names; `SessionEnd`
+  drops the session). After a `CwdChanged` the session counts in its old
+  directory until an event finds the new one in the transcript, which can
+  lag the hook. One warming per directory runs at a time, for at most 2 s. The
+  event is answered before anything is checked or collected.
 - **`hook relay`** (remote mode): on the same events and `SessionStart`,
   last, within the relay's budget and at most 2 s. No process stays behind.
 
 **What the daemon trusts.** `POST /event` is unauthenticated: any process
-that can reach the loopback port can post one, and the event names the
-directory in which warming runs `git` and the toolchain's version commands.
-The daemon warms a directory only when
+that can reach the loopback port can post one. So the daemon takes no path
+to warm from the event. It reads the event's `transcript_path` only when it
+is an existing regular file named `<session_id>.jsonl` under `projectsDir`,
+symlinks resolved, and warms the `cwd` of the newest complete line of that
+transcript that has one (only its last 1 MiB is read): a directory Claude
+Code recorded the user working in. An event naming no such transcript, or
+one with no absolute `cwd` there, warms nothing. As defence in depth the
+directory must also
 
-- it is absolute, exists, is a directory and belongs to the daemon's user;
-- every symlink on the way to it belongs to that user or to root;
-- the event's `transcript_path` is an existing regular file named
-  `<session_id>.jsonl` under `projectsDir`, symlinks resolved.
+- be absolute, exist, be a directory and belong to the daemon's user;
+- be reached through symlinks that each belong to that user or to root.
 
 On Windows the two ownership checks are not made. Within a directory that
 passes, `git` and the toolchain commands run with that directory's own

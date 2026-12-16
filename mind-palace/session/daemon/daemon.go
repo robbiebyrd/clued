@@ -63,13 +63,13 @@ type Options struct {
 	// last transcript lines.
 	OTel      *otel.Exporter
 	OTelDelay time.Duration
-	// Warm, when set, is called in the background for the directory a hook
-	// event names, and again every WarmInterval (default 60 s) while one of
-	// its sessions is open and had an event in the last 30 minutes. Only a
-	// directory of the daemon's user, reached through no other user's
-	// symlink, is warmed, and only for an event whose transcript is the
-	// session's file under the projects directory. Warm must return when
-	// ctx ends.
+	// Warm, when set, is called in the background for the directory of a
+	// hook event's session, the cwd its transcript (the session's file under
+	// the projects directory) names last, and again every WarmInterval
+	// (default 60 s) while one of its sessions is open and had an event in
+	// the last 30 minutes. Only a directory of the daemon's user, reached
+	// through no other user's symlink, is warmed. Warm must return when ctx
+	// ends.
 	Warm         func(ctx context.Context, root string)
 	WarmInterval time.Duration
 }

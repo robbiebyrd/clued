@@ -743,15 +743,17 @@ func TestSessionDaemonWarmsTheContextCache(t *testing.T) {
 	if err := os.MkdirAll(projects, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	transcript := filepath.Join(projects, "sid-w.jsonl")
-	if err := os.WriteFile(transcript, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	configPath := filepath.Join(t.TempDir(), "config.json")
 	if err := os.WriteFile(configPath, []byte(`{"port":`+port+`}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	root, cachePath := warmProject(t, configPath)
+	// The daemon warms the directory the transcript names.
+	transcript := filepath.Join(projects, "sid-w.jsonl")
+	line := `{"type":"user","sessionId":"sid-w","cwd":` + strconv.Quote(root) + "}\n"
+	if err := os.WriteFile(transcript, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	rc := startCommand(t, "session", "--config", configPath, "daemon", "--addr", addr)
 	waitFor(t, "daemon health", func() bool { return healthy(addr) })
 

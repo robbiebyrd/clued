@@ -1,7 +1,11 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,23 +32,37 @@ const (
 // warmEvent is a hook event on its way to being tracked. overtaken is set
 // when its session ends or changes directory first.
 type warmEvent struct {
-	session, root, transcript string
-	at                        time.Time
-	overtaken                 bool
+	session, transcript string
+	at                  time.Time
+	overtaken           bool
 }
 
-// noteEvent records the directory a hook event names for the warm timer and
-// starts warming it. SessionEnd ends its session and CwdChanged takes it out
-// of its old directories. It only touches memory, so the hook waits for
-// neither the file system nor Warm: the event's paths are checked in the
-// background.
+// warmsOn reports whether a hook event of this name warms its session's
+// directory.
+func warmsOn(name string) bool {
+	switch name {
+	case "SessionStart", "UserPromptSubmit", "PostToolUse", "FileChanged", "Stop", "CwdChanged":
+		return true
+	}
+	return false
+}
+
+// noteEvent starts warming the directory of the event's session for the
+// warm timer. SessionEnd ends its session and CwdChanged takes it out of its
+// old directories. It only touches memory, so the hook waits for neither the
+// file system nor Warm: the event is checked in the background.
+//
+// The directory is the cwd the session's transcript names last, never a path
+// from the event: /event is unauthenticated, so an event can only point at a
+// transcript Claude Code wrote, and the directory warmed is one the user
+// worked in. The transcript can name the new directory of a CwdChanged a
+// little later than the event comes.
 func (d *Daemon) noteEvent(event session.Doc) {
 	if d.opts.Warm == nil {
 		return
 	}
 	sessionID, _ := event.String("session_id")
 	name, _ := event.String("hook_event_name")
-	root, ok := session.WarmRoot(event)
 
 	d.mu.Lock()
 	switch name {
@@ -56,39 +74,55 @@ func (d *Daemon) noteEvent(event session.Doc) {
 	case "SessionStart", "UserPromptSubmit":
 		d.ended = slices.DeleteFunc(d.ended, func(id string) bool { return id == sessionID })
 	}
-	if !ok || slices.Contains(d.ended, sessionID) {
+	if !warmsOn(name) || slices.Contains(d.ended, sessionID) {
 		d.mu.Unlock()
 		return
 	}
-	e := &warmEvent{session: sessionID, root: root, at: d.now()}
+	e := &warmEvent{session: sessionID, at: d.now()}
 	e.transcript, _ = event.String("transcript_path")
 	d.checking[e] = struct{}{}
 	d.mu.Unlock()
 
 	d.background(func() {
-		usable := d.usableRoot(e.root) && d.isTranscript(e.session, e.transcript)
-		if d.track(e, usable) {
-			d.warmRoot(e.root)
+		root, ok := d.transcriptCwd(e.session, e.transcript)
+		usable := ok && d.usableRoot(root)
+		if d.track(e, root, usable) {
+			d.warmRoot(root)
 		}
 	})
 }
 
-// track adds a checked event's session to its directory and reports whether
-// it did: not when the check failed or the event was overtaken.
-func (d *Daemon) track(e *warmEvent, usable bool) bool {
+// track puts a checked event's session in root, its one directory, and
+// reports whether it did: not when the check failed, the event was
+// overtaken, or a later event already put the session elsewhere.
+func (d *Daemon) track(e *warmEvent, root string, usable bool) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	delete(d.checking, e)
 	if !usable || e.overtaken {
 		return false
 	}
-	sessions := d.warmRoots[e.root]
+	for other, sessions := range d.warmRoots {
+		if at, in := sessions[e.session]; in && other != root && at.After(e.at) {
+			return false
+		}
+	}
+	for other, sessions := range d.warmRoots {
+		if other == root {
+			continue
+		}
+		delete(sessions, e.session)
+		if len(sessions) == 0 {
+			delete(d.warmRoots, other)
+		}
+	}
+	sessions := d.warmRoots[root]
 	if sessions == nil {
 		if len(d.warmRoots) >= maxWarmRoots {
 			d.evictOldestRoot()
 		}
 		sessions = map[string]time.Time{}
-		d.warmRoots[e.root] = sessions
+		d.warmRoots[root] = sessions
 	}
 	if e.at.After(sessions[e.session]) {
 		sessions[e.session] = e.at
@@ -129,7 +163,7 @@ func (d *Daemon) leaveRoots(sessionID string) {
 // one that exists, belongs to the daemon's user and is reached through no
 // symlink another user could point elsewhere.
 func (d *Daemon) usableRoot(root string) bool {
-	// The path comes from a hook request.
+	// The path comes from a transcript a hook request named.
 	dir := filepath.Clean(root)
 	if !filepath.IsAbs(dir) || !linksTrusted(dir, d.trustedLink) {
 		return false
@@ -138,30 +172,89 @@ func (d *Daemon) usableRoot(root string) bool {
 	return err == nil && info.IsDir() && d.ownedByUser(info)
 }
 
-// isTranscript reports whether path is named for the session and is an
-// existing regular file under the projects directory once symlinks are
-// resolved on both sides. /event is unauthenticated: this ties an event to a
-// session Claude Code is writing.
-func (d *Daemon) isTranscript(sessionID, path string) bool {
+// maxTranscriptTail bounds what is read of a transcript to find its last
+// cwd.
+const maxTranscriptTail = 1 << 20
+
+// transcriptCwd is the cwd the newest complete line of the session's
+// transcript names, cleaned. The transcript must be named for the session
+// and be an existing regular file under the projects directory once
+// symlinks are resolved on both sides; only its last maxTranscriptTail
+// bytes are read.
+func (d *Daemon) transcriptCwd(sessionID, path string) (string, bool) {
+	// The path comes from a hook request: it is checked here, where the
+	// file is opened.
 	if sessionID == "" || filepath.Base(path) != sessionID+".jsonl" {
-		return false
+		return "", false
 	}
 	projects := d.opts.Config.ProjectsDir
 	resolvedProjects, err := filepath.EvalSymlinks(projects)
 	if err != nil {
-		return false
+		return "", false
 	}
 	path = filepath.Clean(path)
 	if !filepath.IsAbs(path) ||
 		(!strings.HasPrefix(path, projectsPrefix(projects)) && !strings.HasPrefix(path, projectsPrefix(resolvedProjects))) {
-		return false
+		return "", false
 	}
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil || !strings.HasPrefix(resolved, projectsPrefix(resolvedProjects)) {
-		return false
+		return "", false
 	}
-	info, err := os.Stat(resolved)
-	return err == nil && info.Mode().IsRegular()
+	// Stat first: opening a FIFO would wait for a writer.
+	if info, err := os.Stat(resolved); err != nil || !info.Mode().IsRegular() {
+		return "", false
+	}
+	file, err := os.Open(resolved)
+	if err != nil {
+		return "", false
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return "", false
+	}
+	cwd := lastCwd(file, info.Size())
+	if !filepath.IsAbs(cwd) {
+		return "", false
+	}
+	return filepath.Clean(cwd), true
+}
+
+// lastCwd reads the end of a transcript of size bytes and returns the cwd
+// of its newest complete line that has one, or "". A line still being
+// written does not parse and is skipped.
+func lastCwd(file *os.File, size int64) string {
+	from := max(0, size-maxTranscriptTail)
+	buf := make([]byte, size-from)
+	n, err := file.ReadAt(buf, from)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return ""
+	}
+	buf = buf[:n]
+	if from > 0 {
+		// The first line read is cut.
+		i := bytes.IndexByte(buf, '\n')
+		if i < 0 {
+			return ""
+		}
+		buf = buf[i+1:]
+	}
+	for len(buf) > 0 {
+		line := buf
+		if i := bytes.LastIndexByte(buf, '\n'); i >= 0 {
+			line, buf = buf[i+1:], buf[:i]
+		} else {
+			buf = nil
+		}
+		var entry struct {
+			Cwd string `json:"cwd"`
+		}
+		if json.Unmarshal(line, &entry) == nil && entry.Cwd != "" {
+			return entry.Cwd
+		}
+	}
+	return ""
 }
 
 // evictOldestRoot drops the directory whose last event is the oldest. The
@@ -246,7 +339,7 @@ func (d *Daemon) warmRoot(root string) {
 			delete(d.warming, root)
 			d.mu.Unlock()
 		}()
-		// The path comes from a hook request. It is checked again here: the
+		// The path comes from a transcript. It is checked again here: the
 		// timer calls long after the event.
 		dir := filepath.Clean(root)
 		if !filepath.IsAbs(dir) || !d.usableRoot(dir) {
