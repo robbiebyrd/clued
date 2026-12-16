@@ -1,0 +1,2 @@
+{{- section "SESSION"}}
+{{if eq .Session.State "fresh"}}{{sessionBody .Session}}{{else}}{{.Session.Sentinel}}{{end}}

@@ -418,8 +418,11 @@ order may differ from the original file.
 
 **MCP tools.** `find_sessions`, `get_session_context`, `get_full_session`,
 `search_commands`, `search_memory`, `file_history`, `find_errors`, `get_limits`,
-`get_activities`, `get_digest`, `search_transcripts`, `usage`, `read_transcript`, `get_lines`, `restore_session`, `export_session`, `forget_session` and `prime_context`
+`get_activities`, `get_digest`, `search_transcripts`, `usage`, `read_transcript`, `get_lines`, `restore_session`, `export_session`, `forget_session`, `prime_context`
 (the context collector's report for a `cwd`; see `mind-palace context --help`),
+`render_context` (a context template filled for a `cwd`) and
+`list_context_templates` (the templates in effect; see
+`docs/context-templates.md`),
 plus `search_semantic` when the tools are given an embedder
 (`sessionmcp.Tools.Embedder`, `server.CluedOptions.Semantic`): the port is
 `session.Embedder`, `session/embed/voyage` the Voyage AI adapter and

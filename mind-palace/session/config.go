@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -50,6 +51,12 @@ type Config struct {
 	// report to new, resumed, cleared and compacted sessions; unset means
 	// on. CLUED_PRIME_ON_START (a boolean) overrides it.
 	PrimeOnStart *bool `json:"primeOnStart,omitempty"`
+
+	// PrimeTemplate names the context template `hook prime` renders at
+	// session start (a user template of that name replaces a built-in one;
+	// the repository's are never used); unset means "prime".
+	// CLUED_PRIME_TEMPLATE overrides it.
+	PrimeTemplate string `json:"primeTemplate,omitempty"`
 
 	// ModelPrices adds or overrides model prices (US dollars per million
 	// input and output tokens, by model id prefix) for the usage cost
@@ -192,6 +199,22 @@ func userHome() string {
 	return h
 }
 
+// DefaultPrimeTemplate is the built-in template of the session-start report.
+const DefaultPrimeTemplate = "prime"
+
+// templateNameRE is the name rule of context templates (collect/ctxtmpl keeps
+// the same one; a test in cli checks the two agree).
+var templateNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+
+// PrimeTemplateName is the template `hook prime` renders: PrimeTemplate, or
+// "prime" when it is unset or not a valid template name.
+func (c Config) PrimeTemplateName() string {
+	if c.PrimeTemplate == "" || !templateNameRE.MatchString(c.PrimeTemplate) {
+		return DefaultPrimeTemplate
+	}
+	return c.PrimeTemplate
+}
+
 // DefaultConfigPath is ~/.claude/plugins/data/clued/config.json.
 func DefaultConfigPath() string {
 	return filepath.Join(userHome(), ".claude", "plugins", "data", "clued", "config.json")
@@ -263,6 +286,7 @@ func LoadConfig(path string) Config {
 	setFromEnv(&cfg.ServerToken, "CLUED_SERVER_TOKEN")
 	setFromEnv(&cfg.ServerCAFile, "CLUED_SERVER_CA_FILE")
 	setFromEnv(&cfg.ServerKey, "CLUED_SERVER_KEY")
+	setFromEnv(&cfg.PrimeTemplate, "CLUED_PRIME_TEMPLATE")
 	if v := os.Getenv("CLUED_SERVER_INSECURE"); v != "" {
 		if b, err := strconv.ParseBool(v); err == nil {
 			cfg.ServerInsecure = b

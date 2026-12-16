@@ -1,0 +1,7 @@
+{{- section "DIFF-STAT"}}
+{{if eq .Git.State "fresh"}}
+{{- if not .Git.DefaultBranch}}no default branch
+{{- else if .Git.DiffStat}}{{.Git.DiffStat}}
+{{- else}}no diff (on {{.Git.DefaultBranch}}){{end}}
+{{- else if eq .Git.State "disabled"}}{{.Git.Sentinel}}
+{{- else}}[FALLBACK: DIFF-STAT]{{end}}

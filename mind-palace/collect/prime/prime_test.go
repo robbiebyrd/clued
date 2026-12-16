@@ -539,10 +539,19 @@ func TestSlowStoreHitsTheStoreTimeoutNotTheBudget(t *testing.T) {
 	}
 }
 
-func TestPanickingSectionFallsBack(t *testing.T) {
-	name, body := withBudget(context.Background(), "X", func(context.Context) (string, string) { panic("boom") })
-	if name != "X" || body != "[FALLBACK: X]" {
-		t.Errorf("panic → %q %q", name, body)
+// panickingSessions is a SessionSource that panics.
+type panickingSessions struct{}
+
+func (panickingSessions) Current(context.Context, string) (*SessionSnapshot, error) {
+	panic("boom")
+}
+
+func TestPanickingSourceFallsBack(t *testing.T) {
+	c := collector(t, repo(t))
+	c.Sessions = panickingSessions{}
+	m := sectionMap(t, c.Collect(context.Background(), Options{}))
+	if m["SESSION"] != "[FALLBACK: SESSION]" || m["BRANCH"] != "main (clean)" {
+		t.Errorf("SESSION = %q, BRANCH = %q", m["SESSION"], m["BRANCH"])
 	}
 }
 

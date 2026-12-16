@@ -3,17 +3,22 @@
 // a bounded log, a diff stat and a status summary, plus an escape hatch that
 // runs an arbitrary read-only git command through an allowlist.
 //
-// Every probe returns exactly one plain-text answer and never an error:
-// failures map to the sentinels of package collect or to "".
+// The text probes return exactly one plain-text answer and never an error:
+// failures map to the sentinels of package collect or to "". The typed
+// probes (Commits, Changed, DiffStatAgainst) return their failures as errors.
 package gitprobe
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect"
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
 	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
 )
 
@@ -78,7 +83,9 @@ func (p Probe) CommitsSinceTag(ctx context.Context) string {
 	if err != nil || tag == "" {
 		return collect.Unknown
 	}
-	count, err := p.run(ctx, "rev-list", "--count", tag+"..HEAD")
+	// The tag is passed after --end-of-options: a tag named like an option
+	// is never read as one.
+	count, err := p.run(ctx, "rev-list", "--count", "--end-of-options", tag+"..HEAD")
 	if err != nil {
 		return collect.Unknown
 	}
@@ -107,19 +114,121 @@ func (p Probe) DefaultBranch(ctx context.Context) string {
 	return gitinfo.DefaultBranchWith(ctx, p.run)
 }
 
-// Log is `git log --oneline -n <n> <ref>`, or "" when git fails.
+// OriginURL is the URL of the "origin" remote (`remote get-url origin`,
+// with url.*.insteadOf applied), and "" with no error when there is no such
+// remote. Every other failure, a timeout included, is an error: it says
+// nothing about the remote.
+//
+// get-url exits 2 for a missing remote only since git 2.30; older git
+// exits 128 as it does for any fatal error, and git before 2.7 has no
+// get-url and exits 129 with its usage. So when get-url fails otherwise,
+// the remote names `git remote` lists decide: origin is missing when it is
+// not among them. When it is there and git has no get-url, `ls-remote
+// --get-url` reads its URL with the same rewriting.
+func (p Probe) OriginURL(ctx context.Context) (string, error) {
+	out, err := p.run(ctx, "remote", "get-url", "origin")
+	switch {
+	case err == nil:
+		return strings.TrimSpace(out), nil
+	case exitedWith(err, 2): // "No such remote"
+		return "", nil
+	case !exited(err): // a timeout, or git did not run
+		return "", p.typedErr(ctx, err)
+	}
+	names, listErr := p.run(ctx, "remote")
+	if listErr != nil {
+		return "", p.typedErr(ctx, listErr)
+	}
+	if !containsAny(strings.Fields(names), "origin") {
+		return "", nil
+	}
+	if !exitedWith(err, 129) {
+		return "", p.typedErr(ctx, err)
+	}
+	out, err = p.run(ctx, "ls-remote", "--get-url", "origin")
+	if err != nil {
+		return "", p.typedErr(ctx, err)
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// CurrentBranch is the checked-out branch (`symbolic-ref --quiet HEAD`
+// without refs/heads/), and "" with no error on a detached HEAD. Every
+// other failure is an error. The full ref is read because --short
+// qualifies a name a tag shares ("heads/<branch>").
+func (p Probe) CurrentBranch(ctx context.Context) (string, error) {
+	out, err := p.run(ctx, "symbolic-ref", "--quiet", "HEAD")
+	switch {
+	case err == nil:
+		ref := strings.TrimSpace(out)
+		name, ok := strings.CutPrefix(ref, "refs/heads/")
+		if !ok || name == "" {
+			return "", fmt.Errorf("git symbolic-ref HEAD: %q is not a branch", ref)
+		}
+		return name, nil
+	case exitedWith(err, 1): // HEAD is no symbolic ref: detached
+		return "", nil
+	}
+	return "", p.typedErr(ctx, err)
+}
+
+// DefaultBranchName resolves the default branch as DefaultBranch does (the
+// branch origin/HEAD points at, else a local main or master), and is ""
+// with no error when there is none. A failure to read any of those refs is
+// an error, not "no default branch". origin/HEAD is read as a full ref for
+// the reason CurrentBranch gives.
+func (p Probe) DefaultBranchName(ctx context.Context) (string, error) {
+	out, err := p.run(ctx, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
+	switch {
+	case err == nil:
+		if name, ok := strings.CutPrefix(strings.TrimSpace(out), "refs/remotes/origin/"); ok && name != "" {
+			return name, nil
+		}
+	case exitedWith(err, 1): // no origin/HEAD, or not a symbolic ref
+	default:
+		return "", p.typedErr(ctx, err)
+	}
+	for _, name := range []string{"main", "master"} {
+		ok, err := p.HasBranch(ctx, name)
+		if err != nil {
+			return "", err
+		}
+		if ok {
+			return name, nil
+		}
+	}
+	return "", nil
+}
+
+// exitedWith reports whether git ran and exited with code, as opposed to
+// running out of time or failing to start.
+func exitedWith(err error, code int) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && !isContextErr(err) && exit.ExitCode() == code
+}
+
+// exited reports whether git ran and exited non-zero, as opposed to running
+// out of time or failing to start.
+func exited(err error) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && !isContextErr(err)
+}
+
+// Log is `git log --oneline -n <n> <ref>`, or "" when git fails. ref is
+// passed after --end-of-options, so it is never read as an option.
 func (p Probe) Log(ctx context.Context, ref string, n int) string {
-	out, err := p.run(ctx, "log", "--oneline", "-n", strconv.Itoa(n), ref)
+	out, err := p.run(ctx, "log", "--oneline", "-n", strconv.Itoa(n), "--end-of-options", ref, "--")
 	if err != nil {
 		return ""
 	}
 	return out
 }
 
-// DiffStat is `git diff <base>...HEAD --stat`, or "" when git fails or
-// there is no difference.
+// DiffStat is `git diff --stat <base>...HEAD`, or "" when git fails or
+// there is no difference. base is passed after --end-of-options, so it is
+// never read as an option.
 func (p Probe) DiffStat(ctx context.Context, base string) string {
-	out, err := p.run(ctx, "diff", base+"...HEAD", "--stat")
+	out, err := p.run(ctx, "diff", "--stat", "--end-of-options", base+"...HEAD")
 	if err != nil {
 		return ""
 	}
@@ -142,6 +251,120 @@ func (p Probe) StatusSummary(ctx context.Context) string {
 		return "1 changed file"
 	}
 	return strconv.Itoa(n) + " changed files"
+}
+
+// ErrNotRepo is returned by the typed probes when the directory is not in a
+// git repository. A deadline, a cancellation or any other failure is a
+// different error: "not here" and "failed this time" are not the same.
+var ErrNotRepo = errors.New("not a git repository")
+
+// isContextErr reports a deadline or cancellation, which no probe may read
+// as an answer about the repository.
+func isContextErr(err error) bool {
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+}
+
+// typedErr classifies a failed git call without reading git's (localized)
+// text: a context error passes through unchanged; otherwise `rev-parse
+// --git-dir` decides, and only git exiting non-zero there means the
+// directory is no repository. Everything else keeps its own error.
+func (p Probe) typedErr(ctx context.Context, err error) error {
+	if isContextErr(err) {
+		return err
+	}
+	_, rpErr := p.run(ctx, "rev-parse", "--git-dir")
+	var exit *exec.ExitError
+	if rpErr != nil && !isContextErr(rpErr) && errors.As(rpErr, &exit) {
+		return fmt.Errorf("%w: %v", ErrNotRepo, err)
+	}
+	return err
+}
+
+// Commits is the newest n commits reachable from ref, newest first. A
+// repository with no commits yet is a repository: it has none, so the answer
+// is an empty list and no error; there an unknown ref other than HEAD or the
+// unborn branch is also answered with the empty list.
+// ref is passed after --end-of-options, so it is never read as an option.
+func (p Probe) Commits(ctx context.Context, ref string, n int) ([]ctxdata.Commit, error) {
+	out, err := p.run(ctx, "log", "--format=%h%x1f%s%x1f%an%x1f%aI", "-n", strconv.Itoa(n), "--end-of-options", ref, "--")
+	if err != nil {
+		err = p.typedErr(ctx, err)
+		if isContextErr(err) || errors.Is(err, ErrNotRepo) {
+			return nil, err
+		}
+		// `rev-parse --verify --quiet HEAD` exits 1, silently, when HEAD names
+		// no commit; any other failure is a real one.
+		_, headErr := p.run(ctx, "rev-parse", "--verify", "--quiet", "HEAD")
+		var exit *exec.ExitError
+		if errors.As(headErr, &exit) && !isContextErr(headErr) && exit.ExitCode() == 1 {
+			return []ctxdata.Commit{}, nil
+		}
+		return nil, err
+	}
+	commits := []ctxdata.Commit{}
+	for _, line := range strings.Split(out, "\n") {
+		if line == "" {
+			continue
+		}
+		f := strings.Split(line, "\x1f")
+		if len(f) != 4 {
+			return nil, fmt.Errorf("git log: unexpected line %q", line)
+		}
+		t, err := time.Parse(time.RFC3339, f[3])
+		if err != nil {
+			return nil, fmt.Errorf("git log: %w", err)
+		}
+		commits = append(commits, ctxdata.Commit{SHA: f[0], Subject: f[1], Author: f[2], Time: t})
+	}
+	return commits, nil
+}
+
+// Changed lists the paths `git status` reports as changed, one entry each: a
+// rename is its new path. It never takes the index lock, so it does not
+// rewrite the index.
+func (p Probe) Changed(ctx context.Context) ([]string, error) {
+	out, err := p.run(ctx, "--no-optional-locks", "status", "--porcelain", "-z")
+	if err != nil {
+		return nil, p.typedErr(ctx, err)
+	}
+	paths := []string{}
+	fields := strings.Split(out, "\x00")
+	for i := 0; i < len(fields); i++ {
+		f := fields[i]
+		if len(f) < 4 {
+			continue
+		}
+		paths = append(paths, f[3:])
+		if f[0] == 'R' || f[0] == 'C' || f[1] == 'R' || f[1] == 'C' {
+			i++ // the original path follows as its own field
+		}
+	}
+	return paths, nil
+}
+
+// DiffStatAgainst is `git diff <base>...HEAD --stat`; unlike DiffStat a
+// failure is an error, and an empty difference is "" with no error.
+func (p Probe) DiffStatAgainst(ctx context.Context, base string) (string, error) {
+	out, err := p.run(ctx, "diff", "--stat", "--end-of-options", base+"...HEAD")
+	if err != nil {
+		return "", p.typedErr(ctx, err)
+	}
+	return out, nil
+}
+
+// HasBranch reports whether the local branch name exists. A repository
+// without it is false and no error; any other failure is an error.
+func (p Probe) HasBranch(ctx context.Context, name string) (bool, error) {
+	_, err := p.run(ctx, "rev-parse", "--verify", "--quiet", "--end-of-options", "refs/heads/"+name)
+	if err == nil {
+		return true, nil
+	}
+	err = p.typedErr(ctx, err)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && !isContextErr(err) && exit.ExitCode() == 1 {
+		return false, nil
+	}
+	return false, err
 }
 
 // Allowed reports whether args is a read-only git command: the first

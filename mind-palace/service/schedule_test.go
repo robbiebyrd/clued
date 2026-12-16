@@ -180,3 +180,36 @@ func TestStoryAssigneeAndListFilters(t *testing.T) {
 		t.Errorf("no match: %q", got)
 	}
 }
+
+func TestListStatuses(t *testing.T) {
+	plans, _, _ := newService(t)
+	stories := plans.Palace().Stories()
+	ready := createStory(t, stories, `,"status":"ready"`)
+	createStory(t, stories, `,"status":"blocked"`)
+	archived := createStory(t, stories, `,"status":"archived"`)
+	progress := createStory(t, stories, `,"status":"in_progress"`)
+	ids := func(f ListFilter) string {
+		out, err := stories.List(ctx, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var s []string
+		for _, x := range out {
+			s = append(s, x.FrontMatter.ID)
+		}
+		return strings.Join(s, ",")
+	}
+	if got, want := ids(ListFilter{Statuses: []string{"in_progress", "ready"}}), ready.ID()+","+progress.ID(); got != want {
+		t.Errorf("two statuses: %q, want %q", got, want)
+	}
+	// Each is normalized as Status is, and asking for archived lists it.
+	if got, want := ids(ListFilter{Statuses: []string{"In Progress", "archived"}}), archived.ID()+","+progress.ID(); got != want {
+		t.Errorf("normalized and archived: %q, want %q", got, want)
+	}
+	if got := ids(ListFilter{Status: "ready", Statuses: []string{"blocked"}}); got != "" {
+		t.Errorf("Status and Statuses both apply: %q", got)
+	}
+	if _, err := stories.List(ctx, ListFilter{Statuses: []string{"ready", "bogus"}}); !IsKind(err, KindBadRequest) {
+		t.Errorf("unknown status: %v", err)
+	}
+}

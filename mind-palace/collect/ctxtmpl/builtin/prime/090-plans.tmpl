@@ -1,0 +1,13 @@
+{{- section "PLANS"}}
+{{if ne .Plans.State "fresh"}}{{.Plans.Sentinel}}{{else}}
+{{- range $i, $d := .Plans.Items}}{{if $i}}
+{{end}}{{$d.ID}} [{{$d.Type}}/{{$d.Status}}] {{$d.Title}}{{else}}none{{end}}
+{{- if and .Plans.Items .Plans.TopContent}}
+
+--- {{.Plans.TopID}} ---
+{{head 100 .Plans.TopContent}}
+{{- if gt (lineCount .Plans.TopContent) 100}}
+... ({{sub (lineCount .Plans.TopContent) 100}} more lines)
+{{- end}}
+{{- end}}
+{{- end}}

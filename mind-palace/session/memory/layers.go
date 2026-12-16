@@ -61,6 +61,7 @@ const (
 // rest of the work falls back to ExtractEngine, as does an engine error.
 // A run holds the project's lock; a concurrent one returns ErrLocked.
 func (s *Service) Run(ctx context.Context, project string, engine digest.Engine, model string) (RunReport, error) {
+	ctx = inRun(ctx)
 	rep := RunReport{Project: project, Engine: engine.Name()}
 	unlock, err := s.lock(project)
 	if err != nil {
@@ -88,6 +89,7 @@ func (s *Service) Run(ctx context.Context, project string, engine digest.Engine,
 // RunSession writes the note of one session at once (the SessionEnd hook:
 // the session may not look idle yet), then runs its project.
 func (s *Service) RunSession(ctx context.Context, sessionID string, engine digest.Engine, model string) (RunReport, error) {
+	ctx = inRun(ctx)
 	doc, err := s.Store.GetSession(ctx, s.AccountID, sessionID)
 	if err != nil {
 		return RunReport{Engine: engine.Name()}, err
@@ -110,6 +112,7 @@ func (s *Service) RunSession(ctx context.Context, sessionID string, engine diges
 // Checkpoint stores a running session's note as its memory-checkpoint
 // (PreCompact), within the daily cap; the session's note replaces it.
 func (s *Service) Checkpoint(ctx context.Context, sessionID string, engine digest.Engine, model string) error {
+	ctx = inRun(ctx)
 	if err := s.summary().Eligible(ctx, sessionID); err != nil {
 		return err
 	}

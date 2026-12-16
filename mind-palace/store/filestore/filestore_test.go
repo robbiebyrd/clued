@@ -3,8 +3,10 @@ package filestore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/robbiebyrd/clued/mind-palace/config"
@@ -156,5 +158,47 @@ func TestFactoryOptions(t *testing.T) {
 	s, _ = store.Open(config.StorageDef{Name: "f", Kind: "file"}, nil)
 	if fs := s.(*Store); fs.Root(kind.Plan) != "docs/plans" || fs.Root(kind.Story) != "docs/stories" {
 		t.Errorf("defaults: %q %q", fs.Root(kind.Plan), fs.Root(kind.Story))
+	}
+}
+
+// TestListReadsManyFilesInOrder pins List over more files than it reads at
+// once: every document, by id, and with broken files the error names the
+// first of them by path, whichever is read first.
+func TestListReadsManyFilesInOrder(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	dir := filepath.Join(root, "plans")
+	s := New("file", map[string]string{kind.Plan: dir, kind.Story: filepath.Join(root, "stories")})
+	if err := s.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for i := 0; i < 200; i++ {
+		id := fmt.Sprintf("%04d-abc", i+1)
+		if err := s.Put(ctx, newDoc(kind.Plan, id, "dsgn", "doc")); err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, id)
+	}
+	got, err := s.List(ctx, kind.Plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, d := range got {
+		ids = append(ids, d.ID())
+	}
+	if strings.Join(ids, ",") != strings.Join(want, ",") {
+		t.Fatalf("List ids = %v", ids)
+	}
+	for _, name := range []string{"0150-abc-dsgn-doc.md", "0040-abc-dsgn-doc.md", "0199-abc-dsgn-doc.md"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("no front matter"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 20; i++ {
+		if _, err := s.List(ctx, kind.Plan); err == nil || !strings.HasPrefix(err.Error(), "0040-abc-dsgn-doc.md: ") {
+			t.Fatalf("List error = %v, want the first broken file", err)
+		}
 	}
 }
