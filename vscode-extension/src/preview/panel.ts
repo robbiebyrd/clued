@@ -1,16 +1,26 @@
 import * as vscode from 'vscode';
 import { randomBytes } from 'node:crypto';
-import { realpathSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Controller } from '../extension';
 import { CliError, toDocs } from '../model/parse';
-import type { Kind } from '../model/types';
+import type { Kind, KindConfig } from '../model/types';
 import { isFile, resolveFile } from '../view/files';
-import { buildHeader, parseFullDoc, type Lookup } from './header';
+import { buildHeader, parseFullDoc, type FullDoc, type Lookup } from './header';
 import { resolveImage, resolveLink, type LinkContext } from './links';
-import { renderMessage, renderPage, type PageAssets } from './page';
+import { messageBody, pageBody, pageTitle, shell, type PageAssets } from './page';
+import { stripFrontMatter } from './source';
 
 const KINDS: Kind[] = ['plan', 'story'];
+
+/** A plan or story file's Markdown body, or undefined when it cannot be read. */
+function readBody(file: string): string | undefined {
+  try {
+    return stripFrontMatter(readFileSync(file, 'utf8'));
+  } catch {
+    return undefined;
+  }
+}
 
 interface Shown {
   kind: Kind;
@@ -30,6 +40,10 @@ export class PreviewPanel implements vscode.Disposable {
    * HTML, and the page is left alone instead of flickering.
    */
   private nonce = '';
+  /** The panel whose page has loaded, and what it shows now. */
+  private loaded: vscode.WebviewPanel | undefined;
+  private body = '';
+  private pageTitle = '';
 
   constructor(
     private readonly c: Controller,
@@ -65,7 +79,9 @@ export class PreviewPanel implements vscode.Disposable {
       'clued.preview',
       title,
       { viewColumn: vscode.ViewColumn.Active, preserveFocus: true },
-      { enableScripts: true, localResourceRoots: roots },
+      // Kept while hidden, so a document swapped in while the tab is in the
+      // background is not lost.
+      { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: roots },
     );
     panel.onDidDispose(() => {
       if (this.panel === panel) {
@@ -95,44 +111,87 @@ export class PreviewPanel implements vscode.Disposable {
     if (!panel) return;
     const same = this.shown?.kind === kind && this.shown.id === id;
     this.shown = { kind, id, file: same ? this.shown?.file : this.fileOf(kind, id) };
+    const shown = this.shown;
 
-    const ds = this.c.ds;
     const cfg = this.c.config?.[kind];
     const root = this.c.root?.uri.fsPath;
-    if (!ds || !cfg || !root) {
-      this.setPage(panel, id, renderMessage(`Could not load ${id}`, 'Plans and stories are not loaded yet.', this.assets(panel.webview), true, Boolean(this.shown.file)));
+    if (!cfg || !root) {
+      this.setPage(panel, id, messageBody(`Could not load ${id}`, 'Plans and stories are not loaded yet.', true, Boolean(shown.file)));
+      return;
+    }
+
+    // At once, from what is already here: the header from the front matter
+    // the tree listed, the body from the file on disk, or a loading line.
+    const listed = this.c.providers[kind].documents.find((d) => d.id === id);
+    let early = false;
+    if (listed?.frontMatter) {
+      const content = shown.file ? readBody(shown.file) : undefined;
+      const doc: FullDoc = { kind, path: listed.path, frontMatter: listed.frontMatter, content: content ?? '' };
+      this.showDoc(panel, doc, cfg, root, content === undefined);
+      early = content !== undefined;
+    } else {
+      this.setPage(panel, id, messageBody(`Loading ${id}…`, '', false, false));
+    }
+
+    // Then the store's own version, which can be newer than this checkout's
+    // file in remote mode; it is swapped in only when it differs.
+    const ds = this.c.ds;
+    if (!ds) {
+      if (!early) this.setPage(panel, id, messageBody(`Could not load ${id}`, 'mind-palace was not found.', true, Boolean(shown.file)));
       return;
     }
     try {
       const result = await ds.get(kind, id);
       if (seq !== this.seq || this.panel !== panel) return;
-      const doc = parseFullDoc(result, kind);
-      const listed = toDocs([result], kind)[0];
-      if (listed) this.shown.file = resolveFile(root, cfg.dir, listed, isFile);
-      const header = buildHeader(doc, cfg, this.lookup());
-      const links = this.linkContext(root);
-      const image = (src: string) => {
-        const r = resolveImage(src, links);
-        if (r.type === 'url') return r.url;
-        if (r.type === 'file') return panel.webview.asWebviewUri(vscode.Uri.file(r.path)).toString();
-        return undefined;
-      };
-      this.setPage(panel, `${id} · ${header.title}`, renderPage(header, doc.content, this.assets(panel.webview), { image }));
+      const got = toDocs([result], kind)[0];
+      if (got) shown.file = resolveFile(root, cfg.dir, got, isFile);
+      this.showDoc(panel, parseFullDoc(result, kind), cfg, root, false);
     } catch (e) {
       if (seq !== this.seq || this.panel !== panel) return;
       const message = e instanceof Error ? e.message : String(e);
-      if (e instanceof CliError && e.kind === 'NotFound') {
-        this.shown.file = undefined;
-        this.setPage(panel, id, renderMessage(`${id} no longer exists`, message, this.assets(panel.webview), true, false));
+      if (early && !(e instanceof CliError && e.kind === 'NotFound')) {
+        // The file is already on screen; a failed check is only logged.
+        this.c.output.appendLine(`Preview of ${id}: ${message}`);
         return;
       }
-      this.setPage(panel, id, renderMessage(`Could not load ${id}`, message, this.assets(panel.webview), true, Boolean(this.shown?.file)));
+      if (e instanceof CliError && e.kind === 'NotFound') {
+        shown.file = undefined;
+        this.setPage(panel, id, messageBody(`${id} no longer exists`, message, true, false));
+        return;
+      }
+      this.setPage(panel, id, messageBody(`Could not load ${id}`, message, true, Boolean(shown.file)));
     }
   }
 
-  private setPage(panel: vscode.WebviewPanel, title: string, html: string): void {
+  private showDoc(panel: vscode.WebviewPanel, doc: FullDoc, cfg: KindConfig, root: string, loading: boolean): void {
+    const header = buildHeader(doc, cfg, this.lookup());
+    const links = this.linkContext(root);
+    const image = (src: string) => {
+      const r = resolveImage(src, links);
+      if (r.type === 'url') return r.url;
+      if (r.type === 'file') return panel.webview.asWebviewUri(vscode.Uri.file(r.path)).toString();
+      return undefined;
+    };
+    this.setPage(panel, pageTitle(header), pageBody(header, doc.content, { image, loading }));
+  }
+
+  /**
+   * Shows a page body. The first one loads the page; later ones are swapped
+   * into it in place, so moving between documents never reloads the webview.
+   */
+  private setPage(panel: vscode.WebviewPanel, title: string, body: string): void {
     panel.title = title;
-    if (panel.webview.html !== html) panel.webview.html = html;
+    if (this.loaded !== panel) {
+      this.loaded = panel;
+      this.body = body;
+      this.pageTitle = title;
+      panel.webview.html = shell(title, body, this.assets(panel.webview));
+      return;
+    }
+    if (body === this.body && title === this.pageTitle) return;
+    this.body = body;
+    this.pageTitle = title;
+    void panel.webview.postMessage({ type: 'render', title, body });
   }
 
   /** The file of a loaded document, if the tree has it. */

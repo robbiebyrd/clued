@@ -31,8 +31,13 @@ message is shown, and nothing changes. The extension writes nothing else.
 
 ## The preview
 
-A click on a row opens the document in a preview tab. The tab is reused, so
-a second click shows the next document in the same place, and the focus
+A click on a row opens the document in a preview tab at once. The header
+comes from what the section already listed and the body from the file on
+disk; the extension then asks mind-palace for the stored version and swaps
+it in only if it differs (in remote mode the server can be ahead of this
+checkout). A document without a local file shows its header and a loading
+line until mind-palace answers. The tab is reused, and a second click swaps
+the next document into the page without reloading it, so the focus
 stays in the tree, so the arrow keys and Enter walk through documents like
 Explorer previews. The top of the
 page is a header built from the front matter, not the raw YAML:
@@ -75,7 +80,8 @@ yet.
 
 Every read and every status change runs the `mind-palace` CLI (`plan list`,
 `story list`, `config`, `get`, `transitions`, `set-status`) in the workspace
-folder, so the repository's `mind-palace.config.yaml` applies. The binary is
+folder, so the repository's `mind-palace.config.yaml` applies; the only
+other read is the preview's first look at a document's own file. The binary is
 the first of these that exists:
 
 1. The `clued.binaryPath` setting. It must be an absolute path, and it can

@@ -18,6 +18,8 @@ const esc = (s: string) => md.utils.escapeHtml(s);
 /** How the body's images load: the src to use, or undefined to show the alt text instead. */
 export interface RenderOptions {
   image?: (src: string) => string | undefined;
+  /** The body is still being fetched: show a loading line in its place. */
+  loading?: boolean;
 }
 
 const defaultImage = md.renderer.rules.image!;
@@ -69,7 +71,8 @@ export function renderBody(markdown: string, title: string, opts: RenderOptions 
 const part = (p: Part) =>
   p.link ? `<a class="part" href="${esc(linkHref(p.link))}">${esc(p.text)}</a>` : `<span class="part">${esc(p.text)}</span>`;
 
-function shell(title: string, body: string, a: PageAssets): string {
+/** A whole page around a body; in-place renders later replace what is inside #root. */
+export function shell(title: string, body: string, a: PageAssets): string {
   const csp = `default-src 'none'; style-src ${a.cspSource}; img-src ${a.cspSource} https: data:; script-src 'nonce-${a.nonce}';`;
   return `<!DOCTYPE html>
 <html lang="en">
@@ -81,13 +84,19 @@ function shell(title: string, body: string, a: PageAssets): string {
 <title>${esc(title)}</title>
 </head>
 <body>
+<div id="root">
 ${body}
+</div>
 <script nonce="${esc(a.nonce)}" src="${esc(a.scriptUri)}"></script>
 </body>
 </html>`;
 }
 
-export function renderPage(h: Header, markdown: string, a: PageAssets, opts: RenderOptions = {}): string {
+/** The page's title: what the tab and the page's own <title> show. */
+export const pageTitle = (h: Header) => `${h.id} · ${h.title}`;
+
+/** The inside of a document's page: the header and the rendered body. */
+export function pageBody(h: Header, markdown: string, opts: RenderOptions = {}): string {
   const rows = h.rows
     .map((r) => {
       const list = r.parts.some((p) => p.link) ? ' class="list"' : '';
@@ -102,14 +111,23 @@ ${h.purpose ? `<p class="purpose">${esc(h.purpose)}</p>` : ''}
 <div class="badges"><span class="status" data-color="${esc(h.status.color)}">${esc(h.status.label)}</span>${chips}</div>
 ${rows ? `<dl class="fields">\n${rows}\n</dl>` : ''}
 </header>`;
-  return shell(`${h.id} · ${h.title}`, `${header}\n<main class="markdown-body">\n${renderBody(markdown, h.title, opts)}</main>`, a);
+  const body = opts.loading ? '<p class="loading">Loading…</p>\n' : renderBody(markdown, h.title, opts);
+  return `${header}\n<main class="markdown-body">\n${body}</main>`;
 }
 
-/** A page with only a message, for a document that could not be loaded. */
-export function renderMessage(title: string, message: string, a: PageAssets, retry: boolean, openText = false): string {
+export function renderPage(h: Header, markdown: string, a: PageAssets, opts: RenderOptions = {}): string {
+  return shell(pageTitle(h), pageBody(h, markdown, opts), a);
+}
+
+/** The inside of a page with only a message, for a document that could not be loaded. */
+export function messageBody(title: string, message: string, retry: boolean, openText = false): string {
   const buttons = [
     retry ? '<button type="button" data-action="retry">Retry</button>' : '',
     openText ? '<button type="button" data-action="openText">Open as Text</button>' : '',
   ].join(' ');
-  return shell(title, `<section class="message">\n<h1>${esc(title)}</h1>\n<p>${esc(message)}</p>\n${buttons}\n</section>`, a);
+  return `<section class="message">\n<h1>${esc(title)}</h1>\n${message ? `<p>${esc(message)}</p>\n` : ''}${buttons}\n</section>`;
+}
+
+export function renderMessage(title: string, message: string, a: PageAssets, retry: boolean, openText = false): string {
+  return shell(title, messageBody(title, message, retry, openText), a);
 }

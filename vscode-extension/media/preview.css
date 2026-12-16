@@ -184,3 +184,8 @@ button:hover {
   color: var(--vscode-errorForeground);
   white-space: pre-wrap;
 }
+
+.loading {
+  color: var(--vscode-descriptionForeground);
+  font-style: italic;
+}

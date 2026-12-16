@@ -23,10 +23,24 @@
     }
   });
 
-  // Keep the scroll position across re-renders of the same document.
+  // The extension swaps in another document, or a newer version of this one,
+  // without reloading the page. The content is HTML the extension built and
+  // escaped; the CSP allows no inline script or handler in it.
+  window.addEventListener('message', (event) => {
+    const m = event.data;
+    if (!m || m.type !== 'render' || typeof m.body !== 'string' || typeof m.title !== 'string') return;
+    const root = document.getElementById('root');
+    if (!root) return;
+    const samePage = document.title === m.title;
+    root.innerHTML = m.body;
+    document.title = m.title;
+    if (!samePage) window.scrollTo(0, 0);
+    vscode.setState({ page: m.title, scrollY: window.scrollY });
+  });
+
+  // Keep the scroll position across reloads of the same document.
   const state = vscode.getState() || {};
-  const page = document.title;
-  if (state.page === page && typeof state.scrollY === 'number') {
+  if (state.page === document.title && typeof state.scrollY === 'number') {
     window.scrollTo(0, state.scrollY);
   }
   let pending = false;
@@ -35,7 +49,7 @@
     pending = true;
     requestAnimationFrame(() => {
       pending = false;
-      vscode.setState({ page, scrollY: window.scrollY });
+      vscode.setState({ page: document.title, scrollY: window.scrollY });
     });
   });
 })();

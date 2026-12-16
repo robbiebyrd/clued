@@ -104,6 +104,17 @@ describe('renderPage', () => {
     expect(html).toContain('href="vscode-webview://abc/media/preview.css"');
   });
 
+  it('a page still loading shows the header and a loading line instead of the body', () => {
+    const html = renderPage(header(), '# Typed data model\n\nBody text.', assets, { loading: true });
+    expect(html).toContain('Typed data model');
+    expect(html).toContain('<p class="loading">Loading…</p>');
+    expect(html).not.toContain('Body text.');
+  });
+
+  it('the page body sits in #root, which in-place renders replace', () => {
+    expect(renderPage(header(), 'Body text.', assets)).toMatch(/<div id="root">[\s\S]*Body text\.[\s\S]*<\/div>\n<script/);
+  });
+
   it('the page has an Open as Text button', () => {
     expect(renderPage(header(), '', assets)).toMatch(/<button[^>]*data-action="openText"[^>]*>Open as Text<\/button>/);
   });

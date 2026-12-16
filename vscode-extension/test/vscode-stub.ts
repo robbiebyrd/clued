@@ -26,6 +26,12 @@ export class FakePanel {
     },
     cspSource: 'vscode-webview://test',
     asWebviewUri: (u: { fsPath: string }) => ({ toString: () => `vscode-webview://test${u.fsPath}` }),
+    /** Messages the extension posted to the page. */
+    posted: [] as any[],
+    postMessage: async (m: unknown) => {
+      panelOf.get(this.webview)!.webview.posted.push(m);
+      return true;
+    },
     onDidReceiveMessage: (l: Fn) => {
       this.messageListeners.push(l);
       return { dispose: () => undefined };
@@ -39,6 +45,11 @@ export class FakePanel {
   ) {
     this.title = title;
     panelOf.set(this.webview, this);
+  }
+  /** What the page shows now: the last in-place render, else the html it loaded. */
+  get content(): string {
+    const renders = this.webview.posted.filter((m) => m?.type === 'render');
+    return renders.length ? renders[renders.length - 1].body : this.webview.html;
   }
   lastReveal: unknown[] = [];
   reveal(...args: unknown[]) {

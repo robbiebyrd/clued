@@ -28,10 +28,20 @@ function load() {
   const posted: unknown[] = [];
   const listeners: Record<string, ((e: unknown) => void)[]> = {};
   const on = (t: string, l: (e: unknown) => void) => (listeners[t] ??= []).push(l);
+  const winListeners: Record<string, ((e: unknown) => void)[]> = {};
+  const root = { innerHTML: '<p>old</p>' };
+  const document = { title: 't', addEventListener: on, getElementById: (id: string) => (id === 'root' ? root : null) };
+  const scrolls: number[][] = [];
+  const window = {
+    addEventListener: (t: string, l: (e: unknown) => void) => (winListeners[t] ??= []).push(l),
+    scrollTo: (x: number, y: number) => scrolls.push([x, y]),
+    scrollY: 0,
+  };
+  const receive = (data: unknown) => (winListeners.message ?? []).forEach((l) => l({ data }));
   runInNewContext(readFileSync(join(__dirname, '..', 'media', 'preview.js'), 'utf8'), {
     acquireVsCodeApi: () => ({ postMessage: (m: unknown) => posted.push(m), getState: () => undefined, setState: () => undefined }),
-    document: { title: 't', addEventListener: on },
-    window: { addEventListener: () => undefined, scrollTo: () => undefined, scrollY: 0 },
+    document,
+    window,
     Element: FakeElement,
     requestAnimationFrame: (f: () => void) => f(),
   });
@@ -40,7 +50,7 @@ function load() {
     for (const l of listeners.click ?? []) l(e);
     return e;
   };
-  return { posted, click };
+  return { posted, click, receive, root, document, scrolls };
 }
 
 describe('media/preview.js', () => {
@@ -64,5 +74,18 @@ describe('media/preview.js', () => {
     const e = click(new FakeElement('p', {}));
     expect(posted).toEqual([]);
     expect(e.prevented).toBe(false);
+  });
+
+  it('a render message replaces the page in place and starts a new document at the top', () => {
+    const { receive, root, document, scrolls } = load();
+    receive({ type: 'render', title: 'a · A', body: '<h1>A</h1>' });
+    expect(root.innerHTML).toBe('<h1>A</h1>');
+    expect(document.title).toBe('a · A');
+    expect(scrolls).toEqual([[0, 0]]);
+    receive({ type: 'render', title: 'a · A', body: '<h1>A2</h1>' });
+    expect(root.innerHTML).toBe('<h1>A2</h1>');
+    expect(scrolls).toHaveLength(1);
+    receive({ type: 'other', body: 'x' });
+    expect(root.innerHTML).toBe('<h1>A2</h1>');
   });
 });

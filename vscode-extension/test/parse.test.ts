@@ -66,6 +66,10 @@ describe('toDocs', () => {
     expect(byId('0201-dep').plans).toEqual([]);
   });
 
+  it('toDocs keeps the raw front matter for the preview', () => {
+    expect(byId('0130-9ob').frontMatter?.purpose).toBe('Templates need values to pick from, not finished text.');
+  });
+
   it('toDocs reads every front matter field', () => {
     expect(byId('0130-9ob')).toMatchObject({
       id: '0130-9ob',
