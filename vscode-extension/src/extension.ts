@@ -209,7 +209,8 @@ export class Controller implements vscode.Disposable {
     const ds = this.ds;
     if (!ds) return;
     try {
-      this.repo ??= await ds.origin();
+      // git reads the repository's own config, so an untrusted folder is only looked up by its path.
+      this.repo ??= vscode.workspace.isTrusted ? await ds.origin() : { top: this.root?.uri.fsPath ?? '' };
       this.sessionList = await ds.sessions(this.repo);
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);

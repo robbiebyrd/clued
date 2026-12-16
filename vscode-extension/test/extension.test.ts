@@ -1,5 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { activate } from '../src/extension';
@@ -543,6 +544,25 @@ describe('extension', () => {
         ctx.subscriptions.forEach((s) => s.dispose());
       } finally {
         vi.useRealTimers();
+      }
+    });
+
+    it('git is asked for the origin only in a trusted workspace', async () => {
+      const git = (...a: string[]) => execFileSync('git', ['-C', root, ...a], { stdio: 'ignore' });
+      git('init', '-q');
+      git('remote', 'add', 'origin', 'https://example.com/o/r.git');
+      try {
+        let ctx = await start();
+        expect(calls()).toContain('session find --git-origin ^https://example\\.com/o/r(\\.git)?$ --limit 100 --compact');
+        ctx.subscriptions.forEach((s) => s.dispose());
+        writeFileSync(log, '');
+        stub.trusted = false;
+        ctx = await start();
+        expect(calls()).toContain('session find --project-path');
+        expect(calls()).not.toContain('--git-origin');
+        ctx.subscriptions.forEach((s) => s.dispose());
+      } finally {
+        rmSync(join(root, '.git'), { recursive: true, force: true });
       }
     });
 
