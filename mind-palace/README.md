@@ -33,7 +33,10 @@ format is the canonical representation in every store.
 
 Both kinds share: `id`, `title`, `type`, `status`, `priority`, optional
 `effort`, managed `created`/`updated`/`completed`, the planning fields
-below, `links` (`repo`, `specs`, `web`, `stories`, `plans`) and `progress`.
+below, `links` (`repo`, `specs`, `web`, `stories`, `plans`), `progress` and
+the managed `sessions`: the Claude Code sessions that wrote the document,
+appended once per session from `CLAUDE_CODE_SESSION_ID` by the CLI and the
+MCP server (see PROTOCOL.md).
 Plan files written with the earlier top-level `plans` key still parse and
 are rewritten under `links.plans`.
 

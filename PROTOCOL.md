@@ -2197,9 +2197,18 @@ by the storage plugins). The kinds differ only by flags in `kind/`.
   `priority`, `effort`, `created`, `updated`, `started` (stories, set when
   the status enters `in_progress`), `completed`, `tags`, `milestone`,
   `due_date`, `planned_start`, `planned_end`, `order`, `assignee`
-  (stories), `links`, `progress`. Timestamps are RFC 3339 with
+  (stories), `links`, `progress`, `sessions`. Timestamps are RFC 3339 with
   milliseconds; dates are `YYYY-MM-DD`. The managed fields `id`, `created`,
-  `updated`, `completed` (and `started` for stories) cannot be patched.
+  `updated`, `completed`, `sessions` (and `started` for stories) cannot be
+  patched.
+- `sessions`: the ids of the Claude Code sessions that wrote the document
+  (each `^[A-Za-z0-9-]{8,64}$`, unique), in the order they first wrote it;
+  omitted when empty. Every write by the CLI or the `mind-palace` MCP server
+  appends the id in `CLAUDE_CODE_SESSION_ID` once (an id of another shape
+  is not stamped); reads never stamp. `create` ignores the field in its
+  input, `patchFrontMatter` rejects it (`ImmutableField`) and `update` keeps
+  the stored list. The HTTP and WebSocket server, the clued server's store
+  API and the GitHub sync stamp nothing.
 - `links`: `repo` (`remote`, `local`; stories also `pull_request` and
   `files`), `specs` (paths or URLs), `web` (label to URL), `plans` and
   `stories` (lists of `[id, relation]`, a story's plan link optionally

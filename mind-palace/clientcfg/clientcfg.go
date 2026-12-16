@@ -252,6 +252,9 @@ type Options struct {
 	// A read-only caller leaves it off. With Probe on Open also asks
 	// whether the project is shared (see Remote.Shared).
 	Probe bool
+	// Session is the Claude Code session id every write of the palace is
+	// credited to (service.WithSession); "" credits none.
+	Session string
 }
 
 // Opened is what Open returns: the palace, the store behind it and the
@@ -316,7 +319,7 @@ func Open(ctx context.Context, dir string, cfg *config.Config, sc session.Config
 			st = store.NewMulti(append(st.Stores(), rs)...)
 		}
 	}
-	palace, err := service.NewPalace(cfg, st, events.New())
+	palace, err := service.NewPalace(cfg, st, events.New(), service.WithSession(opts.Session))
 	if err != nil {
 		_ = st.Close()
 		return nil, err
