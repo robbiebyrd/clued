@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { run } from '../src/cli/run';
+import { childEnv, run } from '../src/cli/run';
 
 const dir = mkdtempSync(join(tmpdir(), 'clued-run-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -36,5 +36,24 @@ describe('run', () => {
 
   it("a missing binary rejects with kind 'Spawn'", async () => {
     await expect(run(join(dir, 'nope'), [], { cwd: dir, timeoutMs: 1000 })).rejects.toMatchObject({ kind: 'Spawn' });
+  });
+
+  it('the child does not see CLAUDE_CODE_SESSION_ID', async () => {
+    const prev = process.env.CLAUDE_CODE_SESSION_ID;
+    process.env.CLAUDE_CODE_SESSION_ID = '352f2a42-91c8-4af2-a448-4a4af0bcfac6';
+    try {
+      const show = script('show-env', 'echo "[${CLAUDE_CODE_SESSION_ID-unset}] [${HOME:+home}]"');
+      const r = await run(show, [], { cwd: dir, timeoutMs: 5000 });
+      expect(r.stdout).toBe('[unset] [home]\n');
+    } finally {
+      if (prev === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
+      else process.env.CLAUDE_CODE_SESSION_ID = prev;
+    }
+  });
+
+  it('childEnv drops only the session id', () => {
+    const env = { CLAUDE_CODE_SESSION_ID: 'x', PATH: '/bin', CLAUDE_SESSION_ID: 'y' };
+    expect(childEnv(env)).toEqual({ PATH: '/bin', CLAUDE_SESSION_ID: 'y' });
+    expect(env.CLAUDE_CODE_SESSION_ID).toBe('x');
   });
 });

@@ -27,6 +27,7 @@ export function doc(over: Partial<Doc> = {}): Doc {
     due_date: '',
     order: 0,
     plans: [],
+    sessions: [],
     ...over,
   };
 }

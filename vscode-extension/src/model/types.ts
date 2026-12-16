@@ -19,6 +19,8 @@ export interface Doc {
   order: number;
   /** Ids of the plans this document is `included` in (stories only). */
   plans: string[];
+  /** Ids of the Claude Code sessions that wrote the document (front matter `sessions`). */
+  sessions: string[];
   /** The whole front matter as the CLI listed it, for the preview's header. */
   frontMatter?: Record<string, unknown>;
 }

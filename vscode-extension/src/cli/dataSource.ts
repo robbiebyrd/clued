@@ -1,4 +1,6 @@
+import { dirname } from 'node:path';
 import { CliError, parseConfig, parseEnvelope, toDocs } from '../model/parse';
+import { originPattern, parseSessions, pathPattern, type RepoOrigin, type Session } from '../model/sessions';
 import type { Config, Doc, Kind } from '../model/types';
 import { run as defaultRun, type Runner } from './run';
 
@@ -10,7 +12,13 @@ export interface DataSource {
   setStatus(kind: Kind, id: string, status: string): Promise<void>;
   /** One document as `mind-palace <kind> get` returns it: `{kind, path, frontMatter, content}`. */
   get(kind: Kind, id: string): Promise<unknown>;
+  /** The repository's sessions (`session find`), newest first. */
+  sessions(origin: RepoOrigin): Promise<Session[]>;
+  /** The folder's git origin and repository top folder, from git; never rejects. */
+  origin(): Promise<RepoOrigin>;
 }
+
+const GIT_TIMEOUT_MS = 10_000;
 
 /** The first run of the shim downloads the pinned release, so be patient. */
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -46,6 +54,28 @@ export class CliDataSource implements DataSource {
 
   async get(kind: Kind, id: string): Promise<unknown> {
     return this.call([kind, 'get', id, '--compact']);
+  }
+
+  async sessions(origin: RepoOrigin): Promise<Session[]> {
+    const by = origin.gitOrigin
+      ? ['--git-origin', originPattern(origin.gitOrigin)]
+      : ['--project-path', pathPattern(origin.top)];
+    return parseSessions(await this.call(['session', 'find', ...by, '--limit', '100', '--compact']));
+  }
+
+  async origin(): Promise<RepoOrigin> {
+    const git = async (...args: string[]): Promise<string> => {
+      try {
+        const r = await this.runner('git', ['-C', this.cwd, ...args], { cwd: this.cwd, timeoutMs: GIT_TIMEOUT_MS });
+        return r.code === 0 ? r.stdout.trim() : '';
+      } catch {
+        return '';
+      }
+    };
+    const gitOrigin = await git('remote', 'get-url', 'origin');
+    const common = await git('rev-parse', '--path-format=absolute', '--git-common-dir');
+    const top = common ? dirname(common) : this.cwd;
+    return gitOrigin ? { gitOrigin, top } : { top };
   }
 
   /**

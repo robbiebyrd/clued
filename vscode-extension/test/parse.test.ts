@@ -38,6 +38,18 @@ describe('toDocs', () => {
     return d;
   };
 
+  it('toDocs reads sessions, missing gives []', () => {
+    const docs = toDocs(
+      [
+        { path: 'a.md', frontMatter: { id: '0001-aaa', sessions: ['352f2a42-91c8-4af2-a448-4a4af0bcfac6', 7] } },
+        { path: 'b.md', frontMatter: { id: '0002-bbb', sessions: 'x' } },
+        { path: 'c.md', frontMatter: { id: '0003-ccc' } },
+      ],
+      'plan',
+    );
+    expect(docs.map((d) => d.sessions)).toEqual([['352f2a42-91c8-4af2-a448-4a4af0bcfac6'], [], []]);
+  });
+
   it('toDocs fills defaults', () => {
     const bare = byId('0200-bar');
     expect(bare).toMatchObject({ kind: 'story', effort: '', tags: [], plans: [], order: 0, milestone: '', due_date: '' });

@@ -16,6 +16,8 @@ function setup(o: {
   const ds: DataSource = {
     list: async () => [],
     config: async () => config,
+    sessions: async () => [],
+    origin: async () => ({ top: '/repo' }),
     transitions: async () => {
       calls.transitions += 1;
       await o.hold;

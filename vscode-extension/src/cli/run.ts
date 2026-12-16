@@ -12,6 +12,16 @@ export type Runner = (bin: string, args: string[], o: { cwd: string; timeoutMs: 
 const MAX_OUTPUT = 64 * 1024 * 1024;
 
 /**
+ * The environment a child process gets: this one without
+ * CLAUDE_CODE_SESSION_ID, so a write made from VSCode is never credited to
+ * the Claude Code session VSCode happened to be started from.
+ */
+export function childEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const { CLAUDE_CODE_SESSION_ID: _, ...rest } = env;
+  return rest;
+}
+
+/**
  * Runs a binary with an argument array (never a shell) and resolves with its
  * output and exit code, whatever the code. Rejects with CliError kind 'Spawn'
  * when it cannot start, 'Timeout' when it outlives timeoutMs (it is killed and
@@ -28,7 +38,13 @@ export const run: Runner = (bin, args, { cwd, timeoutMs }) =>
       fn();
     };
 
-    const child = spawn(bin, args, { cwd, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(bin, args, {
+      cwd,
+      env: childEnv(process.env),
+      shell: false,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     let size = 0;

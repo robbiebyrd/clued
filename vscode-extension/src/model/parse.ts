@@ -56,6 +56,7 @@ export function toDocs(result: unknown, kind: Kind): Doc[] {
       due_date: str(fm.due_date),
       order: typeof fm.order === 'number' ? fm.order : 0,
       plans: kind === 'story' ? plans : [],
+      sessions: arr(fm.sessions).filter((s): s is string => typeof s === 'string' && s !== ''),
       frontMatter: fm,
     };
   });

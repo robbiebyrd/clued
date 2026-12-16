@@ -90,4 +90,56 @@ describe('CliDataSource', () => {
     const f = fake({ stdout: '{"ok":true,"result":{"transitions":["ready"]}}', stderr: 'downloading mind-palace v1.2.31...\n' });
     expect(await new CliDataSource('/bin/mp', '/repo', f.runner).transitions('plan', '0015-x6g')).toEqual(['ready']);
   });
+
+  it('sessions passes the git-origin pattern and the limit', async () => {
+    const f = fake({ stdout: fixture('session-find.json') });
+    const got = await new CliDataSource('/bin/mp', '/repo', f.runner).sessions({ gitOrigin: 'https://github.com/o/r', top: '/repo' });
+    expect(f.calls[0]?.args).toEqual([
+      'session', 'find', '--git-origin', '^https://github\\.com/o/r(\\.git)?$', '--limit', '100', '--compact',
+    ]);
+    expect(got.map((s) => s.id)[0]).toBe('4cdd0fad-8b1a-49a4-8ee3-ab57ae55774f');
+  });
+
+  it('sessions falls back to the project path without an origin', async () => {
+    const f = fake({ stdout: '{"ok":true,"result":[]}' });
+    await new CliDataSource('/bin/mp', '/repo', f.runner).sessions({ top: '/home/me/my.repo' });
+    expect(f.calls[0]?.args).toEqual(['session', 'find', '--project-path', '^/home/me/my\\.repo$', '--limit', '100', '--compact']);
+  });
+
+  describe('origin', () => {
+    type Reply = { stdout?: string; code?: number } | Error;
+    const gitRunner = (replies: Record<string, Reply>) => {
+      const calls: Call[] = [];
+      const runner: Runner = async (bin, args, o) => {
+        calls.push({ bin, args, ...o });
+        const r = replies[args.slice(2).join(' ')];
+        if (r instanceof Error) throw r;
+        return { stdout: r?.stdout ?? '', stderr: '', code: r?.code ?? 1 };
+      };
+      return { calls, runner };
+    };
+
+    it('uses git remote and the common directory', async () => {
+      const f = gitRunner({
+        'remote get-url origin': { stdout: 'https://github.com/o/r\n', code: 0 },
+        'rev-parse --path-format=absolute --git-common-dir': { stdout: '/repo/.git\n', code: 0 },
+      });
+      const got = await new CliDataSource('/bin/mp', '/repo/.worktrees/x', f.runner).origin();
+      expect(got).toEqual({ gitOrigin: 'https://github.com/o/r', top: '/repo' });
+      expect(f.calls[0]).toMatchObject({ bin: 'git', args: ['-C', '/repo/.worktrees/x', 'remote', 'get-url', 'origin'], timeoutMs: 10000 });
+    });
+
+    it('without a remote, only the common directory', async () => {
+      const f = gitRunner({ 'rev-parse --path-format=absolute --git-common-dir': { stdout: '/repo/.git\n', code: 0 } });
+      expect(await new CliDataSource('/bin/mp', '/repo', f.runner).origin()).toEqual({ top: '/repo' });
+    });
+
+    it('without git, the folder itself', async () => {
+      const f = gitRunner({
+        'remote get-url origin': new Error('spawn git ENOENT'),
+        'rev-parse --path-format=absolute --git-common-dir': new Error('spawn git ENOENT'),
+      });
+      expect(await new CliDataSource('/bin/mp', '/plain', f.runner).origin()).toEqual({ top: '/plain' });
+    });
+  });
 });
