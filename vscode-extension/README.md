@@ -7,7 +7,7 @@ can see each document's status without opening its file.
 The **Clued** activity-bar container holds two sections, **Plans** and
 **Stories**. Each row shows the title with a coloured status icon, and the
 id, priority and effort beside it. Hover a row for every other field, and
-click it to open the Markdown file.
+click it to open a formatted preview of the document.
 
 ## What each section does
 
@@ -29,10 +29,43 @@ dropdown, and applies the one you pick. The service can still refuse a move,
 for example completing a story with an open acceptance criterion. Its
 message is shown, and nothing changes. The extension writes nothing else.
 
+## The preview
+
+A click on a row opens the document in a preview tab. The tab is reused, so
+a second click shows the next document in the same place. The top of the
+page is a header built from the front matter, not the raw YAML:
+
+- the id, the title and the purpose line;
+- the status as a coloured badge, then the priority (`P3 Medium`), the
+  effort and the type;
+- one line each, when set: Plans, Stories, Tags, Due, Milestone, Planned,
+  Assignee, Created, Updated, Started, Completed, Specs, Files and Web.
+  Progress is not shown.
+
+Below it the Markdown body is rendered in the editor's theme. Its first
+heading is left out when it repeats the title.
+
+Links decide what they open. A linked plan or story, in the header or as a
+relative link to its file in the body, opens in the same preview. Other
+files in the workspace open in an editor, and `http` and `https` links in
+the browser. Anything else, and any path outside the workspace folder, does
+nothing.
+
+**Open as Text** opens the Markdown file in a normal editor. It is a button
+at the top of the page, in the preview tab's title bar, and on each row.
+
+The preview renders again when the sections reload, for example after a
+status change or an edit to the file. A document that cannot be loaded
+shows the error and a Retry button.
+
+Raw HTML in a document is shown as text, and the page runs no script but
+its own. Images in a document are not loaded, and code blocks are not
+highlighted yet.
+
 ## How it gets its data
 
 Every read and every status change runs the `mind-palace` CLI (`plan list`,
-`story list`, `config`, `transitions`, `set-status`) in the workspace
+`story list`, `config`, `get`, `transitions`, `set-status`) in the workspace
 folder, so the repository's `mind-palace.config.yaml` applies. The binary is
 the first of these that exists:
 
@@ -88,6 +121,8 @@ a change without installing, open `vscode-extension/` in VSCode and start
 | `src/model/` | Parsing the CLI's JSON, sorting, grouping and the text of each row; no VSCode imports |
 | `src/cli/` | Finding the binary, running it without a shell, and the `DataSource` over its commands |
 | `src/view/` | Per-section state, the debounced refresh, file paths and the tree provider |
+| `src/preview/` | The preview: the header model and link rules (`header.ts`, `links.ts`), the page HTML (`page.ts`) and the webview panel (`panel.ts`) |
+| `media/preview.css`, `media/preview.js` | The page's stylesheet, from theme variables only, and its one script, which posts clicks to the extension |
 | `src/commands/advanceStatus.ts` | The Advance Status flow |
 | `src/extension.ts` | Activation, commands and file watchers |
 | `test/` | vitest suites; `extension.test.ts` activates the extension against `vscode-stub.ts` and a fake binary |
