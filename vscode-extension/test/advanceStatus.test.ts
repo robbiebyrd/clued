@@ -26,6 +26,7 @@ function setup(o: {
       calls.setStatus.push([kind, id, status]);
       if (o.setStatus) throw o.setStatus;
     },
+    get: async () => ({}),
   };
   const ui: Ui = {
     pick: async (items) => {

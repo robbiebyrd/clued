@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { existsSync, statSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { CliDataSource, type DataSource } from './cli/dataSource';
@@ -7,7 +7,8 @@ import { locateBinary } from './cli/locate';
 import { advanceStatus, type Ui } from './commands/advanceStatus';
 import { CliError } from './model/parse';
 import { SORT_FIELDS, type Config, type GroupField, type Kind, type SortField, type ViewState } from './model/types';
-import { resolveFile } from './view/files';
+import { PreviewPanel } from './preview/panel';
+import { isFile, resolveFile } from './view/files';
 import { DocTreeProvider, type Node } from './view/provider';
 import { Refresher } from './view/refresher';
 import { groupFields, loadState, saveState } from './view/state';
@@ -36,14 +37,6 @@ const SORT_LABELS: Record<SortField, string> = {
   order: 'Order',
 };
 
-const isFile = (p: string) => {
-  try {
-    return statSync(p).isFile();
-  } catch {
-    return false;
-  }
-};
-
 /** The first workspace folder that holds a mind-palace config or a plans or stories directory. */
 function findRoot(): vscode.WorkspaceFolder | undefined {
   const markers = ['mind-palace.config.yaml', 'mind-palace.config.json', join('docs', 'plans'), join('docs', 'stories')];
@@ -62,6 +55,8 @@ export class Controller implements vscode.Disposable {
   root: vscode.WorkspaceFolder | undefined;
   ds: DataSource | undefined;
   config: Config | undefined;
+  /** Run after every successful load, so an open preview shows the change too. */
+  onLoaded: (() => Promise<void>) | undefined;
   private watchers: vscode.Disposable[] = [];
   private watchedDirs = '';
 
@@ -144,6 +139,7 @@ export class Controller implements vscode.Disposable {
       this.providers.story.setData(stories, config.story, titles);
       for (const k of KINDS) this.views[k].message = undefined;
       this.watch(config);
+      await this.onLoaded?.();
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       this.output.appendLine(`Load failed: ${message}`);
@@ -235,8 +231,19 @@ export function activate(context: vscode.ExtensionContext): void {
     register(`clued.${v}.refresh`, () => c.refresher.request());
   }
 
+  const preview = new PreviewPanel(c, context.extensionUri);
+  context.subscriptions.push(preview);
+  c.onLoaded = () => preview.refresh();
+
   register('clued.open', async (node: Node) => {
-    if (node?.type !== 'doc' || !c.root) return;
+    if (node?.type !== 'doc') return;
+    await preview.show(node.doc.kind, node.doc.id);
+  });
+
+  // From a row's inline button, or with no argument from the preview's title bar.
+  register('clued.openText', async (node?: Node) => {
+    if (node === undefined) return preview.openText();
+    if (node.type !== 'doc' || !c.root) return;
     const cfg = c.providers[node.doc.kind].config;
     if (!cfg) return;
     const file = resolveFile(c.root.uri.fsPath, cfg.dir, node.doc, isFile);

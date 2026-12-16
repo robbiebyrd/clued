@@ -50,6 +50,13 @@ describe('CliDataSource', () => {
     expect(t).toEqual(['archived', 'in_progress']);
   });
 
+  it("get passes [kind, 'get', id, '--compact'] and returns the result", async () => {
+    const f = fake({ stdout: fixture('story-get.json') });
+    const r = (await new CliDataSource('/bin/mp', '/repo', f.runner).get('story', '0130-9ob')) as { path: string };
+    expect(f.calls[0]?.args).toEqual(['story', 'get', '0130-9ob', '--compact']);
+    expect(r.path).toBe('0130-9ob-feat-typed-data-model-for-collected-context.md');
+  });
+
   it("setStatus passes ['plan', 'set-status', '0015-x6g', 'ready', '--compact'] and never '--force'", async () => {
     const f = fake({ stdout: '{"ok":true,"result":{}}' });
     await new CliDataSource('/bin/mp', '/repo', f.runner).setStatus('plan', '0015-x6g', 'ready');

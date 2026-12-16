@@ -128,6 +128,12 @@
         "title": "Advance Status",
         "category": "Clued",
         "icon": "$(arrow-right)"
+      },
+      {
+        "command": "clued.openText",
+        "title": "Open as Text",
+        "category": "Clued",
+        "icon": "$(go-to-file)"
       }
     ],
     "menus": {
@@ -191,6 +197,10 @@
         {
           "command": "clued.advanceStatus",
           "when": "false"
+        },
+        {
+          "command": "clued.openText",
+          "when": "false"
         }
       ],
       "view/item/context": [
@@ -198,6 +208,18 @@
           "command": "clued.advanceStatus",
           "when": "(view == clued.plans || view == clued.stories) && viewItem == doc && isWorkspaceTrusted",
           "group": "inline"
+        },
+        {
+          "command": "clued.openText",
+          "when": "(view == clued.plans || view == clued.stories) && viewItem == doc",
+          "group": "inline"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "clued.openText",
+          "when": "activeWebviewPanelId == 'clued.preview'",
+          "group": "navigation"
         }
       ]
     },

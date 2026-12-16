@@ -8,6 +8,8 @@ export interface DataSource {
   config(): Promise<Config>;
   transitions(kind: Kind, id: string): Promise<string[]>;
   setStatus(kind: Kind, id: string, status: string): Promise<void>;
+  /** One document as `mind-palace <kind> get` returns it: `{kind, path, frontMatter, content}`. */
+  get(kind: Kind, id: string): Promise<unknown>;
 }
 
 /** The first run of the shim downloads the pinned release, so be patient. */
@@ -40,6 +42,10 @@ export class CliDataSource implements DataSource {
 
   async setStatus(kind: Kind, id: string, status: string): Promise<void> {
     await this.call([kind, 'set-status', id, status, '--compact']);
+  }
+
+  async get(kind: Kind, id: string): Promise<unknown> {
+    return this.call([kind, 'get', id, '--compact']);
   }
 
   /**

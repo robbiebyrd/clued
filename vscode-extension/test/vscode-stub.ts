@@ -1,6 +1,49 @@
 // A minimal stand-in for the `vscode` module, enough to activate the
 // extension in vitest. Tests drive it through `stub`.
+import { join } from 'node:path';
+
 type Fn = (...args: any[]) => any;
+
+/** A webview panel that records what the extension does with it. */
+export class FakePanel {
+  title: string;
+  revealed = 0;
+  disposed = false;
+  private messageListeners: Fn[] = [];
+  private disposeListeners: Fn[] = [];
+  webview = {
+    html: '',
+    cspSource: 'vscode-webview://test',
+    asWebviewUri: (u: { fsPath: string }) => ({ toString: () => `vscode-webview://test${u.fsPath}` }),
+    onDidReceiveMessage: (l: Fn) => {
+      this.messageListeners.push(l);
+      return { dispose: () => undefined };
+    },
+  };
+  constructor(
+    public viewType: string,
+    title: string,
+    public options: any,
+  ) {
+    this.title = title;
+  }
+  reveal() {
+    this.revealed += 1;
+  }
+  onDidDispose(l: Fn) {
+    this.disposeListeners.push(l);
+    return { dispose: () => undefined };
+  }
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const l of this.disposeListeners) l();
+  }
+  /** Posts a message as the page would, and waits for the handlers. */
+  async send(message: unknown) {
+    await Promise.all(this.messageListeners.map((l) => l(message)));
+  }
+}
 
 export const stub = {
   folders: [] as { name: string; uri: { fsPath: string; scheme: string } }[],
@@ -12,6 +55,8 @@ export const stub = {
   infos: [] as string[],
   errors: [] as string[],
   opened: [] as string[],
+  panels: [] as FakePanel[],
+  external: [] as string[],
   reset() {
     this.folders = [];
     this.trusted = true;
@@ -22,6 +67,8 @@ export const stub = {
     this.infos = [];
     this.errors = [];
     this.opened = [];
+    this.panels = [];
+    this.external = [];
   },
 };
 
@@ -74,7 +121,24 @@ export class RelativePattern {
   ) {}
 }
 
-export const Uri = { file: (p: string) => ({ fsPath: p, scheme: 'file' }) };
+export enum ViewColumn {
+  Active = -1,
+  One = 1,
+}
+
+const fileUri = (p: string) => ({ fsPath: p, scheme: 'file', toString: () => `file://${p}` });
+export const Uri = {
+  file: fileUri,
+  joinPath: (base: { fsPath: string }, ...parts: string[]) => fileUri(join(base.fsPath, ...parts)),
+  parse: (s: string) => ({ scheme: s.split(':')[0], toString: () => s }),
+};
+
+export const env = {
+  openExternal: async (u: { toString(): string }) => {
+    stub.external.push(u.toString());
+    return true;
+  },
+};
 
 const disposable = { dispose: () => undefined };
 const noopEvent = () => disposable;
@@ -90,6 +154,11 @@ export const window = {
   showInformationMessage: async (m: string) => void stub.infos.push(m),
   showErrorMessage: async (m: string) => void stub.errors.push(m),
   withProgress: async (_o: unknown, fn: Fn) => fn(),
+  createWebviewPanel: (viewType: string, title: string, _column: unknown, options: unknown) => {
+    const p = new FakePanel(viewType, title, options);
+    stub.panels.push(p);
+    return p;
+  },
 };
 
 export const workspace = {

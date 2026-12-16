@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs';
 import { basename, isAbsolute, join, normalize, sep } from 'node:path';
 import type { Doc } from '../model/types';
 
@@ -13,4 +14,12 @@ export function resolveFile(root: string, dir: string, doc: Doc, exists: (p: str
   if (doc.status !== 'archived' || exists(direct)) return direct;
   const archived = join(root, dir, 'archive', basename(rel));
   return exists(archived) ? archived : direct;
+}
+
+export function isFile(p: string): boolean {
+  try {
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
 }

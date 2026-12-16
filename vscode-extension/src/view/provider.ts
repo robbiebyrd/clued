@@ -30,6 +30,11 @@ export class DocTreeProvider implements vscode.TreeDataProvider<Node>, vscode.Di
     return this.cfg;
   }
 
+  /** The documents of the last successful load. */
+  get documents(): readonly Doc[] {
+    return this.docs;
+  }
+
   setData(docs: Doc[], cfg: KindConfig, planTitles: Map<string, string>): void {
     this.docs = docs;
     this.cfg = cfg;
