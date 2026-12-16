@@ -3,12 +3,13 @@ id: 0143-mb7
 title: Keep the context cache warm in the local daemon
 purpose: Renders are fast in local mode, between events too.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 effort: M
 created: "2026-12-15T19:16:40.496Z"
-updated: "2026-12-16T16:19:12.874Z"
+updated: "2026-12-16T16:45:41.793Z"
 started: "2026-12-16T16:19:12.874Z"
+completed: "2026-12-16T16:45:41.793Z"
 tags:
   - context
   - templates
@@ -31,15 +32,15 @@ links:
     - ["0013-r1f", "included"]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
   "5":
-    status: pending
+    status: complete
 ---
 
 # Keep the context cache warm in the local daemon
@@ -76,10 +77,10 @@ New options `Warm func(ctx context.Context, root string)` and `WarmInterval time
 
 ## Acceptance Criteria
 
-- [ ] An event is answered before the refresh finishes
-- [ ] At most one refresh per project runs at a time
-- [ ] The timer stops for a project 30 min after its last event, and at `SessionEnd`
-- [ ] VERIFY: `cd mind-palace && go test -race ./session/daemon/ ./cli/`
+- [x] An event is answered before the refresh finishes
+- [x] At most one refresh per project runs at a time
+- [x] The timer stops for a project 30 min after its last event, and at `SessionEnd`
+- [x] VERIFY: `cd mind-palace && go test -race ./session/daemon/ ./cli/`
 
 ## Files
 

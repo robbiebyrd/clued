@@ -3,11 +3,12 @@ id: 0144-xzo
 title: Memory writes make the cached bundle stale
 purpose: A note just written is in the next render.
 type: feat
-status: ready
+status: in_progress
 priority: "3"
 effort: S
 created: "2026-12-15T19:16:42.290Z"
-updated: "2026-12-15T19:18:39.776Z"
+updated: "2026-12-16T16:45:43.685Z"
+started: "2026-12-16T16:45:43.685Z"
 tags:
   - context
   - templates
