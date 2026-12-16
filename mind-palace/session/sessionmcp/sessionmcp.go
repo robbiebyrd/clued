@@ -466,15 +466,16 @@ func (t *Tools) project(ctx context.Context, given string) (string, error) {
 }
 
 // memoryChanged marks the memory the context collector cached as stale
-// after a write. It is best effort, and does nothing when the config
-// directory is unknown (the clued server's tools have no cache).
-func (t *Tools) memoryChanged() {
+// after a write, and after a delete also drops the cached memory and session
+// (ctxcache.MemoryChanged). It is best effort, and does nothing when the
+// config directory is unknown (the clued server's tools have no cache).
+func (t *Tools) memoryChanged(deleted bool) {
 	dir := t.configDir()
 	if dir == "" {
 		return
 	}
-	if err := ctxcache.Touch(dir, "memory"); err != nil {
-		log.Printf("clued: %v", err)
+	if err := ctxcache.MemoryChanged(dir, deleted); err != nil {
+		log.Printf("clued: context cache: %v", err)
 	}
 }
 

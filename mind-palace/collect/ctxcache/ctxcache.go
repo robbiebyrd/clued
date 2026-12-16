@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -129,6 +130,57 @@ func Update(path string, fn func(*File)) error {
 		return err
 	}
 	return nil
+}
+
+// dropTries and dropWait bound how long Drop waits for another writer of a
+// file: a delete is worth a short wait, a render is not.
+const (
+	dropTries = 50
+	dropWait  = 20 * time.Millisecond
+)
+
+// Drop removes the named sources' entries from every project's cache file
+// under configDir, each file rewritten under its lock. A file another writer
+// keeps locked is left as it is and reported in the error (ErrLocked); the
+// others are still rewritten. No cache directory is no error.
+func Drop(configDir string, sources ...string) error {
+	paths, err := filepath.Glob(filepath.Join(contextDir(configDir), "*.json"))
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, p := range paths {
+		for try := 0; ; try++ {
+			err = Update(p, func(f *File) {
+				for _, s := range sources {
+					delete(f.Entries, s)
+				}
+			})
+			if !errors.Is(err, ErrLocked) || try == dropTries-1 {
+				break
+			}
+			time.Sleep(dropWait)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", filepath.Base(p), err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// MemoryChanged records a memory write for the caches under configDir: it
+// touches the "memory" stamp and, after a delete of memory records or
+// sessions, the "session" stamp, then drops both sources' entries from every
+// project's file, so no forgotten text stays on disk. The stamps come first:
+// a render that collected before the delete takes the fingerprints again
+// under the file's lock, so it cannot write the old value back after the
+// drop.
+func MemoryChanged(configDir string, deleted bool) error {
+	if !deleted {
+		return Touch(configDir, "memory")
+	}
+	return errors.Join(Touch(configDir, "memory"), Touch(configDir, "session"),
+		Drop(configDir, "memory", "session"))
 }
 
 // acquireLock creates the lock file exclusively. held reports that a live

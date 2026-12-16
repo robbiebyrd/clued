@@ -513,3 +513,87 @@ func TestSessionImportMakesTheCachedBundleStale(t *testing.T) {
 		t.Errorf("after the import: %s", got)
 	}
 }
+
+// TestForgetDropsTheTextFromTheContextCache pins that forgotten memory and
+// sessions leave no text in the context cache files, and that a cache that
+// cannot be rewritten does not fail the delete.
+func TestForgetDropsTheTextFromTheContextCache(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	st := memsession.New()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(st.UpsertSession(ctx, session.Session{SessionID: "f1", AccountID: testAccount, ProjectPath: filepath.ToSlash(root), Cwd: root, LastSeen: time.Now()}))
+	must(st.InsertHookEvent(ctx, session.Doc{
+		"session_id": "f1", "account_id": testAccount, "tool_name": "Bash", "cwd": root,
+		"tool_input": map[string]any{"command": "deploy --token sekrit"}, "created_at": time.Now(),
+	}))
+	sessionEnv(t, st)
+	cfg := memoryConfig(t, `{"engine": "extract"}`)
+	cache := ctxcache.PathFor(filepath.Dir(cfg), root)
+	sessionCmd := func(args ...string) run {
+		t.Helper()
+		return exec(t, t.TempDir(), append([]string{"session", "--config", cfg}, args...)...)
+	}
+	cached := func() (memory, sess string) {
+		f := ctxcache.Load(cache)
+		return string(f.Entries["memory"].Data), string(f.Entries["session"].Data)
+	}
+	if r := sessionCmd("memory", "remember", "--cwd", root, "the vault code is 1234"); r.code != 0 {
+		t.Fatalf("remember: %+v", r)
+	}
+
+	memoryReport(t, cfg, root)
+	if m, s := cached(); !strings.Contains(m, "vault code") || !strings.Contains(s, "sekrit") {
+		t.Fatalf("not cached: memory %q, session %q", m, s)
+	}
+	if r := sessionCmd("memory", "forget", "--cwd", root, "--pattern", "vault", "--yes"); r.code != 0 {
+		t.Fatalf("memory forget: %+v", r)
+	}
+	if m, s := cached(); m != "" || s != "" {
+		t.Errorf("after memory forget: memory %q, session %q", m, s)
+	}
+
+	memoryReport(t, cfg, root)
+	if _, s := cached(); !strings.Contains(s, "sekrit") {
+		t.Fatalf("session not cached again: %q", s)
+	}
+	// A live writer holds the file: the forget still succeeds.
+	if err := os.WriteFile(cache+".lock", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := sessionCmd("forget", "--session", "f1"); r.code != 0 {
+		t.Fatalf("forget with the cache locked: %+v", r)
+	}
+	if err := os.Remove(cache + ".lock"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.GetSession(ctx, testAccount, "f1"); !errors.Is(err, session.ErrNotFound) {
+		t.Fatalf("the session was not forgotten: %v", err)
+	}
+	// The stamp was still touched, so the entry left behind is not served.
+	if got := memoryReport(t, cfg, root); strings.Contains(got, "vault") {
+		t.Errorf("forgotten memory served: %s", got)
+	}
+
+	must(st.UpsertSession(ctx, session.Session{SessionID: "f2", AccountID: testAccount, ProjectPath: filepath.ToSlash(root), Cwd: root, LastSeen: time.Now()}))
+	must(st.InsertHookEvent(ctx, session.Doc{
+		"session_id": "f2", "account_id": testAccount, "tool_name": "Bash", "cwd": root,
+		"tool_input": map[string]any{"command": "deploy --token other"}, "created_at": time.Now(),
+	}))
+	must(os.Remove(cache)) // f2 was stored behind clued's back
+	memoryReport(t, cfg, root)
+	if _, s := cached(); !strings.Contains(s, "other") {
+		t.Fatalf("session f2 not cached: %q", s)
+	}
+	if r := sessionCmd("forget", "--session", "f2"); r.code != 0 {
+		t.Fatalf("forget: %+v", r)
+	}
+	if m, s := cached(); m != "" || s != "" {
+		t.Errorf("after session forget: memory %q, session %q", m, s)
+	}
+}

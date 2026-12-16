@@ -187,7 +187,11 @@ Some values are cached per project in
 `<config dir>/context/<hash of the directory>.json`, mode 0600 in a 0700
 directory. It is never sent anywhere. It holds document heads, commit
 subjects, captured commands and memory notes, so treat it like them. Deleting
-the `context` directory makes the next render collect everything.
+the `context` directory makes the next render collect everything. Forgetting
+memory or sessions on this machine (`session memory forget`, `session
+forget`, `forget_memory`, `forget_session`) removes the cached memory and
+session of every project at once, and the plugin's uninstall removes the
+directory.
 
 | Source | A cached value is used while |
 |---|---|
@@ -196,7 +200,7 @@ the `context` directory makes the next render collect everything.
 | `.Files` | The key documents and the `docs/plans` and `docs/stories` directories keep their size and modification time |
 | `.Clued` | The config file is unchanged, at most 30 seconds |
 | `.Build` | The build marker files are unchanged, at most 10 minutes |
-| `.Session` | At most 10 seconds |
+| `.Session` | No session or memory deleted on this machine, at most 10 seconds |
 | `.Memory` | No memory write on this machine, at most 5 minutes |
 
 Within a maximum age a change can go unseen:

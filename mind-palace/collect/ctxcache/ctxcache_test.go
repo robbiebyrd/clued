@@ -186,3 +186,84 @@ func TestStamp(t *testing.T) {
 		t.Errorf("stamp mode %v", fi.Mode().Perm())
 	}
 }
+
+func TestDropRemovesTheSourcesFromEveryFile(t *testing.T) {
+	dir := t.TempDir()
+	a, b := PathFor(dir, t.TempDir()), PathFor(dir, t.TempDir())
+	for _, p := range []string{a, b} {
+		if err := Update(p, func(f *File) {
+			for _, name := range []string{"memory", "session", "git"} {
+				f.Entries[name] = Entry{Fingerprint: name, Data: json.RawMessage(`{"text":"secret"}`)}
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Touch(dir, "memory"); err != nil {
+		t.Fatal(err)
+	}
+	// Another writer holds b for a moment: Drop waits for it.
+	lock := b + ".lock"
+	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	go func() { time.Sleep(50 * time.Millisecond); os.Remove(lock) }()
+
+	if err := Drop(dir, "memory", "session"); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{a, b} {
+		f := Load(p)
+		_, mem := f.Entries["memory"]
+		_, sess := f.Entries["session"]
+		if mem || sess || f.Entries["git"].Fingerprint != "git" {
+			t.Errorf("%s: entries %v", filepath.Base(p), f.Entries)
+		}
+		if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Errorf("%s: %v %v", filepath.Base(p), fi.Mode(), err)
+		}
+	}
+	if StampSum(dir, "memory") == "" {
+		t.Error("Drop removed the stamp")
+	}
+	if err := Drop(t.TempDir(), "memory"); err != nil {
+		t.Errorf("no cache directory: %v", err)
+	}
+}
+
+func TestDropReportsAFileItCouldNotRewrite(t *testing.T) {
+	dir := t.TempDir()
+	p := PathFor(dir, t.TempDir())
+	if err := Update(p, func(f *File) { f.Entries["memory"] = Entry{} }); err != nil {
+		t.Fatal(err)
+	}
+	// A live writer that keeps the lock.
+	if err := os.WriteFile(p+".lock", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Drop(dir, "memory"); !errors.Is(err, ErrLocked) {
+		t.Errorf("err = %v, want ErrLocked", err)
+	}
+}
+
+func TestMemoryChanged(t *testing.T) {
+	dir := t.TempDir()
+	p := PathFor(dir, t.TempDir())
+	if err := Update(p, func(f *File) {
+		f.Entries["memory"], f.Entries["session"] = Entry{Fingerprint: "m"}, Entry{Fingerprint: "s"}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := MemoryChanged(dir, false); err != nil {
+		t.Fatal(err)
+	}
+	if StampSum(dir, "memory") == "" || StampSum(dir, "session") != "" || len(Load(p).Entries) != 2 {
+		t.Fatalf("a write: stamps %q %q, entries %v", StampSum(dir, "memory"), StampSum(dir, "session"), Load(p).Entries)
+	}
+	if err := MemoryChanged(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	if StampSum(dir, "session") == "" || len(Load(p).Entries) != 0 {
+		t.Errorf("a delete: session stamp %q, entries %v", StampSum(dir, "session"), Load(p).Entries)
+	}
+}

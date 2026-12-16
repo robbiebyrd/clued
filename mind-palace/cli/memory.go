@@ -99,14 +99,16 @@ func (a *App) memoryDir() string {
 }
 
 // memoryChanged marks the memory the context collector cached as stale
-// after a write. It is best effort: the write has already happened.
-func (a *App) memoryChanged() {
+// after a write, and after a delete also drops the cached memory and
+// session from every project's cache file. It is best effort: the write has
+// already happened.
+func (a *App) memoryChanged(deleted bool) {
 	path := a.sess.configPath
 	if path == "" {
 		path = session.DefaultConfigPath()
 	}
-	if err := ctxcache.Touch(filepath.Dir(absPath(path)), "memory"); err != nil {
-		log.Printf("clued: %v", err)
+	if err := ctxcache.MemoryChanged(filepath.Dir(absPath(path)), deleted); err != nil {
+		log.Printf("clued: context cache: %v", err)
 	}
 }
 

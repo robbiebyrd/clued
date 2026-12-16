@@ -739,9 +739,13 @@ Code pipes to it and checks only that it is an absolute, existing directory.
 
 Memory writes made through clued on this machine (`remember`, `session
 memory …`, `forget_memory`, `forget_session`, `session forget`, `session
-import`) mark the cached memory stale. Writes from another machine or by the
-server, and a write that reports an error after it was stored do not: the
-MEMORY section can then be up to 5 minutes old.
+import`) mark the cached memory stale. Those that delete memory records or
+sessions also mark the cached session stale and remove the cached memory
+and session from every project's file under `<config dir>/context/`, each
+under its lock; a file that stays locked is left and logged, and the delete
+still succeeds. Writes from another machine or by the server, and a write
+that reports an error after it was stored do not: the MEMORY section can
+then be up to 5 minutes old.
 
 ## 5. Memory events
 

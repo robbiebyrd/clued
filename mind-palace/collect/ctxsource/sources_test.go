@@ -736,3 +736,19 @@ func TestPRSourceBranchFailureIsAnError(t *testing.T) {
 		t.Fatalf("want an error, got %+v", v)
 	}
 }
+
+func TestSessionAndMemoryFingerprintsFollowTheirStamps(t *testing.T) {
+	d := Deps{Root: t.TempDir(), ConfigDir: t.TempDir(), Sessions: &fakeSessions{}, Memory: &fakeMemory{}}
+	r := New(d, Options{})
+	for _, name := range []string{"session", "memory"} {
+		s, _ := r.ByName(name)
+		before, _ := s.Rule.Fingerprint(context.Background())
+		time.Sleep(10 * time.Millisecond)
+		if err := ctxcache.Touch(d.ConfigDir, name); err != nil {
+			t.Fatal(err)
+		}
+		if after, _ := s.Rule.Fingerprint(context.Background()); after == before {
+			t.Errorf("%s: fingerprint ignores its stamp", name)
+		}
+	}
+}

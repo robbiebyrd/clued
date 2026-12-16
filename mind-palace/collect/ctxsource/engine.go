@@ -110,7 +110,7 @@ func (e *Engine) resolve(ctx context.Context, names []string) (map[string]ctxdat
 			}
 		}
 	}
-	return out, e.write(collected)
+	return out, e.write(ctx, collected)
 }
 
 // sourceContext bounds ctx by the source's own timeout.
@@ -251,12 +251,21 @@ func errorText(err error) string {
 
 // write stores the collected entries in one update. A cache that stays
 // locked is skipped: a later collection stores them.
-func (e *Engine) write(entries map[string]ctxcache.Entry) error {
+func (e *Engine) write(ctx context.Context, entries map[string]ctxcache.Entry) error {
 	if e.CachePath == "" || len(entries) == 0 {
 		return nil
 	}
+	// The fingerprint is taken once more under the file's lock: a forget
+	// stamps the source and then drops its entry under the same lock, so a
+	// value collected before the forget is never written back after it.
+	ctx = context.WithoutCancel(ctx)
 	err := updateCache(e.CachePath, func(f *ctxcache.File) {
 		for name, en := range entries {
+			if s, ok := e.Sources.ByName(name); ok && s.Rule.Fingerprint != nil {
+				if sum, ok := s.Rule.Fingerprint(ctx); !ok || sum != en.Fingerprint {
+					continue
+				}
+			}
 			f.Entries[name] = en
 		}
 	})

@@ -502,3 +502,54 @@ func TestRefreshCollectsOverAUsableEntryAndCachesTheResult(t *testing.T) {
 		t.Errorf("after refresh: calls=%d value=%+v", f.calls.Load(), b)
 	}
 }
+
+// TestADropDuringACollectionStaysDropped is a forget that lands while a
+// render is still waiting for another source: the forget touches the stamp
+// and drops the cached entry, and the render, which collected the old value
+// and checked its fingerprint before the forget, must not write it back.
+func TestADropDuringACollectionStaysDropped(t *testing.T) {
+	dir := t.TempDir()
+	path := ctxcache.PathFor(dir, t.TempDir())
+	checked, release := make(chan struct{}), make(chan struct{})
+	var fps atomic.Int32
+	mem := newFake("memory")
+	mem.collect = func(context.Context, int) (ctxdata.Value, error) {
+		b := &ctxdata.Build{Text: "old"}
+		b.State = ctxdata.Fresh
+		return b, nil
+	}
+	mem.rule.Fingerprint = func(context.Context) (string, bool) {
+		sum := ctxcache.StampSum(dir, "memory")
+		if fps.Add(1) == 2 { // the check after collecting
+			close(checked)
+		}
+		return sum, true
+	}
+	slow := newFake("slow")
+	slow.collect = func(context.Context, int) (ctxdata.Value, error) {
+		<-release
+		b := &ctxdata.Build{Text: "s"}
+		b.State = ctxdata.Fresh
+		return b, nil
+	}
+	e := &Engine{Sources: Registry{mem.source(), slow.source()}, CachePath: path, Budget: 5 * time.Second, Now: time.Now}
+	done := make(chan struct{})
+	go func() { e.Resolve(context.Background(), []string{"memory", "slow"}); close(done) }()
+
+	<-checked
+	if err := ctxcache.Touch(dir, "memory"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctxcache.Drop(dir, "memory"); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	<-done
+	f := ctxcache.Load(path)
+	if _, ok := f.Entries["memory"]; ok {
+		t.Errorf("the old value was written back: %s", f.Entries["memory"].Data)
+	}
+	if _, ok := f.Entries["slow"]; !ok {
+		t.Errorf("the other source was not cached: %v", f.Entries)
+	}
+}

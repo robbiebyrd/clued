@@ -1726,6 +1726,7 @@ func TestMemoryWritesMakeTheCachedBundleStale(t *testing.T) {
 		}
 
 		okJSON[obj](t, call(t, cs, "forget_memory", obj{"pattern": "release", "project": project, "dry_run": false}))
+		assertNoCachedText(t, configDir, root)
 		if got := report(); strings.Contains(got, "make release") {
 			t.Errorf("after forget_memory: %s", got)
 		}
@@ -1778,8 +1779,21 @@ func TestForgetSessionMakesTheCachedBundleStale(t *testing.T) {
 			t.Error("forgetting nothing touched the stamp")
 		}
 		okJSON[obj](t, call(t, cs, "forget_session", obj{"session_id": "sess-gone"}))
+		assertNoCachedText(t, configDir, root)
 		if got := report(); strings.Contains(got, "make release") {
 			t.Errorf("after forget_session: %s", got)
 		}
 	})
+}
+
+// assertNoCachedText fails when root's context cache still holds a memory or
+// session entry.
+func assertNoCachedText(t *testing.T, configDir, root string) {
+	t.Helper()
+	f := ctxcache.Load(ctxcache.PathFor(configDir, root))
+	for _, name := range []string{"memory", "session"} {
+		if en, ok := f.Entries[name]; ok {
+			t.Errorf("the cache still holds %s: %s", name, en.Data)
+		}
+	}
 }

@@ -367,7 +367,8 @@ func sessionSource(d Deps, o Options) Source {
 	return Source{
 		Name: "session", Field: "Session",
 		Rule: Rule{MaxAge: sessionMaxAge, Fingerprint: func(context.Context) (string, bool) {
-			return fingerprint.Join(strconv.FormatBool(o.NoStore || d.Sessions == nil), d.ServerURL, d.account()), true
+			return fingerprint.Join(strconv.FormatBool(o.NoStore || d.Sessions == nil), d.ServerURL, d.account(),
+				ctxcache.StampSum(d.ConfigDir, "session")), true
 		}},
 		Timeout: d.storeTimeout(),
 		New:     func() ctxdata.Value { return &ctxdata.Session{} },
