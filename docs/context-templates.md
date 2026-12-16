@@ -202,8 +202,8 @@ the `context` directory makes the next render collect everything.
 Within a maximum age a change can go unseen:
 
 - **Memory** written from another machine, or by the server, can be up to
-  5 minutes old. So can memory brought in by `session import`, and a write
-  that reported an error after it had already been stored.
+  5 minutes old. So can a write that reported an error after it had already
+  been stored.
 - **Toolchain** versions can change with no marker file changing.
 - A file rewritten with the same size within one timestamp tick of the file
   system is not noticed.

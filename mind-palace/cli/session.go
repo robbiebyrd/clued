@@ -505,7 +505,8 @@ as capture is (redactAtCapture, excludePaths).`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.sessionAction(func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
-				return export.Import(ctx, store, svc.AccountID, args[0])
+				// Imported hook events can hold memory records.
+				return export.Import(ctx, memory.Watch(store, a.memoryChanged), svc.AccountID, args[0])
 			})(cmd, args)
 		},
 	}

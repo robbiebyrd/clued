@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"archive/zip"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxcache"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/export"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 )
 
@@ -472,5 +475,41 @@ func TestSessionForgetMakesTheCachedBundleStale(t *testing.T) {
 	}
 	if got := memoryReport(t, cfg, root); strings.Contains(got, "Fix the daemon") {
 		t.Errorf("after session forget: %s", got)
+	}
+}
+
+func TestSessionImportMakesTheCachedBundleStale(t *testing.T) {
+	sessionEnv(t, memsession.New())
+	cfg := memoryConfig(t, `{"engine": "extract"}`)
+	root := t.TempDir()
+	if got := memoryReport(t, cfg, root); strings.Contains(got, "brought in") {
+		t.Fatalf("empty store: %s", got)
+	}
+	bundle := export.Bundle{
+		Format:  export.Format,
+		Session: session.Doc{"session_id": "imp1", "project_path": filepath.ToSlash(root), "cwd": root},
+		HookEvents: []session.Doc{{
+			"hook_event_name": "MemorySaved", "created_at": time.Now().UTC().Format(time.RFC3339),
+			"memory": map[string]any{"id": "memory-note/x", "kind": "memory-note", "project": filepath.ToSlash(root), "text": "brought in", "hash": "h-x"},
+		}},
+	}
+	file := filepath.Join(t.TempDir(), "export.zip")
+	f, err := os.Create(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	w, _ := zw.Create("imp1/session.json")
+	if err := json.NewEncoder(w).Encode(bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(zw.Close(), f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if r := exec(t, t.TempDir(), "session", "--config", cfg, "import", file); r.code != 0 {
+		t.Fatalf("import: %+v", r)
+	}
+	if got := memoryReport(t, cfg, root); !strings.Contains(got, "brought in") {
+		t.Errorf("after the import: %s", got)
 	}
 }

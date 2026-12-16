@@ -737,10 +737,10 @@ neutralise it. `hook relay` takes its directory from the hook input Claude
 Code pipes to it and checks only that it is an absolute, existing directory.
 
 Memory writes made through clued on this machine (`remember`, `session
-memory …`, `forget_memory`, `forget_session`, `session forget`) mark the
-cached memory stale. Writes from another machine or by the server,
-`session import`, and a write that reports an error after it was stored do
-not: the MEMORY section can then be up to 5 minutes old.
+memory …`, `forget_memory`, `forget_session`, `session forget`, `session
+import`) mark the cached memory stale. Writes from another machine or by the
+server, and a write that reports an error after it was stored do not: the
+MEMORY section can then be up to 5 minutes old.
 
 ## 5. Memory events
 
