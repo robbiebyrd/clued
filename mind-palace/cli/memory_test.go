@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxcache"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 )
@@ -15,6 +16,12 @@ import (
 // seedMemorySessions stores, for testAccount, a session of two prompts in
 // /work/alpha at each of the times.
 func seedMemorySessions(t *testing.T, starts ...time.Time) session.Store {
+	t.Helper()
+	return seedMemorySessionsIn(t, "/work/alpha", starts...)
+}
+
+// seedMemorySessionsIn is seedMemorySessions for the project at dir.
+func seedMemorySessionsIn(t *testing.T, dir string, starts ...time.Time) session.Store {
 	t.Helper()
 	ctx := context.Background()
 	st := memsession.New()
@@ -26,7 +33,7 @@ func seedMemorySessions(t *testing.T, starts ...time.Time) session.Store {
 	}
 	for i, start := range starts {
 		sid := "m" + string(rune('a'+i))
-		must(st.UpsertSession(ctx, session.Session{SessionID: sid, AccountID: testAccount, ProjectPath: "/work/alpha", LastSeen: start.Add(3 * time.Minute)}))
+		must(st.UpsertSession(ctx, session.Session{SessionID: sid, AccountID: testAccount, ProjectPath: dir, LastSeen: start.Add(3 * time.Minute)}))
 		for seq, a := range []session.Doc{
 			{"kind": "user", "label": "user", "detail": "Fix the daemon in " + sid},
 			{"kind": "edit", "label": "Edit", "detail": "daemon.go", "tool_name": "Edit", "tool_use_id": sid + "-e"},
@@ -236,5 +243,115 @@ func TestMemoryExportImportRoundTrip(t *testing.T) {
 	events, _ := fresh.MemoryEvents(context.Background(), session.MemoryQuery{AccountID: testAccount, IncludePrivate: true})
 	if len(events) != exported {
 		t.Errorf("%d records after the imports, want %d", len(events), exported)
+	}
+}
+
+// memoryReport is the MEMORY section onwards of the prime report of root,
+// collected through the context cache of cfg's directory.
+func memoryReport(t *testing.T, cfg, root string) string {
+	t.Helper()
+	r := exec(t, t.TempDir(), "context", "--config", cfg, "--root", root, "prime", "--no-docs", "--no-snapshot")
+	_, section, ok := strings.Cut(r.stdout, "=== MEMORY ===\n")
+	if r.code != 0 || !ok {
+		t.Fatalf("prime: %+v", r)
+	}
+	section, _, _ = strings.Cut(section, "=== BUILD ===")
+	return section
+}
+
+func TestMemoryRememberAndForgetMakeTheCachedBundleStale(t *testing.T) {
+	st := memsession.New()
+	sessionEnv(t, st)
+	cfg := memoryConfig(t, `{"engine": "extract"}`)
+	stamp := func() string { return ctxcache.StampSum(filepath.Dir(cfg), "memory") }
+	root := t.TempDir()
+	memoryCmd := func(args ...string) run {
+		t.Helper()
+		return exec(t, t.TempDir(), append([]string{"session", "--config", cfg, "memory"}, args...)...)
+	}
+	if got := memoryReport(t, cfg, root); strings.Contains(got, "release") {
+		t.Fatalf("empty store: %s", got)
+	}
+	if r := memoryCmd("remember", "--cwd", root, "deploy with make release"); r.code != 0 {
+		t.Fatalf("remember: %+v", r)
+	}
+	if got := memoryReport(t, cfg, root); !strings.Contains(got, "deploy with make release") {
+		t.Fatalf("after remember: %s", got)
+	}
+
+	before := stamp()
+	if r := memoryCmd("remember", "--cwd", root, "--kind", "identity", "x"); r.code == 0 {
+		t.Fatalf("an unknown kind must fail: %+v", r)
+	}
+	if r := memoryCmd("forget", "--cwd", root, "--pattern", "release"); r.code != 0 {
+		t.Fatalf("dry run: %+v", r)
+	}
+	if r := memoryCmd("forget", "--cwd", root, "--yes"); r.code == 0 {
+		t.Fatalf("forget without ids or pattern must fail: %+v", r)
+	}
+	if stamp() != before {
+		t.Error("a failed write or a dry run touched the stamp")
+	}
+
+	if r := memoryCmd("forget", "--cwd", root, "--pattern", "release", "--yes"); r.code != 0 {
+		t.Fatalf("forget: %+v", r)
+	}
+	if got := memoryReport(t, cfg, root); strings.Contains(got, "release") {
+		t.Errorf("after forget: %s", got)
+	}
+}
+
+func TestMemoryRunMakesTheCachedBundleStale(t *testing.T) {
+	root := t.TempDir()
+	now := time.Now().UTC()
+	st := seedMemorySessionsIn(t, filepath.ToSlash(root), now.Add(-2*time.Hour))
+	sessionEnv(t, st)
+	cfg := memoryConfig(t, `{"engine": "extract"}`)
+	stamp := func() string { return ctxcache.StampSum(filepath.Dir(cfg), "memory") }
+	memoryRun := func(config string, args ...string) run {
+		t.Helper()
+		return exec(t, t.TempDir(), append([]string{"session", "--config", config, "memory", "run"}, args...)...)
+	}
+
+	off := memoryConfig(t, `{"engine": "off"}`)
+	if r := memoryRun(off, "--project", root); r.code != 0 || ctxcache.StampSum(filepath.Dir(off), "memory") != "" {
+		t.Errorf("engine off wrote nothing but touched the stamp: %+v", r)
+	}
+	if r := memoryRun(cfg, "--session", "nope"); r.code == 0 || stamp() != "" {
+		t.Errorf("a failed run touched the stamp: %+v", r)
+	}
+
+	if got := memoryReport(t, cfg, root); strings.Contains(got, "Fix the daemon") {
+		t.Fatalf("before the run: %s", got)
+	}
+	if r := memoryRun(cfg, "--project", root); r.code != 0 {
+		t.Fatalf("run: %+v", r)
+	}
+	if got := memoryReport(t, cfg, root); !strings.Contains(got, "Fix the daemon") {
+		t.Errorf("after the run: %s", got)
+	}
+
+	// The SessionEnd and PreCompact hooks run the session forms.
+	for _, args := range [][]string{{"--session", "ma"}, {"--session", "ma", "--checkpoint"}} {
+		before := stamp()
+		time.Sleep(20 * time.Millisecond)
+		if r := memoryRun(cfg, args...); r.code != 0 {
+			t.Fatalf("run %v: %+v", args, r)
+		}
+		if stamp() == before {
+			t.Errorf("run %v did not touch the stamp", args)
+		}
+	}
+}
+
+func TestMemoryWriteSucceedsWhenTheStampCannotBeWritten(t *testing.T) {
+	sessionEnv(t, memsession.New())
+	cfg := memoryConfig(t, `{"engine": "extract"}`)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(cfg), "context"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := exec(t, t.TempDir(), "session", "--config", cfg, "memory", "remember", "--cwd", t.TempDir(), "a note")
+	if r.code != 0 || result(t, r)["text"] != "a note" {
+		t.Errorf("remember: %+v", r)
 	}
 }

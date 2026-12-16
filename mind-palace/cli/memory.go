@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxcache"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/service"
 	"github.com/robbiebyrd/clued/mind-palace/session"
@@ -95,6 +96,18 @@ func (a *App) memoryDir() string {
 		path = session.DefaultConfigPath()
 	}
 	return filepath.Join(filepath.Dir(path), "memory")
+}
+
+// memoryChanged marks the memory the context collector cached as stale
+// after a write. It is best effort: the write has already happened.
+func (a *App) memoryChanged() {
+	path := a.sess.configPath
+	if path == "" {
+		path = session.DefaultConfigPath()
+	}
+	if err := ctxcache.Touch(filepath.Dir(absPath(path)), "memory"); err != nil {
+		log.Printf("clued: %v", err)
+	}
 }
 
 // memoryService builds the memory service over the store with the
@@ -227,6 +240,7 @@ allowance, then extract) or off (nothing runs).`,
 				case err != nil:
 					return a.sessionFail(err)
 				}
+				a.memoryChanged()
 				report(rep)
 				return nil
 			}
@@ -241,6 +255,7 @@ allowance, then extract) or off (nothing runs).`,
 			if err != nil {
 				return a.sessionFail(err)
 			}
+			a.memoryChanged()
 			report(rep)
 			return nil
 		})
@@ -456,6 +471,7 @@ func (a *App) memoryRememberCmd() *cobra.Command {
 			if err != nil {
 				return a.sessionBadRequest(err.Error())
 			}
+			a.memoryChanged()
 			a.ok(n)
 			return nil
 		})
@@ -489,6 +505,9 @@ func (a *App) memoryForgetCmd() *cobra.Command {
 			notes, err := svc.Forget(ctx, project, ids, pattern, !yes)
 			if err != nil {
 				return a.sessionBadRequest(err.Error())
+			}
+			if yes {
+				a.memoryChanged()
 			}
 			a.ok(map[string]any{"dry_run": !yes, "project": project, "records": notes})
 			return nil

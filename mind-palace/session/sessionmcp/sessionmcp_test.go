@@ -20,6 +20,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxcache"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/enrichers"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessionmcp"
@@ -1691,4 +1692,53 @@ func TestSearchMemoryLegacyKinds(t *testing.T) {
 			t.Errorf("legacy entry = %v", legacy)
 		}
 	})
+}
+
+func TestMemoryWritesMakeTheCachedBundleStale(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		root := t.TempDir()
+		configDir := t.TempDir()
+		tools := newTools(seeded(t), session.Config{Port: 1})
+		tools.ConfigPath = filepath.Join(configDir, "config.json")
+		cs := connectClient(t, tools.Server(), nil)
+		project := filepath.ToSlash(root)
+		report := func() string {
+			return text(t, call(t, cs, "prime_context", obj{"cwd": root, "no_docs": true, "no_snapshot": true}))
+		}
+		stamp := func() string { return ctxcache.StampSum(configDir, "memory") }
+
+		if got := report(); strings.Contains(got, "make release") {
+			t.Fatalf("before remember: %s", got)
+		}
+		okJSON[obj](t, call(t, cs, "remember", obj{"text": "deploy with make release", "project": project}))
+		if got := report(); !strings.Contains(got, "make release") {
+			t.Fatalf("after remember: %s", got)
+		}
+
+		before := stamp()
+		wantError(t, call(t, cs, "remember", obj{"text": "x", "kind": "identity", "project": project}), `kind must be note, handoff or pinned, not "identity"`)
+		okJSON[obj](t, call(t, cs, "forget_memory", obj{"pattern": "release", "project": project}))
+		if res := call(t, cs, "forget_memory", obj{"project": project, "dry_run": false}); !res.IsError {
+			t.Fatal("forget_memory without ids or pattern must fail")
+		}
+		if stamp() != before {
+			t.Error("a failed write or a dry run touched the stamp")
+		}
+
+		okJSON[obj](t, call(t, cs, "forget_memory", obj{"pattern": "release", "project": project, "dry_run": false}))
+		if got := report(); strings.Contains(got, "make release") {
+			t.Errorf("after forget_memory: %s", got)
+		}
+	})
+}
+
+func TestRememberSucceedsWhenTheStampCannotBeWritten(t *testing.T) {
+	configDir := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(configDir, "context"), nil, 0o600))
+	tools := newTools(seeded(t), session.Config{})
+	tools.ConfigPath = filepath.Join(configDir, "config.json")
+	cs := connectClient(t, tools.Server(), nil)
+	if n := okJSON[obj](t, call(t, cs, "remember", obj{"text": "a note", "project": "p"})); n["text"] != "a note" {
+		t.Errorf("remember = %v", n)
+	}
 }

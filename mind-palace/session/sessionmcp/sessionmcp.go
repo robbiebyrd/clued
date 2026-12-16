@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxcache"
 	"github.com/robbiebyrd/clued/mind-palace/collect/envprobe"
 	"github.com/robbiebyrd/clued/mind-palace/collect/fsprobe"
 	"github.com/robbiebyrd/clued/mind-palace/collect/ghprobe"
@@ -261,7 +263,12 @@ func (t *Tools) specs() []toolSpec {
 				if kind == "" {
 					kind = "note"
 				}
-				return t.memoryService(q).Remember(ctx, project, kind, args.Text, args.Private)
+				note, err := t.memoryService(q).Remember(ctx, project, kind, args.Text, args.Private)
+				if err != nil {
+					return nil, err
+				}
+				t.memoryChanged()
+				return note, nil
 			}),
 		},
 		{
@@ -278,6 +285,9 @@ func (t *Tools) specs() []toolSpec {
 				notes, err := t.memoryService(q).Forget(ctx, project, args.IDs, args.Pattern, dry)
 				if err != nil {
 					return nil, err
+				}
+				if !dry {
+					t.memoryChanged()
 				}
 				return map[string]any{"dry_run": dry, "project": project, "records": notes}, nil
 			}),
@@ -459,6 +469,19 @@ func (t *Tools) project(ctx context.Context, given string) (string, error) {
 		return "", err
 	}
 	return memory.ProjectKey(gitinfo.Origin(ctx, wd), wd), nil
+}
+
+// memoryChanged marks the memory the context collector cached as stale
+// after a write. It is best effort, and does nothing when the config
+// directory is unknown (the clued server's tools have no cache).
+func (t *Tools) memoryChanged() {
+	dir := t.configDir()
+	if dir == "" {
+		return
+	}
+	if err := ctxcache.Touch(dir, "memory"); err != nil {
+		log.Printf("clued: %v", err)
+	}
 }
 
 // memoryService is the memory service of a call: its store and account,
