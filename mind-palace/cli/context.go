@@ -108,7 +108,8 @@ func (a *App) contextCmd() *cobra.Command {
 		Short: "Collect plain-text context about the working directory for skills",
 		Long: `Probes answer one question each with a single plain-text answer and always
 exit 0; failures print a sentinel (yes/no, none, 0, unknown, not a git repo,
-[FALLBACK: ...]). "prime" prints the composite report that primes a session.`,
+[FALLBACK: ...]). "prime" prints the composite report that primes a session;
+"render" fills a context template.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
 				a.answer("unknown subcommand: " + args[0])
@@ -242,6 +243,10 @@ exit 0; failures print a sentinel (yes/no, none, 0, unknown, not a git repo,
 			return prime.SessionBody(snap)
 		}),
 		a.primeCmd(),
+		a.renderCmd(),
+		a.templatesCmd(),
+		a.refreshCmd(),
+		a.dataCmd(),
 	)
 	return c
 }

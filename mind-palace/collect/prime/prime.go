@@ -288,6 +288,9 @@ type RenderOptions struct {
 	Vars     map[string]string
 	MaxChars int           // 0 = the template's
 	Budget   time.Duration // 0 = the template's, else DefaultRenderBudget
+	// DefaultMaxChars caps the text when neither MaxChars nor the template
+	// sets a cap; 0 leaves it uncapped.
+	DefaultMaxChars int
 }
 
 // DefaultRenderBudget bounds a Render whose template and options name no
@@ -308,8 +311,12 @@ func (c *Collector) Render(ctx context.Context, name string, o RenderOptions) (c
 		if budget <= 0 {
 			budget = DefaultRenderBudget
 		}
+		maxChars := o.MaxChars
+		if maxChars <= 0 && t.MaxChars <= 0 {
+			maxChars = o.DefaultMaxChars
+		}
 		var res ctxtmpl.Result
-		if res, _, err = c.render(ctx, t, o.Options, o.Vars, o.MaxChars, budget); err == nil {
+		if res, _, err = c.render(ctx, t, o.Options, o.Vars, maxChars, budget); err == nil {
 			return res, nil
 		}
 	}

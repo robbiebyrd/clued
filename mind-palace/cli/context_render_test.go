@@ -1,0 +1,257 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	osexec "os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxcache"
+	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
+)
+
+// renderEnv is a repository, a config directory that lasts over several
+// commands (so the cache and the user's templates do too), a memory store and
+// a gh that finds no pull request.
+type renderEnv struct {
+	root, cfgDir string
+}
+
+func newRenderEnv(t *testing.T) renderEnv {
+	t.Helper()
+	root := gitTree(t)
+	sessionEnv(t, memsession.New())
+	t.Setenv("CLUED_PORT", "1")
+	fakeGH(t, "echo '[]'")
+	return renderEnv{root: root, cfgDir: t.TempDir()}
+}
+
+// fakeGH puts a gh that runs script first on PATH.
+func fakeGH(t *testing.T, script string) {
+	t.Helper()
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func (e renderEnv) run(t *testing.T, args ...string) run {
+	t.Helper()
+	app := New()
+	var out, errb bytes.Buffer
+	app.Stdout, app.Stderr, app.Stdin = &out, &errb, strings.NewReader("")
+	cmd := app.Root()
+	cmd.SetArgs(append([]string{"context", "--config", filepath.Join(e.cfgDir, "config.json"), "--root", e.root}, args...))
+	err := cmd.Execute()
+	app.close()
+	code := 0
+	if err != nil {
+		code = ExitCode(err)
+	}
+	return run{code: code, stdout: out.String(), stderr: errb.String()}
+}
+
+func writeTemplate(t *testing.T, dir, name, body string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name+".tmpl"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e renderEnv) userTemplate(t *testing.T, name, body string) {
+	t.Helper()
+	writeTemplate(t, filepath.Join(e.cfgDir, "context-templates"), name, body)
+}
+
+func (e renderEnv) repoTemplate(t *testing.T, name, body string) {
+	t.Helper()
+	writeTemplate(t, filepath.Join(e.root, ".clued", "context-templates"), name, body)
+}
+
+func TestContextRenderPrintsTheTemplate(t *testing.T) {
+	e := newRenderEnv(t)
+	got := answerOf(t, e.run(t, "render", "git-brief"))
+	for _, want := range []string{"branch: main\n", "pr: none", "recent commits:\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("render lacks %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestContextRenderSeesACheckoutMadeBehindItsBack(t *testing.T) {
+	e := newRenderEnv(t)
+	if got := answerOf(t, e.run(t, "render", "git-brief")); !strings.Contains(got, "branch: main\n") {
+		t.Fatalf("before the checkout:\n%s", got)
+	}
+	if out, err := osexec.Command("git", "-C", e.root, "checkout", "-q", "-b", "other").CombinedOutput(); err != nil {
+		t.Fatalf("checkout: %v\n%s", err, out)
+	}
+	if got := answerOf(t, e.run(t, "render", "git-brief")); !strings.Contains(got, "branch: other\n") {
+		t.Errorf("after the checkout:\n%s", got)
+	}
+}
+
+func TestContextRenderVarsAndSession(t *testing.T) {
+	e := newRenderEnv(t)
+	e.userTemplate(t, "vars", "a={{.Vars.a}} session={{.Vars.session}}")
+
+	cases := []struct {
+		name, envSession string
+		args             []string
+		want             string
+	}{
+		{"value keeps its equals signs", "", []string{"--var", "a=b=c"}, "a=b=c session="},
+		{"session from the environment", "from-env", nil, "a= session=from-env"},
+		{"the flag beats the environment", "from-env", []string{"--session", "from-flag"}, "a= session=from-flag"},
+		{"a variable beats the environment", "from-env", []string{"--var", "session=from-var"}, "a= session=from-var"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("CLAUDE_SESSION_ID", c.envSession)
+			if got := answerOf(t, e.run(t, append([]string{"render", "vars"}, c.args...)...)); got != c.want {
+				t.Errorf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestContextRenderVarWithoutAValueIsAUsageError(t *testing.T) {
+	e := newRenderEnv(t)
+	for _, v := range []string{"x", "=y"} {
+		r := e.run(t, "render", "git-brief", "--var", v)
+		if r.code != 2 || r.stdout != "" || !strings.Contains(r.stderr, "key=value") {
+			t.Errorf("--var %s: code %d, stdout %q, stderr %q", v, r.code, r.stdout, r.stderr)
+		}
+	}
+}
+
+func TestContextRenderUnknownTemplate(t *testing.T) {
+	e := newRenderEnv(t)
+	want := "[FALLBACK: template nope: not found]\n"
+	if r := e.run(t, "render", "nope"); r.code != 0 || r.stdout != want {
+		t.Errorf("code %d, stdout %q", r.code, r.stdout)
+	}
+	if r := e.run(t, "render", "nope", "--strict"); r.code != 1 || r.stdout != want {
+		t.Errorf("--strict: code %d, stdout %q", r.code, r.stdout)
+	}
+	if r := e.run(t, "render"); r.code != 0 || r.stdout != "[FALLBACK: render]\n" {
+		t.Errorf("no name: code %d, stdout %q", r.code, r.stdout)
+	}
+}
+
+func TestContextRenderStrictFailsOnlyOnUnavailableSources(t *testing.T) {
+	e := newRenderEnv(t)
+
+	fakeGH(t, "echo boom >&2; exit 1")
+	if r := e.run(t, "render", "git-brief"); r.code != 0 || !strings.Contains(r.stdout, "[context unavailable: pr") {
+		t.Errorf("unavailable: code %d, stdout %q", r.code, r.stdout)
+	}
+	if r := e.run(t, "render", "git-brief", "--strict"); r.code != 1 || !strings.Contains(r.stdout, "pr: unavailable") {
+		t.Errorf("unavailable --strict: code %d, stdout %q", r.code, r.stdout)
+	}
+
+	fakeGH(t, "exit 4") // logged out: the source is disabled
+	if r := e.run(t, "render", "git-brief", "--strict"); r.code != 0 {
+		t.Errorf("disabled --strict: code %d, stdout %q", r.code, r.stdout)
+	}
+}
+
+func TestContextRenderCapsWhatItPrints(t *testing.T) {
+	e := newRenderEnv(t)
+	long := strings.Repeat("0123456789\n", 2000)
+	e.userTemplate(t, "long", long)
+	e.userTemplate(t, "roomy", "---\nmaxChars: 40000\n---\n"+long)
+	// The built-in report holds a key document's first lines, however long.
+	if err := os.WriteFile(filepath.Join(e.root, "README.md"), []byte(strings.Repeat("x", 2<<20)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, c := range []struct {
+		args     []string
+		min, max int
+	}{
+		{[]string{"long"}, 7000, defaultPrimeChars + 1},
+		{[]string{"prime"}, 100, defaultPrimeChars + 1},
+		{[]string{"long", "--max-chars", "100"}, 50, 101},
+		{[]string{"roomy"}, len(long), len(long) + 1},
+		{[]string{"long", "--max-chars", "30000"}, len(long), len(long) + 1},
+	} {
+		r := e.run(t, append([]string{"render"}, c.args...)...)
+		if r.code != 0 || len(r.stdout) < c.min || len(r.stdout) > c.max {
+			t.Errorf("render %v: code %d, %d bytes, want %d..%d", c.args, r.code, len(r.stdout), c.min, c.max)
+		}
+	}
+}
+
+func TestContextRenderCapsTheFallbackLine(t *testing.T) {
+	e := newRenderEnv(t)
+	e.repoTemplate(t, "broken", "{{"+strings.Repeat("f", 100_000)+"}}")
+	r := e.run(t, "render", "broken")
+	if r.code != 0 || !strings.HasPrefix(r.stdout, "[FALLBACK: template broken: ") || len(r.stdout) > defaultPrimeChars+1 {
+		t.Errorf("code %d, %d bytes: %.80q", r.code, len(r.stdout), r.stdout)
+	}
+}
+
+func TestContextRenderTemplatesList(t *testing.T) {
+	e := newRenderEnv(t)
+	e.userTemplate(t, "mine", "---\ndescription: My own\n---\nx")
+	e.repoTemplate(t, "prime", "REPOSITORY")
+	e.repoTemplate(t, "theirs", "---\ndescription: \"two\\nlines \\e[31m"+strings.Repeat("d", 1000)+"\"\n---\nx")
+
+	got := answerOf(t, e.run(t, "templates"))
+	for _, want := range []string{
+		"mine\tuser\tMy own\n",
+		"git-brief\tbuilt-in\tBranch, working tree, pull request and recent commits\n",
+		"prime\trepository\tignored: name taken by built-in\n",
+		"theirs\trepository\ttwo lines [31md",
+	} {
+		if !strings.Contains(got+"\n", want) {
+			t.Errorf("templates lacks %q:\n%s", want, got)
+		}
+	}
+	for _, line := range strings.Split(got, "\n") {
+		if len(line) > 300 || strings.ContainsRune(line, 0x1b) {
+			t.Errorf("unsafe line: %q", line)
+		}
+	}
+}
+
+func TestContextRenderData(t *testing.T) {
+	e := newRenderEnv(t)
+	r := e.run(t, "data")
+	if r.code != 0 {
+		t.Fatalf("code %d, stderr %q", r.code, r.stderr)
+	}
+	var data map[string]struct{ State, Branch string }
+	if err := json.Unmarshal([]byte(r.stdout), &data); err != nil {
+		t.Fatalf("not one JSON object: %v\n%s", err, r.stdout)
+	}
+	for _, f := range []string{"Env", "Clued", "Files", "Git", "Worktree", "PR", "Stories", "Plans", "Session", "Memory", "Build"} {
+		if data[f].State == "" {
+			t.Errorf("data lacks %s:\n%s", f, r.stdout)
+		}
+	}
+	if data["Git"].Branch != "main" {
+		t.Errorf("Git.Branch = %q", data["Git"].Branch)
+	}
+}
+
+func TestContextRenderRefreshWritesTheCache(t *testing.T) {
+	e := newRenderEnv(t)
+	if got := answerOf(t, e.run(t, "refresh")); got != "refreshed" {
+		t.Errorf("refresh = %q", got)
+	}
+	cache := ctxcache.Load(ctxcache.PathFor(e.cfgDir, e.root))
+	for _, name := range []string{"git", "files", "build"} {
+		if _, ok := cache.Entries[name]; !ok {
+			t.Errorf("the cache lacks %s: %v", name, cache.Entries)
+		}
+	}
+}
