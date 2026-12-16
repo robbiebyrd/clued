@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -79,5 +81,47 @@ func TestMCPStampsSessionFromEnv(t *testing.T) {
 	}
 	if doc := planFile(t, filepath.Join(dir, "plans")); !strings.Contains(doc, testSessionID) {
 		t.Errorf("the MCP write is not stamped:\n%s", doc)
+	}
+}
+
+// serve is a long-running server for many clients: the session that
+// happened to start it must not be credited with their writes.
+func TestServeNeverStamps(t *testing.T) {
+	sessionEnv(t, nil)
+	t.Setenv(sessionIDEnv, testSessionID)
+	dir := t.TempDir()
+	rc := startCommand(t, "--plans-dir", filepath.Join(dir, "plans"), "--stories-dir", filepath.Join(dir, "stories"),
+		"serve", "--addr", "127.0.0.1:0", "--no-ws", "--no-session-tools")
+	var addr string
+	waitFor(t, "serve to listen", func() bool {
+		_, rest, ok := strings.Cut(rc.stderr.String(), "listening on http://")
+		addr, _, _ = strings.Cut(rest, " ")
+		return ok && strings.Contains(rest, " ")
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, &mcp.StreamableClientTransport{Endpoint: "http://" + addr + "/mcp"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wd, _ := os.Getwd()
+	in, err := os.ReadFile(filepath.Join(wd, "..", "testdata", "create-impl.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var input map[string]any
+	if err := json.Unmarshal(in, &input); err != nil {
+		t.Fatal(err)
+	}
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "plan_create", Arguments: map[string]any{"input": input}})
+	if err != nil || res.IsError {
+		t.Fatalf("plan_create: %v %+v", err, res)
+	}
+	_ = cs.Close()
+	if code := rc.stop(t); code != 0 {
+		t.Errorf("exit code = %d", code)
+	}
+	if doc := planFile(t, filepath.Join(dir, "plans")); strings.Contains(doc, "sessions:") {
+		t.Errorf("serve stamped a write:\n%s", doc)
 	}
 }

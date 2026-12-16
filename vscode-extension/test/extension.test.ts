@@ -35,7 +35,7 @@ case "$1 $2" in
       *) echo "boom for $3" >&2; exit 1 ;;
     esac ;;
   "plan get") [ -f '${root}/slow' ] && sleep 2; cat '${fixtures}/plan-get.json' ;;
-  "session find") [ -f '${root}/nosessions' ] && { echo "no session store is configured" >&2; exit 1; }; cat '${fixtures}/session-find.json' ;;
+  "session find") [ -f '${root}/slowsessions' ] && sleep 3; [ -f '${root}/nosessions' ] && { echo "no session store is configured" >&2; exit 1; }; cat '${fixtures}/session-find.json' ;;
   "story set-status") echo '{"error":{"kind":"Conflict","message":"refused for the test"},"ok":false}'; exit 5 ;;
 esac
 `,
@@ -553,7 +553,7 @@ describe('extension', () => {
       git('remote', 'add', 'origin', 'https://example.com/o/r.git');
       try {
         let ctx = await start();
-        expect(calls()).toContain('session find --git-origin ^https://example\\.com/o/r(\\.git)?$ --limit 100 --compact');
+        expect(calls()).toMatch(/session find --git-origin \S*example\S* --limit 100 --compact/);
         ctx.subscriptions.forEach((s) => s.dispose());
         writeFileSync(log, '');
         stub.trusted = false;
@@ -563,6 +563,20 @@ describe('extension', () => {
         ctx.subscriptions.forEach((s) => s.dispose());
       } finally {
         rmSync(join(root, '.git'), { recursive: true, force: true });
+      }
+    });
+
+    it('a slow session find does not hold up the trees when no session is chosen', async () => {
+      writeFileSync(join(root, 'slowsessions'), '');
+      try {
+        const ctx = await start();
+        expect(ids('clued.plans')).toContain('0013-r1f');
+        expect(labels('clued.sessions')).toEqual([]);
+        await wait(3000);
+        expect(labels('clued.sessions')[0]).toBe('All sessions');
+        ctx.subscriptions.forEach((s) => s.dispose());
+      } finally {
+        rmSync(join(root, 'slowsessions'), { force: true });
       }
     });
 

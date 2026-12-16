@@ -85,6 +85,9 @@ type App struct {
 	remote *clientcfg.Remote // the clued server store, in remote mode
 	sess   sessionState
 	ctx    contextState
+	// noSession keeps writes uncredited: serve answers many clients, so
+	// the session that started it is not theirs.
+	noSession bool
 }
 
 // New returns an App bound to the standard streams.
@@ -1162,6 +1165,7 @@ func (a *App) serveCmd() *cobra.Command {
 		Short: "Serve the HTTP/REST, WebSocket and MCP (Streamable HTTP) entrypoints",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			a.noSession = true
 			if err := a.init(cmd.Context()); err != nil {
 				return a.fail(err)
 			}

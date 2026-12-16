@@ -53,9 +53,26 @@ export function parseSessions(result: unknown): Session[] {
 
 const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** A `session find --git-origin` pattern for exactly this origin, with or without a trailing `.git`. */
+/** The host and the repository path (owner/name, without .git) of an https, ssh or scp-like git origin. */
+function parseOrigin(origin: string): { host: string; path: string } | undefined {
+  const m =
+    /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/(.+)$/i.exec(origin) ??
+    /^(?:[^@/:]+@)?([^/:]+):(?!\/)(.+)$/.exec(origin);
+  if (!m?.[1] || !m[2]) return undefined;
+  const path = m[2].replace(/\/+$/, '').replace(/\.git$/, '');
+  return path ? { host: m[1], path } : undefined;
+}
+
+/**
+ * A `session find --git-origin` pattern for this repository whatever form
+ * its origin was cloned with (https, ssh or scp-like, with or without a user,
+ * a port or .git): clued records each session's origin as git printed it.
+ * An origin it cannot read is matched as it is, with an optional .git.
+ */
 export function originPattern(origin: string): string {
-  return `^${escape(origin.replace(/\.git$/, ''))}(\\.git)?$`;
+  const o = parseOrigin(origin);
+  if (!o) return `^${escape(origin.replace(/\.git$/, ''))}(\\.git)?$`;
+  return `^(?:[a-z][a-z0-9+.-]*://)?(?:[^@/]+@)?${escape(o.host)}(?::[0-9]+)?[:/]${escape(o.path)}(?:\\.git)?/?$`;
 }
 
 /** A `session find --project-path` pattern for exactly this folder. */

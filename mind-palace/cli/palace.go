@@ -22,9 +22,14 @@ const sessionIDEnv = "CLAUDE_CODE_SESSION_ID"
 // still made locally and reported, `mind-palace sync --from file --to
 // clued-server` reconciles) and a project derived from the directory name.
 // Every write is credited to the session in CLAUDE_CODE_SESSION_ID (the
-// `sessions` front matter field); `mcp` opens through here too.
+// `sessions` front matter field); `mcp` opens through here too, `serve`
+// credits nothing (noSession).
 func (a *App) openPalace(ctx context.Context, cwd string, cfg *config.Config) (*clientcfg.Opened, error) {
-	opened, err := clientcfg.Open(ctx, cwd, cfg, a.sessionConfig(), clientcfg.Options{Probe: true, Session: os.Getenv(sessionIDEnv)})
+	session := os.Getenv(sessionIDEnv)
+	if a.noSession {
+		session = ""
+	}
+	opened, err := clientcfg.Open(ctx, cwd, cfg, a.sessionConfig(), clientcfg.Options{Probe: true, Session: session})
 	if err != nil {
 		return nil, &service.Error{Kind: service.KindStorage, Message: err.Error()}
 	}

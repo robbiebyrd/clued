@@ -168,14 +168,20 @@ export class Controller implements vscode.Disposable {
       return;
     }
     // Listed alongside the documents; it never rejects, and its failure only shows in the Sessions view.
+    // The trees wait for it only when a session is chosen (they need its filter); otherwise a slow or
+    // failing session store must not hold them up.
     const sessions = this.fetchSessions();
+    const waitForSessions = this.selected !== undefined;
+    const later = () => {
+      if (!waitForSessions) void sessions.then(() => this.applySessions());
+    };
     try {
       const config = await this.ds.config();
       const [plans, stories] = await Promise.all([
         this.ds.list('plan', { archived: this.providers.plan.state.showArchived }),
         this.ds.list('story', { archived: this.providers.story.state.showArchived }),
       ]);
-      await sessions;
+      if (waitForSessions) await sessions;
       this.config = config;
       const titles = new Map(plans.map((p) => [p.id, p.title]));
       // The filter goes on before the data, so the trees never show everything first.
@@ -185,6 +191,7 @@ export class Controller implements vscode.Disposable {
       this.treesLoaded = true;
       for (const k of KINDS) this.views[k].message = undefined;
       this.applySessions();
+      later();
       this.watch(config);
       // Not awaited: a slow or failing preview never holds up or fails the trees.
       this.onLoaded?.().catch((e: unknown) =>
@@ -199,8 +206,9 @@ export class Controller implements vscode.Disposable {
         this.views[k].message = undefined;
         this.providers[k].setError(message);
       }
-      await sessions;
+      if (waitForSessions) await sessions;
       this.applySessions();
+      later();
     }
   }
 

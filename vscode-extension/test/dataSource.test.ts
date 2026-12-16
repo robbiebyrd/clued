@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CliDataSource } from '../src/cli/dataSource';
 import type { Runner } from '../src/cli/run';
+import { originPattern } from '../src/model/sessions';
 
 interface Call {
   bin: string;
@@ -95,7 +96,7 @@ describe('CliDataSource', () => {
     const f = fake({ stdout: fixture('session-find.json') });
     const got = await new CliDataSource('/bin/mp', '/repo', f.runner).sessions({ gitOrigin: 'https://github.com/o/r', top: '/repo' });
     expect(f.calls[0]?.args).toEqual([
-      'session', 'find', '--git-origin', '^https://github\\.com/o/r(\\.git)?$', '--limit', '100', '--compact',
+      'session', 'find', '--git-origin', originPattern('https://github.com/o/r'), '--limit', '100', '--compact',
     ]);
     expect(got.map((s) => s.id)[0]).toBe('4cdd0fad-8b1a-49a4-8ee3-ab57ae55774f');
   });

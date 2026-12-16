@@ -39,20 +39,40 @@ describe('parseSessions', () => {
 });
 
 describe('originPattern', () => {
-  it('anchors and escapes, with an optional .git', () => {
-    const p = originPattern('https://github.com/robbiebyrd/clued');
-    expect(p).toBe('^https://github\\.com/robbiebyrd/clued(\\.git)?$');
-    const re = new RegExp(p);
-    expect(re.test('https://github.com/robbiebyrd/clued')).toBe(true);
-    expect(re.test('https://github.com/robbiebyrd/clued.git')).toBe(true);
-    expect(re.test('https://github.com/robbiebyrd/clued2')).toBe(false);
-    expect(re.test('https://githubXcom/robbiebyrd/clued')).toBe(false);
+  const matches = (origin: string, other: string) => new RegExp(originPattern(origin)).test(other);
+
+  it('matches the same repository in every URL form', () => {
+    for (const other of [
+      'https://github.com/robbiebyrd/clued',
+      'https://github.com/robbiebyrd/clued.git',
+      'https://github.com/robbiebyrd/clued/',
+      'git@github.com:robbiebyrd/clued.git',
+      'ssh://git@github.com/robbiebyrd/clued',
+      'ssh://git@github.com:22/robbiebyrd/clued.git',
+      'https://user@github.com/robbiebyrd/clued.git',
+    ]) {
+      expect(matches('https://github.com/robbiebyrd/clued', other), other).toBe(true);
+      expect(matches('git@github.com:robbiebyrd/clued.git', other), other).toBe(true);
+    }
   });
 
-  it('an origin that ends in .git matches with and without it', () => {
-    const re = new RegExp(originPattern('git@github.com:o/r.git'));
-    expect(re.test('git@github.com:o/r.git')).toBe(true);
-    expect(re.test('git@github.com:o/r')).toBe(true);
+  it('does not match another repository, owner or host', () => {
+    for (const other of [
+      'https://github.com/robbiebyrd/clued2',
+      'https://github.com/robbiebyrd/clued-cloud',
+      'https://github.com/other/clued',
+      'https://github.com/x/robbiebyrd/clued',
+      'https://gitlab.com/robbiebyrd/clued',
+      'https://githubXcom/robbiebyrd/clued',
+      'https://evil.example/github.com/robbiebyrd/clued',
+    ]) {
+      expect(matches('https://github.com/robbiebyrd/clued', other), other).toBe(false);
+    }
+  });
+
+  it('an origin it cannot read is matched as it is, with an optional .git', () => {
+    expect(originPattern('/srv/git/r.git')).toBe('^/srv/git/r(\\.git)?$');
+    expect(matches('/srv/git/r.git', '/srv/git/r')).toBe(true);
   });
 });
 
