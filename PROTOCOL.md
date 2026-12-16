@@ -226,7 +226,8 @@ its `down.sh` on Apple Containers (`--purge-server` also removes its
 volume and directory, after `server trust --remove`; root steps it could not
 run are printed and the CA is copied to `~/clued-server-ca.pem` for them),
 removes the macOS launchd plist when present, runs
-`remove-remember-listener`, always removes `catchup/`, `relay.log`, the
+`remove-remember-listener`, always removes `catchup/`, `codesync/`,
+`relay.log`, the context cache (`context/`), the
 memory run state (`memory/runs.json`, `memory/run-*.lock`), the old
 `remember/` ingest state and the `remember-listener-removed` stamp from the
 config directory, and removes the config directory
