@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -353,5 +354,118 @@ func TestMemoryWriteSucceedsWhenTheStampCannotBeWritten(t *testing.T) {
 	r := exec(t, t.TempDir(), "session", "--config", cfg, "memory", "remember", "--cwd", t.TempDir(), "a note")
 	if r.code != 0 || result(t, r)["text"] != "a note" {
 		t.Errorf("remember: %+v", r)
+	}
+}
+
+func TestMemoryEditAndImportMakeTheCachedBundleStale(t *testing.T) {
+	sessionEnv(t, memsession.New())
+	cfg := memoryConfig(t, `{"engine": "extract"}`)
+	stamp := func() string { return ctxcache.StampSum(filepath.Dir(cfg), "memory") }
+	root := t.TempDir()
+	memoryCmd := func(args ...string) run {
+		t.Helper()
+		return exec(t, t.TempDir(), append([]string{"session", "--config", cfg, "memory"}, args...)...)
+	}
+	if r := memoryCmd("remember", "--cwd", root, "deploy with make release"); r.code != 0 {
+		t.Fatalf("remember: %+v", r)
+	}
+	if got := memoryReport(t, cfg, root); !strings.Contains(got, "make release") {
+		t.Fatalf("after remember: %s", got)
+	}
+
+	before := stamp()
+	t.Setenv("VISUAL", "true")
+	if r := memoryCmd("edit", "--cwd", root); r.code != 0 {
+		t.Fatalf("edit without a change: %+v", r)
+	}
+	if stamp() != before {
+		t.Error("an edit that changed nothing touched the stamp")
+	}
+	t.Setenv("VISUAL", "sed -i s/release/publish/")
+	if r := memoryCmd("edit", "--cwd", root); r.code != 0 {
+		t.Fatalf("edit: %+v", r)
+	}
+	if got := memoryReport(t, cfg, root); !strings.Contains(got, "make publish") || strings.Contains(got, "make release") {
+		t.Errorf("after edit: %s", got)
+	}
+
+	line := func(text string) string {
+		return `{"hook_event_name":"MemorySaved","created_at":"` + time.Now().UTC().Format(time.RFC3339) +
+			`","memory":{"id":"memory-note/` + text + `","kind":"memory-note","project":"` + filepath.ToSlash(root) +
+			`","text":"` + text + `","hash":"h-` + text + `"}}` + "\n"
+	}
+	file := filepath.Join(t.TempDir(), "memory.jsonl")
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before = stamp()
+	write("not json\n")
+	if r := memoryCmd("import", file); r.code == 0 || stamp() != before {
+		t.Errorf("an import that stored nothing: %+v, touched %v", r, stamp() != before)
+	}
+	// The first record is stored before the second line fails.
+	write(line("imported") + "not json\n")
+	if r := memoryCmd("import", file); r.code == 0 {
+		t.Fatalf("a broken import must fail: %+v", r)
+	}
+	if got := memoryReport(t, cfg, root); !strings.Contains(got, "imported") {
+		t.Errorf("after a partial import: %s", got)
+	}
+}
+
+// failingKind refuses to store memory records of one kind.
+type failingKind struct {
+	session.Store
+	kind string
+}
+
+func (f failingKind) InsertHookEvent(ctx context.Context, ev session.Doc) error {
+	if kind, _ := ev.Map("memory").String("kind"); kind == f.kind {
+		return errors.New("disk full")
+	}
+	return f.Store.InsertHookEvent(ctx, ev)
+}
+
+func TestMemoryRunThatFailsPartWayMakesTheCachedBundleStale(t *testing.T) {
+	root := t.TempDir()
+	st := seedMemorySessionsIn(t, filepath.ToSlash(root), time.Now().UTC().Add(-50*time.Hour))
+	sessionEnv(t, failingKind{st, "memory-day"})
+	cfg := memoryConfig(t, `{"engine": "extract"}`)
+	if got := memoryReport(t, cfg, root); strings.Contains(got, "Fix the daemon") {
+		t.Fatalf("before the run: %s", got)
+	}
+	r := exec(t, t.TempDir(), "session", "--config", cfg, "memory", "run", "--project", root)
+	if r.code == 0 {
+		t.Fatalf("the run must fail: %+v", r)
+	}
+	if got := memoryReport(t, cfg, root); !strings.Contains(got, "Fix the daemon") {
+		t.Errorf("after the failed run: %s", got)
+	}
+}
+
+func TestSessionForgetMakesTheCachedBundleStale(t *testing.T) {
+	root := t.TempDir()
+	st := seedMemorySessionsIn(t, filepath.ToSlash(root), time.Now().UTC().Add(-2*time.Hour))
+	sessionEnv(t, st)
+	cfg := memoryConfig(t, `{"engine": "extract"}`)
+	stamp := func() string { return ctxcache.StampSum(filepath.Dir(cfg), "memory") }
+	if r := exec(t, t.TempDir(), "session", "--config", cfg, "memory", "run", "--project", root); r.code != 0 {
+		t.Fatalf("run: %+v", r)
+	}
+	if got := memoryReport(t, cfg, root); !strings.Contains(got, "Fix the daemon") {
+		t.Fatalf("after the run: %s", got)
+	}
+	before := stamp()
+	if r := exec(t, t.TempDir(), "session", "--config", cfg, "forget", "--session", "nope"); r.code != 0 || stamp() != before {
+		t.Errorf("forgetting nothing: %+v, touched %v", r, stamp() != before)
+	}
+	if r := exec(t, t.TempDir(), "session", "--config", cfg, "forget", "--session", "ma"); r.code != 0 {
+		t.Fatalf("forget: %+v", r)
+	}
+	if got := memoryReport(t, cfg, root); strings.Contains(got, "Fix the daemon") {
+		t.Errorf("after session forget: %s", got)
 	}
 }

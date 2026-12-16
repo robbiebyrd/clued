@@ -163,7 +163,7 @@ func (a *App) withMemory(cmd *cobra.Command, engine string, fn func(ctx context.
 	if err != nil {
 		return a.sessionFail(err)
 	}
-	return fn(cmd.Context(), a.memoryService(store, engine))
+	return fn(cmd.Context(), a.memoryService(memory.Watch(store, a.memoryChanged), engine))
 }
 
 func (a *App) ok(v any) {
@@ -240,7 +240,6 @@ allowance, then extract) or off (nothing runs).`,
 				case err != nil:
 					return a.sessionFail(err)
 				}
-				a.memoryChanged()
 				report(rep)
 				return nil
 			}
@@ -255,7 +254,6 @@ allowance, then extract) or off (nothing runs).`,
 			if err != nil {
 				return a.sessionFail(err)
 			}
-			a.memoryChanged()
 			report(rep)
 			return nil
 		})
@@ -471,7 +469,6 @@ func (a *App) memoryRememberCmd() *cobra.Command {
 			if err != nil {
 				return a.sessionBadRequest(err.Error())
 			}
-			a.memoryChanged()
 			a.ok(n)
 			return nil
 		})
@@ -505,9 +502,6 @@ func (a *App) memoryForgetCmd() *cobra.Command {
 			notes, err := svc.Forget(ctx, project, ids, pattern, !yes)
 			if err != nil {
 				return a.sessionBadRequest(err.Error())
-			}
-			if yes {
-				a.memoryChanged()
 			}
 			a.ok(map[string]any{"dry_run": !yes, "project": project, "records": notes})
 			return nil

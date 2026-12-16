@@ -263,12 +263,7 @@ func (t *Tools) specs() []toolSpec {
 				if kind == "" {
 					kind = "note"
 				}
-				note, err := t.memoryService(q).Remember(ctx, project, kind, args.Text, args.Private)
-				if err != nil {
-					return nil, err
-				}
-				t.memoryChanged()
-				return note, nil
+				return t.memoryService(q).Remember(ctx, project, kind, args.Text, args.Private)
 			}),
 		},
 		{
@@ -285,9 +280,6 @@ func (t *Tools) specs() []toolSpec {
 				notes, err := t.memoryService(q).Forget(ctx, project, args.IDs, args.Pattern, dry)
 				if err != nil {
 					return nil, err
-				}
-				if !dry {
-					t.memoryChanged()
 				}
 				return map[string]any{"dry_run": dry, "project": project, "records": notes}, nil
 			}),
@@ -412,6 +404,8 @@ func (t *Tools) specs() []toolSpec {
 			schema:      `{"type":"object","properties":{"session_id":{"type":"string","description":"Forget this session"},"session_ids":{"type":"array","items":{"type":"string"},"description":"Forget these sessions"},"project_path":{"type":"string","description":"Forget sessions whose project path matches this regex"},"before":{"type":"string","description":"Forget sessions last seen before this day (YYYY-MM-DD, UTC) or RFC 3339 time"},"limit":{"type":"integer","description":"With project_path or before: forget at most this many sessions, the oldest first; the result's more is true when others match"}}}`,
 			destructive: true,
 			handler: tool(t, func(ctx context.Context, q *query.Service, args query.ForgetArgs, _ *mcp.CallToolRequest) (any, error) {
+				// A session's memory records go with it.
+				q.Store = memory.Watch(q.Store, t.memoryChanged)
 				return q.Forget(ctx, args)
 			}),
 		},
@@ -488,7 +482,7 @@ func (t *Tools) memoryChanged() {
 // with the configured redaction (always on for memory).
 func (t *Tools) memoryService(q *query.Service) *memory.Service {
 	r, _ := redact.New(t.cfg.RedactPatterns)
-	return &memory.Service{Store: q.Store, AccountID: q.AccountID, Redact: r}
+	return &memory.Service{Store: memory.Watch(q.Store, t.memoryChanged), AccountID: q.AccountID, Redact: r}
 }
 
 type primeArgs struct {

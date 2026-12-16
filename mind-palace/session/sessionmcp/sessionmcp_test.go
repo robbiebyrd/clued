@@ -1742,3 +1742,36 @@ func TestRememberSucceedsWhenTheStampCannotBeWritten(t *testing.T) {
 		t.Errorf("remember = %v", n)
 	}
 }
+
+func TestForgetSessionMakesTheCachedBundleStale(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		root := t.TempDir()
+		configDir := t.TempDir()
+		st := seeded(t)
+		seedSession(t, st, account, "sess-gone", filepath.ToSlash(root), "")
+		must(t, st.InsertHookEvent(context.Background(), session.Doc{
+			"session_id": "sess-gone", "account_id": account, "hook_event_name": session.MemoryEventName,
+			"cwd": filepath.ToSlash(root), "created_at": time.Now().UTC(),
+			"memory": session.Doc{"id": "memory-note/gone", "kind": "memory-note", "project": filepath.ToSlash(root), "text": "deploy with make release", "hash": "h-gone"},
+		}))
+		tools := newTools(st, session.Config{Port: 1})
+		tools.ConfigPath = filepath.Join(configDir, "config.json")
+		cs := connectClient(t, tools.Server(), nil)
+		report := func() string {
+			return text(t, call(t, cs, "prime_context", obj{"cwd": root, "no_docs": true, "no_snapshot": true}))
+		}
+		stamp := func() string { return ctxcache.StampSum(configDir, "memory") }
+
+		if got := report(); !strings.Contains(got, "make release") {
+			t.Fatalf("before forget_session: %s", got)
+		}
+		okJSON[obj](t, call(t, cs, "forget_session", obj{"session_id": "nope"}))
+		if stamp() != "" {
+			t.Error("forgetting nothing touched the stamp")
+		}
+		okJSON[obj](t, call(t, cs, "forget_session", obj{"session_id": "sess-gone"}))
+		if got := report(); strings.Contains(got, "make release") {
+			t.Errorf("after forget_session: %s", got)
+		}
+	})
+}

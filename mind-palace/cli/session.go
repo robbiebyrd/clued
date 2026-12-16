@@ -522,7 +522,9 @@ their hook events, transcript and subagent lines and blobs. Claude Code's
 own transcript files are not touched. It cannot be undone.`,
 		Args: cobra.NoArgs,
 	}
-	run := a.sessionAction(func(ctx context.Context, _ session.Store, svc *query.Service) (any, error) {
+	run := a.sessionAction(func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
+		// A session's memory records go with it.
+		svc.Store = memory.Watch(store, a.memoryChanged)
 		return svc.Forget(ctx, args)
 	})
 	c.RunE = func(cmd *cobra.Command, positional []string) error {
