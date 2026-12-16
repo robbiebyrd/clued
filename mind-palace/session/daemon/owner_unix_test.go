@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -24,5 +25,32 @@ func TestOwnedByCurrentUser(t *testing.T) {
 	}
 	if ownedByCurrentUser(system) {
 		t.Error("/ counts as owned by this user")
+	}
+}
+
+func TestTrustedLinkOwner(t *testing.T) {
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink("target", link); err != nil {
+		t.Fatal(err)
+	}
+	// This user's own, and root's ("/" stands in for a system link).
+	for _, path := range []string{link, "/"} {
+		info, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ownedByUserOrRoot(info) {
+			t.Errorf("%s is not trusted", path)
+		}
+	}
+}
+
+func TestLinksTrustedGivesUpOnALoop(t *testing.T) {
+	loop := filepath.Join(t.TempDir(), "loop")
+	if err := os.Symlink("loop", loop); err != nil {
+		t.Fatal(err)
+	}
+	if linksTrusted(loop, ownedByUserOrRoot) {
+		t.Error("a symlink loop is trusted")
 	}
 }

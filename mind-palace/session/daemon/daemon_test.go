@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -921,7 +922,7 @@ func warmFixture(t *testing.T, warm func(context.Context, string)) *fixture {
 // transcript creates the session's transcript under the projects directory.
 func (f *fixture) transcript(t *testing.T, sessionID string) string {
 	t.Helper()
-	path := filepath.Join(f.tmp, "projects", "p", "t-"+sessionID+".jsonl")
+	path := filepath.Join(f.tmp, "projects", "p", sessionID+".jsonl")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -1052,12 +1053,19 @@ func TestWarmFollowsANewDirectory(t *testing.T) {
 // and a clock the returned function moves forward.
 func runWarmDaemon(t *testing.T, warm func(context.Context, string)) (*fixture, func(time.Duration)) {
 	t.Helper()
+	return runWarmDaemonWith(t, warm, func(*Daemon) {})
+}
+
+// runWarmDaemonWith is runWarmDaemon with the daemon set up before it runs.
+func runWarmDaemonWith(t *testing.T, warm func(context.Context, string), set func(*Daemon)) (*fixture, func(time.Duration)) {
+	t.Helper()
 	logs := &syncBuffer{}
 	store := memsession.New()
 	opts, tmp := newOptions(t, store, logs)
 	opts.Warm = warm
 	opts.WarmInterval = 10 * time.Millisecond
 	d := New(opts)
+	set(d)
 	var skew atomic.Int64
 	d.now = func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }
 	addr := freeAddr(t)
@@ -1226,16 +1234,22 @@ func TestWarmSkipsADirectoryOfAnotherUser(t *testing.T) {
 }
 
 func TestWarmNeedsATranscriptUnderTheProjectsDirectory(t *testing.T) {
-	outside := filepath.Join(t.TempDir(), "outside.jsonl")
+	outside := filepath.Join(t.TempDir(), "s1.jsonl")
 	if err := os.WriteFile(outside, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for name, transcript := range map[string]func(projects string) string{
-		"none":      func(string) string { return "" },
-		"relative":  func(string) string { return "projects/p/s.jsonl" },
-		"missing":   func(projects string) string { return filepath.Join(projects, "gone.jsonl") },
-		"directory": func(projects string) string { return filepath.Join(projects, "p") },
-		"outside":   func(string) string { return outside },
+		"none":     func(string) string { return "" },
+		"relative": func(string) string { return "projects/p/s1.jsonl" },
+		"missing":  func(projects string) string { return filepath.Join(projects, "gone", "s1.jsonl") },
+		"directory": func(projects string) string {
+			dir := filepath.Join(projects, "d", "s1.jsonl")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			return dir
+		},
+		"outside": func(string) string { return outside },
 		"dot dot": func(projects string) string {
 			rel, err := filepath.Rel(projects, outside)
 			if err != nil {
@@ -1244,7 +1258,7 @@ func TestWarmNeedsATranscriptUnderTheProjectsDirectory(t *testing.T) {
 			return projects + string(filepath.Separator) + rel
 		},
 		"symlink out": func(projects string) string {
-			link := filepath.Join(projects, "link.jsonl")
+			link := filepath.Join(projects, "s1.jsonl")
 			if err := os.Symlink(outside, link); err != nil {
 				t.Skip("no symlinks:", err)
 			}
@@ -1254,7 +1268,7 @@ func TestWarmNeedsATranscriptUnderTheProjectsDirectory(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := newWarmRecorder(false)
 			f := warmFixture(t, r.warm)
-			f.transcript(t, "other")
+			f.transcript(t, "other") // makes the projects directory
 			f.sendDoc(t, map[string]any{
 				"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": t.TempDir(),
 				"transcript_path": transcript(filepath.Join(f.tmp, "projects")),
@@ -1275,7 +1289,7 @@ func TestWarmAcceptsASymlinkedProjectsDirectory(t *testing.T) {
 
 	f.send(t, "UserPromptSubmit", "s1", root)
 	f.settle()
-	resolved := filepath.Join(real, "p", "t-s1.jsonl")
+	resolved := filepath.Join(real, "p", "s1.jsonl")
 	f.sendDoc(t, map[string]any{"hook_event_name": "Stop", "session_id": "s1", "cwd": root, "transcript_path": resolved})
 	f.settle()
 
@@ -1406,4 +1420,85 @@ func TestWarmEndedSessionsAreBounded(t *testing.T) {
 	if !slices.Contains(f.d.ended, fmt.Sprintf("s%d", maxEndedSessions+4)) {
 		t.Error("the newest ended session was not kept")
 	}
+}
+
+func TestWarmNeedsATranscriptNamedForTheSession(t *testing.T) {
+	for name, ids := range map[string]struct{ session, file string }{
+		"another session's": {"s1", "s2"},
+		"no session id":     {"", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newWarmRecorder(false)
+			f := warmFixture(t, r.warm)
+			f.sendDoc(t, map[string]any{
+				"hook_event_name": "UserPromptSubmit", "session_id": ids.session, "cwd": t.TempDir(),
+				"transcript_path": f.transcript(t, ids.file),
+			})
+			f.expectNothingWarmed(t, r)
+		})
+	}
+}
+
+// linkedRoot makes a directory reached through two symlinks, the second
+// inside the first one's target, and returns the unresolved path.
+func linkedRoot(t *testing.T) (root string, inner string) {
+	t.Helper()
+	base := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(base, "real", "project"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, link := range [][2]string{{"real", "inner"}, {filepath.Join("inner", "project"), "outer"}} {
+		if err := os.Symlink(link[0], filepath.Join(base, link[1])); err != nil {
+			t.Skip("no symlinks:", err)
+		}
+	}
+	return filepath.Join(base, "outer"), "inner"
+}
+
+func TestWarmFollowsTrustedSymlinksAndKeepsThePath(t *testing.T) {
+	r := newWarmRecorder(false)
+	f := warmFixture(t, r.warm)
+	root, _ := linkedRoot(t)
+
+	f.send(t, "Stop", "s1", root)
+	f.settle()
+
+	if n := r.count(root); n != 1 {
+		t.Errorf("warms of the unresolved path = %d, want 1 (calls %v)", n, r.calls)
+	}
+}
+
+func TestWarmRefusesADirectoryBehindAnUntrustedSymlink(t *testing.T) {
+	for _, which := range []string{"outer", "inner"} {
+		t.Run(which, func(t *testing.T) {
+			if runtime.GOOS == "windows" {
+				t.Skip("symlink owners are not checked")
+			}
+			r := newWarmRecorder(false)
+			f := warmFixture(t, r.warm)
+			root, _ := linkedRoot(t)
+			f.d.trustedLink = func(info os.FileInfo) bool { return info.Name() != which }
+
+			f.send(t, "Stop", "s1", root)
+
+			f.expectNothingWarmed(t, r)
+		})
+	}
+}
+
+func TestWarmTimerRechecksSymlinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink owners are not checked")
+	}
+	r := newWarmRecorder(false)
+	var swapped atomic.Bool
+	root, _ := linkedRoot(t)
+	f, _ := runWarmDaemonWith(t, r.warm, func(d *Daemon) {
+		d.trustedLink = func(os.FileInfo) bool { return !swapped.Load() }
+	})
+
+	f.send(t, "Stop", "s1", root)
+	eventually(t, "warms from the timer", func() bool { return r.count(root) >= 3 })
+	swapped.Store(true)
+	r.stops(t, root)
 }

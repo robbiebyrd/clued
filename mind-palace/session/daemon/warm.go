@@ -66,7 +66,7 @@ func (d *Daemon) noteEvent(event session.Doc) {
 	d.mu.Unlock()
 
 	d.background(func() {
-		usable := d.usableRoot(e.root) && d.isTranscript(e.transcript)
+		usable := d.usableRoot(e.root) && d.isTranscript(e.session, e.transcript)
 		if d.track(e, usable) {
 			d.warmRoot(e.root)
 		}
@@ -126,21 +126,26 @@ func (d *Daemon) leaveRoots(sessionID string) {
 }
 
 // usableRoot reports whether root is a directory git and gh may be run in:
-// one that exists and belongs to the daemon's user.
+// one that exists, belongs to the daemon's user and is reached through no
+// symlink another user could point elsewhere.
 func (d *Daemon) usableRoot(root string) bool {
 	// The path comes from a hook request.
 	dir := filepath.Clean(root)
-	if !filepath.IsAbs(dir) {
+	if !filepath.IsAbs(dir) || !linksTrusted(dir, d.trustedLink) {
 		return false
 	}
 	info, err := os.Stat(dir)
 	return err == nil && info.IsDir() && d.ownedByUser(info)
 }
 
-// isTranscript reports whether path is an existing regular file under the
-// projects directory once symlinks are resolved on both sides. /event is
-// unauthenticated: this ties an event to a session Claude Code is writing.
-func (d *Daemon) isTranscript(path string) bool {
+// isTranscript reports whether path is named for the session and is an
+// existing regular file under the projects directory once symlinks are
+// resolved on both sides. /event is unauthenticated: this ties an event to a
+// session Claude Code is writing.
+func (d *Daemon) isTranscript(sessionID, path string) bool {
+	if sessionID == "" || filepath.Base(path) != sessionID+".jsonl" {
+		return false
+	}
 	projects := d.opts.Config.ProjectsDir
 	resolvedProjects, err := filepath.EvalSymlinks(projects)
 	if err != nil {
@@ -241,12 +246,14 @@ func (d *Daemon) warmRoot(root string) {
 			delete(d.warming, root)
 			d.mu.Unlock()
 		}()
-		// Checked again: the timer calls long after the event.
-		if !d.usableRoot(root) {
+		// The path comes from a hook request. It is checked again here: the
+		// timer calls long after the event.
+		dir := filepath.Clean(root)
+		if !filepath.IsAbs(dir) || !d.usableRoot(dir) {
 			return
 		}
 		ctx, cancel := context.WithTimeout(d.ctx, warmTimeout)
 		defer cancel()
-		d.opts.Warm(ctx, root)
+		d.opts.Warm(ctx, dir)
 	})
 }

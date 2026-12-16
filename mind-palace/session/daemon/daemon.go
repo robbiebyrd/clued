@@ -66,9 +66,10 @@ type Options struct {
 	// Warm, when set, is called in the background for the directory a hook
 	// event names, and again every WarmInterval (default 60 s) while one of
 	// its sessions is open and had an event in the last 30 minutes. Only a
-	// directory of the daemon's user is warmed, and only for an event whose
-	// transcript is a file under the projects directory. Warm must return
-	// when ctx ends.
+	// directory of the daemon's user, reached through no other user's
+	// symlink, is warmed, and only for an event whose transcript is the
+	// session's file under the projects directory. Warm must return when
+	// ctx ends.
 	Warm         func(ctx context.Context, root string)
 	WarmInterval time.Duration
 }
@@ -92,6 +93,7 @@ type Daemon struct {
 
 	now         func() time.Time
 	ownedByUser func(os.FileInfo) bool
+	trustedLink func(os.FileInfo) bool
 	warmRoots   map[string]map[string]time.Time // directory -> session -> last event
 	warming     map[string]struct{}             // directories with a Warm call running
 	checking    map[*warmEvent]struct{}         // events whose paths are being checked
@@ -118,7 +120,7 @@ func New(opts Options) *Daemon {
 	ctx, cancel := context.WithCancel(context.Background())
 	d := &Daemon{
 		opts: opts, log: opts.Logger, ctx: ctx, cancel: cancel, tracked: map[string]struct{}{},
-		now: time.Now, ownedByUser: ownedByCurrentUser,
+		now: time.Now, ownedByUser: ownedByCurrentUser, trustedLink: ownedByUserOrRoot,
 		warmRoots: map[string]map[string]time.Time{}, warming: map[string]struct{}{}, checking: map[*warmEvent]struct{}{},
 	}
 	d.ingest = &ingest.Service{
