@@ -100,4 +100,9 @@ describe('renderMessage', () => {
     expect(renderMessage('Gone', 'missing', assets, false)).not.toMatch(/data-action="retry"/);
     expect(scripts(withRetry)).toHaveLength(1);
   });
+
+  it('renderMessage shows Open as Text only when asked', () => {
+    expect(renderMessage('Could not load x', 'boom', assets, true, true)).toMatch(/<button[^>]*data-action="openText"[^>]*>Open as Text<\/button>/);
+    expect(renderMessage('Could not load x', 'boom', assets, true, false)).not.toMatch(/data-action="openText"/);
+  });
 });

@@ -56,7 +56,7 @@ at the top of the page, in the preview tab's title bar, and on each row.
 
 The preview renders again when the sections reload, for example after a
 status change or an edit to the file. A document that cannot be loaded
-shows the error and a Retry button.
+shows the error, a Retry button and, when its file is known, Open as Text.
 
 Raw HTML in a document is shown as text, and the page runs no script but
 its own. Images in a document are not loaded, and code blocks are not

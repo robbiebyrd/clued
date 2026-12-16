@@ -78,7 +78,10 @@ ${rows ? `<dl class="fields">\n${rows}\n</dl>` : ''}
 }
 
 /** A page with only a message, for a document that could not be loaded. */
-export function renderMessage(title: string, message: string, a: PageAssets, retry: boolean): string {
-  const button = retry ? '<button type="button" data-action="retry">Retry</button>' : '';
-  return shell(title, `<section class="message">\n<h1>${esc(title)}</h1>\n<p>${esc(message)}</p>\n${button}\n</section>`, a);
+export function renderMessage(title: string, message: string, a: PageAssets, retry: boolean, openText = false): string {
+  const buttons = [
+    retry ? '<button type="button" data-action="retry">Retry</button>' : '',
+    openText ? '<button type="button" data-action="openText">Open as Text</button>' : '',
+  ].join(' ');
+  return shell(title, `<section class="message">\n<h1>${esc(title)}</h1>\n<p>${esc(message)}</p>\n${buttons}\n</section>`, a);
 }

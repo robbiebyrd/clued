@@ -4,6 +4,8 @@ import { join } from 'node:path';
 
 type Fn = (...args: any[]) => any;
 
+const panelOf = new WeakMap<object, FakePanel>();
+
 /** A webview panel that records what the extension does with it. */
 export class FakePanel {
   title: string;
@@ -11,8 +13,17 @@ export class FakePanel {
   disposed = false;
   private messageListeners: Fn[] = [];
   private disposeListeners: Fn[] = [];
+  /** How many times the extension assigned webview.html. */
+  htmlSets = 0;
   webview = {
-    html: '',
+    _html: '',
+    get html() {
+      return this._html;
+    },
+    set html(v: string) {
+      this._html = v;
+      panelOf.get(this)!.htmlSets += 1;
+    },
     cspSource: 'vscode-webview://test',
     asWebviewUri: (u: { fsPath: string }) => ({ toString: () => `vscode-webview://test${u.fsPath}` }),
     onDidReceiveMessage: (l: Fn) => {
@@ -26,6 +37,7 @@ export class FakePanel {
     public options: any,
   ) {
     this.title = title;
+    panelOf.set(this.webview, this);
   }
   reveal() {
     this.revealed += 1;

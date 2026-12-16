@@ -7,14 +7,18 @@
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
     const button = target.closest('button[data-action]');
+    // stopPropagation keeps the click from VSCode's own handler on the
+    // frame's window, which would open the link a second time.
     if (button) {
       event.preventDefault();
+      event.stopPropagation();
       vscode.postMessage({ type: button.getAttribute('data-action') });
       return;
     }
     const anchor = target.closest('a[href]');
     if (anchor) {
       event.preventDefault();
+      event.stopPropagation();
       vscode.postMessage({ type: 'link', href: anchor.getAttribute('href') || '' });
     }
   });

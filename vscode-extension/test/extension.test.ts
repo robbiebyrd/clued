@@ -231,6 +231,9 @@ describe('extension', () => {
       expect(panel.webview.html).toContain('Could not load 0200-bar');
       expect(panel.webview.html).toContain('no story 0200-bar');
       expect(panel.webview.html).toContain('data-action="retry"');
+      expect(panel.webview.html).toContain('data-action="openText"');
+      await panel.send({ type: 'openText' });
+      expect(stub.opened).toEqual([join(root, 'docs', 'stories', '0200-bar-task-a-bare-story.md')]);
       writeFileSync(log, '');
       await panel.send({ type: 'retry' });
       expect(calls()).toContain('story get 0200-bar --compact');
@@ -245,6 +248,19 @@ describe('extension', () => {
       await new Promise((r) => setTimeout(r, 600));
       expect(calls()).toContain('story list --compact');
       expect(calls()).toContain('story get 0130-9ob --compact');
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    it('a reload that changes nothing in the open document leaves the page alone', async () => {
+      const ctx = await start();
+      await stub.commands.get('clued.open')!(row('clued.stories', '0130-9ob'));
+      const panel = stub.panels[0]!;
+      expect(panel.htmlSets).toBe(1);
+      writeFileSync(log, '');
+      await stub.commands.get('clued.stories.refresh')!();
+      await new Promise((r) => setTimeout(r, 600));
+      expect(calls()).toContain('story get 0130-9ob --compact');
+      expect(panel.htmlSets).toBe(1);
       ctx.subscriptions.forEach((s) => s.dispose());
     });
   });

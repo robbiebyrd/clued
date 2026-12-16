@@ -24,6 +24,11 @@ export class PreviewPanel implements vscode.Disposable {
   private shown: Shown | undefined;
   /** Bumped by every render, so a slow `get` never overwrites a newer one. */
   private seq = 0;
+  /**
+   * One nonce per panel: a reload that changes nothing then renders the same
+   * HTML, and the page is left alone instead of flickering.
+   */
+  private nonce = '';
 
   constructor(
     private readonly c: Controller,
@@ -50,6 +55,7 @@ export class PreviewPanel implements vscode.Disposable {
   }
 
   private create(title: string): vscode.WebviewPanel {
+    this.nonce = randomBytes(16).toString('base64');
     const panel = vscode.window.createWebviewPanel('clued.preview', title, vscode.ViewColumn.Active, {
       enableScripts: true,
       localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, 'media')],
@@ -70,7 +76,7 @@ export class PreviewPanel implements vscode.Disposable {
       cspSource: webview.cspSource,
       styleUri: media('preview.css'),
       scriptUri: media('preview.js'),
-      nonce: randomBytes(16).toString('base64'),
+      nonce: this.nonce,
     };
   }
 
@@ -85,8 +91,7 @@ export class PreviewPanel implements vscode.Disposable {
     const cfg = this.c.config?.[kind];
     const root = this.c.root?.uri.fsPath;
     if (!ds || !cfg || !root) {
-      panel.title = id;
-      panel.webview.html = renderMessage(`Could not load ${id}`, 'Plans and stories are not loaded yet.', this.assets(panel.webview), true);
+      this.setPage(panel, id, renderMessage(`Could not load ${id}`, 'Plans and stories are not loaded yet.', this.assets(panel.webview), true, Boolean(this.shown.file)));
       return;
     }
     try {
@@ -96,14 +101,17 @@ export class PreviewPanel implements vscode.Disposable {
       const listed = toDocs([result], kind)[0];
       if (listed) this.shown.file = resolveFile(root, cfg.dir, listed, isFile);
       const header = buildHeader(doc, cfg, this.lookup());
-      panel.title = `${id} · ${header.title}`;
-      panel.webview.html = renderPage(header, doc.content, this.assets(panel.webview));
+      this.setPage(panel, `${id} · ${header.title}`, renderPage(header, doc.content, this.assets(panel.webview)));
     } catch (e) {
       if (seq !== this.seq || this.panel !== panel) return;
       const message = e instanceof Error ? e.message : String(e);
-      panel.title = id;
-      panel.webview.html = renderMessage(`Could not load ${id}`, message, this.assets(panel.webview), true);
+      this.setPage(panel, id, renderMessage(`Could not load ${id}`, message, this.assets(panel.webview), true, Boolean(this.shown?.file)));
     }
+  }
+
+  private setPage(panel: vscode.WebviewPanel, title: string, html: string): void {
+    panel.title = title;
+    if (panel.webview.html !== html) panel.webview.html = html;
   }
 
   /** The file of a loaded document, if the tree has it. */
