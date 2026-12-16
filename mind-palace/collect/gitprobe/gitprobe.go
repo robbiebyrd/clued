@@ -114,6 +114,68 @@ func (p Probe) DefaultBranch(ctx context.Context) string {
 	return gitinfo.DefaultBranchWith(ctx, p.run)
 }
 
+// OriginURL is the URL of the "origin" remote (`remote get-url origin`),
+// and "" with no error when there is no such remote. Every other failure,
+// a timeout included, is an error: it says nothing about the remote.
+func (p Probe) OriginURL(ctx context.Context) (string, error) {
+	out, err := p.run(ctx, "remote", "get-url", "origin")
+	switch {
+	case err == nil:
+		return strings.TrimSpace(out), nil
+	case exitedWith(err, 2): // "No such remote"
+		return "", nil
+	}
+	return "", p.typedErr(ctx, err)
+}
+
+// CurrentBranch is the checked-out branch (`symbolic-ref --quiet --short
+// HEAD`), and "" with no error on a detached HEAD. Every other failure is
+// an error.
+func (p Probe) CurrentBranch(ctx context.Context) (string, error) {
+	out, err := p.run(ctx, "symbolic-ref", "--quiet", "--short", "HEAD")
+	switch {
+	case err == nil:
+		return strings.TrimSpace(out), nil
+	case exitedWith(err, 1): // HEAD is no symbolic ref: detached
+		return "", nil
+	}
+	return "", p.typedErr(ctx, err)
+}
+
+// DefaultBranchName resolves the default branch as DefaultBranch does (the
+// branch origin/HEAD points at, else a local main or master), and is ""
+// with no error when there is none. A failure to read any of those refs is
+// an error, not "no default branch".
+func (p Probe) DefaultBranchName(ctx context.Context) (string, error) {
+	out, err := p.run(ctx, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+	switch {
+	case err == nil:
+		if name := strings.TrimPrefix(strings.TrimSpace(out), "origin/"); name != "" {
+			return name, nil
+		}
+	case exitedWith(err, 1): // no origin/HEAD, or not a symbolic ref
+	default:
+		return "", p.typedErr(ctx, err)
+	}
+	for _, name := range []string{"main", "master"} {
+		ok, err := p.HasBranch(ctx, name)
+		if err != nil {
+			return "", err
+		}
+		if ok {
+			return name, nil
+		}
+	}
+	return "", nil
+}
+
+// exitedWith reports whether git ran and exited with code, as opposed to
+// running out of time or failing to start.
+func exitedWith(err error, code int) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && !isContextErr(err) && exit.ExitCode() == code
+}
+
 // Log is `git log --oneline -n <n> <ref>`, or "" when git fails. ref is
 // passed after --end-of-options, so it is never read as an option.
 func (p Probe) Log(ctx context.Context, ref string, n int) string {

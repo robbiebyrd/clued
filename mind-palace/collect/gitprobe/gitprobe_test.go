@@ -684,3 +684,100 @@ func TestHasBranch(t *testing.T) {
 		t.Fatalf("deadline: %v", err)
 	}
 }
+
+func TestTypedOriginBranchAndDefaultBranch(t *testing.T) {
+	ctx := context.Background()
+	dir := newRepo(t)
+	p := Probe{Root: dir}
+	if got, err := p.OriginURL(ctx); err != nil || got != "" {
+		t.Fatalf("OriginURL without origin = %q, %v", got, err)
+	}
+	runGit(t, dir, "remote", "add", "origin", "https://example.com/x.git")
+	if got, err := p.OriginURL(ctx); err != nil || got != "https://example.com/x.git" {
+		t.Fatalf("OriginURL = %q, %v", got, err)
+	}
+	if got, err := p.CurrentBranch(ctx); err != nil || got != "main" {
+		t.Fatalf("CurrentBranch = %q, %v", got, err)
+	}
+	if got, err := p.DefaultBranchName(ctx); err != nil || got != "main" {
+		t.Fatalf("DefaultBranchName = %q, %v", got, err)
+	}
+	runGit(t, dir, "update-ref", "refs/remotes/origin/develop", "HEAD")
+	runGit(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+	if got, err := p.DefaultBranchName(ctx); err != nil || got != "develop" {
+		t.Fatalf("DefaultBranchName with origin/HEAD = %q, %v", got, err)
+	}
+	runGit(t, dir, "checkout", "-q", "--detach")
+	if got, err := p.CurrentBranch(ctx); err != nil || got != "" {
+		t.Fatalf("CurrentBranch detached = %q, %v", got, err)
+	}
+	trunk := newRepoOn(t, "trunk")
+	if got, err := (Probe{Root: trunk}).DefaultBranchName(ctx); err != nil || got != "" {
+		t.Fatalf("DefaultBranchName with none = %q, %v", got, err)
+	}
+	outside := Probe{Root: t.TempDir()}
+	if _, err := outside.OriginURL(ctx); !errors.Is(err, ErrNotRepo) {
+		t.Errorf("OriginURL outside a repository: %v", err)
+	}
+	if _, err := outside.CurrentBranch(ctx); !errors.Is(err, ErrNotRepo) {
+		t.Errorf("CurrentBranch outside a repository: %v", err)
+	}
+	if _, err := outside.DefaultBranchName(ctx); !errors.Is(err, ErrNotRepo) {
+		t.Errorf("DefaultBranchName outside a repository: %v", err)
+	}
+}
+
+// TestTypedProbesReportFailures pins that a timeout or an unexpected exit
+// of each command the typed probes run is an error, never "no origin",
+// "detached HEAD" or "no default branch".
+func TestTypedProbesReportFailures(t *testing.T) {
+	dir := newRepo(t)
+	runGit(t, dir, "remote", "add", "origin", "https://example.com/x.git")
+	ctx := context.Background()
+	failures := map[string]func() error{
+		"timeout":  func() error { return fmt.Errorf("git: %w", context.DeadlineExceeded) },
+		"exit 129": func() error { return exitError(t, 129) },
+		"exit 2":   func() error { return exitError(t, 2) },
+		"exit 1":   func() error { return exitError(t, 1) },
+	}
+	probes := []struct {
+		name   string
+		match  []string // the command that fails
+		expect []string // the failures that must stay errors
+		call   func(Probe, context.Context) (string, error)
+	}{
+		{"origin", []string{"remote", "get-url"}, []string{"timeout", "exit 129", "exit 1"}, Probe.OriginURL},
+		{"branch", []string{"symbolic-ref", "HEAD"}, []string{"timeout", "exit 129", "exit 2"}, Probe.CurrentBranch},
+		{"origin HEAD", []string{"symbolic-ref", "refs/remotes/origin/HEAD"}, []string{"timeout", "exit 129", "exit 2"}, Probe.DefaultBranchName},
+		{"local main", []string{"rev-parse", "refs/heads/main"}, []string{"timeout", "exit 129", "exit 2"}, Probe.DefaultBranchName},
+	}
+	for _, pr := range probes {
+		for _, name := range pr.expect {
+			t.Run(pr.name+" "+name, func(t *testing.T) {
+				r := funcRunner(func(args []string) (string, error) {
+					if hasAll(args, pr.match) {
+						return "", failures[name]()
+					}
+					return collect.ExecRunner{}.Run(ctx, "", "git", args...)
+				})
+				got, err := pr.call(Probe{Root: dir, Runner: r}, ctx)
+				if err == nil {
+					t.Fatalf("got %q and no error", got)
+				}
+			})
+		}
+	}
+}
+
+func hasAll(args, words []string) bool {
+	for _, w := range words {
+		found := false
+		for _, a := range args {
+			found = found || a == w
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}

@@ -221,8 +221,18 @@ func gitSource(d Deps) Source {
 				return fail(err)
 			}
 			g.HeadLog = head
-			g.Origin, g.Branch = d.Git.Origin(ctx), d.Git.Branch(ctx)
-			if g.DefaultBranch = d.Git.DefaultBranch(ctx); g.DefaultBranch != "" {
+			// No origin and a detached HEAD are answers; a failure to read
+			// them is not, so it fails the source rather than cache "".
+			if g.Origin, err = d.Git.OriginURL(ctx); err != nil {
+				return fail(err)
+			}
+			if g.Branch, err = d.Git.CurrentBranch(ctx); err != nil {
+				return fail(err)
+			}
+			if g.DefaultBranch, err = d.Git.DefaultBranchName(ctx); err != nil {
+				return fail(err)
+			}
+			if g.DefaultBranch != "" {
 				// A default branch with no local branch (origin/HEAD names
 				// one that was never checked out) has no log and no diff, as
 				// it never had. Every other failure, a timeout included, is
@@ -280,7 +290,13 @@ func prSource(d Deps) Source {
 			if d.GH == nil || d.Git == nil {
 				return disabled(&ctxdata.PR{}, ""), nil
 			}
-			branch := d.Git.Branch(ctx)
+			branch, err := d.Git.CurrentBranch(ctx)
+			if errors.Is(err, gitprobe.ErrNotRepo) {
+				return disabled(&ctxdata.PR{}, ""), nil
+			}
+			if err != nil {
+				return nil, err
+			}
 			if branch == "" {
 				return disabled(&ctxdata.PR{}, ""), nil
 			}

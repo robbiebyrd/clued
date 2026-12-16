@@ -646,6 +646,14 @@ func TestGitSourceFailuresAreNotCachedAsEmpty(t *testing.T) {
 		{"base log times out", []string{"log", "refs/heads/main"}, timeout},
 		{"diff fails for real", []string{"diff"}, errors.New("git: fatal: bad object")},
 		{"base log fails for real", []string{"log", "refs/heads/main"}, errors.New("git: fatal: bad object")},
+		// The origin, the branch and the default branch: a failure is not
+		// "no origin", "detached HEAD" or "no default branch".
+		{"origin times out", []string{"remote", "get-url"}, timeout},
+		{"origin fails for real", []string{"remote", "get-url"}, errors.New("git: fatal: bad config")},
+		{"branch times out", []string{"symbolic-ref", "HEAD"}, timeout},
+		{"branch fails for real", []string{"symbolic-ref", "HEAD"}, errors.New("git: fatal: bad config")},
+		{"origin HEAD times out", []string{"symbolic-ref", "refs/remotes/origin/HEAD"}, timeout},
+		{"local main times out", []string{"rev-parse", "refs/heads/main"}, timeout},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			probe := &gitprobe.Probe{Root: root, Runner: failingRunner{c.fail, c.err}}
@@ -685,5 +693,46 @@ func TestStoreFingerprintsFollowNoStoreAndTheMissingPort(t *testing.T) {
 		if sum(name, with, Options{}) == sum(name, Deps{}, Options{}) {
 			t.Errorf("%s: fingerprint ignores a missing port", name)
 		}
+	}
+}
+
+func TestGitSourceDetachedWithoutOriginIsFresh(t *testing.T) {
+	root := newRepo(t)
+	git(t, root, "checkout", "-q", "--detach")
+	r := New(Deps{Root: root, Git: &gitprobe.Probe{Root: root}}, Options{})
+	g := collectOne(t, r, "git").(*ctxdata.Git)
+	if g.State != ctxdata.Fresh || g.Branch != "" || g.Origin != "" || g.DefaultBranch != "main" {
+		t.Fatalf("git = %+v", g)
+	}
+}
+
+// TestFailedGitProbesAreNotCached runs the engine with a git whose branch
+// and remote commands fail, then with a working git: the second render
+// must collect again, not reuse a cached "detached HEAD".
+func TestFailedGitProbesAreNotCached(t *testing.T) {
+	root := newRepo(t)
+	git(t, root, "remote", "add", "origin", "https://example.com/x.git")
+	cache := filepath.Join(t.TempDir(), "c.json")
+	broken := failingRunner{[]string{"symbolic-ref"}, errors.New("git: fatal: bad config")}
+	for i, runner := range []collect.Runner{broken, collect.ExecRunner{}} {
+		probe := &gitprobe.Probe{Root: root, Runner: runner}
+		e := &Engine{Sources: New(Deps{Root: root, Git: probe}, Options{}), CachePath: cache, Budget: 5 * time.Second}
+		g := e.Resolve(context.Background(), []string{"git"})["Git"].(*ctxdata.Git)
+		if i == 0 && g.State == ctxdata.Fresh {
+			t.Fatalf("broken git cached as fresh: %+v", g)
+		}
+		if i == 1 && (g.State != ctxdata.Fresh || g.Branch != "feat" || g.Origin != "https://example.com/x.git") {
+			t.Fatalf("after the failure git = %+v", g)
+		}
+	}
+}
+
+func TestPRSourceBranchFailureIsAnError(t *testing.T) {
+	root := newRepo(t)
+	probe := &gitprobe.Probe{Root: root, Runner: failingRunner{[]string{"symbolic-ref", "HEAD"}, errors.New("git: fatal: bad config")}}
+	gh := &ghprobe.Probe{Root: root, Runner: runnerFunc(func(string, ...string) (string, error) { return "[]", nil })}
+	s, _ := New(Deps{Root: root, Git: probe, GH: gh}, Options{}).ByName("pr")
+	if v, err := s.Collect(context.Background()); err == nil {
+		t.Fatalf("want an error, got %+v", v)
 	}
 }
