@@ -335,8 +335,17 @@ func TestMemoryRunMakesTheCachedBundleStale(t *testing.T) {
 		t.Errorf("after the run: %s", got)
 	}
 
+	// Another project's cache file: a run's own replacements (the
+	// checkpoint the session's note supersedes) leave it alone.
+	other := t.TempDir()
+	memoryReport(t, cfg, other)
+	otherCache := ctxcache.PathFor(filepath.Dir(cfg), other)
+	if _, ok := ctxcache.Load(otherCache).Entries["memory"]; !ok {
+		t.Fatal("the other project's memory is not cached")
+	}
+
 	// The SessionEnd and PreCompact hooks run the session forms.
-	for _, args := range [][]string{{"--session", "ma"}, {"--session", "ma", "--checkpoint"}} {
+	for _, args := range [][]string{{"--session", "ma", "--checkpoint"}, {"--session", "ma"}} {
 		before := stamp()
 		time.Sleep(20 * time.Millisecond)
 		if r := memoryRun(cfg, args...); r.code != 0 {
@@ -345,6 +354,9 @@ func TestMemoryRunMakesTheCachedBundleStale(t *testing.T) {
 		if stamp() == before {
 			t.Errorf("run %v did not touch the stamp", args)
 		}
+	}
+	if _, ok := ctxcache.Load(otherCache).Entries["memory"]; !ok {
+		t.Error("a memory run dropped another project's cached memory")
 	}
 }
 

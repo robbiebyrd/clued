@@ -188,10 +188,11 @@ Some values are cached per project in
 directory. It is never sent anywhere. It holds document heads, commit
 subjects, captured commands and memory notes, so treat it like them. Deleting
 the `context` directory makes the next render collect everything. Forgetting
-memory or sessions on this machine (`session memory forget`, `session
-forget`, `forget_memory`, `forget_session`) removes the cached memory and
-session of every project at once, and the plugin's uninstall removes the
-directory.
+or editing memory, or forgetting sessions, on this machine (`session memory
+forget`, `session memory edit`, `session forget`, `forget_memory`,
+`forget_session`, a replaced pinned note) removes the cached memory and
+session of every project at once; a memory run replacing its own records
+only marks the memory stale. The plugin's uninstall removes the directory.
 
 | Source | A cached value is used while |
 |---|---|

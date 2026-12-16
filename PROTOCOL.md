@@ -739,10 +739,14 @@ Code pipes to it and checks only that it is an absolute, existing directory.
 
 Memory writes made through clued on this machine (`remember`, `session
 memory …`, `forget_memory`, `forget_session`, `session forget`, `session
-import`) mark the cached memory stale. Those that delete memory records or
-sessions also mark the cached session stale and remove the cached memory
-and session from every project's file under `<config dir>/context/`, each
-under its lock; a file that stays locked is left and logged, and the delete
+import`, `session memory run`) mark the cached memory stale. Those that
+delete memory records or sessions the user asked to be rid of (a forget,
+an edit, a replaced pinned note, `session forget`) also mark the cached
+session stale and remove the cached memory and session from every
+project's file under `<config dir>/context/`, each under its lock; what a
+memory run deletes to replace its own records (the checkpoint a session's
+note supersedes, a roll-up's previous version) only marks the memory
+stale; a file that stays locked is left and logged, and the delete
 still succeeds. Writes from another machine or by the server, and a write
 that reports an error after it was stored do not: the MEMORY section can
 then be up to 5 minutes old.
