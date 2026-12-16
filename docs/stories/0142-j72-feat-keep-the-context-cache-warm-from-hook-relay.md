@@ -3,11 +3,12 @@ id: 0142-j72
 title: Keep the context cache warm from hook relay
 purpose: Renders are fast in remote mode without a resident process.
 type: feat
-status: ready
+status: in_progress
 priority: "3"
 effort: M
 created: "2026-12-15T19:16:39.250Z"
-updated: "2026-12-15T19:18:37.410Z"
+updated: "2026-12-16T15:41:40.318Z"
+started: "2026-12-16T15:41:40.318Z"
 tags:
   - context
   - templates

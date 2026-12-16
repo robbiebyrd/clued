@@ -3,12 +3,13 @@ id: 0141-4zi
 title: 'MCP: render_context and list_context_templates'
 purpose: Claude can ask for a template without a shell.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 effort: S
 created: "2026-12-15T19:16:38.661Z"
-updated: "2026-12-16T15:11:51.156Z"
+updated: "2026-12-16T15:41:37.411Z"
 started: "2026-12-16T15:11:51.156Z"
+completed: "2026-12-16T15:41:37.410Z"
 tags:
   - context
   - templates
@@ -30,15 +31,15 @@ links:
     - ["0013-r1f", "included"]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
   "5":
-    status: pending
+    status: complete
 ---
 
 # MCP: render_context and list_context_templates
@@ -75,9 +76,9 @@ Reuse `t.collector`, which now sets `ConfigDir`. Share the `cwd` check with `pri
 
 ## Acceptance Criteria
 
-- [ ] `render_context` returns the rendered text, and an unknown template is a tool error naming it
-- [ ] Both tools are read-only and not offered on the server's HTTPS endpoint
-- [ ] VERIFY: `cd mind-palace && go test -race ./session/sessionmcp/ ./server/...`
+- [x] `render_context` returns the rendered text, and an unknown template is a tool error naming it
+- [x] Both tools are read-only and not offered on the server's HTTPS endpoint
+- [x] VERIFY: `cd mind-palace && go test -race ./session/sessionmcp/ ./server/...`
 
 ## Files
 
