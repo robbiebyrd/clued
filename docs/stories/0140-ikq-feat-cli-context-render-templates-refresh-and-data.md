@@ -3,12 +3,13 @@ id: 0140-ikq
 title: 'CLI: context render, templates, refresh and data'
 purpose: Skills and hook scripts get context with one command.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 effort: M
 created: "2026-12-15T19:16:38.187Z"
-updated: "2026-12-16T15:05:59.246Z"
+updated: "2026-12-16T15:11:49.200Z"
 started: "2026-12-16T15:05:59.246Z"
+completed: "2026-12-16T15:11:49.200Z"
 tags:
   - context
   - templates
@@ -31,15 +32,15 @@ links:
     - ["0013-r1f", "included"]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
   "5":
-    status: pending
+    status: complete
 ---
 
 # CLI: context render, templates, refresh and data
@@ -76,10 +77,10 @@ Flags as in the design's Entry points. `--session` is accepted and passed as `.V
 
 ## Acceptance Criteria
 
-- [ ] `context render git-brief` prints the new branch right after a checkout made outside Claude Code
-- [ ] It exits 0 on every failure, and 1 with `--strict` when the template or a used source is unavailable
-- [ ] `context templates`, `context refresh` and `context data` work as in plan 0014-tqk, 5.1
-- [ ] VERIFY: `cd mind-palace && go test -race ./cli/`
+- [x] `context render git-brief` prints the new branch right after a checkout made outside Claude Code
+- [x] It exits 0 on every failure, and 1 with `--strict` when the template or a used source is unavailable
+- [x] `context templates`, `context refresh` and `context data` work as in plan 0014-tqk, 5.1
+- [x] VERIFY: `cd mind-palace && go test -race ./cli/`
 
 ## Files
 

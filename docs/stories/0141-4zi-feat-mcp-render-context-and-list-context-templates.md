@@ -3,11 +3,12 @@ id: 0141-4zi
 title: 'MCP: render_context and list_context_templates'
 purpose: Claude can ask for a template without a shell.
 type: feat
-status: ready
+status: in_progress
 priority: "3"
 effort: S
 created: "2026-12-15T19:16:38.661Z"
-updated: "2026-12-15T19:18:36.147Z"
+updated: "2026-12-16T15:11:51.156Z"
+started: "2026-12-16T15:11:51.156Z"
 tags:
   - context
   - templates
