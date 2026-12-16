@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -733,10 +734,17 @@ func TestSessionMemoryIsStoredOnTheServerInRemoteMode(t *testing.T) {
 }
 
 func TestSessionDaemonWarmsTheContextCache(t *testing.T) {
-	sessionEnv(t, memsession.New())
+	projects, _ := sessionEnv(t, memsession.New())
 	addr := freeAddr(t)
 	_, port, err := net.SplitHostPort(addr)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(projects, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	transcript := filepath.Join(projects, "sid-w.jsonl")
+	if err := os.WriteFile(transcript, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	configPath := filepath.Join(t.TempDir(), "config.json")
@@ -747,7 +755,8 @@ func TestSessionDaemonWarmsTheContextCache(t *testing.T) {
 	rc := startCommand(t, "session", "--config", configPath, "daemon", "--addr", addr)
 	waitFor(t, "daemon health", func() bool { return healthy(addr) })
 
-	res, err := http.Post("http://"+addr+"/event", "application/json", strings.NewReader(warmEvent("UserPromptSubmit", "sid-w", root)))
+	res, err := http.Post("http://"+addr+"/event", "application/json", strings.NewReader(
+		`{"hook_event_name":"UserPromptSubmit","session_id":"sid-w","cwd":`+strconv.Quote(root)+`,"transcript_path":`+strconv.Quote(transcript)+`}`))
 	if err != nil {
 		t.Fatal(err)
 	}

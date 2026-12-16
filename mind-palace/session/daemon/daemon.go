@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -64,8 +65,10 @@ type Options struct {
 	OTelDelay time.Duration
 	// Warm, when set, is called in the background for the directory a hook
 	// event names, and again every WarmInterval (default 60 s) while one of
-	// its sessions is open and had an event in the last 30 minutes. It must
-	// return when ctx ends.
+	// its sessions is open and had an event in the last 30 minutes. Only a
+	// directory of the daemon's user is warmed, and only for an event whose
+	// transcript is a file under the projects directory. Warm must return
+	// when ctx ends.
 	Warm         func(ctx context.Context, root string)
 	WarmInterval time.Duration
 }
@@ -87,9 +90,12 @@ type Daemon struct {
 	stops   []func()            // tailers and watchers
 	closed  bool
 
-	now       func() time.Time
-	warmRoots map[string]map[string]time.Time // directory -> session -> last event
-	warming   map[string]struct{}             // directories with a Warm call running
+	now         func() time.Time
+	ownedByUser func(os.FileInfo) bool
+	warmRoots   map[string]map[string]time.Time // directory -> session -> last event
+	warming     map[string]struct{}             // directories with a Warm call running
+	checking    map[*warmEvent]struct{}         // events whose paths are being checked
+	ended       []string                        // the sessions that ended last, oldest first
 }
 
 // New builds a Daemon. Nothing runs until Run (or Handler) is used.
@@ -112,7 +118,8 @@ func New(opts Options) *Daemon {
 	ctx, cancel := context.WithCancel(context.Background())
 	d := &Daemon{
 		opts: opts, log: opts.Logger, ctx: ctx, cancel: cancel, tracked: map[string]struct{}{},
-		now: time.Now, warmRoots: map[string]map[string]time.Time{}, warming: map[string]struct{}{},
+		now: time.Now, ownedByUser: ownedByCurrentUser,
+		warmRoots: map[string]map[string]time.Time{}, warming: map[string]struct{}{}, checking: map[*warmEvent]struct{}{},
 	}
 	d.ingest = &ingest.Service{
 		Store:     opts.Store,
