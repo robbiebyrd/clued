@@ -3,12 +3,13 @@ id: 0145-b09
 title: Document context templates
 purpose: Template authors and skills know what they can use.
 type: chor
-status: in_progress
+status: complete
 priority: "3"
 effort: S
 created: "2026-12-15T19:16:44.300Z"
-updated: "2026-12-16T16:56:17.122Z"
+updated: "2026-12-16T17:08:58.439Z"
 started: "2026-12-16T16:56:17.122Z"
+completed: "2026-12-16T17:08:58.439Z"
 tags:
   - context
   - templates
@@ -35,13 +36,13 @@ links:
     - ["0013-r1f", "included"]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
 ---
 
 # Document context templates
@@ -72,9 +73,9 @@ PROTOCOL.md: the four commands, two tools, `primeTemplate`, `CLUED_PRIME_TEMPLAT
 
 ## Acceptance Criteria
 
-- [ ] `docs/context-templates.md` covers every field, state, function, layer and freshness rule, with examples
-- [ ] PROTOCOL.md, README, CLAUDE.md and the `clued-context` skill describe the new commands, tools and settings
-- [ ] VERIFY: `cd mind-palace && go test ./plugin/`
+- [x] `docs/context-templates.md` covers every field, state, function, layer and freshness rule, with examples
+- [x] PROTOCOL.md, README, CLAUDE.md and the `clued-context` skill describe the new commands, tools and settings
+- [x] VERIFY: `cd mind-palace && go test ./plugin/`
 
 ## Files
 

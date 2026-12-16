@@ -6,7 +6,7 @@ status: in_progress
 priority: "3"
 effort: XL
 created: "2026-12-15T19:14:54.085Z"
-updated: "2026-12-16T16:56:18.240Z"
+updated: "2026-12-16T17:09:00.149Z"
 tags:
   - context
   - templates
@@ -117,11 +117,11 @@ progress:
   "7":
     status: pending
   "7.1":
-    status: in_progress
+    status: complete
     stories:
       - 0145-b09
   "7.2":
-    status: pending
+    status: in_progress
     stories:
       - 0146-wjp
 ---

@@ -3,11 +3,12 @@ id: 0146-wjp
 title: Measure warm renders and check a real session
 purpose: The speed target is a measured fact before release.
 type: task
-status: ready
+status: in_progress
 priority: "3"
 effort: S
 created: "2026-12-15T19:16:45.797Z"
-updated: "2026-12-15T19:18:41.490Z"
+updated: "2026-12-16T17:08:59.777Z"
+started: "2026-12-16T17:08:59.776Z"
 tags:
   - context
   - templates
