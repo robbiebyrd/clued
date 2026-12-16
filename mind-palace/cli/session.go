@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -505,8 +506,21 @@ as capture is (redactAtCapture, excludePaths).`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.sessionAction(func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
-				// Imported hook events can hold memory records.
-				return export.Import(ctx, memory.Watch(store, a.memoryChanged), svc.AccountID, args[0])
+				// Imported hook events can hold memory records: the memory is
+				// marked stale once for the import, also when it fails part way.
+				var mu sync.Mutex
+				var wrote, deleted bool
+				watched := memory.Watch(store, func(d bool) {
+					mu.Lock()
+					wrote, deleted = true, deleted || d
+					mu.Unlock()
+				})
+				defer func() {
+					if wrote {
+						a.memoryChanged(deleted)
+					}
+				}()
+				return export.Import(ctx, watched, svc.AccountID, args[0])
 			})(cmd, args)
 		},
 	}

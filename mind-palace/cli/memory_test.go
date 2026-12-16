@@ -2,9 +2,11 @@ package cli
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -523,6 +525,59 @@ func TestSessionImportMakesTheCachedBundleStale(t *testing.T) {
 	}
 	if got := memoryReport(t, cfg, root); !strings.Contains(got, "brought in") {
 		t.Errorf("after the import: %s", got)
+	}
+}
+
+// TestSessionImportMarksTheMemoryStaleOnce pins one stamp write per import,
+// not one per imported event, also when the import fails part way: the
+// stamp cannot be written here, so each attempt logs one line.
+func TestSessionImportMarksTheMemoryStaleOnce(t *testing.T) {
+	st := memsession.New()
+	sessionEnv(t, st)
+	cfg := memoryConfig(t, `{"engine": "extract"}`)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(cfg), "context"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	root := t.TempDir()
+	bundle := export.Bundle{
+		Format:  export.Format,
+		Session: session.Doc{"session_id": "imp1", "project_path": filepath.ToSlash(root), "cwd": root},
+	}
+	for _, id := range []string{"x", "y", "z"} {
+		bundle.HookEvents = append(bundle.HookEvents, session.Doc{
+			"hook_event_name": "MemorySaved", "created_at": time.Now().UTC().Format(time.RFC3339),
+			"memory": map[string]any{"id": "memory-note/" + id, "kind": "memory-note", "project": filepath.ToSlash(root), "text": "note " + id, "hash": "h-" + id},
+		})
+	}
+	file := filepath.Join(t.TempDir(), "export.zip")
+	f, err := os.Create(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	w, _ := zw.Create("a/session.json")
+	if err := json.NewEncoder(w).Encode(bundle); err != nil {
+		t.Fatal(err)
+	}
+	w, _ = zw.Create("b/session.json") // the second session fails
+	if _, err := w.Write([]byte("{not json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(zw.Close(), f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if r := exec(t, t.TempDir(), "session", "--config", cfg, "import", file); r.code == 0 {
+		t.Fatalf("an import with a broken session succeeded: %+v", r)
+	}
+	events, err := st.MemoryEvents(context.Background(), session.MemoryQuery{AccountID: testAccount, Kinds: []string{"memory-note"}})
+	if err != nil || len(events) != 3 {
+		t.Fatalf("stored %d notes, %v", len(events), err)
+	}
+	if n := strings.Count(logged.String(), "clued: context cache:"); n != 1 {
+		t.Errorf("%d stamp writes for one import:\n%s", n, logged.String())
 	}
 }
 
