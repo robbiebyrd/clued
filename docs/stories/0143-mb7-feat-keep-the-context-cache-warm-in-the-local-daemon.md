@@ -3,11 +3,12 @@ id: 0143-mb7
 title: Keep the context cache warm in the local daemon
 purpose: Renders are fast in local mode, between events too.
 type: feat
-status: ready
+status: in_progress
 priority: "3"
 effort: M
 created: "2026-12-15T19:16:40.496Z"
-updated: "2026-12-15T19:18:38.596Z"
+updated: "2026-12-16T16:19:12.874Z"
+started: "2026-12-16T16:19:12.874Z"
 tags:
   - context
   - templates

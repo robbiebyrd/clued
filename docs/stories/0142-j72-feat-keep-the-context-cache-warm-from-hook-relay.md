@@ -3,12 +3,13 @@ id: 0142-j72
 title: Keep the context cache warm from hook relay
 purpose: Renders are fast in remote mode without a resident process.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 effort: M
 created: "2026-12-15T19:16:39.250Z"
-updated: "2026-12-16T15:41:40.318Z"
+updated: "2026-12-16T16:19:10.740Z"
 started: "2026-12-16T15:41:40.318Z"
+completed: "2026-12-16T16:19:10.740Z"
 tags:
   - context
   - templates
@@ -33,15 +34,15 @@ links:
     - ["0013-r1f", "included"]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
   "5":
-    status: pending
+    status: complete
 ---
 
 # Keep the context cache warm from hook relay
@@ -78,10 +79,10 @@ Events: `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `CwdChanged`, `FileCh
 
 ## Acceptance Criteria
 
-- [ ] The relay refreshes last, within what is left of its budget and at most 2 s
-- [ ] No clued process is left running after a hook
-- [ ] The PR, plans, stories and session are not looked up when warming
-- [ ] VERIFY: `cd mind-palace && go test -race ./collect/... ./cli/`
+- [x] The relay refreshes last, within what is left of its budget and at most 2 s
+- [x] No clued process is left running after a hook
+- [x] The PR, plans, stories and session are not looked up when warming
+- [x] VERIFY: `cd mind-palace && go test -race ./collect/... ./cli/`
 
 ## Files
 
