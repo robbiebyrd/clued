@@ -302,29 +302,46 @@ const DefaultRenderBudget = 2 * time.Second
 // template that cannot be loaded or rendered gives the text
 // "[FALLBACK: template <name>: <reason>]" and the error.
 func (c *Collector) Render(ctx context.Context, name string, o RenderOptions) (ctxtmpl.Result, error) {
-	t, err := c.loader().Load(name)
-	if err == nil {
-		budget := o.Budget
-		if budget <= 0 {
-			budget = t.Budget
-		}
-		if budget <= 0 {
-			budget = DefaultRenderBudget
-		}
-		maxChars := o.MaxChars
-		if maxChars <= 0 && t.MaxChars <= 0 {
-			maxChars = o.DefaultMaxChars
-		}
-		var res ctxtmpl.Result
-		if res, _, err = c.render(ctx, t, o.Options, o.Vars, maxChars, budget); err == nil {
-			return res, nil
-		}
+	t, err := c.Lookup(name)
+	if err != nil {
+		return renderFailure(name, err), err
 	}
+	return c.RenderTemplate(ctx, t, o)
+}
+
+// Lookup returns the template Render fills for name: the user's, else the
+// built-in one, else the repository's.
+func (c *Collector) Lookup(name string) (*ctxtmpl.Template, error) { return c.loader().Load(name) }
+
+// RenderTemplate is Render for a template already looked up, so a caller
+// that checked its layer renders that very template.
+func (c *Collector) RenderTemplate(ctx context.Context, t *ctxtmpl.Template, o RenderOptions) (ctxtmpl.Result, error) {
+	budget := o.Budget
+	if budget <= 0 {
+		budget = t.Budget
+	}
+	if budget <= 0 {
+		budget = DefaultRenderBudget
+	}
+	maxChars := o.MaxChars
+	if maxChars <= 0 && t.MaxChars <= 0 {
+		maxChars = o.DefaultMaxChars
+	}
+	res, _, err := c.render(ctx, t, o.Options, o.Vars, maxChars, budget)
+	if err != nil {
+		return renderFailure(t.Name, err), err
+	}
+	return res, nil
+}
+
+// renderFailure is the text of a template that could not be loaded or
+// rendered: "[FALLBACK: template <name>: <reason>]".
+func renderFailure(name string, err error) ctxtmpl.Result {
 	reason := "not found"
 	if !errors.Is(err, ctxtmpl.ErrNotFound) {
 		reason, _, _ = strings.Cut(err.Error(), "\n")
 	}
-	return ctxtmpl.Result{Text: collect.Fallback("template", []string{name + ":", reason})}, err
+	return ctxtmpl.Result{Text: collect.Fallback("template", []string{name + ":", reason})}
 }
 
 // Templates lists the templates in effect and those another layer hides.

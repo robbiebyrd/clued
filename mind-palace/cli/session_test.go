@@ -506,7 +506,7 @@ func toolNames(t *testing.T, ctx context.Context, cs *mcp.ClientSession) []strin
 	return names
 }
 
-var sessionToolNames = []string{"find_sessions", "get_session_context", "get_full_session", "search_commands", "search_memory", "search_transcripts", "usage", "file_history", "find_errors", "get_limits", "get_activities", "get_digest", "read_transcript", "get_lines", "restore_session", "export_session", "forget_session", "prime_context", "remember", "forget_memory"}
+var sessionToolNames = []string{"find_sessions", "get_session_context", "get_full_session", "search_commands", "search_memory", "search_transcripts", "usage", "file_history", "find_errors", "get_limits", "get_activities", "get_digest", "read_transcript", "get_lines", "restore_session", "export_session", "forget_session", "prime_context", "render_context", "list_context_templates", "remember", "forget_memory"}
 
 func TestSessionMCPListsTheSixteenTools(t *testing.T) {
 	sessionEnv(t, seedSessions(t))
