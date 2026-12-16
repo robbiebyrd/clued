@@ -3,12 +3,13 @@ id: 0139-lr0
 title: primeTemplate chooses the session-start context
 purpose: Each user decides what a session starts with.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 effort: S
 created: "2026-12-15T19:16:36.935Z"
-updated: "2026-12-15T21:48:21.547Z"
+updated: "2026-12-16T15:05:55.375Z"
 started: "2026-12-15T21:48:21.547Z"
+completed: "2026-12-16T15:05:55.375Z"
 tags:
   - context
   - templates
@@ -33,15 +34,15 @@ links:
     - ["0013-r1f", "included"]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
   "5":
-    status: pending
+    status: complete
 ---
 
 # primeTemplate chooses the session-start context
@@ -78,10 +79,10 @@ They fail to compile or on the named assertions, not on setup.
 
 ## Acceptance Criteria
 
-- [ ] `primeTemplate` and `CLUED_PRIME_TEMPLATE` choose the template; the default is `prime`
-- [ ] A missing or broken template falls back to the built-in report, and the hook exits 0
-- [ ] A repository's `prime.tmpl` changes nothing
-- [ ] VERIFY: `cd mind-palace && go test -race ./session/ ./cli/ ./plugin/`
+- [x] `primeTemplate` and `CLUED_PRIME_TEMPLATE` choose the template; the default is `prime`
+- [x] A missing or broken template falls back to the built-in report, and the hook exits 0
+- [x] A repository's `prime.tmpl` changes nothing
+- [x] VERIFY: `cd mind-palace && go test -race ./session/ ./cli/ ./plugin/`
 
 ## Files
 

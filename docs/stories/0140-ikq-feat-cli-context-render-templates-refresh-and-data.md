@@ -3,11 +3,12 @@ id: 0140-ikq
 title: 'CLI: context render, templates, refresh and data'
 purpose: Skills and hook scripts get context with one command.
 type: feat
-status: ready
+status: in_progress
 priority: "3"
 effort: M
 created: "2026-12-15T19:16:38.187Z"
-updated: "2026-12-15T19:18:34.968Z"
+updated: "2026-12-16T15:05:59.246Z"
+started: "2026-12-16T15:05:59.246Z"
 tags:
   - context
   - templates
