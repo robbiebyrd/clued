@@ -3,11 +3,12 @@ id: 0145-b09
 title: Document context templates
 purpose: Template authors and skills know what they can use.
 type: chor
-status: ready
+status: in_progress
 priority: "3"
 effort: S
 created: "2026-12-15T19:16:44.300Z"
-updated: "2026-12-15T19:18:40.311Z"
+updated: "2026-12-16T16:56:17.122Z"
+started: "2026-12-16T16:56:17.122Z"
 tags:
   - context
   - templates

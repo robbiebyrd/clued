@@ -3,12 +3,13 @@ id: 0144-xzo
 title: Memory writes make the cached bundle stale
 purpose: A note just written is in the next render.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 effort: S
 created: "2026-12-15T19:16:42.290Z"
-updated: "2026-12-16T16:45:43.685Z"
+updated: "2026-12-16T16:56:14.780Z"
 started: "2026-12-16T16:45:43.685Z"
+completed: "2026-12-16T16:56:14.780Z"
 tags:
   - context
   - templates
@@ -34,15 +35,15 @@ links:
     - ["0013-r1f", "included"]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
   "5":
-    status: pending
+    status: complete
 ---
 
 # Memory writes make the cached bundle stale
@@ -79,9 +80,9 @@ Call `ctxcache.Touch(configDir, "memory")` after each successful write.
 
 ## Acceptance Criteria
 
-- [ ] After `remember`, `forget_memory` and `session memory run`, the next render shows the change at once
-- [ ] A dry run of `forget_memory` changes nothing
-- [ ] VERIFY: `cd mind-palace && go test -race ./cli/ ./session/sessionmcp/`
+- [x] After `remember`, `forget_memory` and `session memory run`, the next render shows the change at once
+- [x] A dry run of `forget_memory` changes nothing
+- [x] VERIFY: `cd mind-palace && go test -race ./cli/ ./session/sessionmcp/`
 
 ## Files
 
