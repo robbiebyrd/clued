@@ -6,12 +6,14 @@
 package ctxtmpl
 
 import (
+	"bytes"
 	"embed"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -29,13 +31,18 @@ const (
 	// from a checkout the user may not have written.
 	maxRepoBudget = 10 * time.Second
 	ext           = ".tmpl"
+	mainFile      = "main" + ext
 
 	LayerUser     = "user"
 	LayerBuiltIn  = "built-in"
 	LayerRepoName = "repository"
 )
 
-//go:embed builtin/*.tmpl
+// A built-in template is builtin/<name>.tmpl, or a folder builtin/<name>/
+// whose main.tmpl (front matter and any opening text) is followed by every
+// other .tmpl file in the folder, in file name order.
+//
+//go:embed builtin
 var builtinFS embed.FS
 
 // ErrNotFound is returned by Load when no layer has the template.
@@ -144,9 +151,9 @@ func (l Loader) List() []Info {
 			out = append(out, in)
 		}
 	}
-	add(LayerUser, dirNames(os.DirFS(orDot(l.UserDir)), l.UserDir), func(n string) (*Template, error) { return readDir(l.UserDir, n, LayerUser) })
+	add(LayerUser, osNames(l.UserDir), func(n string) (*Template, error) { return readDir(l.UserDir, n, LayerUser) })
 	add(LayerBuiltIn, dirNames(builtinFS, "builtin"), readBuiltIn)
-	add(LayerRepoName, dirNames(os.DirFS(orDot(l.RepoDir)), l.RepoDir), func(n string) (*Template, error) { return readDir(l.RepoDir, n, LayerRepoName) })
+	add(LayerRepoName, osNames(l.RepoDir), func(n string) (*Template, error) { return readDir(l.RepoDir, n, LayerRepoName) })
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Name != out[j].Name {
 			return out[i].Name < out[j].Name
@@ -156,31 +163,30 @@ func (l Loader) List() []Info {
 	return out
 }
 
-func orDot(dir string) string {
-	if dir == "" {
-		return "."
-	}
-	return dir
-}
-
-// dirNames lists the valid template names in a directory; an empty dir (for
-// the OS file system) or a missing one lists none.
-func dirNames(fsys fs.FS, dir string) []string {
+// osNames lists the template names of a user or repository directory; an
+// empty or missing one lists none.
+func osNames(dir string) []string {
 	if dir == "" {
 		return nil
 	}
-	root := "."
-	if _, ok := fsys.(embed.FS); ok {
-		root = dir
-	}
-	ents, err := fs.ReadDir(fsys, root)
+	return dirNames(os.DirFS(dir), ".")
+}
+
+// dirNames lists the valid template names in a directory of fsys.
+func dirNames(fsys fs.FS, dir string) []string {
+	ents, err := fs.ReadDir(fsys, dir)
 	if err != nil {
 		return nil
 	}
 	var names []string
 	for _, e := range ents {
 		n, ok := strings.CutSuffix(e.Name(), ext)
-		if ok && !e.IsDir() && nameRE.MatchString(n) {
+		if e.IsDir() {
+			// Only the built-ins have folders.
+			_, err := fs.Stat(fsys, path.Join(dir, e.Name(), mainFile))
+			n, ok = e.Name(), dir != "." && err == nil
+		}
+		if ok && nameRE.MatchString(n) {
 			names = append(names, n)
 		}
 	}
@@ -228,13 +234,34 @@ func readDir(dir, name, layer string) (*Template, error) {
 	return parse(name, layer, file, f)
 }
 
-func readBuiltIn(name string) (*Template, error) {
-	f, err := builtinFS.Open("builtin/" + name + ext)
+func readBuiltIn(name string) (*Template, error) { return readBuiltInFrom(builtinFS, name) }
+
+func readBuiltInFrom(fsys fs.FS, name string) (*Template, error) {
+	if f, err := fsys.Open("builtin/" + name + ext); err == nil {
+		defer f.Close()
+		return parse(name, LayerBuiltIn, name+ext, f)
+	}
+	dir := "builtin/" + name
+	main, err := fs.ReadFile(fsys, dir+"/"+mainFile)
 	if err != nil {
 		return nil, ErrNotFound
 	}
-	defer f.Close()
-	return parse(name, LayerBuiltIn, name+ext, f)
+	ents, err := fs.ReadDir(fsys, dir) // sorted by file name
+	if err != nil {
+		return nil, fmt.Errorf("template %q: %w", name, err)
+	}
+	parts := []io.Reader{bytes.NewReader(main)}
+	for _, e := range ents {
+		if e.IsDir() || e.Name() == mainFile || !strings.HasSuffix(e.Name(), ext) {
+			continue
+		}
+		part, err := fs.ReadFile(fsys, dir+"/"+e.Name())
+		if err != nil {
+			return nil, fmt.Errorf("template %q (%s): %w", name, e.Name(), err)
+		}
+		parts = append(parts, bytes.NewReader(part))
+	}
+	return parse(name, LayerBuiltIn, name+"/"+mainFile, io.MultiReader(parts...))
 }
 
 func parse(name, layer, file string, r io.Reader) (*Template, error) {

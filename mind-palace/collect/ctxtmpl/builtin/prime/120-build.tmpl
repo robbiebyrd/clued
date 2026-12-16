@@ -1,0 +1,2 @@
+{{- section "BUILD"}}
+{{if eq .Build.State "fresh"}}{{.Build.Text}}{{else}}{{.Build.Sentinel}}{{end -}}

@@ -4,8 +4,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 )
 
@@ -193,5 +195,29 @@ func TestListed(t *testing.T) {
 	long := strings.Repeat("é", MaxListed+10)
 	if got := Listed(long); got != strings.Repeat("é", MaxListed)+"…" {
 		t.Errorf("Listed(long) = %d runes", len([]rune(got)))
+	}
+}
+
+func TestBuiltInFolderJoinsMainAndSectionsInNameOrder(t *testing.T) {
+	fsys := fstest.MapFS{
+		"builtin/big/main.tmpl":      {Data: []byte("---\ndescription: a folder\n---\nhead\n")},
+		"builtin/big/20-second.tmpl": {Data: []byte("second\n")},
+		"builtin/big/10-first.tmpl":  {Data: []byte("first\n")},
+		"builtin/big/notes.md":       {Data: []byte("not included")},
+		"builtin/nomain/10-a.tmpl":   {Data: []byte("a")},
+		"builtin/flat.tmpl":          {Data: []byte("flat")},
+	}
+	tmpl, err := readBuiltInFrom(fsys, "big")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tmpl.Description != "a folder" || tmpl.Body != "head\nfirst\nsecond\n" {
+		t.Errorf("got %q %q", tmpl.Description, tmpl.Body)
+	}
+	if _, err := readBuiltInFrom(fsys, "nomain"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a folder without main.tmpl is no template: %v", err)
+	}
+	if got := dirNames(fsys, "builtin"); !slices.Equal(got, []string{"big", "flat"}) {
+		t.Errorf("names = %v", got)
 	}
 }

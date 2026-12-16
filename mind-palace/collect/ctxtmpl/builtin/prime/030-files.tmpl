@@ -1,0 +1,11 @@
+{{- section "FILES"}}
+{{if ne .Files.State "fresh"}}{{.Files.Sentinel}}{{else}}
+{{- range .Files.Items}}
+{{- if .Exists}}--- {{.Name}} ---
+{{.Head}}{{if gt .More 0}}
+... ({{.More}} more lines){{end}}
+{{- else}}{{.Name}}: no{{end}}
+{{end -}}
+docs/plans: {{.Files.PlanFiles}} files
+docs/stories: {{.Files.StoryFiles}} files
+{{- end}}
