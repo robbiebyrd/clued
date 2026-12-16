@@ -33,7 +33,7 @@ is; clued does not go looking for the top of the repository.
 |---|---|
 | `--var key=value` | A value the template reads as `.Vars.key`; repeatable |
 | `--session id` | Sets `.Vars.session` (default: `$CLAUDE_SESSION_ID`) |
-| `--max-chars n` | Longest text to print (default: the template's `maxChars`, else 8000) |
+| `--max-chars n` | Longest text to print (default: the template's `maxChars`, at most 8000 for a repository template, else 8000) |
 | `--budget d` | Time allowed to collect, such as `5s` (default: the template's `budget`, else `2s`) |
 | `--strict` | Exit 1 when a used source is unavailable or the template fails; the text is printed either way |
 
@@ -285,7 +285,8 @@ templates have neither limit; the size cap still applies.
 Through `render_context`, a repository template also runs in a separate
 process that is killed when it takes too long, at most four at a time, and
 its output is cut to 8000 characters whatever it asks for. On the command
-line its own `maxChars` applies.
+line its `maxChars` is held to at most 8000 too; only your own `--max-chars`
+goes past it.
 
 What the rules do not do: a repository template can print any text, including
 text that looks like instructions, a section header or a footer, and it can

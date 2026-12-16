@@ -170,6 +170,9 @@ func TestContextRenderCapsWhatItPrints(t *testing.T) {
 	long := strings.Repeat("0123456789\n", 2000)
 	e.userTemplate(t, "long", long)
 	e.userTemplate(t, "roomy", "---\nmaxChars: 40000\n---\n"+long)
+	// A repository's template cannot raise the cap past 8000; the user's
+	// own --max-chars can.
+	e.repoTemplate(t, "theirs", "---\nmaxChars: 40000\n---\n"+long)
 	// The built-in report holds a key document's first lines, however long.
 	if err := os.WriteFile(filepath.Join(e.root, "README.md"), []byte(strings.Repeat("x", 2<<20)), 0o644); err != nil {
 		t.Fatal(err)
@@ -184,6 +187,8 @@ func TestContextRenderCapsWhatItPrints(t *testing.T) {
 		{[]string{"long", "--max-chars", "100"}, 50, 101},
 		{[]string{"roomy"}, len(long), len(long) + 1},
 		{[]string{"long", "--max-chars", "30000"}, len(long), len(long) + 1},
+		{[]string{"theirs"}, 7000, defaultPrimeChars + 1},
+		{[]string{"theirs", "--max-chars", "30000"}, len(long), len(long) + 1},
 	} {
 		r := e.run(t, append([]string{"render"}, c.args...)...)
 		if r.code != 0 || len(r.stdout) < c.min || len(r.stdout) > c.max {

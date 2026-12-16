@@ -2046,7 +2046,8 @@ named in a last line `[context unavailable: <source> (<cause>), …]` unless the
 template sets `handlesUnavailable`. With `--strict` either case exits 1,
 after the text. A `--var` without `=` is `BadRequest`. Defaults: `--budget`
 the template's, else `2s` (sources and template each get it); `--max-chars`
-the template's `maxChars`, else 8000; `.Vars.session` is `--session`, else
+the template's `maxChars` (a repository template's held to at most 8000),
+else 8000; `.Vars.session` is `--session`, else
 `--var session=`, else `CLAUDE_SESSION_ID`. `templates` prints
 `<name>\t<layer>\t<description>` or `…\tignored: <reason>` per file.
 `refresh` collects every source again, ignoring cached values, caches what can

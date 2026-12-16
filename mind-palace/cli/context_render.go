@@ -32,7 +32,8 @@ the built-in ones, then in the repository's .clued/context-templates. It exits
 0 like every probe: a template that is unknown or fails prints
 [FALLBACK: template <name>: <reason>], and a source that could not be read is
 named in a footer. With --strict both exit 1. Output is cut to --max-chars,
-else to the template's maxChars, else to 8000 characters.`,
+else to the template's maxChars, else to 8000 characters; a repository
+template's maxChars is held to at most 8000.`,
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			parsed := map[string]string{}
@@ -58,7 +59,21 @@ else to the template's maxChars, else to 8000 characters.`,
 			collector, closeAll := a.primeCollector(cmd.Context(), a.contextRoot(), o.Options)
 			defer closeAll()
 			o.Vars, o.DefaultMaxChars = parsed, defaultPrimeChars
-			res, err := collector.Render(cmd.Context(), args[0], o)
+			var res ctxtmpl.Result
+			tpl, err := collector.Lookup(args[0])
+			if err != nil {
+				res, err = collector.Render(cmd.Context(), args[0], o) // the failure text
+			} else {
+				// A repository's template cannot raise the cap past the
+				// default; the user's own --max-chars still can.
+				if o.MaxChars <= 0 && tpl.Layer == ctxtmpl.LayerRepoName {
+					o.MaxChars = defaultPrimeChars
+					if tpl.MaxChars > 0 && tpl.MaxChars < defaultPrimeChars {
+						o.MaxChars = tpl.MaxChars
+					}
+				}
+				res, err = collector.RenderTemplate(cmd.Context(), tpl, o)
+			}
 			text := res.Text
 			if err != nil {
 				text = cappedText(res, defaultPrimeChars) // the reason quotes the template
@@ -73,7 +88,7 @@ else to the template's maxChars, else to 8000 characters.`,
 	f := c.Flags()
 	f.StringArrayVar(&vars, "var", nil, "key=value the template reads as .Vars.key (repeatable)")
 	f.StringVar(&sessionID, "session", "", "session id, read as .Vars.session (default: $CLAUDE_SESSION_ID)")
-	f.IntVar(&o.MaxChars, "max-chars", 0, "longest text to print (default: the template's maxChars, else 8000)")
+	f.IntVar(&o.MaxChars, "max-chars", 0, "longest text to print (default: the template's maxChars, at most 8000 for a repository template, else 8000)")
 	f.DurationVar(&o.Budget, "budget", time.Duration(0), "time allowed to collect (default: the template's budget, else 2s)")
 	f.BoolVar(&strict, "strict", false, "exit 1 when a source the template uses is unavailable or the template fails")
 	return c
