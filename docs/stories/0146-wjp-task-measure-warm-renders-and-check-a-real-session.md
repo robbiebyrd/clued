@@ -7,7 +7,7 @@ status: in_progress
 priority: "3"
 effort: S
 created: "2026-12-15T19:16:45.797Z"
-updated: "2026-12-16T17:08:59.777Z"
+updated: "2026-12-16T17:24:53.917Z"
 started: "2026-12-16T17:08:59.776Z"
 tags:
   - context
@@ -29,15 +29,15 @@ links:
     - ["0013-r1f", "included"]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
     status: pending
   "4":
-    status: pending
+    status: complete
   "5":
-    status: pending
+    status: complete
 ---
 
 # Measure warm renders and check a real session
@@ -74,10 +74,10 @@ With a dev checkout (`devRepoPath`): start a session and compare its prime repor
 
 ## Acceptance Criteria
 
-- [ ] Warm times of `git-brief` and `work`, with and without the PR, are recorded in plan 0014-tqk
-- [ ] A miss of the 100 ms target without network sources is reported, not hidden
+- [x] Warm times of `git-brief` and `work`, with and without the PR, are recorded in plan 0014-tqk
+- [x] A miss of the 100 ms target without network sources is reported, not hidden
 - [ ] [MANUAL] A session started from a dev checkout shows the same prime report as the previous release, and `git-brief` shows a branch switched in another terminal
-- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
+- [x] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
 
 ## Files
 

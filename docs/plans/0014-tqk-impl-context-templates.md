@@ -6,7 +6,7 @@ status: in_progress
 priority: "3"
 effort: XL
 created: "2026-12-15T19:14:54.085Z"
-updated: "2026-12-16T17:09:00.149Z"
+updated: "2026-12-16T17:24:47.802Z"
 tags:
   - context
   - templates
@@ -642,3 +642,21 @@ func WarmRoot(event session.Doc) (root string, ok bool)
 
 1. Context records from messages (Jira ids and URLs), as the `records` source: a design of its own.
 2. Share one embedded-or-override template loader between the digest, memory and context templates.
+
+
+## Measured Warm Render Times
+
+Measured 2026-12-16 on this repository (Task 7.2), median with min / max in ms. About 39 ms of each is process startup.
+
+| Render | Median | Min / max |
+|---|---|---|
+| git-brief without the PR (user copy of the template) | 77 | 66 / 112 |
+| git-brief with the PR | 511 | 464 / 656 |
+| work without the PR (built-in) | 392 | 319 / 525 |
+| work with the PR (user copy) | 519 | 443 / 671 |
+
+The 100 ms target without network sources is met by git-brief (median) and **missed by work**: the stories source alone takes about 395 ms over 149 files. The target is unchanged.
+
+Benchmarks (5,000 files, fake gh, and for prime an empty fake store and documents, so not comparable with a real prime): git-brief 15.3 ms, prime 19.6 ms, git source cached 0.79 ms, git source with no fingerprint 30.0 ms.
+
+Open: no real Claude Code session has checked this branch, and within a value's maximum age (memory 5 min, clued health 30 s) a cached value still prints with the server down.
