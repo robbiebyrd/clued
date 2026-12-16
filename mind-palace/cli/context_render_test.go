@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	osexec "os/exec"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxcache"
+	"github.com/robbiebyrd/clued/mind-palace/collect/prime"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 )
 
@@ -253,5 +255,20 @@ func TestContextRenderRefreshWritesTheCache(t *testing.T) {
 		if _, ok := cache.Entries[name]; !ok {
 			t.Errorf("the cache lacks %s: %v", name, cache.Entries)
 		}
+	}
+}
+
+func TestContextConfigPathIsMadeAbsolute(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	app := New()
+	app.sess.configPath = "clued.json"
+	c, closeAll := app.primeCollector(context.Background(), t.TempDir(), prime.Options{NoStore: true, NoDocs: true})
+	defer closeAll()
+	if c.ConfigDir != dir {
+		t.Errorf("ConfigDir = %q, want %q", c.ConfigDir, dir)
+	}
+	if got := app.sessionTools().ConfigPath; got != filepath.Join(dir, "clued.json") {
+		t.Errorf("session tools ConfigPath = %q", got)
 	}
 }

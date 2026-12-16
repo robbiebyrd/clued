@@ -150,6 +150,24 @@ func (r Report) Capped(max int) string {
 	return out
 }
 
+// CutText is s in at most max bytes (when max is positive): cut at a line
+// break and marked Trimmed, never inside a character. When max leaves no
+// room for the marker, s is cut without it.
+func CutText(s string, max int) string {
+	if max <= 0 || len(s) <= max {
+		return s
+	}
+	mark := "\n" + Trimmed
+	if max <= len(mark) {
+		return trimPartialRune(s[:max])
+	}
+	keep := trimPartialRune(s[:max-len(mark)])
+	if nl := strings.LastIndexByte(keep, '\n'); nl > 0 {
+		keep = keep[:nl]
+	}
+	return keep + mark
+}
+
 // trimPartialRune drops a character cut in two from the end of s.
 func trimPartialRune(s string) string {
 	for i := 0; i < utf8.UTFMax; i++ {

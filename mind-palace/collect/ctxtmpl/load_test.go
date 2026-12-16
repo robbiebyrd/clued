@@ -185,3 +185,13 @@ func TestLimits(t *testing.T) {
 		t.Errorf("uslow: %+v %v", tp, err)
 	}
 }
+
+func TestListed(t *testing.T) {
+	if got := Listed("  a\n\tb \x1b[31mc\u0085d "); got != "a b [31mc d" {
+		t.Errorf("Listed = %q", got)
+	}
+	long := strings.Repeat("é", MaxListed+10)
+	if got := Listed(long); got != strings.Repeat("é", MaxListed)+"…" {
+		t.Errorf("Listed(long) = %d runes", len([]rune(got)))
+	}
+}

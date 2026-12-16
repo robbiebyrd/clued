@@ -115,7 +115,9 @@ func (a *App) sessionTools() *sessionmcp.Tools {
 		return capturing(store, cfg), nil
 	}
 	tools := sessionmcp.New(cfg, connect, session.AccountIDFor(cfg))
-	tools.ConfigPath = a.sess.configPath
+	if a.sess.configPath != "" {
+		tools.ConfigPath = absPath(a.sess.configPath)
+	}
 	return tools
 }
 

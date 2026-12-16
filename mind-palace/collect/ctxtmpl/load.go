@@ -18,6 +18,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
@@ -66,6 +67,26 @@ func (t *Template) now() time.Time {
 // Info describes one template file for listings. Ignored says why a file is
 // not in effect ("" when it is).
 type Info struct{ Name, Layer, Description, Ignored string }
+
+// MaxListed bounds a description or reason as Listed prints it: a
+// repository's front matter is whatever a checkout holds.
+const MaxListed = 200
+
+// Listed is s as one line without control characters, at most MaxListed
+// characters, as a listing of templates prints a description or reason.
+func Listed(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
+	if r := []rune(s); len(r) > MaxListed {
+		return string(r[:MaxListed]) + "…"
+	}
+	return s
+}
 
 // Loader reads templates from the user directory and the repository's
 // directory; either may be empty or missing.

@@ -13,8 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -36,9 +34,12 @@ const childGrace = 3 * time.Second
 // childWaitDelay bounds the wait for a killed child's output to close.
 const childWaitDelay = time.Second
 
-// maxListedText bounds a description or reason in list_context_templates: a
-// repository's front matter is whatever a checkout holds.
-const maxListedText = 200
+// maxChildren is how many repository templates may render at once; a
+// render past it is refused as busy rather than queued.
+const maxChildren = 4
+
+// maxRenderTokens bounds max_tokens, so the cap it gives stays a cap.
+const maxRenderTokens = 1 << 20
 
 // repoChild is how render_context runs a repository template: in a child
 // process, `<exe> context render …`, killed at its deadline. text/template
@@ -47,6 +48,9 @@ const maxListedText = 200
 type repoChild struct {
 	exe   func() (string, error) // nil is os.Executable
 	grace time.Duration          // 0 is childGrace
+	// slots holds a token per child running, maxChildren at most; it is
+	// shared by a Tools and its subsets.
+	slots chan struct{}
 }
 
 type renderArgs struct {
@@ -89,13 +93,25 @@ func projectDir(cwd string) (string, error) {
 	return root, nil
 }
 
-// configDir holds the user's templates and the cache of collected sources;
-// "" when the config path is unknown.
-func (t *Tools) configDir() string {
+// configPath is ConfigPath made absolute, so the child, started in the
+// project directory, reads the very file the server does; "" when unknown.
+func (t *Tools) configPath() string {
 	if t.ConfigPath == "" {
 		return ""
 	}
-	return filepath.Dir(t.ConfigPath)
+	if abs, err := filepath.Abs(t.ConfigPath); err == nil {
+		return abs
+	}
+	return t.ConfigPath
+}
+
+// configDir holds the user's templates and the cache of collected sources;
+// "" when the config path is unknown.
+func (t *Tools) configDir() string {
+	if p := t.configPath(); p != "" {
+		return filepath.Dir(p)
+	}
+	return ""
 }
 
 // lookup is a collector that only finds templates: no source is wired.
@@ -133,7 +149,7 @@ func (t *Tools) renderContextHandler() mcp.ToolHandler {
 		}
 		maxChars := 0
 		if args.MaxTokens > 0 {
-			maxChars = query.Budget(args.MaxTokens, 0) * 4
+			maxChars = query.Budget(min(args.MaxTokens, maxRenderTokens), 0) * 4
 		}
 		if tpl.Layer == ctxtmpl.LayerRepoName {
 			if maxChars <= 0 {
@@ -152,7 +168,7 @@ func (t *Tools) renderContextHandler() mcp.ToolHandler {
 		defer closeAll()
 		res, err := collector.RenderTemplate(ctx, tpl, prime.RenderOptions{Vars: vars, MaxChars: maxChars, DefaultMaxChars: defaultRenderChars})
 		if err != nil {
-			return failure(errors.New(cutText(res.Text, defaultRenderChars))), nil
+			return failure(errors.New(collect.CutText(res.Text, defaultRenderChars))), nil
 		}
 		return textResult(strings.TrimRight(res.Text, "\n")), nil
 	}
@@ -183,8 +199,15 @@ func renderVars(given map[string]string) (map[string]string, error) {
 // same config and project directory, killed when twice the template's budget
 // plus the grace has passed. Everything the child needs is on its command
 // line; it inherits no CLAUDE_SESSION_ID, no stdin (the MCP stream) and
-// writes its output into a buffer that keeps at most maxChars+1 bytes.
+// writes its output into a buffer that keeps at most maxChars+1 bytes. At
+// most maxChildren run at once; one more is refused as busy, not queued.
 func (t *Tools) renderChild(ctx context.Context, root string, tpl *ctxtmpl.Template, vars map[string]string, maxChars int) (string, error) {
+	select {
+	case t.child.slots <- struct{}{}:
+		defer func() { <-t.child.slots }()
+	default:
+		return "", fmt.Errorf("template %q: busy, %d repository templates are rendering; try again shortly", tpl.Name, maxChildren)
+	}
 	exe := t.child.exe
 	if exe == nil {
 		exe = os.Executable
@@ -205,7 +228,7 @@ func (t *Tools) renderChild(ctx context.Context, root string, tpl *ctxtmpl.Templ
 	cctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 
-	argv := []string{"context", "render", "--root=" + root, "--config=" + t.ConfigPath,
+	argv := []string{"context", "render", "--root=" + root, "--config=" + t.configPath(),
 		"--max-chars=" + strconv.Itoa(maxChars), "--budget=" + budget.String()}
 	if s := vars["session"]; s != "" {
 		argv = append(argv, "--session="+s)
@@ -233,8 +256,10 @@ func (t *Tools) renderChild(ctx context.Context, root string, tpl *ctxtmpl.Templ
 		return "", fmt.Errorf("template %q: render process failed: %w", tpl.Name, err)
 	}
 	text := strings.TrimRight(string(out.buf), "\n")
-	if out.over || len(text) > maxChars {
-		text = cutText(text, maxChars)
+	if out.over {
+		// The buffer holds maxChars+1 bytes, so the cut always happens and
+		// leaves room for the marker.
+		text = collect.CutText(string(out.buf), maxChars)
 	}
 	if strings.HasPrefix(text, "[FALLBACK: template "+tpl.Name+":") {
 		return "", errors.New(text)
@@ -273,34 +298,6 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// cutText is s in at most max bytes: cut at a line break, with the trimmed
-// marker, never inside a character.
-func cutText(s string, max int) string {
-	if len(s) <= max {
-		return s
-	}
-	mark := "\n" + collect.Trimmed
-	if max <= len(mark) {
-		return validPrefix(s[:max])
-	}
-	keep := validPrefix(s[:max-len(mark)])
-	if nl := strings.LastIndexByte(keep, '\n'); nl > 0 {
-		keep = keep[:nl]
-	}
-	return keep + mark
-}
-
-// validPrefix drops a character cut in two from the end of s.
-func validPrefix(s string) string {
-	for i := 0; i < utf8.UTFMax && len(s) > 0; i++ {
-		if r, size := utf8.DecodeLastRuneInString(s); r != utf8.RuneError || size != 1 {
-			break
-		}
-		s = s[:len(s)-1]
-	}
-	return s
-}
-
 func textResult(text string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}
 }
@@ -317,24 +314,8 @@ func (t *Tools) listTemplatesHandler() mcp.ToolHandler {
 		}
 		out := []templateEntry{}
 		for _, in := range t.lookup(root).Templates() {
-			out = append(out, templateEntry{Name: in.Name, Layer: in.Layer, Description: listed(in.Description), Ignored: listed(in.Ignored)})
+			out = append(out, templateEntry{Name: in.Name, Layer: in.Layer, Description: ctxtmpl.Listed(in.Description), Ignored: ctxtmpl.Listed(in.Ignored)})
 		}
 		return success(out)
 	}
-}
-
-// listed is s as one line without control characters, at most maxListedText
-// characters.
-func listed(s string) string {
-	s = strings.Join(strings.Fields(s), " ")
-	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return -1
-		}
-		return r
-	}, s)
-	if r := []rune(s); len(r) > maxListedText {
-		return string(r[:maxListedText]) + "…"
-	}
-	return s
 }

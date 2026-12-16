@@ -109,7 +109,7 @@ type storeConn struct {
 // New returns the tools. connect is called on the first tool call that needs
 // the store, and again on later calls for as long as it fails.
 func New(cfg session.Config, connect func(ctx context.Context) (session.Store, error), accountID string) *Tools {
-	return &Tools{cfg: cfg, accountID: accountID, conn: &storeConn{connect: connect}, code: &codeConn{}}
+	return &Tools{cfg: cfg, accountID: accountID, conn: &storeConn{connect: connect}, code: &codeConn{}, child: repoChild{slots: make(chan struct{}, maxChildren)}}
 }
 
 // Subset returns the tools for one deployment: remote leaves out

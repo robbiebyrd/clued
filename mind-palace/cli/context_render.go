@@ -6,11 +6,11 @@ import (
 	"os"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/spf13/cobra"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect"
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxtmpl"
 	"github.com/robbiebyrd/clued/mind-palace/collect/prime"
 	"github.com/robbiebyrd/clued/mind-palace/service"
 )
@@ -18,10 +18,6 @@ import (
 // kindUnavailable is what `render --strict` exits with (exit code 1): the
 // text is printed, and nothing else.
 const kindUnavailable = "Unavailable"
-
-// maxListedText bounds a description or reason in `context templates`: a
-// repository's front matter is whatever a checkout holds.
-const maxListedText = 200
 
 func (a *App) renderCmd() *cobra.Command {
 	var vars []string
@@ -89,30 +85,14 @@ func (a *App) templatesCmd() *cobra.Command {
 		defer closeAll()
 		var lines []string
 		for _, in := range collector.Templates() {
-			text := listed(in.Description)
+			text := ctxtmpl.Listed(in.Description)
 			if in.Ignored != "" {
-				text = "ignored: " + listed(in.Ignored)
+				text = "ignored: " + ctxtmpl.Listed(in.Ignored)
 			}
 			lines = append(lines, in.Name+"\t"+in.Layer+"\t"+text)
 		}
 		return strings.Join(lines, "\n")
 	})
-}
-
-// listed is s as one line without control characters, at most maxListedText
-// characters.
-func listed(s string) string {
-	s = strings.Join(strings.Fields(s), " ")
-	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return -1
-		}
-		return r
-	}, s)
-	if r := []rune(s); len(r) > maxListedText {
-		return string(r[:maxListedText]) + "…"
-	}
-	return s
 }
 
 func (a *App) refreshCmd() *cobra.Command {

@@ -7,7 +7,6 @@ import (
 	"os"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -116,21 +115,5 @@ func cappedText(r ctxtmpl.Result, max int) string {
 	if r.Report.String() == r.Text {
 		return r.Report.Capped(max)
 	}
-	keep := max - len(collect.Trimmed) - 1
-	if keep <= 0 {
-		return validUTF8Prefix(r.Text[:max])
-	}
-	text := validUTF8Prefix(r.Text[:keep])
-	if nl := strings.LastIndexByte(text, '\n'); nl > 0 {
-		text = text[:nl]
-	}
-	return text + "\n" + collect.Trimmed
-}
-
-// validUTF8Prefix drops a character cut in two from the end of s.
-func validUTF8Prefix(s string) string {
-	for len(s) > 0 && !utf8.ValidString(s) {
-		s = s[:len(s)-1]
-	}
-	return s
+	return collect.CutText(r.Text, max)
 }

@@ -45,6 +45,16 @@ func (a *App) contextRoot() string {
 	return root
 }
 
+// absPath is p made absolute against the working directory, p itself when
+// that fails: a config path given relative must name the same file for a
+// child process started elsewhere.
+func absPath(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
+	return p
+}
+
 func (a *App) fsProbe() *fsprobe.Probe   { return &fsprobe.Probe{Root: a.contextRoot()} }
 func (a *App) gitProbe() *gitprobe.Probe { return &gitprobe.Probe{Root: a.contextRoot()} }
 func (a *App) ghProbe() *ghprobe.Probe   { return &ghprobe.Probe{Root: a.contextRoot()} }
@@ -73,7 +83,7 @@ func (a *App) primeCollector(ctx context.Context, root string, opts prime.Option
 		MemoryBudget:      cfg.Memory.BudgetTokens,
 	}
 	if a.sess.configPath != "" {
-		c.ConfigDir = filepath.Dir(a.sess.configPath)
+		c.ConfigDir = filepath.Dir(absPath(a.sess.configPath))
 	}
 	if client, ok := remote.FromConfig(cfg); ok {
 		c.Server = client

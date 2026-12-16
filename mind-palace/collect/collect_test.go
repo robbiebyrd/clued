@@ -247,3 +247,27 @@ func TestCappedNeverCutsACharacter(t *testing.T) {
 		t.Errorf("Capped = %q\nwant %q", got, want)
 	}
 }
+
+func TestCutText(t *testing.T) {
+	mark := "\n" + Trimmed
+	cases := []struct {
+		name, in string
+		max      int
+		want     string
+	}{
+		{"fits", "a\nb", 3, "a\nb"},
+		{"no cap", "a\nb", 0, "a\nb"},
+		{"at a line break", "one\ntwo\n" + strings.Repeat("x", 40), 30, "one\ntwo" + mark},
+		{"no room for the marker", "héllo wörld", 2, "h"},
+		{"never a partial character", strings.Repeat("é", 30), 30, strings.Repeat("é", (30-len(mark))/2) + mark},
+	}
+	for _, c := range cases {
+		got := CutText(c.in, c.max)
+		if got != c.want {
+			t.Errorf("%s: CutText = %q, want %q", c.name, got, c.want)
+		}
+		if c.max > 0 && len(got) > c.max || !utf8.ValidString(got) {
+			t.Errorf("%s: %q is longer than %d or not valid UTF-8", c.name, got, c.max)
+		}
+	}
+}

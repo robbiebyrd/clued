@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/robbiebyrd/clued/mind-palace/cli"
+	"github.com/robbiebyrd/clued/mind-palace/collect"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessionmcp"
 )
@@ -24,7 +26,8 @@ import (
 // The test binary stands in for the child render_context starts when
 // childModeEnv names a mode: "cli" runs the real CLI, "args" prints how it
 // was started, "spin" never ends, "orphan" never ends and leaves a process
-// holding its output open, "flood" prints far more than any cap.
+// holding its output open, "flood" prints far more than any cap in lines
+// of five bytes.
 const (
 	childModeEnv = "SESSIONMCP_TEST_CHILD"
 	childPIDEnv  = "SESSIONMCP_TEST_CHILD_PID"
@@ -57,8 +60,9 @@ func TestMain(m *testing.M) {
 		time.Sleep(10 * time.Minute)
 		os.Exit(0)
 	case "flood":
-		chunk := []byte(strings.Repeat("x", 1<<16) + "\n")
-		for range 160 {
+		// Lines of five bytes: with a cap of 4004, byte 4005 is a newline.
+		chunk := []byte(strings.Repeat("xxxx\n", 1<<13))
+		for range 256 {
 			_, _ = os.Stdout.Write(chunk)
 		}
 		os.Exit(0)
@@ -284,9 +288,89 @@ func TestRenderContextReadsAChildsOutputThroughALimit(t *testing.T) {
 	f := newContextFixture(t, 0)
 	t.Setenv(childModeEnv, "flood")
 	f.repoTemplate(t, "flood", "x")
-	res := call(t, f.cs, "render_context", obj{"template": "flood", "cwd": f.root})
-	if got := text(t, res); res.IsError || len(got) > 8000 || !strings.HasPrefix(got, "xxx") {
-		t.Errorf("flood: error %v, %d bytes", res.IsError, len(got))
+	for _, tc := range []struct{ maxTokens, most int }{{0, 8000}, {1001, 4004}} {
+		res := call(t, f.cs, "render_context", obj{"template": "flood", "cwd": f.root, "max_tokens": tc.maxTokens})
+		got := text(t, res)
+		if res.IsError || len(got) > tc.most || !strings.HasPrefix(got, "xxxx\n") {
+			t.Errorf("flood, max_tokens %d: error %v, %d bytes", tc.maxTokens, res.IsError, len(got))
+		}
+		// The output was cut: it says so, even when the cut fell on a line break.
+		if !strings.HasSuffix(got, "\n"+collect.Trimmed) {
+			t.Errorf("flood, max_tokens %d: no trimmed marker at the end of %q", tc.maxTokens, got[max(0, len(got)-20):])
+		}
+	}
+}
+
+func TestRenderContextChildGetsAnAbsoluteConfigPath(t *testing.T) {
+	f := newContextFixture(t, 0)
+	t.Chdir(f.configDir)
+	f.tools.ConfigPath = "config.json"
+	f.userTemplate(t, "mine", "user {{.Vars.x}}")
+	// The user layer is the config's directory, wherever the project is.
+	if got := text(t, call(t, f.cs, "render_context", obj{"template": "mine", "cwd": f.root})); got != "user " {
+		t.Errorf("user template from a relative config = %q", got)
+	}
+	t.Setenv(childModeEnv, "args")
+	f.repoTemplate(t, "greet", "hi")
+	res := call(t, f.cs, "render_context", obj{"template": "greet", "cwd": f.root})
+	if res.IsError {
+		t.Fatalf("tool error: %s", text(t, res))
+	}
+	var got struct{ Args []string }
+	must(t, json.Unmarshal([]byte(text(t, res)), &got))
+	want := "--config=" + filepath.Join(f.configDir, "config.json")
+	if len(got.Args) < 4 || got.Args[3] != want {
+		t.Errorf("args = %q, want %s", got.Args, want)
+	}
+}
+
+func TestRenderContextClampsMaxTokens(t *testing.T) {
+	f := newContextFixture(t, 0)
+	f.userTemplate(t, "long", "---\nmaxChars: 100\n---\n{{.Vars.long}}")
+	long := strings.Repeat("line of text\n", 2000)
+	for _, tc := range []struct {
+		maxTokens   int64
+		least, most int
+	}{
+		{-5, 0, 100},                           // negative: the template's cap
+		{1<<62 + 25, len(long) - 1, len(long)}, // past the clamp: not wrapped round to 100 bytes
+	} {
+		res := call(t, f.cs, "render_context", obj{"template": "long", "vars": obj{"long": long}, "cwd": f.root, "max_tokens": tc.maxTokens})
+		if got := text(t, res); res.IsError || len(got) < tc.least || len(got) > tc.most {
+			t.Errorf("max_tokens %d: error %v, %d bytes", tc.maxTokens, res.IsError, len(got))
+		}
+	}
+}
+
+func TestRenderContextLimitsConcurrentChildren(t *testing.T) {
+	f := newContextFixture(t, 3*time.Second)
+	t.Setenv(childModeEnv, "spin")
+	t.Setenv(childPIDEnv, filepath.Join(t.TempDir(), "pid"))
+	f.repoTemplate(t, "loop", "---\nbudget: 10ms\n---\nx")
+	var done sync.WaitGroup
+	for range 4 {
+		cs := connectClient(t, f.tools.Server(), nil)
+		done.Go(func() {
+			_, _ = cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "render_context", Arguments: obj{"template": "loop", "cwd": f.root}})
+		})
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for f.children.Load() < 4 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	res := call(t, f.cs, "render_context", obj{"template": "loop", "cwd": f.root})
+	if !res.IsError || !strings.Contains(text(t, res), "busy") {
+		t.Errorf("fifth render: %v %q", res.IsError, text(t, res))
+	}
+	if n := f.children.Load(); n != 4 {
+		t.Errorf("started %d child processes, want 4", n)
+	}
+	done.Wait()
+	// The slots are free again once the children are gone.
+	t.Setenv(childModeEnv, "args")
+	f.repoTemplate(t, "quick", "---\nbudget: 5s\n---\nx")
+	if res := call(t, f.cs, "render_context", obj{"template": "quick", "cwd": f.root}); res.IsError {
+		t.Errorf("render after the others ended: %s", text(t, res))
 	}
 }
 
