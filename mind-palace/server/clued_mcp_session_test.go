@@ -166,3 +166,63 @@ func TestMCPSessionRevokedTokenFails(t *testing.T) {
 
 // httptestURL lets call reach a server known by its URL only.
 func httptestURL(url string) *httptest.Server { return &httptest.Server{URL: url} }
+
+// The 404 rewrite touches only the go-sdk's session-user mismatch: a real
+// 403 on a request naming the session's own id (the starting token asking
+// for a project outside its list) goes out unchanged, JSON envelope and all.
+func TestMCPSessionOrdinaryForbiddenPassesThrough(t *testing.T) {
+	_, url := newMCPSessionClued(t)
+	sess := startMCP(t, url, tokenP1)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url+PathMCP, strings.NewReader(planCreateCall(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+tokenP1)
+	req.Header.Set(ProjectHeader, "p2")
+	req.Header.Set("Mcp-Session-Id", sess.ID())
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	var env envelope
+	if err := json.Unmarshal(raw, &env); err != nil {
+		t.Fatalf("%d: not an envelope: %s", resp.StatusCode, raw)
+	}
+	wantEnvelopeError(t, "a project outside the token's list on its own session", resp.StatusCode, env, http.StatusForbidden, "forbidden")
+}
+
+// hideMismatch rewrites only a 403 whose body is the go-sdk's mismatch; any
+// other 403, with a body, without one or flushed first, and any other
+// status pass through.
+func TestHideMismatch(t *testing.T) {
+	cases := []struct {
+		name       string
+		write      func(w http.ResponseWriter)
+		wantStatus int
+		wantBody   string
+	}{
+		{"mismatch", func(w http.ResponseWriter) { http.Error(w, "session user mismatch", http.StatusForbidden) }, http.StatusNotFound, "session not found\n"},
+		{"other 403", func(w http.ResponseWriter) { http.Error(w, "forbidden", http.StatusForbidden) }, http.StatusForbidden, "forbidden\n"},
+		{"403 without a body", func(w http.ResponseWriter) { w.WriteHeader(http.StatusForbidden) }, http.StatusForbidden, ""},
+		{"403 flushed before its body", func(w http.ResponseWriter) {
+			w.WriteHeader(http.StatusForbidden)
+			w.(http.Flusher).Flush()
+			w.Write([]byte("session user mismatch\n"))
+		}, http.StatusForbidden, "session user mismatch\n"},
+		{"200", func(w http.ResponseWriter) { w.Write([]byte("ok")) }, http.StatusOK, "ok"},
+		{"404", func(w http.ResponseWriter) { http.Error(w, "session not found", http.StatusNotFound) }, http.StatusNotFound, "session not found\n"},
+	}
+	for _, tc := range cases {
+		rec := httptest.NewRecorder()
+		h := &hideMismatch{ResponseWriter: rec}
+		tc.write(h)
+		h.finish()
+		if rec.Code != tc.wantStatus || rec.Body.String() != tc.wantBody {
+			t.Errorf("%s: %d %q; want %d %q", tc.name, rec.Code, rec.Body.String(), tc.wantStatus, tc.wantBody)
+		}
+	}
+}

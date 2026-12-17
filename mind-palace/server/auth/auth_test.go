@@ -441,3 +441,35 @@ func TestWhoami(t *testing.T) {
 		t.Fatalf("no principal: %d", rec.Code)
 	}
 }
+
+// TokenIdentity tells tokens apart by account, name and TokenID, and no byte
+// in a field (a NUL in a device login's client name) makes two collide;
+// projects and expiry are not part of it.
+func TestTokenIdentity(t *testing.T) {
+	base := Principal{AccountID: "acct", Name: "laptop"}
+	same := base
+	same.Projects, same.Expires = []string{"*"}, time.Unix(1, 0)
+	if TokenIdentity(base) != TokenIdentity(same) {
+		t.Error("projects or expiry changed the identity")
+	}
+	distinct := []Principal{
+		base,
+		{AccountID: "acct", Name: "laptop", TokenID: "t2"},
+		{AccountID: "acct", Name: "desktop"},
+		{AccountID: "other", Name: "laptop"},
+		{AccountID: "a", Name: "b\x00c"},
+		{AccountID: "a\x00b", Name: "c"},
+		{AccountID: "a", Name: "b", TokenID: "\x00c"},
+		{AccountID: "a", Name: "b\x00", TokenID: "c"},
+		{AccountID: "1:a", Name: ""},
+		{AccountID: "", Name: "1:a"},
+	}
+	seen := map[string]Principal{}
+	for _, p := range distinct {
+		id := TokenIdentity(p)
+		if q, ok := seen[id]; ok {
+			t.Errorf("%+v and %+v share identity %q", p, q, id)
+		}
+		seen[id] = p
+	}
+}
