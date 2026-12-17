@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/events"
+	"github.com/robbiebyrd/clued/mind-palace/server/auth"
 )
 
 type fakeRes struct {
@@ -195,5 +196,33 @@ func TestCheckOnceTwoSelectorsDisagreeingNamespaces(t *testing.T) {
 	case e := <-s.C:
 		t.Errorf("unexpected %s %s", e.Type, e.Subject)
 	default:
+	}
+}
+
+func TestConfineTicketed(t *testing.T) {
+	v := events.Viewer{Account: "a", Project: "p1", Namespace: "ns1"}
+	ticketed := auth.WithTicket(context.Background())
+
+	// Bearer requests and project scope are untouched.
+	sel := events.Selector{Topics: []string{"story"}, Scope: events.ScopeAccount}
+	if err := ConfineTicketed(context.Background(), v, &sel); err != nil || sel.Projects != nil {
+		t.Fatalf("bearer: %v %v", sel.Projects, err)
+	}
+	sel = events.Selector{Topics: []string{"story"}, Scope: events.ScopeProject}
+	if err := ConfineTicketed(ticketed, v, &sel); err != nil || sel.Projects != nil {
+		t.Fatalf("project scope: %v %v", sel.Projects, err)
+	}
+	// Account scope on a ticket: the ticket's project, exactly.
+	sel = events.Selector{Topics: []string{"story"}, Scope: events.ScopeAccount}
+	if err := ConfineTicketed(ticketed, v, &sel); err != nil || len(sel.Projects) != 1 || sel.Projects[0] != "p1" {
+		t.Fatalf("ticketed account scope: %v %v", sel.Projects, err)
+	}
+	sel = events.Selector{Topics: []string{"story"}, Scope: events.ScopeAccount, Projects: []string{"p1", "p2"}}
+	if err := ConfineTicketed(ticketed, v, &sel); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("ticketed account scope naming p2: %v", err)
+	}
+	sel = events.Selector{Topics: []string{"story"}, Scope: events.ScopeAccount}
+	if err := ConfineTicketed(ticketed, events.Viewer{Account: "a"}, &sel); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("ticketed without a project: %v", err)
 	}
 }

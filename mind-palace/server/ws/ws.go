@@ -46,6 +46,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/kind"
 	"github.com/robbiebyrd/clued/mind-palace/ops"
+	"github.com/robbiebyrd/clued/mind-palace/server/auth"
 	"github.com/robbiebyrd/clued/mind-palace/server/eventstream"
 	"github.com/robbiebyrd/clued/mind-palace/server/httpapi"
 	"github.com/robbiebyrd/clued/mind-palace/service"
@@ -89,6 +90,8 @@ type subscribeParams struct {
 // Options configures the socket handler.
 type Options struct {
 	// CheckOrigin decides whether a browser origin may connect. nil allows
+	// any origin for a request authenticated by an event ticket
+	// (auth.Ticketed: a ticket is not an ambient credential), else
 	// same-host and non-browser clients only.
 	CheckOrigin func(r *http.Request) bool
 	// WriteTimeout bounds each write (default 10s).
@@ -131,7 +134,7 @@ func ResolvingHandler(resolve httpapi.Resolver, regs ops.Registries, opts *Optio
 	up := websocket.Upgrader{ReadBufferSize: 64 << 10, WriteBufferSize: 64 << 10, CheckOrigin: opts.CheckOrigin,
 		Subprotocols: []string{Subprotocol}}
 	if up.CheckOrigin == nil {
-		up.CheckOrigin = sameHost
+		up.CheckOrigin = ticketOrSameHost
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		palace, err := resolve(r)
@@ -147,6 +150,12 @@ func ResolvingHandler(resolve httpapi.Resolver, regs ops.Registries, opts *Optio
 			replies: make(chan any, 256), evt: make(chan events.CloudEvent), dead: make(chan struct{})}
 		conn.serve(r.Context())
 	})
+}
+
+// ticketOrSameHost is the default origin rule: any origin with a ticket,
+// else sameHost.
+func ticketOrSameHost(r *http.Request) bool {
+	return auth.Ticketed(r.Context()) || sameHost(r)
 }
 
 func sameHost(r *http.Request) bool {
@@ -259,6 +268,12 @@ func (cn *conn) handle(ctx context.Context, req Request) Response {
 			return resp
 		}
 		resp.OK, resp.Result = true, state
+		return resp
+	}
+	// A connection opened with an event ticket carries events only: the
+	// ticket is not the bearer token, and any origin may hold one.
+	if auth.Ticketed(cn.r.Context()) {
+		resp.Error = &service.Error{Kind: kindForbidden, Message: "a ticketed connection carries events only (ping, subscribe, unsubscribe); use the bearer token for operations"}
 		return resp
 	}
 	k := req.Kind
