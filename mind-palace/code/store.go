@@ -74,12 +74,14 @@ type Store interface {
 	// dedupe by Delivery and Kind when they need to.
 	AppendEvents(ctx context.Context, events []Event) error
 	// SHA256ForGitOID maps the git blob ids in gitOIDs the project already
-	// holds content for to that content's SHA-256: an entry of any tree
-	// that is clean (Dirty false) with that GitOID and a non-empty SHA256.
-	// Ids with no such entry are absent from the map; when several entries
-	// disagree (different redaction) one of them is returned. A malformed
-	// id is ErrInvalid. The GitHub sync uses it to skip fetching blobs it
-	// holds.
+	// holds GitHub content for to that content's SHA-256: an entry of a
+	// GitHub-backed worktree's tree (Worktree.GitHubBacked: a gh_ id and
+	// Source SourceGitHub) that is clean (Dirty false) with that GitOID
+	// and a non-empty SHA256. A client's tree never vouches, since a
+	// client chooses both an entry's GitOID and its content. Ids with no
+	// such entry are absent from the map; when several entries disagree
+	// (different redaction) one of them is returned. A malformed id is
+	// ErrInvalid. The GitHub sync uses it to skip fetching blobs it holds.
 	SHA256ForGitOID(ctx context.Context, gitOIDs []string) (map[string]string, error)
 
 	// The read side, for code/codetest and the code-graph indexer only:

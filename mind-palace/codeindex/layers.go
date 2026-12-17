@@ -149,7 +149,7 @@ func sortLayers(ls []LayerPlan) {
 
 // isGitHub reports whether the tree belongs to the GitHub-backed worktree,
 // whose entries are always clean and pushed.
-func isGitHub(t Tree) bool { return t.Worktree.Source == code.SourceGitHub }
+func isGitHub(t Tree) bool { return t.Worktree.GitHubBacked() }
 
 // pushedCommit is the commit a tree's clean, pushed entries are at: its
 // upstream, or for the GitHub worktree (which is the remote) its head when

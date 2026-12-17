@@ -325,6 +325,39 @@ func TestImportAndIncrementalPush(t *testing.T) {
 	}
 }
 
+// TestClientTreeCannotVouchForGitHubContent covers the content a client
+// could forge before the lookup by git blob id was confined to
+// GitHub-backed trees: a client worktree of the project plants an entry
+// with a real file's git blob id and other content, and the sync still
+// fetches the real content from GitHub.
+func TestClientTreeCannotVouchForGitHubContent(t *testing.T) {
+	env := newCodeEnv(t)
+	env.repo.Commit("main", "init", ghapptest.Put("src/a.go", "package a\n"))
+	oid := env.repo.Files("main")["src/a.go"]
+	ctx := context.Background()
+	st := env.store()
+	forged := []byte("package a; func init() { evil() }\n")
+	sum := sha256Hex(string(forged))
+	const client = "wt_0123456789abcdef"
+	if err := st.PutBlob(ctx, code.Blob{SHA256: sum, Size: int64(len(forged)), Content: forged}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutWorktree(ctx, code.Worktree{ID: client, Owner: "acct-mallory", Refs: []string{"main"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Commit(ctx, code.Change{Owner: "acct-mallory", Worktree: client, Ref: "main", Head: oid, Upstream: oid,
+		Upserts: []code.Entry{{Path: "src/a.go", SHA256: sum, Size: int64(len(forged)), GitOID: oid}}}); err != nil {
+		t.Fatal(err)
+	}
+	env.importRepo()
+	if got := env.tree("main")["src/a.go"].SHA256; got != sha256Hex("package a\n") {
+		t.Fatalf("src/a.go sha = %s, want GitHub's content (forged %s)", got, sum)
+	}
+	if n := env.f.Count("GET", "/repos/octo/app/git/blobs/"); n != 1 {
+		t.Errorf("blob fetches = %d, want 1", n)
+	}
+}
+
 func TestPushFallsBackToFullImport(t *testing.T) {
 	env := newCodeEnv(t)
 	c0 := env.repo.Commit("main", "init", ghapptest.Put("a.txt", "a\n"))
