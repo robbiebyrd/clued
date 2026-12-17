@@ -45,6 +45,9 @@ type Options struct {
 	// ResolveWait is how long events wait for their session's project
 	// before they are published with no project (2 s).
 	ResolveWait time.Duration
+	// CoalesceWindow is how long the transcript lines of a session wait
+	// for more before they go out as one event (250 ms).
+	CoalesceWindow time.Duration
 	// Now is the clock for event times (time.Now).
 	Now func() time.Time
 	// AfterFunc starts a timer that runs f after d and returns its stop
@@ -59,6 +62,9 @@ func (o Options) withDefaults() Options {
 	}
 	if o.ResolveWait <= 0 {
 		o.ResolveWait = defaultResolveWait
+	}
+	if o.CoalesceWindow <= 0 {
+		o.CoalesceWindow = defaultCoalesceWindow
 	}
 	if o.Now == nil {
 		o.Now = time.Now
@@ -119,6 +125,10 @@ type store struct {
 	// ctxSeen is the comparison state of context.changed; it has its own
 	// mutex.
 	ctxSeen *contextLRU
+
+	// tr is the coalescing state of the transcript topic; it has its own
+	// mutex.
+	tr transcriptState
 }
 
 // Wrap returns inner with session lifecycle events published to p. A nil p
@@ -129,7 +139,7 @@ func Wrap(inner session.Store, p events.Publisher, o Options) session.Store {
 	}
 	o = o.withDefaults()
 	ctx, cancel := context.WithCancel(context.Background())
-	return &store{
+	st := &store{
 		Store:  inner,
 		pub:    p,
 		opts:   o,
@@ -140,11 +150,15 @@ func Wrap(inner session.Store, p events.Publisher, o Options) session.Store {
 
 		ctxSeen: newContextLRU(maxContextEntries),
 	}
+	st.tr.pending = map[fifoKey]*batch{}
+	st.tr.max = maxPendingSessions
+	return st
 }
 
-// Close stops the pending timers and lookups, drops the held events and
-// closes the inner store.
+// Close publishes the pending transcript batches, stops the pending timers
+// and lookups, drops the held events and closes the inner store.
 func (s *store) Close(ctx context.Context) error {
+	s.flushTranscripts()
 	s.cancel()
 	s.mu.Lock()
 	for k, f := range s.fifos {

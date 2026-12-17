@@ -2082,6 +2082,23 @@ after the inner write succeeded. The subject is the session id, else the `cwd`.
 |---|---|---|
 | `context.changed` | `session_id` (when known), `cwd`, `initial` (no earlier snapshot was held), `changed` and `removed` (section names), `sections` (name to `{body, truncated}` for the changed ones only; a body is cut at 4 KiB on a rune boundary) | a `ContextCollected` event whose sections differ from the last snapshot, or the first one; an identical snapshot publishes nothing |
 
+**`transcript` topic** (high volume: delivered only when a subscription names
+`transcript`, `topics: ["*"]` excludes it; the same `session.Store` decorator,
+`session/sessionevents/transcript.go`). Events are published after the inner write
+succeeded, from the values the inner store received (already redacted), routed by
+the account of the record; a record with no account publishes nothing. Delivery is at
+least once: re-sent lines publish again. The daemon's tailer writes one line per call,
+so lines are coalesced per (account, session): a batch goes out when 250 ms passed
+since its first line, at 50 lines, when another call's lines would exceed the 8 KiB
+excerpt budget, when 4 096 sessions have a pending batch (the oldest goes first), or
+when the store is closed.
+
+| Type | Data | Published |
+|---|---|---|
+| `transcript.lines_appended` | `session_id`, `from_seq`, `to_seq`, `count`, `lines` (`[{seq, type, excerpt}]`, the excerpt is the first 512 characters of the line's text; lines are listed until 8 KiB of excerpts, then `truncated` is `true` and the rest are counted only) and `truncated`; over 16 KiB a preview without `lines`; `fetch` `{rest:"POST /api/v1/session/transcript-lines/query", mcp:{tool:"get_lines", args:{session_id, from_seq, to_seq}}}` | `UpsertTranscriptLines`, coalesced as above |
+| `transcript.subagent_lines_appended` | `session_id`, `subagent_id`, `seq` | `UpsertSubagentLine` |
+| `transcript.blob_stored` | `session_id`, `path` (`<blob_type>/<name>`) | `UpsertBlob` |
+
 **MCP `watch` topic mode.** The `watch` tool (section 5) takes the selector of
 a WebSocket subscribe, `topics`, `types`, `subjects`, `scope`
 (`project` default, or `account`) and `projects` (at most 32), and `since`:
