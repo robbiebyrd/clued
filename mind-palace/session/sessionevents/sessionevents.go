@@ -80,6 +80,10 @@ type held struct {
 	typ  string
 	at   time.Time
 	data any
+	// preview and fetch are what a payload over events.MaxFullBytes
+	// becomes (events.Spec); both may be nil.
+	preview any
+	fetch   *events.Fetch
 }
 
 // fifo is the events of one session (of one account) waiting for the slug,
@@ -209,6 +213,9 @@ func (s *store) SetSessionMeta(ctx context.Context, accountID, sessionID string,
 
 func (s *store) InsertHookEvent(ctx context.Context, ev session.Doc) error {
 	name, _ := ev["hook_event_name"].(string)
+	if name == session.MemoryEventName || name == session.LimitsEventName {
+		return s.insertDerived(ctx, name, ev)
+	}
 	if name != session.StateChangedEventName && name != session.ModelChangedEventName {
 		return s.Store.InsertHookEvent(ctx, ev)
 	}
@@ -285,7 +292,11 @@ func (s *store) publish(account, sessionID, typ string, at time.Time, data any) 
 	if account == "" || sessionID == "" {
 		return
 	}
-	h := held{typ: typ, at: at, data: data}
+	s.publishWith(account, sessionID, held{typ: typ, at: at, data: data})
+}
+
+// publishWith is publish for a prepared event (with its preview and fetch).
+func (s *store) publishWith(account, sessionID string, h held) {
 	key := fifoKey{account, sessionID}
 	s.mu.Lock()
 	if slug, ok := s.cache.get(account, sessionID); ok {
@@ -404,6 +415,8 @@ func (s *store) emitLocked(account, sessionID, slug string, h held) {
 		Subject: sessionID,
 		At:      h.at,
 		Data:    h.data,
+		Preview: h.preview,
+		Fetch:   h.fetch,
 	})
 	if err != nil {
 		s.opts.Logger.Warn("sessionevents: building an event", "type", h.typ, "error", err)

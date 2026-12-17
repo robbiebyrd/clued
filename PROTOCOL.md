@@ -1983,6 +1983,17 @@ background `GetSession` or a later upsert, then goes out with no project after
 | `session.updated` | `fields` (the fields `SetSessionMeta` set) | `SetSessionMeta` |
 | `session.deleted` | none (`{}`); the session is in `subject` and `cluedsession` | `DeleteSessions`, one per forgotten session |
 
+**`memory`, `limits` and `usage` topics** (the same `session.Store` decorator,
+`session/sessionevents/derived.go`; none is high-volume). Delivery is at least
+once: a `MemorySaved` the store drops by hash, and a WAL replay, publish again.
+
+| Type | Data | Published |
+|---|---|---|
+| `memory.saved` | `kind`, `hash`, `id`, the scope fields the record carries (`day`, `month`, `session_id`) and `text`; over 16 KiB a preview with `excerpt` (the first 1 KiB, cut on a rune boundary) instead of `text`, and `fetch` `{mcp:{tool:"search_memory"}}` | a `MemorySaved` event (any kind: entry, session-summary, day, recent, archive, note, handoff, pinned, checkpoint, digest); routed to the record's session when it has one, else to the account. The text is what the inner store received, so redaction outside the decorator has already run |
+| `memory.forgotten` | `count` (at least 1) | `DeleteMemory` that deleted records; account scope, no session |
+| `limits.sampled` | the stored `LimitsSampled` record without `account_id` (`session_id`, `cwd`, `sampled_at`, `model`, `context_window`, `rate_limits`, `cost`, ...) | a `LimitsSampled` hook event |
+| `usage.recorded` | `session_id`, `received` (the session's events in the batch), `stored_in_batch` (what the store reported for the whole batch; it does not say which events were new, so there are no sums); `fetch` `{mcp:{tool:"get_session_context", args:{session_id}}}` | `InsertOtelEvents` that stored at least one event: one notice per distinct (account, session) of the batch, routed by each event's own account; events with no account are skipped |
+
 ## 8. The remote client
 
 `remote.Client` (`remote/client.go`) is what every remote adapter uses:

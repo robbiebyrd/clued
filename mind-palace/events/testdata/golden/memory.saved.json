@@ -1,0 +1,20 @@
+{
+  "specversion": "1.0",
+  "id": "7f3c9a1e-48213",
+  "source": "/accounts/self",
+  "type": "cloud.clued.memory.saved",
+  "time": "2026-12-17T15:43:04.120Z",
+  "datacontenttype": "application/json",
+  "dataschema": "https://clued.cloud/schemas/events/v1/memory.saved.json",
+  "cluedseq": 48213,
+  "cluedepoch": "7f3c9a1e",
+  "cluedtopic": "memory",
+  "cluedpayload": "full",
+  "data": {
+    "id": "memory-day/github.com/robbiebyrd/clued/2026-12-17",
+    "kind": "memory-day",
+    "hash": "3f2a9c0d",
+    "day": "2026-12-17",
+    "text": "Shipped the open event protocol."
+  }
+}

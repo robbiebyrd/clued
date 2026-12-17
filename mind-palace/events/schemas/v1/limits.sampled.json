@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clued.cloud/schemas/events/v1/limits.sampled.json",
+  "title": "cloud.clued.limits.sampled",
+  "description": "The status line sampled the session's context window and usage limits (the stored LimitsSampled record without account_id).",
+  "type": "object",
+  "properties": {
+    "session_id": {
+      "type": "string"
+    },
+    "cwd": {
+      "type": "string"
+    },
+    "version": {
+      "type": "string"
+    },
+    "sampled_at": {
+      "type": "string"
+    },
+    "created_at": {
+      "type": "string"
+    },
+    "hook_event_name": {
+      "type": "string"
+    },
+    "model": {
+      "type": "object"
+    },
+    "context_window": {
+      "type": "object"
+    },
+    "rate_limits": {
+      "type": "object"
+    },
+    "cost": {
+      "type": "object"
+    }
+  },
+  "$defs": {
+    "preview": {
+      "type": "object",
+      "properties": {
+        "fetch": {
+          "type": "object",
+          "properties": {
+            "rest": {
+              "type": "string"
+            },
+            "mcp": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tool"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "notice": {
+      "type": "object",
+      "properties": {
+        "subject": {
+          "type": "string"
+        },
+        "fetch": {
+          "type": "object",
+          "properties": {
+            "rest": {
+              "type": "string"
+            },
+            "mcp": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tool"
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "session_id"
+  ]
+}
