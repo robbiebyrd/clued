@@ -1167,16 +1167,23 @@ Progress: `getProgress` (read-only), `setProgress` (`section`, `status`),
 `removeProgress` (`section`). Plan sections are numbered `2` or `1.1`; story
 steps may nest deeper.
 
-Checkboxes (both kinds): `setCheckbox` (`index`, `state`, optional `text`)
-sets the state of any checkbox of the content: a `- [ ]`, `- [x]` or
-`- [~]` item (`-`, `*` or `+` bullets) outside fenced code blocks, a plan's
-steps as much as a story's criteria. `index` is 1-based among them in
-document order; `state` is `open`, `done` (the default on the CLI) or
-`not_applicable`, with the criterion synonyms. Only the marker character
-changes. When `text` is given it must equal the checkbox's text (both
-trimmed), or nothing is written and the call fails with `Conflict`: a
-caller that shows a copy of the document passes the text it showed. An
-index the content does not have fails with `UnknownCheckbox`.
+Checkboxes (both kinds): `setCheckbox` (`index`, `state`, optional `text`
+and `count`) sets the state of any checkbox of the content: a `- [ ]`,
+`- [x]` or `- [~]` item (`-`, `*` or `+` bullets) outside fenced code
+blocks, a plan's steps as much as a story's criteria. `index` is 1-based
+among them in document order; `state` is `open`, `done` or
+`not_applicable`, with the criterion synonyms. A missing or empty `state`
+is `open` over HTTP, WebSocket, MCP and `call`, as for `setCriterion`;
+only the CLI's `set-checkbox` defaults to `done`. Only the marker character
+changes. A caller that shows a copy of the document passes what it showed,
+and nothing is written, with `Conflict`, when the content no longer
+matches: `text` must equal the checkbox's text (both trimmed; an empty
+string is compared too, an absent `text` is not), and `count`, when
+positive, must equal the number of checkboxes (items added or removed
+above move every later index, even onto an identical text). An index the
+content does not have fails with `UnknownCheckbox`. The read and the write
+run under the document's lock where the store has one (the file store), so
+two writers ticking different boxes both land.
 
 Criteria (stories): `getCriteria` (read-only; each item has its 1-based
 position, text, kind and state `open`, `done` or `not_applicable`),
@@ -1962,7 +1969,7 @@ patch <doc> [--title …] [--json '{…}']           link-plan | unlink-plan …
 plan-sections <doc> <plan> [sections]            add-spec | remove-spec <doc> <spec>    set-web <doc> <label> <url> | remove-web <doc> <label>
 set-repo … | clear-repo <doc>                    add-file | remove-file <doc> <path>    progress <doc> | set-progress … | progress-story | progress-unstory
 criteria <doc>                                   check <doc> <position> [state]         add-criterion <doc> <text> | remove-criterion <doc> <position>
-set-checkbox <doc> <index> [state] [--text <expected>]
+set-checkbox <doc> <index> [state] [--text <expected>] [--count <n>]
 log <doc> <entry>
 ```
 
@@ -2202,6 +2209,9 @@ and the status line command (`mind-palace hook status`) are section 2.6.
 Plans and stories are Markdown files with YAML front matter, kept under
 `docs/plans/` and `docs/stories/` by file storage (and under other stores
 by the storage plugins). The kinds differ only by flags in `kind/`.
+Documents are read with any line endings and handled as LF; the file
+store writes a file back with CRLF when its first line ends in CRLF (a
+Windows checkout), and with LF otherwise.
 
 - Ids are `NNNN-xxx`: a four-digit sequence and a three-character random
   suffix, for example `0019-v59`. Files are named `<id>-<type>-<slug>.md`;

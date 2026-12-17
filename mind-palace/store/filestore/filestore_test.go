@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/robbiebyrd/clued/mind-palace/config"
@@ -156,5 +157,46 @@ func TestFactoryOptions(t *testing.T) {
 	s, _ = store.Open(config.StorageDef{Name: "f", Kind: "file"}, nil)
 	if fs := s.(*Store); fs.Root(kind.Plan) != "docs/plans" || fs.Root(kind.Story) != "docs/stories" {
 		t.Errorf("defaults: %q %q", fs.Root(kind.Plan), fs.Root(kind.Story))
+	}
+}
+
+// A file checked out with CRLF line endings keeps them when a write
+// rewrites it, so a one-character change is a one-line diff; a new file and
+// an LF file are written with LF.
+func TestFileStoreKeepsCRLF(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	dir := filepath.Join(root, "plans")
+	s := New("file", map[string]string{kind.Plan: dir, kind.Story: filepath.Join(root, "stories")})
+	if err := s.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	d := newDoc(kind.Plan, "0001-abc", "dsgn", "first")
+	if err := s.Put(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, d.Path)
+	lf, _ := os.ReadFile(file)
+	if strings.Contains(string(lf), "\r") {
+		t.Fatalf("a new file has CR:\n%q", lf)
+	}
+	if err := os.WriteFile(file, []byte(strings.ReplaceAll(string(lf), "\n", "\r\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Get(ctx, kind.Plan, d.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got.Content += "\nMore.\n"
+	if err := s.Put(ctx, got); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadFile(file)
+	if strings.Count(string(after), "\n") != strings.Count(string(after), "\r\n") || !strings.HasSuffix(string(after), "More.\r\n") {
+		t.Errorf("CRLF not kept:\n%q", after)
+	}
+	back, err := s.Get(ctx, kind.Plan, d.ID())
+	if err != nil || strings.Contains(back.Content, "\r") {
+		t.Errorf("read back: %v %q", err, back.Content)
 	}
 }

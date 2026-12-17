@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,6 +38,17 @@ func TestCLISetCheckbox(t *testing.T) {
 	r = exec(t, dir, "plan", "set-checkbox", id, "1", "--text=something else")
 	if r.code != 9 || !strings.Contains(r.stdout+r.stderr, "Conflict") {
 		t.Errorf("a changed text: %+v", r)
+	}
+	n := len(markdown.Checkboxes(planFile(t, dir)))
+	if r := exec(t, dir, "plan", "set-checkbox", id, "1", fmt.Sprintf("--count=%d", n+1)); r.code != 9 {
+		t.Errorf("another count: %+v", r)
+	}
+	if r := exec(t, dir, "plan", "set-checkbox", id, "1", fmt.Sprintf("--count=%d", n)); r.code != 0 {
+		t.Errorf("the same count: %+v", r)
+	}
+	// --text= is a guard on an empty text, not no guard.
+	if r := exec(t, dir, "plan", "set-checkbox", id, "1", "--text="); r.code != 9 {
+		t.Errorf("an empty --text: %+v", r)
 	}
 	r = exec(t, dir, "plan", "set-checkbox", id, "99")
 	if r.code != 16 || !strings.Contains(r.stdout+r.stderr, "UnknownCheckbox") {

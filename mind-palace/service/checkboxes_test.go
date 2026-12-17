@@ -22,7 +22,7 @@ func TestSetCheckboxOnAPlan(t *testing.T) {
 		t.Fatalf("plan checkboxes: %+v", boxes)
 	}
 	first := boxes[0]
-	d, err := s.SetCheckbox(ctx, p.ID(), 1, "done", first.Text)
+	d, err := s.SetCheckbox(ctx, p.ID(), 1, "done", markdown.Guard{Text: &first.Text})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestSetCheckboxOnAPlan(t *testing.T) {
 	if markdown.Checkboxes(got.Content)[0].State != markdown.StateDone {
 		t.Error("not saved")
 	}
-	d, err = s.SetCheckbox(ctx, p.ID(), 1, "unchecked", "")
+	d, err = s.SetCheckbox(ctx, p.ID(), 1, "unchecked", markdown.Guard{})
 	if err != nil || markdown.Checkboxes(d.Content)[0].State != markdown.StateOpen {
 		t.Errorf("untick: %v", err)
 	}
@@ -62,7 +62,7 @@ func TestSetCheckboxOnACriterionMatchesSetCriterion(t *testing.T) {
 	if last.Text != "Empty POST returns 400" {
 		t.Fatalf("last checkbox: %+v", last)
 	}
-	viaBox, err := stories.SetCheckbox(ctx, a.ID(), last.Index, "done", last.Text)
+	viaBox, err := stories.SetCheckbox(ctx, a.ID(), last.Index, "done", markdown.Guard{Text: &last.Text})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,16 +79,21 @@ func TestSetCheckboxOnACriterionMatchesSetCriterion(t *testing.T) {
 func TestSetCheckboxErrors(t *testing.T) {
 	s, _, _ := newService(t)
 	p := create(t, s, "create-impl.json")
-	if _, err := s.SetCheckbox(ctx, p.ID(), 999, "done", ""); !IsKind(err, KindUnknownCheckbox) {
+	if _, err := s.SetCheckbox(ctx, p.ID(), 999, "done", markdown.Guard{}); !IsKind(err, KindUnknownCheckbox) {
 		t.Errorf("unknown index: %v", err)
 	}
-	if _, err := s.SetCheckbox(ctx, p.ID(), 1, "done", "not the text"); !IsKind(err, KindConflict) {
+	other := "not the text"
+	if _, err := s.SetCheckbox(ctx, p.ID(), 1, "done", markdown.Guard{Text: &other}); !IsKind(err, KindConflict) {
 		t.Errorf("changed text: %v", err)
 	}
-	if _, err := s.SetCheckbox(ctx, p.ID(), 1, "maybe", ""); !IsKind(err, KindBadRequest) {
+	n := len(markdown.Checkboxes(p.Content))
+	if _, err := s.SetCheckbox(ctx, p.ID(), 1, "done", markdown.Guard{Count: n + 1}); !IsKind(err, KindConflict) || !strings.Contains(err.Error(), "checkboxes, not") {
+		t.Errorf("another count: %v", err)
+	}
+	if _, err := s.SetCheckbox(ctx, p.ID(), 1, "maybe", markdown.Guard{}); !IsKind(err, KindBadRequest) {
 		t.Errorf("bad state: %v", err)
 	}
-	if _, err := s.SetCheckbox(ctx, "9999-zzz", 1, "done", ""); !IsKind(err, KindNotFound) {
+	if _, err := s.SetCheckbox(ctx, "9999-zzz", 1, "done", markdown.Guard{}); !IsKind(err, KindNotFound) {
 		t.Errorf("unknown document: %v", err)
 	}
 	got, _ := s.Get(ctx, p.ID())
@@ -111,7 +116,7 @@ func TestSetCheckboxStampsSession(t *testing.T) {
 	s := plansWith(t, memstore.New("mem"))
 	p := create(t, s, "create-impl.json")
 	stamped := plansWith(t, s.Palace().Store(), WithSession(sessionA))
-	if _, err := stamped.SetCheckbox(ctx, p.ID(), 1, "done", ""); err != nil {
+	if _, err := stamped.SetCheckbox(ctx, p.ID(), 1, "done", markdown.Guard{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := sessionsOf(t, s, p.ID()); !equal(got, []string{sessionA}) {
@@ -143,7 +148,7 @@ func TestSetCheckboxConcurrentWritesBothLand(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				_, errs[i] = s.SetCheckbox(ctx, p.ID(), i+1, "done", "")
+				_, errs[i] = s.SetCheckbox(ctx, p.ID(), i+1, "done", markdown.Guard{})
 			}()
 		}
 		wg.Wait()

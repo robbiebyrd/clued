@@ -336,6 +336,7 @@ Errors go to stderr as {"ok": false, "error": {...}} with exit codes:
   2 BadRequest  3 ValidationError  4 NotFound  5 InvalidTransition
   6 ImmutableField  7 UnknownSection  8 LinkedPlan  9 Conflict  10 StorageError
   11 IncompleteCriteria  12 UnknownStep  13 UnknownCriterion  14 LinkedStory
+  15 BlockedByDependency  16 UnknownCheckbox
 
 Document commands live under "plan" and "story" (the plan and story binaries
 run those groups directly). <plan>/<story> arguments accept an id (0002-a3f)
@@ -1114,6 +1115,7 @@ func (kc *kindCommands) checkCmd() *cobra.Command {
 
 func (kc *kindCommands) setCheckboxCmd() *cobra.Command {
 	var text string
+	var count int
 	c := &cobra.Command{Use: "set-checkbox " + kc.arg() + " <index> [state]", Short: "Set any checkbox of the content by its 1-based index (done by default; open, not_applicable)", Args: cobra.RangeArgs(2, 3),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			index, err := position(args[1])
@@ -1124,9 +1126,18 @@ func (kc *kindCommands) setCheckboxCmd() *cobra.Command {
 			if len(args) == 3 {
 				state = args[2]
 			}
-			return kc.run(cmd, "setCheckbox", ops.CheckboxParams{Document: args[0], Index: index, State: state, Text: text})
+			if count < 0 {
+				return kc.badRequest(fmt.Sprintf("--count must not be negative, got %d", count))
+			}
+			p := ops.CheckboxParams{Document: args[0], Index: index, State: state, Count: count}
+			// --text= guards an empty text; no --text at all is no guard.
+			if cmd.Flags().Changed("text") {
+				p.Text = &text
+			}
+			return kc.run(cmd, "setCheckbox", p)
 		}}
 	c.Flags().StringVar(&text, "text", "", "the checkbox's expected text; a different text refuses the write (Conflict)")
+	c.Flags().IntVar(&count, "count", 0, "the expected number of checkboxes in the content; a different number refuses the write (Conflict)")
 	return c
 }
 

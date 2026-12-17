@@ -24,10 +24,21 @@ var (
 	// ErrUnknownCheckbox is returned for an index the content has no
 	// checkbox at.
 	ErrUnknownCheckbox = errors.New("no checkbox at that index")
-	// ErrCheckboxChanged is returned when the checkbox's text is not the
-	// expected one: the content changed since the caller read it.
-	ErrCheckboxChanged = errors.New("the checkbox's text is not the expected one")
+	// ErrCheckboxChanged is returned when the content no longer matches the
+	// Guard: it changed since the caller read it.
+	ErrCheckboxChanged = errors.New("the checkboxes changed")
 )
+
+// Guard is what a caller saw when it read the content; SetCheckbox refuses
+// with ErrCheckboxChanged when the content no longer matches.
+type Guard struct {
+	// Text, when set, must equal the checkbox's text (both trimmed); an
+	// empty text is a guard too.
+	Text *string
+	// Count, when positive, must equal the number of checkboxes: items added
+	// or removed above shift every later index, even onto an identical text.
+	Count int
+}
 
 // Checkboxes lists every checkbox of the content in document order.
 func Checkboxes(content string) []Checkbox {
@@ -47,15 +58,18 @@ func Checkboxes(content string) []Checkbox {
 
 // SetCheckbox sets the state of the checkbox at index (1-based, as
 // Checkboxes numbers them) and returns the new content; only the marker
-// character changes. A non-empty expect must equal the checkbox's text
-// (both trimmed), or ErrCheckboxChanged is returned and nothing changes.
-func SetCheckbox(content string, index int, state, expect string) (string, error) {
+// character changes. Content that no longer matches the guard returns
+// ErrCheckboxChanged and nothing changes.
+func SetCheckbox(content string, index int, state string, g Guard) (string, error) {
 	boxes := Checkboxes(content)
+	if g.Count > 0 && g.Count != len(boxes) {
+		return "", ErrCheckboxChanged
+	}
 	if index < 1 || index > len(boxes) {
 		return "", ErrUnknownCheckbox
 	}
 	box := boxes[index-1]
-	if expect != "" && strings.TrimSpace(expect) != box.Text {
+	if g.Text != nil && strings.TrimSpace(*g.Text) != box.Text {
 		return "", ErrCheckboxChanged
 	}
 	lines := strings.Split(content, "\n")
