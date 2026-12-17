@@ -2369,13 +2369,17 @@ reads them).
 
 **`code` and `github` topics** (the clued server's `code.Store` decorator,
 `code/codeevents`, applied to every store `CluedOptions.Code` opens, with
-`cluedproject` the request's project slug). A worktree with an owner is
-private to it whatever its id; an ownerless worktree that is not GitHub-backed
-publishes nothing.
+`cluedproject` the request's project slug). A GitHub-backed worktree (a
+`gh_` id and source `github`, which only the GitHub sync writes) is shared
+with the project whoever it is stamped with (the sync stamps the claiming
+account); any other worktree is private to its owner whatever its id (a
+`gh_` worktree without source `github` included); an ownerless worktree
+that is not GitHub-backed publishes nothing. A commit to a `gh_` worktree
+is routed by the stored worktree, not by the change's owner.
 
 | Type | When | `data` | Visible to |
 |---|---|---|---|
-| `code.committed` | `Commit` | `worktree`, `ref`, `seq`, `session_id`, `upserts`, `deletes`, `full`, `paths` (repository-relative, at most 100), `truncated` | the worktree's owner; a GitHub-backed worktree's commit (`gh_` id, no owner) is shared with the project and carries counts only (no `paths`, no `session_id`) |
+| `code.committed` | `Commit` | `worktree`, `ref`, `seq`, `session_id`, `upserts`, `deletes`, `full`, `paths` (repository-relative, at most 100), `truncated` | the worktree's owner; a GitHub-backed worktree's commit (`gh_` id and source `github`, whatever its owner) is shared with the project and carries counts only (no `paths`, no `session_id`) |
 | `code.worktree_updated` | `PutWorktree` | `worktree`, `source`, `default_branch`, `refs` | the owner (shared for a GitHub-backed worktree) |
 | `code.worktree_removed` | `RemoveWorktree` | `worktree` | the owner (shared for a GitHub-backed worktree) |
 | `code.ref_removed` | `RemoveRef` | `worktree`, `ref` | the owner (shared for a GitHub-backed worktree) |
