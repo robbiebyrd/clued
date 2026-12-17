@@ -26,6 +26,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/markdown"
 	"github.com/robbiebyrd/clued/mind-palace/model"
 	"github.com/robbiebyrd/clued/mind-palace/ops"
+	"github.com/robbiebyrd/clued/mind-palace/server/eventstream"
 	"github.com/robbiebyrd/clued/mind-palace/service"
 )
 
@@ -46,6 +47,20 @@ type Options struct {
 	// core (ops.Op.Core), which keeps the tool list a model reads every
 	// turn short. watch and the tool providers are registered in both.
 	Tier string
+	// Hub, when set, turns on the topic mode of watch (see watchTopics):
+	// the open event protocol's events, from this hub, to the viewer
+	// Resolver names. Nil refuses topic calls; calls without topics are
+	// unaffected.
+	Hub events.Hub
+	// Resolver decides the viewer of a topic call and which projects its
+	// account scope may name. The tool handler has no *http.Request, so the
+	// viewer is resolved from a request built of the call's context (its
+	// principal) and the headers of the MCP request (req.Extra.Header,
+	// X-Clued-Project). Nil is eventstream.Default.
+	Resolver eventstream.Resolver
+	// Recheck is how often a topic call with shared projects asks Resolver
+	// again (eventstream.DefaultRecheck when zero).
+	Recheck time.Duration
 	// sessionPrefix, when set by Multi, starts every Streamable HTTP
 	// session id of this server so a session can be told apart from those
 	// of the other palaces.
@@ -196,7 +211,7 @@ func (s *Server) addTools() {
 	s.MCP.AddTool(&mcp.Tool{
 		Name:        s.opts.ToolPrefix + "watch",
 		Description: "Block until one of the given documents (or any document when none are given) changes, or the timeout passes. Returns the events seen. Use it to monitor progress when resource subscriptions are not available.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{"kind":{"type":"string","enum":["plan","story"],"description":"Document kind to watch (empty = every kind)"},"ids":{"type":"array","items":{"type":"string"},"description":"Document ids to watch (empty = every document of the kind)"},"plans":{"type":"array","items":{"type":"string"},"description":"Shortcut: plan ids to watch"},"stories":{"type":"array","items":{"type":"string"},"description":"Shortcut: story ids to watch"},"timeoutSeconds":{"type":"number","description":"Seconds to wait (default 30, max 600)"}},"additionalProperties":false}`),
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"kind":{"type":"string","enum":["plan","story"],"description":"Document kind to watch (empty = every kind)"},"ids":{"type":"array","items":{"type":"string"},"description":"Document ids to watch (empty = every document of the kind)"},"plans":{"type":"array","items":{"type":"string"},"description":"Shortcut: plan ids to watch"},"stories":{"type":"array","items":{"type":"string"},"description":"Shortcut: story ids to watch"},"timeoutSeconds":{"type":"number","description":"Seconds to wait (default 30, max 600)"},"topics":{"type":"array","items":{"type":"string"},"description":"Topic mode: event topics to watch (plan, story, template, session, ...; * = all but hook and transcript). Returns CloudEvents and next, a position to pass as since"},"types":{"type":"array","items":{"type":"string"},"description":"Topic mode: narrow by event type (exact, or a prefix ending in *)"},"subjects":{"type":"array","items":{"type":"string"},"description":"Topic mode: narrow by subject"},"scope":{"type":"string","enum":["project","account"],"description":"Topic mode: project (default) or account"},"projects":{"type":"array","items":{"type":"string"},"description":"Topic mode, account scope: project slugs to watch"},"since":{"description":"Topic mode: resume after this position, the next of the last call (\"<epoch>:<seq>\" or {epoch, seq}); absent = from now"}},"additionalProperties":false}`),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, s.watch)
 }
@@ -210,11 +225,15 @@ func (s *Server) watch(ctx context.Context, req *mcp.CallToolRequest) (*mcp.Call
 		Plans          []string `json:"plans"`
 		Stories        []string `json:"stories"`
 		TimeoutSeconds float64  `json:"timeoutSeconds"`
+		Topics         []string `json:"topics"`
 	}
 	if len(req.Params.Arguments) > 0 {
 		if err := json.Unmarshal(req.Params.Arguments, &p); err != nil {
 			return errorResult(&service.Error{Kind: service.KindBadRequest, Message: err.Error()}), nil
 		}
+	}
+	if len(p.Topics) > 0 {
+		return s.watchTopics(ctx, req, p.Topics, time.Duration(p.TimeoutSeconds*float64(time.Second)))
 	}
 	timeout := time.Duration(p.TimeoutSeconds * float64(time.Second))
 	if timeout <= 0 {

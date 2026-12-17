@@ -152,6 +152,11 @@ func New(palace *service.Palace, regs ops.Registries, opts Options) *Server {
 	}
 	if opts.MCP {
 		mcpOpts := &mcpserver.Options{ToolPrefix: opts.MCPToolPrefix, Logger: opts.Logger, Tools: opts.MCPTools, ExtraInstructions: opts.MCPExtraInstructions}
+		// Topic mode of watch reads the hub as the WebSocket does.
+		mcpOpts.Hub, mcpOpts.Resolver, mcpOpts.Recheck = opts.Hub, opts.EventResolver, opts.EventRecheck
+		if mcpOpts.Resolver == nil && opts.Viewer != nil {
+			mcpOpts.Resolver = eventstream.ViewerFunc(opts.Viewer)
+		}
 		var h http.Handler
 		if opts.Resolve != nil {
 			s.multi = mcpserver.NewMulti(resolve, regs, mcpOpts)
