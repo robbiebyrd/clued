@@ -70,6 +70,9 @@ type sessionState struct {
 	configPath string
 	cfg        *session.Config
 	store      session.Store
+	// pub, when set before the store is opened, receives the session
+	// lifecycle events of what the store captures (the daemon's hub).
+	pub events.Publisher
 }
 
 // sessionConfig loads the capture configuration once.
@@ -89,7 +92,7 @@ func (a *App) sessionStore(ctx context.Context) (session.Store, error) {
 		if err != nil {
 			return nil, err
 		}
-		a.sess.store = capturing(store, a.sessionConfig(), nil)
+		a.sess.store = capturing(store, a.sessionConfig(), a.sess.pub)
 	}
 	return a.sess.store, nil
 }
@@ -98,8 +101,8 @@ func (a *App) sessionStore(ctx context.Context) (session.Store, error) {
 // (redact.FromConfig); a pattern that does not compile is reported on the
 // log and skipped. With a publisher the store first gets the session
 // lifecycle decorator, inside the redaction, so the events carry the
-// redacted values; a nil publisher (the daemon and the MCP tools, until the
-// daemon serves events) skips it.
+// redacted values; a nil publisher (the MCP tools and the other session
+// commands) skips it. The daemon passes its event hub.
 func capturing(store session.Store, cfg session.Config, pub events.Publisher) session.Store {
 	wrapped, err := redact.FromConfig(sessionevents.Wrap(store, pub, sessionevents.Options{}), cfg)
 	if err != nil {
@@ -749,6 +752,10 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 			if addr == "" {
 				addr = fmt.Sprintf("127.0.0.1:%d", cfg.Port)
 			}
+			// What the daemon captures is published to its hub and served on
+			// its loopback event routes (/ws, /api/v1/events).
+			hub := events.NewHub(events.HubOptions{})
+			a.sess.pub = hub
 			store, err := a.sessionStore(cmd.Context())
 			if err != nil {
 				return a.fail(&service.Error{Kind: kindConnect, Message: err.Error()})
@@ -764,8 +771,10 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 				Git: func(ctx context.Context, dir string) (string, string) {
 					return gitinfo.Origin(ctx, dir), gitinfo.Branch(ctx, dir)
 				},
-				Logger: slog.New(slog.NewTextHandler(a.Stderr, nil)),
-				OTel:   otel.New(cfg),
+				Logger:          slog.New(slog.NewTextHandler(a.Stderr, nil)),
+				OTel:            otel.New(cfg),
+				Events:          hub,
+				EventsTokenPath: eventsTokenPath(cfg),
 			})
 			// daemon.Run does not report the address it bound, so the configured one is printed.
 			fmt.Fprintf(a.Stderr, "clued daemon listening on http://%s\n", addr)

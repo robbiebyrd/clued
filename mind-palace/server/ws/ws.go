@@ -30,6 +30,10 @@
 //	{"op": "unsubscribe", "params": {"subscription": "s1"}}
 //
 // The legacy subscribe above is unchanged and may be used on the same socket.
+//
+// A socket built with a nil palace (the session daemon's) serves topic mode
+// only: service operations and the legacy subscribe answer ok:false with
+// kind "unavailable".
 package ws
 
 import (
@@ -249,6 +253,10 @@ func (cn *conn) handle(ctx context.Context, req Request) Response {
 		if req.Op == "unsubscribe" && p.Subscription != "" {
 			return cn.topicUnsubscribe(resp, p.Subscription)
 		}
+		if req.Op == "subscribe" && cn.palace == nil {
+			resp.Error = unavailable()
+			return resp
+		}
 		if p.Kind == "" {
 			p.Kind = req.Kind
 		}
@@ -268,6 +276,10 @@ func (cn *conn) handle(ctx context.Context, req Request) Response {
 			return resp
 		}
 		resp.OK, resp.Result = true, state
+		return resp
+	}
+	if cn.palace == nil {
+		resp.Error = unavailable()
 		return resp
 	}
 	// A connection opened with an event ticket carries events only: the
@@ -294,6 +306,12 @@ func (cn *conn) handle(ctx context.Context, req Request) Response {
 	}
 	resp.OK, resp.Result, resp.Warning = true, res.Value, res.Warning
 	return resp
+}
+
+// unavailable is the reply error of a service operation or legacy
+// subscribe on a socket with no palace.
+func unavailable() *service.Error {
+	return &service.Error{Kind: KindUnavailable, Message: "this socket serves events only (subscribe with topics); plans and stories are served by mind-palace serve or the clued server"}
 }
 
 // toFilter turns subscribe parameters into an event filter.

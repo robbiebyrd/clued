@@ -41,6 +41,10 @@ type eventsTailOptions struct {
 	Since string
 	// SessionConfig is the clued config file (serverUrl, serverToken, …).
 	SessionConfig string
+	// Daemon follows the local session daemon's event socket instead of
+	// the clued server (local mode; the token file and port from
+	// SessionConfig).
+	Daemon bool
 }
 
 // query is the selector as the SSE stream's query parameters.
@@ -78,7 +82,7 @@ func (a *App) eventsCmd() *cobra.Command {
 func (a *App) eventsTailCmd() *cobra.Command {
 	var o eventsTailOptions
 	c := &cobra.Command{
-		Use:   "tail [--topics t,…] [--types t,…] [--subjects s,…] [--scope project|account] [--projects p,…] [--since epoch:seq]",
+		Use:   "tail [--daemon] [--topics t,…] [--types t,…] [--subjects s,…] [--scope project|account] [--projects p,…] [--since epoch:seq]",
 		Short: "Print the server's events as CloudEvents JSON, one per line, until interrupted",
 		Long: `Follows GET /api/v1/events (SSE) of the clued server the clued config names
 (serverUrl, serverToken; remote mode) for the repository's project
@@ -87,7 +91,14 @@ each event, control events (stream.gap, stream.resumed, stream.revoked)
 included, as one line of CloudEvent JSON. --topics defaults to * (every topic
 but hook and transcript). When the stream ends it reconnects and resumes from
 the last event printed (Last-Event-ID); a refused request (400, 401, 403)
-ends the command.`,
+ends the command.
+
+With --daemon it follows the local session daemon's event socket instead
+(ws://127.0.0.1:<port>/ws, the port from the clued config and the bearer
+token from events.token next to it; no serverUrl needed): the same topics
+default, scope account unless --scope says otherwise, and on a dropped
+connection it reconnects and resumes after the last event printed. A missing
+token file or a daemon that is not running ends the command.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return a.eventsTail(cmd.Context(), o)
@@ -101,12 +112,16 @@ ends the command.`,
 	f.StringSliceVar(&o.Projects, "projects", nil, "account scope: the projects to follow")
 	f.StringVar(&o.Since, "since", "", "resume after <epoch>:<seq>")
 	f.StringVar(&o.SessionConfig, "session-config", session.DefaultConfigPath(), "clued config file (serverUrl, serverToken)")
+	f.BoolVar(&o.Daemon, "daemon", false, "follow the local session daemon instead of the clued server")
 	return c
 }
 
 // eventsTail is `events tail` against the clued server of the config.
 func (a *App) eventsTail(ctx context.Context, o eventsTailOptions) error {
 	cfg := session.LoadConfig(o.SessionConfig)
+	if o.Daemon {
+		return a.eventsTailDaemon(ctx, cfg, o)
+	}
 	if !cfg.Remote() {
 		return a.fail(&service.Error{Kind: service.KindBadRequest, Message: fmt.Sprintf("events tail needs remote mode: set serverUrl and serverToken in %s (or CLUED_SERVER_URL)", o.SessionConfig)})
 	}
