@@ -5,3 +5,6 @@ tsconfig.json
 *.vsix
 .gitignore
 vitest.config.ts
+release/**
+release.config.mjs
+docs/**

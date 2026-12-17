@@ -158,9 +158,18 @@ In an untrusted workspace the sections still load, but the extension never
 runs the workspace's `scripts/clued`, Advance Status is hidden and
 refused, and the preview's checkboxes cannot be clicked.
 
-## Build and install
+## Install
 
-You need Node 20 or later.
+Install **Clued: Plans and Stories** (`robbiebyrd.clued-vscode`) from the
+Visual Studio Marketplace, or run
+`code --install-extension robbiebyrd.clued-vscode`. Each release's `.vsix`
+is also attached to its GitHub release, `clued-vscode-v<version>`, for
+**Install from VSIX…**.
+
+## Build and install from source
+
+You need Node 22 or later (the release tooling needs it; `mise.toml` at the
+repository root pins it).
 
 ```bash
 cd vscode-extension
@@ -174,6 +183,45 @@ code --install-extension clued-vscode-*.vsix
 a change without installing, open `vscode-extension/` in VSCode and start
 **Run Extension** (F5) with an `extensionHost` launch configuration.
 
+## Releases
+
+Every push to main that touches `vscode-extension/` runs
+`.github/workflows/vscode-extension.yml`: the `check` job type-checks,
+tests and packages the extension (it also runs on pull requests), and the
+`release` job runs semantic-release (`release.config.mjs`). semantic-release
+reads the commits that touched this directory since the last
+`clued-vscode-v*` tag (`semantic-release-monorepo` filters out the rest)
+and picks the next version from their
+[Conventional Commits](https://www.conventionalcommits.org/) prefix:
+
+| Commit | Release |
+|---|---|
+| `feat(vscode)!: …`, or a `BREAKING CHANGE:` footer | major |
+| `feat(vscode): …` | minor |
+| `fix(vscode): …`, or any other message | patch |
+
+A pull request is squash-merged under its title, so the title is the commit
+message to get right. Commits that do not touch `vscode-extension/` never
+release it.
+
+The release then, in order (`release/vsce.mjs`):
+
+1. writes the version into `package.json` and `package-lock.json`, packages
+   `clued-vscode-<version>.vsix` and publishes it to the Marketplace with
+   `vsce publish --oidc` (trusted publishing: GitHub's OIDC token is
+   exchanged for a short-lived Marketplace session, so no key is stored;
+   `--skip-duplicate` makes a re-run harmless);
+2. adds the release notes to `CHANGELOG.md`, commits `package.json`,
+   `package-lock.json` and `CHANGELOG.md` to main as
+   `chore(release): clued-vscode <version> [skip ci]` and tags it
+   `clued-vscode-v<version>`;
+3. creates the GitHub release for that tag with the `.vsix` attached, never
+   marked Latest (the plugin's `v*` releases keep that).
+
+Publishing comes before the commit, so a run that fails after it is
+completed by the next one. The plugin's own release
+(`.github/workflows/mind-palace.yml`) ignores these commits.
+
 ## Layout
 
 | Path | What it is |
@@ -185,4 +233,5 @@ a change without installing, open `vscode-extension/` in VSCode and start
 | `media/preview.css`, `media/preview.js` | The page's stylesheet, from theme variables only, and its one script, which posts clicks to the extension |
 | `src/commands/advanceStatus.ts` | The Advance Status flow |
 | `src/extension.ts` | Activation, commands and file watchers |
+| `release.config.mjs`, `release/vsce.mjs` | The semantic-release configuration and its local plugin that packages, publishes and creates the GitHub release (see Releases) |
 | `test/` | vitest suites; `extension.test.ts` activates the extension against `vscode-stub.ts` and a fake binary |

@@ -4,7 +4,8 @@
 the repository root) plus one Go module, `mind-palace/`, that holds all the
 logic: the session-capture daemon, the session MCP tools, and the plan and
 story service. `scripts/clued` runs the `mind-palace` binary. The only Node
-code is `vscode-extension/`, a VSCode side panel over the `mind-palace` CLI.
+code is `vscode-extension/`, a VSCode side panel over the `mind-palace` CLI,
+released on its own (see Build and test).
 
 ## Layout
 
@@ -61,7 +62,7 @@ code is `vscode-extension/`, a VSCode side panel over the `mind-palace` CLI.
 | `docs/server.md` | Running the clued server (binary, or the container stack from `server init`: Docker Compose, or Apple Containers), tokens, TLS, nginx and other front-ends, the HTTPS `/mcp` endpoint |
 | `docs/code-graph.md` | The code graph: layers and views, what the `code_*` tools return, privacy, the languages per plan 0012 and their state, rebuild and checks, FalkorDB in the stack |
 | `docs/github-app.md` | The clued GitHub App: permissions, events, claims, branch policy, code, plans and stories sync and conflicts, the activity log, what is stored, uninstall and deletion |
-| `vscode-extension/` | VSCode side panel for plans and stories (TypeScript, esbuild, vitest): Plans and Stories trees that group, sort, show archived documents apart and advance a status, and a webview preview of one document whose checkboxes save with `set-checkbox` (`src/preview/`, `media/`), a Sessions section that filters both trees by the `sessions` front matter field, all through the `mind-palace` CLI (`list`, `config`, `get`, `transitions`, `set-status`, `set-checkbox`, `session find`); not built or tested by CI; see its README |
+| `vscode-extension/` | VSCode side panel for plans and stories (TypeScript, esbuild, vitest): Plans and Stories trees that group, sort, show archived documents apart and advance a status, and a webview preview of one document whose checkboxes save with `set-checkbox` (`src/preview/`, `media/`), a Sessions section that filters both trees by the `sessions` front matter field, all through the `mind-palace` CLI (`list`, `config`, `get`, `transitions`, `set-status`, `set-checkbox`, `session find`); checked by `.github/workflows/vscode-extension.yml` and released from main by semantic-release (`release.config.mjs`, `release/vsce.mjs`) to the Visual Studio Marketplace; see its README |
 | `docs/plans/`, `docs/stories/` | This repository's own plans and stories, managed by `mind-palace` |
 | `docs/superpowers/specs/` | Design documents (brainstorm output); linked from plans with `plan_addSpec` |
 | `docs/superpowers/plans/` | Historical plans from the retired TypeScript implementation; writes here are blocked by the write guard |
@@ -85,8 +86,18 @@ Use port `27017` for a local `mongod` (what CI's service container uses) or
   them before pushing. Without the env var the Mongo-backed tests skip and
   everything runs against the in-memory stores.
 - The VSCode extension is checked with `cd vscode-extension && npm ci &&
-  npm run typecheck && npm test && npm run build` (Node 20 or later); CI
-  does not run it.
+  npm run typecheck && npm test && npm run package` (Node 22, pinned in
+  `mise.toml`); `.github/workflows/vscode-extension.yml` runs the same on
+  pull requests that touch it. It is versioned apart from the plugin: on
+  each push to main that touches `vscode-extension/`, semantic-release
+  picks the version from the Conventional Commits that touched it (`feat`
+  minor, `!` or `BREAKING CHANGE` major, anything else patch; squash-merge
+  titles count), publishes to the Marketplace with `vsce publish --oidc`
+  (trusted publishing, no stored key), commits `package.json`,
+  `package-lock.json` and `CHANGELOG.md` as `chore(release): clued-vscode
+  <version> [skip ci]`, tags `clued-vscode-v<version>` and creates a GitHub
+  release not marked Latest. Never bump its version or push those tags by
+  hand; the plugin release ignores `vscode-extension/`.
 - Hook or shim changes are tested by `go test ./plugin/`; those tests run the
   real bash scripts and skip when `jq` is not installed.
 - Other store plugins (Postgres, MySQL, ClickHouse, Mongo, Firestore) run

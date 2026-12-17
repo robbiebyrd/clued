@@ -788,9 +788,10 @@ statuses. A click on a row opens a formatted preview with the front matter
 as a header, and Open as Text opens the Markdown file. A Sessions section
 lists the repository's Claude Code sessions, and choosing one narrows both
 sections to the documents it wrote (the `sessions` front matter field). It
-reads and writes through the `mind-palace` CLI. See
-[vscode-extension/README.md](vscode-extension/README.md) to build and
-install it.
+reads and writes through the `mind-palace` CLI. Install it from the
+Visual Studio Marketplace (`robbiebyrd.clued-vscode`); see
+[vscode-extension/README.md](vscode-extension/README.md) to build it, and
+for how each push to main releases it.
 
 ## Development
 
