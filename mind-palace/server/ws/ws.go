@@ -20,7 +20,7 @@
 //
 // params.plans and params.stories are shortcuts for kind + ids.
 //
-// Events: {"event": "story.updated", "kind": "story", "id": "0002-a3f", "document": {…}, "operation": "setStatus", "at": "…"}
+// Events: {"event": "story.updated", "kind": "story", "documentId": "0002-a3f", "document": {…}, "operation": "setStatus", "at": "…"}
 //
 // Topic mode (the open event protocol, see topics.go): a subscribe whose
 // params carry a non-empty "topics" opens (on the first one) an events.Stream
