@@ -7,72 +7,66 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 )
 
-// slugEntry is one cached session -> project slug. account is the account
-// the slug was learned under; "" (learned from SetGitInfoIfMissing, which
-// carries no account) is usable by any account, as the inner store keys
-// that write by session id alone.
+// slugKey identifies a cached slug: a session of one account. Another
+// account's session with the same id is a different entry, so one account's
+// project never labels another account's events.
+type slugKey struct{ account, session string }
+
 type slugEntry struct {
-	session string
-	account string
-	slug    string
+	key  slugKey
+	slug string
 }
 
-// slugCache is a bounded LRU of session id -> project slug. Only known,
-// non-empty slugs are stored: a miss is never cached. It is not safe for
-// concurrent use; the store's mutex guards it.
+// slugCache is a bounded LRU of (account, session) -> project slug. Only
+// known, non-empty slugs of a real account are stored: a miss is never
+// cached. It is not safe for concurrent use; the store's mutex guards it.
 type slugCache struct {
 	max   int
 	order *list.List // front = most recently used
-	byID  map[string]*list.Element
+	byKey map[slugKey]*list.Element
 }
 
 func newSlugCache(max int) *slugCache {
-	return &slugCache{max: max, order: list.New(), byID: map[string]*list.Element{}}
+	return &slugCache{max: max, order: list.New(), byKey: map[slugKey]*list.Element{}}
 }
 
-// get returns the slug of the session for the account.
 func (c *slugCache) get(account, sessionID string) (string, bool) {
-	el, ok := c.byID[sessionID]
+	el, ok := c.byKey[slugKey{account, sessionID}]
 	if !ok {
 		return "", false
 	}
-	e := el.Value.(*slugEntry)
-	if e.account != "" && e.account != account {
-		return "", false
-	}
 	c.order.MoveToFront(el)
-	return e.slug, true
+	return el.Value.(*slugEntry).slug, true
 }
 
-// has reports whether the session has an entry, whoever learned it.
-func (c *slugCache) has(sessionID string) bool {
-	_, ok := c.byID[sessionID]
+func (c *slugCache) has(account, sessionID string) bool {
+	_, ok := c.byKey[slugKey{account, sessionID}]
 	return ok
 }
 
-// put records the slug of the session, replacing an earlier entry.
 func (c *slugCache) put(account, sessionID, slug string) {
-	if slug == "" || sessionID == "" {
+	if slug == "" || sessionID == "" || account == "" {
 		return
 	}
-	if el, ok := c.byID[sessionID]; ok {
-		e := el.Value.(*slugEntry)
-		e.account, e.slug = account, slug
+	k := slugKey{account, sessionID}
+	if el, ok := c.byKey[k]; ok {
+		el.Value.(*slugEntry).slug = slug
 		c.order.MoveToFront(el)
 		return
 	}
-	c.byID[sessionID] = c.order.PushFront(&slugEntry{session: sessionID, account: account, slug: slug})
+	c.byKey[k] = c.order.PushFront(&slugEntry{key: k, slug: slug})
 	for c.order.Len() > c.max {
 		last := c.order.Back()
 		c.order.Remove(last)
-		delete(c.byID, last.Value.(*slugEntry).session)
+		delete(c.byKey, last.Value.(*slugEntry).key)
 	}
 }
 
-func (c *slugCache) remove(sessionID string) {
-	if el, ok := c.byID[sessionID]; ok {
+func (c *slugCache) remove(account, sessionID string) {
+	k := slugKey{account, sessionID}
+	if el, ok := c.byKey[k]; ok {
 		c.order.Remove(el)
-		delete(c.byID, sessionID)
+		delete(c.byKey, k)
 	}
 }
 

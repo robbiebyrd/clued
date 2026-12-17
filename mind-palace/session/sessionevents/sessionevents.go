@@ -14,6 +14,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/events"
@@ -27,6 +28,9 @@ const (
 	// maxHeld bounds the events one session holds while its project is
 	// resolved; the oldest is dropped past it.
 	maxHeld = 64
+	// maxFIFOs bounds the sessions waiting for their project at once.
+	maxFIFOs    = 4096
+	typeStarted = "cloud.clued.session.started"
 	// retryAfter is the delay before the one retry of a failed lookup.
 	retryAfter = time.Second
 	// lookupTimeout bounds one background GetSession.
@@ -84,6 +88,7 @@ type fifo struct {
 	key       fifoKey
 	items     []held
 	attempts  int
+	dropped   int
 	stopWait  func() bool
 	stopRetry func() bool
 }
@@ -97,6 +102,8 @@ type store struct {
 	cancel context.CancelFunc
 	// lookups counts the running background lookups.
 	lookups sync.WaitGroup
+	// dropped counts the held events dropped past maxHeld.
+	dropped atomic.Int64
 
 	// mu guards cache and fifos. It is never held across a call into the
 	// inner store.
@@ -151,32 +158,39 @@ func (s *store) UpsertSession(ctx context.Context, sess session.Session) error {
 	if err := s.Store.UpsertSession(ctx, sess); err != nil {
 		return err
 	}
-	if slug := session.ProjectSlugOf(sess); slug != "" {
+	if slug := session.ProjectSlugOf(sess); slug != "" && sess.AccountID != "" {
 		s.resolved(sess.AccountID, sess.SessionID, slug)
 	}
 	return nil
 }
 
-// SetGitInfoIfMissing carries no account, so it publishes nothing; it only
-// teaches the project cache.
+// SetGitInfoIfMissing carries no account, so it publishes nothing and
+// caches nothing (it may have been a no-op, and the slug would not be any
+// account's to claim). It only wakes the FIFOs waiting on that session id:
+// each re-runs its own account-scoped lookup, and only that confirmed answer
+// is cached.
 func (s *store) SetGitInfoIfMissing(ctx context.Context, sessionID, origin, branch string) error {
 	if err := s.Store.SetGitInfoIfMissing(ctx, sessionID, origin, branch); err != nil {
 		return err
 	}
-	slug := projects.Slug(origin)
-	if slug == "" || sessionID == "" {
+	if sessionID == "" || projects.Slug(origin) == "" {
 		return nil
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.cache.has(sessionID) {
-		return nil
-	}
-	s.cache.put("", sessionID, slug)
+	var wake []*fifo
 	for k, f := range s.fifos {
 		if k.session == sessionID {
-			s.flushLocked(f, slug)
+			f.attempts = 0
+			if f.stopRetry != nil {
+				f.stopRetry()
+				f.stopRetry = nil
+			}
+			wake = append(wake, f)
 		}
+	}
+	s.mu.Unlock()
+	for _, f := range wake {
+		s.startLookup(f)
 	}
 	return nil
 }
@@ -212,7 +226,7 @@ func (s *store) InsertHookEvent(ctx context.Context, ev session.Doc) error {
 	switch name {
 	case session.StateChangedEventName:
 		if from == "" {
-			s.publish(account, sessionID, "cloud.clued.session.started", at, map[string]any{
+			s.publish(account, sessionID, typeStarted, at, map[string]any{
 				"state": to, "at": at.UTC().Format(time.RFC3339Nano),
 			})
 		}
@@ -244,7 +258,7 @@ func (s *store) DeleteSessions(ctx context.Context, q session.ForgetQuery) (sess
 			s.flushLocked(f, slug)
 		}
 		s.emitLocked(q.AccountID, id, slug, held{typ: "cloud.clued.session.deleted", at: now, data: map[string]any{}})
-		s.cache.remove(id)
+		s.cache.remove(q.AccountID, id)
 	}
 	return out, nil
 }
@@ -281,14 +295,30 @@ func (s *store) publish(account, sessionID, typ string, at time.Time, data any) 
 	}
 	f := s.fifos[key]
 	first := f == nil
+	if first && len(s.fifos) >= maxFIFOs {
+		// Too many sessions are waiting: go out at account scope now and
+		// start no lookup.
+		s.emitLocked(account, sessionID, "", h)
+		s.mu.Unlock()
+		return
+	}
 	if first {
 		f = &fifo{key: key}
 		s.fifos[key] = f
 		f.stopWait = s.opts.AfterFunc(s.opts.ResolveWait, func() { s.expire(f) })
 	}
 	if len(f.items) >= maxHeld {
-		f.items = append(f.items[:0], f.items[1:]...)
-		s.opts.Logger.Warn("sessionevents: held events over the cap, dropped the oldest", "session", sessionID)
+		// Drop the oldest event that is not session.started.
+		i := 0
+		for i < len(f.items)-1 && f.items[i].typ == typeStarted {
+			i++
+		}
+		f.items = append(f.items[:i], f.items[i+1:]...)
+		s.dropped.Add(1)
+		f.dropped++
+		if f.dropped == 1 {
+			s.opts.Logger.Warn("sessionevents: held events over the cap, dropping the oldest", "session", sessionID)
+		}
 	}
 	f.items = append(f.items, h)
 	s.mu.Unlock()
@@ -332,19 +362,17 @@ func (s *store) startLookup(f *fifo) {
 	}()
 }
 
-// resolved records the slug and publishes what the session held, in order.
+// resolved records the slug of the account's session and publishes what the
+// session held, in order.
 func (s *store) resolved(account, sessionID, slug string) {
-	if sessionID == "" || slug == "" {
+	if sessionID == "" || slug == "" || account == "" {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cache.put(account, sessionID, slug)
-	for k, f := range s.fifos {
-		// A slug learned without an account serves every account's wait.
-		if k.session == sessionID && (account == "" || k.account == account) {
-			s.flushLocked(f, slug)
-		}
+	if f := s.fifos[fifoKey{account, sessionID}]; f != nil {
+		s.flushLocked(f, slug)
 	}
 }
 

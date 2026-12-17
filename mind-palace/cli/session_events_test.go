@@ -63,6 +63,9 @@ func TestEventsCarryRedactedValues(t *testing.T) {
 			t.Errorf("route %+v project %q", e.Route, e.Project)
 		}
 	}
+	if !strings.Contains(string(got[1].Data), "[REDACTED") {
+		t.Errorf("reason is not masked with the marker: %s", got[1].Data)
+	}
 	// An excluded session is dropped before the decorator sees it.
 	if err := st.InsertHookEvent(ctx, session.Doc{
 		"hook_event_name": session.StateChangedEventName, "session_id": "s2", "account_id": "acc",
@@ -121,9 +124,19 @@ func TestServerRunSessionEventsReachTheServerHub(t *testing.T) {
 			t.Fatalf("no %s reached the hub", want)
 		}
 	}
+	// A sentinel routed to the other account must be the first thing on its
+	// stream: nothing of the token's account reached it before.
+	sentinel, err := events.Build(events.Spec{Type: "cloud.clued.session.deleted", Route: events.Route{Account: "someone-else"}, Subject: "sentinel", At: time.Now(), Data: map[string]any{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub.Publish(sentinel)
 	select {
 	case ev := <-other.C:
-		t.Fatalf("another account received %s", ev.Type)
-	case <-time.After(200 * time.Millisecond):
+		if ev.Subject != "sentinel" {
+			t.Fatalf("another account received %s of %s", ev.Type, ev.Subject)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the sentinel never arrived")
 	}
 }

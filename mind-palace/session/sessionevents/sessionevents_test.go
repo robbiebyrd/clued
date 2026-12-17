@@ -305,19 +305,108 @@ func TestProjectFromUpsertNoLookup(t *testing.T) {
 	}
 }
 
-func TestGitInfoFeedsCacheOnly(t *testing.T) {
+// SetGitInfoIfMissing caches nothing and publishes nothing; it wakes the
+// waiting FIFOs, whose own account-scoped lookup then confirms the slug.
+func TestGitInfoWakesLookupsOnly(t *testing.T) {
 	r := newRig(t)
 	r.upsert(t, "")
+	r.hook(t, stateEv(acct, "a", "b", t0)) // no slug yet: held, one lookup
+	r.st.lookups.Wait()
+	if n := r.spy.gets.Load(); n != 1 {
+		t.Fatalf("lookups %d, want 1", n)
+	}
 	if err := r.s.SetGitInfoIfMissing(ctx, sid, orig, "main"); err != nil {
 		t.Fatal(err)
 	}
-	r.hook(t, stateEv(acct, "a", "b", t0))
-	if n := r.spy.gets.Load(); n != 0 {
-		t.Errorf("GetSession called %d times", n)
-	}
+	r.st.lookups.Wait()
 	got := r.rec.all()
-	if len(got) != 1 || got[0].Project != slug {
+	if len(got) != 1 || got[0].Project != slug || got[0].Route.Account != acct {
 		t.Fatalf("got %v", r.rec.types())
+	}
+	if n := r.spy.gets.Load(); n != 2 {
+		t.Errorf("lookups %d, want 2", n)
+	}
+}
+
+// Two accounts on one session id: A's git origin never labels B's events.
+func TestGitInfoNeverLabelsAnotherAccount(t *testing.T) {
+	r := newRig(t)
+	r.upsert(t, "") // account acc owns the session, no origin yet
+	r.hook(t, stateEv("other", "", "working", t0))
+	r.hook(t, stateEv(acct, "", "working", t0))
+	r.st.lookups.Wait()
+	if err := r.s.SetGitInfoIfMissing(ctx, sid, orig, "main"); err != nil {
+		t.Fatal(err)
+	}
+	r.st.lookups.Wait()
+	r.clk.Advance(defaultResolveWait)
+	r.st.lookups.Wait()
+	var mine, theirs int
+	for _, e := range r.rec.all() {
+		switch e.Route.Account {
+		case acct:
+			mine++
+			if e.Project != slug {
+				t.Errorf("A's event project %q, want %q", e.Project, slug)
+			}
+		case "other":
+			theirs++
+			if e.Project != "" || e.Source != "/accounts/self" {
+				t.Errorf("B's event carries project %q source %q", e.Project, e.Source)
+			}
+		}
+	}
+	if mine != 2 || theirs != 2 {
+		t.Errorf("A published %d, B published %d, want 2 each", mine, theirs)
+	}
+	// B's later events still never take A's slug.
+	r.hook(t, stateEv("other", "working", "waiting", t0))
+	r.clk.Advance(defaultResolveWait)
+	for _, e := range r.rec.all() {
+		if e.Route.Account == "other" && e.Project != "" {
+			t.Errorf("B's event carries project %q", e.Project)
+		}
+	}
+}
+
+func TestPendingSessionsAreBounded(t *testing.T) {
+	r := newRig(t)
+	for i := 0; i < maxFIFOs; i++ {
+		if err := r.st.Store.UpsertSession(ctx, session.Session{SessionID: fmt.Sprint("s", i), AccountID: acct, LastSeen: t0}); err != nil {
+			t.Fatal(err)
+		}
+		r.st.publish(acct, fmt.Sprint("s", i), "cloud.clued.session.updated", t0, map[string]any{"fields": map[string]any{}})
+	}
+	r.st.lookups.Wait()
+	if len(r.rec.all()) != 0 || len(r.st.fifos) != maxFIFOs {
+		t.Fatalf("published %d, pending %d", len(r.rec.all()), len(r.st.fifos))
+	}
+	gets := r.spy.gets.Load()
+	r.st.publish(acct, "overflow", "cloud.clued.session.updated", t0, map[string]any{"fields": map[string]any{}})
+	got := r.rec.all()
+	if len(got) != 1 || got[0].Project != "" || got[0].Route.Account != acct {
+		t.Fatalf("overflow event: %v", got)
+	}
+	r.st.lookups.Wait()
+	if r.spy.gets.Load() != gets || len(r.st.fifos) != maxFIFOs {
+		t.Error("the overflow started a lookup or a FIFO")
+	}
+}
+
+func TestOverflowKeepsStartedAndCountsDrops(t *testing.T) {
+	r := newRig(t)
+	r.hook(t, stateEv(acct, "", "working", t0)) // started + state_changed
+	for i := 0; i < maxHeld+5; i++ {
+		r.hook(t, stateEv(acct, fmt.Sprint("s", i), fmt.Sprint("s", i+1), t0))
+	}
+	r.st.lookups.Wait()
+	if n := r.st.dropped.Load(); n != 7 {
+		t.Errorf("dropped %d, want 7", n)
+	}
+	r.upsert(t, orig)
+	got := r.rec.all()
+	if len(got) != maxHeld || events.Short(got[0].Type) != "session.started" {
+		t.Fatalf("%d events, first %s", len(got), got[0].Type)
 	}
 }
 
@@ -556,7 +645,11 @@ func TestAccountsDoNotShareSlugs(t *testing.T) {
 		t.Fatalf("published %v for another account from acc's cache", r.rec.types())
 	}
 	r.clk.Advance(defaultResolveWait)
-	for _, e := range r.rec.all() {
+	got := r.rec.all()
+	if len(got) != 2 {
+		t.Fatalf("the other account's events were not published: %v", r.rec.types())
+	}
+	for _, e := range got {
 		if e.Route.Account != "other" || e.Project != "" {
 			t.Errorf("account %q project %q", e.Route.Account, e.Project)
 		}
@@ -575,7 +668,7 @@ func TestCacheIsBounded(t *testing.T) {
 		t.Error("newest entry lost")
 	}
 	c.put("a", "4", "")
-	if c.has("4") {
+	if c.has("a", "4") {
 		t.Error("an empty slug was cached")
 	}
 }
