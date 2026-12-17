@@ -516,11 +516,15 @@ func TestBuildSection(t *testing.T) {
 func TestBudgetFallsBackButRendersTheRest(t *testing.T) {
 	root := repo(t)
 	c := collector(t, root)
-	c.Budget = 300 * time.Millisecond
-	c.Sessions = &fakeSessions{block: 2 * time.Second}
+	// The budget leaves the real git commands behind BRANCH room on a loaded
+	// machine (300 ms did not, with parallel race runs); the store blocks
+	// far past it, so a Collect that waits for it still fails.
+	c.Budget = 3 * time.Second
+	c.StoreTimeout = time.Minute // the budget, not the store timeout, ends SESSION
+	c.Sessions = &fakeSessions{block: time.Minute}
 	start := time.Now()
 	m := sectionMap(t, c.Collect(context.Background(), Options{}))
-	if time.Since(start) > 1500*time.Millisecond {
+	if time.Since(start) > 15*time.Second {
 		t.Fatalf("Collect ignored the budget")
 	}
 	if m["SESSION"] != "[FALLBACK: SESSION]" {

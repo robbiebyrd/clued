@@ -45,6 +45,8 @@ type Principal struct {
 	// may give two tokens the same name). It is opaque to the server and
 	// never secret; a Checker uses it so that revoking one of two
 	// same-named tokens ends only that token's tickets and streams.
+	// Name and TokenID together must be unique per token within an
+	// account: an HTTPS MCP session is bound to them (TokenIdentity).
 	TokenID string
 }
 
@@ -698,6 +700,19 @@ func bearer(header string) (raw, problem string) {
 		return "", "malformed Authorization header: expected \"Bearer <token>\""
 	}
 	return raw, ""
+}
+
+// TokenIdentity names the token behind p: its account, its name and its
+// TokenID (set by a host whose names are not unique). Two principals with
+// the same identity came from the same token, whatever their projects or
+// expiry; event tickets count per identity and an HTTPS MCP session
+// belongs to one. A Source must make Name and TokenID together unique per
+// token within an account (the token file does: names are required and
+// unique in the file), or its tokens share an identity. Each field is
+// length-prefixed, so no byte in a name (a device login's client name is
+// the client's choice) can make two identities collide.
+func TokenIdentity(p Principal) string {
+	return fmt.Sprintf("%d:%s%d:%s%d:%s", len(p.AccountID), p.AccountID, len(p.Name), p.Name, len(p.TokenID), p.TokenID)
 }
 
 // AllowProject reports whether p may touch the project slug: its list holds

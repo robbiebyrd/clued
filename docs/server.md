@@ -519,7 +519,10 @@ enabled.
 Sessions, transcript lines, subagent lines, blobs and hook events go to the
 MongoDB named by `CLUED_MONGO_URL` and `CLUED_DB_NAME` (or by `mongoUrl` and
 `dbName` in the `--session-config` file). It can be the same instance as the
-document store, in another database. The enrichers run on the server with
+document store, in another database. It must be MongoDB 4.2 or later: a
+session's live state is written with one conditional update (an `$expr`
+filter and an aggregation-pipeline update) so stale writes lose (PROTOCOL.md
+section 4.6); the stack runs `mongo:8` and CI tests `mongo:7`. The enrichers run on the server with
 the `enabledEnrichers` and `disabledEnrichers` of the session config file;
 with the generated compose file, mount a `config.json` holding them into
 `clued-server` and add `--session-config /etc/clued/config.json` through
@@ -900,6 +903,15 @@ repository) are not there; they stay on the plugin's stdio `clued` server,
 which in remote mode reads through the same server. The plan and story
 resources (`plan://<id>`, `story://<id>`) and the `watch` tool work over the
 endpoint as well, so a client gets change notifications for its project.
+
+An MCP session belongs to the token that started it. Each later request on
+the session (its `Mcp-Session-Id`) must carry that same token: a request
+with another token, even another token of the same account, gets `404
+session not found`, the answer for a session that does not exist, and runs
+no tool. A client that switches tokens (a rotated or re-issued token)
+therefore starts a new session, which MCP clients do on their own when told
+404. A token revoked while its session is open fails its next request with
+`401`, and its open `watch` calls end within the event recheck period.
 
 The same header selects the project for the service API under `/api/v1`
 (`GET /api/v1/plans`, `/api/v1/stories`, …) and the WebSocket at `/ws`; a
