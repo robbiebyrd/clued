@@ -6,7 +6,7 @@ type: feat
 status: pending
 priority: "2"
 created: "2026-12-17T20:14:27.917Z"
-updated: "2026-12-17T20:14:35.248Z"
+updated: "2026-12-17T20:32:46.939Z"
 tags:
   - events
   - clued-cloud
@@ -68,5 +68,8 @@ The web board mints a ticket (`POST /api/v1/events/ticket`) and subscribes with 
 - [ ] The base session store is wrapped with `sessionevents.Wrap` inside redaction, and a retention delete publishes `session.deleted`
 - [ ] The web board subscribes with a ticket and shows live events
 - [ ] [MANUAL] `mind-palace events conformance --url https://clued.cloud --token … --project … --other-token …` reports no failures
+- [ ] One account cannot exhaust shared event capacity: live tickets are capped per account (not only by the global 10 000), and open event streams are capped per account
+- [ ] Bridged plan, story and template events carry the right `cluedproject` when a namespace key serves several project slugs (today the slug of whoever opened the palace first), and account-scope `Shared` checks match them
+- [ ] storeapi's AfterWrite publishing resolves the namespace once per write (it calls NamespaceCtx twice today), which matters if Clued Cloud's NamespaceCtx does I/O
 
 ## Work Log
