@@ -3,11 +3,13 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +23,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/config"
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
+	"github.com/robbiebyrd/clued/mind-palace/server/eventstream"
 	"github.com/robbiebyrd/clued/mind-palace/server/tickets"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/store"
@@ -122,14 +125,14 @@ const tokenP1 = "tok-p1" // account acct-1, project p1 only
 // is namespaced "ws__<project>" (one workspace every account shares, so a
 // project's shared events are the same namespace for all), unless ns says
 // otherwise; the account-scope recheck runs every 20ms.
-func newEventsClued(t *testing.T, ns func(ctx context.Context, p auth.Principal, project string) (string, error)) (*Clued, *httptest.Server) {
+func newEventsClued(t *testing.T, ns func(ctx context.Context, p auth.Principal, project string) (string, error), edit ...func(*CluedOptions)) (*Clued, *httptest.Server) {
 	t.Helper()
 	if ns == nil {
 		ns = func(_ context.Context, _ auth.Principal, project string) (string, error) {
 			return "ws__" + project, nil
 		}
 	}
-	c := NewClued(CluedOptions{
+	opts := CluedOptions{
 		Version: "test",
 		Tokens: stubTokens{
 			tokenP1:   {Name: "p1only", AccountID: "acct-1", Projects: []string{"p1"}},
@@ -142,7 +145,11 @@ func newEventsClued(t *testing.T, ns func(ctx context.Context, p auth.Principal,
 		Config:        config.Default(),
 		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
 		EventsRecheck: 20 * time.Millisecond,
-	})
+	}
+	for _, e := range edit {
+		e(&opts)
+	}
+	c := NewClued(opts)
 	t.Cleanup(c.Close)
 	ts := httptest.NewServer(c.Handler)
 	t.Cleanup(ts.Close)
@@ -416,18 +423,38 @@ func TestForeignOriginWithoutTicketRefused(t *testing.T) {
 func TestTicketBoundToProject(t *testing.T) {
 	c, ts := newEventsClued(t, nil)
 	// tokenStar may open p2 too, so only the ticket's binding keeps it on p1.
-	if status, env := call(t, ts, "POST", "/api/v1/plans", planInput(t), tokenStar, "p1"); status != http.StatusCreated {
-		t.Fatalf("create in p1: %d %+v", status, env.Error)
-	}
 	tk := mintTicket(t, ts, tokenStar, "p1")
 	h := http.Header{"Origin": {"https://example.com"}, ProjectHeader: {"p2"}}
 	ws, _, err := dialEventsWS(t, wsURL(ts, "ticket="+tk+"&project=p2"), h)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wsSend(t, ws, `{"id":1,"op":"list"}`)
-	if f := evReply(t, ws, "1"); !*f.OK || !strings.Contains(string(f.Result), `"id"`) {
-		t.Fatalf("list on the ticket's socket: %s %+v; want p1's plan", f.Result, f.Error)
+	// The legacy subscribe follows the palace of the ticket's project.
+	wsSend(t, ws, `{"id":1,"op":"subscribe"}`)
+	if f := evReply(t, ws, "1"); !*f.OK {
+		t.Fatalf("legacy subscribe: %+v", f.Error)
+	}
+	titled := func(title string) string {
+		return strings.Replace(planInput(t), `"title": "Plan service design"`, `"title": "`+title+`"`, 1)
+	}
+	for _, p := range []string{"p2", "p1"} {
+		if status, env := call(t, ts, "POST", "/api/v1/plans", titled("in "+p), tokenStar, p); status != http.StatusCreated {
+			t.Fatalf("create in %s: %d %+v", p, status, env.Error)
+		}
+	}
+	for {
+		ws.SetReadDeadline(time.Now().Add(10 * time.Second))
+		_, data, err := ws.ReadMessage()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), `"event"`) {
+			continue
+		}
+		if !strings.Contains(string(data), `in p1`) {
+			t.Fatalf("legacy event from another palace: %s", data)
+		}
+		break
 	}
 	// The topic viewer is p1's too.
 	wsSend(t, ws, `{"id":2,"op":"subscribe","params":{"topics":["story"]}}`)
@@ -590,5 +617,226 @@ func TestOwnAccountEventsAcrossProjects(t *testing.T) {
 	got := wsEventsUntil(t, ws, "marker")
 	if len(got) != 2 || got[0].Subject != "own-p2" || got[1].Subject != "own-p1" {
 		t.Fatalf("events: %+v; want own-p2 and own-p1", got)
+	}
+}
+
+// clock is a hand-moved clock for the ticket store and the token file.
+type clock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *clock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *clock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+}
+
+// dialStatus dials /ws with a ticket from a foreign origin and returns the
+// handshake status.
+func dialStatus(t *testing.T, ts *httptest.Server, tk string) int {
+	t.Helper()
+	_, resp, err := dialEventsWS(t, wsURL(ts, "ticket="+tk), http.Header{"Origin": {"https://example.com"}})
+	if resp == nil {
+		t.Fatalf("dial: %v", err)
+	}
+	return resp.StatusCode
+}
+
+func sseStatus(t *testing.T, ts *httptest.Server, tk string) int {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", ts.URL+"/api/v1/events?ticket="+tk, nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+func TestTicketExpiredRefused(t *testing.T) {
+	clk := &clock{now: time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)}
+	_, ts := newEventsClued(t, nil, func(o *CluedOptions) { o.Tickets = tickets.Options{Now: clk.Now} })
+	tk := mintTicket(t, ts, tokenP1, "p1")
+	if got := dialStatus(t, ts, tk); got != http.StatusSwitchingProtocols {
+		t.Fatalf("fresh ticket: %d", got)
+	}
+	clk.Advance(tickets.DefaultTTL)
+	if got := dialStatus(t, ts, tk); got != http.StatusUnauthorized {
+		t.Errorf("expired ticket on /ws: %d, want 401", got)
+	}
+	if got := sseStatus(t, ts, tk); got != http.StatusUnauthorized {
+		t.Errorf("expired ticket on /api/v1/events: %d, want 401", got)
+	}
+}
+
+// A ticket rests on the token that minted it: revoked, the ticket stops
+// opening streams; short-lived, the ticket ends with it.
+func TestTicketFollowsMintingToken(t *testing.T) {
+	clk := &clock{now: time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)}
+	tf := auth.OpenTokenFile(filepath.Join(t.TempDir(), "tokens.json"))
+	tf.Now = clk.Now
+	raw, err := tf.Create("laptop", "acct-1", []string{"p1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := tf.CreateEnvironmentKey("env", "acct-1", []string{"p1"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ex, err := tf.Exchange(context.Background(), key, "c", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ts := newEventsClued(t, nil, func(o *CluedOptions) {
+		o.Tokens = tf
+		o.Tickets = tickets.Options{Now: clk.Now}
+	})
+
+	tk := mintTicket(t, ts, raw, "p1")
+	if got := dialStatus(t, ts, tk); got != http.StatusSwitchingProtocols {
+		t.Fatalf("before the revoke: %d", got)
+	}
+	if err := tf.Revoke("laptop"); err != nil {
+		t.Fatal(err)
+	}
+	if got := dialStatus(t, ts, tk); got != http.StatusUnauthorized {
+		t.Errorf("after the token was revoked: %d, want 401", got)
+	}
+
+	// The exchanged token expires in a minute; so does its ticket.
+	clk.Advance(59 * time.Minute)
+	status, env := call(t, ts, "POST", tickets.Path, "", ex.Token, "p1")
+	if status != http.StatusOK {
+		t.Fatalf("mint with the short-lived token: %d %+v", status, env.Error)
+	}
+	var res struct {
+		Ticket    string    `json:"ticket"`
+		ExpiresAt time.Time `json:"expires_at"`
+	}
+	if err := json.Unmarshal(env.Result, &res); err != nil || !res.ExpiresAt.Equal(ex.ExpiresAt) {
+		t.Fatalf("ticket expires %v (%v), want the token's %v", res.ExpiresAt, err, ex.ExpiresAt)
+	}
+	if got := dialStatus(t, ts, res.Ticket); got != http.StatusSwitchingProtocols {
+		t.Fatalf("short-lived ticket: %d", got)
+	}
+	clk.Advance(time.Minute)
+	if got := dialStatus(t, ts, res.Ticket); got != http.StatusUnauthorized {
+		t.Errorf("after the token expired: %d, want 401", got)
+	}
+}
+
+// A ticketed socket carries events only: every service operation, read or
+// write, is refused as forbidden and the socket stays open.
+func TestTicketedSocketIsEventOnly(t *testing.T) {
+	_, ts := newEventsClued(t, nil)
+	tk := mintTicket(t, ts, tokenStar, "p1")
+	ws, _, err := dialEventsWS(t, wsURL(ts, "ticket="+tk), http.Header{"Origin": {"https://example.com"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := planInput(t)
+	for i, op := range []string{
+		`{"id":%d,"op":"create","params":{"input":` + input + `}}`,
+		`{"id":%d,"op":"update","params":{"plan":"0001-aaa","content":"x"}}`,
+		`{"id":%d,"op":"list"}`,
+		`{"id":%d,"kind":"story","op":"get","params":{"story":"0001-aaa"}}`,
+		`{"id":%d,"op":"listTemplates"}`,
+	} {
+		wsSend(t, ws, fmt.Sprintf(op, i+1))
+		if f := evReply(t, ws, fmt.Sprint(i+1)); *f.OK || f.Error == nil || f.Error.Kind != "forbidden" {
+			t.Errorf("ticketed op %d: %s %+v, want forbidden", i+1, f.Result, f.Error)
+		}
+	}
+	for i, ok := range []string{
+		`{"id":20,"op":"ping"}`,
+		`{"id":21,"op":"subscribe","params":{"topics":["story"]}}`,
+		`{"id":22,"op":"subscribe","kind":"story"}`,
+		`{"id":23,"op":"unsubscribe","params":{"subscription":"s1"}}`,
+		`{"id":24,"op":"unsubscribe"}`,
+	} {
+		wsSend(t, ws, ok)
+		if f := evReply(t, ws, fmt.Sprint(20+i)); !*f.OK {
+			t.Errorf("ticketed %s: %+v", ok, f.Error)
+		}
+	}
+	// The bearer socket still runs operations.
+	bs, _, err := dialEventsWS(t, wsURL(ts, ""), bearerWS(tokenStar, "p1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsSend(t, bs, `{"id":1,"op":"list"}`)
+	if f := evReply(t, bs, "1"); !*f.OK {
+		t.Errorf("bearer list: %+v", f.Error)
+	}
+}
+
+// A ticketed account-scope subscription is confined to the ticket's
+// project: other projects are refused, and without projects it sees the
+// account's own and the shared events of that project only.
+func TestTicketedAccountScopeConfined(t *testing.T) {
+	c, ts := newEventsClued(t, nil)
+	tk := mintTicket(t, ts, tokenStar, "p1")
+	ws, _, err := dialEventsWS(t, wsURL(ts, "ticket="+tk), http.Header{"Origin": {"https://example.com"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, projects := range []string{`["p2"]`, `["p1","p2"]`} {
+		id := fmt.Sprint(i + 1)
+		wsSend(t, ws, `{"id":`+id+`,"op":"subscribe","params":{"topics":["story","session"],"scope":"account","projects":`+projects+`}}`)
+		if f := evReply(t, ws, id); *f.OK || f.Error == nil || f.Error.Kind != "forbidden" {
+			t.Fatalf("ticketed account subscribe naming %s: %+v, want forbidden", projects, f.Error)
+		}
+	}
+	wsSend(t, ws, `{"id":5,"op":"subscribe","params":{"topics":["story","session"],"scope":"account"}}`)
+	if f := evReply(t, ws, "5"); !*f.OK {
+		t.Fatalf("ticketed account subscribe: %+v", f.Error)
+	}
+	hub := c.Hub()
+	publish(t, hub, "cloud.clued.session.started", events.Route{Account: "acct-star", Project: "p2", Session: "s2"}, "own-p2")
+	publish(t, hub, "cloud.clued.story.updated", events.Route{Namespace: "ws__p2", Project: "p2"}, "shared-p2")
+	publish(t, hub, "cloud.clued.session.started", events.Route{Account: "acct-star", Project: "p1", Session: "s1"}, "own-p1")
+	publish(t, hub, "cloud.clued.story.updated", events.Route{Namespace: "ws__p1", Project: "p1"}, "shared-p1")
+	publish(t, hub, "cloud.clued.story.updated", events.Route{Namespace: "ws__p1", Project: "p1"}, "marker")
+	got := wsEventsUntil(t, ws, "marker")
+	if len(got) != 2 || got[0].Subject != "own-p1" || got[1].Subject != "shared-p1" {
+		t.Fatalf("events: %+v; want own-p1 and shared-p1 only", got)
+	}
+	// Naming the ticket's own project is allowed.
+	wsSend(t, ws, `{"id":6,"op":"subscribe","params":{"topics":["story"],"scope":"account","projects":["p1"]}}`)
+	if f := evReply(t, ws, "6"); !*f.OK {
+		t.Fatalf("ticketed account subscribe naming p1: %+v", f.Error)
+	}
+}
+
+// The resolver itself refuses, on a ticketed request, any project other
+// than the ticket's (whatever the transport did before calling it).
+func TestTicketedSharedRefusesOtherProjects(t *testing.T) {
+	c, _ := newEventsClued(t, nil)
+	star := auth.Principal{Name: "star", AccountID: "acct-star", Projects: []string{"*"}}
+	res := eventResolver{c}
+	bearer := auth.WithPrincipal(context.Background(), star)
+	if got, err := res.Shared(bearer, []string{"p1", "p2"}); err != nil || got["p2"] != "ws__p2" {
+		t.Fatalf("bearer Shared = %v, %v", got, err)
+	}
+	ticketed := context.WithValue(auth.WithTicket(bearer), ticketProjectKey{}, "p1")
+	if got, err := res.Shared(ticketed, []string{"p1"}); err != nil || got["p1"] != "ws__p1" {
+		t.Fatalf("ticketed Shared of its own project = %v, %v", got, err)
+	}
+	for _, projects := range [][]string{{"p2"}, {"p1", "p2"}} {
+		if _, err := res.Shared(ticketed, projects); !errors.Is(err, eventstream.ErrForbidden) {
+			t.Errorf("ticketed Shared %v = %v, want ErrForbidden", projects, err)
+		}
+	}
+	if _, err := res.Shared(auth.WithTicket(bearer), []string{"p1"}); !errors.Is(err, eventstream.ErrForbidden) {
+		t.Errorf("ticketed without a project: %v, want ErrForbidden", err)
 	}
 }

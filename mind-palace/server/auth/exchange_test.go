@@ -104,3 +104,57 @@ func TestEnvironmentKeyLimits(t *testing.T) {
 		t.Errorf("the default lifetime is %s", got)
 	}
 }
+
+// Current finds a token again by its identity: its projects as granted
+// now, nothing once it is revoked or expired, and Expires from the file.
+func TestTokenFileCurrent(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	f := auth.OpenTokenFile(filepath.Join(t.TempDir(), "tokens.json"))
+	f.Now = func() time.Time { return now }
+	var _ auth.Checker = f
+
+	raw, err := f.Create("laptop", "acct", []string{"a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, ok := f.Lookup(raw)
+	if !ok || !p.Expires.IsZero() {
+		t.Fatalf("lookup %+v %v", p, ok)
+	}
+	if err := f.Grant("laptop", "b"); err != nil {
+		t.Fatal(err)
+	}
+	cur, ok := f.Current(p)
+	if !ok || strings.Join(cur.Projects, ",") != "a,b" {
+		t.Fatalf("current after a grant: %+v %v", cur, ok)
+	}
+	if _, ok := f.Current(auth.Principal{Name: "laptop", AccountID: "other"}); ok {
+		t.Error("the name in another account matched")
+	}
+	if err := f.Revoke("laptop"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.Current(p); ok {
+		t.Error("a revoked token is current")
+	}
+
+	key, err := f.CreateEnvironmentKey("env", "acct", []string{"a"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ex, err := f.Exchange(context.Background(), key, "c", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep, ok := f.Lookup(ex.Token)
+	if !ok || !ep.Expires.Equal(now.Add(time.Hour)) {
+		t.Fatalf("exchanged principal %+v: Expires must be the token's", ep)
+	}
+	if _, ok := f.Current(auth.Principal{Name: "env", AccountID: "acct"}); ok {
+		t.Error("an environment key is current")
+	}
+	now = now.Add(time.Hour)
+	if _, ok := f.Current(ep); ok {
+		t.Error("an expired token is current")
+	}
+}

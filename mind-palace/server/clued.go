@@ -197,12 +197,14 @@ type CluedOptions struct {
 	// topic mode delivers from it, to the viewer the clued event resolver
 	// names (the principal's account, the request's project and its key).
 	Events events.Hub
-	// Tickets holds the event tickets minted at tickets.Path, which stand
-	// in for the bearer header on GET PathWS and GET /api/v1/events (a
-	// browser's WebSocket and EventSource cannot set one). Nil builds
-	// tickets.New(tickets.Options{}): 5 minutes, 20 live per principal,
-	// 10 000 in all.
-	Tickets *tickets.Store
+	// Tickets configures the store of the event tickets minted at
+	// tickets.Path, which stand in for the bearer header on GET PathWS and
+	// GET /api/v1/events (a browser's WebSocket and EventSource cannot set
+	// one). Zero values are the defaults: 5 minutes, 20 live per principal,
+	// 10 000 in all. When Check is nil and Tokens implements auth.Checker
+	// (the token file does), every redemption asks Tokens whether the
+	// minting token is still live and still allowed the ticket's project.
+	Tickets tickets.Options
 	// EventsRecheck is how often the shared projects of an account-scope
 	// subscription are resolved again (eventstream.DefaultRecheck, 60s,
 	// when zero); one the principal lost is revoked with stream.revoked.
@@ -281,10 +283,12 @@ func NewClued(opts CluedOptions) *Clued {
 	if opts.Events == nil {
 		opts.Events = events.NewHub(events.HubOptions{})
 	}
-	if opts.Tickets == nil {
-		opts.Tickets = tickets.New(tickets.Options{})
+	if opts.Tickets.Check == nil {
+		if checker, ok := opts.Tokens.(auth.Checker); ok {
+			opts.Tickets.Check = checker.Current
+		}
 	}
-	c := &Clued{opts: opts, palaces: NewPalaces(opts.Config, opts.Open), hub: opts.Events, tickets: opts.Tickets}
+	c := &Clued{opts: opts, palaces: NewPalaces(opts.Config, opts.Open), hub: opts.Events, tickets: tickets.New(opts.Tickets)}
 	c.palaces.OnOpen(func(key, project string, pal *service.Palace) func() {
 		return events.Bridge(pal.Bus(), c.hub, events.Route{Namespace: key, Project: project})
 	})

@@ -48,6 +48,13 @@ type Options struct {
 	Max int
 	// Now is the clock (time.Now).
 	Now func() time.Time
+	// Check, when set, is asked on every Redeem about the token that minted
+	// the ticket (by identity, never the raw token; auth.Checker.Current):
+	// it returns the token's principal as it is now, or false when the
+	// token is gone, revoked or expired. A false answer, or a token no
+	// longer allowed the ticket's project, drops the ticket. Nil checks
+	// nothing beyond the ticket's own expiry.
+	Check func(p auth.Principal) (auth.Principal, bool)
 }
 
 // Store holds the live tickets. It is safe for concurrent use.
@@ -87,7 +94,8 @@ func New(o Options) *Store {
 // name is unique within an account, not across accounts.
 func principalKey(p auth.Principal) string { return p.AccountID + "\x00" + p.Name }
 
-// Mint creates a ticket for p and project, valid until expires. Expired
+// Mint creates a ticket for p and project, valid until expires: TTL from
+// now, or p.Expires (the minting token's end) when that comes first. Expired
 // tickets are pruned first; ErrFull when p already holds PerPrincipal live
 // tickets or the store holds Max. The caller has checked that p may open
 // project.
@@ -108,32 +116,51 @@ func (s *Store) Mint(p auth.Principal, project string) (string, time.Time, error
 	}
 	p.Projects = slices.Clone(p.Projects)
 	expires := now.Add(s.o.TTL)
+	if !p.Expires.IsZero() && p.Expires.Before(expires) {
+		expires = p.Expires
+	}
 	s.byID[t] = ticket{principal: p, project: project, expires: expires, owner: key}
 	s.per[key]++
 	return t, expires, nil
 }
 
 // Redeem returns the principal and project a live ticket was minted for;
-// it may be redeemed any number of times until it expires. An unknown or
-// expired ticket reports false (and an expired one is dropped).
+// it may be redeemed any number of times until it expires. With Check set
+// the principal is the minting token's as it is now. An unknown or expired
+// ticket, or one whose token Check refuses or no longer allows the
+// project, reports false (and the latter two are dropped).
 func (s *Store) Redeem(t string) (auth.Principal, string, bool) {
 	if t == "" {
 		return auth.Principal{}, "", false
 	}
 	now := s.o.Now()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	tk, ok := s.byID[t]
-	if !ok {
-		return auth.Principal{}, "", false
-	}
-	if !now.Before(tk.expires) {
+	if ok && !now.Before(tk.expires) {
 		s.dropLocked(t, tk)
+		ok = false
+	}
+	s.mu.Unlock()
+	if !ok {
 		return auth.Principal{}, "", false
 	}
 	p := tk.principal
 	p.Projects = slices.Clone(p.Projects)
-	return p, tk.project, true
+	if s.o.Check == nil {
+		return p, tk.project, true
+	}
+	// The check may read a token file: run it outside the store's lock.
+	cur, live := s.o.Check(p)
+	if !live || !auth.AllowProject(cur, tk.project) {
+		s.mu.Lock()
+		if held, ok := s.byID[t]; ok && held.expires.Equal(tk.expires) {
+			s.dropLocked(t, held)
+		}
+		s.mu.Unlock()
+		return auth.Principal{}, "", false
+	}
+	cur.Projects = slices.Clone(cur.Projects)
+	return cur, tk.project, true
 }
 
 // Len is the number of tickets held, expired ones not yet pruned included.

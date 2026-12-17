@@ -7,6 +7,7 @@ package eventstream
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/events"
+	"github.com/robbiebyrd/clued/mind-palace/server/auth"
 )
 
 // DefaultRecheck is how often Recheck asks the resolver again.
@@ -73,6 +75,29 @@ func (f ViewerFunc) Viewer(r *http.Request) (events.Viewer, error) { return f(r)
 // Shared implements Resolver.
 func (ViewerFunc) Shared(ctx context.Context, projects []string) (map[string]string, error) {
 	return Default{}.Shared(ctx, projects)
+}
+
+// ConfineTicketed confines an account-scope selector of a request
+// authenticated by an event ticket (auth.Ticketed(ctx)) to the viewer's
+// project, the ticket's own: Projects naming any other project is an error
+// wrapping ErrForbidden, and no Projects becomes exactly that project, so
+// the selector sees the account's own and the shared events of it alone.
+// Other requests and project scope are left as they are. A transport calls
+// it before Resolver.Shared.
+func ConfineTicketed(ctx context.Context, v events.Viewer, sel *events.Selector) error {
+	if !auth.Ticketed(ctx) || sel.Scope != events.ScopeAccount {
+		return nil
+	}
+	if v.Project == "" {
+		return fmt.Errorf("%w: a ticketed connection has no project", ErrForbidden)
+	}
+	for _, p := range sel.Projects {
+		if p != v.Project {
+			return fmt.Errorf("%w: %q: the ticket is for project %q only", ErrForbidden, p, v.Project)
+		}
+	}
+	sel.Projects = []string{v.Project}
+	return nil
 }
 
 // MaxFailedRounds is how many consecutive rounds in which the resolver

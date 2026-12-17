@@ -270,6 +270,12 @@ func (cn *conn) handle(ctx context.Context, req Request) Response {
 		resp.OK, resp.Result = true, state
 		return resp
 	}
+	// A connection opened with an event ticket carries events only: the
+	// ticket is not the bearer token, and any origin may hold one.
+	if auth.Ticketed(cn.r.Context()) {
+		resp.Error = &service.Error{Kind: kindForbidden, Message: "a ticketed connection carries events only (ping, subscribe, unsubscribe); use the bearer token for operations"}
+		return resp
+	}
 	k := req.Kind
 	if k == "" {
 		k = kind.Plan

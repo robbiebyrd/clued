@@ -109,13 +109,28 @@ func (c *Clued) ticketGate(ticketed, authed http.Handler) http.Handler {
 		}
 		q.Del(TicketQuery)
 		q.Del(ProjectQuery)
-		r2 := r.Clone(auth.WithTicket(auth.WithPrincipal(r.Context(), p)))
+		ctx := context.WithValue(auth.WithTicket(auth.WithPrincipal(r.Context(), p)), ticketProjectKey{}, project)
+		r2 := r.Clone(ctx)
 		r2.URL.RawQuery = q.Encode()
 		r2.URL.RawPath = "" // route on the path this gate checked
 		r2.Header.Del("Authorization")
 		r2.Header.Set(ProjectHeader, project)
 		ticketed.ServeHTTP(w, r2)
 	})
+}
+
+// ticketProjectKey carries the project of the ticket a request was
+// authenticated by (set by ticketGate only).
+type ticketProjectKey struct{}
+
+// ticketProject returns the project of the request's ticket; false for a
+// request authenticated by a bearer header.
+func ticketProject(ctx context.Context) (string, bool) {
+	if !auth.Ticketed(ctx) {
+		return "", false
+	}
+	p, ok := ctx.Value(ticketProjectKey{}).(string)
+	return p, ok && p != ""
 }
 
 // eventResolver is the clued server's eventstream.Resolver for the
@@ -130,6 +145,9 @@ func (er eventResolver) Viewer(r *http.Request) (events.Viewer, error) {
 		return events.Viewer{}, eventstream.ErrForbidden
 	}
 	project := RequestProject(r)
+	if tp, ok := ticketProject(r.Context()); ok {
+		project = tp
+	}
 	ns, err := er.c.projectKey(r.Context(), p, project)
 	if err != nil {
 		return events.Viewer{}, accessErr(project, err)
@@ -141,14 +159,19 @@ func (er eventResolver) Viewer(r *http.Request) (events.Viewer, error) {
 // request to it is checked (slug, token projects, NamespaceCtx) and maps
 // it to its key; one that fails refuses them all. A project the principal
 // may not open is an error wrapping eventstream.ErrForbidden (revoked at
-// once by the recheck); any other failure is transient.
+// once by the recheck); any other failure is transient. A request
+// authenticated by a ticket may name the ticket's project only.
 func (er eventResolver) Shared(ctx context.Context, projects []string) (map[string]string, error) {
 	p, ok := auth.FromContext(ctx)
-	if !ok {
+	if !ok || (auth.Ticketed(ctx) && !hasTicketProject(ctx)) {
 		return nil, eventstream.ErrForbidden
 	}
+	tp, ticketed := ticketProject(ctx)
 	out := make(map[string]string, len(projects))
 	for _, slug := range projects {
+		if ticketed && slug != tp {
+			return nil, fmt.Errorf("%w: %q: the ticket is for project %q only", eventstream.ErrForbidden, slug, tp)
+		}
 		ns, err := er.c.projectKey(ctx, p, slug)
 		if err != nil {
 			return nil, accessErr(slug, err)
@@ -156,6 +179,11 @@ func (er eventResolver) Shared(ctx context.Context, projects []string) (map[stri
 		out[slug] = ns
 	}
 	return out, nil
+}
+
+func hasTicketProject(ctx context.Context) bool {
+	_, ok := ticketProject(ctx)
+	return ok
 }
 
 // accessErr wraps eventstream.ErrForbidden for a refusal (a slug that is

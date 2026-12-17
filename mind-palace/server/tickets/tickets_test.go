@@ -140,3 +140,74 @@ func TestFullTotal(t *testing.T) {
 		t.Fatalf("after expiry: %v", err)
 	}
 }
+
+// A ticket never outlives the token that minted it.
+func TestExpiryCappedAtToken(t *testing.T) {
+	s, clk := newStore(Options{})
+	short := alice
+	short.Expires = clk.Now().Add(time.Minute)
+	tk, exp, err := s.Mint(short, "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !exp.Equal(short.Expires) {
+		t.Errorf("expires %v, want the token's %v", exp, short.Expires)
+	}
+	clk.Advance(time.Minute - time.Nanosecond)
+	if _, _, ok := s.Redeem(tk); !ok {
+		t.Fatal("refused before the token expires")
+	}
+	clk.Advance(time.Nanosecond)
+	if _, _, ok := s.Redeem(tk); ok {
+		t.Fatal("redeemed after the minting token expired")
+	}
+	// A token living longer than the TTL keeps the TTL.
+	long := alice
+	long.Expires = clk.Now().Add(time.Hour)
+	if _, exp, err := s.Mint(long, "p1"); err != nil || !exp.Equal(clk.Now().Add(DefaultTTL)) {
+		t.Errorf("long-lived token: expires %v, %v", exp, err)
+	}
+}
+
+// Every Redeem asks Check about the minting token: a revoked one ends the
+// ticket (dropped), a narrowed one is what Redeem returns.
+func TestRedeemRechecksToken(t *testing.T) {
+	var mu sync.Mutex
+	live := map[string][]string{"laptop": {"p1", "p2"}}
+	s, _ := newStore(Options{Check: func(p auth.Principal) (auth.Principal, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		projects, ok := live[p.Name]
+		if !ok {
+			return auth.Principal{}, false
+		}
+		p.Projects = append([]string(nil), projects...)
+		return p, true
+	}})
+	tk, _, err := s.Mint(alice, "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, project, ok := s.Redeem(tk); !ok || project != "p1" || len(p.Projects) != 2 {
+		t.Fatalf("redeem: %+v %q %v; want the token's current projects", p, project, ok)
+	}
+	mu.Lock()
+	live["laptop"] = []string{"p2"}
+	mu.Unlock()
+	if _, _, ok := s.Redeem(tk); ok {
+		t.Fatal("redeemed after the token lost the ticket's project")
+	}
+	tk, _, err = s.Mint(alice, "p2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	delete(live, "laptop")
+	mu.Unlock()
+	if _, _, ok := s.Redeem(tk); ok {
+		t.Fatal("redeemed after the token was revoked")
+	}
+	if n := s.Len(); n != 0 {
+		t.Errorf("%d tickets held; a ticket whose token is gone is dropped", n)
+	}
+}
