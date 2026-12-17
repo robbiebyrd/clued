@@ -68,7 +68,11 @@ func none(t *testing.T, s *events.Stream) {
 
 func put(t *testing.T, st code.Store, id, owner string) {
 	t.Helper()
-	if err := st.PutWorktree(context.Background(), code.Worktree{ID: id, Owner: owner, Refs: []string{"main"}, DefaultBranch: "main"}); err != nil {
+	src := ""
+	if owner == "" && id == gh {
+		src = code.SourceGitHub
+	}
+	if err := st.PutWorktree(context.Background(), code.Worktree{ID: id, Owner: owner, Source: src, Refs: []string{"main"}, DefaultBranch: "main"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -253,4 +257,29 @@ func TestClientWorktreeWithoutOwnerIsNotPublished(t *testing.T) {
 	st := Wrap(memcode.New(), h, route)
 	put(t, st, wt, "")
 	none(t, s)
+}
+
+// A client can name its worktree gh_<n>; that must not share its events.
+func TestClientGhNamedWorktreeStaysPrivate(t *testing.T) {
+	h := newHub()
+	owner, other := sub(t, h, "alice"), sub(t, h, "bob")
+	st := Wrap(memcode.New(), h, route)
+	ctx := context.Background()
+	const id = "gh_999"
+	put(t, st, id, "alice")
+	if _, err := st.Commit(ctx, code.Change{Owner: "alice", Worktree: id, Ref: "main", Upserts: upserts(1)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RemoveRef(ctx, id, "main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RemoveWorktree(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{"worktree_updated", "committed", "ref_removed", "worktree_removed"} {
+		if e := next(t, owner); e.Type != "cloud.clued.code."+w {
+			t.Fatalf("owner got %s, want %s", e.Type, w)
+		}
+	}
+	none(t, other)
 }
