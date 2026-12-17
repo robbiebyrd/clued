@@ -136,38 +136,69 @@ It prints `clued: hooks are registered by the plugin (hooks/hooks.json); no
 clued hook in <path>` or `clued: mirrored the plugin's hooks into <path>
 through <launcher>` (nothing with `--quiet`) and exits 0.
 
+Every write to `settings.json` (`register-hooks`, `otlp-settings`,
+`uninstall`) goes through `hooks/lib/settings.sh`: a symlinked file is
+written through to its target (the link stays), the file keeps its mode,
+nothing is written when the result is unchanged, and a file `jq` cannot
+parse is left as it was with no temp file behind.
+
 `hooks/otlp-settings [--on | --off | --keep] [--quiet]` needs `jq` and edits
 the `env` block of the same `settings.json`, leaving every other entry
 alone; it points Claude Code's own OpenTelemetry export at the daemon's OTLP
-receiver (section 4.1, section 7.10), which takes it over HTTPS only:
+receiver (section 4.1, section 7.10), which takes it over HTTPS only. A
+value is the daemon's endpoint when it is `http://` on `port` or `https://`
+on `otlpPort`, on `127.0.0.1`, `localhost` or `[::1]`, with or without
+`/v1/logs`; a CA variable is clued's when its path, lower-cased with `\`
+as `/`, ends in `/.claude/plugins/data/clued/otlp-tls/ca.pem` (so Windows
+forms match too). `otlpPort` equal to `port` is read as the binary reads
+it (section 11.1).
 
-- `--on` (what `/clued-setup` runs) runs `scripts/clued session otlp-env`
-  (section 8; it makes the receiver's certificate) and sets
-  `CLAUDE_CODE_ENABLE_TELEMETRY=1`, `OTEL_LOGS_EXPORTER=otlp`,
-  `OTEL_EXPORTER_OTLP_PROTOCOL=http/json` (an `http/protobuf` already set
-  is kept), `OTEL_EXPORTER_OTLP_ENDPOINT=https://127.0.0.1:<otlpPort>`, and
-  `NODE_EXTRA_CA_CERTS` and `OTEL_EXPORTER_OTLP_CERTIFICATE` to the CA
-  (`<config dir>/otlp-tls/ca.pem`, an absolute path); an
-  `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` at the daemon's plain port is removed.
-  A `NODE_EXTRA_CA_CERTS` that already names another file, in `settings.json`
-  or in its own environment (Claude Code's), is kept: Node reads one extra
-  CA file, and replacing a proxy's CA would break Claude Code's API
-  traffic. It then prints on stderr the `cat <ca> >> <file>` that adds the
-  clued CA to that file; until then the export fails its handshake and
-  nothing is sent. It exits 1 when the certificate cannot be made.
-- `--off` (what `hooks/uninstall` runs) removes the endpoint when it is the
-  daemon's (HTTPS on `otlpPort` or plain on `port`, on `127.0.0.1`,
-  `localhost` or `[::1]`) together with `OTEL_LOGS_EXPORTER`,
-  `OTEL_EXPORTER_OTLP_PROTOCOL` and `CLAUDE_CODE_ENABLE_TELEMETRY`, a logs
-  endpoint that is the daemon's, and the two CA variables when they name
-  clued's CA; an empty `env` is dropped.
+- `--on` (what `/clued-setup` runs; refused in remote mode, exit 1) runs
+  `scripts/clued session otlp-env` (section 8; it makes the receiver's
+  certificate), then:
+  - when `OTEL_EXPORTER_OTLP_ENDPOINT` is unset or the daemon's, sets it to
+    `https://127.0.0.1:<otlpPort>`, `OTEL_EXPORTER_OTLP_PROTOCOL` to
+    `http/json` (an `http/protobuf` is kept), `OTEL_EXPORTER_OTLP_CERTIFICATE`
+    to the CA (unless it names another file) and removes a logs endpoint
+    that is the daemon's;
+  - next to a collector of the user's own in `OTEL_EXPORTER_OTLP_ENDPOINT`,
+    leaves it and routes the logs alone:
+    `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=https://127.0.0.1:<otlpPort>/v1/logs`,
+    `OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE` (so the user's gRPC collector is
+    not pinned to the clued CA) and, when the protocol in force is not
+    HTTP, `OTEL_EXPORTER_OTLP_LOGS_PROTOCOL=http/json`. A logs endpoint of
+    the user's own is not replaced: `--on` says so and exits 1;
+  - sets `CLAUDE_CODE_ENABLE_TELEMETRY=1` and adds `otlp` to
+    `OTEL_LOGS_EXPORTER` (unset or `none` becomes `otlp`; `console` becomes
+    `console,otlp`);
+  - sets `NODE_EXTRA_CA_CERTS` to the CA (an absolute path) unless it
+    already names another file, in `settings.json` or in its own
+    environment (Claude Code's): Node reads one extra CA file, and
+    replacing a proxy's CA would break Claude Code's API traffic. It then
+    prints on stderr the `cat <ca> >> <file>` that adds the clued CA to that
+    file, and `check-setup` repeats it at each session start (section 2.4);
+    until then the export fails its handshake and nothing is sent.
+  Each key it changed is recorded, with the value it replaced, in
+  `<config dir>/otlp-settings.json` (`0600`). It exits 1 when the
+  certificate cannot be made or `settings.json` is not valid JSON.
+- `--off` (what `hooks/uninstall` runs) puts back each recorded key whose
+  value is still the one `--on` wrote (the value it replaced, or no key),
+  leaves a key the user changed since, removes every endpoint that is the
+  daemon's and every CA variable that is clued's, whoever wrote them, drops
+  an empty `env` and deletes the record.
 - `--keep` (the default; `register-hooks` runs it at every session start)
   changes nothing unless `OTEL_EXPORTER_OTLP_ENDPOINT` or
-  `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` is at the daemon's plain port
-  (`http://127.0.0.1|localhost|[::1]:<port>`, the setting the docs gave
-  before the receiver had TLS): it then does what `--on` does and says so
-  on stderr, or, when the certificate cannot be made, removes those
-  endpoints (nothing is exported until `/clued-setup` runs again).
+  `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` is at the daemon's plain port (the
+  setting the docs gave before the receiver had TLS). That key alone moves
+  to the HTTPS receiver (a logs endpoint keeps `/v1/logs`), and
+  `NODE_EXTRA_CA_CERTS` and the matching certificate variable
+  (`OTEL_EXPORTER_OTLP_CERTIFICATE` for the generic endpoint,
+  `OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE` for a logs endpoint alone) are
+  added under the rules above; every other key stays as the user set it.
+  The stale key is only removed when telemetry is off
+  (`CLAUDE_CODE_ENABLE_TELEMETRY` `0`, `false`, `no` or `off`, or
+  `OTEL_LOGS_EXPORTER=none`), in remote mode (no daemon runs), or when the
+  certificate cannot be made. Either way it says so on stderr.
 
 Changes reach Claude Code at the next session start. Exit 0 otherwise.
 `scripts/verify-prime.sh [--claude <bin>] [--repo <dir>] [--keep]` runs real
@@ -271,7 +302,11 @@ cannot be located, and in remote mode the result of `scripts/clued --compact ses
 whoami`: a rejected token, an unreachable server (events keep buffering in
 the WAL) or a token whose `projects` list covers neither `*` nor this
 repository's project slug (section 7.2), with the `server token grant`
-command to fix it.
+command to fix it. In local mode, when `settings.json` sends Claude Code's
+telemetry to the daemon (a certificate variable names clued's CA) and
+`NODE_EXTRA_CA_CERTS` (in `settings.json`, else in the environment) names
+another file that does not hold the clued CA, it says the telemetry is not
+sent and prints the `cat <ca> >> <file>` that fixes it.
 
 ### 2.5 `hooks/remove-remember-listener` and `hooks/uninstall`
 
@@ -557,7 +592,12 @@ prints a message starting `clued: mind-palace binary not found for
   is never reused. Claude Code trusts the CA alone through
   `NODE_EXTRA_CA_CERTS` (`hooks/otlp-settings`, section 2.1), so a process
   that holds the port without the key fails the exporter's handshake and
-  receives no record. Held by another process, the receiver's port is
+  receives no record. A CA or certificate another process made again on
+  disk (`session otlp-env` after finding the CA key unusable) is taken up
+  by the running receiver within a minute (the files' identity, size and
+  time are compared at a handshake). On Windows there are no file modes or
+  owners to check and no lock: the keys rely on the profile folder's
+  permissions. Held by another process, the receiver's port is
   tried again every 30 seconds (`X-Clued-Otlp: unavailable`, a warning in
   the log); a certificate that cannot be made ready turns the receiver off
   (`X-Clued-Otlp: off`, an error in the log naming the cause). Neither
@@ -3330,7 +3370,7 @@ the environment:
 | `mongoUrl` | `CLUED_MONGO_URL` | `mongodb://localhost:27018` | the local store |
 | `dbName` | `CLUED_DB_NAME` | `claude_sessions` | its database |
 | `port` | `CLUED_PORT` | `8085` | the daemon's loopback port (the event routes, health; capture data only on Windows; OTLP is refused there) |
-| `otlpPort` | `CLUED_OTLP_PORT` | `8087` | the daemon's OTLP receiver, HTTPS on `127.0.0.1` with the certificate under `<config dir>/otlp-tls/` (section 4.1); an invalid value means the default |
+| `otlpPort` | `CLUED_OTLP_PORT` | `8087` | the daemon's OTLP receiver, HTTPS on `127.0.0.1` with the certificate under `<config dir>/otlp-tls/` (section 4.1); an invalid value means the default, and a value equal to `port` means 8087 (8088 when `port` is 8087), with a warning |
 | `socketPath` | `CLUED_SOCKET_PATH` | `<config dir>/daemon.sock` | the daemon's Unix socket, where local clients send capture data and read the event stream (section 4.1): an absolute path or `~/…` (a relative one is ignored with a warning, for the default) in a folder of its own that is already `0700` and the user's (only the default config folder is tightened); ignored on Windows |
 | `projectsDir` | `CLUED_PROJECTS_DIR` | `~/.claude/projects` | where transcripts live |
 | `fileHistoryDir` | `CLUED_FILE_HISTORY_DIR` | `~/.claude/file-history` | file-history backups |

@@ -707,15 +707,29 @@ receiver runs; otherwise:
   (a symlink, a file of another user's, or a folder it cannot write).
   Remove `otlp-tls/` after checking what is there, and restart the daemon.
 - A settings line `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:8085` (from
-  older docs) is moved to HTTPS at the next session start; the daemon's
-  plain port answers such an export with `403` and logs `refused an OTLP
-  export over plain HTTP`. One set in your shell or a project's settings is
-  not edited: remove it there, since it reaches whoever holds port 8085
-  while the daemon is down.
+  older docs; also `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=…:8085/v1/logs`) is
+  moved to HTTPS at the next session start: that key alone changes (a logs
+  endpoint keeps `/v1/logs`) and the CA variables are added; your other
+  telemetry settings stay as they are. With telemetry off
+  (`CLAUDE_CODE_ENABLE_TELEMETRY=0` or `OTEL_LOGS_EXPORTER=none`), in remote
+  mode, or when the certificate cannot be made, the stale line is only
+  removed. The daemon's plain port answers such an export with `403` and
+  logs `refused an OTLP export over plain HTTP`. One set in your shell or a
+  project's settings is not edited: remove it there, since it reaches
+  whoever holds port 8085 while the daemon is down.
+- With a collector of your own in `OTEL_EXPORTER_OTLP_ENDPOINT`,
+  `otlp-settings --on` leaves it and sends only the logs to the daemon
+  (`OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`); a logs endpoint of your own is never
+  replaced (`--on` says so and changes nothing). `--off` puts back what
+  `--on` replaced, as recorded in
+  `~/.claude/plugins/data/clued/otlp-settings.json`.
 - `NODE_EXTRA_CA_CERTS` already naming another file (a proxy's CA) is kept,
   since Claude Code reads one such file: add the clued CA to it as
   `otlp-settings` prints (`cat …/otlp-tls/ca.pem >> <your file>`). Until
-  then the export fails its handshake, and nothing is sent.
+  then the export fails its handshake, and nothing is sent; the session
+  start notice repeats the command while the file lacks the CA.
+- On Windows the CA key is protected only by your profile folder's
+  permissions: there are no file modes or owners to check.
 
 ## Live events
 

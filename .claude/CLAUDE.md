@@ -11,7 +11,7 @@ released on its own (see Build and test).
 
 | Path | What it is |
 |---|---|
-| `hooks/hooks.json`, `hooks/` | The plugin's hook registrations (the only ones: Claude Code loads `hooks/hooks.json`, never a root `hooks.json`) and the bash hooks (`event-relay`, `session-start`, `check-setup`, `register-hooks`, `otlp-settings`, `remove-remember-listener`, `uninstall`) |
+| `hooks/hooks.json`, `hooks/` | The plugin's hook registrations (the only ones: Claude Code loads `hooks/hooks.json`, never a root `hooks.json`) and the bash hooks (`event-relay`, `session-start`, `check-setup`, `register-hooks`, `otlp-settings`, `remove-remember-listener`, `uninstall`; `lib/settings.sh`, the settings.json write they share) |
 | `scripts/eval-codesearch.sh` | Manual, paid run of the code graph evaluation (`eval/codesearch`) in headless `claude -p` sessions per arm; `--verify-only` checks the ground truth without sessions |
 | `scripts/verify-prime.sh` | Manual check, on each release, that the prime report reaches the model once with the plugin's hooks, the settings mirror, an upgrade and a resume (real `claude -p` sessions; `plugin/verify_prime_test.go` runs it only with `CLUED_VERIFY_PRIME=1`) |
 | `scripts/clued` | Shim that locates `mind-palace` (dev checkout via `devRepoPath`, then the release pinned by `.claude-plugin/plugin.json`'s `version`, downloaded once into `~/.claude/plugins/data/clued/bin/releases/v<version>/`, then PATH, then `~/.claude/plugins/data/clued/bin/mind-palace`); `--locate` prints the choice |
@@ -178,9 +178,15 @@ Use port `27017` for a local `mongod` (what CI's service container uses) or
   `hooks/hooks.json` through the launcher
   `${CLAUDE_PLUGIN_DATA:-~/.claude/plugins/data/clued}/bin/clued-hook`
   (which reads `plugin-root`, so a moved plugin root does not strand it),
-  for setups where the plugin's hooks are not loaded. The status line is
-  the one clued entry settings keep. See README "Where the hooks are
-  registered" and anthropics/claude-code#16538.
+  for setups where the plugin's hooks are not loaded. Otherwise settings
+  keep two kinds of clued entries: the status line, and the `env` keys
+  `hooks/otlp-settings` writes for Claude Code's telemetry to the daemon
+  (an HTTPS endpoint and clued's CA; what `--on` changed is recorded in
+  `<config dir>/otlp-settings.json` so `--off` puts it back, and a key the
+  user set is never overwritten). Every settings write goes through
+  `hooks/lib/settings.sh` (mode kept, symlink written through, nothing
+  left on a jq failure). See README "Where the hooks are registered" and
+  anthropics/claude-code#16538.
 - Paths that come from hook requests are validated inline with
   `filepath.IsLocal` / `filepath.Clean` + prefix checks (CodeQL needs to see
   the guard at the point of use).
