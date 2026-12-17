@@ -452,3 +452,13 @@ func TestTopicParamsErrorNamesTopicMode(t *testing.T) {
 		t.Errorf("topic-mode decode error: %+v", f.Error)
 	}
 }
+
+func TestLegacyDecodeErrorKeepsLegacyMessage(t *testing.T) {
+	e := dialHub(t, Options{})
+	send(t, e.c, `{"id":1,"op":"subscribe","params":{"kind":"topics","ids":"x"}}`)
+	f := trecv(t, e.c)
+	want := `params must be {"kind"?: ..., "ids"?: [...]}`
+	if f.Error == nil || f.Error.Message != want {
+		t.Errorf("legacy decode error: %+v", f.Error)
+	}
+}

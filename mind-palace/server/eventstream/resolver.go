@@ -81,14 +81,14 @@ func (ViewerFunc) Shared(ctx context.Context, projects []string) (map[string]str
 const MaxFailedRounds = 3
 
 // Recheck, every d (DefaultRecheck when d <= 0) until ctx ends, asks res
-// about each shared project any of the selectors sels returns still holds
-// and calls s.Revoke for one the viewer no longer may see, whose namespace
-// changed, or for which the resolver failed MaxFailedRounds rounds in a row.
-// Stream.Revoke does nothing when no selector holds the project any more,
-// so a project already revoked costs nothing, and one granted and
-// subscribed again is checked afresh. sels is called from this goroutine
-// only and must be safe to call concurrently with the caller's own use.
-func Recheck(ctx context.Context, s *events.Stream, sels func() []events.Selector, res Resolver, every time.Duration) {
+// about each shared project the stream's selectors still hold (read from
+// the hub with Stream.Shared) and calls s.Revoke for one the viewer no
+// longer may see, whose namespace differs from what any selector holds, or
+// for which the resolver failed MaxFailedRounds rounds in a row. Revoke is
+// per project. Stream.Revoke does nothing when no selector holds the
+// project any more, so a project already revoked costs nothing, and one
+// granted and subscribed again is checked afresh.
+func Recheck(ctx context.Context, s *events.Stream, res Resolver, every time.Duration) {
 	if every <= 0 {
 		every = DefaultRecheck
 	}
@@ -100,17 +100,22 @@ func Recheck(ctx context.Context, s *events.Stream, sels func() []events.Selecto
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			CheckOnce(ctx, s, sels(), res, fails)
+			CheckOnce(ctx, s, res, fails)
 		}
 	}
 }
 
 // CheckOnce is one round of Recheck; fails counts the consecutive failed
 // rounds per project across rounds.
-func CheckOnce(ctx context.Context, s *events.Stream, sels []events.Selector, res Resolver, fails map[string]int) {
-	held := map[string]string{}
-	for _, sel := range sels {
-		maps.Copy(held, sel.Shared)
+func CheckOnce(ctx context.Context, s *events.Stream, res Resolver, fails map[string]int) {
+	held := map[string]map[string]bool{} // project -> namespaces held by some selector
+	for _, shared := range s.Shared() {
+		for p, ns := range shared {
+			if held[p] == nil {
+				held[p] = map[string]bool{}
+			}
+			held[p][ns] = true
+		}
 	}
 	for p := range fails {
 		if _, ok := held[p]; !ok {
@@ -123,7 +128,7 @@ func CheckOnce(ctx context.Context, s *events.Stream, sels []events.Selector, re
 		}
 		got, err := res.Shared(ctx, []string{p})
 		switch {
-		case err == nil && got[p] == held[p]:
+		case err == nil && len(held[p]) == 1 && held[p][got[p]]:
 			delete(fails, p)
 		case err == nil || errors.Is(err, ErrForbidden):
 			delete(fails, p)

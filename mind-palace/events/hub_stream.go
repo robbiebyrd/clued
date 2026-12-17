@@ -202,6 +202,22 @@ func (s *Stream) Revoke(project string) {
 	s.pushControl(control{typ: TypeStreamRevoked, subject: project, data: revokedData{Project: project}}, false)
 }
 
+// Shared returns, per selector id, a copy of the selector's current Shared
+// map (selectors with none are left out), read under the hub's lock. It is
+// the live state: Revoke has removed what it revoked. A transport rechecks
+// access against it, not against its own copy of what it passed to Add.
+func (s *Stream) Shared() map[string]map[string]string {
+	s.h.mu.Lock()
+	defer s.h.mu.Unlock()
+	out := map[string]map[string]string{}
+	for id, st := range s.sels {
+		if len(st.sel.Shared) > 0 {
+			out[id] = maps.Clone(st.sel.Shared)
+		}
+	}
+	return out
+}
+
 // Last is a position this stream is complete through: every event with a
 // seq up to it that the stream will send has been received from C (or
 // reported by a gap). It may trail the last event received by a moment and

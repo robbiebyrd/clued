@@ -93,10 +93,10 @@ func TestCheckOnceRevokesAndRevokesAgain(t *testing.T) {
 	}
 	res := &fakeRes{ns: map[string]string{"x": "nx", "y": "ny"}}
 	fails := map[string]int{}
-	CheckOnce(context.Background(), s, []events.Selector{sel}, res, fails)
+	CheckOnce(context.Background(), s, res, fails)
 	res.set("x", "")
 	res.set("y", "other") // namespace changed
-	CheckOnce(context.Background(), s, []events.Selector{sel}, res, fails)
+	CheckOnce(context.Background(), s, res, fails)
 	nextRevoked(t, s, "x")
 	nextRevoked(t, s, "y")
 
@@ -107,12 +107,12 @@ func TestCheckOnceRevokesAndRevokesAgain(t *testing.T) {
 	if _, err := s.Add(sel2, nil); err != nil {
 		t.Fatal(err)
 	}
-	CheckOnce(context.Background(), s, []events.Selector{sel2}, res, fails)
+	CheckOnce(context.Background(), s, res, fails)
 	res.set("x", "")
-	CheckOnce(context.Background(), s, []events.Selector{sel, sel2}, res, fails)
+	CheckOnce(context.Background(), s, res, fails)
 	nextRevoked(t, s, "x")
 	// Nothing is left to revoke: a further round sends nothing.
-	CheckOnce(context.Background(), s, []events.Selector{sel, sel2}, res, fails)
+	CheckOnce(context.Background(), s, res, fails)
 	select {
 	case e := <-s.C:
 		t.Errorf("unexpected %s %s", e.Type, e.Subject)
@@ -130,7 +130,7 @@ func TestCheckOnceTransientErrorsRevokeAfterBound(t *testing.T) {
 	}
 	res := &fakeRes{ns: map[string]string{"x": "nx"}}
 	fails := map[string]int{}
-	run := func() { CheckOnce(context.Background(), s, []events.Selector{sel}, res, fails) }
+	run := func() { CheckOnce(context.Background(), s, res, fails) }
 	res.err = errors.New("down")
 	for range MaxFailedRounds - 1 {
 		run()
@@ -157,7 +157,7 @@ func TestRecheckStopsWithContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		Recheck(ctx, s, func() []events.Selector { return nil }, Default{}, time.Hour)
+		Recheck(ctx, s, Default{}, time.Hour)
 		close(done)
 	}()
 	cancel()
@@ -169,3 +169,31 @@ func TestRecheckStopsWithContext(t *testing.T) {
 }
 
 func (f *fakeRes) Viewer(*http.Request) (events.Viewer, error) { return events.Viewer{}, nil }
+
+func TestCheckOnceTwoSelectorsDisagreeingNamespaces(t *testing.T) {
+	hub := events.NewHub(events.HubOptions{Epoch: "e"})
+	s := hub.Subscribe(events.Viewer{Account: "a", Project: "p"})
+	defer s.Close()
+	for _, ns := range []string{"n1", "n2"} {
+		if _, err := s.Add(sharedSel(map[string]string{"p": ns}), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res := &fakeRes{ns: map[string]string{"p": "n2"}}
+	fails := map[string]int{}
+	CheckOnce(context.Background(), s, res, fails)
+	nextRevoked(t, s, "p")
+	if len(s.Shared()) != 0 {
+		t.Errorf("Shared after revoke: %v", s.Shared())
+	}
+	// Subscribed again with the namespace the resolver now answers: kept.
+	if _, err := s.Add(sharedSel(map[string]string{"p": "n2"}), nil); err != nil {
+		t.Fatal(err)
+	}
+	CheckOnce(context.Background(), s, res, fails)
+	select {
+	case e := <-s.C:
+		t.Errorf("unexpected %s %s", e.Type, e.Subject)
+	default:
+	}
+}

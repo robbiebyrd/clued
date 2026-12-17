@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -111,7 +110,7 @@ func (cn *conn) topicSubscribe(ctx context.Context, resp Response, p subscribePa
 	t.sels[id] = sel
 	if len(sel.Shared) > 0 && !t.recheck {
 		t.recheck = true
-		go eventstream.Recheck(cn.ctx, t.stream, cn.selectors, cn.opts.Resolver, cn.opts.Recheck)
+		go eventstream.Recheck(cn.ctx, t.stream, cn.opts.Resolver, cn.opts.Recheck)
 	}
 	resp.OK = true
 	resp.Result = map[string]any{
@@ -136,27 +135,6 @@ func (cn *conn) topicUnsubscribe(resp Response, id string) Response {
 	resp.OK = true
 	resp.Result = map[string]any{"subscription": id, "removed": true}
 	return resp
-}
-
-// selectors is a copy of the connection's topic selectors, for Recheck.
-func (cn *conn) selectors() []events.Selector {
-	cn.mu.Lock()
-	defer cn.mu.Unlock()
-	out := make([]events.Selector, 0, len(cn.topics.sels))
-	for _, id := range slices.Sorted(mapKeys(cn.topics.sels)) {
-		out = append(out, cn.topics.sels[id])
-	}
-	return out
-}
-
-func mapKeys[V any](m map[string]V) func(func(string) bool) {
-	return func(yield func(string) bool) {
-		for k := range m {
-			if !yield(k) {
-				return
-			}
-		}
-	}
 }
 
 // pump hands the stream's events to the writer. A stream closed from under

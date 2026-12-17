@@ -227,7 +227,7 @@ func (cn *conn) handle(ctx context.Context, req Request) Response {
 		if len(req.Params) > 0 {
 			if err := json.Unmarshal(req.Params, &p); err != nil {
 				msg := "params must be {\"kind\"?: ..., \"ids\"?: [...]}"
-				if raw := string(req.Params); strings.Contains(raw, `"topics"`) || strings.Contains(raw, `"since"`) || strings.Contains(raw, `"subscription"`) {
+				if topicKeys(req.Params) {
 					msg = "params must be {\"topics\": [...], \"types\"?, \"subjects\"?, \"scope\"?, \"projects\"?, \"since\"?: {\"epoch\", \"seq\"} or \"<epoch>:<seq>\"} (unsubscribe: {\"subscription\"}): " + err.Error()
 				}
 				resp.Error = &service.Error{Kind: service.KindBadRequest, Message: msg}
@@ -494,4 +494,20 @@ func (cn *conn) writer(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// topicKeys reports whether params is an object with a topic-mode key, so a
+// decode failure is explained in topic-mode terms; any other failure keeps
+// the legacy message.
+func topicKeys(params json.RawMessage) bool {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(params, &m) != nil {
+		return false
+	}
+	for _, k := range []string{"topics", "since", "subscription"} {
+		if _, ok := m[k]; ok {
+			return true
+		}
+	}
+	return false
 }
