@@ -243,7 +243,8 @@ func TestResumeLargerThanQueue(t *testing.T) {
 }
 
 func TestAddDoesNotHoldPublish(t *testing.T) {
-	h := newTestHub(t, HubOptions{})
+	// Room for the live events too, so the replay is not turned over.
+	h := newTestHub(t, HubOptions{RingEvents: 10250})
 	publishN(t, h, typSession, routeA, 10000)
 	s := subscribe(t, h, viewerA)
 	add(t, s, Selector{Topics: []string{"session"}}, since("ep", 0))
