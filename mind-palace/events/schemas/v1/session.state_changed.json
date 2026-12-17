@@ -13,6 +13,9 @@
     },
     "reason": {
       "type": "string"
+    },
+    "at": {
+      "type": "string"
     }
   },
   "$defs": {
@@ -75,6 +78,7 @@
     }
   },
   "required": [
-    "to"
+    "to",
+    "at"
   ]
 }

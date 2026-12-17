@@ -187,14 +187,14 @@ components:
     session_started:
       name: cloud.clued.session.started
       title: cloud.clued.session.started
-      summary: A session was first captured.
+      summary: A session was first captured; state is its first live state.
       contentType: application/cloudevents+json
       payload:
         $ref: '../../mind-palace/events/schemas/v1/session.started.json'
     session_updated:
       name: cloud.clued.session.updated
       title: cloud.clued.session.updated
-      summary: Session metadata, title or git info changed.
+      summary: Session metadata (title, cwd, git info) changed; fields holds what was set.
       contentType: application/cloudevents+json
       payload:
         $ref: '../../mind-palace/events/schemas/v1/session.updated.json'
