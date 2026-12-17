@@ -304,7 +304,7 @@ A clued cloud run on the same machine (`clued-cloud serve`, or its
 | MongoDB | the volume `clued_clued_mongo_data`, not published | its own volume, not published |
 | FalkorDB | the volume `clued_clued_falkordb_data`, not published | its own, not published |
 
-The local daemon of local mode listens on `8085`. A client's `config.json`
+The local daemon of local mode listens on `8085` (and takes capture data on its Unix socket `~/.claude/plugins/data/clued/daemon.sock`). A client's `config.json`
 names one server at a time: `/clued-setup` asks before it replaces a
 `serverUrl` and keeps a copy of the file, and `CLUED_SERVER_URL`,
 `CLUED_SERVER_TOKEN` and `CLUED_SERVER_CA_FILE` point one shell at the other

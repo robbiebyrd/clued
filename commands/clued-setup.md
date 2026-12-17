@@ -535,12 +535,14 @@ bash "${CLAUDE_PLUGIN_ROOT}/hooks/session-start"
 Wait 2 seconds, then verify:
 
 ```bash
-curl -sf http://127.0.0.1:8085/health && echo "daemon running"
+curl -sf --unix-socket ~/.claude/plugins/data/clued/daemon.sock http://daemon/health && echo "daemon running"
 ```
+
+The daemon takes hook events on that Unix socket in the owner-only config folder (it makes the folder `0700` and the socket `0600`), never on its port 8085, so no other user of the machine can receive them while it is down. On Windows there is no socket: check `curl -sf http://127.0.0.1:8085/health` instead.
 
 If the health check fails: `timeout 3 "${CLAUDE_PLUGIN_ROOT}/scripts/clued" session daemon 2>&1 || true`
 
-Most common failure: MongoDB not reachable. Confirm with `nc -z <host> <port>`.
+Most common failure: MongoDB not reachable. Confirm with `nc -z <host> <port>`. When the error says the socket path is too long (a very long home directory), set `socketPath` in `config.json` to a shorter path in a folder of its own, such as `~/.clued/daemon.sock`, keeping every other key and the mode `0600`, and start the daemon again. When it says the socket path is a symlink, not a socket or another user's, show the path to the user and ask before removing anything.
 
 ### clued server — check the server and register the hooks
 
@@ -607,7 +609,7 @@ back to `false` and registering again puts the previous command back.
 - Config written to `~/.claude/plugins/data/clued/config.json` (mode `0600` in server mode, it holds the token)
 - mind-palace binary location as printed by `scripts/clued --locate` (the downloaded release under `~/.claude/plugins/data/clued/bin/releases/`, on PATH, or `~/.claude/plugins/data/clued/bin/mind-palace`)
 - MCP servers (`clued` session tools, `mind-palace` plan and story tools) provided by the plugin's `.mcp.json` over stdio — start a new session to load them
-- Local MongoDB: daemon on port 8085 — running or failed with error
+- Local MongoDB: daemon on its socket `~/.claude/plugins/data/clued/daemon.sock` (capture) and port 8085 (OTLP, live events) — running or failed with error
 - clued server: nothing runs on this machine between hooks; each hook relays to the server, failures are logged to `~/.claude/plugins/data/clued/relay.log` and buffered in the WAL until the server answers; if the project was not covered, the `server token grant` command the operator must run
 - clued server in containers: the stack lives in `~/.clued-server` (`stack.json` names the runtime; the compose file or `up.sh` and `down.sh`; `tokens.json`; `tls/`); with Docker it restarts with Docker, with Apple Containers the launchd agent `com.robbiebyrd.clued-server` starts it at login; it stops with the result's `down` command (`docker compose -f ~/.clued-server/docker-compose.yml down`, or `bash ~/.clued-server/down.sh`) or `/clued-uninstall`. Another machine connects with `https://<this host's name>:8443` (add the name with `server init --host <name> --force` if it was not covered), a copy of `~/.clued-server/tls/ca.pem` as its `serverCaFile`, and its own token from `scripts/clued server token create --tokens ~/.clued-server/tokens.json --name <machine> --project '*'`
 - In both server modes plans and stories keep their Markdown files under `docs/plans` and `docs/stories` in each repository (the primary store) and every write is also sent to the server; `mind-palace sync --from file --to clued-server` catches the server up after an outage

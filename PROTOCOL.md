@@ -149,10 +149,16 @@ at once.
 
 - Remote mode: runs `scripts/clued hook relay` with the body on stdin,
   discards its output and exits 0.
-- Local mode: `POST http://127.0.0.1:<port>/event` with
-  `Content-Type: application/json` and the body as sent. On any failure the
-  body is appended as one line to the write-ahead log
-  `${CLUED_WAL_PATH:-~/.claude/plugins/data/clued/events.wal}`.
+- Local mode: `POST /event` over the daemon's Unix socket
+  (`curl --unix-socket <socket> http://daemon/event`, section 4.1) with
+  `Content-Type: application/json` and the body as sent, only when the
+  socket path is a socket owned by the user and not a symlink. When it is
+  missing (the daemon is down), refused or the post fails, the body is
+  appended as one line to the write-ahead log
+  `${CLUED_WAL_PATH:-~/.claude/plugins/data/clued/events.wal}`. Nothing is
+  ever posted to the daemon's TCP port, which another local user could bind
+  while the daemon is down; on Windows (no socket) the post goes to
+  `http://127.0.0.1:<port>/event`.
 - Local mode in a Claude Code cloud container (`CLAUDE_CODE_REMOTE=true`):
   reads stdin and exits 0; nothing is posted or buffered (no daemon runs
   there, see 2.3).
@@ -163,8 +169,10 @@ at once.
   unless `memory.engine` in the config file (or `CLUED_MEMORY_ENGINE`) is
   `off` or `CLUED_MEMORY=off`; nothing without `jq`.
 
-The port is `port` from the config file (default 8085), overridden by
-`CLUED_PORT`.
+The socket is `socketPath` from the config file (a leading `~/` expanded),
+overridden by `CLUED_SOCKET_PATH`, default `daemon.sock` in the config
+folder (`~/.claude/plugins/data/clued/daemon.sock`). The port is `port`
+(default 8085), overridden by `CLUED_PORT`.
 
 ### 2.3 `hooks/session-start`
 
@@ -180,11 +188,15 @@ then writes), `hooks/remove-remember-listener`, then:
 - Local mode: does not read stdin. Rebuilds the binary when `devRepoPath` is
   set and restarts the daemon when the binary changed (the path of the
   running binary is kept in `~/.claude/plugins/data/clued/daemon.binary`),
-  probes `GET http://127.0.0.1:<port>/health` with a one-second timeout,
-  starts `scripts/clued session daemon` with its output in
-  `~/.claude/plugins/data/clued/daemon.log` when the probe fails and polls
-  the health endpoint for three seconds, then runs
-  `session backfill` in the background.
+  probes `GET /health` on the daemon's socket (section 2.2; the port on
+  Windows) with a one-second timeout, starts `scripts/clued session daemon`
+  with its output in `~/.claude/plugins/data/clued/daemon.log` when the
+  probe fails and polls the health endpoint for three seconds, then runs
+  `session backfill` in the background. An answer on the TCP port alone
+  never counts as the daemon (another user's process may hold the port);
+  with a changed binary it only makes `pkill` look for an older daemon of
+  the user's that has no socket, and the restart is reported only when one
+  was found.
 - Local mode in a Claude Code cloud container (`CLAUDE_CODE_REMOTE=true`):
   exits 0 after the two hooks above; no daemon is started, since the
   container is reclaimed with the session (`check-setup` asks for a server).
@@ -221,7 +233,9 @@ older clued versions wrote into it; any other file is left alone. Prints
 nothing, always exits 0.
 
 `uninstall [--keep-config] [--keep-mongo-binary] [--keep-server] [--purge-server]`
-stops the daemon in local mode, stops the server stack under
+stops the daemon in local mode (when it answers on its socket, or an older
+one on its port; `pkill` finds only the user's own) and removes a socket
+file a dead daemon left (a socket of the user's, never a symlink), stops the server stack under
 `${CLUED_SERVER_DIR:-~/.clued-server}` with `docker compose down`, or with
 its `down.sh` on Apple Containers (`--purge-server` also removes its
 volume and directory, after `server trust --remove`; root steps it could not
@@ -395,21 +409,45 @@ prints a message starting `clued: mind-palace binary not found for
 
 ### 4.1 HTTP API
 
-`mind-palace session daemon [--addr host:port]` listens on
-`127.0.0.1:<port>` (default port 8085). A request carrying an `Origin`
-header is refused with 403 and an empty body, so browsers cannot reach it;
-the event routes below have their own rule (a browser needs a ticket).
-When the port is taken it prints `clued daemon already running on <addr>`
-and exits 0.
+`mind-palace session daemon [--addr host:port]` listens on two endpoints:
 
-| Route | Request | Response |
-|---|---|---|
-| `GET /health` | | `200` with body `ok` |
-| `POST /event` | one JSON object, at most 16 MiB | `200` with body `ok`; `400` for invalid JSON or a non-object; `413` when oversized |
-| `POST /v1/logs`, `POST /v1/metrics` | an OTLP/HTTP export from Claude Code | as on the clued server (section 7.10), without authentication: events are stored under the daemon's account |
-| `GET /ws`, `GET /api/v1/events`, `POST /api/v1/events/ticket` | the open event protocol: loopback clients only, the bearer token from `<config dir>/events.token` or an event ticket | see "Daemon event socket (local mode)" in section 7.15 |
-| `POST /publish` | `{"events": [CloudEvent…]}` from a local writer, at most 1 MiB; loopback clients only, with the publish-only bearer token from `<config dir>/events.publish.token` (never the stream token `events.token`, which this route refuses) | `200` `{"published": n}`; see "Local writers" in section 7.15 |
-| anything else | | `404` |
+- **The Unix socket** `socketPath` (section 11.1; default
+  `<config dir>/daemon.sock`), where local clients send capture data: the
+  hooks (section 2.2), `hook status`, the prime snapshot and the
+  `/publish` forwarder. Only the user can open it, so no other local user
+  can pose as the daemon while it is down and receive prompts, tool inputs
+  or event batches. Before listening the daemon checks the path: it must
+  fit a socket address (107 bytes on Linux, 103 on macOS and the BSDs;
+  longer is refused with an error naming `socketPath` and
+  `CLUED_SOCKET_PATH`); its folder is created `0700` when missing, must be
+  a folder of the user's (not a symlink, reached through no other user's
+  symlink) and is tightened to `0700` when it grants group or others
+  anything; a file already at the path is refused when it is a symlink,
+  not a socket or not the user's; a socket that answers a dial belongs to
+  a running daemon (`already running`), one that does not is a dead
+  daemon's and is replaced. The socket is made `0600` and removed when the
+  daemon stops. Any of these refusals stops the daemon (exit 1, the
+  message on stderr, which `session-start` shows) and nothing is served.
+- **TCP** `127.0.0.1:<port>` (default port 8085), bound first (the bind
+  keeps a second daemon from touching the first one's socket), for what
+  cannot use a socket: Claude Code's OTLP export, the event routes editors
+  and browsers use, and the health probe.
+
+Windows has no socket (`socketPath` is ignored there) and serves every
+route on TCP. A request carrying an `Origin` header is refused with 403 and
+an empty body, so browsers cannot reach the daemon; the event routes below
+have their own rule (a browser needs a ticket). When the port is taken (or
+the socket answers) it prints `clued daemon already running on <addr>` and
+exits 0.
+
+| Route | Where | Request | Response |
+|---|---|---|---|
+| `GET /health` | socket and TCP | | `200` with body `ok` |
+| `POST /event` | socket (TCP on Windows only; elsewhere TCP answers `403` `forbidden`) | one JSON object, at most 16 MiB | `200` with body `ok`; `400` for invalid JSON or a non-object; `413` when oversized |
+| `POST /v1/logs`, `POST /v1/metrics` | TCP | an OTLP/HTTP export from Claude Code | as on the clued server (section 7.10), without authentication: events are stored under the daemon's account |
+| `GET /ws`, `GET /api/v1/events`, `POST /api/v1/events/ticket` | TCP | the open event protocol: loopback clients only, the bearer token from `<config dir>/events.token` or an event ticket | see "Daemon event socket (local mode)" in section 7.15 |
+| `POST /publish` | socket (TCP on Windows only, loopback clients; elsewhere TCP answers `403` `forbidden`) | `{"events": [CloudEvent…]}` from a local writer, at most 1 MiB, with the publish-only bearer token from `<config dir>/events.publish.token` (never the stream token `events.token`, which this route refuses); the token is still required on the socket, as defence in depth | `200` `{"published": n}`; see "Local writers" in section 7.15 |
+| anything else | | | `404` |
 
 `POST /event` answers 200 even when the store rejected the write, because
 the event has then been written to the WAL.
@@ -731,7 +769,8 @@ ago. A render checks freshness itself, so warming only saves time.
   last, within the relay's budget and at most 2 s. No process stays behind.
 
 **What the daemon trusts.** `POST /event` is unauthenticated: any process
-that can reach the loopback port can post one. So the daemon takes no path
+of the user's that can open the socket (on Windows, any process that can
+reach the loopback port) can post one. So the daemon takes no path
 to warm from the event. It reads the event's `transcript_path` only when it
 is an existing regular file named `<session_id>.jsonl` under `projectsDir`,
 symlinks resolved, and warms the `cwd` of the newest complete line of that
@@ -829,7 +868,8 @@ nothing and exits 0 for one release.
 ### 5.1 Limits samples
 
 `hook status` (section 2.6) posts the status line's numbers as a
-`LimitsSampled` event, through the daemon in local mode (WAL fallback) or
+`LimitsSampled` event, through the daemon's socket in local mode (WAL
+fallback when the socket is missing or refuses; never its TCP port) or
 straight into the server in remote mode, so the account's history of
 context fill and usage limits is queryable with `get_limits`, `session
 limits` and `POST /api/v1/session/limit-samples`:
@@ -2560,8 +2600,8 @@ its own HTTP listener. Plans and stories in local mode come from
 | Viewer | account: the daemon's account; project: `X-Clued-Project` or `?project=` (a ticket's own), empty when none is named, `forbidden` when it is not a valid slug; no namespace. Project scope with no project sees the events of sessions without one; account scope sees every event of the daemon (narrowed by `projects`); nothing is shared, so `projects` never needs access checks and no `stream.revoked` is sent |
 | `/ws` without a palace | service operations and the legacy `subscribe` answer `ok: false` with kind `unavailable`; `ping`, the legacy `unsubscribe` and topic mode work |
 | Shutdown | open event streams are ended when the daemon stops |
-| Local writers | the commands that write to MongoDB themselves in local mode (the stdio session MCP tools such as `remember`, `forget_memory` and `forget_session`, and the `session` commands; not the daemon, not `server run`) publish through `events.HTTPPublisher`: `Publish` enqueues (256 events; a full queue drops and counts) and never blocks, one goroutine posts `{"events": [CloudEvent…]}` bodies of at most 1 MiB to `http://127.0.0.1:<port>/publish` (2 s per post) with `Authorization: Bearer <token>` read from `events.publish.token` next to the config at each post (never `events.token`, so a process squatting the port while the daemon is down learns no token that reads events), and the command flushes it on exit for at most 500 ms. Without a readable publish token the forwarder fails closed: it posts nothing and counts the events as failed, so it sends nothing until the daemon has created `events.publish.token`. Failures are counted, never logged or returned: with no daemon running, or no token file, nothing happens |
-| `POST /publish` | loopback clients only (`403` `forbidden`), any `Origin` refused with `403` (the rule of `/event`), and the publish-only token of `<config dir>/events.publish.token` as the bearer, compared in constant time (missing, malformed or wrong `401` `unauthorized`, the stream token `events.token` included; `503` while the token files are not ready), so another user of the host cannot inject events. The publish token is accepted on this route only: `/ws`, `/api/v1/events` and the ticket mint answer it `401`. The whole body is checked before anything is published: each event's `type` must be in the catalogue under a session-derived topic, `cluedpayload` one of `full`, `preview`, `notice`, `data` present and at most 16 KiB, `cluedproject` empty or a valid slug, `cluedsession` empty or one path element; otherwise `400` `BadRequest`. Past 1 MiB `413` `too_large`; other methods `405`. The daemon builds the route itself (account: its own, whatever the writer claimed; project from `cluedproject`; session from `cluedsession`), recomputes `source`, `cluedtopic` and `dataschema`, ignores the posted `id`, `cluedseq` and `cluedepoch` (its hub stamps its own), stores nothing and answers `{"published": n}`. Served only when the daemon has its hub |
+| Local writers | the commands that write to MongoDB themselves in local mode (the stdio session MCP tools such as `remember`, `forget_memory` and `forget_session`, and the `session` commands; not the daemon, not `server run`) publish through `events.HTTPPublisher`: `Publish` enqueues (256 events; a full queue drops and counts) and never blocks, one goroutine posts `{"events": [CloudEvent…]}` bodies of at most 1 MiB to `/publish` over the daemon's Unix socket (`socketPath`; `http://127.0.0.1:<port>/publish` on Windows only; 2 s per post; each post checks that the socket is the user's and not a symlink, and a missing socket fails the post: the daemon is down) with `Authorization: Bearer <token>` read from `events.publish.token` next to the config at each post (never `events.token`, which reads events), and the command flushes it on exit for at most 500 ms. Without a readable publish token the forwarder fails closed: it posts nothing and counts the events as failed, so it sends nothing until the daemon has created `events.publish.token`. Failures are counted, never logged or returned: with no daemon running, or no token file, nothing happens |
+| `POST /publish` | on the daemon's socket, or on TCP from loopback clients on Windows only (elsewhere TCP answers `403` `forbidden`), any `Origin` refused with `403` (the rule of `/event`), and the publish-only token of `<config dir>/events.publish.token` as the bearer, compared in constant time (missing, malformed or wrong `401` `unauthorized`, the stream token `events.token` included; `503` while the token files are not ready), so another user of the host cannot inject events. The publish token is accepted on this route only: `/ws`, `/api/v1/events` and the ticket mint answer it `401`. The whole body is checked before anything is published: each event's `type` must be in the catalogue under a session-derived topic, `cluedpayload` one of `full`, `preview`, `notice`, `data` present and at most 16 KiB, `cluedproject` empty or a valid slug, `cluedsession` empty or one path element; otherwise `400` `BadRequest`. Past 1 MiB `413` `too_large`; other methods `405`. The daemon builds the route itself (account: its own, whatever the writer claimed; project from `cluedproject`; session from `cluedsession`), recomputes `source`, `cluedtopic` and `dataschema`, ignores the posted `id`, `cluedseq` and `cluedepoch` (its hub stamps its own), stores nothing and answers `{"published": n}`. Served only when the daemon has its hub |
 | `events tail --daemon` | reads the token file and the daemon's `port` from the clued config (`--session-config`), connects to `ws://127.0.0.1:<port>/ws` (topics `*` unless `--topics`, account scope unless `--scope`) and prints one CloudEvent per line; after a drop it reconnects with `since` set to the last event printed (section 9) |
 
 ## 8. The remote client
@@ -2622,8 +2662,10 @@ service API, WebSocket and MCP over HTTP for one repository, without
 authentication), `mcp [--mcp-tool-prefix] [--no-session-tools] [--tools core|full]`, `review`
 (what `hook status-review` reports), `context <probe>` and `prime
 [--no-store] [--no-docs] [--no-snapshot]` (the context collector; `prime`
-posts the report to the daemon as a `ContextCollected` event unless told
-not to).
+posts the report to the daemon's socket as a `ContextCollected` event
+unless told not to, when the daemon answers there; the CLUED section's
+`daemon:` line and `context daemon-status` report the socket's health,
+whatever answers on the port).
 
 The context templates (section 4.8 and
 [docs/context-templates.md](docs/context-templates.md)). All four print plain
@@ -3013,7 +3055,8 @@ the environment:
 |---|---|---|---|
 | `mongoUrl` | `CLUED_MONGO_URL` | `mongodb://localhost:27018` | the local store |
 | `dbName` | `CLUED_DB_NAME` | `claude_sessions` | its database |
-| `port` | `CLUED_PORT` | `8085` | the daemon's loopback port |
+| `port` | `CLUED_PORT` | `8085` | the daemon's loopback port (OTLP, the event routes, health; capture data only on Windows) |
+| `socketPath` | `CLUED_SOCKET_PATH` | `<config dir>/daemon.sock` | the daemon's Unix socket, where local clients send capture data (section 4.1): an absolute path or `~/…`, in a folder of its own, which the daemon makes `0700`; ignored on Windows |
 | `projectsDir` | `CLUED_PROJECTS_DIR` | `~/.claude/projects` | where transcripts live |
 | `fileHistoryDir` | `CLUED_FILE_HISTORY_DIR` | `~/.claude/file-history` | file-history backups |
 | `enabledEnrichers`, `disabledEnrichers` | | `[]` | enricher names or groups to switch on or off |
