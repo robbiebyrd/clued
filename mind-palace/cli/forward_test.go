@@ -241,14 +241,14 @@ func TestSessionCommandForwardsOnlyInLocalMode(t *testing.T) {
 	sessionEnv(t, memsession.New())
 	rec := newPublishRecorder(t)
 	t.Setenv("CLUED_PORT", rec.port)
-	// No publish token next to the config: the post goes out without one
-	// (a real daemon refuses it).
+	// No publish token next to the config: the forwarder fails closed and
+	// posts nothing.
 	if r := runSession(t, "memory", "remember", "--project", "github.com/o/r", "No token."); r.code != 0 {
 		t.Fatalf("remember = %+v", r)
 	}
 	rec.mu.Lock()
-	if len(rec.auths) != 1 || rec.auths[0] != "" {
-		t.Errorf("with no publish token the forwarder sent %d posts, bearer %q", len(rec.auths), rec.auths)
+	if len(rec.auths) != 0 {
+		t.Errorf("with no publish token the forwarder sent %d posts", len(rec.auths))
 	}
 	rec.mu.Unlock()
 	dir := t.TempDir()
@@ -269,11 +269,11 @@ func TestSessionCommandForwardsOnlyInLocalMode(t *testing.T) {
 	if r := runSessionConfig(t, filepath.Join(dir, "none.json"), "memory", "remember", "--project", "github.com/o/r", "Forwarded."); r.code != 0 {
 		t.Fatalf("remember = %+v", r)
 	}
-	if got := rec.types(); len(got) != 2 || got[1] != "memory.saved" {
-		t.Errorf("forwarded %v, want [memory.saved memory.saved]", got)
+	if got := rec.types(); len(got) != 1 || got[0] != "memory.saved" {
+		t.Errorf("forwarded %v, want [memory.saved]", got)
 	}
 	rec.mu.Lock()
-	if len(rec.auths) != 2 || rec.auths[1] != "Bearer "+strings.TrimSpace(string(pub)) {
+	if len(rec.auths) != 1 || rec.auths[0] != "Bearer "+strings.TrimSpace(string(pub)) {
 		t.Errorf("the forwarder did not send the publish token (%d posts)", len(rec.auths))
 	}
 	for _, a := range rec.auths {

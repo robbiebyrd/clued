@@ -97,10 +97,13 @@ type HTTPPublisherOptions struct {
 	// QueueLen caps the queue of events waiting to be posted (256).
 	QueueLen int
 	// Token, when set, is the bearer each post sends, read when the post
-	// is made (the daemon's publish-only token); when it reports none the
-	// post goes out without one, and the daemon's refusal counts its events
-	// as failed. The token is never logged.
+	// is made (the daemon's publish-only token). When it reports none the
+	// publisher fails closed: nothing is posted and the batch counts as
+	// failed, unless SendWithoutToken is set. The token is never logged.
 	Token func() (string, bool)
+	// SendWithoutToken posts a batch with no bearer when Token reports none.
+	// An explicit opt-in for tests; never the default.
+	SendWithoutToken bool
 }
 
 // HTTPPublisherStats are an HTTPPublisher's counters: Sent counts the events
@@ -121,7 +124,9 @@ type HTTPPublisher struct {
 	url    string
 	client *http.Client
 	token  func() (string, bool)
-	q      chan CloudEvent
+	// bare posts without a bearer when token reports none (opt-in).
+	bare bool
+	q    chan CloudEvent
 
 	closed    atomic.Bool
 	stop      chan struct{}
@@ -147,6 +152,7 @@ func NewHTTPPublisher(url string, o HTTPPublisherOptions) *HTTPPublisher {
 		url:    url,
 		client: o.Client,
 		token:  o.Token,
+		bare:   o.SendWithoutToken,
 		q:      make(chan CloudEvent, o.QueueLen),
 		stop:   make(chan struct{}),
 		done:   make(chan struct{}),
@@ -259,8 +265,14 @@ func (p *HTTPPublisher) post(batch []json.RawMessage) {
 	}
 	var bearer string
 	if p.token != nil {
-		if tok, ok := p.token(); ok {
+		tok, ok := p.token()
+		switch {
+		case ok:
 			bearer = "Bearer " + tok
+		case !p.bare:
+			// Fail closed: no token, no post.
+			p.failed.Add(n)
+			return
 		}
 	}
 	var body bytes.Buffer

@@ -179,7 +179,8 @@ func TestHTTPPublisherSplitsLargeBatches(t *testing.T) {
 }
 
 // With a token source the publisher sends the bearer on every post; with
-// no token it posts without one, and a refusal is counted as failed.
+// no token it fails closed: no request reaches the server and the events
+// count as failed.
 func TestHTTPPublisherSendsBearer(t *testing.T) {
 	var mu sync.Mutex
 	var auths []string
@@ -187,9 +188,6 @@ func TestHTTPPublisherSendsBearer(t *testing.T) {
 		mu.Lock()
 		auths = append(auths, r.Header.Get("Authorization"))
 		mu.Unlock()
-		if r.Header.Get("Authorization") == "" {
-			http.Error(w, "no token", http.StatusUnauthorized)
-		}
 	}))
 	defer srv.Close()
 	token, ok := "", false
@@ -200,11 +198,17 @@ func TestHTTPPublisherSendsBearer(t *testing.T) {
 		return token, ok
 	}
 	p := NewHTTPPublisher(srv.URL+"/publish", HTTPPublisherOptions{Token: source})
-	p.Publish(forwardEvent(t, "none"))
+	p.Publish(forwardEvent(t, "none-1"))
+	p.Publish(forwardEvent(t, "none-2"))
 	deadline := time.Now().Add(5 * time.Second)
-	for p.Stats().Failed < 1 && time.Now().Before(deadline) {
+	for p.Stats().Failed < 2 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
+	mu.Lock()
+	if len(auths) != 0 {
+		t.Errorf("%d requests reached the server with no token", len(auths))
+	}
+	mu.Unlock()
 	tokMu.Lock()
 	token, ok = "s3cret", true
 	tokMu.Unlock()
@@ -214,10 +218,34 @@ func TestHTTPPublisherSendsBearer(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(auths) != 2 || auths[0] != "" || auths[1] != "Bearer s3cret" {
-		t.Errorf("the daemon saw %q, want a post without a bearer, then one with it", auths)
+	if len(auths) != 1 || auths[0] != "Bearer s3cret" {
+		t.Errorf("the daemon saw %q, want one post with the bearer", auths)
 	}
-	if st := p.Stats(); st.Sent != 1 || st.Failed != 1 {
-		t.Errorf("stats %+v, want 1 sent and 1 failed", st)
+	if st := p.Stats(); st.Sent != 1 || st.Failed != 2 {
+		t.Errorf("stats %+v, want 1 sent and 2 failed", st)
+	}
+}
+
+// SendWithoutToken, the explicit opt-in, posts with no bearer.
+func TestHTTPPublisherSendWithoutTokenOptIn(t *testing.T) {
+	var mu sync.Mutex
+	var auths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		auths = append(auths, r.Header.Get("Authorization"))
+		mu.Unlock()
+	}))
+	defer srv.Close()
+	p := NewHTTPPublisher(srv.URL+"/publish", HTTPPublisherOptions{
+		Token: func() (string, bool) { return "", false }, SendWithoutToken: true,
+	})
+	p.Publish(forwardEvent(t, "bare"))
+	if err := p.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(auths) != 1 || auths[0] != "" {
+		t.Errorf("the server saw %q, want one post without a bearer", auths)
 	}
 }
