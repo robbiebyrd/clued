@@ -42,6 +42,9 @@ SERVER_URL="${CLUED_SERVER_URL:-$SERVER_URL}"
 SOCKET="${CLUED_SOCKET_PATH:-$SOCKET}"
 SOCKET="${SOCKET:-${DATA_DIR}/daemon.sock}"
 [[ "$SOCKET" == "~/"* ]] && SOCKET="${HOME}/${SOCKET#\~/}"
+# A relative path is ignored, as the binary does (it would resolve against
+# the project directory here).
+[[ "$SOCKET" == /* ]] || SOCKET="${DATA_DIR}/daemon.sock"
 case "${OSTYPE:-}" in
   msys*|cygwin*|win32*) USE_TCP=1 ;;
   *) USE_TCP="" ;;

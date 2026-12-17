@@ -29,6 +29,9 @@ WAL_FILE="${CLUED_WAL_PATH:-${WAL_DIR}/events.wal}"
 SOCKET="${CLUED_SOCKET_PATH:-$SOCKET}"
 SOCKET="${SOCKET:-${WAL_DIR}/daemon.sock}"
 [[ "$SOCKET" == "~/"* ]] && SOCKET="${HOME}/${SOCKET#\~/}"
+# A relative path is ignored, as the binary does (it would resolve against
+# the project directory here).
+[[ "$SOCKET" == /* ]] || SOCKET="${WAL_DIR}/daemon.sock"
 case "${OSTYPE:-}" in
   msys*|cygwin*|win32*) USE_TCP=1 ;;
   *) USE_TCP="" ;;
@@ -84,15 +87,19 @@ fi
 
 # post_event sends the body to the daemon: over its socket, which must be a
 # socket of this user's (no symlink); a missing socket means the daemon is
-# down. Never over TCP except on Windows.
+# down. Never over TCP except on Windows. A post is bounded (2 s to
+# connect, 5 s in all): a daemon that hangs costs the event a WAL line,
+# never the event (a slow success then replays as a duplicate, which is
+# cheaper than a loss).
+POST_LIMITS=(--connect-timeout 2 --max-time "${CLUED_RELAY_MAX_TIME:-5}")
 post_event() {
   if [[ -n "$USE_TCP" ]]; then
-    printf '%s' "$BODY" | /usr/bin/curl -sf -X POST "http://127.0.0.1:${PORT}/event" \
+    printf '%s' "$BODY" | /usr/bin/curl -sf "${POST_LIMITS[@]}" -X POST "http://127.0.0.1:${PORT}/event" \
       -H "Content-Type: application/json" --data-binary @- &>/dev/null
     return
   fi
   [[ -S "$SOCKET" && ! -L "$SOCKET" && -O "$SOCKET" ]] || return 1
-  printf '%s' "$BODY" | /usr/bin/curl -sf --unix-socket "$SOCKET" -X POST "http://daemon/event" \
+  printf '%s' "$BODY" | /usr/bin/curl -sf "${POST_LIMITS[@]}" --unix-socket "$SOCKET" -X POST "http://daemon/event" \
     -H "Content-Type: application/json" --data-binary @- &>/dev/null
 }
 

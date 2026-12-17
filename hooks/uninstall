@@ -66,6 +66,9 @@ SERVER_URL="${CLUED_SERVER_URL:-$SERVER_URL}"
 SOCKET="${CLUED_SOCKET_PATH:-$SOCKET}"
 SOCKET="${SOCKET:-${DATA_DIR}/daemon.sock}"
 [[ "$SOCKET" == "~/"* ]] && SOCKET="${HOME}/${SOCKET#\~/}"
+# A relative path is ignored, as the binary does (it would resolve against
+# the project directory here).
+[[ "$SOCKET" == /* ]] || SOCKET="${DATA_DIR}/daemon.sock"
 
 # --- Stop daemon (local mode only; remote mode never started one) ---
 # own_socket: the socket file is a socket of this user's, not a symlink.

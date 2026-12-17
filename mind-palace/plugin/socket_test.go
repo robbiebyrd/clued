@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -206,5 +207,120 @@ func TestUninstallRemovesAStaleSocket(t *testing.T) {
 	}
 	if _, err := os.Lstat(target); err != nil {
 		t.Errorf("the symlink's target was removed: %v", err)
+	}
+}
+
+// A process squatting the daemon's TCP port does not stop capture: the
+// real daemon starts on its socket alone and the hook's event reaches it
+// there; the squatter receives nothing.
+func TestEventRelayReachesADaemonWhosePortIsSquatted(t *testing.T) {
+	port, hits := healthProbe(t)
+	st := memsession.New()
+	sock := filepath.Join(socktest.Dir(t), "data", daemonsock.FileName)
+	d := daemon.New(daemon.Options{
+		Config:       session.Config{WalPath: filepath.Join(t.TempDir(), "events.wal"), ProjectsDir: t.TempDir(), FileHistoryDir: t.TempDir()},
+		Store:        st,
+		Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Socket:       sock,
+		SocketFolder: filepath.Dir(sock),
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx, "127.0.0.1:"+port) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("Run: %v", err)
+		}
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for !(daemonsock.Endpoint{Socket: sock}).Healthy(context.Background()) {
+		if time.Now().After(deadline) {
+			t.Fatal("the daemon never answered on its socket")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	walPath := filepath.Join(t.TempDir(), "events.wal")
+	env := []string{"HOME=" + t.TempDir(), "PATH=/usr/bin:/bin", "CLUED_PORT=" + port, "CLUED_WAL_PATH=" + walPath, "CLUED_SOCKET_PATH=" + sock, "CLUED_RELEASE_URL=off"}
+	if r := runScript(t, hook(t, "event-relay"), `{"session_id":"s-squat","hook_event_name":"Stop"}`, env); r.code != 0 {
+		t.Fatalf("got %+v", r)
+	}
+	for !strings.Contains(strings.Join(stored(t, st), ","), "s-squat") {
+		if time.Now().After(deadline) {
+			t.Fatalf("the daemon stored %v", stored(t, st))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if n := atomic.LoadInt32(hits); n != 0 {
+		t.Errorf("the process on the daemon's port received %d requests", n)
+	}
+	if _, err := os.Stat(walPath); !os.IsNotExist(err) {
+		t.Errorf("the WAL was written: %v", err)
+	}
+}
+
+// A relative socketPath is ignored, as the binary ignores it: the hook
+// uses the default socket in the config folder.
+func TestEventRelayIgnoresARelativeSocketPath(t *testing.T) {
+	requireJq(t)
+	home := socktest.Dir(t)
+	dir := filepath.Join(home, ".claude/plugins/data/clued")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"port": 1, "socketPath": "run/d.sock"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := memsession.New()
+	d := daemon.New(daemon.Options{
+		Config: session.Config{WalPath: filepath.Join(t.TempDir(), "events.wal")},
+		Store:  st,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	ln, err := net.Listen("unix", filepath.Join(dir, daemonsock.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: d.SocketHandler()}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+	env := []string{"HOME=" + home, "PATH=/usr/bin:/bin", "CLUED_RELEASE_URL=off"}
+	if r := runScriptIn(t, t.TempDir(), hook(t, "event-relay"), `{"session_id":"s-rel"}`, env); r.code != 0 {
+		t.Fatalf("got %+v", r)
+	}
+	if got := stored(t, st); len(got) != 1 || got[0] != "s-rel" {
+		t.Errorf("the daemon stored %v", got)
+	}
+}
+
+// A daemon that accepts but never answers costs the hook a bounded wait,
+// and the event goes to the WAL.
+func TestEventRelayBoundsAHungDaemon(t *testing.T) {
+	sock := filepath.Join(socktest.Dir(t), daemonsock.FileName)
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer c.Close() // held open, never answered
+		}
+	}()
+	walPath := filepath.Join(t.TempDir(), "events.wal")
+	env := []string{"HOME=" + t.TempDir(), "PATH=/usr/bin:/bin", "CLUED_PORT=" + closedPort(t), "CLUED_WAL_PATH=" + walPath, "CLUED_SOCKET_PATH=" + sock, "CLUED_RELEASE_URL=off", "CLUED_RELAY_MAX_TIME=1"}
+	start := time.Now()
+	if r := runScript(t, hook(t, "event-relay"), `{"session_id":"s-hung"}`, env); r.code != 0 {
+		t.Fatalf("got %+v", r)
+	}
+	if took := time.Since(start); took > 4*time.Second {
+		t.Errorf("the hook waited %v for a hung daemon", took)
+	}
+	if data, _ := os.ReadFile(walPath); !strings.Contains(string(data), "s-hung") {
+		t.Errorf("WAL = %q, want the event", data)
 	}
 }
