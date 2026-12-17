@@ -1934,6 +1934,26 @@ the server's hub). A run whose lease finds no change publishes nothing.
 | `graph.rebuilt` | `project`, `seq`, `changes`, `layers`, `files` (the rebuild result) | `Rebuild` finished |
 | `graph.checked` | `ok` (false), `mismatched_layers`, `repaired` | a check found a mismatch, or repaired one; a clean or behind check publishes nothing |
 
+**`session` topic** (the `session.Store` decorator `session/sessionevents`, wired
+by `capturing` inside the redaction decorator, so the events carry redacted
+values; `server run` passes it the server's hub, the daemon passes none yet).
+Session events are routed by account (`Route.Account` from the write's account
+argument or the record's `account_id`; a write without one publishes nothing)
+and carry `cluedproject` when the session's project is known. Events are
+published only after the inner write succeeded; the project comes from a bounded
+cache filled by `UpsertSession` and `SetGitInfoIfMissing`, and an event of a
+session whose project is unknown waits (at most 64 per session) for one
+background `GetSession` or a later upsert, then goes out with no project after
+2 s.
+
+| Type | Data | Published |
+|---|---|---|
+| `session.started` | `state` (the first live state), `at` | the first `SessionStateChanged` of a session (its `from` is empty), before its `session.state_changed` |
+| `session.state_changed` | `from`, `to`, `reason`, `at` | a `SessionStateChanged` hook event (a real change only) |
+| `session.model_changed` | `from`, `to`, `at` | a `ModelChanged` hook event |
+| `session.updated` | `fields` (the fields `SetSessionMeta` set) | `SetSessionMeta` |
+| `session.deleted` | none (`{}`); the session is in `subject` and `cluedsession` | `DeleteSessions`, one per forgotten session |
+
 ## 8. The remote client
 
 `remote.Client` (`remote/client.go`) is what every remote adapter uses:

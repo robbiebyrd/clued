@@ -13,9 +13,8 @@
   "cluedproject": "github.com__robbiebyrd__clued",
   "cluedpayload": "full",
   "data": {
-    "title": "Fix the build and the tests",
-    "git": {
-      "branch": "main"
+    "fields": {
+      "title": "Fix the build"
     }
   },
   "cluedsession": "d5a3e1c6-c003-4f41-88d1-16a26f25255c"
