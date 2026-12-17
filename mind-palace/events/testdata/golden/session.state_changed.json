@@ -15,7 +15,8 @@
   "data": {
     "from": "working",
     "to": "waiting",
-    "reason": "Stop"
+    "reason": "Stop",
+    "at": "2026-12-17T15:43:04.120Z"
   },
   "cluedsession": "d5a3e1c6-c003-4f41-88d1-16a26f25255c"
 }

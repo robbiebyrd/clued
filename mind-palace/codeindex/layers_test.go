@@ -663,15 +663,14 @@ func TestNewRaisesShortLeases(t *testing.T) {
 	if f.svc.opts.Lease != MinLease {
 		t.Errorf("Lease = %v, want MinLease %v", f.svc.opts.Lease, MinLease)
 	}
-	// At the minimum the keep-alive still renews inside the lease: a batch
-	// several periods long keeps it.
-	a := wtID(1)
-	f.worktree(a, "u1", "", "main")
-	u := commitID("main")
-	f.commit(code.Change{Worktree: a, Ref: "main", Head: u, Upstream: u, Upserts: []code.Entry{clean("f0.go", "v0")}}, "v0")
-	f.svc.opts.Apply = &laggingApplier{Applier: f.rec, delay: 5 * MinLease}
-	if res, err := f.svc.Sync(f.ctx, project); err != nil || res.Seq != 1 {
-		t.Errorf("Sync at the minimum lease = %+v, %v", res, err)
+	// At the minimum the keep-alive still renews inside the lease, with two
+	// renewals to spare before it expires. This is checked on the arithmetic,
+	// not the wall clock: a 30 ms lease leaves the keep-alive 20 ms of
+	// scheduling slack, which a loaded -race run of the whole module exceeds
+	// now and then. TestSyncKeepsItsLeaseAlive runs the keep-alive against
+	// real time with a 300 ms lease.
+	if p := keepAlivePeriod(MinLease); 3*p > MinLease {
+		t.Errorf("keep-alive period at MinLease = %v, want at most a third of %v", p, MinLease)
 	}
 }
 

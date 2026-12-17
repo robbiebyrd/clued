@@ -4,12 +4,7 @@
   "title": "cloud.clued.session.deleted",
   "description": "A session was deleted.",
   "type": "object",
-  "properties": {
-    "count": {
-      "type": "integer",
-      "minimum": 0
-    }
-  },
+  "properties": {},
   "$defs": {
     "preview": {
       "type": "object",
@@ -68,5 +63,6 @@
         }
       }
     }
-  }
+  },
+  "additionalProperties": false
 }

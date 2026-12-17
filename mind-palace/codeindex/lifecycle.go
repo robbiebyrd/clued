@@ -162,7 +162,7 @@ func (s *Service) begin(ctx context.Context, project string) (*lifecycleTurn, er
 // context.
 func (t *lifecycleTurn) keepAlive() {
 	defer close(t.exited)
-	tick := time.NewTicker(max(t.s.opts.Lease/3, 10*time.Millisecond))
+	tick := time.NewTicker(keepAlivePeriod(t.s.opts.Lease))
 	defer tick.Stop()
 	for {
 		select {
@@ -183,6 +183,12 @@ func (t *lifecycleTurn) keepAlive() {
 			}
 		}
 	}
+}
+
+// keepAlivePeriod is how often the keep-alive extends a lease of the given
+// period: every third of it, no sooner than every 10 ms.
+func keepAlivePeriod(lease time.Duration) time.Duration {
+	return max(lease/3, 10*time.Millisecond)
 }
 
 // extend saves the cursor as it stands, which extends the lease.
