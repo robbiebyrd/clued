@@ -3,24 +3,47 @@ package events
 import (
 	"errors"
 	"maps"
+	"slices"
 	"strconv"
 )
 
-// ErrStreamClosed is returned by Stream.Add after Close.
-var ErrStreamClosed = errors.New("events: stream closed")
+// Per-stream caps on what does not go through the live queue's QueueLen.
+const (
+	// MaxPendingResumes caps the resumes (Add with since) whose outcome,
+	// stream.resumed or stream.gap, has not been sent yet.
+	MaxPendingResumes = 8
+	// MaxPendingControl caps the control events queued and not sent yet.
+	MaxPendingControl = 16
+	// replayBatch is how many ring entries a replay copies per step.
+	replayBatch = 64
+)
+
+var (
+	// ErrStreamClosed is returned by Stream.Add after Close.
+	ErrStreamClosed = errors.New("events: stream closed")
+	// ErrTooManyResumes is returned by Stream.Add with since when the
+	// stream already has MaxPendingResumes resumes (or MaxPendingControl
+	// control events) waiting.
+	ErrTooManyResumes = errors.New("events: too many pending resumes on this stream")
+)
 
 // Stream is one consumer of a hub: a set of selectors and one channel.
 //
 // Publish offers each event once per stream (the union of its selectors) to
 // a bounded live queue and never waits; when the queue is full the event is
-// dropped for this stream and the next event queued is preceded by a
-// stream.gap (reason overflow). One pump goroutine per stream feeds C: it
-// replays resumed selectors from the ring, in Add order, merging the live
-// queue in seq order, then serves the live queue. An event is sent at most
-// once per stream: a replay skips every seq the stream already queued or
-// replayed.
+// dropped for this stream, and one stream.gap (reason overflow) reports the
+// dropped seqs once the queue drains or before the next event queued. One
+// pump goroutine per stream feeds C: it replays resumed selectors from the
+// ring, in Add order and a batch at a time, merging the live queue in seq
+// order, then serves the live queue. An event is sent at most once per
+// stream: a replay skips every seq the stream already queued or replayed.
+// Every buffer is capped: the live queue by QueueLen, pending resumes by
+// MaxPendingResumes and queued control events by MaxPendingControl; a
+// replay holds no ring entry between steps.
 type Stream struct {
-	// C delivers events and control events; it is closed after Close.
+	// C delivers events and control events; it is closed after Close, or
+	// when a Revoke finds MaxPendingControl control events unsent (the
+	// reader is too far behind to be told what it lost).
 	C <-chan CloudEvent
 
 	h      *hub
@@ -42,6 +65,11 @@ type Stream struct {
 	sent              seqSet // seqs queued or replayed on this stream
 	pos               int64  // live path delivered through pos (see Last)
 	flight            int64  // seq of the replayed event being sent, 0 when none
+	nctl              int    // control items in q
+	ngap              int    // of them, gaps answering an Add with since
+
+	// batch is the pump's replay buffer; only the pump touches it.
+	batch []*entry
 }
 
 // selState is a selector on a stream. sel is replaced, never changed in
@@ -59,19 +87,21 @@ type qitem struct {
 	e   *entry
 	gap *span
 	ctl *control
+	// resume marks a gap answering an Add with since.
+	resume bool
 	// seq is e's seq, or the hub's seq when ctl was queued; the replay
 	// merges the queue in by it.
 	seq int64
 }
 
-// job is a pending replay: the ring entries after since, up to end (the
-// hub's seq at Add), for one selector.
+// job is a pending replay of the seqs after since up to end (the hub's
+// seq at Add) for one selector. It holds no entry: the pump reads the ring
+// by seq, a batch per step, and ends the job with stream.gap too_old when
+// the ring has evicted next.
 type job struct {
 	st         *selState
 	since, end int64
-	entries    []*entry
-	next       int   // first entry not decided yet
-	through    int64 // seq of the last entry decided (since before any)
+	next       int64 // first seq not decided yet
 }
 
 // Add adds a selector and returns its id. With since, the ring's events
@@ -79,7 +109,9 @@ type job struct {
 // {from, to} is sent and the selector continues live with nothing lost or
 // repeated; events published meanwhile wait in the live queue. A position
 // the ring cannot serve yields stream.gap (restart, too_old or invalid)
-// and the selector is live from now. Add never waits for the pump.
+// and the selector is live from now. Add never waits for the pump. Past
+// MaxPendingResumes pending resumes, Add with since returns
+// ErrTooManyResumes and adds nothing.
 func (s *Stream) Add(sel Selector, since *Position) (string, error) {
 	if err := sel.Validate(); err != nil {
 		return "", err
@@ -91,6 +123,9 @@ func (s *Stream) Add(sel Selector, since *Position) (string, error) {
 	if s.closed {
 		return "", ErrStreamClosed
 	}
+	if since != nil && (s.pendingResumes() >= MaxPendingResumes || s.nctl >= MaxPendingControl) {
+		return "", ErrTooManyResumes
+	}
 	s.nsel++
 	id := "s" + strconv.Itoa(s.nsel)
 	st := &selState{id: id, sel: sel}
@@ -101,13 +136,10 @@ func (s *Stream) Add(sel Selector, since *Position) (string, error) {
 	if reason := h.check(*since); reason != "" {
 		s.pushControl(control{typ: TypeStreamGap, subject: id, data: gapData{
 			Reason: reason, Epoch: h.epoch, OldestSeq: h.ring.evicted + 1,
-		}})
+		}}, true)
 		return id, nil
 	}
-	s.jobs = append(s.jobs, &job{
-		st: st, since: since.Seq, end: h.seq, through: since.Seq,
-		entries: h.ring.after(since.Seq),
-	})
+	s.jobs = append(s.jobs, &job{st: st, since: since.Seq, end: h.seq, next: since.Seq + 1})
 	s.poke()
 	return id, nil
 }
@@ -123,13 +155,31 @@ func (s *Stream) Remove(id string) bool {
 	}
 	delete(s.sels, id)
 	st.removed = true
+	// A waiting job goes now; the running one (jobs[0], which the pump may
+	// hold outside the lock) is dropped by the pump.
+	for i := 1; i < len(s.jobs); i++ {
+		if s.jobs[i].st == st {
+			s.jobs = slices.Delete(s.jobs, i, i+1)
+			break
+		}
+	}
 	s.poke()
 	return true
 }
 
+// pendingResumes counts resumes whose outcome is not sent yet. Under h.mu.
+func (s *Stream) pendingResumes() int {
+	n := len(s.jobs) + s.ngap
+	if n > s.ngap && s.jobs[0].st.removed {
+		n--
+	}
+	return n
+}
+
 // Revoke drops a shared project from every selector's Shared and, when any
 // selector had it, sends stream.revoked {project}; no shared event of that
-// project is sent after it.
+// project is sent after it. When MaxPendingControl control events are
+// already waiting, the stream is closed instead.
 func (s *Stream) Revoke(project string) {
 	s.h.mu.Lock()
 	defer s.h.mu.Unlock()
@@ -142,9 +192,14 @@ func (s *Stream) Revoke(project string) {
 			changed = true
 		}
 	}
-	if changed {
-		s.pushControl(control{typ: TypeStreamRevoked, subject: project, data: revokedData{Project: project}})
+	if !changed {
+		return
 	}
+	if s.nctl >= MaxPendingControl {
+		s.shut()
+		return
+	}
+	s.pushControl(control{typ: TypeStreamRevoked, subject: project, data: revokedData{Project: project}}, false)
 }
 
 // Last is a position this stream is complete through: every event with a
@@ -158,7 +213,7 @@ func (s *Stream) Last() Position {
 	lo := s.pos
 	for _, j := range s.jobs {
 		if !j.st.removed {
-			lo = min(lo, j.through)
+			lo = min(lo, j.next-1)
 		}
 	}
 	if s.flight != 0 {
@@ -170,15 +225,19 @@ func (s *Stream) Last() Position {
 // Close ends the stream: the pump stops and C is closed. It may be called
 // more than once and returns after the pump has exited.
 func (s *Stream) Close() {
-	h := s.h
-	h.mu.Lock()
+	s.h.mu.Lock()
+	s.shut()
+	s.h.mu.Unlock()
+	<-s.exited
+}
+
+// shut stops the stream without waiting for the pump. Under h.mu.
+func (s *Stream) shut() {
 	if !s.closed {
 		s.closed = true
-		delete(h.streams, s)
+		delete(s.h.streams, s)
 		close(s.done)
 	}
-	h.mu.Unlock()
-	<-s.exited
 }
 
 // offer queues en for the stream if a selector sees and matches it. Under
@@ -222,19 +281,26 @@ func (s *Stream) takes(sel Selector, en *entry) bool {
 	return visible(en.ev.Route, sel, s.v, s.h.single) && sel.matches(&en.ev, en.highVolume)
 }
 
-// pruneSent forgets the sent seqs no replay can reach any more: below the
-// ring, and only while no replay is pending (a job holds older entries).
-// Under h.mu.
+// pruneSent forgets the sent seqs no replay can reach any more: those below
+// both the ring and every pending job's next undecided seq. Under h.mu.
 func (s *Stream) pruneSent() {
-	if len(s.jobs) == 0 {
-		s.sent.pruneBelow(s.h.ring.evicted + 1)
+	bound := s.h.ring.evicted + 1
+	for _, j := range s.jobs {
+		if !j.st.removed {
+			bound = min(bound, j.next)
+		}
 	}
+	s.sent.pruneBelow(bound)
 }
 
-// pushControl queues a control event; it does not count against the
-// queue's cap. Under h.mu.
-func (s *Stream) pushControl(c control) {
-	s.q = append(s.q, qitem{ctl: &c, seq: s.h.seq})
+// pushControl queues a control event; it counts against MaxPendingControl,
+// not QueueLen (callers check the cap). Under h.mu.
+func (s *Stream) pushControl(c control, resume bool) {
+	s.q = append(s.q, qitem{ctl: &c, seq: s.h.seq, resume: resume})
+	s.nctl++
+	if resume {
+		s.ngap++
+	}
 	s.poke()
 }
 
@@ -250,158 +316,18 @@ func (s *Stream) pop() qitem {
 	it := s.q[0]
 	s.q[0] = qitem{}
 	s.q = s.q[1:]
+	if it.ctl != nil {
+		s.nctl--
+		if it.resume {
+			s.ngap--
+		}
+	}
 	return it
 }
 
-// send hands e to the reader, or gives up when the stream closes.
-func (s *Stream) send(e CloudEvent) bool {
-	select {
-	case s.out <- e:
-		return true
-	case <-s.done:
-		return false
-	}
-}
-
-// pump is the stream's one goroutine feeding C. It holds h.mu only to
-// decide what to send next, never while sending.
-func (s *Stream) pump() {
-	defer close(s.exited)
-	defer close(s.out)
-	h := s.h
-	for {
-		h.mu.Lock()
-		if s.closed {
-			h.mu.Unlock()
-			return
-		}
-		if len(s.jobs) > 0 {
-			if !s.replayStep() {
-				return
-			}
-			continue
-		}
-		if len(s.q) > 0 {
-			it := s.pop()
-			h.mu.Unlock()
-			if !s.deliver(it) {
-				return
-			}
-			continue
-		}
-		// Idle: the queue is empty and nothing is being sent, so every
-		// event up to the hub's seq is delivered, unless some were dropped
-		// and their gap is not sent yet.
-		if !s.lagging {
-			s.pos = h.seq
-		} else {
-			s.pos = max(s.pos, s.lagFirst-1)
-		}
-		h.mu.Unlock()
-		select {
-		case <-s.wake:
-		case <-s.done:
-			return
-		}
-	}
-}
-
-// replayStep advances jobs[0] by one send (or ends it). Called with h.mu
-// held; returns with it released, false when the stream closed.
-func (s *Stream) replayStep() bool {
-	h := s.h
-	j := s.jobs[0]
-	if j.st.removed {
-		s.jobs = s.jobs[1:]
-		s.pruneSent()
-		h.mu.Unlock()
-		return true
-	}
-	// Find the next entry the selector takes, outside the lock: entries
-	// never change, and the selector copy only narrows later (Revoke), so
-	// skipping on this copy is final.
-	sel, start := j.st.sel, j.next
-	h.mu.Unlock()
-	idx := start
-	for idx < len(j.entries) && !s.takes(sel, j.entries[idx]) {
-		idx++
-	}
-	h.mu.Lock()
-	if s.closed {
-		h.mu.Unlock()
-		return false
-	}
-	if j.st.removed {
-		h.mu.Unlock()
-		return true // popped on the next step
-	}
-	if idx > start {
-		j.next = idx
-		j.through = j.entries[idx-1].ev.Seq
-	}
-	// Merge the live queue in seq order: what it holds up to the candidate
-	// (or up to the replay's end) goes first.
-	limit := j.end
-	if idx < len(j.entries) {
-		limit = j.entries[idx].ev.Seq
-	}
-	if len(s.q) > 0 && s.q[0].seq <= limit {
-		it := s.pop()
-		h.mu.Unlock()
-		return s.deliver(it)
-	}
-	if idx == len(j.entries) {
-		s.jobs = s.jobs[1:]
-		s.pruneSent()
-		h.mu.Unlock()
-		return s.send(h.build(control{typ: TypeStreamResumed, subject: j.st.id, data: resumedData{From: j.since, To: j.end}}))
-	}
-	en := j.entries[idx]
-	seq := en.ev.Seq
-	j.next = idx + 1
-	j.through = seq
-	// Recheck under the lock: the stream may have queued it, or Revoke may
-	// have narrowed the selector since the scan.
-	if s.sent.contains(seq) || !s.takes(j.st.sel, en) {
-		h.mu.Unlock()
-		return true
-	}
-	s.sent.add(seq)
-	s.flight = seq
-	h.mu.Unlock()
-	ok := s.send(en.ev)
-	h.mu.Lock()
-	s.flight = 0
-	h.mu.Unlock()
-	if ok {
-		h.delivered.Add(1)
-		h.replayed.Add(1)
-	}
-	return ok
-}
-
-// deliver sends a queue item: the overflow gap first, then the event or
-// the control event. Called without h.mu.
-func (s *Stream) deliver(it qitem) bool {
-	h := s.h
-	if it.gap != nil {
-		g := gapData{Reason: GapOverflow, Epoch: h.epoch, FirstSeq: it.gap.lo, LastSeq: it.gap.hi}
-		if !s.send(h.build(control{typ: TypeStreamGap, data: g})) {
-			return false
-		}
-	}
-	if it.ctl != nil {
-		return s.send(h.build(*it.ctl))
-	}
-	ok := s.send(it.e.ev)
-	h.mu.Lock()
-	s.n--
-	if ok {
-		s.pos = max(s.pos, it.seq)
-	}
-	h.mu.Unlock()
-	if ok {
-		h.delivered.Add(1)
-	}
-	return ok
+// endJob drops jobs[0] once its outcome is decided. Under h.mu.
+func (s *Stream) endJob() {
+	s.jobs[0] = nil
+	s.jobs = s.jobs[1:]
+	s.pruneSent()
 }
