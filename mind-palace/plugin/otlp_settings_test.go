@@ -99,8 +99,8 @@ func TestRegisterHooksMovesAStalePlainEndpointToHTTPS(t *testing.T) {
 	if got["OTEL_EXPORTER_OTLP_ENDPOINT"] != "https://127.0.0.1:8087" || got["NODE_EXTRA_CA_CERTS"] != otlpCA(home) {
 		t.Errorf("not moved to HTTPS: %v", got)
 	}
-	if _, ok := got["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"]; ok {
-		t.Errorf("the plain logs endpoint stayed: %v", got)
+	if got["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"] != "https://127.0.0.1:8087/v1/logs" {
+		t.Errorf("the plain logs endpoint was not moved with its path: %v", got)
 	}
 	if got["OTEL_EXPORTER_OTLP_PROTOCOL"] != "http/protobuf" {
 		t.Errorf("protocol = %q, want http/protobuf kept", got["OTEL_EXPORTER_OTLP_PROTOCOL"])
@@ -188,5 +188,234 @@ func TestUninstallRemovesTheTelemetrySettingsAndTheCertificate(t *testing.T) {
 		if !strings.Contains(r.stdout, want) {
 			t.Errorf("stdout lacks %q: %q", want, r.stdout)
 		}
+	}
+}
+
+// writeOTLPConfig replaces the home's config.json.
+func writeOTLPConfig(t *testing.T, home, body string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(home, ".claude/plugins/data/clued/config.json"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func runOTLPSettings(t *testing.T, env []string, args ...string) result {
+	t.Helper()
+	return runScript(t, hook(t, "otlp-settings"), "", env, args...)
+}
+
+// Scenario A of the review: telemetry the user turned off stays off; the
+// session-start migration only drops the stale endpoint and adds nothing.
+func TestOTLPSettingsKeepDropsAStaleEndpointWhenTelemetryIsOff(t *testing.T) {
+	for name, seed := range map[string]string{
+		"CLAUDE_CODE_ENABLE_TELEMETRY=0": `{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"0","OTEL_EXPORTER_OTLP_ENDPOINT":"http://127.0.0.1:8085"}}`,
+		"OTEL_LOGS_EXPORTER=none":        `{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"1","OTEL_LOGS_EXPORTER":"none","OTEL_EXPORTER_OTLP_ENDPOINT":"http://127.0.0.1:8085"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, env := otlpHome(t, seed, true)
+			if r := runOTLPSettings(t, env); r.code != 0 {
+				t.Fatalf("otlp-settings: %+v", r)
+			}
+			_, got := readOTLPSettings(t, home)
+			var before struct{ Env map[string]string }
+			_ = json.Unmarshal([]byte(seed), &before)
+			delete(before.Env, "OTEL_EXPORTER_OTLP_ENDPOINT")
+			if len(got) != len(before.Env) {
+				t.Errorf("env = %v, want %v", got, before.Env)
+			}
+			for k, v := range before.Env {
+				if got[k] != v {
+					t.Errorf("%s = %q, want %q kept", k, got[k], v)
+				}
+			}
+			mustNotExist(t, otlpCA(home), "a certificate")
+		})
+	}
+}
+
+// Scenario B of the review: the user's own collector endpoint is never
+// overwritten; only the stale logs endpoint moves, keeping its /v1/logs
+// path, and the CA goes into the logs-only certificate variable.
+func TestOTLPSettingsKeepMovesOnlyTheStaleKey(t *testing.T) {
+	seed := `{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"1","OTEL_METRICS_EXPORTER":"otlp","OTEL_LOGS_EXPORTER":"otlp","OTEL_EXPORTER_OTLP_PROTOCOL":"grpc","OTEL_EXPORTER_OTLP_ENDPOINT":"https://corp.example:4318","OTEL_EXPORTER_OTLP_LOGS_ENDPOINT":"http://127.0.0.1:8085/v1/logs"}}`
+	home, env := otlpHome(t, seed, true)
+	if r := runOTLPSettings(t, env); r.code != 0 {
+		t.Fatalf("otlp-settings: %+v", r)
+	}
+	_, got := readOTLPSettings(t, home)
+	want := map[string]string{
+		"CLAUDE_CODE_ENABLE_TELEMETRY":        "1",
+		"OTEL_METRICS_EXPORTER":               "otlp",
+		"OTEL_LOGS_EXPORTER":                  "otlp",
+		"OTEL_EXPORTER_OTLP_PROTOCOL":         "grpc",
+		"OTEL_EXPORTER_OTLP_ENDPOINT":         "https://corp.example:4318",
+		"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT":    "https://127.0.0.1:8087/v1/logs",
+		"OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE": otlpCA(home),
+		"NODE_EXTRA_CA_CERTS":                 otlpCA(home),
+	}
+	if len(got) != len(want) {
+		t.Errorf("env = %v, want %v", got, want)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s = %q, want %q", k, got[k], v)
+		}
+	}
+}
+
+// In remote mode no daemon runs: a stale endpoint is dropped, not moved.
+func TestOTLPSettingsKeepDropsAStaleEndpointInRemoteMode(t *testing.T) {
+	home, env := otlpHome(t, `{"env":{"OTEL_LOGS_EXPORTER":"otlp","OTEL_EXPORTER_OTLP_ENDPOINT":"http://localhost:8085/"}}`, true)
+	writeOTLPConfig(t, home, `{"serverUrl":"https://clued.example.test"}`)
+	if r := runOTLPSettings(t, env); r.code != 0 {
+		t.Fatalf("otlp-settings: %+v", r)
+	}
+	_, got := readOTLPSettings(t, home)
+	if len(got) != 1 || got["OTEL_LOGS_EXPORTER"] != "otlp" {
+		t.Errorf("env = %v, want only the stale endpoint gone", got)
+	}
+	mustNotExist(t, otlpCA(home), "a certificate")
+}
+
+// --on next to a user's own collector routes only the logs to the daemon.
+func TestOTLPSettingsOnKeepsTheUsersCollector(t *testing.T) {
+	home, env := otlpHome(t, `{"env":{"OTEL_EXPORTER_OTLP_ENDPOINT":"https://corp.example:4317","OTEL_EXPORTER_OTLP_PROTOCOL":"grpc","OTEL_LOGS_EXPORTER":"console"}}`, true)
+	if r := runOTLPSettings(t, env, "--on"); r.code != 0 {
+		t.Fatalf("otlp-settings --on: %+v", r)
+	}
+	_, got := readOTLPSettings(t, home)
+	for k, v := range map[string]string{
+		"OTEL_EXPORTER_OTLP_ENDPOINT":         "https://corp.example:4317",
+		"OTEL_EXPORTER_OTLP_PROTOCOL":         "grpc",
+		"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT":    "https://127.0.0.1:8087/v1/logs",
+		"OTEL_EXPORTER_OTLP_LOGS_PROTOCOL":    "http/json",
+		"OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE": otlpCA(home),
+		"OTEL_LOGS_EXPORTER":                  "console,otlp",
+	} {
+		if got[k] != v {
+			t.Errorf("%s = %q, want %q", k, got[k], v)
+		}
+	}
+	if _, ok := got["OTEL_EXPORTER_OTLP_CERTIFICATE"]; ok {
+		t.Error("the generic certificate variable would pin the user's gRPC collector to the clued CA")
+	}
+	// A logs endpoint of the user's own is refused, not overwritten.
+	home, env = otlpHome(t, `{"env":{"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT":"https://logs.example/v1/logs"}}`, true)
+	if r := runOTLPSettings(t, env, "--on"); r.code == 0 || !strings.Contains(r.stderr, "https://logs.example/v1/logs") {
+		t.Fatalf("otlp-settings --on over the user's logs endpoint: %+v", r)
+	}
+	if _, got := readOTLPSettings(t, home); got["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"] != "https://logs.example/v1/logs" || len(got) != 1 {
+		t.Errorf("env = %v", got)
+	}
+}
+
+// --off puts back what --on changed and removes only what clued wrote.
+func TestOTLPSettingsOffRestoresTheUsersValues(t *testing.T) {
+	seed := `{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"1","OTEL_LOGS_EXPORTER":"console","OTEL_METRICS_EXPORTER":"otlp","OTEL_EXPORTER_OTLP_METRICS_ENDPOINT":"https://m.example"}}`
+	home, env := otlpHome(t, seed, true)
+	if r := runOTLPSettings(t, env, "--on"); r.code != 0 {
+		t.Fatalf("--on: %+v", r)
+	}
+	if r := runOTLPSettings(t, env, "--off"); r.code != 0 {
+		t.Fatalf("--off: %+v", r)
+	}
+	_, got := readOTLPSettings(t, home)
+	var before struct{ Env map[string]string }
+	_ = json.Unmarshal([]byte(seed), &before)
+	if len(got) != len(before.Env) {
+		t.Errorf("env = %v, want %v", got, before.Env)
+	}
+	for k, v := range before.Env {
+		if got[k] != v {
+			t.Errorf("%s = %q, want %q", k, got[k], v)
+		}
+	}
+}
+
+// The CA variables are recognised in any path form (Windows writes
+// C:\Users\…, bash sees /c/Users/…).
+func TestOTLPSettingsOffRemovesTheCAInAnyPathForm(t *testing.T) {
+	seed := `{"env":{"NODE_EXTRA_CA_CERTS":"C:\\Users\\x\\.claude\\plugins\\data\\clued\\otlp-tls\\ca.pem","OTEL_EXPORTER_OTLP_CERTIFICATE":"C:/Users/x/.claude/plugins/data/clued/otlp-tls/ca.pem","OTEL_EXPORTER_OTLP_ENDPOINT":"https://127.0.0.1:8087","FOO":"bar"}}`
+	home, env := otlpHome(t, seed, false)
+	if r := runOTLPSettings(t, env, "--off"); r.code != 0 {
+		t.Fatalf("--off: %+v", r)
+	}
+	if _, got := readOTLPSettings(t, home); len(got) != 1 || got["FOO"] != "bar" {
+		t.Errorf("env = %v, want only FOO", got)
+	}
+}
+
+// settings.json keeps its mode and its symlink, and a failing jq leaves
+// neither a changed file nor a temp file.
+func TestOTLPSettingsWritesKeepModeAndSymlink(t *testing.T) {
+	home, env := otlpHome(t, "", true)
+	real := filepath.Join(home, "dotfiles", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(real), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(real, []byte(`{"env":{"OTEL_EXPORTER_OTLP_ENDPOINT":"http://127.0.0.1:8085"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(home, ".claude", "settings.json")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, script := range []string{"otlp-settings", "register-hooks"} {
+		if r := runScript(t, hook(t, script), "", append(env, "CLAUDE_PLUGIN_DATA="+filepath.Join(home, "data"))); r.code != 0 {
+			t.Fatalf("%s: %+v", script, r)
+		}
+		if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("%s replaced the symlink: %v %v", script, info, err)
+		}
+		if info, _ := os.Stat(real); info.Mode().Perm() != 0o600 {
+			t.Errorf("%s left mode %#o, want 0600", script, info.Mode().Perm())
+		}
+	}
+	if _, got := readOTLPSettings(t, home); got["OTEL_EXPORTER_OTLP_ENDPOINT"] != "https://127.0.0.1:8087" {
+		t.Errorf("not written through the link: %v", got)
+	}
+	if err := os.WriteFile(real, []byte(`{not json`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"--on"}, {"--off"}} {
+		runOTLPSettings(t, env, args...)
+	}
+	runScript(t, hook(t, "register-hooks"), "", append(env, "CLAUDE_PLUGIN_DATA="+filepath.Join(home, "data")))
+	if b, _ := os.ReadFile(real); string(b) != `{not json` {
+		t.Errorf("an unparsable settings file was changed: %q", b)
+	}
+	for _, dir := range []string{filepath.Dir(real), filepath.Dir(link)} {
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			if strings.Contains(e.Name(), ".tmp") {
+				t.Errorf("temp file left behind: %s", filepath.Join(dir, e.Name()))
+			}
+		}
+	}
+}
+
+// When the user's own NODE_EXTRA_CA_CERTS is kept and lacks the clued CA,
+// check-setup says so at session start (the migration's own notice is
+// discarded there).
+func TestCheckSetupWarnsWhenTheExtraCAFileLacksTheCluedCA(t *testing.T) {
+	corp := filepath.Join(t.TempDir(), "corp.pem")
+	if err := os.WriteFile(corp, []byte("-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	home, env := otlpHome(t, `{"env":{"NODE_EXTRA_CA_CERTS":"`+corp+`"}}`, true)
+	if r := runOTLPSettings(t, env, "--on"); r.code != 0 {
+		t.Fatalf("--on: %+v", r)
+	}
+	r := runScript(t, hook(t, "check-setup"), "", env)
+	if msg := systemMessage(t, r); !strings.Contains(msg, corp) || !strings.Contains(msg, otlpCA(home)) {
+		t.Errorf("check-setup = %q, want a notice naming both files", msg)
+	}
+	// Once the clued CA is in the file, the notice goes.
+	ca, _ := os.ReadFile(otlpCA(home))
+	f, _ := os.OpenFile(corp, os.O_APPEND|os.O_WRONLY, 0)
+	f.Write(ca)
+	f.Close()
+	if r := runScript(t, hook(t, "check-setup"), "", env); strings.Contains(r.stdout, "NODE_EXTRA_CA_CERTS") {
+		t.Errorf("check-setup still warns: %q", r.stdout)
 	}
 }

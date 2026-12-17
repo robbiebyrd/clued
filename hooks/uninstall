@@ -52,6 +52,8 @@ done
 
 DATA_DIR="${HOME}/.claude/plugins/data/clued"
 PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=lib/settings.sh
+. "${PLUGIN_ROOT}/hooks/lib/settings.sh"
 CONFIG_FILE="${DATA_DIR}/config.json"
 DEFAULT_PORT=8085
 
@@ -239,11 +241,10 @@ if command -v jq &>/dev/null && [[ -f "$SETTINGS" ]]; then
   current=$(jq -r '.statusLine.command // empty' "$SETTINGS" 2>/dev/null)
   if [[ "$current" == *"/scripts/clued hook status"* || "$current" == *"/bin/clued-hook"*" hook status"* ]]; then
     then=$(jq -r '.then // empty' "${DATA_DIR}/statusline.json" 2>/dev/null)
-    TMP="${SETTINGS}.tmp.$$"
     if [[ -n "$then" ]]; then
-      jq --arg cmd "$then" '.statusLine.command = $cmd' "$SETTINGS" > "$TMP" && mv "$TMP" "$SETTINGS"
+      settings_write "$SETTINGS" --arg cmd "$then" '.statusLine.command = $cmd'
     else
-      jq 'del(.statusLine)' "$SETTINGS" > "$TMP" && mv "$TMP" "$SETTINGS"
+      settings_write "$SETTINGS" 'del(.statusLine)'
     fi
     rm -f "${DATA_DIR}/statusline.json"
     echo "clued: status line restored"
@@ -252,19 +253,13 @@ fi
 
 # --- Settings hooks: a mirror (`register-hooks --settings`, or an older clued's) would dangle ---
 if command -v jq &>/dev/null && [[ -f "$SETTINGS" ]]; then
-  TMP="${SETTINGS}.tmp.$$"
-  if jq '
+  settings_write "$SETTINGS" '
     def is_clued:
       [.hooks[]?.command // empty] | any(test("/hooks/(event-relay|session-start|check-setup|guard-superpowers-plans)\"?$|/(bin|scripts)/clued\"? (hook |session memory-ingest)|/bin/clued-hook\"?( |$)"));
     if .hooks then
       (.hooks | with_entries(.value |= map(select(is_clued | not))) | with_entries(select(.value | length > 0))) as $h
       | if $h == {} then del(.hooks) else .hooks = $h end
-    else . end' "$SETTINGS" > "$TMP" && ! cmp -s "$TMP" "$SETTINGS"; then
-    mv "$TMP" "$SETTINGS"
-    echo "clued: removed clued hooks from $SETTINGS"
-  else
-    rm -f "$TMP"
-  fi
+    else . end' && echo "clued: removed clued hooks from $SETTINGS"
 fi
 # --- Claude Code's telemetry: its settings pointing at the daemon, and the receiver's certificate ---
 # The env otlp-settings --on wrote (the HTTPS endpoint, the CA variables
