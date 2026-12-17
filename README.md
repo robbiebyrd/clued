@@ -626,6 +626,18 @@ The most common failure is MongoDB not being reachable at `mongoUrl`; check
 with `nc -z <host> <port>`. The daemon's log is
 `~/.claude/plugins/data/clued/daemon.log`.
 
+## Live events
+
+Every change the clued server, the capture daemon or `mind-palace serve`
+makes to sessions, plans, stories, code and the code graph is also published
+as a CloudEvents 1.0 event on a WebSocket (`/ws`, subprotocol
+`clued.events.v1`) or Server-Sent Events (`GET /api/v1/events`), with resume,
+per-topic subscriptions and tickets for browsers. `mind-palace events tail
+[--daemon]` prints the stream. The contract is in [PROTOCOL.md section
+7.15](PROTOCOL.md#715-events) and the AsyncAPI document
+[`docs/events/asyncapi.yaml`](docs/events/asyncapi.yaml); `mind-palace events
+conformance` checks a server against it.
+
 ## Context collector
 
 `scripts/clued context <probe> [args] [--limit n] [--root dir]` answers one question about the working directory with a single plain-text line (or block) so skills can gather facts without parsing JSON. Every probe always exits 0 and prints a sentinel (`yes`/`no`, `none`, `0`, `unknown`, `not a git repo`, `store unavailable`, `[FALLBACK: ...]`) instead of an error.

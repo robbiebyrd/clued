@@ -2103,6 +2103,20 @@ Plan, story, template, `code` of a GitHub-backed worktree, `graph` and
 (`session`, `hook`, `transcript`, `context`, `memory`, `limits`, `usage`) and
 `code` of a client worktree are the account's own.
 
+**Topics by mode.** Which process publishes which topic:
+
+| Process | Topics published |
+|---|---|
+| `mind-palace server run` (clued server; Clued Cloud adds `github` and its own hub wiring) | `session`, `hook`, `transcript`, `context`, `memory`, `limits`, `usage` (from the session routes), `plan`, `story`, `template` (from the store routes and the service API), `code` (with `--code-store`), `graph` (with `--graph`), `stream` (control); `github` only where a host sets `ghsync.Options.Events` |
+| `mind-palace session daemon` (local mode) | the session-derived topics: `session`, `hook`, `transcript`, `context`, `memory`, `limits`, `usage`, plus `stream`; section 4.1 lists its routes |
+| `mind-palace serve` (local mode) | `plan`, `story`, `template` and `stream`, from a single-tenant hub fed by the palace's bus |
+| `mind-palace mcp` (stdio) | `plan`, `story`, `template` through the `watch` tool's topic mode |
+
+Local mode has no `code`, `graph` or `github` events: those need the clued
+server (or Clued Cloud). A local client wanting everything opens the daemon's
+`/ws` for session events and `serve`'s `/ws` for plans and stories; the two
+hubs have different epochs, so each keeps its own resume position.
+
 **Resume and control events.** A subscription may carry `since`, the
 `(epoch, seq)` of the last event the client saw (`{"epoch", "seq"}` or
 `"<epoch>:<seq>"` on the WebSocket and MCP, `<epoch>:<seq>` in `?since=` and
