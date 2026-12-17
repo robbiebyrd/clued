@@ -17,6 +17,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/server/ws"
+	"github.com/robbiebyrd/clued/mind-palace/service"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemon"
 )
@@ -29,8 +30,9 @@ const (
 
 // daemonTailOptions is the topic subscription of tailDaemon: the selector
 // of a WebSocket subscribe and the position to resume from (nil: from now).
-// An empty Scope is account scope, since the daemon's events are all the
-// local account's.
+// No Topics means "*" (every topic but hook and transcript), as in the
+// remote `events tail`; an empty Scope is account scope, since the
+// daemon's events are all the local account's.
 type daemonTailOptions struct {
 	Topics, Types, Subjects, Projects []string
 	Scope                             string
@@ -47,7 +49,8 @@ func eventsTokenPath(cfg session.Config) string {
 	return filepath.Join(filepath.Dir(base), daemon.EventsTokenFile)
 }
 
-// errTailFatal marks a failure a reconnect would not cure.
+// errTailFatal marks a failure a reconnect would not cure; err is a
+// *service.Error.
 type errTailFatal struct{ err error }
 
 func (e errTailFatal) Error() string { return e.err.Error() }
@@ -58,8 +61,10 @@ func (e errTailFatal) Unwrap() error { return e.err }
 // receives as one line of JSON, control events included. When a connection
 // that had subscribed drops, it reconnects (100 ms, doubling to 5 s),
 // resuming after the last event printed, until ctx ends; then it returns
-// nil. A first connection that fails, a refused token or a refused
-// subscription is returned as an error; the token never appears in one.
+// nil. Failures are *service.Error: a refused token is "unauthorized" or
+// "forbidden", a refused subscription keeps the daemon's kind, and a
+// missing token file or a first connection that fails is ConnectError. The
+// token never appears in one.
 func tailDaemon(ctx context.Context, cfg session.Config, o daemonTailOptions, out io.Writer) error {
 	t := &daemonTail{
 		url:       fmt.Sprintf("ws://127.0.0.1:%d%s", cfg.Port, daemon.PathWS),
@@ -70,6 +75,9 @@ func tailDaemon(ctx context.Context, cfg session.Config, o daemonTailOptions, ou
 	if o.Since != nil {
 		since := *o.Since
 		t.since = &since
+	}
+	if len(t.opts.Topics) == 0 {
+		t.opts.Topics = []string{"*"}
 	}
 	if t.opts.Scope == "" {
 		t.opts.Scope = events.ScopeAccount
@@ -85,7 +93,7 @@ func tailDaemon(ctx context.Context, cfg session.Config, o daemonTailOptions, ou
 			return fatal.err
 		}
 		if !t.subscribed {
-			return err
+			return &service.Error{Kind: kindConnect, Message: err.Error()}
 		}
 		if t.fresh {
 			backoff = daemonTailBackoffMin
@@ -120,13 +128,17 @@ func (t *daemonTail) once(ctx context.Context) error {
 		err = errors.New("empty file")
 	}
 	if err != nil {
-		return errTailFatal{fmt.Errorf("read the daemon's event token (is the daemon running?): %w", err)}
+		return errTailFatal{&service.Error{Kind: kindConnect, Message: fmt.Sprintf("read the daemon's event token (is the daemon running?): %v", err)}}
 	}
 	d := websocket.Dialer{Subprotocols: []string{ws.Subprotocol}, HandshakeTimeout: 10 * time.Second}
 	c, res, err := d.DialContext(ctx, t.url, http.Header{"Authorization": {"Bearer " + tok}})
 	if err != nil {
 		if res != nil && (res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden) {
-			return errTailFatal{fmt.Errorf("the daemon refused the connection: %s", res.Status)}
+			kind := "unauthorized"
+			if res.StatusCode == http.StatusForbidden {
+				kind = "forbidden"
+			}
+			return errTailFatal{&service.Error{Kind: kind, Message: "the daemon refused the connection: " + res.Status}}
 		}
 		return fmt.Errorf("connect to the daemon at %s: %w", t.url, err)
 	}
@@ -169,18 +181,21 @@ func (t *daemonTail) once(ctx context.Context) error {
 		switch {
 		case f.SpecVersion != "":
 			if _, err := t.out.Write(append(bytes.TrimSpace(data), '\n')); err != nil {
-				return errTailFatal{err}
+				return errTailFatal{&service.Error{Kind: service.KindStorage, Message: "write: " + err.Error()}}
 			}
 			if f.Seq > 0 && f.Epoch != "" { // control events carry seq 0
 				t.since = &events.Position{Epoch: f.Epoch, Seq: f.Seq}
 			}
 		case string(f.ID) == tailSubID && f.OK != nil:
 			if !*f.OK {
-				msg := "no reason given"
+				se := &service.Error{Kind: service.KindBadRequest, Message: "the daemon refused the subscription"}
 				if f.Error != nil {
-					msg = f.Error.Kind + ": " + f.Error.Message
+					if f.Error.Kind != "" {
+						se.Kind = f.Error.Kind
+					}
+					se.Message += ": " + f.Error.Message
 				}
-				return errTailFatal{fmt.Errorf("the daemon refused the subscription: %s", msg)}
+				return errTailFatal{se}
 			}
 			t.subscribed, t.fresh = true, true
 			if t.since == nil && f.Result.Epoch != "" {
@@ -190,4 +205,21 @@ func (t *daemonTail) once(ctx context.Context) error {
 			}
 		}
 	}
+}
+
+// eventsTailDaemon is `events tail --daemon`: the flags as a
+// daemonTailOptions, then tailDaemon on stdout until ctx ends.
+func (a *App) eventsTailDaemon(ctx context.Context, cfg session.Config, o eventsTailOptions) error {
+	opts := daemonTailOptions{Topics: o.Topics, Types: o.Types, Subjects: o.Subjects, Projects: o.Projects, Scope: o.Scope}
+	if o.Since != "" {
+		p, err := events.ParsePosition(o.Since)
+		if err != nil {
+			return a.fail(&service.Error{Kind: service.KindBadRequest, Message: err.Error()})
+		}
+		opts.Since = &p
+	}
+	if err := tailDaemon(ctx, cfg, opts, a.Stdout); err != nil && ctx.Err() == nil {
+		return a.fail(err)
+	}
+	return nil
 }

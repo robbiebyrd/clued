@@ -219,3 +219,117 @@ func TestTailDaemonErrors(t *testing.T) {
 		t.Errorf("unknown topic: %v", err)
 	}
 }
+
+// daemonForCommand serves a daemon with a hub on loopback and writes a
+// clued config naming its port, with the daemon's token file next to it,
+// as `session daemon` would. It returns the hub and the config path.
+func daemonForCommand(t *testing.T, account string) (events.Hub, string) {
+	t.Helper()
+	for _, name := range []string{"CLUED_PORT", "CLUED_SERVER_URL", "CLUED_SERVER_TOKEN", "CLUED_SERVER_KEY"} {
+		t.Setenv(name, "")
+	}
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.json")
+	hub := events.NewHub(events.HubOptions{})
+	d := daemon.New(daemon.Options{
+		Config: session.Config{WalPath: filepath.Join(dir, "events.wal")}, Store: memsession.New(), AccountID: account,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Events: hub,
+		EventsTokenPath: eventsTokenPath(session.LoadConfig(cfgPath)),
+	})
+	srv := httptest.NewServer(d.Handler())
+	t.Cleanup(srv.Close)
+	port := srv.Listener.Addr().(*net.TCPAddr).Port
+	if err := os.WriteFile(cfgPath, []byte(`{"port": `+strconv.Itoa(port)+`}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return hub, cfgPath
+}
+
+// TestEventsTailDaemonCommand runs `events tail --daemon` through the
+// command: local mode (no serverUrl), the port from the config, the token
+// file next to it; without --topics it follows "*" (no hook events), with
+// --topics hook it follows them.
+func TestEventsTailDaemonCommand(t *testing.T) {
+	const account = "acct-cmd"
+	for _, tc := range []struct {
+		name  string
+		flags []string
+		want  string
+	}{
+		{"default topics", nil, "cloud.clued.session.updated"},
+		{"--topics hook", []string{"--topics", "hook"}, "cloud.clued.hook.stop"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hub, cfgPath := daemonForCommand(t, account)
+			app := New()
+			out := &lockedBuffer{}
+			var errb lockedBuffer
+			app.Stdout, app.Stderr, app.Stdin = out, &errb, strings.NewReader("")
+			root := app.Root()
+			root.SetArgs(append([]string{"events", "tail", "--daemon", "--session-config", cfgPath}, tc.flags...))
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- root.ExecuteContext(ctx) }()
+
+			deadline := time.Now().Add(5 * time.Second)
+			for hub.Stats().Streams == 0 {
+				if time.Now().After(deadline) {
+					t.Fatalf("no stream opened; stderr %s", errb.String())
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			for _, typ := range []string{"cloud.clued.hook.stop", "cloud.clued.session.updated"} {
+				e, err := events.Build(events.Spec{Type: typ, Subject: "s1", At: time.Now(),
+					Route: events.Route{Account: account, Project: "github.com__a__b", Session: "s1"},
+					Data:  map[string]any{"fields": map[string]any{}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				hub.Publish(e)
+			}
+			for !strings.Contains(out.String(), "\n") && time.Now().Before(deadline) {
+				time.Sleep(10 * time.Millisecond)
+			}
+			// Both events were published before the first line arrived: a
+			// second line would be there by now if the selector let it in.
+			time.Sleep(100 * time.Millisecond)
+			cancel()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("tail: %v\n%s", err, errb.String())
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("tail did not stop")
+			}
+			lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+			if len(lines) != 1 {
+				t.Fatalf("lines = %q (stderr %s)", lines, errb.String())
+			}
+			var e events.CloudEvent
+			if err := json.Unmarshal([]byte(lines[0]), &e); err != nil || e.Type != tc.want {
+				t.Errorf("line %s: type %q, want %s (%v)", lines[0], e.Type, tc.want, err)
+			}
+		})
+	}
+}
+
+// The command's failures exit as their kind: a bad --since is BadRequest
+// (2), no daemon token file is ConnectError (1).
+func TestEventsTailDaemonCommandErrors(t *testing.T) {
+	_, cfgPath := daemonForCommand(t, "a")
+	app := New()
+	var out, errb lockedBuffer
+	app.Stdout, app.Stderr, app.Stdin = &out, &errb, strings.NewReader("")
+	if code := app.Run([]string{"events", "tail", "--daemon", "--session-config", cfgPath, "--since", "nope"}); code != 2 {
+		t.Errorf("bad --since: exit %d, stderr %s", code, errb.String())
+	}
+	empty := filepath.Join(t.TempDir(), "config.json")
+	app = New()
+	errb = lockedBuffer{}
+	app.Stdout, app.Stderr, app.Stdin = &out, &errb, strings.NewReader("")
+	if code := app.Run([]string{"events", "tail", "--daemon", "--session-config", empty}); code != 1 || !strings.Contains(errb.String(), "ConnectError") {
+		t.Errorf("no token file: exit %d, stderr %s", code, errb.String())
+	}
+}

@@ -2379,7 +2379,7 @@ its own HTTP listener. Plans and stories in local mode come from
 | Viewer | account: the daemon's account; project: `X-Clued-Project` or `?project=` (a ticket's own), empty when none is named, `forbidden` when it is not a valid slug; no namespace. Project scope with no project sees the events of sessions without one; account scope sees every event of the daemon (narrowed by `projects`); nothing is shared, so `projects` never needs access checks and no `stream.revoked` is sent |
 | `/ws` without a palace | service operations and the legacy `subscribe` answer `ok: false` with kind `unavailable`; `ping`, the legacy `unsubscribe` and topic mode work |
 | Shutdown | open event streams are ended when the daemon stops |
-| `events tail --daemon` | reads the token file and the daemon's `port` from the clued config, connects to `ws://127.0.0.1:<port>/ws` (account scope unless `--scope` says otherwise) and prints one CloudEvent per line; after a drop it reconnects with `since` set to the last event printed |
+| `events tail --daemon` | reads the token file and the daemon's `port` from the clued config (`--session-config`), connects to `ws://127.0.0.1:<port>/ws` (topics `*` unless `--topics`, account scope unless `--scope`) and prints one CloudEvent per line; after a drop it reconnects with `since` set to the last event printed (section 9) |
 
 ## 8. The remote client
 
@@ -2526,7 +2526,7 @@ Events (`mind-palace events …`, the event protocol's reference client and
 conformance suite; section 7.15):
 
 ```
-tail [--topics t,…] [--types t,…] [--subjects s,…] [--scope project|account] [--projects p,…] [--since epoch:seq] [--session-config file]
+tail [--daemon] [--topics t,…] [--types t,…] [--subjects s,…] [--scope project|account] [--projects p,…] [--since epoch:seq] [--session-config file]
 conformance --url URL --token TOKEN --project SLUG [--other-token TOKEN]
 ```
 
@@ -2545,6 +2545,17 @@ nothing is printed twice and nothing the ring still holds is missed. It runs
 until interrupted (exit 0). Without remote mode it is `BadRequest`, exit 2;
 a refused stream request ends it: 401 `unauthorized` and 403 `forbidden`
 (exit 1), 400 `BadRequest` (exit 2), 404 `NotFound` (exit 4).
+
+`events tail --daemon` follows the local session daemon instead (local
+mode, no `serverUrl` needed): `ws://127.0.0.1:<port>/ws` with `port` from the
+same config and the bearer token from `events.token` next to it (section
+7.15, "Daemon event socket"). The flags are the same; `--topics` defaults to
+`*` and `--scope` to `account`. When a connection that had subscribed drops
+it reconnects (after 100 ms, doubling to 5 s) and resumes with `since` set
+to the last event it printed. A malformed `--since` is `BadRequest` (exit 2);
+a missing token file or a daemon that is not running is `ConnectError`
+(exit 1); a refused token is `unauthorized` or `forbidden` (exit 1); a
+refused subscription keeps the daemon's kind.
 
 `events conformance` runs the conformance suite (`events/eventstest.Check`)
 against a server: the catalogue and schema routes without credentials, the
