@@ -40,8 +40,10 @@ import (
 // GitHubHost is the Host of every GitHub-backed worktree.
 const GitHubHost = "github.com"
 
-// WorktreeID is the id of a repository's GitHub-backed worktree.
-func WorktreeID(repository int64) string { return "gh_" + strconv.FormatInt(repository, 10) }
+// WorktreeID is the id of a repository's GitHub-backed worktree
+// (code.GitHubWorktreeID). The sync writes it through the code.Store its
+// CodeOpener returns, in process; the code transport refuses it to clients.
+func WorktreeID(repository int64) string { return code.GitHubWorktreeID(repository) }
 
 // --- sync state --------------------------------------------------------------
 

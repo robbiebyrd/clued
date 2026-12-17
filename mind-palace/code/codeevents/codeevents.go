@@ -17,7 +17,6 @@ import (
 	"context"
 	"log/slog"
 	"reflect"
-	"strings"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/code"
@@ -26,9 +25,6 @@ import (
 
 // MaxPaths is the most paths a code.committed event lists.
 const MaxPaths = 100
-
-// githubPrefix starts the id of a GitHub-backed worktree.
-const githubPrefix = "gh_"
 
 type store struct {
 	code.Store
@@ -81,7 +77,7 @@ func (s *store) lookup(ctx context.Context, id string) (owner string, githubBack
 	}
 	for _, w := range wts {
 		if w.ID == id {
-			return w.Owner, w.Owner == "" && w.Source == code.SourceGitHub && strings.HasPrefix(id, githubPrefix)
+			return w.Owner, w.Owner == "" && w.Source == code.SourceGitHub && code.IsGitHubWorktreeID(id)
 		}
 	}
 	return "", false
@@ -113,7 +109,7 @@ func (s *store) Commit(ctx context.Context, c code.Change) (int64, error) {
 	if err != nil {
 		return seq, err
 	}
-	r, ok := s.ownerRoute(c.Owner, strings.HasPrefix(c.Worktree, githubPrefix))
+	r, ok := s.ownerRoute(c.Owner, code.IsGitHubWorktreeID(c.Worktree))
 	if !ok {
 		return seq, nil
 	}
@@ -143,7 +139,7 @@ func (s *store) PutWorktree(ctx context.Context, w code.Worktree) error {
 	if err := s.Store.PutWorktree(ctx, w); err != nil {
 		return err
 	}
-	r, ok := s.ownerRoute(w.Owner, strings.HasPrefix(w.ID, githubPrefix) && w.Source == code.SourceGitHub)
+	r, ok := s.ownerRoute(w.Owner, code.IsGitHubWorktreeID(w.ID) && w.Source == code.SourceGitHub)
 	if !ok {
 		return nil
 	}
