@@ -7,7 +7,7 @@ status: in_progress
 priority: "3"
 effort: M
 created: "2026-12-17T16:31:42.920Z"
-updated: "2026-12-17T16:32:00.396Z"
+updated: "2026-12-17T17:14:10.755Z"
 started: "2026-12-17T16:32:00.396Z"
 tags:
   - vscode
@@ -80,3 +80,5 @@ The owner creates the robbiebyrd publisher, adds the trusted publishing policy f
 ## Work Log
 
 ### 2026-12-17T16:31:54.767Z - Built on feat/vscode-extension; dry runs in a scratch clone confirmed every bump rule; waiting on the Marketplace publisher and trusted publishing policy
+
+### 2026-12-17T17:14:10.754Z - First version decided: 1.0.0 (no baseline tag). PR #73 renamed to feat(vscode): side panel for plans and stories
