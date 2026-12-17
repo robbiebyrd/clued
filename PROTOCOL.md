@@ -1917,9 +1917,25 @@ its route (another route's, or a malformed one, is 400 `invalid`).
 ### 7.15 Events
 
 The open event protocol (CloudEvents 1.0; plan 0023). Every type below is
-`cloud.clued.<topic>.<name>`, is shared (routed by namespace and project, no
-account), and has a JSON Schema in `mind-palace/events/schemas/v1/` and a
-message in `docs/events/asyncapi.yaml`.
+`cloud.clued.<topic>.<name>`, has a JSON Schema in
+`mind-palace/events/schemas/v1/` and a message in `docs/events/asyncapi.yaml`,
+and is published only after the write it reports succeeded. Shared types are
+routed by namespace and project (no account); owner-private ones carry the
+owner's account and reach only that account.
+
+**`code` and `github` topics** (the clued server's `code.Store` decorator,
+`code/codeevents`, applied to every store `CluedOptions.Code` opens, with
+`cluedproject` the request's project slug). A worktree with an owner is
+private to it whatever its id; an ownerless worktree that is not GitHub-backed
+publishes nothing.
+
+| Type | When | `data` | Visible to |
+|---|---|---|---|
+| `code.committed` | `Commit` | `worktree`, `ref`, `seq`, `session_id`, `upserts`, `deletes`, `full`, `paths` (repository-relative, at most 100), `truncated` | the worktree's owner; a GitHub-backed worktree's commit (`gh_` id, no owner) is shared with the project and carries counts only (no `paths`, no `session_id`) |
+| `code.worktree_updated` | `PutWorktree` | `worktree`, `source`, `default_branch`, `refs` | the owner (shared for a GitHub-backed worktree) |
+| `code.worktree_removed` | `RemoveWorktree` | `worktree` | the owner (shared for a GitHub-backed worktree) |
+| `code.ref_removed` | `RemoveRef` | `worktree`, `ref` | the owner (shared for a GitHub-backed worktree) |
+| `github.activity` | one per entry of `AppendEvents` | `kind` (the entry's kind) and the entry's allow-listed fields: `delivery`, `worktree`, `repo`, `ref`, `commit`, `before`, `commits`, `forced`, `actor`, `pr`, `base_ref`, `base_commit`, `merged`, `merge_commit`, `name`, `status`, `conclusion`, `url`, `doc_kind`, `doc_id`, `path`, `action`, `problems` (empty ones left out) | the project (shared) |
 
 **`graph` topic** (the code graph indexer, `codeindex.Service`; set
 `codeindex.Options.Events` and `Route`, which `server run --graph` does with
