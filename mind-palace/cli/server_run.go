@@ -28,6 +28,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/codeindex"
 	"github.com/robbiebyrd/clued/mind-palace/codeparse"
 	"github.com/robbiebyrd/clued/mind-palace/config"
+	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/server"
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
@@ -96,6 +97,9 @@ type serverRunOptions struct {
 	// redis:// or rediss:// URL, or "memory"; "" (or "off") leaves the
 	// indexer and the graph read routes off. It needs a code store.
 	Graph string
+	// Events receives the code graph indexer's events (plan 0023); nil
+	// publishes none. The server's hub is passed here.
+	Events events.Publisher
 	// Version is reported by /health and whoami.
 	Version string
 	// Ready, when non-nil, receives the bound address once listening.
@@ -291,6 +295,9 @@ func (a *App) runCluedServer(ctx context.Context, o serverRunOptions) error {
 		if err != nil {
 			return a.fail(&service.Error{Kind: service.KindBadRequest, Message: err.Error()})
 		}
+		if o.Events != nil {
+			indexer.SetEvents(o.Events, graphKeyRoute)
+		}
 		codeStores.onCommit = indexer.Kick
 		graphOpts = &codeapi.GraphOptions{Graphs: graphs, Indexed: func(ctx context.Context, key string) (int64, bool) {
 			cur, _, err := peek.Peek(ctx, key)
@@ -379,6 +386,17 @@ func newRunIndexer(stores *codeStores, graphs codegraph.Opener, logger *slog.Log
 		return nil, nil, err
 	}
 	return svc, cursors, nil
+}
+
+// graphKeyRoute is the route of a graph key (u<user>__<slug> or
+// w<workspace>__<slug>): the key is the namespace, the part after the first
+// "__" the project slug. The events are shared, so the account is empty.
+func graphKeyRoute(key string) events.Route {
+	_, slug, ok := strings.Cut(key, "__")
+	if !ok {
+		slug = key
+	}
+	return events.Route{Namespace: key, Project: slug}
 }
 
 // kickingCodeStore asks the indexer to index its project after every

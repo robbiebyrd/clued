@@ -1903,6 +1903,26 @@ its route (another route's, or a malformed one, is 400 `invalid`).
 | The graph cannot be reached (`codegraph.ErrUnavailable`) | 503 | `unavailable`, "the code graph is unavailable; search the files directly", `Retry-After: 30` |
 | Any other graph or store failure | 503 | `unavailable`, "the code graph failed: …", `Retry-After: 30` |
 
+### 7.15 Events
+
+The open event protocol (CloudEvents 1.0; plan 0023). Every type below is
+`cloud.clued.<topic>.<name>`, is shared (routed by namespace and project, no
+account), and has a JSON Schema in `mind-palace/events/schemas/v1/` and a
+message in `docs/events/asyncapi.yaml`.
+
+**`graph` topic** (the code graph indexer, `codeindex.Service`; set
+`codeindex.Options.Events` and `Route`, which `server run --graph` does with
+the server's hub). A run whose lease finds no change publishes nothing.
+
+| Type | Data | Published |
+|---|---|---|
+| `graph.index_started` | `layer` (`*`), `pending` (changes past the cursor, at most 10 000) | a consumer run took the lease and has work |
+| `graph.index_progress` | `layer`, `applied` (changes consumed this run), `pending` (left) | after a batch wrote the layer; at most once per second per project and layer |
+| `graph.index_completed` | `layer` (`*`), `cursor`, `files` (files written), `duration_ms` | the run succeeded |
+| `graph.index_failed` | `layer` (`*`), `error` (at most 512 bytes), `retry_in_ms` (the run loop's back-off, 0 for a `Sync`) | the run failed; a lease held elsewhere or a shutdown does not count |
+| `graph.rebuilt` | `project`, `seq`, `changes`, `layers`, `files` (the rebuild result) | `Rebuild` finished |
+| `graph.checked` | `ok` (false), `mismatched_layers`, `repaired` | a check found a mismatch, or repaired one; a clean or behind check publishes nothing |
+
 ## 8. The remote client
 
 `remote.Client` (`remote/client.go`) is what every remote adapter uses:
