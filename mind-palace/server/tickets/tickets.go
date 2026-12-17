@@ -31,11 +31,12 @@ const Path = "/api/v1/events/ticket"
 const (
 	DefaultTTL          = 5 * time.Minute
 	DefaultPerPrincipal = 20
+	DefaultPerAccount   = 100
 	DefaultMax          = 10000
 )
 
 // ErrFull is returned by Mint when the principal already holds
-// PerPrincipal live tickets or the store holds Max.
+// PerPrincipal live tickets, its account PerAccount, or the store Max.
 var ErrFull = errors.New("tickets: too many live tickets; reuse one or wait for one to expire")
 
 // Options configure a Store; zero values take the defaults.
@@ -44,6 +45,11 @@ type Options struct {
 	TTL time.Duration
 	// PerPrincipal caps the live tickets of one principal (DefaultPerPrincipal).
 	PerPrincipal int
+	// PerAccount caps the live tickets of all of one account's tokens
+	// together (DefaultPerAccount), so one account cannot fill the store
+	// every account shares by minting with many tokens. Principals without
+	// an account (a single-tenant server's) are not counted.
+	PerAccount int
 	// Max caps the live tickets of the store (DefaultMax).
 	Max int
 	// Now is the clock (time.Now).
@@ -64,6 +70,7 @@ type Store struct {
 	mu   sync.Mutex
 	byID map[string]ticket
 	per  map[string]int // principal key -> live tickets held
+	acct map[string]int // account -> live tickets held
 }
 
 type ticket struct {
@@ -71,6 +78,7 @@ type ticket struct {
 	project   string
 	expires   time.Time
 	owner     string // principalKey
+	account   string
 }
 
 // New returns an empty store.
@@ -81,13 +89,16 @@ func New(o Options) *Store {
 	if o.PerPrincipal <= 0 {
 		o.PerPrincipal = DefaultPerPrincipal
 	}
+	if o.PerAccount <= 0 {
+		o.PerAccount = DefaultPerAccount
+	}
 	if o.Max <= 0 {
 		o.Max = DefaultMax
 	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	return &Store{o: o, byID: map[string]ticket{}, per: map[string]int{}}
+	return &Store{o: o, byID: map[string]ticket{}, per: map[string]int{}, acct: map[string]int{}}
 }
 
 // principalKey tells principals apart for the per-principal cap: a token
@@ -97,7 +108,7 @@ func principalKey(p auth.Principal) string { return p.AccountID + "\x00" + p.Nam
 // Mint creates a ticket for p and project, valid until expires: TTL from
 // now, or p.Expires (the minting token's end) when that comes first. Expired
 // tickets are pruned first; ErrFull when p already holds PerPrincipal live
-// tickets or the store holds Max. The caller has checked that p may open
+// tickets, p's account PerAccount, or the store Max. The caller has checked that p may open
 // project.
 func (s *Store) Mint(p auth.Principal, project string) (string, time.Time, error) {
 	var raw [32]byte
@@ -111,7 +122,8 @@ func (s *Store) Mint(p auth.Principal, project string) (string, time.Time, error
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pruneLocked(now)
-	if s.per[key] >= s.o.PerPrincipal || len(s.byID) >= s.o.Max {
+	if s.per[key] >= s.o.PerPrincipal || len(s.byID) >= s.o.Max ||
+		(p.AccountID != "" && s.acct[p.AccountID] >= s.o.PerAccount) {
 		return "", time.Time{}, ErrFull
 	}
 	p.Projects = slices.Clone(p.Projects)
@@ -119,8 +131,11 @@ func (s *Store) Mint(p auth.Principal, project string) (string, time.Time, error
 	if !p.Expires.IsZero() && p.Expires.Before(expires) {
 		expires = p.Expires
 	}
-	s.byID[t] = ticket{principal: p, project: project, expires: expires, owner: key}
+	s.byID[t] = ticket{principal: p, project: project, expires: expires, owner: key, account: p.AccountID}
 	s.per[key]++
+	if p.AccountID != "" {
+		s.acct[p.AccountID]++
+	}
 	return t, expires, nil
 }
 
@@ -184,5 +199,13 @@ func (s *Store) dropLocked(t string, tk ticket) {
 		delete(s.per, tk.owner)
 	} else {
 		s.per[tk.owner]--
+	}
+	if tk.account == "" {
+		return
+	}
+	if s.acct[tk.account] <= 1 {
+		delete(s.acct, tk.account)
+	} else {
+		s.acct[tk.account]--
 	}
 }

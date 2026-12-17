@@ -2109,7 +2109,7 @@ one JSON object (`envelope.json`):
 | `cluedseq` | the hub's sequence number: one counter per server process; `0` only on control events. It strictly increases within each subscription, and on an SSE stream and an MCP `watch` call (one subscription each); on a WebSocket carrying several subscriptions it may not (see *Resume and control events*) |
 | `cluedepoch` | the hub's epoch: a random id chosen when the process starts; a resume position is `(cluedepoch, cluedseq)` |
 | `cluedtopic` | the topic (the segment after `cloud.clued.`) |
-| `cluedproject` | the project slug; left out when the event has none |
+| `cluedproject` | the project slug; left out when the event has none. A shared event (one scoped by a namespace, such as a plan or story) is labelled with the slug the receiving stream knows that namespace by: the request's project when the namespace is the stream's own, otherwise a project of the account-scope subscription that resolved to it; `source` follows. A server whose namespaces each serve one slug (`server run`, Clued Cloud) never relabels |
 | `cluedsession` | the session id, on every session-derived event; left out otherwise |
 | `cluedpayload` | `full` (the whole record, already redacted), `preview` (ids, a bounded excerpt and `fetch`) or `notice` (ids and `fetch` only), so a client never guesses whether `data` is complete |
 
@@ -2286,8 +2286,12 @@ resume.
 **Limits.** The hub keeps the last 10 000 events and at most 32 MiB of them
 for resume (`server run --events-ring`, `--events-ring-bytes`), each stream
 queues at most 256 events (`--events-queue`), a WebSocket carries at most 32
-topic subscriptions and a subscription names at most 32 projects. A ticket
-lives 5 minutes; a principal holds at most 20 and the server 10 000.
+topic subscriptions and a subscription names at most 32 projects. One
+account holds at most 64 open event streams (WebSocket connections with a
+topic subscription, SSE responses and MCP `watch` calls together); past it a
+WebSocket subscribe and a `watch` call answer `rate_limited`, and
+`GET /api/v1/events` answers `429` `rate_limited`. A ticket lives 5 minutes;
+a principal holds at most 20, an account 100 and the server 10 000.
 `GET /health` reports the hub's counters as `"events": {"published",
 "delivered", "dropped", "replayed", "refused", "ring_events", "ring_bytes",
 "streams"}` (`delivered` includes replayed events; control events are not
@@ -2341,7 +2345,7 @@ reads them).
 
 | Item | Detail |
 |---|---|
-| `POST /api/v1/events/ticket` | bearer-authenticated; the project from `X-Clued-Project` or `?project=`, checked like a request to it without opening its store (400 `invalid`, 403 `forbidden`, or `NamespaceCtx`'s own error); answers `200 {"ok": true, "result": {"ticket", "expires_at", "project"}}` with `Cache-Control: no-store`; 429 `rate_limited` when the principal already holds 20 live tickets or the server 10 000 |
+| `POST /api/v1/events/ticket` | bearer-authenticated; the project from `X-Clued-Project` or `?project=`, checked like a request to it without opening its store (400 `invalid`, 403 `forbidden`, or `NamespaceCtx`'s own error); answers `200 {"ok": true, "result": {"ticket", "expires_at", "project"}}` with `Cache-Control: no-store`; 429 `rate_limited` when the principal already holds 20 live tickets, its account 100 (all its tokens together) or the server 10 000 |
 | Ticket | 32 random bytes in unpadded base64url, held in memory only and never logged; valid 5 minutes for the principal and the project it was minted for, or until the minting token expires when that comes first, and reusable within them (several sockets, `EventSource` reconnects); after expiry mint a new one and resume with `since`. Each use rechecks the minting token by its identity (the token file: still present, not revoked, not expired, still allowed the project), so a revoked or narrowed token stops its tickets at once; a stream already open follows the token at its next 60 s recheck, as a bearer stream does (a revoked token ends it, a narrowed one revokes the projects it lost) |
 | Confinement | a ticketed connection is for its project only: on `/ws` it carries events alone (`ping`, `subscribe`, `unsubscribe`, legacy or topic mode); every service operation, read or write, answers `ok: false` with `forbidden` and the socket stays open. An account-scope subscription is confined to the ticket's project: `projects` naming any other project fails with `forbidden`, and without `projects` it is that project alone (the account's own events of it and its shared events) |
 | `GET /ws?ticket=…`, `GET /api/v1/events?ticket=…` | the ticket stands in for the bearer header; the ticket's project applies, whatever `X-Clued-Project` or `?project=` the request sends; an unknown or expired ticket is 401 `unauthorized` ("unknown or expired ticket"). A `ticket` parameter on any other route or method is no credential (401 without a bearer) |

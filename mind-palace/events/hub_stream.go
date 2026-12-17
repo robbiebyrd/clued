@@ -55,6 +55,7 @@ type Stream struct {
 
 	// Guarded by h.mu.
 	closed            bool
+	counted           bool // Open counted it in h.accounts
 	sels              map[string]*selState
 	nsel              int
 	q                 []qitem // live queue, seq order
@@ -324,6 +325,13 @@ func (s *Stream) shut() {
 	if !s.closed {
 		s.closed = true
 		delete(s.h.streams, s)
+		if s.counted {
+			if s.h.accounts[s.v.Account] <= 1 {
+				delete(s.h.accounts, s.v.Account)
+			} else {
+				s.h.accounts[s.v.Account]--
+			}
+		}
 		close(s.done)
 	}
 }

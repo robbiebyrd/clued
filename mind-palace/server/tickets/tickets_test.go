@@ -141,6 +141,30 @@ func TestFullTotal(t *testing.T) {
 	}
 }
 
+// One account's tokens share one cap, so an account with many tokens
+// cannot fill the store that every account shares.
+func TestFullPerAccount(t *testing.T) {
+	s, clk := newStore(Options{PerPrincipal: 2, PerAccount: 3})
+	for i, name := range []string{"t1", "t1", "t2"} {
+		if _, _, err := s.Mint(auth.Principal{Name: name, AccountID: "a"}, "p"); err != nil {
+			t.Fatalf("mint %d: %v", i, err)
+		}
+	}
+	if _, _, err := s.Mint(auth.Principal{Name: "t3", AccountID: "a"}, "p"); !errors.Is(err, ErrFull) {
+		t.Fatalf("a fresh token past the account's cap: %v, want ErrFull", err)
+	}
+	if _, _, err := s.Mint(auth.Principal{Name: "t3", AccountID: "b"}, "p"); err != nil {
+		t.Fatalf("another account: %v", err)
+	}
+	clk.Advance(DefaultTTL)
+	if _, _, err := s.Mint(auth.Principal{Name: "t3", AccountID: "a"}, "p"); err != nil {
+		t.Fatalf("after expiry: %v", err)
+	}
+	if DefaultPerAccount != 100 {
+		t.Errorf("DefaultPerAccount %d, want 100", DefaultPerAccount)
+	}
+}
+
 // A ticket never outlives the token that minted it.
 func TestExpiryCappedAtToken(t *testing.T) {
 	s, clk := newStore(Options{})
