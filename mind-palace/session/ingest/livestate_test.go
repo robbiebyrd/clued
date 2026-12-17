@@ -1,9 +1,13 @@
 package ingest
 
 import (
+	"context"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 )
 
 func stateChanges(t *testing.T, s session.Store) []string {
@@ -76,5 +80,57 @@ func TestLimitsSampleCarriesTheLiveState(t *testing.T) {
 	}
 	if len(states) != 3 || states[0] != "working" || states[1] != "working" || states[2] != nil {
 		t.Errorf("live_state on samples = %v", states)
+	}
+}
+
+// slowUpsert is a real store whose session upserts wait for release, and
+// which reports the first live-state write on tried.
+type slowUpsert struct {
+	session.Store
+	release chan struct{}
+	tried   chan struct{}
+	once    sync.Once
+}
+
+func (s *slowUpsert) UpsertSession(ctx context.Context, sess session.Session) error {
+	<-s.release
+	return s.Store.UpsertSession(ctx, sess)
+}
+
+func (s *slowUpsert) SetLiveState(ctx context.Context, accountID, sessionID, state, reason string, at time.Time) (string, bool, error) {
+	s.once.Do(func() { close(s.tried) })
+	return s.Store.SetLiveState(ctx, accountID, sessionID, state, reason, at)
+}
+
+// The daemon detaches the first-sight upsert and the live-state write of
+// the same event onto goroutines of their own; the state must not be lost
+// when the upsert is the slower of the two.
+func TestFirstEventStateWaitsForTheSessionUpsert(t *testing.T) {
+	logs := &syncBuffer{}
+	store := &slowUpsert{Store: memsession.New(), release: make(chan struct{}), tried: make(chan struct{})}
+	svc, _ := newService(t, store, logs)
+	var bg sync.WaitGroup
+	svc.Detach = func(run func(ctx context.Context)) { bg.Go(func() { run(t.Context()) }) }
+
+	if _, err := svc.Handle(t.Context(), session.Doc{"session_id": "s1", "hook_event_name": "Stop", "cwd": "/tmp"}); err != nil {
+		t.Fatal(err)
+	}
+	// Give the state write the chance to run first: it reaches the store at
+	// once when it does not wait for the upsert, and never when it does.
+	select {
+	case <-store.tried:
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(store.release)
+	bg.Wait()
+
+	if got, _ := sessionDoc(store.Store, "s1").String("live_state"); got != "waiting" {
+		t.Errorf("live_state = %q, want waiting", got)
+	}
+	if got := stateChanges(t, store.Store); len(got) != 1 || got[0] != ">waiting:Stop" {
+		t.Errorf("changes = %v, want [>waiting:Stop]", got)
+	}
+	if out := logs.String(); out != "" {
+		t.Errorf("unexpected log output:\n%s", out)
 	}
 }
