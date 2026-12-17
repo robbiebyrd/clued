@@ -55,15 +55,18 @@ func (r *ring) evictOldest() {
 	r.evicted = e.ev.Seq
 }
 
-// after copies the pointers to the entries with a seq above seq, oldest
-// first.
-func (r *ring) after(seq int64) []*entry {
-	i := sort.Search(r.n, func(i int) bool { return r.at(i).ev.Seq > seq })
-	out := make([]*entry, r.n-i)
-	for k := range out {
-		out[k] = r.at(i + k)
+// read appends to buf the entries with seqs from … to, oldest first (a
+// binary search finds from); it is how a replay takes one batch.
+func (r *ring) read(from, to int64, buf []*entry) []*entry {
+	i := sort.Search(r.n, func(i int) bool { return r.at(i).ev.Seq >= from })
+	for ; i < r.n; i++ {
+		e := r.at(i)
+		if e.ev.Seq > to {
+			break
+		}
+		buf = append(buf, e)
 	}
-	return out
+	return buf
 }
 
 // seqSet is a set of seqs kept as sorted, disjoint, non-adjacent spans.
@@ -106,11 +109,14 @@ func (s *seqSet) contains(x int64) bool {
 	return i < len(s.spans) && s.spans[i].lo <= x
 }
 
-// pruneBelow forgets the spans that end below x.
+// pruneBelow forgets every seq below x.
 func (s *seqSet) pruneBelow(x int64) {
 	i := 0
 	for i < len(s.spans) && s.spans[i].hi < x {
 		i++
 	}
 	s.spans = s.spans[i:]
+	if len(s.spans) > 0 && s.spans[0].lo < x {
+		s.spans[0].lo = x
+	}
 }
