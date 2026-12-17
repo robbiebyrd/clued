@@ -48,7 +48,8 @@ type Options struct {
 	// resolver's owner bridges each palace itself (Clued does).
 	Hub events.Hub
 	// Viewer, when set, names who a connection's events are delivered to
-	// (account, project, namespace) for the WebSocket's topic mode. It
+	// (account, project, namespace) for the topic mode of the WebSocket and
+	// of the SSE stream (GET /api/v1/events, mounted when Hub is set). It
 	// shares no project, so an account-scope subscription that names
 	// projects is refused as forbidden; set EventResolver for that. Both
 	// nil: the viewer is the project of the request (X-Clued-Project or
@@ -58,8 +59,8 @@ type Options struct {
 	// EventResolver, when set, replaces Viewer and also resolves the shared
 	// projects of account-scope subscriptions.
 	EventResolver eventstream.Resolver
-	// EventRecheck is how often the WebSocket rechecks the shared projects
-	// of an account-scope subscription (ws.Options.Recheck;
+	// EventRecheck is how often the WebSocket and the SSE stream recheck the
+	// shared projects of an account-scope subscription (ws.Options.Recheck;
 	// eventstream.DefaultRecheck, 60s, when zero).
 	EventRecheck time.Duration
 }
@@ -137,14 +138,19 @@ func New(palace *service.Palace, regs ops.Registries, opts Options) *Server {
 		}
 		json.NewEncoder(w).Encode(body)
 	})
+	eventRes := opts.EventResolver
+	if eventRes == nil && opts.Viewer != nil {
+		eventRes = eventstream.ViewerFunc(opts.Viewer)
+	}
 	if opts.HTTP {
-		mux.Handle(httpapi.Prefix+"/", httpapi.ResolvingHandler(resolve, regs))
+		var apiOpts httpapi.Options
+		if opts.Hub != nil {
+			apiOpts.Topics = eventstream.SSEHandler(opts.Hub, eventRes, eventstream.SSEOptions{Recheck: opts.EventRecheck})
+		}
+		mux.Handle(httpapi.Prefix+"/", httpapi.ResolvingHandlerWith(resolve, regs, apiOpts))
 	}
 	if opts.WebSocket {
-		wsOpts := &ws.Options{Hub: opts.Hub, Resolver: opts.EventResolver, Recheck: opts.EventRecheck}
-		if wsOpts.Resolver == nil && opts.Viewer != nil {
-			wsOpts.Resolver = eventstream.ViewerFunc(opts.Viewer)
-		}
+		wsOpts := &ws.Options{Hub: opts.Hub, Resolver: eventRes, Recheck: opts.EventRecheck}
 		if opts.AllowAnyOrigin {
 			wsOpts.CheckOrigin = func(*http.Request) bool { return true }
 		}

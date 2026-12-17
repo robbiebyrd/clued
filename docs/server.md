@@ -376,7 +376,9 @@ With `--behind-proxy` (or `CLUED_SERVER_BEHIND_PROXY=true`) the server serves
 plain HTTP on any address and leaves TLS to the proxy in front of it. Bind it
 to loopback or to the container network, never to a public interface. The
 proxy must pass the `Authorization` header through unchanged and allow long
-responses and WebSocket upgrades (`/ws`).
+responses, WebSocket upgrades (`/ws`) and unbuffered Server-Sent Events
+(`/api/v1/events`; the server also sends `X-Accel-Buffering: no` on a topic
+stream).
 
 Caddy (automatic certificates):
 
@@ -389,6 +391,16 @@ clued.example.com {
 nginx:
 
 ```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+# No query string in the access log: event tickets travel in it.
+log_format clued_noquery '$remote_addr - $remote_user [$time_local] '
+                         '"$request_method $uri $server_protocol" $status $body_bytes_sent '
+                         '"$http_user_agent" $request_time';
+
 server {
     listen 443 ssl;
     server_name clued.example.com;
@@ -396,14 +408,33 @@ server {
     ssl_certificate_key /etc/letsencrypt/live/clued.example.com/privkey.pem;
     client_max_body_size 16m;
 
+    access_log /var/log/nginx/access.log clued_noquery;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header Authorization $http_authorization;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+
+    # The event paths take ?ticket=: only critical errors, since nginx's
+    # error lines quote the request line with its query.
+    location = /ws {
+        proxy_pass http://127.0.0.1:8443;
+        error_log /var/log/nginx/error.log crit;
+    }
+
+    # Server-Sent Events: unbuffered, so each event leaves as it is sent.
+    location = /api/v1/events {
+        proxy_pass http://127.0.0.1:8443;
+        error_log /var/log/nginx/error.log crit;
+        proxy_buffering off;
+        proxy_read_timeout 24h;
+    }
+
     location / {
         proxy_pass http://127.0.0.1:8443;
-        proxy_http_version 1.1;
-        proxy_set_header Host $host;
-        proxy_set_header Authorization $http_authorization;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-        proxy_read_timeout 3600s;
     }
 }
 ```
@@ -418,7 +449,9 @@ the query of these routes: nginx's default `main` format logs `$request`,
 which includes it. The generated nginx logs with a format built on
 `$request_method $uri $server_protocol` (no `$request`, `$request_uri` or
 `$args`) and keeps only critical errors on those two paths, because nginx's
-error lines quote the request line; do the same in a front-end of your own
+error lines quote the request line (the sample above does the same, and
+turns off response buffering on `/api/v1/events`, which would otherwise hold
+Server-Sent Events back); do the same in a front-end of your own
 (Caddy writes no access log unless a `log` directive enables one; if
 yours does, filter the query out of `request>uri`).
 

@@ -22,7 +22,7 @@ const Subprotocol = "clued.events.v1"
 const maxTopicSubs = 32
 
 // maxTopicProjects caps the projects one subscribe may name.
-const maxTopicProjects = 32
+const maxTopicProjects = eventstream.MaxProjects
 
 // kindForbidden is the reply kind of a refused project or viewer.
 const kindForbidden = "forbidden"
@@ -46,9 +46,6 @@ func (cn *conn) topicSubscribe(ctx context.Context, resp Response, p subscribePa
 	if cn.opts.Hub == nil {
 		return cn.topicErr(resp, service.KindBadRequest, "topic subscriptions are not enabled on this server")
 	}
-	if len(p.Projects) > maxTopicProjects {
-		return cn.topicErr(resp, service.KindBadRequest, fmt.Sprintf("at most %d projects per subscription", maxTopicProjects))
-	}
 	cn.mu.Lock()
 	full := len(cn.topics.sels) >= maxTopicSubs
 	cn.mu.Unlock()
@@ -56,11 +53,8 @@ func (cn *conn) topicSubscribe(ctx context.Context, resp Response, p subscribePa
 		return cn.topicErr(resp, service.KindBadRequest, fmt.Sprintf("at most %d topic subscriptions per connection", maxTopicSubs))
 	}
 	sel := events.Selector{Topics: p.Topics, Types: p.Types, Subjects: p.Subjects, Projects: p.Projects, Scope: p.Scope}
-	if err := sel.Validate(); err != nil {
+	if err := eventstream.Check(&sel); err != nil {
 		return cn.topicErr(resp, service.KindBadRequest, err.Error())
-	}
-	if sel.Scope == "" {
-		sel.Scope = events.ScopeProject
 	}
 	// Resolve the viewer outside the lock (a resolver may call out), once
 	// per connection: the stream is opened for it.
@@ -75,19 +69,13 @@ func (cn *conn) topicSubscribe(ctx context.Context, resp Response, p subscribePa
 		}
 		viewer = v
 	}
-	// A ticketed connection's account scope is its ticket's project only.
-	if err := eventstream.ConfineTicketed(cn.r.Context(), viewer, &sel); err != nil {
+	// A ticketed connection's account scope is its ticket's project only;
+	// the shared projects an account-scope subscription names are resolved.
+	switch err := eventstream.Authorize(ctx, cn.opts.Resolver, viewer, &sel); {
+	case errors.Is(err, eventstream.ErrForbidden):
 		return cn.topicErr(resp, kindForbidden, err.Error())
-	}
-	if sel.Scope == events.ScopeAccount && len(sel.Projects) > 0 {
-		shared, err := cn.opts.Resolver.Shared(ctx, sel.Projects)
-		switch {
-		case errors.Is(err, eventstream.ErrForbidden):
-			return cn.topicErr(resp, kindForbidden, err.Error())
-		case err != nil:
-			return cn.topicErr(resp, service.KindStorage, err.Error())
-		}
-		sel.Shared = shared
+	case err != nil:
+		return cn.topicErr(resp, service.KindStorage, err.Error())
 	}
 
 	cn.mu.Lock()

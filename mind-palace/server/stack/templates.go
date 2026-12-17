@@ -25,7 +25,8 @@ storage:
 
 // nginxConf is the front-end: TLS from tls/cert.pem and tls/key.pem, the
 // Authorization header and WebSocket upgrades passed through unchanged,
-// bodies up to the server's own 16 MiB cap and long reads for /ws. Its
+// bodies up to the server's own 16 MiB cap, long reads for /ws and
+// unbuffered, day-long Server-Sent Events on /api/v1/events. Its
 // access log leaves the query string out (an event ticket travels in it),
 // and the two event paths log only critical errors, since nginx's error
 // lines quote the request line with its query.
@@ -81,9 +82,13 @@ server {
         error_log /var/log/nginx/error.log crit;
     }
 
+    # Server-Sent Events: each event must reach the client as it is sent,
+    # so the response is not buffered, and a stream may stay open all day.
     location = /api/v1/events {
         proxy_pass http://clued-server:8443;
         error_log /var/log/nginx/error.log crit;
+        proxy_buffering off;
+        proxy_read_timeout 24h;
     }
 
     location / {
