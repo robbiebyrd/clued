@@ -76,6 +76,8 @@ type Options struct {
 	// (<config dir>/events.token): created by New when missing (32 random
 	// bytes in hex, mode 0600) and tightened to 0600 when wider. It is read
 	// on every check, so replacing it ends the old token and its tickets.
+	// The publish-only token of POST PathPublish lives next to it
+	// (PublishTokenPath), made ready the same way.
 	EventsTokenPath string
 	// Warm, when set, is called in the background for the directory of a
 	// hook event's session, the cwd its transcript (the session's file under
@@ -122,8 +124,9 @@ type Daemon struct {
 }
 
 // New builds a Daemon. With Options.Events it makes the event token file
-// ready (EnsureEventsToken; a failure is reported by Run); nothing else
-// happens until Run (or Handler) is used.
+// and the publish-only token file next to it ready (EnsureEventsToken; a
+// failure is reported by Run); nothing else happens until Run (or Handler)
+// is used.
 func New(opts Options) *Daemon {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
@@ -241,9 +244,9 @@ func (d *Daemon) handleEvent(w http.ResponseWriter, r *http.Request) {
 // the daemon (the stdio MCP tools, the session commands) published after
 // writing to the store itself, republished to the daemon's hub without
 // storing anything. Loopback clients only, (like /event) never with an
-// Origin, which Handler refused already, and with the bearer token of the
-// event routes (the token file's), so another user of the host cannot
-// inject events into the daemon's stream. The whole body is checked before
+// Origin, which Handler refused already, and with the publish-only token
+// (PublishTokenPath), so another user of the host cannot inject events into
+// the daemon's stream and a writer never holds the token that reads it. The whole body is checked before
 // anything is published: each event routed to the daemon's own account by
 // events.Forwarded, its project a valid slug and its session one path
 // element.

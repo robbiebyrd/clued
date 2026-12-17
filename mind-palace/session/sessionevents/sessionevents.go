@@ -266,7 +266,7 @@ func (s *store) SetSessionMeta(ctx context.Context, accountID, sessionID string,
 	if err := s.Store.SetSessionMeta(ctx, accountID, sessionID, fields); err != nil {
 		return err
 	}
-	if len(fields) == 0 || session.IsReplay(ctx) {
+	if len(fields) == 0 || replayed(ctx) {
 		return nil
 	}
 	copied := make(map[string]any, len(fields))
@@ -278,10 +278,10 @@ func (s *store) SetSessionMeta(ctx context.Context, accountID, sessionID string,
 }
 
 func (s *store) InsertHookEvent(ctx context.Context, ev session.Doc) error {
-	if session.IsReplay(ctx) {
+	name, _ := ev["hook_event_name"].(string)
+	if replayed(ctx) && name != session.StateChangedEventName {
 		return s.Store.InsertHookEvent(ctx, ev)
 	}
-	name, _ := ev["hook_event_name"].(string)
 	if name == session.MemoryEventName || name == session.LimitsEventName {
 		return s.insertDerived(ctx, name, ev)
 	}
@@ -327,7 +327,8 @@ func (s *store) InsertHookEvent(ctx context.Context, ev session.Doc) error {
 
 func (s *store) DeleteSessions(ctx context.Context, q session.ForgetQuery) (session.Forgotten, error) {
 	out, err := s.Store.DeleteSessions(ctx, q)
-	if err != nil || q.AccountID == "" || session.IsReplay(ctx) {
+	// A delete publishes even under the replay mark.
+	if err != nil || q.AccountID == "" {
 		return out, err
 	}
 	now := s.opts.Now()
@@ -357,6 +358,12 @@ func (s *store) DeleteSessions(ctx context.Context, q session.ForgetQuery) (sess
 	}
 	return out, nil
 }
+
+// replayed reports whether an idempotent write (an upsert, an insert, a
+// meta write) is marked session.WithReplay and publishes nothing. Only
+// those honour the mark: deletes and live state changes always publish,
+// so a client cannot hide them by marking them a replay.
+func replayed(ctx context.Context) bool { return session.IsReplay(ctx) }
 
 // eventTime reads the "at" of a synthetic hook event, which is a time.Time
 // in-process and a string after a JSON round trip.

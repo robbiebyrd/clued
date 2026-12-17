@@ -241,31 +241,45 @@ func TestSessionCommandForwardsOnlyInLocalMode(t *testing.T) {
 	sessionEnv(t, memsession.New())
 	rec := newPublishRecorder(t)
 	t.Setenv("CLUED_PORT", rec.port)
-	// No token file next to the config: nothing is sent.
+	// No publish token next to the config: the post goes out without one
+	// (a real daemon refuses it).
 	if r := runSession(t, "memory", "remember", "--project", "github.com/o/r", "No token."); r.code != 0 {
 		t.Fatalf("remember = %+v", r)
 	}
-	if got := rec.types(); len(got) != 0 {
-		t.Errorf("forwarded %v with no token file", got)
+	rec.mu.Lock()
+	if len(rec.auths) != 1 || rec.auths[0] != "" {
+		t.Errorf("with no publish token the forwarder sent %d posts, bearer %q", len(rec.auths), rec.auths)
 	}
+	rec.mu.Unlock()
 	dir := t.TempDir()
-	tokenPath := filepath.Join(dir, daemon.EventsTokenFile)
-	if err := daemon.EnsureEventsToken(tokenPath); err != nil {
+	streamPath := filepath.Join(dir, daemon.EventsTokenFile)
+	for _, p := range []string{streamPath, daemon.PublishTokenPath(streamPath)} {
+		if err := daemon.EnsureEventsToken(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stream, err := os.ReadFile(streamPath)
+	if err != nil {
 		t.Fatal(err)
 	}
-	tok, err := os.ReadFile(tokenPath)
+	pub, err := os.ReadFile(daemon.PublishTokenPath(streamPath))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if r := runSessionConfig(t, filepath.Join(dir, "none.json"), "memory", "remember", "--project", "github.com/o/r", "Forwarded."); r.code != 0 {
 		t.Fatalf("remember = %+v", r)
 	}
-	if got := rec.types(); len(got) != 1 || got[0] != "memory.saved" {
-		t.Errorf("forwarded %v, want [memory.saved]", got)
+	if got := rec.types(); len(got) != 2 || got[1] != "memory.saved" {
+		t.Errorf("forwarded %v, want [memory.saved memory.saved]", got)
 	}
 	rec.mu.Lock()
-	if len(rec.auths) != 1 || rec.auths[0] != "Bearer "+strings.TrimSpace(string(tok)) {
-		t.Errorf("the forwarder sent no bearer, or the wrong one (%d posts)", len(rec.auths))
+	if len(rec.auths) != 2 || rec.auths[1] != "Bearer "+strings.TrimSpace(string(pub)) {
+		t.Errorf("the forwarder did not send the publish token (%d posts)", len(rec.auths))
+	}
+	for _, a := range rec.auths {
+		if strings.Contains(a, strings.TrimSpace(string(stream))) {
+			t.Error("the forwarder sent the stream token")
+		}
 	}
 	rec.mu.Unlock()
 

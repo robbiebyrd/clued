@@ -38,6 +38,10 @@ const (
 
 	// EventsTokenFile is the name of the token file in the config directory.
 	EventsTokenFile = "events.token"
+	// EventsPublishTokenFile is the publish-only token file next to it:
+	// accepted on POST PathPublish only, so a local writer never holds (or
+	// sends) the token that reads the account's events.
+	EventsPublishTokenFile = "events.publish.token"
 
 	ticketQuery   = "ticket"
 	projectQuery  = "project"
@@ -54,11 +58,13 @@ func isEventPath(p string) bool {
 // minted with it.
 type eventSocket struct {
 	tokenPath string
-	account   string
-	tokenErr  error // the token file could not be made ready: every route answers 503
-	tickets   *tickets.Store
-	ws        http.Handler
-	sse       http.Handler
+	// publishPath is the publish-only token file (PublishTokenPath).
+	publishPath string
+	account     string
+	tokenErr    error // a token file could not be made ready: every route answers 503
+	tickets     *tickets.Store
+	ws          http.Handler
+	sse         http.Handler
 
 	// ctx ends every open stream when end is called (shutdown).
 	ctx context.Context
@@ -71,7 +77,11 @@ func newEventSocket(hub events.Hub, tokenPath, account string) *eventSocket {
 	if tokenPath == "" {
 		s.tokenErr = errors.New("events token: no token path")
 	} else {
+		s.publishPath = PublishTokenPath(tokenPath)
 		s.tokenErr = EnsureEventsToken(tokenPath)
+		if s.tokenErr == nil {
+			s.tokenErr = EnsureEventsToken(s.publishPath)
+		}
 	}
 	// A ticket lives as long as the token that minted it is still the
 	// token in the file.
@@ -86,6 +96,12 @@ func newEventSocket(hub events.Hub, tokenPath, account string) *eventSocket {
 	s.ws = ws.Handler(nil, nil, &ws.Options{Hub: hub, Resolver: res})
 	s.sse = eventstream.SSEHandler(hub, res, eventstream.SSEOptions{})
 	return s
+}
+
+// PublishTokenPath is the publish-only token file next to the event token
+// file at eventsTokenPath.
+func PublishTokenPath(eventsTokenPath string) string {
+	return filepath.Join(filepath.Dir(eventsTokenPath), EventsPublishTokenFile)
 }
 
 // EnsureEventsToken makes the token file at path ready: created with 32
@@ -151,8 +167,8 @@ func writeEventsToken(path string) error {
 }
 
 // ReadEventsToken is the token the file at path holds now; false when it
-// cannot be read or is empty. A local writer's forwarder sends it as the
-// bearer of POST PathPublish. Never log it.
+// cannot be read or is empty. A local writer's forwarder reads the publish
+// token (PublishTokenPath) with it, never the stream token. Never log it.
 func ReadEventsToken(path string) (string, bool) { return readEventsToken(path) }
 
 // readEventsToken is the token the file holds now; false when it cannot be
@@ -220,15 +236,27 @@ func (s *eventSocket) authenticate(w http.ResponseWriter, r *http.Request) (auth
 	return auth.Principal{Name: principalName(tok), AccountID: s.account, Projects: []string{"*"}}, true
 }
 
-// publisher checks the bearer of POST PathPublish, as the event routes do
-// (503 while the token file is not ready); a failure has been answered.
+// publisher checks the bearer of POST PathPublish against the publish-only
+// token file, in constant time (503 while the token files are not ready);
+// the stream token is not accepted there, and the publish token is accepted
+// nowhere else. A failure has been answered.
 func (s *eventSocket) publisher(w http.ResponseWriter, r *http.Request) bool {
 	if s.tokenErr != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, ws.KindUnavailable, "the daemon's event token is not available")
 		return false
 	}
-	_, ok := s.authenticate(w, r)
-	return ok
+	raw, problem := auth.Bearer(r)
+	if problem != "" {
+		auth.Unauthorized(w, problem)
+		return false
+	}
+	tok, ok := readEventsToken(s.publishPath)
+	got, want := sha256.Sum256([]byte(raw)), sha256.Sum256([]byte(tok))
+	if !ok || subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+		auth.Unauthorized(w, "unknown token")
+		return false
+	}
+	return true
 }
 
 // mint answers POST PathTicket: the bearer token is required and any Origin

@@ -8,7 +8,9 @@ type replayKey struct{}
 // WithReplay marks ctx as replaying what was captured before: backfill
 // re-upserts every transcript line and the metadata derived from it. The
 // writes still happen; the event decorator (session/sessionevents) publishes
-// nothing for them, since they report nothing new. A store that forwards
+// nothing for its idempotent upserts, inserts and meta writes, since they
+// report nothing new. Deletes and live state changes publish whatever the
+// mark says. A store that forwards
 // writes to a clued server (session/remotesession) sends the mark as a
 // request header, which the server turns back into it.
 func WithReplay(ctx context.Context) context.Context {

@@ -97,9 +97,9 @@ type HTTPPublisherOptions struct {
 	// QueueLen caps the queue of events waiting to be posted (256).
 	QueueLen int
 	// Token, when set, is the bearer each post sends, read when the post
-	// is made (the daemon's events.token); when it reports no token the
-	// post is not made and its events count as failed. The token is never
-	// logged.
+	// is made (the daemon's publish-only token); when it reports none the
+	// post goes out without one, and the daemon's refusal counts its events
+	// as failed. The token is never logged.
 	Token func() (string, bool)
 }
 
@@ -259,12 +259,9 @@ func (p *HTTPPublisher) post(batch []json.RawMessage) {
 	}
 	var bearer string
 	if p.token != nil {
-		tok, ok := p.token()
-		if !ok {
-			p.failed.Add(n)
-			return
+		if tok, ok := p.token(); ok {
+			bearer = "Bearer " + tok
 		}
-		bearer = "Bearer " + tok
 	}
 	var body bytes.Buffer
 	body.WriteString(`{"events":[`)

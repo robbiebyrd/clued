@@ -408,7 +408,7 @@ and exits 0.
 | `POST /event` | one JSON object, at most 16 MiB | `200` with body `ok`; `400` for invalid JSON or a non-object; `413` when oversized |
 | `POST /v1/logs`, `POST /v1/metrics` | an OTLP/HTTP export from Claude Code | as on the clued server (section 7.10), without authentication: events are stored under the daemon's account |
 | `GET /ws`, `GET /api/v1/events`, `POST /api/v1/events/ticket` | the open event protocol: loopback clients only, the bearer token from `<config dir>/events.token` or an event ticket | see "Daemon event socket (local mode)" in section 7.15 |
-| `POST /publish` | `{"events": [CloudEvent…]}` from a local writer, at most 1 MiB; loopback clients only, with the bearer token of the event routes (`events.token`) | `200` `{"published": n}`; see "Local writers" in section 7.15 |
+| `POST /publish` | `{"events": [CloudEvent…]}` from a local writer, at most 1 MiB; loopback clients only, with the publish-only bearer token from `<config dir>/events.publish.token` (never the stream token `events.token`, which this route refuses) | `200` `{"published": n}`; see "Local writers" in section 7.15 |
 | anything else | | `404` |
 
 `POST /event` answers 200 even when the store rejected the write, because
@@ -1377,8 +1377,10 @@ MiB (413 `too_large`); ids must be single safe path elements (400
 A write may carry `X-Clued-Replay: 1`: it replays history (`session
 backfill`, which makes every write under `session.WithReplay`;
 `remotesession` sends the header for such a write). The write is stored as
-usual and publishes no event (section 7.15, `session` topic). The header is
-`1` exactly, once; any other value is 400 `invalid`. It only spares the
+usual; an upsert, insert or meta write publishes no event, while a delete
+(`/sessions/delete`, `/memory-delete`) or a `SessionStateChanged` hook event
+publishes as without the header (section 7.15, `session` topic). The header
+is `1` exactly, once; any other value is 400 `invalid`. It only spares the
 caller's own account events, so it needs no permission.
 
 | Route | Body | Result |
@@ -2371,9 +2373,13 @@ no project after 2 s. A session whose project stayed unknown is remembered for
 60 s: its events go out at once, with no project and no lookup, until an upsert
 names its project or `SetGitInfoIfMissing` fills its origin. Closing the store
 publishes what is still waiting (with the cached project, else none) before
-the pending transcript batches. Writes made under `session.WithReplay` (what
-`session backfill` writes, the history replayed) publish nothing; over the
-session transport the mark travels as `X-Clued-Replay: 1` (section 7.3).
+the pending transcript batches. The idempotent writes made under
+`session.WithReplay` (what `session backfill` writes, the history replayed:
+upserts of sessions, lines, subagent lines and blobs, hook event, memory,
+limits and OpenTelemetry inserts, meta writes) publish nothing; deletes
+(`DeleteSessions`, `DeleteMemory`) and `SessionStateChanged` publish whatever
+the mark says. Over the session transport the mark travels as
+`X-Clued-Replay: 1` (section 7.3).
 
 | Type | Data | Published |
 |---|---|---|
@@ -2505,14 +2511,15 @@ its own HTTP listener. Plans and stories in local mode come from
 | Routes | `GET /ws` (topic mode as above; subprotocol `clued.events.v1`), `GET /api/v1/events` (SSE topic mode as above), `POST /api/v1/events/ticket`. `POST /event` is unchanged and keeps refusing every `Origin` |
 | Loopback | every event route answers `403` `forbidden` unless the connection's remote address parses as a loopback IP (`127.0.0.0/8`, `::1`, or an IPv4-mapped loopback), since `--addr` may bind elsewhere; a ticket does not change that |
 | Token file | `<config dir>/events.token` (next to `config.json`): 32 random bytes in hex, created by the daemon when missing or empty (mode `0600`, through a temporary file), tightened to `0600` when its mode is wider; a path that is not a regular file stops the daemon. It is read on every check, so replacing it ends the old token and every ticket minted with it. Never logged |
+| Publish token file | `<config dir>/events.publish.token`: a second token, made ready by the daemon with the same rules (32 random bytes in hex, `0600` through a temporary file and a rename, a path that is not a regular file stops the daemon, a wider mode tightened). It is the bearer of `POST /publish` only, so the local writers that forward events never hold the stream token. Never logged |
 | Bearer | `Authorization: Bearer <token>`, compared in constant time; missing, malformed or wrong answers `401` `unauthorized` with `WWW-Authenticate: Bearer` |
 | `POST /api/v1/events/ticket` | the bearer is required and a request with any `Origin` (a preflight included) answers `403`, so tickets are minted by non-browser code (an editor's extension host, a CLI) and handed to the page. The project (`X-Clued-Project` or `?project=`) is required and must be a valid slug (`400` `invalid`). Result `{ticket, expires_at, project}`, `Cache-Control: no-store`; 5 minutes, reusable, `429` `rate_limited` past 20 live tickets; other methods `405` |
 | `GET /ws`, `GET /api/v1/events` | with `?ticket=`: a live ticket serves the request from any `Origin`, event-only (service operations refused) and confined to the ticket's project (`ticket` and `project` are removed, the project header set to the ticket's); an unknown or expired one answers `401` (`/api/v1/events` with `Access-Control-Allow-Origin: *`, never with credentials). Without a ticket a request carrying `Origin` answers `403`, and the bearer is required. Other methods `405` |
 | Viewer | account: the daemon's account; project: `X-Clued-Project` or `?project=` (a ticket's own), empty when none is named, `forbidden` when it is not a valid slug; no namespace. Project scope with no project sees the events of sessions without one; account scope sees every event of the daemon (narrowed by `projects`); nothing is shared, so `projects` never needs access checks and no `stream.revoked` is sent |
 | `/ws` without a palace | service operations and the legacy `subscribe` answer `ok: false` with kind `unavailable`; `ping`, the legacy `unsubscribe` and topic mode work |
 | Shutdown | open event streams are ended when the daemon stops |
-| Local writers | the commands that write to MongoDB themselves in local mode (the stdio session MCP tools such as `remember`, `forget_memory` and `forget_session`, and the `session` commands; not the daemon, not `server run`) publish through `events.HTTPPublisher`: `Publish` enqueues (256 events; a full queue drops and counts) and never blocks, one goroutine posts `{"events": [CloudEvent…]}` bodies of at most 1 MiB to `http://127.0.0.1:<port>/publish` (2 s per post) with `Authorization: Bearer <token>` read from the token file next to the config at each post, and the command flushes it on exit for at most 500 ms. Without a readable token file a post is not made. Failures are counted, never logged or returned: with no daemon running, or no token file, nothing happens |
-| `POST /publish` | loopback clients only (`403` `forbidden`), any `Origin` refused with `403` (the rule of `/event`), and the bearer token of the token file (missing, malformed or wrong `401` `unauthorized`; `503` while the token file is not ready), so another user of the host cannot inject events. The whole body is checked before anything is published: each event's `type` must be in the catalogue under a session-derived topic, `cluedpayload` one of `full`, `preview`, `notice`, `data` present and at most 16 KiB, `cluedproject` empty or a valid slug, `cluedsession` empty or one path element; otherwise `400` `BadRequest`. Past 1 MiB `413` `too_large`; other methods `405`. The daemon builds the route itself (account: its own, whatever the writer claimed; project from `cluedproject`; session from `cluedsession`), recomputes `source`, `cluedtopic` and `dataschema`, ignores the posted `id`, `cluedseq` and `cluedepoch` (its hub stamps its own), stores nothing and answers `{"published": n}`. Served only when the daemon has its hub |
+| Local writers | the commands that write to MongoDB themselves in local mode (the stdio session MCP tools such as `remember`, `forget_memory` and `forget_session`, and the `session` commands; not the daemon, not `server run`) publish through `events.HTTPPublisher`: `Publish` enqueues (256 events; a full queue drops and counts) and never blocks, one goroutine posts `{"events": [CloudEvent…]}` bodies of at most 1 MiB to `http://127.0.0.1:<port>/publish` (2 s per post) with `Authorization: Bearer <token>` read from `events.publish.token` next to the config at each post (never `events.token`, so a process squatting the port while the daemon is down learns no token that reads events), and the command flushes it on exit for at most 500 ms. Without a readable publish token the post goes out without a bearer and the daemon refuses it. Failures are counted, never logged or returned: with no daemon running, or no token file, nothing happens |
+| `POST /publish` | loopback clients only (`403` `forbidden`), any `Origin` refused with `403` (the rule of `/event`), and the publish-only token of `<config dir>/events.publish.token` as the bearer, compared in constant time (missing, malformed or wrong `401` `unauthorized`, the stream token `events.token` included; `503` while the token files are not ready), so another user of the host cannot inject events. The publish token is accepted on this route only: `/ws`, `/api/v1/events` and the ticket mint answer it `401`. The whole body is checked before anything is published: each event's `type` must be in the catalogue under a session-derived topic, `cluedpayload` one of `full`, `preview`, `notice`, `data` present and at most 16 KiB, `cluedproject` empty or a valid slug, `cluedsession` empty or one path element; otherwise `400` `BadRequest`. Past 1 MiB `413` `too_large`; other methods `405`. The daemon builds the route itself (account: its own, whatever the writer claimed; project from `cluedproject`; session from `cluedsession`), recomputes `source`, `cluedtopic` and `dataschema`, ignores the posted `id`, `cluedseq` and `cluedepoch` (its hub stamps its own), stores nothing and answers `{"published": n}`. Served only when the daemon has its hub |
 | `events tail --daemon` | reads the token file and the daemon's `port` from the clued config (`--session-config`), connects to `ws://127.0.0.1:<port>/ws` (topics `*` unless `--topics`, account scope unless `--scope`) and prints one CloudEvent per line; after a drop it reconnects with `since` set to the last event printed (section 9) |
 
 ## 8. The remote client

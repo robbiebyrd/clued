@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -21,7 +22,7 @@ func (f *eventsFixture) postPublish(t *testing.T, body string, hdr http.Header) 
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+f.token(t))
+	req.Header.Set("Authorization", "Bearer "+f.publishToken(t))
 	for k, v := range hdr {
 		req.Header[k] = v
 	}
@@ -200,15 +201,17 @@ func TestPublishRouteNeedsHub(t *testing.T) {
 	}
 }
 
-// The publish route takes the bearer token of the event routes: none, a
-// wrong one or an emptied token file publishes nothing.
+// The publish route takes the publish-only token: none, a wrong one or the
+// stream token publishes nothing.
 func TestPublishRouteNeedsToken(t *testing.T) {
 	f := newEventsFixture(t)
 	body := forwarded(t, "cloud.clued.memory.saved")
 	for name, auth := range map[string][]string{
 		"no bearer":    nil,
 		"wrong bearer": {"Bearer " + strings.Repeat("0", 64)},
-		"not bearer":   {"Basic " + f.token(t)},
+		"not bearer":   {"Basic " + f.publishToken(t)},
+		// The stream token reads the account's events: it never publishes.
+		"stream token": {"Bearer " + f.token(t)},
 	} {
 		// A nil value removes the fixture's bearer.
 		code, out := f.postPublish(t, body, http.Header{"Authorization": auth})
@@ -221,5 +224,43 @@ func TestPublishRouteNeedsToken(t *testing.T) {
 	}
 	if code, out := f.postPublish(t, body, nil); code != http.StatusOK {
 		t.Fatalf("with the token: %d %s", code, out)
+	}
+}
+
+func (f *eventsFixture) publishToken(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile(PublishTokenPath(f.tokenPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// The publish token opens nothing but POST /publish: not the socket, not
+// SSE, not the ticket mint.
+func TestPublishTokenOpensNoStream(t *testing.T) {
+	f := newEventsFixture(t)
+	pub := f.publishToken(t)
+	if pub == f.token(t) || len(pub) != 64 {
+		t.Fatalf("the publish token is not a token of its own")
+	}
+	info, err := os.Stat(PublishTokenPath(f.tokenPath))
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("publish token file: %v mode %v", err, info.Mode())
+	}
+	for _, path := range []string{PathWS, PathEvents + "?topics=memory"} {
+		if code, _, out := f.do(t, http.MethodGet, path, bearer(pub)); code != http.StatusUnauthorized {
+			t.Errorf("GET %s with the publish token: %d %s, want 401", path, code, out)
+		}
+	}
+	req, _ := http.NewRequest(http.MethodPost, f.srv.URL+PathTicket+"?project="+repoProject, nil)
+	req.Header.Set("Authorization", "Bearer "+pub)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusUnauthorized {
+		t.Errorf("ticket mint with the publish token: %d, want 401", res.StatusCode)
 	}
 }

@@ -179,7 +179,7 @@ func TestHTTPPublisherSplitsLargeBatches(t *testing.T) {
 }
 
 // With a token source the publisher sends the bearer on every post; with
-// no token it sends nothing, counted as failed.
+// no token it posts without one, and a refusal is counted as failed.
 func TestHTTPPublisherSendsBearer(t *testing.T) {
 	var mu sync.Mutex
 	var auths []string
@@ -187,6 +187,9 @@ func TestHTTPPublisherSendsBearer(t *testing.T) {
 		mu.Lock()
 		auths = append(auths, r.Header.Get("Authorization"))
 		mu.Unlock()
+		if r.Header.Get("Authorization") == "" {
+			http.Error(w, "no token", http.StatusUnauthorized)
+		}
 	}))
 	defer srv.Close()
 	token, ok := "", false
@@ -211,8 +214,8 @@ func TestHTTPPublisherSendsBearer(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(auths) != 1 || auths[0] != "Bearer s3cret" {
-		t.Errorf("the daemon saw %q, want one post with the bearer", auths)
+	if len(auths) != 2 || auths[0] != "" || auths[1] != "Bearer s3cret" {
+		t.Errorf("the daemon saw %q, want a post without a bearer, then one with it", auths)
 	}
 	if st := p.Stats(); st.Sent != 1 || st.Failed != 1 {
 		t.Errorf("stats %+v, want 1 sent and 1 failed", st)

@@ -222,3 +222,35 @@ func TestHeldBytesBounded(t *testing.T) {
 		t.Errorf("held %d bytes, cap %d", r.st.heldBytes, maxHeldBytes)
 	}
 }
+
+// The replay mark spares only the idempotent writes backfill makes: a
+// delete and a live state change publish whatever the mark says.
+func TestReplayNeverHidesDeletesOrStateChanges(t *testing.T) {
+	r := newRig(t)
+	r.upsert(t, orig)
+	rctx := session.WithReplay(ctx)
+	if err := r.s.InsertHookEvent(rctx, stateEv(acct, "", "working", t0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.s.InsertHookEvent(rctx, memEv("memory-note", "x", nil)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.s.DeleteMemory(rctx, session.MemoryDelete{AccountID: acct, Hashes: []string{"h-memory-note"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.s.DeleteSessions(rctx, session.ForgetQuery{AccountID: acct, SessionIDs: []string{sid}}); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, ty := range r.rec.types() {
+		seen[ty] = true
+	}
+	for _, ty := range []string{"session.started", "session.state_changed", "memory.forgotten", "session.deleted"} {
+		if !seen[ty] {
+			t.Errorf("a replay-marked %s was hidden (got %v)", ty, r.rec.types())
+		}
+	}
+	if seen["memory.saved"] {
+		t.Error("a replayed memory insert published")
+	}
+}

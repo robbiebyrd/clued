@@ -170,7 +170,7 @@ func captureLines(lines []session.TranscriptLine) []capturedLine {
 }
 
 func (s *store) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
-	if session.IsReplay(ctx) {
+	if replayed(ctx) {
 		return s.Store.UpsertTranscriptLines(ctx, lines)
 	}
 	captured := captureLines(lines)
@@ -299,7 +299,7 @@ func (s *store) flushTranscripts() {
 
 func (s *store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) error {
 	account, sessionID, sub, seq := l.AccountID, l.SessionID, l.SubagentID, l.Seq
-	if err := s.Store.UpsertSubagentLine(ctx, l); err != nil || session.IsReplay(ctx) {
+	if err := s.Store.UpsertSubagentLine(ctx, l); err != nil || replayed(ctx) {
 		return err
 	}
 	s.publish(account, sessionID, typeSubagentAppends, s.opts.Now(), map[string]any{
@@ -311,7 +311,7 @@ func (s *store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) 
 func (s *store) UpsertBlob(ctx context.Context, b session.Blob) error {
 	account, sessionID := b.AccountID, b.SessionID
 	path := capRunes(b.BlobType+"/"+b.Name, 4*maxNameRunes)
-	if err := s.Store.UpsertBlob(ctx, b); err != nil || session.IsReplay(ctx) {
+	if err := s.Store.UpsertBlob(ctx, b); err != nil || replayed(ctx) {
 		return err
 	}
 	s.publish(account, sessionID, typeBlobStored, s.opts.Now(), map[string]any{
