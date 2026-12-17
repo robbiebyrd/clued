@@ -335,10 +335,12 @@ func TestRunRefusesATooLongSocketPath(t *testing.T) {
 
 // Without a socket (Windows) the TCP address keeps the capture routes.
 func TestHandlerKeepsCaptureOnTCPWithoutASocket(t *testing.T) {
-	f := newFixture(t)
-	if code, body := f.post(t, `{"session_id":"tcp-only"}`); code != http.StatusOK {
-		t.Errorf("POST /event = %d %s", code, body)
-	}
+	eachStore(t, func(t *testing.T) {
+		f := newFixture(t)
+		if code, body := f.post(t, `{"session_id":"tcp-only"}`); code != http.StatusOK {
+			t.Errorf("POST /event = %d %s", code, body)
+		}
+	})
 }
 
 // Any other folder is never changed: wider than 0700, it is refused.

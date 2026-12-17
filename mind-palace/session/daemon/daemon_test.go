@@ -32,7 +32,8 @@ import (
 
 const testAccount = "test-account-uuid"
 
-// storeUnderTest is the store of the running eachStore subtest.
+// storeUnderTest is the store of the running eachStore subtest, nil
+// outside one.
 var storeUnderTest session.Store
 
 // eachStore runs fn against every store the environment provides.
@@ -40,6 +41,7 @@ func eachStore(t *testing.T, fn func(t *testing.T)) {
 	t.Helper()
 	sessiontest.EachStore(t, func(t *testing.T, st session.Store) {
 		storeUnderTest = st
+		defer func() { storeUnderTest = nil }()
 		fn(t)
 	})
 }
@@ -110,6 +112,9 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	logs := &syncBuffer{}
 	store := storeUnderTest
+	if store == nil {
+		t.Fatal("newFixture runs inside eachStore: outside it the last subtest's store is already closed")
+	}
 	opts, tmp := newOptions(t, store, logs)
 	d := New(opts)
 	srv := httptest.NewServer(d.Handler())
