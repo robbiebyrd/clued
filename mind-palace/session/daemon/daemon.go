@@ -18,6 +18,9 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/events"
+	"github.com/robbiebyrd/clued/mind-palace/server/httpapi"
+	"github.com/robbiebyrd/clued/mind-palace/server/projects"
+	"github.com/robbiebyrd/clued/mind-palace/service"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/backfill"
 	"github.com/robbiebyrd/clued/mind-palace/session/enrich"
@@ -134,7 +137,8 @@ func New(opts Options) *Daemon {
 // http://127.0.0.1:<port>), stored for the sessions the daemon captured.
 // With Options.Events it also serves the event routes (PathWS, PathEvents,
 // PathTicket) to loopback clients; they have their own Origin rule, and
-// every other route refuses any request carrying an Origin.
+// every other route refuses any request carrying an Origin. It then also
+// serves POST PathPublish, where local writers forward their events.
 func (d *Daemon) Handler() http.Handler {
 	accountID := d.opts.AccountID
 	telemetry := otlp.Handler(otlp.Options{
@@ -158,6 +162,8 @@ func (d *Daemon) Handler() http.Handler {
 			_, _ = w.Write([]byte("ok"))
 		case r.Method == http.MethodPost && r.URL.Path == "/event":
 			d.handleEvent(w, r)
+		case r.URL.Path == PathPublish && d.events != nil:
+			d.handlePublish(w, r)
 		case r.URL.Path == otlp.PathLogs || r.URL.Path == otlp.PathMetrics:
 			telemetry.ServeHTTP(w, r)
 		default:
@@ -194,6 +200,61 @@ func (d *Daemon) handleEvent(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("ok"))
+}
+
+// handlePublish answers POST PathPublish: the events a local writer outside
+// the daemon (the stdio MCP tools, the session commands) published after
+// writing to the store itself, republished to the daemon's hub without
+// storing anything. Loopback clients only, and (like /event) never with an
+// Origin, which Handler refused already. The whole body is checked before
+// anything is published: each event routed to the daemon's own account by
+// events.Forwarded, its project a valid slug and its session one path
+// element.
+func (d *Daemon) handlePublish(w http.ResponseWriter, r *http.Request) {
+	if !loopback(r) {
+		httpapi.WriteError(w, http.StatusForbidden, "forbidden", "the daemon's publish route answers loopback clients only")
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		httpapi.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "POST only")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, events.MaxPublishBytes)
+	var body events.PublishRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			httpapi.WriteError(w, http.StatusRequestEntityTooLarge, "too_large", fmt.Sprintf("request body exceeds %d bytes", events.MaxPublishBytes))
+			return
+		}
+		httpapi.WriteError(w, http.StatusBadRequest, service.KindBadRequest, "the body must be {\"events\": [CloudEvent…]}: "+err.Error())
+		return
+	}
+	if body.Events == nil {
+		httpapi.WriteError(w, http.StatusBadRequest, service.KindBadRequest, "the body must be {\"events\": [CloudEvent…]}")
+		return
+	}
+	out := make([]events.CloudEvent, 0, len(body.Events))
+	for i, posted := range body.Events {
+		ev, err := events.Forwarded(posted, d.opts.AccountID)
+		switch {
+		case err != nil:
+		case ev.Project != "" && !projects.ValidSlug(ev.Project):
+			err = errors.New("invalid cluedproject")
+		case ev.Session != "" && (!filepath.IsLocal(ev.Session) || filepath.Base(ev.Session) != ev.Session):
+			err = errors.New("invalid cluedsession")
+		}
+		if err != nil {
+			httpapi.WriteError(w, http.StatusBadRequest, service.KindBadRequest, fmt.Sprintf("event %d: %v", i, err))
+			return
+		}
+		out = append(out, ev)
+	}
+	for _, ev := range out {
+		d.opts.Events.Publish(ev)
+	}
+	httpapi.WriteResult(w, http.StatusOK, map[string]any{"published": len(out)})
 }
 
 // exportTrace sends the session's trace in the background; a collector that

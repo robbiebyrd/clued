@@ -32,6 +32,9 @@ const (
 	PathEvents = "/api/v1/events"
 	// PathTicket mints an event ticket (tickets.Path).
 	PathTicket = tickets.Path
+	// PathPublish is where local writers forward their events (POST, not
+	// an event route: no token, and refused with any Origin).
+	PathPublish = "/publish"
 
 	// EventsTokenFile is the name of the token file in the config directory.
 	EventsTokenFile = "events.token"
