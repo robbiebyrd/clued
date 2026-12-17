@@ -123,7 +123,11 @@ func serveSSE(w http.ResponseWriter, r *http.Request, hub events.Hub, res Resolv
 		return
 	}
 
-	st := hub.Subscribe(viewer)
+	st, err := hub.Open(viewer)
+	if err != nil {
+		httpapi.WriteError(w, http.StatusTooManyRequests, "rate_limited", err.Error())
+		return
+	}
 	defer st.Close()
 	if _, err := st.Add(sel, since); err != nil {
 		if errors.Is(err, events.ErrInvalidSelector) {

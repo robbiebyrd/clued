@@ -99,10 +99,29 @@ type capHub struct {
 	streams chan *events.Stream
 }
 
-func (h capHub) Subscribe(v events.Viewer) *events.Stream {
-	st := h.Hub.Subscribe(v)
-	h.streams <- st
-	return st
+func (h capHub) Open(v events.Viewer) (*events.Stream, error) {
+	st, err := h.Hub.Open(v)
+	if err == nil {
+		h.streams <- st
+	}
+	return st, err
+}
+
+// An account past its open-stream cap is refused with 429 rate_limited.
+func TestSSETooManyStreams429(t *testing.T) {
+	hub := events.NewHub(events.HubOptions{Epoch: "ep", StreamsPerAccount: 1})
+	res := ViewerFunc(func(*http.Request) (events.Viewer, error) {
+		return events.Viewer{Account: "a", Project: "p1", Namespace: "ns1"}, nil
+	})
+	url := sseServer(t, hub, res, SSEOptions{})
+	first := ssetest.Get(t, url+"?topics=story", nil)
+	if first.Resp.StatusCode != http.StatusOK {
+		t.Fatalf("first stream: %d", first.Resp.StatusCode)
+	}
+	s := ssetest.Get(t, url+"?topics=story", nil)
+	if body := s.Body(t); s.Resp.StatusCode != http.StatusTooManyRequests || !strings.Contains(body, `"kind": "rate_limited"`) {
+		t.Errorf("second stream of the account: %d %s", s.Resp.StatusCode, body)
+	}
 }
 
 func TestSSEKeepalive(t *testing.T) {
