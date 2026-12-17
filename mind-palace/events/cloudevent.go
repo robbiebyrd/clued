@@ -135,13 +135,9 @@ func Build(s Spec) (CloudEvent, error) {
 			}
 		}
 	}
-	source := "/accounts/self"
-	if s.Route.Project != "" {
-		source = "/projects/" + s.Route.Project
-	}
 	return CloudEvent{
 		SpecVersion:     "1.0",
-		Source:          source,
+		Source:          sourceOf(s.Route.Project),
 		Type:            s.Type,
 		Subject:         s.Subject,
 		Time:            s.At.UTC().Truncate(time.Millisecond),
@@ -154,4 +150,25 @@ func Build(s Spec) (CloudEvent, error) {
 		Payload:         tier,
 		Route:           s.Route,
 	}, nil
+}
+
+// sourceOf is the CloudEvents source of an event in project ("" = account
+// scope).
+func sourceOf(project string) string {
+	if project == "" {
+		return "/accounts/self"
+	}
+	return "/projects/" + project
+}
+
+// InProject is e placed in project: its route, cluedproject and source.
+// An empty project leaves e at account scope.
+func (e CloudEvent) InProject(project string) CloudEvent {
+	if project == "" {
+		return e
+	}
+	e.Route.Project = project
+	e.Project = project
+	e.Source = sourceOf(project)
+	return e
 }

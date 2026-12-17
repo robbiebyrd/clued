@@ -89,11 +89,17 @@ func seedSessions(t *testing.T) session.Store {
 
 func runSession(t *testing.T, args ...string) run {
 	t.Helper()
+	return runSessionConfig(t, filepath.Join(t.TempDir(), "none.json"), args...)
+}
+
+// runSessionConfig is runSession with the given session config path.
+func runSessionConfig(t *testing.T, config string, args ...string) run {
+	t.Helper()
 	app := New()
 	var out, errb bytes.Buffer
 	app.Stdout, app.Stderr, app.Stdin = &out, &errb, strings.NewReader("")
 	root := app.Root()
-	root.SetArgs(append([]string{"session", "--config", filepath.Join(t.TempDir(), "none.json")}, args...))
+	root.SetArgs(append([]string{"session", "--config", config}, args...))
 	err := root.Execute()
 	app.close()
 	code := 0

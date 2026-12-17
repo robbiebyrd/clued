@@ -29,10 +29,11 @@ import (
 // publishRecorder is a stand-in daemon that records what local writers
 // post to its /publish.
 type publishRecorder struct {
-	mu   sync.Mutex
-	got  []events.CloudEvent
-	srv  *httptest.Server
-	port string
+	mu    sync.Mutex
+	got   []events.CloudEvent
+	auths []string
+	srv   *httptest.Server
+	port  string
 }
 
 func newPublishRecorder(t *testing.T) *publishRecorder {
@@ -52,6 +53,7 @@ func newPublishRecorder(t *testing.T) *publishRecorder {
 		}
 		r.mu.Lock()
 		r.got = append(r.got, body.Events...)
+		r.auths = append(r.auths, req.Header.Get("Authorization"))
 		r.mu.Unlock()
 	}))
 	t.Cleanup(r.srv.Close)
@@ -176,7 +178,9 @@ func TestRememberReachesDaemonSocket(t *testing.T) {
 		t.Fatalf("subscribe: %v", f)
 	}
 
-	rc, cs, ctx := startStdioCommand(t, "session", "--config", filepath.Join(t.TempDir(), "none.json"), "mcp")
+	// The command's config sits next to the daemon's token file, which the
+	// forwarder sends as its bearer.
+	rc, cs, ctx := startStdioCommand(t, "session", "--config", filepath.Join(filepath.Dir(tokenPath), "none.json"), "mcp")
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "remember", Arguments: map[string]any{"text": "Forwarded to the daemon.", "project": "github.com/o/r"}})
 	if err != nil || res.IsError {
 		t.Fatalf("remember: %v %+v", err, res)
@@ -237,12 +241,33 @@ func TestSessionCommandForwardsOnlyInLocalMode(t *testing.T) {
 	sessionEnv(t, memsession.New())
 	rec := newPublishRecorder(t)
 	t.Setenv("CLUED_PORT", rec.port)
-	if r := runSession(t, "memory", "remember", "--project", "github.com/o/r", "Forwarded."); r.code != 0 {
+	// No token file next to the config: nothing is sent.
+	if r := runSession(t, "memory", "remember", "--project", "github.com/o/r", "No token."); r.code != 0 {
+		t.Fatalf("remember = %+v", r)
+	}
+	if got := rec.types(); len(got) != 0 {
+		t.Errorf("forwarded %v with no token file", got)
+	}
+	dir := t.TempDir()
+	tokenPath := filepath.Join(dir, daemon.EventsTokenFile)
+	if err := daemon.EnsureEventsToken(tokenPath); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := os.ReadFile(tokenPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := runSessionConfig(t, filepath.Join(dir, "none.json"), "memory", "remember", "--project", "github.com/o/r", "Forwarded."); r.code != 0 {
 		t.Fatalf("remember = %+v", r)
 	}
 	if got := rec.types(); len(got) != 1 || got[0] != "memory.saved" {
 		t.Errorf("forwarded %v, want [memory.saved]", got)
 	}
+	rec.mu.Lock()
+	if len(rec.auths) != 1 || rec.auths[0] != "Bearer "+strings.TrimSpace(string(tok)) {
+		t.Errorf("the forwarder sent no bearer, or the wrong one (%d posts)", len(rec.auths))
+	}
+	rec.mu.Unlock()
 
 	rec2 := newPublishRecorder(t)
 	remoteEnv(t, memsession.New())

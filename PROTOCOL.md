@@ -408,7 +408,7 @@ and exits 0.
 | `POST /event` | one JSON object, at most 16 MiB | `200` with body `ok`; `400` for invalid JSON or a non-object; `413` when oversized |
 | `POST /v1/logs`, `POST /v1/metrics` | an OTLP/HTTP export from Claude Code | as on the clued server (section 7.10), without authentication: events are stored under the daemon's account |
 | `GET /ws`, `GET /api/v1/events`, `POST /api/v1/events/ticket` | the open event protocol: loopback clients only, the bearer token from `<config dir>/events.token` or an event ticket | see "Daemon event socket (local mode)" in section 7.15 |
-| `POST /publish` | `{"events": [CloudEvent…]}` from a local writer, at most 1 MiB; loopback clients only, no token | `200` `{"published": n}`; see "Local writers" in section 7.15 |
+| `POST /publish` | `{"events": [CloudEvent…]}` from a local writer, at most 1 MiB; loopback clients only, with the bearer token of the event routes (`events.token`) | `200` `{"published": n}`; see "Local writers" in section 7.15 |
 | anything else | | `404` |
 
 `POST /event` answers 200 even when the store rejected the write, because
@@ -1374,6 +1374,13 @@ MiB (413 `too_large`); ids must be single safe path elements (400
 `invalid`); an unknown record is 404 `not_found`; a store failure is 502
 `store`. Empty lists encode as `[]`.
 
+A write may carry `X-Clued-Replay: 1`: it replays history (`session
+backfill`, which makes every write under `session.WithReplay`;
+`remotesession` sends the header for such a write). The write is stored as
+usual and publishes no event (section 7.15, `session` topic). The header is
+`1` exactly, once; any other value is 400 `invalid`. It only spares the
+caller's own account events, so it needs no permission.
+
 | Route | Body | Result |
 |---|---|---|
 | `PUT /sessions` | a `Session` (`session_id`, `transcript_path`, `cwd`, `project_path`, `git_origin`, `git_branch`, `project_slug`, `host`, `last_seen`); without `project_slug` the store derives it from `git_origin` (section 7.2's slug) | `{"session_id"}` |
@@ -2117,7 +2124,7 @@ published.
 | `code.ref_removed` | `code` | worktree id | full; notice over 16 KiB | [schema](mind-palace/events/schemas/v1/code.ref_removed.json) |
 | `code.worktree_removed` | `code` | worktree id | full; notice over 16 KiB | [schema](mind-palace/events/schemas/v1/code.worktree_removed.json) |
 | `code.worktree_updated` | `code` | worktree id | full; notice over 16 KiB | [schema](mind-palace/events/schemas/v1/code.worktree_updated.json) |
-| `context.changed` | `context` | session id, else the `cwd` | full | [schema](mind-palace/events/schemas/v1/context.changed.json) |
+| `context.changed` | `context` | session id, else the `cwd` | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/context.changed.json) |
 | `github.activity` | `github` | worktree id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/github.activity.json) |
 | `github.import_completed` | `github` | worktree id | full | [schema](mind-palace/events/schemas/v1/github.import_completed.json) |
 | `github.import_queued` | `github` | none | full | [schema](mind-palace/events/schemas/v1/github.import_queued.json) |
@@ -2357,16 +2364,23 @@ argument or the record's `account_id`; a write without one publishes nothing)
 and carry `cluedproject` when the session's project is known. Events are
 published only after the inner write succeeded; the project comes from a bounded
 cache filled by `UpsertSession` and `SetGitInfoIfMissing`, and an event of a
-session whose project is unknown waits (at most 64 per session) for one
-background `GetSession` or a later upsert, then goes out with no project after
-2 s.
+session whose project is unknown waits (at most 64 per session, 16 MiB
+across sessions, past which the session's events go out at once with no
+project) for one background `GetSession` or a later upsert, then goes out with
+no project after 2 s. A session whose project stayed unknown is remembered for
+60 s: its events go out at once, with no project and no lookup, until an upsert
+names its project or `SetGitInfoIfMissing` fills its origin. Closing the store
+publishes what is still waiting (with the cached project, else none) before
+the pending transcript batches. Writes made under `session.WithReplay` (what
+`session backfill` writes, the history replayed) publish nothing; over the
+session transport the mark travels as `X-Clued-Replay: 1` (section 7.3).
 
 | Type | Data | Published |
 |---|---|---|
 | `session.started` | `state` (the first live state), `at` | the first `SessionStateChanged` of a session (its `from` is empty), before its `session.state_changed` |
 | `session.state_changed` | `from`, `to`, `reason`, `at` | a `SessionStateChanged` hook event (a real change only) |
 | `session.model_changed` | `from`, `to`, `at` | a `ModelChanged` hook event |
-| `session.updated` | `fields` (the fields `SetSessionMeta` set) | `SetSessionMeta` |
+| `session.updated` | `fields` (the fields `SetSessionMeta` set) | `SetSessionMeta` with at least one field |
 | `session.deleted` | none (`{}`); the session is in `subject` and `cluedsession` | `DeleteSessions`, one per forgotten session |
 
 **`hook` topic** (high volume: delivered only when a subscription names `hook`,
@@ -2433,7 +2447,7 @@ after the inner write succeeded. The subject is the session id, else the `cwd`.
 
 | Type | Data | Published |
 |---|---|---|
-| `context.changed` | `session_id` (when known), `cwd`, `initial` (no earlier snapshot was held), `changed` and `removed` (section names), `sections` (name to `{body, truncated}` for the changed ones only; a body is cut at 4 KiB on a rune boundary) | a `ContextCollected` event whose sections differ from the last snapshot, or the first one; an identical snapshot publishes nothing |
+| `context.changed` | `session_id` (when known), `cwd`, `initial` (no earlier snapshot was held), `changed` and `removed` (section names), `sections` (name to `{body, truncated}` for the changed ones only; a body is cut at 4 KiB on a rune boundary). Over 16 KiB the preview keeps `session_id`, `cwd`, `initial`, `changed` and `removed` without the bodies, with `fetch` naming `get_session_context` (`{session_id}`), or `prime_context` (`{cwd}`) when there is no session | a `ContextCollected` event whose sections differ from the last snapshot, or the first one; an identical snapshot publishes nothing |
 
 **`transcript` topic** (high volume: delivered only when a subscription names
 `transcript`, `topics: ["*"]` excludes it; the same `session.Store` decorator,
@@ -2497,8 +2511,8 @@ its own HTTP listener. Plans and stories in local mode come from
 | Viewer | account: the daemon's account; project: `X-Clued-Project` or `?project=` (a ticket's own), empty when none is named, `forbidden` when it is not a valid slug; no namespace. Project scope with no project sees the events of sessions without one; account scope sees every event of the daemon (narrowed by `projects`); nothing is shared, so `projects` never needs access checks and no `stream.revoked` is sent |
 | `/ws` without a palace | service operations and the legacy `subscribe` answer `ok: false` with kind `unavailable`; `ping`, the legacy `unsubscribe` and topic mode work |
 | Shutdown | open event streams are ended when the daemon stops |
-| Local writers | the commands that write to MongoDB themselves in local mode (the stdio session MCP tools such as `remember`, `forget_memory` and `forget_session`, and the `session` commands; not the daemon, not `server run`) publish through `events.HTTPPublisher`: `Publish` enqueues (256 events; a full queue drops and counts) and never blocks, one goroutine posts `{"events": [CloudEvent…]}` bodies of at most 1 MiB to `http://127.0.0.1:<port>/publish` (2 s per post), and the command flushes it on exit for at most 500 ms. Failures are counted, never logged or returned: with no daemon running, nothing happens |
-| `POST /publish` | loopback clients only (`403` `forbidden`), any `Origin` refused with `403` (the rule of `/event`), no token. The whole body is checked before anything is published: each event's `type` must be in the catalogue under a session-derived topic, `cluedpayload` one of `full`, `preview`, `notice`, `data` present and at most 16 KiB, `cluedproject` empty or a valid slug, `cluedsession` empty or one path element; otherwise `400` `BadRequest`. Past 1 MiB `413` `too_large`; other methods `405`. The daemon builds the route itself (account: its own, whatever the writer claimed; project from `cluedproject`; session from `cluedsession`), recomputes `source`, `cluedtopic` and `dataschema`, ignores the posted `id`, `cluedseq` and `cluedepoch` (its hub stamps its own), stores nothing and answers `{"published": n}`. Served only when the daemon has its hub |
+| Local writers | the commands that write to MongoDB themselves in local mode (the stdio session MCP tools such as `remember`, `forget_memory` and `forget_session`, and the `session` commands; not the daemon, not `server run`) publish through `events.HTTPPublisher`: `Publish` enqueues (256 events; a full queue drops and counts) and never blocks, one goroutine posts `{"events": [CloudEvent…]}` bodies of at most 1 MiB to `http://127.0.0.1:<port>/publish` (2 s per post) with `Authorization: Bearer <token>` read from the token file next to the config at each post, and the command flushes it on exit for at most 500 ms. Without a readable token file a post is not made. Failures are counted, never logged or returned: with no daemon running, or no token file, nothing happens |
+| `POST /publish` | loopback clients only (`403` `forbidden`), any `Origin` refused with `403` (the rule of `/event`), and the bearer token of the token file (missing, malformed or wrong `401` `unauthorized`; `503` while the token file is not ready), so another user of the host cannot inject events. The whole body is checked before anything is published: each event's `type` must be in the catalogue under a session-derived topic, `cluedpayload` one of `full`, `preview`, `notice`, `data` present and at most 16 KiB, `cluedproject` empty or a valid slug, `cluedsession` empty or one path element; otherwise `400` `BadRequest`. Past 1 MiB `413` `too_large`; other methods `405`. The daemon builds the route itself (account: its own, whatever the writer claimed; project from `cluedproject`; session from `cluedsession`), recomputes `source`, `cluedtopic` and `dataschema`, ignores the posted `id`, `cluedseq` and `cluedepoch` (its hub stamps its own), stores nothing and answers `{"published": n}`. Served only when the daemon has its hub |
 | `events tail --daemon` | reads the token file and the daemon's `port` from the clued config (`--session-config`), connects to `ws://127.0.0.1:<port>/ws` (topics `*` unless `--topics`, account scope unless `--scope`) and prints one CloudEvent per line; after a drop it reconnects with `since` set to the last event printed (section 9) |
 
 ## 8. The remote client

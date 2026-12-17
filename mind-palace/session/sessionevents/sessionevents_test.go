@@ -668,10 +668,10 @@ func TestCacheIsBounded(t *testing.T) {
 	c.put("a", "1", "p1")
 	c.put("a", "2", "p2")
 	c.put("a", "3", "p3")
-	if _, ok := c.get("a", "1"); ok {
+	if _, ok := c.get("a", "1", t0); ok {
 		t.Error("oldest entry kept")
 	}
-	if _, ok := c.get("a", "3"); !ok {
+	if _, ok := c.get("a", "3", t0); !ok {
 		t.Error("newest entry lost")
 	}
 	c.put("a", "4", "")

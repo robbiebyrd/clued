@@ -177,3 +177,44 @@ func TestHTTPPublisherSplitsLargeBatches(t *testing.T) {
 		t.Errorf("stats %+v, server saw %d in bodies %v", st, n, bodies)
 	}
 }
+
+// With a token source the publisher sends the bearer on every post; with
+// no token it sends nothing, counted as failed.
+func TestHTTPPublisherSendsBearer(t *testing.T) {
+	var mu sync.Mutex
+	var auths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		auths = append(auths, r.Header.Get("Authorization"))
+		mu.Unlock()
+	}))
+	defer srv.Close()
+	token, ok := "", false
+	var tokMu sync.Mutex
+	source := func() (string, bool) {
+		tokMu.Lock()
+		defer tokMu.Unlock()
+		return token, ok
+	}
+	p := NewHTTPPublisher(srv.URL+"/publish", HTTPPublisherOptions{Token: source})
+	p.Publish(forwardEvent(t, "none"))
+	deadline := time.Now().Add(5 * time.Second)
+	for p.Stats().Failed < 1 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	tokMu.Lock()
+	token, ok = "s3cret", true
+	tokMu.Unlock()
+	p.Publish(forwardEvent(t, "with"))
+	if err := p.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(auths) != 1 || auths[0] != "Bearer s3cret" {
+		t.Errorf("the daemon saw %q, want one post with the bearer", auths)
+	}
+	if st := p.Stats(); st.Sent != 1 || st.Failed != 1 {
+		t.Errorf("stats %+v, want 1 sent and 1 failed", st)
+	}
+}

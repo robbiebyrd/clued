@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -580,5 +581,49 @@ func TestWritesIgnoreClientCancellation(t *testing.T) {
 	}
 	if _, err := st.GetSession(context.Background(), accountA, "s1"); err != nil {
 		t.Errorf("session not stored: %v", err)
+	}
+}
+
+// replaySpy records whether each write it sees is marked as a replay.
+type replaySpy struct {
+	session.Store
+	mu   sync.Mutex
+	seen []bool
+}
+
+func (r *replaySpy) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
+	r.mu.Lock()
+	r.seen = append(r.seen, session.IsReplay(ctx))
+	r.mu.Unlock()
+	return r.Store.UpsertTranscriptLines(ctx, lines)
+}
+
+func TestReplayHeaderMarksTheWrite(t *testing.T) {
+	spy := &replaySpy{Store: memsession.New()}
+	h := Handler(spy, Options{Account: headerAccount})
+	send := func(value string) int {
+		body, _ := json.Marshal([]session.TranscriptLine{line("s1", 0)})
+		req := httptest.NewRequest("PUT", Prefix+"/transcript-lines", bytes.NewReader(body))
+		req.Header.Set(accountHeader, accountA)
+		if value != "" {
+			req.Header.Set(ReplayHeader, value)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := send("1"); code != http.StatusOK {
+		t.Fatalf("replay: status %d", code)
+	}
+	if code := send(""); code != http.StatusOK {
+		t.Fatalf("plain: status %d", code)
+	}
+	for _, bad := range []string{"0", "true", "yes", " 1", "11"} {
+		if code := send(bad); code != http.StatusBadRequest {
+			t.Errorf("%s %q: status %d, want 400", ReplayHeader, bad, code)
+		}
+	}
+	if len(spy.seen) != 2 || !spy.seen[0] || spy.seen[1] {
+		t.Fatalf("replay marks %v, want [true false]", spy.seen)
 	}
 }

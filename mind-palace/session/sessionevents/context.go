@@ -157,16 +157,26 @@ func capBody(body string) (string, bool) {
 }
 
 // commitContext records the snapshot as compared and publishes the change;
-// call it only after the inner write succeeded.
+// call it only after the inner write succeeded. Over events.MaxFullBytes the
+// event becomes a preview: what changed, without the bodies, and where to
+// read them.
 func (s *store) commitContext(c contextChange, at time.Time) {
 	s.ctxSeen.put(c.key, c.hashes)
 	data := map[string]any{
 		"cwd": c.cwd, "initial": c.initial,
 		"changed": c.changed, "removed": c.removed, "sections": c.sections,
 	}
+	preview := map[string]any{
+		"cwd": c.cwd, "initial": c.initial, "changed": c.changed, "removed": c.removed,
+	}
 	if c.sessionID != "" {
 		data["session_id"] = c.sessionID
-		s.publish(c.account, c.sessionID, typeContextChanged, at, data)
+		preview["session_id"] = c.sessionID
+		s.publishWith(c.account, c.sessionID, held{
+			typ: typeContextChanged, at: at, data: data, preview: preview,
+			fetch: &events.Fetch{MCP: &events.FetchMCP{
+				Tool: "get_session_context", Args: map[string]any{"session_id": c.sessionID}}},
+		})
 		return
 	}
 	// No session: the event goes out at account scope with the cwd as its
@@ -177,6 +187,9 @@ func (s *store) commitContext(c contextChange, at time.Time) {
 		Subject: c.cwd,
 		At:      at,
 		Data:    data,
+		Preview: preview,
+		Fetch: &events.Fetch{MCP: &events.FetchMCP{
+			Tool: "prime_context", Args: map[string]any{"cwd": c.cwd}}},
 	})
 	if err != nil {
 		s.opts.Logger.Warn("sessionevents: building an event", "type", typeContextChanged, "error", err)

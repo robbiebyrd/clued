@@ -21,6 +21,7 @@ func (f *eventsFixture) postPublish(t *testing.T, body string, hdr http.Header) 
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+f.token(t))
 	for k, v := range hdr {
 		req.Header[k] = v
 	}
@@ -196,5 +197,29 @@ func TestPublishRouteNeedsHub(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("POST /publish without a hub: %d, want 404", rec.Code)
+	}
+}
+
+// The publish route takes the bearer token of the event routes: none, a
+// wrong one or an emptied token file publishes nothing.
+func TestPublishRouteNeedsToken(t *testing.T) {
+	f := newEventsFixture(t)
+	body := forwarded(t, "cloud.clued.memory.saved")
+	for name, auth := range map[string][]string{
+		"no bearer":    nil,
+		"wrong bearer": {"Bearer " + strings.Repeat("0", 64)},
+		"not bearer":   {"Basic " + f.token(t)},
+	} {
+		// A nil value removes the fixture's bearer.
+		code, out := f.postPublish(t, body, http.Header{"Authorization": auth})
+		if code != http.StatusUnauthorized {
+			t.Errorf("%s: %d %s, want 401", name, code, out)
+		}
+	}
+	if n := f.published(); n != 0 {
+		t.Errorf("%d events published without the token", n)
+	}
+	if code, out := f.postPublish(t, body, nil); code != http.StatusOK {
+		t.Fatalf("with the token: %d %s", code, out)
 	}
 }

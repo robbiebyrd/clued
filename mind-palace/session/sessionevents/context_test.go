@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect/snapshot"
+	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 )
 
@@ -189,5 +190,48 @@ func TestContextLRUBounded(t *testing.T) {
 	}
 	if _, ok := c.get(contextKey{"acc", "c"}); !ok {
 		t.Error("newest entry lost")
+	}
+}
+
+// An initial snapshot over 16 KiB becomes a preview that keeps what changed
+// and says where to read the rest, never a bare notice.
+func TestOversizeContextIsPreview(t *testing.T) {
+	for _, withSession := range []bool{true, false} {
+		r := newRig(t)
+		r.upsert(t, orig)
+		sections := map[string]string{}
+		for i := range 11 {
+			sections[fmt.Sprintf("S%02d", i)] = strings.Repeat("y", 4<<10)
+		}
+		id := ""
+		if withSession {
+			id = sid
+		}
+		r.hook(t, ctxEv(acct, id, "/w", sections))
+		got := r.rec.all()
+		if len(got) != 1 {
+			t.Fatalf("events %v", r.rec.types())
+		}
+		if got[0].Payload != events.TierPreview {
+			t.Fatalf("tier %s, want preview", got[0].Payload)
+		}
+		d := data(t, got[0])
+		if d["initial"] != true || len(strs(d["changed"])) != 11 || len(strs(d["removed"])) != 0 || d["cwd"] != "/w" {
+			t.Errorf("preview %v", d)
+		}
+		f, _ := d["fetch"].(map[string]any)
+		mcp, _ := f["mcp"].(map[string]any)
+		args, _ := mcp["args"].(map[string]any)
+		if withSession {
+			if d["session_id"] != sid || mcp["tool"] != "get_session_context" || args["session_id"] != sid {
+				t.Errorf("session preview %v", d)
+			}
+		} else if mcp["tool"] != "prime_context" || args["cwd"] != "/w" {
+			t.Errorf("cwd preview %v", d)
+		}
+		if _, ok := d["sections"]; ok {
+			t.Error("the preview carries the sections")
+		}
+		r.rec.validateAll(t)
 	}
 }

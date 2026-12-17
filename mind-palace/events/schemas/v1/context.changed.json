@@ -49,6 +49,27 @@
     "preview": {
       "type": "object",
       "properties": {
+        "session_id": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "initial": {
+          "type": "boolean"
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "removed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "fetch": {
           "type": "object",
           "properties": {
@@ -71,7 +92,14 @@
             }
           }
         }
-      }
+      },
+      "required": [
+        "cwd",
+        "initial",
+        "changed",
+        "removed",
+        "fetch"
+      ]
     },
     "notice": {
       "type": "object",

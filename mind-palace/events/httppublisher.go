@@ -96,6 +96,11 @@ type HTTPPublisherOptions struct {
 	Client *http.Client
 	// QueueLen caps the queue of events waiting to be posted (256).
 	QueueLen int
+	// Token, when set, is the bearer each post sends, read when the post
+	// is made (the daemon's events.token); when it reports no token the
+	// post is not made and its events count as failed. The token is never
+	// logged.
+	Token func() (string, bool)
 }
 
 // HTTPPublisherStats are an HTTPPublisher's counters: Sent counts the events
@@ -115,6 +120,7 @@ type HTTPPublisherStats struct {
 type HTTPPublisher struct {
 	url    string
 	client *http.Client
+	token  func() (string, bool)
 	q      chan CloudEvent
 
 	closed    atomic.Bool
@@ -140,6 +146,7 @@ func NewHTTPPublisher(url string, o HTTPPublisherOptions) *HTTPPublisher {
 	p := &HTTPPublisher{
 		url:    url,
 		client: o.Client,
+		token:  o.Token,
 		q:      make(chan CloudEvent, o.QueueLen),
 		stop:   make(chan struct{}),
 		done:   make(chan struct{}),
@@ -250,6 +257,15 @@ func (p *HTTPPublisher) post(batch []json.RawMessage) {
 		p.dropped.Add(n)
 		return
 	}
+	var bearer string
+	if p.token != nil {
+		tok, ok := p.token()
+		if !ok {
+			p.failed.Add(n)
+			return
+		}
+		bearer = "Bearer " + tok
+	}
 	var body bytes.Buffer
 	body.WriteString(`{"events":[`)
 	for i, raw := range batch {
@@ -265,6 +281,9 @@ func (p *HTTPPublisher) post(batch []json.RawMessage) {
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if bearer != "" {
+		req.Header.Set("Authorization", bearer)
+	}
 	res, err := p.client.Do(req)
 	if err != nil {
 		if p.ctx.Err() != nil {

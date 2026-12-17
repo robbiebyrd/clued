@@ -85,10 +85,10 @@ func (s *store) limitsSampled(account string, ev session.Doc) func() {
 // DeleteMemory publishes memory.forgotten at account scope when records went.
 func (s *store) DeleteMemory(ctx context.Context, d session.MemoryDelete) (int, error) {
 	n, err := s.Store.DeleteMemory(ctx, d)
-	if err != nil || n <= 0 || d.AccountID == "" {
+	if err != nil || n <= 0 || d.AccountID == "" || session.IsReplay(ctx) {
 		return n, err
 	}
-	s.emitLocked(d.AccountID, "", "", held{typ: typeMemoryForgotten, at: s.opts.Now(), data: map[string]any{"count": n}})
+	s.emit(d.AccountID, "", "", held{typ: typeMemoryForgotten, at: s.opts.Now(), data: map[string]any{"count": n}})
 	return n, nil
 }
 
@@ -110,7 +110,7 @@ func (s *store) InsertOtelEvents(ctx context.Context, batch []session.OtelEvent)
 		received[k]++
 	}
 	stored, err := s.Store.InsertOtelEvents(ctx, batch)
-	if err != nil || stored <= 0 {
+	if err != nil || stored <= 0 || session.IsReplay(ctx) {
 		return stored, err
 	}
 	now := s.opts.Now()
@@ -132,7 +132,7 @@ func (s *store) publishHeld(account, sessionID string, h held) {
 		return
 	}
 	if sessionID == "" {
-		s.emitLocked(account, "", "", h)
+		s.emit(account, "", "", h)
 		return
 	}
 	s.publishWith(account, sessionID, h)

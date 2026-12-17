@@ -150,6 +150,11 @@ func writeEventsToken(path string) error {
 	return nil
 }
 
+// ReadEventsToken is the token the file at path holds now; false when it
+// cannot be read or is empty. A local writer's forwarder sends it as the
+// bearer of POST PathPublish. Never log it.
+func ReadEventsToken(path string) (string, bool) { return readEventsToken(path) }
+
 // readEventsToken is the token the file holds now; false when it cannot be
 // read or is empty.
 func readEventsToken(path string) (string, bool) {
@@ -213,6 +218,17 @@ func (s *eventSocket) authenticate(w http.ResponseWriter, r *http.Request) (auth
 		return auth.Principal{}, false
 	}
 	return auth.Principal{Name: principalName(tok), AccountID: s.account, Projects: []string{"*"}}, true
+}
+
+// publisher checks the bearer of POST PathPublish, as the event routes do
+// (503 while the token file is not ready); a failure has been answered.
+func (s *eventSocket) publisher(w http.ResponseWriter, r *http.Request) bool {
+	if s.tokenErr != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, ws.KindUnavailable, "the daemon's event token is not available")
+		return false
+	}
+	_, ok := s.authenticate(w, r)
+	return ok
 }
 
 // mint answers POST PathTicket: the bearer token is required and any Origin

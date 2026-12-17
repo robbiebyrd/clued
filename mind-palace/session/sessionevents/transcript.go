@@ -170,6 +170,9 @@ func captureLines(lines []session.TranscriptLine) []capturedLine {
 }
 
 func (s *store) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
+	if session.IsReplay(ctx) {
+		return s.Store.UpsertTranscriptLines(ctx, lines)
+	}
 	captured := captureLines(lines)
 	if err := s.Store.UpsertTranscriptLines(ctx, lines); err != nil {
 		return err
@@ -201,7 +204,7 @@ func (s *store) addTranscript(lines []capturedLine) {
 		if b != nil && b.firstOf != call && b.bytes+size > maxBatchExcerpts {
 			// Another call's lines would not fit the budget: send what is
 			// pending first.
-			s.flushBatchLocked(b, false)
+			s.flushBatchLocked(b)
 			b = nil
 		}
 		if b == nil {
@@ -221,7 +224,7 @@ func (s *store) addTranscript(lines []capturedLine) {
 			b.trunc = true
 		}
 		if b.count >= maxBatchLines {
-			s.flushBatchLocked(b, false)
+			s.flushBatchLocked(b)
 		}
 	}
 }
@@ -234,7 +237,7 @@ func (s *store) newBatchLocked(key fifoKey, call int64) *batch {
 				oldest = p
 			}
 		}
-		s.flushBatchLocked(oldest, false)
+		s.flushBatchLocked(oldest)
 	}
 	s.tr.order++
 	b := &batch{key: key, order: s.tr.order, at: s.opts.Now(), firstOf: call}
@@ -243,16 +246,16 @@ func (s *store) newBatchLocked(key fifoKey, call int64) *batch {
 		s.tr.mu.Lock()
 		defer s.tr.mu.Unlock()
 		if s.tr.pending[key] == b {
-			s.flushBatchLocked(b, false)
+			s.flushBatchLocked(b)
 		}
 	})
 	return b
 }
 
-// flushBatchLocked publishes a batch and forgets it. closing publishes at
-// the project the cache knows, or at account scope, instead of holding the
-// event for a project lookup that Close is about to cancel.
-func (s *store) flushBatchLocked(b *batch, closing bool) {
+// flushBatchLocked publishes a batch and forgets it. During Close the store
+// holds nothing, so the batch goes out at the project the cache knows, or
+// at account scope, instead of waiting for a lookup Close cancels.
+func (s *store) flushBatchLocked(b *batch) {
 	delete(s.tr.pending, b.key)
 	if b.stopWait != nil {
 		b.stopWait()
@@ -276,13 +279,6 @@ func (s *store) flushBatchLocked(b *batch, closing bool) {
 		},
 		fetch: transcriptFetch(b.key.session, b.fromSeq, b.toSeq),
 	}
-	if closing {
-		s.mu.Lock()
-		slug, _ := s.cache.get(b.key.account, b.key.session)
-		s.emitLocked(b.key.account, b.key.session, slug, h)
-		s.mu.Unlock()
-		return
-	}
 	s.publishWith(b.key.account, b.key.session, h)
 }
 
@@ -297,13 +293,13 @@ func (s *store) flushTranscripts() {
 	}
 	sort.Slice(bs, func(i, j int) bool { return bs[i].order < bs[j].order })
 	for _, b := range bs {
-		s.flushBatchLocked(b, true)
+		s.flushBatchLocked(b)
 	}
 }
 
 func (s *store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) error {
 	account, sessionID, sub, seq := l.AccountID, l.SessionID, l.SubagentID, l.Seq
-	if err := s.Store.UpsertSubagentLine(ctx, l); err != nil {
+	if err := s.Store.UpsertSubagentLine(ctx, l); err != nil || session.IsReplay(ctx) {
 		return err
 	}
 	s.publish(account, sessionID, typeSubagentAppends, s.opts.Now(), map[string]any{
@@ -315,7 +311,7 @@ func (s *store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) 
 func (s *store) UpsertBlob(ctx context.Context, b session.Blob) error {
 	account, sessionID := b.AccountID, b.SessionID
 	path := capRunes(b.BlobType+"/"+b.Name, 4*maxNameRunes)
-	if err := s.Store.UpsertBlob(ctx, b); err != nil {
+	if err := s.Store.UpsertBlob(ctx, b); err != nil || session.IsReplay(ctx) {
 		return err
 	}
 	s.publish(account, sessionID, typeBlobStored, s.opts.Now(), map[string]any{
