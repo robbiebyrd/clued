@@ -380,7 +380,7 @@ func (a *App) kindGroup(k *kind.Kind) *cobra.Command {
 		kc.setTitleCmd(), kc.setTypeCmd(), kc.setStatusCmd(), kc.transitionsCmd(), kc.readyCmd(), kc.dependenciesCmd(), kc.setPriorityCmd(), kc.setEffortCmd(), kc.clearEffortCmd(), kc.patchCmd(),
 		kc.setTagsCmd(), kc.addTagCmd(), kc.removeTagCmd(), kc.setMilestoneCmd(), kc.setDueDateCmd(), kc.setPlannedCmd(), kc.setOrderCmd(),
 		kc.linkPlanCmd(), kc.unlinkPlanCmd(), kc.linkStoryCmd(), kc.unlinkStoryCmd(), kc.addSpecCmd(), kc.removeSpecCmd(), kc.setWebCmd(), kc.removeWebCmd(), kc.setRepoCmd(), kc.clearRepoCmd(),
-		kc.progressCmd(), kc.setProgressCmd(), kc.removeProgressCmd(),
+		kc.progressCmd(), kc.setProgressCmd(), kc.removeProgressCmd(), kc.setCheckboxCmd(),
 		kc.schemaCmd(), kc.opsCmd(),
 	)
 	if k.HasPurpose {
@@ -1110,6 +1110,24 @@ func (kc *kindCommands) checkCmd() *cobra.Command {
 			}
 			return kc.run(cmd, "setCriterion", ops.CriterionParams{Document: args[0], Position: pos, State: state})
 		}}
+}
+
+func (kc *kindCommands) setCheckboxCmd() *cobra.Command {
+	var text string
+	c := &cobra.Command{Use: "set-checkbox " + kc.arg() + " <index> [state]", Short: "Set any checkbox of the content by its 1-based index (done by default; open, not_applicable)", Args: cobra.RangeArgs(2, 3),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			index, err := position(args[1])
+			if err != nil {
+				return kc.badRequest(err.Error())
+			}
+			state := "done"
+			if len(args) == 3 {
+				state = args[2]
+			}
+			return kc.run(cmd, "setCheckbox", ops.CheckboxParams{Document: args[0], Index: index, State: state, Text: text})
+		}}
+	c.Flags().StringVar(&text, "text", "", "the checkbox's expected text; a different text refuses the write (Conflict)")
+	return c
 }
 
 func (kc *kindCommands) addCriterionCmd() *cobra.Command {

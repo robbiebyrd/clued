@@ -214,6 +214,13 @@ type CriterionParams struct {
 	State    string `json:"state,omitempty" jsonschema:"open, done or not_applicable"`
 }
 
+type CheckboxParams struct {
+	Document string `json:"document" jsonschema:"Document identifier"`
+	Index    int    `json:"index" jsonschema:"1-based index among the content's checkboxes ([ ], [x] or [~] list items outside code blocks), in document order"`
+	State    string `json:"state,omitempty" jsonschema:"open, done or not_applicable"`
+	Text     string `json:"text,omitempty" jsonschema:"The checkbox's text as last read; when given and the text differs, nothing changes and the call fails with Conflict"`
+}
+
 type AddCriterionParams struct {
 	Document string `json:"document" jsonschema:"Story identifier"`
 	Text     string `json:"text" jsonschema:"An observable outcome"`
@@ -511,7 +518,11 @@ func For(k *kind.Kind) *Registry {
 			return svc.RemoveProgress(ctx, p.Document, p.Section)
 		})
 
-	// Content: acceptance criteria and work log
+	// Content: checkboxes, acceptance criteria and work log
+	Register(r, &Op{Name: "setCheckbox", Group: "content", Description: "Set the state of any checkbox in the content (a step, a criterion, any [ ] list item) by its 1-based index in document order; pass its text to refuse the write if the content changed."},
+		func(ctx context.Context, svc *service.Service, p CheckboxParams) (any, error) {
+			return svc.SetCheckbox(ctx, p.Document, p.Index, p.State, p.Text)
+		})
 	if k.CriteriaGate {
 		Register(r, &Op{Name: "getCriteria", Group: "criteria", ReadOnly: true, Description: "List every item under ## Acceptance Criteria with its 1-based position, text, kind and state (open, done, not_applicable)."},
 			func(ctx context.Context, svc *service.Service, p DocParams) (any, error) {

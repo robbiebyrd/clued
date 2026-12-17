@@ -63,6 +63,7 @@ code (`cli/cli.go`):
 | `UnknownCriterion` | 400 | 13 | No criterion at that position |
 | `LinkedStory` | 409 | 14 | Deleting a story other documents link to |
 | `BlockedByDependency` | 409 | 15 | Starting a document while a plan or story it `depends` on is unfinished, or completing it while also one whose `blocks` link names it is; `problems` lists them, `force` overrides |
+| `UnknownCheckbox` | 400 | 16 | No checkbox at that index |
 
 The transports of the clued server add lower-case kinds of their own:
 `unauthorized` (401), `forbidden` (403), `invalid` (400), `not_found` (404),
@@ -1074,7 +1075,7 @@ serves an MCP server named `mind-palace` (version `0.2.0`) over stdio; without
 `getTransitions`, `setTitle`, `setType`, `setPriority`, `patchFrontMatter`,
 `setAssignee`, `addPlanLink`, `addStoryLink`, `addSpec`, `getProgress`,
 `setProgress`, `getCriteria`, `setCriterion`, `addCriterion`,
-`removeCriterion`, `appendWorkLog`, `getTemplate`, `listTemplates`,
+`removeCriterion`, `appendWorkLog`, `setCheckbox`, `getTemplate`, `listTemplates`,
 `getSchema`, `ready`, `claim`, `sync` and `getConfig` (those a kind has),
 and `<kind>_create` describes its `input` without inlining the creation
 schema (its description names `<kind>_getSchema`). `watch` and the session
@@ -1165,6 +1166,17 @@ Progress: `getProgress` (read-only), `setProgress` (`section`, `status`),
 `addProgressStory` and `removeProgressStory` (`section`, `story`; plans),
 `removeProgress` (`section`). Plan sections are numbered `2` or `1.1`; story
 steps may nest deeper.
+
+Checkboxes (both kinds): `setCheckbox` (`index`, `state`, optional `text`)
+sets the state of any checkbox of the content: a `- [ ]`, `- [x]` or
+`- [~]` item (`-`, `*` or `+` bullets) outside fenced code blocks, a plan's
+steps as much as a story's criteria. `index` is 1-based among them in
+document order; `state` is `open`, `done` (the default on the CLI) or
+`not_applicable`, with the criterion synonyms. Only the marker character
+changes. When `text` is given it must equal the checkbox's text (both
+trimmed), or nothing is written and the call fails with `Conflict`: a
+caller that shows a copy of the document passes the text it showed. An
+index the content does not have fails with `UnknownCheckbox`.
 
 Criteria (stories): `getCriteria` (read-only; each item has its 1-based
 position, text, kind and state `open`, `done` or `not_applicable`),
@@ -1950,6 +1962,7 @@ patch <doc> [--title …] [--json '{…}']           link-plan | unlink-plan …
 plan-sections <doc> <plan> [sections]            add-spec | remove-spec <doc> <spec>    set-web <doc> <label> <url> | remove-web <doc> <label>
 set-repo … | clear-repo <doc>                    add-file | remove-file <doc> <path>    progress <doc> | set-progress … | progress-story | progress-unstory
 criteria <doc>                                   check <doc> <position> [state]         add-criterion <doc> <text> | remove-criterion <doc> <position>
+set-checkbox <doc> <index> [state] [--text <expected>]
 log <doc> <entry>
 ```
 
