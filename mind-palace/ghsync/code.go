@@ -349,6 +349,9 @@ func (r *repoRun) openStore(ctx context.Context, worktree bool) (code.Store, err
 		r.store, r.storeFor, r.wtReady, r.seeded = cs, r.st.Slug, false, false
 	}
 	if worktree && !r.wtReady {
+		if err := r.dropSquatter(ctx); err != nil {
+			return nil, err
+		}
 		w := code.Worktree{
 			ID:            r.worktree(),
 			Owner:         r.claim.Target.Owner,
@@ -370,6 +373,41 @@ func (r *repoRun) openStore(ctx context.Context, worktree bool) (code.Store, err
 	return r.store, nil
 }
 
+// dropSquatter drops a worktree under the repository's id that the sync did
+// not write (not GitHub-backed: its source is not github), one a client
+// created before the code transport refused gh_ ids. Its trees are not
+// GitHub's content, so they are dropped rather than adopted: every ref,
+// then the worktree, whose tombstone also clears the heads seedHeads would
+// recover; the branches' stored heads are forgotten so each is imported in
+// full. Refusing to sync instead would let such a worktree block the
+// repository until an operator removed it, while everything dropped is
+// imported again from GitHub.
+func (r *repoRun) dropSquatter(ctx context.Context) error {
+	id := r.worktree()
+	wts, err := r.store.Worktrees(ctx)
+	if err != nil {
+		return fmt.Errorf("ghsync: list worktrees: %w", err)
+	}
+	for _, w := range wts {
+		if w.ID != id || w.GitHubBacked() {
+			continue
+		}
+		r.s.log.Warn("ghsync: dropping a worktree the sync did not write", "worktree", id, "repository", r.st.Name, "refs", len(w.Refs))
+		for _, ref := range w.Refs {
+			if err := r.store.RemoveRef(ctx, id, ref); err != nil && !errors.Is(err, code.ErrNotFound) {
+				return fmt.Errorf("ghsync: drop ref %s of %s: %w", ref, id, err)
+			}
+		}
+		if err := r.store.RemoveWorktree(ctx, id); err != nil && !errors.Is(err, code.ErrNotFound) {
+			return fmt.Errorf("ghsync: drop worktree %s: %w", id, err)
+		}
+		for _, b := range r.st.Branches {
+			b.Head = ""
+		}
+	}
+	return nil
+}
+
 // seed opens the store (seeding the stored heads) before a head is
 // compared, when the run started without a state.
 func (r *repoRun) seed(ctx context.Context) error {
@@ -382,7 +420,12 @@ func (r *repoRun) seed(ctx context.Context) error {
 
 // seedHeads recovers the stored heads of a repository whose state was lost
 // from the code store's change log, so a restart does not re-import every
-// branch.
+// branch. Only the sync's own commits say where a branch is: they carry no
+// owner, while a client's change to the id (written before the code
+// transport refused gh_ ids) carries its account and is skipped, since
+// adopting its head would apply later pushes on top of its tree.
+// Tombstones only forget heads, so they count whoever wrote them (the
+// store stamps the worktree's owner on the sync's own ref tombstones).
 func (r *repoRun) seedHeads(ctx context.Context) error {
 	r.seeded = true
 	heads := map[string]string{}
@@ -403,7 +446,7 @@ func (r *repoRun) seedHeads(ctx context.Context) error {
 				clear(heads)
 			case c.Head == "" && c.Full && len(c.Upserts) == 0:
 				delete(heads, c.Ref)
-			default:
+			case c.Owner == "":
 				heads[c.Ref] = c.Head
 			}
 		}
