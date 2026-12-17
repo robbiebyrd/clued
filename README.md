@@ -440,7 +440,7 @@ clued keeps its own memory of the work, written as clued's own code (see
 | `mongoUrl` | `mongodb://localhost:27018` | `CLUED_MONGO_URL` | MongoDB connection string (`/clued-setup` writes `27017` for a local install, `27018` for Docker) |
 | `dbName` | `claude_sessions` | `CLUED_DB_NAME` | Database name |
 | `port` | `8085` | `CLUED_PORT` | Daemon HTTP port (OTLP, live events, health; capture data only on Windows) |
-| `socketPath` | `daemon.sock` next to the config file | `CLUED_SOCKET_PATH` | The daemon's Unix socket, where hooks and local commands send capture data; an absolute path or `~/…` (a relative one is ignored) in a folder of its own that only you can open (`chmod 700`; the daemon tightens only the default config folder and refuses any other wider folder); ignored on Windows |
+| `socketPath` | `daemon.sock` next to the config file | `CLUED_SOCKET_PATH` | The daemon's Unix socket, where hooks and local commands send capture data; an absolute path or `~/…` (a relative one is ignored) in a folder of its own that only you can open (`chmod 700`; the daemon tightens only the default config folder and refuses any other wider folder, a `--config` file's included); ignored on Windows |
 | `projectsDir` | `~/.claude/projects` | `CLUED_PROJECTS_DIR` | Where Claude Code keeps transcripts; the daemon only tails files under it |
 | `fileHistoryDir` | `~/.claude/file-history` | `CLUED_FILE_HISTORY_DIR` | Claude Code's file-history backups |
 | `disabledEnrichers` | `[]` | | Enricher names to skip |
@@ -646,20 +646,38 @@ The socket is checked before the daemon listens, and it refuses to start
   103 on macOS), which happens with a very long home directory: set
   `socketPath` in `config.json` (or `CLUED_SOCKET_PATH`) to a shorter path
   in a folder of its own, such as `~/.clued/daemon.sock`;
-- the folder of a custom `socketPath` lets other users in (mode wider than
-  `0700`): the daemon never changes a folder other than its own config
-  folder; `chmod 700` it, or remove `socketPath`;
+- the folder of a custom `socketPath`, or of a `--config` file, lets other
+  users in (mode wider than `0700`): the daemon never changes a folder
+  other than the default config folder (`~/.claude/plugins/data/clued`);
+  `chmod 700` it, or remove `socketPath`;
+- `daemon lock: …`: the folder's file system does not support `flock`
+  (some network home folders; see below);
 - the path is a symlink, a file that is not a socket, or a socket or folder
   another user owns: remove it after checking what it is.
 
 `clued daemon already running (another clued daemon holds …/daemon.lock)`
-means a daemon of yours is running already. A socket left by a daemon
-that died is replaced on the next start.
+means a daemon of yours is running already (the lock is next to the socket
+and next to the WAL, so one daemon runs per socket and per WAL). A daemon
+started while an old one is still stopping, its socket gone, waits up to
+15 seconds for the old one's lock. A socket left by a daemon that died is
+replaced on the next start.
+
+**Home folder on NFS or SMB.** The lock is a `flock`. With a home shared
+between hosts, one host's daemon holds it and the other hosts' hooks write
+the WAL for that daemon to replay, when the file system carries the lock
+across hosts; when it does not, two daemons can share the WAL; and where
+`flock` is not supported at all (some network file systems, macOS network
+homes among them) the daemon refuses to start with `daemon lock: …`. Give
+each host local paths: `socketPath` in a `chmod 700` folder on a local
+disk (on Linux, `/run/user/<uid>`), and `CLUED_WAL_PATH` in the
+environment Claude Code starts with, in the same kind of folder.
 
 When another process holds the daemon's port, capture goes on over the
 socket; `scripts/clued context daemon-status` then says `port 8085
 unavailable, held by another process`, and Claude Code's OTLP export and
-the editors' live events are off until it lets go. Check who holds it with
+the editors' live events are off until it lets go: the daemon tries the
+port again every 30 seconds and takes it once it is free (`daemon-status`
+then says `port 8085` again). Check who holds it with
 `lsof -iTCP:8085 -sTCP:LISTEN`.
 
 **Claude Code's telemetry still uses the port.** If you point Claude Code's

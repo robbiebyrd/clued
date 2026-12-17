@@ -157,7 +157,9 @@ at once.
   appended as one line to the write-ahead log
   `${CLUED_WAL_PATH:-~/.claude/plugins/data/clued/events.wal}`. A post is
   bounded (`--connect-timeout 2`, `--max-time` 5 s, or
-  `CLUED_RELAY_MAX_TIME` seconds): a daemon that hangs costs the event a
+  `CLUED_RELAY_MAX_TIME` seconds when it is a whole number from 1 to 60;
+  any other value, `0` included, which curl would read as no limit, is
+  5): a daemon that hangs costs the event a
   WAL line (a slow success then replays as a duplicate, cheaper than a
   loss). Nothing is ever posted to the daemon's TCP port, which another local user could bind
   while the daemon is down; on Windows (no socket) the post goes to
@@ -427,16 +429,31 @@ prints a message starting `clued: mind-palace binary not found for
      naming `socketPath` and `CLUED_SOCKET_PATH`.
   2. Its folder must be a folder of the user's (not a symlink, reached
      through no other user's symlink) that grants group and others
-     nothing. The config folder (the default) is created `0700` when
-     missing and tightened to `0700` when wider (Claude Code creates it
-     `0775`); any other folder is created `0700` when missing but never
-     changed: wider than `0700` it is refused (`… lets other users in`).
-  3. The one-daemon lock: an exclusive `flock` on `daemon.lock` in that
-     folder (`0600`, never opened through a symlink), held for the
-     daemon's life and released by the kernel when it dies. Held by
-     another process, the daemon prints `clued daemon already running
-     (another clued daemon holds <lock>)` and exits 0. Holding it, the
-     daemon alone touches the socket.
+     nothing. The default config folder
+     (`~/.claude/plugins/data/clued`, when `session daemon` runs without
+     `--config` or with the default file) is created `0700` when missing
+     and tightened to `0700` when wider (Claude Code creates it `0775`);
+     any other folder, a `--config` file's included, is created `0700`
+     when missing but never changed: wider than `0700` it is refused
+     (`… lets other users in`).
+  3. The one-daemon locks: an exclusive `flock` on `daemon.lock` in the
+     socket's folder and in the WAL's (one lock when they share a folder,
+     as they do by default; `0600`, never opened through a symlink, taken
+     in path order), held for the daemon's life and released by the
+     kernel when it dies. So one daemon runs per socket and per WAL: a
+     second one configured with the same WAL and another socket, or the
+     reverse, is kept out too. A lock another process holds while the
+     socket answers is a running daemon: the daemon prints `clued daemon
+     already running (another clued daemon holds <lock>)` and exits 0. A
+     lock held while nothing answers is a daemon still shutting down (it
+     removes its socket first and lets go of its locks last, after its
+     writes in flight, as when `session-start` restarts it after an
+     update): the daemon tries again every 100 ms for up to 15 s (the old
+     daemon's own shutdown bound) and only then reports `already
+     running`. Holding them, the daemon alone replaces the socket and
+     replays the WAL. A lock that cannot be taken for another reason (the
+     file system does not support `flock`) stops the daemon with `daemon
+     lock: <error>`; see "Network home folders" below.
   4. A file already at the path is refused when it is a symlink, not a
      socket or not the user's; a socket that answers a dial is another
      daemon's (`already running (<path> answers)`); one that does not is a
@@ -454,10 +471,30 @@ prints a message starting `clued: mind-palace binary not found for
   a warning, serves the socket alone (capture goes on) and says so on `GET
   /health` (`X-Clued-Tcp: unavailable`; `listening` otherwise) and in
   `context daemon-status`. Claude Code's OTLP export and the editors' live
-  events are then off until the port is free. **The OTLP export goes to
+  events are then off until the port is free: the daemon tries it again
+  every 30 seconds, and once it binds it serves it, logs it once and
+  reports `listening` (a failed try is not logged; the first warning
+  stands for them). **The OTLP export goes to
   TCP even while the daemon runs** (Claude Code cannot use a socket): with
   the daemon down, or the port held by another process, whatever listens
   on the port receives it (section 7.10).
+
+Network home folders: the locks rely on `flock`. On a home folder shared
+between hosts (NFS, SMB), every host sees the same config folder, socket
+path and WAL. Where the network file system carries `flock` across hosts
+(Linux NFS emulates it with the NFS lock manager), the first host's daemon
+holds the locks and a daemon on another host waits 15 s and reports
+`already running`; that host's hooks then find a socket they cannot reach
+and write the WAL, which the first host's daemon replays. Where it does
+not (a mount with `nolock`, or a file system whose locks are host-local),
+two hosts can each run a daemon over the same WAL and replace each other's
+socket. Where `flock` fails outright (some network file systems answer
+`operation not supported`, macOS network homes among them), the daemon
+refuses to start (`daemon lock: …`). In each case give every host its own
+local paths: `socketPath` in a folder on a local disk that only the user
+can open (on Linux, `$XDG_RUNTIME_DIR`, `/run/user/<uid>`), and
+`CLUED_WAL_PATH` in the environment Claude Code starts with, pointing to
+the same kind of folder.
 
 Windows has no socket (`socketPath` is ignored there) and serves every
 route on TCP; the port is then required: taken, the daemon prints `clued
