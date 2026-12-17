@@ -22,6 +22,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxcache"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock/socktest"
 	"github.com/robbiebyrd/clued/mind-palace/session/enrichers"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessionmcp"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessiontest"
@@ -1425,32 +1426,48 @@ func TestPrimeContextPostsASnapshotWhenTheDaemonRuns(t *testing.T) {
 		st := seeded(t)
 		root := t.TempDir()
 		seedSession(t, st, account, "sess-snap", filepath.ToSlash(root), "")
+		var mu sync.Mutex
 		var bodies []string
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		record := func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/event" && r.Method == http.MethodPost {
 				b, _ := io.ReadAll(r.Body)
+				mu.Lock()
 				bodies = append(bodies, string(b))
+				mu.Unlock()
 			}
 			w.WriteHeader(http.StatusOK)
-		}))
-		defer srv.Close()
-		_, portStr, _ := net.SplitHostPort(strings.TrimPrefix(srv.URL, "http://"))
-		port := 0
-		for _, c := range portStr {
-			port = port*10 + int(c-'0')
 		}
-		cs := connectClient(t, newTools(st, session.Config{Port: port}).Server(), nil)
+		// A process on the daemon's TCP port receives nothing: the snapshot
+		// goes to the socket.
+		var squatted []string
+		squatter := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			squatted = append(squatted, r.URL.Path)
+			mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer squatter.Close()
+		port := squatter.Listener.Addr().(*net.TCPAddr).Port
+		sock := socktest.Serve(t, http.HandlerFunc(record))
+		cs := connectClient(t, newTools(st, session.Config{Port: port, SocketPath: sock}).Server(), nil)
 
 		res := call(t, cs, "prime_context", obj{"cwd": root})
 		if res.IsError {
 			t.Fatalf("tool error: %s", text(t, res))
 		}
+		mu.Lock()
 		if len(bodies) != 1 || !strings.Contains(bodies[0], `"hook_event_name":"ContextCollected"`) || !strings.Contains(bodies[0], `"session_id":"sess-snap"`) {
 			t.Errorf("daemon received %v", bodies)
 		}
+		mu.Unlock()
 		call(t, cs, "prime_context", obj{"cwd": root, "no_snapshot": true})
+		mu.Lock()
+		defer mu.Unlock()
 		if len(bodies) != 1 {
 			t.Errorf("no_snapshot must not post, got %d events", len(bodies))
+		}
+		if len(squatted) != 0 {
+			t.Errorf("the process on the daemon's port received %v", squatted)
 		}
 	})
 }

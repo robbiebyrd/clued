@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 )
 
 var configEnvKeys = []string{
@@ -15,7 +17,7 @@ var configEnvKeys = []string{
 	"CLUED_FILE_HISTORY_DIR", "CLUED_CLAUDE_APP_CONFIG_PATH", "CLUED_WAL_PATH",
 	"CLUED_SERVER_URL", "CLUED_SERVER_TOKEN", "CLUED_SERVER_CA_FILE", "CLUED_SERVER_INSECURE",
 	"CLUED_SERVER_KEY", "CLUED_CAPTURE_CONTENT", "CLUED_CODE_SYNC", "CLUED_CODE_SYNC_MAX_FILE_BYTES",
-	"CLUED_MEMORY_ENGINE", "CLUED_MEMORY_BUDGET", "CLUED_PRIME_TEMPLATE",
+	"CLUED_MEMORY_ENGINE", "CLUED_MEMORY_BUDGET", "CLUED_PRIME_TEMPLATE", "CLUED_SOCKET_PATH",
 }
 
 // cleanEnv unsets every CLUED_* variable for the test and restores them after.
@@ -183,6 +185,41 @@ func TestLoadConfigWalPathEnvOverride(t *testing.T) {
 	}
 }
 
+// The daemon socket sits next to the config file unless the file's
+// socketPath or CLUED_SOCKET_PATH names another; Windows has none.
+func TestLoadConfigSocketPath(t *testing.T) {
+	cleanEnv(t)
+	if !daemonsock.Supported() {
+		if cfg := LoadConfig(filepath.Join(t.TempDir(), "config.json")); cfg.SocketPath != "" {
+			t.Fatalf("SocketPath = %q on a system without the socket", cfg.SocketPath)
+		}
+		return
+	}
+	dir := t.TempDir()
+	cfg := LoadConfig(filepath.Join(dir, "config.json"))
+	if want := filepath.Join(dir, "daemon.sock"); cfg.SocketPath != want {
+		t.Errorf("default SocketPath = %s, want %s", cfg.SocketPath, want)
+	}
+	if ep := cfg.DaemonEndpoint(); ep.Socket != cfg.SocketPath || ep.Port != cfg.Port {
+		t.Errorf("DaemonEndpoint = %+v", ep)
+	}
+	p := writeConfig(t, dir, "config.json", `{"socketPath": "~/run/clued.sock"}`)
+	if want := filepath.Join(home(t), "run", "clued.sock"); LoadConfig(p).SocketPath != want {
+		t.Errorf("file SocketPath = %s, want %s", LoadConfig(p).SocketPath, want)
+	}
+	t.Setenv("CLUED_SOCKET_PATH", "/env/d.sock")
+	if got := LoadConfig(p).SocketPath; got != "/env/d.sock" {
+		t.Errorf("env SocketPath = %s", got)
+	}
+	// A relative path would resolve against each process's directory (the
+	// hooks run in the project): it is ignored for the default, as the
+	// hooks do.
+	t.Setenv("CLUED_SOCKET_PATH", "run/d.sock")
+	if got, want := LoadConfig(p).SocketPath, filepath.Join(dir, "daemon.sock"); got != want {
+		t.Errorf("relative SocketPath = %s, want the default %s", got, want)
+	}
+}
+
 func TestDefaultConfigPath(t *testing.T) {
 	want := filepath.Join(home(t), ".claude", "plugins", "data", "clued", "config.json")
 	if got := DefaultConfigPath(); got != want {
@@ -328,6 +365,7 @@ func TestLoadConfigOldKeysOnlyLoadsIdentically(t *testing.T) {
 		WalPath:             filepath.Join(dir, "events.wal"),
 		TokenCache:          filepath.Join(dir, "server-token.json"),
 		// Keys added later take their defaults.
+		SocketPath:           socketPath("", p),
 		CodeSyncMaxFileBytes: DefaultCodeSyncMaxFileBytes,
 		Memory:               MemoryConfig{Engine: "extract", Model: "haiku", MaxRunsPerDay: 20, MinPrompts: 2, BudgetTokens: 1500},
 	}

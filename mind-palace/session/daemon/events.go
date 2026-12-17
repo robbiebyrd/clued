@@ -202,8 +202,13 @@ func loopback(r *http.Request) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func (s *eventSocket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if !loopback(r) {
+func (s *eventSocket) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.serve(w, r, false) }
+
+// serve answers an event route on the TCP address (loopback clients only)
+// or on the daemon's socket (socket: only the user can open it), with the
+// same token, ticket and Origin rules on both.
+func (s *eventSocket) serve(w http.ResponseWriter, r *http.Request, socket bool) {
+	if !socket && !loopback(r) {
 		httpapi.WriteError(w, http.StatusForbidden, "forbidden", "the daemon's event routes answer loopback clients only")
 		return
 	}

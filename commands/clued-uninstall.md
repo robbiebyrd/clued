@@ -13,7 +13,8 @@ Run these checks to discover what exists on this machine:
 
 !`test -f ~/.claude/plugins/data/clued/config.json && jq -r 'if (.serverUrl // "") != "" then "mode: clued server (\(.serverUrl))" else "mode: local MongoDB" end' ~/.claude/plugins/data/clued/config.json 2>/dev/null || echo "mode: unknown (no config.json)"`
 !`test -f ~/Library/LaunchAgents/org.mongodb.mongod.plist && echo "plist: present" || echo "plist: absent"`
-!`curl -sf --max-time 1 http://127.0.0.1:8085/health 2>/dev/null && echo "daemon: running" || echo "daemon: stopped"`
+!`curl -sf --max-time 1 --unix-socket ~/.claude/plugins/data/clued/daemon.sock http://daemon/health 2>/dev/null && echo "daemon: running" || { curl -sf --max-time 1 http://127.0.0.1:8085/health >/dev/null 2>&1 && echo "daemon: something answers on port 8085 (an older daemon, or another process)" || echo "daemon: stopped"; }`
+!`test -S ~/.claude/plugins/data/clued/daemon.sock && echo "daemon socket: present" || echo "daemon socket: absent"`
 !`test -d ~/.claude/plugins/data/clued && echo "config dir: present" || echo "config dir: absent"`
 !`test -d ~/.claude/plugins/data/clued/bin && echo "binary dir: present" || echo "binary dir: absent"`
 !`test -d ~/.claude/plugins/data/clued/catchup && echo "catch-up state: present" || echo "catch-up state: absent"`
@@ -30,7 +31,7 @@ Run these checks to discover what exists on this machine:
 Based on the detection results above, present only the items that are actually present.
 Use AskUserQuestion to confirm scope before touching anything. Example options:
 
-- **Services** (only if the daemon is running; in clued server mode nothing runs on this machine): stop the daemon (port 8085); the MCP server is started by Claude Code and ends with the session
+- **Services** (only if the daemon is running; in clued server mode nothing runs on this machine): stop the daemon (its socket `~/.claude/plugins/data/clued/daemon.sock` and port 8085); the MCP server is started by Claude Code and ends with the session
 - **launchd plist** (macOS, only if plist is present): unload and remove `~/Library/LaunchAgents/org.mongodb.mongod.plist`
 - **Config** (only if present): remove `~/.claude/plugins/data/clued/` (includes `bin/`, which holds the downloaded release binary, and in server mode the token in `config.json`, the WAL of events the server has not received yet, the catch-up state and the relay log) and remove any legacy `mcpServers.clued` entry from `~/.claude/settings.json`
 - **Context cache** (when the user keeps the config, only if present): remove `~/.claude/plugins/data/clued/context/` (the collected context of each project: memory notes, recent commands, git state); the next render collects again. `context-templates/` holds the user's own templates and stays
@@ -47,11 +48,40 @@ Wait for the user's answers before doing anything destructive.
 
 ## Step 3 — Stop services (local MongoDB mode, if a daemon is running and the user confirmed)
 
-Skip this step in clued server mode or when the daemon check in Step 1 said `stopped`: there is nothing to stop and `pkill` would find nothing.
+Skip this step in clued server mode or when the daemon check in Step 1 said `stopped`: there is nothing to stop. The daemon is stopped by the pid it writes in `daemon.pid` next to its socket (the configured `socketPath` or `CLUED_SOCKET_PATH`, else `~/.claude/plugins/data/clued/daemon.sock`), and only after checking that the pid is a `mind-palace session daemon` of this user's; never stop processes by name. Without a pid file (a daemon from before it, answering on its port only), the process listening on the port is stopped after the same check, unless it holds a `daemon.lock` open: that is a daemon of another config, which its own pid file names, and it is left alone. When Step 1 saw only something answering on port 8085 and neither names a daemon, that is another process, which is left alone. This is what `hooks/uninstall` does.
 
-Stop the daemon:
+Stop the daemon (it removes its socket and pid file as it stops), then remove a socket a daemon that died left behind (one that no longer answers), when the user keeps the config:
 ```bash
-pkill -f 'mind-palace session daemon$' 2>/dev/null; echo "daemon stopped"
+D=~/.claude/plugins/data/clued
+C=$D/config.json
+S="${CLUED_SOCKET_PATH:-$(jq -r '.socketPath // empty' "$C" 2>/dev/null)}"
+S="${S:-$D/daemon.sock}"
+[[ "$S" == "~/"* ]] && S="$HOME/${S#\~/}"
+[[ "$S" == /* ]] || S="$D/daemon.sock"
+PORT="${CLUED_PORT:-$(jq -r '.port // empty' "$C" 2>/dev/null)}"
+PORT="${PORT:-8085}"
+is_daemon() {
+  [[ "$1" =~ ^[1-9][0-9]*$ ]] || return 1
+  [[ "$(ps -o uid= -p "$1" 2>/dev/null | tr -d ' ')" == "$(id -u)" ]] || return 1
+  local args; args="$(ps -ww -o args= -p "$1" 2>/dev/null)"
+  [[ "$args" == */"mind-palace session daemon" || "$args" == "mind-palace session daemon" ]]
+}
+P=""
+PF="${S%/*}/daemon.pid"
+if [[ -f "$PF" && ! -L "$PF" && -O "$PF" ]]; then
+  P=$(head -n 1 "$PF" 2>/dev/null)
+elif command -v lsof >/dev/null; then
+  P=$(lsof -nP -t -iTCP:"$PORT" -sTCP:LISTEN 2>/dev/null | head -n 1)
+  if [[ -n "$P" ]] && lsof -a -p "$P" -Fn 2>/dev/null | grep -q '/daemon\.lock$'; then P=""; fi
+fi
+if is_daemon "$P"; then
+  kill "$P" && echo "daemon stopped"
+  for _ in $(seq 1 50); do is_daemon "$P" || break; sleep 0.1; done
+fi
+if [[ -S "$S" && ! -L "$S" && -O "$S" ]] \
+  && ! curl -sf --max-time 1 --unix-socket "$S" http://daemon/health >/dev/null 2>&1; then
+  rm -f "$S" && echo "daemon socket removed"
+fi
 ```
 
 
@@ -83,7 +113,7 @@ rm -f ~/.claude/plugins/data/clued/relay.log
 echo "catch-up state and relay log removed"
 ```
 
-The non-interactive `hooks/uninstall` does the same: it stops the daemon only in local mode and only when one answers, stops the server stack when `~/.clued-server/docker-compose.yml` or `down.sh` exists (unless `--keep-server`; `--purge-server` also removes its volume and directory, after `server trust --remove`, printing the commands that still need root and keeping the CA as `~/clued-server-ca.pem` for them), removes the plist only when present, always removes `catchup/`, `codesync/`, `relay.log` and the context cache `context/`, and removes the config directory unless `--keep-config` is given.
+The non-interactive `hooks/uninstall` does the same: it stops the daemon only in local mode and only when one answers (on its socket, or an older one on its port), removes a socket a dead daemon left (a socket of the user's, never a symlink), stops the server stack when `~/.clued-server/docker-compose.yml` or `down.sh` exists (unless `--keep-server`; `--purge-server` also removes its volume and directory, after `server trust --remove`, printing the commands that still need root and keeping the CA as `~/clued-server-ca.pem` for them), removes the plist only when present, always removes `catchup/`, `codesync/`, `relay.log` and the context cache `context/`, and removes the config directory unless `--keep-config` is given.
 
 ## Step 6 — Remove MongoDB binaries (if confirmed)
 

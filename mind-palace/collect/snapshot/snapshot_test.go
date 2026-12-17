@@ -3,15 +3,20 @@ package snapshot
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect"
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock/socktest"
 )
 
 var report = collect.Report{Sections: []collect.Section{
@@ -65,11 +70,12 @@ func TestJSONOmitsAnEmptySessionAndStampsNow(t *testing.T) {
 	}
 }
 
-// daemon is a fake clued daemon that records the last event body.
-func daemon(t *testing.T, status int) (port int, last func() string) {
+// daemon is a fake clued daemon on a Unix socket that records the last
+// event body.
+func daemon(t *testing.T, status int) (ep daemonsock.Endpoint, last func() string) {
 	t.Helper()
 	var body string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/event" || r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" {
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -77,19 +83,13 @@ func daemon(t *testing.T, status int) (port int, last func() string) {
 		b, _ := io.ReadAll(r.Body)
 		body = string(b)
 		w.WriteHeader(status)
-	}))
-	t.Cleanup(srv.Close)
-	_, portStr, _ := net.SplitHostPort(strings.TrimPrefix(srv.URL, "http://"))
-	var p int
-	for _, c := range portStr {
-		p = p*10 + int(c-'0')
-	}
-	return p, func() string { return body }
+	})
+	return daemonsock.Endpoint{Socket: socktest.Serve(t, h)}, func() string { return body }
 }
 
 func TestPostDeliversTheEvent(t *testing.T) {
-	port, last := daemon(t, http.StatusOK)
-	if err := Post(context.Background(), port, Event{SessionID: "s-2", Cwd: "/w", Report: report}); err != nil {
+	ep, last := daemon(t, http.StatusOK)
+	if err := Post(context.Background(), ep, Event{SessionID: "s-2", Cwd: "/w", Report: report}); err != nil {
 		t.Fatalf("Post: %v", err)
 	}
 	if !strings.Contains(last(), `"hook_event_name":"ContextCollected"`) || !strings.Contains(last(), `"session_id":"s-2"`) {
@@ -98,20 +98,31 @@ func TestPostDeliversTheEvent(t *testing.T) {
 }
 
 func TestPostReportsFailures(t *testing.T) {
-	port, _ := daemon(t, http.StatusBadRequest)
-	if err := Post(context.Background(), port, Event{Cwd: "/w", Report: report}); err == nil || !strings.Contains(err.Error(), "400") {
+	ep, _ := daemon(t, http.StatusBadRequest)
+	if err := Post(context.Background(), ep, Event{Cwd: "/w", Report: report}); err == nil || !strings.Contains(err.Error(), "400") {
 		t.Errorf("non-2xx should fail, got %v", err)
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	missing := daemonsock.Endpoint{Socket: filepath.Join(socktest.Dir(t), daemonsock.FileName)}
+	if err := Post(context.Background(), missing, Event{Cwd: "/w", Report: report}); !errors.Is(err, daemonsock.ErrDown) {
+		t.Errorf("a missing socket should be ErrDown, got %v", err)
 	}
-	closed := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
-	if err := Post(context.Background(), closed, Event{Cwd: "/w", Report: report}); err == nil {
-		t.Error("a closed port should fail")
+	if err := Post(context.Background(), daemonsock.Endpoint{}, Event{Cwd: "/w", Report: report}); err == nil {
+		t.Error("no socket should fail")
 	}
-	if err := Post(context.Background(), 0, Event{Cwd: "/w", Report: report}); err == nil {
-		t.Error("port 0 should fail")
+}
+
+// With the daemon down, a process listening on the daemon's TCP port never
+// receives the snapshot: Post goes to the socket only.
+func TestPostNeverUsesTheTCPPort(t *testing.T) {
+	var hits atomic.Int32
+	squatter := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1) }))
+	defer squatter.Close()
+	port := squatter.Listener.Addr().(*net.TCPAddr).Port
+	ep := daemonsock.Endpoint{Socket: filepath.Join(socktest.Dir(t), daemonsock.FileName), Port: port}
+	if err := Post(context.Background(), ep, Event{Cwd: "/w", Report: report}); err == nil {
+		t.Error("Post succeeded with the daemon down")
+	}
+	if n := hits.Load(); n != 0 {
+		t.Errorf("the process on the daemon's port received %d requests", n)
 	}
 }

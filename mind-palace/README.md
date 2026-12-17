@@ -372,7 +372,7 @@ mind-palace session full <session>
 mind-palace session transcript <session> [--offset n] [--limit n]
 mind-palace session restore <session> [--project-path p] [--projects-dir d]
 mind-palace session backfill
-mind-palace session daemon [--addr host:port]   # POST /event, GET /health; default 127.0.0.1:8085
+mind-palace session daemon [--addr host:port]   # capture (POST /event, /publish) on <config dir>/daemon.sock; OTLP and live events on 127.0.0.1:8085
 mind-palace session mcp                         # session tools only, over stdio
 mind-palace session whoami                      # remote mode: the token's name, account and projects
 mind-palace hook relay                          # remote mode, run by the hooks: store one event, push the transcript delta, sync the code (codeSync)

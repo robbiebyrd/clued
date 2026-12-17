@@ -5,6 +5,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxsource"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 )
 
 // WhoamiPath is the clued server's connectivity probe.
@@ -23,8 +24,8 @@ func ServerHealthy(ctx context.Context, c *remote.Client) bool {
 	return ctxsource.ServerHealthy(ctx, c)
 }
 
-// DaemonHealthy reports whether the clued daemon answers GET /health on
-// 127.0.0.1:port within one second.
-func DaemonHealthy(ctx context.Context, port int) bool {
-	return ctxsource.DaemonHealthy(ctx, port)
+// DaemonHealthy reports whether the clued daemon answers GET /health at ep
+// (its Unix socket; 127.0.0.1:port on Windows) within one second.
+func DaemonHealthy(ctx context.Context, ep daemonsock.Endpoint) bool {
+	return ctxsource.DaemonHealthy(ctx, ep)
 }

@@ -7,11 +7,12 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -286,7 +287,7 @@ func TestContextSessionProbes(t *testing.T) {
 	if got := answerOf(t, runContext(t, root, "account")); got != testAccount {
 		t.Errorf("account = %q", got)
 	}
-	if got := answerOf(t, runContext(t, root, "daemon-status")); !strings.HasPrefix(got, "not running (port ") {
+	if got := answerOf(t, runContext(t, root, "daemon-status")); !strings.HasPrefix(got, "not running (socket ") {
 		t.Errorf("daemon-status = %q", got)
 	}
 	host := answerOf(t, runContext(t, root, "host"))
@@ -368,25 +369,38 @@ func TestContextPrime(t *testing.T) {
 	}
 }
 
-// fakeDaemon answers /health and records the bodies posted to /event.
+// fakeDaemon answers /health and records the bodies posted to /event on
+// a daemon socket (CLUED_SOCKET_PATH); the port it returns is a squatter's
+// on the daemon's TCP port, which must receive nothing.
 func fakeDaemon(t *testing.T) (port string, events func() []string) {
 	t.Helper()
+	var mu sync.Mutex
 	var bodies []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	fakeSocket(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/health":
 			w.WriteHeader(http.StatusOK)
 		case r.URL.Path == "/event" && r.Method == http.MethodPost:
 			b, _ := io.ReadAll(r.Body)
+			mu.Lock()
 			bodies = append(bodies, string(b))
+			mu.Unlock()
 			w.WriteHeader(http.StatusOK)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
-	t.Cleanup(srv.Close)
-	_, port, _ = net.SplitHostPort(strings.TrimPrefix(srv.URL, "http://"))
-	return port, func() []string { return bodies }
+	sq := newSquatter(t)
+	t.Cleanup(func() {
+		if got := sq.hits(); len(got) != 0 {
+			t.Errorf("the process on the daemon's TCP port received %v", got)
+		}
+	})
+	return sq.portString(), func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(bodies)
+	}
 }
 
 func TestContextPrimePostsASnapshotToTheDaemon(t *testing.T) {
@@ -457,9 +471,19 @@ func TestContextPrimeListsEnabledAndDisabledEnrichers(t *testing.T) {
 func TestContextPrimeWithoutDaemonPostsNothingAndStaysQuiet(t *testing.T) {
 	root := gitTree(t)
 	sessionEnv(t, memsession.New())
-	t.Setenv("CLUED_PORT", "1")
+	// The daemon is down (no socket) and another process holds its port:
+	// the report says not running and the squatter receives nothing.
+	sq := newSquatter(t)
+	t.Setenv("CLUED_PORT", sq.portString())
+	t.Setenv("CLUED_SOCKET_PATH", filepath.Join(t.TempDir(), "daemon.sock"))
 	r := runContext(t, root, "prime", "--no-docs")
 	if r.code != 0 || r.stderr != "" {
 		t.Errorf("exit %d stderr %q", r.code, r.stderr)
+	}
+	if !strings.Contains(r.stdout, "daemon: not running (port "+sq.portString()+")") {
+		t.Errorf("CLUED should report the daemon down:\n%s", r.stdout)
+	}
+	if got := sq.hits(); len(got) != 0 {
+		t.Errorf("the process on the daemon's port received %v", got)
 	}
 }

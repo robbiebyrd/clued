@@ -3,11 +3,11 @@ package ctxsource
 import (
 	"context"
 	"net/http"
-	"strconv"
 	"sync"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/remote"
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 )
 
 // healthTimeout bounds one health probe.
@@ -69,19 +69,8 @@ func ServerHealthy(ctx context.Context, c *remote.Client) bool {
 	return true
 }
 
-// DaemonHealthy reports whether the clued daemon answers GET /health on
-// 127.0.0.1:port within one second.
-func DaemonHealthy(ctx context.Context, port int) bool {
-	ctx, cancel := context.WithTimeout(ctx, healthTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:"+strconv.Itoa(port)+"/health", nil)
-	if err != nil {
-		return false
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return false
-	}
-	_ = resp.Body.Close()
-	return resp.StatusCode == http.StatusOK
+// DaemonHealthy reports whether the clued daemon answers GET /health at ep
+// within one second: on its Unix socket, or (Windows) on 127.0.0.1:port.
+func DaemonHealthy(ctx context.Context, ep daemonsock.Endpoint) bool {
+	return ep.Healthy(ctx)
 }

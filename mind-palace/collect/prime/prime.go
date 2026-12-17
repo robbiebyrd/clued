@@ -67,6 +67,9 @@ type Collector struct {
 
 	ConfigPath string
 	DaemonPort int
+	// DaemonSocket is the daemon's Unix socket, where its health is
+	// probed (empty on Windows: DaemonPort).
+	DaemonSocket string
 	// Server, when set, is the clued server of remote mode: the CLUED
 	// section then reports whether it accepts the token (ServerHealthy)
 	// instead of whether the daemon runs on DaemonPort.
@@ -484,6 +487,7 @@ func (c *Collector) registry(o Options) ctxsource.Registry {
 		Host: c.Host, AccountID: c.AccountID,
 		ConfigPath:        c.ConfigPath,
 		DaemonPort:        c.DaemonPort,
+		DaemonSocket:      c.DaemonSocket,
 		Server:            c.Server,
 		DisabledEnrichers: c.DisabledEnrichers,
 		EnabledEnrichers:  c.EnabledEnrichers,

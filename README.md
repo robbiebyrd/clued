@@ -85,7 +85,7 @@ Verify (local mode; in remote mode `scripts/clued session whoami` instead of
 the health check):
 
 ```bash
-curl -sf http://127.0.0.1:8085/health && echo "daemon running"
+curl -sf --unix-socket ~/.claude/plugins/data/clued/daemon.sock http://daemon/health && echo "daemon running"
 mind-palace session find --limit 3
 ```
 
@@ -206,13 +206,23 @@ build.
 
 ### Daemon
 
-`mind-palace session daemon` listens on `127.0.0.1:<port>` (default 8085):
+`mind-palace session daemon` listens on a Unix socket in the owner-only
+config folder (`~/.claude/plugins/data/clued/daemon.sock`, `socketPath`) and
+on `127.0.0.1:<port>` (default 8085). Capture data (hook events, the events
+local commands forward) and `events tail --daemon` go to the socket only,
+so no other user of the machine can receive them by binding the port while
+the daemon is down; the port serves Claude Code's OTLP export, the
+[live events](#live-events) for editors and browsers, and the health probe.
+A lock next to the socket keeps one daemon per user, and the port is
+optional: when another process holds it, the daemon still captures over
+the socket. Windows has no socket and uses the port for everything.
 
-- `POST /event` stores a hook event. The first event for a session starts a
+- `POST /event` (socket) stores a hook event. The first event for a session starts a
   tailer on its transcript (`transcript_path`) and watchers on its subagent
   JSONL files, subagent meta files, tool-result blobs and file-history
   backups, so those land in the database as they are written.
-- `GET /health` is what the hooks and the setup wizard probe.
+- `GET /health` (socket and port) is what the hooks and the setup wizard
+  probe; the hooks take only the socket's answer for a running daemon.
 
 Store writes happen off the request path, so hooks return immediately.
 Guards: session ids must be a single path element, transcripts are tailed
@@ -429,7 +439,8 @@ clued keeps its own memory of the work, written as clued's own code (see
 |---|---|---|---|
 | `mongoUrl` | `mongodb://localhost:27018` | `CLUED_MONGO_URL` | MongoDB connection string (`/clued-setup` writes `27017` for a local install, `27018` for Docker) |
 | `dbName` | `claude_sessions` | `CLUED_DB_NAME` | Database name |
-| `port` | `8085` | `CLUED_PORT` | Daemon HTTP port |
+| `port` | `8085` | `CLUED_PORT` | Daemon HTTP port (OTLP, live events, health; capture data only on Windows) |
+| `socketPath` | `daemon.sock` next to the config file | `CLUED_SOCKET_PATH` | The daemon's Unix socket, where hooks and local commands send capture data; an absolute path or `~/…` (a relative one is ignored) in a folder of its own that only you can open (`chmod 700`; the daemon tightens only the default config folder and refuses any other wider folder, a `--config` file's included); ignored on Windows |
 | `projectsDir` | `~/.claude/projects` | `CLUED_PROJECTS_DIR` | Where Claude Code keeps transcripts; the daemon only tails files under it |
 | `fileHistoryDir` | `~/.claude/file-history` | `CLUED_FILE_HISTORY_DIR` | Claude Code's file-history backups |
 | `disabledEnrichers` | `[]` | | Enricher names to skip |
@@ -507,8 +518,8 @@ What runs on the client:
 | | Local mode (`serverUrl` empty) | Remote mode (`serverUrl` set) |
 |---|---|---|
 | Storage | MongoDB at `mongoUrl` | The server, over `remotesession` (sessions) and the `clued-server` store (plans and stories) |
-| Resident process | `mind-palace session daemon` on `127.0.0.1:<port>`, started by `session-start` | None |
-| Per hook event | `event-relay` POSTs to the daemon, WAL on failure | `event-relay` runs `scripts/clued hook relay`: stores the event, pushes the transcript delta and changed artifact files (catch-up state under `~/.claude/plugins/data/clued/catchup/`), replays the WAL and, with `codeSync` on, syncs the worktree's code ([Code sync](#code-sync)); failures go to `~/.claude/plugins/data/clued/relay.log`; 5 s budget, never fails the hook |
+| Resident process | `mind-palace session daemon` on its socket and `127.0.0.1:<port>`, started by `session-start` | None |
+| Per hook event | `event-relay` POSTs to the daemon's socket, WAL when the socket is missing or the post fails | `event-relay` runs `scripts/clued hook relay`: stores the event, pushes the transcript delta and changed artifact files (catch-up state under `~/.claude/plugins/data/clued/catchup/`), replays the WAL and, with `codeSync` on, syncs the worktree's code ([Code sync](#code-sync)); failures go to `~/.claude/plugins/data/clued/relay.log`; 5 s budget, never fails the hook |
 | Session start | Starts or restarts the daemon, then `session backfill` | Relays the SessionStart event, then `session backfill` against the server |
 | `check-setup` | Config file and binary present | Also `session whoami`: warns once per session when the server is unreachable, the token is rejected, or the token does not cover this repository's project (with the `server token grant` command to run) |
 | Plans and stories | Files in the repository, plus the stores of `mind-palace.config.yaml` | Files stay primary; every write also goes to the server, and `mind-palace sync --from file --to clued-server` reconciles after an outage |
@@ -627,6 +638,65 @@ it in the foreground to see its output:
 The most common failure is MongoDB not being reachable at `mongoUrl`; check
 with `nc -z <host> <port>`. The daemon's log is
 `~/.claude/plugins/data/clued/daemon.log`.
+
+The socket is checked before the daemon listens, and it refuses to start
+(the reason is the log's last line, which `session-start` shows) when:
+
+- the socket path is longer than a Unix socket allows (107 bytes on Linux,
+  103 on macOS), which happens with a very long home directory: set
+  `socketPath` in `config.json` (or `CLUED_SOCKET_PATH`) to a shorter path
+  in a folder of its own, such as `~/.clued/daemon.sock`;
+- the folder of a custom `socketPath`, or of a `--config` file, lets other
+  users in (mode wider than `0700`): the daemon never changes a folder
+  other than the default config folder (`~/.claude/plugins/data/clued`);
+  `chmod 700` it, or remove `socketPath`;
+- `daemon lock: …`: the folder's file system does not support `flock`
+  (some network home folders; see below);
+- `CLUED_WAL_PATH` is relative (it must be absolute), or its folder can be
+  written by every user;
+- the path is a symlink, a file that is not a socket, or a socket or folder
+  another user owns: remove it after checking what it is.
+
+`clued daemon already running (another clued daemon holds …/daemon.lock)`
+means a daemon of yours is running already (the lock is next to the socket
+and next to the WAL, so one daemon runs per socket and per WAL; the message
+names the running daemon's pid and socket). A daemon started while an old
+one is still stopping, its socket gone, waits up to 15 seconds for the old
+one's lock. A socket left by a daemon that died is replaced on the next
+start. The daemon writes its pid in `daemon.pid` next to its lock;
+`session-start` (after a plugin update) and `uninstall` stop the daemon by
+that pid, after checking it is your `mind-palace session daemon`, never by
+name.
+
+**Home folder on NFS or SMB.** The lock is a `flock`. With a home shared
+between hosts, one host's daemon holds it and the other hosts' hooks write
+the WAL for that daemon to replay, when the file system carries the lock
+across hosts; when it does not, two daemons can share the WAL; and where
+`flock` is not supported at all (some network file systems, macOS network
+homes among them) the daemon refuses to start with `daemon lock: …`. Give
+each host local paths: `socketPath` in a `chmod 700` folder on a local
+disk (on Linux, `/run/user/<uid>`), and an absolute `CLUED_WAL_PATH` in
+the environment Claude Code starts with, in a folder of yours on a local
+disk (not `/run/user/<uid>`, which is cleared at logout).
+
+When another process holds the daemon's port, capture goes on over the
+socket; `scripts/clued context daemon-status` then says `port 8085
+unavailable, held by another process`, and Claude Code's OTLP export and
+the editors' live events are off until it lets go: the daemon tries the
+port again every 30 seconds and takes it once it is free (`daemon-status`
+then says `port 8085` again). Check who holds it with
+`lsof -iTCP:8085 -sTCP:LISTEN`.
+
+**Claude Code's telemetry still uses the port.** If you point Claude Code's
+OpenTelemetry export at the daemon (`OTEL_EXPORTER_OTLP_ENDPOINT=
+http://127.0.0.1:8085`, [docs/server.md](docs/server.md)), it goes over TCP:
+Claude Code cannot use the socket and does not check who answers. While the
+daemon is down, or another process holds the port, that process receives
+the export: per-request costs, token counts, models, tool names and
+durations, and prompt text and tool parameters too when
+`OTEL_LOG_USER_PROMPTS=1` or `OTEL_LOG_TOOL_DETAILS=1` is set. On a machine
+other people log into, leave those two unset, or the export off, in local
+mode.
 
 ## Live events
 

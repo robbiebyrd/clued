@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -123,13 +124,26 @@ func (a *App) sessionPublisher(cfg session.Config) events.Publisher {
 		// The daemon's publish-only token, read per post; never the stream
 		// token (events.token), which reads the account's events and must
 		// not go to whatever listens on the port when the daemon is down.
+		// The daemon's Unix socket carries the batches (its TCP port on
+		// Windows only): a socket that is missing means the daemon is down,
+		// and the batch counts as failed.
 		tokenPath := daemon.PublishTokenPath(eventsTokenPath(cfg))
-		a.sess.fwd = events.NewHTTPPublisher(fmt.Sprintf("http://127.0.0.1:%d%s", cfg.Port, daemon.PathPublish), events.HTTPPublisherOptions{
+		opts := events.HTTPPublisherOptions{
 			Token: func() (string, bool) { return daemon.ReadEventsToken(tokenPath) },
-		})
+		}
+		client, base, err := cfg.DaemonEndpoint().Client(forwardTimeout)
+		if err != nil {
+			// No socket configured: nothing to forward to.
+			return nil
+		}
+		opts.Client = client
+		a.sess.fwd = events.NewHTTPPublisher(base+daemon.PathPublish, opts)
 	}
 	return a.sess.fwd
 }
+
+// forwardTimeout bounds one post of the forwarder.
+const forwardTimeout = 2 * time.Second
 
 // closeForwarder flushes the forwarder, if one was started (at most 500 ms).
 func (a *App) closeForwarder() {
@@ -841,13 +855,27 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 				Warm:            a.daemonWarm(logger),
 				Events:          hub,
 				EventsTokenPath: eventsTokenPath(cfg),
+				Socket:          cfg.SocketPath,
+				// The default config folder is clued's own: the daemon may
+				// make it owner-only for the socket. A --config folder, like
+				// any other, is the user's and must be owner-only already.
+				SocketFolder: defaultConfigFolder(a.sess.configPath),
 			})
 			// daemon.Run does not report the address it bound, so the configured one is printed.
-			fmt.Fprintf(a.Stderr, "clued daemon listening on http://%s\n", addr)
+			if cfg.SocketPath != "" {
+				fmt.Fprintf(a.Stderr, "clued daemon listening on http://%s and on %s (capture)\n", addr, cfg.SocketPath)
+			} else {
+				fmt.Fprintf(a.Stderr, "clued daemon listening on http://%s\n", addr)
+			}
 			err = d.Run(ctx, addr)
 			switch {
 			case errors.Is(err, daemon.ErrAddrInUse):
-				fmt.Fprintf(a.Stderr, "clued daemon already running on %s\n", addr)
+				if cfg.SocketPath != "" {
+					// The lock or the socket: another daemon of this user's.
+					fmt.Fprintf(a.Stderr, "clued daemon already running (%s)\n", strings.TrimPrefix(err.Error(), daemon.ErrAddrInUse.Error()+": "))
+				} else {
+					fmt.Fprintf(a.Stderr, "clued daemon already running on %s\n", addr)
+				}
 				return nil
 			case err != nil:
 				return a.sessionFail(err)
@@ -857,6 +885,16 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 	}
 	c.Flags().StringVar(&addr, "addr", "", "listen address (default 127.0.0.1:<port from the clued config>)")
 	return c
+}
+
+// defaultConfigFolder is the default config file's folder, absolute, when
+// path (the --config value) is empty or names that file; otherwise empty.
+func defaultConfigFolder(path string) string {
+	def := absPath(session.DefaultConfigPath())
+	if path != "" && filepath.Clean(absPath(path)) != filepath.Clean(def) {
+		return ""
+	}
+	return filepath.Dir(def)
 }
 
 // daemonWarm is the daemon's cache warming: it collects the stale parts of
