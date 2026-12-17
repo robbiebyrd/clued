@@ -295,3 +295,51 @@ func TestRetentionDaysCreateChangeAndDropTheTTLIndexes(t *testing.T) {
 		t.Error("retention off left the TTL index")
 	}
 }
+
+// A session written before live_state_seen_at existed orders live-state
+// writes by its live_state_at; a reason that looks like a field path is
+// stored as text; a write in the stored millisecond is a tie, not later.
+func TestLiveStateOrderOnARecordWithoutSeenAt(t *testing.T) {
+	uri, dbName, client := testDB(t)
+	ctx := context.Background()
+	s := mongosession.New(session.Config{MongoURL: uri, DBName: dbName})
+	s.Logger = slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+	t.Cleanup(func() { _ = s.Close(ctx) })
+	if err := s.Connect(ctx); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	if _, err := client.Database(dbName).Collection("sessions").InsertOne(ctx, bson.D{
+		{Key: "session_id", Value: "old"}, {Key: "account_id", Value: "acc"},
+		{Key: "live_state", Value: "waiting"}, {Key: "live_state_at", Value: at}, {Key: "live_state_reason", Value: "Stop"},
+	}); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	set := func(state, reason string, when time.Time) (string, bool) {
+		t.Helper()
+		previous, changed, err := s.SetLiveState(ctx, "acc", "old", state, reason, when)
+		if err != nil {
+			t.Fatalf("SetLiveState: %v", err)
+		}
+		return previous, changed
+	}
+	if previous, changed := set("working", "PreToolUse", at.Add(-time.Minute)); previous != "waiting" || changed {
+		t.Errorf("older write = %q, %v; want waiting, false", previous, changed)
+	}
+	if previous, changed := set("working", "$account_id", at.Add(time.Minute+500*time.Microsecond)); previous != "waiting" || !changed {
+		t.Errorf("newer write = %q, %v; want waiting, true", previous, changed)
+	}
+	if previous, changed := set("working", "PostToolUse", at.Add(time.Minute+900*time.Microsecond)); previous != "working" || changed {
+		t.Errorf("same state in the same millisecond = %q, %v; want working, false", previous, changed)
+	}
+	doc, err := s.GetSession(ctx, "acc", "old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc["live_state"] != "working" || doc["live_state_reason"] != "$account_id" {
+		t.Errorf("session = %v", doc)
+	}
+	if got, _ := doc["live_state_at"].(time.Time); !got.Equal(at.Add(time.Minute)) {
+		t.Errorf("live_state_at = %v, want %v", doc["live_state_at"], at.Add(time.Minute))
+	}
+}

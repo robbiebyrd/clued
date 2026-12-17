@@ -25,8 +25,9 @@ for the plan and story service in depth.
 ## Prerequisites
 
 - [Claude Code](https://claude.ai/code).
-- A MongoDB instance for session capture (local, Docker or remote), or a
-  clued server (`mind-palace server run`, see [Remote mode](#remote-mode))
+- A MongoDB instance for session capture (local, Docker or remote; MongoDB
+  4.2 or later, as the live-state write is a conditional pipeline update),
+  or a clued server (`mind-palace server run`, see [Remote mode](#remote-mode))
   and a token for it. The setup command walks you through installing a
   MongoDB; plans and stories do not need either.
 - `jq` (optional but recommended): the bash hooks use it to read the config

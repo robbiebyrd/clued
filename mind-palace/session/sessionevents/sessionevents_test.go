@@ -252,6 +252,36 @@ func TestStartedThenStateChanged(t *testing.T) {
 	r.rec.validateAll(t)
 }
 
+// A live-state write older than the one the store took is stale: the
+// stored state stays and nothing is published for it.
+func TestStaleStateWritePublishesNothing(t *testing.T) {
+	r := newRig(t)
+	r.upsert(t, orig)
+	changed, err := livestate.Observe(ctx, r.s, acct, sid, "waiting", "PermissionRequest", t0.Add(2*time.Second))
+	if err != nil || !changed {
+		t.Fatalf("newer write: changed %v, err %v", changed, err)
+	}
+	changed, err = livestate.Observe(ctx, r.s, acct, sid, "working", "PreToolUse", t0.Add(time.Second))
+	if err != nil || changed {
+		t.Fatalf("stale write: changed %v, err %v; want false, nil", changed, err)
+	}
+	want := []string{"session.started", "session.state_changed"}
+	if fmt.Sprint(r.rec.types()) != fmt.Sprint(want) {
+		t.Fatalf("types %v, want %v", r.rec.types(), want)
+	}
+	if d := data(t, r.rec.all()[1]); d["from"] != "" || d["to"] != "waiting" {
+		t.Errorf("change %v, want >waiting", d)
+	}
+	doc, err := r.s.GetSession(ctx, acct, sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := doc.String("live_state"); got != "waiting" {
+		t.Errorf("live_state = %q, want waiting", got)
+	}
+	r.rec.validateAll(t)
+}
+
 func TestNoEventOnInnerError(t *testing.T) {
 	r := newRig(t)
 	if _, err := livestate.Observe(ctx, r.s, acct, "unknown", "working", "Stop", t0); err == nil {
