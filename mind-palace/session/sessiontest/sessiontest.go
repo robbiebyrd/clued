@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -39,6 +40,8 @@ func Run(t *testing.T, open func(*testing.T) session.Store) {
 		{"get session is scoped to the account", getSessionScoping},
 		{"set model writes the model on a change and reports the previous one", setModel},
 		{"set live state writes the state on a change and reports the previous one", setLiveState},
+		{"set live state ignores a write older than the latest one it took", setLiveStateOrder},
+		{"set live state written concurrently ends in the latest write's state", setLiveStateConcurrent},
 		{"set session meta sets the given fields and find sessions filters by title", setSessionMeta},
 		{"state changes select SessionStateChanged events by session and time, newest first", stateChanges},
 		{"find sessions filters by live state and last-seen bounds", findSessionsByStateAndTime},
@@ -484,6 +487,64 @@ func setLiveState(t *testing.T, s session.Store) {
 	eq(t, "find sessions projects the state", []any{found[0]["live_state"], found[0]["live_state_reason"]}, []any{"waiting", "Stop"})
 	if !timeOf(t, found[0], "live_state_at").Equal(t0.Add(time.Hour)) {
 		t.Errorf("projected live_state_at = %v", found[0]["live_state_at"])
+	}
+}
+
+func setLiveStateOrder(t *testing.T, s session.Store) {
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "acc", LastSeen: t0}))
+	set := func(what, state, reason string, at time.Time, wantPrevious string, wantChanged bool) {
+		t.Helper()
+		previous, changed, err := s.SetLiveState(ctx, "acc", "s1", state, reason, at)
+		must(t, err)
+		eq(t, what, []any{previous, changed}, []any{wantPrevious, wantChanged})
+	}
+	stored := func(what, state, reason string, at time.Time) {
+		t.Helper()
+		got := ok(s.GetSession(ctx, "acc", "s1"))
+		eq(t, what, []any{got["live_state"], got["live_state_reason"]}, []any{state, reason})
+		if !timeOf(t, got, "live_state_at").Equal(at) {
+			t.Errorf("%s: live_state_at = %v, want %v", what, got["live_state_at"], at)
+		}
+	}
+	set("first state", "waiting", "Stop", t0.Add(2*time.Minute), "", true)
+	set("an older write is stale", "working", "PreToolUse", t0.Add(time.Minute), "waiting", false)
+	stored("a stale write leaves the newer state", "waiting", "Stop", t0.Add(2*time.Minute))
+	set("the same state at the same time is a no-op", "waiting", "Notification:idle_prompt", t0.Add(2*time.Minute), "waiting", false)
+	stored("the no-op keeps the reason", "waiting", "Stop", t0.Add(2*time.Minute))
+	set("the same state later", "waiting", "PermissionRequest", t0.Add(5*time.Minute), "waiting", false)
+	stored("the same state keeps when it was entered", "waiting", "Stop", t0.Add(2*time.Minute))
+	set("a write older than the latest same-state write is stale", "working", "PostToolUse", t0.Add(4*time.Minute), "waiting", false)
+	stored("still waiting", "waiting", "Stop", t0.Add(2*time.Minute))
+	set("another state at the latest write's time applies", "working", "UserPromptSubmit", t0.Add(5*time.Minute), "waiting", true)
+	stored("the tie is taken in arrival order", "working", "UserPromptSubmit", t0.Add(5*time.Minute))
+	set("a newer state applies", "ended", "SessionEnd", t0.Add(6*time.Minute), "working", true)
+	stored("ended", "ended", "SessionEnd", t0.Add(6*time.Minute))
+}
+
+func setLiveStateConcurrent(t *testing.T, s session.Store) {
+	for i := range 20 {
+		sid := fmt.Sprintf("c%d", i)
+		must(t, s.UpsertSession(ctx, session.Session{SessionID: sid, AccountID: "acc", LastSeen: t0}))
+		early, late := t0.Add(time.Minute), t0.Add(2*time.Minute)
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		var lateChanged bool
+		var lateErr, earlyErr error
+		wg.Go(func() {
+			<-start
+			_, lateChanged, lateErr = s.SetLiveState(ctx, "acc", sid, "waiting", "PermissionRequest", late)
+		})
+		wg.Go(func() {
+			<-start
+			_, _, earlyErr = s.SetLiveState(ctx, "acc", sid, "working", "PreToolUse", early)
+		})
+		close(start)
+		wg.Wait()
+		must(t, lateErr)
+		must(t, earlyErr)
+		got := ok(s.GetSession(ctx, "acc", sid))
+		eq(t, sid+": the later write's state", []any{got["live_state"], got["live_state_reason"]}, []any{"waiting", "PermissionRequest"})
+		eq(t, sid+": the later write always changes the state", lateChanged, true)
 	}
 }
 

@@ -374,11 +374,19 @@ type Store interface {
 	// GetSession returns ErrNotFound when the session does not exist.
 	GetSession(ctx context.Context, accountID, sessionID string) (Doc, error)
 	// SetLiveState records the session's live state (working, waiting,
-	// ended) with the hook event that set it as the reason: when the
-	// stored state differs, it sets live_state, live_state_at (to at) and
-	// live_state_reason and reports the previous state ("" when none) with
-	// changed true; the same state writes nothing. An empty state is
-	// ignored; a session the account does not have is ErrNotFound.
+	// ended) with the hook event that set it as the reason, in the order
+	// of at: a write older than the latest write the store took (its
+	// live_state_seen_at, else its live_state_at) is stale and changes
+	// nothing; a write at the same time or later is taken, and an equal
+	// time goes to the write that arrives last. When a taken write's state
+	// differs from the stored one, it sets live_state, live_state_at (to
+	// at) and live_state_reason and reports changed true; the same state
+	// only moves live_state_seen_at, keeping when the state was entered.
+	// It reports the stored state before the write ("" when none) as
+	// previous; changed false covers both the same state and a stale
+	// write, so a caller that records a change only on changed true never
+	// records a stale one. An empty state is ignored; a session the account
+	// does not have is ErrNotFound. Applying the rule is atomic.
 	SetLiveState(ctx context.Context, accountID, sessionID, state, reason string, at time.Time) (previous string, changed bool, err error)
 	// SetSessionMeta sets the given fields (the session metadata the
 	// transcript's sidecar records carry: title, title_kind, slug,

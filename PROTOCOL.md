@@ -661,9 +661,23 @@ live state (`session/livestate`), kept on the `Session` record as
 | `SessionEnd` | `ended` | `SessionEnd` |
 | anything else (`SessionStart`, `SubagentStop`, `PreCompact`, other notifications, samples, memory records) | unchanged | |
 
+The writes apply in the order of their `at` (the time the event was
+stored), not the order they reach the store: each store keeps
+`live_state_seen_at`, the `at` of the latest write it took, and a write
+older than that (or, on a record from before the field, than
+`live_state_at`) is stale and changes nothing. A write at the same time is
+taken, so of two events stored in the same instant (a millisecond on
+MongoDB) the one written last wins. The check and the write are one atomic
+step. The daemon also writes one session's states one at a time, in the
+order of their `at` (it handles hook events concurrently), so the
+store normally sees them in order; the rule guards against what still
+arrives late, such as two `hook relay` processes of one session in remote
+mode.
+
 Only a change is written (the same state again keeps the earlier
-`live_state_at` and reason), and every change, the first state included, is
-also recorded as a hook event:
+`live_state_at` and reason and moves only `live_state_seen_at`), and every
+change, the first state included, is also recorded as a hook event (a stale
+write records none, so `session.state_changed` follows the stored state):
 
 ```json
 {"hook_event_name": "SessionStateChanged", "session_id": "<id>", "account_id": "<account>", "from": "working", "to": "waiting",
@@ -1391,7 +1405,7 @@ caller's own account events, so it needs no permission.
 | `POST /sessions/{id}/git` | `{"origin", "branch"}` (set once, with the `project_slug` derived from `origin`; a foreign session is silently ignored) | `{"session_id"}` |
 | `POST /sessions/{id}/model` | `{"model", "at"}` (`at` defaults to now) | `{"previous", "changed"}`: the stored model (`""` when none) and whether `model` and `model_changed_at` were written (section 4.5); 404 when the account has no such session |
 | `POST /sessions/{id}/meta` | `{"fields": {…}}` (only `title`, `title_kind`, `slug`, `permission_mode`, `pr_link`, `worktree`, `entrypoint`, `claude_version`; another key is 400) | `{"session_id"}`; sets the fields (section 4.7); 404 when the account has no such session |
-| `POST /sessions/{id}/state` | `{"state", "reason", "at"}` (`at` defaults to now) | `{"previous", "changed"}`: the stored live state (`""` when none) and whether `live_state`, `live_state_at` and `live_state_reason` were written (section 4.6); 404 when the account has no such session |
+| `POST /sessions/{id}/state` | `{"state", "reason", "at"}` (`at` defaults to now) | `{"previous", "changed"}`: the stored live state before the write (`""` when none) and whether `live_state`, `live_state_at` and `live_state_reason` were written; a write older than the latest one the server took is stale and answers `changed: false` with the stored state (section 4.6); 404 when the account has no such session |
 | `GET /sessions/{id}` | | the session |
 | `GET /sessions/{id}/full` | | the session joined with its lines, blobs and events |
 | `POST /hook-events` | an array of events, each with `session_id`; a string `created_at` is parsed as RFC 3339 | `{"inserted": n}` (a partial failure is 502 naming how many went in) |
