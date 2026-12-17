@@ -228,3 +228,46 @@ func TestUsageRecordedPerSession(t *testing.T) {
 		t.Error("all-duplicate batch published")
 	}
 }
+
+func TestMemorySavedPlainMapAndMissing(t *testing.T) {
+	r := newRig(t)
+	ev := memEv("entry", "plain", nil)
+	ev["memory"] = map[string]any{"kind": "entry", "hash": "hp", "text": "plain"}
+	r.hook(t, ev)
+	got := r.rec.all()
+	if len(got) != 1 {
+		t.Fatalf("got %v", r.rec.types())
+	}
+	if d := data(t, got[0]); d["kind"] != "entry" || d["hash"] != "hp" || d["text"] != "plain" {
+		t.Errorf("data %v", d)
+	}
+	for name, mem := range map[string]any{"absent": nil, "no hash": map[string]any{"kind": "entry"}, "no kind": session.Doc{"hash": "h"}} {
+		bad := memEv("entry", "x", nil)
+		delete(bad, "memory")
+		if mem != nil {
+			bad["memory"] = mem
+		}
+		bad["session_id"] = "bad-" + name
+		r.hook(t, bad)
+	}
+	if n := len(r.rec.all()); n != 1 {
+		t.Errorf("record without kind and hash published: %v", r.rec.types())
+	}
+	r.rec.validateAll(t)
+}
+
+func TestLimitsSampledDeepCopy(t *testing.T) {
+	r := newRig(t)
+	cw := map[string]any{"used_percentage": 1.0}
+	r.hook(t, session.Doc{"hook_event_name": session.LimitsEventName, "session_id": sid, "account_id": acct,
+		"sampled_at": t0.Format(time.RFC3339Nano), "context_window": cw})
+	cw["used_percentage"] = 99.0 // the store's record changes while the event is held
+	r.clk.Advance(3 * time.Second)
+	got := r.rec.all()
+	if len(got) != 1 {
+		t.Fatalf("got %v", r.rec.types())
+	}
+	if c, _ := data(t, got[0])["context_window"].(map[string]any); c["used_percentage"] != 1.0 {
+		t.Errorf("event shares the record: %v", c)
+	}
+}

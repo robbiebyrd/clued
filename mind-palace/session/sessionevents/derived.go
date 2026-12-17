@@ -33,13 +33,20 @@ func (s *store) insertDerived(ctx context.Context, name string, ev session.Doc) 
 	if err := s.Store.InsertHookEvent(ctx, ev); err != nil {
 		return err
 	}
-	pub()
+	if pub != nil {
+		pub()
+	}
 	return nil
 }
 
 func (s *store) memorySaved(account string, ev session.Doc) func() {
-	mem, _ := ev["memory"].(session.Doc)
+	mem := ev.Map("memory")
 	str := func(k string) string { v, _ := mem[k].(string); return v }
+	if str("kind") == "" || str("hash") == "" {
+		// No memory record to report; an event without kind and hash would
+		// break the schema.
+		return nil
+	}
 	sid, _ := ev["session_id"].(string)
 	if sid == "" {
 		sid = str("session_id")
@@ -65,7 +72,7 @@ func (s *store) limitsSampled(account string, ev session.Doc) func() {
 	data := make(map[string]any, len(ev))
 	for k, v := range ev {
 		if k != "account_id" {
-			data[k] = v
+			data[k] = deepCopy(v)
 		}
 	}
 	at := s.eventTime(ev["sampled_at"])
@@ -140,4 +147,26 @@ func excerpt(text string, n int) string {
 		n--
 	}
 	return text[:n]
+}
+
+// deepCopy copies nested maps and slices, so a held event shares nothing
+// with the record the store keeps.
+func deepCopy(v any) any {
+	switch t := v.(type) {
+	case session.Doc:
+		return deepCopy(map[string]any(t))
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, e := range t {
+			out[k] = deepCopy(e)
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, e := range t {
+			out[i] = deepCopy(e)
+		}
+		return out
+	}
+	return v
 }
