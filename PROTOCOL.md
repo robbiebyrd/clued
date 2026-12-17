@@ -2213,6 +2213,22 @@ Plan, story, template, `code` of a GitHub-backed worktree, `graph` and
 (`session`, `hook`, `transcript`, `context`, `memory`, `limits`, `usage`) and
 `code` of a client worktree are the account's own.
 
+**The token's projects.** An event of a project store (one routed with a
+namespace: plan, story, template, `code` of a GitHub-backed worktree,
+`graph`, `github`) reaches a stream only for a project the token may see
+(its `projects`; every project for `*`), in both scopes and whether the
+account's own or shared; session-derived events are the account's own and
+are not narrowed by it. Every topic stream of the clued server (WebSocket,
+SSE and the MCP `watch` tool's topic mode, bearer or ticketed) looks at its
+token again every 60 s, by the token's identity (the token file: present,
+not revoked, not expired): a token that is gone ends the stream (the
+WebSocket closes with code 1013, the SSE response ends, `watch` returns
+what it has), and a token that lost projects takes them from the stream
+with one `stream.revoked {project}` each, after which none of their events
+is delivered. A token that gained projects widens no open subscription;
+subscribe again. A server whose token source cannot look a token up again
+(a host's own `auth.Source`) keeps the principal the stream opened with.
+
 **Topics by mode.** Which process publishes which topic:
 
 | Process | Topics published |
@@ -2242,7 +2258,7 @@ Control events are not hub events: `cluedseq` 0, id `<epoch>-c<n>`, no SSE
 |---|---|---|
 | `stream.gap` | `reason`, `epoch` (the hub's current epoch) and `first_seq`, `last_seq` (`overflow`) or `oldest_seq` (the others) | `overflow`: the stream's queue (256 events) was full and those events were dropped for it; `too_old`: `since` is older than the ring; `restart`: `since` is from another epoch (the server restarted); `invalid`: `since` is ahead of the hub or negative |
 | `stream.resumed` | `from`, `to` | a resume replayed the events after `from` up to `to` |
-| `stream.revoked` | `project` | an account-scope subscription lost a project of `projects` (rechecked every 60 s) |
+| `stream.revoked` | `project` | an account-scope subscription lost a project of `projects`, or the stream's token lost a project the stream held (both rechecked every 60 s) |
 
 A stream whose reader falls too far behind is closed by the hub: the
 WebSocket ends with close code 1013 and the SSE response ends; reconnect and
@@ -2284,6 +2300,7 @@ reads them).
 | Errors | `ok: false` with `BadRequest` (unknown topic, scope or type, bad `since`, more than 32 topic subscriptions on one connection, topic mode not enabled), `Conflict` (too many resumes pending on the stream), `forbidden` (a project or viewer refused), `StorageError` |
 | Delivery | replies are never dropped: when the client reads slowly the server stops reading its requests; events come from the hub stream, which reports what it drops as `stream.gap`. A stream the hub closes (a reader too far behind) ends the connection with close code 1013 (try again later); reconnect and resume with `since` |
 | Account scope | the shared projects of `projects` are rechecked every 60 s; one the caller lost (or whose namespace changed) is revoked with `stream.revoked {project}`; a project is checked on every round while any subscription holds it, and one the resolver fails to answer for 3 consecutive rounds is revoked too. At most 32 projects per subscribe |
+| Token recheck | every topic stream, in either scope, looks at its token again every 60 s (see *The token's projects*): a token gone ends the connection with close code 1013, a narrowed one revokes the projects it lost |
 | Viewer (clued server) | account: the token's `account_id`; project: the socket's project; namespace: that project's key (`NamespaceCtx`). Account scope without `projects` delivers the account's own events of every project; each slug of `projects` is checked like a request to it (slug, the token's `projects`, `NamespaceCtx`), and one that fails refuses the whole subscribe |
 
 **SSE topic mode** (`GET /api/v1/events`; the clued server, and `mind-palace serve`, whose hub is single-tenant).
@@ -2306,7 +2323,7 @@ reads them).
 | Item | Detail |
 |---|---|
 | `POST /api/v1/events/ticket` | bearer-authenticated; the project from `X-Clued-Project` or `?project=`, checked like a request to it without opening its store (400 `invalid`, 403 `forbidden`, or `NamespaceCtx`'s own error); answers `200 {"ok": true, "result": {"ticket", "expires_at", "project"}}` with `Cache-Control: no-store`; 429 `rate_limited` when the principal already holds 20 live tickets or the server 10 000 |
-| Ticket | 32 random bytes in unpadded base64url, held in memory only and never logged; valid 5 minutes for the principal and the project it was minted for, or until the minting token expires when that comes first, and reusable within them (several sockets, `EventSource` reconnects); after expiry mint a new one and resume with `since`. Each use rechecks the minting token by its identity (the token file: still present, not revoked, not expired, still allowed the project), so a revoked or narrowed token stops its tickets at once; a stream already open is not ended by it (as with a bearer socket) |
+| Ticket | 32 random bytes in unpadded base64url, held in memory only and never logged; valid 5 minutes for the principal and the project it was minted for, or until the minting token expires when that comes first, and reusable within them (several sockets, `EventSource` reconnects); after expiry mint a new one and resume with `since`. Each use rechecks the minting token by its identity (the token file: still present, not revoked, not expired, still allowed the project), so a revoked or narrowed token stops its tickets at once; a stream already open follows the token at its next 60 s recheck, as a bearer stream does (a revoked token ends it, a narrowed one revokes the projects it lost) |
 | Confinement | a ticketed connection is for its project only: on `/ws` it carries events alone (`ping`, `subscribe`, `unsubscribe`, legacy or topic mode); every service operation, read or write, answers `ok: false` with `forbidden` and the socket stays open. An account-scope subscription is confined to the ticket's project: `projects` naming any other project fails with `forbidden`, and without `projects` it is that project alone (the account's own events of it and its shared events) |
 | `GET /ws?ticket=…`, `GET /api/v1/events?ticket=…` | the ticket stands in for the bearer header; the ticket's project applies, whatever `X-Clued-Project` or `?project=` the request sends; an unknown or expired ticket is 401 `unauthorized` ("unknown or expired ticket"). A `ticket` parameter on any other route or method is no credential (401 without a bearer) |
 | CORS | `POST /api/v1/events/ticket`, its `OPTIONS` preflight (204, `Access-Control-Allow-Methods: POST, OPTIONS`, `Access-Control-Allow-Headers: Authorization, X-Clued-Project, Content-Type`, `Access-Control-Max-Age: 600`) and a ticketed `GET /api/v1/events` answer `Access-Control-Allow-Origin: *`, failures included; never `Access-Control-Allow-Credentials` |

@@ -68,6 +68,11 @@ type Stream struct {
 	nctl              int    // control items in q
 	ngap              int    // of them, gaps answering an Add with since
 
+	// limit is the last set Restrict applied (limited: one was applied);
+	// a selector added later is narrowed to it. Guarded by h.mu.
+	limit   map[string]bool
+	limited bool
+
 	// batch is the pump's replay buffer; only the pump touches it.
 	batch []*entry
 }
@@ -125,6 +130,9 @@ func (s *Stream) Add(sel Selector, since *Position) (string, error) {
 	}
 	if since != nil && (s.pendingResumes() >= MaxPendingResumes || s.nctl >= MaxPendingControl) {
 		return "", ErrTooManyResumes
+	}
+	if s.limited {
+		sel.Allowed, sel.Shared = narrow(sel.Allowed, sel.Shared, s.limit)
 	}
 	s.nsel++
 	id := "s" + strconv.Itoa(s.nsel)
@@ -200,6 +208,70 @@ func (s *Stream) Revoke(project string) {
 		return
 	}
 	s.pushControl(control{typ: TypeStreamRevoked, subject: project, data: revokedData{Project: project}}, false)
+}
+
+// Restrict narrows every selector to the projects in allowed (nil: every
+// project) after the viewer's token changed: Allowed becomes allowed (within
+// what the selector had), Shared loses the projects outside it, and each
+// project the stream loses (in a selector's Allowed or Shared before, not in
+// allowed now) gets one stream.revoked {project}, sorted by project. A
+// selector added later is narrowed the same way. When MaxPendingControl
+// control events are already waiting, the stream is closed instead.
+func (s *Stream) Restrict(allowed map[string]bool) {
+	s.h.mu.Lock()
+	defer s.h.mu.Unlock()
+	if s.closed {
+		return
+	}
+	s.limit, s.limited = maps.Clone(allowed), true
+	if allowed == nil {
+		return
+	}
+	lost := map[string]bool{}
+	for _, st := range s.sels {
+		for p := range st.sel.Allowed {
+			if !allowed[p] {
+				lost[p] = true
+			}
+		}
+		for p := range st.sel.Shared {
+			if !allowed[p] {
+				lost[p] = true
+			}
+		}
+		st.sel.Allowed, st.sel.Shared = narrow(st.sel.Allowed, st.sel.Shared, allowed)
+	}
+	for _, p := range slices.Sorted(maps.Keys(lost)) {
+		if s.nctl >= MaxPendingControl {
+			s.shut()
+			return
+		}
+		s.pushControl(control{typ: TypeStreamRevoked, subject: p, data: revokedData{Project: p}}, false)
+	}
+}
+
+// narrow is a selector's Allowed and Shared within limit (not nil): new
+// maps, so a copy read under h.mu stays valid.
+func narrow(allowed map[string]bool, shared map[string]string, limit map[string]bool) (map[string]bool, map[string]string) {
+	if limit == nil {
+		return allowed, shared
+	}
+	out := map[string]bool{}
+	for p := range limit {
+		if allowed == nil || allowed[p] {
+			out[p] = true
+		}
+	}
+	var sh map[string]string
+	for p, ns := range shared {
+		if limit[p] {
+			if sh == nil {
+				sh = map[string]string{}
+			}
+			sh[p] = ns
+		}
+	}
+	return out, sh
 }
 
 // Shared returns, per selector id, a copy of the selector's current Shared

@@ -135,9 +135,9 @@ func serveSSE(w http.ResponseWriter, r *http.Request, hub events.Hub, res Resolv
 	}
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	if len(sel.Shared) > 0 {
-		go Recheck(ctx, st, res, o.Recheck)
-	}
+	// Every stream is rechecked: shared projects, and the token behind it
+	// (revoked: the stream ends).
+	go Recheck(ctx, st, res, o.Recheck)
 
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")

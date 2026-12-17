@@ -45,6 +45,14 @@ type Selector struct {
 	// selector may see in account scope. The transport fills it from
 	// Projects after its access checks; it never comes from a client.
 	Shared map[string]string `json:"-"`
+	// Allowed, when not nil, is the projects the viewer's token may see:
+	// an event of a project store (routed with a namespace), the account's
+	// own or shared, is delivered only for a project in it. Nil means every
+	// project (a "*" token, or a transport with no tokens). The transport
+	// fills it from the principal (eventstream.Authorize) and narrows it
+	// with Stream.Restrict; it never comes from a client. Session-derived
+	// events carry no namespace and are not affected.
+	Allowed map[string]bool `json:"-"`
 }
 
 // Validate checks the selector's syntax and names.
@@ -88,6 +96,7 @@ func (s Selector) clone() Selector {
 	s.Subjects = slices.Clone(s.Subjects)
 	s.Projects = slices.Clone(s.Projects)
 	s.Shared = maps.Clone(s.Shared)
+	s.Allowed = maps.Clone(s.Allowed)
 	return s
 }
 
@@ -120,8 +129,13 @@ func (s Selector) matches(e *CloudEvent, highVolume bool) bool {
 // project scope a namespaced event must be in the viewer's namespace and
 // any other in the viewer's project; in account scope an account's own
 // events come from every project (narrowed by Projects) and shared events
-// only from the projects the transport resolved into Shared.
+// only from the projects the transport resolved into Shared. In both scopes
+// an event of a project store (a namespace) is visible only for a project
+// in Allowed, when the selector has one.
 func visible(r Route, sel Selector, v Viewer, singleTenant bool) bool {
+	if r.Namespace != "" && sel.Allowed != nil && !sel.Allowed[r.Project] {
+		return false
+	}
 	if r.Account != "" {
 		if r.Account != v.Account {
 			return false

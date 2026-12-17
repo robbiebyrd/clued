@@ -107,7 +107,9 @@ func (cn *conn) topicSubscribe(ctx context.Context, resp Response, p subscribePa
 		return cn.topicErr(resp, service.KindStorage, err.Error())
 	}
 	t.sels[id] = sel
-	if len(sel.Shared) > 0 && !t.recheck {
+	if !t.recheck {
+		// Every topic stream is rechecked: shared projects, and the token
+		// behind the connection (revoked: the stream ends).
 		t.recheck = true
 		go eventstream.Recheck(cn.ctx, t.stream, cn.opts.Resolver, cn.opts.Recheck)
 	}

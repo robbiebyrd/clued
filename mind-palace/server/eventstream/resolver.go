@@ -41,6 +41,14 @@ type Resolver interface {
 	Shared(ctx context.Context, projects []string) (map[string]string, error)
 }
 
+// Refresher is a Resolver that can look again at the principal behind a
+// stream (the clued server's, through auth.Checker). Refresh returns ctx
+// with the principal as its token stands now, or false when the token is
+// gone (revoked, expired or deleted); Recheck then ends the stream.
+type Refresher interface {
+	Refresh(ctx context.Context) (context.Context, bool)
+}
+
 // Default is the resolver used when a transport is given none (and the one
 // `mind-palace serve` runs with): the viewer is the project the request
 // names in the X-Clued-Project header or the project query parameter (empty
@@ -105,14 +113,19 @@ func ConfineTicketed(ctx context.Context, v events.Viewer, sel *events.Selector)
 // tolerates; the next failure revokes it. A successful round resets the count.
 const MaxFailedRounds = 3
 
-// Recheck, every d (DefaultRecheck when d <= 0) until ctx ends, asks res
-// about each shared project the stream's selectors still hold (read from
-// the hub with Stream.Shared) and calls s.Revoke for one the viewer no
-// longer may see, whose namespace differs from what any selector holds, or
-// for which the resolver failed MaxFailedRounds rounds in a row. Revoke is
-// per project. Stream.Revoke does nothing when no selector holds the
-// project any more, so a project already revoked costs nothing, and one
-// granted and subscribed again is checked afresh.
+// Recheck, every d (DefaultRecheck when d <= 0) until ctx ends, first
+// refreshes the stream's principal when res is a Refresher: a token that is
+// gone ends the stream (s.Close: the transport ends as when the hub closes
+// it), and the projects of a token that lost some are taken from the
+// stream (Stream.Restrict, with stream.revoked for each). It then asks res,
+// as the refreshed principal, about each shared project the stream's
+// selectors still hold (read from the hub with Stream.Shared) and calls
+// s.Revoke for one the viewer no longer may see, whose namespace differs
+// from what any selector holds, or for which the resolver failed
+// MaxFailedRounds rounds in a row. Revoke is per project. Stream.Revoke
+// does nothing when no selector holds the project any more, so a project
+// already revoked costs nothing, and one granted and subscribed again is
+// checked afresh. Transports run it for every topic stream.
 func Recheck(ctx context.Context, s *events.Stream, res Resolver, every time.Duration) {
 	if every <= 0 {
 		every = DefaultRecheck
@@ -125,7 +138,22 @@ func Recheck(ctx context.Context, s *events.Stream, res Resolver, every time.Dur
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			CheckOnce(ctx, s, res, fails)
+			rctx := ctx
+			if rf, ok := res.(Refresher); ok {
+				next, alive := rf.Refresh(ctx)
+				if ctx.Err() != nil {
+					return
+				}
+				if !alive {
+					s.Close()
+					return
+				}
+				rctx = next
+				if p, ok := auth.FromContext(next); ok {
+					s.Restrict(AllowedOf(p))
+				}
+			}
+			CheckOnce(rctx, s, res, fails)
 		}
 	}
 }
