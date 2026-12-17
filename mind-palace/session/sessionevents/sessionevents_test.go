@@ -577,7 +577,7 @@ func TestModelChanged(t *testing.T) {
 func TestOtherHookEventsPublishNothing(t *testing.T) {
 	r := newRig(t)
 	r.upsert(t, orig)
-	r.hook(t, session.Doc{"hook_event_name": "PreToolUse", "session_id": sid, "account_id": acct})
+	r.hook(t, session.Doc{"hook_event_name": session.LimitsEventName, "session_id": sid, "account_id": acct})
 	if n := len(r.rec.all()); n != 0 {
 		t.Errorf("%d events", n)
 	}

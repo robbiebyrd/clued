@@ -1983,6 +1983,51 @@ background `GetSession` or a later upsert, then goes out with no project after
 | `session.updated` | `fields` (the fields `SetSessionMeta` set) | `SetSessionMeta` |
 | `session.deleted` | none (`{}`); the session is in `subject` and `cluedsession` | `DeleteSessions`, one per forgotten session |
 
+**`hook` topic** (high volume: delivered only when a subscription names `hook`,
+`topics: ["*"]` excludes it; the same `session.Store` decorator as the `session`
+topic). Every `InsertHookEvent` of a real hook event (not the synthetic
+`SessionStateChanged`, `ModelChanged`, `LimitsSampled`, `MemorySaved` and
+`ContextCollected`) publishes after the inner write succeeded, routed by account,
+with the session in `subject` and `cluedsession`. The full `data` is the stored
+hook record without `account_id`; when its encoding exceeds 16 KiB the event is a
+`preview` with `hook_event_name`, `tool_name`, `tool_use_id`, `created_at`,
+`excerpt` (the first 512 characters of the JSON of `tool_input`, or of `prompt`)
+and `fetch` (`{"mcp": {"tool": "get_activities", "args": {"session_id": ...}}}`).
+
+| Type | Data | Published |
+|---|---|---|
+| `hook.config_change` | the hook record | a `ConfigChange` hook event |
+| `hook.cwd_changed` | the hook record | a `CwdChanged` hook event |
+| `hook.elicitation` | the hook record | a `Elicitation` hook event |
+| `hook.elicitation_result` | the hook record | a `ElicitationResult` hook event |
+| `hook.file_changed` | the hook record | a `FileChanged` hook event |
+| `hook.instructions_loaded` | the hook record | a `InstructionsLoaded` hook event |
+| `hook.notification` | the hook record | a `Notification` hook event |
+| `hook.permission_denied` | the hook record | a `PermissionDenied` hook event |
+| `hook.permission_request` | the hook record | a `PermissionRequest` hook event |
+| `hook.post_compact` | the hook record | a `PostCompact` hook event |
+| `hook.post_tool_batch` | the hook record | a `PostToolBatch` hook event |
+| `hook.post_tool_use` | the hook record | a `PostToolUse` hook event |
+| `hook.post_tool_use_failure` | the hook record | a `PostToolUseFailure` hook event |
+| `hook.pre_compact` | the hook record | a `PreCompact` hook event |
+| `hook.pre_tool_use` | the hook record | a `PreToolUse` hook event |
+| `hook.session_end` | the hook record | a `SessionEnd` hook event |
+| `hook.session_start` | the hook record | a `SessionStart` hook event |
+| `hook.setup` | the hook record | a `Setup` hook event |
+| `hook.stop` | the hook record | a `Stop` hook event |
+| `hook.stop_failure` | the hook record | a `StopFailure` hook event |
+| `hook.subagent_start` | the hook record | a `SubagentStart` hook event |
+| `hook.subagent_stop` | the hook record | a `SubagentStop` hook event |
+| `hook.task_completed` | the hook record | a `TaskCompleted` hook event |
+| `hook.task_created` | the hook record | a `TaskCreated` hook event |
+| `hook.teammate_idle` | the hook record | a `TeammateIdle` hook event |
+| `hook.user_prompt_expansion` | the hook record | a `UserPromptExpansion` hook event |
+| `hook.user_prompt_submit` | the hook record | a `UserPromptSubmit` hook event |
+| `hook.worktree_create` | the hook record | a `WorktreeCreate` hook event |
+| `hook.worktree_remove` | the hook record | a `WorktreeRemove` hook event |
+| `hook.other` | the hook record (`hook_event_name` names it) | a hook event not registered in `hooks/hooks.json` |
+
+
 ## 8. The remote client
 
 `remote.Client` (`remote/client.go`) is what every remote adapter uses:
