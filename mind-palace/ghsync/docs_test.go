@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/model"
 	"github.com/robbiebyrd/clued/mind-palace/service"
 	"github.com/robbiebyrd/clued/mind-palace/store"
@@ -615,4 +616,42 @@ func mustTime(t *testing.T, s string) time.Time {
 		t.Fatal(err)
 	}
 	return v
+}
+
+func TestSyncDocsPublishesGitHubSyncEvents(t *testing.T) {
+	env := newDocsEnv(t)
+	bus := env.palace(t, defaultSlug).Bus()
+	sub := bus.Subscribe(events.Filter{}, 16)
+	defer sub.Close()
+	drain := func() []events.Event {
+		var out []events.Event
+		for len(sub.C) > 0 {
+			out = append(out, <-sub.C)
+		}
+		return out
+	}
+
+	s1, c1 := storyFile("0001-xyz", "First story", "2026-10-02T11:00:00.000Z")
+	env.repo.commit("c1", tree(s1, c1))
+	env.sync(t, "c1", "")
+	got := drain()
+	if len(got) != 1 || got[0].Type != "story.created" || got[0].ID != "0001-xyz" || got[0].Operation != "github-sync" || got[0].Document == nil {
+		t.Fatalf("import published %+v", got)
+	}
+
+	// The same commit again changes nothing and publishes nothing.
+	env.sync(t, "c1", "")
+	if got := drain(); len(got) != 0 {
+		t.Fatalf("a no-op sync published %+v", got)
+	}
+
+	// A story changed on the default branch.
+	s1b, c1b := storyFile("0001-xyz", "First story", "2026-10-04T11:00:00.000Z")
+	c1b = strings.Replace(c1b, "Body of", "Edited body of", 1)
+	env.repo.commit("c2", tree(s1b, c1b))
+	env.sync(t, "c2", "c1")
+	got = drain()
+	if len(got) != 1 || got[0].Type != "story.updated" || got[0].ID != "0001-xyz" || got[0].Operation != "github-sync" || !strings.Contains(got[0].Document.Content, "Edited body") {
+		t.Fatalf("an update published %+v", got)
+	}
 }

@@ -42,6 +42,7 @@ import (
 	"net/http"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -76,6 +77,43 @@ const (
 // meaning.
 const ForceHeader = "X-Clued-Force"
 
+// OperationHeader names the service operation behind a write ("setStatus",
+// "create", "delete"); remotestore sends it from store.Operation. Only a
+// value matching ^[A-Za-z][A-Za-z0-9]{0,63}$ is kept, anything else
+// becomes "store"; Options.AfterWrite reads it as Write.Operation.
+const OperationHeader = "X-Clued-Operation"
+
+// defaultOperation is the operation of a write that named none.
+const defaultOperation = "store"
+
+var operationPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,63}$`)
+
+// requestOperation reads OperationHeader.
+func requestOperation(r *http.Request) string {
+	if v := r.Header.Get(OperationHeader); operationPattern.MatchString(v) {
+		return v
+	}
+	return defaultOperation
+}
+
+// Write describes one successful document or template PUT or DELETE, for
+// Options.AfterWrite.
+type Write struct {
+	Project, Kind, ID string
+	// Template is true for a template write; Deleted for a DELETE.
+	Template, Deleted bool
+	// Created is true for a document PUT whose operation is "create" or
+	// whose stored copy was read before the write and was absent; it is
+	// false for a document that was merely replaced (and always for
+	// templates and deletes).
+	Created bool
+	// Next is the document written (nil for deletes and templates).
+	Next *model.Document
+	// Operation is the validated OperationHeader ("store" when absent or
+	// malformed).
+	Operation string
+}
+
 // Options configures the handler.
 type Options struct {
 	// Open returns the store of a project (a validated slug). Required.
@@ -94,6 +132,10 @@ type Options struct {
 	// follows is conditional on prev's updated, so a concurrent writer
 	// between the check and the write gets 412 instead of slipping past.
 	BeforePut func(ctx context.Context, prev, next *model.Document) error
+	// AfterWrite, when set, runs after every successful (or partially
+	// successful fan-out) document or template PUT and DELETE, with ctx the
+	// request's. A write that was refused or failed never calls it.
+	AfterWrite func(ctx context.Context, w Write)
 }
 
 type ctxKey int
@@ -371,7 +413,9 @@ func (a *api) put(w http.ResponseWriter, r *http.Request, req *request) {
 	ctx := r.Context()
 	want, conditional := ifMatch(r)
 	var prev *model.Document
+	loaded := false
 	if conditional || a.opts.BeforePut != nil {
+		loaded = true
 		got, err := req.store.Get(ctx, req.kind, id)
 		switch {
 		case err == nil:
@@ -406,10 +450,29 @@ func (a *api) put(w http.ResponseWriter, r *http.Request, req *request) {
 		writePrecondition(w, req.kind+" "+req.id)
 		return
 	}
-	if err == nil || errors.As(err, new(*store.FanoutError)) {
+	written := wrote(err)
+	if written {
 		w.Header().Set("ETag", ETag(d.FrontMatter.Updated))
 	}
 	writeWriteResult(w, &d, err, req.kind+" "+req.id)
+	if written {
+		op := requestOperation(r)
+		a.after(ctx, Write{Project: req.project, Kind: req.kind, ID: id, Next: d.Clone(), Operation: op,
+			Created: op == "create" || (loaded && prev == nil)})
+	}
+}
+
+// wrote reports whether a write reached the primary store: it succeeded, or
+// only a copy failed (a FanoutError).
+func wrote(err error) bool {
+	return err == nil || errors.As(err, new(*store.FanoutError))
+}
+
+// after calls Options.AfterWrite.
+func (a *api) after(ctx context.Context, w Write) {
+	if a.opts.AfterWrite != nil {
+		a.opts.AfterWrite(ctx, w)
+	}
 }
 
 // writePrecondition answers 412: the document changed since the client read it.
@@ -420,6 +483,9 @@ func writePrecondition(w http.ResponseWriter, what string) {
 func (a *api) delete(w http.ResponseWriter, r *http.Request, req *request) {
 	err := req.store.Delete(r.Context(), req.kind, req.id)
 	writeWriteResult(w, map[string]string{"kind": req.kind, "id": req.id}, err, req.kind+" "+req.id)
+	if wrote(err) {
+		a.after(r.Context(), Write{Project: req.project, Kind: req.kind, ID: req.id, Deleted: true, Operation: requestOperation(r)})
+	}
 }
 
 // leaser is the store's own Leaser, or this process's for one that keeps none.
@@ -525,9 +591,15 @@ func (a *api) putTemplate(w http.ResponseWriter, r *http.Request, req *request) 
 	t.ID = id
 	err := req.store.PutTemplate(r.Context(), &t)
 	writeWriteResult(w, &t, err, req.kind+" template "+req.id)
+	if wrote(err) {
+		a.after(r.Context(), Write{Project: req.project, Kind: req.kind, ID: id, Template: true, Operation: requestOperation(r)})
+	}
 }
 
 func (a *api) deleteTemplate(w http.ResponseWriter, r *http.Request, req *request) {
 	err := req.store.DeleteTemplate(r.Context(), req.kind, req.id)
 	writeWriteResult(w, map[string]string{"kind": req.kind, "id": req.id}, err, req.kind+" template "+req.id)
+	if wrote(err) {
+		a.after(r.Context(), Write{Project: req.project, Kind: req.kind, ID: req.id, Template: true, Deleted: true, Operation: requestOperation(r)})
+	}
 }

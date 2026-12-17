@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://clued.cloud/schemas/events/v1/plan.created.json",
   "title": "cloud.clued.plan.created",
-  "description": "A plan was created; data is the full document with the operation that caused it.",
+  "description": "A plan was created; data is the full document with the operation that caused it. Full data is {operation, document}; the older flat {operation, id, title, status} form validates too.",
   "type": "object",
   "properties": {
     "operation": {
@@ -17,6 +17,10 @@
     },
     "status": {
       "type": "string"
+    },
+    "document": {
+      "type": "object",
+      "description": "The whole document (front matter and content), as the store holds it."
     }
   },
   "$defs": {
@@ -79,7 +83,6 @@
     }
   },
   "required": [
-    "operation",
-    "id"
+    "operation"
   ]
 }
