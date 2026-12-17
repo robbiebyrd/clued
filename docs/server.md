@@ -372,10 +372,11 @@ server's session config to the machine. The routes behind this are in
   request for a project outside the list is `403 forbidden`; `grant` adds
   projects to an existing token without minting a new one.
 - **Revocation.** `revoke` marks the entry; the next request with that token
-  is `401`, and an event stream it opened (WebSocket topic mode, SSE, MCP
-  `watch`, tickets included) ends within 60 s. A token that loses projects
-  loses their events on its open streams within 60 s too
-  (`stream.revoked {project}` for each). On the client, every relay logs the 401 to `relay.log` and buffers
+  is `401`, and an event stream it opened (WebSocket, SSE, MCP `watch`, in
+  topic or legacy mode, tickets included) ends within 60 s. A token that
+  loses projects loses their events on its open streams within 60 s too
+  (`stream.revoked {project}` for each on a topic stream; a legacy stream,
+  which reads one project, ends when it loses that project). On the client, every relay logs the 401 to `relay.log` and buffers
   its event in the WAL, and the next session start reports the rejected token
   through `check-setup`; nothing is lost once a new token is written.
 - `GET /api/v1/whoami` returns the principal of the presented token with its

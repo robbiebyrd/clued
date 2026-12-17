@@ -66,9 +66,13 @@ type Options struct {
 	// them; a shared one sums every account's traffic, which the
 	// unauthenticated /health must not show unless the operator says so.
 	HealthEventStats bool
-	// EventRecheck is how often the WebSocket and the SSE stream recheck the
-	// shared projects of an account-scope subscription (ws.Options.Recheck;
-	// eventstream.DefaultRecheck, 60s, when zero).
+	// EventRecheck is how often the event streams recheck their token
+	// (ws.Options.Recheck; eventstream.DefaultRecheck, 60s, when zero): the
+	// shared projects and token of a topic stream (eventstream.Recheck) on
+	// the WebSocket, the SSE stream and MCP watch, and the token and project
+	// of a legacy stream on the same three (eventstream.Follow, run only
+	// when the event resolver is an eventstream.Refresher, as the clued
+	// server's is).
 	EventRecheck time.Duration
 }
 
@@ -204,6 +208,11 @@ func New(palace *service.Palace, regs ops.Registries, opts Options) *Server {
 	}
 	if opts.HTTP {
 		var apiOpts httpapi.Options
+		if eventRes != nil {
+			apiOpts.Follow = func(ctx context.Context, r *http.Request, end func()) {
+				eventstream.Follow(ctx, r, eventRes, opts.EventRecheck, end)
+			}
+		}
 		if opts.Hub != nil {
 			apiOpts.Topics = eventstream.SSEHandler(opts.Hub, eventRes, eventstream.SSEOptions{Recheck: opts.EventRecheck})
 		}

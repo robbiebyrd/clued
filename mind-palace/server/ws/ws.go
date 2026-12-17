@@ -106,8 +106,12 @@ type Options struct {
 	// Resolver names the viewer of a connection and resolves the shared
 	// projects of an account-scope subscription (nil: eventstream.Default).
 	Resolver eventstream.Resolver
-	// Recheck is how often an account-scope subscription naming shared
-	// projects is checked again (default eventstream.DefaultRecheck, 60s).
+	// Recheck is how often a stream's token is checked again (default
+	// eventstream.DefaultRecheck, 60s): a topic stream's shared projects and
+	// token (eventstream.Recheck), and, once the connection made a legacy
+	// subscribe, its token and project (eventstream.Follow: revoked, or no
+	// longer allowed the connection's project, ends the connection with
+	// the close frame a topic stream's end sends).
 	Recheck time.Duration
 }
 
@@ -203,6 +207,8 @@ type conn struct {
 	subKind string
 	all     bool
 	ids     []string
+	// follow: the legacy stream's token recheck (eventstream.Follow) runs.
+	follow bool
 }
 
 func (cn *conn) serve(parent context.Context) {
@@ -367,6 +373,13 @@ func (cn *conn) subscribe(ctx context.Context, f events.Filter) (subState, error
 		cn.all = len(f.IDs) == 0
 		cn.ids = appendUnique(nil, f.IDs...)
 		go cn.forward(ctx, cn.sub)
+		if !cn.follow {
+			// The token behind a legacy stream is rechecked as a topic
+			// stream's is: revoked, or no longer allowed the connection's
+			// project, ends the connection.
+			cn.follow = true
+			go eventstream.Follow(cn.ctx, cn.r, cn.opts.Resolver, cn.opts.Recheck, cn.endStream)
+		}
 		return cn.state(), nil
 	}
 	if f.Kind != "" && f.Kind != cn.subKind {

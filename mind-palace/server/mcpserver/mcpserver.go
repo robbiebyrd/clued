@@ -58,8 +58,11 @@ type Options struct {
 	// principal) and the headers of the MCP request (req.Extra.Header,
 	// X-Clued-Project). Nil is eventstream.Default.
 	Resolver eventstream.Resolver
-	// Recheck is how often a topic call with shared projects asks Resolver
-	// again (eventstream.DefaultRecheck when zero).
+	// Recheck is how often a watch call rechecks its token through Resolver
+	// (eventstream.DefaultRecheck when zero): a topic call's shared projects
+	// and token (eventstream.Recheck), a legacy call's token and project
+	// (eventstream.Follow: revoked, or no longer allowed the request's
+	// project, ends the call with a forbidden error).
 	Recheck time.Duration
 	// sessionPrefix, when set by Multi, starts every Streamable HTTP
 	// session id of this server so a session can be told apart from those
@@ -270,12 +273,23 @@ func (s *Server) watch(ctx context.Context, req *mcp.CallToolRequest) (*mcp.Call
 	}
 	sub := s.palace.Bus().Subscribe(filter, 64)
 	defer sub.Close()
+	// A call may run for minutes: its token is rechecked as a legacy
+	// stream's is, for the call's duration only (nothing without a
+	// Refresher, as on stdio and in mind-palace serve).
+	revoked := make(chan struct{})
+	if s.opts.Resolver != nil {
+		rc, stop := context.WithCancel(ctx)
+		defer stop()
+		go eventstream.Follow(rc, requestOf(ctx, req), s.opts.Resolver, s.opts.Recheck, func() { close(revoked) })
+	}
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	var seen []events.Event
 	select {
 	case <-ctx.Done():
 		return errorResult(ctx.Err()), nil
+	case <-revoked:
+		return errorResult(&service.Error{Kind: "forbidden", Message: "the token of this call was revoked or no longer allows its project"}), nil
 	case <-timer.C:
 	case e := <-sub.C:
 		seen = append(seen, e)
