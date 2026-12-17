@@ -1609,7 +1609,16 @@ built with `CluedOptions.Semantic` (an embedder, and an `Allow` hook asked
 with the principal's account before each search, whose error is the tool's
 error); `mind-palace server run` configures none. An `Mcp-Session-Id` from another project answers 404
 `not_found` ("MCP session … belongs to another project; initialize a new
-session"). Register it in Claude Code with
+session"). A session belongs to the token that started it (its
+`initialize` request): every later `POST`, `GET` or `DELETE` naming its
+`Mcp-Session-Id` must carry the same token, told by account, token name and
+`TokenID` (`auth.TokenIdentity`). Another account's token, another token of
+the same account, or a same-named token the host tells apart by `TokenID`
+is answered exactly as an unknown session is, `404` with the plain-text body
+`session not found` (not 403, so a token learns nothing about other
+sessions), and the session runs nothing for it; the client initializes a
+new session under its own token. A token revoked or expired mid-session
+fails its next request with `401` before the session is looked up. Register it in Claude Code with
 `claude mcp add --transport http clued-remote https://<host>/mcp --header "Authorization: Bearer <token>" --header "X-Clued-Project: <slug>"`.
 
 ### 7.8 Limits, TLS and logging
