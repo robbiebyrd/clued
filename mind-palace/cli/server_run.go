@@ -97,9 +97,10 @@ type serverRunOptions struct {
 	// redis:// or rediss:// URL, or "memory"; "" (or "off") leaves the
 	// indexer and the graph read routes off. It needs a code store.
 	Graph string
-	// Events receives the code graph indexer's events (plan 0023); nil
-	// publishes none. The server's hub is passed here.
-	Events events.Publisher
+	// Events is the hub the clued server's transports and the code graph
+	// indexer publish into (plan 0023); nil makes runCluedServer create
+	// one. Tests inject their own to subscribe.
+	Events events.Hub
 	// Version is reported by /health and whoami.
 	Version string
 	// Ready, when non-nil, receives the bound address once listening.
@@ -285,6 +286,12 @@ func (a *App) runCluedServer(ctx context.Context, o serverRunOptions) error {
 		}
 	}()
 
+	// One hub for the server's transports and the indexer, so a graph event
+	// reaches the streams of every transport.
+	hub := o.Events
+	if hub == nil {
+		hub = events.NewHub(events.HubOptions{})
+	}
 	var (
 		graphOpts *codeapi.GraphOptions
 		indexer   *codeindex.Service
@@ -295,9 +302,7 @@ func (a *App) runCluedServer(ctx context.Context, o serverRunOptions) error {
 		if err != nil {
 			return a.fail(&service.Error{Kind: service.KindBadRequest, Message: err.Error()})
 		}
-		if o.Events != nil {
-			indexer.SetEvents(o.Events, graphKeyRoute)
-		}
+		indexer.SetEvents(hub, graphKeyRoute)
 		codeStores.onCommit = indexer.Kick
 		graphOpts = &codeapi.GraphOptions{Graphs: graphs, Indexed: func(ctx context.Context, key string) (int64, bool) {
 			cur, _, err := peek.Peek(ctx, key)
@@ -319,6 +324,7 @@ func (a *App) runCluedServer(ctx context.Context, o serverRunOptions) error {
 		ClientConfig: clientConfigFrom(sessionCfg, o.SessionConfig, time.Now()),
 		Code:         codeStores.opener(),
 		Graph:        graphOpts,
+		Events:       hub,
 	})
 	var indexing sync.WaitGroup
 	indexCtx, stopIndexing := context.WithCancel(ctx)
