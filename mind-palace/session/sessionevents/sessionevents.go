@@ -227,7 +227,12 @@ func (s *store) InsertHookEvent(ctx context.Context, ev session.Doc) error {
 		return s.insertContext(ctx, ev)
 	}
 	if name != session.StateChangedEventName && name != session.ModelChangedEventName {
-		return s.Store.InsertHookEvent(ctx, ev)
+		hk := s.newHookEvent(ev)
+		if err := s.Store.InsertHookEvent(ctx, ev); err != nil {
+			return err
+		}
+		s.publishHook(hk)
+		return nil
 	}
 	// Read what is published before the inner call, so a store that keeps
 	// or changes ev cannot affect the event.
@@ -299,14 +304,14 @@ func (s *store) eventTime(v any) time.Time {
 // publish publishes the event now when the session's project is known, and
 // otherwise holds it while the project is resolved. No account, no event.
 func (s *store) publish(account, sessionID, typ string, at time.Time, data any) {
-	if account == "" || sessionID == "" {
-		return
-	}
 	s.publishWith(account, sessionID, held{typ: typ, at: at, data: data})
 }
 
-// publishWith is publish for a prepared event (with its preview and fetch).
+// publishWith is publish for an event that may carry a preview and fetch.
 func (s *store) publishWith(account, sessionID string, h held) {
+	if account == "" || sessionID == "" {
+		return
+	}
 	key := fifoKey{account, sessionID}
 	s.mu.Lock()
 	if slug, ok := s.cache.get(account, sessionID); ok {
