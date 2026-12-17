@@ -1,0 +1,28 @@
+{
+  "specversion": "1.0",
+  "id": "7f3c9a1e-48213",
+  "source": "/projects/github.com__robbiebyrd__clued",
+  "type": "cloud.clued.limits.sampled",
+  "subject": "d5a3e1c6-c003-4f41-88d1-16a26f25255c",
+  "time": "2026-12-17T15:43:04.120Z",
+  "datacontenttype": "application/json",
+  "dataschema": "https://clued.cloud/schemas/events/v1/limits.sampled.json",
+  "cluedseq": 48213,
+  "cluedepoch": "7f3c9a1e",
+  "cluedtopic": "limits",
+  "cluedproject": "github.com__robbiebyrd__clued",
+  "cluedsession": "d5a3e1c6-c003-4f41-88d1-16a26f25255c",
+  "cluedpayload": "full",
+  "data": {
+    "session_id": "d5a3e1c6-c003-4f41-88d1-16a26f25255c",
+    "cwd": "/work/clued",
+    "sampled_at": "2026-12-17T15:43:04.120Z",
+    "hook_event_name": "LimitsSampled",
+    "model": {
+      "id": "claude-sonnet-5-5"
+    },
+    "context_window": {
+      "used_percentage": 12.5
+    }
+  }
+}

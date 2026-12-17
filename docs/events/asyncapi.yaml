@@ -52,6 +52,14 @@ channels:
         $ref: '#/components/messages/session_model_changed'
       session_deleted:
         $ref: '#/components/messages/session_deleted'
+      memory_saved:
+        $ref: '#/components/messages/memory_saved'
+      memory_forgotten:
+        $ref: '#/components/messages/memory_forgotten'
+      limits_sampled:
+        $ref: '#/components/messages/limits_sampled'
+      usage_recorded:
+        $ref: '#/components/messages/usage_recorded'
       context_changed:
         $ref: '#/components/messages/context_changed'
       code_committed:
@@ -221,6 +229,34 @@ components:
       contentType: application/cloudevents+json
       payload:
         $ref: '../../mind-palace/events/schemas/v1/session.deleted.json'
+    memory_saved:
+      name: cloud.clued.memory.saved
+      title: cloud.clued.memory.saved
+      summary: "A memory record was saved: a note, a session summary, a day, recent or archive roll-up, a checkpoint or a digest. Full when small; over 16 KiB the preview carries a 1 KiB excerpt and fetch names search_memory. A record the store drops by hash publishes again (at least once)."
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/memory.saved.json'
+    memory_forgotten:
+      name: cloud.clued.memory.forgotten
+      title: cloud.clued.memory.forgotten
+      summary: "Memory records were deleted (forget_memory); account scope, only when at least one went."
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/memory.forgotten.json'
+    limits_sampled:
+      name: cloud.clued.limits.sampled
+      title: cloud.clued.limits.sampled
+      summary: "The status line sampled the session's context window and usage limits (the stored LimitsSampled record without account_id)."
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/limits.sampled.json'
+    usage_recorded:
+      name: cloud.clued.usage.recorded
+      title: cloud.clued.usage.recorded
+      summary: "Claude Code OpenTelemetry events of a session were stored. A notice per session of the batch: counts are the batch's, not sums; read the totals with get_session_context."
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/usage.recorded.json'
     context_changed:
       name: cloud.clued.context.changed
       title: cloud.clued.context.changed
