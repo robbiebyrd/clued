@@ -1935,6 +1935,17 @@ owner's account and reach only that account.
 | Errors | `ok: false` with `BadRequest` (unknown topic, scope or type, bad `since`, more than 32 topic subscriptions on one connection, topic mode not enabled), `Conflict` (too many resumes pending on the stream), `forbidden` (a project or viewer refused), `StorageError` |
 | Delivery | replies are never dropped: when the client reads slowly the server stops reading its requests; events come from the hub stream, which reports what it drops as `stream.gap`. A stream the hub closes (a reader too far behind) ends the connection with close code 1013 (try again later); reconnect and resume with `since` |
 | Account scope | the shared projects of `projects` are rechecked every 60 s; one the caller lost (or whose namespace changed) is revoked with `stream.revoked {project}`; a project is checked on every round while any subscription holds it, and one the resolver fails to answer for 3 consecutive rounds is revoked too. At most 32 projects per subscribe |
+| Viewer (clued server) | account: the token's `account_id`; project: the socket's project; namespace: that project's key (`NamespaceCtx`). Account scope without `projects` delivers the account's own events of every project; each slug of `projects` is checked like a request to it (slug, the token's `projects`, `NamespaceCtx`), and one that fails refuses the whole subscribe |
+
+**Tickets and cross-origin access** (browsers: a `WebSocket` or `EventSource` cannot set `Authorization`).
+
+| Item | Detail |
+|---|---|
+| `POST /api/v1/events/ticket` | bearer-authenticated; the project from `X-Clued-Project` or `?project=`, checked like a request to it without opening its store (400 `invalid`, 403 `forbidden`, or `NamespaceCtx`'s own error); answers `200 {"ok": true, "result": {"ticket", "expires_at", "project"}}` with `Cache-Control: no-store`; 429 `rate_limited` when the principal already holds 20 live tickets or the server 10 000 |
+| Ticket | 32 random bytes in unpadded base64url, held in memory only and never logged; valid 5 minutes for the principal and the project it was minted for, and reusable within them (several sockets, `EventSource` reconnects); after expiry mint a new one and resume with `since` |
+| `GET /ws?ticket=…`, `GET /api/v1/events?ticket=…` | the ticket stands in for the bearer header; the ticket's project applies, whatever `X-Clued-Project` or `?project=` the request sends; an unknown or expired ticket is 401 `unauthorized` ("unknown or expired ticket"). A `ticket` parameter on any other route or method is no credential (401 without a bearer) |
+| CORS | `POST /api/v1/events/ticket`, its `OPTIONS` preflight (204, `Access-Control-Allow-Methods: POST, OPTIONS`, `Access-Control-Allow-Headers: Authorization, X-Clued-Project, Content-Type`, `Access-Control-Max-Age: 600`) and a ticketed `GET /api/v1/events` answer `Access-Control-Allow-Origin: *`, failures included; never `Access-Control-Allow-Credentials` |
+| WebSocket origin | a ticketed `/ws` upgrade is accepted from any `Origin`; without a ticket the same-host rule of section 7.6 applies, and a foreign `Origin` is 403 |
 
 **`code` and `github` topics** (the clued server's `code.Store` decorator,
 `code/codeevents`, applied to every store `CluedOptions.Code` opens, with

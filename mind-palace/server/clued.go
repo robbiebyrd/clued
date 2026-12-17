@@ -29,6 +29,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/server/projects"
 	"github.com/robbiebyrd/clued/mind-palace/server/sessionapi"
 	"github.com/robbiebyrd/clued/mind-palace/server/storeapi"
+	"github.com/robbiebyrd/clued/mind-palace/server/tickets"
 	"github.com/robbiebyrd/clued/mind-palace/service"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/enrich"
@@ -192,8 +193,20 @@ type CluedOptions struct {
 	// Events is the hub every palace's plan and story events are
 	// republished to (a bridge per palace, routed by namespace and
 	// project). Nil builds events.NewHub(events.HubOptions{}); clued-cloud
-	// passes its own to share it with its other producers.
+	// passes its own to share it with its other producers. The WebSocket's
+	// topic mode delivers from it, to the viewer the clued event resolver
+	// names (the principal's account, the request's project and its key).
 	Events events.Hub
+	// Tickets holds the event tickets minted at tickets.Path, which stand
+	// in for the bearer header on GET PathWS and GET /api/v1/events (a
+	// browser's WebSocket and EventSource cannot set one). Nil builds
+	// tickets.New(tickets.Options{}): 5 minutes, 20 live per principal,
+	// 10 000 in all.
+	Tickets *tickets.Store
+	// EventsRecheck is how often the shared projects of an account-scope
+	// subscription are resolved again (eventstream.DefaultRecheck, 60s,
+	// when zero); one the principal lost is revoked with stream.revoked.
+	EventsRecheck time.Duration
 }
 
 // SemanticOptions configure the search_semantic tool of the clued
@@ -216,10 +229,12 @@ type Clued struct {
 	palaces *Palaces
 	svc     *Server
 	hub     events.Hub
+	tickets *tickets.Store
 }
 
 // NewClued composes the clued server onto one mux: GET /health without
-// authentication, and behind auth.Middleware the whoami route, the session
+// authentication, and behind auth.Middleware the whoami route, the event
+// ticket route (tickets.Path, answering cross-origin), the session
 // transport under sessionapi.Prefix, Claude Code's OTLP/HTTP logs and
 // metrics at otlp.PathLogs and otlp.PathMetrics (stored under the token's
 // account for the sessions it holds), the store transport under
@@ -229,9 +244,13 @@ type Clued struct {
 // RequestProject), the service API under httpapi.Prefix, the WebSocket at
 // PathWS and the MCP endpoint at PathMCP. The MCP endpoint serves the plan
 // and story tools plus the session tools that need no local disk
-// (sessionmcp.Tools.Subset), scoped to the principal's account. Every
-// request is logged once with the principal's name (or "-"), method, path,
-// status and duration.
+// (sessionmcp.Tools.Subset), scoped to the principal's account. The
+// WebSocket's topic mode delivers from Events; GET PathWS and GET
+// /api/v1/events may present a ticket (?ticket=) instead of the bearer
+// header, and are then bound to the ticket's principal and project (see
+// ticketGate). Every request is logged once with the principal's name (or
+// "-"), method, path, status and duration; never its query, so a ticket
+// stays out of the log.
 func NewClued(opts CluedOptions) *Clued {
 	switch {
 	case opts.Tokens == nil:
@@ -262,7 +281,10 @@ func NewClued(opts CluedOptions) *Clued {
 	if opts.Events == nil {
 		opts.Events = events.NewHub(events.HubOptions{})
 	}
-	c := &Clued{opts: opts, palaces: NewPalaces(opts.Config, opts.Open), hub: opts.Events}
+	if opts.Tickets == nil {
+		opts.Tickets = tickets.New(tickets.Options{})
+	}
+	c := &Clued{opts: opts, palaces: NewPalaces(opts.Config, opts.Open), hub: opts.Events, tickets: opts.Tickets}
 	c.palaces.OnOpen(func(key, project string, pal *service.Palace) func() {
 		return events.Bridge(pal.Bus(), c.hub, events.Route{Namespace: key, Project: project})
 	})
@@ -282,12 +304,16 @@ func NewClued(opts CluedOptions) *Clued {
 		Resolve:              c.resolve,
 		MCPTools:             []mcpserver.ToolProvider{sessionTools},
 		MCPExtraInstructions: sessionTools.Instructions(),
+		Hub:                  c.hub,
+		EventResolver:        eventResolver{c},
+		EventRecheck:         opts.EventsRecheck,
 	})
 
 	scoped := withProject(c.svc.Handler)
 	routes := &deviceRoutes{flow: opts.Device, clientConfig: opts.ClientConfig}
 	protected := http.NewServeMux()
 	protected.Handle("GET "+PathWhoami, auth.WhoamiHandlerWith(opts.Version, opts.Assignee))
+	protected.Handle("POST "+tickets.Path, c.mintTicket())
 	routes.protected(protected)
 	protected.Handle(httpapi.Prefix+"/", scoped)
 	protected.Handle(PathWS, scoped)
@@ -381,7 +407,13 @@ func NewClued(opts CluedOptions) *Clued {
 	if opts.Exchange != nil {
 		mux.Handle("POST "+PathTokenExchange, exchangeHandler(opts.Exchange))
 	}
-	mux.Handle("/", auth.Middleware(opts.Tokens)(notePrincipal(protected)))
+	// Every request authenticates with the bearer header through
+	// auth.Middleware, except GET PathWS and GET /api/v1/events carrying a
+	// ticket (ticketGate). The ticket route answers cross-origin.
+	authed := auth.Middleware(opts.Tokens)(notePrincipal(protected))
+	mux.HandleFunc("OPTIONS "+tickets.Path, ticketPreflight)
+	mux.Handle("POST "+tickets.Path, anyOrigin(authed))
+	mux.Handle("/", c.ticketGate(notePrincipal(protected), authed))
 
 	c.Handler = requestLog(opts.Logger, mux)
 	return c
@@ -431,17 +463,25 @@ func (c *Clued) resolve(r *http.Request) (*service.Palace, error) {
 // WebSocket clients of the same key. Errors are those resolve answers
 // with (see CluedOptions.NamespaceCtx); after Close it is ErrPalacesClosed.
 func (c *Clued) Palace(ctx context.Context, p auth.Principal, project string) (*service.Palace, error) {
-	if !projects.ValidSlug(project) {
-		return nil, fmt.Errorf("%w: %q", projects.ErrInvalidProject, project)
-	}
-	if !auth.AllowProject(p, project) {
-		return nil, fmt.Errorf("%w: %q", ErrProjectForbidden, project)
-	}
-	key, err := c.opts.NamespaceCtx(ctx, p, project)
+	key, err := c.projectKey(ctx, p, project)
 	if err != nil {
 		return nil, err
 	}
 	return c.palaces.Get(ctx, key, project)
+}
+
+// projectKey checks that principal p may open the project slug
+// (projects.ValidSlug, else projects.ErrInvalidProject; auth.AllowProject,
+// else ErrProjectForbidden) and maps it to its key with NamespaceCtx (or
+// Namespace), whose error it returns as is.
+func (c *Clued) projectKey(ctx context.Context, p auth.Principal, project string) (string, error) {
+	if !projects.ValidSlug(project) {
+		return "", fmt.Errorf("%w: %q", projects.ErrInvalidProject, project)
+	}
+	if !auth.AllowProject(p, project) {
+		return "", fmt.Errorf("%w: %q", ErrProjectForbidden, project)
+	}
+	return c.opts.NamespaceCtx(ctx, p, project)
 }
 
 // Hub is the hub the palaces' events are published to.

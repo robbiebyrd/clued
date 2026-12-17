@@ -600,6 +600,21 @@ func FromContext(ctx context.Context) (Principal, bool) {
 	return p, ok
 }
 
+type ticketKey struct{}
+
+// WithTicket returns ctx marked as authenticated by an event ticket (see
+// server/tickets) rather than a bearer header. Only the clued server's
+// ticket check sets it; the WebSocket accepts any Origin for such a request.
+func WithTicket(ctx context.Context) context.Context {
+	return context.WithValue(ctx, ticketKey{}, true)
+}
+
+// Ticketed reports whether ctx was marked by WithTicket.
+func Ticketed(ctx context.Context) bool {
+	v, _ := ctx.Value(ticketKey{}).(bool)
+	return v
+}
+
 // Middleware authenticates every request with src. A missing, malformed,
 // unknown or revoked bearer token answers 401 with WWW-Authenticate: Bearer;
 // otherwise the principal is put on the context and next runs.
