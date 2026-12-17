@@ -19,6 +19,11 @@ var (
 	// not hold (the transport's 409 conflict); the client uploads it and
 	// retries.
 	ErrMissingBlob = errors.New("code: missing blob")
+	// ErrGitHubWorktree is a client's write that names a GitHub-backed
+	// worktree (gh_<repository id>; IsGitHubWorktreeID), which only the
+	// GitHub sync writes. The transport answers it 403 forbidden; it is
+	// not ErrInvalid, since the id itself is well formed.
+	ErrGitHubWorktree = errors.New("code: a GitHub-backed worktree is written only by the GitHub sync")
 )
 
 // Store holds the collected code of one namespaced project: blobs shared by
