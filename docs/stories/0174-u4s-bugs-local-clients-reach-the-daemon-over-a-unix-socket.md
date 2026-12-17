@@ -3,11 +3,12 @@ id: 0174-u4s
 title: Local clients reach the daemon over a Unix socket in the owner-only config folder
 purpose: No other local user can stand in for the daemon and receive prompts, tool inputs or event batches.
 type: bugs
-status: in_progress
+status: complete
 priority: "1"
 created: "2026-12-17T21:47:47.382Z"
-updated: "2026-12-17T22:41:22.727Z"
+updated: "2026-12-17T23:41:16.137Z"
 started: "2026-12-17T22:41:22.727Z"
+completed: "2026-12-17T23:41:16.137Z"
 tags:
   - security
   - daemon
@@ -58,9 +59,11 @@ PROTOCOL.md §4 (the daemon), README troubleshooting, CLAUDE.md, docs; /clued-se
 
 ## Acceptance Criteria
 
-- [ ] With the daemon down, a process of the same machine that listens on the daemon's TCP port receives no hook payload and no /publish batch from the hooks or the cli
-- [ ] The socket file is 0600 inside the 0700 config folder, a symlinked or foreign-owned path is refused, and a stale socket of a dead daemon is replaced
-- [ ] Hooks, `hook relay` fallbacks and the WAL keep working; `go test ./plugin/` passes with jq installed
-- [ ] VERIFY: cd mind-palace && go test -race ./...
+- [x] With the daemon down, a process of the same machine that listens on the daemon's TCP port receives no hook payload and no /publish batch from the hooks or the cli
+- [x] The socket file is 0600 inside the 0700 config folder, a symlinked or foreign-owned path is refused, and a stale socket of a dead daemon is replaced
+- [x] Hooks, `hook relay` fallbacks and the WAL keep working; `go test ./plugin/` passes with jq installed
+- [x] VERIFY: cd mind-palace && go test -race ./...
 
 ## Work Log
+
+### 2026-12-17T23:41:15.822Z - Merged into feat/open-event-protocol (6839232) after four review rounds. A test of this story, TestHandlerKeepsCaptureOnTCPWithoutASocket, used the previous subtest's closed store and panicked with MongoDB; d20b121 runs it per store and makes newFixture refuse a missing store. Full gate with MongoDB green on d20b121 (100 packages, plugin tests with jq).
