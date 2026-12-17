@@ -7,7 +7,7 @@ status: in_progress
 priority: "3"
 effort: M
 created: "2026-12-17T16:31:42.920Z"
-updated: "2026-12-17T17:14:10.755Z"
+updated: "2026-12-17T17:32:22.831Z"
 started: "2026-12-17T16:32:00.396Z"
 tags:
   - vscode
@@ -27,7 +27,7 @@ progress:
   "3":
     status: complete
   "4":
-    status: pending
+    status: complete
 ---
 
 # VSCode extension: auto-versioning and Marketplace publishing
@@ -64,7 +64,7 @@ The owner creates the robbiebyrd publisher, adds the trusted publishing policy f
 - [x] The .vsix carries no release tooling (release/, release.config.mjs)
 - [x] VERIFY: cd vscode-extension && npm ci && npm run typecheck && npm test && npm run package
 - [x] VERIFY: cd mind-palace && go test ./plugin/
-- [ ] [MANUAL] The Marketplace publisher and its trusted publishing policy exist
+- [x] [MANUAL] The Marketplace publisher and its trusted publishing policy exist
 - [ ] [MANUAL] The first run on main publishes the extension, commits the release and creates the GitHub release clued-vscode-v<version>, not marked Latest
 
 ## Files
@@ -82,3 +82,5 @@ The owner creates the robbiebyrd publisher, adds the trusted publishing policy f
 ### 2026-12-17T16:31:54.767Z - Built on feat/vscode-extension; dry runs in a scratch clone confirmed every bump rule; waiting on the Marketplace publisher and trusted publishing policy
 
 ### 2026-12-17T17:14:10.754Z - First version decided: 1.0.0 (no baseline tag). PR #73 renamed to feat(vscode): side panel for plans and stories
+
+### 2026-12-17T17:32:22.831Z - Publisher robbiebyrd created and the trusted publishing policy added (robbiebyrd/clued, vscode-extension.yml, no environment)
