@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/code"
+	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/ghapp"
 	"github.com/robbiebyrd/clued/mind-palace/service"
 )
@@ -188,6 +189,15 @@ type Options struct {
 	PollInterval time.Duration
 	// Now is the clock (time.Now when nil).
 	Now func() time.Time
+	// Events publishes the github topic of the open event protocol: each
+	// sync run's lifecycle, the installation events, and (through
+	// codeevents.Wrap over every store Code opens) the commits and the
+	// activity log. Nil, or a nil Route, publishes nothing.
+	Events events.Publisher
+	// Route maps a claimed target and project slug to the shared route
+	// (Namespace and Project) of its events; the host owns the mapping. The
+	// account is never used.
+	Route func(t Target, slug string) events.Route
 	// Logger receives delivery ids and event names only (slog.Default
 	// when nil).
 	Logger *slog.Logger
@@ -213,6 +223,8 @@ type Service struct {
 	Redact RedactPatterns
 	State  StateStore
 
+	events       events.Publisher
+	route        func(Target, string) events.Route
 	maxFileBytes int64
 	lease        time.Duration
 	poll         time.Duration
@@ -237,7 +249,9 @@ func New(opts Options) (*Service, error) {
 		Redact: opts.Redact, State: opts.State,
 		maxFileBytes: opts.MaxFileBytes, lease: opts.Lease, poll: opts.PollInterval,
 		now: opts.Now, log: opts.Logger,
+		events: opts.Events, route: opts.Route,
 	}
+	s.Code = wrapCode(s.Code, s.events, s.route)
 	if s.State == nil {
 		s.State = NewMemState()
 	}

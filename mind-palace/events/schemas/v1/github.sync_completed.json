@@ -1,0 +1,135 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clued.cloud/schemas/events/v1/github.sync_completed.json",
+  "title": "cloud.clued.github.sync_completed",
+  "description": "A GitHub sync run finished; report says what it did.",
+  "type": "object",
+  "properties": {
+    "repo": {
+      "type": "string"
+    },
+    "worktree": {
+      "type": "string"
+    },
+    "ref": {
+      "type": "string"
+    },
+    "run": {
+      "type": "string",
+      "enum": [
+        "code",
+        "docs",
+        "import"
+      ]
+    },
+    "report": {
+      "description": "What the run did; the shape depends on run (code and docs runs; absent for an import).",
+      "anyOf": [
+        {
+          "type": "object",
+          "description": "Code run: changed (paths compared, 0 for a full import) and full (the branch tree was replaced).",
+          "properties": {
+            "changed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "full": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "description": "Docs run: documents created, updated, in conflict, archived and problems found.",
+          "properties": {
+            "created": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "updated": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "conflicts": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "archived": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "problems": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "preview": {
+      "type": "object",
+      "properties": {
+        "fetch": {
+          "type": "object",
+          "properties": {
+            "rest": {
+              "type": "string"
+            },
+            "mcp": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tool"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "notice": {
+      "type": "object",
+      "properties": {
+        "subject": {
+          "type": "string"
+        },
+        "fetch": {
+          "type": "object",
+          "properties": {
+            "rest": {
+              "type": "string"
+            },
+            "mcp": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tool"
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "repo",
+    "worktree",
+    "ref",
+    "run"
+  ]
+}
