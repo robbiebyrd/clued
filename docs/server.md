@@ -902,6 +902,15 @@ which in remote mode reads through the same server. The plan and story
 resources (`plan://<id>`, `story://<id>`) and the `watch` tool work over the
 endpoint as well, so a client gets change notifications for its project.
 
+An MCP session belongs to the token that started it. Each later request on
+the session (its `Mcp-Session-Id`) must carry that same token: a request
+with another token, even another token of the same account, gets `404
+session not found`, the answer for a session that does not exist, and runs
+no tool. A client that switches tokens (a rotated or re-issued token)
+therefore starts a new session, which MCP clients do on their own when told
+404. A token revoked while its session is open fails its next request with
+`401`, and its open `watch` calls end within the event recheck period.
+
 The same header selects the project for the service API under `/api/v1`
 (`GET /api/v1/plans`, `/api/v1/stories`, …) and the WebSocket at `/ws`; a
 request without it is `400 invalid`, one for a project outside the token's
