@@ -60,6 +60,8 @@ channels:
         $ref: '#/components/messages/limits_sampled'
       usage_recorded:
         $ref: '#/components/messages/usage_recorded'
+      context_changed:
+        $ref: '#/components/messages/context_changed'
       code_committed:
         $ref: '#/components/messages/code_committed'
       code_worktree_updated:
@@ -255,6 +257,13 @@ components:
       contentType: application/cloudevents+json
       payload:
         $ref: '../../mind-palace/events/schemas/v1/usage.recorded.json'
+    context_changed:
+      name: cloud.clued.context.changed
+      title: cloud.clued.context.changed
+      summary: The changed sections of a session's context snapshot.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/context.changed.json'
     graph_index_started:
       name: cloud.clued.graph.index_started
       title: cloud.clued.graph.index_started

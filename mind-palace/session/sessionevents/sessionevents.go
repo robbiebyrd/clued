@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/collect/snapshot"
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/server/projects"
 	"github.com/robbiebyrd/clued/mind-palace/session"
@@ -114,6 +115,10 @@ type store struct {
 	mu    sync.Mutex
 	cache *slugCache
 	fifos map[fifoKey]*fifo
+
+	// ctxSeen is the comparison state of context.changed; it has its own
+	// mutex.
+	ctxSeen *contextLRU
 }
 
 // Wrap returns inner with session lifecycle events published to p. A nil p
@@ -132,6 +137,8 @@ func Wrap(inner session.Store, p events.Publisher, o Options) session.Store {
 		cancel: cancel,
 		cache:  newSlugCache(o.ProjectCache),
 		fifos:  map[fifoKey]*fifo{},
+
+		ctxSeen: newContextLRU(maxContextEntries),
 	}
 }
 
@@ -215,6 +222,9 @@ func (s *store) InsertHookEvent(ctx context.Context, ev session.Doc) error {
 	name, _ := ev["hook_event_name"].(string)
 	if name == session.MemoryEventName || name == session.LimitsEventName {
 		return s.insertDerived(ctx, name, ev)
+	}
+	if name == snapshot.EventName {
+		return s.insertContext(ctx, ev)
 	}
 	if name != session.StateChangedEventName && name != session.ModelChangedEventName {
 		return s.Store.InsertHookEvent(ctx, ev)
