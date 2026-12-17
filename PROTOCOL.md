@@ -1916,9 +1916,14 @@ its route (another route's, or a malformed one, is 400 `invalid`).
 
 ### 7.15 Events
 
-The open event protocol: CloudEvents 1.0 envelopes from the process-wide
-event hub. This section lists the WebSocket topic mode of `/ws`; the other
-transports add their rows here.
+The open event protocol (CloudEvents 1.0; plan 0023). Every type below is
+`cloud.clued.<topic>.<name>`, has a JSON Schema in
+`mind-palace/events/schemas/v1/` and a message in `docs/events/asyncapi.yaml`,
+and is published only after the write it reports succeeded. Shared types are
+routed by namespace and project (no account); owner-private ones carry the
+owner's account and reach only that account.
+
+**WebSocket topic mode** (`/ws`; the other transports add their rows here).
 
 | Item | Detail |
 |---|---|
@@ -1930,6 +1935,33 @@ transports add their rows here.
 | Errors | `ok: false` with `BadRequest` (unknown topic, scope or type, bad `since`, more than 32 topic subscriptions on one connection, topic mode not enabled), `Conflict` (too many resumes pending on the stream), `forbidden` (a project or viewer refused), `StorageError` |
 | Delivery | replies are never dropped: when the client reads slowly the server stops reading its requests; events come from the hub stream, which reports what it drops as `stream.gap`. A stream the hub closes (a reader too far behind) ends the connection with close code 1013 (try again later); reconnect and resume with `since` |
 | Account scope | the shared projects of `projects` are rechecked every 60 s; one the caller lost (or whose namespace changed) is revoked with `stream.revoked {project}`; a project is checked on every round while any subscription holds it, and one the resolver fails to answer for 3 consecutive rounds is revoked too. At most 32 projects per subscribe |
+
+**`code` and `github` topics** (the clued server's `code.Store` decorator,
+`code/codeevents`, applied to every store `CluedOptions.Code` opens, with
+`cluedproject` the request's project slug). A worktree with an owner is
+private to it whatever its id; an ownerless worktree that is not GitHub-backed
+publishes nothing.
+
+| Type | When | `data` | Visible to |
+|---|---|---|---|
+| `code.committed` | `Commit` | `worktree`, `ref`, `seq`, `session_id`, `upserts`, `deletes`, `full`, `paths` (repository-relative, at most 100), `truncated` | the worktree's owner; a GitHub-backed worktree's commit (`gh_` id, no owner) is shared with the project and carries counts only (no `paths`, no `session_id`) |
+| `code.worktree_updated` | `PutWorktree` | `worktree`, `source`, `default_branch`, `refs` | the owner (shared for a GitHub-backed worktree) |
+| `code.worktree_removed` | `RemoveWorktree` | `worktree` | the owner (shared for a GitHub-backed worktree) |
+| `code.ref_removed` | `RemoveRef` | `worktree`, `ref` | the owner (shared for a GitHub-backed worktree) |
+| `github.activity` | one per entry of `AppendEvents` | `kind` (the entry's kind) and the entry's allow-listed fields: `delivery`, `worktree`, `repo`, `ref`, `commit`, `before`, `commits`, `forced`, `actor`, `pr`, `base_ref`, `base_commit`, `merged`, `merge_commit`, `name`, `status`, `conclusion`, `url`, `doc_kind`, `doc_id`, `path`, `action`, `problems` (empty ones left out) | the project (shared) |
+
+**`graph` topic** (the code graph indexer, `codeindex.Service`; set
+`codeindex.Options.Events` and `Route`, which `server run --graph` does with
+the server's hub). A run whose lease finds no change publishes nothing.
+
+| Type | Data | Published |
+|---|---|---|
+| `graph.index_started` | `layer` (`*`), `pending` (changes past the cursor, at most 10 000) | a consumer run took the lease and has work |
+| `graph.index_progress` | `layer`, `applied` (changes consumed this run), `pending` (left) | after a batch wrote the layer; at most once per second per project and layer |
+| `graph.index_completed` | `layer` (`*`), `cursor`, `files` (files written), `duration_ms` | the run succeeded |
+| `graph.index_failed` | `layer` (`*`), `error` (a code: `graph_unavailable`, `store_unavailable`, `parse_failed`, `lease_lost` or `internal`; never the error text, which stays in the server log), `retry_in_ms` (the run loop's back-off, 0 for a `Sync`) | the run failed; a lease held elsewhere or a shutdown does not count |
+| `graph.rebuilt` | `project`, `seq`, `changes`, `layers`, `files` (the rebuild result) | `Rebuild` finished |
+| `graph.checked` | `ok` (false), `mismatched_layers`, `repaired` | a check found a mismatch, or repaired one; a clean or behind check publishes nothing |
 
 ## 8. The remote client
 

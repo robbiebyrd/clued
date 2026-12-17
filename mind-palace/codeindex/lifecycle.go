@@ -333,6 +333,7 @@ func (s *Service) Rebuild(ctx context.Context, project string) (RebuildResult, e
 	for _, l := range next.Layers {
 		res.Files += len(l.Files)
 	}
+	s.publishRebuilt(res)
 	return res, nil
 }
 
@@ -359,6 +360,7 @@ func (s *Service) Purge(ctx context.Context, project string) error {
 	if err := s.opts.Cursors.Delete(t.ctx, project); err != nil {
 		return fmt.Errorf("codeindex: delete cursor of %s: %w", project, err)
 	}
+	s.forgetProgress(project)
 	return nil
 }
 
@@ -429,7 +431,11 @@ func (s *Service) Check(ctx context.Context, project string, repair bool) (Check
 		return rep, err
 	}
 	rep.Layers, rep.Consistent = compareLayers(want, have)
-	if rep.Consistent || !repair {
+	if rep.Consistent {
+		return rep, nil
+	}
+	if !repair {
+		s.publishChecked(rep)
 		return rep, nil
 	}
 	if err := s.write(t.ctx, Batch{Project: project, Code: t.store, Graph: g, Prev: have, Plan: want, Delta: Diff(have, want)}); err != nil {
@@ -439,6 +445,7 @@ func (s *Service) Check(ctx context.Context, project string, repair bool) (Check
 		return rep, err
 	}
 	rep.Repaired = true
+	s.publishChecked(rep)
 	return rep, nil
 }
 

@@ -25,6 +25,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/code"
 	"github.com/robbiebyrd/clued/mind-palace/codegraph"
 	"github.com/robbiebyrd/clued/mind-palace/codeparse"
+	"github.com/robbiebyrd/clued/mind-palace/events"
 )
 
 // Defaults for Options.
@@ -136,8 +137,21 @@ type Options struct {
 	Holder string
 	// Logger receives failures; nil means slog.Default().
 	Logger *slog.Logger
-	// Now returns the current time; nil means time.Now.
+	// Now returns the current time; nil means time.Now. It also times the
+	// progress events' throttle.
 	Now func() time.Time
+	// Events receives the indexing events (plan 0023, graph topic); nil
+	// publishes nothing. Publish never blocks and a failed publish cannot
+	// fail the indexer.
+	Events events.Publisher
+	// Route says who may see a project's events (project is the namespaced
+	// key the indexer works on); nil with Events set routes by namespace
+	// alone. Events are shared: leave Account empty. The key is whatever
+	// the host's namespacing made of the project slug and cannot be parsed
+	// back into it in general, so a host whose keys differ from the slug
+	// (Clued Cloud) must supply Route; the open-source server's key is the
+	// slug.
+	Route func(project string) events.Route
 }
 
 // Service is the indexer. It is safe for concurrent use.
@@ -150,6 +164,9 @@ type Service struct {
 	busy    map[string]bool
 	backoff map[string]backoffState
 	kick    chan string
+	// progress is when a progress event last went out, per project and
+	// layer (events.go).
+	progress map[string]time.Time
 }
 
 type backoffState struct {
@@ -199,7 +216,7 @@ func New(opts Options) (*Service, error) {
 		opts.Now = time.Now
 	}
 	s := &Service{opts: opts, cache: opts.Cache, log: opts.Logger,
-		busy: map[string]bool{}, backoff: map[string]backoffState{}, kick: make(chan string, 64)}
+		busy: map[string]bool{}, backoff: map[string]backoffState{}, progress: map[string]time.Time{}, kick: make(chan string, 64)}
 	if s.cache == nil {
 		s.cache = codeparse.NewMemoryCache(DefaultCacheSize)
 	}
@@ -247,19 +264,21 @@ type Result struct {
 // Sync indexes project until it reaches the end of its change log, under
 // the project's lease (ErrLeased when another worker holds it).
 func (s *Service) Sync(ctx context.Context, project string) (Result, error) {
-	return s.turn(ctx, project, 0)
+	return s.turn(ctx, project, 0, false)
 }
 
 // turn takes the project's lease and runs up to maxBatches batches (no
 // bound when 0). The lease is kept alive while a batch runs (begin): the
 // first batch of a large project parses its whole base tree, which outlives
 // one lease period, and the cursor is saved only after it.
-func (s *Service) turn(ctx context.Context, project string, maxBatches int) (res Result, err error) {
+func (s *Service) turn(ctx context.Context, project string, maxBatches int, retrying bool) (res Result, err error) {
 	t, err := s.begin(ctx, project)
 	if err != nil {
 		return Result{}, err
 	}
 	defer t.end()
+	run := s.newRun(project, retrying)
+	defer func() { run.finish(&res, err) }()
 	defer func() {
 		// A lease lost while the turn ran cancelled its context; report the
 		// loss on every path: in place of the cancellation the batch failed
@@ -296,6 +315,7 @@ func (s *Service) turn(ctx context.Context, project string, maxBatches int) (res
 				return res, err
 			}
 		}
+		run.began(ctx, store, cur.Seq, len(changes))
 		touched := map[TreeKey]bool{}
 		for _, ch := range changes {
 			for _, k := range consume(state, ch) {
@@ -309,7 +329,8 @@ func (s *Service) turn(ctx context.Context, project string, maxBatches int) (res
 		if err != nil {
 			return res, err
 		}
-		if err := s.write(ctx, Batch{Project: project, Code: store, Graph: g, Prev: prev, Plan: next, Delta: Diff(prev, next)}); err != nil {
+		b := Batch{Project: project, Code: store, Graph: g, Prev: prev, Plan: next, Delta: Diff(prev, next)}
+		if err := s.write(ctx, b); err != nil {
 			return res, err
 		}
 		cur.Seq = changes[len(changes)-1].Seq
@@ -317,6 +338,7 @@ func (s *Service) turn(ctx context.Context, project string, maxBatches int) (res
 		if err := t.save(cur); err != nil {
 			return res, err
 		}
+		run.batch(len(changes), b)
 		prev = next
 		res.Seq = cur.Seq
 		res.Changes += len(changes)
@@ -562,7 +584,7 @@ func (s *Service) unclaim(p string) {
 
 // work runs one turn on p and records its outcome.
 func (s *Service) work(ctx context.Context, p string) {
-	res, err := s.turn(ctx, p, s.opts.MaxBatches)
+	res, err := s.turn(ctx, p, s.opts.MaxBatches, true)
 	s.mu.Lock()
 	delete(s.busy, p)
 	switch {
@@ -571,7 +593,7 @@ func (s *Service) work(ctx context.Context, p string) {
 	case ctx.Err() != nil:
 	default:
 		b := s.backoff[p]
-		b.wait = min(max(b.wait*2, s.opts.Interval), s.opts.MaxBackoff)
+		b.wait = s.nextWait(b.wait)
 		b.until = s.opts.Now().Add(b.wait)
 		s.backoff[p] = b
 	}
