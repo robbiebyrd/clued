@@ -1096,6 +1096,10 @@ passes and returns the events seen:
 All parameters are optional; `timeoutSeconds` defaults to 30 and is capped
 at 600. `plans` and `stories` are shortcuts for `kind` plus `ids`.
 
+With `topics` (plus `types`, `subjects`, `scope`, `projects` and `since`) the
+call is the open event protocol's long-poll instead and returns CloudEvents;
+see "MCP `watch` topic mode" in 7.15. Without `topics` nothing changes.
+
 Resources: every document is `plan://<id>` and `story://<id>` as Markdown
 with YAML front matter (`text/markdown`), and `plan://<id>/json`,
 `story://<id>/json` as `{"kind", "path", "frontMatter", "content"}`
@@ -2092,6 +2096,51 @@ after the inner write succeeded. The subject is the session id, else the `cwd`.
 | Type | Data | Published |
 |---|---|---|
 | `context.changed` | `session_id` (when known), `cwd`, `initial` (no earlier snapshot was held), `changed` and `removed` (section names), `sections` (name to `{body, truncated}` for the changed ones only; a body is cut at 4 KiB on a rune boundary) | a `ContextCollected` event whose sections differ from the last snapshot, or the first one; an identical snapshot publishes nothing |
+
+**`transcript` topic** (high volume: delivered only when a subscription names
+`transcript`, `topics: ["*"]` excludes it; the same `session.Store` decorator,
+`session/sessionevents/transcript.go`). Events are published after the inner write
+succeeded, from the values the inner store received (already redacted), routed by
+the account of the record; a record with no account publishes nothing. Delivery is at
+least once: re-sent lines publish again. The daemon's tailer writes one line per call,
+so lines are coalesced per (account, session): a batch goes out when 250 ms passed
+since its first line, at 50 lines, when another call's lines would exceed the 8 KiB
+excerpt budget, when 4 096 sessions have a pending batch (the oldest goes first), or
+when the store is closed.
+
+| Type | Data | Published |
+|---|---|---|
+| `transcript.lines_appended` | `session_id`, `from_seq`, `to_seq`, `count`, `lines` (`[{seq, type, excerpt}]`, the excerpt is the first 512 characters of the line's text; lines are listed until 8 KiB of excerpts, then `truncated` is `true` and the rest are counted only) and `truncated`; over 16 KiB a preview without `lines`; `fetch` `{rest:"POST /api/v1/session/transcript-lines/query", mcp:{tool:"get_lines", args:{session_id, from_seq, to_seq}}}` | `UpsertTranscriptLines`, coalesced as above |
+| `transcript.subagent_lines_appended` | `session_id`, `subagent_id`, `seq` | `UpsertSubagentLine` |
+| `transcript.blob_stored` | `session_id`, `path` (`<blob_type>/<name>`) | `UpsertBlob` |
+
+**MCP `watch` topic mode.** The `watch` tool (section 5) takes the selector of
+a WebSocket subscribe, `topics`, `types`, `subjects`, `scope`
+(`project` default, or `account`) and `projects` (at most 32), and `since`:
+the string `<epoch>:<seq>` or the object `{"epoch", "seq"}` that `next`
+returns. A call with `topics` opens a stream for its viewer, resumes it from
+`since` (from now when absent), collects events until `timeoutSeconds`
+(default 30, max 600) and closes the stream; after the first event it waits
+100 ms more for the ones that arrived with it, and it returns at most 500.
+The result (inside the usual `{"ok": true, "result": ...}` envelope):
+
+```json
+{"events": [ /* CloudEvents, oldest first */ ], "next": {"epoch": "…", "seq": 42}, "timedOut": false}
+```
+
+`next` is the position after the last event delivered, to pass as `since` to
+the next call; events beyond the 500 stay in the ring for it, so successive
+calls lose nothing and repeat nothing. Control events do not move `next`:
+`stream.gap` (reason `restart`, `too_old` or `invalid` for a `since` the ring
+cannot serve; the selector then continues live from now, and `next` is that
+position) and `stream.revoked` are returned in `events`; `stream.resumed` is
+not. `timedOut` is true when `events` is empty. The viewer is the principal
+of the request and its `X-Clued-Project` header (the project the endpoint
+serves), checked as for the WebSocket; account scope follows the same access
+rules. Errors are tool errors: `BadRequest` for a bad selector, `since` or
+more than 32 projects, or when the server has no event hub; `forbidden` for a
+refused viewer or project; `StorageError` otherwise. `mind-palace mcp` (stdio)
+serves topic mode for the `plan`, `story` and `template` topics of its palace.
 
 ## 8. The remote client
 

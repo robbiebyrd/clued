@@ -1223,7 +1223,10 @@ func (a *App) mcpCmd() *cobra.Command {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			tools, instructions := a.sessionToolProviders(noSessionTools)
-			srv := mcpserver.New(a.palace, a.regs, &mcpserver.Options{ToolPrefix: prefix, Tools: tools, ExtraInstructions: instructions, Tier: tier})
+			// Topic mode of watch: a single-tenant hub fed by this palace.
+			hub := events.NewHub(events.HubOptions{SingleTenant: true})
+			defer events.Bridge(a.palace.Bus(), hub, events.Route{})()
+			srv := mcpserver.New(a.palace, a.regs, &mcpserver.Options{ToolPrefix: prefix, Tools: tools, ExtraInstructions: instructions, Tier: tier, Hub: hub})
 			defer srv.Close()
 			if err := srv.MCP.Run(ctx, stdioTransport()); err != nil && !errors.Is(err, context.Canceled) {
 				return a.fail(&service.Error{Kind: service.KindStorage, Message: err.Error()})
