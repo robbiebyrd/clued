@@ -88,14 +88,16 @@ func Run(t testing.TB, tg Target) {
 //     transport and expects session.updated on the bearer socket;
 //   - resumes a new socket from just before story.created and expects the
 //     replayed event and stream.resumed;
-//   - with OtherToken, listens on that account's socket (account scope)
-//     and fails on any event of the session;
-//   - deletes the story and the session and expects story.deleted and
+//   - with OtherToken, listens on that account's socket (account scope),
+//     creates a session of that account and expects its session.updated
+//     there (so a socket that delivers nothing fails), and fails on any
+//     event of the first session up to and after its session.deleted;
+//   - deletes the story and the sessions and expects story.deleted and
 //     session.deleted.
 //
 // Every frame must pass events.ValidateEvent (check "schema") and the
 // cluedseq of each stream's hub events must strictly increase ("seq").
-// The story and session it creates are deleted at the end.
+// The story and sessions it creates are deleted at the end.
 func Check(ctx context.Context, tg Target) []Failure {
 	c := &checker{tg: tg, base: strings.TrimRight(tg.BaseURL, "/"), client: tg.HTTPClient}
 	c.addSecret(tg.Token)
@@ -137,7 +139,13 @@ func Check(ctx context.Context, tg Target) []Failure {
 	}
 
 	storyID := c.createStory(ctx)
-	sessionID := c.createSession(ctx)
+	sessionID := c.createSession(ctx, "session", tg.Token)
+	// The positive control: the other account's own session reaches its
+	// socket, so a socket that delivers nothing cannot pass for isolated.
+	var otherSession string
+	if other != nil {
+		otherSession = c.createSession(ctx, "isolation", tg.OtherToken)
+	}
 
 	var created event
 	if storyID != "" {
@@ -162,6 +170,24 @@ func Check(ctx context.Context, tg Target) []Failure {
 	if created.Seq > 0 {
 		c.checkResume(ctx, created)
 	}
+	if other != nil && otherSession != "" {
+		other.expectAs(ctx, "isolation", "session.updated of its own session "+otherSession, func(e event) bool {
+			return e.Type == events.TypePrefix+"session.updated" && e.Subject == otherSession
+		})
+	}
+
+	if storyID != "" && c.deleteStory(ctx, storyID) && live != nil {
+		live.expect(ctx, "story.deleted of "+storyID, func(e event) bool {
+			return e.Type == events.TypePrefix+"story.deleted" && e.Subject == storyID
+		})
+	}
+	if sessionID != "" && c.deleteSession(ctx, "session", tg.Token, sessionID) && live != nil {
+		live.expect(ctx, "session.deleted of "+sessionID, func(e event) bool {
+			return e.Type == events.TypePrefix+"session.deleted" && e.Subject == sessionID
+		})
+	}
+	// Isolation: listened to through session.deleted, nothing of the
+	// session reached the other account's socket.
 	if other != nil && sessionID != "" {
 		select {
 		case <-time.After(quiet):
@@ -171,16 +197,8 @@ func Check(ctx context.Context, tg Target) []Failure {
 			c.fail("isolation", "another account's stream received %s of session %s", e.Type, sessionID)
 		}
 	}
-
-	if storyID != "" && c.deleteStory(ctx, storyID) && live != nil {
-		live.expect(ctx, "story.deleted of "+storyID, func(e event) bool {
-			return e.Type == events.TypePrefix+"story.deleted" && e.Subject == storyID
-		})
-	}
-	if sessionID != "" && c.deleteSession(ctx, sessionID) && live != nil {
-		live.expect(ctx, "session.deleted of "+sessionID, func(e event) bool {
-			return e.Type == events.TypePrefix+"session.deleted" && e.Subject == sessionID
-		})
+	if otherSession != "" {
+		c.deleteSession(ctx, "isolation", tg.OtherToken, otherSession)
 	}
 	c.closeAll()
 	c.mu.Lock()
@@ -312,7 +330,12 @@ func (c *checker) call(ctx context.Context, method, path, token, origin string, 
 // callOK is call expecting want and an ok envelope; it records a failure
 // under check otherwise.
 func (c *checker) callOK(ctx context.Context, check, method, path string, want int, body any) (json.RawMessage, bool) {
-	status, _, raw, err := c.call(ctx, method, path, c.tg.Token, "", nil, body)
+	return c.callOKAs(ctx, check, c.tg.Token, method, path, want, body)
+}
+
+// callOKAs is callOK with token.
+func (c *checker) callOKAs(ctx context.Context, check, token, method, path string, want int, body any) (json.RawMessage, bool) {
+	status, _, raw, err := c.call(ctx, method, path, token, "", nil, body)
 	if err != nil {
 		c.fail(check, "%s %s: %v", method, path, bare(err))
 		return nil, false
@@ -442,25 +465,27 @@ func (c *checker) deleteStory(ctx context.Context, id string) bool {
 	return ok
 }
 
-func (c *checker) createSession(ctx context.Context) string {
+// createSession creates a session with token (failures under check) and
+// sets its title, so a session.updated follows; "" when it failed.
+func (c *checker) createSession(ctx context.Context, check, token string) string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
 	id := "conformance-" + hex.EncodeToString(b[:])
 	sess := map[string]any{"session_id": id, "project_slug": c.tg.Project, "cwd": "/clued-events-conformance",
 		"last_seen": time.Now().UTC().Format(time.RFC3339)}
-	if _, ok := c.callOK(ctx, "session", http.MethodPut, "/api/v1/session/sessions", http.StatusOK, sess); !ok {
+	if _, ok := c.callOKAs(ctx, check, token, http.MethodPut, "/api/v1/session/sessions", http.StatusOK, sess); !ok {
 		return ""
 	}
 	meta := map[string]any{"fields": map[string]any{"title": "clued events conformance"}}
-	if _, ok := c.callOK(ctx, "session", http.MethodPost, "/api/v1/session/sessions/"+id+"/meta", http.StatusOK, meta); !ok {
-		c.deleteSession(ctx, id)
+	if _, ok := c.callOKAs(ctx, check, token, http.MethodPost, "/api/v1/session/sessions/"+id+"/meta", http.StatusOK, meta); !ok {
+		c.deleteSession(ctx, check, token, id)
 		return ""
 	}
 	return id
 }
 
-func (c *checker) deleteSession(ctx context.Context, id string) bool {
-	_, ok := c.callOK(ctx, "session", http.MethodPost, "/api/v1/session/sessions/delete", http.StatusOK, map[string]any{"sessionIds": []string{id}})
+func (c *checker) deleteSession(ctx context.Context, check, token, id string) bool {
+	_, ok := c.callOKAs(ctx, check, token, http.MethodPost, "/api/v1/session/sessions/delete", http.StatusOK, map[string]any{"sessionIds": []string{id}})
 	return ok
 }
 

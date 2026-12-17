@@ -249,8 +249,9 @@ against a server: the catalogue and schema routes, a ticket from a foreign
 origin, story.created on a bearer and a ticketed WebSocket and SSE stream,
 session.updated, every frame against its JSON Schema, increasing cluedseq,
 resume with stream.resumed, and with --other-token (a token of another
-account allowed the project) that none of the token's account events reach
-it. It creates one story and one session in the project and deletes both.
+account allowed the project) that its own session's events reach it and
+none of the token's account events do. It creates one story and one session
+in the project (and one session of the other account) and deletes them.
 It prints {"ok", "result": {"url", "project", "failures": [{"check",
 "detail"}]}} and exits 1 when anything failed. The tokens are never printed.`,
 		Args: cobra.NoArgs,

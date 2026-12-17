@@ -181,6 +181,25 @@ func (er eventResolver) Shared(ctx context.Context, projects []string) (map[stri
 	return out, nil
 }
 
+// Refresh implements eventstream.Refresher: the principal on ctx as its
+// token stands now (auth.Checker.Current, when the token source is one), or
+// false when the token is gone. Without a Checker the principal is kept.
+func (er eventResolver) Refresh(ctx context.Context) (context.Context, bool) {
+	p, ok := auth.FromContext(ctx)
+	if !ok {
+		return ctx, false
+	}
+	checker, ok := er.c.opts.Tokens.(auth.Checker)
+	if !ok {
+		return ctx, true
+	}
+	cur, ok := checker.Current(p)
+	if !ok {
+		return ctx, false
+	}
+	return auth.WithPrincipal(ctx, cur), true
+}
+
 func hasTicketProject(ctx context.Context) bool {
 	_, ok := ticketProject(ctx)
 	return ok

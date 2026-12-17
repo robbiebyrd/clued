@@ -57,7 +57,9 @@ mind-palace server run --addr 0.0.0.0:8443 \
 ```
 
 `run` prints `clued server listening on https://0.0.0.0:8443` and serves until
-SIGINT or SIGTERM, when it drains in-flight requests for up to 10 s. Each flag
+SIGINT or SIGTERM, when it ends the open event streams (WebSockets, SSE,
+MCP `watch` calls; clients reconnect and resume) and drains other in-flight
+requests for up to 10 s. Each flag
 falls back to an environment variable, so a service unit or a container can
 be configured without arguments:
 
@@ -370,7 +372,10 @@ server's session config to the machine. The routes behind this are in
   request for a project outside the list is `403 forbidden`; `grant` adds
   projects to an existing token without minting a new one.
 - **Revocation.** `revoke` marks the entry; the next request with that token
-  is `401`. On the client, every relay logs the 401 to `relay.log` and buffers
+  is `401`, and an event stream it opened (WebSocket topic mode, SSE, MCP
+  `watch`, tickets included) ends within 60 s. A token that loses projects
+  loses their events on its open streams within 60 s too
+  (`stream.revoked {project}` for each). On the client, every relay logs the 401 to `relay.log` and buffers
   its event in the WAL, and the next session start reports the rejected token
   through `check-setup`; nothing is lost once a new token is written.
 - `GET /api/v1/whoami` returns the principal of the presented token with its
@@ -911,7 +916,11 @@ and usage, collected code, the code graph and the GitHub sync. A client
 follows them over the WebSocket (`/ws`, subprotocol `clued.events.v1`, a
 `subscribe` with `topics`), over SSE (`GET /api/v1/events?topics=…`) or with
 the MCP `watch` tool, and resumes after a reconnect from the last
-`(cluedepoch, cluedseq)` it saw. From a shell:
+`(cluedepoch, cluedseq)` it saw. That position is per subscription: on a
+WebSocket carrying several, each resumed subscription replays after the one
+before it, so `cluedseq` can go down between frames; resume them all from
+the lowest position each one's `stream.resumed` has not yet confirmed, or
+keep one position per subscription (PROTOCOL.md §7.15). From a shell:
 
 ```bash
 mind-palace events tail --topics session,story      # one CloudEvent JSON per line, until ^C
@@ -921,8 +930,8 @@ mind-palace events conformance --url https://clued.example.com --token <token> \
 
 `events tail` uses the server and token of this machine's `config.json` and
 the repository's project; `events conformance` checks a server against the
-protocol (it creates and deletes one story and one session) and exits 1 on
-any failure.
+protocol (it creates and deletes one story and one session, and with
+`--other-token` one session of that account) and exits 1 on any failure.
 
 A browser page cannot set `Authorization` on a `WebSocket` or an
 `EventSource`. It mints a ticket with its token, `POST

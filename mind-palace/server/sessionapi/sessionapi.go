@@ -96,6 +96,12 @@ const (
 	KindStore        = "store"
 )
 
+// ReplayHeader marks a write as a replay of history (session.WithReplay):
+// remotesession sends it, "1" exactly, for a write made under the mark, and
+// the handler puts the mark back on the write's context. Any other value is
+// 400 invalid.
+const ReplayHeader = "X-Clued-Replay"
+
 // Options configures the handler.
 type Options struct {
 	// Account resolves the principal's account for a request. A nil func or
@@ -174,7 +180,16 @@ func Handler(store session.Store, opts Options) http.Handler {
 			invalid(w, fmt.Sprintf("path %q is not clean", r.URL.Path))
 			return
 		}
-		mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), accountKey{}, account)))
+		ctx := context.WithValue(r.Context(), accountKey{}, account)
+		switch v := r.Header.Values(ReplayHeader); {
+		case len(v) == 0:
+		case len(v) == 1 && v[0] == "1":
+			ctx = session.WithReplay(ctx)
+		default:
+			invalid(w, ReplayHeader+` must be "1" when present`)
+			return
+		}
+		mux.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 

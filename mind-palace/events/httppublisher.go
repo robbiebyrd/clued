@@ -96,6 +96,14 @@ type HTTPPublisherOptions struct {
 	Client *http.Client
 	// QueueLen caps the queue of events waiting to be posted (256).
 	QueueLen int
+	// Token, when set, is the bearer each post sends, read when the post
+	// is made (the daemon's publish-only token). When it reports none the
+	// publisher fails closed: nothing is posted and the batch counts as
+	// failed, unless SendWithoutToken is set. The token is never logged.
+	Token func() (string, bool)
+	// SendWithoutToken posts a batch with no bearer when Token reports none.
+	// An explicit opt-in for tests; never the default.
+	SendWithoutToken bool
 }
 
 // HTTPPublisherStats are an HTTPPublisher's counters: Sent counts the events
@@ -115,7 +123,10 @@ type HTTPPublisherStats struct {
 type HTTPPublisher struct {
 	url    string
 	client *http.Client
-	q      chan CloudEvent
+	token  func() (string, bool)
+	// bare posts without a bearer when token reports none (opt-in).
+	bare bool
+	q    chan CloudEvent
 
 	closed    atomic.Bool
 	stop      chan struct{}
@@ -140,6 +151,8 @@ func NewHTTPPublisher(url string, o HTTPPublisherOptions) *HTTPPublisher {
 	p := &HTTPPublisher{
 		url:    url,
 		client: o.Client,
+		token:  o.Token,
+		bare:   o.SendWithoutToken,
 		q:      make(chan CloudEvent, o.QueueLen),
 		stop:   make(chan struct{}),
 		done:   make(chan struct{}),
@@ -250,6 +263,18 @@ func (p *HTTPPublisher) post(batch []json.RawMessage) {
 		p.dropped.Add(n)
 		return
 	}
+	var bearer string
+	if p.token != nil {
+		tok, ok := p.token()
+		switch {
+		case ok:
+			bearer = "Bearer " + tok
+		case !p.bare:
+			// Fail closed: no token, no post.
+			p.failed.Add(n)
+			return
+		}
+	}
 	var body bytes.Buffer
 	body.WriteString(`{"events":[`)
 	for i, raw := range batch {
@@ -265,6 +290,9 @@ func (p *HTTPPublisher) post(batch []json.RawMessage) {
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if bearer != "" {
+		req.Header.Set("Authorization", bearer)
+	}
 	res, err := p.client.Do(req)
 	if err != nil {
 		if p.ctx.Err() != nil {

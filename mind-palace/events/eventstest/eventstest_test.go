@@ -30,6 +30,13 @@ import (
 // two accounts allowed every project.
 func cluedServer(t *testing.T) (url, token, other string) {
 	t.Helper()
+	return cluedServerWrapped(t, nil)
+}
+
+// cluedServerWrapped is cluedServer with wrap (when not nil) around its
+// handler, given the other token.
+func cluedServerWrapped(t *testing.T, wrap func(h http.Handler, other string) http.Handler) (url, token, other string) {
+	t.Helper()
 	tf := auth.OpenTokenFile(filepath.Join(t.TempDir(), "tokens.json"))
 	token, err := tf.Create("one", "", []string{"*"})
 	if err != nil {
@@ -51,9 +58,56 @@ func cluedServer(t *testing.T) (url, token, other string) {
 		Events:   hub,
 	})
 	t.Cleanup(c.Close)
-	ts := httptest.NewServer(c.Handler)
+	h := c.Handler
+	if wrap != nil {
+		h = wrap(h, other)
+	}
+	ts := httptest.NewServer(h)
 	t.Cleanup(ts.Close)
 	return ts.URL, token, other
+}
+
+// A-M4: the isolation check cannot pass on a socket that delivers nothing:
+// the other account's own session must reach it (the positive control).
+func TestCheckIsolationNeedsItsOwnEvents(t *testing.T) {
+	up := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }, Subprotocols: []string{"clued.events.v1"}}
+	silent := func(h http.Handler, other string) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/ws" || r.Header.Get("Authorization") != "Bearer "+other {
+				h.ServeHTTP(w, r)
+				return
+			}
+			c, err := up.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer c.Close()
+			for {
+				var req struct {
+					ID json.RawMessage `json:"id"`
+				}
+				if err := c.ReadJSON(&req); err != nil {
+					return
+				}
+				_ = c.WriteJSON(map[string]any{"id": req.ID, "op": "subscribe", "ok": true, "result": map[string]any{"subscription": "s1", "epoch": "e", "seq": 0}})
+			}
+		})
+	}
+	url, token, other := cluedServerWrapped(t, silent)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	fs := Check(ctx, Target{BaseURL: url, Token: token, Project: "github.com__acme__app", OtherToken: other})
+	found := false
+	for _, f := range fs {
+		if f.Check == "isolation" {
+			found = true
+		} else {
+			t.Errorf("%s: %s", f.Check, f.Detail)
+		}
+	}
+	if !found {
+		t.Error("a silent isolation socket passed the isolation check")
+	}
 }
 
 func TestCheckPassesAgainstServer(t *testing.T) {

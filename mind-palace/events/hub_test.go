@@ -815,3 +815,44 @@ func TestCloseEndsStream(t *testing.T) {
 	}
 	publishN(t, h, typSession, routeA, 1)
 }
+
+// Allowed keeps project-store events (a namespace) of other projects out,
+// in both scopes; session-derived events carry no namespace and pass.
+func TestAllowedFiltersProjectStoreEvents(t *testing.T) {
+	h := newTestHub(t, HubOptions{})
+	s := subscribe(t, h, viewerA)
+	add(t, s, Selector{Topics: []string{"session", "story"}, Scope: ScopeAccount, Allowed: map[string]bool{"p1": true}}, nil)
+	h.Publish(event(t, typStory, Route{Account: "a", Namespace: "n2", Project: "p2"}, "out"))
+	h.Publish(event(t, typStory, Route{Account: "a", Namespace: "n1", Project: "p1"}, "in"))
+	h.Publish(event(t, typSession, Route{Account: "a", Project: "p2"}, "session"))
+	if e := recv(t, s); e.Subject != "in" {
+		t.Fatalf("got %s %q, want the p1 story", e.Type, e.Subject)
+	}
+	if e := recv(t, s); e.Subject != "session" {
+		t.Fatalf("got %s %q, want the session event", e.Type, e.Subject)
+	}
+}
+
+// Restrict narrows every selector, revokes each lost project once (sorted),
+// and narrows a selector added later.
+func TestRestrictRevokesLostProjects(t *testing.T) {
+	h := newTestHub(t, HubOptions{})
+	s := subscribe(t, h, Viewer{Account: "a"})
+	add(t, s, Selector{Topics: []string{"story"}, Scope: ScopeAccount, Allowed: map[string]bool{"p1": true, "p2": true}}, nil)
+	add(t, s, Selector{Topics: []string{"session"}, Scope: ScopeAccount, Shared: map[string]string{"p1": "n9", "p3": "n3"}}, nil)
+	s.Restrict(map[string]bool{"p1": true})
+	expectControl(t, s, TypeStreamRevoked, map[string]any{"project": "p2"})
+	expectControl(t, s, TypeStreamRevoked, map[string]any{"project": "p3"})
+	add(t, s, Selector{Topics: []string{"plan"}, Scope: ScopeAccount}, nil)
+	h.Publish(event(t, typStory, Route{Account: "a", Namespace: "n2", Project: "p2"}, "p2"))
+	h.Publish(event(t, typSession, Route{Namespace: "n3", Project: "p3"}, "p3"))
+	h.Publish(event(t, typPlan, Route{Account: "a", Namespace: "n2", Project: "p2"}, "plan-p2"))
+	h.Publish(event(t, typSession, Route{Namespace: "n9", Project: "p1"}, "shared-p1"))
+	if e := recv(t, s); e.Subject != "shared-p1" {
+		t.Fatalf("got %s %q, want the shared p1 event", e.Type, e.Subject)
+	}
+	sentinel(t, h, s, Route{Account: "a", Project: "p1"})
+	if live := s.Shared(); len(live) != 1 {
+		t.Errorf("Shared after Restrict = %v, want only the p1 selector", live)
+	}
+}

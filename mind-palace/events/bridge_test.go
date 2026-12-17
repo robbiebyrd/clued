@@ -94,10 +94,22 @@ func TestFromDocEventMapsTypes(t *testing.T) {
 	if pv.Operation != "create" || pv.FrontMatter == nil || pv.FrontMatter.ID != "0002-bbb" || pv.Path != "0002-bbb.md" {
 		t.Errorf("preview = %s", big.Data)
 	}
-	if pv.Fetch == nil || pv.Fetch.REST != "GET /api/v1/plan/0002-bbb" || pv.Fetch.MCP == nil || pv.Fetch.MCP.Tool != "plan_get" || pv.Fetch.MCP.Args["plan"] != "0002-bbb" {
+	if pv.Fetch == nil || pv.Fetch.REST != "GET /api/v1/plans/0002-bbb" || pv.Fetch.MCP == nil || pv.Fetch.MCP.Tool != "plan_get" || pv.Fetch.MCP.Args["document"] != "0002-bbb" {
 		t.Errorf("fetch = %+v", pv.Fetch)
 	}
 	validated(t, big)
+	// The REST hint is the service API's own route: plural kinds.
+	bigStory, err := FromDocEvent(Event{Type: "story.updated", Kind: "story", ID: "0003-ccc", Operation: "update",
+		Document: docOf("story", "0003-ccc", strings.Repeat("x", 30<<10)), At: at}, route)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spv struct {
+		Fetch *Fetch `json:"fetch"`
+	}
+	if err := json.Unmarshal(bigStory.Data, &spv); err != nil || spv.Fetch == nil || spv.Fetch.REST != "GET /api/v1/stories/0003-ccc" || spv.Fetch.MCP.Tool != "story_get" || spv.Fetch.MCP.Args["document"] != "0003-ccc" {
+		t.Errorf("story fetch = %s (%v)", bigStory.Data, err)
+	}
 
 	del, err := FromDocEvent(Event{Type: "plan.deleted", Kind: "plan", ID: "0001-aaa", Operation: "delete", At: at}, route)
 	if err != nil {

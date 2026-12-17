@@ -381,3 +381,33 @@ func TestPurgeForgetsProgressThrottle(t *testing.T) {
 		t.Errorf("%d throttle entries after Purge", n)
 	}
 }
+
+// Branch layers are named per commit, so a long-running indexer meets new
+// layer ids all the time: the throttle forgets the entries whose interval
+// has passed and never grows without bound.
+func TestProgressThrottleBounded(t *testing.T) {
+	now := time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC)
+	f, _ := eventFixture(t, func(o *Options) { o.Now = func() time.Time { return now } })
+	for i := range 20000 {
+		now = now.Add(10 * time.Millisecond)
+		if !f.svc.progressDue(project, fmt.Sprintf("branch:main@%040d", i)) {
+			t.Fatalf("a new layer's first progress was throttled (%d)", i)
+		}
+	}
+	// 100 layers a second: at most a second's worth plus the sweep's slack.
+	if n := len(f.svc.progress); n > 2*progressSweepAt+int(ProgressInterval/(10*time.Millisecond)) {
+		t.Errorf("%d throttle entries after 20000 layers", n)
+	}
+	// A burst within one interval is capped too.
+	for i := range 2 * maxProgressEntries {
+		f.svc.progressDue(project, fmt.Sprintf("burst@%d", i))
+	}
+	if n := len(f.svc.progress); n > maxProgressEntries {
+		t.Errorf("%d throttle entries after a burst, cap %d", n, maxProgressEntries)
+	}
+	// The throttle still throttles a live layer.
+	f.svc.progressDue(project, "live")
+	if f.svc.progressDue(project, "live") {
+		t.Error("a second progress within the interval went out")
+	}
+}

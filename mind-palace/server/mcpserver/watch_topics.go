@@ -84,13 +84,11 @@ func (s *Server) watchTopics(ctx context.Context, req *mcp.CallToolRequest, topi
 	// whatever since was: since itself when the ring serves it, else (a gap)
 	// the hub's seq. The caller's own since is never trusted for next.
 	base := st.Last().Seq
-	if sel.Scope == events.ScopeAccount && len(sel.Shared) > 0 {
-		// A call may run for minutes: recheck the shared projects as a
-		// long-lived subscription does, for the call's duration only.
-		rc, stop := context.WithCancel(ctx)
-		defer stop()
-		go eventstream.Recheck(rc, st, res, s.opts.Recheck)
-	}
+	// A call may run for minutes: recheck the shared projects and the token
+	// as a long-lived subscription does, for the call's duration only.
+	rc, stop := context.WithCancel(ctx)
+	defer stop()
+	go eventstream.Recheck(rc, st, res, s.opts.Recheck)
 
 	out := []events.CloudEvent{}
 	var lastSeq int64

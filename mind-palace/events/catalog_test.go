@@ -60,3 +60,16 @@ func TestShort(t *testing.T) {
 		t.Errorf("Short = %q", got)
 	}
 }
+
+// Every catalogue row's topic is a topic a selector may name.
+func TestCatalogTopicsAreTopics(t *testing.T) {
+	topics := map[string]bool{}
+	for _, tp := range Topics() {
+		topics[tp] = true
+	}
+	for _, ti := range Types() {
+		if !topics[ti.Topic] {
+			t.Errorf("%s has topic %q, not in Topics()", ti.Type, ti.Topic)
+		}
+	}
+}

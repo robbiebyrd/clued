@@ -120,7 +120,13 @@ func (a *App) sessionPublisher(cfg session.Config) events.Publisher {
 	a.sess.fwdMu.Lock()
 	defer a.sess.fwdMu.Unlock()
 	if a.sess.fwd == nil {
-		a.sess.fwd = events.NewHTTPPublisher(fmt.Sprintf("http://127.0.0.1:%d%s", cfg.Port, daemon.PathPublish), events.HTTPPublisherOptions{})
+		// The daemon's publish-only token, read per post; never the stream
+		// token (events.token), which reads the account's events and must
+		// not go to whatever listens on the port when the daemon is down.
+		tokenPath := daemon.PublishTokenPath(eventsTokenPath(cfg))
+		a.sess.fwd = events.NewHTTPPublisher(fmt.Sprintf("http://127.0.0.1:%d%s", cfg.Port, daemon.PathPublish), events.HTTPPublisherOptions{
+			Token: func() (string, bool) { return daemon.ReadEventsToken(tokenPath) },
+		})
 	}
 	return a.sess.fwd
 }

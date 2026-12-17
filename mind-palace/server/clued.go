@@ -24,6 +24,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
 	"github.com/robbiebyrd/clued/mind-palace/server/codeapi"
 	"github.com/robbiebyrd/clued/mind-palace/server/device"
+	"github.com/robbiebyrd/clued/mind-palace/server/eventstream"
 	"github.com/robbiebyrd/clued/mind-palace/server/httpapi"
 	"github.com/robbiebyrd/clued/mind-palace/server/mcpserver"
 	"github.com/robbiebyrd/clued/mind-palace/server/projects"
@@ -238,6 +239,12 @@ type Clued struct {
 	svc     *Server
 	hub     events.Hub
 	tickets *tickets.Store
+
+	// streams ends with endStreams (Serve's shutdown, Close): every event
+	// stream (GET PathWS, GET /api/v1/events, GET PathMCP, an MCP watch
+	// call) runs until it ends, ordinary requests are not tied to it.
+	streams    context.Context
+	endStreams context.CancelFunc
 }
 
 // NewClued composes the clued server onto one mux: GET /health (with the
@@ -296,6 +303,7 @@ func NewClued(opts CluedOptions) *Clued {
 		}
 	}
 	c := &Clued{opts: opts, palaces: NewPalaces(opts.Config, opts.Open), hub: opts.Events, tickets: tickets.New(opts.Tickets)}
+	c.streams, c.endStreams = context.WithCancel(context.Background())
 	c.palaces.OnOpen(func(key, project string, pal *service.Palace) func() {
 		return events.Bridge(pal.Bus(), c.hub, events.Route{Namespace: key, Project: project})
 	})
@@ -430,8 +438,25 @@ func NewClued(opts CluedOptions) *Clued {
 	mux.Handle("POST "+tickets.Path, anyOrigin(authed))
 	mux.Handle("/", c.ticketGate(notePrincipal(protected), authed))
 
-	c.Handler = requestLog(opts.Logger, mux)
+	c.Handler = requestLog(opts.Logger, c.untilShutdown(mux))
 	return c
+}
+
+// untilShutdown carries c.streams on every request (an MCP watch call opts
+// in through eventstream.UntilShutdown) and runs the event streams, GET
+// PathWS, GET /api/v1/events and GET PathMCP, under it: a shutdown ends
+// them (Shutdown would wait for an open SSE response and never ends a
+// hijacked WebSocket), while ordinary requests in flight still finish.
+func (c *Clued) untilShutdown(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := eventstream.WithShutdown(r.Context(), c.streams)
+		if r.Method == http.MethodGet && (r.URL.Path == PathWS || r.URL.Path == pathEvents || r.URL.Path == PathMCP) {
+			var cancel context.CancelFunc
+			ctx, cancel = eventstream.UntilShutdown(ctx)
+			defer cancel()
+		}
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
 
 // withProject normalises how a request names its project before the
@@ -531,9 +556,10 @@ func (c *Clued) afterStoreWrite(ctx context.Context, w storeapi.Write) {
 }
 
 // Close stops the project-scoped entrypoints (the per-project MCP servers
-// and their event forwarding) and empties the palace cache; later
-// resolutions fail with ErrPalacesClosed. The stores stay the caller's.
+// and their event forwarding), ends the open event streams and empties
+// the palace cache; later resolutions fail with ErrPalacesClosed. The stores stay the caller's.
 func (c *Clued) Close() {
+	c.endStreams()
 	c.svc.Close()
 	c.palaces.Close()
 }
@@ -705,6 +731,9 @@ func (c *Clued) Serve(ctx context.Context, l Listen, ready chan<- string) error 
 		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
 		ErrorLog:          slog.NewLogLogger(c.opts.Logger.Handler(), slog.LevelWarn),
 	}
+	// Event streams never go idle: Shutdown ends them first rather than
+	// wait for them (it does not track the hijacked WebSockets at all).
+	srv.RegisterOnShutdown(c.endStreams)
 	if ready != nil {
 		ready <- ln.Addr().String()
 	}

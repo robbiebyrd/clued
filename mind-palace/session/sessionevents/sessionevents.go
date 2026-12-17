@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -36,6 +37,11 @@ const (
 	retryAfter = time.Second
 	// lookupTimeout bounds one background GetSession.
 	lookupTimeout = 10 * time.Second
+	// negativeTTL is how long a session whose project stayed unknown is
+	// remembered as having none.
+	negativeTTL = 60 * time.Second
+	// maxHeldBytes bounds the encoded events held across all sessions.
+	maxHeldBytes = 16 << 20
 )
 
 // Options tunes Wrap; the zero value is the production setting.
@@ -82,7 +88,7 @@ func (o Options) withDefaults() Options {
 
 type fifoKey struct{ account, session string }
 
-// held is an event waiting for its project slug.
+// held is what a producer publishes: an event before it is built.
 type held struct {
 	typ  string
 	at   time.Time
@@ -93,11 +99,18 @@ type held struct {
 	fetch   *events.Fetch
 }
 
+// queued is an event built with no project, waiting for its project slug;
+// size is its encoded data, counted against maxHeldBytes.
+type queued struct {
+	ev   events.CloudEvent
+	size int
+}
+
 // fifo is the events of one session (of one account) waiting for the slug,
 // in the order they happened.
 type fifo struct {
 	key       fifoKey
-	items     []held
+	items     []queued
 	attempts  int
 	dropped   int
 	stopWait  func() bool
@@ -115,12 +128,16 @@ type store struct {
 	lookups sync.WaitGroup
 	// dropped counts the held events dropped past maxHeld.
 	dropped atomic.Int64
+	// heldBytes is the encoded size of every held event (under mu).
+	heldBytes int
 
-	// mu guards cache and fifos. It is never held across a call into the
-	// inner store.
+	// mu guards cache, fifos and closed. It is never held across a call
+	// into the inner store.
 	mu    sync.Mutex
 	cache *slugCache
 	fifos map[fifoKey]*fifo
+	// closed is set by Close: from then on nothing is held.
+	closed bool
 
 	// ctxSeen is the comparison state of context.changed; it has its own
 	// mutex.
@@ -155,19 +172,39 @@ func Wrap(inner session.Store, p events.Publisher, o Options) session.Store {
 	return st
 }
 
-// Close publishes the pending transcript batches, stops the pending timers
-// and lookups, drops the held events and closes the inner store.
+// Close publishes the held events (each session's at the project the cache
+// knows, or at account scope, as when its wait expires), then the pending
+// transcript batches, so a session's events keep their order; it then stops
+// the lookups and closes the inner store. Nothing is held after Close.
 func (s *store) Close(ctx context.Context) error {
-	s.flushTranscripts()
-	s.cancel()
 	s.mu.Lock()
-	for k, f := range s.fifos {
-		stopTimers(f)
-		delete(s.fifos, k)
+	s.closed = true
+	for _, f := range s.fifosInOrderLocked() {
+		slug := s.cache.slugOf(f.key.account, f.key.session)
+		s.flushLocked(f, slug)
 	}
 	s.mu.Unlock()
+	s.flushTranscripts()
+	s.cancel()
 	s.lookups.Wait()
 	return s.Store.Close(ctx)
+}
+
+// fifosInOrderLocked lists the FIFOs oldest first, by their first event's
+// time, so Close publishes sessions in a stable order.
+func (s *store) fifosInOrderLocked() []*fifo {
+	out := make([]*fifo, 0, len(s.fifos))
+	for _, f := range s.fifos {
+		out = append(out, f)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := out[i].items, out[j].items
+		if len(a) == 0 || len(b) == 0 {
+			return len(a) > len(b)
+		}
+		return a[0].ev.Time.Before(b[0].ev.Time)
+	})
+	return out
 }
 
 func stopTimers(f *fifo) {
@@ -179,6 +216,9 @@ func stopTimers(f *fifo) {
 	}
 }
 
+// UpsertSession publishes nothing; a session with a project records it in
+// the cache (over a negative entry) and releases what the session held. A
+// replayed upsert does the same: the slug is a fact, not an event.
 func (s *store) UpsertSession(ctx context.Context, sess session.Session) error {
 	if err := s.Store.UpsertSession(ctx, sess); err != nil {
 		return err
@@ -191,9 +231,10 @@ func (s *store) UpsertSession(ctx context.Context, sess session.Session) error {
 
 // SetGitInfoIfMissing carries no account, so it publishes nothing and
 // caches nothing (it may have been a no-op, and the slug would not be any
-// account's to claim). It only wakes the FIFOs waiting on that session id:
-// each re-runs its own account-scoped lookup, and only that confirmed answer
-// is cached.
+// account's to claim). It clears the negative entries of that session id, so
+// its next event is looked up again, and wakes the FIFOs waiting on it: each
+// re-runs its own account-scoped lookup, and only that confirmed answer is
+// cached.
 func (s *store) SetGitInfoIfMissing(ctx context.Context, sessionID, origin, branch string) error {
 	if err := s.Store.SetGitInfoIfMissing(ctx, sessionID, origin, branch); err != nil {
 		return err
@@ -202,6 +243,7 @@ func (s *store) SetGitInfoIfMissing(ctx context.Context, sessionID, origin, bran
 		return nil
 	}
 	s.mu.Lock()
+	s.cache.clearMisses(sessionID)
 	var wake []*fifo
 	for k, f := range s.fifos {
 		if k.session == sessionID {
@@ -224,6 +266,9 @@ func (s *store) SetSessionMeta(ctx context.Context, accountID, sessionID string,
 	if err := s.Store.SetSessionMeta(ctx, accountID, sessionID, fields); err != nil {
 		return err
 	}
+	if len(fields) == 0 || replayed(ctx) {
+		return nil
+	}
 	copied := make(map[string]any, len(fields))
 	for k, v := range fields {
 		copied[k] = v
@@ -234,6 +279,9 @@ func (s *store) SetSessionMeta(ctx context.Context, accountID, sessionID string,
 
 func (s *store) InsertHookEvent(ctx context.Context, ev session.Doc) error {
 	name, _ := ev["hook_event_name"].(string)
+	if replayed(ctx) && name != session.StateChangedEventName {
+		return s.Store.InsertHookEvent(ctx, ev)
+	}
 	if name == session.MemoryEventName || name == session.LimitsEventName {
 		return s.insertDerived(ctx, name, ev)
 	}
@@ -279,25 +327,43 @@ func (s *store) InsertHookEvent(ctx context.Context, ev session.Doc) error {
 
 func (s *store) DeleteSessions(ctx context.Context, q session.ForgetQuery) (session.Forgotten, error) {
 	out, err := s.Store.DeleteSessions(ctx, q)
+	// A delete publishes even under the replay mark.
 	if err != nil || q.AccountID == "" {
 		return out, err
 	}
 	now := s.opts.Now()
+	built := make(map[string]events.CloudEvent, len(out.Sessions))
+	for _, id := range out.Sessions {
+		if id == "" {
+			continue
+		}
+		if ev, ok := s.build(q.AccountID, id, held{typ: "cloud.clued.session.deleted", at: now, data: map[string]any{}}); ok {
+			built[id] = ev
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, id := range out.Sessions {
 		if id == "" {
 			continue
 		}
-		slug, _ := s.cache.get(q.AccountID, id)
+		slug := s.cache.slugOf(q.AccountID, id)
 		if f := s.fifos[fifoKey{q.AccountID, id}]; f != nil {
 			s.flushLocked(f, slug)
 		}
-		s.emitLocked(q.AccountID, id, slug, held{typ: "cloud.clued.session.deleted", at: now, data: map[string]any{}})
+		if ev, ok := built[id]; ok {
+			s.pub.Publish(ev.InProject(slug))
+		}
 		s.cache.remove(q.AccountID, id)
 	}
 	return out, nil
 }
+
+// replayed reports whether an idempotent write (an upsert, an insert, a
+// meta write) is marked session.WithReplay and publishes nothing. Only
+// those honour the mark: deletes and live state changes always publish,
+// so a client cannot hide them by marking them a replay.
+func replayed(ctx context.Context) bool { return session.IsReplay(ctx) }
 
 // eventTime reads the "at" of a synthetic hook event, which is a time.Time
 // in-process and a string after a JSON round trip.
@@ -322,14 +388,22 @@ func (s *store) publish(account, sessionID, typ string, at time.Time, data any) 
 }
 
 // publishWith is publish for an event that may carry a preview and fetch.
+// The event is built (encoded, its tier chosen) once, before the lock; what
+// is held is the built event.
 func (s *store) publishWith(account, sessionID string, h held) {
 	if account == "" || sessionID == "" {
 		return
 	}
+	ev, ok := s.build(account, sessionID, h)
+	if !ok {
+		return
+	}
+	q := queued{ev: ev, size: len(ev.Data)}
 	key := fifoKey{account, sessionID}
 	s.mu.Lock()
-	if slug, ok := s.cache.get(account, sessionID); ok {
-		s.emitLocked(account, sessionID, slug, h)
+	if slug, ok := s.cache.get(account, sessionID, s.opts.Now()); ok || s.closed {
+		// Known (a project, or a recent miss), or closing: out now.
+		s.pub.Publish(ev.InProject(slug))
 		s.mu.Unlock()
 		return
 	}
@@ -338,7 +412,17 @@ func (s *store) publishWith(account, sessionID string, h held) {
 	if first && len(s.fifos) >= maxFIFOs {
 		// Too many sessions are waiting: go out at account scope now and
 		// start no lookup.
-		s.emitLocked(account, sessionID, "", h)
+		s.pub.Publish(ev)
+		s.mu.Unlock()
+		return
+	}
+	if s.heldBytes+q.size > maxHeldBytes {
+		// Too many bytes are held: this session goes out at account scope
+		// now, what it held first.
+		if f != nil {
+			s.flushLocked(f, "")
+		}
+		s.pub.Publish(ev)
 		s.mu.Unlock()
 		return
 	}
@@ -350,9 +434,10 @@ func (s *store) publishWith(account, sessionID string, h held) {
 	if len(f.items) >= maxHeld {
 		// Drop the oldest event that is not session.started.
 		i := 0
-		for i < len(f.items)-1 && f.items[i].typ == typeStarted {
+		for i < len(f.items)-1 && f.items[i].ev.Type == typeStarted {
 			i++
 		}
+		s.heldBytes -= f.items[i].size
 		f.items = append(f.items[:i], f.items[i+1:]...)
 		s.dropped.Add(1)
 		f.dropped++
@@ -360,7 +445,8 @@ func (s *store) publishWith(account, sessionID string, h held) {
 			s.opts.Logger.Warn("sessionevents: held events over the cap, dropping the oldest", "session", sessionID)
 		}
 	}
-	f.items = append(f.items, h)
+	f.items = append(f.items, q)
+	s.heldBytes += q.size
 	s.mu.Unlock()
 	if first {
 		s.startLookup(f)
@@ -416,13 +502,17 @@ func (s *store) resolved(account, sessionID, slug string) {
 	}
 }
 
-// expire publishes a FIFO whose project never became known, with no project.
+// expire publishes a FIFO whose project never became known, with no
+// project, and remembers the miss for negativeTTL: the session's next events
+// go out at once, with no lookup, until then (or until an upsert names its
+// project, or SetGitInfoIfMissing clears the miss).
 func (s *store) expire(f *fifo) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.fifos[f.key] != f {
 		return
 	}
+	s.cache.putMiss(f.key.account, f.key.session, s.opts.Now().Add(negativeTTL))
 	s.flushLocked(f, "")
 }
 
@@ -431,16 +521,19 @@ func (s *store) expire(f *fifo) {
 func (s *store) flushLocked(f *fifo, slug string) {
 	delete(s.fifos, f.key)
 	stopTimers(f)
-	for _, h := range f.items {
-		s.emitLocked(f.key.account, f.key.session, slug, h)
+	for _, q := range f.items {
+		s.heldBytes -= q.size
+		s.pub.Publish(q.ev.InProject(slug))
 	}
 	f.items = nil
 }
 
-func (s *store) emitLocked(account, sessionID, slug string, h held) {
+// build makes the event of h for the account's session (no project yet;
+// InProject adds it); false when it cannot be built (logged).
+func (s *store) build(account, sessionID string, h held) (events.CloudEvent, bool) {
 	ev, err := events.Build(events.Spec{
 		Type:    h.typ,
-		Route:   events.Route{Account: account, Project: slug, Session: sessionID},
+		Route:   events.Route{Account: account, Session: sessionID},
 		Subject: sessionID,
 		At:      h.at,
 		Data:    h.data,
@@ -449,7 +542,15 @@ func (s *store) emitLocked(account, sessionID, slug string, h held) {
 	})
 	if err != nil {
 		s.opts.Logger.Warn("sessionevents: building an event", "type", h.typ, "error", err)
-		return
+		return events.CloudEvent{}, false
 	}
-	s.pub.Publish(ev)
+	return ev, true
+}
+
+// emit builds and publishes h now, at the given project ("" = account
+// scope). It takes no lock.
+func (s *store) emit(account, sessionID, slug string, h held) {
+	if ev, ok := s.build(account, sessionID, h); ok {
+		s.pub.Publish(ev.InProject(slug))
+	}
 }
