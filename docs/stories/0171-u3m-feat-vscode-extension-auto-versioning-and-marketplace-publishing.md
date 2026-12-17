@@ -3,12 +3,13 @@ id: 0171-u3m
 title: 'VSCode extension: auto-versioning and Marketplace publishing'
 purpose: Release the extension from main on every push that touches it, with the version chosen by Conventional Commits
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 effort: M
 created: "2026-12-17T16:31:42.920Z"
-updated: "2026-12-17T17:32:22.831Z"
-started: "2026-12-17T16:32:00.396Z"
+updated: "2026-12-17T18:38:16.926Z"
+started: "2026-12-17T17:43:25.809Z"
+completed: "2026-12-17T18:38:16.926Z"
 tags:
   - vscode
   - extension
@@ -65,7 +66,7 @@ The owner creates the robbiebyrd publisher, adds the trusted publishing policy f
 - [x] VERIFY: cd vscode-extension && npm ci && npm run typecheck && npm test && npm run package
 - [x] VERIFY: cd mind-palace && go test ./plugin/
 - [x] [MANUAL] The Marketplace publisher and its trusted publishing policy exist
-- [ ] [MANUAL] The first run on main publishes the extension, commits the release and creates the GitHub release clued-vscode-v<version>, not marked Latest
+- [x] [MANUAL] The first run on main publishes the extension, commits the release and creates the GitHub release clued-vscode-v<version>, not marked Latest
 
 ## Files
 
@@ -84,3 +85,9 @@ The owner creates the robbiebyrd publisher, adds the trusted publishing policy f
 ### 2026-12-17T17:14:10.754Z - First version decided: 1.0.0 (no baseline tag). PR #73 renamed to feat(vscode): side panel for plans and stories
 
 ### 2026-12-17T17:32:22.831Z - Publisher robbiebyrd created and the trusted publishing policy added (robbiebyrd/clued, vscode-extension.yml, no environment)
+
+### 2026-12-17T17:42:21.294Z - Released: PR #73 merged as 0065738; the release job published robbiebyrd.clued-vscode 1.0.0 to the Marketplace, committed 538641e and created the GitHub release clued-vscode-v1.0.0 (not Latest; v1.2.32 kept it)
+
+### 2026-12-17T17:43:28.254Z - Correction: the upload succeeded but the Marketplace is still verifying the extension; the story stays open until the listing is public
+
+### 2026-12-17T18:38:14.244Z - Released and live: robbiebyrd.clued-vscode 1.0.0 is public on the Visual Studio Marketplace and installs (confirmed by the owner); main's plugin release v1.2.33 also went out with the extension's release commit ignored
