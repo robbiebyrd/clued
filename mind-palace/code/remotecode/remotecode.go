@@ -14,7 +14,10 @@
 // off on: ErrUnsupported (a server without the code transport, 404 on the
 // route itself), ErrForbidden (403), ErrConflict (409), ErrTooLarge (413
 // too_large) and ErrQuota (413 quota). 401 wraps remote.ErrUnauthorized.
-// The detail of the server's answer is kept as a *remote.Error.
+// The detail of the server's answer is kept as a *remote.Error. A write
+// naming a GitHub-backed worktree (gh_<repository id>) is refused before
+// any request with code.ErrGitHubWorktree and ErrForbidden: only the
+// GitHub sync writes one, in process on the server.
 package remotecode
 
 import (
@@ -137,8 +140,8 @@ func (s *Store) PutBlob(ctx context.Context, b code.Blob) error {
 // no ref when w.Refs is empty). Owner, Source, Sessions, Removed and
 // UpdatedAt are the server's and not sent.
 func (s *Store) PutWorktree(ctx context.Context, w code.Worktree) error {
-	if !code.ValidWorktreeID(w.ID) {
-		return fmt.Errorf("%w: invalid worktree id %q", code.ErrInvalid, w.ID)
+	if err := checkWorktree(w.ID); err != nil {
+		return err
 	}
 	body := codeapi.WorktreeBody{Root: w.Root, Host: w.Host, Origin: w.Origin, DefaultBranch: w.DefaultBranch}
 	refs := w.Refs
@@ -159,8 +162,8 @@ func (s *Store) PutWorktree(ctx context.Context, w code.Worktree) error {
 // cannot carry invalid UTF-8 (it would arrive as U+FFFD, another path), so
 // such a path is refused here as code.ErrInvalid.
 func (s *Store) Commit(ctx context.Context, c code.Change) (int64, error) {
-	if !code.ValidWorktreeID(c.Worktree) {
-		return 0, fmt.Errorf("%w: invalid worktree id %q", code.ErrInvalid, c.Worktree)
+	if err := checkWorktree(c.Worktree); err != nil {
+		return 0, err
 	}
 	body := codeapi.ChangeBody{
 		Ref:       c.Ref,
@@ -202,8 +205,8 @@ func (s *Store) Commit(ctx context.Context, c code.Change) (int64, error) {
 
 // RemoveWorktree removes the worktree (DELETE worktrees/{id}).
 func (s *Store) RemoveWorktree(ctx context.Context, id string) error {
-	if !code.ValidWorktreeID(id) {
-		return fmt.Errorf("%w: invalid worktree id %q", code.ErrInvalid, id)
+	if err := checkWorktree(id); err != nil {
+		return err
 	}
 	return s.do(ctx, http.MethodDelete, s.worktreePath(id), "", nil, nil)
 }
@@ -211,14 +214,27 @@ func (s *Store) RemoveWorktree(ctx context.Context, id string) error {
 // TouchSession records the session's activity on the worktree (PUT
 // worktrees/{id}/sessions/{session_id}).
 func (s *Store) TouchSession(ctx context.Context, worktree, sessionID string, ended bool) error {
-	if !code.ValidWorktreeID(worktree) {
-		return fmt.Errorf("%w: invalid worktree id %q", code.ErrInvalid, worktree)
+	if err := checkWorktree(worktree); err != nil {
+		return err
 	}
 	if sessionID == "" {
 		return fmt.Errorf("%w: empty session id", code.ErrInvalid)
 	}
 	path := s.worktreePath(worktree) + "/sessions/" + url.PathEscape(sessionID)
 	return s.doJSON(ctx, http.MethodPut, path, codeapi.SessionBody{Ended: ended}, nil)
+}
+
+// checkWorktree refuses, without a request, a worktree id the server would
+// refuse: a malformed one (code.ErrInvalid) and a GitHub-backed one
+// (gh_<repository id>), which only the GitHub sync writes, as the server's
+// 403 would (code.ErrGitHubWorktree and ErrForbidden). session/codesync
+// only ever names wt_ worktrees.
+func checkWorktree(id string) error {
+	err := code.CheckClientWorktreeID(id)
+	if errors.Is(err, code.ErrGitHubWorktree) {
+		return fmt.Errorf("remotecode: %w (%w)", err, ErrForbidden)
+	}
+	return err
 }
 
 // RemoveRef has no route: the GitHub sync calls it on the server-side store.
