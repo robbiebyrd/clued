@@ -3,10 +3,11 @@ id: 0176-41f
 title: Clients cannot claim GitHub-backed worktree ids through the code API
 purpose: Only the GitHub sync can create or write a `gh_<repository id>` worktree, so no client can squat or poison one.
 type: bugs
-status: pending
+status: in_progress
 priority: "2"
 created: "2026-12-17T21:47:47.865Z"
-updated: "2026-12-17T21:47:47.865Z"
+updated: "2026-12-17T22:41:45.919Z"
+started: "2026-12-17T22:41:22.441Z"
 tags:
   - security
   - code
@@ -47,8 +48,10 @@ PROTOCOL.md (codeapi routes) and docs/github-app.md state that `gh_` worktrees a
 
 ## Acceptance Criteria
 
-- [ ] Every codeapi write route refuses a `gh_` worktree id with 403 `forbidden`, and a client's hex worktree id still works
-- [ ] The GitHub sync still creates and updates `gh_<id>` worktrees (ghsync tests pass)
+- [x] Every codeapi write route refuses a `gh_` worktree id with 403 `forbidden`, and a client's hex worktree id still works
+- [x] The GitHub sync still creates and updates `gh_<id>` worktrees (ghsync tests pass)
 - [ ] VERIFY: cd mind-palace && go test -race ./...
 
 ## Work Log
+
+### 2026-12-17T22:41:45.919Z - Fixed on fix/0176, merged into feat/open-event-protocol (490150b). codeapi refuses gh_ worktree ids on every write route (403 forbidden, rule in code.CheckClientWorktreeID); remotecode refuses locally. The review found more and the same branch fixed it: SHA256ForGitOID only trusts GitHub-backed trees (gh_ id and source github) so a client tree cannot vouch for content ghsync writes; codeevents shares a GitHub-backed worktree's events whoever owns it; ghsync wipes and re-imports a squatted gh_ worktree instead of adopting it. Mongo suites run against mongo:7.

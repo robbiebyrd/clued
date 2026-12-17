@@ -3,10 +3,10 @@ id: 0179-27x
 title: Claude Code's telemetry reaches only the user's own daemon
 purpose: With the daemon down, no other local user who binds its TCP port receives Claude Code's OpenTelemetry logs.
 type: bugs
-status: pending
+status: ready
 priority: "3"
 created: "2026-12-17T22:20:15.912Z"
-updated: "2026-12-17T22:20:15.912Z"
+updated: "2026-12-17T22:41:17.215Z"
 tags:
   - security
   - daemon

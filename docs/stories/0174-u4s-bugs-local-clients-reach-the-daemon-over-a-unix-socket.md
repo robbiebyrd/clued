@@ -3,10 +3,11 @@ id: 0174-u4s
 title: Local clients reach the daemon over a Unix socket in the owner-only config folder
 purpose: No other local user can stand in for the daemon and receive prompts, tool inputs or event batches.
 type: bugs
-status: pending
+status: in_progress
 priority: "1"
 created: "2026-12-17T21:47:47.382Z"
-updated: "2026-12-17T21:47:47.382Z"
+updated: "2026-12-17T22:41:22.727Z"
+started: "2026-12-17T22:41:22.727Z"
 tags:
   - security
   - daemon
