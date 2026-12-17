@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
@@ -58,19 +59,12 @@ func (c *Clued) mintTicket() http.Handler {
 			return
 		}
 		project := RequestProject(r)
-		var err error
-		if project == "" {
-			err = ErrMissingProject
-		} else {
-			_, err = c.projectKey(r.Context(), p, project)
-		}
-		if err != nil {
-			se := mapResolveError(err)
+		t, expires, err := c.MintTicket(r.Context(), p, project)
+		var se *httpapi.StatusError
+		switch {
+		case errors.As(err, &se):
 			httpapi.WriteError(w, se.Status, se.Kind, se.Message)
 			return
-		}
-		t, expires, err := c.tickets.Mint(p, project)
-		switch {
 		case errors.Is(err, tickets.ErrFull):
 			httpapi.WriteError(w, http.StatusTooManyRequests, "rate_limited", err.Error())
 			return
@@ -83,6 +77,26 @@ func (c *Clued) mintTicket() http.Handler {
 			"ticket": t, "expires_at": expires.UTC(), "project": project,
 		})
 	})
+}
+
+// MintTicket mints an event ticket for p and project, checked as a palace
+// would be (slug, token projects, NamespaceCtx) without opening its store:
+// what POST tickets.Path does for a bearer request, for a host that
+// authenticates its own users otherwise (Clued Cloud's web app mints for
+// its signed-in user and hands the ticket to its page). A refusal is a
+// *httpapi.StatusError; tickets.ErrFull past the store's caps. The ticket
+// is never logged.
+func (c *Clued) MintTicket(ctx context.Context, p auth.Principal, project string) (string, time.Time, error) {
+	var err error
+	if project == "" {
+		err = ErrMissingProject
+	} else {
+		_, err = c.projectKey(ctx, p, project)
+	}
+	if err != nil {
+		return "", time.Time{}, mapResolveError(err)
+	}
+	return c.tickets.Mint(p, project)
 }
 
 // ticketGate routes GET PathWS and GET pathEvents that carry a ticket

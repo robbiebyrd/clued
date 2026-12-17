@@ -40,6 +40,12 @@ type Principal struct {
 	// Expires is the end of the token's life; zero when it has none (or
 	// the Source does not say). Event tickets never outlive it.
 	Expires time.Time
+	// TokenID names the very token the principal came from, when the
+	// Source tells its tokens apart by more than Name (a host whose users
+	// may give two tokens the same name). It is opaque to the server and
+	// never secret; a Checker uses it so that revoking one of two
+	// same-named tokens ends only that token's tickets and streams.
+	TokenID string
 }
 
 // Token is one entry of the token file. Hash is the hex SHA-256 of the raw
