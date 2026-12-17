@@ -31,12 +31,21 @@ if command -v jq &>/dev/null && [[ -f "$CONFIG_FILE" ]]; then
   PORT=$(jq -r ".port // ${DEFAULT_PORT}" "$CONFIG_FILE" 2>/dev/null || echo "$DEFAULT_PORT")
   DEV_REPO=$(jq -r '.devRepoPath // empty' "$CONFIG_FILE" 2>/dev/null)
   SERVER_URL=$(jq -r '.serverUrl // empty' "$CONFIG_FILE" 2>/dev/null)
+  SOCKET=$(jq -r '.socketPath // empty' "$CONFIG_FILE" 2>/dev/null)
 else
   PORT=$DEFAULT_PORT
 fi
 
 PORT="${CLUED_PORT:-$PORT}"
 SERVER_URL="${CLUED_SERVER_URL:-$SERVER_URL}"
+# The daemon's Unix socket (see hooks/event-relay); Windows uses the port.
+SOCKET="${CLUED_SOCKET_PATH:-$SOCKET}"
+SOCKET="${SOCKET:-${DATA_DIR}/daemon.sock}"
+[[ "$SOCKET" == "~/"* ]] && SOCKET="${HOME}/${SOCKET#\~/}"
+case "${OSTYPE:-}" in
+  msys*|cygwin*|win32*) USE_TCP=1 ;;
+  *) USE_TCP="" ;;
+esac
 
 # Remote mode: the client runs no daemon. Each hook relays its own event to
 # the server, so the SessionStart payload goes through the relay as well
@@ -63,8 +72,21 @@ if [[ "${CLAUDE_CODE_REMOTE:-}" == "true" ]]; then
   exit 0
 fi
 
-daemon_ok() {
+# tcp_ok: something answers /health on the daemon's port. That may be
+# another user's process, so it never counts as the daemon where the socket
+# is used; it only tells an older daemon (no socket) to be restarted.
+tcp_ok() {
   curl -sf --max-time 1 "http://127.0.0.1:${PORT}/health" &>/dev/null
+}
+
+# daemon_ok: the daemon answers on its socket (a socket of this user's).
+daemon_ok() {
+  if [[ -n "$USE_TCP" ]]; then
+    tcp_ok
+    return
+  fi
+  [[ -S "$SOCKET" && ! -L "$SOCKET" && -O "$SOCKET" ]] || return 1
+  curl -sf --max-time 1 --unix-socket "$SOCKET" "http://daemon/health" &>/dev/null
 }
 
 # When devRepoPath is set, scripts/clued rebuilds the binary if the sources changed.
@@ -82,13 +104,17 @@ fi
 # The daemon is detached and outlives plugin updates. The path scripts/clued
 # resolves changes when a plugin update pins a new release (it is keyed by
 # the release version), so compare it with the path recorded at the last
-# daemon start and restart a daemon that is running an older build.
+# daemon start and restart a daemon that is running an older build (one
+# from before the socket answers on the port only).
 BINARY_MARKER="${DATA_DIR}/daemon.binary"
 RESOLVED="$("$CLUED" --locate 2>/dev/null)"
-if [[ -n "$RESOLVED" ]] && daemon_ok && [[ "$(cat "$BINARY_MARKER" 2>/dev/null)" != "$RESOLVED" ]]; then
-  pkill -f 'mind-palace session daemon$' 2>/dev/null || true
-  sleep 0.5
-  echo "clued: mind-palace binary changed — daemon restarted. Relaunch Claude Code to reconnect MCP." >&2
+if [[ -n "$RESOLVED" ]] && [[ "$(cat "$BINARY_MARKER" 2>/dev/null)" != "$RESOLVED" ]] && { daemon_ok || tcp_ok; }; then
+  # pkill finds only this user's daemon: whatever else answers on the port
+  # is left alone and nothing is reported.
+  if pkill -f 'mind-palace session daemon$' 2>/dev/null; then
+    sleep 0.5
+    echo "clued: mind-palace binary changed — daemon restarted. Relaunch Claude Code to reconnect MCP." >&2
+  fi
 fi
 
 if ! daemon_ok; then

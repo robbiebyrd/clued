@@ -2,7 +2,9 @@
 # Non-interactive cleanup for clued services and optional artefacts.
 # Usage: uninstall [--keep-config] [--keep-mongo-binary]
 #
-# Local mode (no serverUrl): stops the daemon when one answers on its port.
+# Local mode (no serverUrl): stops the daemon when one answers on its socket
+#          (<data dir>/daemon.sock, or socketPath) or, an older daemon, on its
+#          port, and removes a socket file it left behind.
 # Remote mode (serverUrl set, or CLUED_SERVER_URL): there is no daemon, so
 #          nothing is probed or stopped.
 # Always:  removes the hook relay's catch-up and code sync state
@@ -55,16 +57,33 @@ SERVER_URL=""
 if command -v jq &>/dev/null && [[ -f "$CONFIG_FILE" ]]; then
   PORT=$(jq -r ".port // ${DEFAULT_PORT}" "$CONFIG_FILE" 2>/dev/null || echo "$DEFAULT_PORT")
   SERVER_URL=$(jq -r '.serverUrl // empty' "$CONFIG_FILE" 2>/dev/null)
+  SOCKET=$(jq -r '.socketPath // empty' "$CONFIG_FILE" 2>/dev/null)
 else
   PORT=$DEFAULT_PORT
 fi
 PORT="${CLUED_PORT:-$PORT}"
 SERVER_URL="${CLUED_SERVER_URL:-$SERVER_URL}"
+SOCKET="${CLUED_SOCKET_PATH:-$SOCKET}"
+SOCKET="${SOCKET:-${DATA_DIR}/daemon.sock}"
+[[ "$SOCKET" == "~/"* ]] && SOCKET="${HOME}/${SOCKET#\~/}"
 
 # --- Stop daemon (local mode only; remote mode never started one) ---
-if [[ -z "$SERVER_URL" ]] && command -v curl &>/dev/null \
-  && curl -sf --max-time 1 "http://127.0.0.1:${PORT}/health" &>/dev/null; then
-  pkill -f 'mind-palace session daemon$' 2>/dev/null && echo "clued: daemon stopped" || true
+# own_socket: the socket file is a socket of this user's, not a symlink.
+own_socket() { [[ -S "$SOCKET" && ! -L "$SOCKET" && -O "$SOCKET" ]]; }
+if [[ -z "$SERVER_URL" ]] && command -v curl &>/dev/null; then
+  if { own_socket && curl -sf --max-time 1 --unix-socket "$SOCKET" "http://daemon/health" &>/dev/null; } \
+    || curl -sf --max-time 1 "http://127.0.0.1:${PORT}/health" &>/dev/null; then
+    # pkill finds only this user's daemon, never another process on the port.
+    if pkill -f 'mind-palace session daemon$' 2>/dev/null; then
+      echo "clued: daemon stopped"
+      sleep 0.5
+    fi
+  fi
+fi
+# A socket a dead daemon left behind (a running one removes its own).
+if [[ -z "$SERVER_URL" ]] && own_socket \
+  && ! { command -v curl &>/dev/null && curl -sf --max-time 1 --unix-socket "$SOCKET" "http://daemon/health" &>/dev/null; }; then
+  rm -f "$SOCKET" && echo "clued: removed daemon socket"
 fi
 
 # --- The server stack this machine hosts (from `server init`: docker compose, or down.sh on Apple Containers) ---

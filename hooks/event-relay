@@ -12,17 +12,27 @@ PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONFIG_FILE="${HOME}/.claude/plugins/data/clued/config.json"
 DEFAULT_PORT=8085
 
+WAL_DIR=$(dirname "$CONFIG_FILE")
 if command -v jq &>/dev/null && [[ -f "$CONFIG_FILE" ]]; then
   PORT=$(jq -r ".port // ${DEFAULT_PORT}" "$CONFIG_FILE" 2>/dev/null || echo "$DEFAULT_PORT")
   SERVER_URL=$(jq -r '.serverUrl // empty' "$CONFIG_FILE" 2>/dev/null)
-  WAL_DIR=$(dirname "$CONFIG_FILE")
+  SOCKET=$(jq -r '.socketPath // empty' "$CONFIG_FILE" 2>/dev/null)
 else
   PORT=$DEFAULT_PORT
-  WAL_DIR="${HOME}/.claude/plugins/data/clued"
 fi
 PORT="${CLUED_PORT:-$PORT}"
 SERVER_URL="${CLUED_SERVER_URL:-$SERVER_URL}"
 WAL_FILE="${CLUED_WAL_PATH:-${WAL_DIR}/events.wal}"
+# The daemon takes hook events on its Unix socket in the owner-only config
+# folder, never on its TCP port, which another local user could bind while
+# the daemon is down. Windows has no socket and keeps the port.
+SOCKET="${CLUED_SOCKET_PATH:-$SOCKET}"
+SOCKET="${SOCKET:-${WAL_DIR}/daemon.sock}"
+[[ "$SOCKET" == "~/"* ]] && SOCKET="${HOME}/${SOCKET#\~/}"
+case "${OSTYPE:-}" in
+  msys*|cygwin*|win32*) USE_TCP=1 ;;
+  *) USE_TCP="" ;;
+esac
 
 BODY=$(cat)
 
@@ -72,9 +82,21 @@ if [[ "${CLAUDE_CODE_REMOTE:-}" == "true" ]]; then
   exit 0
 fi
 
-if ! printf '%s' "$BODY" | /usr/bin/curl -sf -X POST "http://127.0.0.1:${PORT}/event" \
-  -H "Content-Type: application/json" \
-  --data-binary @- 2>/dev/null; then
+# post_event sends the body to the daemon: over its socket, which must be a
+# socket of this user's (no symlink); a missing socket means the daemon is
+# down. Never over TCP except on Windows.
+post_event() {
+  if [[ -n "$USE_TCP" ]]; then
+    printf '%s' "$BODY" | /usr/bin/curl -sf -X POST "http://127.0.0.1:${PORT}/event" \
+      -H "Content-Type: application/json" --data-binary @- &>/dev/null
+    return
+  fi
+  [[ -S "$SOCKET" && ! -L "$SOCKET" && -O "$SOCKET" ]] || return 1
+  printf '%s' "$BODY" | /usr/bin/curl -sf --unix-socket "$SOCKET" -X POST "http://daemon/event" \
+    -H "Content-Type: application/json" --data-binary @- &>/dev/null
+}
+
+if ! post_event; then
   mkdir -p "$(dirname "$WAL_FILE")"
   printf '%s\n' "$BODY" >> "$WAL_FILE"
 fi
