@@ -213,7 +213,13 @@ func (s *Service) upsertSession(ctx context.Context, sessionID, transcriptPath, 
 	}
 }
 
+// fillGitInfo looks up the git info of a session first seen without it and
+// sets it, after the session's first-sight upsert: run before it,
+// SetGitInfoIfMissing would match no session, and as the origin is then
+// marked found, the info would never be set. gitLookup stays set while it
+// waits, so later events start no second lookup.
 func (s *Service) fillGitInfo(ctx context.Context, sessionID, cwd string, state *sessionState) {
+	s.awaitStored(ctx, sessionID)
 	origin, branch := s.lookupGit(ctx, cwd)
 	s.mu.Lock()
 	state.gitLookup = false
@@ -236,7 +242,8 @@ const MemoryOffField = "clued_memory"
 
 // markMemoryOff records that the session keeps out of memory, after the
 // session's first-sight upsert. A session the store does not have (that
-// upsert failed and logged it) is not an error: the next event tries again.
+// upsert failed and logged it) is not logged again: the mark is dropped, and
+// the service does not retry the upsert.
 func (s *Service) markMemoryOff(ctx context.Context, sessionID string) {
 	s.awaitStored(ctx, sessionID)
 	sctx, cancel := context.WithTimeout(ctx, s.timeout())
@@ -248,8 +255,8 @@ func (s *Service) markMemoryOff(ctx context.Context, sessionID string) {
 
 // observeModel records the model an event names (a LimitsSampled sample)
 // as the session's, after the session's first-sight upsert. A session the
-// store does not have (that upsert failed and logged it) is not an error
-// worth logging.
+// store does not have (that upsert failed and logged it) is not logged
+// again: the model is dropped, and the service does not retry the upsert.
 func (s *Service) observeModel(ctx context.Context, sessionID, model string) {
 	s.awaitStored(ctx, sessionID)
 	sctx, cancel := context.WithTimeout(ctx, s.timeout())
@@ -262,8 +269,8 @@ func (s *Service) observeModel(ctx context.Context, sessionID, model string) {
 // observeState records the live state an event puts the session in, after
 // the session's first-sight upsert: run before it, the change would find no
 // session and be lost. A session the store does not have (that upsert
-// failed and logged it) is not an error worth logging: the next event tries
-// again.
+// failed and logged it) is not logged again: the change is dropped, and the
+// service does not retry the upsert.
 func (s *Service) observeState(ctx context.Context, sessionID, state, reason string, at time.Time) {
 	s.awaitStored(ctx, sessionID)
 	sctx, cancel := context.WithTimeout(ctx, s.timeout())
