@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clued.cloud/schemas/events/v1/transcript.lines_appended.json",
+  "title": "cloud.clued.transcript.lines_appended",
+  "description": "Transcript lines of a session were stored; one event covers up to 50 lines written within 250 ms (re-sent lines publish again). lines lists a 512-character excerpt of each, up to 8 KiB, then truncated is true.",
+  "type": "object",
+  "properties": {
+    "session_id": {
+      "type": "string"
+    },
+    "from_seq": {
+      "type": "integer"
+    },
+    "to_seq": {
+      "type": "integer"
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "lines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "seq": {
+            "type": "integer"
+          },
+          "type": {
+            "type": "string"
+          },
+          "excerpt": {
+            "type": "string",
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "seq",
+          "type",
+          "excerpt"
+        ]
+      }
+    },
+    "truncated": {
+      "type": "boolean"
+    }
+  },
+  "$defs": {
+    "preview": {
+      "type": "object",
+      "properties": {
+        "fetch": {
+          "type": "object",
+          "properties": {
+            "rest": {
+              "type": "string"
+            },
+            "mcp": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tool"
+              ]
+            }
+          }
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "from_seq": {
+          "type": "integer"
+        },
+        "to_seq": {
+          "type": "integer"
+        },
+        "count": {
+          "type": "integer"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "session_id",
+        "from_seq",
+        "to_seq",
+        "count"
+      ]
+    },
+    "notice": {
+      "type": "object",
+      "properties": {
+        "subject": {
+          "type": "string"
+        },
+        "fetch": {
+          "type": "object",
+          "properties": {
+            "rest": {
+              "type": "string"
+            },
+            "mcp": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tool"
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "session_id",
+    "from_seq",
+    "to_seq",
+    "count",
+    "lines",
+    "truncated"
+  ]
+}

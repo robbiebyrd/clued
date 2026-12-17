@@ -116,6 +116,12 @@ channels:
         $ref: '#/components/messages/memory_saved'
       memory_forgotten:
         $ref: '#/components/messages/memory_forgotten'
+      transcript_lines_appended:
+        $ref: '#/components/messages/transcript_lines_appended'
+      transcript_subagent_lines_appended:
+        $ref: '#/components/messages/transcript_subagent_lines_appended'
+      transcript_blob_stored:
+        $ref: '#/components/messages/transcript_blob_stored'
       limits_sampled:
         $ref: '#/components/messages/limits_sampled'
       usage_recorded:
@@ -513,6 +519,27 @@ components:
       contentType: application/cloudevents+json
       payload:
         $ref: '../../mind-palace/events/schemas/v1/memory.forgotten.json'
+    transcript_lines_appended:
+      name: cloud.clued.transcript.lines_appended
+      title: cloud.clued.transcript.lines_appended
+      summary: "Transcript lines of a session were stored (coalesced: up to 50 lines per event); data lists a short excerpt of each line."
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/transcript.lines_appended.json'
+    transcript_subagent_lines_appended:
+      name: cloud.clued.transcript.subagent_lines_appended
+      title: cloud.clued.transcript.subagent_lines_appended
+      summary: "A line of a subagent transcript was stored."
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/transcript.subagent_lines_appended.json'
+    transcript_blob_stored:
+      name: cloud.clued.transcript.blob_stored
+      title: cloud.clued.transcript.blob_stored
+      summary: "A side file of a session was stored; path is blob_type/name."
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/transcript.blob_stored.json'
     limits_sampled:
       name: cloud.clued.limits.sampled
       title: cloud.clued.limits.sampled

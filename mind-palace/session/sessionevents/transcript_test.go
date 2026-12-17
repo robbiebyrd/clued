@@ -1,0 +1,225 @@
+package sessionevents
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/events"
+	"github.com/robbiebyrd/clued/mind-palace/session"
+)
+
+func tline(seq int, text string) session.TranscriptLine {
+	return session.TranscriptLine{
+		SessionID: sid, Seq: seq, AccountID: acct,
+		Line: map[string]any{"type": "user", "message": map[string]any{"content": text}},
+	}
+}
+
+func (r *rig) lines(t *testing.T, ls ...session.TranscriptLine) {
+	t.Helper()
+	if err := r.s.UpsertTranscriptLines(ctx, ls); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLinesAppendedIsOneBatch(t *testing.T) {
+	r := newRig(t)
+	r.upsert(t, orig)
+	var ls []session.TranscriptLine
+	for i := range 300 {
+		ls = append(ls, tline(i, fmt.Sprintf("line %d %s", i, strings.Repeat("x", 600))))
+	}
+	r.lines(t, ls...)
+	got := r.rec.all()
+	if len(got) != 6 {
+		t.Fatalf("got %d events: %v", len(got), r.rec.types())
+	}
+	next := 0
+	for _, e := range got {
+		if e.Type != typeLinesAppended || e.Topic != "transcript" || e.Project != slug || e.Session != sid {
+			t.Fatalf("envelope %+v", e)
+		}
+		if len(e.Data) > events.MaxFullBytes || e.Payload != events.TierFull {
+			t.Errorf("data %d bytes, tier %s", len(e.Data), e.Payload)
+		}
+		d := data(t, e)
+		from, to := int(d["from_seq"].(float64)), int(d["to_seq"].(float64))
+		if from != next || to != next+49 || d["count"].(float64) != 50 {
+			t.Errorf("range %d..%d count %v, want from %d", from, to, d["count"], next)
+		}
+		next = to + 1
+		if n := len(d["lines"].([]any)); n > 50 || n == 0 {
+			t.Errorf("lines %d", n)
+		}
+		if d["truncated"] != true {
+			t.Error("500-char excerpts of 50 lines exceed 8 KiB, want truncated")
+		}
+	}
+	r.rec.validateAll(t)
+}
+
+func TestPerLineCallsCoalesced(t *testing.T) {
+	r := newRig(t)
+	r.upsert(t, orig)
+	for i := range 30 {
+		r.lines(t, tline(i, "hello"))
+		r.clk.Advance(5 * time.Millisecond)
+	}
+	if n := len(r.rec.all()); n != 0 {
+		t.Fatalf("%d events before the window", n)
+	}
+	r.clk.Advance(250 * time.Millisecond)
+	got := r.rec.all()
+	if len(got) != 1 {
+		t.Fatalf("got %v", r.rec.types())
+	}
+	d := data(t, got[0])
+	if d["count"].(float64) != 30 || d["from_seq"].(float64) != 0 || d["to_seq"].(float64) != 29 || d["truncated"] != false {
+		t.Errorf("data %v", d)
+	}
+	l0 := d["lines"].([]any)[0].(map[string]any)
+	if l0["type"] != "user" || l0["excerpt"] != "hello" {
+		t.Errorf("line %v", l0)
+	}
+	r.lines(t, tline(30, "again"))
+	r.clk.Advance(250 * time.Millisecond)
+	got = r.rec.all()
+	if len(got) != 2 || data(t, got[1])["count"].(float64) != 1 || data(t, got[1])["from_seq"].(float64) != 30 {
+		t.Fatalf("second batch %v", r.rec.types())
+	}
+	r.rec.validateAll(t)
+}
+
+func TestFiftyLinesFlushAtOnce(t *testing.T) {
+	r := newRig(t)
+	r.upsert(t, orig)
+	for i := range 50 {
+		r.lines(t, tline(i, "x"))
+	}
+	if n := len(r.rec.all()); n != 1 {
+		t.Fatalf("got %d events, want 1 without waiting", n)
+	}
+}
+
+func TestBudgetFlushesAcrossCalls(t *testing.T) {
+	r := newRig(t)
+	r.upsert(t, orig)
+	big := strings.Repeat("y", 512)
+	for i := range 20 {
+		r.lines(t, tline(i, big))
+	}
+	r.clk.Advance(time.Second)
+	got := r.rec.all()
+	if len(got) < 2 {
+		t.Fatalf("got %v", r.rec.types())
+	}
+	total := 0
+	for _, e := range got {
+		d := data(t, e)
+		if d["truncated"] != false {
+			t.Errorf("cross-call batches must not truncate: %v", d["truncated"])
+		}
+		total += int(d["count"].(float64))
+	}
+	if total != 20 {
+		t.Errorf("total %d", total)
+	}
+}
+
+func TestCloseFlushes(t *testing.T) {
+	r := newRig(t)
+	r.upsert(t, orig)
+	r.lines(t, tline(0, "last words"))
+	if len(r.rec.all()) != 0 {
+		t.Fatal("published early")
+	}
+	if err := r.s.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := r.rec.all()
+	if len(got) != 1 || got[0].Project != slug {
+		t.Fatalf("got %v", r.rec.types())
+	}
+	r.lines(t, tline(1, "after close"))
+	r.clk.Advance(time.Second)
+	if len(r.rec.all()) != 1 {
+		t.Error("published after Close")
+	}
+}
+
+func TestLinesNoAccountNoEvent(t *testing.T) {
+	r := newRig(t)
+	r.upsert(t, orig)
+	l := tline(0, "x")
+	l.AccountID = ""
+	r.lines(t, l)
+	r.clk.Advance(time.Second)
+	if n := len(r.rec.all()); n != 0 {
+		t.Fatalf("%d events", n)
+	}
+}
+
+func TestExcerptCappedAndPublishedAfterInner(t *testing.T) {
+	r := newRig(t)
+	r.upsert(t, orig)
+	r.lines(t, tline(0, strings.Repeat("é", 2000)))
+	r.clk.Advance(time.Second)
+	ex := data(t, r.rec.all()[0])["lines"].([]any)[0].(map[string]any)["excerpt"].(string)
+	if len([]rune(ex)) != 512 {
+		t.Errorf("excerpt %d runes", len([]rune(ex)))
+	}
+}
+
+func TestPendingBatchesBounded(t *testing.T) {
+	r := newRig(t)
+	r.upsert(t, orig)
+	r.st.tr.max = 8
+	for i := range 13 {
+		l := tline(0, "x")
+		l.SessionID = fmt.Sprintf("s%d", i)
+		r.lines(t, l)
+	}
+	if n := len(r.st.tr.pending); n > 8 {
+		t.Fatalf("pending %d", n)
+	}
+	r.clk.Advance(defaultResolveWait)
+	if len(r.rec.all()) == 0 {
+		t.Error("the oldest batches were not flushed")
+	}
+}
+
+func TestSubagentLine(t *testing.T) {
+	r := newRig(t)
+	r.upsert(t, orig)
+	if err := r.s.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: sid, SubagentID: "agent-1", Seq: 3, AccountID: acct, Line: map[string]any{}}); err != nil {
+		t.Fatal(err)
+	}
+	got := r.rec.all()
+	if len(got) != 1 || got[0].Type != typeSubagentAppends {
+		t.Fatalf("got %v", r.rec.types())
+	}
+	d := data(t, got[0])
+	if d["session_id"] != sid || d["subagent_id"] != "agent-1" || d["seq"].(float64) != 3 {
+		t.Errorf("data %v", d)
+	}
+	r.rec.validateAll(t)
+}
+
+func TestBlobNotice(t *testing.T) {
+	r := newRig(t)
+	r.upsert(t, orig)
+	if err := r.s.UpsertBlob(ctx, session.Blob{SessionID: sid, BlobType: "tool-result", Name: "a.txt", Content: "secret", Encoding: "utf8", AccountID: acct}); err != nil {
+		t.Fatal(err)
+	}
+	got := r.rec.all()
+	if len(got) != 1 || got[0].Type != typeBlobStored {
+		t.Fatalf("got %v", r.rec.types())
+	}
+	d := data(t, got[0])
+	if d["path"] != "tool-result/a.txt" || len(d) != 2 {
+		t.Errorf("data %v", d)
+	}
+	r.rec.validateAll(t)
+}
