@@ -26,9 +26,11 @@ func AllowedOf(p auth.Principal) map[string]bool {
 const MaxProjects = 32
 
 // Check is what every transport checks of a topic subscription a client
-// sent, before it asks the resolver anything: at most MaxProjects projects
-// and the selector's syntax (Selector.Validate). An empty scope becomes
-// events.ScopeProject. Its errors wrap events.ErrInvalidSelector.
+// sent, before it asks the resolver anything: at most MaxProjects projects,
+// the selector's syntax (Selector.Validate), and projects only in account
+// scope (a project-scope subscription is its connection's project). An
+// empty scope becomes events.ScopeProject. Its errors wrap
+// events.ErrInvalidSelector.
 func Check(sel *events.Selector) error {
 	if len(sel.Projects) > MaxProjects {
 		return fmt.Errorf("%w: at most %d projects per subscription", events.ErrInvalidSelector, MaxProjects)
@@ -38,6 +40,9 @@ func Check(sel *events.Selector) error {
 	}
 	if sel.Scope == "" {
 		sel.Scope = events.ScopeProject
+	}
+	if sel.Scope != events.ScopeAccount && len(sel.Projects) > 0 {
+		return fmt.Errorf("%w: projects needs scope account", events.ErrInvalidSelector)
 	}
 	return nil
 }

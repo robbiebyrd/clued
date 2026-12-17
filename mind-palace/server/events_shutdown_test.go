@@ -79,7 +79,7 @@ func TestShutdownEndsEventStreams(t *testing.T) {
 		_, _, err := mcpWatch(t, url, tokenP1, map[string]any{"topics": []string{"story"}, "timeoutSeconds": 60})
 		watched <- err
 	}()
-	time.Sleep(300 * time.Millisecond) // every stream is open
+	waitStreams(t, c.Hub(), 3) // the socket, the topic SSE response and the watch call
 
 	start := time.Now()
 	cancel()

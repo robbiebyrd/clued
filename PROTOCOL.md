@@ -2294,11 +2294,11 @@ reads them).
 | Item | Detail |
 |---|---|
 | Subprotocol | `clued.events.v1`; the `/ws` upgrade echoes it when the client offers it, and works without it |
-| `subscribe` with `params.topics` (non-empty) | topic mode: `topics` (names, or `"*"` for every topic except the high-volume `hook` and `transcript`), `types` (exact or one trailing `*`), `subjects`, `scope` (`project`, the default, or `account`), `projects` (account scope: slugs; a project the server will not show the caller fails the subscribe with `forbidden`), `since` (`{"epoch", "seq"}` or `"<epoch>:<seq>"`: replay what the hub's ring still holds, then `stream.resumed`, or `stream.gap` when it cannot). Without `topics`, the legacy subscribe of section 7.6 is unchanged |
+| `subscribe` with `params.topics` (non-empty) | topic mode: `topics` (names, or `"*"` for every topic except the high-volume `hook` and `transcript`), `types` (exact or one trailing `*`), `subjects`, `scope` (`project`, the default, or `account`), `projects` (account scope only: slugs, refused with `BadRequest` in project scope; a project the server will not show the caller fails the subscribe with `forbidden`), `since` (`{"epoch", "seq"}` or `"<epoch>:<seq>"`: replay what the hub's ring still holds, then `stream.resumed`, or `stream.gap` when it cannot). Without `topics`, the legacy subscribe of section 7.6 is unchanged |
 | Reply result | `{"subscription": "s1", "epoch", "seq", "topics", "scope"}`; `epoch` and `seq` are the position the stream is complete through |
 | `unsubscribe` with `params.subscription` | removes that subscription: `{"subscription", "removed": true}`; an unknown id answers `NotFound`; without `subscription` the legacy unsubscribe applies |
 | Events | each event is one text frame holding the CloudEvent itself (it has `specversion`, no `event`); legacy frames and CloudEvents may share a socket |
-| Errors | `ok: false` with `BadRequest` (unknown topic, scope or type, bad `since`, more than 32 topic subscriptions on one connection, topic mode not enabled), `Conflict` (too many resumes pending on the stream), `forbidden` (a project or viewer refused), `StorageError` |
+| Errors | `ok: false` with `BadRequest` (unknown topic, scope or type, `projects` without scope `account`, bad `since`, more than 32 topic subscriptions on one connection, topic mode not enabled), `Conflict` (too many resumes pending on the stream), `forbidden` (a project or viewer refused), `StorageError` |
 | Delivery | replies are never dropped: when the client reads slowly the server stops reading its requests; events come from the hub stream, which reports what it drops as `stream.gap`. A stream the hub closes (a reader too far behind) ends the connection with close code 1013 (try again later); reconnect and resume with `since` |
 | Account scope | the shared projects of `projects` are rechecked every 60 s; one the caller lost (or whose namespace changed) is revoked with `stream.revoked {project}`; a project is checked on every round while any subscription holds it, and one the resolver fails to answer for 3 consecutive rounds is revoked too. At most 32 projects per subscribe |
 | Token recheck | every topic stream, in either scope, looks at its token again every 60 s (see *The token's projects*): a token gone ends the connection with close code 1013, a narrowed one revokes the projects it lost |
@@ -2315,7 +2315,7 @@ reads them).
 | Response | `200`, `Content-Type: text/event-stream`, `Cache-Control: no-cache`, `X-Accel-Buffering: no`; a comment line `: keepalive` every 25 s while idle |
 | `ready` | the first frame: `event: ready` and `data: {"epoch", "seq", "topics", "scope"}` (`epoch` and `seq`: the position the stream is complete through; `scope` defaulted), no `id:` |
 | Events | each hub event is `event: <type>`, `id: <epoch>:<seq>` (its `cluedepoch` and `cluedseq`) and `data: <CloudEvent JSON>` on one line. Control events (`stream.gap`, `stream.resumed`, `stream.revoked`) are sent with no `id:` line, so `Last-Event-ID` always names the last real event |
-| Errors | before the stream starts, in the envelope: 400 `BadRequest` (unknown topic, scope or type, no `topics`, more than 32 `projects`, a malformed `since` or `Last-Event-ID`, topic mode not enabled), 403 `forbidden` (the viewer, or a project of `projects`, refused), 500 `StorageError` (the resolver failed). A ticketed request answers `Access-Control-Allow-Origin: *`, failures included |
+| Errors | before the stream starts, in the envelope: 400 `BadRequest` (unknown topic, scope or type, no `topics`, more than 32 `projects` or `projects` without scope `account`, a malformed `since` or `Last-Event-ID`, topic mode not enabled), 403 `forbidden` (the viewer, or a project of `projects`, refused), 500 `StorageError` (the resolver failed). A ticketed request answers `Access-Control-Allow-Origin: *`, failures included |
 | End of stream | the client going away closes the hub stream; a stream the hub closes (a reader too far behind) ends the response, and the `EventSource` reconnects with `Last-Event-ID` |
 | Account scope | the shared projects of `projects` are rechecked every 60 s, as on the WebSocket; one the caller lost is revoked with `stream.revoked {project}` |
 
@@ -2513,8 +2513,8 @@ position) and `stream.revoked` are returned in `events`; `stream.resumed` is
 not. `timedOut` is true when `events` is empty. The viewer is the principal
 of the request and its `X-Clued-Project` header (the project the endpoint
 serves), checked as for the WebSocket; account scope follows the same access
-rules. Errors are tool errors: `BadRequest` for a bad selector, `since` or
-more than 32 projects, or when the server has no event hub; `forbidden` for a
+rules. Errors are tool errors: `BadRequest` for a bad selector, `since`,
+more than 32 projects or `projects` without scope `account`, or when the server has no event hub; `forbidden` for a
 refused viewer or project; `StorageError` otherwise. `mind-palace mcp` (stdio)
 serves topic mode for the `plan`, `story` and `template` topics of its palace.
 

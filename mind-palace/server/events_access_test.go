@@ -180,7 +180,7 @@ func newLiveClued(t *testing.T, projects ...string) (*Clued, *liveTokens, string
 // recheck period: the socket is closed as on a hub close, the SSE response
 // ends and an MCP watch call returns.
 func TestRevokedTokenEndsStreams(t *testing.T) {
-	_, lt, url := newLiveClued(t, "p1")
+	c, lt, url := newLiveClued(t, "p1")
 	wsu := "ws" + strings.TrimPrefix(url, "http") + PathWS
 	ws, _, err := dialEventsWS(t, wsu, bearerWS(tokenLive, "p1"))
 	if err != nil {
@@ -204,7 +204,7 @@ func TestRevokedTokenEndsStreams(t *testing.T) {
 		_, took, err := mcpWatch(t, url, tokenLive, map[string]any{"topics": []string{"story"}, "timeoutSeconds": 30})
 		done <- watched{took, err}
 	}()
-	time.Sleep(300 * time.Millisecond) // the watch call is open
+	waitStreams(t, c.Hub(), 3) // the socket, the SSE response and the watch call
 
 	lt.set(tokenLive, nil)
 
@@ -285,5 +285,38 @@ func TestNarrowedTokenRevokesLostProject(t *testing.T) {
 			t.Errorf("%s: event of the lost project after the revoke: %s", params, f.Subject)
 		}
 		ws.Close()
+	}
+}
+
+// A-M3: every transport refuses projects on a project-scope subscription
+// as bad input.
+func TestProjectsNeedAccountScope(t *testing.T) {
+	_, ts := newEventsClued(t, nil)
+	ws, _, err := dialEventsWS(t, "ws"+strings.TrimPrefix(ts.URL, "http")+PathWS, bearerWS(tokenP1, "p1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsSend(t, ws, `{"id":1,"op":"subscribe","params":{"topics":["story"],"projects":["p1"]}}`)
+	if f := evReply(t, ws, "1"); *f.OK || f.Error == nil || f.Error.Kind != "BadRequest" {
+		t.Errorf("WebSocket: %+v, want BadRequest", f.Error)
+	}
+	s := ssetest.Get(t, ts.URL+pathEvents+"?topics=story&projects=p1", http.Header{"Authorization": {"Bearer " + tokenP1}, ProjectHeader: {"p1"}})
+	if s.Resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("SSE %d, want 400", s.Resp.StatusCode)
+	}
+	if _, _, err := mcpWatch(t, ts.URL, tokenP1, map[string]any{"topics": []string{"story"}, "projects": []string{"p1"}, "timeoutSeconds": 1}); err == nil {
+		t.Error("MCP watch accepted projects in project scope")
+	}
+}
+
+// waitStreams waits until the hub has n open streams.
+func waitStreams(t *testing.T, hub events.Hub, n int) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for hub.Stats().Streams < n {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d streams open, want %d", hub.Stats().Streams, n)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
