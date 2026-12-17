@@ -57,16 +57,16 @@ type HubOptions struct {
 // Stats are the hub's counters. Delivered counts events sent on a stream's
 // channel (replayed ones included), Replayed those of them that came from
 // the ring, Dropped those a full queue refused; control events are not
-// counted.
+// counted. The servers' /health reports them as "events".
 type Stats struct {
-	Published  uint64
-	Delivered  uint64
-	Dropped    uint64
-	Replayed   uint64
-	Refused    uint64
-	RingEvents int
-	RingBytes  int64
-	Streams    int
+	Published  uint64 `json:"published"`
+	Delivered  uint64 `json:"delivered"`
+	Dropped    uint64 `json:"dropped"`
+	Replayed   uint64 `json:"replayed"`
+	Refused    uint64 `json:"refused"`
+	RingEvents int    `json:"ring_events"`
+	RingBytes  int64  `json:"ring_bytes"`
+	Streams    int    `json:"streams"`
 }
 
 // NewHub returns the in-process hub.

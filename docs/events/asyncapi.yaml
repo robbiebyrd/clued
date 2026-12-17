@@ -6,7 +6,12 @@ info:
     CloudEvents 1.0 events (structured JSON) over WebSocket (subprotocol
     clued.events.v1), SSE and MCP. Within v1 changes are additive only.
     Every message payload references its JSON Schema under
-    mind-palace/events/schemas/v1/; the envelope is envelope.json.
+    mind-palace/events/schemas/v1/; the envelope is envelope.json. Every
+    server also serves the catalogue at GET /api/v1/events/types and each
+    schema at GET /api/v1/events/schemas/v1/<short type>.json (public). The
+    same events are sent over SSE (GET /api/v1/events?topics=..., resumed
+    with Last-Event-ID) and the MCP watch tool; PROTOCOL.md section 7.15 is
+    the reference (envelope, catalogue, scopes, resume, tickets, limits).
 defaultContentType: application/cloudevents+json
 servers:
   clued:
@@ -23,8 +28,8 @@ channels:
         query:
           type: object
           properties:
-            topics: {type: string, description: Comma separated topics.}
-            ticket: {type: string}
+            ticket: {type: string, description: "An event ticket from POST /api/v1/events/ticket (5 minutes); stands in for the bearer header, from any origin, events only."}
+            project: {type: string, description: "The project slug when the X-Clued-Project header cannot be set; a ticket's own project wins."}
     messages:
       plan_created:
         $ref: '#/components/messages/plan_created'
@@ -198,7 +203,7 @@ components:
     plan_deleted:
       name: cloud.clued.plan.deleted
       title: cloud.clued.plan.deleted
-      summary: A plan was deleted; data is a notice carrying its id.
+      summary: A plan was deleted; sent as a notice whose data is {operation}; the plan id is the subject.
       contentType: application/cloudevents+json
       payload:
         $ref: '../../mind-palace/events/schemas/v1/plan.deleted.json'
@@ -219,21 +224,21 @@ components:
     story_deleted:
       name: cloud.clued.story.deleted
       title: cloud.clued.story.deleted
-      summary: A story was deleted; data is a notice carrying its id.
+      summary: A story was deleted; sent as a notice whose data is {operation}; the story id is the subject.
       contentType: application/cloudevents+json
       payload:
         $ref: '../../mind-palace/events/schemas/v1/story.deleted.json'
     template_updated:
       name: cloud.clued.template.updated
       title: cloud.clued.template.updated
-      summary: A template was updated; data is a notice carrying its id.
+      summary: A template was updated; sent as a notice whose data is {operation}; the template id is the subject.
       contentType: application/cloudevents+json
       payload:
         $ref: '../../mind-palace/events/schemas/v1/template.updated.json'
     template_deleted:
       name: cloud.clued.template.deleted
       title: cloud.clued.template.deleted
-      summary: A template was deleted; data is a notice carrying its id.
+      summary: A template was deleted; sent as a notice whose data is {operation}; the template id is the subject.
       contentType: application/cloudevents+json
       payload:
         $ref: '../../mind-palace/events/schemas/v1/template.deleted.json'
@@ -604,7 +609,7 @@ components:
     usage_recorded:
       name: cloud.clued.usage.recorded
       title: cloud.clued.usage.recorded
-      summary: "Claude Code OpenTelemetry events of a session were stored. A notice per session of the batch: counts are the batch's, not sums; read the totals with get_session_context."
+      summary: "Claude Code OpenTelemetry events of a session were stored. One event per session of the batch: counts are the batch's, not sums; read the totals with get_session_context."
       contentType: application/cloudevents+json
       payload:
         $ref: '../../mind-palace/events/schemas/v1/usage.recorded.json'

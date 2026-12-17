@@ -457,7 +457,8 @@ the tools use, the port has hourly aggregates for analytics
 | `ops` | Per-kind operation registries shared by all entrypoints |
 | `store`, `store/*` | Kind-aware store interface, fan-out, sync, plugins |
 | `store/remotestore` | The `clued` storage plugin: plans and stories on a clued server, one project per store instance, over `remote` against `server/storeapi` |
-| `events` | In-process event bus (filter by kind and id) |
+| `events` | In-process event bus (filter by kind and id), and the open event protocol: the CloudEvents envelope, the type catalogue (`Types`, `Lookup`), the embedded JSON Schemas (`Schema`, `ValidateEvent`), the hub with its ring, streams and resume (`Hub`, `HubOptions`, `Stats`); see PROTOCOL.md section 7.15 |
+| `events/eventstest` | The event protocol's conformance suite: `Check` against any server URL and token (REST writes, WebSocket and SSE, tickets, schemas, seq, resume, account isolation), `Run` for Go tests; `mind-palace events conformance` |
 | `code` | Collected code: the model (`Blob`, `Entry`, `Worktree`, `Change`, `SessionSeen`), the `code.Store` port (writes, plus the reads only tests and the indexer use), the validators (`ValidPath`, `ValidSHA256`, `ValidGitOID`, `ValidWorktreeID`, `ValidRef`) and the `Canonical*` copies stores put into query filters |
 | `code/codetest` | The conformance suite every `code.Store` passes (`codetest.Run`) |
 | `code/memcode`, `code/mongocode` | The in-memory and MongoDB code stores (`<prefix>code_blobs`, `code_trees`, `code_worktrees`, `code_changes`, `code_events`, `code_counters`; transactional commits on a replica set, idempotent ordered writes otherwise) |

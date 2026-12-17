@@ -234,8 +234,9 @@ type Clued struct {
 	tickets *tickets.Store
 }
 
-// NewClued composes the clued server onto one mux: GET /health without
-// authentication, and behind auth.Middleware the whoami route, the event
+// NewClued composes the clued server onto one mux: GET /health (with the
+// hub's counters as "events"), GET PathEventTypes and GET PathEventSchemas
+// without authentication, and behind auth.Middleware the whoami route, the event
 // ticket route (tickets.Path, answering cross-origin), the session
 // transport under sessionapi.Prefix, Claude Code's OTLP/HTTP logs and
 // metrics at otlp.PathLogs and otlp.PathMetrics (stored under the token's
@@ -405,9 +406,12 @@ func NewClued(opts CluedOptions) *Clued {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
 			"ok": true, "service": CluedService, "version": opts.Version, "auth": "bearer",
+			"events": c.hub.Stats(),
 		})
 	})
 	routes.public(mux)
+	// The event catalogue and schemas are public and read-only.
+	mountEventCatalogue(mux)
 	if opts.Exchange != nil {
 		mux.Handle("POST "+PathTokenExchange, exchangeHandler(opts.Exchange))
 	}
