@@ -173,6 +173,16 @@ var buildTools = []buildTool{
 	{"build.gradle", "=== Java/Gradle Project ===", nil},
 }
 
+// BuildMarkers lists the marker files DetectBuildTool looks for, in its
+// detection order.
+func BuildMarkers() []string {
+	markers := make([]string, 0, len(buildTools))
+	for _, t := range buildTools {
+		markers = append(markers, t.marker)
+	}
+	return markers
+}
+
 // DetectBuildTool reports the first project kind whose marker file is in
 // Root as a label line followed by the output of its version commands; a
 // command that fails or prints nothing is skipped. It answers

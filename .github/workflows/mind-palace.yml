@@ -237,7 +237,9 @@ jobs:
         run: |
           set -euo pipefail
           publish=false
-          if ! git diff --quiet "$GITHUB_SHA" HEAD -- . ':(exclude).claude-plugin'; then
+          # The extension's own release commits (vscode-extension.yml)
+          # touch only vscode-extension/, which no binary carries.
+          if ! git diff --quiet "$GITHUB_SHA" HEAD -- . ':(exclude).claude-plugin' ':(exclude)vscode-extension'; then
             echo "::notice::main's code moved past $GITHUB_SHA; the later push's run releases it"
             plan="version=${{ needs.version.outputs.version }}"$'\n'"action=none"$'\n'"exists=false"
           else

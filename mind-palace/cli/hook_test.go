@@ -8,6 +8,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
+
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxtmpl"
+	"github.com/robbiebyrd/clued/mind-palace/session"
 )
 
 // execStdin runs the CLI with the given stdin and no plans directory setup.
@@ -321,5 +325,159 @@ func TestHooksDoNothingInsideAnEngineRun(t *testing.T) {
 	t.Setenv("CLUED_NO_CAPTURE", "")
 	if r := execStdin(t, stop, "hook", "stop-guard"); !strings.Contains(r.stdout, "block") {
 		t.Errorf("stop-guard outside an engine run: %+v", r)
+	}
+}
+
+// primeHookContext runs `hook prime` for a fresh repository with the given
+// config file body and user templates (name -> body), and returns the
+// additionalContext it printed.
+func primeHookContext(t *testing.T, source, configBody string, userTemplates map[string]string, args ...string) string {
+	t.Helper()
+	sessionEnv(t, nil)
+	t.Setenv("CLUED_PORT", "1")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cfgDir := filepath.Join(home, ".claude", "plugins", "data", "clued")
+	if err := os.MkdirAll(filepath.Join(cfgDir, "context-templates"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if configBody != "" {
+		if err := os.WriteFile(filepath.Join(cfgDir, "config.json"), []byte(configBody), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, body := range userTemplates {
+		if err := os.WriteFile(filepath.Join(cfgDir, "context-templates", name+".tmpl"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".clued", "context-templates"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".clued", "context-templates", "prime.tmpl"), []byte("REPOSITORY PRIME"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in := `{"hook_event_name":"SessionStart","source":"` + source + `","cwd":"` + repo + `"}`
+	r := execStdin(t, in, append([]string{"hook", "prime"}, args...)...)
+	if r.code != 0 || r.stderr != "" {
+		t.Fatalf("code %d, stderr %q", r.code, r.stderr)
+	}
+	var out struct {
+		HookSpecificOutput struct {
+			AdditionalContext string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal([]byte(r.stdout), &out); err != nil {
+		t.Fatalf("not hook JSON: %q (%v)", r.stdout, err)
+	}
+	return out.HookSpecificOutput.AdditionalContext
+}
+
+func TestHookPrimeRendersTheTemplateTheConfigNames(t *testing.T) {
+	got := primeHookContext(t, "startup", `{"primeTemplate":"work"}`, nil)
+	if !strings.HasPrefix(got, "clued prime report for ") || !strings.Contains(got, "(session startup)") {
+		t.Errorf("header line missing: %q", got)
+	}
+	if !strings.Contains(got, "branch: ") || strings.Contains(got, "=== BRANCH ===") || strings.Contains(got, "REPOSITORY PRIME") {
+		t.Errorf("want the work template, got %q", got)
+	}
+}
+
+func TestHookPrimeEnvOverridesTheConfigTemplate(t *testing.T) {
+	t.Setenv("CLUED_PRIME_TEMPLATE", "mine")
+	got := primeHookContext(t, "startup", `{"primeTemplate":"work"}`, map[string]string{"mine": "MY TEMPLATE"})
+	if !strings.Contains(got, "MY TEMPLATE") || strings.Contains(got, "branch: ") {
+		t.Errorf("env should choose the template: %q", got)
+	}
+}
+
+func TestHookPrimeFallsBackToTheBuiltInReport(t *testing.T) {
+	cases := map[string]struct {
+		name, class string
+		tmpl        map[string]string
+		args        []string
+	}{
+		"missing":  {"nothere", "not-found", nil, nil},
+		"unparsed": {"broken", "parse-error", map[string]string{"broken": "{{if}}"}, nil},
+		"failing":  {"failing", "render-error", map[string]string{"failing": "{{.Git.Branch.Nope}}"}, nil},
+		"empty":    {"blank", "empty", map[string]string{"blank": " \n"}, nil},
+		"late":     {"slow", "timeout", map[string]string{"slow": "{{.Git.Branch}}{{range 300000000}}{{end}}"}, []string{"--budget", "500ms"}},
+	}
+	for label, c := range cases {
+		t.Run(label, func(t *testing.T) {
+			got := primeHookContext(t, "startup", `{"primeTemplate":"`+c.name+`"}`, c.tmpl, c.args...)
+			note := `note: template "` + c.name + `" not used (` + c.class + `); showing the built-in report`
+			lines := strings.SplitN(got, "\n", 3)
+			if len(lines) < 3 || !strings.HasPrefix(lines[0], "clued prime report for ") || lines[1] != note || lines[2] != "\n"+strings.TrimPrefix(lines[2], "\n") {
+				t.Errorf("want the note right under the header line, got %q", got)
+			}
+			if !strings.Contains(got, "=== BRANCH ===") || !strings.Contains(got, "=== MEMORY ===") || strings.Contains(got, "REPOSITORY PRIME") {
+				t.Errorf("want the built-in report, got %q", got)
+			}
+		})
+	}
+}
+
+func TestHookPrimeInvalidNameMeansPrimeWithoutANote(t *testing.T) {
+	got := primeHookContext(t, "startup", `{"primeTemplate":"../x"}`, nil)
+	if strings.Contains(got, "note:") || !strings.Contains(got, "=== BRANCH ===") {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestHookPrimeIgnoresARepositoryPrimeTemplate(t *testing.T) {
+	got := primeHookContext(t, "startup", "", nil)
+	if !strings.Contains(got, "=== BRANCH ===") || strings.Contains(got, "REPOSITORY PRIME") {
+		t.Errorf("a repository prime.tmpl must change nothing: %q", got)
+	}
+}
+
+func TestHookPrimeUserTemplateReplacesTheBuiltIn(t *testing.T) {
+	got := primeHookContext(t, "startup", "", map[string]string{"prime": "USER PRIME"})
+	if !strings.Contains(got, "USER PRIME") || strings.Contains(got, "=== BRANCH ===") {
+		t.Errorf("the user's prime.tmpl should replace the built-in: %q", got)
+	}
+}
+
+func TestHookPrimeCapsATemplateText(t *testing.T) {
+	long := strings.Repeat("a line of text\n", 1000)
+	got := primeHookContext(t, "startup", `{"primeTemplate":"big"}`, map[string]string{"big": long}, "--max-chars", "500")
+	if len(got) > 500 || !strings.Contains(got, "(trimmed)") {
+		t.Errorf("additionalContext is %d characters: %q", len(got), got)
+	}
+	for _, unit := range []string{"…", "漢字かな"} {
+		wide := strings.Repeat(unit+unit+unit+"\n", 400)
+		got := primeHookContext(t, "startup", `{"primeTemplate":"big"}`, map[string]string{"big": wide}, "--max-chars", "400")
+		if !utf8.ValidString(got) || len(got) > 400 {
+			t.Errorf("%q: additionalContext is %d bytes, valid %v", unit, len(got), utf8.ValidString(got))
+		}
+	}
+}
+
+func TestCappedTextNeverSplitsACharacter(t *testing.T) {
+	for _, unit := range []string{"…", "漢", "é"} {
+		text := ctxtmpl.Result{Text: strings.Repeat(unit, 200)}
+		for max := 1; max < 60; max++ {
+			if got := cappedText(text, max); !utf8.ValidString(got) {
+				t.Errorf("%q max %d: invalid UTF-8 %q", unit, max, got)
+			}
+		}
+	}
+}
+
+func TestPrimeTemplateNameRuleMatchesTheTemplateLoader(t *testing.T) {
+	for _, n := range []string{"prime", "work", "git-brief", "a_b", "0x", "Work", "-x", "a b", "a/b", "../x", "x.tmpl", ""} {
+		cfg := session.Config{PrimeTemplate: n}
+		want := n
+		if !ctxtmpl.ValidName(n) {
+			want = "prime"
+		}
+		if n == "" {
+			want = "prime"
+		}
+		if got := cfg.PrimeTemplateName(); got != want {
+			t.Errorf("%q: session says %q, the loader's rule says %q", n, got, want)
+		}
 	}
 }

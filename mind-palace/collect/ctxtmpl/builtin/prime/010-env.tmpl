@@ -1,0 +1,13 @@
+{{- section "ENV"}}
+{{if ne .Env.State "fresh"}}{{.Env.Sentinel}}{{else}}cwd: {{.Env.Cwd}}
+project_path: {{.Env.ProjectPath}}
+{{- $git := or (eq .Git.State "fresh") (eq .Git.State "disabled")}}
+git_origin: {{if $git}}{{or .Git.Origin "none"}}{{else}}unavailable{{end}}
+git_branch: {{if $git}}{{or .Git.Branch "none"}}{{else}}unavailable{{end}}
+{{- if .Env.HasAccount}}
+account_id: {{or .Env.AccountID "none"}}
+{{- end}}
+{{- if .Env.HasHost}}
+host: {{.Env.Host}}
+{{- end}}
+{{- end}}

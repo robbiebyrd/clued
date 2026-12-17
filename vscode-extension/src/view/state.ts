@@ -1,0 +1,40 @@
+import { SORT_FIELDS, type GroupField, type Kind, type SortField, type ViewState } from '../model/types';
+
+/** The part of VSCode's Memento the view state needs. */
+export interface Store {
+  get<T>(key: string): T | undefined;
+  update(key: string, value: unknown): PromiseLike<void>;
+}
+
+const key = (kind: Kind) => (kind === 'plan' ? 'clued.view.plans' : 'clued.view.stories');
+
+export function groupFields(kind: Kind): GroupField[] {
+  const base: GroupField[] = ['none', 'type', 'status', 'priority', 'effort'];
+  return kind === 'story' ? [...base, 'plan'] : base;
+}
+
+/** Loads a view's state; each stored value that is not valid for this view falls back to its default. */
+export function loadState(store: Store, kind: Kind, showArchivedDefault: boolean): ViewState {
+  const raw = store.get<Partial<Record<keyof ViewState, unknown>>>(key(kind)) ?? {};
+  const group = groupFields(kind).find((g) => g === raw.group) ?? 'status';
+  const sort = SORT_FIELDS.find((s): s is SortField => s === raw.sort) ?? 'order';
+  const direction = raw.direction === 'desc' ? 'desc' : 'asc';
+  const showArchived = typeof raw.showArchived === 'boolean' ? raw.showArchived : showArchivedDefault;
+  return { group, sort, direction, showArchived };
+}
+
+export function saveState(store: Store, kind: Kind, s: ViewState): PromiseLike<void> {
+  return store.update(key(kind), { ...s });
+}
+
+const SESSION_KEY = 'clued.view.session';
+
+/** The session the trees are filtered by, or undefined for all sessions. */
+export function loadSession(store: Store): string | undefined {
+  const v = store.get<unknown>(SESSION_KEY);
+  return typeof v === 'string' && v !== '' ? v : undefined;
+}
+
+export function saveSession(store: Store, id: string | undefined): PromiseLike<void> {
+  return store.update(SESSION_KEY, id);
+}

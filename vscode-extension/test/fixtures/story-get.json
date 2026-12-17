@@ -1,0 +1,70 @@
+{
+ "ok": true,
+ "result": {
+  "kind": "story",
+  "path": "0130-9ob-feat-typed-data-model-for-collected-context.md",
+  "frontMatter": {
+   "id": "0130-9ob",
+   "title": "Typed data model for collected context",
+   "purpose": "Templates need values to pick from, not finished text.",
+   "type": "feat",
+   "status": "complete",
+   "priority": "3",
+   "effort": "S",
+   "created": "2026-12-15T19:16:20.012Z",
+   "updated": "2026-12-15T19:25:00.525Z",
+   "started": "2026-12-15T19:21:47.119Z",
+   "completed": "2026-12-15T19:25:00.525Z",
+   "tags": [
+    "context",
+    "templates"
+   ],
+   "milestone": "",
+   "due_date": "",
+   "planned_start": "",
+   "planned_end": "",
+   "order": 1,
+   "links": {
+    "repo": {
+     "remote": "https://github.com/robbiebyrd/clued.git",
+     "files": [
+      "mind-palace/collect/ctxdata/ctxdata.go",
+      "mind-palace/collect/prime/ports.go",
+      "mind-palace/collect/ctxdata/ctxdata_test.go"
+     ]
+    },
+    "plans": [
+     [
+      "0014-tqk",
+      "included",
+      [
+       "1.1"
+      ]
+     ],
+     [
+      "0013-r1f",
+      "included"
+     ]
+    ]
+   },
+   "progress": {
+    "1": {
+     "status": "complete"
+    },
+    "2": {
+     "status": "complete"
+    },
+    "3": {
+     "status": "complete"
+    },
+    "4": {
+     "status": "complete"
+    },
+    "5": {
+     "status": "complete"
+    }
+   }
+  },
+  "content": "# Typed data model for collected context\n\n## Problem Statement\n\nThe prime report's sections return finished strings, so a commit, a plan or a memory note cannot be used on its own. Every later story reads or fills these types.\n\n\nSee [the plan](../plans/0014-tqk-impl-context-templates.md) and <script>alert(1)</script>.\n\n## Acceptance Criteria\n\n- [x] One\n- [ ] Two\n- [ ] Three\n"
+ }
+}

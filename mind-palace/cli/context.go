@@ -45,6 +45,16 @@ func (a *App) contextRoot() string {
 	return root
 }
 
+// absPath is p made absolute against the working directory, p itself when
+// that fails: a config path given relative must name the same file for a
+// child process started elsewhere.
+func absPath(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
+	return p
+}
+
 func (a *App) fsProbe() *fsprobe.Probe   { return &fsprobe.Probe{Root: a.contextRoot()} }
 func (a *App) gitProbe() *gitprobe.Probe { return &gitprobe.Probe{Root: a.contextRoot()} }
 func (a *App) ghProbe() *ghprobe.Probe   { return &ghprobe.Probe{Root: a.contextRoot()} }
@@ -71,6 +81,9 @@ func (a *App) primeCollector(ctx context.Context, root string, opts prime.Option
 		DisabledEnrichers: cfg.DisabledEnrichers,
 		EnabledEnrichers:  cfg.EnabledEnrichers,
 		MemoryBudget:      cfg.Memory.BudgetTokens,
+	}
+	if a.sess.configPath != "" {
+		c.ConfigDir = filepath.Dir(absPath(a.sess.configPath))
 	}
 	if client, ok := remote.FromConfig(cfg); ok {
 		c.Server = client
@@ -105,7 +118,8 @@ func (a *App) contextCmd() *cobra.Command {
 		Short: "Collect plain-text context about the working directory for skills",
 		Long: `Probes answer one question each with a single plain-text answer and always
 exit 0; failures print a sentinel (yes/no, none, 0, unknown, not a git repo,
-[FALLBACK: ...]). "prime" prints the composite report that primes a session.`,
+[FALLBACK: ...]). "prime" prints the composite report that primes a session;
+"render" fills a context template.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
 				a.answer("unknown subcommand: " + args[0])
@@ -239,6 +253,10 @@ exit 0; failures print a sentinel (yes/no, none, 0, unknown, not a git repo,
 			return prime.SessionBody(snap)
 		}),
 		a.primeCmd(),
+		a.renderCmd(),
+		a.templatesCmd(),
+		a.refreshCmd(),
+		a.dataCmd(),
 	)
 	return c
 }

@@ -453,6 +453,7 @@ clued keeps its own memory of the work, written as clued's own code (see
 | `otelHeaders` | `{}` | | Headers for the collector (`Authorization`); never logged |
 | `modelPrices` | (none) | | Prices for the `usage` cost estimates by model id prefix, in US dollars per million tokens: `{"<model id prefix>": {"input": 3, "output": 15}}`, optionally with `cacheRead` (default 0.1× `input`) and `longPrompt` (`{"input", "output", "cacheRead"}` for messages whose prompt is over 100,000 tokens). They come before the built-in table, so they also correct it |
 | `primeOnStart` | `true` | `CLUED_PRIME_ON_START` | Start every session (and every session after compaction) with the prime report as context; `false` leaves it to `/clued-prime` |
+| `primeTemplate` | `prime` | `CLUED_PRIME_TEMPLATE` | The [context template](docs/context-templates.md) that session start renders |
 | `memory.engine` | `extract` | `CLUED_MEMORY_ENGINE` | What writes the [memory](#native-memory) notes: `extract` (free), `claude` (your own `claude -p`), `hosted` (Clued Cloud Pro) or `off` |
 | `memory.model` | `haiku` | | The model of the `claude` engine |
 | `memory.maxRunsPerDay` | `20` | | Engine calls a UTC day before the work falls back to `extract` (`-1`: no cap) |
@@ -661,6 +662,21 @@ scripts/clued context prime [--no-store] [--no-docs]
 
 The `clued-context` skill (`skills/clued-context/SKILL.md`) documents every probe, its arguments and its sentinels, and `/clued-prime` runs the report and summarises it. The clued MCP server exposes the same report as the `prime_context` tool, which takes an optional `cwd`.
 
+### Context templates
+
+A template picks and formats the context a task needs, instead of the whole
+report:
+
+```
+scripts/clued context render git-brief
+```
+
+`prime`, `git-brief` and `work` are built in. Add your own in
+`~/.claude/plugins/data/clued/context-templates/` or a repository's in
+`.clued/context-templates/`; a repository can add templates but replace none.
+`context templates` lists them, and Claude has `render_context` and
+`list_context_templates`. See [`docs/context-templates.md`](docs/context-templates.md).
+
 ## Plans and stories
 
 `mind-palace` manages two document kinds in the repository you run it in:
@@ -772,6 +788,22 @@ session start when the binary is missing.
 This repository uses it on itself: the plans that drove each piece of work
 are under `docs/plans`, the story tracker under `docs/stories`, and the
 original design documents under `docs/superpowers/specs`.
+
+### VSCode side panel
+
+`vscode-extension/` is a VSCode extension that shows a repository's plans
+and stories in a sidebar, with a Plans section and a Stories section. Each
+one groups by type, status, priority or effort (stories also by plan), sorts
+by any front matter field, shows archived documents in a separate Archived
+group on request, and moves a document to one of its workflow's next
+statuses. A click on a row opens a formatted preview with the front matter
+as a header, and Open as Text opens the Markdown file. A Sessions section
+lists the repository's Claude Code sessions, and choosing one narrows both
+sections to the documents it wrote (the `sessions` front matter field). It
+reads and writes through the `mind-palace` CLI. Install it from the
+Visual Studio Marketplace (`robbiebyrd.clued-vscode`); see
+[vscode-extension/README.md](vscode-extension/README.md) to build it, and
+for how each push to main releases it.
 
 ## Development
 

@@ -64,6 +64,7 @@ var coreOps = map[string]bool{
 	"addPlanLink": true, "addStoryLink": true, "addSpec": true,
 	"getProgress": true, "setProgress": true,
 	"getCriteria": true, "setCriterion": true, "addCriterion": true, "removeCriterion": true, "appendWorkLog": true,
+	"setCheckbox": true,
 	"getTemplate": true, "listTemplates": true, "getSchema": true,
 	"ready": true, "claim": true,
 	"sync": true, "getConfig": true,

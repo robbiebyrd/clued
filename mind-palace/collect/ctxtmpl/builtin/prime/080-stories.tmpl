@@ -1,0 +1,5 @@
+{{- section "STORIES"}}
+{{if ne .Stories.State "fresh"}}{{.Stories.Sentinel}}{{else}}
+{{- range $i, $d := .Stories.Items}}{{if $i}}
+{{end}}{{$d.ID}} [{{$d.Type}}/{{$d.Status}}] {{$d.Title}}{{else}}none{{end}}
+{{- end}}

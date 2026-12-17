@@ -3,8 +3,9 @@
 `clued` is a Claude Code plugin (bash hooks, a shim and two slash commands at
 the repository root) plus one Go module, `mind-palace/`, that holds all the
 logic: the session-capture daemon, the session MCP tools, and the plan and
-story service. There is no Node code left; `scripts/clued` runs the `mind-palace`
-binary.
+story service. `scripts/clued` runs the `mind-palace` binary. The only Node
+code is `vscode-extension/`, a VSCode side panel over the `mind-palace` CLI,
+released on its own (see Build and test).
 
 ## Layout
 
@@ -48,6 +49,9 @@ binary.
 | `mind-palace/session/sessionevents/`, `mind-palace/code/codeevents/` | `session.Store` and `code.Store` decorators that publish after the inner write succeeded (topics `session`, `hook`, `transcript`, `memory`, `limits`, `usage`, `context`; `code`, `github`); wrapped inside redaction, so events carry redacted values; the daemon, `server run` and local commands (through `POST /publish`) pass them a hub |
 | `mind-palace/server/tickets/`, `mind-palace/server/eventstream/` | Event tickets (`POST /api/v1/events/ticket`, 5 min, reusable, in memory) for browsers that cannot send `Authorization`; the shared topic-mode subscription (`Subscribe`, at most 32 projects) and SSE transport behind `/ws`, `GET /api/v1/events` and the MCP `watch` tool |
 | `docs/events/asyncapi.yaml` | The AsyncAPI 3 description of the event stream (`/ws`, subprotocol `clued.events.v1`, one message per type); kept in step with the catalogue by a test |
+| `mind-palace/collect/ctxdata/`, `mind-palace/collect/ctxsource/`, `mind-palace/collect/ctxcache/`, `mind-palace/collect/fingerprint/` | The collected context: typed values, the source registry with each source's freshness rule, the engine and warming, the per-project cache under `<config dir>/context/`, file and git fingerprints |
+| `mind-palace/collect/ctxtmpl/` | Context templates: the three layers (user, built-in, repository), the renderer, its functions and the limits on repository templates; built-ins in `builtin/`; see `docs/context-templates.md` |
+| `mind-palace/collect/prime/` | The collector behind `context prime`, `context render`, `hook prime` and the `prime_context` and `render_context` MCP tools |
 | `mind-palace/server/auth/` | Bearer-token authentication for the clued server: hashed token file (`server token create|list|revoke|grant`), constant-time compare, mtime reload, principal on the context |
 | `mind-palace/server/device/` | The device login of the clued server (`session login` on a new machine, `server device approve` on a linked one): pending codes in memory, approval mints a token in the token file under the approver's account; the routes are in `server/device_routes.go` |
 | `mind-palace/server/sessionapi/` | The `session.Store` port over HTTP under `/api/v1/session`, scoped to the token's account |
@@ -63,6 +67,7 @@ binary.
 | `docs/server.md` | Running the clued server (binary, or the container stack from `server init`: Docker Compose, or Apple Containers), tokens, TLS, nginx and other front-ends, the HTTPS `/mcp` endpoint |
 | `docs/code-graph.md` | The code graph: layers and views, what the `code_*` tools return, privacy, the languages per plan 0012 and their state, rebuild and checks, FalkorDB in the stack |
 | `docs/github-app.md` | The clued GitHub App: permissions, events, claims, branch policy, code, plans and stories sync and conflicts, the activity log, what is stored, uninstall and deletion |
+| `vscode-extension/` | VSCode side panel for plans and stories (TypeScript, esbuild, vitest): Plans and Stories trees that group, sort, show archived documents apart and advance a status, and a webview preview of one document whose checkboxes save with `set-checkbox` (`src/preview/`, `media/`), a Sessions section that filters both trees by the `sessions` front matter field, all through the `mind-palace` CLI (`list`, `config`, `get`, `transitions`, `set-status`, `set-checkbox`, `session find`); checked by `.github/workflows/vscode-extension.yml` and released from main by semantic-release (`release.config.mjs`, `release/vsce.mjs`) to the Visual Studio Marketplace; see its README |
 | `docs/plans/`, `docs/stories/` | This repository's own plans and stories, managed by `mind-palace` |
 | `docs/superpowers/specs/` | Design documents (brainstorm output); linked from plans with `plan_addSpec` |
 | `docs/superpowers/plans/` | Historical plans from the retired TypeScript implementation; writes here are blocked by the write guard |
@@ -85,6 +90,19 @@ Use port `27017` for a local `mongod` (what CI's service container uses) or
 - CI runs exactly those commands with a MongoDB service container, so run
   them before pushing. Without the env var the Mongo-backed tests skip and
   everything runs against the in-memory stores.
+- The VSCode extension is checked with `cd vscode-extension && npm ci &&
+  npm run typecheck && npm test && npm run package` (Node 22, pinned in
+  `mise.toml`); `.github/workflows/vscode-extension.yml` runs the same on
+  pull requests that touch it. It is versioned apart from the plugin: on
+  each push to main that touches `vscode-extension/`, semantic-release
+  picks the version from the Conventional Commits that touched it (`feat`
+  minor, `!` or `BREAKING CHANGE` major, anything else patch; squash-merge
+  titles count), publishes to the Marketplace with `vsce publish --oidc`
+  (trusted publishing, no stored key), commits `package.json`,
+  `package-lock.json` and `CHANGELOG.md` as `chore(release): clued-vscode
+  <version> [skip ci]`, tags `clued-vscode-v<version>` and creates a GitHub
+  release not marked Latest. Never bump its version or push those tags by
+  hand; the plugin release ignores `vscode-extension/`.
 - Hook or shim changes are tested by `go test ./plugin/`; those tests run the
   real bash scripts and skip when `jq` is not installed.
 - Other store plugins (Postgres, MySQL, ClickHouse, Mongo, Firestore) run

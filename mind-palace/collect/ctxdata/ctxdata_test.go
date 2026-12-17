@@ -1,0 +1,58 @@
+package ctxdata
+
+import (
+	"encoding/json"
+	"reflect"
+	"testing"
+	"time"
+)
+
+func TestMetaIsReachableFromEveryValue(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	meta := Meta{State: Unavailable, Error: "timeout", Sentinel: "pr: unavailable", CollectedAt: at}
+	cases := []struct {
+		name string
+		v    Value
+		zero func() Value
+		meta func(Value) Meta
+	}{
+		{"Env", &Env{Meta: meta, Cwd: "/w", ProjectPath: "/p", AccountID: "a", Host: "h", HasAccount: true, HasHost: true}, func() Value { return &Env{} }, func(v Value) Meta { return v.(*Env).Meta }},
+		{"Clued", &Clued{Meta: meta, ConfigPath: "/c", Mode: "daemon", Health: "ok", ServerURL: "https://s", DaemonPort: 7, DisabledEnrichers: []string{"a"}, EnabledEnrichers: []string{"b"}}, func() Value { return &Clued{} }, func(v Value) Meta { return v.(*Clued).Meta }},
+		{"File", &File{Meta: meta, Name: "README.md", Exists: true, Head: "x", Lines: 3, More: 1}, func() Value { return &File{} }, func(v Value) Meta { return v.(*File).Meta }},
+		{"Files", &Files{Meta: meta, Items: []File{{Name: "a", Exists: true}}, PlanFiles: 1, StoryFiles: 2}, func() Value { return &Files{} }, func(v Value) Meta { return v.(*Files).Meta }},
+		{"Commit", &Commit{Meta: meta, SHA: "abc1234", Subject: "s", Author: "me", Time: at}, func() Value { return &Commit{} }, func(v Value) Meta { return v.(*Commit).Meta }},
+		{"Git", &Git{Meta: meta, Branch: "b", DefaultBranch: "main", Origin: "o", BaseLog: []Commit{{SHA: "1"}}, HeadLog: []Commit{{SHA: "2"}}, DiffStat: "d"}, func() Value { return &Git{} }, func(v Value) Meta { return v.(*Git).Meta }},
+		{"Worktree", &Worktree{Meta: meta, Clean: false, Changed: []string{"f"}}, func() Value { return &Worktree{} }, func(v Value) Meta { return v.(*Worktree).Meta }},
+		{"PR", &PR{Meta: meta, Number: 4, Title: "t", URL: "u", PRState: "OPEN", Draft: true}, func() Value { return &PR{} }, func(v Value) Meta { return v.(*PR).Meta }},
+		{"Stories", &Stories{Meta: meta, Items: []DocSummary{{ID: "1", Type: "bug", Status: "ready", Title: "t"}}}, func() Value { return &Stories{} }, func(v Value) Meta { return v.(*Stories).Meta }},
+		{"Plans", &Plans{Meta: meta, Items: []DocSummary{{ID: "1"}}, TopID: "1", TopContent: "# c"}, func() Value { return &Plans{} }, func(v Value) Meta { return v.(*Plans).Meta }},
+		{"Session", &Session{Meta: meta, Found: true, SessionSnapshot: SessionSnapshot{SessionID: "s", StartedAt: at, TopCommands: []string{"ls"}}}, func() Value { return &Session{} }, func(v Value) Meta { return v.(*Session).Meta }},
+		{"Memory", &Memory{Meta: meta, Items: []MemoryNote{{ID: "m", CreatedAt: at}}}, func() Value { return &Memory{} }, func(v Value) Meta { return v.(*Memory).Meta }},
+		{"Build", &Build{Meta: meta, Text: "go"}, func() Value { return &Build{} }, func(v Value) Meta { return v.(*Build).Meta }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			c.v.Info().State = Fresh
+			if got := c.meta(c.v).State; got != Fresh {
+				t.Fatalf("embedded State = %q, want %q", got, Fresh)
+			}
+			b, err := json.Marshal(c.v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			back := c.zero()
+			if err := json.Unmarshal(b, back); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(c.v, back) {
+				t.Fatalf("round trip differs:\n got %#v\nwant %#v", back, c.v)
+			}
+		})
+	}
+}
+
+func TestStateValues(t *testing.T) {
+	if Fresh != "fresh" || Unavailable != "unavailable" || Disabled != "disabled" {
+		t.Fatalf("states = %q %q %q", Fresh, Unavailable, Disabled)
+	}
+}

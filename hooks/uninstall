@@ -6,7 +6,8 @@
 # Remote mode (serverUrl set, or CLUED_SERVER_URL): there is no daemon, so
 #          nothing is probed or stopped.
 # Always:  removes the hook relay's catch-up and code sync state
-#          (<data dir>/catchup/, <data dir>/codesync/) and its log (<data dir>/relay.log), clued's entries in settings.json
+#          (<data dir>/catchup/, <data dir>/codesync/) and its log (<data dir>/relay.log),
+#          the context cache (<data dir>/context/), clued's entries in settings.json
 #          (a settings mirror) and the hook launcher (bin/clued-hook,
 #          plugin-root), the listener older clued versions installed into
 #          claude-remember (hooks/remove-remember-listener) and the memory
@@ -152,6 +153,13 @@ fi
 if [[ -f "${DATA_DIR}/relay.log" ]]; then
   rm -f "${DATA_DIR}/relay.log"
   echo "clued: removed relay log"
+fi
+# The context cache holds collected context (memory notes, recent commands)
+# and stamps; the next render collects again. The user's context templates
+# (context-templates/) are configuration and stay.
+if [[ -d "${DATA_DIR}/context" ]]; then
+  rm -rf "${DATA_DIR}/context"
+  echo "clued: removed context cache"
 fi
 
 # --- The status line: put back the command clued's replaced (register-hooks kept it) ---

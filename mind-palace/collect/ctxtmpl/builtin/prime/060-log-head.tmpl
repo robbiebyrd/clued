@@ -1,0 +1,6 @@
+{{- section "LOG:HEAD"}}
+{{if eq .Git.State "fresh"}}
+{{- range $i, $c := .Git.HeadLog}}{{if $i}}
+{{end}}{{$c.SHA}} {{$c.Subject}}{{else}}none{{end}}
+{{- else if eq .Git.State "disabled"}}{{.Git.Sentinel}}
+{{- else}}[FALLBACK: LOG:HEAD]{{end}}

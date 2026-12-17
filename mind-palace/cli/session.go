@@ -163,7 +163,9 @@ func (a *App) sessionTools() *sessionmcp.Tools {
 		return capturing(store, cfg, a.sessionPublisher(cfg)), nil
 	}
 	tools := sessionmcp.New(cfg, connect, session.AccountIDFor(cfg))
-	tools.ConfigPath = a.sess.configPath
+	if a.sess.configPath != "" {
+		tools.ConfigPath = absPath(a.sess.configPath)
+	}
 	return tools
 }
 
@@ -551,7 +553,21 @@ as capture is (redactAtCapture, excludePaths).`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.sessionAction(func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
-				return export.Import(ctx, store, svc.AccountID, args[0])
+				// Imported hook events can hold memory records: the memory is
+				// marked stale once for the import, also when it fails part way.
+				var mu sync.Mutex
+				var wrote, deleted bool
+				watched := memory.Watch(store, func(d bool) {
+					mu.Lock()
+					wrote, deleted = true, deleted || d
+					mu.Unlock()
+				})
+				defer func() {
+					if wrote {
+						a.memoryChanged(deleted)
+					}
+				}()
+				return export.Import(ctx, watched, svc.AccountID, args[0])
 			})(cmd, args)
 		},
 	}
@@ -568,7 +584,9 @@ their hook events, transcript and subagent lines and blobs. Claude Code's
 own transcript files are not touched. It cannot be undone.`,
 		Args: cobra.NoArgs,
 	}
-	run := a.sessionAction(func(ctx context.Context, _ session.Store, svc *query.Service) (any, error) {
+	run := a.sessionAction(func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
+		// A session's memory records go with it.
+		svc.Store = memory.Watch(store, a.memoryChanged)
 		return svc.Forget(ctx, args)
 	})
 	c.RunE = func(cmd *cobra.Command, positional []string) error {
@@ -802,6 +820,7 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
+			logger := slog.New(slog.NewTextHandler(a.Stderr, nil))
 			d := daemon.New(daemon.Options{
 				Config:    cfg,
 				Store:     store,
@@ -811,8 +830,9 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 				Git: func(ctx context.Context, dir string) (string, string) {
 					return gitinfo.Origin(ctx, dir), gitinfo.Branch(ctx, dir)
 				},
-				Logger:          slog.New(slog.NewTextHandler(a.Stderr, nil)),
+				Logger:          logger,
 				OTel:            otel.New(cfg),
+				Warm:            a.daemonWarm(logger),
 				Events:          hub,
 				EventsTokenPath: eventsTokenPath(cfg),
 			})
@@ -831,6 +851,20 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 	}
 	c.Flags().StringVar(&addr, "addr", "", "listen address (default 127.0.0.1:<port from the clued config>)")
 	return c
+}
+
+// daemonWarm is the daemon's cache warming: it collects the stale parts of
+// root's context cache. The daemon bounds ctx.
+func (a *App) daemonWarm(log *slog.Logger) func(ctx context.Context, root string) {
+	return func(ctx context.Context, root string) {
+		// Plans and stories are never cached, so their store is not opened.
+		collector, closeAll := a.primeCollector(ctx, root, prime.Options{NoDocs: true})
+		defer closeAll()
+		// A warming cut short by shutdown is not a failure.
+		if err := collector.Warm(ctx); err != nil && !errors.Is(ctx.Err(), context.Canceled) {
+			log.Warn("context warm failed", "err", err)
+		}
+	}
 }
 
 func (a *App) sessionMCPCmd() *cobra.Command {

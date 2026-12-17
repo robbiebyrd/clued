@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxcache"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
 	"github.com/robbiebyrd/clued/mind-palace/server/sessionapi"
@@ -314,8 +316,8 @@ func TestRootGainsOnlySessionGroup(t *testing.T) {
 	if !reflect.DeepEqual(top, wantTop) {
 		t.Errorf("top-level commands = %v, want %v", top, wantTop)
 	}
-	wantPlan := []string{"add-spec", "add-tag", "clear-effort", "clear-repo", "create", "delete", "dependencies", "get", "link", "link-story", "list", "ops", "patch", "progress", "progress-story", "progress-unstory", "ready", "remove-progress", "remove-spec", "remove-tag", "remove-web", "schema", "set-due-date", "set-effort", "set-milestone", "set-order", "set-planned", "set-priority", "set-progress", "set-repo", "set-status", "set-tags", "set-title", "set-type", "set-web", "template", "transitions", "unlink", "unlink-story", "update", "validate"}
-	wantStory := []string{"add-criterion", "add-file", "add-spec", "add-tag", "check", "claim", "clear-effort", "clear-repo", "create", "criteria", "delete", "dependencies", "get", "link", "link-plan", "list", "log", "ops", "patch", "plan-sections", "progress", "ready", "remove-criterion", "remove-file", "remove-progress", "remove-spec", "remove-tag", "remove-web", "schema", "set-assignee", "set-due-date", "set-effort", "set-milestone", "set-order", "set-planned", "set-priority", "set-progress", "set-purpose", "set-repo", "set-status", "set-tags", "set-title", "set-type", "set-web", "template", "transitions", "unlink", "unlink-plan", "update", "validate"}
+	wantPlan := []string{"add-spec", "add-tag", "clear-effort", "clear-repo", "create", "delete", "dependencies", "get", "link", "link-story", "list", "ops", "patch", "progress", "progress-story", "progress-unstory", "ready", "remove-progress", "remove-spec", "remove-tag", "remove-web", "schema", "set-checkbox", "set-due-date", "set-effort", "set-milestone", "set-order", "set-planned", "set-priority", "set-progress", "set-repo", "set-status", "set-tags", "set-title", "set-type", "set-web", "template", "transitions", "unlink", "unlink-story", "update", "validate"}
+	wantStory := []string{"add-criterion", "add-file", "add-spec", "add-tag", "check", "claim", "clear-effort", "clear-repo", "create", "criteria", "delete", "dependencies", "get", "link", "link-plan", "list", "log", "ops", "patch", "plan-sections", "progress", "ready", "remove-criterion", "remove-file", "remove-progress", "remove-spec", "remove-tag", "remove-web", "schema", "set-assignee", "set-checkbox", "set-due-date", "set-effort", "set-milestone", "set-order", "set-planned", "set-priority", "set-progress", "set-purpose", "set-repo", "set-status", "set-tags", "set-title", "set-type", "set-web", "template", "transitions", "unlink", "unlink-plan", "update", "validate"}
 	if !reflect.DeepEqual(groups["plan"], wantPlan) {
 		t.Errorf("plan group = %v", groups["plan"])
 	}
@@ -506,7 +508,7 @@ func toolNames(t *testing.T, ctx context.Context, cs *mcp.ClientSession) []strin
 	return names
 }
 
-var sessionToolNames = []string{"find_sessions", "get_session_context", "get_full_session", "search_commands", "search_memory", "search_transcripts", "usage", "file_history", "find_errors", "get_limits", "get_activities", "get_digest", "read_transcript", "get_lines", "restore_session", "export_session", "forget_session", "prime_context", "remember", "forget_memory"}
+var sessionToolNames = []string{"find_sessions", "get_session_context", "get_full_session", "search_commands", "search_memory", "search_transcripts", "usage", "file_history", "find_errors", "get_limits", "get_activities", "get_digest", "read_transcript", "get_lines", "restore_session", "export_session", "forget_session", "prime_context", "render_context", "list_context_templates", "remember", "forget_memory"}
 
 func TestSessionMCPListsTheSixteenTools(t *testing.T) {
 	sessionEnv(t, seedSessions(t))
@@ -728,5 +730,48 @@ func TestSessionMemoryIsStoredOnTheServerInRemoteMode(t *testing.T) {
 	}
 	if mine, _ := backing.MemoryEvents(context.Background(), session.MemoryQuery{AccountID: testAccount}); len(mine) != 0 {
 		t.Errorf("the caller's record is still there: %v", mine)
+	}
+}
+
+func TestSessionDaemonWarmsTheContextCache(t *testing.T) {
+	projects, _ := sessionEnv(t, memsession.New())
+	addr := freeAddr(t)
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(projects, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(configPath, []byte(`{"port":`+port+`}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, cachePath := warmProject(t, configPath)
+	// The daemon warms the directory the transcript names.
+	transcript := filepath.Join(projects, "sid-w.jsonl")
+	line := `{"type":"user","sessionId":"sid-w","cwd":` + strconv.Quote(root) + "}\n"
+	if err := os.WriteFile(transcript, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rc := startCommand(t, "session", "--config", configPath, "daemon", "--addr", addr)
+	waitFor(t, "daemon health", func() bool { return healthy(addr) })
+
+	res, err := http.Post("http://"+addr+"/event", "application/json", strings.NewReader(
+		`{"hook_event_name":"UserPromptSubmit","session_id":"sid-w","cwd":`+strconv.Quote(root)+`,"transcript_path":`+strconv.Quote(transcript)+`}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+
+	waitFor(t, "the warmed cache", func() bool {
+		_, ok := ctxcache.Load(cachePath).Entries["files"]
+		return ok
+	})
+	if code := rc.stop(t); code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	if got := rc.stderr.String(); strings.Contains(got, "context warm") {
+		t.Errorf("stderr = %q", got)
 	}
 }

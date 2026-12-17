@@ -168,6 +168,13 @@ release_binary() {
     rmdir "${dir}/.lock" 2>/dev/null
     return 1
   fi
+  # A hook that held the lock may have installed the binary and let go of
+  # the lock since the check above.
+  if [[ -x "$exe" ]]; then
+    rmdir "${dir}/.lock" 2>/dev/null
+    echo "$exe"
+    return 0
+  fi
   if ! download_release "$dir" "$name" "$exe" "$version"; then
     touch "$failed"
     rmdir "${dir}/.lock" 2>/dev/null

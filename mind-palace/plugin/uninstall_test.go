@@ -30,17 +30,24 @@ func healthProbe(t *testing.T) (port string, hits *int32) {
 }
 
 // writeRelayState creates the files the hook relay leaves behind in remote
-// mode: the catch-up state and lock of one session, and the failure log.
+// mode: the catch-up state and lock of one session, the failure log, and a
+// context cache file with its memory stamp; plus a user's context template,
+// which is configuration.
 func writeRelayState(t *testing.T, home string) {
 	t.Helper()
 	catchup := dataPath(home, "catchup")
-	if err := os.MkdirAll(catchup, 0o700); err != nil {
-		t.Fatal(err)
+	for _, dir := range []string{catchup, dataPath(home, "context"), dataPath(home, "context-templates")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for name, body := range map[string]string{
-		filepath.Join(catchup, "s-1.json"): `{"offset":42,"seq":3}`,
-		filepath.Join(catchup, "s-1.lock"): "",
-		dataPath(home, "relay.log"):        "2026-10-12T00:00:00Z relay: insert: 401\n",
+		filepath.Join(catchup, "s-1.json"):                              `{"offset":42,"seq":3}`,
+		filepath.Join(catchup, "s-1.lock"):                              "",
+		dataPath(home, "relay.log"):                                     "2026-10-12T00:00:00Z relay: insert: 401\n",
+		filepath.Join(dataPath(home, "context"), "0123abcd.json"):       `{"schema":1,"entries":{"memory":{"data":{"Items":[]}}}}`,
+		filepath.Join(dataPath(home, "context"), "memory.stamp"):        "",
+		filepath.Join(dataPath(home, "context-templates"), "mine.tmpl"): "x",
 	} {
 		if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
@@ -65,10 +72,14 @@ func TestUninstallRemovesRelayStateAndSkipsTheDaemonInRemoteMode(t *testing.T) {
 		}
 		mustNotExist(t, dataPath(home, "catchup"), "catch-up state")
 		mustNotExist(t, dataPath(home, "relay.log"), "relay.log")
+		mustNotExist(t, dataPath(home, "context"), "context cache")
 		if _, err := os.Stat(dataPath(home, "config.json")); err != nil {
 			t.Errorf("--keep-config should keep config.json: %v", err)
 		}
-		for _, want := range []string{"removed catch-up state", "removed relay log", "uninstall complete"} {
+		if _, err := os.Stat(filepath.Join(dataPath(home, "context-templates"), "mine.tmpl")); err != nil {
+			t.Errorf("--keep-config should keep the user's context templates: %v", err)
+		}
+		for _, want := range []string{"removed catch-up state", "removed relay log", "removed context cache", "uninstall complete"} {
 			if !strings.Contains(r.stdout, want) {
 				t.Errorf("stdout lacks %q: %q", want, r.stdout)
 			}

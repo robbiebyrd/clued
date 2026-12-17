@@ -10,6 +10,10 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/service"
 )
 
+// sessionIDEnv names the variable Claude Code sets, in the commands a
+// session runs and the MCP servers it starts, to the session's id.
+const sessionIDEnv = "CLAUDE_CODE_SESSION_ID"
+
 // openPalace opens the palace every command uses through clientcfg.Open:
 // the repository's stores from cfg and, when the plugin's config.json (or
 // the CLUED_SERVER_* variables) puts the client in remote mode, the clued
@@ -17,8 +21,15 @@ import (
 // remote store go to stderr: a server that does not answer (writes are
 // still made locally and reported, `mind-palace sync --from file --to
 // clued-server` reconciles) and a project derived from the directory name.
+// Every write is credited to the session in CLAUDE_CODE_SESSION_ID (the
+// `sessions` front matter field); `mcp` opens through here too, `serve`
+// credits nothing (noSession).
 func (a *App) openPalace(ctx context.Context, cwd string, cfg *config.Config) (*clientcfg.Opened, error) {
-	opened, err := clientcfg.Open(ctx, cwd, cfg, a.sessionConfig(), clientcfg.Options{Probe: true})
+	session := os.Getenv(sessionIDEnv)
+	if a.noSession {
+		session = ""
+	}
+	opened, err := clientcfg.Open(ctx, cwd, cfg, a.sessionConfig(), clientcfg.Options{Probe: true, Session: session})
 	if err != nil {
 		return nil, &service.Error{Kind: service.KindStorage, Message: err.Error()}
 	}

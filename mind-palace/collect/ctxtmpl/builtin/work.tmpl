@@ -1,0 +1,13 @@
+---
+description: Branch, active stories and plans, and the newest handoff or pinned note
+maxChars: 2500
+sources: [git, stories, plans, memory]
+---
+branch: {{if .Git.Branch}}{{.Git.Branch}}{{else if eq .Git.State "fresh"}}(detached HEAD){{else}}unknown{{end}}
+{{if .Stories.Items}}stories:
+{{range .Stories.Items}}  {{.ID}} {{.Title}}{{if .Status}} [{{.Status}}]{{end}}
+{{end}}{{end}}{{if .Plans.Items}}plans:
+{{range .Plans.Items}}  {{.ID}} {{.Title}}{{if .Status}} [{{.Status}}]{{end}}
+{{end}}{{end}}{{$best := ""}}{{$found := false}}{{range .Memory.Items}}{{if or (eq .Kind "memory-handoff") (eq .Kind "memory-pinned")}}{{if or (not $found) (.CreatedAt.After $best.CreatedAt)}}{{$best = .}}{{$found = true}}{{end}}{{end}}{{end}}{{if $found}}note:
+{{indent (trunc 800 $best.Text)}}
+{{end}}

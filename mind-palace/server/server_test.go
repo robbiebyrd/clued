@@ -470,7 +470,7 @@ func TestCluedMCPIsProjectScopedAndDiskFree(t *testing.T) {
 			t.Errorf("tools/list lacks %s", want)
 		}
 	}
-	for _, unwanted := range []string{"restore_session", "prime_context"} {
+	for _, unwanted := range []string{"restore_session", "prime_context", "render_context", "list_context_templates"} {
 		if names[unwanted] {
 			t.Errorf("tools/list offers %s on the server", unwanted)
 		}

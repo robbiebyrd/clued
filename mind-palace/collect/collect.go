@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Sentinels: the fixed vocabulary of probe answers.
@@ -136,6 +137,7 @@ func (r Report) Capped(max int) string {
 		}
 		body := strings.TrimSuffix(sections[longest].Body, "\n"+Trimmed)
 		keep := body[:len(body)/2]
+		keep = trimPartialRune(keep)
 		if nl := strings.LastIndexByte(keep, '\n'); nl > 0 {
 			keep = keep[:nl]
 		}
@@ -143,9 +145,39 @@ func (r Report) Capped(max int) string {
 		out = Report{Sections: sections}.String()
 	}
 	if len(out) > max {
-		out = out[:max]
+		out = trimPartialRune(out[:max])
 	}
 	return out
+}
+
+// CutText is s in at most max bytes (when max is positive): cut at a line
+// break and marked Trimmed, never inside a character. When max leaves no
+// room for the marker, s is cut without it.
+func CutText(s string, max int) string {
+	if max <= 0 || len(s) <= max {
+		return s
+	}
+	mark := "\n" + Trimmed
+	if max <= len(mark) {
+		return trimPartialRune(s[:max])
+	}
+	keep := trimPartialRune(s[:max-len(mark)])
+	if nl := strings.LastIndexByte(keep, '\n'); nl > 0 {
+		keep = keep[:nl]
+	}
+	return keep + mark
+}
+
+// trimPartialRune drops a character cut in two from the end of s.
+func trimPartialRune(s string) string {
+	for i := 0; i < utf8.UTFMax; i++ {
+		if r, size := utf8.DecodeLastRuneInString(s); r == utf8.RuneError && size == 1 {
+			s = s[:len(s)-1]
+			continue
+		}
+		break
+	}
+	return s
 }
 
 // Fallback is the answer of a probe that failed before producing one.

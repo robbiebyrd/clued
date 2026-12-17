@@ -12,13 +12,18 @@
 package filestore
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/config"
@@ -176,16 +181,47 @@ func (s *Store) List(_ context.Context, kindName string) ([]*model.Document, err
 	if err != nil {
 		return nil, err
 	}
-	var out []*model.Document
-	for _, rel := range paths {
-		d, err := s.read(kindName, rel)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, d)
+	out, err := s.readAll(kindName, paths)
+	if err != nil {
+		return nil, err
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID() < out[j].ID() })
 	return out, nil
+}
+
+// readAll reads the documents at paths side by side: parsing the front
+// matter, not the disk, is what a List of many documents spends its time
+// on. The result is in paths' order, and a failure is the one of the first
+// path that failed, as reading them one after another would give.
+func (s *Store) readAll(kindName string, paths []string) ([]*model.Document, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	docs := make([]*model.Document, len(paths))
+	errs := make([]error, len(paths))
+	workers := min(runtime.GOMAXPROCS(0), len(paths))
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= len(paths) {
+					return
+				}
+				docs[i], errs[i] = s.read(kindName, paths[i])
+			}
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return nil, err
+		}
+	}
+	return docs, nil
 }
 
 // findPath locates the file holding a document ID.
@@ -224,6 +260,9 @@ func (s *Store) Put(_ context.Context, d *model.Document) error {
 	prev, err := s.findPath(d.Kind, d.ID())
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
+	}
+	if prev != "" && usesCRLF(s.AbsPath(d.Kind, prev)) {
+		doc = strings.ReplaceAll(strings.ReplaceAll(doc, "\r\n", "\n"), "\n", "\r\n")
 	}
 	if !filepath.IsLocal(filepath.FromSlash(d.Path)) {
 		return fmt.Errorf("document path %q escapes the %s root", d.Path, d.Kind)
@@ -383,3 +422,18 @@ func writeAtomic(path string, data []byte) error {
 }
 
 var _ store.Store = (*Store)(nil)
+
+// usesCRLF reports whether a file's first line ends in CRLF: a document
+// checked out that way (git's autocrlf on Windows) is written back the same
+// way, so a write changes only the lines it changes.
+func usesCRLF(file string) bool {
+	f, err := os.Open(file)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	head := make([]byte, 512)
+	n, _ := io.ReadFull(f, head)
+	i := bytes.IndexByte(head[:n], '\n')
+	return i > 0 && head[i-1] == '\r'
+}

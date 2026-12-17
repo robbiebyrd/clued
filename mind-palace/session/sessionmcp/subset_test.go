@@ -28,7 +28,7 @@ func TestSubsetDropsTheToolsThatNeedTheLocalDisk(t *testing.T) {
 		remote := newTools(seeded(t), session.Config{}).Subset(true)
 		cs := connectClient(t, remote.Server(), nil)
 		names := toolNames(t, cs)
-		for _, absent := range []string{"restore_session", "prime_context", "forget_session", "forget_memory", "export_session"} {
+		for _, absent := range []string{"restore_session", "prime_context", "forget_session", "forget_memory", "export_session", "render_context", "list_context_templates"} {
 			if names[absent] {
 				t.Errorf("remote subset still lists %s", absent)
 			}
@@ -46,8 +46,8 @@ func TestSubsetDropsTheToolsThatNeedTheLocalDisk(t *testing.T) {
 		}
 		// Subset(false) is the full set, and AddTools honours the subset too.
 		full := newTools(seeded(t), session.Config{}).Subset(false)
-		if n := len(toolNames(t, connectClient(t, full.Server(), nil))); n != 20 {
-			t.Errorf("full set has %d tools, want 20", n)
+		if n := len(toolNames(t, connectClient(t, full.Server(), nil))); n != 22 {
+			t.Errorf("full set has %d tools, want 22", n)
 		}
 		shared := mcp.NewServer(&mcp.Implementation{Name: "shared", Version: "1"}, nil)
 		remote.AddTools(shared, "pfx_")
@@ -57,7 +57,7 @@ func TestSubsetDropsTheToolsThatNeedTheLocalDisk(t *testing.T) {
 		if remote.Instructions() != sessionmcp.RemoteInstructions || full.Instructions() != sessionmcp.Instructions {
 			t.Error("Instructions does not follow the subset")
 		}
-		if sessionmcp.RemoteInstructions == sessionmcp.Instructions || strings.Contains(sessionmcp.RemoteInstructions, "restore_session") || strings.Contains(sessionmcp.RemoteInstructions, "prime_context") {
+		if sessionmcp.RemoteInstructions == sessionmcp.Instructions || strings.Contains(sessionmcp.RemoteInstructions, "restore_session") || strings.Contains(sessionmcp.RemoteInstructions, "prime_context") || strings.Contains(sessionmcp.RemoteInstructions, "render_context") || strings.Contains(sessionmcp.RemoteInstructions, "list_context_templates") {
 			t.Errorf("RemoteInstructions = %q", sessionmcp.RemoteInstructions)
 		}
 	})

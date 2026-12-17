@@ -1,6 +1,7 @@
 // Package daemon is the long-running ingest process the hook relay posts to.
 // It stores hook events, tails session transcripts and artifacts, replays the
-// write-ahead log and runs the enrichment loop.
+// write-ahead log, runs the enrichment loop and keeps the context cache of
+// active projects warm.
 package daemon
 
 import (
@@ -11,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -75,6 +77,15 @@ type Options struct {
 	// bytes in hex, mode 0600) and tightened to 0600 when wider. It is read
 	// on every check, so replacing it ends the old token and its tickets.
 	EventsTokenPath string
+	// Warm, when set, is called in the background for the directory of a
+	// hook event's session, the cwd its transcript (the session's file under
+	// the projects directory) names last, and again every WarmInterval
+	// (default 60 s) while one of its sessions is open and had an event in
+	// the last 30 minutes. Only a directory of the daemon's user, reached
+	// through no other user's symlink, is warmed. Warm must return when ctx
+	// ends.
+	Warm         func(ctx context.Context, root string)
+	WarmInterval time.Duration
 }
 
 // Daemon ingests hook events and session files into a session.Store. The
@@ -94,7 +105,20 @@ type Daemon struct {
 	stops   []func()            // tailers and watchers
 	closed  bool
 
-	events *eventSocket // nil without Options.Events
+	now         func() time.Time
+	ownedByUser func(os.FileInfo) bool
+	trustedLink func(os.FileInfo) bool
+	warmRoots   map[string]map[string]time.Time // directory -> session -> last event
+	warming     map[string]struct{}             // directories with a Warm call running
+	// Transcript checks: the latest waiting event per session (oldest
+	// session first), the event being checked per session, and how many
+	// checkers run.
+	pendingChecks map[string]*warmEvent
+	checkOrder    []string
+	checking      map[string]*warmEvent
+	checkers      int
+	ended         []string     // the sessions that ended last, oldest first
+	events        *eventSocket // nil without Options.Events
 }
 
 // New builds a Daemon. Nothing runs until Run (or Handler) is used.
@@ -111,8 +135,16 @@ func New(opts Options) *Daemon {
 	if opts.StoreTimeout <= 0 {
 		opts.StoreTimeout = defaultStoreTimeout
 	}
+	if opts.WarmInterval <= 0 {
+		opts.WarmInterval = defaultWarmInterval
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &Daemon{opts: opts, log: opts.Logger, ctx: ctx, cancel: cancel, tracked: map[string]struct{}{}}
+	d := &Daemon{
+		opts: opts, log: opts.Logger, ctx: ctx, cancel: cancel, tracked: map[string]struct{}{},
+		now: time.Now, ownedByUser: ownedByCurrentUser, trustedLink: ownedByUserOrRoot,
+		warmRoots: map[string]map[string]time.Time{}, warming: map[string]struct{}{},
+		pendingChecks: map[string]*warmEvent{}, checking: map[string]*warmEvent{},
+	}
 	if opts.Events != nil {
 		d.events = newEventSocket(opts.Events, opts.EventsTokenPath, opts.AccountID)
 	}
@@ -198,6 +230,7 @@ func (d *Daemon) handleEvent(w http.ResponseWriter, r *http.Request) {
 			d.exportTrace(tr.SessionID)
 		}
 	}
+	d.noteEvent(body)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("ok"))
 }
@@ -425,6 +458,13 @@ func (d *Daemon) Run(ctx context.Context, addr string) error {
 	d.flushWAL(ctx)
 
 	var loops sync.WaitGroup
+	if d.opts.Warm != nil {
+		loops.Add(1)
+		go func() {
+			defer loops.Done()
+			d.warmLoop(ctx)
+		}()
+	}
 	loops.Add(2)
 	go func() {
 		defer loops.Done()

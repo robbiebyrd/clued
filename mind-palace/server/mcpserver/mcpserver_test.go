@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -144,18 +145,8 @@ func TestToolsResourcesAndSubscriptions(t *testing.T) {
 	}
 
 	// Resources.
-	list, err := sess.ListResources(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, r := range list.Resources {
-		if r.URI == "plan://"+id {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("plan resource not listed: %+v", list.Resources)
+	if !waitListed(t, sess, "plan://"+id, true) {
+		t.Error("plan resource not listed")
 	}
 	rr, err := sess.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: "plan://" + id})
 	if err != nil || !strings.HasPrefix(rr.Contents[0].Text, "---\nid: "+id) {
@@ -200,11 +191,31 @@ func TestToolsResourcesAndSubscriptions(t *testing.T) {
 
 	// Delete removes the resource.
 	call(t, sess, "plan_delete", map[string]any{"plan": id})
-	list, _ = sess.ListResources(t.Context(), nil)
-	for _, r := range list.Resources {
-		if r.URI == "plan://"+id {
-			t.Error("deleted plan still listed")
+	if !waitListed(t, sess, "plan://"+id, false) {
+		t.Error("deleted plan still listed")
+	}
+}
+
+// waitListed reports whether the resource list reaches the wanted state
+// for uri within three seconds. Resources follow the event bus: the server
+// adds and removes them as each document's event reaches it, a little
+// after the tool call that caused it returns.
+func waitListed(t *testing.T, sess *mcp.ClientSession, uri string, want bool) bool {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		list, err := sess.ListResources(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
 		}
+		listed := slices.ContainsFunc(list.Resources, func(r *mcp.Resource) bool { return r.URI == uri })
+		if listed == want {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 

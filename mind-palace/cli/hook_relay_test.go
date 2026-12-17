@@ -1,18 +1,21 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	osexec "os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxcache"
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
 	"github.com/robbiebyrd/clued/mind-palace/server/sessionapi"
 	"github.com/robbiebyrd/clued/mind-palace/service"
@@ -29,6 +32,7 @@ type relayServer struct {
 	srv      *httptest.Server
 	mu       sync.Mutex
 	requests map[string]int
+	order    []string // the requests, as they arrived
 }
 
 func newRelayServer(t *testing.T, store session.Store) *relayServer {
@@ -44,6 +48,7 @@ func newRelayServer(t *testing.T, store session.Store) *relayServer {
 	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.requests[r.Method+" "+r.URL.Path]++
+		s.order = append(s.order, r.Method+" "+r.URL.Path)
 		s.mu.Unlock()
 		h.ServeHTTP(w, r)
 	}))
@@ -507,5 +512,159 @@ func TestHookRelaySendsTheTraceAtSessionEnd(t *testing.T) {
 	}
 	if log, _ := os.ReadFile(filepath.Join(filepath.Dir(configPath), "relay.log")); strings.Contains(string(log), "otlp-token") {
 		t.Error("the OTLP header reached the log")
+	}
+}
+
+// warmProject is a project directory with a key document, and the cache
+// file the relay keeps for it.
+func warmProject(t *testing.T, configPath string) (root, cachePath string) {
+	t.Helper()
+	root = t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("# alpha\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root, ctxcache.PathFor(filepath.Dir(configPath), root)
+}
+
+func warmEvent(event, sid, cwd string) string {
+	raw, _ := json.Marshal(map[string]any{"hook_event_name": event, "session_id": sid, "cwd": cwd})
+	return string(raw)
+}
+
+func TestHookRelayWarmsTheContextCache(t *testing.T) {
+	srv := newRelayServer(t, memsession.New())
+	configPath, _ := relayConfig(t, srv.srv.URL, relayToken)
+	root, cachePath := warmProject(t, configPath)
+
+	runRelay(t, configPath, warmEvent("UserPromptSubmit", "sid-w", root))
+
+	cache := ctxcache.Load(cachePath)
+	for _, name := range []string{"clued", "files", "memory", "build"} {
+		if _, ok := cache.Entries[name]; !ok {
+			t.Errorf("%s is not cached", name)
+		}
+	}
+	for _, name := range []string{"env", "session", "pr", "stories", "plans", "worktree"} {
+		if _, ok := cache.Entries[name]; ok {
+			t.Errorf("%s was cached by warming", name)
+		}
+	}
+	if cache.WarmedAt.IsZero() {
+		t.Error("WarmedAt is not set")
+	}
+	if lines := fileLines(t, filepath.Join(filepath.Dir(configPath), "relay.log")); lines != nil {
+		t.Errorf("relay.log = %v", lines)
+	}
+}
+
+func TestHookRelayDoesNotWarmForOtherEventsOrMissingDirectories(t *testing.T) {
+	srv := newRelayServer(t, memsession.New())
+	configPath, _ := relayConfig(t, srv.srv.URL, relayToken)
+	root, cachePath := warmProject(t, configPath)
+	gone := filepath.Join(root, "gone")
+
+	runRelay(t, configPath, warmEvent("SessionEnd", "sid-w", root))
+	runRelay(t, configPath, warmEvent("Stop", "sid-w", gone))
+
+	for _, path := range []string{cachePath, ctxcache.PathFor(filepath.Dir(configPath), gone)} {
+		if _, err := os.Stat(path); err == nil {
+			t.Errorf("a cache file was written: %s", path)
+		}
+	}
+}
+
+func TestHookRelayWarmsAfterCodeSync(t *testing.T) {
+	srv := newRelayServer(t, memsession.New())
+	configPath, _ := relayConfig(t, srv.srv.URL, relayToken)
+	withConfig(t, configPath, map[string]any{"codeSync": true})
+	root, _ := warmProject(t, configPath)
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"remote", "add", "origin", "https://github.com/example/alpha.git"},
+		{"add", "-A"},
+		{"-c", "user.email=a@example.com", "-c", "user.name=a", "commit", "-qm", "one"},
+	} {
+		if out, err := osexec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+
+	runRelay(t, configPath, warmEvent("SessionStart", "sid-w", root))
+
+	sync, warm := -1, -1
+	for i, r := range srv.order {
+		if strings.Contains(r, "/code/") {
+			sync = i
+		}
+		if warm < 0 && strings.HasSuffix(r, "/api/v1/whoami") {
+			warm = i
+		}
+	}
+	if sync < 0 || warm < 0 || warm < sync {
+		t.Errorf("requests = %v, want the warm's health check after code sync", srv.order)
+	}
+}
+
+func TestRelayWarmIsSkippedWhenTheBudgetIsSpent(t *testing.T) {
+	configPath, _ := relayConfig(t, "http://127.0.0.1:1", relayToken)
+	root, cachePath := warmProject(t, configPath)
+	app := New()
+	app.sess.configPath = configPath
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	problems := &problems{}
+
+	app.relayWarm(ctx, session.Doc{"hook_event_name": "Stop", "cwd": root}, problems)
+
+	if _, err := os.Stat(cachePath); err == nil {
+		t.Error("warmed with no budget left")
+	}
+	if msg := problems.String(); msg != "" {
+		t.Errorf("problems = %q", msg)
+	}
+}
+
+func TestHookRelayLogsAWarmingFailure(t *testing.T) {
+	srv := newRelayServer(t, memsession.New())
+	configPath, _ := relayConfig(t, srv.srv.URL, relayToken)
+	root, _ := warmProject(t, configPath)
+	// A file where the cache directory belongs: the cache cannot be written.
+	if err := os.WriteFile(filepath.Join(filepath.Dir(configPath), "context"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	runRelay(t, configPath, warmEvent("Stop", "sid-w", root))
+
+	lines := fileLines(t, filepath.Join(filepath.Dir(configPath), "relay.log"))
+	if len(lines) != 1 || !strings.Contains(lines[0], "context warm: ") {
+		t.Fatalf("relay.log = %v, want one warming line", lines)
+	}
+	if strings.Contains(lines[0], relayToken) || strings.Contains(lines[0], "# alpha") {
+		t.Errorf("relay.log holds a token or cached content: %s", lines[0])
+	}
+}
+
+// panicReader is a hook input whose read panics.
+type panicReader struct{}
+
+func (panicReader) Read([]byte) (int, error) { panic("PLAN BODY sk-secret") }
+
+func TestHookRelaySurvivesAPanic(t *testing.T) {
+	configPath, _ := relayConfig(t, "http://127.0.0.1:1", relayToken)
+	app := New()
+	var out, errb bytes.Buffer
+	app.Stdout, app.Stderr, app.Stdin = &out, &errb, panicReader{}
+	root := app.Root()
+	root.SetArgs([]string{"hook", "relay", "--config", configPath})
+
+	err := root.Execute()
+	app.close()
+
+	if err != nil || out.Len() != 0 || errb.Len() != 0 {
+		t.Fatalf("relay must exit 0 and print nothing: %v %q %q", err, out.String(), errb.String())
+	}
+	lines := fileLines(t, filepath.Join(filepath.Dir(configPath), "relay.log"))
+	if len(lines) != 1 || !strings.HasSuffix(lines[0], " panic in hook relay") {
+		t.Fatalf("relay.log = %v, want one content-free line", lines)
 	}
 }

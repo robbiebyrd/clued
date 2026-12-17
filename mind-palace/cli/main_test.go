@@ -24,6 +24,8 @@ func TestMain(m *testing.M) {
 		}
 	}
 	os.Setenv("CLUED_PORT", "1")
+	// A run inside a Claude Code session would credit every test write to it.
+	os.Unsetenv("CLAUDE_CODE_SESSION_ID")
 	home, err := os.MkdirTemp("", "cli-test-home-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

@@ -33,7 +33,10 @@ format is the canonical representation in every store.
 
 Both kinds share: `id`, `title`, `type`, `status`, `priority`, optional
 `effort`, managed `created`/`updated`/`completed`, the planning fields
-below, `links` (`repo`, `specs`, `web`, `stories`, `plans`) and `progress`.
+below, `links` (`repo`, `specs`, `web`, `stories`, `plans`), `progress` and
+the managed `sessions`: the Claude Code sessions that wrote the document,
+appended once per session from `CLAUDE_CODE_SESSION_ID` by the CLI and the
+MCP server (see PROTOCOL.md).
 Plan files written with the earlier top-level `plans` key still parse and
 are rewritten under `links.plans`.
 
@@ -125,6 +128,7 @@ exit code per kind:
 | 13 | UnknownCriterion | A criteria operation names a position that doesn't exist |
 | 14 | LinkedStory | `delete` on a story that other stories or plans link to, without `--force` |
 | 15 | BlockedByDependency | starting a document while something it `depends` on is unfinished, or completing it while something that `blocks` it is, without `--force` |
+| 16 | UnknownCheckbox | `set-checkbox` names an index the content has no checkbox at |
 
 `--format yaml` and `--compact` change the output shape; `--format text`
 prints string results (content, templates) raw.
@@ -146,6 +150,7 @@ every operation of every kind with its JSON Schema; `mind-palace call <op>
 | Links | `addPlanLink`, `removePlanLink`, `addStoryLink`, `removeStoryLink`, `dependencies`, `addSpec`, `removeSpec`, `setWebLink`, `removeWebLink`, `setRepo`, `clearRepo`; stories: `setPlanSections`, `addFile`, `removeFile` |
 | Progress | `getProgress`, `setProgress`, `removeProgress`; plans: `addProgressStory`, `removeProgressStory` |
 | Criteria and work log (stories) | `getCriteria`, `setCriterion`, `addCriterion`, `removeCriterion`, `appendWorkLog` |
+| Checkboxes | `setCheckbox`: any `[ ]`/`[x]`/`[~]` item of the content by its 1-based index, guarded by its text and the checkbox count (`Conflict` when either changed) |
 | Storage | `sync`, `getConfig`, `getSchema` |
 
 An identifier is a document id (`0002-a3f`) or the path to its file. Plans and
@@ -155,7 +160,7 @@ Rules that apply to every write:
 
 - The result is validated against the kind's JSON Schema before saving; a write that fails is not saved.
 - `updated` is stamped on every write; `id` and `created` are set once by `create`; `updated`, `started` and `completed` have no setters.
-- Content (below the front matter) changes only through `update` and, for stories, the acceptance-criteria and work-log operations; front matter only through the setters.
+- Content (below the front matter) changes only through `update`, `setCheckbox` and, for stories, the acceptance-criteria and work-log operations; front matter only through the setters.
 - The content's H1 always matches `title`.
 - Synonyms and labels are accepted for type, status, priority and effort and stored as their primary value (`refactor` → `impr`, `approved` → `ready`, `P1` → `1`, `Medium` → `M`).
 - `tags` are trimmed and de-duplicated and may not contain whitespace; `due_date`, `planned_start` and `planned_end` accept any timestamp form and are stored as `YYYY-MM-DD`; `planned_end` may not be before `planned_start`; `order` is an integer; `assignee` is `provider:handle` without whitespace and only stories have it. `list` filters on `tag`, `milestone` and (stories) `assignee`.
@@ -215,8 +220,8 @@ another server (for example `session mcp`) already provides them.
 `mcp --tools core` (or `MIND_PALACE_MCP_TOOLS=core`) serves only the core
 operations (reading and writing documents, the workflow, criteria, progress,
 links, the ready queue) and leaves the inlined creation schema out of
-`<kind>_create`: 52 tools and about 29 KB of `tools/list`, against 104 tools
-and about 81 KB for `full`, the default. The plugin serves the core tier;
+`<kind>_create`: 54 tools and about 31 KB of `tools/list`, against 106 tools
+and about 83 KB for `full`, the default. The plugin serves the core tier;
 every operation stays available through the CLI, HTTP and `--tools full`.
 
 ### Review and hooks
@@ -418,8 +423,11 @@ order may differ from the original file.
 
 **MCP tools.** `find_sessions`, `get_session_context`, `get_full_session`,
 `search_commands`, `search_memory`, `file_history`, `find_errors`, `get_limits`,
-`get_activities`, `get_digest`, `search_transcripts`, `usage`, `read_transcript`, `get_lines`, `restore_session`, `export_session`, `forget_session` and `prime_context`
+`get_activities`, `get_digest`, `search_transcripts`, `usage`, `read_transcript`, `get_lines`, `restore_session`, `export_session`, `forget_session`, `prime_context`
 (the context collector's report for a `cwd`; see `mind-palace context --help`),
+`render_context` (a context template filled for a `cwd`) and
+`list_context_templates` (the templates in effect; see
+`docs/context-templates.md`),
 plus `search_semantic` when the tools are given an embedder
 (`sessionmcp.Tools.Embedder`, `server.CluedOptions.Semantic`): the port is
 `session.Embedder`, `session/embed/voyage` the Voyage AI adapter and
@@ -455,7 +463,14 @@ the tools use, the port has hourly aggregates for analytics
 | `render` | Content templates and the body types of each kind |
 | `service` | `Palace` (one `Service` per kind over a shared store), every operation and its rules; typed errors |
 | `ops` | Per-kind operation registries shared by all entrypoints |
-| `store`, `store/*` | Kind-aware store interface, fan-out, sync, plugins |
+| `store` | The storage plugin interface (every kind or none, the kind a parameter of each call), the plugin registry, the fan-out `MultiStore` that keeps every enabled copy up to date, and sync |
+| `store/storetest` | The conformance suite every storage plugin passes |
+| `store/filestore` | Storage plugin `file`, the default and only one enabled by default: Markdown files under `docs/plans` and `docs/stories`, archived documents under `archive/` |
+| `store/memstore` | Storage plugin `memory`: the reference implementation of `store.Store` and the service's test double |
+| `store/mongostore` | Storage plugin `mongodb` (`mongo`): one collection per kind plus templates, under a collection prefix |
+| `store/sqlstore` | Storage plugins `sqlite`, `postgres`, `mysql` and `clickhouse` (aliases `sqlite3`, `postgresql`, `pgx`, `mariadb`) through `database/sql`: one table per kind, the indexed scalars beside the canonical Markdown, which is parsed on read |
+| `store/firestorestore` | Storage plugin `firestore`: Google Cloud Firestore, one collection per kind plus templates |
+| `store/webdavstore` | Storage plugin `webdav` (`dav`): the file store's layout in a WebDAV folder (Nextcloud, ownCloud, Apache `mod_dav`, a NAS share) |
 | `store/remotestore` | The `clued` storage plugin: plans and stories on a clued server, one project per store instance, over `remote` against `server/storeapi` |
 | `events` | In-process event bus (filter by kind and id), and the open event protocol: the CloudEvents envelope, the type catalogue (`Types`, `Lookup`), the embedded JSON Schemas (`Schema`, `ValidateEvent`), the hub with its ring, streams and resume (`Hub`, `HubOptions`, `Stats`); see PROTOCOL.md section 7.15 |
 | `events/eventstest` | The event protocol's conformance suite: `Check` against any server URL and token (REST writes, WebSocket and SSE, tickets, schemas, seq, resume, account isolation), `Run` for Go tests; `mind-palace events conformance` |
@@ -465,6 +480,7 @@ the tools use, the port has hourly aggregates for analytics
 | `code/remotecode` | `code.Store` over a clued server's `server/codeapi` routes for the collector, with typed refusals (`ErrUnsupported`, `ErrForbidden`, `ErrConflict`, `ErrTooLarge`, `ErrQuota`) and `Capabilities`; the client of the graph read routes (`Search`, `Symbol`, `Neighbors`, `Outline`, `Context`; `ErrUnavailable`, `ErrUnknownSession`) |
 | `codefilter` | What of a repository may leave for the code store, file by file (`Decide`: skip, metadata only, content): `codeSyncExclude`, `excludePaths`, the built-in deny list of secret files (`Denied`), the size cap and binary detection; shared by the client collector and the server-side GitHub sync |
 | `codeparse` | One file version to its facts (`Facts`: symbols, imports, unresolved references, chunks): `Detect` (extension, filename, `.h` by content and neighbours), the tree-sitter `Engine` on gotreesitter (pure Go, no cgo) with one `queries/<lang>/profile.yaml` and `tags.scm` per language and its grammars registered in `grammars/` (`queries/README.md` lists the captures and the files a language adds), structural chunks (≤ 1,500 tokens, signature repeated), `MarkdownFacts` and `TextFacts` (60-line windows), the 2 s parse timeout, the `Cache` port keyed by SHA-256 and facts version (`Cached`, `NewMemoryCache`) |
+| `codeparse/grammars` | The registry of the tree-sitter grammars `codeparse` parses with, one file per language registering its grammar in an `init` function |
 | `codeparse/mongocache` | The MongoDB parse cache (`code_parses`, facts stored as their JSON, lazy invalidation by version, optional TTL) |
 | `codegraph` | The code graph port: `Opener`, `Graph` (`ApplyFile`, `RemoveFile`, `SetHidden`, `PutEdges`, `DropLayer`, `Drop`, and the reads `FindSymbols`, `Symbol`, `Neighbors`, `Outline`, `SearchText` over a `View`), the schema (labels, edge types, confidences, indexes), layer ids and `hiddenBy` visibility |
 | `codegraph/memgraph`, `codegraph/falkor` | The in-memory graph and FalkorDB over the Redis protocol (own client, standard library, constant Cypher with parameters, one graph per namespaced key); both pass `codegraph/codegraphtest` (FalkorDB with `MIND_PALACE_TEST_FALKORDB_URL`) |
@@ -474,7 +490,11 @@ the tools use, the port has hourly aggregates for analytics
 | `ghapp` | GitHub App plumbing on the standard library: `App` (RS256 JWT, `InstallationToken` cached until five minutes before expiry, `InstallationClient`, `AppClient`), `Verify`/`Sign` for `X-Hub-Signature-256` (HMAC-SHA256, `hmac.Equal`, `MaxWebhookBody` 25 MiB), a read-only REST `Client` (installations, repositories, branches, open pulls, compare, trees, blobs, contents) with retries, `RateLimitError` and `RetryAfter`, and typed webhook events (`ParseEvent`); never logs a key, token or payload |
 | `ghapp/ghapptest` | An in-process fake GitHub over `httptest` with real git object ids: installations and tokens, repositories, branches, truncated trees, blobs, compare, contents, open pulls, injected failures and signed webhook deliveries |
 | `ghsync` | The GitHub App sync: `Service` (`Handle`, `Work`, `RunOne`, `Reconcile`, `EnqueueImport`, `SyncDocs`) over the `Claims`, `Jobs` (`NewMemJobs`) and `StateStore` (`NewMemState`) ports; pushes, full imports, branch deletes and the nightly reconcile into the GitHub-backed worktree `gh_<repository id>` (clean, pushed entries with GitHub's blob ids, `codefilter` and redaction on the server), the branch policy (`BranchPolicy`, `EffectivePolicy`, `ParseRepoConfig` for `github.*`), plans and stories from the default branch (`store.ConflictNewer`, archive on delete) and the activity log (`ActivityEvents`, `AppendActivity`); see `docs/github-app.md` |
-| `server/*` | HTTP, WebSocket and MCP entrypoints, and the clued server (`server/clued.go`, `mind-palace server run`) |
+| `server` | Puts the network entrypoints (HTTP/REST, WebSocket, MCP Streamable HTTP) on one `http.Handler`, and the clued server (`server/clued.go`, `mind-palace server run`) |
+| `server/httpapi` | The plan and story services over HTTP/REST: every operation as `POST /api/v1/{plans\|stories}/ops/{op}`, resource-style routes for the common reads and writes, the `{"ok": …}` envelope |
+| `server/ws` | The plan and story services over WebSockets: JSON requests and responses with an `id`, and a stream of document events once subscribed |
+| `server/mcpserver` | The plan and story services as an MCP server (Streamable HTTP and stdio): one `<kind>_<op>` tool per operation, `sync` and `getConfig` once, documents as subscribable `plan://` and `story://` resources, and the `watch` tool |
+| `server/device` | The device-code login: `Start` and `Poll` for a client without a token, `Approve` and `Deny` by a holder of a token, which mints the client's token under the approver's account; pending requests live in memory and expire |
 | `server/auth` | Bearer tokens for the clued server: hashed token file managed by `server token`, constant-time compare, mtime reload, 401/403 in the httpapi envelope |
 | `session/sessionevents` | The `session.Store` decorator that publishes the session-derived events (`session`, `hook`, `transcript`, `memory`, `limits`, `usage`, `context`) after each successful write, inside redaction |
 | `code/codeevents` | The `code.Store` decorator that publishes `code` and `github` events after each successful write; client-worktree events are the owner's, GitHub-backed ones shared |
@@ -487,7 +507,27 @@ the tools use, the port has hourly aggregates for analytics
 | `server/stack` | The container stack `mind-palace server init` generates (nginx front-end, clued server, MongoDB, FalkorDB with its generated password in 0600 `falkordb.password`, `falkordb.env` and `graph.env`) as a Docker Compose file or, for Apple Containers, as start and stop scripts with a launchd agent; its nginx and storage configs, a private name-constrained CA with a server certificate, the first token, and the trust-store plan behind `server trust` |
 | `remote` | The HTTP client the remote adapters share: base URL, bearer token, CA file, the plain-`http://`-off-loopback refusal, envelope decoding into typed errors |
 | `clientcfg` | Opens the plan and story services as the client does: the repository's config plus, in remote mode, the `clued-server` store as a secondary store, or as the primary for a shared project (`Remote.Shared`, from `GET /api/v1/me/workspaces`); resolves the project slug (`remote.project`, git origin, directory name) |
-| `session`, `session/*` | Claude Code session capture: config (local and remote mode), MongoDB and in-memory stores, daemon, transcript tailing, backfill, enrichers, queries, restore and the session MCP tools |
+| `session` | The domain of the session capture: the documents stored for Claude Code sessions (hook events, transcript lines, blobs), the `Store` port, the enricher registry and the capture configuration (local and remote mode); standard library only |
+| `session/sessiontest` | The conformance suite every `session.Store` passes |
+| `session/mongosession` | The MongoDB `session.Store`: collections, indexes and the `session_full` view |
+| `session/memsession` | The in-memory `session.Store`, mirroring the MongoDB adapter's semantics (unique keys, projections, orderings, the `session_full` join); backs the use-case tests |
+| `session/daemon` | The long-running local ingest process the hook relay posts to: stores hook events, tails transcripts and artifacts, replays the WAL, runs the enrichment loop |
+| `session/tail` | Polling line tailer, directory change watcher and the session artifact watchers built on them (polling only: fsnotify misses new files on macOS) |
+| `session/wal` | The write-ahead log that holds session documents until a store accepts them |
+| `session/backfill` | Loads existing transcripts from Claude Code's projects directory into a session store |
+| `session/enrich` | The enrichment loop: runs the registered enrichers over stored documents |
+| `session/enrichers` | The enrichers themselves (tool, line and intent classifiers, error flag, Bash outcome, edit diff stats, usage, thinking and message stats, skill detection, hook linking, search text, embedding, privacy redaction, …) |
+| `session/sidecar` | Reads the records Claude Code writes beside a transcript's messages (titles, slug, permission mode, pull request link, worktree state) and the per-line fields (entrypoint, Claude Code version) into session fields |
+| `session/modeltrack` | Keeps a session's model current from assistant lines and status-line samples; a change records a `ModelChanged` event |
+| `session/livestate` | Derives a session's live state (working, waiting, ended) from its hook events and records `SessionStateChanged`; hotness is computed from `last_seen` when asked |
+| `session/limits` | Turns the status-line JSON into `LimitsSampled` events (context fill, five-hour and seven-day windows, model, cost) and decides which samples are worth storing; behind `mind-palace hook status` |
+| `session/structpatch` | Reduces the `structuredPatch` of an Edit, Write, MultiEdit or NotebookEdit result to the line span touched, lines added and removed, and the unified diff |
+| `session/gitinfo` | Git facts about a working directory (origin, branch and, for code sync, worktree root, HEAD, status, files, upstream, unpushed paths, default branch), each a bounded `git -C` call with argv, never a shell |
+| `session/hostinfo` | Describes the machine the process runs on |
+| `session/query` | The read use cases behind the MCP tools and the CLI: finding sessions, searching commands and transcripts, context, full record, transcript lines, activities, files, usage, telemetry, forgetting |
+| `session/restore` | Rebuilds a captured session's transcript, subagent transcripts and blobs in the layout Claude Code reads them from |
+| `session/sessionmcp` | The `clued` MCP tools (session queries, restore, memory, code graph, the prime report), as a standalone server and as a tool provider on the shared mind-palace server |
+| `session/digest` | The story of a day or a range: renders the activity timelines as a report and has a model write a short retro, kept as a memory record of kind `digest` |
 | `session/summary` | The memory note of one session (`session-summary/<session_id>`, the API Clued Cloud's hosted runner reuses): `Pending`, `Summarize`, `Cached`, `Checkpoint`, the free deterministic `ExtractEngine`, private spans dropped and secrets masked before any engine |
 | `session/memory` | Native memory: `Run` (notes, then day, recent and archive roll-ups, idempotent, locked, capped per day with the extract engine as the fallback), `Bundle`, `Remember`, `Forget`, `EditMarkdown`/`ApplyMarkdown`, `Export`/`Import`, `Status`, `ProjectKey`, `StripPrivate`, and the `hosted` engine's client interface |
 | `session/otel` | A session as an OpenTelemetry trace (GenAI conventions) sent as OTLP/HTTP JSON to `otelEndpoint` when it ends; each span at most once |
@@ -500,6 +540,23 @@ the tools use, the port has hourly aggregates for analytics
 | `session/catchup` | One-shot replacement for the tailers: pushes a session's transcript delta and changed artifact files, with state and lock files per session |
 | `session/embed/voyage` | The Voyage AI `session.Embedder` (int8 output at the configured dimension, plain `net/http`; no error carries the key) for the `embedding` enricher and `search_semantic` |
 | `session/remotesession` | `session.Store` over a clued server (one HTTP call per port method to `server/sessionapi`); the query service, restore, backfill and the MCP tools run unchanged on it |
-| `hookguard` | Rules behind the Claude Code hooks the binary serves (the Stop guard) |
+| `collect` | The context collector's domain: the command-runner port, the sentinel vocabulary every probe answers with (one plain-text answer, never an error), the composite report, shared path and limit helpers |
+| `collect/envprobe` | Development environment probes: languages, coverage artifacts, frontend markers, the build tool, a listening local port, a command on PATH |
+| `collect/fsprobe` | File system probes under a root: existence, globs, a file's first lines, line counts, find, content search |
+| `collect/gitprobe` | Git probes: cleanliness, commits since the latest tag, default branch, bounded log, diff stat, status, and read-only git commands through an allowlist |
+| `collect/ghprobe` | GitHub probes through the `gh` CLI: a branch's open pull request and other read-only commands, gated by `Allowed` so a probe can never merge, create, delete or log in |
+| `collect/jsonprobe` | JSON file probes: the value at a dot path, container sizes, key and value counts, and whether an MCP server appears in any place Claude Code reads MCP configuration from |
+| `collect/prime` | Composes the probes, the session store and the plan and story services into the report that primes a session |
+| `collect/ctxdata` | The typed values of collected context: what each probe and source returns and what the report templates render, each with a `Meta` saying whether it is fresh |
+| `collect/ctxsource` | The registry of context sources: for each kind of context (environment, git state, pull request, plans, …) how to collect it and the freshness rule for reusing a cached collection |
+| `collect/ctxcache` | The collector's per-project cache file (0600 in a 0700 directory, replaced atomically): what each source last collected and the fingerprint it was valid for; a missing, damaged or other-version file reads as empty |
+| `collect/fingerprint` | Cheap fingerprints of what context was gathered from, read from files without starting a process; answers `ok == false` when unsure, so the caller collects again |
+| `collect/ctxtmpl` | Loads the context templates: the built-ins embedded in the binary, the user's and the repository's, looked up in that order so a repository can add a template but never replace one |
+| `collect/sources/docsource` | `prime.DocSource` over the plan and story services, opened for one project root as the CLI opens them |
+| `collect/sources/sessionsource` | `prime.SessionSource` and `prime.MemorySource` over the session store: a directory's latest session, its recent distinct Bash commands, and the project's memory bundle |
+| `collect/snapshot` | Stores a collected report as a synthetic `ContextCollected` hook event beside its session (posted to the daemon in local mode, inserted through the store in remote mode) |
+| `hookguard` | Rules behind the Claude Code hooks the binary serves: the Stop guard (blocks stopping when the last message dodges a failure, defers work or asks whether to continue) and the write guard (denies writes to plans and stories behind mind-palace's back, naming the tool to use instead) |
 | `plugin` | Tests for the Claude Code plugin glue (`scripts/clued`, the bash hooks, `hooks/hooks.json`, `scripts/verify-prime.sh`) in local and remote mode |
-| `cli`, `cmd/*` | Command line: `mind-palace`, plus the `plan` and `story` wrappers |
+| `cli` | The command line: every command prints JSON (`{"ok": true, "result": …}`) and errors to stderr with an exit code per error kind; also `serve`, `mcp`, `server …`, `session …` and the `hook …` subcommands |
+| `cmd/mind-palace` | The `mind-palace` binary (`main` over `cli`); also the clued server |
+| `cmd/plan`, `cmd/story` | Thin wrappers around the same CLI: `plan <command>` runs `mind-palace plan <command>` (and `story` likewise), top-level commands pass through |

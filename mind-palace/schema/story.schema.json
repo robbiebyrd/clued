@@ -110,6 +110,12 @@
         "planned_start": { "$ref": "#/$defs/date", "description": "Calendar date (YYYY-MM-DD) work is planned to start, or empty. Always present." },
         "planned_end": { "$ref": "#/$defs/date", "description": "Calendar date (YYYY-MM-DD) work is planned to end, or empty; never before planned_start. Always present." },
         "order": { "type": "integer", "default": 0, "description": "Sort position among storys (lower first). Always present; 0 when unset." },
+        "sessions": {
+          "description": "Ids of the Claude Code sessions that wrote this story, in the order they first wrote it. Managed by the service; omitted when empty.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[A-Za-z0-9-]{8,64}$" }
+        },
         "assignee": { "type": "string", "pattern": "^\\S+$", "description": "Who owns the work, as provider:handle (github:octocat). Omitted when unset." },
         "links": {
           "type": "object",
