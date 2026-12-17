@@ -381,7 +381,8 @@ prints a message starting `clued: mind-palace binary not found for
 
 `mind-palace session daemon [--addr host:port]` listens on
 `127.0.0.1:<port>` (default port 8085). A request carrying an `Origin`
-header is refused with 403 and an empty body, so browsers cannot reach it.
+header is refused with 403 and an empty body, so browsers cannot reach it;
+the event routes below have their own rule (a browser needs a ticket).
 When the port is taken it prints `clued daemon already running on <addr>`
 and exits 0.
 
@@ -390,6 +391,7 @@ and exits 0.
 | `GET /health` | | `200` with body `ok` |
 | `POST /event` | one JSON object, at most 16 MiB | `200` with body `ok`; `400` for invalid JSON or a non-object; `413` when oversized |
 | `POST /v1/logs`, `POST /v1/metrics` | an OTLP/HTTP export from Claude Code | as on the clued server (section 7.10), without authentication: events are stored under the daemon's account |
+| `GET /ws`, `GET /api/v1/events`, `POST /api/v1/events/ticket` | the open event protocol: loopback clients only, the bearer token from `<config dir>/events.token` or an event ticket | see "Daemon event socket (local mode)" in section 7.15 |
 | anything else | | `404` |
 
 `POST /event` answers 200 even when the store rejected the write, because
@@ -2141,6 +2143,25 @@ rules. Errors are tool errors: `BadRequest` for a bad selector, `since` or
 more than 32 projects, or when the server has no event hub; `forbidden` for a
 refused viewer or project; `StorageError` otherwise. `mind-palace mcp` (stdio)
 serves topic mode for the `plan`, `story` and `template` topics of its palace.
+
+**Daemon event socket (local mode).** `mind-palace session daemon` publishes
+what it captures (the session-derived topics: `session`, `hook`, `transcript`,
+`memory`, `limits`, `usage`, `context`) to an in-process hub and serves it on
+its own HTTP listener. Plans and stories in local mode come from
+`mind-palace serve`, which has its own `/ws`.
+
+| Item | Detail |
+|---|---|
+| Routes | `GET /ws` (topic mode as above; subprotocol `clued.events.v1`), `GET /api/v1/events` (SSE topic mode as above), `POST /api/v1/events/ticket`. `POST /event` is unchanged and keeps refusing every `Origin` |
+| Loopback | every event route answers `403` `forbidden` unless the connection's remote address parses as a loopback IP (`127.0.0.0/8`, `::1`, or an IPv4-mapped loopback), since `--addr` may bind elsewhere; a ticket does not change that |
+| Token file | `<config dir>/events.token` (next to `config.json`): 32 random bytes in hex, created by the daemon when missing or empty (mode `0600`, through a temporary file), tightened to `0600` when its mode is wider; a path that is not a regular file stops the daemon. It is read on every check, so replacing it ends the old token and every ticket minted with it. Never logged |
+| Bearer | `Authorization: Bearer <token>`, compared in constant time; missing, malformed or wrong answers `401` `unauthorized` with `WWW-Authenticate: Bearer` |
+| `POST /api/v1/events/ticket` | the bearer is required and a request with any `Origin` (a preflight included) answers `403`, so tickets are minted by non-browser code (an editor's extension host, a CLI) and handed to the page. The project (`X-Clued-Project` or `?project=`) is required and must be a valid slug (`400` `invalid`). Result `{ticket, expires_at, project}`, `Cache-Control: no-store`; 5 minutes, reusable, `429` `rate_limited` past 20 live tickets; other methods `405` |
+| `GET /ws`, `GET /api/v1/events` | with `?ticket=`: a live ticket serves the request from any `Origin`, event-only (service operations refused) and confined to the ticket's project (`ticket` and `project` are removed, the project header set to the ticket's); an unknown or expired one answers `401` (`/api/v1/events` with `Access-Control-Allow-Origin: *`, never with credentials). Without a ticket a request carrying `Origin` answers `403`, and the bearer is required. Other methods `405` |
+| Viewer | account: the daemon's account; project: `X-Clued-Project` or `?project=` (a ticket's own), empty when none is named, `forbidden` when it is not a valid slug; no namespace. Project scope with no project sees the events of sessions without one; account scope sees every event of the daemon (narrowed by `projects`); nothing is shared, so `projects` never needs access checks and no `stream.revoked` is sent |
+| `/ws` without a palace | service operations and the legacy `subscribe` answer `ok: false` with kind `unavailable`; `ping`, the legacy `unsubscribe` and topic mode work |
+| Shutdown | open event streams are ended when the daemon stops |
+| `events tail --daemon` | reads the token file and the daemon's `port` from the clued config, connects to `ws://127.0.0.1:<port>/ws` (account scope unless `--scope` says otherwise) and prints one CloudEvent per line; after a drop it reconnects with `since` set to the last event printed |
 
 ## 8. The remote client
 

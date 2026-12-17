@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/backfill"
 	"github.com/robbiebyrd/clued/mind-palace/session/enrich"
@@ -61,6 +62,16 @@ type Options struct {
 	// last transcript lines.
 	OTel      *otel.Exporter
 	OTelDelay time.Duration
+	// Events, when set, is the hub the daemon's session store publishes to
+	// (sessionevents.Wrap), served to loopback clients on PathWS and
+	// PathEvents with tickets from PathTicket. Without it those routes are
+	// not served.
+	Events events.Hub
+	// EventsTokenPath is the bearer token file of the event routes
+	// (<config dir>/events.token): created by New when missing (32 random
+	// bytes in hex, mode 0600) and tightened to 0600 when wider. It is read
+	// on every check, so replacing it ends the old token and its tickets.
+	EventsTokenPath string
 }
 
 // Daemon ingests hook events and session files into a session.Store. The
@@ -79,6 +90,8 @@ type Daemon struct {
 	tracked map[string]struct{} // sessions whose tailers were considered
 	stops   []func()            // tailers and watchers
 	closed  bool
+
+	events *eventSocket // nil without Options.Events
 }
 
 // New builds a Daemon. Nothing runs until Run (or Handler) is used.
@@ -97,6 +110,9 @@ func New(opts Options) *Daemon {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	d := &Daemon{opts: opts, log: opts.Logger, ctx: ctx, cancel: cancel, tracked: map[string]struct{}{}}
+	if opts.Events != nil {
+		d.events = newEventSocket(opts.Events, opts.EventsTokenPath, opts.AccountID)
+	}
 	d.ingest = &ingest.Service{
 		Store:     opts.Store,
 		AccountID: opts.AccountID,
@@ -116,6 +132,9 @@ func New(opts Options) *Daemon {
 // Handler serves GET /health, POST /event, and Claude Code's OTLP/HTTP logs
 // and metrics at otlp.PathLogs and otlp.PathMetrics (OTEL_EXPORTER_OTLP_ENDPOINT
 // http://127.0.0.1:<port>), stored for the sessions the daemon captured.
+// With Options.Events it also serves the event routes (PathWS, PathEvents,
+// PathTicket) to loopback clients; they have their own Origin rule, and
+// every other route refuses any request carrying an Origin.
 func (d *Daemon) Handler() http.Handler {
 	accountID := d.opts.AccountID
 	telemetry := otlp.Handler(otlp.Options{
@@ -124,6 +143,10 @@ func (d *Daemon) Handler() http.Handler {
 		Account: func(*http.Request) (string, bool) { return accountID, true },
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if d.events != nil && isEventPath(r.URL.Path) {
+			d.events.ServeHTTP(w, r)
+			return
+		}
 		// Browsers always send Origin on cross-origin POSTs; the hook's curl never does.
 		if r.Header.Get("Origin") != "" {
 			w.WriteHeader(http.StatusForbidden)
@@ -312,6 +335,9 @@ func (d *Daemon) shutdown() {
 	d.stops = nil
 	d.mu.Unlock()
 	d.cancel()
+	if d.events != nil {
+		d.events.end()
+	}
 	for _, stop := range stops {
 		stop()
 	}
@@ -320,8 +346,13 @@ func (d *Daemon) shutdown() {
 
 // Run serves until ctx ends: it flushes the WAL (now and periodically), runs
 // the enrichment loop and the HTTP server, then stops everything it started.
-// It returns an error wrapping ErrAddrInUse when addr is already bound.
+// It returns an error wrapping ErrAddrInUse when addr is already bound, and
+// an error before listening when Options.Events is set and its token file
+// could not be made ready.
 func (d *Daemon) Run(ctx context.Context, addr string) error {
+	if d.events != nil && d.events.tokenErr != nil {
+		return d.events.tokenErr
+	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		if errors.Is(err, syscall.EADDRINUSE) {
@@ -353,6 +384,11 @@ func (d *Daemon) Run(ctx context.Context, addr string) error {
 	}()
 
 	srv := &http.Server{Handler: d.Handler(), ReadHeaderTimeout: readHeaderTimeout}
+	if d.events != nil {
+		// Event streams never go idle: Shutdown ends them first rather than
+		// wait for them (it does not track the hijacked WebSockets at all).
+		srv.RegisterOnShutdown(d.events.end)
+	}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
 

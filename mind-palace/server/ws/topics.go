@@ -27,6 +27,10 @@ const maxTopicProjects = eventstream.MaxProjects
 // kindForbidden is the reply kind of a refused project or viewer.
 const kindForbidden = "forbidden"
 
+// KindUnavailable is the reply kind of a service operation or legacy
+// subscribe on a socket with no palace (the session daemon's).
+const KindUnavailable = "unavailable"
+
 // topicState is a connection's topic mode: one stream, opened by the first
 // topic subscribe, and the selectors added to it. Guarded by conn.mu.
 type topicState struct {
