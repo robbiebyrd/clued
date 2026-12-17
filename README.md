@@ -652,15 +652,21 @@ The socket is checked before the daemon listens, and it refuses to start
   `chmod 700` it, or remove `socketPath`;
 - `daemon lock: …`: the folder's file system does not support `flock`
   (some network home folders; see below);
+- `CLUED_WAL_PATH` is relative (it must be absolute), or its folder can be
+  written by every user;
 - the path is a symlink, a file that is not a socket, or a socket or folder
   another user owns: remove it after checking what it is.
 
 `clued daemon already running (another clued daemon holds …/daemon.lock)`
 means a daemon of yours is running already (the lock is next to the socket
-and next to the WAL, so one daemon runs per socket and per WAL). A daemon
-started while an old one is still stopping, its socket gone, waits up to
-15 seconds for the old one's lock. A socket left by a daemon that died is
-replaced on the next start.
+and next to the WAL, so one daemon runs per socket and per WAL; the message
+names the running daemon's pid and socket). A daemon started while an old
+one is still stopping, its socket gone, waits up to 15 seconds for the old
+one's lock. A socket left by a daemon that died is replaced on the next
+start. The daemon writes its pid in `daemon.pid` next to its lock;
+`session-start` (after a plugin update) and `uninstall` stop the daemon by
+that pid, after checking it is your `mind-palace session daemon`, never by
+name.
 
 **Home folder on NFS or SMB.** The lock is a `flock`. With a home shared
 between hosts, one host's daemon holds it and the other hosts' hooks write
@@ -669,8 +675,9 @@ across hosts; when it does not, two daemons can share the WAL; and where
 `flock` is not supported at all (some network file systems, macOS network
 homes among them) the daemon refuses to start with `daemon lock: …`. Give
 each host local paths: `socketPath` in a `chmod 700` folder on a local
-disk (on Linux, `/run/user/<uid>`), and `CLUED_WAL_PATH` in the
-environment Claude Code starts with, in the same kind of folder.
+disk (on Linux, `/run/user/<uid>`), and an absolute `CLUED_WAL_PATH` in
+the environment Claude Code starts with, in a folder of yours on a local
+disk (not `/run/user/<uid>`, which is cleared at logout).
 
 When another process holds the daemon's port, capture goes on over the
 socket; `scripts/clued context daemon-status` then says `port 8085
