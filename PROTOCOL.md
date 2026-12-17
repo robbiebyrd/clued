@@ -202,9 +202,12 @@ then writes), `hooks/remove-remember-listener`, then:
   never counts as the daemon (another user's process may hold the port).
   With a changed binary the daemon is restarted: the hook stops the
   process `daemon.pid` next to the socket names (an older daemon without
-  one: the process `lsof` finds listening on the port), only after `ps`
-  shows it is a process of the user's whose command line ends in
-  `mind-palace session daemon`, waits up to 5 s for it to exit, and
+  one: the process `lsof` finds listening on the port, unless it holds a
+  `daemon.lock` open, which marks a daemon of another config that its own
+  `daemon.pid` names), only after `ps -ww` (the whole command line,
+  whatever `COLUMNS` says) shows it is a process of the user's whose
+  command line ends in `/mind-palace session daemon`, waits up to 5 s for
+  it to exit, and
   reports the restart only then. Nothing is ever stopped by name, so a
   daemon of another config or HOME is left alone (on Windows, with no pid
   file and no `ps -o`, nothing is restarted).
