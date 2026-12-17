@@ -495,7 +495,7 @@ func TestTicketOnlyOnEventPaths(t *testing.T) {
 		{"POST", PathWS},
 		{"POST", "/api/v1/events"},
 		{"POST", tickets.Path},
-		{"GET", "/api/v1/events/types"},
+		{"GET", "/api/v1/events/other"}, // the catalogue routes are public: see TestTypesAndSchemaRoutes
 		{"GET", PathWS + "/"},
 	} {
 		req, _ := http.NewRequest(r.method, ts.URL+r.path+"?ticket="+tk+"&project=p1", nil)

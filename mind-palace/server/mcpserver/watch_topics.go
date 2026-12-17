@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -25,8 +24,6 @@ const (
 	maxWatchEvents = 500
 	// watchSettle is how long the call keeps collecting after the first event.
 	watchSettle = 100 * time.Millisecond
-	// maxWatchProjects caps the projects one call may name.
-	maxWatchProjects = 32
 )
 
 // watchTopics is watch with topics: a long-poll over the event hub. It opens
@@ -52,15 +49,9 @@ func (s *Server) watchTopics(ctx context.Context, req *mcp.CallToolRequest, topi
 	if err := json.Unmarshal(req.Params.Arguments, &p); err != nil {
 		return bad(err.Error())
 	}
-	if len(p.Projects) > maxWatchProjects {
-		return bad(fmt.Sprintf("at most %d projects per call", maxWatchProjects))
-	}
 	sel := events.Selector{Topics: topics, Types: p.Types, Subjects: p.Subjects, Projects: p.Projects, Scope: p.Scope}
-	if err := sel.Validate(); err != nil {
+	if err := eventstream.Check(&sel); err != nil {
 		return bad(err.Error())
-	}
-	if sel.Scope == "" {
-		sel.Scope = events.ScopeProject
 	}
 	res := s.opts.Resolver
 	if res == nil {
@@ -70,18 +61,11 @@ func (s *Server) watchTopics(ctx context.Context, req *mcp.CallToolRequest, topi
 	if err != nil {
 		return errorResult(&service.Error{Kind: "forbidden", Message: err.Error()}), nil
 	}
-	if err := eventstream.ConfineTicketed(ctx, viewer, &sel); err != nil {
+	switch err := eventstream.Authorize(ctx, res, viewer, &sel); {
+	case errors.Is(err, eventstream.ErrForbidden):
 		return errorResult(&service.Error{Kind: "forbidden", Message: err.Error()}), nil
-	}
-	if sel.Scope == events.ScopeAccount && len(sel.Projects) > 0 {
-		shared, err := res.Shared(ctx, sel.Projects)
-		switch {
-		case errors.Is(err, eventstream.ErrForbidden):
-			return errorResult(&service.Error{Kind: "forbidden", Message: err.Error()}), nil
-		case err != nil:
-			return errorResult(&service.Error{Kind: service.KindStorage, Message: err.Error()}), nil
-		}
-		sel.Shared = shared
+	case err != nil:
+		return errorResult(&service.Error{Kind: service.KindStorage, Message: err.Error()}), nil
 	}
 
 	if timeout <= 0 {

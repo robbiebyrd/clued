@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://clued.cloud/schemas/events/v1/usage.recorded.json",
   "title": "cloud.clued.usage.recorded",
-  "description": "Claude Code OpenTelemetry events of a session were stored. A notice per session of the batch: counts are the batch's, not sums; read the totals with get_session_context.",
+  "description": "Claude Code OpenTelemetry events of a session were stored. One event per session of the batch: counts are the batch's, not sums; read the totals with get_session_context.",
   "type": "object",
   "properties": {
     "session_id": {

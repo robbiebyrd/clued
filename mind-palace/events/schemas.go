@@ -31,11 +31,30 @@ func Schema(typ string) ([]byte, bool) {
 	return b, true
 }
 
+// EnvelopeSchema returns the JSON Schema of the envelope (envelope.json).
+func EnvelopeSchema() []byte {
+	b, err := schemaFS.ReadFile("schemas/v1/" + envelopeFile)
+	if err != nil {
+		panic("events: the embedded envelope schema is missing: " + err.Error())
+	}
+	return b
+}
+
 var (
 	compileOnce sync.Once
 	compiler    *jsonschema.Compiler
 	compileErr  error
+	// compileMu serialises Compile: the compiler is not safe for concurrent
+	// use (a compiled schema's Validate is).
+	compileMu sync.Mutex
 )
+
+// compileSchema compiles (or returns the compiled) schema at url.
+func compileSchema(c *jsonschema.Compiler, url string) (*jsonschema.Schema, error) {
+	compileMu.Lock()
+	defer compileMu.Unlock()
+	return c.Compile(url)
+}
 
 func schemaCompiler() (*jsonschema.Compiler, error) {
 	compileOnce.Do(func() {
@@ -78,7 +97,7 @@ func ValidateEvent(raw []byte) error {
 	if err != nil {
 		return fmt.Errorf("events: event is not JSON: %w", err)
 	}
-	env, err := c.Compile(SchemaBase + envelopeFile)
+	env, err := compileSchema(c, SchemaBase+envelopeFile)
 	if err != nil {
 		return err
 	}
@@ -107,7 +126,7 @@ func ValidateEvent(raw []byte) error {
 	case TierNotice:
 		target += "#/$defs/notice"
 	}
-	sch, err := c.Compile(target)
+	sch, err := compileSchema(c, target)
 	if err != nil {
 		return err
 	}
