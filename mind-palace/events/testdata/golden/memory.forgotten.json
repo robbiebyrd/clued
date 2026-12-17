@@ -1,0 +1,16 @@
+{
+  "specversion": "1.0",
+  "id": "7f3c9a1e-48213",
+  "source": "/accounts/self",
+  "type": "cloud.clued.memory.forgotten",
+  "time": "2026-12-17T15:43:04.120Z",
+  "datacontenttype": "application/json",
+  "dataschema": "https://clued.cloud/schemas/events/v1/memory.forgotten.json",
+  "cluedseq": 48213,
+  "cluedepoch": "7f3c9a1e",
+  "cluedtopic": "memory",
+  "cluedpayload": "full",
+  "data": {
+    "count": 2
+  }
+}

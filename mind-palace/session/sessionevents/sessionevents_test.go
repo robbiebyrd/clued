@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -574,12 +575,18 @@ func TestModelChanged(t *testing.T) {
 	r.rec.validateAll(t)
 }
 
-func TestOtherHookEventsPublishNothing(t *testing.T) {
+// Hook events other than the session lifecycle ones publish no session.*
+// event: each belongs to its own topic (hook, limits, ...).
+func TestOtherHookEventsPublishNoSessionEvents(t *testing.T) {
 	r := newRig(t)
 	r.upsert(t, orig)
-	r.hook(t, session.Doc{"hook_event_name": session.LimitsEventName, "session_id": sid, "account_id": acct})
-	if n := len(r.rec.all()); n != 0 {
-		t.Errorf("%d events", n)
+	for _, name := range []string{"PreToolUse", session.LimitsEventName} {
+		r.hook(t, session.Doc{"hook_event_name": name, "session_id": sid, "account_id": acct})
+	}
+	for _, e := range r.rec.all() {
+		if strings.HasPrefix(e.Type, "cloud.clued.session.") {
+			t.Errorf("published %s", e.Type)
+		}
 	}
 }
 

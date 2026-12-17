@@ -111,15 +111,15 @@ func (s *store) newHookEvent(ev session.Doc) *hookEvent {
 			"tool_name":       capString(ev["tool_name"]),
 			"tool_use_id":     capString(ev["tool_use_id"]),
 			"created_at":      h.at.UTC().Format(time.RFC3339Nano),
-			"excerpt":         excerpt(ev),
+			"excerpt":         hookExcerpt(ev),
 		}
 	}
 	return h
 }
 
-// excerpt is the first 512 characters of the JSON of tool_input, or of
+// hookExcerpt is the first 512 characters of the JSON of tool_input, or of
 // prompt when there is none.
-func excerpt(ev session.Doc) string {
+func hookExcerpt(ev session.Doc) string {
 	v, ok := ev["tool_input"]
 	if !ok {
 		if v, ok = ev["prompt"]; !ok {

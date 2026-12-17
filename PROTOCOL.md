@@ -2027,6 +2027,27 @@ and `fetch` (`{"mcp": {"tool": "get_activities", "args": {"session_id": ...}}}`)
 | `hook.worktree_remove` | the hook record | a `WorktreeRemove` hook event |
 | `hook.other` | the hook record (`hook_event_name` names it) | a hook event not registered in `hooks/hooks.json` |
 
+**`memory`, `limits` and `usage` topics** (the same `session.Store` decorator,
+`session/sessionevents/derived.go`; none is high-volume). Delivery is at least
+once: a `MemorySaved` the store drops by hash, and a WAL replay, publish again.
+
+| Type | Data | Published |
+|---|---|---|
+| `memory.saved` | `kind`, `hash`, `id`, the scope fields the record carries (`day`, `month`, `session_id`) and `text`; over 16 KiB a preview with `excerpt` (the first 1 KiB, cut on a rune boundary) instead of `text`, and `fetch` `{mcp:{tool:"search_memory"}}` | a `MemorySaved` event (any kind: entry, session-summary, day, recent, archive, note, handoff, pinned, checkpoint, digest); routed to the record's session when it has one, else to the account. The text is what the inner store received, so redaction outside the decorator has already run |
+| `memory.forgotten` | `count` (at least 1) | `DeleteMemory` that deleted records; account scope, no session |
+| `limits.sampled` | the stored `LimitsSampled` record without `account_id` (`session_id`, `cwd`, `sampled_at`, `model`, `context_window`, `rate_limits`, `cost`, ...) | a `LimitsSampled` hook event |
+| `usage.recorded` | `session_id`, `received` (the session's events in the batch), `stored_in_batch` (what the store reported for the whole batch; it does not say which events were new, so there are no sums); `fetch` `{mcp:{tool:"get_session_context", args:{session_id}}}` | `InsertOtelEvents` that stored at least one event: one notice per distinct (account, session) of the batch, routed by each event's own account; events with no account are skipped |
+
+**`context` topic** (the `ContextCollected` hook event, handled by
+`session/sessionevents` in the same decorator; owner-private, routed by account;
+a snapshot without an account publishes nothing). The decorator keeps the last
+snapshot of each session (or of each `cwd` when there is no session) as section
+name to SHA-256, per account, in an LRU of 1 024 entries, and publishes only
+after the inner write succeeded. The subject is the session id, else the `cwd`.
+
+| Type | Data | Published |
+|---|---|---|
+| `context.changed` | `session_id` (when known), `cwd`, `initial` (no earlier snapshot was held), `changed` and `removed` (section names), `sections` (name to `{body, truncated}` for the changed ones only; a body is cut at 4 KiB on a rune boundary) | a `ContextCollected` event whose sections differ from the last snapshot, or the first one; an identical snapshot publishes nothing |
 
 ## 8. The remote client
 
