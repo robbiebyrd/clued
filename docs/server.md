@@ -74,6 +74,7 @@ be configured without arguments:
 | `--events-ring` | `CLUED_SERVER_EVENTS_RING` | `10000` | Events the event hub keeps for clients to resume over |
 | `--events-ring-bytes` | `CLUED_SERVER_EVENTS_RING_BYTES` | `33554432` (32 MiB) | Bytes the hub keeps for resume; the ring drops its oldest events past either cap |
 | `--events-queue` | `CLUED_SERVER_EVENTS_QUEUE` | `256` | Events queued per stream; a client that falls this far behind gets `stream.gap` and resumes or re-reads |
+| `--events-health-stats` | `CLUED_SERVER_EVENTS_HEALTH_STATS` | `false` | Add the event hub's counters to `/health`. `/health` needs no token and the counters sum every account's traffic, so turn it on only where everyone who can reach `/health` may see that |
 | `--version` | | the build's version | Reported by `/health` and `/api/v1/whoami` |
 
 Sessions always live in MongoDB: set `CLUED_MONGO_URL` (for example
@@ -85,12 +86,20 @@ tests.
 says otherwise):
 
 ```json
+{"ok": true, "service": "clued-server", "version": "dev", "auth": "bearer"}
+```
+
+With `--events-health-stats` it also carries the event hub's counters:
+
+```json
 {"ok": true, "service": "clued-server", "version": "dev", "auth": "bearer",
  "events": {"published": 1204, "delivered": 3310, "dropped": 0, "replayed": 12, "refused": 0,
             "ring_events": 1204, "ring_bytes": 918341, "streams": 3}}
 ```
 
-`events` are the event hub's counters since the start: events published,
+They are off by default because `/health` answers without a token and the
+counters sum every account's traffic: anyone who can reach the server could
+watch how busy its other users are. `events` are the event hub's counters since the start: events published,
 delivered to streams (replayed ones included), dropped for a full stream
 queue, replayed from the ring on resume, and refused (no account or project
 route, or not encodable), the events and bytes the ring holds now and the

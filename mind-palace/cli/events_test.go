@@ -100,7 +100,7 @@ func storyInput(t *testing.T, title string) map[string]any {
 func TestTailPrintsJSONLines(t *testing.T) {
 	clearServerEnv(t)
 	tokens, raw, _ := tokenFile(t, "laptop", "alpha")
-	r := startServer(t, serverRunOptions{Addr: "127.0.0.1:0", Tokens: tokens}, nil)
+	r := startServer(t, serverRunOptions{Addr: "127.0.0.1:0", Tokens: tokens, EventsHealthStats: true}, nil)
 	sessionConfig, repoConfig := clientConfigFiles(t, r.addr, raw, "alpha")
 
 	app := New()
@@ -319,5 +319,34 @@ func TestServerRunEventFlags(t *testing.T) {
 	app.Stdout, app.Stderr, app.Stdin = &out, &errb, strings.NewReader("")
 	if code := app.Run([]string{"server", "run", "--store", "memory", "--tokens", tokens}); code != 2 || !strings.Contains(errb.String(), "CLUED_SERVER_EVENTS_QUEUE") {
 		t.Errorf("bad env: exit %d %s", code, errb.String())
+	}
+}
+
+// /health carries the hub's counters only with --events-health-stats
+// (CLUED_SERVER_EVENTS_HEALTH_STATS); the flag wins over the variable.
+func TestServerRunEventsHealthStats(t *testing.T) {
+	clearServerEnv(t)
+	tokens, _, _ := tokenFile(t, "t")
+	if seen := resolveServerRun(t, "--tokens", tokens); seen.EventsHealthStats {
+		t.Error("on by default")
+	}
+	t.Setenv("CLUED_SERVER_EVENTS_HEALTH_STATS", "true")
+	if seen := resolveServerRun(t, "--tokens", tokens); !seen.EventsHealthStats {
+		t.Error("the variable did not turn it on")
+	}
+	if seen := resolveServerRun(t, "--tokens", tokens, "--events-health-stats=false"); seen.EventsHealthStats {
+		t.Error("the flag did not win over the variable")
+	}
+	t.Setenv("CLUED_SERVER_EVENTS_HEALTH_STATS", "")
+	if seen := resolveServerRun(t, "--tokens", tokens, "--events-health-stats"); !seen.EventsHealthStats {
+		t.Error("the flag did not turn it on")
+	}
+
+	for _, on := range []bool{false, true} {
+		r := startServer(t, serverRunOptions{Addr: "127.0.0.1:0", Tokens: tokens, EventsHealthStats: on}, nil)
+		_, body := r.call(t, "GET", "/health", "", nil)
+		if _, has := body["events"]; has != on {
+			t.Errorf("health stats %v: body %v", on, body)
+		}
 	}
 }

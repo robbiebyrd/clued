@@ -86,8 +86,15 @@ func TestTypesAndSchemaRoutes(t *testing.T) {
 	}
 }
 
+// The unauthenticated /health of a shared server carries the hub's
+// counters only when the operator opts in: they sum every account's
+// traffic. A single-tenant hub (mind-palace serve) reports them.
 func TestHealthReportsEventStats(t *testing.T) {
-	ts, c, _, _ := newCluedServer(t)
+	def, _, _, _ := newCluedServer(t)
+	if _, raw := getPublic(t, def.URL+PathHealth); bytes.Contains(raw, []byte(`"events"`)) {
+		t.Errorf("default clued server health: %s", raw)
+	}
+	ts, c, _, _ := newCluedServerWith(t, func(o *CluedOptions) { o.HealthEventStats = true })
 	c.Hub().Publish(mustBuild(t, events.Route{Namespace: "a", Project: "a"}))
 	_, raw := getPublic(t, ts.URL+PathHealth)
 	var body struct {
@@ -117,6 +124,16 @@ func TestHealthReportsEventStats(t *testing.T) {
 	_, raw = getPublic(t, withHub.URL+PathHealth)
 	if !bytes.Contains(raw, []byte(`"events":{"published":0`)) {
 		t.Errorf("serve health with a hub: %s", raw)
+	}
+	shared := httptest.NewServer(New(nil, ops.All(), Options{HTTP: true, Hub: events.NewHub(events.HubOptions{})}).Handler)
+	t.Cleanup(shared.Close)
+	if _, raw = getPublic(t, shared.URL+PathHealth); bytes.Contains(raw, []byte(`"events"`)) {
+		t.Errorf("multi-tenant hub without opting in: %s", raw)
+	}
+	optIn := httptest.NewServer(New(nil, ops.All(), Options{HTTP: true, Hub: events.NewHub(events.HubOptions{}), HealthEventStats: true}).Handler)
+	t.Cleanup(optIn.Close)
+	if _, raw = getPublic(t, optIn.URL+PathHealth); !bytes.Contains(raw, []byte(`"events":{`)) {
+		t.Errorf("multi-tenant hub, opted in: %s", raw)
 	}
 	without := httptest.NewServer(New(nil, ops.All(), Options{HTTP: true}).Handler)
 	t.Cleanup(without.Close)

@@ -205,6 +205,12 @@ type CluedOptions struct {
 	// (the token file does), every redemption asks Tokens whether the
 	// minting token is still live and still allowed the ticket's project.
 	Tickets tickets.Options
+	// HealthEventStats adds the hub's counters (events.Stats) to the
+	// unauthenticated GET /health as "events". Off by default: on a shared
+	// server they sum every account's traffic, so anyone could watch other
+	// tenants' activity; `server run --events-health-stats` turns it on. A
+	// single-tenant hub reports them regardless.
+	HealthEventStats bool
 	// EventsRecheck is how often the shared projects of an account-scope
 	// subscription are resolved again (eventstream.DefaultRecheck, 60s,
 	// when zero); one the principal lost is revoked with stream.revoked.
@@ -235,7 +241,7 @@ type Clued struct {
 }
 
 // NewClued composes the clued server onto one mux: GET /health (with the
-// hub's counters as "events"), GET PathEventTypes and GET PathEventSchemas
+// hub's counters as "events" when HealthEventStats is set), GET PathEventTypes and GET PathEventSchemas
 // without authentication, and behind auth.Middleware the whoami route, the event
 // ticket route (tickets.Path, answering cross-origin), the session
 // transport under sessionapi.Prefix, Claude Code's OTLP/HTTP logs and
@@ -404,10 +410,11 @@ func NewClued(opts CluedOptions) *Clued {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+PathHealth, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"ok": true, "service": CluedService, "version": opts.Version, "auth": "bearer",
-			"events": c.hub.Stats(),
-		})
+		body := map[string]any{"ok": true, "service": CluedService, "version": opts.Version, "auth": "bearer"}
+		if opts.HealthEventStats || c.hub.SingleTenant() {
+			body["events"] = c.hub.Stats()
+		}
+		json.NewEncoder(w).Encode(body)
 	})
 	routes.public(mux)
 	// The event catalogue and schemas are public and read-only.

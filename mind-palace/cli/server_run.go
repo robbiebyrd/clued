@@ -52,6 +52,8 @@ const (
 	envServerEventsRing      = "CLUED_SERVER_EVENTS_RING"
 	envServerEventsRingBytes = "CLUED_SERVER_EVENTS_RING_BYTES"
 	envServerEventsQueue     = "CLUED_SERVER_EVENTS_QUEUE"
+	// envServerEventsHealthStats turns on the hub's counters in /health.
+	envServerEventsHealthStats = "CLUED_SERVER_EVENTS_HEALTH_STATS"
 )
 
 // The code stores `server run --code-store` accepts.
@@ -109,6 +111,10 @@ type serverRunOptions struct {
 	// is nil (--events-ring, --events-ring-bytes, --events-queue and their
 	// CLUED_SERVER_EVENTS_* variables; events.Default* otherwise).
 	HubOptions events.HubOptions
+	// EventsHealthStats adds the hub's counters to the unauthenticated
+	// /health (--events-health-stats, CLUED_SERVER_EVENTS_HEALTH_STATS; off:
+	// they sum every account's traffic).
+	EventsHealthStats bool
 	// Version is reported by /health and whoami.
 	Version string
 	// Ready, when non-nil, receives the bound address once listening.
@@ -162,7 +168,10 @@ Without it both are off.
 --events-ring (CLUED_SERVER_EVENTS_RING, 10000) and --events-ring-bytes
 (CLUED_SERVER_EVENTS_RING_BYTES, 33554432) cap the event hub's replay ring,
 the events a client can resume over; --events-queue (CLUED_SERVER_EVENTS_QUEUE,
-256) caps each stream's live queue, past which the stream reports a gap.`,
+256) caps each stream's live queue, past which the stream reports a gap.
+--events-health-stats (CLUED_SERVER_EVENTS_HEALTH_STATS) adds the hub's
+counters to the unauthenticated /health; off by default, because on a shared
+server they sum every account's traffic.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o.Addr = firstNonEmpty(o.Addr, os.Getenv(envServerAddr), defaultServerAddr)
@@ -181,6 +190,9 @@ the events a client can resume over; --events-queue (CLUED_SERVER_EVENTS_QUEUE,
 				return a.fail(&service.Error{Kind: service.KindBadRequest, Message: err.Error()})
 			}
 			o.Graph = firstNonEmpty(o.Graph, os.Getenv(serverGraphURLEnv))
+			if !cmd.Flags().Changed("events-health-stats") {
+				o.EventsHealthStats = envBool(envServerEventsHealthStats)
+			}
 			if err := resolveHubOptions(cmd, &o.HubOptions); err != nil {
 				return a.fail(&service.Error{Kind: service.KindBadRequest, Message: err.Error()})
 			}
@@ -215,6 +227,7 @@ the events a client can resume over; --events-queue (CLUED_SERVER_EVENTS_QUEUE,
 	f.StringVar(&o.Store, "store", "", "\"memory\" keeps sessions, plans and stories in memory (for tests)")
 	f.StringVar(&o.CodeStore, "code-store", "", "code store: mongo, memory or off (default: $"+envServerCodeStore+", then the session store's backend)")
 	f.StringVar(&o.Graph, "graph", "", "code graph: a FalkorDB redis:// URL, or memory; off without it (default: $"+serverGraphURLEnv+")")
+	f.BoolVar(&o.EventsHealthStats, "events-health-stats", false, "report the event hub's counters in the unauthenticated /health; they sum every account's traffic ($"+envServerEventsHealthStats+" when not given)")
 	f.StringVar(&o.Version, "version", remote.Version, "version reported by /health and /api/v1/whoami")
 	f.IntVar(&o.HubOptions.RingEvents, "events-ring", events.DefaultRingEvents, "events the hub keeps for resume ($"+envServerEventsRing+" when not given)")
 	f.Int64Var(&o.HubOptions.RingBytes, "events-ring-bytes", events.DefaultRingBytes, "bytes the hub keeps for resume ($"+envServerEventsRingBytes+" when not given)")
@@ -378,6 +391,8 @@ func (a *App) runCluedServer(ctx context.Context, o serverRunOptions) error {
 		Code:         codeStores.opener(),
 		Graph:        graphOpts,
 		Events:       hub,
+		// Off unless asked: the counters sum every account's traffic.
+		HealthEventStats: o.EventsHealthStats,
 	})
 	var indexing sync.WaitGroup
 	indexCtx, stopIndexing := context.WithCancel(ctx)

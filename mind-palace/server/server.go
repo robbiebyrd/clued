@@ -61,6 +61,11 @@ type Options struct {
 	// EventResolver, when set, replaces Viewer and also resolves the shared
 	// projects of account-scope subscriptions.
 	EventResolver eventstream.Resolver
+	// HealthEventStats puts Hub's counters in /health even when the hub is
+	// multi-tenant. A single-tenant hub (mind-palace serve) always reports
+	// them; a shared one sums every account's traffic, which the
+	// unauthenticated /health must not show unless the operator says so.
+	HealthEventStats bool
 	// EventRecheck is how often the WebSocket and the SSE stream recheck the
 	// shared projects of an account-scope subscription (ws.Options.Recheck;
 	// eventstream.DefaultRecheck, 60s, when zero).
@@ -188,7 +193,7 @@ func New(palace *service.Palace, regs ops.Registries, opts Options) *Server {
 		if palace != nil {
 			body["stores"] = palace.StoreNames()
 		}
-		if opts.Hub != nil {
+		if opts.Hub != nil && (opts.Hub.SingleTenant() || opts.HealthEventStats) {
 			body["events"] = opts.Hub.Stats()
 		}
 		json.NewEncoder(w).Encode(body)

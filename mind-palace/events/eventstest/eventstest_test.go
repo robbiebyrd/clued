@@ -3,6 +3,7 @@ package eventstest
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -82,6 +83,13 @@ func TestCheckReportsAnUnreachableServer(t *testing.T) {
 // without cluedseq.
 func fakeServer(t *testing.T) string {
 	t.Helper()
+	return fakeServerWith(t, "t")
+}
+
+// fakeServerWith is fakeServer minting ticket; /ws refuses a ticketed
+// upgrade.
+func fakeServerWith(t *testing.T, ticket string) string {
+	t.Helper()
 	bad := map[string]any{
 		"specversion": "1.0", "id": "e-1", "source": "/projects/p", "type": "cloud.clued.story.created",
 		"subject": "0001-abc", "time": "2026-12-17T15:43:04.120Z", "datacontenttype": "application/json",
@@ -92,6 +100,10 @@ func fakeServer(t *testing.T) string {
 	up := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }, Subprotocols: []string{"clued.events.v1"}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("ticket") {
+			http.Error(w, "no", http.StatusInternalServerError)
+			return
+		}
 		c, err := up.Upgrade(w, r, nil)
 		if err != nil {
 			return
@@ -119,7 +131,7 @@ func fakeServer(t *testing.T) string {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		io.WriteString(w, `{"ok":true,"result":{"ticket":"t","frontMatter":{"id":"0001-abc"}}}`)
+		io.WriteString(w, `{"ok":true,"result":{"ticket":"`+ticket+`","frontMatter":{"id":"0001-abc"}}}`)
 	})
 	ts := httptest.NewServer(mux)
 	t.Cleanup(ts.Close)
@@ -138,5 +150,40 @@ func TestCheckCatchesInvalidFrame(t *testing.T) {
 	}
 	if !schema {
 		t.Fatalf("no schema failure naming cluedseq in %+v", fs)
+	}
+}
+
+// failTicketed fails every request whose URL carries a ticket, as a
+// transport error (which net/http wraps in a *url.Error quoting the URL).
+type failTicketed struct{}
+
+func (failTicketed) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Query().Has("ticket") {
+		return nil, errors.New("connection reset")
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// No failure detail carries the ticket or a token: events conformance
+// prints the failures.
+func TestCheckFailuresNeverCarrySecrets(t *testing.T) {
+	const ticket, token, other = "SECRET-TICKET-123", "SECRET-TOKEN-456", "SECRET-OTHER-789"
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	fs := Check(ctx, Target{BaseURL: fakeServerWith(t, ticket), Token: token, OtherToken: other, Project: "p",
+		HTTPClient: &http.Client{Transport: failTicketed{}}})
+	var sseFailed bool
+	for _, f := range fs {
+		for _, secret := range []string{ticket, token, other} {
+			if strings.Contains(f.Detail, secret) {
+				t.Errorf("%s: %s", f.Check, f.Detail)
+			}
+		}
+		if f.Check == "ticket-sse" {
+			sseFailed = true
+		}
+	}
+	if !sseFailed {
+		t.Fatalf("the ticketed SSE request did not fail: %+v", fs)
 	}
 }

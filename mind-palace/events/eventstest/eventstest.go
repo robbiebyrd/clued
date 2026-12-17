@@ -98,6 +98,8 @@ func Run(t testing.TB, tg Target) {
 // The story and session it creates are deleted at the end.
 func Check(ctx context.Context, tg Target) []Failure {
 	c := &checker{tg: tg, base: strings.TrimRight(tg.BaseURL, "/"), client: tg.HTTPClient}
+	c.addSecret(tg.Token)
+	c.addSecret(tg.OtherToken)
 	if c.client == nil {
 		c.client = &http.Client{}
 	}
@@ -183,6 +185,11 @@ func Check(ctx context.Context, tg Target) []Failure {
 	c.closeAll()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// A failure recorded before a secret was known (a body echoing the
+	// ticket) is scrubbed now.
+	for i := range c.fails {
+		c.fails[i].Detail = c.scrubLocked(c.fails[i].Detail)
+	}
 	return c.fails
 }
 
@@ -194,14 +201,49 @@ type checker struct {
 
 	mu      sync.Mutex
 	fails   []Failure
+	secrets []string
 	streams []*stream
 	readers sync.WaitGroup
 }
 
+// fail records a failure. The detail never carries a token or a ticket
+// (`events conformance` prints it): each known secret, raw or
+// query-escaped, is replaced by [redacted].
 func (c *checker) fail(check, format string, args ...any) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.fails = append(c.fails, Failure{Check: check, Detail: fmt.Sprintf(format, args...)})
+	c.fails = append(c.fails, Failure{Check: check, Detail: c.scrubLocked(fmt.Sprintf(format, args...))})
+}
+
+// scrubLocked replaces every known secret in s; the caller holds c.mu.
+func (c *checker) scrubLocked(s string) string {
+	for _, secret := range c.secrets {
+		s = strings.ReplaceAll(s, secret, "[redacted]")
+	}
+	return s
+}
+
+// addSecret adds a value fail must never print.
+func (c *checker) addSecret(v string) {
+	if v == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.secrets = append(c.secrets, v)
+	if q := url.QueryEscape(v); q != v {
+		c.secrets = append(c.secrets, q)
+	}
+}
+
+// bare is a request error without the URL: net/http's *url.Error quotes
+// the whole URL, query (and so a ticket) included.
+func bare(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
 }
 
 // closeAll closes every stream and waits for their readers.
@@ -272,7 +314,7 @@ func (c *checker) call(ctx context.Context, method, path, token, origin string, 
 func (c *checker) callOK(ctx context.Context, check, method, path string, want int, body any) (json.RawMessage, bool) {
 	status, _, raw, err := c.call(ctx, method, path, c.tg.Token, "", nil, body)
 	if err != nil {
-		c.fail(check, "%s %s: %v", method, path, err)
+		c.fail(check, "%s %s: %v", method, path, bare(err))
 		return nil, false
 	}
 	var env envelope
@@ -286,7 +328,7 @@ func (c *checker) callOK(ctx context.Context, check, method, path string, want i
 func (c *checker) checkCatalogue(ctx context.Context) {
 	status, h, raw, err := c.call(ctx, http.MethodGet, "/api/v1/events/types", "", ForeignOrigin, nil, nil)
 	if err != nil {
-		c.fail("catalogue", "GET /api/v1/events/types: %v", err)
+		c.fail("catalogue", "GET /api/v1/events/types: %v", bare(err))
 		return
 	}
 	var env struct {
@@ -320,7 +362,7 @@ func (c *checker) checkCatalogue(ctx context.Context) {
 	}
 	switch {
 	case err != nil:
-		c.fail("catalogue", "GET the story.created schema: %v", err)
+		c.fail("catalogue", "GET the story.created schema: %v", bare(err))
 	case status != http.StatusOK || json.Unmarshal(raw, &doc) != nil || doc.ID != schemaURL:
 		c.fail("catalogue", "GET the story.created schema: HTTP %d, $id %q", status, doc.ID)
 	case h.Get("Access-Control-Allow-Origin") != "*":
@@ -338,14 +380,14 @@ func (c *checker) mintTicket(ctx context.Context) string {
 	status, h, _, err := c.call(ctx, http.MethodOptions, path, "", ForeignOrigin, pre, nil)
 	switch {
 	case err != nil:
-		c.fail("cors", "OPTIONS %s: %v", path, err)
+		c.fail("cors", "OPTIONS %s: %v", path, bare(err))
 	case status/100 != 2 || h.Get("Access-Control-Allow-Origin") != "*" ||
 		!strings.Contains(strings.ToLower(h.Get("Access-Control-Allow-Headers")), "authorization"):
 		c.fail("cors", "OPTIONS %s: HTTP %d, allow-origin %q, allow-headers %q", path, status, h.Get("Access-Control-Allow-Origin"), h.Get("Access-Control-Allow-Headers"))
 	}
 	status, h, raw, err := c.call(ctx, http.MethodPost, path, c.tg.Token, ForeignOrigin, nil, nil)
 	if err != nil {
-		c.fail("ticket", "POST %s: %v", path, err)
+		c.fail("ticket", "POST %s: %v", path, bare(err))
 		return ""
 	}
 	var env struct {
@@ -359,6 +401,7 @@ func (c *checker) mintTicket(ctx context.Context) string {
 		c.fail("ticket", "POST %s from a foreign origin: HTTP %d: %s", path, status, clip(raw))
 		return ""
 	}
+	c.addSecret(env.Result.Ticket)
 	if h.Get("Access-Control-Allow-Origin") != "*" || h.Get("Access-Control-Allow-Credentials") != "" {
 		c.fail("cors", "POST %s: allow-origin %q, allow-credentials %q", path, h.Get("Access-Control-Allow-Origin"), h.Get("Access-Control-Allow-Credentials"))
 	}
@@ -585,7 +628,7 @@ func (c *checker) dialWS(ctx context.Context, name, token, ticket, origin string
 		if resp != nil {
 			status = resp.StatusCode
 		}
-		c.fail(name, "dial /ws (HTTP %d): %v", status, err)
+		c.fail(name, "dial /ws (HTTP %d): %v", status, bare(err))
 		return nil
 	}
 	if conn.Subprotocol() != Subprotocol {
@@ -689,7 +732,7 @@ func (c *checker) openSSE(ctx context.Context, name, token, ticket, origin strin
 	req, err := http.NewRequestWithContext(sctx, http.MethodGet, c.base+"/api/v1/events?"+q.Encode(), nil)
 	if err != nil {
 		cancel()
-		c.fail(name, "%v", err)
+		c.fail(name, "GET /api/v1/events: cannot build the request (bad base URL)")
 		return nil
 	}
 	req.Header.Set("Accept", "text/event-stream")
@@ -703,7 +746,7 @@ func (c *checker) openSSE(ctx context.Context, name, token, ticket, origin strin
 	resp, err := c.client.Do(req)
 	if err != nil {
 		cancel()
-		c.fail(name, "GET /api/v1/events: %v", err)
+		c.fail(name, "GET /api/v1/events: %v", bare(err))
 		return nil
 	}
 	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
@@ -727,7 +770,7 @@ func (c *checker) openSSE(ctx context.Context, name, token, ticket, origin strin
 			f, err := rd.Next()
 			if err != nil {
 				if !errors.Is(err, io.EOF) && sctx.Err() == nil {
-					c.fail(name, "reading the stream: %v", err)
+					c.fail(name, "reading the stream: %v", bare(err))
 				}
 				return
 			}

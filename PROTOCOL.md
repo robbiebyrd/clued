@@ -1224,7 +1224,8 @@ expired one (`expires` passed) and an environment key (`"kind":
 "environment"`, section 7.11) never match.
 
 ```
-GET /health          → 200 {"ok": true, "service": "clued-server", "version": "<version>", "auth": "bearer", "events": {"published", "delivered", "dropped", "replayed", "refused", "ring_events", "ring_bytes", "streams"}}
+GET /health          → 200 {"ok": true, "service": "clued-server", "version": "<version>", "auth": "bearer"}
+                       (+ "events": {"published", "delivered", "dropped", "replayed", "refused", "ring_events", "ring_bytes", "streams"} with --events-health-stats; section 7.15)
 GET /api/v1/whoami   → 200 {"ok": true, "result": {"name": "laptop", "account_id": "…", "projects": ["*"], "version": "<server version>", "assignee": "github:octocat"}}
 ```
 
@@ -2128,7 +2129,12 @@ lives 5 minutes; a principal holds at most 20 and the server 10 000.
 `GET /health` reports the hub's counters as `"events": {"published",
 "delivered", "dropped", "replayed", "refused", "ring_events", "ring_bytes",
 "streams"}` (`delivered` includes replayed events; control events are not
-counted); `mind-palace serve` reports its hub's the same way.
+counted) only when the hub is single-tenant (`mind-palace serve`, which
+always reports them) or the operator turns it on (`server run
+--events-health-stats`, `CLUED_SERVER_EVENTS_HEALTH_STATS`;
+`CluedOptions.HealthEventStats`). The clued server leaves them out by
+default: `/health` needs no token, and on a shared server the counters sum
+every account's traffic.
 
 **Catalogue and schema routes** (every server; no authentication, read-only,
 `Access-Control-Allow-Origin: *` without credentials, so a page on any origin
@@ -2539,7 +2545,7 @@ is not empty; the tokens are never printed.
 Server (`mind-palace server …`):
 
 ```
-run [--addr host:port] [--tls-cert file --tls-key file | --behind-proxy] [--tokens file] [--session-config file] [--store memory] [--code-store mongo|memory|off] [--graph redis://…|memory|off] [--events-ring n] [--events-ring-bytes n] [--events-queue n] [--version v]
+run [--addr host:port] [--tls-cert file --tls-key file | --behind-proxy] [--tokens file] [--session-config file] [--store memory] [--code-store mongo|memory|off] [--graph redis://…|memory|off] [--events-ring n] [--events-ring-bytes n] [--events-queue n] [--events-health-stats] [--version v]
 graph rebuild <project>… [--wait 2m] [--graph redis://…] [--code-store mongo] [--session-config file]
 graph status <project>… [--check [--repair]] [--graph redis://…] [--code-store mongo] [--session-config file]
 token create --name <name> [--project <slug>]… [--account <id>] [--environment [--ttl 24h]] [--tokens file]
@@ -2615,6 +2621,9 @@ cap the event hub's replay ring, the events a client can resume over;
 stream's live queue, past which the stream reports `stream.gap` (section
 7.15). The server builds one hub for every transport and producer; a value
 below 1, or a variable that is not an integer, is `BadRequest`, exit 2.
+`--events-health-stats` (`CLUED_SERVER_EVENTS_HEALTH_STATS`, a boolean; the
+flag wins) adds the hub's counters to the unauthenticated `/health`; it is
+off by default because they sum every account's traffic.
 
 `run --code-store` (`CLUED_SERVER_CODE_STORE`) chooses the code store behind
 the code transport (section 7.12): `mongo` (the default, and what `server
