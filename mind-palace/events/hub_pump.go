@@ -153,7 +153,7 @@ func (s *Stream) replayStep() bool {
 	}
 	s.sent.add(seq)
 	s.flight = seq
-	ev := cand.ev
+	ev := s.relabel(cand.ev)
 	h.mu.Unlock()
 	ok := s.send(ev)
 	h.mu.Lock()
@@ -179,7 +179,13 @@ func (s *Stream) deliver(it qitem) bool {
 	if it.ctl != nil {
 		return s.send(h.build(*it.ctl))
 	}
-	ok := s.send(it.e.ev)
+	ev := it.e.ev
+	if shared(ev.Route) {
+		h.mu.Lock()
+		ev = s.relabel(ev)
+		h.mu.Unlock()
+	}
+	ok := s.send(ev)
 	h.mu.Lock()
 	s.n--
 	if ok {
@@ -190,4 +196,47 @@ func (s *Stream) deliver(it qitem) bool {
 		h.delivered.Add(1)
 	}
 	return ok
+}
+
+// shared reports whether r routes a shared event: by namespace, with no
+// account.
+func shared(r Route) bool { return r.Account == "" && r.Namespace != "" }
+
+// relabel gives a shared event the project slug this stream knows its
+// namespace by. One namespace may serve several slugs, and the producer
+// (a palace's bridge) names only one of them, so the viewer's own project
+// wins when the namespace is the viewer's, then the event's own slug when
+// a selector's Shared maps it to the namespace, then the smallest such
+// slug. cluedproject, source and the route change together; the data does
+// not name the project. Under h.mu.
+func (s *Stream) relabel(ev CloudEvent) CloudEvent {
+	r := ev.Route
+	if !shared(r) {
+		return ev
+	}
+	slug := ""
+	if r.Namespace == s.v.Namespace && s.v.Project != "" {
+		slug = s.v.Project
+	} else {
+	sels:
+		for _, st := range s.sels {
+			for p, ns := range st.sel.Shared {
+				if ns != r.Namespace {
+					continue
+				}
+				if p == r.Project {
+					slug = p
+					break sels
+				}
+				if slug == "" || p < slug {
+					slug = p
+				}
+			}
+		}
+	}
+	if slug == "" || slug == r.Project {
+		return ev
+	}
+	ev.Project, ev.Route.Project, ev.Source = slug, slug, "/projects/"+slug
+	return ev
 }
