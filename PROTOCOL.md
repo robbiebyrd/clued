@@ -1914,6 +1914,23 @@ its route (another route's, or a malformed one, is 400 `invalid`).
 | The graph cannot be reached (`codegraph.ErrUnavailable`) | 503 | `unavailable`, "the code graph is unavailable; search the files directly", `Retry-After: 30` |
 | Any other graph or store failure | 503 | `unavailable`, "the code graph failed: …", `Retry-After: 30` |
 
+### 7.15 Events
+
+The open event protocol: CloudEvents 1.0 envelopes from the process-wide
+event hub. This section lists the WebSocket topic mode of `/ws`; the other
+transports add their rows here.
+
+| Item | Detail |
+|---|---|
+| Subprotocol | `clued.events.v1`; the `/ws` upgrade echoes it when the client offers it, and works without it |
+| `subscribe` with `params.topics` (non-empty) | topic mode: `topics` (names, or `"*"` for every topic except the high-volume `hook` and `transcript`), `types` (exact or one trailing `*`), `subjects`, `scope` (`project`, the default, or `account`), `projects` (account scope: slugs; a project the server will not show the caller fails the subscribe with `forbidden`), `since` (`{"epoch", "seq"}` or `"<epoch>:<seq>"`: replay what the hub's ring still holds, then `stream.resumed`, or `stream.gap` when it cannot). Without `topics`, the legacy subscribe of section 7.6 is unchanged |
+| Reply result | `{"subscription": "s1", "epoch", "seq", "topics", "scope"}`; `epoch` and `seq` are the position the stream is complete through |
+| `unsubscribe` with `params.subscription` | removes that subscription: `{"subscription", "removed": true}`; an unknown id answers `NotFound`; without `subscription` the legacy unsubscribe applies |
+| Events | each event is one text frame holding the CloudEvent itself (it has `specversion`, no `event`); legacy frames and CloudEvents may share a socket |
+| Errors | `ok: false` with `BadRequest` (unknown topic, scope or type, bad `since`, more than 32 topic subscriptions on one connection, topic mode not enabled), `Conflict` (too many resumes pending on the stream), `forbidden` (a project or viewer refused), `StorageError` |
+| Delivery | replies are never dropped: when the client reads slowly the server stops reading its requests; events come from the hub stream, which reports what it drops as `stream.gap`. A stream the hub closes (a reader too far behind) ends the connection with close code 1013 (try again later); reconnect and resume with `since` |
+| Account scope | the shared projects of `projects` are rechecked every 60 s; one the caller lost is revoked with `stream.revoked {project}` |
+
 ## 8. The remote client
 
 `remote.Client` (`remote/client.go`) is what every remote adapter uses:
