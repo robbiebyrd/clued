@@ -52,6 +52,18 @@ channels:
         $ref: '#/components/messages/session_model_changed'
       session_deleted:
         $ref: '#/components/messages/session_deleted'
+      graph_index_started:
+        $ref: '#/components/messages/graph_index_started'
+      graph_index_progress:
+        $ref: '#/components/messages/graph_index_progress'
+      graph_index_completed:
+        $ref: '#/components/messages/graph_index_completed'
+      graph_index_failed:
+        $ref: '#/components/messages/graph_index_failed'
+      graph_rebuilt:
+        $ref: '#/components/messages/graph_rebuilt'
+      graph_checked:
+        $ref: '#/components/messages/graph_checked'
       stream_gap:
         $ref: '#/components/messages/stream_gap'
       stream_resumed:
@@ -162,6 +174,48 @@ components:
       contentType: application/cloudevents+json
       payload:
         $ref: '../../mind-palace/events/schemas/v1/session.deleted.json'
+    graph_index_started:
+      name: cloud.clued.graph.index_started
+      title: cloud.clued.graph.index_started
+      summary: A consumer run took a project's lease and has changes to index.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/graph.index_started.json'
+    graph_index_progress:
+      name: cloud.clued.graph.index_progress
+      title: cloud.clued.graph.index_progress
+      summary: A batch was written to a layer; at most one per second per project and layer.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/graph.index_progress.json'
+    graph_index_completed:
+      name: cloud.clued.graph.index_completed
+      title: cloud.clued.graph.index_completed
+      summary: A consumer run reached the end of its work.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/graph.index_completed.json'
+    graph_index_failed:
+      name: cloud.clued.graph.index_failed
+      title: cloud.clued.graph.index_failed
+      summary: A consumer run failed; the cursor did not move.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/graph.index_failed.json'
+    graph_rebuilt:
+      name: cloud.clued.graph.rebuilt
+      title: cloud.clued.graph.rebuilt
+      summary: A project's graph was dropped and written again from its current trees.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/graph.rebuilt.json'
+    graph_checked:
+      name: cloud.clued.graph.checked
+      title: cloud.clued.graph.checked
+      summary: A consistency check found a mismatch, and repaired it when repaired is true. A clean check publishes nothing.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/graph.checked.json'
     stream_gap:
       name: cloud.clued.stream.gap
       title: cloud.clued.stream.gap
