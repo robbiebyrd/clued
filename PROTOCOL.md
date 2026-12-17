@@ -373,7 +373,9 @@ Resolution order:
    `~/.claude/plugins/data/clued/bin/releases/v<version>/`, verifies the
    checksum and removes older release directories. A failed download leaves
    `.download-failed` behind and is not retried for ten minutes; concurrent
-   hooks wait on `.lock` for up to a minute. `CLUED_RELEASE_URL=off`
+   hooks wait on `.lock` for up to a minute, and one that takes the lock
+   after another hook installed the binary uses it instead of downloading
+   again. `CLUED_RELEASE_URL=off`
    disables downloading.
 3. `mind-palace` on `PATH`.
 4. `~/.claude/plugins/data/clued/bin/mind-palace`.
