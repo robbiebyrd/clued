@@ -5,6 +5,8 @@ import { runInNewContext } from 'node:vm';
 
 // Runs media/preview.js against a tiny fake DOM: enough to see what a click does.
 class FakeElement {
+  checked = false;
+  disabled = false;
   constructor(
     private readonly tag: string,
     private readonly attrs: Record<string, string>,
@@ -30,7 +32,13 @@ function load() {
   const on = (t: string, l: (e: unknown) => void) => (listeners[t] ??= []).push(l);
   const winListeners: Record<string, ((e: unknown) => void)[]> = {};
   const root = { innerHTML: '<p>old</p>' };
-  const document = { title: 't', addEventListener: on, getElementById: (id: string) => (id === 'root' ? root : null) };
+  const boxes: FakeElement[] = [];
+  const document = {
+    title: 't',
+    addEventListener: on,
+    getElementById: (id: string) => (id === 'root' ? root : null),
+    querySelector: (sel: string) => boxes.find((b) => sel === `input[data-checkbox="${b.getAttribute('data-checkbox')}"]`) ?? null,
+  };
   const scrolls: number[][] = [];
   const window = {
     addEventListener: (t: string, l: (e: unknown) => void) => (winListeners[t] ??= []).push(l),
@@ -50,7 +58,10 @@ function load() {
     for (const l of listeners.click ?? []) l(e);
     return e;
   };
-  return { posted, click, receive, root, document, scrolls };
+  const change = (target: FakeElement) => {
+    for (const l of listeners.change ?? []) l({ target });
+  };
+  return { posted, click, change, receive, root, document, scrolls, boxes };
 }
 
 describe('media/preview.js', () => {
@@ -87,5 +98,28 @@ describe('media/preview.js', () => {
     expect(scrolls).toHaveLength(1);
     receive({ type: 'other', body: 'x' });
     expect(root.innerHTML).toBe('<h1>A2</h1>');
+  });
+
+  it('a checkbox change posts checkbox and disables the box', () => {
+    const { posted, change } = load();
+    const box = new FakeElement('input', { 'data-checkbox': '3', 'data-text': 'Step 1' });
+    box.checked = true;
+    change(box);
+    expect(posted).toEqual([{ type: 'checkbox', index: 3, checked: true, text: 'Step 1' }]);
+    expect(box.disabled).toBe(true);
+    change(new FakeElement('input', {}));
+    expect(posted).toHaveLength(1);
+  });
+
+  it('checkboxFailed puts the box back and enables it', () => {
+    const { change, receive, boxes } = load();
+    const box = new FakeElement('input', { 'data-checkbox': '2', 'data-text': 'B' });
+    boxes.push(box);
+    box.checked = true;
+    change(box);
+    receive({ type: 'checkboxFailed', index: 2, checked: false });
+    expect(box.checked).toBe(false);
+    expect(box.disabled).toBe(false);
+    receive({ type: 'checkboxFailed', index: 9, checked: true });
   });
 });

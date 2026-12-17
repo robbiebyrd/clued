@@ -23,11 +23,30 @@
     }
   });
 
+  // A task item's box: the extension saves it, and either re-renders the page
+  // or answers checkboxFailed. The box stays disabled until then, so a second
+  // click cannot race the first.
+  document.addEventListener('change', (event) => {
+    const box = event.target instanceof Element ? event.target : null;
+    const index = box ? box.getAttribute('data-checkbox') : null;
+    if (!box || index === null) return;
+    vscode.postMessage({ type: 'checkbox', index: Number(index), checked: box.checked, text: box.getAttribute('data-text') || '' });
+    box.disabled = true;
+  });
+
   // The extension swaps in another document, or a newer version of this one,
   // without reloading the page. The content is HTML the extension built and
   // escaped; the CSP allows no inline script or handler in it.
   window.addEventListener('message', (event) => {
     const m = event.data;
+    if (m && m.type === 'checkboxFailed' && typeof m.index === 'number') {
+      const box = document.querySelector('input[data-checkbox="' + m.index + '"]');
+      if (box) {
+        box.checked = m.checked === true;
+        box.disabled = false;
+      }
+      return;
+    }
     if (!m || m.type !== 'render' || typeof m.body !== 'string' || typeof m.title !== 'string') return;
     const root = document.getElementById('root');
     if (!root) return;

@@ -1,4 +1,5 @@
 import MarkdownIt from 'markdown-it';
+import { scanCheckboxes, type CheckboxLine } from './checkboxes';
 import type { Header, Link, Part } from './header';
 
 /** What the page loads, as webview URIs, and the nonce its one script carries. */
@@ -20,7 +21,49 @@ export interface RenderOptions {
   image?: (src: string) => string | undefined;
   /** The body is still being fetched: show a loading line in its place. */
   loading?: boolean;
+  /** Task items can be clicked: true only for a body mind-palace just returned. */
+  checkboxes?: boolean;
 }
+
+type Env = {
+  image?: RenderOptions['image'];
+  checkboxes?: boolean;
+  boxes?: CheckboxLine[];
+};
+
+// Task items: a list item that starts on a line the scan numbered loses its
+// "[ ] " and gets a checkbox token carrying that number, so a click names the
+// checkbox mind-palace set-checkbox knows. A line the scan numbered that
+// markdown-it does not read as a list item (an indented code block, say) gets
+// no box, and the others keep their numbers.
+const marker = /^\[[ xX~]\][\t\f\r ]+/;
+md.core.ruler.push('checkboxes', (state) => {
+  const env = state.env as Env;
+  const byLine = new Map((env.boxes ?? []).map((b) => [b.line, b]));
+  if (byLine.size === 0) return;
+  const tokens = state.tokens;
+  for (let i = 0; i < tokens.length; i++) {
+    const open = tokens[i]!;
+    if (open.type !== 'list_item_open' || open.markup === '.' || open.markup === ')' || !open.map) continue;
+    const box = byLine.get(open.map[0]);
+    if (!box) continue;
+    const inline = tokens.slice(i + 1).find((t) => t.type === 'inline' || t.type === 'list_item_close');
+    const first = inline?.type === 'inline' ? inline.children?.[0] : undefined;
+    if (!inline || inline.map?.[0] !== box.line || first?.type !== 'text' || !marker.test(first.content)) continue;
+    first.content = first.content.replace(marker, '');
+    const token = new state.Token('checkbox', 'input', 0);
+    token.meta = { box };
+    inline.children!.unshift(token);
+    open.attrJoin('class', 'task-item');
+  }
+});
+
+md.renderer.rules.checkbox = (tokens, idx, _options, env) => {
+  const box = (tokens[idx]!.meta as { box: CheckboxLine }).box;
+  const na = box.state === 'not_applicable';
+  const enabled = (env as Env).checkboxes === true && !na;
+  return `<input type="checkbox" class="task${na ? ' na' : ''}" data-checkbox="${box.index}" data-text="${esc(box.text)}"${box.state === 'done' ? ' checked' : ''}${enabled ? '' : ' disabled'}> `;
+};
 
 const defaultImage = md.renderer.rules.image!;
 md.renderer.rules.image = (tokens, idx, options, env, self) => {
@@ -59,7 +102,7 @@ export function linkHref(l: Link): string {
 
 /** The Markdown body as HTML, without its first heading when that heading is the title. */
 export function renderBody(markdown: string, title: string, opts: RenderOptions = {}): string {
-  const env: Record<string, unknown> = { image: opts.image };
+  const env: Env = { image: opts.image, checkboxes: opts.checkboxes, boxes: scanCheckboxes(markdown) };
   const tokens = md.parse(markdown, env);
   const [open, inline, close] = tokens;
   if (open?.type === 'heading_open' && open.tag === 'h1' && inline?.content.trim() === title.trim() && close) {

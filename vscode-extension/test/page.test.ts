@@ -136,3 +136,53 @@ describe('renderMessage', () => {
     expect(renderMessage('Could not load x', 'boom', assets, true, false)).not.toMatch(/data-action="openText"/);
   });
 });
+
+describe('checkboxes', () => {
+  const boxes = (html: string) => html.match(/<input[^>]*>/g) ?? [];
+
+  it('task items render as checkboxes with their index and text', () => {
+    const html = renderBody('- [ ] **Step 1: A**\n- [x] Done', 'T', { checkboxes: true });
+    const [a, b] = boxes(html);
+    expect(a).toBe('<input type="checkbox" class="task" data-checkbox="1" data-text="**Step 1: A**">');
+    expect(b).toBe('<input type="checkbox" class="task" data-checkbox="2" data-text="Done" checked>');
+    expect(html).toContain('<li class="task-item"><input type="checkbox" class="task" data-checkbox="1" data-text="**Step 1: A**"> <strong>Step 1: A</strong></li>');
+    expect(html).not.toContain('[ ]');
+    expect(html).not.toContain('[x]');
+  });
+
+  it('checkboxes are disabled unless enabled', () => {
+    for (const html of [renderBody('- [ ] a', 'T'), renderBody('- [ ] a', 'T', { checkboxes: false })]) {
+      expect(boxes(html)).toEqual(['<input type="checkbox" class="task" data-checkbox="1" data-text="a" disabled>']);
+    }
+  });
+
+  it('[~] is disabled and marked na', () => {
+    expect(boxes(renderBody('- [~] skipped', 'T', { checkboxes: true }))).toEqual([
+      '<input type="checkbox" class="task na" data-checkbox="1" data-text="skipped" disabled>',
+    ]);
+  });
+
+  it('a fenced [ ] and an ordered 1. [ ] stay text', () => {
+    const html = renderBody('```\n- [ ] fenced\n```\n\n1. [ ] ordered\n\n- [ ] real', 'T', { checkboxes: true });
+    expect(boxes(html)).toEqual(['<input type="checkbox" class="task" data-checkbox="1" data-text="real">']);
+    expect(html).toContain('- [ ] fenced');
+    expect(html).toContain('[ ] ordered');
+  });
+
+  it('text with quotes and <tags> is escaped in data-text', () => {
+    const [box] = boxes(renderBody('- [ ] say "hi" & <b>x</b>', 'T', { checkboxes: true }));
+    expect(box).toBe('<input type="checkbox" class="task" data-checkbox="1" data-text="say &quot;hi&quot; &amp; &lt;b&gt;x&lt;/b&gt;">');
+  });
+
+  it('a dropped title H1 does not shift the indexes', () => {
+    const html = renderBody('# T\n\n- [ ] one\n- [ ] two\n\n## More\n\n- [x] three', 'T', { checkboxes: true });
+    expect(html).not.toContain('<h1');
+    expect(boxes(html).map((b) => /data-checkbox="(\d+)"/.exec(b)![1])).toEqual(['1', '2', '3']);
+  });
+
+  it('a checkbox the renderer cannot place does not shift the others', () => {
+    // An indented code block holds a line the scan counts: the next box is still number 2.
+    const html = renderBody('Text\n\n    - [ ] code\n\n- [ ] real', 'T', { checkboxes: true });
+    expect(boxes(html)).toEqual(['<input type="checkbox" class="task" data-checkbox="2" data-text="real">']);
+  });
+});

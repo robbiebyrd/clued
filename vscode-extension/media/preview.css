@@ -175,6 +175,24 @@ button:hover {
   border: 0;
   border-top: 1px solid var(--vscode-panel-border, currentColor);
 }
+/* Task items: the box takes the bullet's place. */
+.markdown-body li.task-item {
+  list-style: none;
+}
+.markdown-body li.task-item > input.task,
+.markdown-body li.task-item > p:first-child > input.task {
+  margin: 0 0.4em 0 -1.4em;
+  vertical-align: middle;
+  accent-color: var(--vscode-checkbox-selectBackground, var(--vscode-focusBorder));
+}
+.markdown-body input.task:not(:disabled) {
+  cursor: pointer;
+}
+
+.markdown-body li.task-item:has(> input.task.na),
+.markdown-body li.task-item:has(> p:first-child > input.task.na) {
+  color: var(--vscode-descriptionForeground);
+}
 
 /* A document that could not be loaded */
 .message h1 {
