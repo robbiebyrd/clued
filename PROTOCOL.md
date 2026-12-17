@@ -665,10 +665,13 @@ The writes apply in the order of their `at` (the time the event was
 stored), not the order they reach the store: each store keeps
 `live_state_seen_at`, the `at` of the latest write it took, and a write
 older than that (or, on a record from before the field, than
-`live_state_at`) is stale and changes nothing. A write at the same time is
-taken, so of two events stored in the same instant (a millisecond on
-MongoDB) the one written last wins. The check and the write are one atomic
-step. The daemon also writes one session's states one at a time, in the
+`live_state_at`) is stale and changes nothing. The order is kept to the
+nanosecond in every store: MongoDB, whose dates hold milliseconds, also
+keeps the write's `at` in Unix nanoseconds as `live_state_seen_ns`, its
+ordering key, which is not returned with the session. A write at exactly
+the same time is taken, so of two events stored in the same instant the one
+written last wins. The check and the write are one atomic step (on MongoDB
+a conditional pipeline update, which needs MongoDB 4.2 or later). The daemon also writes one session's states one at a time, in the
 order of their `at` (it handles hook events concurrently), so the
 store normally sees them in order; the rule guards against what still
 arrives late, such as two `hook relay` processes of one session in remote

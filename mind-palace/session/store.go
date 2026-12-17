@@ -375,7 +375,7 @@ type Store interface {
 	GetSession(ctx context.Context, accountID, sessionID string) (Doc, error)
 	// SetLiveState records the session's live state (working, waiting,
 	// ended) with the hook event that set it as the reason, in the order
-	// of at: a write older than the latest write the store took (its
+	// of at to the nanosecond: a write older than the latest write the store took (its
 	// live_state_seen_at, else its live_state_at) is stale and changes
 	// nothing; a write at the same time or later is taken, and an equal
 	// time goes to the write that arrives last. When a taken write's state

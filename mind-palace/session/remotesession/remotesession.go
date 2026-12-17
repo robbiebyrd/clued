@@ -439,7 +439,7 @@ func (s *Store) strList(ctx context.Context, method, path string, in any) ([]str
 }
 
 // timeKeys are the document fields the stores hold as times.
-var timeKeys = []string{"created_at", "last_seen", "started_at", "model_changed_at", "live_state_at", "at"}
+var timeKeys = []string{"created_at", "last_seen", "started_at", "model_changed_at", "live_state_at", "live_state_seen_at", "at"}
 
 // joinedLists are the sub-collections a full session carries.
 var joinedLists = []string{"transcript_lines", "subagent_lines", "blobs", "hook_events"}

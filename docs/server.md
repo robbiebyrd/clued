@@ -519,7 +519,10 @@ enabled.
 Sessions, transcript lines, subagent lines, blobs and hook events go to the
 MongoDB named by `CLUED_MONGO_URL` and `CLUED_DB_NAME` (or by `mongoUrl` and
 `dbName` in the `--session-config` file). It can be the same instance as the
-document store, in another database. The enrichers run on the server with
+document store, in another database. It must be MongoDB 4.2 or later: a
+session's live state is written with one conditional update (an `$expr`
+filter and an aggregation-pipeline update) so stale writes lose (PROTOCOL.md
+section 4.6); the stack runs `mongo:8` and CI tests `mongo:7`. The enrichers run on the server with
 the `enabledEnrichers` and `disabledEnrichers` of the session config file;
 with the generated compose file, mount a `config.json` holding them into
 `clued-server` and add `--session-config /etc/clued/config.json` through

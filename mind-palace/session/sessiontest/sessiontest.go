@@ -42,6 +42,7 @@ func Run(t *testing.T, open func(*testing.T) session.Store) {
 		{"set live state writes the state on a change and reports the previous one", setLiveState},
 		{"set live state ignores a write older than the latest one it took", setLiveStateOrder},
 		{"set live state written concurrently ends in the latest write's state", setLiveStateConcurrent},
+		{"set live state orders two writes inside one millisecond", setLiveStateSubMillisecond},
 		{"set session meta sets the given fields and find sessions filters by title", setSessionMeta},
 		{"state changes select SessionStateChanged events by session and time, newest first", stateChanges},
 		{"find sessions filters by live state and last-seen bounds", findSessionsByStateAndTime},
@@ -519,6 +520,28 @@ func setLiveStateOrder(t *testing.T, s session.Store) {
 	stored("the tie is taken in arrival order", "working", "UserPromptSubmit", t0.Add(5*time.Minute))
 	set("a newer state applies", "ended", "SessionEnd", t0.Add(6*time.Minute), "working", true)
 	stored("ended", "ended", "SessionEnd", t0.Add(6*time.Minute))
+}
+
+func setLiveStateSubMillisecond(t *testing.T, s session.Store) {
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "acc", LastSeen: t0}))
+	early, late := t0.Add(200*time.Microsecond), t0.Add(700*time.Microsecond)
+	previous, changed, err := s.SetLiveState(ctx, "acc", "s1", "waiting", "PermissionRequest", late)
+	must(t, err)
+	eq(t, "the later write first", []any{previous, changed}, []any{"", true})
+	previous, changed, err = s.SetLiveState(ctx, "acc", "s1", "working", "PreToolUse", early)
+	must(t, err)
+	eq(t, "an earlier write in the same millisecond is stale", []any{previous, changed}, []any{"waiting", false})
+	got := ok(s.GetSession(ctx, "acc", "s1"))
+	eq(t, "the later write's state stays", []any{got["live_state"], got["live_state_reason"]}, []any{"waiting", "PermissionRequest"})
+	previous, changed, err = s.SetLiveState(ctx, "acc", "s1", "working", "PostToolUse", t0.Add(900*time.Microsecond))
+	must(t, err)
+	eq(t, "a later write in the same millisecond applies", []any{previous, changed}, []any{"waiting", true})
+	got = ok(s.GetSession(ctx, "acc", "s1"))
+	eq(t, "working", []any{got["live_state"], got["live_state_reason"]}, []any{"working", "PostToolUse"})
+	timeOf(t, got, "live_state_seen_at") // a time in every store, remote included
+	if _, present := got["live_state_seen_ns"]; present {
+		t.Error("live_state_seen_ns is the store's ordering key and is not returned")
+	}
 }
 
 func setLiveStateConcurrent(t *testing.T, s session.Store) {
