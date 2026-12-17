@@ -2,9 +2,16 @@ package otlptls
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
+	"math/big"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -342,5 +349,78 @@ func TestOnlyTheKeyHolderCompletesTheHandshake(t *testing.T) {
 	var unknown x509.UnknownAuthorityError
 	if !errors.As(err, &unknown) {
 		t.Errorf("handshake error %v, want an unknown authority", err)
+	}
+}
+
+// A CA and certificate made again on disk by another process (`session
+// otlp-env` after the CA key was found unusable) are picked up by a running
+// receiver within a minute, not at the next renewal.
+func TestSourceReloadsACertificateReplacedOnDisk(t *testing.T) {
+	dir := certDir(t)
+	now := t0
+	src, err := NewSource(dir, func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _ := src.GetCertificate(&tls.ClientHelloInfo{})
+	if err := os.Chmod(filepath.Join(dir, CAKeyFile), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		os.Remove(filepath.Join(dir, CAKeyFile))
+	}
+	other, err := Ensure(dir, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other.CA.Equal(first.Leaf) || other.Leaf.Equal(first.Leaf) {
+		t.Fatal("Ensure did not make a new CA")
+	}
+	now = now.Add(2 * reloadEvery)
+	got, err := src.GetCertificate(&tls.ClientHelloInfo{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Leaf.Equal(other.Leaf) {
+		t.Error("the receiver kept serving the certificate of the replaced CA")
+	}
+}
+
+// A CA whose IP constraints are not exactly the loopback addresses is not
+// reused, even when their count matches.
+func TestEnsureReplacesACAWithOtherIPConstraints(t *testing.T) {
+	dir := certDir(t)
+	if _, err := Ensure(dir, t0); err != nil {
+		t.Fatal(err)
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, wide, _ := net.ParseCIDR("10.0.0.0/8")
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(7), Subject: pkix.Name{CommonName: "other"},
+		NotBefore: t0.Add(-time.Hour), NotAfter: t0.Add(caLifetime),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+		PermittedDNSDomainsCritical: true, PermittedDNSDomains: []string{"localhost"},
+		PermittedIPRanges: []*net.IPNet{wide, {IP: net.IPv6loopback, Mask: net.CIDRMask(128, 128)}},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, _ := x509.MarshalECPrivateKey(key)
+	if err := writeFile(dir, CAKeyFile, &pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFile(dir, CAFile, &pem.Block{Type: "CERTIFICATE", Bytes: der}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b, err := Ensure(dir, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(b.CA.Raw, der) {
+		t.Error("a CA constrained to 10.0.0.0/8 was reused")
 	}
 }

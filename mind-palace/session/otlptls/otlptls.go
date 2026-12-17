@@ -58,6 +58,9 @@ const (
 	// renewBefore is how long before its end a certificate is replaced
 	// rather than reused.
 	renewBefore = 30 * 24 * time.Hour
+	// reloadEvery is how often a Source looks whether the files on disk
+	// were replaced by another process.
+	reloadEvery = time.Minute
 )
 
 // hosts are the names the certificate covers and the CA may sign for.
@@ -167,12 +170,17 @@ func Pool(path string) (*x509.CertPool, error) {
 }
 
 // Source hands the receiver's certificate to each TLS handshake, renewing
-// it (Ensure) once it is inside its renewal window.
+// it (Ensure) once it is inside its renewal window, and taking up within a
+// minute a CA or certificate another process made again on disk (`session
+// otlp-env` after the CA key was found unusable), which Claude Code then
+// trusts and the old one it no longer would.
 type Source struct {
-	dir string
-	now func() time.Time
-	mu  sync.Mutex
-	cur *Bundle
+	dir     string
+	now     func() time.Time
+	mu      sync.Mutex
+	cur     *Bundle
+	stamp   []os.FileInfo // ca.pem and cert.pem as cur was read
+	checked time.Time     // when the files were last compared with stamp
 }
 
 // NewSource makes the certificates ready (Ensure) and returns their
@@ -181,11 +189,41 @@ func NewSource(dir string, now func() time.Time) (*Source, error) {
 	if now == nil {
 		now = time.Now
 	}
-	b, err := Ensure(dir, now())
+	t := now()
+	b, err := Ensure(dir, t)
 	if err != nil {
 		return nil, err
 	}
-	return &Source{dir: dir, now: now, cur: b}, nil
+	return &Source{dir: dir, now: now, cur: b, stamp: stampFiles(dir), checked: t}, nil
+}
+
+// stampFiles is what identifies the CA and certificate files on disk.
+func stampFiles(dir string) []os.FileInfo {
+	var out []os.FileInfo
+	for _, name := range []string{CAFile, CertFile} {
+		info, _ := os.Lstat(filepath.Join(dir, name))
+		out = append(out, info)
+	}
+	return out
+}
+
+// sameFiles reports whether two stamps name the same, unchanged files.
+func sameFiles(a, b []os.FileInfo) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] == nil || b[i] == nil {
+			if a[i] != b[i] {
+				return false
+			}
+			continue
+		}
+		if !os.SameFile(a[i], b[i]) || !a[i].ModTime().Equal(b[i].ModTime()) || a[i].Size() != b[i].Size() {
+			return false
+		}
+	}
+	return true
 }
 
 // TLSConfig is the receiver's server configuration: TLS 1.3 only (Claude
@@ -202,7 +240,12 @@ func (s *Source) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
-	if now.Add(renewBefore).Before(s.cur.Leaf.NotAfter) {
+	replaced := false
+	if now.Sub(s.checked) >= reloadEvery {
+		s.checked = now
+		replaced = !sameFiles(s.stamp, stampFiles(s.dir))
+	}
+	if !replaced && now.Add(renewBefore).Before(s.cur.Leaf.NotAfter) {
 		return &s.cur.Certificate, nil
 	}
 	b, err := Ensure(s.dir, now)
@@ -212,7 +255,7 @@ func (s *Source) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) 
 		}
 		return nil, err
 	}
-	s.cur = b
+	s.cur, s.stamp = b, stampFiles(s.dir)
 	return &s.cur.Certificate, nil
 }
 
@@ -315,10 +358,25 @@ func loadCA(dir string, now time.Time) (*x509.Certificate, *ecdsa.PrivateKey, er
 	}
 	cert, key := parseCert(certRaw), parseKey(keyRaw)
 	if cert == nil || key == nil || !cert.IsCA || !key.PublicKey.Equal(cert.PublicKey) || !usable(cert, now) ||
-		!cert.PermittedDNSDomainsCritical || !slices.Equal(cert.PermittedDNSDomains, dnsNames) || len(cert.PermittedIPRanges) != len(ips) {
+		!cert.PermittedDNSDomainsCritical || !slices.Equal(cert.PermittedDNSDomains, dnsNames) || !loopbackRanges(cert.PermittedIPRanges) {
 		return nil, nil, nil
 	}
 	return cert, key, nil
+}
+
+// loopbackRanges reports whether ranges are exactly the loopback
+// addresses, each a single address.
+func loopbackRanges(ranges []*net.IPNet) bool {
+	if len(ranges) != len(ips) {
+		return false
+	}
+	for i, r := range ranges {
+		ones, bits := r.Mask.Size()
+		if !r.IP.Equal(ips[i]) || ones != bits || bits != len(ips[i])*8 {
+			return false
+		}
+	}
+	return true
 }
 
 // loadLeaf returns the server certificate when it can be reused with ca,

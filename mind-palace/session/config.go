@@ -306,6 +306,17 @@ func LoadConfig(path string) Config {
 	if cfg.OTLPPort <= 0 || cfg.OTLPPort > 65535 {
 		cfg.OTLPPort = otlptls.DefaultPort
 	}
+	if cfg.OTLPPort == cfg.Port {
+		// The receiver on the plain port would retry its own address
+		// forever: it takes the default, or the next port when the plain
+		// port is the default.
+		want := otlptls.DefaultPort
+		if cfg.Port == want {
+			want++
+		}
+		log.Printf("clued: otlpPort %d is the daemon's port; the OTLP receiver uses %d", cfg.OTLPPort, want)
+		cfg.OTLPPort = want
+	}
 	if v := os.Getenv("CLUED_STATUS_LINE"); v != "" {
 		if b, err := strconv.ParseBool(v); err == nil {
 			cfg.StatusLine = b

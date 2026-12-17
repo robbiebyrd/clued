@@ -289,7 +289,7 @@ func (d *Daemon) refusePlainOTLP(w http.ResponseWriter) {
 	receiver := "https://" + d.opts.OTLPAddr
 	now, last := d.now().UnixNano(), d.plainOTLPWarned.Load()
 	if (last == 0 || now-last >= int64(time.Hour)) && d.plainOTLPWarned.CompareAndSwap(last, now) {
-		d.log.Warn("refused an OTLP export over plain HTTP: Claude Code's telemetry is taken over HTTPS only; its OTEL_EXPORTER_OTLP_ENDPOINT is stale (run /clued-setup again, or hooks/register-hooks --otlp)", "receiver", receiver)
+		d.log.Warn("refused an OTLP export over plain HTTP: Claude Code's telemetry is taken over HTTPS only; its OTEL_EXPORTER_OTLP_ENDPOINT is stale (run /clued-setup again, or hooks/otlp-settings --on)", "receiver", receiver)
 	}
 	httpapi.WriteError(w, http.StatusForbidden, "forbidden", "the daemon takes Claude Code's OTLP export over HTTPS only, at "+receiver+" trusting the clued CA: run /clued-setup again")
 }

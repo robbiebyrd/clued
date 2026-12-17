@@ -131,6 +131,15 @@ func TestLoadConfigOTLPReceiver(t *testing.T) {
 	if cfg := LoadConfig(p); cfg.OTLPPort != 8087 {
 		t.Errorf("an invalid port: %d, want the default", cfg.OTLPPort)
 	}
+	// The receiver never shares the plain port.
+	t.Setenv("CLUED_OTLP_PORT", "")
+	os.Unsetenv("CLUED_OTLP_PORT")
+	if cfg := LoadConfig(writeConfig(t, dir, "same.json", `{"port": 9000, "otlpPort": 9000}`)); cfg.OTLPPort != 8087 {
+		t.Errorf("otlpPort equal to port: %d, want 8087", cfg.OTLPPort)
+	}
+	if cfg := LoadConfig(writeConfig(t, dir, "same-default.json", `{"port": 8087}`)); cfg.OTLPPort != 8088 {
+		t.Errorf("port 8087 with the default otlpPort: %d, want 8088", cfg.OTLPPort)
+	}
 }
 
 func TestLoadConfigEnvOverridesFile(t *testing.T) {

@@ -903,7 +903,7 @@ the CA file, and the env block for Claude Code's settings:
 CLAUDE_CODE_ENABLE_TELEMETRY, OTEL_LOGS_EXPORTER, OTEL_EXPORTER_OTLP_PROTOCOL,
 OTEL_EXPORTER_OTLP_ENDPOINT, and the CA as NODE_EXTRA_CA_CERTS (what Claude
 Code's HTTP exporter trusts) and OTEL_EXPORTER_OTLP_CERTIFICATE.
-hooks/register-hooks --otlp writes it into settings.json.`,
+hooks/otlp-settings --on (what /clued-setup runs) writes it into settings.json.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg := a.sessionConfig()
