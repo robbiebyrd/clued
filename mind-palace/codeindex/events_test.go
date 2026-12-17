@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/code"
+	"github.com/robbiebyrd/clued/mind-palace/codegraph"
 	"github.com/robbiebyrd/clued/mind-palace/events"
 )
 
@@ -200,7 +201,7 @@ func TestIndexFailurePublishesFailed(t *testing.T) {
 	if len(fl) != 1 {
 		t.Fatalf("events = %v", c.types())
 	}
-	if !strings.Contains(string(fl[0].Data), "boom") {
+	if !strings.Contains(string(fl[0].Data), `"error":"internal"`) {
 		t.Errorf("failed = %s", fl[0].Data)
 	}
 	if len(c.ofType("graph.index_completed")) != 0 {
@@ -319,5 +320,64 @@ func TestBehindCheckPublishesNothing(t *testing.T) {
 	}
 	if got := c.types(); len(got) != 0 {
 		t.Errorf("published %v", got)
+	}
+}
+
+func TestFailedEventLeaksNoErrorText(t *testing.T) {
+	f, c := eventFixture(t, nil)
+	wt := wtID(1)
+	f.worktree(wt, "u1", "", "main")
+	commitMain(f, wt, "h1", "package p\n")
+	f.rec.fail = errors.New("dial redis://10.1.2.3:6379: refused reading /home/dev/secret/repo/main.go on ref feat/x")
+	if _, err := f.svc.Sync(f.ctx, project); err == nil {
+		t.Fatal("sync did not fail")
+	}
+	fl := c.ofType("graph.index_failed")
+	if len(fl) != 1 {
+		t.Fatalf("events = %v", c.types())
+	}
+	raw := string(fl[0].Data)
+	for _, bad := range []string{"redis://", "10.1.2.3", "/home/dev", "main.go", "feat/x", project} {
+		if strings.Contains(raw, bad) {
+			t.Errorf("failed event leaks %q: %s", bad, raw)
+		}
+	}
+	if !strings.Contains(raw, `"error":"internal"`) {
+		t.Errorf("failed = %s, want code internal", raw)
+	}
+	c.valid(t)
+}
+
+func TestErrorCodes(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{fmt.Errorf("x: %w", codegraph.ErrUnavailable), ErrCodeGraphUnavailable},
+		{fmt.Errorf("x: %w", code.ErrNotFound), ErrCodeStoreUnavailable},
+		{fmt.Errorf("x: %w", ErrNoParser), ErrCodeParseFailed},
+		{fmt.Errorf("x: %w", ErrLeaseLost), ErrCodeLeaseLost},
+		{errors.New("other"), ErrCodeInternal},
+	} {
+		if got := errorCode(tc.err); got != tc.want {
+			t.Errorf("errorCode(%v) = %s, want %s", tc.err, got, tc.want)
+		}
+	}
+}
+
+func TestPurgeForgetsProgressThrottle(t *testing.T) {
+	f, _ := eventFixture(t, nil)
+	wt := wtID(1)
+	f.worktree(wt, "u1", "", "main")
+	commitMain(f, wt, "h1", "package p\n")
+	f.sync()
+	if len(f.svc.progress) == 0 {
+		t.Fatal("no throttle entry to forget")
+	}
+	if err := f.svc.Purge(f.ctx, project); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(f.svc.progress); n != 0 {
+		t.Errorf("%d throttle entries after Purge", n)
 	}
 }

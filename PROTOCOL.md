@@ -1919,7 +1919,7 @@ the server's hub). A run whose lease finds no change publishes nothing.
 | `graph.index_started` | `layer` (`*`), `pending` (changes past the cursor, at most 10 000) | a consumer run took the lease and has work |
 | `graph.index_progress` | `layer`, `applied` (changes consumed this run), `pending` (left) | after a batch wrote the layer; at most once per second per project and layer |
 | `graph.index_completed` | `layer` (`*`), `cursor`, `files` (files written), `duration_ms` | the run succeeded |
-| `graph.index_failed` | `layer` (`*`), `error` (at most 512 bytes), `retry_in_ms` (the run loop's back-off, 0 for a `Sync`) | the run failed; a lease held elsewhere or a shutdown does not count |
+| `graph.index_failed` | `layer` (`*`), `error` (a code: `graph_unavailable`, `store_unavailable`, `parse_failed`, `lease_lost` or `internal`; never the error text, which stays in the server log), `retry_in_ms` (the run loop's back-off, 0 for a `Sync`) | the run failed; a lease held elsewhere or a shutdown does not count |
 | `graph.rebuilt` | `project`, `seq`, `changes`, `layers`, `files` (the rebuild result) | `Rebuild` finished |
 | `graph.checked` | `ok` (false), `mismatched_layers`, `repaired` | a check found a mismatch, or repaired one; a clean or behind check publishes nothing |
 

@@ -13,7 +13,7 @@
   "cluedpayload": "full",
   "data": {
     "layer": "*",
-    "error": "codeindex: apply u0123456789abcdef__github.com__o__r: graph unavailable",
+    "error": "graph_unavailable",
     "retry_in_ms": 2000
   }
 }

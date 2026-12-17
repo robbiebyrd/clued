@@ -146,7 +146,11 @@ type Options struct {
 	Events events.Publisher
 	// Route says who may see a project's events (project is the namespaced
 	// key the indexer works on); nil with Events set routes by namespace
-	// alone. Events are shared: leave Account empty.
+	// alone. Events are shared: leave Account empty. The key is whatever
+	// the host's namespacing made of the project slug and cannot be parsed
+	// back into it in general, so a host whose keys differ from the slug
+	// (Clued Cloud) must supply Route; the open-source server's key is the
+	// slug.
 	Route func(project string) events.Route
 }
 
@@ -589,7 +593,7 @@ func (s *Service) work(ctx context.Context, p string) {
 	case ctx.Err() != nil:
 	default:
 		b := s.backoff[p]
-		b.wait = min(max(b.wait*2, s.opts.Interval), s.opts.MaxBackoff)
+		b.wait = s.nextWait(b.wait)
 		b.until = s.opts.Now().Add(b.wait)
 		s.backoff[p] = b
 	}

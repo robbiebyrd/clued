@@ -388,15 +388,14 @@ func newRunIndexer(stores *codeStores, graphs codegraph.Opener, logger *slog.Log
 	return svc, cursors, nil
 }
 
-// graphKeyRoute is the route of a graph key (u<user>__<slug> or
-// w<workspace>__<slug>): the key is the namespace, the part after the first
-// "__" the project slug. The events are shared, so the account is empty.
+// graphKeyRoute is the route of a graph key on this server: the open-source
+// server's key is the project slug itself (CluedOptions.NamespaceCtx is the
+// identity), so the key is both namespace and project; a slug can hold "__",
+// so nothing is parsed out of it. The events are shared, so the account is
+// empty. A host with another namespace scheme (Clued Cloud) supplies its own
+// codeindex.Options.Route.
 func graphKeyRoute(key string) events.Route {
-	_, slug, ok := strings.Cut(key, "__")
-	if !ok {
-		slug = key
-	}
-	return events.Route{Namespace: key, Project: slug}
+	return events.Route{Namespace: key, Project: key}
 }
 
 // kickingCodeStore asks the indexer to index its project after every

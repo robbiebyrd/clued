@@ -10,7 +10,15 @@
       "description": "* for the whole run."
     },
     "error": {
-      "type": "string"
+      "type": "string",
+      "enum": [
+        "graph_unavailable",
+        "store_unavailable",
+        "parse_failed",
+        "lease_lost",
+        "internal"
+      ],
+      "description": "A stable code; the detail is in the server log."
     },
     "retry_in_ms": {
       "type": "integer",

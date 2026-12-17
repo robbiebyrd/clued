@@ -360,6 +360,7 @@ func (s *Service) Purge(ctx context.Context, project string) error {
 	if err := s.opts.Cursors.Delete(t.ctx, project); err != nil {
 		return fmt.Errorf("codeindex: delete cursor of %s: %w", project, err)
 	}
+	s.forgetProgress(project)
 	return nil
 }
 

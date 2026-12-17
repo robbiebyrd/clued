@@ -3,9 +3,11 @@ package codeindex
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/code"
+	"github.com/robbiebyrd/clued/mind-palace/codegraph"
 	"github.com/robbiebyrd/clued/mind-palace/events"
 )
 
@@ -29,8 +31,6 @@ const (
 	// ProgressInterval is the least time between two progress events of one
 	// project and layer.
 	ProgressInterval = time.Second
-	// maxEventError caps the error text of an index_failed event.
-	maxEventError = 512
 )
 
 type indexStarted struct {
@@ -88,6 +88,18 @@ func (s *Service) emit(project, typ string, data any) {
 		return
 	}
 	s.opts.Events.Publish(ev)
+}
+
+// forgetProgress drops project's throttle entries.
+func (s *Service) forgetProgress(project string) {
+	prefix := project + "\x00"
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k := range s.progress {
+		if strings.HasPrefix(k, prefix) {
+			delete(s.progress, k)
+		}
+	}
 }
 
 // progressDue reports whether a progress event of project's layer may go
@@ -163,7 +175,7 @@ func (r *indexRun) finish(res *Result, err error) {
 	switch {
 	case err != nil:
 		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-			r.s.emit(r.project, typeIndexFailed, indexFailed{Layer: allLayers, Error: truncateError(err.Error()), RetryIn: r.s.retryIn(r.project, r.retrying)})
+			r.s.emit(r.project, typeIndexFailed, indexFailed{Layer: allLayers, Error: errorCode(err), RetryIn: r.s.retryIn(r.project, r.retrying)})
 		}
 	case r.started:
 		r.s.emit(r.project, typeIndexCompleted, indexCompleted{Layer: allLayers, Cursor: res.Seq, Files: r.files,
@@ -181,18 +193,40 @@ func (s *Service) retryIn(project string, retrying bool) int64 {
 	s.mu.Lock()
 	wait := s.backoff[project].wait
 	s.mu.Unlock()
-	return min(max(wait*2, s.opts.Interval), s.opts.MaxBackoff).Milliseconds()
+	return s.nextWait(wait).Milliseconds()
 }
 
-func truncateError(msg string) string {
-	if len(msg) <= maxEventError {
-		return msg
+// nextWait is the back-off after a failed turn that followed a wait of prev:
+// Interval at first, doubling up to MaxBackoff.
+func (s *Service) nextWait(prev time.Duration) time.Duration {
+	return min(max(prev*2, s.opts.Interval), s.opts.MaxBackoff)
+}
+
+// Error codes of graph.index_failed: a fixed set, never the error's text,
+// which names worktrees, refs, file paths and backend addresses that every
+// member of a shared namespace would otherwise read. The detail goes to the
+// server log.
+const (
+	ErrCodeGraphUnavailable = "graph_unavailable"
+	ErrCodeStoreUnavailable = "store_unavailable"
+	ErrCodeParseFailed      = "parse_failed"
+	ErrCodeLeaseLost        = "lease_lost"
+	ErrCodeInternal         = "internal"
+)
+
+// errorCode classifies err into one of the ErrCode constants.
+func errorCode(err error) string {
+	switch {
+	case errors.Is(err, ErrLeaseLost):
+		return ErrCodeLeaseLost
+	case errors.Is(err, codegraph.ErrUnavailable):
+		return ErrCodeGraphUnavailable
+	case errors.Is(err, code.ErrNotFound), errors.Is(err, code.ErrMissingBlob):
+		return ErrCodeStoreUnavailable
+	case errors.Is(err, ErrNoParser):
+		return ErrCodeParseFailed
 	}
-	cut := maxEventError
-	for cut > 0 && msg[cut]&0xC0 == 0x80 { // do not split a UTF-8 sequence
-		cut--
-	}
-	return msg[:cut]
+	return ErrCodeInternal
 }
 
 // publishRebuilt announces a finished rebuild.
