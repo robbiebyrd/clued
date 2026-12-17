@@ -6,7 +6,7 @@ status: in_progress
 priority: "3"
 effort: XS
 created: "2026-12-16T18:09:46.138Z"
-updated: "2026-12-16T18:37:31.574Z"
+updated: "2026-12-17T20:28:20.882Z"
 started: "2026-12-16T18:37:29.892Z"
 tags:
   - vscode
@@ -34,6 +34,8 @@ progress:
     status: pending
   "3":
     status: pending
+sessions:
+  - d5a3e1c6-c003-4f41-88d1-16a26f25255c
 ---
 
 # Documentation and the vsix
@@ -65,3 +67,5 @@ vscode-extension/README.md: the Sessions view (what is listed, selecting, All se
 - [x] VERIFY: cd vscode-extension && npm run package
 
 ## Work Log
+
+### 2026-12-16T20:37:07.775Z - Installed the rebuilt vsix in a real window: the Sessions section shows and looks right (user). Stamped writes can only show under a session once this release is out; that check stays open.
