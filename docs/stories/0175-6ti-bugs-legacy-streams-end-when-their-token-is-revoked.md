@@ -3,11 +3,12 @@ id: 0175-6ti
 title: Legacy event streams end when their token is revoked
 purpose: A revoked or narrowed token stops receiving plan, story and template changes on every kind of stream, not only topic streams.
 type: bugs
-status: in_progress
+status: complete
 priority: "2"
 created: "2026-12-17T21:47:47.646Z"
-updated: "2026-12-17T22:41:46.069Z"
+updated: "2026-12-17T22:44:04.002Z"
 started: "2026-12-17T22:41:22.578Z"
+completed: "2026-12-17T22:44:04.002Z"
 tags:
   - security
   - events
@@ -51,7 +52,7 @@ Legacy frames stay byte-identical; the existing ws, httpapi SSE and mcpserver wa
 - [x] Revoking the token of an open legacy WS subscribe, legacy SSE stream and legacy MCP watch ends each within one recheck period (tests use the injectable period)
 - [x] Narrowing a token to exclude the stream's project ends that legacy stream
 - [x] Existing legacy ws, httpapi SSE and mcpserver watch tests pass unmodified
-- [ ] VERIFY: cd mind-palace && go test -race ./...
+- [x] VERIFY: cd mind-palace && go test -race ./...
 
 ## Work Log
 

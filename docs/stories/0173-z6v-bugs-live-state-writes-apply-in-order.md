@@ -3,11 +3,12 @@ id: 0173-z6v
 title: A session's live state changes apply in order
 purpose: A session never shows an older state than its latest hook event put it in.
 type: bugs
-status: in_progress
+status: complete
 priority: "2"
 created: "2026-12-17T21:47:47.067Z"
-updated: "2026-12-17T22:41:45.821Z"
+updated: "2026-12-17T22:44:02.829Z"
 started: "2026-12-17T22:41:22.506Z"
+completed: "2026-12-17T22:44:02.829Z"
 tags:
   - session
   - capture
@@ -56,7 +57,7 @@ Serialise each session's state writes in ingest (per-session ordering, not a glo
 
 - [x] A stale `SetLiveState` (older `at`) leaves the newer state in place on memsession, mongosession and remotesession (sessiontest conformance)
 - [x] Two state events of one session written concurrently in reverse order end in the later event's state, and only applied writes publish `session.state_changed`
-- [ ] VERIFY: cd mind-palace && go test -race ./...
+- [x] VERIFY: cd mind-palace && go test -race ./...
 
 ## Work Log
 

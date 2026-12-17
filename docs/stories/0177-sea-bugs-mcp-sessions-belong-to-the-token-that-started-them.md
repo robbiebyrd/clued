@@ -3,11 +3,12 @@ id: 0177-sea
 title: HTTPS /mcp sessions belong to the token that started them
 purpose: Knowing an MCP session id never lets another token act as the token that started the session.
 type: bugs
-status: in_progress
+status: complete
 priority: "1"
 created: "2026-12-17T21:47:48.095Z"
-updated: "2026-12-17T22:41:45.995Z"
+updated: "2026-12-17T22:44:00.363Z"
 started: "2026-12-17T22:41:22.371Z"
+completed: "2026-12-17T22:44:00.363Z"
 tags:
   - security
   - mcp
@@ -51,7 +52,7 @@ PROTOCOL.md (the /mcp endpoint) and docs/server.md describe the binding.
 - [x] A request on an MCP session with a different account's valid token is refused and runs no tool
 - [x] A request with a different token of the same account is refused too, or allowed by a documented rule (decide and test)
 - [x] The starting token keeps working on its session, and `watch` calls on it are unaffected
-- [ ] VERIFY: cd mind-palace && go test -race ./...
+- [x] VERIFY: cd mind-palace && go test -race ./...
 
 ## Work Log
 
