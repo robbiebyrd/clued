@@ -102,8 +102,11 @@ func New(o Options) *Store {
 }
 
 // principalKey tells principals apart for the per-principal cap: a token
-// name is unique within an account, not across accounts.
-func principalKey(p auth.Principal) string { return p.AccountID + "\x00" + p.Name }
+// name is unique within an account, not across accounts, and a host whose
+// names are not unique sets TokenID.
+func principalKey(p auth.Principal) string {
+	return p.AccountID + "\x00" + p.Name + "\x00" + p.TokenID
+}
 
 // Mint creates a ticket for p and project, valid until expires: TTL from
 // now, or p.Expires (the minting token's end) when that comes first. Expired

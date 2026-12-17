@@ -933,3 +933,28 @@ func TestMintTicketForHostPrincipal(t *testing.T) {
 		t.Errorf("no project: %v", err)
 	}
 }
+
+// A host serving Handler from its own http.Server ends the event streams
+// with EndStreams, which its shutdown hook calls.
+func TestEndStreamsForAHostServer(t *testing.T) {
+	c, ts := newEventsClued(t, nil)
+	req, _ := http.NewRequest("GET", ts.URL+"/api/v1/events?topics=story", nil)
+	req.Header.Set("Authorization", "Bearer "+tokenP1)
+	req.Header.Set(ProjectHeader, "p1")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("stream: %d", resp.StatusCode)
+	}
+	read := make(chan struct{})
+	go func() { _, _ = io.Copy(io.Discard, resp.Body); close(read) }()
+	c.EndStreams()
+	select {
+	case <-read:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream did not end")
+	}
+}

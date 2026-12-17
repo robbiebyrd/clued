@@ -561,6 +561,14 @@ func (c *Clued) afterStoreWrite(ctx context.Context, w storeapi.Write) {
 	}
 }
 
+// EndStreams ends the open event streams (GET PathWS, GET /api/v1/events,
+// GET PathMCP, MCP watch calls) at once; their clients reconnect and
+// resume. Serve registers it on its http.Server's shutdown; a host that
+// serves Handler from its own http.Server registers it there
+// (RegisterOnShutdown), or Shutdown waits its deadline on the streams,
+// which never go idle.
+func (c *Clued) EndStreams() { c.endStreams() }
+
 // Close stops the project-scoped entrypoints (the per-project MCP servers
 // and their event forwarding), ends the open event streams and empties
 // the palace cache; later resolutions fail with ErrPalacesClosed. The stores stay the caller's.
