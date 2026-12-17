@@ -376,10 +376,12 @@ type capHub struct {
 	streams chan *events.Stream
 }
 
-func (h capHub) Subscribe(v events.Viewer) *events.Stream {
-	s := h.Hub.Subscribe(v)
-	h.streams <- s
-	return s
+func (h capHub) Open(v events.Viewer) (*events.Stream, error) {
+	s, err := h.Hub.Open(v)
+	if err == nil {
+		h.streams <- s
+	}
+	return s, err
 }
 
 func TestClosedStreamEndsConnectionWith1013(t *testing.T) {

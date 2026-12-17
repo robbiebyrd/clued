@@ -143,6 +143,7 @@ type ctxKey int
 const (
 	projectKey ctxKey = iota
 	forceKey
+	namespaceKey
 )
 
 // Project is the project slug of the storeapi request ctx belongs to ("" outside one).
@@ -231,6 +232,9 @@ func (a *api) handle(op operation) http.HandlerFunc {
 			httpapi.WriteError(w, http.StatusBadRequest, ErrInvalid, fmt.Sprintf("unknown document kind %q (known: %s)", r.PathValue("kind"), strings.Join(kind.Names(), ", ")))
 			return
 		}
+		// Open may record the namespace it resolved (SetNamespace), so
+		// AfterWrite need not resolve it again.
+		r = r.WithContext(context.WithValue(r.Context(), namespaceKey, new(string)))
 		st, err := a.opts.Open(r.Context(), project)
 		if err != nil {
 			var se *httpapi.StatusError
@@ -602,4 +606,24 @@ func (a *api) deleteTemplate(w http.ResponseWriter, r *http.Request, req *reques
 	if wrote(err) {
 		a.after(r.Context(), Write{Project: req.project, Kind: req.kind, ID: req.id, Template: true, Deleted: true, Operation: requestOperation(r)})
 	}
+}
+
+// SetNamespace records, from Options.Open, the namespaced key the request's
+// project resolved to; Options.AfterWrite reads it back with Namespace
+// instead of resolving it again. Outside a storeapi request it does
+// nothing.
+func SetNamespace(ctx context.Context, key string) {
+	if slot, ok := ctx.Value(namespaceKey).(*string); ok {
+		*slot = key
+	}
+}
+
+// Namespace is the key Options.Open recorded with SetNamespace for this
+// request, if any.
+func Namespace(ctx context.Context) (string, bool) {
+	slot, ok := ctx.Value(namespaceKey).(*string)
+	if !ok || *slot == "" {
+		return "", false
+	}
+	return *slot, true
 }

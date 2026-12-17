@@ -27,6 +27,10 @@ const maxTopicProjects = eventstream.MaxProjects
 // kindForbidden is the reply kind of a refused project or viewer.
 const kindForbidden = "forbidden"
 
+// kindRateLimited is the error kind of a subscribe the hub refused because
+// the account holds too many open streams (events.ErrTooManyStreams).
+const kindRateLimited = "rate_limited"
+
 // KindUnavailable is the reply kind of a service operation or legacy
 // subscribe on a socket with no palace (the session daemon's).
 const KindUnavailable = "unavailable"
@@ -92,7 +96,11 @@ func (cn *conn) topicSubscribe(ctx context.Context, resp Response, p subscribePa
 		if !needViewer {
 			return cn.topicErr(resp, service.KindBadRequest, "connection is closing")
 		}
-		t.stream = cn.opts.Hub.Subscribe(viewer)
+		st, err := cn.opts.Hub.Open(viewer)
+		if err != nil {
+			return cn.topicErr(resp, kindRateLimited, err.Error())
+		}
+		t.stream = st
 		t.viewer = viewer
 		t.sels = map[string]events.Selector{}
 		go cn.pump(t.stream)

@@ -202,7 +202,7 @@ type CluedOptions struct {
 	// tickets.Path, which stand in for the bearer header on GET PathWS and
 	// GET /api/v1/events (a browser's WebSocket and EventSource cannot set
 	// one). Zero values are the defaults: 5 minutes, 20 live per principal,
-	// 10 000 in all. When Check is nil and Tokens implements auth.Checker
+	// 100 per account, 10 000 in all. When Check is nil and Tokens implements auth.Checker
 	// (the token file does), every redemption asks Tokens whether the
 	// minting token is still live and still allowed the ticket's project.
 	Tickets tickets.Options
@@ -361,6 +361,7 @@ func NewClued(opts CluedOptions) *Clued {
 			if err != nil {
 				return nil, err
 			}
+			storeapi.SetNamespace(ctx, key)
 			return opts.Open(ctx, key)
 		},
 		Allow: func(r *http.Request, project string) bool {
@@ -537,9 +538,14 @@ func (c *Clued) afterStoreWrite(ctx context.Context, w storeapi.Write) {
 	if !ok {
 		return
 	}
-	key, err := c.opts.NamespaceCtx(ctx, p, w.Project)
-	if err != nil {
-		return
+	// The key storeapi's Open resolved for this request; NamespaceCtx
+	// may do I/O, so it is not asked twice per write.
+	key, ok := storeapi.Namespace(ctx)
+	if !ok {
+		var err error
+		if key, err = c.opts.NamespaceCtx(ctx, p, w.Project); err != nil {
+			return
+		}
 	}
 	pal, err := c.palaces.Get(ctx, key, w.Project)
 	if err != nil {
@@ -554,6 +560,14 @@ func (c *Clued) afterStoreWrite(ctx context.Context, w storeapi.Write) {
 		pal.PublishStored(w.Next, w.Created, w.Operation)
 	}
 }
+
+// EndStreams ends the open event streams (GET PathWS, GET /api/v1/events,
+// GET PathMCP, MCP watch calls) at once; their clients reconnect and
+// resume. Serve registers it on its http.Server's shutdown; a host that
+// serves Handler from its own http.Server registers it there
+// (RegisterOnShutdown), or Shutdown waits its deadline on the streams,
+// which never go idle.
+func (c *Clued) EndStreams() { c.endStreams() }
 
 // Close stops the project-scoped entrypoints (the per-project MCP servers
 // and their event forwarding), ends the open event streams and empties
