@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clued.cloud/schemas/events/v1/memory.saved.json",
+  "title": "cloud.clued.memory.saved",
+  "description": "A memory record was saved: a note, a session summary, a day, recent or archive roll-up, a checkpoint or a digest. Full when small; over 16 KiB the preview carries a 1 KiB excerpt and fetch names search_memory. A record the store drops by hash publishes again (at least once).",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "kind": {
+      "type": "string"
+    },
+    "hash": {
+      "type": "string"
+    },
+    "day": {
+      "type": "string"
+    },
+    "month": {
+      "type": "string"
+    },
+    "session_id": {
+      "type": "string"
+    },
+    "text": {
+      "type": "string"
+    },
+    "excerpt": {
+      "type": "string"
+    }
+  },
+  "$defs": {
+    "preview": {
+      "type": "object",
+      "properties": {
+        "fetch": {
+          "type": "object",
+          "properties": {
+            "rest": {
+              "type": "string"
+            },
+            "mcp": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tool"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "notice": {
+      "type": "object",
+      "properties": {
+        "subject": {
+          "type": "string"
+        },
+        "fetch": {
+          "type": "object",
+          "properties": {
+            "rest": {
+              "type": "string"
+            },
+            "mcp": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tool"
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "kind",
+    "hash"
+  ]
+}

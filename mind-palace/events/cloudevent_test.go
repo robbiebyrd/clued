@@ -137,3 +137,23 @@ func TestBuildUnknownType(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestOversizePreviewBecomesNotice(t *testing.T) {
+	huge := strings.Repeat("x", MaxFullBytes+10)
+	ev, err := Build(Spec{
+		Type: "cloud.clued.hook.pre_tool_use", Subject: "s1", At: time.Now(),
+		Data: map[string]any{"a": huge}, Preview: map[string]any{"tool_name": huge},
+		Fetch: &Fetch{REST: "/x"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ev.Payload != TierNotice || len(ev.Data) > MaxFullBytes {
+		t.Fatalf("tier %s, %d bytes", ev.Payload, len(ev.Data))
+	}
+	var m map[string]any
+	_ = json.Unmarshal(ev.Data, &m)
+	if m["subject"] != "s1" || m["fetch"] == nil {
+		t.Errorf("notice %v", m)
+	}
+}

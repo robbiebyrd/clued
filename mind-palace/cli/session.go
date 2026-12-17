@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect/prime"
+	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/service"
 	"github.com/robbiebyrd/clued/mind-palace/session"
@@ -32,6 +33,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/remotesession"
 	"github.com/robbiebyrd/clued/mind-palace/session/restore"
+	"github.com/robbiebyrd/clued/mind-palace/session/sessionevents"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessionmcp"
 )
 
@@ -87,16 +89,19 @@ func (a *App) sessionStore(ctx context.Context) (session.Store, error) {
 		if err != nil {
 			return nil, err
 		}
-		a.sess.store = capturing(store, a.sessionConfig())
+		a.sess.store = capturing(store, a.sessionConfig(), nil)
 	}
 	return a.sess.store, nil
 }
 
 // capturing wraps store with the config's redaction and exclusion
 // (redact.FromConfig); a pattern that does not compile is reported on the
-// log and skipped.
-func capturing(store session.Store, cfg session.Config) session.Store {
-	wrapped, err := redact.FromConfig(store, cfg)
+// log and skipped. With a publisher the store first gets the session
+// lifecycle decorator, inside the redaction, so the events carry the
+// redacted values; a nil publisher (the daemon and the MCP tools, until the
+// daemon serves events) skips it.
+func capturing(store session.Store, cfg session.Config, pub events.Publisher) session.Store {
+	wrapped, err := redact.FromConfig(sessionevents.Wrap(store, pub, sessionevents.Options{}), cfg)
 	if err != nil {
 		log.Printf("clued: %v", err)
 	}
@@ -112,7 +117,7 @@ func (a *App) sessionTools() *sessionmcp.Tools {
 		if err != nil {
 			return nil, err
 		}
-		return capturing(store, cfg), nil
+		return capturing(store, cfg, nil), nil
 	}
 	tools := sessionmcp.New(cfg, connect, session.AccountIDFor(cfg))
 	tools.ConfigPath = a.sess.configPath

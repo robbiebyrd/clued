@@ -52,6 +52,76 @@ channels:
         $ref: '#/components/messages/session_model_changed'
       session_deleted:
         $ref: '#/components/messages/session_deleted'
+      hook_config_change:
+        $ref: '#/components/messages/hook_config_change'
+      hook_cwd_changed:
+        $ref: '#/components/messages/hook_cwd_changed'
+      hook_elicitation:
+        $ref: '#/components/messages/hook_elicitation'
+      hook_elicitation_result:
+        $ref: '#/components/messages/hook_elicitation_result'
+      hook_file_changed:
+        $ref: '#/components/messages/hook_file_changed'
+      hook_instructions_loaded:
+        $ref: '#/components/messages/hook_instructions_loaded'
+      hook_notification:
+        $ref: '#/components/messages/hook_notification'
+      hook_permission_denied:
+        $ref: '#/components/messages/hook_permission_denied'
+      hook_permission_request:
+        $ref: '#/components/messages/hook_permission_request'
+      hook_post_compact:
+        $ref: '#/components/messages/hook_post_compact'
+      hook_post_tool_batch:
+        $ref: '#/components/messages/hook_post_tool_batch'
+      hook_post_tool_use:
+        $ref: '#/components/messages/hook_post_tool_use'
+      hook_post_tool_use_failure:
+        $ref: '#/components/messages/hook_post_tool_use_failure'
+      hook_pre_compact:
+        $ref: '#/components/messages/hook_pre_compact'
+      hook_pre_tool_use:
+        $ref: '#/components/messages/hook_pre_tool_use'
+      hook_session_end:
+        $ref: '#/components/messages/hook_session_end'
+      hook_session_start:
+        $ref: '#/components/messages/hook_session_start'
+      hook_setup:
+        $ref: '#/components/messages/hook_setup'
+      hook_stop:
+        $ref: '#/components/messages/hook_stop'
+      hook_stop_failure:
+        $ref: '#/components/messages/hook_stop_failure'
+      hook_subagent_start:
+        $ref: '#/components/messages/hook_subagent_start'
+      hook_subagent_stop:
+        $ref: '#/components/messages/hook_subagent_stop'
+      hook_task_completed:
+        $ref: '#/components/messages/hook_task_completed'
+      hook_task_created:
+        $ref: '#/components/messages/hook_task_created'
+      hook_teammate_idle:
+        $ref: '#/components/messages/hook_teammate_idle'
+      hook_user_prompt_expansion:
+        $ref: '#/components/messages/hook_user_prompt_expansion'
+      hook_user_prompt_submit:
+        $ref: '#/components/messages/hook_user_prompt_submit'
+      hook_worktree_create:
+        $ref: '#/components/messages/hook_worktree_create'
+      hook_worktree_remove:
+        $ref: '#/components/messages/hook_worktree_remove'
+      hook_other:
+        $ref: '#/components/messages/hook_other'
+      memory_saved:
+        $ref: '#/components/messages/memory_saved'
+      memory_forgotten:
+        $ref: '#/components/messages/memory_forgotten'
+      limits_sampled:
+        $ref: '#/components/messages/limits_sampled'
+      usage_recorded:
+        $ref: '#/components/messages/usage_recorded'
+      context_changed:
+        $ref: '#/components/messages/context_changed'
       code_committed:
         $ref: '#/components/messages/code_committed'
       code_worktree_updated:
@@ -62,6 +132,18 @@ channels:
         $ref: '#/components/messages/code_ref_removed'
       github_activity:
         $ref: '#/components/messages/github_activity'
+      github_sync_started:
+        $ref: '#/components/messages/github_sync_started'
+      github_sync_completed:
+        $ref: '#/components/messages/github_sync_completed'
+      github_sync_failed:
+        $ref: '#/components/messages/github_sync_failed'
+      github_import_queued:
+        $ref: '#/components/messages/github_import_queued'
+      github_import_completed:
+        $ref: '#/components/messages/github_import_completed'
+      github_installation_changed:
+        $ref: '#/components/messages/github_installation_changed'
       graph_index_started:
         $ref: '#/components/messages/graph_index_started'
       graph_index_progress:
@@ -184,17 +266,59 @@ components:
       contentType: application/cloudevents+json
       payload:
         $ref: '../../mind-palace/events/schemas/v1/github.activity.json'
+    github_sync_started:
+      name: cloud.clued.github.sync_started
+      title: cloud.clued.github.sync_started
+      summary: A GitHub sync run (code, docs or import) began.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/github.sync_started.json'
+    github_sync_completed:
+      name: cloud.clued.github.sync_completed
+      title: cloud.clued.github.sync_completed
+      summary: A GitHub sync run finished; report says what it did.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/github.sync_completed.json'
+    github_sync_failed:
+      name: cloud.clued.github.sync_failed
+      title: cloud.clued.github.sync_failed
+      summary: A GitHub sync run failed; error is a stable code, the detail stays in the server log.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/github.sync_failed.json'
+    github_import_queued:
+      name: cloud.clued.github.import_queued
+      title: cloud.clued.github.import_queued
+      summary: A repository's import was queued after an installation event.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/github.import_queued.json'
+    github_import_completed:
+      name: cloud.clued.github.import_completed
+      title: cloud.clued.github.import_completed
+      summary: A repository's full import finished.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/github.import_completed.json'
+    github_installation_changed:
+      name: cloud.clued.github.installation_changed
+      title: cloud.clued.github.installation_changed
+      summary: An installation event named a repository of this project (created, deleted, suspended, repositories added or removed, and so on).
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/github.installation_changed.json'
     session_started:
       name: cloud.clued.session.started
       title: cloud.clued.session.started
-      summary: A session was first captured.
+      summary: A session was first captured; state is its first live state.
       contentType: application/cloudevents+json
       payload:
         $ref: '../../mind-palace/events/schemas/v1/session.started.json'
     session_updated:
       name: cloud.clued.session.updated
       title: cloud.clued.session.updated
-      summary: Session metadata, title or git info changed.
+      summary: Session metadata (title, cwd, git info) changed; fields holds what was set.
       contentType: application/cloudevents+json
       payload:
         $ref: '../../mind-palace/events/schemas/v1/session.updated.json'
@@ -219,6 +343,251 @@ components:
       contentType: application/cloudevents+json
       payload:
         $ref: '../../mind-palace/events/schemas/v1/session.deleted.json'
+    hook_config_change:
+      name: cloud.clued.hook.config_change
+      title: cloud.clued.hook.config_change
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.config_change.json'
+    hook_cwd_changed:
+      name: cloud.clued.hook.cwd_changed
+      title: cloud.clued.hook.cwd_changed
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.cwd_changed.json'
+    hook_elicitation:
+      name: cloud.clued.hook.elicitation
+      title: cloud.clued.hook.elicitation
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.elicitation.json'
+    hook_elicitation_result:
+      name: cloud.clued.hook.elicitation_result
+      title: cloud.clued.hook.elicitation_result
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.elicitation_result.json'
+    hook_file_changed:
+      name: cloud.clued.hook.file_changed
+      title: cloud.clued.hook.file_changed
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.file_changed.json'
+    hook_instructions_loaded:
+      name: cloud.clued.hook.instructions_loaded
+      title: cloud.clued.hook.instructions_loaded
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.instructions_loaded.json'
+    hook_notification:
+      name: cloud.clued.hook.notification
+      title: cloud.clued.hook.notification
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.notification.json'
+    hook_permission_denied:
+      name: cloud.clued.hook.permission_denied
+      title: cloud.clued.hook.permission_denied
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.permission_denied.json'
+    hook_permission_request:
+      name: cloud.clued.hook.permission_request
+      title: cloud.clued.hook.permission_request
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.permission_request.json'
+    hook_post_compact:
+      name: cloud.clued.hook.post_compact
+      title: cloud.clued.hook.post_compact
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.post_compact.json'
+    hook_post_tool_batch:
+      name: cloud.clued.hook.post_tool_batch
+      title: cloud.clued.hook.post_tool_batch
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.post_tool_batch.json'
+    hook_post_tool_use:
+      name: cloud.clued.hook.post_tool_use
+      title: cloud.clued.hook.post_tool_use
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.post_tool_use.json'
+    hook_post_tool_use_failure:
+      name: cloud.clued.hook.post_tool_use_failure
+      title: cloud.clued.hook.post_tool_use_failure
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.post_tool_use_failure.json'
+    hook_pre_compact:
+      name: cloud.clued.hook.pre_compact
+      title: cloud.clued.hook.pre_compact
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.pre_compact.json'
+    hook_pre_tool_use:
+      name: cloud.clued.hook.pre_tool_use
+      title: cloud.clued.hook.pre_tool_use
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.pre_tool_use.json'
+    hook_session_end:
+      name: cloud.clued.hook.session_end
+      title: cloud.clued.hook.session_end
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.session_end.json'
+    hook_session_start:
+      name: cloud.clued.hook.session_start
+      title: cloud.clued.hook.session_start
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.session_start.json'
+    hook_setup:
+      name: cloud.clued.hook.setup
+      title: cloud.clued.hook.setup
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.setup.json'
+    hook_stop:
+      name: cloud.clued.hook.stop
+      title: cloud.clued.hook.stop
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.stop.json'
+    hook_stop_failure:
+      name: cloud.clued.hook.stop_failure
+      title: cloud.clued.hook.stop_failure
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.stop_failure.json'
+    hook_subagent_start:
+      name: cloud.clued.hook.subagent_start
+      title: cloud.clued.hook.subagent_start
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.subagent_start.json'
+    hook_subagent_stop:
+      name: cloud.clued.hook.subagent_stop
+      title: cloud.clued.hook.subagent_stop
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.subagent_stop.json'
+    hook_task_completed:
+      name: cloud.clued.hook.task_completed
+      title: cloud.clued.hook.task_completed
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.task_completed.json'
+    hook_task_created:
+      name: cloud.clued.hook.task_created
+      title: cloud.clued.hook.task_created
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.task_created.json'
+    hook_teammate_idle:
+      name: cloud.clued.hook.teammate_idle
+      title: cloud.clued.hook.teammate_idle
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.teammate_idle.json'
+    hook_user_prompt_expansion:
+      name: cloud.clued.hook.user_prompt_expansion
+      title: cloud.clued.hook.user_prompt_expansion
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.user_prompt_expansion.json'
+    hook_user_prompt_submit:
+      name: cloud.clued.hook.user_prompt_submit
+      title: cloud.clued.hook.user_prompt_submit
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.user_prompt_submit.json'
+    hook_worktree_create:
+      name: cloud.clued.hook.worktree_create
+      title: cloud.clued.hook.worktree_create
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.worktree_create.json'
+    hook_worktree_remove:
+      name: cloud.clued.hook.worktree_remove
+      title: cloud.clued.hook.worktree_remove
+      summary: A hook event the agent fired; data is the stored record without account_id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.worktree_remove.json'
+    hook_other:
+      name: cloud.clued.hook.other
+      title: cloud.clued.hook.other
+      summary: A hook event not registered in hooks/hooks.json; hook_event_name names it.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/hook.other.json'
+    memory_saved:
+      name: cloud.clued.memory.saved
+      title: cloud.clued.memory.saved
+      summary: "A memory record was saved: a note, a session summary, a day, recent or archive roll-up, a checkpoint or a digest. Full when small; over 16 KiB the preview carries a 1 KiB excerpt and fetch names search_memory. A record the store drops by hash publishes again (at least once)."
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/memory.saved.json'
+    memory_forgotten:
+      name: cloud.clued.memory.forgotten
+      title: cloud.clued.memory.forgotten
+      summary: "Memory records were deleted (forget_memory); account scope, only when at least one went."
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/memory.forgotten.json'
+    limits_sampled:
+      name: cloud.clued.limits.sampled
+      title: cloud.clued.limits.sampled
+      summary: "The status line sampled the session's context window and usage limits (the stored LimitsSampled record without account_id)."
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/limits.sampled.json'
+    usage_recorded:
+      name: cloud.clued.usage.recorded
+      title: cloud.clued.usage.recorded
+      summary: "Claude Code OpenTelemetry events of a session were stored. A notice per session of the batch: counts are the batch's, not sums; read the totals with get_session_context."
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/usage.recorded.json'
+    context_changed:
+      name: cloud.clued.context.changed
+      title: cloud.clued.context.changed
+      summary: The changed sections of a session's context snapshot.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/context.changed.json'
     graph_index_started:
       name: cloud.clued.graph.index_started
       title: cloud.clued.graph.index_started

@@ -261,9 +261,16 @@ func (a *App) runCluedServer(ctx context.Context, o serverRunOptions) error {
 			return a.fail(&service.Error{Kind: kindConnect, Message: err.Error()})
 		}
 	}
+	// One hub for the server's transports, the session lifecycle and the
+	// indexer, so an event reaches the streams of every transport.
+	hub := o.Events
+	if hub == nil {
+		hub = events.NewHub(events.HubOptions{})
+	}
 	// What clients send is redacted and excluded as the server's own config
-	// says too, for clients that do not redact themselves.
-	sessions = capturing(sessions, sessionCfg)
+	// says too, for clients that do not redact themselves; the session
+	// events are published inside that, so they carry the redacted values.
+	sessions = capturing(sessions, sessionCfg, hub)
 	codeStores, err := openCodeStores(ctx, defaultCodeStore(o.CodeStore, o.Store), sessionCfg)
 	if err != nil {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -286,12 +293,6 @@ func (a *App) runCluedServer(ctx context.Context, o serverRunOptions) error {
 		}
 	}()
 
-	// One hub for the server's transports and the indexer, so a graph event
-	// reaches the streams of every transport.
-	hub := o.Events
-	if hub == nil {
-		hub = events.NewHub(events.HubOptions{})
-	}
 	var (
 		graphOpts *codeapi.GraphOptions
 		indexer   *codeindex.Service

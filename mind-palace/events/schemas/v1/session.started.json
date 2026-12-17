@@ -2,20 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://clued.cloud/schemas/events/v1/session.started.json",
   "title": "cloud.clued.session.started",
-  "description": "A session was first captured.",
+  "description": "A session was first captured; state is its first live state.",
   "type": "object",
   "properties": {
-    "title": {
+    "state": {
       "type": "string"
     },
-    "cwd": {
+    "at": {
       "type": "string"
-    },
-    "model": {
-      "type": "string"
-    },
-    "git": {
-      "type": "object"
     }
   },
   "$defs": {
@@ -76,5 +70,9 @@
         }
       }
     }
-  }
+  },
+  "required": [
+    "state",
+    "at"
+  ]
 }
