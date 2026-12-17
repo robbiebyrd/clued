@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -62,7 +63,36 @@ func Handler(palace *service.Palace, regs ops.Registries) http.Handler {
 // ResolvingHandler returns the HTTP API handler over the palace resolve
 // picks for each request.
 func ResolvingHandler(resolve Resolver, regs ops.Registries) http.Handler {
-	a := &api{resolve: resolve, regs: regs}
+	return ResolvingHandlerWith(resolve, regs, Options{})
+}
+
+// Options configures ResolvingHandlerWith.
+type Options struct {
+	// Topics serves GET Prefix/events when its query selects topic mode
+	// (TopicQuery), before any palace is resolved: the server mounts
+	// eventstream.SSEHandler. Nil answers such a request 400 BadRequest;
+	// a query without topic parameters keeps the legacy stream either way.
+	Topics http.Handler
+}
+
+// TopicParams are the query parameters of GET Prefix/events that select
+// topic mode (the open event protocol's SSE transport); the legacy stream
+// takes kind, ids, plans and stories.
+var TopicParams = []string{"topics", "types", "subjects", "scope", "projects", "since"}
+
+// TopicQuery reports whether q names any of TopicParams.
+func TopicQuery(q url.Values) bool {
+	for _, p := range TopicParams {
+		if q.Has(p) {
+			return true
+		}
+	}
+	return false
+}
+
+// ResolvingHandlerWith is ResolvingHandler with options.
+func ResolvingHandlerWith(resolve Resolver, regs ops.Registries, o Options) http.Handler {
+	a := &api{resolve: resolve, regs: regs, topics: o.Topics}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+Prefix+"/ops", a.listOps)
 	mux.HandleFunc("POST "+Prefix+"/ops/{op}", a.callOp)
@@ -110,6 +140,7 @@ func ResolvingHandler(resolve Resolver, regs ops.Registries) http.Handler {
 type api struct {
 	resolve Resolver
 	regs    ops.Registries
+	topics  http.Handler
 }
 
 // withKind runs next with the kind path value set (for literal-kind routes).
@@ -471,8 +502,17 @@ func (a *api) schema(w http.ResponseWriter, r *http.Request) {
 
 // events streams document events as Server-Sent Events. ?kind=plan|story
 // narrows to one kind and ?ids=a,b to specific documents (?plans=a,b and
-// ?stories=a,b are shortcuts for both).
+// ?stories=a,b are shortcuts for both). A query naming any of TopicParams
+// is topic mode, served by Options.Topics.
 func (a *api) events(w http.ResponseWriter, r *http.Request) {
+	if TopicQuery(r.URL.Query()) {
+		if a.topics == nil {
+			writeError(w, &service.Error{Kind: service.KindBadRequest, Message: "topic streams are not enabled on this server"})
+			return
+		}
+		a.topics.ServeHTTP(w, r)
+		return
+	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeError(w, &service.Error{Kind: service.KindBadRequest, Message: "streaming not supported"})

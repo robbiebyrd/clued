@@ -1941,6 +1941,21 @@ owner's account and reach only that account.
 | Account scope | the shared projects of `projects` are rechecked every 60 s; one the caller lost (or whose namespace changed) is revoked with `stream.revoked {project}`; a project is checked on every round while any subscription holds it, and one the resolver fails to answer for 3 consecutive rounds is revoked too. At most 32 projects per subscribe |
 | Viewer (clued server) | account: the token's `account_id`; project: the socket's project; namespace: that project's key (`NamespaceCtx`). Account scope without `projects` delivers the account's own events of every project; each slug of `projects` is checked like a request to it (slug, the token's `projects`, `NamespaceCtx`), and one that fails refuses the whole subscribe |
 
+**SSE topic mode** (`GET /api/v1/events`; the clued server, and `mind-palace serve`, whose hub is single-tenant).
+
+| Item | Detail |
+|---|---|
+| Selecting topic mode | any of the query parameters `topics`, `types`, `subjects`, `scope`, `projects`, `since` (before a palace is resolved). Without them the legacy stream of section 7.5 is unchanged, frame for frame; a server without a hub answers topic mode 400 `BadRequest` |
+| `topics`, `types`, `subjects`, `projects` | comma-separated lists (a parameter may also repeat): the same values as the WebSocket's `subscribe` params (`topics` required; `"*"` excludes `hook` and `transcript`; `types` exact or one trailing `*`; at most 32 `projects`) |
+| `scope` | `project` (the default) or `account`, as on the WebSocket, with the same confinement of a ticketed request to its ticket's project |
+| `since` | `<epoch>:<seq>`: replay what the hub's ring still holds after it, then `stream.resumed`, or `stream.gap` when it cannot. The `Last-Event-ID` request header, which an `EventSource` sends on reconnect, takes the same form and wins over `since` |
+| Response | `200`, `Content-Type: text/event-stream`, `Cache-Control: no-cache`, `X-Accel-Buffering: no`; a comment line `: keepalive` every 25 s while idle |
+| `ready` | the first frame: `event: ready` and `data: {"epoch", "seq", "topics", "scope"}` (`epoch` and `seq`: the position the stream is complete through; `scope` defaulted), no `id:` |
+| Events | each hub event is `event: <type>`, `id: <epoch>:<seq>` (its `cluedepoch` and `cluedseq`) and `data: <CloudEvent JSON>` on one line. Control events (`stream.gap`, `stream.resumed`, `stream.revoked`) are sent with no `id:` line, so `Last-Event-ID` always names the last real event |
+| Errors | before the stream starts, in the envelope: 400 `BadRequest` (unknown topic, scope or type, no `topics`, more than 32 `projects`, a malformed `since` or `Last-Event-ID`, topic mode not enabled), 403 `forbidden` (the viewer, or a project of `projects`, refused), 500 `StorageError` (the resolver failed). A ticketed request answers `Access-Control-Allow-Origin: *`, failures included |
+| End of stream | the client going away closes the hub stream; a stream the hub closes (a reader too far behind) ends the response, and the `EventSource` reconnects with `Last-Event-ID` |
+| Account scope | the shared projects of `projects` are rechecked every 60 s, as on the WebSocket; one the caller lost is revoked with `stream.revoked {project}` |
+
 **Tickets and cross-origin access** (browsers: a `WebSocket` or `EventSource` cannot set `Authorization`).
 
 | Item | Detail |

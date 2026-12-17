@@ -665,7 +665,7 @@ func validateCompose(t *testing.T, path string) {
 // it (GET /ws?ticket=…, GET /api/v1/events?ticket=…). Every access log uses
 // a format built on $request_method $uri $server_protocol, and the two
 // event paths log only critical errors (nginx's error lines name the
-// request line, query included).
+// request line, query included). The SSE path is also left unbuffered.
 func TestNginxNeverLogsTheQuery(t *testing.T) {
 	conf := nginxConf()
 	for _, bad := range []*regexp.Regexp{
@@ -695,5 +695,11 @@ func TestNginxNeverLogsTheQuery(t *testing.T) {
 		if block == nil || !strings.Contains(block[1], "error_log /var/log/nginx/error.log crit;") || !strings.Contains(block[1], "proxy_pass http://clued-server:8443;") {
 			t.Errorf("no location = %s proxying with critical-only errors:\n%s", path, conf)
 		}
+	}
+	// SSE is delivered as it is sent: the events location is not buffered
+	// and outlives the server-wide read timeout.
+	events := regexp.MustCompile(`(?s)location = /api/v1/events \{(.*?)\}`).FindStringSubmatch(conf)
+	if events == nil || !strings.Contains(events[1], "proxy_buffering off;") || !strings.Contains(events[1], "proxy_read_timeout 24h;") {
+		t.Errorf("location = /api/v1/events buffers or times out SSE:\n%s", conf)
 	}
 }
