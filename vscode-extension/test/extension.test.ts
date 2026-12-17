@@ -37,7 +37,8 @@ case "$1 $2" in
   "plan get") [ -f '${root}/slow' ] && sleep 2; cat '${fixtures}/plan-get.json' ;;
   "session find") [ -f '${root}/slowsessions' ] && sleep 3; [ -f '${root}/nosessions' ] && { echo "no session store is configured" >&2; exit 1; }; cat '${fixtures}/session-find.json' ;;
   "story set-checkbox") case "$4" in
-      1) echo '{"ok":true,"result":{}}' ;;
+      1) [ -f '${root}/slowbox' ] && { sleep 0.3; echo "saved $4" >> '${log}'; }; echo '{"ok":true,"result":{}}' ;;
+      4) exit 2 ;;
       2) echo '{"ok":false,"error":{"kind":"Conflict","message":"story 0130-9ob: checkbox 2 now reads \\"Other\\""}}'; exit 9 ;;
       *) echo "boom for checkbox $4" >&2; exit 1 ;;
     esac ;;
@@ -379,6 +380,38 @@ describe('extension', () => {
         expect(panel.webview.posted.slice(renders).some((m) => m.type === 'render')).toBe(true);
         expect(failed(panel)).toEqual([]);
         expect(stub.errors).toEqual([]);
+        ctx.subscriptions.forEach((s) => s.dispose());
+      });
+
+      it('clicks are saved one after the other, never at once', async () => {
+        const ctx = await start();
+        await stub.commands.get('clued.open')!(row('clued.stories', '0130-9ob'));
+        const panel = stub.panels[0]!;
+        writeFileSync(log, '');
+        writeFileSync(join(root, 'slowbox'), '');
+        try {
+          await Promise.all([
+            panel.send({ type: 'checkbox', index: 1, checked: false, text: 'One' }),
+            panel.send({ type: 'checkbox', index: 1, checked: true, text: 'One' }),
+          ]);
+        } finally {
+          rmSync(join(root, 'slowbox'), { force: true });
+        }
+        const order = calls()
+          .split('\n')
+          .filter((l) => l.includes('set-checkbox') || l.startsWith('saved'))
+          .map((l) => (l.startsWith('saved') ? 'saved' : l.includes(' open ') ? 'open' : 'done'));
+        expect(order).toEqual(['open', 'saved', 'done', 'saved']);
+        ctx.subscriptions.forEach((s) => s.dispose());
+      });
+
+      it('a mind-palace without set-checkbox says to update clued', async () => {
+        const ctx = await start();
+        await stub.commands.get('clued.open')!(row('clued.stories', '0130-9ob'));
+        const panel = stub.panels[0]!;
+        await panel.send({ type: 'checkbox', index: 4, checked: true, text: 'Four' });
+        expect(failed(panel)).toEqual([{ type: 'checkboxFailed', index: 4, checked: false }]);
+        expect(stub.errors).toEqual(['Could not save the checkbox: this mind-palace has no set-checkbox. Update clued to a newer release.']);
         ctx.subscriptions.forEach((s) => s.dispose());
       });
 

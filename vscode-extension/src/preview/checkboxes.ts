@@ -14,9 +14,11 @@ export interface CheckboxLine {
   text: string;
 }
 
-// Go's `^(\s*[-*+]\s+)\[([ xX~])\](\s+)(.*)$`; RE2's \s is [\t\n\f\r ].
-const item = /^([\t\f\r ]*[-*+][\t\f\r ]+)\[([ xX~])\]([\t\f\r ]+)(.*)$/;
-const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+// Go's `^(\s*[-*+]\s+)\[([ xX~])\](\s+)(.*)$`; RE2's \s is [\t\n\f\r ], and
+// its `.` takes every character but \n, where JavaScript's stops at \r,
+// U+2028 and U+2029: `[^]` keeps them in the text as Go does.
+const item = /^([\t\f\r ]*[-*+][\t\f\r ]+)\[([ xX~])\]([\t\f\r ]+)([^]*)$/;
+const fence = /^ {0,3}(`{3,}|~{3,})([^]*)$/;
 
 const stateOf = (mark: string): CheckboxState => (mark === 'x' || mark === 'X' ? 'done' : mark === '~' ? 'not_applicable' : 'open');
 

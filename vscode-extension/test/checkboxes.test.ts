@@ -19,6 +19,13 @@ describe('scanCheckboxes', () => {
     expect(scanCheckboxes(doc.replace(/\n/g, '\r\n')).map((c) => c.text)).toEqual(['**Step 1: A**', 'B', 'C', 'VERIFY: go test ./...']);
   });
 
+  it('a line separator inside a text is part of the text, as in Go', () => {
+    expect(scanCheckboxes('- [ ] a\u2028b\n- [ ] c\n').map((c) => [c.index, c.text])).toEqual([
+      [1, 'a\u2028b'],
+      [2, 'c'],
+    ]);
+  });
+
   it('a longer fence is closed only by a fence as long, without an info string', () => {
     const s = '````md\n```\n- [ ] inside\n```js\n````\n- [ ] after\n~~~\n- [ ] tilde\n~~~\n';
     expect(scanCheckboxes(s)).toEqual([{ index: 1, line: 5, state: 'open', text: 'after' }]);

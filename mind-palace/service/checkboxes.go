@@ -15,7 +15,21 @@ import (
 // gets a Conflict rather than ticking a different item. Every kind has
 // checkboxes: a plan's steps as much as a story's criteria.
 func (s *Service) SetCheckbox(ctx context.Context, identifier string, index int, state, expect string) (*model.Document, error) {
-	d, err := s.Resolve(ctx, identifier)
+	first, err := s.Resolve(ctx, identifier)
+	if err != nil {
+		return nil, err
+	}
+	// Two clicks on different boxes each read, change one marker and write
+	// the whole document: under the document's lock (the file store's, across
+	// processes) the second reads what the first wrote.
+	lockCtx, cancel := context.WithTimeout(ctx, claimLockTimeout)
+	defer cancel()
+	unlock, err := s.lock(lockCtx, first.ID())
+	if err != nil {
+		return nil, newErr(KindConflict, "%s %s is being written elsewhere: %v", s.kind.Name, first.ID(), err)
+	}
+	defer unlock()
+	d, err := s.Resolve(ctx, first.ID()) // read again under the lock
 	if err != nil {
 		return nil, err
 	}

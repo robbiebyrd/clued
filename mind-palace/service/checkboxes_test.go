@@ -1,10 +1,16 @@
 package service
 
 import (
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/robbiebyrd/clued/mind-palace/config"
+	"github.com/robbiebyrd/clued/mind-palace/events"
+	"github.com/robbiebyrd/clued/mind-palace/kind"
 	"github.com/robbiebyrd/clued/mind-palace/markdown"
+	"github.com/robbiebyrd/clued/mind-palace/store/filestore"
 	"github.com/robbiebyrd/clued/mind-palace/store/memstore"
 )
 
@@ -110,5 +116,44 @@ func TestSetCheckboxStampsSession(t *testing.T) {
 	}
 	if got := sessionsOf(t, s, p.ID()); !equal(got, []string{sessionA}) {
 		t.Errorf("sessions = %v", got)
+	}
+}
+
+// Two writers ticking different boxes at once must both land: the
+// read-modify-write runs under the document's lock.
+func TestSetCheckboxConcurrentWritesBothLand(t *testing.T) {
+	root := t.TempDir()
+	open := func() *Service {
+		fs := filestore.New("file", map[string]string{kind.Plan: filepath.Join(root, "plans"), kind.Story: filepath.Join(root, "stories")})
+		if err := fs.Init(ctx); err != nil {
+			t.Fatal(err)
+		}
+		s, err := New(kind.Plan, config.Default(), fs, events.New())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	a, b := open(), open()
+	for round := 0; round < 20; round++ {
+		p := create(t, a, "create-impl.json")
+		var wg sync.WaitGroup
+		errs := make([]error, 2)
+		for i, s := range []*Service{a, b} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, errs[i] = s.SetCheckbox(ctx, p.ID(), i+1, "done", "")
+			}()
+		}
+		wg.Wait()
+		if errs[0] != nil || errs[1] != nil {
+			t.Fatal(errs)
+		}
+		got, _ := a.Get(ctx, p.ID())
+		boxes := markdown.Checkboxes(got.Content)
+		if boxes[0].State != markdown.StateDone || boxes[1].State != markdown.StateDone {
+			t.Fatalf("round %d: a tick was lost: %+v %+v", round, boxes[0], boxes[1])
+		}
 	}
 }

@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { randomBytes } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
+import type { DataSource } from '../cli/dataSource';
 import type { Controller } from '../extension';
 import { CliError, toDocs } from '../model/parse';
 import type { Kind, KindConfig } from '../model/types';
@@ -50,6 +51,11 @@ export class PreviewPanel implements vscode.Disposable {
    * click never acts on a stale file or a page still loading.
    */
   private checkable: Shown | undefined;
+  /**
+   * The checkbox saves, one after the other: each rewrites the whole
+   * document, so two at once could lose one of the ticks.
+   */
+  private saving: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly c: Controller,
@@ -273,6 +279,12 @@ export class PreviewPanel implements vscode.Disposable {
       putBack();
       return;
     }
+    const save = this.saving.then(() => this.writeCheckbox(ds, shown, index, checked, text, putBack));
+    this.saving = save.catch(() => undefined);
+    await save;
+  }
+
+  private async writeCheckbox(ds: DataSource, shown: Shown, index: number, checked: boolean, text: string, putBack: () => void): Promise<void> {
     try {
       await ds.setCheckbox(shown.kind, shown.id, index, checked ? 'done' : 'open', text);
     } catch (e) {
@@ -282,7 +294,10 @@ export class PreviewPanel implements vscode.Disposable {
         await this.reload();
         return;
       }
-      void vscode.window.showErrorMessage(`Could not save the checkbox: ${e instanceof Error ? e.message : String(e)}`);
+      // A release from before set-checkbox: cobra refuses the unknown --text flag with exit 2 and prints nothing.
+      const old = e instanceof CliError && e.kind === 'Exit' && e.exitCode === 2 && !e.stderr.trim();
+      const message = old ? 'this mind-palace has no set-checkbox. Update clued to a newer release.' : e instanceof Error ? e.message : String(e);
+      void vscode.window.showErrorMessage(`Could not save the checkbox: ${message}`);
       return;
     }
     await this.reload();

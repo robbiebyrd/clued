@@ -94,11 +94,13 @@ and saves it with `mind-palace <kind> set-checkbox`, then the page and the
 sections reload. The boxes can be clicked only once the stored version is
 on screen, never while the page still shows the file on disk, and never
 in an untrusted workspace; `[~]` (not applicable) is never clickable. The
-click sends the item's text along with its number, so if the document
-changed since the page was shown (an agent ticked it, or the line moved),
-nothing is written: the page reloads and says so. A save that fails puts
-the box back and shows the error. Clicks need a mind-palace release that
-has `set-checkbox`.
+click sends the item's text along with its number: if the item at that
+number now reads differently (an agent added, removed or reworded items
+since the page was shown), nothing is written, and the page reloads and
+says so. Only the text is compared, so an identical text that moved onto
+that number, as repeated step names can, is still written. Clicks are
+saved one at a time. A save that fails puts the box back and shows the
+error; a mind-palace release from before `set-checkbox` is named as such.
 
 **Open as Text** opens the Markdown file in a normal editor. It is a button
 at the top of the page, in the preview tab's title bar, and on each row.

@@ -29,6 +29,8 @@ type Env = {
   image?: RenderOptions['image'];
   checkboxes?: boolean;
   boxes?: CheckboxLine[];
+  /** The Markdown as given: markdown-it's own copy has its line breaks normalized. */
+  source?: string;
 };
 
 // Task items: a list item that starts on a line the scan numbered loses its
@@ -37,10 +39,26 @@ type Env = {
 // markdown-it does not read as a list item (an indented code block, say) gets
 // no box, and the others keep their numbers.
 const marker = /^\[[ xX~]\][\t\f\r ]+/;
+
+/**
+ * The scan's boxes by the line markdown-it gives them. markdown-it also
+ * breaks lines at a lone \r, which the scan (like mind-palace) does not, so
+ * every such \r above a box moves it down a line.
+ */
+function byMarkdownItLine(markdown: string, boxes: CheckboxLine[]): Map<number, CheckboxLine> {
+  const shift: number[] = [];
+  let n = 0;
+  markdown.split('\n').forEach((l, i) => {
+    shift[i] = n;
+    n += (l.match(/\r(?!$)/g) ?? []).length;
+  });
+  return new Map(boxes.map((b) => [b.line + (shift[b.line] ?? 0), b]));
+}
+
 md.core.ruler.push('checkboxes', (state) => {
   const env = state.env as Env;
-  const byLine = new Map((env.boxes ?? []).map((b) => [b.line, b]));
-  if (byLine.size === 0) return;
+  if (!env.boxes?.length) return;
+  const byLine = byMarkdownItLine(env.source ?? '', env.boxes);
   const tokens = state.tokens;
   for (let i = 0; i < tokens.length; i++) {
     const open = tokens[i]!;
@@ -49,7 +67,7 @@ md.core.ruler.push('checkboxes', (state) => {
     if (!box) continue;
     const inline = tokens.slice(i + 1).find((t) => t.type === 'inline' || t.type === 'list_item_close');
     const first = inline?.type === 'inline' ? inline.children?.[0] : undefined;
-    if (!inline || inline.map?.[0] !== box.line || first?.type !== 'text' || !marker.test(first.content)) continue;
+    if (!inline || inline.map?.[0] !== open.map[0] || first?.type !== 'text' || !marker.test(first.content)) continue;
     first.content = first.content.replace(marker, '');
     const token = new state.Token('checkbox', 'input', 0);
     token.meta = { box };
@@ -102,7 +120,7 @@ export function linkHref(l: Link): string {
 
 /** The Markdown body as HTML, without its first heading when that heading is the title. */
 export function renderBody(markdown: string, title: string, opts: RenderOptions = {}): string {
-  const env: Env = { image: opts.image, checkboxes: opts.checkboxes, boxes: scanCheckboxes(markdown) };
+  const env: Env = { image: opts.image, checkboxes: opts.checkboxes, boxes: scanCheckboxes(markdown), source: markdown };
   const tokens = md.parse(markdown, env);
   const [open, inline, close] = tokens;
   if (open?.type === 'heading_open' && open.tag === 'h1' && inline?.content.trim() === title.trim() && close) {

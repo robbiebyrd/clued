@@ -180,6 +180,15 @@ describe('checkboxes', () => {
     expect(boxes(html).map((b) => /data-checkbox="(\d+)"/.exec(b)![1])).toEqual(['1', '2', '3']);
   });
 
+  it('a lone carriage return, a line break to markdown-it only, does not shift a box to another item', () => {
+    const html = renderBody('para\rmore\n- [ ] one\n- [ ] two\n', 'T', { checkboxes: true });
+    expect(boxes(html)).toEqual([
+      '<input type="checkbox" class="task" data-checkbox="1" data-text="one">',
+      '<input type="checkbox" class="task" data-checkbox="2" data-text="two">',
+    ]);
+    expect(html).toContain('data-text="one"> one</li>');
+  });
+
   it('a checkbox the renderer cannot place does not shift the others', () => {
     // An indented code block holds a line the scan counts: the next box is still number 2.
     const html = renderBody('Text\n\n    - [ ] code\n\n- [ ] real', 'T', { checkboxes: true });
