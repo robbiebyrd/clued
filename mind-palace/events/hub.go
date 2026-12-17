@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -15,7 +16,13 @@ const (
 	DefaultRingEvents = 10000
 	DefaultRingBytes  = 32 << 20
 	DefaultQueueLen   = 256
+	// DefaultStreamsPerAccount caps the streams Open grants one account.
+	DefaultStreamsPerAccount = 64
 )
+
+// ErrTooManyStreams is returned by Open when the viewer's account already
+// holds HubOptions.StreamsPerAccount open streams.
+var ErrTooManyStreams = errors.New("events: too many open event streams for this account; close one first")
 
 // Publisher takes stamped-later CloudEvents (from Build). Publish never
 // blocks and returns nothing a writer can fail on; an event is refused
@@ -30,7 +37,13 @@ type Publisher interface {
 type Hub interface {
 	Publisher
 	// Subscribe opens a stream for a viewer; the caller must Close it.
+	// It is not capped: for in-process consumers.
 	Subscribe(v Viewer) *Stream
+	// Open is Subscribe for a client's stream (the transports' WebSocket,
+	// SSE and MCP watch): ErrTooManyStreams when the viewer's account
+	// already holds HubOptions.StreamsPerAccount streams opened by Open.
+	// A viewer without an account is not capped.
+	Open(v Viewer) (*Stream, error)
 	// Epoch is the random ID of this hub's sequence.
 	Epoch() string
 	// SingleTenant reports whether events without an account or namespace
@@ -46,6 +59,10 @@ type HubOptions struct {
 	RingBytes  int64
 	// QueueLen caps each stream's live queue (256).
 	QueueLen int
+	// StreamsPerAccount caps the streams Open grants one account at once
+	// (DefaultStreamsPerAccount), so one account cannot hold every stream
+	// of a shared hub.
+	StreamsPerAccount int
 	// Now stamps control events (time.Now).
 	Now func() time.Time
 	// Epoch overrides the random epoch (tests).
@@ -80,6 +97,9 @@ func NewHub(o HubOptions) Hub {
 	if o.QueueLen <= 0 {
 		o.QueueLen = DefaultQueueLen
 	}
+	if o.StreamsPerAccount <= 0 {
+		o.StreamsPerAccount = DefaultStreamsPerAccount
+	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
@@ -92,6 +112,8 @@ func NewHub(o HubOptions) Hub {
 		epoch:    o.Epoch,
 		single:   o.SingleTenant,
 		qlen:     o.QueueLen,
+		perAcct:  o.StreamsPerAccount,
+		accounts: map[string]int{},
 		now:      o.Now,
 		ring:     newRing(o.RingEvents, o.RingBytes),
 		streams:  map[*Stream]struct{}{},
@@ -108,6 +130,8 @@ type hub struct {
 	single bool
 	qlen   int
 	now    func() time.Time
+	// perAcct caps the streams Open grants one account.
+	perAcct int
 	// stampLen is the most the stamps (id, cluedseq, cluedepoch) add to an
 	// event's encoded length: the epoch twice, the "-" and two int64s.
 	stampLen int64
@@ -116,6 +140,8 @@ type hub struct {
 	seq     int64
 	ring    *ring
 	streams map[*Stream]struct{}
+	// accounts counts the open streams Open granted, per account.
+	accounts map[string]int
 
 	ctl                                              atomic.Uint64
 	published, delivered, dropped, replayed, refused atomic.Uint64
@@ -173,6 +199,16 @@ func (h *hub) Publish(e CloudEvent) {
 
 // Subscribe opens a stream with no selectors; Stream.Add adds them.
 func (h *hub) Subscribe(v Viewer) *Stream {
+	s, _ := h.open(v, false)
+	return s
+}
+
+// Open is Subscribe within the account's cap.
+func (h *hub) Open(v Viewer) (*Stream, error) {
+	return h.open(v, v.Account != "")
+}
+
+func (h *hub) open(v Viewer, capped bool) (*Stream, error) {
 	out := make(chan CloudEvent)
 	s := &Stream{
 		C:      out,
@@ -185,11 +221,19 @@ func (h *hub) Subscribe(v Viewer) *Stream {
 		sels:   map[string]*selState{},
 	}
 	h.mu.Lock()
+	if capped {
+		if h.accounts[v.Account] >= h.perAcct {
+			h.mu.Unlock()
+			return nil, ErrTooManyStreams
+		}
+		h.accounts[v.Account]++
+		s.counted = true
+	}
 	s.pos = h.seq
 	h.streams[s] = struct{}{}
 	h.mu.Unlock()
 	go s.pump()
-	return s
+	return s, nil
 }
 
 // check validates a resume position under h.mu: "" when the ring still
