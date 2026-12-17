@@ -2171,17 +2171,17 @@ published.
 | `limits.sampled` | `limits` | session id | full | [schema](mind-palace/events/schemas/v1/limits.sampled.json) |
 | `memory.forgotten` | `memory` | none (account scope) | full | [schema](mind-palace/events/schemas/v1/memory.forgotten.json) |
 | `memory.saved` | `memory` | session id when the record has one, else none | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/memory.saved.json) |
-| `plan.created` | `plan` | document id | full: `{operation, document}`; preview `{operation, frontMatter, path, fetch}` over 16 KiB | [schema](mind-palace/events/schemas/v1/plan.created.json) |
+| `plan.created` | `plan` | document id | full: `{operation, document}`; preview `{operation, frontMatter, path, fetch}` over 16 KiB, `fetch` naming `GET /api/v1/plans/<id>` and `plan_get` with `{document}` | [schema](mind-palace/events/schemas/v1/plan.created.json) |
 | `plan.deleted` | `plan` | document id | notice: `{operation}` | [schema](mind-palace/events/schemas/v1/plan.deleted.json) |
-| `plan.updated` | `plan` | document id | full: `{operation, document}`; preview `{operation, frontMatter, path, fetch}` over 16 KiB | [schema](mind-palace/events/schemas/v1/plan.updated.json) |
+| `plan.updated` | `plan` | document id | full: `{operation, document}`; preview `{operation, frontMatter, path, fetch}` over 16 KiB, `fetch` naming `GET /api/v1/plans/<id>` and `plan_get` with `{document}` | [schema](mind-palace/events/schemas/v1/plan.updated.json) |
 | `session.deleted` | `session` | session id | full | [schema](mind-palace/events/schemas/v1/session.deleted.json) |
 | `session.model_changed` | `session` | session id | full | [schema](mind-palace/events/schemas/v1/session.model_changed.json) |
 | `session.started` | `session` | session id | full | [schema](mind-palace/events/schemas/v1/session.started.json) |
 | `session.state_changed` | `session` | session id | full | [schema](mind-palace/events/schemas/v1/session.state_changed.json) |
 | `session.updated` | `session` | session id | full | [schema](mind-palace/events/schemas/v1/session.updated.json) |
-| `story.created` | `story` | document id | full: `{operation, document}`; preview `{operation, frontMatter, path, fetch}` over 16 KiB | [schema](mind-palace/events/schemas/v1/story.created.json) |
+| `story.created` | `story` | document id | full: `{operation, document}`; preview `{operation, frontMatter, path, fetch}` over 16 KiB, `fetch` naming `GET /api/v1/stories/<id>` and `story_get` with `{document}` | [schema](mind-palace/events/schemas/v1/story.created.json) |
 | `story.deleted` | `story` | document id | notice: `{operation}` | [schema](mind-palace/events/schemas/v1/story.deleted.json) |
-| `story.updated` | `story` | document id | full: `{operation, document}`; preview `{operation, frontMatter, path, fetch}` over 16 KiB | [schema](mind-palace/events/schemas/v1/story.updated.json) |
+| `story.updated` | `story` | document id | full: `{operation, document}`; preview `{operation, frontMatter, path, fetch}` over 16 KiB, `fetch` naming `GET /api/v1/stories/<id>` and `story_get` with `{document}` | [schema](mind-palace/events/schemas/v1/story.updated.json) |
 | `stream.gap` | `stream` | the subscription id, none for a gap of the whole stream | full (control: `cluedseq` 0, id `<epoch>-c<n>`) | [schema](mind-palace/events/schemas/v1/stream.gap.json) |
 | `stream.resumed` | `stream` | the subscription id | full (control: `cluedseq` 0, id `<epoch>-c<n>`) | [schema](mind-palace/events/schemas/v1/stream.resumed.json) |
 | `stream.revoked` | `stream` | the project slug | full (control: `cluedseq` 0, id `<epoch>-c<n>`) | [schema](mind-palace/events/schemas/v1/stream.revoked.json) |

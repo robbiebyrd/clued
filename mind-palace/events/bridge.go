@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/kind"
 	"github.com/robbiebyrd/clued/mind-palace/model"
 )
 
@@ -58,6 +59,12 @@ func FromDocEvent(e Event, r Route) (CloudEvent, error) {
 	if e.Kind == "" {
 		e.Kind, _, _ = strings.Cut(e.Type, ".")
 	}
+	// The service API's route takes the kind's plural (/api/v1/plans/{id});
+	// the MCP get tool takes the id as "document".
+	collection := e.Kind
+	if k, ok := kind.Get(e.Kind); ok {
+		collection = k.Plural
+	}
 	return Build(Spec{
 		Type:    typ,
 		Route:   r,
@@ -66,8 +73,8 @@ func FromDocEvent(e Event, r Route) (CloudEvent, error) {
 		Data:    docData{Operation: op, Document: d},
 		Preview: docPreview{Operation: op, FrontMatter: &d.FrontMatter, Path: d.Path},
 		Fetch: &Fetch{
-			REST: "GET /api/v1/" + e.Kind + "/" + id,
-			MCP:  &FetchMCP{Tool: e.Kind + "_get", Args: map[string]any{e.Kind: id}},
+			REST: "GET /api/v1/" + collection + "/" + id,
+			MCP:  &FetchMCP{Tool: e.Kind + "_get", Args: map[string]any{"document": id}},
 		},
 	})
 }
