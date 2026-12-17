@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clued.cloud/schemas/events/v1/stream.gap.json",
+  "title": "cloud.clued.stream.gap",
+  "description": "Events were missed; re-fetch state or resume from the last seq. overflow uses first_seq and last_seq, too_old uses oldest_seq.",
+  "type": "object",
+  "properties": {
+    "reason": {
+      "enum": [
+        "overflow",
+        "too_old",
+        "restart",
+        "invalid"
+      ]
+    },
+    "first_seq": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "last_seq": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "oldest_seq": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "$defs": {
+    "preview": {
+      "type": "object",
+      "properties": {
+        "fetch": {
+          "type": "object",
+          "properties": {
+            "rest": {
+              "type": "string"
+            },
+            "mcp": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tool"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "notice": {
+      "type": "object",
+      "properties": {
+        "subject": {
+          "type": "string"
+        },
+        "fetch": {
+          "type": "object",
+          "properties": {
+            "rest": {
+              "type": "string"
+            },
+            "mcp": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tool"
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "reason"
+  ]
+}
