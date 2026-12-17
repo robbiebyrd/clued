@@ -2,7 +2,7 @@
   "name": "clued-vscode",
   "displayName": "Clued: Plans and Stories",
   "description": "Browse, group, sort and advance the plans and stories mind-palace keeps in a repository.",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "publisher": "robbiebyrd",
   "license": "Apache-2.0",
   "repository": {
