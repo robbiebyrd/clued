@@ -28,6 +28,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/codeindex"
 	"github.com/robbiebyrd/clued/mind-palace/codeparse"
 	"github.com/robbiebyrd/clued/mind-palace/config"
+	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/server"
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
@@ -96,6 +97,10 @@ type serverRunOptions struct {
 	// redis:// or rediss:// URL, or "memory"; "" (or "off") leaves the
 	// indexer and the graph read routes off. It needs a code store.
 	Graph string
+	// Events is the hub the clued server's transports and the code graph
+	// indexer publish into (plan 0023); nil makes runCluedServer create
+	// one. Tests inject their own to subscribe.
+	Events events.Hub
 	// Version is reported by /health and whoami.
 	Version string
 	// Ready, when non-nil, receives the bound address once listening.
@@ -281,6 +286,12 @@ func (a *App) runCluedServer(ctx context.Context, o serverRunOptions) error {
 		}
 	}()
 
+	// One hub for the server's transports and the indexer, so a graph event
+	// reaches the streams of every transport.
+	hub := o.Events
+	if hub == nil {
+		hub = events.NewHub(events.HubOptions{})
+	}
 	var (
 		graphOpts *codeapi.GraphOptions
 		indexer   *codeindex.Service
@@ -291,6 +302,7 @@ func (a *App) runCluedServer(ctx context.Context, o serverRunOptions) error {
 		if err != nil {
 			return a.fail(&service.Error{Kind: service.KindBadRequest, Message: err.Error()})
 		}
+		indexer.SetEvents(hub, graphKeyRoute)
 		codeStores.onCommit = indexer.Kick
 		graphOpts = &codeapi.GraphOptions{Graphs: graphs, Indexed: func(ctx context.Context, key string) (int64, bool) {
 			cur, _, err := peek.Peek(ctx, key)
@@ -312,6 +324,7 @@ func (a *App) runCluedServer(ctx context.Context, o serverRunOptions) error {
 		ClientConfig: clientConfigFrom(sessionCfg, o.SessionConfig, time.Now()),
 		Code:         codeStores.opener(),
 		Graph:        graphOpts,
+		Events:       hub,
 	})
 	var indexing sync.WaitGroup
 	indexCtx, stopIndexing := context.WithCancel(ctx)
@@ -379,6 +392,16 @@ func newRunIndexer(stores *codeStores, graphs codegraph.Opener, logger *slog.Log
 		return nil, nil, err
 	}
 	return svc, cursors, nil
+}
+
+// graphKeyRoute is the route of a graph key on this server: the open-source
+// server's key is the project slug itself (CluedOptions.NamespaceCtx is the
+// identity), so the key is both namespace and project; a slug can hold "__",
+// so nothing is parsed out of it. The events are shared, so the account is
+// empty. A host with another namespace scheme (Clued Cloud) supplies its own
+// codeindex.Options.Route.
+func graphKeyRoute(key string) events.Route {
+	return events.Route{Namespace: key, Project: key}
 }
 
 // kickingCodeStore asks the indexer to index its project after every

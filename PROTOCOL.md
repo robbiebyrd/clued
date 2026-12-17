@@ -1916,21 +1916,39 @@ its route (another route's, or a malformed one, is 400 `invalid`).
 
 ### 7.15 Events
 
-The open event protocol: CloudEvents 1.0 envelopes (types
-`cloud.clued.<topic>.<name>`, schemas under `mind-palace/events/schemas/v1/`,
-the AsyncAPI document `docs/events/asyncapi.yaml`). The rows below are the
-types each producer adds; the clued server's `code.Store` decorator
-(`code/codeevents`, applied to every store `CluedOptions.Code` opens, with
-`cluedproject` the request's project slug) publishes the following after the
-inner write succeeded.
+The open event protocol (CloudEvents 1.0; plan 0023). Every type below is
+`cloud.clued.<topic>.<name>`, has a JSON Schema in
+`mind-palace/events/schemas/v1/` and a message in `docs/events/asyncapi.yaml`,
+and is published only after the write it reports succeeded. Shared types are
+routed by namespace and project (no account); owner-private ones carry the
+owner's account and reach only that account.
+
+**`code` and `github` topics** (the clued server's `code.Store` decorator,
+`code/codeevents`, applied to every store `CluedOptions.Code` opens, with
+`cluedproject` the request's project slug). A worktree with an owner is
+private to it whatever its id; an ownerless worktree that is not GitHub-backed
+publishes nothing.
 
 | Type | When | `data` | Visible to |
 |---|---|---|---|
-| `code.committed` | `Commit` | `worktree`, `ref`, `seq`, `session_id`, `upserts`, `deletes`, `full`, `paths` (repository-relative, at most 100), `truncated` | the worktree's owner; a `gh_` worktree's commit is shared with the project and carries counts only (no `paths`, no `session_id`) |
-| `code.worktree_updated` | `PutWorktree` | `worktree`, `source`, `default_branch`, `refs` | the owner (shared for `gh_`) |
-| `code.worktree_removed` | `RemoveWorktree` | `worktree` | the owner (shared for `gh_`) |
-| `code.ref_removed` | `RemoveRef` | `worktree`, `ref` | the owner (shared for `gh_`) |
+| `code.committed` | `Commit` | `worktree`, `ref`, `seq`, `session_id`, `upserts`, `deletes`, `full`, `paths` (repository-relative, at most 100), `truncated` | the worktree's owner; a GitHub-backed worktree's commit (`gh_` id, no owner) is shared with the project and carries counts only (no `paths`, no `session_id`) |
+| `code.worktree_updated` | `PutWorktree` | `worktree`, `source`, `default_branch`, `refs` | the owner (shared for a GitHub-backed worktree) |
+| `code.worktree_removed` | `RemoveWorktree` | `worktree` | the owner (shared for a GitHub-backed worktree) |
+| `code.ref_removed` | `RemoveRef` | `worktree`, `ref` | the owner (shared for a GitHub-backed worktree) |
 | `github.activity` | one per entry of `AppendEvents` | `kind` (the entry's kind) and the entry's allow-listed fields: `delivery`, `worktree`, `repo`, `ref`, `commit`, `before`, `commits`, `forced`, `actor`, `pr`, `base_ref`, `base_commit`, `merged`, `merge_commit`, `name`, `status`, `conclusion`, `url`, `doc_kind`, `doc_id`, `path`, `action`, `problems` (empty ones left out) | the project (shared) |
+
+**`graph` topic** (the code graph indexer, `codeindex.Service`; set
+`codeindex.Options.Events` and `Route`, which `server run --graph` does with
+the server's hub). A run whose lease finds no change publishes nothing.
+
+| Type | Data | Published |
+|---|---|---|
+| `graph.index_started` | `layer` (`*`), `pending` (changes past the cursor, at most 10 000) | a consumer run took the lease and has work |
+| `graph.index_progress` | `layer`, `applied` (changes consumed this run), `pending` (left) | after a batch wrote the layer; at most once per second per project and layer |
+| `graph.index_completed` | `layer` (`*`), `cursor`, `files` (files written), `duration_ms` | the run succeeded |
+| `graph.index_failed` | `layer` (`*`), `error` (a code: `graph_unavailable`, `store_unavailable`, `parse_failed`, `lease_lost` or `internal`; never the error text, which stays in the server log), `retry_in_ms` (the run loop's back-off, 0 for a `Sync`) | the run failed; a lease held elsewhere or a shutdown does not count |
+| `graph.rebuilt` | `project`, `seq`, `changes`, `layers`, `files` (the rebuild result) | `Rebuild` finished |
+| `graph.checked` | `ok` (false), `mismatched_layers`, `repaired` | a check found a mismatch, or repaired one; a clean or behind check publishes nothing |
 
 ## 8. The remote client
 

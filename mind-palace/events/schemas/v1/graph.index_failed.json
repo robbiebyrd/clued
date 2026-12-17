@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clued.cloud/schemas/events/v1/graph.index_failed.json",
+  "title": "cloud.clued.graph.index_failed",
+  "description": "A consumer run failed; the cursor did not move.",
+  "type": "object",
+  "properties": {
+    "layer": {
+      "type": "string",
+      "description": "* for the whole run."
+    },
+    "error": {
+      "type": "string",
+      "enum": [
+        "graph_unavailable",
+        "store_unavailable",
+        "parse_failed",
+        "lease_lost",
+        "internal"
+      ],
+      "description": "A stable code; the detail is in the server log."
+    },
+    "retry_in_ms": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "$defs": {
+    "preview": {
+      "type": "object",
+      "properties": {
+        "fetch": {
+          "type": "object",
+          "properties": {
+            "rest": {
+              "type": "string"
+            },
+            "mcp": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tool"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "notice": {
+      "type": "object",
+      "properties": {
+        "subject": {
+          "type": "string"
+        },
+        "fetch": {
+          "type": "object",
+          "properties": {
+            "rest": {
+              "type": "string"
+            },
+            "mcp": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tool"
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "layer",
+    "error",
+    "retry_in_ms"
+  ]
+}
