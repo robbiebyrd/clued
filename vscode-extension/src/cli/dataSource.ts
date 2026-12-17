@@ -10,6 +10,11 @@ export interface DataSource {
   config(): Promise<Config>;
   transitions(kind: Kind, id: string): Promise<string[]>;
   setStatus(kind: Kind, id: string, status: string): Promise<void>;
+  /**
+   * Ticks or unticks the index-th checkbox of a document's content, refused
+   * with a Conflict when its text is no longer `text`.
+   */
+  setCheckbox(kind: Kind, id: string, index: number, state: 'done' | 'open', text: string): Promise<void>;
   /** One document as `mind-palace <kind> get` returns it: `{kind, path, frontMatter, content}`. */
   get(kind: Kind, id: string): Promise<unknown>;
   /** The repository's sessions (`session find`), newest first. */
@@ -50,6 +55,11 @@ export class CliDataSource implements DataSource {
 
   async setStatus(kind: Kind, id: string, status: string): Promise<void> {
     await this.call([kind, 'set-status', id, status, '--compact']);
+  }
+
+  async setCheckbox(kind: Kind, id: string, index: number, state: 'done' | 'open', text: string): Promise<void> {
+    // --text= keeps a text that starts with "-" from being read as a flag.
+    await this.call([kind, 'set-checkbox', id, String(index), state, `--text=${text}`, '--compact']);
   }
 
   async get(kind: Kind, id: string): Promise<unknown> {

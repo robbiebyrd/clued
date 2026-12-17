@@ -44,6 +44,12 @@ export class PreviewPanel implements vscode.Disposable {
   private loaded: vscode.WebviewPanel | undefined;
   private body = '';
   private pageTitle = '';
+  /**
+   * What the page shows with clickable checkboxes: set only for a body built
+   * from the store's own copy (the `get` result) in a trusted workspace, so a
+   * click never acts on a stale file or a page still loading.
+   */
+  private checkable: Shown | undefined;
 
   constructor(
     private readonly c: Controller,
@@ -110,8 +116,12 @@ export class PreviewPanel implements vscode.Disposable {
     const panel = this.panel;
     if (!panel) return;
     const same = this.shown?.kind === kind && this.shown.id === id;
+    // A reload of a page that already shows the store's copy keeps it on
+    // screen, boxes enabled, until the new copy arrives.
+    const current = same && this.checkable !== undefined && this.checkable === this.shown;
     this.shown = { kind, id, file: same ? this.shown?.file : this.fileOf(kind, id) };
     const shown = this.shown;
+    if (current) this.checkable = shown;
 
     const cfg = this.c.config?.[kind];
     const root = this.c.root?.uri.fsPath;
@@ -123,11 +133,13 @@ export class PreviewPanel implements vscode.Disposable {
     // At once, from what is already here: the header from the front matter
     // the tree listed, the body from the file on disk, or a loading line.
     const listed = this.c.providers[kind].documents.find((d) => d.id === id);
-    let early = false;
-    if (listed?.frontMatter) {
+    let early = current;
+    if (current) {
+      // Already on screen.
+    } else if (listed?.frontMatter) {
       const content = shown.file ? readBody(shown.file) : undefined;
       const doc: FullDoc = { kind, path: listed.path, frontMatter: listed.frontMatter, content: content ?? '' };
-      this.showDoc(panel, doc, cfg, root, content === undefined);
+      this.showDoc(panel, doc, cfg, root, content === undefined, false);
       early = content !== undefined;
     } else {
       this.setPage(panel, id, messageBody(`Loading ${id}…`, '', false, false));
@@ -145,7 +157,7 @@ export class PreviewPanel implements vscode.Disposable {
       if (seq !== this.seq || this.panel !== panel) return;
       const got = toDocs([result], kind)[0];
       if (got) shown.file = resolveFile(root, cfg.dir, got, isFile);
-      this.showDoc(panel, parseFullDoc(result, kind), cfg, root, false);
+      this.showDoc(panel, parseFullDoc(result, kind), cfg, root, false, vscode.workspace.isTrusted);
     } catch (e) {
       if (seq !== this.seq || this.panel !== panel) return;
       const message = e instanceof Error ? e.message : String(e);
@@ -163,7 +175,7 @@ export class PreviewPanel implements vscode.Disposable {
     }
   }
 
-  private showDoc(panel: vscode.WebviewPanel, doc: FullDoc, cfg: KindConfig, root: string, loading: boolean): void {
+  private showDoc(panel: vscode.WebviewPanel, doc: FullDoc, cfg: KindConfig, root: string, loading: boolean, checkboxes: boolean): void {
     const header = buildHeader(doc, cfg, this.lookup());
     const links = this.linkContext(root);
     const image = (src: string) => {
@@ -172,15 +184,16 @@ export class PreviewPanel implements vscode.Disposable {
       if (r.type === 'file') return panel.webview.asWebviewUri(vscode.Uri.file(r.path)).toString();
       return undefined;
     };
-    this.setPage(panel, pageTitle(header), pageBody(header, doc.content, { image, loading }));
+    this.setPage(panel, pageTitle(header), pageBody(header, doc.content, { image, loading, checkboxes }), checkboxes ? this.shown : undefined);
   }
 
   /**
    * Shows a page body. The first one loads the page; later ones are swapped
    * into it in place, so moving between documents never reloads the webview.
    */
-  private setPage(panel: vscode.WebviewPanel, title: string, body: string): void {
+  private setPage(panel: vscode.WebviewPanel, title: string, body: string, checkable?: Shown): void {
     panel.title = title;
+    this.checkable = checkable;
     if (this.loaded !== panel) {
       this.loaded = panel;
       this.body = body;
@@ -245,11 +258,49 @@ export class PreviewPanel implements vscode.Disposable {
     }
   }
 
+  /**
+   * A click on a checkbox of the page. The page has disabled the box; it is
+   * enabled again by the re-render that follows a save, or by checkboxFailed.
+   */
+  private async saveCheckbox(m: { index?: unknown; checked?: unknown; text?: unknown }): Promise<void> {
+    const { index, checked, text } = m;
+    if (typeof index !== 'number' || !Number.isInteger(index) || index < 1 || typeof checked !== 'boolean' || typeof text !== 'string') return;
+    const panel = this.panel;
+    const shown = this.shown;
+    const ds = this.c.ds;
+    const putBack = () => void panel?.webview.postMessage({ type: 'checkboxFailed', index, checked: !checked });
+    if (!panel || !shown || this.checkable !== shown || !ds || !vscode.workspace.isTrusted) {
+      putBack();
+      return;
+    }
+    try {
+      await ds.setCheckbox(shown.kind, shown.id, index, checked ? 'done' : 'open', text);
+    } catch (e) {
+      putBack();
+      if (e instanceof CliError && e.kind === 'Conflict') {
+        void vscode.window.showErrorMessage('This checkbox changed since the page was shown; the page has been reloaded.');
+        await this.reload();
+        return;
+      }
+      void vscode.window.showErrorMessage(`Could not save the checkbox: ${e instanceof Error ? e.message : String(e)}`);
+      return;
+    }
+    await this.reload();
+    this.c.refresher.request();
+  }
+
+  /** Renders the open document again, even when its body reads the same, so every box is reset from the store. */
+  private async reload(): Promise<void> {
+    this.body = '';
+    await this.refresh();
+  }
+
   private async onMessage(m: unknown): Promise<void> {
     if (typeof m !== 'object' || m === null) return;
     const msg = m as { type?: unknown; href?: unknown };
     if (msg.type === 'openText') return this.openText();
     if (msg.type === 'retry') return this.refresh();
+    if (msg.type === 'checkbox') return this.saveCheckbox(m as { index?: unknown; checked?: unknown; text?: unknown });
     if (msg.type !== 'link' || typeof msg.href !== 'string') return;
     const root = this.c.root?.uri.fsPath;
     if (!root) return;

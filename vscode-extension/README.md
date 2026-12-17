@@ -88,6 +88,18 @@ other schemes, ids the panel does not know, and any path outside the
 workspace folder, including one that leaves it through a symlink. A file
 that cannot be opened is reported.
 
+Task items (`- [ ]`, `- [x]`, `- [~]`) show as checkboxes: a plan's steps
+as much as a story's acceptance criteria. A click ticks or unticks the box
+and saves it with `mind-palace <kind> set-checkbox`, then the page and the
+sections reload. The boxes can be clicked only once the stored version is
+on screen, never while the page still shows the file on disk, and never
+in an untrusted workspace; `[~]` (not applicable) is never clickable. The
+click sends the item's text along with its number, so if the document
+changed since the page was shown (an agent ticked it, or the line moved),
+nothing is written: the page reloads and says so. A save that fails puts
+the box back and shows the error. Clicks need a mind-palace release that
+has `set-checkbox`.
+
 **Open as Text** opens the Markdown file in a normal editor. It is a button
 at the top of the page, in the preview tab's title bar, and on each row.
 
@@ -104,7 +116,8 @@ yet.
 ## How it gets its data
 
 Every read and every status change runs the `mind-palace` CLI (`plan list`,
-`story list`, `config`, `get`, `transitions`, `set-status`, `session find`)
+`story list`, `config`, `get`, `transitions`, `set-status`, `set-checkbox`,
+`session find`)
 in the workspace folder, so the repository's `mind-palace.config.yaml`
 applies; the other reads are the preview's first look at a document's own
 file and `git remote get-url origin` and `git rev-parse --git-common-dir`,
@@ -139,8 +152,8 @@ while. The timeout is two minutes.
 ## Untrusted workspaces
 
 In an untrusted workspace the sections still load, but the extension never
-runs the workspace's `scripts/clued`, and Advance Status is hidden and
-refused.
+runs the workspace's `scripts/clued`, Advance Status is hidden and
+refused, and the preview's checkboxes cannot be clicked.
 
 ## Build and install
 

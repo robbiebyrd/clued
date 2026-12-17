@@ -24,6 +24,7 @@ function setup(o: {
       if (o.transitions instanceof Error) throw o.transitions;
       return o.transitions ?? [];
     },
+    setCheckbox: async () => undefined,
     setStatus: async (kind, id, status) => {
       calls.setStatus.push([kind, id, status]);
       if (o.setStatus) throw o.setStatus;

@@ -65,6 +65,12 @@ describe('CliDataSource', () => {
     expect(f.calls.flatMap((c) => c.args)).not.toContain('--force');
   });
 
+  it("setCheckbox passes the index, state and --text=", async () => {
+    const f = fake({ stdout: '{"ok":true,"result":{}}' });
+    await new CliDataSource('/bin/mp', '/repo', f.runner).setCheckbox('story', '0130-9ob', 2, 'open', '--not a flag "x"');
+    expect(f.calls[0]?.args).toEqual(['story', 'set-checkbox', '0130-9ob', '2', 'open', '--text=--not a flag "x"', '--compact']);
+  });
+
   it("exit 4 with an ok:false envelope raises the envelope's kind and message", async () => {
     const f = fake({
       stdout: '{"error":{"kind":"NotFound","message":"\\"nope\\" is neither a story id nor a story file name"},"ok":false}',

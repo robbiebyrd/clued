@@ -65,6 +65,6 @@
     }
    }
   },
-  "content": "# Typed data model for collected context\n\n## Problem Statement\n\nThe prime report's sections return finished strings, so a commit, a plan or a memory note cannot be used on its own. Every later story reads or fills these types.\n\n\nSee [the plan](../plans/0014-tqk-impl-context-templates.md) and <script>alert(1)</script>.\n"
+  "content": "# Typed data model for collected context\n\n## Problem Statement\n\nThe prime report's sections return finished strings, so a commit, a plan or a memory note cannot be used on its own. Every later story reads or fills these types.\n\n\nSee [the plan](../plans/0014-tqk-impl-context-templates.md) and <script>alert(1)</script>.\n\n## Acceptance Criteria\n\n- [x] One\n- [ ] Two\n- [ ] Three\n"
  }
 }

@@ -36,6 +36,11 @@ case "$1 $2" in
     esac ;;
   "plan get") [ -f '${root}/slow' ] && sleep 2; cat '${fixtures}/plan-get.json' ;;
   "session find") [ -f '${root}/slowsessions' ] && sleep 3; [ -f '${root}/nosessions' ] && { echo "no session store is configured" >&2; exit 1; }; cat '${fixtures}/session-find.json' ;;
+  "story set-checkbox") case "$4" in
+      1) echo '{"ok":true,"result":{}}' ;;
+      2) echo '{"ok":false,"error":{"kind":"Conflict","message":"story 0130-9ob: checkbox 2 now reads \\"Other\\""}}'; exit 9 ;;
+      *) echo "boom for checkbox $4" >&2; exit 1 ;;
+    esac ;;
   "story set-status") echo '{"error":{"kind":"Conflict","message":"refused for the test"},"ok":false}'; exit 5 ;;
 esac
 `,
@@ -353,6 +358,104 @@ describe('extension', () => {
       expect(stub.opened).toEqual([]);
       expect(stub.infos).toEqual(['0129-dl2 has no file to open.']);
       ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
+    describe('checkboxes', () => {
+      const inputs = (html: string) => html.match(/<input[^>]*>/g) ?? [];
+      const failed = (panel: { webview: { posted: { type?: string }[] } }) => panel.webview.posted.filter((m) => m.type === 'checkboxFailed');
+
+      it('a click saves the checkbox and reloads the page and the trees', async () => {
+        const ctx = await start();
+        await stub.commands.get('clued.open')!(row('clued.stories', '0130-9ob'));
+        const panel = stub.panels[0]!;
+        writeFileSync(log, '');
+        const renders = panel.webview.posted.length;
+        await panel.send({ type: 'checkbox', index: 1, checked: false, text: 'One' });
+        await new Promise((r) => setTimeout(r, 600));
+        expect(calls()).toContain('story set-checkbox 0130-9ob 1 open --text=One --compact');
+        expect(calls()).toContain('story get 0130-9ob --compact');
+        expect(calls()).toContain('story list --compact');
+        // The page is rendered again even when the body reads the same, so the box is enabled again.
+        expect(panel.webview.posted.slice(renders).some((m) => m.type === 'render')).toBe(true);
+        expect(failed(panel)).toEqual([]);
+        expect(stub.errors).toEqual([]);
+        ctx.subscriptions.forEach((s) => s.dispose());
+      });
+
+      it('a refused click puts the box back and shows the message', async () => {
+        const ctx = await start();
+        await stub.commands.get('clued.open')!(row('clued.stories', '0130-9ob'));
+        const panel = stub.panels[0]!;
+        await panel.send({ type: 'checkbox', index: 3, checked: true, text: 'Three' });
+        expect(calls()).toContain('story set-checkbox 0130-9ob 3 done --text=Three --compact');
+        expect(failed(panel)).toEqual([{ type: 'checkboxFailed', index: 3, checked: false }]);
+        expect(stub.errors).toEqual(['Could not save the checkbox: boom for checkbox 3']);
+        ctx.subscriptions.forEach((s) => s.dispose());
+      });
+
+      it('a conflict reloads the page', async () => {
+        const ctx = await start();
+        await stub.commands.get('clued.open')!(row('clued.stories', '0130-9ob'));
+        const panel = stub.panels[0]!;
+        writeFileSync(log, '');
+        const renders = panel.webview.posted.length;
+        await panel.send({ type: 'checkbox', index: 2, checked: true, text: 'Two' });
+        expect(failed(panel)).toEqual([{ type: 'checkboxFailed', index: 2, checked: false }]);
+        expect(stub.errors).toEqual(['This checkbox changed since the page was shown; the page has been reloaded.']);
+        expect(calls()).toContain('story get 0130-9ob --compact');
+        expect(panel.webview.posted.slice(renders).some((m) => m.type === 'render')).toBe(true);
+        ctx.subscriptions.forEach((s) => s.dispose());
+      });
+
+      it('checkboxes are disabled in an untrusted workspace', async () => {
+        stub.trusted = false;
+        const ctx = await start();
+        await stub.commands.get('clued.open')!(row('clued.stories', '0130-9ob'));
+        const panel = stub.panels[0]!;
+        const boxes = inputs(panel.content);
+        expect(boxes).toHaveLength(3);
+        expect(boxes.every((b) => b.includes(' disabled'))).toBe(true);
+        writeFileSync(log, '');
+        await panel.send({ type: 'checkbox', index: 1, checked: false, text: 'One' });
+        expect(calls()).not.toContain('set-checkbox');
+        expect(failed(panel)).toEqual([{ type: 'checkboxFailed', index: 1, checked: true }]);
+        ctx.subscriptions.forEach((s) => s.dispose());
+      });
+
+      it('the first paint from the file has disabled checkboxes, the get result enables them', async () => {
+        const ctx = await start();
+        writeFileSync(join(root, 'slow'), '');
+        try {
+          const shown = stub.commands.get('clued.open')!(row('clued.stories', '0130-9ob'));
+          await new Promise((r) => setTimeout(r, 100));
+          const panel = stub.panels[0]!;
+          expect(inputs(panel.content)).toHaveLength(3);
+          expect(inputs(panel.content).every((b) => b.includes(' disabled'))).toBe(true);
+          await shown;
+          expect(inputs(panel.content).some((b) => b.includes(' disabled'))).toBe(false);
+        } finally {
+          rmSync(join(root, 'slow'), { force: true });
+        }
+        ctx.subscriptions.forEach((s) => s.dispose());
+      });
+
+      it('a click while the page is not enabled writes nothing and puts the box back', async () => {
+        const ctx = await start();
+        writeFileSync(join(root, 'slow'), '');
+        try {
+          const shown = stub.commands.get('clued.open')!(row('clued.stories', '0130-9ob'));
+          await new Promise((r) => setTimeout(r, 100));
+          const panel = stub.panels[0]!;
+          writeFileSync(log, '');
+          await panel.send({ type: 'checkbox', index: 2, checked: true, text: 'Two' });
+          expect(calls()).not.toContain('set-checkbox');
+          expect(failed(panel)).toEqual([{ type: 'checkboxFailed', index: 2, checked: false }]);
+          await shown;
+        } finally {
+          rmSync(join(root, 'slow'), { force: true });
+        }
+        ctx.subscriptions.forEach((s) => s.dispose());
+      });
     });
 
     it('Open as Text with no preview open says so', async () => {
