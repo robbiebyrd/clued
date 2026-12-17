@@ -23,8 +23,8 @@
     },
     "id": {
       "type": "string",
-      "pattern": "^.+-[0-9]+$",
-      "description": "<epoch>-<seq>"
+      "pattern": "^.+-c?[0-9]+$",
+      "description": "<epoch>-<seq>, or <epoch>-c<n> for stream.* control events"
     },
     "source": {
       "type": "string",

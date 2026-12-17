@@ -87,6 +87,7 @@ func ValidateEvent(raw []byte) error {
 	}
 	var head struct {
 		Type    string          `json:"type"`
+		Schema  string          `json:"dataschema"`
 		Payload Tier            `json:"cluedpayload"`
 		Data    json.RawMessage `json:"data"`
 	}
@@ -95,6 +96,9 @@ func ValidateEvent(raw []byte) error {
 	}
 	if _, ok := Lookup(head.Type); !ok {
 		return fmt.Errorf("%w: %q", ErrUnknownType, head.Type)
+	}
+	if want := SchemaBase + Short(head.Type) + ".json"; head.Schema != want {
+		return fmt.Errorf("events: dataschema %q does not match type %s (want %q)", head.Schema, head.Type, want)
 	}
 	target := SchemaBase + Short(head.Type) + ".json"
 	switch head.Payload {

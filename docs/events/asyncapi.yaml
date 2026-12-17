@@ -165,21 +165,21 @@ components:
     stream_gap:
       name: cloud.clued.stream.gap
       title: cloud.clued.stream.gap
-      summary: Events were missed; re-fetch state or resume from the last seq.
+      summary: Events were missed; re-fetch state or resume from the last seq. overflow uses first_seq and last_seq, too_old uses oldest_seq.
       contentType: application/cloudevents+json
       payload:
         $ref: '../../mind-palace/events/schemas/v1/stream.gap.json'
     stream_resumed:
       name: cloud.clued.stream.resumed
       title: cloud.clued.stream.resumed
-      summary: A resume succeeded; the replay is complete.
+      summary: A resume succeeded; the replay from seq 'from' to seq 'to' is complete.
       contentType: application/cloudevents+json
       payload:
         $ref: '../../mind-palace/events/schemas/v1/stream.resumed.json'
     stream_revoked:
       name: cloud.clued.stream.revoked
       title: cloud.clued.stream.revoked
-      summary: Access to projects was withdrawn from this subscription.
+      summary: Access to a project was withdrawn from this subscription.
       contentType: application/cloudevents+json
       payload:
         $ref: '../../mind-palace/events/schemas/v1/stream.revoked.json'

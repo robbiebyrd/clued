@@ -2,16 +2,10 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://clued.cloud/schemas/events/v1/stream.revoked.json",
   "title": "cloud.clued.stream.revoked",
-  "description": "Access to projects was withdrawn from this subscription.",
+  "description": "Access to a project was withdrawn from this subscription.",
   "type": "object",
   "properties": {
-    "projects": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      }
-    },
-    "reason": {
+    "project": {
       "type": "string"
     }
   },
@@ -75,6 +69,6 @@
     }
   },
   "required": [
-    "projects"
+    "project"
   ]
 }

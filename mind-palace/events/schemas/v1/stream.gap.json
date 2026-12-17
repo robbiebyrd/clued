@@ -2,28 +2,26 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://clued.cloud/schemas/events/v1/stream.gap.json",
   "title": "cloud.clued.stream.gap",
-  "description": "Events were missed; re-fetch state or resume from the last seq.",
+  "description": "Events were missed; re-fetch state or resume from the last seq. overflow uses first_seq and last_seq, too_old uses oldest_seq.",
   "type": "object",
   "properties": {
     "reason": {
       "enum": [
-        "restart",
+        "overflow",
         "too_old",
-        "overflow"
+        "restart",
+        "invalid"
       ]
-    },
-    "epoch": {
-      "type": "string"
-    },
-    "oldest_seq": {
-      "type": "integer",
-      "minimum": 0
     },
     "first_seq": {
       "type": "integer",
       "minimum": 0
     },
     "last_seq": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "oldest_seq": {
       "type": "integer",
       "minimum": 0
     }

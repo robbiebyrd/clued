@@ -111,14 +111,15 @@ func TestValidateEventRejects(t *testing.T) {
 		return b
 	}
 	cases := map[string][]byte{
-		"not json":        []byte("{"),
-		"missing data":    mutate(func(m map[string]any) { delete(m, "data") }),
-		"bad data":        mutate(func(m map[string]any) { m["data"] = map[string]any{"to": 3} }),
-		"unknown type":    mutate(func(m map[string]any) { m["type"] = "cloud.clued.nope.nope" }),
-		"negative seq":    mutate(func(m map[string]any) { m["cluedseq"] = -1 }),
-		"bad tier":        mutate(func(m map[string]any) { m["cluedpayload"] = "huge" }),
-		"notice non-obj":  mutate(func(m map[string]any) { m["cluedpayload"] = "notice"; m["data"] = "x" }),
-		"preview non-obj": mutate(func(m map[string]any) { m["cluedpayload"] = "preview"; m["data"] = []any{} }),
+		"not json":                   []byte("{"),
+		"missing data":               mutate(func(m map[string]any) { delete(m, "data") }),
+		"bad data":                   mutate(func(m map[string]any) { m["data"] = map[string]any{"to": 3} }),
+		"unknown type":               mutate(func(m map[string]any) { m["type"] = "cloud.clued.nope.nope" }),
+		"negative seq":               mutate(func(m map[string]any) { m["cluedseq"] = -1 }),
+		"dataschema of another type": mutate(func(m map[string]any) { m["dataschema"] = SchemaBase + "session.started.json" }),
+		"bad tier":                   mutate(func(m map[string]any) { m["cluedpayload"] = "huge" }),
+		"notice non-obj":             mutate(func(m map[string]any) { m["cluedpayload"] = "notice"; m["data"] = "x" }),
+		"preview non-obj":            mutate(func(m map[string]any) { m["cluedpayload"] = "preview"; m["data"] = []any{} }),
 	}
 	for name, b := range cases {
 		if err := ValidateEvent(b); err == nil {
@@ -144,6 +145,7 @@ func TestAsyncAPIListsEveryType(t *testing.T) {
 		Channels map[string]struct {
 			Address  string         `yaml:"address"`
 			Bindings map[string]any `yaml:"bindings"`
+			Messages map[string]any `yaml:"messages"`
 		} `yaml:"channels"`
 		Operations map[string]struct {
 			Action string `yaml:"action"`
@@ -173,6 +175,12 @@ func TestAsyncAPIListsEveryType(t *testing.T) {
 	if doc.Operations["subscribe"].Action != "send" || doc.Operations["receiveEvent"].Action != "receive" {
 		t.Errorf("operations = %+v", doc.Operations)
 	}
+	for _, ti := range Types() {
+		n := strings.ReplaceAll(Short(ti.Type), ".", "_")
+		if _, ok := ch.Messages[n]; !ok {
+			t.Errorf("channel events lists no message %s", n)
+		}
+	}
 	want := map[string]bool{}
 	for _, ti := range Types() {
 		want[strings.ReplaceAll(Short(ti.Type), ".", "_")] = true
@@ -192,8 +200,15 @@ func TestAsyncAPIListsEveryType(t *testing.T) {
 	}
 	for _, ti := range Types() {
 		m, ok := doc.Components.Messages[strings.ReplaceAll(Short(ti.Type), ".", "_")]
-		if ok && !strings.HasSuffix(m.Payload.Ref, Short(ti.Type)+".json") {
-			t.Errorf("%s: payload ref %q", ti.Type, m.Payload.Ref)
+		if !ok {
+			continue
+		}
+		wantRef := "../../mind-palace/events/schemas/v1/" + Short(ti.Type) + ".json"
+		if m.Payload.Ref != wantRef {
+			t.Errorf("%s: payload ref %q, want %q", ti.Type, m.Payload.Ref, wantRef)
+		}
+		if _, err := os.Stat(filepath.Join("..", "..", "docs", "events", m.Payload.Ref)); err != nil {
+			t.Errorf("%s: payload ref target: %v", ti.Type, err)
 		}
 	}
 }

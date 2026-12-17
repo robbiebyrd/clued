@@ -2,17 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://clued.cloud/schemas/events/v1/stream.resumed.json",
   "title": "cloud.clued.stream.resumed",
-  "description": "A resume succeeded; the replay is complete.",
+  "description": "A resume succeeded; the replay from seq 'from' to seq 'to' is complete.",
   "type": "object",
   "properties": {
-    "epoch": {
-      "type": "string"
-    },
-    "seq": {
+    "from": {
       "type": "integer",
       "minimum": 0
     },
-    "replayed": {
+    "to": {
       "type": "integer",
       "minimum": 0
     }
@@ -75,5 +72,9 @@
         }
       }
     }
-  }
+  },
+  "required": [
+    "from",
+    "to"
+  ]
 }
