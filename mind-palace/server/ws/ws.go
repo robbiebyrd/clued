@@ -226,7 +226,11 @@ func (cn *conn) handle(ctx context.Context, req Request) Response {
 		var p subscribeParams
 		if len(req.Params) > 0 {
 			if err := json.Unmarshal(req.Params, &p); err != nil {
-				resp.Error = &service.Error{Kind: service.KindBadRequest, Message: "params must be {\"kind\"?: ..., \"ids\"?: [...]}"}
+				msg := "params must be {\"kind\"?: ..., \"ids\"?: [...]}"
+				if raw := string(req.Params); strings.Contains(raw, `"topics"`) || strings.Contains(raw, `"since"`) || strings.Contains(raw, `"subscription"`) {
+					msg = "params must be {\"topics\": [...], \"types\"?, \"subjects\"?, \"scope\"?, \"projects\"?, \"since\"?: {\"epoch\", \"seq\"} or \"<epoch>:<seq>\"} (unsubscribe: {\"subscription\"}): " + err.Error()
+				}
+				resp.Error = &service.Error{Kind: service.KindBadRequest, Message: msg}
 				return resp
 			}
 		}

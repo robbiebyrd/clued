@@ -1929,7 +1929,7 @@ transports add their rows here.
 | Events | each event is one text frame holding the CloudEvent itself (it has `specversion`, no `event`); legacy frames and CloudEvents may share a socket |
 | Errors | `ok: false` with `BadRequest` (unknown topic, scope or type, bad `since`, more than 32 topic subscriptions on one connection, topic mode not enabled), `Conflict` (too many resumes pending on the stream), `forbidden` (a project or viewer refused), `StorageError` |
 | Delivery | replies are never dropped: when the client reads slowly the server stops reading its requests; events come from the hub stream, which reports what it drops as `stream.gap`. A stream the hub closes (a reader too far behind) ends the connection with close code 1013 (try again later); reconnect and resume with `since` |
-| Account scope | the shared projects of `projects` are rechecked every 60 s; one the caller lost is revoked with `stream.revoked {project}` |
+| Account scope | the shared projects of `projects` are rechecked every 60 s; one the caller lost (or whose namespace changed) is revoked with `stream.revoked {project}`; a project is checked on every round while any subscription holds it, and one the resolver fails to answer for 3 consecutive rounds is revoked too. At most 32 projects per subscribe |
 
 ## 8. The remote client
 

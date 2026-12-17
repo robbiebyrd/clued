@@ -21,7 +21,8 @@ const DefaultRecheck = 60 * time.Second
 
 // ErrForbidden is what Resolver.Shared returns (possibly wrapped) for a
 // project the viewer may not see. Any other error is transient: the
-// recheck keeps the project and asks again next time.
+// recheck keeps the project for up to MaxFailedRounds consecutive
+// failed rounds, then revokes it.
 var ErrForbidden = errors.New("eventstream: project not accessible")
 
 // Resolver decides who a request is and which projects it may see.
@@ -33,6 +34,8 @@ type Resolver interface {
 	// returns, for those that are shared with the viewer's account rather
 	// than its own, the slug -> namespace map for Selector.Shared. A
 	// project the viewer may not see yields an error wrapping ErrForbidden.
+	// Any other error is transient: Recheck tolerates MaxFailedRounds
+	// consecutive failed rounds for a project and then revokes it.
 	Shared(ctx context.Context, projects []string) (map[string]string, error)
 }
 
@@ -72,38 +75,46 @@ func (ViewerFunc) Shared(ctx context.Context, projects []string) (map[string]str
 	return Default{}.Shared(ctx, projects)
 }
 
+// MaxFailedRounds is how many consecutive rounds in which the resolver
+// fails (with an error other than ErrForbidden) for a project Recheck
+// tolerates; the next failure revokes it. A successful round resets the count.
+const MaxFailedRounds = 3
+
 // Recheck, every d (DefaultRecheck when d <= 0) until ctx ends, asks res
-// about each shared project of the selectors sels returns and calls
-// s.Revoke for one the viewer no longer may see or whose namespace changed.
-// A project is revoked once; a transient resolver error leaves it for the
-// next round. sels is called from this goroutine only and must be safe to
-// call concurrently with the caller's own use.
+// about each shared project any of the selectors sels returns still holds
+// and calls s.Revoke for one the viewer no longer may see, whose namespace
+// changed, or for which the resolver failed MaxFailedRounds rounds in a row.
+// Stream.Revoke does nothing when no selector holds the project any more,
+// so a project already revoked costs nothing, and one granted and
+// subscribed again is checked afresh. sels is called from this goroutine
+// only and must be safe to call concurrently with the caller's own use.
 func Recheck(ctx context.Context, s *events.Stream, sels func() []events.Selector, res Resolver, every time.Duration) {
 	if every <= 0 {
 		every = DefaultRecheck
 	}
 	t := time.NewTicker(every)
 	defer t.Stop()
-	revoked := map[string]bool{}
+	fails := map[string]int{}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			CheckOnce(ctx, s, sels(), res, revoked)
+			CheckOnce(ctx, s, sels(), res, fails)
 		}
 	}
 }
 
-// CheckOnce is one round of Recheck; revoked remembers what an earlier
-// round already revoked.
-func CheckOnce(ctx context.Context, s *events.Stream, sels []events.Selector, res Resolver, revoked map[string]bool) {
+// CheckOnce is one round of Recheck; fails counts the consecutive failed
+// rounds per project across rounds.
+func CheckOnce(ctx context.Context, s *events.Stream, sels []events.Selector, res Resolver, fails map[string]int) {
 	held := map[string]string{}
 	for _, sel := range sels {
-		for p, ns := range sel.Shared {
-			if !revoked[p] {
-				held[p] = ns
-			}
+		maps.Copy(held, sel.Shared)
+	}
+	for p := range fails {
+		if _, ok := held[p]; !ok {
+			delete(fails, p)
 		}
 	}
 	for _, p := range slices.Sorted(maps.Keys(held)) {
@@ -113,9 +124,16 @@ func CheckOnce(ctx context.Context, s *events.Stream, sels []events.Selector, re
 		got, err := res.Shared(ctx, []string{p})
 		switch {
 		case err == nil && got[p] == held[p]:
+			delete(fails, p)
 		case err == nil || errors.Is(err, ErrForbidden):
-			revoked[p] = true
+			delete(fails, p)
 			s.Revoke(p)
+		default:
+			fails[p]++
+			if fails[p] >= MaxFailedRounds {
+				delete(fails, p)
+				s.Revoke(p)
+			}
 		}
 	}
 }

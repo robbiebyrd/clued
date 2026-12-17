@@ -63,43 +63,91 @@ func TestDefaultViewerAndShared(t *testing.T) {
 	}
 }
 
-func TestCheckOnceRevokesForbiddenOnce(t *testing.T) {
+func nextRevoked(t *testing.T, s *events.Stream, want string) {
+	t.Helper()
+	select {
+	case e := <-s.C:
+		if e.Type != events.TypeStreamRevoked || e.Subject != want {
+			t.Errorf("event %s %s, want revoked %s", e.Type, e.Subject, want)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("no stream.revoked for %s", want)
+	}
+}
+
+func sharedSel(ns map[string]string) events.Selector {
+	var ps []string
+	for p := range ns {
+		ps = append(ps, p)
+	}
+	return events.Selector{Topics: []string{"story"}, Scope: events.ScopeAccount, Projects: ps, Shared: ns}
+}
+
+func TestCheckOnceRevokesAndRevokesAgain(t *testing.T) {
 	hub := events.NewHub(events.HubOptions{Epoch: "e"})
 	s := hub.Subscribe(events.Viewer{Account: "a", Project: "p"})
 	defer s.Close()
-	sel := events.Selector{Topics: []string{"story"}, Scope: events.ScopeAccount, Projects: []string{"x", "y"}, Shared: map[string]string{"x": "nx", "y": "ny"}}
+	sel := sharedSel(map[string]string{"x": "nx", "y": "ny"})
 	if _, err := s.Add(sel, nil); err != nil {
 		t.Fatal(err)
 	}
 	res := &fakeRes{ns: map[string]string{"x": "nx", "y": "ny"}}
-	revoked := map[string]bool{}
-	CheckOnce(context.Background(), s, []events.Selector{sel}, res, revoked)
-	if len(revoked) != 0 {
-		t.Fatalf("revoked with access intact: %v", revoked)
-	}
-	// A transient error revokes nothing.
-	res.err = errors.New("down")
-	CheckOnce(context.Background(), s, []events.Selector{sel}, res, revoked)
-	if len(revoked) != 0 {
-		t.Fatalf("revoked on a transient error: %v", revoked)
-	}
-	res.err = nil
+	fails := map[string]int{}
+	CheckOnce(context.Background(), s, []events.Selector{sel}, res, fails)
 	res.set("x", "")
 	res.set("y", "other") // namespace changed
-	CheckOnce(context.Background(), s, []events.Selector{sel}, res, revoked)
-	if !revoked["x"] || !revoked["y"] {
-		t.Fatalf("revoked = %v", revoked)
+	CheckOnce(context.Background(), s, []events.Selector{sel}, res, fails)
+	nextRevoked(t, s, "x")
+	nextRevoked(t, s, "y")
+
+	// Re-granted and subscribed again on the same stream, then denied again:
+	// revoked a second time.
+	res.set("x", "nx")
+	sel2 := sharedSel(map[string]string{"x": "nx"})
+	if _, err := s.Add(sel2, nil); err != nil {
+		t.Fatal(err)
 	}
-	for _, want := range []string{"x", "y"} {
-		select {
-		case e := <-s.C:
-			if e.Type != events.TypeStreamRevoked || e.Subject != want {
-				t.Errorf("event %s %s, want revoked %s", e.Type, e.Subject, want)
-			}
-		case <-time.After(10 * time.Second):
-			t.Fatalf("no stream.revoked for %s", want)
-		}
+	CheckOnce(context.Background(), s, []events.Selector{sel2}, res, fails)
+	res.set("x", "")
+	CheckOnce(context.Background(), s, []events.Selector{sel, sel2}, res, fails)
+	nextRevoked(t, s, "x")
+	// Nothing is left to revoke: a further round sends nothing.
+	CheckOnce(context.Background(), s, []events.Selector{sel, sel2}, res, fails)
+	select {
+	case e := <-s.C:
+		t.Errorf("unexpected %s %s", e.Type, e.Subject)
+	default:
 	}
+}
+
+func TestCheckOnceTransientErrorsRevokeAfterBound(t *testing.T) {
+	hub := events.NewHub(events.HubOptions{Epoch: "e"})
+	s := hub.Subscribe(events.Viewer{Account: "a", Project: "p"})
+	defer s.Close()
+	sel := sharedSel(map[string]string{"x": "nx"})
+	if _, err := s.Add(sel, nil); err != nil {
+		t.Fatal(err)
+	}
+	res := &fakeRes{ns: map[string]string{"x": "nx"}}
+	fails := map[string]int{}
+	run := func() { CheckOnce(context.Background(), s, []events.Selector{sel}, res, fails) }
+	res.err = errors.New("down")
+	for range MaxFailedRounds - 1 {
+		run()
+	}
+	res.err = nil
+	run() // a success resets the count
+	res.err = errors.New("down")
+	for range MaxFailedRounds - 1 {
+		run()
+	}
+	select {
+	case e := <-s.C:
+		t.Fatalf("revoked too early: %s", e.Type)
+	default:
+	}
+	run()
+	nextRevoked(t, s, "x")
 }
 
 func TestRecheckStopsWithContext(t *testing.T) {

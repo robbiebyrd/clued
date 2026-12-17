@@ -22,6 +22,9 @@ const Subprotocol = "clued.events.v1"
 // none, so the transport does).
 const maxTopicSubs = 32
 
+// maxTopicProjects caps the projects one subscribe may name.
+const maxTopicProjects = 32
+
 // kindForbidden is the reply kind of a refused project or viewer.
 const kindForbidden = "forbidden"
 
@@ -43,6 +46,15 @@ func (cn *conn) topicSubscribe(ctx context.Context, resp Response, p subscribePa
 	if cn.opts.Hub == nil {
 		return cn.topicErr(resp, service.KindBadRequest, "topic subscriptions are not enabled on this server")
 	}
+	if len(p.Projects) > maxTopicProjects {
+		return cn.topicErr(resp, service.KindBadRequest, fmt.Sprintf("at most %d projects per subscription", maxTopicProjects))
+	}
+	cn.mu.Lock()
+	full := len(cn.topics.sels) >= maxTopicSubs
+	cn.mu.Unlock()
+	if full {
+		return cn.topicErr(resp, service.KindBadRequest, fmt.Sprintf("at most %d topic subscriptions per connection", maxTopicSubs))
+	}
 	sel := events.Selector{Topics: p.Topics, Types: p.Types, Subjects: p.Subjects, Projects: p.Projects, Scope: p.Scope}
 	if err := sel.Validate(); err != nil {
 		return cn.topicErr(resp, service.KindBadRequest, err.Error())
@@ -60,6 +72,18 @@ func (cn *conn) topicSubscribe(ctx context.Context, resp Response, p subscribePa
 		}
 		sel.Shared = shared
 	}
+	// Resolve the viewer outside the lock (a resolver may call out).
+	cn.mu.Lock()
+	needViewer := cn.topics.stream == nil
+	cn.mu.Unlock()
+	var viewer events.Viewer
+	if needViewer {
+		v, err := cn.opts.Resolver.Viewer(cn.r)
+		if err != nil {
+			return cn.topicErr(resp, kindForbidden, err.Error())
+		}
+		viewer = v
+	}
 
 	cn.mu.Lock()
 	defer cn.mu.Unlock()
@@ -68,11 +92,10 @@ func (cn *conn) topicSubscribe(ctx context.Context, resp Response, p subscribePa
 		return cn.topicErr(resp, service.KindBadRequest, fmt.Sprintf("at most %d topic subscriptions per connection", maxTopicSubs))
 	}
 	if t.stream == nil {
-		v, err := cn.opts.Resolver.Viewer(cn.r)
-		if err != nil {
-			return cn.topicErr(resp, kindForbidden, err.Error())
+		if !needViewer {
+			return cn.topicErr(resp, service.KindBadRequest, "connection is closing")
 		}
-		t.stream = cn.opts.Hub.Subscribe(v)
+		t.stream = cn.opts.Hub.Subscribe(viewer)
 		t.sels = map[string]events.Selector{}
 		go cn.pump(t.stream)
 	}

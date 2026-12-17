@@ -3,6 +3,7 @@ package ws
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -366,5 +367,88 @@ func TestViewerErrorRefusesSubscribe(t *testing.T) {
 	send(t, e.c, `{"id":2,"op":"ping"}`)
 	if f := trecv(t, e.c); f.OK == nil || !*f.OK {
 		t.Errorf("ping after: %+v", f)
+	}
+}
+
+// capHub captures the streams a handler opens.
+type capHub struct {
+	events.Hub
+	streams chan *events.Stream
+}
+
+func (h capHub) Subscribe(v events.Viewer) *events.Stream {
+	s := h.Hub.Subscribe(v)
+	h.streams <- s
+	return s
+}
+
+func TestClosedStreamEndsConnectionWith1013(t *testing.T) {
+	palace, err := service.NewPalace(config.Default(), memstore.New(""), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := capHub{Hub: events.NewHub(events.HubOptions{Epoch: "ep", SingleTenant: true}), streams: make(chan *events.Stream, 1)}
+	ts := httptest.NewServer(Handler(palace, ops.All(), &Options{Hub: h}))
+	t.Cleanup(ts.Close)
+	c, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(ts.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	send(t, c, `{"id":1,"op":"subscribe","params":{"topics":["story"]}}`)
+	trecv(t, c)
+	(<-h.streams).Close() // as the hub does to a reader too far behind
+	c.SetReadDeadline(time.Now().Add(guard))
+	for {
+		if _, _, err := c.ReadMessage(); err != nil {
+			var ce *websocket.CloseError
+			if !errors.As(err, &ce) || ce.Code != websocket.CloseTryAgainLater {
+				t.Fatalf("read error %v, want close 1013", err)
+			}
+			return
+		}
+	}
+}
+
+type countRes struct {
+	eventstream.Default
+	shared atomic.Int32
+}
+
+func (r *countRes) Shared(ctx context.Context, ps []string) (map[string]string, error) {
+	r.shared.Add(1)
+	return r.Default.Shared(ctx, ps)
+}
+
+func TestCapsCheckedBeforeResolver(t *testing.T) {
+	res := &countRes{}
+	e := dialHub(t, Options{Resolver: res})
+	var many []string
+	for i := range maxTopicProjects + 1 {
+		many = append(many, fmt.Sprintf("%q", fmt.Sprintf("p%d", i)))
+	}
+	send(t, e.c, `{"id":1,"op":"subscribe","params":{"topics":["story"],"scope":"account","projects":[`+strings.Join(many, ",")+`]}}`)
+	if f := trecv(t, e.c); f.Error == nil || f.Error.Kind != service.KindBadRequest {
+		t.Errorf("too many projects: %+v", f)
+	}
+	for i := 1; i <= maxTopicSubs; i++ {
+		send(t, e.c, fmt.Sprintf(`{"id":%d,"op":"subscribe","params":{"topics":["story"]}}`, i))
+		trecv(t, e.c)
+	}
+	send(t, e.c, `{"id":99,"op":"subscribe","params":{"topics":["story"],"scope":"account","projects":["x"]}}`)
+	if f := trecv(t, e.c); f.Error == nil || f.Error.Kind != service.KindBadRequest {
+		t.Errorf("past the cap: %+v", f)
+	}
+	if n := res.shared.Load(); n != 0 {
+		t.Errorf("Resolver.Shared called %d times for refused subscribes", n)
+	}
+}
+
+func TestTopicParamsErrorNamesTopicMode(t *testing.T) {
+	e := dialHub(t, Options{})
+	send(t, e.c, `{"id":1,"op":"subscribe","params":{"topics":"story"}}`)
+	f := trecv(t, e.c)
+	if f.Error == nil || !strings.Contains(f.Error.Message, "topics") {
+		t.Errorf("topic-mode decode error: %+v", f.Error)
 	}
 }
