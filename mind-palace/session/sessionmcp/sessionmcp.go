@@ -523,8 +523,8 @@ func (t *Tools) primeHandler() mcp.ToolHandler {
 func (t *Tools) snapshot(ctx context.Context, root string, result prime.Result) {
 	ev := snapshot.Event{SessionID: result.SessionID, Cwd: filepath.ToSlash(root), Report: result.Report}
 	if !t.cfg.Remote() {
-		if prime.DaemonHealthy(ctx, t.cfg.Port) {
-			_ = snapshot.Post(ctx, t.cfg.Port, ev)
+		if ep := t.cfg.DaemonEndpoint(); prime.DaemonHealthy(ctx, ep) {
+			_ = snapshot.Post(ctx, ep, ev)
 		}
 		return
 	}
@@ -553,6 +553,7 @@ func (t *Tools) collector(ctx context.Context, root string, opts prime.Options) 
 		AccountID:         func() string { return t.account(ctx) },
 		ConfigPath:        t.ConfigPath,
 		DaemonPort:        t.cfg.Port,
+		DaemonSocket:      t.cfg.SocketPath,
 		DisabledEnrichers: t.cfg.DisabledEnrichers,
 		EnabledEnrichers:  t.cfg.EnabledEnrichers,
 		MemoryBudget:      t.cfg.Memory.BudgetTokens,

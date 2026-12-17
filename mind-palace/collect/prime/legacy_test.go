@@ -14,6 +14,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/collect"
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxsource"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 )
 
 // legacyCollector runs the old section functions over a Collector's probes
@@ -139,7 +140,7 @@ func (c *legacyCollector) clued(ctx context.Context) string {
 		lines = append(lines, fmt.Sprintf("server: %s (%s)", state, c.Server.BaseURL()))
 	case c.DaemonPort > 0:
 		state := "not running"
-		if ctxsource.DaemonHealthy(ctx, c.DaemonPort) {
+		if ctxsource.DaemonHealthy(ctx, daemonsock.Endpoint{Socket: c.DaemonSocket, Port: c.DaemonPort}) {
 			state = "healthy"
 		}
 		lines = append(lines, fmt.Sprintf("daemon: %s (port %d)", state, c.DaemonPort))

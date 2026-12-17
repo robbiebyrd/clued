@@ -123,13 +123,26 @@ func (a *App) sessionPublisher(cfg session.Config) events.Publisher {
 		// The daemon's publish-only token, read per post; never the stream
 		// token (events.token), which reads the account's events and must
 		// not go to whatever listens on the port when the daemon is down.
+		// The daemon's Unix socket carries the batches (its TCP port on
+		// Windows only): a socket that is missing means the daemon is down,
+		// and the batch counts as failed.
 		tokenPath := daemon.PublishTokenPath(eventsTokenPath(cfg))
-		a.sess.fwd = events.NewHTTPPublisher(fmt.Sprintf("http://127.0.0.1:%d%s", cfg.Port, daemon.PathPublish), events.HTTPPublisherOptions{
+		opts := events.HTTPPublisherOptions{
 			Token: func() (string, bool) { return daemon.ReadEventsToken(tokenPath) },
-		})
+		}
+		client, base, err := cfg.DaemonEndpoint().Client(forwardTimeout)
+		if err != nil {
+			// No socket configured: nothing to forward to.
+			return nil
+		}
+		opts.Client = client
+		a.sess.fwd = events.NewHTTPPublisher(base+daemon.PathPublish, opts)
 	}
 	return a.sess.fwd
 }
+
+// forwardTimeout bounds one post of the forwarder.
+const forwardTimeout = 2 * time.Second
 
 // closeForwarder flushes the forwarder, if one was started (at most 500 ms).
 func (a *App) closeForwarder() {
@@ -841,9 +854,14 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 				Warm:            a.daemonWarm(logger),
 				Events:          hub,
 				EventsTokenPath: eventsTokenPath(cfg),
+				Socket:          cfg.SocketPath,
 			})
 			// daemon.Run does not report the address it bound, so the configured one is printed.
-			fmt.Fprintf(a.Stderr, "clued daemon listening on http://%s\n", addr)
+			if cfg.SocketPath != "" {
+				fmt.Fprintf(a.Stderr, "clued daemon listening on http://%s and on %s (capture)\n", addr, cfg.SocketPath)
+			} else {
+				fmt.Fprintf(a.Stderr, "clued daemon listening on http://%s\n", addr)
+			}
 			err = d.Run(ctx, addr)
 			switch {
 			case errors.Is(err, daemon.ErrAddrInUse):

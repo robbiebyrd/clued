@@ -3,9 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +12,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock/socktest"
 	"github.com/robbiebyrd/clued/mind-palace/session/limits"
 )
 
@@ -27,13 +26,13 @@ const statusLineJSON = `{"session_id":"sess-1","cwd":"/work/x","version":"2.1.0"
 type statusDaemon struct {
 	mu     sync.Mutex
 	events []session.Doc
-	srv    *httptest.Server
+	sock   string
 }
 
 func newStatusDaemon(t *testing.T) *statusDaemon {
 	t.Helper()
 	d := &statusDaemon{}
-	d.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	d.sock = socktest.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/event" || r.Method != http.MethodPost {
 			http.NotFound(w, r)
 			return
@@ -49,11 +48,8 @@ func newStatusDaemon(t *testing.T) *statusDaemon {
 		d.mu.Unlock()
 		io.WriteString(w, "ok")
 	}))
-	t.Cleanup(d.srv.Close)
 	return d
 }
-
-func (d *statusDaemon) port() int { return d.srv.Listener.Addr().(*net.TCPAddr).Port }
 
 func (d *statusDaemon) count() int {
 	d.mu.Lock()
@@ -61,9 +57,9 @@ func (d *statusDaemon) count() int {
 	return len(d.events)
 }
 
-// statusEnv points the clued config at a fake daemon and returns the
-// config directory.
-func statusEnv(t *testing.T, port int) string {
+// statusEnv points the clued config at a fake daemon (its socket; the
+// port is the daemon's TCP port) and returns the config directory.
+func statusEnv(t *testing.T, port int, sock string) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -73,7 +69,7 @@ func statusEnv(t *testing.T, port int) string {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	cfg := map[string]any{"port": port, "mongoUrl": "mongodb://127.0.0.1:1"}
+	cfg := map[string]any{"port": port, "socketPath": sock, "mongoUrl": "mongodb://127.0.0.1:1"}
 	b, _ := json.Marshal(cfg)
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), b, 0o600); err != nil {
 		t.Fatal(err)
@@ -83,7 +79,13 @@ func statusEnv(t *testing.T, port int) string {
 
 func TestHookStatusSamplesAndPrintsTheLine(t *testing.T) {
 	daemon := newStatusDaemon(t)
-	dir := statusEnv(t, daemon.port())
+	sq := newSquatter(t)
+	dir := statusEnv(t, sq.port, daemon.sock)
+	defer func() {
+		if got := sq.hits(); len(got) != 0 {
+			t.Errorf("the process on the daemon's TCP port received %v", got)
+		}
+	}()
 	state := filepath.Join(dir, "limits")
 
 	r := execStdin(t, statusLineJSON, "hook", "status", "--state-dir", state)
@@ -153,14 +155,9 @@ func TestHookStatusSamplesAndPrintsTheLine(t *testing.T) {
 }
 
 func TestHookStatusFallsBackToTheWALWhenTheDaemonIsDown(t *testing.T) {
-	// A port nothing listens on.
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := l.Addr().(*net.TCPAddr).Port
-	l.Close()
-	dir := statusEnv(t, port)
+	// No socket: the daemon is down, and another process holds its port.
+	sq := newSquatter(t)
+	dir := statusEnv(t, sq.port, filepath.Join(socktest.Dir(t), "daemon.sock"))
 	r := execStdin(t, statusLineJSON, "hook", "status", "--state-dir", filepath.Join(dir, "limits"))
 	if r.code != 0 || r.stderr != "" {
 		t.Fatalf("run: %+v", r)
@@ -174,5 +171,8 @@ func TestHookStatusFallsBackToTheWALWhenTheDaemonIsDown(t *testing.T) {
 	}
 	if limits.LoadState(filepath.Join(dir, "limits"), "sess-1") == nil {
 		t.Error("a buffered sample counts as stored")
+	}
+	if got := sq.hits(); len(got) != 0 {
+		t.Errorf("the process on the daemon's TCP port received %v", got)
 	}
 }

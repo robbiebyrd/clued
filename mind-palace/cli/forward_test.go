@@ -22,24 +22,26 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemon"
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock/socktest"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessionevents"
 )
 
 // publishRecorder is a stand-in daemon that records what local writers
-// post to its /publish.
+// post to its /publish on its socket (CLUED_SOCKET_PATH); port is a
+// squatter's on the daemon's TCP port, which must receive nothing.
 type publishRecorder struct {
 	mu    sync.Mutex
 	got   []events.CloudEvent
 	auths []string
-	srv   *httptest.Server
 	port  string
 }
 
 func newPublishRecorder(t *testing.T) *publishRecorder {
 	t.Helper()
 	r := &publishRecorder{}
-	r.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	fakeSocket(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.URL.Path != daemon.PathPublish {
 			http.NotFound(w, req)
 			return
@@ -56,8 +58,13 @@ func newPublishRecorder(t *testing.T) *publishRecorder {
 		r.auths = append(r.auths, req.Header.Get("Authorization"))
 		r.mu.Unlock()
 	}))
-	t.Cleanup(r.srv.Close)
-	r.port = strconv.Itoa(r.srv.Listener.Addr().(*net.TCPAddr).Port)
+	sq := newSquatter(t)
+	t.Cleanup(func() {
+		if got := sq.hits(); len(got) != 0 {
+			t.Errorf("the process on the daemon's TCP port received %v", got)
+		}
+	})
+	r.port = sq.portString()
 	return r
 }
 
@@ -113,11 +120,13 @@ func TestServerRunDoesNotForward(t *testing.T) {
 	}
 }
 
-// testDaemon runs a daemon with an event hub on a loopback port, as
-// `session daemon` does, and points CLUED_PORT at it.
+// testDaemon runs a daemon with an event hub on a loopback port and a
+// socket, as `session daemon` does, and points CLUED_PORT and
+// CLUED_SOCKET_PATH at them.
 func testDaemon(t *testing.T, account string) (port int, tokenPath string) {
 	t.Helper()
 	tmp := t.TempDir()
+	sock := filepath.Join(socktest.Dir(t), daemonsock.FileName)
 	hub := events.NewHub(events.HubOptions{})
 	store := sessionevents.Wrap(memsession.New(), hub, sessionevents.Options{})
 	tokenPath = filepath.Join(tmp, daemon.EventsTokenFile)
@@ -128,17 +137,26 @@ func testDaemon(t *testing.T, account string) (port int, tokenPath string) {
 		Logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Events:          hub,
 		EventsTokenPath: tokenPath,
+		Socket:          sock,
 	})
 	if err := daemon.EnsureEventsToken(tokenPath); err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(d.Handler())
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sockSrv := &http.Server{Handler: d.SocketHandler()}
+	go func() { _ = sockSrv.Serve(ln) }()
 	t.Cleanup(func() {
 		srv.Close()
+		_ = sockSrv.Close()
 		_ = store.Close(context.Background())
 	})
 	port = srv.Listener.Addr().(*net.TCPAddr).Port
 	t.Setenv("CLUED_PORT", strconv.Itoa(port))
+	t.Setenv("CLUED_SOCKET_PATH", sock)
 	return port, tokenPath
 }
 
@@ -208,13 +226,16 @@ func TestRememberReachesDaemonSocket(t *testing.T) {
 // exits promptly.
 func TestNoDaemonNoError(t *testing.T) {
 	sessionEnv(t, memsession.New())
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
-	ln.Close() // nothing listens there now
-	t.Setenv("CLUED_PORT", port)
+	// No socket: the daemon is down; another process holds its port and
+	// must receive nothing.
+	sq := newSquatter(t)
+	t.Setenv("CLUED_PORT", sq.portString())
+	t.Setenv("CLUED_SOCKET_PATH", filepath.Join(t.TempDir(), "daemon.sock"))
+	defer func() {
+		if got := sq.hits(); len(got) != 0 {
+			t.Errorf("the process on the daemon's TCP port received %v", got)
+		}
+	}()
 
 	rc, cs, ctx := startStdioCommand(t, "session", "--config", filepath.Join(t.TempDir(), "none.json"), "mcp")
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "remember", Arguments: map[string]any{"text": "No daemon here.", "project": "github.com/o/r"}})

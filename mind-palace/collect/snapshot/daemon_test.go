@@ -4,10 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
-	"net"
-	"net/http/httptest"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +12,8 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/collect/snapshot"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemon"
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock/socktest"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 )
 
@@ -30,17 +29,11 @@ func TestRealDaemonStoresTheSnapshotAsAHookEvent(t *testing.T) {
 		Host:      session.HostInfo{Hostname: "box"},
 		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
-	srv := httptest.NewServer(d.Handler())
-	defer srv.Close()
-	_, portStr, _ := net.SplitHostPort(strings.TrimPrefix(srv.URL, "http://"))
-	port := 0
-	for _, c := range portStr {
-		port = port*10 + int(c-'0')
-	}
+	ep := daemonsock.Endpoint{Socket: socktest.Serve(t, d.SocketHandler())}
 
 	root := filepath.ToSlash(t.TempDir())
 	report := collect.Report{Sections: []collect.Section{{Name: "ENV", Body: "cwd: " + root}, {Name: "BUILD", Body: "no build tool detected"}}}
-	if err := snapshot.Post(context.Background(), port, snapshot.Event{SessionID: "live-check", Cwd: root, Report: report}); err != nil {
+	if err := snapshot.Post(context.Background(), ep, snapshot.Event{SessionID: "live-check", Cwd: root, Report: report}); err != nil {
 		t.Fatalf("Post: %v", err)
 	}
 

@@ -25,6 +25,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
 	"github.com/robbiebyrd/clued/mind-palace/server/sessionapi"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 )
 
@@ -436,17 +437,38 @@ func healthy(addr string) bool {
 func TestSessionDaemonServesHealthAndStopsOnCancel(t *testing.T) {
 	sessionEnv(t, memsession.New())
 	addr := freeAddr(t)
-	rc := startCommand(t, "session", "--config", filepath.Join(t.TempDir(), "none.json"), "daemon", "--addr", addr)
+	dir := t.TempDir()
+	rc := startCommand(t, "session", "--config", filepath.Join(dir, "none.json"), "daemon", "--addr", addr)
 
 	waitFor(t, "daemon health", func() bool { return healthy(addr) })
 	if want := "clued daemon listening on http://" + addr; !strings.Contains(rc.stderr.String(), want) {
 		t.Errorf("stderr = %q, want it to contain %q", rc.stderr.String(), want)
+	}
+	sock := filepath.Join(dir, daemonsock.FileName)
+	if daemonsock.Supported() {
+		// Capture data goes to the socket next to the config, never to TCP.
+		ep := daemonsock.Endpoint{Socket: sock}
+		waitFor(t, "socket health", func() bool { return ep.Healthy(context.Background()) })
+		if !strings.Contains(rc.stderr.String(), sock) {
+			t.Errorf("stderr = %q, want it to name the socket", rc.stderr.String())
+		}
+		res, err := http.Post("http://"+addr+"/event", "application/json", strings.NewReader(`{"session_id":"tcp"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusForbidden {
+			t.Errorf("POST /event on TCP = %d, want 403", res.StatusCode)
+		}
 	}
 	if code := rc.stop(t); code != 0 {
 		t.Errorf("exit code = %d, want 0", code)
 	}
 	if healthy(addr) {
 		t.Error("daemon still answers after cancel")
+	}
+	if _, err := os.Lstat(sock); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the socket outlived the daemon: %v", err)
 	}
 }
 
@@ -763,7 +785,14 @@ func TestSessionDaemonWarmsTheContextCache(t *testing.T) {
 	rc := startCommand(t, "session", "--config", configPath, "daemon", "--addr", addr)
 	waitFor(t, "daemon health", func() bool { return healthy(addr) })
 
-	res, err := http.Post("http://"+addr+"/event", "application/json", strings.NewReader(
+	// Hook events go to the daemon's socket next to the config.
+	sock := daemonsock.Endpoint{Socket: filepath.Join(filepath.Dir(configPath), daemonsock.FileName)}
+	waitFor(t, "socket health", func() bool { return sock.Healthy(context.Background()) })
+	client, base, err := sock.Client(5 * time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := client.Post(base+"/event", "application/json", strings.NewReader(
 		`{"hook_event_name":"UserPromptSubmit","session_id":"sid-w","cwd":`+strconv.Quote(root)+`,"transcript_path":`+strconv.Quote(transcript)+`}`))
 	if err != nil {
 		t.Fatal(err)
