@@ -111,7 +111,8 @@ type Options struct {
 	// token (eventstream.Recheck), and, once the connection made a legacy
 	// subscribe, its token and project (eventstream.Follow: revoked, or no
 	// longer allowed the connection's project, ends the connection with
-	// the close frame a topic stream's end sends).
+	// the close frame a topic stream's end sends). It also bounds how long
+	// the token check of an operation is reused (checkToken, at most 1 s).
 	Recheck time.Duration
 }
 
@@ -216,6 +217,58 @@ type conn struct {
 
 	// ended makes endStream send one close frame.
 	ended sync.Once
+
+	// The last Live token check of an operation (checkToken), reused
+	// until opUntil; touched by the reader goroutine only.
+	opPrincipal auth.Principal
+	opUntil     time.Time
+	// revoked: an operation found the token gone; the socket closes after
+	// its reply. Reader goroutine only.
+	revoked bool
+}
+
+// maxOpCheckAge is the longest a token check is reused for the operations
+// of one socket (at most Options.Recheck), so a busy socket does not look
+// the token up on every frame.
+const maxOpCheckAge = time.Second
+
+// closeAfterReply, queued as a reply, makes the writer end the connection
+// once the replies before it are written: the close frame of endStream
+// with reason.
+type closeAfterReply struct{ reason string }
+
+// checkToken looks again at the connection's token before an operation
+// (a service operation or a subscribe) on the clued server, through the
+// connection's Follower (the R40 refresh and the resolver's viewer): the
+// context to run it with, carrying the principal as the token stands now,
+// or the error to answer it with. A token that is gone answers
+// unauthorized and sets cn.revoked (the socket closes after the reply);
+// one no longer allowed the connection's project (or whose namespace
+// moved) answers forbidden; a check that failed otherwise answers
+// StorageError. A Live check is reused for up to maxOpCheckAge (at most
+// the recheck period). Without a Follower (mind-palace serve) ctx is
+// returned as it is.
+func (cn *conn) checkToken(ctx context.Context) (context.Context, *service.Error) {
+	if cn.follower == nil {
+		return ctx, nil
+	}
+	if time.Now().Before(cn.opUntil) {
+		return auth.WithPrincipal(ctx, cn.opPrincipal), nil
+	}
+	next, verdict := cn.follower.Check()
+	switch verdict {
+	case eventstream.Live:
+		p, _ := auth.FromContext(next)
+		cn.opPrincipal = p
+		cn.opUntil = time.Now().Add(min(maxOpCheckAge, cn.opts.Recheck))
+		return auth.WithPrincipal(ctx, p), nil
+	case eventstream.Gone:
+		cn.revoked = true
+		return nil, &service.Error{Kind: kindUnauthorized, Message: "the token of this connection was revoked or has expired; the connection closes"}
+	case eventstream.Refused:
+		return nil, &service.Error{Kind: kindForbidden, Message: "the token of this connection no longer allows its project"}
+	}
+	return nil, &service.Error{Kind: service.KindStorage, Message: "the token of this connection could not be checked; try again"}
 }
 
 func (cn *conn) serve(parent context.Context) {
@@ -240,6 +293,11 @@ func (cn *conn) serve(parent context.Context) {
 			continue
 		}
 		cn.reply(cn.handle(ctx, req))
+		if cn.revoked {
+			// The writer closes the socket once the reply is out; the
+			// read then fails and serve returns.
+			cn.reply(closeAfterReply{reason: "token revoked"})
+		}
 	}
 }
 
@@ -262,6 +320,15 @@ func (cn *conn) handle(ctx context.Context, req Request) Response {
 			}
 		}
 		if req.Op == "subscribe" && len(p.Topics) > 0 {
+			// A topic subscription answers for its own projects
+			// (Authorize, Recheck): only a token that is gone refuses it
+			// here; a refused or unchecked own project does not.
+			if opCtx, refusal := cn.checkToken(ctx); refusal != nil && cn.revoked {
+				resp.Error = refusal
+				return resp
+			} else if refusal == nil {
+				ctx = opCtx
+			}
 			return cn.topicSubscribe(ctx, resp, p)
 		}
 		if req.Op == "unsubscribe" && p.Subscription != "" {
@@ -278,6 +345,15 @@ func (cn *conn) handle(ctx context.Context, req Request) Response {
 		if err != nil {
 			resp.Error = service.AsError(err)
 			return resp
+		}
+		if req.Op == "subscribe" {
+			// A legacy subscription reads the connection's project.
+			opCtx, refusal := cn.checkToken(ctx)
+			if refusal != nil {
+				resp.Error = refusal
+				return resp
+			}
+			ctx = opCtx
 		}
 		var state subState
 		if req.Op == "subscribe" {
@@ -300,6 +376,12 @@ func (cn *conn) handle(ctx context.Context, req Request) Response {
 	// ticket is not the bearer token, and any origin may hold one.
 	if auth.Ticketed(cn.r.Context()) {
 		resp.Error = &service.Error{Kind: kindForbidden, Message: "a ticketed connection carries events only (ping, subscribe, unsubscribe); use the bearer token for operations"}
+		return resp
+	}
+	// Every operation runs as the token stands now, on the clued server.
+	ctx, refusal := cn.checkToken(ctx)
+	if refusal != nil {
+		resp.Error = refusal
 		return resp
 	}
 	k := req.Kind
@@ -520,6 +602,10 @@ func (cn *conn) writer(ctx context.Context) {
 	for {
 		select {
 		case v := <-cn.replies:
+			if c, ok := v.(closeAfterReply); ok {
+				cn.endWith(c.reason)
+				return
+			}
 			if !write(v) {
 				return
 			}
@@ -535,6 +621,10 @@ func (cn *conn) writer(ctx context.Context) {
 				return
 			}
 		case v := <-cn.replies:
+			if c, ok := v.(closeAfterReply); ok {
+				cn.endWith(c.reason)
+				return
+			}
 			if !write(v) {
 				return
 			}

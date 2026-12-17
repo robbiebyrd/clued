@@ -1598,6 +1598,22 @@ no `stream.revoked`): a client that needs its topic subscriptions to
 outlive the loss of the socket's own project keeps them on a socket
 without a legacy subscribe.
 
+On the clued server every operation of a socket (a service operation and a
+legacy `subscribe`) runs as its token stands now, not as it stood at the
+upgrade: before it runs, the token is looked up again by its identity (as
+for the event streams) and checked against the socket's project, and the
+result is reused for at most 1 s (or the recheck period when shorter), so
+a busy socket does not look its token up on every frame. A token that is
+gone answers the operation with `{"ok": false, "error": {"kind":
+"unauthorized"}}` and then closes the socket with code 1013 (reason `token
+revoked`); a token no longer allowed the socket's project (or whose
+namespace moved) answers `forbidden` and the socket stays open for its
+topic subscriptions; a check that fails otherwise answers `StorageError`.
+A topic `subscribe` is refused only when the token is gone (its projects
+are checked by the subscription itself, section 7.15); `ping` and
+`unsubscribe` are never checked. `mind-palace serve` has no tokens and
+checks nothing.
+
 A `subscribe` whose params name `topics` is a topic subscription of the
 event protocol instead: `topics`, `types`, `subjects`, `scope` (`project` or
 `account`), `projects` and `since` (`{"epoch", "seq"}` or

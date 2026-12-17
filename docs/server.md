@@ -372,7 +372,9 @@ server's session config to the machine. The routes behind this are in
   request for a project outside the list is `403 forbidden`; `grant` adds
   projects to an existing token without minting a new one.
 - **Revocation.** `revoke` marks the entry; the next request with that token
-  is `401`, and an event stream it opened (WebSocket, SSE, MCP `watch`, in
+  is `401`, an operation on a `/ws` socket it opened answers
+  `unauthorized` and closes the socket (one no longer allowed the socket's
+  project answers `forbidden`), within a second, and an event stream it opened (WebSocket, SSE, MCP `watch`, in
   topic or legacy mode, tickets included, and an MCP session's GET stream) ends within 60 s. A token that
   loses projects loses their events on its open streams within 60 s too
   (`stream.revoked {project}` for each on a topic stream; a legacy stream,
