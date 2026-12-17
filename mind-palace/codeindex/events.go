@@ -31,6 +31,13 @@ const (
 	// ProgressInterval is the least time between two progress events of one
 	// project and layer.
 	ProgressInterval = time.Second
+	// progressSweepAt is the throttle size past which an insert first drops
+	// the entries whose interval has passed.
+	progressSweepAt = 64
+	// maxProgressEntries caps the throttle: past it (a burst of new layers
+	// within one interval) it is cleared, which at worst lets a layer's
+	// next progress out early.
+	maxProgressEntries = 4096
 )
 
 type indexStarted struct {
@@ -103,17 +110,37 @@ func (s *Service) forgetProgress(project string) {
 }
 
 // progressDue reports whether a progress event of project's layer may go
-// out now, and records it when it may.
+// out now, and records it when it may. Branch layer ids change with every
+// commit, so the throttle is kept bounded: once it holds progressSweepAt
+// entries an insert first drops those whose interval has passed, and past
+// maxProgressEntries it is cleared.
 func (s *Service) progressDue(project, layer string) bool {
 	now := s.opts.Now()
 	key := project + "\x00" + layer
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if last, ok := s.progress[key]; ok && now.Sub(last) < ProgressInterval && !now.Before(last) {
+	last, ok := s.progress[key]
+	if ok && throttled(now, last) {
 		return false
+	}
+	if !ok && len(s.progress) >= progressSweepAt {
+		for k, t := range s.progress {
+			if !throttled(now, t) {
+				delete(s.progress, k)
+			}
+		}
+		if len(s.progress) >= maxProgressEntries {
+			clear(s.progress)
+		}
 	}
 	s.progress[key] = now
 	return true
+}
+
+// throttled reports whether a progress event recorded at last still holds
+// the next one back at now (a clock that went back does not).
+func throttled(now, last time.Time) bool {
+	return now.Sub(last) < ProgressInterval && !now.Before(last)
 }
 
 // indexRun is the events of one consumer run (turn): started with the first
