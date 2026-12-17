@@ -700,6 +700,15 @@ func bearer(header string) (raw, problem string) {
 	return raw, ""
 }
 
+// TokenIdentity names the token behind p: its account, its name (unique
+// within the account in the token file) and its TokenID (set by a host
+// whose names are not unique). Two principals with the same identity came
+// from the same token, whatever their projects or expiry; event tickets
+// count per identity and an HTTPS MCP session belongs to one.
+func TokenIdentity(p Principal) string {
+	return p.AccountID + "\x00" + p.Name + "\x00" + p.TokenID
+}
+
 // AllowProject reports whether p may touch the project slug: its list holds
 // "*" or the slug itself.
 func AllowProject(p Principal, slug string) bool {

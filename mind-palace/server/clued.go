@@ -260,7 +260,8 @@ type Clued struct {
 // RequestProject), the service API under httpapi.Prefix, the WebSocket at
 // PathWS and the MCP endpoint at PathMCP. The MCP endpoint serves the plan
 // and story tools plus the session tools that need no local disk
-// (sessionmcp.Tools.Subset), scoped to the principal's account. The
+// (sessionmcp.Tools.Subset), scoped to the principal's account; each MCP
+// session belongs to the token that started it (bindMCPSessions). The
 // WebSocket's topic mode delivers from Events; GET PathWS and GET
 // /api/v1/events may present a ticket (?ticket=) instead of the bearer
 // header, and are then bound to the ticket's principal and project (see
@@ -336,8 +337,10 @@ func NewClued(opts CluedOptions) *Clued {
 	routes.protected(protected)
 	protected.Handle(httpapi.Prefix+"/", scoped)
 	protected.Handle(PathWS, scoped)
-	protected.Handle(PathMCP, scoped)
-	protected.Handle(PathMCP+"/", scoped)
+	// An MCP session belongs to the token that started it (bindMCPSessions).
+	mcpBound := bindMCPSessions(scoped)
+	protected.Handle(PathMCP, mcpBound)
+	protected.Handle(PathMCP+"/", mcpBound)
 	protected.Handle(sessionapi.Prefix+"/", sessionapi.Handler(opts.Sessions, sessionapi.Options{
 		Account: func(r *http.Request) (string, bool) {
 			p, ok := auth.FromContext(r.Context())
