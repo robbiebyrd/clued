@@ -576,6 +576,92 @@ func TestOwnership(t *testing.T) {
 	}
 }
 
+// TestGitHubWorktreeIsNotWritable covers the rule that only the GitHub sync
+// (in process, through code.Store) writes a GitHub-backed worktree: every
+// route that names a worktree refuses a gh_ id with 403 forbidden before
+// BeforeWrite and the store see it, whether the worktree exists (even when
+// the sync stamped it with the caller's account) or not, while the same
+// caller's client worktree still works.
+func TestGitHubWorktreeIsNotWritable(t *testing.T) {
+	const gh = "gh_123456789"
+	st := newStores()
+	var before int
+	ts := newServer(t, st, codeapi.Options{
+		GitHubBacked: func(context.Context, string) bool { return true },
+		BeforeWrite: func(ctx context.Context, _ string, _ int64) error {
+			if codeapi.Operation(ctx) != codeapi.OpBlob && codeapi.Operation(ctx) != codeapi.OpManifest {
+				before++
+			}
+			return nil
+		},
+	})
+	mem := st.get(project)
+	ctx := t.Context()
+	call(t, ts.URL, tokenAlice, "PUT", codePath("blobs/"+sha("a")), "a")
+
+	routes := []struct {
+		name, method, path string
+		body               any
+	}{
+		{"put worktree", "PUT", "worktrees/" + gh, worktreeBody()},
+		{"commit", "POST", "worktrees/" + gh + "/changes", changeBody(cleanEntry("a.go", "a"))},
+		{"touch session", "PUT", "worktrees/" + gh + "/sessions/s1", map[string]any{"ended": true}},
+		{"remove worktree", "DELETE", "worktrees/" + gh, nil},
+	}
+	refused := func(state string) {
+		t.Helper()
+		for _, r := range routes {
+			status, env := call(t, ts.URL, tokenAlice, r.method, codePath(r.path), r.body)
+			expect(t, state+": "+r.name, status, env, 403, "forbidden")
+			if !strings.Contains(env.Error.Message, "GitHub") {
+				t.Fatalf("%s: %s: message %q does not say why", state, r.name, env.Error.Message)
+			}
+		}
+	}
+
+	// No such worktree yet: a client cannot squat the repository's id.
+	refused("unknown")
+	if ws, _ := mem.Worktrees(ctx); len(ws) != 0 {
+		t.Fatalf("worktrees after refused writes: %#v", ws)
+	}
+
+	// The sync created it, stamped with alice's account (the claim's
+	// owner): alice's token still cannot write it.
+	synced := code.Worktree{ID: gh, Owner: "acct-alice", Source: code.SourceGitHub, Host: "github.com", Origin: "https://github.com/org/repo", DefaultBranch: "main"}
+	if err := mem.PutWorktree(ctx, synced); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mem.Commit(ctx, code.Change{Owner: "acct-alice", Worktree: gh, Ref: "main", Head: oid1, Upserts: []code.Entry{{Path: "a.go", SHA256: sha("a"), Size: 1, GitOID: oid1}}}); err != nil {
+		t.Fatal(err)
+	}
+	refused("synced")
+	ws, _ := mem.Worktrees(ctx)
+	if len(ws) != 1 || ws[0].Root != "" || ws[0].Removed || len(ws[0].Sessions) != 0 || len(ws[0].Refs) != 1 {
+		t.Fatalf("the sync's worktree changed: %#v", ws)
+	}
+	if cs, _ := mem.Changes(ctx, 0, 10); len(cs) != 1 {
+		t.Fatalf("changes %#v", cs)
+	}
+	if before != 0 {
+		t.Fatalf("BeforeWrite ran %d times for refused writes", before)
+	}
+
+	// The manifest and blob routes name no worktree, and their bodies
+	// cannot carry one.
+	status, env := call(t, ts.URL, tokenAlice, "POST", codePath("manifest"), map[string]any{"shas": []string{sha("a")}, "worktree": gh})
+	expect(t, "manifest naming a worktree", status, env, 400, "invalid")
+
+	// The caller's own client worktree is unaffected.
+	status, env = call(t, ts.URL, tokenAlice, "PUT", codePath("worktrees/"+wt1), worktreeBody())
+	expect(t, "client put worktree", status, env, 200, "")
+	status, env = call(t, ts.URL, tokenAlice, "POST", codePath("worktrees/"+wt1+"/changes"), changeBody(cleanEntry("a.go", "a")))
+	expect(t, "client commit", status, env, 200, "")
+	status, env = call(t, ts.URL, tokenAlice, "PUT", codePath("worktrees/"+wt1+"/sessions/s1"), map[string]any{"ended": false})
+	expect(t, "client touch session", status, env, 200, "")
+	status, env = call(t, ts.URL, tokenAlice, "DELETE", codePath("worktrees/"+wt1), nil)
+	expect(t, "client remove", status, env, 200, "")
+}
+
 func TestStampedFieldsAreRefused(t *testing.T) {
 	st := newStores()
 	ts := newServer(t, st, codeapi.Options{})
@@ -679,7 +765,7 @@ func TestValidation(t *testing.T) {
 		expect(t, "worktree id "+id, status, env, 400, "invalid")
 	}
 	status, env = call(t, ts.URL, tokenAlice, "PUT", codePath("worktrees/gh_123456789"), worktreeBody())
-	expect(t, "github worktree id", status, env, 200, "")
+	expect(t, "github worktree id", status, env, 403, "forbidden")
 	for name, edit := range map[string]func(map[string]any){
 		"bad ref":            func(b map[string]any) { b["ref"] = "a b" },
 		"bad default branch": func(b map[string]any) { b["default_branch"] = "-x" },
@@ -972,8 +1058,12 @@ func TestConformanceOverHTTP(t *testing.T) {
 
 // httpWriter is the write side of code.Store over the transport, just
 // enough for the conformance suite (code/remotecode is the real client).
+//
+// The writes of a GitHub-backed worktree (gh_<id>) go to the server-side
+// store, as the GitHub sync makes them in process: the transport refuses
+// them (TestGitHubWorktreeIsNotWritable).
 type httpWriter struct {
-	code.Store // the server-side store: reads, and the writes with no route (RemoveRef, AppendEvents)
+	code.Store // the server-side store: reads, the writes with no route (RemoveRef, AppendEvents) and those of gh_ worktrees
 	t          *testing.T
 	base       string
 }
@@ -1034,6 +1124,9 @@ func (h *httpWriter) PutBlob(ctx context.Context, b code.Blob) error {
 }
 
 func (h *httpWriter) PutWorktree(ctx context.Context, w code.Worktree) error {
+	if code.IsGitHubWorktreeID(w.ID) {
+		return h.Store.PutWorktree(ctx, w)
+	}
 	body := codeapi.WorktreeBody{Root: w.Root, Host: w.Host, Origin: w.Origin, DefaultBranch: w.DefaultBranch}
 	if len(w.Refs) > 0 {
 		body.Ref = w.Refs[0]
@@ -1042,6 +1135,9 @@ func (h *httpWriter) PutWorktree(ctx context.Context, w code.Worktree) error {
 }
 
 func (h *httpWriter) Commit(ctx context.Context, c code.Change) (int64, error) {
+	if code.IsGitHubWorktreeID(c.Worktree) {
+		return h.Store.Commit(ctx, c)
+	}
 	// JSON cannot carry invalid UTF-8 (it would arrive as U+FFFD), so the
 	// client refuses such a path itself, as remotecode does.
 	for _, e := range c.Upserts {
@@ -1064,9 +1160,15 @@ func (h *httpWriter) Commit(ctx context.Context, c code.Change) (int64, error) {
 }
 
 func (h *httpWriter) RemoveWorktree(ctx context.Context, id string) error {
+	if code.IsGitHubWorktreeID(id) {
+		return h.Store.RemoveWorktree(ctx, id)
+	}
 	return h.do(ctx, "DELETE", "worktrees/"+url.PathEscape(id), nil, nil)
 }
 
 func (h *httpWriter) TouchSession(ctx context.Context, worktree, sessionID string, ended bool) error {
+	if code.IsGitHubWorktreeID(worktree) {
+		return h.Store.TouchSession(ctx, worktree, sessionID, ended)
+	}
 	return h.doJSON(ctx, "PUT", "worktrees/"+url.PathEscape(worktree)+"/sessions/"+url.PathEscape(sessionID), codeapi.SessionBody{Ended: ended}, nil)
 }

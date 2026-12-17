@@ -155,10 +155,26 @@ entry is clean and pushed (`dirty: false`, `unpushed: false`) with GitHub's
 blob id as `git_oid`, each change has `head = upstream = <commit>`,
 `ahead = 0` and no session.
 
+Only the GitHub sync writes a GitHub-backed worktree: it writes the code
+store in process, never through the clued server's code API, and that API
+refuses every write naming a `gh_` id (403 `forbidden`; PROTOCOL.md section
+7.12) to every token, the claiming user's own included. A client can therefore neither claim a repository's id before the
+App is installed nor write files, refs or sessions into the shared worktree;
+clients write only their own `wt_` checkouts. Reads (the code graph tools)
+are unchanged. A `gh_` worktree a client created before the API refused
+such ids (its source is not `github`) is never adopted: on its first run
+the sync drops its trees and refs (logging a warning) and imports every
+branch in full, and a head is only ever recovered from the sync's own
+commits, which carry no owner. Only the trees of a worktree with a `gh_` id
+and source `github` vouch for content by git blob id, and only such a
+worktree's events are shared with the project.
+
 - **A push** to a synced branch whose `before` is the stored head is
   applied from `compare/{before}...{after}`: changed files are upserted,
   removed ones deleted, a rename is a delete plus an upsert. Blobs the
-  project already holds (by git blob id) are not fetched again.
+  GitHub-backed worktree already holds (by git blob id) are not fetched
+  again; a client checkout's entries never stand in for GitHub's content,
+  since a client chooses both an entry's git blob id and its bytes.
 - **A full import** of the branch at `after` replaces the branch's tree
   instead when the push is forced, creates the branch, does not start at
   the stored head (a lost or out-of-order delivery), or the comparison is

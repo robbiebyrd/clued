@@ -1836,8 +1836,8 @@ its input, asks the embedding server's `BeforeCodeWrite` (every route but
   limit). `{sha256}` and every hash are 64 lowercase hex characters;
   `head`, `upstream` and `git_oid` are empty or a git object id of 40 or 64
   lowercase hex characters (SHA-1 or SHA-256 repositories); `{id}` is `wt_`
-  and 16 lowercase hex characters (a client's checkout) or `gh_` and a
-  GitHub repository id; `ref` and `default_branch` are a branch name git
+  and 16 lowercase hex characters (a client's checkout; a `gh_` id is
+  refused, see **GitHub-backed worktrees** below); `ref` and `default_branch` are a branch name git
   accepts (`git check-ref-format --branch`) or `detached@<7 to 64 hex>`, at
   most 1,024 bytes; a path is non-empty, at most 1,024 bytes of UTF-8, with
   no NUL or backslash, slash-separated, already clean and local (no `..`,
@@ -1865,6 +1865,21 @@ its input, asks the embedding server's `BeforeCodeWrite` (every route but
   `changes`, `sessions/…` and `DELETE` on an unknown worktree are 404
   `not_found` too; the client registers it with `PUT worktrees/{id}` and
   retries.
+- **GitHub-backed worktrees are not writable here.** A worktree id `gh_`
+  and a GitHub repository id (no leading zero, at most 19 digits) names the
+  project's GitHub-backed worktree, which only the GitHub sync (`ghsync`,
+  [docs/github-app.md](docs/github-app.md)) writes, through the code store
+  in process and never through this transport. `PUT worktrees/{id}`, `POST
+  worktrees/{id}/changes`, `PUT worktrees/{id}/sessions/{session_id}` and
+  `DELETE worktrees/{id}` answer such an id 403 `forbidden` ("worktree
+  gh_<id> is GitHub-backed: only the GitHub sync writes it"), whether the
+  worktree exists or not and whatever account it is stamped with, before
+  the body is read and before `BeforeCodeWrite` runs; a malformed `gh_` id
+  is 400 `invalid` like any other. `manifest` and `blobs/{sha256}` name no
+  worktree. `code/remotecode` refuses such a write itself, without a
+  request (`code.ErrGitHubWorktree` and `remotecode.ErrForbidden`), and
+  code sync only ever names `wt_` worktrees. The graph read routes (section
+  7.14) still answer over the GitHub-backed worktree.
 - **`PUT blobs/{sha256}`** verifies that the bytes hash to `{sha256}` (400
   `invalid`, "the content hashes to …"); more than `maxFileBytes` (by
   `Content-Length` or as read) is 413 `too_large`. A blob is stored once per
@@ -2380,13 +2395,17 @@ reads them).
 
 **`code` and `github` topics** (the clued server's `code.Store` decorator,
 `code/codeevents`, applied to every store `CluedOptions.Code` opens, with
-`cluedproject` the request's project slug). A worktree with an owner is
-private to it whatever its id; an ownerless worktree that is not GitHub-backed
-publishes nothing.
+`cluedproject` the request's project slug). A GitHub-backed worktree (a
+`gh_` id and source `github`, which only the GitHub sync writes) is shared
+with the project whoever it is stamped with (the sync stamps the claiming
+account); any other worktree is private to its owner whatever its id (a
+`gh_` worktree without source `github` included); an ownerless worktree
+that is not GitHub-backed publishes nothing. A commit to a `gh_` worktree
+is routed by the stored worktree, not by the change's owner.
 
 | Type | When | `data` | Visible to |
 |---|---|---|---|
-| `code.committed` | `Commit` | `worktree`, `ref`, `seq`, `session_id`, `upserts`, `deletes`, `full`, `paths` (repository-relative, at most 100), `truncated` | the worktree's owner; a GitHub-backed worktree's commit (`gh_` id, no owner) is shared with the project and carries counts only (no `paths`, no `session_id`) |
+| `code.committed` | `Commit` | `worktree`, `ref`, `seq`, `session_id`, `upserts`, `deletes`, `full`, `paths` (repository-relative, at most 100), `truncated` | the worktree's owner; a GitHub-backed worktree's commit (`gh_` id and source `github`, whatever its owner) is shared with the project and carries counts only (no `paths`, no `session_id`) |
 | `code.worktree_updated` | `PutWorktree` | `worktree`, `source`, `default_branch`, `refs` | the owner (shared for a GitHub-backed worktree) |
 | `code.worktree_removed` | `RemoveWorktree` | `worktree` | the owner (shared for a GitHub-backed worktree) |
 | `code.ref_removed` | `RemoveRef` | `worktree`, `ref` | the owner (shared for a GitHub-backed worktree) |
