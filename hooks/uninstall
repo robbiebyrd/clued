@@ -11,7 +11,9 @@
 #          (<data dir>/catchup/, <data dir>/codesync/) and its log (<data dir>/relay.log),
 #          the context cache (<data dir>/context/), clued's entries in settings.json
 #          (a settings mirror) and the hook launcher (bin/clued-hook,
-#          plugin-root), the listener older clued versions installed into
+#          plugin-root), Claude Code's telemetry settings that point at the
+#          daemon and the OTLP receiver's certificate (<data dir>/otlp-tls),
+#          the listener older clued versions installed into
 #          claude-remember (hooks/remove-remember-listener) and the memory
 #          run state, even with --keep-config
 # macOS:   unloads and removes ~/Library/LaunchAgents/org.mongodb.mongod.plist
@@ -216,6 +218,16 @@ if command -v jq &>/dev/null && [[ -f "$SETTINGS" ]]; then
   else
     rm -f "$TMP"
   fi
+fi
+# --- Claude Code's telemetry: its settings pointing at the daemon, and the receiver's certificate ---
+# The env otlp-settings --on wrote (the HTTPS endpoint, the CA variables
+# naming clued's CA, or an old endpoint at the daemon's plain port) goes,
+# and so does the certificate folder, even with --keep-config: the next
+# daemon makes a new one.
+"${PLUGIN_ROOT}/hooks/otlp-settings" --off || true
+if [[ -d "${DATA_DIR}/otlp-tls" ]]; then
+  rm -rf "${DATA_DIR}/otlp-tls"
+  echo "clued: removed the OTLP receiver's certificate and CA"
 fi
 # The hook launcher register-hooks wrote under the plugin data dir.
 for d in "$DATA_DIR" ${CLAUDE_PLUGIN_DATA:+"$CLAUDE_PLUGIN_DATA"}; do

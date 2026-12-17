@@ -22,6 +22,10 @@
 #   register-hooks --plugin     remove the settings mirror again
 #   --quiet                     print nothing
 #
+# Claude Code's telemetry: an OTLP endpoint in settings.json's env at the
+# daemon's plain port, which reaches whoever holds that port while the
+# daemon is down, is moved to the daemon's HTTPS receiver (hooks/otlp-settings).
+#
 # Every run writes the launcher ${CLAUDE_PLUGIN_DATA:-~/.claude/plugins/data/clued}/bin/clued-hook
 # and ../plugin-root next to it (this plugin root). Settings entries, and
 # the status line, call the launcher rather than a plugin-root path, so a
@@ -143,3 +147,8 @@ if [[ "$MODE" == settings ]]; then
 else
   say "clued: hooks are registered by the plugin (hooks/hooks.json); no clued hook in $SETTINGS"
 fi
+
+# A stale telemetry endpoint at the daemon's plain port moves to HTTPS.
+OTLP_ARGS=(--keep)
+(( QUIET )) && OTLP_ARGS+=(--quiet)
+"${PLUGIN_ROOT}/hooks/otlp-settings" "${OTLP_ARGS[@]}" || true
