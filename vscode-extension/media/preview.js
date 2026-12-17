@@ -39,7 +39,8 @@
   // escaped; the CSP allows no inline script or handler in it.
   window.addEventListener('message', (event) => {
     const m = event.data;
-    if (m && m.type === 'checkboxFailed' && typeof m.index === 'number') {
+    // checkboxFailed puts a box back; checkboxSaved confirms it. Both enable it again.
+    if (m && (m.type === 'checkboxFailed' || m.type === 'checkboxSaved') && typeof m.index === 'number') {
       const box = document.querySelector('input[data-checkbox="' + m.index + '"]');
       if (box) {
         box.checked = m.checked === true;
@@ -52,10 +53,20 @@
     if (!root) return;
     const samePage = document.title === m.title;
     root.innerHTML = m.body;
+    markNotApplicable();
     document.title = m.title;
     if (!samePage) window.scrollTo(0, 0);
     vscode.setState({ page: m.title, scrollY: window.scrollY });
   });
+
+  // A [~] item is neither ticked nor open: shown half-ticked. HTML has no
+  // attribute for that, only the property.
+  function markNotApplicable() {
+    document.querySelectorAll('input.task.na').forEach((box) => {
+      box.indeterminate = true;
+    });
+  }
+  markNotApplicable();
 
   // Keep the scroll position across reloads of the same document.
   const state = vscode.getState() || {};

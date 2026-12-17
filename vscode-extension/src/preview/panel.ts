@@ -9,6 +9,7 @@ import type { Kind, KindConfig } from '../model/types';
 import { isFile, resolveFile } from '../view/files';
 import { buildHeader, parseFullDoc, type FullDoc, type Lookup } from './header';
 import { resolveImage, resolveLink, type LinkContext } from './links';
+import { scanCheckboxes } from './checkboxes';
 import { messageBody, pageBody, pageTitle, shell, type PageAssets } from './page';
 import { stripFrontMatter } from './source';
 
@@ -51,6 +52,8 @@ export class PreviewPanel implements vscode.Disposable {
    * click never acts on a stale file or a page still loading.
    */
   private checkable: Shown | undefined;
+  /** How many checkboxes the checkable page's document has: sent with a click as a guard. */
+  private checkboxCount = 0;
   /**
    * The checkbox saves, one after the other: each rewrites the whole
    * document, so two at once could lose one of the ticks.
@@ -191,6 +194,7 @@ export class PreviewPanel implements vscode.Disposable {
       return undefined;
     };
     this.setPage(panel, pageTitle(header), pageBody(header, doc.content, { image, loading, checkboxes }), checkboxes ? this.shown : undefined);
+    if (checkboxes) this.checkboxCount = scanCheckboxes(doc.content).length;
   }
 
   /**
@@ -274,23 +278,45 @@ export class PreviewPanel implements vscode.Disposable {
     const panel = this.panel;
     const shown = this.shown;
     const ds = this.c.ds;
-    const putBack = () => void panel?.webview.postMessage({ type: 'checkboxFailed', index, checked: !checked });
+    // Only to the page the click came from: another document may be shown by the time a save answers.
+    const stillShown = () => this.panel === panel && this.shown?.kind === shown?.kind && this.shown?.id === shown?.id;
+    const putBack = () => {
+      if (stillShown()) void panel?.webview.postMessage({ type: 'checkboxFailed', index, checked: !checked });
+    };
     if (!panel || !shown || this.checkable !== shown || !ds || !vscode.workspace.isTrusted) {
       putBack();
       return;
     }
-    const save = this.saving.then(() => this.writeCheckbox(ds, shown, index, checked, text, putBack));
+    const count = this.checkboxCount;
+    const saved = () => {
+      if (stillShown()) void panel.webview.postMessage({ type: 'checkboxSaved', index, checked });
+    };
+    const save = this.saving.then(() => this.writeCheckbox(ds, shown, index, checked, text, count, putBack, saved));
     this.saving = save.catch(() => undefined);
     await save;
   }
 
-  private async writeCheckbox(ds: DataSource, shown: Shown, index: number, checked: boolean, text: string, putBack: () => void): Promise<void> {
+  private async writeCheckbox(
+    ds: DataSource,
+    shown: Shown,
+    index: number,
+    checked: boolean,
+    text: string,
+    count: number,
+    putBack: () => void,
+    saved: () => void,
+  ): Promise<void> {
     try {
-      await ds.setCheckbox(shown.kind, shown.id, index, checked ? 'done' : 'open', text);
+      await ds.setCheckbox(shown.kind, shown.id, index, checked ? 'done' : 'open', text, count);
     } catch (e) {
       putBack();
       if (e instanceof CliError && e.kind === 'Conflict') {
         void vscode.window.showErrorMessage('This checkbox changed since the page was shown; the page has been reloaded.');
+        await this.reload();
+        return;
+      }
+      if (e instanceof CliError && e.kind === 'UnknownCheckbox') {
+        void vscode.window.showErrorMessage('This checkbox is no longer in the document; the page has been reloaded.');
         await this.reload();
         return;
       }
@@ -300,6 +326,8 @@ export class PreviewPanel implements vscode.Disposable {
       void vscode.window.showErrorMessage(`Could not save the checkbox: ${message}`);
       return;
     }
+    // Enabled again at once: the reload replaces the page, but if it fails the box is not left stuck.
+    saved();
     await this.reload();
     this.c.refresher.request();
   }

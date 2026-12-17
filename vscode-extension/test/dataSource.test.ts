@@ -65,10 +65,10 @@ describe('CliDataSource', () => {
     expect(f.calls.flatMap((c) => c.args)).not.toContain('--force');
   });
 
-  it("setCheckbox passes the index, state and --text=", async () => {
+  it("setCheckbox passes the index, state, --text= and --count=", async () => {
     const f = fake({ stdout: '{"ok":true,"result":{}}' });
-    await new CliDataSource('/bin/mp', '/repo', f.runner).setCheckbox('story', '0130-9ob', 2, 'open', '--not a flag "x"');
-    expect(f.calls[0]?.args).toEqual(['story', 'set-checkbox', '0130-9ob', '2', 'open', '--text=--not a flag "x"', '--compact']);
+    await new CliDataSource('/bin/mp', '/repo', f.runner).setCheckbox('story', '0130-9ob', 2, 'open', '--not a flag "x"', 7);
+    expect(f.calls[0]?.args).toEqual(['story', 'set-checkbox', '0130-9ob', '2', 'open', '--text=--not a flag "x"', '--count=7', '--compact']);
   });
 
   it("exit 4 with an ok:false envelope raises the envelope's kind and message", async () => {

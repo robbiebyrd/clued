@@ -150,7 +150,7 @@ every operation of every kind with its JSON Schema; `mind-palace call <op>
 | Links | `addPlanLink`, `removePlanLink`, `addStoryLink`, `removeStoryLink`, `dependencies`, `addSpec`, `removeSpec`, `setWebLink`, `removeWebLink`, `setRepo`, `clearRepo`; stories: `setPlanSections`, `addFile`, `removeFile` |
 | Progress | `getProgress`, `setProgress`, `removeProgress`; plans: `addProgressStory`, `removeProgressStory` |
 | Criteria and work log (stories) | `getCriteria`, `setCriterion`, `addCriterion`, `removeCriterion`, `appendWorkLog` |
-| Checkboxes | `setCheckbox`: any `[ ]`/`[x]`/`[~]` item of the content by its 1-based index, guarded by its text (`Conflict` when it changed) |
+| Checkboxes | `setCheckbox`: any `[ ]`/`[x]`/`[~]` item of the content by its 1-based index, guarded by its text and the checkbox count (`Conflict` when either changed) |
 | Storage | `sync`, `getConfig`, `getSchema` |
 
 An identifier is a document id (`0002-a3f`) or the path to its file. Plans and

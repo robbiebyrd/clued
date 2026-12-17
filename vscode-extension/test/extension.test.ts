@@ -39,6 +39,7 @@ case "$1 $2" in
   "story set-checkbox") case "$4" in
       1) [ -f '${root}/slowbox' ] && { sleep 0.3; echo "saved $4" >> '${log}'; }; echo '{"ok":true,"result":{}}' ;;
       4) exit 2 ;;
+      5) echo '{"ok":false,"error":{"kind":"UnknownCheckbox","message":"story 0130-9ob has no checkbox 5 (3 in all)"}}'; exit 16 ;;
       2) echo '{"ok":false,"error":{"kind":"Conflict","message":"story 0130-9ob: checkbox 2 now reads \\"Other\\""}}'; exit 9 ;;
       *) echo "boom for checkbox $4" >&2; exit 1 ;;
     esac ;;
@@ -373,12 +374,14 @@ describe('extension', () => {
         const renders = panel.webview.posted.length;
         await panel.send({ type: 'checkbox', index: 1, checked: false, text: 'One' });
         await new Promise((r) => setTimeout(r, 600));
-        expect(calls()).toContain('story set-checkbox 0130-9ob 1 open --text=One --compact');
+        expect(calls()).toContain('story set-checkbox 0130-9ob 1 open --text=One --count=3 --compact');
         expect(calls()).toContain('story get 0130-9ob --compact');
         expect(calls()).toContain('story list --compact');
         // The page is rendered again even when the body reads the same, so the box is enabled again.
         expect(panel.webview.posted.slice(renders).some((m) => m.type === 'render')).toBe(true);
         expect(failed(panel)).toEqual([]);
+        // The box is enabled again at once, so a reload that fails cannot leave it stuck.
+        expect(panel.webview.posted.filter((m) => m.type === 'checkboxSaved')).toEqual([{ type: 'checkboxSaved', index: 1, checked: false }]);
         expect(stub.errors).toEqual([]);
         ctx.subscriptions.forEach((s) => s.dispose());
       });
@@ -405,6 +408,24 @@ describe('extension', () => {
         ctx.subscriptions.forEach((s) => s.dispose());
       });
 
+      it('the answer to a click is not sent to another document shown meanwhile', async () => {
+        const ctx = await start();
+        await stub.commands.get('clued.open')!(row('clued.stories', '0130-9ob'));
+        const panel = stub.panels[0]!;
+        writeFileSync(join(root, 'slowbox'), '');
+        try {
+          const saving = panel.send({ type: 'checkbox', index: 1, checked: false, text: 'One' });
+          await new Promise((r) => setTimeout(r, 100));
+          await stub.commands.get('clued.open')!(row('clued.stories', '0201-dep'));
+          await saving;
+        } finally {
+          rmSync(join(root, 'slowbox'), { force: true });
+        }
+        expect(panel.webview.posted.filter((m) => m.type === 'checkboxSaved' || m.type === 'checkboxFailed')).toEqual([]);
+        expect(panel.title).toContain('0201-dep');
+        ctx.subscriptions.forEach((s) => s.dispose());
+      });
+
       it('a mind-palace without set-checkbox says to update clued', async () => {
         const ctx = await start();
         await stub.commands.get('clued.open')!(row('clued.stories', '0130-9ob'));
@@ -420,9 +441,23 @@ describe('extension', () => {
         await stub.commands.get('clued.open')!(row('clued.stories', '0130-9ob'));
         const panel = stub.panels[0]!;
         await panel.send({ type: 'checkbox', index: 3, checked: true, text: 'Three' });
-        expect(calls()).toContain('story set-checkbox 0130-9ob 3 done --text=Three --compact');
+        expect(calls()).toContain('story set-checkbox 0130-9ob 3 done --text=Three --count=3 --compact');
         expect(failed(panel)).toEqual([{ type: 'checkboxFailed', index: 3, checked: false }]);
         expect(stub.errors).toEqual(['Could not save the checkbox: boom for checkbox 3']);
+        ctx.subscriptions.forEach((s) => s.dispose());
+      });
+
+      it('a checkbox no longer in the document reloads the page', async () => {
+        const ctx = await start();
+        await stub.commands.get('clued.open')!(row('clued.stories', '0130-9ob'));
+        const panel = stub.panels[0]!;
+        writeFileSync(log, '');
+        const renders = panel.webview.posted.length;
+        await panel.send({ type: 'checkbox', index: 5, checked: true, text: 'Five' });
+        expect(failed(panel)).toEqual([{ type: 'checkboxFailed', index: 5, checked: false }]);
+        expect(stub.errors).toEqual(['This checkbox is no longer in the document; the page has been reloaded.']);
+        expect(calls()).toContain('story get 0130-9ob --compact');
+        expect(panel.webview.posted.slice(renders).some((m) => m.type === 'render')).toBe(true);
         ctx.subscriptions.forEach((s) => s.dispose());
       });
 

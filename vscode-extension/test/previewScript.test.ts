@@ -7,6 +7,7 @@ import { runInNewContext } from 'node:vm';
 class FakeElement {
   checked = false;
   disabled = false;
+  indeterminate = false;
   constructor(
     private readonly tag: string,
     private readonly attrs: Record<string, string>,
@@ -38,6 +39,7 @@ function load() {
     addEventListener: on,
     getElementById: (id: string) => (id === 'root' ? root : null),
     querySelector: (sel: string) => boxes.find((b) => sel === `input[data-checkbox="${b.getAttribute('data-checkbox')}"]`) ?? null,
+    querySelectorAll: (sel: string) => (sel === 'input.task.na' ? boxes.filter((b) => b.getAttribute('class') === 'task na') : []),
   };
   const scrolls: number[][] = [];
   const window = {
@@ -121,5 +123,26 @@ describe('media/preview.js', () => {
     expect(box.checked).toBe(false);
     expect(box.disabled).toBe(false);
     receive({ type: 'checkboxFailed', index: 9, checked: true });
+  });
+
+  it('checkboxSaved sets the box and enables it', () => {
+    const { change, receive, boxes } = load();
+    const box = new FakeElement('input', { 'data-checkbox': '1', 'data-text': 'A' });
+    boxes.push(box);
+    box.checked = true;
+    change(box);
+    receive({ type: 'checkboxSaved', index: 1, checked: true });
+    expect(box.checked).toBe(true);
+    expect(box.disabled).toBe(false);
+  });
+
+  it('[~] boxes are indeterminate after a render', () => {
+    const { receive, boxes } = load();
+    const na = new FakeElement('input', { 'data-checkbox': '1', class: 'task na' });
+    const open = new FakeElement('input', { 'data-checkbox': '2', class: 'task' });
+    boxes.push(na, open);
+    receive({ type: 'render', title: 'a · A', body: '<ul></ul>' });
+    expect(na.indeterminate).toBe(true);
+    expect(open.indeterminate).toBe(false);
   });
 });
