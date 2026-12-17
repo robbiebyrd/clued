@@ -48,6 +48,10 @@ const maxRenderTokens = 1 << 20
 type repoChild struct {
 	exe   func() (string, error) // nil is os.Executable
 	grace time.Duration          // 0 is childGrace
+	// started, when set, is told the pid of each child once it is started
+	// (tests: a child killed before it ran any code of its own is still
+	// a child that must not outlive the call).
+	started func(pid int)
 	// slots holds a token per child running, maxChildren at most; it is
 	// shared by a Tools and its subsets.
 	slots chan struct{}
@@ -246,7 +250,13 @@ func (t *Tools) renderChild(ctx context.Context, root string, tpl *ctxtmpl.Templ
 	out := &cappedBuffer{max: maxChars + 1}
 	cmd.Stdout = out
 	cmd.WaitDelay = childWaitDelay
-	err = cmd.Run()
+	err = cmd.Start()
+	if err == nil {
+		if t.child.started != nil {
+			t.child.started(cmd.Process.Pid)
+		}
+		err = cmd.Wait()
+	}
 	switch {
 	case ctx.Err() != nil:
 		return "", ctx.Err()
