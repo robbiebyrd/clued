@@ -169,7 +169,7 @@ func TestRemoteEndToEnd(t *testing.T) {
 			t.Errorf("/mcp does not list %s (tools: %d)", want, len(names))
 		}
 	}
-	for _, absent := range []string{"restore_session", "prime_context"} {
+	for _, absent := range []string{"restore_session", "prime_context", "render_context", "list_context_templates"} {
 		if names[absent] {
 			t.Errorf("/mcp lists %s, which needs the local disk", absent)
 		}

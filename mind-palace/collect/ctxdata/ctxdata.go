@@ -1,0 +1,159 @@
+// Package ctxdata holds the typed values of collected context: what each
+// probe and source returns, and what the report templates render. Every
+// value embeds Meta, which says whether the data is fresh.
+package ctxdata
+
+import "time"
+
+// State says how a value was obtained.
+type State string
+
+const (
+	Fresh       State = "fresh"
+	Unavailable State = "unavailable" // the source could not be read or refreshed; the value holds no data
+	Disabled    State = "disabled"    // the source is switched off
+)
+
+// Meta is embedded in every value.
+type Meta struct {
+	State       State
+	Error       string // short cause: "timeout", "unauthorized", "forbidden", else the error's first line
+	Sentinel    string // the text the prime report prints for this source when it is not fresh
+	CollectedAt time.Time
+}
+
+// Info returns the value's Meta so callers can read or set it through the
+// Value interface.
+func (m *Meta) Info() *Meta { return m }
+
+// Value is any collected value.
+type Value interface{ Info() *Meta }
+
+// Env is the working directory and the account and host it belongs to.
+type Env struct {
+	Meta
+	Cwd, ProjectPath, AccountID, Host string
+	HasAccount, HasHost               bool
+}
+
+// Clued is the plugin's own configuration and health.
+type Clued struct {
+	Meta
+	ConfigPath, Mode, Health, ServerURL string // Mode: "server", "daemon", "none"
+	DaemonPort                          int
+	DisabledEnrichers, EnabledEnrichers []string
+}
+
+// File is one well-known file of the working tree.
+type File struct {
+	Meta
+	Name        string
+	Exists      bool
+	Head        string
+	Lines, More int
+}
+
+// Files is the well-known files plus the counts of plan and story files.
+type Files struct {
+	Meta
+	Items                 []File
+	PlanFiles, StoryFiles int
+}
+
+// Commit is one git commit.
+type Commit struct {
+	Meta
+	SHA, Subject, Author string // SHA abbreviated as git does
+	Time                 time.Time
+}
+
+// Git is the repository's branch state.
+type Git struct {
+	Meta
+	Branch, DefaultBranch, Origin string // Branch "" is a detached HEAD
+	BaseLog, HeadLog              []Commit
+	DiffStat                      string
+}
+
+// Worktree is the working tree's cleanliness.
+type Worktree struct {
+	Meta
+	Clean   bool
+	Changed []string
+}
+
+// PR is the open pull request of the branch. PRState is the pull request's
+// own state; State is the source's.
+type PR struct {
+	Meta
+	Number     int // 0 is no open pull request
+	Title, URL string
+	PRState    string
+	Draft      bool
+}
+
+// Stories is the active stories.
+type Stories struct {
+	Meta
+	Items []DocSummary
+}
+
+// Plans is the active plans and the full content of the top one.
+type Plans struct {
+	Meta
+	Items             []DocSummary
+	TopID, TopContent string
+}
+
+// Session is the most recent captured session of the working directory.
+type Session struct {
+	Meta
+	Found bool
+	SessionSnapshot
+}
+
+// Memory is the memory bundle injected into a session.
+type Memory struct {
+	Meta
+	Items []MemoryNote
+}
+
+// Build is the detected build tool and its commands.
+type Build struct {
+	Meta
+	Text string
+}
+
+// SessionSnapshot is what the SESSION section shows about the most recent
+// captured session of a working directory.
+type SessionSnapshot struct {
+	SessionID   string
+	Model       string    // the model last seen serving it; "" when unknown
+	LiveState   string    // working, waiting or ended; "" when unknown
+	Hotness     string    // hot, warm, cool or cold; "" when unknown
+	StartedAt   time.Time // zero when unknown
+	LastSeen    time.Time // zero when unknown
+	TopCommands []string  // most recent distinct Bash commands, newest first
+}
+
+// MemoryNote is one record of the MEMORY section: a native memory record
+// (session/memory) or a claude-remember record captured before native
+// memory (Legacy).
+type MemoryNote struct {
+	ID        string
+	Kind      string // memory-pinned, memory-handoff, memory-recent, session-summary, …; entry, day, … for legacy records
+	Day       string // YYYY-MM-DD when the record carries one
+	Time      string // HH:MM for a legacy entry
+	Branch    string
+	Text      string
+	Legacy    bool
+	CreatedAt time.Time // when it was captured; zero when unknown
+}
+
+// DocSummary is one line of the STORIES or PLANS section.
+type DocSummary struct {
+	ID     string
+	Type   string
+	Status string
+	Title  string
+}

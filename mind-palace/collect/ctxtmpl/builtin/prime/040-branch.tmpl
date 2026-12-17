@@ -1,0 +1,13 @@
+{{- section "BRANCH"}}
+{{if ne .Worktree.State "fresh"}}{{.Worktree.Sentinel}}
+{{- else if ne .Git.State "fresh"}}{{.Git.Sentinel}}
+{{- else}}{{or .Git.Branch "detached HEAD"}} (
+{{- if .Worktree.Clean}}clean
+{{- else if eq (len .Worktree.Changed) 1}}1 changed file
+{{- else}}{{len .Worktree.Changed}} changed files{{end}})
+{{- if eq .PR.State "fresh"}}
+pr: {{if .PR.Number}}#{{.PR.Number}}: {{.PR.Title}}{{else}}none{{end}}
+{{- else if .PR.Sentinel}}
+pr: {{.PR.Sentinel}}
+{{- end}}
+{{- end}}

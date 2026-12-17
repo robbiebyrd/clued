@@ -232,3 +232,10 @@ func TestCommandExists(t *testing.T) {
 		t.Fatalf("got %q, want empty", got)
 	}
 }
+
+func TestBuildMarkers(t *testing.T) {
+	got := strings.Join(BuildMarkers(), " ")
+	if want := "Cargo.toml package.json go.mod pom.xml build.gradle"; got != want {
+		t.Fatalf("BuildMarkers() = %q, want %q", got, want)
+	}
+}

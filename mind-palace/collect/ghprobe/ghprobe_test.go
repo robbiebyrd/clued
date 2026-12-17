@@ -3,6 +3,9 @@ package ghprobe
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -295,5 +298,63 @@ func TestPRForBranchEmptyBranchIsNoneWithoutRunning(t *testing.T) {
 	}
 	if len(r.calls) != 0 {
 		t.Fatalf("runner was called: %v", r.calls)
+	}
+}
+
+const openPRKey = "pr list --head topic --state open --json number,title,url,state,isDraft"
+
+// exitErr is a real *exec.ExitError with the given code.
+func exitErr(t *testing.T, code int) error {
+	t.Helper()
+	err := exec.Command("sh", "-c", "exit "+strconv.Itoa(code)).Run()
+	if err == nil {
+		t.Fatal("expected an exit error")
+	}
+	return fmt.Errorf("gh: %w", err)
+}
+
+func TestOpenPR(t *testing.T) {
+	r := &scriptRunner{stdout: map[string]string{openPRKey: `[{"number":7,"title":"Add x","url":"https://github.com/o/r/pull/7","state":"OPEN","isDraft":true}]`}}
+	pr, err := Probe{Runner: r}.OpenPR(context.Background(), "topic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pr == nil || pr.Number != 7 || pr.Title != "Add x" || pr.URL != "https://github.com/o/r/pull/7" || pr.PRState != "OPEN" || !pr.Draft {
+		t.Fatalf("pr = %+v", pr)
+	}
+	r = &scriptRunner{stdout: map[string]string{openPRKey: `[]`}}
+	if pr, err := (Probe{Runner: r}).OpenPR(context.Background(), "topic"); pr != nil || err != nil {
+		t.Fatalf("none: %v, %v", pr, err)
+	}
+	if pr, err := (Probe{Runner: r}).OpenPR(context.Background(), ""); pr != nil || err != nil {
+		t.Fatalf("empty branch: %v, %v", pr, err)
+	}
+}
+
+func TestOpenPRNotSetUp(t *testing.T) {
+	missing := &exec.Error{Name: "gh", Err: exec.ErrNotFound}
+	for name, err := range map[string]error{
+		"missing":    missing,
+		"logged out": exitErr(t, 4),
+		"no remote":  errors.New("gh: exit status 1: none of the git remotes configured for this repository point to a known GitHub host"),
+	} {
+		r := &scriptRunner{fallErr: err}
+		if _, got := (Probe{Runner: r}).OpenPR(context.Background(), "topic"); !errors.Is(got, ErrNotSetUp) {
+			t.Errorf("%s: err = %v", name, got)
+		}
+	}
+}
+
+func TestOpenPRFailure(t *testing.T) {
+	for name, err := range map[string]error{
+		"exit 1":   exitErr(t, 1),
+		"deadline": fmt.Errorf("gh: %w", context.DeadlineExceeded),
+		"canceled": fmt.Errorf("gh: %w", context.Canceled),
+	} {
+		r := &scriptRunner{fallErr: err}
+		pr, got := (Probe{Runner: r}).OpenPR(context.Background(), "topic")
+		if got == nil || errors.Is(got, ErrNotSetUp) || pr != nil {
+			t.Errorf("%s: pr = %v, err = %v", name, pr, got)
+		}
 	}
 }

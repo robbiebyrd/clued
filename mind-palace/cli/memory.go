@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxcache"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/service"
 	"github.com/robbiebyrd/clued/mind-palace/session"
@@ -97,6 +98,20 @@ func (a *App) memoryDir() string {
 	return filepath.Join(filepath.Dir(path), "memory")
 }
 
+// memoryChanged marks the memory the context collector cached as stale
+// after a write, and after a delete also drops the cached memory and
+// session from every project's cache file. It is best effort: the write has
+// already happened.
+func (a *App) memoryChanged(deleted bool) {
+	path := a.sess.configPath
+	if path == "" {
+		path = session.DefaultConfigPath()
+	}
+	if err := ctxcache.MemoryChanged(filepath.Dir(absPath(path)), deleted); err != nil {
+		log.Printf("clued: context cache: %v", err)
+	}
+}
+
 // memoryService builds the memory service over the store with the
 // config's limits; built-in and configured redaction always apply.
 func (a *App) memoryService(store session.Store, engine string) *memory.Service {
@@ -150,7 +165,7 @@ func (a *App) withMemory(cmd *cobra.Command, engine string, fn func(ctx context.
 	if err != nil {
 		return a.sessionFail(err)
 	}
-	return fn(cmd.Context(), a.memoryService(store, engine))
+	return fn(cmd.Context(), a.memoryService(memory.Watch(store, a.memoryChanged), engine))
 }
 
 func (a *App) ok(v any) {

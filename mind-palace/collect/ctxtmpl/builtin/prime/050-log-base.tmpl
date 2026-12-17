@@ -1,0 +1,11 @@
+{{- if ne .Git.State "fresh"}}
+{{- section "LOG:base"}}
+{{if eq .Git.State "disabled"}}{{.Git.Sentinel}}{{else}}[FALLBACK: LOG:base]{{end}}
+{{- else if not .Git.DefaultBranch}}
+{{- section "LOG:base"}}
+no default branch
+{{- else}}
+{{- section (print "LOG:" .Git.DefaultBranch)}}
+{{range $i, $c := .Git.BaseLog}}{{if $i}}
+{{end}}{{$c.SHA}} {{$c.Subject}}{{else}}none{{end}}
+{{- end}}

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func requireTool(t *testing.T, name string) {
@@ -223,5 +224,50 @@ func TestCappedTrimsTheLongestSectionsFirst(t *testing.T) {
 	}
 	if tiny := r.Capped(10); len(tiny) != 10 {
 		t.Errorf("Capped(10) = %d bytes", len(tiny))
+	}
+}
+
+func TestCappedNeverCutsACharacter(t *testing.T) {
+	r := Report{Sections: []Section{
+		{Name: "A", Body: "x" + strings.Repeat("é", 60)},
+		{Name: "B", Body: strings.Repeat("日本\n", 10)},
+	}}
+	full := r.String()
+	for n := 1; n <= len(full); n++ {
+		got := r.Capped(n)
+		if len(got) > n || !utf8.ValidString(got) {
+			t.Fatalf("Capped(%d) = %d bytes, valid UTF-8 %v", n, len(got), utf8.ValidString(got))
+		}
+	}
+	// The longest body, A, is halved at byte 60, inside its 30th "é": the
+	// partial character is dropped.
+	want := "=== A ===\nx" + strings.Repeat("é", 29) + "\n" + Trimmed + "\n\n=== B ===\n" + strings.Repeat("日本\n", 10)
+	want = strings.TrimSuffix(want, "\n")
+	if got := r.Capped(len(full) - 1); got != want {
+		t.Errorf("Capped = %q\nwant %q", got, want)
+	}
+}
+
+func TestCutText(t *testing.T) {
+	mark := "\n" + Trimmed
+	cases := []struct {
+		name, in string
+		max      int
+		want     string
+	}{
+		{"fits", "a\nb", 3, "a\nb"},
+		{"no cap", "a\nb", 0, "a\nb"},
+		{"at a line break", "one\ntwo\n" + strings.Repeat("x", 40), 30, "one\ntwo" + mark},
+		{"no room for the marker", "héllo wörld", 2, "h"},
+		{"never a partial character", strings.Repeat("é", 30), 30, strings.Repeat("é", (30-len(mark))/2) + mark},
+	}
+	for _, c := range cases {
+		got := CutText(c.in, c.max)
+		if got != c.want {
+			t.Errorf("%s: CutText = %q, want %q", c.name, got, c.want)
+		}
+		if c.max > 0 && len(got) > c.max || !utf8.ValidString(got) {
+			t.Errorf("%s: %q is longer than %d or not valid UTF-8", c.name, got, c.max)
+		}
 	}
 }

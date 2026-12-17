@@ -1,0 +1,2 @@
+{{- section "MEMORY"}}
+{{if eq .Memory.State "fresh"}}{{memoryBody .Memory.Items}}{{else}}{{.Memory.Sentinel}}{{end}}

@@ -374,9 +374,12 @@ func (s *Service) GetContent(ctx context.Context, identifier string) (string, er
 
 // ListFilter narrows List.
 type ListFilter struct {
-	Type     string `json:"type,omitempty"`
-	Status   string `json:"status,omitempty"`
-	Priority string `json:"priority,omitempty"`
+	Type   string `json:"type,omitempty"`
+	Status string `json:"status,omitempty"`
+	// Statuses keeps documents in any of these statuses, each normalized as
+	// Status is; with Status also set, both apply.
+	Statuses []string `json:"statuses,omitempty"`
+	Priority string   `json:"priority,omitempty"`
 	// Plan keeps documents linked to this plan id (links.plans, any relation).
 	Plan string `json:"plan,omitempty"`
 	// Story keeps documents linked to this story id (links.stories or progress).
@@ -414,6 +417,17 @@ func (s *Service) List(ctx context.Context, f ListFilter) ([]Summary, error) {
 		}
 		f.Status = n
 	}
+	var statuses map[string]bool
+	if len(f.Statuses) > 0 {
+		statuses = map[string]bool{}
+		for _, st := range f.Statuses {
+			n, ok := s.cfg.NormalizeStatus(st)
+			if !ok {
+				return nil, newErr(KindBadRequest, "unknown status %q", st)
+			}
+			statuses[n] = true
+		}
+	}
 	if f.Priority != "" {
 		n, ok := s.cfg.NormalizePriority(f.Priority)
 		if !ok {
@@ -440,7 +454,10 @@ func (s *Service) List(ctx context.Context, f ListFilter) ([]Summary, error) {
 		if f.Status != "" && fm.Status != f.Status {
 			continue
 		}
-		if f.Status == "" && !f.IncludeArchived && fm.Status == "archived" {
+		if statuses != nil && !statuses[fm.Status] {
+			continue
+		}
+		if f.Status == "" && statuses == nil && !f.IncludeArchived && fm.Status == "archived" {
 			continue
 		}
 		if f.Priority != "" && fm.Priority != f.Priority {

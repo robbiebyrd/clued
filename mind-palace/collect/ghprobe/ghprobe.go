@@ -5,17 +5,21 @@
 // Allowed is the gate: only nouns and verbs that read state pass, so a probe
 // can never merge, create, delete, log in or open a browser. Everything that
 // goes wrong (gh missing, not authenticated, offline, a disallowed command)
-// maps to a sentinel from package collect; no probe returns an error.
+// maps to a sentinel from package collect; only OpenPR returns an error.
 package ghprobe
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect"
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
 )
 
 // DefaultTimeout bounds one gh call when the Probe has no Runner: gh talks to
@@ -176,4 +180,60 @@ func (p Probe) PRForBranch(ctx context.Context, branch string) string {
 		return collect.None
 	}
 	return "#" + strconv.Itoa(prs[0].Number) + ": " + prs[0].Title
+}
+
+// ErrNotSetUp is returned by OpenPR when gh cannot answer here: gh is not
+// installed, is logged out, or the repository has no GitHub remote.
+var ErrNotSetUp = errors.New("gh is not set up")
+
+// notSetUp reports whether err says gh cannot work in this directory. A
+// deadline or cancellation never does.
+func notSetUp(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	if errors.Is(err, exec.ErrNotFound) {
+		return true
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 4 { // gh: authentication required
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "none of the git remotes") ||
+		strings.Contains(msg, "no git remotes found")
+}
+
+// OpenPR is the first open pull request whose head is branch, or nil with no
+// error when there is none. An empty branch has none. gh missing, logged out
+// or without a GitHub remote is ErrNotSetUp; any other failure is its own
+// error.
+func (p Probe) OpenPR(ctx context.Context, branch string) (*ctxdata.PR, error) {
+	if branch == "" {
+		return nil, nil
+	}
+	out, err := p.runner().Run(ctx, p.Root, "gh",
+		"pr", "list", "--head", branch, "--state", "open",
+		"--json", "number,title,url,state,isDraft")
+	if err != nil {
+		if notSetUp(err) {
+			return nil, fmt.Errorf("%w: %v", ErrNotSetUp, err)
+		}
+		return nil, err
+	}
+	var prs []struct {
+		Number  int    `json:"number"`
+		Title   string `json:"title"`
+		URL     string `json:"url"`
+		State   string `json:"state"`
+		IsDraft bool   `json:"isDraft"`
+	}
+	if err := json.Unmarshal([]byte(out), &prs); err != nil {
+		return nil, fmt.Errorf("gh pr list: %w", err)
+	}
+	if len(prs) == 0 {
+		return nil, nil
+	}
+	pr := prs[0]
+	return &ctxdata.PR{Number: pr.Number, Title: pr.Title, URL: pr.URL, PRState: pr.State, Draft: pr.IsDraft}, nil
 }

@@ -3,9 +3,11 @@ package gitprobe
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -425,6 +427,35 @@ func TestDiffStat(t *testing.T) {
 	}
 }
 
+func TestLogAndDiffStatRefsAreNotOptions(t *testing.T) {
+	dir := newRepo(t)
+	out := filepath.Join(t.TempDir(), "written")
+	p := Probe{Root: dir}
+	if got := p.Log(context.Background(), "--output="+out, 1); got != "" {
+		t.Errorf("Log of an option = %q", got)
+	}
+	if got := p.DiffStat(context.Background(), "--output="+out); got != "" {
+		t.Errorf("DiffStat of an option = %q", got)
+	}
+	if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a ref read as an option wrote %s: %v", out, err)
+	}
+}
+
+func TestCommitsSinceTagIsNotAnOption(t *testing.T) {
+	dir := newRepo(t)
+	out := t.TempDir()
+	runGit(t, dir, "update-ref", "refs/tags/--output="+filepath.Join(out, "w"), "HEAD")
+	commit(t, dir, "second")
+	got := Probe{Root: dir}.CommitsSinceTag(context.Background())
+	if ents, _ := os.ReadDir(out); len(ents) != 0 {
+		t.Errorf("a tag read as an option wrote %s", ents[0].Name())
+	}
+	if got != "1" {
+		t.Errorf("CommitsSinceTag = %q, want 1", got)
+	}
+}
+
 func TestStatusSummary(t *testing.T) {
 	dir := newRepo(t)
 	p := Probe{Root: dir}
@@ -443,4 +474,381 @@ func TestStatusSummaryOutsideRepo(t *testing.T) {
 	if got := (Probe{Root: t.TempDir()}).StatusSummary(context.Background()); got != "" {
 		t.Fatalf("StatusSummary outside a repo = %q, want empty", got)
 	}
+}
+
+func TestCommits(t *testing.T) {
+	dir := newRepo(t)
+	commit(t, dir, "fix: a | b\tc")
+	commit(t, dir, "third")
+	p := Probe{Root: dir}
+	got, err := p.Commits(context.Background(), "HEAD", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Subject != "third" || got[1].Subject != "fix: a | b\tc" {
+		t.Fatalf("commits = %+v", got)
+	}
+	if got[0].Author != "t" || got[0].SHA == "" || got[0].Time.IsZero() {
+		t.Fatalf("fields = %+v", got[0])
+	}
+}
+
+func TestCommitsNoCommitsYet(t *testing.T) {
+	requireGit(t)
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q", "-b", "main")
+	got, err := Probe{Root: dir}.Commits(context.Background(), "HEAD", 5)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("got %v, %v; want none and no error", got, err)
+	}
+}
+
+func TestCommitsUnknownRef(t *testing.T) {
+	dir := newRepo(t)
+	_, err := Probe{Root: dir}.Commits(context.Background(), "nosuchbranch", 5)
+	if err == nil || errors.Is(err, ErrNotRepo) {
+		t.Fatalf("err = %v, want a failure that is not ErrNotRepo", err)
+	}
+}
+
+func TestChanged(t *testing.T) {
+	dir := newRepo(t)
+	writeFile(t, dir, "old name.txt", "x\n")
+	runGit(t, dir, "add", ".")
+	commit(t, dir, "add")
+	runGit(t, dir, "mv", "old name.txt", "new name.txt")
+	writeFile(t, dir, "README.md", "changed\n")
+	writeFile(t, dir, "spaced file.txt", "u\n")
+	got, err := Probe{Root: dir}.Changed(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"README.md": true, "new name.txt": true, "spaced file.txt": true}
+	if len(got) != len(want) {
+		t.Fatalf("changed = %q", got)
+	}
+	for _, g := range got {
+		if !want[g] {
+			t.Fatalf("changed = %q", got)
+		}
+	}
+}
+
+func TestChangedClean(t *testing.T) {
+	got, err := Probe{Root: newRepo(t)}.Changed(context.Background())
+	if err != nil || len(got) != 0 {
+		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+func TestDiffStatAgainst(t *testing.T) {
+	dir := newRepo(t)
+	runGit(t, dir, "checkout", "-q", "-b", "topic")
+	writeFile(t, dir, "b.txt", "b\n")
+	runGit(t, dir, "add", ".")
+	commit(t, dir, "b")
+	p := Probe{Root: dir}
+	out, err := p.DiffStatAgainst(context.Background(), "main")
+	if err != nil || !strings.Contains(out, "b.txt") {
+		t.Fatalf("out = %q, err = %v", out, err)
+	}
+	if _, err := p.DiffStatAgainst(context.Background(), "nosuch"); err == nil {
+		t.Fatal("unknown base must be an error")
+	}
+}
+
+func TestErrorsAreReported(t *testing.T) {
+	requireGit(t)
+	dir := t.TempDir() // not in a repository
+	p := Probe{Root: dir}
+	ctx := context.Background()
+	if _, err := p.Commits(ctx, "HEAD", 3); !errors.Is(err, ErrNotRepo) {
+		t.Errorf("Commits: %v", err)
+	}
+	if _, err := p.Changed(ctx); !errors.Is(err, ErrNotRepo) {
+		t.Errorf("Changed: %v", err)
+	}
+	if _, err := p.DiffStatAgainst(ctx, "main"); !errors.Is(err, ErrNotRepo) {
+		t.Errorf("DiffStatAgainst: %v", err)
+	}
+
+	repo := Probe{Root: newRepo(t)}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := repo.Commits(cancelled, "HEAD", 3); err == nil || errors.Is(err, ErrNotRepo) {
+		t.Errorf("Commits cancelled: %v", err)
+	}
+	if _, err := repo.Changed(cancelled); err == nil || errors.Is(err, ErrNotRepo) {
+		t.Errorf("Changed cancelled: %v", err)
+	}
+	if _, err := repo.DiffStatAgainst(cancelled, "main"); err == nil || errors.Is(err, ErrNotRepo) {
+		t.Errorf("DiffStatAgainst cancelled: %v", err)
+	}
+	// A cancelled context in a non-repository is still not "not a repository".
+	if _, err := p.Changed(cancelled); err == nil || errors.Is(err, ErrNotRepo) {
+		t.Errorf("Changed cancelled outside repo: %v", err)
+	}
+}
+
+// funcRunner answers each call from a function of its git arguments.
+type funcRunner func(args []string) (string, error)
+
+func (f funcRunner) Run(_ context.Context, _, _ string, args ...string) (string, error) {
+	return f(args)
+}
+
+func exitError(t *testing.T, code int) error {
+	t.Helper()
+	err := exec.Command("sh", "-c", "exit "+strconv.Itoa(code)).Run()
+	if err == nil {
+		t.Fatal("expected an exit error")
+	}
+	return fmt.Errorf("git: %w: fatal", err)
+}
+
+func TestCommitsDeadlineIsNotNoCommits(t *testing.T) {
+	r := funcRunner(func(args []string) (string, error) {
+		if len(args) > 2 && args[2] == "log" {
+			return "", fmt.Errorf("git: %w", context.DeadlineExceeded)
+		}
+		return "", exitError(t, 1)
+	})
+	got, err := Probe{Runner: r}.Commits(context.Background(), "HEAD", 3)
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrNotRepo) || got != nil {
+		t.Fatalf("got %v, %v", got, err)
+	}
+}
+
+func TestNotRepoWithoutEnglishText(t *testing.T) {
+	r := funcRunner(func(args []string) (string, error) {
+		return "", exitError(t, 128) // "fatal: kein Git-Repository"
+	})
+	p := Probe{Runner: r}
+	ctx := context.Background()
+	if _, err := p.Commits(ctx, "HEAD", 3); !errors.Is(err, ErrNotRepo) {
+		t.Errorf("Commits: %v", err)
+	}
+	if _, err := p.Changed(ctx); !errors.Is(err, ErrNotRepo) {
+		t.Errorf("Changed: %v", err)
+	}
+	if _, err := p.DiffStatAgainst(ctx, "main"); !errors.Is(err, ErrNotRepo) {
+		t.Errorf("DiffStatAgainst: %v", err)
+	}
+}
+
+func TestCommitsUnbornHead(t *testing.T) {
+	requireGit(t)
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q", "-b", "main")
+	got, err := Probe{Root: dir}.Commits(context.Background(), "HEAD", 3)
+	if err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("got %#v, %v", got, err)
+	}
+}
+
+func TestRevisionsAreNotOptions(t *testing.T) {
+	dir := newRepo(t)
+	out := filepath.Join(t.TempDir(), "out.txt")
+	p := Probe{Root: dir}
+	if _, err := p.DiffStatAgainst(context.Background(), "--output="+out); err == nil {
+		t.Error("DiffStatAgainst accepted an option as base")
+	}
+	if _, err := p.Commits(context.Background(), "--output="+out, 3); err == nil {
+		t.Error("Commits accepted an option as ref")
+	}
+	if _, err := os.Stat(out); err == nil {
+		t.Fatal("an option written as a revision created a file")
+	}
+}
+
+type errRunner struct{ err error }
+
+func (r errRunner) Run(context.Context, string, string, ...string) (string, error) {
+	return "", r.err
+}
+
+func TestHasBranch(t *testing.T) {
+	dir := newRepo(t)
+	p := Probe{Root: dir}
+	if ok, err := p.HasBranch(context.Background(), "main"); err != nil || !ok {
+		t.Fatalf("main: %v %v", ok, err)
+	}
+	if ok, err := p.HasBranch(context.Background(), "nope"); err != nil || ok {
+		t.Fatalf("nope: %v %v", ok, err)
+	}
+	if _, err := (Probe{Root: t.TempDir()}).HasBranch(context.Background(), "main"); !errors.Is(err, ErrNotRepo) {
+		t.Fatalf("not a repo: %v", err)
+	}
+	timeout := Probe{Root: dir, Runner: errRunner{fmt.Errorf("git: %w", context.DeadlineExceeded)}}
+	if _, err := timeout.HasBranch(context.Background(), "main"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("deadline: %v", err)
+	}
+}
+
+func TestTypedOriginBranchAndDefaultBranch(t *testing.T) {
+	ctx := context.Background()
+	dir := newRepo(t)
+	p := Probe{Root: dir}
+	if got, err := p.OriginURL(ctx); err != nil || got != "" {
+		t.Fatalf("OriginURL without origin = %q, %v", got, err)
+	}
+	runGit(t, dir, "remote", "add", "origin", "https://example.com/x.git")
+	if got, err := p.OriginURL(ctx); err != nil || got != "https://example.com/x.git" {
+		t.Fatalf("OriginURL = %q, %v", got, err)
+	}
+	if got, err := p.CurrentBranch(ctx); err != nil || got != "main" {
+		t.Fatalf("CurrentBranch = %q, %v", got, err)
+	}
+	if got, err := p.DefaultBranchName(ctx); err != nil || got != "main" {
+		t.Fatalf("DefaultBranchName = %q, %v", got, err)
+	}
+	runGit(t, dir, "update-ref", "refs/remotes/origin/develop", "HEAD")
+	runGit(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+	if got, err := p.DefaultBranchName(ctx); err != nil || got != "develop" {
+		t.Fatalf("DefaultBranchName with origin/HEAD = %q, %v", got, err)
+	}
+	runGit(t, dir, "checkout", "-q", "--detach")
+	if got, err := p.CurrentBranch(ctx); err != nil || got != "" {
+		t.Fatalf("CurrentBranch detached = %q, %v", got, err)
+	}
+	trunk := newRepoOn(t, "trunk")
+	if got, err := (Probe{Root: trunk}).DefaultBranchName(ctx); err != nil || got != "" {
+		t.Fatalf("DefaultBranchName with none = %q, %v", got, err)
+	}
+	outside := Probe{Root: t.TempDir()}
+	if _, err := outside.OriginURL(ctx); !errors.Is(err, ErrNotRepo) {
+		t.Errorf("OriginURL outside a repository: %v", err)
+	}
+	if _, err := outside.CurrentBranch(ctx); !errors.Is(err, ErrNotRepo) {
+		t.Errorf("CurrentBranch outside a repository: %v", err)
+	}
+	if _, err := outside.DefaultBranchName(ctx); !errors.Is(err, ErrNotRepo) {
+		t.Errorf("DefaultBranchName outside a repository: %v", err)
+	}
+}
+
+// TestBranchNamesBesideSameNamedTags pins that a tag named like the current
+// branch or like origin's default branch changes neither name: a short ref
+// name would come back qualified ("heads/feat", "remotes/origin/main").
+func TestBranchNamesBesideSameNamedTags(t *testing.T) {
+	ctx := context.Background()
+	dir := newRepoOn(t, "feat")
+	runGit(t, dir, "tag", "feat")
+	runGit(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+	runGit(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	runGit(t, dir, "tag", "origin/main")
+	p := Probe{Root: dir}
+	if got, err := p.CurrentBranch(ctx); err != nil || got != "feat" {
+		t.Errorf("CurrentBranch = %q, %v; want feat", got, err)
+	}
+	if got, err := p.DefaultBranchName(ctx); err != nil || got != "main" {
+		t.Errorf("DefaultBranchName = %q, %v; want main", got, err)
+	}
+}
+
+// oldGit runs real git in the test's repository except `remote get-url`,
+// which answers as an older git does: getURL is its exit code.
+func oldGit(t *testing.T, getURL int) funcRunner {
+	return func(args []string) (string, error) {
+		if hasAll(args, []string{"remote", "get-url"}) {
+			return "", exitError(t, getURL)
+		}
+		return collect.ExecRunner{}.Run(context.Background(), "", "git", args...)
+	}
+}
+
+// TestOriginURLOnOlderGit pins how a missing origin reads on git before
+// 2.30, where `remote get-url` dies with 128 for a missing remote, and
+// before 2.7, where get-url does not exist and git exits 129 with its
+// usage: no origin is "" and no error, an origin that is there is read
+// with its insteadOf rewriting, and a failure while origin exists stays an
+// error.
+func TestOriginURLOnOlderGit(t *testing.T) {
+	ctx := context.Background()
+	for _, code := range []int{128, 129} {
+		dir := newRepo(t)
+		p := Probe{Root: dir, Runner: oldGit(t, code)}
+		if got, err := p.OriginURL(ctx); err != nil || got != "" {
+			t.Fatalf("exit %d without origin = %q, %v", code, got, err)
+		}
+		runGit(t, dir, "config", "url.https://example.com/.insteadOf", "ex:")
+		runGit(t, dir, "remote", "add", "origin", "ex:x.git")
+		got, err := p.OriginURL(ctx)
+		switch code {
+		case 128: // get-url exists and failed though origin is there
+			if err == nil {
+				t.Errorf("exit 128 with origin = %q and no error", got)
+			}
+		case 129: // no get-url: read the URL another way
+			if err != nil || got != "https://example.com/x.git" {
+				t.Errorf("exit 129 with origin = %q, %v", got, err)
+			}
+		}
+	}
+}
+
+func TestOriginURLRewritesInsteadOf(t *testing.T) {
+	dir := newRepo(t)
+	runGit(t, dir, "config", "url.https://example.com/.insteadOf", "ex:")
+	runGit(t, dir, "remote", "add", "origin", "ex:x.git")
+	if got, err := (Probe{Root: dir}).OriginURL(context.Background()); err != nil || got != "https://example.com/x.git" {
+		t.Fatalf("OriginURL = %q, %v", got, err)
+	}
+}
+
+// TestTypedProbesReportFailures pins that a timeout or an unexpected exit
+// of each command the typed probes run is an error, never "no origin",
+// "detached HEAD" or "no default branch".
+func TestTypedProbesReportFailures(t *testing.T) {
+	dir := newRepo(t)
+	runGit(t, dir, "remote", "add", "origin", "https://example.com/x.git")
+	ctx := context.Background()
+	failures := map[string]func() error{
+		"timeout":  func() error { return fmt.Errorf("git: %w", context.DeadlineExceeded) },
+		"exit 129": func() error { return exitError(t, 129) },
+		"exit 128": func() error { return exitError(t, 128) },
+		"exit 2":   func() error { return exitError(t, 2) },
+		"exit 1":   func() error { return exitError(t, 1) },
+	}
+	probes := []struct {
+		name   string
+		match  []string // the command that fails
+		expect []string // the failures that must stay errors
+		call   func(Probe, context.Context) (string, error)
+	}{
+		{"origin", []string{"remote", "get-url"}, []string{"timeout", "exit 128", "exit 1"}, Probe.OriginURL},
+		{"origin list", []string{"remote"}, []string{"timeout", "exit 129", "exit 128", "exit 1"}, Probe.OriginURL},
+		{"branch", []string{"symbolic-ref", "HEAD"}, []string{"timeout", "exit 129", "exit 2"}, Probe.CurrentBranch},
+		{"origin HEAD", []string{"symbolic-ref", "refs/remotes/origin/HEAD"}, []string{"timeout", "exit 129", "exit 2"}, Probe.DefaultBranchName},
+		{"local main", []string{"rev-parse", "refs/heads/main"}, []string{"timeout", "exit 129", "exit 2"}, Probe.DefaultBranchName},
+	}
+	for _, pr := range probes {
+		for _, name := range pr.expect {
+			t.Run(pr.name+" "+name, func(t *testing.T) {
+				r := funcRunner(func(args []string) (string, error) {
+					if hasAll(args, pr.match) {
+						return "", failures[name]()
+					}
+					return collect.ExecRunner{}.Run(ctx, "", "git", args...)
+				})
+				got, err := pr.call(Probe{Root: dir, Runner: r}, ctx)
+				if err == nil {
+					t.Fatalf("got %q and no error", got)
+				}
+			})
+		}
+	}
+}
+
+func hasAll(args, words []string) bool {
+	for _, w := range words {
+		found := false
+		for _, a := range args {
+			found = found || a == w
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }

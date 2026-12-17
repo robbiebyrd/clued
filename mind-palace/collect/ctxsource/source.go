@@ -1,0 +1,209 @@
+// Package ctxsource is the registry of context sources: for each kind of
+// context (the environment, the git state, the pull request, the plans, ...)
+// how to collect it, and the freshness rule that says when a cached
+// collection may be used again. The registry only describes sources; the
+// engine decides which of them run.
+package ctxsource
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/collect"
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
+	"github.com/robbiebyrd/clued/mind-palace/collect/envprobe"
+	"github.com/robbiebyrd/clued/mind-palace/collect/fsprobe"
+	"github.com/robbiebyrd/clued/mind-palace/collect/ghprobe"
+	"github.com/robbiebyrd/clued/mind-palace/collect/gitprobe"
+	"github.com/robbiebyrd/clued/mind-palace/remote"
+	"github.com/robbiebyrd/clued/mind-palace/session"
+)
+
+// StoreTimeout bounds the SESSION lookup, connect included: a MongoDB that is
+// down must cost a sentinel line, not the whole budget.
+const StoreTimeout = 2 * time.Second
+
+// RemoteStoreTimeout bounds the same lookups when the store is a clued
+// server: every store call is an HTTPS round trip, so the local bound would
+// report a healthy server as unavailable.
+const RemoteStoreTimeout = 6 * time.Second
+
+// DefaultMemoryBudget is the MEMORY section's token budget when the deps
+// name none.
+const DefaultMemoryBudget = 1500
+
+// ErrBudget is the error the engine gives a source whose collection the
+// render budget cut short.
+var ErrBudget = errors.New("render budget exhausted")
+
+// ErrPanic is the error the engine gives a source whose collection panicked.
+var ErrPanic = errors.New("panic")
+
+// StoreFailure is the sentinel a SESSION or MEMORY lookup prints when the
+// store fails: collect.StoreUnavailable, followed by the cause when it is
+// one the user can act on (a lookup that ran out of time, a token the
+// server rejected or a project it refused).
+func StoreFailure(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return collect.StoreUnavailable + " (timeout)"
+	case errors.Is(err, remote.ErrUnauthorized):
+		return collect.StoreUnavailable + " (unauthorized)"
+	case errors.Is(err, remote.ErrForbidden):
+		return collect.StoreUnavailable + " (forbidden)"
+	}
+	return collect.StoreUnavailable
+}
+
+// HostLine summarises a host without its ip or mac: hostname, username,
+// platform/arch and OS release.
+func HostLine(h session.HostInfo) string {
+	return fmt.Sprintf("%s %s %s/%s %s", orNone(h.Hostname), orNone(h.Username), h.Platform, h.Arch, orNone(h.OSRelease))
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return collect.None
+	}
+	return s
+}
+
+// SessionSource looks up captured sessions. Current returns nil, nil when no
+// session was captured for cwd.
+type SessionSource interface {
+	Current(ctx context.Context, cwd string) (*ctxdata.SessionSnapshot, error)
+}
+
+// MemorySource reads the memory bundle of a working directory's project:
+// the notes to inject, in order, within budgetTokens (estimated at four
+// characters a token), the smaller bundle after a compaction when compact
+// is set. It returns an empty slice when the project has no memory.
+type MemorySource interface {
+	Bundle(ctx context.Context, cwd string, budgetTokens int, compact bool) ([]ctxdata.MemoryNote, error)
+}
+
+// DocSource reads the plans and stories mind-palace holds for a project.
+type DocSource interface {
+	// ActiveStories lists stories in pending, ready or in_progress status, by id.
+	ActiveStories(ctx context.Context) ([]ctxdata.DocSummary, error)
+	// ActivePlans lists in_progress plans first, then ready ones, each by id.
+	ActivePlans(ctx context.Context) ([]ctxdata.DocSummary, error)
+	// PlanContent returns the Markdown content of one plan.
+	PlanContent(ctx context.Context, id string) (string, error)
+}
+
+// Rule says when a cached collection of a source may be used again.
+type Rule struct {
+	// Always: never use the cache; collect on every render.
+	Always bool
+	// MaxAge bounds the age of a usable cached collection; 0 is no limit.
+	MaxAge time.Duration
+	// Fingerprint summarises what the collection depends on; a cached
+	// collection is usable only while the sum is unchanged. ok == false
+	// means the state could not be read with certainty, so the source must
+	// be collected. nil means the source has no fingerprint.
+	Fingerprint func(ctx context.Context) (sum string, ok bool)
+}
+
+// Source is one kind of context.
+type Source struct {
+	Name, Field string // "git", "Git"
+	Warm        bool   // refreshed ahead of a render when the session starts
+	Rule        Rule
+	Timeout     time.Duration // 0 = the render budget
+	// New returns an empty value of the source's type.
+	New func() ctxdata.Value
+	// Collect gathers the value. A source that is switched off, or has
+	// nothing to read here, returns a Disabled value and a nil error; a
+	// failure is an error and no value.
+	Collect func(ctx context.Context) (ctxdata.Value, error)
+	// Sentinel is the text for the source when it could not be collected:
+	// err is the failure, or ErrBudget. One source can feed several report
+	// sections, and a section may print its own fallback instead (the
+	// template prints Fallback("<section>") for LOG and DIFF-STAT when Git
+	// is not fresh).
+	Sentinel func(err error) string
+}
+
+// Registry is the list of sources, in report order.
+type Registry []Source
+
+// ByName finds a source by its Name.
+func (r Registry) ByName(name string) (Source, bool) {
+	for _, s := range r {
+		if s.Name == name {
+			return s, true
+		}
+	}
+	return Source{}, false
+}
+
+// Deps is what the sources read from. A nil probe or port switches its
+// source off.
+type Deps struct {
+	Root string // project directory, made absolute by New
+	Home string // user home, for display only
+
+	FS  *fsprobe.Probe
+	Git *gitprobe.Probe
+	GH  *ghprobe.Probe
+	Env *envprobe.Probe
+
+	Sessions SessionSource
+	Memory   MemorySource
+	Docs     DocSource
+
+	Host      func() session.HostInfo // nil omits the host
+	AccountID func() string           // nil omits the account
+
+	ConfigPath string
+	DaemonPort int
+	// Server, when set, is the clued server of remote mode: the CLUED
+	// source then reports whether it accepts the token instead of whether
+	// the daemon runs on DaemonPort.
+	Server            *remote.Client
+	DisabledEnrichers []string
+	EnabledEnrichers  []string
+
+	// MemoryBudget is the token budget of the memory bundle; zero means
+	// DefaultMemoryBudget.
+	MemoryBudget int
+	// StoreTimeout bounds each store lookup (session, memory); zero means
+	// StoreTimeout.
+	StoreTimeout time.Duration
+
+	ConfigDir string // the plugin's config directory, where stamps live
+	ServerURL string // the clued server's URL; "" in local mode
+}
+
+// Options switches sources off.
+type Options struct {
+	NoStore bool // session and memory are Disabled
+	NoDocs  bool // stories and plans are Disabled
+	// Compact selects the smaller memory bundle of a session that was just
+	// compacted.
+	Compact bool
+}
+
+func (d Deps) storeTimeout() time.Duration {
+	if d.StoreTimeout > 0 {
+		return d.StoreTimeout
+	}
+	return StoreTimeout
+}
+
+func (d Deps) memoryBudget() int {
+	if d.MemoryBudget > 0 {
+		return d.MemoryBudget
+	}
+	return DefaultMemoryBudget
+}
+
+func (d Deps) account() string {
+	if d.AccountID == nil {
+		return ""
+	}
+	return d.AccountID()
+}
