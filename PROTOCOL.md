@@ -1983,6 +1983,17 @@ background `GetSession` or a later upsert, then goes out with no project after
 | `session.updated` | `fields` (the fields `SetSessionMeta` set) | `SetSessionMeta` |
 | `session.deleted` | none (`{}`); the session is in `subject` and `cluedsession` | `DeleteSessions`, one per forgotten session |
 
+**`context` topic** (the `ContextCollected` hook event, handled by
+`session/sessionevents` in the same decorator; owner-private, routed by account;
+a snapshot without an account publishes nothing). The decorator keeps the last
+snapshot of each session (or of each `cwd` when there is no session) as section
+name to SHA-256, per account, in an LRU of 1 024 entries, and publishes only
+after the inner write succeeded. The subject is the session id, else the `cwd`.
+
+| Type | Data | Published |
+|---|---|---|
+| `context.changed` | `session_id` (when known), `cwd`, `initial` (no earlier snapshot was held), `changed` and `removed` (section names), `sections` (name to `{body, truncated}` for the changed ones only; a body is cut at 4 KiB on a rune boundary) | a `ContextCollected` event whose sections differ from the last snapshot, or the first one; an identical snapshot publishes nothing |
+
 ## 8. The remote client
 
 `remote.Client` (`remote/client.go`) is what every remote adapter uses:
