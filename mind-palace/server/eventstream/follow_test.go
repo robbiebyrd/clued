@@ -204,17 +204,29 @@ func TestFollowerCheck(t *testing.T) {
 	} else if p, ok := auth.FromContext(g.ctx); !ok || p.Name != "n" {
 		t.Errorf("live principal %+v %v", p, ok)
 	}
-	if g := check(round{err: ErrForbidden}); g.v != Refused {
-		t.Errorf("forbidden: %v", g.v)
-	}
-	if g := check(round{ns: "k2"}); g.v != Refused {
-		t.Errorf("moved: %v", g.v)
-	}
-	if g := check(round{err: errors.New("x")}); g.v != Failed {
-		t.Errorf("transient: %v", g.v)
+	// Refused and Failed still carry the refreshed principal (a caller may
+	// act as it on other projects); Gone carries none.
+	for _, c := range []struct {
+		name string
+		rd   round
+		want Verdict
+	}{
+		{"forbidden", round{err: ErrForbidden}, Refused},
+		{"moved", round{ns: "k2"}, Refused},
+		{"transient", round{err: errors.New("x")}, Failed},
+	} {
+		g := check(c.rd)
+		if g.v != c.want {
+			t.Errorf("%s: %v, want %v", c.name, g.v, c.want)
+		}
+		if g.ctx == nil {
+			t.Errorf("%s: no refreshed context", c.name)
+		} else if p, ok := auth.FromContext(g.ctx); !ok || p.Name != "n" {
+			t.Errorf("%s principal %+v %v", c.name, p, ok)
+		}
 	}
 	res.gone.Store(true)
-	if _, v := f.Check(); v != Gone {
-		t.Errorf("gone: %v", v)
+	if ctx, v := f.Check(); v != Gone || ctx != nil {
+		t.Errorf("gone: %v %v", v, ctx)
 	}
 }

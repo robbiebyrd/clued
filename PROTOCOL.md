@@ -1608,11 +1608,15 @@ gone answers the operation with `{"ok": false, "error": {"kind":
 "unauthorized"}}` and then closes the socket with code 1013 (reason `token
 revoked`); a token no longer allowed the socket's project (or whose
 namespace moved) answers `forbidden` and the socket stays open for its
-topic subscriptions; a check that fails otherwise answers `StorageError`.
-A topic `subscribe` is refused only when the token is gone (its projects
-are checked by the subscription itself, section 7.15); `ping` and
-`unsubscribe` are never checked. `mind-palace serve` has no tokens and
-checks nothing.
+topic subscriptions, unless a legacy `subscribe` is open on it: that
+stream reads the lost project, so the socket then closes after the reply
+with code 1013 (reason `event stream closed`), as the stream's own recheck
+would close it; a check that fails otherwise answers `StorageError`. A
+topic `subscribe` is refused only when the token is gone; otherwise it is
+authorized as the token stands now (section 7.15), so a project the token
+lost is refused when the subscription names it and delivers nothing when
+it does not. `ping` and `unsubscribe` are never checked. `mind-palace
+serve` has no tokens and checks nothing.
 
 A `subscribe` whose params name `topics` is a topic subscription of the
 event protocol instead: `topics`, `types`, `subjects`, `scope` (`project` or

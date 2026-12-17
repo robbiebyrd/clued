@@ -61,8 +61,10 @@ func NewFollower(r *http.Request, res Resolver) *Follower {
 	return f
 }
 
-// Check is one look at the token: its verdict and, when Live, r's context
-// carrying the principal as the token stands now.
+// Check is one look at the token: its verdict and r's context carrying the
+// principal as the token stands now (nil only when Gone), so a caller
+// refused for r's project can still act as the refreshed principal on
+// others (a topic subscription authorizes its projects itself).
 func (f *Follower) Check() (context.Context, Verdict) {
 	next, alive := f.rf.Refresh(f.r.Context())
 	if !alive {
@@ -71,9 +73,9 @@ func (f *Follower) Check() (context.Context, Verdict) {
 	v, err := f.vr.Viewer(f.r.WithContext(next))
 	switch {
 	case errors.Is(err, ErrForbidden):
-		return nil, Refused
+		return next, Refused
 	case err != nil:
-		return nil, Failed
+		return next, Failed
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -81,7 +83,7 @@ func (f *Follower) Check() (context.Context, Verdict) {
 		f.ns, f.known = v.Namespace, true
 	}
 	if v.Namespace != f.ns {
-		return nil, Refused
+		return next, Refused
 	}
 	return next, Live
 }
