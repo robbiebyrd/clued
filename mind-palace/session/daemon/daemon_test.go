@@ -1100,12 +1100,16 @@ func TestWarmTakesTheDirectoryFromTheTranscript(t *testing.T) {
 		t.Fatal(err)
 	}
 	file.Close()
+	// Each event settles before the next: one that comes while the
+	// session's check is still waiting replaces it, and a warm of a
+	// directory still being warmed is skipped, so two events sent back to
+	// back may warm once.
 	for _, event := range []string{"UserPromptSubmit", "CwdChanged"} {
 		f.sendDoc(t, map[string]any{
 			"hook_event_name": event, "session_id": "s1", "cwd": named, "new_cwd": named, "transcript_path": path,
 		})
+		f.settle()
 	}
-	f.settle()
 	if r.count(last) != 2 || r.count(named) != 0 || r.count(first) != 0 {
 		t.Errorf("warmed %v, want only the transcript's last cwd", r.calls)
 	}
