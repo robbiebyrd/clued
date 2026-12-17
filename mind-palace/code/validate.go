@@ -1,8 +1,10 @@
 package code
 
 import (
+	"fmt"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -50,14 +52,20 @@ func ValidGitOID(s string) bool {
 	return (len(s) == 40 || len(s) == 64) && lowerHex(s)
 }
 
+// GitHubWorktreePrefix starts the id of a GitHub-backed worktree
+// (gh_<GitHub repository id>).
+const GitHubWorktreePrefix = "gh_"
+
 // ValidWorktreeID reports whether id is a worktree id: "wt_" plus 16
 // lowercase hex characters (a client's checkout) or "gh_" plus a GitHub
-// repository id (decimal digits, no leading zero, at most 19).
+// repository id (decimal digits, no leading zero, at most 19). Both are
+// valid in a store; only the first is a client's to write (see
+// CheckClientWorktreeID).
 func ValidWorktreeID(id string) bool {
 	if rest, ok := strings.CutPrefix(id, "wt_"); ok {
 		return len(rest) == 16 && lowerHex(rest)
 	}
-	if rest, ok := strings.CutPrefix(id, "gh_"); ok {
+	if rest, ok := strings.CutPrefix(id, GitHubWorktreePrefix); ok {
 		if rest == "" || len(rest) > 19 || rest[0] == '0' {
 			return false
 		}
@@ -69,6 +77,37 @@ func ValidWorktreeID(id string) bool {
 		return true
 	}
 	return false
+}
+
+// GitHubWorktreeID is the id of the GitHub-backed worktree of a GitHub
+// repository id, "" for an id that is not positive.
+func GitHubWorktreeID(repository int64) string {
+	if repository <= 0 {
+		return ""
+	}
+	return GitHubWorktreePrefix + strconv.FormatInt(repository, 10)
+}
+
+// IsGitHubWorktreeID reports whether id is a well-formed GitHub-backed
+// worktree id (gh_<repository id>). Such a worktree is shared by the
+// project and written only by the GitHub sync, through the store in
+// process; no client may write it (CheckClientWorktreeID).
+func IsGitHubWorktreeID(id string) bool {
+	return strings.HasPrefix(id, GitHubWorktreePrefix) && ValidWorktreeID(id)
+}
+
+// CheckClientWorktreeID returns nil when a client may write worktree id: a
+// valid id (ValidWorktreeID) that is not GitHub-backed. A malformed id
+// wraps ErrInvalid; a GitHub-backed one wraps ErrGitHubWorktree, which the
+// transport answers 403 forbidden and the client refuses before sending.
+func CheckClientWorktreeID(id string) error {
+	switch {
+	case !ValidWorktreeID(id):
+		return fmt.Errorf("%w: invalid worktree id %q", ErrInvalid, id)
+	case IsGitHubWorktreeID(id):
+		return fmt.Errorf("%w: %s", ErrGitHubWorktree, id)
+	}
+	return nil
 }
 
 // ValidRef reports whether ref can name a tree: a branch name that git

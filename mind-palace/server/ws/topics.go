@@ -27,6 +27,10 @@ const maxTopicProjects = eventstream.MaxProjects
 // kindForbidden is the reply kind of a refused project or viewer.
 const kindForbidden = "forbidden"
 
+// kindUnauthorized is the reply kind of an operation whose token is gone
+// (the socket then closes).
+const kindUnauthorized = "unauthorized"
+
 // kindRateLimited is the error kind of a subscribe the hub refused because
 // the account holds too many open streams (events.ErrTooManyStreams).
 const kindRateLimited = "rate_limited"
@@ -157,11 +161,25 @@ func (cn *conn) pump(st *events.Stream) {
 			return
 		}
 	}
-	if cn.ctx.Err() == nil {
-		cn.c.WriteControl(websocket.CloseMessage,
-			websocket.FormatCloseMessage(websocket.CloseTryAgainLater, "event stream closed"), time.Now().Add(cn.opts.WriteTimeout))
-		cn.cancel()
-	}
+	cn.endStream()
+}
+
+// endStream ends the connection as an event stream that ended from under it
+// (the hub closed it, or its token was revoked): a CloseTryAgainLater close
+// frame, so the client reconnects (and resumes, or is refused), then the
+// connection's end. A connection already ending is left alone, and only
+// the first call sends the frame.
+func (cn *conn) endStream() { cn.endWith("event stream closed") }
+
+// endWith is endStream with the close frame's reason.
+func (cn *conn) endWith(reason string) {
+	cn.ended.Do(func() {
+		if cn.ctx.Err() == nil {
+			cn.c.WriteControl(websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.CloseTryAgainLater, reason), time.Now().Add(cn.opts.WriteTimeout))
+			cn.cancel()
+		}
+	})
 }
 
 // closeTopics closes the connection's stream, which ends pump.

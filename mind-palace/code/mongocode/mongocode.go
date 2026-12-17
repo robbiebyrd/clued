@@ -917,7 +917,11 @@ func (s *Store) AppendEvents(ctx context.Context, events []code.Event) error {
 }
 
 // SHA256ForGitOID maps each git blob id held by a clean entry with content
-// to that content's SHA-256, through the git_oid index of code_trees.
+// of a GitHub-backed worktree's tree to that content's SHA-256. The
+// GitHub-backed worktrees (an _id starting gh_, an anchored prefix the _id
+// index serves, and source github) are read first, a handful per project;
+// the trees are then matched through the git_oid index of code_trees and
+// filtered by worktree. No other index is needed.
 func (s *Store) SHA256ForGitOID(ctx context.Context, gitOIDs []string) (map[string]string, error) {
 	oids := make([]string, 0, len(gitOIDs))
 	for _, o := range gitOIDs {
@@ -931,8 +935,12 @@ func (s *Store) SHA256ForGitOID(ctx context.Context, gitOIDs []string) (map[stri
 	if len(oids) == 0 {
 		return out, nil
 	}
+	ghs, err := s.githubWorktrees(ctx)
+	if err != nil || len(ghs) == 0 {
+		return out, err
+	}
 	cur, err := s.trees.Aggregate(ctx, mongo.Pipeline{
-		{{Key: "$match", Value: bson.M{"git_oid": bson.M{"$in": oids}, "dirty": false, "sha256": bson.M{"$ne": ""}}}},
+		{{Key: "$match", Value: bson.M{"git_oid": bson.M{"$in": oids}, "worktree": bson.M{"$in": ghs}, "dirty": false, "sha256": bson.M{"$ne": ""}}}},
 		{{Key: "$group", Value: bson.M{"_id": "$git_oid", "sha256": bson.M{"$first": "$sha256"}}}},
 	})
 	if err != nil {
@@ -949,6 +957,30 @@ func (s *Store) SHA256ForGitOID(ctx context.Context, gitOIDs []string) (map[stri
 		out[r.GitOID] = r.SHA256
 	}
 	return out, nil
+}
+
+// githubWorktrees lists the ids of the GitHub-backed worktrees
+// (code.Worktree.GitHubBacked): an _id starting gh_ and source github.
+func (s *Store) githubWorktrees(ctx context.Context) ([]string, error) {
+	cur, err := s.worktrees.Find(ctx,
+		bson.M{"_id": bson.M{"$regex": "^" + code.GitHubWorktreePrefix}, "source": code.SourceGitHub},
+		options.Find().SetProjection(bson.M{"_id": 1}))
+	if err != nil {
+		return nil, err
+	}
+	var docs []struct {
+		ID string `bson:"_id"`
+	}
+	if err := cur.All(ctx, &docs); err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(docs))
+	for _, d := range docs {
+		if code.IsGitHubWorktreeID(d.ID) {
+			ids = append(ids, d.ID)
+		}
+	}
+	return ids, nil
 }
 
 // Reads.

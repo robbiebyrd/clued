@@ -4,10 +4,11 @@
 //
 // Visibility follows the design: the events of a client worktree belong to
 // the account that owns it (Route.Account is the owner), while those of a
-// GitHub-backed worktree (id prefix gh_) and the activity log are shared
-// with the project (Route.Account empty, the namespace scopes them). A
-// client worktree whose owner is unknown is never published, so an event
-// can not become shared by mistake.
+// GitHub-backed worktree (code.Worktree.GitHubBacked: a gh_ id and source
+// github, whoever the sync stamped as its owner) and the activity log are
+// shared with the project (Route.Account empty, the namespace scopes
+// them). A client worktree whose owner is unknown is never published, so
+// an event can not become shared by mistake.
 //
 // Events are published after the inner write succeeded; Publish never
 // blocks and a publish failure can not fail a write.
@@ -17,7 +18,6 @@ import (
 	"context"
 	"log/slog"
 	"reflect"
-	"strings"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/code"
@@ -26,9 +26,6 @@ import (
 
 // MaxPaths is the most paths a code.committed event lists.
 const MaxPaths = 100
-
-// githubPrefix starts the id of a GitHub-backed worktree.
-const githubPrefix = "gh_"
 
 type store struct {
 	code.Store
@@ -53,27 +50,28 @@ func Wrap(inner code.Store, p events.Publisher, r events.Route) code.Store {
 func comparable(p events.Publisher) bool { return reflect.TypeOf(p).Comparable() }
 
 // ownerRoute is the route of an event of a worktree owned by owner, and
-// false when it must not be published. A non-empty owner makes the event
-// private to that account, whatever the worktree is named: a client can
-// create a worktree called gh_<n>, so the id prefix alone never shares
-// anything. An event is shared (no account) only when the worktree is
-// GitHub-backed, which is what githubBacked says: no owner, the gh_ prefix
-// and, where the source is known, SourceGitHub. An ownerless worktree that
-// is not GitHub-backed publishes nothing.
+// false when it must not be published. A GitHub-backed worktree's event is
+// shared (no account) whoever owns it: the GitHub sync stamps the claiming
+// account as the owner, and the worktree is the project's. Any other
+// worktree's event is private to its owner, whatever it is named: a gh_
+// worktree a client created before the transport refused gh_ ids has no
+// source github, so the id prefix alone never shares anything. An ownerless
+// worktree that is not GitHub-backed publishes nothing.
 func (s *store) ownerRoute(owner string, githubBacked bool) (events.Route, bool) {
 	r := s.route
 	switch {
-	case owner != "":
-		r.Account = owner
 	case githubBacked:
 		r.Account = ""
+	case owner != "":
+		r.Account = owner
 	default:
 		return r, false
 	}
 	return r, true
 }
 
-// lookup reads the owner and source of a worktree from the inner store.
+// lookup reads the owner of a worktree from the inner store and whether it
+// is GitHub-backed.
 func (s *store) lookup(ctx context.Context, id string) (owner string, githubBacked bool) {
 	wts, err := s.Store.Worktrees(ctx)
 	if err != nil {
@@ -81,7 +79,7 @@ func (s *store) lookup(ctx context.Context, id string) (owner string, githubBack
 	}
 	for _, w := range wts {
 		if w.ID == id {
-			return w.Owner, w.Owner == "" && w.Source == code.SourceGitHub && strings.HasPrefix(id, githubPrefix)
+			return w.Owner, w.GitHubBacked()
 		}
 	}
 	return "", false
@@ -113,7 +111,14 @@ func (s *store) Commit(ctx context.Context, c code.Change) (int64, error) {
 	if err != nil {
 		return seq, err
 	}
-	r, ok := s.ownerRoute(c.Owner, strings.HasPrefix(c.Worktree, githubPrefix))
+	// A gh_ worktree's commit is routed by the worktree (looked up, never
+	// c.Owner); a client worktree's id can not be GitHub-backed, and its
+	// change carries the owner the transport stamped.
+	owner, gh := c.Owner, false
+	if code.IsGitHubWorktreeID(c.Worktree) {
+		owner, gh = s.lookup(ctx, c.Worktree)
+	}
+	r, ok := s.ownerRoute(owner, gh)
 	if !ok {
 		return seq, nil
 	}
@@ -143,7 +148,7 @@ func (s *store) PutWorktree(ctx context.Context, w code.Worktree) error {
 	if err := s.Store.PutWorktree(ctx, w); err != nil {
 		return err
 	}
-	r, ok := s.ownerRoute(w.Owner, strings.HasPrefix(w.ID, githubPrefix) && w.Source == code.SourceGitHub)
+	r, ok := s.ownerRoute(w.Owner, w.GitHubBacked())
 	if !ok {
 		return nil
 	}

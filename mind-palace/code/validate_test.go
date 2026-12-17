@@ -1,6 +1,7 @@
 package code
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -133,6 +134,47 @@ func TestValidWorktreeID(t *testing.T) {
 				t.Errorf("ValidWorktreeID(%q) = %v, want %v", c.in, got, c.want)
 			}
 		})
+	}
+}
+
+func TestGitHubWorktreeIDs(t *testing.T) {
+	cases := []struct {
+		name   string
+		in     string
+		github bool
+		client error // CheckClientWorktreeID's sentinel, nil when allowed
+	}{
+		{"client", "wt_0123456789abcdef", false, nil},
+		{"github", "gh_123456789", true, ErrGitHubWorktree},
+		{"github one digit", "gh_1", true, ErrGitHubWorktree},
+		{"github max", "gh_9223372036854775807", true, ErrGitHubWorktree},
+		{"github malformed", "gh_0123", false, ErrInvalid},
+		{"github bare", "gh_", false, ErrInvalid},
+		{"client malformed", "wt_0123", false, ErrInvalid},
+		{"empty", "", false, ErrInvalid},
+		{"traversal", "../gh_1", false, ErrInvalid},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := IsGitHubWorktreeID(c.in); got != c.github {
+				t.Errorf("IsGitHubWorktreeID(%q) = %v, want %v", c.in, got, c.github)
+			}
+			err := CheckClientWorktreeID(c.in)
+			switch {
+			case c.client == nil && err != nil:
+				t.Errorf("CheckClientWorktreeID(%q) = %v, want nil", c.in, err)
+			case c.client != nil && !errors.Is(err, c.client):
+				t.Errorf("CheckClientWorktreeID(%q) = %v, want %v", c.in, err, c.client)
+			case errors.Is(err, ErrGitHubWorktree) && errors.Is(err, ErrInvalid):
+				t.Errorf("CheckClientWorktreeID(%q) = %v: a GitHub-backed id is refused, not invalid", c.in, err)
+			}
+		})
+	}
+	if got := GitHubWorktreeID(123456789); got != "gh_123456789" || !IsGitHubWorktreeID(got) {
+		t.Errorf("GitHubWorktreeID(123456789) = %q", got)
+	}
+	if got := GitHubWorktreeID(0); got != "" {
+		t.Errorf("GitHubWorktreeID(0) = %q, want empty", got)
 	}
 }
 

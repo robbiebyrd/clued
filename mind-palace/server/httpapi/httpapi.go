@@ -9,6 +9,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -73,6 +74,15 @@ type Options struct {
 	// eventstream.SSEHandler. Nil answers such a request 400 BadRequest;
 	// a query without topic parameters keeps the legacy stream either way.
 	Topics http.Handler
+	// Follow, when set, is called once per legacy event stream (GET
+	// Prefix/events without topic parameters), right after its palace was
+	// resolved and before it goes live, with the stream's context; it must
+	// not block (it starts its own goroutine, which ends with ctx), and
+	// calling end ends the response. The server mounts eventstream.Follow,
+	// which ends the stream when its token is revoked or no longer allowed
+	// the request's project. Nil: a legacy stream ends only with its
+	// request.
+	Follow func(ctx context.Context, r *http.Request, end func())
 }
 
 // TopicParams are the query parameters of GET Prefix/events that select
@@ -92,7 +102,7 @@ func TopicQuery(q url.Values) bool {
 
 // ResolvingHandlerWith is ResolvingHandler with options.
 func ResolvingHandlerWith(resolve Resolver, regs ops.Registries, o Options) http.Handler {
-	a := &api{resolve: resolve, regs: regs, topics: o.Topics}
+	a := &api{resolve: resolve, regs: regs, topics: o.Topics, follow: o.Follow}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+Prefix+"/ops", a.listOps)
 	mux.HandleFunc("POST "+Prefix+"/ops/{op}", a.callOp)
@@ -141,6 +151,7 @@ type api struct {
 	resolve Resolver
 	regs    ops.Registries
 	topics  http.Handler
+	follow  func(ctx context.Context, r *http.Request, end func())
 }
 
 // withKind runs next with the kind path value set (for literal-kind routes).
@@ -503,7 +514,8 @@ func (a *api) schema(w http.ResponseWriter, r *http.Request) {
 // events streams document events as Server-Sent Events. ?kind=plan|story
 // narrows to one kind and ?ids=a,b to specific documents (?plans=a,b and
 // ?stories=a,b are shortcuts for both). A query naming any of TopicParams
-// is topic mode, served by Options.Topics.
+// is topic mode, served by Options.Topics. Options.Follow, when set, may
+// end the stream (its token was revoked).
 func (a *api) events(w http.ResponseWriter, r *http.Request) {
 	if TopicQuery(r.URL.Query()) {
 		if a.topics == nil {
@@ -528,6 +540,11 @@ func (a *api) events(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	if a.follow != nil {
+		a.follow(ctx, r, cancel)
+	}
 	sub := palace.Bus().Subscribe(filter, 64)
 	defer sub.Close()
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -543,7 +560,7 @@ func (a *api) events(w http.ResponseWriter, r *http.Request) {
 	defer keepalive.Stop()
 	for {
 		select {
-		case <-r.Context().Done():
+		case <-ctx.Done():
 			return
 		case <-keepalive.C:
 			fmt.Fprint(w, ": keepalive\n\n")

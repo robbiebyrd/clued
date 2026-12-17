@@ -7,7 +7,9 @@
 // Session to its change's SessionID. It also keeps every request inside what
 // the transport accepts (a clean entry has a GitOID, an entry of a change
 // with no Upstream is Unpushed, a PutWorktree carries one ref, Source is
-// left empty), so a store reached over HTTP runs the same cases. Such a store
+// left empty but on a GitHub-backed gh_ worktree, which the transport
+// refuses and its tests write in process as the GitHub sync does), so a
+// store reached over HTTP runs the same cases. Such a store
 // has no read route; its test passes a Split whose Reads is the server-side
 // store and whose principal's account is Owner.
 //
@@ -76,7 +78,7 @@ func Run(t *testing.T, open Factory) {
 		{"append events refuses a malformed event and appends none of the batch", appendEventsValidation},
 		{"events are paged after seq and stored and returned as copies", eventsPaging},
 		{"concurrent appends each get their own seqs", concurrentAppendEvents},
-		{"sha256 for git oid finds clean entries with content in any tree", sha256ForGitOID},
+		{"sha256 for git oid finds clean entries with content in GitHub-backed trees only", sha256ForGitOID},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) { c.run(t, open(t)) })
@@ -172,6 +174,7 @@ const (
 	wt1 = "wt_0123456789abcdef"
 	wt2 = "wt_fedcba9876543210"
 	wt3 = "gh_123456789"
+	wt4 = "gh_987654321"
 
 	head     = "1111111111111111111111111111111111111111"
 	upstream = "2222222222222222222222222222222222222222"
@@ -1394,23 +1397,36 @@ func concurrentAppendEvents(t *testing.T, s code.Store) {
 
 func sha256ForGitOID(t *testing.T, s code.Store) {
 	ctx := t.Context()
-	a, b, c, d := newBlob("a"), newBlob("b"), newBlob("c"), newBlob("d")
-	putBlobs(t, s, a, b, c, d)
+	a, b, c, d, f, g := newBlob("a"), newBlob("b"), newBlob("c"), newBlob("d"), newBlob("f"), newBlob("g")
+	putBlobs(t, s, a, b, c, d, f, g)
 	putWorktree(t, s, worktree(wt1, "main"))
-	putWorktree(t, s, worktree(wt3, "main"))
+	gh := worktree(wt3, "main")
+	gh.Source = code.SourceGitHub
+	putWorktree(t, s, gh)
+	// A gh_ id the GitHub sync did not write (no source github), as a
+	// client could create one before the transport refused gh_ ids.
+	putWorktree(t, s, worktree(wt4, "main"))
 
 	ea, eb := entry("a.go", a, ""), entry("b.go", b, "")
 	// A dirty entry's GitOID is HEAD's blob, not its content.
 	ec := entry("c.go", c, "")
 	ec.Dirty = true
-	// The same git blob on another worktree and ref.
+	// The same git blob on another ref.
 	ed := entry("d.go", d, "")
-	commit(t, s, change(wt1, "main", "s1", []code.Entry{ea, ec}))
+	// Only a GitHub-backed worktree's trees vouch: a client's (wt1) and a
+	// gh_ worktree whose source is not github (wt4) never do, so no client
+	// chooses the content the sync stores for a git blob id. forged claims
+	// ea's git blob id for other content on the client worktree.
+	ef, eg := entry("f.go", f, ""), entry("g.go", g, "")
+	forged := ea
+	forged.Path, forged.SHA256, forged.Size = "forged.go", f.SHA256, f.Size
+	commit(t, s, change(wt1, "main", "s1", []code.Entry{forged, ef}))
+	commit(t, s, change(wt4, "main", "", []code.Entry{eg, func() code.Entry { e := forged; e.Path = "forged4.go"; return e }()}))
 	commit(t, s, change(wt3, "feature/x", "", []code.Entry{eb}))
-	commit(t, s, change(wt3, "main", "", []code.Entry{ed, func() code.Entry { e := ea; e.Path = "copy/a.go"; return e }()}))
+	commit(t, s, change(wt3, "main", "", []code.Entry{ea, ec, ed}))
 
 	unknown := oid("unknown")
-	got, err := s.SHA256ForGitOID(ctx, []string{ea.GitOID, eb.GitOID, ec.GitOID, ed.GitOID, unknown})
+	got, err := s.SHA256ForGitOID(ctx, []string{ea.GitOID, eb.GitOID, ec.GitOID, ed.GitOID, ef.GitOID, eg.GitOID, unknown})
 	must(t, err)
 	eq(t, "lookup", got, map[string]string{ea.GitOID: a.SHA256, eb.GitOID: b.SHA256, ed.GitOID: d.SHA256})
 

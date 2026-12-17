@@ -1634,6 +1634,16 @@ mode: every topic of the event protocol as CloudEvents, `event: <type>`,
 `{"epoch", "seq", "topics", "scope"}`, resumable with `Last-Event-ID` or
 `?since=<epoch>:<seq>` (section 7.15).
 
+On the clued server the legacy stream follows its token as a topic stream
+does: every 60 s it looks at the token again by its identity (the token
+file: present, not revoked, not expired) and at whether the token may still
+open the request's project (its `projects`, and the project's namespace
+unchanged). A token that is gone, or no longer allowed the project, ends the
+response; its frames until then are unchanged. A check that fails for
+another reason (the namespace lookup erred) is tolerated for 2 rounds and
+ends the stream on the 3rd in a row. `mind-palace serve` has no tokens and
+never ends a legacy stream this way.
+
 ### 7.6 WebSocket: `/ws`
 
 The same operations over one socket (`server/ws`). The project is resolved
@@ -1661,6 +1671,35 @@ refused until `unsubscribe`), `unsubscribe` (`params.ids` drops documents,
 no params stops everything) and `ping`. The reply to a subscription carries
 `{"subscribed", "kind", "all", "ids"}`. Once subscribed, the socket
 receives the events of 7.5 as frames. The server pings idle connections.
+On the clued server a socket that made a legacy `subscribe` follows its
+token as the legacy SSE stream of 7.5 does (every 60 s): a token that is
+gone, or no longer allowed the socket's project, closes the socket with
+code 1013 (try again later, the close a topic stream's end sends); the
+reconnect then answers 401 or 403. Its frames are unchanged until then.
+This closes the whole socket, its topic subscriptions included (they get
+no `stream.revoked`): a client that needs its topic subscriptions to
+outlive the loss of the socket's own project keeps them on a socket
+without a legacy subscribe.
+
+On the clued server every operation of a socket (a service operation and a
+legacy `subscribe`) runs as its token stands now, not as it stood at the
+upgrade: before it runs, the token is looked up again by its identity (as
+for the event streams) and checked against the socket's project, and the
+result is reused for at most 1 s (or the recheck period when shorter), so
+a busy socket does not look its token up on every frame. A token that is
+gone answers the operation with `{"ok": false, "error": {"kind":
+"unauthorized"}}` and then closes the socket with code 1013 (reason `token
+revoked`); a token no longer allowed the socket's project (or whose
+namespace moved) answers `forbidden` and the socket stays open for its
+topic subscriptions, unless a legacy `subscribe` is open on it: that
+stream reads the lost project, so the socket then closes after the reply
+with code 1013 (reason `event stream closed`), as the stream's own recheck
+would close it; a check that fails otherwise answers `StorageError`. A
+topic `subscribe` is refused only when the token is gone; otherwise it is
+authorized as the token stands now (section 7.15), so a project the token
+lost is refused when the subscription names it and delivers nothing when
+it does not. `ping` and `unsubscribe` are never checked. `mind-palace
+serve` has no tokens and checks nothing.
 
 A `subscribe` whose params name `topics` is a topic subscription of the
 event protocol instead: `topics`, `types`, `subjects`, `scope` (`project` or
@@ -1703,6 +1742,13 @@ sessions), and the session runs nothing for it; the client initializes a
 new session under its own token. A token revoked or expired mid-session
 fails its next request with `401` before the session is looked up. Register it in Claude Code with
 `claude mcp add --transport http clued-remote https://<host>/mcp --header "Authorization: Bearer <token>" --header "X-Clued-Project: <slug>"`.
+A `watch` call without `topics` (its legacy mode) follows its token while
+it waits, as the legacy SSE stream of 7.5 does (every 60 s): a token that is
+gone, or no longer allowed the request's project, ends the call with the
+tool error kind `forbidden`; until then it answers as before. A session's
+GET stream (the notifications, `resources/updated` among them) follows its
+token the same way: the response ends, and the reconnect answers 401 or
+403.
 
 ### 7.8 Limits, TLS and logging
 
@@ -1913,8 +1959,8 @@ its input, asks the embedding server's `BeforeCodeWrite` (every route but
   limit). `{sha256}` and every hash are 64 lowercase hex characters;
   `head`, `upstream` and `git_oid` are empty or a git object id of 40 or 64
   lowercase hex characters (SHA-1 or SHA-256 repositories); `{id}` is `wt_`
-  and 16 lowercase hex characters (a client's checkout) or `gh_` and a
-  GitHub repository id; `ref` and `default_branch` are a branch name git
+  and 16 lowercase hex characters (a client's checkout; a `gh_` id is
+  refused, see **GitHub-backed worktrees** below); `ref` and `default_branch` are a branch name git
   accepts (`git check-ref-format --branch`) or `detached@<7 to 64 hex>`, at
   most 1,024 bytes; a path is non-empty, at most 1,024 bytes of UTF-8, with
   no NUL or backslash, slash-separated, already clean and local (no `..`,
@@ -1942,6 +1988,21 @@ its input, asks the embedding server's `BeforeCodeWrite` (every route but
   `changes`, `sessions/…` and `DELETE` on an unknown worktree are 404
   `not_found` too; the client registers it with `PUT worktrees/{id}` and
   retries.
+- **GitHub-backed worktrees are not writable here.** A worktree id `gh_`
+  and a GitHub repository id (no leading zero, at most 19 digits) names the
+  project's GitHub-backed worktree, which only the GitHub sync (`ghsync`,
+  [docs/github-app.md](docs/github-app.md)) writes, through the code store
+  in process and never through this transport. `PUT worktrees/{id}`, `POST
+  worktrees/{id}/changes`, `PUT worktrees/{id}/sessions/{session_id}` and
+  `DELETE worktrees/{id}` answer such an id 403 `forbidden` ("worktree
+  gh_<id> is GitHub-backed: only the GitHub sync writes it"), whether the
+  worktree exists or not and whatever account it is stamped with, before
+  the body is read and before `BeforeCodeWrite` runs; a malformed `gh_` id
+  is 400 `invalid` like any other. `manifest` and `blobs/{sha256}` name no
+  worktree. `code/remotecode` refuses such a write itself, without a
+  request (`code.ErrGitHubWorktree` and `remotecode.ErrForbidden`), and
+  code sync only ever names `wt_` worktrees. The graph read routes (section
+  7.14) still answer over the GitHub-backed worktree.
 - **`PUT blobs/{sha256}`** verifies that the bytes hash to `{sha256}` (400
   `invalid`, "the content hashes to …"); more than `maxFileBytes` (by
   `Content-Length` or as read) is 413 `too_large`. A blob is stored once per
@@ -2336,7 +2397,12 @@ WebSocket closes with code 1013, the SSE response ends, `watch` returns
 what it has), and a token that lost projects takes them from the stream
 with one `stream.revoked {project}` each, after which none of their events
 is delivered. A token that gained projects widens no open subscription;
-subscribe again. A server whose token source cannot look a token up again
+subscribe again. The legacy streams (the SSE stream of 7.5 without topic
+parameters, the WebSocket's legacy `subscribe` of 7.6, `watch` without
+`topics` and the session's GET stream of 7.7) read one project only, so
+they have no `stream.revoked`:
+a token that is gone or lost that project ends them on the same 60 s
+recheck. A server whose token source cannot look a token up again
 (a host's own `auth.Source`) keeps the principal the stream opened with.
 
 **Topics by mode.** Which process publishes which topic:
@@ -2457,13 +2523,17 @@ reads them).
 
 **`code` and `github` topics** (the clued server's `code.Store` decorator,
 `code/codeevents`, applied to every store `CluedOptions.Code` opens, with
-`cluedproject` the request's project slug). A worktree with an owner is
-private to it whatever its id; an ownerless worktree that is not GitHub-backed
-publishes nothing.
+`cluedproject` the request's project slug). A GitHub-backed worktree (a
+`gh_` id and source `github`, which only the GitHub sync writes) is shared
+with the project whoever it is stamped with (the sync stamps the claiming
+account); any other worktree is private to its owner whatever its id (a
+`gh_` worktree without source `github` included); an ownerless worktree
+that is not GitHub-backed publishes nothing. A commit to a `gh_` worktree
+is routed by the stored worktree, not by the change's owner.
 
 | Type | When | `data` | Visible to |
 |---|---|---|---|
-| `code.committed` | `Commit` | `worktree`, `ref`, `seq`, `session_id`, `upserts`, `deletes`, `full`, `paths` (repository-relative, at most 100), `truncated` | the worktree's owner; a GitHub-backed worktree's commit (`gh_` id, no owner) is shared with the project and carries counts only (no `paths`, no `session_id`) |
+| `code.committed` | `Commit` | `worktree`, `ref`, `seq`, `session_id`, `upserts`, `deletes`, `full`, `paths` (repository-relative, at most 100), `truncated` | the worktree's owner; a GitHub-backed worktree's commit (`gh_` id and source `github`, whatever its owner) is shared with the project and carries counts only (no `paths`, no `session_id`) |
 | `code.worktree_updated` | `PutWorktree` | `worktree`, `source`, `default_branch`, `refs` | the owner (shared for a GitHub-backed worktree) |
 | `code.worktree_removed` | `RemoveWorktree` | `worktree` | the owner (shared for a GitHub-backed worktree) |
 | `code.ref_removed` | `RemoveRef` | `worktree`, `ref` | the owner (shared for a GitHub-backed worktree) |

@@ -95,10 +95,40 @@ func newClient(t *testing.T, base, token, proj string) *remotecode.Store {
 
 // writer is the write side the suite drives: the HTTP client for every
 // write with a route, the server-side store for the writes without one
-// (RemoveRef, AppendEvents), which the GitHub sync makes in process.
+// (RemoveRef, AppendEvents) and for those of a GitHub-backed worktree
+// (gh_<id>), which the GitHub sync makes in process and the client
+// refuses (TestGitHubWorktreeRefusedLocally).
 type writer struct {
 	*remotecode.Store
 	server code.Store
+}
+
+func (w writer) PutWorktree(ctx context.Context, wt code.Worktree) error {
+	if code.IsGitHubWorktreeID(wt.ID) {
+		return w.server.PutWorktree(ctx, wt)
+	}
+	return w.Store.PutWorktree(ctx, wt)
+}
+
+func (w writer) Commit(ctx context.Context, c code.Change) (int64, error) {
+	if code.IsGitHubWorktreeID(c.Worktree) {
+		return w.server.Commit(ctx, c)
+	}
+	return w.Store.Commit(ctx, c)
+}
+
+func (w writer) RemoveWorktree(ctx context.Context, id string) error {
+	if code.IsGitHubWorktreeID(id) {
+		return w.server.RemoveWorktree(ctx, id)
+	}
+	return w.Store.RemoveWorktree(ctx, id)
+}
+
+func (w writer) TouchSession(ctx context.Context, worktree, sessionID string, ended bool) error {
+	if code.IsGitHubWorktreeID(worktree) {
+		return w.server.TouchSession(ctx, worktree, sessionID, ended)
+	}
+	return w.Store.TouchSession(ctx, worktree, sessionID, ended)
 }
 
 func (w writer) RemoveRef(ctx context.Context, worktree, ref string) error {
@@ -322,6 +352,33 @@ func TestLocalChecks(t *testing.T) {
 	for name, err := range checks {
 		if !errors.Is(err, code.ErrInvalid) {
 			t.Errorf("%s: got %v, want code.ErrInvalid", name, err)
+		}
+	}
+	if hits != 0 {
+		t.Fatalf("%d requests reached the server", hits)
+	}
+}
+
+// TestGitHubWorktreeRefusedLocally covers the client side of the rule that
+// only the GitHub sync writes a gh_ worktree: every write naming one fails
+// without a request, as the server's 403 would (ErrForbidden), and says
+// why (code.ErrGitHubWorktree).
+func TestGitHubWorktreeRefusedLocally(t *testing.T) {
+	var hits int
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { hits++ }))
+	t.Cleanup(ts.Close)
+	s := newClient(t, ts.URL, tokenSuite, project)
+	ctx := context.Background()
+	const gh = "gh_123456789"
+	checks := map[string]error{
+		"put worktree":    s.PutWorktree(ctx, code.Worktree{ID: gh, Refs: []string{"main"}}),
+		"commit":          func() error { _, err := s.Commit(ctx, code.Change{Worktree: gh, Ref: "main"}); return err }(),
+		"remove worktree": s.RemoveWorktree(ctx, gh),
+		"touch session":   s.TouchSession(ctx, gh, "s1", false),
+	}
+	for name, err := range checks {
+		if !errors.Is(err, code.ErrGitHubWorktree) || !errors.Is(err, remotecode.ErrForbidden) || errors.Is(err, code.ErrInvalid) {
+			t.Errorf("%s: got %v, want code.ErrGitHubWorktree and ErrForbidden", name, err)
 		}
 	}
 	if hits != 0 {

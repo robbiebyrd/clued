@@ -66,10 +66,12 @@ func none(t *testing.T, s *events.Stream) {
 	}
 }
 
+// put writes a worktree; gh is the GitHub-backed one, with source github
+// and, as the GitHub sync stamps it, the claiming account as its owner.
 func put(t *testing.T, st code.Store, id, owner string) {
 	t.Helper()
 	src := ""
-	if owner == "" && id == gh {
+	if id == gh {
 		src = code.SourceGitHub
 	}
 	if err := st.PutWorktree(context.Background(), code.Worktree{ID: id, Owner: owner, Source: src, Refs: []string{"main"}, DefaultBranch: "main"}); err != nil {
@@ -160,7 +162,9 @@ func TestClientWorktreeCommitPrivateToOwner(t *testing.T) {
 	st := Wrap(memcode.New(), h, route)
 	ctx := context.Background()
 	put(t, st, wt, "alice")
-	put(t, st, gh, "")
+	// The GitHub-backed worktree, stamped with alice (the claimer) as the
+	// sync does: its events are shared all the same.
+	put(t, st, gh, "alice")
 	if _, err := st.Commit(ctx, code.Change{Owner: "alice", Worktree: wt, Ref: "main", Upserts: upserts(1)}); err != nil {
 		t.Fatal(err)
 	}
@@ -182,24 +186,36 @@ func TestClientWorktreeCommitPrivateToOwner(t *testing.T) {
 	}
 	none(t, other)
 
-	// A GitHub-backed commit is shared, and carries no paths or session.
-	if _, err := st.Commit(ctx, code.Change{Worktree: gh, Ref: "main", SessionID: "s", Upserts: upserts(2)}); err != nil {
-		t.Fatal(err)
-	}
-	for _, v := range []*events.Stream{owner, other} {
-		e := next(t, v)
-		var m map[string]any
-		_ = json.Unmarshal(e.Data, &m)
-		if e.Type != "cloud.clued.code.committed" || m["paths"] != nil || m["upserts"] != float64(2) {
-			t.Fatalf("shared commit %s", e.Data)
+	// A GitHub-backed commit is shared, and carries no paths or session,
+	// whatever owner the change names (the worktree decides, not c.Owner).
+	for _, by := range []string{"", "alice"} {
+		if _, err := st.Commit(ctx, code.Change{Owner: by, Worktree: gh, Ref: "main", SessionID: "s", Upserts: upserts(2)}); err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range []*events.Stream{owner, other} {
+			e := next(t, v)
+			var m map[string]any
+			_ = json.Unmarshal(e.Data, &m)
+			if e.Type != "cloud.clued.code.committed" || m["paths"] != nil || m["session_id"] != nil || m["upserts"] != float64(2) {
+				t.Fatalf("shared commit (owner %q) %s", by, e.Data)
+			}
 		}
 	}
 	if err := st.RemoveRef(ctx, gh, "main"); err != nil {
 		t.Fatal(err)
 	}
-	if e := next(t, other); e.Type != "cloud.clued.code.ref_removed" {
-		t.Fatalf("other got %s", e.Type)
+	if err := st.RemoveWorktree(ctx, gh); err != nil {
+		t.Fatal(err)
 	}
+	for _, w := range []string{"ref_removed", "worktree_removed"} {
+		for _, v := range []*events.Stream{owner, other} {
+			if e := next(t, v); e.Type != "cloud.clued.code."+w || e.Subject != gh {
+				t.Fatalf("got %s %s, want the shared %s", e.Type, e.Subject, w)
+			}
+		}
+	}
+	none(t, owner)
+	none(t, other)
 }
 
 func TestActivityPerEvent(t *testing.T) {
@@ -259,7 +275,8 @@ func TestClientWorktreeWithoutOwnerIsNotPublished(t *testing.T) {
 	none(t, s)
 }
 
-// A client can name its worktree gh_<n>; that must not share its events.
+// A gh_ worktree a client created before the transport refused gh_ ids
+// (no source github) is not GitHub-backed: its events stay private.
 func TestClientGhNamedWorktreeStaysPrivate(t *testing.T) {
 	h := newHub()
 	owner, other := sub(t, h, "alice"), sub(t, h, "bob")

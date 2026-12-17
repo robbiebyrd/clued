@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"net/url"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -448,12 +447,7 @@ func ReplayOpenPRs(ctx context.Context, st code.Store, repository int64, seed Op
 }
 
 // activityWorktree is the GitHub-backed worktree id of a repository.
-func activityWorktree(repository int64) string {
-	if repository <= 0 {
-		return ""
-	}
-	return "gh_" + strconv.FormatInt(repository, 10)
-}
+func activityWorktree(repository int64) string { return code.GitHubWorktreeID(repository) }
 
 // envelopeRepo copies the repository's owner/repo and worktree from a
 // payload envelope.
