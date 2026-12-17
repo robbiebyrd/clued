@@ -155,6 +155,15 @@ entry is clean and pushed (`dirty: false`, `unpushed: false`) with GitHub's
 blob id as `git_oid`, each change has `head = upstream = <commit>`,
 `ahead = 0` and no session.
 
+Only the GitHub sync writes a GitHub-backed worktree: it writes the code
+store in process, never through the clued server's code API, and that API
+refuses every write naming a `gh_` id (403 `forbidden`; PROTOCOL.md section
+7.12) to every token, the claiming user's own
+included. A client can therefore neither claim a repository's id before the
+App is installed nor write files, refs or sessions into the shared worktree;
+clients write only their own `wt_` checkouts. Reads (the code graph tools)
+are unchanged.
+
 - **A push** to a synced branch whose `before` is the stored head is
   applied from `compare/{before}...{after}`: changed files are upserted,
   removed ones deleted, a rename is a delete plus an upsert. Blobs the
