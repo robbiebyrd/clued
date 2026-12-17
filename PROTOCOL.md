@@ -2755,8 +2755,10 @@ four), a session written through the session transport (`session.updated`
 on the bearer socket, account scope), a resume from just before
 `story.created` (the replayed event, then `stream.resumed`), and, with
 `--other-token` (a token of another account allowed the project), that the
-other account's socket receives no event of that session. It deletes the
-story and the session at the end (`story.deleted`, `session.deleted`). Every
+other account's socket receives the `session.updated` of a session that
+account writes (so a socket that delivers nothing fails) and no event of the
+first session, `session.deleted` included. It deletes the story and the
+sessions at the end (`story.deleted`, `session.deleted`). Every
 frame must pass the envelope and data schemas, and each stream's `cluedseq`
 must strictly increase. It prints `{"ok", "result": {"url", "project",
 "failures": [{"check", "detail"}]}}` on stdout and exits 1 when `failures`

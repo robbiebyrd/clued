@@ -926,8 +926,8 @@ mind-palace events conformance --url https://clued.example.com --token <token> \
 
 `events tail` uses the server and token of this machine's `config.json` and
 the repository's project; `events conformance` checks a server against the
-protocol (it creates and deletes one story and one session) and exits 1 on
-any failure.
+protocol (it creates and deletes one story and one session, and with
+`--other-token` one session of that account) and exits 1 on any failure.
 
 A browser page cannot set `Authorization` on a `WebSocket` or an
 `EventSource`. It mints a ticket with its token, `POST
