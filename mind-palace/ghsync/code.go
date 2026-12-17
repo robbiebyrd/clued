@@ -174,6 +174,7 @@ type repoRun struct {
 	st       *RepoState
 	fresh    bool // no state was stored before this run
 	delivery string
+	jobRun   string // the run of the job's github.sync_* events ("": none)
 
 	store    code.Store
 	storeFor string // slug the store was opened for
@@ -657,6 +658,18 @@ func (r *repoRun) importBranch(ctx context.Context, branch, commit string) error
 	return r.commit(ctx, store, code.Change{Ref: branch, Head: commit, Upserts: upserts, Full: true})
 }
 
+// importBranchRun is importBranch as a code run of its own (a created
+// branch or a pull request's head), when the policy selects the branch.
+func (r *repoRun) importBranchRun(ctx context.Context, branch, commit string) error {
+	end := func(any, error) {}
+	if r.codeAllowed() && r.wanted(branch) {
+		end = r.begin(RunCode, branch)
+	}
+	err := r.importBranch(ctx, branch, commit)
+	end(codeReport{Full: true}, err)
+	return err
+}
+
 // commit writes c to the GitHub worktree as clean, pushed content at
 // c.Head and records the head.
 func (r *repoRun) commit(ctx context.Context, store code.Store, c code.Change) error {
@@ -868,6 +881,16 @@ func (r *repoRun) deleteBranch(ctx context.Context, branch string) error {
 // inactive (their tree kept), branches gone from GitHub lose their tree,
 // and the plans and stories follow the default branch's tip.
 func (r *repoRun) syncBranches(ctx context.Context, only string) error {
+	end := r.begin(r.jobRun, only)
+	err := r.syncBranchesRun(ctx, only)
+	end(nil, err)
+	if err == nil && r.jobRun == RunImport {
+		r.s.emit(r.claim.Target, r.slug(), typeImportCompleted, importData{Repo: r.st.Name, Worktree: r.worktree()}, r.worktree())
+	}
+	return err
+}
+
+func (r *repoRun) syncBranchesRun(ctx context.Context, only string) error {
 	branches, err := r.client.Branches(ctx, r.owner, r.name)
 	if err != nil {
 		return err
@@ -884,6 +907,12 @@ func (r *repoRun) syncBranches(ctx context.Context, only string) error {
 	if err := r.loadConfig(ctx, defaultTip); err != nil {
 		return err
 	}
+	return r.reconcileBranches(ctx, only, tips, defaultTip)
+}
+
+// reconcileBranches is the part of syncBranches that writes, once the
+// config is read.
+func (r *repoRun) reconcileBranches(ctx context.Context, only string, tips map[string]string, defaultTip string) error {
 	pulls, err := r.client.OpenPulls(ctx, r.owner, r.name)
 	if err != nil {
 		return err

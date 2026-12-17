@@ -62,6 +62,18 @@ channels:
         $ref: '#/components/messages/code_ref_removed'
       github_activity:
         $ref: '#/components/messages/github_activity'
+      github_sync_started:
+        $ref: '#/components/messages/github_sync_started'
+      github_sync_completed:
+        $ref: '#/components/messages/github_sync_completed'
+      github_sync_failed:
+        $ref: '#/components/messages/github_sync_failed'
+      github_import_queued:
+        $ref: '#/components/messages/github_import_queued'
+      github_import_completed:
+        $ref: '#/components/messages/github_import_completed'
+      github_installation_changed:
+        $ref: '#/components/messages/github_installation_changed'
       graph_index_started:
         $ref: '#/components/messages/graph_index_started'
       graph_index_progress:
@@ -184,6 +196,48 @@ components:
       contentType: application/cloudevents+json
       payload:
         $ref: '../../mind-palace/events/schemas/v1/github.activity.json'
+    github_sync_started:
+      name: cloud.clued.github.sync_started
+      title: cloud.clued.github.sync_started
+      summary: A GitHub sync run (code, docs or import) began.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/github.sync_started.json'
+    github_sync_completed:
+      name: cloud.clued.github.sync_completed
+      title: cloud.clued.github.sync_completed
+      summary: A GitHub sync run finished; report says what it did.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/github.sync_completed.json'
+    github_sync_failed:
+      name: cloud.clued.github.sync_failed
+      title: cloud.clued.github.sync_failed
+      summary: A GitHub sync run failed; error is a stable code, the detail stays in the server log.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/github.sync_failed.json'
+    github_import_queued:
+      name: cloud.clued.github.import_queued
+      title: cloud.clued.github.import_queued
+      summary: A repository's import was queued after an installation event.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/github.import_queued.json'
+    github_import_completed:
+      name: cloud.clued.github.import_completed
+      title: cloud.clued.github.import_completed
+      summary: A repository's full import finished.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/github.import_completed.json'
+    github_installation_changed:
+      name: cloud.clued.github.installation_changed
+      title: cloud.clued.github.installation_changed
+      summary: An installation event named a repository of this project (created, deleted, suspended, repositories added or removed, and so on).
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/github.installation_changed.json'
     session_started:
       name: cloud.clued.session.started
       title: cloud.clued.session.started

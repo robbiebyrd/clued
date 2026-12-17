@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clued.cloud/schemas/events/v1/github.sync_started.json",
+  "title": "cloud.clued.github.sync_started",
+  "description": "A GitHub sync run (code, docs or import) began.",
+  "type": "object",
+  "properties": {
+    "repo": {
+      "type": "string"
+    },
+    "worktree": {
+      "type": "string"
+    },
+    "ref": {
+      "type": "string"
+    },
+    "run": {
+      "type": "string",
+      "enum": [
+        "code",
+        "docs",
+        "import"
+      ]
+    }
+  },
+  "$defs": {
+    "preview": {
+      "type": "object",
+      "properties": {
+        "fetch": {
+          "type": "object",
+          "properties": {
+            "rest": {
+              "type": "string"
+            },
+            "mcp": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tool"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "notice": {
+      "type": "object",
+      "properties": {
+        "subject": {
+          "type": "string"
+        },
+        "fetch": {
+          "type": "object",
+          "properties": {
+            "rest": {
+              "type": "string"
+            },
+            "mcp": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tool"
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "repo",
+    "worktree",
+    "ref",
+    "run"
+  ]
+}

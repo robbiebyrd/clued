@@ -47,12 +47,24 @@ func (s *Service) Handle(ctx context.Context, d Delivery) error {
 	case *ghapp.InstallationEvent:
 		switch e.Action {
 		case "created", "unsuspend", "new_permissions_accepted":
-			return s.enqueueImports(ctx, d.Installation, e.Repositories)
+			err := s.enqueueImports(ctx, d.Installation, e.Repositories)
+			if err == nil {
+				s.announceInstallation(ctx, d.Installation, e.Action, e.Repositories, true)
+			}
+			return err
 		}
+		s.announceInstallation(ctx, d.Installation, e.Action, e.Repositories, false)
 		return nil
 	case *ghapp.InstallationRepositoriesEvent:
-		if e.Action == "added" {
-			return s.enqueueImports(ctx, d.Installation, e.RepositoriesAdded)
+		switch e.Action {
+		case "added":
+			err := s.enqueueImports(ctx, d.Installation, e.RepositoriesAdded)
+			if err == nil {
+				s.announceInstallation(ctx, d.Installation, e.Action, e.RepositoriesAdded, true)
+			}
+			return err
+		case "removed":
+			s.announceInstallation(ctx, d.Installation, e.Action, e.RepositoriesRemoved, false)
 		}
 		return nil
 	}
@@ -186,7 +198,12 @@ func (r *repoRun) handlePush(ctx context.Context, e *ghapp.PushEvent, at time.Ti
 	if err := r.loadConfig(ctx, cfgRef); err != nil {
 		return err
 	}
+	end := func(any, error) {}
+	if r.codeAllowed() && r.wanted(branch) {
+		end = r.begin(RunCode, branch)
+	}
 	res, err := r.syncPushCode(ctx, branch, e.Before, e.After, e.Forced)
+	end(pushCodeReport(res), err)
 	if err != nil {
 		return err
 	}
@@ -254,7 +271,7 @@ func (r *repoRun) handleCreate(ctx context.Context, e *ghapp.CreateEvent, at tim
 		return err
 	}
 	if b.Head != tip.Commit.SHA {
-		if err := r.importBranch(ctx, branch, tip.Commit.SHA); err != nil {
+		if err := r.importBranchRun(ctx, branch, tip.Commit.SHA); err != nil {
 			return err
 		}
 	}
@@ -290,7 +307,7 @@ func (r *repoRun) handlePullRequest(ctx context.Context, d Delivery, e *ghapp.Pu
 		}
 	}
 	if r.codeAllowed() && r.wanted(head.Ref) && b.Head != head.SHA {
-		if err := r.importBranch(ctx, head.Ref, head.SHA); err != nil && !errors.Is(err, ghapp.ErrNotFound) {
+		if err := r.importBranchRun(ctx, head.Ref, head.SHA); err != nil && !errors.Is(err, ghapp.ErrNotFound) {
 			return err
 		}
 	}
@@ -324,7 +341,8 @@ func (r *repoRun) handleRepository(ctx context.Context, e *ghapp.RepositoryEvent
 // syncDocs syncs the plans and stories at commit (the default branch's
 // tip) and records the outcome in the activity log.
 func (r *repoRun) syncDocs(ctx context.Context, commit, before string) error {
-	_, err := r.s.SyncDocs(ctx, ClientFetcher{Client: r.client}, ActivityDocsRecorder(r.s.Code, r.st.Repository), DocsRequest{
+	end := r.begin(RunDocs, r.st.DefaultBranch)
+	rep, err := r.s.SyncDocs(ctx, ClientFetcher{Client: r.client}, ActivityDocsRecorder(r.s.Code, r.st.Repository), DocsRequest{
 		Target:   r.claim.Target,
 		Repo:     r.st.Name,
 		Slug:     r.st.Slug,
@@ -332,6 +350,7 @@ func (r *repoRun) syncDocs(ctx context.Context, commit, before string) error {
 		Before:   before,
 		Delivery: r.delivery,
 	})
+	end(docsReportOf(rep), err)
 	if err != nil {
 		return err
 	}
@@ -480,6 +499,10 @@ func (s *Service) runJob(ctx context.Context, j Job) error {
 		r, err := s.openRun(ctx, j.Installation, j.Repository, nil)
 		if err != nil {
 			return err
+		}
+		r.jobRun = RunCode
+		if j.Kind == JobImport {
+			r.jobRun = RunImport
 		}
 		return r.syncBranches(ctx, strings.TrimPrefix(j.Ref, ghapp.BranchRefPrefix))
 	}

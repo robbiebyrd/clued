@@ -1950,6 +1950,23 @@ publishes nothing.
 | `code.ref_removed` | `RemoveRef` | `worktree`, `ref` | the owner (shared for a GitHub-backed worktree) |
 | `github.activity` | one per entry of `AppendEvents` | `kind` (the entry's kind) and the entry's allow-listed fields: `delivery`, `worktree`, `repo`, `ref`, `commit`, `before`, `commits`, `forced`, `actor`, `pr`, `base_ref`, `base_commit`, `merged`, `merge_commit`, `name`, `status`, `conclusion`, `url`, `doc_kind`, `doc_id`, `path`, `action`, `problems` (empty ones left out) | the project (shared) |
 
+**`github` topic, sync and installation events** (`ghsync.Service`; set
+`ghsync.Options.Events` and `Route`, the host's mapping of a claimed target
+and project slug to the shared route; nil either publishes nothing, and `New`
+wraps every store `Options.Code` opens with `code/codeevents` so the commits
+and `github.activity` above come from the same stores). Plan and story events
+of a docs sync come from the palace bus, not from here. All are shared (no
+account) and published after the work they report.
+
+| Type | Data | Published |
+|---|---|---|
+| `github.sync_started` | `repo`, `worktree`, `ref`, `run` (`code`, `docs` or `import`) | a push, a created branch or a pull request's head imported (`code`), a docs sync (`docs`), an import or reconcile job (`import`; a reconcile reports `code`), once the repository's config is read |
+| `github.sync_completed` | as `sync_started`, plus `report`: `code` `{changed, full}`, `docs` `{created, updated, conflicts, archived, problems}`; none for `import` | the run succeeded |
+| `github.sync_failed` | as `sync_started`, plus `error`: `github_unavailable`, `rate_limited`, `not_found`, `conflict` or `internal`; never the error text, which stays in the log | the run failed (each retry of a job publishes again) |
+| `github.import_queued` | `installation`, `repository` | an installation created, unsuspended or given new permissions, or repositories added, queued an import; one per repository the host has a claim for |
+| `github.import_completed` | `repo`, `worktree` | an `import` run succeeded |
+| `github.installation_changed` | `installation`, `action`, `repository` | an installation or installation_repositories delivery named the repository; one per claimed repository (an unclaimed one publishes nothing) |
+
 **`graph` topic** (the code graph indexer, `codeindex.Service`; set
 `codeindex.Options.Events` and `Route`, which `server run --graph` does with
 the server's hub). A run whose lease finds no change publishes nothing.
