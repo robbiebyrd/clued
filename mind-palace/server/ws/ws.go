@@ -21,6 +21,15 @@
 // params.plans and params.stories are shortcuts for kind + ids.
 //
 // Events: {"event": "story.updated", "kind": "story", "id": "0002-a3f", "document": {…}, "operation": "setStatus", "at": "…"}
+//
+// Topic mode (the open event protocol, see topics.go): a subscribe whose
+// params carry a non-empty "topics" opens (on the first one) an events.Stream
+// on Options.Hub and delivers CloudEvents instead of the legacy frames:
+//
+//	{"op": "subscribe", "params": {"topics": ["story"], "types"?, "subjects"?, "scope"?, "projects"?, "since"?}}
+//	{"op": "unsubscribe", "params": {"subscription": "s1"}}
+//
+// The legacy subscribe above is unchanged and may be used on the same socket.
 package ws
 
 import (
@@ -37,6 +46,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/kind"
 	"github.com/robbiebyrd/clued/mind-palace/ops"
+	"github.com/robbiebyrd/clued/mind-palace/server/eventstream"
 	"github.com/robbiebyrd/clued/mind-palace/server/httpapi"
 	"github.com/robbiebyrd/clued/mind-palace/service"
 )
@@ -65,6 +75,15 @@ type subscribeParams struct {
 	IDs     []string `json:"ids,omitempty"`
 	Plans   []string `json:"plans,omitempty"`
 	Stories []string `json:"stories,omitempty"`
+
+	// Topic mode.
+	Topics       []string         `json:"topics,omitempty"`
+	Types        []string         `json:"types,omitempty"`
+	Subjects     []string         `json:"subjects,omitempty"`
+	Scope        string           `json:"scope,omitempty"`
+	Projects     []string         `json:"projects,omitempty"`
+	Since        *events.Position `json:"since,omitempty"`
+	Subscription string           `json:"subscription,omitempty"`
 }
 
 // Options configures the socket handler.
@@ -74,6 +93,15 @@ type Options struct {
 	CheckOrigin func(r *http.Request) bool
 	// WriteTimeout bounds each write (default 10s).
 	WriteTimeout time.Duration
+	// Hub, when set, enables topic mode (subscribe with "topics"). Without
+	// it such a subscribe is refused as BadRequest.
+	Hub events.Hub
+	// Resolver names the viewer of a connection and resolves the shared
+	// projects of an account-scope subscription (nil: eventstream.Default).
+	Resolver eventstream.Resolver
+	// Recheck is how often an account-scope subscription naming shared
+	// projects is checked again (default eventstream.DefaultRecheck, 60s).
+	Recheck time.Duration
 }
 
 // Handler returns the WebSocket handler over one palace.
@@ -94,7 +122,14 @@ func ResolvingHandler(resolve httpapi.Resolver, regs ops.Registries, opts *Optio
 	if opts.WriteTimeout == 0 {
 		opts.WriteTimeout = 10 * time.Second
 	}
-	up := websocket.Upgrader{ReadBufferSize: 64 << 10, WriteBufferSize: 64 << 10, CheckOrigin: opts.CheckOrigin}
+	if opts.Resolver == nil {
+		opts.Resolver = eventstream.Default{}
+	}
+	if opts.Recheck <= 0 {
+		opts.Recheck = eventstream.DefaultRecheck
+	}
+	up := websocket.Upgrader{ReadBufferSize: 64 << 10, WriteBufferSize: 64 << 10, CheckOrigin: opts.CheckOrigin,
+		Subprotocols: []string{Subprotocol}}
 	if up.CheckOrigin == nil {
 		up.CheckOrigin = sameHost
 	}
@@ -108,7 +143,8 @@ func ResolvingHandler(resolve httpapi.Resolver, regs ops.Registries, opts *Optio
 		if err != nil {
 			return
 		}
-		conn := &conn{c: c, palace: palace, regs: regs, out: make(chan any, 256), opts: opts}
+		conn := &conn{c: c, r: r, palace: palace, regs: regs, out: make(chan any, 256), opts: opts,
+			replies: make(chan any, 256), evt: make(chan events.CloudEvent), dead: make(chan struct{})}
 		conn.serve(r.Context())
 	})
 }
@@ -132,10 +168,22 @@ func equalHost(origin, host string) bool {
 
 type conn struct {
 	c      *websocket.Conn
+	r      *http.Request
 	palace *service.Palace
 	regs   ops.Registries
 	opts   *Options
-	out    chan any
+	out    chan any // legacy events: dropped when full
+
+	// replies carries every response; the reader blocks when it is full
+	// (never dropped). evt carries the topic stream's events from pump to
+	// writer. dead is closed when the writer has stopped.
+	replies chan any
+	evt     chan events.CloudEvent
+	dead    chan struct{}
+	ctx     context.Context
+	cancel  context.CancelFunc
+
+	topics topicState
 
 	mu      sync.Mutex
 	sub     *events.Subscription
@@ -146,9 +194,11 @@ type conn struct {
 
 func (cn *conn) serve(parent context.Context) {
 	ctx, cancel := context.WithCancel(parent)
+	cn.ctx, cn.cancel = ctx, cancel
 	defer cancel()
 	defer cn.c.Close()
 	defer cn.unsubscribeAll()
+	defer cn.closeTopics()
 
 	go cn.writer(ctx)
 	cn.c.SetReadLimit(16 << 20)
@@ -159,10 +209,10 @@ func (cn *conn) serve(parent context.Context) {
 		}
 		var req Request
 		if err := json.Unmarshal(data, &req); err != nil {
-			cn.send(Response{OK: false, Error: &service.Error{Kind: service.KindBadRequest, Message: "invalid frame: " + err.Error()}})
+			cn.reply(Response{OK: false, Error: &service.Error{Kind: service.KindBadRequest, Message: "invalid frame: " + err.Error()}})
 			continue
 		}
-		cn.send(cn.handle(ctx, req))
+		cn.reply(cn.handle(ctx, req))
 	}
 }
 
@@ -176,9 +226,19 @@ func (cn *conn) handle(ctx context.Context, req Request) Response {
 		var p subscribeParams
 		if len(req.Params) > 0 {
 			if err := json.Unmarshal(req.Params, &p); err != nil {
-				resp.Error = &service.Error{Kind: service.KindBadRequest, Message: "params must be {\"kind\"?: ..., \"ids\"?: [...]}"}
+				msg := "params must be {\"kind\"?: ..., \"ids\"?: [...]}"
+				if topicKeys(req.Params) {
+					msg = "params must be {\"topics\": [...], \"types\"?, \"subjects\"?, \"scope\"?, \"projects\"?, \"since\"?: {\"epoch\", \"seq\"} or \"<epoch>:<seq>\"} (unsubscribe: {\"subscription\"}): " + err.Error()
+				}
+				resp.Error = &service.Error{Kind: service.KindBadRequest, Message: msg}
 				return resp
 			}
+		}
+		if req.Op == "subscribe" && len(p.Topics) > 0 {
+			return cn.topicSubscribe(ctx, resp, p)
+		}
+		if req.Op == "unsubscribe" && p.Subscription != "" {
+			return cn.topicUnsubscribe(resp, p.Subscription)
 		}
 		if p.Kind == "" {
 			p.Kind = req.Kind
@@ -380,10 +440,38 @@ func (cn *conn) send(v any) {
 	}
 }
 
+// reply queues a response for the writer, waiting for room: a response is
+// never dropped. It gives up only when the connection is ending.
+func (cn *conn) reply(v any) {
+	select {
+	case cn.replies <- v:
+	case <-cn.dead:
+	case <-cn.ctx.Done():
+	}
+}
+
+// writer is the only goroutine that writes data frames. Replies come first,
+// then legacy events and topic events; when it stops (write error or the
+// connection ending) it closes the socket, which fails the reader.
 func (cn *conn) writer(ctx context.Context) {
+	defer close(cn.dead)
+	defer cn.cancel()
+	defer cn.c.Close()
 	ping := time.NewTicker(30 * time.Second)
 	defer ping.Stop()
+	write := func(v any) bool {
+		cn.c.SetWriteDeadline(time.Now().Add(cn.opts.WriteTimeout))
+		return cn.c.WriteJSON(v) == nil
+	}
 	for {
+		select {
+		case v := <-cn.replies:
+			if !write(v) {
+				return
+			}
+			continue
+		default:
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -392,11 +480,34 @@ func (cn *conn) writer(ctx context.Context) {
 			if err := cn.c.WriteMessage(websocket.PingMessage, nil); err != nil {
 				return
 			}
+		case v := <-cn.replies:
+			if !write(v) {
+				return
+			}
 		case v := <-cn.out:
-			cn.c.SetWriteDeadline(time.Now().Add(cn.opts.WriteTimeout))
-			if err := cn.c.WriteJSON(v); err != nil {
+			if !write(v) {
+				return
+			}
+		case e := <-cn.evt:
+			if !write(e) {
 				return
 			}
 		}
 	}
+}
+
+// topicKeys reports whether params is an object with a topic-mode key, so a
+// decode failure is explained in topic-mode terms; any other failure keeps
+// the legacy message.
+func topicKeys(params json.RawMessage) bool {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(params, &m) != nil {
+		return false
+	}
+	for _, k := range []string{"topics", "since", "subscription"} {
+		if _, ok := m[k]; ok {
+			return true
+		}
+	}
+	return false
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/kind"
 	"github.com/robbiebyrd/clued/mind-palace/ops"
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
+	"github.com/robbiebyrd/clued/mind-palace/server/eventstream"
 	"github.com/robbiebyrd/clued/mind-palace/server/httpapi"
 	"github.com/robbiebyrd/clued/mind-palace/server/mcpserver"
 	"github.com/robbiebyrd/clued/mind-palace/server/projects"
@@ -46,6 +47,17 @@ type Options struct {
 	// events.Route{} (so it must be a single-tenant hub). With Resolve the
 	// resolver's owner bridges each palace itself (Clued does).
 	Hub events.Hub
+	// Viewer, when set, names who a connection's events are delivered to
+	// (account, project, namespace) for the WebSocket's topic mode. It
+	// shares no project, so an account-scope subscription that names
+	// projects is refused as forbidden; set EventResolver for that. Both
+	// nil: the viewer is the project of the request (X-Clued-Project or
+	// ?project=) with no account, which is what `mind-palace serve` runs
+	// with (see eventstream.Default).
+	Viewer func(r *http.Request) (events.Viewer, error)
+	// EventResolver, when set, replaces Viewer and also resolves the shared
+	// projects of account-scope subscriptions.
+	EventResolver eventstream.Resolver
 }
 
 // Resolver failures with a status of their own; the clued server's
@@ -125,7 +137,10 @@ func New(palace *service.Palace, regs ops.Registries, opts Options) *Server {
 		mux.Handle(httpapi.Prefix+"/", httpapi.ResolvingHandler(resolve, regs))
 	}
 	if opts.WebSocket {
-		wsOpts := &ws.Options{}
+		wsOpts := &ws.Options{Hub: opts.Hub, Resolver: opts.EventResolver}
+		if wsOpts.Resolver == nil && opts.Viewer != nil {
+			wsOpts.Resolver = eventstream.ViewerFunc(opts.Viewer)
+		}
 		if opts.AllowAnyOrigin {
 			wsOpts.CheckOrigin = func(*http.Request) bool { return true }
 		}

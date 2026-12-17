@@ -293,3 +293,25 @@ func TestControlEventsValidate(t *testing.T) {
 		}
 	}
 }
+
+func TestStreamSharedIsLiveCopy(t *testing.T) {
+	h := newTestHub(t, HubOptions{})
+	s := subscribe(t, h, viewerA)
+	if got := s.Shared(); len(got) != 0 {
+		t.Fatalf("no selector: %v", got)
+	}
+	id1 := add(t, s, Selector{Topics: []string{"story"}, Scope: ScopeAccount, Shared: map[string]string{"x": "n1", "y": "n2"}}, nil)
+	add(t, s, Selector{Topics: []string{"story"}}, nil) // no Shared: left out
+	got := s.Shared()
+	if len(got) != 1 || got[id1]["x"] != "n1" || got[id1]["y"] != "n2" {
+		t.Fatalf("Shared = %v", got)
+	}
+	got[id1]["x"] = "tampered"
+	if s.Shared()[id1]["x"] != "n1" {
+		t.Error("Shared returned the hub's own map")
+	}
+	s.Revoke("x")
+	if live := s.Shared(); len(live[id1]) != 1 || live[id1]["y"] != "n2" {
+		t.Errorf("after Revoke: %v", live)
+	}
+}
