@@ -188,6 +188,11 @@ type CluedOptions struct {
 	// The enrichment that stores the vectors is one of Enrichers
 	// (enrichers.Embedding over the same Embedder).
 	Semantic *SemanticOptions
+	// Events is the hub every palace's plan and story events are
+	// republished to (a bridge per palace, routed by namespace and
+	// project). Nil builds events.NewHub(events.HubOptions{}); clued-cloud
+	// passes its own to share it with its other producers.
+	Events events.Hub
 }
 
 // SemanticOptions configure the search_semantic tool of the clued
@@ -209,6 +214,7 @@ type Clued struct {
 	opts    CluedOptions
 	palaces *Palaces
 	svc     *Server
+	hub     events.Hub
 }
 
 // NewClued composes the clued server onto one mux: GET /health without
@@ -252,7 +258,13 @@ func NewClued(opts CluedOptions) *Clued {
 			return namespace(p, project), nil
 		}
 	}
-	c := &Clued{opts: opts, palaces: NewPalaces(opts.Config, opts.Open)}
+	if opts.Events == nil {
+		opts.Events = events.NewHub(events.HubOptions{})
+	}
+	c := &Clued{opts: opts, palaces: NewPalaces(opts.Config, opts.Open), hub: opts.Events}
+	c.palaces.OnOpen(func(key, project string, pal *service.Palace) func() {
+		return events.Bridge(pal.Bus(), c.hub, events.Route{Namespace: key, Project: project})
+	})
 
 	sessionTools := sessionmcp.New(session.Config{}, func(context.Context) (session.Store, error) { return opts.Sessions, nil }, "").Subset(true)
 	sessionTools.Account = func(ctx context.Context) string {
@@ -309,7 +321,8 @@ func NewClued(opts CluedOptions) *Clued {
 			p, ok := auth.FromContext(r.Context())
 			return ok && auth.AllowProject(p, project)
 		},
-		BeforePut: opts.BeforePut,
+		BeforePut:  opts.BeforePut,
+		AfterWrite: c.afterStoreWrite,
 	}))
 	// The code prefix answers 404 in the envelope on its own, so a server
 	// without Code, or a route the code transport does not have (its only
@@ -414,7 +427,38 @@ func (c *Clued) Palace(ctx context.Context, p auth.Principal, project string) (*
 	if err != nil {
 		return nil, err
 	}
-	return c.palaces.Get(ctx, key)
+	return c.palaces.Get(ctx, key, project)
+}
+
+// Hub is the hub the palaces' events are published to.
+func (c *Clued) Hub() events.Hub { return c.hub }
+
+// afterStoreWrite tells the project's palace about a write the store
+// transport made (a remote client's PUT or DELETE), so its bus, the bridge
+// to the hub and the legacy WebSocket and SSE streams see it like a write
+// through the service. Only writes through the transport come here: the
+// server's own service writes publish themselves, so nothing is seen twice.
+func (c *Clued) afterStoreWrite(ctx context.Context, w storeapi.Write) {
+	p, ok := auth.FromContext(ctx)
+	if !ok {
+		return
+	}
+	key, err := c.opts.NamespaceCtx(ctx, p, w.Project)
+	if err != nil {
+		return
+	}
+	pal, err := c.palaces.Get(ctx, key, w.Project)
+	if err != nil {
+		return
+	}
+	switch {
+	case w.Template:
+		pal.PublishTemplate(w.Kind, w.ID, w.Deleted, w.Operation)
+	case w.Deleted:
+		pal.PublishRemoved(w.Kind, w.ID, w.Operation)
+	default:
+		pal.PublishStored(w.Next, w.Created, w.Operation)
+	}
 }
 
 // Close stops the project-scoped entrypoints (the per-project MCP servers
@@ -436,8 +480,16 @@ type Palaces struct {
 	open func(ctx context.Context, project string) (store.Store, error)
 
 	mu      sync.Mutex
-	palaces map[string]*service.Palace
+	palaces map[string]*openPalace
+	onOpen  []func(key, project string, pal *service.Palace) func()
 	closed  bool
+}
+
+// openPalace is a cached palace with the stop functions of its OnOpen hooks.
+type openPalace struct {
+	palace  *service.Palace
+	project string
+	stops   []func()
 }
 
 // NewPalaces returns an empty cache over open, building palaces with cfg
@@ -447,31 +499,54 @@ func NewPalaces(cfg *config.Config, open func(ctx context.Context, project strin
 	if cfg == nil {
 		cfg = config.Default()
 	}
-	return &Palaces{cfg: cfg, open: open, palaces: map[string]*service.Palace{}}
+	return &Palaces{cfg: cfg, open: open, palaces: map[string]*openPalace{}}
 }
 
 // Get returns the project's palace, opening its store and building the
 // palace on first use. A failure is not cached, so the next call retries.
 // The lock is held across open so one project is opened once.
-func (p *Palaces) Get(ctx context.Context, project string) (*service.Palace, error) {
+// key is the store key the palace is cached under, project the slug it was
+// opened for (what OnOpen hooks receive besides the key).
+func (p *Palaces) Get(ctx context.Context, key, project string) (*service.Palace, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
 		return nil, ErrPalacesClosed
 	}
-	if palace, ok := p.palaces[project]; ok {
-		return palace, nil
+	if o, ok := p.palaces[key]; ok {
+		return o.palace, nil
 	}
-	st, err := p.open(ctx, project)
+	st, err := p.open(ctx, key)
 	if err != nil {
 		return nil, err
 	}
 	palace, err := service.NewPalace(p.cfg, st, events.New())
 	if err != nil {
-		return nil, fmt.Errorf("project %q: %w", project, err)
+		return nil, fmt.Errorf("project %q: %w", key, err)
 	}
-	p.palaces[project] = palace
+	o := &openPalace{palace: palace, project: project}
+	for _, fn := range p.onOpen {
+		if stop := fn(key, project, palace); stop != nil {
+			o.stops = append(o.stops, stop)
+		}
+	}
+	p.palaces[key] = o
 	return palace, nil
+}
+
+// OnOpen registers fn to run for every palace the cache opens from now on
+// (and, once, for each already open), with its store key and the project
+// slug it was opened for. The stop function it returns runs when the cache
+// is closed. fn runs under the cache's lock and must not call Get.
+func (p *Palaces) OnOpen(fn func(key, project string, pal *service.Palace) (stop func())) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.onOpen = append(p.onOpen, fn)
+	for key, o := range p.palaces {
+		if stop := fn(key, o.project, o.palace); stop != nil {
+			o.stops = append(o.stops, stop)
+		}
+	}
 }
 
 // Projects lists the cached project slugs in sorted order.
@@ -492,7 +567,12 @@ func (p *Palaces) Close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.closed = true
-	p.palaces = map[string]*service.Palace{}
+	for _, o := range p.palaces {
+		for _, stop := range o.stops {
+			stop()
+		}
+	}
+	p.palaces = map[string]*openPalace{}
 }
 
 // Listen says how Serve binds: the address, the certificate pair for TLS
