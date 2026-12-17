@@ -91,7 +91,14 @@ fi
 # connect, 5 s in all): a daemon that hangs costs the event a WAL line,
 # never the event (a slow success then replays as a duplicate, which is
 # cheaper than a loss).
-POST_LIMITS=(--connect-timeout 2 --max-time "${CLUED_RELAY_MAX_TIME:-5}")
+# CLUED_RELAY_MAX_TIME is taken only as whole seconds from 1 to 60: curl
+# reads 0 as no limit at all, and anything else it cannot parse fails the
+# post at once, so every other value is the default 5.
+MAX_TIME=5
+if [[ "${CLUED_RELAY_MAX_TIME:-}" =~ ^[1-9][0-9]?$ ]] && (( CLUED_RELAY_MAX_TIME <= 60 )); then
+  MAX_TIME="$CLUED_RELAY_MAX_TIME"
+fi
+POST_LIMITS=(--connect-timeout 2 --max-time "$MAX_TIME")
 post_event() {
   if [[ -n "$USE_TCP" ]]; then
     printf '%s' "$BODY" | /usr/bin/curl -sf "${POST_LIMITS[@]}" -X POST "http://127.0.0.1:${PORT}/event" \

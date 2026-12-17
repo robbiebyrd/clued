@@ -324,3 +324,49 @@ func TestEventRelayBoundsAHungDaemon(t *testing.T) {
 		t.Errorf("WAL = %q, want the event", data)
 	}
 }
+
+// hungSocket listens on a daemon socket that accepts connections and never
+// answers; each is closed after hold.
+func hungSocket(t *testing.T, hold time.Duration) string {
+	t.Helper()
+	sock := filepath.Join(socktest.Dir(t), daemonsock.FileName)
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			time.AfterFunc(hold, func() { c.Close() })
+		}
+	}()
+	return sock
+}
+
+// CLUED_RELAY_MAX_TIME is taken only as a whole number of seconds from 1 to
+// 60: anything else (0, which curl reads as no limit at all, a word, a huge
+// number) is the default 5 s, so a hung daemon never holds a hook longer.
+func TestEventRelayIgnoresAnInvalidMaxTime(t *testing.T) {
+	for _, value := range []string{"0", "abc", "61", "2.5", "-1"} {
+		t.Run(value, func(t *testing.T) {
+			t.Parallel()
+			sock := hungSocket(t, 15*time.Second)
+			walPath := filepath.Join(t.TempDir(), "events.wal")
+			env := []string{"HOME=" + t.TempDir(), "PATH=/usr/bin:/bin", "CLUED_PORT=" + closedPort(t), "CLUED_WAL_PATH=" + walPath, "CLUED_SOCKET_PATH=" + sock, "CLUED_RELEASE_URL=off", "CLUED_RELAY_MAX_TIME=" + value}
+			start := time.Now()
+			if r := runScript(t, hook(t, "event-relay"), `{"session_id":"s-max"}`, env); r.code != 0 {
+				t.Fatalf("got %+v", r)
+			}
+			if took := time.Since(start); took < 4500*time.Millisecond || took > 9*time.Second {
+				t.Errorf("the hook waited %v, want the default 5 s", took)
+			}
+			if data, _ := os.ReadFile(walPath); !strings.Contains(string(data), "s-max") {
+				t.Errorf("WAL = %q, want the event", data)
+			}
+		})
+	}
+}

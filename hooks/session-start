@@ -92,14 +92,26 @@ daemon_ok() {
   curl -sf --max-time 1 --unix-socket "$SOCKET" "http://daemon/health" &>/dev/null
 }
 
+# stop_daemon: stops this user's daemon and waits, up to 5 s, for it to
+# exit, so the daemon started next finds the socket gone and the lock free
+# (the daemon itself also waits for a lock whose socket no longer answers).
+# Fails when no daemon of this user's was running.
+stop_daemon() {
+  pkill -u "$(id -u)" -f 'mind-palace session daemon$' 2>/dev/null || return 1
+  for _ in $(seq 1 50); do
+    pgrep -u "$(id -u)" -f 'mind-palace session daemon$' &>/dev/null || return 0
+    sleep 0.1
+  done
+  return 0
+}
+
 # When devRepoPath is set, scripts/clued rebuilds the binary if the sources changed.
 # A running daemon keeps the old build, so restart it when a rebuild happened.
 if [[ -n "$DEV_REPO" ]]; then
   rm -f "${BIN_DIR}/.rebuilt"
   "$CLUED" --build-only &>/dev/null
   if [[ -f "${BIN_DIR}/.rebuilt" ]]; then
-    pkill -f 'mind-palace session daemon$' 2>/dev/null || true
-    sleep 0.5
+    stop_daemon || true
     echo "clued: binary rebuilt — daemon restarted. Relaunch Claude Code to reconnect MCP." >&2
   fi
 fi
@@ -112,10 +124,9 @@ fi
 BINARY_MARKER="${DATA_DIR}/daemon.binary"
 RESOLVED="$("$CLUED" --locate 2>/dev/null)"
 if [[ -n "$RESOLVED" ]] && [[ "$(cat "$BINARY_MARKER" 2>/dev/null)" != "$RESOLVED" ]] && { daemon_ok || tcp_ok; }; then
-  # pkill finds only this user's daemon: whatever else answers on the port
-  # is left alone and nothing is reported.
-  if pkill -f 'mind-palace session daemon$' 2>/dev/null; then
-    sleep 0.5
+  # stop_daemon finds only this user's daemon: whatever else answers on the
+  # port is left alone and nothing is reported.
+  if stop_daemon; then
     echo "clued: mind-palace binary changed — daemon restarted. Relaunch Claude Code to reconnect MCP." >&2
   fi
 fi
