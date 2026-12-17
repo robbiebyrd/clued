@@ -1,9 +1,14 @@
 package ingest
 
 import (
+	"context"
+	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 )
 
 func stateChanges(t *testing.T, s session.Store) []string {
@@ -76,5 +81,98 @@ func TestLimitsSampleCarriesTheLiveState(t *testing.T) {
 	}
 	if len(states) != 3 || states[0] != "working" || states[1] != "working" || states[2] != nil {
 		t.Errorf("live_state on samples = %v", states)
+	}
+}
+
+// slowUpsert is a real store whose session upserts wait for release, and
+// which reports the first live-state or git-info write on tried.
+type slowUpsert struct {
+	session.Store
+	release chan struct{}
+	tried   chan struct{}
+	once    sync.Once
+}
+
+func (s *slowUpsert) UpsertSession(ctx context.Context, sess session.Session) error {
+	<-s.release
+	return s.Store.UpsertSession(ctx, sess)
+}
+
+func (s *slowUpsert) SetLiveState(ctx context.Context, accountID, sessionID, state, reason string, at time.Time) (string, bool, error) {
+	s.once.Do(func() { close(s.tried) })
+	return s.Store.SetLiveState(ctx, accountID, sessionID, state, reason, at)
+}
+
+func (s *slowUpsert) SetGitInfoIfMissing(ctx context.Context, sessionID, origin, branch string) error {
+	s.once.Do(func() { close(s.tried) })
+	return s.Store.SetGitInfoIfMissing(ctx, sessionID, origin, branch)
+}
+
+// The daemon detaches the first-sight upsert and the live-state write of
+// the same event onto goroutines of their own; the state must not be lost
+// when the upsert is the slower of the two.
+func TestFirstEventStateWaitsForTheSessionUpsert(t *testing.T) {
+	logs := &syncBuffer{}
+	store := &slowUpsert{Store: memsession.New(), release: make(chan struct{}), tried: make(chan struct{})}
+	svc, _ := newService(t, store, logs)
+	var bg sync.WaitGroup
+	svc.Detach = func(run func(ctx context.Context)) { bg.Go(func() { run(t.Context()) }) }
+
+	if _, err := svc.Handle(t.Context(), session.Doc{"session_id": "s1", "hook_event_name": "Stop", "cwd": "/tmp"}); err != nil {
+		t.Fatal(err)
+	}
+	// Give the state write the chance to run first: it reaches the store at
+	// once when it does not wait for the upsert, and never when it does.
+	select {
+	case <-store.tried:
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(store.release)
+	bg.Wait()
+
+	if got, _ := sessionDoc(store.Store, "s1").String("live_state"); got != "waiting" {
+		t.Errorf("live_state = %q, want waiting", got)
+	}
+	if got := stateChanges(t, store.Store); len(got) != 1 || got[0] != ">waiting:Stop" {
+		t.Errorf("changes = %v, want [>waiting:Stop]", got)
+	}
+	if out := logs.String(); out != "" {
+		t.Errorf("unexpected log output:\n%s", out)
+	}
+}
+
+// A session first seen without a cwd gets its git info from a later event;
+// that fill must not run before the first-sight upsert, or it matches no
+// session and the info is lost for good.
+func TestLateGitInfoWaitsForTheSessionUpsert(t *testing.T) {
+	logs := &syncBuffer{}
+	store := &slowUpsert{Store: memsession.New(), release: make(chan struct{}), tried: make(chan struct{})}
+	svc, tmp := newService(t, store, logs)
+	var bg sync.WaitGroup
+	svc.Detach = func(run func(ctx context.Context)) { bg.Go(func() { run(t.Context()) }) }
+
+	for _, ev := range []session.Doc{
+		{"session_id": "s1", "hook_event_name": "SessionStart"},
+		{"session_id": "s1", "hook_event_name": "Notification", "cwd": filepath.Join(tmp, "repo")},
+	} {
+		if _, err := svc.Handle(t.Context(), ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Give the fill the chance to run first: it reaches the store at once
+	// when it does not wait for the upsert, and never when it does.
+	select {
+	case <-store.tried:
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(store.release)
+	bg.Wait()
+
+	sd := sessionDoc(store.Store, "s1")
+	if sd == nil || sd["git_origin"] != "https://github.com/test/repo.git" || sd["git_branch"] != "main" {
+		t.Errorf("session = %v, want the git info of the later event", sd)
+	}
+	if out := logs.String(); out != "" {
+		t.Errorf("unexpected log output:\n%s", out)
 	}
 }

@@ -45,7 +45,9 @@ type Service struct {
 	// the last-seen touch) off the calling goroutine, with a context of the
 	// caller's choosing. The daemon uses it so a slow store never stalls a
 	// hook; nil runs that work inline under the context given to Handle,
-	// which is what a short-lived relay wants.
+	// which is what a short-lived relay wants. The writes to a session's
+	// record wait for its first-sight upsert, so Detach must run each
+	// function concurrently or in the order it was given.
 	Detach func(run func(ctx context.Context))
 
 	mu   sync.Mutex
@@ -59,6 +61,11 @@ type sessionState struct {
 	gitOriginFound bool
 	gitLookup      bool   // a late lookup is in flight
 	liveState      string // the live state last recorded, "" when unknown
+	// stored is closed when the first-sight upsert has returned. The writes
+	// that change the session record (live state, model, memory flag) wait
+	// for it: run detached, they would otherwise race the upsert, find no
+	// session and drop the change.
+	stored chan struct{}
 }
 
 // Tracked reports what Handle learned about the event's session.
@@ -179,7 +186,7 @@ func (s *Service) track(ctx context.Context, sessionID, transcriptPath, cwd stri
 		}
 		return false
 	}
-	state := &sessionState{}
+	state := &sessionState{stored: make(chan struct{})}
 	s.seen[sessionID] = state
 	s.mu.Unlock()
 	s.run(ctx, func(ctx context.Context) { s.upsertSession(ctx, sessionID, transcriptPath, cwd, state) })
@@ -187,6 +194,7 @@ func (s *Service) track(ctx context.Context, sessionID, transcriptPath, cwd stri
 }
 
 func (s *Service) upsertSession(ctx context.Context, sessionID, transcriptPath, cwd string, state *sessionState) {
+	defer close(state.stored)
 	origin, branch := s.lookupGit(ctx, cwd)
 	if origin != "" {
 		s.mu.Lock()
@@ -205,7 +213,13 @@ func (s *Service) upsertSession(ctx context.Context, sessionID, transcriptPath, 
 	}
 }
 
+// fillGitInfo looks up the git info of a session first seen without it and
+// sets it, after the session's first-sight upsert: run before it,
+// SetGitInfoIfMissing would match no session, and as the origin is then
+// marked found, the info would never be set. gitLookup stays set while it
+// waits, so later events start no second lookup.
 func (s *Service) fillGitInfo(ctx context.Context, sessionID, cwd string, state *sessionState) {
+	s.awaitStored(ctx, sessionID)
 	origin, branch := s.lookupGit(ctx, cwd)
 	s.mu.Lock()
 	state.gitLookup = false
@@ -226,9 +240,12 @@ func (s *Service) fillGitInfo(ctx context.Context, sessionID, cwd string, state 
 // with memory "off" and gets no memory note.
 const MemoryOffField = "clued_memory"
 
-// markMemoryOff records that the session keeps out of memory. A session
-// the store does not have yet is not an error: the next event tries again.
+// markMemoryOff records that the session keeps out of memory, after the
+// session's first-sight upsert. A session the store does not have (that
+// upsert failed and logged it) is not logged again: the mark is dropped, and
+// the service does not retry the upsert.
 func (s *Service) markMemoryOff(ctx context.Context, sessionID string) {
+	s.awaitStored(ctx, sessionID)
 	sctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
 	if err := s.Store.SetSessionMeta(sctx, s.AccountID, sessionID, session.Doc{"memory": "off"}); err != nil && !errors.Is(err, session.ErrNotFound) && ctx.Err() == nil {
@@ -237,9 +254,11 @@ func (s *Service) markMemoryOff(ctx context.Context, sessionID string) {
 }
 
 // observeModel records the model an event names (a LimitsSampled sample)
-// as the session's. A session the store does not have yet (its first-sight
-// upsert may still be in flight) is not an error worth logging.
+// as the session's, after the session's first-sight upsert. A session the
+// store does not have (that upsert failed and logged it) is not logged
+// again: the model is dropped, and the service does not retry the upsert.
 func (s *Service) observeModel(ctx context.Context, sessionID, model string) {
+	s.awaitStored(ctx, sessionID)
 	sctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
 	if _, err := modeltrack.Observe(sctx, s.Store, s.AccountID, sessionID, model, -1, time.Now(), modeltrack.SourceLimits); err != nil && !errors.Is(err, session.ErrNotFound) && ctx.Err() == nil {
@@ -247,10 +266,13 @@ func (s *Service) observeModel(ctx context.Context, sessionID, model string) {
 	}
 }
 
-// observeState records the live state an event puts the session in. A
-// session the store does not have yet (its first-sight upsert may still be
-// in flight) is not an error worth logging: the next event tries again.
+// observeState records the live state an event puts the session in, after
+// the session's first-sight upsert: run before it, the change would find no
+// session and be lost. A session the store does not have (that upsert
+// failed and logged it) is not logged again: the change is dropped, and the
+// service does not retry the upsert.
 func (s *Service) observeState(ctx context.Context, sessionID, state, reason string, at time.Time) {
+	s.awaitStored(ctx, sessionID)
 	sctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
 	_, err := livestate.Observe(sctx, s.Store, s.AccountID, sessionID, state, reason, at)
@@ -265,6 +287,21 @@ func (s *Service) observeState(ctx context.Context, sessionID, state, reason str
 		st.liveState = state
 	}
 	s.mu.Unlock()
+}
+
+// awaitStored returns once the session's first-sight upsert has returned,
+// or ctx has ended; at once for a session this service does not track.
+func (s *Service) awaitStored(ctx context.Context, sessionID string) {
+	s.mu.Lock()
+	st := s.seen[sessionID]
+	s.mu.Unlock()
+	if st == nil {
+		return
+	}
+	select {
+	case <-st.stored:
+	case <-ctx.Done():
+	}
 }
 
 // liveStateOf is the session's live state as last recorded by this service,

@@ -7,3 +7,9 @@ import "time"
 func (t *Tools) SetChild(exe func() (string, error), grace time.Duration) {
 	t.child.exe, t.child.grace = exe, grace
 }
+
+// SetChildStarted sets the function told the pid of each child
+// render_context starts.
+func (t *Tools) SetChildStarted(started func(pid int)) {
+	t.child.started = started
+}
