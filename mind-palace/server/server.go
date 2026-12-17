@@ -58,6 +58,10 @@ type Options struct {
 	// EventResolver, when set, replaces Viewer and also resolves the shared
 	// projects of account-scope subscriptions.
 	EventResolver eventstream.Resolver
+	// EventRecheck is how often the WebSocket rechecks the shared projects
+	// of an account-scope subscription (ws.Options.Recheck;
+	// eventstream.DefaultRecheck, 60s, when zero).
+	EventRecheck time.Duration
 }
 
 // Resolver failures with a status of their own; the clued server's
@@ -137,7 +141,7 @@ func New(palace *service.Palace, regs ops.Registries, opts Options) *Server {
 		mux.Handle(httpapi.Prefix+"/", httpapi.ResolvingHandler(resolve, regs))
 	}
 	if opts.WebSocket {
-		wsOpts := &ws.Options{Hub: opts.Hub, Resolver: opts.EventResolver}
+		wsOpts := &ws.Options{Hub: opts.Hub, Resolver: opts.EventResolver, Recheck: opts.EventRecheck}
 		if wsOpts.Resolver == nil && opts.Viewer != nil {
 			wsOpts.Resolver = eventstream.ViewerFunc(opts.Viewer)
 		}

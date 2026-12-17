@@ -1935,6 +1935,18 @@ owner's account and reach only that account.
 | Errors | `ok: false` with `BadRequest` (unknown topic, scope or type, bad `since`, more than 32 topic subscriptions on one connection, topic mode not enabled), `Conflict` (too many resumes pending on the stream), `forbidden` (a project or viewer refused), `StorageError` |
 | Delivery | replies are never dropped: when the client reads slowly the server stops reading its requests; events come from the hub stream, which reports what it drops as `stream.gap`. A stream the hub closes (a reader too far behind) ends the connection with close code 1013 (try again later); reconnect and resume with `since` |
 | Account scope | the shared projects of `projects` are rechecked every 60 s; one the caller lost (or whose namespace changed) is revoked with `stream.revoked {project}`; a project is checked on every round while any subscription holds it, and one the resolver fails to answer for 3 consecutive rounds is revoked too. At most 32 projects per subscribe |
+| Viewer (clued server) | account: the token's `account_id`; project: the socket's project; namespace: that project's key (`NamespaceCtx`). Account scope without `projects` delivers the account's own events of every project; each slug of `projects` is checked like a request to it (slug, the token's `projects`, `NamespaceCtx`), and one that fails refuses the whole subscribe |
+
+**Tickets and cross-origin access** (browsers: a `WebSocket` or `EventSource` cannot set `Authorization`).
+
+| Item | Detail |
+|---|---|
+| `POST /api/v1/events/ticket` | bearer-authenticated; the project from `X-Clued-Project` or `?project=`, checked like a request to it without opening its store (400 `invalid`, 403 `forbidden`, or `NamespaceCtx`'s own error); answers `200 {"ok": true, "result": {"ticket", "expires_at", "project"}}` with `Cache-Control: no-store`; 429 `rate_limited` when the principal already holds 20 live tickets or the server 10 000 |
+| Ticket | 32 random bytes in unpadded base64url, held in memory only and never logged; valid 5 minutes for the principal and the project it was minted for, or until the minting token expires when that comes first, and reusable within them (several sockets, `EventSource` reconnects); after expiry mint a new one and resume with `since`. Each use rechecks the minting token by its identity (the token file: still present, not revoked, not expired, still allowed the project), so a revoked or narrowed token stops its tickets at once; a stream already open is not ended by it (as with a bearer socket) |
+| Confinement | a ticketed connection is for its project only: on `/ws` it carries events alone (`ping`, `subscribe`, `unsubscribe`, legacy or topic mode); every service operation, read or write, answers `ok: false` with `forbidden` and the socket stays open. An account-scope subscription is confined to the ticket's project: `projects` naming any other project fails with `forbidden`, and without `projects` it is that project alone (the account's own events of it and its shared events) |
+| `GET /ws?ticket=…`, `GET /api/v1/events?ticket=…` | the ticket stands in for the bearer header; the ticket's project applies, whatever `X-Clued-Project` or `?project=` the request sends; an unknown or expired ticket is 401 `unauthorized` ("unknown or expired ticket"). A `ticket` parameter on any other route or method is no credential (401 without a bearer) |
+| CORS | `POST /api/v1/events/ticket`, its `OPTIONS` preflight (204, `Access-Control-Allow-Methods: POST, OPTIONS`, `Access-Control-Allow-Headers: Authorization, X-Clued-Project, Content-Type`, `Access-Control-Max-Age: 600`) and a ticketed `GET /api/v1/events` answer `Access-Control-Allow-Origin: *`, failures included; never `Access-Control-Allow-Credentials` |
+| WebSocket origin | a ticketed `/ws` upgrade is accepted from any `Origin`; without a ticket the same-host rule of section 7.6 applies, and a foreign `Origin` is 403 |
 
 **`code` and `github` topics** (the clued server's `code.Store` decorator,
 `code/codeevents`, applied to every store `CluedOptions.Code` opens, with
@@ -1949,6 +1961,23 @@ publishes nothing.
 | `code.worktree_removed` | `RemoveWorktree` | `worktree` | the owner (shared for a GitHub-backed worktree) |
 | `code.ref_removed` | `RemoveRef` | `worktree`, `ref` | the owner (shared for a GitHub-backed worktree) |
 | `github.activity` | one per entry of `AppendEvents` | `kind` (the entry's kind) and the entry's allow-listed fields: `delivery`, `worktree`, `repo`, `ref`, `commit`, `before`, `commits`, `forced`, `actor`, `pr`, `base_ref`, `base_commit`, `merged`, `merge_commit`, `name`, `status`, `conclusion`, `url`, `doc_kind`, `doc_id`, `path`, `action`, `problems` (empty ones left out) | the project (shared) |
+
+**`github` topic, sync and installation events** (`ghsync.Service`; set
+`ghsync.Options.Events` and `Route`, the host's mapping of a claimed target
+and project slug to the shared route; nil either publishes nothing, and `New`
+wraps every store `Options.Code` opens with `code/codeevents` so the commits
+and `github.activity` above come from the same stores). Plan and story events
+of a docs sync come from the palace bus, not from here. All are shared (no
+account) and published after the work they report.
+
+| Type | Data | Published |
+|---|---|---|
+| `github.sync_started` | `repo`, `worktree`, `ref`, `run` (`code`, `docs` or `import`) | a push, a created branch or a pull request's head imported (`code`), a docs sync (`docs`), an import or reconcile job (`import`; a reconcile reports `code`), once the repository's config is read |
+| `github.sync_completed` | as `sync_started`, plus `report`: `code` `{changed, full}`, `docs` `{created, updated, conflicts, archived, problems}`; none for `import` | the run succeeded |
+| `github.sync_failed` | as `sync_started`, plus `error`: `github_unavailable`, `rate_limited`, `not_found`, `conflict` or `internal`; never the error text, which stays in the log | the run failed (each retry of a job publishes again) |
+| `github.import_queued` | `installation`, `repository` | an installation created, unsuspended or given new permissions, or repositories added, queued an import; one per repository the host has a claim for |
+| `github.import_completed` | `repo`, `worktree` | an `import` run succeeded |
+| `github.installation_changed` | `installation`, `action`, `repository` | an installation or installation_repositories delivery named the repository; one per claimed repository (an unclaimed one publishes nothing) |
 
 **`graph` topic** (the code graph indexer, `codeindex.Service`; set
 `codeindex.Options.Events` and `Route`, which `server run --graph` does with

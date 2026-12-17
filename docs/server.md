@@ -144,7 +144,7 @@ The directory holds everything the stack needs and is the server's home:
 | `up.sh`, `down.sh` | Runtime `apple`. `up.sh` starts `container system` when needed, creates the `clued_mongo_data` and `clued_falkordb_data` volumes, starts `clued-mongo`, waits for it with `mongosh`, starts `clued-server` with the MongoDB address from `container inspect` (container names do not resolve inside Apple containers without a DNS domain set up with sudo) and, with nginx, renders `run/nginx/clued.conf` with the server's address and starts `clued-nginx` publishing `--port` on every interface. It is a no-op while the containers run (`up.sh --recreate` replaces them, which a rerun of `init` needs) and installs the launchd agent. The server container runs as root because bind-mounted files appear root-owned inside Apple containers. `down.sh` removes the containers and the agent; `down.sh --volumes` deletes the data too (both volumes) |
 | `launchd/com.robbiebyrd.clued-server.plist` | Runtime `apple`: the agent `up.sh` copies into `~/Library/LaunchAgents` so the stack starts at login (Apple Containers have no restart policy); it logs to `launchd/up.log` |
 | `run/` | Runtime `apple`: the storage and nginx configs rendered with the addresses of the current start |
-| `nginx/clued.conf` | The front-end: TLS 1.2+, the `Authorization` header and WebSocket upgrades passed through, bodies up to the server's 16 MiB cap, hour-long reads for `/ws` |
+| `nginx/clued.conf` | The front-end: TLS 1.2+, the `Authorization` header and WebSocket upgrades passed through, bodies up to the server's 16 MiB cap, hour-long reads for `/ws`, an access log without query strings (event tickets travel in them) |
 | `mind-palace.config.yaml` | The plan and story storage: MongoDB alone, namespaced per project (see [Storage on the server](#storage-on-the-server)) |
 | `tls/ca.pem`, `tls/ca-key.pem` | A private CA, valid ten years and name-constrained to the hosts below (it can sign for this server and nothing else); clients put `ca.pem` in `serverCaFile`, or this machine trusts it with [`server trust`](#trusting-the-ca-on-this-machine) |
 | `tls/cert.pem`, `tls/key.pem` | The server certificate signed by that CA, valid two years, covering `localhost`, `127.0.0.1`, `::1`, this host's name and every `--host` |
@@ -410,6 +410,17 @@ server {
 
 Request bodies are capped at 16 MiB on the server, headers at 1 MiB, and the
 header read at 10 s, independently of the proxy's own limits.
+
+**Do not log query strings of the event paths.** A browser opens
+`GET /ws?ticket=…` and `GET /api/v1/events?ticket=…` with a short-lived
+event ticket in the query (PROTOCOL.md §7.15), so a front-end must not log
+the query of these routes: nginx's default `main` format logs `$request`,
+which includes it. The generated nginx logs with a format built on
+`$request_method $uri $server_protocol` (no `$request`, `$request_uri` or
+`$args`) and keeps only critical errors on those two paths, because nginx's
+error lines quote the request line; do the same in a front-end of your own
+(Caddy writes no access log unless a `log` directive enables one; if
+yours does, filter the query out of `request>uri`).
 
 ## Storage on the server
 

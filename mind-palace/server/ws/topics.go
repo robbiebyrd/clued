@@ -31,6 +31,7 @@ const kindForbidden = "forbidden"
 // topic subscribe, and the selectors added to it. Guarded by conn.mu.
 type topicState struct {
 	stream  *events.Stream
+	viewer  events.Viewer
 	sels    map[string]events.Selector
 	recheck bool
 }
@@ -61,6 +62,23 @@ func (cn *conn) topicSubscribe(ctx context.Context, resp Response, p subscribePa
 	if sel.Scope == "" {
 		sel.Scope = events.ScopeProject
 	}
+	// Resolve the viewer outside the lock (a resolver may call out), once
+	// per connection: the stream is opened for it.
+	cn.mu.Lock()
+	needViewer := cn.topics.stream == nil
+	viewer := cn.topics.viewer
+	cn.mu.Unlock()
+	if needViewer {
+		v, err := cn.opts.Resolver.Viewer(cn.r)
+		if err != nil {
+			return cn.topicErr(resp, kindForbidden, err.Error())
+		}
+		viewer = v
+	}
+	// A ticketed connection's account scope is its ticket's project only.
+	if err := eventstream.ConfineTicketed(cn.r.Context(), viewer, &sel); err != nil {
+		return cn.topicErr(resp, kindForbidden, err.Error())
+	}
 	if sel.Scope == events.ScopeAccount && len(sel.Projects) > 0 {
 		shared, err := cn.opts.Resolver.Shared(ctx, sel.Projects)
 		switch {
@@ -70,18 +88,6 @@ func (cn *conn) topicSubscribe(ctx context.Context, resp Response, p subscribePa
 			return cn.topicErr(resp, service.KindStorage, err.Error())
 		}
 		sel.Shared = shared
-	}
-	// Resolve the viewer outside the lock (a resolver may call out).
-	cn.mu.Lock()
-	needViewer := cn.topics.stream == nil
-	cn.mu.Unlock()
-	var viewer events.Viewer
-	if needViewer {
-		v, err := cn.opts.Resolver.Viewer(cn.r)
-		if err != nil {
-			return cn.topicErr(resp, kindForbidden, err.Error())
-		}
-		viewer = v
 	}
 
 	cn.mu.Lock()
@@ -95,6 +101,7 @@ func (cn *conn) topicSubscribe(ctx context.Context, resp Response, p subscribePa
 			return cn.topicErr(resp, service.KindBadRequest, "connection is closing")
 		}
 		t.stream = cn.opts.Hub.Subscribe(viewer)
+		t.viewer = viewer
 		t.sels = map[string]events.Selector{}
 		go cn.pump(t.stream)
 	}
