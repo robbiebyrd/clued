@@ -5,7 +5,9 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -541,10 +543,20 @@ func TestRunRefusesASecondDaemonOnTheSameWAL(t *testing.T) {
 	waitSocket(t, sock)
 	opts.Socket = filepath.Join(socktest.Dir(t), "other", daemonsock.FileName)
 	opts.SocketFolder = filepath.Dir(opts.Socket)
-	opts.LockWait = 300 * time.Millisecond
-	err := runRefused(t, New(opts), "another clued daemon holds "+filepath.Join(filepath.Dir(opts.Config.WalPath), LockFile))
+	// The holder runs (its socket, named in its pid file, answers): the
+	// second daemon refuses at once instead of waiting for it to stop.
+	opts.LockWait = 10 * time.Second
+	start := time.Now()
+	walLock, err := filepath.EvalSymlinks(filepath.Dir(opts.Config.WalPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = runRefused(t, New(opts), "another clued daemon holds "+filepath.Join(walLock, LockFile)+fmt.Sprintf(" (pid %d, socket %s)", os.Getpid(), sock))
 	if !errors.Is(err, ErrAddrInUse) {
 		t.Errorf("Run = %v, want ErrAddrInUse", err)
+	}
+	if took := time.Since(start); took > 3*time.Second {
+		t.Errorf("Run refused after %v, want at once", took)
 	}
 }
 
@@ -580,5 +592,107 @@ func TestRunTakesThePortOnceItFrees(t *testing.T) {
 	}
 	if n := strings.Count(logs.String(), "TCP address is listening again"); n != 1 {
 		t.Errorf("the recovery was logged %d times, want once:\n%s", n, logs.String())
+	}
+}
+
+// One folder reached by two paths (here the WAL's folder is a symlink to
+// the socket's) is locked once: the daemon never locks itself out.
+func TestRunLocksAFolderReachedTwiceOnce(t *testing.T) {
+	d, _, sock := socketDaemon(t)
+	d.opts.LockWait = 10 * time.Second
+	dir := filepath.Dir(sock)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	d.opts.Config.WalPath = filepath.Join(link, "events.wal")
+	start := time.Now()
+	cancel, done := startRun(t, d, freeAddr(t))
+	waitSocket(t, sock)
+	if took := time.Since(start); took > 3*time.Second {
+		t.Errorf("the socket came up after %v: the daemon waited on its own lock", took)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+}
+
+// A relative WAL path would put the lock (and the WAL) in whatever folder
+// the daemon was started from: refused, and nothing is created there.
+func TestRunRefusesARelativeWALPath(t *testing.T) {
+	d, _, _ := socketDaemon(t)
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	d.opts.Config.WalPath = filepath.Join("wal", "events.wal")
+	runRefused(t, d, "WAL path wal/events.wal is not absolute")
+	if entries, _ := os.ReadDir(cwd); len(entries) != 0 {
+		t.Errorf("the working folder holds %v", entries)
+	}
+}
+
+// A WAL folder other users can write to (where they could plant the lock
+// or the pid file) is refused, and left as it is.
+func TestRunRefusesAWALFolderOthersCanWrite(t *testing.T) {
+	d, _, _ := socketDaemon(t)
+	walDir := filepath.Dir(d.opts.Config.WalPath)
+	if err := os.MkdirAll(walDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(walDir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	runRefused(t, d, "lets other users write")
+	if info, err := os.Stat(walDir); err != nil || info.Mode().Perm() != 0o777 {
+		t.Errorf("WAL folder = %v %v, want it left as it was", info, err)
+	}
+}
+
+// The daemon writes its pid and socket next to each lock (daemon.pid,
+// 0600), which session-start stops it by and a second daemon reads; they
+// are removed when it stops.
+func TestRunWritesItsPidNextToItsLocks(t *testing.T) {
+	d, _, sock := socketDaemon(t)
+	cancel, done := startRun(t, d, freeAddr(t))
+	waitSocket(t, sock)
+	want := fmt.Sprintf("%d\n%s\n", os.Getpid(), sock)
+	files := []string{filepath.Join(filepath.Dir(sock), PidFile), filepath.Join(filepath.Dir(d.opts.Config.WalPath), PidFile)}
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil || string(data) != want {
+			t.Errorf("%s = %q %v, want %q", f, data, err, want)
+		}
+		if info, err := os.Lstat(f); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("%s mode = %v %v, want 0600", f, info, err)
+		}
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	for _, f := range files {
+		if _, err := os.Lstat(f); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s left after the stop: %v", f, err)
+		}
+	}
+}
+
+// The pid file is never written through a symlink.
+func TestRunRefusesASymlinkedPidFile(t *testing.T) {
+	d, _, sock := socketDaemon(t)
+	dir := filepath.Dir(sock)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.Symlink(target, filepath.Join(dir, PidFile)); err != nil {
+		t.Fatal(err)
+	}
+	runRefused(t, d, "daemon pid file")
+	if _, err := os.Lstat(target); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the symlink's target was written: %v", err)
 	}
 }

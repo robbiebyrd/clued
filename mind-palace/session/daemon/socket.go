@@ -22,6 +22,10 @@ const socketProbeTimeout = 500 * time.Millisecond
 // in the WAL's.
 const LockFile = "daemon.lock"
 
+// PidFile is the name of the file next to each lock that names the daemon
+// holding it: its pid and its socket, one per line.
+const PidFile = "daemon.pid"
+
 // lockRetryInterval is how often a held lock is tried again (lockFolders).
 const lockRetryInterval = 100 * time.Millisecond
 
@@ -88,7 +92,11 @@ func (d *Daemon) openSocket(ctx context.Context, path string) (ln net.Listener, 
 	}
 	folders := []string{dir}
 	if wal := d.opts.Config.WalPath; wal != "" {
-		folders = append(folders, filepath.Dir(filepath.Clean(wal)))
+		walDir, err := d.walFolder(wal, own && filepath.Dir(filepath.Clean(wal)) == dir)
+		if err != nil {
+			return nil, nil, err
+		}
+		folders = append(folders, walDir)
 	}
 	release, err = d.lockFolders(ctx, path, folders)
 	if err != nil {
@@ -132,33 +140,100 @@ func (d *Daemon) openSocket(ctx context.Context, path string) (ln net.Listener, 
 	return ln, release, nil
 }
 
-// lockFolders takes LockFile in each of folders (created 0700 when missing;
-// once each, in sorted order so two daemons never hold one each of the
-// other's) and returns the function that releases them. A lock another
-// process holds is tried again every lockRetryInterval while nothing
-// answers on the socket at sock, for up to Options.LockWait: the holder is
-// a daemon shutting down, which removes its socket first and lets go of
-// its locks last. A socket that answers is a running daemon: the held lock
-// is ErrAddrInUse at once, as it is when the wait runs out.
-func (d *Daemon) lockFolders(ctx context.Context, sock string, folders []string) (func(), error) {
-	for i, f := range folders {
-		folders[i] = filepath.Clean(f)
+// walFolder makes the WAL's folder ready for its lock: the WAL path must
+// be absolute (a relative one would put the WAL and the lock in whatever
+// folder the daemon was started from), and its folder, created 0700 when
+// missing, must be a folder of the user's that is not writable by
+// everyone (others could plant the lock or the pid file, and stop the
+// daemon). A group-writable folder is accepted: with the user-private
+// groups of umask 002 systems that group is the user alone. own is the
+// socket folder's rule: the default config folder, already tightened,
+// needs no more.
+func (d *Daemon) walFolder(wal string, own bool) (string, error) {
+	if !filepath.IsAbs(wal) {
+		return "", fmt.Errorf("daemon WAL path %s is not absolute; refused: set CLUED_WAL_PATH to an absolute path", wal)
 	}
-	slices.Sort(folders)
-	folders = slices.Compact(folders)
+	dir := filepath.Dir(filepath.Clean(wal))
+	if own {
+		return dir, nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("daemon WAL folder: %w", err)
+	}
+	info, err := os.Stat(dir)
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("daemon WAL folder: %w", err)
+	case !info.IsDir():
+		return "", fmt.Errorf("daemon WAL folder %s is not a folder; refused", dir)
+	case !d.ownedByUser(info):
+		return "", fmt.Errorf("daemon WAL folder %s is not owned by this user; refused", dir)
+	case info.Mode().Perm()&0o002 != 0:
+		return "", fmt.Errorf("daemon WAL folder %s has mode %#o, which lets other users write to it; refused: use a folder only you can write to for CLUED_WAL_PATH", dir, info.Mode().Perm())
+	}
+	return dir, nil
+}
+
+// lockFolders takes LockFile in each of folders (created 0700 when
+// missing) and writes PidFile next to each lock, and returns the function
+// that removes the pid files and releases the locks.
+//
+// The folders are resolved first (symlinks, then os.SameFile), so one
+// folder reached by two paths is locked once: flock conflicts between two
+// opens of one file even in one process, and the daemon would wait on
+// itself. They are taken in sorted order, so two daemons never hold one
+// each of the other's.
+//
+// A lock another process holds is a running daemon when a socket answers:
+// the daemon's own (sock) or the holder's, named in the holder's PidFile
+// (a daemon with another socket sharing this WAL). That is ErrAddrInUse at
+// once, naming the holder. Otherwise the holder is a daemon shutting down,
+// which removes its socket first and lets go of its locks last: the lock is
+// tried again every lockRetryInterval for up to Options.LockWait, then
+// ErrAddrInUse.
+func (d *Daemon) lockFolders(ctx context.Context, sock string, folders []string) (func(), error) {
+	resolved := make([]string, 0, len(folders))
+	for _, f := range folders {
+		if err := os.MkdirAll(f, 0o700); err != nil {
+			return nil, fmt.Errorf("daemon lock: %w", err)
+		}
+		r, err := filepath.EvalSymlinks(f)
+		if err != nil {
+			return nil, fmt.Errorf("daemon lock: %w", err)
+		}
+		resolved = append(resolved, r)
+	}
+	slices.Sort(resolved)
+	resolved = slices.Compact(resolved)
+	var unique []string
+	var seen []os.FileInfo
+	for _, dir := range resolved {
+		info, err := os.Stat(dir)
+		if err != nil {
+			return nil, fmt.Errorf("daemon lock: %w", err)
+		}
+		if slices.ContainsFunc(seen, func(o os.FileInfo) bool { return os.SameFile(o, info) }) {
+			continue
+		}
+		seen = append(seen, info)
+		unique = append(unique, dir)
+	}
+
 	var held []*os.File
+	var pids []string
 	release := func() {
+		// The pid files go first: once a lock is released, the next
+		// daemon writes its own.
+		for _, p := range pids {
+			os.Remove(p)
+		}
 		for i := len(held) - 1; i >= 0; i-- {
 			held[i].Close()
 		}
 	}
 	deadline := time.Now().Add(d.opts.LockWait)
 	waiting := false
-	for _, dir := range folders {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			release()
-			return nil, fmt.Errorf("daemon lock: %w", err)
-		}
+	for _, dir := range unique {
 		path := filepath.Join(dir, LockFile)
 		for {
 			f, err := lockDaemon(path)
@@ -166,9 +241,18 @@ func (d *Daemon) lockFolders(ctx context.Context, sock string, folders []string)
 				held = append(held, f)
 				break
 			}
-			if !errors.Is(err, ErrAddrInUse) || socketAnswers(sock) || !time.Now().Before(deadline) {
+			if !errors.Is(err, ErrAddrInUse) {
 				release()
 				return nil, err
+			}
+			holder, hsock, known := readPidFile(filepath.Join(dir, PidFile))
+			busy := fmt.Errorf("%w: another clued daemon holds %s", ErrAddrInUse, path)
+			if known {
+				busy = fmt.Errorf("%w: another clued daemon holds %s (pid %d, socket %s)", ErrAddrInUse, path, holder, hsock)
+			}
+			if socketAnswers(sock) || (known && socketAnswers(hsock)) || !time.Now().Before(deadline) {
+				release()
+				return nil, busy
 			}
 			if !waiting {
 				waiting = true
@@ -181,6 +265,14 @@ func (d *Daemon) lockFolders(ctx context.Context, sock string, folders []string)
 			case <-time.After(lockRetryInterval):
 			}
 		}
+	}
+	for _, dir := range unique {
+		p := filepath.Join(dir, PidFile)
+		if err := writePidFile(p, sock); err != nil {
+			release()
+			return nil, err
+		}
+		pids = append(pids, p)
 	}
 	return release, nil
 }
