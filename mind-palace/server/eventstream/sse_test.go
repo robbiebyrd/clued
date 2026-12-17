@@ -1,6 +1,7 @@
 package eventstream
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -108,23 +109,65 @@ func TestSSEKeepalive(t *testing.T) {
 	hub := events.NewHub(events.HubOptions{Epoch: "ep", SingleTenant: true})
 	ts := httptest.NewServer(SSEHandler(hub, Default{}, SSEOptions{Keepalive: 10 * time.Millisecond}))
 	t.Cleanup(ts.Close)
-	resp, err := http.Get(ts.URL + "?topics=story")
+	// The request's deadline ends a read that would wait forever.
+	ctx, cancel := context.WithTimeout(context.Background(), ssetest.Guard)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"?topics=story", nil)
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
 	buf := make([]byte, 0, 256)
 	tmp := make([]byte, 64)
-	deadline := time.Now().Add(ssetest.Guard)
 	for !strings.Contains(string(buf), ": keepalive\n\n") {
-		if time.Now().After(deadline) {
-			t.Fatalf("no keepalive in %q", buf)
-		}
 		n, err := resp.Body.Read(tmp)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("no keepalive in %q: %v", buf, err)
 		}
 		buf = append(buf, tmp[:n]...)
+	}
+}
+
+// A Last-Event-ID past the hub's head is a gap (invalid), then live events.
+func TestSSELastEventIDPastHead(t *testing.T) {
+	hub := events.NewHub(events.HubOptions{Epoch: "ep", SingleTenant: true})
+	url := sseServer(t, hub, Default{}, SSEOptions{})
+	publishStory(t, hub, "one")
+	s := ssetest.Get(t, url+"?topics=story", http.Header{"Last-Event-ID": {"ep:99"}})
+	if f := s.Next(t); f.Event != "ready" {
+		t.Fatalf("ready %+v", f)
+	}
+	f := s.Next(t)
+	if f.Event != events.TypeStreamGap || f.HasID || !strings.Contains(f.Data, `"reason":"invalid"`) {
+		t.Fatalf("gap %+v", f)
+	}
+	publishStory(t, hub, "live")
+	if f := s.Next(t); f.ID != "ep:2" || !strings.Contains(f.Data, `"subject":"live"`) {
+		t.Fatalf("live %+v", f)
+	}
+}
+
+// A negative or overflowing seq in Last-Event-ID or since is 400.
+func TestSSEBadSeq400(t *testing.T) {
+	hub := events.NewHub(events.HubOptions{Epoch: "ep", SingleTenant: true})
+	url := sseServer(t, hub, Default{}, SSEOptions{})
+	for _, c := range []struct {
+		query string
+		h     http.Header
+	}{
+		{"&since=ep:-1", nil},
+		{"&since=ep:9223372036854775808", nil},
+		{"", http.Header{"Last-Event-ID": {"ep:-5"}}},
+		{"", http.Header{"Last-Event-ID": {"ep:99999999999999999999"}}},
+	} {
+		s := ssetest.Get(t, url+"?topics=story"+c.query, c.h)
+		if body := s.Body(t); s.Resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, `"BadRequest"`) {
+			t.Errorf("%q %v: %d %s, want 400 BadRequest", c.query, c.h, s.Resp.StatusCode, body)
+		}
+	}
+	if n := hub.Stats().Streams; n != 0 {
+		t.Errorf("refused requests left %d streams", n)
 	}
 }
 
