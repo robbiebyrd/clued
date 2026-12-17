@@ -417,7 +417,7 @@ func TestRunRefusesASecondDaemon(t *testing.T) {
 	defer func() { cancel(); <-done }()
 	waitSocket(t, sock)
 	second := New(opts)
-	err := runRefused(t, second, "another clued daemon holds "+filepath.Join(filepath.Dir(sock), LockFile))
+	err := runRefused(t, second, "another clued daemon holds ")
 	if !errors.Is(err, ErrAddrInUse) {
 		t.Errorf("Run = %v, want ErrAddrInUse", err)
 	}
@@ -477,5 +477,108 @@ func TestBindPrivate(t *testing.T) {
 	}
 	if now := syscall.Umask(0o022); now != 0o022 {
 		t.Errorf("umask left at %#o", now)
+	}
+}
+
+// A daemon started while the old one is still shutting down (its socket
+// gone, its lock not yet released) waits for the lock rather than exit
+// "already running" and leave no daemon at all.
+func TestRunWaitsForAStoppingDaemonsLock(t *testing.T) {
+	d, _, sock := socketDaemon(t)
+	d.opts.LockWait = 10 * time.Second
+	if err := os.MkdirAll(filepath.Dir(sock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old, err := lockDaemon(filepath.Join(filepath.Dir(sock), LockFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel, done := startRun(t, d, freeAddr(t))
+	time.Sleep(300 * time.Millisecond)
+	select {
+	case err := <-done:
+		t.Fatalf("Run returned while the old daemon held the lock: %v", err)
+	default:
+	}
+	if (daemonsock.Endpoint{Socket: sock}).Healthy(context.Background()) {
+		t.Fatal("the socket answers while the old daemon holds the lock")
+	}
+	old.Close() // the old daemon exits
+	waitSocket(t, sock)
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+}
+
+// The wait is bounded: a lock never released is ErrAddrInUse.
+func TestRunGivesUpOnALockNeverReleased(t *testing.T) {
+	d, _, sock := socketDaemon(t)
+	d.opts.LockWait = 300 * time.Millisecond
+	if err := os.MkdirAll(filepath.Dir(sock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	held, err := lockDaemon(filepath.Join(filepath.Dir(sock), LockFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	start := time.Now()
+	if err := runRefused(t, d, "another clued daemon holds"); !errors.Is(err, ErrAddrInUse) {
+		t.Errorf("Run = %v, want ErrAddrInUse", err)
+	}
+	if waited := time.Since(start); waited < 250*time.Millisecond {
+		t.Errorf("Run gave up after %v, before LockWait", waited)
+	}
+}
+
+// One daemon per WAL: two daemons with sockets in different folders but
+// the same WAL do not both run (each would replay and truncate it).
+func TestRunRefusesASecondDaemonOnTheSameWAL(t *testing.T) {
+	d, opts, sock := socketDaemon(t)
+	cancel, done := startRun(t, d, freeAddr(t))
+	defer func() { cancel(); <-done }()
+	waitSocket(t, sock)
+	opts.Socket = filepath.Join(socktest.Dir(t), "other", daemonsock.FileName)
+	opts.SocketFolder = filepath.Dir(opts.Socket)
+	opts.LockWait = 300 * time.Millisecond
+	err := runRefused(t, New(opts), "another clued daemon holds "+filepath.Join(filepath.Dir(opts.Config.WalPath), LockFile))
+	if !errors.Is(err, ErrAddrInUse) {
+		t.Errorf("Run = %v, want ErrAddrInUse", err)
+	}
+}
+
+// A port held at start is retried: once it frees, the daemon takes it, so
+// OTLP and the editors' event routes come back, and health says so. Each
+// change of state is logged once, not every failed retry.
+func TestRunTakesThePortOnceItFrees(t *testing.T) {
+	d, _, sock := socketDaemon(t)
+	logs := &syncBuffer{}
+	d.log = slog.New(slog.NewTextHandler(logs, nil))
+	d.opts.TCPRetry = 30 * time.Millisecond
+	squatter, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := squatter.Addr().String()
+	cancel, done := startRun(t, d, addr)
+	defer func() { cancel(); <-done }()
+	waitSocket(t, sock)
+	ep := daemonsock.Endpoint{Socket: sock}
+	if ok, tcp := ep.Health(context.Background()); !ok || tcp != daemonsock.TCPUnavailable {
+		t.Fatalf("health = %v %q, want the port unavailable", ok, tcp)
+	}
+	time.Sleep(200 * time.Millisecond) // several failed retries
+	squatter.Close()
+	eventually(t, "the port taken", func() bool {
+		_, tcp := ep.Health(context.Background())
+		return tcp == daemonsock.TCPListening
+	})
+	waitHealthy(t, addr)
+	if n := strings.Count(logs.String(), "TCP address is not available"); n != 1 {
+		t.Errorf("the unavailable warning was logged %d times, want once:\n%s", n, logs.String())
+	}
+	if n := strings.Count(logs.String(), "TCP address is listening again"); n != 1 {
+		t.Errorf("the recovery was logged %d times, want once:\n%s", n, logs.String())
 	}
 }

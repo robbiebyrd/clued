@@ -30,9 +30,18 @@ func lockDaemon(path string) (*os.File, error) {
 }
 
 // bindPrivate listens on the Unix socket at path with the umask at 077 for
-// the bind, so the socket is created 0600 with no wider moment. The umask
-// is the process's: a file another goroutine creates meanwhile only comes
-// out more private.
+// the bind, so the socket is created 0600 with no wider moment.
+//
+// The umask belongs to the process, not the goroutine, so this is safe
+// only because nothing else runs at that moment: Run calls openSocket
+// before it starts any goroutine of its own (tailers, loops, Warm, the
+// servers), and the CLI starts no file-writing work before Run. Something
+// running meanwhile would not be made less safe (its files would only come
+// out more private), but it would be wrong in a way that is hard to see:
+// a file meant to be shared (0644) would come out 0600, and a command
+// started in that window would keep umask 077 for its whole life and pass
+// it to its own children. Keep it that way: do not move the bind after
+// anything that writes files or starts commands.
 func bindPrivate(path string) (net.Listener, error) {
 	old := syscall.Umask(0o077)
 	defer syscall.Umask(old)

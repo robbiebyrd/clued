@@ -41,6 +41,7 @@ const (
 	defaultWALFlushInterval = 60 * time.Second
 	readHeaderTimeout       = 10 * time.Second
 	shutdownTimeout         = 5 * time.Second
+	defaultTCPRetry         = 30 * time.Second
 	defaultStoreTimeout     = 10 * time.Second
 	defaultOTelDelay        = 5 * time.Second
 	maxBodyBytes            = 16 << 20
@@ -101,9 +102,21 @@ type Options struct {
 	// everything on TCP, which is then required.
 	Socket string
 	// SocketFolder is the folder Run may create and tighten to 0700 for the
-	// socket (the config folder); a socket elsewhere needs an owner-only
-	// folder of the user's as it is.
+	// socket: the default config folder, clued's own, and only that one (the
+	// CLI leaves it empty for a --config file). A socket elsewhere needs an
+	// owner-only folder of the user's as it is.
 	SocketFolder string
+	// LockWait bounds how long Run waits for a one-daemon lock that another
+	// process holds while nothing answers on the socket: an old daemon
+	// still shutting down (its socket gone, its writes in flight), as when
+	// session-start restarts it. Default: the old daemon's own shutdown
+	// bound (shutdownTimeout plus StoreTimeout). A socket that answers is a
+	// running daemon and refuses at once.
+	LockWait time.Duration
+	// TCPRetry is how often Run tries the TCP address again while another
+	// process holds it (with Socket; default 30 s), so OTLP and the event
+	// routes return once it lets go.
+	TCPRetry time.Duration
 }
 
 // Daemon ingests hook events and session files into a session.Store. The
@@ -161,6 +174,12 @@ func New(opts Options) *Daemon {
 	}
 	if opts.WarmInterval <= 0 {
 		opts.WarmInterval = defaultWarmInterval
+	}
+	if opts.LockWait <= 0 {
+		opts.LockWait = shutdownTimeout + opts.StoreTimeout
+	}
+	if opts.TCPRetry <= 0 {
+		opts.TCPRetry = defaultTCPRetry
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	d := &Daemon{
@@ -470,6 +489,32 @@ func (d *Daemon) tailTranscript(sessionID, path string) (stop func()) {
 	}, d.opts.Tail)
 }
 
+// retryTCP tries the TCP address again every Options.TCPRetry until it
+// binds or ctx ends; once bound it reports TCPListening on GET /health, logs
+// it (failed tries are not logged: the warning Run gave stands for them)
+// and serves srv there, sending Serve's result to serveErr. A bind that
+// races Run's shutdown is harmless: Serve on a shut-down server closes the
+// listener and returns http.ErrServerClosed.
+func (d *Daemon) retryTCP(ctx context.Context, addr string, srv *http.Server, serveErr chan<- error) {
+	ticker := time.NewTicker(d.opts.TCPRetry)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		ln, err := net.Listen("tcp", addr)
+		if err != nil {
+			continue
+		}
+		d.tcpState.Store(daemonsock.TCPListening)
+		d.log.Info("the daemon's TCP address is listening again: Claude Code's OTLP export and the editors' event routes are back", "addr", addr)
+		serveErr <- srv.Serve(ln)
+		return
+	}
+}
+
 // shutdown stops every tailer, watcher and background goroutine. It is idempotent.
 func (d *Daemon) shutdown() {
 	d.mu.Lock()
@@ -497,22 +542,29 @@ func (d *Daemon) shutdown() {
 // socket that cannot be made ready is an error with nothing served. Then
 // addr: when another process holds it, the daemon logs a warning, reports
 // TCPUnavailable on GET /health and serves the socket alone, so a process
-// squatting the port never stops capture. Without a socket, addr already
-// bound is ErrAddrInUse.
+// squatting the port never stops capture, and tries addr again every
+// Options.TCPRetry until it binds (retryTCP). Without a socket, addr
+// already bound is ErrAddrInUse.
 func (d *Daemon) Run(ctx context.Context, addr string) error {
 	if d.events != nil && d.events.tokenErr != nil {
 		return d.events.tokenErr
 	}
 	var sockLn net.Listener
 	if d.opts.Socket != "" {
-		var lock *os.File
+		// openSocket runs first, before any goroutine of the daemon's:
+		// bindPrivate sets the process's umask for the bind, which is safe
+		// only while nothing else creates files or starts commands.
+		var release func()
 		var err error
-		if sockLn, lock, err = d.openSocket(d.opts.Socket); err != nil {
+		if sockLn, release, err = d.openSocket(ctx, d.opts.Socket); err != nil {
+			if ctx.Err() != nil {
+				return nil // stopped while waiting for an old daemon's lock
+			}
 			return err
 		}
 		// Released after the listener is closed (deferred calls run last
 		// in, first out; the servers' shutdown closes the listener).
-		defer lock.Close()
+		defer release()
 	}
 	ln, err := net.Listen("tcp", addr)
 	switch {
@@ -520,7 +572,7 @@ func (d *Daemon) Run(ctx context.Context, addr string) error {
 		d.tcpState.Store(daemonsock.TCPListening)
 	case sockLn != nil:
 		d.tcpState.Store(daemonsock.TCPUnavailable)
-		d.log.Warn("the daemon's TCP address is not available (another process may hold it): capture continues on the socket; Claude Code's OTLP export and the editors' event routes are off", "addr", addr, "socket", d.opts.Socket, "err", err)
+		d.log.Warn("the daemon's TCP address is not available (another process may hold it): capture continues on the socket; Claude Code's OTLP export and the editors' event routes are off until it is free (tried again periodically)", "addr", addr, "socket", d.opts.Socket, "retry", d.opts.TCPRetry, "err", err)
 		ln = nil
 	case errors.Is(err, syscall.EADDRINUSE):
 		return fmt.Errorf("%w: %s", ErrAddrInUse, addr)
@@ -567,6 +619,12 @@ func (d *Daemon) Run(ctx context.Context, addr string) error {
 	serveErr := make(chan error, 2)
 	if ln != nil {
 		go func() { serveErr <- srv.Serve(ln) }()
+	} else if sockLn != nil {
+		loops.Add(1)
+		go func() {
+			defer loops.Done()
+			d.retryTCP(ctx, addr, srv, serveErr)
+		}()
 	}
 	var sockSrv *http.Server
 	if sockLn != nil {
