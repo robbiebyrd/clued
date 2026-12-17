@@ -1914,6 +1914,24 @@ its route (another route's, or a malformed one, is 400 `invalid`).
 | The graph cannot be reached (`codegraph.ErrUnavailable`) | 503 | `unavailable`, "the code graph is unavailable; search the files directly", `Retry-After: 30` |
 | Any other graph or store failure | 503 | `unavailable`, "the code graph failed: …", `Retry-After: 30` |
 
+### 7.15 Events
+
+The open event protocol: CloudEvents 1.0 envelopes (types
+`cloud.clued.<topic>.<name>`, schemas under `mind-palace/events/schemas/v1/`,
+the AsyncAPI document `docs/events/asyncapi.yaml`). The rows below are the
+types each producer adds; the clued server's `code.Store` decorator
+(`code/codeevents`, applied to every store `CluedOptions.Code` opens, with
+`cluedproject` the request's project slug) publishes the following after the
+inner write succeeded.
+
+| Type | When | `data` | Visible to |
+|---|---|---|---|
+| `code.committed` | `Commit` | `worktree`, `ref`, `seq`, `session_id`, `upserts`, `deletes`, `full`, `paths` (repository-relative, at most 100), `truncated` | the worktree's owner; a `gh_` worktree's commit is shared with the project and carries counts only (no `paths`, no `session_id`) |
+| `code.worktree_updated` | `PutWorktree` | `worktree`, `source`, `default_branch`, `refs` | the owner (shared for `gh_`) |
+| `code.worktree_removed` | `RemoveWorktree` | `worktree` | the owner (shared for `gh_`) |
+| `code.ref_removed` | `RemoveRef` | `worktree`, `ref` | the owner (shared for `gh_`) |
+| `github.activity` | one per entry of `AppendEvents` | `kind` (the entry's kind) and the entry's allow-listed fields: `delivery`, `worktree`, `repo`, `ref`, `commit`, `before`, `commits`, `forced`, `actor`, `pr`, `base_ref`, `base_commit`, `merged`, `merge_commit`, `name`, `status`, `conclusion`, `url`, `doc_kind`, `doc_id`, `path`, `action`, `problems` (empty ones left out) | the project (shared) |
+
 ## 8. The remote client
 
 `remote.Client` (`remote/client.go`) is what every remote adapter uses:

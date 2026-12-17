@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clued.cloud/schemas/events/v1/github.activity.json",
+  "title": "cloud.clued.github.activity",
+  "description": "One entry of the project's GitHub activity log: an allow-listed subset of a webhook payload or a sync outcome. data.kind is the entry's kind.",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "type": "string"
+    },
+    "delivery": {
+      "type": "string"
+    },
+    "worktree": {
+      "type": "string"
+    },
+    "repo": {
+      "type": "string"
+    },
+    "ref": {
+      "type": "string"
+    },
+    "commit": {
+      "type": "string"
+    },
+    "before": {
+      "type": "string"
+    },
+    "commits": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "forced": {
+      "type": "boolean"
+    },
+    "actor": {
+      "type": "string"
+    },
+    "pr": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "base_ref": {
+      "type": "string"
+    },
+    "base_commit": {
+      "type": "string"
+    },
+    "merged": {
+      "type": "boolean"
+    },
+    "merge_commit": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string"
+    },
+    "conclusion": {
+      "type": "string"
+    },
+    "url": {
+      "type": "string"
+    },
+    "doc_kind": {
+      "type": "string"
+    },
+    "doc_id": {
+      "type": "string"
+    },
+    "path": {
+      "type": "string"
+    },
+    "action": {
+      "type": "string"
+    },
+    "problems": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "preview": {
+      "type": "object",
+      "properties": {
+        "fetch": {
+          "type": "object",
+          "properties": {
+            "rest": {
+              "type": "string"
+            },
+            "mcp": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tool"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "notice": {
+      "type": "object",
+      "properties": {
+        "subject": {
+          "type": "string"
+        },
+        "fetch": {
+          "type": "object",
+          "properties": {
+            "rest": {
+              "type": "string"
+            },
+            "mcp": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tool"
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "kind"
+  ]
+}
