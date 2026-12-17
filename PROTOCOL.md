@@ -1194,8 +1194,15 @@ serves everything below from one listener. The same binary is the image
 
 ### 7.1 Authentication
 
-Every route except `GET /health` requires `Authorization: Bearer <token>`.
-The scheme is case-insensitive; the token must be non-empty without
+Every route requires `Authorization: Bearer <token>` except `GET /health`,
+the event catalogue routes `GET /api/v1/events/types` and `GET
+/api/v1/events/schemas/v1/<type>.json` (public, read-only), the device and
+exchange routes of sections 7.9 and 7.11, and the two event streams `GET
+/ws` and `GET /api/v1/events` when they carry an event ticket (`?ticket=`,
+minted by `POST /api/v1/events/ticket`; section 7.15): a ticketed connection
+is bound to the ticket's principal and project, carries events only and is
+accepted from any origin. A `ticket` parameter on any other route is no
+credential. The scheme is case-insensitive; the token must be non-empty without
 whitespace. Failures answer 401 with `WWW-Authenticate: Bearer` and the
 envelope kind `unauthorized`, with the message `missing Authorization
 header`, `malformed Authorization header: expected "Bearer <token>"` or
@@ -1218,6 +1225,7 @@ expired one (`expires` passed) and an environment key (`"kind":
 
 ```
 GET /health          → 200 {"ok": true, "service": "clued-server", "version": "<version>", "auth": "bearer"}
+                       (+ "events": {"published", "delivered", "dropped", "replayed", "refused", "ring_events", "ring_bytes", "streams"} with --events-health-stats; section 7.15)
 GET /api/v1/whoami   → 200 {"ok": true, "result": {"name": "laptop", "account_id": "…", "projects": ["*"], "version": "<server version>", "assignee": "github:octocat"}}
 ```
 
@@ -1404,6 +1412,9 @@ address plans.
 | `GET /api/v1/<kind>/schema` | `getSchema` |
 | `GET /api/v1/config` | `getConfig` |
 | `GET /api/v1/events?kind=&ids=a,b&plans=a,b&stories=a,b` | Server-Sent Events, below |
+| `GET /api/v1/events?topics=&types=&subjects=&scope=&projects=&since=` | the event protocol's SSE topic mode (CloudEvents, resume with `Last-Event-ID` or `since`; section 7.15); a ticket (`?ticket=`) may stand in for the bearer |
+| `POST /api/v1/events/ticket` | mint an event ticket for the project (section 7.15) |
+| `GET /api/v1/events/types`, `GET /api/v1/events/schemas/v1/<type>.json` | the event catalogue and schemas, public (section 7.15) |
 
 Query values `1`, `true`, `yes`, `y`, `on` and an empty value count as true
 for boolean parameters. A path under `/api/v1/` that matches none of the
@@ -1419,15 +1430,26 @@ event name is the event type and whose data is the event:
 
 Event types are `<kind>.created`, `<kind>.updated` and `<kind>.deleted`
 for documents, and `template.updated` and `template.deleted` (with
-`templateId`) for templates.
+`templateId`) for templates. This legacy stream is what a request without
+any of the parameters `topics`, `types`, `subjects`, `scope`, `projects` and
+`since` gets, frame for frame. With one of them the request is in topic
+mode: every topic of the event protocol as CloudEvents, `event: <type>`,
+`id: <epoch>:<seq>` and `data: <CloudEvent>`, after `event: ready` with
+`{"epoch", "seq", "topics", "scope"}`, resumable with `Last-Event-ID` or
+`?since=<epoch>:<seq>` (section 7.15).
 
 ### 7.6 WebSocket: `/ws`
 
 The same operations over one socket (`server/ws`). The project is resolved
 before the upgrade, so a bad project answers the handshake with the
-envelope and opens no socket. Browsers are accepted only from the same
-host (an `Origin` equal to `http(s)://` or `ws(s)://` plus the `Host`);
-non-browser clients send no `Origin`.
+envelope and opens no socket. A connection authenticated by the bearer
+header is accepted from a browser only from the same host (an `Origin`
+equal to `http(s)://` or `ws(s)://` plus the `Host`); non-browser clients
+send no `Origin`. A connection authenticated by an event ticket (`GET
+/ws?ticket=…`) is accepted from any origin, is bound to the ticket's project
+and carries events only: `ping`, `subscribe` and `unsubscribe` work, every
+service operation answers `forbidden` (section 7.15). A client may offer the
+subprotocol `clued.events.v1`, which the server echoes.
 
 ```json
 → {"id": "1", "kind": "story", "op": "get", "params": {"document": "0002-a3f"}}
@@ -1443,6 +1465,18 @@ refused until `unsubscribe`), `unsubscribe` (`params.ids` drops documents,
 no params stops everything) and `ping`. The reply to a subscription carries
 `{"subscribed", "kind", "all", "ids"}`. Once subscribed, the socket
 receives the events of 7.5 as frames. The server pings idle connections.
+
+A `subscribe` whose params name `topics` is a topic subscription of the
+event protocol instead: `topics`, `types`, `subjects`, `scope` (`project` or
+`account`), `projects` and `since` (`{"epoch", "seq"}` or
+`"<epoch>:<seq>"`), answered with `{"subscription": "s1", "epoch", "seq",
+"topics", "scope"}`. Its events arrive as bare CloudEvent frames (they have
+`specversion`; replies have `ok`); `since` replays what the hub still holds
+and sends `stream.resumed`, or `stream.gap` when it cannot. Several topic
+subscriptions (at most 32) and a legacy one may share a socket; an event
+matching several is sent once; `unsubscribe` with `{"subscription": "s1"}`
+removes one. Section 7.15 has the details, the catalogue and the
+[AsyncAPI document](docs/events/asyncapi.yaml).
 
 ### 7.7 MCP over HTTP: `/mcp`
 
@@ -1470,7 +1504,8 @@ session"). Register it in Claude Code with
   (`CLUED_SERVER_TLS_CERT`, `CLUED_SERVER_TLS_KEY`), which must be given
   together. `--addr` defaults to `127.0.0.1:8443` (`CLUED_SERVER_ADDR`).
 - One log line per request: principal name (or `-`), method, path, status,
-  duration. The enrichment loop runs on the server.
+  duration; never the query string, so an event ticket (`?ticket=`) is not
+  logged. The enrichment loop runs on the server.
 - Unknown routes answer 404 with the envelope (`no route for GET /x`).
 
 ### 7.9 Device login and the account routes
@@ -1927,7 +1962,190 @@ and is published only after the write it reports succeeded. Shared types are
 routed by namespace and project (no account); owner-private ones carry the
 owner's account and reach only that account.
 
-**WebSocket topic mode** (`/ws`; the other transports add their rows here).
+The contract is machine-readable: the AsyncAPI 3 document
+[`docs/events/asyncapi.yaml`](docs/events/asyncapi.yaml) (the `/ws` channel,
+`subscribe` and `receiveEvent`, one message per type), the JSON Schemas under
+[`mind-palace/events/schemas/v1/`](mind-palace/events/schemas/v1/) (one per
+type, plus `envelope.json`), and the routes below that serve both. `mind-palace
+events conformance` (section 9) checks a server against it, and `mind-palace
+events tail` is the smallest client. Within v1 changes are additive only (new
+types, new optional fields); a removal or a rename is a v2 with a new
+subprotocol name.
+
+**Envelope.** Every event is a CloudEvents 1.0 event in structured JSON mode,
+one JSON object (`envelope.json`):
+
+| Attribute | Value |
+|---|---|
+| `specversion` | `"1.0"` |
+| `id` | `<epoch>-<seq>` for a hub event, `<epoch>-c<n>` for a `stream.*` control event; unique per event |
+| `source` | `/projects/<slug>` for a project's event, `/accounts/self` for an account event with no project (the account id is never on the wire) |
+| `type` | `cloud.clued.<topic>.<name>` (the catalogue below) |
+| `subject` | the entity the event is about (the catalogue's Subject column); left out when there is none |
+| `time` | when the change happened, UTC with milliseconds (`2026-12-17T15:43:04.120Z`) |
+| `datacontenttype` | `"application/json"` |
+| `dataschema` | `https://clued.cloud/schemas/events/v1/<short type>.json` (the short type is the type without `cloud.clued.`); the schema's `$id`. Whether that URL resolves is not promised; every server serves the same schema at `GET /api/v1/events/schemas/v1/<short type>.json` |
+| `data` | the payload, a JSON object for every type |
+| `cluedseq` | the hub's sequence number: one counter per server process, strictly increasing on each stream; `0` only on control events |
+| `cluedepoch` | the hub's epoch: a random id chosen when the process starts; a resume position is `(cluedepoch, cluedseq)` |
+| `cluedtopic` | the topic (the segment after `cloud.clued.`) |
+| `cluedproject` | the project slug; left out when the event has none |
+| `cluedsession` | the session id, on every session-derived event; left out otherwise |
+| `cluedpayload` | `full` (the whole record, already redacted), `preview` (ids, a bounded excerpt and `fetch`) or `notice` (ids and `fetch` only), so a client never guesses whether `data` is complete |
+
+A `full` event whose encoded `data` exceeds 16 KiB is sent as `preview` when
+its producer has one, else as `notice` (`{subject, fetch}`). `fetch` names how
+to read the rest: `{"rest": "<METHOD> <route>", "mcp": {"tool", "args"}}`.
+A `preview` or `notice` event's `data` validates against its schema's
+`$defs.preview` or `$defs.notice`.
+
+**Catalogue.** One row per registered type (`events.Types()`;
+`events/catalog_doc_test.go` fails when this table and the code disagree).
+The high-volume topics `hook` and `transcript` are delivered only to a
+subscription that names them; `topics: ["*"]` is every other topic. The
+per-topic blocks further down give each type's `data` and when it is
+published.
+
+<!-- events-catalogue:begin -->
+| Type | Topic | Subject | Payload | Schema |
+|---|---|---|---|---|
+| `code.committed` | `code` | worktree id | full; notice over 16 KiB | [schema](mind-palace/events/schemas/v1/code.committed.json) |
+| `code.ref_removed` | `code` | worktree id | full; notice over 16 KiB | [schema](mind-palace/events/schemas/v1/code.ref_removed.json) |
+| `code.worktree_removed` | `code` | worktree id | full; notice over 16 KiB | [schema](mind-palace/events/schemas/v1/code.worktree_removed.json) |
+| `code.worktree_updated` | `code` | worktree id | full; notice over 16 KiB | [schema](mind-palace/events/schemas/v1/code.worktree_updated.json) |
+| `context.changed` | `context` | session id, else the `cwd` | full | [schema](mind-palace/events/schemas/v1/context.changed.json) |
+| `github.activity` | `github` | worktree id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/github.activity.json) |
+| `github.import_completed` | `github` | worktree id | full | [schema](mind-palace/events/schemas/v1/github.import_completed.json) |
+| `github.import_queued` | `github` | none | full | [schema](mind-palace/events/schemas/v1/github.import_queued.json) |
+| `github.installation_changed` | `github` | none | full | [schema](mind-palace/events/schemas/v1/github.installation_changed.json) |
+| `github.sync_completed` | `github` | worktree id | full | [schema](mind-palace/events/schemas/v1/github.sync_completed.json) |
+| `github.sync_failed` | `github` | worktree id | full | [schema](mind-palace/events/schemas/v1/github.sync_failed.json) |
+| `github.sync_started` | `github` | worktree id | full | [schema](mind-palace/events/schemas/v1/github.sync_started.json) |
+| `graph.checked` | `graph` | none | full | [schema](mind-palace/events/schemas/v1/graph.checked.json) |
+| `graph.index_completed` | `graph` | none | full | [schema](mind-palace/events/schemas/v1/graph.index_completed.json) |
+| `graph.index_failed` | `graph` | none | full | [schema](mind-palace/events/schemas/v1/graph.index_failed.json) |
+| `graph.index_progress` | `graph` | none | full | [schema](mind-palace/events/schemas/v1/graph.index_progress.json) |
+| `graph.index_started` | `graph` | none | full | [schema](mind-palace/events/schemas/v1/graph.index_started.json) |
+| `graph.rebuilt` | `graph` | none | full | [schema](mind-palace/events/schemas/v1/graph.rebuilt.json) |
+| `hook.config_change` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.config_change.json) |
+| `hook.cwd_changed` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.cwd_changed.json) |
+| `hook.elicitation` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.elicitation.json) |
+| `hook.elicitation_result` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.elicitation_result.json) |
+| `hook.file_changed` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.file_changed.json) |
+| `hook.instructions_loaded` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.instructions_loaded.json) |
+| `hook.notification` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.notification.json) |
+| `hook.other` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.other.json) |
+| `hook.permission_denied` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.permission_denied.json) |
+| `hook.permission_request` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.permission_request.json) |
+| `hook.post_compact` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.post_compact.json) |
+| `hook.post_tool_batch` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.post_tool_batch.json) |
+| `hook.post_tool_use` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.post_tool_use.json) |
+| `hook.post_tool_use_failure` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.post_tool_use_failure.json) |
+| `hook.pre_compact` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.pre_compact.json) |
+| `hook.pre_tool_use` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.pre_tool_use.json) |
+| `hook.session_end` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.session_end.json) |
+| `hook.session_start` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.session_start.json) |
+| `hook.setup` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.setup.json) |
+| `hook.stop` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.stop.json) |
+| `hook.stop_failure` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.stop_failure.json) |
+| `hook.subagent_start` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.subagent_start.json) |
+| `hook.subagent_stop` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.subagent_stop.json) |
+| `hook.task_completed` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.task_completed.json) |
+| `hook.task_created` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.task_created.json) |
+| `hook.teammate_idle` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.teammate_idle.json) |
+| `hook.user_prompt_expansion` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.user_prompt_expansion.json) |
+| `hook.user_prompt_submit` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.user_prompt_submit.json) |
+| `hook.worktree_create` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.worktree_create.json) |
+| `hook.worktree_remove` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.worktree_remove.json) |
+| `limits.sampled` | `limits` | session id | full | [schema](mind-palace/events/schemas/v1/limits.sampled.json) |
+| `memory.forgotten` | `memory` | none (account scope) | full | [schema](mind-palace/events/schemas/v1/memory.forgotten.json) |
+| `memory.saved` | `memory` | session id when the record has one, else none | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/memory.saved.json) |
+| `plan.created` | `plan` | document id | full: `{operation, document}`; preview `{operation, frontMatter, path, fetch}` over 16 KiB | [schema](mind-palace/events/schemas/v1/plan.created.json) |
+| `plan.deleted` | `plan` | document id | notice: `{operation}` | [schema](mind-palace/events/schemas/v1/plan.deleted.json) |
+| `plan.updated` | `plan` | document id | full: `{operation, document}`; preview `{operation, frontMatter, path, fetch}` over 16 KiB | [schema](mind-palace/events/schemas/v1/plan.updated.json) |
+| `session.deleted` | `session` | session id | full | [schema](mind-palace/events/schemas/v1/session.deleted.json) |
+| `session.model_changed` | `session` | session id | full | [schema](mind-palace/events/schemas/v1/session.model_changed.json) |
+| `session.started` | `session` | session id | full | [schema](mind-palace/events/schemas/v1/session.started.json) |
+| `session.state_changed` | `session` | session id | full | [schema](mind-palace/events/schemas/v1/session.state_changed.json) |
+| `session.updated` | `session` | session id | full | [schema](mind-palace/events/schemas/v1/session.updated.json) |
+| `story.created` | `story` | document id | full: `{operation, document}`; preview `{operation, frontMatter, path, fetch}` over 16 KiB | [schema](mind-palace/events/schemas/v1/story.created.json) |
+| `story.deleted` | `story` | document id | notice: `{operation}` | [schema](mind-palace/events/schemas/v1/story.deleted.json) |
+| `story.updated` | `story` | document id | full: `{operation, document}`; preview `{operation, frontMatter, path, fetch}` over 16 KiB | [schema](mind-palace/events/schemas/v1/story.updated.json) |
+| `stream.gap` | `stream` | the subscription id, none for a gap of the whole stream | full (control: `cluedseq` 0, id `<epoch>-c<n>`) | [schema](mind-palace/events/schemas/v1/stream.gap.json) |
+| `stream.resumed` | `stream` | the subscription id | full (control: `cluedseq` 0, id `<epoch>-c<n>`) | [schema](mind-palace/events/schemas/v1/stream.resumed.json) |
+| `stream.revoked` | `stream` | the project slug | full (control: `cluedseq` 0, id `<epoch>-c<n>`) | [schema](mind-palace/events/schemas/v1/stream.revoked.json) |
+| `template.deleted` | `template` | template id | notice: `{operation}` | [schema](mind-palace/events/schemas/v1/template.deleted.json) |
+| `template.updated` | `template` | template id | notice: `{operation}` | [schema](mind-palace/events/schemas/v1/template.updated.json) |
+| `transcript.blob_stored` | `transcript` (high volume) | session id | full | [schema](mind-palace/events/schemas/v1/transcript.blob_stored.json) |
+| `transcript.lines_appended` | `transcript` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/transcript.lines_appended.json) |
+| `transcript.subagent_lines_appended` | `transcript` (high volume) | session id | full | [schema](mind-palace/events/schemas/v1/transcript.subagent_lines_appended.json) |
+| `usage.recorded` | `usage` | session id | full | [schema](mind-palace/events/schemas/v1/usage.recorded.json) |
+<!-- events-catalogue:end -->
+
+**Who sees what.** Every event carries a route when it is published: an
+account (empty for shared events), a namespace (the store key,
+`CluedOptions.Namespace`/`NamespaceCtx`), a project slug and a session. A hub
+of the clued server refuses an event with neither account nor namespace
+(counted as `refused`); only `mind-palace serve`'s hub is single-tenant. A
+connection's viewer is the token's account, the request's project and that
+project's key.
+
+| Scope | Delivers |
+|---|---|
+| `project` (the default) | the account's own events of the connection's project, and shared events whose namespace is the connection's key (an event with no namespace: whose project is the connection's slug) |
+| `account` | the account's own events of every project (narrowed to `projects` when given), and the shared events of the projects named in `projects` only. Each named project is checked like a request to it when the subscription is made and again every 60 s; one the caller lost is dropped with `stream.revoked {project}`. A ticketed connection's account scope is its ticket's project alone |
+
+Plan, story, template, `code` of a GitHub-backed worktree, `graph` and
+`github` events are shared (routed by namespace); session-derived events
+(`session`, `hook`, `transcript`, `context`, `memory`, `limits`, `usage`) and
+`code` of a client worktree are the account's own.
+
+**Resume and control events.** A subscription may carry `since`, the
+`(epoch, seq)` of the last event the client saw (`{"epoch", "seq"}` or
+`"<epoch>:<seq>"` on the WebSocket and MCP, `<epoch>:<seq>` in `?since=` and
+`Last-Event-ID` on SSE). When the epoch is the hub's and the ring still holds
+every event after `seq`, the matching events after it are replayed, then
+live ones follow with no gap and no duplicate, and `stream.resumed {from,
+to}` says what the replay covered. Otherwise the stream sends `stream.gap`
+and continues live from now; the client re-reads state over REST or MCP.
+Control events are not hub events: `cluedseq` 0, id `<epoch>-c<n>`, no SSE
+`id:` line, and they never move a resume position.
+
+| Type | `data` | Sent when |
+|---|---|---|
+| `stream.gap` | `reason`, `epoch` (the hub's current epoch) and `first_seq`, `last_seq` (`overflow`) or `oldest_seq` (the others) | `overflow`: the stream's queue (256 events) was full and those events were dropped for it; `too_old`: `since` is older than the ring; `restart`: `since` is from another epoch (the server restarted); `invalid`: `since` is ahead of the hub or negative |
+| `stream.resumed` | `from`, `to` | a resume replayed the events after `from` up to `to` |
+| `stream.revoked` | `project` | an account-scope subscription lost a project of `projects` (rechecked every 60 s) |
+
+A stream whose reader falls too far behind is closed by the hub: the
+WebSocket ends with close code 1013 and the SSE response ends; reconnect and
+resume.
+
+**Limits.** The hub keeps the last 10 000 events and at most 32 MiB of them
+for resume (`server run --events-ring`, `--events-ring-bytes`), each stream
+queues at most 256 events (`--events-queue`), a WebSocket carries at most 32
+topic subscriptions and a subscription names at most 32 projects. A ticket
+lives 5 minutes; a principal holds at most 20 and the server 10 000.
+`GET /health` reports the hub's counters as `"events": {"published",
+"delivered", "dropped", "replayed", "refused", "ring_events", "ring_bytes",
+"streams"}` (`delivered` includes replayed events; control events are not
+counted) only when the hub is single-tenant (`mind-palace serve`, which
+always reports them) or the operator turns it on (`server run
+--events-health-stats`, `CLUED_SERVER_EVENTS_HEALTH_STATS`;
+`CluedOptions.HealthEventStats`). The clued server leaves them out by
+default: `/health` needs no token, and on a shared server the counters sum
+every account's traffic.
+
+**Catalogue and schema routes** (every server; no authentication, read-only,
+`Access-Control-Allow-Origin: *` without credentials, so a page on any origin
+reads them).
+
+| Route | Answer |
+|---|---|
+| `GET /api/v1/events/types` | `200 {"ok": true, "result": [{"type", "topic", "high_volume", "dataschema"}, …]}`, one entry per catalogue row, sorted by type |
+| `GET /api/v1/events/schemas/v1/<short type>.json` | the type's embedded JSON Schema as is, `Content-Type: application/schema+json`; `envelope.json` is the envelope's. The name is looked up in the catalogue (never used as a path); anything else is 404 `not_found` |
+
+**WebSocket topic mode** (`/ws`).
 
 | Item | Detail |
 |---|---|
@@ -2084,7 +2302,7 @@ once: a `MemorySaved` the store drops by hash, and a WAL replay, publish again.
 | `memory.saved` | `kind`, `hash`, `id`, the scope fields the record carries (`day`, `month`, `session_id`) and `text`; over 16 KiB a preview with `excerpt` (the first 1 KiB, cut on a rune boundary) instead of `text`, and `fetch` `{mcp:{tool:"search_memory"}}` | a `MemorySaved` event (any kind: entry, session-summary, day, recent, archive, note, handoff, pinned, checkpoint, digest); routed to the record's session when it has one, else to the account. The text is what the inner store received, so redaction outside the decorator has already run |
 | `memory.forgotten` | `count` (at least 1) | `DeleteMemory` that deleted records; account scope, no session |
 | `limits.sampled` | the stored `LimitsSampled` record without `account_id` (`session_id`, `cwd`, `sampled_at`, `model`, `context_window`, `rate_limits`, `cost`, ...) | a `LimitsSampled` hook event |
-| `usage.recorded` | `session_id`, `received` (the session's events in the batch), `stored_in_batch` (what the store reported for the whole batch; it does not say which events were new, so there are no sums); `fetch` `{mcp:{tool:"get_session_context", args:{session_id}}}` | `InsertOtelEvents` that stored at least one event: one notice per distinct (account, session) of the batch, routed by each event's own account; events with no account are skipped |
+| `usage.recorded` | `session_id`, `received` (the session's events in the batch), `stored_in_batch` (what the store reported for the whole batch; it does not say which events were new, so there are no sums); read the totals with `get_session_context` (the `fetch` hint `{mcp:{tool:"get_session_context", args:{session_id}}}` is carried only if the event were cut to a notice) | `InsertOtelEvents` that stored at least one event: one notice per distinct (account, session) of the batch, routed by each event's own account; events with no account are skipped |
 
 **`context` topic** (the `ContextCollected` hook event, handled by
 `session/sessionevents` in the same decorator; owner-private, routed by account;
@@ -2283,10 +2501,51 @@ apply); lines and blobs are upserted, hook events are inserted only for a
 session the store did not hold, and it prints `{"sessions", "lines",
 "subagent_lines", "blobs", "hook_events"}`.
 
+Events (`mind-palace events …`, the event protocol's reference client and
+conformance suite; section 7.15):
+
+```
+tail [--topics t,…] [--types t,…] [--subjects s,…] [--scope project|account] [--projects p,…] [--since epoch:seq] [--session-config file]
+conformance --url URL --token TOKEN --project SLUG [--other-token TOKEN]
+```
+
+`events tail` follows `GET /api/v1/events` (SSE topic mode) of the server in
+the clued config (`--session-config`, default
+`~/.claude/plugins/data/clued/config.json`; `serverUrl`, `serverToken` or
+`serverKey`, `serverCaFile`, `serverInsecure`, and their `CLUED_*`
+overrides) for the repository's project (`remote.project` of the
+`--config` file, else the git origin, else the directory name) and prints
+every event, control events included, as one line of CloudEvent JSON on
+stdout. `--topics` defaults to `*`; lists are comma-separated or repeated.
+When the stream ends or the connection fails it reconnects (after 250 ms,
+doubling to 30 s; a note on stderr) and resumes with `Last-Event-ID` set to
+the id of the last event it printed, starting from `--since` when given, so
+nothing is printed twice and nothing the ring still holds is missed. It runs
+until interrupted (exit 0). Without remote mode it is `BadRequest`, exit 2;
+a refused stream request ends it: 401 `unauthorized` and 403 `forbidden`
+(exit 1), 400 `BadRequest` (exit 2), 404 `NotFound` (exit 4).
+
+`events conformance` runs the conformance suite (`events/eventstest.Check`)
+against a server: the catalogue and schema routes without credentials, the
+ticket route and its preflight from a foreign origin, a ticketed WebSocket
+(which must refuse a service operation) and SSE stream from that origin, a
+bearer WebSocket (subprotocol `clued.events.v1`) and SSE stream, a story
+created through `POST /api/v1/stories` (`story.created` expected on all
+four), a session written through the session transport (`session.updated`
+on the bearer socket, account scope), a resume from just before
+`story.created` (the replayed event, then `stream.resumed`), and, with
+`--other-token` (a token of another account allowed the project), that the
+other account's socket receives no event of that session. It deletes the
+story and the session at the end (`story.deleted`, `session.deleted`). Every
+frame must pass the envelope and data schemas, and each stream's `cluedseq`
+must strictly increase. It prints `{"ok", "result": {"url", "project",
+"failures": [{"check", "detail"}]}}` on stdout and exits 1 when `failures`
+is not empty; the tokens are never printed.
+
 Server (`mind-palace server …`):
 
 ```
-run [--addr host:port] [--tls-cert file --tls-key file | --behind-proxy] [--tokens file] [--session-config file] [--store memory] [--code-store mongo|memory|off] [--graph redis://…|memory|off] [--version v]
+run [--addr host:port] [--tls-cert file --tls-key file | --behind-proxy] [--tokens file] [--session-config file] [--store memory] [--code-store mongo|memory|off] [--graph redis://…|memory|off] [--events-ring n] [--events-ring-bytes n] [--events-queue n] [--events-health-stats] [--version v]
 graph rebuild <project>… [--wait 2m] [--graph redis://…] [--code-store mongo] [--session-config file]
 graph status <project>… [--check [--repair]] [--graph redis://…] [--code-store mongo] [--session-config file]
 token create --name <name> [--project <slug>]… [--account <id>] [--environment [--ttl 24h]] [--tokens file]
@@ -2354,6 +2613,17 @@ an unknown OS). When nothing is pending and it did not remove, it GETs
 system roots alone and sets `verified` (and `verify_error`). `--dry-run`
 lists the steps and runs nothing. Exit 0 with pending steps; a CA file that
 cannot be read or is not a CA is `NotFound` (exit 4).
+
+`run --events-ring` (`CLUED_SERVER_EVENTS_RING`, default 10000) and
+`--events-ring-bytes` (`CLUED_SERVER_EVENTS_RING_BYTES`, default 33554432)
+cap the event hub's replay ring, the events a client can resume over;
+`--events-queue` (`CLUED_SERVER_EVENTS_QUEUE`, default 256) caps each
+stream's live queue, past which the stream reports `stream.gap` (section
+7.15). The server builds one hub for every transport and producer; a value
+below 1, or a variable that is not an integer, is `BadRequest`, exit 2.
+`--events-health-stats` (`CLUED_SERVER_EVENTS_HEALTH_STATS`, a boolean; the
+flag wins) adds the hub's counters to the unauthenticated `/health`; it is
+off by default because they sum every account's traffic.
 
 `run --code-store` (`CLUED_SERVER_CODE_STORE`) chooses the code store behind
 the code transport (section 7.12): `mongo` (the default, and what `server

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://clued.cloud/schemas/events/v1/plan.deleted.json",
   "title": "cloud.clued.plan.deleted",
-  "description": "A plan was deleted; data is a notice carrying its id.",
+  "description": "A plan was deleted; sent as a notice whose data is {operation}; the plan id is the subject.",
   "type": "object",
   "properties": {
     "operation": {

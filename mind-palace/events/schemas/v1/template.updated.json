@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://clued.cloud/schemas/events/v1/template.updated.json",
   "title": "cloud.clued.template.updated",
-  "description": "A template was updated; data is a notice carrying its id.",
+  "description": "A template was updated; sent as a notice whose data is {operation}; the template id is the subject.",
   "type": "object",
   "properties": {
     "id": {

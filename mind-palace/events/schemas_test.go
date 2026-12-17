@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -211,4 +212,23 @@ func TestAsyncAPIListsEveryType(t *testing.T) {
 			t.Errorf("%s: payload ref target: %v", ti.Type, err)
 		}
 	}
+}
+
+// ValidateEvent is called from many goroutines (one per stream of the
+// conformance suite); compiling the schemas must not race.
+func TestValidateEventConcurrently(t *testing.T) {
+	gs := goldens(t)
+	var wg sync.WaitGroup
+	for range 8 {
+		for typ, raw := range gs {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if err := ValidateEvent(raw); err != nil {
+					t.Errorf("%s: %v", typ, err)
+				}
+			}()
+		}
+	}
+	wg.Wait()
 }
