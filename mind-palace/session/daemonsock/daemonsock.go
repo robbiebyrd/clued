@@ -38,6 +38,16 @@ const (
 	TCPUnavailable = "unavailable"
 )
 
+// OTLPHeader is the header of GET /health that says whether the daemon's
+// OTLP receiver (Claude Code's export, over HTTPS on its own port) is
+// served: TCPListening, TCPUnavailable when another process holds its
+// port, or OTLPOff when its certificate could not be made ready (the
+// daemon log says why).
+const OTLPHeader = "X-Clued-Otlp"
+
+// OTLPOff is the OTLPHeader value of a receiver that is not served.
+const OTLPOff = "off"
+
 // ErrDown means the daemon is not running: its socket file is missing (or
 // nothing answers on it).
 var ErrDown = errors.New("the clued daemon is not running")
@@ -149,20 +159,35 @@ func (e Endpoint) Healthy(ctx context.Context) bool {
 // Health is Healthy and the daemon's TCP state (TCPHeader: TCPListening,
 // TCPUnavailable, or "" from a daemon that does not say).
 func (e Endpoint) Health(ctx context.Context) (ok bool, tcp string) {
+	s := e.Status(ctx)
+	return s.OK, s.TCP
+}
+
+// Status is what the daemon's GET /health says: whether it answers, and
+// the state of its TCP port (TCPHeader) and of its OTLP receiver
+// (OTLPHeader); each "" from a daemon that does not say.
+type Status struct {
+	OK   bool
+	TCP  string
+	OTLP string
+}
+
+// Status asks the daemon's GET /health.
+func (e Endpoint) Status(ctx context.Context) Status {
 	client, base, err := e.Client(healthTimeout)
 	if err != nil {
-		return false, ""
+		return Status{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, healthTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/health", nil)
 	if err != nil {
-		return false, ""
+		return Status{}
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return false, ""
+		return Status{}
 	}
 	_ = resp.Body.Close()
-	return resp.StatusCode == http.StatusOK, resp.Header.Get(TCPHeader)
+	return Status{OK: resp.StatusCode == http.StatusOK, TCP: resp.Header.Get(TCPHeader), OTLP: resp.Header.Get(OTLPHeader)}
 }
