@@ -777,6 +777,22 @@ This repository uses it on itself: the plans that drove each piece of work
 are under `docs/plans`, the story tracker under `docs/stories`, and the
 original design documents under `docs/superpowers/specs`.
 
+### VSCode side panel
+
+`vscode-extension/` is a VSCode extension that shows a repository's plans
+and stories in a sidebar, with a Plans section and a Stories section. Each
+one groups by type, status, priority or effort (stories also by plan), sorts
+by any front matter field, shows archived documents in a separate Archived
+group on request, and moves a document to one of its workflow's next
+statuses. A click on a row opens a formatted preview with the front matter
+as a header, and Open as Text opens the Markdown file. A Sessions section
+lists the repository's Claude Code sessions, and choosing one narrows both
+sections to the documents it wrote (the `sessions` front matter field). It
+reads and writes through the `mind-palace` CLI. Install it from the
+Visual Studio Marketplace (`robbiebyrd.clued-vscode`); see
+[vscode-extension/README.md](vscode-extension/README.md) to build it, and
+for how each push to main releases it.
+
 ## Development
 
 ```bash

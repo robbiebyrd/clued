@@ -1,0 +1,7 @@
+{"ok":true,"result":[
+{"session_id":"352f2a42-91c8-4af2-a448-4a4af0bcfac6","title":"VSCode stories and plans extension","live_state":"working","last_seen":"2026-12-16T18:07:20.725Z","started_at":"2026-12-15T19:47:31.050Z","cwd":"/repo/.worktrees/vscode-extension/vscode-extension","model":"claude-opus-5-5","pr_link":"https://github.com/robbiebyrd/clued/pull/73","event_count":3417,"project_path":"/repo","git_origin":"https://github.com/robbiebyrd/clued","hotness":"hot"},
+{"session_id":"4cdd0fad-8b1a-49a4-8ee3-ab57ae55774f","title":"Clued local-to-remote plan file linking","live_state":"waiting","last_seen":"2026-12-16T18:10:00.000Z","started_at":"2026-12-15T18:44:06.788Z","cwd":"/repo","model":"claude-opus-5-5","event_count":5468,"project_path":"/repo","git_origin":"https://github.com/robbiebyrd/clued","hotness":"hot"},
+{"session_id":"0e0e0e0e-headless","live_state":"ended","last_seen":"2026-12-16T18:20:00.000Z","started_at":"2026-12-16T18:19:00.000Z","cwd":"/repo","event_count":0,"project_path":"/repo","git_origin":"https://github.com/robbiebyrd/clued"},
+{"session_id":"77777777-old","live_state":"ended","last_seen":"2026-12-14T10:00:00.000Z","started_at":"2026-12-14T09:00:00.000Z","cwd":"/repo","event_count":12,"project_path":"/repo","git_origin":"https://github.com/robbiebyrd/clued"},
+{"title":"no id","live_state":"ended","event_count":4}
+]}

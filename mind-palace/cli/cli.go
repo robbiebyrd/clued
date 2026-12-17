@@ -53,6 +53,7 @@ var exitCodes = map[string]int{
 	service.KindUnknownCriterion:    13,
 	service.KindLinkedStory:         14,
 	service.KindBlockedByDependency: 15,
+	service.KindUnknownCheckbox:     16,
 }
 
 // ExitCode maps an error to a process exit code.
@@ -85,6 +86,9 @@ type App struct {
 	remote *clientcfg.Remote // the clued server store, in remote mode
 	sess   sessionState
 	ctx    contextState
+	// noSession keeps writes uncredited: serve answers many clients, so
+	// the session that started it is not theirs.
+	noSession bool
 }
 
 // New returns an App bound to the standard streams.
@@ -332,6 +336,7 @@ Errors go to stderr as {"ok": false, "error": {...}} with exit codes:
   2 BadRequest  3 ValidationError  4 NotFound  5 InvalidTransition
   6 ImmutableField  7 UnknownSection  8 LinkedPlan  9 Conflict  10 StorageError
   11 IncompleteCriteria  12 UnknownStep  13 UnknownCriterion  14 LinkedStory
+  15 BlockedByDependency  16 UnknownCheckbox
 
 Document commands live under "plan" and "story" (the plan and story binaries
 run those groups directly). <plan>/<story> arguments accept an id (0002-a3f)
@@ -376,7 +381,7 @@ func (a *App) kindGroup(k *kind.Kind) *cobra.Command {
 		kc.setTitleCmd(), kc.setTypeCmd(), kc.setStatusCmd(), kc.transitionsCmd(), kc.readyCmd(), kc.dependenciesCmd(), kc.setPriorityCmd(), kc.setEffortCmd(), kc.clearEffortCmd(), kc.patchCmd(),
 		kc.setTagsCmd(), kc.addTagCmd(), kc.removeTagCmd(), kc.setMilestoneCmd(), kc.setDueDateCmd(), kc.setPlannedCmd(), kc.setOrderCmd(),
 		kc.linkPlanCmd(), kc.unlinkPlanCmd(), kc.linkStoryCmd(), kc.unlinkStoryCmd(), kc.addSpecCmd(), kc.removeSpecCmd(), kc.setWebCmd(), kc.removeWebCmd(), kc.setRepoCmd(), kc.clearRepoCmd(),
-		kc.progressCmd(), kc.setProgressCmd(), kc.removeProgressCmd(),
+		kc.progressCmd(), kc.setProgressCmd(), kc.removeProgressCmd(), kc.setCheckboxCmd(),
 		kc.schemaCmd(), kc.opsCmd(),
 	)
 	if k.HasPurpose {
@@ -1108,6 +1113,34 @@ func (kc *kindCommands) checkCmd() *cobra.Command {
 		}}
 }
 
+func (kc *kindCommands) setCheckboxCmd() *cobra.Command {
+	var text string
+	var count int
+	c := &cobra.Command{Use: "set-checkbox " + kc.arg() + " <index> [state]", Short: "Set any checkbox of the content by its 1-based index (done by default; open, not_applicable)", Args: cobra.RangeArgs(2, 3),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			index, err := position(args[1])
+			if err != nil {
+				return kc.badRequest(err.Error())
+			}
+			state := "done"
+			if len(args) == 3 {
+				state = args[2]
+			}
+			if count < 0 {
+				return kc.badRequest(fmt.Sprintf("--count must not be negative, got %d", count))
+			}
+			p := ops.CheckboxParams{Document: args[0], Index: index, State: state, Count: count}
+			// --text= guards an empty text; no --text at all is no guard.
+			if cmd.Flags().Changed("text") {
+				p.Text = &text
+			}
+			return kc.run(cmd, "setCheckbox", p)
+		}}
+	c.Flags().StringVar(&text, "text", "", "the checkbox's expected text; a different text refuses the write (Conflict)")
+	c.Flags().IntVar(&count, "count", 0, "the expected number of checkboxes in the content; a different number refuses the write (Conflict)")
+	return c
+}
+
 func (kc *kindCommands) addCriterionCmd() *cobra.Command {
 	var kindName string
 	c := &cobra.Command{Use: "add-criterion " + kc.arg() + " <text>", Short: "Append an acceptance criterion", Args: cobra.ExactArgs(2),
@@ -1162,6 +1195,7 @@ func (a *App) serveCmd() *cobra.Command {
 		Short: "Serve the HTTP/REST, WebSocket and MCP (Streamable HTTP) entrypoints",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			a.noSession = true
 			if err := a.init(cmd.Context()); err != nil {
 				return a.fail(err)
 			}

@@ -12,9 +12,11 @@
 package filestore
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -259,6 +261,9 @@ func (s *Store) Put(_ context.Context, d *model.Document) error {
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
+	if prev != "" && usesCRLF(s.AbsPath(d.Kind, prev)) {
+		doc = strings.ReplaceAll(strings.ReplaceAll(doc, "\r\n", "\n"), "\n", "\r\n")
+	}
 	if !filepath.IsLocal(filepath.FromSlash(d.Path)) {
 		return fmt.Errorf("document path %q escapes the %s root", d.Path, d.Kind)
 	}
@@ -417,3 +422,18 @@ func writeAtomic(path string, data []byte) error {
 }
 
 var _ store.Store = (*Store)(nil)
+
+// usesCRLF reports whether a file's first line ends in CRLF: a document
+// checked out that way (git's autocrlf on Windows) is written back the same
+// way, so a write changes only the lines it changes.
+func usesCRLF(file string) bool {
+	f, err := os.Open(file)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	head := make([]byte, 512)
+	n, _ := io.ReadFull(f, head)
+	i := bytes.IndexByte(head[:n], '\n')
+	return i > 0 && head[i-1] == '\r'
+}

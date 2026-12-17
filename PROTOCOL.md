@@ -63,6 +63,7 @@ code (`cli/cli.go`):
 | `UnknownCriterion` | 400 | 13 | No criterion at that position |
 | `LinkedStory` | 409 | 14 | Deleting a story other documents link to |
 | `BlockedByDependency` | 409 | 15 | Starting a document while a plan or story it `depends` on is unfinished, or completing it while also one whose `blocks` link names it is; `problems` lists them, `force` overrides |
+| `UnknownCheckbox` | 400 | 16 | No checkbox at that index |
 
 The transports of the clued server add lower-case kinds of their own:
 `unauthorized` (401), `forbidden` (403), `invalid` (400), `not_found` (404),
@@ -1154,7 +1155,7 @@ serves an MCP server named `mind-palace` (version `0.2.0`) over stdio; without
 `getTransitions`, `setTitle`, `setType`, `setPriority`, `patchFrontMatter`,
 `setAssignee`, `addPlanLink`, `addStoryLink`, `addSpec`, `getProgress`,
 `setProgress`, `getCriteria`, `setCriterion`, `addCriterion`,
-`removeCriterion`, `appendWorkLog`, `getTemplate`, `listTemplates`,
+`removeCriterion`, `appendWorkLog`, `setCheckbox`, `getTemplate`, `listTemplates`,
 `getSchema`, `ready`, `claim`, `sync` and `getConfig` (those a kind has),
 and `<kind>_create` describes its `input` without inlining the creation
 schema (its description names `<kind>_getSchema`). `watch` and the session
@@ -1245,6 +1246,24 @@ Progress: `getProgress` (read-only), `setProgress` (`section`, `status`),
 `addProgressStory` and `removeProgressStory` (`section`, `story`; plans),
 `removeProgress` (`section`). Plan sections are numbered `2` or `1.1`; story
 steps may nest deeper.
+
+Checkboxes (both kinds): `setCheckbox` (`index`, `state`, optional `text`
+and `count`) sets the state of any checkbox of the content: a `- [ ]`,
+`- [x]` or `- [~]` item (`-`, `*` or `+` bullets) outside fenced code
+blocks, a plan's steps as much as a story's criteria. `index` is 1-based
+among them in document order; `state` is `open`, `done` or
+`not_applicable`, with the criterion synonyms. A missing or empty `state`
+is `open` over HTTP, WebSocket, MCP and `call`, as for `setCriterion`;
+only the CLI's `set-checkbox` defaults to `done`. Only the marker character
+changes. A caller that shows a copy of the document passes what it showed,
+and nothing is written, with `Conflict`, when the content no longer
+matches: `text` must equal the checkbox's text (both trimmed; an empty
+string is compared too, an absent `text` is not), and `count`, when
+positive, must equal the number of checkboxes (items added or removed
+above move every later index, even onto an identical text). An index the
+content does not have fails with `UnknownCheckbox`. The read and the write
+run under the document's lock where the store has one (the file store), so
+two writers ticking different boxes both land.
 
 Criteria (stories): `getCriteria` (read-only; each item has its 1-based
 position, text, kind and state `open`, `done` or `not_applicable`),
@@ -2030,6 +2049,7 @@ patch <doc> [--title …] [--json '{…}']           link-plan | unlink-plan …
 plan-sections <doc> <plan> [sections]            add-spec | remove-spec <doc> <spec>    set-web <doc> <label> <url> | remove-web <doc> <label>
 set-repo … | clear-repo <doc>                    add-file | remove-file <doc> <path>    progress <doc> | set-progress … | progress-story | progress-unstory
 criteria <doc>                                   check <doc> <position> [state]         add-criterion <doc> <text> | remove-criterion <doc> <position>
+set-checkbox <doc> <index> [state] [--text <expected>] [--count <n>]
 log <doc> <entry>
 ```
 
@@ -2297,6 +2317,9 @@ and the status line command (`mind-palace hook status`) are section 2.6.
 Plans and stories are Markdown files with YAML front matter, kept under
 `docs/plans/` and `docs/stories/` by file storage (and under other stores
 by the storage plugins). The kinds differ only by flags in `kind/`.
+Documents are read with any line endings and handled as LF; the file
+store writes a file back with CRLF when its first line ends in CRLF (a
+Windows checkout), and with LF otherwise.
 
 - Ids are `NNNN-xxx`: a four-digit sequence and a three-character random
   suffix, for example `0019-v59`. Files are named `<id>-<type>-<slug>.md`;
@@ -2305,9 +2328,18 @@ by the storage plugins). The kinds differ only by flags in `kind/`.
   `priority`, `effort`, `created`, `updated`, `started` (stories, set when
   the status enters `in_progress`), `completed`, `tags`, `milestone`,
   `due_date`, `planned_start`, `planned_end`, `order`, `assignee`
-  (stories), `links`, `progress`. Timestamps are RFC 3339 with
+  (stories), `links`, `progress`, `sessions`. Timestamps are RFC 3339 with
   milliseconds; dates are `YYYY-MM-DD`. The managed fields `id`, `created`,
-  `updated`, `completed` (and `started` for stories) cannot be patched.
+  `updated`, `completed`, `sessions` (and `started` for stories) cannot be
+  patched.
+- `sessions`: the ids of the Claude Code sessions that wrote the document
+  (each `^[A-Za-z0-9-]{8,64}$`, unique), in the order they first wrote it;
+  omitted when empty. Every write by the CLI or the `mind-palace` MCP server
+  appends the id in `CLAUDE_CODE_SESSION_ID` once (an id of another shape
+  is not stamped); reads never stamp. `create` ignores the field in its
+  input, `patchFrontMatter` rejects it (`ImmutableField`) and `update` keeps
+  the stored list. The HTTP and WebSocket server, the clued server's store
+  API and the GitHub sync stamp nothing.
 - `links`: `repo` (`remote`, `local`; stories also `pull_request` and
   `files`), `specs` (paths or URLs), `web` (label to URL), `plans` and
   `stories` (lists of `[id, relation]`, a story's plan link optionally

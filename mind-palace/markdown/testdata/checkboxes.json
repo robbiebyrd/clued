@@ -1,0 +1,169 @@
+[
+  {
+    "name": "bullets, fences and an ordered item",
+    "content": "# T\n\n## Steps\n\n- [ ] **Step 1: A**\n  * [x] B\n+ [~] C\n\n```\n- [ ] fenced\n```\n\n1. [ ] D\n\n## Acceptance Criteria\n\n- [ ] VERIFY: go test ./...\n",
+    "want": [
+      {
+        "index": 1,
+        "line": 4,
+        "state": "open",
+        "text": "**Step 1: A**"
+      },
+      {
+        "index": 2,
+        "line": 5,
+        "state": "done",
+        "text": "B"
+      },
+      {
+        "index": 3,
+        "line": 6,
+        "state": "not_applicable",
+        "text": "C"
+      },
+      {
+        "index": 4,
+        "line": 16,
+        "state": "open",
+        "text": "VERIFY: go test ./..."
+      }
+    ]
+  },
+  {
+    "name": "CRLF line endings",
+    "content": "# T\r\n\r\n## Steps\r\n\r\n- [ ] **Step 1: A**\r\n  * [x] B\r\n+ [~] C\r\n\r\n```\r\n- [ ] fenced\r\n```\r\n\r\n1. [ ] D\r\n\r\n## Acceptance Criteria\r\n\r\n- [ ] VERIFY: go test ./...\r\n",
+    "want": [
+      {
+        "index": 1,
+        "line": 4,
+        "state": "open",
+        "text": "**Step 1: A**"
+      },
+      {
+        "index": 2,
+        "line": 5,
+        "state": "done",
+        "text": "B"
+      },
+      {
+        "index": 3,
+        "line": 6,
+        "state": "not_applicable",
+        "text": "C"
+      },
+      {
+        "index": 4,
+        "line": 16,
+        "state": "open",
+        "text": "VERIFY: go test ./..."
+      }
+    ]
+  },
+  {
+    "name": "a lone carriage return is not a line break",
+    "content": "para\rmore\n- [ ] one\n- [ ] two\n",
+    "want": [
+      {
+        "index": 1,
+        "line": 1,
+        "state": "open",
+        "text": "one"
+      },
+      {
+        "index": 2,
+        "line": 2,
+        "state": "open",
+        "text": "two"
+      }
+    ]
+  },
+  {
+    "name": "a line separator stays in the text",
+    "content": "- [ ] a\u2028b\n- [ ] c\n",
+    "want": [
+      {
+        "index": 1,
+        "line": 0,
+        "state": "open",
+        "text": "a\u2028b"
+      },
+      {
+        "index": 2,
+        "line": 1,
+        "state": "open",
+        "text": "c"
+      }
+    ]
+  },
+  {
+    "name": "an indented code line still counts",
+    "content": "Text\n\n    - [ ] code\n\n- [ ] real\n",
+    "want": [
+      {
+        "index": 1,
+        "line": 2,
+        "state": "open",
+        "text": "code"
+      },
+      {
+        "index": 2,
+        "line": 4,
+        "state": "open",
+        "text": "real"
+      }
+    ]
+  },
+  {
+    "name": "a quoted item does not count",
+    "content": "> - [ ] quoted\n- [ ] real\n",
+    "want": [
+      {
+        "index": 1,
+        "line": 1,
+        "state": "open",
+        "text": "real"
+      }
+    ]
+  },
+  {
+    "name": "tabs around the marker",
+    "content": "-\t[X]\ttabbed\n",
+    "want": [
+      {
+        "index": 1,
+        "line": 0,
+        "state": "done",
+        "text": "tabbed"
+      }
+    ]
+  },
+  {
+    "name": "a longer fence closes only on a fence as long without an info string",
+    "content": "````md\n```\n- [ ] inside\n```js\n````\n- [ ] after\n~~~\n- [ ] tilde\n~~~\n",
+    "want": [
+      {
+        "index": 1,
+        "line": 5,
+        "state": "open",
+        "text": "after"
+      }
+    ]
+  },
+  {
+    "name": "an empty text",
+    "content": "- [ ] \n- [ ]x\n",
+    "want": [
+      {
+        "index": 1,
+        "line": 0,
+        "state": "open",
+        "text": ""
+      }
+    ]
+  },
+  {
+    "name": "no checkboxes",
+    "content": "# T\n\nNothing here.\n",
+    "want": []
+  }
+]

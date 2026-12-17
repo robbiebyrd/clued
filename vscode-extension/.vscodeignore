@@ -1,0 +1,10 @@
+src/**
+test/**
+node_modules/**
+tsconfig.json
+*.vsix
+.gitignore
+vitest.config.ts
+release/**
+release.config.mjs
+docs/**

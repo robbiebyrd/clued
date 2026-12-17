@@ -1,0 +1,298 @@
+{
+  "name": "clued-vscode",
+  "displayName": "Clued: Plans and Stories",
+  "description": "Browse, group, sort and advance the plans and stories mind-palace keeps in a repository.",
+  "version": "0.1.0",
+  "publisher": "robbiebyrd",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/robbiebyrd/clued.git",
+    "directory": "vscode-extension"
+  },
+  "engines": {
+    "vscode": "^1.90.0",
+    "node": ">=20"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./dist/extension.js",
+  "scripts": {
+    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "package": "npm run build && vsce package --no-dependencies",
+    "vscode:prepublish": "npm run build"
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "clued",
+          "title": "Clued",
+          "icon": "media/clued.svg"
+        }
+      ]
+    },
+    "views": {
+      "clued": [
+        {
+          "id": "clued.plans",
+          "name": "Plans"
+        },
+        {
+          "id": "clued.stories",
+          "name": "Stories"
+        },
+        {
+          "id": "clued.sessions",
+          "name": "Sessions"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "clued.plans",
+        "contents": "No plans or stories in this workspace."
+      },
+      {
+        "view": "clued.stories",
+        "contents": "No plans or stories in this workspace."
+      },
+      {
+        "view": "clued.sessions",
+        "contents": "No sessions captured for this repository."
+      }
+    ],
+    "commands": [
+      {
+        "command": "clued.plans.groupBy",
+        "title": "Group By…",
+        "category": "Clued Plans",
+        "icon": "$(list-tree)"
+      },
+      {
+        "command": "clued.plans.sortBy",
+        "title": "Sort By…",
+        "category": "Clued Plans",
+        "icon": "$(list-ordered)"
+      },
+      {
+        "command": "clued.plans.reverseSort",
+        "title": "Reverse Sort",
+        "category": "Clued Plans",
+        "icon": "$(arrow-swap)"
+      },
+      {
+        "command": "clued.plans.toggleArchived",
+        "title": "Show/Hide Archived",
+        "category": "Clued Plans",
+        "icon": "$(archive)"
+      },
+      {
+        "command": "clued.plans.refresh",
+        "title": "Refresh",
+        "category": "Clued Plans",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "clued.stories.groupBy",
+        "title": "Group By…",
+        "category": "Clued Stories",
+        "icon": "$(list-tree)"
+      },
+      {
+        "command": "clued.stories.sortBy",
+        "title": "Sort By…",
+        "category": "Clued Stories",
+        "icon": "$(list-ordered)"
+      },
+      {
+        "command": "clued.stories.reverseSort",
+        "title": "Reverse Sort",
+        "category": "Clued Stories",
+        "icon": "$(arrow-swap)"
+      },
+      {
+        "command": "clued.stories.toggleArchived",
+        "title": "Show/Hide Archived",
+        "category": "Clued Stories",
+        "icon": "$(archive)"
+      },
+      {
+        "command": "clued.stories.refresh",
+        "title": "Refresh",
+        "category": "Clued Stories",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "clued.open",
+        "title": "Open",
+        "category": "Clued"
+      },
+      {
+        "command": "clued.advanceStatus",
+        "title": "Advance Status",
+        "category": "Clued",
+        "icon": "$(arrow-right)"
+      },
+      {
+        "command": "clued.openText",
+        "title": "Open as Text",
+        "category": "Clued",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "clued.sessions.refresh",
+        "title": "Refresh",
+        "category": "Clued Sessions",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "clued.sessions.select",
+        "title": "Show Session",
+        "category": "Clued Sessions"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "clued.plans.groupBy",
+          "when": "view == clued.plans",
+          "group": "navigation@1"
+        },
+        {
+          "command": "clued.plans.sortBy",
+          "when": "view == clued.plans",
+          "group": "navigation@2"
+        },
+        {
+          "command": "clued.plans.reverseSort",
+          "when": "view == clued.plans",
+          "group": "navigation@3"
+        },
+        {
+          "command": "clued.plans.toggleArchived",
+          "when": "view == clued.plans",
+          "group": "navigation@4"
+        },
+        {
+          "command": "clued.plans.refresh",
+          "when": "view == clued.plans",
+          "group": "navigation@5"
+        },
+        {
+          "command": "clued.stories.groupBy",
+          "when": "view == clued.stories",
+          "group": "navigation@1"
+        },
+        {
+          "command": "clued.stories.sortBy",
+          "when": "view == clued.stories",
+          "group": "navigation@2"
+        },
+        {
+          "command": "clued.stories.reverseSort",
+          "when": "view == clued.stories",
+          "group": "navigation@3"
+        },
+        {
+          "command": "clued.stories.toggleArchived",
+          "when": "view == clued.stories",
+          "group": "navigation@4"
+        },
+        {
+          "command": "clued.stories.refresh",
+          "when": "view == clued.stories",
+          "group": "navigation@5"
+        },
+        {
+          "command": "clued.sessions.refresh",
+          "when": "view == clued.sessions",
+          "group": "navigation@1"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "clued.open",
+          "when": "false"
+        },
+        {
+          "command": "clued.advanceStatus",
+          "when": "false"
+        },
+        {
+          "command": "clued.openText",
+          "when": "false"
+        },
+        {
+          "command": "clued.sessions.select",
+          "when": "false"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "clued.advanceStatus",
+          "when": "(view == clued.plans || view == clued.stories) && viewItem == doc && isWorkspaceTrusted",
+          "group": "inline"
+        },
+        {
+          "command": "clued.openText",
+          "when": "(view == clued.plans || view == clued.stories) && viewItem == doc",
+          "group": "inline"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "clued.openText",
+          "when": "activeWebviewPanelId == 'clued.preview'",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Clued",
+      "properties": {
+        "clued.binaryPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Absolute path of the `mind-palace` binary. When empty the extension uses the workspace's `scripts/clued` (trusted workspaces only), then `mind-palace` on `PATH`, then the clued plugin's data directory."
+        },
+        "clued.showArchived": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show archived plans and stories, in a separate Archived group, in views that have not set it themselves."
+        }
+      }
+    }
+  },
+  "devDependencies": {
+    "@semantic-release/changelog": "7.0.0",
+    "@semantic-release/commit-analyzer": "13.0.1",
+    "@semantic-release/git": "11.0.1",
+    "@semantic-release/release-notes-generator": "14.1.1",
+    "@types/node": "^20.19.0",
+    "@types/vscode": "~1.90.0",
+    "@vscode/vsce": "4.1.1",
+    "conventional-changelog-conventionalcommits": "8.0.0",
+    "esbuild": "^0.28.2",
+    "semantic-release": "25.0.9",
+    "semantic-release-monorepo": "8.0.2",
+    "typescript": "~5.9.3",
+    "vitest": "^3.2.7"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "In an untrusted workspace the views do not run the workspace's scripts/clued and cannot change a status.",
+      "restrictedConfigurations": [
+        "clued.binaryPath"
+      ]
+    }
+  },
+  "dependencies": {
+    "markdown-it": "^15.1.0"
+  }
+}

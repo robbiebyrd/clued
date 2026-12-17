@@ -33,7 +33,10 @@ format is the canonical representation in every store.
 
 Both kinds share: `id`, `title`, `type`, `status`, `priority`, optional
 `effort`, managed `created`/`updated`/`completed`, the planning fields
-below, `links` (`repo`, `specs`, `web`, `stories`, `plans`) and `progress`.
+below, `links` (`repo`, `specs`, `web`, `stories`, `plans`), `progress` and
+the managed `sessions`: the Claude Code sessions that wrote the document,
+appended once per session from `CLAUDE_CODE_SESSION_ID` by the CLI and the
+MCP server (see PROTOCOL.md).
 Plan files written with the earlier top-level `plans` key still parse and
 are rewritten under `links.plans`.
 
@@ -125,6 +128,7 @@ exit code per kind:
 | 13 | UnknownCriterion | A criteria operation names a position that doesn't exist |
 | 14 | LinkedStory | `delete` on a story that other stories or plans link to, without `--force` |
 | 15 | BlockedByDependency | starting a document while something it `depends` on is unfinished, or completing it while something that `blocks` it is, without `--force` |
+| 16 | UnknownCheckbox | `set-checkbox` names an index the content has no checkbox at |
 
 `--format yaml` and `--compact` change the output shape; `--format text`
 prints string results (content, templates) raw.
@@ -146,6 +150,7 @@ every operation of every kind with its JSON Schema; `mind-palace call <op>
 | Links | `addPlanLink`, `removePlanLink`, `addStoryLink`, `removeStoryLink`, `dependencies`, `addSpec`, `removeSpec`, `setWebLink`, `removeWebLink`, `setRepo`, `clearRepo`; stories: `setPlanSections`, `addFile`, `removeFile` |
 | Progress | `getProgress`, `setProgress`, `removeProgress`; plans: `addProgressStory`, `removeProgressStory` |
 | Criteria and work log (stories) | `getCriteria`, `setCriterion`, `addCriterion`, `removeCriterion`, `appendWorkLog` |
+| Checkboxes | `setCheckbox`: any `[ ]`/`[x]`/`[~]` item of the content by its 1-based index, guarded by its text and the checkbox count (`Conflict` when either changed) |
 | Storage | `sync`, `getConfig`, `getSchema` |
 
 An identifier is a document id (`0002-a3f`) or the path to its file. Plans and
@@ -155,7 +160,7 @@ Rules that apply to every write:
 
 - The result is validated against the kind's JSON Schema before saving; a write that fails is not saved.
 - `updated` is stamped on every write; `id` and `created` are set once by `create`; `updated`, `started` and `completed` have no setters.
-- Content (below the front matter) changes only through `update` and, for stories, the acceptance-criteria and work-log operations; front matter only through the setters.
+- Content (below the front matter) changes only through `update`, `setCheckbox` and, for stories, the acceptance-criteria and work-log operations; front matter only through the setters.
 - The content's H1 always matches `title`.
 - Synonyms and labels are accepted for type, status, priority and effort and stored as their primary value (`refactor` → `impr`, `approved` → `ready`, `P1` → `1`, `Medium` → `M`).
 - `tags` are trimmed and de-duplicated and may not contain whitespace; `due_date`, `planned_start` and `planned_end` accept any timestamp form and are stored as `YYYY-MM-DD`; `planned_end` may not be before `planned_start`; `order` is an integer; `assignee` is `provider:handle` without whitespace and only stories have it. `list` filters on `tag`, `milestone` and (stories) `assignee`.
@@ -215,8 +220,8 @@ another server (for example `session mcp`) already provides them.
 `mcp --tools core` (or `MIND_PALACE_MCP_TOOLS=core`) serves only the core
 operations (reading and writing documents, the workflow, criteria, progress,
 links, the ready queue) and leaves the inlined creation schema out of
-`<kind>_create`: 52 tools and about 29 KB of `tools/list`, against 104 tools
-and about 81 KB for `full`, the default. The plugin serves the core tier;
+`<kind>_create`: 54 tools and about 31 KB of `tools/list`, against 106 tools
+and about 83 KB for `full`, the default. The plugin serves the core tier;
 every operation stays available through the CLI, HTTP and `--tools full`.
 
 ### Review and hooks

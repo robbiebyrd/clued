@@ -87,6 +87,8 @@ func (s *Service) Create(ctx context.Context, input json.RawMessage, templateID 
 	// Started and completed are managed by the service: omitted until the
 	// document reaches in_progress / complete.
 	fm.Started, fm.Completed = "", ""
+	// Sessions are credited by save, never taken from the input.
+	fm.Sessions = nil
 	if fm.Status == "in_progress" && s.kind.TracksStarted {
 		fm.Started = now
 	}

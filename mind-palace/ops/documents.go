@@ -8,6 +8,7 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 
 	"github.com/robbiebyrd/clued/mind-palace/kind"
+	"github.com/robbiebyrd/clued/mind-palace/markdown"
 	"github.com/robbiebyrd/clued/mind-palace/service"
 )
 
@@ -138,7 +139,7 @@ type SetAssigneeParams struct {
 
 type PatchParams struct {
 	Document string         `json:"document" jsonschema:"Document identifier"`
-	Patch    map[string]any `json:"patch" jsonschema:"Fields to set: title, purpose (stories), type, status, priority, effort (null clears), tags (list; null clears), milestone, due_date, planned_start, planned_end (YYYY-MM-DD; empty clears), order (integer), assignee (stories; empty clears), links (merged per kind: repo, specs, web, stories, plans; a kind set to null is cleared, kinds left out are kept), plans (shorthand for links.plans), progress. Managed fields (id, created, updated, started, completed) are rejected."`
+	Patch    map[string]any `json:"patch" jsonschema:"Fields to set: title, purpose (stories), type, status, priority, effort (null clears), tags (list; null clears), milestone, due_date, planned_start, planned_end (YYYY-MM-DD; empty clears), order (integer), assignee (stories; empty clears), links (merged per kind: repo, specs, web, stories, plans; a kind set to null is cleared, kinds left out are kept), plans (shorthand for links.plans), progress. Managed fields (id, created, updated, started, completed, sessions) are rejected."`
 	Force    bool           `json:"force,omitempty" jsonschema:"Skip the workflow check for status"`
 }
 
@@ -212,6 +213,14 @@ type CriterionParams struct {
 	Document string `json:"document" jsonschema:"Story identifier"`
 	Position int    `json:"position" jsonschema:"1-based position under ## Acceptance Criteria"`
 	State    string `json:"state,omitempty" jsonschema:"open, done or not_applicable"`
+}
+
+type CheckboxParams struct {
+	Document string  `json:"document" jsonschema:"Document identifier"`
+	Index    int     `json:"index" jsonschema:"1-based index among the content's checkboxes ([ ], [x] or [~] list items outside code blocks), in document order"`
+	State    string  `json:"state,omitempty" jsonschema:"open, done or not_applicable"`
+	Text     *string `json:"text,omitempty" jsonschema:"The checkbox's text as last read (an empty text too); when given and the text differs, nothing changes and the call fails with Conflict"`
+	Count    int     `json:"count,omitempty" jsonschema:"The number of checkboxes in the content as last read; when given and the number differs, nothing changes and the call fails with Conflict"`
 }
 
 type AddCriterionParams struct {
@@ -511,7 +520,11 @@ func For(k *kind.Kind) *Registry {
 			return svc.RemoveProgress(ctx, p.Document, p.Section)
 		})
 
-	// Content: acceptance criteria and work log
+	// Content: checkboxes, acceptance criteria and work log
+	Register(r, &Op{Name: "setCheckbox", Group: "content", Description: "Set the state of any checkbox in the content (a step, a criterion, any [ ] list item) by its 1-based index in document order; pass its text to refuse the write if the content changed."},
+		func(ctx context.Context, svc *service.Service, p CheckboxParams) (any, error) {
+			return svc.SetCheckbox(ctx, p.Document, p.Index, p.State, markdown.Guard{Text: p.Text, Count: p.Count})
+		})
 	if k.CriteriaGate {
 		Register(r, &Op{Name: "getCriteria", Group: "criteria", ReadOnly: true, Description: "List every item under ## Acceptance Criteria with its 1-based position, text, kind and state (open, done, not_applicable)."},
 			func(ctx context.Context, svc *service.Service, p DocParams) (any, error) {

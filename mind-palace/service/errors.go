@@ -16,11 +16,13 @@ const (
 	KindUnknownSection     = "UnknownSection"
 	KindUnknownStep        = "UnknownStep"
 	KindUnknownCriterion   = "UnknownCriterion"
-	KindLinkedPlan         = "LinkedPlan"
-	KindLinkedStory        = "LinkedStory"
-	KindBadRequest         = "BadRequest"
-	KindConflict           = "Conflict"
-	KindStorage            = "StorageError"
+	// KindUnknownCheckbox names a checkbox index the content does not have.
+	KindUnknownCheckbox = "UnknownCheckbox"
+	KindLinkedPlan      = "LinkedPlan"
+	KindLinkedStory     = "LinkedStory"
+	KindBadRequest      = "BadRequest"
+	KindConflict        = "Conflict"
+	KindStorage         = "StorageError"
 	// KindBlockedByDependency refuses a start or completion while a
 	// document it depends on, or one that blocks it, is unfinished.
 	KindBlockedByDependency = "BlockedByDependency"
@@ -31,7 +33,7 @@ var Kinds = []string{
 	KindBadRequest, KindValidation, KindNotFound, KindInvalidTransition, KindImmutableField,
 	KindUnknownSection, KindLinkedPlan, KindConflict, KindStorage,
 	KindIncompleteCriteria, KindUnknownStep, KindUnknownCriterion, KindLinkedStory,
-	KindBlockedByDependency,
+	KindBlockedByDependency, KindUnknownCheckbox,
 }
 
 // Error is the typed error every entrypoint maps to its own representation.
@@ -61,7 +63,7 @@ func (e *Error) HTTPStatus() int {
 	switch e.Kind {
 	case KindNotFound:
 		return 404
-	case KindValidation, KindBadRequest, KindUnknownSection, KindUnknownStep, KindUnknownCriterion:
+	case KindValidation, KindBadRequest, KindUnknownSection, KindUnknownStep, KindUnknownCriterion, KindUnknownCheckbox:
 		return 400
 	case KindInvalidTransition, KindIncompleteCriteria, KindImmutableField, KindLinkedPlan, KindLinkedStory, KindConflict, KindBlockedByDependency:
 		return 409

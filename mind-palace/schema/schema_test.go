@@ -179,3 +179,32 @@ func TestStorySchema(t *testing.T) {
 		t.Error("plan links must reject sections")
 	}
 }
+
+func TestSessionsField(t *testing.T) {
+	for _, k := range []string{"plan", "story"} {
+		kc := &config.Default().Plans
+		typ := "dsgn"
+		if k == "story" {
+			kc, typ = &config.Default().Stories, "feat"
+		}
+		v, err := New(k, kc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fm := func(s any) map[string]any {
+			return map[string]any{"title": "x", "type": typ, "status": "pending", "priority": "1", "sessions": s}
+		}
+		if p := v.ValidateFrontMatter(fm([]any{"352f2a42-91c8-4af2-a448-4a4af0bcfac6"})); len(p) != 0 {
+			t.Errorf("%s: a session id: %v", k, p)
+		}
+		for _, bad := range [][]any{
+			{"352f2a42-91c8-4af2-a448-4a4af0bcfac6", "352f2a42-91c8-4af2-a448-4a4af0bcfac6"},
+			{""},
+			{"a b"},
+		} {
+			if p := v.ValidateFrontMatter(fm(bad)); len(p) == 0 {
+				t.Errorf("%s: sessions %q should be rejected", k, bad)
+			}
+		}
+	}
+}

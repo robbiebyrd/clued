@@ -1,0 +1,305 @@
+{
+ "ok": true,
+ "result": [
+  {
+   "kind": "story",
+   "path": "0129-dl2-bugs-design-docs-not-routed-to-design-plans.md",
+   "frontMatter": {
+    "id": "0129-dl2",
+    "title": "Design docs from brainstorming are not routed to mind-palace design plans",
+    "purpose": "A design is tracked, linked and synced by clued from the moment it is written, as a dsgn plan, not a loose file.",
+    "type": "bugs",
+    "status": "pending",
+    "priority": "2",
+    "created": "2026-12-15T19:06:59.862Z",
+    "updated": "2026-12-15T19:07:20.830Z",
+    "tags": [
+     "plan-storage",
+     "skills",
+     "write-guard"
+    ],
+    "milestone": "",
+    "due_date": "",
+    "planned_start": "",
+    "planned_end": "",
+    "order": 0,
+    "links": {
+     "repo": {
+      "remote": "https://github.com/robbiebyrd/clued.git"
+     }
+    }
+   }
+  },
+  {
+   "kind": "story",
+   "path": "0130-9ob-feat-typed-data-model-for-collected-context.md",
+   "frontMatter": {
+    "id": "0130-9ob",
+    "title": "Typed data model for collected context",
+    "purpose": "Templates need values to pick from, not finished text.",
+    "type": "feat",
+    "status": "complete",
+    "priority": "3",
+    "effort": "S",
+    "created": "2026-12-15T19:16:20.012Z",
+    "updated": "2026-12-15T19:25:00.525Z",
+    "started": "2026-12-15T19:21:47.119Z",
+    "completed": "2026-12-15T19:25:00.525Z",
+    "tags": [
+     "context",
+     "templates"
+    ],
+    "milestone": "",
+    "due_date": "",
+    "planned_start": "",
+    "planned_end": "",
+    "order": 1,
+    "links": {
+     "repo": {
+      "remote": "https://github.com/robbiebyrd/clued.git",
+      "files": [
+       "mind-palace/collect/ctxdata/ctxdata.go",
+       "mind-palace/collect/prime/ports.go",
+       "mind-palace/collect/ctxdata/ctxdata_test.go"
+      ]
+     },
+     "plans": [
+      [
+       "0014-tqk",
+       "included",
+       [
+        "1.1"
+       ]
+      ],
+      [
+       "0013-r1f",
+       "included"
+      ]
+     ]
+    },
+    "sessions": [
+     "4cdd0fad-8b1a-49a4-8ee3-ab57ae55774f",
+     "352f2a42-91c8-4af2-a448-4a4af0bcfac6"
+    ]
+   }
+  },
+  {
+   "kind": "story",
+   "path": "0131-1jh-feat-git-and-gh-probes-that-report-failure.md",
+   "frontMatter": {
+    "id": "0131-1jh",
+    "title": "Git and gh probes that report failure",
+    "purpose": "A failed check must not look like an empty answer.",
+    "type": "feat",
+    "status": "complete",
+    "priority": "3",
+    "effort": "M",
+    "created": "2026-12-15T19:16:27.939Z",
+    "updated": "2026-12-15T19:29:59.628Z",
+    "started": "2026-12-15T19:25:02.487Z",
+    "completed": "2026-12-15T19:29:59.628Z",
+    "tags": [
+     "context",
+     "templates"
+    ],
+    "milestone": "",
+    "due_date": "",
+    "planned_start": "",
+    "planned_end": "",
+    "order": 2,
+    "links": {
+     "repo": {
+      "remote": "https://github.com/robbiebyrd/clued.git",
+      "files": [
+       "mind-palace/collect/gitprobe/gitprobe.go",
+       "mind-palace/collect/ghprobe/ghprobe.go",
+       "mind-palace/collect/gitprobe/gitprobe_test.go",
+       "mind-palace/collect/ghprobe/ghprobe_test.go"
+      ]
+     },
+     "stories": [
+      [
+       "0130-9ob",
+       "depends"
+      ]
+     ],
+     "plans": [
+      [
+       "0014-tqk",
+       "included",
+       [
+        "1.2"
+       ]
+      ],
+      [
+       "0013-r1f",
+       "included"
+      ]
+     ]
+    },
+    "sessions": [
+     "4cdd0fad-8b1a-49a4-8ee3-ab57ae55774f"
+    ]
+   }
+  },
+  {
+   "kind": "story",
+   "path": "0147-qm2-feat-scaffold-types-and-cli-output-parsing.md",
+   "frontMatter": {
+    "id": "0147-qm2",
+    "title": "Scaffold, types and CLI output parsing",
+    "type": "feat",
+    "status": "pending",
+    "priority": "3",
+    "effort": "S",
+    "created": "2026-12-15T21:26:23.593Z",
+    "updated": "2026-12-15T21:26:23.593Z",
+    "tags": [
+     "vscode",
+     "extension"
+    ],
+    "milestone": "",
+    "due_date": "",
+    "planned_start": "",
+    "planned_end": "",
+    "order": 1,
+    "links": {
+     "repo": {
+      "remote": "https://github.com/robbiebyrd/clued.git",
+      "files": [
+       "vscode-extension/package.json",
+       "vscode-extension/tsconfig.json",
+       "vscode-extension/.vscodeignore",
+       "vscode-extension/src/model/types.ts",
+       "vscode-extension/src/model/parse.ts",
+       "vscode-extension/test/fixtures/plan-list.json",
+       "vscode-extension/test/fixtures/story-list.json",
+       "vscode-extension/test/fixtures/config.json",
+       "vscode-extension/test/parse.test.ts"
+      ]
+     },
+     "plans": [
+      [
+       "0016-1wn",
+       "included",
+       [
+        "1.1"
+       ]
+      ],
+      [
+       "0015-x6g",
+       "included"
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "kind": "story",
+   "path": "0200-bar-task-a-bare-story.md",
+   "frontMatter": {
+    "id": "0200-bar",
+    "title": "A bare story",
+    "type": "task",
+    "status": "pending",
+    "priority": "4",
+    "created": "2026-12-01T00:00:00.000Z",
+    "updated": "2026-12-01T00:00:00.000Z"
+   }
+  },
+  {
+   "kind": "story",
+   "path": "0201-dep-feat-depends-only.md",
+   "frontMatter": {
+    "id": "0201-dep",
+    "title": "Depends only",
+    "purpose": "Templates need values to pick from, not finished text.",
+    "type": "feat",
+    "status": "complete",
+    "priority": "3",
+    "effort": "XL",
+    "created": "2026-12-15T19:16:20.012Z",
+    "updated": "2026-12-15T19:25:00.525Z",
+    "started": "2026-12-15T19:21:47.119Z",
+    "completed": "2026-12-15T19:25:00.525Z",
+    "tags": [
+     "context",
+     "templates"
+    ],
+    "milestone": "",
+    "due_date": "",
+    "planned_start": "",
+    "planned_end": "",
+    "order": 1,
+    "links": {
+     "repo": {
+      "remote": "https://github.com/robbiebyrd/clued.git",
+      "files": [
+       "mind-palace/collect/ctxdata/ctxdata.go",
+       "mind-palace/collect/prime/ports.go",
+       "mind-palace/collect/ctxdata/ctxdata_test.go"
+      ]
+     },
+     "plans": [
+      [
+       "0014-tqk",
+       "depends"
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "kind": "story",
+   "path": "archive/0202-arc-feat-an-archived-story.md",
+   "frontMatter": {
+    "id": "0202-arc",
+    "title": "An archived story",
+    "purpose": "Templates need values to pick from, not finished text.",
+    "type": "feat",
+    "status": "archived",
+    "priority": "3",
+    "effort": "S",
+    "created": "2026-12-15T19:16:20.012Z",
+    "updated": "2026-12-15T19:25:00.525Z",
+    "started": "2026-12-15T19:21:47.119Z",
+    "completed": "2026-12-15T19:25:00.525Z",
+    "tags": [
+     "context",
+     "templates"
+    ],
+    "milestone": "",
+    "due_date": "",
+    "planned_start": "",
+    "planned_end": "",
+    "order": 1,
+    "links": {
+     "repo": {
+      "remote": "https://github.com/robbiebyrd/clued.git",
+      "files": [
+       "mind-palace/collect/ctxdata/ctxdata.go",
+       "mind-palace/collect/prime/ports.go",
+       "mind-palace/collect/ctxdata/ctxdata_test.go"
+      ]
+     },
+     "plans": [
+      [
+       "0014-tqk",
+       "included",
+       [
+        "1.1"
+       ]
+      ],
+      [
+       "0013-r1f",
+       "included"
+      ]
+     ]
+    },
+    "sessions": [
+     "352f2a42-91c8-4af2-a448-4a4af0bcfac6"
+    ]
+   }
+  }
+ ]
+}
