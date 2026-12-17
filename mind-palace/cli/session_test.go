@@ -383,6 +383,17 @@ func startCommand(t *testing.T, args ...string) *runningCommand {
 	return rc
 }
 
+// privateDir is a temporary folder only the user can open: a --config
+// folder the daemon's socket may live in (it never tightens one).
+func privateDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 // wait returns the command's exit code once it has exited on its own.
 func (rc *runningCommand) wait(t *testing.T) int {
 	t.Helper()
@@ -437,7 +448,7 @@ func healthy(addr string) bool {
 func TestSessionDaemonServesHealthAndStopsOnCancel(t *testing.T) {
 	sessionEnv(t, memsession.New())
 	addr := freeAddr(t)
-	dir := t.TempDir()
+	dir := privateDir(t)
 	rc := startCommand(t, "session", "--config", filepath.Join(dir, "none.json"), "daemon", "--addr", addr)
 
 	waitFor(t, "daemon health", func() bool { return healthy(addr) })
@@ -479,7 +490,7 @@ func TestSessionDaemonExitsZeroWhenAlreadyRunning(t *testing.T) {
 		t.Skip("no daemon socket on this system")
 	}
 	sessionEnv(t, memsession.New())
-	dir := t.TempDir()
+	dir := privateDir(t)
 	cfg := filepath.Join(dir, "none.json")
 	first := startCommand(t, "session", "--config", cfg, "daemon", "--addr", freeAddr(t))
 	ep := daemonsock.Endpoint{Socket: filepath.Join(dir, daemonsock.FileName)}
@@ -489,7 +500,7 @@ func TestSessionDaemonExitsZeroWhenAlreadyRunning(t *testing.T) {
 	if code := rc.wait(t); code != 0 {
 		t.Errorf("exit code = %d, want 0", code)
 	}
-	if got := rc.stderr.String(); !strings.Contains(got, "clued daemon already running (another clued daemon holds "+filepath.Join(dir, "daemon.lock")+")\n") {
+	if got := rc.stderr.String(); !strings.Contains(got, "clued daemon already running (another clued daemon holds ") || !strings.Contains(got, "daemon.lock)\n") {
 		t.Errorf("stderr = %q, want an already-running note", got)
 	}
 	if !ep.Healthy(context.Background()) {
@@ -510,7 +521,7 @@ func TestSessionDaemonKeepsTheSocketWhenThePortIsTaken(t *testing.T) {
 	sessionEnv(t, memsession.New())
 	sq := newSquatter(t)
 	addr := "127.0.0.1:" + sq.portString()
-	dir := t.TempDir()
+	dir := privateDir(t)
 	cfg := filepath.Join(dir, "none.json")
 	rc := startCommand(t, "session", "--config", cfg, "daemon", "--addr", addr)
 	ep := daemonsock.Endpoint{Socket: filepath.Join(dir, daemonsock.FileName), Port: sq.port}
@@ -814,7 +825,7 @@ func TestSessionDaemonWarmsTheContextCache(t *testing.T) {
 	if err := os.MkdirAll(projects, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	configPath := filepath.Join(t.TempDir(), "config.json")
+	configPath := filepath.Join(privateDir(t), "config.json")
 	if err := os.WriteFile(configPath, []byte(`{"port":`+port+`}`), 0o600); err != nil {
 		t.Fatal(err)
 	}

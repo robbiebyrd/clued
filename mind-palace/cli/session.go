@@ -856,9 +856,10 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 				Events:          hub,
 				EventsTokenPath: eventsTokenPath(cfg),
 				Socket:          cfg.SocketPath,
-				// The config folder is clued's own: the daemon may make it
-				// owner-only for the socket. Any other folder must be already.
-				SocketFolder: configFolder(a.sess.configPath),
+				// The default config folder is clued's own: the daemon may
+				// make it owner-only for the socket. A --config folder, like
+				// any other, is the user's and must be owner-only already.
+				SocketFolder: defaultConfigFolder(a.sess.configPath),
 			})
 			// daemon.Run does not report the address it bound, so the configured one is printed.
 			if cfg.SocketPath != "" {
@@ -886,13 +887,14 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 	return c
 }
 
-// configFolder is the folder of the config file at path (the default
-// config's when path is empty), absolute.
-func configFolder(path string) string {
-	if path == "" {
-		path = session.DefaultConfigPath()
+// defaultConfigFolder is the default config file's folder, absolute, when
+// path (the --config value) is empty or names that file; otherwise empty.
+func defaultConfigFolder(path string) string {
+	def := absPath(session.DefaultConfigPath())
+	if path != "" && filepath.Clean(absPath(path)) != filepath.Clean(def) {
+		return ""
 	}
-	return filepath.Dir(absPath(path))
+	return filepath.Dir(def)
 }
 
 // daemonWarm is the daemon's cache warming: it collects the stale parts of
