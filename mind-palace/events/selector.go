@@ -129,11 +129,13 @@ func (s Selector) matches(e *CloudEvent, highVolume bool) bool {
 // project scope a namespaced event must be in the viewer's namespace and
 // any other in the viewer's project; in account scope an account's own
 // events come from every project (narrowed by Projects) and shared events
-// only from the projects the transport resolved into Shared. In both scopes
-// an event of a project store (a namespace) is visible only for a project
-// in Allowed, when the selector has one.
+// only from the projects the transport resolved into Shared: any slug
+// Shared maps to the event's namespace takes it, since one namespace may
+// serve several slugs and the event names only one of them. In both
+// scopes an event of a project store (a namespace) is visible only for a
+// project in Allowed, when the selector has one (allowedIn).
 func visible(r Route, sel Selector, v Viewer, singleTenant bool) bool {
-	if r.Namespace != "" && sel.Allowed != nil && !sel.Allowed[r.Project] {
+	if r.Namespace != "" && sel.Allowed != nil && !allowedIn(r, sel, v) {
 		return false
 	}
 	if r.Account != "" {
@@ -152,7 +154,31 @@ func visible(r Route, sel Selector, v Viewer, singleTenant bool) bool {
 		return singleTenant // only `serve`; refused at Publish otherwise
 	}
 	if sel.Scope == ScopeAccount {
-		return sel.Shared[r.Project] == r.Namespace
+		for _, ns := range sel.Shared {
+			if ns == r.Namespace {
+				return true
+			}
+		}
+		return false
 	}
 	return r.Namespace == v.Namespace
+}
+
+// allowedIn reports whether the namespace of r is reached through a
+// project in sel.Allowed: the event's own slug, the viewer's project when
+// r is in the viewer's namespace, or a slug Shared maps to it (one
+// namespace may serve several slugs, and the event names only one).
+func allowedIn(r Route, sel Selector, v Viewer) bool {
+	if sel.Allowed[r.Project] {
+		return true
+	}
+	if r.Namespace == v.Namespace && sel.Allowed[v.Project] {
+		return true
+	}
+	for slug, ns := range sel.Shared {
+		if ns == r.Namespace && sel.Allowed[slug] {
+			return true
+		}
+	}
+	return false
 }
