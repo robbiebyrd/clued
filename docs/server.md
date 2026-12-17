@@ -916,7 +916,11 @@ and usage, collected code, the code graph and the GitHub sync. A client
 follows them over the WebSocket (`/ws`, subprotocol `clued.events.v1`, a
 `subscribe` with `topics`), over SSE (`GET /api/v1/events?topics=…`) or with
 the MCP `watch` tool, and resumes after a reconnect from the last
-`(cluedepoch, cluedseq)` it saw. From a shell:
+`(cluedepoch, cluedseq)` it saw. That position is per subscription: on a
+WebSocket carrying several, each resumed subscription replays after the one
+before it, so `cluedseq` can go down between frames; resume them all from
+the lowest position each one's `stream.resumed` has not yet confirmed, or
+keep one position per subscription (PROTOCOL.md §7.15). From a shell:
 
 ```bash
 mind-palace events tail --topics session,story      # one CloudEvent JSON per line, until ^C

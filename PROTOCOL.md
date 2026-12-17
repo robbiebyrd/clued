@@ -1588,8 +1588,14 @@ event protocol instead: `topics`, `types`, `subjects`, `scope` (`project` or
 and sends `stream.resumed`, or `stream.gap` when it cannot. Several topic
 subscriptions (at most 32) and a legacy one may share a socket; an event
 matching several is sent once; `unsubscribe` with `{"subscription": "s1"}`
-removes one. Section 7.15 has the details, the catalogue and the
-[AsyncAPI document](docs/events/asyncapi.yaml).
+removes one. Only `topics` selects topic mode: a `subscribe` with `types`,
+`subjects`, `scope`, `projects` or `since` but no `topics` is the legacy
+subscribe above, those parameters ignored (the SSE route answers the same
+parameters without `topics` with 400 `no topics`, and the MCP `watch` tool
+falls back to its legacy mode like the socket). Replies to topic-mode
+requests are never dropped and go out before queued legacy event frames, so
+a reply may overtake legacy frames sent earlier. Section 7.15 has the
+details, the catalogue and the [AsyncAPI document](docs/events/asyncapi.yaml).
 
 ### 7.7 MCP over HTTP: `/mcp`
 
@@ -2100,7 +2106,7 @@ one JSON object (`envelope.json`):
 | `datacontenttype` | `"application/json"` |
 | `dataschema` | `https://clued.cloud/schemas/events/v1/<short type>.json` (the short type is the type without `cloud.clued.`); the schema's `$id`. Whether that URL resolves is not promised; every server serves the same schema at `GET /api/v1/events/schemas/v1/<short type>.json` |
 | `data` | the payload, a JSON object for every type |
-| `cluedseq` | the hub's sequence number: one counter per server process, strictly increasing on each stream; `0` only on control events |
+| `cluedseq` | the hub's sequence number: one counter per server process; `0` only on control events. It strictly increases within each subscription, and on an SSE stream and an MCP `watch` call (one subscription each); on a WebSocket carrying several subscriptions it may not (see *Resume and control events*) |
 | `cluedepoch` | the hub's epoch: a random id chosen when the process starts; a resume position is `(cluedepoch, cluedseq)` |
 | `cluedtopic` | the topic (the segment after `cloud.clued.`) |
 | `cluedproject` | the project slug; left out when the event has none |
@@ -2255,6 +2261,18 @@ and continues live from now; the client re-reads state over REST or MCP.
 Control events are not hub events: `cluedseq` 0, id `<epoch>-c<n>`, no SSE
 `id:` line, and they never move a resume position.
 
+On a WebSocket, each subscription added with `since` replays after the
+replay of the one added before it has finished, while live events of the
+earlier subscriptions keep flowing; so with several subscriptions on one
+socket (several resumed together, or one resumed beside a live one) a
+frame may carry a lower `cluedseq` than one before it. A client that keeps
+a single position for the socket must not take the highest `cluedseq` seen:
+it resumes every subscription from the lowest position not yet confirmed by
+each subscription's `stream.resumed` (or `stream.gap`), or keeps one
+position per subscription, matching each frame against the subscriptions'
+selectors (a frame matching several is sent once and advances each). SSE
+and MCP `watch` carry one subscription and never reorder.
+
 | Type | `data` | Sent when |
 |---|---|---|
 | `stream.gap` | `reason`, `epoch` (the hub's current epoch) and `first_seq`, `last_seq` (`overflow`) or `oldest_seq` (the others) | `overflow`: the stream's queue (256 events) was full and those events were dropped for it; `too_old`: `since` is older than the ring; `restart`: `since` is from another epoch (the server restarted); `invalid`: `since` is ahead of the hub or negative |
@@ -2294,7 +2312,7 @@ reads them).
 | Item | Detail |
 |---|---|
 | Subprotocol | `clued.events.v1`; the `/ws` upgrade echoes it when the client offers it, and works without it |
-| `subscribe` with `params.topics` (non-empty) | topic mode: `topics` (names, or `"*"` for every topic except the high-volume `hook` and `transcript`), `types` (exact or one trailing `*`), `subjects`, `scope` (`project`, the default, or `account`), `projects` (account scope only: slugs, refused with `BadRequest` in project scope; a project the server will not show the caller fails the subscribe with `forbidden`), `since` (`{"epoch", "seq"}` or `"<epoch>:<seq>"`: replay what the hub's ring still holds, then `stream.resumed`, or `stream.gap` when it cannot). Without `topics`, the legacy subscribe of section 7.6 is unchanged |
+| `subscribe` with `params.topics` (non-empty) | topic mode: `topics` (names, or `"*"` for every topic except the high-volume `hook` and `transcript`), `types` (exact or one trailing `*`), `subjects`, `scope` (`project`, the default, or `account`), `projects` (account scope only: slugs, refused with `BadRequest` in project scope; a project the server will not show the caller fails the subscribe with `forbidden`), `since` (`{"epoch", "seq"}` or `"<epoch>:<seq>"`: replay what the hub's ring still holds, then `stream.resumed`, or `stream.gap` when it cannot). Without `topics`, the legacy subscribe of section 7.6 is unchanged, and any other of these parameters is ignored (SSE refuses them with 400 `no topics` instead) |
 | Reply result | `{"subscription": "s1", "epoch", "seq", "topics", "scope"}`; `epoch` and `seq` are the position the stream is complete through |
 | `unsubscribe` with `params.subscription` | removes that subscription: `{"subscription", "removed": true}`; an unknown id answers `NotFound`; without `subscription` the legacy unsubscribe applies |
 | Events | each event is one text frame holding the CloudEvent itself (it has `specversion`, no `event`); legacy frames and CloudEvents may share a socket |
@@ -2308,7 +2326,7 @@ reads them).
 
 | Item | Detail |
 |---|---|
-| Selecting topic mode | any of the query parameters `topics`, `types`, `subjects`, `scope`, `projects`, `since` (before a palace is resolved). Without them the legacy stream of section 7.5 is unchanged, frame for frame; a server without a hub answers topic mode 400 `BadRequest` |
+| Selecting topic mode | any of the query parameters `topics`, `types`, `subjects`, `scope`, `projects`, `since` (before a palace is resolved). Without them the legacy stream of section 7.5 is unchanged, frame for frame; with any of them but no `topics` the answer is 400 `BadRequest` (`no topics`), where the WebSocket and MCP `watch` fall back to their legacy mode; a server without a hub answers topic mode 400 `BadRequest` |
 | `topics`, `types`, `subjects`, `projects` | comma-separated lists (a parameter may also repeat): the same values as the WebSocket's `subscribe` params (`topics` required; `"*"` excludes `hook` and `transcript`; `types` exact or one trailing `*`; at most 32 `projects`) |
 | `scope` | `project` (the default) or `account`, as on the WebSocket, with the same confinement of a ticketed request to its ticket's project |
 | `since` | `<epoch>:<seq>`: replay what the hub's ring still holds after it, then `stream.resumed`, or `stream.gap` when it cannot. The `Last-Event-ID` request header, which an `EventSource` sends on reconnect, takes the same form and wins over `since` |
@@ -2494,7 +2512,9 @@ when the store is closed.
 a WebSocket subscribe, `topics`, `types`, `subjects`, `scope`
 (`project` default, or `account`) and `projects` (at most 32), and `since`:
 the string `<epoch>:<seq>` or the object `{"epoch", "seq"}` that `next`
-returns. A call with `topics` opens a stream for its viewer, resumes it from
+returns. Only `topics` selects topic mode: without it the other selector
+arguments are ignored and the call is the legacy `watch`. A call with
+`topics` opens a stream for its viewer, resumes it from
 `since` (from now when absent), collects events until `timeoutSeconds`
 (default 30, max 600) and closes the stream; after the first event it waits
 100 ms more for the ones that arrived with it, and it returns at most 500.
