@@ -163,13 +163,16 @@ func (cn *conn) pump(st *events.Stream) {
 // endStream ends the connection as an event stream that ended from under it
 // (the hub closed it, or its token was revoked): a CloseTryAgainLater close
 // frame, so the client reconnects (and resumes, or is refused), then the
-// connection's end. A connection already ending is left alone.
+// connection's end. A connection already ending is left alone, and only
+// the first call sends the frame.
 func (cn *conn) endStream() {
-	if cn.ctx.Err() == nil {
-		cn.c.WriteControl(websocket.CloseMessage,
-			websocket.FormatCloseMessage(websocket.CloseTryAgainLater, "event stream closed"), time.Now().Add(cn.opts.WriteTimeout))
-		cn.cancel()
-	}
+	cn.ended.Do(func() {
+		if cn.ctx.Err() == nil {
+			cn.c.WriteControl(websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.CloseTryAgainLater, "event stream closed"), time.Now().Add(cn.opts.WriteTimeout))
+			cn.cancel()
+		}
+	})
 }
 
 // closeTopics closes the connection's stream, which ends pump.

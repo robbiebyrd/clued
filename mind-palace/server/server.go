@@ -241,11 +241,33 @@ func New(palace *service.Palace, regs ops.Registries, opts Options) *Server {
 			s.mcp = mcpserver.New(palace, regs, mcpOpts)
 			h = s.mcp.Handler()
 		}
+		if eventRes != nil {
+			h = followMCPStream(h, eventRes, opts.EventRecheck)
+		}
 		mux.Handle(PathMCP, h)
 		mux.Handle(PathMCP+"/", h)
 	}
 	s.Handler = mux
 	return s
+}
+
+// followMCPStream runs a GET of the MCP endpoint (the session's standalone
+// stream of notifications, resources/updated among them) under
+// eventstream.Follow, as the legacy SSE stream is: a token that is gone, no
+// longer allowed the request's project, or whose project moved ends the
+// response (the client's reconnect is then refused). Other methods pass
+// through: each is a request of its own, authenticated as it comes.
+func followMCPStream(next http.Handler, res eventstream.Resolver, every time.Duration) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			next.ServeHTTP(w, r)
+			return
+		}
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		eventstream.Follow(ctx, r, res, every, cancel)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
 
 // MCP returns the MCP server when mounted over a fixed palace (nil with

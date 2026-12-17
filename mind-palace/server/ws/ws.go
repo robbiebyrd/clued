@@ -207,14 +207,22 @@ type conn struct {
 	subKind string
 	all     bool
 	ids     []string
-	// follow: the legacy stream's token recheck (eventstream.Follow) runs.
-	follow bool
+	// follower rechecks the connection's token (nil without a Refresher:
+	// mind-palace serve); made when the connection starts, so its
+	// starting namespace is the one the palace was resolved under. follow:
+	// its Run, the legacy stream's recheck, was started.
+	follower *eventstream.Follower
+	follow   bool
+
+	// ended makes endStream send one close frame.
+	ended sync.Once
 }
 
 func (cn *conn) serve(parent context.Context) {
 	ctx, cancel := context.WithCancel(parent)
 	cn.ctx, cn.cancel = ctx, cancel
 	defer cancel()
+	cn.follower = eventstream.NewFollower(cn.r.WithContext(ctx), cn.opts.Resolver)
 	defer cn.c.Close()
 	defer cn.unsubscribeAll()
 	defer cn.closeTopics()
@@ -373,12 +381,12 @@ func (cn *conn) subscribe(ctx context.Context, f events.Filter) (subState, error
 		cn.all = len(f.IDs) == 0
 		cn.ids = appendUnique(nil, f.IDs...)
 		go cn.forward(ctx, cn.sub)
-		if !cn.follow {
+		if !cn.follow && cn.follower != nil {
 			// The token behind a legacy stream is rechecked as a topic
 			// stream's is: revoked, or no longer allowed the connection's
 			// project, ends the connection.
 			cn.follow = true
-			go eventstream.Follow(cn.ctx, cn.r, cn.opts.Resolver, cn.opts.Recheck, cn.endStream)
+			go cn.follower.Run(cn.ctx, cn.opts.Recheck, cn.endStream)
 		}
 		return cn.state(), nil
 	}

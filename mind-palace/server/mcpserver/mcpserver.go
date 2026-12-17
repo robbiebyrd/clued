@@ -271,8 +271,6 @@ func (s *Server) watch(ctx context.Context, req *mcp.CallToolRequest) (*mcp.Call
 	if len(ids) > 0 {
 		filter.IDs = ids
 	}
-	sub := s.palace.Bus().Subscribe(filter, 64)
-	defer sub.Close()
 	// A call may run for minutes: its token is rechecked as a legacy
 	// stream's is, for the call's duration only (nothing without a
 	// Refresher, as on stdio and in mind-palace serve).
@@ -280,8 +278,10 @@ func (s *Server) watch(ctx context.Context, req *mcp.CallToolRequest) (*mcp.Call
 	if s.opts.Resolver != nil {
 		rc, stop := context.WithCancel(ctx)
 		defer stop()
-		go eventstream.Follow(rc, requestOf(ctx, req), s.opts.Resolver, s.opts.Recheck, func() { close(revoked) })
+		eventstream.Follow(rc, requestOf(rc, req), s.opts.Resolver, s.opts.Recheck, func() { close(revoked) })
 	}
+	sub := s.palace.Bus().Subscribe(filter, 64)
+	defer sub.Close()
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	var seen []events.Event

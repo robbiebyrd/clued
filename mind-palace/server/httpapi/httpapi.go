@@ -74,12 +74,14 @@ type Options struct {
 	// eventstream.SSEHandler. Nil answers such a request 400 BadRequest;
 	// a query without topic parameters keeps the legacy stream either way.
 	Topics http.Handler
-	// Follow, when set, runs for the life of each legacy event stream (GET
-	// Prefix/events without topic parameters) in its own goroutine, until
-	// ctx ends; calling end ends the response. The server mounts
-	// eventstream.Follow, which ends the stream when its token is revoked
-	// or no longer allowed the request's project. Nil: a legacy stream
-	// ends only with its request.
+	// Follow, when set, is called once per legacy event stream (GET
+	// Prefix/events without topic parameters), right after its palace was
+	// resolved and before it goes live, with the stream's context; it must
+	// not block (it starts its own goroutine, which ends with ctx), and
+	// calling end ends the response. The server mounts eventstream.Follow,
+	// which ends the stream when its token is revoked or no longer allowed
+	// the request's project. Nil: a legacy stream ends only with its
+	// request.
 	Follow func(ctx context.Context, r *http.Request, end func())
 }
 
@@ -538,13 +540,13 @@ func (a *api) events(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	sub := palace.Bus().Subscribe(filter, 64)
-	defer sub.Close()
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	if a.follow != nil {
-		go a.follow(ctx, r, cancel)
+		a.follow(ctx, r, cancel)
 	}
+	sub := palace.Bus().Subscribe(filter, 64)
+	defer sub.Close()
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")

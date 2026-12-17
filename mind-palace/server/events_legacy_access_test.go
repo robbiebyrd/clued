@@ -11,6 +11,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/robbiebyrd/clued/mind-palace/server/auth"
 	"github.com/robbiebyrd/clued/mind-palace/server/eventstream/ssetest"
 )
 
@@ -31,7 +32,7 @@ type legacyWatched struct {
 	err  error
 }
 
-func openLegacyStreams(t *testing.T, url, token, project string) legacyStreams {
+func openLegacyStreams(t *testing.T, c *Clued, url, token, project string) legacyStreams {
 	t.Helper()
 	wsu := "ws" + strings.TrimPrefix(url, "http") + PathWS
 	ws, _, err := dialEventsWS(t, wsu, bearerWS(token, project))
@@ -55,14 +56,38 @@ func openLegacyStreams(t *testing.T, url, token, project string) legacyStreams {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { sess.Close() })
+	subscribed := watchOpening(t, c, project)
 	watched := make(chan legacyWatched, 1)
 	go func() {
 		start := time.Now()
 		res, err := sess.CallTool(t.Context(), &mcp.CallToolParams{Name: "watch", Arguments: map[string]any{"kind": "plan", "timeoutSeconds": 30}})
 		watched <- legacyWatched{res: res, took: time.Since(start), err: err}
 	}()
-	time.Sleep(300 * time.Millisecond) // the watch call is open
+	subscribed()
 	return legacyStreams{ws: ws, sse: sse, watched: watched}
+}
+
+// watchOpening counts the subscribers of project's palace bus now (the
+// legacy streams already open and the MCP server's own) and returns a wait
+// for one more: the watch call about to start has subscribed, so it was
+// authenticated and is waiting.
+func watchOpening(t *testing.T, c *Clued, project string) func() {
+	t.Helper()
+	pal, err := c.Palace(t.Context(), auth.Principal{Name: "test", AccountID: "acct-live", Projects: []string{"*"}}, project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := pal.Bus().Len()
+	return func() {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for pal.Bus().Len() <= before {
+			if time.Now().After(deadline) {
+				t.Fatalf("the watch call on %s did not subscribe", project)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
 }
 
 // wantEnded checks that all three streams ended: the socket with the close
@@ -113,8 +138,8 @@ func (l legacyStreams) wantEnded(t *testing.T) {
 // A token revoked while its legacy streams are open ends them within one
 // recheck period, as it ends topic streams (R40).
 func TestRevokedTokenEndsLegacyStreams(t *testing.T) {
-	_, lt, url := newLiveClued(t, "p1")
-	l := openLegacyStreams(t, url, tokenLive, "p1")
+	c, lt, url := newLiveClued(t, "p1")
+	l := openLegacyStreams(t, c, url, tokenLive, "p1")
 	lt.set(tokenLive, nil)
 	l.wantEnded(t)
 }
@@ -122,9 +147,9 @@ func TestRevokedTokenEndsLegacyStreams(t *testing.T) {
 // A token narrowed to exclude a legacy stream's project ends that stream;
 // the streams of a project it keeps stay open.
 func TestNarrowedTokenEndsLegacyStreamsOfTheLostProject(t *testing.T) {
-	_, lt, url := newLiveClued(t, "p1", "p2")
-	lost := openLegacyStreams(t, url, tokenLive, "p2")
-	kept := openLegacyStreams(t, url, tokenLive, "p1")
+	c, lt, url := newLiveClued(t, "p1", "p2")
+	lost := openLegacyStreams(t, c, url, tokenLive, "p2")
+	kept := openLegacyStreams(t, c, url, tokenLive, "p1")
 	lt.set(tokenLive, []string{"p1"})
 	lost.wantEnded(t)
 
@@ -177,12 +202,13 @@ func TestEndStreamsEndsLegacyStreams(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { sess.Close() })
+	subscribed := watchOpening(t, c, "p1")
 	watched := make(chan error, 1)
 	go func() {
 		_, err := sess.CallTool(t.Context(), &mcp.CallToolParams{Name: "watch", Arguments: map[string]any{"kind": "story", "timeoutSeconds": 30}})
 		watched <- err
 	}()
-	time.Sleep(300 * time.Millisecond)
+	subscribed()
 
 	c.EndStreams()
 
@@ -202,5 +228,47 @@ func TestEndStreamsEndsLegacyStreams(t *testing.T) {
 	case <-watched:
 	case <-time.After(5 * time.Second):
 		t.Error("the legacy watch call did not end")
+	}
+}
+
+// rawMCPSession initializes an MCP session on p1 with token over plain
+// HTTP and answers its id.
+func rawMCPSession(t *testing.T, url, token string) string {
+	t.Helper()
+	status, h, body := rawMCP(t, url, http.MethodPost, token, "",
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`)
+	sid := h.Get("Mcp-Session-Id")
+	if status != http.StatusOK || sid == "" {
+		t.Fatalf("initialize: %d %q %s", status, sid, body)
+	}
+	if status, _, body := rawMCP(t, url, http.MethodPost, token, sid, `{"jsonrpc":"2.0","method":"notifications/initialized"}`); status != http.StatusAccepted {
+		t.Fatalf("initialized: %d %s", status, body)
+	}
+	return sid
+}
+
+// The MCP session's GET stream (resources/updated notifications) follows
+// its token as the other legacy streams do: revoked, or narrowed off the
+// session's project, the response ends.
+func TestTokenChangeEndsTheMCPGetStream(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		after []string // the token's projects after the change; nil revokes
+	}{{"revoked", nil}, {"narrowed", []string{"p2"}}} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, lt, url := newLiveClued(t, "p1", "p2")
+			sid := rawMCPSession(t, url, tokenLive)
+			get := ssetest.Get(t, url+PathMCP, http.Header{
+				"Authorization": {"Bearer " + tokenLive}, ProjectHeader: {"p1"},
+				"Mcp-Session-Id": {sid}, "Accept": {"text/event-stream"},
+			})
+			if get.Resp.StatusCode != http.StatusOK {
+				t.Fatalf("GET /mcp %d: %s", get.Resp.StatusCode, get.Body(t))
+			}
+			lt.set(tokenLive, tc.after)
+			if !get.Ended() {
+				t.Error("the MCP GET stream did not end")
+			}
+		})
 	}
 }

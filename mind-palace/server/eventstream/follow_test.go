@@ -5,7 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,145 +13,208 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
 )
 
-// followRes is a Refresher whose token and viewer the test changes while
-// Follow runs.
-type followRes struct {
-	mu      sync.Mutex
-	gone    bool   // Refresh: the token is gone
-	ns      string // Viewer's namespace
-	err     error  // Viewer's error
-	viewers int    // Viewer calls
+// round is what one Viewer call of gatedRes answers.
+type round struct {
+	ns  string
+	err error
 }
 
-func (f *followRes) Refresh(ctx context.Context) (context.Context, bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return ctx, !f.gone
+// gatedRes is a Refresher whose every Viewer call waits for the test to
+// hand it a round, so the test steps Follower.Run round by round.
+type gatedRes struct {
+	gone   atomic.Bool
+	rounds chan round
 }
 
-func (f *followRes) Viewer(*http.Request) (events.Viewer, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.viewers++
-	if f.err != nil {
-		return events.Viewer{}, f.err
+func newGatedRes() *gatedRes { return &gatedRes{rounds: make(chan round)} }
+
+func (g *gatedRes) Refresh(ctx context.Context) (context.Context, bool) {
+	return ctx, !g.gone.Load()
+}
+
+func (g *gatedRes) Viewer(r *http.Request) (events.Viewer, error) {
+	select {
+	case rd := <-g.rounds:
+		if rd.err != nil {
+			return events.Viewer{}, rd.err
+		}
+		return events.Viewer{Account: "a", Project: "p1", Namespace: rd.ns}, nil
+	case <-r.Context().Done():
+		return events.Viewer{}, r.Context().Err()
 	}
-	return events.Viewer{Account: "a", Project: "p1", Namespace: f.ns}, nil
 }
 
-func (f *followRes) Shared(context.Context, []string) (map[string]string, error) { return nil, nil }
+func (g *gatedRes) Shared(context.Context, []string) (map[string]string, error) { return nil, nil }
 
-func (f *followRes) set(fn func(*followRes)) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	fn(f)
-}
-
-func (f *followRes) calls() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.viewers
-}
-
-// follow runs Follow every 5ms and returns a channel closed when it called
-// end, plus one closed when Follow returned.
-func follow(t *testing.T, ctx context.Context, res Resolver) (ended, returned chan struct{}) {
-	t.Helper()
-	ended, returned = make(chan struct{}), make(chan struct{})
-	var once sync.Once
-	r := httptest.NewRequest(http.MethodGet, "/ws", nil)
-	r = r.WithContext(auth.WithPrincipal(r.Context(), auth.Principal{Name: "n", AccountID: "a", Projects: []string{"p1"}}))
-	go func() {
-		defer close(returned)
-		Follow(ctx, r, res, 5*time.Millisecond, func() { once.Do(func() { close(ended) }) })
-	}()
-	return ended, returned
-}
-
-func waitClosed(t *testing.T, c chan struct{}, what string) {
+// step hands Viewer its next round; it fails when Run no longer asks.
+func (g *gatedRes) step(t *testing.T, rd round) {
 	t.Helper()
 	select {
-	case <-c:
+	case g.rounds <- rd:
 	case <-time.After(5 * time.Second):
-		t.Fatalf("%s did not happen", what)
+		t.Fatal("Run asked for no further round")
+	}
+}
+
+func principalRequest(ctx context.Context) *http.Request {
+	r := httptest.NewRequest(http.MethodGet, "/ws", nil)
+	return r.WithContext(auth.WithPrincipal(ctx, auth.Principal{Name: "n", AccountID: "a", Projects: []string{"p1"}}))
+}
+
+// follow starts Follow on res every millisecond (its baseline viewer is
+// answered first with namespace k1) and returns a channel closed when end
+// is called.
+func follow(ctx context.Context, t *testing.T, res *gatedRes) chan struct{} {
+	t.Helper()
+	ended := make(chan struct{})
+	started := make(chan struct{})
+	go func() {
+		defer close(started)
+		r := principalRequest(ctx)
+		Follow(r.Context(), r, res, time.Millisecond, func() { close(ended) })
+	}()
+	res.step(t, round{ns: "k1"}) // the baseline, taken synchronously
+	<-started
+	return ended
+}
+
+func wantEnded(t *testing.T, ended chan struct{}) {
+	t.Helper()
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("end was not called")
+	}
+}
+
+func wantOpen(t *testing.T, ended chan struct{}) {
+	t.Helper()
+	select {
+	case <-ended:
+		t.Fatal("end was called")
+	default:
 	}
 }
 
 func TestFollowEndsWhenTheTokenIsGone(t *testing.T) {
-	res := &followRes{ns: "k1"}
-	ended, returned := follow(t, t.Context(), res)
-	time.Sleep(30 * time.Millisecond) // a few rounds with a live token
-	select {
-	case <-ended:
-		t.Fatal("ended with a live token")
-	default:
-	}
-	res.set(func(f *followRes) { f.gone = true })
-	waitClosed(t, ended, "end")
-	waitClosed(t, returned, "Follow's return")
+	res := newGatedRes()
+	ended := follow(t.Context(), t, res)
+	res.step(t, round{ns: "k1"})
+	res.step(t, round{ns: "k1"})
+	wantOpen(t, ended)
+	res.gone.Store(true)
+	wantEnded(t, ended)
 }
 
 func TestFollowEndsWhenTheProjectIsRefused(t *testing.T) {
-	res := &followRes{ns: "k1"}
-	ended, returned := follow(t, t.Context(), res)
-	time.Sleep(20 * time.Millisecond)
-	res.set(func(f *followRes) { f.err = ErrForbidden })
-	waitClosed(t, ended, "end")
-	waitClosed(t, returned, "Follow's return")
+	res := newGatedRes()
+	ended := follow(t.Context(), t, res)
+	res.step(t, round{ns: "k1"})
+	res.step(t, round{err: ErrForbidden})
+	wantEnded(t, ended)
 }
 
 func TestFollowEndsWhenTheNamespaceMoves(t *testing.T) {
-	res := &followRes{ns: "k1"}
-	ended, _ := follow(t, t.Context(), res)
-	time.Sleep(20 * time.Millisecond)
-	res.set(func(f *followRes) { f.ns = "k2" })
-	waitClosed(t, ended, "end")
+	res := newGatedRes()
+	ended := follow(t.Context(), t, res)
+	res.step(t, round{ns: "k1"})
+	res.step(t, round{ns: "k2"})
+	wantEnded(t, ended)
+}
+
+// The baseline is the namespace when Follow is called, not of its first
+// round: a project that moved before the first round ends the stream.
+func TestFollowBaselineIsTakenAtStart(t *testing.T) {
+	res := newGatedRes()
+	ended := follow(t.Context(), t, res) // baseline k1
+	res.step(t, round{ns: "k2"})
+	wantEnded(t, ended)
 }
 
 func TestFollowToleratesTransientErrors(t *testing.T) {
-	res := &followRes{ns: "k1"}
-	ended, _ := follow(t, t.Context(), res)
-	time.Sleep(20 * time.Millisecond)
-	// Fewer failed rounds than the bound, then a good one: the stream stays.
-	res.set(func(f *followRes) { f.err = errors.New("store down"); f.viewers = 0 })
-	for res.calls() < MaxFailedRounds-1 {
-		time.Sleep(time.Millisecond)
+	res := newGatedRes()
+	ended := follow(t.Context(), t, res)
+	down := errors.New("store down")
+	// MaxFailedRounds-1 failed rounds, then a good one: the stream stays
+	// (the next round being asked for shows Run went on).
+	for range MaxFailedRounds - 1 {
+		res.step(t, round{err: down})
 	}
-	res.set(func(f *followRes) { f.err = nil })
-	time.Sleep(30 * time.Millisecond)
-	select {
-	case <-ended:
-		t.Fatal("ended within the bound of transient failures")
-	default:
-	}
+	res.step(t, round{ns: "k1"})
+	res.step(t, round{ns: "k1"})
+	wantOpen(t, ended)
 	// MaxFailedRounds failed rounds in a row end it.
-	res.set(func(f *followRes) { f.err = errors.New("store down") })
-	waitClosed(t, ended, "end")
+	for range MaxFailedRounds {
+		res.step(t, round{err: down})
+	}
+	wantEnded(t, ended)
 }
 
 func TestFollowStopsWithItsContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
-	res := &followRes{ns: "k1"}
-	ended, returned := follow(t, ctx, res)
+	res := newGatedRes()
+	ended := follow(ctx, t, res)
+	res.step(t, round{ns: "k1"})
 	cancel()
-	waitClosed(t, returned, "Follow's return")
-	select {
-	case <-ended:
-		t.Fatal("end called for a context that ended")
-	default:
+	// Run's next Viewer call (if any) ends with the context; end is never
+	// called for a stream whose context ended.
+	time.Sleep(20 * time.Millisecond)
+	wantOpen(t, ended)
+}
+
+// Without a Refresher (mind-palace serve: no tokens) there is no Follower,
+// and Follow returns at once and never ends the stream.
+func TestFollowWithoutRefresherDoesNothing(t *testing.T) {
+	for _, res := range []Resolver{nil, Default{}, ViewerFunc(func(*http.Request) (events.Viewer, error) { return events.Viewer{}, nil })} {
+		r := principalRequest(t.Context())
+		if f := NewFollower(r, res); f != nil {
+			t.Errorf("%T has a Follower", res)
+		}
+		called := make(chan struct{})
+		Follow(r.Context(), r, res, time.Millisecond, func() { close(called) })
+		time.Sleep(10 * time.Millisecond)
+		wantOpen(t, called)
 	}
 }
 
-// Without a Refresher (mind-palace serve: no tokens) Follow returns at once
-// and never ends the stream.
-func TestFollowWithoutRefresherDoesNothing(t *testing.T) {
-	for _, res := range []Resolver{nil, Default{}, ViewerFunc(func(*http.Request) (events.Viewer, error) { return events.Viewer{}, nil })} {
-		ended, returned := follow(t, t.Context(), res)
-		waitClosed(t, returned, "Follow's return")
-		select {
-		case <-ended:
-			t.Fatalf("%T ended the stream", res)
-		default:
-		}
+// Check is one look: Live with the refreshed principal, Gone, Refused or
+// Failed.
+func TestFollowerCheck(t *testing.T) {
+	res := newGatedRes()
+	r := principalRequest(t.Context())
+	made := make(chan *Follower)
+	go func() { made <- NewFollower(r, res) }()
+	res.step(t, round{ns: "k1"})
+	f := <-made
+	type got struct {
+		ctx context.Context
+		v   Verdict
+	}
+	check := func(rd round) got {
+		out := make(chan got)
+		go func() {
+			ctx, v := f.Check()
+			out <- got{ctx, v}
+		}()
+		res.step(t, rd)
+		return <-out
+	}
+	if g := check(round{ns: "k1"}); g.v != Live {
+		t.Errorf("live: %v", g.v)
+	} else if p, ok := auth.FromContext(g.ctx); !ok || p.Name != "n" {
+		t.Errorf("live principal %+v %v", p, ok)
+	}
+	if g := check(round{err: ErrForbidden}); g.v != Refused {
+		t.Errorf("forbidden: %v", g.v)
+	}
+	if g := check(round{ns: "k2"}); g.v != Refused {
+		t.Errorf("moved: %v", g.v)
+	}
+	if g := check(round{err: errors.New("x")}); g.v != Failed {
+		t.Errorf("transient: %v", g.v)
+	}
+	res.gone.Store(true)
+	if _, v := f.Check(); v != Gone {
+		t.Errorf("gone: %v", v)
 	}
 }

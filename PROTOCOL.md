@@ -1593,6 +1593,10 @@ token as the legacy SSE stream of 7.5 does (every 60 s): a token that is
 gone, or no longer allowed the socket's project, closes the socket with
 code 1013 (try again later, the close a topic stream's end sends); the
 reconnect then answers 401 or 403. Its frames are unchanged until then.
+This closes the whole socket, its topic subscriptions included (they get
+no `stream.revoked`): a client that needs its topic subscriptions to
+outlive the loss of the socket's own project keeps them on a socket
+without a legacy subscribe.
 
 A `subscribe` whose params name `topics` is a topic subscription of the
 event protocol instead: `topics`, `types`, `subjects`, `scope` (`project` or
@@ -1638,7 +1642,10 @@ fails its next request with `401` before the session is looked up. Register it i
 A `watch` call without `topics` (its legacy mode) follows its token while
 it waits, as the legacy SSE stream of 7.5 does (every 60 s): a token that is
 gone, or no longer allowed the request's project, ends the call with the
-tool error kind `forbidden`; until then it answers as before.
+tool error kind `forbidden`; until then it answers as before. A session's
+GET stream (the notifications, `resources/updated` among them) follows its
+token the same way: the response ends, and the reconnect answers 401 or
+403.
 
 ### 7.8 Limits, TLS and logging
 
@@ -2263,7 +2270,8 @@ with one `stream.revoked {project}` each, after which none of their events
 is delivered. A token that gained projects widens no open subscription;
 subscribe again. The legacy streams (the SSE stream of 7.5 without topic
 parameters, the WebSocket's legacy `subscribe` of 7.6, `watch` without
-`topics` of 7.7) read one project only, so they have no `stream.revoked`:
+`topics` and the session's GET stream of 7.7) read one project only, so
+they have no `stream.revoked`:
 a token that is gone or lost that project ends them on the same 60 s
 recheck. A server whose token source cannot look a token up again
 (a host's own `auth.Source`) keeps the principal the stream opened with.
