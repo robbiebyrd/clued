@@ -231,12 +231,8 @@ exit 0; failures print a sentinel (yes/no, none, 0, unknown, not a git repo,
 		a.probe("project-path", "The ~/.claude/projects directory name of the project directory", 0, func(ctx context.Context, args []string) string {
 			return session.EncodeProjectPath(filepath.ToSlash(a.contextRoot()))
 		}),
-		a.probe("daemon-status", "Is the clued daemon answering on its socket? (healthy/not running)", 0, func(ctx context.Context, args []string) string {
-			port := a.sessionConfig().Port
-			if prime.DaemonHealthy(ctx, a.sessionConfig().DaemonEndpoint()) {
-				return fmt.Sprintf("healthy (port %d)", port)
-			}
-			return fmt.Sprintf("not running (port %d)", port)
+		a.probe("daemon-status", "Is the clued daemon answering on its socket, and is its TCP port served? (healthy/not running)", 0, func(ctx context.Context, args []string) string {
+			return daemonStatus(ctx, a.sessionConfig().DaemonEndpoint())
 		}),
 		a.probe("session", "The most recent captured session for the project directory, with its top commands", 0, func(ctx context.Context, args []string) string {
 			cfg := a.sessionConfig()
@@ -401,6 +397,30 @@ func (a *App) primeCmd() *cobra.Command {
 	c.Flags().BoolVar(&opts.NoDocs, "no-docs", false, "skip the STORIES and PLANS sections")
 	c.Flags().BoolVar(&noSnapshot, "no-snapshot", false, "do not post the report to the daemon as a ContextCollected event")
 	return c
+}
+
+// daemonStatus is the daemon-status probe's line: healthy or not running,
+// with where it was asked (the socket; the port on Windows) and, from a
+// daemon on its socket, whether its TCP port is served (another process
+// may hold it: capture goes on, OTLP and the editors' event routes not).
+func daemonStatus(ctx context.Context, ep daemonsock.Endpoint) string {
+	ok, tcp := ep.Health(ctx)
+	if ep.TCP() {
+		if ok {
+			return fmt.Sprintf("healthy (port %d)", ep.Port)
+		}
+		return fmt.Sprintf("not running (port %d)", ep.Port)
+	}
+	if !ok {
+		return fmt.Sprintf("not running (socket %s)", ep.Socket)
+	}
+	switch tcp {
+	case daemonsock.TCPUnavailable:
+		return fmt.Sprintf("healthy (socket %s; port %d unavailable, held by another process: OTLP and the editors' live events are off)", ep.Socket, ep.Port)
+	case daemonsock.TCPListening:
+		return fmt.Sprintf("healthy (socket %s; port %d)", ep.Socket, ep.Port)
+	}
+	return fmt.Sprintf("healthy (socket %s)", ep.Socket)
 }
 
 // PostSnapshot stores a prime report through the daemon when one is

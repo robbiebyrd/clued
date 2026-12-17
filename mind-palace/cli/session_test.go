@@ -472,20 +472,63 @@ func TestSessionDaemonServesHealthAndStopsOnCancel(t *testing.T) {
 	}
 }
 
-func TestSessionDaemonExitsZeroWhenAddressInUse(t *testing.T) {
-	sessionEnv(t, memsession.New())
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+// A second daemon of the same config exits 0 with an already-running note:
+// the first holds the lock next to the socket.
+func TestSessionDaemonExitsZeroWhenAlreadyRunning(t *testing.T) {
+	if !daemonsock.Supported() {
+		t.Skip("no daemon socket on this system")
 	}
-	defer ln.Close()
-	rc := startCommand(t, "session", "--config", filepath.Join(t.TempDir(), "none.json"), "daemon", "--addr", ln.Addr().String())
+	sessionEnv(t, memsession.New())
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "none.json")
+	first := startCommand(t, "session", "--config", cfg, "daemon", "--addr", freeAddr(t))
+	ep := daemonsock.Endpoint{Socket: filepath.Join(dir, daemonsock.FileName)}
+	waitFor(t, "first daemon", func() bool { return ep.Healthy(context.Background()) })
 
+	rc := startCommand(t, "session", "--config", cfg, "daemon", "--addr", freeAddr(t))
 	if code := rc.wait(t); code != 0 {
 		t.Errorf("exit code = %d, want 0", code)
 	}
-	if got := rc.stderr.String(); !strings.Contains(got, "already running on "+ln.Addr().String()+"\n") {
+	if got := rc.stderr.String(); !strings.Contains(got, "clued daemon already running (another clued daemon holds "+filepath.Join(dir, "daemon.lock")+")\n") {
 		t.Errorf("stderr = %q, want an already-running note", got)
+	}
+	if !ep.Healthy(context.Background()) {
+		t.Error("the first daemon's socket stopped answering")
+	}
+	if code := first.stop(t); code != 0 {
+		t.Errorf("first daemon exit code = %d", code)
+	}
+}
+
+// A process holding the daemon's TCP port does not stop capture: the
+// daemon warns, serves its socket alone and says so on /health and in
+// daemon-status.
+func TestSessionDaemonKeepsTheSocketWhenThePortIsTaken(t *testing.T) {
+	if !daemonsock.Supported() {
+		t.Skip("no daemon socket on this system")
+	}
+	sessionEnv(t, memsession.New())
+	sq := newSquatter(t)
+	addr := "127.0.0.1:" + sq.portString()
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "none.json")
+	rc := startCommand(t, "session", "--config", cfg, "daemon", "--addr", addr)
+	ep := daemonsock.Endpoint{Socket: filepath.Join(dir, daemonsock.FileName), Port: sq.port}
+	waitFor(t, "socket health", func() bool { return ep.Healthy(context.Background()) })
+	if ok, tcp := ep.Health(context.Background()); !ok || tcp != daemonsock.TCPUnavailable {
+		t.Errorf("health = %v %q, want the TCP port reported unavailable", ok, tcp)
+	}
+	if got := daemonStatus(context.Background(), ep); !strings.Contains(got, "unavailable") || !strings.HasPrefix(got, "healthy (socket ") {
+		t.Errorf("daemon-status = %q", got)
+	}
+	if got := rc.stderr.String(); !strings.Contains(got, "capture continues on the socket") {
+		t.Errorf("stderr = %q, want the warning", got)
+	}
+	if code := rc.stop(t); code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	if got := sq.hits(); len(got) != 0 {
+		t.Errorf("the process on the port received %v", got)
 	}
 }
 

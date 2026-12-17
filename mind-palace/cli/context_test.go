@@ -287,7 +287,7 @@ func TestContextSessionProbes(t *testing.T) {
 	if got := answerOf(t, runContext(t, root, "account")); got != testAccount {
 		t.Errorf("account = %q", got)
 	}
-	if got := answerOf(t, runContext(t, root, "daemon-status")); !strings.HasPrefix(got, "not running (port ") {
+	if got := answerOf(t, runContext(t, root, "daemon-status")); !strings.HasPrefix(got, "not running (socket ") {
 		t.Errorf("daemon-status = %q", got)
 	}
 	host := answerOf(t, runContext(t, root, "host"))

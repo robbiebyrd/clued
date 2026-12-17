@@ -93,9 +93,10 @@ but hook and transcript). When the stream ends it reconnects and resumes from
 the last event printed (Last-Event-ID); a refused request (400, 401, 403)
 ends the command.
 
-With --daemon it follows the local session daemon's event socket instead
-(ws://127.0.0.1:<port>/ws, the port from the clued config and the bearer
-token from events.token next to it; no serverUrl needed): the same topics
+With --daemon it follows the local session daemon's event stream instead
+(/ws over the daemon's Unix socket from the clued config, so the bearer
+token from events.token next to it never goes to the TCP port;
+ws://127.0.0.1:<port>/ws on Windows; no serverUrl needed): the same topics
 default, scope account unless --scope says otherwise, and on a dropped
 connection it reconnects and resumes after the last event printed. A missing
 token file or a daemon that is not running ends the command.`,

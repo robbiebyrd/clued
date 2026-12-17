@@ -19,6 +19,8 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemon"
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock/socktest"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 )
 
@@ -62,16 +64,25 @@ func TestTailDaemon(t *testing.T) {
 		Events:          hub,
 		EventsTokenPath: eventsTokenPath(cfg),
 	})
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	// The stream is read over the daemon's socket; the token never goes
+	// to whatever holds the TCP port.
+	cfg.SocketPath = filepath.Join(socktest.Dir(t), daemonsock.FileName)
+	ln, err := net.Listen("unix", cfg.SocketPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	tracker := &connTracker{Listener: ln}
-	srv := httptest.NewUnstartedServer(d.Handler())
+	srv := httptest.NewUnstartedServer(d.SocketHandler())
 	srv.Listener = tracker
 	srv.Start()
 	t.Cleanup(srv.Close)
-	cfg.Port = ln.Addr().(*net.TCPAddr).Port
+	sq := newSquatter(t)
+	cfg.Port = sq.port
+	t.Cleanup(func() {
+		if got := sq.hits(); len(got) != 0 {
+			t.Errorf("the process on the daemon's TCP port received %v", got)
+		}
+	})
 
 	publish := func(n int) {
 		e, err := events.Build(events.Spec{Type: "cloud.clued.session.updated", Subject: "s1", At: time.Now(),
@@ -170,7 +181,8 @@ func TestTailDaemon(t *testing.T) {
 
 func TestTailDaemonErrors(t *testing.T) {
 	tmp := t.TempDir()
-	cfg := session.Config{TokenCache: filepath.Join(tmp, "server-token.json"), Port: 1}
+	missing := filepath.Join(socktest.Dir(t), daemonsock.FileName)
+	cfg := session.Config{TokenCache: filepath.Join(tmp, "server-token.json"), Port: 1, SocketPath: missing}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	// No token file: the daemon never served events here.
@@ -185,10 +197,8 @@ func TestTailDaemonErrors(t *testing.T) {
 		Config: session.Config{WalPath: filepath.Join(tmp, "events.wal")}, Store: memsession.New(), AccountID: "a",
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Events: hub, EventsTokenPath: filepath.Join(tmp, "daemon.token"),
 	})
-	srv := httptest.NewServer(d.Handler())
-	defer srv.Close()
-	port, _ := strconv.Atoi(srv.URL[strings.LastIndexByte(srv.URL, ':')+1:])
-	cfg.Port = port
+	sock := socktest.Serve(t, d.SocketHandler())
+	cfg.SocketPath = sock
 	const wrong = "feedfacefeedfacefeedfacefeedfacefeedfacefeedfacefeedfacefeedface"
 	if err := os.WriteFile(eventsTokenPath(cfg), []byte(wrong+"\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -197,8 +207,8 @@ func TestTailDaemonErrors(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), wrong) || !strings.Contains(err.Error(), "401") {
 		t.Errorf("with a wrong token: %v", err)
 	}
-	// A daemon that is not running is reported, not waited for.
-	cfg.Port = 1
+	// A daemon that is not running (no socket) is reported, not waited for.
+	cfg.SocketPath = missing
 	if err := os.WriteFile(eventsTokenPath(cfg), []byte(wrong), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +216,7 @@ func TestTailDaemonErrors(t *testing.T) {
 		t.Error("no daemon: no error")
 	}
 	// A refused subscription ends the tail with the server's message.
-	cfg.Port = port
+	cfg.SocketPath = sock
 	tok, err := os.ReadFile(filepath.Join(tmp, "daemon.token"))
 	if err != nil {
 		t.Fatal(err)
@@ -225,7 +235,7 @@ func TestTailDaemonErrors(t *testing.T) {
 // as `session daemon` would. It returns the hub and the config path.
 func daemonForCommand(t *testing.T, account string) (events.Hub, string) {
 	t.Helper()
-	for _, name := range []string{"CLUED_PORT", "CLUED_SERVER_URL", "CLUED_SERVER_TOKEN", "CLUED_SERVER_KEY"} {
+	for _, name := range []string{"CLUED_PORT", "CLUED_SOCKET_PATH", "CLUED_SERVER_URL", "CLUED_SERVER_TOKEN", "CLUED_SERVER_KEY"} {
 		t.Setenv(name, "")
 	}
 	dir := t.TempDir()
@@ -236,10 +246,8 @@ func daemonForCommand(t *testing.T, account string) (events.Hub, string) {
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Events: hub,
 		EventsTokenPath: eventsTokenPath(session.LoadConfig(cfgPath)),
 	})
-	srv := httptest.NewServer(d.Handler())
-	t.Cleanup(srv.Close)
-	port := srv.Listener.Addr().(*net.TCPAddr).Port
-	if err := os.WriteFile(cfgPath, []byte(`{"port": `+strconv.Itoa(port)+`}`), 0o600); err != nil {
+	sock := socktest.Serve(t, d.SocketHandler())
+	if err := os.WriteFile(cfgPath, []byte(`{"port": 1, "socketPath": `+strconv.Quote(sock)+`}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return hub, cfgPath

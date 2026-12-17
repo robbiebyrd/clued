@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/service"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemon"
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 )
 
 // Reconnect delays of tailDaemon after a connection it had drops.
@@ -56,8 +58,9 @@ type errTailFatal struct{ err error }
 func (e errTailFatal) Error() string { return e.err.Error() }
 func (e errTailFatal) Unwrap() error { return e.err }
 
-// tailDaemon follows the local daemon's event socket (ws://127.0.0.1:<port>/ws,
-// the bearer token from the token file) and prints each CloudEvent it
+// tailDaemon follows the local daemon's event stream (/ws over its Unix
+// socket, so the bearer token from the token file never goes to the TCP
+// port; ws://127.0.0.1:<port>/ws on Windows only) and prints each CloudEvent it
 // receives as one line of JSON, control events included. When a connection
 // that had subscribed drops, it reconnects (100 ms, doubling to 5 s),
 // resuming after the last event printed, until ctx ends; then it returns
@@ -71,6 +74,13 @@ func tailDaemon(ctx context.Context, cfg session.Config, o daemonTailOptions, ou
 		tokenPath: eventsTokenPath(cfg),
 		opts:      o,
 		out:       out,
+	}
+	if ep := cfg.DaemonEndpoint(); !ep.TCP() {
+		if ep.Socket == "" {
+			return &service.Error{Kind: kindConnect, Message: "no daemon socket configured"}
+		}
+		t.url = "ws://" + daemonsock.SocketHost + daemon.PathWS
+		t.dial = daemonsock.Dial(ep.Socket)
 	}
 	if o.Since != nil {
 		since := *o.Since
@@ -110,11 +120,13 @@ func tailDaemon(ctx context.Context, cfg session.Config, o daemonTailOptions, ou
 
 type daemonTail struct {
 	url, tokenPath string
-	opts           daemonTailOptions
-	out            io.Writer
-	since          *events.Position
-	subscribed     bool // a subscription has succeeded once
-	fresh          bool // the last connection subscribed
+	// dial, when set, connects to the daemon's socket whatever the URL says.
+	dial       func(ctx context.Context, network, addr string) (net.Conn, error)
+	opts       daemonTailOptions
+	out        io.Writer
+	since      *events.Position
+	subscribed bool // a subscription has succeeded once
+	fresh      bool // the last connection subscribed
 }
 
 // tailSubID is the id of the tail's subscribe request.
@@ -130,7 +142,7 @@ func (t *daemonTail) once(ctx context.Context) error {
 	if err != nil {
 		return errTailFatal{&service.Error{Kind: kindConnect, Message: fmt.Sprintf("read the daemon's event token (is the daemon running?): %v", err)}}
 	}
-	d := websocket.Dialer{Subprotocols: []string{ws.Subprotocol}, HandshakeTimeout: 10 * time.Second}
+	d := websocket.Dialer{Subprotocols: []string{ws.Subprotocol}, HandshakeTimeout: 10 * time.Second, NetDialContext: t.dial}
 	c, res, err := d.DialContext(ctx, t.url, http.Header{"Authorization": {"Bearer " + tok}})
 	if err != nil {
 		if res != nil && (res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden) {
