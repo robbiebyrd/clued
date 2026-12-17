@@ -88,6 +88,14 @@ type Options struct {
 	// ends.
 	Warm         func(ctx context.Context, root string)
 	WarmInterval time.Duration
+	// Socket, when set, is the Unix socket local clients write to
+	// (<config dir>/daemon.sock, daemonsock): Run listens on it besides the
+	// TCP address and serves the capture routes there (GET /health, POST
+	// /event, POST PathPublish), which the TCP address then refuses (403),
+	// so no capture data ever goes to a port another local user could have
+	// bound while the daemon was down. Empty (Windows) serves everything on
+	// TCP.
+	Socket string
 }
 
 // Daemon ingests hook events and session files into a session.Store. The
@@ -169,14 +177,25 @@ func New(opts Options) *Daemon {
 	return d
 }
 
-// Handler serves GET /health, POST /event, and Claude Code's OTLP/HTTP logs
-// and metrics at otlp.PathLogs and otlp.PathMetrics (OTEL_EXPORTER_OTLP_ENDPOINT
-// http://127.0.0.1:<port>), stored for the sessions the daemon captured.
-// With Options.Events it also serves the event routes (PathWS, PathEvents,
-// PathTicket) to loopback clients; they have their own Origin rule, and
-// every other route refuses any request carrying an Origin. It then also
-// serves POST PathPublish, where local writers forward their events.
-func (d *Daemon) Handler() http.Handler {
+// Handler serves the daemon's TCP address: GET /health and Claude Code's
+// OTLP/HTTP logs and metrics at otlp.PathLogs and otlp.PathMetrics
+// (OTEL_EXPORTER_OTLP_ENDPOINT http://127.0.0.1:<port>), stored for the
+// sessions the daemon captured. With Options.Events it also serves the
+// event routes (PathWS, PathEvents, PathTicket) to loopback clients; they
+// have their own Origin rule, and every other route refuses any request
+// carrying an Origin. POST /event and POST PathPublish (with
+// Options.Events), the capture routes, are served here only without
+// Options.Socket (Windows); with it they answer 403 and are served on the
+// socket alone (SocketHandler).
+func (d *Daemon) Handler() http.Handler { return d.handler(false) }
+
+// SocketHandler serves the daemon's Unix socket (Options.Socket): GET
+// /health, POST /event and, with Options.Events, POST PathPublish. Only
+// this user can open the socket, so the publish token it still requires is
+// defence in depth. Every other route is 404.
+func (d *Daemon) SocketHandler() http.Handler { return d.handler(true) }
+
+func (d *Daemon) handler(socket bool) http.Handler {
 	accountID := d.opts.AccountID
 	telemetry := otlp.Handler(otlp.Options{
 		Store:   d.opts.Store,
@@ -184,7 +203,7 @@ func (d *Daemon) Handler() http.Handler {
 		Account: func(*http.Request) (string, bool) { return accountID, true },
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if d.events != nil && isEventPath(r.URL.Path) {
+		if !socket && d.events != nil && isEventPath(r.URL.Path) {
 			d.events.ServeHTTP(w, r)
 			return
 		}
@@ -193,15 +212,18 @@ func (d *Daemon) Handler() http.Handler {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
+		capture := r.URL.Path == "/event" || (r.URL.Path == PathPublish && d.events != nil)
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/health":
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte("ok"))
+		case capture && !socket && d.opts.Socket != "":
+			httpapi.WriteError(w, http.StatusForbidden, "forbidden", "the daemon takes capture data on its Unix socket only")
 		case r.Method == http.MethodPost && r.URL.Path == "/event":
 			d.handleEvent(w, r)
 		case r.URL.Path == PathPublish && d.events != nil:
-			d.handlePublish(w, r)
-		case r.URL.Path == otlp.PathLogs || r.URL.Path == otlp.PathMetrics:
+			d.handlePublish(w, r, socket)
+		case !socket && (r.URL.Path == otlp.PathLogs || r.URL.Path == otlp.PathMetrics):
 			telemetry.ServeHTTP(w, r)
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -243,15 +265,16 @@ func (d *Daemon) handleEvent(w http.ResponseWriter, r *http.Request) {
 // handlePublish answers POST PathPublish: the events a local writer outside
 // the daemon (the stdio MCP tools, the session commands) published after
 // writing to the store itself, republished to the daemon's hub without
-// storing anything. Loopback clients only, (like /event) never with an
-// Origin, which Handler refused already, and with the publish-only token
+// storing anything. Socket or loopback clients only (like /event), never
+// with an Origin, which the handler refused already, and with the
+// publish-only token
 // (PublishTokenPath), so another user of the host cannot inject events into
 // the daemon's stream and a writer never holds the token that reads it. The whole body is checked before
 // anything is published: each event routed to the daemon's own account by
 // events.Forwarded, its project a valid slug and its session one path
 // element.
-func (d *Daemon) handlePublish(w http.ResponseWriter, r *http.Request) {
-	if !loopback(r) {
+func (d *Daemon) handlePublish(w http.ResponseWriter, r *http.Request, socket bool) {
+	if !socket && !loopback(r) {
 		httpapi.WriteError(w, http.StatusForbidden, "forbidden", "the daemon's publish route answers loopback clients only")
 		return
 	}
@@ -450,9 +473,13 @@ func (d *Daemon) shutdown() {
 
 // Run serves until ctx ends: it flushes the WAL (now and periodically), runs
 // the enrichment loop and the HTTP server, then stops everything it started.
-// It returns an error wrapping ErrAddrInUse when addr is already bound, and
-// an error before listening when Options.Events is set and its token file
-// could not be made ready.
+// It returns an error wrapping ErrAddrInUse when addr is already bound (or
+// the socket answers: another daemon serves), and an error before
+// listening when Options.Events is set and its token file could not be
+// made ready. With Options.Socket it listens there too, after addr (whose
+// bind keeps a second daemon from touching the first one's socket); a
+// socket that cannot be made ready (listenSocket) is an error and nothing
+// is served.
 func (d *Daemon) Run(ctx context.Context, addr string) error {
 	if d.events != nil && d.events.tokenErr != nil {
 		return d.events.tokenErr
@@ -463,6 +490,13 @@ func (d *Daemon) Run(ctx context.Context, addr string) error {
 			return fmt.Errorf("%w: %s", ErrAddrInUse, addr)
 		}
 		return err
+	}
+	var sockLn net.Listener
+	if d.opts.Socket != "" {
+		if sockLn, err = d.listenSocket(d.opts.Socket); err != nil {
+			ln.Close()
+			return err
+		}
 	}
 	// Listening first means a second daemon never replays the WAL the first owns.
 	d.flushWAL(ctx)
@@ -500,8 +534,13 @@ func (d *Daemon) Run(ctx context.Context, addr string) error {
 		// wait for them (it does not track the hijacked WebSockets at all).
 		srv.RegisterOnShutdown(d.events.end)
 	}
-	serveErr := make(chan error, 1)
+	serveErr := make(chan error, 2)
 	go func() { serveErr <- srv.Serve(ln) }()
+	var sockSrv *http.Server
+	if sockLn != nil {
+		sockSrv = &http.Server{Handler: d.SocketHandler(), ReadHeaderTimeout: readHeaderTimeout}
+		go func() { serveErr <- sockSrv.Serve(sockLn) }()
+	}
 
 	var result error
 	select {
@@ -510,6 +549,12 @@ func (d *Daemon) Run(ctx context.Context, addr string) error {
 	}
 	shutCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
+	if sockSrv != nil {
+		// Closing the listener removes the socket file.
+		if err := sockSrv.Shutdown(shutCtx); err != nil && result == nil {
+			result = err
+		}
+	}
 	if err := srv.Shutdown(shutCtx); err != nil && result == nil {
 		result = err
 	}

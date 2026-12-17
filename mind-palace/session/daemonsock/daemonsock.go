@@ -1,0 +1,147 @@
+// Package daemonsock is how local clients reach the clued daemon: over the
+// Unix socket in the owner-only config folder (<config dir>/daemon.sock) on
+// every system but Windows, where the daemon's TCP port on 127.0.0.1 is
+// used. Capture data (hook events, published event batches) never goes to
+// the TCP port where a socket is used: another local user can bind the port
+// while the daemon is down, never the socket inside the user's 0700 folder.
+package daemonsock
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net"
+	"net/http"
+	"os"
+	"runtime"
+	"strconv"
+	"time"
+)
+
+// FileName is the socket's name in the config folder.
+const FileName = "daemon.sock"
+
+// SocketHost is the host name of the URLs a socket client builds; the
+// request goes to the socket whatever it says.
+const SocketHost = "daemon"
+
+// ErrDown means the daemon is not running: its socket file is missing (or
+// nothing answers on it).
+var ErrDown = errors.New("the clued daemon is not running")
+
+// Supported reports whether this system's local clients reach the daemon
+// over the Unix socket: every system but Windows.
+func Supported() bool { return runtime.GOOS != "windows" }
+
+// MaxPathBytes is the longest socket path this system takes: sun_path
+// holds 108 bytes on Linux and 104 on macOS and the BSDs, the terminating
+// NUL included.
+func MaxPathBytes() int {
+	if runtime.GOOS == "linux" {
+		return 107
+	}
+	return 103
+}
+
+// CheckPathLength reports a path too long for a Unix socket here, naming
+// the override to use instead.
+func CheckPathLength(path string) error {
+	if n, limit := len(path), MaxPathBytes(); n > limit {
+		return fmt.Errorf("daemon socket path %s is %d bytes, longer than the %d this system allows for a Unix socket: set socketPath in config.json (or CLUED_SOCKET_PATH) to a shorter path in a folder only you can open", path, n, limit)
+	}
+	return nil
+}
+
+// Endpoint is where a local client finds the daemon: Socket, the socket
+// path (empty on Windows), and Port, the TCP port used only where the
+// socket is not (Windows).
+type Endpoint struct {
+	Socket string
+	Port   int
+}
+
+// TCP reports whether the endpoint is reached over TCP: only on a system
+// without the socket (Windows).
+func (e Endpoint) TCP() bool { return !Supported() }
+
+// Client is an HTTP client that reaches the daemon, bounded by timeout,
+// and the base URL to put the route after. Where the socket is used,
+// nothing ever goes to the TCP port: each request checks the socket file
+// first (Transport), and an empty Socket is an error (fail closed).
+func (e Endpoint) Client(timeout time.Duration) (*http.Client, string, error) {
+	if e.TCP() {
+		if e.Port <= 0 {
+			return nil, "", errors.New("no daemon port configured")
+		}
+		return &http.Client{Timeout: timeout}, "http://127.0.0.1:" + strconv.Itoa(e.Port), nil
+	}
+	if e.Socket == "" {
+		return nil, "", errors.New("no daemon socket configured")
+	}
+	return &http.Client{Timeout: timeout, Transport: Transport(e.Socket)}, "http://" + SocketHost, nil
+}
+
+// Transport dials the socket at path for every request, whatever the URL's
+// host, after CheckSocket: a missing socket is ErrDown, and a symlink, a
+// file that is not a socket or one that is not the user's is never
+// dialled. Connections are not kept: each post stands alone, and a daemon
+// that restarts is reached on its new socket.
+func Transport(path string) *http.Transport {
+	return &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			if err := CheckSocket(path); err != nil {
+				return nil, err
+			}
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", path)
+		},
+		DisableKeepAlives: true,
+		Proxy:             nil,
+	}
+}
+
+// CheckSocket reports whether the file at path may be the daemon's
+// socket: ErrDown when it is missing; an error when it is a symlink, not a
+// socket, or not owned by this user.
+func CheckSocket(path string) error {
+	info, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return ErrDown
+	case err != nil:
+		return fmt.Errorf("daemon socket: %w", err)
+	case info.Mode()&fs.ModeSymlink != 0:
+		return fmt.Errorf("daemon socket %s is a symlink; refused", path)
+	case info.Mode()&fs.ModeSocket == 0:
+		return fmt.Errorf("daemon socket %s is not a socket; refused", path)
+	case !OwnedByCurrentUser(info):
+		return fmt.Errorf("daemon socket %s is not owned by this user; refused", path)
+	}
+	return nil
+}
+
+// healthTimeout bounds a health probe.
+const healthTimeout = time.Second
+
+// Healthy reports whether the daemon answers GET /health at the endpoint
+// within one second, over the same transport capture data takes (the
+// socket where one is used).
+func (e Endpoint) Healthy(ctx context.Context) bool {
+	client, base, err := e.Client(healthTimeout)
+	if err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, healthTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/health", nil)
+	if err != nil {
+		return false
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
