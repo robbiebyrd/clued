@@ -96,9 +96,16 @@ func (s *Server) watchTopics(ctx context.Context, req *mcp.CallToolRequest, topi
 		return errorResult(&service.Error{Kind: service.KindStorage, Message: err.Error()}), nil
 	}
 	epoch := s.opts.Hub.Epoch()
+	// Last right after Add is the position the stream is complete through
+	// whatever since was: since itself when the ring serves it, else (a gap)
+	// the hub's seq. The caller's own since is never trusted for next.
 	base := st.Last().Seq
-	if p.Since != nil && p.Since.Epoch == epoch {
-		base = p.Since.Seq
+	if sel.Scope == events.ScopeAccount && len(sel.Shared) > 0 {
+		// A call may run for minutes: recheck the shared projects as a
+		// long-lived subscription does, for the call's duration only.
+		rc, stop := context.WithCancel(ctx)
+		defer stop()
+		go eventstream.Recheck(rc, st, res, s.opts.Recheck)
 	}
 
 	out := []events.CloudEvent{}
@@ -123,6 +130,15 @@ collect:
 				continue
 			}
 			out = append(out, e)
+			if first, ok := overflowFirst(e); ok {
+				// Events from first_seq on were dropped from this call's
+				// queue but are in the ring: the next call replays them.
+				lastSeq = first - 1
+				break collect
+			}
+			if e.Type == events.TypeStreamRevoked {
+				break collect
+			}
 			if !strings.HasPrefix(e.Type, events.TypePrefix+events.TopicStream+".") {
 				lastSeq = e.Seq
 			}
@@ -143,6 +159,21 @@ collect:
 		"next":     events.Position{Epoch: epoch, Seq: base},
 		"timedOut": len(out) == 0,
 	}})
+}
+
+// overflowFirst is first_seq of a stream.gap with reason overflow.
+func overflowFirst(e events.CloudEvent) (int64, bool) {
+	if e.Type != events.TypeStreamGap {
+		return 0, false
+	}
+	var d struct {
+		Reason   string `json:"reason"`
+		FirstSeq int64  `json:"first_seq"`
+	}
+	if json.Unmarshal(e.Data, &d) != nil || d.Reason != events.GapOverflow || d.FirstSeq < 1 {
+		return 0, false
+	}
+	return d.FirstSeq, true
 }
 
 // requestOf builds the request a eventstream.Resolver reads its viewer from:

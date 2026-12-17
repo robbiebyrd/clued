@@ -58,6 +58,9 @@ type Options struct {
 	// principal) and the headers of the MCP request (req.Extra.Header,
 	// X-Clued-Project). Nil is eventstream.Default.
 	Resolver eventstream.Resolver
+	// Recheck is how often a topic call with shared projects asks Resolver
+	// again (eventstream.DefaultRecheck when zero).
+	Recheck time.Duration
 	// sessionPrefix, when set by Multi, starts every Streamable HTTP
 	// session id of this server so a session can be told apart from those
 	// of the other palaces.

@@ -1,8 +1,10 @@
 package mcpserver
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,7 +32,8 @@ func publishPlans(t *testing.T, hub events.Hub, route events.Route, n int) {
 	for range n {
 		e, err := events.Build(events.Spec{Type: typePlanCreated, Route: route, Subject: "p", At: time.Unix(0, 0), Data: map[string]any{"x": 1}})
 		if err != nil {
-			t.Fatal(err)
+			t.Error(err)
+			return
 		}
 		hub.Publish(e)
 	}
@@ -142,8 +145,72 @@ func TestWatchGapIsReturned(t *testing.T) {
 	if len(out.Events) != 1 || out.Events[0]["type"] != events.TypeStreamGap {
 		t.Fatalf("got %+v", out)
 	}
-	if out.Next["epoch"] != hub.Epoch() {
+	if out.Next["epoch"] != hub.Epoch() || out.Next["seq"] != float64(1) {
 		t.Errorf("next %+v", out.Next)
+	}
+}
+
+func TestWatchSinceAheadOfHubLosesNothing(t *testing.T) {
+	sess, hub := topicSession(t)
+	publishPlans(t, hub, events.Route{}, 2)
+	out := watchTopics(t, sess, map[string]any{"topics": []string{"plan"}, "since": hub.Epoch() + ":7", "timeoutSeconds": 2})
+	if len(out.Events) != 1 || out.Events[0]["type"] != events.TypeStreamGap || out.Next["seq"] != float64(2) {
+		t.Fatalf("got %+v", out)
+	}
+	publishPlans(t, hub, events.Route{}, 8)
+	again := watchTopics(t, sess, map[string]any{"topics": []string{"plan"}, "since": out.Next, "timeoutSeconds": 2})
+	if len(again.Events) != 8 {
+		t.Fatalf("lost events: got %d, want 8", len(again.Events))
+	}
+}
+
+func TestOverflowFirst(t *testing.T) {
+	gap := events.CloudEvent{Type: events.TypeStreamGap, Data: []byte(`{"reason":"overflow","first_seq":10,"last_seq":20}`)}
+	if n, ok := overflowFirst(gap); !ok || n != 10 {
+		t.Errorf("overflow: %d %v", n, ok)
+	}
+	gap.Data = []byte(`{"reason":"too_old","oldest_seq":4}`)
+	if _, ok := overflowFirst(gap); ok {
+		t.Error("too_old is not an overflow")
+	}
+}
+
+// revokable shares project "x" until revoked is set.
+type revokable struct{ revoked atomic.Bool }
+
+func (r *revokable) Viewer(*http.Request) (events.Viewer, error) {
+	return events.Viewer{Account: "acc", Project: "p", Namespace: "ns-p"}, nil
+}
+
+func (r *revokable) Shared(_ context.Context, projects []string) (map[string]string, error) {
+	if r.revoked.Load() {
+		return nil, eventstream.ErrForbidden
+	}
+	out := map[string]string{}
+	for _, p := range projects {
+		out[p] = "ns-" + p
+	}
+	return out, nil
+}
+
+func TestWatchRevokedShareEndsCall(t *testing.T) {
+	hub := events.NewHub(events.HubOptions{})
+	res := &revokable{}
+	sess, _, _ := connectWith(t, &Options{Hub: hub, Resolver: res, Recheck: 20 * time.Millisecond})
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		res.revoked.Store(true)
+	}()
+	start := time.Now()
+	out := watchTopics(t, sess, map[string]any{"topics": []string{"plan"}, "scope": "account", "projects": []string{"x"}, "timeoutSeconds": 30})
+	if len(out.Events) != 1 || out.Events[0]["type"] != events.TypeStreamRevoked || time.Since(start) > 10*time.Second {
+		t.Fatalf("got %+v after %v", out, time.Since(start))
+	}
+	// Nothing of the revoked project reaches a later call.
+	publishPlans(t, hub, events.Route{Account: "other", Namespace: "ns-x", Project: "x"}, 1)
+	after := watchTopics(t, sess, map[string]any{"topics": []string{"plan"}, "since": out.Next, "timeoutSeconds": 0.3})
+	if len(after.Events) != 0 {
+		t.Errorf("after revoke: %+v", after.Events)
 	}
 }
 
