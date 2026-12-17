@@ -219,6 +219,9 @@ func (s *Server) addTools() {
 func boolPtr(b bool) *bool { return &b }
 
 func (s *Server) watch(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	// A server shutting down ends the call (eventstream.WithShutdown).
+	ctx, cancel := eventstream.UntilShutdown(ctx)
+	defer cancel()
 	var p struct {
 		Kind           string   `json:"kind"`
 		IDs            []string `json:"ids"`

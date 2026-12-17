@@ -57,7 +57,9 @@ mind-palace server run --addr 0.0.0.0:8443 \
 ```
 
 `run` prints `clued server listening on https://0.0.0.0:8443` and serves until
-SIGINT or SIGTERM, when it drains in-flight requests for up to 10 s. Each flag
+SIGINT or SIGTERM, when it ends the open event streams (WebSockets, SSE,
+MCP `watch` calls; clients reconnect and resume) and drains other in-flight
+requests for up to 10 s. Each flag
 falls back to an environment variable, so a service unit or a container can
 be configured without arguments:
 

@@ -1608,8 +1608,9 @@ session"). Register it in Claude Code with
 
 ### 7.8 Limits, TLS and logging
 
-- Header read timeout 10 s, headers at most 1 MiB, shutdown grace 10 s,
-  TLS 1.2 or newer. The generated nginx front-end allows 16 MiB bodies and
+- Header read timeout 10 s, headers at most 1 MiB, shutdown grace 10 s
+  (for ordinary requests: the event streams, `/ws`, `GET /api/v1/events`,
+  `GET /mcp` and a `watch` call, are ended at once), TLS 1.2 or newer. The generated nginx front-end allows 16 MiB bodies and
   an hour-long proxy read timeout for streams.
 - Plain HTTP is served only on loopback (`localhost`, `127.0.0.0/8`,
   `::1`) or with `--behind-proxy` (`CLUED_SERVER_BEHIND_PROXY`); otherwise
