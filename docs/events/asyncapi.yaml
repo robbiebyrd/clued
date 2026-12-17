@@ -165,7 +165,7 @@ components:
     stream_gap:
       name: cloud.clued.stream.gap
       title: cloud.clued.stream.gap
-      summary: Events were missed; re-fetch state or resume from the last seq. overflow uses first_seq and last_seq, too_old uses oldest_seq.
+      summary: Events were missed; re-fetch state or resume from the last seq. overflow uses first_seq and last_seq; too_old, restart and invalid use oldest_seq; epoch is the hub's current epoch.
       contentType: application/cloudevents+json
       payload:
         $ref: '../../mind-palace/events/schemas/v1/stream.gap.json'
