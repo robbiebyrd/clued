@@ -186,6 +186,7 @@ func (a *App) close() {
 	if a.st != nil {
 		_ = a.st.Close()
 	}
+	a.closeForwarder()
 }
 
 // init loads config and opens the stores lazily, once.

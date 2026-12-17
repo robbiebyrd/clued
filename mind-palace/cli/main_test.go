@@ -14,13 +14,16 @@ import (
 // key; on a machine in remote mode, the plugin's config.json under the real
 // home would send every plan and story the tests create to the machine's
 // clued server. Tests that want a variable or a config set them with
-// t.Setenv and a config file of their own.
+// t.Setenv and a config file of their own. CLUED_PORT names a port no
+// daemon listens on, so a command in local mode never forwards its events
+// to the machine's real daemon on the default port.
 func TestMain(m *testing.M) {
 	for _, kv := range os.Environ() {
 		if name, _, _ := strings.Cut(kv, "="); strings.HasPrefix(name, "CLUED_") {
 			os.Unsetenv(name)
 		}
 	}
+	os.Setenv("CLUED_PORT", "1")
 	home, err := os.MkdirTemp("", "cli-test-home-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

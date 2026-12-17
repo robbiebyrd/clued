@@ -294,6 +294,8 @@ func (a *App) runCluedServer(ctx context.Context, o serverRunOptions) error {
 		return a.fail(&service.Error{Kind: service.KindBadRequest, Message: err.Error()})
 	}
 	logger := slog.New(slog.NewTextHandler(a.Stderr, nil))
+	// The server publishes to its own hub, never to a local daemon.
+	a.sess.noForward = true
 
 	sessionCfg := session.LoadConfig(o.SessionConfig)
 	// The server stores sessions itself. The session config is often this

@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -73,6 +74,13 @@ type sessionState struct {
 	// pub, when set before the store is opened, receives the session
 	// lifecycle events of what the store captures (the daemon's hub).
 	pub events.Publisher
+	// noForward keeps a command that publishes to a hub of its own
+	// (`server run`) from forwarding to the daemon.
+	noForward bool
+	// fwdMu guards fwd, the forwarder to the daemon's /publish, started on
+	// first use and flushed when the command exits (App.close).
+	fwdMu sync.Mutex
+	fwd   *events.HTTPPublisher
 }
 
 // sessionConfig loads the capture configuration once.
@@ -92,17 +100,49 @@ func (a *App) sessionStore(ctx context.Context) (session.Store, error) {
 		if err != nil {
 			return nil, err
 		}
-		a.sess.store = capturing(store, a.sessionConfig(), a.sess.pub)
+		a.sess.store = capturing(store, a.sessionConfig(), a.sessionPublisher(a.sessionConfig()))
 	}
 	return a.sess.store, nil
+}
+
+// sessionPublisher is the publisher capturing gives a store the command
+// opens: the hub the command set (the daemon's); in local mode, for every
+// other command but `server run`, a forwarder to the local daemon's
+// /publish, since those commands write to MongoDB directly; nothing in
+// remote mode, where the server publishes what it stores.
+func (a *App) sessionPublisher(cfg session.Config) events.Publisher {
+	if a.sess.pub != nil {
+		return a.sess.pub
+	}
+	if a.sess.noForward || cfg.Remote() {
+		return nil
+	}
+	a.sess.fwdMu.Lock()
+	defer a.sess.fwdMu.Unlock()
+	if a.sess.fwd == nil {
+		a.sess.fwd = events.NewHTTPPublisher(fmt.Sprintf("http://127.0.0.1:%d%s", cfg.Port, daemon.PathPublish), events.HTTPPublisherOptions{})
+	}
+	return a.sess.fwd
+}
+
+// closeForwarder flushes the forwarder, if one was started (at most 500 ms).
+func (a *App) closeForwarder() {
+	a.sess.fwdMu.Lock()
+	fwd := a.sess.fwd
+	a.sess.fwd = nil
+	a.sess.fwdMu.Unlock()
+	if fwd != nil {
+		_ = fwd.Close(context.Background())
+	}
 }
 
 // capturing wraps store with the config's redaction and exclusion
 // (redact.FromConfig); a pattern that does not compile is reported on the
 // log and skipped. With a publisher the store first gets the session
 // lifecycle decorator, inside the redaction, so the events carry the
-// redacted values; a nil publisher (the MCP tools and the other session
-// commands) skips it. The daemon passes its event hub.
+// redacted values; a nil publisher (remote mode) skips it. The daemon and
+// `server run` pass their event hub, the other commands
+// App.sessionPublisher's.
 func capturing(store session.Store, cfg session.Config, pub events.Publisher) session.Store {
 	wrapped, err := redact.FromConfig(sessionevents.Wrap(store, pub, sessionevents.Options{}), cfg)
 	if err != nil {
@@ -120,7 +160,7 @@ func (a *App) sessionTools() *sessionmcp.Tools {
 		if err != nil {
 			return nil, err
 		}
-		return capturing(store, cfg, nil), nil
+		return capturing(store, cfg, a.sessionPublisher(cfg)), nil
 	}
 	tools := sessionmcp.New(cfg, connect, session.AccountIDFor(cfg))
 	tools.ConfigPath = a.sess.configPath

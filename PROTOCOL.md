@@ -392,6 +392,7 @@ and exits 0.
 | `POST /event` | one JSON object, at most 16 MiB | `200` with body `ok`; `400` for invalid JSON or a non-object; `413` when oversized |
 | `POST /v1/logs`, `POST /v1/metrics` | an OTLP/HTTP export from Claude Code | as on the clued server (section 7.10), without authentication: events are stored under the daemon's account |
 | `GET /ws`, `GET /api/v1/events`, `POST /api/v1/events/ticket` | the open event protocol: loopback clients only, the bearer token from `<config dir>/events.token` or an event ticket | see "Daemon event socket (local mode)" in section 7.15 |
+| `POST /publish` | `{"events": [CloudEvent…]}` from a local writer, at most 1 MiB; loopback clients only, no token | `200` `{"published": n}`; see "Local writers" in section 7.15 |
 | anything else | | `404` |
 
 `POST /event` answers 200 even when the store rejected the write, because
@@ -2233,7 +2234,9 @@ the server's hub). A run whose lease finds no change publishes nothing.
 
 **`session` topic** (the `session.Store` decorator `session/sessionevents`, wired
 by `capturing` inside the redaction decorator, so the events carry redacted
-values; `server run` passes it the server's hub, the daemon passes none yet).
+values; `server run` passes it the server's hub, the daemon its own hub, and
+every other command in local mode a forwarder to the daemon's `POST /publish`,
+"Local writers" below; in remote mode the other commands pass none).
 Session events are routed by account (`Route.Account` from the write's account
 argument or the record's `account_id`; a write without one publishes nothing)
 and carry `cluedproject` when the session's project is known. Events are
@@ -2379,6 +2382,8 @@ its own HTTP listener. Plans and stories in local mode come from
 | Viewer | account: the daemon's account; project: `X-Clued-Project` or `?project=` (a ticket's own), empty when none is named, `forbidden` when it is not a valid slug; no namespace. Project scope with no project sees the events of sessions without one; account scope sees every event of the daemon (narrowed by `projects`); nothing is shared, so `projects` never needs access checks and no `stream.revoked` is sent |
 | `/ws` without a palace | service operations and the legacy `subscribe` answer `ok: false` with kind `unavailable`; `ping`, the legacy `unsubscribe` and topic mode work |
 | Shutdown | open event streams are ended when the daemon stops |
+| Local writers | the commands that write to MongoDB themselves in local mode (the stdio session MCP tools such as `remember`, `forget_memory` and `forget_session`, and the `session` commands; not the daemon, not `server run`) publish through `events.HTTPPublisher`: `Publish` enqueues (256 events; a full queue drops and counts) and never blocks, one goroutine posts `{"events": [CloudEvent…]}` bodies of at most 1 MiB to `http://127.0.0.1:<port>/publish` (2 s per post), and the command flushes it on exit for at most 500 ms. Failures are counted, never logged or returned: with no daemon running, nothing happens |
+| `POST /publish` | loopback clients only (`403` `forbidden`), any `Origin` refused with `403` (the rule of `/event`), no token. The whole body is checked before anything is published: each event's `type` must be in the catalogue under a session-derived topic, `cluedpayload` one of `full`, `preview`, `notice`, `data` present and at most 16 KiB, `cluedproject` empty or a valid slug, `cluedsession` empty or one path element; otherwise `400` `BadRequest`. Past 1 MiB `413` `too_large`; other methods `405`. The daemon builds the route itself (account: its own, whatever the writer claimed; project from `cluedproject`; session from `cluedsession`), recomputes `source`, `cluedtopic` and `dataschema`, ignores the posted `id`, `cluedseq` and `cluedepoch` (its hub stamps its own), stores nothing and answers `{"published": n}`. Served only when the daemon has its hub |
 | `events tail --daemon` | reads the token file and the daemon's `port` from the clued config (`--session-config`), connects to `ws://127.0.0.1:<port>/ws` (topics `*` unless `--topics`, account scope unless `--scope`) and prints one CloudEvent per line; after a drop it reconnects with `since` set to the last event printed (section 9) |
 
 ## 8. The remote client
