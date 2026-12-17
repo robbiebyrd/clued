@@ -209,10 +209,13 @@ build.
 `mind-palace session daemon` listens on a Unix socket in the owner-only
 config folder (`~/.claude/plugins/data/clued/daemon.sock`, `socketPath`) and
 on `127.0.0.1:<port>` (default 8085). Capture data (hook events, the events
-local commands forward) goes to the socket only, so no other user of the
-machine can receive it by binding the port while the daemon is down; the
-port serves Claude Code's OTLP export, the [live events](#live-events) and
-the health probe. Windows has no socket and uses the port for everything.
+local commands forward) and `events tail --daemon` go to the socket only,
+so no other user of the machine can receive them by binding the port while
+the daemon is down; the port serves Claude Code's OTLP export, the
+[live events](#live-events) for editors and browsers, and the health probe.
+A lock next to the socket keeps one daemon per user, and the port is
+optional: when another process holds it, the daemon still captures over
+the socket. Windows has no socket and uses the port for everything.
 
 - `POST /event` (socket) stores a hook event. The first event for a session starts a
   tailer on its transcript (`transcript_path`) and watchers on its subagent
@@ -437,7 +440,7 @@ clued keeps its own memory of the work, written as clued's own code (see
 | `mongoUrl` | `mongodb://localhost:27018` | `CLUED_MONGO_URL` | MongoDB connection string (`/clued-setup` writes `27017` for a local install, `27018` for Docker) |
 | `dbName` | `claude_sessions` | `CLUED_DB_NAME` | Database name |
 | `port` | `8085` | `CLUED_PORT` | Daemon HTTP port (OTLP, live events, health; capture data only on Windows) |
-| `socketPath` | `daemon.sock` next to the config file | `CLUED_SOCKET_PATH` | The daemon's Unix socket, where hooks and local commands send capture data; an absolute path or `~/…` in a folder of its own (the daemon makes it `0700`); ignored on Windows |
+| `socketPath` | `daemon.sock` next to the config file | `CLUED_SOCKET_PATH` | The daemon's Unix socket, where hooks and local commands send capture data; an absolute path or `~/…` (a relative one is ignored) in a folder of its own that only you can open (`chmod 700`; the daemon tightens only the default config folder and refuses any other wider folder); ignored on Windows |
 | `projectsDir` | `~/.claude/projects` | `CLUED_PROJECTS_DIR` | Where Claude Code keeps transcripts; the daemon only tails files under it |
 | `fileHistoryDir` | `~/.claude/file-history` | `CLUED_FILE_HISTORY_DIR` | Claude Code's file-history backups |
 | `disabledEnrichers` | `[]` | | Enricher names to skip |
@@ -643,13 +646,32 @@ The socket is checked before the daemon listens, and it refuses to start
   103 on macOS), which happens with a very long home directory: set
   `socketPath` in `config.json` (or `CLUED_SOCKET_PATH`) to a shorter path
   in a folder of its own, such as `~/.clued/daemon.sock`;
+- the folder of a custom `socketPath` lets other users in (mode wider than
+  `0700`): the daemon never changes a folder other than its own config
+  folder; `chmod 700` it, or remove `socketPath`;
 - the path is a symlink, a file that is not a socket, or a socket or folder
   another user owns: remove it after checking what it is.
 
-A socket left by a daemon that died is replaced on the next start. When
-another process holds the port, the daemon cannot start (`already
-running`) and events wait in the write-ahead log; nothing is sent to that
-process. Check who holds it with `lsof -iTCP:8085 -sTCP:LISTEN`.
+`clued daemon already running (another clued daemon holds …/daemon.lock)`
+means a daemon of yours is running already. A socket left by a daemon
+that died is replaced on the next start.
+
+When another process holds the daemon's port, capture goes on over the
+socket; `scripts/clued context daemon-status` then says `port 8085
+unavailable, held by another process`, and Claude Code's OTLP export and
+the editors' live events are off until it lets go. Check who holds it with
+`lsof -iTCP:8085 -sTCP:LISTEN`.
+
+**Claude Code's telemetry still uses the port.** If you point Claude Code's
+OpenTelemetry export at the daemon (`OTEL_EXPORTER_OTLP_ENDPOINT=
+http://127.0.0.1:8085`, [docs/server.md](docs/server.md)), it goes over TCP:
+Claude Code cannot use the socket and does not check who answers. While the
+daemon is down, or another process holds the port, that process receives
+the export: per-request costs, token counts, models, tool names and
+durations, and prompt text and tool parameters too when
+`OTEL_LOG_USER_PROMPTS=1` or `OTEL_LOG_TOOL_DETAILS=1` is set. On a machine
+other people log into, leave those two unset, or the export off, in local
+mode.
 
 ## Live events
 

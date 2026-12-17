@@ -873,7 +873,13 @@ Docker stack's private CA, Claude Code (a Node program) also needs
 `NODE_EXTRA_CA_CERTS=~/.clued-server/tls/ca.pem`: `server trust` puts the
 CA in the system store, which Node does not read by default. In local mode
 the daemon serves the same routes without a token:
-`OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:8085` and no headers.
+`OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:8085` and no headers. That
+export goes over TCP (Claude Code cannot use the daemon's Unix socket and
+does not authenticate the receiver): while the daemon is down, or another
+process holds port 8085, that process receives it, prompt text and tool
+parameters included when `OTEL_LOG_USER_PROMPTS=1` or
+`OTEL_LOG_TOOL_DETAILS=1` are set. On a machine shared with other users,
+leave those unset (or the export off) in local mode (PROTOCOL.md 7.10).
 
 Only events of sessions the server (or daemon) already captured are kept,
 with an allow-list of attributes: prompt text, tool input, error output and
