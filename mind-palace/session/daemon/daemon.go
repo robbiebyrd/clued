@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/service"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/backfill"
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 	"github.com/robbiebyrd/clued/mind-palace/session/enrich"
 	"github.com/robbiebyrd/clued/mind-palace/session/ingest"
 	"github.com/robbiebyrd/clued/mind-palace/session/modeltrack"
@@ -88,14 +90,20 @@ type Options struct {
 	// ends.
 	Warm         func(ctx context.Context, root string)
 	WarmInterval time.Duration
-	// Socket, when set, is the Unix socket local clients write to
-	// (<config dir>/daemon.sock, daemonsock): Run listens on it besides the
-	// TCP address and serves the capture routes there (GET /health, POST
-	// /event, POST PathPublish), which the TCP address then refuses (403),
-	// so no capture data ever goes to a port another local user could have
-	// bound while the daemon was down. Empty (Windows) serves everything on
-	// TCP.
+	// Socket, when set, is the Unix socket local clients use
+	// (<config dir>/daemon.sock, daemonsock): Run listens on it first
+	// (openSocket) and serves there the capture routes (GET /health, POST
+	// /event, POST PathPublish) and the event routes, while the TCP address
+	// refuses the capture routes (403), so no capture data ever goes to a
+	// port another local user could have bound while the daemon was down.
+	// The TCP address is then optional: held by another process, the
+	// daemon warns and serves the socket alone. Empty (Windows) serves
+	// everything on TCP, which is then required.
 	Socket string
+	// SocketFolder is the folder Run may create and tighten to 0700 for the
+	// socket (the config folder); a socket elsewhere needs an owner-only
+	// folder of the user's as it is.
+	SocketFolder string
 }
 
 // Daemon ingests hook events and session files into a session.Store. The
@@ -129,6 +137,9 @@ type Daemon struct {
 	checkers      int
 	ended         []string     // the sessions that ended last, oldest first
 	events        *eventSocket // nil without Options.Events
+	// tcpState is what GET /health reports in daemonsock.TCPHeader once Run
+	// has tried the TCP address; empty before.
+	tcpState atomic.Value // string
 }
 
 // New builds a Daemon. With Options.Events it makes the event token file
@@ -190,9 +201,11 @@ func New(opts Options) *Daemon {
 func (d *Daemon) Handler() http.Handler { return d.handler(false) }
 
 // SocketHandler serves the daemon's Unix socket (Options.Socket): GET
-// /health, POST /event and, with Options.Events, POST PathPublish. Only
-// this user can open the socket, so the publish token it still requires is
-// defence in depth. Every other route is 404.
+// /health, POST /event and, with Options.Events, POST PathPublish and the
+// event routes (PathWS, PathEvents, PathTicket), so the daemon's own
+// clients never send a token to the TCP port. Only this user can open the
+// socket, so the tokens it still requires are defence in depth. OTLP and
+// every other route are 404.
 func (d *Daemon) SocketHandler() http.Handler { return d.handler(true) }
 
 func (d *Daemon) handler(socket bool) http.Handler {
@@ -203,8 +216,8 @@ func (d *Daemon) handler(socket bool) http.Handler {
 		Account: func(*http.Request) (string, bool) { return accountID, true },
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !socket && d.events != nil && isEventPath(r.URL.Path) {
-			d.events.ServeHTTP(w, r)
+		if d.events != nil && isEventPath(r.URL.Path) {
+			d.events.serve(w, r, socket)
 			return
 		}
 		// Browsers always send Origin on cross-origin POSTs; the hook's curl never does.
@@ -215,6 +228,9 @@ func (d *Daemon) handler(socket bool) http.Handler {
 		capture := r.URL.Path == "/event" || (r.URL.Path == PathPublish && d.events != nil)
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/health":
+			if state, _ := d.tcpState.Load().(string); state != "" {
+				w.Header().Set(daemonsock.TCPHeader, state)
+			}
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte("ok"))
 		case capture && !socket && d.opts.Socket != "":
@@ -472,33 +488,47 @@ func (d *Daemon) shutdown() {
 }
 
 // Run serves until ctx ends: it flushes the WAL (now and periodically), runs
-// the enrichment loop and the HTTP server, then stops everything it started.
-// It returns an error wrapping ErrAddrInUse when addr is already bound (or
-// the socket answers: another daemon serves), and an error before
-// listening when Options.Events is set and its token file could not be
-// made ready. With Options.Socket it listens there too, after addr (whose
-// bind keeps a second daemon from touching the first one's socket); a
-// socket that cannot be made ready (listenSocket) is an error and nothing
-// is served.
+// the enrichment loop and the HTTP servers, then stops everything it
+// started. It returns an error before listening when Options.Events is set
+// and its token file could not be made ready.
+//
+// With Options.Socket the socket comes first (openSocket): its one-daemon
+// lock makes a second daemon return an error wrapping ErrAddrInUse, and a
+// socket that cannot be made ready is an error with nothing served. Then
+// addr: when another process holds it, the daemon logs a warning, reports
+// TCPUnavailable on GET /health and serves the socket alone, so a process
+// squatting the port never stops capture. Without a socket, addr already
+// bound is ErrAddrInUse.
 func (d *Daemon) Run(ctx context.Context, addr string) error {
 	if d.events != nil && d.events.tokenErr != nil {
 		return d.events.tokenErr
 	}
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		if errors.Is(err, syscall.EADDRINUSE) {
-			return fmt.Errorf("%w: %s", ErrAddrInUse, addr)
-		}
-		return err
-	}
 	var sockLn net.Listener
 	if d.opts.Socket != "" {
-		if sockLn, err = d.listenSocket(d.opts.Socket); err != nil {
-			ln.Close()
+		var lock *os.File
+		var err error
+		if sockLn, lock, err = d.openSocket(d.opts.Socket); err != nil {
 			return err
 		}
+		// Released after the listener is closed (deferred calls run last
+		// in, first out; the servers' shutdown closes the listener).
+		defer lock.Close()
 	}
-	// Listening first means a second daemon never replays the WAL the first owns.
+	ln, err := net.Listen("tcp", addr)
+	switch {
+	case err == nil:
+		d.tcpState.Store(daemonsock.TCPListening)
+	case sockLn != nil:
+		d.tcpState.Store(daemonsock.TCPUnavailable)
+		d.log.Warn("the daemon's TCP address is not available (another process may hold it): capture continues on the socket; Claude Code's OTLP export and the editors' event routes are off", "addr", addr, "socket", d.opts.Socket, "err", err)
+		ln = nil
+	case errors.Is(err, syscall.EADDRINUSE):
+		return fmt.Errorf("%w: %s", ErrAddrInUse, addr)
+	default:
+		return err
+	}
+	// Listening first (the lock, or the port without a socket) means a
+	// second daemon never replays the WAL the first owns.
 	d.flushWAL(ctx)
 
 	var loops sync.WaitGroup
@@ -535,10 +565,15 @@ func (d *Daemon) Run(ctx context.Context, addr string) error {
 		srv.RegisterOnShutdown(d.events.end)
 	}
 	serveErr := make(chan error, 2)
-	go func() { serveErr <- srv.Serve(ln) }()
+	if ln != nil {
+		go func() { serveErr <- srv.Serve(ln) }()
+	}
 	var sockSrv *http.Server
 	if sockLn != nil {
 		sockSrv = &http.Server{Handler: d.SocketHandler(), ReadHeaderTimeout: readHeaderTimeout}
+		if d.events != nil {
+			sockSrv.RegisterOnShutdown(d.events.end)
+		}
 		go func() { serveErr <- sockSrv.Serve(sockLn) }()
 	}
 

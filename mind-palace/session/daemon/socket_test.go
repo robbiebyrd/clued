@@ -6,11 +6,15 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -54,6 +58,7 @@ func socketDaemon(t *testing.T) (*Daemon, Options, string) {
 	opts.Events = hub
 	opts.EventsTokenPath = filepath.Join(tmp, "conf", EventsTokenFile)
 	opts.Socket = filepath.Join(socktest.Dir(t), "data", daemonsock.FileName)
+	opts.SocketFolder = filepath.Dir(opts.Socket)
 	return New(opts), opts, opts.Socket
 }
 
@@ -109,9 +114,25 @@ func TestRunServesCaptureOnTheSocketOnly(t *testing.T) {
 	if code, body := doReq(t, sc, http.MethodPost, "http://daemon"+PathPublish, forwarded(t, "cloud.clued.memory.saved"), bearer); code != http.StatusOK || !strings.Contains(body, `"published": 1`) {
 		t.Errorf("POST /publish on the socket = %d %s", code, body)
 	}
-	// The event routes stay on TCP.
-	if code, _ := doReq(t, sc, http.MethodGet, "http://daemon"+PathWS, "", nil); code != http.StatusNotFound {
-		t.Errorf("GET /ws on the socket = %d, want 404", code)
+	// The event routes are served on the socket too, with the same token
+	// rules, so the daemon's own clients never send a token to TCP.
+	if code, _ := doReq(t, sc, http.MethodGet, "http://daemon"+PathWS, "", nil); code != http.StatusUnauthorized {
+		t.Errorf("GET /ws on the socket without a token = %d, want 401", code)
+	}
+	tok, err := os.ReadFile(opts.EventsTokenPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream := http.Header{"Authorization": {"Bearer " + strings.TrimSpace(string(tok))}, projectHeader: {repoProject}}
+	if code, body := doReq(t, sc, http.MethodPost, "http://daemon"+PathTicket, "", stream); code != http.StatusOK || !strings.Contains(body, `"ticket"`) {
+		t.Errorf("ticket mint on the socket = %d %s", code, body)
+	}
+	// OTLP stays on TCP.
+	if code, _ := doReq(t, sc, http.MethodPost, "http://daemon/v1/logs", "{}", nil); code != http.StatusNotFound {
+		t.Errorf("POST /v1/logs on the socket = %d, want 404", code)
+	}
+	if ok, tcp := (daemonsock.Endpoint{Socket: sock}).Health(context.Background()); !ok || tcp != daemonsock.TCPListening {
+		t.Errorf("socket health = %v %q, want the TCP port listening", ok, tcp)
 	}
 
 	eventually(t, "the socket event stored", func() bool {
@@ -136,7 +157,8 @@ func TestRunServesCaptureOnTheSocketOnly(t *testing.T) {
 	}
 }
 
-// A socket folder that grants others anything is tightened to 0700.
+// The config folder (SocketFolder) is tightened to 0700 when it grants
+// others anything.
 func TestRunTightensTheSocketFolder(t *testing.T) {
 	d, _, sock := socketDaemon(t)
 	if err := os.MkdirAll(filepath.Dir(sock), 0o755); err != nil {
@@ -314,5 +336,146 @@ func TestHandlerKeepsCaptureOnTCPWithoutASocket(t *testing.T) {
 	f := newFixture(t)
 	if code, body := f.post(t, `{"session_id":"tcp-only"}`); code != http.StatusOK {
 		t.Errorf("POST /event = %d %s", code, body)
+	}
+}
+
+// Any other folder is never changed: wider than 0700, it is refused.
+func TestRunRefusesAWideCustomSocketFolder(t *testing.T) {
+	d, _, sock := socketDaemon(t)
+	d.opts.SocketFolder = filepath.Join(filepath.Dir(sock), "elsewhere")
+	if err := os.MkdirAll(filepath.Dir(sock), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Dir(sock), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runRefused(t, d, "lets other users in")
+	info, err := os.Stat(filepath.Dir(sock))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o755 {
+		t.Errorf("the folder's mode changed to %#o", info.Mode().Perm())
+	}
+}
+
+// A custom folder that is owner-only already is used as it is, and one
+// that is missing is created 0700.
+func TestRunUsesAnOwnerOnlyCustomSocketFolder(t *testing.T) {
+	d, _, sock := socketDaemon(t)
+	d.opts.SocketFolder = ""
+	addr := freeAddr(t)
+	cancel, done := startRun(t, d, addr)
+	waitSocket(t, sock)
+	if info, err := os.Stat(filepath.Dir(sock)); err != nil || info.Mode().Perm() != 0o700 {
+		t.Errorf("folder = %v %v", info, err)
+	}
+	cancel()
+	<-done
+}
+
+// A process squatting the TCP port does not stop capture: the daemon
+// serves its socket, reports the port unavailable, and the squatter
+// receives nothing.
+func TestRunKeepsCaptureWhenThePortIsTaken(t *testing.T) {
+	d, _, sock := socketDaemon(t)
+	logs := &syncBuffer{}
+	d.log = slog.New(slog.NewTextHandler(logs, nil))
+	var hits atomic.Int32
+	squatter := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1) }))
+	defer squatter.Close()
+	addr := squatter.Listener.Addr().String()
+	cancel, done := startRun(t, d, addr)
+	waitSocket(t, sock)
+	if ok, tcp := (daemonsock.Endpoint{Socket: sock}).Health(context.Background()); !ok || tcp != daemonsock.TCPUnavailable {
+		t.Errorf("health = %v %q, want the port unavailable", ok, tcp)
+	}
+	if code, body := doReq(t, socketClient(sock), http.MethodPost, "http://daemon/event", `{"session_id":"squatted"}`, nil); code != http.StatusOK {
+		t.Fatalf("POST /event on the socket = %d %s", code, body)
+	}
+	eventually(t, "the event stored", func() bool {
+		evs, _ := d.opts.Store.Unenriched(context.Background(), "hook_events", "none", 10)
+		return len(evs) == 1
+	})
+	if !strings.Contains(logs.String(), "capture continues on the socket") {
+		t.Errorf("no warning logged:\n%s", logs.String())
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if n := hits.Load(); n != 0 {
+		t.Errorf("the squatter received %d requests", n)
+	}
+}
+
+// A second daemon on the same socket is kept out by the lock, and leaves
+// the first one's socket alone.
+func TestRunRefusesASecondDaemon(t *testing.T) {
+	d, opts, sock := socketDaemon(t)
+	cancel, done := startRun(t, d, freeAddr(t))
+	defer func() { cancel(); <-done }()
+	waitSocket(t, sock)
+	second := New(opts)
+	err := runRefused(t, second, "another clued daemon holds "+filepath.Join(filepath.Dir(sock), LockFile))
+	if !errors.Is(err, ErrAddrInUse) {
+		t.Errorf("Run = %v, want ErrAddrInUse", err)
+	}
+	if !(daemonsock.Endpoint{Socket: sock}).Healthy(context.Background()) {
+		t.Error("the first daemon's socket stopped answering")
+	}
+}
+
+// The lock is released when its holder closes it (or dies), and taken by
+// one opener at a time.
+func TestLockDaemon(t *testing.T) {
+	path := filepath.Join(socktest.Dir(t), LockFile)
+	first, err := lockDaemon(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lockDaemon(path); !errors.Is(err, ErrAddrInUse) {
+		t.Errorf("second lock = %v, want ErrAddrInUse", err)
+	}
+	first.Close()
+	again, err := lockDaemon(path)
+	if err != nil {
+		t.Fatalf("lock after release: %v", err)
+	}
+	again.Close()
+	if info, err := os.Lstat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("lock file = %v %v", info, err)
+	}
+	// Never through a symlink.
+	link := filepath.Join(filepath.Dir(path), "link.lock")
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := lockDaemon(link); err == nil {
+		f.Close()
+		t.Error("the lock was taken through a symlink")
+	}
+}
+
+// The socket is created 0600 by the bind itself (umask 077), with no wider
+// moment before the chmod, and the umask is put back.
+func TestBindPrivate(t *testing.T) {
+	old := syscall.Umask(0o022)
+	defer syscall.Umask(old)
+	path := filepath.Join(socktest.Dir(t), daemonsock.FileName)
+	ln, err := bindPrivate(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm&0o077 != 0 {
+		t.Errorf("socket created %#o, want no group or other bits", perm)
+	}
+	if now := syscall.Umask(0o022); now != 0o022 {
+		t.Errorf("umask left at %#o", now)
 	}
 }

@@ -26,6 +26,18 @@ const FileName = "daemon.sock"
 // request goes to the socket whatever it says.
 const SocketHost = "daemon"
 
+// TCPHeader is the header of the daemon's GET /health answer that says
+// whether its TCP port is served: "listening", or "unavailable" when
+// another process holds it (capture goes on over the socket; Claude Code's
+// OTLP export and the editors' event routes are off).
+const TCPHeader = "X-Clued-Tcp"
+
+// The values of TCPHeader.
+const (
+	TCPListening   = "listening"
+	TCPUnavailable = "unavailable"
+)
+
 // ErrDown means the daemon is not running: its socket file is missing (or
 // nothing answers on it).
 var ErrDown = errors.New("the clued daemon is not running")
@@ -82,23 +94,25 @@ func (e Endpoint) Client(timeout time.Duration) (*http.Client, string, error) {
 	return &http.Client{Timeout: timeout, Transport: Transport(e.Socket)}, "http://" + SocketHost, nil
 }
 
-// Transport dials the socket at path for every request, whatever the URL's
-// host, after CheckSocket: a missing socket is ErrDown, and a symlink, a
-// file that is not a socket or one that is not the user's is never
-// dialled. Connections are not kept: each post stands alone, and a daemon
-// that restarts is reached on its new socket.
-func Transport(path string) *http.Transport {
-	return &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			if err := CheckSocket(path); err != nil {
-				return nil, err
-			}
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", path)
-		},
-		DisableKeepAlives: true,
-		Proxy:             nil,
+// Dial returns a dial function that connects to the socket at path,
+// whatever network and address it is asked for, after CheckSocket: a
+// missing socket is ErrDown, and a symlink, a file that is not a socket or
+// one that is not the user's is never dialled.
+func Dial(path string) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return func(ctx context.Context, _, _ string) (net.Conn, error) {
+		if err := CheckSocket(path); err != nil {
+			return nil, err
+		}
+		var d net.Dialer
+		return d.DialContext(ctx, "unix", path)
 	}
+}
+
+// Transport dials the socket at path for every request, whatever the URL's
+// host (Dial). Connections are not kept: each post stands alone, and a
+// daemon that restarts is reached on its new socket.
+func Transport(path string) *http.Transport {
+	return &http.Transport{DialContext: Dial(path), DisableKeepAlives: true}
 }
 
 // CheckSocket reports whether the file at path may be the daemon's
@@ -128,20 +142,27 @@ const healthTimeout = time.Second
 // within one second, over the same transport capture data takes (the
 // socket where one is used).
 func (e Endpoint) Healthy(ctx context.Context) bool {
+	ok, _ := e.Health(ctx)
+	return ok
+}
+
+// Health is Healthy and the daemon's TCP state (TCPHeader: TCPListening,
+// TCPUnavailable, or "" from a daemon that does not say).
+func (e Endpoint) Health(ctx context.Context) (ok bool, tcp string) {
 	client, base, err := e.Client(healthTimeout)
 	if err != nil {
-		return false
+		return false, ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, healthTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/health", nil)
 	if err != nil {
-		return false
+		return false, ""
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return false
+		return false, ""
 	}
 	_ = resp.Body.Close()
-	return resp.StatusCode == http.StatusOK
+	return resp.StatusCode == http.StatusOK, resp.Header.Get(TCPHeader)
 }

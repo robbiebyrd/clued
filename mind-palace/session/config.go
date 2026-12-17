@@ -27,7 +27,8 @@ type Config struct {
 	// SocketPath is the daemon's Unix socket, where local clients (the
 	// hooks, `hook status`, the prime snapshot, the /publish forwarder)
 	// send capture data: <config dir>/daemon.sock unless the file's
-	// socketPath or CLUED_SOCKET_PATH names another (made absolute). It is
+	// socketPath or CLUED_SOCKET_PATH names another (absolute or ~/…; a
+	// relative one is ignored). It is
 	// always empty on Windows, where the daemon's TCP port is used
 	// (daemonsock.Supported).
 	SocketPath string `json:"socketPath,omitempty"`
@@ -354,20 +355,26 @@ func LoadConfig(path string) Config {
 }
 
 // socketPath is the daemon socket of a config file at configPath: the
-// configured path (a leading ~/ expanded, made absolute) or daemon.sock
-// next to the file; none on Windows.
+// configured path (absolute, or ~/ expanded) or daemon.sock next to the
+// file; none on Windows. A relative configured path would resolve against
+// each process's own directory (the hooks run in the project), so it is
+// ignored with a warning and the default is used, as the hooks do.
 func socketPath(configured, configPath string) string {
 	if !daemonsock.Supported() {
 		return ""
 	}
 	p := expandHome(configured)
+	if p != "" && !filepath.IsAbs(p) {
+		log.Printf("clued: ignoring socketPath %q: not an absolute path or ~/…; using the default", configured)
+		p = ""
+	}
 	if p == "" {
 		p = filepath.Join(filepath.Dir(configPath), daemonsock.FileName)
+		if abs, err := filepath.Abs(p); err == nil {
+			p = abs
+		}
 	}
-	if abs, err := filepath.Abs(p); err == nil {
-		p = abs
-	}
-	return p
+	return filepath.Clean(p)
 }
 
 // DaemonEndpoint is where local clients reach the daemon: its socket, or

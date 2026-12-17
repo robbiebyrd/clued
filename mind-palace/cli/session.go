@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -855,6 +856,9 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 				Events:          hub,
 				EventsTokenPath: eventsTokenPath(cfg),
 				Socket:          cfg.SocketPath,
+				// The config folder is clued's own: the daemon may make it
+				// owner-only for the socket. Any other folder must be already.
+				SocketFolder: configFolder(a.sess.configPath),
 			})
 			// daemon.Run does not report the address it bound, so the configured one is printed.
 			if cfg.SocketPath != "" {
@@ -865,7 +869,12 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 			err = d.Run(ctx, addr)
 			switch {
 			case errors.Is(err, daemon.ErrAddrInUse):
-				fmt.Fprintf(a.Stderr, "clued daemon already running on %s\n", addr)
+				if cfg.SocketPath != "" {
+					// The lock or the socket: another daemon of this user's.
+					fmt.Fprintf(a.Stderr, "clued daemon already running (%s)\n", strings.TrimPrefix(err.Error(), daemon.ErrAddrInUse.Error()+": "))
+				} else {
+					fmt.Fprintf(a.Stderr, "clued daemon already running on %s\n", addr)
+				}
 				return nil
 			case err != nil:
 				return a.sessionFail(err)
@@ -875,6 +884,15 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 	}
 	c.Flags().StringVar(&addr, "addr", "", "listen address (default 127.0.0.1:<port from the clued config>)")
 	return c
+}
+
+// configFolder is the folder of the config file at path (the default
+// config's when path is empty), absolute.
+func configFolder(path string) string {
+	if path == "" {
+		path = session.DefaultConfigPath()
+	}
+	return filepath.Dir(absPath(path))
 }
 
 // daemonWarm is the daemon's cache warming: it collects the stale parts of

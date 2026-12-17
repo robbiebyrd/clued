@@ -211,6 +211,13 @@ func TestLoadConfigSocketPath(t *testing.T) {
 	if got := LoadConfig(p).SocketPath; got != "/env/d.sock" {
 		t.Errorf("env SocketPath = %s", got)
 	}
+	// A relative path would resolve against each process's directory (the
+	// hooks run in the project): it is ignored for the default, as the
+	// hooks do.
+	t.Setenv("CLUED_SOCKET_PATH", "run/d.sock")
+	if got, want := LoadConfig(p).SocketPath, filepath.Join(dir, "daemon.sock"); got != want {
+		t.Errorf("relative SocketPath = %s, want the default %s", got, want)
+	}
 }
 
 func TestDefaultConfigPath(t *testing.T) {
