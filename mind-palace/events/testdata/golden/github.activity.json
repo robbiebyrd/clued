@@ -1,0 +1,27 @@
+{
+  "specversion": "1.0",
+  "id": "7f3c9a1e-48213",
+  "source": "/projects/github.com__robbiebyrd__clued",
+  "type": "cloud.clued.github.activity",
+  "subject": "gh_1234",
+  "time": "2026-12-17T15:43:04.120Z",
+  "datacontenttype": "application/json",
+  "dataschema": "https://clued.cloud/schemas/events/v1/github.activity.json",
+  "cluedseq": 48213,
+  "cluedepoch": "7f3c9a1e",
+  "cluedtopic": "github",
+  "cluedproject": "github.com__robbiebyrd__clued",
+  "cluedpayload": "full",
+  "data": {
+    "kind": "push",
+    "delivery": "b1f6e0a2-0000-4000-8000-000000000000",
+    "worktree": "gh_1234",
+    "repo": "robbiebyrd/clued",
+    "ref": "main",
+    "commit": "1111111111111111111111111111111111111111",
+    "before": "2222222222222222222222222222222222222222",
+    "commits": 3,
+    "forced": false,
+    "actor": "robbiebyrd"
+  }
+}

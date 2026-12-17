@@ -52,6 +52,16 @@ channels:
         $ref: '#/components/messages/session_model_changed'
       session_deleted:
         $ref: '#/components/messages/session_deleted'
+      code_committed:
+        $ref: '#/components/messages/code_committed'
+      code_worktree_updated:
+        $ref: '#/components/messages/code_worktree_updated'
+      code_worktree_removed:
+        $ref: '#/components/messages/code_worktree_removed'
+      code_ref_removed:
+        $ref: '#/components/messages/code_ref_removed'
+      github_activity:
+        $ref: '#/components/messages/github_activity'
       graph_index_started:
         $ref: '#/components/messages/graph_index_started'
       graph_index_progress:
@@ -139,6 +149,41 @@ components:
       contentType: application/cloudevents+json
       payload:
         $ref: '../../mind-palace/events/schemas/v1/template.deleted.json'
+    code_committed:
+      name: cloud.clued.code.committed
+      title: cloud.clued.code.committed
+      summary: A change set was committed; client worktrees are private to their owner and list up to 100 paths, GitHub-backed ones are shared with counts only.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/code.committed.json'
+    code_worktree_updated:
+      name: cloud.clued.code.worktree_updated
+      title: cloud.clued.code.worktree_updated
+      summary: A worktree was created or its metadata updated.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/code.worktree_updated.json'
+    code_worktree_removed:
+      name: cloud.clued.code.worktree_removed
+      title: cloud.clued.code.worktree_removed
+      summary: A worktree was removed.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/code.worktree_removed.json'
+    code_ref_removed:
+      name: cloud.clued.code.ref_removed
+      title: cloud.clued.code.ref_removed
+      summary: A ref was dropped from a worktree.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/code.ref_removed.json'
+    github_activity:
+      name: cloud.clued.github.activity
+      title: cloud.clued.github.activity
+      summary: One entry of the GitHub activity log; data.kind is the entry's kind.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/github.activity.json'
     session_started:
       name: cloud.clued.session.started
       title: cloud.clued.session.started

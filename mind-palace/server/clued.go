@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/code"
+	"github.com/robbiebyrd/clued/mind-palace/code/codeevents"
 	"github.com/robbiebyrd/clued/mind-palace/config"
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/model"
@@ -331,7 +332,20 @@ func NewClued(opts CluedOptions) *Clued {
 	protected.HandleFunc(codeapi.Pattern, codeapi.NotFound)
 	if opts.Code != nil {
 		codeOpts := codeapi.Options{
-			Open: opts.Code,
+			// Every store the transport opens publishes its writes to the
+			// hub. The slug is the request's own project when the open runs
+			// in a codeapi request, else (graph, indexer) the key.
+			Open: func(ctx context.Context, key string) (code.Store, error) {
+				st, err := opts.Code(ctx, key)
+				if err != nil {
+					return nil, err
+				}
+				slug := codeapi.Project(ctx)
+				if slug == "" {
+					slug = key
+				}
+				return codeevents.Wrap(st, c.hub, events.Route{Namespace: key, Project: slug}), nil
+			},
 			Namespace: func(ctx context.Context, project string) (string, error) {
 				p, ok := auth.FromContext(ctx)
 				if !ok {
