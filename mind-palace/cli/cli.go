@@ -53,6 +53,7 @@ var exitCodes = map[string]int{
 	service.KindUnknownCriterion:    13,
 	service.KindLinkedStory:         14,
 	service.KindBlockedByDependency: 15,
+	service.KindUnknownCheckbox:     16,
 }
 
 // ExitCode maps an error to a process exit code.
