@@ -166,3 +166,31 @@ func TestEveryRegisteredHookHasType(t *testing.T) {
 		}
 	}
 }
+
+func TestOversizeToolNameStaysBounded(t *testing.T) {
+	r := newRig(t)
+	r.upsert(t, orig)
+	big := strings.Repeat("n", 20<<10)
+	r.hook(t, hookEv("PreToolUse", map[string]any{
+		"tool_name": big, "tool_use_id": big, "tool_input": map[string]any{"c": big},
+		"created_at": map[string]any{"x": big},
+	}))
+	e := r.rec.all()[0]
+	if len(e.Data) > events.MaxFullBytes || e.Payload != events.TierPreview {
+		t.Fatalf("tier %s, %d bytes", e.Payload, len(e.Data))
+	}
+	d := data(t, e)
+	if n, _ := d["tool_name"].(string); len([]rune(n)) > 256 {
+		t.Errorf("tool_name %d runes", len([]rune(n)))
+	}
+	r.rec.validateAll(t)
+}
+
+func TestPreviewExcerptEmptyWithoutInput(t *testing.T) {
+	r := newRig(t)
+	r.upsert(t, orig)
+	r.hook(t, hookEv("Notification", map[string]any{"message": strings.Repeat("m", 20<<10)}))
+	if ex := data(t, r.rec.all()[0])["excerpt"]; ex != "" {
+		t.Errorf("excerpt %q", ex)
+	}
+}

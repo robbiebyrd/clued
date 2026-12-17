@@ -100,8 +100,8 @@ func Build(s Spec) (CloudEvent, error) {
 	tier := TierFull
 	if len(raw) > MaxFullBytes {
 		obj := map[string]any{}
+		tier = TierNotice
 		if s.Preview != nil {
-			tier = TierPreview
 			pr, err := json.Marshal(s.Preview)
 			if err != nil {
 				return CloudEvent{}, fmt.Errorf("events: encode preview of %s: %w", s.Type, err)
@@ -109,15 +109,30 @@ func Build(s Spec) (CloudEvent, error) {
 			if err := json.Unmarshal(pr, &obj); err != nil || obj == nil {
 				return CloudEvent{}, fmt.Errorf("events: preview of %s is not a JSON object", s.Type)
 			}
-		} else {
-			tier = TierNotice
+			tier = TierPreview
+		}
+		encode := func() error {
+			if s.Fetch != nil {
+				obj["fetch"] = s.Fetch
+			}
+			var err error
+			raw, err = json.Marshal(obj)
+			return err
+		}
+		if tier == TierNotice {
 			obj["subject"] = s.Subject
 		}
-		if s.Fetch != nil {
-			obj["fetch"] = s.Fetch
-		}
-		if raw, err = json.Marshal(obj); err != nil {
+		if err := encode(); err != nil {
 			return CloudEvent{}, fmt.Errorf("events: encode %s of %s: %w", tier, s.Type, err)
+		}
+		if tier == TierPreview && len(raw) > MaxFullBytes {
+			// A preview built from unbounded producer values is still too
+			// large: fall back to the notice.
+			tier = TierNotice
+			obj = map[string]any{"subject": s.Subject}
+			if err := encode(); err != nil {
+				return CloudEvent{}, fmt.Errorf("events: encode %s of %s: %w", tier, s.Type, err)
+			}
 		}
 	}
 	source := "/accounts/self"

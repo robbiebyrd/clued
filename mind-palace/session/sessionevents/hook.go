@@ -11,6 +11,25 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 )
 
+// maxNameRunes caps the client-supplied strings copied into a preview.
+const maxNameRunes = 256
+
+// capRunes truncates s to n runes.
+func capRunes(s string, n int) string {
+	if rs := []rune(s); len(rs) > n {
+		return string(rs[:n])
+	}
+	return s
+}
+
+// capString is v capped to maxNameRunes when it is a string, nil otherwise.
+func capString(v any) any {
+	if str, ok := v.(string); ok {
+		return capRunes(str, maxNameRunes)
+	}
+	return nil
+}
+
 // excerptRunes is the length of the excerpt of a preview.
 const excerptRunes = 512
 
@@ -88,10 +107,10 @@ func (s *store) newHookEvent(ev session.Doc) *hookEvent {
 	}
 	if len(raw) > events.MaxFullBytes {
 		h.preview = map[string]any{
-			"hook_event_name": name,
-			"tool_name":       ev["tool_name"],
-			"tool_use_id":     ev["tool_use_id"],
-			"created_at":      ev["created_at"],
+			"hook_event_name": capRunes(name, maxNameRunes),
+			"tool_name":       capString(ev["tool_name"]),
+			"tool_use_id":     capString(ev["tool_use_id"]),
+			"created_at":      h.at.UTC().Format(time.RFC3339Nano),
 			"excerpt":         excerpt(ev),
 		}
 	}
@@ -103,7 +122,9 @@ func (s *store) newHookEvent(ev session.Doc) *hookEvent {
 func excerpt(ev session.Doc) string {
 	v, ok := ev["tool_input"]
 	if !ok {
-		v = ev["prompt"]
+		if v, ok = ev["prompt"]; !ok {
+			return ""
+		}
 	}
 	raw, err := json.Marshal(v)
 	if err != nil {
