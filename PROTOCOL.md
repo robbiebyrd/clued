@@ -2384,7 +2384,7 @@ its own HTTP listener. Plans and stories in local mode come from
 | Shutdown | open event streams are ended when the daemon stops |
 | Local writers | the commands that write to MongoDB themselves in local mode (the stdio session MCP tools such as `remember`, `forget_memory` and `forget_session`, and the `session` commands; not the daemon, not `server run`) publish through `events.HTTPPublisher`: `Publish` enqueues (256 events; a full queue drops and counts) and never blocks, one goroutine posts `{"events": [CloudEvent…]}` bodies of at most 1 MiB to `http://127.0.0.1:<port>/publish` (2 s per post), and the command flushes it on exit for at most 500 ms. Failures are counted, never logged or returned: with no daemon running, nothing happens |
 | `POST /publish` | loopback clients only (`403` `forbidden`), any `Origin` refused with `403` (the rule of `/event`), no token. The whole body is checked before anything is published: each event's `type` must be in the catalogue under a session-derived topic, `cluedpayload` one of `full`, `preview`, `notice`, `data` present and at most 16 KiB, `cluedproject` empty or a valid slug, `cluedsession` empty or one path element; otherwise `400` `BadRequest`. Past 1 MiB `413` `too_large`; other methods `405`. The daemon builds the route itself (account: its own, whatever the writer claimed; project from `cluedproject`; session from `cluedsession`), recomputes `source`, `cluedtopic` and `dataschema`, ignores the posted `id`, `cluedseq` and `cluedepoch` (its hub stamps its own), stores nothing and answers `{"published": n}`. Served only when the daemon has its hub |
-| `events tail --daemon` | reads the token file and the daemon's `port` from the clued config, connects to `ws://127.0.0.1:<port>/ws` (account scope unless `--scope` says otherwise) and prints one CloudEvent per line; after a drop it reconnects with `since` set to the last event printed |
+| `events tail --daemon` | reads the token file and the daemon's `port` from the clued config (`--session-config`), connects to `ws://127.0.0.1:<port>/ws` (topics `*` unless `--topics`, account scope unless `--scope`) and prints one CloudEvent per line; after a drop it reconnects with `since` set to the last event printed (section 9) |
 
 ## 8. The remote client
 
@@ -2531,7 +2531,7 @@ Events (`mind-palace events …`, the event protocol's reference client and
 conformance suite; section 7.15):
 
 ```
-tail [--topics t,…] [--types t,…] [--subjects s,…] [--scope project|account] [--projects p,…] [--since epoch:seq] [--session-config file]
+tail [--daemon] [--topics t,…] [--types t,…] [--subjects s,…] [--scope project|account] [--projects p,…] [--since epoch:seq] [--session-config file]
 conformance --url URL --token TOKEN --project SLUG [--other-token TOKEN]
 ```
 
@@ -2550,6 +2550,17 @@ nothing is printed twice and nothing the ring still holds is missed. It runs
 until interrupted (exit 0). Without remote mode it is `BadRequest`, exit 2;
 a refused stream request ends it: 401 `unauthorized` and 403 `forbidden`
 (exit 1), 400 `BadRequest` (exit 2), 404 `NotFound` (exit 4).
+
+`events tail --daemon` follows the local session daemon instead (local
+mode, no `serverUrl` needed): `ws://127.0.0.1:<port>/ws` with `port` from the
+same config and the bearer token from `events.token` next to it (section
+7.15, "Daemon event socket"). The flags are the same; `--topics` defaults to
+`*` and `--scope` to `account`. When a connection that had subscribed drops
+it reconnects (after 100 ms, doubling to 5 s) and resumes with `since` set
+to the last event it printed. A malformed `--since` is `BadRequest` (exit 2);
+a missing token file or a daemon that is not running is `ConnectError`
+(exit 1); a refused token is `unauthorized` or `forbidden` (exit 1); a
+refused subscription keeps the daemon's kind.
 
 `events conformance` runs the conformance suite (`events/eventstest.Check`)
 against a server: the catalogue and schema routes without credentials, the
