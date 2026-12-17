@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clued.cloud/schemas/events/v1/stream.gap.json",
+  "title": "cloud.clued.stream.gap",
+  "description": "Events were missed; re-fetch state or resume from the last seq.",
+  "type": "object",
+  "properties": {
+    "reason": {
+      "enum": [
+        "restart",
+        "too_old",
+        "overflow"
+      ]
+    },
+    "epoch": {
+      "type": "string"
+    },
+    "oldest_seq": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "first_seq": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "last_seq": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "$defs": {
+    "preview": {
+      "type": "object",
+      "properties": {
+        "fetch": {
+          "type": "object",
+          "properties": {
+            "rest": {
+              "type": "string"
+            },
+            "mcp": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tool"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "notice": {
+      "type": "object",
+      "properties": {
+        "subject": {
+          "type": "string"
+        },
+        "fetch": {
+          "type": "object",
+          "properties": {
+            "rest": {
+              "type": "string"
+            },
+            "mcp": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tool"
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "reason"
+  ]
+}

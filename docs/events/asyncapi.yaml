@@ -1,0 +1,185 @@
+asyncapi: 3.0.0
+info:
+  title: clued open event protocol
+  version: 1.0.0
+  description: >
+    CloudEvents 1.0 events (structured JSON) over WebSocket (subprotocol
+    clued.events.v1), SSE and MCP. Within v1 changes are additive only.
+    Every message payload references its JSON Schema under
+    mind-palace/events/schemas/v1/; the envelope is envelope.json.
+defaultContentType: application/cloudevents+json
+servers:
+  clued:
+    host: localhost:8080
+    protocol: ws
+    description: Any clued server; the host is yours.
+channels:
+  events:
+    address: /ws
+    description: The event stream. Authenticate with a bearer token or a ticket.
+    bindings:
+      ws:
+        method: GET
+        query:
+          type: object
+          properties:
+            topics: {type: string, description: Comma separated topics.}
+            ticket: {type: string}
+    messages:
+      plan_created:
+        $ref: '#/components/messages/plan_created'
+      plan_updated:
+        $ref: '#/components/messages/plan_updated'
+      plan_deleted:
+        $ref: '#/components/messages/plan_deleted'
+      story_created:
+        $ref: '#/components/messages/story_created'
+      story_updated:
+        $ref: '#/components/messages/story_updated'
+      story_deleted:
+        $ref: '#/components/messages/story_deleted'
+      template_updated:
+        $ref: '#/components/messages/template_updated'
+      template_deleted:
+        $ref: '#/components/messages/template_deleted'
+      session_started:
+        $ref: '#/components/messages/session_started'
+      session_updated:
+        $ref: '#/components/messages/session_updated'
+      session_state_changed:
+        $ref: '#/components/messages/session_state_changed'
+      session_model_changed:
+        $ref: '#/components/messages/session_model_changed'
+      session_deleted:
+        $ref: '#/components/messages/session_deleted'
+      stream_gap:
+        $ref: '#/components/messages/stream_gap'
+      stream_resumed:
+        $ref: '#/components/messages/stream_resumed'
+      stream_revoked:
+        $ref: '#/components/messages/stream_revoked'
+operations:
+  subscribe:
+    action: send
+    summary: Select topics, projects and a resume position.
+    channel:
+      $ref: '#/channels/events'
+  receiveEvent:
+    action: receive
+    summary: Receive events of the subscribed topics.
+    channel:
+      $ref: '#/channels/events'
+components:
+  messages:
+    plan_created:
+      name: cloud.clued.plan.created
+      title: cloud.clued.plan.created
+      summary: A plan was created; data is the full document with the operation that caused it.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/plan.created.json'
+    plan_updated:
+      name: cloud.clued.plan.updated
+      title: cloud.clued.plan.updated
+      summary: A plan was updated; data is the full document with the operation that caused it.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/plan.updated.json'
+    plan_deleted:
+      name: cloud.clued.plan.deleted
+      title: cloud.clued.plan.deleted
+      summary: A plan was deleted; data is a notice carrying its id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/plan.deleted.json'
+    story_created:
+      name: cloud.clued.story.created
+      title: cloud.clued.story.created
+      summary: A story was created; data is the full document with the operation that caused it.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/story.created.json'
+    story_updated:
+      name: cloud.clued.story.updated
+      title: cloud.clued.story.updated
+      summary: A story was updated; data is the full document with the operation that caused it.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/story.updated.json'
+    story_deleted:
+      name: cloud.clued.story.deleted
+      title: cloud.clued.story.deleted
+      summary: A story was deleted; data is a notice carrying its id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/story.deleted.json'
+    template_updated:
+      name: cloud.clued.template.updated
+      title: cloud.clued.template.updated
+      summary: A template was updated; data is a notice carrying its id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/template.updated.json'
+    template_deleted:
+      name: cloud.clued.template.deleted
+      title: cloud.clued.template.deleted
+      summary: A template was deleted; data is a notice carrying its id.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/template.deleted.json'
+    session_started:
+      name: cloud.clued.session.started
+      title: cloud.clued.session.started
+      summary: A session was first captured.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/session.started.json'
+    session_updated:
+      name: cloud.clued.session.updated
+      title: cloud.clued.session.updated
+      summary: Session metadata, title or git info changed.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/session.updated.json'
+    session_state_changed:
+      name: cloud.clued.session.state_changed
+      title: cloud.clued.session.state_changed
+      summary: The session moved between states.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/session.state_changed.json'
+    session_model_changed:
+      name: cloud.clued.session.model_changed
+      title: cloud.clued.session.model_changed
+      summary: The session's model changed.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/session.model_changed.json'
+    session_deleted:
+      name: cloud.clued.session.deleted
+      title: cloud.clued.session.deleted
+      summary: A session was deleted.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/session.deleted.json'
+    stream_gap:
+      name: cloud.clued.stream.gap
+      title: cloud.clued.stream.gap
+      summary: Events were missed; re-fetch state or resume from the last seq.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/stream.gap.json'
+    stream_resumed:
+      name: cloud.clued.stream.resumed
+      title: cloud.clued.stream.resumed
+      summary: A resume succeeded; the replay is complete.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/stream.resumed.json'
+    stream_revoked:
+      name: cloud.clued.stream.revoked
+      title: cloud.clued.stream.revoked
+      summary: Access to projects was withdrawn from this subscription.
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '../../mind-palace/events/schemas/v1/stream.revoked.json'
