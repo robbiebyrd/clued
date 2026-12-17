@@ -110,9 +110,10 @@ func (s *Subscription) Close() { s.bus.unsubscribe(s) }
 // Bus fans events out to subscribers. Slow subscribers drop events rather
 // than block publishers.
 type Bus struct {
-	mu   sync.RWMutex
-	subs map[int]*Subscription
-	next int
+	mu        sync.RWMutex
+	subs      map[int]*Subscription
+	observers map[int]func(Event)
+	next      int
 }
 
 // New creates a bus.
@@ -141,8 +142,39 @@ func (b *Bus) unsubscribe(s *Subscription) {
 	}
 }
 
-// Publish delivers an event to every matching subscriber.
+// Observe registers fn to see every event published on the bus. Unlike a
+// subscription it is called synchronously inside Publish, before the lossy
+// fan-out, on the publisher's goroutine, so it never loses an event and
+// must not block; it must not call Publish on the same bus. remove
+// unregisters it.
+func (b *Bus) Observe(fn func(Event)) (remove func()) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.observers == nil {
+		b.observers = map[int]func(Event){}
+	}
+	b.next++
+	id := b.next
+	b.observers[id] = fn
+	return func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		delete(b.observers, id)
+	}
+}
+
+// Publish delivers an event to every observer, then to every matching
+// subscriber.
 func (b *Bus) Publish(e Event) {
+	b.mu.RLock()
+	observers := make([]func(Event), 0, len(b.observers))
+	for _, fn := range b.observers {
+		observers = append(observers, fn)
+	}
+	b.mu.RUnlock()
+	for _, fn := range observers {
+		fn(e)
+	}
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	for _, s := range b.subs {

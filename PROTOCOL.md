@@ -1347,6 +1347,17 @@ conditional on the copy the hook saw (412 when it changed in between).
 Leases live in the store when it keeps them (MongoDB: `<prefix>leases`,
 seen by every server process), else in the serving process.
 
+The `clued` storage plugin also sends `X-Clued-Operation: <operation>`
+(`create`, `setStatus`, `delete`, `putTemplate`, …; `store.WithOperation`
+on the context, set by the service) on every document and template write.
+A value that does not match `^[A-Za-z][A-Za-z0-9]{0,63}$`, or none, is
+read as `store`. After each successful `PUT` or `DELETE` the server calls
+`storeapi.Options.AfterWrite` with the project, kind, id, whether it was a
+template or a delete or a creation, and the operation; the clued server
+uses it to publish the `plan.*`, `story.*` and `template.*` events of the
+project's palace (the event protocol's hub and the legacy WebSocket and
+SSE streams), so a write by a remote client is seen like a service write.
+
 The `clued` storage plugin sends `If-Match` with the `updated` it last read
 for a document (a document it never read is written unconditionally) and
 maps 412 to a failed precondition. It sends `X-Clued-Force: 1` on the

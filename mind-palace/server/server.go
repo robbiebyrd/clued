@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/kind"
 	"github.com/robbiebyrd/clued/mind-palace/ops"
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
@@ -40,6 +41,11 @@ type Options struct {
 	// "invalid", ErrProjectForbidden as 403 "forbidden" and anything else
 	// as 502 "store" (see mapResolveError).
 	Resolve func(r *http.Request) (*service.Palace, error)
+	// Hub, when set with a fixed palace (no Resolve), receives the
+	// palace's plan, story and template events as CloudEvents routed with
+	// events.Route{} (so it must be a single-tenant hub). With Resolve the
+	// resolver's owner bridges each palace itself (Clued does).
+	Hub events.Hub
 }
 
 // Resolver failures with a status of their own; the clued server's
@@ -78,10 +84,11 @@ const (
 
 // Server is the composed HTTP server.
 type Server struct {
-	Handler http.Handler
-	mcp     *mcpserver.Server
-	multi   *mcpserver.Multi
-	opts    Options
+	Handler  http.Handler
+	mcp      *mcpserver.Server
+	multi    *mcpserver.Multi
+	opts     Options
+	unbridge func()
 }
 
 // New builds the handler. palace is the fixed palace every entrypoint
@@ -90,6 +97,9 @@ type Server struct {
 func New(palace *service.Palace, regs ops.Registries, opts Options) *Server {
 	mux := http.NewServeMux()
 	s := &Server{opts: opts}
+	if opts.Hub != nil && palace != nil && opts.Resolve == nil {
+		s.unbridge = events.Bridge(palace.Bus(), opts.Hub, events.Route{})
+	}
 	resolve := httpapi.Fixed(palace)
 	if opts.Resolve != nil {
 		resolve = func(r *http.Request) (*service.Palace, error) {
@@ -144,6 +154,9 @@ func (s *Server) MCP() *mcpserver.Server { return s.mcp }
 
 // Close releases resources.
 func (s *Server) Close() {
+	if s.unbridge != nil {
+		s.unbridge()
+	}
 	if s.mcp != nil {
 		s.mcp.Close()
 	}

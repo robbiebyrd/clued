@@ -28,6 +28,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/clientcfg"
 	"github.com/robbiebyrd/clued/mind-palace/config"
+	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/kind"
 	"github.com/robbiebyrd/clued/mind-palace/ops"
 	"github.com/robbiebyrd/clued/mind-palace/server"
@@ -1173,7 +1174,8 @@ func (a *App) serveCmd() *cobra.Command {
 			logger := slog.New(slog.NewTextHandler(a.Stderr, nil))
 			tools, instructions := a.sessionToolProviders(noSessionTools)
 			srv := server.New(a.palace, a.regs, server.Options{HTTP: !noHTTP, WebSocket: !noWS, MCP: !noMCP, MCPToolPrefix: prefix, Logger: logger, AllowAnyOrigin: anyOrigin,
-				MCPTools: tools, MCPExtraInstructions: instructions})
+				MCPTools: tools, MCPExtraInstructions: instructions,
+				Hub: events.NewHub(events.HubOptions{SingleTenant: true})})
 			ready := make(chan string, 1)
 			go func() {
 				bound := <-ready

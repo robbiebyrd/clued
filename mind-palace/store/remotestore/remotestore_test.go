@@ -384,3 +384,61 @@ func TestForcedWritesSendTheForceHeader(t *testing.T) {
 		t.Errorf("forced conditional put headers = %v", h2)
 	}
 }
+
+func TestRemoteWriteCarriesOperation(t *testing.T) {
+	var mu sync.Mutex
+	var ops []string
+	o := &opener{stores: map[string]*memstore.Store{}}
+	h := storeapi.Handler(storeapi.Options{
+		Open: o.Open,
+		AfterWrite: func(_ context.Context, w storeapi.Write) {
+			mu.Lock()
+			defer mu.Unlock()
+			kindOf := w.Kind
+			if w.Template {
+				kindOf += "-template"
+			}
+			if w.Deleted {
+				kindOf += "-deleted"
+			}
+			ops = append(ops, kindOf+":"+w.Operation)
+		},
+	})
+	srv := httptest.NewServer(auth.Middleware(stubSource{})(h))
+	t.Cleanup(srv.Close)
+	rs, err := New(def(srv.URL, testToken, testProject+"-ops"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	palace, err := service.NewPalace(config.Default(), store.NewMulti(rs), events.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	in, err := os.ReadFile("../../testdata/create-story.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := palace.Stories().Create(ctx, in, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := palace.Stories().SetStatus(ctx, s.ID(), "in_progress", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := palace.Stories().CreateTemplate(ctx, "bug", "# t\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := palace.Stories().DeleteTemplate(ctx, "bug"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := palace.Stories().Delete(ctx, s.ID(), true); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{"story:create", "story:setStatus", "story-template:putTemplate", "story-template-deleted:deleteTemplate", "story-deleted:delete"}
+	if !slices.Equal(ops, want) {
+		t.Fatalf("operations the server saw = %v, want %v", ops, want)
+	}
+}

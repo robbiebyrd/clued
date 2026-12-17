@@ -87,7 +87,7 @@ func (s *Service) UpdateTemplate(ctx context.Context, id, content string) (*mode
 
 func (s *Service) putTemplate(ctx context.Context, t *model.Template) (*model.Template, error) {
 	t.Updated = s.timestamp()
-	err := s.palace.store.PutTemplate(ctx, t)
+	err := s.palace.store.PutTemplate(store.WithOperation(ctx, "putTemplate"), t)
 	var fe *store.FanoutError
 	if errors.As(err, &fe) {
 		return t, &Error{Kind: KindStorage, Message: fe.Error(), Partial: true, Cause: err}
@@ -109,7 +109,7 @@ func (s *Service) DeleteTemplate(ctx context.Context, id string) error {
 	if id == render.DefaultTemplateID && s.kind.ProtectDefaultTemplate {
 		return newErr(KindConflict, "the default %s template cannot be deleted; update it instead", s.kind.Name)
 	}
-	err := s.palace.store.DeleteTemplate(ctx, s.kind.Name, id)
+	err := s.palace.store.DeleteTemplate(store.WithOperation(ctx, "deleteTemplate"), s.kind.Name, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return newErr(KindNotFound, "%s template %q not found", s.kind.Name, id)
 	}

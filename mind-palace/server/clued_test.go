@@ -1,7 +1,9 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -10,9 +12,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/config"
 	"github.com/robbiebyrd/clued/mind-palace/events"
+	"github.com/robbiebyrd/clued/mind-palace/model"
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
 	"github.com/robbiebyrd/clued/mind-palace/server/httpapi"
 	"github.com/robbiebyrd/clued/mind-palace/server/projects"
@@ -215,5 +219,127 @@ func TestWhoamiSuggestsTheAssignee(t *testing.T) {
 	status, env := call(t, ts, "GET", PathWhoami, "", tokenAB, "")
 	if status != 200 || !strings.Contains(string(env.Result), `"assignee": "clued:acct-ab"`) {
 		t.Fatalf("whoami: %d %s", status, env.Result)
+	}
+}
+
+// nextHubEvent reads the stream's next event that is not a control event.
+func nextHubEvent(t *testing.T, s *events.Stream) events.CloudEvent {
+	t.Helper()
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case e, ok := <-s.C:
+			if !ok {
+				t.Fatal("stream closed")
+			}
+			if e.Topic != events.TopicStream {
+				return e
+			}
+		case <-deadline:
+			t.Fatal("no hub event")
+		}
+	}
+}
+
+func noMoreHubEvents(t *testing.T, s *events.Stream) {
+	t.Helper()
+	select {
+	case e := <-s.C:
+		if e.Topic != events.TopicStream {
+			t.Fatalf("a second event arrived: %s %s", e.Type, e.Data)
+		}
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+func TestCluedPublishesStoreAPIWrites(t *testing.T) {
+	c, ts, _ := newNamespacedClued(t, nil)
+	hub := c.Hub()
+	if hub == nil {
+		t.Fatal("Hub() is nil")
+	}
+	// The palace must exist for a legacy subscriber to attach to.
+	ab := auth.Principal{Name: "ab", AccountID: "acct-ab", Projects: []string{"a", "b"}}
+	if _, err := c.Palace(context.Background(), ab, "a"); err != nil {
+		t.Fatal(err)
+	}
+	stream := hub.Subscribe(events.Viewer{Account: "acct-ab", Namespace: "acct-ab__a", Project: "a"})
+	defer stream.Close()
+	if _, err := stream.Add(events.Selector{Topics: []string{"story", "plan"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	other := hub.Subscribe(events.Viewer{Account: "acct-ab", Namespace: "acct-ab__b", Project: "b"})
+	defer other.Close()
+	if _, err := other.Add(events.Selector{Topics: []string{"*"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	ws, _, err := dialWS(t, ts, tokenAB, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsSend(t, ws, `{"id":1,"op":"subscribe"}`)
+	if f := wsRecv(t, ws); f.OK == nil || !*f.OK {
+		t.Fatalf("subscribe: %+v", f)
+	}
+
+	// A remote client's PUT to the store transport.
+	d := &model.Document{Kind: "story", Path: "0001-abc-feat-x.md", Content: "# First\n", FrontMatter: model.FrontMatter{
+		ID: "0001-abc", Title: "First", Type: "feat", Status: "ready", Priority: "2",
+		Created: "2026-10-01T10:00:00.000Z", Updated: "2026-10-01T10:00:00.000Z", Tags: []string{},
+	}}
+	body, _ := json.Marshal(d)
+	req, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/v1/projects/a/store/story/0001-abc", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+tokenAB)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Clued-Operation", "setStatus")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT = %d", resp.StatusCode)
+	}
+
+	// The legacy /ws frame.
+	f := wsRecv(t, ws)
+	if f.Event != "story.updated" && f.Event != "story.created" || f.DocID != "0001-abc" {
+		t.Fatalf("legacy frame %+v", f)
+	}
+	// The hub stream.
+	e := nextHubEvent(t, stream)
+	var data struct {
+		Operation string          `json:"operation"`
+		Document  *model.Document `json:"document"`
+	}
+	if err := json.Unmarshal(e.Data, &data); err != nil {
+		t.Fatal(err)
+	}
+	if e.Type != "cloud.clued.story.updated" && e.Type != "cloud.clued.story.created" || e.Subject != "0001-abc" || e.Project != "a" || e.Payload != events.TierFull ||
+		data.Operation != "setStatus" || data.Document == nil || data.Document.ID() != "0001-abc" {
+		t.Fatalf("hub event %+v data %s", e, e.Data)
+	}
+	raw, _ := json.Marshal(e)
+	if err := events.ValidateEvent(raw); err != nil {
+		t.Errorf("the published event does not validate: %v\n%s", err, raw)
+	}
+	noMoreHubEvents(t, stream)
+	noMoreHubEvents(t, other) // another project's stream sees nothing
+
+	// A write through the server's own service API arrives exactly once.
+	if status, env := call(t, ts, "POST", "/api/v1/plans", planInput(t), tokenAB, "a"); status != http.StatusCreated {
+		t.Fatalf("POST plans: %d %+v", status, env.Error)
+	}
+	pe := nextHubEvent(t, stream)
+	if pe.Type != "cloud.clued.plan.created" {
+		t.Fatalf("service write published %s", pe.Type)
+	}
+	noMoreHubEvents(t, stream)
+	if ev := wsRecv(t, ws).Event; ev != "plan.created" {
+		t.Errorf("legacy frame %q", ev)
+	}
+	ws.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	if _, data, err := ws.ReadMessage(); err == nil {
+		t.Errorf("a second legacy frame arrived: %s", data)
 	}
 }
