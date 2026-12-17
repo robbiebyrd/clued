@@ -70,16 +70,55 @@ SOCKET="${SOCKET:-${DATA_DIR}/daemon.sock}"
 # the project directory here).
 [[ "$SOCKET" == /* ]] || SOCKET="${DATA_DIR}/daemon.sock"
 
+# is_daemon PID: PID is a process of this user's whose command line ends in
+# "mind-palace session daemon" (what the shim runs), so a stale pid that
+# now belongs to another program is never signalled.
+is_daemon() {
+  [[ "$1" =~ ^[1-9][0-9]*$ ]] || return 1
+  [[ "$(ps -o uid= -p "$1" 2>/dev/null | tr -d ' ')" == "$(id -u)" ]] || return 1
+  [[ "$(ps -o args= -p "$1" 2>/dev/null)" == *"mind-palace session daemon" ]]
+}
+
+# daemon_pid prints the pid of this config's daemon: the first line of
+# daemon.pid next to its socket (a file of this user's, not a symlink, that
+# the daemon writes next to its lock), or, for a daemon from before the pid
+# file, the process listening on its port. It fails unless that process is
+# a daemon of this user's (is_daemon); it never matches by name alone.
+daemon_pid() {
+  local pidfile="${SOCKET%/*}/daemon.pid" pid=""
+  if [[ -f "$pidfile" && ! -L "$pidfile" && -O "$pidfile" ]]; then
+    pid="$(head -n 1 "$pidfile" 2>/dev/null)"
+  elif command -v lsof &>/dev/null; then
+    pid="$(lsof -nP -t -iTCP:"$PORT" -sTCP:LISTEN 2>/dev/null | head -n 1)"
+  fi
+  is_daemon "$pid" && echo "$pid"
+}
+
+# stop_daemon stops this config's daemon (daemon_pid) and waits, up to 5 s,
+# for it to exit, so the daemon started next finds its lock free (the
+# daemon itself also waits for a lock whose socket no longer answers).
+# Fails when there is no such daemon.
+stop_daemon() {
+  local pid
+  pid="$(daemon_pid)" || return 1
+  kill "$pid" 2>/dev/null || return 1
+  for _ in $(seq 1 50); do
+    is_daemon "$pid" || return 0
+    sleep 0.1
+  done
+  return 0
+}
+
 # --- Stop daemon (local mode only; remote mode never started one) ---
 # own_socket: the socket file is a socket of this user's, not a symlink.
 own_socket() { [[ -S "$SOCKET" && ! -L "$SOCKET" && -O "$SOCKET" ]]; }
 if [[ -z "$SERVER_URL" ]] && command -v curl &>/dev/null; then
   if { own_socket && curl -sf --max-time 1 --unix-socket "$SOCKET" "http://daemon/health" &>/dev/null; } \
     || curl -sf --max-time 1 "http://127.0.0.1:${PORT}/health" &>/dev/null; then
-    # pkill finds only this user's daemon, never another process on the port.
-    if pkill -f 'mind-palace session daemon$' 2>/dev/null; then
+    # stop_daemon stops only this config's daemon, never another process
+    # on the port.
+    if stop_daemon; then
       echo "clued: daemon stopped"
-      sleep 0.5
     fi
   fi
 fi

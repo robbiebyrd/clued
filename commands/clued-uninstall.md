@@ -48,13 +48,18 @@ Wait for the user's answers before doing anything destructive.
 
 ## Step 3 — Stop services (local MongoDB mode, if a daemon is running and the user confirmed)
 
-Skip this step in clued server mode or when the daemon check in Step 1 said `stopped`: there is nothing to stop and `pkill` would find nothing. `pkill` only finds this user's daemon; when Step 1 saw only something answering on port 8085 and `pkill` finds nothing, that is another process, which is left alone.
+Skip this step in clued server mode or when the daemon check in Step 1 said `stopped`: there is nothing to stop. The daemon is stopped by the pid it writes in `daemon.pid` next to its socket (next to a custom `socketPath` when one is set), and only after checking that the pid is a `mind-palace session daemon` of this user's; never stop processes by name. When Step 1 saw only something answering on port 8085 and `daemon.pid` names no daemon, that is another process, which is left alone.
 
-Stop the daemon (it removes its socket as it stops), then remove a socket a daemon that died left behind, when the user keeps the config:
+Stop the daemon (it removes its socket and pid file as it stops), then remove a socket a daemon that died left behind, when the user keeps the config:
 ```bash
-pkill -f 'mind-palace session daemon$' 2>/dev/null; echo "daemon stopped"
+D=~/.claude/plugins/data/clued
+P=$(head -n 1 "$D/daemon.pid" 2>/dev/null)
+if [[ "$P" =~ ^[1-9][0-9]*$ ]] && [[ "$(ps -o uid= -p "$P" | tr -d ' ')" == "$(id -u)" ]] \
+  && [[ "$(ps -o args= -p "$P")" == *"mind-palace session daemon" ]]; then
+  kill "$P" && echo "daemon stopped"
+fi
 sleep 0.5
-S=~/.claude/plugins/data/clued/daemon.sock
+S=$D/daemon.sock
 [[ -S "$S" && ! -L "$S" && -O "$S" ]] && rm -f "$S" && echo "daemon socket removed"
 ```
 
