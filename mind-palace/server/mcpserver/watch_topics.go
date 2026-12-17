@@ -74,7 +74,10 @@ func (s *Server) watchTopics(ctx context.Context, req *mcp.CallToolRequest, topi
 	if timeout > 10*time.Minute {
 		timeout = 10 * time.Minute
 	}
-	st := s.opts.Hub.Subscribe(viewer)
+	st, err := s.opts.Hub.Open(viewer)
+	if err != nil {
+		return errorResult(&service.Error{Kind: "rate_limited", Message: err.Error()}), nil
+	}
 	defer st.Close()
 	if _, err := st.Add(sel, p.Since); err != nil {
 		return errorResult(&service.Error{Kind: service.KindStorage, Message: err.Error()}), nil

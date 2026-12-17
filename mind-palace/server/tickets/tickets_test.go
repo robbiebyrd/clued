@@ -141,6 +141,30 @@ func TestFullTotal(t *testing.T) {
 	}
 }
 
+// One account's tokens share one cap, so an account with many tokens
+// cannot fill the store that every account shares.
+func TestFullPerAccount(t *testing.T) {
+	s, clk := newStore(Options{PerPrincipal: 2, PerAccount: 3})
+	for i, name := range []string{"t1", "t1", "t2"} {
+		if _, _, err := s.Mint(auth.Principal{Name: name, AccountID: "a"}, "p"); err != nil {
+			t.Fatalf("mint %d: %v", i, err)
+		}
+	}
+	if _, _, err := s.Mint(auth.Principal{Name: "t3", AccountID: "a"}, "p"); !errors.Is(err, ErrFull) {
+		t.Fatalf("a fresh token past the account's cap: %v, want ErrFull", err)
+	}
+	if _, _, err := s.Mint(auth.Principal{Name: "t3", AccountID: "b"}, "p"); err != nil {
+		t.Fatalf("another account: %v", err)
+	}
+	clk.Advance(DefaultTTL)
+	if _, _, err := s.Mint(auth.Principal{Name: "t3", AccountID: "a"}, "p"); err != nil {
+		t.Fatalf("after expiry: %v", err)
+	}
+	if DefaultPerAccount != 100 {
+		t.Errorf("DefaultPerAccount %d, want 100", DefaultPerAccount)
+	}
+}
+
 // A ticket never outlives the token that minted it.
 func TestExpiryCappedAtToken(t *testing.T) {
 	s, clk := newStore(Options{})
@@ -209,5 +233,37 @@ func TestRedeemRechecksToken(t *testing.T) {
 	}
 	if n := s.Len(); n != 0 {
 		t.Errorf("%d tickets held; a ticket whose token is gone is dropped", n)
+	}
+}
+
+// Two tokens of one name are two principals when the host sets TokenID:
+// Check sees which one minted a ticket, so revoking one ends only its
+// tickets, and each has its own PerPrincipal count.
+func TestTokenIDTellsSameNamedTokensApart(t *testing.T) {
+	var mu sync.Mutex
+	revoked := map[string]bool{}
+	s, _ := newStore(Options{PerPrincipal: 1, Check: func(p auth.Principal) (auth.Principal, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		return p, !revoked[p.TokenID]
+	}})
+	one, two := alice, alice
+	one.TokenID, two.TokenID = "t1", "t2"
+	tk1, _, err := s.Mint(one, "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk2, _, err := s.Mint(two, "p1")
+	if err != nil {
+		t.Fatalf("second same-named token refused: %v; it is its own principal", err)
+	}
+	mu.Lock()
+	revoked["t1"] = true
+	mu.Unlock()
+	if _, _, ok := s.Redeem(tk1); ok {
+		t.Fatal("ticket of the revoked token redeemed")
+	}
+	if p, _, ok := s.Redeem(tk2); !ok || p.TokenID != "t2" {
+		t.Fatalf("ticket of the live token: %+v %v", p, ok)
 	}
 }

@@ -2,6 +2,7 @@ package events
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"runtime"
@@ -854,5 +855,106 @@ func TestRestrictRevokesLostProjects(t *testing.T) {
 	sentinel(t, h, s, Route{Account: "a", Project: "p1"})
 	if live := s.Shared(); len(live) != 1 {
 		t.Errorf("Shared after Restrict = %v, want only the p1 selector", live)
+	}
+}
+
+// Open caps the streams of one account, so one account cannot hold every
+// stream a shared hub serves; Subscribe (in-process callers) is not capped
+// and a closed stream frees its place.
+func TestOpenCapsStreamsPerAccount(t *testing.T) {
+	h := newTestHub(t, HubOptions{StreamsPerAccount: 2})
+	alice := Viewer{Account: "a", Project: "p"}
+	var open []*Stream
+	for i := range 2 {
+		s, err := h.Open(alice)
+		if err != nil {
+			t.Fatalf("open %d: %v", i, err)
+		}
+		open = append(open, s)
+	}
+	if _, err := h.Open(alice); !errors.Is(err, ErrTooManyStreams) {
+		t.Fatalf("third stream of one account: %v, want ErrTooManyStreams", err)
+	}
+	other, err := h.Open(Viewer{Account: "b", Project: "p"})
+	if err != nil {
+		t.Fatalf("another account: %v", err)
+	}
+	defer other.Close()
+	uncapped := h.Subscribe(alice)
+	defer uncapped.Close()
+	open[0].Close()
+	open[0].Close() // twice frees one place only
+	s, err := h.Open(alice)
+	if err != nil {
+		t.Fatalf("after a close: %v", err)
+	}
+	defer s.Close()
+	if _, err := h.Open(alice); !errors.Is(err, ErrTooManyStreams) {
+		t.Fatalf("a double close freed two places: %v", err)
+	}
+	open[1].Close()
+	if DefaultStreamsPerAccount != 64 {
+		t.Errorf("DefaultStreamsPerAccount %d, want 64", DefaultStreamsPerAccount)
+	}
+}
+
+// A viewer without an account (a single-tenant hub's) is not capped.
+func TestOpenWithoutAccountUncapped(t *testing.T) {
+	h := newTestHub(t, HubOptions{StreamsPerAccount: 1, SingleTenant: true})
+	for range 3 {
+		s, err := h.Open(Viewer{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+	}
+}
+
+// One namespace may serve several project slugs (the bridge labels its
+// events with the slug of whoever opened the palace first): every viewer
+// receives a shared event labelled with the slug it knows the namespace
+// by, live and replayed, and an account-scope selector matches it through
+// any slug it resolved to that namespace.
+func TestSharedNamespaceServingSeveralSlugs(t *testing.T) {
+	h := newTestHub(t, HubOptions{})
+	first := Route{Namespace: "n1", Project: "p1"}
+
+	asP2 := subscribe(t, h, Viewer{Account: "a", Project: "p2", Namespace: "n1"})
+	add(t, asP2, Selector{Topics: []string{"session"}}, nil)
+	asP1 := subscribe(t, h, Viewer{Account: "a", Project: "p1", Namespace: "n1"})
+	add(t, asP1, Selector{Topics: []string{"session"}}, nil)
+	acct := subscribe(t, h, Viewer{Account: "b"})
+	add(t, acct, Selector{Topics: []string{"session"}, Scope: ScopeAccount, Projects: []string{"p2"}, Shared: map[string]string{"p2": "n1"}}, nil)
+
+	h.Publish(event(t, typSession, first, ""))
+	for _, c := range []struct {
+		s    *Stream
+		want string
+	}{{asP2, "p2"}, {asP1, "p1"}, {acct, "p2"}} {
+		e := recv(t, c.s)
+		if e.Project != c.want || e.Source != "/projects/"+c.want || e.Route.Project != c.want {
+			t.Errorf("want %s: project %q, source %q, route %q", c.want, e.Project, e.Source, e.Route.Project)
+		}
+	}
+
+	// Replayed events are labelled the same way.
+	late := subscribe(t, h, Viewer{Account: "a", Project: "p2", Namespace: "n1"})
+	add(t, late, Selector{Topics: []string{"session"}}, since("ep", 0))
+	if e := recv(t, late); e.Seq != 1 || e.Project != "p2" {
+		t.Errorf("replayed: seq %d project %q, want 1 p2", e.Seq, e.Project)
+	}
+
+	// A token allowed only p2 still sees the namespace's events, though
+	// they name p1: in its own namespace and through Shared.
+	allowed := map[string]bool{"p2": true}
+	own := subscribe(t, h, Viewer{Account: "a", Project: "p2", Namespace: "n1"})
+	add(t, own, Selector{Topics: []string{"session"}, Allowed: allowed}, nil)
+	shared := subscribe(t, h, Viewer{Account: "b"})
+	add(t, shared, Selector{Topics: []string{"session"}, Scope: ScopeAccount, Allowed: allowed, Shared: map[string]string{"p2": "n1"}}, nil)
+	h.Publish(event(t, typSession, first, "allowed"))
+	for _, s := range []*Stream{own, shared} {
+		if e := recv(t, s); e.Subject != "allowed" || e.Project != "p2" {
+			t.Errorf("allowed p2: subject %q project %q", e.Subject, e.Project)
+		}
 	}
 }

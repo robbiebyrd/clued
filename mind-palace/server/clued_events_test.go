@@ -22,8 +22,10 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/code/memcode"
 	"github.com/robbiebyrd/clued/mind-palace/config"
 	"github.com/robbiebyrd/clued/mind-palace/events"
+	"github.com/robbiebyrd/clued/mind-palace/model"
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
 	"github.com/robbiebyrd/clued/mind-palace/server/eventstream"
+	"github.com/robbiebyrd/clued/mind-palace/server/httpapi"
 	"github.com/robbiebyrd/clued/mind-palace/server/tickets"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/store"
@@ -838,5 +840,121 @@ func TestTicketedSharedRefusesOtherProjects(t *testing.T) {
 	}
 	if _, err := res.Shared(auth.WithTicket(bearer), []string{"p1"}); !errors.Is(err, eventstream.ErrForbidden) {
 		t.Errorf("ticketed without a project: %v, want ErrForbidden", err)
+	}
+}
+
+// A store write resolves the request's namespace once (for the store and
+// for its event), which matters when NamespaceCtx does I/O, and the
+// event still reaches the namespace's viewer.
+func TestStoreWriteResolvesNamespaceOnce(t *testing.T) {
+	var calls atomic.Int32
+	c, ts := newEventsClued(t, func(_ context.Context, _ auth.Principal, project string) (string, error) {
+		calls.Add(1)
+		return "ws__" + project, nil
+	})
+	st := c.hub.Subscribe(events.Viewer{Account: "acct-star", Project: "p1", Namespace: "ws__p1"})
+	defer st.Close()
+	if _, err := st.Add(events.Selector{Topics: []string{"plan"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	d := &model.Document{Kind: "plan", Path: model.FileName("0001-abc", "impl", "x"), FrontMatter: model.FrontMatter{
+		ID: "0001-abc", Title: "x", Type: "impl", Status: "draft", Priority: "2",
+		Created: "2026-01-01T00:00:00.000Z", Updated: "2026-01-01T00:00:00.000Z",
+	}, Content: "# x\n"}
+	body, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, env := call(t, ts, "PUT", "/api/v1/projects/p1/store/plan/0001-abc", string(body), tokenStar, "")
+	if status != http.StatusOK || !env.OK {
+		t.Fatalf("PUT: %d %+v", status, env.Error)
+	}
+	select {
+	case e := <-st.C:
+		if e.Subject != "0001-abc" || e.Project != "p1" {
+			t.Errorf("event %s %q project %q", e.Type, e.Subject, e.Project)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no plan event")
+	}
+	if n := calls.Load(); n != 1 {
+		t.Errorf("NamespaceCtx ran %d times for one write, want 1", n)
+	}
+}
+
+// One account's open event streams are capped across connections: a
+// subscribe past the cap answers rate_limited, and another account is not
+// affected.
+func TestWSStreamsCappedPerAccount(t *testing.T) {
+	_, ts := newEventsClued(t, nil, func(o *CluedOptions) {
+		o.Events = events.NewHub(events.HubOptions{StreamsPerAccount: 1})
+	})
+	sub := func(token string) wsFrame {
+		c, resp, err := dialEventsWS(t, wsURL(ts, ""), bearerWS(token, "p1"))
+		if err != nil {
+			t.Fatalf("dial: %v %v", resp, err)
+		}
+		wsSend(t, c, `{"id":1,"op":"subscribe","params":{"topics":["story"]}}`)
+		return evReply(t, c, "1")
+	}
+	if f := sub(tokenP1); !*f.OK {
+		t.Fatalf("first stream: %+v", f.Error)
+	}
+	if f := sub(tokenP1); *f.OK || f.Error == nil || f.Error.Kind != "rate_limited" {
+		t.Fatalf("second stream of the account: %+v", f)
+	}
+	if f := sub(tokenStar); !*f.OK {
+		t.Fatalf("another account: %+v", f.Error)
+	}
+}
+
+// MintTicket mints for a host-authenticated principal what POST
+// tickets.Path mints for a bearer, with the same project check.
+func TestMintTicketForHostPrincipal(t *testing.T) {
+	c, ts := newEventsClued(t, nil)
+	p := auth.Principal{Name: "web:u1", AccountID: "acct-1", Projects: []string{"p1"}}
+	tk, exp, err := c.MintTicket(context.Background(), p, "p1")
+	if err != nil || tk == "" || exp.IsZero() {
+		t.Fatalf("mint: %q %v %v", tk, exp, err)
+	}
+	resp, err := http.Get(ts.URL + "/api/v1/events?topics=story&ticket=" + tk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("stream with the ticket: %d", resp.StatusCode)
+	}
+	var se *httpapi.StatusError
+	if _, _, err := c.MintTicket(context.Background(), p, "p2"); !errors.As(err, &se) || se.Status != http.StatusForbidden {
+		t.Errorf("a project outside the principal: %v", err)
+	}
+	if _, _, err := c.MintTicket(context.Background(), p, ""); !errors.As(err, &se) || se.Status != http.StatusBadRequest {
+		t.Errorf("no project: %v", err)
+	}
+}
+
+// A host serving Handler from its own http.Server ends the event streams
+// with EndStreams, which its shutdown hook calls.
+func TestEndStreamsForAHostServer(t *testing.T) {
+	c, ts := newEventsClued(t, nil)
+	req, _ := http.NewRequest("GET", ts.URL+"/api/v1/events?topics=story", nil)
+	req.Header.Set("Authorization", "Bearer "+tokenP1)
+	req.Header.Set(ProjectHeader, "p1")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("stream: %d", resp.StatusCode)
+	}
+	read := make(chan struct{})
+	go func() { _, _ = io.Copy(io.Discard, resp.Body); close(read) }()
+	c.EndStreams()
+	select {
+	case <-read:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream did not end")
 	}
 }
