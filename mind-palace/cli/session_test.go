@@ -503,7 +503,7 @@ func TestSessionDaemonExitsZeroWhenAlreadyRunning(t *testing.T) {
 	if code := rc.wait(t); code != 0 {
 		t.Errorf("exit code = %d, want 0", code)
 	}
-	if got := rc.stderr.String(); !strings.Contains(got, "clued daemon already running (another clued daemon holds ") || !strings.Contains(got, "daemon.lock)\n") {
+	if got := rc.stderr.String(); !strings.Contains(got, "clued daemon already running (another clued daemon holds ") || !strings.Contains(got, "daemon.lock (pid ") {
 		t.Errorf("stderr = %q, want an already-running note", got)
 	}
 	if !ep.Healthy(context.Background()) {

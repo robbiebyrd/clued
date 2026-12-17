@@ -48,14 +48,40 @@ Wait for the user's answers before doing anything destructive.
 
 ## Step 3 — Stop services (local MongoDB mode, if a daemon is running and the user confirmed)
 
-Skip this step in clued server mode or when the daemon check in Step 1 said `stopped`: there is nothing to stop and `pkill` would find nothing. `pkill` only finds this user's daemon; when Step 1 saw only something answering on port 8085 and `pkill` finds nothing, that is another process, which is left alone.
+Skip this step in clued server mode or when the daemon check in Step 1 said `stopped`: there is nothing to stop. The daemon is stopped by the pid it writes in `daemon.pid` next to its socket (the configured `socketPath` or `CLUED_SOCKET_PATH`, else `~/.claude/plugins/data/clued/daemon.sock`), and only after checking that the pid is a `mind-palace session daemon` of this user's; never stop processes by name. Without a pid file (a daemon from before it, answering on its port only), the process listening on the port is stopped after the same check, unless it holds a `daemon.lock` open: that is a daemon of another config, which its own pid file names, and it is left alone. When Step 1 saw only something answering on port 8085 and neither names a daemon, that is another process, which is left alone. This is what `hooks/uninstall` does.
 
-Stop the daemon (it removes its socket as it stops), then remove a socket a daemon that died left behind, when the user keeps the config:
+Stop the daemon (it removes its socket and pid file as it stops), then remove a socket a daemon that died left behind (one that no longer answers), when the user keeps the config:
 ```bash
-pkill -f 'mind-palace session daemon$' 2>/dev/null; echo "daemon stopped"
-sleep 0.5
-S=~/.claude/plugins/data/clued/daemon.sock
-[[ -S "$S" && ! -L "$S" && -O "$S" ]] && rm -f "$S" && echo "daemon socket removed"
+D=~/.claude/plugins/data/clued
+C=$D/config.json
+S="${CLUED_SOCKET_PATH:-$(jq -r '.socketPath // empty' "$C" 2>/dev/null)}"
+S="${S:-$D/daemon.sock}"
+[[ "$S" == "~/"* ]] && S="$HOME/${S#\~/}"
+[[ "$S" == /* ]] || S="$D/daemon.sock"
+PORT="${CLUED_PORT:-$(jq -r '.port // empty' "$C" 2>/dev/null)}"
+PORT="${PORT:-8085}"
+is_daemon() {
+  [[ "$1" =~ ^[1-9][0-9]*$ ]] || return 1
+  [[ "$(ps -o uid= -p "$1" 2>/dev/null | tr -d ' ')" == "$(id -u)" ]] || return 1
+  local args; args="$(ps -ww -o args= -p "$1" 2>/dev/null)"
+  [[ "$args" == */"mind-palace session daemon" || "$args" == "mind-palace session daemon" ]]
+}
+P=""
+PF="${S%/*}/daemon.pid"
+if [[ -f "$PF" && ! -L "$PF" && -O "$PF" ]]; then
+  P=$(head -n 1 "$PF" 2>/dev/null)
+elif command -v lsof >/dev/null; then
+  P=$(lsof -nP -t -iTCP:"$PORT" -sTCP:LISTEN 2>/dev/null | head -n 1)
+  if [[ -n "$P" ]] && lsof -a -p "$P" -Fn 2>/dev/null | grep -q '/daemon\.lock$'; then P=""; fi
+fi
+if is_daemon "$P"; then
+  kill "$P" && echo "daemon stopped"
+  for _ in $(seq 1 50); do is_daemon "$P" || break; sleep 0.1; done
+fi
+if [[ -S "$S" && ! -L "$S" && -O "$S" ]] \
+  && ! curl -sf --max-time 1 --unix-socket "$S" http://daemon/health >/dev/null 2>&1; then
+  rm -f "$S" && echo "daemon socket removed"
+fi
 ```
 
 

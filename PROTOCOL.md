@@ -237,10 +237,18 @@ then writes), `hooks/remove-remember-listener`, then:
   with its output in `~/.claude/plugins/data/clued/daemon.log` when the
   probe fails and polls the health endpoint for three seconds, then runs
   `session backfill` in the background. An answer on the TCP port alone
-  never counts as the daemon (another user's process may hold the port);
-  with a changed binary it only makes `pkill` look for an older daemon of
-  the user's that has no socket, and the restart is reported only when one
-  was found.
+  never counts as the daemon (another user's process may hold the port).
+  With a changed binary the daemon is restarted: the hook stops the
+  process `daemon.pid` next to the socket names (an older daemon without
+  one: the process `lsof` finds listening on the port, unless it holds a
+  `daemon.lock` open, which marks a daemon of another config that its own
+  `daemon.pid` names), only after `ps -ww` (the whole command line,
+  whatever `COLUMNS` says) shows it is a process of the user's whose
+  command line ends in `/mind-palace session daemon`, waits up to 5 s for
+  it to exit, and
+  reports the restart only then. Nothing is ever stopped by name, so a
+  daemon of another config or HOME is left alone (on Windows, with no pid
+  file and no `ps -o`, nothing is restarted).
 - Local mode in a Claude Code cloud container (`CLAUDE_CODE_REMOTE=true`):
   exits 0 after the two hooks above; no daemon is started, since the
   container is reclaimed with the session (`check-setup` asks for a server).
@@ -278,7 +286,8 @@ nothing, always exits 0.
 
 `uninstall [--keep-config] [--keep-mongo-binary] [--keep-server] [--purge-server]`
 stops the daemon in local mode (when it answers on its socket, or an older
-one on its port; `pkill` finds only the user's own) and removes a socket
+one on its port; the process `daemon.pid` or the port names, checked as in
+section 2.3, never one found by name) and removes a socket
 file a dead daemon left (a socket of the user's, never a symlink), stops the server stack under
 `${CLUED_SERVER_DIR:-~/.clued-server}` with `docker compose down`, or with
 its `down.sh` on Apple Containers (`--purge-server` also removes its
@@ -477,29 +486,42 @@ prints a message starting `clued: mind-palace binary not found for
      any other folder, a `--config` file's included, is created `0700`
      when missing but never changed: wider than `0700` it is refused
      (`… lets other users in`).
-  3. The one-daemon locks: an exclusive `flock` on `daemon.lock` in the
-     socket's folder and in the WAL's (one lock when they share a folder,
-     as they do by default; `0600`, never opened through a symlink, taken
-     in path order), held for the daemon's life and released by the
-     kernel when it dies. So one daemon runs per socket and per WAL: a
-     second one configured with the same WAL and another socket, or the
-     reverse, is kept out too. A lock another process holds while the
-     socket answers is a running daemon: the daemon prints `clued daemon
-     already running (another clued daemon holds <lock>)` and exits 0. A
-     lock held while nothing answers is a daemon still shutting down (it
-     removes its socket first and lets go of its locks last, after its
-     writes in flight, as when `session-start` restarts it after an
-     update): the daemon tries again every 100 ms for up to 15 s (the old
-     daemon's own shutdown bound) and only then reports `already
-     running`. Holding them, the daemon alone replaces the socket and
-     replays the WAL. A lock that cannot be taken for another reason (the
-     file system does not support `flock`) stops the daemon with `daemon
-     lock: <error>`; see "Network home folders" below.
-  4. A file already at the path is refused when it is a symlink, not a
+  3. The WAL path must be absolute (a relative `CLUED_WAL_PATH` is
+     refused: the WAL and its lock would land in whatever folder the
+     daemon started in), and its folder, created `0700` when missing,
+     must be the user's and not writable by everyone (a group-writable
+     one is accepted: under umask `002` the group is the user's own).
+  4. The one-daemon locks: an exclusive `flock` on `daemon.lock` in the
+     socket's folder and in the WAL's, held for the daemon's life and
+     released by the kernel when it dies (`0600`, never opened through a
+     symlink). The folders are resolved first (symlinks, then same-file),
+     so one folder reached by two paths is locked once (it is one lock by
+     default, the config folder), and taken in path order. So one daemon
+     runs per socket and per WAL: a second one configured with the same
+     WAL and another socket, or the reverse, is kept out too. Next to each
+     lock the daemon writes `daemon.pid` (its pid and its socket, one per
+     line; `0600`, never through a symlink, a regular file only), removed
+     as it stops, before the lock is released; `session-start` and
+     `uninstall` stop the daemon by it. A lock another process holds is a
+     running daemon when a socket answers, the daemon's own or the one
+     the holder's `daemon.pid` names: the daemon prints `clued daemon
+     already running (another clued daemon holds <lock> (pid <pid>,
+     socket <socket>))` and exits 0 at once. A lock held while neither
+     answers is a daemon still shutting down (it removes its socket first
+     and lets go of its locks last, after its writes in flight, as when
+     `session-start` restarts it after an update): the daemon tries again
+     every 100 ms for up to 15 s by default (the old daemon's own
+     shutdown bound: 5 s for its servers plus the 10 s store timeout) and
+     only then reports `already running`. Holding them, the daemon alone
+     replaces the socket and replays the WAL. A lock that cannot be taken
+     for another reason (the file system does not support `flock`) stops
+     the daemon with `daemon lock: <error>`; see "Network home folders"
+     below.
+  5. A file already at the path is refused when it is a symlink, not a
      socket or not the user's; a socket that answers a dial is another
      daemon's (`already running (<path> answers)`); one that does not is a
      dead daemon's and is replaced.
-  5. The bind runs with the umask at `077`, so the socket is created
+  6. The bind runs with the umask at `077`, so the socket is created
      `0600` with no wider moment (and inside the owner-only folder); it is
      removed when the daemon stops.
   Any refusal stops the daemon (exit 1, the message on stderr, which
@@ -554,9 +576,10 @@ socket. Where `flock` fails outright (some network file systems answer
 `operation not supported`, macOS network homes among them), the daemon
 refuses to start (`daemon lock: …`). In each case give every host its own
 local paths: `socketPath` in a folder on a local disk that only the user
-can open (on Linux, `$XDG_RUNTIME_DIR`, `/run/user/<uid>`), and
-`CLUED_WAL_PATH` in the environment Claude Code starts with, pointing to
-the same kind of folder.
+can open (on Linux, `$XDG_RUNTIME_DIR`, `/run/user/<uid>`), and an
+absolute `CLUED_WAL_PATH` in the environment Claude Code starts with, in a
+folder of the user's on a local disk (not `/run/user/<uid>`, a tmpfs
+cleared at logout, which would lose the events the WAL holds).
 
 Windows has no socket (`socketPath` is ignored there) and serves every
 route on TCP; the port is then required: taken, the daemon prints `clued

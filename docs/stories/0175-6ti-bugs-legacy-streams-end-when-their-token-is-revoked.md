@@ -3,10 +3,12 @@ id: 0175-6ti
 title: Legacy event streams end when their token is revoked
 purpose: A revoked or narrowed token stops receiving plan, story and template changes on every kind of stream, not only topic streams.
 type: bugs
-status: pending
+status: complete
 priority: "2"
 created: "2026-12-17T21:47:47.646Z"
-updated: "2026-12-17T21:47:47.646Z"
+updated: "2026-12-17T22:44:04.002Z"
+started: "2026-12-17T22:41:22.578Z"
+completed: "2026-12-17T22:44:04.002Z"
 tags:
   - security
   - events
@@ -47,9 +49,11 @@ Legacy frames stay byte-identical; the existing ws, httpapi SSE and mcpserver wa
 
 ## Acceptance Criteria
 
-- [ ] Revoking the token of an open legacy WS subscribe, legacy SSE stream and legacy MCP watch ends each within one recheck period (tests use the injectable period)
-- [ ] Narrowing a token to exclude the stream's project ends that legacy stream
-- [ ] Existing legacy ws, httpapi SSE and mcpserver watch tests pass unmodified
-- [ ] VERIFY: cd mind-palace && go test -race ./...
+- [x] Revoking the token of an open legacy WS subscribe, legacy SSE stream and legacy MCP watch ends each within one recheck period (tests use the injectable period)
+- [x] Narrowing a token to exclude the stream's project ends that legacy stream
+- [x] Existing legacy ws, httpapi SSE and mcpserver watch tests pass unmodified
+- [x] VERIFY: cd mind-palace && go test -race ./...
 
 ## Work Log
+
+### 2026-12-17T22:41:46.069Z - Fixed on fix/0175, merged into feat/open-event-protocol (15460d5). eventstream.Follower reuses the R40 refresh for legacy WS subscribe, legacy SSE, legacy MCP watch and the MCP GET notification stream; it ends them on revocation, narrowing or a namespace move. Found during review and split out as 0178-q9k: /ws operations themselves were never rechecked.

@@ -3,10 +3,12 @@ id: 0177-sea
 title: HTTPS /mcp sessions belong to the token that started them
 purpose: Knowing an MCP session id never lets another token act as the token that started the session.
 type: bugs
-status: pending
+status: complete
 priority: "1"
 created: "2026-12-17T21:47:48.095Z"
-updated: "2026-12-17T21:47:48.095Z"
+updated: "2026-12-17T22:44:00.363Z"
+started: "2026-12-17T22:41:22.371Z"
+completed: "2026-12-17T22:44:00.363Z"
 tags:
   - security
   - mcp
@@ -47,9 +49,11 @@ PROTOCOL.md (the /mcp endpoint) and docs/server.md describe the binding.
 
 ## Acceptance Criteria
 
-- [ ] A request on an MCP session with a different account's valid token is refused and runs no tool
-- [ ] A request with a different token of the same account is refused too, or allowed by a documented rule (decide and test)
-- [ ] The starting token keeps working on its session, and `watch` calls on it are unaffected
-- [ ] VERIFY: cd mind-palace && go test -race ./...
+- [x] A request on an MCP session with a different account's valid token is refused and runs no tool
+- [x] A request with a different token of the same account is refused too, or allowed by a documented rule (decide and test)
+- [x] The starting token keeps working on its session, and `watch` calls on it are unaffected
+- [x] VERIFY: cd mind-palace && go test -race ./...
 
 ## Work Log
+
+### 2026-12-17T22:41:45.995Z - Fixed on fix/0177, merged into feat/open-event-protocol (6eaf1c4). The go-sdk's own per-session user check now gets auth.TokenIdentity (account, token name, TokenID, length-prefixed): any other token, including another token of the same account, is answered 404 session not found exactly as for an unknown session, so a session's existence is not revealed. Revoked tokens fail their next request (401). Starting token and watch unaffected.

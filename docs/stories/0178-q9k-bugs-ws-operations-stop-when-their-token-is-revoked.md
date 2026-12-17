@@ -3,10 +3,12 @@ id: 0178-q9k
 title: WebSocket operations stop when their token is revoked or narrowed
 purpose: A revoked or narrowed token can no longer read or write plans and stories on a /ws connection it opened earlier.
 type: bugs
-status: pending
+status: complete
 priority: "2"
 created: "2026-12-17T22:10:55.967Z"
-updated: "2026-12-17T22:10:55.967Z"
+updated: "2026-12-17T22:44:05.102Z"
+started: "2026-12-17T22:41:22.648Z"
+completed: "2026-12-17T22:44:05.101Z"
 tags:
   - security
   - server
@@ -50,9 +52,11 @@ PROTOCOL.md §7.6 describes when a /ws operation is refused or the socket closed
 
 ## Acceptance Criteria
 
-- [ ] After its token is revoked, an open /ws connection that never subscribed can neither read nor write a plan or story
-- [ ] After its token is narrowed to exclude the connection's project, operations on that socket are refused with forbidden
-- [ ] Existing ws tests pass unmodified, and serve mode is unaffected
-- [ ] VERIFY: cd mind-palace && go test -race ./...
+- [x] After its token is revoked, an open /ws connection that never subscribed can neither read nor write a plan or story
+- [x] After its token is narrowed to exclude the connection's project, operations on that socket are refused with forbidden
+- [x] Existing ws tests pass unmodified, and serve mode is unaffected
+- [x] VERIFY: cd mind-palace && go test -race ./...
 
 ## Work Log
+
+### 2026-12-17T22:41:46.139Z - Fixed on fix/0175 with 0175-6ti, merged (15460d5). Each /ws operation rechecks the token (a good result reused for at most 1 s): revoked answers unauthorized then closes with 1013 token revoked; narrowed off the socket's project answers forbidden; a topic subscribe is authorized as the token stands now.

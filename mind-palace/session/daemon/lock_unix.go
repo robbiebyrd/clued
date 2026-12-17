@@ -3,10 +3,15 @@
 package daemon
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -46,4 +51,62 @@ func bindPrivate(path string) (net.Listener, error) {
 	old := syscall.Umask(0o077)
 	defer syscall.Umask(old)
 	return net.Listen("unix", path)
+}
+
+// writePidFile writes this process's pid and its socket, one per line, to
+// path with the lock file's rules: created 0600, never through a symlink,
+// a regular file only (a wider mode is tightened).
+func writePidFile(path, sock string) error {
+	if strings.ContainsAny(sock, "\n\r") {
+		return fmt.Errorf("daemon pid file: the socket path holds a line break")
+	}
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+	if err != nil {
+		return fmt.Errorf("daemon pid file: %w", err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("daemon pid file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("daemon pid file %s is not a regular file; refused", path)
+	}
+	if err := f.Chmod(0o600); err != nil {
+		return fmt.Errorf("daemon pid file: %w", err)
+	}
+	if err := f.Truncate(0); err != nil {
+		return fmt.Errorf("daemon pid file: %w", err)
+	}
+	if _, err := fmt.Fprintf(f, "%d\n%s\n", os.Getpid(), sock); err != nil {
+		return fmt.Errorf("daemon pid file: %w", err)
+	}
+	return nil
+}
+
+// readPidFile reads the pid and socket a daemon wrote with writePidFile;
+// ok is false when the file is missing, a symlink, not a regular file or
+// not in that form.
+func readPidFile(path string) (pid int, sock string, ok bool) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return 0, "", false
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return 0, "", false
+	}
+	sc := bufio.NewScanner(io.LimitReader(f, 4096))
+	var lines []string
+	for sc.Scan() {
+		lines = append(lines, sc.Text())
+	}
+	if len(lines) < 2 {
+		return 0, "", false
+	}
+	pid, err = strconv.Atoi(lines[0])
+	if err != nil || pid <= 0 || !filepath.IsAbs(lines[1]) {
+		return 0, "", false
+	}
+	return pid, lines[1], true
 }
