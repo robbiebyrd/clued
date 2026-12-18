@@ -469,8 +469,16 @@ func TestMemoryRunThatFailsPartWayMakesTheCachedBundleStale(t *testing.T) {
 }
 
 func TestSessionForgetMakesTheCachedBundleStale(t *testing.T) {
+	// The seeded session has to be today's (a past day's session goes into
+	// the memory-recent roll-up, which session forget does not rewrite) and
+	// idle for the memory run, so the test needs two hours since UTC midnight.
+	now := time.Now().UTC()
+	start := now.Add(-2 * time.Hour)
+	if start.YearDay() != now.YearDay() {
+		t.Skip("within two hours of UTC midnight the seeded session falls on the previous day")
+	}
 	root := t.TempDir()
-	st := seedMemorySessionsIn(t, filepath.ToSlash(root), time.Now().UTC().Add(-2*time.Hour))
+	st := seedMemorySessionsIn(t, filepath.ToSlash(root), start)
 	sessionEnv(t, st)
 	cfg := memoryConfig(t, `{"engine": "extract"}`)
 	stamp := func() string { return ctxcache.StampSum(filepath.Dir(cfg), "memory") }
