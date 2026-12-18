@@ -3,6 +3,7 @@ package plugin_test
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -603,5 +604,68 @@ func TestSettingsWriteCleansUpAFailedRename(t *testing.T) {
 		if strings.Contains(e.Name(), ".tmp") {
 			t.Errorf("temp file left behind: %s", e.Name())
 		}
+	}
+}
+
+// --off decides per signal once the record is applied: otlp left in an
+// exporter with no endpoint goes unless it is exactly the user's own value
+// from before --on (review r2 P1: the record put the endpoint back, not the
+// exporter the user edited since).
+func TestOTLPSettingsOffDropsOtlpTheRecordDoesNotCover(t *testing.T) {
+	home, env := otlpHome(t, `{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"1","OTEL_LOGS_EXPORTER":"console","OTEL_TRACES_EXPORTER":"otlp"}}`, true)
+	if r := runOTLPSettings(t, env, "--on"); r.code != 0 {
+		t.Fatalf("--on: %+v", r)
+	}
+	settings := filepath.Join(home, ".claude", "settings.json")
+	b, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The user drops console from the exporter --on made console,otlp.
+	edited := strings.Replace(string(b), `"console,otlp"`, `"otlp"`, 1)
+	if edited == string(b) {
+		t.Fatalf("--on did not write console,otlp: %s", b)
+	}
+	if err := os.WriteFile(settings, []byte(edited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := runOTLPSettings(t, env, "--off"); r.code != 0 {
+		t.Fatalf("--off: %+v", r)
+	}
+	_, got := readOTLPSettings(t, home)
+	// The traces exporter was the user's own otlp before --on: kept.
+	want := map[string]string{"CLAUDE_CODE_ENABLE_TELEMETRY": "1", "OTEL_TRACES_EXPORTER": "otlp"}
+	if len(got) != len(want) {
+		t.Errorf("env = %v, want %v", got, want)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s = %q, want %q", k, got[k], v)
+		}
+	}
+}
+
+// read_record prints {} when there is no record, in bash 3.2 too (macOS's
+// /bin/bash), where "${r:-{\}}" kept the backslash (review r2 P2). The
+// function is taken from the hook as it is and run with jq failing; under
+// bash 3.2 when the bash:3.2 image is already present, or
+// CLUED_TEST_BASH32 names a bash 3.2 binary.
+func TestOTLPSettingsReadRecordDefaultsToAnEmptyObject(t *testing.T) {
+	script := `eval "$(sed -n '/^read_record()/,/^}/p' "$1")"; RECORD=/nonexistent; jq() { return 1; }; read_record`
+	src := hook(t, "otlp-settings")
+	check := func(t *testing.T, name string, args ...string) {
+		out, err := exec.Command(args[0], args[1:]...).CombinedOutput()
+		if err != nil || string(out) != "{}" {
+			t.Errorf("%s: read_record = %q (%v), want {}", name, out, err)
+		}
+	}
+	check(t, "bash", "bash", "-c", script, "bash", src)
+	if b := os.Getenv("CLUED_TEST_BASH32"); b != "" {
+		check(t, b, b, "-c", script, "bash", src)
+	} else if exec.Command("docker", "image", "inspect", "bash:3.2").Run() == nil {
+		check(t, "bash:3.2", "docker", "run", "--rm", "-v", src+":/otlp-settings:ro", "bash:3.2",
+			"bash", "-c", script, "bash", "/otlp-settings")
+	} else {
+		t.Log("no bash 3.2 here (CLUED_TEST_BASH32, or the bash:3.2 image): checked with this bash only")
 	}
 }

@@ -44,14 +44,13 @@
 #                          endpoint that is the daemon's (HTTPS, or the old
 #                          plain port) and the CA variables naming clued's
 #                          CA, in any path form (C:\Users\…, /c/Users/…).
-#                          An OTLP exporter left with no endpoint when an
-#                          endpoint the record does not cover goes (the
-#                          session-start migration writes no record) is
-#                          taken out: otlp in OTEL_LOGS_EXPORTER, or in the
-#                          metrics or traces exporter when the generic
-#                          endpoint went. Nothing falls back to OTel's plain
-#                          http://localhost:4318; what the record puts back
-#                          is the user's own setting from before --on.
+#                          Then, per signal (logs, metrics, traces) clued
+#                          took part in: otlp in its exporter with no
+#                          endpoint left (its own or the generic one) is
+#                          taken out, unless the exporter is exactly the
+#                          user's own value from before --on (the record
+#                          keeps it), so nothing falls back to OTel's plain
+#                          http://localhost:4318.
 #   otlp-settings          (--keep, what register-hooks runs at every
 #                          session start) only a stale setting is fixed: an
 #                          OTEL_EXPORTER_OTLP_ENDPOINT or
@@ -198,7 +197,8 @@ migrate() {
 read_record() {
   local r
   r=$(jq -cs 'if length == 1 and (.[0] | type) == "object" then .[0] else {} end' "$RECORD" 2>/dev/null)
-  printf '%s' "${r:-{\}}"
+  [[ -n "$r" ]] || r='{}'
+  printf '%s' "$r"
 }
 
 turn_on() {
@@ -241,7 +241,8 @@ turn_on() {
     | (if $keepca == "" then .NODE_EXTRA_CA_CERTS = $ca else . end)' <<<"$current") || return 1
   # The record: each key --on changed, with the value it replaced (none for
   # a key it added, or for one that was clued's already), merged with an
-  # earlier record whose value is still in place.
+  # earlier record whose value is still in place. The exporter keys are
+  # recorded even when unchanged, so --off knows the user's own value.
   record=$(jq -n "${jq_args[@]}" --argjson old "$current" --argjson new "$new" \
     --argjson prev "$(read_record)" "$JQ_DEFS"'
     def earlier($k): ($prev[$k] | type) == "object" and $prev[$k].value == $old[$k];
@@ -253,7 +254,9 @@ turn_on() {
        if $old[$k] == $new[$k] then (if earlier($k) then .[$k] = $prev[$k] else . end)
        else .[$k] = {value: $new[$k], previous: previous($k)} end))
     | reduce ($old | keys_unsorted[]) as $k (.;
-        if $new | has($k) then . else .[$k] = {value: null, previous: previous($k)} end)')
+        if $new | has($k) then . else .[$k] = {value: null, previous: previous($k)} end)
+    | reduce ("OTEL_LOGS_EXPORTER", "OTEL_METRICS_EXPORTER", "OTEL_TRACES_EXPORTER") as $k (.;
+        if has($k) then . else .[$k] = {value: $new[$k], previous: previous($k)} end)')
   settings_write "$SETTINGS" --argjson env "$new" '.env = $env'
   rc=$?
   (( rc == 2 )) && return 1
@@ -276,11 +279,11 @@ turn_off() {
         | if ($rest | length) == 0 then del(.[$k]) else .[$k] = ($rest | join(",")) end
       end;
     if (.env | type) != "object" then . else
-      # An endpoint of the daemon that the record does not put back (the
-      # session-start migration writes no record): its exporters lose it.
-      def unrecorded($k): (.env[$k] | clued_ep) and (($rec[$k] | type) != "object" or $rec[$k].value != .env[$k]);
-      unrecorded("OTEL_EXPORTER_OTLP_ENDPOINT") as $g
-      | unrecorded("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT") as $l
+      # clued took part in a signal'"'"'s export when it held the endpoint the
+      # signal used or --on left a record.
+      (($rec | length) > 0) as $recorded
+      | ((.env.OTEL_EXPORTER_OTLP_ENDPOINT | clued_ep) or $recorded) as $g
+      | ((.env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT | clued_ep) or $g) as $l
       | .env |= (
         # What --on changed and the user has not changed since goes back.
         (reduce ($rec | to_entries[]) as $e (.;
@@ -292,13 +295,18 @@ turn_off() {
             ((.key == "OTEL_EXPORTER_OTLP_ENDPOINT" or .key == "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT") and (.value | clued_ep))
             or ((.key == "NODE_EXTRA_CA_CERTS" or .key == "OTEL_EXPORTER_OTLP_CERTIFICATE" or .key == "OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE") and (.value | clued_ca))
             | not))
-        # An OTLP exporter whose endpoint went, with no other left, would
-        # fall back to OTel'"'"'s plain http://localhost:4318: it is taken out.
-        | if has_ep("OTEL_EXPORTER_OTLP_ENDPOINT") then . else
-            (if ($g or $l) and (has_ep("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT") | not) then strip("OTEL_LOGS_EXPORTER") else . end)
-            | (if $g and (has_ep("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT") | not) then strip("OTEL_METRICS_EXPORTER") else . end)
-            | (if $g and (has_ep("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") | not) then strip("OTEL_TRACES_EXPORTER") else . end)
-          end)
+        # Per signal, once the record is applied: otlp in an exporter with
+        # no endpoint left would fall back to OTel'"'"'s plain
+        # http://localhost:4318, so it goes, unless the exporter is exactly
+        # the user'"'"'s own value from before --on.
+        | def settle($sig; $involved):
+            ("OTEL_" + $sig + "_EXPORTER") as $k
+            | if $involved
+                 and ([.[$k] | str | split(",")[] | gsub("^\\s+|\\s+$"; "") | ascii_downcase] | index("otlp")) != null
+                 and (has_ep("OTEL_EXPORTER_OTLP_ENDPOINT") or has_ep("OTEL_EXPORTER_OTLP_" + $sig + "_ENDPOINT") | not)
+                 and ((($rec[$k] | type) == "object" and .[$k] == $rec[$k].previous) | not)
+              then strip($k) else . end;
+          settle("LOGS"; $l) | settle("METRICS"; $g) | settle("TRACES"; $g))
       | if .env == {} then del(.env) else . end
     end'
   rc=$?
