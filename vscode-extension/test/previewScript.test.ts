@@ -43,11 +43,12 @@ function load() {
   };
   const scrolls: number[][] = [];
   const window = {
+    origin: 'vscode-webview://page',
     addEventListener: (t: string, l: (e: unknown) => void) => (winListeners[t] ??= []).push(l),
     scrollTo: (x: number, y: number) => scrolls.push([x, y]),
     scrollY: 0,
   };
-  const receive = (data: unknown) => (winListeners.message ?? []).forEach((l) => l({ data }));
+  const receive = (data: unknown, origin = window.origin) => (winListeners.message ?? []).forEach((l) => l({ data, origin }));
   runInNewContext(readFileSync(join(__dirname, '..', 'media', 'preview.js'), 'utf8'), {
     acquireVsCodeApi: () => ({ postMessage: (m: unknown) => posted.push(m), getState: () => undefined, setState: () => undefined }),
     document,
@@ -100,6 +101,18 @@ describe('media/preview.js', () => {
     expect(scrolls).toHaveLength(1);
     receive({ type: 'other', body: 'x' });
     expect(root.innerHTML).toBe('<h1>A2</h1>');
+  });
+
+  it('a message from another origin is not the extension and changes nothing', () => {
+    const { receive, root, document, boxes } = load();
+    const box = new FakeElement('input', { 'data-checkbox': '2' });
+    box.disabled = true;
+    boxes.push(box);
+    receive({ type: 'render', title: 'evil', body: '<img src=x onerror=alert(1)>' }, 'https://example.com');
+    receive({ type: 'checkboxSaved', index: 2, checked: true }, 'null');
+    expect(root.innerHTML).toBe('<p>old</p>');
+    expect(document.title).toBe('t');
+    expect(box.disabled).toBe(true);
   });
 
   it('a checkbox change posts checkbox and disables the box', () => {
