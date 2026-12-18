@@ -635,3 +635,110 @@ func TestLockRoutes(t *testing.T) {
 		})
 	}
 }
+
+func TestStoreAPIAfterWrite(t *testing.T) {
+	o := newOpener()
+	var got []Write
+	var refuse bool
+	c := &client{t: t, h: Handler(Options{
+		Open: o.Open,
+		BeforePut: func(context.Context, *model.Document, *model.Document) error {
+			if refuse {
+				return errors.New("no")
+			}
+			return nil
+		},
+		AfterWrite: func(_ context.Context, w Write) { got = append(got, w) },
+	})}
+	path := base(projA, kind.Story) + "/0001-abc"
+	d := doc(kind.Story, "0001-abc", "First")
+	op := func(v string) map[string]string { return map[string]string{OperationHeader: v} }
+	last := func() Write {
+		t.Helper()
+		if len(got) == 0 {
+			t.Fatal("AfterWrite was not called")
+		}
+		return got[len(got)-1]
+	}
+
+	// A PUT of a document the store lacked (BeforePut read it) is created.
+	if code, _, _ := c.doHeaders("PUT", path, d, op("setStatus")); code != 200 {
+		t.Fatalf("put: %d", code)
+	}
+	w := last()
+	if len(got) != 1 || w.Project != projA || w.Kind != kind.Story || w.ID != "0001-abc" || w.Template || w.Deleted || !w.Created || w.Next == nil || w.Next.FrontMatter.Title != "First" || w.Operation != "setStatus" {
+		t.Fatalf("after create-by-absence: %+v", w)
+	}
+
+	// Replacing it is not created, whatever the operation.
+	if code, _, _ := c.doHeaders("PUT", path, d, op("setStatus")); code != 200 {
+		t.Fatalf("replace: %d", code)
+	}
+	if w = last(); len(got) != 2 || w.Created {
+		t.Fatalf("after replace: %+v", w)
+	}
+
+	// The create operation is created even when it replaces.
+	if code, _, _ := c.doHeaders("PUT", path, d, op("create")); code != 200 {
+		t.Fatal("put create")
+	}
+	if w = last(); !w.Created || w.Operation != "create" {
+		t.Fatalf("after create operation: %+v", w)
+	}
+
+	// Bad header values become "store"; so does a missing one.
+	for _, bad := range []string{"1abc", "has space", "a;b", strings.Repeat("a", 65), "\u00e9"} {
+		c.doHeaders("PUT", path, d, op(bad))
+		if w = last(); w.Operation != "store" {
+			t.Errorf("header %q gave operation %q, want store", bad, w.Operation)
+		}
+	}
+	c.doHeaders("PUT", path, d, nil)
+	if w = last(); w.Operation != "store" {
+		t.Errorf("no header gave operation %q", w.Operation)
+	}
+	n := len(got)
+
+	// A refused BeforePut never calls it.
+	refuse = true
+	if code, _, _ := c.doHeaders("PUT", path, d, nil); code != http.StatusForbidden {
+		t.Fatalf("refused put: %d", code)
+	}
+	refuse = false
+	if len(got) != n {
+		t.Fatalf("AfterWrite ran for a refused PUT: %+v", got[n:])
+	}
+
+	// DELETE, template PUT and template DELETE.
+	if code, _, _ := c.doHeaders("DELETE", path, nil, op("delete")); code != 200 {
+		t.Fatalf("delete: %d", code)
+	}
+	if w = last(); len(got) != n+1 || !w.Deleted || w.Template || w.ID != "0001-abc" || w.Operation != "delete" || w.Next != nil || w.Created {
+		t.Fatalf("after delete: %+v", w)
+	}
+	tpath := base(projA, kind.Story) + "/templates/bug"
+	if code, _, _ := c.doHeaders("PUT", tpath, model.Template{Kind: kind.Story, ID: "bug", Content: "# t\n"}, op("putTemplate")); code != 200 {
+		t.Fatalf("template put: %d", code)
+	}
+	if w = last(); len(got) != n+2 || !w.Template || w.Deleted || w.ID != "bug" || w.Kind != kind.Story || w.Operation != "putTemplate" {
+		t.Fatalf("after template put: %+v", w)
+	}
+	if code, _, _ := c.doHeaders("DELETE", tpath, nil, nil); code != 200 {
+		t.Fatalf("template delete: %d", code)
+	}
+	if w = last(); len(got) != n+3 || !w.Template || !w.Deleted || w.ID != "bug" || w.Operation != "store" {
+		t.Fatalf("after template delete: %+v", w)
+	}
+
+	// A write the store failed is not reported.
+	fc := &client{t: t, h: Handler(Options{
+		Open:       func(context.Context, string) (store.Store, error) { return &failing{err: errors.New("disk")}, nil },
+		AfterWrite: func(_ context.Context, w Write) { got = append(got, w) },
+	})}
+	before := len(got)
+	fc.doHeaders("PUT", path, d, nil)
+	fc.doHeaders("DELETE", path, nil, nil)
+	if len(got) != before {
+		t.Fatalf("AfterWrite ran for failed writes: %+v", got[before:])
+	}
+}

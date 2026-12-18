@@ -12,17 +12,30 @@ PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONFIG_FILE="${HOME}/.claude/plugins/data/clued/config.json"
 DEFAULT_PORT=8085
 
+WAL_DIR=$(dirname "$CONFIG_FILE")
 if command -v jq &>/dev/null && [[ -f "$CONFIG_FILE" ]]; then
   PORT=$(jq -r ".port // ${DEFAULT_PORT}" "$CONFIG_FILE" 2>/dev/null || echo "$DEFAULT_PORT")
   SERVER_URL=$(jq -r '.serverUrl // empty' "$CONFIG_FILE" 2>/dev/null)
-  WAL_DIR=$(dirname "$CONFIG_FILE")
+  SOCKET=$(jq -r '.socketPath // empty' "$CONFIG_FILE" 2>/dev/null)
 else
   PORT=$DEFAULT_PORT
-  WAL_DIR="${HOME}/.claude/plugins/data/clued"
 fi
 PORT="${CLUED_PORT:-$PORT}"
 SERVER_URL="${CLUED_SERVER_URL:-$SERVER_URL}"
 WAL_FILE="${CLUED_WAL_PATH:-${WAL_DIR}/events.wal}"
+# The daemon takes hook events on its Unix socket in the owner-only config
+# folder, never on its TCP port, which another local user could bind while
+# the daemon is down. Windows has no socket and keeps the port.
+SOCKET="${CLUED_SOCKET_PATH:-$SOCKET}"
+SOCKET="${SOCKET:-${WAL_DIR}/daemon.sock}"
+[[ "$SOCKET" == "~/"* ]] && SOCKET="${HOME}/${SOCKET#\~/}"
+# A relative path is ignored, as the binary does (it would resolve against
+# the project directory here).
+[[ "$SOCKET" == /* ]] || SOCKET="${WAL_DIR}/daemon.sock"
+case "${OSTYPE:-}" in
+  msys*|cygwin*|win32*) USE_TCP=1 ;;
+  *) USE_TCP="" ;;
+esac
 
 BODY=$(cat)
 
@@ -72,9 +85,32 @@ if [[ "${CLAUDE_CODE_REMOTE:-}" == "true" ]]; then
   exit 0
 fi
 
-if ! printf '%s' "$BODY" | /usr/bin/curl -sf -X POST "http://127.0.0.1:${PORT}/event" \
-  -H "Content-Type: application/json" \
-  --data-binary @- 2>/dev/null; then
+# post_event sends the body to the daemon: over its socket, which must be a
+# socket of this user's (no symlink); a missing socket means the daemon is
+# down. Never over TCP except on Windows. A post is bounded (2 s to
+# connect, 5 s in all): a daemon that hangs costs the event a WAL line,
+# never the event (a slow success then replays as a duplicate, which is
+# cheaper than a loss).
+# CLUED_RELAY_MAX_TIME is taken only as whole seconds from 1 to 60: curl
+# reads 0 as no limit at all, and anything else it cannot parse fails the
+# post at once, so every other value is the default 5.
+MAX_TIME=5
+if [[ "${CLUED_RELAY_MAX_TIME:-}" =~ ^[1-9][0-9]?$ ]] && (( CLUED_RELAY_MAX_TIME <= 60 )); then
+  MAX_TIME="$CLUED_RELAY_MAX_TIME"
+fi
+POST_LIMITS=(--connect-timeout 2 --max-time "$MAX_TIME")
+post_event() {
+  if [[ -n "$USE_TCP" ]]; then
+    printf '%s' "$BODY" | /usr/bin/curl -sf "${POST_LIMITS[@]}" -X POST "http://127.0.0.1:${PORT}/event" \
+      -H "Content-Type: application/json" --data-binary @- &>/dev/null
+    return
+  fi
+  [[ -S "$SOCKET" && ! -L "$SOCKET" && -O "$SOCKET" ]] || return 1
+  printf '%s' "$BODY" | /usr/bin/curl -sf "${POST_LIMITS[@]}" --unix-socket "$SOCKET" -X POST "http://daemon/event" \
+    -H "Content-Type: application/json" --data-binary @- &>/dev/null
+}
+
+if ! post_event; then
   mkdir -p "$(dirname "$WAL_FILE")"
   printf '%s\n' "$BODY" >> "$WAL_FILE"
 fi

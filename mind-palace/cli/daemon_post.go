@@ -6,22 +6,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 	"github.com/robbiebyrd/clued/mind-palace/session/wal"
 )
 
 // daemonPostTimeout bounds one post to the daemon.
 const daemonPostTimeout = 2 * time.Second
 
-// postToDaemon delivers one event document to the local daemon's /event,
-// falling back to the write-ahead log the daemon replays when it is not
-// reachable (the path the hooks use). It returns an error only when
-// neither accepted it.
-func postToDaemon(ctx context.Context, port int, walPath string, doc session.Doc) error {
-	err := sendToDaemon(ctx, port, doc)
+// postToDaemon delivers one event document to the local daemon's /event
+// over its Unix socket (its TCP port on Windows only), falling back to the
+// write-ahead log the daemon replays when it is not reachable (the path
+// the hooks use). It returns an error only when neither accepted it.
+func postToDaemon(ctx context.Context, ep daemonsock.Endpoint, walPath string, doc session.Doc) error {
+	err := sendToDaemon(ctx, ep, doc)
 	if err == nil {
 		return nil
 	}
@@ -34,9 +34,10 @@ func postToDaemon(ctx context.Context, port int, walPath string, doc session.Doc
 	return nil
 }
 
-func sendToDaemon(ctx context.Context, port int, doc session.Doc) error {
-	if port <= 0 {
-		return fmt.Errorf("no daemon port configured")
+func sendToDaemon(ctx context.Context, ep daemonsock.Endpoint, doc session.Doc) error {
+	client, base, err := ep.Client(daemonPostTimeout)
+	if err != nil {
+		return err
 	}
 	body, err := json.Marshal(doc)
 	if err != nil {
@@ -44,12 +45,12 @@ func sendToDaemon(ctx context.Context, port int, doc session.Doc) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, daemonPostTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://127.0.0.1:"+strconv.Itoa(port)+"/event", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/event", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}

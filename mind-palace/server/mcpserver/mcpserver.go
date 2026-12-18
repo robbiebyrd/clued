@@ -26,6 +26,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/markdown"
 	"github.com/robbiebyrd/clued/mind-palace/model"
 	"github.com/robbiebyrd/clued/mind-palace/ops"
+	"github.com/robbiebyrd/clued/mind-palace/server/eventstream"
 	"github.com/robbiebyrd/clued/mind-palace/service"
 )
 
@@ -46,6 +47,23 @@ type Options struct {
 	// core (ops.Op.Core), which keeps the tool list a model reads every
 	// turn short. watch and the tool providers are registered in both.
 	Tier string
+	// Hub, when set, turns on the topic mode of watch (see watchTopics):
+	// the open event protocol's events, from this hub, to the viewer
+	// Resolver names. Nil refuses topic calls; calls without topics are
+	// unaffected.
+	Hub events.Hub
+	// Resolver decides the viewer of a topic call and which projects its
+	// account scope may name. The tool handler has no *http.Request, so the
+	// viewer is resolved from a request built of the call's context (its
+	// principal) and the headers of the MCP request (req.Extra.Header,
+	// X-Clued-Project). Nil is eventstream.Default.
+	Resolver eventstream.Resolver
+	// Recheck is how often a watch call rechecks its token through Resolver
+	// (eventstream.DefaultRecheck when zero): a topic call's shared projects
+	// and token (eventstream.Recheck), a legacy call's token and project
+	// (eventstream.Follow: revoked, or no longer allowed the request's
+	// project, ends the call with a forbidden error).
+	Recheck time.Duration
 	// sessionPrefix, when set by Multi, starts every Streamable HTTP
 	// session id of this server so a session can be told apart from those
 	// of the other palaces.
@@ -196,7 +214,7 @@ func (s *Server) addTools() {
 	s.MCP.AddTool(&mcp.Tool{
 		Name:        s.opts.ToolPrefix + "watch",
 		Description: "Block until one of the given documents (or any document when none are given) changes, or the timeout passes. Returns the events seen. Use it to monitor progress when resource subscriptions are not available.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{"kind":{"type":"string","enum":["plan","story"],"description":"Document kind to watch (empty = every kind)"},"ids":{"type":"array","items":{"type":"string"},"description":"Document ids to watch (empty = every document of the kind)"},"plans":{"type":"array","items":{"type":"string"},"description":"Shortcut: plan ids to watch"},"stories":{"type":"array","items":{"type":"string"},"description":"Shortcut: story ids to watch"},"timeoutSeconds":{"type":"number","description":"Seconds to wait (default 30, max 600)"}},"additionalProperties":false}`),
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"kind":{"type":"string","enum":["plan","story"],"description":"Document kind to watch (empty = every kind)"},"ids":{"type":"array","items":{"type":"string"},"description":"Document ids to watch (empty = every document of the kind)"},"plans":{"type":"array","items":{"type":"string"},"description":"Shortcut: plan ids to watch"},"stories":{"type":"array","items":{"type":"string"},"description":"Shortcut: story ids to watch"},"timeoutSeconds":{"type":"number","description":"Seconds to wait (default 30, max 600)"},"topics":{"type":"array","items":{"type":"string"},"description":"Topic mode: event topics to watch (plan, story, template, session, ...; * = all but hook and transcript). Returns CloudEvents and next, a position to pass as since"},"types":{"type":"array","items":{"type":"string"},"description":"Topic mode: narrow by event type (exact, or a prefix ending in *)"},"subjects":{"type":"array","items":{"type":"string"},"description":"Topic mode: narrow by subject"},"scope":{"type":"string","enum":["project","account"],"description":"Topic mode: project (default) or account"},"projects":{"type":"array","items":{"type":"string"},"description":"Topic mode, account scope: project slugs to watch"},"since":{"description":"Topic mode: resume after this position, the next of the last call (\"<epoch>:<seq>\" or {epoch, seq}); absent = from now"}},"additionalProperties":false}`),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, s.watch)
 }
@@ -204,17 +222,24 @@ func (s *Server) addTools() {
 func boolPtr(b bool) *bool { return &b }
 
 func (s *Server) watch(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	// A server shutting down ends the call (eventstream.WithShutdown).
+	ctx, cancel := eventstream.UntilShutdown(ctx)
+	defer cancel()
 	var p struct {
 		Kind           string   `json:"kind"`
 		IDs            []string `json:"ids"`
 		Plans          []string `json:"plans"`
 		Stories        []string `json:"stories"`
 		TimeoutSeconds float64  `json:"timeoutSeconds"`
+		Topics         []string `json:"topics"`
 	}
 	if len(req.Params.Arguments) > 0 {
 		if err := json.Unmarshal(req.Params.Arguments, &p); err != nil {
 			return errorResult(&service.Error{Kind: service.KindBadRequest, Message: err.Error()}), nil
 		}
+	}
+	if len(p.Topics) > 0 {
+		return s.watchTopics(ctx, req, p.Topics, time.Duration(p.TimeoutSeconds*float64(time.Second)))
 	}
 	timeout := time.Duration(p.TimeoutSeconds * float64(time.Second))
 	if timeout <= 0 {
@@ -246,6 +271,15 @@ func (s *Server) watch(ctx context.Context, req *mcp.CallToolRequest) (*mcp.Call
 	if len(ids) > 0 {
 		filter.IDs = ids
 	}
+	// A call may run for minutes: its token is rechecked as a legacy
+	// stream's is, for the call's duration only (nothing without a
+	// Refresher, as on stdio and in mind-palace serve).
+	revoked := make(chan struct{})
+	if s.opts.Resolver != nil {
+		rc, stop := context.WithCancel(ctx)
+		defer stop()
+		eventstream.Follow(rc, requestOf(rc, req), s.opts.Resolver, s.opts.Recheck, func() { close(revoked) })
+	}
 	sub := s.palace.Bus().Subscribe(filter, 64)
 	defer sub.Close()
 	timer := time.NewTimer(timeout)
@@ -254,6 +288,8 @@ func (s *Server) watch(ctx context.Context, req *mcp.CallToolRequest) (*mcp.Call
 	select {
 	case <-ctx.Done():
 		return errorResult(ctx.Err()), nil
+	case <-revoked:
+		return errorResult(&service.Error{Kind: "forbidden", Message: "the token of this call was revoked or no longer allows its project"}), nil
 	case <-timer.C:
 	case e := <-sub.C:
 		seen = append(seen, e)

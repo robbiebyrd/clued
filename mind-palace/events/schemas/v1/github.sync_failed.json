@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clued.cloud/schemas/events/v1/github.sync_failed.json",
+  "title": "cloud.clued.github.sync_failed",
+  "description": "A GitHub sync run failed; error is a stable code, the detail stays in the server log.",
+  "type": "object",
+  "properties": {
+    "repo": {
+      "type": "string"
+    },
+    "worktree": {
+      "type": "string"
+    },
+    "ref": {
+      "type": "string"
+    },
+    "run": {
+      "type": "string",
+      "enum": [
+        "code",
+        "docs",
+        "import"
+      ]
+    },
+    "error": {
+      "type": "string",
+      "enum": [
+        "github_unavailable",
+        "rate_limited",
+        "not_found",
+        "conflict",
+        "internal"
+      ],
+      "description": "A stable code; never the error text."
+    }
+  },
+  "$defs": {
+    "preview": {
+      "type": "object",
+      "properties": {
+        "fetch": {
+          "type": "object",
+          "properties": {
+            "rest": {
+              "type": "string"
+            },
+            "mcp": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tool"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "notice": {
+      "type": "object",
+      "properties": {
+        "subject": {
+          "type": "string"
+        },
+        "fetch": {
+          "type": "object",
+          "properties": {
+            "rest": {
+              "type": "string"
+            },
+            "mcp": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tool"
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "repo",
+    "worktree",
+    "ref",
+    "run",
+    "error"
+  ]
+}

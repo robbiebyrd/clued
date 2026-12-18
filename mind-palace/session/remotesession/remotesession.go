@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"time"
 
@@ -36,6 +37,10 @@ const MaxLines = 500
 // prefix is sessionapi.Prefix, the root every route is under.
 const prefix = "/api/v1/session"
 
+// replayHeader is sessionapi.ReplayHeader: a write made under
+// session.WithReplay sends it as "1".
+const replayHeader = "X-Clued-Replay"
+
 // Store is the remote adapter; build it with New.
 type Store struct {
 	c *remote.Client
@@ -47,8 +52,13 @@ var _ session.Store = (*Store)(nil)
 func New(c *remote.Client) session.Store { return &Store{c: c} }
 
 // do sends one request and maps the outcome to the port's sentinels.
+// A write made under session.WithReplay carries replayHeader.
 func (s *Store) do(ctx context.Context, method, path string, in, out any) error {
-	err := s.c.Do(ctx, method, path, in, out)
+	var h http.Header
+	if session.IsReplay(ctx) {
+		h = http.Header{replayHeader: {"1"}}
+	}
+	err := s.c.DoHeader(ctx, method, path, h, in, out)
 	switch {
 	case err == nil:
 		return nil
@@ -429,7 +439,7 @@ func (s *Store) strList(ctx context.Context, method, path string, in any) ([]str
 }
 
 // timeKeys are the document fields the stores hold as times.
-var timeKeys = []string{"created_at", "last_seen", "started_at", "model_changed_at", "live_state_at", "at"}
+var timeKeys = []string{"created_at", "last_seen", "started_at", "model_changed_at", "live_state_at", "live_state_seen_at", "at"}
 
 // joinedLists are the sub-collections a full session carries.
 var joinedLists = []string{"transcript_lines", "subagent_lines", "blobs", "hook_events"}

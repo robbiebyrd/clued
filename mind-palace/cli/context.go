@@ -23,8 +23,10 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/collect/sources/sessionsource"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 	"github.com/robbiebyrd/clued/mind-palace/session/hostinfo"
 	"github.com/robbiebyrd/clued/mind-palace/session/ingest"
+	"github.com/robbiebyrd/clued/mind-palace/session/otlptls"
 )
 
 // contextState holds the flags of the context group.
@@ -78,6 +80,7 @@ func (a *App) primeCollector(ctx context.Context, root string, opts prime.Option
 		AccountID:         func() string { return accountID },
 		ConfigPath:        a.sess.configPath,
 		DaemonPort:        cfg.Port,
+		DaemonSocket:      cfg.SocketPath,
 		DisabledEnrichers: cfg.DisabledEnrichers,
 		EnabledEnrichers:  cfg.EnabledEnrichers,
 		MemoryBudget:      cfg.Memory.BudgetTokens,
@@ -229,12 +232,9 @@ exit 0; failures print a sentinel (yes/no, none, 0, unknown, not a git repo,
 		a.probe("project-path", "The ~/.claude/projects directory name of the project directory", 0, func(ctx context.Context, args []string) string {
 			return session.EncodeProjectPath(filepath.ToSlash(a.contextRoot()))
 		}),
-		a.probe("daemon-status", "Is the clued daemon answering on its port? (healthy/not running)", 0, func(ctx context.Context, args []string) string {
-			port := a.sessionConfig().Port
-			if prime.DaemonHealthy(ctx, port) {
-				return fmt.Sprintf("healthy (port %d)", port)
-			}
-			return fmt.Sprintf("not running (port %d)", port)
+		a.probe("daemon-status", "Is the clued daemon answering on its socket, and is its TCP port served? (healthy/not running)", 0, func(ctx context.Context, args []string) string {
+			cfg := a.sessionConfig()
+			return daemonStatus(ctx, cfg.DaemonEndpoint(), cfg.OTLPPort)
 		}),
 		a.probe("session", "The most recent captured session for the project directory, with its top commands", 0, func(ctx context.Context, args []string) string {
 			cfg := a.sessionConfig()
@@ -401,15 +401,49 @@ func (a *App) primeCmd() *cobra.Command {
 	return c
 }
 
+// daemonStatus is the daemon-status probe's line: healthy or not running,
+// with where it was asked (the socket; the port on Windows) and, from a
+// daemon that says so, whether its TCP port is served (another process may
+// hold it: capture goes on, the editors' event routes not) and whether its
+// OTLP receiver (Claude Code's telemetry, HTTPS on otlpPort) is.
+func daemonStatus(ctx context.Context, ep daemonsock.Endpoint, otlpPort int) string {
+	st := ep.Status(ctx)
+	var otlp string
+	switch st.OTLP {
+	case daemonsock.TCPListening:
+		otlp = "; OTLP " + otlptls.Endpoint(otlpPort)
+	case daemonsock.TCPUnavailable:
+		otlp = fmt.Sprintf("; OTLP port %d unavailable, held by another process: Claude Code's telemetry is off (the process cannot read it)", otlpPort)
+	case daemonsock.OTLPOff:
+		otlp = "; OTLP off: its certificate could not be made ready (see the daemon log)"
+	}
+	if ep.TCP() {
+		if st.OK {
+			return fmt.Sprintf("healthy (port %d%s)", ep.Port, otlp)
+		}
+		return fmt.Sprintf("not running (port %d)", ep.Port)
+	}
+	if !st.OK {
+		return fmt.Sprintf("not running (socket %s)", ep.Socket)
+	}
+	switch st.TCP {
+	case daemonsock.TCPUnavailable:
+		return fmt.Sprintf("healthy (socket %s; port %d unavailable, held by another process: the editors' live events are off%s)", ep.Socket, ep.Port, otlp)
+	case daemonsock.TCPListening:
+		return fmt.Sprintf("healthy (socket %s; port %d%s)", ep.Socket, ep.Port, otlp)
+	}
+	return fmt.Sprintf("healthy (socket %s%s)", ep.Socket, otlp)
+}
+
 // PostSnapshot stores a prime report through the daemon when one is
 // running; a daemon that is down is not an error. The event is attached to
 // the session named by CLAUDE_SESSION_ID, else to the one the SESSION
 // section found, else to none.
-func PostSnapshot(ctx context.Context, port int, root string, result prime.Result) error {
-	if !prime.DaemonHealthy(ctx, port) {
+func PostSnapshot(ctx context.Context, ep daemonsock.Endpoint, root string, result prime.Result) error {
+	if !prime.DaemonHealthy(ctx, ep) {
 		return nil
 	}
-	return snapshot.Post(ctx, port, snapshotEvent(root, result))
+	return snapshot.Post(ctx, ep, snapshotEvent(root, result))
 }
 
 // snapshotEvent is the ContextCollected event of a prime report, attached
@@ -430,7 +464,7 @@ func snapshotEvent(root string, result prime.Result) snapshot.Event {
 func (a *App) postSnapshot(ctx context.Context, root string, result prime.Result) error {
 	cfg := a.sessionConfig()
 	if !cfg.Remote() {
-		return PostSnapshot(ctx, cfg.Port, root, result)
+		return PostSnapshot(ctx, cfg.DaemonEndpoint(), root, result)
 	}
 	client, err := remote.FromConfigE(cfg)
 	if err != nil {

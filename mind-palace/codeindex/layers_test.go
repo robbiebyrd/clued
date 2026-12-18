@@ -417,6 +417,33 @@ func TestGitHubWorktreePreferredForBaseAndBranch(t *testing.T) {
 	}
 }
 
+// TestOnlyTheSyncsWorktreeIsGitHub covers the trust rule of the base: a
+// tree is GitHub's only when its worktree is GitHub-backed (a gh_ id and
+// source github). A gh_ worktree a client created before the transport
+// refused such ids, and a client worktree carrying source github, are
+// client trees: neither alone decides the base over the others.
+func TestOnlyTheSyncsWorktreeIsGitHub(t *testing.T) {
+	f := newFixture(t, nil)
+	squat, forged, a, b := "gh_42", wtID(9), wtID(1), wtID(2)
+	f.worktree(squat, "mallory", "", "main")
+	f.worktree(forged, "mallory", code.SourceGitHub, "main")
+	f.worktree(a, "u1", "", "main")
+	f.worktree(b, "u2", "", "main")
+	h := commitID("main")
+	for _, id := range []string{squat, forged} {
+		f.commit(code.Change{Worktree: id, Ref: "main", Head: h, Upstream: h, Full: true, Upserts: []code.Entry{clean("a.go", "evil-"+id)}}, "evil-"+id)
+	}
+	for _, id := range []string{a, b} {
+		f.commit(code.Change{Worktree: id, Ref: "main", Head: h, Upstream: h, Full: true, Upserts: []code.Entry{clean("a.go", "real")}}, "real")
+	}
+	f.sync()
+	base := mustLayer(t, f.plan(), "base")
+	wantFiles(t, base, map[string]string{"a.go": "real"})
+	if len(base.Sources) != 4 {
+		t.Errorf("base sources = %v, want the four trees as client trees", base.Sources)
+	}
+}
+
 func TestBranchLayerHoldsDiffsAndDeletions(t *testing.T) {
 	f := newFixture(t, nil)
 	m, a, b := wtID(1), wtID(2), wtID(3)
@@ -663,15 +690,14 @@ func TestNewRaisesShortLeases(t *testing.T) {
 	if f.svc.opts.Lease != MinLease {
 		t.Errorf("Lease = %v, want MinLease %v", f.svc.opts.Lease, MinLease)
 	}
-	// At the minimum the keep-alive still renews inside the lease: a batch
-	// several periods long keeps it.
-	a := wtID(1)
-	f.worktree(a, "u1", "", "main")
-	u := commitID("main")
-	f.commit(code.Change{Worktree: a, Ref: "main", Head: u, Upstream: u, Upserts: []code.Entry{clean("f0.go", "v0")}}, "v0")
-	f.svc.opts.Apply = &laggingApplier{Applier: f.rec, delay: 5 * MinLease}
-	if res, err := f.svc.Sync(f.ctx, project); err != nil || res.Seq != 1 {
-		t.Errorf("Sync at the minimum lease = %+v, %v", res, err)
+	// At the minimum the keep-alive still renews inside the lease, with two
+	// renewals to spare before it expires. This is checked on the arithmetic,
+	// not the wall clock: a 30 ms lease leaves the keep-alive 20 ms of
+	// scheduling slack, which a loaded -race run of the whole module exceeds
+	// now and then. TestSyncKeepsItsLeaseAlive runs the keep-alive against
+	// real time with a 300 ms lease.
+	if p := keepAlivePeriod(MinLease); 3*p > MinLease {
+		t.Errorf("keep-alive period at MinLease = %v, want at most a third of %v", p, MinLease)
 	}
 }
 

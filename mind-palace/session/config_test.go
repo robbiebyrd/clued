@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 )
 
 var configEnvKeys = []string{
@@ -15,7 +17,7 @@ var configEnvKeys = []string{
 	"CLUED_FILE_HISTORY_DIR", "CLUED_CLAUDE_APP_CONFIG_PATH", "CLUED_WAL_PATH",
 	"CLUED_SERVER_URL", "CLUED_SERVER_TOKEN", "CLUED_SERVER_CA_FILE", "CLUED_SERVER_INSECURE",
 	"CLUED_SERVER_KEY", "CLUED_CAPTURE_CONTENT", "CLUED_CODE_SYNC", "CLUED_CODE_SYNC_MAX_FILE_BYTES",
-	"CLUED_MEMORY_ENGINE", "CLUED_MEMORY_BUDGET", "CLUED_PRIME_TEMPLATE",
+	"CLUED_MEMORY_ENGINE", "CLUED_MEMORY_BUDGET", "CLUED_PRIME_TEMPLATE", "CLUED_SOCKET_PATH", "CLUED_OTLP_PORT",
 }
 
 // cleanEnv unsets every CLUED_* variable for the test and restores them after.
@@ -110,6 +112,36 @@ func TestLoadConfigUnparsableFileMeansDefaults(t *testing.T) {
 	}
 }
 
+func TestLoadConfigOTLPReceiver(t *testing.T) {
+	cleanEnv(t)
+	dir := t.TempDir()
+	cfg := LoadConfig(filepath.Join(dir, "config.json"))
+	if cfg.OTLPPort != 8087 || cfg.OTLPEndpoint() != "https://127.0.0.1:8087" || cfg.OTLPCertDir != filepath.Join(dir, "otlp-tls") {
+		t.Fatalf("defaults: port %d, endpoint %s, certs %s", cfg.OTLPPort, cfg.OTLPEndpoint(), cfg.OTLPCertDir)
+	}
+	p := writeConfig(t, dir, "config.json", `{"otlpPort": 9443}`)
+	if cfg := LoadConfig(p); cfg.OTLPEndpoint() != "https://127.0.0.1:9443" {
+		t.Errorf("otlpPort from the file: %s", cfg.OTLPEndpoint())
+	}
+	t.Setenv("CLUED_OTLP_PORT", "9444")
+	if cfg := LoadConfig(p); cfg.OTLPPort != 9444 {
+		t.Errorf("CLUED_OTLP_PORT: %d", cfg.OTLPPort)
+	}
+	t.Setenv("CLUED_OTLP_PORT", "-1")
+	if cfg := LoadConfig(p); cfg.OTLPPort != 8087 {
+		t.Errorf("an invalid port: %d, want the default", cfg.OTLPPort)
+	}
+	// The receiver never shares the plain port.
+	t.Setenv("CLUED_OTLP_PORT", "")
+	os.Unsetenv("CLUED_OTLP_PORT")
+	if cfg := LoadConfig(writeConfig(t, dir, "same.json", `{"port": 9000, "otlpPort": 9000}`)); cfg.OTLPPort != 8087 {
+		t.Errorf("otlpPort equal to port: %d, want 8087", cfg.OTLPPort)
+	}
+	if cfg := LoadConfig(writeConfig(t, dir, "same-default.json", `{"port": 8087}`)); cfg.OTLPPort != 8088 {
+		t.Errorf("port 8087 with the default otlpPort: %d, want 8088", cfg.OTLPPort)
+	}
+}
+
 func TestLoadConfigEnvOverridesFile(t *testing.T) {
 	cleanEnv(t)
 	p := writeConfig(t, t.TempDir(), "config.json", `{"port": 9999}`)
@@ -180,6 +212,41 @@ func TestLoadConfigWalPathEnvOverride(t *testing.T) {
 	cfg := LoadConfig(filepath.Join(t.TempDir(), "config.json"))
 	if cfg.WalPath != "/custom/events.wal" {
 		t.Fatalf("WalPath = %s", cfg.WalPath)
+	}
+}
+
+// The daemon socket sits next to the config file unless the file's
+// socketPath or CLUED_SOCKET_PATH names another; Windows has none.
+func TestLoadConfigSocketPath(t *testing.T) {
+	cleanEnv(t)
+	if !daemonsock.Supported() {
+		if cfg := LoadConfig(filepath.Join(t.TempDir(), "config.json")); cfg.SocketPath != "" {
+			t.Fatalf("SocketPath = %q on a system without the socket", cfg.SocketPath)
+		}
+		return
+	}
+	dir := t.TempDir()
+	cfg := LoadConfig(filepath.Join(dir, "config.json"))
+	if want := filepath.Join(dir, "daemon.sock"); cfg.SocketPath != want {
+		t.Errorf("default SocketPath = %s, want %s", cfg.SocketPath, want)
+	}
+	if ep := cfg.DaemonEndpoint(); ep.Socket != cfg.SocketPath || ep.Port != cfg.Port {
+		t.Errorf("DaemonEndpoint = %+v", ep)
+	}
+	p := writeConfig(t, dir, "config.json", `{"socketPath": "~/run/clued.sock"}`)
+	if want := filepath.Join(home(t), "run", "clued.sock"); LoadConfig(p).SocketPath != want {
+		t.Errorf("file SocketPath = %s, want %s", LoadConfig(p).SocketPath, want)
+	}
+	t.Setenv("CLUED_SOCKET_PATH", "/env/d.sock")
+	if got := LoadConfig(p).SocketPath; got != "/env/d.sock" {
+		t.Errorf("env SocketPath = %s", got)
+	}
+	// A relative path would resolve against each process's directory (the
+	// hooks run in the project): it is ignored for the default, as the
+	// hooks do.
+	t.Setenv("CLUED_SOCKET_PATH", "run/d.sock")
+	if got, want := LoadConfig(p).SocketPath, filepath.Join(dir, "daemon.sock"); got != want {
+		t.Errorf("relative SocketPath = %s, want the default %s", got, want)
 	}
 }
 
@@ -328,6 +395,9 @@ func TestLoadConfigOldKeysOnlyLoadsIdentically(t *testing.T) {
 		WalPath:             filepath.Join(dir, "events.wal"),
 		TokenCache:          filepath.Join(dir, "server-token.json"),
 		// Keys added later take their defaults.
+		SocketPath:           socketPath("", p),
+		OTLPPort:             8087,
+		OTLPCertDir:          filepath.Join(dir, "otlp-tls"),
 		CodeSyncMaxFileBytes: DefaultCodeSyncMaxFileBytes,
 		Memory:               MemoryConfig{Engine: "extract", Model: "haiku", MaxRunsPerDay: 20, MinPrompts: 2, BudgetTokens: 1500},
 	}

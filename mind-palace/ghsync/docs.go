@@ -215,6 +215,10 @@ func (s *Service) SyncDocs(ctx context.Context, f DocFetcher, record DocsRecorde
 	if err != nil {
 		return rep, fmt.Errorf("ghsync: sync plans and stories: %w", err)
 	}
+	// Tell the palace what changed (its bus, bridged to the event hub, and
+	// the project's WebSocket and SSE streams see it); the archives below
+	// publish through the service.
+	palace.PublishSynced(mem, sr, "github-sync")
 	for _, k := range kind.Names() {
 		ks := sr.Documents[k]
 		if ks == nil {

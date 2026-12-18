@@ -15,6 +15,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/collect/ghprobe"
 	"github.com/robbiebyrd/clued/mind-palace/collect/gitprobe"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 )
 
 const (
@@ -146,7 +147,7 @@ func cluedSource(d Deps) Source {
 				}
 			case d.DaemonPort > 0:
 				c.Mode, c.DaemonPort, c.Health = "daemon", d.DaemonPort, "not running"
-				if DaemonHealthy(ctx, d.DaemonPort) {
+				if DaemonHealthy(ctx, daemonsock.Endpoint{Socket: d.DaemonSocket, Port: d.DaemonPort}) {
 					c.Health = "healthy"
 				}
 			default:

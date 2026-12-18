@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -657,5 +658,48 @@ func validateCompose(t *testing.T, path string) {
 			return
 		}
 		t.Errorf("docker compose config rejects %s: %v\n%s", path, err, out)
+	}
+}
+
+// The generated nginx never logs a query string: event tickets travel in
+// it (GET /ws?ticket=…, GET /api/v1/events?ticket=…). Every access log uses
+// a format built on $request_method $uri $server_protocol, and the two
+// event paths log only critical errors (nginx's error lines name the
+// request line, query included). The SSE path is also left unbuffered.
+func TestNginxNeverLogsTheQuery(t *testing.T) {
+	conf := nginxConf()
+	for _, bad := range []*regexp.Regexp{
+		regexp.MustCompile(`\$request\b`), regexp.MustCompile(`\$request_uri`), regexp.MustCompile(`\$args`),
+		regexp.MustCompile(`\$arg_`), regexp.MustCompile(`\$query_string`), regexp.MustCompile(`\$is_args`),
+		regexp.MustCompile(`\$http_referer`),
+	} {
+		if loc := bad.FindString(conf); loc != "" {
+			t.Errorf("nginx.conf uses %s, which can carry a ticket", loc)
+		}
+	}
+	format := regexp.MustCompile(`(?s)log_format\s+(\w+)\s+(.*?);`).FindStringSubmatch(conf)
+	if format == nil || !strings.Contains(format[2], `"$request_method $uri $server_protocol"`) {
+		t.Fatalf("no log_format built on the method, path and protocol:\n%s", conf)
+	}
+	logs := regexp.MustCompile(`access_log\s+([^;]+);`).FindAllStringSubmatch(conf, -1)
+	if len(logs) == 0 {
+		t.Fatal("no access_log: the image's default format logs $request")
+	}
+	for _, l := range logs {
+		if f := strings.Fields(l[1]); l[1] != "off" && (len(f) < 2 || f[1] != format[1]) {
+			t.Errorf("access_log %s does not use the %s format", l[1], format[1])
+		}
+	}
+	for _, path := range []string{"/ws", "/api/v1/events"} {
+		block := regexp.MustCompile(`(?s)location = ` + regexp.QuoteMeta(path) + ` \{(.*?)\}`).FindStringSubmatch(conf)
+		if block == nil || !strings.Contains(block[1], "error_log /var/log/nginx/error.log crit;") || !strings.Contains(block[1], "proxy_pass http://clued-server:8443;") {
+			t.Errorf("no location = %s proxying with critical-only errors:\n%s", path, conf)
+		}
+	}
+	// SSE is delivered as it is sent: the events location is not buffered
+	// and outlives the server-wide read timeout.
+	events := regexp.MustCompile(`(?s)location = /api/v1/events \{(.*?)\}`).FindStringSubmatch(conf)
+	if events == nil || !strings.Contains(events[1], "proxy_buffering off;") || !strings.Contains(events[1], "proxy_read_timeout 24h;") {
+		t.Errorf("location = /api/v1/events buffers or times out SSE:\n%s", conf)
 	}
 }

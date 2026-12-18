@@ -19,6 +19,8 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/collect/gitprobe"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock/socktest"
 )
 
 var t0 = time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
@@ -226,20 +228,30 @@ func TestCluedSection(t *testing.T) {
 		t.Errorf("CLUED body:\n%s", body)
 	}
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	health := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/health" {
 			w.WriteHeader(http.StatusOK)
 			return
 		}
 		w.WriteHeader(http.StatusNotFound)
-	})}
+	})
+	// Whatever answers on the TCP port, the daemon's health is its socket's.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: health}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
 	c.DaemonPort = ln.Addr().(*net.TCPAddr).Port
+	if daemonsock.Supported() {
+		c.DaemonSocket = filepath.Join(socktest.Dir(t), daemonsock.FileName)
+		body = sectionMap(t, c.Collect(context.Background(), Options{}))["CLUED"]
+		if !strings.Contains(body, fmt.Sprintf("daemon: not running (port %d)", c.DaemonPort)) {
+			t.Errorf("a TCP answer without the socket reported:\n%s", body)
+		}
+		c.DaemonSocket = socktest.Serve(t, health)
+	}
 	body = sectionMap(t, c.Collect(context.Background(), Options{}))["CLUED"]
 	if !strings.Contains(body, fmt.Sprintf("daemon: healthy (port %d)", c.DaemonPort)) {
 		t.Errorf("healthy daemon not reported:\n%s", body)
@@ -504,11 +516,15 @@ func TestBuildSection(t *testing.T) {
 func TestBudgetFallsBackButRendersTheRest(t *testing.T) {
 	root := repo(t)
 	c := collector(t, root)
-	c.Budget = 300 * time.Millisecond
-	c.Sessions = &fakeSessions{block: 2 * time.Second}
+	// The budget leaves the real git commands behind BRANCH room on a loaded
+	// machine (300 ms did not, with parallel race runs); the store blocks
+	// far past it, so a Collect that waits for it still fails.
+	c.Budget = 3 * time.Second
+	c.StoreTimeout = time.Minute // the budget, not the store timeout, ends SESSION
+	c.Sessions = &fakeSessions{block: time.Minute}
 	start := time.Now()
 	m := sectionMap(t, c.Collect(context.Background(), Options{}))
-	if time.Since(start) > 1500*time.Millisecond {
+	if time.Since(start) > 15*time.Second {
 		t.Fatalf("Collect ignored the budget")
 	}
 	if m["SESSION"] != "[FALLBACK: SESSION]" {

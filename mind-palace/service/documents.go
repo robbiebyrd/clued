@@ -571,7 +571,7 @@ func (s *Service) Delete(ctx context.Context, identifier string, force bool) (*D
 	if len(linked) > 0 && !force {
 		return nil, &Error{Kind: s.kind.LinkedError, Message: fmt.Sprintf("%s %s is linked from %s; use force to delete anyway (prefer archiving)", s.kind.Name, d.ID(), strings.Join(linked, ", ")), Problems: linked}
 	}
-	err = s.palace.store.Delete(ctx, s.kind.Name, d.ID())
+	err = s.palace.store.Delete(store.WithOperation(ctx, "delete"), s.kind.Name, d.ID())
 	res := &DeleteResult{Kind: s.kind.Name, ID: d.ID(), Path: d.Path, LinkedBy: linked}
 	var fe *store.FanoutError
 	if errors.As(err, &fe) {

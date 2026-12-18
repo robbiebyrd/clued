@@ -40,8 +40,10 @@ import (
 // GitHubHost is the Host of every GitHub-backed worktree.
 const GitHubHost = "github.com"
 
-// WorktreeID is the id of a repository's GitHub-backed worktree.
-func WorktreeID(repository int64) string { return "gh_" + strconv.FormatInt(repository, 10) }
+// WorktreeID is the id of a repository's GitHub-backed worktree
+// (code.GitHubWorktreeID). The sync writes it through the code.Store its
+// CodeOpener returns, in process; the code transport refuses it to clients.
+func WorktreeID(repository int64) string { return code.GitHubWorktreeID(repository) }
 
 // --- sync state --------------------------------------------------------------
 
@@ -174,6 +176,7 @@ type repoRun struct {
 	st       *RepoState
 	fresh    bool // no state was stored before this run
 	delivery string
+	jobRun   string // the run of the job's github.sync_* events ("": none)
 
 	store    code.Store
 	storeFor string // slug the store was opened for
@@ -346,6 +349,9 @@ func (r *repoRun) openStore(ctx context.Context, worktree bool) (code.Store, err
 		r.store, r.storeFor, r.wtReady, r.seeded = cs, r.st.Slug, false, false
 	}
 	if worktree && !r.wtReady {
+		if err := r.dropSquatter(ctx); err != nil {
+			return nil, err
+		}
 		w := code.Worktree{
 			ID:            r.worktree(),
 			Owner:         r.claim.Target.Owner,
@@ -367,6 +373,41 @@ func (r *repoRun) openStore(ctx context.Context, worktree bool) (code.Store, err
 	return r.store, nil
 }
 
+// dropSquatter drops a worktree under the repository's id that the sync did
+// not write (not GitHub-backed: its source is not github), one a client
+// created before the code transport refused gh_ ids. Its trees are not
+// GitHub's content, so they are dropped rather than adopted: every ref,
+// then the worktree, whose tombstone also clears the heads seedHeads would
+// recover; the branches' stored heads are forgotten so each is imported in
+// full. Refusing to sync instead would let such a worktree block the
+// repository until an operator removed it, while everything dropped is
+// imported again from GitHub.
+func (r *repoRun) dropSquatter(ctx context.Context) error {
+	id := r.worktree()
+	wts, err := r.store.Worktrees(ctx)
+	if err != nil {
+		return fmt.Errorf("ghsync: list worktrees: %w", err)
+	}
+	for _, w := range wts {
+		if w.ID != id || w.GitHubBacked() {
+			continue
+		}
+		r.s.log.Warn("ghsync: dropping a worktree the sync did not write", "worktree", id, "repository", r.st.Name, "refs", len(w.Refs))
+		for _, ref := range w.Refs {
+			if err := r.store.RemoveRef(ctx, id, ref); err != nil && !errors.Is(err, code.ErrNotFound) {
+				return fmt.Errorf("ghsync: drop ref %s of %s: %w", ref, id, err)
+			}
+		}
+		if err := r.store.RemoveWorktree(ctx, id); err != nil && !errors.Is(err, code.ErrNotFound) {
+			return fmt.Errorf("ghsync: drop worktree %s: %w", id, err)
+		}
+		for _, b := range r.st.Branches {
+			b.Head = ""
+		}
+	}
+	return nil
+}
+
 // seed opens the store (seeding the stored heads) before a head is
 // compared, when the run started without a state.
 func (r *repoRun) seed(ctx context.Context) error {
@@ -379,7 +420,12 @@ func (r *repoRun) seed(ctx context.Context) error {
 
 // seedHeads recovers the stored heads of a repository whose state was lost
 // from the code store's change log, so a restart does not re-import every
-// branch.
+// branch. Only the sync's own commits say where a branch is: they carry no
+// owner, while a client's change to the id (written before the code
+// transport refused gh_ ids) carries its account and is skipped, since
+// adopting its head would apply later pushes on top of its tree.
+// Tombstones only forget heads, so they count whoever wrote them (the
+// store stamps the worktree's owner on the sync's own ref tombstones).
 func (r *repoRun) seedHeads(ctx context.Context) error {
 	r.seeded = true
 	heads := map[string]string{}
@@ -400,7 +446,7 @@ func (r *repoRun) seedHeads(ctx context.Context) error {
 				clear(heads)
 			case c.Head == "" && c.Full && len(c.Upserts) == 0:
 				delete(heads, c.Ref)
-			default:
+			case c.Owner == "":
 				heads[c.Ref] = c.Head
 			}
 		}
@@ -657,6 +703,18 @@ func (r *repoRun) importBranch(ctx context.Context, branch, commit string) error
 	return r.commit(ctx, store, code.Change{Ref: branch, Head: commit, Upserts: upserts, Full: true})
 }
 
+// importBranchRun is importBranch as a code run of its own (a created
+// branch or a pull request's head), when the policy selects the branch.
+func (r *repoRun) importBranchRun(ctx context.Context, branch, commit string) error {
+	end := func(any, error) {}
+	if r.codeAllowed() && r.wanted(branch) {
+		end = r.begin(RunCode, branch)
+	}
+	err := r.importBranch(ctx, branch, commit)
+	end(codeReport{Full: true}, err)
+	return err
+}
+
 // commit writes c to the GitHub worktree as clean, pushed content at
 // c.Head and records the head.
 func (r *repoRun) commit(ctx context.Context, store code.Store, c code.Change) error {
@@ -868,6 +926,16 @@ func (r *repoRun) deleteBranch(ctx context.Context, branch string) error {
 // inactive (their tree kept), branches gone from GitHub lose their tree,
 // and the plans and stories follow the default branch's tip.
 func (r *repoRun) syncBranches(ctx context.Context, only string) error {
+	end := r.begin(r.jobRun, only)
+	err := r.syncBranchesRun(ctx, only)
+	end(nil, err)
+	if err == nil && r.jobRun == RunImport {
+		r.s.emit(r.claim.Target, r.slug(), typeImportCompleted, importData{Repo: r.st.Name, Worktree: r.worktree()}, r.worktree())
+	}
+	return err
+}
+
+func (r *repoRun) syncBranchesRun(ctx context.Context, only string) error {
 	branches, err := r.client.Branches(ctx, r.owner, r.name)
 	if err != nil {
 		return err
@@ -884,6 +952,12 @@ func (r *repoRun) syncBranches(ctx context.Context, only string) error {
 	if err := r.loadConfig(ctx, defaultTip); err != nil {
 		return err
 	}
+	return r.reconcileBranches(ctx, only, tips, defaultTip)
+}
+
+// reconcileBranches is the part of syncBranches that writes, once the
+// config is read.
+func (r *repoRun) reconcileBranches(ctx context.Context, only string, tips map[string]string, defaultTip string) error {
 	pulls, err := r.client.OpenPulls(ctx, r.owner, r.name)
 	if err != nil {
 		return err

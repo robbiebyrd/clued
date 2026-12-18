@@ -43,6 +43,16 @@
 // GitHub-backed worktree by git_oid; capabilities reports "github": true
 // there so a client knows to skip those uploads.
 //
+// A GitHub-backed worktree (id gh_<repository id>, code.IsGitHubWorktreeID)
+// is shared by the project and written only by the GitHub sync, which
+// writes the code.Store in process and never through this transport. Every
+// route that names a worktree (PUT and DELETE worktrees/{id}, POST
+// worktrees/{id}/changes, PUT worktrees/{id}/sessions/{session}) answers a
+// gh_ id 403 forbidden, whether the worktree exists or not and whoever it
+// is stamped with, before the body is read and before BeforeWrite runs;
+// manifest and blobs name no worktree. The code graph routes (graph.go)
+// are reads and still answer over the GitHub-backed worktree.
+//
 // Options.BeforeWrite, when set, runs before every write (every route but
 // capabilities) once the request is valid; it refuses one by returning an
 // error wrapping ErrRefused (403 forbidden), ErrQuota (413 quota) or a
@@ -516,14 +526,23 @@ func (a *api) lock(key, id string) *sync.Mutex {
 	return &a.locks[h.Sum32()%uint32(len(a.locks))]
 }
 
-// worktreeID reads and validates the {id} path value.
+// worktreeID reads the {id} path value of a write and checks that a client
+// may write it (code.CheckClientWorktreeID): a malformed id is 400
+// invalid, a GitHub-backed one (gh_<repository id>, written only by the
+// GitHub sync in process) 403 forbidden, before the body is read and
+// before BeforeWrite or the store sees the request.
 func worktreeID(w http.ResponseWriter, r *http.Request) (string, bool) {
 	id := r.PathValue("id")
-	if !code.ValidWorktreeID(id) {
-		invalid(w, "invalid worktree id %q (wt_ and 16 hex characters, or gh_ and a GitHub repository id)", id)
-		return "", false
+	err := code.CheckClientWorktreeID(id)
+	switch {
+	case err == nil:
+		return id, true
+	case errors.Is(err, code.ErrGitHubWorktree):
+		httpapi.WriteError(w, http.StatusForbidden, KindForbidden, fmt.Sprintf("worktree %s is GitHub-backed: only the GitHub sync writes it", id))
+	default:
+		invalid(w, "invalid worktree id %q (wt_ and 16 lowercase hex characters)", id)
 	}
-	return id, true
+	return "", false
 }
 
 // validSessionID accepts a Claude Code session id: 1 to maxSessionIDBytes

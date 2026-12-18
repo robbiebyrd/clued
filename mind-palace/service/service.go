@@ -377,7 +377,7 @@ func (s *Service) save(ctx context.Context, d *model.Document, op string, action
 	if problems := s.check(d); len(problems) > 0 {
 		return nil, &Error{Kind: KindValidation, Message: fmt.Sprintf("%s: %s %s failed validation", op, s.kind.Name, d.ID()), Problems: problems}
 	}
-	err := s.palace.store.Put(ctx, d)
+	err := s.palace.store.Put(store.WithOperation(ctx, op), d)
 	var fe *store.FanoutError
 	if errors.As(err, &fe) {
 		s.publish(action, d, op)

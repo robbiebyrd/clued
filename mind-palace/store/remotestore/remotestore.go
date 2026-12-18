@@ -295,7 +295,23 @@ func putHeader(ctx context.Context, prevUpdated string, ifMatch bool) http.Heade
 		}
 		h.Set(storeapi.ForceHeader, "1")
 	}
+	if op := store.Operation(ctx); op != "" {
+		if h == nil {
+			h = http.Header{}
+		}
+		h.Set(storeapi.OperationHeader, op)
+	}
 	return h
+}
+
+// opHeader is the headers of a write that has no precondition: only
+// storeapi.OperationHeader, when ctx names the operation. Nil otherwise.
+func opHeader(ctx context.Context) http.Header {
+	op := store.Operation(ctx)
+	if op == "" {
+		return nil
+	}
+	return http.Header{storeapi.OperationHeader: {op}}
 }
 
 // PutIf writes d only while the server's copy has prevUpdated
@@ -320,7 +336,7 @@ func (s *Store) Delete(ctx context.Context, kindName, id string) error {
 	if err := checkKind(kindName); err != nil {
 		return err
 	}
-	err := s.client.Do(ctx, http.MethodDelete, s.path(kindName, id), nil, nil)
+	err := s.client.DoHeader(ctx, http.MethodDelete, s.path(kindName, id), opHeader(ctx), nil, nil)
 	if err == nil || remote.IsNotFound(err) {
 		s.forget(kindName, id)
 	}
@@ -397,14 +413,14 @@ func (s *Store) PutTemplate(ctx context.Context, t *model.Template) error {
 	if t.ID == "" {
 		return fmt.Errorf("remotestore: %s template has no id", t.Kind)
 	}
-	return mapErr(s.client.Do(ctx, http.MethodPut, s.path(t.Kind, "templates", t.ID), t, nil))
+	return mapErr(s.client.DoHeader(ctx, http.MethodPut, s.path(t.Kind, "templates", t.ID), opHeader(ctx), t, nil))
 }
 
 func (s *Store) DeleteTemplate(ctx context.Context, kindName, id string) error {
 	if err := checkKind(kindName); err != nil {
 		return err
 	}
-	return mapErr(s.client.Do(ctx, http.MethodDelete, s.path(kindName, "templates", id), nil, nil))
+	return mapErr(s.client.DoHeader(ctx, http.MethodDelete, s.path(kindName, "templates", id), opHeader(ctx), nil, nil))
 }
 
 var (

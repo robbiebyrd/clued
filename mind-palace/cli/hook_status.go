@@ -132,7 +132,7 @@ func (a *App) printStatusLine(ctx context.Context, in limits.Input, raw []byte, 
 // log) in local mode, straight into the clued server in remote mode.
 func (a *App) postSample(ctx context.Context, cfg session.Config, doc session.Doc) error {
 	if !cfg.Remote() {
-		return postToDaemon(ctx, cfg.Port, cfg.WalPath, doc)
+		return postToDaemon(ctx, cfg.DaemonEndpoint(), cfg.WalPath, doc)
 	}
 	store, err := a.sessionStore(ctx)
 	if err != nil {

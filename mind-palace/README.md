@@ -372,7 +372,7 @@ mind-palace session full <session>
 mind-palace session transcript <session> [--offset n] [--limit n]
 mind-palace session restore <session> [--project-path p] [--projects-dir d]
 mind-palace session backfill
-mind-palace session daemon [--addr host:port]   # POST /event, GET /health; default 127.0.0.1:8085
+mind-palace session daemon [--addr host:port]   # capture (POST /event, /publish) on <config dir>/daemon.sock; OTLP and live events on 127.0.0.1:8085
 mind-palace session mcp                         # session tools only, over stdio
 mind-palace session whoami                      # remote mode: the token's name, account and projects
 mind-palace hook relay                          # remote mode, run by the hooks: store one event, push the transcript delta, sync the code (codeSync)
@@ -472,7 +472,8 @@ the tools use, the port has hourly aggregates for analytics
 | `store/firestorestore` | Storage plugin `firestore`: Google Cloud Firestore, one collection per kind plus templates |
 | `store/webdavstore` | Storage plugin `webdav` (`dav`): the file store's layout in a WebDAV folder (Nextcloud, ownCloud, Apache `mod_dav`, a NAS share) |
 | `store/remotestore` | The `clued` storage plugin: plans and stories on a clued server, one project per store instance, over `remote` against `server/storeapi` |
-| `events` | In-process event bus (filter by kind and id) |
+| `events` | In-process event bus (filter by kind and id), and the open event protocol: the CloudEvents envelope, the type catalogue (`Types`, `Lookup`), the embedded JSON Schemas (`Schema`, `ValidateEvent`), the hub with its ring, streams and resume (`Hub`, `HubOptions`, `Stats`); see PROTOCOL.md section 7.15 |
+| `events/eventstest` | The event protocol's conformance suite: `Check` against any server URL and token (REST writes, WebSocket and SSE, tickets, schemas, seq, resume, account isolation), `Run` for Go tests; `mind-palace events conformance` |
 | `code` | Collected code: the model (`Blob`, `Entry`, `Worktree`, `Change`, `SessionSeen`), the `code.Store` port (writes, plus the reads only tests and the indexer use), the validators (`ValidPath`, `ValidSHA256`, `ValidGitOID`, `ValidWorktreeID`, `ValidRef`) and the `Canonical*` copies stores put into query filters |
 | `code/codetest` | The conformance suite every `code.Store` passes (`codetest.Run`) |
 | `code/memcode`, `code/mongocode` | The in-memory and MongoDB code stores (`<prefix>code_blobs`, `code_trees`, `code_worktrees`, `code_changes`, `code_events`, `code_counters`; transactional commits on a replica set, idempotent ordered writes otherwise) |
@@ -495,6 +496,10 @@ the tools use, the port has hourly aggregates for analytics
 | `server/mcpserver` | The plan and story services as an MCP server (Streamable HTTP and stdio): one `<kind>_<op>` tool per operation, `sync` and `getConfig` once, documents as subscribable `plan://` and `story://` resources, and the `watch` tool |
 | `server/device` | The device-code login: `Start` and `Poll` for a client without a token, `Approve` and `Deny` by a holder of a token, which mints the client's token under the approver's account; pending requests live in memory and expire |
 | `server/auth` | Bearer tokens for the clued server: hashed token file managed by `server token`, constant-time compare, mtime reload, 401/403 in the httpapi envelope |
+| `session/sessionevents` | The `session.Store` decorator that publishes the session-derived events (`session`, `hook`, `transcript`, `memory`, `limits`, `usage`, `context`) after each successful write, inside redaction |
+| `code/codeevents` | The `code.Store` decorator that publishes `code` and `github` events after each successful write; client-worktree events are the owner's, GitHub-backed ones shared |
+| `server/tickets` | Short-lived, reusable event tickets (`POST /api/v1/events/ticket`) for browsers' WebSocket and EventSource |
+| `server/eventstream`, `server/eventstream/ssetest` | The topic-mode subscription and SSE transport shared by `/ws`, `GET /api/v1/events` and the MCP `watch` tool; `ssetest` reads an SSE response the way EventSource does, for tests |
 | `server/sessionapi` | The `session.Store` port over HTTP (`/api/v1/session/…`), every route scoped to the token's account |
 | `server/storeapi` | The `store.Store` port over HTTP (`/api/v1/projects/{project}/store/…`); the raw document transport behind `store/remotestore`, with `ETag`/`If-Match` preconditions (412), an optional `BeforePut` hook and the 30 s document lease (`…/{id}/lock`, `…/unlock`) |
 | `server/codeapi` | The write-only code transport under `/api/v1/projects/{project}/code/` (`manifest`, `blobs/{sha256}`, `worktrees/{id}`, `…/changes`, `…/sessions/{session_id}`, `capabilities`): hash verification, inline validation, owner and session stamped from the token, another account's worktree answered as unknown (404), and the composer's `BeforeWrite` refusals (403 `forbidden`, 413 `quota`); and the graph read routes under `…/code/graph/` (`MountGraph`: `search`, `symbol`, `neighbors`, `outline`, `context`), resolving the caller's own view, token-capped, `ready`/`indexing`/`empty`, 503 `unavailable` |
@@ -527,6 +532,7 @@ the tools use, the port has hourly aggregates for analytics
 | `session/memory` | Native memory: `Run` (notes, then day, recent and archive roll-ups, idempotent, locked, capped per day with the extract engine as the fallback), `Bundle`, `Remember`, `Forget`, `EditMarkdown`/`ApplyMarkdown`, `Export`/`Import`, `Status`, `ProjectKey`, `StripPrivate`, and the `hosted` engine's client interface |
 | `session/otel` | A session as an OpenTelemetry trace (GenAI conventions) sent as OTLP/HTTP JSON to `otelEndpoint` when it ends; each span at most once |
 | `session/otlp` | Claude Code's own OpenTelemetry logs received at `/v1/logs` (server and daemon; `/v1/metrics` accepted, not stored): the `api_request`, `api_error` and `tool_result` events of known sessions, with an allow-list of attributes, as `session.OtelEvent` |
+| `session/otlptls` | The certificate of the daemon's OTLP receiver (HTTPS on `127.0.0.1:<otlpPort>`, so a process squatting the port while the daemon is down fails Claude Code's handshake): a per-user CA constrained to loopback and a server certificate under `<config dir>/otlp-tls`, reused and renewed; the env that points Claude Code at it |
 | `session/render` | A session as Markdown or a self-contained HTML page (header, turns, tool calls summarised, results folded, errors marked) |
 | `session/export` | `session export` / `export_session` (Markdown, HTML, JSONL, zip; redacted by default) and `session import` |
 | `session/redact` | Capture-time redaction (`redactAtCapture`, `redactPatterns`), exclusion (`excludePaths`) and metadata-only capture (`captureContent: false`, `session.WithoutContent`) as a `session.Store` decorator every client store is wrapped in, so no write path stores a secret |

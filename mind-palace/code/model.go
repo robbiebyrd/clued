@@ -127,6 +127,15 @@ type Worktree struct {
 	UpdatedAt time.Time
 }
 
+// GitHubBacked reports whether w is a GitHub-backed worktree written by the
+// GitHub sync: a gh_ id (IsGitHubWorktreeID) and Source SourceGitHub,
+// whoever owns it. Clients can set neither (the transport refuses gh_ ids
+// and never accepts a source), so only such a worktree's trees and events
+// are trusted as the project's shared GitHub content.
+func (w Worktree) GitHubBacked() bool {
+	return w.Source == SourceGitHub && IsGitHubWorktreeID(w.ID)
+}
+
 // SessionSeen is a Claude Code session's activity on one worktree, kept by
 // the store from TouchSession (SessionStart, SessionEnd) and the changes the
 // session commits.

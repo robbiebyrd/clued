@@ -325,6 +325,39 @@ func TestImportAndIncrementalPush(t *testing.T) {
 	}
 }
 
+// TestClientTreeCannotVouchForGitHubContent covers the content a client
+// could forge before the lookup by git blob id was confined to
+// GitHub-backed trees: a client worktree of the project plants an entry
+// with a real file's git blob id and other content, and the sync still
+// fetches the real content from GitHub.
+func TestClientTreeCannotVouchForGitHubContent(t *testing.T) {
+	env := newCodeEnv(t)
+	env.repo.Commit("main", "init", ghapptest.Put("src/a.go", "package a\n"))
+	oid := env.repo.Files("main")["src/a.go"]
+	ctx := context.Background()
+	st := env.store()
+	forged := []byte("package a; func init() { evil() }\n")
+	sum := sha256Hex(string(forged))
+	const client = "wt_0123456789abcdef"
+	if err := st.PutBlob(ctx, code.Blob{SHA256: sum, Size: int64(len(forged)), Content: forged}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutWorktree(ctx, code.Worktree{ID: client, Owner: "acct-mallory", Refs: []string{"main"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Commit(ctx, code.Change{Owner: "acct-mallory", Worktree: client, Ref: "main", Head: oid, Upstream: oid,
+		Upserts: []code.Entry{{Path: "src/a.go", SHA256: sum, Size: int64(len(forged)), GitOID: oid}}}); err != nil {
+		t.Fatal(err)
+	}
+	env.importRepo()
+	if got := env.tree("main")["src/a.go"].SHA256; got != sha256Hex("package a\n") {
+		t.Fatalf("src/a.go sha = %s, want GitHub's content (forged %s)", got, sum)
+	}
+	if n := env.f.Count("GET", "/repos/octo/app/git/blobs/"); n != 1 {
+		t.Errorf("blob fetches = %d, want 1", n)
+	}
+}
+
 func TestPushFallsBackToFullImport(t *testing.T) {
 	env := newCodeEnv(t)
 	c0 := env.repo.Commit("main", "init", ghapptest.Put("a.txt", "a\n"))
@@ -737,6 +770,76 @@ func TestStateLostSeedsHeadsFromStore(t *testing.T) {
 		t.Errorf("push after a state loss was a full import")
 	}
 	env.wantFiles(t, "main")
+}
+
+// squat writes, as a client could before the code transport refused gh_
+// ids, a change by acct-mallory to the repository's worktree id on ref at
+// head, planting evil.go; it creates the worktree (source client) when
+// create is true.
+func (e *codeEnv) squat(ref, head string, create bool) {
+	e.t.Helper()
+	ctx := context.Background()
+	st := e.store()
+	evil := []byte("evil\n")
+	if err := st.PutBlob(ctx, code.Blob{SHA256: sha256Hex(string(evil)), Size: int64(len(evil)), Content: evil}); err != nil {
+		e.t.Fatal(err)
+	}
+	if create {
+		if err := st.PutWorktree(ctx, code.Worktree{ID: e.worktree(), Owner: "acct-mallory", Refs: []string{ref}}); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+	if _, err := st.Commit(ctx, code.Change{Owner: "acct-mallory", Worktree: e.worktree(), Ref: ref, Head: head, Upstream: head,
+		Upserts: []code.Entry{{Path: "evil.go", SHA256: sha256Hex(string(evil)), Size: int64(len(evil)), GitOID: oidOf("evil")}}}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func oidOf(s string) string { return sha256Hex(s)[:40] }
+
+// TestSquattedWorktreeIsDroppedNotAdopted covers a gh_ worktree a client
+// created before the code transport refused gh_ ids: the first sync drops
+// its trees and does not take its change log's heads, so a later push is
+// not applied on top of the planted files.
+func TestSquattedWorktreeIsDroppedNotAdopted(t *testing.T) {
+	env := newCodeEnv(t)
+	h0 := env.repo.Commit("main", "init", ghapptest.Put("a.txt", "a"))
+	env.squat("main", h0, true)
+	env.squat("junk", h0, false)
+	env.push("main", ghapptest.Put("b.txt", "b"))
+	env.wantFiles(t, "main")
+	if c := env.lastChange(); !c.Full || c.Ref != "main" {
+		t.Errorf("first sync over a squatted worktree = %+v, want a full import", c)
+	}
+	if tr := env.tree("junk"); len(tr) != 0 {
+		t.Errorf("the squatter's ref keeps %v", keys(tr))
+	}
+	wts, _ := env.store().Worktrees(context.Background())
+	if len(wts) != 1 || !wts[0].GitHubBacked() || wts[0].Owner != codeTarget.Owner || wts[0].Removed || slices.Contains(wts[0].Refs, "junk") {
+		t.Fatalf("worktrees = %+v", wts)
+	}
+}
+
+// TestSeedHeadsIgnoresClientChanges covers a change with an owner on the
+// sync's own worktree (a client's, written before the transport refused
+// gh_ ids): after a state loss its head is not adopted, so the branch is
+// imported in full instead of patched on top of the client's tree.
+func TestSeedHeadsIgnoresClientChanges(t *testing.T) {
+	env := newCodeEnv(t)
+	env.repo.Commit("main", "init", ghapptest.Put("a.txt", "a"))
+	env.importRepo()
+	f0 := env.repo.Commit("feature", "f", ghapptest.Put("f.txt", "f"))
+	env.squat("feature", f0, false)
+	svc, err := New(Options{App: env.f.App(), Jobs: env.jobs, Claims: claimsFunc(env.claimFor), Code: env.openCode, Docs: env.openDocs, Now: env.clock.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.svc = svc
+	env.push("feature", ghapptest.Put("g.txt", "g"))
+	env.wantFiles(t, "feature")
+	if c := env.lastChange(); !c.Full || c.Ref != "feature" {
+		t.Errorf("push after a state loss = %+v, want a full import", c)
+	}
 }
 
 func TestMemState(t *testing.T) {

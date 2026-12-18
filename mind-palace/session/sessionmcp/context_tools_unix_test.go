@@ -15,9 +15,13 @@ import (
 
 func TestRenderContextKillsAChildThatOutlivesItsDeadline(t *testing.T) {
 	f := newContextFixture(t, 200*time.Millisecond)
-	pidFile := filepath.Join(t.TempDir(), "pid")
+	// The pid comes from the parent as the child starts: a child slow to
+	// start (a loaded machine) is killed at its deadline before it runs any
+	// code of its own, so it cannot be relied on to report its pid.
+	started := make(chan int, 8)
+	f.tools.SetChildStarted(func(pid int) { started <- pid })
 	t.Setenv(childModeEnv, "spin")
-	t.Setenv(childPIDEnv, pidFile)
+	t.Setenv(childPIDEnv, filepath.Join(t.TempDir(), "pid"))
 	f.repoTemplate(t, "loop", "---\nbudget: 50ms\n---\n{{.Vars.x}}")
 
 	start := time.Now()
@@ -28,10 +32,10 @@ func TestRenderContextKillsAChildThatOutlivesItsDeadline(t *testing.T) {
 	if !res.IsError || !strings.Contains(text(t, res), "timed out") || !strings.Contains(text(t, res), `"loop"`) {
 		t.Errorf("result: %v %q", res.IsError, text(t, res))
 	}
-	raw, err := os.ReadFile(pidFile)
-	must(t, err)
-	pid, err := strconv.Atoi(string(raw))
-	must(t, err)
+	if n := len(started); n != 1 {
+		t.Fatalf("%d children started, want one", n)
+	}
+	pid := <-started
 	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
 		t.Errorf("child %d still exists after the tool returned (kill 0: %v)", pid, err)
 	}

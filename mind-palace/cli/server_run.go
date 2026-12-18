@@ -28,6 +28,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/codeindex"
 	"github.com/robbiebyrd/clued/mind-palace/codeparse"
 	"github.com/robbiebyrd/clued/mind-palace/config"
+	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/server"
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
@@ -47,6 +48,12 @@ const (
 	envServerBehindProxy = "CLUED_SERVER_BEHIND_PROXY"
 	envServerCodeStore   = "CLUED_SERVER_CODE_STORE"
 	defaultServerAddr    = "127.0.0.1:8443"
+	// The event hub's caps (--events-ring, --events-ring-bytes, --events-queue).
+	envServerEventsRing      = "CLUED_SERVER_EVENTS_RING"
+	envServerEventsRingBytes = "CLUED_SERVER_EVENTS_RING_BYTES"
+	envServerEventsQueue     = "CLUED_SERVER_EVENTS_QUEUE"
+	// envServerEventsHealthStats turns on the hub's counters in /health.
+	envServerEventsHealthStats = "CLUED_SERVER_EVENTS_HEALTH_STATS"
 )
 
 // The code stores `server run --code-store` accepts.
@@ -96,6 +103,18 @@ type serverRunOptions struct {
 	// redis:// or rediss:// URL, or "memory"; "" (or "off") leaves the
 	// indexer and the graph read routes off. It needs a code store.
 	Graph string
+	// Events is the hub the clued server's transports and the code graph
+	// indexer publish into (plan 0023); nil makes runCluedServer create
+	// one. Tests inject their own to subscribe.
+	Events events.Hub
+	// HubOptions are the caps of the hub runCluedServer builds when Events
+	// is nil (--events-ring, --events-ring-bytes, --events-queue and their
+	// CLUED_SERVER_EVENTS_* variables; events.Default* otherwise).
+	HubOptions events.HubOptions
+	// EventsHealthStats adds the hub's counters to the unauthenticated
+	// /health (--events-health-stats, CLUED_SERVER_EVENTS_HEALTH_STATS; off:
+	// they sum every account's traffic).
+	EventsHealthStats bool
 	// Version is reported by /health and whoami.
 	Version string
 	// Ready, when non-nil, receives the bound address once listening.
@@ -105,6 +124,10 @@ type serverRunOptions struct {
 // serverRunHook, when set by a test, sees (and may adjust) the resolved
 // options before the server starts.
 var serverRunHook func(*serverRunOptions)
+
+// newEventsHub builds the server's one hub; tests replace it to see the
+// options it is given.
+var newEventsHub = events.NewHub
 
 // newMemorySessionStore builds the session store for --store memory; tests
 // replace it to observe or gate the store.
@@ -140,7 +163,15 @@ session store's backend.
 redis://[user:password@]host:port (rediss:// for TLS), or memory: the
 server then runs the code indexer over the code store and serves the typed,
 token-capped graph read routes under /api/v1/projects/{project}/code/graph/.
-Without it both are off.`,
+Without it both are off.
+
+--events-ring (CLUED_SERVER_EVENTS_RING, 10000) and --events-ring-bytes
+(CLUED_SERVER_EVENTS_RING_BYTES, 33554432) cap the event hub's replay ring,
+the events a client can resume over; --events-queue (CLUED_SERVER_EVENTS_QUEUE,
+256) caps each stream's live queue, past which the stream reports a gap.
+--events-health-stats (CLUED_SERVER_EVENTS_HEALTH_STATS) adds the hub's
+counters to the unauthenticated /health; off by default, because on a shared
+server they sum every account's traffic.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o.Addr = firstNonEmpty(o.Addr, os.Getenv(envServerAddr), defaultServerAddr)
@@ -159,6 +190,12 @@ Without it both are off.`,
 				return a.fail(&service.Error{Kind: service.KindBadRequest, Message: err.Error()})
 			}
 			o.Graph = firstNonEmpty(o.Graph, os.Getenv(serverGraphURLEnv))
+			if !cmd.Flags().Changed("events-health-stats") {
+				o.EventsHealthStats = envBool(envServerEventsHealthStats)
+			}
+			if err := resolveHubOptions(cmd, &o.HubOptions); err != nil {
+				return a.fail(&service.Error{Kind: service.KindBadRequest, Message: err.Error()})
+			}
 			// The listening line is printed from a goroutine; closing ready on
 			// return ends it when the server never came up.
 			ready := make(chan string, 1)
@@ -190,8 +227,41 @@ Without it both are off.`,
 	f.StringVar(&o.Store, "store", "", "\"memory\" keeps sessions, plans and stories in memory (for tests)")
 	f.StringVar(&o.CodeStore, "code-store", "", "code store: mongo, memory or off (default: $"+envServerCodeStore+", then the session store's backend)")
 	f.StringVar(&o.Graph, "graph", "", "code graph: a FalkorDB redis:// URL, or memory; off without it (default: $"+serverGraphURLEnv+")")
+	f.BoolVar(&o.EventsHealthStats, "events-health-stats", false, "report the event hub's counters in the unauthenticated /health; they sum every account's traffic ($"+envServerEventsHealthStats+" when not given)")
 	f.StringVar(&o.Version, "version", remote.Version, "version reported by /health and /api/v1/whoami")
+	f.IntVar(&o.HubOptions.RingEvents, "events-ring", events.DefaultRingEvents, "events the hub keeps for resume ($"+envServerEventsRing+" when not given)")
+	f.Int64Var(&o.HubOptions.RingBytes, "events-ring-bytes", events.DefaultRingBytes, "bytes the hub keeps for resume ($"+envServerEventsRingBytes+" when not given)")
+	f.IntVar(&o.HubOptions.QueueLen, "events-queue", events.DefaultQueueLen, "events queued per stream before it reports a gap ($"+envServerEventsQueue+" when not given)")
 	return cmd
+}
+
+// resolveHubOptions applies the CLUED_SERVER_EVENTS_* variables to the hub
+// caps whose flag was not given, and refuses a cap below 1.
+func resolveHubOptions(cmd *cobra.Command, o *events.HubOptions) error {
+	caps := []struct {
+		flag, env string
+		set       func(int64)
+		get       func() int64
+	}{
+		{"events-ring", envServerEventsRing, func(v int64) { o.RingEvents = int(v) }, func() int64 { return int64(o.RingEvents) }},
+		{"events-ring-bytes", envServerEventsRingBytes, func(v int64) { o.RingBytes = v }, func() int64 { return o.RingBytes }},
+		{"events-queue", envServerEventsQueue, func(v int64) { o.QueueLen = int(v) }, func() int64 { return int64(o.QueueLen) }},
+	}
+	for _, c := range caps {
+		if !cmd.Flags().Changed(c.flag) {
+			if raw := strings.TrimSpace(os.Getenv(c.env)); raw != "" {
+				v, err := strconv.ParseInt(raw, 10, 64)
+				if err != nil || v < 1 {
+					return fmt.Errorf("%s=%q: want a positive integer", c.env, raw)
+				}
+				c.set(v)
+			}
+		}
+		if c.get() < 1 {
+			return fmt.Errorf("--%s must be at least 1", c.flag)
+		}
+	}
+	return nil
 }
 
 // firstNonEmpty returns the first non-empty value: flag, then env, then default.
@@ -224,6 +294,8 @@ func (a *App) runCluedServer(ctx context.Context, o serverRunOptions) error {
 		return a.fail(&service.Error{Kind: service.KindBadRequest, Message: err.Error()})
 	}
 	logger := slog.New(slog.NewTextHandler(a.Stderr, nil))
+	// The server publishes to its own hub, never to a local daemon.
+	a.sess.noForward = true
 
 	sessionCfg := session.LoadConfig(o.SessionConfig)
 	// The server stores sessions itself. The session config is often this
@@ -256,9 +328,16 @@ func (a *App) runCluedServer(ctx context.Context, o serverRunOptions) error {
 			return a.fail(&service.Error{Kind: kindConnect, Message: err.Error()})
 		}
 	}
+	// One hub for the server's transports, the session lifecycle and the
+	// indexer, so an event reaches the streams of every transport.
+	hub := o.Events
+	if hub == nil {
+		hub = newEventsHub(o.HubOptions)
+	}
 	// What clients send is redacted and excluded as the server's own config
-	// says too, for clients that do not redact themselves.
-	sessions = capturing(sessions, sessionCfg)
+	// says too, for clients that do not redact themselves; the session
+	// events are published inside that, so they carry the redacted values.
+	sessions = capturing(sessions, sessionCfg, hub)
 	codeStores, err := openCodeStores(ctx, defaultCodeStore(o.CodeStore, o.Store), sessionCfg)
 	if err != nil {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -291,6 +370,7 @@ func (a *App) runCluedServer(ctx context.Context, o serverRunOptions) error {
 		if err != nil {
 			return a.fail(&service.Error{Kind: service.KindBadRequest, Message: err.Error()})
 		}
+		indexer.SetEvents(hub, graphKeyRoute)
 		codeStores.onCommit = indexer.Kick
 		graphOpts = &codeapi.GraphOptions{Graphs: graphs, Indexed: func(ctx context.Context, key string) (int64, bool) {
 			cur, _, err := peek.Peek(ctx, key)
@@ -312,6 +392,9 @@ func (a *App) runCluedServer(ctx context.Context, o serverRunOptions) error {
 		ClientConfig: clientConfigFrom(sessionCfg, o.SessionConfig, time.Now()),
 		Code:         codeStores.opener(),
 		Graph:        graphOpts,
+		Events:       hub,
+		// Off unless asked: the counters sum every account's traffic.
+		HealthEventStats: o.EventsHealthStats,
 	})
 	var indexing sync.WaitGroup
 	indexCtx, stopIndexing := context.WithCancel(ctx)
@@ -379,6 +462,16 @@ func newRunIndexer(stores *codeStores, graphs codegraph.Opener, logger *slog.Log
 		return nil, nil, err
 	}
 	return svc, cursors, nil
+}
+
+// graphKeyRoute is the route of a graph key on this server: the open-source
+// server's key is the project slug itself (CluedOptions.NamespaceCtx is the
+// identity), so the key is both namespace and project; a slug can hold "__",
+// so nothing is parsed out of it. The events are shared, so the account is
+// empty. A host with another namespace scheme (Clued Cloud) supplies its own
+// codeindex.Options.Route.
+func graphKeyRoute(key string) events.Route {
+	return events.Route{Namespace: key, Project: key}
 }
 
 // kickingCodeStore asks the indexer to index its project after every

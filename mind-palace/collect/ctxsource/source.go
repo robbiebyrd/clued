@@ -160,6 +160,9 @@ type Deps struct {
 
 	ConfigPath string
 	DaemonPort int
+	// DaemonSocket is the daemon's Unix socket (session.Config.SocketPath),
+	// where its health is probed; empty on Windows, where DaemonPort is.
+	DaemonSocket string
 	// Server, when set, is the clued server of remote mode: the CLUED
 	// source then reports whether it accepts the token instead of whether
 	// the daemon runs on DaemonPort.

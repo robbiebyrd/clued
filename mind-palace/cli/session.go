@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect/prime"
+	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/service"
 	"github.com/robbiebyrd/clued/mind-palace/session"
@@ -29,10 +31,12 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/memory"
 	"github.com/robbiebyrd/clued/mind-palace/session/mongosession"
 	"github.com/robbiebyrd/clued/mind-palace/session/otel"
+	"github.com/robbiebyrd/clued/mind-palace/session/otlptls"
 	"github.com/robbiebyrd/clued/mind-palace/session/query"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/remotesession"
 	"github.com/robbiebyrd/clued/mind-palace/session/restore"
+	"github.com/robbiebyrd/clued/mind-palace/session/sessionevents"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessionmcp"
 )
 
@@ -69,6 +73,16 @@ type sessionState struct {
 	configPath string
 	cfg        *session.Config
 	store      session.Store
+	// pub, when set before the store is opened, receives the session
+	// lifecycle events of what the store captures (the daemon's hub).
+	pub events.Publisher
+	// noForward keeps a command that publishes to a hub of its own
+	// (`server run`) from forwarding to the daemon.
+	noForward bool
+	// fwdMu guards fwd, the forwarder to the daemon's /publish, started on
+	// first use and flushed when the command exits (App.close).
+	fwdMu sync.Mutex
+	fwd   *events.HTTPPublisher
 }
 
 // sessionConfig loads the capture configuration once.
@@ -88,16 +102,70 @@ func (a *App) sessionStore(ctx context.Context) (session.Store, error) {
 		if err != nil {
 			return nil, err
 		}
-		a.sess.store = capturing(store, a.sessionConfig())
+		a.sess.store = capturing(store, a.sessionConfig(), a.sessionPublisher(a.sessionConfig()))
 	}
 	return a.sess.store, nil
 }
 
+// sessionPublisher is the publisher capturing gives a store the command
+// opens: the hub the command set (the daemon's); in local mode, for every
+// other command but `server run`, a forwarder to the local daemon's
+// /publish, since those commands write to MongoDB directly; nothing in
+// remote mode, where the server publishes what it stores.
+func (a *App) sessionPublisher(cfg session.Config) events.Publisher {
+	if a.sess.pub != nil {
+		return a.sess.pub
+	}
+	if a.sess.noForward || cfg.Remote() {
+		return nil
+	}
+	a.sess.fwdMu.Lock()
+	defer a.sess.fwdMu.Unlock()
+	if a.sess.fwd == nil {
+		// The daemon's publish-only token, read per post; never the stream
+		// token (events.token), which reads the account's events and must
+		// not go to whatever listens on the port when the daemon is down.
+		// The daemon's Unix socket carries the batches (its TCP port on
+		// Windows only): a socket that is missing means the daemon is down,
+		// and the batch counts as failed.
+		tokenPath := daemon.PublishTokenPath(eventsTokenPath(cfg))
+		opts := events.HTTPPublisherOptions{
+			Token: func() (string, bool) { return daemon.ReadEventsToken(tokenPath) },
+		}
+		client, base, err := cfg.DaemonEndpoint().Client(forwardTimeout)
+		if err != nil {
+			// No socket configured: nothing to forward to.
+			return nil
+		}
+		opts.Client = client
+		a.sess.fwd = events.NewHTTPPublisher(base+daemon.PathPublish, opts)
+	}
+	return a.sess.fwd
+}
+
+// forwardTimeout bounds one post of the forwarder.
+const forwardTimeout = 2 * time.Second
+
+// closeForwarder flushes the forwarder, if one was started (at most 500 ms).
+func (a *App) closeForwarder() {
+	a.sess.fwdMu.Lock()
+	fwd := a.sess.fwd
+	a.sess.fwd = nil
+	a.sess.fwdMu.Unlock()
+	if fwd != nil {
+		_ = fwd.Close(context.Background())
+	}
+}
+
 // capturing wraps store with the config's redaction and exclusion
 // (redact.FromConfig); a pattern that does not compile is reported on the
-// log and skipped.
-func capturing(store session.Store, cfg session.Config) session.Store {
-	wrapped, err := redact.FromConfig(store, cfg)
+// log and skipped. With a publisher the store first gets the session
+// lifecycle decorator, inside the redaction, so the events carry the
+// redacted values; a nil publisher (remote mode) skips it. The daemon and
+// `server run` pass their event hub, the other commands
+// App.sessionPublisher's.
+func capturing(store session.Store, cfg session.Config, pub events.Publisher) session.Store {
+	wrapped, err := redact.FromConfig(sessionevents.Wrap(store, pub, sessionevents.Options{}), cfg)
 	if err != nil {
 		log.Printf("clued: %v", err)
 	}
@@ -113,7 +181,7 @@ func (a *App) sessionTools() *sessionmcp.Tools {
 		if err != nil {
 			return nil, err
 		}
-		return capturing(store, cfg), nil
+		return capturing(store, cfg, a.sessionPublisher(cfg)), nil
 	}
 	tools := sessionmcp.New(cfg, connect, session.AccountIDFor(cfg))
 	if a.sess.configPath != "" {
@@ -147,7 +215,7 @@ func (a *App) sessionCmd() *cobra.Command {
 	c.AddCommand(
 		a.sessionFindCmd(), a.sessionSearchCommandsCmd(), a.sessionSearchCmd(), a.sessionUsageCmd(), a.sessionForgetCmd(), a.sessionExportCmd(), a.sessionImportCmd(), a.sessionOTelExportCmd(), a.sessionContextCmd(), a.sessionFullCmd(),
 		a.sessionTranscriptCmd(), a.sessionRestoreCmd(), a.sessionBackfillCmd(),
-		a.sessionDaemonCmd(), a.sessionMCPCmd(), a.sessionWhoamiCmd(),
+		a.sessionDaemonCmd(), a.sessionMCPCmd(), a.sessionWhoamiCmd(), a.sessionOTLPEnvCmd(),
 		a.sessionSearchMemoryCmd(), a.sessionLimitsCmd(), a.sessionActivitiesCmd(), a.sessionReportCmd(), a.sessionDigestCmd(), a.sessionMemoryCmd(), a.sessionMemoryIngestCmd(),
 		a.sessionLoginCmd(), a.sessionLogoutCmd(), a.sessionConfigPullCmd(), a.sessionCodeSyncCmd(),
 	)
@@ -763,6 +831,10 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 			if addr == "" {
 				addr = fmt.Sprintf("127.0.0.1:%d", cfg.Port)
 			}
+			// What the daemon captures is published to its hub and served on
+			// its loopback event routes (/ws, /api/v1/events).
+			hub := events.NewHub(events.HubOptions{})
+			a.sess.pub = hub
 			store, err := a.sessionStore(cmd.Context())
 			if err != nil {
 				return a.fail(&service.Error{Kind: kindConnect, Message: err.Error()})
@@ -779,16 +851,36 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 				Git: func(ctx context.Context, dir string) (string, string) {
 					return gitinfo.Origin(ctx, dir), gitinfo.Branch(ctx, dir)
 				},
-				Logger: logger,
-				OTel:   otel.New(cfg),
-				Warm:   a.daemonWarm(logger),
+				Logger:          logger,
+				OTel:            otel.New(cfg),
+				Warm:            a.daemonWarm(logger),
+				Events:          hub,
+				EventsTokenPath: eventsTokenPath(cfg),
+				Socket:          cfg.SocketPath,
+				// Claude Code's telemetry comes over HTTPS on its own
+				// port, never to the plain one (session/otlptls).
+				OTLPAddr:    fmt.Sprintf("127.0.0.1:%d", cfg.OTLPPort),
+				OTLPCertDir: cfg.OTLPCertDir,
+				// The default config folder is clued's own: the daemon may
+				// make it owner-only for the socket. A --config folder, like
+				// any other, is the user's and must be owner-only already.
+				SocketFolder: defaultConfigFolder(a.sess.configPath),
 			})
 			// daemon.Run does not report the address it bound, so the configured one is printed.
-			fmt.Fprintf(a.Stderr, "clued daemon listening on http://%s\n", addr)
+			if cfg.SocketPath != "" {
+				fmt.Fprintf(a.Stderr, "clued daemon listening on http://%s and on %s (capture); OTLP on %s\n", addr, cfg.SocketPath, cfg.OTLPEndpoint())
+			} else {
+				fmt.Fprintf(a.Stderr, "clued daemon listening on http://%s; OTLP on %s\n", addr, cfg.OTLPEndpoint())
+			}
 			err = d.Run(ctx, addr)
 			switch {
 			case errors.Is(err, daemon.ErrAddrInUse):
-				fmt.Fprintf(a.Stderr, "clued daemon already running on %s\n", addr)
+				if cfg.SocketPath != "" {
+					// The lock or the socket: another daemon of this user's.
+					fmt.Fprintf(a.Stderr, "clued daemon already running (%s)\n", strings.TrimPrefix(err.Error(), daemon.ErrAddrInUse.Error()+": "))
+				} else {
+					fmt.Fprintf(a.Stderr, "clued daemon already running on %s\n", addr)
+				}
 				return nil
 			case err != nil:
 				return a.sessionFail(err)
@@ -798,6 +890,45 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 	}
 	c.Flags().StringVar(&addr, "addr", "", "listen address (default 127.0.0.1:<port from the clued config>)")
 	return c
+}
+
+func (a *App) sessionOTLPEnvCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "otlp-env",
+		Short: "Make the daemon's OTLP receiver certificate ready and print the environment that points Claude Code's telemetry at it",
+		Long: `Creates (or keeps) the per-user CA and the receiver's certificate under
+<config dir>/otlp-tls (a 0700 folder; keys 0600; renewed 30 days before
+they end) and prints the receiver's endpoint (https://127.0.0.1:<otlpPort>),
+the CA file, and the env block for Claude Code's settings:
+CLAUDE_CODE_ENABLE_TELEMETRY, OTEL_LOGS_EXPORTER, OTEL_EXPORTER_OTLP_PROTOCOL,
+OTEL_EXPORTER_OTLP_ENDPOINT, and the CA as NODE_EXTRA_CA_CERTS (what Claude
+Code's HTTP exporter trusts) and OTEL_EXPORTER_OTLP_CERTIFICATE.
+hooks/otlp-settings --on (what /clued-setup runs) writes it into settings.json.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cfg := a.sessionConfig()
+			b, err := otlptls.Ensure(cfg.OTLPCertDir, time.Now())
+			if err != nil {
+				return a.sessionFail(err)
+			}
+			ca := otlptls.CAPath(cfg.OTLPCertDir)
+			a.print(a.Stdout, map[string]any{"ok": true, "result": map[string]any{
+				"endpoint": cfg.OTLPEndpoint(), "ca": ca, "cert_dir": cfg.OTLPCertDir,
+				"expires": b.Leaf.NotAfter.UTC(), "env": otlptls.Env(cfg.OTLPEndpoint(), ca),
+			}})
+			return nil
+		},
+	}
+}
+
+// defaultConfigFolder is the default config file's folder, absolute, when
+// path (the --config value) is empty or names that file; otherwise empty.
+func defaultConfigFolder(path string) string {
+	def := absPath(session.DefaultConfigPath())
+	if path != "" && filepath.Clean(absPath(path)) != filepath.Clean(def) {
+		return ""
+	}
+	return filepath.Dir(def)
 }
 
 // daemonWarm is the daemon's cache warming: it collects the stale parts of

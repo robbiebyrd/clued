@@ -34,8 +34,11 @@ How it fits together:
   mode read and write through the server, and additionally over HTTPS at
   `/mcp` for clients that want no local process at all.
 
-Every route but `GET /health` requires a bearer token. Tokens are minted on
-the server, bound to an account and a list of projects, and stored hashed.
+Every route but `GET /health` and the public event catalogue
+(`/api/v1/events/types`, `/api/v1/events/schemas/v1/…`) requires a bearer
+token, or on the two event streams an event ticket minted with one (see
+[Following events](#following-events)). Tokens are minted on the server,
+bound to an account and a list of projects, and stored hashed.
 
 ## Running the server
 
@@ -54,7 +57,9 @@ mind-palace server run --addr 0.0.0.0:8443 \
 ```
 
 `run` prints `clued server listening on https://0.0.0.0:8443` and serves until
-SIGINT or SIGTERM, when it drains in-flight requests for up to 10 s. Each flag
+SIGINT or SIGTERM, when it ends the open event streams (WebSockets, SSE,
+MCP `watch` calls; clients reconnect and resume) and drains other in-flight
+requests for up to 10 s. Each flag
 falls back to an environment variable, so a service unit or a container can
 be configured without arguments:
 
@@ -68,6 +73,10 @@ be configured without arguments:
 | `--session-config` | | `~/.claude/plugins/data/clued/config.json` | Session storage and enrichers; `CLUED_MONGO_URL` and `CLUED_DB_NAME` override its `mongoUrl` and `dbName` |
 | `--code-store` | `CLUED_SERVER_CODE_STORE` | `mongo` (`memory` with `--store memory`) | Where collected code goes: `mongo`, `memory` or `off`; see [Collected code](#collected-code) |
 | `--graph` | `CLUED_SERVER_GRAPH` | off | The code graph: a FalkorDB URL (`redis://[user:password@]host:port`, `rediss://` for TLS) or `memory`; runs the indexer and serves the graph read routes. Needs a code store; see [The code graph](#the-code-graph) |
+| `--events-ring` | `CLUED_SERVER_EVENTS_RING` | `10000` | Events the event hub keeps for clients to resume over |
+| `--events-ring-bytes` | `CLUED_SERVER_EVENTS_RING_BYTES` | `33554432` (32 MiB) | Bytes the hub keeps for resume; the ring drops its oldest events past either cap |
+| `--events-queue` | `CLUED_SERVER_EVENTS_QUEUE` | `256` | Events queued per stream; a client that falls this far behind gets `stream.gap` and resumes or re-reads |
+| `--events-health-stats` | `CLUED_SERVER_EVENTS_HEALTH_STATS` | `false` | Add the event hub's counters to `/health`. `/health` needs no token and the counters sum every account's traffic, so turn it on only where everyone who can reach `/health` may see that |
 | `--version` | | the build's version | Reported by `/health` and `/api/v1/whoami` |
 
 Sessions always live in MongoDB: set `CLUED_MONGO_URL` (for example
@@ -81,6 +90,24 @@ says otherwise):
 ```json
 {"ok": true, "service": "clued-server", "version": "dev", "auth": "bearer"}
 ```
+
+With `--events-health-stats` it also carries the event hub's counters:
+
+```json
+{"ok": true, "service": "clued-server", "version": "dev", "auth": "bearer",
+ "events": {"published": 1204, "delivered": 3310, "dropped": 0, "replayed": 12, "refused": 0,
+            "ring_events": 1204, "ring_bytes": 918341, "streams": 3}}
+```
+
+They are off by default because `/health` answers without a token and the
+counters sum every account's traffic: anyone who can reach the server could
+watch how busy its other users are. `events` are the event hub's counters since the start: events published,
+delivered to streams (replayed ones included), dropped for a full stream
+queue, replayed from the ring on resume, and refused (no account or project
+route, or not encodable), the events and bytes the ring holds now and the
+open streams. A growing `dropped` means clients read too slowly for
+`--events-queue`; `ring_bytes` near `--events-ring-bytes` means the ring
+holds less than `--events-ring` events and resumes reach back less far.
 
 ### From the image
 
@@ -144,7 +171,7 @@ The directory holds everything the stack needs and is the server's home:
 | `up.sh`, `down.sh` | Runtime `apple`. `up.sh` starts `container system` when needed, creates the `clued_mongo_data` and `clued_falkordb_data` volumes, starts `clued-mongo`, waits for it with `mongosh`, starts `clued-server` with the MongoDB address from `container inspect` (container names do not resolve inside Apple containers without a DNS domain set up with sudo) and, with nginx, renders `run/nginx/clued.conf` with the server's address and starts `clued-nginx` publishing `--port` on every interface. It is a no-op while the containers run (`up.sh --recreate` replaces them, which a rerun of `init` needs) and installs the launchd agent. The server container runs as root because bind-mounted files appear root-owned inside Apple containers. `down.sh` removes the containers and the agent; `down.sh --volumes` deletes the data too (both volumes) |
 | `launchd/com.robbiebyrd.clued-server.plist` | Runtime `apple`: the agent `up.sh` copies into `~/Library/LaunchAgents` so the stack starts at login (Apple Containers have no restart policy); it logs to `launchd/up.log` |
 | `run/` | Runtime `apple`: the storage and nginx configs rendered with the addresses of the current start |
-| `nginx/clued.conf` | The front-end: TLS 1.2+, the `Authorization` header and WebSocket upgrades passed through, bodies up to the server's 16 MiB cap, hour-long reads for `/ws` |
+| `nginx/clued.conf` | The front-end: TLS 1.2+, the `Authorization` header and WebSocket upgrades passed through, bodies up to the server's 16 MiB cap, hour-long reads for `/ws`, an access log without query strings (event tickets travel in them) |
 | `mind-palace.config.yaml` | The plan and story storage: MongoDB alone, namespaced per project (see [Storage on the server](#storage-on-the-server)) |
 | `tls/ca.pem`, `tls/ca-key.pem` | A private CA, valid ten years and name-constrained to the hosts below (it can sign for this server and nothing else); clients put `ca.pem` in `serverCaFile`, or this machine trusts it with [`server trust`](#trusting-the-ca-on-this-machine) |
 | `tls/cert.pem`, `tls/key.pem` | The server certificate signed by that CA, valid two years, covering `localhost`, `127.0.0.1`, `::1`, this host's name and every `--host` |
@@ -277,7 +304,7 @@ A clued cloud run on the same machine (`clued-cloud serve`, or its
 | MongoDB | the volume `clued_clued_mongo_data`, not published | its own volume, not published |
 | FalkorDB | the volume `clued_clued_falkordb_data`, not published | its own, not published |
 
-The local daemon of local mode listens on `8085`. A client's `config.json`
+The local daemon of local mode listens on `8085` (and takes capture data on its Unix socket `~/.claude/plugins/data/clued/daemon.sock`). A client's `config.json`
 names one server at a time: `/clued-setup` asks before it replaces a
 `serverUrl` and keeps a copy of the file, and `CLUED_SERVER_URL`,
 `CLUED_SERVER_TOKEN` and `CLUED_SERVER_CA_FILE` point one shell at the other
@@ -345,9 +372,17 @@ server's session config to the machine. The routes behind this are in
   request for a project outside the list is `403 forbidden`; `grant` adds
   projects to an existing token without minting a new one.
 - **Revocation.** `revoke` marks the entry; the next request with that token
-  is `401`. On the client, every relay logs the 401 to `relay.log` and buffers
-  its event in the WAL, and the next session start reports the rejected token
-  through `check-setup`; nothing is lost once a new token is written.
+  is `401`, an operation on a `/ws` socket it opened answers `unauthorized`
+  and closes the socket within a second (one no longer allowed the socket's
+  project answers `forbidden`), and an event stream it opened (WebSocket,
+  SSE, MCP `watch`, in topic or legacy mode, tickets included, and an MCP
+  session's GET stream) ends within 60 s. A token that loses projects loses
+  their events on its open streams within 60 s too (`stream.revoked
+  {project}` for each on a topic stream; a legacy stream, which reads one
+  project, ends when it loses that project). On the client, every relay
+  logs the 401 to `relay.log` and buffers its event in the WAL, and the next
+  session start reports the rejected token through `check-setup`; nothing
+  is lost once a new token is written.
 - `GET /api/v1/whoami` returns the principal of the presented token with its
   projects and the server version (and, on a clued cloud, the `assignee` to
   claim documents as). It is the connectivity probe of
@@ -376,7 +411,9 @@ With `--behind-proxy` (or `CLUED_SERVER_BEHIND_PROXY=true`) the server serves
 plain HTTP on any address and leaves TLS to the proxy in front of it. Bind it
 to loopback or to the container network, never to a public interface. The
 proxy must pass the `Authorization` header through unchanged and allow long
-responses and WebSocket upgrades (`/ws`).
+responses, WebSocket upgrades (`/ws`) and unbuffered Server-Sent Events
+(`/api/v1/events`; the server also sends `X-Accel-Buffering: no` on a topic
+stream).
 
 Caddy (automatic certificates):
 
@@ -389,6 +426,16 @@ clued.example.com {
 nginx:
 
 ```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+# No query string in the access log: event tickets travel in it.
+log_format clued_noquery '$remote_addr - $remote_user [$time_local] '
+                         '"$request_method $uri $server_protocol" $status $body_bytes_sent '
+                         '"$http_user_agent" $request_time';
+
 server {
     listen 443 ssl;
     server_name clued.example.com;
@@ -396,20 +443,52 @@ server {
     ssl_certificate_key /etc/letsencrypt/live/clued.example.com/privkey.pem;
     client_max_body_size 16m;
 
+    access_log /var/log/nginx/access.log clued_noquery;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header Authorization $http_authorization;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+
+    # The event paths take ?ticket=: only critical errors, since nginx's
+    # error lines quote the request line with its query.
+    location = /ws {
+        proxy_pass http://127.0.0.1:8443;
+        error_log /var/log/nginx/error.log crit;
+    }
+
+    # Server-Sent Events: unbuffered, so each event leaves as it is sent.
+    location = /api/v1/events {
+        proxy_pass http://127.0.0.1:8443;
+        error_log /var/log/nginx/error.log crit;
+        proxy_buffering off;
+        proxy_read_timeout 24h;
+    }
+
     location / {
         proxy_pass http://127.0.0.1:8443;
-        proxy_http_version 1.1;
-        proxy_set_header Host $host;
-        proxy_set_header Authorization $http_authorization;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-        proxy_read_timeout 3600s;
     }
 }
 ```
 
 Request bodies are capped at 16 MiB on the server, headers at 1 MiB, and the
 header read at 10 s, independently of the proxy's own limits.
+
+**Do not log query strings of the event paths.** A browser opens
+`GET /ws?ticket=…` and `GET /api/v1/events?ticket=…` with a short-lived
+event ticket in the query (PROTOCOL.md §7.15), so a front-end must not log
+the query of these routes: nginx's default `main` format logs `$request`,
+which includes it. The generated nginx logs with a format built on
+`$request_method $uri $server_protocol` (no `$request`, `$request_uri` or
+`$args`) and keeps only critical errors on those two paths, because nginx's
+error lines quote the request line (the sample above does the same, and
+turns off response buffering on `/api/v1/events`, which would otherwise hold
+Server-Sent Events back); do the same in a front-end of your own
+(Caddy writes no access log unless a `log` directive enables one; if
+yours does, filter the query out of `request>uri`).
 
 ## Storage on the server
 
@@ -445,7 +524,10 @@ enabled.
 Sessions, transcript lines, subagent lines, blobs and hook events go to the
 MongoDB named by `CLUED_MONGO_URL` and `CLUED_DB_NAME` (or by `mongoUrl` and
 `dbName` in the `--session-config` file). It can be the same instance as the
-document store, in another database. The enrichers run on the server with
+document store, in another database. It must be MongoDB 4.2 or later: a
+session's live state is written with one conditional update (an `$expr`
+filter and an aggregation-pipeline update) so stale writes lose (PROTOCOL.md
+section 4.6); the stack runs `mongo:8` and CI tests `mongo:7`. The enrichers run on the server with
 the `enabledEnrichers` and `disabledEnrichers` of the session config file;
 with the generated compose file, mount a `config.json` holding them into
 `clued-server` and add `--session-config /etc/clued/config.json` through
@@ -795,8 +877,35 @@ works too. `http/protobuf` is accepted as well, gzip or not. Against the
 Docker stack's private CA, Claude Code (a Node program) also needs
 `NODE_EXTRA_CA_CERTS=~/.clued-server/tls/ca.pem`: `server trust` puts the
 CA in the system store, which Node does not read by default. In local mode
-the daemon serves the same routes without a token:
-`OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:8085` and no headers.
+the daemon serves the same routes without a token, over HTTPS on its own
+port: `/clued-setup` (or `hooks/otlp-settings --on`) writes
+
+```json
+{
+  "env": {
+    "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+    "OTEL_LOGS_EXPORTER": "otlp",
+    "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
+    "OTEL_EXPORTER_OTLP_ENDPOINT": "https://127.0.0.1:8087",
+    "OTEL_EXPORTER_OTLP_CERTIFICATE": "/home/you/.claude/plugins/data/clued/otlp-tls/ca.pem",
+    "NODE_EXTRA_CA_CERTS": "/home/you/.claude/plugins/data/clued/otlp-tls/ca.pem"
+  }
+}
+```
+
+The export cannot use the daemon's Unix socket, so it goes over TCP, where
+another local user can bind the port while the daemon is down. TLS keeps it
+from them: the certificate is signed by a CA of yours, made by the daemon
+under the owner-only config folder (key `0600`) and name-constrained to
+`localhost`, `127.0.0.1` and `::1`, and Claude Code trusts it through
+`NODE_EXTRA_CA_CERTS` (the variable its `http/json` and `http/protobuf`
+exporters use for a private CA; `OTEL_EXPORTER_OTLP_CERTIFICATE` is what
+its gRPC exporter reads). A process on the port without the key fails the
+handshake and receives nothing. The daemon's plain port (8085) refuses
+OTLP with `403`, and an older `http://127.0.0.1:8085` endpoint in
+`~/.claude/settings.json` is moved to HTTPS at the next session start. If
+`NODE_EXTRA_CA_CERTS` already names another file, it is kept and the clued
+CA has to be appended to it (`otlp-settings` prints the command).
 
 Only events of sessions the server (or daemon) already captured are kept,
 with an allow-list of attributes: prompt text, tool input, error output and
@@ -827,10 +936,65 @@ which in remote mode reads through the same server. The plan and story
 resources (`plan://<id>`, `story://<id>`) and the `watch` tool work over the
 endpoint as well, so a client gets change notifications for its project.
 
+An MCP session belongs to the token that started it. Each later request on
+the session (its `Mcp-Session-Id`) must carry that same token: a request
+with another token, even another token of the same account, gets `404
+session not found`, the answer for a session that does not exist, and runs
+no tool. A client that switches tokens (a rotated or re-issued token)
+therefore starts a new session, which MCP clients do on their own when told
+404. A token revoked while its session is open fails its next request with
+`401`, and its open `watch` calls end within the event recheck period.
+
 The same header selects the project for the service API under `/api/v1`
 (`GET /api/v1/plans`, `/api/v1/stories`, …) and the WebSocket at `/ws`; a
 request without it is `400 invalid`, one for a project outside the token's
 list is `403 forbidden`.
+
+## Following events
+
+Every change the server stores is also an event of the open event protocol
+(CloudEvents 1.0; section 7.15 of [`PROTOCOL.md`](../PROTOCOL.md) and
+[`docs/events/asyncapi.yaml`](events/asyncapi.yaml)): plans, stories and
+templates, sessions and their hooks, transcripts, context, memory, limits
+and usage, collected code, the code graph and the GitHub sync. A client
+follows them over the WebSocket (`/ws`, subprotocol `clued.events.v1`, a
+`subscribe` with `topics`), over SSE (`GET /api/v1/events?topics=…`) or with
+the MCP `watch` tool, and resumes after a reconnect from the last
+`(cluedepoch, cluedseq)` it saw. That position is per subscription: on a
+WebSocket carrying several, each resumed subscription replays after the one
+before it, so `cluedseq` can go down between frames; resume them all from
+the lowest position each one's `stream.resumed` has not yet confirmed, or
+keep one position per subscription (PROTOCOL.md §7.15). From a shell:
+
+```bash
+mind-palace events tail --topics session,story      # one CloudEvent JSON per line, until ^C
+mind-palace events conformance --url https://clued.example.com --token <token> \
+  --project github.com__acme__widgets --other-token <a token of another account>
+```
+
+`events tail` uses the server and token of this machine's `config.json` and
+the repository's project; `events conformance` checks a server against the
+protocol (it creates and deletes one story and one session, and with
+`--other-token` one session of that account) and exits 1 on any failure.
+
+A browser page cannot set `Authorization` on a `WebSocket` or an
+`EventSource`. It mints a ticket with its token, `POST
+/api/v1/events/ticket` (answered to any origin, with the
+`X-Clued-Project` header or `?project=`), and opens `/ws?ticket=…` or
+`/api/v1/events?ticket=…&topics=…` from any origin. A ticket lives 5
+minutes, may open several streams in that time (an `EventSource` reconnect
+reuses it), is bound to the token's account and the project, and carries
+events only. The query string, and so the ticket, is never logged by the
+server; keep it out of the proxy's access log too (the generated nginx
+config does). `GET /api/v1/events/types` lists every event type and `GET
+/api/v1/events/schemas/v1/<type>.json` serves its JSON Schema, without a
+token and to any origin.
+
+The hub keeps the last `--events-ring` events (and at most
+`--events-ring-bytes`) in memory for resume; a restart starts a new epoch,
+and a client resuming across it gets `stream.gap` (`restart`) and re-reads
+what it shows. The ring is per server process: run one server process per
+deployment, or accept that each process has its own sequence.
 
 ## Claude Code cloud containers
 

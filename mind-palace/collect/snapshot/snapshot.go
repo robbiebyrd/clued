@@ -12,11 +12,11 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
-	"strconv"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 	"github.com/robbiebyrd/clued/mind-palace/session/ingest"
 )
 
@@ -111,11 +111,13 @@ func Insert(ctx context.Context, svc *ingest.Service, ev Event) error {
 	return nil
 }
 
-// Post sends the event to the daemon on 127.0.0.1:port. Any failure
-// (daemon down, non-2xx answer, timeout) is returned; nothing is retried.
-func Post(ctx context.Context, port int, ev Event) error {
-	if port <= 0 {
-		return fmt.Errorf("snapshot: no daemon port configured")
+// Post sends the event to the daemon's /event at ep: over its Unix socket
+// (127.0.0.1:port on Windows only). Any failure (daemon down, non-2xx
+// answer, timeout) is returned; nothing is retried.
+func Post(ctx context.Context, ep daemonsock.Endpoint, ev Event) error {
+	client, base, err := ep.Client(Timeout)
+	if err != nil {
+		return fmt.Errorf("snapshot: %w", err)
 	}
 	body, err := ev.JSON()
 	if err != nil {
@@ -123,12 +125,12 @@ func Post(ctx context.Context, port int, ev Event) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://127.0.0.1:"+strconv.Itoa(port)+"/event", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/event", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}

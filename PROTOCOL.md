@@ -128,10 +128,95 @@ entries alone:
   command.
 - `--plugin`: removes clued's entries.
 - The status line (`statusLine`, section 9) is `"<launcher>" hook status`.
+- Last, it runs `hooks/otlp-settings --keep` (below): a stale telemetry
+  endpoint at the daemon's plain port moves to the daemon's HTTPS
+  receiver; it is never removed.
 
 It prints `clued: hooks are registered by the plugin (hooks/hooks.json); no
 clued hook in <path>` or `clued: mirrored the plugin's hooks into <path>
 through <launcher>` (nothing with `--quiet`) and exits 0.
+
+Every write to `settings.json` (`register-hooks`, `otlp-settings`,
+`uninstall`) goes through `hooks/lib/settings.sh`: a symlinked file is
+written through to its target (the link stays), the file keeps its mode,
+nothing is written when the result is unchanged, and a file `jq` cannot
+parse (or a rename that fails) leaves it as it was with no temp file behind.
+
+`hooks/otlp-settings [--on | --off | --keep] [--quiet]` needs `jq` and edits
+the `env` block of the same `settings.json`, leaving every other entry
+alone; it points Claude Code's own OpenTelemetry export at the daemon's OTLP
+receiver (section 4.1, section 7.10), which takes it over HTTPS only. A
+value is the daemon's endpoint when it is `http://` on `port` or `https://`
+on `otlpPort`, on `127.0.0.1`, `localhost` or `[::1]`, with or without
+`/v1/logs`; a CA variable is clued's when its path, lower-cased with `\`
+as `/`, ends in `/.claude/plugins/data/clued/otlp-tls/ca.pem` (so Windows
+forms match too). `otlpPort` equal to `port` is read as the binary reads
+it (section 11.1).
+
+- `--on` (what `/clued-setup` runs; refused in remote mode, exit 1) runs
+  `scripts/clued session otlp-env` (section 8; it makes the receiver's
+  certificate), then:
+  - when `OTEL_EXPORTER_OTLP_ENDPOINT` is unset or the daemon's, sets it to
+    `https://127.0.0.1:<otlpPort>`, `OTEL_EXPORTER_OTLP_PROTOCOL` to
+    `http/json` (an `http/protobuf` is kept), `OTEL_EXPORTER_OTLP_CERTIFICATE`
+    to the CA (unless it names another file) and removes a logs endpoint
+    that is the daemon's;
+  - next to a collector of the user's own in `OTEL_EXPORTER_OTLP_ENDPOINT`,
+    leaves it and routes the logs alone:
+    `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=https://127.0.0.1:<otlpPort>/v1/logs`,
+    `OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE` (so the user's gRPC collector is
+    not pinned to the clued CA) and, when the protocol in force is not
+    HTTP, `OTEL_EXPORTER_OTLP_LOGS_PROTOCOL=http/json`. A logs endpoint of
+    the user's own is not replaced: `--on` says so and exits 1;
+  - sets `CLAUDE_CODE_ENABLE_TELEMETRY=1` and adds `otlp` to
+    `OTEL_LOGS_EXPORTER` (unset or `none` becomes `otlp`; `console` becomes
+    `console,otlp`);
+  - sets `NODE_EXTRA_CA_CERTS` to the CA (an absolute path) unless it
+    already names another file, in `settings.json` or in its own
+    environment (Claude Code's): Node reads one extra CA file, and
+    replacing a proxy's CA would break Claude Code's API traffic. It then
+    prints on stderr the `cat <ca> >> <file>` that adds the clued CA to that
+    file, and `check-setup` repeats it at each session start (section 2.4);
+    until then the export fails its handshake and nothing is sent.
+  Each key it changed is recorded, with the value it replaced, in
+  `<config dir>/otlp-settings.json` (`0600`). It exits 1 when the
+  certificate cannot be made or `settings.json` is not valid JSON.
+- `--off` (what `hooks/uninstall` runs) puts back each recorded key whose
+  value is still the one `--on` wrote (the value it replaced, or no key),
+  leaves a key the user changed since, removes every endpoint that is the
+  daemon's and every CA variable that is clued's, whoever wrote them, and
+  drops an empty `env`. Then, for each signal (logs, metrics, traces) that
+  a daemon endpoint it removed covered (the generic endpoint covers all
+  three, the logs endpoint the logs), when its exporter
+  (`OTEL_LOGS_EXPORTER`, `OTEL_METRICS_EXPORTER`, `OTEL_TRACES_EXPORTER`)
+  names `otlp` and no endpoint is left for it (its own or the generic one),
+  `otlp` is taken out, whoever set it (the key goes when nothing is left in
+  it), so no export falls back to OTel's plain `http://localhost:4318`. A
+  signal clued never gave an endpoint is left as it is. A record that does not parse is read as empty;
+  the record is deleted only once `settings.json` was read and written (a
+  file that is not JSON keeps it, for a later `--off`).
+- `--keep` (the default; `register-hooks` runs it at every session start)
+  changes nothing unless `OTEL_EXPORTER_OTLP_ENDPOINT` or
+  `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` is at the daemon's plain port (the
+  setting the docs gave before the receiver had TLS). That key alone moves
+  to the HTTPS receiver (a logs endpoint keeps `/v1/logs`), and
+  `NODE_EXTRA_CA_CERTS` and the matching certificate variable
+  (`OTEL_EXPORTER_OTLP_CERTIFICATE` for the generic endpoint,
+  `OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE` for a logs endpoint alone) are
+  added in local mode when the certificate can be made (whatever
+  `CLAUDE_CODE_ENABLE_TELEMETRY` says), under the rules above; every other
+  key stays as the user set it. `--keep` moves a stale endpoint to the
+  daemon's HTTPS port; it never removes it, whatever
+  `CLAUDE_CODE_ENABLE_TELEMETRY` says where the hook runs: the switch may
+  be on only in another launch context (a terminal's shell, managed
+  settings), and with no endpoint an export that is on there would go in
+  plain HTTP to OTel's default `localhost:4318`, while a dormant HTTPS
+  endpoint is harmless. In remote mode (no daemon runs) or when the
+  certificate cannot be made it moves all the same, without the CA
+  variables: an HTTPS endpoint that no trusted CA signs for fails closed. It says what it did on stderr, and
+  "could not update" when `settings.json` cannot be written.
+
+Changes reach Claude Code at the next session start. Exit 0 otherwise.
 `scripts/verify-prime.sh [--claude <bin>] [--repo <dir>] [--keep]` runs real
 `claude -p` sessions for configurations A (plugin), B (settings mirror), C
 (upgrade from an older mirror) and D (A resumed) and prints `claude --version
@@ -149,10 +234,21 @@ at once.
 
 - Remote mode: runs `scripts/clued hook relay` with the body on stdin,
   discards its output and exits 0.
-- Local mode: `POST http://127.0.0.1:<port>/event` with
-  `Content-Type: application/json` and the body as sent. On any failure the
-  body is appended as one line to the write-ahead log
-  `${CLUED_WAL_PATH:-~/.claude/plugins/data/clued/events.wal}`.
+- Local mode: `POST /event` over the daemon's Unix socket
+  (`curl --unix-socket <socket> http://daemon/event`, section 4.1) with
+  `Content-Type: application/json` and the body as sent, only when the
+  socket path is a socket owned by the user and not a symlink. When it is
+  missing (the daemon is down), refused or the post fails, the body is
+  appended as one line to the write-ahead log
+  `${CLUED_WAL_PATH:-~/.claude/plugins/data/clued/events.wal}`. A post is
+  bounded (`--connect-timeout 2`, `--max-time` 5 s, or
+  `CLUED_RELAY_MAX_TIME` seconds when it is a whole number from 1 to 60;
+  any other value, `0` included, which curl would read as no limit, is
+  5): a daemon that hangs costs the event a
+  WAL line (a slow success then replays as a duplicate, cheaper than a
+  loss). Nothing is ever posted to the daemon's TCP port, which another local user could bind
+  while the daemon is down; on Windows (no socket) the post goes to
+  `http://127.0.0.1:<port>/event`.
 - Local mode in a Claude Code cloud container (`CLAUDE_CODE_REMOTE=true`):
   reads stdin and exits 0; nothing is posted or buffered (no daemon runs
   there, see 2.3).
@@ -163,8 +259,11 @@ at once.
   unless `memory.engine` in the config file (or `CLUED_MEMORY_ENGINE`) is
   `off` or `CLUED_MEMORY=off`; nothing without `jq`.
 
-The port is `port` from the config file (default 8085), overridden by
-`CLUED_PORT`.
+The socket is `socketPath` from the config file (a leading `~/` expanded),
+overridden by `CLUED_SOCKET_PATH`, default `daemon.sock` in the config
+folder (`~/.claude/plugins/data/clued/daemon.sock`); a relative value is
+ignored for the default, as the binary does. The port is `port`
+(default 8085), overridden by `CLUED_PORT`.
 
 ### 2.3 `hooks/session-start`
 
@@ -180,11 +279,23 @@ then writes), `hooks/remove-remember-listener`, then:
 - Local mode: does not read stdin. Rebuilds the binary when `devRepoPath` is
   set and restarts the daemon when the binary changed (the path of the
   running binary is kept in `~/.claude/plugins/data/clued/daemon.binary`),
-  probes `GET http://127.0.0.1:<port>/health` with a one-second timeout,
-  starts `scripts/clued session daemon` with its output in
-  `~/.claude/plugins/data/clued/daemon.log` when the probe fails and polls
-  the health endpoint for three seconds, then runs
-  `session backfill` in the background.
+  probes `GET /health` on the daemon's socket (section 2.2; the port on
+  Windows) with a one-second timeout, starts `scripts/clued session daemon`
+  with its output in `~/.claude/plugins/data/clued/daemon.log` when the
+  probe fails and polls the health endpoint for three seconds, then runs
+  `session backfill` in the background. An answer on the TCP port alone
+  never counts as the daemon (another user's process may hold the port).
+  With a changed binary the daemon is restarted: the hook stops the
+  process `daemon.pid` next to the socket names (an older daemon without
+  one: the process `lsof` finds listening on the port, unless it holds a
+  `daemon.lock` open, which marks a daemon of another config that its own
+  `daemon.pid` names), only after `ps -ww` (the whole command line,
+  whatever `COLUMNS` says) shows it is a process of the user's whose
+  command line ends in `/mind-palace session daemon`, waits up to 5 s for
+  it to exit, and
+  reports the restart only then. Nothing is ever stopped by name, so a
+  daemon of another config or HOME is left alone (on Windows, with no pid
+  file and no `ps -o`, nothing is restarted).
 - Local mode in a Claude Code cloud container (`CLAUDE_CODE_REMOTE=true`):
   exits 0 after the two hooks above; no daemon is started, since the
   container is reclaimed with the session (`check-setup` asks for a server).
@@ -207,7 +318,11 @@ cannot be located, and in remote mode the result of `scripts/clued --compact ses
 whoami`: a rejected token, an unreachable server (events keep buffering in
 the WAL) or a token whose `projects` list covers neither `*` nor this
 repository's project slug (section 7.2), with the `server token grant`
-command to fix it.
+command to fix it. In local mode, when `settings.json` sends Claude Code's
+telemetry to the daemon (a certificate variable names clued's CA) and
+`NODE_EXTRA_CA_CERTS` (in `settings.json`, else in the environment) names
+another file that does not hold the clued CA, it says the telemetry is not
+sent and prints the `cat <ca> >> <file>` that fixes it.
 
 ### 2.5 `hooks/remove-remember-listener` and `hooks/uninstall`
 
@@ -221,14 +336,20 @@ older clued versions wrote into it; any other file is left alone. Prints
 nothing, always exits 0.
 
 `uninstall [--keep-config] [--keep-mongo-binary] [--keep-server] [--purge-server]`
-stops the daemon in local mode, stops the server stack under
+stops the daemon in local mode (when it answers on its socket, or an older
+one on its port; the process `daemon.pid` or the port names, checked as in
+section 2.3, never one found by name) and removes a socket
+file a dead daemon left (a socket of the user's, never a symlink), stops the server stack under
 `${CLUED_SERVER_DIR:-~/.clued-server}` with `docker compose down`, or with
 its `down.sh` on Apple Containers (`--purge-server` also removes its
 volume and directory, after `server trust --remove`; root steps it could not
 run are printed and the CA is copied to `~/clued-server-ca.pem` for them),
 removes the macOS launchd plist when present, runs
 `remove-remember-listener`, always removes `catchup/`, `codesync/`,
-`relay.log`, the context cache (`context/`), the
+`relay.log`, the context cache (`context/`), Claude Code's telemetry
+settings that point at the daemon (`otlp-settings --off`) and the OTLP
+receiver's certificate folder (`otlp-tls/`, printing `clued: removed the
+OTLP receiver's certificate and CA`), the
 memory run state (`memory/runs.json`, `memory/run-*.lock`), the old
 `remember/` ingest state and the `remember-listener-removed` stamp from the
 config directory, and removes the config directory
@@ -395,18 +516,142 @@ prints a message starting `clued: mind-palace binary not found for
 
 ### 4.1 HTTP API
 
-`mind-palace session daemon [--addr host:port]` listens on
-`127.0.0.1:<port>` (default port 8085). A request carrying an `Origin`
-header is refused with 403 and an empty body, so browsers cannot reach it.
-When the port is taken it prints `clued daemon already running on <addr>`
-and exits 0.
+`mind-palace session daemon [--addr host:port]` listens on three endpoints:
 
-| Route | Request | Response |
-|---|---|---|
-| `GET /health` | | `200` with body `ok` |
-| `POST /event` | one JSON object, at most 16 MiB | `200` with body `ok`; `400` for invalid JSON or a non-object; `413` when oversized |
-| `POST /v1/logs`, `POST /v1/metrics` | an OTLP/HTTP export from Claude Code | as on the clued server (section 7.10), without authentication: events are stored under the daemon's account |
-| anything else | | `404` |
+- **The Unix socket** `socketPath` (section 11.1; default
+  `<config dir>/daemon.sock`), where local clients send capture data (the
+  hooks, section 2.2, `hook status`, the prime snapshot and the `/publish`
+  forwarder) and where `events tail --daemon` reads the event stream. Only
+  the user can open it, so no other local user can pose as the daemon
+  while it is down and receive prompts, tool inputs, event batches or the
+  stream token. It is opened first, in this order:
+  1. The path must be absolute and fit a socket address (107 bytes on
+     Linux, 103 on macOS and the BSDs); longer is refused with an error
+     naming `socketPath` and `CLUED_SOCKET_PATH`.
+  2. Its folder must be a folder of the user's (not a symlink, reached
+     through no other user's symlink) that grants group and others
+     nothing. The default config folder
+     (`~/.claude/plugins/data/clued`, when `session daemon` runs without
+     `--config` or with the default file) is created `0700` when missing
+     and tightened to `0700` when wider (Claude Code creates it `0775`);
+     any other folder, a `--config` file's included, is created `0700`
+     when missing but never changed: wider than `0700` it is refused
+     (`… lets other users in`).
+  3. The WAL path must be absolute (a relative `CLUED_WAL_PATH` is
+     refused: the WAL and its lock would land in whatever folder the
+     daemon started in), and its folder, created `0700` when missing,
+     must be the user's and not writable by everyone (a group-writable
+     one is accepted: under umask `002` the group is the user's own).
+  4. The one-daemon locks: an exclusive `flock` on `daemon.lock` in the
+     socket's folder and in the WAL's, held for the daemon's life and
+     released by the kernel when it dies (`0600`, never opened through a
+     symlink). The folders are resolved first (symlinks, then same-file),
+     so one folder reached by two paths is locked once (it is one lock by
+     default, the config folder), and taken in path order. So one daemon
+     runs per socket and per WAL: a second one configured with the same
+     WAL and another socket, or the reverse, is kept out too. Next to each
+     lock the daemon writes `daemon.pid` (its pid and its socket, one per
+     line; `0600`, never through a symlink, a regular file only), removed
+     as it stops, before the lock is released; `session-start` and
+     `uninstall` stop the daemon by it. A lock another process holds is a
+     running daemon when a socket answers, the daemon's own or the one
+     the holder's `daemon.pid` names: the daemon prints `clued daemon
+     already running (another clued daemon holds <lock> (pid <pid>,
+     socket <socket>))` and exits 0 at once. A lock held while neither
+     answers is a daemon still shutting down (it removes its socket first
+     and lets go of its locks last, after its writes in flight, as when
+     `session-start` restarts it after an update): the daemon tries again
+     every 100 ms for up to 15 s by default (the old daemon's own
+     shutdown bound: 5 s for its servers plus the 10 s store timeout) and
+     only then reports `already running`. Holding them, the daemon alone
+     replaces the socket and replays the WAL. A lock that cannot be taken
+     for another reason (the file system does not support `flock`) stops
+     the daemon with `daemon lock: <error>`; see "Network home folders"
+     below.
+  5. A file already at the path is refused when it is a symlink, not a
+     socket or not the user's; a socket that answers a dial is another
+     daemon's (`already running (<path> answers)`); one that does not is a
+     dead daemon's and is replaced.
+  6. The bind runs with the umask at `077`, so the socket is created
+     `0600` with no wider moment (and inside the owner-only folder); it is
+     removed when the daemon stops.
+  Any refusal stops the daemon (exit 1, the message on stderr, which
+  `session-start` shows) and nothing is served.
+- **TCP** `127.0.0.1:<port>` (default port 8085), bound after the socket,
+  for what cannot use a socket: the event routes editors and browsers use,
+  and the health probe. It refuses Claude Code's OTLP export (below). It
+  is optional:
+  when it cannot be bound (another process may hold the port, which a
+  process of another user can do while the daemon is down) the daemon logs
+  a warning, serves the socket alone (capture goes on) and says so on `GET
+  /health` (`X-Clued-Tcp: unavailable`; `listening` otherwise) and in
+  `context daemon-status`. The editors' live events are then off until
+  the port is free: the daemon tries it again every 30 seconds, and once
+  it binds it serves it, logs it once and reports `listening` (a failed
+  try is not logged; the first warning stands for them).
+- **The OTLP receiver**, HTTPS on `127.0.0.1:<otlpPort>` (default 8087),
+  for Claude Code's own OpenTelemetry export, which cannot use a socket and
+  so goes over TCP, where any local user can bind the port while the daemon
+  is down. The receiver authenticates itself instead: TLS 1.3 with a
+  server certificate for `localhost`, `127.0.0.1` and `::1` signed by a
+  per-user CA, both made by the daemon (or `session otlp-env`) under
+  `<config dir>/otlp-tls/`: `ca.pem` and `cert.pem` (`0644`), `ca-key.pem`
+  and `key.pem` (`0600`), in a folder created `0700` and tightened to it.
+  The CA is name-constrained (critical) to `localhost`, `127.0.0.1/32` and
+  `::1/128`, so trusting it vouches for nothing but loopback; it lasts 10
+  years and the server certificate one year; each is reused across
+  restarts and made again 30 days before it ends (the server certificate
+  is checked at each handshake, so a long-running daemon renews it), the
+  CA's file keeping its path. A folder or file that is a symlink, not a
+  folder or regular file, or another user's is refused (nothing is
+  written through it); a key other users could read (wider than `0600`)
+  is never reused. Claude Code trusts the CA alone through
+  `NODE_EXTRA_CA_CERTS` (`hooks/otlp-settings`, section 2.1), so a process
+  that holds the port without the key fails the exporter's handshake and
+  receives no record. A CA or certificate another process made again on
+  disk (`session otlp-env` after finding the CA key unusable) is taken up
+  by the running receiver within a minute (the files' identity, size and
+  time are compared at a handshake). On Windows there are no file modes or
+  owners to check and no lock: the keys rely on the profile folder's
+  permissions. Held by another process, the receiver's port is
+  tried again every 30 seconds (`X-Clued-Otlp: unavailable`, a warning in
+  the log); a certificate that cannot be made ready turns the receiver off
+  (`X-Clued-Otlp: off`, an error in the log naming the cause). Neither
+  stops capture. A failed handshake is not logged.
+
+Network home folders: the locks rely on `flock`. On a home folder shared
+between hosts (NFS, SMB), every host sees the same config folder, socket
+path and WAL. Where the network file system carries `flock` across hosts
+(Linux NFS emulates it with the NFS lock manager), the first host's daemon
+holds the locks and a daemon on another host waits 15 s and reports
+`already running`; that host's hooks then find a socket they cannot reach
+and write the WAL, which the first host's daemon replays. Where it does
+not (a mount with `nolock`, or a file system whose locks are host-local),
+two hosts can each run a daemon over the same WAL and replace each other's
+socket. Where `flock` fails outright (some network file systems answer
+`operation not supported`, macOS network homes among them), the daemon
+refuses to start (`daemon lock: …`). In each case give every host its own
+local paths: `socketPath` in a folder on a local disk that only the user
+can open (on Linux, `$XDG_RUNTIME_DIR`, `/run/user/<uid>`), and an
+absolute `CLUED_WAL_PATH` in the environment Claude Code starts with, in a
+folder of the user's on a local disk (not `/run/user/<uid>`, a tmpfs
+cleared at logout, which would lose the events the WAL holds).
+
+Windows has no socket (`socketPath` is ignored there) and serves every
+route on TCP; the port is then required: taken, the daemon prints `clued
+daemon already running on <addr>` and exits 0. A request carrying an
+`Origin` header is refused with 403 and an empty body, so browsers cannot
+reach the daemon; the event routes below have their own rule (a browser
+needs a ticket).
+
+| Route | Where | Request | Response |
+|---|---|---|---|
+| `GET /health` | socket and TCP | | `200` with body `ok`; `X-Clued-Tcp: listening` or `unavailable` (the TCP port's state) and `X-Clued-Otlp: listening`, `unavailable` or `off` (the OTLP receiver's) once the daemon runs |
+| `POST /event` | socket (TCP on Windows only; elsewhere TCP answers `403` `forbidden`) | one JSON object, at most 16 MiB | `200` with body `ok`; `400` for invalid JSON or a non-object; `413` when oversized |
+| `POST /v1/logs`, `POST /v1/metrics` | the OTLP receiver (HTTPS; any other route there is `404`); on TCP `403` `forbidden` naming `https://127.0.0.1:<otlpPort>`, logged at most once an hour, so a stale `http://` setting fails where it can be seen; `404` on the socket | an OTLP/HTTP export from Claude Code | as on the clued server (section 7.10), without authentication: events are stored under the daemon's account |
+| `GET /ws`, `GET /api/v1/events`, `POST /api/v1/events/ticket` | socket and TCP (TCP: loopback clients only) | the open event protocol: the bearer token from `<config dir>/events.token` or an event ticket, on both | see "Daemon event socket (local mode)" in section 7.15 |
+| `POST /publish` | socket (TCP on Windows only, loopback clients; elsewhere TCP answers `403` `forbidden`) | `{"events": [CloudEvent…]}` from a local writer, at most 1 MiB, with the publish-only bearer token from `<config dir>/events.publish.token` (never the stream token `events.token`, which this route refuses); the token is still required on the socket, as defence in depth | `200` `{"published": n}`; see "Local writers" in section 7.15 |
+| anything else | | | `404` |
 
 `POST /event` answers 200 even when the store rejected the write, because
 the event has then been written to the WAL.
@@ -658,9 +903,26 @@ live state (`session/livestate`), kept on the `Session` record as
 | `SessionEnd` | `ended` | `SessionEnd` |
 | anything else (`SessionStart`, `SubagentStop`, `PreCompact`, other notifications, samples, memory records) | unchanged | |
 
+The writes apply in the order of their `at` (the time the event was
+stored), not the order they reach the store: each store keeps
+`live_state_seen_at`, the `at` of the latest write it took, and a write
+older than that (or, on a record from before the field, than
+`live_state_at`) is stale and changes nothing. The order is kept to the
+nanosecond in every store: MongoDB, whose dates hold milliseconds, also
+keeps the write's `at` in Unix nanoseconds as `live_state_seen_ns`, its
+ordering key, which is not returned with the session. A write at exactly
+the same time is taken, so of two events stored in the same instant the one
+written last wins. The check and the write are one atomic step (on MongoDB
+a conditional pipeline update, which needs MongoDB 4.2 or later). The daemon also writes one session's states one at a time, in the
+order of their `at` (it handles hook events concurrently), so the
+store normally sees them in order; the rule guards against what still
+arrives late, such as two `hook relay` processes of one session in remote
+mode.
+
 Only a change is written (the same state again keeps the earlier
-`live_state_at` and reason), and every change, the first state included, is
-also recorded as a hook event:
+`live_state_at` and reason and moves only `live_state_seen_at`), and every
+change, the first state included, is also recorded as a hook event (a stale
+write records none, so `session.state_changed` follows the stored state):
 
 ```json
 {"hook_event_name": "SessionStateChanged", "session_id": "<id>", "account_id": "<account>", "from": "working", "to": "waiting",
@@ -728,7 +990,8 @@ ago. A render checks freshness itself, so warming only saves time.
   last, within the relay's budget and at most 2 s. No process stays behind.
 
 **What the daemon trusts.** `POST /event` is unauthenticated: any process
-that can reach the loopback port can post one. So the daemon takes no path
+of the user's that can open the socket (on Windows, any process that can
+reach the loopback port) can post one. So the daemon takes no path
 to warm from the event. It reads the event's `transcript_path` only when it
 is an existing regular file named `<session_id>.jsonl` under `projectsDir`,
 symlinks resolved, and warms the `cwd` of the newest complete line of that
@@ -826,7 +1089,8 @@ nothing and exits 0 for one release.
 ### 5.1 Limits samples
 
 `hook status` (section 2.6) posts the status line's numbers as a
-`LimitsSampled` event, through the daemon in local mode (WAL fallback) or
+`LimitsSampled` event, through the daemon's socket in local mode (WAL
+fallback when the socket is missing or refuses; never its TCP port) or
 straight into the server in remote mode, so the account's history of
 context fill and usage limits is queryable with `get_limits`, `session
 limits` and `POST /api/v1/session/limit-samples`:
@@ -1179,6 +1443,10 @@ passes and returns the events seen:
 All parameters are optional; `timeoutSeconds` defaults to 30 and is capped
 at 600. `plans` and `stories` are shortcuts for `kind` plus `ids`.
 
+With `topics` (plus `types`, `subjects`, `scope`, `projects` and `since`) the
+call is the open event protocol's long-poll instead and returns CloudEvents;
+see "MCP `watch` topic mode" in 7.15. Without `topics` nothing changes.
+
 Resources: every document is `plan://<id>` and `story://<id>` as Markdown
 with YAML front matter (`text/markdown`), and `plan://<id>/json`,
 `story://<id>/json` as `{"kind", "path", "frontMatter", "content"}`
@@ -1291,8 +1559,15 @@ serves everything below from one listener. The same binary is the image
 
 ### 7.1 Authentication
 
-Every route except `GET /health` requires `Authorization: Bearer <token>`.
-The scheme is case-insensitive; the token must be non-empty without
+Every route requires `Authorization: Bearer <token>` except `GET /health`,
+the event catalogue routes `GET /api/v1/events/types` and `GET
+/api/v1/events/schemas/v1/<type>.json` (public, read-only), the device and
+exchange routes of sections 7.9 and 7.11, and the two event streams `GET
+/ws` and `GET /api/v1/events` when they carry an event ticket (`?ticket=`,
+minted by `POST /api/v1/events/ticket`; section 7.15): a ticketed connection
+is bound to the ticket's principal and project, carries events only and is
+accepted from any origin. A `ticket` parameter on any other route is no
+credential. The scheme is case-insensitive; the token must be non-empty without
 whitespace. Failures answer 401 with `WWW-Authenticate: Bearer` and the
 envelope kind `unauthorized`, with the message `missing Authorization
 header`, `malformed Authorization header: expected "Bearer <token>"` or
@@ -1315,6 +1590,7 @@ expired one (`expires` passed) and an environment key (`"kind":
 
 ```
 GET /health          → 200 {"ok": true, "service": "clued-server", "version": "<version>", "auth": "bearer"}
+                       (+ "events": {"published", "delivered", "dropped", "replayed", "refused", "ring_events", "ring_bytes", "streams"} with --events-health-stats; section 7.15)
 GET /api/v1/whoami   → 200 {"ok": true, "result": {"name": "laptop", "account_id": "…", "projects": ["*"], "version": "<server version>", "assignee": "github:octocat"}}
 ```
 
@@ -1359,6 +1635,15 @@ MiB (413 `too_large`); ids must be single safe path elements (400
 `invalid`); an unknown record is 404 `not_found`; a store failure is 502
 `store`. Empty lists encode as `[]`.
 
+A write may carry `X-Clued-Replay: 1`: it replays history (`session
+backfill`, which makes every write under `session.WithReplay`;
+`remotesession` sends the header for such a write). The write is stored as
+usual; an upsert, insert or meta write publishes no event, while a delete
+(`/sessions/delete`, `/memory-delete`) or a `SessionStateChanged` hook event
+publishes as without the header (section 7.15, `session` topic). The header
+is `1` exactly, once; any other value is 400 `invalid`. It only spares the
+caller's own account events, so it needs no permission.
+
 | Route | Body | Result |
 |---|---|---|
 | `PUT /sessions` | a `Session` (`session_id`, `transcript_path`, `cwd`, `project_path`, `git_origin`, `git_branch`, `project_slug`, `host`, `last_seen`); without `project_slug` the store derives it from `git_origin` (section 7.2's slug) | `{"session_id"}` |
@@ -1367,7 +1652,7 @@ MiB (413 `too_large`); ids must be single safe path elements (400
 | `POST /sessions/{id}/git` | `{"origin", "branch"}` (set once, with the `project_slug` derived from `origin`; a foreign session is silently ignored) | `{"session_id"}` |
 | `POST /sessions/{id}/model` | `{"model", "at"}` (`at` defaults to now) | `{"previous", "changed"}`: the stored model (`""` when none) and whether `model` and `model_changed_at` were written (section 4.5); 404 when the account has no such session |
 | `POST /sessions/{id}/meta` | `{"fields": {…}}` (only `title`, `title_kind`, `slug`, `permission_mode`, `pr_link`, `worktree`, `entrypoint`, `claude_version`; another key is 400) | `{"session_id"}`; sets the fields (section 4.7); 404 when the account has no such session |
-| `POST /sessions/{id}/state` | `{"state", "reason", "at"}` (`at` defaults to now) | `{"previous", "changed"}`: the stored live state (`""` when none) and whether `live_state`, `live_state_at` and `live_state_reason` were written (section 4.6); 404 when the account has no such session |
+| `POST /sessions/{id}/state` | `{"state", "reason", "at"}` (`at` defaults to now) | `{"previous", "changed"}`: the stored live state before the write (`""` when none) and whether `live_state`, `live_state_at` and `live_state_reason` were written; a write older than the latest one the server took is stale and answers `changed: false` with the stored state (section 4.6); 404 when the account has no such session |
 | `GET /sessions/{id}` | | the session |
 | `GET /sessions/{id}/full` | | the session joined with its lines, blobs and events |
 | `POST /hook-events` | an array of events, each with `session_id`; a string `created_at` is parsed as RFC 3339 | `{"inserted": n}` (a partial failure is 502 naming how many went in) |
@@ -1448,6 +1733,17 @@ conditional on the copy the hook saw (412 when it changed in between).
 Leases live in the store when it keeps them (MongoDB: `<prefix>leases`,
 seen by every server process), else in the serving process.
 
+The `clued` storage plugin also sends `X-Clued-Operation: <operation>`
+(`create`, `setStatus`, `delete`, `putTemplate`, …; `store.WithOperation`
+on the context, set by the service) on every document and template write.
+A value that does not match `^[A-Za-z][A-Za-z0-9]{0,63}$`, or none, is
+read as `store`. After each successful `PUT` or `DELETE` the server calls
+`storeapi.Options.AfterWrite` with the project, kind, id, whether it was a
+template or a delete or a creation, and the operation; the clued server
+uses it to publish the `plan.*`, `story.*` and `template.*` events of the
+project's palace (the event protocol's hub and the legacy WebSocket and
+SSE streams), so a write by a remote client is seen like a service write.
+
 The `clued` storage plugin sends `If-Match` with the `updated` it last read
 for a document (a document it never read is written unconditionally) and
 maps 412 to a failed precondition. It sends `X-Clued-Force: 1` on the
@@ -1490,6 +1786,9 @@ address plans.
 | `GET /api/v1/<kind>/schema` | `getSchema` |
 | `GET /api/v1/config` | `getConfig` |
 | `GET /api/v1/events?kind=&ids=a,b&plans=a,b&stories=a,b` | Server-Sent Events, below |
+| `GET /api/v1/events?topics=&types=&subjects=&scope=&projects=&since=` | the event protocol's SSE topic mode (CloudEvents, resume with `Last-Event-ID` or `since`; section 7.15); a ticket (`?ticket=`) may stand in for the bearer |
+| `POST /api/v1/events/ticket` | mint an event ticket for the project (section 7.15) |
+| `GET /api/v1/events/types`, `GET /api/v1/events/schemas/v1/<type>.json` | the event catalogue and schemas, public (section 7.15) |
 
 Query values `1`, `true`, `yes`, `y`, `on` and an empty value count as true
 for boolean parameters. A path under `/api/v1/` that matches none of the
@@ -1505,15 +1804,36 @@ event name is the event type and whose data is the event:
 
 Event types are `<kind>.created`, `<kind>.updated` and `<kind>.deleted`
 for documents, and `template.updated` and `template.deleted` (with
-`templateId`) for templates.
+`templateId`) for templates. This legacy stream is what a request without
+any of the parameters `topics`, `types`, `subjects`, `scope`, `projects` and
+`since` gets, frame for frame. With one of them the request is in topic
+mode: every topic of the event protocol as CloudEvents, `event: <type>`,
+`id: <epoch>:<seq>` and `data: <CloudEvent>`, after `event: ready` with
+`{"epoch", "seq", "topics", "scope"}`, resumable with `Last-Event-ID` or
+`?since=<epoch>:<seq>` (section 7.15).
+
+On the clued server the legacy stream follows its token as a topic stream
+does: every 60 s it looks at the token again by its identity (the token
+file: present, not revoked, not expired) and at whether the token may still
+open the request's project (its `projects`, and the project's namespace
+unchanged). A token that is gone, or no longer allowed the project, ends the
+response; its frames until then are unchanged. A check that fails for
+another reason (the namespace lookup erred) is tolerated for 2 rounds and
+ends the stream on the 3rd in a row. `mind-palace serve` has no tokens and
+never ends a legacy stream this way.
 
 ### 7.6 WebSocket: `/ws`
 
 The same operations over one socket (`server/ws`). The project is resolved
 before the upgrade, so a bad project answers the handshake with the
-envelope and opens no socket. Browsers are accepted only from the same
-host (an `Origin` equal to `http(s)://` or `ws(s)://` plus the `Host`);
-non-browser clients send no `Origin`.
+envelope and opens no socket. A connection authenticated by the bearer
+header is accepted from a browser only from the same host (an `Origin`
+equal to `http(s)://` or `ws(s)://` plus the `Host`); non-browser clients
+send no `Origin`. A connection authenticated by an event ticket (`GET
+/ws?ticket=…`) is accepted from any origin, is bound to the ticket's project
+and carries events only: `ping`, `subscribe` and `unsubscribe` work, every
+service operation answers `forbidden` (section 7.15). A client may offer the
+subprotocol `clued.events.v1`, which the server echoes.
 
 ```json
 → {"id": "1", "kind": "story", "op": "get", "params": {"document": "0002-a3f"}}
@@ -1529,6 +1849,53 @@ refused until `unsubscribe`), `unsubscribe` (`params.ids` drops documents,
 no params stops everything) and `ping`. The reply to a subscription carries
 `{"subscribed", "kind", "all", "ids"}`. Once subscribed, the socket
 receives the events of 7.5 as frames. The server pings idle connections.
+On the clued server a socket that made a legacy `subscribe` follows its
+token as the legacy SSE stream of 7.5 does (every 60 s): a token that is
+gone, or no longer allowed the socket's project, closes the socket with
+code 1013 (try again later, the close a topic stream's end sends); the
+reconnect then answers 401 or 403. Its frames are unchanged until then.
+This closes the whole socket, its topic subscriptions included (they get
+no `stream.revoked`): a client that needs its topic subscriptions to
+outlive the loss of the socket's own project keeps them on a socket
+without a legacy subscribe.
+
+On the clued server every operation of a socket (a service operation and a
+legacy `subscribe`) runs as its token stands now, not as it stood at the
+upgrade: before it runs, the token is looked up again by its identity (as
+for the event streams) and checked against the socket's project, and the
+result is reused for at most 1 s (or the recheck period when shorter), so
+a busy socket does not look its token up on every frame. A token that is
+gone answers the operation with `{"ok": false, "error": {"kind":
+"unauthorized"}}` and then closes the socket with code 1013 (reason `token
+revoked`); a token no longer allowed the socket's project (or whose
+namespace moved) answers `forbidden` and the socket stays open for its
+topic subscriptions, unless a legacy `subscribe` is open on it: that
+stream reads the lost project, so the socket then closes after the reply
+with code 1013 (reason `event stream closed`), as the stream's own recheck
+would close it; a check that fails otherwise answers `StorageError`. A
+topic `subscribe` is refused only when the token is gone; otherwise it is
+authorized as the token stands now (section 7.15), so a project the token
+lost is refused when the subscription names it and delivers nothing when
+it does not. `ping` and `unsubscribe` are never checked. `mind-palace
+serve` has no tokens and checks nothing.
+
+A `subscribe` whose params name `topics` is a topic subscription of the
+event protocol instead: `topics`, `types`, `subjects`, `scope` (`project` or
+`account`), `projects` and `since` (`{"epoch", "seq"}` or
+`"<epoch>:<seq>"`), answered with `{"subscription": "s1", "epoch", "seq",
+"topics", "scope"}`. Its events arrive as bare CloudEvent frames (they have
+`specversion`; replies have `ok`); `since` replays what the hub still holds
+and sends `stream.resumed`, or `stream.gap` when it cannot. Several topic
+subscriptions (at most 32) and a legacy one may share a socket; an event
+matching several is sent once; `unsubscribe` with `{"subscription": "s1"}`
+removes one. Only `topics` selects topic mode: a `subscribe` with `types`,
+`subjects`, `scope`, `projects` or `since` but no `topics` is the legacy
+subscribe above, those parameters ignored (the SSE route answers the same
+parameters without `topics` with 400 `no topics`, and the MCP `watch` tool
+falls back to its legacy mode like the socket). Replies to topic-mode
+requests are never dropped and go out before queued legacy event frames, so
+a reply may overtake legacy frames sent earlier. Section 7.15 has the
+details, the catalogue and the [AsyncAPI document](docs/events/asyncapi.yaml).
 
 ### 7.7 MCP over HTTP: `/mcp`
 
@@ -1542,13 +1909,30 @@ built with `CluedOptions.Semantic` (an embedder, and an `Allow` hook asked
 with the principal's account before each search, whose error is the tool's
 error); `mind-palace server run` configures none. An `Mcp-Session-Id` from another project answers 404
 `not_found` ("MCP session … belongs to another project; initialize a new
-session"). Register it in Claude Code with
+session"). A session belongs to the token that started it (its
+`initialize` request): every later `POST`, `GET` or `DELETE` naming its
+`Mcp-Session-Id` must carry the same token, told by account, token name and
+`TokenID` (`auth.TokenIdentity`). Another account's token, another token of
+the same account, or a same-named token the host tells apart by `TokenID`
+is answered exactly as an unknown session is, `404` with the plain-text body
+`session not found` (not 403, so a token learns nothing about other
+sessions), and the session runs nothing for it; the client initializes a
+new session under its own token. A token revoked or expired mid-session
+fails its next request with `401` before the session is looked up. Register it in Claude Code with
 `claude mcp add --transport http clued-remote https://<host>/mcp --header "Authorization: Bearer <token>" --header "X-Clued-Project: <slug>"`.
+A `watch` call without `topics` (its legacy mode) follows its token while
+it waits, as the legacy SSE stream of 7.5 does (every 60 s): a token that is
+gone, or no longer allowed the request's project, ends the call with the
+tool error kind `forbidden`; until then it answers as before. A session's
+GET stream (the notifications, `resources/updated` among them) follows its
+token the same way: the response ends, and the reconnect answers 401 or
+403.
 
 ### 7.8 Limits, TLS and logging
 
-- Header read timeout 10 s, headers at most 1 MiB, shutdown grace 10 s,
-  TLS 1.2 or newer. The generated nginx front-end allows 16 MiB bodies and
+- Header read timeout 10 s, headers at most 1 MiB, shutdown grace 10 s
+  (for ordinary requests: the event streams, `/ws`, `GET /api/v1/events`,
+  `GET /mcp` and a `watch` call, are ended at once), TLS 1.2 or newer. The generated nginx front-end allows 16 MiB bodies and
   an hour-long proxy read timeout for streams.
 - Plain HTTP is served only on loopback (`localhost`, `127.0.0.0/8`,
   `::1`) or with `--behind-proxy` (`CLUED_SERVER_BEHIND_PROXY`); otherwise
@@ -1556,7 +1940,8 @@ session"). Register it in Claude Code with
   (`CLUED_SERVER_TLS_CERT`, `CLUED_SERVER_TLS_KEY`), which must be given
   together. `--addr` defaults to `127.0.0.1:8443` (`CLUED_SERVER_ADDR`).
 - One log line per request: principal name (or `-`), method, path, status,
-  duration. The enrichment loop runs on the server.
+  duration; never the query string, so an event ticket (`?ticket=`) is not
+  logged. The enrichment loop runs on the server.
 - Unknown routes answer 404 with the envelope (`no route for GET /x`).
 
 ### 7.9 Device login and the account routes
@@ -1635,6 +2020,24 @@ encoding (JSON for an unknown content type): `400` for a body that does not
 decode or an unknown `Content-Encoding`, `401` without a token, `405` for
 another method, `413` above the limit, `415` for a content type other than
 those two, `503` when the store fails (an exporter retries it).
+
+**Local mode.** The daemon receives the export over HTTPS on its OTLP
+receiver, `https://127.0.0.1:<otlpPort>` (section 4.1), without a token:
+Claude Code's exporter cannot use the daemon's Unix socket, so it goes over
+TCP, and it is TLS that keeps it from another local user. The exporter
+trusts the per-user CA under `<config dir>/otlp-tls/` (`NODE_EXTRA_CA_CERTS`,
+which Claude Code's `http/json` and `http/protobuf` exporters use for a
+private CA; `OTEL_EXPORTER_OTLP_CERTIFICATE`, the OpenTelemetry variable
+its gRPC exporter reads, names the same file), so whatever binds the port
+while the daemon is down cannot complete the handshake and receives no
+record: not the `api_request`, `api_error` and `tool_result` events, nor
+prompt text and tool parameters when `OTEL_LOG_USER_PROMPTS=1` or
+`OTEL_LOG_TOOL_DETAILS=1` are set. `hooks/otlp-settings --on` (section 2.1)
+writes these settings, and at each session start moves an older
+`http://127.0.0.1:<port>` endpoint to HTTPS; the daemon's plain port
+refuses OTLP with `403`. An endpoint at the plain port set anywhere
+`otlp-settings` does not edit (the shell, a project's settings, managed
+settings) still reaches whoever holds that port while the daemon is down.
 
 A log record is an event when its name, the `event_name` field, else the
 `event.name` attribute, else the string body, with any `claude_code.`
@@ -1741,8 +2144,8 @@ its input, asks the embedding server's `BeforeCodeWrite` (every route but
   limit). `{sha256}` and every hash are 64 lowercase hex characters;
   `head`, `upstream` and `git_oid` are empty or a git object id of 40 or 64
   lowercase hex characters (SHA-1 or SHA-256 repositories); `{id}` is `wt_`
-  and 16 lowercase hex characters (a client's checkout) or `gh_` and a
-  GitHub repository id; `ref` and `default_branch` are a branch name git
+  and 16 lowercase hex characters (a client's checkout; a `gh_` id is
+  refused, see **GitHub-backed worktrees** below); `ref` and `default_branch` are a branch name git
   accepts (`git check-ref-format --branch`) or `detached@<7 to 64 hex>`, at
   most 1,024 bytes; a path is non-empty, at most 1,024 bytes of UTF-8, with
   no NUL or backslash, slash-separated, already clean and local (no `..`,
@@ -1770,6 +2173,21 @@ its input, asks the embedding server's `BeforeCodeWrite` (every route but
   `changes`, `sessions/…` and `DELETE` on an unknown worktree are 404
   `not_found` too; the client registers it with `PUT worktrees/{id}` and
   retries.
+- **GitHub-backed worktrees are not writable here.** A worktree id `gh_`
+  and a GitHub repository id (no leading zero, at most 19 digits) names the
+  project's GitHub-backed worktree, which only the GitHub sync (`ghsync`,
+  [docs/github-app.md](docs/github-app.md)) writes, through the code store
+  in process and never through this transport. `PUT worktrees/{id}`, `POST
+  worktrees/{id}/changes`, `PUT worktrees/{id}/sessions/{session_id}` and
+  `DELETE worktrees/{id}` answer such an id 403 `forbidden` ("worktree
+  gh_<id> is GitHub-backed: only the GitHub sync writes it"), whether the
+  worktree exists or not and whatever account it is stamped with, before
+  the body is read and before `BeforeCodeWrite` runs; a malformed `gh_` id
+  is 400 `invalid` like any other. `manifest` and `blobs/{sha256}` name no
+  worktree. `code/remotecode` refuses such a write itself, without a
+  request (`code.ErrGitHubWorktree` and `remotecode.ErrForbidden`), and
+  code sync only ever names `wt_` worktrees. The graph read routes (section
+  7.14) still answer over the GitHub-backed worktree.
 - **`PUT blobs/{sha256}`** verifies that the bytes hash to `{sha256}` (400
   `invalid`, "the content hashes to …"); more than `maxFileBytes` (by
   `Content-Length` or as read) is 413 `too_large`. A blob is stored once per
@@ -2004,6 +2422,508 @@ its route (another route's, or a malformed one, is 400 `invalid`).
 | The graph cannot be reached (`codegraph.ErrUnavailable`) | 503 | `unavailable`, "the code graph is unavailable; search the files directly", `Retry-After: 30` |
 | Any other graph or store failure | 503 | `unavailable`, "the code graph failed: …", `Retry-After: 30` |
 
+### 7.15 Events
+
+The open event protocol (CloudEvents 1.0; plan 0023). Every type below is
+`cloud.clued.<topic>.<name>`, has a JSON Schema in
+`mind-palace/events/schemas/v1/` and a message in `docs/events/asyncapi.yaml`,
+and is published only after the write it reports succeeded. Shared types are
+routed by namespace and project (no account); owner-private ones carry the
+owner's account and reach only that account.
+
+The contract is machine-readable: the AsyncAPI 3 document
+[`docs/events/asyncapi.yaml`](docs/events/asyncapi.yaml) (the `/ws` channel,
+`subscribe` and `receiveEvent`, one message per type), the JSON Schemas under
+[`mind-palace/events/schemas/v1/`](mind-palace/events/schemas/v1/) (one per
+type, plus `envelope.json`), and the routes below that serve both. `mind-palace
+events conformance` (section 9) checks a server against it, and `mind-palace
+events tail` is the smallest client. Within v1 changes are additive only (new
+types, new optional fields); a removal or a rename is a v2 with a new
+subprotocol name.
+
+**Envelope.** Every event is a CloudEvents 1.0 event in structured JSON mode,
+one JSON object (`envelope.json`):
+
+| Attribute | Value |
+|---|---|
+| `specversion` | `"1.0"` |
+| `id` | `<epoch>-<seq>` for a hub event, `<epoch>-c<n>` for a `stream.*` control event; unique per event |
+| `source` | `/projects/<slug>` for a project's event, `/accounts/self` for an account event with no project (the account id is never on the wire) |
+| `type` | `cloud.clued.<topic>.<name>` (the catalogue below) |
+| `subject` | the entity the event is about (the catalogue's Subject column); left out when there is none |
+| `time` | when the change happened, UTC with milliseconds (`2026-12-17T15:43:04.120Z`) |
+| `datacontenttype` | `"application/json"` |
+| `dataschema` | `https://clued.cloud/schemas/events/v1/<short type>.json` (the short type is the type without `cloud.clued.`); the schema's `$id`. Whether that URL resolves is not promised; every server serves the same schema at `GET /api/v1/events/schemas/v1/<short type>.json` |
+| `data` | the payload, a JSON object for every type |
+| `cluedseq` | the hub's sequence number: one counter per server process; `0` only on control events. It strictly increases within each subscription, and on an SSE stream and an MCP `watch` call (one subscription each); on a WebSocket carrying several subscriptions it may not (see *Resume and control events*) |
+| `cluedepoch` | the hub's epoch: a random id chosen when the process starts; a resume position is `(cluedepoch, cluedseq)` |
+| `cluedtopic` | the topic (the segment after `cloud.clued.`) |
+| `cluedproject` | the project slug; left out when the event has none. A shared event (one scoped by a namespace, such as a plan or story) is labelled with the slug the receiving stream knows that namespace by: the request's project when the namespace is the stream's own, otherwise a project of the account-scope subscription that resolved to it; `source` follows. A server whose namespaces each serve one slug (`server run`, Clued Cloud) never relabels |
+| `cluedsession` | the session id, on every session-derived event; left out otherwise |
+| `cluedpayload` | `full` (the whole record, already redacted), `preview` (ids, a bounded excerpt and `fetch`) or `notice` (ids and `fetch` only), so a client never guesses whether `data` is complete |
+
+A `full` event whose encoded `data` exceeds 16 KiB is sent as `preview` when
+its producer has one, else as `notice` (`{subject, fetch}`). `fetch` names how
+to read the rest: `{"rest": "<METHOD> <route>", "mcp": {"tool", "args"}}`.
+A `preview` or `notice` event's `data` validates against its schema's
+`$defs.preview` or `$defs.notice`.
+
+**Catalogue.** One row per registered type (`events.Types()`;
+`events/catalog_doc_test.go` fails when this table and the code disagree).
+The high-volume topics `hook` and `transcript` are delivered only to a
+subscription that names them; `topics: ["*"]` is every other topic. The
+per-topic blocks further down give each type's `data` and when it is
+published.
+
+<!-- events-catalogue:begin -->
+| Type | Topic | Subject | Payload | Schema |
+|---|---|---|---|---|
+| `code.committed` | `code` | worktree id | full; notice over 16 KiB | [schema](mind-palace/events/schemas/v1/code.committed.json) |
+| `code.ref_removed` | `code` | worktree id | full; notice over 16 KiB | [schema](mind-palace/events/schemas/v1/code.ref_removed.json) |
+| `code.worktree_removed` | `code` | worktree id | full; notice over 16 KiB | [schema](mind-palace/events/schemas/v1/code.worktree_removed.json) |
+| `code.worktree_updated` | `code` | worktree id | full; notice over 16 KiB | [schema](mind-palace/events/schemas/v1/code.worktree_updated.json) |
+| `context.changed` | `context` | session id, else the `cwd` | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/context.changed.json) |
+| `github.activity` | `github` | worktree id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/github.activity.json) |
+| `github.import_completed` | `github` | worktree id | full | [schema](mind-palace/events/schemas/v1/github.import_completed.json) |
+| `github.import_queued` | `github` | none | full | [schema](mind-palace/events/schemas/v1/github.import_queued.json) |
+| `github.installation_changed` | `github` | none | full | [schema](mind-palace/events/schemas/v1/github.installation_changed.json) |
+| `github.sync_completed` | `github` | worktree id | full | [schema](mind-palace/events/schemas/v1/github.sync_completed.json) |
+| `github.sync_failed` | `github` | worktree id | full | [schema](mind-palace/events/schemas/v1/github.sync_failed.json) |
+| `github.sync_started` | `github` | worktree id | full | [schema](mind-palace/events/schemas/v1/github.sync_started.json) |
+| `graph.checked` | `graph` | none | full | [schema](mind-palace/events/schemas/v1/graph.checked.json) |
+| `graph.index_completed` | `graph` | none | full | [schema](mind-palace/events/schemas/v1/graph.index_completed.json) |
+| `graph.index_failed` | `graph` | none | full | [schema](mind-palace/events/schemas/v1/graph.index_failed.json) |
+| `graph.index_progress` | `graph` | none | full | [schema](mind-palace/events/schemas/v1/graph.index_progress.json) |
+| `graph.index_started` | `graph` | none | full | [schema](mind-palace/events/schemas/v1/graph.index_started.json) |
+| `graph.rebuilt` | `graph` | none | full | [schema](mind-palace/events/schemas/v1/graph.rebuilt.json) |
+| `hook.config_change` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.config_change.json) |
+| `hook.cwd_changed` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.cwd_changed.json) |
+| `hook.elicitation` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.elicitation.json) |
+| `hook.elicitation_result` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.elicitation_result.json) |
+| `hook.file_changed` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.file_changed.json) |
+| `hook.instructions_loaded` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.instructions_loaded.json) |
+| `hook.notification` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.notification.json) |
+| `hook.other` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.other.json) |
+| `hook.permission_denied` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.permission_denied.json) |
+| `hook.permission_request` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.permission_request.json) |
+| `hook.post_compact` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.post_compact.json) |
+| `hook.post_tool_batch` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.post_tool_batch.json) |
+| `hook.post_tool_use` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.post_tool_use.json) |
+| `hook.post_tool_use_failure` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.post_tool_use_failure.json) |
+| `hook.pre_compact` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.pre_compact.json) |
+| `hook.pre_tool_use` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.pre_tool_use.json) |
+| `hook.session_end` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.session_end.json) |
+| `hook.session_start` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.session_start.json) |
+| `hook.setup` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.setup.json) |
+| `hook.stop` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.stop.json) |
+| `hook.stop_failure` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.stop_failure.json) |
+| `hook.subagent_start` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.subagent_start.json) |
+| `hook.subagent_stop` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.subagent_stop.json) |
+| `hook.task_completed` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.task_completed.json) |
+| `hook.task_created` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.task_created.json) |
+| `hook.teammate_idle` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.teammate_idle.json) |
+| `hook.user_prompt_expansion` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.user_prompt_expansion.json) |
+| `hook.user_prompt_submit` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.user_prompt_submit.json) |
+| `hook.worktree_create` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.worktree_create.json) |
+| `hook.worktree_remove` | `hook` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/hook.worktree_remove.json) |
+| `limits.sampled` | `limits` | session id | full | [schema](mind-palace/events/schemas/v1/limits.sampled.json) |
+| `memory.forgotten` | `memory` | none (account scope) | full | [schema](mind-palace/events/schemas/v1/memory.forgotten.json) |
+| `memory.saved` | `memory` | session id when the record has one, else none | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/memory.saved.json) |
+| `plan.created` | `plan` | document id | full: `{operation, document}`; preview `{operation, frontMatter, path, fetch}` over 16 KiB, `fetch` naming `GET /api/v1/plans/<id>` and `plan_get` with `{document}` | [schema](mind-palace/events/schemas/v1/plan.created.json) |
+| `plan.deleted` | `plan` | document id | notice: `{operation}` | [schema](mind-palace/events/schemas/v1/plan.deleted.json) |
+| `plan.updated` | `plan` | document id | full: `{operation, document}`; preview `{operation, frontMatter, path, fetch}` over 16 KiB, `fetch` naming `GET /api/v1/plans/<id>` and `plan_get` with `{document}` | [schema](mind-palace/events/schemas/v1/plan.updated.json) |
+| `session.deleted` | `session` | session id | full | [schema](mind-palace/events/schemas/v1/session.deleted.json) |
+| `session.model_changed` | `session` | session id | full | [schema](mind-palace/events/schemas/v1/session.model_changed.json) |
+| `session.started` | `session` | session id | full | [schema](mind-palace/events/schemas/v1/session.started.json) |
+| `session.state_changed` | `session` | session id | full | [schema](mind-palace/events/schemas/v1/session.state_changed.json) |
+| `session.updated` | `session` | session id | full | [schema](mind-palace/events/schemas/v1/session.updated.json) |
+| `story.created` | `story` | document id | full: `{operation, document}`; preview `{operation, frontMatter, path, fetch}` over 16 KiB, `fetch` naming `GET /api/v1/stories/<id>` and `story_get` with `{document}` | [schema](mind-palace/events/schemas/v1/story.created.json) |
+| `story.deleted` | `story` | document id | notice: `{operation}` | [schema](mind-palace/events/schemas/v1/story.deleted.json) |
+| `story.updated` | `story` | document id | full: `{operation, document}`; preview `{operation, frontMatter, path, fetch}` over 16 KiB, `fetch` naming `GET /api/v1/stories/<id>` and `story_get` with `{document}` | [schema](mind-palace/events/schemas/v1/story.updated.json) |
+| `stream.gap` | `stream` | the subscription id, none for a gap of the whole stream | full (control: `cluedseq` 0, id `<epoch>-c<n>`) | [schema](mind-palace/events/schemas/v1/stream.gap.json) |
+| `stream.resumed` | `stream` | the subscription id | full (control: `cluedseq` 0, id `<epoch>-c<n>`) | [schema](mind-palace/events/schemas/v1/stream.resumed.json) |
+| `stream.revoked` | `stream` | the project slug | full (control: `cluedseq` 0, id `<epoch>-c<n>`) | [schema](mind-palace/events/schemas/v1/stream.revoked.json) |
+| `template.deleted` | `template` | template id | notice: `{operation}` | [schema](mind-palace/events/schemas/v1/template.deleted.json) |
+| `template.updated` | `template` | template id | notice: `{operation}` | [schema](mind-palace/events/schemas/v1/template.updated.json) |
+| `transcript.blob_stored` | `transcript` (high volume) | session id | full | [schema](mind-palace/events/schemas/v1/transcript.blob_stored.json) |
+| `transcript.lines_appended` | `transcript` (high volume) | session id | full; preview over 16 KiB | [schema](mind-palace/events/schemas/v1/transcript.lines_appended.json) |
+| `transcript.subagent_lines_appended` | `transcript` (high volume) | session id | full | [schema](mind-palace/events/schemas/v1/transcript.subagent_lines_appended.json) |
+| `usage.recorded` | `usage` | session id | full | [schema](mind-palace/events/schemas/v1/usage.recorded.json) |
+<!-- events-catalogue:end -->
+
+**Who sees what.** Every event carries a route when it is published: an
+account (empty for shared events), a namespace (the store key,
+`CluedOptions.Namespace`/`NamespaceCtx`), a project slug and a session. A hub
+of the clued server refuses an event with neither account nor namespace
+(counted as `refused`); only `mind-palace serve`'s hub is single-tenant. A
+connection's viewer is the token's account, the request's project and that
+project's key.
+
+| Scope | Delivers |
+|---|---|
+| `project` (the default) | the account's own events of the connection's project, and shared events whose namespace is the connection's key (an event with no namespace: whose project is the connection's slug) |
+| `account` | the account's own events of every project (narrowed to `projects` when given), and the shared events of the projects named in `projects` only. Each named project is checked like a request to it when the subscription is made and again every 60 s; one the caller lost is dropped with `stream.revoked {project}`. A ticketed connection's account scope is its ticket's project alone |
+
+Plan, story, template, `code` of a GitHub-backed worktree, `graph` and
+`github` events are shared (routed by namespace); session-derived events
+(`session`, `hook`, `transcript`, `context`, `memory`, `limits`, `usage`) and
+`code` of a client worktree are the account's own.
+
+**The token's projects.** An event of a project store (one routed with a
+namespace: plan, story, template, `code` of a GitHub-backed worktree,
+`graph`, `github`) reaches a stream only for a project the token may see
+(its `projects`; every project for `*`), in both scopes and whether the
+account's own or shared; session-derived events are the account's own and
+are not narrowed by it. Every topic stream of the clued server (WebSocket,
+SSE and the MCP `watch` tool's topic mode, bearer or ticketed) looks at its
+token again every 60 s, by the token's identity (the token file: present,
+not revoked, not expired): a token that is gone ends the stream (the
+WebSocket closes with code 1013, the SSE response ends, `watch` returns
+what it has), and a token that lost projects takes them from the stream
+with one `stream.revoked {project}` each, after which none of their events
+is delivered. A token that gained projects widens no open subscription;
+subscribe again. The legacy streams (the SSE stream of 7.5 without topic
+parameters, the WebSocket's legacy `subscribe` of 7.6, `watch` without
+`topics` and the session's GET stream of 7.7) read one project only, so
+they have no `stream.revoked`:
+a token that is gone or lost that project ends them on the same 60 s
+recheck. A server whose token source cannot look a token up again
+(a host's own `auth.Source`) keeps the principal the stream opened with.
+
+**Topics by mode.** Which process publishes which topic:
+
+| Process | Topics published |
+|---|---|
+| `mind-palace server run` (clued server; Clued Cloud adds `github` and its own hub wiring) | `session`, `hook`, `transcript`, `context`, `memory`, `limits`, `usage` (from the session routes), `plan`, `story`, `template` (from the store routes and the service API), `code` (with `--code-store`), `graph` (with `--graph`), `stream` (control); `github` only where a host sets `ghsync.Options.Events` |
+| `mind-palace session daemon` (local mode) | the session-derived topics: `session`, `hook`, `transcript`, `context`, `memory`, `limits`, `usage`, plus `stream`; section 4.1 lists its routes |
+| `mind-palace serve` (local mode) | `plan`, `story`, `template` and `stream`, from a single-tenant hub fed by the palace's bus |
+| `mind-palace mcp` (stdio) | `plan`, `story`, `template` through the `watch` tool's topic mode |
+
+Local mode has no `code`, `graph` or `github` events: those need the clued
+server (or Clued Cloud). A local client wanting everything opens the daemon's
+`/ws` for session events and `serve`'s `/ws` for plans and stories; the two
+hubs have different epochs, so each keeps its own resume position.
+
+**Resume and control events.** A subscription may carry `since`, the
+`(epoch, seq)` of the last event the client saw (`{"epoch", "seq"}` or
+`"<epoch>:<seq>"` on the WebSocket and MCP, `<epoch>:<seq>` in `?since=` and
+`Last-Event-ID` on SSE). When the epoch is the hub's and the ring still holds
+every event after `seq`, the matching events after it are replayed, then
+live ones follow with no gap and no duplicate, and `stream.resumed {from,
+to}` says what the replay covered. Otherwise the stream sends `stream.gap`
+and continues live from now; the client re-reads state over REST or MCP.
+Control events are not hub events: `cluedseq` 0, id `<epoch>-c<n>`, no SSE
+`id:` line, and they never move a resume position.
+
+On a WebSocket, each subscription added with `since` replays after the
+replay of the one added before it has finished, while live events of the
+earlier subscriptions keep flowing; so with several subscriptions on one
+socket (several resumed together, or one resumed beside a live one) a
+frame may carry a lower `cluedseq` than one before it. A client that keeps
+a single position for the socket must not take the highest `cluedseq` seen:
+it resumes every subscription from the lowest position not yet confirmed by
+each subscription's `stream.resumed` (or `stream.gap`), or keeps one
+position per subscription, matching each frame against the subscriptions'
+selectors (a frame matching several is sent once and advances each). SSE
+and MCP `watch` carry one subscription and never reorder.
+
+| Type | `data` | Sent when |
+|---|---|---|
+| `stream.gap` | `reason`, `epoch` (the hub's current epoch) and `first_seq`, `last_seq` (`overflow`) or `oldest_seq` (the others) | `overflow`: the stream's queue (256 events) was full and those events were dropped for it; `too_old`: `since` is older than the ring; `restart`: `since` is from another epoch (the server restarted); `invalid`: `since` is ahead of the hub or negative |
+| `stream.resumed` | `from`, `to` | a resume replayed the events after `from` up to `to` |
+| `stream.revoked` | `project` | an account-scope subscription lost a project of `projects`, or the stream's token lost a project the stream held (both rechecked every 60 s) |
+
+A stream whose reader falls too far behind is closed by the hub: the
+WebSocket ends with close code 1013 and the SSE response ends; reconnect and
+resume.
+
+**Limits.** The hub keeps the last 10 000 events and at most 32 MiB of them
+for resume (`server run --events-ring`, `--events-ring-bytes`), each stream
+queues at most 256 events (`--events-queue`), a WebSocket carries at most 32
+topic subscriptions and a subscription names at most 32 projects. One
+account holds at most 64 open event streams (WebSocket connections with a
+topic subscription, SSE responses and MCP `watch` calls together); past it a
+WebSocket subscribe and a `watch` call answer `rate_limited`, and
+`GET /api/v1/events` answers `429` `rate_limited`. A ticket lives 5 minutes;
+a principal holds at most 20, an account 100 and the server 10 000.
+`GET /health` reports the hub's counters as `"events": {"published",
+"delivered", "dropped", "replayed", "refused", "ring_events", "ring_bytes",
+"streams"}` (`delivered` includes replayed events; control events are not
+counted) only when the hub is single-tenant (`mind-palace serve`, which
+always reports them) or the operator turns it on (`server run
+--events-health-stats`, `CLUED_SERVER_EVENTS_HEALTH_STATS`;
+`CluedOptions.HealthEventStats`). The clued server leaves them out by
+default: `/health` needs no token, and on a shared server the counters sum
+every account's traffic.
+
+**Catalogue and schema routes** (every server; no authentication, read-only,
+`Access-Control-Allow-Origin: *` without credentials, so a page on any origin
+reads them).
+
+| Route | Answer |
+|---|---|
+| `GET /api/v1/events/types` | `200 {"ok": true, "result": [{"type", "topic", "high_volume", "dataschema"}, …]}`, one entry per catalogue row, sorted by type |
+| `GET /api/v1/events/schemas/v1/<short type>.json` | the type's embedded JSON Schema as is, `Content-Type: application/schema+json`; `envelope.json` is the envelope's. The name is looked up in the catalogue (never used as a path); anything else is 404 `not_found` |
+
+**WebSocket topic mode** (`/ws`).
+
+| Item | Detail |
+|---|---|
+| Subprotocol | `clued.events.v1`; the `/ws` upgrade echoes it when the client offers it, and works without it |
+| `subscribe` with `params.topics` (non-empty) | topic mode: `topics` (names, or `"*"` for every topic except the high-volume `hook` and `transcript`), `types` (exact or one trailing `*`), `subjects`, `scope` (`project`, the default, or `account`), `projects` (account scope only: slugs, refused with `BadRequest` in project scope; a project the server will not show the caller fails the subscribe with `forbidden`), `since` (`{"epoch", "seq"}` or `"<epoch>:<seq>"`: replay what the hub's ring still holds, then `stream.resumed`, or `stream.gap` when it cannot). Without `topics`, the legacy subscribe of section 7.6 is unchanged, and any other of these parameters is ignored (SSE refuses them with 400 `no topics` instead) |
+| Reply result | `{"subscription": "s1", "epoch", "seq", "topics", "scope"}`; `epoch` and `seq` are the position the stream is complete through |
+| `unsubscribe` with `params.subscription` | removes that subscription: `{"subscription", "removed": true}`; an unknown id answers `NotFound`; without `subscription` the legacy unsubscribe applies |
+| Events | each event is one text frame holding the CloudEvent itself (it has `specversion`, no `event`); legacy frames and CloudEvents may share a socket |
+| Errors | `ok: false` with `BadRequest` (unknown topic, scope or type, `projects` without scope `account`, bad `since`, more than 32 topic subscriptions on one connection, topic mode not enabled), `Conflict` (too many resumes pending on the stream), `forbidden` (a project or viewer refused), `StorageError` |
+| Delivery | replies are never dropped: when the client reads slowly the server stops reading its requests; events come from the hub stream, which reports what it drops as `stream.gap`. A stream the hub closes (a reader too far behind) ends the connection with close code 1013 (try again later); reconnect and resume with `since` |
+| Account scope | the shared projects of `projects` are rechecked every 60 s; one the caller lost (or whose namespace changed) is revoked with `stream.revoked {project}`; a project is checked on every round while any subscription holds it, and one the resolver fails to answer for 3 consecutive rounds is revoked too. At most 32 projects per subscribe |
+| Token recheck | every topic stream, in either scope, looks at its token again every 60 s (see *The token's projects*): a token gone ends the connection with close code 1013, a narrowed one revokes the projects it lost |
+| Viewer (clued server) | account: the token's `account_id`; project: the socket's project; namespace: that project's key (`NamespaceCtx`). Account scope without `projects` delivers the account's own events of every project; each slug of `projects` is checked like a request to it (slug, the token's `projects`, `NamespaceCtx`), and one that fails refuses the whole subscribe |
+
+**SSE topic mode** (`GET /api/v1/events`; the clued server, and `mind-palace serve`, whose hub is single-tenant).
+
+| Item | Detail |
+|---|---|
+| Selecting topic mode | any of the query parameters `topics`, `types`, `subjects`, `scope`, `projects`, `since` (before a palace is resolved). Without them the legacy stream of section 7.5 is unchanged, frame for frame; with any of them but no `topics` the answer is 400 `BadRequest` (`no topics`), where the WebSocket and MCP `watch` fall back to their legacy mode; a server without a hub answers topic mode 400 `BadRequest` |
+| `topics`, `types`, `subjects`, `projects` | comma-separated lists (a parameter may also repeat): the same values as the WebSocket's `subscribe` params (`topics` required; `"*"` excludes `hook` and `transcript`; `types` exact or one trailing `*`; at most 32 `projects`) |
+| `scope` | `project` (the default) or `account`, as on the WebSocket, with the same confinement of a ticketed request to its ticket's project |
+| `since` | `<epoch>:<seq>`: replay what the hub's ring still holds after it, then `stream.resumed`, or `stream.gap` when it cannot. The `Last-Event-ID` request header, which an `EventSource` sends on reconnect, takes the same form and wins over `since` |
+| Response | `200`, `Content-Type: text/event-stream`, `Cache-Control: no-cache`, `X-Accel-Buffering: no`; a comment line `: keepalive` every 25 s while idle |
+| `ready` | the first frame: `event: ready` and `data: {"epoch", "seq", "topics", "scope"}` (`epoch` and `seq`: the position the stream is complete through; `scope` defaulted), no `id:` |
+| Events | each hub event is `event: <type>`, `id: <epoch>:<seq>` (its `cluedepoch` and `cluedseq`) and `data: <CloudEvent JSON>` on one line. Control events (`stream.gap`, `stream.resumed`, `stream.revoked`) are sent with no `id:` line, so `Last-Event-ID` always names the last real event |
+| Errors | before the stream starts, in the envelope: 400 `BadRequest` (unknown topic, scope or type, no `topics`, more than 32 `projects` or `projects` without scope `account`, a malformed `since` or `Last-Event-ID`, topic mode not enabled), 403 `forbidden` (the viewer, or a project of `projects`, refused), 500 `StorageError` (the resolver failed). A ticketed request answers `Access-Control-Allow-Origin: *`, failures included |
+| End of stream | the client going away closes the hub stream; a stream the hub closes (a reader too far behind) ends the response, and the `EventSource` reconnects with `Last-Event-ID` |
+| Account scope | the shared projects of `projects` are rechecked every 60 s, as on the WebSocket; one the caller lost is revoked with `stream.revoked {project}` |
+
+**Tickets and cross-origin access** (browsers: a `WebSocket` or `EventSource` cannot set `Authorization`).
+
+| Item | Detail |
+|---|---|
+| `POST /api/v1/events/ticket` | bearer-authenticated; the project from `X-Clued-Project` or `?project=`, checked like a request to it without opening its store (400 `invalid`, 403 `forbidden`, or `NamespaceCtx`'s own error); answers `200 {"ok": true, "result": {"ticket", "expires_at", "project"}}` with `Cache-Control: no-store`; 429 `rate_limited` when the principal already holds 20 live tickets, its account 100 (all its tokens together) or the server 10 000 |
+| Ticket | 32 random bytes in unpadded base64url, held in memory only and never logged; valid 5 minutes for the principal and the project it was minted for, or until the minting token expires when that comes first, and reusable within them (several sockets, `EventSource` reconnects); after expiry mint a new one and resume with `since`. Each use rechecks the minting token by its identity (the token file: still present, not revoked, not expired, still allowed the project), so a revoked or narrowed token stops its tickets at once; a stream already open follows the token at its next 60 s recheck, as a bearer stream does (a revoked token ends it, a narrowed one revokes the projects it lost) |
+| Confinement | a ticketed connection is for its project only: on `/ws` it carries events alone (`ping`, `subscribe`, `unsubscribe`, legacy or topic mode); every service operation, read or write, answers `ok: false` with `forbidden` and the socket stays open. An account-scope subscription is confined to the ticket's project: `projects` naming any other project fails with `forbidden`, and without `projects` it is that project alone (the account's own events of it and its shared events) |
+| `GET /ws?ticket=…`, `GET /api/v1/events?ticket=…` | the ticket stands in for the bearer header; the ticket's project applies, whatever `X-Clued-Project` or `?project=` the request sends; an unknown or expired ticket is 401 `unauthorized` ("unknown or expired ticket"). A `ticket` parameter on any other route or method is no credential (401 without a bearer) |
+| CORS | `POST /api/v1/events/ticket`, its `OPTIONS` preflight (204, `Access-Control-Allow-Methods: POST, OPTIONS`, `Access-Control-Allow-Headers: Authorization, X-Clued-Project, Content-Type`, `Access-Control-Max-Age: 600`) and a ticketed `GET /api/v1/events` answer `Access-Control-Allow-Origin: *`, failures included; never `Access-Control-Allow-Credentials` |
+| WebSocket origin | a ticketed `/ws` upgrade is accepted from any `Origin`; without a ticket the same-host rule of section 7.6 applies, and a foreign `Origin` is 403 |
+
+**`code` and `github` topics** (the clued server's `code.Store` decorator,
+`code/codeevents`, applied to every store `CluedOptions.Code` opens, with
+`cluedproject` the request's project slug). A GitHub-backed worktree (a
+`gh_` id and source `github`, which only the GitHub sync writes) is shared
+with the project whoever it is stamped with (the sync stamps the claiming
+account); any other worktree is private to its owner whatever its id (a
+`gh_` worktree without source `github` included); an ownerless worktree
+that is not GitHub-backed publishes nothing. A commit to a `gh_` worktree
+is routed by the stored worktree, not by the change's owner.
+
+| Type | When | `data` | Visible to |
+|---|---|---|---|
+| `code.committed` | `Commit` | `worktree`, `ref`, `seq`, `session_id`, `upserts`, `deletes`, `full`, `paths` (repository-relative, at most 100), `truncated` | the worktree's owner; a GitHub-backed worktree's commit (`gh_` id and source `github`, whatever its owner) is shared with the project and carries counts only (no `paths`, no `session_id`) |
+| `code.worktree_updated` | `PutWorktree` | `worktree`, `source`, `default_branch`, `refs` | the owner (shared for a GitHub-backed worktree) |
+| `code.worktree_removed` | `RemoveWorktree` | `worktree` | the owner (shared for a GitHub-backed worktree) |
+| `code.ref_removed` | `RemoveRef` | `worktree`, `ref` | the owner (shared for a GitHub-backed worktree) |
+| `github.activity` | one per entry of `AppendEvents` | `kind` (the entry's kind) and the entry's allow-listed fields: `delivery`, `worktree`, `repo`, `ref`, `commit`, `before`, `commits`, `forced`, `actor`, `pr`, `base_ref`, `base_commit`, `merged`, `merge_commit`, `name`, `status`, `conclusion`, `url`, `doc_kind`, `doc_id`, `path`, `action`, `problems` (empty ones left out) | the project (shared) |
+
+**`github` topic, sync and installation events** (`ghsync.Service`; set
+`ghsync.Options.Events` and `Route`, the host's mapping of a claimed target
+and project slug to the shared route; nil either publishes nothing, and `New`
+wraps every store `Options.Code` opens with `code/codeevents` so the commits
+and `github.activity` above come from the same stores). Plan and story events
+of a docs sync come from the palace bus, not from here. All are shared (no
+account) and published after the work they report.
+
+| Type | Data | Published |
+|---|---|---|
+| `github.sync_started` | `repo`, `worktree`, `ref`, `run` (`code`, `docs` or `import`) | a push, a created branch or a pull request's head imported (`code`), a docs sync (`docs`), an import or reconcile job (`import`; a reconcile reports `code`), once the repository's config is read |
+| `github.sync_completed` | as `sync_started`, plus `report`: `code` `{changed, full}`, `docs` `{created, updated, conflicts, archived, problems}`; none for `import` | the run succeeded |
+| `github.sync_failed` | as `sync_started`, plus `error`: `github_unavailable`, `rate_limited`, `not_found`, `conflict` or `internal`; never the error text, which stays in the log | the run failed (each retry of a job publishes again) |
+| `github.import_queued` | `installation`, `repository` | an installation created, unsuspended or given new permissions, or repositories added, queued an import; one per repository the host has a claim for |
+| `github.import_completed` | `repo`, `worktree` | an `import` run succeeded |
+| `github.installation_changed` | `installation`, `action`, `repository` | an installation or installation_repositories delivery named the repository; one per claimed repository (an unclaimed one publishes nothing) |
+
+**`graph` topic** (the code graph indexer, `codeindex.Service`; set
+`codeindex.Options.Events` and `Route`, which `server run --graph` does with
+the server's hub). A run whose lease finds no change publishes nothing.
+
+| Type | Data | Published |
+|---|---|---|
+| `graph.index_started` | `layer` (`*`), `pending` (changes past the cursor, at most 10 000) | a consumer run took the lease and has work |
+| `graph.index_progress` | `layer`, `applied` (changes consumed this run), `pending` (left) | after a batch wrote the layer; at most once per second per project and layer |
+| `graph.index_completed` | `layer` (`*`), `cursor`, `files` (files written), `duration_ms` | the run succeeded |
+| `graph.index_failed` | `layer` (`*`), `error` (a code: `graph_unavailable`, `store_unavailable`, `parse_failed`, `lease_lost` or `internal`; never the error text, which stays in the server log), `retry_in_ms` (the run loop's back-off, 0 for a `Sync`) | the run failed; a lease held elsewhere or a shutdown does not count |
+| `graph.rebuilt` | `project`, `seq`, `changes`, `layers`, `files` (the rebuild result) | `Rebuild` finished |
+| `graph.checked` | `ok` (false), `mismatched_layers`, `repaired` | a check found a mismatch, or repaired one; a clean or behind check publishes nothing |
+
+**`session` topic** (the `session.Store` decorator `session/sessionevents`, wired
+by `capturing` inside the redaction decorator, so the events carry redacted
+values; `server run` passes it the server's hub, the daemon its own hub, and
+every other command in local mode a forwarder to the daemon's `POST /publish`,
+"Local writers" below; in remote mode the other commands pass none).
+Session events are routed by account (`Route.Account` from the write's account
+argument or the record's `account_id`; a write without one publishes nothing)
+and carry `cluedproject` when the session's project is known. Events are
+published only after the inner write succeeded; the project comes from a bounded
+cache filled by `UpsertSession` and `SetGitInfoIfMissing`, and an event of a
+session whose project is unknown waits (at most 64 per session, 16 MiB
+across sessions, past which the session's events go out at once with no
+project) for one background `GetSession` or a later upsert, then goes out with
+no project after 2 s. A session whose project stayed unknown is remembered for
+60 s: its events go out at once, with no project and no lookup, until an upsert
+names its project or `SetGitInfoIfMissing` fills its origin. Closing the store
+publishes what is still waiting (with the cached project, else none) before
+the pending transcript batches. The idempotent writes made under
+`session.WithReplay` (what `session backfill` writes, the history replayed:
+upserts of sessions, lines, subagent lines and blobs, hook event, memory,
+limits and OpenTelemetry inserts, meta writes) publish nothing; deletes
+(`DeleteSessions`, `DeleteMemory`) and `SessionStateChanged` publish whatever
+the mark says. Over the session transport the mark travels as
+`X-Clued-Replay: 1` (section 7.3).
+
+| Type | Data | Published |
+|---|---|---|
+| `session.started` | `state` (the first live state), `at` | the first `SessionStateChanged` of a session (its `from` is empty), before its `session.state_changed` |
+| `session.state_changed` | `from`, `to`, `reason`, `at` | a `SessionStateChanged` hook event (a real change only) |
+| `session.model_changed` | `from`, `to`, `at` | a `ModelChanged` hook event |
+| `session.updated` | `fields` (the fields `SetSessionMeta` set) | `SetSessionMeta` with at least one field |
+| `session.deleted` | none (`{}`); the session is in `subject` and `cluedsession` | `DeleteSessions`, one per forgotten session |
+
+**`hook` topic** (high volume: delivered only when a subscription names `hook`,
+`topics: ["*"]` excludes it; the same `session.Store` decorator as the `session`
+topic). Every `InsertHookEvent` of a real hook event (not the synthetic
+`SessionStateChanged`, `ModelChanged`, `LimitsSampled`, `MemorySaved` and
+`ContextCollected`) publishes after the inner write succeeded, routed by account,
+with the session in `subject` and `cluedsession`. The full `data` is the stored
+hook record without `account_id`; when its encoding exceeds 16 KiB the event is a
+`preview` with `hook_event_name`, `tool_name`, `tool_use_id`, `created_at`,
+`excerpt` (the first 512 characters of the JSON of `tool_input`, or of `prompt`)
+and `fetch` (`{"mcp": {"tool": "get_activities", "args": {"session_id": ...}}}`).
+
+| Type | Data | Published |
+|---|---|---|
+| `hook.config_change` | the hook record | a `ConfigChange` hook event |
+| `hook.cwd_changed` | the hook record | a `CwdChanged` hook event |
+| `hook.elicitation` | the hook record | a `Elicitation` hook event |
+| `hook.elicitation_result` | the hook record | a `ElicitationResult` hook event |
+| `hook.file_changed` | the hook record | a `FileChanged` hook event |
+| `hook.instructions_loaded` | the hook record | a `InstructionsLoaded` hook event |
+| `hook.notification` | the hook record | a `Notification` hook event |
+| `hook.permission_denied` | the hook record | a `PermissionDenied` hook event |
+| `hook.permission_request` | the hook record | a `PermissionRequest` hook event |
+| `hook.post_compact` | the hook record | a `PostCompact` hook event |
+| `hook.post_tool_batch` | the hook record | a `PostToolBatch` hook event |
+| `hook.post_tool_use` | the hook record | a `PostToolUse` hook event |
+| `hook.post_tool_use_failure` | the hook record | a `PostToolUseFailure` hook event |
+| `hook.pre_compact` | the hook record | a `PreCompact` hook event |
+| `hook.pre_tool_use` | the hook record | a `PreToolUse` hook event |
+| `hook.session_end` | the hook record | a `SessionEnd` hook event |
+| `hook.session_start` | the hook record | a `SessionStart` hook event |
+| `hook.setup` | the hook record | a `Setup` hook event |
+| `hook.stop` | the hook record | a `Stop` hook event |
+| `hook.stop_failure` | the hook record | a `StopFailure` hook event |
+| `hook.subagent_start` | the hook record | a `SubagentStart` hook event |
+| `hook.subagent_stop` | the hook record | a `SubagentStop` hook event |
+| `hook.task_completed` | the hook record | a `TaskCompleted` hook event |
+| `hook.task_created` | the hook record | a `TaskCreated` hook event |
+| `hook.teammate_idle` | the hook record | a `TeammateIdle` hook event |
+| `hook.user_prompt_expansion` | the hook record | a `UserPromptExpansion` hook event |
+| `hook.user_prompt_submit` | the hook record | a `UserPromptSubmit` hook event |
+| `hook.worktree_create` | the hook record | a `WorktreeCreate` hook event |
+| `hook.worktree_remove` | the hook record | a `WorktreeRemove` hook event |
+| `hook.other` | the hook record (`hook_event_name` names it) | a hook event not registered in `hooks/hooks.json` |
+
+**`memory`, `limits` and `usage` topics** (the same `session.Store` decorator,
+`session/sessionevents/derived.go`; none is high-volume). Delivery is at least
+once: a `MemorySaved` the store drops by hash, and a WAL replay, publish again.
+
+| Type | Data | Published |
+|---|---|---|
+| `memory.saved` | `kind`, `hash`, `id`, the scope fields the record carries (`day`, `month`, `session_id`) and `text`; over 16 KiB a preview with `excerpt` (the first 1 KiB, cut on a rune boundary) instead of `text`, and `fetch` `{mcp:{tool:"search_memory"}}` | a `MemorySaved` event (any kind: entry, session-summary, day, recent, archive, note, handoff, pinned, checkpoint, digest); routed to the record's session when it has one, else to the account. The text is what the inner store received, so redaction outside the decorator has already run |
+| `memory.forgotten` | `count` (at least 1) | `DeleteMemory` that deleted records; account scope, no session |
+| `limits.sampled` | the stored `LimitsSampled` record without `account_id` (`session_id`, `cwd`, `sampled_at`, `model`, `context_window`, `rate_limits`, `cost`, ...) | a `LimitsSampled` hook event |
+| `usage.recorded` | `session_id`, `received` (the session's events in the batch), `stored_in_batch` (what the store reported for the whole batch; it does not say which events were new, so there are no sums); read the totals with `get_session_context` (the `fetch` hint `{mcp:{tool:"get_session_context", args:{session_id}}}` is carried only if the event were cut to a notice) | `InsertOtelEvents` that stored at least one event: one notice per distinct (account, session) of the batch, routed by each event's own account; events with no account are skipped |
+
+**`context` topic** (the `ContextCollected` hook event, handled by
+`session/sessionevents` in the same decorator; owner-private, routed by account;
+a snapshot without an account publishes nothing). The decorator keeps the last
+snapshot of each session (or of each `cwd` when there is no session) as section
+name to SHA-256, per account, in an LRU of 1 024 entries, and publishes only
+after the inner write succeeded. The subject is the session id, else the `cwd`.
+
+| Type | Data | Published |
+|---|---|---|
+| `context.changed` | `session_id` (when known), `cwd`, `initial` (no earlier snapshot was held), `changed` and `removed` (section names), `sections` (name to `{body, truncated}` for the changed ones only; a body is cut at 4 KiB on a rune boundary). Over 16 KiB the preview keeps `session_id`, `cwd`, `initial`, `changed` and `removed` without the bodies, with `fetch` naming `get_session_context` (`{session_id}`), or `prime_context` (`{cwd}`) when there is no session | a `ContextCollected` event whose sections differ from the last snapshot, or the first one; an identical snapshot publishes nothing |
+
+**`transcript` topic** (high volume: delivered only when a subscription names
+`transcript`, `topics: ["*"]` excludes it; the same `session.Store` decorator,
+`session/sessionevents/transcript.go`). Events are published after the inner write
+succeeded, from the values the inner store received (already redacted), routed by
+the account of the record; a record with no account publishes nothing. Delivery is at
+least once: re-sent lines publish again. The daemon's tailer writes one line per call,
+so lines are coalesced per (account, session): a batch goes out when 250 ms passed
+since its first line, at 50 lines, when another call's lines would exceed the 8 KiB
+excerpt budget, when 4 096 sessions have a pending batch (the oldest goes first), or
+when the store is closed.
+
+| Type | Data | Published |
+|---|---|---|
+| `transcript.lines_appended` | `session_id`, `from_seq`, `to_seq`, `count`, `lines` (`[{seq, type, excerpt}]`, the excerpt is the first 512 characters of the line's text; lines are listed until 8 KiB of excerpts, then `truncated` is `true` and the rest are counted only) and `truncated`; over 16 KiB a preview without `lines`; `fetch` `{rest:"POST /api/v1/session/transcript-lines/query", mcp:{tool:"get_lines", args:{session_id, from_seq, to_seq}}}` | `UpsertTranscriptLines`, coalesced as above |
+| `transcript.subagent_lines_appended` | `session_id`, `subagent_id`, `seq` | `UpsertSubagentLine` |
+| `transcript.blob_stored` | `session_id`, `path` (`<blob_type>/<name>`) | `UpsertBlob` |
+
+**MCP `watch` topic mode.** The `watch` tool (section 5) takes the selector of
+a WebSocket subscribe, `topics`, `types`, `subjects`, `scope`
+(`project` default, or `account`) and `projects` (at most 32), and `since`:
+the string `<epoch>:<seq>` or the object `{"epoch", "seq"}` that `next`
+returns. Only `topics` selects topic mode: without it the other selector
+arguments are ignored and the call is the legacy `watch`. A call with
+`topics` opens a stream for its viewer, resumes it from
+`since` (from now when absent), collects events until `timeoutSeconds`
+(default 30, max 600) and closes the stream; after the first event it waits
+100 ms more for the ones that arrived with it, and it returns at most 500.
+The result (inside the usual `{"ok": true, "result": ...}` envelope):
+
+```json
+{"events": [ /* CloudEvents, oldest first */ ], "next": {"epoch": "…", "seq": 42}, "timedOut": false}
+```
+
+`next` is the position after the last event delivered, to pass as `since` to
+the next call; events beyond the 500 stay in the ring for it, so successive
+calls lose nothing and repeat nothing. Control events do not move `next`:
+`stream.gap` (reason `restart`, `too_old` or `invalid` for a `since` the ring
+cannot serve; the selector then continues live from now, and `next` is that
+position) and `stream.revoked` are returned in `events`; `stream.resumed` is
+not. `timedOut` is true when `events` is empty. The viewer is the principal
+of the request and its `X-Clued-Project` header (the project the endpoint
+serves), checked as for the WebSocket; account scope follows the same access
+rules. Errors are tool errors: `BadRequest` for a bad selector, `since`,
+more than 32 projects or `projects` without scope `account`, or when the server has no event hub; `forbidden` for a
+refused viewer or project; `StorageError` otherwise. `mind-palace mcp` (stdio)
+serves topic mode for the `plan`, `story` and `template` topics of its palace.
+
+**Daemon event socket (local mode).** `mind-palace session daemon` publishes
+what it captures (the session-derived topics: `session`, `hook`, `transcript`,
+`memory`, `limits`, `usage`, `context`) to an in-process hub and serves it on
+its own HTTP listeners: its Unix socket (only the user can open it; what
+the daemon's own clients use) and its TCP port (editors and browsers).
+Plans and stories in local mode come from
+`mind-palace serve`, which has its own `/ws`.
+
+| Item | Detail |
+|---|---|
+| Routes | `GET /ws` (topic mode as above; subprotocol `clued.events.v1`), `GET /api/v1/events` (SSE topic mode as above), `POST /api/v1/events/ticket`. `POST /event` is unchanged and keeps refusing every `Origin` |
+| Loopback | on TCP every event route answers `403` `forbidden` unless the connection's remote address parses as a loopback IP (`127.0.0.0/8`, `::1`, or an IPv4-mapped loopback), since `--addr` may bind elsewhere; a ticket does not change that |
+| Token file | `<config dir>/events.token` (next to `config.json`): 32 random bytes in hex, created by the daemon when missing or empty (mode `0600`, through a temporary file), tightened to `0600` when its mode is wider; a path that is not a regular file stops the daemon. It is read on every check, so replacing it ends the old token and every ticket minted with it. Never logged |
+| Publish token file | `<config dir>/events.publish.token`: a second token, made ready by the daemon with the same rules (32 random bytes in hex, `0600` through a temporary file and a rename, a path that is not a regular file stops the daemon, a wider mode tightened). It is the bearer of `POST /publish` only, so the local writers that forward events never hold the stream token. Never logged |
+| Bearer | `Authorization: Bearer <token>`, compared in constant time; missing, malformed or wrong answers `401` `unauthorized` with `WWW-Authenticate: Bearer` |
+| `POST /api/v1/events/ticket` | the bearer is required and a request with any `Origin` (a preflight included) answers `403`, so tickets are minted by non-browser code (an editor's extension host, a CLI) and handed to the page. The project (`X-Clued-Project` or `?project=`) is required and must be a valid slug (`400` `invalid`). Result `{ticket, expires_at, project}`, `Cache-Control: no-store`; 5 minutes, reusable, `429` `rate_limited` past 20 live tickets; other methods `405` |
+| `GET /ws`, `GET /api/v1/events` | with `?ticket=`: a live ticket serves the request from any `Origin`, event-only (service operations refused) and confined to the ticket's project (`ticket` and `project` are removed, the project header set to the ticket's); an unknown or expired one answers `401` (`/api/v1/events` with `Access-Control-Allow-Origin: *`, never with credentials). Without a ticket a request carrying `Origin` answers `403`, and the bearer is required. Other methods `405` |
+| Viewer | account: the daemon's account; project: `X-Clued-Project` or `?project=` (a ticket's own), empty when none is named, `forbidden` when it is not a valid slug; no namespace. Project scope with no project sees the events of sessions without one; account scope sees every event of the daemon (narrowed by `projects`); nothing is shared, so `projects` never needs access checks and no `stream.revoked` is sent |
+| `/ws` without a palace | service operations and the legacy `subscribe` answer `ok: false` with kind `unavailable`; `ping`, the legacy `unsubscribe` and topic mode work |
+| Shutdown | open event streams are ended when the daemon stops |
+| Local writers | the commands that write to MongoDB themselves in local mode (the stdio session MCP tools such as `remember`, `forget_memory` and `forget_session`, and the `session` commands; not the daemon, not `server run`) publish through `events.HTTPPublisher`: `Publish` enqueues (256 events; a full queue drops and counts) and never blocks, one goroutine posts `{"events": [CloudEvent…]}` bodies of at most 1 MiB to `/publish` over the daemon's Unix socket (`socketPath`; `http://127.0.0.1:<port>/publish` on Windows only; 2 s per post; each post checks that the socket is the user's and not a symlink, and a missing socket fails the post: the daemon is down) with `Authorization: Bearer <token>` read from `events.publish.token` next to the config at each post (never `events.token`, which reads events), and the command flushes it on exit for at most 500 ms. Without a readable publish token the forwarder fails closed: it posts nothing and counts the events as failed, so it sends nothing until the daemon has created `events.publish.token`. Failures are counted, never logged or returned: with no daemon running, or no token file, nothing happens |
+| `POST /publish` | on the daemon's socket, or on TCP from loopback clients on Windows only (elsewhere TCP answers `403` `forbidden`), any `Origin` refused with `403` (the rule of `/event`), and the publish-only token of `<config dir>/events.publish.token` as the bearer, compared in constant time (missing, malformed or wrong `401` `unauthorized`, the stream token `events.token` included; `503` while the token files are not ready), so another user of the host cannot inject events. The publish token is accepted on this route only: `/ws`, `/api/v1/events` and the ticket mint answer it `401`. The whole body is checked before anything is published: each event's `type` must be in the catalogue under a session-derived topic, `cluedpayload` one of `full`, `preview`, `notice`, `data` present and at most 16 KiB, `cluedproject` empty or a valid slug, `cluedsession` empty or one path element; otherwise `400` `BadRequest`. Past 1 MiB `413` `too_large`; other methods `405`. The daemon builds the route itself (account: its own, whatever the writer claimed; project from `cluedproject`; session from `cluedsession`), recomputes `source`, `cluedtopic` and `dataschema`, ignores the posted `id`, `cluedseq` and `cluedepoch` (its hub stamps its own), stores nothing and answers `{"published": n}`. Served only when the daemon has its hub |
+| `events tail --daemon` | reads the token file and the daemon's `socketPath` from the clued config (`--session-config`), connects to `/ws` over the socket (each dial checks that it is a socket of the user's, not a symlink; `ws://127.0.0.1:<port>/ws` on Windows only), so the stream token never goes to the TCP port (topics `*` unless `--topics`, account scope unless `--scope`) and prints one CloudEvent per line; after a drop it reconnects with `since` set to the last event printed (section 9) |
+
 ## 8. The remote client
 
 `remote.Client` (`remote/client.go`) is what every remote adapter uses:
@@ -2062,8 +2982,10 @@ service API, WebSocket and MCP over HTTP for one repository, without
 authentication), `mcp [--mcp-tool-prefix] [--no-session-tools] [--tools core|full]`, `review`
 (what `hook status-review` reports), `context <probe>` and `prime
 [--no-store] [--no-docs] [--no-snapshot]` (the context collector; `prime`
-posts the report to the daemon as a `ContextCollected` event unless told
-not to).
+posts the report to the daemon's socket as a `ContextCollected` event
+unless told not to, when the daemon answers there; the CLUED section's
+`daemon:` line and `context daemon-status` report the socket's health and the OTLP receiver's state,
+whatever answers on the port).
 
 The context templates (section 4.8 and
 [docs/context-templates.md](docs/context-templates.md)). All four print plain
@@ -2117,7 +3039,17 @@ restore <session> [--project-path p] [--projects-dir d]                         
 memory-ingest …                            (retired: a hidden no-op that exits 0)
 login --server URL [--name NAME] [--ca-file PEM] [--insecure] [--wait 15m]      logout [--keep-config]      config-pull [--quiet]
 code-sync [--full] [--dry-run] [--path DIR]                                      code-sync status [--path DIR]
+otlp-env
 ```
+
+`session otlp-env` makes the daemon's OTLP receiver certificate ready under
+`<config dir>/otlp-tls/` (the rules of section 4.1; a symlinked or foreign
+folder or file is `StorageError`) and prints
+`{"ok": true, "result": {"endpoint": "https://127.0.0.1:<otlpPort>", "ca":
+"<config dir>/otlp-tls/ca.pem", "cert_dir": "<config dir>/otlp-tls",
+"expires": "<server certificate end, RFC 3339>", "env": {…}}}`, `env`
+being the block `hooks/otlp-settings --on` writes into Claude Code's
+settings (section 2.1). Running it again keeps the CA.
 
 `session code-sync` runs the code sync of section 4.4.1 for the worktree
 containing `--path` (the working directory by default) with no time or
@@ -2174,10 +3106,64 @@ apply); lines and blobs are upserted, hook events are inserted only for a
 session the store did not hold, and it prints `{"sessions", "lines",
 "subagent_lines", "blobs", "hook_events"}`.
 
+Events (`mind-palace events …`, the event protocol's reference client and
+conformance suite; section 7.15):
+
+```
+tail [--daemon] [--topics t,…] [--types t,…] [--subjects s,…] [--scope project|account] [--projects p,…] [--since epoch:seq] [--session-config file]
+conformance --url URL --token TOKEN --project SLUG [--other-token TOKEN]
+```
+
+`events tail` follows `GET /api/v1/events` (SSE topic mode) of the server in
+the clued config (`--session-config`, default
+`~/.claude/plugins/data/clued/config.json`; `serverUrl`, `serverToken` or
+`serverKey`, `serverCaFile`, `serverInsecure`, and their `CLUED_*`
+overrides) for the repository's project (`remote.project` of the
+`--config` file, else the git origin, else the directory name) and prints
+every event, control events included, as one line of CloudEvent JSON on
+stdout. `--topics` defaults to `*`; lists are comma-separated or repeated.
+When the stream ends or the connection fails it reconnects (after 250 ms,
+doubling to 30 s; a note on stderr) and resumes with `Last-Event-ID` set to
+the id of the last event it printed, starting from `--since` when given, so
+nothing is printed twice and nothing the ring still holds is missed. It runs
+until interrupted (exit 0). Without remote mode it is `BadRequest`, exit 2;
+a refused stream request ends it: 401 `unauthorized` and 403 `forbidden`
+(exit 1), 400 `BadRequest` (exit 2), 404 `NotFound` (exit 4).
+
+`events tail --daemon` follows the local session daemon instead (local
+mode, no `serverUrl` needed): `/ws` over the daemon's Unix socket
+(`socketPath` from the same config; `ws://127.0.0.1:<port>/ws` on Windows) and the bearer token from `events.token` next to it (section
+7.15, "Daemon event socket"). The flags are the same; `--topics` defaults to
+`*` and `--scope` to `account`. When a connection that had subscribed drops
+it reconnects (after 100 ms, doubling to 5 s) and resumes with `since` set
+to the last event it printed. A malformed `--since` is `BadRequest` (exit 2);
+a missing token file or a daemon that is not running is `ConnectError`
+(exit 1); a refused token is `unauthorized` or `forbidden` (exit 1); a
+refused subscription keeps the daemon's kind.
+
+`events conformance` runs the conformance suite (`events/eventstest.Check`)
+against a server: the catalogue and schema routes without credentials, the
+ticket route and its preflight from a foreign origin, a ticketed WebSocket
+(which must refuse a service operation) and SSE stream from that origin, a
+bearer WebSocket (subprotocol `clued.events.v1`) and SSE stream, a story
+created through `POST /api/v1/stories` (`story.created` expected on all
+four), a session written through the session transport (`session.updated`
+on the bearer socket, account scope), a resume from just before
+`story.created` (the replayed event, then `stream.resumed`), and, with
+`--other-token` (a token of another account allowed the project), that the
+other account's socket receives the `session.updated` of a session that
+account writes (so a socket that delivers nothing fails) and no event of the
+first session, `session.deleted` included. It deletes the story and the
+sessions at the end (`story.deleted`, `session.deleted`). Every
+frame must pass the envelope and data schemas, and each stream's `cluedseq`
+must strictly increase. It prints `{"ok", "result": {"url", "project",
+"failures": [{"check", "detail"}]}}` on stdout and exits 1 when `failures`
+is not empty; the tokens are never printed.
+
 Server (`mind-palace server …`):
 
 ```
-run [--addr host:port] [--tls-cert file --tls-key file | --behind-proxy] [--tokens file] [--session-config file] [--store memory] [--code-store mongo|memory|off] [--graph redis://…|memory|off] [--version v]
+run [--addr host:port] [--tls-cert file --tls-key file | --behind-proxy] [--tokens file] [--session-config file] [--store memory] [--code-store mongo|memory|off] [--graph redis://…|memory|off] [--events-ring n] [--events-ring-bytes n] [--events-queue n] [--events-health-stats] [--version v]
 graph rebuild <project>… [--wait 2m] [--graph redis://…] [--code-store mongo] [--session-config file]
 graph status <project>… [--check [--repair]] [--graph redis://…] [--code-store mongo] [--session-config file]
 token create --name <name> [--project <slug>]… [--account <id>] [--environment [--ttl 24h]] [--tokens file]
@@ -2245,6 +3231,17 @@ an unknown OS). When nothing is pending and it did not remove, it GETs
 system roots alone and sets `verified` (and `verify_error`). `--dry-run`
 lists the steps and runs nothing. Exit 0 with pending steps; a CA file that
 cannot be read or is not a CA is `NotFound` (exit 4).
+
+`run --events-ring` (`CLUED_SERVER_EVENTS_RING`, default 10000) and
+`--events-ring-bytes` (`CLUED_SERVER_EVENTS_RING_BYTES`, default 33554432)
+cap the event hub's replay ring, the events a client can resume over;
+`--events-queue` (`CLUED_SERVER_EVENTS_QUEUE`, default 256) caps each
+stream's live queue, past which the stream reports `stream.gap` (section
+7.15). The server builds one hub for every transport and producer; a value
+below 1, or a variable that is not an integer, is `BadRequest`, exit 2.
+`--events-health-stats` (`CLUED_SERVER_EVENTS_HEALTH_STATS`, a boolean; the
+flag wins) adds the hub's counters to the unauthenticated `/health`; it is
+off by default because they sum every account's traffic.
 
 `run --code-store` (`CLUED_SERVER_CODE_STORE`) chooses the code store behind
 the code transport (section 7.12): `mongo` (the default, and what `server
@@ -2388,7 +3385,9 @@ the environment:
 |---|---|---|---|
 | `mongoUrl` | `CLUED_MONGO_URL` | `mongodb://localhost:27018` | the local store |
 | `dbName` | `CLUED_DB_NAME` | `claude_sessions` | its database |
-| `port` | `CLUED_PORT` | `8085` | the daemon's loopback port |
+| `port` | `CLUED_PORT` | `8085` | the daemon's loopback port (the event routes, health; capture data only on Windows; OTLP is refused there) |
+| `otlpPort` | `CLUED_OTLP_PORT` | `8087` | the daemon's OTLP receiver, HTTPS on `127.0.0.1` with the certificate under `<config dir>/otlp-tls/` (section 4.1); an invalid value means the default, and a value equal to `port` means 8087 (8088 when `port` is 8087), with a warning |
+| `socketPath` | `CLUED_SOCKET_PATH` | `<config dir>/daemon.sock` | the daemon's Unix socket, where local clients send capture data and read the event stream (section 4.1): an absolute path or `~/…` (a relative one is ignored with a warning, for the default) in a folder of its own that is already `0700` and the user's (only the default config folder is tightened); ignored on Windows |
 | `projectsDir` | `CLUED_PROJECTS_DIR` | `~/.claude/projects` | where transcripts live |
 | `fileHistoryDir` | `CLUED_FILE_HISTORY_DIR` | `~/.claude/file-history` | file-history backups |
 | `enabledEnrichers`, `disabledEnrichers` | | `[]` | enricher names or groups to switch on or off |

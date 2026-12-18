@@ -17,6 +17,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/robbiebyrd/clued/mind-palace/config"
+	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/ops"
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
 	"github.com/robbiebyrd/clued/mind-palace/server/projects"
@@ -631,4 +632,29 @@ func TestMapResolveError(t *testing.T) {
 			t.Errorf("%v: %+v", tc.err, se)
 		}
 	}
+}
+
+func TestServerBridgesTheFixedPalaceToItsHub(t *testing.T) {
+	palace, err := service.NewPalace(config.Default(), memstore.New("m"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := events.NewHub(events.HubOptions{SingleTenant: true})
+	s := New(palace, ops.All(), Options{HTTP: true, Hub: hub})
+	stream := hub.Subscribe(events.Viewer{})
+	defer stream.Close()
+	if _, err := stream.Add(events.Selector{Topics: []string{"plan"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := palace.Plans().Create(context.Background(), []byte(planInput(t)), ""); err != nil {
+		t.Fatal(err)
+	}
+	if e := nextHubEvent(t, stream); e.Type != "cloud.clued.plan.created" {
+		t.Fatalf("event %s", e.Type)
+	}
+	s.Close()
+	if _, err := palace.Plans().Create(context.Background(), []byte(planInput(t)), ""); err != nil {
+		t.Fatal(err)
+	}
+	noMoreHubEvents(t, stream)
 }

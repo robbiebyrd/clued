@@ -22,6 +22,10 @@
 #   register-hooks --plugin     remove the settings mirror again
 #   --quiet                     print nothing
 #
+# Claude Code's telemetry: an OTLP endpoint in settings.json's env at the
+# daemon's plain port, which reaches whoever holds that port while the
+# daemon is down, is moved to the daemon's HTTPS receiver (hooks/otlp-settings).
+#
 # Every run writes the launcher ${CLAUDE_PLUGIN_DATA:-~/.claude/plugins/data/clued}/bin/clued-hook
 # and ../plugin-root next to it (this plugin root). Settings entries, and
 # the status line, call the launcher rather than a plugin-root path, so a
@@ -36,6 +40,10 @@
 # taken out again and that command put back.
 
 PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# settings_write: settings.json keeps its mode, a symlink is written through,
+# and a failing jq changes nothing and leaves no temp file.
+# shellcheck source=lib/settings.sh
+. "${PLUGIN_ROOT}/hooks/lib/settings.sh"
 SETTINGS="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}/settings.json"
 DATA_DIR="${CLAUDE_PLUGIN_DATA:-${HOME}/.claude/plugins/data/clued}"
 LAUNCHER="${DATA_DIR}/bin/clued-hook"
@@ -83,8 +91,7 @@ if [[ "$MODE" == keep ]]; then
   fi
 fi
 
-TMP="${SETTINGS}.tmp.$$"
-jq \
+settings_write "$SETTINGS" \
   --arg mode "$MODE" \
   --arg launcher "$LAUNCHER" \
   --slurpfile plugin "$PLUGIN_HOOKS" \
@@ -106,7 +113,7 @@ jq \
    else $kept end
    | with_entries(select(.value | length > 0))) as $new |
   if $new == {} then del(.hooks) else .hooks = $new end
-  ' "$SETTINGS" > "$TMP" && mv "$TMP" "$SETTINGS"
+  '
 
 CONFIG_FILE="${HOME}/.claude/plugins/data/clued/config.json"
 STATUS_THEN="$(dirname "$CONFIG_FILE")/statusline.json"
@@ -124,15 +131,15 @@ if [[ "$want" == true ]]; then
     jq -n --arg cmd "$current" '{"then": $cmd}' > "$STATUS_THEN"
   fi
   if [[ "$current" != "$STATUS_CMD" ]]; then
-    jq --arg cmd "$STATUS_CMD" '.statusLine = ((.statusLine // {}) + {"type": "command", "command": $cmd})' "$SETTINGS" > "$TMP" && mv "$TMP" "$SETTINGS"
+    settings_write "$SETTINGS" --arg cmd "$STATUS_CMD" '.statusLine = ((.statusLine // {}) + {"type": "command", "command": $cmd})'
     say "clued: status line set to $STATUS_CMD"
   fi
 elif [[ -n "$current" ]] && is_clued_status "$current"; then
   then=$(jq -r '.then // empty' "$STATUS_THEN" 2>/dev/null)
   if [[ -n "$then" ]]; then
-    jq --arg cmd "$then" '.statusLine.command = $cmd' "$SETTINGS" > "$TMP" && mv "$TMP" "$SETTINGS"
+    settings_write "$SETTINGS" --arg cmd "$then" '.statusLine.command = $cmd'
   else
-    jq 'del(.statusLine)' "$SETTINGS" > "$TMP" && mv "$TMP" "$SETTINGS"
+    settings_write "$SETTINGS" 'del(.statusLine)'
   fi
   rm -f "$STATUS_THEN"
   say "clued: status line restored"
@@ -143,3 +150,8 @@ if [[ "$MODE" == settings ]]; then
 else
   say "clued: hooks are registered by the plugin (hooks/hooks.json); no clued hook in $SETTINGS"
 fi
+
+# A stale telemetry endpoint at the daemon's plain port moves to HTTPS.
+OTLP_ARGS=(--keep)
+(( QUIET )) && OTLP_ARGS+=(--quiet)
+"${PLUGIN_ROOT}/hooks/otlp-settings" "${OTLP_ARGS[@]}" || true

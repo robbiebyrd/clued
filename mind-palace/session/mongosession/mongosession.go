@@ -664,21 +664,47 @@ func (s *Store) SetLiveState(ctx context.Context, accountID, sessionID, state, r
 	if state == "" {
 		return "", false, nil
 	}
-	filter := key("session_id", sessionID, "account_id", accountID, "live_state", key("$ne", state))
-	update := key("$set", key("live_state", state, "live_state_at", at, "live_state_reason", reason))
+	// The ordering key is live_state_seen_ns, the write's at in Unix
+	// nanoseconds: BSON dates hold milliseconds, so two writes inside one
+	// millisecond are told apart only by it (memsession keeps nanoseconds
+	// too). A record written before the key existed is ordered by its
+	// latest date, live_state_seen_at or else live_state_at (null when
+	// neither is set, which sorts before every date), against at truncated
+	// to the millisecond those dates hold.
+	ns := at.UnixNano()
+	latest := key("$ifNull", bson.A{"$live_state_seen_at", key("$ifNull", bson.A{"$live_state_at", nil})})
+	filter := key("session_id", sessionID, "account_id", accountID, "$or", bson.A{
+		key("live_state_seen_ns", key("$lte", ns)),
+		key("live_state_seen_ns", key("$exists", false), "$expr", key("$lte", bson.A{latest, at.Truncate(time.Millisecond)})),
+	})
+	// One pipeline stage reads the record as it was: the same state only
+	// moves the ordering key and live_state_seen_at, another sets the
+	// state, its time and reason. The values are $literal so a reason is
+	// never a field path. Pipeline updates and $expr need MongoDB 4.2+.
+	same := key("$eq", bson.A{"$live_state", key("$literal", state)})
+	update := bson.A{key("$set", key(
+		"live_state_at", key("$cond", bson.A{same, "$live_state_at", key("$literal", at)}),
+		"live_state_reason", key("$cond", bson.A{same, "$live_state_reason", key("$literal", reason)}),
+		"live_state", key("$literal", state),
+		"live_state_seen_at", key("$literal", at),
+		"live_state_seen_ns", key("$literal", ns),
+	))}
 	var before bson.D
 	err := s.coll(sessions).FindOneAndUpdate(ctx, filter, update, options.FindOneAndUpdate().SetProjection(key("_id", 0, "live_state", 1))).Decode(&before)
 	if errors.Is(err, mongo.ErrNoDocuments) {
-		if _, gerr := s.GetSession(ctx, accountID, sessionID); gerr != nil {
+		// No such session, or a stale write: report the stored state.
+		doc, gerr := s.GetSession(ctx, accountID, sessionID)
+		if gerr != nil {
 			return "", false, gerr
 		}
-		return state, false, nil
+		stored, _ := doc.String("live_state")
+		return stored, false, nil
 	}
 	if err != nil {
 		return "", false, err
 	}
 	previous, _ := session.Doc(normalizeDoc(before)).String("live_state")
-	return previous, true, nil
+	return previous, previous != state, nil
 }
 
 func (s *Store) StateChanges(ctx context.Context, q session.ActivityQuery) ([]session.Doc, error) {
@@ -763,7 +789,8 @@ func (s *Store) FullSession(ctx context.Context, accountID, sessionID string) (s
 
 func (s *Store) findOne(ctx context.Context, col string, filter bson.D) (session.Doc, error) {
 	var raw bson.D
-	err := s.coll(col).FindOne(ctx, filter, options.FindOne().SetProjection(key("_id", 0))).Decode(&raw)
+	// live_state_seen_ns is SetLiveState's ordering key, not session data.
+	err := s.coll(col).FindOne(ctx, filter, options.FindOne().SetProjection(key("_id", 0, "live_state_seen_ns", 0))).Decode(&raw)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return nil, session.ErrNotFound
 	}

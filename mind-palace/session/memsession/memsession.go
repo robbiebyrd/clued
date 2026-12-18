@@ -555,6 +555,14 @@ func (s *Store) SetLiveState(_ context.Context, accountID, sessionID, state, rea
 		return "", false, session.ErrNotFound
 	}
 	previous := strOf(d, "live_state")
+	latest, ok := d["live_state_seen_at"].(time.Time)
+	if !ok {
+		latest = timeOf(d, "live_state_at")
+	}
+	if at.Before(latest) {
+		return previous, false, nil
+	}
+	d["live_state_seen_at"] = at
 	if previous == state {
 		return previous, false, nil
 	}

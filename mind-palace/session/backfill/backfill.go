@@ -35,7 +35,10 @@ type transcript struct {
 // sessions at a time. A nil git skips git lookup and a nil logger uses
 // slog.Default(). An unreadable projectsDir yields empty Stats. A failing
 // file is logged and skipped; Run returns an error only when ctx is cancelled.
+// Every write is made under session.WithReplay: backfill replays history, so
+// it publishes no events, however often it runs.
 func Run(ctx context.Context, store session.Store, projectsDir, accountID string, git GitInfo, logger *slog.Logger) (Stats, error) {
+	ctx = session.WithReplay(ctx)
 	if logger == nil {
 		logger = slog.Default()
 	}

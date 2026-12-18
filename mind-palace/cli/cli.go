@@ -28,6 +28,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/clientcfg"
 	"github.com/robbiebyrd/clued/mind-palace/config"
+	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/kind"
 	"github.com/robbiebyrd/clued/mind-palace/ops"
 	"github.com/robbiebyrd/clued/mind-palace/server"
@@ -189,6 +190,7 @@ func (a *App) close() {
 	if a.st != nil {
 		_ = a.st.Close()
 	}
+	a.closeForwarder()
 }
 
 // init loads config and opens the stores lazily, once.
@@ -357,7 +359,7 @@ or the path to the file.`,
 	for _, k := range kind.All() {
 		root.AddCommand(a.kindGroup(k))
 	}
-	root.AddCommand(a.syncCmd(), a.serveCmd(), a.mcpCmd(), a.callCmd(), a.opsCmd(), a.configCmd(), a.schemaCmd(), a.storesCmd(), a.sessionCmd(), a.contextCmd(), a.hookCmd(), a.reviewCmd(), a.serverCmd())
+	root.AddCommand(a.syncCmd(), a.serveCmd(), a.mcpCmd(), a.callCmd(), a.opsCmd(), a.configCmd(), a.schemaCmd(), a.storesCmd(), a.sessionCmd(), a.contextCmd(), a.hookCmd(), a.reviewCmd(), a.serverCmd(), a.eventsCmd())
 	return root
 }
 
@@ -1207,7 +1209,8 @@ func (a *App) serveCmd() *cobra.Command {
 			logger := slog.New(slog.NewTextHandler(a.Stderr, nil))
 			tools, instructions := a.sessionToolProviders(noSessionTools)
 			srv := server.New(a.palace, a.regs, server.Options{HTTP: !noHTTP, WebSocket: !noWS, MCP: !noMCP, MCPToolPrefix: prefix, Logger: logger, AllowAnyOrigin: anyOrigin,
-				MCPTools: tools, MCPExtraInstructions: instructions})
+				MCPTools: tools, MCPExtraInstructions: instructions,
+				Hub: events.NewHub(events.HubOptions{SingleTenant: true})})
 			ready := make(chan string, 1)
 			go func() {
 				bound := <-ready
@@ -1255,7 +1258,10 @@ func (a *App) mcpCmd() *cobra.Command {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			tools, instructions := a.sessionToolProviders(noSessionTools)
-			srv := mcpserver.New(a.palace, a.regs, &mcpserver.Options{ToolPrefix: prefix, Tools: tools, ExtraInstructions: instructions, Tier: tier})
+			// Topic mode of watch: a single-tenant hub fed by this palace.
+			hub := events.NewHub(events.HubOptions{SingleTenant: true})
+			defer events.Bridge(a.palace.Bus(), hub, events.Route{})()
+			srv := mcpserver.New(a.palace, a.regs, &mcpserver.Options{ToolPrefix: prefix, Tools: tools, ExtraInstructions: instructions, Tier: tier, Hub: hub})
 			defer srv.Close()
 			if err := srv.MCP.Run(ctx, stdioTransport()); err != nil && !errors.Is(err, context.Canceled) {
 				return a.fail(&service.Error{Kind: service.KindStorage, Message: err.Error()})

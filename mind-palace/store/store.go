@@ -37,6 +37,24 @@ func Forced(ctx context.Context) bool {
 	return f
 }
 
+// operationKey carries the service operation a write belongs to.
+type operationKey struct{}
+
+// WithOperation marks ctx with the service operation that causes the
+// writes made with it ("setStatus", "create", "delete"): the service sets
+// it before every store call. A store that forwards writes to a clued
+// server, remotestore, sends it as storeapi.OperationHeader so the server
+// can say what changed; the other stores ignore it.
+func WithOperation(ctx context.Context, op string) context.Context {
+	return context.WithValue(ctx, operationKey{}, op)
+}
+
+// Operation is the operation WithOperation set on ctx ("" when none).
+func Operation(ctx context.Context) string {
+	op, _ := ctx.Value(operationKey{}).(string)
+	return op
+}
+
 // ErrNotFound is returned when a document or template does not exist in a store.
 var ErrNotFound = errors.New("not found")
 

@@ -1,0 +1,28 @@
+{
+  "specversion": "1.0",
+  "id": "7f3c9a1e-48213",
+  "source": "/projects/github.com__robbiebyrd__clued",
+  "type": "cloud.clued.plan.updated",
+  "subject": "0001-abc",
+  "time": "2026-12-17T15:43:04.120Z",
+  "datacontenttype": "application/json",
+  "dataschema": "https://clued.cloud/schemas/events/v1/plan.updated.json",
+  "cluedseq": 48213,
+  "cluedepoch": "7f3c9a1e",
+  "cluedtopic": "plan",
+  "cluedproject": "github.com__robbiebyrd__clued",
+  "cluedpayload": "full",
+  "data": {
+    "operation": "setStatus",
+    "document": {
+      "kind": "plan",
+      "path": "docs/plans/0001-abc.md",
+      "frontMatter": {
+        "id": "0001-abc",
+        "title": "A plan",
+        "status": "in-progress"
+      },
+      "content": "## Purpose\n\n...\n"
+    }
+  }
+}

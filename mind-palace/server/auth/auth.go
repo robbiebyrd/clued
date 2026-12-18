@@ -37,6 +37,17 @@ type Principal struct {
 	Name      string
 	AccountID string
 	Projects  []string
+	// Expires is the end of the token's life; zero when it has none (or
+	// the Source does not say). Event tickets never outlive it.
+	Expires time.Time
+	// TokenID names the very token the principal came from, when the
+	// Source tells its tokens apart by more than Name (a host whose users
+	// may give two tokens the same name). It is opaque to the server and
+	// never secret; a Checker uses it so that revoking one of two
+	// same-named tokens ends only that token's tickets and streams.
+	// Name and TokenID together must be unique per token within an
+	// account: an HTTPS MCP session is bound to them (TokenIdentity).
+	TokenID string
 }
 
 // Token is one entry of the token file. Hash is the hex SHA-256 of the raw
@@ -101,6 +112,15 @@ type Source interface {
 	Lookup(raw string) (Principal, bool)
 }
 
+// Checker is a Source that can look again at the token behind a principal
+// it returned, by its identity (account and name) rather than the raw
+// token: Current answers the token's principal as it is now (its projects
+// as granted today), or false when the token is gone, revoked or expired.
+// The clued server's event tickets use it on every redemption.
+type Checker interface {
+	Current(p Principal) (Principal, bool)
+}
+
 // TokenFile is the token store: a JSON file {"tokens": [...]} owned by the
 // server operator. It is read lazily and re-read when the file's mtime or
 // size changes; writes replace the file atomically with mode 0600.
@@ -156,8 +176,33 @@ func (f *TokenFile) Lookup(raw string) (Principal, bool) {
 	if i < 0 || f.tokens[i].Kind == KindEnvironment || f.tokens[i].Expired(f.now()) {
 		return Principal{}, false
 	}
-	t := f.tokens[i]
-	return Principal{Name: t.Name, AccountID: t.AccountID, Projects: slices.Clone(t.Projects)}, true
+	return f.tokens[i].principal(), true
+}
+
+// principal is the Principal a live token stands for.
+func (t Token) principal() Principal {
+	p := Principal{Name: t.Name, AccountID: t.AccountID, Projects: slices.Clone(t.Projects)}
+	if t.Expires != nil {
+		p.Expires = *t.Expires
+	}
+	return p
+}
+
+// Current implements Checker: the unrevoked, unexpired token (not an
+// environment key) named p.Name in p's account, as the file holds it now.
+func (f *TokenFile) Current(p Principal) (Principal, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.load(); err != nil || p.Name == "" {
+		return Principal{}, false
+	}
+	now := f.now()
+	for _, t := range f.tokens {
+		if t.Name == p.Name && t.AccountID == p.AccountID && t.Revoked == nil && t.Kind != KindEnvironment && !t.Expired(now) {
+			return t.principal(), true
+		}
+	}
+	return Principal{}, false
 }
 
 // match returns the index of the unrevoked token whose hash is raw's, or -1.
@@ -600,6 +645,21 @@ func FromContext(ctx context.Context) (Principal, bool) {
 	return p, ok
 }
 
+type ticketKey struct{}
+
+// WithTicket returns ctx marked as authenticated by an event ticket (see
+// server/tickets) rather than a bearer header. Only the clued server's
+// ticket check sets it; the WebSocket accepts any Origin for such a request.
+func WithTicket(ctx context.Context) context.Context {
+	return context.WithValue(ctx, ticketKey{}, true)
+}
+
+// Ticketed reports whether ctx was marked by WithTicket.
+func Ticketed(ctx context.Context) bool {
+	v, _ := ctx.Value(ticketKey{}).(bool)
+	return v
+}
+
 // Middleware authenticates every request with src. A missing, malformed,
 // unknown or revoked bearer token answers 401 with WWW-Authenticate: Bearer;
 // otherwise the principal is put on the context and next runs.
@@ -640,6 +700,19 @@ func bearer(header string) (raw, problem string) {
 		return "", "malformed Authorization header: expected \"Bearer <token>\""
 	}
 	return raw, ""
+}
+
+// TokenIdentity names the token behind p: its account, its name and its
+// TokenID (set by a host whose names are not unique). Two principals with
+// the same identity came from the same token, whatever their projects or
+// expiry; event tickets count per identity and an HTTPS MCP session
+// belongs to one. A Source must make Name and TokenID together unique per
+// token within an account (the token file does: names are required and
+// unique in the file), or its tokens share an identity. Each field is
+// length-prefixed, so no byte in a name (a device login's client name is
+// the client's choice) can make two identities collide.
+func TokenIdentity(p Principal) string {
+	return fmt.Sprintf("%d:%s%d:%s%d:%s", len(p.AccountID), p.AccountID, len(p.Name), p.Name, len(p.TokenID), p.TokenID)
 }
 
 // AllowProject reports whether p may touch the project slug: its list holds

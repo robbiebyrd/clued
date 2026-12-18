@@ -303,7 +303,7 @@ func (s *Store) AppendEvents(ctx context.Context, events []code.Event) error {
 }
 
 // SHA256ForGitOID maps each git blob id held by a clean entry with content
-// to that content's SHA-256.
+// of a GitHub-backed worktree's tree to that content's SHA-256.
 func (s *Store) SHA256ForGitOID(ctx context.Context, gitOIDs []string) (map[string]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -318,7 +318,10 @@ func (s *Store) SHA256ForGitOID(ctx context.Context, gitOIDs []string) (map[stri
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := map[string]string{}
-	for _, t := range s.trees {
+	for k, t := range s.trees {
+		if w := s.worktrees[k.worktree]; w == nil || !w.GitHubBacked() {
+			continue
+		}
 		for _, e := range t {
 			if want[e.GitOID] && !e.Dirty && e.SHA256 != "" {
 				out[e.GitOID] = e.SHA256
