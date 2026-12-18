@@ -94,6 +94,16 @@ type DocSource interface {
 	PlanContent(ctx context.Context, id string) (string, error)
 }
 
+// DocLookup finds plans and stories by id. It is optional: the changes
+// source asks the Deps.Docs value for it by type assertion, so a DocSource
+// without it still serves the STORIES and PLANS sections.
+type DocLookup interface {
+	// Summaries returns the documents of kind ("plan" or "story") among
+	// ids, in any status, archived included; an id it does not hold is left
+	// out.
+	Summaries(ctx context.Context, kind string, ids []string) ([]ctxdata.DocSummary, error)
+}
+
 // Rule says when a cached collection of a source may be used again.
 type Rule struct {
 	// Always: never use the cache; collect on every render.
@@ -153,7 +163,7 @@ type Deps struct {
 
 	Sessions SessionSource
 	Memory   MemorySource
-	Docs     DocSource
+	Docs     DocSource // a DocLookup too lists the changed documents in Changes
 
 	Host      func() session.HostInfo // nil omits the host
 	AccountID func() string           // nil omits the account

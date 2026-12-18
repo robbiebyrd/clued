@@ -399,3 +399,40 @@ func TestOpenWithoutServerURLHasOnlyTheFileStore(t *testing.T) {
 		t.Errorf("stores = %q, want only the file store", names)
 	}
 }
+
+func TestSummaries(t *testing.T) {
+	p := memPalace(t)
+	done := createStory(t, p, "complete", "Done one")
+	createStory(t, p, "ready", "Not asked for")
+	archived := createStory(t, p, "archived", "Put away")
+	plan := createPlan(t, p, "in_progress", "A plan")
+	src := New(p)
+
+	// Any status, archived included, in id order whatever the order asked;
+	// an id the palace does not hold is left out for the caller to judge.
+	got, err := src.Summaries(ctx, "story", []string{archived.ID(), "9999-zzz", done.ID()})
+	if err != nil {
+		t.Fatalf("Summaries: %v", err)
+	}
+	if strings.Join(ids(got), ",") != done.ID()+","+archived.ID() {
+		t.Fatalf("ids = %v, want %s,%s", ids(got), done.ID(), archived.ID())
+	}
+	if got[0] != (prime.DocSummary{ID: done.ID(), Type: "task", Status: "complete", Title: "Done one"}) {
+		t.Errorf("first = %+v", got[0])
+	}
+	if got[1].Status != "archived" {
+		t.Errorf("archived = %+v", got[1])
+	}
+
+	plans, err := src.Summaries(ctx, "plan", []string{plan.ID(), done.ID()})
+	if err != nil || len(plans) != 1 || plans[0].ID != plan.ID() || plans[0].Status != "in_progress" {
+		t.Fatalf("plans = %+v, %v; want only the plan", plans, err)
+	}
+
+	if none, err := src.Summaries(ctx, "story", nil); err != nil || none == nil || len(none) != 0 {
+		t.Fatalf("no ids = %#v, %v; want empty non-nil", none, err)
+	}
+	if _, err := src.Summaries(ctx, "epic", []string{done.ID()}); err == nil {
+		t.Fatal("an unknown kind gave no error")
+	}
+}

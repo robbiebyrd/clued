@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect"
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
 )
 
 // requireGit skips the test when git is absent and isolates it from the
@@ -871,4 +872,185 @@ func hasAll(args, words []string) bool {
 		}
 	}
 	return true
+}
+
+// branchRepo builds main with one commit and a branch "feat" whose three
+// commits edit a file, rename a.go to b.go with an edit, and add a binary
+// file and a file whose name holds a space.
+func branchRepo(t *testing.T) string {
+	t.Helper()
+	dir := newRepo(t)
+	writeFile(t, dir, "a.go", "package a\n\nfunc A() {}\n\nfunc B() {}\n\nfunc C() {}\n")
+	runGit(t, dir, "add", "a.go")
+	commit(t, dir, "add a.go")
+	runGit(t, dir, "checkout", "-q", "-b", "feat")
+	writeFile(t, dir, "README.md", "hello\nworld\n")
+	runGit(t, dir, "add", "README.md")
+	commit(t, dir, "first")
+	runGit(t, dir, "mv", "a.go", "b.go")
+	writeFile(t, dir, "b.go", "package a\n\nfunc A() {}\n\nfunc B() {}\n\nfunc D() {}\n")
+	runGit(t, dir, "add", "b.go")
+	commit(t, dir, "second")
+	if err := os.WriteFile(filepath.Join(dir, "blob.bin"), []byte{0, 1, 2, 0, 255, 0}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, dir, "has space.md", "one\ntwo\n")
+	writeFile(t, dir, "naïve.md", "x\n")
+	runGit(t, dir, "add", ".")
+	commit(t, dir, "third")
+	return dir
+}
+
+func TestMergeBase(t *testing.T) {
+	dir := branchRepo(t)
+	ctx := context.Background()
+	p := Probe{Root: dir}
+	want, err := p.Commits(ctx, "main", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha, at, err := p.MergeBase(ctx, "refs/heads/main", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sha != want[0].SHA || !at.Equal(want[0].Time) {
+		t.Fatalf("merge base = %q at %v, want %q at %v", sha, at, want[0].SHA, want[0].Time)
+	}
+
+	// Unrelated histories have no merge base: an answer, not a failure.
+	runGit(t, dir, "checkout", "-q", "--orphan", "lone")
+	commit(t, dir, "lone")
+	sha, at, err = p.MergeBase(ctx, "refs/heads/main", "HEAD")
+	if err != nil || sha != "" || !at.IsZero() {
+		t.Fatalf("unrelated = %q, %v, %v; want none and no error", sha, at, err)
+	}
+
+	if _, _, err := p.MergeBase(ctx, "nosuchref", "HEAD"); err == nil {
+		t.Fatal("an unknown ref gave no error")
+	}
+	if _, _, err := (Probe{Root: t.TempDir()}).MergeBase(ctx, "main", "HEAD"); !errors.Is(err, ErrNotRepo) {
+		t.Fatalf("outside a repository err = %v, want ErrNotRepo", err)
+	}
+}
+
+func TestCommitsBetween(t *testing.T) {
+	dir := branchRepo(t)
+	ctx := context.Background()
+	p := Probe{Root: dir}
+	got, more, err := p.CommitsBetween(ctx, "refs/heads/main", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || !more || got[0].Subject != "third" || got[1].Subject != "second" {
+		t.Fatalf("commits = %+v, more %v; want third, second and more", got, more)
+	}
+	got, more, err = p.CommitsBetween(ctx, "refs/heads/main", 3)
+	if err != nil || len(got) != 3 || more {
+		t.Fatalf("n=3: %+v, more %v, %v; want all three and no more", got, more, err)
+	}
+	got, more, err = p.CommitsBetween(ctx, "HEAD", 5)
+	if err != nil || got == nil || len(got) != 0 || more {
+		t.Fatalf("HEAD..HEAD = %#v, %v, %v; want an empty list", got, more, err)
+	}
+}
+
+func TestNumStat(t *testing.T) {
+	dir := branchRepo(t)
+	got, err := Probe{Root: dir}.NumStat(context.Background(), "refs/heads/main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byPath := map[string]ctxdata.FileChange{}
+	for _, f := range got {
+		byPath[f.Path] = f
+	}
+	if len(got) != 5 {
+		t.Fatalf("files = %+v, want 5", got)
+	}
+	if f := byPath["b.go"]; f.OldPath != "a.go" || f.Added != 1 || f.Removed != 1 || f.Binary {
+		t.Errorf("rename = %+v, want a.go -> b.go +1 -1", f)
+	}
+	if f, ok := byPath["blob.bin"]; !ok || !f.Binary || f.Added != 0 || f.Removed != 0 {
+		t.Errorf("binary = %+v (found %v), want Binary with zero counts", f, ok)
+	}
+	if f, ok := byPath["has space.md"]; !ok || f.Added != 2 || f.Removed != 0 || f.OldPath != "" {
+		t.Errorf("spaced path = %+v (found %v)", f, ok)
+	}
+	if f, ok := byPath["naïve.md"]; !ok || f.Added != 1 {
+		t.Errorf("non-ASCII path = %+v (found %v)", f, ok)
+	}
+	if f := byPath["README.md"]; f.Added != 1 || f.Removed != 0 {
+		t.Errorf("README.md = %+v, want +1", f)
+	}
+
+	none, err := Probe{Root: dir}.NumStat(context.Background(), "HEAD")
+	if err != nil || none == nil || len(none) != 0 {
+		t.Fatalf("against HEAD = %#v, %v; want an empty list", none, err)
+	}
+}
+
+func TestNumStatParsesRecords(t *testing.T) {
+	out := "3\t1\tplain.go\x00-\t-\tpic.png\x00" +
+		"2\t0\t\x00old\tname.go\x00new\tname.go\x00" +
+		"0\t4\ttail.go\x00"
+	got, err := Probe{Runner: &recordingRunner{out: out}}.NumStat(context.Background(), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ctxdata.FileChange{
+		{Path: "plain.go", Added: 3, Removed: 1},
+		{Path: "pic.png", Binary: true},
+		{Path: "new\tname.go", OldPath: "old\tname.go", Added: 2},
+		{Path: "tail.go", Removed: 4},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("record %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+	for _, bad := range []string{"x\t1\ta\x00", "1\t1\x00", "1\t1\t\x00only-old\x00"} {
+		if _, err := (Probe{Runner: &recordingRunner{out: bad}}).NumStat(context.Background(), "main"); err == nil {
+			t.Errorf("NumStat accepted %q", bad)
+		}
+	}
+}
+
+func TestNewRevisionsAreNotOptions(t *testing.T) {
+	dir := newRepo(t)
+	out := filepath.Join(t.TempDir(), "out.txt")
+	p := Probe{Root: dir}
+	ctx := context.Background()
+	if _, _, err := p.MergeBase(ctx, "--output="+out, "HEAD"); err == nil {
+		t.Error("MergeBase accepted an option as a ref")
+	}
+	if _, _, err := p.CommitsBetween(ctx, "--output="+out, 3); err == nil {
+		t.Error("CommitsBetween accepted an option as base")
+	}
+	if _, err := p.NumStat(ctx, "--output="+out); err == nil {
+		t.Error("NumStat accepted an option as base")
+	}
+	if _, err := os.Stat(out); err == nil {
+		t.Fatal("an option written as a revision created a file")
+	}
+}
+
+func TestAllowedMergeBase(t *testing.T) {
+	cases := []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"merge-base", "main", "HEAD"}, true},
+		{[]string{"merge-base", "--is-ancestor", "main", "HEAD"}, true},
+		{[]string{"merge-base", "--all", "main", "HEAD"}, true},
+		{[]string{"merge-base", "--fork-point", "main"}, false},
+		{[]string{"merge-base", "main", "--fork-point"}, false},
+	}
+	for _, c := range cases {
+		if got := Allowed(c.args); got != c.want {
+			t.Errorf("Allowed(%q) = %v, want %v", c.args, got, c.want)
+		}
+	}
 }

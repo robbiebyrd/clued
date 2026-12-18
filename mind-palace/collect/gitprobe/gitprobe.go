@@ -5,7 +5,8 @@
 //
 // The text probes return exactly one plain-text answer and never an error:
 // failures map to the sentinels of package collect or to "". The typed
-// probes (Commits, Changed, DiffStatAgainst) return their failures as errors.
+// probes (Commits, CommitsBetween, MergeBase, NumStat, Changed,
+// DiffStatAgainst) return their failures as errors.
 package gitprobe
 
 import (
@@ -286,7 +287,7 @@ func (p Probe) typedErr(ctx context.Context, err error) error {
 // unborn branch is also answered with the empty list.
 // ref is passed after --end-of-options, so it is never read as an option.
 func (p Probe) Commits(ctx context.Context, ref string, n int) ([]ctxdata.Commit, error) {
-	out, err := p.run(ctx, "log", "--format=%h%x1f%s%x1f%an%x1f%aI", "-n", strconv.Itoa(n), "--end-of-options", ref, "--")
+	out, err := p.run(ctx, "log", commitFormat, "-n", strconv.Itoa(n), "--end-of-options", ref, "--")
 	if err != nil {
 		err = p.typedErr(ctx, err)
 		if isContextErr(err) || errors.Is(err, ErrNotRepo) {
@@ -301,6 +302,16 @@ func (p Probe) Commits(ctx context.Context, ref string, n int) ([]ctxdata.Commit
 		}
 		return nil, err
 	}
+	return parseCommits(out)
+}
+
+// commitFormat is the log format parseCommits reads: abbreviated sha,
+// subject, author and author time, separated by US (0x1f), which no
+// subject or name contains.
+const commitFormat = "--format=%h%x1f%s%x1f%an%x1f%aI"
+
+// parseCommits reads the lines of a log printed with commitFormat.
+func parseCommits(out string) ([]ctxdata.Commit, error) {
 	commits := []ctxdata.Commit{}
 	for _, line := range strings.Split(out, "\n") {
 		if line == "" {
@@ -317,6 +328,108 @@ func (p Probe) Commits(ctx context.Context, ref string, n int) ([]ctxdata.Commit
 		commits = append(commits, ctxdata.Commit{SHA: f[0], Subject: f[1], Author: f[2], Time: t})
 	}
 	return commits, nil
+}
+
+// MergeBase is the best common ancestor of a and b: its sha, abbreviated
+// as Commit.SHA is, and its commit time. Histories with no common ancestor
+// are "" and the zero time with no error; an unknown ref, like any other
+// failure, is an error. Both refs are passed after --end-of-options, so
+// neither is read as an option.
+func (p Probe) MergeBase(ctx context.Context, a, b string) (string, time.Time, error) {
+	full, err := p.run(ctx, "merge-base", "--end-of-options", a, b)
+	if err != nil {
+		// merge-base exits 1, printing nothing, when there is no common
+		// ancestor; an unknown ref is fatal (128).
+		if exitedWith(err, 1) && full == "" {
+			return "", time.Time{}, nil
+		}
+		return "", time.Time{}, p.typedErr(ctx, err)
+	}
+	full = strings.TrimSpace(full)
+	out, err := p.run(ctx, "log", "-1", "--format=%h%x1f%cI", "--end-of-options", full, "--")
+	if err != nil {
+		return "", time.Time{}, p.typedErr(ctx, err)
+	}
+	sha, at, ok := strings.Cut(strings.TrimSpace(out), "\x1f")
+	if !ok || sha == "" {
+		return "", time.Time{}, fmt.Errorf("git log: unexpected merge base %q", out)
+	}
+	t, err := time.Parse(time.RFC3339, at)
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("git log: %w", err)
+	}
+	return sha, t, nil
+}
+
+// CommitsBetween is the commits of HEAD that base does not reach
+// (base..HEAD), newest first, at most n of them; more reports that there
+// are others past the n. HEAD at base is an empty list. base is passed
+// after --end-of-options, so it is never read as an option.
+func (p Probe) CommitsBetween(ctx context.Context, base string, n int) ([]ctxdata.Commit, bool, error) {
+	out, err := p.run(ctx, "log", commitFormat, "-n", strconv.Itoa(n+1), "--end-of-options", base+"..HEAD", "--")
+	if err != nil {
+		return nil, false, p.typedErr(ctx, err)
+	}
+	commits, err := parseCommits(out)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(commits) > n {
+		return commits[:n], true, nil
+	}
+	return commits, false, nil
+}
+
+// NumStat is the files HEAD changed since its merge base with base
+// (`diff --numstat -z -M base...HEAD`), in git's order, with the lines
+// each added and removed. A rename is its new Path with its OldPath; a
+// binary file is Binary with zero counts. With -z git prints paths as they
+// are, unquoted, so spaces, tabs and non-ASCII names come through intact.
+// base is passed after --end-of-options, so it is never read as an option.
+func (p Probe) NumStat(ctx context.Context, base string) ([]ctxdata.FileChange, error) {
+	out, err := p.run(ctx, "diff", "--numstat", "-z", "-M", "--end-of-options", base+"...HEAD", "--")
+	if err != nil {
+		return nil, p.typedErr(ctx, err)
+	}
+	return parseNumStat(out)
+}
+
+// parseNumStat reads `diff --numstat -z` records: "added\tremoved\tpath\0",
+// or for a rename "added\tremoved\t\0old\0new\0"; binary files count "-".
+func parseNumStat(out string) ([]ctxdata.FileChange, error) {
+	files := []ctxdata.FileChange{}
+	fields := strings.Split(out, "\x00")
+	for i := 0; i < len(fields); i++ {
+		rec := fields[i]
+		if rec == "" {
+			continue // the terminator after the last record
+		}
+		f := strings.SplitN(rec, "\t", 3)
+		if len(f) != 3 {
+			return nil, fmt.Errorf("git diff --numstat: unexpected record %q", rec)
+		}
+		fc := ctxdata.FileChange{Path: f[2]}
+		if f[0] == "-" && f[1] == "-" {
+			fc.Binary = true
+		} else {
+			var errA, errR error
+			fc.Added, errA = strconv.Atoi(f[0])
+			fc.Removed, errR = strconv.Atoi(f[1])
+			if errA != nil || errR != nil {
+				return nil, fmt.Errorf("git diff --numstat: unexpected counts in %q", rec)
+			}
+		}
+		if fc.Path == "" {
+			// A rename: the old and the new path follow as fields of their own.
+			if i+2 >= len(fields) || fields[i+1] == "" || fields[i+2] == "" {
+				return nil, fmt.Errorf("git diff --numstat: incomplete rename record %q", rec)
+			}
+			fc.OldPath, fc.Path = fields[i+1], fields[i+2]
+			i += 2
+		}
+		files = append(files, fc)
+	}
+	return files, nil
 }
 
 // Changed lists the paths `git status` reports as changed, one entry each: a
@@ -412,6 +525,10 @@ func Allowed(args []string) bool {
 			"--get", "--get-all", "--get-regexp", "--list", "-l")
 	case "symbolic-ref":
 		return symbolicRefAllowed(rest)
+	case "merge-base":
+		// --fork-point reads the reflog of a ref to guess where a branch
+		// forked; nothing here needs it.
+		return !containsAny(rest, "--fork-point")
 	}
 	return false
 }
