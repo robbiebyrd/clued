@@ -44,11 +44,13 @@
 #                          endpoint that is the daemon's (HTTPS, or the old
 #                          plain port) and the CA variables naming clued's
 #                          CA, in any path form (C:\Users\…, /c/Users/…).
-#                          Then, per signal (logs, metrics, traces): otlp in
-#                          its exporter with no endpoint left (its own or
-#                          the generic one) is taken out, whoever set it, so
-#                          nothing falls back to OTel's plain
-#                          http://localhost:4318.
+#                          Then, per signal (logs, metrics, traces) whose
+#                          daemon endpoint it removed (the generic one
+#                          covers all three): otlp in its exporter with no
+#                          endpoint left (its own or the generic one) is
+#                          taken out, whoever set it, so nothing falls back
+#                          to OTel's plain http://localhost:4318. A signal
+#                          clued never gave an endpoint is left as it is.
 #   otlp-settings          (--keep, what register-hooks runs at every
 #                          session start) only a stale setting is fixed: an
 #                          OTEL_EXPORTER_OTLP_ENDPOINT or
@@ -274,7 +276,12 @@ turn_off() {
         | if ($rest | length) == 0 then del(.[$k]) else .[$k] = ($rest | join(",")) end
       end;
     if (.env | type) != "object" then . else
-      .env |= (
+      # The signals a daemon endpoint this run removes covered: every one for
+      # the generic endpoint, the logs for the logs endpoint (--off removes
+      # every daemon endpoint, through the record or not).
+      (.env.OTEL_EXPORTER_OTLP_ENDPOINT | clued_ep) as $g
+      | ((.env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT | clued_ep) or $g) as $l
+      | .env |= (
         # What --on changed and the user has not changed since goes back.
         (reduce ($rec | to_entries[]) as $e (.;
           if ($e.value | type) == "object" and .[$e.key] == $e.value.value then
@@ -285,15 +292,17 @@ turn_off() {
             ((.key == "OTEL_EXPORTER_OTLP_ENDPOINT" or .key == "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT") and (.value | clued_ep))
             or ((.key == "NODE_EXTRA_CA_CERTS" or .key == "OTEL_EXPORTER_OTLP_CERTIFICATE" or .key == "OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE") and (.value | clued_ca))
             | not))
-        # Per signal, once the record is applied: otlp in an exporter with
-        # no endpoint left (its own or the generic one) would fall back to
-        # OTel'"'"'s plain http://localhost:4318, so it goes, whoever set it.
-        | def settle($sig):
+        # Per signal that lost a daemon endpoint, once the record is applied:
+        # otlp in its exporter with no endpoint left (its own or the generic
+        # one) would fall back to OTel'"'"'s plain http://localhost:4318, so it
+        # goes, whoever set it. A signal clued never served stays as it is.
+        | def settle($sig; $covered):
             ("OTEL_" + $sig + "_EXPORTER") as $k
-            | if ([.[$k] | str | split(",")[] | gsub("^\\s+|\\s+$"; "") | ascii_downcase] | index("otlp")) != null
+            | if $covered
+                 and ([.[$k] | str | split(",")[] | gsub("^\\s+|\\s+$"; "") | ascii_downcase] | index("otlp")) != null
                  and (has_ep("OTEL_EXPORTER_OTLP_ENDPOINT") or has_ep("OTEL_EXPORTER_OTLP_" + $sig + "_ENDPOINT") | not)
               then strip($k) else . end;
-          settle("LOGS") | settle("METRICS") | settle("TRACES"))
+          settle("LOGS"; $l) | settle("METRICS"; $g) | settle("TRACES"; $g))
       | if .env == {} then del(.env) else . end
     end'
   rc=$?

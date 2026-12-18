@@ -185,12 +185,14 @@ it (section 11.1).
   value is still the one `--on` wrote (the value it replaced, or no key),
   leaves a key the user changed since, removes every endpoint that is the
   daemon's and every CA variable that is clued's, whoever wrote them, and
-  drops an empty `env`. Then, for each signal (logs, metrics, traces),
-  when its exporter (`OTEL_LOGS_EXPORTER`, `OTEL_METRICS_EXPORTER`,
-  `OTEL_TRACES_EXPORTER`) names `otlp` and no endpoint is left for it (its
-  own or the generic one), `otlp` is taken out, whoever set it (the key goes
-  when nothing is left in it), so no export falls back to OTel's plain
-  `http://localhost:4318`. A record that does not parse is read as empty;
+  drops an empty `env`. Then, for each signal (logs, metrics, traces) that
+  a daemon endpoint it removed covered (the generic endpoint covers all
+  three, the logs endpoint the logs), when its exporter
+  (`OTEL_LOGS_EXPORTER`, `OTEL_METRICS_EXPORTER`, `OTEL_TRACES_EXPORTER`)
+  names `otlp` and no endpoint is left for it (its own or the generic one),
+  `otlp` is taken out, whoever set it (the key goes when nothing is left in
+  it), so no export falls back to OTel's plain `http://localhost:4318`. A
+  signal clued never gave an endpoint is left as it is. A record that does not parse is read as empty;
   the record is deleted only once `settings.json` was read and written (a
   file that is not JSON keeps it, for a later `--off`).
 - `--keep` (the default; `register-hooks` runs it at every session start)

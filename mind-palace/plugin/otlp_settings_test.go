@@ -680,3 +680,30 @@ func TestOTLPSettingsReadRecordDefaultsToAnEmptyObject(t *testing.T) {
 		t.Log("CLUED_TEST_BASH32 is not set: checked with this bash only")
 	}
 }
+
+// Only the signals whose endpoint --off removed are settled: a user's own
+// bare otlp (their collector on localhost:4318) for a signal clued never
+// gave an endpoint survives, while the logs that lost clued's logs endpoint
+// stop.
+func TestOTLPSettingsOffLeavesSignalsCluedNeverServed(t *testing.T) {
+	home, env := otlpHome(t, `{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"1","OTEL_METRICS_EXPORTER":"otlp","OTEL_LOGS_EXPORTER":"otlp","OTEL_EXPORTER_OTLP_LOGS_ENDPOINT":"http://127.0.0.1:8085/v1/logs"}}`, true)
+	if r := runOTLPSettings(t, env); r.code != 0 {
+		t.Fatalf("--keep: %+v", r)
+	}
+	if _, got := readOTLPSettings(t, home); got["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"] != "https://127.0.0.1:8087/v1/logs" {
+		t.Fatalf("the migration did not move the logs endpoint: %v", got)
+	}
+	if r := runOTLPSettings(t, env, "--off"); r.code != 0 {
+		t.Fatalf("--off: %+v", r)
+	}
+	_, got := readOTLPSettings(t, home)
+	want := map[string]string{"CLAUDE_CODE_ENABLE_TELEMETRY": "1", "OTEL_METRICS_EXPORTER": "otlp"}
+	if len(got) != len(want) {
+		t.Errorf("env = %v, want %v", got, want)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s = %q, want %q", k, got[k], v)
+		}
+	}
+}

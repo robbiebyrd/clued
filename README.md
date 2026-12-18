@@ -724,8 +724,8 @@ receiver runs; otherwise:
   replaced (`--on` says so and changes nothing). `--off` puts back what
   `--on` replaced, as recorded in
   `~/.claude/plugins/data/clued/otlp-settings.json`. After `--off` (and
-  uninstall), an `otlp` exporter with no endpoint is turned off, yours
-  included.
+  uninstall), an `otlp` exporter that is left without an endpoint once
+  clued's endpoint is removed is turned off.
 - `NODE_EXTRA_CA_CERTS` already naming another file (a proxy's CA) is kept,
   since Claude Code reads one such file: add the clued CA to it as
   `otlp-settings` prints (`cat …/otlp-tls/ca.pem >> <your file>`). Until
