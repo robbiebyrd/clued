@@ -424,10 +424,18 @@ func buildSource(d Deps) Source {
 	return Source{
 		Name: "build", Field: "Build", Warm: true,
 		Rule: Rule{MaxAge: buildMaxAge, Fingerprint: func(context.Context) (string, bool) {
-			markers := envprobe.BuildMarkers()
-			paths := make([]string, len(markers))
-			for i, m := range markers {
-				paths[i] = filepath.Join(d.Root, m)
+			// The root markers and mise.toml, present or not, plus every
+			// marker present one level down: adding api/go.mod changes it.
+			var paths []string
+			seen := map[string]bool{}
+			for _, m := range append(envprobe.BuildMarkers(), "mise.toml") {
+				p := filepath.Join(d.Root, m)
+				paths, seen[p] = append(paths, p), true
+			}
+			for _, p := range (envprobe.Probe{Root: d.Root}).BuildMarkerPaths() {
+				if !seen[p] {
+					paths = append(paths, p)
+				}
 			}
 			return fingerprint.Files(paths...)
 		}},

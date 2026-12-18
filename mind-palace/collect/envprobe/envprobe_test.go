@@ -239,3 +239,89 @@ func TestBuildMarkers(t *testing.T) {
 		t.Fatalf("BuildMarkers() = %q, want %q", got, want)
 	}
 }
+
+// mkfile creates root/rel and its parent directories.
+func mkfile(t *testing.T, root, rel string) {
+	t.Helper()
+	p := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDetectBuildToolFindsSubdirectoryProjects(t *testing.T) {
+	root := t.TempDir()
+	for _, f := range []string{"mise.toml", "api/go.mod", "web/package.json", "node_modules/x/package.json", ".hidden/go.mod", "vendor/go.mod", "testdata/go.mod"} {
+		mkfile(t, root, f)
+	}
+	r := &scriptedRunner{out: map[string]string{"go": "go version go1.26 linux/amd64", "node": "v22", "npm": "10"}}
+	got := (Probe{Root: root, Runner: r}).DetectBuildTool(context.Background())
+	want := "=== Go Project (api/) ===\ngo version go1.26 linux/amd64\n=== Node Project (web/) ===\nv22\n10\n=== mise (mise.toml) ==="
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestDetectBuildToolRootFirst(t *testing.T) {
+	root := t.TempDir()
+	mkfile(t, root, "go.mod")
+	mkfile(t, root, "web/package.json")
+	r := &scriptedRunner{out: map[string]string{"go": "go version go1.26", "node": "v22", "npm": "10"}}
+	got := (Probe{Root: root, Runner: r}).DetectBuildTool(context.Background())
+	if want := "=== Go Project ===\ngo version go1.26\n=== Node Project (web/) ===\nv22\n10"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestDetectBuildToolCapsProjects(t *testing.T) {
+	root := t.TempDir()
+	for i := range 10 {
+		mkfile(t, root, "p"+strconv.Itoa(i)+"/go.mod")
+	}
+	got := (Probe{Root: root, Runner: failingRunner{}}).DetectBuildTool(context.Background())
+	if n := strings.Count(got, "=== Go Project ("); n != 8 {
+		t.Fatalf("%d project labels, want 8:\n%s", n, got)
+	}
+}
+
+func TestDetectBuildToolMiseOnly(t *testing.T) {
+	root := t.TempDir()
+	mkfile(t, root, "mise.toml")
+	got := (Probe{Root: root, Runner: failingRunner{}}).DetectBuildTool(context.Background())
+	if want := "=== mise (mise.toml) ==="; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestDetectBuildToolSkipsSymlinkedDirectories(t *testing.T) {
+	root, elsewhere := t.TempDir(), t.TempDir()
+	mkfile(t, elsewhere, "go.mod")
+	if err := os.Symlink(elsewhere, filepath.Join(root, "linked")); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	p := Probe{Root: root, Runner: failingRunner{}}
+	if got := p.DetectBuildTool(context.Background()); got != collect.NoBuildTool {
+		t.Fatalf("got %q, want %q", got, collect.NoBuildTool)
+	}
+	if got := p.BuildMarkerPaths(); len(got) != 0 {
+		t.Fatalf("BuildMarkerPaths() = %v, want none", got)
+	}
+}
+
+func TestBuildMarkerPaths(t *testing.T) {
+	root := t.TempDir()
+	for _, f := range []string{"go.mod", "mise.toml", "api/go.mod", "api/package.json", "web/package.json", "node_modules/x/package.json", ".hidden/go.mod", "vendor/go.mod", "README.md"} {
+		mkfile(t, root, f)
+	}
+	got := (Probe{Root: root}).BuildMarkerPaths()
+	var want []string
+	for _, f := range []string{"api/go.mod", "api/package.json", "go.mod", "mise.toml", "web/package.json"} {
+		want = append(want, filepath.Join(root, filepath.FromSlash(f)))
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("BuildMarkerPaths() = %v, want %v", got, want)
+	}
+}

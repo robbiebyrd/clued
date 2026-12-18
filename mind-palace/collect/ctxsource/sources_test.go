@@ -299,6 +299,41 @@ func TestBuildSource(t *testing.T) {
 	}
 }
 
+func TestBuildFingerprintFollowsSubdirectoryMarkers(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "api"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sum := func(d Deps) string {
+		t.Helper()
+		s, _ := New(d, Options{}).ByName("build")
+		v, ok := s.Rule.Fingerprint(context.Background())
+		if !ok {
+			t.Fatal("fingerprint not ok")
+		}
+		return v
+	}
+	for _, d := range []Deps{{Root: root}, {Root: root, Env: &envprobe.Probe{Root: root}}} {
+		before := sum(d)
+		if err := os.WriteFile(filepath.Join(root, "api", "go.mod"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if sum(d) == before {
+			t.Fatalf("Env=%v: fingerprint ignores api/go.mod", d.Env != nil)
+		}
+		if err := os.Remove(filepath.Join(root, "api", "go.mod")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := sum(Deps{Root: root})
+	if err := os.WriteFile(filepath.Join(root, "mise.toml"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if sum(Deps{Root: root}) == before {
+		t.Fatal("fingerprint ignores mise.toml")
+	}
+}
+
 func TestDisabled(t *testing.T) {
 	root := t.TempDir() // not a repository
 	gitProbe := &gitprobe.Probe{Root: root}
