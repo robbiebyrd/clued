@@ -849,3 +849,22 @@ func TestOnlyBuiltInsPrintPastTheOutputBound(t *testing.T) {
 		}
 	}
 }
+
+// work says so when memory holds no handoff or pinned note, and says
+// nothing about a note when memory could not be read.
+func TestWorkSaysWhenThereIsNoNote(t *testing.T) {
+	w, _ := Loader{}.Load("work")
+	data := populated()
+	data["Memory"] = fresh(ctxdata.Memory{Items: []ctxdata.MemoryNote{{Kind: "memory-recent", Text: "recent note"}}})
+	if r := doRender(t, w, data, nil, 0); !strings.HasSuffix(strings.TrimRight(r.Text, "\n"), "note: none") {
+		t.Errorf("no note:\n%s", r.Text)
+	}
+	data["Memory"] = fresh(ctxdata.Memory{Items: []ctxdata.MemoryNote{{Kind: "memory-handoff", Text: "handoff note"}}})
+	if r := doRender(t, w, data, nil, 0); !strings.Contains(r.Text, "note:\n") || !strings.Contains(r.Text, "handoff note") || strings.Contains(r.Text, "note: none") {
+		t.Errorf("a note:\n%s", r.Text)
+	}
+	data["Memory"].Info().State = ctxdata.Unavailable
+	if r := doRender(t, w, data, nil, 0); strings.Contains(r.Text, "note:") {
+		t.Errorf("unavailable memory:\n%s", r.Text)
+	}
+}

@@ -146,7 +146,7 @@ you say anything about them:
 | `.Plans` | `Items` (`in_progress` first, then `ready`), `TopID`, `TopContent` (the whole first plan) |
 | `.Session` | The most recent captured session of the directory, which need not be the caller's: `Found`, `SessionID`, `Model`, `LiveState`, `Hotness`, `StartedAt`, `LastSeen`, `TopCommands` |
 | `.Memory` | `Items` (the memory bundle, within `memory.budgetTokens`) |
-| `.Build` | `Text` (build tool and toolchain versions) |
+| `.Build` | `Text` (build tool and toolchain versions: the repository root's project, then each project one directory down (dot directories, symlinks, `node_modules`, `vendor` and `testdata` skipped; at most 8 projects in all), each labelled with its directory, and `=== mise (mise.toml) ===` when the root pins tools with mise; the version commands always run in the root) |
 
 List entries:
 
@@ -200,7 +200,7 @@ only marks the memory stale. The plugin's uninstall removes the directory.
 | `.Git` | HEAD, the refs it reads and the git config are unchanged |
 | `.Files` | The key documents and the `docs/plans` and `docs/stories` directories keep their size and modification time |
 | `.Clued` | The config file is unchanged, at most 30 seconds |
-| `.Build` | The build marker files are unchanged, at most 10 minutes |
+| `.Build` | The build marker files of the root and of each directory one level down, and the root's `mise.toml`, are unchanged, at most 10 minutes |
 | `.Session` | No session or memory deleted on this machine, at most 10 seconds |
 | `.Memory` | No memory write on this machine, at most 5 minutes |
 
@@ -350,6 +350,7 @@ branch: {{if .Git.Branch}}{{.Git.Branch}}{{else if eq .Git.State "fresh"}}(detac
 {{range .Plans.Items}}  {{.ID}} {{.Title}}{{if .Status}} [{{.Status}}]{{end}}
 {{end}}{{end}}{{$best := ""}}{{$found := false}}{{range .Memory.Items}}{{if or (eq .Kind "memory-handoff") (eq .Kind "memory-pinned")}}{{if or (not $found) (.CreatedAt.After $best.CreatedAt)}}{{$best = .}}{{$found = true}}{{end}}{{end}}{{end}}{{if $found}}note:
 {{indent (trunc 800 $best.Text)}}
+{{else if eq .Memory.State "fresh"}}note: none
 {{end}}
 ```
 
