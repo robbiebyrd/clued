@@ -3,11 +3,13 @@ id: 0186-f7n
 title: pr shows the branch's merged or closed pull request when none is open
 purpose: A merged branch should say so instead of reporting no pull request.
 type: impr
-status: pending
+status: complete
 priority: "3"
 effort: S
 created: "2026-12-18T15:05:52.938Z"
-updated: "2026-12-18T15:05:52.938Z"
+updated: "2026-12-18T15:41:04.216Z"
+started: "2026-12-18T15:06:47.516Z"
+completed: "2026-12-18T15:41:04.216Z"
 tags:
   - context
   - prime
@@ -56,8 +58,8 @@ Fake-runner tests for open + merged, merged + closed, none, not set up; render t
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test -race ./collect/ghprobe/ ./collect/ctxsource/ ./collect/prime/`
-- [ ] A merged branch renders `pr: none (#<n> merged: <title>)`; an open pull request renders as before and `.PR.Number` still means the open one.
+- [x] VERIFY: `cd mind-palace && go test -race ./collect/ghprobe/ ./collect/ctxsource/ ./collect/prime/`
+- [x] A merged branch renders `pr: none (#<n> merged: <title>)`; an open pull request renders as before and `.PR.Number` still means the open one.
 
 ## Files
 
@@ -68,3 +70,5 @@ Fake-runner tests for open + merged, merged + closed, none, not set up; render t
 - `mind-palace/collect/ctxtmpl/builtin/git-brief.tmpl`
 
 ## Work Log
+
+### 2026-12-18T15:40:57.392Z - Implemented by a parallel agent in worktree ctx/0186-closed-pr (8e92759), cherry-picked as 50bf688. Security review: a fork's branch of the same name could put an attacker's PR title into the report; 8e96699 skips closed fork PRs and cuts titles to one line of 120 runes, ee4c976 extends the rule to open PRs and keeps a fork PR only when the origin remote's owner holds it. Rendered on fix/security-alerts: "pr: none (#83 merged: Security alerts: …)".

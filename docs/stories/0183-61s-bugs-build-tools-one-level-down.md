@@ -3,11 +3,13 @@ id: 0183-61s
 title: BUILD lists the projects one level down and mise.toml
 purpose: A monorepo's BUILD section must name the toolchains of its modules.
 type: bugs
-status: pending
+status: complete
 priority: "3"
 effort: S
 created: "2026-12-18T15:05:50.890Z"
-updated: "2026-12-18T15:05:50.890Z"
+updated: "2026-12-18T15:41:03.543Z"
+started: "2026-12-18T15:06:45.916Z"
+completed: "2026-12-18T15:41:03.543Z"
 tags:
   - context
   - prime
@@ -56,8 +58,8 @@ Root first, then immediate subdirectories sorted (skip dot dirs, symlinks, `node
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test -race ./collect/envprobe/ ./collect/ctxsource/`
-- [ ] BUILD on this repository lists `=== Go Project (mind-palace/) ===`, `=== Node Project (vscode-extension/) ===` and `=== mise (mise.toml) ===`; a root-only project renders as before.
+- [x] VERIFY: `cd mind-palace && go test -race ./collect/envprobe/ ./collect/ctxsource/`
+- [x] BUILD on this repository lists `=== Go Project (mind-palace/) ===`, `=== Node Project (vscode-extension/) ===` and `=== mise (mise.toml) ===`; a root-only project renders as before.
 
 ## Files
 
@@ -65,3 +67,7 @@ Root first, then immediate subdirectories sorted (skip dot dirs, symlinks, `node
 - `mind-palace/collect/ctxsource/sources.go`
 
 ## Work Log
+
+### 2026-12-18T15:15:27.286Z - Implemented by a parallel agent in worktree ctx/0183-build (13912ea), cherry-picked as ee5ed41. Security review of that commit: version commands ran in each subdirectory, so a subdirectory toolchain pin could fetch/run a toolchain; fixed in 1de9fdf (commands run in the root, test asserts the directory). The BUILD render check stays open for story 0187's run on the merged branch.
+
+### 2026-12-18T15:40:57.309Z - Render on the merged branch: BUILD lists "=== Go Project (mind-palace/) ===", "=== Node Project (vscode-extension/) ===" and "=== mise (mise.toml) ===".

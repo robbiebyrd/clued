@@ -3,11 +3,13 @@ id: 0181-vhh
 title: LOG and DIFF-STAT read the remote-tracking default branch
 purpose: The prime report's base log and diff must reflect what the branch would merge into, not a stale local main.
 type: bugs
-status: pending
+status: complete
 priority: "2"
 effort: S
 created: "2026-12-18T15:05:48.589Z"
-updated: "2026-12-18T15:05:48.589Z"
+updated: "2026-12-18T15:41:03.059Z"
+started: "2026-12-18T15:06:45.339Z"
+completed: "2026-12-18T15:41:03.059Z"
 tags:
   - context
   - prime
@@ -56,9 +58,9 @@ The git source finds the default branch through `origin/HEAD` but reads `refs/he
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test -race ./collect/gitprobe/ ./collect/ctxsource/ ./collect/prime/ ./collect/ctxcache/`
-- [ ] A repository whose local `main` is behind `origin/main` renders `=== LOG:origin/main ===` from origin's newest commit, and a merged branch shows `no diff against origin/main`.
-- [ ] A repository without `origin` renders `LOG:main` and its diff as before.
+- [x] VERIFY: `cd mind-palace && go test -race ./collect/gitprobe/ ./collect/ctxsource/ ./collect/prime/ ./collect/ctxcache/`
+- [x] A repository whose local `main` is behind `origin/main` renders `=== LOG:origin/main ===` from origin's newest commit, and a merged branch shows `no diff against origin/main`.
+- [x] A repository without `origin` renders `LOG:main` and its diff as before.
 
 ## Files
 
@@ -71,3 +73,5 @@ The git source finds the default branch through `origin/HEAD` but reads `refs/he
 - `mind-palace/collect/prime/testdata/full.golden`
 
 ## Work Log
+
+### 2026-12-18T15:40:57.237Z - Implemented by a parallel agent in worktree ctx/0181-base-ref (f47cb40), cherry-picked as 1c7680c. Rendered on this repository with local main at 7e0d214 behind origin/main: LOG:origin/main starts at bfd7305; fix/security-alerts (merged #83) shows "no diff against origin/main".

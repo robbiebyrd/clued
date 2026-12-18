@@ -2,10 +2,11 @@
 id: 0025-tb2
 title: Implement context report accuracy fixes
 type: impl
-status: pending
+status: complete
 priority: "3"
 created: "2026-12-18T15:04:06.608Z"
-updated: "2026-12-18T15:04:06.608Z"
+updated: "2026-12-18T15:41:15.505Z"
+completed: "2026-12-18T15:41:15.505Z"
 tags:
   - context
   - prime
@@ -25,17 +26,17 @@ links:
     - ["0024-g0c", "parent"]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
   "5":
-    status: pending
+    status: complete
   "6":
-    status: pending
+    status: complete
 sessions:
   - 398e2f1b-59a5-4cae-bfe7-7a5bab963ba4
 ---

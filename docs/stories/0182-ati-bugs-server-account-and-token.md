@@ -3,11 +3,13 @@ id: 0182-ati
 title: Server mode shows the token's name and account
 purpose: In server mode the prime report must name the account writes are stamped with and the token in use.
 type: bugs
-status: pending
+status: complete
 priority: "3"
 effort: S
 created: "2026-12-18T15:05:50.139Z"
-updated: "2026-12-18T15:05:50.139Z"
+updated: "2026-12-18T15:41:03.321Z"
+started: "2026-12-18T15:06:45.611Z"
+completed: "2026-12-18T15:41:03.320Z"
 tags:
   - context
   - prime
@@ -56,8 +58,8 @@ ENV `account_id` comes from the macOS Claude app config and is `unknown` on ever
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test -race ./collect/ctxsource/ ./collect/prime/ ./session/sessionmcp/ ./cli/`
-- [ ] Server mode renders `account_id: <token account>` and `server: healthy (<url>) token <name>, account <id>`; an unreachable server shows neither and ENV keeps the local id.
+- [x] VERIFY: `cd mind-palace && go test -race ./collect/ctxsource/ ./collect/prime/ ./session/sessionmcp/ ./cli/`
+- [x] Server mode renders `account_id: <token account>` and `server: healthy (<url>) token <name>, account <id>`; an unreachable server shows neither and ENV keeps the local id.
 
 ## Files
 
@@ -68,3 +70,5 @@ ENV `account_id` comes from the macOS Claude app config and is `unknown` on ever
 - `mind-palace/collect/ctxtmpl/builtin/prime/020-clued.tmpl`
 
 ## Work Log
+
+### 2026-12-18T15:15:26.736Z - Implemented by a parallel agent in worktree ctx/0182-account (5213bc3), cherry-picked as ea90c7f. ServerPrincipal caches the whoami principal; CLUED shows token and account, ENV shows the server account in server mode. legacy_test.go reference updated; docs/context-templates.md .Clued row updated. go test -race ./collect/... ./session/sessionmcp/ ./cli/ ok.

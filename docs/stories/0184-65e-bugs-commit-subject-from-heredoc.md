@@ -3,11 +3,13 @@ id: 0184-65e
 title: A commit's message from a -F - here-document
 purpose: Session notes must list commit subjects, not the commands that made them.
 type: bugs
-status: pending
+status: complete
 priority: "3"
 effort: XS
 created: "2026-12-18T15:05:51.582Z"
-updated: "2026-12-18T15:05:51.582Z"
+updated: "2026-12-18T15:41:03.772Z"
+started: "2026-12-18T15:06:46.216Z"
+completed: "2026-12-18T15:41:03.772Z"
 tags:
   - memory
   - enrichers
@@ -56,11 +58,13 @@ Match a `-F -`/`--file -`/`--file=-` flag and a here-document after it; return t
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test -race ./session/enrichers/`
-- [ ] A `git commit -s -F - <<'EOF'` command is captured with its subject line.
+- [x] VERIFY: `cd mind-palace && go test -race ./session/enrichers/`
+- [x] A `git commit -s -F - <<'EOF'` command is captured with its subject line.
 
 ## Files
 
 - `mind-palace/session/enrichers/activity_kind.go`
 
 ## Work Log
+
+### 2026-12-18T15:11:46.400Z - Implemented by a parallel agent in worktree ctx/0184-commit-heredoc (35e58f2), cherry-picked as d2b9241. The here-document check runs before the -m scan (git rejects -m with -F). A redirect like 2>&1 before the operator counts as a stage separator and falls back to the command text (rare, harmless). go test -race ./session/enrichers/ ok.

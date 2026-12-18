@@ -3,11 +3,13 @@ id: 0185-c44
 title: A memory roll-up block never ends on an empty heading
 purpose: Roll-up notes in the prime bundle should carry content, not dangling headings.
 type: bugs
-status: pending
+status: complete
 priority: "4"
 effort: XS
 created: "2026-12-18T15:05:52.280Z"
-updated: "2026-12-18T15:05:52.280Z"
+updated: "2026-12-18T15:41:04.005Z"
+started: "2026-12-18T15:06:46.955Z"
+completed: "2026-12-18T15:41:04.005Z"
 tags:
   - memory
 milestone: ""
@@ -55,11 +57,13 @@ Drop trailing heading lines (from `#` headings, or non-bullet lines ending in `:
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test -race ./session/summary/ ./session/memory/`
-- [ ] No block of an extract roll-up ends on a heading line.
+- [x] VERIFY: `cd mind-palace && go test -race ./session/summary/ ./session/memory/`
+- [x] No block of an extract roll-up ends on a heading line.
 
 ## Files
 
 - `mind-palace/session/summary/extract.go`
 
 ## Work Log
+
+### 2026-12-18T15:11:24.366Z - Implemented by a parallel agent in worktree ctx/0185-rollup-headings (6d71392), cherry-picked onto fix/context-report-accuracy as 9866009. TestExtractNotesNeverEndsOnAHeading (5 subtests) passes; go test -race ./session/summary/ ./session/memory/ ok. Note: a non-bullet content line ending in ':' is also dropped when last, per the rule.

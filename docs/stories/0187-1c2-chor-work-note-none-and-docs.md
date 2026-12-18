@@ -3,11 +3,13 @@ id: 0187-1c2
 title: work says when there is no note; docs and the real render check
 purpose: 'Close out plan 0025-tb2: the work template''s empty case, the field reference, and a render of all three templates on this repository.'
 type: chor
-status: pending
+status: complete
 priority: "3"
 effort: S
 created: "2026-12-18T15:05:54.134Z"
-updated: "2026-12-18T15:05:54.134Z"
+updated: "2026-12-18T15:41:04.423Z"
+started: "2026-12-18T15:40:43.983Z"
+completed: "2026-12-18T15:41:04.423Z"
 tags:
   - context
   - docs
@@ -54,10 +56,10 @@ Test and template change (plan 0025-tb2, 6.1).
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
-- [ ] `work` prints `note: none` when no handoff or pinned note exists.
-- [ ] `docs/context-templates.md` documents every new field.
-- [ ] Rendering prime, git-brief and work on this repository meets every acceptance criterion of plan 0025-tb2.
+- [x] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
+- [x] `work` prints `note: none` when no handoff or pinned note exists.
+- [x] `docs/context-templates.md` documents every new field.
+- [x] Rendering prime, git-brief and work on this repository meets every acceptance criterion of plan 0025-tb2.
 
 ## Files
 
@@ -65,3 +67,5 @@ Test and template change (plan 0025-tb2, 6.1).
 - `docs/context-templates.md`
 
 ## Work Log
+
+### 2026-12-18T15:40:57.468Z - e786cf5: work prints "note: none" when memory is fresh and holds no handoff or pinned note (nothing when memory is unavailable); docs for BUILD, .PR and work. gofmt and vet clean; go test -race ./... passes without MongoDB, and the Mongo-backed packages pass against a MongoDB on 127.0.0.1:27031 (port 27017 accepts TCP but answers no MongoDB protocol). Rendered prime, git-brief and work on this repository; every acceptance criterion of 0025-tb2 holds.
