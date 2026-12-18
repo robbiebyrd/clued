@@ -130,6 +130,27 @@ if [[ -n "$SERVER_URL" && "$have_binary" -eq 1 ]] && command -v jq &>/dev/null; 
   fi
 fi
 
+# Local mode: Claude Code's telemetry to the daemon (hooks/otlp-settings)
+# needs the clued CA in the one extra CA file Node reads. When the user's
+# own NODE_EXTRA_CA_CERTS was kept and lacks it, the export fails its
+# handshake (nothing leaks, nothing arrives): say so until it is added.
+SETTINGS_FILE="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}/settings.json"
+CLUED_CA="${HOME}/.claude/plugins/data/clued/otlp-tls/ca.pem"
+if [[ -z "$SERVER_URL" && -f "$SETTINGS_FILE" && -f "$CLUED_CA" ]] && command -v jq &>/dev/null \
+  && jq -e '(.env // {}) | [.OTEL_EXPORTER_OTLP_CERTIFICATE, .OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE]
+      | any(. != null and (tostring | gsub("\\\\"; "/") | ascii_downcase | endswith("/.claude/plugins/data/clued/otlp-tls/ca.pem")))' "$SETTINGS_FILE" &>/dev/null; then
+  extra=$(jq -r '.env.NODE_EXTRA_CA_CERTS // empty' "$SETTINGS_FILE" 2>/dev/null)
+  extra="${extra:-${NODE_EXTRA_CA_CERTS:-}}"
+  norm=$(printf '%s' "$extra" | tr '\\' '/' | tr '[:upper:]' '[:lower:]')
+  if [[ -n "$extra" && "$norm" != *"/.claude/plugins/data/clued/otlp-tls/ca.pem" ]]; then
+    ca_body=$(grep -v -- '-----' "$CLUED_CA" | tr -d '\r\n')
+    bundle=$(tr -d '\r\n' < "$extra" 2>/dev/null)
+    if [[ -n "$ca_body" && "$bundle" != *"$ca_body"* ]]; then
+      problems+=("clued: Claude Code's telemetry to the daemon is not sent: NODE_EXTRA_CA_CERTS names ${extra}, which lacks the clued CA (Claude Code reads one extra CA file). Add it with: cat \"${CLUED_CA}\" >> \"${extra}\" (or run /clued-setup and turn the telemetry off)")
+    fi
+  fi
+fi
+
 if (( ${#problems[@]} > 0 )); then
   # A hook may print a single JSON object, so every problem goes into one message.
   joined=""

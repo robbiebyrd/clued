@@ -99,6 +99,13 @@ echo "launchd plist removed"
 
 The stdio MCP server is declared by the plugin's `.mcp.json` and goes away with the plugin. Older setups may have left a `"clued"` key under `mcpServers` in `~/.claude/settings.json`; if present, remove it with the Edit tool. If `mcpServers` becomes empty, remove it entirely.
 
+First take Claude Code's telemetry settings that point at the daemon out of `~/.claude/settings.json` (the HTTPS endpoint `/clued-setup` wrote, or an older `http://127.0.0.1:8085` one, and `NODE_EXTRA_CA_CERTS` / `OTEL_EXPORTER_OTLP_CERTIFICATE` when they name clued's CA; values the setup replaced are put back, an `otlp` exporter that is left without an endpoint once clued's endpoint is removed is turned off, and the user's other entries stay), then the receiver's certificate and CA. Do this even when the config is kept, so no setting is left naming a CA file that is gone.
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/hooks/otlp-settings" --off
+rm -rf ~/.claude/plugins/data/clued/otlp-tls
+```
+If `NODE_EXTRA_CA_CERTS` names another file to which the user appended the clued CA (setup told them how), tell them they may remove that certificate from the file.
+
 Then remove the config directory, which also holds `bin/` with the downloaded release binary, and in server mode `catchup/` and `relay.log`. A `mind-palace` installed with `go install` lives in `$(go env GOPATH)/bin` and is not touched:
 ```bash
 rm -rf ~/.claude/plugins/data/clued
@@ -113,7 +120,7 @@ rm -f ~/.claude/plugins/data/clued/relay.log
 echo "catch-up state and relay log removed"
 ```
 
-The non-interactive `hooks/uninstall` does the same: it stops the daemon only in local mode and only when one answers (on its socket, or an older one on its port), removes a socket a dead daemon left (a socket of the user's, never a symlink), stops the server stack when `~/.clued-server/docker-compose.yml` or `down.sh` exists (unless `--keep-server`; `--purge-server` also removes its volume and directory, after `server trust --remove`, printing the commands that still need root and keeping the CA as `~/clued-server-ca.pem` for them), removes the plist only when present, always removes `catchup/`, `codesync/`, `relay.log` and the context cache `context/`, and removes the config directory unless `--keep-config` is given.
+The non-interactive `hooks/uninstall` does the same: it stops the daemon only in local mode and only when one answers (on its socket, or an older one on its port), removes a socket a dead daemon left (a socket of the user's, never a symlink), stops the server stack when `~/.clued-server/docker-compose.yml` or `down.sh` exists (unless `--keep-server`; `--purge-server` also removes its volume and directory, after `server trust --remove`, printing the commands that still need root and keeping the CA as `~/clued-server-ca.pem` for them), removes the plist only when present, always removes `catchup/`, `codesync/`, `relay.log`, the context cache `context/`, the telemetry settings (`otlp-settings --off`) and the OTLP certificate folder `otlp-tls/`, and removes the config directory unless `--keep-config` is given.
 
 ## Step 6 — Remove MongoDB binaries (if confirmed)
 

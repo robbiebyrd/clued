@@ -877,14 +877,35 @@ works too. `http/protobuf` is accepted as well, gzip or not. Against the
 Docker stack's private CA, Claude Code (a Node program) also needs
 `NODE_EXTRA_CA_CERTS=~/.clued-server/tls/ca.pem`: `server trust` puts the
 CA in the system store, which Node does not read by default. In local mode
-the daemon serves the same routes without a token:
-`OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:8085` and no headers. That
-export goes over TCP (Claude Code cannot use the daemon's Unix socket and
-does not authenticate the receiver): while the daemon is down, or another
-process holds port 8085, that process receives it, prompt text and tool
-parameters included when `OTEL_LOG_USER_PROMPTS=1` or
-`OTEL_LOG_TOOL_DETAILS=1` are set. On a machine shared with other users,
-leave those unset (or the export off) in local mode (PROTOCOL.md 7.10).
+the daemon serves the same routes without a token, over HTTPS on its own
+port: `/clued-setup` (or `hooks/otlp-settings --on`) writes
+
+```json
+{
+  "env": {
+    "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+    "OTEL_LOGS_EXPORTER": "otlp",
+    "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
+    "OTEL_EXPORTER_OTLP_ENDPOINT": "https://127.0.0.1:8087",
+    "OTEL_EXPORTER_OTLP_CERTIFICATE": "/home/you/.claude/plugins/data/clued/otlp-tls/ca.pem",
+    "NODE_EXTRA_CA_CERTS": "/home/you/.claude/plugins/data/clued/otlp-tls/ca.pem"
+  }
+}
+```
+
+The export cannot use the daemon's Unix socket, so it goes over TCP, where
+another local user can bind the port while the daemon is down. TLS keeps it
+from them: the certificate is signed by a CA of yours, made by the daemon
+under the owner-only config folder (key `0600`) and name-constrained to
+`localhost`, `127.0.0.1` and `::1`, and Claude Code trusts it through
+`NODE_EXTRA_CA_CERTS` (the variable its `http/json` and `http/protobuf`
+exporters use for a private CA; `OTEL_EXPORTER_OTLP_CERTIFICATE` is what
+its gRPC exporter reads). A process on the port without the key fails the
+handshake and receives nothing. The daemon's plain port (8085) refuses
+OTLP with `403`, and an older `http://127.0.0.1:8085` endpoint in
+`~/.claude/settings.json` is moved to HTTPS at the next session start. If
+`NODE_EXTRA_CA_CERTS` already names another file, it is kept and the clued
+CA has to be appended to it (`otlp-settings` prints the command).
 
 Only events of sessions the server (or daemon) already captured are kept,
 with an allow-list of attributes: prompt text, tool input, error output and

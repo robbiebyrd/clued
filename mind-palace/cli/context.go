@@ -26,6 +26,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 	"github.com/robbiebyrd/clued/mind-palace/session/hostinfo"
 	"github.com/robbiebyrd/clued/mind-palace/session/ingest"
+	"github.com/robbiebyrd/clued/mind-palace/session/otlptls"
 )
 
 // contextState holds the flags of the context group.
@@ -232,7 +233,8 @@ exit 0; failures print a sentinel (yes/no, none, 0, unknown, not a git repo,
 			return session.EncodeProjectPath(filepath.ToSlash(a.contextRoot()))
 		}),
 		a.probe("daemon-status", "Is the clued daemon answering on its socket, and is its TCP port served? (healthy/not running)", 0, func(ctx context.Context, args []string) string {
-			return daemonStatus(ctx, a.sessionConfig().DaemonEndpoint())
+			cfg := a.sessionConfig()
+			return daemonStatus(ctx, cfg.DaemonEndpoint(), cfg.OTLPPort)
 		}),
 		a.probe("session", "The most recent captured session for the project directory, with its top commands", 0, func(ctx context.Context, args []string) string {
 			cfg := a.sessionConfig()
@@ -401,26 +403,36 @@ func (a *App) primeCmd() *cobra.Command {
 
 // daemonStatus is the daemon-status probe's line: healthy or not running,
 // with where it was asked (the socket; the port on Windows) and, from a
-// daemon on its socket, whether its TCP port is served (another process
-// may hold it: capture goes on, OTLP and the editors' event routes not).
-func daemonStatus(ctx context.Context, ep daemonsock.Endpoint) string {
-	ok, tcp := ep.Health(ctx)
+// daemon that says so, whether its TCP port is served (another process may
+// hold it: capture goes on, the editors' event routes not) and whether its
+// OTLP receiver (Claude Code's telemetry, HTTPS on otlpPort) is.
+func daemonStatus(ctx context.Context, ep daemonsock.Endpoint, otlpPort int) string {
+	st := ep.Status(ctx)
+	var otlp string
+	switch st.OTLP {
+	case daemonsock.TCPListening:
+		otlp = "; OTLP " + otlptls.Endpoint(otlpPort)
+	case daemonsock.TCPUnavailable:
+		otlp = fmt.Sprintf("; OTLP port %d unavailable, held by another process: Claude Code's telemetry is off (the process cannot read it)", otlpPort)
+	case daemonsock.OTLPOff:
+		otlp = "; OTLP off: its certificate could not be made ready (see the daemon log)"
+	}
 	if ep.TCP() {
-		if ok {
-			return fmt.Sprintf("healthy (port %d)", ep.Port)
+		if st.OK {
+			return fmt.Sprintf("healthy (port %d%s)", ep.Port, otlp)
 		}
 		return fmt.Sprintf("not running (port %d)", ep.Port)
 	}
-	if !ok {
+	if !st.OK {
 		return fmt.Sprintf("not running (socket %s)", ep.Socket)
 	}
-	switch tcp {
+	switch st.TCP {
 	case daemonsock.TCPUnavailable:
-		return fmt.Sprintf("healthy (socket %s; port %d unavailable, held by another process: OTLP and the editors' live events are off)", ep.Socket, ep.Port)
+		return fmt.Sprintf("healthy (socket %s; port %d unavailable, held by another process: the editors' live events are off%s)", ep.Socket, ep.Port, otlp)
 	case daemonsock.TCPListening:
-		return fmt.Sprintf("healthy (socket %s; port %d)", ep.Socket, ep.Port)
+		return fmt.Sprintf("healthy (socket %s; port %d%s)", ep.Socket, ep.Port, otlp)
 	}
-	return fmt.Sprintf("healthy (socket %s)", ep.Socket)
+	return fmt.Sprintf("healthy (socket %s%s)", ep.Socket, otlp)
 }
 
 // PostSnapshot stores a prime report through the daemon when one is

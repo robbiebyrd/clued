@@ -32,6 +32,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/modeltrack"
 	"github.com/robbiebyrd/clued/mind-palace/session/otel"
 	"github.com/robbiebyrd/clued/mind-palace/session/otlp"
+	"github.com/robbiebyrd/clued/mind-palace/session/otlptls"
 	"github.com/robbiebyrd/clued/mind-palace/session/sidecar"
 	"github.com/robbiebyrd/clued/mind-palace/session/tail"
 )
@@ -113,10 +114,26 @@ type Options struct {
 	// bound (shutdownTimeout plus StoreTimeout). A socket that answers is a
 	// running daemon and refuses at once.
 	LockWait time.Duration
-	// TCPRetry is how often Run tries the TCP address again while another
-	// process holds it (with Socket; default 30 s), so OTLP and the event
-	// routes return once it lets go.
+	// TCPRetry is how often Run tries the TCP address (with Socket) or the
+	// OTLP address again while another process holds it (default 30 s), so
+	// OTLP and the event routes return once it lets go.
 	TCPRetry time.Duration
+	// OTLPAddr, when set, is the loopback address of the OTLP receiver:
+	// Claude Code's OTLP/HTTP export (otlp.PathLogs, otlp.PathMetrics)
+	// served over TLS with the certificate under OTLPCertDir
+	// (session/otlptls), which the exporter checks against the clued CA, so
+	// a process that binds the address while the daemon is down cannot
+	// complete the handshake and receives no record. The TCP address then
+	// refuses OTLP (403 naming the HTTPS address, logged at most once an
+	// hour), so a stale plain-HTTP setting fails where it can be seen.
+	// Held by another process, the address is tried again every TCPRetry;
+	// a certificate that cannot be made ready turns the receiver off
+	// (logged); neither stops capture. Empty: OTLP is served on the TCP
+	// address (embedders and tests).
+	OTLPAddr string
+	// OTLPCertDir is the receiver's certificate folder (otlptls.Ensure;
+	// <config dir>/otlp-tls). Required with OTLPAddr.
+	OTLPCertDir string
 }
 
 // Daemon ingests hook events and session files into a session.Store. The
@@ -153,6 +170,12 @@ type Daemon struct {
 	// tcpState is what GET /health reports in daemonsock.TCPHeader once Run
 	// has tried the TCP address; empty before.
 	tcpState atomic.Value // string
+	// otlpState is what GET /health reports in daemonsock.OTLPHeader once
+	// Run has tried the OTLP address (with Options.OTLPAddr); empty before.
+	otlpState atomic.Value // string
+	// plainOTLPWarned is when a plain-HTTP OTLP export was last logged
+	// (Unix nanoseconds).
+	plainOTLPWarned atomic.Int64
 }
 
 // New builds a Daemon. With Options.Events it makes the event token file
@@ -207,10 +230,11 @@ func New(opts Options) *Daemon {
 	return d
 }
 
-// Handler serves the daemon's TCP address: GET /health and Claude Code's
-// OTLP/HTTP logs and metrics at otlp.PathLogs and otlp.PathMetrics
-// (OTEL_EXPORTER_OTLP_ENDPOINT http://127.0.0.1:<port>), stored for the
-// sessions the daemon captured. With Options.Events it also serves the
+// Handler serves the daemon's TCP address: GET /health and, without
+// Options.OTLPAddr, Claude Code's OTLP/HTTP logs and metrics at
+// otlp.PathLogs and otlp.PathMetrics, stored for the sessions the daemon
+// captured (with it they answer 403: OTLPHandler serves them over TLS).
+// With Options.Events it also serves the
 // event routes (PathWS, PathEvents, PathTicket) to loopback clients; they
 // have their own Origin rule, and every other route refuses any request
 // carrying an Origin. POST /event and POST PathPublish (with
@@ -227,13 +251,51 @@ func (d *Daemon) Handler() http.Handler { return d.handler(false) }
 // every other route are 404.
 func (d *Daemon) SocketHandler() http.Handler { return d.handler(true) }
 
-func (d *Daemon) handler(socket bool) http.Handler {
+// OTLPHandler serves the OTLP receiver (Options.OTLPAddr, over TLS):
+// Claude Code's OTLP/HTTP logs and metrics at otlp.PathLogs and
+// otlp.PathMetrics, stored for the sessions the daemon captured under its
+// account. A request carrying an Origin (a browser) is refused; every
+// other route is 404.
+func (d *Daemon) OTLPHandler() http.Handler {
+	telemetry := d.telemetry()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Header.Get("Origin") != "":
+			w.WriteHeader(http.StatusForbidden)
+		case isOTLPPath(r.URL.Path):
+			telemetry.ServeHTTP(w, r)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+}
+
+func isOTLPPath(p string) bool { return p == otlp.PathLogs || p == otlp.PathMetrics }
+
+// telemetry is the OTLP handler storing under the daemon's account.
+func (d *Daemon) telemetry() http.Handler {
 	accountID := d.opts.AccountID
-	telemetry := otlp.Handler(otlp.Options{
+	return otlp.Handler(otlp.Options{
 		Store:   d.opts.Store,
 		Logger:  d.log,
 		Account: func(*http.Request) (string, bool) { return accountID, true },
 	})
+}
+
+// refusePlainOTLP answers an OTLP export that came to the plain TCP
+// address while the receiver is served over TLS: 403 naming the HTTPS
+// address, and a warning at most once an hour.
+func (d *Daemon) refusePlainOTLP(w http.ResponseWriter) {
+	receiver := "https://" + d.opts.OTLPAddr
+	now, last := d.now().UnixNano(), d.plainOTLPWarned.Load()
+	if (last == 0 || now-last >= int64(time.Hour)) && d.plainOTLPWarned.CompareAndSwap(last, now) {
+		d.log.Warn("refused an OTLP export over plain HTTP: Claude Code's telemetry is taken over HTTPS only; its OTEL_EXPORTER_OTLP_ENDPOINT is stale (run /clued-setup again, or hooks/otlp-settings --on)", "receiver", receiver)
+	}
+	httpapi.WriteError(w, http.StatusForbidden, "forbidden", "the daemon takes Claude Code's OTLP export over HTTPS only, at "+receiver+" trusting the clued CA: run /clued-setup again")
+}
+
+func (d *Daemon) handler(socket bool) http.Handler {
+	telemetry := d.telemetry()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if d.events != nil && isEventPath(r.URL.Path) {
 			d.events.serve(w, r, socket)
@@ -250,6 +312,9 @@ func (d *Daemon) handler(socket bool) http.Handler {
 			if state, _ := d.tcpState.Load().(string); state != "" {
 				w.Header().Set(daemonsock.TCPHeader, state)
 			}
+			if state, _ := d.otlpState.Load().(string); state != "" {
+				w.Header().Set(daemonsock.OTLPHeader, state)
+			}
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte("ok"))
 		case capture && !socket && d.opts.Socket != "":
@@ -258,7 +323,9 @@ func (d *Daemon) handler(socket bool) http.Handler {
 			d.handleEvent(w, r)
 		case r.URL.Path == PathPublish && d.events != nil:
 			d.handlePublish(w, r, socket)
-		case !socket && (r.URL.Path == otlp.PathLogs || r.URL.Path == otlp.PathMetrics):
+		case !socket && isOTLPPath(r.URL.Path) && d.opts.OTLPAddr != "":
+			d.refusePlainOTLP(w)
+		case !socket && isOTLPPath(r.URL.Path):
 			telemetry.ServeHTTP(w, r)
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -489,13 +556,13 @@ func (d *Daemon) tailTranscript(sessionID, path string) (stop func()) {
 	}, d.opts.Tail)
 }
 
-// retryTCP tries the TCP address again every Options.TCPRetry until it
-// binds or ctx ends; once bound it reports TCPListening on GET /health, logs
-// it (failed tries are not logged: the warning Run gave stands for them)
-// and serves srv there, sending Serve's result to serveErr. A bind that
-// races Run's shutdown is harmless: Serve on a shut-down server closes the
-// listener and returns http.ErrServerClosed.
-func (d *Daemon) retryTCP(ctx context.Context, addr string, srv *http.Server, serveErr chan<- error) {
+// retryListen tries addr again every Options.TCPRetry until it binds or
+// ctx ends; once bound it stores TCPListening in state (reported on GET
+// /health), logs back (failed tries are not logged: the warning Run gave
+// stands for them) and serves there, sending serve's result to serveErr.
+// A bind that races Run's shutdown is harmless: Serve on a shut-down
+// server closes the listener and returns http.ErrServerClosed.
+func (d *Daemon) retryListen(ctx context.Context, addr string, state *atomic.Value, back string, serve func(net.Listener) error, serveErr chan<- error) {
 	ticker := time.NewTicker(d.opts.TCPRetry)
 	defer ticker.Stop()
 	for {
@@ -508,11 +575,33 @@ func (d *Daemon) retryTCP(ctx context.Context, addr string, srv *http.Server, se
 		if err != nil {
 			continue
 		}
-		d.tcpState.Store(daemonsock.TCPListening)
-		d.log.Info("the daemon's TCP address is listening again: Claude Code's OTLP export and the editors' event routes are back", "addr", addr)
-		serveErr <- srv.Serve(ln)
+		state.Store(daemonsock.TCPListening)
+		d.log.Info(back, "addr", addr)
+		serveErr <- serve(ln)
 		return
 	}
+}
+
+// openOTLP makes the OTLP receiver ready (Options.OTLPAddr): its
+// certificate, then its address. It returns the certificate source (nil
+// when the receiver is off) and the listener (nil when another process
+// holds the address: the caller retries), and records the state for GET
+// /health. Neither failure is an error: capture goes on.
+func (d *Daemon) openOTLP() (*otlptls.Source, net.Listener) {
+	src, err := otlptls.NewSource(d.opts.OTLPCertDir, d.now)
+	if err != nil {
+		d.otlpState.Store(daemonsock.OTLPOff)
+		d.log.Error("Claude Code's OTLP receiver is off: its certificate could not be made ready", "dir", d.opts.OTLPCertDir, "err", err)
+		return nil, nil
+	}
+	ln, err := net.Listen("tcp", d.opts.OTLPAddr)
+	if err != nil {
+		d.otlpState.Store(daemonsock.TCPUnavailable)
+		d.log.Warn("the daemon's OTLP receiver address is not available (another process may hold it; it cannot read Claude Code's export without the clued key): Claude Code's OTLP export is off until it is free (tried again periodically)", "addr", d.opts.OTLPAddr, "retry", d.opts.TCPRetry, "err", err)
+		return src, nil
+	}
+	d.otlpState.Store(daemonsock.TCPListening)
+	return src, ln
 }
 
 // shutdown stops every tailer, watcher and background goroutine. It is idempotent.
@@ -579,6 +668,11 @@ func (d *Daemon) Run(ctx context.Context, addr string) error {
 	default:
 		return err
 	}
+	var otlpSrc *otlptls.Source
+	var otlpLn net.Listener
+	if d.opts.OTLPAddr != "" {
+		otlpSrc, otlpLn = d.openOTLP()
+	}
 	// Listening first (the lock, or the port without a socket) means a
 	// second daemon never replays the WAL the first owns.
 	d.flushWAL(ctx)
@@ -616,15 +710,34 @@ func (d *Daemon) Run(ctx context.Context, addr string) error {
 		// wait for them (it does not track the hijacked WebSockets at all).
 		srv.RegisterOnShutdown(d.events.end)
 	}
-	serveErr := make(chan error, 2)
+	serveErr := make(chan error, 3)
 	if ln != nil {
 		go func() { serveErr <- srv.Serve(ln) }()
 	} else if sockLn != nil {
 		loops.Add(1)
 		go func() {
 			defer loops.Done()
-			d.retryTCP(ctx, addr, srv, serveErr)
+			d.retryListen(ctx, addr, &d.tcpState, "the daemon's TCP address is listening again: the editors' event routes are back", srv.Serve, serveErr)
 		}()
+	}
+	var otlpSrv *http.Server
+	if otlpSrc != nil {
+		otlpSrv = &http.Server{
+			Handler: d.OTLPHandler(), TLSConfig: otlpSrc.TLSConfig(), ReadHeaderTimeout: readHeaderTimeout,
+			// Failed handshakes (a client that does not trust the clued
+			// CA) are not worth the daemon log.
+			ErrorLog: slog.NewLogLogger(d.log.Handler(), slog.LevelDebug),
+		}
+		serveTLS := func(l net.Listener) error { return otlpSrv.ServeTLS(l, "", "") }
+		if otlpLn != nil {
+			go func() { serveErr <- serveTLS(otlpLn) }()
+		} else {
+			loops.Add(1)
+			go func() {
+				defer loops.Done()
+				d.retryListen(ctx, d.opts.OTLPAddr, &d.otlpState, "the daemon's OTLP receiver is listening again: Claude Code's OTLP export is back", serveTLS, serveErr)
+			}()
+		}
 	}
 	var sockSrv *http.Server
 	if sockLn != nil {
@@ -650,6 +763,11 @@ func (d *Daemon) Run(ctx context.Context, addr string) error {
 	}
 	if err := srv.Shutdown(shutCtx); err != nil && result == nil {
 		result = err
+	}
+	if otlpSrv != nil {
+		if err := otlpSrv.Shutdown(shutCtx); err != nil && result == nil {
+			result = err
+		}
 	}
 	d.shutdown()
 	loops.Wait()

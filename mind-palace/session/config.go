@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
+	"github.com/robbiebyrd/clued/mind-palace/session/otlptls"
 )
 
 // Config is the capture configuration. The JSON names match the config file
@@ -32,6 +33,15 @@ type Config struct {
 	// always empty on Windows, where the daemon's TCP port is used
 	// (daemonsock.Supported).
 	SocketPath string `json:"socketPath,omitempty"`
+	// OTLPPort is the daemon's HTTPS port on 127.0.0.1 for Claude Code's
+	// OpenTelemetry export (otlpPort, CLUED_OTLP_PORT; 8087 by default):
+	// the export cannot use the socket, so it goes over TLS with the
+	// certificate under OTLPCertDir, and the exporter refuses whoever else
+	// binds the port (session/otlptls).
+	OTLPPort int `json:"otlpPort"`
+	// OTLPCertDir is the folder of that certificate and its CA
+	// (<config dir>/otlp-tls); not read from the file.
+	OTLPCertDir string `json:"-"`
 
 	// ServerURL switches the plugin into remote mode: when set, sessions,
 	// plans and stories are sent to a clued server over HTTPS instead of a
@@ -236,6 +246,7 @@ func defaultConfig() Config {
 		MongoURL:            "mongodb://localhost:27018",
 		DBName:              "claude_sessions",
 		Port:                8085,
+		OTLPPort:            otlptls.DefaultPort,
 		ProjectsDir:         filepath.Join(h, ".claude", "projects"),
 		FileHistoryDir:      filepath.Join(h, ".claude", "file-history"),
 		DisabledEnrichers:   []string{},
@@ -286,6 +297,25 @@ func LoadConfig(path string) Config {
 		if port, err := strconv.Atoi(v); err == nil {
 			cfg.Port = port
 		}
+	}
+	if v := os.Getenv("CLUED_OTLP_PORT"); v != "" {
+		if port, err := strconv.Atoi(v); err == nil {
+			cfg.OTLPPort = port
+		}
+	}
+	if cfg.OTLPPort <= 0 || cfg.OTLPPort > 65535 {
+		cfg.OTLPPort = otlptls.DefaultPort
+	}
+	if cfg.OTLPPort == cfg.Port {
+		// The receiver on the plain port would retry its own address
+		// forever: it takes the default, or the next port when the plain
+		// port is the default.
+		want := otlptls.DefaultPort
+		if cfg.Port == want {
+			want++
+		}
+		log.Printf("clued: otlpPort %d is the daemon's port; the OTLP receiver uses %d", cfg.OTLPPort, want)
+		cfg.OTLPPort = want
 	}
 	if v := os.Getenv("CLUED_STATUS_LINE"); v != "" {
 		if b, err := strconv.ParseBool(v); err == nil {
@@ -348,6 +378,10 @@ func LoadConfig(path string) Config {
 
 	cfg.WalPath = filepath.Join(filepath.Dir(path), "events.wal")
 	cfg.TokenCache = filepath.Join(filepath.Dir(path), "server-token.json")
+	cfg.OTLPCertDir = otlptls.Dir(path)
+	if abs, err := filepath.Abs(cfg.OTLPCertDir); err == nil {
+		cfg.OTLPCertDir = abs
+	}
 	setFromEnv(&cfg.WalPath, "CLUED_WAL_PATH")
 	setFromEnv(&cfg.SocketPath, "CLUED_SOCKET_PATH")
 	cfg.SocketPath = socketPath(cfg.SocketPath, path)
@@ -376,6 +410,10 @@ func socketPath(configured, configPath string) string {
 	}
 	return filepath.Clean(p)
 }
+
+// OTLPEndpoint is the daemon's OTLP receiver for Claude Code's
+// OTEL_EXPORTER_OTLP_ENDPOINT: https://127.0.0.1:<OTLPPort>.
+func (c Config) OTLPEndpoint() string { return otlptls.Endpoint(c.OTLPPort) }
 
 // DaemonEndpoint is where local clients reach the daemon: its socket, or
 // (Windows) its TCP port.

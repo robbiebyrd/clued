@@ -31,6 +31,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/memory"
 	"github.com/robbiebyrd/clued/mind-palace/session/mongosession"
 	"github.com/robbiebyrd/clued/mind-palace/session/otel"
+	"github.com/robbiebyrd/clued/mind-palace/session/otlptls"
 	"github.com/robbiebyrd/clued/mind-palace/session/query"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/remotesession"
@@ -214,7 +215,7 @@ func (a *App) sessionCmd() *cobra.Command {
 	c.AddCommand(
 		a.sessionFindCmd(), a.sessionSearchCommandsCmd(), a.sessionSearchCmd(), a.sessionUsageCmd(), a.sessionForgetCmd(), a.sessionExportCmd(), a.sessionImportCmd(), a.sessionOTelExportCmd(), a.sessionContextCmd(), a.sessionFullCmd(),
 		a.sessionTranscriptCmd(), a.sessionRestoreCmd(), a.sessionBackfillCmd(),
-		a.sessionDaemonCmd(), a.sessionMCPCmd(), a.sessionWhoamiCmd(),
+		a.sessionDaemonCmd(), a.sessionMCPCmd(), a.sessionWhoamiCmd(), a.sessionOTLPEnvCmd(),
 		a.sessionSearchMemoryCmd(), a.sessionLimitsCmd(), a.sessionActivitiesCmd(), a.sessionReportCmd(), a.sessionDigestCmd(), a.sessionMemoryCmd(), a.sessionMemoryIngestCmd(),
 		a.sessionLoginCmd(), a.sessionLogoutCmd(), a.sessionConfigPullCmd(), a.sessionCodeSyncCmd(),
 	)
@@ -856,6 +857,10 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 				Events:          hub,
 				EventsTokenPath: eventsTokenPath(cfg),
 				Socket:          cfg.SocketPath,
+				// Claude Code's telemetry comes over HTTPS on its own
+				// port, never to the plain one (session/otlptls).
+				OTLPAddr:    fmt.Sprintf("127.0.0.1:%d", cfg.OTLPPort),
+				OTLPCertDir: cfg.OTLPCertDir,
 				// The default config folder is clued's own: the daemon may
 				// make it owner-only for the socket. A --config folder, like
 				// any other, is the user's and must be owner-only already.
@@ -863,9 +868,9 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 			})
 			// daemon.Run does not report the address it bound, so the configured one is printed.
 			if cfg.SocketPath != "" {
-				fmt.Fprintf(a.Stderr, "clued daemon listening on http://%s and on %s (capture)\n", addr, cfg.SocketPath)
+				fmt.Fprintf(a.Stderr, "clued daemon listening on http://%s and on %s (capture); OTLP on %s\n", addr, cfg.SocketPath, cfg.OTLPEndpoint())
 			} else {
-				fmt.Fprintf(a.Stderr, "clued daemon listening on http://%s\n", addr)
+				fmt.Fprintf(a.Stderr, "clued daemon listening on http://%s; OTLP on %s\n", addr, cfg.OTLPEndpoint())
 			}
 			err = d.Run(ctx, addr)
 			switch {
@@ -885,6 +890,35 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 	}
 	c.Flags().StringVar(&addr, "addr", "", "listen address (default 127.0.0.1:<port from the clued config>)")
 	return c
+}
+
+func (a *App) sessionOTLPEnvCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "otlp-env",
+		Short: "Make the daemon's OTLP receiver certificate ready and print the environment that points Claude Code's telemetry at it",
+		Long: `Creates (or keeps) the per-user CA and the receiver's certificate under
+<config dir>/otlp-tls (a 0700 folder; keys 0600; renewed 30 days before
+they end) and prints the receiver's endpoint (https://127.0.0.1:<otlpPort>),
+the CA file, and the env block for Claude Code's settings:
+CLAUDE_CODE_ENABLE_TELEMETRY, OTEL_LOGS_EXPORTER, OTEL_EXPORTER_OTLP_PROTOCOL,
+OTEL_EXPORTER_OTLP_ENDPOINT, and the CA as NODE_EXTRA_CA_CERTS (what Claude
+Code's HTTP exporter trusts) and OTEL_EXPORTER_OTLP_CERTIFICATE.
+hooks/otlp-settings --on (what /clued-setup runs) writes it into settings.json.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cfg := a.sessionConfig()
+			b, err := otlptls.Ensure(cfg.OTLPCertDir, time.Now())
+			if err != nil {
+				return a.sessionFail(err)
+			}
+			ca := otlptls.CAPath(cfg.OTLPCertDir)
+			a.print(a.Stdout, map[string]any{"ok": true, "result": map[string]any{
+				"endpoint": cfg.OTLPEndpoint(), "ca": ca, "cert_dir": cfg.OTLPCertDir,
+				"expires": b.Leaf.NotAfter.UTC(), "env": otlptls.Env(cfg.OTLPEndpoint(), ca),
+			}})
+			return nil
+		},
+	}
 }
 
 // defaultConfigFolder is the default config file's folder, absolute, when
