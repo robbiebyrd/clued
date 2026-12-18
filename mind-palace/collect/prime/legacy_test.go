@@ -120,7 +120,9 @@ func (c *legacyCollector) env(ctx context.Context, root string) string {
 		origin, branch = c.Git.Origin(ctx), c.Git.Branch(ctx)
 	}
 	lines = append(lines, "git_origin: "+legacyOrNone(origin), "git_branch: "+legacyOrNone(branch))
-	if c.AccountID != nil {
+	if p, ok := ctxsource.ServerPrincipal(ctx, c.Server); ok && p.AccountID != "" {
+		lines = append(lines, "account_id: "+p.AccountID)
+	} else if c.AccountID != nil {
 		lines = append(lines, "account_id: "+legacyOrNone(c.AccountID()))
 	}
 	if c.Host != nil {
@@ -134,10 +136,22 @@ func (c *legacyCollector) clued(ctx context.Context) string {
 	switch {
 	case c.Server != nil:
 		state := "unreachable"
-		if ctxsource.ServerHealthy(ctx, c.Server) {
+		p, ok := ctxsource.ServerPrincipal(ctx, c.Server)
+		if ok {
 			state = "healthy"
 		}
-		lines = append(lines, fmt.Sprintf("server: %s (%s)", state, c.Server.BaseURL()))
+		line := fmt.Sprintf("server: %s (%s)", state, c.Server.BaseURL())
+		var who []string
+		if p.Name != "" {
+			who = append(who, "token "+p.Name)
+		}
+		if p.AccountID != "" {
+			who = append(who, "account "+p.AccountID)
+		}
+		if len(who) > 0 {
+			line += " " + strings.Join(who, ", ")
+		}
+		lines = append(lines, line)
 	case c.DaemonPort > 0:
 		state := "not running"
 		if ctxsource.DaemonHealthy(ctx, daemonsock.Endpoint{Socket: c.DaemonSocket, Port: c.DaemonPort}) {

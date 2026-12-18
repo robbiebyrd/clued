@@ -42,6 +42,10 @@ type Clued struct {
 	ConfigPath, Mode, Health, ServerURL string // Mode: "server", "daemon", "none"
 	DaemonPort                          int
 	DisabledEnrichers, EnabledEnrichers []string
+	// Account and Token are what a healthy server said its token is (server
+	// mode): the account writes are stamped with and the token's name, never
+	// the secret. Both are empty otherwise.
+	Account, Token string
 }
 
 // File is one well-known file of the working tree.

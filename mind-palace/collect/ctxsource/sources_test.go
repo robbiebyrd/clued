@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -158,6 +161,44 @@ func TestCluedSource(t *testing.T) {
 	c = collectOne(t, r, "clued").(*ctxdata.Clued)
 	if c.Mode != "server" || c.Health != "unreachable" || c.ServerURL != client.BaseURL() {
 		t.Fatalf("server = %+v", c)
+	}
+}
+
+func TestCluedSourceKeepsThePrincipal(t *testing.T) {
+	serve := func(status int, body string) *httptest.Server {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet || r.URL.Path != WhoamiPath {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, body)
+		}))
+		t.Cleanup(srv.Close)
+		return srv
+	}
+	clued := func(url, token string) *ctxdata.Clued {
+		client, err := remote.New(session.Config{ServerURL: url, ServerToken: token})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return collectOne(t, New(Deps{Root: t.TempDir(), Server: client}, Options{}), "clued").(*ctxdata.Clued)
+	}
+
+	ok := serve(http.StatusOK, `{"ok":true,"result":{"name":"dev","account_id":"acct-1","projects":["*"],"version":"v0"}}`)
+	c := clued(ok.URL, "principal-ok")
+	if c.Mode != "server" || c.Health != "healthy" || c.Token != "dev" || c.Account != "acct-1" {
+		t.Fatalf("healthy server = %+v", c)
+	}
+	if again := clued(ok.URL, "principal-ok"); again.Token != "dev" || again.Account != "acct-1" {
+		t.Fatalf("the remembered principal = %+v", again)
+	}
+
+	denied := serve(http.StatusUnauthorized, `{"ok":false,"error":{"kind":"unauthorized","message":"bad token"}}`)
+	c = clued(denied.URL, "principal-denied")
+	if c.Mode != "server" || c.Health != "unreachable" || c.Token != "" || c.Account != "" {
+		t.Fatalf("rejected token = %+v", c)
 	}
 }
 

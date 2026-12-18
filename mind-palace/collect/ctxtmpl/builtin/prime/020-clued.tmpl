@@ -1,6 +1,6 @@
 {{- section "CLUED"}}
 {{if ne .Clued.State "fresh"}}{{.Clued.Sentinel}}{{else}}config: {{or .Clued.ConfigPath "none"}}
-{{if eq .Clued.Mode "server"}}server: {{.Clued.Health}} ({{.Clued.ServerURL}}){{else if eq .Clued.Mode "daemon"}}daemon: {{.Clued.Health}} (port {{.Clued.DaemonPort}}){{else}}daemon: not configured{{end}}
+{{if eq .Clued.Mode "server"}}server: {{.Clued.Health}} ({{.Clued.ServerURL}}){{if .Clued.Token}} token {{.Clued.Token}}{{end}}{{if and .Clued.Token .Clued.Account}},{{end}}{{if .Clued.Account}} account {{.Clued.Account}}{{end}}{{else if eq .Clued.Mode "daemon"}}daemon: {{.Clued.Health}} (port {{.Clued.DaemonPort}}){{else}}daemon: not configured{{end}}
 disabled enrichers: {{if .Clued.DisabledEnrichers}}{{join .Clued.DisabledEnrichers " "}}{{else}}none{{end}}
 enabled enrichers: {{if .Clued.EnabledEnrichers}}{{join .Clued.EnabledEnrichers " "}}{{else}}none{{end}}
 {{- end}}

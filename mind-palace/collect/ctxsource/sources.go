@@ -142,8 +142,8 @@ func cluedSource(d Deps) Source {
 			switch {
 			case d.Server != nil:
 				c.Mode, c.ServerURL, c.Health = "server", d.Server.BaseURL(), "unreachable"
-				if ServerHealthy(ctx, d.Server) {
-					c.Health = "healthy"
+				if p, ok := ServerPrincipal(ctx, d.Server); ok {
+					c.Health, c.Account, c.Token = "healthy", p.AccountID, p.Name
 				}
 			case d.DaemonPort > 0:
 				c.Mode, c.DaemonPort, c.Health = "daemon", d.DaemonPort, "not running"

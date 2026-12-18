@@ -137,7 +137,7 @@ you say anything about them:
 | Source | Fields |
 |---|---|
 | `.Env` | `Cwd`, `ProjectPath` (the `~/.claude/projects` name), `AccountID`, `Host`, `HasAccount`, `HasHost` |
-| `.Clued` | `ConfigPath`, `Mode` (`server`, `daemon`, `none`), `Health` (`healthy`, `unreachable` for a server, `not running` for the daemon), `ServerURL`, `DaemonPort`, `DisabledEnrichers`, `EnabledEnrichers` |
+| `.Clued` | `ConfigPath`, `Mode` (`server`, `daemon`, `none`), `Health` (`healthy`, `unreachable` for a server, `not running` for the daemon), `ServerURL`, `DaemonPort`, `DisabledEnrichers`, `EnabledEnrichers`, `Account` and `Token` (server mode, when the server answered: the account writes are stamped with and the token's name, never the secret) |
 | `.Files` | `Items` (one per key document, present or not), `PlanFiles`, `StoryFiles` (file counts) |
 | `.Git` | `Branch` (empty on a detached HEAD), `DefaultBranch`, `Origin`, `BaseLog` (last 15 commits of the default branch), `HeadLog` (last 10 of HEAD), `DiffStat` (committed changes against the default branch) |
 | `.Worktree` | `Clean`, `Changed` (paths `git status` reports) |

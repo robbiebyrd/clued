@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -767,4 +770,66 @@ func TestCollectChosenLoadFailureKeepsTheWholeBudget(t *testing.T) {
 	if log := sectionMap(t, got.Result.Report)["LOG:HEAD"]; !strings.HasSuffix(log, " first") {
 		t.Errorf("LOG:HEAD = %q", log)
 	}
+}
+
+// sectionBody is the body of the named section of a report ("" when absent).
+func sectionBody(r collect.Report, name string) string {
+	for _, s := range r.Sections {
+		if s.Name == name {
+			return s.Body
+		}
+	}
+	return ""
+}
+
+func TestServerModeShowsTheTokenAndAccount(t *testing.T) {
+	requireGit(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/whoami" || r.Header.Get("Authorization") != "Bearer render-principal" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true,"result":{"name":"dev","account_id":"acct-1","projects":["*"],"version":"v0"}}`)
+	}))
+	t.Cleanup(srv.Close)
+	report := func(t *testing.T, url, token string) collect.Report {
+		t.Helper()
+		c := collector(t, repo(t))
+		c.AccountID = func() string { return "unknown" }
+		if url != "" {
+			c.Server = client(t, url, token)
+		}
+		return c.Collect(context.Background(), Options{})
+	}
+
+	t.Run("healthy", func(t *testing.T) {
+		r := report(t, srv.URL, "render-principal")
+		if env := sectionBody(r, "ENV"); !strings.Contains(env, "\naccount_id: acct-1\n") {
+			t.Errorf("ENV = %q, want account_id: acct-1", env)
+		}
+		want := "server: healthy (" + srv.URL + ") token dev, account acct-1\n"
+		if cl := sectionBody(r, "CLUED"); !strings.Contains(cl, "\n"+want) {
+			t.Errorf("CLUED = %q, want %q", cl, want)
+		}
+	})
+	t.Run("unreachable", func(t *testing.T) {
+		r := report(t, srv.URL, "render-rejected")
+		if env := sectionBody(r, "ENV"); !strings.Contains(env, "\naccount_id: unknown\n") {
+			t.Errorf("ENV = %q, want account_id: unknown", env)
+		}
+		want := "server: unreachable (" + srv.URL + ")\n"
+		if cl := sectionBody(r, "CLUED"); !strings.Contains(cl, "\n"+want) {
+			t.Errorf("CLUED = %q, want %q", cl, want)
+		}
+	})
+	t.Run("daemon", func(t *testing.T) {
+		r := report(t, "", "")
+		if env := sectionBody(r, "ENV"); !strings.Contains(env, "\naccount_id: unknown\n") {
+			t.Errorf("ENV = %q, want account_id: unknown", env)
+		}
+		if cl := sectionBody(r, "CLUED"); !strings.Contains(cl, "\ndaemon: not running (port 1)\n") {
+			t.Errorf("CLUED = %q", cl)
+		}
+	})
 }
