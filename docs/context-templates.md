@@ -141,7 +141,7 @@ you say anything about them:
 | `.Files` | `Items` (one per key document, present or not), `PlanFiles`, `StoryFiles` (file counts) |
 | `.Git` | `Branch` (empty on a detached HEAD), `DefaultBranch`, `Origin`, `BaseRef` (the base `BaseLog` and `DiffStat` read: `origin/<default>` when that remote-tracking branch exists, else the local `<default>`, else empty), `BaseLog` (last 15 commits of the base), `HeadLog` (last 10 of HEAD), `DiffStat` (committed changes against the base) |
 | `.Worktree` | `Clean`, `Changed` (paths `git status` reports) |
-| `.PR` | The open pull request of the branch: `Number` (0: none), `Title`, `URL`, `PRState`, `Draft` |
+| `.PR` | The open pull request of the branch: `Number` (0: none open), `Title`, `URL`, `PRState`, `Draft`; with none open, the latest merged or closed one: `ClosedNumber` (0: none), `ClosedTitle`, `ClosedState` (`MERGED` or `CLOSED`) |
 | `.Stories` | `Items` (stories that are `pending`, `ready` or `in_progress`) |
 | `.Plans` | `Items` (`in_progress` first, then `ready`), `TopID`, `TopContent` (the whole first plan) |
 | `.Session` | The most recent captured session of the directory, which need not be the caller's: `Found`, `SessionID`, `Model`, `LiveState`, `Hotness`, `StartedAt`, `LastSeen`, `TopCommands` |
@@ -327,7 +327,7 @@ branch: {{if .Git.Branch}}{{.Git.Branch}}{{else if eq .Git.State "fresh"}}(detac
 {{else}}changed files:
 {{range $i, $f := .Worktree.Changed}}{{if lt $i 20}}  {{$f}}
 {{end}}{{end}}{{if gt (len .Worktree.Changed) 20}}  … (more files changed)
-{{end}}{{end}}{{end}}{{if eq .PR.State "fresh"}}pr: {{if .PR.Number}}#{{.PR.Number}} {{.PR.Title}}{{else}}none{{end}}
+{{end}}{{end}}{{end}}{{if eq .PR.State "fresh"}}pr: {{if .PR.Number}}#{{.PR.Number}} {{.PR.Title}}{{else}}none{{if .PR.ClosedNumber}} (#{{.PR.ClosedNumber}} {{if eq .PR.ClosedState "MERGED"}}merged{{else}}closed{{end}}: {{.PR.ClosedTitle}}){{end}}{{end}}
 {{else if eq .PR.State "unavailable"}}pr: unavailable
 {{end}}{{if .Git.HeadLog}}recent commits:
 {{range $i, $c := .Git.HeadLog}}{{if lt $i 5}}  {{$c.SHA}} {{$c.Subject}}

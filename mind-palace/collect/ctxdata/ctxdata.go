@@ -89,7 +89,10 @@ type Worktree struct {
 	Changed []string
 }
 
-// PR is the open pull request of the branch. PRState is the pull request's
+// PR is the pull request of the branch. Number, Title, URL, PRState and
+// Draft are the open one (Number 0: none open). With none open, ClosedNumber,
+// ClosedTitle and ClosedState ("MERGED" or "CLOSED") are the branch's latest
+// merged or closed one (ClosedNumber 0: none). PRState is the pull request's
 // own state; State is the source's.
 type PR struct {
 	Meta
@@ -97,6 +100,9 @@ type PR struct {
 	Title, URL string
 	PRState    string
 	Draft      bool
+
+	ClosedNumber             int // 0 is none, or an open one exists
+	ClosedTitle, ClosedState string
 }
 
 // Stories is the active stories.

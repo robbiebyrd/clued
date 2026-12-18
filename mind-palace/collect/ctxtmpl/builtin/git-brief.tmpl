@@ -8,7 +8,7 @@ branch: {{if .Git.Branch}}{{.Git.Branch}}{{else if eq .Git.State "fresh"}}(detac
 {{else}}changed files:
 {{range $i, $f := .Worktree.Changed}}{{if lt $i 20}}  {{$f}}
 {{end}}{{end}}{{if gt (len .Worktree.Changed) 20}}  … (more files changed)
-{{end}}{{end}}{{end}}{{if eq .PR.State "fresh"}}pr: {{if .PR.Number}}#{{.PR.Number}} {{.PR.Title}}{{else}}none{{end}}
+{{end}}{{end}}{{end}}{{if eq .PR.State "fresh"}}pr: {{if .PR.Number}}#{{.PR.Number}} {{.PR.Title}}{{else}}none{{if .PR.ClosedNumber}} (#{{.PR.ClosedNumber}} {{if eq .PR.ClosedState "MERGED"}}merged{{else}}closed{{end}}: {{.PR.ClosedTitle}}){{end}}{{end}}
 {{else if eq .PR.State "unavailable"}}pr: unavailable
 {{end}}{{if .Git.HeadLog}}recent commits:
 {{range $i, $c := .Git.HeadLog}}{{if lt $i 5}}  {{$c.SHA}} {{$c.Subject}}

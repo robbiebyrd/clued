@@ -320,7 +320,7 @@ func prSource(d Deps) Source {
 			if branch == "" {
 				return disabled(&ctxdata.PR{}, ""), nil
 			}
-			pr, err := d.GH.OpenPR(ctx, branch)
+			pr, err := d.GH.BranchPR(ctx, branch)
 			switch {
 			case errors.Is(err, ghprobe.ErrNotSetUp):
 				return disabled(&ctxdata.PR{}, collect.None), nil

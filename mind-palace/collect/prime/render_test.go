@@ -333,6 +333,49 @@ func TestNoPRSaysNone(t *testing.T) {
 	}
 }
 
+// TestClosedPRFollowsNone: a branch with no open pull request names its
+// latest merged or closed one after "none"; an open one renders as before.
+func TestClosedPRFollowsNone(t *testing.T) {
+	root := repo(t)
+	for name, tc := range map[string]struct{ out, branch, brief string }{
+		"merged": {
+			out:    `[{"number":71,"title":"First try","state":"CLOSED"},{"number":83,"title":"Security alerts","state":"MERGED"}]`,
+			branch: "main (clean)\npr: none (#83 merged: Security alerts)",
+			brief:  "pr: none (#83 merged: Security alerts)\n",
+		},
+		"closed": {
+			out:    `[{"number":71,"title":"First try","state":"CLOSED"}]`,
+			branch: "main (clean)\npr: none (#71 closed: First try)",
+			brief:  "pr: none (#71 closed: First try)\n",
+		},
+		"open": {
+			out:    `[{"number":83,"title":"Old","state":"MERGED"},{"number":90,"title":"New","state":"OPEN"}]`,
+			branch: "main (clean)\npr: #90: New",
+			brief:  "pr: #90 New\n",
+		},
+		"none": {
+			out:    `[]`,
+			branch: "main (clean)\npr: none",
+			brief:  "pr: none\n",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := collector(t, root)
+			c.GH = &ghprobe.Probe{Root: root, Runner: ghRunner{out: tc.out}}
+			if got := sectionMap(t, c.Collect(context.Background(), Options{}))["BRANCH"]; got != tc.branch {
+				t.Errorf("BRANCH = %q, want %q", got, tc.branch)
+			}
+			r, err := c.Render(context.Background(), "git-brief", RenderOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(r.Text, "\n"+tc.brief) {
+				t.Errorf("git-brief = %q, want line %q", r.Text, tc.brief)
+			}
+		})
+	}
+}
+
 // TestBudgetEndPrintsTheSectionFallbacks: a git source the budget cut short
 // prints the fallback of each section it feeds; the others still render.
 func TestBudgetEndPrintsTheSectionFallbacks(t *testing.T) {

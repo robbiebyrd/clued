@@ -5,7 +5,7 @@
 // Allowed is the gate: only nouns and verbs that read state pass, so a probe
 // can never merge, create, delete, log in or open a browser. Everything that
 // goes wrong (gh missing, not authenticated, offline, a disallowed command)
-// maps to a sentinel from package collect; only OpenPR returns an error.
+// maps to a sentinel from package collect; only BranchPR returns an error.
 package ghprobe
 
 import (
@@ -182,7 +182,7 @@ func (p Probe) PRForBranch(ctx context.Context, branch string) string {
 	return "#" + strconv.Itoa(prs[0].Number) + ": " + prs[0].Title
 }
 
-// ErrNotSetUp is returned by OpenPR when gh cannot answer here: gh is not
+// ErrNotSetUp is returned by BranchPR when gh cannot answer here: gh is not
 // installed, is logged out, or the repository has no GitHub remote.
 var ErrNotSetUp = errors.New("gh is not set up")
 
@@ -204,16 +204,19 @@ func notSetUp(err error) bool {
 		strings.Contains(msg, "no git remotes found")
 }
 
-// OpenPR is the first open pull request whose head is branch, or nil with no
-// error when there is none. An empty branch has none. gh missing, logged out
-// or without a GitHub remote is ErrNotSetUp; any other failure is its own
-// error.
-func (p Probe) OpenPR(ctx context.Context, branch string) (*ctxdata.PR, error) {
+// BranchPR is the pull request of branch, or nil with no error when the
+// branch has none. One gh call lists the branch's latest pull requests in
+// every state: the highest-numbered open one fills Number, Title, URL,
+// PRState and Draft; with none open, the highest-numbered merged or closed
+// one fills ClosedNumber, ClosedTitle and ClosedState. An empty branch has
+// none. gh missing, logged out or without a GitHub remote is ErrNotSetUp;
+// any other failure is its own error.
+func (p Probe) BranchPR(ctx context.Context, branch string) (*ctxdata.PR, error) {
 	if branch == "" {
 		return nil, nil
 	}
 	out, err := p.runner().Run(ctx, p.Root, "gh",
-		"pr", "list", "--head", branch, "--state", "open",
+		"pr", "list", "--head", branch, "--state", "all", "--limit", "5",
 		"--json", "number,title,url,state,isDraft")
 	if err != nil {
 		if notSetUp(err) {
@@ -234,6 +237,20 @@ func (p Probe) OpenPR(ctx context.Context, branch string) (*ctxdata.PR, error) {
 	if len(prs) == 0 {
 		return nil, nil
 	}
-	pr := prs[0]
-	return &ctxdata.PR{Number: pr.Number, Title: pr.Title, URL: pr.URL, PRState: pr.State, Draft: pr.IsDraft}, nil
+	// gh's order is not relied on: the highest number is the latest.
+	open, latest := -1, 0
+	for i, pr := range prs {
+		if pr.State == "OPEN" && (open < 0 || pr.Number > prs[open].Number) {
+			open = i
+		}
+		if pr.Number > prs[latest].Number {
+			latest = i
+		}
+	}
+	if open >= 0 {
+		pr := prs[open]
+		return &ctxdata.PR{Number: pr.Number, Title: pr.Title, URL: pr.URL, PRState: pr.State, Draft: pr.IsDraft}, nil
+	}
+	pr := prs[latest]
+	return &ctxdata.PR{ClosedNumber: pr.Number, ClosedTitle: pr.Title, ClosedState: pr.State}, nil
 }
