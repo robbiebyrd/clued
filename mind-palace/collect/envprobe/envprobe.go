@@ -282,12 +282,12 @@ func (p Probe) DetectBuildTool(ctx context.Context) string {
 			label = strings.TrimSuffix(label, " ===") + " (" + proj.dir + "/) ==="
 		}
 		lines = append(lines, label)
-		dir := collect.Resolve(p.Root, proj.dir)
-		if proj.dir == "" {
-			dir = p.Root
-		}
+		// Every version command runs in the root, as before subdirectories
+		// were scanned: a subdirectory's own toolchain pin (go.mod's
+		// toolchain line, rust-toolchain.toml) must not make the probe
+		// fetch or run another toolchain.
 		for _, cmd := range proj.tool.commands {
-			out, err := p.runner().Run(ctx, dir, cmd[0], cmd[1:]...)
+			out, err := p.runner().Run(ctx, p.Root, cmd[0], cmd[1:]...)
 			if err != nil || out == "" {
 				continue
 			}

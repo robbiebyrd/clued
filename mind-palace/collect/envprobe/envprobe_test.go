@@ -35,10 +35,12 @@ func write(t *testing.T, root, name, content string) {
 type scriptedRunner struct {
 	out   map[string]string
 	calls []string
+	dirs  []string
 }
 
 func (r *scriptedRunner) Run(_ context.Context, dir, name string, args ...string) (string, error) {
 	r.calls = append(r.calls, strings.Join(append([]string{name}, args...), " "))
+	r.dirs = append(r.dirs, dir)
 	if s, ok := r.out[name]; ok {
 		return s, nil
 	}
@@ -262,6 +264,13 @@ func TestDetectBuildToolFindsSubdirectoryProjects(t *testing.T) {
 	want := "=== Go Project (api/) ===\ngo version go1.26 linux/amd64\n=== Node Project (web/) ===\nv22\n10\n=== mise (mise.toml) ==="
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+	// A subdirectory's toolchain pin must not choose the toolchain: every
+	// version command runs in the root.
+	for i, dir := range r.dirs {
+		if dir != root {
+			t.Errorf("%s ran in %q, want the root %q", r.calls[i], dir, root)
+		}
 	}
 }
 
