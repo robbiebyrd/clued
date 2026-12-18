@@ -2,10 +2,11 @@
 id: 0023-cnz
 title: 'Open event protocol: CloudEvents over WebSocket, SSE and MCP'
 type: impl
-status: pending
+status: complete
 priority: "2"
 created: "2026-12-17T16:30:09.527Z"
-updated: "2026-12-17T20:20:29.882Z"
+updated: "2026-12-18T00:57:02.007Z"
+completed: "2026-12-18T00:57:02.007Z"
 tags:
   - events
   - protocol
@@ -20,7 +21,7 @@ links:
     - docs/superpowers/specs/2026-12-17-open-event-protocol-design.md
 progress:
   "1":
-    status: pending
+    status: complete
   "1.1":
     status: complete
   "1.2":
@@ -40,7 +41,7 @@ progress:
   "1.9":
     status: complete
   "2":
-    status: pending
+    status: complete
   "2.1":
     status: complete
   "2.2":
@@ -50,7 +51,7 @@ progress:
   "2.4":
     status: complete
   "3":
-    status: pending
+    status: complete
   "3.1":
     status: complete
   "3.2":
@@ -58,7 +59,7 @@ progress:
   "3.3":
     status: complete
   "4":
-    status: pending
+    status: complete
   "4.1":
     status: complete
   "4.2":

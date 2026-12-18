@@ -3,10 +3,12 @@ id: 0179-27x
 title: Claude Code's telemetry reaches only the user's own daemon
 purpose: With the daemon down, no other local user who binds its TCP port receives Claude Code's OpenTelemetry logs.
 type: bugs
-status: ready
+status: complete
 priority: "3"
 created: "2026-12-17T22:20:15.912Z"
-updated: "2026-12-17T22:41:17.215Z"
+updated: "2026-12-18T01:01:22.530Z"
+started: "2026-12-18T01:01:19.164Z"
+completed: "2026-12-18T01:01:22.530Z"
 tags:
   - security
   - daemon
@@ -51,8 +53,10 @@ PROTOCOL.md, README troubleshooting and /clued-setup describe the receiver and i
 
 ## Acceptance Criteria
 
-- [ ] With the daemon down, a process that listens on the daemon's TCP port receives no OTLP export from Claude Code configured by /clued-setup (its TLS handshake fails)
-- [ ] With the daemon up, Claude Code's OTLP logs are still stored and summed by get_session_context
-- [ ] VERIFY: cd mind-palace && go test -race ./...
+- [x] With the daemon down, a process that listens on the daemon's TCP port receives no OTLP export from Claude Code configured by /clued-setup (its TLS handshake fails)
+- [x] With the daemon up, Claude Code's OTLP logs are still stored and summed by get_session_context
+- [x] VERIFY: cd mind-palace && go test -race ./...
 
 ## Work Log
+
+### 2026-12-18T01:01:20.315Z - Merged into feat/open-event-protocol (f3897a4) after six review rounds: the daemon takes /v1/logs only over TLS 1.3 on 127.0.0.1:8087 with a name-constrained CA of the user's; hooks/otlp-settings --on/--off/--keep never leave an otlp exporter without an endpoint (--keep always moves a stale endpoint to HTTPS; --off settles the signals whose clued endpoint it removed). Full gate with MongoDB green (101 packages; one pre-existing time-of-day test on main skipped near UTC midnight, 601ca28). Criteria 1 and 2 are verified by the daemon and plugin tests; not yet in a live Claude Code session. Parked: --keep writes NODE_EXTRA_CA_CERTS into settings, which overrides a shell-only proxy CA.
