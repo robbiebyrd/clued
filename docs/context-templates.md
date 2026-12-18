@@ -48,7 +48,7 @@ Three layers are searched, and the first that has the name wins:
 | Layer | Directory |
 |---|---|
 | `user` | `<config dir>/context-templates/` (`~/.claude/plugins/data/clued/context-templates/` by default) |
-| `built-in` | Inside the binary: `prime`, `git-brief`, `verify`, `work` |
+| `built-in` | Inside the binary: `prime`, `git-brief`, `review-brief`, `verify`, `work` |
 | `repository` | `<project>/.clued/context-templates/` |
 
 A repository can add a template but never replace one: a repository file with
@@ -321,8 +321,8 @@ config key (`CLUED_PRIME_TEMPLATE`), default `prime`, from your own directory
 or the built-ins. If that template is missing, broken, times out or prints
 nothing, the hook prints the built-in report and a line saying why.
 
-`git-brief`, `verify` and `work` are starting points. Copy one into your own
-directory to change it.
+`git-brief`, `review-brief`, `verify` and `work` are starting points. Copy
+one into your own directory to change it.
 
 `git-brief`, the branch, working tree, pull request and recent commits:
 
@@ -424,6 +424,86 @@ What it cannot see:
   test|build|check|clippy`; `make` with no target or test, check, build,
   lint or all; `mvn test|verify|package`; `gradle` and `gradlew` test, build
   or check; `rspec` and `bundle exec rspec|rake`.
+
+`review-brief`, the branch against its base: its commits, the files it
+changed with their line counts, the stories and plans among them, the
+captured sessions that edited those files, the checks, the uncommitted
+files and the pull request. Render it before writing a pull request
+description or reviewing a branch:
+
+```tmpl
+---
+description: "The branch against its base: commits, files, stories and plans, the sessions that wrote it, its checks and pull request"
+maxChars: 6000
+budget: 8s
+sources: [git, changes, touches, verify, worktree, pr]
+---
+branch: {{if .Git.Branch}}{{.Git.Branch}}{{else if eq .Git.State "fresh"}}(detached HEAD){{else}}unknown{{end}}{{if eq .Changes.State "fresh"}} → {{.Changes.BaseRef}} (merge base {{.Changes.MergeBase}}{{with clock .Changes.MergeBaseTime}}, {{.}}{{end}}){{else if .Changes.Sentinel}} {{.Changes.Sentinel}}{{end}}
+{{if eq .Changes.State "fresh"}}{{$c := .Changes}}{{if $c.Commits}}commits ({{len $c.Commits}}{{if $c.MoreCommits}}+{{end}}):
+{{range $i, $m := $c.Commits}}{{if lt $i 20}}  {{$m.SHA}} {{$m.Subject}}
+{{end}}{{end}}{{if gt (len $c.Commits) 20}}  …
+{{end}}{{else}}commits: none against {{$c.BaseRef}}
+{{end}}{{if $c.Files}}files ({{len $c.Files}}{{if $c.MoreFiles}}+{{end}}, +{{$c.Added}} −{{$c.Removed}}):
+{{range $i, $f := $c.Files}}{{if lt $i 30}}  {{$f.Path}}{{if $f.OldPath}} ← {{$f.OldPath}}{{end}}  {{if $f.Binary}}binary{{else}}+{{$f.Added}} −{{$f.Removed}}{{end}}
+{{end}}{{end}}{{if gt (len $c.Files) 30}}  …
+{{end}}{{end}}{{if $c.Stories}}stories: {{range $i, $s := $c.Stories}}{{if $i}}, {{end}}{{$s.ID}} {{$s.Title}}{{if $s.Status}} [{{$s.Status}}]{{end}}{{end}}
+{{end}}{{if $c.Plans}}plans: {{range $i, $p := $c.Plans}}{{if $i}}, {{end}}{{$p.ID}} {{$p.Title}}{{if $p.Status}} [{{$p.Status}}]{{end}}{{end}}
+{{end}}{{end}}{{if eq .Touches.State "fresh"}}{{if .Touches.Items}}sessions that edited these files:
+{{range .Touches.Items}}{{$a := clock .FirstTouch}}{{$b := clock .LastTouch}}{{$n := len .Files}}  {{trunc 8 .SessionID}}  {{$a}}{{if ne $a $b}}–{{if and (gt (len $a) 5) (eq (len $b) 5)}}today {{end}}{{$b}}{{end}}  {{$n}}{{if ge $n 10}}+{{end}} file{{if ne $n 1}}s{{end}}  +{{.LinesAdded}} −{{.LinesRemoved}}
+{{end}}{{else if and (eq .Changes.State "fresh") .Changes.Files}}sessions that edited these files: none captured
+{{end}}{{end}}{{if eq .Verify.State "fresh"}}{{if .Verify.Runs}}checks:
+{{range .Verify.Runs}}  {{printf "%-7s" .Status}} {{clock .At}}  {{.Command}}{{if .Cd}} (in {{.Cd}}){{end}}{{if and .HasExitCode (ne .ExitCode 0)}} (exit {{.ExitCode}}){{end}}{{if eq .Status "masked"}} — output piped, exit status not its own{{else if eq .Status "unknown"}} — no result captured{{end}}{{if .Stale}} — stale: {{.StaleReason}}{{end}}
+{{end}}{{else}}checks: none in the last {{.Verify.Days}} days
+{{end}}{{end}}{{if eq .Worktree.State "fresh"}}uncommitted: {{if .Worktree.Clean}}none{{else}}{{len .Worktree.Changed}} file{{if ne (len .Worktree.Changed) 1}}s{{end}}{{end}}
+{{end}}{{if eq .PR.State "fresh"}}pr: {{if .PR.Number}}#{{.PR.Number}} {{.PR.Title}}{{if .PR.Draft}} (draft){{end}}{{else}}none{{if .PR.ClosedNumber}} (#{{.PR.ClosedNumber}} {{if eq .PR.ClosedState "MERGED"}}merged{{else}}closed{{end}}: {{.PR.ClosedTitle}}){{end}}{{end}}
+{{end -}}
+```
+
+It prints, for example:
+
+```
+branch: fix/context-report-accuracy → origin/main (merge base 7e0d214, Dec 14 14:58)
+commits (2):
+  ee4c976 ghprobe: a pull request from another owner's fork never fills pr
+  a1b2c3d context: stories the branch touched
+files (3, +89 −22):
+  collect/ghprobe/ghprobe.go  +88 −21
+  b.go ← a.go  +1 −1
+  logo.png  binary
+stories: 0181-abc Fork pull requests [complete], 0182-def a story the store could not read
+plans: 0025-tb2 Implement context report accuracy fixes [complete]
+sessions that edited these files:
+  398e2f1b  09:55–11:40  10+ files  +590 −140
+  aaaabbbb  Dec 14 16:00–today 08:10  1 file  +1 −1
+checks:
+  passed  11:31  go test -race ./...
+uncommitted: 2 files
+pr: #87 Context report accuracy
+```
+
+- At most 20 commits and 30 files are printed, then `…`. The headers count
+  every one the source kept: `commits (50+)` and `files (100+, …)` mean
+  there are more than the 50 commits or 100 files `.Changes` keeps. The
+  line totals always count every changed file.
+- A rename is `new ← old`; a binary file prints `binary` instead of line
+  counts.
+- A story or plan with no `[status]` is one whose status could not be read;
+  `[deleted]` is one the branch removed.
+- Each session is its id's first 8 characters, its first and last edit of
+  the branch's files (`today` marks the end of a span that began on another
+  day), how many of those files it edited (`10+`: `.Touches` keeps ten per
+  session) and the lines its edits of them added and removed. Sessions in
+  other worktrees and clones of the same `origin` count.
+- `checks` is the `verify` report's list, with the same limits, without
+  the names of the files edited since a run (render `verify` for those).
+- Each block is printed only when its source is fresh. An unavailable
+  source is named in the footer; a disabled one (no session store, `pr` on
+  a detached HEAD or without a GitHub remote) drops its block silently. On
+  a detached HEAD or with no base the branch line ends in
+  `[FALLBACK: BRANCH]` and no commits, files, stories or plans are printed;
+  `commits: none against <base>` is a branch with nothing of its own yet.
+- Its budget is 8 seconds, as `touches` and `verify` are store lookups;
+  its cap is 6000 characters, and a longer brief loses its last lines.
 
 ## An example for a repository
 

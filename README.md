@@ -793,7 +793,7 @@ report:
 scripts/clued context render git-brief
 ```
 
-`prime`, `git-brief`, `verify` (each build or test command's last run and whether the code changed since) and `work` are built in. Add your own in
+`prime`, `git-brief`, `review-brief` (the branch against its base: commits, files with line counts, stories and plans, the sessions that edited it, its checks and pull request), `verify` (each build or test command's last run and whether the code changed since) and `work` are built in. Add your own in
 `~/.claude/plugins/data/clued/context-templates/` or a repository's in
 `.clued/context-templates/`; a repository can add templates but replace none.
 `context templates` lists them, and Claude has `render_context` and
