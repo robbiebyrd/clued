@@ -179,6 +179,15 @@ describe('extension', () => {
       ctx.subscriptions.forEach((s) => s.dispose());
     });
 
+    it('the preview tab shows the light icon in light themes and the dark one in dark themes', async () => {
+      const ctx = await start();
+      await stub.commands.get('clued.open')!(row('clued.stories', '0130-9ob'));
+      const icon = stub.panels[0]!.iconPath as { light: { fsPath: string }; dark: { fsPath: string } };
+      expect(icon.light.fsPath).toBe('/ext/media/tab-light.png');
+      expect(icon.dark.fsPath).toBe('/ext/media/tab-dark.png');
+      ctx.subscriptions.forEach((s) => s.dispose());
+    });
+
     it('a second click reuses the same panel', async () => {
       const ctx = await start();
       await stub.commands.get('clued.open')!(row('clued.stories', '0130-9ob'));

@@ -9,6 +9,8 @@ const panelOf = new WeakMap<object, FakePanel>();
 /** A webview panel that records what the extension does with it. */
 export class FakePanel {
   title: string;
+  /** The tab icon the extension set, if any. */
+  iconPath: unknown = undefined;
   revealed = 0;
   disposed = false;
   private messageListeners: Fn[] = [];
