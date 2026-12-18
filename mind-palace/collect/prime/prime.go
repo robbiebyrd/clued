@@ -61,6 +61,7 @@ type Collector struct {
 	Sessions SessionSource // nil prints "store disabled"
 	Memory   MemorySource  // nil prints "store disabled"
 	Docs     DocSource     // nil prints "no plans dir"
+	Touches  TouchSource   // nil disables the touches source
 
 	Host      func() session.HostInfo // nil omits the host line
 	AccountID func() string           // nil omits the account line
@@ -483,7 +484,7 @@ func (c *Collector) registry(o Options) ctxsource.Registry {
 	d := ctxsource.Deps{
 		Root: c.root(), Home: c.Home,
 		FS: c.FS, Git: c.Git, GH: c.GH, Env: c.Env,
-		Sessions: c.Sessions, Memory: c.Memory, Docs: c.Docs,
+		Sessions: c.Sessions, Memory: c.Memory, Docs: c.Docs, Touches: c.Touches,
 		Host: c.Host, AccountID: c.AccountID,
 		ConfigPath:        c.ConfigPath,
 		DaemonPort:        c.DaemonPort,

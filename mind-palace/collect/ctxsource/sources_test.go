@@ -629,6 +629,7 @@ func TestRules(t *testing.T) {
 		"session":  {"Session", false, 10 * time.Second, true, false},
 		"memory":   {"Memory", false, 5 * time.Minute, true, true},
 		"changes":  {"Changes", true, 0, false, false},
+		"touches":  {"Touches", false, 30 * time.Second, true, false},
 	}
 	if len(r) != len(table) {
 		t.Fatalf("%d sources, want %d", len(r), len(table))
@@ -661,7 +662,7 @@ func TestNewValuesAreOfTheSourceType(t *testing.T) {
 		"env": &ctxdata.Env{}, "clued": &ctxdata.Clued{}, "files": &ctxdata.Files{}, "git": &ctxdata.Git{},
 		"worktree": &ctxdata.Worktree{}, "pr": &ctxdata.PR{}, "stories": &ctxdata.Stories{}, "plans": &ctxdata.Plans{},
 		"session": &ctxdata.Session{}, "memory": &ctxdata.Memory{}, "build": &ctxdata.Build{},
-		"changes": &ctxdata.Changes{},
+		"changes": &ctxdata.Changes{}, "touches": &ctxdata.Touches{},
 	}
 	for name, w := range want {
 		s, _ := r.ByName(name)
@@ -820,8 +821,8 @@ func TestStoreFingerprintsFollowNoStoreAndTheMissingPort(t *testing.T) {
 		v, _ := s.Rule.Fingerprint(context.Background())
 		return v
 	}
-	for _, name := range []string{"session", "memory"} {
-		with := Deps{Sessions: &fakeSessions{}, Memory: &fakeMemory{}}
+	for _, name := range []string{"session", "memory", "touches"} {
+		with := Deps{Sessions: &fakeSessions{}, Memory: &fakeMemory{}, Touches: &fakeTouches{}}
 		if sum(name, with, Options{}) == sum(name, with, Options{NoStore: true}) {
 			t.Errorf("%s: fingerprint ignores NoStore", name)
 		}

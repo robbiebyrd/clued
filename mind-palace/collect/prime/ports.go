@@ -15,6 +15,9 @@ type SessionSnapshot = ctxdata.SessionSnapshot
 // session was captured for cwd.
 type SessionSource = ctxsource.SessionSource
 
+// TouchSource finds the captured sessions that edited a branch's files.
+type TouchSource = ctxsource.TouchSource
+
 // MemoryNote is one record of the MEMORY section.
 type MemoryNote = ctxdata.MemoryNote
 

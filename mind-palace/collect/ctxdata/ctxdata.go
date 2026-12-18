@@ -111,6 +111,25 @@ type Changes struct {
 	Stories, Plans     []DocSummary
 }
 
+// Touch is one captured session that edited files the branch changed:
+// which of those files (repository-relative, at most ten), the lines its
+// edits of them added and removed, and when it first and last touched
+// them.
+type Touch struct {
+	SessionID                string
+	FirstTouch, LastTouch    time.Time
+	Files                    []string
+	LinesAdded, LinesRemoved int
+}
+
+// Touches is the captured sessions, of every worktree of the repository's
+// git origin, that edited the files the branch changed after it left its
+// base: the one that touched them most recently first, at most ten.
+type Touches struct {
+	Meta
+	Items []Touch
+}
+
 // Worktree is the working tree's cleanliness.
 type Worktree struct {
 	Meta

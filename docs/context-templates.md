@@ -141,6 +141,7 @@ you say anything about them:
 | `.Files` | `Items` (one per key document, present or not), `PlanFiles`, `StoryFiles` (file counts) |
 | `.Git` | `Branch` (empty on a detached HEAD), `DefaultBranch`, `Origin`, `BaseRef` (the base `BaseLog` and `DiffStat` read: `origin/<default>` when that remote-tracking branch exists, else the local `<default>`, else empty), `BaseLog` (last 15 commits of the base), `HeadLog` (last 10 of HEAD), `DiffStat` (committed changes against the base) |
 | `.Changes` | What the branch holds against the base `.Git` uses: `BaseRef` (short, as in `.Git`), `MergeBase` (short SHA) and `MergeBaseTime` (its commit time), `Commits` (the branch's own commits, newest first, at most 50; `MoreCommits` when there are others), `Files` (the files changed since the merge base, at most 100; `MoreFiles` when there are others), `Added` and `Removed` (lines over every changed file, not only the listed ones), `Stories` and `Plans` (the stories and plans among the changed files, with their status now; `deleted` when the store no longer has one, and no status when plans and stories cannot be read). Disabled, printing `[FALLBACK: BRANCH]`, outside a repository, on a detached HEAD, or with no base |
+| `.Touches` | `Items`: the captured sessions that edited the files `.Changes` lists, most recent first, at most 10. A changed path (both paths of a rename) matches a captured file that is that path or ends in `/` and that path, in every session of the repository's git origin, so sessions in other worktrees and clones count; only edits after the merge base's commit time count, and only the first 100 changed paths are matched. A session's recorded branch is not used: it is only the branch the session started on. Disabled, printing `store disabled`, with no session store; fresh and empty outside a repository, on a detached HEAD, with no base, no changed files or no `origin` remote |
 | `.Worktree` | `Clean`, `Changed` (paths `git status` reports) |
 | `.PR` | The open pull request of the branch: `Number` (0: none open), `Title`, `URL`, `PRState`, `Draft`; with none open, the latest merged or closed one: `ClosedNumber` (0: none), `ClosedTitle`, `ClosedState` (`MERGED` or `CLOSED`). A pull request from a fork counts only when the fork belongs to the `origin` remote's owner; titles are one line of at most 120 characters |
 | `.Stories` | `Items` (stories that are `pending`, `ready` or `in_progress`) |
@@ -157,6 +158,7 @@ List entries:
 | `.Git.BaseLog`, `.Git.HeadLog`, `.Changes.Commits` | `SHA` (short), `Subject`, `Author`, `Time` |
 | `.Changes.Files` | `Path`, `OldPath` (the old path of a rename, else empty), `Added`, `Removed`, `Binary` (a binary file counts no lines) |
 | `.Stories.Items`, `.Plans.Items`, `.Changes.Stories`, `.Changes.Plans` | `ID`, `Type`, `Status`, `Title` |
+| `.Touches.Items` | `SessionID`, `FirstTouch` and `LastTouch` (its first and last edit of those files), `Files` (the changed paths it edited, repository-relative, at most 10), `LinesAdded`, `LinesRemoved` (its edits of those files) |
 | `.Memory.Items` | `ID`, `Kind`, `Day`, `Time`, `Branch`, `Text`, `Legacy`, `CreatedAt` |
 
 The key documents and the lines of each kept in `Head`: `README.md` 80,
@@ -192,8 +194,8 @@ subjects, captured commands and memory notes, so treat it like them. Deleting
 the `context` directory makes the next render collect everything. Forgetting
 or editing memory, or forgetting sessions, on this machine (`session memory
 forget`, `session memory edit`, `session forget`, `forget_memory`,
-`forget_session`, a replaced pinned note) removes the cached memory and
-session of every project at once; a memory run replacing its own records
+`forget_session`, a replaced pinned note) removes the cached memory,
+session and touches of every project at once; a memory run replacing its own records
 only marks the memory stale. The plugin's uninstall removes the directory.
 
 | Source | A cached value is used while |
@@ -204,6 +206,7 @@ only marks the memory stale. The plugin's uninstall removes the directory.
 | `.Clued` | The config file is unchanged, at most 30 seconds |
 | `.Build` | The build marker files of the root and of each directory one level down, and the root's `mise.toml`, are unchanged, at most 10 minutes |
 | `.Session` | No session or memory deleted on this machine, at most 10 seconds |
+| `.Touches` | No session or memory deleted on this machine, HEAD and the refs unchanged, at most 30 seconds |
 | `.Memory` | No memory write on this machine, at most 5 minutes |
 
 Within a maximum age a change can go unseen:
@@ -211,6 +214,8 @@ Within a maximum age a change can go unseen:
 - **Memory** written from another machine, or by the server, can be up to
   5 minutes old. So can a write that reported an error after it had already
   been stored.
+- **Touches**: an edit captured since the last collection, in this or
+  another worktree, can be up to 30 seconds old.
 - **Toolchain** versions can change with no marker file changing.
 - A file rewritten with the same size within one timestamp tick of the file
   system is not noticed.
