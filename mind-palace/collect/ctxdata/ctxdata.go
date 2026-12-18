@@ -71,10 +71,13 @@ type Commit struct {
 	Time                 time.Time
 }
 
-// Git is the repository's branch state.
+// Git is the repository's branch state. BaseRef is the ref BaseLog and
+// DiffStat read, short: "origin/main" when the remote-tracking default
+// branch exists, else "main" for the local one, else "".
 type Git struct {
 	Meta
 	Branch, DefaultBranch, Origin string // Branch "" is a detached HEAD
+	BaseRef                       string
 	BaseLog, HeadLog              []Commit
 	DiffStat                      string
 }

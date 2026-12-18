@@ -355,7 +355,14 @@ func (p Probe) DiffStatAgainst(ctx context.Context, base string) (string, error)
 // HasBranch reports whether the local branch name exists. A repository
 // without it is false and no error; any other failure is an error.
 func (p Probe) HasBranch(ctx context.Context, name string) (bool, error) {
-	_, err := p.run(ctx, "rev-parse", "--verify", "--quiet", "--end-of-options", "refs/heads/"+name)
+	return p.HasRef(ctx, "refs/heads/"+name)
+}
+
+// HasRef reports whether the full ref name (refs/remotes/origin/main)
+// exists. A repository without it is false and no error; any other
+// failure is an error.
+func (p Probe) HasRef(ctx context.Context, ref string) (bool, error) {
+	_, err := p.run(ctx, "rev-parse", "--verify", "--quiet", "--end-of-options", ref)
 	if err == nil {
 		return true, nil
 	}

@@ -5,7 +5,7 @@
 {{- section "LOG:base"}}
 no default branch
 {{- else}}
-{{- section (print "LOG:" .Git.DefaultBranch)}}
+{{- section (print "LOG:" (or .Git.BaseRef .Git.DefaultBranch))}}
 {{range $i, $c := .Git.BaseLog}}{{if $i}}
 {{end}}{{$c.SHA}} {{$c.Subject}}{{else}}none{{end}}
 {{- end}}

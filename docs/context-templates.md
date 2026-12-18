@@ -139,7 +139,7 @@ you say anything about them:
 | `.Env` | `Cwd`, `ProjectPath` (the `~/.claude/projects` name), `AccountID`, `Host`, `HasAccount`, `HasHost` |
 | `.Clued` | `ConfigPath`, `Mode` (`server`, `daemon`, `none`), `Health` (`healthy`, `unreachable` for a server, `not running` for the daemon), `ServerURL`, `DaemonPort`, `DisabledEnrichers`, `EnabledEnrichers`, `Account` and `Token` (server mode, when the server answered: the account writes are stamped with and the token's name, never the secret) |
 | `.Files` | `Items` (one per key document, present or not), `PlanFiles`, `StoryFiles` (file counts) |
-| `.Git` | `Branch` (empty on a detached HEAD), `DefaultBranch`, `Origin`, `BaseLog` (last 15 commits of the default branch), `HeadLog` (last 10 of HEAD), `DiffStat` (committed changes against the default branch) |
+| `.Git` | `Branch` (empty on a detached HEAD), `DefaultBranch`, `Origin`, `BaseRef` (the base `BaseLog` and `DiffStat` read: `origin/<default>` when that remote-tracking branch exists, else the local `<default>`, else empty), `BaseLog` (last 15 commits of the base), `HeadLog` (last 10 of HEAD), `DiffStat` (committed changes against the base) |
 | `.Worktree` | `Clean`, `Changed` (paths `git status` reports) |
 | `.PR` | The open pull request of the branch: `Number` (0: none), `Title`, `URL`, `PRState`, `Draft` |
 | `.Stories` | `Items` (stories that are `pending`, `ready` or `in_progress`) |

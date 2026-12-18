@@ -139,9 +139,9 @@ A probe called with too few arguments prints `[FALLBACK: <probe> <args>]`.
 2. **CLUED**: the config path, `daemon: healthy|not running (port N)`, the disabled enrichers and the enrichers switched on from config (`none` when empty).
 3. **FILES**: the heads of README.md, SPEC.md, CHANGELOG.md, AGENTS.md and CLAUDE.md (`<name>: no` when absent) and the `docs/plans` and `docs/stories` file counts.
 4. **BRANCH**: `branch (status summary)` and `pr: #number: title` or `none`.
-5. **LOG:<base>**: the last 15 commits of the base branch (the header names the branch; `not a git repo` or `no default branch` otherwise).
+5. **LOG:<base>**: the last 15 commits of the base branch, `origin/<default>` when that remote-tracking branch exists, else the local default branch (the header names it; `not a git repo` or `no default branch` otherwise).
 6. **LOG:HEAD**: the last 10 commits of the checked-out branch.
-7. **DIFF-STAT**: `git diff --stat` against the base branch, or `no diff (on <base>)`.
+7. **DIFF-STAT**: `git diff --stat` against the base branch, or `no diff against <base>`.
 8. **STORIES**: active stories as `id [type/status] title`, one per line.
 9. **PLANS**: active plans in the same form, followed by the first 100 lines of the top plan.
 10. **SESSION**: the last captured session (`session`, `started`, `last seen`, `commands:`), or `none` / `store disabled` / `store unavailable`.

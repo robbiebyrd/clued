@@ -224,6 +224,19 @@ func (c *legacyCollector) inRepo(ctx context.Context) bool {
 	return c.Git != nil && c.Git.StatusSummary(ctx) != ""
 }
 
+// base is the ref the base sections read (story 0181-vhh): the
+// remote-tracking default branch, else the local one. With neither, label
+// is the default branch's name and ref is "".
+func (c *legacyCollector) base(ctx context.Context, name string) (label, ref string) {
+	if ok, _ := c.Git.HasRef(ctx, "refs/remotes/origin/"+name); ok {
+		return "origin/" + name, "refs/remotes/origin/" + name
+	}
+	if ok, _ := c.Git.HasBranch(ctx, name); ok {
+		return name, "refs/heads/" + name
+	}
+	return name, ""
+}
+
 func (c *legacyCollector) baseLog(ctx context.Context) (string, string) {
 	if !c.inRepo(ctx) {
 		return "LOG:base", collect.NotGitRepo
@@ -232,7 +245,11 @@ func (c *legacyCollector) baseLog(ctx context.Context) (string, string) {
 	if base == "" {
 		return "LOG:base", collect.NoDefaultBranch
 	}
-	return "LOG:" + base, legacyOrNone(c.Git.Log(ctx, base, baseLogCount))
+	label, ref := c.base(ctx, base)
+	if ref == "" {
+		return "LOG:" + label, "none"
+	}
+	return "LOG:" + label, legacyOrNone(c.Git.Log(ctx, ref, baseLogCount))
 }
 
 func (c *legacyCollector) headLog(ctx context.Context) string {
@@ -250,10 +267,14 @@ func (c *legacyCollector) diffStat(ctx context.Context) string {
 	if base == "" {
 		return collect.NoDefaultBranch
 	}
-	if stat := c.Git.DiffStat(ctx, base); stat != "" {
+	label, ref := c.base(ctx, base)
+	if ref == "" {
+		return "no diff (on " + base + ")"
+	}
+	if stat := c.Git.DiffStat(ctx, ref); stat != "" {
 		return stat
 	}
-	return "no diff (on " + base + ")"
+	return "no diff against " + label
 }
 
 func legacyDocLine(d DocSummary) string {

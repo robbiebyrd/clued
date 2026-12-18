@@ -234,16 +234,16 @@ func gitSource(d Deps) Source {
 				return fail(err)
 			}
 			if g.DefaultBranch != "" {
-				// A default branch with no local branch (origin/HEAD names
-				// one that was never checked out) has no log and no diff, as
-				// it never had. Every other failure, a timeout included, is
+				// The base is the remote-tracking default branch, which a
+				// lagging local branch cannot inflate into a phantom diff,
+				// else the local one; with neither there is no log and no
+				// diff. A failure to check either, a timeout included, is
 				// an error: nothing may cache an empty answer for it.
-				local, err := d.Git.HasBranch(ctx, g.DefaultBranch)
-				if err != nil {
+				var ref string
+				if ref, g.BaseRef, err = baseRef(ctx, d.Git, g.DefaultBranch); err != nil {
 					return fail(err)
 				}
-				if local {
-					ref := "refs/heads/" + g.DefaultBranch
+				if ref != "" {
 					if g.BaseLog, err = d.Git.Commits(ctx, ref, baseLogCount); err != nil {
 						return fail(err)
 					}
@@ -256,6 +256,25 @@ func gitSource(d Deps) Source {
 		},
 		Sentinel: fallbackSentinel("BRANCH"),
 	}
+}
+
+// baseRef is the ref the base log and diff read for the default branch
+// name, full and short: refs/remotes/origin/<name> when it exists, else
+// refs/heads/<name>, else none ("", "").
+func baseRef(ctx context.Context, git *gitprobe.Probe, name string) (string, string, error) {
+	for _, b := range []struct{ ref, short string }{
+		{"refs/remotes/origin/" + name, "origin/" + name},
+		{"refs/heads/" + name, name},
+	} {
+		ok, err := git.HasRef(ctx, b.ref)
+		if err != nil {
+			return "", "", err
+		}
+		if ok {
+			return b.ref, b.short, nil
+		}
+	}
+	return "", "", nil
 }
 
 func worktreeSource(d Deps) Source {

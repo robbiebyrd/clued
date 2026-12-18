@@ -18,7 +18,7 @@ import (
 )
 
 // Schema is the file format version; a file of another version loads empty.
-const Schema = 1
+const Schema = 2
 
 // Entry is one source's cached result.
 type Entry struct {

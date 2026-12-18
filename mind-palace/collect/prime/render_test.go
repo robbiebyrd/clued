@@ -142,6 +142,19 @@ func TestTemplateMatchesTheOldReport(t *testing.T) {
 			runGit(t, root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
 			return collector(t, root), Options{}
 		}},
+		{"local main lags origin/main", func(t *testing.T) (*Collector, Options) {
+			root := repo(t)
+			runGit(t, root, "checkout", "-q", "-b", "feature")
+			runGit(t, root, "commit", "-q", "--allow-empty", "-m", "second")
+			runGit(t, root, "update-ref", "refs/remotes/origin/main", "HEAD")
+			runGit(t, root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+			return collector(t, root), Options{}
+		}},
+		{"origin HEAD names a branch that exists nowhere", func(t *testing.T) (*Collector, Options) {
+			root := repo(t)
+			runGit(t, root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+			return collector(t, root), Options{}
+		}},
 		{"several changes and a rename", func(t *testing.T) (*Collector, Options) {
 			root := repo(t)
 			runGit(t, root, "mv", "AGENTS.md", "AGENTS2.md")
@@ -359,7 +372,7 @@ func TestGitStatusFailureIsNotNotARepo(t *testing.T) {
 	if m["BRANCH"] != "[FALLBACK: BRANCH]" {
 		t.Errorf("BRANCH = %q", m["BRANCH"])
 	}
-	if !strings.HasSuffix(m["LOG:main"], " first") || m["DIFF-STAT"] != "no diff (on main)" {
+	if !strings.HasSuffix(m["LOG:main"], " first") || m["DIFF-STAT"] != "no diff against main" {
 		t.Errorf("logs: LOG:main=%q DIFF-STAT=%q", m["LOG:main"], m["DIFF-STAT"])
 	}
 }
