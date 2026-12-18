@@ -71,6 +71,7 @@ func New(d Deps, o Options) Registry {
 		memorySource(d, o),
 		buildSource(d),
 		changesSource(d, o),
+		verifySource(d, o),
 	}
 }
 

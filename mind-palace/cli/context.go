@@ -97,6 +97,7 @@ func (a *App) primeCollector(ctx context.Context, root string, opts prime.Option
 		src := sessionsource.New(func(ctx context.Context) (session.Store, error) { return openSessionStore(ctx, cfg) }, accountID)
 		c.Sessions = src
 		c.Memory = src
+		c.Checks = src
 		closers = append(closers, func() { _ = src.Close(context.Background()) })
 	}
 	if !opts.NoDocs {

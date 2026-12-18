@@ -1,0 +1,11 @@
+---
+description: Each build or test command's last run here and whether code changed since
+maxChars: 1500
+budget: 8s
+sources: [verify]
+---
+{{if eq .Verify.State "fresh"}}{{if .Verify.Runs}}checks (last {{.Verify.Days}} days, this directory):
+{{range .Verify.Runs}}  {{printf "%-7s" .Status}} {{clock .At}}  {{.Command}}{{if .Cd}} (in {{.Cd}}){{end}}{{if and .HasExitCode (ne .ExitCode 0)}} (exit {{.ExitCode}}){{end}}{{if eq .Status "masked"}} — output piped, exit status not its own{{else if eq .Status "unknown"}} — no result captured{{end}}{{if .Stale}} — stale: {{.StaleReason}}{{if .EditedSince}} ({{range $i, $f := .EditedSince}}{{if lt $i 3}}{{if $i}}, {{end}}{{$f}}{{end}}{{end}}{{if gt .EditsSince 3}}, …{{end}}){{end}}{{end}}
+{{end}}{{else}}checks: none in the last {{.Verify.Days}} days
+{{end}}{{else if .Verify.Sentinel}}checks: {{.Verify.Sentinel}}
+{{end -}}

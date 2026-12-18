@@ -983,8 +983,8 @@ The context collector (`context …`, `hook prime`, `prime_context`,
 [docs/context-templates.md](docs/context-templates.md)) keeps one file per
 project directory, `<config dir>/context/<first 16 hex of
 sha256(directory)>.json`, mode 0600 in a 0700 directory, never sent
-anywhere. It never holds the pull request, plans, stories, environment or
-working tree, which are read on every render. A cached value is used only
+anywhere. It never holds the pull request, plans, stories, environment,
+working tree or check runs, which are read on every render. A cached value is used only
 while its fingerprint holds and it is within its maximum age.
 
 Warming collects the stale parts ahead of a render (the `clued`, `files`,

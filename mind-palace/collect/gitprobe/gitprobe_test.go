@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect"
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
@@ -1052,5 +1053,101 @@ func TestAllowedMergeBase(t *testing.T) {
 		if got := Allowed(c.args); got != c.want {
 			t.Errorf("Allowed(%q) = %v, want %v", c.args, got, c.want)
 		}
+	}
+}
+
+func TestHeadMovesSince(t *testing.T) {
+	dir := newRepo(t) // "init" on main
+	ctx := context.Background()
+	p := Probe{Root: dir}
+	// Reflog times are whole seconds: the moves after t must be at least a
+	// second later than the ones before it.
+	commit(t, dir, "second")
+	moves, err := p.HeadMovesSince(ctx, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(moves) != 2 || moves[0].Action != "commit" || moves[1].Action != "commit (initial)" {
+		t.Fatalf("moves = %+v, want commit then commit (initial)", moves)
+	}
+	if moves[0].At.IsZero() || moves[0].At.Before(moves[1].At) {
+		t.Fatalf("moves are not newest first with times: %+v", moves)
+	}
+	t0 := moves[0].At
+	time.Sleep(1100 * time.Millisecond)
+	runGit(t, dir, "checkout", "-q", "-b", "feat")
+	commit(t, dir, "third")
+	moves, err = p.HeadMovesSince(ctx, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(moves) != 2 || moves[0].Action != "commit" || moves[1].Action != "checkout" {
+		t.Fatalf("moves after %v = %+v, want commit then checkout", t0, moves)
+	}
+	for _, m := range moves {
+		if !m.At.After(t0) {
+			t.Errorf("move %+v is not after %v", m, t0)
+		}
+	}
+
+	// A repository with no commit has no reflog yet: no moves, no error.
+	requireGit(t)
+	empty := t.TempDir()
+	runGit(t, empty, "init", "-q", "-b", "main")
+	if moves, err := (Probe{Root: empty}).HeadMovesSince(ctx, time.Time{}); err != nil || len(moves) != 0 {
+		t.Fatalf("no commits = %+v, %v; want none and no error", moves, err)
+	}
+	if _, err := (Probe{Root: t.TempDir()}).HeadMovesSince(ctx, time.Time{}); !errors.Is(err, ErrNotRepo) {
+		t.Fatalf("outside a repository err = %v, want ErrNotRepo", err)
+	}
+}
+
+func TestParseHeadMoves(t *testing.T) {
+	out := "HEAD@{1766052000}\x1fpull: Fast-forward\n" +
+		"HEAD@{1766051000}\x1frebase (finish): returning to refs/heads/feat\n" +
+		"HEAD@{1766050000}\x1fmerge origin/main: Fast-forward\n" +
+		"HEAD@{1766049000}\x1freset: moving to HEAD~1\n" +
+		"HEAD@{1766048000}\x1fupdate by push\n"
+	moves, err := parseHeadMoves(out, time.Unix(1766049000, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, m := range moves {
+		got = append(got, m.Action)
+	}
+	if strings.Join(got, "|") != "pull|rebase (finish)|merge origin/main" {
+		t.Fatalf("actions = %q", got)
+	}
+	if !moves[0].At.Equal(time.Unix(1766052000, 0)) {
+		t.Fatalf("time = %v", moves[0].At)
+	}
+	if _, err := parseHeadMoves("HEAD@{x}\x1fcommit: y\n", time.Time{}); err == nil {
+		t.Fatal("a malformed selector gave no error")
+	}
+}
+
+func TestAllowedHeadMoves(t *testing.T) {
+	if !Allowed(headMovesArgs) {
+		t.Fatalf("Allowed(%q) = false", headMovesArgs)
+	}
+}
+
+func TestTopLevel(t *testing.T) {
+	dir := newRepo(t)
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Probe{Root: sub}.TopLevel(context.Background())
+	if err != nil || got != want {
+		t.Fatalf("top level = %q, %v; want %q", got, err, want)
+	}
+	if _, err := (Probe{Root: t.TempDir()}).TopLevel(context.Background()); !errors.Is(err, ErrNotRepo) {
+		t.Fatalf("outside a repository err = %v, want ErrNotRepo", err)
 	}
 }

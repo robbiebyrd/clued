@@ -60,6 +60,7 @@ func populated() map[string]ctxdata.Value {
 		"Files":   fresh(ctxdata.Files{}),
 		"Session": fresh(ctxdata.Session{}),
 		"Build":   fresh(ctxdata.Build{Text: "go"}),
+		"Verify":  fresh(ctxdata.Verify{Days: 7, Runs: []ctxdata.CheckRun{{Command: "go test ./...", Status: "passed", At: fixedNow.Add(-time.Hour)}}}),
 	}
 }
 
@@ -542,6 +543,8 @@ func TestFunctions(t *testing.T) {
 		{`{{rfc3339 .Session.StartedAt}}`, "2026-12-15T09:00:00Z"},
 		{`{{indent "a\nb\n\nc"}}`, "  a\n  b\n\n  c"},
 		{`{{inc 1}}`, "2"},
+		{`{{clock .Session.StartedAt}}`, "09:00"},
+		{`{{clock .Session.LastSeen}}|`, "|"},
 	}
 	for _, c := range cases {
 		r := doRender(t, &Template{Name: "t", Body: c.body, HandlesUnavailable: true}, data, nil, 0)
@@ -866,5 +869,84 @@ func TestWorkSaysWhenThereIsNoNote(t *testing.T) {
 	data["Memory"].Info().State = ctxdata.Unavailable
 	if r := doRender(t, w, data, nil, 0); strings.Contains(r.Text, "note:") {
 		t.Errorf("unavailable memory:\n%s", r.Text)
+	}
+}
+
+// clock is the time of day in the render's time zone, with the date when
+// it is not the render's day.
+func TestClock(t *testing.T) {
+	east := time.FixedZone("UTC+3", 3*3600)
+	tp := &Template{Name: "t", Body: `{{clock .Session.StartedAt}}`, HandlesUnavailable: true}
+	for _, c := range []struct {
+		now, at time.Time
+		want    string
+	}{
+		{fixedNow, fixedNow.Add(-2 * time.Hour), "10:00"},
+		{fixedNow, fixedNow.Add(-13 * time.Hour), "Dec 14 23:00"},
+		{fixedNow.In(east), fixedNow.Add(-13 * time.Hour), "02:00"},
+		{fixedNow.In(east), fixedNow.Add(-16 * time.Hour), "Dec 14 23:00"},
+	} {
+		data := populated()
+		data["Session"] = fresh(ctxdata.Session{SessionSnapshot: ctxdata.SessionSnapshot{StartedAt: c.at}})
+		tp.Now = func() time.Time { return c.now }
+		r, err := tp.Render(context.Background(), data, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Text != c.want {
+			t.Errorf("clock %v at %v = %q, want %q", c.at, c.now, r.Text, c.want)
+		}
+	}
+}
+
+// verifyData is a verify report of one run of each status, at fixedNow's
+// day and the day before.
+func verifyData() map[string]ctxdata.Value {
+	data := populated()
+	day := func(h, m int) time.Time { return time.Date(2026, 12, 15, h, m, 0, 0, time.UTC) }
+	data["Verify"] = fresh(ctxdata.Verify{Days: 7, Runs: []ctxdata.CheckRun{
+		{Command: "go test -race ./...", Status: "passed", HasExitCode: true, At: day(11, 2), Cd: "mind-palace",
+			Stale: true, StaleReason: "7 files edited since", EditsSince: 7, EditedSince: []string{"sources.go", "verify.go", "a.go", "b.go", "c.go"}},
+		{Command: "go vet ./...", Status: "failed", ExitCode: 1, HasExitCode: true, At: day(10, 55)},
+		{Command: "go build ./...", Status: "failed", At: day(10, 50), Stale: true, StaleReason: "HEAD moved (checkout)"},
+		{Command: "npm run typecheck", Status: "masked", HasExitCode: true, At: day(10, 10)},
+		{Command: "npm test", Status: "interrupted", At: day(9, 30), Stale: true, StaleReason: "HEAD moved (pull); 1 file edited since", EditsSince: 1, EditedSince: []string{"x.ts"}},
+		{Command: "go test ./...", Status: "unknown", At: time.Date(2026, 12, 14, 9, 1, 0, 0, time.UTC)},
+	}})
+	return data
+}
+
+func TestVerifyRenders(t *testing.T) {
+	tp, err := Loader{}.Load("verify")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `checks (last 7 days, this directory):
+  passed  11:02  go test -race ./... (in mind-palace) — stale: 7 files edited since (sources.go, verify.go, a.go, …)
+  failed  10:55  go vet ./... (exit 1)
+  failed  10:50  go build ./... — stale: HEAD moved (checkout)
+  masked  10:10  npm run typecheck — output piped, exit status not its own
+  interrupted 09:30  npm test — stale: HEAD moved (pull); 1 file edited since (x.ts)
+  unknown Dec 14 09:01  go test ./... — no result captured
+`
+	if r := doRender(t, tp, verifyData(), nil, 0); r.Text != want {
+		t.Errorf("verify =\n%s\nwant\n%s", r.Text, want)
+	}
+
+	data := populated()
+	data["Verify"] = fresh(ctxdata.Verify{Days: 7})
+	if r := doRender(t, tp, data, nil, 0); r.Text != "checks: none in the last 7 days\n" {
+		t.Errorf("no runs = %q", r.Text)
+	}
+
+	data["Verify"] = &ctxdata.Verify{Meta: ctxdata.Meta{State: ctxdata.Disabled, Sentinel: "store disabled"}, Days: 7}
+	if r := doRender(t, tp, data, nil, 0); r.Text != "checks: store disabled\n" {
+		t.Errorf("disabled = %q", r.Text)
+	}
+
+	data["Verify"] = &ctxdata.Verify{Meta: ctxdata.Meta{State: ctxdata.Unavailable, Error: "timeout", Sentinel: "store unavailable (timeout)"}}
+	r := doRender(t, tp, data, nil, 0)
+	if r.Text != "checks: store unavailable (timeout)\n[context unavailable: verify (timeout)]" || strings.Join(r.Unavailable, ",") != "verify" {
+		t.Errorf("unavailable = %q (%v)", r.Text, r.Unavailable)
 	}
 }

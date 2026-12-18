@@ -6,7 +6,7 @@
 // The text probes return exactly one plain-text answer and never an error:
 // failures map to the sentinels of package collect or to "". The typed
 // probes (Commits, CommitsBetween, MergeBase, NumStat, Changed,
-// DiffStatAgainst) return their failures as errors.
+// DiffStatAgainst, HeadMovesSince, TopLevel) return their failures as errors.
 package gitprobe
 
 import (
@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -453,6 +454,83 @@ func (p Probe) Changed(ctx context.Context) ([]string, error) {
 		}
 	}
 	return paths, nil
+}
+
+// HeadMove is one entry of HEAD's reflog: when HEAD moved and the action
+// that moved it, as the reflog names it ("commit", "commit (amend)",
+// "checkout", "pull", "reset", "rebase (finish)", "merge origin/main").
+type HeadMove struct {
+	At     time.Time
+	Action string
+}
+
+// headMovesArgs reads the newest 50 entries of HEAD's reflog, each as its
+// selector with the time in seconds (HEAD@{<unix>}) and its subject,
+// separated by US (0x1f).
+var headMovesArgs = []string{"reflog", "show", "--date=unix", "--format=%gd%x1f%gs", "-n", "50", "HEAD", "--"}
+
+// HeadMovesSince is the moves of HEAD after t, newest first, from the newest
+// 50 entries of its reflog. A repository with no commit yet has no reflog,
+// so it has no moves and no error; a repository whose HEAD keeps no reflog
+// answers the same. The reflog is per worktree: a linked worktree reads its
+// own HEAD's.
+func (p Probe) HeadMovesSince(ctx context.Context, t time.Time) ([]HeadMove, error) {
+	out, err := p.run(ctx, headMovesArgs...)
+	if err != nil {
+		err = p.typedErr(ctx, err)
+		if isContextErr(err) || errors.Is(err, ErrNotRepo) {
+			return nil, err
+		}
+		// `rev-parse --verify --quiet HEAD` exits 1, silently, when HEAD
+		// names no commit: an unborn branch, whose reflog does not exist.
+		_, headErr := p.run(ctx, "rev-parse", "--verify", "--quiet", "HEAD")
+		if exitedWith(headErr, 1) {
+			return []HeadMove{}, nil
+		}
+		return nil, err
+	}
+	return parseHeadMoves(out, t)
+}
+
+// parseHeadMoves reads the reflog lines headMovesArgs prints and keeps the
+// moves after t. The action is the subject before its first ':' (the whole
+// subject when it has none).
+func parseHeadMoves(out string, t time.Time) ([]HeadMove, error) {
+	moves := []HeadMove{}
+	for _, line := range strings.Split(out, "\n") {
+		if line == "" {
+			continue
+		}
+		sel, subject, ok := strings.Cut(line, "\x1f")
+		secs, isTime := strings.CutPrefix(sel, "HEAD@{")
+		secs, closed := strings.CutSuffix(secs, "}")
+		n, err := strconv.ParseInt(secs, 10, 64)
+		if !ok || !isTime || !closed || err != nil {
+			return nil, fmt.Errorf("git reflog: unexpected line %q", line)
+		}
+		at := time.Unix(n, 0)
+		if !at.After(t) {
+			continue
+		}
+		action, _, _ := strings.Cut(subject, ":")
+		moves = append(moves, HeadMove{At: at, Action: strings.TrimSpace(action)})
+	}
+	return moves, nil
+}
+
+// TopLevel is the absolute path of the working tree's top level (`rev-parse
+// --show-toplevel`), in the operating system's form. Outside a repository
+// the error is ErrNotRepo.
+func (p Probe) TopLevel(ctx context.Context) (string, error) {
+	out, err := p.run(ctx, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", p.typedErr(ctx, err)
+	}
+	top := strings.TrimSpace(out)
+	if top == "" {
+		return "", fmt.Errorf("git rev-parse --show-toplevel: no top level (a bare repository?)")
+	}
+	return filepath.FromSlash(top), nil
 }
 
 // DiffStatAgainst is `git diff <base>...HEAD --stat`; unlike DiffStat a

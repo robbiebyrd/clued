@@ -61,6 +61,9 @@ type Collector struct {
 	Sessions SessionSource // nil prints "store disabled"
 	Memory   MemorySource  // nil prints "store disabled"
 	Docs     DocSource     // nil prints "no plans dir"
+	// Checks reads the check runs of the verify source; nil switches it
+	// off. The prime report does not use it.
+	Checks CheckSource
 
 	Host      func() session.HostInfo // nil omits the host line
 	AccountID func() string           // nil omits the account line
@@ -494,6 +497,7 @@ func (c *Collector) registry(o Options) ctxsource.Registry {
 		MemoryBudget:      c.MemoryBudget,
 		StoreTimeout:      c.StoreTimeout,
 		ConfigDir:         c.ConfigDir,
+		Checks:            c.Checks,
 	}
 	if c.Server != nil {
 		d.ServerURL = c.Server.BaseURL()

@@ -111,6 +111,46 @@ type Changes struct {
 	Stories, Plans     []DocSummary
 }
 
+// Verify is what the captured sessions say about the build and test checks
+// run here in the last Days days: the newest run of each check, newest
+// first, each marked stale when the code may have changed since it ran.
+type Verify struct {
+	Meta
+	Runs []CheckRun
+	Days int
+}
+
+// CheckRun is the newest run of one check command. Command is its label
+// (the check stages of the command line, without a leading cd); Cd is the
+// directory it ran in, relative to the repository's top level ("" for the
+// top level itself). Status is passed, failed, interrupted, masked (its
+// exit status was hidden by a pipe or `|| true`) or unknown (no result was
+// captured); ExitCode is the exit code when HasExitCode. At is when it was
+// called, by SessionID. Stale says the code may have changed since: a file
+// was edited (EditsSince distinct files, EditedSince the base names of at
+// most five of them, newest first) or HEAD moved by something other than a
+// commit; StaleReason says which. A status keeps its meaning when stale: a
+// stale failure is still a failure.
+type CheckRun struct {
+	Command, Status string
+	Cd              string
+	ExitCode        int
+	HasExitCode     bool
+	At              time.Time
+	SessionID       string
+	Stale           bool
+	StaleReason     string
+	EditsSince      int
+	EditedSince     []string
+}
+
+// Edit is one captured file edit: the file's base name and when it was
+// made.
+type Edit struct {
+	File string
+	At   time.Time
+}
+
 // Worktree is the working tree's cleanliness.
 type Worktree struct {
 	Meta

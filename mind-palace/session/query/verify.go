@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -214,14 +215,24 @@ func (s *Service) sessionsIn(ctx context.Context, dirs []string) (map[string]str
 	return cwds, nil
 }
 
+// exitCodeText is how Claude Code's Bash tool reports a command that
+// exited non-zero: the tool_result is an error whose text starts "Exit
+// code N", kept by the tool-result-detail summary as "Error: Exit code N".
+var exitCodeText = regexp.MustCompile(`^(?:Error: )?Exit code (\d+)\b`)
+
 // checkStatus reads a check's result: its exit code, if recorded, and its
 // status. Masking wins over the result, since a pipe's or `|| true`'s exit
-// status is not the check's own.
+// status is not the check's own. Claude Code's Bash result records no exit
+// code, so a failed one takes it from its text (the result's Detail).
 func checkStatus(res Activity, masked bool) (*int, string) {
 	var exit *int
 	if v, ok := res.Result["exit_code"]; ok && v != nil {
 		n := toInt(v)
 		exit = &n
+	} else if m := exitCodeText.FindStringSubmatch(res.Detail); res.IsError && m != nil {
+		if n, err := strconv.Atoi(m[1]); err == nil {
+			exit = &n
+		}
 	}
 	interrupted, _ := res.Result["interrupted"].(bool)
 	switch {
