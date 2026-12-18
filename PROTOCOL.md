@@ -130,7 +130,7 @@ entries alone:
 - The status line (`statusLine`, section 9) is `"<launcher>" hook status`.
 - Last, it runs `hooks/otlp-settings --keep` (below): a stale telemetry
   endpoint at the daemon's plain port moves to the daemon's HTTPS
-  receiver.
+  receiver; it is never removed.
 
 It prints `clued: hooks are registered by the plugin (hooks/hooks.json); no
 clued hook in <path>` or `clued: mirrored the plugin's hooks into <path>
@@ -203,16 +203,17 @@ it (section 11.1).
   `NODE_EXTRA_CA_CERTS` and the matching certificate variable
   (`OTEL_EXPORTER_OTLP_CERTIFICATE` for the generic endpoint,
   `OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE` for a logs endpoint alone) are
-  added under the rules above; every other key stays as the user set it.
-  The stale key is only removed when telemetry is off:
-  `CLAUDE_CODE_ENABLE_TELEMETRY` is not `1`, `true`, `yes` or `on` in the
-  settings `env`, or, absent there, in Claude Code's environment (as Claude
-  Code reads it). No exporter value counts as off: `OTEL_LOGS_EXPORTER=none`
-  leaves a metrics exporter on the generic endpoint. In remote mode (no daemon runs) or when the
-  certificate cannot be made it moves to `https://127.0.0.1:<otlpPort>` all
-  the same, without the CA variables: removing it would leave telemetry on
-  with OTel's plain default endpoint, while an HTTPS endpoint that no
-  trusted CA signs for fails closed. It says what it did on stderr, and
+  added in local mode when the certificate can be made (whatever
+  `CLAUDE_CODE_ENABLE_TELEMETRY` says), under the rules above; every other
+  key stays as the user set it. `--keep` moves a stale endpoint to the
+  daemon's HTTPS port; it never removes it, whatever
+  `CLAUDE_CODE_ENABLE_TELEMETRY` says where the hook runs: the switch may
+  be on only in another launch context (a terminal's shell, managed
+  settings), and with no endpoint an export that is on there would go in
+  plain HTTP to OTel's default `localhost:4318`, while a dormant HTTPS
+  endpoint is harmless. In remote mode (no daemon runs) or when the
+  certificate cannot be made it moves all the same, without the CA
+  variables: an HTTPS endpoint that no trusted CA signs for fails closed. It says what it did on stderr, and
   "could not update" when `settings.json` cannot be written.
 
 Changes reach Claude Code at the next session start. Exit 0 otherwise.

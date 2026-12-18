@@ -218,31 +218,50 @@ func runOTLPSettings(t *testing.T, env []string, args ...string) result {
 	return runScript(t, hook(t, "otlp-settings"), "", env, args...)
 }
 
-// Scenario A of the review: telemetry the user turned off stays off; the
-// session-start migration only drops the stale endpoint and adds nothing.
-func TestOTLPSettingsKeepDropsAStaleEndpointWhenTelemetryIsOff(t *testing.T) {
-	for name, seed := range map[string]string{
-		"CLAUDE_CODE_ENABLE_TELEMETRY=0":     `{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"0","OTEL_EXPORTER_OTLP_ENDPOINT":"http://127.0.0.1:8085"}}`,
-		"CLAUDE_CODE_ENABLE_TELEMETRY unset": `{"env":{"OTEL_EXPORTER_OTLP_ENDPOINT":"http://127.0.0.1:8085"}}`,
+// --keep never removes a stale endpoint, whatever CLAUDE_CODE_ENABLE_TELEMETRY
+// says where the hook runs: the switch may be on only in another launch
+// context (a terminal's shell, managed settings), and a session started
+// without it must not leave the next one exporting in plain HTTP to
+// localhost:4318 (review r5 Q1, Q2). The stale key moves to HTTPS, with the
+// CA variables in local mode with a certificate; a dormant HTTPS endpoint is
+// harmless.
+func TestOTLPSettingsKeepMovesAStaleEndpointWhateverTheSwitch(t *testing.T) {
+	for name, tc := range map[string]struct{ seed, key, want string }{
+		"switch off": {`{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"0","OTEL_EXPORTER_OTLP_ENDPOINT":"http://127.0.0.1:8085"}}`,
+			"OTEL_EXPORTER_OTLP_ENDPOINT", "https://127.0.0.1:8087"},
+		"switch unset": {`{"env":{"OTEL_EXPORTER_OTLP_ENDPOINT":"http://127.0.0.1:8085"}}`,
+			"OTEL_EXPORTER_OTLP_ENDPOINT", "https://127.0.0.1:8087"},
+		// Q1: the switch is on only in a terminal's shell, and this session
+		// started without it.
+		"switch unset, OTEL_LOGS_EXPORTER=otlp": {`{"env":{"OTEL_LOGS_EXPORTER":"otlp","OTEL_EXPORTER_OTLP_LOGS_ENDPOINT":"http://localhost:8085/v1/logs"}}`,
+			"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "https://127.0.0.1:8087/v1/logs"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			home, env := otlpHome(t, seed, true)
-			if r := runOTLPSettings(t, env); r.code != 0 {
+			home, env := otlpHome(t, tc.seed, true)
+			if r := runOTLPSettings(t, env); r.code != 0 || strings.Contains(r.stderr, "removed") {
 				t.Fatalf("otlp-settings: %+v", r)
 			}
 			_, got := readOTLPSettings(t, home)
-			var before struct{ Env map[string]string }
-			_ = json.Unmarshal([]byte(seed), &before)
-			delete(before.Env, "OTEL_EXPORTER_OTLP_ENDPOINT")
-			if len(got) != len(before.Env) {
-				t.Errorf("env = %v, want %v", got, before.Env)
+			if got[tc.key] != tc.want {
+				t.Errorf("%s = %q, want %q (env %v)", tc.key, got[tc.key], tc.want, got)
 			}
+			if got["NODE_EXTRA_CA_CERTS"] != otlpCA(home) {
+				t.Errorf("NODE_EXTRA_CA_CERTS = %q, want the clued CA", got["NODE_EXTRA_CA_CERTS"])
+			}
+			cert := "OTEL_EXPORTER_OTLP_CERTIFICATE"
+			if tc.key == "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT" {
+				cert = "OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE"
+			}
+			if got[cert] != otlpCA(home) {
+				t.Errorf("%s = %q, want the clued CA", cert, got[cert])
+			}
+			var before struct{ Env map[string]string }
+			_ = json.Unmarshal([]byte(tc.seed), &before)
 			for k, v := range before.Env {
-				if got[k] != v {
+				if k != tc.key && got[k] != v {
 					t.Errorf("%s = %q, want %q kept", k, got[k], v)
 				}
 			}
-			mustNotExist(t, otlpCA(home), "a certificate")
 		})
 	}
 }
@@ -277,10 +296,10 @@ func TestOTLPSettingsKeepMovesOnlyTheStaleKey(t *testing.T) {
 	}
 }
 
-// In remote mode no daemon runs, but with telemetry on a stale endpoint is
-// still moved to the HTTPS port (which fails closed), not dropped: without an
-// endpoint Claude Code would export in plain HTTP to localhost:4318. Only
-// telemetry turned off lets it go.
+// In remote mode no daemon runs, but a stale endpoint is still moved to the
+// HTTPS port, without the CA variables (it fails closed), never dropped:
+// without an endpoint Claude Code would export in plain HTTP to
+// localhost:4318 whenever telemetry is on.
 func TestOTLPSettingsKeepFailsClosedInRemoteMode(t *testing.T) {
 	for name, tc := range map[string]struct {
 		seed string
@@ -296,13 +315,13 @@ func TestOTLPSettingsKeepFailsClosedInRemoteMode(t *testing.T) {
 		},
 		"telemetry off": {
 			`{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"0","OTEL_EXPORTER_OTLP_ENDPOINT":"http://localhost:8085/"}}`,
-			map[string]string{"CLAUDE_CODE_ENABLE_TELEMETRY": "0"},
+			map[string]string{"CLAUDE_CODE_ENABLE_TELEMETRY": "0", "OTEL_EXPORTER_OTLP_ENDPOINT": "https://127.0.0.1:8087"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			home, env := otlpHome(t, tc.seed, true)
 			writeOTLPConfig(t, home, `{"serverUrl":"https://clued.example.test"}`)
-			if r := runOTLPSettings(t, env); r.code != 0 || !strings.Contains(r.stderr, "remote mode") && name != "telemetry off" {
+			if r := runOTLPSettings(t, env); r.code != 0 || !strings.Contains(r.stderr, "remote mode") {
 				t.Fatalf("otlp-settings: %+v", r)
 			}
 			_, got := readOTLPSettings(t, home)

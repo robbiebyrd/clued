@@ -710,11 +710,12 @@ receiver runs; otherwise:
   older docs; also `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=…:8085/v1/logs`) is
   moved to HTTPS at the next session start: that key alone changes (a logs
   endpoint keeps `/v1/logs`) and the CA variables are added; your other
-  telemetry settings stay as they are. With telemetry off
-  (`CLAUDE_CODE_ENABLE_TELEMETRY` unset or not `1`) the stale line is only
-  removed; in remote mode, or when the certificate cannot be
-  made, it still moves to HTTPS, where the export fails rather than going
-  in plain HTTP to OTel's default `localhost:4318`. The daemon's plain port answers such an export with `403` and
+  telemetry settings stay as they are. `--keep` moves a stale endpoint to
+  the daemon's HTTPS port; it never removes it, even with
+  `CLAUDE_CODE_ENABLE_TELEMETRY` off or unset (a terminal's shell may turn
+  it on). In remote mode, or when the certificate cannot be made, it moves
+  without the CA variables, so the export fails rather than going in plain
+  HTTP to OTel's default `localhost:4318`. The daemon's plain port answers such an export with `403` and
   logs `refused an OTLP export over plain HTTP`. One set in your shell or a
   project's settings is not edited: remove it there, since it reaches
   whoever holds port 8085 while the daemon is down.

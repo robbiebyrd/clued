@@ -56,19 +56,17 @@
 #                          OTEL_EXPORTER_OTLP_ENDPOINT or
 #                          OTEL_EXPORTER_OTLP_LOGS_ENDPOINT at the daemon's
 #                          plain port (http://127.0.0.1|localhost|[::1]:<port>,
-#                          with or without /v1/logs). When telemetry is off
-#                          (CLAUDE_CODE_ENABLE_TELEMETRY not 1/true/yes/on in
-#                          settings, else in Claude Code's environment; no
-#                          exporter value counts) the stale key is removed.
-#                          Otherwise that key alone moves to
-#                          https://127.0.0.1:<otlpPort> (a logs endpoint keeps
-#                          /v1/logs) and the CA variables are added; every
+#                          with or without /v1/logs). It never removes it:
+#                          that key alone moves to the daemon's HTTPS port,
+#                          https://127.0.0.1:<otlpPort> (a logs endpoint
+#                          keeps /v1/logs), whatever
+#                          CLAUDE_CODE_ENABLE_TELEMETRY says (another launch
+#                          context may turn it on), and in local mode with a
+#                          certificate the CA variables are added; every
 #                          other key stays as the user set it. In remote mode
 #                          or without a certificate it moves all the same,
 #                          without the CA variables: an HTTPS endpoint no
-#                          trusted CA signs for fails closed, where removing
-#                          it would leave telemetry on with OTel's plain
-#                          default endpoint.
+#                          trusted CA signs for fails closed.
 #   --quiet                print nothing on success
 #
 # Settings changes reach Claude Code at the next session start.
@@ -122,28 +120,11 @@ JQ_DEFS='
   def str: if . == null then "" else tostring end;
   def plain: str | test($plain);
   def clued_ep: str | (test($plain) or test($tls));
-  def clued_ca: str | gsub("\\\\"; "/") | ascii_downcase | endswith($casuffix);
-  # Telemetry is off unless CLAUDE_CODE_ENABLE_TELEMETRY is on: the
-  # settings value, else Claude Code'"'"'s environment ($envtel), as Claude Code
-  # reads it (settings env over the process env). No exporter value counts
-  # as off: one exporter at none leaves the others on the endpoint.
-  def telemetry_off:
-    ((if has("CLAUDE_CODE_ENABLE_TELEMETRY") then .CLAUDE_CODE_ENABLE_TELEMETRY else $envtel end)
-      | str | ascii_downcase | gsub("^\\s+|\\s+$"; "")) as $t
-    | (["1", "true", "yes", "on"] | index($t)) == null;'
-jq_args=(--arg plain "$PLAIN_RE" --arg tls "$TLS_RE" --arg casuffix "$CA_SUFFIX" --arg envtel "${CLAUDE_CODE_ENABLE_TELEMETRY:-}")
+  def clued_ca: str | gsub("\\\\"; "/") | ascii_downcase | endswith($casuffix);'
+jq_args=(--arg plain "$PLAIN_RE" --arg tls "$TLS_RE" --arg casuffix "$CA_SUFFIX")
 
 stale() {
   jq -e "${jq_args[@]}" "$JQ_DEFS"'(.env // {}) | [.OTEL_EXPORTER_OTLP_ENDPOINT, .OTEL_EXPORTER_OTLP_LOGS_ENDPOINT] | any(plain)' "$SETTINGS" &>/dev/null
-}
-
-# drop_stale removes the endpoints at the daemon's plain port.
-drop_stale() {
-  settings_write "$SETTINGS" "${jq_args[@]}" "$JQ_DEFS"'
-    if (.env | type) != "object" then . else
-      .env |= with_entries(select((.key == "OTEL_EXPORTER_OTLP_ENDPOINT" or .key == "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT") and (.value | plain) | not))
-      | if .env == {} then del(.env) else . end
-    end'
 }
 
 # otlp_env runs `session otlp-env` and sets ENV_JSON (its env block), EP
@@ -333,17 +314,10 @@ case "$MODE" in
     ;;
   keep)
     stale || exit 0
-    if jq -e "${jq_args[@]}" "$JQ_DEFS"'.env // {} | telemetry_off' "$SETTINGS" &>/dev/null; then
-      drop_stale
-      if (( $? == 2 )); then
-        echo "clued: could not update ${SETTINGS}: remove its telemetry endpoint at the daemon's plain port ${PORT}, which reaches whoever holds that port while the daemon is down" >&2
-      else
-        echo "clued: removed Claude Code's telemetry endpoint at the daemon's plain port ${PORT}, which reaches whoever holds that port while the daemon is down (telemetry is off: CLAUDE_CODE_ENABLE_TELEMETRY is not on)" >&2
-      fi
-      exit 0
-    fi
-    # Telemetry is on: the key moves to HTTPS whatever happens, since without
-    # an endpoint Claude Code exports to OTel's plain default.
+    # The key moves to HTTPS whatever CLAUDE_CODE_ENABLE_TELEMETRY says
+    # here: this is one launch context of several (a terminal's shell,
+    # managed settings), and with no endpoint an export that is on anywhere
+    # goes to OTel's plain default. A dormant HTTPS endpoint is harmless.
     note=""
     if [[ -n "$SERVER_URL" ]]; then
       note=" (remote mode: no daemon runs here, so the export fails until you remove these telemetry settings)"
