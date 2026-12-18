@@ -155,3 +155,32 @@ func TestActivityKindSystemRecords(t *testing.T) {
 		}
 	}
 }
+
+func TestCommitMessageFromAFileHereDocument(t *testing.T) {
+	cases := []struct {
+		name    string
+		command string
+		want    string
+	}{
+		{"quoted delimiter", "git commit -q -F - <<'EOF'\nmind-palace: Go 1.26.12\n\nbody line\nEOF", "mind-palace: Go 1.26.12"},
+		{"sign-off flag", "git commit -s -F - <<'EOF'\nsubject here\n\nbody\nEOF", "subject here"},
+		{"long flag", "git commit --file - <<EOF\nsubject here\nEOF", "subject here"},
+		{"long flag with equals", "git commit --file=- <<\"EOF\"\nsubject here\nEOF", "subject here"},
+		{"tab-stripping", "git commit -q -s -F - <<-EOF\n\tsubject here\n\tEOF", "subject here"},
+		{"flags after", "git commit -F - -s <<'EOF'\nsubject here\nEOF", "subject here"},
+		{"operator against the dash", "git commit -F -<<EOF\nsubject here\nEOF", "subject here"},
+		{"other delimiter after cd", "cd x && git commit -F - <<'MSG'\nfix: thing\nMSG", "fix: thing"},
+		{"blank first line", "git commit -F - <<'EOF'\n\n  subject here\nEOF\n", "subject here"},
+		{"body mentions -m", "git commit -F - <<'EOF'\nsubject here\n\nuse -m \"other\" next time\nEOF", "subject here"},
+		{"message file", "git commit -F msg.txt", "git commit -F msg.txt"},
+		{"blank body", "git commit -F - <<'EOF'\n\n  \nEOF", "git commit -F - <<'EOF'"},
+		{"here-document of a later stage", "git commit -F - && cat <<'EOF'\nnot it\nEOF", "git commit -F - && cat <<'EOF'"},
+		{"here-string", "git commit -F - <<<\"subject\"", "git commit -F - <<<\"subject\""},
+	}
+	for _, c := range cases {
+		got, ok := commitMessage(c.command)
+		if !ok || got != c.want {
+			t.Errorf("%s: got %q, %v, want %q, true", c.name, got, ok, c.want)
+		}
+	}
+}

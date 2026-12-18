@@ -264,17 +264,30 @@ var (
 	// or --message=, followed by the message as a quoted string, a $(cat
 	// <<'EOF' … EOF) here-document or a bare word.
 	commitMessageFlag = regexp.MustCompile(`(?s)(?:^|\s)(?:-m|--message)(?:=|\s+)?("\$\(cat\s*<<-?\s*['"]?\w+['"]?\n(.*?)\n\w+\n\s*\)"|"((?:[^"\\]|\\.)*)"|'([^']*)'|(\S+))`)
+	// hereDocument finds a here-document operator (<<EOF, <<'EOF', <<"EOF",
+	// <<-EOF), never a here-string (<<<): group 1 is the tab-stripping dash,
+	// groups 2 to 4 the delimiter.
+	hereDocument = regexp.MustCompile(`(?:^|[^<])<<(-?)[ \t]*(?:'(\w+)'|"(\w+)"|(\w+))`)
+	// stdinMessageFile finds a commit's -F -, --file - or --file=- argument:
+	// the message read from standard input.
+	stdinMessageFile = regexp.MustCompile(`(?:^|\s)(?:-F|--file)(?:\s+|=)-(?:\s|$)`)
+	// stageSeparator ends a shell stage.
+	stageSeparator = regexp.MustCompile(`[;&|\n]`)
 )
 
 // commitMessage reports whether the command is a git commit and the first
-// line of its message when one is given inline; a commit without one (an
-// editor, -F) reports the command's commit stage.
+// line of its message when one is given inline or in a here-document read
+// with -F -; a commit without one (an editor, -F <file>) reports the
+// command's commit stage.
 func commitMessage(command string) (string, bool) {
 	m := gitCommit.FindStringSubmatch(command)
 	if m == nil {
 		return "", false
 	}
 	rest := m[1]
+	if message := hereDocumentMessage(rest); message != "" {
+		return message, true
+	}
 	if f := commitMessageFlag.FindStringSubmatch(rest); f != nil {
 		for _, candidate := range f[2:] {
 			if candidate != "" {
@@ -283,6 +296,47 @@ func commitMessage(command string) (string, bool) {
 		}
 	}
 	return firstLine(strings.TrimSpace("git commit" + rest)), true
+}
+
+// hereDocumentMessage is the first line of the here-document a commit stage
+// reads its message from (-F -, --file -, --file=-), or "" when the stage
+// reads no message from standard input, no here-document feeds it or its
+// body is blank. rest is the command after the stage's `commit`.
+func hereDocumentMessage(rest string) string {
+	loc := hereDocument.FindStringSubmatchIndex(rest)
+	if loc == nil {
+		return ""
+	}
+	start := loc[0]
+	if rest[start] != '<' {
+		start++ // the character before the operator
+	}
+	args := rest[:start]
+	if stageSeparator.MatchString(args) || !stdinMessageFile.MatchString(args+" ") {
+		return ""
+	}
+	stripTabs := loc[3] > loc[2]
+	var delimiter string
+	for g := 2; g <= 4; g++ {
+		if loc[2*g] >= 0 {
+			delimiter = rest[loc[2*g]:loc[2*g+1]]
+		}
+	}
+	_, body, ok := strings.Cut(rest[loc[1]:], "\n")
+	if !ok {
+		return ""
+	}
+	var lines []string
+	for _, l := range strings.Split(body, "\n") {
+		if stripTabs {
+			l = strings.TrimLeft(l, "\t")
+		}
+		if l == delimiter {
+			break
+		}
+		lines = append(lines, l)
+	}
+	return firstLine(strings.Join(lines, "\n"))
 }
 
 // firstLine is the first non-empty line of text, trimmed.
