@@ -84,6 +84,16 @@ type MemorySource interface {
 	Bundle(ctx context.Context, cwd string, budgetTokens int, compact bool) ([]ctxdata.MemoryNote, error)
 }
 
+// TouchSource finds the captured sessions that edited a branch's files. It
+// is a port of its own, not a SessionSource method, so fakes of
+// SessionSource keep compiling. Touches returns the sessions of cwd's git
+// origin, in any worktree, that touched any of paths (relative to the
+// repository root) after since, the most recent first; an empty slice when
+// cwd has no origin.
+type TouchSource interface {
+	Touches(ctx context.Context, cwd string, paths []string, since time.Time) ([]ctxdata.Touch, error)
+}
+
 // DocSource reads the plans and stories mind-palace holds for a project.
 type DocSource interface {
 	// ActiveStories lists stories in pending, ready or in_progress status, by id.
@@ -164,6 +174,9 @@ type Deps struct {
 	Sessions SessionSource
 	Memory   MemorySource
 	Docs     DocSource // a DocLookup too lists the changed documents in Changes
+	// Touches finds the sessions that edited the branch; nil disables the
+	// touches source.
+	Touches TouchSource
 
 	Host      func() session.HostInfo // nil omits the host
 	AccountID func() string           // nil omits the account
@@ -193,7 +206,7 @@ type Deps struct {
 
 // Options switches sources off.
 type Options struct {
-	NoStore bool // session and memory are Disabled
+	NoStore bool // session, memory and touches are Disabled
 	NoDocs  bool // stories and plans are Disabled
 	// Compact selects the smaller memory bundle of a session that was just
 	// compacted.

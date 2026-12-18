@@ -1,16 +1,20 @@
-// Package sessionsource implements prime.SessionSource and prime.MemorySource
-// over the captured session store: the most recent session captured for a
-// working directory, with its most recent distinct Bash commands, and the
-// memory bundle (session/memory) of that directory's project.
+// Package sessionsource implements prime.SessionSource, prime.MemorySource
+// and prime.TouchSource over the captured session store: the most recent
+// session captured for a working directory, with its most recent distinct
+// Bash commands, the memory bundle (session/memory) of that directory's
+// project, and the sessions of its git origin that edited a branch's files.
 package sessionsource
 
 import (
 	"context"
 	"regexp"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
 	"github.com/robbiebyrd/clued/mind-palace/collect/prime"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
@@ -31,6 +35,7 @@ type Source struct {
 var (
 	_ prime.SessionSource = (*Source)(nil)
 	_ prime.MemorySource  = (*Source)(nil)
+	_ prime.TouchSource   = (*Source)(nil)
 )
 
 // New returns a source that connects with connect on first use and scopes
@@ -125,6 +130,71 @@ func (s *Source) Bundle(ctx context.Context, cwd string, budgetTokens int, compa
 		}
 	}
 	return notes, nil
+}
+
+// Touches returns the sessions of cwd's git origin, in any worktree or
+// clone, that touched any of paths (relative to the repository root) after
+// since, the most recent first, at most ten. Each one's Files are the paths
+// it touched, not its absolute file names. A cwd with no origin yields none
+// without touching the store: without the origin nothing ties another
+// worktree's sessions to this repository.
+func (s *Source) Touches(ctx context.Context, cwd string, paths []string, since time.Time) ([]ctxdata.Touch, error) {
+	if cwd == "" || len(paths) == 0 {
+		return []ctxdata.Touch{}, nil
+	}
+	origin := Origin(ctx, cwd)
+	if origin == "" {
+		return []ctxdata.Touch{}, nil
+	}
+	st, err := s.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	svc := &query.Service{Store: st, AccountID: s.accountID}
+	found, err := svc.BranchTouches(ctx, query.BranchTouchesArgs{GitOrigin: origin, Paths: paths, Since: since})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ctxdata.Touch, 0, len(found))
+	for _, fs := range found {
+		out = append(out, ctxdata.Touch{
+			SessionID:  fs.SessionID,
+			FirstTouch: fs.FirstTouch, LastTouch: fs.LastTouch,
+			Files:      branchPaths(fs.Files, paths),
+			LinesAdded: fs.LinesAdded, LinesRemoved: fs.LinesRemoved,
+		})
+	}
+	return out, nil
+}
+
+// branchPaths maps the files a session touched, absolute in its own
+// worktree, to the branch paths they are, sorted and without repeats: the
+// longest path the file is, or ends in after a "/", compared without case as
+// the query matched them. A file no path matches is kept as it is.
+func branchPaths(files, paths []string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, f := range files {
+		best := ""
+		for _, p := range paths {
+			if len(p) > len(best) && (strings.EqualFold(f, p) || hasSuffixFold(f, "/"+p)) {
+				best = p
+			}
+		}
+		if best == "" {
+			best = f
+		}
+		if !seen[best] {
+			seen[best] = true
+			out = append(out, best)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func hasSuffixFold(s, suffix string) bool {
+	return len(s) >= len(suffix) && strings.EqualFold(s[len(s)-len(suffix):], suffix)
 }
 
 // clip cuts text to at most n bytes at a rune boundary, marking the cut.

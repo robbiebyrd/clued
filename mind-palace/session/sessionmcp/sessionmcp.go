@@ -566,6 +566,7 @@ func (t *Tools) collector(ctx context.Context, root string, opts prime.Options) 
 		src := sessionsource.New(t.getStore, t.account(ctx))
 		c.Sessions = src
 		c.Memory = src
+		c.Touches = src
 	}
 	closeAll := func() {}
 	if !opts.NoDocs {

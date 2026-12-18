@@ -1030,8 +1030,8 @@ memory …`, `forget_memory`, `forget_session`, `session forget`, `session
 import`, `session memory run`) mark the cached memory stale. Those that
 delete memory records or sessions the user asked to be rid of (a forget,
 an edit, a replaced pinned note, `session forget`) also mark the cached
-session stale and remove the cached memory and session from every
-project's file under `<config dir>/context/`, each under its lock; what a
+session stale and remove the cached memory, session and touches from
+every project's file under `<config dir>/context/`, each under its lock; what a
 memory run deletes to replace its own records (the checkpoint a session's
 note supersedes, a roll-up's previous version) only marks the memory
 stale; a file that stays locked is left and logged, and the delete

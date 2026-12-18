@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/memory"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
@@ -334,5 +335,77 @@ func TestCurrentSkipsTheFullSessionContext(t *testing.T) {
 	}
 	if !snap.LastSeen.Equal(t0.Add(time.Hour)) || snap.Hotness == "" {
 		t.Errorf("LastSeen = %v, Hotness = %q; want the found session's fields", snap.LastSeen, snap.Hotness)
+	}
+}
+
+func TestTouchesMapsTheSessionsThatEditedThePaths(t *testing.T) {
+	ctx := context.Background()
+	const origin = "git@github.com:o/r.git"
+	prev := Origin
+	Origin = func(_ context.Context, dir string) string {
+		if dir == "/p/r" {
+			return origin
+		}
+		return ""
+	}
+	t.Cleanup(func() { Origin = prev })
+
+	st := memsession.New()
+	since := t0
+	for _, s := range []session.Session{
+		{SessionID: "wt", AccountID: testAccount, ProjectPath: "/w/x", Cwd: "/w/x", GitOrigin: origin, LastSeen: since.Add(time.Hour)},
+		{SessionID: "main", AccountID: testAccount, ProjectPath: "/p/r", Cwd: "/p/r", GitOrigin: origin, LastSeen: since.Add(time.Hour)},
+		{SessionID: "other", AccountID: "acct-2", ProjectPath: "/p/r", Cwd: "/p/r", GitOrigin: origin, LastSeen: since.Add(time.Hour)},
+	} {
+		if err := st.UpsertSession(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit := func(id, acct, path string, added, removed int, at time.Time) {
+		t.Helper()
+		if err := st.InsertHookEvent(ctx, session.Doc{
+			"session_id": id, "account_id": acct, "hook_event_name": "PostToolUse", "tool_name": "Edit",
+			"tool_input": session.Doc{"file_path": path}, "created_at": at,
+			"enrichments": session.Doc{
+				"file-tracker":    session.Doc{"file_path": path, "operation": "edit"},
+				"edit-diff-stats": session.Doc{"file_path": path, "lines_added": added, "lines_removed": removed},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit("wt", testAccount, "/w/x/collect/a.go", 4, 1, since.Add(10*time.Minute))
+	edit("wt", testAccount, "/w/x/collect/b.go", 2, 0, since.Add(20*time.Minute))
+	edit("main", testAccount, "/p/r/collect/b.go", 1, 1, since.Add(5*time.Minute))
+	edit("other", "acct-2", "/p/r/collect/a.go", 9, 9, since.Add(30*time.Minute))
+
+	src := New(connectTo(st), testAccount)
+	defer src.Close(ctx)
+	got, err := src.Touches(ctx, "/p/r", []string{"collect/a.go", "b.go", "collect/b.go"}, since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Files are the branch's paths the session edited, the most precise
+	// one when several match, not the session's absolute paths.
+	want := []ctxdata.Touch{
+		{SessionID: "wt", FirstTouch: since.Add(10 * time.Minute), LastTouch: since.Add(20 * time.Minute), Files: []string{"collect/a.go", "collect/b.go"}, LinesAdded: 6, LinesRemoved: 1},
+		{SessionID: "main", FirstTouch: since.Add(5 * time.Minute), LastTouch: since.Add(5 * time.Minute), Files: []string{"collect/b.go"}, LinesAdded: 1, LinesRemoved: 1},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("touches =\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+func TestTouchesWithoutOriginDoesNotConnect(t *testing.T) {
+	noOrigin(t)
+	ctx := context.Background()
+	connects := 0
+	src := New(func(context.Context) (session.Store, error) {
+		connects++
+		return memsession.New(), nil
+	}, testAccount)
+	got, err := src.Touches(ctx, "/p/r", []string{"a.go"}, t0)
+	if err != nil || len(got) != 0 || connects != 0 {
+		t.Fatalf("Touches = %+v, %v after %d connects; want none and no connect", got, err, connects)
 	}
 }
