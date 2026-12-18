@@ -885,3 +885,19 @@ func TestSessionAndMemoryFingerprintsFollowTheirStamps(t *testing.T) {
 		}
 	}
 }
+
+func TestOriginOwner(t *testing.T) {
+	for origin, want := range map[string]string{
+		"git@github.com:Alice/repo.git":    "alice",
+		"https://github.com/alice/repo":    "alice",
+		"ssh://git@github.com/alice/r.git": "alice",
+		"https://ghe.example.com/org/a/b":  "org",
+		"":                                 "",
+		"/srv/git/repo":                    "",
+		"https://github.com/alice":         "",
+	} {
+		if got := originOwner(origin); got != want {
+			t.Errorf("originOwner(%q) = %q, want %q", origin, got, want)
+		}
+	}
+}

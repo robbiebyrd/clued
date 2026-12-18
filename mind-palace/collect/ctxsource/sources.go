@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect"
@@ -14,6 +15,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/collect/fingerprint"
 	"github.com/robbiebyrd/clued/mind-palace/collect/ghprobe"
 	"github.com/robbiebyrd/clued/mind-palace/collect/gitprobe"
+	"github.com/robbiebyrd/clued/mind-palace/server/projects"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 )
@@ -320,7 +322,7 @@ func prSource(d Deps) Source {
 			if branch == "" {
 				return disabled(&ctxdata.PR{}, ""), nil
 			}
-			pr, err := d.GH.BranchPR(ctx, branch)
+			pr, err := d.GH.BranchPR(ctx, branch, originOwner(d.Git.Origin(ctx)))
 			switch {
 			case errors.Is(err, ghprobe.ErrNotSetUp):
 				return disabled(&ctxdata.PR{}, collect.None), nil
@@ -335,6 +337,16 @@ func prSource(d Deps) Source {
 		// "pr: unavailable": the branch it belongs to is still known.
 		Sentinel: func(error) string { return prSentinel },
 	}
+}
+
+// originOwner is the owner in an origin URL (github.com/<owner>/repo), or ""
+// when the URL names none (a local path has no host name with a dot).
+func originOwner(origin string) string {
+	parts := strings.Split(projects.Slug(origin), "__")
+	if len(parts) < 3 || !strings.Contains(parts[0], ".") {
+		return ""
+	}
+	return parts[1]
 }
 
 func storiesSource(d Deps, o Options) Source {

@@ -209,18 +209,20 @@ func notSetUp(err error) bool {
 // branch has none. One gh call lists the branch's latest pull requests in
 // every state: the highest-numbered open one fills Number, Title, URL,
 // PRState and Draft; with none open, the highest-numbered merged or closed
-// one fills ClosedNumber, ClosedTitle and ClosedState. A closed pull
-// request from another repository (a fork's branch of the same name, which
-// anyone can open and close) is never this branch's. Titles are cut to one
-// line of at most maxTitle runes. An empty branch has none. gh missing, logged out or without a GitHub remote is ErrNotSetUp;
+// one fills ClosedNumber, ClosedTitle and ClosedState. A pull request from
+// another repository counts only when owner (the origin remote's owner,
+// "" when unknown) holds that repository: a fork's branch of the same name
+// is anyone's to open and close, and its title would reach the report.
+// Titles are cut to one line of at most maxTitle runes. An empty branch has
+// none. gh missing, logged out or without a GitHub remote is ErrNotSetUp;
 // any other failure is its own error.
-func (p Probe) BranchPR(ctx context.Context, branch string) (*ctxdata.PR, error) {
+func (p Probe) BranchPR(ctx context.Context, branch, owner string) (*ctxdata.PR, error) {
 	if branch == "" {
 		return nil, nil
 	}
 	out, err := p.runner().Run(ctx, p.Root, "gh",
 		"pr", "list", "--head", branch, "--state", "all", "--limit", "5",
-		"--json", "number,title,url,state,isDraft,isCrossRepository")
+		"--json", "number,title,url,state,isDraft,isCrossRepository,headRepositoryOwner")
 	if err != nil {
 		if notSetUp(err) {
 			return nil, fmt.Errorf("%w: %v", ErrNotSetUp, err)
@@ -234,6 +236,9 @@ func (p Probe) BranchPR(ctx context.Context, branch string) (*ctxdata.PR, error)
 		State   string `json:"state"`
 		IsDraft bool   `json:"isDraft"`
 		Fork    bool   `json:"isCrossRepository"`
+		Head    struct {
+			Login string `json:"login"`
+		} `json:"headRepositoryOwner"`
 	}
 	if err := json.Unmarshal([]byte(out), &prs); err != nil {
 		return nil, fmt.Errorf("gh pr list: %w", err)
@@ -244,11 +249,14 @@ func (p Probe) BranchPR(ctx context.Context, branch string) (*ctxdata.PR, error)
 	// gh's order is not relied on: the highest number is the latest.
 	open, latest := -1, -1
 	for i, pr := range prs {
+		if pr.Fork && (owner == "" || !strings.EqualFold(pr.Head.Login, owner)) {
+			continue
+		}
 		if pr.State == "OPEN" {
 			if open < 0 || pr.Number > prs[open].Number {
 				open = i
 			}
-		} else if !pr.Fork && (latest < 0 || pr.Number > prs[latest].Number) {
+		} else if latest < 0 || pr.Number > prs[latest].Number {
 			latest = i
 		}
 	}

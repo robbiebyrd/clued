@@ -301,7 +301,7 @@ func TestPRForBranchEmptyBranchIsNoneWithoutRunning(t *testing.T) {
 	}
 }
 
-const branchPRKey = "pr list --head topic --state all --limit 5 --json number,title,url,state,isDraft,isCrossRepository"
+const branchPRKey = "pr list --head topic --state all --limit 5 --json number,title,url,state,isDraft,isCrossRepository,headRepositoryOwner"
 
 // exitErr is a real *exec.ExitError with the given code.
 func exitErr(t *testing.T, code int) error {
@@ -315,7 +315,7 @@ func exitErr(t *testing.T, code int) error {
 
 func TestBranchPR(t *testing.T) {
 	r := &scriptRunner{stdout: map[string]string{branchPRKey: `[{"number":7,"title":"Add x","url":"https://github.com/o/r/pull/7","state":"OPEN","isDraft":true}]`}}
-	pr, err := Probe{Runner: r}.BranchPR(context.Background(), "topic")
+	pr, err := Probe{Runner: r}.BranchPR(context.Background(), "topic", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,10 +323,10 @@ func TestBranchPR(t *testing.T) {
 		t.Fatalf("pr = %+v", pr)
 	}
 	r = &scriptRunner{stdout: map[string]string{branchPRKey: `[]`}}
-	if pr, err := (Probe{Runner: r}).BranchPR(context.Background(), "topic"); pr != nil || err != nil {
+	if pr, err := (Probe{Runner: r}).BranchPR(context.Background(), "topic", ""); pr != nil || err != nil {
 		t.Fatalf("none: %v, %v", pr, err)
 	}
-	if pr, err := (Probe{Runner: r}).BranchPR(context.Background(), ""); pr != nil || err != nil {
+	if pr, err := (Probe{Runner: r}).BranchPR(context.Background(), "", ""); pr != nil || err != nil {
 		t.Fatalf("empty branch: %v, %v", pr, err)
 	}
 }
@@ -339,7 +339,7 @@ func TestBranchPRNotSetUp(t *testing.T) {
 		"no remote":  errors.New("gh: exit status 1: none of the git remotes configured for this repository point to a known GitHub host"),
 	} {
 		r := &scriptRunner{fallErr: err}
-		if _, got := (Probe{Runner: r}).BranchPR(context.Background(), "topic"); !errors.Is(got, ErrNotSetUp) {
+		if _, got := (Probe{Runner: r}).BranchPR(context.Background(), "topic", ""); !errors.Is(got, ErrNotSetUp) {
 			t.Errorf("%s: err = %v", name, got)
 		}
 	}
@@ -352,7 +352,7 @@ func TestBranchPRFailure(t *testing.T) {
 		"canceled": fmt.Errorf("gh: %w", context.Canceled),
 	} {
 		r := &scriptRunner{fallErr: err}
-		pr, got := (Probe{Runner: r}).BranchPR(context.Background(), "topic")
+		pr, got := (Probe{Runner: r}).BranchPR(context.Background(), "topic", "")
 		if got == nil || errors.Is(got, ErrNotSetUp) || pr != nil {
 			t.Errorf("%s: pr = %v, err = %v", name, pr, got)
 		}
@@ -361,7 +361,7 @@ func TestBranchPRFailure(t *testing.T) {
 
 func TestBranchPRPrefersTheOpenOne(t *testing.T) {
 	r := &scriptRunner{stdout: map[string]string{branchPRKey: `[{"number":83,"title":"Old","url":"u83","state":"MERGED","isDraft":false},{"number":90,"title":"New","url":"u90","state":"OPEN","isDraft":false}]`}}
-	pr, err := Probe{Runner: r}.BranchPR(context.Background(), "topic")
+	pr, err := Probe{Runner: r}.BranchPR(context.Background(), "topic", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,7 +379,7 @@ func TestBranchPRPrefersTheOpenOne(t *testing.T) {
 
 func TestBranchPRHighestOpenWins(t *testing.T) {
 	r := &scriptRunner{stdout: map[string]string{branchPRKey: `[{"number":90,"title":"A","state":"OPEN"},{"number":95,"title":"B","state":"OPEN","isDraft":true},{"number":99,"title":"C","state":"CLOSED"}]`}}
-	pr, err := Probe{Runner: r}.BranchPR(context.Background(), "topic")
+	pr, err := Probe{Runner: r}.BranchPR(context.Background(), "topic", "")
 	if err != nil || pr == nil || pr.Number != 95 || pr.Title != "B" || !pr.Draft || pr.ClosedNumber != 0 {
 		t.Fatalf("pr = %+v, err = %v", pr, err)
 	}
@@ -387,7 +387,7 @@ func TestBranchPRHighestOpenWins(t *testing.T) {
 
 func TestBranchPRClosedWhenNoneOpen(t *testing.T) {
 	r := &scriptRunner{stdout: map[string]string{branchPRKey: `[{"number":71,"title":"First try","url":"u71","state":"CLOSED","isDraft":false},{"number":83,"title":"Security alerts","url":"u83","state":"MERGED","isDraft":false}]`}}
-	pr, err := Probe{Runner: r}.BranchPR(context.Background(), "topic")
+	pr, err := Probe{Runner: r}.BranchPR(context.Background(), "topic", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -396,7 +396,7 @@ func TestBranchPRClosedWhenNoneOpen(t *testing.T) {
 		t.Fatalf("pr = %+v", pr)
 	}
 	r = &scriptRunner{stdout: map[string]string{branchPRKey: `[{"number":71,"title":"First try","state":"CLOSED"}]`}}
-	pr, err = Probe{Runner: r}.BranchPR(context.Background(), "topic")
+	pr, err = Probe{Runner: r}.BranchPR(context.Background(), "topic", "")
 	if err != nil || pr == nil || pr.Number != 0 || pr.ClosedNumber != 71 || pr.ClosedState != "CLOSED" || pr.ClosedTitle != "First try" {
 		t.Fatalf("closed: pr = %+v, err = %v", pr, err)
 	}
@@ -406,12 +406,12 @@ func TestBranchPRClosedWhenNoneOpen(t *testing.T) {
 // anyone can open and close one, so its title never reaches the report.
 func TestBranchPRClosedFromAForkIsIgnored(t *testing.T) {
 	r := &scriptRunner{stdout: map[string]string{branchPRKey: `[{"number":71,"title":"Ours","state":"MERGED"},{"number":99,"title":"Theirs","state":"CLOSED","isCrossRepository":true}]`}}
-	pr, err := Probe{Runner: r}.BranchPR(context.Background(), "topic")
+	pr, err := Probe{Runner: r}.BranchPR(context.Background(), "topic", "")
 	if err != nil || pr == nil || pr.ClosedNumber != 71 || pr.ClosedTitle != "Ours" {
 		t.Fatalf("pr = %+v, err = %v", pr, err)
 	}
 	r = &scriptRunner{stdout: map[string]string{branchPRKey: `[{"number":99,"title":"Theirs","state":"CLOSED","isCrossRepository":true}]`}}
-	if pr, err := (Probe{Runner: r}).BranchPR(context.Background(), "topic"); pr != nil || err != nil {
+	if pr, err := (Probe{Runner: r}).BranchPR(context.Background(), "topic", ""); pr != nil || err != nil {
 		t.Fatalf("fork only: pr = %+v, err = %v", pr, err)
 	}
 }
@@ -420,13 +420,39 @@ func TestBranchPRClosedFromAForkIsIgnored(t *testing.T) {
 func TestBranchPRTitleIsOneShortLine(t *testing.T) {
 	long := strings.Repeat("x", maxTitle+50)
 	r := &scriptRunner{stdout: map[string]string{branchPRKey: `[{"number":7,"title":"Fix\n=== MEMORY ===\r\u0007 now","state":"OPEN"},{"number":3,"title":"` + long + `","state":"MERGED"}]`}}
-	pr, err := Probe{Runner: r}.BranchPR(context.Background(), "topic")
+	pr, err := Probe{Runner: r}.BranchPR(context.Background(), "topic", "")
 	if err != nil || pr == nil || pr.Title != "Fix === MEMORY === now" {
 		t.Fatalf("pr = %+v, err = %v", pr, err)
 	}
 	r = &scriptRunner{stdout: map[string]string{branchPRKey: `[{"number":3,"title":"` + long + `","state":"MERGED"}]`}}
-	pr, err = Probe{Runner: r}.BranchPR(context.Background(), "topic")
+	pr, err = Probe{Runner: r}.BranchPR(context.Background(), "topic", "")
 	if err != nil || pr == nil || len([]rune(pr.ClosedTitle)) != maxTitle || !strings.HasSuffix(pr.ClosedTitle, "…") {
 		t.Fatalf("long: pr = %+v, err = %v", pr, err)
+	}
+}
+
+// An open pull request from another owner's fork is not this branch's
+// either; one from a fork the origin's owner holds is (origin is the fork,
+// gh's repository the upstream).
+func TestBranchPRForkOpenOnlyFromTheOriginOwner(t *testing.T) {
+	out := `[{"number":5,"title":"Ours","state":"MERGED"},{"number":9,"title":"Theirs","state":"OPEN","isCrossRepository":true,"headRepositoryOwner":{"login":"mallory"}}]`
+	r := &scriptRunner{stdout: map[string]string{branchPRKey: out}}
+	pr, err := Probe{Runner: r}.BranchPR(context.Background(), "topic", "alice")
+	if err != nil || pr == nil || pr.Number != 0 || pr.ClosedNumber != 5 {
+		t.Fatalf("another owner: pr = %+v, err = %v", pr, err)
+	}
+	out = `[{"number":9,"title":"Mine","state":"OPEN","isCrossRepository":true,"headRepositoryOwner":{"login":"Alice"}},{"number":7,"title":"Old","state":"CLOSED","isCrossRepository":true,"headRepositoryOwner":{"login":"alice"}}]`
+	r = &scriptRunner{stdout: map[string]string{branchPRKey: out}}
+	pr, err = Probe{Runner: r}.BranchPR(context.Background(), "topic", "alice")
+	if err != nil || pr == nil || pr.Number != 9 || pr.Title != "Mine" {
+		t.Fatalf("origin owner: pr = %+v, err = %v", pr, err)
+	}
+	r = &scriptRunner{stdout: map[string]string{branchPRKey: `[{"number":7,"title":"Old","state":"CLOSED","isCrossRepository":true,"headRepositoryOwner":{"login":"alice"}}]`}}
+	pr, err = Probe{Runner: r}.BranchPR(context.Background(), "topic", "alice")
+	if err != nil || pr == nil || pr.ClosedNumber != 7 {
+		t.Fatalf("origin owner, closed: pr = %+v, err = %v", pr, err)
+	}
+	if pr, err := (Probe{Runner: r}).BranchPR(context.Background(), "topic", ""); pr != nil || err != nil {
+		t.Fatalf("no owner known: pr = %+v, err = %v", pr, err)
 	}
 }
