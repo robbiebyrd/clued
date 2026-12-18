@@ -82,6 +82,35 @@ type Git struct {
 	DiffStat                      string
 }
 
+// FileChange is one file a branch changed against its base, with the lines
+// it added and removed. A rename is its new Path with its OldPath ("" when
+// not renamed); a binary file is Binary and counts no lines.
+type FileChange struct {
+	Path, OldPath  string
+	Added, Removed int
+	Binary         bool
+}
+
+// Changes is what the branch holds against its base: BaseRef is the base,
+// short, as in Git ("origin/main"), MergeBase the abbreviated sha where the
+// branch left it and MergeBaseTime that commit's time. Commits are the
+// branch's own commits, newest first, and Files the files it changed, each
+// list capped (MoreCommits and MoreFiles say there are others); Added and
+// Removed count the lines of every changed file, not only the listed ones.
+// Stories and Plans are the documents among the changed files, with the
+// status they have now ("deleted" when the branch removed them).
+type Changes struct {
+	Meta
+	BaseRef, MergeBase string
+	MergeBaseTime      time.Time
+	Commits            []Commit
+	MoreCommits        bool
+	Files              []FileChange
+	MoreFiles          bool
+	Added, Removed     int
+	Stories, Plans     []DocSummary
+}
+
 // Worktree is the working tree's cleanliness.
 type Worktree struct {
 	Meta

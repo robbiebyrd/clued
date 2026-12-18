@@ -140,6 +140,7 @@ you say anything about them:
 | `.Clued` | `ConfigPath`, `Mode` (`server`, `daemon`, `none`), `Health` (`healthy`, `unreachable` for a server, `not running` for the daemon), `ServerURL`, `DaemonPort`, `DisabledEnrichers`, `EnabledEnrichers`, `Account` and `Token` (server mode, when the server answered: the account writes are stamped with and the token's name, never the secret) |
 | `.Files` | `Items` (one per key document, present or not), `PlanFiles`, `StoryFiles` (file counts) |
 | `.Git` | `Branch` (empty on a detached HEAD), `DefaultBranch`, `Origin`, `BaseRef` (the base `BaseLog` and `DiffStat` read: `origin/<default>` when that remote-tracking branch exists, else the local `<default>`, else empty), `BaseLog` (last 15 commits of the base), `HeadLog` (last 10 of HEAD), `DiffStat` (committed changes against the base) |
+| `.Changes` | What the branch holds against the base `.Git` uses: `BaseRef` (short, as in `.Git`), `MergeBase` (short SHA) and `MergeBaseTime` (its commit time), `Commits` (the branch's own commits, newest first, at most 50; `MoreCommits` when there are others), `Files` (the files changed since the merge base, at most 100; `MoreFiles` when there are others), `Added` and `Removed` (lines over every changed file, not only the listed ones), `Stories` and `Plans` (the stories and plans among the changed files, with their status now; `deleted` when the store no longer has one, and no status when plans and stories cannot be read). Disabled, printing `[FALLBACK: BRANCH]`, outside a repository, on a detached HEAD, or with no base |
 | `.Worktree` | `Clean`, `Changed` (paths `git status` reports) |
 | `.PR` | The open pull request of the branch: `Number` (0: none open), `Title`, `URL`, `PRState`, `Draft`; with none open, the latest merged or closed one: `ClosedNumber` (0: none), `ClosedTitle`, `ClosedState` (`MERGED` or `CLOSED`). A pull request from a fork counts only when the fork belongs to the `origin` remote's owner; titles are one line of at most 120 characters |
 | `.Stories` | `Items` (stories that are `pending`, `ready` or `in_progress`) |
@@ -153,8 +154,9 @@ List entries:
 | Entry | Fields |
 |---|---|
 | `.Files.Items` | `Name`, `Exists`, `Head`, `Lines`, `More` (lines left out of `Head`) |
-| `.Git.BaseLog`, `.Git.HeadLog` | `SHA` (short), `Subject`, `Author`, `Time` |
-| `.Stories.Items`, `.Plans.Items` | `ID`, `Type`, `Status`, `Title` |
+| `.Git.BaseLog`, `.Git.HeadLog`, `.Changes.Commits` | `SHA` (short), `Subject`, `Author`, `Time` |
+| `.Changes.Files` | `Path`, `OldPath` (the old path of a rename, else empty), `Added`, `Removed`, `Binary` (a binary file counts no lines) |
+| `.Stories.Items`, `.Plans.Items`, `.Changes.Stories`, `.Changes.Plans` | `ID`, `Type`, `Status`, `Title` |
 | `.Memory.Items` | `ID`, `Kind`, `Day`, `Time`, `Branch`, `Text`, `Legacy`, `CreatedAt` |
 
 The key documents and the lines of each kept in `Head`: `README.md` 80,
@@ -196,7 +198,7 @@ only marks the memory stale. The plugin's uninstall removes the directory.
 
 | Source | A cached value is used while |
 |---|---|
-| `.Env`, `.Worktree`, `.PR`, `.Stories`, `.Plans` | Never cached: asked on every render |
+| `.Env`, `.Worktree`, `.PR`, `.Stories`, `.Plans`, `.Changes` | Never cached: asked on every render |
 | `.Git` | HEAD, the refs it reads and the git config are unchanged |
 | `.Files` | The key documents and the `docs/plans` and `docs/stories` directories keep their size and modification time |
 | `.Clued` | The config file is unchanged, at most 30 seconds |

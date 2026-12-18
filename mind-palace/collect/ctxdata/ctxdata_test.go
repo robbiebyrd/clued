@@ -29,6 +29,7 @@ func TestMetaIsReachableFromEveryValue(t *testing.T) {
 		{"Session", &Session{Meta: meta, Found: true, SessionSnapshot: SessionSnapshot{SessionID: "s", StartedAt: at, TopCommands: []string{"ls"}}}, func() Value { return &Session{} }, func(v Value) Meta { return v.(*Session).Meta }},
 		{"Memory", &Memory{Meta: meta, Items: []MemoryNote{{ID: "m", CreatedAt: at}}}, func() Value { return &Memory{} }, func(v Value) Meta { return v.(*Memory).Meta }},
 		{"Build", &Build{Meta: meta, Text: "go"}, func() Value { return &Build{} }, func(v Value) Meta { return v.(*Build).Meta }},
+		{"Changes", &Changes{Meta: meta, BaseRef: "origin/main", MergeBase: "abc1234", MergeBaseTime: at, Commits: []Commit{{SHA: "1", Time: at}}, MoreCommits: true, Files: []FileChange{{Path: "b.go", OldPath: "a.go", Added: 1, Removed: 2}, {Path: "x.png", Binary: true}}, MoreFiles: true, Added: 3, Removed: 4, Stories: []DocSummary{{ID: "0001-abc", Status: "deleted"}}, Plans: []DocSummary{{ID: "0002-def"}}}, func() Value { return &Changes{} }, func(v Value) Meta { return v.(*Changes).Meta }},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

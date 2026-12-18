@@ -628,6 +628,7 @@ func TestRules(t *testing.T) {
 		"clued":    {"Clued", false, 30 * time.Second, true, true},
 		"session":  {"Session", false, 10 * time.Second, true, false},
 		"memory":   {"Memory", false, 5 * time.Minute, true, true},
+		"changes":  {"Changes", true, 0, false, false},
 	}
 	if len(r) != len(table) {
 		t.Fatalf("%d sources, want %d", len(r), len(table))
@@ -660,6 +661,7 @@ func TestNewValuesAreOfTheSourceType(t *testing.T) {
 		"env": &ctxdata.Env{}, "clued": &ctxdata.Clued{}, "files": &ctxdata.Files{}, "git": &ctxdata.Git{},
 		"worktree": &ctxdata.Worktree{}, "pr": &ctxdata.PR{}, "stories": &ctxdata.Stories{}, "plans": &ctxdata.Plans{},
 		"session": &ctxdata.Session{}, "memory": &ctxdata.Memory{}, "build": &ctxdata.Build{},
+		"changes": &ctxdata.Changes{},
 	}
 	for name, w := range want {
 		s, _ := r.ByName(name)
