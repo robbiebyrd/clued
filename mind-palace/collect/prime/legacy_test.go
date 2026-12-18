@@ -120,7 +120,9 @@ func (c *legacyCollector) env(ctx context.Context, root string) string {
 		origin, branch = c.Git.Origin(ctx), c.Git.Branch(ctx)
 	}
 	lines = append(lines, "git_origin: "+legacyOrNone(origin), "git_branch: "+legacyOrNone(branch))
-	if c.AccountID != nil {
+	if p, ok := ctxsource.ServerPrincipal(ctx, c.Server); ok && p.AccountID != "" {
+		lines = append(lines, "account_id: "+p.AccountID)
+	} else if c.AccountID != nil {
 		lines = append(lines, "account_id: "+legacyOrNone(c.AccountID()))
 	}
 	if c.Host != nil {
@@ -134,10 +136,22 @@ func (c *legacyCollector) clued(ctx context.Context) string {
 	switch {
 	case c.Server != nil:
 		state := "unreachable"
-		if ctxsource.ServerHealthy(ctx, c.Server) {
+		p, ok := ctxsource.ServerPrincipal(ctx, c.Server)
+		if ok {
 			state = "healthy"
 		}
-		lines = append(lines, fmt.Sprintf("server: %s (%s)", state, c.Server.BaseURL()))
+		line := fmt.Sprintf("server: %s (%s)", state, c.Server.BaseURL())
+		var who []string
+		if p.Name != "" {
+			who = append(who, "token "+p.Name)
+		}
+		if p.AccountID != "" {
+			who = append(who, "account "+p.AccountID)
+		}
+		if len(who) > 0 {
+			line += " " + strings.Join(who, ", ")
+		}
+		lines = append(lines, line)
 	case c.DaemonPort > 0:
 		state := "not running"
 		if ctxsource.DaemonHealthy(ctx, daemonsock.Endpoint{Socket: c.DaemonSocket, Port: c.DaemonPort}) {
@@ -210,6 +224,19 @@ func (c *legacyCollector) inRepo(ctx context.Context) bool {
 	return c.Git != nil && c.Git.StatusSummary(ctx) != ""
 }
 
+// base is the ref the base sections read (story 0181-vhh): the
+// remote-tracking default branch, else the local one. With neither, label
+// is the default branch's name and ref is "".
+func (c *legacyCollector) base(ctx context.Context, name string) (label, ref string) {
+	if ok, _ := c.Git.HasRef(ctx, "refs/remotes/origin/"+name); ok {
+		return "origin/" + name, "refs/remotes/origin/" + name
+	}
+	if ok, _ := c.Git.HasBranch(ctx, name); ok {
+		return name, "refs/heads/" + name
+	}
+	return name, ""
+}
+
 func (c *legacyCollector) baseLog(ctx context.Context) (string, string) {
 	if !c.inRepo(ctx) {
 		return "LOG:base", collect.NotGitRepo
@@ -218,7 +245,11 @@ func (c *legacyCollector) baseLog(ctx context.Context) (string, string) {
 	if base == "" {
 		return "LOG:base", collect.NoDefaultBranch
 	}
-	return "LOG:" + base, legacyOrNone(c.Git.Log(ctx, base, baseLogCount))
+	label, ref := c.base(ctx, base)
+	if ref == "" {
+		return "LOG:" + label, "none"
+	}
+	return "LOG:" + label, legacyOrNone(c.Git.Log(ctx, ref, baseLogCount))
 }
 
 func (c *legacyCollector) headLog(ctx context.Context) string {
@@ -236,10 +267,14 @@ func (c *legacyCollector) diffStat(ctx context.Context) string {
 	if base == "" {
 		return collect.NoDefaultBranch
 	}
-	if stat := c.Git.DiffStat(ctx, base); stat != "" {
+	label, ref := c.base(ctx, base)
+	if ref == "" {
+		return "no diff (on " + base + ")"
+	}
+	if stat := c.Git.DiffStat(ctx, ref); stat != "" {
 		return stat
 	}
-	return "no diff (on " + base + ")"
+	return "no diff against " + label
 }
 
 func legacyDocLine(d DocSummary) string {

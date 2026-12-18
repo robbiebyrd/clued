@@ -685,6 +685,26 @@ func TestHasBranch(t *testing.T) {
 	}
 }
 
+func TestHasRef(t *testing.T) {
+	ctx := context.Background()
+	dir := newRepo(t)
+	runGit(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+	p := Probe{Root: dir}
+	if ok, err := p.HasRef(ctx, "refs/remotes/origin/main"); err != nil || !ok {
+		t.Fatalf("origin/main: %v %v", ok, err)
+	}
+	if ok, err := p.HasRef(ctx, "refs/remotes/origin/nope"); err != nil || ok {
+		t.Fatalf("origin/nope: %v %v", ok, err)
+	}
+	if _, err := (Probe{Root: t.TempDir()}).HasRef(ctx, "refs/remotes/origin/main"); !errors.Is(err, ErrNotRepo) {
+		t.Fatalf("not a repo: %v", err)
+	}
+	timeout := Probe{Root: dir, Runner: errRunner{fmt.Errorf("git: %w", context.DeadlineExceeded)}}
+	if _, err := timeout.HasRef(ctx, "refs/remotes/origin/main"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("deadline: %v", err)
+	}
+}
+
 func TestTypedOriginBranchAndDefaultBranch(t *testing.T) {
 	ctx := context.Background()
 	dir := newRepo(t)

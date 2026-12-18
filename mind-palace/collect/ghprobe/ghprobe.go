@@ -5,7 +5,7 @@
 // Allowed is the gate: only nouns and verbs that read state pass, so a probe
 // can never merge, create, delete, log in or open a browser. Everything that
 // goes wrong (gh missing, not authenticated, offline, a disallowed command)
-// maps to a sentinel from package collect; only OpenPR returns an error.
+// maps to a sentinel from package collect; only BranchPR returns an error.
 package ghprobe
 
 import (
@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect"
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
@@ -182,7 +183,7 @@ func (p Probe) PRForBranch(ctx context.Context, branch string) string {
 	return "#" + strconv.Itoa(prs[0].Number) + ": " + prs[0].Title
 }
 
-// ErrNotSetUp is returned by OpenPR when gh cannot answer here: gh is not
+// ErrNotSetUp is returned by BranchPR when gh cannot answer here: gh is not
 // installed, is logged out, or the repository has no GitHub remote.
 var ErrNotSetUp = errors.New("gh is not set up")
 
@@ -204,17 +205,24 @@ func notSetUp(err error) bool {
 		strings.Contains(msg, "no git remotes found")
 }
 
-// OpenPR is the first open pull request whose head is branch, or nil with no
-// error when there is none. An empty branch has none. gh missing, logged out
-// or without a GitHub remote is ErrNotSetUp; any other failure is its own
-// error.
-func (p Probe) OpenPR(ctx context.Context, branch string) (*ctxdata.PR, error) {
+// BranchPR is the pull request of branch, or nil with no error when the
+// branch has none. One gh call lists the branch's latest pull requests in
+// every state: the highest-numbered open one fills Number, Title, URL,
+// PRState and Draft; with none open, the highest-numbered merged or closed
+// one fills ClosedNumber, ClosedTitle and ClosedState. A pull request from
+// another repository counts only when owner (the origin remote's owner,
+// "" when unknown) holds that repository: a fork's branch of the same name
+// is anyone's to open and close, and its title would reach the report.
+// Titles are cut to one line of at most maxTitle runes. An empty branch has
+// none. gh missing, logged out or without a GitHub remote is ErrNotSetUp;
+// any other failure is its own error.
+func (p Probe) BranchPR(ctx context.Context, branch, owner string) (*ctxdata.PR, error) {
 	if branch == "" {
 		return nil, nil
 	}
 	out, err := p.runner().Run(ctx, p.Root, "gh",
-		"pr", "list", "--head", branch, "--state", "open",
-		"--json", "number,title,url,state,isDraft")
+		"pr", "list", "--head", branch, "--state", "all", "--limit", "5",
+		"--json", "number,title,url,state,isDraft,isCrossRepository,headRepositoryOwner")
 	if err != nil {
 		if notSetUp(err) {
 			return nil, fmt.Errorf("%w: %v", ErrNotSetUp, err)
@@ -227,6 +235,10 @@ func (p Probe) OpenPR(ctx context.Context, branch string) (*ctxdata.PR, error) {
 		URL     string `json:"url"`
 		State   string `json:"state"`
 		IsDraft bool   `json:"isDraft"`
+		Fork    bool   `json:"isCrossRepository"`
+		Head    struct {
+			Login string `json:"login"`
+		} `json:"headRepositoryOwner"`
 	}
 	if err := json.Unmarshal([]byte(out), &prs); err != nil {
 		return nil, fmt.Errorf("gh pr list: %w", err)
@@ -234,6 +246,44 @@ func (p Probe) OpenPR(ctx context.Context, branch string) (*ctxdata.PR, error) {
 	if len(prs) == 0 {
 		return nil, nil
 	}
-	pr := prs[0]
-	return &ctxdata.PR{Number: pr.Number, Title: pr.Title, URL: pr.URL, PRState: pr.State, Draft: pr.IsDraft}, nil
+	// gh's order is not relied on: the highest number is the latest.
+	open, latest := -1, -1
+	for i, pr := range prs {
+		if pr.Fork && (owner == "" || !strings.EqualFold(pr.Head.Login, owner)) {
+			continue
+		}
+		if pr.State == "OPEN" {
+			if open < 0 || pr.Number > prs[open].Number {
+				open = i
+			}
+		} else if latest < 0 || pr.Number > prs[latest].Number {
+			latest = i
+		}
+	}
+	if open >= 0 {
+		pr := prs[open]
+		return &ctxdata.PR{Number: pr.Number, Title: title(pr.Title), URL: pr.URL, PRState: pr.State, Draft: pr.IsDraft}, nil
+	}
+	if latest < 0 {
+		return nil, nil
+	}
+	pr := prs[latest]
+	return &ctxdata.PR{ClosedNumber: pr.Number, ClosedTitle: title(pr.Title), ClosedState: pr.State}, nil
+}
+
+// maxTitle is the most runes of a pull request title the report keeps.
+const maxTitle = 120
+
+// title is a pull request title as one line: control characters and runs
+// of white space become one space, and a title longer than maxTitle runes
+// is cut, ending in "…". A title is written by whoever opened the pull
+// request, so it must not start a line, or a section, of its own.
+func title(s string) string {
+	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}), " ")
+	if r := []rune(s); len(r) > maxTitle {
+		s = string(r[:maxTitle-1]) + "…"
+	}
+	return s
 }

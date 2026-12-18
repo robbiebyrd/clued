@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -161,6 +164,44 @@ func TestCluedSource(t *testing.T) {
 	}
 }
 
+func TestCluedSourceKeepsThePrincipal(t *testing.T) {
+	serve := func(status int, body string) *httptest.Server {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet || r.URL.Path != WhoamiPath {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, body)
+		}))
+		t.Cleanup(srv.Close)
+		return srv
+	}
+	clued := func(url, token string) *ctxdata.Clued {
+		client, err := remote.New(session.Config{ServerURL: url, ServerToken: token})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return collectOne(t, New(Deps{Root: t.TempDir(), Server: client}, Options{}), "clued").(*ctxdata.Clued)
+	}
+
+	ok := serve(http.StatusOK, `{"ok":true,"result":{"name":"dev","account_id":"acct-1","projects":["*"],"version":"v0"}}`)
+	c := clued(ok.URL, "principal-ok")
+	if c.Mode != "server" || c.Health != "healthy" || c.Token != "dev" || c.Account != "acct-1" {
+		t.Fatalf("healthy server = %+v", c)
+	}
+	if again := clued(ok.URL, "principal-ok"); again.Token != "dev" || again.Account != "acct-1" {
+		t.Fatalf("the remembered principal = %+v", again)
+	}
+
+	denied := serve(http.StatusUnauthorized, `{"ok":false,"error":{"kind":"unauthorized","message":"bad token"}}`)
+	c = clued(denied.URL, "principal-denied")
+	if c.Mode != "server" || c.Health != "unreachable" || c.Token != "" || c.Account != "" {
+		t.Fatalf("rejected token = %+v", c)
+	}
+}
+
 func TestFilesSource(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte(strings.Repeat("line\n", 100)), 0o644); err != nil {
@@ -296,6 +337,41 @@ func TestBuildSource(t *testing.T) {
 	b = collectOne(t, New(Deps{Root: empty, Env: &envprobe.Probe{Root: empty}}, Options{}), "build").(*ctxdata.Build)
 	if b.State != ctxdata.Fresh || b.Text != collect.NoBuildTool {
 		t.Fatalf("no marker = %+v", b)
+	}
+}
+
+func TestBuildFingerprintFollowsSubdirectoryMarkers(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "api"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sum := func(d Deps) string {
+		t.Helper()
+		s, _ := New(d, Options{}).ByName("build")
+		v, ok := s.Rule.Fingerprint(context.Background())
+		if !ok {
+			t.Fatal("fingerprint not ok")
+		}
+		return v
+	}
+	for _, d := range []Deps{{Root: root}, {Root: root, Env: &envprobe.Probe{Root: root}}} {
+		before := sum(d)
+		if err := os.WriteFile(filepath.Join(root, "api", "go.mod"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if sum(d) == before {
+			t.Fatalf("Env=%v: fingerprint ignores api/go.mod", d.Env != nil)
+		}
+		if err := os.Remove(filepath.Join(root, "api", "go.mod")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := sum(Deps{Root: root})
+	if err := os.WriteFile(filepath.Join(root, "mise.toml"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if sum(Deps{Root: root}) == before {
+		t.Fatal("fingerprint ignores mise.toml")
 	}
 }
 
@@ -635,29 +711,39 @@ func containsAll(args, words []string) bool {
 }
 
 func TestGitSourceFailuresAreNotCachedAsEmpty(t *testing.T) {
-	root := newRepo(t)
+	root, origin := newRepo(t), newRepo(t)
+	withOrigin(t, origin)
 	timeout := fmt.Errorf("git: %w", context.DeadlineExceeded)
 	for _, c := range []struct {
-		name string
-		fail []string
-		err  error
+		name   string
+		fail   []string
+		err    error
+		origin bool // the repository has origin/main
 	}{
-		{"diff times out", []string{"diff"}, timeout},
-		{"base log times out", []string{"log", "refs/heads/main"}, timeout},
-		{"diff fails for real", []string{"diff"}, errors.New("git: fatal: bad object")},
-		{"base log fails for real", []string{"log", "refs/heads/main"}, errors.New("git: fatal: bad object")},
+		{"diff times out", []string{"diff"}, timeout, false},
+		{"base log times out", []string{"log", "refs/heads/main"}, timeout, false},
+		{"diff fails for real", []string{"diff"}, errors.New("git: fatal: bad object"), false},
+		{"base log fails for real", []string{"log", "refs/heads/main"}, errors.New("git: fatal: bad object"), false},
 		// The origin, the branch and the default branch: a failure is not
 		// "no origin", "detached HEAD" or "no default branch".
-		{"origin times out", []string{"remote", "get-url"}, timeout},
-		{"origin fails for real", []string{"remote", "get-url"}, errors.New("git: fatal: bad config")},
-		{"branch times out", []string{"symbolic-ref", "HEAD"}, timeout},
-		{"branch fails for real", []string{"symbolic-ref", "HEAD"}, errors.New("git: fatal: bad config")},
-		{"origin HEAD times out", []string{"symbolic-ref", "refs/remotes/origin/HEAD"}, timeout},
-		{"local main times out", []string{"rev-parse", "refs/heads/main"}, timeout},
+		{"origin times out", []string{"remote", "get-url"}, timeout, false},
+		{"origin fails for real", []string{"remote", "get-url"}, errors.New("git: fatal: bad config"), false},
+		{"branch times out", []string{"symbolic-ref", "HEAD"}, timeout, false},
+		{"branch fails for real", []string{"symbolic-ref", "HEAD"}, errors.New("git: fatal: bad config"), false},
+		{"origin HEAD times out", []string{"symbolic-ref", "refs/remotes/origin/HEAD"}, timeout, false},
+		{"local main times out", []string{"rev-parse", "refs/heads/main"}, timeout, false},
+		// The remote-tracking base: a failure is not "no origin/main".
+		{"origin main times out", []string{"rev-parse", "refs/remotes/origin/main"}, timeout, true},
+		{"origin main fails for real", []string{"rev-parse", "refs/remotes/origin/main"}, errors.New("git: fatal: bad object"), true},
+		{"origin base log times out", []string{"log", "refs/remotes/origin/main"}, timeout, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			probe := &gitprobe.Probe{Root: root, Runner: failingRunner{c.fail, c.err}}
-			s, _ := New(Deps{Root: root, Git: probe}, Options{}).ByName("git")
+			dir := root
+			if c.origin {
+				dir = origin
+			}
+			probe := &gitprobe.Probe{Root: dir, Runner: failingRunner{c.fail, c.err}}
+			s, _ := New(Deps{Root: dir, Git: probe}, Options{}).ByName("git")
 			if v, err := s.Collect(context.Background()); err == nil {
 				t.Fatalf("want an error, got %+v", v)
 			}
@@ -665,14 +751,61 @@ func TestGitSourceFailuresAreNotCachedAsEmpty(t *testing.T) {
 	}
 }
 
-func TestDefaultBranchWithoutALocalRefIsEmptyAndFresh(t *testing.T) {
+func TestDefaultBranchOnlyOnTheRemoteHasALog(t *testing.T) {
 	root := newRepo(t)
 	// origin/HEAD names "trunk", which exists only as a remote ref.
 	git(t, root, "update-ref", "refs/remotes/origin/trunk", "feat")
 	git(t, root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
 	r := New(Deps{Root: root, Git: &gitprobe.Probe{Root: root}}, Options{})
 	g := collectOne(t, r, "git").(*ctxdata.Git)
-	if g.State != ctxdata.Fresh || g.DefaultBranch != "trunk" || len(g.BaseLog) != 0 || g.DiffStat != "" || len(g.HeadLog) != 3 {
+	if g.State != ctxdata.Fresh || g.DefaultBranch != "trunk" || g.BaseRef != "origin/trunk" || len(g.BaseLog) != 3 || g.DiffStat != "" || len(g.HeadLog) != 3 {
+		t.Fatalf("git = %+v", g)
+	}
+}
+
+// withOrigin makes newRepo's origin/main the tip of feat, with origin/HEAD
+// pointing at it, and moves the local main back to its first commit: a
+// local main that lags origin/main.
+func withOrigin(t *testing.T, root string) {
+	t.Helper()
+	git(t, root, "update-ref", "refs/remotes/origin/main", "feat")
+	git(t, root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	git(t, root, "update-ref", "refs/heads/main", "main~1")
+}
+
+func TestBaseIsTheRemoteTrackingBranch(t *testing.T) {
+	root := newRepo(t)
+	withOrigin(t, root)
+	r := New(Deps{Root: root, Git: &gitprobe.Probe{Root: root}}, Options{})
+	g := collectOne(t, r, "git").(*ctxdata.Git)
+	head := g.HeadLog[0].SHA
+	if g.State != ctxdata.Fresh || g.Branch != "feat" || g.DefaultBranch != "main" || g.BaseRef != "origin/main" {
+		t.Fatalf("git = %+v", g)
+	}
+	if len(g.BaseLog) != 3 || g.BaseLog[0].SHA != head || g.DiffStat != "" {
+		t.Fatalf("base log %+v (HEAD %s), diff stat %q", g.BaseLog, head, g.DiffStat)
+	}
+}
+
+func TestBaseFallsBackToTheLocalBranch(t *testing.T) {
+	root := newRepo(t)
+	r := New(Deps{Root: root, Git: &gitprobe.Probe{Root: root}}, Options{})
+	g := collectOne(t, r, "git").(*ctxdata.Git)
+	if g.State != ctxdata.Fresh || g.DefaultBranch != "main" || g.BaseRef != "main" {
+		t.Fatalf("git = %+v", g)
+	}
+	if len(g.BaseLog) != 2 || g.BaseLog[0].Subject != "add b.txt" || !strings.Contains(g.DiffStat, "c.txt") {
+		t.Fatalf("base log %+v, diff stat %q", g.BaseLog, g.DiffStat)
+	}
+}
+
+func TestNoBaseRefHasNoLogAndNoDiff(t *testing.T) {
+	root := newRepo(t)
+	// origin/HEAD names "trunk", which exists nowhere.
+	git(t, root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+	r := New(Deps{Root: root, Git: &gitprobe.Probe{Root: root}}, Options{})
+	g := collectOne(t, r, "git").(*ctxdata.Git)
+	if g.State != ctxdata.Fresh || g.DefaultBranch != "trunk" || g.BaseRef != "" || len(g.BaseLog) != 0 || g.DiffStat != "" {
 		t.Fatalf("git = %+v", g)
 	}
 }
@@ -749,6 +882,22 @@ func TestSessionAndMemoryFingerprintsFollowTheirStamps(t *testing.T) {
 		}
 		if after, _ := s.Rule.Fingerprint(context.Background()); after == before {
 			t.Errorf("%s: fingerprint ignores its stamp", name)
+		}
+	}
+}
+
+func TestOriginOwner(t *testing.T) {
+	for origin, want := range map[string]string{
+		"git@github.com:Alice/repo.git":    "alice",
+		"https://github.com/alice/repo":    "alice",
+		"ssh://git@github.com/alice/r.git": "alice",
+		"https://ghe.example.com/org/a/b":  "org",
+		"":                                 "",
+		"/srv/git/repo":                    "",
+		"https://github.com/alice":         "",
+	} {
+		if got := originOwner(origin); got != want {
+			t.Errorf("originOwner(%q) = %q, want %q", origin, got, want)
 		}
 	}
 }

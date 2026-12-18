@@ -4,7 +4,10 @@ project_path: {{.Env.ProjectPath}}
 {{- $git := or (eq .Git.State "fresh") (eq .Git.State "disabled")}}
 git_origin: {{if $git}}{{or .Git.Origin "none"}}{{else}}unavailable{{end}}
 git_branch: {{if $git}}{{or .Git.Branch "none"}}{{else}}unavailable{{end}}
-{{- if .Env.HasAccount}}
+{{- $serverAccount := ""}}{{if and (eq .Clued.State "fresh") (eq .Clued.Mode "server")}}{{$serverAccount = .Clued.Account}}{{end}}
+{{- if $serverAccount}}
+account_id: {{$serverAccount}}
+{{- else if .Env.HasAccount}}
 account_id: {{or .Env.AccountID "none"}}
 {{- end}}
 {{- if .Env.HasHost}}

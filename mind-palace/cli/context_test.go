@@ -319,7 +319,7 @@ func TestContextPrime(t *testing.T) {
 		"=== BRANCH ===\nmain (clean)",
 		"=== LOG:main ===",
 		"=== LOG:HEAD ===",
-		"=== DIFF-STAT ===\nno diff (on main)",
+		"=== DIFF-STAT ===\nno diff against main",
 		"=== STORIES ===\nno plans dir",
 		"=== PLANS ===\nno plans dir",
 		"=== SESSION ===\nsession: s-prime",

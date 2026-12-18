@@ -280,7 +280,7 @@ func TestBranchLogAndDiffSections(t *testing.T) {
 	if !strings.HasSuffix(m["LOG:main"], " first") || !strings.HasSuffix(m["LOG:HEAD"], " first") {
 		t.Errorf("logs = %q / %q", m["LOG:main"], m["LOG:HEAD"])
 	}
-	if m["DIFF-STAT"] != "no diff (on main)" {
+	if m["DIFF-STAT"] != "no diff against main" {
 		t.Errorf("DIFF-STAT = %q", m["DIFF-STAT"])
 	}
 
@@ -298,6 +298,19 @@ func TestBranchLogAndDiffSections(t *testing.T) {
 	}
 	if !strings.HasSuffix(m["LOG:main"], " first") || strings.Contains(m["LOG:main"], "add new") {
 		t.Errorf("LOG:main should stay on main: %q", m["LOG:main"])
+	}
+
+	// The branch merged into origin/main, which the local main lags: the
+	// base is the remote-tracking branch, and nothing is left to diff.
+	runGit(t, root, "update-ref", "refs/remotes/origin/main", "feature")
+	runGit(t, root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	report := collector(t, root).Collect(context.Background(), Options{})
+	m = sectionMap(t, report)
+	if !strings.Contains(report.String(), "=== LOG:origin/main ===\n") {
+		t.Errorf("no LOG:origin/main section:\n%s", report.String())
+	}
+	if !strings.Contains(m["LOG:origin/main"], " add new") || m["DIFF-STAT"] != "no diff against origin/main" {
+		t.Errorf("LOG:origin/main = %q, DIFF-STAT = %q", m["LOG:origin/main"], m["DIFF-STAT"])
 	}
 }
 

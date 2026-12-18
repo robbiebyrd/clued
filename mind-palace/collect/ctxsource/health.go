@@ -43,30 +43,38 @@ func Whoami(ctx context.Context, c *remote.Client) (Principal, error) {
 	return p, nil
 }
 
-// healthyServers remembers the servers (URL and token) that answered the
-// whoami probe in this process.
+// healthyServers remembers, per server (URL and token), the principal that
+// answered the whoami probe in this process.
 var healthyServers sync.Map
 
-// ServerHealthy is DaemonHealthy for remote mode: it reports whether the
-// server c talks to accepts its token, by GET /api/v1/whoami within one
-// second. A success is remembered for the rest of the process for that
-// server and token, so a long-lived MCP server probes once; a failure is
-// probed again on the next call.
-func ServerHealthy(ctx context.Context, c *remote.Client) bool {
+// ServerPrincipal asks the server c talks to who its token is, by GET
+// /api/v1/whoami within one second, and reports whether it answered. A
+// success is remembered for the rest of the process for that server and
+// token, so a long-lived MCP server probes once; a failure is probed again
+// on the next call.
+func ServerPrincipal(ctx context.Context, c *remote.Client) (Principal, bool) {
 	if c == nil {
-		return false
+		return Principal{}, false
 	}
 	key := c.BaseURL() + "\x00" + c.Token()
-	if _, ok := healthyServers.Load(key); ok {
-		return true
+	if p, ok := healthyServers.Load(key); ok {
+		return p.(Principal), true
 	}
 	ctx, cancel := context.WithTimeout(ctx, healthTimeout)
 	defer cancel()
-	if _, err := Whoami(ctx, c); err != nil {
-		return false
+	p, err := Whoami(ctx, c)
+	if err != nil {
+		return Principal{}, false
 	}
-	healthyServers.Store(key, struct{}{})
-	return true
+	healthyServers.Store(key, p)
+	return p, true
+}
+
+// ServerHealthy is DaemonHealthy for remote mode: it reports whether the
+// server c talks to accepts its token (ServerPrincipal).
+func ServerHealthy(ctx context.Context, c *remote.Client) bool {
+	_, ok := ServerPrincipal(ctx, c)
+	return ok
 }
 
 // DaemonHealthy reports whether the clued daemon answers GET /health at ep

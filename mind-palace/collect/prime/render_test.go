@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -136,6 +139,19 @@ func TestTemplateMatchesTheOldReport(t *testing.T) {
 		{"default branch only on the remote", func(t *testing.T) (*Collector, Options) {
 			root := repo(t)
 			runGit(t, root, "update-ref", "refs/remotes/origin/trunk", "HEAD")
+			runGit(t, root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+			return collector(t, root), Options{}
+		}},
+		{"local main lags origin/main", func(t *testing.T) (*Collector, Options) {
+			root := repo(t)
+			runGit(t, root, "checkout", "-q", "-b", "feature")
+			runGit(t, root, "commit", "-q", "--allow-empty", "-m", "second")
+			runGit(t, root, "update-ref", "refs/remotes/origin/main", "HEAD")
+			runGit(t, root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+			return collector(t, root), Options{}
+		}},
+		{"origin HEAD names a branch that exists nowhere", func(t *testing.T) (*Collector, Options) {
+			root := repo(t)
 			runGit(t, root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
 			return collector(t, root), Options{}
 		}},
@@ -317,6 +333,49 @@ func TestNoPRSaysNone(t *testing.T) {
 	}
 }
 
+// TestClosedPRFollowsNone: a branch with no open pull request names its
+// latest merged or closed one after "none"; an open one renders as before.
+func TestClosedPRFollowsNone(t *testing.T) {
+	root := repo(t)
+	for name, tc := range map[string]struct{ out, branch, brief string }{
+		"merged": {
+			out:    `[{"number":71,"title":"First try","state":"CLOSED"},{"number":83,"title":"Security alerts","state":"MERGED"}]`,
+			branch: "main (clean)\npr: none (#83 merged: Security alerts)",
+			brief:  "pr: none (#83 merged: Security alerts)\n",
+		},
+		"closed": {
+			out:    `[{"number":71,"title":"First try","state":"CLOSED"}]`,
+			branch: "main (clean)\npr: none (#71 closed: First try)",
+			brief:  "pr: none (#71 closed: First try)\n",
+		},
+		"open": {
+			out:    `[{"number":83,"title":"Old","state":"MERGED"},{"number":90,"title":"New","state":"OPEN"}]`,
+			branch: "main (clean)\npr: #90: New",
+			brief:  "pr: #90 New\n",
+		},
+		"none": {
+			out:    `[]`,
+			branch: "main (clean)\npr: none",
+			brief:  "pr: none\n",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := collector(t, root)
+			c.GH = &ghprobe.Probe{Root: root, Runner: ghRunner{out: tc.out}}
+			if got := sectionMap(t, c.Collect(context.Background(), Options{}))["BRANCH"]; got != tc.branch {
+				t.Errorf("BRANCH = %q, want %q", got, tc.branch)
+			}
+			r, err := c.Render(context.Background(), "git-brief", RenderOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(r.Text, "\n"+tc.brief) {
+				t.Errorf("git-brief = %q, want line %q", r.Text, tc.brief)
+			}
+		})
+	}
+}
+
 // TestBudgetEndPrintsTheSectionFallbacks: a git source the budget cut short
 // prints the fallback of each section it feeds; the others still render.
 func TestBudgetEndPrintsTheSectionFallbacks(t *testing.T) {
@@ -356,7 +415,7 @@ func TestGitStatusFailureIsNotNotARepo(t *testing.T) {
 	if m["BRANCH"] != "[FALLBACK: BRANCH]" {
 		t.Errorf("BRANCH = %q", m["BRANCH"])
 	}
-	if !strings.HasSuffix(m["LOG:main"], " first") || m["DIFF-STAT"] != "no diff (on main)" {
+	if !strings.HasSuffix(m["LOG:main"], " first") || m["DIFF-STAT"] != "no diff against main" {
 		t.Errorf("logs: LOG:main=%q DIFF-STAT=%q", m["LOG:main"], m["DIFF-STAT"])
 	}
 }
@@ -767,4 +826,66 @@ func TestCollectChosenLoadFailureKeepsTheWholeBudget(t *testing.T) {
 	if log := sectionMap(t, got.Result.Report)["LOG:HEAD"]; !strings.HasSuffix(log, " first") {
 		t.Errorf("LOG:HEAD = %q", log)
 	}
+}
+
+// sectionBody is the body of the named section of a report ("" when absent).
+func sectionBody(r collect.Report, name string) string {
+	for _, s := range r.Sections {
+		if s.Name == name {
+			return s.Body
+		}
+	}
+	return ""
+}
+
+func TestServerModeShowsTheTokenAndAccount(t *testing.T) {
+	requireGit(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/whoami" || r.Header.Get("Authorization") != "Bearer render-principal" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true,"result":{"name":"dev","account_id":"acct-1","projects":["*"],"version":"v0"}}`)
+	}))
+	t.Cleanup(srv.Close)
+	report := func(t *testing.T, url, token string) collect.Report {
+		t.Helper()
+		c := collector(t, repo(t))
+		c.AccountID = func() string { return "unknown" }
+		if url != "" {
+			c.Server = client(t, url, token)
+		}
+		return c.Collect(context.Background(), Options{})
+	}
+
+	t.Run("healthy", func(t *testing.T) {
+		r := report(t, srv.URL, "render-principal")
+		if env := sectionBody(r, "ENV"); !strings.Contains(env, "\naccount_id: acct-1\n") {
+			t.Errorf("ENV = %q, want account_id: acct-1", env)
+		}
+		want := "server: healthy (" + srv.URL + ") token dev, account acct-1\n"
+		if cl := sectionBody(r, "CLUED"); !strings.Contains(cl, "\n"+want) {
+			t.Errorf("CLUED = %q, want %q", cl, want)
+		}
+	})
+	t.Run("unreachable", func(t *testing.T) {
+		r := report(t, srv.URL, "render-rejected")
+		if env := sectionBody(r, "ENV"); !strings.Contains(env, "\naccount_id: unknown\n") {
+			t.Errorf("ENV = %q, want account_id: unknown", env)
+		}
+		want := "server: unreachable (" + srv.URL + ")\n"
+		if cl := sectionBody(r, "CLUED"); !strings.Contains(cl, "\n"+want) {
+			t.Errorf("CLUED = %q, want %q", cl, want)
+		}
+	})
+	t.Run("daemon", func(t *testing.T) {
+		r := report(t, "", "")
+		if env := sectionBody(r, "ENV"); !strings.Contains(env, "\naccount_id: unknown\n") {
+			t.Errorf("ENV = %q, want account_id: unknown", env)
+		}
+		if cl := sectionBody(r, "CLUED"); !strings.Contains(cl, "\ndaemon: not running (port 1)\n") {
+			t.Errorf("CLUED = %q", cl)
+		}
+	})
 }

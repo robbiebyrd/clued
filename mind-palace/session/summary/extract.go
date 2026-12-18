@@ -305,19 +305,33 @@ func extractNotes(input string) string {
 			label = attr(head, "id")
 		}
 		fmt.Fprintf(&b, "### %s\n", label)
-		kept := 0
+		type line struct {
+			text    string
+			heading bool
+		}
+		var kept []line
 		for _, l := range strings.Split(strings.TrimSpace(body[:end]), "\n") {
 			l = strings.TrimSpace(l)
 			if l == "" {
 				continue
 			}
+			heading := false
 			if h, ok := strings.CutPrefix(strings.TrimLeft(l, "#"), " "); ok && strings.HasPrefix(l, "#") {
-				l = h + ":"
+				l, heading = h+":", true
+			} else if !strings.HasPrefix(l, "- ") && !strings.HasPrefix(l, "* ") && strings.HasSuffix(l, ":") {
+				// A heading an earlier roll-up already turned into a label.
+				heading = true
 			}
-			b.WriteString(l + "\n")
-			if kept++; kept >= extractNoteLines {
+			if kept = append(kept, line{l, heading}); len(kept) >= extractNoteLines {
 				break
 			}
+		}
+		// A block never ends on a heading with nothing under it.
+		for len(kept) > 0 && kept[len(kept)-1].heading {
+			kept = kept[:len(kept)-1]
+		}
+		for _, l := range kept {
+			b.WriteString(l.text + "\n")
 		}
 		b.WriteString("\n")
 	}

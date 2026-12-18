@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect"
@@ -14,6 +15,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/collect/fingerprint"
 	"github.com/robbiebyrd/clued/mind-palace/collect/ghprobe"
 	"github.com/robbiebyrd/clued/mind-palace/collect/gitprobe"
+	"github.com/robbiebyrd/clued/mind-palace/server/projects"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 )
@@ -142,8 +144,8 @@ func cluedSource(d Deps) Source {
 			switch {
 			case d.Server != nil:
 				c.Mode, c.ServerURL, c.Health = "server", d.Server.BaseURL(), "unreachable"
-				if ServerHealthy(ctx, d.Server) {
-					c.Health = "healthy"
+				if p, ok := ServerPrincipal(ctx, d.Server); ok {
+					c.Health, c.Account, c.Token = "healthy", p.AccountID, p.Name
 				}
 			case d.DaemonPort > 0:
 				c.Mode, c.DaemonPort, c.Health = "daemon", d.DaemonPort, "not running"
@@ -234,16 +236,16 @@ func gitSource(d Deps) Source {
 				return fail(err)
 			}
 			if g.DefaultBranch != "" {
-				// A default branch with no local branch (origin/HEAD names
-				// one that was never checked out) has no log and no diff, as
-				// it never had. Every other failure, a timeout included, is
+				// The base is the remote-tracking default branch, which a
+				// lagging local branch cannot inflate into a phantom diff,
+				// else the local one; with neither there is no log and no
+				// diff. A failure to check either, a timeout included, is
 				// an error: nothing may cache an empty answer for it.
-				local, err := d.Git.HasBranch(ctx, g.DefaultBranch)
-				if err != nil {
+				var ref string
+				if ref, g.BaseRef, err = baseRef(ctx, d.Git, g.DefaultBranch); err != nil {
 					return fail(err)
 				}
-				if local {
-					ref := "refs/heads/" + g.DefaultBranch
+				if ref != "" {
 					if g.BaseLog, err = d.Git.Commits(ctx, ref, baseLogCount); err != nil {
 						return fail(err)
 					}
@@ -256,6 +258,25 @@ func gitSource(d Deps) Source {
 		},
 		Sentinel: fallbackSentinel("BRANCH"),
 	}
+}
+
+// baseRef is the ref the base log and diff read for the default branch
+// name, full and short: refs/remotes/origin/<name> when it exists, else
+// refs/heads/<name>, else none ("", "").
+func baseRef(ctx context.Context, git *gitprobe.Probe, name string) (string, string, error) {
+	for _, b := range []struct{ ref, short string }{
+		{"refs/remotes/origin/" + name, "origin/" + name},
+		{"refs/heads/" + name, name},
+	} {
+		ok, err := git.HasRef(ctx, b.ref)
+		if err != nil {
+			return "", "", err
+		}
+		if ok {
+			return b.ref, b.short, nil
+		}
+	}
+	return "", "", nil
 }
 
 func worktreeSource(d Deps) Source {
@@ -301,7 +322,7 @@ func prSource(d Deps) Source {
 			if branch == "" {
 				return disabled(&ctxdata.PR{}, ""), nil
 			}
-			pr, err := d.GH.OpenPR(ctx, branch)
+			pr, err := d.GH.BranchPR(ctx, branch, originOwner(d.Git.Origin(ctx)))
 			switch {
 			case errors.Is(err, ghprobe.ErrNotSetUp):
 				return disabled(&ctxdata.PR{}, collect.None), nil
@@ -316,6 +337,16 @@ func prSource(d Deps) Source {
 		// "pr: unavailable": the branch it belongs to is still known.
 		Sentinel: func(error) string { return prSentinel },
 	}
+}
+
+// originOwner is the owner in an origin URL (github.com/<owner>/repo), or ""
+// when the URL names none (a local path has no host name with a dot).
+func originOwner(origin string) string {
+	parts := strings.Split(projects.Slug(origin), "__")
+	if len(parts) < 3 || !strings.Contains(parts[0], ".") {
+		return ""
+	}
+	return parts[1]
 }
 
 func storiesSource(d Deps, o Options) Source {
@@ -424,10 +455,18 @@ func buildSource(d Deps) Source {
 	return Source{
 		Name: "build", Field: "Build", Warm: true,
 		Rule: Rule{MaxAge: buildMaxAge, Fingerprint: func(context.Context) (string, bool) {
-			markers := envprobe.BuildMarkers()
-			paths := make([]string, len(markers))
-			for i, m := range markers {
-				paths[i] = filepath.Join(d.Root, m)
+			// The root markers and mise.toml, present or not, plus every
+			// marker present one level down: adding api/go.mod changes it.
+			var paths []string
+			seen := map[string]bool{}
+			for _, m := range append(envprobe.BuildMarkers(), "mise.toml") {
+				p := filepath.Join(d.Root, m)
+				paths, seen[p] = append(paths, p), true
+			}
+			for _, p := range (envprobe.Probe{Root: d.Root}).BuildMarkerPaths() {
+				if !seen[p] {
+					paths = append(paths, p)
+				}
 			}
 			return fingerprint.Files(paths...)
 		}},

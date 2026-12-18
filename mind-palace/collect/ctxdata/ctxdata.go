@@ -42,6 +42,10 @@ type Clued struct {
 	ConfigPath, Mode, Health, ServerURL string // Mode: "server", "daemon", "none"
 	DaemonPort                          int
 	DisabledEnrichers, EnabledEnrichers []string
+	// Account and Token are what a healthy server said its token is (server
+	// mode): the account writes are stamped with and the token's name, never
+	// the secret. Both are empty otherwise.
+	Account, Token string
 }
 
 // File is one well-known file of the working tree.
@@ -67,10 +71,13 @@ type Commit struct {
 	Time                 time.Time
 }
 
-// Git is the repository's branch state.
+// Git is the repository's branch state. BaseRef is the ref BaseLog and
+// DiffStat read, short: "origin/main" when the remote-tracking default
+// branch exists, else "main" for the local one, else "".
 type Git struct {
 	Meta
 	Branch, DefaultBranch, Origin string // Branch "" is a detached HEAD
+	BaseRef                       string
 	BaseLog, HeadLog              []Commit
 	DiffStat                      string
 }
@@ -82,7 +89,10 @@ type Worktree struct {
 	Changed []string
 }
 
-// PR is the open pull request of the branch. PRState is the pull request's
+// PR is the pull request of the branch. Number, Title, URL, PRState and
+// Draft are the open one (Number 0: none open). With none open, ClosedNumber,
+// ClosedTitle and ClosedState ("MERGED" or "CLOSED") are the branch's latest
+// merged or closed one (ClosedNumber 0: none). PRState is the pull request's
 // own state; State is the source's.
 type PR struct {
 	Meta
@@ -90,6 +100,9 @@ type PR struct {
 	Title, URL string
 	PRState    string
 	Draft      bool
+
+	ClosedNumber             int // 0 is none, or an open one exists
+	ClosedTitle, ClosedState string
 }
 
 // Stories is the active stories.

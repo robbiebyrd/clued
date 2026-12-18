@@ -348,6 +348,44 @@ func TestExtractEngineCondensesNotes(t *testing.T) {
 	}
 }
 
+func TestExtractNotesNeverEndsOnAHeading(t *testing.T) {
+	for _, tc := range []struct{ name, input, want string }{
+		{
+			"markdown heading just past the budget",
+			"<note label=\"2026-12-14\">\n## First request\nx\n## Commits\n- a\n- b\n- c\n- d\n- e\n## Files edited\n- f\n</note>",
+			"### 2026-12-14\nFirst request:\nx\nCommits:\n- a\n- b\n- c\n- d\n- e",
+		},
+		{
+			"markdown heading as the eighth line",
+			"<note label=\"2026-12-15\">\n## First request\nx\n## Commits\n- a\n- b\n- c\n- d\n## Files edited\n- f\n</note>",
+			"### 2026-12-15\nFirst request:\nx\nCommits:\n- a\n- b\n- c\n- d",
+		},
+		{
+			"converted heading from an earlier roll-up",
+			"<note label=\"week\">\nsession b922:\n- a\n- b\n- c\n- d\n- e\n- f\nFiles edited:\n- g\n</note>",
+			"### week\nsession b922:\n- a\n- b\n- c\n- d\n- e\n- f",
+		},
+		{
+			"only headings",
+			"<note label=\"empty\">\n## A\n## B\n</note>",
+			"### empty",
+		},
+		{
+			"two notes trimmed independently",
+			"<note label=\"one\">\n## Outcome\nx\n## Files edited\n</note>\n<note label=\"two\">\ny\nCommits:\n</note>",
+			"### one\nOutcome:\nx\n\n### two\ny",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			text, _, err := ExtractEngine{}.Run(ctx, "Roll up.\n<input>\n"+tc.input+"\n</input>", "")
+			must(t, err)
+			if text != tc.want {
+				t.Errorf("rollup = %q, want %q", text, tc.want)
+			}
+		})
+	}
+}
+
 func TestShortSessionSkipped(t *testing.T) {
 	st := memsession.New()
 	addSession(t, st, account, "s1", "/w/a", "", t0, user("only one prompt"), reply("ok"))
