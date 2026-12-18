@@ -99,7 +99,7 @@ echo "launchd plist removed"
 
 The stdio MCP server is declared by the plugin's `.mcp.json` and goes away with the plugin. Older setups may have left a `"clued"` key under `mcpServers` in `~/.claude/settings.json`; if present, remove it with the Edit tool. If `mcpServers` becomes empty, remove it entirely.
 
-First take Claude Code's telemetry settings that point at the daemon out of `~/.claude/settings.json` (the HTTPS endpoint `/clued-setup` wrote, or an older `http://127.0.0.1:8085` one, and `NODE_EXTRA_CA_CERTS` / `OTEL_EXPORTER_OTLP_CERTIFICATE` when they name clued's CA; values the setup replaced are put back, `otlp` leaves an exporter that would be left with no endpoint, and the user's other entries stay), then the receiver's certificate and CA. Do this even when the config is kept, so no setting is left naming a CA file that is gone.
+First take Claude Code's telemetry settings that point at the daemon out of `~/.claude/settings.json` (the HTTPS endpoint `/clued-setup` wrote, or an older `http://127.0.0.1:8085` one, and `NODE_EXTRA_CA_CERTS` / `OTEL_EXPORTER_OTLP_CERTIFICATE` when they name clued's CA; values the setup replaced are put back, an `otlp` exporter left with no endpoint is turned off, the user's own included, and the user's other entries stay), then the receiver's certificate and CA. Do this even when the config is kept, so no setting is left naming a CA file that is gone.
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/hooks/otlp-settings" --off
 rm -rf ~/.claude/plugins/data/clued/otlp-tls
