@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -56,7 +57,9 @@ func otlpCA(home string) string {
 }
 
 // --on (what /clued-setup runs) points Claude Code's export at the daemon
-// over HTTPS, trusting the clued CA, and keeps every other entry.
+// over HTTPS and keeps every other entry. NODE_EXTRA_CA_CERTS is not
+// written: Claude Code's exporter does not read it from settings.json, so
+// the CA goes into the system's trust store instead (left alone here).
 func TestOTLPSettingsOnWritesTheHTTPSReceiver(t *testing.T) {
 	home, env := otlpHome(t, `{"model":"opus","env":{"FOO":"bar"},"permissions":{"allow":[]}}`, true)
 	r := runScript(t, hook(t, "otlp-settings"), "", env, "--on")
@@ -72,7 +75,9 @@ func TestOTLPSettingsOnWritesTheHTTPSReceiver(t *testing.T) {
 		"OTEL_EXPORTER_OTLP_PROTOCOL":    "http/json",
 		"OTEL_EXPORTER_OTLP_ENDPOINT":    "https://127.0.0.1:8087",
 		"OTEL_EXPORTER_OTLP_CERTIFICATE": ca,
-		"NODE_EXTRA_CA_CERTS":            ca,
+	}
+	if len(got) != len(want) {
+		t.Errorf("env = %v, want %v", got, want)
 	}
 	for k, v := range want {
 		if got[k] != v {
@@ -84,6 +89,9 @@ func TestOTLPSettingsOnWritesTheHTTPSReceiver(t *testing.T) {
 	}
 	if !strings.HasPrefix(raw, "{\n  \"model\"") || !strings.Contains(raw, `"permissions"`) {
 		t.Errorf("other entries were not kept in place:\n%s", raw)
+	}
+	if !strings.Contains(r.stdout, "CLUED_OTLP_TRUST=off") {
+		t.Errorf("stdout = %q, want the skipped trust store named", r.stdout)
 	}
 }
 
@@ -97,7 +105,7 @@ func TestRegisterHooksMovesAStalePlainEndpointToHTTPS(t *testing.T) {
 		t.Fatalf("register-hooks: %+v", r)
 	}
 	_, got := readOTLPSettings(t, home)
-	if got["OTEL_EXPORTER_OTLP_ENDPOINT"] != "https://127.0.0.1:8087" || got["NODE_EXTRA_CA_CERTS"] != otlpCA(home) {
+	if got["OTEL_EXPORTER_OTLP_ENDPOINT"] != "https://127.0.0.1:8087" || got["OTEL_EXPORTER_OTLP_CERTIFICATE"] != otlpCA(home) {
 		t.Errorf("not moved to HTTPS: %v", got)
 	}
 	if got["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"] != "https://127.0.0.1:8087/v1/logs" {
@@ -153,31 +161,54 @@ func TestOTLPSettingsMovesAStaleEndpointItHasNoCertificateFor(t *testing.T) {
 }
 
 // A NODE_EXTRA_CA_CERTS that names another file (a corporate proxy's CA) is
-// kept: Claude Code reads one file, and replacing it would break its API
-// traffic. The user is told to add the clued CA to it.
-func TestOTLPSettingsKeepsAnotherExtraCAFile(t *testing.T) {
-	for name, tc := range map[string]struct{ seed, extra string }{
-		"in settings":        {seed: `{"env":{"NODE_EXTRA_CA_CERTS":"/etc/ssl/corp.pem"}}`},
-		"in the environment": {seed: `{}`, extra: "NODE_EXTRA_CA_CERTS=/etc/ssl/corp.pem"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			var extra []string
-			if tc.extra != "" {
-				extra = append(extra, tc.extra)
-			}
-			home, env := otlpHome(t, tc.seed, true, extra...)
-			r := runScript(t, hook(t, "otlp-settings"), "", env, "--on")
-			if r.code != 0 || !strings.Contains(r.stderr, "/etc/ssl/corp.pem") || !strings.Contains(r.stderr, otlpCA(home)) {
-				t.Fatalf("otlp-settings --on: %+v", r)
-			}
-			_, got := readOTLPSettings(t, home)
-			if v, set := got["NODE_EXTRA_CA_CERTS"]; (tc.extra == "" && v != "/etc/ssl/corp.pem") || (tc.extra != "" && set) {
-				t.Errorf("NODE_EXTRA_CA_CERTS = %q (set %v), want the user's left as it was", v, set)
-			}
-			if got["OTEL_EXPORTER_OTLP_ENDPOINT"] != "https://127.0.0.1:8087" || got["OTEL_EXPORTER_OTLP_CERTIFICATE"] != otlpCA(home) {
-				t.Errorf("env = %v", got)
-			}
-		})
+// the user's: --on keeps it and says nothing about it (the clued CA goes to
+// the system's trust store, which Claude Code reads alongside it). One that
+// names the clued CA (what clued 1.2.37 wrote) is removed.
+func TestOTLPSettingsOnKeepsAnotherExtraCAFileAndDropsClueds(t *testing.T) {
+	home, env := otlpHome(t, `{"env":{"NODE_EXTRA_CA_CERTS":"/etc/ssl/corp.pem"}}`, true)
+	r := runScript(t, hook(t, "otlp-settings"), "", env, "--on")
+	if r.code != 0 || strings.Contains(r.stderr, "corp.pem") {
+		t.Fatalf("otlp-settings --on: %+v", r)
+	}
+	if _, got := readOTLPSettings(t, home); got["NODE_EXTRA_CA_CERTS"] != "/etc/ssl/corp.pem" || got["OTEL_EXPORTER_OTLP_ENDPOINT"] != "https://127.0.0.1:8087" {
+		t.Errorf("env = %v, want the user's file kept", got)
+	}
+
+	home, env = otlpHome(t, "", true)
+	seed := `{"env":{"NODE_EXTRA_CA_CERTS":"` + otlpCA(home) + `","OTEL_EXPORTER_OTLP_ENDPOINT":"https://127.0.0.1:8087"}}`
+	if err := os.WriteFile(filepath.Join(home, ".claude", "settings.json"), []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if r := runScript(t, hook(t, "otlp-settings"), "", env, "--on"); r.code != 0 {
+		t.Fatalf("otlp-settings --on: %+v", r)
+	}
+	if _, got := readOTLPSettings(t, home); got["NODE_EXTRA_CA_CERTS"] != "" {
+		t.Errorf("NODE_EXTRA_CA_CERTS = %q, want the clued one removed", got["NODE_EXTRA_CA_CERTS"])
+	}
+	// --off puts nothing back: clued wrote it.
+	if r := runScript(t, hook(t, "otlp-settings"), "", env, "--off"); r.code != 0 {
+		t.Fatalf("otlp-settings --off: %+v", r)
+	}
+	if _, got := readOTLPSettings(t, home); len(got) != 0 {
+		t.Errorf("env after --off = %v", got)
+	}
+}
+
+// At session start (--keep) a NODE_EXTRA_CA_CERTS naming the clued CA is
+// removed even with nothing stale: it is useless to the exporter and could
+// shadow a proxy's CA file exported in the shell.
+func TestOTLPSettingsKeepDropsTheCluedExtraCA(t *testing.T) {
+	home, env := otlpHome(t, "", false)
+	seed := `{"env":{"NODE_EXTRA_CA_CERTS":"` + otlpCA(home) + `","OTEL_EXPORTER_OTLP_ENDPOINT":"https://127.0.0.1:8087","FOO":"bar"}}`
+	if err := os.WriteFile(filepath.Join(home, ".claude", "settings.json"), []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if r := runOTLPSettings(t, env); r.code != 0 {
+		t.Fatalf("otlp-settings: %+v", r)
+	}
+	_, got := readOTLPSettings(t, home)
+	if len(got) != 2 || got["FOO"] != "bar" || got["OTEL_EXPORTER_OTLP_ENDPOINT"] != "https://127.0.0.1:8087" {
+		t.Errorf("env = %v, want only the clued NODE_EXTRA_CA_CERTS removed", got)
 	}
 }
 
@@ -245,8 +276,8 @@ func TestOTLPSettingsKeepMovesAStaleEndpointWhateverTheSwitch(t *testing.T) {
 			if got[tc.key] != tc.want {
 				t.Errorf("%s = %q, want %q (env %v)", tc.key, got[tc.key], tc.want, got)
 			}
-			if got["NODE_EXTRA_CA_CERTS"] != otlpCA(home) {
-				t.Errorf("NODE_EXTRA_CA_CERTS = %q, want the clued CA", got["NODE_EXTRA_CA_CERTS"])
+			if _, set := got["NODE_EXTRA_CA_CERTS"]; set {
+				t.Errorf("NODE_EXTRA_CA_CERTS = %q, want it unset", got["NODE_EXTRA_CA_CERTS"])
 			}
 			cert := "OTEL_EXPORTER_OTLP_CERTIFICATE"
 			if tc.key == "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT" {
@@ -284,7 +315,6 @@ func TestOTLPSettingsKeepMovesOnlyTheStaleKey(t *testing.T) {
 		"OTEL_EXPORTER_OTLP_ENDPOINT":         "https://corp.example:4318",
 		"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT":    "https://127.0.0.1:8087/v1/logs",
 		"OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE": otlpCA(home),
-		"NODE_EXTRA_CA_CERTS":                 otlpCA(home),
 	}
 	if len(got) != len(want) {
 		t.Errorf("env = %v, want %v", got, want)
@@ -455,29 +485,32 @@ func TestOTLPSettingsWritesKeepModeAndSymlink(t *testing.T) {
 	}
 }
 
-// When the user's own NODE_EXTRA_CA_CERTS is kept and lacks the clued CA,
-// check-setup says so at session start (the migration's own notice is
-// discarded there).
-func TestCheckSetupWarnsWhenTheExtraCAFileLacksTheCluedCA(t *testing.T) {
-	corp := filepath.Join(t.TempDir(), "corp.pem")
-	if err := os.WriteFile(corp, []byte("-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	home, env := otlpHome(t, `{"env":{"NODE_EXTRA_CA_CERTS":"`+corp+`"}}`, true)
+// With the telemetry on and the clued CA in no trust store Claude Code
+// reads, check-setup says so at session start; a NODE_EXTRA_CA_CERTS file
+// in Claude Code's environment that holds the CA counts as trusted.
+func TestCheckSetupWarnsWhileTheCluedCAIsNotTrusted(t *testing.T) {
+	home, env := otlpHome(t, `{}`, true)
 	if r := runOTLPSettings(t, env, "--on"); r.code != 0 {
 		t.Fatalf("--on: %+v", r)
 	}
-	r := runScript(t, hook(t, "check-setup"), "", env)
-	if msg := systemMessage(t, r); !strings.Contains(msg, corp) || !strings.Contains(msg, otlpCA(home)) {
-		t.Errorf("check-setup = %q, want a notice naming both files", msg)
+	// --check only reads the system store; a CA made a moment ago is not in it.
+	check := append(slices.Clip(env), "CLUED_OTLP_TRUST=on")
+	r := runScript(t, hook(t, "check-setup"), "", check)
+	if msg := systemMessage(t, r); !strings.Contains(msg, "trust store does not accept") || !strings.Contains(msg, "otlp-settings") {
+		t.Errorf("check-setup = %q, want the untrusted CA reported", msg)
 	}
-	// Once the clued CA is in the file, the notice goes.
+	// Claude Code started with a NODE_EXTRA_CA_CERTS file holding the CA.
+	bundle := filepath.Join(t.TempDir(), "bundle.pem")
 	ca, _ := os.ReadFile(otlpCA(home))
-	f, _ := os.OpenFile(corp, os.O_APPEND|os.O_WRONLY, 0)
-	f.Write(ca)
-	f.Close()
-	if r := runScript(t, hook(t, "check-setup"), "", env); strings.Contains(r.stdout, "NODE_EXTRA_CA_CERTS") {
+	if err := os.WriteFile(bundle, append([]byte("-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----\n"), ca...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if r := runScript(t, hook(t, "check-setup"), "", append(check, "NODE_EXTRA_CA_CERTS="+bundle)); strings.Contains(r.stdout, "trust store") {
 		t.Errorf("check-setup still warns: %q", r.stdout)
+	}
+	// CLUED_OTLP_TRUST=off: the user trusts it another way.
+	if r := runScript(t, hook(t, "check-setup"), "", env); strings.Contains(r.stdout, "trust store") {
+		t.Errorf("check-setup warns with CLUED_OTLP_TRUST=off: %q", r.stdout)
 	}
 }
 
