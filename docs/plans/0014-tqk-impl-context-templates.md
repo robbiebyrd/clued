@@ -2,11 +2,12 @@
 id: 0014-tqk
 title: Implement context templates over a fresh context snapshot
 type: impl
-status: in_progress
+status: complete
 priority: "3"
 effort: XL
 created: "2026-12-15T19:14:54.085Z"
-updated: "2026-12-16T17:24:47.802Z"
+updated: "2026-12-18T04:37:32.119Z"
+completed: "2026-12-18T04:37:32.119Z"
 tags:
   - context
   - templates
@@ -124,6 +125,8 @@ progress:
     status: in_progress
     stories:
       - 0146-wjp
+sessions:
+  - 21681597-40e7-5be6-97ba-c17e552bd882
 ---
 
 # Implement context templates over a fresh context snapshot

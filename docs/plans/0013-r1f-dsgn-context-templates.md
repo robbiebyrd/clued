@@ -2,10 +2,11 @@
 id: 0013-r1f
 title: Context templates over a fresh context snapshot
 type: dsgn
-status: ready
+status: complete
 priority: "3"
 created: "2026-12-15T19:06:43.628Z"
-updated: "2026-12-15T19:14:56.505Z"
+updated: "2026-12-18T04:37:29.498Z"
+completed: "2026-12-18T04:37:29.498Z"
 tags:
   - context
   - templates
@@ -18,6 +19,8 @@ order: 0
 links:
   repo:
     remote: https://github.com/robbiebyrd/clued.git
+sessions:
+  - 21681597-40e7-5be6-97ba-c17e552bd882
 ---
 
 # Context templates over a fresh context snapshot
