@@ -282,7 +282,7 @@
     "semantic-release": "25.0.9",
     "semantic-release-monorepo": "8.0.2",
     "typescript": "~5.9.3",
-    "vitest": "^3.2.7"
+    "vitest": "^4.1.12"
   },
   "capabilities": {
     "untrustedWorkspaces": {
@@ -295,5 +295,10 @@
   },
   "dependencies": {
     "markdown-it": "^15.1.0"
+  },
+  "overrides": {
+    "@vscode/vsce": {
+      "minimatch": "^11.0.17"
+    }
   }
 }
