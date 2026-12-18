@@ -711,9 +711,10 @@ receiver runs; otherwise:
   moved to HTTPS at the next session start: that key alone changes (a logs
   endpoint keeps `/v1/logs`) and the CA variables are added; your other
   telemetry settings stay as they are. With telemetry off
-  (`CLAUDE_CODE_ENABLE_TELEMETRY=0` or `OTEL_LOGS_EXPORTER=none`), in remote
-  mode, or when the certificate cannot be made, the stale line is only
-  removed. The daemon's plain port answers such an export with `403` and
+  (`CLAUDE_CODE_ENABLE_TELEMETRY=0` or `OTEL_LOGS_EXPORTER=none`) the stale
+  line is only removed; in remote mode, or when the certificate cannot be
+  made, it still moves to HTTPS, where the export fails rather than going
+  in plain HTTP to OTel's default `localhost:4318`. The daemon's plain port answers such an export with `403` and
   logs `refused an OTLP export over plain HTTP`. One set in your shell or a
   project's settings is not edited: remove it there, since it reaches
   whoever holds port 8085 while the daemon is down.
@@ -722,7 +723,8 @@ receiver runs; otherwise:
   (`OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`); a logs endpoint of your own is never
   replaced (`--on` says so and changes nothing). `--off` puts back what
   `--on` replaced, as recorded in
-  `~/.claude/plugins/data/clued/otlp-settings.json`.
+  `~/.claude/plugins/data/clued/otlp-settings.json`, and takes `otlp` out of
+  an exporter it leaves with no endpoint.
 - `NODE_EXTRA_CA_CERTS` already naming another file (a proxy's CA) is kept,
   since Claude Code reads one such file: add the clued CA to it as
   `otlp-settings` prints (`cat …/otlp-tls/ca.pem >> <your file>`). Until

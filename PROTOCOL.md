@@ -140,7 +140,7 @@ Every write to `settings.json` (`register-hooks`, `otlp-settings`,
 `uninstall`) goes through `hooks/lib/settings.sh`: a symlinked file is
 written through to its target (the link stays), the file keeps its mode,
 nothing is written when the result is unchanged, and a file `jq` cannot
-parse is left as it was with no temp file behind.
+parse (or a rename that fails) leaves it as it was with no temp file behind.
 
 `hooks/otlp-settings [--on | --off | --keep] [--quiet]` needs `jq` and edits
 the `env` block of the same `settings.json`, leaving every other entry
@@ -184,8 +184,16 @@ it (section 11.1).
 - `--off` (what `hooks/uninstall` runs) puts back each recorded key whose
   value is still the one `--on` wrote (the value it replaced, or no key),
   leaves a key the user changed since, removes every endpoint that is the
-  daemon's and every CA variable that is clued's, whoever wrote them, drops
-  an empty `env` and deletes the record.
+  daemon's and every CA variable that is clued's, whoever wrote them, and
+  drops an empty `env`. When an endpoint of the daemon that the record does
+  not put back goes (one the session-start migration moved writes no
+  record) and no other endpoint is left for a signal, `otlp` is taken out of
+  that signal's exporter (`OTEL_LOGS_EXPORTER`, and `OTEL_METRICS_EXPORTER`
+  and `OTEL_TRACES_EXPORTER` when the generic endpoint went; the key goes
+  when nothing is left in it), so no export falls back to OTel's plain
+  `http://localhost:4318`. A record that does not parse is read as empty;
+  the record is deleted only once `settings.json` was read and written (a
+  file that is not JSON keeps it, for a later `--off`).
 - `--keep` (the default; `register-hooks` runs it at every session start)
   changes nothing unless `OTEL_EXPORTER_OTLP_ENDPOINT` or
   `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` is at the daemon's plain port (the
@@ -197,8 +205,12 @@ it (section 11.1).
   added under the rules above; every other key stays as the user set it.
   The stale key is only removed when telemetry is off
   (`CLAUDE_CODE_ENABLE_TELEMETRY` `0`, `false`, `no` or `off`, or
-  `OTEL_LOGS_EXPORTER=none`), in remote mode (no daemon runs), or when the
-  certificate cannot be made. Either way it says so on stderr.
+  `OTEL_LOGS_EXPORTER=none`). In remote mode (no daemon runs) or when the
+  certificate cannot be made it moves to `https://127.0.0.1:<otlpPort>` all
+  the same, without the CA variables: removing it would leave telemetry on
+  with OTel's plain default endpoint, while an HTTPS endpoint that no
+  trusted CA signs for fails closed. It says what it did on stderr, and
+  "could not update" when `settings.json` cannot be written.
 
 Changes reach Claude Code at the next session start. Exit 0 otherwise.
 `scripts/verify-prime.sh [--claude <bin>] [--repo <dir>] [--keep]` runs real
