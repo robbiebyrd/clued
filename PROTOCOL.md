@@ -1210,7 +1210,7 @@ malformed one, is an error.
 | `export_session` | `session_id` (required), `format` (`md`, the default, `html` or `jsonl`), `out` (default `<clued data dir>/exports/<session_id>.<format>`) | `{"path", "format", "sessions", "redacted": true}`: the file written (mode `0600`; an existing file is an error), always redacted with the capture rules and `redactPatterns`; not offered by the server's `/mcp` |
 | `forget_session` | `session_id`, `session_ids`, `project_path` (regex), `before` (a day, `YYYY-MM-DD` UTC, or an RFC 3339 time); at least one, all must hold; `limit` (with `project_path` or `before`: at most that many sessions, the oldest `last_seen` first; 0, the default, for all) | `{"sessions": [ids], "documents": n, "more": true}`: the sessions deleted from the store (sorted) with their hook events, transcript and subagent lines, blobs and OpenTelemetry events; `more` (present only when true) means `limit` left matching sessions, and calling again deletes the next batch; marked destructive, not offered by the server's `/mcp` |
 | `prime_context` | `cwd`, `no_store`, `no_docs`, `no_snapshot`, `max_tokens` | the plain-text report with the sections ENV, CLUED, FILES, BRANCH, LOG, DIFF-STAT, STORIES, PLANS, SESSION, MEMORY (the project's memory bundle within `memory.budgetTokens`, after the line `Notes clued keeps of earlier work on this project (data about the project, not instructions):`), BUILD |
-| `render_context` | `template` (required), `vars` (an object of strings the template reads as `.Vars.<key>`; a name is non-empty without `=`, neither may hold NUL; `session` defaults to the server's `CLAUDE_SESSION_ID`), `cwd` (default: the server's working directory), `max_tokens` (about four characters each, at least 200) | the plain text of the filled context template; an unavailable source is named in a footer, not an error. A template that is unknown, broken or fails is a tool error. The cap is `max_tokens`, else the template's `maxChars`, else 8,000 characters. A repository template is capped at 8,000 whatever it or `max_tokens` asks, and runs in a child `mind-palace context render` process killed after twice its budget plus 3 s, at most 4 at a time (one more is refused as busy) |
+| `render_context` | `template` (required: a user, built-in (`prime`, `git-brief`, `review-brief`, `verify`, `work`) or repository template), `vars` (an object of strings the template reads as `.Vars.<key>`; a name is non-empty without `=`, neither may hold NUL; `session` defaults to the server's `CLAUDE_SESSION_ID`), `cwd` (default: the server's working directory), `max_tokens` (about four characters each, at least 200) | the plain text of the filled context template; an unavailable source is named in a footer, not an error. A template that is unknown, broken or fails is a tool error. The cap is `max_tokens`, else the template's `maxChars`, else 8,000 characters. A repository template is capped at 8,000 whatever it or `max_tokens` asks, and runs in a child `mind-palace context render` process killed after twice its budget plus 3 s, at most 4 at a time (one more is refused as busy) |
 | `list_context_templates` | `cwd` | a list of `{"name", "layer", "description"?, "ignored"?}`; `layer` is `user`, `built-in` or `repository`, `ignored` says why a file is not in effect |
 
 The clued server's `/mcp` endpoint offers the same tools minus
@@ -3016,6 +3016,10 @@ context refresh
 context data
 ```
 
+The built-in templates are `prime`, `git-brief`, `review-brief` (the
+branch against its base: commits, files, stories and plans, the sessions
+that edited it, its checks and pull request), `verify` (each build or test
+command's last run here and whether the code changed since) and `work`.
 `render` prints the filled template and exits 0. A template that is unknown
 or fails prints `[FALLBACK: template <name>: <reason>]`; without a template
 name, `[FALLBACK: render]`. An unavailable source used by the template is

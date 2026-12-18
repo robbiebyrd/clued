@@ -22,7 +22,7 @@ func write(t *testing.T, dir, name, content string) {
 }
 
 func TestBuiltIns(t *testing.T) {
-	for name, max := range map[string]int{"git-brief": 1500, "verify": 1500, "work": 2500} {
+	for name, max := range map[string]int{"git-brief": 1500, "review-brief": 6000, "verify": 1500, "work": 2500} {
 		tp, err := Loader{}.Load(name)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -86,7 +86,7 @@ func TestRepoAdds(t *testing.T) {
 			t.Errorf("ignored: %q", in.Ignored)
 		}
 	}
-	if strings.Join(names, ",") != "git-brief,prime,team,verify,work" {
+	if strings.Join(names, ",") != "git-brief,prime,review-brief,team,verify,work" {
 		t.Errorf("names %v", names)
 	}
 	if _, err := l.Load("absent"); !errors.Is(err, ErrNotFound) {
