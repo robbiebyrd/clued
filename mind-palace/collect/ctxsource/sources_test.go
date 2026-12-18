@@ -402,6 +402,8 @@ func TestDisabled(t *testing.T) {
 		{"gh not installed", Deps{GH: ghWith("", exec.ErrNotFound)}, Options{}, "pr", "none"},
 		{"nil env probe", Deps{}, Options{}, "build", "no build tool detected"},
 		{"nil file probe", Deps{}, Options{}, "files", "[FALLBACK: FILES]"},
+		{"nil checks", Deps{Sessions: &fakeSessions{}}, Options{}, "verify", "store disabled"},
+		{"NoStore checks", Deps{Checks: &fakeChecks{}}, Options{NoStore: true}, "verify", "store disabled"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -473,6 +475,8 @@ func TestSentinels(t *testing.T) {
 		{"build", ErrBudget, "[FALLBACK: BUILD]"},
 		{"git", ErrBudget, "[FALLBACK: BRANCH]"},
 		{"worktree", errors.New("x"), "[FALLBACK: BRANCH]"},
+		{"verify", remote.ErrUnauthorized, "store unavailable (unauthorized)"},
+		{"verify", ErrBudget, "[FALLBACK: VERIFY]"},
 	}
 	for _, c := range cases {
 		s, ok := r.ByName(c.source)
@@ -489,7 +493,7 @@ func TestSessionAndMemoryTimeouts(t *testing.T) {
 	check := func(d Deps, want time.Duration) {
 		t.Helper()
 		r := New(d, Options{})
-		for _, name := range []string{"session", "memory"} {
+		for _, name := range []string{"session", "memory", "verify"} {
 			s, _ := r.ByName(name)
 			if s.Timeout != want {
 				t.Errorf("%s timeout = %v, want %v", name, s.Timeout, want)
@@ -630,6 +634,7 @@ func TestRules(t *testing.T) {
 		"memory":   {"Memory", false, 5 * time.Minute, true, true},
 		"changes":  {"Changes", true, 0, false, false},
 		"touches":  {"Touches", false, 30 * time.Second, true, false},
+		"verify":   {"Verify", true, 0, false, false},
 	}
 	if len(r) != len(table) {
 		t.Fatalf("%d sources, want %d", len(r), len(table))
@@ -663,6 +668,7 @@ func TestNewValuesAreOfTheSourceType(t *testing.T) {
 		"worktree": &ctxdata.Worktree{}, "pr": &ctxdata.PR{}, "stories": &ctxdata.Stories{}, "plans": &ctxdata.Plans{},
 		"session": &ctxdata.Session{}, "memory": &ctxdata.Memory{}, "build": &ctxdata.Build{},
 		"changes": &ctxdata.Changes{}, "touches": &ctxdata.Touches{},
+		"verify": &ctxdata.Verify{},
 	}
 	for name, w := range want {
 		s, _ := r.ByName(name)

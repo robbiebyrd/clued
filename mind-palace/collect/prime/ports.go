@@ -29,3 +29,7 @@ type DocSummary = ctxdata.DocSummary
 
 // DocSource reads the plans and stories mind-palace holds for a project.
 type DocSource = ctxsource.DocSource
+
+// CheckSource reads the build and test checks captured sessions ran, for
+// the verify source; it is separate from SessionSource and optional.
+type CheckSource = ctxsource.CheckSource

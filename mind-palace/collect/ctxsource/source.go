@@ -114,6 +114,18 @@ type DocLookup interface {
 	Summaries(ctx context.Context, kind string, ids []string) ([]ctxdata.DocSummary, error)
 }
 
+// CheckSource reads the build and test checks the captured sessions ran.
+// It is optional and separate from SessionSource, so a session source
+// without it still serves the SESSION section; nil switches the verify
+// source off.
+type CheckSource interface {
+	// Checks returns the newest run of each check the sessions whose
+	// working directory is exactly one of dirs ran in the last since,
+	// newest first, and the files those sessions edited after the oldest
+	// of them, newest first. dirs[0] is the tree a run's cd may not leave.
+	Checks(ctx context.Context, dirs []string, since time.Duration) ([]ctxdata.CheckRun, []ctxdata.Edit, error)
+}
+
 // Rule says when a cached collection of a source may be used again.
 type Rule struct {
 	// Always: never use the cache; collect on every render.
@@ -177,6 +189,10 @@ type Deps struct {
 	// Touches finds the sessions that edited the branch; nil disables the
 	// touches source.
 	Touches TouchSource
+
+	// Checks reads the check runs the verify source shows; nil switches
+	// it off.
+	Checks CheckSource
 
 	Host      func() session.HostInfo // nil omits the host
 	AccountID func() string           // nil omits the account

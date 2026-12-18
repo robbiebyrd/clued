@@ -48,7 +48,7 @@ Three layers are searched, and the first that has the name wins:
 | Layer | Directory |
 |---|---|
 | `user` | `<config dir>/context-templates/` (`~/.claude/plugins/data/clued/context-templates/` by default) |
-| `built-in` | Inside the binary: `prime`, `git-brief`, `work` |
+| `built-in` | Inside the binary: `prime`, `git-brief`, `verify`, `work` |
 | `repository` | `<project>/.clued/context-templates/` |
 
 A repository can add a template but never replace one: a repository file with
@@ -148,6 +148,7 @@ you say anything about them:
 | `.Plans` | `Items` (`in_progress` first, then `ready`), `TopID`, `TopContent` (the whole first plan) |
 | `.Session` | The most recent captured session of the directory, which need not be the caller's: `Found`, `SessionID`, `Model`, `LiveState`, `Hotness`, `StartedAt`, `LastSeen`, `TopCommands` |
 | `.Memory` | `Items` (the memory bundle, within `memory.budgetTokens`) |
+| `.Verify` | The build and test checks captured sessions ran here in the last `Days` (7) days: `Runs` (the newest run of each check, newest first, at most 10). Read from the sessions whose working directory is exactly the repository's top level or the render directory, and only the runs whose leading `cd` stays inside the top level. Disabled (`store disabled`) without a session store or with `--no-store`; unavailable when the store or git fails, never reported current because staleness could not be checked |
 | `.Build` | `Text` (build tool and toolchain versions: the repository root's project, then each project one directory down (dot directories, symlinks, `node_modules`, `vendor` and `testdata` skipped; at most 8 projects in all), each labelled with its directory, and `=== mise (mise.toml) ===` when the root pins tools with mise; the version commands always run in the root) |
 
 List entries:
@@ -160,6 +161,7 @@ List entries:
 | `.Stories.Items`, `.Plans.Items`, `.Changes.Stories`, `.Changes.Plans` | `ID`, `Type`, `Status`, `Title` |
 | `.Touches.Items` | `SessionID`, `FirstTouch` and `LastTouch` (its first and last edit of those files), `Files` (the changed paths it edited, repository-relative, at most 10), `LinesAdded`, `LinesRemoved` (its edits of those files) |
 | `.Memory.Items` | `ID`, `Kind`, `Day`, `Time`, `Branch`, `Text`, `Legacy`, `CreatedAt` |
+| `.Verify.Runs` | `Command` (the check stages of the command line, without a leading `cd`, wrappers and environment assignments, at most 120 characters), `Cd` (the directory it ran in, relative to the top level; empty for the top level), `Status` (`passed`, `failed`, `interrupted`, `masked`: its output was piped onward or it ends in `|| true`, so the exit status is not its own; `unknown`: no result was captured), `ExitCode` and `HasExitCode` (the exit code, when the result gave one), `At` (when it was called), `SessionID`, `Stale` (the code may have changed since: a captured edit after it, a file `git status` reports changed modified after it, a deleted one, or HEAD moved by anything but a commit, such as a checkout, pull, reset, rebase or merge), `StaleReason` (`HEAD moved (checkout)`, `3 files edited since`, or both, separated by `; `), `EditsSince` (files changed since, counted by base name) and `EditedSince` (at most 5 of their base names, newest first). A stale run keeps its status: a stale failure is still a failure |
 
 The key documents and the lines of each kept in `Head`: `README.md` 80,
 `SPEC.md` 120, `CHANGELOG.md` 30, `AGENTS.md` 60, `CLAUDE.md` 60.
@@ -200,7 +202,7 @@ only marks the memory stale. The plugin's uninstall removes the directory.
 
 | Source | A cached value is used while |
 |---|---|
-| `.Env`, `.Worktree`, `.PR`, `.Stories`, `.Plans`, `.Changes` | Never cached: asked on every render |
+| `.Env`, `.Worktree`, `.PR`, `.Stories`, `.Plans`, `.Changes`, `.Verify` | Never cached: asked on every render |
 | `.Git` | HEAD, the refs it reads and the git config are unchanged |
 | `.Files` | The key documents and the `docs/plans` and `docs/stories` directories keep their size and modification time |
 | `.Clued` | The config file is unchanged, at most 30 seconds |
@@ -248,6 +250,7 @@ network. Besides the functions of `text/template` (`len`, `index`, `eq`,
 | `default d v` | `v`, or `d` when `v` is empty or zero |
 | `age t` | The time since `t`: `<1m`, `5m`, `3h`, `2d`; empty for no time |
 | `rfc3339 t` | `t` in UTC, RFC 3339; empty for no time |
+| `clock t` | `t` as a time of day in the render's time zone, `15:04`, or `Jan 2 15:04` when it is not the render's day; empty for no time |
 | `inc i`, `sub a b` | `i+1`, `a-b` |
 | `heading n` | A Markdown heading marker: `n+2` `#` characters, at least three |
 | `sessionBody .Session` | The prime report's SESSION text |
@@ -318,7 +321,7 @@ config key (`CLUED_PRIME_TEMPLATE`), default `prime`, from your own directory
 or the built-ins. If that template is missing, broken, times out or prints
 nothing, the hook prints the built-in report and a line saying why.
 
-`git-brief` and `work` are two starting points. Copy one into your own
+`git-brief`, `verify` and `work` are starting points. Copy one into your own
 directory to change it.
 
 `git-brief`, the branch, working tree, pull request and recent commits:
@@ -363,6 +366,64 @@ branch: {{if .Git.Branch}}{{.Git.Branch}}{{else if eq .Git.State "fresh"}}(detac
 
 `work` assigns with `=` and calls `.CreatedAt.After`, so it cannot be copied
 into a repository's directory as it is. It works in your own.
+
+`verify`, each build or test command's last run here and whether the code
+changed since. Render it when resuming work and before saying a change
+works:
+
+```tmpl
+---
+description: Each build or test command's last run here and whether code changed since
+maxChars: 1500
+budget: 8s
+sources: [verify]
+---
+{{if eq .Verify.State "fresh"}}{{if .Verify.Runs}}checks (last {{.Verify.Days}} days, this directory):
+{{range .Verify.Runs}}  {{printf "%-7s" .Status}} {{clock .At}}  {{.Command}}{{if .Cd}} (in {{.Cd}}){{end}}{{if and .HasExitCode (ne .ExitCode 0)}} (exit {{.ExitCode}}){{end}}{{if eq .Status "masked"}} — output piped, exit status not its own{{else if eq .Status "unknown"}} — no result captured{{end}}{{if .Stale}} — stale: {{.StaleReason}}{{if .EditedSince}} ({{range $i, $f := .EditedSince}}{{if lt $i 3}}{{if $i}}, {{end}}{{$f}}{{end}}{{end}}{{if gt .EditsSince 3}}, …{{end}}){{end}}{{end}}
+{{end}}{{else}}checks: none in the last {{.Verify.Days}} days
+{{end}}{{else if .Verify.Sentinel}}checks: {{.Verify.Sentinel}}
+{{end -}}
+```
+
+It prints, for example:
+
+```
+checks (last 7 days, this directory):
+  passed  14:02  go test -race ./... (in mind-palace) — stale: 3 files edited since (sources.go, verify.go, render.go)
+  failed  13:55  go vet ./... (exit 1)
+  masked  12:10  npm run typecheck — output piped, exit status not its own
+  unknown Dec 17 12:01  go build ./... — no result captured
+```
+
+No runs print `checks: none in the last 7 days`; a disabled or unavailable
+source prints its sentinel (`checks: store disabled`). Its budget is 8
+seconds, as over a clued server the lookup is several HTTPS round trips.
+
+What it cannot see:
+
+- Runs inside subagents, and runs in other worktrees or other directories
+  of the repository (a session is counted only when its working directory is
+  the top level or the render directory, and a run only when its leading
+  `cd` stays inside the top level).
+- A check whose output is piped (`go test ./... | tail`) or that ends in
+  `|| true` is `masked`: its exit status is not its own. Run it without the
+  pipe to know.
+- A command that also runs `git commit` is not seen as a check: its activity
+  kind is `commit`.
+- Each render reads the newest 300 commands and edits and 500 tool results
+  of the last 7 days; with many tool calls an older run's result can be past
+  them, and the run shows `unknown`.
+- Changes are counted by base name, so two files of the same name count
+  once, and a build that writes files git does not ignore makes its own run
+  stale.
+- The list of checks is built in: `go test|build|vet`, `gofmt -l`,
+  `golangci-lint run`; npm, pnpm, yarn and bun `test` and `run` of a script
+  whose name holds test, build, typecheck, lint or check; `vitest`, `jest`,
+  `tsc` and `eslint`, bare or through `npx`, `pnpx` or `bunx`; `pytest`,
+  `python -m pytest`, `tox`, `ruff check`, `mypy`; `cargo
+  test|build|check|clippy`; `make` with no target or test, check, build,
+  lint or all; `mvn test|verify|package`; `gradle` and `gradlew` test, build
+  or check; `rspec` and `bundle exec rspec|rake`.
 
 ## An example for a repository
 

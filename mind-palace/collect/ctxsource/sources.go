@@ -72,6 +72,7 @@ func New(d Deps, o Options) Registry {
 		buildSource(d),
 		changesSource(d, o),
 		touchesSource(d, o),
+		verifySource(d, o),
 	}
 }
 

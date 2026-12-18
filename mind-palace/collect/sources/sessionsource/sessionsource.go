@@ -1,8 +1,9 @@
-// Package sessionsource implements prime.SessionSource, prime.MemorySource
-// and prime.TouchSource over the captured session store: the most recent
-// session captured for a working directory, with its most recent distinct
-// Bash commands, the memory bundle (session/memory) of that directory's
-// project, and the sessions of its git origin that edited a branch's files.
+// Package sessionsource implements prime.SessionSource, prime.MemorySource,
+// prime.TouchSource and prime.CheckSource over the captured session store:
+// the most recent session captured for a working directory, with its most
+// recent distinct Bash commands, the memory bundle (session/memory) of that
+// directory's project, the sessions of its git origin that edited a
+// branch's files, and the build and test checks its sessions ran.
 package sessionsource
 
 import (
@@ -36,6 +37,7 @@ var (
 	_ prime.SessionSource = (*Source)(nil)
 	_ prime.MemorySource  = (*Source)(nil)
 	_ prime.TouchSource   = (*Source)(nil)
+	_ prime.CheckSource   = (*Source)(nil)
 )
 
 // New returns a source that connects with connect on first use and scopes
@@ -90,6 +92,40 @@ func (s *Source) Current(ctx context.Context, cwd string) (*prime.SessionSnapsho
 		LastSeen:    timeOf(found, "last_seen"),
 		TopCommands: top,
 	}, nil
+}
+
+// Checks returns the newest run of each build and test check that the
+// sessions whose working directory is exactly one of dirs ran in the last
+// since (query.Service.Verification), newest first, with the files they
+// edited after the oldest of those runs. dirs[0] is the tree a run's
+// leading cd may not leave. No dirs yields empty lists without touching
+// the store.
+func (s *Source) Checks(ctx context.Context, dirs []string, since time.Duration) ([]ctxdata.CheckRun, []ctxdata.Edit, error) {
+	if len(dirs) == 0 {
+		return []ctxdata.CheckRun{}, []ctxdata.Edit{}, nil
+	}
+	st, err := s.open(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	svc := &query.Service{Store: st, AccountID: s.accountID}
+	v, err := svc.Verification(ctx, query.VerificationArgs{Dirs: dirs, Since: since})
+	if err != nil {
+		return nil, nil, err
+	}
+	runs := make([]ctxdata.CheckRun, 0, len(v.Runs))
+	for _, r := range v.Runs {
+		run := ctxdata.CheckRun{Command: r.Command, Status: r.Status, Cd: r.Cd, At: r.At, SessionID: r.SessionID}
+		if r.ExitCode != nil {
+			run.ExitCode, run.HasExitCode = *r.ExitCode, true
+		}
+		runs = append(runs, run)
+	}
+	edits := make([]ctxdata.Edit, 0, len(v.Edits))
+	for _, e := range v.Edits {
+		edits = append(edits, ctxdata.Edit{File: e.File, At: e.At})
+	}
+	return runs, edits, nil
 }
 
 // Origin looks up the git origin of a directory; tests replace it.

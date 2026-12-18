@@ -421,3 +421,45 @@ func TestVerificationRoundTrips(t *testing.T) {
 		t.Errorf("store calls with no session = %q", st.calls)
 	}
 }
+
+// Claude Code's Bash result carries no exit code: a failed command is a
+// tool_result with is_error whose text starts "Exit code N", which the
+// tool-result-detail summary keeps as "Error: Exit code N" and the result
+// activity's own detail as "Exit code N …". A failure takes N from there.
+func TestVerificationExitCodeFromTheResultText(t *testing.T) {
+	st := memsession.New()
+	seedSessionIn(t, st, account, "s1", "/r", "/r")
+	failed := func(at, id, detail string, result session.Doc) verifyLine {
+		l := toolResult("s1", at, id, true, result)
+		l.activity["detail"] = detail
+		return l
+	}
+	seedVerify(t, st, account, []verifyLine{
+		bashCall("s1", "10:00", "t-sum", "go vet ./..."),
+		failed("10:01", "t-sum", "Exit code 1 vet: x.go:3: bad", session.Doc{"tool": "text", "summary": "Error: Exit code 1"}),
+		bashCall("s1", "10:02", "t-act", "go build ./..."),
+		failed("10:03", "t-act", "Exit code 2 x.go:1: syntax error", nil),
+		bashCall("s1", "10:04", "t-rec", "go test ./..."),
+		failed("10:05", "t-rec", "Exit code 9", session.Doc{"tool": "bash", "exit_code": 3}),
+		bashCall("s1", "10:06", "t-none", "npm test"),
+		failed("10:07", "t-none", "Error: something else", session.Doc{"tool": "text", "summary": "Error: something else"}),
+		bashCall("s1", "10:08", "t-ok", "cargo test"),
+		toolResult("s1", "10:09", "t-ok", false, session.Doc{"tool": "text", "summary": "Exit code 4"}),
+	})
+	byLabel := runByLabel(verification(t, st, "/r"))
+	for label, want := range map[string]int{"go vet ./...": 1, "go build ./...": 2, "go test ./...": 3, "npm test": -1, "cargo test": -1} {
+		r := byLabel[label]
+		switch {
+		case want < 0 && r.ExitCode != nil:
+			t.Errorf("%q exit code = %d, want none", label, *r.ExitCode)
+		case want >= 0 && (r.ExitCode == nil || *r.ExitCode != want):
+			t.Errorf("%q exit code = %v, want %d", label, r.ExitCode, want)
+		}
+	}
+	if s := byLabel["cargo test"].Status; s != "passed" {
+		t.Errorf("a passing result's text does not fail it: status %q", s)
+	}
+	if s := byLabel["npm test"].Status; s != "failed" {
+		t.Errorf("npm test status = %q, want failed", s)
+	}
+}

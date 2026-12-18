@@ -103,6 +103,7 @@ var rootTypes = map[string]reflect.Type{
 	"Session": reflect.TypeFor[ctxdata.Session](), "Memory": reflect.TypeFor[ctxdata.Memory](),
 	"Build": reflect.TypeFor[ctxdata.Build](), "Changes": reflect.TypeFor[ctxdata.Changes](),
 	"Touches": reflect.TypeFor[ctxdata.Touches](),
+	"Verify":  reflect.TypeFor[ctxdata.Verify](),
 	varsField: reflect.TypeFor[map[string]string](),
 }
 

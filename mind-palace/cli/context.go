@@ -98,6 +98,7 @@ func (a *App) primeCollector(ctx context.Context, root string, opts prime.Option
 		c.Sessions = src
 		c.Memory = src
 		c.Touches = src
+		c.Checks = src
 		closers = append(closers, func() { _ = src.Close(context.Background()) })
 	}
 	if !opts.NoDocs {

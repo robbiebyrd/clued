@@ -29,7 +29,11 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/clued context render git-brief
 
 `git-brief` (branch, working tree, pull request, recent commits) suits a
 commit or a pull request; `work` (branch, active stories and plans, newest
-handoff or pinned note) suits picking up work. `context templates` lists
+handoff or pinned note) suits picking up work. `verify` lists each build or
+test command's last run in this repository, its status, and whether code
+changed since (a stale run no longer proves anything): render it when
+resuming work and before claiming a change works, and rerun what is
+`failed`, `masked`, `unknown` or stale. `context templates` lists
 these and the user's and repository's own; the `render_context` and
 `list_context_templates` MCP tools do the same. A source named in a
 `[context unavailable: …]` footer is unknown, not empty.
