@@ -171,16 +171,21 @@ it (section 11.1).
   - sets `CLAUDE_CODE_ENABLE_TELEMETRY=1` and adds `otlp` to
     `OTEL_LOGS_EXPORTER` (unset or `none` becomes `otlp`; `console` becomes
     `console,otlp`);
-  - sets `NODE_EXTRA_CA_CERTS` to the CA (an absolute path) unless it
-    already names another file, in `settings.json` or in its own
-    environment (Claude Code's): Node reads one extra CA file, and
-    replacing a proxy's CA would break Claude Code's API traffic. It then
-    prints on stderr the `cat <ca> >> <file>` that adds the clued CA to that
-    file, and `check-setup` repeats it at each session start (section 2.4);
-    until then the export fails its handshake and nothing is sent.
+  - removes a `NODE_EXTRA_CA_CERTS` that names clued's CA (clued 1.2.37
+    wrote it; another file is the user's and stays). Claude Code's
+    exporter does not read `NODE_EXTRA_CA_CERTS` from `settings.json`: the
+    runtime has loaded its CAs by then (tested with Claude Code 2.1.352).
   Each key it changed is recorded, with the value it replaced, in
-  `<config dir>/otlp-settings.json` (`0600`). It exits 1 when the
-  certificate cannot be made or `settings.json` is not valid JSON.
+  `<config dir>/otlp-settings.json` (`0600`). Then, unless
+  `CLUED_OTLP_TRUST=off`, it runs `scripts/clued session otlp-trust`
+  (section 8), which puts the CA in the system's trust store, where the
+  exporter reads it: it prints on stdout that the CA is trusted, or on
+  stderr the commands left that need root, the stores it could not reach,
+  or why the store does not accept the receiver yet; `check-setup` repeats
+  it at each session start (section 2.4). Until then the export fails its
+  handshake and nothing is sent. It exits 1 when the certificate cannot be
+  made or `settings.json` is not valid JSON; a trust step that fails does
+  not change the exit code.
 - `--off` (what `hooks/uninstall` runs) puts back each recorded key whose
   value is still the one `--on` wrote (the value it replaced, or no key),
   leaves a key the user changed since, removes every endpoint that is the
@@ -194,16 +199,17 @@ it (section 11.1).
   it), so no export falls back to OTel's plain `http://localhost:4318`. A
   signal clued never gave an endpoint is left as it is. A record that does not parse is read as empty;
   the record is deleted only once `settings.json` was read and written (a
-  file that is not JSON keeps it, for a later `--off`).
+  file that is not JSON keeps it, for a later `--off`). When the CA file
+  exists it then runs `session otlp-trust --remove` (unless
+  `CLUED_OTLP_TRUST=off`), printing any root command left on stderr.
 - `--keep` (the default; `register-hooks` runs it at every session start)
   changes nothing unless `OTEL_EXPORTER_OTLP_ENDPOINT` or
   `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` is at the daemon's plain port (the
   setting the docs gave before the receiver had TLS). That key alone moves
-  to the HTTPS receiver (a logs endpoint keeps `/v1/logs`), and
-  `NODE_EXTRA_CA_CERTS` and the matching certificate variable
-  (`OTEL_EXPORTER_OTLP_CERTIFICATE` for the generic endpoint,
-  `OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE` for a logs endpoint alone) are
-  added in local mode when the certificate can be made (whatever
+  to the HTTPS receiver (a logs endpoint keeps `/v1/logs`), and the
+  matching certificate variable (`OTEL_EXPORTER_OTLP_CERTIFICATE` for the
+  generic endpoint, `OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE` for a logs
+  endpoint alone) is added in local mode when the certificate can be made (whatever
   `CLAUDE_CODE_ENABLE_TELEMETRY` says), under the rules above; every other
   key stays as the user set it. `--keep` moves a stale endpoint to the
   daemon's HTTPS port; it never removes it, whatever
@@ -214,7 +220,9 @@ it (section 11.1).
   endpoint is harmless. In remote mode (no daemon runs) or when the
   certificate cannot be made it moves all the same, without the CA
   variables: an HTTPS endpoint that no trusted CA signs for fails closed. It says what it did on stderr, and
-  "could not update" when `settings.json` cannot be written.
+  "could not update" when `settings.json` cannot be written. Whether or
+  not an endpoint is stale, it removes a `NODE_EXTRA_CA_CERTS` that names
+  clued's CA. It never touches the system's trust store.
 
 Changes reach Claude Code at the next session start. Exit 0 otherwise.
 `scripts/verify-prime.sh [--claude <bin>] [--repo <dir>] [--keep]` runs real
@@ -319,10 +327,11 @@ whoami`: a rejected token, an unreachable server (events keep buffering in
 the WAL) or a token whose `projects` list covers neither `*` nor this
 repository's project slug (section 7.2), with the `server token grant`
 command to fix it. In local mode, when `settings.json` sends Claude Code's
-telemetry to the daemon (a certificate variable names clued's CA) and
-`NODE_EXTRA_CA_CERTS` (in `settings.json`, else in the environment) names
-another file that does not hold the clued CA, it says the telemetry is not
-sent and prints the `cat <ca> >> <file>` that fixes it.
+telemetry to the daemon (a certificate variable names clued's CA),
+`CLUED_OTLP_TRUST` is not `off`, `scripts/clued session otlp-trust --check`
+reports `"trusted": false` and no `NODE_EXTRA_CA_CERTS` file in the
+environment holds the clued CA, it says the telemetry is not sent, why, and
+that `hooks/otlp-settings --on` trusts the CA.
 
 ### 2.5 `hooks/remove-remember-listener` and `hooks/uninstall`
 
@@ -605,10 +614,10 @@ prints a message starting `clued: mind-palace binary not found for
   CA's file keeping its path. A folder or file that is a symlink, not a
   folder or regular file, or another user's is refused (nothing is
   written through it); a key other users could read (wider than `0600`)
-  is never reused. Claude Code trusts the CA alone through
-  `NODE_EXTRA_CA_CERTS` (`hooks/otlp-settings`, section 2.1), so a process
-  that holds the port without the key fails the exporter's handshake and
-  receives no record. A CA or certificate another process made again on
+  is never reused. Claude Code's exporter trusts the CA from the system's
+  trust store (`session otlp-trust`, section 8; `hooks/otlp-settings`,
+  section 2.1), so a process that holds the port without the key fails
+  the exporter's handshake and receives no record. A CA or certificate another process made again on
   disk (`session otlp-env` after finding the CA key unusable) is taken up
   by the running receiver within a minute (the files' identity, size and
   time are compared at a handshake). On Windows there are no file modes or
@@ -2025,10 +2034,12 @@ those two, `503` when the store fails (an exporter retries it).
 receiver, `https://127.0.0.1:<otlpPort>` (section 4.1), without a token:
 Claude Code's exporter cannot use the daemon's Unix socket, so it goes over
 TCP, and it is TLS that keeps it from another local user. The exporter
-trusts the per-user CA under `<config dir>/otlp-tls/` (`NODE_EXTRA_CA_CERTS`,
-which Claude Code's `http/json` and `http/protobuf` exporters use for a
-private CA; `OTEL_EXPORTER_OTLP_CERTIFICATE`, the OpenTelemetry variable
-its gRPC exporter reads, names the same file), so whatever binds the port
+trusts the per-user CA under `<config dir>/otlp-tls/` once `session
+otlp-trust` put it in the system's trust store (or a `NODE_EXTRA_CA_CERTS`
+file in the environment Claude Code starts with holds it; the variable in
+`settings.json` is not read for the export), and
+`OTEL_EXPORTER_OTLP_CERTIFICATE`, the OpenTelemetry variable its gRPC
+exporter reads, names the same file, so whatever binds the port
 while the daemon is down cannot complete the handshake and receives no
 record: not the `api_request`, `api_error` and `tool_result` events, nor
 prompt text and tool parameters when `OTEL_LOG_USER_PROMPTS=1` or
@@ -3039,7 +3050,7 @@ restore <session> [--project-path p] [--projects-dir d]                         
 memory-ingest …                            (retired: a hidden no-op that exits 0)
 login --server URL [--name NAME] [--ca-file PEM] [--insecure] [--wait 15m]      logout [--keep-config]      config-pull [--quiet]
 code-sync [--full] [--dry-run] [--path DIR]                                      code-sync status [--path DIR]
-otlp-env
+otlp-env      otlp-trust [--check | --remove] [--dry-run]
 ```
 
 `session otlp-env` makes the daemon's OTLP receiver certificate ready under
@@ -3050,6 +3061,24 @@ folder or file is `StorageError`) and prints
 "expires": "<server certificate end, RFC 3339>", "env": {…}}}`, `env`
 being the block `hooks/otlp-settings --on` writes into Claude Code's
 settings (section 2.1). Running it again keeps the CA.
+
+`session otlp-trust` makes the same certificate ready and installs its CA
+in the system's trust store, under its own name (`clued OTLP CA <first 12
+hex of the SHA-256 fingerprint>`, file `clued-otlp-ca-<…>.crt`): the macOS
+login keychain as a trusted root (`security add-trusted-cert`; macOS may ask
+for the password), the Linux system store (`update-ca-certificates`,
+`update-ca-trust` or p11-kit `trust`; root, run as is when root or through
+`sudo -n` when that works, otherwise left as a command line), or the
+Windows user Root store (`certutil -user -addstore`). No browser database
+is touched. It prints `{"ok": true, "result": {"ca": "<path>",
+"fingerprint": "<hex>", "steps": [{"store", "commands", "needs_root",
+"done", "error"}], "pending": ["<shell line>"], "notes": ["…"],
+"trusted": bool, "trust_error": "…"}}`; `trusted` says whether the
+receiver's certificate verifies for `127.0.0.1` with the system's roots
+alone. `--check` only computes `trusted` and changes nothing (no
+certificate is made); `--remove` takes the CA out of the same store
+(`removed: true`, no `trusted`; nothing to do without a CA file);
+`--dry-run` lists the steps in `pending`.
 
 `session code-sync` runs the code sync of section 4.4.1 for the worktree
 containing `--path` (the working directory by default) with no time or

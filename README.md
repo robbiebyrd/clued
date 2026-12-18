@@ -701,10 +701,13 @@ its own port, `https://127.0.0.1:8087` (`otlpPort`), with a certificate
 signed by a CA of yours that it keeps in
 `~/.claude/plugins/data/clued/otlp-tls/` (a `0700` folder, keys `0600`,
 renewed before they expire). `/clued-setup` (or
-`hooks/otlp-settings --on`) writes the settings, and Claude Code trusts
-that CA only through `NODE_EXTRA_CA_CERTS`; another user who binds the port
-while the daemon is down cannot complete the handshake and receives
-nothing. `daemon-status` ends with `OTLP https://127.0.0.1:8087` when the
+`hooks/otlp-settings --on`) writes the settings and puts that CA in your
+system's trust store (`scripts/clued session otlp-trust`: the login
+keychain on macOS, the system store on Linux, the user Root store on
+Windows), which is where Claude Code's exporter looks for it. The CA is
+name-constrained to `localhost`, `127.0.0.1` and `::1`, so it vouches for
+nothing else, and another user who binds the port while the daemon is down
+cannot complete the handshake and receives nothing. `daemon-status` ends with `OTLP https://127.0.0.1:8087` when the
 receiver runs; otherwise:
 
 - `OTLP port 8087 unavailable, held by another process`: the telemetry is
@@ -716,7 +719,7 @@ receiver runs; otherwise:
 - A settings line `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:8085` (from
   older docs; also `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=…:8085/v1/logs`) is
   moved to HTTPS at the next session start: that key alone changes (a logs
-  endpoint keeps `/v1/logs`) and the CA variables are added; your other
+  endpoint keeps `/v1/logs`) and the CA variable is added; your other
   telemetry settings stay as they are. `--keep` moves a stale endpoint to
   the daemon's HTTPS port; it never removes it, even with
   `CLAUDE_CODE_ENABLE_TELEMETRY` off or unset (a terminal's shell may turn
@@ -734,11 +737,15 @@ receiver runs; otherwise:
   `~/.claude/plugins/data/clued/otlp-settings.json`. After `--off` (and
   uninstall), an `otlp` exporter that is left without an endpoint once
   clued's endpoint is removed is turned off.
-- `NODE_EXTRA_CA_CERTS` already naming another file (a proxy's CA) is kept,
-  since Claude Code reads one such file: add the clued CA to it as
-  `otlp-settings` prints (`cat …/otlp-tls/ca.pem >> <your file>`). Until
-  then the export fails its handshake, and nothing is sent; the session
-  start notice repeats the command while the file lacks the CA.
+- On Linux the system store needs root: without passwordless `sudo`,
+  `otlp-settings --on` prints the two commands to run. Until the CA is
+  trusted the export fails its handshake and nothing is sent; the session
+  start notice says so. `NODE_EXTRA_CA_CERTS` in `settings.json` does not
+  work for this (Claude Code reads it too late for its exporter), so clued
+  no longer writes it and removes the one clued 1.2.37 wrote; a proxy's CA
+  file you set is left alone. Set `CLUED_OTLP_TRUST=off` if you trust the
+  CA another way (a `NODE_EXTRA_CA_CERTS` file in the environment Claude
+  Code starts with that holds it also counts).
 - On Windows the CA key is protected only by your profile folder's
   permissions: there are no file modes or owners to check.
 

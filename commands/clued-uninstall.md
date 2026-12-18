@@ -99,12 +99,12 @@ echo "launchd plist removed"
 
 The stdio MCP server is declared by the plugin's `.mcp.json` and goes away with the plugin. Older setups may have left a `"clued"` key under `mcpServers` in `~/.claude/settings.json`; if present, remove it with the Edit tool. If `mcpServers` becomes empty, remove it entirely.
 
-First take Claude Code's telemetry settings that point at the daemon out of `~/.claude/settings.json` (the HTTPS endpoint `/clued-setup` wrote, or an older `http://127.0.0.1:8085` one, and `NODE_EXTRA_CA_CERTS` / `OTEL_EXPORTER_OTLP_CERTIFICATE` when they name clued's CA; values the setup replaced are put back, an `otlp` exporter that is left without an endpoint once clued's endpoint is removed is turned off, and the user's other entries stay), then the receiver's certificate and CA. Do this even when the config is kept, so no setting is left naming a CA file that is gone.
+First take Claude Code's telemetry settings that point at the daemon out of `~/.claude/settings.json` (the HTTPS endpoint `/clued-setup` wrote, or an older `http://127.0.0.1:8085` one, and `NODE_EXTRA_CA_CERTS` / `OTEL_EXPORTER_OTLP_CERTIFICATE` when they name clued's CA; values the setup replaced are put back, an `otlp` exporter that is left without an endpoint once clued's endpoint is removed is turned off, and the user's other entries stay) and the CA out of the system's trust store (`session otlp-trust --remove`; macOS may ask for the password, and on Linux without passwordless `sudo` it prints the root commands to show the user), then the receiver's certificate and CA. Do this even when the config is kept, so no setting is left naming a CA file that is gone.
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/hooks/otlp-settings" --off
 rm -rf ~/.claude/plugins/data/clued/otlp-tls
 ```
-If `NODE_EXTRA_CA_CERTS` names another file to which the user appended the clued CA (setup told them how), tell them they may remove that certificate from the file.
+If `NODE_EXTRA_CA_CERTS` names another file to which the user appended the clued CA (clued 1.2.37's setup told them how), tell them they may remove that certificate from the file.
 
 Then remove the config directory, which also holds `bin/` with the downloaded release binary, and in server mode `catchup/` and `relay.log`. A `mind-palace` installed with `go install` lives in `$(go env GOPATH)/bin` and is not touched:
 ```bash

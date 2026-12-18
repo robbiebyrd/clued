@@ -215,7 +215,7 @@ func (a *App) sessionCmd() *cobra.Command {
 	c.AddCommand(
 		a.sessionFindCmd(), a.sessionSearchCommandsCmd(), a.sessionSearchCmd(), a.sessionUsageCmd(), a.sessionForgetCmd(), a.sessionExportCmd(), a.sessionImportCmd(), a.sessionOTelExportCmd(), a.sessionContextCmd(), a.sessionFullCmd(),
 		a.sessionTranscriptCmd(), a.sessionRestoreCmd(), a.sessionBackfillCmd(),
-		a.sessionDaemonCmd(), a.sessionMCPCmd(), a.sessionWhoamiCmd(), a.sessionOTLPEnvCmd(),
+		a.sessionDaemonCmd(), a.sessionMCPCmd(), a.sessionWhoamiCmd(), a.sessionOTLPEnvCmd(), a.sessionOTLPTrustCmd(),
 		a.sessionSearchMemoryCmd(), a.sessionLimitsCmd(), a.sessionActivitiesCmd(), a.sessionReportCmd(), a.sessionDigestCmd(), a.sessionMemoryCmd(), a.sessionMemoryIngestCmd(),
 		a.sessionLoginCmd(), a.sessionLogoutCmd(), a.sessionConfigPullCmd(), a.sessionCodeSyncCmd(),
 	)
@@ -901,9 +901,10 @@ func (a *App) sessionOTLPEnvCmd() *cobra.Command {
 they end) and prints the receiver's endpoint (https://127.0.0.1:<otlpPort>),
 the CA file, and the env block for Claude Code's settings:
 CLAUDE_CODE_ENABLE_TELEMETRY, OTEL_LOGS_EXPORTER, OTEL_EXPORTER_OTLP_PROTOCOL,
-OTEL_EXPORTER_OTLP_ENDPOINT, and the CA as NODE_EXTRA_CA_CERTS (what Claude
-Code's HTTP exporter trusts) and OTEL_EXPORTER_OTLP_CERTIFICATE.
-hooks/otlp-settings --on (what /clued-setup runs) writes it into settings.json.`,
+OTEL_EXPORTER_OTLP_ENDPOINT and the CA as OTEL_EXPORTER_OTLP_CERTIFICATE.
+hooks/otlp-settings --on (what /clued-setup runs) writes it into settings.json
+and runs session otlp-trust, since Claude Code's exporter trusts the CA only
+from the system's trust store (or a NODE_EXTRA_CA_CERTS it starts with).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg := a.sessionConfig()

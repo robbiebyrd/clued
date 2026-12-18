@@ -887,25 +887,28 @@ port: `/clued-setup` (or `hooks/otlp-settings --on`) writes
     "OTEL_LOGS_EXPORTER": "otlp",
     "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
     "OTEL_EXPORTER_OTLP_ENDPOINT": "https://127.0.0.1:8087",
-    "OTEL_EXPORTER_OTLP_CERTIFICATE": "/home/you/.claude/plugins/data/clued/otlp-tls/ca.pem",
-    "NODE_EXTRA_CA_CERTS": "/home/you/.claude/plugins/data/clued/otlp-tls/ca.pem"
+    "OTEL_EXPORTER_OTLP_CERTIFICATE": "/home/you/.claude/plugins/data/clued/otlp-tls/ca.pem"
   }
 }
 ```
+
+and puts that CA in the system's trust store with `scripts/clued session
+otlp-trust` (macOS login keychain, Linux system store, Windows user Root
+store; on Linux without passwordless `sudo` it prints the root commands).
 
 The export cannot use the daemon's Unix socket, so it goes over TCP, where
 another local user can bind the port while the daemon is down. TLS keeps it
 from them: the certificate is signed by a CA of yours, made by the daemon
 under the owner-only config folder (key `0600`) and name-constrained to
-`localhost`, `127.0.0.1` and `::1`, and Claude Code trusts it through
-`NODE_EXTRA_CA_CERTS` (the variable its `http/json` and `http/protobuf`
-exporters use for a private CA; `OTEL_EXPORTER_OTLP_CERTIFICATE` is what
-its gRPC exporter reads). A process on the port without the key fails the
-handshake and receives nothing. The daemon's plain port (8085) refuses
-OTLP with `403`, and an older `http://127.0.0.1:8085` endpoint in
-`~/.claude/settings.json` is moved to HTTPS at the next session start. If
-`NODE_EXTRA_CA_CERTS` already names another file, it is kept and the clued
-CA has to be appended to it (`otlp-settings` prints the command).
+`localhost`, `127.0.0.1` and `::1`, and Claude Code's exporter trusts it
+from the system's trust store (`OTEL_EXPORTER_OTLP_CERTIFICATE` is what
+OTel's gRPC exporter reads). `NODE_EXTRA_CA_CERTS` in `settings.json` does
+not work for the export: Claude Code reads it after its runtime loaded its
+CAs (tested with 2.1.352), so clued does not write it. A process on the
+port without the key fails the handshake and receives nothing. The
+daemon's plain port (8085) refuses OTLP with `403`, and an older
+`http://127.0.0.1:8085` endpoint in `~/.claude/settings.json` is moved to
+HTTPS at the next session start.
 
 Only events of sessions the server (or daemon) already captured are kept,
 with an allow-list of attributes: prompt text, tool input, error output and

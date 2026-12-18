@@ -7,7 +7,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -42,6 +44,11 @@ func runScriptIn(t *testing.T, dir, script, stdin string, env []string, args ...
 	t.Helper()
 	cmd := exec.Command("/bin/bash", append([]string{script}, args...)...)
 	cmd.Dir = dir
+	// No test changes the machine's trust store: otlp-settings and
+	// check-setup leave it alone unless a test sets CLUED_OTLP_TRUST.
+	if !slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "CLUED_OTLP_TRUST=") }) {
+		env = append(slices.Clip(env), "CLUED_OTLP_TRUST=off")
+	}
 	cmd.Env = env
 	cmd.Stdin = bytes.NewBufferString(stdin)
 	var out, errb bytes.Buffer

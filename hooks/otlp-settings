@@ -7,12 +7,14 @@
 #
 # The daemon takes that export over HTTPS only, on 127.0.0.1:<otlpPort>
 # (8087 by default), with a certificate signed by a per-user CA under
-# <config dir>/otlp-tls. Claude Code trusts that CA through
-# NODE_EXTRA_CA_CERTS (what its http/json and http/protobuf exporters use),
-# so a process that binds the port while the daemon is down cannot complete
-# the handshake and receives nothing. Plain http://127.0.0.1:<port> to the
-# daemon's TCP port is refused by the daemon and would reach whoever holds
-# that port while it is down.
+# <config dir>/otlp-tls. Claude Code's exporter trusts that CA once it is in
+# the system's trust store (`scripts/clued session otlp-trust`), so a process
+# that binds the port while the daemon is down cannot complete the handshake
+# and receives nothing. NODE_EXTRA_CA_CERTS in settings.json's env block is
+# not read for the exporter (it comes after the runtime loaded its CAs), so
+# it is not written; one clued wrote earlier is removed. Plain
+# http://127.0.0.1:<port> to the daemon's TCP port is refused by the daemon
+# and would reach whoever holds that port while it is down.
 #
 #   otlp-settings --on     (what /clued-setup runs; local mode only) runs
 #                          `scripts/clued session otlp-env`, which makes the
@@ -30,15 +32,18 @@
 #                            of the user's own is refused (exit 1);
 #                          - CLAUDE_CODE_ENABLE_TELEMETRY=1, and otlp added to
 #                            OTEL_LOGS_EXPORTER (unset or none: otlp);
-#                          - NODE_EXTRA_CA_CERTS = the CA, unless it already
-#                            names another file (in settings or Claude
-#                            Code's environment): Node reads one file, so the
-#                            clued CA has to be added to it (printed here,
-#                            and check-setup says so at each session start);
-#                            until then the export fails its handshake and
-#                            nothing leaks.
+#                          - a NODE_EXTRA_CA_CERTS naming the clued CA is
+#                            removed (another file is the user's, kept).
 #                          What it changed is recorded, with the value it
 #                          replaced, in <config dir>/otlp-settings.json.
+#                          Then `session otlp-trust` puts the CA in the
+#                          system's trust store; a step that needs root and
+#                          cannot run (no passwordless sudo) is printed for
+#                          the user to run, and check-setup says so at each
+#                          session start until the CA is trusted. Until then
+#                          the export fails its handshake and nothing leaks.
+#                          CLUED_OTLP_TRUST=off skips the trust store (the
+#                          user trusts the CA another way).
 #   otlp-settings --off    puts back what --on changed (a key the user has
 #                          changed since is left alone) and removes an
 #                          endpoint that is the daemon's (HTTPS, or the old
@@ -51,6 +56,8 @@
 #                          taken out, whoever set it, so nothing falls back
 #                          to OTel's plain http://localhost:4318. A signal
 #                          clued never gave an endpoint is left as it is.
+#                          Then the CA leaves the system's trust store
+#                          (`session otlp-trust --remove`).
 #   otlp-settings          (--keep, what register-hooks runs at every
 #                          session start) only a stale setting is fixed: an
 #                          OTEL_EXPORTER_OTLP_ENDPOINT or
@@ -62,11 +69,13 @@
 #                          keeps /v1/logs), whatever
 #                          CLAUDE_CODE_ENABLE_TELEMETRY says (another launch
 #                          context may turn it on), and in local mode with a
-#                          certificate the CA variables are added; every
-#                          other key stays as the user set it. In remote mode
-#                          or without a certificate it moves all the same,
-#                          without the CA variables: an HTTPS endpoint no
-#                          trusted CA signs for fails closed.
+#                          certificate OTEL_EXPORTER_OTLP_CERTIFICATE is
+#                          added; every other key stays as the user set it.
+#                          In remote mode or without a certificate it moves
+#                          all the same, without it: an HTTPS endpoint no
+#                          trusted CA signs for fails closed. It does not
+#                          touch the trust store (no prompt at session
+#                          start); check-setup reports an untrusted CA.
 #   --quiet                print nothing on success
 #
 # Settings changes reach Claude Code at the next session start.
@@ -136,45 +145,60 @@ otlp_env() {
     return 1
   fi
   EP=$(jq -r '.OTEL_EXPORTER_OTLP_ENDPOINT' <<<"$ENV_JSON")
-  CA=$(jq -r '.NODE_EXTRA_CA_CERTS' <<<"$ENV_JSON")
+  CA=$(jq -r '.result.ca' <<<"$out")
 }
 
-# other_extra_ca prints a NODE_EXTRA_CA_CERTS that names another file than
-# the clued CA: from settings, else from the environment.
-other_extra_ca() {
-  local v norm
-  v=$(jq -r "${jq_args[@]}" "$JQ_DEFS"'.env.NODE_EXTRA_CA_CERTS // empty | select(clued_ca | not)' "$SETTINGS" 2>/dev/null)
-  if [[ -z "$v" && -n "${NODE_EXTRA_CA_CERTS:-}" ]] && ! jq -e '.env.NODE_EXTRA_CA_CERTS' "$SETTINGS" &>/dev/null; then
-    norm=$(printf '%s' "$NODE_EXTRA_CA_CERTS" | tr '\\' '/' | tr '[:upper:]' '[:lower:]')
-    [[ "$norm" == *"$CA_SUFFIX" ]] || v="$NODE_EXTRA_CA_CERTS"
+# trust runs `session otlp-trust` with its arguments and reports the
+# outcome: the steps left for the user (root they could not get here), the
+# stores it could not reach, and whether the receiver now verifies.
+trust() {
+  local out pending
+  if [[ "${CLUED_OTLP_TRUST:-}" == off ]]; then
+    [[ "$1" == --remove ]] || say "clued: CLUED_OTLP_TRUST=off: the clued CA (${CA}) was not added to the system's trust store; Claude Code's export reaches the daemon only once it trusts that CA"
+    return 0
   fi
-  printf '%s' "$v"
-}
-
-extra_ca_notice() {
-  echo "clued: NODE_EXTRA_CA_CERTS already names $1; Claude Code reads one extra CA file, so add the clued CA to it (cat \"${CA}\" >> \"$1\"). Until then the telemetry export fails its TLS handshake and nothing is sent." >&2
+  if ! out=$("${PLUGIN_ROOT}/scripts/clued" session otlp-trust "$@" 2>&1) || ! jq -e '.ok' <<<"$out" &>/dev/null; then
+    echo "clued: could not update the system's trust store for the daemon's CA: ${out}" >&2
+    return 0
+  fi
+  jq -r '.result.notes // [] | .[] | "clued: " + .' <<<"$out" >&2
+  pending=$(jq -r '.result.pending // [] | .[]' <<<"$out")
+  if [[ "$1" == --remove ]]; then
+    if [[ -n "$pending" ]]; then
+      printf 'clued: to take the daemon'"'"'s CA out of the system'"'"'s trust store, run:\n%s\n' "$pending" >&2
+    elif jq -e '.result.steps | length > 0' <<<"$out" &>/dev/null; then
+      say "clued: took the daemon's CA out of the system's trust store"
+    fi
+    return 0
+  fi
+  if [[ -n "$pending" ]]; then
+    printf 'clued: Claude Code trusts the daemon only once its CA is in the system'"'"'s trust store; run (it needs root):\n%s\n' "$pending" >&2
+  elif jq -e '.result.trusted == true' <<<"$out" &>/dev/null; then
+    say "clued: the daemon's CA is in the system's trust store"
+  else
+    echo "clued: the system's trust store does not accept the daemon's certificate yet ($(jq -r '.result.trust_error // "unknown"' <<<"$out")); the export fails its handshake until it does" >&2
+  fi
+  return 0
 }
 
 # migrate moves the stale key(s) alone to the HTTPS receiver (EP) and,
 # when CA is set, adds the CA variables. It returns 1 when the settings
 # could not be written.
 migrate() {
-  local other="" rc
-  [[ -n "$CA" ]] && other=$(other_extra_ca)
-  settings_write "$SETTINGS" "${jq_args[@]}" --arg ep "$EP" --arg ca "$CA" --arg keepca "$other" "$JQ_DEFS"'
+  local rc
+  settings_write "$SETTINGS" "${jq_args[@]}" --arg ep "$EP" --arg ca "$CA" "$JQ_DEFS"'
     (.env.OTEL_EXPORTER_OTLP_ENDPOINT | plain) as $g |
     (.env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT | plain) as $l |
     .env |= (
       (if $g then .OTEL_EXPORTER_OTLP_ENDPOINT = $ep else . end)
       | (if $l then .OTEL_EXPORTER_OTLP_LOGS_ENDPOINT = ($ep + "/v1/logs") else . end)
+      | (if .NODE_EXTRA_CA_CERTS | clued_ca then del(.NODE_EXTRA_CA_CERTS) else . end)
       | if $ca == "" then . else
-          (if $keepca == "" then .NODE_EXTRA_CA_CERTS = $ca else . end)
-          | (if $g and ((.OTEL_EXPORTER_OTLP_CERTIFICATE | str) == "" or (.OTEL_EXPORTER_OTLP_CERTIFICATE | clued_ca)) then .OTEL_EXPORTER_OTLP_CERTIFICATE = $ca else . end)
+          (if $g and ((.OTEL_EXPORTER_OTLP_CERTIFICATE | str) == "" or (.OTEL_EXPORTER_OTLP_CERTIFICATE | clued_ca)) then .OTEL_EXPORTER_OTLP_CERTIFICATE = $ca else . end)
           | (if $l and ($g | not) and ((.OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE | str) == "" or (.OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE | clued_ca)) then .OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE = $ca else . end)
         end)'
   rc=$?
   (( rc == 2 )) && return 1
-  [[ -n "$other" ]] && extra_ca_notice "$other"
   return 0
 }
 
@@ -188,7 +212,7 @@ read_record() {
 }
 
 turn_on() {
-  local other own_logs current record new rc
+  local own_logs current record new rc
   if [[ -n "$SERVER_URL" ]]; then
     echo "clued: remote mode: no daemon runs here; the clued server receives Claude Code's telemetry (docs/server.md, Claude Code telemetry)" >&2
     return 1
@@ -203,9 +227,8 @@ turn_on() {
     return 1
   fi
   otlp_env || return 1
-  other=$(other_extra_ca)
   # The env --on wants, from the current one.
-  new=$(jq -c "${jq_args[@]}" --arg ep "$EP" --arg ca "$CA" --arg keepca "$other" "$JQ_DEFS"'
+  new=$(jq -c "${jq_args[@]}" --arg ep "$EP" --arg ca "$CA" "$JQ_DEFS"'
     def http: str | (. == "http/json" or . == "http/protobuf");
     def ours_or_unset(k): (.[k] | str) == "" or (.[k] | clued_ca);
     ((.OTEL_EXPORTER_OTLP_ENDPOINT | str) == "" or (.OTEL_EXPORTER_OTLP_ENDPOINT | clued_ep)) as $generic
@@ -224,7 +247,7 @@ turn_on() {
        | if $x == "" or ($x | ascii_downcase) == "none" then .OTEL_LOGS_EXPORTER = "otlp"
          elif ($x | split(",") | map(gsub("^\\s+|\\s+$"; "")) | index("otlp")) != null then .
          else .OTEL_LOGS_EXPORTER = ($x + ",otlp") end)
-    | (if $keepca == "" then .NODE_EXTRA_CA_CERTS = $ca else . end)' <<<"$current") || return 1
+    | (if .NODE_EXTRA_CA_CERTS | clued_ca then del(.NODE_EXTRA_CA_CERTS) else . end)' <<<"$current") || return 1
   # The record: each key --on changed, with the value it replaced (none for
   # a key it added, or for one that was clued's already), merged with an
   # earlier record whose value is still in place.
@@ -245,7 +268,7 @@ turn_on() {
   (( rc == 2 )) && return 1
   mkdir -p "$DATA_DIR" && (umask 077 && printf '%s\n' "$record" > "${RECORD}.tmp.$$") && mv "${RECORD}.tmp.$$" "$RECORD"
   say "clued: Claude Code's telemetry goes to the daemon over HTTPS (${EP}, CA ${CA}); new sessions pick it up"
-  [[ -n "$other" ]] && extra_ca_notice "$other"
+  trust
   return 0
 }
 
@@ -311,8 +334,16 @@ case "$MODE" in
     ;;
   off)
     turn_off
+    CA="${DATA_DIR}/otlp-tls/ca.pem"
+    [[ -f "$CA" ]] && trust --remove
     ;;
   keep)
+    # A NODE_EXTRA_CA_CERTS naming the clued CA (what clued 1.2.37 wrote) is
+    # useless to the exporter and, applied to Claude Code's own connections,
+    # can shadow a proxy's CA file exported in the shell: it goes.
+    if jq -e "${jq_args[@]}" "$JQ_DEFS"'.env.NODE_EXTRA_CA_CERTS | clued_ca' "$SETTINGS" &>/dev/null; then
+      settings_write "$SETTINGS" "${jq_args[@]}" "$JQ_DEFS"'del(.env.NODE_EXTRA_CA_CERTS) | if .env == {} then del(.env) else . end'
+    fi
     stale || exit 0
     # The key moves to HTTPS whatever CLAUDE_CODE_ENABLE_TELEMETRY says
     # here: this is one launch context of several (a terminal's shell,

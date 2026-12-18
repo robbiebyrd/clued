@@ -54,16 +54,13 @@ func runOTLPEnv(t *testing.T, config string) otlpEnv {
 
 // claudeCodeExporter is Claude Code's OTLP log exporter as /clued-setup
 // configures it (the env `session otlp-env` prints): HTTPS to
-// OTEL_EXPORTER_OTLP_ENDPOINT, trusting the system roots plus the file
-// NODE_EXTRA_CA_CERTS names. The system roots are left out here, so the
-// clued CA is the only one trusted: a squatter with a publicly trusted
-// certificate for 127.0.0.1 does not exist.
+// OTEL_EXPORTER_OTLP_ENDPOINT, trusting the system roots once `session
+// otlp-trust` put the clued CA there. Only the clued CA is trusted here: a
+// squatter with a publicly trusted certificate for 127.0.0.1 does not
+// exist.
 func claudeCodeExporter(t *testing.T, env map[string]string) (*http.Client, string) {
 	t.Helper()
-	if env["OTEL_EXPORTER_OTLP_CERTIFICATE"] != env["NODE_EXTRA_CA_CERTS"] {
-		t.Fatalf("the two CA variables differ: %v", env)
-	}
-	pool, err := otlptls.Pool(env["NODE_EXTRA_CA_CERTS"])
+	pool, err := otlptls.Pool(env["OTEL_EXPORTER_OTLP_CERTIFICATE"])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +84,7 @@ func TestSessionOTLPEnvMakesTheCertificateAndPrintsTheEnv(t *testing.T) {
 	if got.Endpoint != "https://127.0.0.1:"+strconv.Itoa(port) || got.CertDir != wantDir || got.CA != filepath.Join(wantDir, otlptls.CAFile) {
 		t.Fatalf("otlp-env = %+v", got)
 	}
-	if got.Env["OTEL_EXPORTER_OTLP_ENDPOINT"] != got.Endpoint || got.Env["NODE_EXTRA_CA_CERTS"] != got.CA || got.Env["OTEL_EXPORTER_OTLP_CERTIFICATE"] != got.CA {
+	if got.Env["OTEL_EXPORTER_OTLP_ENDPOINT"] != got.Endpoint || got.Env["NODE_EXTRA_CA_CERTS"] != "" || got.Env["OTEL_EXPORTER_OTLP_CERTIFICATE"] != got.CA {
 		t.Errorf("env = %v", got.Env)
 	}
 	if _, err := otlptls.Pool(got.CA); err != nil {

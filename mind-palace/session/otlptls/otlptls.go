@@ -3,10 +3,16 @@
 // arrives in local mode. Claude Code cannot post to the daemon's Unix
 // socket, so the export goes over TCP, and a port is something any local
 // user can bind while the daemon is down. Over TLS the exporter checks who
-// answers: it trusts only a CA of this user's (NODE_EXTRA_CA_CERTS, and
-// OTEL_EXPORTER_OTLP_CERTIFICATE), whose key stays in an owner-only folder,
-// so a process squatting the port cannot complete the handshake and
-// receives no record.
+// answers: the receiver's certificate is signed by a CA of this user's,
+// whose key stays in an owner-only folder, so a process squatting the port
+// cannot complete the handshake and receives no record.
+//
+// Claude Code's exporter trusts that CA once it is in the system's trust
+// store (`session otlp-trust`), or through NODE_EXTRA_CA_CERTS in the
+// environment Claude Code starts with. NODE_EXTRA_CA_CERTS set only in
+// settings.json's env block is not read for the exporter: it comes too late,
+// once the runtime has loaded its certificates (tested with Claude Code
+// 2.1.352), so the CA is not written there.
 //
 // The folder (<config dir>/otlp-tls, mode 0700) holds a per-user CA
 // (ca.pem, ca-key.pem) name-constrained to localhost, 127.0.0.1 and ::1, so
@@ -85,11 +91,11 @@ func CAPath(dir string) string { return filepath.Join(dir, CAFile) }
 func Endpoint(port int) string { return "https://127.0.0.1:" + strconv.Itoa(port) }
 
 // Env is the environment that points Claude Code's OTLP log export at the
-// receiver: HTTPS to endpoint, trusting the CA at caPath. Claude Code's
-// http/json and http/protobuf exporters trust a private CA through
-// NODE_EXTRA_CA_CERTS (code.claude.com/docs/en/monitoring-usage, "mTLS
-// authentication"); OTEL_EXPORTER_OTLP_CERTIFICATE is the OpenTelemetry
-// variable for the same file, which its gRPC exporter reads.
+// receiver: HTTPS to endpoint, with the CA at caPath as
+// OTEL_EXPORTER_OTLP_CERTIFICATE, the OpenTelemetry variable for it (read by
+// OTel's gRPC exporter). Claude Code's http/json exporter trusts the CA
+// through the system's trust store instead (see the package comment), so
+// NODE_EXTRA_CA_CERTS is not part of it.
 func Env(endpoint, caPath string) map[string]string {
 	return map[string]string{
 		"CLAUDE_CODE_ENABLE_TELEMETRY":   "1",
@@ -97,8 +103,37 @@ func Env(endpoint, caPath string) map[string]string {
 		"OTEL_EXPORTER_OTLP_PROTOCOL":    "http/json",
 		"OTEL_EXPORTER_OTLP_ENDPOINT":    endpoint,
 		"OTEL_EXPORTER_OTLP_CERTIFICATE": caPath,
-		"NODE_EXTRA_CA_CERTS":            caPath,
 	}
+}
+
+// systemVerify checks a chain against the system's trust store; a
+// variable for tests.
+var systemVerify = func(leaf *x509.Certificate, opts x509.VerifyOptions) error {
+	_, err := leaf.Verify(opts)
+	return err
+}
+
+// VerifySystem reports whether the receiver's certificate in dir verifies
+// for 127.0.0.1 with the system's trust store alone (Roots nil: the
+// platform verifier on macOS and Windows, the system bundle on Linux),
+// which is what Claude Code's exporter sees once the CA is trusted there.
+func VerifySystem(dir string) error {
+	raw, err := os.ReadFile(filepath.Join(dir, CertFile))
+	if err != nil {
+		return err
+	}
+	block, _ := pem.Decode(raw)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return fmt.Errorf("%s holds no PEM certificate", filepath.Join(dir, CertFile))
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return err
+	}
+	return systemVerify(leaf, x509.VerifyOptions{
+		DNSName:   "127.0.0.1",
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	})
 }
 
 // Bundle is the receiver's certificate and the CA that signed it.

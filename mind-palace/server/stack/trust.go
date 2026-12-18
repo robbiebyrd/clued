@@ -88,7 +88,27 @@ func (e TrustEnv) has(cmd string) bool { _, err := e.LookPath(cmd); return err =
 //
 // Notes are the stores it cannot reach (certutil missing, no system tool).
 func TrustPlan(env TrustEnv, caPath string, cert *x509.Certificate, remove bool) (steps []TrustStep, notes []string) {
-	nick := "clued server CA " + Fingerprint(cert)[:12]
+	fp := Fingerprint(cert)[:12]
+	return TrustPlanFor(env, caPath, cert, remove, TrustSubject{
+		Nickname: "clued server CA " + fp,
+		File:     "clued-server-ca-" + fp + ".crt",
+		Browsers: true,
+	})
+}
+
+// TrustSubject names a CA in the trust stores that keep a name: the
+// NSS nickname and the file under the Linux system store's folder.
+// Browsers adds the NSS databases of Chrome and Firefox on Linux, which
+// only browsers read.
+type TrustSubject struct {
+	Nickname string
+	File     string
+	Browsers bool
+}
+
+// TrustPlanFor is TrustPlan for a CA named by subj.
+func TrustPlanFor(env TrustEnv, caPath string, cert *x509.Certificate, remove bool, subj TrustSubject) (steps []TrustStep, notes []string) {
+	nick := subj.Nickname
 	switch env.GOOS {
 	case "darwin":
 		keychain := filepath.Join(env.Home, "Library", "Keychains", "login.keychain-db")
@@ -113,7 +133,7 @@ func TrustPlan(env TrustEnv, caPath string, cert *x509.Certificate, remove bool)
 			}})
 		}
 	case "linux":
-		file := "clued-server-ca-" + Fingerprint(cert)[:12] + ".crt"
+		file := subj.File
 		system := func(store, dir, update string) TrustStep {
 			target := filepath.Join(dir, file)
 			if remove {
@@ -136,6 +156,9 @@ func TrustPlan(env TrustEnv, caPath string, cert *x509.Certificate, remove bool)
 			}
 		default:
 			notes = append(notes, "no system trust tool found (update-ca-certificates, update-ca-trust or trust); add "+caPath+" to the system store by hand")
+		}
+		if !subj.Browsers {
+			break
 		}
 		var dbs []string
 		if chrome := filepath.Join(env.Home, ".pki", "nssdb"); env.Exists(chrome) {

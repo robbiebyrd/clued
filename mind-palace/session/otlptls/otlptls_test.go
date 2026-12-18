@@ -287,7 +287,9 @@ func TestEnvPointsClaudeCodeAtTheReceiverAndItsCA(t *testing.T) {
 		"OTEL_EXPORTER_OTLP_PROTOCOL":    "http/json",
 		"OTEL_EXPORTER_OTLP_ENDPOINT":    "https://127.0.0.1:8087",
 		"OTEL_EXPORTER_OTLP_CERTIFICATE": "/home/u/.claude/plugins/data/clued/otlp-tls/ca.pem",
-		"NODE_EXTRA_CA_CERTS":            "/home/u/.claude/plugins/data/clued/otlp-tls/ca.pem",
+	}
+	if _, set := env["NODE_EXTRA_CA_CERTS"]; set {
+		t.Error("NODE_EXTRA_CA_CERTS is set: Claude Code does not read it from settings.json for the exporter")
 	}
 	if len(env) != len(want) {
 		t.Errorf("env has %d keys, want %d: %v", len(env), len(want), env)
@@ -422,5 +424,37 @@ func TestEnsureReplacesACAWithOtherIPConstraints(t *testing.T) {
 	}
 	if bytes.Equal(b.CA.Raw, der) {
 		t.Error("a CA constrained to 10.0.0.0/8 was reused")
+	}
+}
+
+// VerifySystem checks the receiver's certificate for 127.0.0.1 with the
+// system's roots (Roots nil): the verifier sees exactly that.
+func TestVerifySystemChecksTheReceiverCertificateForLoopback(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), DirName)
+	b, err := Ensure(dir, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got x509.VerifyOptions
+	var leaf *x509.Certificate
+	old := systemVerify
+	t.Cleanup(func() { systemVerify = old })
+	systemVerify = func(l *x509.Certificate, opts x509.VerifyOptions) error {
+		got, leaf = opts, l
+		return nil
+	}
+	if err := VerifySystem(dir); err != nil {
+		t.Fatalf("VerifySystem: %v", err)
+	}
+	if got.Roots != nil || got.DNSName != "127.0.0.1" || !leaf.Equal(b.Leaf) {
+		t.Errorf("verified %v with roots %v for %q, want the receiver's certificate, system roots, 127.0.0.1", leaf.Subject, got.Roots, got.DNSName)
+	}
+	// The real system store does not hold a CA made a moment ago.
+	systemVerify = old
+	if err := VerifySystem(dir); err == nil {
+		t.Error("a fresh CA verified with the system roots")
+	}
+	if err := VerifySystem(t.TempDir()); err == nil {
+		t.Error("a folder with no certificate verified")
 	}
 }
