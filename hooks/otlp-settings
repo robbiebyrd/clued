@@ -44,19 +44,31 @@
 #                          endpoint that is the daemon's (HTTPS, or the old
 #                          plain port) and the CA variables naming clued's
 #                          CA, in any path form (C:\Users\…, /c/Users/…).
+#                          An OTLP exporter left with no endpoint when an
+#                          endpoint the record does not cover goes (the
+#                          session-start migration writes no record) is
+#                          taken out: otlp in OTEL_LOGS_EXPORTER, or in the
+#                          metrics or traces exporter when the generic
+#                          endpoint went. Nothing falls back to OTel's plain
+#                          http://localhost:4318; what the record puts back
+#                          is the user's own setting from before --on.
 #   otlp-settings          (--keep, what register-hooks runs at every
 #                          session start) only a stale setting is fixed: an
 #                          OTEL_EXPORTER_OTLP_ENDPOINT or
 #                          OTEL_EXPORTER_OTLP_LOGS_ENDPOINT at the daemon's
 #                          plain port (http://127.0.0.1|localhost|[::1]:<port>,
-#                          with or without /v1/logs). That key alone moves to
-#                          the HTTPS receiver (a logs endpoint keeps
+#                          with or without /v1/logs). When telemetry is off
+#                          (CLAUDE_CODE_ENABLE_TELEMETRY=0 or
+#                          OTEL_LOGS_EXPORTER=none) the stale key is removed.
+#                          Otherwise that key alone moves to
+#                          https://127.0.0.1:<otlpPort> (a logs endpoint keeps
 #                          /v1/logs) and the CA variables are added; every
-#                          other key stays as the user set it. When
-#                          telemetry is off (CLAUDE_CODE_ENABLE_TELEMETRY=0
-#                          or OTEL_LOGS_EXPORTER=none), in remote mode (no
-#                          daemon runs), or when the certificate cannot be
-#                          made, the stale key is only removed.
+#                          other key stays as the user set it. In remote mode
+#                          or without a certificate it moves all the same,
+#                          without the CA variables: an HTTPS endpoint no
+#                          trusted CA signs for fails closed, where removing
+#                          it would leave telemetry on with OTel's plain
+#                          default endpoint.
 #   --quiet                print nothing on success
 #
 # Settings changes reach Claude Code at the next session start.
@@ -158,24 +170,35 @@ extra_ca_notice() {
   echo "clued: NODE_EXTRA_CA_CERTS already names $1; Claude Code reads one extra CA file, so add the clued CA to it (cat \"${CA}\" >> \"$1\"). Until then the telemetry export fails its TLS handshake and nothing is sent." >&2
 }
 
-# migrate moves the stale key(s) alone to the HTTPS receiver and adds the
-# CA variables.
+# migrate moves the stale key(s) alone to the HTTPS receiver (EP) and,
+# when CA is set, adds the CA variables. It returns 1 when the settings
+# could not be written.
 migrate() {
-  local other rc
-  other=$(other_extra_ca)
+  local other="" rc
+  [[ -n "$CA" ]] && other=$(other_extra_ca)
   settings_write "$SETTINGS" "${jq_args[@]}" --arg ep "$EP" --arg ca "$CA" --arg keepca "$other" "$JQ_DEFS"'
     (.env.OTEL_EXPORTER_OTLP_ENDPOINT | plain) as $g |
     (.env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT | plain) as $l |
     .env |= (
       (if $g then .OTEL_EXPORTER_OTLP_ENDPOINT = $ep else . end)
       | (if $l then .OTEL_EXPORTER_OTLP_LOGS_ENDPOINT = ($ep + "/v1/logs") else . end)
-      | (if $keepca == "" then .NODE_EXTRA_CA_CERTS = $ca else . end)
-      | (if $g and ((.OTEL_EXPORTER_OTLP_CERTIFICATE | str) == "" or (.OTEL_EXPORTER_OTLP_CERTIFICATE | clued_ca)) then .OTEL_EXPORTER_OTLP_CERTIFICATE = $ca else . end)
-      | (if $l and ($g | not) and ((.OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE | str) == "" or (.OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE | clued_ca)) then .OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE = $ca else . end))'
+      | if $ca == "" then . else
+          (if $keepca == "" then .NODE_EXTRA_CA_CERTS = $ca else . end)
+          | (if $g and ((.OTEL_EXPORTER_OTLP_CERTIFICATE | str) == "" or (.OTEL_EXPORTER_OTLP_CERTIFICATE | clued_ca)) then .OTEL_EXPORTER_OTLP_CERTIFICATE = $ca else . end)
+          | (if $l and ($g | not) and ((.OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE | str) == "" or (.OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE | clued_ca)) then .OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE = $ca else . end)
+        end)'
   rc=$?
   (( rc == 2 )) && return 1
   [[ -n "$other" ]] && extra_ca_notice "$other"
   return 0
+}
+
+# read_record prints the record, or {} when there is none or it does not
+# parse (an empty or truncated file).
+read_record() {
+  local r
+  r=$(jq -cs 'if length == 1 and (.[0] | type) == "object" then .[0] else {} end' "$RECORD" 2>/dev/null)
+  printf '%s' "${r:-{\}}"
 }
 
 turn_on() {
@@ -220,7 +243,7 @@ turn_on() {
   # a key it added, or for one that was clued's already), merged with an
   # earlier record whose value is still in place.
   record=$(jq -n "${jq_args[@]}" --argjson old "$current" --argjson new "$new" \
-    --argjson prev "$(jq -c 'if type == "object" then . else {} end' "$RECORD" 2>/dev/null || echo '{}')" "$JQ_DEFS"'
+    --argjson prev "$(read_record)" "$JQ_DEFS"'
     def earlier($k): ($prev[$k] | type) == "object" and $prev[$k].value == $old[$k];
     def previous($k):
       if $old[$k] == null or ($old[$k] | clued_ep) or ($old[$k] | clued_ca) then null
@@ -241,11 +264,24 @@ turn_on() {
 }
 
 turn_off() {
-  local rec rc
-  rec=$(jq -c 'if type == "object" then . else {} end' "$RECORD" 2>/dev/null || echo '{}')
+  local rec rc before after
+  rec=$(read_record)
+  before=$(jq -c '[.env.OTEL_LOGS_EXPORTER, .env.OTEL_METRICS_EXPORTER, .env.OTEL_TRACES_EXPORTER]' "$SETTINGS" 2>/dev/null)
   settings_write "$SETTINGS" "${jq_args[@]}" --argjson rec "$rec" "$JQ_DEFS"'
+    def has_ep($k): (.[$k] | str) != "";
+    # otlp out of an exporter list; the key goes when nothing is left.
+    def strip($k):
+      if (.[$k] | str) == "" then . else
+        ([.[$k] | str | split(",")[] | gsub("^\\s+|\\s+$"; "") | select(ascii_downcase != "otlp")]) as $rest
+        | if ($rest | length) == 0 then del(.[$k]) else .[$k] = ($rest | join(",")) end
+      end;
     if (.env | type) != "object" then . else
-      .env |= (
+      # An endpoint of the daemon that the record does not put back (the
+      # session-start migration writes no record): its exporters lose it.
+      def unrecorded($k): (.env[$k] | clued_ep) and (($rec[$k] | type) != "object" or $rec[$k].value != .env[$k]);
+      unrecorded("OTEL_EXPORTER_OTLP_ENDPOINT") as $g
+      | unrecorded("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT") as $l
+      | .env |= (
         # What --on changed and the user has not changed since goes back.
         (reduce ($rec | to_entries[]) as $e (.;
           if ($e.value | type) == "object" and .[$e.key] == $e.value.value then
@@ -255,12 +291,27 @@ turn_off() {
         | with_entries(select(
             ((.key == "OTEL_EXPORTER_OTLP_ENDPOINT" or .key == "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT") and (.value | clued_ep))
             or ((.key == "NODE_EXTRA_CA_CERTS" or .key == "OTEL_EXPORTER_OTLP_CERTIFICATE" or .key == "OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE") and (.value | clued_ca))
-            | not)))
+            | not))
+        # An OTLP exporter whose endpoint went, with no other left, would
+        # fall back to OTel'"'"'s plain http://localhost:4318: it is taken out.
+        | if has_ep("OTEL_EXPORTER_OTLP_ENDPOINT") then . else
+            (if ($g or $l) and (has_ep("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT") | not) then strip("OTEL_LOGS_EXPORTER") else . end)
+            | (if $g and (has_ep("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT") | not) then strip("OTEL_METRICS_EXPORTER") else . end)
+            | (if $g and (has_ep("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") | not) then strip("OTEL_TRACES_EXPORTER") else . end)
+          end)
       | if .env == {} then del(.env) else . end
     end'
   rc=$?
+  if (( rc == 2 )); then
+    echo "clued: could not update ${SETTINGS}; Claude Code's telemetry settings for the daemon are unchanged (the record of what to put back is kept)" >&2
+    return 0
+  fi
   rm -f "$RECORD"
-  (( rc == 0 )) && say "clued: removed Claude Code's telemetry settings that pointed at the daemon"
+  if (( rc == 0 )); then
+    say "clued: removed Claude Code's telemetry settings that pointed at the daemon"
+    after=$(jq -c '[.env.OTEL_LOGS_EXPORTER, .env.OTEL_METRICS_EXPORTER, .env.OTEL_TRACES_EXPORTER]' "$SETTINGS" 2>/dev/null)
+    [[ "$before" == "$after" ]] || say "clued: took otlp out of OTEL_*_EXPORTER where no endpoint was left, so the export does not fall back to http://localhost:4318"
+  fi
   return 0
 }
 
@@ -273,19 +324,31 @@ case "$MODE" in
     ;;
   keep)
     stale || exit 0
-    why=""
-    if [[ -n "$SERVER_URL" ]]; then
-      why="remote mode: no daemon runs here"
-    elif jq -e "${jq_args[@]}" "$JQ_DEFS"'.env | telemetry_off' "$SETTINGS" &>/dev/null; then
-      why="telemetry is off in your settings"
-    elif ! otlp_env; then
-      why="the certificate could not be made; run /clued-setup to send it over HTTPS"
-    fi
-    if [[ -z "$why" ]] && migrate; then
-      echo "clued: moved Claude Code's telemetry endpoint from the daemon's plain port ${PORT} to HTTPS: it reached whoever holds that port while the daemon is down" >&2
-    else
+    if jq -e "${jq_args[@]}" "$JQ_DEFS"'.env | telemetry_off' "$SETTINGS" &>/dev/null; then
       drop_stale
-      echo "clued: removed Claude Code's telemetry endpoint at the daemon's plain port ${PORT}, which reaches whoever holds that port while the daemon is down (${why:-the settings could not be updated})" >&2
+      if (( $? == 2 )); then
+        echo "clued: could not update ${SETTINGS}: remove its telemetry endpoint at the daemon's plain port ${PORT}, which reaches whoever holds that port while the daemon is down" >&2
+      else
+        echo "clued: removed Claude Code's telemetry endpoint at the daemon's plain port ${PORT}, which reaches whoever holds that port while the daemon is down (telemetry is off in your settings)" >&2
+      fi
+      exit 0
+    fi
+    # Telemetry is on: the key moves to HTTPS whatever happens, since without
+    # an endpoint Claude Code exports to OTel's plain default.
+    note=""
+    if [[ -n "$SERVER_URL" ]]; then
+      note=" (remote mode: no daemon runs here, so the export fails until you remove these telemetry settings)"
+    elif ! otlp_env; then
+      note=" (the certificate could not be made, so the export fails until /clued-setup runs)"
+    fi
+    if [[ -n "$note" ]]; then
+      EP="https://127.0.0.1:${OTLP_PORT}"
+      CA=""
+    fi
+    if migrate; then
+      echo "clued: moved Claude Code's telemetry endpoint from the daemon's plain port ${PORT} to HTTPS: it reached whoever holds that port while the daemon is down${note}" >&2
+    else
+      echo "clued: could not update ${SETTINGS}: move its telemetry endpoint at the daemon's plain port ${PORT} to ${EP}; the plain port reaches whoever holds it while the daemon is down" >&2
     fi
     ;;
 esac

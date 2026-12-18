@@ -7,8 +7,9 @@
 #     dotfiles checkout) stays a link;
 #   - the file keeps its mode (it can hold an API key helper or a key): the
 #     temp file starts as a copy (`cp -p`) and jq's output truncates it;
-#   - when jq fails (a file that is not JSON) the file is left as it was,
-#     and no temp file is left behind, an interrupted run included.
+#   - when jq or the rename fails (a file that is not JSON, a full disk)
+#     the file is left as it was, and no temp file is left behind, an
+#     interrupted run included.
 # It returns 0 when FILE changed, 1 when nothing changed, 2 on failure.
 
 SETTINGS_TMP=""
@@ -40,7 +41,11 @@ settings_write() {
     SETTINGS_TMP=""
     return 1
   fi
-  mv "$SETTINGS_TMP" "$target"
+  if ! mv "$SETTINGS_TMP" "$target"; then
+    rm -f "$SETTINGS_TMP"
+    SETTINGS_TMP=""
+    return 2
+  fi
   SETTINGS_TMP=""
   return 0
 }

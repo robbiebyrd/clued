@@ -126,15 +126,28 @@ func TestRegisterHooksLeavesOtherTelemetrySettingsAlone(t *testing.T) {
 }
 
 // When the certificate cannot be made (no binary here), a stale plain
-// endpoint is removed rather than left to leak.
-func TestOTLPSettingsDropsAStaleEndpointItCannotMove(t *testing.T) {
-	home, env := otlpHome(t, `{"env":{"OTEL_EXPORTER_OTLP_ENDPOINT":"http://127.0.0.1:8085","FOO":"bar"}}`, false)
-	if r := runScript(t, hook(t, "otlp-settings"), "", env); r.code != 0 || !strings.Contains(r.stderr, "removed Claude Code's telemetry endpoint") {
+// endpoint still moves to HTTPS, without the CA variables: with telemetry on,
+// removing it would send the logs over plain HTTP to OTel's default
+// localhost:4318, while an HTTPS endpoint with no trusted CA fails closed.
+func TestOTLPSettingsMovesAStaleEndpointItHasNoCertificateFor(t *testing.T) {
+	home, env := otlpHome(t, `{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"1","OTEL_LOGS_EXPORTER":"otlp","OTEL_EXPORTER_OTLP_ENDPOINT":"http://127.0.0.1:8085","FOO":"bar"}}`, false)
+	if r := runScript(t, hook(t, "otlp-settings"), "", env); r.code != 0 || !strings.Contains(r.stderr, "certificate") {
 		t.Fatalf("otlp-settings: %+v", r)
 	}
 	_, got := readOTLPSettings(t, home)
-	if _, ok := got["OTEL_EXPORTER_OTLP_ENDPOINT"]; ok || got["FOO"] != "bar" {
-		t.Errorf("env = %v, want the plain endpoint gone and FOO kept", got)
+	want := map[string]string{
+		"CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+		"OTEL_LOGS_EXPORTER":           "otlp",
+		"OTEL_EXPORTER_OTLP_ENDPOINT":  "https://127.0.0.1:8087",
+		"FOO":                          "bar",
+	}
+	if len(got) != len(want) {
+		t.Errorf("env = %v, want %v", got, want)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s = %q, want %q", k, got[k], v)
+		}
 	}
 }
 
@@ -263,18 +276,46 @@ func TestOTLPSettingsKeepMovesOnlyTheStaleKey(t *testing.T) {
 	}
 }
 
-// In remote mode no daemon runs: a stale endpoint is dropped, not moved.
-func TestOTLPSettingsKeepDropsAStaleEndpointInRemoteMode(t *testing.T) {
-	home, env := otlpHome(t, `{"env":{"OTEL_LOGS_EXPORTER":"otlp","OTEL_EXPORTER_OTLP_ENDPOINT":"http://localhost:8085/"}}`, true)
-	writeOTLPConfig(t, home, `{"serverUrl":"https://clued.example.test"}`)
-	if r := runOTLPSettings(t, env); r.code != 0 {
-		t.Fatalf("otlp-settings: %+v", r)
+// In remote mode no daemon runs, but with telemetry on a stale endpoint is
+// still moved to the HTTPS port (which fails closed), not dropped: without an
+// endpoint Claude Code would export in plain HTTP to localhost:4318. Only
+// telemetry turned off lets it go.
+func TestOTLPSettingsKeepFailsClosedInRemoteMode(t *testing.T) {
+	for name, tc := range map[string]struct {
+		seed string
+		want map[string]string
+	}{
+		"telemetry on": {
+			`{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"1","OTEL_LOGS_EXPORTER":"otlp","OTEL_METRICS_EXPORTER":"none","OTEL_EXPORTER_OTLP_PROTOCOL":"http/json","OTEL_EXPORTER_OTLP_ENDPOINT":"http://127.0.0.1:8085"}}`,
+			map[string]string{"CLAUDE_CODE_ENABLE_TELEMETRY": "1", "OTEL_LOGS_EXPORTER": "otlp", "OTEL_METRICS_EXPORTER": "none", "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json", "OTEL_EXPORTER_OTLP_ENDPOINT": "https://127.0.0.1:8087"},
+		},
+		"logs endpoint": {
+			`{"env":{"OTEL_LOGS_EXPORTER":"otlp","OTEL_EXPORTER_OTLP_LOGS_ENDPOINT":"http://localhost:8085/v1/logs"}}`,
+			map[string]string{"OTEL_LOGS_EXPORTER": "otlp", "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "https://127.0.0.1:8087/v1/logs"},
+		},
+		"telemetry off": {
+			`{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"0","OTEL_EXPORTER_OTLP_ENDPOINT":"http://localhost:8085/"}}`,
+			map[string]string{"CLAUDE_CODE_ENABLE_TELEMETRY": "0"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, env := otlpHome(t, tc.seed, true)
+			writeOTLPConfig(t, home, `{"serverUrl":"https://clued.example.test"}`)
+			if r := runOTLPSettings(t, env); r.code != 0 || !strings.Contains(r.stderr, "remote mode") && name != "telemetry off" {
+				t.Fatalf("otlp-settings: %+v", r)
+			}
+			_, got := readOTLPSettings(t, home)
+			if len(got) != len(tc.want) {
+				t.Errorf("env = %v, want %v", got, tc.want)
+			}
+			for k, v := range tc.want {
+				if got[k] != v {
+					t.Errorf("%s = %q, want %q", k, got[k], v)
+				}
+			}
+			mustNotExist(t, otlpCA(home), "a certificate")
+		})
 	}
-	_, got := readOTLPSettings(t, home)
-	if len(got) != 1 || got["OTEL_LOGS_EXPORTER"] != "otlp" {
-		t.Errorf("env = %v, want only the stale endpoint gone", got)
-	}
-	mustNotExist(t, otlpCA(home), "a certificate")
 }
 
 // --on next to a user's own collector routes only the logs to the daemon.
@@ -417,5 +458,150 @@ func TestCheckSetupWarnsWhenTheExtraCAFileLacksTheCluedCA(t *testing.T) {
 	f.Close()
 	if r := runScript(t, hook(t, "check-setup"), "", env); strings.Contains(r.stdout, "NODE_EXTRA_CA_CERTS") {
 		t.Errorf("check-setup still warns: %q", r.stdout)
+	}
+}
+
+// --off after the session-start migration (no record) leaves no OTLP
+// exporter without an endpoint: the export would go over plain HTTP to
+// localhost:4318. otlp leaves OTEL_LOGS_EXPORTER (and a metrics exporter
+// that used the generic endpoint); the user's other exporters and
+// endpoints stay.
+func TestOTLPSettingsOffLeavesNoExporterWithoutAnEndpoint(t *testing.T) {
+	for name, tc := range map[string]struct {
+		seed string
+		want map[string]string
+	}{
+		"documented config": {
+			`{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"1","OTEL_LOGS_EXPORTER":"otlp","OTEL_METRICS_EXPORTER":"otlp","OTEL_EXPORTER_OTLP_PROTOCOL":"http/json","OTEL_EXPORTER_OTLP_ENDPOINT":"http://127.0.0.1:8085"}}`,
+			map[string]string{"CLAUDE_CODE_ENABLE_TELEMETRY": "1", "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json"},
+		},
+		"other exporters and endpoints kept": {
+			`{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"1","OTEL_LOGS_EXPORTER":"console,otlp","OTEL_METRICS_EXPORTER":"otlp","OTEL_EXPORTER_OTLP_METRICS_ENDPOINT":"https://m.example","OTEL_EXPORTER_OTLP_LOGS_ENDPOINT":"http://127.0.0.1:8085/v1/logs"}}`,
+			map[string]string{"CLAUDE_CODE_ENABLE_TELEMETRY": "1", "OTEL_LOGS_EXPORTER": "console", "OTEL_METRICS_EXPORTER": "otlp", "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "https://m.example"},
+		},
+		"the user's generic endpoint kept": {
+			`{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"1","OTEL_LOGS_EXPORTER":"otlp","OTEL_EXPORTER_OTLP_ENDPOINT":"https://corp.example:4318","OTEL_EXPORTER_OTLP_LOGS_ENDPOINT":"http://127.0.0.1:8085/v1/logs"}}`,
+			map[string]string{"CLAUDE_CODE_ENABLE_TELEMETRY": "1", "OTEL_LOGS_EXPORTER": "otlp", "OTEL_EXPORTER_OTLP_ENDPOINT": "https://corp.example:4318"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, env := otlpHome(t, tc.seed, true)
+			if r := runOTLPSettings(t, env); r.code != 0 {
+				t.Fatalf("--keep: %+v", r)
+			}
+			if r := runOTLPSettings(t, env, "--off"); r.code != 0 {
+				t.Fatalf("--off: %+v", r)
+			}
+			_, got := readOTLPSettings(t, home)
+			if len(got) != len(tc.want) {
+				t.Errorf("env = %v, want %v", got, tc.want)
+			}
+			for k, v := range tc.want {
+				if got[k] != v {
+					t.Errorf("%s = %q, want %q", k, got[k], v)
+				}
+			}
+		})
+	}
+}
+
+// A settings file that cannot be written is reported as such, not as a
+// removal (review m1).
+func TestOTLPSettingsKeepSaysWhenItCannotUpdate(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes a read-only folder")
+	}
+	home, env := otlpHome(t, "", true)
+	dir := filepath.Join(home, "ro")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	seed := `{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"0","OTEL_EXPORTER_OTLP_ENDPOINT":"http://127.0.0.1:8085"}}`
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(seed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "settings.json"), filepath.Join(home, ".claude", "settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	r := runOTLPSettings(t, env)
+	if r.code != 0 || strings.Contains(r.stderr, "removed") || !strings.Contains(r.stderr, "could not update") {
+		t.Fatalf("otlp-settings on a read-only settings file: %+v", r)
+	}
+}
+
+// --off keeps the record when it could not apply it, and a record that does
+// not parse is read as empty rather than stopping --off (review m2).
+func TestOTLPSettingsOffKeepsTheRecordItCouldNotApply(t *testing.T) {
+	home, env := otlpHome(t, `{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"0"}}`, true)
+	if r := runOTLPSettings(t, env, "--on"); r.code != 0 {
+		t.Fatalf("--on: %+v", r)
+	}
+	record := filepath.Join(home, ".claude/plugins/data/clued/otlp-settings.json")
+	settings := filepath.Join(home, ".claude", "settings.json")
+	good, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, []byte(`{not json`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runOTLPSettings(t, env, "--off")
+	if _, err := os.Stat(record); err != nil {
+		t.Fatalf("the record went with a settings file --off could not read: %v", err)
+	}
+	if err := os.WriteFile(settings, good, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := runOTLPSettings(t, env, "--off"); r.code != 0 {
+		t.Fatalf("--off: %+v", r)
+	}
+	if _, got := readOTLPSettings(t, home); len(got) != 1 || got["CLAUDE_CODE_ENABLE_TELEMETRY"] != "0" {
+		t.Errorf("env = %v, want the user's CLAUDE_CODE_ENABLE_TELEMETRY=0 back", got)
+	}
+	mustNotExist(t, record, "the record")
+
+	// An empty record: --off still removes clued's settings.
+	if r := runOTLPSettings(t, env, "--on"); r.code != 0 {
+		t.Fatalf("--on: %+v", r)
+	}
+	if err := os.WriteFile(record, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := runOTLPSettings(t, env, "--off"); r.code != 0 {
+		t.Fatalf("--off: %+v", r)
+	}
+	if _, got := readOTLPSettings(t, home); got["OTEL_EXPORTER_OTLP_ENDPOINT"] != "" || got["NODE_EXTRA_CA_CERTS"] != "" {
+		t.Errorf("env = %v, want clued's endpoint and CA gone", got)
+	}
+}
+
+// A failed rename leaves no temp file behind and is reported as a failure
+// (review m3).
+func TestSettingsWriteCleansUpAFailedRename(t *testing.T) {
+	home, env := otlpHome(t, `{"env":{"FOO":"bar"}}`, true)
+	bin := filepath.Join(home, "fakebin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "mv"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i, e := range env {
+		if strings.HasPrefix(e, "PATH=") {
+			env[i] = "PATH=" + bin + ":" + strings.TrimPrefix(e, "PATH=")
+		}
+	}
+	if r := runOTLPSettings(t, env, "--on"); r.code == 0 {
+		t.Errorf("--on reported success with the settings not written: %+v", r)
+	}
+	entries, _ := os.ReadDir(filepath.Join(home, ".claude"))
+	for _, e := range entries {
+		if strings.Contains(e.Name(), ".tmp") {
+			t.Errorf("temp file left behind: %s", e.Name())
+		}
 	}
 }
