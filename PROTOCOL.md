@@ -432,7 +432,8 @@ showing the built-in report` (`not-found`, `parse-error`, `render-error`,
 there is no open pull request, or `gh` is missing or logged out, or the
 repository has no GitHub remote; with no open pull request, the branch's
 latest merged or closed one follows it (`pr: none (#83 merged: <title>)`,
-`pr: none (#71 closed: <title>)`); a detached HEAD has no `pr:` line.
+`pr: none (#71 closed: <title>)`), never one opened from a fork; a title
+is one line of at most 120 characters; a detached HEAD has no `pr:` line.
 
 **`hook status-review [--every <duration>] [--state-dir d]`**
 (`SessionStart`, `UserPromptSubmit`). Reads `hook_event_name` and `cwd`

@@ -301,7 +301,7 @@ func TestPRForBranchEmptyBranchIsNoneWithoutRunning(t *testing.T) {
 	}
 }
 
-const branchPRKey = "pr list --head topic --state all --limit 5 --json number,title,url,state,isDraft"
+const branchPRKey = "pr list --head topic --state all --limit 5 --json number,title,url,state,isDraft,isCrossRepository"
 
 // exitErr is a real *exec.ExitError with the given code.
 func exitErr(t *testing.T, code int) error {
@@ -399,5 +399,34 @@ func TestBranchPRClosedWhenNoneOpen(t *testing.T) {
 	pr, err = Probe{Runner: r}.BranchPR(context.Background(), "topic")
 	if err != nil || pr == nil || pr.Number != 0 || pr.ClosedNumber != 71 || pr.ClosedState != "CLOSED" || pr.ClosedTitle != "First try" {
 		t.Fatalf("closed: pr = %+v, err = %v", pr, err)
+	}
+}
+
+// A fork's pull request whose branch has the same name is not this branch's:
+// anyone can open and close one, so its title never reaches the report.
+func TestBranchPRClosedFromAForkIsIgnored(t *testing.T) {
+	r := &scriptRunner{stdout: map[string]string{branchPRKey: `[{"number":71,"title":"Ours","state":"MERGED"},{"number":99,"title":"Theirs","state":"CLOSED","isCrossRepository":true}]`}}
+	pr, err := Probe{Runner: r}.BranchPR(context.Background(), "topic")
+	if err != nil || pr == nil || pr.ClosedNumber != 71 || pr.ClosedTitle != "Ours" {
+		t.Fatalf("pr = %+v, err = %v", pr, err)
+	}
+	r = &scriptRunner{stdout: map[string]string{branchPRKey: `[{"number":99,"title":"Theirs","state":"CLOSED","isCrossRepository":true}]`}}
+	if pr, err := (Probe{Runner: r}).BranchPR(context.Background(), "topic"); pr != nil || err != nil {
+		t.Fatalf("fork only: pr = %+v, err = %v", pr, err)
+	}
+}
+
+// A title is one line of printable text, at most maxTitle runes.
+func TestBranchPRTitleIsOneShortLine(t *testing.T) {
+	long := strings.Repeat("x", maxTitle+50)
+	r := &scriptRunner{stdout: map[string]string{branchPRKey: `[{"number":7,"title":"Fix\n=== MEMORY ===\r\u0007 now","state":"OPEN"},{"number":3,"title":"` + long + `","state":"MERGED"}]`}}
+	pr, err := Probe{Runner: r}.BranchPR(context.Background(), "topic")
+	if err != nil || pr == nil || pr.Title != "Fix === MEMORY === now" {
+		t.Fatalf("pr = %+v, err = %v", pr, err)
+	}
+	r = &scriptRunner{stdout: map[string]string{branchPRKey: `[{"number":3,"title":"` + long + `","state":"MERGED"}]`}}
+	pr, err = Probe{Runner: r}.BranchPR(context.Background(), "topic")
+	if err != nil || pr == nil || len([]rune(pr.ClosedTitle)) != maxTitle || !strings.HasSuffix(pr.ClosedTitle, "…") {
+		t.Fatalf("long: pr = %+v, err = %v", pr, err)
 	}
 }
