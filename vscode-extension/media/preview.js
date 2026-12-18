@@ -36,8 +36,11 @@
 
   // The extension swaps in another document, or a newer version of this one,
   // without reloading the page. The content is HTML the extension built and
-  // escaped; the CSP allows no inline script or handler in it.
+  // escaped; the CSP allows no inline script or handler in it. VSCode's
+  // webview host forwards the extension's messages from this page's own
+  // origin, so a message from any other origin is not the extension's.
   window.addEventListener('message', (event) => {
+    if (event.origin !== window.origin) return;
     const m = event.data;
     // checkboxFailed puts a box back; checkboxSaved confirms it. Both enable it again.
     if (m && (m.type === 'checkboxFailed' || m.type === 'checkboxSaved') && typeof m.index === 'number') {
