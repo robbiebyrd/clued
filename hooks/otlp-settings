@@ -44,12 +44,10 @@
 #                          endpoint that is the daemon's (HTTPS, or the old
 #                          plain port) and the CA variables naming clued's
 #                          CA, in any path form (C:\Users\…, /c/Users/…).
-#                          Then, per signal (logs, metrics, traces) clued
-#                          took part in: otlp in its exporter with no
-#                          endpoint left (its own or the generic one) is
-#                          taken out, unless the exporter is exactly the
-#                          user's own value from before --on (the record
-#                          keeps it), so nothing falls back to OTel's plain
+#                          Then, per signal (logs, metrics, traces): otlp in
+#                          its exporter with no endpoint left (its own or
+#                          the generic one) is taken out, whoever set it, so
+#                          nothing falls back to OTel's plain
 #                          http://localhost:4318.
 #   otlp-settings          (--keep, what register-hooks runs at every
 #                          session start) only a stale setting is fixed: an
@@ -241,8 +239,7 @@ turn_on() {
     | (if $keepca == "" then .NODE_EXTRA_CA_CERTS = $ca else . end)' <<<"$current") || return 1
   # The record: each key --on changed, with the value it replaced (none for
   # a key it added, or for one that was clued's already), merged with an
-  # earlier record whose value is still in place. The exporter keys are
-  # recorded even when unchanged, so --off knows the user's own value.
+  # earlier record whose value is still in place.
   record=$(jq -n "${jq_args[@]}" --argjson old "$current" --argjson new "$new" \
     --argjson prev "$(read_record)" "$JQ_DEFS"'
     def earlier($k): ($prev[$k] | type) == "object" and $prev[$k].value == $old[$k];
@@ -254,9 +251,7 @@ turn_on() {
        if $old[$k] == $new[$k] then (if earlier($k) then .[$k] = $prev[$k] else . end)
        else .[$k] = {value: $new[$k], previous: previous($k)} end))
     | reduce ($old | keys_unsorted[]) as $k (.;
-        if $new | has($k) then . else .[$k] = {value: null, previous: previous($k)} end)
-    | reduce ("OTEL_LOGS_EXPORTER", "OTEL_METRICS_EXPORTER", "OTEL_TRACES_EXPORTER") as $k (.;
-        if has($k) then . else .[$k] = {value: $new[$k], previous: previous($k)} end)')
+        if $new | has($k) then . else .[$k] = {value: null, previous: previous($k)} end)')
   settings_write "$SETTINGS" --argjson env "$new" '.env = $env'
   rc=$?
   (( rc == 2 )) && return 1
@@ -279,12 +274,7 @@ turn_off() {
         | if ($rest | length) == 0 then del(.[$k]) else .[$k] = ($rest | join(",")) end
       end;
     if (.env | type) != "object" then . else
-      # clued took part in a signal'"'"'s export when it held the endpoint the
-      # signal used or --on left a record.
-      (($rec | length) > 0) as $recorded
-      | ((.env.OTEL_EXPORTER_OTLP_ENDPOINT | clued_ep) or $recorded) as $g
-      | ((.env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT | clued_ep) or $g) as $l
-      | .env |= (
+      .env |= (
         # What --on changed and the user has not changed since goes back.
         (reduce ($rec | to_entries[]) as $e (.;
           if ($e.value | type) == "object" and .[$e.key] == $e.value.value then
@@ -296,17 +286,14 @@ turn_off() {
             or ((.key == "NODE_EXTRA_CA_CERTS" or .key == "OTEL_EXPORTER_OTLP_CERTIFICATE" or .key == "OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE") and (.value | clued_ca))
             | not))
         # Per signal, once the record is applied: otlp in an exporter with
-        # no endpoint left would fall back to OTel'"'"'s plain
-        # http://localhost:4318, so it goes, unless the exporter is exactly
-        # the user'"'"'s own value from before --on.
-        | def settle($sig; $involved):
+        # no endpoint left (its own or the generic one) would fall back to
+        # OTel'"'"'s plain http://localhost:4318, so it goes, whoever set it.
+        | def settle($sig):
             ("OTEL_" + $sig + "_EXPORTER") as $k
-            | if $involved
-                 and ([.[$k] | str | split(",")[] | gsub("^\\s+|\\s+$"; "") | ascii_downcase] | index("otlp")) != null
+            | if ([.[$k] | str | split(",")[] | gsub("^\\s+|\\s+$"; "") | ascii_downcase] | index("otlp")) != null
                  and (has_ep("OTEL_EXPORTER_OTLP_ENDPOINT") or has_ep("OTEL_EXPORTER_OTLP_" + $sig + "_ENDPOINT") | not)
-                 and ((($rec[$k] | type) == "object" and .[$k] == $rec[$k].previous) | not)
               then strip($k) else . end;
-          settle("LOGS"; $l) | settle("METRICS"; $g) | settle("TRACES"; $g))
+          settle("LOGS") | settle("METRICS") | settle("TRACES"))
       | if .env == {} then del(.env) else . end
     end'
   rc=$?

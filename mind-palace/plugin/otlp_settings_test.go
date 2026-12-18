@@ -185,7 +185,7 @@ func TestOTLPSettingsKeepsAnotherExtraCAFile(t *testing.T) {
 // entries, and the uninstall hook removes the certificate folder even with
 // --keep-config.
 func TestUninstallRemovesTheTelemetrySettingsAndTheCertificate(t *testing.T) {
-	home, env := otlpHome(t, `{"env":{"FOO":"bar","OTEL_METRICS_EXPORTER":"otlp"}}`, true)
+	home, env := otlpHome(t, `{"env":{"FOO":"bar","OTEL_METRICS_EXPORTER":"console"}}`, true)
 	if r := runScript(t, hook(t, "otlp-settings"), "", env, "--on"); r.code != 0 {
 		t.Fatalf("otlp-settings --on: %+v", r)
 	}
@@ -194,7 +194,7 @@ func TestUninstallRemovesTheTelemetrySettingsAndTheCertificate(t *testing.T) {
 		t.Fatalf("uninstall: %+v", r)
 	}
 	_, got := readOTLPSettings(t, home)
-	if len(got) != 2 || got["FOO"] != "bar" || got["OTEL_METRICS_EXPORTER"] != "otlp" {
+	if len(got) != 2 || got["FOO"] != "bar" || got["OTEL_METRICS_EXPORTER"] != "console" {
 		t.Errorf("env after uninstall = %v, want only the user's entries", got)
 	}
 	mustNotExist(t, filepath.Dir(otlpCA(home)), "the certificate folder")
@@ -607,49 +607,63 @@ func TestSettingsWriteCleansUpAFailedRename(t *testing.T) {
 	}
 }
 
-// --off decides per signal once the record is applied: otlp left in an
-// exporter with no endpoint goes unless it is exactly the user's own value
-// from before --on (review r2 P1: the record put the endpoint back, not the
-// exporter the user edited since).
-func TestOTLPSettingsOffDropsOtlpTheRecordDoesNotCover(t *testing.T) {
-	home, env := otlpHome(t, `{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"1","OTEL_LOGS_EXPORTER":"console","OTEL_TRACES_EXPORTER":"otlp"}}`, true)
-	if r := runOTLPSettings(t, env, "--on"); r.code != 0 {
-		t.Fatalf("--on: %+v", r)
-	}
-	settings := filepath.Join(home, ".claude", "settings.json")
-	b, err := os.ReadFile(settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The user drops console from the exporter --on made console,otlp.
-	edited := strings.Replace(string(b), `"console,otlp"`, `"otlp"`, 1)
-	if edited == string(b) {
-		t.Fatalf("--on did not write console,otlp: %s", b)
-	}
-	if err := os.WriteFile(settings, []byte(edited), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if r := runOTLPSettings(t, env, "--off"); r.code != 0 {
-		t.Fatalf("--off: %+v", r)
-	}
-	_, got := readOTLPSettings(t, home)
-	// The traces exporter was the user's own otlp before --on: kept.
-	want := map[string]string{"CLAUDE_CODE_ENABLE_TELEMETRY": "1", "OTEL_TRACES_EXPORTER": "otlp"}
-	if len(got) != len(want) {
-		t.Errorf("env = %v, want %v", got, want)
-	}
-	for k, v := range want {
-		if got[k] != v {
-			t.Errorf("%s = %q, want %q", k, got[k], v)
-		}
+// --off settles each signal once the record is applied: otlp left in an
+// exporter with no endpoint goes, whoever set it, the user's own bare otlp
+// from before --on included (it fails closed). Review r2 P1: the user edits
+// the exporter --on made; r3 P3: --on runs again after that edit.
+func TestOTLPSettingsOffLeavesNoOtlpWithoutAnEndpoint(t *testing.T) {
+	for name, tc := range map[string]struct {
+		seed    string
+		onAgain bool
+	}{
+		"edited after --on":               {`{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"1","OTEL_LOGS_EXPORTER":"console"}}`, false},
+		"edited after --on, --on again":   {`{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"1","OTEL_LOGS_EXPORTER":"console"}}`, true},
+		"the user's own otlp before --on": {`{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"1","OTEL_LOGS_EXPORTER":"console","OTEL_TRACES_EXPORTER":"otlp"}}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, env := otlpHome(t, tc.seed, true)
+			if r := runOTLPSettings(t, env, "--on"); r.code != 0 {
+				t.Fatalf("--on: %+v", r)
+			}
+			settings := filepath.Join(home, ".claude", "settings.json")
+			b, err := os.ReadFile(settings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The user drops console from the exporter --on made console,otlp.
+			edited := strings.Replace(string(b), `"console,otlp"`, `"otlp"`, 1)
+			if edited == string(b) {
+				t.Fatalf("--on did not write console,otlp: %s", b)
+			}
+			if err := os.WriteFile(settings, []byte(edited), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.onAgain {
+				if r := runOTLPSettings(t, env, "--on"); r.code != 0 {
+					t.Fatalf("--on again: %+v", r)
+				}
+			}
+			if r := runOTLPSettings(t, env, "--off"); r.code != 0 {
+				t.Fatalf("--off: %+v", r)
+			}
+			_, got := readOTLPSettings(t, home)
+			want := map[string]string{"CLAUDE_CODE_ENABLE_TELEMETRY": "1"}
+			if len(got) != len(want) {
+				t.Errorf("env = %v, want %v", got, want)
+			}
+			for k, v := range want {
+				if got[k] != v {
+					t.Errorf("%s = %q, want %q", k, got[k], v)
+				}
+			}
+		})
 	}
 }
 
 // read_record prints {} when there is no record, in bash 3.2 too (macOS's
 // /bin/bash), where "${r:-{\}}" kept the backslash (review r2 P2). The
-// function is taken from the hook as it is and run with jq failing; under
-// bash 3.2 when the bash:3.2 image is already present, or
-// CLUED_TEST_BASH32 names a bash 3.2 binary.
+// function is taken from the hook as it is and run with jq failing, with
+// this bash and, when CLUED_TEST_BASH32 names a bash 3.2 binary, with it.
 func TestOTLPSettingsReadRecordDefaultsToAnEmptyObject(t *testing.T) {
 	script := `eval "$(sed -n '/^read_record()/,/^}/p' "$1")"; RECORD=/nonexistent; jq() { return 1; }; read_record`
 	src := hook(t, "otlp-settings")
@@ -662,10 +676,7 @@ func TestOTLPSettingsReadRecordDefaultsToAnEmptyObject(t *testing.T) {
 	check(t, "bash", "bash", "-c", script, "bash", src)
 	if b := os.Getenv("CLUED_TEST_BASH32"); b != "" {
 		check(t, b, b, "-c", script, "bash", src)
-	} else if exec.Command("docker", "image", "inspect", "bash:3.2").Run() == nil {
-		check(t, "bash:3.2", "docker", "run", "--rm", "-v", src+":/otlp-settings:ro", "bash:3.2",
-			"bash", "-c", script, "bash", "/otlp-settings")
 	} else {
-		t.Log("no bash 3.2 here (CLUED_TEST_BASH32, or the bash:3.2 image): checked with this bash only")
+		t.Log("CLUED_TEST_BASH32 is not set: checked with this bash only")
 	}
 }
