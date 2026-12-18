@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -73,8 +72,9 @@ func tailDaemon(ctx context.Context, cfg session.Config, o daemonTailOptions, ou
 		url:       fmt.Sprintf("ws://127.0.0.1:%d%s", cfg.Port, daemon.PathWS),
 		tokenPath: eventsTokenPath(cfg),
 		opts:      o,
-		out:       out,
+		out:       json.NewEncoder(out),
 	}
+	t.out.SetEscapeHTML(false)
 	if ep := cfg.DaemonEndpoint(); !ep.TCP() {
 		if ep.Socket == "" {
 			return &service.Error{Kind: kindConnect, Message: "no daemon socket configured"}
@@ -123,7 +123,7 @@ type daemonTail struct {
 	// dial, when set, connects to the daemon's socket whatever the URL says.
 	dial       func(ctx context.Context, network, addr string) (net.Conn, error)
 	opts       daemonTailOptions
-	out        io.Writer
+	out        *json.Encoder // one event per line, compact as the daemon sent it
 	since      *events.Position
 	subscribed bool // a subscription has succeeded once
 	fresh      bool // the last connection subscribed
@@ -192,7 +192,7 @@ func (t *daemonTail) once(ctx context.Context) error {
 		}
 		switch {
 		case f.SpecVersion != "":
-			if _, err := t.out.Write(append(bytes.TrimSpace(data), '\n')); err != nil {
+			if err := t.out.Encode(json.RawMessage(data)); err != nil {
 				return errTailFatal{&service.Error{Kind: service.KindStorage, Message: "write: " + err.Error()}}
 			}
 			if f.Seq > 0 && f.Epoch != "" { // control events carry seq 0
