@@ -3,10 +3,11 @@ id: 0172-qtc
 title: 'clued-cloud: wire the event hub, ghsync and codeindex publishers, retention deletes'
 purpose: Clued Cloud serves the open event protocol that mind-palace now implements, so its users get live events for every topic.
 type: feat
-status: pending
+status: in_progress
 priority: "2"
 created: "2026-12-17T20:14:27.917Z"
-updated: "2026-12-17T20:32:46.939Z"
+updated: "2026-12-18T14:45:31.708Z"
+started: "2026-12-18T14:45:28.180Z"
 tags:
   - events
   - clued-cloud
@@ -22,15 +23,15 @@ links:
     - ["0023-cnz", "depends", ["4.4"]]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
 sessions:
-  - d5a3e1c6-c003-4f41-88d1-16a26f25255c
+  - b139f028-41f6-4518-9cdb-e5698bb83936
 ---
 
 # clued-cloud: wire the event hub, ghsync and codeindex publishers, retention deletes
@@ -63,13 +64,21 @@ The web board mints a ticket (`POST /api/v1/events/ticket`) and subscribes with 
 
 ## Acceptance Criteria
 
-- [ ] Clued Cloud passes its hub as `CluedOptions.Events`, and the ticket store checks tickets against Clued Cloud's token source through `auth.Checker`
-- [ ] `ghsync.Options.Events`/`Route` and `codeindex.Options.Events`/`Route` are set, and GitHub, code and graph events reach a subscriber of the owning account
-- [ ] The base session store is wrapped with `sessionevents.Wrap` inside redaction, and a retention delete publishes `session.deleted`
-- [ ] The web board subscribes with a ticket and shows live events
+- [x] Clued Cloud passes its hub as `CluedOptions.Events`, and the ticket store checks tickets against Clued Cloud's token source through `auth.Checker`
+- [x] `ghsync.Options.Events`/`Route` and `codeindex.Options.Events`/`Route` are set, and GitHub, code and graph events reach a subscriber of the owning account
+- [x] The base session store is wrapped with `sessionevents.Wrap` inside redaction, and a retention delete publishes `session.deleted`
+- [x] The web board subscribes with a ticket and shows live events
 - [ ] [MANUAL] `mind-palace events conformance --url https://clued.cloud --token … --project … --other-token …` reports no failures
-- [ ] One account cannot exhaust shared event capacity: live tickets are capped per account (not only by the global 10 000), and open event streams are capped per account
-- [ ] Bridged plan, story and template events carry the right `cluedproject` when a namespace key serves several project slugs (today the slug of whoever opened the palace first), and account-scope `Shared` checks match them
-- [ ] storeapi's AfterWrite publishing resolves the namespace once per write (it calls NamespaceCtx twice today), which matters if Clued Cloud's NamespaceCtx does I/O
+- [x] One account cannot exhaust shared event capacity: live tickets are capped per account (not only by the global 10 000), and open event streams are capped per account
+- [x] Bridged plan, story and template events carry the right `cluedproject` when a namespace key serves several project slugs (today the slug of whoever opened the palace first), and account-scope `Shared` checks match them
+- [x] storeapi's AfterWrite publishing resolves the namespace once per write (it calls NamespaceCtx twice today), which matters if Clued Cloud's NamespaceCtx does I/O
 
 ## Work Log
+
+### 2026-12-17T21:15:35.504Z - Implemented, committed locally, not pushed. mind-palace 3075a50 on feat/events-cloud (worktree ~/clued-wt/cloud, from feat/open-event-protocol e14cad2): tickets.PerAccount (100), Hub.Open with StreamsPerAccount (64; WS/watch rate_limited, SSE 429), shared events relabelled per viewer's slug and matched by namespace in account scope, storeapi.SetNamespace/Namespace (one NamespaceCtx per write), Clued.MintTicket. clued-cloud c45b471 on feat/open-event-protocol: one hub (serve --events-*), account.Service.Current (auth.Checker; tokens cannot pass for web:<id>), ghsync/codeindex Events+Route, sessionevents under capture and redaction (Close flushes), board script by nonce + POST …/board/ticket. Race suites green in both (MongoDB suites skipped locally); board checked in Chromium against serve --store memory: notice appears on a story created through the API, no CSP errors, ticket not in the log. clued-cloud builds only via go.work until go.mod pins a mind-palace commit carrying 3075a50. Status stays ready: plan 0023-cnz is still pending. Conformance [MANUAL] open until deploy.
+
+### 2026-12-17T21:31:34.387Z - Fixed two of the three limitations left by the first pass. Duplicate token names: auth.Principal.TokenID (mind-palace 5d092eb), set by account.Service from the client token's id; Current checks that token, so revoking one of two same-named tokens ends its tickets (clued-cloud c41728b). Slow shutdown: Hub.Drain ends client streams and refuses Open with ErrDraining (unavailable, SSE 503); clued.go, server.go and cloud Serve register it with RegisterOnShutdown, and tests that fail without it show Serve returning at once with an open stream. Per-replica hub: not fixed here. Production runs replicas: 1 (infra apps/clued-cloud/app.yaml), and a resume on another replica already reports a restart gap. Sharing events across replicas needs a shared event log and sequence, which is protocol design work beyond this story. Full race suites green in both repos.
+
+### 2026-12-17T21:40:37.272Z - Rebased feat/events-cloud onto feat/open-event-protocol 70a99e4, which includes the sdd/final fix wave. Its shutdown hook (Clued.endStreams) replaced my Hub.Drain, so mind-palace now exports Clued.EndStreams for Clued Cloud's own Serve. The new Allowed check matches any slug that maps to the event's namespace (allowedIn). Commits 205ccff and f18275b. Pushed and opened PRs: robbiebyrd/clued#80 (stacked on feat/open-event-protocol, which is now pushed too) and robbiebyrd/clued-cloud#47 (draft, base main, commits c45b471 and bba5e59; waits for the go.mod pin). Full race suites pass in both repos.
+
+### 2026-12-18T14:45:31.708Z - Landed and deployed. robbiebyrd/clued#80 merged into feat/open-event-protocol, and #81 merged that into main (released as v1.2.37). robbiebyrd/clued-cloud#47 merged after re-pinning to clued main 02a7afa (c3879a4), with test and image passing; #48 moved the pin on to v1.2.38. clued-cloud v0.2.23 is live on clued.cloud (/health reports v0.2.23, one ready replica), and POST /api/v1/events/ticket answers 401 without a token. Moved to in_progress now that plan 0023-cnz is complete. Still open: the [MANUAL] conformance run against https://clued.cloud, which needs tokens from two different accounts.
