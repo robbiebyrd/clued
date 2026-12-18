@@ -607,7 +607,7 @@ describe('extension', () => {
         'VSCode stories and plans extension',
         '77777777',
       ]);
-      expect(calls()).toContain(`session find --project-path ^${root.replace(/[.]/g, '\\.')}$ --limit 100 --compact`);
+      expect(calls()).toContain(`session find --project-path ^${root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$ --limit 100 --compact`);
       ctx.subscriptions.forEach((s) => s.dispose());
     });
 
