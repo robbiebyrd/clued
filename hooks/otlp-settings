@@ -57,8 +57,9 @@
 #                          OTEL_EXPORTER_OTLP_LOGS_ENDPOINT at the daemon's
 #                          plain port (http://127.0.0.1|localhost|[::1]:<port>,
 #                          with or without /v1/logs). When telemetry is off
-#                          (CLAUDE_CODE_ENABLE_TELEMETRY=0 or
-#                          OTEL_LOGS_EXPORTER=none) the stale key is removed.
+#                          (CLAUDE_CODE_ENABLE_TELEMETRY not 1/true/yes/on in
+#                          settings, else in Claude Code's environment; no
+#                          exporter value counts) the stale key is removed.
 #                          Otherwise that key alone moves to
 #                          https://127.0.0.1:<otlpPort> (a logs endpoint keeps
 #                          /v1/logs) and the CA variables are added; every
@@ -122,11 +123,15 @@ JQ_DEFS='
   def plain: str | test($plain);
   def clued_ep: str | (test($plain) or test($tls));
   def clued_ca: str | gsub("\\\\"; "/") | ascii_downcase | endswith($casuffix);
+  # Telemetry is off unless CLAUDE_CODE_ENABLE_TELEMETRY is on: the
+  # settings value, else Claude Code'"'"'s environment ($envtel), as Claude Code
+  # reads it (settings env over the process env). No exporter value counts
+  # as off: one exporter at none leaves the others on the endpoint.
   def telemetry_off:
-    ((.CLAUDE_CODE_ENABLE_TELEMETRY | str | ascii_downcase) as $t | ["0", "false", "no", "off"] | index($t) != null)
-    or ((.OTEL_LOGS_EXPORTER | str | ascii_downcase) == "none");
-'
-jq_args=(--arg plain "$PLAIN_RE" --arg tls "$TLS_RE" --arg casuffix "$CA_SUFFIX")
+    ((if has("CLAUDE_CODE_ENABLE_TELEMETRY") then .CLAUDE_CODE_ENABLE_TELEMETRY else $envtel end)
+      | str | ascii_downcase | gsub("^\\s+|\\s+$"; "")) as $t
+    | (["1", "true", "yes", "on"] | index($t)) == null;'
+jq_args=(--arg plain "$PLAIN_RE" --arg tls "$TLS_RE" --arg casuffix "$CA_SUFFIX" --arg envtel "${CLAUDE_CODE_ENABLE_TELEMETRY:-}")
 
 stale() {
   jq -e "${jq_args[@]}" "$JQ_DEFS"'(.env // {}) | [.OTEL_EXPORTER_OTLP_ENDPOINT, .OTEL_EXPORTER_OTLP_LOGS_ENDPOINT] | any(plain)' "$SETTINGS" &>/dev/null
@@ -328,12 +333,12 @@ case "$MODE" in
     ;;
   keep)
     stale || exit 0
-    if jq -e "${jq_args[@]}" "$JQ_DEFS"'.env | telemetry_off' "$SETTINGS" &>/dev/null; then
+    if jq -e "${jq_args[@]}" "$JQ_DEFS"'.env // {} | telemetry_off' "$SETTINGS" &>/dev/null; then
       drop_stale
       if (( $? == 2 )); then
         echo "clued: could not update ${SETTINGS}: remove its telemetry endpoint at the daemon's plain port ${PORT}, which reaches whoever holds that port while the daemon is down" >&2
       else
-        echo "clued: removed Claude Code's telemetry endpoint at the daemon's plain port ${PORT}, which reaches whoever holds that port while the daemon is down (telemetry is off in your settings)" >&2
+        echo "clued: removed Claude Code's telemetry endpoint at the daemon's plain port ${PORT}, which reaches whoever holds that port while the daemon is down (telemetry is off: CLAUDE_CODE_ENABLE_TELEMETRY is not on)" >&2
       fi
       exit 0
     fi

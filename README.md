@@ -711,8 +711,8 @@ receiver runs; otherwise:
   moved to HTTPS at the next session start: that key alone changes (a logs
   endpoint keeps `/v1/logs`) and the CA variables are added; your other
   telemetry settings stay as they are. With telemetry off
-  (`CLAUDE_CODE_ENABLE_TELEMETRY=0` or `OTEL_LOGS_EXPORTER=none`) the stale
-  line is only removed; in remote mode, or when the certificate cannot be
+  (`CLAUDE_CODE_ENABLE_TELEMETRY` unset or not `1`) the stale line is only
+  removed; in remote mode, or when the certificate cannot be
   made, it still moves to HTTPS, where the export fails rather than going
   in plain HTTP to OTel's default `localhost:4318`. The daemon's plain port answers such an export with `403` and
   logs `refused an OTLP export over plain HTTP`. One set in your shell or a

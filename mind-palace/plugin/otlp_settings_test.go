@@ -222,8 +222,8 @@ func runOTLPSettings(t *testing.T, env []string, args ...string) result {
 // session-start migration only drops the stale endpoint and adds nothing.
 func TestOTLPSettingsKeepDropsAStaleEndpointWhenTelemetryIsOff(t *testing.T) {
 	for name, seed := range map[string]string{
-		"CLAUDE_CODE_ENABLE_TELEMETRY=0": `{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"0","OTEL_EXPORTER_OTLP_ENDPOINT":"http://127.0.0.1:8085"}}`,
-		"OTEL_LOGS_EXPORTER=none":        `{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"1","OTEL_LOGS_EXPORTER":"none","OTEL_EXPORTER_OTLP_ENDPOINT":"http://127.0.0.1:8085"}}`,
+		"CLAUDE_CODE_ENABLE_TELEMETRY=0":     `{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"0","OTEL_EXPORTER_OTLP_ENDPOINT":"http://127.0.0.1:8085"}}`,
+		"CLAUDE_CODE_ENABLE_TELEMETRY unset": `{"env":{"OTEL_EXPORTER_OTLP_ENDPOINT":"http://127.0.0.1:8085"}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			home, env := otlpHome(t, seed, true)
@@ -291,8 +291,8 @@ func TestOTLPSettingsKeepFailsClosedInRemoteMode(t *testing.T) {
 			map[string]string{"CLAUDE_CODE_ENABLE_TELEMETRY": "1", "OTEL_LOGS_EXPORTER": "otlp", "OTEL_METRICS_EXPORTER": "none", "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json", "OTEL_EXPORTER_OTLP_ENDPOINT": "https://127.0.0.1:8087"},
 		},
 		"logs endpoint": {
-			`{"env":{"OTEL_LOGS_EXPORTER":"otlp","OTEL_EXPORTER_OTLP_LOGS_ENDPOINT":"http://localhost:8085/v1/logs"}}`,
-			map[string]string{"OTEL_LOGS_EXPORTER": "otlp", "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "https://127.0.0.1:8087/v1/logs"},
+			`{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"true","OTEL_LOGS_EXPORTER":"otlp","OTEL_EXPORTER_OTLP_LOGS_ENDPOINT":"http://localhost:8085/v1/logs"}}`,
+			map[string]string{"CLAUDE_CODE_ENABLE_TELEMETRY": "true", "OTEL_LOGS_EXPORTER": "otlp", "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "https://127.0.0.1:8087/v1/logs"},
 		},
 		"telemetry off": {
 			`{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"0","OTEL_EXPORTER_OTLP_ENDPOINT":"http://localhost:8085/"}}`,
@@ -395,7 +395,7 @@ func TestOTLPSettingsWritesKeepModeAndSymlink(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(real), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(real, []byte(`{"env":{"OTEL_EXPORTER_OTLP_ENDPOINT":"http://127.0.0.1:8085"}}`), 0o600); err != nil {
+	if err := os.WriteFile(real, []byte(`{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"1","OTEL_EXPORTER_OTLP_ENDPOINT":"http://127.0.0.1:8085"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	link := filepath.Join(home, ".claude", "settings.json")
@@ -705,5 +705,36 @@ func TestOTLPSettingsOffLeavesSignalsCluedNeverServed(t *testing.T) {
 		if got[k] != v {
 			t.Errorf("%s = %q, want %q", k, got[k], v)
 		}
+	}
+}
+
+// No exporter value means "off": with CLAUDE_CODE_ENABLE_TELEMETRY on,
+// OTEL_LOGS_EXPORTER=none still leaves the metrics exporter using the
+// generic endpoint, so a stale one moves to HTTPS (review r4 K1) instead of
+// going and sending the metrics in plain HTTP to localhost:4318.
+func TestOTLPSettingsKeepMovesAStaleEndpointWhileAnyExporterUsesIt(t *testing.T) {
+	seed := `{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"1","OTEL_LOGS_EXPORTER":"none","OTEL_METRICS_EXPORTER":"otlp","OTEL_EXPORTER_OTLP_ENDPOINT":"http://127.0.0.1:8085"}}`
+	home, env := otlpHome(t, seed, true)
+	if r := runOTLPSettings(t, env); r.code != 0 {
+		t.Fatalf("otlp-settings: %+v", r)
+	}
+	_, got := readOTLPSettings(t, home)
+	for k, v := range map[string]string{
+		"CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+		"OTEL_LOGS_EXPORTER":           "none",
+		"OTEL_METRICS_EXPORTER":        "otlp",
+		"OTEL_EXPORTER_OTLP_ENDPOINT":  "https://127.0.0.1:8087",
+	} {
+		if got[k] != v {
+			t.Errorf("%s = %q, want %q", k, got[k], v)
+		}
+	}
+	// Telemetry on in Claude Code's environment, not in settings: the same.
+	home, env = otlpHome(t, `{"env":{"OTEL_METRICS_EXPORTER":"otlp","OTEL_EXPORTER_OTLP_ENDPOINT":"http://127.0.0.1:8085"}}`, true, "CLAUDE_CODE_ENABLE_TELEMETRY=1")
+	if r := runOTLPSettings(t, env); r.code != 0 {
+		t.Fatalf("otlp-settings: %+v", r)
+	}
+	if _, got := readOTLPSettings(t, home); got["OTEL_EXPORTER_OTLP_ENDPOINT"] != "https://127.0.0.1:8087" {
+		t.Errorf("env = %v, want the endpoint moved to HTTPS", got)
 	}
 }

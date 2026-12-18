@@ -204,9 +204,11 @@ it (section 11.1).
   (`OTEL_EXPORTER_OTLP_CERTIFICATE` for the generic endpoint,
   `OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE` for a logs endpoint alone) are
   added under the rules above; every other key stays as the user set it.
-  The stale key is only removed when telemetry is off
-  (`CLAUDE_CODE_ENABLE_TELEMETRY` `0`, `false`, `no` or `off`, or
-  `OTEL_LOGS_EXPORTER=none`). In remote mode (no daemon runs) or when the
+  The stale key is only removed when telemetry is off:
+  `CLAUDE_CODE_ENABLE_TELEMETRY` is not `1`, `true`, `yes` or `on` in the
+  settings `env`, or, absent there, in Claude Code's environment (as Claude
+  Code reads it). No exporter value counts as off: `OTEL_LOGS_EXPORTER=none`
+  leaves a metrics exporter on the generic endpoint. In remote mode (no daemon runs) or when the
   certificate cannot be made it moves to `https://127.0.0.1:<otlpPort>` all
   the same, without the CA variables: removing it would leave telemetry on
   with OTel's plain default endpoint, while an HTTPS endpoint that no
