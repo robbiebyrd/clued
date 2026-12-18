@@ -560,7 +560,11 @@ func (t *Tools) collector(ctx context.Context, root string, opts prime.Options) 
 		ConfigDir:         t.configDir(),
 	}
 	if client, ok := remote.FromConfig(t.cfg); ok {
+		// A lookup over a clued server takes a round trip per call, as
+		// `context render` allows for: the default 2 s cuts off the verify
+		// and touches lookups, which make several.
 		c.Server = client
+		c.StoreTimeout = prime.RemoteStoreTimeout
 	}
 	if !opts.NoStore {
 		src := sessionsource.New(t.getStore, t.account(ctx))
