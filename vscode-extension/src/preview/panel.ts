@@ -98,6 +98,10 @@ export class PreviewPanel implements vscode.Disposable {
       // background is not lost.
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: roots },
     );
+    panel.iconPath = {
+      light: vscode.Uri.joinPath(this.extensionUri, 'media', 'tab-light.png'),
+      dark: vscode.Uri.joinPath(this.extensionUri, 'media', 'tab-dark.png'),
+    };
     panel.onDidDispose(() => {
       if (this.panel === panel) {
         this.panel = undefined;

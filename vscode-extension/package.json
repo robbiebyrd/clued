@@ -4,6 +4,7 @@
   "description": "Browse, group, sort and advance the plans and stories mind-palace keeps in a repository.",
   "version": "1.0.0",
   "publisher": "robbiebyrd",
+  "icon": "media/icon.png",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

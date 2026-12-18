@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/clued-icon-dark.svg">
+    <img src="docs/assets/clued-icon-light.svg" alt="clued" width="128" height="128">
+  </picture>
+</p>
+
 # clued
 
 A Claude Code plugin that gives Claude a memory of its own work, backed by one
