@@ -2318,6 +2318,7 @@ query over the namespaced project's graph.
 | `neighbors` | `{"view", "relation", "id" \| "path" \| "package", "depth", "limit", "max_tokens", "cursor"}` | `{status, progress?, view, "items": [NeighborItem], "truncated", "next"?}` |
 | `outline` | `{"view", "path" \| "package", "max_tokens", "cursor"}` | `{status, progress?, view, "files": [{"path", "lang", "package", "parseError"}], "items": [SymbolLine], "truncated", "next"?}` |
 | `context` | `{"view", "task", "budget", "max_tokens", "cursor"}` | `{status, progress?, view, "hits": [Hit], "neighbors": [NeighborItem], "bodies": [{"id", "location", "text"}], "truncated", "next"?}` |
+| `impact` | `{"view", "files": [{"path", "ranges": [[start, end]], "deleted"}], "relations", "limit", "max_tokens", "cursor"}` | `{status, progress?, view, "items": [ImpactItem], "unindexed": [path], "truncated", "next"?}` |
 
 Checks run as for section 7.12 (account 401, slug 400, the token's
 projects 403, namespace and code store), then the body is read (at most 16
@@ -2381,6 +2382,9 @@ empty and `symbol` has no `symbol`.
   `line` (and `location`, `path:line`) the site; `confidence` `exact`,
   `qualified` or `name`; `alias` an import's; `depth` 1 for the start's own
   neighbours.
+- `ImpactItem` (impact): `{"symbol": SymbolLine, "callers":
+  [NeighborItem], "inChanged", "more"}`; `inChanged` and `more` are
+  omitted at 0.
 - `symbol` of the `symbol` route: `{"layer", "id", "kind", "name",
   "qualName", "signature", "doc", "path", "start", "end", "exported",
   "parent"}` with 1-based lines; without `doc` in `include` its `doc` is
@@ -2419,6 +2423,29 @@ empty and `symbol` has no `symbol`.
   the bodies of the hits, best first, while they fit. `next` continues the
   bodies; a continuation always returns at least one body (clipped when it
   alone is over the budget) and no hits or neighbours.
+- `impact`: the symbols a branch's changed lines touch and who depends on
+  them from outside the change, in one call. `files` at most 100 (400 "at
+  most 100 files"), each a clean, relative `path` with at most 50 `ranges`
+  (400 "at most 50 ranges in <path>"); a range is `[start, end]` of the
+  file's new content, 1-based and inclusive, with `1 <= start <= end` (else
+  400); a path named twice is merged. `relations` among `callers`,
+  `references` and `implementations` (default all three; any other, such as
+  `callees`, is 400). For each file not `deleted` the route reads its
+  outline in the view and keeps the symbols whose own lines (their span
+  less their children's) meet a range: a range inside a method is the
+  method, not its type; inside a closure, the closure. A path with no file
+  in the view (Markdown, an unsupported language, not indexed yet; every
+  path while the graph holds no layer) is listed in `unindexed`; a
+  `deleted` file is not read and not listed. For each changed symbol the
+  incoming edges of the relations are read at depth 1 (at most 500 per
+  relation). A caller whose file is one of `files` (`deleted` ones
+  included) counts in `inChanged` and is not listed; the others are listed
+  by path and line, up to `limit` (default 50, at most 500), and `more`
+  counts the rest. Items are ordered exported symbols first, then by their
+  callers outside the change (listed plus `more`), most first, then in the
+  order of `files` and lines. At most 500 changed symbols are read
+  (exported first); past that the answer is `truncated` without a cursor
+  for the rest.
 
 **Token caps.** `max_tokens` (default 2,000; `context` 6,000; at least 200)
 bounds the result, estimated as the JSON's length over four as the session
@@ -2433,7 +2460,7 @@ its route (another route's, or a malformed one, is 400 `invalid`).
 
 | Condition | Status | Kind |
 |---|---|---|
-| Body, view, filter, cursor or start invalid (a `ref` git refuses, a `session_id` not 1 to 128 of `[A-Za-z0-9._-]`) | 400 | `invalid` |
+| Body, view, filter, cursor or start invalid (a `ref` git refuses, a `session_id` not 1 to 128 of `[A-Za-z0-9._-]`); `impact` over its caps, a bad range or relation | 400 | `invalid` |
 | Unknown or another account's session; unknown symbol, start node, path or package | 404 | `not_found` |
 | The graph cannot be reached (`codegraph.ErrUnavailable`) | 503 | `unavailable`, "the code graph is unavailable; search the files directly", `Retry-After: 30` |
 | Any other graph or store failure | 503 | `unavailable`, "the code graph failed: …", `Retry-After: 30` |
