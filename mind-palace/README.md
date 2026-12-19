@@ -433,7 +433,8 @@ plus `search_semantic` when the tools are given an embedder
 `session.Embedder`, `session/embed/voyage` the Voyage AI adapter and
 `enrichers.Embedding` the enricher that stores the vectors. In remote mode,
 when the server indexes the project, `code_search`, `code_symbol`,
-`code_neighbors`, `code_outline` and `code_context` are listed too
+`code_neighbors`, `code_outline`, `code_context` and `code_impact` are
+listed too
 (`session/sessionmcp/code_tools.go` over `code/remotecode`; see
 `docs/code-graph.md`).
 `session mcp` serves just these; `mind-palace mcp` and `mind-palace serve`
