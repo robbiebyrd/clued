@@ -12,6 +12,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxsource"
 	"github.com/robbiebyrd/clued/mind-palace/hookguard"
+	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/server/projects"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/query"
@@ -35,8 +36,10 @@ it prints
 naming them. It never denies and always exits 0. The live agents are kept
 in <config dir>/peers/<project slug>.json and read again from the session
 store (the local MongoDB, or the clued server in remote mode) when that
-snapshot is older than 20 seconds, within --budget; past it nothing is
-printed and the snapshot is kept. An agent is warned about a file at most
+snapshot is older than 20 seconds, within --budget (400ms in local mode,
+800ms in remote mode); past it, or when the store fails, the warning comes
+from the snapshot kept if it is at most 2 minutes old, else nothing is
+printed, and the snapshot is left as it was. An agent is warned about a file at most
 once in 10 minutes. Nothing is printed when peerGuard is false in the clued
 config or CLUED_PEER_GUARD is off.`,
 		Args: cobra.NoArgs,
@@ -62,7 +65,7 @@ config or CLUED_PEER_GUARD is off.`,
 				Slug:     projects.Slug,
 				Home:     home,
 				Hostname: host,
-				Budget:   budget,
+				Budget:   peerGuardBudget(cfg, budget),
 				Window:   ctxsource.PeersWithin,
 			}
 			decision := guard.CheckPeers(cmd.Context(), in)
@@ -72,8 +75,21 @@ config or CLUED_PEER_GUARD is off.`,
 			return json.NewEncoder(a.Stdout).Encode(decision)
 		},
 	}
-	cmd.Flags().DurationVar(&budget, "budget", hookguard.PeerGuardBudget, "time allowed to refresh the snapshot of live agents")
+	cmd.Flags().DurationVar(&budget, "budget", 0, "time allowed to refresh the snapshot of live agents (default 400ms, 800ms in remote mode)")
 	return cmd
+}
+
+// peerGuardBudget is the --budget given, else the remote budget when the
+// session store is a clued server (the same signal that gives `hook prime`
+// prime.RemoteStoreTimeout: remote.FromConfig), else the local one.
+func peerGuardBudget(cfg session.Config, flag time.Duration) time.Duration {
+	if flag > 0 {
+		return flag
+	}
+	if _, ok := remote.FromConfig(cfg); ok {
+		return hookguard.PeerGuardRemoteBudget
+	}
+	return hookguard.PeerGuardBudget
 }
 
 // peerLookup lists the live agents of a git origin from the session store

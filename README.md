@@ -134,7 +134,7 @@ summary and the page differ.
 | `hooks/event-relay` | Every other event: POSTs the hook JSON to the daemon; if the daemon is unreachable the event is appended to a write-ahead log the daemon replays later. In remote mode it runs `scripts/clued hook relay` instead. At SessionEnd it also starts `scripts/clued session memory run --session <id>` detached (the session's memory note), at PreCompact the same with `--checkpoint`, unless `memory.engine` is `off` or the session was started with `CLUED_MEMORY=off`; with `CLUED_NO_CAPTURE=1` (a memory engine's own `claude -p`) it exits at once |
 | `scripts/clued hook relay` | Remote mode, every event: stores the event on the server, pushes the transcript lines and artifact files written since the previous hook, replays the WAL; never fails the hook, logs failures to `relay.log` (see [Remote mode](#remote-mode)) |
 | `scripts/clued hook write-guard` | PreToolUse on `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Bash`, `EnterPlanMode` and `ExitPlanMode`: routes every change to a plan or story through mind-palace (see [Plans and stories are written by mind-palace](#plans-and-stories-are-written-by-mind-palace)) |
-| `scripts/clued hook peer-guard` | PreToolUse on `Write`, `Edit`, `MultiEdit` and `NotebookEdit`: when another live agent of the repository (another session, a subagent of one, or another subagent of this session) edited the same file in the last 30 minutes, adds a warning naming it as context; never blocks, stays silent past 400 ms, warns an agent about a file at most once in 10 minutes; `peerGuard: false` turns it off |
+| `scripts/clued hook peer-guard` | PreToolUse on `Write`, `Edit`, `MultiEdit` and `NotebookEdit`: when another live agent of the repository (another session, a subagent of one, or another subagent of this session) edited the same file in the last 30 minutes, adds a warning naming it as context; never blocks, refreshes within 400 ms (800 ms in remote mode) or falls back on a snapshot at most 2 minutes old, warns an agent about a file at most once in 10 minutes; `peerGuard: false` turns it off |
 | `scripts/clued hook stop-guard` | Stop: blocks the assistant from stopping when its last message dodges ownership of a failure, defers work to another session or asks whether to continue (see [Hooks served by the binary](#hooks-served-by-the-binary)) |
 | `scripts/clued hook prime` | SessionStart (startup, resume, clear and after compaction): adds the prime report of the session's directory as context, cut to 8,000 characters and collected within 3 seconds; `primeOnStart: false` turns it off |
 | `scripts/clued hook status` | The status line, when the config sets `statusLine: true`: prints the line (the previous status line command's output, or `ctx 37% of 1M · 5h 12% · 7d 40%`) and records the context window's fill, the five-hour and seven-day usage limits, the model and the cost as `LimitsSampled` events |
@@ -867,8 +867,11 @@ described under [Remote mode](#remote-mode).
   file is the same file in two worktrees when its path in the repository
   is. The live agents come from the session store (the local MongoDB, or
   the clued server in remote mode), kept for 20 seconds in
-  `~/.claude/plugins/data/clued/peers/`; the lookup gets 400 ms, and past
-  that the edit proceeds without a word. An agent hears about a file at
+  `~/.claude/plugins/data/clued/peers/`; the lookup gets 400 ms (800 ms in
+  remote mode), and past that the warning comes from a snapshot at most 2
+  minutes old, or the edit proceeds without a word. What another agent
+  recorded (paths, directories, host names) is escaped and capped before
+  it reaches the warning or the `peers` report. An agent hears about a file at
   most once in 10 minutes. Set `peerGuard` to `false` (or
   `CLUED_PEER_GUARD=off`) to turn it off; the rules are in
   `mind-palace/hookguard/peerguard.go`.

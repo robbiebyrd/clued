@@ -400,10 +400,11 @@ unless the command invokes `mind-palace` or `clued`.
 `MultiEdit`, `NotebookEdit`). Reads `session_id`, `agent_id` (set inside a
 subagent; `session_id` is then the parent's), `cwd`, `tool_name` and
 `tool_input` (`file_path` or `notebook_path`; a relative path is taken
-against `cwd`). It never denies, prints nothing or
+against `cwd`, and a path with a control or format character is passed
+silently). It never denies, prints nothing or
 
 ```json
-{"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "clued peer-guard: pkg/a.go was edited in the last 30 minutes by another agent working in this repository:\n- subagent 1a2b3c4d (general-purpose) of this session, as ~/clued-wt-2/pkg/a.go, active 2m ago\n- session 77c0d1e2 in ~/clued on host laptop, as pkg/a.go, active 12m ago\nRead the file again before you change it and keep the other agent's changes; when you work in separate worktrees, expect a merge conflict in it. The edit is not blocked, and this warning is not repeated for this file for 10 minutes."}}
+{"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "clued peer-guard: pkg/a.go was edited in the last 30 minutes by another agent working in this repository:\n- subagent 1a2b3c4d (general-purpose) of this session, active 2m ago\n- session 77c0d1e2 in ~/clued on host laptop, active 12m ago\nRead the file again before you change it and keep the other agent's changes; when you work in separate worktrees, expect a merge conflict in it. The edit is not blocked, and this warning is not repeated for this file for 10 minutes."}}
 ```
 
 and always exits 0, whatever its input. Rules (`hookguard/peerguard.go`):
@@ -421,16 +422,28 @@ slug>.json` (`{"origin", "taken_at", "agents": [{"session_id", "agent_id",
 origin as in section 7.2) and read again from the session store (the local MongoDB in
 local mode, the clued server in remote mode) when that snapshot is older
 than 20 seconds or names another origin. The whole lookup has a budget of
-`--budget` (default `400ms`): past it, or when the store fails, nothing is
-printed and the snapshot is left as it was. An agent is a peer of the
+`--budget` (default `400ms`, and `800ms` in remote mode, the signal `hook
+prime` uses for its remote store timeout): past it, or when the store
+fails, the snapshot is left as it was, and the guard answers from it when
+it is the origin's and at most 2 minutes old; with no snapshot, or an
+older one, nothing is printed. An agent is a peer of the
 editing one unless both have the same `session_id` and `agent_id` (a main
 thread has none): another subagent of the same session, and the
 session's main thread for a subagent, are peers. A peer matches when one
 of its paths names the file being edited, compared by `pathmatch.Same`
 as the `peers` source compares them (equal, or the longer ends in `/` plus the shorter, without
 case, after cleaning) with the file's absolute path and its path in its
-worktree, so the same file in two worktrees of the repository matches.
-The warning names at most three matching agents (`- and N more`). Each
+worktree, so the same file in two worktrees of the repository matches; a
+recorded path with a control or format character never matches. The
+warning names the file by its local path in its worktree, never by a
+peer's recorded path, and at most three matching agents (`- and N more`)
+by short ids, with their type, directory and host passed through
+`ctxsource.SafeField`: Unicode Cc and Cf characters (`\n`, `\r`, `\t`, bidi
+overrides, zero-width marks) are escaped as `\n`, `\r`, `\t` or `\u{XXXX}`,
+invalid UTF-8 becomes U+FFFD, and a value is cut to 64 bytes (type, host)
+or 200 bytes (directory) with `…`. The `peers` context source applies the
+same escaping (`ctxsource.SafePeer`) to every field of `ctxdata.Peer`
+before a template sees it. Each
 warning is recorded in `<config dir>/peers/<project slug>.warned.json` as a
 SHA-256 key of the session, agent and path with its time, and the same
 agent is not warned about the same file again for 10 minutes. The folder

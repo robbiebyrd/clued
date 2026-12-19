@@ -59,7 +59,10 @@ func peersSource(d Deps, o Options) Source {
 				if p.Host != "" && strings.EqualFold(p.Host, local) {
 					p.Host = ""
 				}
-				out.Items = append(out.Items, p)
+				// Every field another agent recorded reaches the template
+				// escaped and capped: a file name is data, never a line of
+				// text of its own.
+				out.Items = append(out.Items, SafePeer(p))
 			}
 			return fresh(out), nil
 		},

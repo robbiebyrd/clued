@@ -13,15 +13,23 @@ import (
 	"strings"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxsource"
 	"github.com/robbiebyrd/clued/mind-palace/pathmatch"
 	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
 )
 
 // Peer guard defaults.
 const (
-	// PeerGuardBudget is the time the whole lookup may take: past it the
-	// guard says nothing and keeps the snapshot it had.
+	// PeerGuardBudget is the time the whole lookup may take in local mode:
+	// past it the guard answers from a snapshot at most PeerSnapshotStaleMax
+	// old, or says nothing, and leaves the snapshot as it was.
 	PeerGuardBudget = 400 * time.Millisecond
+	// PeerGuardRemoteBudget is the budget when the store is a clued server,
+	// a round trip or two over the internet.
+	PeerGuardRemoteBudget = 800 * time.Millisecond
+	// PeerSnapshotStaleMax is how old a snapshot may be for the guard to
+	// warn from it when a fresh lookup missed its budget or failed.
+	PeerSnapshotStaleMax = 2 * time.Minute
 	// PeerSnapshotMaxAge is how old a snapshot may be before the guard
 	// asks the store again.
 	PeerSnapshotMaxAge = 20 * time.Second
@@ -99,9 +107,10 @@ type PeerGuard struct {
 	// Home is shown as "~" in the paths of the warning; Hostname is this
 	// machine's, so only a peer on another host names its host.
 	Home, Hostname string
-	// Budget, MaxAge, Every and Window default to PeerGuardBudget,
-	// PeerSnapshotMaxAge, PeerWarnEvery and PeerWindow when zero.
-	Budget, MaxAge, Every, Window time.Duration
+	// Budget, MaxAge, StaleMax, Every and Window default to
+	// PeerGuardBudget, PeerSnapshotMaxAge, PeerSnapshotStaleMax,
+	// PeerWarnEvery and PeerWindow when zero.
+	Budget, MaxAge, StaleMax, Every, Window time.Duration
 }
 
 // CheckPeers returns additionalContext warning about the other agents that
@@ -109,9 +118,13 @@ type PeerGuard struct {
 // change, or nil: for any other tool, a path outside a git worktree or a
 // worktree without an origin, no matching peer, a warning already given to
 // this agent for this file within Every, or a lookup that fails or takes
-// longer than Budget. The editing agent itself (same session and agent id;
-// a main thread has none) is never its own peer; another subagent of the
-// same session, or its main thread, is.
+// longer than Budget while the snapshot is missing or older than
+// StaleMax. The editing agent itself (same session and agent id; a main
+// thread has none) is never its own peer; another subagent of the same
+// session, or its main thread, is. What peers recorded reaches the warning
+// only through ctxsource.SafeField: a peer path with a control or format
+// character never matches, and the file is named by its local path in its
+// worktree.
 func (g *PeerGuard) CheckPeers(ctx context.Context, in PeerInput) *PreToolDecision {
 	switch in.ToolName {
 	case toolWrite, toolEdit, toolMultiEdit, toolNotebookEdit:
@@ -184,7 +197,7 @@ func peerTarget(in PeerInput) string {
 	if p == "" {
 		p = ti.NotebookPath
 	}
-	if p == "" || strings.ContainsRune(p, 0) {
+	if p == "" || ctxsource.HasControl(p) {
 		return ""
 	}
 	if !filepath.IsAbs(p) {
@@ -216,12 +229,21 @@ func worktreeRoot(target string) string {
 
 // agents is the snapshot's agents, from the file when it is the origin's
 // and younger than MaxAge, else from Lookup, which is then saved. A lookup
-// that fails or outlasts ctx returns false and leaves the file as it was.
+// that fails or outlasts ctx leaves the file as it was and falls back on
+// it when it is the origin's and at most StaleMax old; otherwise agents
+// returns false.
 func (g *PeerGuard) agents(ctx context.Context, origin, slug string, now time.Time) ([]PeerAgent, bool) {
-	if snap, ok := g.readSnapshot(slug); ok && snap.Origin == origin {
-		if age := now.Sub(snap.TakenAt); age >= 0 && age <= g.maxAge() {
+	snap, haveSnap := g.readSnapshot(slug)
+	age := now.Sub(snap.TakenAt)
+	haveSnap = haveSnap && snap.Origin == origin && age >= 0
+	if haveSnap && age <= g.maxAge() {
+		return snap.Agents, true
+	}
+	fallback := func() ([]PeerAgent, bool) {
+		if haveSnap && age <= g.staleMax() {
 			return snap.Agents, true
 		}
+		return nil, false
 	}
 	type result struct {
 		agents []PeerAgent
@@ -235,11 +257,11 @@ func (g *PeerGuard) agents(ctx context.Context, origin, slug string, now time.Ti
 	var r result
 	select {
 	case <-ctx.Done():
-		return nil, false
+		return fallback()
 	case r = <-done:
 	}
 	if r.err != nil || ctx.Err() != nil {
-		return nil, false
+		return fallback()
 	}
 	if r.agents == nil {
 		r.agents = []PeerAgent{}
@@ -250,17 +272,16 @@ func (g *PeerGuard) agents(ctx context.Context, origin, slug string, now time.Ti
 	return r.agents, true
 }
 
-// peerMatch is one other agent that edited the target, as the path it
-// recorded.
+// peerMatch is one other agent that edited the target.
 type peerMatch struct {
 	agent PeerAgent
-	file  string
 }
 
 // matchPeers lists the agents other than the editing one with a file that
 // is pathmatch.Same as one of the target's names (its absolute path and
 // its path in its worktree), the most recently seen first as the snapshot
-// orders them.
+// orders them. A recorded path with a control or format character is
+// never a match.
 func matchPeers(agents []PeerAgent, in PeerInput, names []string) []peerMatch {
 	var out []peerMatch
 	for _, a := range agents {
@@ -268,8 +289,8 @@ func matchPeers(agents []PeerAgent, in PeerInput, names []string) []peerMatch {
 			continue
 		}
 		for _, f := range a.Files {
-			if pathmatch.Any(f, names) {
-				out = append(out, peerMatch{agent: a, file: f})
+			if !ctxsource.HasControl(f) && pathmatch.Any(f, names) {
+				out = append(out, peerMatch{agent: a})
 				break
 			}
 		}
@@ -277,22 +298,26 @@ func matchPeers(agents []PeerAgent, in PeerInput, names []string) []peerMatch {
 	return out
 }
 
-// warning is the additionalContext of a match.
+// warning is the additionalContext of a match. The file is named by its
+// local path in its worktree, never by what a peer recorded; every peer
+// field in it goes through ctxsource.SafeField.
 func (g *PeerGuard) warning(in PeerInput, rel string, matches []peerMatch, now time.Time) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "clued peer-guard: %s was edited in the last %s by another agent working in this repository:\n", rel, minutes(g.window()))
+	file, _ := ctxsource.SafeField(rel, ctxsource.SafePathMax)
+	fmt.Fprintf(&b, "clued peer-guard: %s was edited in the last %s by another agent working in this repository:\n", file, minutes(g.window()))
 	for i, m := range matches {
 		if i == peerListed {
 			fmt.Fprintf(&b, "- and %d more\n", len(matches)-peerListed)
 			break
 		}
-		fmt.Fprintf(&b, "- %s, as %s, active %s\n", g.describe(in, m.agent), g.display(m.file), ago(now, m.agent.LastSeen))
+		fmt.Fprintf(&b, "- %s, active %s\n", g.describe(in, m.agent), ago(now, m.agent.LastSeen))
 	}
 	fmt.Fprintf(&b, "Read the file again before you change it and keep the other agent's changes; when you work in separate worktrees, expect a merge conflict in it. The edit is not blocked, and this warning is not repeated for this file for %s.", minutes(g.every()))
 	return b.String()
 }
 
-// describe names the agent relative to the editing one.
+// describe names the agent relative to the editing one: short ids, and
+// its type, directory and host escaped and capped.
 func (g *PeerGuard) describe(in PeerInput, a PeerAgent) string {
 	var s string
 	switch {
@@ -305,11 +330,13 @@ func (g *PeerGuard) describe(in PeerInput, a PeerAgent) string {
 	default:
 		s = "session " + short(a.SessionID)
 		if a.Cwd != "" {
-			s += " in " + g.display(a.Cwd)
+			dir, _ := ctxsource.SafeField(g.display(a.Cwd), ctxsource.SafePathMax)
+			s += " in " + dir
 		}
 	}
 	if a.Host != "" && !strings.EqualFold(a.Host, g.Hostname) {
-		s += " on host " + a.Host
+		host, _ := ctxsource.SafeField(a.Host, ctxsource.SafeNameMax)
+		s += " on host " + host
 	}
 	return s
 }
@@ -318,15 +345,17 @@ func typed(agentType string) string {
 	if agentType == "" {
 		return ""
 	}
-	return " (" + agentType + ")"
+	t, _ := ctxsource.SafeField(agentType, ctxsource.SafeNameMax)
+	return " (" + t + ")"
 }
 
-// short is the first eight characters of an id.
+// short is the first eight characters of an id, escaped.
 func short(id string) string {
-	if len(id) > 8 {
-		return id[:8]
+	if r := []rune(id); len(r) > 8 {
+		id = string(r[:8])
 	}
-	return id
+	s, _ := ctxsource.SafeField(id, ctxsource.SafeNameMax)
+	return s
 }
 
 // display shows an absolute path under Home as "~/…".
@@ -460,6 +489,9 @@ func (g *PeerGuard) now() time.Time {
 
 func (g *PeerGuard) budget() time.Duration { return orDefault(g.Budget, PeerGuardBudget) }
 func (g *PeerGuard) maxAge() time.Duration { return orDefault(g.MaxAge, PeerSnapshotMaxAge) }
+func (g *PeerGuard) staleMax() time.Duration {
+	return orDefault(g.StaleMax, PeerSnapshotStaleMax)
+}
 func (g *PeerGuard) every() time.Duration  { return orDefault(g.Every, PeerWarnEvery) }
 func (g *PeerGuard) window() time.Duration { return orDefault(g.Window, PeerWindow) }
 func orDefault(d, def time.Duration) time.Duration {

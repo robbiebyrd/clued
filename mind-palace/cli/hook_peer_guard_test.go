@@ -130,3 +130,17 @@ func TestHookPeerGuardAlwaysExitsZero(t *testing.T) {
 		t.Errorf("CLUED_NO_CAPTURE=1: exit %d, stdout %q", r.code, r.stdout)
 	}
 }
+
+func TestHookPeerGuardBudgetIsLongerInRemoteMode(t *testing.T) {
+	local := session.Config{}
+	remoteCfg := session.Config{ServerURL: "https://clued.example.test", ServerToken: "t"}
+	if got := peerGuardBudget(local, 0); got != 400*time.Millisecond {
+		t.Errorf("local mode budget = %v, want 400ms", got)
+	}
+	if got := peerGuardBudget(remoteCfg, 0); got != 800*time.Millisecond {
+		t.Errorf("remote mode budget = %v, want 800ms", got)
+	}
+	if got := peerGuardBudget(remoteCfg, time.Second); got != time.Second {
+		t.Errorf("--budget 1s = %v", got)
+	}
+}
