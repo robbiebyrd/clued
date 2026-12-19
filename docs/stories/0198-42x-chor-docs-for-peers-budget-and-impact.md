@@ -6,7 +6,7 @@ type: chor
 status: in_progress
 priority: "3"
 created: "2026-12-19T01:08:21.821Z"
-updated: "2026-12-19T03:05:07.873Z"
+updated: "2026-12-19T03:19:43.053Z"
 started: "2026-12-19T03:05:07.873Z"
 tags:
   - context
@@ -35,11 +35,11 @@ links:
     - ["0029-8t0", "included", ["4"]]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
     status: pending
 sessions:
@@ -72,9 +72,9 @@ After the release is out and Clued Cloud is pinned to it, render `peers`, `budge
 
 ## Acceptance Criteria
 
-- [ ] [MANUAL] `docs/context-templates.md` documents the three sources, fields, templates and limits
-- [ ] [MANUAL] `docs/code-graph.md` and PROTOCOL.md describe `graph/impact`
-- [ ] VERIFY: README, the clued-context skill and the `render_context` description list the three templates, and the sessionmcp fixture test passes
+- [x] [MANUAL] `docs/context-templates.md` documents the three sources, fields, templates and limits
+- [x] [MANUAL] `docs/code-graph.md` and PROTOCOL.md describe `graph/impact`
+- [x] VERIFY: README, the clued-context skill and the `render_context` description list the three templates, and the sessionmcp fixture test passes
 - [ ] [MANUAL] Real renders of the three templates against Clued Cloud are recorded in the work log
 - [ ] [MANUAL] Once a release with graph/impact is on Clued Cloud, a real render of `impact` on this repository lists changed symbols and their outside callers (moved from 0197-yc9)
 - [ ] [MANUAL] Once the release is on Clued Cloud: a real code_impact call on this repository returns the branch's changed symbols (moved from 0200-9ix), and a live run with two subagents editing the same file shows the peer-guard warning naming the subagent (moved from 0202-fhc)
@@ -88,3 +88,7 @@ After the release is out and Clued Cloud is pinned to it, render `peers`, `budge
 - `mind-palace/session/sessionmcp/sessionmcp.go` - render_context description
 
 ## Work Log
+
+### 2026-12-19T03:19:35.876Z - Steps 1-3 done in c719477, merged at 09c1a4d. Follow-up 1b…: review-brief now marks deleted symbols, and CLAUDE.md lists peer-guard and pathmatch. The docs were corrected in these places: the SafeField character set in PROTOCOL 2.6; cache rules in 4.8 (peers and budget are never cached, impact is cached for 60 s); 7.14 names impact.go; graph routes are six, not five; date and human are added to the functions table; the clued-setup hook counts are updated. Step 4 (real renders) and the moved post-release checks wait for the release and the clued-cloud pin. The docs say 'Clued Cloud does not yet' in three places for agent_id and graph/impact; update them then.
+
+### 2026-12-19T03:19:43.053Z - Correction: the follow-up commit is 0484935, not '1b…'.
