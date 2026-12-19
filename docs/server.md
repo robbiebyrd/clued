@@ -27,8 +27,8 @@ How it fits together:
 - **The code graph** (`--graph`, on in the `server init` stack) is built
   on the server from that collected code: a FalkorDB graph per project with
   the symbols, imports and calls of every file, read by agents through the
-  `code_search`, `code_symbol`, `code_neighbors`, `code_outline` and
-  `code_context` tools for their own working tree. See
+  `code_search`, `code_symbol`, `code_neighbors`, `code_outline`,
+  `code_context` and `code_impact` tools for their own working tree. See
   [The code graph](#the-code-graph) and [code-graph.md](code-graph.md).
 - **MCP** stays available through the plugin's stdio servers, which in remote
   mode read and write through the server, and additionally over HTTPS at
@@ -591,7 +591,8 @@ under `/api/v1/projects/{project}/code/graph/` (`search`, `symbol`,
 for the caller's own view (the base, a branch, or the caller's own session
 overlay; never another account's). The plugin's `clued` MCP server offers
 them to agents as `code_search`, `code_symbol`, `code_neighbors`,
-`code_outline` and `code_context` once the project is indexed. What the
+`code_outline`, `code_context` and `code_impact` once the project is
+indexed. What the
 graph holds, the layers and views, privacy and the languages understood
 are in [code-graph.md](code-graph.md).
 

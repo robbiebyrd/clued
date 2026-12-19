@@ -6,9 +6,10 @@ The code graph is the first read path for the code clued collects (code sync,
 it holds, builds one graph per project with the symbols, imports, references
 and retrieval chunks of each file, and answers typed, token-capped questions
 about it: where is this defined, who calls it, what is in this file, what
-code does this task need. An agent asks through five MCP tools of the `clued`
-server (`code_search`, `code_symbol`, `code_neighbors`, `code_outline`,
-`code_context`) and gets back `path:line` answers for its own working tree,
+code does this task need, what does my change touch. An agent asks through
+six MCP tools of the `clued` server (`code_search`, `code_symbol`,
+`code_neighbors`, `code_outline`, `code_context`, `code_impact`) and gets
+back `path:line` answers for its own working tree,
 instead of spending turns and tokens on grep and whole-file reads.
 
 The design is plan 0012-cgi (`docs/plans/0012-cgi-dsgn-code-graph-indexer.md`);
@@ -47,10 +48,10 @@ client (code sync) ──► /api/v1/projects/{p}/code/   write-only code transp
                        codegraph.Graph (FalkorDB)   one graph per project, base/branch/overlay layers
                               │  typed reads, never Cypher
                               ▼
-          /api/v1/projects/{p}/code/graph/{search,symbol,neighbors,outline,context}
+          /api/v1/projects/{p}/code/graph/{search,symbol,neighbors,outline,context,impact}
                               │
                               ▼
-          clued MCP server: code_search, code_symbol, code_neighbors, code_outline, code_context
+          clued MCP server: code_search, code_symbol, code_neighbors, code_outline, code_context, code_impact
 ```
 
 | Package | Role |
@@ -60,7 +61,7 @@ client (code sync) ──► /api/v1/projects/{p}/code/   write-only code transp
 | `mind-palace/codegraph` | The graph port, its schema, layers and views; `memgraph` (in memory) and `falkor` (FalkorDB over the Redis protocol) pass the same `codegraphtest` suite |
 | `mind-palace/codeindex` | The indexer: change-log consumer, layer selection, the file applier and `hiddenBy`, the resolver with one rule set per language family (`codeindex/resolvers`), idle overlays, rebuild, status and consistency checks |
 | `mind-palace/server/codeapi` (`graph.go`) | The five graph read routes, view resolution, token caps |
-| `mind-palace/session/sessionmcp` (`code_tools.go`) | The five MCP tools over `code/remotecode` |
+| `mind-palace/session/sessionmcp` (`code_tools.go`) | The six MCP tools over `code/remotecode` |
 | `mind-palace/eval/codesearch` | The evaluation harness (`scripts/eval-codesearch.sh`) |
 
 The graph is a **derived cache**. MongoDB's code store is the source of
@@ -164,7 +165,7 @@ name and full text, expanded through the graph.
 
 ## The agent tools
 
-The five tools are part of the `clued` MCP server the plugin runs (stdio, in
+The six tools are part of the `clued` MCP server the plugin runs (stdio, in
 remote mode). They are **listed only when the project is indexed**: at start
 the server asks the graph once (a one-result search on the base); a project
 that answers `ready` or `indexing` gets the tools, a server without the graph
@@ -194,15 +195,29 @@ agent opens exactly those lines.
 | `code_neighbors` | `relation`: `callers`, `callees`, `references`, `implementations` (of a symbol `id`), `imports` (of a file `path`), `importers` (of a `package`, as files import it); `depth` (1 to 3, default 1; imports and importers are one hop), `limit` | `edges`: `at` (the site, `path:line`), `relation`, `from` and `to` (qualified names) with `fromAt`, `toAt`, `fromId`, `toId`, `confidence`, `alias` (imports) and `depth` past the first hop |
 | `code_outline` | `path` or `package` | `files` (`path`, `lang`, `package`, `parseError`) and `symbols`: the symbol tree in order, `depth` for nesting, with `at`, `kind`, `name`, `signature`, `exported`, `id`; no bodies |
 | `code_context` | `task` (plain words naming the identifiers known) | `hits` (the best eight symbols for the task's words: name matches count most, then full-text prefix matches), `neighbors` (one hop of their callers and callees, five each), `bodies` (the hits' source, best first, as many as fit) |
+| `code_impact` | `base` (a branch, tag or commit; default the default branch), `paths` (files or directories), `relations` (`callers`, `references`, `implementations`; default all) | `symbols`: each symbol the working directory's change touches (`at`, `kind`, `name`, `signature`, `exported`, `id`; `deleted` for one it removed, at its old path) with `callers` outside the changed files (as `code_neighbors`' edges, five at most), `inChanged` (callers inside the change, not listed) and `more` (callers past the five); `base`, `files`, `moreFiles`, `unindexed` (changed paths the index has no file for) |
 
 Budgets: 2,000 tokens by default, 4,000 for `code_context` (the route's
-own default for other callers is 6,000), at least 200; `code_neighbors`
+own default for other callers is 6,000) and `code_impact`, at least 200; `code_neighbors`
 follows one hop unless `depth` says more; a
 result is sized the way the session tools are (the JSON's length over four).
 A list that does not fit says `truncated` and gives `next`; calling again
 with the same arguments and `cursor` set to `next` continues. `code_context`
 gives the hits and the neighbours a third of the budget each and fills the
 rest with bodies; its `next` continues the bodies.
+
+`code_impact` is the one tool that reads the working tree: it runs one
+`git diff` against the merge base of HEAD with `base` (else with the
+default branch, as the branch report and the `impact` context source
+compare; commits and uncommitted edits of tracked files, untracked files
+not included, at most 100 code or Markdown files, `paths` applied before
+that cap) and sends the changed line ranges to `graph/impact` in one call.
+The symbols come exported first, then by their callers outside the change;
+a deleted one is listed only when its name is on a line the change removed
+(the index's base is the default branch as pushed, which may have added
+symbols since the merge base). With no repository, no base or nothing
+changed it answers with a `note` saying so, an empty `symbols` and no
+`status`, without asking the index.
 
 When the server answers 404 for the session (code sync off for this
 worktree, or the session was never seen on a synced worktree), the tool asks

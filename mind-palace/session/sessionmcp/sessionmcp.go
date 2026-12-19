@@ -78,10 +78,10 @@ type Tools struct {
 	AllowSemantic func(ctx context.Context, accountID string) error
 	// CodeGraph, when set, opens the graph client of the code tools
 	// (code_search, code_symbol, code_neighbors, code_outline,
-	// code_context; see code_tools.go). Nil opens code/remotecode over the
-	// config's clued server for the project of the working directory, so
-	// the stdio servers offer the code tools in remote mode only; the
-	// remote subset never offers them.
+	// code_context, code_impact; see code_tools.go). Nil opens
+	// code/remotecode over the config's clued server for the project of
+	// the working directory, so the stdio servers offer the code tools in
+	// remote mode only; the remote subset never offers them.
 	CodeGraph func(ctx context.Context) (CodeGraph, error)
 	// CodeView, when set, names the session and branch a code tool call
 	// reads; nil reads CLAUDE_SESSION_ID (else the newest session captured

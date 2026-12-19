@@ -1220,7 +1220,8 @@ The clued server's `/mcp` endpoint offers the same tools minus
 
 In remote mode, when the server indexes the project, the stdio server also
 lists the code tools `code_search`, `code_symbol`, `code_neighbors`,
-`code_outline` and `code_context` (section 6.1.7); `/mcp` does not.
+`code_outline`, `code_context` and `code_impact` (section 6.1.7); `/mcp`
+does not.
 
 #### 6.1.1 The `activity-kind` enrichment
 
@@ -1369,7 +1370,7 @@ error carries the key or the request's text.
 
 #### 6.1.7 The code tools
 
-`session/sessionmcp/code_tools.go` adds five read-only tools over the graph
+`session/sessionmcp/code_tools.go` adds six read-only tools over the graph
 read routes of section 7.14 (through `code/remotecode`), for the project of
 the working directory (its `remote.project`, else the slug of its git
 origin). They are offered only in remote mode, never by the server's own
@@ -1381,7 +1382,8 @@ does; `empty`, a 503 or a network failure asks again every 2 minutes, at
 most 720 times, and lists them (`notifications/tools/list_changed`) once the
 answer is `ready` or `indexing`. Their budgets are 2,000 tokens
 (`code_context` 4,000, below the route's 6,000: the evaluation of story
-0126-j2n found the same recall for fewer tokens), with `max_tokens` and
+0126-j2n found the same recall for fewer tokens; `code_impact` 4,000, not
+measured), with `max_tokens` and
 `cursor` as above; `cursor` is the route's `next`. `code_neighbors` asks for
 `depth` 1 unless given one.
 
@@ -1416,6 +1418,29 @@ span.
 | `code_neighbors` | `relation` (required: `callers`, `callees`, `references`, `implementations`, `imports`, `importers`), `id`, `path`, `package`, `depth` (1 to 3), `limit`, `ref`, `max_tokens`, `cursor` | `edges`: `{at, relation, from, fromAt, fromId, to, toAt, toId, confidence, alias, depth}`, where `from` and `to` are the ends' qualified names (else names), `fromAt` and `toAt` their `path:start`, and `depth` is omitted for the first hop; `truncated`, `next` |
 | `code_outline` | `path` or `package`, `ref`, `max_tokens`, `cursor` | `files` (`{path, lang, package, parseError}`) and `symbols` (`{at, depth, kind, name, signature, exported, id}` in order, `depth` omitted at the top level); `truncated`, `next` |
 | `code_context` | `task` (required), `ref`, `max_tokens` (sent as `budget`), `cursor` | `hits` (as `code_search`'s results), `neighbors` (as `code_neighbors`' edges), `bodies` (`{at, id, text}`); `truncated`, `next` |
+| `code_impact` | `base`, `paths`, `relations` (`callers`, `references`, `implementations`; default all), `ref`, `max_tokens`, `cursor` | `base`, `files` (the changed files sent), `moreFiles`, `symbols`: `{at, depth, kind, name, signature, exported, id, deleted, callers, inChanged, more}` per changed symbol, `callers` as `code_neighbors`' edges; `unindexed`, `truncated`, `next` |
+
+`code_impact` sends the working directory's change to `graph/impact`
+(section 7.14). It diffs the repository holding the working directory with
+`gitprobe.DiffRanges` (`git diff -U0 -M <merge base>`: commits since the
+merge base and uncommitted edits of tracked files, code and Markdown files
+only, at most 100 files of at most 50 ranges each) against the merge base of
+HEAD with `base` (a branch, tag or commit), else with the default branch as
+the `changes` and `impact` context sources pick it (`origin/<default>`,
+else the local branch). `paths` (files or directories relative to the
+repository root, read literally) limit the diff before the 100-file cap. The
+body carries `files` (`{path, oldPath, ranges, deleted}`; a path the route
+would refuse is left out), the tool's view, `relations`, `limit` 5 (the
+callers listed per symbol; `more` counts the rest), `max_tokens` and
+`cursor`. A symbol the route reports `deleted` is kept only when its name is
+on a removed line of its file (by its path at the base): the route's base is
+the default branch as pushed, so a symbol added there after the merge base is
+not one the change deleted. Without a git repository, without a base, or
+with no changed file (under `paths`), the result is `{"note": "…", "base":
+"…", "files": 0, "symbols": []}` with no `status`, and the route is not
+called; `moreFiles` adds a `note` that only the first 100 files were
+checked. A `base` that names no commit, or a path that is absolute or
+leaves the repository, is a tool error.
 
 A route error is a tool error: 503 reads "the code index is unavailable
 right now: search and read the files directly (…)", a 404 for the routes

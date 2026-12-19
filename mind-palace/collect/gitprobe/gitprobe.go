@@ -734,12 +734,17 @@ const (
 // is its new path with its OldPath; a deleted file is Deleted with no
 // Ranges; a binary file is skipped. The removed lines' text is kept, at
 // most MaxRemovedLines per file of MaxRemovedLineBytes each. Untracked files are not in the diff.
+// paths, when given, limit the diff to those files and directories
+// (relative to the repository root, read literally: no glob or other
+// pathspec magic) before the cap; a file renamed from outside them is an
+// added file.
 // base is passed after --end-of-options, so it is never read as an option.
-func (p Probe) DiffRanges(ctx context.Context, base string) (files []ctxdata.FileRanges, more bool, err error) {
+func (p Probe) DiffRanges(ctx context.Context, base string, paths ...string) (files []ctxdata.FileRanges, more bool, err error) {
 	// The prefixes, the relative paths, the hunk context and the textconv
 	// drivers are pinned so no git configuration changes what is parsed.
-	out, err := p.run(ctx, "diff", "-U0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--no-textconv",
-		"--no-relative", "--src-prefix=a/", "--dst-prefix=b/", "-M", "--end-of-options", base, "--")
+	args := []string{"--literal-pathspecs", "diff", "-U0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--no-textconv",
+		"--no-relative", "--src-prefix=a/", "--dst-prefix=b/", "-M", "--end-of-options", base, "--"}
+	out, err := p.run(ctx, append(args, paths...)...)
 	if err != nil {
 		return nil, false, p.typedErr(ctx, err)
 	}

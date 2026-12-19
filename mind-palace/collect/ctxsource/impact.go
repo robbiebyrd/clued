@@ -79,7 +79,7 @@ func collectImpact(ctx context.Context, d Deps, o Options) (ctxdata.Value, error
 		}
 		return nil, err
 	}
-	_, short, mergeBase, _, ok, err := branchBase(ctx, d.Git)
+	short, mergeBase, ok, err := DiffBase(ctx, d.Git)
 	if err != nil {
 		return fail(err)
 	}
@@ -95,23 +95,8 @@ func collectImpact(ctx context.Context, d Deps, o Options) (ctxdata.Value, error
 		return fail(err)
 	}
 	imp := &ctxdata.Impact{Base: short, MoreFiles: more}
-	body := codeapi.ImpactBody{Limit: impactCallers, MaxTokens: impactTokens}
-	// byOldPath is each file under its path at the base, where the graph
-	// locates the symbols it deleted.
-	byOldPath := map[string]ctxdata.FileRanges{}
-	for _, f := range files {
-		// A path the route would refuse costs that path, not the request;
-		// an old path, the rename's deletions.
-		if !code.ValidPath(f.Path) {
-			continue
-		}
-		old := f.OldPath
-		if !code.ValidPath(old) {
-			old = ""
-		}
-		body.Files = append(body.Files, codeapi.ImpactFile{Path: f.Path, OldPath: old, Ranges: f.Ranges, Deleted: f.Deleted})
-		byOldPath[cmp.Or(old, f.Path)] = f
-	}
+	change := NewImpactChange(files)
+	body := codeapi.ImpactBody{Files: change.Files, Limit: impactCallers, MaxTokens: impactTokens}
 	imp.Files = len(body.Files)
 	if imp.Files == 0 {
 		return fresh(imp), nil
@@ -149,7 +134,7 @@ func collectImpact(ctx context.Context, d Deps, o Options) (ctxdata.Value, error
 	imp.Status, imp.View = res.Status, viewLine(res.View)
 	imp.Unindexed, imp.Truncated = res.Unindexed, res.Truncated
 	for _, it := range res.Items {
-		if it.Deleted && !removedHere(byOldPath, it.Symbol) {
+		if !change.Keep(it) {
 			continue
 		}
 		item := ctxdata.ImpactItem{
@@ -169,13 +154,62 @@ func collectImpact(ctx context.Context, d Deps, o Options) (ctxdata.Value, error
 	return fresh(imp), nil
 }
 
-// removedHere reports whether a symbol the graph says is deleted was
-// removed by the branch: its name is on a removed line of the file at its
-// location's path (its path at the base). A symbol of a file the diff does
-// not hold was not deleted by it.
-func removedHere(byOldPath map[string]ctxdata.FileRanges, s codeapi.SymbolLine) bool {
-	f, ok := byOldPath[locationPath(s.Location)]
-	return ok && f.Removed(s.Name)
+// DiffBase is the base the changes and impact sources compare the branch
+// with: the default branch's ref, short (origin/main), and the merge base
+// of HEAD with it, abbreviated. ok is false, with no error, when there is
+// no base: not a repository, a detached HEAD, no default branch, no ref
+// for it, or no common history with it. The code_impact tool
+// (session/sessionmcp) diffs against it too.
+func DiffBase(ctx context.Context, git *gitprobe.Probe) (short, mergeBase string, ok bool, err error) {
+	_, short, mergeBase, _, ok, err = branchBase(ctx, git)
+	return short, mergeBase, ok, err
+}
+
+// ImpactChange is a diff (gitprobe.DiffRanges) as graph/impact takes it:
+// the files of the request, and the removed lines the answer's deleted
+// symbols are checked against. The impact source and the code_impact tool
+// (session/sessionmcp) build their requests and filter their answers with
+// it.
+type ImpactChange struct {
+	// Files are the diff's files the route accepts: a path code.ValidPath
+	// refuses is left out (it costs that path, not the request), an old
+	// path it refuses is dropped (it costs the rename's deletions).
+	Files []codeapi.ImpactFile
+	// byOldPath is each file under its path at the base, where the graph
+	// locates the symbols it deleted.
+	byOldPath map[string]ctxdata.FileRanges
+}
+
+// NewImpactChange is the request's side of files.
+func NewImpactChange(files []ctxdata.FileRanges) ImpactChange {
+	c := ImpactChange{Files: []codeapi.ImpactFile{}, byOldPath: map[string]ctxdata.FileRanges{}}
+	for _, f := range files {
+		if !code.ValidPath(f.Path) {
+			continue
+		}
+		old := f.OldPath
+		if !code.ValidPath(old) {
+			old = ""
+		}
+		c.Files = append(c.Files, codeapi.ImpactFile{Path: f.Path, OldPath: old, Ranges: f.Ranges, Deleted: f.Deleted})
+		c.byOldPath[cmp.Or(old, f.Path)] = f
+	}
+	return c
+}
+
+// Keep reports whether an item of the answer is kept: every changed
+// symbol, and a symbol the graph says is deleted only when the diff
+// removed it, its name being on a removed line of the file at its
+// location's path (its path at the base). The graph's base is the default
+// branch as pushed, so a symbol it added after the merge base is missing
+// from the branch without the branch having deleted it; and a symbol of a
+// file the diff does not hold was not deleted by it.
+func (c ImpactChange) Keep(it codeapi.ImpactItem) bool {
+	if !it.Deleted {
+		return true
+	}
+	f, ok := c.byOldPath[locationPath(it.Symbol.Location)]
+	return ok && f.Removed(it.Symbol.Name)
 }
 
 // locationPath is the path of a location the graph wrote ("path",

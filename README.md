@@ -345,7 +345,7 @@ longest strings clipped.
 
 In remote mode, when the server indexes the project, the server also lists
 the code tools `code_search`, `code_symbol`, `code_neighbors`,
-`code_outline` and `code_context` ([Code graph](#code-graph)).
+`code_outline`, `code_context` and `code_impact` ([Code graph](#code-graph)).
 
 ### Session commands
 
@@ -621,6 +621,7 @@ with `path:line` locations, so an agent opens only the lines it needs:
 | `code_neighbors` | Callers, callees, references, implementations, a file's imports or a package's importers, up to three hops |
 | `code_outline` | The symbols of a file or package in order, without bodies |
 | `code_context` | For a task in plain words: the best matches, their callers and callees, and the bodies that fit a token budget |
+| `code_impact` | The symbols the working directory's change touches (against the default branch or a given base) with their callers outside the change |
 
 Each is capped in tokens like the session tools. Nobody sees another
 account's local edits, nothing is sent to a third party (no embeddings),

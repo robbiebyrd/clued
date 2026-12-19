@@ -1282,6 +1282,36 @@ func TestDiffRangesCapsFiles(t *testing.T) {
 	}
 }
 
+// paths limit the diff before the cap, by file or directory, literally.
+func TestDiffRangesLimitedToPaths(t *testing.T) {
+	dir, base := diffRepo(t)
+	for i := 0; i < MaxDiffFiles+5; i++ {
+		writeFile(t, dir, fmt.Sprintf("f%03d.go", i), "package a\n")
+	}
+	for _, d := range []string{"pkg/sub", "pkgx"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, dir, "pkg/x.go", "package pkg\n")
+	writeFile(t, dir, "pkg/sub/y.go", "package sub\n")
+	writeFile(t, dir, "pkgx/z.go", "package pkgx\n")
+	writeFile(t, dir, "a.go", "package a\n\nfunc A() {\n\tx := 1\n\treturn\n}\n\nfunc B() {\n\treturn\n}\n")
+	runGit(t, dir, "add", "-A")
+	commit(t, dir, "many")
+	files, more, err := Probe{Root: dir}.DiffRanges(context.Background(), base, "pkg", "a.go", "f*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, f := range files {
+		paths = append(paths, f.Path)
+	}
+	if fmt.Sprint(paths) != "[a.go pkg/sub/y.go pkg/x.go]" || more {
+		t.Fatalf("paths %v, more %v; want a.go and pkg's files only, no glob", paths, more)
+	}
+}
+
 func TestDiffRangesMergesPastTheRangeCap(t *testing.T) {
 	dir, _ := diffRepo(t)
 	var before, after strings.Builder
