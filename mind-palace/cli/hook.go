@@ -159,6 +159,7 @@ including when stop_hook_active is set (the guard already fired this turn).`,
 // hookInput is the part of any hook's JSON input the status review reads.
 type hookInput struct {
 	HookEventName string `json:"hook_event_name"`
+	SessionID     string `json:"session_id"`
 	Cwd           string `json:"cwd"`
 	// Source is why SessionStart fired: startup, resume, clear or compact.
 	Source string `json:"source"`

@@ -58,6 +58,9 @@ template's maxChars is held to at most 8000.`,
 			}
 			collector, closeAll := a.primeCollector(cmd.Context(), a.contextRoot(), o.Options)
 			defer closeAll()
+			// The session the template reads (--session, else
+			// CLAUDE_SESSION_ID) is the sources' current session.
+			collector.SessionID = func() string { return parsed["session"] }
 			o.Vars, o.DefaultMaxChars = parsed, defaultPrimeChars
 			var res ctxtmpl.Result
 			tpl, err := collector.Lookup(args[0])

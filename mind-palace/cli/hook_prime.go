@@ -65,6 +65,8 @@ exits 0.`,
 			opts := prime.Options{Compact: in.Source == "compact"}
 			collector, closeAll := a.primeCollector(ctx, dir, opts)
 			defer closeAll()
+			// The hook input names the session that is starting.
+			collector.SessionID = currentSession(in.SessionID)
 			// Each store lookup gets a third of the budget, so a store that
 			// is down leaves time for the sections after SESSION and MEMORY.
 			// A clued server gets the remote bound when the budget allows it.

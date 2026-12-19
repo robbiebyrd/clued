@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"text/template"
 	"time"
@@ -112,6 +113,14 @@ func funcMap(now func() time.Time, section func(string) string, bounded bool) te
 		}
 		return t.Format("Jan 2 15:04")
 	}
+	// date is the day of a time in the render's time zone, "Jan 2".
+	m["date"] = func(t time.Time) string {
+		if t.IsZero() {
+			return ""
+		}
+		return t.In(now().Location()).Format("Jan 2")
+	}
+	m["human"] = humanCount
 	m["rfc3339"] = func(t time.Time) string {
 		if t.IsZero() {
 			return ""
@@ -464,6 +473,35 @@ func humanAge(d time.Duration) string {
 	default:
 		return fmt.Sprintf("%dd", int(d/(24*time.Hour)))
 	}
+}
+
+// humanCount is a count as a person reads it: 950, 200k, 1M, 1.5M, with at
+// most one decimal and none when it is .0. Any integer type is accepted.
+func humanCount(n any) (string, error) {
+	var v int64
+	switch x := n.(type) {
+	case int:
+		v = int64(x)
+	case int32:
+		v = int64(x)
+	case int64:
+		v = x
+	default:
+		return "", fmt.Errorf("human: %T is not an integer", n)
+	}
+	unit := func(div float64, suffix string) string {
+		s := strconv.FormatFloat(float64(v)/div, 'f', 1, 64)
+		return strings.TrimSuffix(s, ".0") + suffix
+	}
+	switch a := max(v, -v); {
+	case a >= 1_000_000_000:
+		return unit(1e9, "B"), nil
+	case a >= 1_000_000:
+		return unit(1e6, "M"), nil
+	case a >= 1_000:
+		return unit(1e3, "k"), nil
+	}
+	return strconv.FormatInt(v, 10), nil
 }
 
 // Render fills the template. data is keyed by field ("Git"); a field the body
