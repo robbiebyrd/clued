@@ -550,6 +550,26 @@ func TestBudgetTakesTheNewestSessionOfCwdAndLocalMidnight(t *testing.T) {
 		t.Errorf("today = %d tokens, priced %v, unpriced %v; want only m1", b.TodayTokens, b.TodayPriced, b.Unpriced)
 	}
 
+	if b.ContextFrom != "status-line" || b.ContextTokens != 74000 || b.HasSessionCost {
+		t.Errorf("a-new = from %q, %d tokens, session cost %v; want the sample's 37%% of 200k and no cost (m1 is unpriced)", b.ContextFrom, b.ContextTokens, b.HasSessionCost)
+	}
+	// A session without samples (a VSCode session): the context of its
+	// newest request, the size of a-new's sample of the same model, the
+	// cost of its usage.
+	if err := st.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "vs", Seq: 0, AccountID: testAccount, Line: map[string]any{
+		"type": "assistant", "timestamp": clock.Add(-time.Minute).UTC().Format(time.RFC3339),
+		"message": map[string]any{"id": "v1", "model": "claude-opus-5-5", "role": "assistant", "usage": map[string]any{"input_tokens": 1000.0, "cache_read_input_tokens": 49000.0}},
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := enrich.Pass(ctx, st, []session.Enricher{enrichers.Usage}, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+		t.Fatal(err)
+	}
+	if b, err = src.Budget(ctx, "/work/alpha", "vs"); err != nil || b.ContextFrom != "transcript" || b.ContextTokens != 50000 || b.ContextPct != 25 || b.ContextSize != 200000 ||
+		b.Model != "claude-opus-5-5" || !b.HasSessionCost || b.SessionCostFrom != "usage" || b.SessionCostUSD == 0 {
+		t.Errorf("vs = %+v, %v; want 25%% of 200k from the transcript and the usage's cost", b, err)
+	}
+
 	if b, err = src.Budget(ctx, "/work/alpha", "a-old"); err != nil || b.ContextPct != 50 {
 		t.Errorf("a-old = %+v, %v", b, err)
 	}

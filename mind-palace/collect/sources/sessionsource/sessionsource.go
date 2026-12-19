@@ -126,9 +126,10 @@ func (s *Source) Budget(ctx context.Context, cwd, sessionID string) (ctxdata.Bud
 		return ctxdata.Budget{}, err
 	}
 	return ctxdata.Budget{
-		Model: r.Model, ContextPct: r.ContextPct, ContextSize: r.ContextSize, HasContext: r.HasContext, ContextAt: r.ContextAt,
+		Model: r.Model, ContextPct: r.ContextPct, ContextSize: r.ContextSize, ContextTokens: r.ContextTokens,
+		HasContext: r.HasContext, ContextAt: r.ContextAt, ContextFrom: r.ContextFrom,
 		FiveHour: window(r.FiveHour), SevenDay: window(r.SevenDay), LimitsAt: r.LimitsAt,
-		SessionCostUSD: r.SessionCostUSD, HasSessionCost: r.HasSessionCost,
+		SessionCostUSD: r.SessionCostUSD, HasSessionCost: r.HasSessionCost, SessionCostFrom: r.SessionCostFrom,
 		TodayCostUSD: r.TodayCostUSD, TodayPriced: r.TodayPriced, TodayTokens: r.TodayTokens, Unpriced: r.Unpriced,
 	}, nil
 }
