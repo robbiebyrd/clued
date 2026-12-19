@@ -59,6 +59,12 @@ func TestMarkStale(t *testing.T) {
 			stale: true, reason: "HEAD moved (checkout)"},
 		{name: "commit after", run: run("passed", 0), moves: []gitprobe.HeadMove{
 			{At: at(4), Action: "commit (amend)"}, {At: at(3), Action: "commit"}, {At: at(2), Action: "commit (initial)"}}},
+		{name: "a changed plan or story document", run: run("passed", 0), mtimes: map[string]time.Time{
+			"docs/stories/0001-abc-feat-x.md": at(3), "docs/plans/archive/0002-def-impl-y.md": at(4)}},
+		{name: "a changed Markdown file that is no document", run: run("passed", 0), mtimes: map[string]time.Time{"docs/notes.md": at(3)},
+			stale: true, reason: "1 file edited since", count: 1, names: []string{"notes.md"}},
+		{name: "merge commit after", run: run("passed", 0), moves: []gitprobe.HeadMove{{At: at(2), Action: "commit (merge)"}},
+			stale: true, reason: "HEAD moved (merge)"},
 		{name: "checkout before", run: run("passed", 0), moves: []gitprobe.HeadMove{{At: at(-2), Action: "reset"}}},
 		{name: "newest non-commit move names the reason", run: run("passed", 0), moves: []gitprobe.HeadMove{
 			{At: at(6), Action: "commit"}, {At: at(5), Action: "pull"}, {At: at(2), Action: "checkout"}},

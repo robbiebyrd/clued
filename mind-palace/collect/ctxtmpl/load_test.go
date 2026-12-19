@@ -22,7 +22,7 @@ func write(t *testing.T, dir, name, content string) {
 }
 
 func TestBuiltIns(t *testing.T) {
-	for name, max := range map[string]int{"git-brief": 1500, "review-brief": 6000, "verify": 1500, "work": 2500} {
+	for name, max := range map[string]int{"git-brief": 1500, "review-brief": 6000, "verify": 3000, "work": 2500} {
 		tp, err := Loader{}.Load(name)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)

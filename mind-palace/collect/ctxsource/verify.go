@@ -126,6 +126,20 @@ func isCommit(action string) bool {
 	return action == "commit" || action == "commit (amend)" || action == "commit (initial)"
 }
 
+// docGlobs are the plan and story documents, whose changes never make a
+// check stale.
+var docGlobs = append(slices.Clone(planGlob), storyGlob...)
+
+// moveName is how a stale reason names a reflog action: a commit the
+// reflog qualifies ("commit (merge)", "commit (cherry-pick)") by its
+// qualifier, anything else as it is.
+func moveName(action string) string {
+	if q, ok := strings.CutPrefix(action, "commit ("); ok {
+		return strings.TrimSuffix(q, ")")
+	}
+	return action
+}
+
 // markStale marks each run stale when, after it ran, a captured edit was
 // made, a changed file was modified (mtimes, by path) or HEAD moved by
 // anything but a commit (moves, newest first). A run's status is kept: a
@@ -143,6 +157,11 @@ func markStale(runs []ctxdata.CheckRun, edits []ctxdata.Edit, mtimes map[string]
 		changes = append(changes, change{filepath.Base(filepath.FromSlash(e.File)), e.At})
 	}
 	for p, at := range mtimes {
+		// A plan or story document changes with every status or checkbox
+		// the mind-palace tools set; it is no code a check ran over.
+		if _, doc := docFile(p, docGlobs); doc {
+			continue
+		}
 		changes = append(changes, change{filepath.Base(filepath.FromSlash(p)), at})
 	}
 	// Newest first; equal times by name, so the listing does not follow
@@ -174,7 +193,7 @@ func markStale(runs []ctxdata.CheckRun, edits []ctxdata.Edit, mtimes map[string]
 		var reasons []string
 		for _, m := range moves {
 			if m.At.After(r.At) && !isCommit(m.Action) {
-				reasons = append(reasons, "HEAD moved ("+m.Action+")")
+				reasons = append(reasons, "HEAD moved ("+moveName(m.Action)+")")
 				break
 			}
 		}
