@@ -75,6 +75,7 @@ func New(d Deps, o Options) Registry {
 		verifySource(d, o),
 		budgetSource(d, o),
 		peersSource(d, o),
+		impactSource(d, o),
 	}
 }
 

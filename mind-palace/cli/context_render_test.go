@@ -315,6 +315,28 @@ func TestContextConfigPathIsMadeAbsolute(t *testing.T) {
 	}
 }
 
+// The impact source's graph is wired in remote mode only.
+func TestContextCollectorWiresTheGraphInRemoteMode(t *testing.T) {
+	t.Setenv("CLUED_SERVER_URL", "")
+	t.Setenv("CLUED_SERVER_TOKEN", "")
+	app := New()
+	app.sess.configPath = filepath.Join(t.TempDir(), "clued.json")
+	c, closeAll := app.primeCollector(context.Background(), t.TempDir(), prime.Options{NoStore: true, NoDocs: true})
+	closeAll()
+	if c.Graph != nil {
+		t.Errorf("local mode Graph = %v, want nil", c.Graph)
+	}
+	t.Setenv("CLUED_SERVER_URL", "https://clued.example")
+	t.Setenv("CLUED_SERVER_TOKEN", "t")
+	app = New()
+	app.sess.configPath = filepath.Join(t.TempDir(), "clued.json")
+	c, closeAll = app.primeCollector(context.Background(), t.TempDir(), prime.Options{NoStore: true, NoDocs: true})
+	closeAll()
+	if c.Graph == nil {
+		t.Error("remote mode Graph = nil")
+	}
+}
+
 // TestContextRenderWorkSeesEveryStoryAndPlanChange pins that stories and
 // plans are read on every render: a file added, edited, moved out of an
 // active status or removed shows on the next one.

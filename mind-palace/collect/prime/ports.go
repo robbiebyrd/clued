@@ -45,3 +45,7 @@ type PeerSource = ctxsource.PeerSource
 // PeerSet is what a PeerSource found: the other agents, the current
 // session's own edited paths and the session taken as the current one.
 type PeerSet = ctxsource.PeerSet
+
+// ImpactSource asks the code graph about the branch's changed line ranges,
+// for the impact source; *remotecode.Store implements it.
+type ImpactSource = ctxsource.ImpactSource

@@ -72,6 +72,10 @@ type Collector struct {
 	// Peers finds the other agents working in the repository, for the
 	// peers source; nil switches it off. The prime report does not use it.
 	Peers PeerSource
+
+	// Graph is the clued server's code graph the impact source asks (remote
+	// mode); nil switches it off. The prime report does not use it.
+	Graph ImpactSource
 	// SessionID is the current session the sources read
 	// (ctxsource.Deps.SessionID): CLAUDE_SESSION_ID when set, else the
 	// hook input's session id; nil or "" lets each source take the newest
@@ -513,6 +517,7 @@ func (c *Collector) registry(o Options) ctxsource.Registry {
 		Checks:            c.Checks,
 		Budget:            c.Limits,
 		Peers:             c.Peers,
+		Graph:             c.Graph,
 		SessionID:         c.SessionID,
 	}
 	if c.Server != nil {

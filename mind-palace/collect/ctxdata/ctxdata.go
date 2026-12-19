@@ -241,6 +241,65 @@ type LimitWindow struct {
 	ResetsAt time.Time
 }
 
+// FileRanges is one file the working tree changed against a base commit
+// (gitprobe.DiffRanges). Path is its path now, relative to the repository's
+// top level; OldPath the path at the base when the file was renamed ("" when
+// not). Ranges are the changed lines of its new content, [start, end],
+// 1-based and inclusive, in order; a pure deletion is the one line it
+// happened at. OldRanges are the removed lines of the base's version, in the
+// same form. A deleted file is Deleted, with no Ranges.
+type FileRanges struct {
+	Path, OldPath string
+	Ranges        [][2]int
+	OldRanges     [][2]int
+	Deleted       bool
+}
+
+// Impact is the symbols the branch changed against its base, with the
+// callers each has outside the changed files, as the code graph answers
+// for the current session's view (graph/impact). Base is the base, short
+// ("origin/main"); View says what the answer reads ("session 398e2f1b",
+// "branch feat/x", "the default branch"), and Note a fallback the reader
+// must know about (the graph did not know the session). Status is the
+// index's ("ready", "indexing", "empty"). Files counts the changed code and
+// document files the graph was asked about; MoreFiles says the branch
+// changed others, left out. Items are the changed symbols, exported first,
+// then by their callers outside the change, most first; Contained counts
+// those of them with no caller outside the changed files. Unindexed are
+// the paths the view has no file for; Truncated says the answer was cut
+// (the token or symbol cap). No change against the base is a fresh value
+// with Files 0.
+type Impact struct {
+	Meta
+	Base, View, Note string
+	Status           string
+	Files            int
+	MoreFiles        bool
+	Items            []ImpactItem
+	Contained        int
+	Unindexed        []string
+	Truncated        bool
+}
+
+// ImpactItem is one changed symbol: its kind, name and span (path:start-end),
+// whether it is exported, and its callers outside the changed files (at most
+// the request's limit; More counts the others). InChanged counts its
+// callers inside the changed files, which are not listed.
+type ImpactItem struct {
+	Kind, Name, Location string
+	Exported             bool
+	Callers              []ImpactCaller
+	InChanged, More      int
+}
+
+// ImpactCaller is one symbol that depends on a changed one: Relation is the
+// graph's ("callers", "references" or "implementations"), Name the
+// caller's qualified name (its name when it has none) and Location the line
+// of the reference (path:line).
+type ImpactCaller struct {
+	Relation, Name, Location string
+}
+
 // Edit is one captured file edit: the file's base name and when it was
 // made.
 type Edit struct {

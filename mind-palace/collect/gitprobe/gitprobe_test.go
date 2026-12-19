@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -1149,5 +1150,214 @@ func TestTopLevel(t *testing.T) {
 	}
 	if _, err := (Probe{Root: t.TempDir()}).TopLevel(context.Background()); !errors.Is(err, ErrNotRepo) {
 		t.Fatalf("outside a repository err = %v, want ErrNotRepo", err)
+	}
+}
+
+// diffRepo is a repository whose main holds the files the DiffRanges tests
+// change, and whose HEAD is checked out on a branch "feat" from it; it
+// returns the directory and main's sha.
+func diffRepo(t *testing.T) (string, string) {
+	t.Helper()
+	dir := newRepo(t)
+	writeFile(t, dir, "a.go", "package a\n\nfunc A() {\n\treturn\n}\n\nfunc B() {\n\treturn\n}\n")
+	writeFile(t, dir, "old.go", "package a\n\nfunc Old() {}\n\nfunc Keep() {}\n")
+	writeFile(t, dir, "gone.go", "package a\n\nfunc Gone() {}\n")
+	writeFile(t, dir, "has space.go", "package a\n\nfunc S() {}\n")
+	writeFile(t, dir, "dash.go", "package a\n\n-- a/evil\n+++ b/evil\n")
+	writeFile(t, dir, "notes.txt", "one\n")
+	runGit(t, dir, "add", ".")
+	commit(t, dir, "base files")
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "checkout", "-q", "-b", "feat")
+	return dir, strings.TrimSpace(string(out))
+}
+
+func rangesByPath(t *testing.T, files []ctxdata.FileRanges) map[string]ctxdata.FileRanges {
+	t.Helper()
+	m := map[string]ctxdata.FileRanges{}
+	for _, f := range files {
+		if _, dup := m[f.Path]; dup {
+			t.Fatalf("path %q listed twice: %+v", f.Path, files)
+		}
+		m[f.Path] = f
+	}
+	return m
+}
+
+func TestDiffRanges(t *testing.T) {
+	dir, base := diffRepo(t)
+	ctx := context.Background()
+	p := Probe{Root: dir}
+
+	// Committed on the branch: an added line inside A, a pure deletion in
+	// B, a rename with an edit, a deleted file, a path with a space, a
+	// removed line that reads like a patch header, a binary file with a code
+	// name, a new Markdown document and a text file.
+	writeFile(t, dir, "a.go", "package a\n\nfunc A() {\n\tx := 1\n\treturn\n}\n\nfunc B() {\n}\n")
+	runGit(t, dir, "mv", "old.go", "new.go")
+	writeFile(t, dir, "new.go", "package a\n\nfunc Old() { _ = 1 }\n\nfunc Keep() {}\n")
+	runGit(t, dir, "rm", "-q", "gone.go")
+	writeFile(t, dir, "has space.go", "package a\n\nfunc S() { _ = 2 }\n")
+	writeFile(t, dir, "dash.go", "package a\n\n+++ b/evil\n")
+	if err := os.WriteFile(filepath.Join(dir, "blob.go"), []byte{0, 1, 2, 0, 255, 0}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, dir, "doc.md", "# Title\n\ntext\n")
+	writeFile(t, dir, "notes.txt", "one\ntwo\n")
+	runGit(t, dir, "add", "-A")
+	commit(t, dir, "branch work")
+	// Uncommitted, after the commit: another edit of a.go.
+	writeFile(t, dir, "a.go", "package a\n\nfunc A() {\n\tx := 1\n\treturn\n}\n\nfunc B() {\n}\n\nfunc C() {}\n")
+
+	files, more, err := p.DiffRanges(ctx, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if more {
+		t.Error("more = true for a handful of files")
+	}
+	got := rangesByPath(t, files)
+	want := map[string]ctxdata.FileRanges{
+		// +1 line at 4 (committed), line 9 "\treturn" removed (at 8), lines
+		// 10-11 added (uncommitted).
+		"a.go":         {Path: "a.go", Ranges: [][2]int{{4, 4}, {8, 8}, {10, 11}}, OldRanges: [][2]int{{8, 8}}},
+		"new.go":       {Path: "new.go", OldPath: "old.go", Ranges: [][2]int{{3, 3}}, OldRanges: [][2]int{{3, 3}}},
+		"gone.go":      {Path: "gone.go", Deleted: true, OldRanges: [][2]int{{1, 3}}},
+		"has space.go": {Path: "has space.go", Ranges: [][2]int{{3, 3}}, OldRanges: [][2]int{{3, 3}}},
+		"dash.go":      {Path: "dash.go", Ranges: [][2]int{{2, 2}}, OldRanges: [][2]int{{3, 3}}},
+		"doc.md":       {Path: "doc.md", Ranges: [][2]int{{1, 3}}},
+	}
+	if len(got) != len(want) {
+		t.Errorf("files = %+v, want %d of them (no blob.go, no notes.txt)", files, len(want))
+	}
+	for path, w := range want {
+		g, ok := got[path]
+		if !ok {
+			t.Errorf("%s missing from %+v", path, files)
+			continue
+		}
+		if fmt.Sprint(g) != fmt.Sprint(w) {
+			t.Errorf("%s = %+v, want %+v", path, g, w)
+		}
+	}
+	if _, ok := got["old.go"]; ok {
+		t.Error("the rename's old path is listed")
+	}
+
+	// HEAD at the base with a clean tree: nothing.
+	runGit(t, dir, "checkout", "-q", "--", "a.go")
+	runGit(t, dir, "checkout", "-q", "main")
+	files, more, err = p.DiffRanges(ctx, base)
+	if err != nil || files == nil || len(files) != 0 || more {
+		t.Fatalf("at the base = %#v, %v, %v; want an empty list", files, more, err)
+	}
+
+	if _, _, err := (Probe{Root: t.TempDir()}).DiffRanges(ctx, base); !errors.Is(err, ErrNotRepo) {
+		t.Fatalf("outside a repository err = %v, want ErrNotRepo", err)
+	}
+}
+
+func TestDiffRangesCapsFiles(t *testing.T) {
+	dir, base := diffRepo(t)
+	for i := 0; i < MaxDiffFiles+5; i++ {
+		writeFile(t, dir, fmt.Sprintf("f%03d.go", i), "package a\n")
+	}
+	runGit(t, dir, "add", "-A")
+	commit(t, dir, "many")
+	files, more, err := Probe{Root: dir}.DiffRanges(context.Background(), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != MaxDiffFiles || !more || files[0].Path != "f000.go" {
+		t.Fatalf("%d files (first %q), more %v; want %d, the first in git's order, and more", len(files), files[0].Path, more, MaxDiffFiles)
+	}
+}
+
+func TestDiffRangesMergesPastTheRangeCap(t *testing.T) {
+	dir, _ := diffRepo(t)
+	var before, after strings.Builder
+	for i := 0; i < 2*MaxDiffRanges+10; i++ {
+		fmt.Fprintf(&before, "// line %d\n", i)
+		if i%2 == 0 {
+			fmt.Fprintf(&after, "// changed %d\n", i)
+		} else {
+			fmt.Fprintf(&after, "// line %d\n", i)
+		}
+	}
+	writeFile(t, dir, "many.go", before.String())
+	runGit(t, dir, "add", "-A")
+	commit(t, dir, "many")
+	base2 := strings.TrimSpace(gitOut(t, dir, "rev-parse", "HEAD"))
+	writeFile(t, dir, "many.go", after.String())
+	files, _, err := Probe{Root: dir}.DiffRanges(context.Background(), base2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 || len(files[0].Ranges) != MaxDiffRanges || len(files[0].OldRanges) != MaxDiffRanges {
+		t.Fatalf("files = %+v; want one with %d ranges", files, MaxDiffRanges)
+	}
+	rs := files[0].Ranges
+	if rs[0][0] != 1 || rs[len(rs)-1][1] != 2*MaxDiffRanges+9 {
+		t.Errorf("merged ranges %v do not cover every change (1 to %d)", rs, 2*MaxDiffRanges+9)
+	}
+}
+
+func gitOut(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
+	if err != nil {
+		t.Fatalf("git %v: %v", args, err)
+	}
+	return string(out)
+}
+
+func TestDiffRangesBaseIsNotAnOption(t *testing.T) {
+	r := &recordingRunner{}
+	if _, _, err := (Probe{Runner: r}).DiffRanges(context.Background(), "--output=/tmp/x"); err != nil {
+		t.Fatal(err)
+	}
+	args := r.calls[0]
+	end := slices.Index(args, "--end-of-options")
+	if end < 0 || end+2 >= len(args) || args[end+1] != "--output=/tmp/x" || args[end+2] != "--" {
+		t.Fatalf("args = %q: the base must follow --end-of-options", args)
+	}
+}
+
+func TestParseDiffRangesQuotedAndHeaderOnlyPaths(t *testing.T) {
+	out := "diff --git \"a/tab\\tq.go\" \"b/tab\\tq.go\"\nnew file mode 100644\nindex 0000000..8ba3a16\n--- /dev/null\n+++ \"b/tab\\tq.go\"\n@@ -0,0 +1 @@\n+n\n" +
+		"diff --git a/caf\u00e9.go b/caf\u00e9.go\nold mode 100644\nnew mode 100755\n" +
+		"diff --git a/empty.go b/empty.go\ndeleted file mode 100644\nindex e69de29..0000000\n" +
+		"diff --git \"a/na\\303\\257ve.go\" \"b/na\\303\\257ve.go\"\nindex 1..2 100644\n--- \"a/na\\303\\257ve.go\"\n+++ \"b/na\\303\\257ve.go\"\n@@ -2 +2 @@\n-x\n+y\n"
+	files, err := parseDiffRanges(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, f := range files {
+		paths = append(paths, fmt.Sprintf("%s:%v:%v", f.Path, f.Ranges, f.Deleted))
+	}
+	want := []string{"tab\tq.go:[[1 1]]:false", "café.go:[]:false", "empty.go:[]:true", "naïve.go:[[2 2]]:false"}
+	if fmt.Sprint(paths) != fmt.Sprint(want) {
+		t.Fatalf("paths = %q, want %q", paths, want)
+	}
+}
+
+func TestCapRanges(t *testing.T) {
+	for _, c := range []struct {
+		in    [][2]int
+		limit int
+		want  string
+	}{
+		{nil, 3, "[]"},
+		{[][2]int{{5, 6}, {1, 2}, {3, 3}, {10, 12}, {11, 13}}, 5, "[[1 3] [5 6] [10 13]]"},
+		{[][2]int{{1, 1}, {4, 4}, {6, 6}, {20, 20}}, 2, "[[1 6] [20 20]]"},
+		{[][2]int{{1, 1}, {3, 3}, {5, 5}}, 1, "[[1 5]]"},
+	} {
+		if got := fmt.Sprint(capRanges(c.in, c.limit)); got != c.want {
+			t.Errorf("capRanges(%v, %d) = %s, want %s", c.in, c.limit, got, c.want)
+		}
 	}
 }

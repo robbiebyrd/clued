@@ -5,20 +5,24 @@
 //
 // The text probes return exactly one plain-text answer and never an error:
 // failures map to the sentinels of package collect or to "". The typed
-// probes (Commits, CommitsBetween, MergeBase, NumStat, Changed,
+// probes (Commits, CommitsBetween, MergeBase, NumStat, DiffRanges, Changed,
 // DiffStatAgainst, HeadMovesSince, TopLevel) return their failures as errors.
 package gitprobe
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/codeparse"
 	"github.com/robbiebyrd/clued/mind-palace/collect"
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
 	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
@@ -703,4 +707,259 @@ func symbolicRefAllowed(rest []string) bool {
 		}
 	}
 	return refs <= 1
+}
+
+// Limits of DiffRanges, the graph/impact route's (server/codeapi
+// MaxImpactFiles and MaxImpactRanges).
+const (
+	// MaxDiffFiles bounds the files DiffRanges returns.
+	MaxDiffFiles = 100
+	// MaxDiffRanges bounds the ranges of one file: past it the ranges
+	// closest to each other are merged.
+	MaxDiffRanges = 50
+)
+
+// DiffRanges is the files the working tree changed against base (a commit,
+// the merge base), tracked uncommitted edits included, with the changed
+// line ranges of each (`diff -U0 -M <base>`): code files (a codeparse
+// language) and documents (Markdown) only, in git's order, at most
+// MaxDiffFiles of them; more reports that others were left out. A rename
+// is its new path with its OldPath; a deleted file is Deleted with no
+// Ranges; a binary file is skipped. Untracked files are not in the diff.
+// base is passed after --end-of-options, so it is never read as an option.
+func (p Probe) DiffRanges(ctx context.Context, base string) (files []ctxdata.FileRanges, more bool, err error) {
+	// The prefixes, the relative paths, the hunk context and the textconv
+	// drivers are pinned so no git configuration changes what is parsed.
+	out, err := p.run(ctx, "diff", "-U0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--no-textconv",
+		"--no-relative", "--src-prefix=a/", "--dst-prefix=b/", "-M", "--end-of-options", base, "--")
+	if err != nil {
+		return nil, false, p.typedErr(ctx, err)
+	}
+	all, err := parseDiffRanges(out)
+	if err != nil {
+		return nil, false, err
+	}
+	files = []ctxdata.FileRanges{}
+	for _, f := range all {
+		if f.binary || f.Path == "" || codeparse.Detect(f.Path, nil, nil).Lang == "" {
+			continue
+		}
+		if len(files) == MaxDiffFiles {
+			return files, true, nil
+		}
+		f.Ranges = capRanges(f.Ranges, MaxDiffRanges)
+		f.OldRanges = capRanges(f.OldRanges, MaxDiffRanges)
+		files = append(files, f.FileRanges)
+	}
+	return files, false, nil
+}
+
+// diffFile is one file of a patch as parseDiffRanges reads it.
+type diffFile struct {
+	ctxdata.FileRanges
+	binary bool
+	// header is the path the diff --git line names (both sides equal),
+	// minus the path of --- and plus that of +++.
+	header, minus, plus string
+	renamed             bool
+}
+
+// hunkHeader reads "@@ -a[,b] +c[,d] @@".
+var hunkHeader = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
+
+// parseDiffRanges reads a patch printed by DiffRanges' diff: one file per
+// "diff --git" line, its paths from the ---, +++ and rename lines (C-quoted
+// by git when they hold special characters) and its ranges from the hunk
+// headers. Each hunk's lines are skipped by its counts, so no content line
+// is read as a header.
+func parseDiffRanges(out string) ([]diffFile, error) {
+	var files []diffFile
+	var cur *diffFile
+	flush := func() {
+		if cur == nil {
+			return
+		}
+		f := *cur
+		switch {
+		case f.renamed:
+			// Path and OldPath come from the rename lines.
+		case f.Deleted:
+			f.Path = cmp.Or(f.minus, f.header)
+		default:
+			f.Path = cmp.Or(f.plus, f.header)
+		}
+		files = append(files, f)
+		cur = nil
+	}
+	oldLeft, newLeft := 0, 0
+	for line := range strings.SplitSeq(out, "\n") {
+		if oldLeft > 0 || newLeft > 0 {
+			switch {
+			case strings.HasPrefix(line, "-"):
+				oldLeft--
+				continue
+			case strings.HasPrefix(line, "+"):
+				newLeft--
+				continue
+			case strings.HasPrefix(line, " "):
+				oldLeft--
+				newLeft--
+				continue
+			case strings.HasPrefix(line, `\`):
+				continue
+			}
+			// A hunk shorter than its header said: read on as headers.
+			oldLeft, newLeft = 0, 0
+		}
+		switch {
+		case strings.HasPrefix(line, "diff --git "):
+			flush()
+			cur = &diffFile{header: headerPath(strings.TrimPrefix(line, "diff --git "))}
+		case cur == nil:
+			// "* Unmerged path …" and anything else outside a file.
+		case strings.HasPrefix(line, "@@ "):
+			m := hunkHeader.FindStringSubmatch(line)
+			if m == nil {
+				return nil, fmt.Errorf("git diff: unexpected hunk header %q", line)
+			}
+			a, b, c, d := atoiOr(m[1], 0), atoiOr(m[2], 1), atoiOr(m[3], 0), atoiOr(m[4], 1)
+			if b > 0 {
+				cur.OldRanges = append(cur.OldRanges, [2]int{a, a + b - 1})
+			}
+			if d > 0 {
+				cur.Ranges = append(cur.Ranges, [2]int{c, c + d - 1})
+			} else if !cur.Deleted {
+				// Lines went after line c: the change is at c.
+				at := max(c, 1)
+				cur.Ranges = append(cur.Ranges, [2]int{at, at})
+			}
+			oldLeft, newLeft = b, d
+		case strings.HasPrefix(line, "deleted file mode "):
+			cur.Deleted = true
+		case strings.HasPrefix(line, "rename from "):
+			cur.OldPath, cur.renamed = unquotePath(strings.TrimPrefix(line, "rename from ")), true
+		case strings.HasPrefix(line, "rename to "):
+			cur.Path, cur.renamed = unquotePath(strings.TrimPrefix(line, "rename to ")), true
+		case strings.HasPrefix(line, "--- "):
+			if p := strings.TrimPrefix(line, "--- "); p != "/dev/null" {
+				cur.minus = strings.TrimPrefix(unquotePath(p), "a/")
+			}
+		case strings.HasPrefix(line, "+++ "):
+			if p := strings.TrimPrefix(line, "+++ "); p == "/dev/null" {
+				cur.Deleted = true
+			} else {
+				cur.plus = strings.TrimPrefix(unquotePath(p), "b/")
+			}
+		case strings.HasPrefix(line, "Binary files "), line == "GIT binary patch":
+			cur.binary = true
+		}
+	}
+	flush()
+	// A deleted file's ranges are its old lines only.
+	for i := range files {
+		if files[i].Deleted {
+			files[i].Ranges = nil
+		}
+	}
+	return files, nil
+}
+
+func atoiOr(s string, def int) int {
+	if s == "" {
+		return def
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return def
+	}
+	return n
+}
+
+// unquotePath reads a path as git prints it in a patch: C-quoted when it
+// holds special characters, else as it is, with the tab git appends to a
+// name that holds a space.
+func unquotePath(s string) string {
+	if strings.HasPrefix(s, `"`) {
+		if u, err := strconv.Unquote(s); err == nil {
+			return u
+		}
+		return s
+	}
+	return strings.TrimSuffix(s, "\t")
+}
+
+// headerPath is the path of a "diff --git a/X b/X" line when both sides
+// name the same path (a mode change, an empty file added or deleted, which
+// print no --- and +++ lines); "" otherwise.
+func headerPath(s string) string {
+	var a, b string
+	if strings.HasPrefix(s, `"`) {
+		q, err := strconv.QuotedPrefix(s)
+		if err != nil {
+			return ""
+		}
+		a, b = unquotePath(q), strings.TrimPrefix(s[len(q):], " ")
+		b = unquotePath(b)
+	} else {
+		// Unquoted, the two sides have the same length when they name the
+		// same path: "a/X b/X".
+		if len(s)%2 == 0 {
+			return ""
+		}
+		half := len(s) / 2
+		a, b = s[:half], s[half+1:]
+		if s[half] != ' ' {
+			return ""
+		}
+	}
+	x, okA := strings.CutPrefix(a, "a/")
+	y, okB := strings.CutPrefix(b, "b/")
+	if !okA || !okB || x != y {
+		return ""
+	}
+	return x
+}
+
+// capRanges sorts ranges, merges those that overlap or touch, and, while
+// more than limit remain, merges the two closest to each other.
+func capRanges(rs [][2]int, limit int) [][2]int {
+	if len(rs) == 0 {
+		return nil
+	}
+	rs = slices.Clone(rs)
+	slices.SortFunc(rs, func(a, b [2]int) int { return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1])) })
+	merged := rs[:1]
+	for _, r := range rs[1:] {
+		last := &merged[len(merged)-1]
+		if r[0] <= last[1]+1 {
+			last[1] = max(last[1], r[1])
+			continue
+		}
+		merged = append(merged, r)
+	}
+	if len(merged) <= limit {
+		return merged
+	}
+	// Close the smallest gaps: the n-limit of them, smallest first, ties
+	// to the earlier gap.
+	gaps := make([]int, len(merged)-1)
+	for i := range gaps {
+		gaps[i] = i
+	}
+	slices.SortStableFunc(gaps, func(i, j int) int {
+		return cmp.Compare(merged[i+1][0]-merged[i][1], merged[j+1][0]-merged[j][1])
+	})
+	closed := make([]bool, len(merged)-1)
+	for _, g := range gaps[:len(merged)-limit] {
+		closed[g] = true
+	}
+	out := [][2]int{merged[0]}
+	for i, r := range merged[1:] {
+		if closed[i] {
+			out[len(out)-1][1] = r[1]
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
 }

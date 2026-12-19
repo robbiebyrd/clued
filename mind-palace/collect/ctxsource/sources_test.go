@@ -408,6 +408,7 @@ func TestDisabled(t *testing.T) {
 		{"NoStore budget", Deps{Budget: &fakeBudget{}}, Options{NoStore: true}, "budget", "store disabled"},
 		{"nil peers", Deps{Sessions: &fakeSessions{}}, Options{}, "peers", "store disabled"},
 		{"NoStore peers", Deps{Peers: &fakePeers{}}, Options{NoStore: true}, "peers", "store disabled"},
+		{"nil graph", Deps{Git: gitProbe}, Options{}, "impact", "needs a clued server with the code graph"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -485,6 +486,8 @@ func TestSentinels(t *testing.T) {
 		{"budget", ErrBudget, "[FALLBACK: BUDGET]"},
 		{"peers", remote.ErrForbidden, "store unavailable (forbidden)"},
 		{"peers", ErrBudget, "[FALLBACK: PEERS]"},
+		{"impact", ErrBudget, "[FALLBACK: IMPACT]"},
+		{"impact", deadline, "unavailable (timeout)"},
 	}
 	for _, c := range cases {
 		s, ok := r.ByName(c.source)
@@ -645,6 +648,7 @@ func TestRules(t *testing.T) {
 		"verify":   {"Verify", true, 0, false, false},
 		"budget":   {"Budget", true, 0, false, false},
 		"peers":    {"Peers", true, 0, false, false},
+		"impact":   {"Impact", false, 60 * time.Second, true, false},
 	}
 	if len(r) != len(table) {
 		t.Fatalf("%d sources, want %d", len(r), len(table))
@@ -681,6 +685,7 @@ func TestNewValuesAreOfTheSourceType(t *testing.T) {
 		"verify": &ctxdata.Verify{},
 		"budget": &ctxdata.Budget{},
 		"peers":  &ctxdata.Peers{},
+		"impact": &ctxdata.Impact{},
 	}
 	for name, w := range want {
 		s, _ := r.ByName(name)
