@@ -1643,7 +1643,7 @@ func errorLines(t *testing.T, s session.Store) {
 func activities(t *testing.T, s session.Store) {
 	label := func(sid string, seq int, acc, kind string, enrich bool) {
 		line := tl(sid, seq, "assistant", acc)
-		line.Line = map[string]any{"type": "assistant", "timestamp": fmt.Sprintf("2026-10-14T10:00:%02dZ", seq)}
+		line.Line = map[string]any{"type": "assistant", "timestamp": fmt.Sprintf("2026-10-14T10:00:%02dZ", seq), "cwd": "/w/" + sid, "message": "dropped"}
 		must(t, s.UpsertTranscriptLines(ctx, []session.TranscriptLine{line}))
 		if !enrich {
 			return
@@ -1679,7 +1679,8 @@ func activities(t *testing.T, s session.Store) {
 	eq(t, "session scoping and limit", keys(session.ActivityQuery{AccountID: "acc", SessionIDs: []string{"s1"}, Limit: 1}), []string{"s1/1/bash"})
 	got := ok(s.Activities(ctx, session.ActivityQuery{AccountID: "acc", Limit: 1}))[0]
 	eq(t, "projection", sortedKeys(got), []string{"created_at", "enrichments", "line", "seq", "session_id"})
-	eq(t, "line keeps only its timestamp", sortedKeys(got.Map("line")), []string{"timestamp"})
+	eq(t, "line keeps only its timestamp and cwd", sortedKeys(got.Map("line")), []string{"cwd", "timestamp"})
+	eq(t, "cwd", got.Map("line")["cwd"], "/w/s2")
 	eq(t, "timestamp", got.Map("line")["timestamp"], "2026-10-14T10:00:00Z")
 	eq(t, "detail", got.Map("enrichments").Map("activity-kind")["detail"], "d-response")
 	since := timeOf(t, got, "created_at")

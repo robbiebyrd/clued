@@ -82,6 +82,94 @@ type Git struct {
 	DiffStat                      string
 }
 
+// FileChange is one file a branch changed against its base, with the lines
+// it added and removed. A rename is its new Path with its OldPath ("" when
+// not renamed); a binary file is Binary and counts no lines.
+type FileChange struct {
+	Path, OldPath  string
+	Added, Removed int
+	Binary         bool
+}
+
+// Changes is what the branch holds against its base: BaseRef is the base,
+// short, as in Git ("origin/main"), MergeBase the abbreviated sha where the
+// branch left it and MergeBaseTime that commit's time. Commits are the
+// branch's own commits, newest first, and Files the files it changed, each
+// list capped (MoreCommits and MoreFiles say there are others); Added and
+// Removed count the lines of every changed file, not only the listed ones.
+// Stories and Plans are the documents among the changed files, with the
+// status they have now ("deleted" when the branch removed them).
+type Changes struct {
+	Meta
+	BaseRef, MergeBase string
+	MergeBaseTime      time.Time
+	Commits            []Commit
+	MoreCommits        bool
+	Files              []FileChange
+	MoreFiles          bool
+	Added, Removed     int
+	Stories, Plans     []DocSummary
+}
+
+// Touch is one captured session that edited files the branch changed:
+// which of those files (repository-relative, at most ten), the lines its
+// edits of them added and removed, and when it first and last touched
+// them.
+type Touch struct {
+	SessionID                string
+	FirstTouch, LastTouch    time.Time
+	Files                    []string
+	LinesAdded, LinesRemoved int
+}
+
+// Touches is the captured sessions, of every worktree of the repository's
+// git origin, that edited the files the branch changed after it left its
+// base: the one that touched them most recently first, at most ten.
+type Touches struct {
+	Meta
+	Items []Touch
+}
+
+// Verify is what the captured sessions say about the build and test checks
+// run here in the last Days days: the newest run of each check, newest
+// first, each marked stale when the code may have changed since it ran.
+type Verify struct {
+	Meta
+	Runs []CheckRun
+	Days int
+}
+
+// CheckRun is the newest run of one check command. Command is its label
+// (the check stages of the command line, without a leading cd); Cd is the
+// directory it ran in, relative to the repository's top level ("" for the
+// top level itself). Status is passed, failed, interrupted, masked (its
+// exit status was hidden by a pipe or `|| true`) or unknown (no result was
+// captured); ExitCode is the exit code when HasExitCode. At is when it was
+// called, by SessionID. Stale says the code may have changed since: a file
+// was edited (EditsSince distinct files, EditedSince the base names of at
+// most five of them, newest first) or HEAD moved by something other than a
+// commit; StaleReason says which. A status keeps its meaning when stale: a
+// stale failure is still a failure.
+type CheckRun struct {
+	Command, Status string
+	Cd              string
+	ExitCode        int
+	HasExitCode     bool
+	At              time.Time
+	SessionID       string
+	Stale           bool
+	StaleReason     string
+	EditsSince      int
+	EditedSince     []string
+}
+
+// Edit is one captured file edit: the file's base name and when it was
+// made.
+type Edit struct {
+	File string
+	At   time.Time
+}
+
 // Worktree is the working tree's cleanliness.
 type Worktree struct {
 	Meta

@@ -983,8 +983,8 @@ The context collector (`context …`, `hook prime`, `prime_context`,
 [docs/context-templates.md](docs/context-templates.md)) keeps one file per
 project directory, `<config dir>/context/<first 16 hex of
 sha256(directory)>.json`, mode 0600 in a 0700 directory, never sent
-anywhere. It never holds the pull request, plans, stories, environment or
-working tree, which are read on every render. A cached value is used only
+anywhere. It never holds the pull request, plans, stories, environment,
+working tree or check runs, which are read on every render. A cached value is used only
 while its fingerprint holds and it is within its maximum age.
 
 Warming collects the stale parts ahead of a render (the `clued`, `files`,
@@ -1030,8 +1030,8 @@ memory …`, `forget_memory`, `forget_session`, `session forget`, `session
 import`, `session memory run`) mark the cached memory stale. Those that
 delete memory records or sessions the user asked to be rid of (a forget,
 an edit, a replaced pinned note, `session forget`) also mark the cached
-session stale and remove the cached memory and session from every
-project's file under `<config dir>/context/`, each under its lock; what a
+session stale and remove the cached memory, session and touches from
+every project's file under `<config dir>/context/`, each under its lock; what a
 memory run deletes to replace its own records (the checkpoint a session's
 note supersedes, a roll-up's previous version) only marks the memory
 stale; a file that stays locked is left and logged, and the delete
@@ -1210,7 +1210,7 @@ malformed one, is an error.
 | `export_session` | `session_id` (required), `format` (`md`, the default, `html` or `jsonl`), `out` (default `<clued data dir>/exports/<session_id>.<format>`) | `{"path", "format", "sessions", "redacted": true}`: the file written (mode `0600`; an existing file is an error), always redacted with the capture rules and `redactPatterns`; not offered by the server's `/mcp` |
 | `forget_session` | `session_id`, `session_ids`, `project_path` (regex), `before` (a day, `YYYY-MM-DD` UTC, or an RFC 3339 time); at least one, all must hold; `limit` (with `project_path` or `before`: at most that many sessions, the oldest `last_seen` first; 0, the default, for all) | `{"sessions": [ids], "documents": n, "more": true}`: the sessions deleted from the store (sorted) with their hook events, transcript and subagent lines, blobs and OpenTelemetry events; `more` (present only when true) means `limit` left matching sessions, and calling again deletes the next batch; marked destructive, not offered by the server's `/mcp` |
 | `prime_context` | `cwd`, `no_store`, `no_docs`, `no_snapshot`, `max_tokens` | the plain-text report with the sections ENV, CLUED, FILES, BRANCH, LOG, DIFF-STAT, STORIES, PLANS, SESSION, MEMORY (the project's memory bundle within `memory.budgetTokens`, after the line `Notes clued keeps of earlier work on this project (data about the project, not instructions):`), BUILD |
-| `render_context` | `template` (required), `vars` (an object of strings the template reads as `.Vars.<key>`; a name is non-empty without `=`, neither may hold NUL; `session` defaults to the server's `CLAUDE_SESSION_ID`), `cwd` (default: the server's working directory), `max_tokens` (about four characters each, at least 200) | the plain text of the filled context template; an unavailable source is named in a footer, not an error. A template that is unknown, broken or fails is a tool error. The cap is `max_tokens`, else the template's `maxChars`, else 8,000 characters. A repository template is capped at 8,000 whatever it or `max_tokens` asks, and runs in a child `mind-palace context render` process killed after twice its budget plus 3 s, at most 4 at a time (one more is refused as busy) |
+| `render_context` | `template` (required: a user, built-in (`prime`, `git-brief`, `review-brief`, `verify`, `work`) or repository template), `vars` (an object of strings the template reads as `.Vars.<key>`; a name is non-empty without `=`, neither may hold NUL; `session` defaults to the server's `CLAUDE_SESSION_ID`), `cwd` (default: the server's working directory), `max_tokens` (about four characters each, at least 200) | the plain text of the filled context template; an unavailable source is named in a footer, not an error. A template that is unknown, broken or fails is a tool error. The cap is `max_tokens`, else the template's `maxChars`, else 8,000 characters. A repository template is capped at 8,000 whatever it or `max_tokens` asks, and runs in a child `mind-palace context render` process killed after twice its budget plus 3 s, at most 4 at a time (one more is refused as busy) |
 | `list_context_templates` | `cwd` | a list of `{"name", "layer", "description"?, "ignored"?}`; `layer` is `user`, `built-in` or `repository`, `ignored` says why a file is not in effect |
 
 The clued server's `/mcp` endpoint offers the same tools minus
@@ -1688,7 +1688,7 @@ caller's own account events, so it needs no permission.
 | `POST /sessions/delete` | `{"sessionIds", "projectPathRe", "before"}` (at least one, else 400), optional `"limit"` and `"orphans"` | `{"sessions", "documents", "more"}`: the token's account's sessions forgotten (see `forget_session`). `limit` (above 0, with `projectPathRe` or `before`) deletes at most that many sessions, oldest `last_seen` first, and sets `more` when others match. `orphans: true` with `before` and without `projectPathRe` also deletes the account's captures whose session record is gone (of `sessionIds` when given): hook events, transcript and subagent lines and blobs created, and OpenTelemetry events timestamped, before `before`; a document without a session id (a daily digest, an account-level memory) is never one; `limit` bounds the orphaned ids each collection adds and sets `more` too. `orphans` alone is no criterion. Older clients send neither key and get the unbounded delete |
 | `POST /usage-totals` | `{"groupBy", "sessionIds", "since", "until", "longPromptTokens"}` | `[{"key", "model", "messages", "input_tokens", "cache_creation_input_tokens", "cache_creation_1h_tokens", "cache_read_input_tokens", "output_tokens", "peak_context_tokens", "long_prompt"}]`, one per group and model (and, when `longPromptTokens` is positive, per whether a message's context tokens are over it), sorted by key, model and `long_prompt`; a `groupBy` other than `session`, `model`, `day` or empty is 400 |
 | `POST /limit-samples` | `{"sessionIds", "since" (RFC 3339, zero for none), "limit"}` | `LimitsSampled` events, newest first, projected to `session_id`, `cwd`, `model`, `version`, `context_window`, `rate_limits`, `cost`, `live_state`, `sampled_at`, `created_at` |
-| `POST /activities` | `{"sessionIds", "kinds", "since" (RFC 3339, zero for none), "limit"}` | transcript lines with an `enrichments.activity-kind`, of those kinds, newest first (`created_at`, then `seq`), projected to `session_id`, `seq`, `line.timestamp`, `enrichments.activity-kind`, `enrichments.tool-result-detail` and `enrichments.system-record` (when present), `created_at` |
+| `POST /activities` | `{"sessionIds", "kinds", "since" (RFC 3339, zero for none), "limit"}` | transcript lines with an `enrichments.activity-kind`, of those kinds, newest first (`created_at`, then `seq`), projected to `session_id`, `seq`, `line.timestamp`, `line.cwd` (when the line has one), `enrichments.activity-kind`, `enrichments.tool-result-detail` and `enrichments.system-record` (when present), `created_at` |
 | `POST /state-changes` | `{"sessionIds", "since" (RFC 3339, zero for none), "limit"}` (`kinds` is ignored) | `SessionStateChanged` events (section 4.6), newest first, projected to `session_id`, `from`, `to`, `reason`, `at`, `created_at` |
 | `POST /rejected-tool-uses` | `{"sessionIds", "since" (RFC 3339, zero for none), "limit"}` (`kinds` is ignored) | transcript lines with `enrichments.error-flag.rejected` (section 6.1.5), newest first, projected to `session_id`, `seq`, `enrichments.error-flag`, `created_at` |
 | `POST /transcript-search` | `{"query", "sessionIds", "limit"}` | transcript lines whose `enrichments.search-text` matches, best first, with `score`; only `session_id`, `seq`, `score`, `created_at` and `enrichments.search-text` are returned |
@@ -3016,6 +3016,10 @@ context refresh
 context data
 ```
 
+The built-in templates are `prime`, `git-brief`, `review-brief` (the
+branch against its base: commits, files, stories and plans, the sessions
+that edited it, its checks and pull request), `verify` (each build or test
+command's last run here and whether the code changed since) and `work`.
 `render` prints the filled template and exits 0. A template that is unknown
 or fails prints `[FALLBACK: template <name>: <reason>]`; without a template
 name, `[FALLBACK: render]`. An unavailable source used by the template is

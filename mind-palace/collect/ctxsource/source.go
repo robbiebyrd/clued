@@ -84,6 +84,16 @@ type MemorySource interface {
 	Bundle(ctx context.Context, cwd string, budgetTokens int, compact bool) ([]ctxdata.MemoryNote, error)
 }
 
+// TouchSource finds the captured sessions that edited a branch's files. It
+// is a port of its own, not a SessionSource method, so fakes of
+// SessionSource keep compiling. Touches returns the sessions of cwd's git
+// origin, in any worktree, that touched any of paths (relative to the
+// repository root) after since, the most recent first; an empty slice when
+// cwd has no origin.
+type TouchSource interface {
+	Touches(ctx context.Context, cwd string, paths []string, since time.Time) ([]ctxdata.Touch, error)
+}
+
 // DocSource reads the plans and stories mind-palace holds for a project.
 type DocSource interface {
 	// ActiveStories lists stories in pending, ready or in_progress status, by id.
@@ -92,6 +102,28 @@ type DocSource interface {
 	ActivePlans(ctx context.Context) ([]ctxdata.DocSummary, error)
 	// PlanContent returns the Markdown content of one plan.
 	PlanContent(ctx context.Context, id string) (string, error)
+}
+
+// DocLookup finds plans and stories by id. It is optional: the changes
+// source asks the Deps.Docs value for it by type assertion, so a DocSource
+// without it still serves the STORIES and PLANS sections.
+type DocLookup interface {
+	// Summaries returns the documents of kind ("plan" or "story") among
+	// ids, in any status, archived included; an id it does not hold is left
+	// out.
+	Summaries(ctx context.Context, kind string, ids []string) ([]ctxdata.DocSummary, error)
+}
+
+// CheckSource reads the build and test checks the captured sessions ran.
+// It is optional and separate from SessionSource, so a session source
+// without it still serves the SESSION section; nil switches the verify
+// source off.
+type CheckSource interface {
+	// Checks returns the newest run of each check the sessions whose
+	// working directory is exactly one of dirs ran in the last since,
+	// newest first, and the files those sessions edited after the oldest
+	// of them, newest first. dirs[0] is the tree a run's cd may not leave.
+	Checks(ctx context.Context, dirs []string, since time.Duration) ([]ctxdata.CheckRun, []ctxdata.Edit, error)
 }
 
 // Rule says when a cached collection of a source may be used again.
@@ -153,7 +185,14 @@ type Deps struct {
 
 	Sessions SessionSource
 	Memory   MemorySource
-	Docs     DocSource
+	Docs     DocSource // a DocLookup too lists the changed documents in Changes
+	// Touches finds the sessions that edited the branch; nil disables the
+	// touches source.
+	Touches TouchSource
+
+	// Checks reads the check runs the verify source shows; nil switches
+	// it off.
+	Checks CheckSource
 
 	Host      func() session.HostInfo // nil omits the host
 	AccountID func() string           // nil omits the account
@@ -183,7 +222,7 @@ type Deps struct {
 
 // Options switches sources off.
 type Options struct {
-	NoStore bool // session and memory are Disabled
+	NoStore bool // session, memory and touches are Disabled
 	NoDocs  bool // stories and plans are Disabled
 	// Compact selects the smaller memory bundle of a session that was just
 	// compacted.

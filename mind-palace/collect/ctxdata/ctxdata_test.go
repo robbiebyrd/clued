@@ -29,6 +29,9 @@ func TestMetaIsReachableFromEveryValue(t *testing.T) {
 		{"Session", &Session{Meta: meta, Found: true, SessionSnapshot: SessionSnapshot{SessionID: "s", StartedAt: at, TopCommands: []string{"ls"}}}, func() Value { return &Session{} }, func(v Value) Meta { return v.(*Session).Meta }},
 		{"Memory", &Memory{Meta: meta, Items: []MemoryNote{{ID: "m", CreatedAt: at}}}, func() Value { return &Memory{} }, func(v Value) Meta { return v.(*Memory).Meta }},
 		{"Build", &Build{Meta: meta, Text: "go"}, func() Value { return &Build{} }, func(v Value) Meta { return v.(*Build).Meta }},
+		{"Changes", &Changes{Meta: meta, BaseRef: "origin/main", MergeBase: "abc1234", MergeBaseTime: at, Commits: []Commit{{SHA: "1", Time: at}}, MoreCommits: true, Files: []FileChange{{Path: "b.go", OldPath: "a.go", Added: 1, Removed: 2}, {Path: "x.png", Binary: true}}, MoreFiles: true, Added: 3, Removed: 4, Stories: []DocSummary{{ID: "0001-abc", Status: "deleted"}}, Plans: []DocSummary{{ID: "0002-def"}}}, func() Value { return &Changes{} }, func(v Value) Meta { return v.(*Changes).Meta }},
+		{"Touches", &Touches{Meta: meta, Items: []Touch{{SessionID: "s", FirstTouch: at, LastTouch: at.Add(time.Hour), Files: []string{"a.go"}, LinesAdded: 3, LinesRemoved: 1}}}, func() Value { return &Touches{} }, func(v Value) Meta { return v.(*Touches).Meta }},
+		{"Verify", &Verify{Meta: meta, Days: 7, Runs: []CheckRun{{Command: "go test ./...", Status: "failed", Cd: "mind-palace", ExitCode: 1, HasExitCode: true, At: at, SessionID: "s", Stale: true, StaleReason: "1 file edited since", EditsSince: 1, EditedSince: []string{"a.go"}}}}, func() Value { return &Verify{} }, func(v Value) Meta { return v.(*Verify).Meta }},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

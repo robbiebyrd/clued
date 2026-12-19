@@ -3,11 +3,13 @@ package sessionsource
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/memory"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
@@ -334,5 +336,157 @@ func TestCurrentSkipsTheFullSessionContext(t *testing.T) {
 	}
 	if !snap.LastSeen.Equal(t0.Add(time.Hour)) || snap.Hotness == "" {
 		t.Errorf("LastSeen = %v, Hotness = %q; want the found session's fields", snap.LastSeen, snap.Hotness)
+	}
+}
+
+func TestTouchesMapsTheSessionsThatEditedThePaths(t *testing.T) {
+	ctx := context.Background()
+	const origin = "git@github.com:o/r.git"
+	prev := Origin
+	Origin = func(_ context.Context, dir string) string {
+		if dir == "/p/r" {
+			return origin
+		}
+		return ""
+	}
+	t.Cleanup(func() { Origin = prev })
+
+	st := memsession.New()
+	since := t0
+	for _, s := range []session.Session{
+		{SessionID: "wt", AccountID: testAccount, ProjectPath: "/w/x", Cwd: "/w/x", GitOrigin: origin, LastSeen: since.Add(time.Hour)},
+		{SessionID: "main", AccountID: testAccount, ProjectPath: "/p/r", Cwd: "/p/r", GitOrigin: origin, LastSeen: since.Add(time.Hour)},
+		{SessionID: "other", AccountID: "acct-2", ProjectPath: "/p/r", Cwd: "/p/r", GitOrigin: origin, LastSeen: since.Add(time.Hour)},
+	} {
+		if err := st.UpsertSession(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit := func(id, acct, path string, added, removed int, at time.Time) {
+		t.Helper()
+		if err := st.InsertHookEvent(ctx, session.Doc{
+			"session_id": id, "account_id": acct, "hook_event_name": "PostToolUse", "tool_name": "Edit",
+			"tool_input": session.Doc{"file_path": path}, "created_at": at,
+			"enrichments": session.Doc{
+				"file-tracker":    session.Doc{"file_path": path, "operation": "edit"},
+				"edit-diff-stats": session.Doc{"file_path": path, "lines_added": added, "lines_removed": removed},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit("wt", testAccount, "/w/x/collect/a.go", 4, 1, since.Add(10*time.Minute))
+	edit("wt", testAccount, "/w/x/collect/b.go", 2, 0, since.Add(20*time.Minute))
+	edit("main", testAccount, "/p/r/collect/b.go", 1, 1, since.Add(5*time.Minute))
+	edit("other", "acct-2", "/p/r/collect/a.go", 9, 9, since.Add(30*time.Minute))
+
+	src := New(connectTo(st), testAccount)
+	defer src.Close(ctx)
+	got, err := src.Touches(ctx, "/p/r", []string{"collect/a.go", "b.go", "collect/b.go"}, since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Files are the branch's paths the session edited, the most precise
+	// one when several match, not the session's absolute paths.
+	want := []ctxdata.Touch{
+		{SessionID: "wt", FirstTouch: since.Add(10 * time.Minute), LastTouch: since.Add(20 * time.Minute), Files: []string{"collect/a.go", "collect/b.go"}, LinesAdded: 6, LinesRemoved: 1},
+		{SessionID: "main", FirstTouch: since.Add(5 * time.Minute), LastTouch: since.Add(5 * time.Minute), Files: []string{"collect/b.go"}, LinesAdded: 1, LinesRemoved: 1},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("touches =\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+func TestTouchesWithoutOriginDoesNotConnect(t *testing.T) {
+	noOrigin(t)
+	ctx := context.Background()
+	connects := 0
+	src := New(func(context.Context) (session.Store, error) {
+		connects++
+		return memsession.New(), nil
+	}, testAccount)
+	got, err := src.Touches(ctx, "/p/r", []string{"a.go"}, t0)
+	if err != nil || len(got) != 0 || connects != 0 {
+		t.Fatalf("Touches = %+v, %v after %d connects; want none and no connect", got, err, connects)
+	}
+}
+
+// seedLine stores one transcript line of session id at, with its
+// activity-kind enrichment and, when result is set, its tool-result-detail.
+func seedLine(t *testing.T, st session.Store, id string, seq int, at time.Time, activity, result session.Doc) {
+	t.Helper()
+	ctx := context.Background()
+	line := session.TranscriptLine{SessionID: id, Seq: seq, AccountID: testAccount, Line: map[string]any{"type": "assistant", "timestamp": at.Format(time.RFC3339Nano)}}
+	if err := st.UpsertTranscriptLines(ctx, []session.TranscriptLine{line}); err != nil {
+		t.Fatal(err)
+	}
+	enrich := func(name string, value session.Doc) {
+		pending, err := st.Unenriched(ctx, "transcript_lines", name, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range pending {
+			if d["session_id"] == id && fmt.Sprint(d["seq"]) == fmt.Sprint(seq) {
+				if err := st.SetEnrichment(ctx, "transcript_lines", d["_id"], name, value); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	enrich("activity-kind", activity)
+	if result != nil {
+		enrich("tool-result-detail", result)
+	}
+}
+
+func TestChecksMapsTheVerification(t *testing.T) {
+	ctx := context.Background()
+	st := memsession.New()
+	if err := st.UpsertSession(ctx, session.Session{SessionID: "v", AccountID: testAccount, ProjectPath: "/repo", Cwd: "/repo", LastSeen: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Now().Add(-time.Hour).Truncate(time.Second)
+	bash := func(id, cmd string) session.Doc {
+		return session.Doc{"kind": "bash", "label": "Bash", "detail": cmd, "tool_name": "Bash", "tool_use_id": id}
+	}
+	result := func(id string, isErr bool) session.Doc {
+		return session.Doc{"kind": "result", "label": "result", "detail": "out", "tool_use_id": id, "is_error": isErr}
+	}
+	seedLine(t, st, "v", 0, base, bash("t1", "cd mind-palace && go vet ./..."), nil)
+	seedLine(t, st, "v", 1, base.Add(time.Minute), result("t1", true), session.Doc{"tool": "text", "summary": "Error: Exit code 1"})
+	seedLine(t, st, "v", 2, base.Add(2*time.Minute), session.Doc{"kind": "edit", "label": "Edit", "detail": "verify.go", "tool_name": "Edit", "tool_use_id": "e1"}, nil)
+	seedLine(t, st, "v", 3, base.Add(3*time.Minute), bash("t2", "go test ./..."), nil)
+
+	src := New(connectTo(st), testAccount)
+	defer src.Close(ctx)
+	runs, edits, err := src.Checks(ctx, []string{"/repo"}, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 2 {
+		t.Fatalf("runs = %+v", runs)
+	}
+	test, vet := runs[0], runs[1]
+	if test.Command != "go test ./..." || test.Status != "unknown" || test.HasExitCode || test.SessionID != "v" || !test.At.Equal(base.Add(3*time.Minute)) {
+		t.Errorf("go test = %+v", test)
+	}
+	if vet.Command != "go vet ./..." || vet.Status != "failed" || !vet.HasExitCode || vet.ExitCode != 1 || vet.Cd != "mind-palace" {
+		t.Errorf("go vet = %+v", vet)
+	}
+	if len(edits) != 1 || edits[0].File != "verify.go" || !edits[0].At.Equal(base.Add(2*time.Minute)) {
+		t.Errorf("edits = %+v", edits)
+	}
+
+	none, noEdits, err := src.Checks(ctx, nil, time.Hour)
+	if err != nil || none == nil || noEdits == nil || len(none)+len(noEdits) != 0 {
+		t.Errorf("no dirs = %+v, %+v, %v; want empty lists", none, noEdits, err)
+	}
+}
+
+func TestChecksReportsAConnectFailure(t *testing.T) {
+	boom := errors.New("no store")
+	src := New(func(context.Context) (session.Store, error) { return nil, boom }, testAccount)
+	if _, _, err := src.Checks(context.Background(), []string{"/repo"}, time.Hour); !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want the connect failure", err)
 	}
 }

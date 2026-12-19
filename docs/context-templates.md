@@ -48,7 +48,7 @@ Three layers are searched, and the first that has the name wins:
 | Layer | Directory |
 |---|---|
 | `user` | `<config dir>/context-templates/` (`~/.claude/plugins/data/clued/context-templates/` by default) |
-| `built-in` | Inside the binary: `prime`, `git-brief`, `work` |
+| `built-in` | Inside the binary: `prime`, `git-brief`, `review-brief`, `verify`, `work` |
 | `repository` | `<project>/.clued/context-templates/` |
 
 A repository can add a template but never replace one: a repository file with
@@ -140,12 +140,15 @@ you say anything about them:
 | `.Clued` | `ConfigPath`, `Mode` (`server`, `daemon`, `none`), `Health` (`healthy`, `unreachable` for a server, `not running` for the daemon), `ServerURL`, `DaemonPort`, `DisabledEnrichers`, `EnabledEnrichers`, `Account` and `Token` (server mode, when the server answered: the account writes are stamped with and the token's name, never the secret) |
 | `.Files` | `Items` (one per key document, present or not), `PlanFiles`, `StoryFiles` (file counts) |
 | `.Git` | `Branch` (empty on a detached HEAD), `DefaultBranch`, `Origin`, `BaseRef` (the base `BaseLog` and `DiffStat` read: `origin/<default>` when that remote-tracking branch exists, else the local `<default>`, else empty), `BaseLog` (last 15 commits of the base), `HeadLog` (last 10 of HEAD), `DiffStat` (committed changes against the base) |
+| `.Changes` | What the branch holds against the base `.Git` uses: `BaseRef` (short, as in `.Git`), `MergeBase` (short SHA) and `MergeBaseTime` (its commit time), `Commits` (the branch's own commits, newest first, at most 50; `MoreCommits` when there are others), `Files` (the files changed since the merge base, at most 100; `MoreFiles` when there are others), `Added` and `Removed` (lines over every changed file, not only the listed ones), `Stories` and `Plans` (the stories and plans among the changed files, with their status now; `deleted` when the store no longer has one, and no status when plans and stories cannot be read). Disabled, printing `[FALLBACK: BRANCH]`, outside a repository, on a detached HEAD, or with no base |
+| `.Touches` | `Items`: the captured sessions that edited the files `.Changes` lists, most recent first, at most 10. A changed path (both paths of a rename) matches a captured file that is that path or ends in `/` and that path, in every session of the repository's git origin, so sessions in other worktrees and clones count; only edits after the merge base's commit time count, and only the first 100 changed paths are matched. A session's recorded branch is not used: it is only the branch the session started on. Disabled, printing `store disabled`, with no session store; fresh and empty outside a repository, on a detached HEAD, with no base, no changed files or no `origin` remote |
 | `.Worktree` | `Clean`, `Changed` (paths `git status` reports) |
 | `.PR` | The open pull request of the branch: `Number` (0: none open), `Title`, `URL`, `PRState`, `Draft`; with none open, the latest merged or closed one: `ClosedNumber` (0: none), `ClosedTitle`, `ClosedState` (`MERGED` or `CLOSED`). A pull request from a fork counts only when the fork belongs to the `origin` remote's owner; titles are one line of at most 120 characters |
 | `.Stories` | `Items` (stories that are `pending`, `ready` or `in_progress`) |
 | `.Plans` | `Items` (`in_progress` first, then `ready`), `TopID`, `TopContent` (the whole first plan) |
 | `.Session` | The most recent captured session of the directory, which need not be the caller's: `Found`, `SessionID`, `Model`, `LiveState`, `Hotness`, `StartedAt`, `LastSeen`, `TopCommands` |
 | `.Memory` | `Items` (the memory bundle, within `memory.budgetTokens`) |
+| `.Verify` | The build and test checks captured sessions ran here in the last `Days` (7) days: `Runs` (the newest run of each check, newest first, at most 10). Read from the sessions whose working directory is exactly the repository's top level or the render directory, and only the runs whose leading `cd` stays inside the top level. Disabled (`store disabled`) without a session store or with `--no-store`; unavailable when the store or git fails, never reported current because staleness could not be checked |
 | `.Build` | `Text` (build tool and toolchain versions: the repository root's project, then each project one directory down (dot directories, symlinks, `node_modules`, `vendor` and `testdata` skipped; at most 8 projects in all), each labelled with its directory, and `=== mise (mise.toml) ===` when the root pins tools with mise; the version commands always run in the root) |
 
 List entries:
@@ -153,9 +156,12 @@ List entries:
 | Entry | Fields |
 |---|---|
 | `.Files.Items` | `Name`, `Exists`, `Head`, `Lines`, `More` (lines left out of `Head`) |
-| `.Git.BaseLog`, `.Git.HeadLog` | `SHA` (short), `Subject`, `Author`, `Time` |
-| `.Stories.Items`, `.Plans.Items` | `ID`, `Type`, `Status`, `Title` |
+| `.Git.BaseLog`, `.Git.HeadLog`, `.Changes.Commits` | `SHA` (short), `Subject`, `Author`, `Time` |
+| `.Changes.Files` | `Path`, `OldPath` (the old path of a rename, else empty), `Added`, `Removed`, `Binary` (a binary file counts no lines) |
+| `.Stories.Items`, `.Plans.Items`, `.Changes.Stories`, `.Changes.Plans` | `ID`, `Type`, `Status`, `Title` |
+| `.Touches.Items` | `SessionID`, `FirstTouch` and `LastTouch` (its first and last edit of those files), `Files` (the changed paths it edited, repository-relative, at most 10), `LinesAdded`, `LinesRemoved` (its edits of those files) |
 | `.Memory.Items` | `ID`, `Kind`, `Day`, `Time`, `Branch`, `Text`, `Legacy`, `CreatedAt` |
+| `.Verify.Runs` | `Command` (the check stages of the command line, without a leading `cd`, wrappers and environment assignments, at most 120 characters), `Cd` (the directory it ran in, relative to the top level; empty for the top level: the shell's directory when the call was made, which a `cd` in an earlier call moves, plus the command's leading `cd`; a run whose shell was outside the repository is left out), `Status` (`passed`, `failed`, `interrupted`, `masked`: its output was piped onward or it ends in `|| true`, so the exit status is not its own; `unknown`: no result was captured), `ExitCode` and `HasExitCode` (the exit code, when the result gave one), `At` (when it was called), `SessionID`, `Stale` (the code may have changed since: a captured edit after it, a file `git status` reports changed modified after it, a deleted one, or HEAD moved by anything but a commit, such as a checkout, pull, reset, rebase or merge; plan and story documents under `docs/plans` and `docs/stories` never count, since the mind-palace tools rewrite them with every status change), `StaleReason` (`HEAD moved (checkout)`, `HEAD moved (merge)`, `3 files edited since`, or both, separated by `; `), `EditsSince` (files changed since, counted by base name) and `EditedSince` (at most 5 of their base names, newest first). A stale run keeps its status: a stale failure is still a failure |
 
 The key documents and the lines of each kept in `Head`: `README.md` 80,
 `SPEC.md` 120, `CHANGELOG.md` 30, `AGENTS.md` 60, `CLAUDE.md` 60.
@@ -190,18 +196,19 @@ subjects, captured commands and memory notes, so treat it like them. Deleting
 the `context` directory makes the next render collect everything. Forgetting
 or editing memory, or forgetting sessions, on this machine (`session memory
 forget`, `session memory edit`, `session forget`, `forget_memory`,
-`forget_session`, a replaced pinned note) removes the cached memory and
-session of every project at once; a memory run replacing its own records
+`forget_session`, a replaced pinned note) removes the cached memory,
+session and touches of every project at once; a memory run replacing its own records
 only marks the memory stale. The plugin's uninstall removes the directory.
 
 | Source | A cached value is used while |
 |---|---|
-| `.Env`, `.Worktree`, `.PR`, `.Stories`, `.Plans` | Never cached: asked on every render |
+| `.Env`, `.Worktree`, `.PR`, `.Stories`, `.Plans`, `.Changes`, `.Verify` | Never cached: asked on every render |
 | `.Git` | HEAD, the refs it reads and the git config are unchanged |
 | `.Files` | The key documents and the `docs/plans` and `docs/stories` directories keep their size and modification time |
 | `.Clued` | The config file is unchanged, at most 30 seconds |
 | `.Build` | The build marker files of the root and of each directory one level down, and the root's `mise.toml`, are unchanged, at most 10 minutes |
 | `.Session` | No session or memory deleted on this machine, at most 10 seconds |
+| `.Touches` | No session or memory deleted on this machine, HEAD and the refs unchanged, at most 30 seconds |
 | `.Memory` | No memory write on this machine, at most 5 minutes |
 
 Within a maximum age a change can go unseen:
@@ -209,6 +216,8 @@ Within a maximum age a change can go unseen:
 - **Memory** written from another machine, or by the server, can be up to
   5 minutes old. So can a write that reported an error after it had already
   been stored.
+- **Touches**: an edit captured since the last collection, in this or
+  another worktree, can be up to 30 seconds old.
 - **Toolchain** versions can change with no marker file changing.
 - A file rewritten with the same size within one timestamp tick of the file
   system is not noticed.
@@ -241,6 +250,7 @@ network. Besides the functions of `text/template` (`len`, `index`, `eq`,
 | `default d v` | `v`, or `d` when `v` is empty or zero |
 | `age t` | The time since `t`: `<1m`, `5m`, `3h`, `2d`; empty for no time |
 | `rfc3339 t` | `t` in UTC, RFC 3339; empty for no time |
+| `clock t` | `t` as a time of day in the render's time zone, `15:04`, or `Jan 2 15:04` when it is not the render's day; empty for no time |
 | `inc i`, `sub a b` | `i+1`, `a-b` |
 | `heading n` | A Markdown heading marker: `n+2` `#` characters, at least three |
 | `sessionBody .Session` | The prime report's SESSION text |
@@ -311,8 +321,8 @@ config key (`CLUED_PRIME_TEMPLATE`), default `prime`, from your own directory
 or the built-ins. If that template is missing, broken, times out or prints
 nothing, the hook prints the built-in report and a line saying why.
 
-`git-brief` and `work` are two starting points. Copy one into your own
-directory to change it.
+`git-brief`, `review-brief`, `verify` and `work` are starting points. Copy
+one into your own directory to change it.
 
 `git-brief`, the branch, working tree, pull request and recent commits:
 
@@ -356,6 +366,144 @@ branch: {{if .Git.Branch}}{{.Git.Branch}}{{else if eq .Git.State "fresh"}}(detac
 
 `work` assigns with `=` and calls `.CreatedAt.After`, so it cannot be copied
 into a repository's directory as it is. It works in your own.
+
+`verify`, each build or test command's last run here and whether the code
+changed since. Render it when resuming work and before saying a change
+works:
+
+```tmpl
+---
+description: Each build or test command's last run here and whether code changed since
+maxChars: 3000
+budget: 8s
+sources: [verify]
+---
+{{if eq .Verify.State "fresh"}}{{if .Verify.Runs}}checks (last {{.Verify.Days}} days, this directory):
+{{range .Verify.Runs}}  {{printf "%-7s" .Status}} {{clock .At}}  {{.Command}}{{if .Cd}} (in {{.Cd}}){{end}}{{if and .HasExitCode (ne .ExitCode 0)}} (exit {{.ExitCode}}){{end}}{{if eq .Status "masked"}} — output piped, exit status not its own{{else if eq .Status "unknown"}} — no result captured{{end}}{{if .Stale}} — stale: {{.StaleReason}}{{if .EditedSince}} ({{range $i, $f := .EditedSince}}{{if lt $i 3}}{{if $i}}, {{end}}{{$f}}{{end}}{{end}}{{if gt .EditsSince 3}}, …{{end}}){{end}}{{end}}
+{{end}}{{else}}checks: none in the last {{.Verify.Days}} days
+{{end}}{{else if .Verify.Sentinel}}checks: {{.Verify.Sentinel}}
+{{end -}}
+```
+
+It prints, for example:
+
+```
+checks (last 7 days, this directory):
+  passed  14:02  go test -race ./... (in mind-palace) — stale: 3 files edited since (sources.go, verify.go, render.go)
+  failed  13:55  go vet ./... (exit 1)
+  masked  12:10  npm run typecheck — output piped, exit status not its own
+  unknown Dec 17 12:01  go build ./... — no result captured
+```
+
+No runs print `checks: none in the last 7 days`; a disabled or unavailable
+source prints its sentinel (`checks: store disabled`). Its budget is 8
+seconds, as over a clued server the lookup is several HTTPS round trips.
+
+What it cannot see:
+
+- Runs inside subagents, and runs in other worktrees or other directories
+  of the repository (a session is counted only when its working directory is
+  the top level or the render directory, and a run only when its leading
+  `cd` stays inside the top level).
+- A check whose output is piped (`go test ./... | tail`) or that ends in
+  `|| true` is `masked`: its exit status is not its own. Run it without the
+  pipe to know.
+- A command that also runs `git commit` is not seen as a check: its activity
+  kind is `commit`.
+- Each render reads the newest 300 commands and edits and 500 tool results
+  of the last 7 days; with many tool calls an older run's result can be past
+  them, and the run shows `unknown`.
+- Changes are counted by base name, so two files of the same name count
+  once, and a build that writes files git does not ignore makes its own run
+  stale.
+- The list of checks is built in: `go test|build|vet`, `gofmt -l`,
+  `golangci-lint run`; npm, pnpm, yarn and bun `test` and `run` of a script
+  whose name holds test, build, typecheck, lint or check; `vitest`, `jest`,
+  `tsc` and `eslint`, bare or through `npx`, `pnpx` or `bunx`; `pytest`,
+  `python -m pytest`, `tox`, `ruff check`, `mypy`; `cargo
+  test|build|check|clippy`; `make` with no target or test, check, build,
+  lint or all; `mvn test|verify|package`; `gradle` and `gradlew` test, build
+  or check; `rspec` and `bundle exec rspec|rake`.
+
+`review-brief`, the branch against its base: its commits, the files it
+changed with their line counts, the stories and plans among them, the
+captured sessions that edited those files, the checks, the uncommitted
+files and the pull request. Render it before writing a pull request
+description or reviewing a branch:
+
+```tmpl
+---
+description: "The branch against its base: commits, files, stories and plans, the sessions that wrote it, its checks and pull request"
+maxChars: 6000
+budget: 8s
+sources: [git, changes, touches, verify, worktree, pr]
+---
+branch: {{if .Git.Branch}}{{.Git.Branch}}{{else if eq .Git.State "fresh"}}(detached HEAD){{else}}unknown{{end}}{{if eq .Changes.State "fresh"}} → {{.Changes.BaseRef}} (merge base {{.Changes.MergeBase}}{{with clock .Changes.MergeBaseTime}}, {{.}}{{end}}){{else if .Changes.Sentinel}} {{.Changes.Sentinel}}{{end}}
+{{if eq .Changes.State "fresh"}}{{$c := .Changes}}{{if $c.Commits}}commits ({{len $c.Commits}}{{if $c.MoreCommits}}+{{end}}):
+{{range $i, $m := $c.Commits}}{{if lt $i 20}}  {{$m.SHA}} {{$m.Subject}}
+{{end}}{{end}}{{if gt (len $c.Commits) 20}}  …
+{{end}}{{else}}commits: none against {{$c.BaseRef}}
+{{end}}{{if $c.Files}}files ({{len $c.Files}}{{if $c.MoreFiles}}+{{end}}, +{{$c.Added}} −{{$c.Removed}}):
+{{range $i, $f := $c.Files}}{{if lt $i 30}}  {{$f.Path}}{{if $f.OldPath}} ← {{$f.OldPath}}{{end}}  {{if $f.Binary}}binary{{else}}+{{$f.Added}} −{{$f.Removed}}{{end}}
+{{end}}{{end}}{{if gt (len $c.Files) 30}}  …
+{{end}}{{end}}{{if $c.Stories}}stories: {{range $i, $s := $c.Stories}}{{if $i}}, {{end}}{{$s.ID}} {{$s.Title}}{{if $s.Status}} [{{$s.Status}}]{{end}}{{end}}
+{{end}}{{if $c.Plans}}plans: {{range $i, $p := $c.Plans}}{{if $i}}, {{end}}{{$p.ID}} {{$p.Title}}{{if $p.Status}} [{{$p.Status}}]{{end}}{{end}}
+{{end}}{{end}}{{if eq .Touches.State "fresh"}}{{if .Touches.Items}}sessions that edited these files:
+{{range .Touches.Items}}{{$a := clock .FirstTouch}}{{$b := clock .LastTouch}}{{$n := len .Files}}  {{trunc 8 .SessionID}}  {{$a}}{{if ne $a $b}}–{{if and (gt (len $a) 5) (eq (len $b) 5)}}today {{end}}{{$b}}{{end}}  {{$n}}{{if ge $n 10}}+{{end}} file{{if ne $n 1}}s{{end}}  +{{.LinesAdded}} −{{.LinesRemoved}}
+{{end}}{{else if and (eq .Changes.State "fresh") .Changes.Files}}sessions that edited these files: none captured
+{{end}}{{end}}{{if eq .Verify.State "fresh"}}{{if .Verify.Runs}}checks:
+{{range .Verify.Runs}}  {{printf "%-7s" .Status}} {{clock .At}}  {{.Command}}{{if .Cd}} (in {{.Cd}}){{end}}{{if and .HasExitCode (ne .ExitCode 0)}} (exit {{.ExitCode}}){{end}}{{if eq .Status "masked"}} — output piped, exit status not its own{{else if eq .Status "unknown"}} — no result captured{{end}}{{if .Stale}} — stale: {{.StaleReason}}{{end}}
+{{end}}{{else}}checks: none in the last {{.Verify.Days}} days
+{{end}}{{end}}{{if eq .Worktree.State "fresh"}}uncommitted: {{if .Worktree.Clean}}none{{else}}{{len .Worktree.Changed}} file{{if ne (len .Worktree.Changed) 1}}s{{end}}{{end}}
+{{end}}{{if eq .PR.State "fresh"}}pr: {{if .PR.Number}}#{{.PR.Number}} {{.PR.Title}}{{if .PR.Draft}} (draft){{end}}{{else}}none{{if .PR.ClosedNumber}} (#{{.PR.ClosedNumber}} {{if eq .PR.ClosedState "MERGED"}}merged{{else}}closed{{end}}: {{.PR.ClosedTitle}}){{end}}{{end}}
+{{end -}}
+```
+
+It prints, for example:
+
+```
+branch: fix/context-report-accuracy → origin/main (merge base 7e0d214, Dec 14 14:58)
+commits (2):
+  ee4c976 ghprobe: a pull request from another owner's fork never fills pr
+  a1b2c3d context: stories the branch touched
+files (3, +89 −22):
+  collect/ghprobe/ghprobe.go  +88 −21
+  b.go ← a.go  +1 −1
+  logo.png  binary
+stories: 0181-abc Fork pull requests [complete], 0182-def a story the store could not read
+plans: 0025-tb2 Implement context report accuracy fixes [complete]
+sessions that edited these files:
+  398e2f1b  09:55–11:40  10+ files  +590 −140
+  aaaabbbb  Dec 14 16:00–today 08:10  1 file  +1 −1
+checks:
+  passed  11:31  go test -race ./...
+uncommitted: 2 files
+pr: #87 Context report accuracy
+```
+
+- At most 20 commits and 30 files are printed, then `…`. The headers count
+  every one the source kept: `commits (50+)` and `files (100+, …)` mean
+  there are more than the 50 commits or 100 files `.Changes` keeps. The
+  line totals always count every changed file.
+- A rename is `new ← old`; a binary file prints `binary` instead of line
+  counts.
+- A story or plan with no `[status]` is one whose status could not be read;
+  `[deleted]` is one the branch removed.
+- Each session is its id's first 8 characters, its first and last edit of
+  the branch's files (`today` marks the end of a span that began on another
+  day), how many of those files it edited (`10+`: `.Touches` keeps ten per
+  session) and the lines its edits of them added and removed. Sessions in
+  other worktrees and clones of the same `origin` count.
+- `checks` is the `verify` report's list, with the same limits, without
+  the names of the files edited since a run (render `verify` for those).
+- Each block is printed only when its source is fresh. An unavailable
+  source is named in the footer; a disabled one (no session store, `pr` on
+  a detached HEAD or without a GitHub remote) drops its block silently. On
+  a detached HEAD or with no base the branch line ends in
+  `[FALLBACK: BRANCH]` and no commits, files, stories or plans are printed;
+  `commits: none against <base>` is a branch with nothing of its own yet.
+- Its budget is 8 seconds, as `touches` and `verify` are store lookups;
+  its cap is 6000 characters, and a longer brief loses its last lines.
 
 ## An example for a repository
 

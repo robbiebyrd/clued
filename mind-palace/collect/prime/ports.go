@@ -15,6 +15,9 @@ type SessionSnapshot = ctxdata.SessionSnapshot
 // session was captured for cwd.
 type SessionSource = ctxsource.SessionSource
 
+// TouchSource finds the captured sessions that edited a branch's files.
+type TouchSource = ctxsource.TouchSource
+
 // MemoryNote is one record of the MEMORY section.
 type MemoryNote = ctxdata.MemoryNote
 
@@ -26,3 +29,7 @@ type DocSummary = ctxdata.DocSummary
 
 // DocSource reads the plans and stories mind-palace holds for a project.
 type DocSource = ctxsource.DocSource
+
+// CheckSource reads the build and test checks captured sessions ran, for
+// the verify source; it is separate from SessionSource and optional.
+type CheckSource = ctxsource.CheckSource

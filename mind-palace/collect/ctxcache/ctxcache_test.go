@@ -251,13 +251,14 @@ func TestMemoryChanged(t *testing.T) {
 	p := PathFor(dir, t.TempDir())
 	if err := Update(p, func(f *File) {
 		f.Entries["memory"], f.Entries["session"] = Entry{Fingerprint: "m"}, Entry{Fingerprint: "s"}
+		f.Entries["touches"] = Entry{Fingerprint: "t"}
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := MemoryChanged(dir, false); err != nil {
 		t.Fatal(err)
 	}
-	if StampSum(dir, "memory") == "" || StampSum(dir, "session") != "" || len(Load(p).Entries) != 2 {
+	if StampSum(dir, "memory") == "" || StampSum(dir, "session") != "" || len(Load(p).Entries) != 3 {
 		t.Fatalf("a write: stamps %q %q, entries %v", StampSum(dir, "memory"), StampSum(dir, "session"), Load(p).Entries)
 	}
 	if err := MemoryChanged(dir, true); err != nil {

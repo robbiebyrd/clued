@@ -97,6 +97,21 @@ func funcMap(now func() time.Time, section func(string) string, bounded bool) te
 		}
 		return humanAge(now().Sub(t))
 	}
+	// clock is a time as a person reads it in a report: the time of day in
+	// the render's time zone, with the date when it is not the render's
+	// day. Templates cannot read the render's clock, so they cannot tell
+	// "today" themselves.
+	m["clock"] = func(t time.Time) string {
+		if t.IsZero() {
+			return ""
+		}
+		n := now()
+		t = t.In(n.Location())
+		if y, m, d := t.Date(); y == n.Year() && m == n.Month() && d == n.Day() {
+			return t.Format("15:04")
+		}
+		return t.Format("Jan 2 15:04")
+	}
 	m["rfc3339"] = func(t time.Time) string {
 		if t.IsZero() {
 			return ""

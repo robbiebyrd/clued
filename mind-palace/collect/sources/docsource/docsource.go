@@ -9,8 +9,10 @@ import (
 	"sort"
 
 	"github.com/robbiebyrd/clued/mind-palace/clientcfg"
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxsource"
 	"github.com/robbiebyrd/clued/mind-palace/collect/prime"
 	"github.com/robbiebyrd/clued/mind-palace/config"
+	"github.com/robbiebyrd/clued/mind-palace/model"
 	"github.com/robbiebyrd/clued/mind-palace/service"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/store"
@@ -33,7 +35,10 @@ type Source struct {
 	store  store.Store // closed by Close; nil when the palace was supplied
 }
 
-var _ prime.DocSource = (*Source)(nil)
+var (
+	_ prime.DocSource     = (*Source)(nil)
+	_ ctxsource.DocLookup = (*Source)(nil)
+)
 
 // New wraps an existing palace. Close is then a no-op.
 func New(p *service.Palace) *Source { return &Source{palace: p} }
@@ -117,6 +122,35 @@ func (s *Source) ActivePlans(ctx context.Context) ([]prime.DocSummary, error) {
 // PlanContent returns the Markdown content of one plan.
 func (s *Source) PlanContent(ctx context.Context, id string) (string, error) {
 	return s.palace.Plans().GetContent(ctx, id)
+}
+
+// Summaries returns the documents of kind ("plan" or "story") among ids, in
+// any status, archived included, by id. An id the palace does not hold is
+// left out, so the caller can tell a document that is gone. One List reads
+// the store once, however many ids.
+func (s *Source) Summaries(ctx context.Context, kind string, ids []string) ([]prime.DocSummary, error) {
+	svc, err := s.palace.Service(kind)
+	if err != nil {
+		return nil, err
+	}
+	out := []prime.DocSummary{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	want := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		want[model.NormalizeID(id)] = true
+	}
+	docs, err := svc.List(ctx, service.ListFilter{IncludeArchived: true})
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range docs {
+		if fm := d.FrontMatter; want[fm.ID] {
+			out = append(out, prime.DocSummary{ID: fm.ID, Type: fm.Type, Status: fm.Status, Title: fm.Title})
+		}
+	}
+	return out, nil
 }
 
 // Close closes the store Open opened; it is a no-op for a Source made by New.

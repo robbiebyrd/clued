@@ -70,6 +70,9 @@ func New(d Deps, o Options) Registry {
 		sessionSource(d, o),
 		memorySource(d, o),
 		buildSource(d),
+		changesSource(d, o),
+		touchesSource(d, o),
+		verifySource(d, o),
 	}
 }
 

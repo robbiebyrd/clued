@@ -60,6 +60,10 @@ func populated() map[string]ctxdata.Value {
 		"Files":   fresh(ctxdata.Files{}),
 		"Session": fresh(ctxdata.Session{}),
 		"Build":   fresh(ctxdata.Build{Text: "go"}),
+		"Verify":  fresh(ctxdata.Verify{Days: 7, Runs: []ctxdata.CheckRun{{Command: "go test ./...", Status: "passed", At: fixedNow.Add(-time.Hour)}}}),
+		"Changes": fresh(ctxdata.Changes{BaseRef: "origin/main", MergeBase: "base1", MergeBaseTime: fixedNow.Add(-3 * time.Hour),
+			Commits: commits[:2], Files: []ctxdata.FileChange{{Path: "a.go", Added: 1}}, Added: 1}),
+		"Touches": fresh(ctxdata.Touches{Items: []ctxdata.Touch{{SessionID: "session-1", FirstTouch: fixedNow.Add(-2 * time.Hour), LastTouch: fixedNow.Add(-time.Hour), Files: []string{"a.go"}, LinesAdded: 1}}}),
 	}
 }
 
@@ -542,6 +546,8 @@ func TestFunctions(t *testing.T) {
 		{`{{rfc3339 .Session.StartedAt}}`, "2026-12-15T09:00:00Z"},
 		{`{{indent "a\nb\n\nc"}}`, "  a\n  b\n\n  c"},
 		{`{{inc 1}}`, "2"},
+		{`{{clock .Session.StartedAt}}`, "09:00"},
+		{`{{clock .Session.LastSeen}}|`, "|"},
 	}
 	for _, c := range cases {
 		r := doRender(t, &Template{Name: "t", Body: c.body, HandlesUnavailable: true}, data, nil, 0)
@@ -867,4 +873,297 @@ func TestWorkSaysWhenThereIsNoNote(t *testing.T) {
 	if r := doRender(t, w, data, nil, 0); strings.Contains(r.Text, "note:") {
 		t.Errorf("unavailable memory:\n%s", r.Text)
 	}
+}
+
+// clock is the time of day in the render's time zone, with the date when
+// it is not the render's day.
+func TestClock(t *testing.T) {
+	east := time.FixedZone("UTC+3", 3*3600)
+	tp := &Template{Name: "t", Body: `{{clock .Session.StartedAt}}`, HandlesUnavailable: true}
+	for _, c := range []struct {
+		now, at time.Time
+		want    string
+	}{
+		{fixedNow, fixedNow.Add(-2 * time.Hour), "10:00"},
+		{fixedNow, fixedNow.Add(-13 * time.Hour), "Dec 14 23:00"},
+		{fixedNow.In(east), fixedNow.Add(-13 * time.Hour), "02:00"},
+		{fixedNow.In(east), fixedNow.Add(-16 * time.Hour), "Dec 14 23:00"},
+	} {
+		data := populated()
+		data["Session"] = fresh(ctxdata.Session{SessionSnapshot: ctxdata.SessionSnapshot{StartedAt: c.at}})
+		tp.Now = func() time.Time { return c.now }
+		r, err := tp.Render(context.Background(), data, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Text != c.want {
+			t.Errorf("clock %v at %v = %q, want %q", c.at, c.now, r.Text, c.want)
+		}
+	}
+}
+
+// verifyData is a verify report of one run of each status, at fixedNow's
+// day and the day before.
+func verifyData() map[string]ctxdata.Value {
+	data := populated()
+	day := func(h, m int) time.Time { return time.Date(2026, 12, 15, h, m, 0, 0, time.UTC) }
+	data["Verify"] = fresh(ctxdata.Verify{Days: 7, Runs: []ctxdata.CheckRun{
+		{Command: "go test -race ./...", Status: "passed", HasExitCode: true, At: day(11, 2), Cd: "mind-palace",
+			Stale: true, StaleReason: "7 files edited since", EditsSince: 7, EditedSince: []string{"sources.go", "verify.go", "a.go", "b.go", "c.go"}},
+		{Command: "go vet ./...", Status: "failed", ExitCode: 1, HasExitCode: true, At: day(10, 55)},
+		{Command: "go build ./...", Status: "failed", At: day(10, 50), Stale: true, StaleReason: "HEAD moved (checkout)"},
+		{Command: "npm run typecheck", Status: "masked", HasExitCode: true, At: day(10, 10)},
+		{Command: "npm test", Status: "interrupted", At: day(9, 30), Stale: true, StaleReason: "HEAD moved (pull); 1 file edited since", EditsSince: 1, EditedSince: []string{"x.ts"}},
+		{Command: "go test ./...", Status: "unknown", At: time.Date(2026, 12, 14, 9, 1, 0, 0, time.UTC)},
+	}})
+	return data
+}
+
+func TestVerifyRenders(t *testing.T) {
+	tp, err := Loader{}.Load("verify")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `checks (last 7 days, this directory):
+  passed  11:02  go test -race ./... (in mind-palace) — stale: 7 files edited since (sources.go, verify.go, a.go, …)
+  failed  10:55  go vet ./... (exit 1)
+  failed  10:50  go build ./... — stale: HEAD moved (checkout)
+  masked  10:10  npm run typecheck — output piped, exit status not its own
+  interrupted 09:30  npm test — stale: HEAD moved (pull); 1 file edited since (x.ts)
+  unknown Dec 14 09:01  go test ./... — no result captured
+`
+	if r := doRender(t, tp, verifyData(), nil, 0); r.Text != want {
+		t.Errorf("verify =\n%s\nwant\n%s", r.Text, want)
+	}
+
+	data := populated()
+	data["Verify"] = fresh(ctxdata.Verify{Days: 7})
+	if r := doRender(t, tp, data, nil, 0); r.Text != "checks: none in the last 7 days\n" {
+		t.Errorf("no runs = %q", r.Text)
+	}
+
+	data["Verify"] = &ctxdata.Verify{Meta: ctxdata.Meta{State: ctxdata.Disabled, Sentinel: "store disabled"}, Days: 7}
+	if r := doRender(t, tp, data, nil, 0); r.Text != "checks: store disabled\n" {
+		t.Errorf("disabled = %q", r.Text)
+	}
+
+	data["Verify"] = &ctxdata.Verify{Meta: ctxdata.Meta{State: ctxdata.Unavailable, Error: "timeout", Sentinel: "store unavailable (timeout)"}}
+	r := doRender(t, tp, data, nil, 0)
+	if r.Text != "checks: store unavailable (timeout)\n[context unavailable: verify (timeout)]" || strings.Join(r.Unavailable, ",") != "verify" {
+		t.Errorf("unavailable = %q (%v)", r.Text, r.Unavailable)
+	}
+}
+
+// reviewDay is a time of fixedNow's day.
+func reviewDay(h, m int) time.Time { return time.Date(2026, 12, 15, h, m, 0, 0, time.UTC) }
+
+// reviewData is a review brief with every source fresh: a rename and a
+// binary file among the files, stories with and without a status, sessions
+// that touched ten files or more, one file, and once.
+func reviewData() map[string]ctxdata.Value {
+	data := populated()
+	data["Git"] = fresh(ctxdata.Git{Branch: "fix/context-report-accuracy", BaseRef: "origin/main"})
+	data["Changes"] = fresh(ctxdata.Changes{
+		BaseRef: "origin/main", MergeBase: "7e0d214", MergeBaseTime: time.Date(2026, 12, 14, 14, 58, 0, 0, time.UTC),
+		Commits: []ctxdata.Commit{
+			{SHA: "ee4c976", Subject: "ghprobe: a pull request from another owner's fork never fills pr"},
+			{SHA: "a1b2c3d", Subject: "context: stories the branch touched"},
+		},
+		Files: []ctxdata.FileChange{
+			{Path: "collect/ghprobe/ghprobe.go", Added: 88, Removed: 21},
+			{Path: "b.go", OldPath: "a.go", Added: 1, Removed: 1},
+			{Path: "logo.png", Binary: true},
+		},
+		Added: 89, Removed: 22,
+		Stories: []ctxdata.DocSummary{
+			{ID: "0181-abc", Title: "Fork pull requests", Status: "complete"},
+			{ID: "0182-def", Title: "a story the store could not read"},
+		},
+		Plans: []ctxdata.DocSummary{{ID: "0025-tb2", Title: "Implement context report accuracy fixes", Status: "complete"}},
+	})
+	var ten []string
+	for i := 0; i < 10; i++ {
+		ten = append(ten, fmt.Sprintf("f%d.go", i))
+	}
+	data["Touches"] = fresh(ctxdata.Touches{Items: []ctxdata.Touch{
+		{SessionID: "398e2f1b-59a5-4cae-bfe7-7a5bab963ba4", FirstTouch: reviewDay(9, 55), LastTouch: reviewDay(11, 40), Files: ten, LinesAdded: 590, LinesRemoved: 140},
+		{SessionID: "aaaabbbbcccc", FirstTouch: time.Date(2026, 12, 14, 16, 0, 0, 0, time.UTC), LastTouch: reviewDay(8, 10), Files: []string{"b.go"}, LinesAdded: 1, LinesRemoved: 1},
+		{SessionID: "cccccccc-dddd", FirstTouch: reviewDay(7, 0), LastTouch: reviewDay(7, 0), Files: []string{"a.go", "b.go"}, LinesAdded: 3},
+	}})
+	data["Verify"] = fresh(ctxdata.Verify{Days: 7, Runs: []ctxdata.CheckRun{
+		{Command: "go test -race ./...", Status: "passed", HasExitCode: true, At: reviewDay(11, 31)},
+		{Command: "go vet ./...", Status: "failed", ExitCode: 1, HasExitCode: true, At: reviewDay(10, 55), Cd: "mind-palace",
+			Stale: true, StaleReason: "1 file edited since", EditsSince: 1, EditedSince: []string{"ghprobe.go"}},
+	}})
+	data["Worktree"] = fresh(ctxdata.Worktree{Changed: []string{"x.go", "y.go"}})
+	data["PR"] = fresh(ctxdata.PR{Number: 87, Title: "Context report accuracy"})
+	return data
+}
+
+const reviewChecks = `checks:
+  passed  11:31  go test -race ./...
+  failed  10:55  go vet ./... (in mind-palace) (exit 1) — stale: 1 file edited since
+`
+
+func loadReview(t *testing.T) *Template {
+	t.Helper()
+	tp, err := Loader{}.Load("review-brief")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tp
+}
+
+func TestReviewBriefRenders(t *testing.T) {
+	tp := loadReview(t)
+	want := `branch: fix/context-report-accuracy → origin/main (merge base 7e0d214, Dec 14 14:58)
+commits (2):
+  ee4c976 ghprobe: a pull request from another owner's fork never fills pr
+  a1b2c3d context: stories the branch touched
+files (3, +89 −22):
+  collect/ghprobe/ghprobe.go  +88 −21
+  b.go ← a.go  +1 −1
+  logo.png  binary
+stories: 0181-abc Fork pull requests [complete], 0182-def a story the store could not read
+plans: 0025-tb2 Implement context report accuracy fixes [complete]
+sessions that edited these files:
+  398e2f1b  09:55–11:40  10+ files  +590 −140
+  aaaabbbb  Dec 14 16:00–today 08:10  1 file  +1 −1
+  cccccccc  07:00  2 files  +3 −0
+` + reviewChecks + `uncommitted: 2 files
+pr: #87 Context report accuracy
+`
+	r := doRender(t, tp, reviewData(), nil, 0)
+	if r.Text != want || len(r.Unavailable) != 0 {
+		t.Errorf("review-brief =\n%s\nwant\n%s\nunavailable %v", r.Text, want, r.Unavailable)
+	}
+
+	// Nothing against the base: no commits, no files, so no sessions line.
+	data := reviewData()
+	data["Changes"] = fresh(ctxdata.Changes{BaseRef: "origin/main", MergeBase: "7e0d214", MergeBaseTime: reviewDay(10, 0)})
+	data["Touches"] = fresh(ctxdata.Touches{})
+	data["Verify"] = fresh(ctxdata.Verify{Days: 7})
+	data["Worktree"] = fresh(ctxdata.Worktree{Clean: true})
+	data["PR"] = fresh(ctxdata.PR{ClosedNumber: 86, ClosedState: "MERGED", ClosedTitle: "Earlier work"})
+	want = `branch: fix/context-report-accuracy → origin/main (merge base 7e0d214, 10:00)
+commits: none against origin/main
+checks: none in the last 7 days
+uncommitted: none
+pr: none (#86 merged: Earlier work)
+`
+	if r := doRender(t, tp, data, nil, 0); r.Text != want {
+		t.Errorf("no changes =\n%s\nwant\n%s", r.Text, want)
+	}
+
+	// Files changed and no session captured editing them.
+	data = reviewData()
+	data["Touches"] = fresh(ctxdata.Touches{})
+	if r := doRender(t, tp, data, nil, 0); !strings.Contains(r.Text, "\nsessions that edited these files: none captured\n") {
+		t.Errorf("no sessions:\n%s", r.Text)
+	}
+}
+
+// A source that is not fresh drops its block, the others still print, and
+// the footer names the unavailable one.
+func TestReviewBriefTouchesUnavailable(t *testing.T) {
+	tp := loadReview(t)
+	data := reviewData()
+	data["Touches"] = unavailable(&ctxdata.Touches{Meta: ctxdata.Meta{Sentinel: "[FALLBACK: TOUCHES]"}}, "timeout")
+	r := doRender(t, tp, data, nil, 0)
+	if strings.Contains(r.Text, "sessions") || strings.Contains(r.Text, "FALLBACK") {
+		t.Errorf("touches block printed:\n%s", r.Text)
+	}
+	for _, s := range []string{"commits (2):", "logo.png  binary", "plans: 0025-tb2", reviewChecks, "uncommitted: 2 files\npr: #87"} {
+		if !strings.Contains(r.Text, s) {
+			t.Errorf("missing %q:\n%s", s, r.Text)
+		}
+	}
+	if !strings.HasSuffix(r.Text, "pr: #87 Context report accuracy\n[context unavailable: touches (timeout)]") || strings.Join(r.Unavailable, ",") != "touches" {
+		t.Errorf("footer:\n%s\n%v", r.Text, r.Unavailable)
+	}
+
+	// Disabled sources drop their blocks without a footer.
+	data = reviewData()
+	for _, f := range []string{"Touches", "Verify", "PR"} {
+		m := data[f].Info()
+		m.State, m.Sentinel = ctxdata.Disabled, "store disabled"
+	}
+	r = doRender(t, tp, data, nil, 0)
+	if strings.Contains(r.Text, "sessions") || strings.Contains(r.Text, "checks") || strings.Contains(r.Text, "pr:") ||
+		strings.Contains(r.Text, "store disabled") || strings.Contains(r.Text, "context unavailable") {
+		t.Errorf("disabled:\n%s", r.Text)
+	}
+}
+
+// On a detached HEAD the changes source is disabled: the branch line says
+// so with the sentinel and the change blocks are skipped.
+func TestReviewBriefDetachedHead(t *testing.T) {
+	tp := loadReview(t)
+	data := reviewData()
+	data["Git"] = fresh(ctxdata.Git{})
+	data["Changes"] = &ctxdata.Changes{Meta: ctxdata.Meta{State: ctxdata.Disabled, Sentinel: "[FALLBACK: BRANCH]"}}
+	data["Touches"] = fresh(ctxdata.Touches{})
+	data["Worktree"] = fresh(ctxdata.Worktree{Clean: true})
+	data["PR"] = &ctxdata.PR{Meta: ctxdata.Meta{State: ctxdata.Disabled, Sentinel: "[FALLBACK: PR]"}}
+	want := "branch: (detached HEAD) [FALLBACK: BRANCH]\n" + reviewChecks + "uncommitted: none\n"
+	r := doRender(t, tp, data, nil, 0)
+	if r.Text != want || len(r.Unavailable) != 0 {
+		t.Errorf("detached =\n%s\nwant\n%s\n%v", r.Text, want, r.Unavailable)
+	}
+
+	// The changes source failing names it in the footer.
+	data["Git"] = fresh(ctxdata.Git{Branch: "feat/x"})
+	data["Changes"] = unavailable(&ctxdata.Changes{Meta: ctxdata.Meta{Sentinel: "[FALLBACK: BRANCH]"}}, "timeout")
+	r = doRender(t, tp, data, nil, 0)
+	if !strings.HasPrefix(r.Text, "branch: feat/x [FALLBACK: BRANCH]\nchecks:") || !strings.HasSuffix(r.Text, "[context unavailable: changes (timeout)]") {
+		t.Errorf("changes unavailable:\n%s", r.Text)
+	}
+}
+
+// Long lists stop at 20 commits and 30 files with "…"; the headers give the
+// totals: exact while the source kept every one, else what it kept and "+".
+func TestReviewBriefCutsLongLists(t *testing.T) {
+	tp := loadReview(t)
+	build := func(nCommits, nFiles int, more bool) map[string]ctxdata.Value {
+		var commits []ctxdata.Commit
+		for i := 0; i < nCommits; i++ {
+			commits = append(commits, ctxdata.Commit{SHA: fmt.Sprintf("c%03d", i), Subject: fmt.Sprintf("commit %d", i)})
+		}
+		var files []ctxdata.FileChange
+		for i := 0; i < nFiles; i++ {
+			files = append(files, ctxdata.FileChange{Path: fmt.Sprintf("dir/file%03d.go", i), Added: 2, Removed: 1})
+		}
+		data := reviewData()
+		data["Changes"] = fresh(ctxdata.Changes{BaseRef: "origin/main", MergeBase: "7e0d214", MergeBaseTime: reviewDay(10, 0),
+			Commits: commits, MoreCommits: more, Files: files, MoreFiles: more, Added: 240, Removed: 120})
+		return data
+	}
+	check := func(r Result, commitsHeader, filesHeader string) {
+		t.Helper()
+		lines := strings.Split(r.Text, "\n")
+		idx := func(prefix string) int {
+			for i, l := range lines {
+				if strings.HasPrefix(l, prefix) {
+					return i
+				}
+			}
+			t.Fatalf("no %q line:\n%s", prefix, r.Text)
+			return -1
+		}
+		c := idx("commits (")
+		if lines[c] != commitsHeader || lines[c+20] != "  c019 commit 19" || lines[c+21] != "  …" || !strings.HasPrefix(lines[c+22], "files (") {
+			t.Errorf("commits:\n%s", r.Text)
+		}
+		f := idx("files (")
+		if lines[f] != filesHeader || lines[f+30] != "  dir/file029.go  +2 −1" || lines[f+31] != "  …" || !strings.HasPrefix(lines[f+32], "sessions ") {
+			t.Errorf("files:\n%s", r.Text)
+		}
+		if strings.Contains(r.Text, "c020") || strings.Contains(r.Text, "file030") || strings.Contains(r.Text, "(trimmed)") || len(r.Text) > 6000 {
+			t.Errorf("cut:\n%s", r.Text)
+		}
+	}
+	// 60 commits and 120 files: the source keeps 50 and 100 and says there
+	// are more.
+	check(doRender(t, tp, build(50, 100, true), nil, 0), "commits (50+):", "files (100+, +240 −120):")
+	check(doRender(t, tp, build(30, 40, false), nil, 0), "commits (30):", "files (40, +240 −120):")
 }

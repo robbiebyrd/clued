@@ -170,8 +170,9 @@ func Drop(configDir string, sources ...string) error {
 
 // MemoryChanged records a memory write for the caches under configDir: it
 // touches the "memory" stamp and, after a delete of memory records or
-// sessions, the "session" stamp, then drops both sources' entries from every
-// project's file, so no forgotten text stays on disk. The stamps come first:
+// sessions, the "session" stamp, then drops the memory, session and touches
+// entries (the touches source lists session ids and the files they edited)
+// from every project's file, so nothing forgotten stays on disk. The stamps come first:
 // a render that collected before the delete takes the fingerprints again
 // under the file's lock, so it cannot write the old value back after the
 // drop.
@@ -180,7 +181,7 @@ func MemoryChanged(configDir string, deleted bool) error {
 		return Touch(configDir, "memory")
 	}
 	return errors.Join(Touch(configDir, "memory"), Touch(configDir, "session"),
-		Drop(configDir, "memory", "session"))
+		Drop(configDir, "memory", "session", "touches"))
 }
 
 // acquireLock creates the lock file exclusively. held reports that a live
