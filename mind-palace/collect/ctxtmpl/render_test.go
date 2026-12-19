@@ -1057,6 +1057,19 @@ const reviewChecks = `checks:
   failed  10:55  go vet ./... (in mind-palace) (exit 1) — stale: 1 file edited since
 `
 
+// reviewImpact is fullImpact's block in the review brief.
+const reviewImpact = `impact: callers outside the changed files
+  method Activities  session/memsession/memsession.go:1014-1046
+    caller  query.(*Service).Verification  session/query/verify.go:111
+    ref     query.activitiesOf  session/query/activities.go:84
+    impl    fake.Store  session/fake/fake.go:12
+    +3 more
+  function runDir  session/query/verify.go:266-289
+    caller  main.run  cmd/main.go:160
+  1 other changed symbol with no caller outside
+  not in the code graph: docs/context-templates.md
+`
+
 func loadReview(t *testing.T) *Template {
 	t.Helper()
 	tp, err := Loader{}.Load("review-brief")
@@ -1082,7 +1095,7 @@ sessions that edited these files:
   398e2f1b  09:55–11:40  10+ files  +590 −140
   aaaabbbb  Dec 14 16:00–today 08:10  1 file  +1 −1
   cccccccc  07:00  2 files  +3 −0
-` + reviewChecks + `uncommitted: 2 files
+` + reviewChecks + reviewImpact + `uncommitted: 2 files
 pr: #87 Context report accuracy
 `
 	r := doRender(t, tp, reviewData(), nil, 0)
@@ -1095,11 +1108,13 @@ pr: #87 Context report accuracy
 	data["Changes"] = fresh(ctxdata.Changes{BaseRef: "origin/main", MergeBase: "7e0d214", MergeBaseTime: reviewDay(10, 0)})
 	data["Touches"] = fresh(ctxdata.Touches{})
 	data["Verify"] = fresh(ctxdata.Verify{Days: 7})
+	data["Impact"] = fresh(ctxdata.Impact{Base: "origin/main"})
 	data["Worktree"] = fresh(ctxdata.Worktree{Clean: true})
 	data["PR"] = fresh(ctxdata.PR{ClosedNumber: 86, ClosedState: "MERGED", ClosedTitle: "Earlier work"})
 	want = `branch: fix/context-report-accuracy → origin/main (merge base 7e0d214, 10:00)
 commits: none against origin/main
 checks: none in the last 7 days
+impact: no code or document changed
 uncommitted: none
 pr: none (#86 merged: Earlier work)
 `
@@ -1125,7 +1140,7 @@ func TestReviewBriefTouchesUnavailable(t *testing.T) {
 	if strings.Contains(r.Text, "sessions") || strings.Contains(r.Text, "FALLBACK") {
 		t.Errorf("touches block printed:\n%s", r.Text)
 	}
-	for _, s := range []string{"commits (2):", "logo.png  binary", "plans: 0025-tb2", reviewChecks, "uncommitted: 2 files\npr: #87"} {
+	for _, s := range []string{"commits (2):", "logo.png  binary", "plans: 0025-tb2", reviewChecks + reviewImpact, "uncommitted: 2 files\npr: #87"} {
 		if !strings.Contains(r.Text, s) {
 			t.Errorf("missing %q:\n%s", s, r.Text)
 		}
@@ -1136,12 +1151,12 @@ func TestReviewBriefTouchesUnavailable(t *testing.T) {
 
 	// Disabled sources drop their blocks without a footer.
 	data = reviewData()
-	for _, f := range []string{"Touches", "Verify", "PR"} {
+	for _, f := range []string{"Touches", "Verify", "Impact", "PR"} {
 		m := data[f].Info()
 		m.State, m.Sentinel = ctxdata.Disabled, "store disabled"
 	}
 	r = doRender(t, tp, data, nil, 0)
-	if strings.Contains(r.Text, "sessions") || strings.Contains(r.Text, "checks") || strings.Contains(r.Text, "pr:") ||
+	if strings.Contains(r.Text, "sessions") || strings.Contains(r.Text, "checks") || strings.Contains(r.Text, "impact") || strings.Contains(r.Text, "pr:") ||
 		strings.Contains(r.Text, "store disabled") || strings.Contains(r.Text, "context unavailable") {
 		t.Errorf("disabled:\n%s", r.Text)
 	}
@@ -1155,6 +1170,7 @@ func TestReviewBriefDetachedHead(t *testing.T) {
 	data["Git"] = fresh(ctxdata.Git{})
 	data["Changes"] = &ctxdata.Changes{Meta: ctxdata.Meta{State: ctxdata.Disabled, Sentinel: "[FALLBACK: BRANCH]"}}
 	data["Touches"] = fresh(ctxdata.Touches{})
+	data["Impact"] = &ctxdata.Impact{Meta: ctxdata.Meta{State: ctxdata.Disabled, Sentinel: "no base branch to compare with"}}
 	data["Worktree"] = fresh(ctxdata.Worktree{Clean: true})
 	data["PR"] = &ctxdata.PR{Meta: ctxdata.Meta{State: ctxdata.Disabled, Sentinel: "[FALLBACK: PR]"}}
 	want := "branch: (detached HEAD) [FALLBACK: BRANCH]\n" + reviewChecks + "uncommitted: none\n"
@@ -1210,7 +1226,7 @@ func TestReviewBriefCutsLongLists(t *testing.T) {
 		if lines[f] != filesHeader || lines[f+30] != "  dir/file029.go  +2 −1" || lines[f+31] != "  …" || !strings.HasPrefix(lines[f+32], "sessions ") {
 			t.Errorf("files:\n%s", r.Text)
 		}
-		if strings.Contains(r.Text, "c020") || strings.Contains(r.Text, "file030") || strings.Contains(r.Text, "(trimmed)") || len(r.Text) > 6000 {
+		if strings.Contains(r.Text, "c020") || strings.Contains(r.Text, "file030") || strings.Contains(r.Text, "(trimmed)") || len(r.Text) > tp.MaxChars {
 			t.Errorf("cut:\n%s", r.Text)
 		}
 	}
@@ -1218,6 +1234,233 @@ func TestReviewBriefCutsLongLists(t *testing.T) {
 	// are more.
 	check(doRender(t, tp, build(50, 100, true), nil, 0), "commits (50+):", "files (100+, +240 −120):")
 	check(doRender(t, tp, build(30, 40, false), nil, 0), "commits (30):", "files (40, +240 −120):")
+}
+
+// wideImpact is an impact answer past the review brief's limits: ten
+// symbols with callers outside the change, the first with each relation,
+// most with the source's five callers and more, one with a single caller;
+// an exported symbol with none outside among them and another at the end;
+// an index catching up, five paths outside the graph, more files than were
+// sent and a cut answer.
+func wideImpact() ctxdata.Impact {
+	imp := ctxdata.Impact{Base: "origin/main", Status: "indexing", Files: 100, MoreFiles: true, Truncated: true, Contained: 2,
+		Unindexed: []string{"a.md", "b.md", "c.md", "d.md", "e.md"}}
+	rel := []string{"callers", "references", "implementations", "callers", "callers"}
+	for i := range 10 {
+		item := ctxdata.ImpactItem{Kind: "function", Name: fmt.Sprintf("Sym%d", i), Location: fmt.Sprintf("p/s%d.go:%d-%d", i, 10*i+1, 10*i+9),
+			InChanged: i % 2, More: i}
+		for j := range 5 {
+			r := "callers"
+			if i == 0 {
+				r = rel[j]
+			}
+			item.Callers = append(item.Callers, ctxdata.ImpactCaller{Relation: r, Name: fmt.Sprintf("c%d.%c", i, 'a'+j), Location: fmt.Sprintf("p/c%d.go:%d", i, j+1)})
+		}
+		if i == 7 {
+			item.Callers, item.More = item.Callers[:1], 0
+		}
+		imp.Items = append(imp.Items, item)
+		if i == 1 {
+			imp.Items = append(imp.Items, ctxdata.ImpactItem{Kind: "type", Name: "Plain", Location: "p/plain.go:1-4", Exported: true, InChanged: 1})
+		}
+	}
+	imp.Items = append(imp.Items, ctxdata.ImpactItem{Kind: "function", Name: "helper", Location: "p/h.go:1-3"})
+	return imp
+}
+
+// The impact block follows checks: at most 8 symbols with callers outside
+// the change, 3 callers each, "+N more" for the callers and symbols left
+// out, and the notes kept to a line each.
+func TestReviewBriefImpact(t *testing.T) {
+	tp := loadReview(t)
+	block := func(v ctxdata.Value) string {
+		t.Helper()
+		data := reviewData()
+		data["Impact"] = v
+		r := doRender(t, tp, data, nil, 0)
+		start := strings.Index(r.Text, reviewChecks)
+		end := strings.Index(r.Text, "uncommitted: ")
+		if start < 0 || end < start {
+			t.Fatalf("no checks or uncommitted line:\n%s", r.Text)
+		}
+		return r.Text[start+len(reviewChecks) : end]
+	}
+
+	const wide = `impact: callers outside the changed files
+  (the code index is catching up: recent code may be missing)
+  function Sym0  p/s0.go:1-9
+    caller  c0.a  p/c0.go:1
+    ref     c0.b  p/c0.go:2
+    impl    c0.c  p/c0.go:3
+    +2 more
+  function Sym1  p/s1.go:11-19
+    caller  c1.a  p/c1.go:1
+    caller  c1.b  p/c1.go:2
+    caller  c1.c  p/c1.go:3
+    +3 more
+  function Sym2  p/s2.go:21-29
+    caller  c2.a  p/c2.go:1
+    caller  c2.b  p/c2.go:2
+    caller  c2.c  p/c2.go:3
+    +4 more
+  function Sym3  p/s3.go:31-39
+    caller  c3.a  p/c3.go:1
+    caller  c3.b  p/c3.go:2
+    caller  c3.c  p/c3.go:3
+    +5 more
+  function Sym4  p/s4.go:41-49
+    caller  c4.a  p/c4.go:1
+    caller  c4.b  p/c4.go:2
+    caller  c4.c  p/c4.go:3
+    +6 more
+  function Sym5  p/s5.go:51-59
+    caller  c5.a  p/c5.go:1
+    caller  c5.b  p/c5.go:2
+    caller  c5.c  p/c5.go:3
+    +7 more
+  function Sym6  p/s6.go:61-69
+    caller  c6.a  p/c6.go:1
+    caller  c6.b  p/c6.go:2
+    caller  c6.c  p/c6.go:3
+    +8 more
+  function Sym7  p/s7.go:71-79
+    caller  c7.a  p/c7.go:1
+  +2 more changed symbols with callers outside
+  2 other changed symbols with no caller outside
+  not in the code graph: a.md, b.md, c.md (+2 more)
+  (only the first 100 changed files were checked)
+  (cut: the branch changed more symbols than one answer holds)
+`
+	if got := block(fresh(wideImpact())); got != wide {
+		t.Errorf("wide =\n%s\nwant\n%s", got, wide)
+	}
+
+	// Nine with callers: one symbol left out, said in the singular; a
+	// fallback view; a symbol whose callers are all past the cap.
+	nine := wideImpact()
+	nine.Items = nine.Items[:10]
+	nine.Items[0].Callers, nine.Items[0].More = nil, 4
+	nine.Status, nine.MoreFiles, nine.Truncated, nine.Contained, nine.Unindexed = "ready", false, false, 1, []string{"a.md"}
+	nine.Note = "the code graph does not know session 398e2f1b (code sync off for this worktree?): branch feat/x without its local edits"
+	got := block(fresh(nine))
+	for _, s := range []string{
+		"impact: callers outside the changed files\n  (the code graph does not know session 398e2f1b (code sync off for this worktree?): branch feat/x without its local edits)\n  function Sym0  p/s0.go:1-9\n    +4 more\n  function Sym1",
+		"\n  +1 more changed symbol with callers outside\n  1 other changed symbol with no caller outside\n  not in the code graph: a.md\n",
+	} {
+		if !strings.Contains(got, s) {
+			t.Errorf("nine: missing %q:\n%s", s, got)
+		}
+	}
+	if strings.Contains(got, "Sym8") || strings.Contains(got, "catching up") || strings.Contains(got, "(only") || strings.Contains(got, "(cut") {
+		t.Errorf("nine:\n%s", got)
+	}
+
+	for _, c := range []struct {
+		name string
+		v    ctxdata.Impact
+		want string
+	}{
+		{"contained", ctxdata.Impact{Base: "origin/main", Status: "ready", Files: 2, Contained: 2,
+			Items: []ctxdata.ImpactItem{{Kind: "function", Name: "a", InChanged: 1}, {Kind: "function", Name: "b"}}},
+			"impact: no caller outside the changed files (2 changed symbols)\n"},
+		{"one contained", ctxdata.Impact{Base: "origin/main", Status: "ready", Files: 1, Contained: 1,
+			Items: []ctxdata.ImpactItem{{Kind: "function", Name: "a"}}},
+			"impact: no caller outside the changed files (1 changed symbol)\n"},
+		{"no symbol", ctxdata.Impact{Base: "origin/main", Status: "empty", Files: 1, Unindexed: []string{"a.go"}},
+			"impact: no changed symbol the code graph knows\n  (the code graph holds no code for this project yet)\n  not in the code graph: a.go\n"},
+		{"no change", ctxdata.Impact{Base: "origin/main"}, "impact: no code or document changed\n"},
+	} {
+		if got := block(fresh(c.v)); got != c.want {
+			t.Errorf("%s =\n%s\nwant\n%s", c.name, got, c.want)
+		}
+	}
+
+	// Disabled, in local mode or on a server without the code graph: no
+	// block and no footer, the rest exactly as without the source.
+	data := reviewData()
+	data["Impact"] = fresh(ctxdata.Impact{Base: "origin/main", Status: "ready", Files: 1, Contained: 1, Items: []ctxdata.ImpactItem{{Kind: "function", Name: "a"}}})
+	without := strings.Replace(doRender(t, tp, data, nil, 0).Text, "impact: no caller outside the changed files (1 changed symbol)\n", "", 1)
+	for _, sentinel := range []string{"needs a clued server with the code graph", "code graph not available", "no base branch to compare with"} {
+		data["Impact"] = &ctxdata.Impact{Meta: ctxdata.Meta{State: ctxdata.Disabled, Sentinel: sentinel}}
+		r := doRender(t, tp, data, nil, 0)
+		if r.Text != without || len(r.Unavailable) != 0 || strings.Contains(r.Text, "impact") || strings.Contains(r.Text, "context unavailable") {
+			t.Errorf("disabled (%s) =\n%s\nwant\n%s\n%v", sentinel, r.Text, without, r.Unavailable)
+		}
+	}
+
+	// Unavailable: no block, named in the footer.
+	data["Impact"] = &ctxdata.Impact{Meta: ctxdata.Meta{State: ctxdata.Unavailable, Error: "unreachable", Sentinel: "code graph unavailable (unreachable)"}}
+	r := doRender(t, tp, data, nil, 0)
+	if r.Text != without+"[context unavailable: impact (unreachable)]" || strings.Join(r.Unavailable, ",") != "impact" {
+		t.Errorf("unavailable =\n%s\n%v", r.Text, r.Unavailable)
+	}
+}
+
+// realisticBrief is a review brief the size of a real one on this
+// repository: the 17 commits, 65 files (30 printed), 12 stories and 2
+// plans of the branch that built the peers, budget and impact reports,
+// with subjects, paths and titles of their lengths (its real render
+// without impact is 4302 bytes), two sessions and two checks; and an
+// impact answer of 10 exported methods with 5 callers each, qualified
+// names and module paths as long as this repository's, two contained and
+// three paths outside the graph.
+func realisticBrief() map[string]ctxdata.Value {
+	data := reviewData()
+	var commits []ctxdata.Commit
+	for i := range 17 {
+		commits = append(commits, ctxdata.Commit{SHA: fmt.Sprintf("%07x", 0x9eda5a2+i), Subject: fmt.Sprintf("context: budget: context and session cost without a status line %02d", i)})
+	}
+	var files []ctxdata.FileChange
+	for i := range 65 {
+		path := fmt.Sprintf("mind-palace/collect/ctxsource/impact_%02d.go", i)
+		if i%2 == 0 {
+			path = fmt.Sprintf("docs/stories/%04d-qlr-feat-peers-query-and-the-agent-id.md", 193+i)
+		}
+		files = append(files, ctxdata.FileChange{Path: path, Added: 91, Removed: 4})
+	}
+	var stories []ctxdata.DocSummary
+	for i := range 12 {
+		stories = append(stories, ctxdata.DocSummary{ID: fmt.Sprintf("%04d-qlr", 193+i), Title: "peers source and template, if fast enough", Status: "in_progress"})
+	}
+	data["Changes"] = fresh(ctxdata.Changes{BaseRef: "origin/main", MergeBase: "bb21bbc", MergeBaseTime: reviewDay(0, 20),
+		Commits: commits, Files: files, Added: 7205, Removed: 31, Stories: stories,
+		Plans: []ctxdata.DocSummary{
+			{ID: "0028-yf9", Title: "peers, budget and impact context reports", Status: "in_progress"},
+			{ID: "0029-8t0", Title: "Implement the peers, budget and impact context reports", Status: "in_progress"},
+		}})
+	data["Touches"] = fresh(ctxdata.Touches{Items: data["Touches"].(*ctxdata.Touches).Items[:2]})
+
+	imp := ctxdata.Impact{Base: "origin/main", Status: "ready", Files: 40, Contained: 2,
+		Unindexed: []string{"docs/context-templates.md", "PROTOCOL.md", "mind-palace/collect/ctxtmpl/builtin/review-brief.tmpl"}}
+	for i := range 10 {
+		item := ctxdata.ImpactItem{Kind: "method", Name: fmt.Sprintf("ImpactSymbol%02d", i),
+			Location: fmt.Sprintf("mind-palace/session/query/impact_%02d.go:%d-%d", i, 1014+i, 1046+i), Exported: true, InChanged: 1, More: 12}
+		for j := range 5 {
+			item.Callers = append(item.Callers, ctxdata.ImpactCaller{Relation: "callers",
+				Name:     fmt.Sprintf("sessionsource.(*Adapter).Caller%02d%d", i, j),
+				Location: fmt.Sprintf("mind-palace/collect/sources/sessionsource/c%02d.go:%d", i, 100+j)})
+		}
+		imp.Items = append(imp.Items, item)
+	}
+	imp.Items = append(imp.Items, ctxdata.ImpactItem{Kind: "function", Name: "a"}, ctxdata.ImpactItem{Kind: "function", Name: "b"})
+	data["Impact"] = fresh(imp)
+	return data
+}
+
+// A brief the size of a real one, with a full impact block, fits the cap
+// whole: nothing is trimmed and the pull request line still ends it.
+func TestReviewBriefFitsWithImpact(t *testing.T) {
+	tp := loadReview(t)
+	r := doRender(t, tp, realisticBrief(), nil, 0)
+	if strings.Contains(r.Text, "(trimmed)") || !strings.HasSuffix(r.Text, "pr: #87 Context report accuracy\n") || len(r.Text) > tp.MaxChars {
+		t.Errorf("%d of %d characters:\n%s", len(r.Text), tp.MaxChars, r.Text)
+	}
+	if n := strings.Count(r.Text, "\n  method ImpactSymbol"); n != 8 {
+		t.Errorf("%d symbols:\n%s", n, r.Text)
+	}
+	if a, b := strings.Index(r.Text, "\nimpact:"), strings.Index(r.Text, "\nuncommitted:"); a > 0 && b > a {
+		t.Logf("realistic brief: %d characters, the impact block %d", len(r.Text), b-a)
+	}
 }
 
 func TestBudgetRenders(t *testing.T) {
