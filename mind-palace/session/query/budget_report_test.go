@@ -198,6 +198,24 @@ func TestBudgetWindowWithoutAPercentageIsSkipped(t *testing.T) {
 	}
 }
 
+// A window that has reset since its sample is not shown with its old
+// share: the five-hour window below reset an hour ago.
+func TestBudgetWindowThatHasResetIsSkipped(t *testing.T) {
+	st := memsession.New()
+	must(t, st.InsertHookEvent(ctx, limitEvent("s", account, budgetNow.Add(-2*time.Hour), session.Doc{
+		"rate_limits": session.Doc{
+			"five_hour": session.Doc{"used_percentage": 80, "resets_at": budgetNow.Add(-time.Hour).Unix()},
+			"seven_day": session.Doc{"used_percentage": 30, "resets_at": budgetNow.Add(48 * time.Hour).Unix()},
+		},
+	})))
+	svc := &query.Service{Store: st, AccountID: account, Now: func() time.Time { return budgetNow }}
+	b, err := svc.Budget(ctx, query.BudgetArgs{DayStart: budgetDayStart()})
+	must(t, err)
+	if b.FiveHour != nil || b.SevenDay == nil || b.SevenDay.UsedPct != 30 {
+		t.Errorf("five hour = %+v, seven day = %+v", b.FiveHour, b.SevenDay)
+	}
+}
+
 func TestBudgetReportsAStoreFailure(t *testing.T) {
 	svc := &query.Service{Store: failingLimits{memsession.New()}, AccountID: account}
 	if _, err := svc.Budget(ctx, query.BudgetArgs{SessionID: "cur"}); err == nil {

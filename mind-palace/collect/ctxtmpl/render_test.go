@@ -1216,14 +1216,14 @@ func TestBudgetRenders(t *testing.T) {
 	}
 
 	const noSamples = `budget:
-  limits    no status-line samples (set statusLine: true in the clued config)
+  limits    no status-line samples (statusLine off, or a client without one)
   cost      today ~$12.50 (estimated, 1 unpriced model)
 `
 	if got := render(fresh(ctxdata.Budget{TodayCostUSD: 12.5, TodayTokens: 900, Unpriced: []string{"claude-future-9"}})); got != noSamples {
 		t.Errorf("no samples =\n%s\nwant\n%s", got, noSamples)
 	}
 	const nothing = `budget:
-  limits    no status-line samples (set statusLine: true in the clued config)
+  limits    no status-line samples (statusLine off, or a client without one)
   cost      today none captured
 `
 	if got := render(fresh(ctxdata.Budget{TodayPriced: true})); got != nothing {

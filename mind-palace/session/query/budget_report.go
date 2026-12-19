@@ -91,7 +91,7 @@ func (s *Service) Budget(ctx context.Context, args BudgetArgs) (BudgetReport, er
 			if *w.dst != nil {
 				continue
 			}
-			if win, ok := limitWindow(limits.Map(w.key)); ok {
+			if win, ok := limitWindow(limits.Map(w.key), s.now()); ok {
 				*w.dst = &win
 				if at := sampleTime(ev); at.After(b.LimitsAt) {
 					b.LimitsAt = at
@@ -141,8 +141,10 @@ func sessionSample(b *BudgetReport, ev session.Doc) {
 }
 
 // limitWindow reads one rate_limits window: it counts only with a used
-// percentage; resets_at (Unix seconds) is optional.
-func limitWindow(w session.Doc) (LimitWindow, bool) {
+// percentage; resets_at (Unix seconds) is optional. A window that has
+// reset since the sample says nothing about the use now and does not count
+// (an older sample's window reset no later).
+func limitWindow(w session.Doc, now time.Time) (LimitWindow, bool) {
 	pct, ok := number(w["used_percentage"])
 	if !ok {
 		return LimitWindow{}, false
@@ -150,6 +152,9 @@ func limitWindow(w session.Doc) (LimitWindow, bool) {
 	out := LimitWindow{UsedPct: int(math.Round(pct))}
 	if resets, ok := number(w["resets_at"]); ok && resets > 0 {
 		out.ResetsAt = time.Unix(int64(resets), 0)
+		if out.ResetsAt.Before(now) {
+			return LimitWindow{}, false
+		}
 	}
 	return out, true
 }
