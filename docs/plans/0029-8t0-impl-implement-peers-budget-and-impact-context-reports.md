@@ -5,7 +5,7 @@ type: impl
 status: pending
 priority: "3"
 created: "2026-12-19T01:06:35.037Z"
-updated: "2026-12-19T01:06:35.037Z"
+updated: "2026-12-19T01:14:59.074Z"
 tags:
   - context
   - reports
@@ -45,6 +45,22 @@ progress:
     status: pending
   "5.1":
     status: pending
+  "6":
+    status: pending
+  "6.1":
+    status: pending
+  "7":
+    status: pending
+  "7.1":
+    status: pending
+  "8":
+    status: pending
+  "8.1":
+    status: pending
+  "9":
+    status: pending
+  "9.1":
+    status: pending
 sessions:
   - 398e2f1b-59a5-4cae-bfe7-7a5bab963ba4
 ---
@@ -57,7 +73,7 @@ sessions:
 
 **Problem:** See 0028-yf9: parallel agents cannot see each other, the context fill and limits are in no report, and a branch's changed symbols do not say who calls them.
 
-**Approach:** Seven stories in three waves. Wave 1, in parallel: the peers query, the budget report, and the graph/impact route. Wave 2: the peers source and template, and the impact source and template. Wave 3: the docs, and the PEERS section in prime.
+**Approach:** Eleven stories in four waves. Wave 1, in parallel: the peers query, the budget report, and the graph/impact route. Wave 2: the peers source and template, and the impact source and template. Wave 3: the `code_impact` tool, the impact block in review-brief, the `peer-guard` hook and the callers of deleted symbols. Wave 4: the docs, and the PEERS section in prime.
 
 ---
 
@@ -102,6 +118,12 @@ sessions:
 | `PROTOCOL.md` | modify |  |
 | `docs/context-templates.md` | modify |  |
 | `docs/code-graph.md` | modify |  |
+| `mind-palace/session/sessionmcp/code_tools.go` | modify | code_impact tool |
+| `mind-palace/collect/ctxtmpl/builtin/review-brief.tmpl` | modify | impact block |
+| `mind-palace/hookguard/peerguard.go` | create | peer-guard rules |
+| `mind-palace/cli/hook_peer_guard.go` | create | `hook peer-guard` entrypoint |
+| `hooks/hooks.json` | modify | register peer-guard |
+| `mind-palace/session/config.go` | modify | `peerGuard` key |
 
 ## Phase 1: Peers
 
@@ -198,7 +220,7 @@ sessions:
 - Create: `mind-palace/server/codeapi/impact_test.go`
 - Modify: `mind-palace/server/codeapi/graph.go`
 - Modify: `mind-palace/code/remotecode/graph.go`
-- Modify: `mind-palace/code/remotecode/remotecode_test.go`
+- Modify: `mind-palace/code/remotecode/graph_test.go`
 - Modify: `PROTOCOL.md`
 
 **Depends on:** none
@@ -254,8 +276,7 @@ sessions:
 
 **Files:**
 - Modify: `mind-palace/collect/prime/prime.go`
-- Create: `mind-palace/collect/ctxtmpl/builtin/prime/105-peers.tmpl`
-- Modify: `mind-palace/collect/ctxtmpl/builtin/prime/main.tmpl`
+- Modify: `mind-palace/collect/ctxtmpl/builtin/prime/prime.tmpl`
 - Modify: `mind-palace/collect/prime/prime_test.go`
 
 **Depends on:** 1.2
@@ -265,6 +286,96 @@ sessions:
 - [ ] **Step 3: Failing prime tests** — A peer gives a `=== PEERS ===` section after SESSION, one line per peer with up to 3 files and an overlap mark. No peer gives no section. A source past its 500 ms budget gives no section and no sentinel.
 - [ ] **Step 4: Implement and run** — `go test -race ./collect/... ./plugin/`
 
+## Phase 6: code_impact MCP tool
+
+### 6.1: code_impact over graph/impact
+
+**Files:**
+- Modify: `mind-palace/session/sessionmcp/code_tools.go`
+- Modify: `mind-palace/session/sessionmcp/code_tools_test.go`
+- Modify: `PROTOCOL.md`
+- Modify: `docs/code-graph.md`
+
+**Depends on:** 3.1, 3.2
+
+**Interfaces:**
+- Consumes: `remotecode.Store.Impact` (3.1), `gitprobe.DiffRanges` and `ctxdata.FileRanges.Removed` (3.2, 9.1)
+- Produces: MCP tool `code_impact` (`base`, `paths`, `relations`, `max_tokens`, `cursor`)
+
+- [ ] **Step 1: Failing tool tests** — With a fake `CodeGraph`: the tool is listed only with the other code tools; it posts the working directory's changed ranges with the tool's view; an unknown session retries with the ref alone; `paths` limits the files sent; the answer is token-capped with a cursor.
+- [ ] **Step 2: Implement code_impact** — Register it in `addCodeTools`, run `DiffRanges` against the base the `changes` source uses (or `base`), and shape the items with `codeEdge` and `codeLine`.
+- [ ] **Step 3: Docs** — Add the tool to PROTOCOL.md's MCP tool list and to `docs/code-graph.md`.
+- [ ] **Step 4: Run** — `go test -race ./session/sessionmcp/`
+
+## Phase 7: impact in review-brief
+
+### 7.1: review-brief impact block
+
+**Files:**
+- Modify: `mind-palace/collect/ctxtmpl/builtin/review-brief.tmpl`
+- Modify: `mind-palace/collect/ctxtmpl/render_test.go`
+- Modify: `mind-palace/collect/ctxtmpl/load_test.go`
+- Modify: `docs/context-templates.md`
+
+**Depends on:** 3.2
+
+**Interfaces:**
+- Consumes: source `impact` (3.2)
+
+- [ ] **Step 1: Failing goldens** — `impact` fresh prints an `impact:` block after `checks:` (at most 8 symbols, up to 3 callers each, `+N more`); disabled prints nothing and is not in the footer; unavailable is named in the footer.
+- [ ] **Step 2: Template** — Add `impact` to the sources and the block; set maxChars from a real render of this branch, at most 8000.
+- [ ] **Step 3: Docs and run** — Update the review-brief section of `docs/context-templates.md`; `go test -race ./collect/...`
+
+## Phase 8: peer-guard hook
+
+### 8.1: Warn before an edit to a file another agent edited
+
+**Files:**
+- Create: `mind-palace/hookguard/peerguard.go`
+- Create: `mind-palace/hookguard/peerguard_test.go`
+- Create: `mind-palace/cli/hook_peer_guard.go`
+- Modify: `hooks/hooks.json`
+- Modify: `mind-palace/session/config.go`
+- Modify: `mind-palace/plugin/hooks_layout_test.go`
+- Modify: `PROTOCOL.md`
+- Modify: `README.md`
+
+**Depends on:** 1.1, 1.2
+
+**Interfaces:**
+- Consumes: `Service.Peers` (1.1), the suffix match `overlap` (1.2)
+- Produces: `mind-palace hook peer-guard` (PreToolUse, `Write|Edit|MultiEdit|NotebookEdit`), config key `peerGuard` (default true; `CLUED_PEER_GUARD=off`), snapshot `<config dir>/peers/<project slug>.json`
+
+- [ ] **Step 1: Failing hookguard tests** — A peer's file matching the target warns with the text in 0028-yf9; no match, or the editing agent itself (same session and agent id), stays silent; a snapshot older than 20 s is refreshed; a lookup past 400 ms stays silent and keeps the snapshot; the same agent and file warn once in 10 minutes; `peerGuard: false` and `CLUED_PEER_GUARD=off` stay silent.
+- [ ] **Step 2: Implement the rules and the entrypoint** — Put the rules in `hookguard/peerguard.go` and the translation in `cli/hook_peer_guard.go`. It prints bare hook JSON with `additionalContext` or nothing, never denies and always exits 0. Write the snapshot and state files 0600 with a temp file and rename, under a 0700 folder.
+- [ ] **Step 3: Register and document** — Register it once in `hooks/hooks.json`. Add `peerGuard` to `session.Config` with its env override. Update PROTOCOL.md (hook and config key) and the README's hook list.
+- [ ] **Step 4: Run** — `go test -race ./hookguard/ ./cli/ ./session/ ./plugin/`
+
+## Phase 9: Callers of deleted symbols
+
+### 9.1: Deleted symbols in graph/impact and the impact report
+
+**Files:**
+- Modify: `mind-palace/server/codeapi/impact.go`
+- Modify: `mind-palace/server/codeapi/impact_test.go`
+- Modify: `mind-palace/collect/gitprobe/gitprobe.go`
+- Modify: `mind-palace/collect/gitprobe/gitprobe_test.go`
+- Modify: `mind-palace/collect/ctxdata/ctxdata.go`
+- Modify: `mind-palace/collect/ctxsource/impact.go`
+- Modify: `mind-palace/collect/ctxtmpl/builtin/impact.tmpl`
+- Modify: `PROTOCOL.md`
+
+**Depends on:** 3.1, 3.2
+
+**Interfaces:**
+- Produces: `ImpactFile.OldPath`, `ImpactItem.Deleted`, `ctxdata.FileRanges.OldPath` and `Removed(name string) bool` (removed lines, at most 500 per file)
+
+- [ ] **Step 1: Failing route tests** — On memgraph with a base layer and a session overlay that removes a symbol: a caller in an unchanged visible file is listed with `Deleted: true`; a caller in a changed file is counted; a renamed file's old path is read in the base view.
+- [ ] **Step 2: Implement in the route** — Read each changed file's outline in `codegraph.BaseView()` and in the session view. A symbol in the base outline whose kind and qualified name are gone from the session view is a deletion candidate; read its incoming edges in the base view and keep the callers whose files are visible and unchanged in the session view.
+- [ ] **Step 3: Failing DiffRanges tests, then the removed lines** — Cover the removed lines and the old path of a rename. Then make `Removed(name)` match the short name as a whole word.
+- [ ] **Step 4: Filter and template** — In the `impact` source, drop deleted candidates whose name is not in the removed lines (a symbol the default branch added after the merge base). The template marks those items `deleted`; add a golden for it.
+- [ ] **Step 5: Run** — `go test -race ./server/codeapi/ ./collect/...`, and the FalkorDB run when `MIND_PALACE_TEST_FALKORDB_URL` is set
+
 ## Acceptance Criteria
 
 - [ ] `mind-palace context render peers` lists the other live sessions and the running subagents of this repository with their files and overlaps, and prints the none line when there are none
@@ -272,6 +383,10 @@ sessions:
 - [ ] `mind-palace context render impact` lists the branch's changed symbols with their callers outside the changed files, against Clued Cloud, and is disabled with a clear sentinel in local mode
 - [ ] `POST graph/impact` passes its tests on memgraph (and FalkorDB when set) and is in PROTOCOL.md
 - [ ] The prime report shows PEERS when a peer is active, or the work log of 5.1 records the measurement that kept it out
+- [ ] `code_impact` is listed with the code tools and returns the changed symbols and outside callers of the working directory's changes
+- [ ] `review-brief` shows an `impact:` block when `impact` is fresh and nothing when it is disabled
+- [ ] An edit to a file another agent edited in the last 30 minutes gets a `peer-guard` warning, at most once in 10 minutes per agent and file, and never a deny
+- [ ] `impact` and `code_impact` list the callers of symbols the branch deleted, marked `deleted`, and not the symbols the default branch added after the merge base
 - [ ] `gofmt`, `go vet` and `go test -race ./...` pass, with and without `MIND_PALACE_TEST_MONGODB_URI`
 
 ## Self-Review
@@ -286,10 +401,16 @@ sessions:
 | DiffRanges and impact source | 3.2 |
 | PEERS in prime, gated | 5.1 |
 | Docs | Phase 4 |
+| code_impact tool | 6.1 |
+| impact block in review-brief | 7.1 |
+| peer-guard hook | 8.1 |
+| Callers of deleted symbols | 9.1 |
 **Residual risk:** If Claude Code does not put `agent_id` on subagent hook events, `peers` sees only whole sessions, which misses the parallel-subagent case that motivated it. 1.1 Step 1 checks this first. `impact` depends on the graph having indexed the session's view; a fresh branch may answer with most paths unindexed until code sync and the indexer catch up.
 
 ## Next Steps
 
 1. Wave 1 in parallel: stories for 1.1, 2.1 and 3.1
 2. Wave 2: 1.2 (after 1.1 and 2.1) and 3.2 (after 3.1 and 2.1)
-3. Wave 3: Phase 4 and 5.1
+3. Wave 3: 6.1, 7.1 and 9.1 (after 3.2) and 8.1 (after 1.2); 9.1 before 6.1 merges, since `code_impact` uses the removed-lines filter
+4. Wave 4: Phase 4 and 5.1
+
