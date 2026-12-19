@@ -266,6 +266,7 @@ func sessionUpsert(t *testing.T, s session.Store) {
 	eq(t, "transcript_path", got["transcript_path"], "/t.jsonl")
 	eq(t, "git_origin", got["git_origin"], "git@x:y.git")
 	eq(t, "git_branch", got["git_branch"], "main")
+	eq(t, "found git_branch", ok(s.FindSessions(ctx, session.SessionQuery{AccountID: "acc", Limit: 10}))[0]["git_branch"], "main")
 	eq(t, "account_id", got["account_id"], "acc")
 	if !timeOf(t, got, "started_at").Equal(t0) {
 		t.Errorf("started_at = %v, want first insert time %v", got["started_at"], t0)
@@ -289,6 +290,14 @@ func sessionHost(t *testing.T, s session.Store) {
 	eq(t, "host.hostname", host["hostname"], "h")
 	eq(t, "host.platform", host["platform"], "darwin")
 	eq(t, "host.ip", host["ip"], "10.0.0.1")
+
+	// FindSessions projects only the host name of the host.
+	found := ok(s.FindSessions(ctx, session.SessionQuery{AccountID: "acc", Limit: 10}))
+	if len(found) != 1 {
+		t.Fatalf("FindSessions = %d sessions, want 1", len(found))
+	}
+	eq(t, "found host", sortedKeys(found[0].Map("host")), []string{"hostname"})
+	eq(t, "found host.hostname", found[0].Map("host")["hostname"], "h")
 }
 
 func touchSession(t *testing.T, s session.Store) {
@@ -1567,13 +1576,18 @@ func fileEvents(t *testing.T, s session.Store) {
 			"tool_input": session.Doc{"file_path": path}, "created_at": at,
 			"enrichments": session.Doc{"file-tracker": session.Doc{"file_path": path, "operation": strings.ToLower(tool)}}}
 	}
+	// A subagent's hook events carry agent_id and agent_type under the parent's session_id.
+	withAgent := func(d session.Doc, id, typ string) session.Doc {
+		d["agent_id"], d["agent_type"] = id, typ
+		return d
+	}
 	for _, ev := range []session.Doc{
 		tracked("s1", "acc", "Read", "/repo/main.go", t0),
 		tracked("s1", "acc", "Edit", "/repo/main.go", t0.Add(time.Minute)),
 		{"session_id": "s1", "account_id": "acc", "hook_event_name": "PostToolUse", "tool_name": "Edit", "tool_use_id": "tu-s1Edit",
 			"tool_input": session.Doc{"file_path": "/repo/main.go", "old_string": "a", "new_string": "b\nc"}, "created_at": t0.Add(2 * time.Minute),
 			"enrichments": session.Doc{"edit-diff-stats": session.Doc{"lines_added": 2, "lines_removed": 1, "net_change": 1}}},
-		tracked("s2", "acc", "Write", "/repo/README.md", t0.Add(3*time.Minute)),
+		withAgent(tracked("s2", "acc", "Write", "/repo/README.md", t0.Add(3*time.Minute)), "ag-1", "general-purpose"),
 		tracked("s3", "other", "Read", "/repo/main.go", t0.Add(4*time.Minute)),
 		// A PostToolUse without diff stats and a PreToolUse without a tracked path are not file events.
 		{"session_id": "s1", "account_id": "acc", "hook_event_name": "PostToolUse", "tool_name": "Read", "tool_input": session.Doc{"file_path": "/repo/main.go"}, "created_at": t0},
@@ -1599,6 +1613,12 @@ func fileEvents(t *testing.T, s session.Store) {
 	eq(t, "diff stats", num(got.Map("enrichments").Map("edit-diff-stats")["lines_added"]), 2)
 	eq(t, "file path", got.ToolInput()["file_path"], "/repo/main.go")
 	eq(t, "tool use id", got["tool_use_id"], "tu-s1Edit")
+	if _, has := got["agent_id"]; has {
+		t.Errorf("main-thread event has agent_id %v", got["agent_id"])
+	}
+	sub := ok(s.FileEvents(ctx, session.FileQuery{AccountID: "acc", SessionIDs: []string{"s2"}, Limit: 10}))[0]
+	eq(t, "agent id", sub["agent_id"], "ag-1")
+	eq(t, "agent type", sub["agent_type"], "general-purpose")
 	if _, err := s.FileEvents(ctx, session.FileQuery{AccountID: "acc", PathRe: "(", Limit: 1}); err == nil {
 		t.Error("FileEvents accepted an invalid regex")
 	}

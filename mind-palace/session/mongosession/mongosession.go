@@ -839,8 +839,8 @@ func (s *Store) FindSessions(ctx context.Context, q session.SessionQuery) ([]ses
 	if limit <= 0 || limit > maxSessions {
 		limit = maxSessions
 	}
-	projection := key("_id", 0, "session_id", 1, "project_path", 1, "git_origin", 1, "project_slug", 1, "cwd", 1, "model", 1, "live_state", 1, "live_state_at", 1, "live_state_reason", 1,
-		"title", 1, "title_kind", 1, "slug", 1, "permission_mode", 1, "pr_link", 1, "worktree", 1, "entrypoint", 1, "claude_version", 1, "started_at", 1, "last_seen", 1)
+	projection := key("_id", 0, "session_id", 1, "project_path", 1, "git_origin", 1, "git_branch", 1, "project_slug", 1, "cwd", 1, "model", 1, "live_state", 1, "live_state_at", 1, "live_state_reason", 1,
+		"host.hostname", 1, "title", 1, "title_kind", 1, "slug", 1, "permission_mode", 1, "pr_link", 1, "worktree", 1, "entrypoint", 1, "claude_version", 1, "started_at", 1, "last_seen", 1)
 	return s.find(ctx, sessions, filter, projection, key("last_seen", -1), 0, limit)
 }
 
@@ -1041,7 +1041,7 @@ func (s *Store) FileEvents(ctx context.Context, q session.FileQuery) ([]session.
 	if len(q.SessionIDs) > 0 {
 		filter = append(filter, bson.E{Key: "session_id", Value: key("$in", q.SessionIDs)})
 	}
-	projection := key("_id", 0, "session_id", 1, "hook_event_name", 1, "tool_name", 1, "tool_use_id", 1, "tool_input.file_path", 1,
+	projection := key("_id", 0, "session_id", 1, "agent_id", 1, "agent_type", 1, "hook_event_name", 1, "tool_name", 1, "tool_use_id", 1, "tool_input.file_path", 1,
 		"enrichments.file-tracker", 1, "enrichments.edit-diff-stats", 1, "created_at", 1)
 	return s.find(ctx, hookEvents, filter, projection, key("created_at", -1), 0, q.Limit)
 }

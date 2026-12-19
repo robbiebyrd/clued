@@ -394,11 +394,11 @@ type Store interface {
 	// the session; empty fields write nothing; a session the account does
 	// not have is ErrNotFound.
 	SetSessionMeta(ctx context.Context, accountID, sessionID string, fields Doc) error
-	// FindSessions projects session_id, project_path, git_origin, cwd,
-	// model, live_state, live_state_at, live_state_reason, title,
-	// title_kind, slug, permission_mode, pr_link, worktree, entrypoint,
-	// claude_version, started_at and last_seen, sorted by last_seen
-	// descending.
+	// FindSessions projects session_id, project_path, git_origin,
+	// git_branch, host.hostname (only the host name of host), cwd, model,
+	// live_state, live_state_at, live_state_reason, title, title_kind,
+	// slug, permission_mode, pr_link, worktree, entrypoint, claude_version,
+	// started_at and last_seen, sorted by last_seen descending.
 	FindSessions(ctx context.Context, q SessionQuery) ([]Doc, error)
 	// InsertHookEvent stores one event as given. A MemorySaved event whose
 	// memory.hash the account already holds is dropped without error.
@@ -424,8 +424,10 @@ type Store interface {
 	// selects and reports how many went; an empty AccountID is
 	// ErrNoAccount.
 	DeleteMemory(ctx context.Context, d MemoryDelete) (int, error)
-	// FileEvents projects session_id, hook_event_name, tool_name,
-	// tool_use_id, tool_input.file_path, enrichments.file-tracker,
+	// FileEvents projects session_id, agent_id and agent_type (set only on
+	// a subagent's events, which are stored under the parent's
+	// session_id), hook_event_name, tool_name, tool_use_id,
+	// tool_input.file_path, enrichments.file-tracker,
 	// enrichments.edit-diff-stats and created_at of the events FileQuery
 	// selects.
 	FileEvents(ctx context.Context, q FileQuery) ([]Doc, error)
