@@ -19,7 +19,9 @@ const (
 // SafeField makes a value another agent recorded (a path, a host name, an
 // agent type) safe to print into text a model reads: every control or
 // format character (Unicode Cc and Cf: newline, carriage return, tab,
-// escape, bidi overrides, zero-width marks) is escaped as \n, \r, \t or
+// escape, bidi overrides, zero-width marks), line or paragraph separator
+// (U+2028, U+2029), variation selector, other default-ignorable code
+// point or noncharacter is escaped as \n, \r, \t or
 // \u{XXXX}, invalid UTF-8 becomes U+FFFD, and the result is cut to at most
 // max bytes at a rune boundary, ending in "…" when cut (max ≤ 0: no cap).
 // clean is false when s held a control or format character or invalid
@@ -41,7 +43,7 @@ func SafeField(s string, max int) (out string, clean bool) {
 		case r == '\t':
 			clean = false
 			b.WriteString(`\t`)
-		case unicode.Is(unicode.Cc, r) || unicode.Is(unicode.Cf, r):
+		case hidden(r):
 			clean = false
 			fmt.Fprintf(&b, `\u{%04X}`, r)
 		default:
@@ -49,6 +51,16 @@ func SafeField(s string, max int) (out string, clean bool) {
 		}
 	}
 	return capText(b.String(), max), clean
+}
+
+// hidden reports a rune that must not reach a model's text as itself:
+// control and format characters (Cc, Cf), the line and paragraph
+// separators (Zl, Zp: U+2028 and U+2029 break lines like a newline),
+// variation selectors and the other default-ignorable code points (shown
+// as nothing, so they can hide text), and noncharacters.
+func hidden(r rune) bool {
+	return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp,
+		unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point, unicode.Noncharacter_Code_Point)
 }
 
 // HasControl reports whether s holds a control or format character or
