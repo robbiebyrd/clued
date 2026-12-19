@@ -3,13 +3,13 @@ package ctxsource
 import (
 	"context"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect"
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
+	"github.com/robbiebyrd/clued/mind-palace/pathmatch"
 )
 
 // PeersWithin is how recently an agent must have been seen, and must have
@@ -69,11 +69,10 @@ func peersSource(d Deps, o Options) Source {
 
 // overlap is the peer's files that one of selfFiles or changed names too,
 // in the peer's order and without repeats. Two paths name the same file
-// when they are equal or one ends in "/" and the other, compared without
-// case: a path relative to one worktree's project path pairs with the same
-// file relative to another's, or with its absolute path in another
-// worktree. A suffix must cover whole path segments, so "b.go" does not
-// match "ab.go".
+// by pathmatch.Same: equal, or one ends in "/" and the other, compared
+// without case, so a path relative to one worktree's project path pairs
+// with the same file relative to another's, or with its absolute path in
+// another worktree.
 func overlap(peerFiles, selfFiles, changed []string) []string {
 	out := []string{}
 	seen := map[string]bool{}
@@ -82,7 +81,7 @@ func overlap(peerFiles, selfFiles, changed []string) []string {
 			continue
 		}
 		for _, mine := range [][]string{selfFiles, changed} {
-			if anySamePath(f, mine) {
+			if pathmatch.Any(f, mine) {
 				seen[f] = true
 				out = append(out, f)
 				break
@@ -90,44 +89,6 @@ func overlap(peerFiles, selfFiles, changed []string) []string {
 		}
 	}
 	return out
-}
-
-func anySamePath(p string, paths []string) bool {
-	for _, q := range paths {
-		if samePath(p, q) {
-			return true
-		}
-	}
-	return false
-}
-
-// samePath reports whether a and b name the same file by path-segment
-// suffix (see overlap).
-func samePath(a, b string) bool {
-	a, b = cleanSlash(a), cleanSlash(b)
-	if a == "" || b == "" {
-		return false
-	}
-	if len(a) < len(b) {
-		a, b = b, a
-	}
-	if strings.EqualFold(a, b) {
-		return true
-	}
-	return hasSuffixFold(a, "/"+b)
-}
-
-// cleanSlash is p with forward slashes, cleaned, without a trailing "/"
-// (git status names an untracked directory "dir/"); "" stays "".
-func cleanSlash(p string) string {
-	if p == "" {
-		return ""
-	}
-	return path.Clean(filepath.ToSlash(p))
-}
-
-func hasSuffixFold(s, suffix string) bool {
-	return len(s) >= len(suffix) && strings.EqualFold(s[len(s)-len(suffix):], suffix)
 }
 
 // home is the home directory paths are shown under as "~": Deps.Home, else

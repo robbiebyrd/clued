@@ -27,7 +27,7 @@ func (a *App) hookCmd() *cobra.Command {
 		Use:   "hook",
 		Short: "Claude Code hooks served by the binary (read hook JSON on stdin)",
 	}
-	cmd.AddCommand(a.hookStopGuardCmd(), a.hookWriteGuardCmd(), a.hookStatusReviewCmd(), a.hookRelayCmd(), a.hookPrimeCmd(), a.hookStatusCmd())
+	cmd.AddCommand(a.hookStopGuardCmd(), a.hookWriteGuardCmd(), a.hookStatusReviewCmd(), a.hookRelayCmd(), a.hookPrimeCmd(), a.hookStatusCmd(), a.hookPeerGuardCmd())
 	for _, sub := range cmd.Commands() {
 		if noCaptureSkips[sub.Name()] {
 			a.skipInEngineRuns(sub)
@@ -38,9 +38,9 @@ func (a *App) hookCmd() *cobra.Command {
 
 // noCaptureSkips are the hooks that do nothing inside a memory engine's
 // own `claude -p` (CLUED_NO_CAPTURE=1): it is not captured, relayed,
-// primed, reviewed or held back from stopping. The write guard still
-// applies.
-var noCaptureSkips = map[string]bool{"relay": true, "prime": true, "status-review": true, "stop-guard": true}
+// primed, reviewed, warned about peers or held back from stopping. The
+// write guard still applies.
+var noCaptureSkips = map[string]bool{"relay": true, "prime": true, "status-review": true, "stop-guard": true, "peer-guard": true}
 
 // skipInEngineRuns makes the hook read its input and print nothing when
 // session.NoCapture is set.

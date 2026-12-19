@@ -18,6 +18,7 @@ var configEnvKeys = []string{
 	"CLUED_SERVER_URL", "CLUED_SERVER_TOKEN", "CLUED_SERVER_CA_FILE", "CLUED_SERVER_INSECURE",
 	"CLUED_SERVER_KEY", "CLUED_CAPTURE_CONTENT", "CLUED_CODE_SYNC", "CLUED_CODE_SYNC_MAX_FILE_BYTES",
 	"CLUED_MEMORY_ENGINE", "CLUED_MEMORY_BUDGET", "CLUED_PRIME_TEMPLATE", "CLUED_SOCKET_PATH", "CLUED_OTLP_PORT",
+	"CLUED_PEER_GUARD",
 }
 
 // cleanEnv unsets every CLUED_* variable for the test and restores them after.
@@ -632,5 +633,31 @@ func TestPrimeTemplateName(t *testing.T) {
 		if got := LoadConfig(p).PrimeTemplateName(); got != "prime" {
 			t.Errorf("invalid name %q should mean prime, got %q", bad, got)
 		}
+	}
+}
+
+func TestPeerGuardEnabled(t *testing.T) {
+	cleanEnv(t)
+	dir := t.TempDir()
+	if !LoadConfig(filepath.Join(dir, "none.json")).PeerGuardEnabled() {
+		t.Error("peerGuard should default to on")
+	}
+	off := writeConfig(t, dir, "off.json", `{"peerGuard":false}`)
+	if LoadConfig(off).PeerGuardEnabled() {
+		t.Error("peerGuard: false in the file should turn it off")
+	}
+	on := writeConfig(t, dir, "on.json", `{"peerGuard":true}`)
+	for v, want := range map[string]bool{"off": false, "OFF": false, "no": false, "0": false, "false": false, "on": true, "1": true, "true": true, "yes": true} {
+		t.Setenv("CLUED_PEER_GUARD", v)
+		if got := LoadConfig(on).PeerGuardEnabled(); got != want {
+			t.Errorf("CLUED_PEER_GUARD=%s over peerGuard: true = %v, want %v", v, got, want)
+		}
+		if got := LoadConfig(off).PeerGuardEnabled(); got != want {
+			t.Errorf("CLUED_PEER_GUARD=%s over peerGuard: false = %v, want %v", v, got, want)
+		}
+	}
+	t.Setenv("CLUED_PEER_GUARD", "maybe")
+	if LoadConfig(off).PeerGuardEnabled() {
+		t.Error("an unparseable CLUED_PEER_GUARD should leave the file's value")
 	}
 }

@@ -19,17 +19,20 @@ const (
 	peerSessionLimit = 20
 	// peerEventScan bounds the file events Peers reads.
 	peerEventScan = maxLimit
-	// filesPerPeer bounds Peer.Files.
+	// filesPerPeer bounds Peer.Files unless PeersArgs.FilesPerPeer is set.
 	filesPerPeer = 10
 )
 
 // PeersArgs name the repository whose live agents Peers lists: its git
 // origin, the asking session (Self), whose main thread is left out but
 // whose subagents are kept, and how recent a peer must be (30 minutes when
-// zero).
+// zero). FilesPerPeer caps Peer.Files (ten when zero or negative); the
+// peer-guard hook raises it, since it matches the file being edited
+// against every path a peer edited, not only the newest ten.
 type PeersArgs struct {
 	GitOrigin, Self string
 	Within          time.Duration
+	FilesPerPeer    int
 }
 
 // Peer is one live agent of the repository: a session's main thread
@@ -37,7 +40,8 @@ type PeersArgs struct {
 // recorded branch (the one it started on), Host its host name, LiveState
 // its live state and LastSeen the session's last_seen for a main thread
 // or the subagent's newest event in the window. Files are the paths it
-// wrote or edited in the window, newest first, at most ten, relative to
+// wrote or edited in the window, newest first, at most ten (or
+// PeersArgs.FilesPerPeer), relative to
 // the session's project path when under it and absolute otherwise; Edited
 // counts every such path.
 type Peer struct {
@@ -81,6 +85,10 @@ func (s *Service) Peers(ctx context.Context, args PeersArgs) (PeersResult, error
 	within := args.Within
 	if within <= 0 {
 		within = defaultPeersWithin
+	}
+	perPeer := args.FilesPerPeer
+	if perPeer <= 0 {
+		perPeer = filesPerPeer
 	}
 	from := s.now().Add(-within)
 	found, err := s.Store.FindSessions(ctx, session.SessionQuery{
@@ -164,24 +172,24 @@ func (s *Service) Peers(ctx context.Context, args PeersArgs) (PeersResult, error
 			g = &peerGroup{sessionID: id}
 		}
 		lastSeen, _ := d["last_seen"].(time.Time)
-		out.Items = append(out.Items, newPeer(g, d, lastSeen))
+		out.Items = append(out.Items, newPeer(g, d, lastSeen, perPeer))
 	}
 	for _, key := range order {
 		g := groups[key]
 		if g.agentID == "" || len(g.files) == 0 {
 			continue
 		}
-		out.Items = append(out.Items, newPeer(g, sessions[g.sessionID], g.newest))
+		out.Items = append(out.Items, newPeer(g, sessions[g.sessionID], g.newest, perPeer))
 	}
 	sort.SliceStable(out.Items, func(i, j int) bool { return out.Items[i].LastSeen.After(out.Items[j].LastSeen) })
 	return out, nil
 }
 
 // newPeer is the peer of one group, with its session's fields (d may be
-// nil for Self when Self is not itself live).
-func newPeer(g *peerGroup, d session.Doc, lastSeen time.Time) Peer {
+// nil for Self when Self is not itself live), keeping at most n files.
+func newPeer(g *peerGroup, d session.Doc, lastSeen time.Time, n int) Peer {
 	p := Peer{SessionID: g.sessionID, AgentID: g.agentID, AgentType: g.agentType, LastSeen: lastSeen,
-		Files: capped(g.files), Edited: len(g.files)}
+		Files: capped(g.files, n), Edited: len(g.files)}
 	p.Cwd, _ = d.String("cwd")
 	p.ProjectPath, _ = d.String("project_path")
 	p.StartedOn, _ = d.String("git_branch")
@@ -226,8 +234,8 @@ func peerPath(p, project string) string {
 	return p
 }
 
-// capped returns at most filesPerPeer of files, never nil.
-func capped(files []string) []string {
-	out := make([]string, 0, min(len(files), filesPerPeer))
-	return append(out, files[:min(len(files), filesPerPeer)]...)
+// capped returns at most n of files, never nil.
+func capped(files []string, n int) []string {
+	out := make([]string, 0, min(len(files), n))
+	return append(out, files[:min(len(files), n)]...)
 }
