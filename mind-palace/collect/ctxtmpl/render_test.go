@@ -65,7 +65,22 @@ func populated() map[string]ctxdata.Value {
 			Commits: commits[:2], Files: []ctxdata.FileChange{{Path: "a.go", Added: 1}}, Added: 1}),
 		"Touches": fresh(ctxdata.Touches{Items: []ctxdata.Touch{{SessionID: "session-1", FirstTouch: fixedNow.Add(-2 * time.Hour), LastTouch: fixedNow.Add(-time.Hour), Files: []string{"a.go"}, LinesAdded: 1}}}),
 		"Budget":  fresh(fullBudget()),
+		"Peers":   fresh(twoPeers()),
 	}
+}
+
+// twoPeers is a working subagent with seven edits, one of them also
+// changed here, and a waiting main thread of a session on another host
+// with none.
+func twoPeers() ctxdata.Peers {
+	return ctxdata.Peers{Within: 30, Items: []ctxdata.Peer{
+		{SessionID: "398e2f1b-59a5-4cae", AgentID: "ab12cd34ef56", AgentType: "general-purpose", LiveState: "working",
+			Cwd: "/home/u/clued", Dir: "~/clued", StartedOn: "main", LastSeen: fixedNow.Add(-2 * time.Minute),
+			Files: []string{"collect/ctxsource/touches.go", "session/query/touches.go", "a.go", "b.go", "c.go", "d.go", "e.go"}, Edited: 7,
+			Overlap: []string{"session/query/touches.go"}},
+		{SessionID: "77c0d1e2-0000", LiveState: "waiting", Cwd: "/home/u/clued", Dir: "~/clued", StartedOn: "main",
+			LastSeen: fixedNow.Add(-12 * time.Minute), Host: "dev", Files: []string{}},
+	}}
 }
 
 // fullBudget is a budget with every number: the session's sample 2 minutes
@@ -1248,6 +1263,62 @@ func TestBudgetRenders(t *testing.T) {
 	data["Budget"] = &ctxdata.Budget{Meta: ctxdata.Meta{State: ctxdata.Unavailable, Error: "timeout", Sentinel: "store unavailable (timeout)"}}
 	r := doRender(t, tp, data, nil, 0)
 	if r.Text != "budget: store unavailable (timeout)\n[context unavailable: budget (timeout)]" || strings.Join(r.Unavailable, ",") != "budget" {
+		t.Errorf("unavailable = %q (%v)", r.Text, r.Unavailable)
+	}
+}
+
+func TestPeersRenders(t *testing.T) {
+	tp, err := Loader{}.Load("peers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	render := func(p ctxdata.Value) string {
+		t.Helper()
+		data := populated()
+		data["Peers"] = p
+		return doRender(t, tp, data, nil, 0).Text
+	}
+
+	const two = `other agents in this repository (active in the last 30 minutes):
+  working  398e2f1b/ab12cd34 general-purpose  ~/clued  last seen 2m ago
+    edited: collect/ctxsource/touches.go, session/query/touches.go, a.go, b.go, c.go (+2)
+    also changed here: session/query/touches.go
+  waiting  77c0d1e2  ~/clued (started on main)  last seen 12m ago, host dev
+`
+	if got := render(fresh(twoPeers())); got != two {
+		t.Errorf("peers =\n%s\nwant\n%s", got, two)
+	}
+
+	// Without the current session its own main thread may be listed; a
+	// peer that edited more than it lists says so even under five files.
+	unknown := twoPeers()
+	unknown.SelfUnknown = true
+	unknown.Items = unknown.Items[:1]
+	unknown.Items[0].Files, unknown.Items[0].Edited, unknown.Items[0].Overlap = []string{"a.go"}, 12, nil
+	unknown.Items[0].AgentType = ""
+	const selfUnknown = `other agents in this repository (active in the last 30 minutes) (current session unknown):
+  working  398e2f1b/ab12cd34  ~/clued  last seen 2m ago
+    edited: a.go (+11)
+`
+	if got := render(fresh(unknown)); got != selfUnknown {
+		t.Errorf("self unknown =\n%s\nwant\n%s", got, selfUnknown)
+	}
+
+	const none = "other agents: none active in the last 30 minutes\n"
+	if got := render(fresh(ctxdata.Peers{Within: 30, Items: []ctxdata.Peer{}})); got != none {
+		t.Errorf("none = %q", got)
+	}
+	if got := render(fresh(ctxdata.Peers{Within: 30, SelfUnknown: true})); got != none {
+		t.Errorf("none, self unknown = %q", got)
+	}
+
+	if got := render(&ctxdata.Peers{Meta: ctxdata.Meta{State: ctxdata.Disabled, Sentinel: "store disabled"}}); got != "peers: store disabled\n" {
+		t.Errorf("disabled = %q", got)
+	}
+	data := populated()
+	data["Peers"] = &ctxdata.Peers{Meta: ctxdata.Meta{State: ctxdata.Unavailable, Error: "timeout", Sentinel: "store unavailable (timeout)"}}
+	r := doRender(t, tp, data, nil, 0)
+	if r.Text != "peers: store unavailable (timeout)\n[context unavailable: peers (timeout)]" || strings.Join(r.Unavailable, ",") != "peers" {
 		t.Errorf("unavailable = %q (%v)", r.Text, r.Unavailable)
 	}
 }

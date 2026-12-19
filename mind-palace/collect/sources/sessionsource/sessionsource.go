@@ -1,10 +1,11 @@
 // Package sessionsource implements prime.SessionSource, prime.MemorySource,
-// prime.TouchSource, prime.CheckSource and prime.BudgetSource over the
-// captured session store: the most recent session captured for a working
-// directory, with its most recent distinct Bash commands, the memory bundle
-// (session/memory) of that directory's project, the sessions of its git
-// origin that edited a branch's files, the build and test checks its
-// sessions ran, and the current session's and account's budget.
+// prime.TouchSource, prime.CheckSource, prime.BudgetSource and
+// prime.PeerSource over the captured session store: the most recent session
+// captured for a working directory, with its most recent distinct Bash
+// commands, the memory bundle (session/memory) of that directory's
+// project, the sessions of its git origin that edited a branch's files,
+// the build and test checks its sessions ran, the current session's and
+// account's budget, and the other agents working in its git origin.
 package sessionsource
 
 import (
@@ -40,9 +41,11 @@ var (
 	_ prime.TouchSource   = (*Source)(nil)
 	_ prime.CheckSource   = (*Source)(nil)
 	_ prime.BudgetSource  = (*Source)(nil)
+	_ prime.PeerSource    = (*Source)(nil)
 )
 
-// now is the clock Budget reads today's start from; tests replace it.
+// now is the clock Budget reads today's start from, and Peers its window;
+// tests replace it.
 var now = time.Now
 
 // New returns a source that connects with connect on first use and scopes
@@ -131,6 +134,52 @@ func (s *Source) Budget(ctx context.Context, cwd, sessionID string) (ctxdata.Bud
 		SessionCostUSD: r.SessionCostUSD, HasSessionCost: r.HasSessionCost,
 		TodayCostUSD: r.TodayCostUSD, TodayPriced: r.TodayPriced, TodayTokens: r.TodayTokens, Unpriced: r.Unpriced,
 	}, nil
+}
+
+// Peers returns the live agents of cwd's git origin, in any worktree or
+// clone, seen within the window, other than the main thread of the session
+// self (query.Service.Peers), and the paths self's main thread edited in
+// the window. With no self it takes the newest session whose project path
+// or working directory is exactly cwd, as Budget does; with neither,
+// PeerSet.Self is "" and every live agent is listed. A cwd with no origin
+// yields none without touching the store: without the origin nothing ties
+// another worktree's sessions to this repository.
+func (s *Source) Peers(ctx context.Context, cwd, self string, within time.Duration) (prime.PeerSet, error) {
+	out := prime.PeerSet{Self: self, Items: []ctxdata.Peer{}, SelfFiles: []string{}}
+	if cwd == "" {
+		return out, nil
+	}
+	origin := Origin(ctx, cwd)
+	if origin == "" {
+		return out, nil
+	}
+	st, err := s.open(ctx)
+	if err != nil {
+		return prime.PeerSet{}, err
+	}
+	svc := &query.Service{Store: st, AccountID: s.accountID, Now: now}
+	if self == "" {
+		docs, err := svc.FindSessions(ctx, query.FindSessionsArgs{Query: "^" + regexp.QuoteMeta(cwd) + "$", Limit: 1})
+		if err != nil {
+			return prime.PeerSet{}, err
+		}
+		if len(docs) > 0 {
+			out.Self, _ = docs[0].String("session_id")
+		}
+	}
+	r, err := svc.Peers(ctx, query.PeersArgs{GitOrigin: origin, Self: out.Self, Within: within})
+	if err != nil {
+		return prime.PeerSet{}, err
+	}
+	for _, p := range r.Items {
+		out.Items = append(out.Items, ctxdata.Peer{
+			SessionID: p.SessionID, AgentID: p.AgentID, AgentType: p.AgentType,
+			Cwd: p.Cwd, ProjectPath: p.ProjectPath, StartedOn: p.StartedOn, LiveState: p.LiveState, Host: p.Host,
+			LastSeen: p.LastSeen, Files: p.Files, Edited: p.Edited,
+		})
+	}
+	out.SelfFiles = append(out.SelfFiles, r.SelfFiles...)
+	return out, nil
 }
 
 func window(w *query.LimitWindow) *ctxdata.LimitWindow {

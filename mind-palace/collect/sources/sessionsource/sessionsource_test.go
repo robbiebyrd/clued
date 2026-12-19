@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
+	"github.com/robbiebyrd/clued/mind-palace/collect/prime"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/enrich"
 	"github.com/robbiebyrd/clued/mind-palace/session/enrichers"
@@ -555,5 +556,110 @@ func TestBudgetTakesTheNewestSessionOfCwdAndLocalMidnight(t *testing.T) {
 	}
 	if b, err = src.Budget(ctx, "/work/gamma", ""); err != nil || b.HasContext || b.SevenDay == nil {
 		t.Errorf("no session = %+v, %v; want the account's limits only", b, err)
+	}
+}
+
+func TestPeersListsTheOriginsLiveAgentsAndSelfsEdits(t *testing.T) {
+	ctx := context.Background()
+	const origin = "git@github.com:o/r.git"
+	prev := Origin
+	Origin = func(_ context.Context, dir string) string {
+		if dir == "/p/r" || dir == "/p/r-wt" {
+			return origin
+		}
+		return ""
+	}
+	t.Cleanup(func() { Origin = prev })
+	clock := t0.Add(time.Hour)
+	prevNow := now
+	now = func() time.Time { return clock }
+	t.Cleanup(func() { now = prevNow })
+
+	st := memsession.New()
+	live := func(id, cwd, state string, ago time.Duration) {
+		t.Helper()
+		at := clock.Add(-ago)
+		if err := st.UpsertSession(ctx, session.Session{SessionID: id, AccountID: testAccount, ProjectPath: cwd, Cwd: cwd,
+			GitOrigin: origin, GitBranch: "main", LastSeen: at, Host: &session.HostInfo{Hostname: "dev"}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := st.SetLiveState(ctx, testAccount, id, state, "test", at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit := func(id, agent, path string, ago time.Duration) {
+		t.Helper()
+		ev := session.Doc{
+			"session_id": id, "account_id": testAccount, "hook_event_name": "PreToolUse", "tool_name": "Edit",
+			"tool_input": session.Doc{"file_path": path}, "created_at": clock.Add(-ago),
+			"enrichments": session.Doc{"file-tracker": session.Doc{"file_path": path, "operation": "edit"}},
+		}
+		if agent != "" {
+			ev["agent_id"], ev["agent_type"] = agent, "general-purpose"
+		}
+		if err := st.InsertHookEvent(ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	live("me", "/p/r", "working", time.Minute)
+	live("wt", "/p/r-wt", "waiting", 5*time.Minute)
+	edit("me", "", "/p/r/pkg/mine.go", 2*time.Minute)
+	edit("me", "sub1", "/p/r-sub/pkg/a.go", 3*time.Minute)
+	edit("wt", "", "/p/r-wt/pkg/mine.go", 4*time.Minute)
+
+	src := New(connectTo(st), testAccount)
+	defer src.Close(ctx)
+	got, err := src.Peers(ctx, "/p/r", "me", 30*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := peerSetOf("me", []string{"pkg/mine.go"},
+		ctxdata.Peer{SessionID: "me", AgentID: "sub1", AgentType: "general-purpose", Cwd: "/p/r", ProjectPath: "/p/r",
+			StartedOn: "main", LiveState: "working", Host: "dev", LastSeen: clock.Add(-3 * time.Minute),
+			Files: []string{"/p/r-sub/pkg/a.go"}, Edited: 1},
+		ctxdata.Peer{SessionID: "wt", Cwd: "/p/r-wt", ProjectPath: "/p/r-wt", StartedOn: "main", LiveState: "waiting", Host: "dev",
+			LastSeen: clock.Add(-5 * time.Minute), Files: []string{"pkg/mine.go"}, Edited: 1},
+	)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("peers =\n%+v\nwant\n%+v", got, want)
+	}
+
+	// Without a session id the newest session of the directory is Self.
+	if got, err = src.Peers(ctx, "/p/r-wt", "", 30*time.Minute); err != nil || got.Self != "wt" || !reflect.DeepEqual(got.SelfFiles, []string{"pkg/mine.go"}) {
+		t.Fatalf("no id: %+v, %v; want wt as Self", got, err)
+	}
+	for _, p := range got.Items {
+		if p.SessionID == "wt" && p.AgentID == "" {
+			t.Errorf("Self's main thread listed: %+v", p)
+		}
+	}
+}
+
+// peerSetOf builds a prime.PeerSet for the assertions above.
+func peerSetOf(self string, selfFiles []string, items ...ctxdata.Peer) prime.PeerSet {
+	return prime.PeerSet{Self: self, SelfFiles: selfFiles, Items: items}
+}
+
+func TestPeersWithoutOriginDoesNotConnect(t *testing.T) {
+	noOrigin(t)
+	ctx := context.Background()
+	connects := 0
+	src := New(func(context.Context) (session.Store, error) {
+		connects++
+		return memsession.New(), nil
+	}, testAccount)
+	got, err := src.Peers(ctx, "/p/r", "", 30*time.Minute)
+	if err != nil || len(got.Items) != 0 || got.Self != "" || connects != 0 {
+		t.Fatalf("Peers = %+v, %v after %d connects; want none and no connect", got, err, connects)
+	}
+}
+
+func TestPeersReportsAConnectFailure(t *testing.T) {
+	prev := Origin
+	Origin = func(context.Context, string) string { return "git@github.com:o/r.git" }
+	t.Cleanup(func() { Origin = prev })
+	src := New(func(context.Context) (session.Store, error) { return nil, errors.New("down") }, testAccount)
+	if _, err := src.Peers(context.Background(), "/p/r", "me", time.Minute); err == nil {
+		t.Fatal("want the connect error")
 	}
 }

@@ -101,6 +101,7 @@ func (a *App) primeCollector(ctx context.Context, root string, opts prime.Option
 		c.Touches = src
 		c.Checks = src
 		c.Limits = src
+		c.Peers = src
 		closers = append(closers, func() { _ = src.Close(context.Background()) })
 	}
 	if !opts.NoDocs {

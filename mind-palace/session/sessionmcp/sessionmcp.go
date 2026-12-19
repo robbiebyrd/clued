@@ -574,6 +574,7 @@ func (t *Tools) collector(ctx context.Context, root string, opts prime.Options) 
 		c.Touches = src
 		c.Checks = src
 		c.Limits = src
+		c.Peers = src
 	}
 	closeAll := func() {}
 	if !opts.NoDocs {
