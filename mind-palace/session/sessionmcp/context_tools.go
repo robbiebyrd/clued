@@ -170,6 +170,8 @@ func (t *Tools) renderContextHandler() mcp.ToolHandler {
 		}
 		collector, closeAll := t.collector(ctx, root, prime.Options{})
 		defer closeAll()
+		// The session the template reads is the sources' current session.
+		collector.SessionID = func() string { return vars["session"] }
 		res, err := collector.RenderTemplate(ctx, tpl, prime.RenderOptions{Vars: vars, MaxChars: maxChars, DefaultMaxChars: defaultRenderChars})
 		if err != nil {
 			return failure(errors.New(collect.CutText(res.Text, defaultRenderChars))), nil

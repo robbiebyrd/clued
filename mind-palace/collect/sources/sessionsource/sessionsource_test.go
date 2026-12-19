@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"reflect"
 	"strings"
 	"testing"
@@ -11,6 +13,8 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/enrich"
+	"github.com/robbiebyrd/clued/mind-palace/session/enrichers"
 	"github.com/robbiebyrd/clued/mind-palace/session/memory"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 )
@@ -488,5 +492,68 @@ func TestChecksReportsAConnectFailure(t *testing.T) {
 	src := New(func(context.Context) (session.Store, error) { return nil, boom }, testAccount)
 	if _, _, err := src.Checks(context.Background(), []string{"/repo"}, time.Hour); !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want the connect failure", err)
+	}
+}
+
+func TestBudgetTakesTheNewestSessionOfCwdAndLocalMidnight(t *testing.T) {
+	ctx := context.Background()
+	// 10:00 at UTC-6: local midnight is 06:00 UTC, so today's usage is
+	// the UTC day 2026-12-19 on.
+	clock := time.Date(2026, 12, 19, 10, 0, 0, 0, time.FixedZone("x", -6*3600))
+	prev := now
+	now = func() time.Time { return clock }
+	t.Cleanup(func() { now = prev })
+
+	st := seedSessions(t)
+	sample := func(sid string, pct float64, at time.Time) session.Doc {
+		return session.Doc{
+			"session_id": sid, "account_id": testAccount, "hook_event_name": session.LimitsEventName, "cwd": "/work/alpha",
+			"created_at": at, "model": session.Doc{"id": "claude-opus-5-5"},
+			"context_window": session.Doc{"used_percentage": pct, "context_window_size": 200000},
+			"rate_limits":    session.Doc{"seven_day": session.Doc{"used_percentage": 40, "resets_at": clock.Add(72 * time.Hour).Unix()}},
+		}
+	}
+	line := func(sid, msg, at string) session.TranscriptLine {
+		return session.TranscriptLine{SessionID: sid, Seq: len(msg), AccountID: testAccount, Line: map[string]any{
+			"type": "assistant", "timestamp": at,
+			"message": map[string]any{"id": msg, "model": "claude-future-9", "role": "assistant", "usage": map[string]any{"input_tokens": 10.0, "output_tokens": 5.0}},
+		}}
+	}
+	for _, ev := range []session.Doc{sample("a-new", 37, clock.Add(-2*time.Minute)), sample("a-old", 50, clock.Add(-time.Minute))} {
+		if err := st.InsertHookEvent(ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.UpsertTranscriptLines(ctx, []session.TranscriptLine{
+		line("a-new", "m1", "2026-12-19T08:00:00Z"),
+		line("a-new", "m22", "2026-12-18T23:00:00Z"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := enrich.Pass(ctx, st, []session.Enricher{enrichers.Usage}, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+		t.Fatal(err)
+	}
+
+	src := New(connectTo(st), testAccount)
+	defer src.Close(ctx)
+	b, err := src.Budget(ctx, "/work/alpha", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !b.HasContext || b.ContextPct != 37 || b.ContextSize != 200000 || b.Model != "claude-opus-5-5" {
+		t.Errorf("no session id: %+v, want a-new's sample (the newest session of the directory)", b)
+	}
+	if b.SevenDay == nil || b.SevenDay.UsedPct != 40 || b.FiveHour != nil {
+		t.Errorf("windows = %+v, %+v", b.FiveHour, b.SevenDay)
+	}
+	if b.TodayTokens != 15 || b.TodayPriced || !reflect.DeepEqual(b.Unpriced, []string{"claude-future-9"}) {
+		t.Errorf("today = %d tokens, priced %v, unpriced %v; want only m1", b.TodayTokens, b.TodayPriced, b.Unpriced)
+	}
+
+	if b, err = src.Budget(ctx, "/work/alpha", "a-old"); err != nil || b.ContextPct != 50 {
+		t.Errorf("a-old = %+v, %v", b, err)
+	}
+	if b, err = src.Budget(ctx, "/work/gamma", ""); err != nil || b.HasContext || b.SevenDay == nil {
+		t.Errorf("no session = %+v, %v; want the account's limits only", b, err)
 	}
 }

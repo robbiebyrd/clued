@@ -64,6 +64,20 @@ func populated() map[string]ctxdata.Value {
 		"Changes": fresh(ctxdata.Changes{BaseRef: "origin/main", MergeBase: "base1", MergeBaseTime: fixedNow.Add(-3 * time.Hour),
 			Commits: commits[:2], Files: []ctxdata.FileChange{{Path: "a.go", Added: 1}}, Added: 1}),
 		"Touches": fresh(ctxdata.Touches{Items: []ctxdata.Touch{{SessionID: "session-1", FirstTouch: fixedNow.Add(-2 * time.Hour), LastTouch: fixedNow.Add(-time.Hour), Files: []string{"a.go"}, LinesAdded: 1}}}),
+		"Budget":  fresh(fullBudget()),
+	}
+}
+
+// fullBudget is a budget with every number: the session's sample 2 minutes
+// before fixedNow, both windows, and today's cost all priced.
+func fullBudget() ctxdata.Budget {
+	return ctxdata.Budget{
+		Model: "claude-opus-5-5", HasContext: true, ContextPct: 37, ContextSize: 1000000, ContextAt: fixedNow.Add(-2 * time.Minute),
+		FiveHour:       &ctxdata.LimitWindow{UsedPct: 12, ResetsAt: time.Date(2026, 12, 15, 15, 0, 0, 0, time.UTC)},
+		SevenDay:       &ctxdata.LimitWindow{UsedPct: 40, ResetsAt: time.Date(2026, 12, 22, 5, 0, 0, 0, time.UTC)},
+		LimitsAt:       fixedNow.Add(-5 * time.Minute),
+		HasSessionCost: true, SessionCostUSD: 164.03,
+		TodayCostUSD: 212.4, TodayPriced: true, TodayTokens: 41_000_000, Unpriced: []string{},
 	}
 }
 
@@ -1166,4 +1180,85 @@ func TestReviewBriefCutsLongLists(t *testing.T) {
 	// are more.
 	check(doRender(t, tp, build(50, 100, true), nil, 0), "commits (50+):", "files (100+, +240 −120):")
 	check(doRender(t, tp, build(30, 40, false), nil, 0), "commits (30):", "files (40, +240 −120):")
+}
+
+func TestBudgetRenders(t *testing.T) {
+	tp, err := Loader{}.Load("budget")
+	if err != nil {
+		t.Fatal(err)
+	}
+	render := func(b ctxdata.Value) string {
+		t.Helper()
+		data := populated()
+		data["Budget"] = b
+		return doRender(t, tp, data, nil, 0).Text
+	}
+
+	const full = `budget (claude-opus-5-5, sampled 2m ago):
+  context   37% of 1M
+  limits    5h 12% (resets 15:00) · 7d 40% (resets Dec 22)
+  cost      this session $164.03 · today ~$212.40 (estimated)
+`
+	if got := render(fresh(fullBudget())); got != full {
+		t.Errorf("full =\n%s\nwant\n%s", got, full)
+	}
+
+	sevenDay := fullBudget()
+	sevenDay.FiveHour, sevenDay.ContextSize = nil, 200000
+	sevenDay.TodayPriced, sevenDay.Unpriced = false, []string{"claude-future-9", "claude-next-1"}
+	const sevenDayOnly = `budget (claude-opus-5-5, sampled 2m ago):
+  context   37% of 200k
+  limits    7d 40% (resets Dec 22)
+  cost      this session $164.03 · today ~$212.40 (estimated, 2 unpriced models)
+`
+	if got := render(fresh(sevenDay)); got != sevenDayOnly {
+		t.Errorf("7d only =\n%s\nwant\n%s", got, sevenDayOnly)
+	}
+
+	const noSamples = `budget:
+  limits    no status-line samples (set statusLine: true in the clued config)
+  cost      today ~$12.50 (estimated, 1 unpriced model)
+`
+	if got := render(fresh(ctxdata.Budget{TodayCostUSD: 12.5, TodayTokens: 900, Unpriced: []string{"claude-future-9"}})); got != noSamples {
+		t.Errorf("no samples =\n%s\nwant\n%s", got, noSamples)
+	}
+	const nothing = `budget:
+  limits    no status-line samples (set statusLine: true in the clued config)
+  cost      today none captured
+`
+	if got := render(fresh(ctxdata.Budget{TodayPriced: true})); got != nothing {
+		t.Errorf("nothing at all =\n%s\nwant\n%s", got, nothing)
+	}
+
+	// The limits of the account without a sample of this session.
+	limitsOnly := fullBudget()
+	limitsOnly.Model, limitsOnly.HasContext, limitsOnly.HasSessionCost = "", false, false
+	const accountOnly = `budget:
+  limits    5h 12% (resets 15:00) · 7d 40% (resets Dec 22)
+  cost      today ~$212.40 (estimated)
+`
+	if got := render(fresh(limitsOnly)); got != accountOnly {
+		t.Errorf("account only =\n%s\nwant\n%s", got, accountOnly)
+	}
+
+	if got := render(&ctxdata.Budget{Meta: ctxdata.Meta{State: ctxdata.Disabled, Sentinel: "store disabled"}}); got != "budget: store disabled\n" {
+		t.Errorf("disabled = %q", got)
+	}
+	data := populated()
+	data["Budget"] = &ctxdata.Budget{Meta: ctxdata.Meta{State: ctxdata.Unavailable, Error: "timeout", Sentinel: "store unavailable (timeout)"}}
+	r := doRender(t, tp, data, nil, 0)
+	if r.Text != "budget: store unavailable (timeout)\n[context unavailable: budget (timeout)]" || strings.Join(r.Unavailable, ",") != "budget" {
+		t.Errorf("unavailable = %q (%v)", r.Text, r.Unavailable)
+	}
+}
+
+func TestHumanCount(t *testing.T) {
+	for in, want := range map[any]string{0: "0", 950: "950", 1000: "1k", 1500: "1.5k", 200000: "200k", 1000000: "1M", int64(1_500_000): "1.5M", int32(-2000): "-2k", int64(3_000_000_000): "3B"} {
+		if got, err := humanCount(in); err != nil || got != want {
+			t.Errorf("human %v = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	if _, err := humanCount("x"); err == nil {
+		t.Error("human of a string must fail")
+	}
 }

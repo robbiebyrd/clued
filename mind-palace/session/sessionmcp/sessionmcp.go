@@ -558,6 +558,7 @@ func (t *Tools) collector(ctx context.Context, root string, opts prime.Options) 
 		EnabledEnrichers:  t.cfg.EnabledEnrichers,
 		MemoryBudget:      t.cfg.Memory.BudgetTokens,
 		ConfigDir:         t.configDir(),
+		SessionID:         func() string { return os.Getenv(sessionIDEnv) },
 	}
 	if client, ok := remote.FromConfig(t.cfg); ok {
 		// A lookup over a clued server takes a round trip per call, as
@@ -572,6 +573,7 @@ func (t *Tools) collector(ctx context.Context, root string, opts prime.Options) 
 		c.Memory = src
 		c.Touches = src
 		c.Checks = src
+		c.Limits = src
 	}
 	closeAll := func() {}
 	if !opts.NoDocs {

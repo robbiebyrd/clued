@@ -163,6 +163,43 @@ type CheckRun struct {
 	EditedSince     []string
 }
 
+// Budget is how much of its budgets the current session and the account
+// have used, from the status-line samples (statusLine: true) and the
+// captured usage. Model, ContextPct of ContextSize tokens and ContextAt
+// (when it was sampled) are the current session's newest sample, when
+// HasContext; SessionCostUSD is Claude Code's cost of the session, when
+// HasSessionCost. FiveHour and SevenDay are the account's usage limits,
+// each from its newest sample of the last six hours that has the window
+// (nil when none has); LimitsAt is the newer of those samples. TodayCostUSD
+// is the estimated cost of the account's messages today, on every machine,
+// over TodayTokens tokens; it covers only the priced models, so TodayPriced
+// is false when Unpriced names any. No sample at all is a fresh value with
+// HasContext false and no window: the status line is off.
+type Budget struct {
+	Meta
+	Model          string
+	ContextPct     int
+	ContextSize    int
+	HasContext     bool
+	ContextAt      time.Time
+	FiveHour       *LimitWindow
+	SevenDay       *LimitWindow
+	LimitsAt       time.Time
+	SessionCostUSD float64
+	HasSessionCost bool
+	TodayCostUSD   float64
+	TodayPriced    bool
+	TodayTokens    int64
+	Unpriced       []string
+}
+
+// LimitWindow is one usage limit: the share used and when it resets (zero
+// when the sample did not say).
+type LimitWindow struct {
+	UsedPct  int
+	ResetsAt time.Time
+}
+
 // Edit is one captured file edit: the file's base name and when it was
 // made.
 type Edit struct {

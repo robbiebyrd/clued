@@ -33,3 +33,7 @@ type DocSource = ctxsource.DocSource
 // CheckSource reads the build and test checks captured sessions ran, for
 // the verify source; it is separate from SessionSource and optional.
 type CheckSource = ctxsource.CheckSource
+
+// BudgetSource reads the context fill, usage limits and today's cost of the
+// budget source; it is separate from SessionSource and optional.
+type BudgetSource = ctxsource.BudgetSource

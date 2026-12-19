@@ -126,6 +126,17 @@ type CheckSource interface {
 	Checks(ctx context.Context, dirs []string, since time.Duration) ([]ctxdata.CheckRun, []ctxdata.Edit, error)
 }
 
+// BudgetSource reads the budget source's numbers. It is optional and
+// separate from SessionSource; nil switches the budget source off.
+type BudgetSource interface {
+	// Budget returns the context fill and cost of the session sessionID
+	// (when "", of the newest session captured with cwd as its working
+	// directory), the account's usage limits and today's (local) usage.
+	// No status-line sample is a value with every Has flag false, not an
+	// error.
+	Budget(ctx context.Context, cwd, sessionID string) (ctxdata.Budget, error)
+}
+
 // Rule says when a cached collection of a source may be used again.
 type Rule struct {
 	// Always: never use the cache; collect on every render.
@@ -194,6 +205,18 @@ type Deps struct {
 	// it off.
 	Checks CheckSource
 
+	// Budget reads the context fill, usage limits and today's cost the
+	// budget source shows; nil switches it off.
+	Budget BudgetSource
+
+	// SessionID is the current session: CLAUDE_SESSION_ID when set, else
+	// the session id of the hook input (hook prime), else "" (`context
+	// render` and render_context pass the session the template reads,
+	// --session or vars.session, which default to CLAUDE_SESSION_ID). With
+	// "" a source that needs it takes the newest session captured in Root.
+	// nil is "".
+	SessionID func() string
+
 	Host      func() session.HostInfo // nil omits the host
 	AccountID func() string           // nil omits the account
 
@@ -241,6 +264,13 @@ func (d Deps) memoryBudget() int {
 		return d.MemoryBudget
 	}
 	return DefaultMemoryBudget
+}
+
+func (d Deps) sessionID() string {
+	if d.SessionID == nil {
+		return ""
+	}
+	return d.SessionID()
 }
 
 func (d Deps) account() string {

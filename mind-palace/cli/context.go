@@ -84,6 +84,7 @@ func (a *App) primeCollector(ctx context.Context, root string, opts prime.Option
 		DisabledEnrichers: cfg.DisabledEnrichers,
 		EnabledEnrichers:  cfg.EnabledEnrichers,
 		MemoryBudget:      cfg.Memory.BudgetTokens,
+		SessionID:         currentSession(""),
 	}
 	if a.sess.configPath != "" {
 		c.ConfigDir = filepath.Dir(absPath(a.sess.configPath))
@@ -99,6 +100,7 @@ func (a *App) primeCollector(ctx context.Context, root string, opts prime.Option
 		c.Memory = src
 		c.Touches = src
 		c.Checks = src
+		c.Limits = src
 		closers = append(closers, func() { _ = src.Close(context.Background()) })
 	}
 	if !opts.NoDocs {
@@ -111,6 +113,20 @@ func (a *App) primeCollector(ctx context.Context, root string, opts prime.Option
 		for _, f := range closers {
 			f()
 		}
+	}
+}
+
+// currentSession is the current session the context sources read
+// (ctxsource.Deps.SessionID): CLAUDE_SESSION_ID when set, else fallback
+// (the hook input's session id, or the session `context render` was
+// given), else "", which lets each source take the newest session
+// captured in its directory.
+func currentSession(fallback string) func() string {
+	return func() string {
+		if env := os.Getenv("CLAUDE_SESSION_ID"); env != "" {
+			return env
+		}
+		return fallback
 	}
 }
 

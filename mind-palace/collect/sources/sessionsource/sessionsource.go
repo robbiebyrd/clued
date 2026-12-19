@@ -1,9 +1,10 @@
 // Package sessionsource implements prime.SessionSource, prime.MemorySource,
-// prime.TouchSource and prime.CheckSource over the captured session store:
-// the most recent session captured for a working directory, with its most
-// recent distinct Bash commands, the memory bundle (session/memory) of that
-// directory's project, the sessions of its git origin that edited a
-// branch's files, and the build and test checks its sessions ran.
+// prime.TouchSource, prime.CheckSource and prime.BudgetSource over the
+// captured session store: the most recent session captured for a working
+// directory, with its most recent distinct Bash commands, the memory bundle
+// (session/memory) of that directory's project, the sessions of its git
+// origin that edited a branch's files, the build and test checks its
+// sessions ran, and the current session's and account's budget.
 package sessionsource
 
 import (
@@ -38,7 +39,11 @@ var (
 	_ prime.MemorySource  = (*Source)(nil)
 	_ prime.TouchSource   = (*Source)(nil)
 	_ prime.CheckSource   = (*Source)(nil)
+	_ prime.BudgetSource  = (*Source)(nil)
 )
+
+// now is the clock Budget reads today's start from; tests replace it.
+var now = time.Now
 
 // New returns a source that connects with connect on first use and scopes
 // every query to accountID.
@@ -92,6 +97,47 @@ func (s *Source) Current(ctx context.Context, cwd string) (*prime.SessionSnapsho
 		LastSeen:    timeOf(found, "last_seen"),
 		TopCommands: top,
 	}, nil
+}
+
+// Budget returns the context fill and cost of the session sessionID, the
+// account's usage limits and today's usage since local midnight
+// (query.Service.Budget). With no sessionID it takes the newest session
+// whose project path or working directory is exactly cwd, as Current
+// does; with neither, the budget has the account's numbers only.
+func (s *Source) Budget(ctx context.Context, cwd, sessionID string) (ctxdata.Budget, error) {
+	st, err := s.open(ctx)
+	if err != nil {
+		return ctxdata.Budget{}, err
+	}
+	svc := &query.Service{Store: st, AccountID: s.accountID, Now: now}
+	if sessionID == "" && cwd != "" {
+		docs, err := svc.FindSessions(ctx, query.FindSessionsArgs{Query: "^" + regexp.QuoteMeta(cwd) + "$", Limit: 1})
+		if err != nil {
+			return ctxdata.Budget{}, err
+		}
+		if len(docs) > 0 {
+			sessionID, _ = docs[0].String("session_id")
+		}
+	}
+	t := now()
+	y, m, d := t.Date()
+	r, err := svc.Budget(ctx, query.BudgetArgs{SessionID: sessionID, DayStart: time.Date(y, m, d, 0, 0, 0, 0, t.Location())})
+	if err != nil {
+		return ctxdata.Budget{}, err
+	}
+	return ctxdata.Budget{
+		Model: r.Model, ContextPct: r.ContextPct, ContextSize: r.ContextSize, HasContext: r.HasContext, ContextAt: r.ContextAt,
+		FiveHour: window(r.FiveHour), SevenDay: window(r.SevenDay), LimitsAt: r.LimitsAt,
+		SessionCostUSD: r.SessionCostUSD, HasSessionCost: r.HasSessionCost,
+		TodayCostUSD: r.TodayCostUSD, TodayPriced: r.TodayPriced, TodayTokens: r.TodayTokens, Unpriced: r.Unpriced,
+	}, nil
+}
+
+func window(w *query.LimitWindow) *ctxdata.LimitWindow {
+	if w == nil {
+		return nil
+	}
+	return &ctxdata.LimitWindow{UsedPct: w.UsedPct, ResetsAt: w.ResetsAt}
 }
 
 // Checks returns the newest run of each build and test check that the
