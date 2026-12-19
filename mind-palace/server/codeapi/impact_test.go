@@ -7,6 +7,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/codegraph"
 	"github.com/robbiebyrd/clued/mind-palace/codegraph/memgraph"
+	"github.com/robbiebyrd/clued/mind-palace/server/codeapi"
 )
 
 // impactResult is the answer of graph/impact as a client reads it.
@@ -233,6 +234,18 @@ func TestGraphImpactPages(t *testing.T) {
 	})
 }
 
+// The edges one request reads are bounded: past maxImpactRows no further
+// symbol is read and the answer says it is truncated.
+func TestGraphImpactRowBudget(t *testing.T) {
+	defer codeapi.SetMaxImpactRows(1)()
+	e := newGraphEnv(t, memgraph.New())
+	e.seedImpact()
+	res := e.impact(tokenAlice, files(file("imp/store.go", [2]int{4, 4}, [2]int{8, 8}, [2]int{23, 23})))
+	if got := res.summary(); got != "New[Use@imp/use.go:4]+0/0" || !res.Truncated || res.Next != "" {
+		t.Fatalf("budget 1: %q, truncated %v, next %q", got, res.Truncated, res.Next)
+	}
+}
+
 func TestGraphImpactRefusals(t *testing.T) {
 	e := newGraphEnv(t, memgraph.New())
 	e.seedImpact()
@@ -256,6 +269,7 @@ func TestGraphImpactRefusals(t *testing.T) {
 	}{
 		{"101 files", map[string]any{"files": many}},
 		{"51 ranges", files(file("imp/store.go", ranges...))},
+		{"51 ranges over a path named twice", files(file("imp/store.go", ranges[:50]...), file("imp/store.go", ranges[50]))},
 		{"start after end", files(file("imp/store.go", [2]int{5, 4}))},
 		{"start 0", files(file("imp/store.go", [2]int{0, 4}))},
 		{"negative start", files(file("imp/store.go", [2]int{-1, 4}))},

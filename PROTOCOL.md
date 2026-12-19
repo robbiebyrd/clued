@@ -2428,7 +2428,8 @@ empty and `symbol` has no `symbol`.
   most 100 files"), each a clean, relative `path` with at most 50 `ranges`
   (400 "at most 50 ranges in <path>"); a range is `[start, end]` of the
   file's new content, 1-based and inclusive, with `1 <= start <= end` (else
-  400); a path named twice is merged. `relations` among `callers`,
+  400); a path named twice is merged, and the cap of 50 ranges holds for
+  the merged path. `relations` among `callers`,
   `references` and `implementations` (default all three; any other, such as
   `callees`, is 400). For each file not `deleted` the route reads its
   outline in the view and keeps the symbols whose own lines (their span
@@ -2443,9 +2444,10 @@ empty and `symbol` has no `symbol`.
   by path and line, up to `limit` (default 50, at most 500), and `more`
   counts the rest. Items are ordered exported symbols first, then by their
   callers outside the change (listed plus `more`), most first, then in the
-  order of `files` and lines. At most 500 changed symbols are read
-  (exported first); past that the answer is `truncated` without a cursor
-  for the rest.
+  order of `files` and lines. At most 200 changed symbols are read,
+  exported first, and no further symbol is read once 20,000 edges were
+  read in the request; past either cap the answer is `truncated` without a
+  cursor for the symbols left out.
 
 **Token caps.** `max_tokens` (default 2,000; `context` 6,000; at least 200)
 bounds the result, estimated as the JSON's length over four as the session

@@ -31,8 +31,14 @@ const (
 	MaxImpactRanges = 50
 	// maxImpactSymbols bounds the changed symbols whose edges are read;
 	// past it the answer is truncated (exported symbols are kept first).
-	maxImpactSymbols = 500
+	maxImpactSymbols = 200
 )
+
+// maxImpactRows bounds the edges one request reads over all its symbols
+// (each symbol reads at most codegraph.MaxLimit per relation): once it is
+// reached no further symbol is read and the answer is truncated. A
+// variable so tests can lower it.
+var maxImpactRows = 20000
 
 // cursorImpact is graph/impact's cursor tool.
 const cursorImpact = "graph.impact"
@@ -120,6 +126,10 @@ func checkImpact(b ImpactBody) (impactQuery, error) {
 		if i, ok := at[f.Path]; ok {
 			q.files[i].Ranges = append(q.files[i].Ranges, f.Ranges...)
 			q.files[i].Deleted = q.files[i].Deleted && f.Deleted
+			// The cap holds for a path however many times it is named.
+			if len(q.files[i].Ranges) > MaxImpactRanges {
+				return impactQuery{}, fmt.Errorf("%w: at most %d ranges in %s", codegraph.ErrInvalid, MaxImpactRanges, f.Path)
+			}
 			continue
 		}
 		at[f.Path] = len(q.files)
@@ -171,15 +181,18 @@ func (ga *graphAPI) impact(w http.ResponseWriter, r *http.Request, req *request)
 			return
 		}
 		res.Unindexed = unindexed
+		// Exported symbols are read first, so the caps drop unexported ones.
+		slices.SortStableFunc(changed, func(a, b codegraph.Symbol) int { return exportedFirst(a.Exported, b.Exported) })
 		if len(changed) > maxImpactSymbols {
-			slices.SortStableFunc(changed, func(a, b codegraph.Symbol) int { return exportedFirst(a.Exported, b.Exported) })
 			changed, res.Truncated = changed[:maxImpactSymbols], true
 		}
-		items, err = impactItems(ctx, gr, q, changed)
+		var short bool
+		items, short, err = impactItems(ctx, gr, q, changed)
 		if err != nil {
 			writeGraphError(w, err, "")
 			return
 		}
+		res.Truncated = res.Truncated || short
 	} else {
 		// Nothing is indexed: no path has a file in the view.
 		for _, f := range q.files {
@@ -283,18 +296,24 @@ func ownLinesMeet(n codegraph.OutlineNode, ranges [][2]int) bool {
 
 // impactItems reads each changed symbol's incoming edges of the query's
 // relations at depth 1 and orders the items: exported first, then by
-// their callers outside the change, most first, then as changed.
-func impactItems(ctx context.Context, gr *graphRequest, q impactQuery, changed []codegraph.Symbol) ([]ImpactItem, error) {
+// their callers outside the change, most first, then as changed. It stops
+// reading once maxImpactRows edges were read, and then reports short.
+func impactItems(ctx context.Context, gr *graphRequest, q impactQuery, changed []codegraph.Symbol) ([]ImpactItem, bool, error) {
 	type ranked struct {
 		item    ImpactItem
 		outside int
 	}
 	list := make([]ranked, 0, len(changed))
 	seen := map[codegraph.NodeRef]bool{}
+	read, short := 0, false
 	for _, s := range changed {
 		ref := codegraph.NodeRef{Layer: s.Layer, ID: s.ID}
 		if seen[ref] {
 			continue
+		}
+		if read >= maxImpactRows {
+			short = true
+			break
 		}
 		seen[ref] = true
 		rows, err := incoming(ctx, gr, s.ID, q.relations)
@@ -303,8 +322,9 @@ func impactItems(ctx context.Context, gr *graphRequest, q impactQuery, changed [
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
+		read += len(rows)
 		it := ImpactItem{Symbol: SymbolLine{ID: s.ID, Kind: s.Kind, Name: s.Name, Signature: s.Signature,
 			Location: location(s.Path, s.Start, s.End), Exported: s.Exported}, Callers: []NeighborItem{}}
 		var outside []NeighborItem
@@ -331,7 +351,7 @@ func impactItems(ctx context.Context, gr *graphRequest, q impactQuery, changed [
 	for _, r := range list {
 		items = append(items, r.item)
 	}
-	return items, nil
+	return items, short, nil
 }
 
 // incoming reads a symbol's incoming edges of each relation at depth 1
