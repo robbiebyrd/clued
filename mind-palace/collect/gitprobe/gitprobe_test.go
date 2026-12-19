@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect"
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
@@ -1223,12 +1224,17 @@ func TestDiffRanges(t *testing.T) {
 	want := map[string]ctxdata.FileRanges{
 		// +1 line at 4 (committed), line 9 "\treturn" removed (at 8), lines
 		// 10-11 added (uncommitted).
-		"a.go":         {Path: "a.go", Ranges: [][2]int{{4, 4}, {8, 8}, {10, 11}}, OldRanges: [][2]int{{8, 8}}},
-		"new.go":       {Path: "new.go", OldPath: "old.go", Ranges: [][2]int{{3, 3}}, OldRanges: [][2]int{{3, 3}}},
-		"gone.go":      {Path: "gone.go", Deleted: true, OldRanges: [][2]int{{1, 3}}},
-		"has space.go": {Path: "has space.go", Ranges: [][2]int{{3, 3}}, OldRanges: [][2]int{{3, 3}}},
-		"dash.go":      {Path: "dash.go", Ranges: [][2]int{{2, 2}}, OldRanges: [][2]int{{3, 3}}},
-		"doc.md":       {Path: "doc.md", Ranges: [][2]int{{1, 3}}},
+		"a.go": {Path: "a.go", Ranges: [][2]int{{4, 4}, {8, 8}, {10, 11}}, OldRanges: [][2]int{{8, 8}},
+			RemovedLines: []string{"\treturn"}},
+		// The rename's removed line is the old file's.
+		"new.go": {Path: "new.go", OldPath: "old.go", Ranges: [][2]int{{3, 3}}, OldRanges: [][2]int{{3, 3}},
+			RemovedLines: []string{"func Old() {}"}},
+		// A deleted file's removed lines are all of it.
+		"gone.go":      {Path: "gone.go", Deleted: true, OldRanges: [][2]int{{1, 3}}, RemovedLines: []string{"package a", "", "func Gone() {}"}},
+		"has space.go": {Path: "has space.go", Ranges: [][2]int{{3, 3}}, OldRanges: [][2]int{{3, 3}}, RemovedLines: []string{"func S() {}"}},
+		// The removed line that reads like a header is text.
+		"dash.go": {Path: "dash.go", Ranges: [][2]int{{2, 2}}, OldRanges: [][2]int{{3, 3}}, RemovedLines: []string{"-- a/evil"}},
+		"doc.md":  {Path: "doc.md", Ranges: [][2]int{{1, 3}}},
 	}
 	if len(got) != len(want) {
 		t.Errorf("files = %+v, want %d of them (no blob.go, no notes.txt)", files, len(want))
@@ -1239,7 +1245,7 @@ func TestDiffRanges(t *testing.T) {
 			t.Errorf("%s missing from %+v", path, files)
 			continue
 		}
-		if fmt.Sprint(g) != fmt.Sprint(w) {
+		if fmt.Sprint(g) != fmt.Sprint(w) || fmt.Sprintf("%q", g.RemovedLines) != fmt.Sprintf("%q", w.RemovedLines) {
 			t.Errorf("%s = %+v, want %+v", path, g, w)
 		}
 	}
@@ -1302,6 +1308,40 @@ func TestDiffRangesMergesPastTheRangeCap(t *testing.T) {
 	rs := files[0].Ranges
 	if rs[0][0] != 1 || rs[len(rs)-1][1] != 2*MaxDiffRanges+9 {
 		t.Errorf("merged ranges %v do not cover every change (1 to %d)", rs, 2*MaxDiffRanges+9)
+	}
+}
+
+// The removed lines kept per file are bounded in number and length; past
+// either, RemovedCut says a name may be on a line left out.
+func TestDiffRangesBoundsTheRemovedLines(t *testing.T) {
+	dir, _ := diffRepo(t)
+	var before strings.Builder
+	for i := range MaxRemovedLines + 20 {
+		fmt.Fprintf(&before, "// line %d\n", i)
+	}
+	long := "// " + strings.Repeat("é", MaxRemovedLineBytes) + " Tail\n"
+	writeFile(t, dir, "many.go", before.String())
+	writeFile(t, dir, "long.go", "package a\n"+long)
+	runGit(t, dir, "add", "-A")
+	commit(t, dir, "many")
+	base2 := strings.TrimSpace(gitOut(t, dir, "rev-parse", "HEAD"))
+	runGit(t, dir, "rm", "-q", "many.go")
+	writeFile(t, dir, "long.go", "package a\n")
+	files, _, err := Probe{Root: dir}.DiffRanges(context.Background(), base2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := rangesByPath(t, files)
+	many, lng := got["many.go"], got["long.go"]
+	if len(many.RemovedLines) != MaxRemovedLines || !many.RemovedCut || many.RemovedLines[MaxRemovedLines-1] != fmt.Sprintf("// line %d", MaxRemovedLines-1) {
+		t.Errorf("many.go: %d removed lines (cut %v), want the first %d and cut", len(many.RemovedLines), many.RemovedCut, MaxRemovedLines)
+	}
+	if len(lng.RemovedLines) != 1 || len(lng.RemovedLines[0]) > MaxRemovedLineBytes || !utf8.ValidString(lng.RemovedLines[0]) || !lng.RemovedCut {
+		t.Errorf("long.go: %d bytes kept (cut %v), want at most %d of valid UTF-8, cut", len(lng.RemovedLines[0]), lng.RemovedCut, MaxRemovedLineBytes)
+	}
+	// Past the cut, an unknown name may have been removed.
+	if !lng.Removed("Tail") || !many.Removed("Anything") {
+		t.Error("a cut file reported a name not removed")
 	}
 }
 

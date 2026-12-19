@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/robbiebyrd/clued/mind-palace/code/remotecode"
@@ -110,8 +111,71 @@ func TestImpactSourceAsksTheGraphAboutTheChangedRanges(t *testing.T) {
 	}
 	// lib.go: the committed line 4 and the uncommitted line 8; gone.go
 	// deleted; notes.txt is neither code nor a document.
-	if got := fmt.Sprint(body.Files); got != "[{gone.go [] true} {lib.go [[4 4] [8 8]] false}]" {
+	if got := fmt.Sprint(body.Files); got != "[{gone.go  [] true} {lib.go  [[4 4] [8 8]] false}]" {
 		t.Errorf("files = %s", got)
+	}
+}
+
+// The symbols the graph reports deleted are kept when the branch removed
+// a line naming them in their file (by its path at the base), and dropped
+// otherwise: the default branch added them after the merge base.
+func TestImpactSourceKeepsTheSymbolsTheBranchDeleted(t *testing.T) {
+	dir := newRepo(t)
+	git(t, dir, "checkout", "-q", "main")
+	old := "package lib\n\nfunc Old() {}\n"
+	for i := range 12 {
+		old += fmt.Sprintf("\nfunc Keep%d() {}\n", i)
+	}
+	writeRepoFile(t, dir, "old.go", old)
+	writeRepoFile(t, dir, "gone.go", "package lib\n\nfunc Gone() {}\n")
+	git(t, dir, "add", "old.go", "gone.go")
+	git(t, dir, "commit", "-q", "-m", "lib")
+	git(t, dir, "checkout", "-q", "-B", "feat")
+	git(t, dir, "mv", "old.go", "new.go")
+	writeRepoFile(t, dir, "new.go", strings.Replace(old, "func Old() {}\n", "", 1))
+	git(t, dir, "rm", "-q", "gone.go")
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "-q", "-m", "feat")
+
+	deleted := func(name, at string, exported bool) codeapi.ImpactItem {
+		return codeapi.ImpactItem{Symbol: codeapi.SymbolLine{Kind: "function", Name: name, Location: at, Exported: exported}, Deleted: true,
+			Callers: []codeapi.NeighborItem{{NeighborRow: codegraph.NeighborRow{Relation: codegraph.RelCallers, From: codegraph.NodeSummary{Name: "run", QualName: "main.run"}}, Location: "cmd/main.go:9"}}}
+	}
+	g := &fakeGraph{answer: func(int, codeapi.ImpactBody) (remotecode.ImpactResult, error) {
+		return remotecode.ImpactResult{Answer: codeapi.Answer{Status: codeapi.StatusReady}, Items: []codeapi.ImpactItem{
+			deleted("Old", "old.go:3", true),
+			deleted("Gone", "gone.go:3", true),
+			// Added on main after the merge base: on no removed line.
+			deleted("Late", "old.go:40-42", true),
+			deleted("Gone2", "gone.go:5", true),
+			// In a file the branch did not change.
+			deleted("Elsewhere", "other.go:3-4", true),
+			{Symbol: codeapi.SymbolLine{Kind: "function", Name: "Keep1", Location: "new.go:6"}, Callers: []codeapi.NeighborItem{}},
+		}}, nil
+	}}
+	imp := collectImpactValue(t, impactDeps(dir, g), Options{})
+	if got := fmt.Sprint(g.bodies[0].Files); got != "[{gone.go  [] true} {new.go old.go [[2 2]] false}]" {
+		t.Errorf("files = %s, want the rename with its old path", got)
+	}
+	var got []string
+	for _, it := range imp.Items {
+		got = append(got, fmt.Sprintf("%s:%v@%s", it.Name, it.Deleted, it.Location))
+	}
+	if strings.Join(got, " ") != "Old:true@old.go:3 Gone:true@gone.go:3 Keep1:false@new.go:6" || imp.Contained != 1 {
+		t.Fatalf("items %q (contained %d), want Old and Gone deleted and Keep1", got, imp.Contained)
+	}
+	if c := imp.Items[0].Callers; len(c) != 1 || c[0].Name != "main.run" {
+		t.Errorf("Old's callers %+v", c)
+	}
+}
+
+func TestLocationPath(t *testing.T) {
+	for in, want := range map[string]string{
+		"a.go": "a.go", "a.go:3": "a.go", "a.go:3-5": "a.go", "dir/a:b.go:7": "dir/a:b.go", "dir/a:b.go": "dir/a:b.go", "a.go:": "a.go:",
+	} {
+		if got := locationPath(in); got != want {
+			t.Errorf("locationPath(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

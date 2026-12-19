@@ -3,7 +3,12 @@
 // value embeds Meta, which says whether the data is fresh.
 package ctxdata
 
-import "time"
+import (
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
 
 // State says how a value was obtained.
 type State string
@@ -247,13 +252,56 @@ type LimitWindow struct {
 // not). Ranges are the changed lines of its new content, [start, end],
 // 1-based and inclusive, in order; a pure deletion is the one line it
 // happened at. OldRanges are the removed lines of the base's version, in the
-// same form. A deleted file is Deleted, with no Ranges.
+// same form. A deleted file is Deleted, with no Ranges. RemovedLines is
+// the text of the removed lines, in order, without their "-": at most 500
+// of them, each cut to 1 KiB; RemovedCut says some were left out or cut.
 type FileRanges struct {
 	Path, OldPath string
 	Ranges        [][2]int
 	OldRanges     [][2]int
 	Deleted       bool
+	RemovedLines  []string
+	RemovedCut    bool
 }
+
+// Removed reports whether name is on one of the file's removed lines as a
+// whole word: not inside a longer identifier ("Put" is on "s.Put(x)", not on
+// "s.PutAll(x)"). When the removed lines were cut and name is not on those
+// kept, it reports true: the name may be on a line left out. An empty name
+// is never removed.
+func (f FileRanges) Removed(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, line := range f.RemovedLines {
+		if hasWord(line, name) {
+			return true
+		}
+	}
+	return f.RemovedCut
+}
+
+// hasWord reports whether word occurs in s with no identifier character
+// (letter, digit, underscore) right before or after it.
+func hasWord(s, word string) bool {
+	for i := 0; i+len(word) <= len(s); {
+		j := strings.Index(s[i:], word)
+		if j < 0 {
+			return false
+		}
+		start, end := i+j, i+j+len(word)
+		before, _ := utf8.DecodeLastRuneInString(s[:start])
+		after, _ := utf8.DecodeRuneInString(s[end:])
+		if (start == 0 || !identRune(before)) && (end == len(s) || !identRune(after)) {
+			return true
+		}
+		_, size := utf8.DecodeRuneInString(s[start:])
+		i = start + size
+	}
+	return false
+}
+
+func identRune(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }
 
 // Impact is the symbols the branch changed against its base, with the
 // callers each has outside the changed files, as the code graph answers
@@ -263,8 +311,9 @@ type FileRanges struct {
 // must know about (the graph did not know the session). Status is the
 // index's ("ready", "indexing", "empty"). Files counts the changed code and
 // document files the graph was asked about; MoreFiles says the branch
-// changed others, left out. Items are the changed symbols, exported first,
-// then by their callers outside the change, most first; Contained counts
+// changed others, left out. Items are the changed symbols, and those the
+// branch deleted (ImpactItem.Deleted), exported first, then by their
+// callers outside the change, most first; Contained counts
 // those of them with no caller outside the changed files. Unindexed are
 // the paths the view has no file for; Truncated says the answer was cut
 // (the token or symbol cap). No change against the base is a fresh value
@@ -284,10 +333,13 @@ type Impact struct {
 // ImpactItem is one changed symbol: its kind, name and span (path:start-end),
 // whether it is exported, and its callers outside the changed files (at most
 // the request's limit; More counts the others). InChanged counts its
-// callers inside the changed files, which are not listed.
+// callers inside the changed files, which are not listed. Deleted marks a
+// symbol the branch removed: its span is the default branch's, and its
+// callers are those still calling it from unchanged files.
 type ImpactItem struct {
 	Kind, Name, Location string
 	Exported             bool
+	Deleted              bool
 	Callers              []ImpactCaller
 	InChanged, More      int
 }
