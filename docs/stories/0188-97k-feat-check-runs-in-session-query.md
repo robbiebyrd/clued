@@ -3,11 +3,13 @@ id: 0188-97k
 title: Check runs and their results in session/query
 purpose: Decide which Bash calls were build or test checks and whether each passed, from captured data, so the verify report has a source of truth.
 type: feat
-status: pending
+status: complete
 priority: "3"
 effort: M
 created: "2026-12-18T23:03:00.051Z"
-updated: "2026-12-18T23:03:00.051Z"
+updated: "2026-12-18T23:20:58.985Z"
+started: "2026-12-18T23:05:49.629Z"
+completed: "2026-12-18T23:20:58.985Z"
 tags:
   - context
   - templates
@@ -29,13 +31,13 @@ links:
     - ["0027-cmw", "included", ["1"]]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
 sessions:
   - 398e2f1b-59a5-4cae-bfe7-7a5bab963ba4
 ---
@@ -70,10 +72,12 @@ Quote-aware stage splitting, the built-in check list from 0026-mah, pairing by t
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: cd mind-palace && go test -race ./session/query/ -run 'CheckCommand|Verification'
-- [ ] A piped or `|| true` check is `masked`; a check with no result is `unknown`; neither is ever `passed`.
-- [ ] Only sessions whose cwd or project path equals one of `Dirs` are read; a `cd` outside the tree skips the run.
-- [ ] `Verification` makes at most four store calls.
-- [ ] VERIFY: cd mind-palace && test -z "$(gofmt -l .)" && go vet ./...
+- [x] VERIFY: cd mind-palace && go test -race ./session/query/ -run 'CheckCommand|Verification'
+- [x] A piped or `|| true` check is `masked`; a check with no result is `unknown`; neither is ever `passed`.
+- [x] Only sessions whose cwd or project path equals one of `Dirs` are read; a `cd` outside the tree skips the run.
+- [x] `Verification` makes at most four store calls.
+- [x] VERIFY: cd mind-palace && test -z "$(gofmt -l .)" && go vet ./...
 
 ## Work Log
+
+### 2026-12-18T23:20:52.500Z - Implemented in 52212b8 and merged into feat/verify-review-brief at 37e96ef: CheckCommand (quote-aware stages, wrappers, masked pipes and || true, built-in check table) and Service.Verification (four store calls: one FindSessions over all dirs, Activities for bash+edit and for results, RejectedToolUses; newest run per (cd, label), at most 10; edits after the oldest run, at most 200), status constants CheckPassed..CheckUnknown. Known limits for 0190-o2l: the activity detail is a 300-byte one-line snippet; a command containing git commit is kind commit and is not seen; the 500-result window can leave old runs unknown; Claude Code's Bash toolUseResult has no exit code (stdout, stderr, interrupted only), so ExitCode stays nil and failures show through is_error. gofmt, vet and go test -race ./session/query/ pass on the merged branch; the agent's go test -race ./... passed.

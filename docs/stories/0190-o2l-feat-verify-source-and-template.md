@@ -3,11 +3,13 @@ id: 0190-o2l
 title: 'verify report: each check''s last run and whether code changed since'
 purpose: Let an agent or person see in one render whether the build and tests passed against the code as it is now.
 type: feat
-status: pending
+status: complete
 priority: "3"
 effort: L
 created: "2026-12-18T23:03:24.185Z"
-updated: "2026-12-18T23:03:24.185Z"
+updated: "2026-12-18T23:40:57.359Z"
+started: "2026-12-18T23:21:03.236Z"
+completed: "2026-12-18T23:40:57.359Z"
 tags:
   - context
   - templates
@@ -40,15 +42,15 @@ links:
     - ["0027-cmw", "included", ["2"]]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
   "5":
-    status: pending
+    status: complete
 sessions:
   - 398e2f1b-59a5-4cae-bfe7-7a5bab963ba4
 ---
@@ -87,11 +89,13 @@ gofmt, vet, `go test -race ./collect/... ./cli/ ./session/sessionmcp/`; render o
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: cd mind-palace && go test -race ./collect/... ./cli/ ./session/sessionmcp/
-- [ ] A passing run is marked stale after a captured edit, a newer mtime on a changed file, or a checkout, pull, reset, rebase or merge; a commit alone does not make it stale.
-- [ ] Without `Deps.Checks` the source is disabled (`store disabled`); a store failure makes it unavailable and the footer names it.
-- [ ] `context render verify` on this repository lists the checks this session ran with the right status.
-- [ ] The prime report is unchanged and `ctxcache.Schema` is still 2.
-- [ ] VERIFY: cd mind-palace && test -z "$(gofmt -l .)" && go vet ./...
+- [x] VERIFY: cd mind-palace && go test -race ./collect/... ./cli/ ./session/sessionmcp/
+- [x] A passing run is marked stale after a captured edit, a newer mtime on a changed file, or a checkout, pull, reset, rebase or merge; a commit alone does not make it stale.
+- [x] Without `Deps.Checks` the source is disabled (`store disabled`); a store failure makes it unavailable and the footer names it.
+- [x] `context render verify` on this repository lists the checks this session ran with the right status.
+- [x] The prime report is unchanged and `ctxcache.Schema` is still 2.
+- [x] VERIFY: cd mind-palace && test -z "$(gofmt -l .)" && go vet ./...
 
 ## Work Log
+
+### 2026-12-18T23:40:46.140Z - Implemented in 1a1e50e and merged into feat/verify-review-brief at eafbb77 (both-sides conflicts with touches resolved by keeping both). ctxdata.Verify, CheckRun (with Cd), Edit; gitprobe HeadMovesSince (reflog, newest 50) and TopLevel; ctxsource CheckSource, Deps.Checks, verifySource (Always, store timeout, VERIFY sentinel; dirs top level then root; 7 days) and markStale (captured edits, mtimes of changed files, non-commit HEAD moves); sessionsource.Checks; template verify (budget 8s, at most 3 file names shown) and a clock template function (15:04, or Jan 2 15:04 when not the render's day). query.Verification now reads the exit code from a failed result's 'Error: Exit code N' text, since Claude Code records none for Bash. Docs: context-templates, README, PROTOCOL 4.8, the clued-context skill, the render_context description. Follow-up 88244a1: the MCP collector now uses the remote store timeout in remote mode, as context render does, so render_context verify does not time out over clued.cloud. Known: uncommitted edits to any file (story documents included) mark runs stale; truncated labels come from the 300-byte activity detail.

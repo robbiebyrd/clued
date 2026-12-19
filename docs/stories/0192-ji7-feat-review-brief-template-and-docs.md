@@ -3,11 +3,13 @@ id: 0192-ji7
 title: review-brief template and documentation for both reports
 purpose: Put the branch, its commits and files, the sessions that wrote it and its checks into one report for writing or reviewing a pull request, and document both new templates.
 type: feat
-status: pending
+status: complete
 priority: "3"
 effort: S
 created: "2026-12-18T23:03:36.484Z"
-updated: "2026-12-18T23:03:36.484Z"
+updated: "2026-12-19T00:02:53.166Z"
+started: "2026-12-18T23:41:01.346Z"
+completed: "2026-12-19T00:02:53.166Z"
 tags:
   - context
   - templates
@@ -39,13 +41,13 @@ links:
     - ["0027-cmw", "included", ["5"]]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
 sessions:
   - 398e2f1b-59a5-4cae-bfe7-7a5bab963ba4
 ---
@@ -80,10 +82,12 @@ gofmt, vet, build, `go test -race ./...` with and without MongoDB; render both o
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...
-- [ ] `context render review-brief` on a branch of this repository shows the base and merge base, commits, files with line counts, stories and plans, the sessions that edited the files, the checks, uncommitted files and the pull request, each matching git and the captured data.
-- [ ] With one source unavailable the other blocks still print and the footer names it.
-- [ ] docs/context-templates.md, PROTOCOL.md, README, the `render_context` description and the clued-context skill name `verify` and `review-brief`.
-- [ ] The prime report is unchanged.
+- [x] VERIFY: cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...
+- [x] `context render review-brief` on a branch of this repository shows the base and merge base, commits, files with line counts, stories and plans, the sessions that edited the files, the checks, uncommitted files and the pull request, each matching git and the captured data.
+- [x] With one source unavailable the other blocks still print and the footer names it.
+- [x] docs/context-templates.md, PROTOCOL.md, README, the `render_context` description and the clued-context skill name `verify` and `review-brief`.
+- [x] The prime report is unchanged.
 
 ## Work Log
+
+### 2026-12-19T00:02:44.430Z - Implemented in 435149b, merged at 19c33ba. review-brief.tmpl (sources git, changes, touches, verify, worktree, pr; budget 8s) with goldens; docs in context-templates.md, README, PROTOCOL.md, the render_context description and the clued-context skill. maxChars is 6000, not the planned 4000: a branch of ten commits with its files, touching sessions and checks needs it. A real render matched git (10 commits, 46 files +4718 -35, 14 uncommitted, no PR). Follow-ups: efd12bd (verify ignores plan and story documents, HEAD moved (merge), verify maxChars 3000) and a08ceee (a run's directory is the line's cwd, not the session's; Activities projects line.cwd).
