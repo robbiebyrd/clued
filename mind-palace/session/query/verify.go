@@ -150,7 +150,14 @@ func (s *Service) Verification(ctx context.Context, args VerificationArgs) (Veri
 			if !p.ok {
 				continue
 			}
-			cd, inside := runDir(cwds[id], dirs[0], p.cds)
+			// The line's cwd is the shell's directory when the call was
+			// made (a cd in an earlier call moves it); the session's cwd is
+			// the fallback for lines stored without one.
+			dir, fromLine := cwds[id], false
+			if c, _ := l.Line().String("cwd"); filepath.IsAbs(c) {
+				dir, fromLine = c, true
+			}
+			cd, inside := runDir(dir, dirs[0], p.cds, !fromLine)
 			if !inside {
 				continue
 			}
@@ -258,12 +265,14 @@ func lineTime(l session.Doc) time.Time {
 	return at
 }
 
-// runDir resolves the leading cd targets of a run against its session's
-// directory and reports where it ran, relative to root, and whether that is
-// inside root. A target the shell would expand (~, $VAR, -) cannot be
+// runDir resolves the leading cd targets of a run against the directory
+// its shell was in and reports where it ran, relative to root, and whether
+// that is inside root. A run with no cd in a directory outside root counts
+// as inside only when lenient: the directory is then the session's cwd, not
+// the line's, and the session was matched to root by its project path. A target the shell would expand (~, $VAR, -) cannot be
 // resolved here and counts as outside. A run with no cd ran in its
 // session's directory, which is in scope by how the session was found.
-func runDir(cwd, root string, cds []string) (string, bool) {
+func runDir(cwd, root string, cds []string, lenient bool) (string, bool) {
 	dir := cwd
 	if dir == "" {
 		dir = root
@@ -280,7 +289,7 @@ func runDir(cwd, root string, cds []string) (string, bool) {
 	}
 	rel, err := filepath.Rel(root, dir)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", len(cds) == 0
+		return "", len(cds) == 0 && lenient
 	}
 	if rel == "." {
 		rel = ""

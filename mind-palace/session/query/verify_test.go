@@ -96,8 +96,16 @@ func TestCheckCommand(t *testing.T) {
 type verifyLine struct {
 	session  string
 	at       time.Time
+	cwd      string
 	activity session.Doc
 	result   session.Doc
+}
+
+// inDir sets the line's own cwd, the shell's directory when Claude Code
+// wrote it.
+func inDir(l verifyLine, dir string) verifyLine {
+	l.cwd = dir
+	return l
 }
 
 func bashCall(id, at string, toolUseID, command string) verifyLine {
@@ -127,7 +135,11 @@ func seedVerify(t *testing.T, st session.Store, acc string, lines []verifyLine) 
 	for _, l := range lines {
 		seq := seqs[l.session]
 		seqs[l.session]++
-		line := session.TranscriptLine{SessionID: l.session, Seq: seq, AccountID: acc, Line: map[string]any{"type": "assistant", "timestamp": l.at.Format(time.RFC3339Nano)}}
+		raw := map[string]any{"type": "assistant", "timestamp": l.at.Format(time.RFC3339Nano)}
+		if l.cwd != "" {
+			raw["cwd"] = l.cwd
+		}
+		line := session.TranscriptLine{SessionID: l.session, Seq: seq, AccountID: acc, Line: raw}
 		must(t, st.UpsertTranscriptLines(ctx, []session.TranscriptLine{line}))
 		enrich := func(name string, value session.Doc) {
 			pending, err := st.Unenriched(ctx, "transcript_lines", name, 0)
@@ -461,5 +473,30 @@ func TestVerificationExitCodeFromTheResultText(t *testing.T) {
 	}
 	if s := byLabel["npm test"].Status; s != "failed" {
 		t.Errorf("npm test status = %q, want failed", s)
+	}
+}
+
+// A Bash call runs in the shell's directory when Claude Code wrote the
+// line, which a cd in an earlier call moves; the session's cwd is only where
+// it started. The line's own cwd decides where a run was, and a run whose
+// shell was outside the repository is not one of its checks.
+func TestVerificationReadsTheLinesCwd(t *testing.T) {
+	st := memsession.New()
+	seedSessionIn(t, st, account, "s1", "/r", "/r/mind-palace")
+	seedVerify(t, st, account, []verifyLine{
+		inDir(bashCall("s1", "10:00", "t-vet", "git merge -q x && cd mind-palace && go vet ./..."), "/r"),
+		inDir(bashCall("s1", "10:10", "t-test", "go test ./..."), "/r/mind-palace"),
+		inDir(bashCall("s1", "10:20", "t-root", "make test"), "/r"),
+		inDir(bashCall("s1", "10:30", "t-away", "cargo test"), "/elsewhere"),
+		bashCall("s1", "10:40", "t-old", "npm test"),
+	})
+	byLabel := runByLabel(verification(t, st, "/r"))
+	for label, want := range map[string]string{"go vet ./...": "mind-palace", "go test ./...": "mind-palace", "make test": "", "npm test": "mind-palace"} {
+		if r, ok := byLabel[label]; !ok || r.Cd != want {
+			t.Errorf("%q: cd %q (found %v), want %q", label, r.Cd, ok, want)
+		}
+	}
+	if _, ok := byLabel["cargo test"]; ok {
+		t.Error("a run whose shell was outside the repository must be skipped")
 	}
 }

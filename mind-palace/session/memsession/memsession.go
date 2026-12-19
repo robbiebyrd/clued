@@ -1038,8 +1038,14 @@ func (s *Store) Activities(_ context.Context, q session.ActivityQuery) ([]sessio
 	out := []session.Doc{}
 	for _, d := range page(found, 0, q.Limit) {
 		p := project(d, "session_id", "seq", "created_at")
-		if ts, ok := d.Line()["timestamp"]; ok {
-			p["line"] = session.Doc{"timestamp": ts}
+		line := session.Doc{}
+		for _, k := range []string{"timestamp", "cwd"} {
+			if v, ok := d.Line()[k]; ok {
+				line[k] = v
+			}
+		}
+		if len(line) > 0 {
+			p["line"] = line
 		}
 		p["enrichments"] = session.Doc{"activity-kind": deepCopy(d.Map("enrichments")["activity-kind"])}
 		for _, name := range []string{"tool-result-detail", "system-record"} {

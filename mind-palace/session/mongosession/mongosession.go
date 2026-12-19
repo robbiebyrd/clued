@@ -1161,7 +1161,7 @@ func (s *Store) Activities(ctx context.Context, q session.ActivityQuery) ([]sess
 	if !q.Since.IsZero() {
 		filter = append(filter, bson.E{Key: "created_at", Value: key("$gte", q.Since)})
 	}
-	projection := key("_id", 0, "session_id", 1, "seq", 1, "line.timestamp", 1, "enrichments.activity-kind", 1, "enrichments.tool-result-detail", 1, "enrichments.system-record", 1, "created_at", 1)
+	projection := key("_id", 0, "session_id", 1, "seq", 1, "line.timestamp", 1, "line.cwd", 1, "enrichments.activity-kind", 1, "enrichments.tool-result-detail", 1, "enrichments.system-record", 1, "created_at", 1)
 	return s.find(ctx, transcriptLines, filter, projection, key("created_at", -1, "seq", -1), 0, q.Limit)
 }
 
