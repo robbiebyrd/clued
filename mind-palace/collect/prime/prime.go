@@ -69,6 +69,9 @@ type Collector struct {
 	// budget source; nil switches it off. The prime report does not use
 	// it. (Budget is the render's time budget.)
 	Limits BudgetSource
+	// Graph is the clued server's code graph the impact source asks (remote
+	// mode); nil switches it off. The prime report does not use it.
+	Graph ImpactSource
 	// SessionID is the current session the sources read
 	// (ctxsource.Deps.SessionID): CLAUDE_SESSION_ID when set, else the
 	// hook input's session id; nil or "" lets each source take the newest
@@ -509,6 +512,7 @@ func (c *Collector) registry(o Options) ctxsource.Registry {
 		ConfigDir:         c.ConfigDir,
 		Checks:            c.Checks,
 		Budget:            c.Limits,
+		Graph:             c.Graph,
 		SessionID:         c.SessionID,
 	}
 	if c.Server != nil {

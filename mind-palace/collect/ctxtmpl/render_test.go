@@ -65,6 +65,7 @@ func populated() map[string]ctxdata.Value {
 			Commits: commits[:2], Files: []ctxdata.FileChange{{Path: "a.go", Added: 1}}, Added: 1}),
 		"Touches": fresh(ctxdata.Touches{Items: []ctxdata.Touch{{SessionID: "session-1", FirstTouch: fixedNow.Add(-2 * time.Hour), LastTouch: fixedNow.Add(-time.Hour), Files: []string{"a.go"}, LinesAdded: 1}}}),
 		"Budget":  fresh(fullBudget()),
+		"Impact":  fresh(fullImpact()),
 	}
 }
 
@@ -78,6 +79,28 @@ func fullBudget() ctxdata.Budget {
 		LimitsAt:       fixedNow.Add(-5 * time.Minute),
 		HasSessionCost: true, SessionCostUSD: 164.03,
 		TodayCostUSD: 212.4, TodayPriced: true, TodayTokens: 41_000_000, Unpriced: []string{},
+	}
+}
+
+// fullImpact is an impact answer with every kind of line: a symbol with
+// callers of each relation and more, one with a caller and some in the
+// changed files, one with none outside, and an unindexed path.
+func fullImpact() ctxdata.Impact {
+	return ctxdata.Impact{
+		Base: "origin/main", View: "session 398e2f1b on branch feat/x", Status: "ready", Files: 4,
+		Items: []ctxdata.ImpactItem{
+			{Kind: "method", Name: "Activities", Location: "session/memsession/memsession.go:1014-1046", Exported: true, More: 3,
+				Callers: []ctxdata.ImpactCaller{
+					{Relation: "callers", Name: "query.(*Service).Verification", Location: "session/query/verify.go:111"},
+					{Relation: "references", Name: "query.activitiesOf", Location: "session/query/activities.go:84"},
+					{Relation: "implementations", Name: "fake.Store", Location: "session/fake/fake.go:12"},
+				}},
+			{Kind: "function", Name: "runDir", Location: "session/query/verify.go:266-289", InChanged: 1,
+				Callers: []ctxdata.ImpactCaller{{Relation: "callers", Name: "main.run", Location: "cmd/main.go:160"}}},
+			{Kind: "function", Name: "helper", Location: "session/query/verify.go:300-310", InChanged: 2},
+		},
+		Contained: 1,
+		Unindexed: []string{"docs/context-templates.md"},
 	}
 }
 
@@ -1248,6 +1271,86 @@ func TestBudgetRenders(t *testing.T) {
 	data["Budget"] = &ctxdata.Budget{Meta: ctxdata.Meta{State: ctxdata.Unavailable, Error: "timeout", Sentinel: "store unavailable (timeout)"}}
 	r := doRender(t, tp, data, nil, 0)
 	if r.Text != "budget: store unavailable (timeout)\n[context unavailable: budget (timeout)]" || strings.Join(r.Unavailable, ",") != "budget" {
+		t.Errorf("unavailable = %q (%v)", r.Text, r.Unavailable)
+	}
+}
+
+func TestImpactRenders(t *testing.T) {
+	tp, err := Loader{}.Load("impact")
+	if err != nil {
+		t.Fatal(err)
+	}
+	render := func(v ctxdata.Value) string {
+		t.Helper()
+		data := populated()
+		data["Impact"] = v
+		return doRender(t, tp, data, nil, 0).Text
+	}
+
+	const items = `changed symbols with callers outside the branch's files (base origin/main):
+  method Activities  session/memsession/memsession.go:1014-1046
+    caller  query.(*Service).Verification  session/query/verify.go:111
+    ref     query.activitiesOf  session/query/activities.go:84
+    impl    fake.Store  session/fake/fake.go:12
+    … 3 more
+  function runDir  session/query/verify.go:266-289  (in changed files: 1)
+    caller  main.run  cmd/main.go:160
+  1 other changed symbol with no caller outside the changed files
+not in the code graph: docs/context-templates.md
+`
+	if got := render(fresh(fullImpact())); got != items {
+		t.Errorf("items =\n%s\nwant\n%s", got, items)
+	}
+
+	// A fallback view, an index catching up, many unindexed paths, more
+	// files than were sent and a cut answer.
+	busy := fullImpact()
+	busy.Items, busy.Contained = busy.Items[1:2], 0
+	busy.Note = "the code graph does not know session 398e2f1b (code sync off for this worktree?): branch feat/x without its local edits"
+	busy.Status, busy.Files, busy.MoreFiles, busy.Truncated = "indexing", 100, true, true
+	busy.Unindexed = nil
+	for i := range 12 {
+		busy.Unindexed = append(busy.Unindexed, fmt.Sprintf("docs/d%02d.md", i))
+	}
+	const busyText = `changed symbols with callers outside the branch's files (base origin/main):
+  (the code graph does not know session 398e2f1b (code sync off for this worktree?): branch feat/x without its local edits)
+  (the code index is catching up: recent code may be missing)
+  function runDir  session/query/verify.go:266-289  (in changed files: 1)
+    caller  main.run  cmd/main.go:160
+not in the code graph: docs/d00.md, docs/d01.md, docs/d02.md, docs/d03.md, docs/d04.md, docs/d05.md, docs/d06.md, docs/d07.md, docs/d08.md, docs/d09.md (+2 more)
+(only the first 100 changed files were checked)
+(cut: the branch changed more symbols than one answer holds)
+`
+	if got := render(fresh(busy)); got != busyText {
+		t.Errorf("busy =\n%s\nwant\n%s", got, busyText)
+	}
+
+	const contained = `changed symbols with callers outside the branch's files (base origin/main):
+  none: no changed symbol has a caller outside the changed files (2 changed)
+`
+	if got := render(fresh(ctxdata.Impact{Base: "origin/main", Status: "ready", Files: 2, Contained: 2,
+		Items: []ctxdata.ImpactItem{{Kind: "function", Name: "a", InChanged: 1}, {Kind: "function", Name: "b"}}})); got != contained {
+		t.Errorf("contained =\n%s\nwant\n%s", got, contained)
+	}
+	const noSymbol = `changed symbols with callers outside the branch's files (base origin/main):
+  (the code graph holds no code for this project yet)
+  none: the changes touch no symbol the code graph knows
+not in the code graph: a.go
+`
+	if got := render(fresh(ctxdata.Impact{Base: "origin/main", Status: "empty", Files: 1, Unindexed: []string{"a.go"}})); got != noSymbol {
+		t.Errorf("no symbol =\n%s\nwant\n%s", got, noSymbol)
+	}
+	if got := render(fresh(ctxdata.Impact{Base: "origin/main"})); got != "impact: no code or document changed against origin/main\n" {
+		t.Errorf("no change = %q", got)
+	}
+
+	if got := render(&ctxdata.Impact{Meta: ctxdata.Meta{State: ctxdata.Disabled, Sentinel: "needs a clued server with the code graph"}}); got != "impact: needs a clued server with the code graph\n" {
+		t.Errorf("disabled = %q", got)
+	}
+	data := populated()
+	data["Impact"] = &ctxdata.Impact{Meta: ctxdata.Meta{State: ctxdata.Unavailable, Error: "unreachable", Sentinel: "code graph unavailable (unreachable)"}}
+	r := doRender(t, tp, data, nil, 0)
+	if r.Text != "impact: code graph unavailable (unreachable)\n[context unavailable: impact (unreachable)]" || strings.Join(r.Unavailable, ",") != "impact" {
 		t.Errorf("unavailable = %q (%v)", r.Text, r.Unavailable)
 	}
 }

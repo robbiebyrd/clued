@@ -9,8 +9,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/code/remotecode"
 	"github.com/robbiebyrd/clued/mind-palace/collect"
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
 	"github.com/robbiebyrd/clued/mind-palace/collect/envprobe"
@@ -18,6 +20,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/collect/ghprobe"
 	"github.com/robbiebyrd/clued/mind-palace/collect/gitprobe"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
+	"github.com/robbiebyrd/clued/mind-palace/server/codeapi"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 )
 
@@ -137,6 +140,45 @@ type BudgetSource interface {
 	Budget(ctx context.Context, cwd, sessionID string) (ctxdata.Budget, error)
 }
 
+// ImpactSource asks the code graph which symbols a set of changed line
+// ranges touches and which callers each has outside the changed files
+// (graph/impact); *remotecode.Store implements it. It is set only in
+// remote mode; nil switches the impact source off.
+type ImpactSource interface {
+	Impact(ctx context.Context, body codeapi.ImpactBody) (remotecode.ImpactResult, error)
+}
+
+var _ ImpactSource = (*remotecode.Store)(nil)
+
+// LazyGraph is an ImpactSource that opens its client on first use, so
+// wiring one costs nothing (no git call for the project's slug) when no
+// render reads the impact source. A failure to open is that call's error;
+// the next call tries again.
+func LazyGraph(open func(context.Context) (ImpactSource, error)) ImpactSource {
+	return &lazyGraph{open: open}
+}
+
+type lazyGraph struct {
+	mu    sync.Mutex
+	open  func(context.Context) (ImpactSource, error)
+	graph ImpactSource
+}
+
+func (l *lazyGraph) Impact(ctx context.Context, body codeapi.ImpactBody) (remotecode.ImpactResult, error) {
+	l.mu.Lock()
+	g := l.graph
+	if g == nil {
+		var err error
+		if g, err = l.open(ctx); err != nil {
+			l.mu.Unlock()
+			return remotecode.ImpactResult{}, err
+		}
+		l.graph = g
+	}
+	l.mu.Unlock()
+	return g.Impact(ctx, body)
+}
+
 // Rule says when a cached collection of a source may be used again.
 type Rule struct {
 	// Always: never use the cache; collect on every render.
@@ -208,6 +250,10 @@ type Deps struct {
 	// Budget reads the context fill, usage limits and today's cost the
 	// budget source shows; nil switches it off.
 	Budget BudgetSource
+
+	// Graph is the clued server's code graph, which the impact source
+	// asks; nil (local mode) switches it off.
+	Graph ImpactSource
 
 	// SessionID is the current session: CLAUDE_SESSION_ID when set, else
 	// the session id of the hook input (hook prime), else "" (`context

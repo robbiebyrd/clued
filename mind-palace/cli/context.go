@@ -27,6 +27,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/hostinfo"
 	"github.com/robbiebyrd/clued/mind-palace/session/ingest"
 	"github.com/robbiebyrd/clued/mind-palace/session/otlptls"
+	"github.com/robbiebyrd/clued/mind-palace/session/sessionmcp"
 )
 
 // contextState holds the flags of the context group.
@@ -92,6 +93,7 @@ func (a *App) primeCollector(ctx context.Context, root string, opts prime.Option
 	if client, ok := remote.FromConfig(cfg); ok {
 		c.Server = client
 		c.StoreTimeout = prime.RemoteStoreTimeout
+		c.Graph = sessionmcp.ImpactGraph(client, root)
 	}
 	var closers []func()
 	if !opts.NoStore {

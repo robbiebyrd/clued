@@ -1,0 +1,22 @@
+---
+description: The symbols the branch changed and their callers outside the changed files, from the clued server's code graph
+maxChars: 3000
+budget: 10s
+sources: [impact]
+---
+{{with .Impact}}{{if eq .State "fresh"}}{{if not .Files}}impact: no code or document changed against {{.Base}}
+{{else}}changed symbols with callers outside the branch's files (base {{.Base}}):
+{{with .Note}}  ({{.}})
+{{end}}{{if eq .Status "indexing"}}  (the code index is catching up: recent code may be missing)
+{{else if eq .Status "empty"}}  (the code graph holds no code for this project yet)
+{{end}}{{range .Items}}{{if or .Callers .More}}  {{.Kind}} {{.Name}}  {{.Location}}{{if .InChanged}}  (in changed files: {{.InChanged}}){{end}}
+{{range .Callers}}    {{if eq .Relation "references"}}ref   {{else if eq .Relation "implementations"}}impl  {{else}}caller{{end}}  {{.Name}}  {{.Location}}
+{{end}}{{if .More}}    … {{.More}} more
+{{end}}{{end}}{{end}}{{if not .Items}}  none: the changes touch no symbol the code graph knows
+{{else if eq .Contained (len .Items)}}  none: no changed symbol has a caller outside the changed files ({{.Contained}} changed)
+{{else if .Contained}}  {{.Contained}} other changed symbol{{if ne .Contained 1}}s{{end}} with no caller outside the changed files
+{{end}}{{if .Unindexed}}not in the code graph: {{range $i, $p := .Unindexed}}{{if lt $i 10}}{{if $i}}, {{end}}{{$p}}{{end}}{{end}}{{if gt (len .Unindexed) 10}} (+{{sub (len .Unindexed) 10}} more){{end}}
+{{end}}{{if .MoreFiles}}(only the first {{.Files}} changed files were checked)
+{{end}}{{if .Truncated}}(cut: the branch changed more symbols than one answer holds)
+{{end}}{{end}}{{else if .Sentinel}}impact: {{.Sentinel}}
+{{end}}{{end -}}

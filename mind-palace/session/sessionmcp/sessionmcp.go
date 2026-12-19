@@ -18,7 +18,10 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/robbiebyrd/clued/mind-palace/clientcfg"
+	"github.com/robbiebyrd/clued/mind-palace/code/remotecode"
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxcache"
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxsource"
 	"github.com/robbiebyrd/clued/mind-palace/collect/envprobe"
 	"github.com/robbiebyrd/clued/mind-palace/collect/fsprobe"
 	"github.com/robbiebyrd/clued/mind-palace/collect/ghprobe"
@@ -566,6 +569,7 @@ func (t *Tools) collector(ctx context.Context, root string, opts prime.Options) 
 		// and touches lookups, which make several.
 		c.Server = client
 		c.StoreTimeout = prime.RemoteStoreTimeout
+		c.Graph = ImpactGraph(client, root)
 	}
 	if !opts.NoStore {
 		src := sessionsource.New(t.getStore, t.account(ctx))
@@ -583,6 +587,22 @@ func (t *Tools) collector(ctx context.Context, root string, opts prime.Options) 
 		}
 	}
 	return c, closeAll
+}
+
+// ImpactGraph is the impact source's graph client (prime.Collector.Graph,
+// remote mode): code/remotecode over client for the project of the
+// repository at root (the remote.project of its mind-palace config, else
+// its git origin), as the code tools open it, but only when a render first
+// asks, so a collector that never reads the impact source makes no git
+// call for it.
+func ImpactGraph(client *remote.Client, root string) ctxsource.ImpactSource {
+	return ctxsource.LazyGraph(func(ctx context.Context) (ctxsource.ImpactSource, error) {
+		top := gitinfo.Root(ctx, root)
+		if top == "" {
+			top = root
+		}
+		return remotecode.New(client, clientcfg.ResolveProject(ctx, top, repoProject(top)).Slug)
+	})
 }
 
 type sessionArgs struct {

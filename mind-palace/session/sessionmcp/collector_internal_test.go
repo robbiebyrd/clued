@@ -30,3 +30,19 @@ func TestCollectorUsesTheRemoteStoreTimeout(t *testing.T) {
 		})
 	}
 }
+
+// The impact source's graph is wired in remote mode only, and opened only
+// when a render asks.
+func TestCollectorWiresTheGraphInRemoteMode(t *testing.T) {
+	connect := func(context.Context) (session.Store, error) { return memsession.New(), nil }
+	local, done := New(session.Config{}, connect, "acct").collector(context.Background(), t.TempDir(), prime.Options{NoDocs: true})
+	done()
+	if local.Graph != nil {
+		t.Errorf("local mode Graph = %v, want nil", local.Graph)
+	}
+	remote, done := New(session.Config{ServerURL: "https://clued.example", ServerToken: "t"}, connect, "acct").collector(context.Background(), t.TempDir(), prime.Options{NoDocs: true})
+	done()
+	if remote.Graph == nil {
+		t.Error("remote mode Graph = nil")
+	}
+}

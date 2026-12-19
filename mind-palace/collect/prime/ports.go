@@ -37,3 +37,7 @@ type CheckSource = ctxsource.CheckSource
 // BudgetSource reads the context fill, usage limits and today's cost of the
 // budget source; it is separate from SessionSource and optional.
 type BudgetSource = ctxsource.BudgetSource
+
+// ImpactSource asks the code graph about the branch's changed line ranges,
+// for the impact source; *remotecode.Store implements it.
+type ImpactSource = ctxsource.ImpactSource
