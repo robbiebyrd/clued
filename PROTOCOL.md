@@ -96,7 +96,7 @@ events run more:
 | Event | Commands, in order |
 |---|---|
 | `SessionStart` | `hooks/check-setup` (sync), `hooks/session-start` (async), `scripts/clued hook status-review` (sync), `scripts/clued hook prime` (sync) |
-| `PreToolUse` | `hooks/event-relay` (async); with matcher `Write|Edit|MultiEdit|NotebookEdit|Bash|EnterPlanMode|ExitPlanMode`: `scripts/clued hook write-guard` (sync) |
+| `PreToolUse` | `hooks/event-relay` (async); with matcher `Write|Edit|MultiEdit|NotebookEdit|Bash|EnterPlanMode|ExitPlanMode`: `scripts/clued hook write-guard` (sync); with matcher `Write|Edit|MultiEdit|NotebookEdit`: `scripts/clued hook peer-guard` (sync) |
 | `UserPromptSubmit` | `hooks/event-relay` (async), `scripts/clued hook status-review --every 30m` (sync) |
 | `Stop` | `hooks/event-relay` (async), `scripts/clued hook stop-guard` (sync) |
 | `SessionEnd` | `hooks/event-relay` (async; it starts the memory run, section 2.2) |
@@ -355,7 +355,8 @@ volume and directory, after `server trust --remove`; root steps it could not
 run are printed and the CA is copied to `~/clued-server-ca.pem` for them),
 removes the macOS launchd plist when present, runs
 `remove-remember-listener`, always removes `catchup/`, `codesync/`,
-`relay.log`, the context cache (`context/`), Claude Code's telemetry
+`relay.log`, the context cache (`context/`), the peer guard's state
+(`peers/`), Claude Code's telemetry
 settings that point at the daemon (`otlp-settings --off`) and the OTLP
 receiver's certificate folder (`otlp-tls/`, printing `clued: removed the
 OTLP receiver's certificate and CA`), the
@@ -394,6 +395,64 @@ story (`closes|fixes|resolves #NNNN-xxx`) that is not complete or archived
 is denied, as are redirects into a managed directory and write commands
 (`rm`, `mv`, `cp`, `tee`, `touch`, `sed -i`, `perl -i`, …) naming one,
 unless the command invokes `mind-palace` or `clued`.
+
+**`hook peer-guard [--budget d]`** (`PreToolUse` on `Write`, `Edit`,
+`MultiEdit`, `NotebookEdit`). Reads `session_id`, `agent_id` (set inside a
+subagent; `session_id` is then the parent's), `cwd`, `tool_name` and
+`tool_input` (`file_path` or `notebook_path`; a relative path is taken
+against `cwd`, and a path with a control or format character is passed
+silently). It never denies, prints nothing or
+
+```json
+{"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "clued peer-guard: pkg/a.go was edited in the last 30 minutes by another agent working in this repository:\n- subagent 1a2b3c4d (general-purpose) of this session, active 2m ago\n- session 77c0d1e2 in ~/clued on host laptop, active 12m ago\nRead the file again before you change it and keep the other agent's changes; when you work in separate worktrees, expect a merge conflict in it. The edit is not blocked, and this warning is not repeated for this file for 10 minutes."}}
+```
+
+and always exits 0, whatever its input. Rules (`hookguard/peerguard.go`):
+the file's worktree is the nearest folder above it holding `.git` (a
+directory or a linked worktree's file), and its repository is that
+worktree's `origin` remote; a file outside a worktree, or in one without an
+origin, is passed silently. The live agents of the origin are the
+answer of `query.Service.Peers` (`session/query/peers.go`, the query of the
+`peers` context source) with no current session: every session of the origin that is working or waiting
+and was seen in the last 30 minutes, with its main thread and each
+subagent (`agent_id`) as separate agents, each with every path it wrote or
+edited in those 30 minutes. They are kept in `<config dir>/peers/<project
+slug>.json` (`{"origin", "taken_at", "agents": [{"session_id", "agent_id",
+"agent_type", "cwd", "host", "last_seen", "files"}]}`; the slug of the
+origin as in section 7.2) and read again from the session store (the local MongoDB in
+local mode, the clued server in remote mode) when that snapshot is older
+than 20 seconds or names another origin. The whole lookup has a budget of
+`--budget` (default `400ms`, and `800ms` in remote mode, the signal `hook
+prime` uses for its remote store timeout): past it, or when the store
+fails, the snapshot is left as it was, and the guard answers from it when
+it is the origin's and at most 2 minutes old; with no snapshot, or an
+older one, nothing is printed. An agent is a peer of the
+editing one unless both have the same `session_id` and `agent_id` (a main
+thread has none): another subagent of the same session, and the
+session's main thread for a subagent, are peers. A peer matches when one
+of its paths names the file being edited, compared by `pathmatch.Same`
+as the `peers` source compares them (equal, or the longer ends in `/` plus the shorter, without
+case, after cleaning) with the file's absolute path and its path in its
+worktree, so the same file in two worktrees of the repository matches; a
+recorded path with a control or format character never matches. The
+warning names the file by its local path in its worktree, never by a
+peer's recorded path, and at most three matching agents (`- and N more`)
+by short ids, with their type, directory and host passed through
+`ctxsource.SafeField`: Unicode Cc and Cf characters (`\n`, `\r`, `\t`, bidi
+overrides, zero-width marks) are escaped as `\n`, `\r`, `\t` or `\u{XXXX}`,
+invalid UTF-8 becomes U+FFFD, and a value is cut to 64 bytes (type, host)
+or 200 bytes (directory) with `…`. The `peers` context source applies the
+same escaping (`ctxsource.SafePeer`) to every field of `ctxdata.Peer`
+before a template sees it. Each
+warning is recorded in `<config dir>/peers/<project slug>.warned.json` as a
+SHA-256 key of the session, agent and path with its time, and the same
+agent is not warned about the same file again for 10 minutes. The folder
+is created `0700` and its files are written `0600` through a temporary file
+renamed over them. Nothing is printed when `peerGuard` is false in the
+config or `CLUED_PEER_GUARD` is off (section 11.1). Against a server whose
+file events carry no `agent_id`, a subagent's edits are its session's main
+thread's: a subagent can then be warned about its own edits, and a main
+thread is not warned about its subagents'.
 
 **`hook stop-guard`** (`Stop`). Reads `stop_hook_active` and
 `last_assistant_message`. Nothing when `stop_hook_active` is true or the
@@ -1087,8 +1146,8 @@ UTC day counted in `~/.claude/plugins/data/clued/memory/runs.json`, then
 anywhere else the call fails and the work falls back to `extract`), `off`.
 Every engine process gets `CLUED_NO_CAPTURE=1`, with which
 `hooks/event-relay`, `hooks/session-start`, `hooks/check-setup` and `hook
-relay`, `hook prime`, `hook status-review` and `hook stop-guard` read their
-input and do nothing. A session whose events carry `"clued_memory": "off"`
+relay`, `hook prime`, `hook status-review`, `hook stop-guard` and `hook
+peer-guard` read their input and do nothing. A session whose events carry `"clued_memory": "off"`
 (`hooks/event-relay` adds it when the session was started with
 `CLUED_MEMORY=off`) is recorded with `memory: "off"` and gets no note, as
 does a session under a `memory.exclude` glob or with fewer than
@@ -3406,7 +3465,7 @@ digest in the envelope, `--engine none` prints the report, a `---` rule
 and the prompt instead and stores nothing, and `--show` prints the stored
 digest or fails with `NotFound` (section 5.2).
 
-Hooks (`mind-palace hook write-guard|stop-guard|status-review|prime|relay`)
+Hooks (`mind-palace hook write-guard|peer-guard|stop-guard|status-review|prime|relay`)
 and the status line command (`mind-palace hook status`) are section 2.6.
 
 ## 10. The document model
@@ -3498,6 +3557,7 @@ the environment:
 | `serverInsecure` | `CLUED_SERVER_INSECURE` | `false` | allow `http://` off loopback |
 | `primeOnStart` | `CLUED_PRIME_ON_START` | `true` | `hook prime` adds the prime report to every session start |
 | `primeTemplate` | `CLUED_PRIME_TEMPLATE` | `prime` | the context template `hook prime` renders: a user or built-in one (section 2.6); a value that is not a template name means `prime` |
+| `peerGuard` | `CLUED_PEER_GUARD` | `true` | `hook peer-guard` warns before an edit to a file another live agent edited (section 2.6); the variable takes a boolean or `on`, `off`, `yes`, `no`, and an unreadable value leaves the file's |
 | `redactAtCapture` | `CLUED_REDACT_AT_CAPTURE` | off (absent); `/clued-setup` writes `true` | Mask secrets before anything captured is written (the local store, or the request to the server): the rules `private-key` (PEM private keys), `api-key` (`sk-…`), `aws-key` (`AKIA…`), `jwt`, `github-token` (`ghp_…`, `github_pat_…`), `slack-token` (`xox?-…`), each match replaced by `[REDACTED:<rule>]`, and `<private>…</private>` spans (an unclosed one to the end of its line) by `[PRIVATE]`. Every string of a hook event, transcript and subagent line and text blob is masked; a masked document records the rules that fired under `redacted`. Code sync masks each file's content the same way before hashing and uploading it. `server run` applies its own config's setting to what clients send |
 | `redactPatterns` | | `[]` | Extra regular expressions masked with `redactAtCapture` (`[REDACTED:pattern-<n>]`); one that does not compile is logged and skipped |
 | `excludePaths` | | `[]` | Globs (`filepath.Match`, `~` for the home directory) over a session's cwd and project path; a session in a matching directory, or below one, is never stored: its session record, hook events, lines and blobs are dropped. Code sync also matches it against each file's absolute path, and skips a worktree whose root matches |

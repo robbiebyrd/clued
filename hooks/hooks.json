@@ -41,6 +41,15 @@
             "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/clued\" hook write-guard"
           }
         ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/clued\" hook peer-guard"
+          }
+        ]
       }
     ],
     "PostToolUse": [

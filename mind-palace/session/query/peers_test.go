@@ -204,3 +204,20 @@ func TestPeersNoOrigin(t *testing.T) {
 		t.Errorf("no origin = %+v, calls %v; want empty without a store call", got, st.calls)
 	}
 }
+
+func TestPeersFilesPerPeer(t *testing.T) {
+	svc := &query.Service{Store: seedPeers(t), AccountID: account, Now: func() time.Time { return peerNow }}
+	got, err := svc.Peers(ctx, query.PeersArgs{GitOrigin: peerOrigin, Self: "self", FilesPerPeer: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range got.Items {
+		if p.SessionID == "s1" && p.AgentID == "" {
+			if len(p.Files) != 12 || p.Edited != 12 || p.Files[11] != "pkg/f00.go" {
+				t.Errorf("s1 files = %v (%d), want all twelve, the oldest pkg/f00.go last", p.Files, p.Edited)
+			}
+			return
+		}
+	}
+	t.Fatalf("s1 missing from %+v", got.Items)
+}

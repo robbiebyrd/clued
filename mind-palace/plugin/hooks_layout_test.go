@@ -293,3 +293,26 @@ func TestSettingsSurvivePluginMove(t *testing.T) {
 		t.Errorf("launcher did not reach the moved root: %+v", r)
 	}
 }
+
+// The peer guard runs once, synchronously (an async hook's output is not
+// added as context), on the four file-writing tools only, and nowhere else.
+func TestHooksJSONRunsPeerGuardOnceBeforeFileEdits(t *testing.T) {
+	const cmd = `"${CLAUDE_PLUGIN_ROOT}/scripts/clued" hook peer-guard`
+	n := 0
+	for ev, groups := range readHooksJSON(t) {
+		for _, g := range groups {
+			for _, h := range g.Hooks {
+				if hookIdentity(h.Command) != "clued hook peer-guard" {
+					continue
+				}
+				n++
+				if ev != "PreToolUse" || g.Matcher != "Write|Edit|MultiEdit|NotebookEdit" || h.Command != cmd || h.Async != nil || h.Type != "command" {
+					t.Errorf("%s (matcher %q): %+v, want a synchronous PreToolUse hook on Write|Edit|MultiEdit|NotebookEdit running %s", ev, g.Matcher, h, cmd)
+				}
+			}
+		}
+	}
+	if n != 1 {
+		t.Errorf("hook peer-guard registered %d times, want 1", n)
+	}
+}

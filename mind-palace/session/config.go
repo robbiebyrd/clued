@@ -78,6 +78,12 @@ type Config struct {
 	// CLUED_PRIME_TEMPLATE overrides it.
 	PrimeTemplate string `json:"primeTemplate,omitempty"`
 
+	// PeerGuard, when false, stops `hook peer-guard` from warning before an
+	// edit to a file another live agent of the repository edited in the
+	// last 30 minutes; unset means on. CLUED_PEER_GUARD overrides it: a
+	// boolean, or on or off.
+	PeerGuard *bool `json:"peerGuard,omitempty"`
+
 	// ModelPrices adds or overrides model prices (US dollars per million
 	// input and output tokens, by model id prefix) for the usage cost
 	// estimates; see DefaultModelPrices.
@@ -208,6 +214,9 @@ func (c Config) CodeSyncEnabled() bool {
 // PrimesOnStart reports whether sessions start with the prime report.
 func (c Config) PrimesOnStart() bool { return c.PrimeOnStart == nil || *c.PrimeOnStart }
 
+// PeerGuardEnabled reports whether `hook peer-guard` may warn.
+func (c Config) PeerGuardEnabled() bool { return c.PeerGuard == nil || *c.PeerGuard }
+
 // Remote reports whether the plugin runs in remote mode, which is the case
 // exactly when a server URL is configured.
 func (c Config) Remote() bool {
@@ -337,6 +346,11 @@ func LoadConfig(path string) Config {
 			cfg.PrimeOnStart = &b
 		}
 	}
+	if v := os.Getenv("CLUED_PEER_GUARD"); v != "" {
+		if b, ok := parseSwitch(v); ok {
+			cfg.PeerGuard = &b
+		}
+	}
 	if v := os.Getenv("CLUED_CAPTURE_CONTENT"); v != "" {
 		if b, err := strconv.ParseBool(v); err == nil {
 			cfg.CaptureContent = &b
@@ -419,6 +433,19 @@ func (c Config) OTLPEndpoint() string { return otlptls.Endpoint(c.OTLPPort) }
 // (Windows) its TCP port.
 func (c Config) DaemonEndpoint() daemonsock.Endpoint {
 	return daemonsock.Endpoint{Socket: c.SocketPath, Port: c.Port}
+}
+
+// parseSwitch reads an on/off variable: a boolean strconv.ParseBool
+// accepts, or on, off, yes or no in any case.
+func parseSwitch(v string) (bool, bool) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "on", "yes":
+		return true, true
+	case "off", "no":
+		return false, true
+	}
+	b, err := strconv.ParseBool(strings.TrimSpace(v))
+	return b, err == nil
 }
 
 func setFromEnv(dst *string, name string) {
