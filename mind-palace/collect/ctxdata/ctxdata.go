@@ -201,6 +201,39 @@ type Budget struct {
 	Unpriced        []string
 }
 
+// Peer is one other live agent of the repository: a session's main thread
+// (AgentID empty) or a subagent of any live session, the current one's
+// included. StartedOn is the branch its session started on, LiveState its
+// session's live state ("working", "waiting"), LastSeen the session's
+// last_seen for a main thread or the subagent's newest event, and Host the
+// session's host name when it is not this machine. Cwd is the session's
+// working directory and Dir the same with the home directory shown as "~".
+// Files are the paths it wrote or edited in the window, newest first, at
+// most ten, relative to its project path when under it (absolute ones
+// shown with "~"); Edited counts every such path. Overlap is the Files
+// that this agent also edited, or that `git status` reports changed in
+// this worktree, matched by path-segment suffix.
+type Peer struct {
+	SessionID, AgentID, AgentType string
+	Cwd, Dir, ProjectPath         string
+	StartedOn, LiveState, Host    string
+	LastSeen                      time.Time
+	Files                         []string
+	Edited                        int
+	Overlap                       []string
+}
+
+// Peers is the other agents working in the repository's git origin (every
+// worktree and clone of the account) seen in the last Within minutes, the
+// one seen most recently first. SelfUnknown says the current session could
+// not be found, so its own main thread may be listed among them.
+type Peers struct {
+	Meta
+	Items       []Peer
+	Within      int
+	SelfUnknown bool
+}
+
 // LimitWindow is one usage limit: the share used and when it resets (zero
 // when the sample did not say).
 type LimitWindow struct {

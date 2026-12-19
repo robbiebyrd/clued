@@ -74,6 +74,7 @@ func New(d Deps, o Options) Registry {
 		touchesSource(d, o),
 		verifySource(d, o),
 		budgetSource(d, o),
+		peersSource(d, o),
 	}
 }
 

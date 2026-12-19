@@ -137,6 +137,28 @@ type BudgetSource interface {
 	Budget(ctx context.Context, cwd, sessionID string) (ctxdata.Budget, error)
 }
 
+// PeerSet is what a PeerSource found: the other live agents, the paths
+// the current session's main thread wrote or edited in the window (the
+// same path rule as a peer's Files), and Self, the session it took as the
+// current one ("" when it found none).
+type PeerSet struct {
+	Self      string
+	Items     []ctxdata.Peer
+	SelfFiles []string
+}
+
+// PeerSource finds the other agents working in a repository. It is
+// optional and separate from SessionSource; nil switches the peers source
+// off.
+type PeerSource interface {
+	// Peers returns the live agents of cwd's git origin seen within the
+	// window, other than the main thread of the session self (when "", of
+	// the newest session captured with cwd as its working directory), the
+	// one seen most recently first. Overlap is left empty. A cwd with no
+	// origin has no peers.
+	Peers(ctx context.Context, cwd, self string, within time.Duration) (PeerSet, error)
+}
+
 // Rule says when a cached collection of a source may be used again.
 type Rule struct {
 	// Always: never use the cache; collect on every render.
@@ -208,6 +230,10 @@ type Deps struct {
 	// Budget reads the context fill, usage limits and today's cost the
 	// budget source shows; nil switches it off.
 	Budget BudgetSource
+
+	// Peers finds the other agents working in the repository the peers
+	// source shows; nil switches it off.
+	Peers PeerSource
 
 	// SessionID is the current session: CLAUDE_SESSION_ID when set, else
 	// the session id of the hook input (hook prime), else "" (`context

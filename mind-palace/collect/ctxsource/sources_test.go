@@ -406,6 +406,8 @@ func TestDisabled(t *testing.T) {
 		{"NoStore checks", Deps{Checks: &fakeChecks{}}, Options{NoStore: true}, "verify", "store disabled"},
 		{"nil budget", Deps{Sessions: &fakeSessions{}}, Options{}, "budget", "store disabled"},
 		{"NoStore budget", Deps{Budget: &fakeBudget{}}, Options{NoStore: true}, "budget", "store disabled"},
+		{"nil peers", Deps{Sessions: &fakeSessions{}}, Options{}, "peers", "store disabled"},
+		{"NoStore peers", Deps{Peers: &fakePeers{}}, Options{NoStore: true}, "peers", "store disabled"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -481,6 +483,8 @@ func TestSentinels(t *testing.T) {
 		{"verify", ErrBudget, "[FALLBACK: VERIFY]"},
 		{"budget", deadline, "store unavailable (timeout)"},
 		{"budget", ErrBudget, "[FALLBACK: BUDGET]"},
+		{"peers", remote.ErrForbidden, "store unavailable (forbidden)"},
+		{"peers", ErrBudget, "[FALLBACK: PEERS]"},
 	}
 	for _, c := range cases {
 		s, ok := r.ByName(c.source)
@@ -497,7 +501,7 @@ func TestSessionAndMemoryTimeouts(t *testing.T) {
 	check := func(d Deps, want time.Duration) {
 		t.Helper()
 		r := New(d, Options{})
-		for _, name := range []string{"session", "memory", "verify", "budget"} {
+		for _, name := range []string{"session", "memory", "verify", "budget", "peers"} {
 			s, _ := r.ByName(name)
 			if s.Timeout != want {
 				t.Errorf("%s timeout = %v, want %v", name, s.Timeout, want)
@@ -640,6 +644,7 @@ func TestRules(t *testing.T) {
 		"touches":  {"Touches", false, 30 * time.Second, true, false},
 		"verify":   {"Verify", true, 0, false, false},
 		"budget":   {"Budget", true, 0, false, false},
+		"peers":    {"Peers", true, 0, false, false},
 	}
 	if len(r) != len(table) {
 		t.Fatalf("%d sources, want %d", len(r), len(table))
@@ -675,6 +680,7 @@ func TestNewValuesAreOfTheSourceType(t *testing.T) {
 		"changes": &ctxdata.Changes{}, "touches": &ctxdata.Touches{},
 		"verify": &ctxdata.Verify{},
 		"budget": &ctxdata.Budget{},
+		"peers":  &ctxdata.Peers{},
 	}
 	for name, w := range want {
 		s, _ := r.ByName(name)
