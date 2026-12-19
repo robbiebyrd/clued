@@ -796,7 +796,7 @@ func TestGraphUnavailableAndIndexing(t *testing.T) {
 			t.Cleanup(c.Close)
 			ts := httptest.NewServer(c.Handler)
 			t.Cleanup(ts.Close)
-			for _, route := range []string{"search", "symbol", "neighbors", "outline", "context"} {
+			for _, route := range []string{"search", "symbol", "neighbors", "outline", "context", "impact"} {
 				var body map[string]any
 				switch route {
 				case "search":
@@ -809,6 +809,8 @@ func TestGraphUnavailableAndIndexing(t *testing.T) {
 					body = map[string]any{"path": "a.go"}
 				case "context":
 					body = map[string]any{"task": "x"}
+				case "impact":
+					body = map[string]any{"files": []any{map[string]any{"path": "a.go", "ranges": [][2]int{{1, 1}}}}}
 				}
 				status, env := call(t, ts.URL, tokenAlice, "POST", graphPath(route), body)
 				expect(t, route, status, env, 503, codeapi.KindUnavailable)
@@ -883,7 +885,7 @@ func TestGraphRoutesAreAuthenticatedAndOptIn(t *testing.T) {
 	t.Cleanup(c.Close)
 	ts := httptest.NewServer(c.Handler)
 	t.Cleanup(ts.Close)
-	for _, route := range []string{"search", "symbol", "neighbors", "outline", "context"} {
+	for _, route := range []string{"search", "symbol", "neighbors", "outline", "context", "impact"} {
 		status, env := call(t, ts.URL, tokenAlice, "POST", graphPath(route), map[string]any{})
 		expect(t, "no graph "+route, status, env, 404, "not_found")
 	}

@@ -13,6 +13,7 @@ package codeapi
 //	POST /api/v1/projects/{project}/code/graph/neighbors  {view, id | path | package, relation, depth?, limit?}
 //	POST /api/v1/projects/{project}/code/graph/outline    {view, path | package}
 //	POST /api/v1/projects/{project}/code/graph/context    {view, task, budget?}
+//	POST /api/v1/projects/{project}/code/graph/impact     {view, files: [{path, ranges, deleted?}], relations?, limit?} (impact.go)
 //
 // Every body also takes max_tokens and cursor (session/sessionmcp's
 // convention): a result is cut to about max_tokens (DefaultGraphTokens,
@@ -337,7 +338,7 @@ const (
 	cursorContext   = "graph.context"
 )
 
-// MountGraph registers the five graph read routes on mux, behind the same
+// MountGraph registers the six graph read routes on mux, behind the same
 // checks as the write routes (opts as for Mount). The composer registers
 // the Pattern catch-all as for Mount.
 func MountGraph(mux *http.ServeMux, opts Options, g GraphOptions) {
@@ -362,6 +363,7 @@ func MountGraph(mux *http.ServeMux, opts Options, g GraphOptions) {
 	mux.HandleFunc("POST "+PathGraphNeighbors, ga.handle("", ga.neighbors))
 	mux.HandleFunc("POST "+PathGraphOutline, ga.handle("", ga.outline))
 	mux.HandleFunc("POST "+PathGraphContext, ga.handle("", ga.context))
+	mux.HandleFunc("POST "+PathGraphImpact, ga.handle("", ga.impact))
 }
 
 type graphAPI struct {
