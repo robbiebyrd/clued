@@ -2,10 +2,10 @@
 id: 0028-yf9
 title: peers, budget and impact context reports
 type: dsgn
-status: pending
+status: in_progress
 priority: "3"
 created: "2026-12-19T01:05:21.825Z"
-updated: "2026-12-19T01:05:21.825Z"
+updated: "2026-12-19T02:07:53.223Z"
 tags:
   - context
   - reports
@@ -55,7 +55,7 @@ sessions:
 - **An overlap is a peer's file that this agent edited in the window, or that `git status` reports changed in this worktree.** — The edits of the current session cover what the agent did; the worktree's changes cover what is uncommitted from before the session or done by hand.
 - **The current session is `CLAUDE_SESSION_ID` when set, else the session id the hook input carries (`hook prime`), else the newest session whose cwd is the render directory.** — `peers` must leave the current session's own main thread out and `budget` must read its context fill; the same rule as snapshots, given to the sources as `Deps.SessionID`.
 - **`budget` reads the newest sample of the current session for the context fill and the newest sample of the account in the last 6 hours that has `rate_limits` for the five-hour and seven-day limits, and today's estimated cost from `Usage`.** — Limits belong to the account, so any session's newest sample is the freshest reading; the context fill belongs to the session. `Usage` is computed from what was captured and covers every machine; Claude Code's `cost.total_cost_usd` is shown for the session only.
-- **`impact` gets the changed symbols and their callers from one new server route, `POST graph/impact`, given the changed line ranges per file.** — An outline per file plus a neighbors call per symbol is 20 to 40 round trips over a clued server; the server has the graph locally and answers in one, token-capped like the other routes, and the same route backs the `code_impact` MCP tool.
+- **`impact` gets the changed symbols and their callers from one new server route, `POST graph/impact`, given the changed line ranges per file.** — An outline per file plus a neighbors call per symbol is 20 to 40 round trips over a clued server; the server has the graph locally and answers in one, token-capped like the other routes, and the route can back a `code_impact` MCP tool later.
 - **The changed ranges are those of the working tree against the merge base (`git diff -U0 <merge-base>`), committed and uncommitted together.** — The session's code graph view is its synced worktree, which includes uncommitted files; diffing only `base...HEAD` would miss the work in progress the view already has.
 - **Callers are listed only when they lie outside the changed files; callers inside them are counted.** — A caller in a file the branch already changes has been looked at; the ones elsewhere are what a reviewer has to check.
 - **Rules: `peers` and `budget` are collected on every render (`Always`); `impact` is cached 60 seconds with the git fingerprint.** — Live state and limits change by the minute; the impact answer changes with the code and, more slowly, with the indexer.
@@ -128,28 +128,6 @@ not in the code graph: docs/context-templates.md
 
 A measurement first: `peers` is collected over Clued Cloud 50 times, and the 50th and 95th percentile of its duration go in the story's work log. If the 95th percentile is under 300 ms, `prime` adds a `PEERS` section after SESSION. The section appears only when there is a peer: one line per peer (state, id, directory, up to 3 files, overlap marked). Its source budget is 500 ms; past it, the section is left out, not filled with a sentinel. Otherwise prime is unchanged, and the work log records why.
 
-### code_impact MCP tool
-
-`code_impact` joins the code tools in `session/sessionmcp/code_tools.go`. It is listed only where they are (remote mode, after the graph probe succeeds). Arguments: `base` (default: the base the `changes` source uses), `paths` (optional: only these changed files), `relations`, `max_tokens` (default `CodeToolTokens`) and `cursor`. It runs `gitprobe.DiffRanges` in the working directory, posts `graph/impact` with the tool's view (`codeView`) and returns the items in the code tools' shape (`codeEdge` for callers), with the same unknown-session fallback to the ref. PROTOCOL.md and `docs/code-graph.md` list it.
-
-### impact in review-brief
-
-`review-brief` adds `impact` to its sources and an `impact:` block after `checks:`: at most 8 changed symbols with callers outside the changed files, up to 3 callers each, and `+N more`. The block is printed only when `impact` is Fresh. A disabled `impact` (local mode, no graph) prints nothing and is not named in the footer; an unavailable one is named, as for the other sources. maxChars rises from 6000 to what a real render of this repository's branch needs, at most 8000.
-
-### Warning before an edit to a file another agent edited (hook peer-guard)
-
-`mind-palace hook peer-guard` is registered once in `hooks/hooks.json` on PreToolUse with matcher `Write|Edit|MultiEdit|NotebookEdit`. It never denies: it prints bare hook JSON with `additionalContext`, or nothing, and always exits 0. From the hook input it takes `session_id`, `agent_id` (empty on the main thread), `cwd` and `tool_input.file_path`. It makes the path relative to the worktree's top level. Then it reads the repository's peers from a snapshot file, `<config dir>/peers/<project slug>.json` (0600, written with a temp file and rename). The snapshot is refreshed by one `Peers` query when it is older than 20 seconds. The lookup has a 400 ms budget; past it, the hook stays silent and leaves the snapshot as it was. A peer other than the editing agent itself (same session and agent id) whose files match the path by the suffix rule gives:
-
-`clued: another agent edited collect/ctxsource/sources.go in the last 30 minutes: subagent ab12 (general-purpose) of session 398e2f1b, working in ~/clued-wt-0191. Check its changes before overwriting them.`
-
-The rules live in `hookguard/peerguard.go`; `cli` only translates. A given agent is warned about a given file at most once in 10 minutes (state in the same folder). The config key `peerGuard` (default `true`, overridden by `CLUED_PEER_GUARD=off`) turns it off. It works in local mode, against the store directly, and in remote mode.
-
-### Callers of deleted symbols
-
-`graph/impact` also reports symbols the branch removed. For each changed file, it reads the file's outline in the base view (`codegraph.BaseView()`) as well as in the session's view; renamed files are read under their old path. A symbol in the base outline whose kind and qualified name are absent from the session view's outline is a deletion candidate. Its incoming edges are read in the base view, and only callers in files that are visible and unchanged in the session's view are kept: those still refer to a symbol that no longer exists. Such items carry `Deleted: true`. `ImpactFile` gains `OldPath`.
-
-The base view is the default branch's tip, not the merge base, so a symbol the default branch added after the merge base would look deleted. To rule that out, `DiffRanges` also returns each file's removed lines (at most 500 per file), and the client keeps a deletion candidate only when its short name occurs in them. The `impact` source and `code_impact` share that filter, `ctxdata.FileRanges.Removed(name) bool`. The template marks these items `deleted`.
-
 ### Error Handling
 
 Every new source follows the existing contract. A source that cannot work here returns a Disabled value with a sentinel and no error. A failure is an error: store failures through `storeSentinel`, git failures through `fallbackSentinel`, graph failures through a new `graphSentinel` (unreachable, unauthorized, not indexed). The template footer names the unavailable sources. `budget` with no samples is not an error. `impact` with paths outside the graph lists them as not in the graph and still answers for the rest. The `graph/impact` route answers 400 for more than 100 files, more than 50 ranges in a file, a range with start > end or start < 1, and an unknown relation.
@@ -160,11 +138,8 @@ Every new source follows the existing contract. A source that cannot work here r
 - Hook events without `agent_id` (an older Claude Code): subagent edits fall into their session's group.
 - The current session cannot be found: every live session of the origin is a peer, and the template says `(current session unknown)`.
 - A peer on another machine: its paths are relative to its own project path, and the host is shown.
-- A file renamed on the branch: the diff gives the new path for the changed ranges and the old path for the deleted symbols.
-- Pure deletions and deleted files: the range is at the deletion point; a removed symbol is found in the base view and kept only when its name is in the removed lines.
-- A symbol the default branch added after the merge base: absent from the removed lines, so not reported as deleted.
-- `peer-guard` with no network or a slow store: silent after 400 ms; the snapshot stays as it was.
-- `peer-guard` for the agent that made the earlier edit: no warning (same session and agent id).
+- A file renamed on the branch: the diff gives the new path, and the old path is not sent.
+- Pure deletions and deleted files: the range is at the deletion point, and a deleted file's symbols are gone from the view, so the impact on their former callers is not listed (documented).
 - Symbols nested in a changed method (closures): the innermost symbol is kept.
 - No `five_hour` window in a sample (plans without it): only `7d` is shown.
 - A day with unpriced models: the cost says `estimated, N unpriced models`.
@@ -186,10 +161,6 @@ Tests by component:
 - **`DiffRanges`:** against temporary repositories with additions, pure deletions, a rename, a deleted file, a path with a space, and uncommitted changes.
 - **Sources:** ctxsource tests with fakes for the disabled, unavailable and fresh values.
 - **Templates:** golden renders of the three, and the built-in list in the loader test.
-- **`code_impact`:** sessionmcp tests with a fake `CodeGraph`, covering the listing, the unknown-session fallback and the token cap.
-- **review-brief impact block:** goldens with `impact` fresh, disabled and unavailable.
-- **`peer-guard`:** hookguard tests for match, no match, self, a stale snapshot refreshed, the 400 ms budget, the 10-minute repeat suppression and the config switch; `plugin/` tests that the hook is registered once and prints valid hook JSON.
-- **Deleted symbols:** route tests on memgraph with a base layer and a session overlay that removes a symbol, with a caller left in an unchanged file (listed) and one in a changed file (counted); a symbol added only on the base (filtered by the removed lines).
 - **Real renders:** all three on this repository against Clued Cloud, after it is pinned to the release.
 
 ## Scope
@@ -202,17 +173,15 @@ Tests by component:
 - The `peers`, `budget` and `impact` built-in templates
 - A `PEERS` section in the prime report, if the measurement allows it
 - `docs/context-templates.md`, `docs/code-graph.md`, PROTOCOL.md, README, `skills/clued-context/SKILL.md` and the `render_context` tool description
-- A `code_impact` MCP tool over the new route
-- An `impact` block in `review-brief`
-- `hook peer-guard`: a warning before an edit to a file another agent edited
-- The callers of symbols the branch deleted, in `graph/impact`, the `impact` report and `code_impact`
 
 **Out of scope:**
 
+- A `code_impact` MCP tool over the new route — The route is built so it can back one; a separate change once the report has been used.
+- An `impact` block in `review-brief` — Decide after `impact` has been used on a few branches; it would make review-brief depend on the graph.
+- Warning an agent before it edits a file a peer is editing (a PreToolUse guard) — Needs the peers data at every edit; follows if the report proves the overlaps are real.
 - `budget` in the prime report — At SessionStart the context is empty and the limits change slowly; on demand is enough.
-- Denying an edit that would overwrite a peer's work — A warning leaves the decision to the agent; a deny on a 30-minute-old edit would block legitimate follow-up work.
+- The callers of symbols the branch deleted — They are hidden in the view; finding them needs the base layer's edges, a graph change of its own.
 
 ## Open Questions
 
-- [x] Should a PreToolUse hook use `peers` to warn before an edit to a file another agent changed? Decided: yes, as `hook peer-guard`, a warning that never denies. — robbiebyrd
-- [ ] Should `peer-guard`'s window be shorter than the report's 30 minutes? Decide from how often its warnings turn out stale. — robbiebyrd
+- [ ] Should the Stop guard or a PreToolUse hook use `peers` to warn before an edit to a file another agent changed in the last few minutes? Decide after the report has shown how often overlaps happen. — robbiebyrd

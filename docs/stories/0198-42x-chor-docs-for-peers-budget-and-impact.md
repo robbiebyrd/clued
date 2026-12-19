@@ -6,7 +6,7 @@ type: chor
 status: pending
 priority: "3"
 created: "2026-12-19T01:08:21.821Z"
-updated: "2026-12-19T01:15:53.559Z"
+updated: "2026-12-19T02:10:13.400Z"
 tags:
   - context
   - docs
@@ -29,6 +29,7 @@ links:
     - ["0201-l4s", "depends"]
     - ["0202-fhc", "depends"]
     - ["0203-0ga", "depends"]
+    - ["0204-mk4", "depends"]
   plans:
     - ["0029-8t0", "included", ["4"]]
 progress:

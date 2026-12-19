@@ -3,10 +3,12 @@ id: 0194-8rj
 title: Budget report and the current session id
 purpose: Show the context fill, the five-hour and seven-day limits and today's cost in one report, and give every source the current session id.
 type: feat
-status: pending
+status: complete
 priority: "3"
 created: "2026-12-19T01:07:35.460Z"
-updated: "2026-12-19T01:07:35.460Z"
+updated: "2026-12-19T02:09:29.571Z"
+started: "2026-12-19T01:44:54.523Z"
+completed: "2026-12-19T02:09:29.571Z"
 tags:
   - context
   - budget
@@ -25,13 +27,13 @@ links:
     - ["0029-8t0", "included", ["2.1"]]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
 sessions:
   - 398e2f1b-59a5-4cae-bfe7-7a5bab963ba4
 ---
@@ -64,11 +66,11 @@ Add `ctxdata.Budget`, the source (`Always`, disabled with a nil source), `rootTy
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `Deps.SessionID` returns `CLAUDE_SESSION_ID`, else the hook input's session id, and a test proves the hook-prime case
-- [ ] VERIFY: `Budget` returns the session's context fill and model, the newest 5h and 7d windows from the account's samples of the last 6 hours (each window from the newest sample that has it), and today's estimated cost with unpriced models listed
-- [ ] VERIFY: With no samples, `budget` renders today's cost and says the status line is off; it is not an error
-- [ ] VERIFY: `budget.tmpl` goldens pass and the loader's built-in list includes `budget`
-- [ ] VERIFY: `go test -race ./...` passes
+- [x] VERIFY: `Deps.SessionID` returns `CLAUDE_SESSION_ID`, else the hook input's session id, and a test proves the hook-prime case
+- [x] VERIFY: `Budget` returns the session's context fill and model, the newest 5h and 7d windows from the account's samples of the last 6 hours (each window from the newest sample that has it), and today's estimated cost with unpriced models listed
+- [x] VERIFY: With no samples, `budget` renders today's cost and says the status line is off; it is not an error
+- [x] VERIFY: `budget.tmpl` goldens pass and the loader's built-in list includes `budget`
+- [x] VERIFY: `go test -race ./...` passes
 
 ## Files
 
@@ -82,3 +84,5 @@ Add `ctxdata.Budget`, the source (`Always`, disabled with a nil source), `rootTy
 - `mind-palace/session/sessionmcp/sessionmcp.go` - wiring
 
 ## Work Log
+
+### 2026-12-19T02:09:10.569Z - Done in 5e3d5a2 plus 1082d0d, merged at 1b632e7. The query is session/query/budget_report.go (BudgetReport; budget.go and query.Budget already existed), and prime.Collector's field is Limits (Budget is the render time budget). Today's cost uses UTC usage days. An explicit --session or vars.session wins over CLAUDE_SESSION_ID in renders. Follow-up 1082d0d: a window whose resets_at has passed is skipped, and the no-samples hint now reads 'statusLine off, or a client without one', because the VSCode extension runs no status-line command. That gap is covered by story 0204 (plan 0029 section 2.2).

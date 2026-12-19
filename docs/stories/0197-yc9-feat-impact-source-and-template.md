@@ -3,10 +3,11 @@ id: 0197-yc9
 title: impact source and template
 purpose: Render the branch's changed symbols with their callers outside the changed files, from one graph/impact call.
 type: feat
-status: pending
+status: in_progress
 priority: "3"
 created: "2026-12-19T01:08:07.006Z"
-updated: "2026-12-19T01:08:07.006Z"
+updated: "2026-12-19T02:10:18.672Z"
+started: "2026-12-19T02:10:18.672Z"
 tags:
   - context
   - impact

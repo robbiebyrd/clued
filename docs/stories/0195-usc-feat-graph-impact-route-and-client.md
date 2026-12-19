@@ -3,10 +3,12 @@ id: 0195-usc
 title: graph/impact route and client
 purpose: Answer in one server call which symbols a set of changed line ranges touches and who calls them from outside those files.
 type: feat
-status: pending
+status: complete
 priority: "3"
 created: "2026-12-19T01:07:35.786Z"
-updated: "2026-12-19T01:07:35.786Z"
+updated: "2026-12-19T02:09:38.597Z"
+started: "2026-12-19T01:44:57.461Z"
+completed: "2026-12-19T02:09:38.597Z"
 tags:
   - code-graph
   - impact
@@ -25,13 +27,13 @@ links:
     - ["0029-8t0", "included", ["3.1"]]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
 sessions:
   - 398e2f1b-59a5-4cae-bfe7-7a5bab963ba4
 ---
@@ -64,11 +66,11 @@ Add the route to PROTOCOL.md. Run `go test -race ./server/codeapi/ ./code/remote
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `POST …/code/graph/impact` returns the innermost changed symbols with callers outside the changed files, `InChanged` counts and `Unindexed` paths
-- [ ] VERIFY: It answers 400 for more than 100 files, more than 50 ranges in a file, a bad range and an unknown relation; it refuses another account's session like `neighbors`
-- [ ] VERIFY: A token-capped answer continues with its cursor
-- [ ] VERIFY: `remotecode.Store.Impact` round-trips over httptest
-- [ ] VERIFY: PROTOCOL.md lists the route; the FalkorDB run passes when its URL is set
+- [x] VERIFY: `POST …/code/graph/impact` returns the innermost changed symbols with callers outside the changed files, `InChanged` counts and `Unindexed` paths
+- [x] VERIFY: It answers 400 for more than 100 files, more than 50 ranges in a file, a bad range and an unknown relation; it refuses another account's session like `neighbors`
+- [x] VERIFY: A token-capped answer continues with its cursor
+- [x] VERIFY: `remotecode.Store.Impact` round-trips over httptest
+- [x] VERIFY: PROTOCOL.md lists the route; the FalkorDB run passes when its URL is set
 
 ## Files
 
@@ -79,3 +81,5 @@ Add the route to PROTOCOL.md. Run `go test -race ./server/codeapi/ ./code/remote
 - `PROTOCOL.md` - route
 
 ## Work Log
+
+### 2026-12-19T02:09:11.057Z - Done in f5dde5c plus 1eaaafc, merged at e3661bb. A symbol is changed when a range meets its own lines (its span less its children's). codeapi.ImpactResult.Items is []any for fitList; the typed form is remotecode.ImpactResult. remotecode/graph_test.go is new. Follow-up 1eaaafc, after a security review flagged the unbounded work: at most 200 changed symbols (exported first), reading stops after 20,000 edges per request (truncated, no cursor), and the 50-range cap holds for a path named twice. PROTOCOL.md 7.14 documents it. Not run here: FalkorDB (no server on 6379).

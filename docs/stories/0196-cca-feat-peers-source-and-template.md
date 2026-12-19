@@ -3,10 +3,11 @@ id: 0196-cca
 title: peers source and template
 purpose: Render which other agents work in this repository now, with their files and the ones that overlap this worktree's.
 type: feat
-status: pending
+status: in_progress
 priority: "3"
 created: "2026-12-19T01:08:06.673Z"
-updated: "2026-12-19T01:08:06.673Z"
+updated: "2026-12-19T02:10:16.515Z"
+started: "2026-12-19T02:10:16.515Z"
 tags:
   - context
   - peers

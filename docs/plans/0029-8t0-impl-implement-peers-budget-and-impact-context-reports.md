@@ -2,10 +2,10 @@
 id: 0029-8t0
 title: Implement the peers, budget and impact context reports
 type: impl
-status: pending
+status: in_progress
 priority: "3"
 created: "2026-12-19T01:06:35.037Z"
-updated: "2026-12-19T01:14:59.074Z"
+updated: "2026-12-19T02:09:42.969Z"
 tags:
   - context
   - reports
@@ -26,17 +26,19 @@ progress:
   "1":
     status: pending
   "1.1":
-    status: pending
+    status: complete
   "1.2":
     status: pending
   "2":
     status: pending
   "2.1":
+    status: complete
+  "2.2":
     status: pending
   "3":
     status: pending
   "3.1":
-    status: pending
+    status: complete
   "3.2":
     status: pending
   "4":
@@ -211,6 +213,42 @@ sessions:
 - [ ] **Step 4: Source, template and goldens** — `budget.tmpl` (maxChars 800) as in 0028-yf9; with no samples it prints `limits: no status-line samples (set statusLine: true in the clued config)`. Goldens for full, 7d only, and no samples.
 - [ ] **Step 5: Wire and run** — `go test -race ./session/query/ ./collect/... ./cli/ ./session/sessionmcp/`
 
+### 2.2: Budget without a status line
+
+The VSCode extension (and any client that runs no status-line command) never produces `LimitsSampled` events, even with `statusLine: true`. So its sessions get no context fill and no session cost. This section adds a fallback for both, built from what clued always captures: the transcript and its usage.
+
+**Files:**
+- Modify: `mind-palace/session/query/budget_report.go`
+- Modify: `mind-palace/session/query/budget_report_test.go`
+- Modify: `mind-palace/collect/ctxdata/ctxdata.go`
+- Modify: `mind-palace/collect/sources/sessionsource/sessionsource.go`
+- Modify: `mind-palace/collect/ctxtmpl/builtin/budget.tmpl`
+- Modify: `mind-palace/collect/ctxtmpl/render_test.go`
+
+**Depends on:** 2.1
+
+**Interfaces:**
+- Consumes: `query.Service.Budget`, `query.BudgetReport`, `ctxdata.Budget` from 2.1
+- Produces:
+  - `BudgetReport.ContextFrom` and `ctxdata.Budget.ContextFrom`, `"status-line"` or `"transcript"`.
+  - `BudgetReport.ContextTokens int` and `ctxdata.Budget.ContextTokens int`: the tokens of the newest main-thread request, known in both cases.
+  - `BudgetReport.SessionCostFrom` and `ctxdata.Budget.SessionCostFrom`, `"status-line"` or `"usage"`.
+
+**Rules:**
+- **Context.** The status-line sample wins when it is newer than the session's newest transcript line. Otherwise the session's newest 50 transcript lines are read, newest first. The context comes from the newest `assistant` line that is not a sidechain and has `message.usage`, as `input_tokens + cache_read_input_tokens + cache_creation_input_tokens + output_tokens`.
+- **Window size.** Take it from the first that answers:
+  1. the newest account status-line sample (within the last 7 days) for the same model id that has `context_window_size`;
+  2. a session model ending in `[1m]`, which gives 1,000,000;
+  3. none: then no percentage, and the template prints the tokens alone (`context   412k tokens`).
+- **Session cost.** Without a status-line cost, it is the session's priced usage (`UsageTotals` grouped by session, for this session), marked estimated. It stays empty when the session's models are unpriced.
+- **Store calls.** At most two more than 2.1: the transcript read, and the usage by session. The size lookup reuses the account samples that 2.1 already reads, widened to 7 days only for this lookup and never past `limitsScan`. Anything older shows tokens only.
+- **Rate limits.** There is no fallback for the five-hour and seven-day windows: nothing clued captures carries them except the status line. They still come from any session of the account sampled in the last 6 hours (a terminal session, say). Without one, the template keeps its no-samples line.
+
+- [ ] **Step 1: Failing tests** — A session with transcript usage and no sample gives `ContextFrom` `"transcript"`, the summed tokens, and a percentage of the size from another session's sample for the same model. A `[1m]` model gives 1M. An unknown size gives tokens only. A sample older than the newest transcript line loses to the transcript; a newer one wins. Sidechain lines and lines without usage are skipped. The session cost comes from usage, marked estimated.
+- [ ] **Step 2: Implement** — Follow the rules above.
+- [ ] **Step 3: Template and goldens** — `context   41% of 1M (from the transcript)`, `context   412k tokens (from the transcript)`, `this session ~$3.20 (estimated)`. Keep maxChars 800.
+- [ ] **Step 4: Run** — `go test -race ./session/query/ ./collect/...`, then the Mongo suites with `MIND_PALACE_TEST_MONGODB_URI`.
+
 ## Phase 3: Impact
 
 ### 3.1: graph/impact route and client
@@ -276,7 +314,7 @@ sessions:
 
 **Files:**
 - Modify: `mind-palace/collect/prime/prime.go`
-- Modify: `mind-palace/collect/ctxtmpl/builtin/prime/prime.tmpl`
+- Modify: `mind-palace/collect/ctxtmpl/builtin/prime/105-peers.tmpl` and `mind-palace/collect/ctxtmpl/builtin/prime/main.tmpl`
 - Modify: `mind-palace/collect/prime/prime_test.go`
 
 **Depends on:** 1.2
