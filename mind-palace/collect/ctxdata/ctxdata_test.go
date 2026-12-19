@@ -61,3 +61,37 @@ func TestStateValues(t *testing.T) {
 		t.Fatalf("states = %q %q %q", Fresh, Unavailable, Disabled)
 	}
 }
+
+func TestFileRangesRemoved(t *testing.T) {
+	f := FileRanges{RemovedLines: []string{"func (s *Store) Put(k string) {", "\treturn helper_2(x)", "// déjàPut", "naïve()"}}
+	for name, want := range map[string]bool{
+		"Put":      true,  // between ") " and "("
+		"Store":    true,  // after "*"
+		"helper_2": true,  // the underscore and digit are part of the word
+		"helper":   false, // inside helper_2
+		"Pu":       false,
+		"utPut":    false,
+		"return":   true,
+		"naïve":    true,  // a word of non-ASCII letters
+		"ïve":      false, // inside naïve
+		"func":     true,  // at the start
+		"{":        true,
+		"":         false,
+	} {
+		if got := f.Removed(name); got != want {
+			t.Errorf("Removed(%q) = %v, want %v", name, got, want)
+		}
+	}
+	// "déjàPut": Put follows a letter, so it is not a word there; the
+	// first line still has it.
+	if (FileRanges{RemovedLines: []string{"// déjàPut"}}).Removed("Put") {
+		t.Error("Put found inside déjàPut")
+	}
+	// Lines left out: a name not on the kept ones may be on them.
+	if !(FileRanges{RemovedLines: []string{"x"}, RemovedCut: true}).Removed("Gone") {
+		t.Error("a cut file did not keep an unknown name")
+	}
+	if (FileRanges{}).Removed("Gone") || (FileRanges{RemovedCut: true}).Removed("") {
+		t.Error("no removed lines, or an empty name, reported removed")
+	}
+}

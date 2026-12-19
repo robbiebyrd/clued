@@ -2318,7 +2318,7 @@ query over the namespaced project's graph.
 | `neighbors` | `{"view", "relation", "id" \| "path" \| "package", "depth", "limit", "max_tokens", "cursor"}` | `{status, progress?, view, "items": [NeighborItem], "truncated", "next"?}` |
 | `outline` | `{"view", "path" \| "package", "max_tokens", "cursor"}` | `{status, progress?, view, "files": [{"path", "lang", "package", "parseError"}], "items": [SymbolLine], "truncated", "next"?}` |
 | `context` | `{"view", "task", "budget", "max_tokens", "cursor"}` | `{status, progress?, view, "hits": [Hit], "neighbors": [NeighborItem], "bodies": [{"id", "location", "text"}], "truncated", "next"?}` |
-| `impact` | `{"view", "files": [{"path", "ranges": [[start, end]], "deleted"}], "relations", "limit", "max_tokens", "cursor"}` | `{status, progress?, view, "items": [ImpactItem], "unindexed": [path], "truncated", "next"?}` |
+| `impact` | `{"view", "files": [{"path", "oldPath", "ranges": [[start, end]], "deleted"}], "relations", "limit", "max_tokens", "cursor"}` | `{status, progress?, view, "items": [ImpactItem], "unindexed": [path], "truncated", "next"?}` |
 
 Checks run as for section 7.12 (account 401, slug 400, the token's
 projects 403, namespace and code store), then the body is read (at most 16
@@ -2383,8 +2383,10 @@ empty and `symbol` has no `symbol`.
   `qualified` or `name`; `alias` an import's; `depth` 1 for the start's own
   neighbours.
 - `ImpactItem` (impact): `{"symbol": SymbolLine, "callers":
-  [NeighborItem], "inChanged", "more"}`; `inChanged` and `more` are
-  omitted at 0.
+  [NeighborItem], "inChanged", "more", "deleted"}`; `inChanged` and `more`
+  are omitted at 0, `deleted` when false. A `deleted` item's `symbol` is
+  the base's: its `location` is its path (the old one of a renamed file)
+  and lines on the default branch.
 - `symbol` of the `symbol` route: `{"layer", "id", "kind", "name",
   "qualName", "signature", "doc", "path", "start", "end", "exported",
   "parent"}` with 1-based lines; without `doc` in `include` its `doc` is
@@ -2429,7 +2431,9 @@ empty and `symbol` has no `symbol`.
   (400 "at most 50 ranges in <path>"); a range is `[start, end]` of the
   file's new content, 1-based and inclusive, with `1 <= start <= end` (else
   400); a path named twice is merged, and the cap of 50 ranges holds for
-  the merged path. `relations` among `callers`,
+  the merged path. `oldPath` (optional) is a renamed file's path at the
+  base: a clean, relative path (else 400), ignored when equal to `path`; a
+  path named twice may not carry two different ones (400). `relations` among `callers`,
   `references` and `implementations` (default all three; any other, such as
   `callees`, is 400). For each file not `deleted` the route reads its
   outline in the view and keeps the symbols whose own lines (their span
@@ -2437,17 +2441,44 @@ empty and `symbol` has no `symbol`.
   method, not its type; inside a closure, the closure. A path with no file
   in the view (Markdown, an unsupported language, not indexed yet; every
   path while the graph holds no layer) is listed in `unindexed`; a
-  `deleted` file is not read and not listed. For each changed symbol the
+  `deleted` file changes no symbol and is never listed (its outline in the
+  view is still read, for what an index behind the deletion holds of it).
+  For each changed symbol the
   incoming edges of the relations are read at depth 1 (at most 500 per
-  relation). A caller whose file is one of `files` (`deleted` ones
-  included) counts in `inChanged` and is not listed; the others are listed
-  by path and line, up to `limit` (default 50, at most 500), and `more`
-  counts the rest. Items are ordered exported symbols first, then by their
-  callers outside the change (listed plus `more`), most first, then in the
-  order of `files` and lines. At most 200 changed symbols are read,
-  exported first, and no further symbol is read once 20,000 edges were
-  read in the request; past either cap the answer is `truncated` without a
-  cursor for the symbols left out.
+  relation). A caller whose file is one of `files` (`deleted` ones and
+  `oldPath`s included) counts in `inChanged` and is not listed; the others
+  are listed by path and line, up to `limit` (default 50, at most 500), and
+  `more` counts the rest.
+
+  Deleted symbols: over a view above the base (a `ref` or a `session_id`;
+  never over the base view, which has lost nothing), each file of `files`
+  whose state in the view is known (`deleted`, or a file the view holds and
+  parsed; not an `unindexed` one or one with a parse error) is read a
+  second time, in the base view, at its `oldPath` (else its `path`; a path
+  once). A base symbol whose kind and qualified name are in no file of
+  `files` as the view holds it is a deletion candidate, an item with
+  `"deleted": true` (ids are not compared: a symbol kept by a renamed file
+  is not deleted). Its incoming edges are read in the base view; a caller
+  in one of `files` counts in `inChanged`, and the others are listed only
+  when the view still holds the caller at that path (the same symbol id in
+  the view's outline of the caller's file), since those are the ones left
+  calling something that is gone. The base is the default branch as
+  pushed, which may be ahead of the branch's merge base: a symbol the
+  default branch added since is reported too, and the client drops it (the
+  `impact` context source keeps a deleted item only when its name is on a
+  removed line of its file in its diff against the merge base).
+
+  Items are ordered exported symbols first, then by their
+  callers outside the change (listed plus `more`), most first, then changed
+  before deleted, in the order of `files` and lines. The caps count changed
+  and deleted symbols together: at most 200 symbols are read, exported
+  first (changed before deleted among equals), and no further symbol is
+  read once 20,000 rows were read in the request, a row being an edge read
+  (in the view, or in the base view for a deleted symbol) or a caller file
+  checked in the view for a deleted symbol; past either cap the answer is
+  `truncated` without a cursor for the symbols left out. A request thus
+  reads at most two outlines per file of `files` (200 over the 100 files)
+  besides its rows.
 
 **Token caps.** `max_tokens` (default 2,000; `context` 6,000; at least 200)
 bounds the result, estimated as the JSON's length over four as the session

@@ -1441,6 +1441,29 @@ not in the code graph: docs/d00.md, docs/d01.md, docs/d02.md, docs/d03.md, docs/
 		t.Errorf("busy =\n%s\nwant\n%s", got, busyText)
 	}
 
+	// A symbol the branch deleted, at its place on the default branch,
+	// with the callers that still call it.
+	gone := fullImpact()
+	gone.Items = []ctxdata.ImpactItem{
+		{Kind: "function", Name: "Alloc", Location: "pkg/alloc.go:3-5", Exported: true, Deleted: true, InChanged: 1, More: 1,
+			Callers: []ctxdata.ImpactCaller{{Relation: "callers", Name: "main.run", Location: "cmd/main.go:12"}}},
+		{Kind: "function", Name: "runDir", Location: "session/query/verify.go:266-289",
+			Callers: []ctxdata.ImpactCaller{{Relation: "callers", Name: "main.run", Location: "cmd/main.go:160"}}},
+		{Kind: "method", Name: "free", Location: "pkg/alloc.go:7-9", Deleted: true},
+	}
+	gone.Contained, gone.Unindexed = 1, nil
+	const goneText = `changed symbols with callers outside the branch's files (base origin/main):
+  deleted function Alloc  pkg/alloc.go:3-5  (in changed files: 1)
+    caller  main.run  cmd/main.go:12
+    … 1 more
+  function runDir  session/query/verify.go:266-289
+    caller  main.run  cmd/main.go:160
+  1 other changed symbol with no caller outside the changed files
+`
+	if got := render(fresh(gone)); got != goneText {
+		t.Errorf("deleted =\n%s\nwant\n%s", got, goneText)
+	}
+
 	const contained = `changed symbols with callers outside the branch's files (base origin/main):
   none: no changed symbol has a caller outside the changed files (2 changed)
 `

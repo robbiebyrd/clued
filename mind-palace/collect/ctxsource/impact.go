@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/code"
@@ -42,8 +43,11 @@ const (
 // working tree's uncommitted edits included, with their callers outside
 // the changed files: one git diff for the changed line ranges
 // (gitprobe.DiffRanges) and one graph/impact call over the current
-// session's view. It is cached 60 seconds under the git fingerprint and
-// is not warmed.
+// session's view. The symbols the graph reports deleted are kept only when
+// their name is on a removed line of their file: the graph's base is the
+// default branch as pushed, so a symbol it added after the merge base is
+// missing from the branch without the branch having deleted it. It is
+// cached 60 seconds under the git fingerprint and is not warmed.
 func impactSource(d Deps, o Options) Source {
 	return Source{
 		Name: "impact", Field: "Impact",
@@ -92,12 +96,21 @@ func collectImpact(ctx context.Context, d Deps, o Options) (ctxdata.Value, error
 	}
 	imp := &ctxdata.Impact{Base: short, MoreFiles: more}
 	body := codeapi.ImpactBody{Limit: impactCallers, MaxTokens: impactTokens}
+	// byOldPath is each file under its path at the base, where the graph
+	// locates the symbols it deleted.
+	byOldPath := map[string]ctxdata.FileRanges{}
 	for _, f := range files {
-		// A path the route would refuse costs that path, not the request.
+		// A path the route would refuse costs that path, not the request;
+		// an old path, the rename's deletions.
 		if !code.ValidPath(f.Path) {
 			continue
 		}
-		body.Files = append(body.Files, codeapi.ImpactFile{Path: f.Path, Ranges: f.Ranges, Deleted: f.Deleted})
+		old := f.OldPath
+		if !code.ValidPath(old) {
+			old = ""
+		}
+		body.Files = append(body.Files, codeapi.ImpactFile{Path: f.Path, OldPath: old, Ranges: f.Ranges, Deleted: f.Deleted})
+		byOldPath[cmp.Or(old, f.Path)] = f
 	}
 	imp.Files = len(body.Files)
 	if imp.Files == 0 {
@@ -136,9 +149,12 @@ func collectImpact(ctx context.Context, d Deps, o Options) (ctxdata.Value, error
 	imp.Status, imp.View = res.Status, viewLine(res.View)
 	imp.Unindexed, imp.Truncated = res.Unindexed, res.Truncated
 	for _, it := range res.Items {
+		if it.Deleted && !removedHere(byOldPath, it.Symbol) {
+			continue
+		}
 		item := ctxdata.ImpactItem{
 			Kind: it.Symbol.Kind, Name: it.Symbol.Name, Location: it.Symbol.Location, Exported: it.Symbol.Exported,
-			InChanged: it.InChanged, More: it.More,
+			Deleted: it.Deleted, InChanged: it.InChanged, More: it.More,
 		}
 		for _, c := range it.Callers {
 			item.Callers = append(item.Callers, ctxdata.ImpactCaller{
@@ -151,6 +167,28 @@ func collectImpact(ctx context.Context, d Deps, o Options) (ctxdata.Value, error
 		imp.Items = append(imp.Items, item)
 	}
 	return fresh(imp), nil
+}
+
+// removedHere reports whether a symbol the graph says is deleted was
+// removed by the branch: its name is on a removed line of the file at its
+// location's path (its path at the base). A symbol of a file the diff does
+// not hold was not deleted by it.
+func removedHere(byOldPath map[string]ctxdata.FileRanges, s codeapi.SymbolLine) bool {
+	f, ok := byOldPath[locationPath(s.Location)]
+	return ok && f.Removed(s.Name)
+}
+
+// locationPath is the path of a location the graph wrote ("path",
+// "path:line" or "path:start-end").
+func locationPath(loc string) string {
+	i := strings.LastIndexByte(loc, ':')
+	if i < 0 {
+		return loc
+	}
+	if strings.Trim(loc[i+1:], "0123456789-") != "" || i+1 == len(loc) {
+		return loc
+	}
+	return loc[:i]
 }
 
 // viewLine says what an answer read: the session's overlay, a branch, or

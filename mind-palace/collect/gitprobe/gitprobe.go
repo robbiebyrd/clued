@@ -717,6 +717,13 @@ const (
 	// MaxDiffRanges bounds the ranges of one file: past it the ranges
 	// closest to each other are merged.
 	MaxDiffRanges = 50
+	// MaxRemovedLines bounds the removed lines kept per file (the text
+	// ctxdata.FileRanges.Removed matches names on); past it RemovedCut is
+	// set.
+	MaxRemovedLines = 500
+	// MaxRemovedLineBytes bounds a kept removed line; a longer one is cut
+	// there and RemovedCut is set.
+	MaxRemovedLineBytes = 1024
 )
 
 // DiffRanges is the files the working tree changed against base (a commit,
@@ -725,7 +732,8 @@ const (
 // language) and documents (Markdown) only, in git's order, at most
 // MaxDiffFiles of them; more reports that others were left out. A rename
 // is its new path with its OldPath; a deleted file is Deleted with no
-// Ranges; a binary file is skipped. Untracked files are not in the diff.
+// Ranges; a binary file is skipped. The removed lines' text is kept, at
+// most MaxRemovedLines per file of MaxRemovedLineBytes each. Untracked files are not in the diff.
 // base is passed after --end-of-options, so it is never read as an option.
 func (p Probe) DiffRanges(ctx context.Context, base string) (files []ctxdata.FileRanges, more bool, err error) {
 	// The prefixes, the relative paths, the hunk context and the textconv
@@ -771,7 +779,7 @@ var hunkHeader = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@
 // "diff --git" line, its paths from the ---, +++ and rename lines (C-quoted
 // by git when they hold special characters) and its ranges from the hunk
 // headers. Each hunk's lines are skipped by its counts, so no content line
-// is read as a header.
+// is read as a header; the removed ones are kept (keepRemoved).
 func parseDiffRanges(out string) ([]diffFile, error) {
 	var files []diffFile
 	var cur *diffFile
@@ -797,6 +805,9 @@ func parseDiffRanges(out string) ([]diffFile, error) {
 			switch {
 			case strings.HasPrefix(line, "-"):
 				oldLeft--
+				if cur != nil {
+					keepRemoved(&cur.FileRanges, line[1:])
+				}
 				continue
 			case strings.HasPrefix(line, "+"):
 				newLeft--
@@ -862,6 +873,21 @@ func parseDiffRanges(out string) ([]diffFile, error) {
 		}
 	}
 	return files, nil
+}
+
+// keepRemoved adds a removed line's text to f, within MaxRemovedLines and
+// MaxRemovedLineBytes (a cut stays valid UTF-8), setting RemovedCut past
+// either. The text is copied, so the diff's output is not kept alive.
+func keepRemoved(f *ctxdata.FileRanges, text string) {
+	if len(f.RemovedLines) == MaxRemovedLines {
+		f.RemovedCut = true
+		return
+	}
+	if len(text) > MaxRemovedLineBytes {
+		text = strings.ToValidUTF8(text[:MaxRemovedLineBytes], "")
+		f.RemovedCut = true
+	}
+	f.RemovedLines = append(f.RemovedLines, strings.Clone(text))
 }
 
 func atoiOr(s string, def int) int {
