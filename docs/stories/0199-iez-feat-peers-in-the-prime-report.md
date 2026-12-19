@@ -6,7 +6,7 @@ type: feat
 status: pending
 priority: "4"
 created: "2026-12-19T01:08:22.347Z"
-updated: "2026-12-19T02:07:53.984Z"
+updated: "2026-12-19T02:26:42.121Z"
 tags:
   - context
   - peers
@@ -67,6 +67,7 @@ Write failing prime tests: a peer gives `=== PEERS ===` after SESSION, one line 
 
 - [ ] [MANUAL] The work log records the 50th and 95th percentile of the peers collection over Clued Cloud and the decision
 - [ ] VERIFY: If included, prime shows PEERS only with a peer and never a sentinel for it; `go test -race ./collect/... ./plugin/` passes
+- [ ] [MANUAL] Once a release with the agent_id projection (story 0193) is on Clued Cloud, a real render of `peers` while a subagent edits in a worktree lists that subagent with its files (moved from 0196-cca)
 
 ## Files
 

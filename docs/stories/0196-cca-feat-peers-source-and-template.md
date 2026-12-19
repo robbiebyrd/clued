@@ -3,11 +3,12 @@ id: 0196-cca
 title: peers source and template
 purpose: Render which other agents work in this repository now, with their files and the ones that overlap this worktree's.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-19T01:08:06.673Z"
-updated: "2026-12-19T02:10:16.515Z"
+updated: "2026-12-19T02:26:45.486Z"
 started: "2026-12-19T02:10:16.515Z"
+completed: "2026-12-19T02:26:45.486Z"
 tags:
   - context
   - peers
@@ -29,13 +30,13 @@ links:
     - ["0029-8t0", "included", ["1.2"]]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
 sessions:
   - 398e2f1b-59a5-4cae-bfe7-7a5bab963ba4
 ---
@@ -66,11 +67,11 @@ Wire it in `cli/context.go` and `sessionmcp` (`c.Peers = src`). Run `go test -ra
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `overlap` pairs repository-relative paths by path-segment suffix and takes both Self's edits and `git status` changes
-- [ ] VERIFY: `peers` is disabled with a nil port, unavailable on a store error, and marks an unknown current session
-- [ ] VERIFY: `peers.tmpl` goldens pass for peers, none and disabled; the loader lists `peers`
-- [ ] [MANUAL] A real render of `peers` in this repository, while a subagent edits in a worktree, lists that subagent with its files
-- [ ] VERIFY: `go test -race ./...` passes
+- [x] VERIFY: `overlap` pairs repository-relative paths by path-segment suffix and takes both Self's edits and `git status` changes
+- [x] VERIFY: `peers` is disabled with a nil port, unavailable on a store error, and marks an unknown current session
+- [x] VERIFY: `peers.tmpl` goldens pass for peers, none and disabled; the loader lists `peers`
+- [~] [MANUAL] A real render of `peers` in this repository, while a subagent edits in a worktree, lists that subagent with its files
+- [x] VERIFY: `go test -race ./...` passes
 
 ## Files
 
@@ -82,3 +83,7 @@ Wire it in `cli/context.go` and `sessionmcp` (`c.Peers = src`). Run `go test -ra
 - `mind-palace/session/sessionmcp/sessionmcp.go` - wiring
 
 ## Work Log
+
+### 2026-12-19T02:26:20.320Z - Done in e16898b, merged into feat/peers-budget-impact. Deviations: the port returns ctxsource.PeerSet{Self, Items, SelfFiles} so the source knows whether the current session was found; prime.go gains Collector.Peers; Peer.Dir shows the cwd with ~; Host is blank on this machine; a git status failure is ignored; at most 5 files are listed, then (+N). Criterion 4 (a real render that lists a subagent separately) waits for a release: Clued Cloud runs v1.2.41, whose FileEvents projection does not return agent_id (added by 0193 on this branch), so subagent edits show under the main thread there.
+
+### 2026-12-19T02:26:43.828Z - Criterion 4 is moved to 0199-iez: it needs a release and a clued-cloud pin first. 0199 already waits for both.

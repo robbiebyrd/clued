@@ -3,11 +3,12 @@ id: 0197-yc9
 title: impact source and template
 purpose: Render the branch's changed symbols with their callers outside the changed files, from one graph/impact call.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-19T01:08:07.006Z"
-updated: "2026-12-19T02:10:18.672Z"
+updated: "2026-12-19T02:31:07.886Z"
 started: "2026-12-19T02:10:18.672Z"
+completed: "2026-12-19T02:31:07.886Z"
 tags:
   - context
   - impact
@@ -30,13 +31,13 @@ links:
     - ["0029-8t0", "included", ["3.2"]]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
 sessions:
   - 398e2f1b-59a5-4cae-bfe7-7a5bab963ba4
 ---
@@ -67,11 +68,11 @@ Set `Deps.Graph` in remote mode in `cli/context.go` and `sessionmcp` with `remot
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `DiffRanges` reports added and deleted ranges, renames by new path, deleted files, paths with spaces and uncommitted edits, skips binaries and caps at 100 files
-- [ ] VERIFY: `impact` is disabled in local mode and on a server without the graph, retries an unknown session with the ref, and is unavailable when the server cannot be reached
-- [ ] VERIFY: `impact.tmpl` goldens pass; the loader lists `impact`
-- [ ] [MANUAL] A real render of `impact` on this repository against Clued Cloud lists changed symbols and outside callers
-- [ ] VERIFY: `go test -race ./...` passes
+- [x] VERIFY: `DiffRanges` reports added and deleted ranges, renames by new path, deleted files, paths with spaces and uncommitted edits, skips binaries and caps at 100 files
+- [x] VERIFY: `impact` is disabled in local mode and on a server without the graph, retries an unknown session with the ref, and is unavailable when the server cannot be reached
+- [x] VERIFY: `impact.tmpl` goldens pass; the loader lists `impact`
+- [~] [MANUAL] A real render of `impact` on this repository against Clued Cloud lists changed symbols and outside callers
+- [x] VERIFY: `go test -race ./...` passes
 
 ## Files
 
@@ -83,3 +84,5 @@ Set `Deps.Graph` in remote mode in `cli/context.go` and `sessionmcp` with `remot
 - `mind-palace/session/sessionmcp/sessionmcp.go` - Deps.Graph wiring
 
 ## Work Log
+
+### 2026-12-19T02:30:57.768Z - Done in bf2fe22; merged at 9eda5a2 after resolving additive conflicts with 0196 (Deps, the registry, rootTypes, the loader list, goldens, prime ports). Deviations: DiffRanges returns (ranges, more, err); the diff flags pin the output whatever the git config; past 50 ranges in a file the closest are merged; FileRanges carries OldPath and OldRanges for 0203; ctxdata.Impact gains Note, Status, Files, MoreFiles and Contained; the request uses Limit 5 and MaxTokens 6000 with no cursor follow; the template reads only the impact source; Deps.Graph is lazy (LazyGraph, sessionmcp.ImpactGraph). A real render against Clued Cloud prints 'impact: code graph not available' (the route is unreleased). Criterion 4 is moved to 0198-42x, which waits for the release.

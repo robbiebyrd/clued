@@ -6,7 +6,7 @@ type: chor
 status: pending
 priority: "3"
 created: "2026-12-19T01:08:21.821Z"
-updated: "2026-12-19T02:10:13.400Z"
+updated: "2026-12-19T02:30:56.495Z"
 tags:
   - context
   - docs
@@ -75,6 +75,7 @@ After the release is out and Clued Cloud is pinned to it, render `peers`, `budge
 - [ ] [MANUAL] `docs/code-graph.md` and PROTOCOL.md describe `graph/impact`
 - [ ] VERIFY: README, the clued-context skill and the `render_context` description list the three templates, and the sessionmcp fixture test passes
 - [ ] [MANUAL] Real renders of the three templates against Clued Cloud are recorded in the work log
+- [ ] [MANUAL] Once a release with graph/impact is on Clued Cloud, a real render of `impact` on this repository lists changed symbols and their outside callers (moved from 0197-yc9)
 
 ## Files
 

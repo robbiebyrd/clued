@@ -3,10 +3,11 @@ id: 0201-l4s
 title: impact block in review-brief
 purpose: Put the callers a branch did not touch into the review brief, where a reviewer reads first.
 type: feat
-status: pending
+status: in_progress
 priority: "4"
 created: "2026-12-19T01:15:37.625Z"
-updated: "2026-12-19T01:15:37.625Z"
+updated: "2026-12-19T02:31:14.474Z"
+started: "2026-12-19T02:31:14.474Z"
 tags:
   - context
   - impact

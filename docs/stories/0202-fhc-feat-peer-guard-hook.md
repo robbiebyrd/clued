@@ -3,10 +3,11 @@ id: 0202-fhc
 title: 'peer-guard: warn before an edit to a file another agent edited'
 purpose: Tell an agent, at the moment it edits a file, that another live agent edited the same file in the last 30 minutes.
 type: feat
-status: pending
+status: in_progress
 priority: "3"
 created: "2026-12-19T01:15:38.370Z"
-updated: "2026-12-19T01:15:38.370Z"
+updated: "2026-12-19T02:26:52.229Z"
+started: "2026-12-19T02:26:52.229Z"
 tags:
   - hooks
   - peers

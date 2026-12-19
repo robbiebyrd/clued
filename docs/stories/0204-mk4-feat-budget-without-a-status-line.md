@@ -3,11 +3,12 @@ id: 0204-mk4
 title: Budget without a status line
 purpose: Give the budget report a context fill and a session cost in clients that run no status-line command, such as the VSCode extension, from the transcript and its captured usage.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-19T02:10:04.361Z"
-updated: "2026-12-19T02:10:22.400Z"
+updated: "2026-12-19T02:26:17.487Z"
 started: "2026-12-19T02:10:22.400Z"
+completed: "2026-12-19T02:26:17.487Z"
 tags:
   - context
   - budget
@@ -28,13 +29,13 @@ links:
     - ["0029-8t0", "included", ["2.2"]]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
 sessions:
   - 398e2f1b-59a5-4cae-bfe7-7a5bab963ba4
 ---
@@ -86,12 +87,12 @@ Add goldens for each, and keep maxChars at 800. The no-samples limits line stays
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: With no status-line sample, `Budget` derives the context from the newest main-thread assistant line's usage (`ContextFrom` `"transcript"`), skips sidechain lines and lines without usage, and a newer status-line sample still wins
-- [ ] VERIFY: The window size comes from a same-model account sample of the last 7 days, else from a `[1m]` model; with neither, the report prints tokens only, not a guessed percentage
-- [ ] VERIFY: Without a status-line cost, the session cost is the session's priced usage, marked estimated
-- [ ] VERIFY: `budget.tmpl` goldens cover the transcript case with and without a size, and the usage cost; the report fits 800 characters
-- [ ] VERIFY: `go test -race ./...` and the Mongo suites pass
-- [ ] [MANUAL] `context render budget` in a VSCode-extension session of this repository shows a context line
+- [x] VERIFY: With no status-line sample, `Budget` derives the context from the newest main-thread assistant line's usage (`ContextFrom` `"transcript"`), skips sidechain lines and lines without usage, and a newer status-line sample still wins
+- [x] VERIFY: The window size comes from a same-model account sample of the last 7 days, else from a `[1m]` model; with neither, the report prints tokens only, not a guessed percentage
+- [x] VERIFY: Without a status-line cost, the session cost is the session's priced usage, marked estimated
+- [x] VERIFY: `budget.tmpl` goldens cover the transcript case with and without a size, and the usage cost; the report fits 800 characters
+- [x] VERIFY: `go test -race ./...` and the Mongo suites pass
+- [x] [MANUAL] `context render budget` in a VSCode-extension session of this repository shows a context line
 
 ## Files
 
@@ -103,3 +104,5 @@ Add goldens for each, and keep maxChars at 800. The no-samples limits line stays
 - `mind-palace/collect/ctxtmpl/render_test.go` - Goldens
 
 ## Work Log
+
+### 2026-12-19T02:26:08.041Z - Done in 8879942, merged into feat/peers-budget-impact. New fields: ContextFrom, ContextTokens, SessionCostFrom. Deviations: the sample wins when it is newer than the newest usable main-thread request line (not just any line), so terminal sessions keep their sample; the model comes from the transcript line, or the session's own sample when it normalizes to the same id (keeps [1m]), with no extra GetSession; size rule 1 matches model ids exactly; with no known limits the line reads 'limits    5h and 7d unknown (no status-line sample in the last 6h)'. Real render for VSCode session 398e2f1b: 'context 22% of 1M (from the transcript)', 'this session ~$44.01 (estimated)'. Open: the session cost from usage under-counts when some models are unpriced, and nothing says so.

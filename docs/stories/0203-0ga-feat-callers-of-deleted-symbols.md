@@ -3,10 +3,11 @@ id: 0203-0ga
 title: Callers of deleted symbols in graph/impact and the impact report
 purpose: List the callers that still refer to a symbol the branch removed, which are the ones that break.
 type: feat
-status: pending
+status: in_progress
 priority: "3"
 created: "2026-12-19T01:15:39.247Z"
-updated: "2026-12-19T01:15:39.247Z"
+updated: "2026-12-19T02:31:18.242Z"
+started: "2026-12-19T02:31:18.242Z"
 tags:
   - code-graph
   - impact
