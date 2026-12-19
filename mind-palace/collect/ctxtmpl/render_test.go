@@ -72,11 +72,11 @@ func populated() map[string]ctxdata.Value {
 // before fixedNow, both windows, and today's cost all priced.
 func fullBudget() ctxdata.Budget {
 	return ctxdata.Budget{
-		Model: "claude-opus-5-5", HasContext: true, ContextPct: 37, ContextSize: 1000000, ContextAt: fixedNow.Add(-2 * time.Minute),
+		Model: "claude-opus-5-5", HasContext: true, ContextPct: 37, ContextSize: 1000000, ContextTokens: 370000, ContextAt: fixedNow.Add(-2 * time.Minute), ContextFrom: "status-line",
 		FiveHour:       &ctxdata.LimitWindow{UsedPct: 12, ResetsAt: time.Date(2026, 12, 15, 15, 0, 0, 0, time.UTC)},
 		SevenDay:       &ctxdata.LimitWindow{UsedPct: 40, ResetsAt: time.Date(2026, 12, 22, 5, 0, 0, 0, time.UTC)},
 		LimitsAt:       fixedNow.Add(-5 * time.Minute),
-		HasSessionCost: true, SessionCostUSD: 164.03,
+		HasSessionCost: true, SessionCostUSD: 164.03, SessionCostFrom: "status-line",
 		TodayCostUSD: 212.4, TodayPriced: true, TodayTokens: 41_000_000, Unpriced: []string{},
 	}
 }
@@ -1239,6 +1239,51 @@ func TestBudgetRenders(t *testing.T) {
 `
 	if got := render(fresh(limitsOnly)); got != accountOnly {
 		t.Errorf("account only =\n%s\nwant\n%s", got, accountOnly)
+	}
+
+	// A client without a status line: the context of the transcript, with
+	// the size another session's sample gave and that session's limits,
+	// and the session's cost estimated from its usage.
+	transcript := fullBudget()
+	transcript.ContextFrom, transcript.ContextPct, transcript.ContextTokens = "transcript", 41, 410000
+	transcript.ContextAt = fixedNow.Add(-time.Hour)
+	transcript.SessionCostFrom, transcript.SessionCostUSD = "usage", 3.2
+	const fromTranscript = `budget (claude-opus-5-5):
+  context   41% of 1M (from the transcript)
+  limits    5h 12% (resets 15:00) · 7d 40% (resets Dec 22)
+  cost      this session ~$3.20 (estimated) · today ~$212.40 (estimated)
+`
+	if got := render(fresh(transcript)); got != fromTranscript {
+		t.Errorf("from the transcript =\n%s\nwant\n%s", got, fromTranscript)
+	}
+	// No size known and no sample of the last six hours: tokens only, and
+	// the limits line speaks of the limits alone.
+	noSize := transcript
+	noSize.ContextPct, noSize.ContextSize, noSize.ContextTokens = 0, 0, 412000
+	noSize.FiveHour, noSize.SevenDay = nil, nil
+	const tokensOnly = `budget (claude-opus-5-5):
+  context   412k tokens (from the transcript)
+  limits    5h and 7d unknown (no status-line sample in the last 6h)
+  cost      this session ~$3.20 (estimated) · today ~$212.40 (estimated)
+`
+	if got := render(fresh(noSize)); got != tokensOnly {
+		t.Errorf("tokens only =\n%s\nwant\n%s", got, tokensOnly)
+	}
+	// A sample without a size (status line) shows its tokens.
+	sampledNoSize := fullBudget()
+	sampledNoSize.ContextSize = 0
+	if got := render(fresh(sampledNoSize)); !strings.Contains(got, "\n  context   370k tokens\n") {
+		t.Errorf("sample without a size =\n%s", got)
+	}
+	// The longest model id and three unpriced models still fit maxChars.
+	for name, b := range map[string]ctxdata.Budget{"full": fullBudget(), "transcript": transcript, "tokens only": noSize} {
+		b.Model = "claude-opus-5-5-20261201[1m]"
+		b.Unpriced, b.TodayPriced = []string{"claude-future-9", "claude-next-1", "claude-later-2"}, false
+		data := populated()
+		data["Budget"] = fresh(b)
+		if got := doRender(t, tp, data, nil, 1<<20).Text; len(got) > tp.MaxChars {
+			t.Errorf("%s is %d characters, over %d:\n%s", name, len(got), tp.MaxChars, got)
+		}
 	}
 
 	if got := render(&ctxdata.Budget{Meta: ctxdata.Meta{State: ctxdata.Disabled, Sentinel: "store disabled"}}); got != "budget: store disabled\n" {

@@ -164,33 +164,41 @@ type CheckRun struct {
 }
 
 // Budget is how much of its budgets the current session and the account
-// have used, from the status-line samples (statusLine: true) and the
-// captured usage. Model, ContextPct of ContextSize tokens and ContextAt
-// (when it was sampled) are the current session's newest sample, when
-// HasContext; SessionCostUSD is Claude Code's cost of the session, when
-// HasSessionCost. FiveHour and SevenDay are the account's usage limits,
-// each from its newest sample of the last six hours that has the window
-// (nil when none has); LimitsAt is the newer of those samples. TodayCostUSD
-// is the estimated cost of the account's messages today, on every machine,
-// over TodayTokens tokens; it covers only the priced models, so TodayPriced
-// is false when Unpriced names any. No sample at all is a fresh value with
-// HasContext false and no window: the status line is off.
+// have used, from the status-line samples (statusLine: true), the
+// transcript and the captured usage. When HasContext, the session's context
+// holds ContextTokens tokens, ContextPct of a ContextSize-token window (both
+// 0 when the size is unknown), as of ContextAt; ContextFrom is
+// "status-line" (the session's newest sample) or "transcript" (its newest
+// main-thread request, for a client without a status line, or when no
+// sample is as new). Model is the session's model. SessionCostUSD is the
+// session's cost when HasSessionCost: Claude Code's (SessionCostFrom
+// "status-line") or the estimate of its priced usage ("usage"). FiveHour and
+// SevenDay are the account's usage limits, each from its newest sample of
+// the last six hours that has the window (nil when none has); LimitsAt is
+// the newer of those samples. TodayCostUSD is the estimated cost of the
+// account's messages today, on every machine, over TodayTokens tokens; it
+// covers only the priced models, so TodayPriced is false when Unpriced
+// names any. No sample and no transcript is a fresh value with HasContext
+// false and no window.
 type Budget struct {
 	Meta
-	Model          string
-	ContextPct     int
-	ContextSize    int
-	HasContext     bool
-	ContextAt      time.Time
-	FiveHour       *LimitWindow
-	SevenDay       *LimitWindow
-	LimitsAt       time.Time
-	SessionCostUSD float64
-	HasSessionCost bool
-	TodayCostUSD   float64
-	TodayPriced    bool
-	TodayTokens    int64
-	Unpriced       []string
+	Model           string
+	ContextPct      int
+	ContextSize     int
+	ContextTokens   int
+	HasContext      bool
+	ContextAt       time.Time
+	ContextFrom     string
+	FiveHour        *LimitWindow
+	SevenDay        *LimitWindow
+	LimitsAt        time.Time
+	SessionCostUSD  float64
+	HasSessionCost  bool
+	SessionCostFrom string
+	TodayCostUSD    float64
+	TodayPriced     bool
+	TodayTokens     int64
+	Unpriced        []string
 }
 
 // LimitWindow is one usage limit: the share used and when it resets (zero

@@ -113,11 +113,13 @@ func TestBudgetReadsTheSessionTheAccountsLimitsAndToday(t *testing.T) {
 	if !b.HasContext || b.ContextPct != 37 || b.ContextSize != 1000000 || b.Model != "claude-opus-5-5" {
 		t.Errorf("context = %v %d%% of %d, model %q; want the newest sample: 37%% of 1M, claude-opus-5-5", b.HasContext, b.ContextPct, b.ContextSize, b.Model)
 	}
-	if !b.ContextAt.Equal(budgetNow.Add(-2 * time.Minute)) {
-		t.Errorf("ContextAt = %v", b.ContextAt)
+	// The sample is newer than the session's newest request (an hour
+	// old): it wins, and its tokens are its share of the window.
+	if !b.ContextAt.Equal(budgetNow.Add(-2*time.Minute)) || b.ContextFrom != query.FromStatusLine || b.ContextTokens != 374000 {
+		t.Errorf("ContextAt = %v, from %q, %d tokens", b.ContextAt, b.ContextFrom, b.ContextTokens)
 	}
-	if !b.HasSessionCost || b.SessionCostUSD != 164.03 {
-		t.Errorf("session cost = %v %v", b.HasSessionCost, b.SessionCostUSD)
+	if !b.HasSessionCost || b.SessionCostUSD != 164.03 || b.SessionCostFrom != query.FromStatusLine {
+		t.Errorf("session cost = %v %v from %q", b.HasSessionCost, b.SessionCostUSD, b.SessionCostFrom)
 	}
 	// Each window comes from the newest sample that has it: 7d from the
 	// sample 10 minutes old, 5h from the one an hour old; the sample 7
@@ -142,7 +144,7 @@ func TestBudgetReadsTheSessionTheAccountsLimitsAndToday(t *testing.T) {
 	if !reflect.DeepEqual(b.Unpriced, []string{"claude-future-9"}) {
 		t.Errorf("Unpriced = %v", b.Unpriced)
 	}
-	if want := []string{"LimitSamples", "LimitSamples", "UsageTotals"}; !slices.Equal(cs.calls, want) {
+	if want := []string{"LimitSamples", "TranscriptLines", "LimitSamples", "UsageTotals"}; !slices.Equal(cs.calls, want) {
 		t.Errorf("store calls = %v, want %v", cs.calls, want)
 	}
 }
@@ -227,4 +229,163 @@ type failingLimits struct{ session.Store }
 
 func (failingLimits) LimitSamples(context.Context, session.LimitQuery) ([]session.Doc, error) {
 	return nil, context.DeadlineExceeded
+}
+
+// line is a stored transcript line of acc's session sid at seq; extra
+// fields are merged into the line as given.
+func line(sid, acc string, seq int, fields map[string]any) session.TranscriptLine {
+	return session.TranscriptLine{SessionID: sid, Seq: seq, AccountID: acc, Line: fields}
+}
+
+// request is an assistant line of model at ts whose usage is input,
+// cache read, cache creation and output tokens.
+func request(id, model string, ts time.Time, in, read, created, out float64) map[string]any {
+	return map[string]any{
+		"type": "assistant", "timestamp": ts.UTC().Format(time.RFC3339Nano),
+		"message": map[string]any{"id": id, "model": model, "role": "assistant", "usage": map[string]any{
+			"input_tokens": in, "cache_read_input_tokens": read, "cache_creation_input_tokens": created, "output_tokens": out,
+		}},
+	}
+}
+
+// seedTranscript stores the session vs (a client without a status line)
+// with, oldest first: an older request, the newest main-thread request
+// (2 + 300 000 + 9 000 + 700 tokens), then lines the context skips: a user
+// line, a sidechain request, an assistant line without usage and a
+// synthetic one.
+func seedTranscript(t *testing.T, st session.Store, model string) {
+	t.Helper()
+	seedSession(t, st, account, "vs", "/repo/a", "git@github.com:o/a.git", budgetNow)
+	sidechain := request("side", model, budgetNow.Add(-2*time.Minute), 1, 900000, 0, 1)
+	sidechain["isSidechain"] = true
+	synthetic := request("syn", session.SyntheticModel, budgetNow.Add(-time.Minute), 0, 0, 0, 0)
+	must(t, st.UpsertTranscriptLines(ctx, []session.TranscriptLine{
+		line("vs", account, 0, request("m-old", model, budgetNow.Add(-time.Hour), 5, 1000, 0, 10)),
+		line("vs", account, 1, request("m-new", model, budgetNow.Add(-5*time.Minute), 2, 300000, 9000, 700)),
+		line("vs", account, 2, map[string]any{"type": "user", "timestamp": budgetNow.Add(-4 * time.Minute).Format(time.RFC3339), "message": map[string]any{"role": "user", "content": "go on"}}),
+		line("vs", account, 3, sidechain),
+		line("vs", account, 4, map[string]any{"type": "assistant", "timestamp": budgetNow.Add(-90 * time.Second).Format(time.RFC3339), "message": map[string]any{"model": model, "role": "assistant"}}),
+		line("vs", account, 5, synthetic),
+	}))
+	must(t, enrich.Pass(ctx, st, []session.Enricher{enrichers.Usage}, slog.New(slog.NewTextHandler(io.Discard, nil))))
+}
+
+const transcriptTokens = 2 + 300000 + 9000 + 700
+
+// A session without a status line takes its context from the transcript,
+// its window size from another session's sample of the same model three
+// days old (too old for the limits), and its cost from its usage.
+func TestBudgetFromTheTranscript(t *testing.T) {
+	st := memsession.New()
+	seedTranscript(t, st, "claude-sonnet-4-5")
+	for _, ev := range []session.Doc{
+		limitEvent("term", account, budgetNow.Add(-72*time.Hour), session.Doc{
+			"model":          session.Doc{"id": "claude-sonnet-4-5"},
+			"context_window": session.Doc{"context_window_size": 1000000, "used_percentage": 3},
+			"rate_limits":    session.Doc{"five_hour": session.Doc{"used_percentage": 70}, "seven_day": session.Doc{"used_percentage": 70}},
+		}),
+		// Newer, but of another model.
+		limitEvent("term", account, budgetNow.Add(-time.Hour), session.Doc{
+			"model":          session.Doc{"id": "claude-opus-5-5"},
+			"context_window": session.Doc{"context_window_size": 200000, "used_percentage": 3},
+		}),
+	} {
+		must(t, st.InsertHookEvent(ctx, ev))
+	}
+	cs := &countingStore{Store: st}
+	svc := &query.Service{Store: cs, AccountID: account, Now: func() time.Time { return budgetNow }}
+	b, err := svc.Budget(ctx, query.BudgetArgs{SessionID: "vs", DayStart: budgetDayStart()})
+	must(t, err)
+	if !b.HasContext || b.ContextFrom != query.FromTranscript || b.ContextTokens != transcriptTokens || b.Model != "claude-sonnet-4-5" {
+		t.Errorf("context = %v from %q, %d tokens, model %q; want the newest main-thread request", b.HasContext, b.ContextFrom, b.ContextTokens, b.Model)
+	}
+	if b.ContextSize != 1000000 || b.ContextPct != 31 {
+		t.Errorf("window = %d%% of %d, want 31%% of 1M from the same model's sample", b.ContextPct, b.ContextSize)
+	}
+	if !b.ContextAt.Equal(budgetNow.Add(-5 * time.Minute)) {
+		t.Errorf("ContextAt = %v", b.ContextAt)
+	}
+	if b.FiveHour != nil || b.SevenDay != nil || !b.LimitsAt.IsZero() {
+		t.Errorf("limits = %+v %+v, want none: the only sample with them is three days old", b.FiveHour, b.SevenDay)
+	}
+	want, err := (&query.Service{Store: st, AccountID: account}).Usage(ctx, query.UsageArgs{SessionID: "vs"})
+	must(t, err)
+	if want.Total.CostUSD == nil || *want.Total.CostUSD == 0 {
+		t.Fatalf("the fixture's usage is unpriced: %+v", want.Total)
+	}
+	if !b.HasSessionCost || b.SessionCostFrom != query.FromUsage || b.SessionCostUSD != *want.Total.CostUSD {
+		t.Errorf("session cost = %v %v from %q, want %v from usage", b.HasSessionCost, b.SessionCostUSD, b.SessionCostFrom, *want.Total.CostUSD)
+	}
+	if want := []string{"LimitSamples", "TranscriptLines", "LimitSamples", "UsageTotals", "UsageTotals"}; !slices.Equal(cs.calls, want) {
+		t.Errorf("store calls = %v, want %v", cs.calls, want)
+	}
+}
+
+// The session's own sample, older than its newest request, loses the
+// context to the transcript but lends it the [1m] tag of its model id: no
+// sample says the size, so the tag gives 1M. Its cost stays the status
+// line's.
+func TestBudgetOneMillionModelFromTheTranscript(t *testing.T) {
+	st := memsession.New()
+	seedTranscript(t, st, "claude-sonnet-4-5")
+	must(t, st.InsertHookEvent(ctx, limitEvent("vs", account, budgetNow.Add(-10*time.Minute), session.Doc{
+		"model":          session.Doc{"id": "claude-sonnet-4-5[1m]"},
+		"context_window": session.Doc{"used_percentage": 20},
+		"cost":           session.Doc{"total_cost_usd": 3.2},
+	})))
+	cs := &countingStore{Store: st}
+	svc := &query.Service{Store: cs, AccountID: account, Now: func() time.Time { return budgetNow }}
+	b, err := svc.Budget(ctx, query.BudgetArgs{SessionID: "vs", DayStart: budgetDayStart()})
+	must(t, err)
+	if b.ContextFrom != query.FromTranscript || b.ContextTokens != transcriptTokens || b.Model != "claude-sonnet-4-5[1m]" {
+		t.Errorf("context from %q, %d tokens, model %q", b.ContextFrom, b.ContextTokens, b.Model)
+	}
+	if b.ContextSize != 1000000 || b.ContextPct != 31 {
+		t.Errorf("window = %d%% of %d, want 31%% of 1M", b.ContextPct, b.ContextSize)
+	}
+	if !b.HasSessionCost || b.SessionCostUSD != 3.2 || b.SessionCostFrom != query.FromStatusLine {
+		t.Errorf("session cost = %v %v from %q, want the sample's", b.HasSessionCost, b.SessionCostUSD, b.SessionCostFrom)
+	}
+	if want := []string{"LimitSamples", "TranscriptLines", "LimitSamples", "UsageTotals"}; !slices.Equal(cs.calls, want) {
+		t.Errorf("store calls = %v, want %v", cs.calls, want)
+	}
+}
+
+// With no sample of the model within seven days and no [1m] tag the size
+// is unknown: tokens only, no guessed percentage.
+func TestBudgetFromTheTranscriptWithoutASize(t *testing.T) {
+	st := memsession.New()
+	seedTranscript(t, st, "claude-sonnet-4-5")
+	must(t, st.InsertHookEvent(ctx, limitEvent("term", account, budgetNow.Add(-8*24*time.Hour), session.Doc{
+		"model":          session.Doc{"id": "claude-sonnet-4-5"},
+		"context_window": session.Doc{"context_window_size": 1000000, "used_percentage": 3},
+	})))
+	svc := &query.Service{Store: st, AccountID: account, Now: func() time.Time { return budgetNow }}
+	b, err := svc.Budget(ctx, query.BudgetArgs{SessionID: "vs", DayStart: budgetDayStart()})
+	must(t, err)
+	if !b.HasContext || b.ContextFrom != query.FromTranscript || b.ContextTokens != transcriptTokens || b.ContextSize != 0 || b.ContextPct != 0 {
+		t.Errorf("context = %+v, want %d tokens without a size", b, transcriptTokens)
+	}
+}
+
+// A sample taken after the newest request wins, with its own size and
+// tokens (context_window.current_usage).
+func TestBudgetNewerSampleWinsOverTheTranscript(t *testing.T) {
+	st := memsession.New()
+	seedTranscript(t, st, "claude-sonnet-4-5")
+	must(t, st.InsertHookEvent(ctx, limitEvent("vs", account, budgetNow.Add(-3*time.Minute), session.Doc{
+		"model": session.Doc{"id": "claude-sonnet-4-5"},
+		"context_window": session.Doc{"context_window_size": 200000, "used_percentage": 50, "current_usage": session.Doc{
+			"input_tokens": 10, "cache_read_input_tokens": 99000, "cache_creation_input_tokens": 500, "output_tokens": 490,
+		}},
+	})))
+	svc := &query.Service{Store: st, AccountID: account, Now: func() time.Time { return budgetNow }}
+	b, err := svc.Budget(ctx, query.BudgetArgs{SessionID: "vs", DayStart: budgetDayStart()})
+	must(t, err)
+	if b.ContextFrom != query.FromStatusLine || b.ContextPct != 50 || b.ContextSize != 200000 || b.ContextTokens != 100000 {
+		t.Errorf("context = %d%% of %d (%d tokens) from %q, want the sample's", b.ContextPct, b.ContextSize, b.ContextTokens, b.ContextFrom)
+	}
+	if !b.HasSessionCost || b.SessionCostFrom != query.FromUsage {
+		t.Errorf("session cost = %v from %q, want usage (the sample has no cost)", b.HasSessionCost, b.SessionCostFrom)
+	}
 }
