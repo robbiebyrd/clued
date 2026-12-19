@@ -3,10 +3,11 @@ id: 0198-42x
 title: Docs for peers, budget and impact
 purpose: Document the three reports, their sources and limits, and the graph/impact route, and check them with real renders.
 type: chor
-status: pending
+status: in_progress
 priority: "3"
 created: "2026-12-19T01:08:21.821Z"
-updated: "2026-12-19T02:30:56.495Z"
+updated: "2026-12-19T03:05:07.873Z"
+started: "2026-12-19T03:05:07.873Z"
 tags:
   - context
   - docs
@@ -76,6 +77,7 @@ After the release is out and Clued Cloud is pinned to it, render `peers`, `budge
 - [ ] VERIFY: README, the clued-context skill and the `render_context` description list the three templates, and the sessionmcp fixture test passes
 - [ ] [MANUAL] Real renders of the three templates against Clued Cloud are recorded in the work log
 - [ ] [MANUAL] Once a release with graph/impact is on Clued Cloud, a real render of `impact` on this repository lists changed symbols and their outside callers (moved from 0197-yc9)
+- [ ] [MANUAL] Once the release is on Clued Cloud: a real code_impact call on this repository returns the branch's changed symbols (moved from 0200-9ix), and a live run with two subagents editing the same file shows the peer-guard warning naming the subagent (moved from 0202-fhc)
 
 ## Files
 

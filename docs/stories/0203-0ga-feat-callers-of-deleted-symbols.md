@@ -3,11 +3,12 @@ id: 0203-0ga
 title: Callers of deleted symbols in graph/impact and the impact report
 purpose: List the callers that still refer to a symbol the branch removed, which are the ones that break.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-19T01:15:39.247Z"
-updated: "2026-12-19T02:31:18.242Z"
+updated: "2026-12-19T02:47:38.952Z"
 started: "2026-12-19T02:31:18.242Z"
+completed: "2026-12-19T02:47:38.952Z"
 tags:
   - code-graph
   - impact
@@ -29,15 +30,15 @@ links:
     - ["0029-8t0", "included", ["9.1"]]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
   "5":
-    status: pending
+    status: complete
 sessions:
   - 398e2f1b-59a5-4cae-bfe7-7a5bab963ba4
 ---
@@ -74,11 +75,11 @@ Run `go test -race ./server/codeapi/ ./collect/...`, and the FalkorDB run when `
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `graph/impact` returns deleted symbols with their callers in unchanged visible files, marked `Deleted`, and counts callers in changed files
-- [ ] VERIFY: A symbol the default branch added after the merge base is not reported as deleted
-- [ ] VERIFY: A renamed file's removed symbols are found under its old path
-- [ ] VERIFY: The `impact` template marks deleted symbols, with a golden
-- [ ] VERIFY: `go test -race ./...` passes, and the FalkorDB run when its URL is set
+- [x] VERIFY: `graph/impact` returns deleted symbols with their callers in unchanged visible files, marked `Deleted`, and counts callers in changed files
+- [x] VERIFY: A symbol the default branch added after the merge base is not reported as deleted
+- [x] VERIFY: A renamed file's removed symbols are found under its old path
+- [x] VERIFY: The `impact` template marks deleted symbols, with a golden
+- [x] VERIFY: `go test -race ./...` passes, and the FalkorDB run when its URL is set
 
 ## Files
 
@@ -91,3 +92,5 @@ Run `go test -race ./server/codeapi/ ./collect/...`, and the FalkorDB run when `
 - `PROTOCOL.md` - route fields
 
 ## Work Log
+
+### 2026-12-19T02:47:29.184Z - Done in 94da8b6, merged into feat/peers-budget-impact without conflicts. The route compares the base view's outline (at oldPath for a rename) with the request view's, by kind and qualified name. A missing symbol's callers are read in the base view and kept only when the caller still exists in the view. Changed and deleted symbols share the 200-symbol cap and the 20,000-edge budget (TestGraphImpactDeletedIsBounded). Removed line text is kept per file (RemovedLines, at most 500 lines of 1 KiB, RemovedCut); Removed(name) is a whole-word match and is conservative when the lines were cut. The source drops deleted items whose name is not on the removed lines, and the template prints 'deleted <kind> <name>'. The impact tests also pass on FalkorDB (falkordb/falkordb:v4.22.1 in a temporary container). Open: a Go file moved with 100% similarity produces no deleted items, so callers broken by the import path change are not reported.

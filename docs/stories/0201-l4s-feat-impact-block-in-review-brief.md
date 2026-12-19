@@ -3,11 +3,12 @@ id: 0201-l4s
 title: impact block in review-brief
 purpose: Put the callers a branch did not touch into the review brief, where a reviewer reads first.
 type: feat
-status: in_progress
+status: complete
 priority: "4"
 created: "2026-12-19T01:15:37.625Z"
-updated: "2026-12-19T02:31:14.474Z"
+updated: "2026-12-19T02:43:54.752Z"
 started: "2026-12-19T02:31:14.474Z"
+completed: "2026-12-19T02:43:54.752Z"
 tags:
   - context
   - impact
@@ -29,11 +30,11 @@ links:
     - ["0029-8t0", "included", ["7.1"]]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
 sessions:
   - 398e2f1b-59a5-4cae-bfe7-7a5bab963ba4
 ---
@@ -60,10 +61,10 @@ Update the review-brief section of `docs/context-templates.md`, then run `go tes
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: With `impact` fresh, `review-brief` shows the `impact:` block within its limits
-- [ ] VERIFY: With `impact` disabled (local mode), `review-brief` is unchanged and its footer does not name `impact`
-- [ ] [MANUAL] A real render on this repository against Clued Cloud fits the new maxChars
-- [ ] VERIFY: `go test -race ./...` passes
+- [x] VERIFY: With `impact` fresh, `review-brief` shows the `impact:` block within its limits
+- [x] VERIFY: With `impact` disabled (local mode), `review-brief` is unchanged and its footer does not name `impact`
+- [x] [MANUAL] A real render on this repository against Clued Cloud fits the new maxChars
+- [x] VERIFY: `go test -race ./...` passes
 
 ## Files
 
@@ -73,3 +74,5 @@ Update the review-brief section of `docs/context-templates.md`, then run `go tes
 - `docs/context-templates.md` - review-brief section
 
 ## Work Log
+
+### 2026-12-19T02:43:46.084Z - Done in 50ec0be, merged at 39eb0e6 without conflicts. review-brief gets an impact block after checks: up to 8 symbols with callers outside the changed files, up to 3 callers each, then +N more. It prints nothing when impact is disabled, and the footer names it when it is unavailable. maxChars went from 6000 to 8000: a real render of this branch is 4302 bytes without the block, and a full 8-symbol block is about 3.4k. To fit, the block drops the (in changed files: N) note, which impact.tmpl keeps. Budget stays at 8s. README and docs/context-templates.md are updated. A real render against Clued Cloud is 4303 bytes with impact disabled (the route is not released).

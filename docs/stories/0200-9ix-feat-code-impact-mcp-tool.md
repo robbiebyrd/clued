@@ -3,10 +3,12 @@ id: 0200-9ix
 title: code_impact MCP tool
 purpose: Let an agent ask in one tool call which symbols its changes touch and who calls them from elsewhere.
 type: feat
-status: pending
+status: complete
 priority: "3"
 created: "2026-12-19T01:15:36.263Z"
-updated: "2026-12-19T01:15:49.013Z"
+updated: "2026-12-19T03:04:50.705Z"
+started: "2026-12-19T02:47:44.656Z"
+completed: "2026-12-19T03:04:50.705Z"
 tags:
   - code-graph
   - impact
@@ -30,13 +32,13 @@ links:
     - ["0029-8t0", "included", ["6.1"]]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
 sessions:
   - 398e2f1b-59a5-4cae-bfe7-7a5bab963ba4
 ---
@@ -67,11 +69,11 @@ Add the tool to PROTOCOL.md's MCP tools and to `docs/code-graph.md`.
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `code_impact` is listed only where the other code tools are
-- [ ] VERIFY: It returns the working directory's changed symbols with their outside callers, retries an unknown session with the ref, honours `paths`, and continues a capped answer with its cursor
-- [ ] [MANUAL] PROTOCOL.md and `docs/code-graph.md` describe it
-- [ ] [MANUAL] A real call on this repository against Clued Cloud returns the branch's changed symbols
-- [ ] VERIFY: `go test -race ./...` passes
+- [x] VERIFY: `code_impact` is listed only where the other code tools are
+- [x] VERIFY: It returns the working directory's changed symbols with their outside callers, retries an unknown session with the ref, honours `paths`, and continues a capped answer with its cursor
+- [x] [MANUAL] PROTOCOL.md and `docs/code-graph.md` describe it
+- [~] [MANUAL] A real call on this repository against Clued Cloud returns the branch's changed symbols
+- [x] VERIFY: `go test -race ./...` passes
 
 ## Files
 
@@ -81,3 +83,5 @@ Add the tool to PROTOCOL.md's MCP tools and to `docs/code-graph.md`.
 - `docs/code-graph.md` - tool
 
 ## Work Log
+
+### 2026-12-19T03:04:35.249Z - Done in 52737ed, merged into feat/peers-budget-impact. code_impact takes base (default: the changes source's base), paths, relations, ref, max_tokens and cursor. It returns symbols with up to 5 callers each, plus inChanged, more, deleted, unindexed and truncated/next. Shared with the impact source through ctxsource.DiffBase, NewImpactChange and ImpactChange.Keep. gitprobe.DiffRanges takes optional paths (--literal-pathspecs), so paths apply before the 100-file cap. With no repository, base or change, the answer is empty and makes no graph call. Criterion 4 (a real call on Clued Cloud) is moved to 0198-42x. Open: eval/codesearch's tool lists do not include code_impact.
