@@ -427,16 +427,17 @@ What it cannot see:
 
 `review-brief`, the branch against its base: its commits, the files it
 changed with their line counts, the stories and plans among them, the
-captured sessions that edited those files, the checks, the uncommitted
-files and the pull request. Render it before writing a pull request
-description or reviewing a branch:
+captured sessions that edited those files, the checks, the changed symbols
+with callers outside the branch's files (with a clued server's code graph),
+the uncommitted files and the pull request. Render it before writing a pull
+request description or reviewing a branch:
 
 ```tmpl
 ---
-description: "The branch against its base: commits, files, stories and plans, the sessions that wrote it, its checks and pull request"
-maxChars: 6000
+description: "The branch against its base: commits, files, stories and plans, the sessions that wrote it, its checks, the callers it did not touch and its pull request"
+maxChars: 8000
 budget: 8s
-sources: [git, changes, touches, verify, worktree, pr]
+sources: [git, changes, touches, verify, impact, worktree, pr]
 ---
 branch: {{if .Git.Branch}}{{.Git.Branch}}{{else if eq .Git.State "fresh"}}(detached HEAD){{else}}unknown{{end}}{{if eq .Changes.State "fresh"}} → {{.Changes.BaseRef}} (merge base {{.Changes.MergeBase}}{{with clock .Changes.MergeBaseTime}}, {{.}}{{end}}){{else if .Changes.Sentinel}} {{.Changes.Sentinel}}{{end}}
 {{if eq .Changes.State "fresh"}}{{$c := .Changes}}{{if $c.Commits}}commits ({{len $c.Commits}}{{if $c.MoreCommits}}+{{end}}):
@@ -454,7 +455,20 @@ branch: {{if .Git.Branch}}{{.Git.Branch}}{{else if eq .Git.State "fresh"}}(detac
 {{end}}{{end}}{{if eq .Verify.State "fresh"}}{{if .Verify.Runs}}checks:
 {{range .Verify.Runs}}  {{printf "%-7s" .Status}} {{clock .At}}  {{.Command}}{{if .Cd}} (in {{.Cd}}){{end}}{{if and .HasExitCode (ne .ExitCode 0)}} (exit {{.ExitCode}}){{end}}{{if eq .Status "masked"}} — output piped, exit status not its own{{else if eq .Status "unknown"}} — no result captured{{end}}{{if .Stale}} — stale: {{.StaleReason}}{{end}}
 {{end}}{{else}}checks: none in the last {{.Verify.Days}} days
-{{end}}{{end}}{{if eq .Worktree.State "fresh"}}uncommitted: {{if .Worktree.Clean}}none{{else}}{{len .Worktree.Changed}} file{{if ne (len .Worktree.Changed) 1}}s{{end}}{{end}}
+{{end}}{{end}}{{with .Impact}}{{if eq .State "fresh"}}{{if not .Files}}impact: no code or document changed
+{{else}}{{$n := 0}}{{range .Items}}{{if or .Callers .More}}{{$n = inc $n}}{{end}}{{end}}impact: {{if not .Items}}no changed symbol the code graph knows{{else if not $n}}no caller outside the changed files ({{len .Items}} changed symbol{{if ne (len .Items) 1}}s{{end}}){{else}}callers outside the changed files{{end}}
+{{with .Note}}  ({{.}})
+{{end}}{{if eq .Status "indexing"}}  (the code index is catching up: recent code may be missing)
+{{else if eq .Status "empty"}}  (the code graph holds no code for this project yet)
+{{end}}{{$i := 0}}{{range .Items}}{{if or .Callers .More}}{{if lt $i 8}}  {{.Kind}} {{.Name}}  {{.Location}}
+{{range $j, $c := .Callers}}{{if lt $j 3}}    {{if eq $c.Relation "references"}}ref   {{else if eq $c.Relation "implementations"}}impl  {{else}}caller{{end}}  {{$c.Name}}  {{$c.Location}}
+{{end}}{{end}}{{$left := .More}}{{if gt (len .Callers) 3}}{{$left = sub .More (sub 3 (len .Callers))}}{{end}}{{if $left}}    +{{$left}} more
+{{end}}{{end}}{{$i = inc $i}}{{end}}{{end}}{{if gt $n 8}}  +{{sub $n 8}} more changed symbol{{if ne (sub $n 8) 1}}s{{end}} with callers outside
+{{end}}{{if and $n .Contained}}  {{.Contained}} other changed symbol{{if ne .Contained 1}}s{{end}} with no caller outside
+{{end}}{{if .Unindexed}}  not in the code graph: {{range $k, $p := .Unindexed}}{{if lt $k 3}}{{if $k}}, {{end}}{{$p}}{{end}}{{end}}{{if gt (len .Unindexed) 3}} (+{{sub (len .Unindexed) 3}} more){{end}}
+{{end}}{{if .MoreFiles}}  (only the first {{.Files}} changed files were checked)
+{{end}}{{if .Truncated}}  (cut: the branch changed more symbols than one answer holds)
+{{end}}{{end}}{{end}}{{end}}{{if eq .Worktree.State "fresh"}}uncommitted: {{if .Worktree.Clean}}none{{else}}{{len .Worktree.Changed}} file{{if ne (len .Worktree.Changed) 1}}s{{end}}{{end}}
 {{end}}{{if eq .PR.State "fresh"}}pr: {{if .PR.Number}}#{{.PR.Number}} {{.PR.Title}}{{if .PR.Draft}} (draft){{end}}{{else}}none{{if .PR.ClosedNumber}} (#{{.PR.ClosedNumber}} {{if eq .PR.ClosedState "MERGED"}}merged{{else}}closed{{end}}: {{.PR.ClosedTitle}}){{end}}{{end}}
 {{end -}}
 ```
@@ -477,6 +491,16 @@ sessions that edited these files:
   aaaabbbb  Dec 14 16:00–today 08:10  1 file  +1 −1
 checks:
   passed  11:31  go test -race ./...
+impact: callers outside the changed files
+  method Activities  session/memsession/memsession.go:1014-1046
+    caller  query.(*Service).Verification  session/query/verify.go:111
+    ref     query.activitiesOf  session/query/activities.go:84
+    impl    fake.Store  session/fake/fake.go:12
+    +3 more
+  function runDir  session/query/verify.go:266-289
+    caller  main.run  cmd/main.go:160
+  1 other changed symbol with no caller outside
+  not in the code graph: docs/context-templates.md
 uncommitted: 2 files
 pr: #87 Context report accuracy
 ```
@@ -496,14 +520,31 @@ pr: #87 Context report accuracy
   other worktrees and clones of the same `origin` count.
 - `checks` is the `verify` report's list, with the same limits, without
   the names of the files edited since a run (render `verify` for those).
+- `impact` is the `impact` report's answer, shorter: at most 8 changed
+  symbols with callers outside the branch's files, 3 callers each (`caller`,
+  `ref` for a reference, `impl` for an implementation), then `+N more` for
+  the callers and the symbols left out; the count of the other changed
+  symbols, with no caller outside; at most 3 paths not in the code graph.
+  A line in parentheses says the answer reads another view (the graph did
+  not know the session), that the index is catching up or empty, or that
+  the branch changed more files or symbols than one answer holds. Changed
+  symbols with no caller outside print one line, `impact: no caller outside
+  the changed files (N changed symbols)`. Render `impact` for every symbol
+  and how many of its callers are inside the change.
 - Each block is printed only when its source is fresh. An unavailable
   source is named in the footer; a disabled one (no session store, `pr` on
-  a detached HEAD or without a GitHub remote) drops its block silently. On
+  a detached HEAD or without a GitHub remote, `impact` in local mode, on a
+  server without the code graph, Clued Cloud's included until it serves
+  `graph/impact`, or with no base) drops its block silently. On
   a detached HEAD or with no base the branch line ends in
   `[FALLBACK: BRANCH]` and no commits, files, stories or plans are printed;
   `commits: none against <base>` is a branch with nothing of its own yet.
-- Its budget is 8 seconds, as `touches` and `verify` are store lookups;
-  its cap is 6000 characters, and a longer brief loses its last lines.
+- Its budget is 8 seconds, as `touches` and `verify` are store lookups and
+  `impact` one code graph call; a slower graph is named in the footer as
+  unavailable. Its cap is 8000 characters: a brief the size of a real one
+  on this repository (about 4300 without `impact`) with a full impact
+  block (about 3400) fits; a longer one loses its last lines, the
+  uncommitted and pull request lines first.
 
 ## An example for a repository
 

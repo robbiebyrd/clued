@@ -1,8 +1,8 @@
 ---
-description: "The branch against its base: commits, files, stories and plans, the sessions that wrote it, its checks and pull request"
-maxChars: 6000
+description: "The branch against its base: commits, files, stories and plans, the sessions that wrote it, its checks, the callers it did not touch and its pull request"
+maxChars: 8000
 budget: 8s
-sources: [git, changes, touches, verify, worktree, pr]
+sources: [git, changes, touches, verify, impact, worktree, pr]
 ---
 branch: {{if .Git.Branch}}{{.Git.Branch}}{{else if eq .Git.State "fresh"}}(detached HEAD){{else}}unknown{{end}}{{if eq .Changes.State "fresh"}} → {{.Changes.BaseRef}} (merge base {{.Changes.MergeBase}}{{with clock .Changes.MergeBaseTime}}, {{.}}{{end}}){{else if .Changes.Sentinel}} {{.Changes.Sentinel}}{{end}}
 {{if eq .Changes.State "fresh"}}{{$c := .Changes}}{{if $c.Commits}}commits ({{len $c.Commits}}{{if $c.MoreCommits}}+{{end}}):
@@ -20,6 +20,19 @@ branch: {{if .Git.Branch}}{{.Git.Branch}}{{else if eq .Git.State "fresh"}}(detac
 {{end}}{{end}}{{if eq .Verify.State "fresh"}}{{if .Verify.Runs}}checks:
 {{range .Verify.Runs}}  {{printf "%-7s" .Status}} {{clock .At}}  {{.Command}}{{if .Cd}} (in {{.Cd}}){{end}}{{if and .HasExitCode (ne .ExitCode 0)}} (exit {{.ExitCode}}){{end}}{{if eq .Status "masked"}} — output piped, exit status not its own{{else if eq .Status "unknown"}} — no result captured{{end}}{{if .Stale}} — stale: {{.StaleReason}}{{end}}
 {{end}}{{else}}checks: none in the last {{.Verify.Days}} days
-{{end}}{{end}}{{if eq .Worktree.State "fresh"}}uncommitted: {{if .Worktree.Clean}}none{{else}}{{len .Worktree.Changed}} file{{if ne (len .Worktree.Changed) 1}}s{{end}}{{end}}
+{{end}}{{end}}{{with .Impact}}{{if eq .State "fresh"}}{{if not .Files}}impact: no code or document changed
+{{else}}{{$n := 0}}{{range .Items}}{{if or .Callers .More}}{{$n = inc $n}}{{end}}{{end}}impact: {{if not .Items}}no changed symbol the code graph knows{{else if not $n}}no caller outside the changed files ({{len .Items}} changed symbol{{if ne (len .Items) 1}}s{{end}}){{else}}callers outside the changed files{{end}}
+{{with .Note}}  ({{.}})
+{{end}}{{if eq .Status "indexing"}}  (the code index is catching up: recent code may be missing)
+{{else if eq .Status "empty"}}  (the code graph holds no code for this project yet)
+{{end}}{{$i := 0}}{{range .Items}}{{if or .Callers .More}}{{if lt $i 8}}  {{.Kind}} {{.Name}}  {{.Location}}
+{{range $j, $c := .Callers}}{{if lt $j 3}}    {{if eq $c.Relation "references"}}ref   {{else if eq $c.Relation "implementations"}}impl  {{else}}caller{{end}}  {{$c.Name}}  {{$c.Location}}
+{{end}}{{end}}{{$left := .More}}{{if gt (len .Callers) 3}}{{$left = sub .More (sub 3 (len .Callers))}}{{end}}{{if $left}}    +{{$left}} more
+{{end}}{{end}}{{$i = inc $i}}{{end}}{{end}}{{if gt $n 8}}  +{{sub $n 8}} more changed symbol{{if ne (sub $n 8) 1}}s{{end}} with callers outside
+{{end}}{{if and $n .Contained}}  {{.Contained}} other changed symbol{{if ne .Contained 1}}s{{end}} with no caller outside
+{{end}}{{if .Unindexed}}  not in the code graph: {{range $k, $p := .Unindexed}}{{if lt $k 3}}{{if $k}}, {{end}}{{$p}}{{end}}{{end}}{{if gt (len .Unindexed) 3}} (+{{sub (len .Unindexed) 3}} more){{end}}
+{{end}}{{if .MoreFiles}}  (only the first {{.Files}} changed files were checked)
+{{end}}{{if .Truncated}}  (cut: the branch changed more symbols than one answer holds)
+{{end}}{{end}}{{end}}{{end}}{{if eq .Worktree.State "fresh"}}uncommitted: {{if .Worktree.Clean}}none{{else}}{{len .Worktree.Changed}} file{{if ne (len .Worktree.Changed) 1}}s{{end}}{{end}}
 {{end}}{{if eq .PR.State "fresh"}}pr: {{if .PR.Number}}#{{.PR.Number}} {{.PR.Title}}{{if .PR.Draft}} (draft){{end}}{{else}}none{{if .PR.ClosedNumber}} (#{{.PR.ClosedNumber}} {{if eq .PR.ClosedState "MERGED"}}merged{{else}}closed{{end}}: {{.PR.ClosedTitle}}){{end}}{{end}}
 {{end -}}
