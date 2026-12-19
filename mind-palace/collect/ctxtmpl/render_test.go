@@ -1369,6 +1369,11 @@ func TestReviewBriefImpact(t *testing.T) {
 		{"no symbol", ctxdata.Impact{Base: "origin/main", Status: "empty", Files: 1, Unindexed: []string{"a.go"}},
 			"impact: no changed symbol the code graph knows\n  (the code graph holds no code for this project yet)\n  not in the code graph: a.go\n"},
 		{"no change", ctxdata.Impact{Base: "origin/main"}, "impact: no code or document changed\n"},
+		// A symbol the branch deleted is marked as in the impact report.
+		{"deleted", ctxdata.Impact{Base: "origin/main", Status: "ready", Files: 1,
+			Items: []ctxdata.ImpactItem{{Kind: "function", Name: "Alloc", Location: "pkg/alloc.go:3-5", Exported: true, Deleted: true,
+				Callers: []ctxdata.ImpactCaller{{Relation: "callers", Name: "pkg.Use", Location: "pkg/use.go:7"}}}}},
+			"impact: callers outside the changed files\n  deleted function Alloc  pkg/alloc.go:3-5\n    caller  pkg.Use  pkg/use.go:7\n"},
 	} {
 		if got := block(fresh(c.v)); got != c.want {
 			t.Errorf("%s =\n%s\nwant\n%s", c.name, got, c.want)

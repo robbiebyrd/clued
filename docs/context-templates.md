@@ -476,7 +476,7 @@ branch: {{if .Git.Branch}}{{.Git.Branch}}{{else if eq .Git.State "fresh"}}(detac
 {{with .Note}}  ({{.}})
 {{end}}{{if eq .Status "indexing"}}  (the code index is catching up: recent code may be missing)
 {{else if eq .Status "empty"}}  (the code graph holds no code for this project yet)
-{{end}}{{$i := 0}}{{range .Items}}{{if or .Callers .More}}{{if lt $i 8}}  {{.Kind}} {{.Name}}  {{.Location}}
+{{end}}{{$i := 0}}{{range .Items}}{{if or .Callers .More}}{{if lt $i 8}}  {{if .Deleted}}deleted {{end}}{{.Kind}} {{.Name}}  {{.Location}}
 {{range $j, $c := .Callers}}{{if lt $j 3}}    {{if eq $c.Relation "references"}}ref   {{else if eq $c.Relation "implementations"}}impl  {{else}}caller{{end}}  {{$c.Name}}  {{$c.Location}}
 {{end}}{{end}}{{$left := .More}}{{if gt (len .Callers) 3}}{{$left = sub .More (sub 3 (len .Callers))}}{{end}}{{if $left}}    +{{$left}} more
 {{end}}{{end}}{{$i = inc $i}}{{end}}{{end}}{{if gt $n 8}}  +{{sub $n 8}} more changed symbol{{if ne (sub $n 8) 1}}s{{end}} with callers outside
@@ -546,9 +546,9 @@ pr: #87 Context report accuracy
   the branch changed more files or symbols than one answer holds. Changed
   symbols with no caller outside print one line, `impact: no caller outside
   the changed files (N changed symbols)`. A symbol the branch deleted is
-  listed like a changed one, without the `deleted` mark. Render `impact`
-  for every symbol, which of them are deleted, and how many of their
-  callers are inside the change.
+  marked `deleted`, at its place on the default branch, as in `impact`.
+  Render `impact` for every symbol and for how many of their callers are
+  inside the change.
 - Each block is printed only when its source is fresh. An unavailable
   source is named in the footer; a disabled one (no session store, `pr` on
   a detached HEAD or without a GitHub remote, `impact` in local mode, on a
