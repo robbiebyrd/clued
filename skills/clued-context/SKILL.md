@@ -36,9 +36,19 @@ resuming work and before claiming a change works, and rerun what is
 `failed`, `masked`, `unknown` or stale. `review-brief` puts the branch
 against its base in one report (merge base, commits, files with line
 counts, the stories and plans it changed, the captured sessions that edited
-those files, the checks, uncommitted files and the pull request): render it
-before writing a pull request description or reviewing a branch.
-`context templates` lists
+those files, the checks, the changed symbols with callers outside the
+branch, uncommitted files and the pull request): render it before writing a
+pull request description or reviewing a branch. `peers` lists the other
+agents working in this repository in the last 30 minutes (other sessions,
+in any worktree or clone, and subagents), the files each edited and which
+of them this worktree changed too: render it before editing files another
+agent may hold. `budget` shows how full the context window is, the
+five-hour and seven-day usage limits (from status-line samples only) and
+what the session and today cost: render it before a large task or a run of
+subagents. `impact` lists the symbols the branch changed or deleted and
+their callers outside its changed files, from a clued server's code graph
+(disabled in local mode): render it before changing a signature or
+behaviour others call. `context templates` lists
 these and the user's and repository's own; the `render_context` and
 `list_context_templates` MCP tools do the same. A source named in a
 `[context unavailable: …]` footer is unknown, not empty.
