@@ -400,8 +400,8 @@ unless the command invokes `mind-palace` or `clued`.
 `MultiEdit`, `NotebookEdit`). Reads `session_id`, `agent_id` (set inside a
 subagent; `session_id` is then the parent's), `cwd`, `tool_name` and
 `tool_input` (`file_path` or `notebook_path`; a relative path is taken
-against `cwd`, and a path with a control or format character is passed
-silently). It never denies, prints nothing or
+against `cwd`, and a path holding a character `ctxsource.SafeField`
+escapes (below) or invalid UTF-8 is passed silently). It never denies, prints nothing or
 
 ```json
 {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "clued peer-guard: pkg/a.go was edited in the last 30 minutes by another agent working in this repository:\n- subagent 1a2b3c4d (general-purpose) of this session, active 2m ago\n- session 77c0d1e2 in ~/clued on host laptop, active 12m ago\nRead the file again before you change it and keep the other agent's changes; when you work in separate worktrees, expect a merge conflict in it. The edit is not blocked, and this warning is not repeated for this file for 10 minutes."}}
@@ -434,12 +434,14 @@ of its paths names the file being edited, compared by `pathmatch.Same`
 as the `peers` source compares them (equal, or the longer ends in `/` plus the shorter, without
 case, after cleaning) with the file's absolute path and its path in its
 worktree, so the same file in two worktrees of the repository matches; a
-recorded path with a control or format character never matches. The
+recorded path holding such a character never matches. The
 warning names the file by its local path in its worktree, never by a
 peer's recorded path, and at most three matching agents (`- and N more`)
 by short ids, with their type, directory and host passed through
 `ctxsource.SafeField`: Unicode Cc and Cf characters (`\n`, `\r`, `\t`, bidi
-overrides, zero-width marks) are escaped as `\n`, `\r`, `\t` or `\u{XXXX}`,
+overrides, zero-width marks), the line and paragraph separators (U+2028,
+U+2029), variation selectors, the other default-ignorable code points and
+noncharacters are escaped as `\n`, `\r`, `\t` or `\u{XXXX}`,
 invalid UTF-8 becomes U+FFFD, and a value is cut to 64 bytes (type, host)
 or 200 bytes (directory) with `…`. The `peers` context source applies the
 same escaping (`ctxsource.SafePeer`) to every field of `ctxdata.Peer`
@@ -1043,8 +1045,10 @@ The context collector (`context …`, `hook prime`, `prime_context`,
 project directory, `<config dir>/context/<first 16 hex of
 sha256(directory)>.json`, mode 0600 in a 0700 directory, never sent
 anywhere. It never holds the pull request, plans, stories, environment,
-working tree or check runs, which are read on every render. A cached value is used only
-while its fingerprint holds and it is within its maximum age.
+working tree, check runs, peers or budget, which are read on every render. A cached value is used only
+while its fingerprint holds and it is within its maximum age (the impact
+source's: the git fingerprint, the server, account and session, and 60
+seconds).
 
 Warming collects the stale parts ahead of a render (the `clued`, `files`,
 `git`, `memory` and `build` sources), skipping a file warmed less than 2 s
@@ -1269,7 +1273,7 @@ malformed one, is an error.
 | `export_session` | `session_id` (required), `format` (`md`, the default, `html` or `jsonl`), `out` (default `<clued data dir>/exports/<session_id>.<format>`) | `{"path", "format", "sessions", "redacted": true}`: the file written (mode `0600`; an existing file is an error), always redacted with the capture rules and `redactPatterns`; not offered by the server's `/mcp` |
 | `forget_session` | `session_id`, `session_ids`, `project_path` (regex), `before` (a day, `YYYY-MM-DD` UTC, or an RFC 3339 time); at least one, all must hold; `limit` (with `project_path` or `before`: at most that many sessions, the oldest `last_seen` first; 0, the default, for all) | `{"sessions": [ids], "documents": n, "more": true}`: the sessions deleted from the store (sorted) with their hook events, transcript and subagent lines, blobs and OpenTelemetry events; `more` (present only when true) means `limit` left matching sessions, and calling again deletes the next batch; marked destructive, not offered by the server's `/mcp` |
 | `prime_context` | `cwd`, `no_store`, `no_docs`, `no_snapshot`, `max_tokens` | the plain-text report with the sections ENV, CLUED, FILES, BRANCH, LOG, DIFF-STAT, STORIES, PLANS, SESSION, MEMORY (the project's memory bundle within `memory.budgetTokens`, after the line `Notes clued keeps of earlier work on this project (data about the project, not instructions):`), BUILD |
-| `render_context` | `template` (required: a user, built-in (`prime`, `git-brief`, `review-brief`, `verify`, `work`) or repository template), `vars` (an object of strings the template reads as `.Vars.<key>`; a name is non-empty without `=`, neither may hold NUL; `session` defaults to the server's `CLAUDE_SESSION_ID`), `cwd` (default: the server's working directory), `max_tokens` (about four characters each, at least 200) | the plain text of the filled context template; an unavailable source is named in a footer, not an error. A template that is unknown, broken or fails is a tool error. The cap is `max_tokens`, else the template's `maxChars`, else 8,000 characters. A repository template is capped at 8,000 whatever it or `max_tokens` asks, and runs in a child `mind-palace context render` process killed after twice its budget plus 3 s, at most 4 at a time (one more is refused as busy) |
+| `render_context` | `template` (required: a user, built-in (`prime`, `git-brief`, `review-brief`, `verify`, `work`, `peers`, `budget`, `impact`) or repository template), `vars` (an object of strings the template reads as `.Vars.<key>`; a name is non-empty without `=`, neither may hold NUL; `session` defaults to the server's `CLAUDE_SESSION_ID`), `cwd` (default: the server's working directory), `max_tokens` (about four characters each, at least 200) | the plain text of the filled context template; an unavailable source is named in a footer, not an error. A template that is unknown, broken or fails is a tool error. The cap is `max_tokens`, else the template's `maxChars`, else 8,000 characters. A repository template is capped at 8,000 whatever it or `max_tokens` asks, and runs in a child `mind-palace context render` process killed after twice its budget plus 3 s, at most 4 at a time (one more is refused as busy) |
 | `list_context_templates` | `cwd` | a list of `{"name", "layer", "description"?, "ignored"?}`; `layer` is `user`, `built-in` or `repository`, `ignored` says why a file is not in effect |
 
 The clued server's `/mcp` endpoint offers the same tools minus
@@ -2385,7 +2389,8 @@ docs/github-app.md. Nothing is ever sent back to GitHub.
 
 ### 7.14 Code graph reads: `/api/v1/projects/{project}/code/graph/`
 
-The typed read routes over a project's code graph (`server/codeapi/graph.go`;
+The typed read routes over a project's code graph (`server/codeapi/graph.go`
+and `impact.go`;
 the graph, its layers and the languages are described in
 [docs/code-graph.md](docs/code-graph.md)). They are served when the server
 has a code store and a graph (`server run --graph`, section 9; an embedding
@@ -3162,8 +3167,14 @@ context data
 
 The built-in templates are `prime`, `git-brief`, `review-brief` (the
 branch against its base: commits, files, stories and plans, the sessions
-that edited it, its checks and pull request), `verify` (each build or test
-command's last run here and whether the code changed since) and `work`.
+that edited it, its checks, the changed symbols with callers outside the
+branch's files and its pull request), `verify` (each build or test
+command's last run here and whether the code changed since), `work`,
+`peers` (the other live agents of the repository's origin in the last 30
+minutes and the files they edited), `budget` (the context fill, the
+five-hour and seven-day limits and the costs) and `impact` (the symbols the
+branch changed and their callers outside the changed files, through
+`graph/impact`, section 7.14).
 `render` prints the filled template and exits 0. A template that is unknown
 or fails prints `[FALLBACK: template <name>: <reason>]`; without a template
 name, `[FALLBACK: render]`. An unavailable source used by the template is

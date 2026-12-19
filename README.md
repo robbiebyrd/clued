@@ -796,7 +796,7 @@ report:
 scripts/clued context render git-brief
 ```
 
-`prime`, `git-brief`, `review-brief` (the branch against its base: commits, files with line counts, stories and plans, the sessions that edited it, its checks, the changed symbols with callers outside the branch (with a clued server's code graph) and pull request), `verify` (each build or test command's last run and whether the code changed since) and `work` are built in. Add your own in
+`prime`, `git-brief`, `review-brief` (the branch against its base: commits, files with line counts, stories and plans, the sessions that edited it, its checks, the changed symbols with callers outside the branch (with a clued server's code graph) and pull request), `verify` (each build or test command's last run and whether the code changed since), `work`, `peers` (the other agents working in the repository in the last 30 minutes, what they edited and which of those files you changed too), `budget` (the context window's fill, the five-hour and seven-day limits from the status-line samples, and what the session and today cost) and `impact` (the symbols the branch changed and their callers outside its files, deleted symbols included, from a clued server's code graph) are built in. Add your own in
 `~/.claude/plugins/data/clued/context-templates/` or a repository's in
 `.clued/context-templates/`; a repository can add templates but replace none.
 `context templates` lists them, and Claude has `render_context` and

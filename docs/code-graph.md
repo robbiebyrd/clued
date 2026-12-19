@@ -25,6 +25,7 @@ Contents
 - [Layers and views](#layers-and-views)
 - [What the graph holds](#what-the-graph-holds)
 - [The agent tools](#the-agent-tools)
+- [The impact report](#the-impact-report)
 - [Privacy](#privacy)
 - [Languages](#languages)
 - [Rebuild, status and checks](#rebuild-status-and-checks)
@@ -60,7 +61,7 @@ client (code sync) ──► /api/v1/projects/{p}/code/   write-only code transp
 | `mind-palace/codeparse/mongocache` | The parse cache in MongoDB (`code_parses`, keyed by SHA-256 and facts version) |
 | `mind-palace/codegraph` | The graph port, its schema, layers and views; `memgraph` (in memory) and `falkor` (FalkorDB over the Redis protocol) pass the same `codegraphtest` suite |
 | `mind-palace/codeindex` | The indexer: change-log consumer, layer selection, the file applier and `hiddenBy`, the resolver with one rule set per language family (`codeindex/resolvers`), idle overlays, rebuild, status and consistency checks |
-| `mind-palace/server/codeapi` (`graph.go`) | The five graph read routes, view resolution, token caps |
+| `mind-palace/server/codeapi` (`graph.go`, `impact.go`) | The six graph read routes, view resolution, token caps |
 | `mind-palace/session/sessionmcp` (`code_tools.go`) | The six MCP tools over `code/remotecode` |
 | `mind-palace/eval/codesearch` | The evaluation harness (`scripts/eval-codesearch.sh`) |
 
@@ -237,6 +238,63 @@ code_neighbors {"id": "mind-palace/service/documents.go#service.Service.allocate
   → edges: [{"at": "mind-palace/service/documents.go:80", "relation": "callers", "from": "service.Service.Create",
              "to": "service.Service.allocateID", "confidence": "name", …}]
 ```
+
+## The impact report
+
+`POST /api/v1/projects/{project}/code/graph/impact` answers, in one call,
+which symbols a set of changed line ranges touches and who depends on them
+from outside the change ([PROTOCOL.md](../PROTOCOL.md) section 7.14 has
+the body, the result and every error). The client does the diff, so the
+server never needs the working tree:
+
+- **Body.** `files`: each changed file's `path` in the view, its changed
+  line `ranges` (`[start, end]` of the new content, 1-based, inclusive),
+  `deleted` for a removed file, and `oldPath` for a renamed one (its path
+  at the base). `relations` among `callers`, `references` and
+  `implementations` (default all three), `limit` (the callers listed per
+  symbol), the `view`, `max_tokens` and `cursor` as for the other routes.
+- **Changed symbols.** For each file the view holds, the route reads its
+  outline and keeps the symbols whose own lines (their span less their
+  children's) meet a range: a range inside a method is the method, not its
+  type. For each it reads the incoming edges of the relations at depth 1.
+  A caller in one of `files` (a deleted file or an old path included) is
+  only counted, in `inChanged`; the others are listed by path and line up
+  to `limit`, and `more` counts the rest. A path the view has no file for
+  (Markdown, a language the graph does not parse, not indexed yet) is
+  listed in `unindexed`.
+- **Deleted symbols.** Over a view above the base (a branch or a
+  session's overlay), each changed file is read a second time in the base
+  view, at its `oldPath` when it was renamed. A base symbol whose kind and
+  qualified name no changed file holds in the view any more is an item
+  with `"deleted": true`, located at its old path and lines. Its callers
+  are read in the base view, and only those in unchanged files that the
+  view still holds are listed: they are the ones left calling something
+  that is gone. The base is the default branch as pushed, which can be
+  ahead of a branch's merge base, so a symbol the default branch added
+  since is reported as deleted too; the clients drop an item whose name is
+  not on a line their diff removed from that file.
+- **Order and caps.** Items come exported first, then by their callers
+  outside the change, most first, then changed before deleted. A body
+  holds at most 100 files of at most 50 ranges each (more is 400
+  `invalid`). At most 200 symbols, changed and deleted together, are read,
+  and no further symbol once 20,000 rows were read in the request (an
+  edge, or a caller's file checked for a deleted symbol); past either cap,
+  or past `max_tokens`, the answer is `truncated`.
+
+Two clients build the body the same way: one `git diff -U0 -M` of the
+working tree against the merge base of HEAD with the base branch (commits
+and uncommitted edits of tracked files; untracked files are not included;
+code and Markdown files only, at most 100), five callers per symbol, and
+the deleted-symbol filter above.
+
+- The `code_impact` MCP tool (above) returns the answer as JSON, for any
+  `base` and `paths`.
+- The `impact` context template, and the impact block of `review-brief`,
+  print it as text for the branch against the default branch, in the
+  current session's view
+  ([context-templates.md](context-templates.md#impact)). It is disabled in
+  local mode and on a server without the route, Clued Cloud's included
+  until it serves it.
 
 ## Privacy
 
@@ -641,7 +699,9 @@ plan's; the evaluation run (story 0126) is what confirms or changes them.
 | `kinds`, `langs`, `paths` filters | 32 values each |
 | Results per read | `search` 20 by default, `neighbors` 50, at most 500 |
 | `neighbors` depth | 1 to 3 |
-| Token budget | 2,000 by default (`code_context` 4,000; the `context` route 6,000), at least 200 |
+| Token budget | 2,000 by default (`code_context` and `code_impact` 4,000; the `context` route 6,000), at least 200 |
+| `impact` body | 100 files, 50 ranges per file |
+| `impact` reads | 200 symbols (changed and deleted), 20,000 rows (edges and caller-file checks) per request |
 | Dependents re-resolved per batch | 5,000 references |
 | Idle overlay | dropped after 14 days without session activity and with nothing dirty or unpushed |
 

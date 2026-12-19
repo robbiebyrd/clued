@@ -48,7 +48,7 @@ Three layers are searched, and the first that has the name wins:
 | Layer | Directory |
 |---|---|
 | `user` | `<config dir>/context-templates/` (`~/.claude/plugins/data/clued/context-templates/` by default) |
-| `built-in` | Inside the binary: `prime`, `git-brief`, `review-brief`, `verify`, `work` |
+| `built-in` | Inside the binary: `prime`, `git-brief`, `review-brief`, `verify`, `work`, `peers`, `budget`, `impact` |
 | `repository` | `<project>/.clued/context-templates/` |
 
 A repository can add a template but never replace one: a repository file with
@@ -124,7 +124,9 @@ The three states:
   fields are empty.
 - `disabled`: the source cannot work here or was switched off: not a git
   repository, `gh` missing or logged out, a detached HEAD or no GitHub remote (for `.PR`), no
-  plans directory, or no session store. All data fields are empty.
+  plans directory, no session store, or, for `.Impact`, local mode, a
+  server without the code graph or no base branch. All data fields are
+  empty.
 
 Empty is not the same as "no". `.Worktree.Clean` is `false` and
 `.PR.Number` is `0` when the source is not fresh, so test `.State` before
@@ -149,6 +151,9 @@ you say anything about them:
 | `.Session` | The most recent captured session of the directory, which need not be the caller's: `Found`, `SessionID`, `Model`, `LiveState`, `Hotness`, `StartedAt`, `LastSeen`, `TopCommands` |
 | `.Memory` | `Items` (the memory bundle, within `memory.budgetTokens`) |
 | `.Verify` | The build and test checks captured sessions ran here in the last `Days` (7) days: `Runs` (the newest run of each check, newest first, at most 10). Read from the sessions whose working directory is exactly the repository's top level or the render directory, and only the runs whose leading `cd` stays inside the top level. Disabled (`store disabled`) without a session store or with `--no-store`; unavailable when the store or git fails, never reported current because staleness could not be checked |
+| `.Peers` | The other agents working in the repository now (see [`peers`](#peers)): `Items` (seen most recently first), `Within` (the window in minutes, 30), `SelfUnknown` (the current session was not found, so its own main thread may be among the items). Fresh and empty outside a repository or without an `origin` remote; disabled (`store disabled`) without a session store or with `--no-store` |
+| `.Budget` | How much of its budgets the current session and the account used (see [`budget`](#budget)): `Model`; `HasContext`, `ContextTokens`, `ContextPct` and `ContextSize` (both 0 when the window's size is unknown), `ContextAt`, `ContextFrom` (`status-line`: the session's newest status-line sample; `transcript`: its newest main-thread request); `FiveHour` and `SevenDay` (nil when no status-line sample of the last 6 hours has that window), `LimitsAt` (the newer of their samples); `HasSessionCost`, `SessionCostUSD`, `SessionCostFrom` (`status-line`: Claude Code's own; `usage`: estimated from the session's priced usage); `TodayCostUSD` (estimated) and `TodayTokens`, over the account's captured messages of today on every machine, `TodayPriced`, `Unpriced` (the models of today without a price, left out of the cost). No sample and no transcript is fresh with `HasContext` false. Disabled (`store disabled`) without a session store or with `--no-store` |
+| `.Impact` | The symbols the branch changed against its base and their callers outside the changed files, from the clued server's code graph (see [`impact`](#impact)): `Base` (short, `origin/main`), `View` (what the answer read: `session 398e2f1b on branch feat/x`, `branch feat/x`, `the default branch`), `Note` (a fallback the reader must know: the graph did not know the session), `Status` (`ready`, `indexing`, `empty`), `Files` (the changed files sent; 0: nothing changed), `MoreFiles` (the branch changed more than the 100 sent), `Items` (exported first, then by callers outside the change, most first), `Contained` (how many items have no caller outside), `Unindexed` (changed paths the graph has no file for), `Truncated` (the answer was cut). Disabled in local mode (`needs a clued server with the code graph`), on a server without `graph/impact` (`code graph not available`) and without a base (`no base branch to compare with`); unavailable with the graph's failure as its cause (`code graph unavailable (unreachable)`) |
 | `.Build` | `Text` (build tool and toolchain versions: the repository root's project, then each project one directory down (dot directories, symlinks, `node_modules`, `vendor` and `testdata` skipped; at most 8 projects in all), each labelled with its directory, and `=== mise (mise.toml) ===` when the root pins tools with mise; the version commands always run in the root) |
 
 List entries:
@@ -161,6 +166,10 @@ List entries:
 | `.Stories.Items`, `.Plans.Items`, `.Changes.Stories`, `.Changes.Plans` | `ID`, `Type`, `Status`, `Title` |
 | `.Touches.Items` | `SessionID`, `FirstTouch` and `LastTouch` (its first and last edit of those files), `Files` (the changed paths it edited, repository-relative, at most 10), `LinesAdded`, `LinesRemoved` (its edits of those files) |
 | `.Memory.Items` | `ID`, `Kind`, `Day`, `Time`, `Branch`, `Text`, `Legacy`, `CreatedAt` |
+| `.Peers.Items` | `SessionID`, `AgentID` (empty for a session's main thread), `AgentType` (a subagent's), `LiveState` (its session's: `working`, `waiting`), `LastSeen` (the session's last activity for a main thread, the subagent's newest event for a subagent), `Cwd` and `Dir` (the session's working directory; `Dir` with the home directory as `~`), `ProjectPath`, `StartedOn` (the branch its session started on), `Host` (empty when it is this machine), `Files` (the paths it wrote or edited in the window, newest first, at most 10, relative to its project path when under it), `Edited` (how many paths in all), `Overlap` (the `Files` the current session's main thread also edited in the window, or that `git status` reports changed here) |
+| `.Budget.FiveHour`, `.Budget.SevenDay` | `UsedPct`, `ResetsAt` (zero when the sample did not say) |
+| `.Impact.Items` | `Kind`, `Name`, `Location` (`path:start-end`), `Exported`, `Deleted` (a symbol the branch removed: `Location` is its place on the default branch, at its old path for a renamed file), `Callers` (outside the changed files, at most 5), `More` (the callers outside left out), `InChanged` (callers inside the changed files, not listed) |
+| `.Impact.Items.Callers` | `Relation` (`callers`, `references`, `implementations`), `Name` (the caller's qualified name, else its name), `Location` (the line of the reference, `path:line`) |
 | `.Verify.Runs` | `Command` (the check stages of the command line, without a leading `cd`, wrappers and environment assignments, at most 120 characters), `Cd` (the directory it ran in, relative to the top level; empty for the top level: the shell's directory when the call was made, which a `cd` in an earlier call moves, plus the command's leading `cd`; a run whose shell was outside the repository is left out), `Status` (`passed`, `failed`, `interrupted`, `masked`: its output was piped onward or it ends in `|| true`, so the exit status is not its own; `unknown`: no result was captured), `ExitCode` and `HasExitCode` (the exit code, when the result gave one), `At` (when it was called), `SessionID`, `Stale` (the code may have changed since: a captured edit after it, a file `git status` reports changed modified after it, a deleted one, or HEAD moved by anything but a commit, such as a checkout, pull, reset, rebase or merge; plan and story documents under `docs/plans` and `docs/stories` never count, since the mind-palace tools rewrite them with every status change), `StaleReason` (`HEAD moved (checkout)`, `HEAD moved (merge)`, `3 files edited since`, or both, separated by `; `), `EditsSince` (files changed since, counted by base name) and `EditedSince` (at most 5 of their base names, newest first). A stale run keeps its status: a stale failure is still a failure |
 
 The key documents and the lines of each kept in `Head`: `README.md` 80,
@@ -202,7 +211,7 @@ only marks the memory stale. The plugin's uninstall removes the directory.
 
 | Source | A cached value is used while |
 |---|---|
-| `.Env`, `.Worktree`, `.PR`, `.Stories`, `.Plans`, `.Changes`, `.Verify` | Never cached: asked on every render |
+| `.Env`, `.Worktree`, `.PR`, `.Stories`, `.Plans`, `.Changes`, `.Verify`, `.Peers`, `.Budget` | Never cached: asked on every render |
 | `.Git` | HEAD, the refs it reads and the git config are unchanged |
 | `.Files` | The key documents and the `docs/plans` and `docs/stories` directories keep their size and modification time |
 | `.Clued` | The config file is unchanged, at most 30 seconds |
@@ -210,6 +219,7 @@ only marks the memory stale. The plugin's uninstall removes the directory.
 | `.Session` | No session or memory deleted on this machine, at most 10 seconds |
 | `.Touches` | No session or memory deleted on this machine, HEAD and the refs unchanged, at most 30 seconds |
 | `.Memory` | No memory write on this machine, at most 5 minutes |
+| `.Impact` | HEAD, the refs it reads and the git config are unchanged, with the same server, account and session, at most 60 seconds |
 
 Within a maximum age a change can go unseen:
 
@@ -218,6 +228,9 @@ Within a maximum age a change can go unseen:
   been stored.
 - **Touches**: an edit captured since the last collection, in this or
   another worktree, can be up to 30 seconds old.
+- **Impact**: an uncommitted edit, or a change the code index took in, can
+  be up to 60 seconds old: the git fingerprint does not see the working
+  tree.
 - **Toolchain** versions can change with no marker file changing.
 - A file rewritten with the same size within one timestamp tick of the file
   system is not noticed.
@@ -251,6 +264,8 @@ network. Besides the functions of `text/template` (`len`, `index`, `eq`,
 | `age t` | The time since `t`: `<1m`, `5m`, `3h`, `2d`; empty for no time |
 | `rfc3339 t` | `t` in UTC, RFC 3339; empty for no time |
 | `clock t` | `t` as a time of day in the render's time zone, `15:04`, or `Jan 2 15:04` when it is not the render's day; empty for no time |
+| `date t` | The day of `t` in the render's time zone, `Jan 2`; empty for no time |
+| `human n` | An integer shortened: `950`, `1.5k`, `200k`, `1M`, `3B` |
 | `inc i`, `sub a b` | `i+1`, `a-b` |
 | `heading n` | A Markdown heading marker: `n+2` `#` characters, at least three |
 | `sessionBody .Session` | The prime report's SESSION text |
@@ -321,8 +336,9 @@ config key (`CLUED_PRIME_TEMPLATE`), default `prime`, from your own directory
 or the built-ins. If that template is missing, broken, times out or prints
 nothing, the hook prints the built-in report and a line saying why.
 
-`git-brief`, `review-brief`, `verify` and `work` are starting points. Copy
-one into your own directory to change it.
+`git-brief`, `review-brief`, `verify`, `work`, `peers`, `budget` and
+`impact` are starting points. Copy one into your own directory to change
+it.
 
 `git-brief`, the branch, working tree, pull request and recent commits:
 
@@ -529,8 +545,10 @@ pr: #87 Context report accuracy
   not know the session), that the index is catching up or empty, or that
   the branch changed more files or symbols than one answer holds. Changed
   symbols with no caller outside print one line, `impact: no caller outside
-  the changed files (N changed symbols)`. Render `impact` for every symbol
-  and how many of its callers are inside the change.
+  the changed files (N changed symbols)`. A symbol the branch deleted is
+  listed like a changed one, without the `deleted` mark. Render `impact`
+  for every symbol, which of them are deleted, and how many of their
+  callers are inside the change.
 - Each block is printed only when its source is fresh. An unavailable
   source is named in the footer; a disabled one (no session store, `pr` on
   a detached HEAD or without a GitHub remote, `impact` in local mode, on a
@@ -545,6 +563,279 @@ pr: #87 Context report accuracy
   on this repository (about 4300 without `impact`) with a full impact
   block (about 3400) fits; a longer one loses its last lines, the
   uncommitted and pull request lines first.
+
+### `peers`
+
+The other agents working in this repository now, what they edited, and
+which of those files this worktree changed too. Render it before editing
+files another agent may hold, or when several sessions or subagents work
+on one repository:
+
+```tmpl
+---
+description: Which other agents work in this repository now, what they edited, and which of those files this worktree changed too
+maxChars: 2000
+budget: 8s
+sources: [peers]
+---
+{{with .Peers}}{{if eq .State "fresh"}}{{if .Items}}other agents in this repository (active in the last {{.Within}} minutes){{if .SelfUnknown}} (current session unknown){{end}}:
+{{range .Items}}  {{default "active" .LiveState}}  {{trunc 8 .SessionID}}{{if .AgentID}}/{{trunc 8 .AgentID}}{{with .AgentType}} {{.}}{{end}}{{end}}  {{.Dir}}{{if and (not .AgentID) .StartedOn}} (started on {{.StartedOn}}){{end}}  last seen {{age .LastSeen}} ago{{with .Host}}, host {{.}}{{end}}
+{{if .Files}}{{$f := .Files}}{{if gt (len $f) 5}}{{$f = slice $f 0 5}}{{end}}    edited: {{join $f ", "}}{{if gt .Edited (len $f)}} (+{{sub .Edited (len $f)}}){{end}}
+{{end}}{{with .Overlap}}    also changed here: {{join . ", "}}
+{{end}}{{end}}{{else}}other agents: none active in the last {{.Within}} minutes
+{{end}}{{else if .Sentinel}}peers: {{.Sentinel}}
+{{end}}{{end -}}
+```
+
+It prints, for example:
+
+```
+other agents in this repository (active in the last 30 minutes):
+  working  398e2f1b/ab12cd34 general-purpose  ~/clued  last seen 2m ago
+    edited: collect/ctxsource/touches.go, session/query/touches.go, a.go, b.go, c.go (+2)
+    also changed here: session/query/touches.go
+  waiting  77c0d1e2  ~/clued (started on main)  last seen 12m ago, host dev
+```
+
+- A peer is a session of the repository's git `origin` remote, in any
+  worktree or clone and on any machine of the account, that is `working`
+  or `waiting` and was seen in the last 30 minutes, or a subagent of one
+  of them. A main thread is listed when it wrote or edited a file in those
+  30 minutes or its session is working; a subagent when it wrote or edited
+  one. Reads, searches and listings never count. The lookup reads at most
+  20 sessions and their newest 500 file events.
+- Each peer is its session id's first 8 characters, `/` and its agent
+  id's for a subagent (with its type), its directory, the branch its
+  session started on (for a main thread), when it was last seen and its
+  host when that is not this machine. `edited` lists 5 of its files,
+  newest first, and counts the others; `also changed here` is those of
+  its files that the current session's main thread also edited in the
+  window, or that `git status` reports changed in this worktree.
+- Two paths name the same file when they are equal or one ends in `/`
+  and the other, compared without case, so a file pairs with the same
+  file in another worktree or clone.
+- The current session is the one the render was given (`--session`,
+  `--var session=`, `vars.session` of `render_context`,
+  `CLAUDE_SESSION_ID`, or the hook's input for `hook prime`), else the
+  newest captured session whose working directory or project path is
+  exactly the render directory. Its main thread is left out and its
+  subagents are listed. Without one the header ends in `(current session
+  unknown)` and the current session's own main thread can be listed.
+- Subagents are told apart by the `agent_id` the session store returns
+  with each file event. The local store returns it, and so does a clued
+  server of the release that brought this report; Clued Cloud does not
+  yet. Without it a subagent's edits are its session's main thread's: the
+  current session's subagents are not listed (their edits count as the
+  current session's own), and another session's are folded into its main
+  thread.
+- Whatever another agent recorded (ids, paths, directories, branch, host,
+  agent type, live state) is escaped before the template sees it:
+  control and format characters, line and paragraph separators and
+  invisible code points as `\n`, `\r`, `\t` or `\u{XXXX}`, invalid
+  UTF-8 as U+FFFD; ids and short names are cut to 64 bytes and paths to
+  200, ending in `…`.
+- No peer prints `other agents: none active in the last 30 minutes`;
+  outside a repository or without an `origin` remote there are none
+  either. Without a session store it prints `peers: store disabled`.
+- It is collected on every render, never cached or warmed. Its budget is 8
+  seconds: over a clued server it is two or three store calls.
+- It assigns with `=`, so it cannot be copied into a repository's
+  directory as it is. It works in your own.
+
+The `hook peer-guard` hook warns an agent from the same lookup before it
+edits a file a peer edited (see the README's
+[Hooks served by the binary](../README.md#hooks-served-by-the-binary)).
+
+### `budget`
+
+How full the context window is, the five-hour and seven-day usage limits,
+and what this session and today cost. Render it before starting a large
+task or a long series of subagents:
+
+```tmpl
+---
+description: How full the context window is, the five-hour and seven-day usage limits, and what this session and today cost
+maxChars: 800
+budget: 8s
+sources: [budget]
+---
+{{with .Budget}}{{if eq .State "fresh"}}{{$sampled := and .HasContext (ne .ContextFrom "transcript")}}budget{{if .Model}} ({{.Model}}{{if $sampled}}, sampled {{age .ContextAt}} ago{{end}}){{else if $sampled}} (sampled {{age .ContextAt}} ago){{end}}:
+{{if .HasContext}}  context   {{if .ContextSize}}{{.ContextPct}}% of {{human .ContextSize}}{{else}}{{human .ContextTokens}} tokens{{end}}{{if eq .ContextFrom "transcript"}} (from the transcript){{end}}
+{{end}}{{if or .FiveHour .SevenDay}}  limits    {{with .FiveHour}}5h {{.UsedPct}}%{{with clock .ResetsAt}} (resets {{.}}){{end}}{{end}}{{if and .FiveHour .SevenDay}} · {{end}}{{with .SevenDay}}7d {{.UsedPct}}%{{with date .ResetsAt}} (resets {{.}}){{end}}{{end}}
+{{else if not .HasContext}}  limits    no status-line samples (statusLine off, or a client without one)
+{{else if eq .ContextFrom "transcript"}}  limits    5h and 7d unknown (no status-line sample in the last 6h)
+{{end}}  cost      {{if .HasSessionCost}}this session {{if eq .SessionCostFrom "usage"}}~${{printf "%.2f" .SessionCostUSD}} (estimated){{else}}${{printf "%.2f" .SessionCostUSD}}{{end}} · {{end}}today {{if .TodayTokens}}~${{printf "%.2f" .TodayCostUSD}} (estimated{{with len .Unpriced}}, {{.}} unpriced model{{if ne . 1}}s{{end}}{{end}}){{else}}none captured{{end}}
+{{else if .Sentinel}}budget: {{.Sentinel}}
+{{end}}{{end -}}
+```
+
+With a status-line sample of the session it prints, for example:
+
+```
+budget (claude-opus-5-5, sampled 2m ago):
+  context   37% of 1M
+  limits    5h 12% (resets 15:00) · 7d 40% (resets Dec 22)
+  cost      this session $164.03 · today ~$212.40 (estimated)
+```
+
+In a client without a status line, such as the VSCode extension, the
+context and the session's cost come from the transcript and the usage:
+
+```
+budget (claude-opus-5-5):
+  context   41% of 1M (from the transcript)
+  limits    5h 12% (resets 15:00) · 7d 40% (resets Dec 22)
+  cost      this session ~$3.20 (estimated) · today ~$212.40 (estimated)
+```
+
+With no sample at all:
+
+```
+budget:
+  limits    no status-line samples (statusLine off, or a client without one)
+  cost      today ~$12.50 (estimated, 1 unpriced model)
+```
+
+- The status-line samples are the `LimitsSampled` events `hook status`
+  records. It runs only as Claude Code's status line, which
+  `register-hooks` installs when the config sets `statusLine: true`
+  ([README](../README.md#configuration)). The VSCode extension runs no
+  status-line command, so its sessions have none.
+- **Context.** From the session's newest status-line sample, unless the
+  transcript's newest main-thread request (its input, cache and output
+  tokens) is newer: then from that, marked `(from the transcript)`. The
+  window's size then comes from the account's newest sample of the same
+  model within 7 days, else 1M for a model tagged `[1m]`; without either
+  the line prints tokens only (`412k tokens`).
+- **Limits.** Only from status-line samples: the account's newest of the
+  last 6 hours that has each window, from any session and machine. A
+  window whose reset time has passed is skipped. Claude Code reports the
+  limits for Pro and Max accounts only. With the context from the
+  transcript and no such sample, the line says `5h and 7d unknown (no
+  status-line sample in the last 6h)`; with a sample of the session but no
+  limits in it, there is no limits line.
+- **Cost.** This session's is Claude Code's own from its sample, else
+  estimated from its captured usage (`~$`, `(estimated)`). Today's is
+  estimated over every captured message of the account on every machine.
+  Usage is kept by UTC day, so "today" starts at the UTC day holding local
+  midnight and can include up to the time zone's offset more. A model the
+  price table does not know counts no cost and is counted as `unpriced`.
+- `sampled 2m ago` is the age of the session's sample; it is not printed
+  when the context comes from the transcript.
+- The current session is found as for `peers`; without one the report
+  has the account's limits and today's cost only.
+- It is collected on every render, never cached or warmed. Its budget is 8
+  seconds, for up to six store calls.
+
+### `impact`
+
+The symbols the branch changed against its base, committed or not, and the
+callers they have outside the changed files, from the clued server's code
+graph. Render it before changing a function's signature or behaviour, and
+before review, to see who depends on what changed:
+
+```tmpl
+---
+description: The symbols the branch changed and their callers outside the changed files, from the clued server's code graph
+maxChars: 3000
+budget: 10s
+sources: [impact]
+---
+{{with .Impact}}{{if eq .State "fresh"}}{{if not .Files}}impact: no code or document changed against {{.Base}}
+{{else}}changed symbols with callers outside the branch's files (base {{.Base}}):
+{{with .Note}}  ({{.}})
+{{end}}{{if eq .Status "indexing"}}  (the code index is catching up: recent code may be missing)
+{{else if eq .Status "empty"}}  (the code graph holds no code for this project yet)
+{{end}}{{range .Items}}{{if or .Callers .More}}  {{if .Deleted}}deleted {{end}}{{.Kind}} {{.Name}}  {{.Location}}{{if .InChanged}}  (in changed files: {{.InChanged}}){{end}}
+{{range .Callers}}    {{if eq .Relation "references"}}ref   {{else if eq .Relation "implementations"}}impl  {{else}}caller{{end}}  {{.Name}}  {{.Location}}
+{{end}}{{if .More}}    … {{.More}} more
+{{end}}{{end}}{{end}}{{if not .Items}}  none: the changes touch no symbol the code graph knows
+{{else if eq .Contained (len .Items)}}  none: no changed symbol has a caller outside the changed files ({{.Contained}} changed)
+{{else if .Contained}}  {{.Contained}} other changed symbol{{if ne .Contained 1}}s{{end}} with no caller outside the changed files
+{{end}}{{if .Unindexed}}not in the code graph: {{range $i, $p := .Unindexed}}{{if lt $i 10}}{{if $i}}, {{end}}{{$p}}{{end}}{{end}}{{if gt (len .Unindexed) 10}} (+{{sub (len .Unindexed) 10}} more){{end}}
+{{end}}{{if .MoreFiles}}(only the first {{.Files}} changed files were checked)
+{{end}}{{if .Truncated}}(cut: the branch changed more symbols than one answer holds)
+{{end}}{{end}}{{else if .Sentinel}}impact: {{.Sentinel}}
+{{end}}{{end -}}
+```
+
+It prints, for example:
+
+```
+changed symbols with callers outside the branch's files (base origin/main):
+  method Activities  session/memsession/memsession.go:1014-1046
+    caller  query.(*Service).Verification  session/query/verify.go:111
+    ref     query.activitiesOf  session/query/activities.go:84
+    impl    fake.Store  session/fake/fake.go:12
+    … 3 more
+  function runDir  session/query/verify.go:266-289  (in changed files: 1)
+    caller  main.run  cmd/main.go:160
+  1 other changed symbol with no caller outside the changed files
+not in the code graph: docs/context-templates.md
+```
+
+and, for a function the branch deleted that unchanged files still call:
+
+```
+changed symbols with callers outside the branch's files (base origin/main):
+  deleted function Alloc  pkg/alloc.go:3-5  (in changed files: 1)
+    caller  main.run  cmd/main.go:12
+    … 1 more
+```
+
+- It needs remote mode and a clued server that serves the code graph and
+  its `graph/impact` route ([code-graph.md](code-graph.md#the-impact-report),
+  [PROTOCOL.md](../PROTOCOL.md) section 7.14). In local mode it prints
+  `impact: needs a clued server with the code graph`; against a server
+  without the route, Clued Cloud's included until it serves it, `impact:
+  code graph not available`. On a detached HEAD, without a default branch
+  or without common history with it, `impact: no base branch to compare
+  with`. A graph that fails prints `impact: code graph unavailable
+  (<cause>)` (`unreachable`, `unauthorized`, `graph down`, …) and is named
+  in the footer. A branch with no changed code or Markdown file prints
+  `impact: no code or document changed against origin/main`.
+- **The change.** One `git diff -U0 -M` of the working tree against the
+  merge base of HEAD with the default branch (`origin/<default>`, else the
+  local branch, as `.Changes`): the branch's commits and the uncommitted
+  edits of tracked files. Untracked files are not in it. Only code files
+  (a language the parser knows) and Markdown count, binary files never;
+  at most 100 files (then `(only the first 100 changed files were
+  checked)`), each with at most 50 changed line ranges (past that, the
+  closest ranges are merged).
+- **The view.** The graph is asked for the current session's view (its
+  worktree's synced edits over the branch), the session found as for
+  `peers`. When the graph does not know the session (code sync is off for
+  the worktree), it reads the branch as pushed and says so in a
+  parenthesised line.
+- **Symbols.** A changed symbol is one whose own lines (without its
+  children's) meet a changed range. Each lists at most 5 callers outside
+  the changed files (`caller`, `ref` for a reference, `impl` for an
+  implementation) and counts the others (`… 3 more`); callers inside the
+  changed files are only counted (`in changed files`). Symbols come
+  exported first, then by their callers outside, most first. Those with no
+  caller outside are counted in one line.
+- **Deleted symbols.** A symbol of the default branch that no changed file
+  holds any more is listed with `deleted`, at its place on the default
+  branch (a renamed file's old path), with the callers in unchanged files
+  that still call it. As the graph's base is the default branch as pushed,
+  which may have moved past the merge base, the report keeps a deleted
+  symbol only when its name is on a line the diff removed from that file.
+- `not in the code graph` names changed paths the view has no file for
+  (Markdown, a language the graph does not parse, code not indexed yet),
+  10 at most. A parenthesised line says when the index is catching up or
+  holds no code for the project yet.
+- **Caps.** The route reads at most 200 changed and deleted symbols
+  (exported first) and 20,000 edges (with the caller files checked for a
+  deleted symbol) in one request; the answer is cut to
+  6,000 tokens. Past any of these the report ends in `(cut: the branch
+  changed more symbols than one answer holds)`.
+- It is cached for 60 seconds under the git fingerprint, so an
+  uncommitted edit can take up to a minute to show, and it is not warmed.
+  Its budget is 10 seconds, for one diff and one graph call.
+
+`review-brief` prints a shorter form of the same answer; the `code_impact`
+MCP tool returns it as JSON, with its own `base` and `paths`
+([code-graph.md](code-graph.md#the-agent-tools)).
 
 ## An example for a repository
 
