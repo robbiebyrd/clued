@@ -15,7 +15,11 @@ How it fits together:
 - **Plans and stories** keep the repository's files under `docs/plans` and
   `docs/stories` as the primary store; the server is appended as a secondary
   store (`clued-server`) and receives every write through the fan-out. After
-  an outage `mind-palace sync --from file --to clued-server` reconciles.
+  an outage `mind-palace sync --from file --to clued-server` reconciles. A
+  project a Clued Cloud workspace shares is the other way round: the server
+  is primary, and a body edit made to a file is pushed to it by the next
+  `mind-palace` command on that document (a `Conflict` when another member
+  changed it since; see PROTOCOL.md 7.4).
 - **Code** (opt-in on each client, `codeSync`) is mirrored into the server's
   code store: in remote mode the relay uploads the source of the
   repositories Claude Code works in, content-addressed, per worktree and

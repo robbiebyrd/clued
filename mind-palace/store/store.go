@@ -358,6 +358,10 @@ func (m *MemLeases) ReleaseLease(_ context.Context, kind, id, lease string) erro
 // many copies exist.
 type MultiStore struct {
 	stores []Store
+	// local and localState guard a copy against overwriting hand edits
+	// (TrackLocal); nil when nothing is tracked.
+	local      Store
+	localState *LocalState
 }
 
 // NewMulti wraps one or more stores. The first is the primary.
@@ -444,8 +448,18 @@ func (m *MultiStore) fanout(op string, fn func(s Store) error) error {
 	return nil
 }
 
+// Put writes d to every store. With a tracked local copy (TrackLocal) it
+// first refuses, writing nothing, when that copy holds a hand edit the
+// write would overwrite (ErrLocalEdit), and records the copy afterwards.
 func (m *MultiStore) Put(ctx context.Context, d *model.Document) error {
-	return m.fanout("put "+d.Kind+" "+d.ID(), func(s Store) error { return s.Put(ctx, d.Clone()) })
+	if err := m.checkLocal(ctx, d.Kind, d.ID()); err != nil {
+		return err
+	}
+	err := m.fanout("put "+d.Kind+" "+d.ID(), func(s Store) error { return s.Put(ctx, d.Clone()) })
+	if m.local != nil && m.localWritten(err) {
+		m.recordLocal(ctx, d.Kind, d.ID())
+	}
+	return err
 }
 
 // PutIf writes d to the primary only while its stored copy's updated is
@@ -453,18 +467,29 @@ func (m *MultiStore) Put(ctx context.Context, d *model.Document) error {
 // other stores as Put does. A failed precondition writes nothing anywhere
 // and returns ErrPrecondition.
 func (m *MultiStore) PutIf(ctx context.Context, d *model.Document, prevUpdated string) error {
+	if err := m.checkLocal(ctx, d.Kind, d.ID()); err != nil {
+		return err
+	}
 	first := true
-	return m.fanout("put "+d.Kind+" "+d.ID(), func(s Store) error {
+	err := m.fanout("put "+d.Kind+" "+d.ID(), func(s Store) error {
 		if first {
 			first = false
 			return PutIf(ctx, s, d.Clone(), prevUpdated)
 		}
 		return s.Put(ctx, d.Clone())
 	})
+	if m.local != nil && m.localWritten(err) {
+		m.recordLocal(ctx, d.Kind, d.ID())
+	}
+	return err
 }
 
 func (m *MultiStore) Delete(ctx context.Context, kind, id string) error {
-	return m.fanout("delete "+kind+" "+id, func(s Store) error { return s.Delete(ctx, kind, id) })
+	err := m.fanout("delete "+kind+" "+id, func(s Store) error { return s.Delete(ctx, kind, id) })
+	if m.local != nil && m.localWritten(err) {
+		m.localState.drop(kind, id)
+	}
+	return err
 }
 
 func (m *MultiStore) PutTemplate(ctx context.Context, t *model.Template) error {

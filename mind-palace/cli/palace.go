@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/robbiebyrd/clued/mind-palace/clientcfg"
 	"github.com/robbiebyrd/clued/mind-palace/config"
 	"github.com/robbiebyrd/clued/mind-palace/service"
+	"github.com/robbiebyrd/clued/mind-palace/session"
 )
 
 // sessionIDEnv names the variable Claude Code sets, in the commands a
@@ -29,7 +31,7 @@ func (a *App) openPalace(ctx context.Context, cwd string, cfg *config.Config) (*
 	if a.noSession {
 		session = ""
 	}
-	opened, err := clientcfg.Open(ctx, cwd, cfg, a.sessionConfig(), clientcfg.Options{Probe: true, Session: session})
+	opened, err := clientcfg.Open(ctx, cwd, cfg, a.sessionConfig(), clientcfg.Options{Probe: true, Session: session, StateDir: a.localEditsDir()})
 	if err != nil {
 		return nil, &service.Error{Kind: service.KindStorage, Message: err.Error()}
 	}
@@ -45,6 +47,17 @@ func (a *App) openPalace(ctx context.Context, cwd string, cfg *config.Config) (*
 		}
 	}
 	return opened, nil
+}
+
+// localEditsDir is the folder of the local-edit records and shared
+// markers of shared projects (clientcfg.Options.StateDir): local-edits/
+// beside the clued config file.
+func (a *App) localEditsDir() string {
+	p := a.sess.configPath
+	if p == "" {
+		p = session.DefaultConfigPath()
+	}
+	return filepath.Join(filepath.Dir(absPath(p)), "local-edits")
 }
 
 // workingDir is the directory the project is derived from: the working
