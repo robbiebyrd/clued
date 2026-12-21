@@ -12,7 +12,6 @@ on:
       - 'skills/**'
       - 'scripts/**'
       - '.mcp.json'
-      - 'mcp.json'
       - 'plugin.json'
       - '.agents/plugins/marketplace.json'
       - '.claude-plugin/plugin.json'
@@ -33,7 +32,6 @@ on:
       - 'skills/**'
       - 'scripts/**'
       - '.mcp.json'
-      - 'mcp.json'
       - 'plugin.json'
       - '.agents/plugins/marketplace.json'
       - '.claude-plugin/plugin.json'
@@ -144,7 +142,10 @@ jobs:
           go-version-file: mind-palace/go.mod
           cache-dependency-path: mind-palace/go.sum
       - name: The plugin manifest pins a release
-        run: jq -e '.version | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")' .claude-plugin/plugin.json plugin.json
+        run: |
+          for f in .claude-plugin/plugin.json plugin.json; do
+            jq -e '.version | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")' "$f"
+          done
       - name: The matrix lists every target of the build script
         run: diff <(scripts/build-binaries.sh --targets) <(python3 -c 'import yaml; print("\n".join(yaml.safe_load(open(".github/workflows/mind-palace.yml"))["jobs"]["binaries"]["strategy"]["matrix"]["target"]))')
       - id: build
@@ -194,8 +195,8 @@ jobs:
     # to main is a release. scripts/release-plan.sh decides what: a version
     # in .claude-plugin/plugin.json with no GitHub release yet (a minor or
     # major bumped by hand) is released as it is; on a push whose version is
-    # released, the next patch version is (bumped in plugin.json, the root
-    # plugin.json and marketplace.json, committed to main as "Release v<next> [skip ci]";
+    # released, the next patch version is (bumped in .claude-plugin/plugin.json, the root
+    # plugin.json and .claude-plugin/marketplace.json, committed to main as "Release v<next> [skip ci]";
     # the token's push starts no workflow); a release missing assets is
     # completed; a manual run or a "Release v" HEAD bumps nothing.
     #

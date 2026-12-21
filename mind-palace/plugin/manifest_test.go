@@ -3,7 +3,6 @@ package plugin_test
 import (
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -68,9 +67,10 @@ func TestManifestVersionsAgree(t *testing.T) {
 }
 
 // TestPortableManifest checks the root plugin.json against the
-// agent-plugins.org schema (a copy in testdata, so the test needs no
+// agent-plugins.org schema (a copy in testdata, fetched from
+// https://agent-plugins.org/schemas/1.0.0/plugin.schema.json on 2026-12-21, so the test needs no
 // network) and the rules clued adds: Codex's hooks are registered by setup,
-// never by the plugin, and mcp.json names the servers of .mcp.json.
+// never by the plugin, and there is no root mcp.json.
 func TestPortableManifest(t *testing.T) {
 	root := repoRoot(t)
 	var doc map[string]any
@@ -119,31 +119,10 @@ func TestPortableManifest(t *testing.T) {
 		t.Error(".codex-plugin/plugin.json exists; Codex would read it instead of the inline extension")
 	}
 
-	type server struct {
-		Type    string   `json:"type"`
-		Command string   `json:"command"`
-		Args    []string `json:"args"`
-	}
-	var mcp struct {
-		Servers map[string]server `json:"mcpServers"`
-	}
-	readJSON(t, filepath.Join(root, "mcp.json"), &mcp)
-	var claude map[string]server
-	readJSON(t, filepath.Join(root, ".mcp.json"), &claude)
-	if len(mcp.Servers) != len(claude) || len(claude) != 2 {
-		t.Fatalf("mcp.json has %d servers, .mcp.json %d, want 2 each", len(mcp.Servers), len(claude))
-	}
-	for name, c := range claude {
-		m, ok := mcp.Servers[name]
-		if !ok {
-			t.Errorf("mcp.json lacks server %q", name)
-			continue
-		}
-		if m.Type != "stdio" || m.Command != "./scripts/clued" || !reflect.DeepEqual(m.Args, c.Args) {
-			t.Errorf("mcp.json %s = %+v, want stdio ./scripts/clued %v", name, m, c.Args)
-		}
-		if !strings.HasSuffix(c.Command, "/scripts/clued") {
-			t.Errorf(".mcp.json %s command = %q", name, c.Command)
-		}
+	// No root mcp.json until Phase 1 (story 0209-tdt) verifies a command
+	// form anchored to the plugin root: a command relative to the working
+	// directory could run a scripts/clued planted in a cloned repository.
+	if _, err := os.Stat(filepath.Join(root, "mcp.json")); err == nil {
+		t.Error("root mcp.json exists; add it back only with a verified anchored command (story 0209-tdt)")
 	}
 }

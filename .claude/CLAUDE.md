@@ -20,7 +20,7 @@ released on its own (see Build and test).
 | `.claude/CLAUDE.md` | This file; it lives under `.claude/` because a `CLAUDE.md` at the plugin root fails `claude plugin validate . --strict` (`plugin/license_test.go` runs it when `claude` is installed) |
 | `.claude-plugin/plugin.json` | The plugin manifest; its `version` names the GitHub release (`v<version>`) whose binaries the shim downloads |
 | `scripts/build-binaries.sh` | Reproducible cross-compile of `mind-palace` for 7 platforms plus `SHA256SUMS` into a directory (`dist/` by default, git-ignored); `--target os/arch` builds one (CI's per-target matrix), `--sums DIR` writes the checksums over collected binaries (the release job), `--licenses DIR` saves every linked module's licence with `go-licenses` as `THIRD_PARTY_LICENSES/` and `THIRD_PARTY_LICENSES.tar.gz` (a release asset, and `/usr/share/licenses/clued-server/` in the image; CI's `go-licenses check` refuses forbidden, restricted and unknown licences); never committed |
-| `plugin.json`, `mcp.json`, `.agents/plugins/marketplace.json` | The portable manifest (agent-plugins.org 1.0.0 schema, Codex options under `extensions.com.openai`, never `hooks`: setup registers Codex's hooks), the same two MCP servers as `.mcp.json` with commands relative to the plugin root (`./scripts/clued`), and the Codex marketplace (local source `./`); `plugin.json` carries the version of `.claude-plugin/plugin.json` and the release job bumps both; `plugin/manifest_test.go` validates it against `plugin/testdata/agent-plugins-plugin.schema.json` |
+| `plugin.json`, `.agents/plugins/marketplace.json` | The portable manifest (agent-plugins.org 1.0.0 schema, Codex options under `extensions.com.openai`, never `hooks`: setup registers Codex's hooks) and the Codex marketplace (local source `./`); there is deliberately no root `mcp.json` until an anchored command form is verified (story 0209-tdt); `plugin.json` carries the version of `.claude-plugin/plugin.json` and the release job bumps both; `plugin/manifest_test.go` validates it against `plugin/testdata/agent-plugins-plugin.schema.json` |
 | `.mcp.json` | The two stdio MCP servers the plugin registers: `clued` (session tools) and `mind-palace` (plan and story tools) |
 | `skills/` | Agent Skills (`skills/<name>/SKILL.md`; front matter `name`, `description`, optionally `argument-hint` and `disable-model-invocation`): `clued-setup`, `clued-uninstall` (also `agents/openai.yaml`, no implicit invocation), `clued-prime`, `clued-remember`, `clued-context` and `plan-storage`; a skill is also the slash command `/clued:<name>`, so no `commands/` folder; `plugin/skills_test.go` |
 | `mind-palace/` | The Go module (`github.com/robbiebyrd/clued/mind-palace`); see its README for the package map |
@@ -134,7 +134,7 @@ Use port `27017` for a local `mongod` (what CI's service container uses) or
   run come from GitHub releases. A change the binary compiles in reaches
   plugin installs only through a release, and every push to main is one:
   CI bumps the patch version itself (next bullet under Conventions). Bump
-  `version` in `.claude-plugin/plugin.json` and `marketplace.json` by hand
+  `version` in `.claude-plugin/plugin.json`, the root `plugin.json` and `marketplace.json` by hand
   only for a new minor or major.
 
 ## Conventions
@@ -220,7 +220,7 @@ Use port `27017` for a local `mongod` (what CI's service container uses) or
   after `test`, `binaries` and `image` passed, on the latest main: it skips
   when main's code moved past the pushed commit (the later push's run
   releases it), otherwise bumps the
-  patch version in `plugin.json` and `marketplace.json` (both must agree;
+  patch version in `.claude-plugin/plugin.json`, the root `plugin.json` and `marketplace.json` (all must agree;
   `go test ./plugin/` checks it) and commits that to main as
   `Release v<next> [skip ci]`, collects the matrix's binaries
   (`scripts/build-binaries.sh --sums`), or rebuilds them in the job when

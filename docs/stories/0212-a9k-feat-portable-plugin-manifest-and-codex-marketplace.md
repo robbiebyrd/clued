@@ -6,7 +6,7 @@ type: feat
 status: in_progress
 priority: "3"
 created: "2026-12-21T14:50:35.538Z"
-updated: "2026-12-21T15:29:20.702Z"
+updated: "2026-12-21T15:30:54.929Z"
 started: "2026-12-21T15:24:21.073Z"
 tags:
   - packaging
@@ -65,3 +65,5 @@ Root `plugin.json` with `extensions.com.openai` (no hooks), `mcp.json`, `.agents
 ## Work Log
 
 ### 2026-12-21T15:29:20.702Z - Added root plugin.json (schema-validated), mcp.json, .agents/plugins/marketplace.json; release bump and release-plan guard extended; mcp.json commands ./scripts/clued pending Phase 1 check (story 0209).
+
+### 2026-12-21T15:30:54.929Z - Fix round 1: removed root mcp.json (fail closed: ./scripts/clued could resolve against cwd); test asserts it is absent until story 0209-tdt verifies an anchored form; per-file version check in workflow.
