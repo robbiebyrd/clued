@@ -6,7 +6,7 @@ type: impr
 status: in_progress
 priority: "2"
 created: "2026-12-19T02:28:49.641Z"
-updated: "2026-12-21T14:35:43.221Z"
+updated: "2026-12-21T16:30:54.994Z"
 started: "2026-12-21T14:23:25.839Z"
 tags:
   - capture
@@ -124,3 +124,5 @@ Run `go test -race ./...` and the Mongo suites. Then, against Clued Cloud, run a
 ## Work Log
 
 ### 2026-12-21T14:35:43.221Z - Steps 1-4 and the docs part of step 5 done in worktree wt/0206-subagent-batch: UpsertSubagentLines on the port (memsession, mongosession one unordered BulkWrite, remotesession one PUT array per 500 lines, redact and sessionevents decorators; memory.watched does not override the line methods and needs none); tail.MirrorArtifacts stores subagent lines in batches of at most 500 lines or 4 MiB of JSON (a longer line alone) and stamps each batch, a failed file keeps an unmatched stamp (size -1) at the last batch stored, which catchup saves; PUT /subagent-lines caps arrays at MaxLines (400 invalid) and makes one store call, single object kept; PROTOCOL.md 4.4 and the route row updated. gofmt, go vet, go test -race ./... pass (one unrelated timing flake in server/eventstream TestFollowEndsWhenTheTokenIsGone under load, passes on rerun); Mongo suites pass against 127.0.0.1:27031. Left open: the [MANUAL] Clued Cloud check after a release.
+
+### 2026-12-21T16:30:54.994Z - Clued Cloud runs v0.2.29 (pins v1.2.43, batched subagent writes on the server). The installed plugin on this machine is still 1.2.41, so its hooks do not send batches yet; the manual check waits for the plugin to update to 1.2.43 or later.

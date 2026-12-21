@@ -2,10 +2,11 @@
 id: 0028-yf9
 title: peers, budget and impact context reports
 type: dsgn
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-19T01:05:21.825Z"
-updated: "2026-12-19T02:07:53.223Z"
+updated: "2026-12-21T16:31:32.875Z"
+completed: "2026-12-21T16:31:32.875Z"
 tags:
   - context
   - reports
@@ -22,6 +23,7 @@ links:
     - ["0026-mah", "depends"]
 sessions:
   - 398e2f1b-59a5-4cae-bfe7-7a5bab963ba4
+  - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
 
 # peers, budget and impact context reports

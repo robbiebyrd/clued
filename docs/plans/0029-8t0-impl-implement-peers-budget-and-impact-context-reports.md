@@ -5,7 +5,7 @@ type: impl
 status: in_progress
 priority: "3"
 created: "2026-12-19T01:06:35.037Z"
-updated: "2026-12-19T03:19:39.426Z"
+updated: "2026-12-21T16:31:39.171Z"
 tags:
   - context
   - reports
@@ -24,19 +24,19 @@ links:
     - ["0028-yf9", "parent"]
 progress:
   "1":
-    status: pending
+    status: complete
   "1.1":
     status: complete
   "1.2":
     status: complete
   "2":
-    status: pending
+    status: complete
   "2.1":
     status: complete
   "2.2":
     status: complete
   "3":
-    status: pending
+    status: complete
   "3.1":
     status: complete
   "3.2":
@@ -44,27 +44,28 @@ progress:
   "4":
     status: in_progress
   "5":
-    status: pending
+    status: complete
   "5.1":
-    status: pending
+    status: complete
   "6":
-    status: pending
+    status: complete
   "6.1":
     status: complete
   "7":
-    status: pending
+    status: complete
   "7.1":
     status: complete
   "8":
-    status: pending
+    status: complete
   "8.1":
     status: complete
   "9":
-    status: pending
+    status: complete
   "9.1":
     status: complete
 sessions:
   - 398e2f1b-59a5-4cae-bfe7-7a5bab963ba4
+  - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
 
 # Implement the peers, budget and impact context reports
@@ -319,10 +320,12 @@ The VSCode extension (and any client that runs no status-line command) never pro
 
 **Depends on:** 1.2
 
-- [ ] **Step 1: Measure** — Collect `peers` 50 times against Clued Cloud with a release that serves the projection. Record the 50th and 95th percentile of the duration in the work log.
-- [ ] **Step 2: Decide** — At or above 300 ms at the 95th percentile: stop, and record the numbers and the decision. Under it: continue.
-- [ ] **Step 3: Failing prime tests** — A peer gives a `=== PEERS ===` section after SESSION, one line per peer with up to 3 files and an overlap mark. No peer gives no section. A source past its 500 ms budget gives no section and no sentinel.
-- [ ] **Step 4: Implement and run** — `go test -race ./collect/... ./plugin/`
+- [x] **Step 1: Measure** — Collect `peers` 50 times against Clued Cloud with a release that serves the projection. Record the 50th and 95th percentile of the duration in the work log.
+- [x] **Step 2: Decide** — At or above 300 ms at the 95th percentile: stop, and record the numbers and the decision. Under it: continue.
+- [~] **Step 3: Failing prime tests** — A peer gives a `=== PEERS ===` section after SESSION, one line per peer with up to 3 files and an overlap mark. No peer gives no section. A source past its 500 ms budget gives no section and no sentinel.
+- [~] **Step 4: Implement and run** — `go test -race ./collect/... ./plugin/`
+
+**Result (2026-12-21):** 50 renders of `peers` against Clued Cloud v0.2.29 (clued v1.2.43) took 316 ms at the 50th percentile and 1003 ms at the 95th; a bare start of the binary takes 38 ms. That is well over 300 ms, so PEERS stays out of the prime report and Steps 3 and 4 are not done. `peers` remains available as a template and through `render_context`.
 
 ## Phase 6: code_impact MCP tool
 
@@ -420,7 +423,7 @@ The VSCode extension (and any client that runs no status-line command) never pro
 - [ ] `mind-palace context render budget` shows the context fill, the 5h and 7d limits with reset times, and the session's and today's cost, or says `statusLine` is off
 - [ ] `mind-palace context render impact` lists the branch's changed symbols with their callers outside the changed files, against Clued Cloud, and is disabled with a clear sentinel in local mode
 - [ ] `POST graph/impact` passes its tests on memgraph (and FalkorDB when set) and is in PROTOCOL.md
-- [ ] The prime report shows PEERS when a peer is active, or the work log of 5.1 records the measurement that kept it out
+- [x] The prime report shows PEERS when a peer is active, or the work log of 5.1 records the measurement that kept it out
 - [ ] `code_impact` is listed with the code tools and returns the changed symbols and outside callers of the working directory's changes
 - [ ] `review-brief` shows an `impact:` block when `impact` is fresh and nothing when it is disabled
 - [ ] An edit to a file another agent edited in the last 30 minutes gets a `peer-guard` warning, at most once in 10 minutes per agent and file, and never a deny

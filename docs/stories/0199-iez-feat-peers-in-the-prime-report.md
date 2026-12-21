@@ -6,7 +6,7 @@ type: feat
 status: pending
 priority: "4"
 created: "2026-12-19T01:08:22.347Z"
-updated: "2026-12-19T02:26:42.121Z"
+updated: "2026-12-21T16:30:53.692Z"
 tags:
   - context
   - peers
@@ -65,8 +65,8 @@ Write failing prime tests: a peer gives `=== PEERS ===` after SESSION, one line 
 
 ## Acceptance Criteria
 
-- [ ] [MANUAL] The work log records the 50th and 95th percentile of the peers collection over Clued Cloud and the decision
-- [ ] VERIFY: If included, prime shows PEERS only with a peer and never a sentinel for it; `go test -race ./collect/... ./plugin/` passes
+- [x] [MANUAL] The work log records the 50th and 95th percentile of the peers collection over Clued Cloud and the decision
+- [~] VERIFY: If included, prime shows PEERS only with a peer and never a sentinel for it; `go test -race ./collect/... ./plugin/` passes
 - [ ] [MANUAL] Once a release with the agent_id projection (story 0193) is on Clued Cloud, a real render of `peers` while a subagent edits in a worktree lists that subagent with its files (moved from 0196-cca)
 
 ## Files
@@ -77,3 +77,5 @@ Write failing prime tests: a peer gives `=== PEERS ===` after SESSION, one line 
 - `mind-palace/collect/prime/prime_test.go` - tests
 
 ## Work Log
+
+### 2026-12-21T16:30:51.291Z - Measured 50 renders of peers against Clued Cloud v0.2.29 (clued v1.2.43): p50 316 ms, p95 1003 ms (min 220, max 1049); a bare start of the binary is 38 ms. Over the 300 ms p95 bar, so PEERS stays out of the prime report (recorded in plan 0029-8t0 section 5.1); criterion 2 does not apply. Criterion 3 (a render while a subagent edits in a worktree) is still to do.
