@@ -3,11 +3,12 @@ id: 0216-26u
 title: Agent in session tools and CLI
 purpose: Users and agents can ask for one agent's sessions and see the agent on each.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-21T14:50:41.265Z"
-updated: "2026-12-21T15:52:38.581Z"
+updated: "2026-12-21T15:53:33.185Z"
 started: "2026-12-21T15:50:46.407Z"
+completed: "2026-12-21T15:53:33.185Z"
 tags:
   - sessions
   - agents
