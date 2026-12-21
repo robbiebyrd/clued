@@ -2,10 +2,11 @@
 id: 0024-g0c
 title: 'Context report accuracy: base branch, account, build tools, memory notes, pull request, handoff'
 type: dsgn
-status: pending
+status: complete
 priority: "3"
 created: "2026-12-18T15:03:03.669Z"
-updated: "2026-12-18T15:03:03.669Z"
+updated: "2026-12-21T16:51:02.982Z"
+completed: "2026-12-21T16:51:02.982Z"
 tags:
   - context
   - prime
@@ -21,6 +22,7 @@ links:
     local: ~/clued
 sessions:
   - 398e2f1b-59a5-4cae-bfe7-7a5bab963ba4
+  - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
 
 # Context report accuracy: base branch, account, build tools, memory notes, pull request, handoff
