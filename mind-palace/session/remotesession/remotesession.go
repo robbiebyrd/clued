@@ -44,7 +44,7 @@ const replayHeader = "X-Clued-Replay"
 // ErrNoAgentSupport is what Capabilities returns when the server answers 404
 // for the capabilities route: it predates the agent field and would drop it
 // silently, so a client must not capture another agent's sessions into it.
-var ErrNoAgentSupport = errors.New("remotesession: the server does not support session agents (it has no capabilities route); upgrade it")
+var ErrNoAgentSupport = errors.New("no session capabilities route (the server is older than this client, or the URL is wrong)")
 
 // Capabilities asks the server what its session API supports, with the
 // client's token. Only a 404 is ErrNoAgentSupport; every other failure is
@@ -59,14 +59,9 @@ func Capabilities(ctx context.Context, c *remote.Client) (session.Capabilities, 
 	// it may answer a bare 404.
 	var re *remote.Error
 	if remote.IsNotFound(err) || (errors.As(err, &re) && re.Status == http.StatusNotFound) {
-		return session.Capabilities{}, ErrNoAgentSupport
+		return session.Capabilities{}, fmt.Errorf("%w: GET %s%s answered 404", ErrNoAgentSupport, c.BaseURL(), prefix+"/capabilities")
 	}
 	return session.Capabilities{}, err
-}
-
-// Capabilities is the package function over this store's client.
-func (s *Store) Capabilities(ctx context.Context) (session.Capabilities, error) {
-	return Capabilities(ctx, s.c)
 }
 
 // Store is the remote adapter; build it with New.

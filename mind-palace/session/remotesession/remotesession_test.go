@@ -679,11 +679,6 @@ func TestCapabilitiesOfAServerThatKnowsTheAgent(t *testing.T) {
 	if err != nil || !got.Agent {
 		t.Fatalf("Capabilities = %+v, %v; want agent true", got, err)
 	}
-	// The store method is the same call.
-	got, err = s.client(t, "acc").(*remotesession.Store).Capabilities(ctx)
-	if err != nil || !got.Agent {
-		t.Fatalf("Store.Capabilities = %+v, %v; want agent true", got, err)
-	}
 }
 
 func TestCapabilitiesOfAnOldServerIsErrNoAgentSupport(t *testing.T) {
@@ -696,20 +691,46 @@ func TestCapabilitiesOfAnOldServerIsErrNoAgentSupport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := remotesession.New(c).(*remotesession.Store).Capabilities(ctx); !errors.Is(err, remotesession.ErrNoAgentSupport) {
+	_, err = remotesession.Capabilities(ctx, c)
+	if !errors.Is(err, remotesession.ErrNoAgentSupport) {
 		t.Fatalf("err = %v, want ErrNoAgentSupport", err)
+	}
+	if want := old.URL + "/api/v1/session/capabilities"; !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "GET") {
+		t.Errorf("err %q does not name the method and URL %q", err, want)
 	}
 }
 
 func TestCapabilitiesOtherErrorsPassThrough(t *testing.T) {
-	s := newServer(t, false, sessionapi.Options{})
-	c, err := remote.New(session.Config{ServerURL: s.srv.URL, ServerToken: "bogus"})
-	if err != nil {
-		t.Fatal(err)
+	status := func(code int) string {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(code)
+			_, _ = w.Write([]byte(`{"ok":false,"error":{"kind":"x","message":"m"}}`))
+		})).URL
 	}
-	_, err = remotesession.New(c).(*remotesession.Store).Capabilities(ctx)
-	if !errors.Is(err, remote.ErrUnauthorized) || errors.Is(err, remotesession.ErrNoAgentSupport) {
-		t.Fatalf("err = %v, want ErrUnauthorized and not ErrNoAgentSupport", err)
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closedURL := closed.URL
+	closed.Close()
+	for name, tc := range map[string]struct {
+		url  string
+		want error
+	}{
+		"401":     {status(401), remote.ErrUnauthorized},
+		"403":     {status(403), remote.ErrForbidden},
+		"500":     {status(500), nil},
+		"network": {closedURL, nil},
+	} {
+		c, err := remote.New(session.Config{ServerURL: tc.url, ServerToken: "t"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = remotesession.Capabilities(ctx, c)
+		if err == nil || errors.Is(err, remotesession.ErrNoAgentSupport) {
+			t.Errorf("%s: err = %v, want a failure that is not ErrNoAgentSupport", name, err)
+		}
+		if tc.want != nil && !errors.Is(err, tc.want) {
+			t.Errorf("%s: err = %v, want %v", name, err, tc.want)
+		}
 	}
 }
 
