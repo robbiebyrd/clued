@@ -22,11 +22,11 @@
 //	PUT  /transcript-lines               UpsertTranscriptLines  body: [session.TranscriptLine, …] (≤ MaxLines)
 //	GET  /transcript-lines/count?session=  CountTranscriptLines
 //	POST /transcript-lines/query         TranscriptLines        body: session.LineQuery
-//	PUT  /subagent-lines                 UpsertSubagentLine     body: session.SubagentLine or [session.SubagentLine, …]
+//	PUT  /subagent-lines                 UpsertSubagentLines    body: [session.SubagentLine, …] (≤ MaxLines) or session.SubagentLine
 //	GET  /subagents?session=             SubagentIDs
 //	POST /subagent-lines/query           SubagentLines          body: {"session_id", "subagent_id"}
 //	PUT  /blobs                          UpsertBlob             body: session.Blob
-//	POST /blobs/query                    Blobs                  body: {"session_id"}
+//	POST /blobs/query                    Blobs, BlobsOfType     body: {"session_id", "blob_type" (optional)}
 //	POST /bash-events                    BashEvents             body: session.CommandQuery
 //	POST /memory-events                  MemoryEvents           body: session.MemoryQuery
 //	POST /memory-delete                  DeleteMemory           body: session.MemoryDelete → {"deleted"}
@@ -54,8 +54,8 @@
 // stored as a time, as the daemon's WAL does.
 //
 // Errors: 401 unauthorized when no account is resolved, 400 invalid for
-// malformed JSON, bad ids, an invalid regex or a transcript batch above
-// MaxLines, 404 not_found for session.ErrNotFound or an unknown route, 413
+// malformed JSON, bad ids, an invalid regex or a transcript or subagent
+// line batch above MaxLines, 404 not_found for session.ErrNotFound or an unknown route, 413
 // too_large for a body above MaxBody and 502 store when the store fails (so a
 // client's write-ahead log keeps the event).
 package sessionapi
@@ -114,7 +114,8 @@ type Options struct {
 	Account func(*http.Request) (accountID string, ok bool)
 	// MaxBody is the request body limit in bytes (DefaultMaxBody when zero).
 	MaxBody int64
-	// MaxLines caps a transcript batch (DefaultMaxLines when zero).
+	// MaxLines caps a transcript, subagent line or OpenTelemetry event batch
+	// (DefaultMaxLines when zero).
 	MaxLines int
 }
 
@@ -901,8 +902,10 @@ func (a *api) transcriptLines(w http.ResponseWriter, r *http.Request, account st
 
 // --- subagent lines ---
 
-// upsertSubagentLines accepts one line or an array of lines; the port takes
-// one at a time, so an array is upserted in order and stops at the first error.
+// upsertSubagentLines accepts an array of at most MaxLines lines, or one
+// line as older clients send it, and stores them with one
+// UpsertSubagentLines call. The write is unordered, so a failure cannot say
+// how many lines were stored.
 func (a *api) upsertSubagentLines(w http.ResponseWriter, r *http.Request, account string) {
 	var raw json.RawMessage
 	if !a.decode(w, r, &raw) {
@@ -923,6 +926,10 @@ func (a *api) upsertSubagentLines(w http.ResponseWriter, r *http.Request, accoun
 		}
 		lines = []session.SubagentLine{one}
 	}
+	if len(lines) > a.opts.MaxLines {
+		invalid(w, fmt.Sprintf("subagent batch holds %d lines; the limit is %d", len(lines), a.opts.MaxLines))
+		return
+	}
 	for i := range lines {
 		if !idOrInvalid(w, fmt.Sprintf("line %d session_id", i), lines[i].SessionID) ||
 			!idOrInvalid(w, fmt.Sprintf("line %d subagent_id", i), lines[i].SubagentID) {
@@ -930,12 +937,9 @@ func (a *api) upsertSubagentLines(w http.ResponseWriter, r *http.Request, accoun
 		}
 		lines[i].AccountID = account
 	}
-	ctx := writeCtx(r)
-	for i, l := range lines {
-		if err := a.store.UpsertSubagentLine(ctx, l); err != nil {
-			httpapi.WriteError(w, http.StatusBadGateway, KindStore, fmt.Sprintf("store: %v (upserted %d of %d subagent lines)", err, i, len(lines)))
-			return
-		}
+	if err := a.store.UpsertSubagentLines(writeCtx(r), lines); err != nil {
+		httpapi.WriteError(w, http.StatusBadGateway, KindStore, fmt.Sprintf("store: %v (an unknown number of %d subagent lines were stored)", err, len(lines)))
+		return
 	}
 	ok(w, map[string]any{"upserted": len(lines)})
 }
@@ -985,14 +989,25 @@ func (a *api) upsertBlob(w http.ResponseWriter, r *http.Request, account string)
 	ok(w, map[string]any{"upserted": 1})
 }
 
+// blobs answers a session's blobs, or with blob_type only that type's.
 func (a *api) blobs(w http.ResponseWriter, r *http.Request, account string) {
 	var body struct {
 		SessionID string `json:"session_id"`
+		BlobType  string `json:"blob_type"`
 	}
 	if !a.decode(w, r, &body) || !idOrInvalid(w, "session_id", body.SessionID) {
 		return
 	}
-	found, err := a.store.Blobs(r.Context(), account, body.SessionID)
+	var found []session.Doc
+	var err error
+	if body.BlobType == "" {
+		found, err = a.store.Blobs(r.Context(), account, body.SessionID)
+	} else {
+		if !idOrInvalid(w, "blob_type", body.BlobType) {
+			return
+		}
+		found, err = a.store.BlobsOfType(r.Context(), account, body.SessionID, body.BlobType)
+	}
 	if err != nil {
 		storeError(w, err)
 		return

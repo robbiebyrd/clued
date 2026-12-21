@@ -15,6 +15,13 @@ overwriting one, editing front matter, the H1, acceptance criteria or the
 work log, and shell commands that change those directories. Only an `Edit`
 inside a document's body is allowed. Every denial names the MCP tool and
 `mind-palace` command to use instead; follow it rather than retrying.
+On a project a Clued Cloud workspace shares (the guard's answer says so),
+the file is a copy of the server's: a body `Edit` reaches the server at the
+next `mind-palace` call on that document, which sends the file first. If
+that call stops with a `Conflict` (another member changed the document
+since), nothing was lost: keep the edit with `plan_update` (or `mind-palace
+plan update <id> --content <file>`), or restore the file to keep the other
+change. Call `plan_update` right after the edit to send it at once.
 
 ## Writing a plan
 

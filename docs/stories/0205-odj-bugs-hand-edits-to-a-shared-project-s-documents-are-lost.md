@@ -3,10 +3,11 @@ id: 0205-odj
 title: Hand edits to a shared project's plans and stories are silently lost
 purpose: Stop a body Edit to a plan or story file from being silently overwritten when the project's primary store is the clued server.
 type: bugs
-status: pending
+status: in_progress
 priority: "2"
 created: "2026-12-19T02:18:54.876Z"
-updated: "2026-12-19T02:18:54.876Z"
+updated: "2026-12-21T14:43:52.841Z"
+started: "2026-12-21T14:25:59.441Z"
 tags:
   - mind-palace
   - remote
@@ -27,15 +28,15 @@ links:
       - PROTOCOL.md
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
   "5":
-    status: pending
+    status: complete
 sessions:
   - 398e2f1b-59a5-4cae-bfe7-7a5bab963ba4
 ---
@@ -95,11 +96,11 @@ Document the rule in PROTOCOL.md (the plan and story store section, and the writ
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: On a shared (server-primary) project, a body change made to the file and followed by a setter call is kept: either it reaches the server before the setter applies, or the setter fails with a conflict that names the document and how to sync it. It is never silently overwritten. A test proves it.
-- [ ] VERIFY: On a shared project the write-guard either denies a body Edit with the `update` command, or the edited document is pushed to the server after the Edit. Either way, `plan get` returns the edited body right after it.
-- [ ] VERIFY: `get`, `validate` and the section checks of `set-progress` do not act on a server body that is older than an unsynced local edit without saying so
-- [ ] VERIFY: Local-primary projects behave exactly as before: the existing write-guard and store tests pass unchanged
-- [ ] VERIFY: `go test -race ./...` and `go test ./plugin/` pass
+- [x] VERIFY: On a shared (server-primary) project, a body change made to the file and followed by a setter call is kept: either it reaches the server before the setter applies, or the setter fails with a conflict that names the document and how to sync it. It is never silently overwritten. A test proves it.
+- [x] VERIFY: On a shared project the write-guard either denies a body Edit with the `update` command, or the edited document is pushed to the server after the Edit. Either way, `plan get` returns the edited body right after it.
+- [x] VERIFY: `get`, `validate` and the section checks of `set-progress` do not act on a server body that is older than an unsynced local edit without saying so
+- [x] VERIFY: Local-primary projects behave exactly as before: the existing write-guard and store tests pass unchanged
+- [x] VERIFY: `go test -race ./...` and `go test ./plugin/` pass
 - [ ] [MANUAL] In this repository (shared on Clued Cloud): Edit a plan's body, run `mind-palace plan set-status <id> <same-or-next status>`, and confirm the edit is still in the file and in `plan get`
 
 ## Files
@@ -111,3 +112,5 @@ Document the rule in PROTOCOL.md (the plan and story store section, and the writ
 - `skills/plan-storage/SKILL.md` - The body-edit advice
 
 ## Work Log
+
+### 2026-12-21T14:43:52.841Z - Steps 1-5 (commits f2d0393, 7f566fb on wt/0205-shared-edits). Step 1: clientcfg/localedit_test.go reproduces the loss against storeapi over httptest with a workspaces route binding the project (SetStatus after a file edit dropped it; Get returned the old body; set-progress on a hand-added section was UnknownSection); both failed before the fix. Step 2, option (a): store.MultiStore.TrackLocal (on for shared projects only, clientcfg.Open) records per document the SHA-256 of the file as mind-palace last wrote it and its updated, in <config dir>/local-edits/<scope>/docs/<id>.json. service.Resolve first calls pushLocalEdit: a file whose hash changed while its updated is still the recorded one is a hand edit, pushed as update would (validation, progress-key check, new updated, operation update) with If-Match on the recorded version. A 412 is a Conflict naming the file and the way out (plan update <id> --content <file> keeps the edit; git restore keeps the other change), nothing written; the same edit already on the server (two agents of one checkout) is no conflict. A file with another updated (git checkout) is replaced as before; with no record the file is compared with the server's copy. MultiStore.Put/PutIf refuse to overwrite an unpushed edit (store.ErrLocalEdit). Update replaces an edit instead of pushing. mind-palace sync has no --id, so the message names update. Step 3: allow + accurate answer; Open writes local-edits/<scope>/shared.json per kind dir (removed when the server says unshared), the guard reads it, no request; without it the old answer. Step 4: get, validate, set-progress, story link all resolve through the push (tests for get, set-progress, validate, conflict on get). Step 5: PROTOCOL.md 7.4 and 2.6, README remote-mode table and write-guard section, docs/server.md, mind-palace/README.md, skills/plan-storage. go test -race ./... 4372 pass 0 fail (156 skip, optional DSNs); Mongo (27031) store+service suites pass; go test ./plugin/ passes. Known limit, unchanged: a write made while the server is down (local-primary for that command) is replaced by the server's older copy at the next shared command unless sync --from file --to clued-server runs first.

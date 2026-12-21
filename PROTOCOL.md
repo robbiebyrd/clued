@@ -390,7 +390,14 @@ denied; under the plans or stories directory (default `docs/plans`,
 `templates/` path, a `Write` or `NotebookEdit` over a document, or an `Edit`
 whose `old_string` is empty or overlaps the front matter, the H1, the
 `## Acceptance Criteria` section or the work log is denied; an edit of the
-body gets context instead. For `Bash`, a `git commit` message that closes a
+body gets context instead. When `<config dir>/local-edits/<scope>/shared.json`
+exists for the document's directory (section 7.4, written by the last
+command that found the project shared; the guard makes no request), that
+context says the project is shared, that the edit reaches the server at the
+next `mind-palace` command on the document (which stops with a `Conflict`,
+losing nothing, if another member changed the server's copy), and that
+`<kind>_update` / `mind-palace <kind> update <id> --content <file>` sends
+it now. For `Bash`, a `git commit` message that closes a
 story (`closes|fixes|resolves #NNNN-xxx`) that is not complete or archived
 is denied, as are redirects into a managed directory and write commands
 (`rm`, `mv`, `cp`, `tee`, `touch`, `sed -i`, `perl -i`, …) naming one,
@@ -784,8 +791,16 @@ exclusively, stale after a minute; a held lock skips the run) and
 
 Transcript lines after `offset` go up in batches of 500 (a shrunken file
 resets the state), then changed artifact files and subagent lines under the
-two watched directories. A blob the server refuses as too large is recorded
-under `refused` and not retried. The state's `model` is the model the pushed
+two watched directories. A subagent transcript's new lines go up as
+`PUT /subagent-lines` arrays of at most 500 lines and about 4 MiB of JSON
+(a longer line goes alone), and its entry in `artifacts` advances after each
+one. When a batch fails (a timeout, a server error), the entry keeps the
+`offset` and `seq` of the batches already stored with a `size` of `-1`, which
+no file has, so the next run sends only the lines not yet stored. A blob, or
+a subagent batch, the server refuses as too large is recorded under
+`refused` and not retried until its file changes; a blob that fails
+otherwise is left out of `artifacts` and sent again by the next run. The
+daemon's artifact watcher (section 4.3) batches subagent lines the same way. The state's `model` is the model the pushed
 lines last named, so each change is recorded once (section 4.5).
 
 #### 4.4.1 Code sync (remote mode)
@@ -1764,11 +1779,11 @@ caller's own account events, so it needs no permission.
 | `PUT /transcript-lines` | up to 500 `TranscriptLine`s (`session_id`, `seq`, `line`) | `{"upserted": n}` |
 | `GET /transcript-lines/count?session=` | | an integer |
 | `POST /transcript-lines/query` | `{"sessionId", "offset", "limit", "descending"}` | lines |
-| `PUT /subagent-lines` | one or more `SubagentLine`s (`session_id`, `subagent_id`, `seq`, `line`) | `{"upserted": n}` |
+| `PUT /subagent-lines` | an array of up to 500 `SubagentLine`s (`session_id`, `subagent_id`, `seq`, `line`): the server's `MaxLines`, as for `PUT /transcript-lines`, and a longer array is 400 `invalid` as there; or, from older clients, one `SubagentLine` object. Upserted on (`session_id`, `subagent_id`, `seq`), so a batch sent again adds nothing. The array is one unordered store write, so a 502 `store` may leave an unknown number of its lines stored | `{"upserted": n}` |
 | `GET /subagents?session=` | | subagent ids |
 | `POST /subagent-lines/query` | `{"session_id", "subagent_id"}` | lines |
 | `PUT /blobs` | a `Blob` (`session_id`, `blob_type`, `name`, `content`, `encoding`) | `{"upserted": 1}` |
-| `POST /blobs/query` | `{"session_id"}` | blobs |
+| `POST /blobs/query` | `{"session_id", "blob_type"}`; `blob_type` is optional (`subagent-meta`, `tool-result`, `file-history`; a value that is not a single path element is 400 `invalid`) | the session's blobs ordered by `blob_type` and `name`, or with `blob_type` only that type's, ordered by `name` (an unknown type has none). A server from before `blob_type` ignores it and answers every blob, so `remotesession` filters the answer too |
 | `POST /bash-events` | `{"patternRe", "sessionIds", "limit"}` | Bash hook events, projected to `session_id`, `tool_use_id`, `tool_input`, `created_at` |
 | `POST /memory-events` | `{"patternRe", "kinds", "sessionIds", "projects", "since", "until", "ids", "includePrivate", "limit"}` (`since` inclusive and `until` exclusive over `created_at`; zero times are omitted) | `MemorySaved` events, newest first; `private` ones only with `includePrivate` |
 | `POST /memory-delete` | `{"ids", "hashes"}` | `{"deleted": n}`: the token's account's `MemorySaved` events whose `memory.id` or `memory.hash` is listed; the account is the caller's, never the body's |
@@ -1862,6 +1877,37 @@ at open: `{"workspaces": [{"id", "name", "role", "projects": ["<slug>", …]}]}`
 (or the bare list; a project may also be `{"slug"}`). A project listed
 there is opened with the server as the primary store, so reads see the
 other members' writes; the local file store becomes a fan-out copy.
+
+Hand edits on a shared project (`store.MultiStore.TrackLocal`,
+`service.pushLocalEdit`): after every write the client records, per
+document, the SHA-256 of the file copy as it reads back (rendered front
+matter and content) and the `updated` it carries, in `<config
+dir>/local-edits/<scope>/docs/<id>.json` (`{"hash", "updated"}`, 0600,
+folders 0700; `<scope>` is the first 16 hex digits of the SHA-256 of the
+kind directory's absolute path). Every operation that resolves a document
+first compares its file with that record:
+
+| File | Then |
+|---|---|
+| Same hash | Nothing to do |
+| Other hash, same `updated` as the record | A hand edit: it is pushed as `update` would (the file's body on the server's front matter, so a field changed in the file by hand never reaches the server and the fan-out rewrites it; a new `updated`, the session, the schema and `/progress` checks; operation `update`), with `If-Match` on the recorded `updated`, then fanned out, and the operation goes on |
+| No record, or another `updated` | Compared with the server's copy: same `updated` and same rendering is recorded as clean; same `updated` and another rendering is a hand edit (pushed as above, `If-Match` on the server's `updated`); another `updated` is another version (a git checkout), replaced by the next write as before |
+
+A push answered 412 (another member wrote the document since) fails the
+operation with `Conflict` and writes nothing, unless the server's content
+already equals the edit (another command of the checkout pushed it); the
+message names the file, `mind-palace <kind> update <id> --content <file>`
+to keep the edit over the other change (update ignores the front matter of
+a whole document) and restoring the file to keep the other change. A hand
+edit that does not validate fails with `ValidationError` naming the file.
+`update` does not push first: its content replaces the edit. A write
+through the fan-out over a file with an unpushed edit (one that skipped the
+check) is refused (`store.ErrLocalEdit`) and writes nothing. `list` reads
+the server only. When the open finds the project shared it writes
+`<config dir>/local-edits/<scope>/shared.json` (`{"project", "workspace",
+"primary", "checked"}`) for each kind directory, and removes it when the
+server answers that the project is not shared; the write guard reads it.
+Local-primary projects record nothing and behave as before.
 
 ### 7.5 Service API: `/api/v1`
 

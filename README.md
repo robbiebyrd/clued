@@ -539,7 +539,7 @@ What runs on the client:
 | Per hook event | `event-relay` POSTs to the daemon's socket, WAL when the socket is missing or the post fails | `event-relay` runs `scripts/clued hook relay`: stores the event, pushes the transcript delta and changed artifact files (catch-up state under `~/.claude/plugins/data/clued/catchup/`), replays the WAL and, with `codeSync` on, syncs the worktree's code ([Code sync](#code-sync)); failures go to `~/.claude/plugins/data/clued/relay.log`; 5 s budget, never fails the hook |
 | Session start | Starts or restarts the daemon, then `session backfill` | Relays the SessionStart event, then `session backfill` against the server |
 | `check-setup` | Config file and binary present | Also `session whoami`: warns once per session when the server is unreachable, the token is rejected, or the token does not cover this repository's project (with the `server token grant` command to run) |
-| Plans and stories | Files in the repository, plus the stores of `mind-palace.config.yaml` | Files stay primary; every write also goes to the server, and `mind-palace sync --from file --to clued-server` reconciles after an outage |
+| Plans and stories | Files in the repository, plus the stores of `mind-palace.config.yaml` | Files stay primary; every write also goes to the server, and `mind-palace sync --from file --to clued-server` reconciles after an outage. A project a Clued Cloud workspace shares is server-primary: the files are copies, and a hand edit of a body is sent to the server by the next `mind-palace` command on that document (see below) |
 | Enrichers | In the daemon, from `enabledEnrichers`/`disabledEnrichers` | On the server, from the server's config |
 
 The session MCP tools (`find_sessions`, `restore_session`, …) and `mind-palace
@@ -917,12 +917,30 @@ reason names the MCP tool and the CLI command to use instead:
 | `Write` (or `NotebookEdit`) over an existing document | Denied: `plan_update` replaces the content; front matter goes through the setters |
 | `Edit` whose `old_string` touches the front matter | Denied: `plan_setStatus` (with `plan_getTransitions` for the allowed moves), `plan_setTitle`, `plan_setPriority`, `plan_setType`, the link and progress tools |
 | `Edit` of the H1, or of a story's `## Acceptance Criteria` or `## Work Log` | Denied: `plan_setTitle`; `story_setCriterion` / `story_addCriterion` / `story_removeCriterion`; `story_appendWorkLog` |
-| `Edit` elsewhere in the body | Allowed, with context reminding the assistant that `plan_update` keeps progress keys consistent |
+| `Edit` elsewhere in the body | Allowed, with context reminding the assistant that `plan_update` keeps progress keys consistent; on a shared project, that the edit reaches the server at the next `mind-palace` command on that document and that `plan_update` sends it now |
 | Anything under `templates/` | Denied: `plan_createTemplate` / `plan_updateTemplate` |
 | An existing file in those directories that is not a document (a README) | Not the guard's business |
 | `Bash` that redirects into, or runs `rm`, `mv`, `cp`, `tee`, `touch`, `sed -i`, `perl -i`, `git rm`, … against, one of those directories without invoking `mind-palace` | Denied: `plan_update`, `plan_setStatus`, `plan_delete` and friends |
 | `Bash` running `git commit` with `closes`, `fixes`, `resolves` or `completes` and the id of a story that is not complete | Denied: finish its steps and criteria, then `story_setStatus complete`, or drop the closing keyword |
 | `EnterPlanMode`, `ExitPlanMode` | Allowed, with context: fetch `plan_getTemplate` first and save the finished plan with `plan_create`, then break it into stories |
+
+On a project a Clued Cloud workspace shares, the server holds the primary
+copy of each plan and story and the files are copies. A body edit made to a
+file is not lost: before any `mind-palace` command (CLI or MCP) reads or
+writes that document (`get`, `validate`, a setter, `set-progress`, a story
+link to a plan section, …) it compares the file with what mind-palace last
+wrote there (a hash kept per document under
+`~/.claude/plugins/data/clued/local-edits/`) and, when the file changed but
+still carries the `updated` mind-palace wrote, sends it to the server as
+`plan_update` would, only while the server's copy is still the one the edit
+was made on. When another member changed the server's copy since, the
+command stops with a `Conflict` naming the file, writes nothing, and says
+how to go on: `mind-palace plan update <id> --content <file>` keeps the
+edit over the other change, restoring the file keeps the other change. A
+file whose `updated` differs (an older copy from a git checkout) is not an
+edit and is replaced by the next write, as before. The guard learns that a
+project is shared from the marker the last `mind-palace` command left
+there, never from the server, and says so in its answer to a body edit.
 
 Read-only tools are never touched, and the guard prints nothing for calls it
 does not concern. `skills/plan-storage` tells Claude the same workflow from

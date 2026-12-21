@@ -245,8 +245,17 @@ func (s *Service) other(kindName string) *Service { return s.palace.services[kin
 // ---------------------------------------------------------------------------
 // Resolution and persistence helpers
 
-// Resolve finds a document by ID or by file path.
+// Resolve finds a document by ID or by file path. On a store that tracks
+// hand edits to a local copy (a shared project) it first pushes such an
+// edit to the primary (pushLocalEdit), so what it returns has it.
 func (s *Service) Resolve(ctx context.Context, identifier string) (*model.Document, error) {
+	return s.resolve(ctx, identifier, true)
+}
+
+// resolve is Resolve; push false skips pushLocalEdit, for a caller that
+// replaces the content anyway (Update) or reads only another document's
+// front matter (a dependency's status).
+func (s *Service) resolve(ctx context.Context, identifier string, push bool) (*model.Document, error) {
 	id := strings.TrimSpace(identifier)
 	if id == "" {
 		return nil, newErr(KindBadRequest, "a %s identifier (id or path) is required", s.kind.Name)
@@ -258,6 +267,11 @@ func (s *Service) Resolve(ctx context.Context, identifier string) (*model.Docume
 			return nil, newErr(KindNotFound, "%q is neither a %s id nor a %s file name", identifier, s.kind.Name, s.kind.Name)
 		}
 		id = fid
+	}
+	if push {
+		if err := s.pushLocalEdit(ctx, id); err != nil {
+			return nil, err
+		}
 	}
 	d, err := s.palace.store.Get(ctx, s.kind.Name, id)
 	if errors.Is(err, store.ErrNotFound) {

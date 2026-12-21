@@ -25,7 +25,9 @@ type countingStore struct {
 	mu         sync.Mutex
 	lineCalls  int   // UpsertTranscriptLines calls
 	batchSizes []int // lines per call
-	subagent   int   // UpsertSubagentLine calls
+	subagent   int   // subagent lines written, by either method
+	subCalls   int   // UpsertSubagentLine and UpsertSubagentLines calls
+	subSeqs    []int // the seq of every subagent line written
 	blob       int   // UpsertBlob calls
 	refuse     func(session.Blob) error
 }
@@ -43,8 +45,21 @@ func (c *countingStore) UpsertTranscriptLines(ctx context.Context, lines []sessi
 func (c *countingStore) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) error {
 	c.mu.Lock()
 	c.subagent++
+	c.subCalls++
+	c.subSeqs = append(c.subSeqs, l.Seq)
 	c.mu.Unlock()
 	return c.Store.UpsertSubagentLine(ctx, l)
+}
+
+func (c *countingStore) UpsertSubagentLines(ctx context.Context, lines []session.SubagentLine) error {
+	c.mu.Lock()
+	c.subagent += len(lines)
+	c.subCalls++
+	for _, l := range lines {
+		c.subSeqs = append(c.subSeqs, l.Seq)
+	}
+	c.mu.Unlock()
+	return c.Store.UpsertSubagentLines(ctx, lines)
 }
 
 func (c *countingStore) UpsertBlob(ctx context.Context, b session.Blob) error {
@@ -595,5 +610,70 @@ func TestRunWithoutFileHistoryDirSkipsIt(t *testing.T) {
 	rep, err := Run(context.Background(), st, p, f.stateDir)
 	if err != nil || rep.Lines != 1 || rep.Blobs != 0 {
 		t.Fatalf("report: %+v %v", rep, err)
+	}
+}
+
+// stallSubagents blocks its stall-th subagent batch (counted from 1) until
+// the context ends, as a request to a server that does not answer in time.
+type stallSubagents struct {
+	*countingStore
+	stall int
+	calls int
+}
+
+func (s *stallSubagents) UpsertSubagentLines(ctx context.Context, lines []session.SubagentLine) error {
+	s.calls++
+	if s.calls == s.stall {
+		<-ctx.Done()
+		return fmt.Errorf("PUT subagent-lines: %w", ctx.Err())
+	}
+	return s.countingStore.UpsertSubagentLines(ctx, lines)
+}
+
+func TestRunKeepsSubagentBatchesStoredBeforeATimeout(t *testing.T) {
+	f := newFixture(t)
+	inner := newStore()
+	st := &stallSubagents{countingStore: inner, stall: 2}
+	write(t, f.transcript, lines(1, 0))
+	sub := filepath.Join(f.sessionDir, "subagents", "agent-t.jsonl")
+	write(t, sub, lines(1200, 0))
+	key := "subagents/agent-t.jsonl"
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	rep, err := Run(ctx, st, f.paths(), f.stateDir)
+	if !errors.Is(err, context.DeadlineExceeded) || rep.Subagents != 500 {
+		t.Fatalf("first run: %+v, %v", rep, err)
+	}
+	saved := f.state().Artifacts[key]
+	if saved.Seq != 500 || saved.Offset != int64(len(lines(500, 0))) {
+		t.Fatalf("stamp after the timeout: %+v", saved)
+	}
+
+	rep = f.mustRun(st)
+	if rep.Subagents != 700 {
+		t.Fatalf("second run: %+v", rep)
+	}
+	inner.mu.Lock()
+	calls, seqs := inner.subCalls, append([]int(nil), inner.subSeqs...)
+	inner.mu.Unlock()
+	// Stored: 500 in the first run, then 500 and 200; the stalled call stored nothing.
+	if calls != 3 || st.calls != 4 {
+		t.Fatalf("store calls: %d stored, %d made", calls, st.calls)
+	}
+	if len(seqs) != 1200 {
+		t.Fatalf("%d lines written, want 1200", len(seqs))
+	}
+	for i, seq := range seqs {
+		if seq != i {
+			t.Fatalf("line %d written as seq %d: a line was sent twice or skipped", i, seq)
+		}
+	}
+	docs, err := inner.SubagentLines(context.Background(), account, f.sid, "agent-t")
+	if err != nil || len(docs) != 1200 {
+		t.Fatalf("stored %d lines: %v", len(docs), err)
+	}
+	if done := f.state().Artifacts[key]; done.Seq != 1200 || done.Offset != int64(len(lines(1200, 0))) {
+		t.Fatalf("final stamp: %+v", done)
 	}
 }

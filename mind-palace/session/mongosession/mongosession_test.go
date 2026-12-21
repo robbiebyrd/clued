@@ -343,3 +343,53 @@ func TestLiveStateOrderOnARecordWithoutSeenAt(t *testing.T) {
 		t.Errorf("live_state_at = %v, want %v", doc["live_state_at"], at.Add(time.Minute))
 	}
 }
+
+// TestBlobsOfTypeIsServedByAnIndex checks that the BlobsOfType query (the
+// same filter, projection and sort) is an index scan of
+// {session_id, blob_type, name} with no sort stage.
+func TestBlobsOfTypeIsServedByAnIndex(t *testing.T) {
+	uri, dbName, client := testDB(t)
+	ctx := context.Background()
+	s := mongosession.New(session.Config{MongoURL: uri, DBName: dbName})
+	s.Logger = slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+	if err := s.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close(ctx) })
+	for i := range 20 {
+		for _, typ := range []string{"subagent-meta", "file-history", "tool-result"} {
+			b := session.Blob{SessionID: "s1", BlobType: typ, Name: fmt.Sprintf("n%02d", i), Content: "x", Encoding: "utf8", AccountID: "acc"}
+			if err := s.UpsertBlob(ctx, b); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if got, err := s.BlobsOfType(ctx, "acc", "s1", "subagent-meta"); err != nil || len(got) != 20 {
+		t.Fatalf("BlobsOfType: %d, %v", len(got), err)
+	}
+	var out bson.M
+	err := client.Database(dbName).RunCommand(ctx, bson.D{
+		{Key: "explain", Value: bson.D{
+			{Key: "find", Value: "blobs"},
+			{Key: "filter", Value: bson.D{{Key: "session_id", Value: "s1"}, {Key: "blob_type", Value: "subagent-meta"}, {Key: "account_id", Value: "acc"}}},
+			{Key: "projection", Value: bson.D{{Key: "_id", Value: 0}}},
+			{Key: "sort", Value: bson.D{{Key: "name", Value: 1}}},
+		}},
+		{Key: "verbosity", Value: "queryPlanner"},
+	}).Decode(&out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := bson.MarshalExtJSON(bson.M{"plan": out["queryPlanner"]}, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := string(raw)
+	plan = plan[strings.Index(plan, `"winningPlan"`):]
+	if i := strings.Index(plan, `"rejectedPlans"`); i >= 0 {
+		plan = plan[:i]
+	}
+	if !strings.Contains(plan, `"IXSCAN"`) || !strings.Contains(plan, `"session_id_1_blob_type_1_name_1"`) || strings.Contains(plan, `"SORT"`) {
+		t.Errorf("winning plan does not use the blob index without sorting: %s", plan)
+	}
+}
