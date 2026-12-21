@@ -6,7 +6,7 @@ type: task
 status: ready
 priority: "3"
 created: "2026-12-21T14:50:32.187Z"
-updated: "2026-12-21T15:30:13.119Z"
+updated: "2026-12-21T16:12:32.137Z"
 tags:
   - codex
   - spike
@@ -60,5 +60,6 @@ Tick 0030-nrn's open questions and add the answers to its Current State with `pl
 - [ ] [MANUAL] The testdata README answers every question of plan 0032-z7t section 1.2
 - [ ] [MANUAL] Plan 0030-nrn's open questions are ticked and its Current State carries the findings
 - [ ] Root mcp.json added only with a plugin-root-anchored command form Codex is shown to expand (never cwd-relative), with a test that requires the anchored form
+- [ ] Codex's hook discovery recorded for an installed plugin (root plugin.json, .claude-plugin manifests): whether it loads hooks/hooks.json by default and whether an explicit extensions.com.openai.hooks value with no hooks is accepted; .agents/plugins/marketplace.json returns only with a test proving Codex cannot load Claude Code's hooks
 
 ## Work Log
