@@ -54,6 +54,15 @@ type Config struct {
 	// which posts LimitsSampled events (CLUED_STATUS_LINE).
 	StatusLine bool `json:"statusLine"`
 
+	// CodexCapture turns on capture of Codex sessions (codexCapture,
+	// CLUED_CODEX_CAPTURE; off by default): with it false nothing reads,
+	// watches or tails under the Codex folder. CodexSessionsDir is where
+	// Codex keeps its rollouts (codexSessionsDir, CLUED_CODEX_SESSIONS_DIR;
+	// $CODEX_HOME/sessions, CODEX_HOME defaulting to ~/.codex, ~/ expanded).
+	// Resolving it only builds the path; it never stats or creates it.
+	CodexCapture     bool   `json:"codexCapture"`
+	CodexSessionsDir string `json:"codexSessionsDir"`
+
 	ServerURL      string `json:"serverUrl"`
 	ServerToken    string `json:"serverToken"`
 	ServerCAFile   string `json:"serverCaFile"`
@@ -258,6 +267,7 @@ func defaultConfig() Config {
 		OTLPPort:            otlptls.DefaultPort,
 		ProjectsDir:         filepath.Join(h, ".claude", "projects"),
 		FileHistoryDir:      filepath.Join(h, ".claude", "file-history"),
+		CodexSessionsDir:    filepath.Join(codexHome(), "sessions"),
 		DisabledEnrichers:   []string{},
 		EnabledEnrichers:    []string{},
 		ClaudeAppConfigPath: filepath.Join(h, "Library", "Application Support", "Claude", "config.json"),
@@ -266,6 +276,15 @@ func defaultConfig() Config {
 			MinPrompts: DefaultMemoryMinPrompts, BudgetTokens: DefaultMemoryBudgetTokens,
 		},
 	}
+}
+
+// codexHome is Codex's own folder: $CODEX_HOME (~/ expanded), else ~/.codex.
+// It only builds the path.
+func codexHome() string {
+	if v := os.Getenv("CODEX_HOME"); v != "" {
+		return expandHome(v)
+	}
+	return filepath.Join(userHome(), ".codex")
 }
 
 func expandHome(val string) string {
@@ -331,6 +350,12 @@ func LoadConfig(path string) Config {
 			cfg.StatusLine = b
 		}
 	}
+	if v := os.Getenv("CLUED_CODEX_CAPTURE"); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			cfg.CodexCapture = b
+		}
+	}
+	setFromEnv(&cfg.CodexSessionsDir, "CLUED_CODEX_SESSIONS_DIR")
 	setFromEnv(&cfg.ServerURL, "CLUED_SERVER_URL")
 	setFromEnv(&cfg.ServerToken, "CLUED_SERVER_TOKEN")
 	setFromEnv(&cfg.ServerCAFile, "CLUED_SERVER_CA_FILE")
@@ -386,6 +411,7 @@ func LoadConfig(path string) Config {
 
 	cfg.ProjectsDir = expandHome(cfg.ProjectsDir)
 	cfg.FileHistoryDir = expandHome(cfg.FileHistoryDir)
+	cfg.CodexSessionsDir = expandHome(cfg.CodexSessionsDir)
 	cfg.MongoURL = expandHome(cfg.MongoURL)
 	cfg.ClaudeAppConfigPath = expandHome(cfg.ClaudeAppConfigPath)
 	cfg.ServerCAFile = expandHome(cfg.ServerCAFile)
