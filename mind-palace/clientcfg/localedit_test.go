@@ -377,3 +377,53 @@ func TestSharedProjectInvalidHandEditIsNotPushed(t *testing.T) {
 		t.Error("the server copy changed")
 	}
 }
+
+// Only the body of a hand edit reaches the server: a status changed in the
+// file's front matter by hand (outside the write-guard, e.g. with a shell
+// edit) is not pushed, so the workflow's setters stay the only way to move
+// a status; the body edit made with it still is, and the fan-out rewrites
+// the file's front matter from the server's.
+func TestSharedProjectHandEditPushesTheBodyOnly(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	s := newSharedServer(t, sharedWorkspaces)
+	root, state := t.TempDir(), t.TempDir()
+	created, err := openAt(t, s, root, state).Palace.Plans().Create(ctx, planInput(t), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const edit = "A body edit made with a forged status."
+	path := handEdit(t, root, created, edit)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forged := strings.Replace(string(raw), "status: "+created.FrontMatter.Status+"\n", "status: ready\n", 1)
+	if forged == string(raw) {
+		t.Fatalf("no status line %q in the file", created.FrontMatter.Status)
+	}
+	if err := os.WriteFile(path, []byte(forged), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	o := openAt(t, s, root, state)
+	got, err := o.Palace.Plans().Get(ctx, created.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got.Content, edit) {
+		t.Error("the body edit was not pushed")
+	}
+	srv, err := s.st["team__thing"].Get(ctx, "plan", created.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srv.FrontMatter.Status != created.FrontMatter.Status {
+		t.Errorf("server status = %q, want %q: a hand-edited status was pushed", srv.FrontMatter.Status, created.FrontMatter.Status)
+	}
+	if !strings.Contains(srv.Content, edit) {
+		t.Error("server copy lacks the body edit")
+	}
+	if fileHas(t, path, "status: ready\n") {
+		t.Error("the file still carries the forged status after the push's fan-out")
+	}
+}

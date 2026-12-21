@@ -21,7 +21,7 @@ type localEditor interface {
 
 // pushLocalEdit sends a hand edit of the document's local copy (its file)
 // to the primary store before an operation reads it, as Update would: the
-// copy's content and front matter with a new updated, written only while
+// copy's body on the primary's front matter, with a new updated, written only while
 // the primary still has the version the edit was made on (PutIf). Every
 // operation that resolves a document runs it first, so reads see the edit
 // and the write that follows fans it back out instead of overwriting it.
@@ -40,8 +40,18 @@ func (s *Service) pushLocalEdit(ctx context.Context, id string) error {
 	if e == nil {
 		return nil
 	}
-	d := e.Doc
+	// Only the body travels, as with Update: the front matter is the
+	// primary's, so a status, criterion state or any other field changed
+	// in the file by hand (outside the write-guard) never reaches the
+	// primary without its setter. The fan-out then rewrites the file's
+	// front matter from the primary's.
+	cur, err := s.palace.store.Get(ctx, s.kind.Name, id)
+	if err != nil {
+		return storageErr(err)
+	}
+	d := cur.Clone()
 	d.Kind = s.kind.Name
+	d.Content = e.Doc.Content
 	d.FrontMatter.NormalizeDates()
 	if sid := s.palace.session; sid != "" && !slices.Contains(d.FrontMatter.Sessions, sid) {
 		d.FrontMatter.Sessions = append(d.FrontMatter.Sessions, sid)

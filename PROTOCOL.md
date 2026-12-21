@@ -1889,7 +1889,7 @@ first compares its file with that record:
 | File | Then |
 |---|---|
 | Same hash | Nothing to do |
-| Other hash, same `updated` as the record | A hand edit: it is pushed as `update` would (the file's content and front matter, a new `updated`, the session, the schema and `/progress` checks; operation `update`), with `If-Match` on the recorded `updated`, then fanned out, and the operation goes on |
+| Other hash, same `updated` as the record | A hand edit: it is pushed as `update` would (the file's body on the server's front matter, so a field changed in the file by hand never reaches the server and the fan-out rewrites it; a new `updated`, the session, the schema and `/progress` checks; operation `update`), with `If-Match` on the recorded `updated`, then fanned out, and the operation goes on |
 | No record, or another `updated` | Compared with the server's copy: same `updated` and same rendering is recorded as clean; same `updated` and another rendering is a hand edit (pushed as above, `If-Match` on the server's `updated`); another `updated` is another version (a git checkout), replaced by the next write as before |
 
 A push answered 412 (another member wrote the document since) fails the
