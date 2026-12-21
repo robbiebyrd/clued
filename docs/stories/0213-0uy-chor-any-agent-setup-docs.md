@@ -3,10 +3,11 @@ id: 0213-0uy
 title: Any-agent setup docs
 purpose: A user of any MCP agent can run clued's MCP servers from one page.
 type: chor
-status: ready
+status: in_progress
 priority: "3"
 created: "2026-12-21T14:50:36.760Z"
-updated: "2026-12-21T14:56:13.622Z"
+updated: "2026-12-21T15:33:58.994Z"
+started: "2026-12-21T15:32:36.646Z"
 tags:
   - docs
   - agents
@@ -26,9 +27,9 @@ links:
     - ["0032-z7t", "included", ["2.4"]]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
@@ -51,7 +52,9 @@ Binary install with checksum, MCP snippets for Codex, Cursor, Gemini CLI, VS Cod
 
 ## Acceptance Criteria
 
-- [ ] [MANUAL] Each snippet in `docs/agents.md` names the date its vendor format was checked
-- [ ] [MANUAL] README links `docs/agents.md`
+- [x] [MANUAL] Each snippet in `docs/agents.md` names the date its vendor format was checked
+- [x] [MANUAL] README links `docs/agents.md`
 
 ## Work Log
+
+### 2026-12-21T15:33:58.994Z - docs/agents.md written; formats for Codex, Cursor, Gemini CLI, VS Code checked via Context7 on 2026-12-21; README links it

@@ -104,6 +104,13 @@ the server stack, and the data. It does not remove the plugin itself; finish
 with `/plugin uninstall clued@clued` (and `/plugin marketplace remove clued`),
 then `/reload-plugins`.
 
+## Other agents
+
+The two MCP servers and the skills also run in Codex, Cursor, Gemini CLI and
+VS Code with Copilot, without session capture: see
+[`docs/agents.md`](docs/agents.md) for the binary install and each agent's
+config.
+
 ## Free and paid
 
 Everything in this repository is free and stays free: the plugin, the
