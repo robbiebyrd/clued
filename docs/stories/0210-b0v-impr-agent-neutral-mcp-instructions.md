@@ -3,10 +3,11 @@ id: 0210-b0v
 title: Agent-neutral MCP instructions
 purpose: clued's MCP servers describe themselves correctly to any agent, not only Claude Code.
 type: impr
-status: ready
+status: in_progress
 priority: "3"
 created: "2026-12-21T14:50:32.699Z"
-updated: "2026-12-21T14:56:08.830Z"
+updated: "2026-12-21T14:59:32.908Z"
+started: "2026-12-21T14:57:52.149Z"
 tags:
   - mcp
   - agents
@@ -26,9 +27,9 @@ links:
     - ["0032-z7t", "included", ["2.1"]]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
@@ -51,7 +52,9 @@ sessions:
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test ./session/sessionmcp`
-- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
+- [x] VERIFY: `cd mind-palace && go test ./session/sessionmcp`
+- [x] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 
 ## Work Log
+
+### 2026-12-21T14:59:32.908Z - Reworded Instructions, RemoteInstructions and find_sessions to agent sessions (Claude Code, Codex); get_limits names Claude Code's status line; TestInstructionsAreAgentNeutral added.

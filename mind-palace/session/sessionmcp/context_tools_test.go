@@ -414,3 +414,46 @@ func TestInstructionsNameTheContextTools(t *testing.T) {
 		}
 	}
 }
+
+func TestInstructionsAreAgentNeutral(t *testing.T) {
+	eachStore(t, testInstructionsAreAgentNeutral)
+}
+
+func testInstructionsAreAgentNeutral(t *testing.T) {
+	cs := client(t)
+	res, err := cs.ListTools(context.Background(), nil)
+	must(t, err)
+	if len(res.Tools) == 0 {
+		t.Fatal("no tools listed")
+	}
+	texts := map[string]string{
+		"Instructions":       sessionmcp.Instructions,
+		"RemoteInstructions": sessionmcp.RemoteInstructions,
+	}
+	descriptions := map[string]string{}
+	for _, tool := range res.Tools {
+		texts["tool "+tool.Name] = tool.Description
+		descriptions[tool.Name] = tool.Description
+	}
+	for name, text := range texts {
+		for _, banned := range []string{"Claude Code sessions", "Claude Code session"} {
+			if strings.Contains(text, banned) {
+				t.Errorf("%s says %q: %s", name, banned, text)
+			}
+		}
+	}
+	for _, name := range []string{"Instructions", "RemoteInstructions"} {
+		if !strings.Contains(texts[name], "agent sessions (Claude Code, Codex)") {
+			t.Errorf("%s does not name the agents", name)
+		}
+	}
+	// Where the data comes from Claude Code only, the description says so.
+	for name, want := range map[string]string{
+		"get_limits":          "Claude Code's status line",
+		"get_session_context": "when Claude Code exported OpenTelemetry events",
+	} {
+		if !strings.Contains(descriptions[name], want) {
+			t.Errorf("%s lacks %q: %s", name, want, descriptions[name])
+		}
+	}
+}
