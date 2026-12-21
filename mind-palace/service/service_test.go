@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -732,5 +733,81 @@ func TestTimestampsNormalisedOnWrite(t *testing.T) {
 	os.WriteFile(fs.AbsPath(kind.Plan, p.Path), []byte(doc), 0o644)
 	if _, err := s.SetPriority(ctx, p.ID(), "P3"); !IsKind(err, KindValidation) {
 		t.Errorf("bad timestamp: %v", err)
+	}
+}
+
+// implInput is testdata/create-impl.json with links replaced, as JSON.
+func implInput(t *testing.T, links map[string]any, extra map[string]any) json.RawMessage {
+	t.Helper()
+	var in map[string]any
+	if err := json.Unmarshal(input(t, "create-impl.json"), &in); err != nil {
+		t.Fatal(err)
+	}
+	fm := in["frontMatter"].(map[string]any)
+	if links == nil {
+		delete(fm, "links")
+	} else {
+		fm["links"] = links
+	}
+	for k, v := range extra {
+		fm[k] = v
+	}
+	out, _ := json.Marshal(in)
+	return out
+}
+
+func TestCreateImplLinksItsDesignPlanInsteadOfASpec(t *testing.T) {
+	s, _, _ := newService(t)
+	design := create(t, s, "create-dsgn.json")
+	draft, err := s.Create(ctx, json.RawMessage(`{"frontMatter":{"title":"A draft","type":"drft","priority":"3"},"body":{"summary":{"goal":"g","problem":"p"},"design":{}}}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A parent link to a dsgn plan stands in for links.specs.
+	p, err := s.Create(ctx, implInput(t, map[string]any{"plans": [][]string{{design.ID(), "parent"}}}, nil), "")
+	if err != nil {
+		t.Fatalf("impl linked to its design plan: %v", err)
+	}
+	if p.FrontMatter.Links == nil || len(p.FrontMatter.Links.Specs) != 0 {
+		t.Errorf("links = %+v, want no specs", p.FrontMatter.Links)
+	}
+	if got := p.FrontMatter.PlanLinks(); len(got) != 1 || got[0].ID != design.ID() || got[0].Relation != "parent" {
+		t.Errorf("plan links = %+v", got)
+	}
+	// The legacy top-level plans form counts the same.
+	if _, err := s.Create(ctx, implInput(t, nil, map[string]any{"plans": [][]string{{design.ID(), "parent"}}}), ""); err != nil {
+		t.Errorf("impl with legacy top-level plans: %v", err)
+	}
+	// A spec path alone still works.
+	if _, err := s.Create(ctx, implInput(t, map[string]any{"specs": []string{"./docs/design/x.md"}}, nil), ""); err != nil {
+		t.Errorf("impl with a spec path: %v", err)
+	}
+
+	for name, c := range map[string]struct {
+		links map[string]any
+		want  []string
+	}{
+		"no links at all":         {nil, []string{"impl plans link the design they execute", "links.specs", `"parent"`}},
+		"neither specs nor plans": {map[string]any{"web": map[string]string{"jira": "https://jira.example.com/browse/A-1"}}, []string{"impl plans link the design they execute"}},
+		"empty plans":             {map[string]any{"plans": [][]string{}}, []string{"impl plans link the design they execute"}},
+		"parent is a draft":       {map[string]any{"plans": [][]string{{draft.ID(), "parent"}}}, []string{draft.ID() + " is a drft plan", `"parent"`, "dsgn plan"}},
+		"design not the parent":   {map[string]any{"plans": [][]string{{design.ID(), "depends"}}}, []string{"links.specs", `"parent"`, "dsgn plan"}},
+	} {
+		_, err := s.Create(ctx, implInput(t, c.links, nil), "")
+		if !IsKind(err, KindValidation) {
+			t.Errorf("%s: err = %v, want %s", name, err, KindValidation)
+			continue
+		}
+		var e *Error
+		if !errors.As(err, &e) {
+			t.Fatalf("%s: %T", name, err)
+		}
+		all := strings.Join(e.Problems, "\n")
+		for _, w := range c.want {
+			if !strings.Contains(all, w) {
+				t.Errorf("%s: problems %q lack %q", name, all, w)
+			}
+		}
 	}
 }

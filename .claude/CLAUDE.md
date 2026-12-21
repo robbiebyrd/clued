@@ -75,7 +75,7 @@ released on its own (see Build and test).
 | `vscode-extension/` | VSCode side panel for plans and stories (TypeScript, esbuild, vitest): Plans and Stories trees that group, sort, show archived documents apart and advance a status, and a webview preview of one document whose checkboxes save with `set-checkbox` (`src/preview/`, `media/`), a Sessions section that filters both trees by the `sessions` front matter field, all through the `mind-palace` CLI (`list`, `config`, `get`, `transitions`, `set-status`, `set-checkbox`, `session find`); checked by `.github/workflows/vscode-extension.yml` and released from main by semantic-release (`release.config.mjs`, `release/vsce.mjs`) to the Visual Studio Marketplace; see its README |
 | `docs/assets/` | The clued icon in light and dark (`clued-icon-light.svg`, `clued-icon-dark.svg`), shown above the README's title; the extension's `media/icon.png` (Marketplace), `media/tab-*.png` (preview tab) and `media/clued.svg` (activity bar line art) are drawn from them |
 | `docs/plans/`, `docs/stories/` | This repository's own plans and stories, managed by `mind-palace` |
-| `docs/superpowers/specs/` | Design documents (brainstorm output); linked from plans with `plan_addSpec` |
+| `docs/superpowers/specs/` | Historical design documents, from before designs were `dsgn` plans; still linked from older plans' `links.specs`. The write guard denies a new file here: a design is created with `plan_create` as type `dsgn` |
 | `docs/superpowers/plans/` | Historical plans from the retired TypeScript implementation; writes here are blocked by the write guard |
 
 ## Build and test
@@ -198,9 +198,12 @@ Use port `27017` for a local `mongod` (what CI's service container uses) or
 - Paths that come from hook requests are validated inline with
   `filepath.IsLocal` / `filepath.Clean` + prefix checks (CodeQL needs to see
   the guard at the point of use).
-- Do not write under `docs/superpowers/plans/`, and do not write or edit the
-  files under `docs/plans/` and `docs/stories/` by hand: the `write-guard`
-  hook denies it. Plans for work in this repo are created with the `plan_*`
+- Do not write under `docs/superpowers/plans/`, do not create files under
+  `docs/superpowers/specs/`, and do not write or edit the files under
+  `docs/plans/` and `docs/stories/` by hand: the `write-guard` hook denies
+  it. A design (a brainstorm's output) is a `dsgn` plan, and the `impl`
+  plan that executes it links it as `["<id>", "parent"]` in `links.plans`.
+  Plans for work in this repo are created with the `plan_*`
   MCP tools (or `mind-palace plan create`), stories with `story_*`, and both
   change through the setters (`plan_setStatus`, `story_setCriterion`, …) or
   `plan_update` / `story_update` for the content.

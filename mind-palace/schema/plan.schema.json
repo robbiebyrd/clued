@@ -41,7 +41,7 @@
       "then": { "properties": { "body": { "required": ["design"] } } }
     },
     {
-      "description": "Implementation plans fill Part 2 and must link the design they execute.",
+      "description": "Implementation plans fill Part 2 and must link the design they execute: a file in links.specs, or a [\"<id>\", \"parent\"] entry in links.plans naming a dsgn plan (the plan's type is checked on create).",
       "if": {
         "required": ["frontMatter"],
         "properties": { "frontMatter": { "required": ["type"], "properties": { "type": { "const": "impl" } } } }
@@ -49,7 +49,17 @@
       "then": {
         "properties": {
           "body": { "required": ["implementation"] },
-          "frontMatter": { "required": ["links"], "properties": { "links": { "required": ["specs"] } } }
+          "frontMatter": {
+            "required": ["links"],
+            "properties": {
+              "links": {
+                "anyOf": [
+                  { "required": ["specs"] },
+                  { "required": ["plans"], "properties": { "plans": { "minItems": 1 } } }
+                ]
+              }
+            }
+          }
         }
       }
     }
@@ -81,7 +91,7 @@
       "enum": ["pending", "validated", "ready", "in_progress", "complete", "blocked", "rejected", "archived"]
     },
     "planRelation": {
-      "description": "parent: the referenced plan owns this one. included: this plan was split out of the referenced one. depends: the referenced plan must finish before this one can. blocks: the referenced plan can't finish until this one does.",
+      "description": "parent: the referenced plan owns this one (an impl plan's parent is the dsgn plan it executes). included: this plan was split out of the referenced one. depends: the referenced plan must finish before this one can. blocks: the referenced plan can't finish until this one does.",
       "enum": ["parent", "included", "depends", "blocks"]
     },
     "storyRelation": { "enum": ["included", "depends", "blocks"] },
@@ -141,7 +151,7 @@
           "additionalProperties": false,
           "properties": {
             "specs": {
-              "description": "File paths of the designs/specs this plan builds on.",
+              "description": "File paths of the designs/specs this plan builds on. A design written today is a dsgn plan, linked through plans instead; an impl plan needs one or the other.",
               "type": "array",
               "minItems": 1,
               "items": {

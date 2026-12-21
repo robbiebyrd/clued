@@ -72,6 +72,20 @@ func shortDir(cwd, dir string) string {
 // stores those plans instead.
 const SuperpowersPlansDir = "docs/superpowers/plans"
 
+// SuperpowersSpecsDir is the directory the superpowers brainstorming skill
+// writes design documents to. A new file there is denied wherever the
+// directory appears in a path, since a design is a mind-palace design plan
+// (type dsgn); the files already there are historical designs and stay
+// editable.
+const SuperpowersSpecsDir = "docs/superpowers/specs"
+
+// superpowersPlansDenial and superpowersSpecsDenial are the reasons given
+// for a write under those directories.
+const (
+	superpowersPlansDenial = "Plans are stored by mind-palace, not written to " + SuperpowersPlansDir + "/. Save a new plan with the plan_create MCP tool, or change an existing plan's content with plan_update."
+	superpowersSpecsDenial = "Designs are stored by mind-palace as design plans, not written as new files under " + SuperpowersSpecsDir + "/. Fetch the layout with plan_getTemplate and the input shape with plan_getSchema, then save the design with plan_create (or `mind-palace plan create --input plan.json`) and frontMatter.type \"dsgn\" (\"drft\" while it is incomplete). The implementation plan links it with [\"<design id>\", \"parent\"] in links.plans. Files already under " + SuperpowersSpecsDir + "/ stay editable."
+)
+
 // PreToolDecision is the JSON a PreToolUse hook prints: a denial with its
 // reason, or extra context for the assistant when the call may proceed.
 type PreToolDecision struct {
@@ -182,9 +196,23 @@ func locate(path string, dirs Dirs) (target, bool) {
 	return target{}, false
 }
 
-func isSuperpowersPlan(path string) bool {
+func isSuperpowersPlan(path string) bool { return inDirAnywhere(path, SuperpowersPlansDir) }
+
+// isNewSuperpowersSpec reports whether path is a file under
+// SuperpowersSpecsDir that does not exist yet.
+func isNewSuperpowersSpec(path string) bool {
+	if !inDirAnywhere(path, SuperpowersSpecsDir) {
+		return false
+	}
+	_, err := os.Lstat(path)
+	return os.IsNotExist(err)
+}
+
+// inDirAnywhere reports whether path lies under dir (slash-separated and
+// relative) wherever dir appears among its components.
+func inDirAnywhere(path, dir string) bool {
 	p := filepath.ToSlash(path)
-	return strings.Contains(p, "/"+SuperpowersPlansDir+"/") || strings.HasPrefix(p, SuperpowersPlansDir+"/")
+	return strings.Contains(p, "/"+dir+"/") || strings.HasPrefix(p, dir+"/")
 }
 
 func absPath(cwd, p string) string {
@@ -205,7 +233,10 @@ func mcp(k *kind.Kind, op, cli string) string {
 
 func checkFileWrite(tool, cwd, path string, ti *toolInput, dirs Dirs) *PreToolDecision {
 	if isSuperpowersPlan(path) {
-		return deny("Plans are stored by mind-palace, not written to " + SuperpowersPlansDir + "/. Save a new plan with the plan_create MCP tool, or change an existing plan's content with plan_update.")
+		return deny(superpowersPlansDenial)
+	}
+	if isNewSuperpowersSpec(path) {
+		return deny(superpowersSpecsDenial)
 	}
 	t, ok := locate(path, dirs)
 	if !ok {
@@ -376,7 +407,10 @@ func checkBash(cmd, cwd string, dirs Dirs) *PreToolDecision {
 	for _, m := range redirectRe.FindAllStringSubmatch(cmd, -1) {
 		p := absPath(cwd, m[1])
 		if isSuperpowersPlan(p) {
-			return deny("Plans are stored by mind-palace, not written to " + SuperpowersPlansDir + "/. Save a new plan with the plan_create MCP tool, or change an existing plan's content with plan_update.")
+			return deny(superpowersPlansDenial)
+		}
+		if isNewSuperpowersSpec(p) {
+			return deny(superpowersSpecsDenial)
 		}
 		if t, ok := locate(p, dirs); ok {
 			return deny(fmt.Sprintf("Cannot write into %s/ from the shell. Create a %s with %s and change one with %s, %s or the other %s_* tools.",

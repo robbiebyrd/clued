@@ -135,9 +135,35 @@ func TestWriteGuardBlocksSuperpowersPlansEverywhere(t *testing.T) {
 		d := CheckWrite(input(tool, "/repo", map[string]any{"file_path": "/repo/docs/superpowers/plans/2026-10-09-feature.md", "old_string": "x"}), dirs)
 		wantDeny(t, d, "plan_create", "plan_update")
 	}
-	wantAllow(t, CheckWrite(input("Write", "/repo", map[string]any{"file_path": "/repo/docs/superpowers/specs/2026-10-09-design.md"}), dirs))
 	wantDeny(t, CheckWrite(input("Bash", "/repo", map[string]any{"command": "cat > docs/superpowers/plans/x.md <<EOF\nplan\nEOF"}), dirs), "plan_create")
 	wantDeny(t, CheckWrite(input("Bash", "/repo", map[string]any{"command": "rm docs/superpowers/plans/x.md"}), dirs), "plan_create")
+}
+
+func TestWriteGuardRoutesNewSuperpowersSpecsToDesignPlans(t *testing.T) {
+	_, dirs := guardDir(t)
+	repo := t.TempDir()
+	specs := filepath.Join(repo, "docs", "superpowers", "specs")
+	if err := os.MkdirAll(specs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(specs, "2026-10-01-old-design.md")
+	if err := os.WriteFile(old, []byte("# Old design\n\nBody.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	parts := []string{"plan_create", `"dsgn"`, "plan_getTemplate", "links.plans", "stay editable"}
+	// A new design file is denied, by path relative to cwd or absolute, in
+	// any repository, and from a shell redirection.
+	for _, tool := range []string{"Write", "Edit", "MultiEdit", "NotebookEdit"} {
+		wantDeny(t, CheckWrite(input(tool, repo, map[string]any{"file_path": "docs/superpowers/specs/2026-10-09-design.md", "content": "# D"}), dirs), parts...)
+	}
+	wantDeny(t, CheckWrite(input("Write", "/", map[string]any{"file_path": filepath.Join(repo, "docs/superpowers/specs/nested/new.md")}), dirs), parts...)
+	wantDeny(t, CheckWrite(input("Bash", repo, map[string]any{"command": "cat > docs/superpowers/specs/new-design.md <<'EOF'\n# D\nEOF"}), dirs), parts...)
+	// An existing design stays editable: Edit, Write and an appending shell.
+	wantAllow(t, CheckWrite(input("Edit", repo, map[string]any{"file_path": old, "old_string": "Body.", "new_string": "Better body."}), dirs))
+	wantAllow(t, CheckWrite(input("Write", repo, map[string]any{"file_path": "docs/superpowers/specs/2026-10-01-old-design.md", "content": "# Old design\n"}), dirs))
+	wantAllow(t, CheckWrite(input("Bash", repo, map[string]any{"command": "echo more >> docs/superpowers/specs/2026-10-01-old-design.md"}), dirs))
+	// A directory merely named like it is not the specs directory.
+	wantAllow(t, CheckWrite(input("Write", repo, map[string]any{"file_path": "docs/superpowers/specs-archive/x.md"}), dirs))
 }
 
 func TestWriteGuardBlocksNewDocumentsAndNamesTheCreateTools(t *testing.T) {

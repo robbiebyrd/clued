@@ -910,7 +910,8 @@ file") has to go through mind-palace's templates and CRUD interface. The
 `NotebookEdit` and `Bash` call, works out which directories hold the plans
 and stories of the hook's `cwd` (from `mind-palace.config.yaml`, else
 `docs/plans` and `docs/stories`; `docs/superpowers/plans/` is blocked
-wherever it appears) and answers with a `permissionDecision` of `deny` whose
+wherever it appears, and so is a new file under `docs/superpowers/specs/`)
+and answers with a `permissionDecision` of `deny` whose
 reason names the MCP tool and the CLI command to use instead:
 
 | Call | Decision |
@@ -921,6 +922,7 @@ reason names the MCP tool and the CLI command to use instead:
 | `Edit` of the H1, or of a story's `## Acceptance Criteria` or `## Work Log` | Denied: `plan_setTitle`; `story_setCriterion` / `story_addCriterion` / `story_removeCriterion`; `story_appendWorkLog` |
 | `Edit` elsewhere in the body | Allowed, with context reminding the assistant that `plan_update` keeps progress keys consistent; on a shared project, that the edit reaches the server at the next `mind-palace` command on that document and that `plan_update` sends it now |
 | Anything under `templates/` | Denied: `plan_createTemplate` / `plan_updateTemplate` |
+| `Write`, `Edit` or a `Bash` redirect creating a file under `docs/superpowers/specs/`, wherever it appears | Denied: a design is a plan of type `dsgn` (`drft` while incomplete), created with `plan_create`; its implementation plan links it as `["<id>", "parent"]` in `links.plans`. The designs already there stay editable |
 | An existing file in those directories that is not a document (a README) | Not the guard's business |
 | `Bash` that redirects into, or runs `rm`, `mv`, `cp`, `tee`, `touch`, `sed -i`, `perl -i`, `git rm`, … against, one of those directories without invoking `mind-palace` | Denied: `plan_update`, `plan_setStatus`, `plan_delete` and friends |
 | `Bash` running `git commit` with `closes`, `fixes`, `resolves` or `completes` and the id of a story that is not complete | Denied: finish its steps and criteria, then `story_setStatus complete`, or drop the closing keyword |
@@ -947,15 +949,18 @@ there, never from the server, and says so in its answer to a body edit.
 Read-only tools are never touched, and the guard prints nothing for calls it
 does not concern. `skills/plan-storage` tells Claude the same workflow from
 the other side: fetch a template with `plan_getTemplate`, save with
-`plan_create` or `plan_update`, link a design doc with `plan_addSpec`, and
-read plans back with `plan_get`. Design docs under `docs/superpowers/specs/`
-stay plain files. The `mind-palace` MCP server starts in the project
+`plan_create` or `plan_update`, save a design (a brainstorm's output) as a
+`dsgn` plan that the `impl` plan links as its parent, and read plans back
+with `plan_get`. An `impl` plan must link its design on creation: a parent
+link to a `dsgn` plan, or a file in `links.specs` (`plan_addSpec`) for a
+design kept as a file. The `mind-palace` MCP server starts in the project
 directory, so plans go to that project's `docs/plans`; `check-setup` warns at
 session start when the binary is missing.
 
 This repository uses it on itself: the plans that drove each piece of work
-are under `docs/plans`, the story tracker under `docs/stories`, and the
-original design documents under `docs/superpowers/specs`.
+are under `docs/plans`, the story tracker under `docs/stories`, its designs
+are `dsgn` plans there too, and `docs/superpowers/specs` holds the
+historical design documents written before designs were plans.
 
 ### VSCode side panel
 

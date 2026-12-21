@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/robbiebyrd/clued/mind-palace/events"
@@ -33,6 +34,63 @@ func (s *Service) checkPlanLink(ctx context.Context, selfID string, l model.Link
 		return err
 	}
 	return s.checkPlanSections(plan, l.Sections)
+}
+
+// checkDesignLink applies the kind's DesignLink rule to a document being
+// created: one of the rule's type links the design it executes, as a path in
+// links.specs or as a link of the rule's relation to a plan of the design
+// type. The links were checked to exist before.
+func (s *Service) checkDesignLink(ctx context.Context, fm *model.FrontMatter) error {
+	rule := s.kind.DesignLink
+	if rule == nil || fm.Type != rule.Type || (fm.Links != nil && len(fm.Links.Specs) > 0) {
+		return nil
+	}
+	var seen []string
+	for _, l := range fm.PlanLinks() {
+		if l.Relation != rule.Relation {
+			continue
+		}
+		plan, err := s.other(kind.Plan).Resolve(ctx, l.ID)
+		if err != nil {
+			return err
+		}
+		if plan.FrontMatter.Type == rule.Design {
+			return nil
+		}
+		seen = append(seen, fmt.Sprintf("%s is a %s plan", l.ID, plan.FrontMatter.Type))
+	}
+	problem := s.designLinkProblem()
+	if len(seen) > 0 {
+		problem += " (" + strings.Join(seen, ", ") + ")"
+	}
+	return &Error{Kind: KindValidation, Message: fmt.Sprintf("create: input does not match the %s schema", s.kind.Name), Problems: []string{problem}}
+}
+
+// designLinkProblem states the kind's DesignLink rule as a validation problem.
+func (s *Service) designLinkProblem() string {
+	rule := s.kind.DesignLink
+	return fmt.Sprintf("/frontMatter/links: %s %ss link the design they execute: a file in links.specs, or [\"<id>\", %q] in links.plans naming a %s plan",
+		rule.Type, s.kind.Name, rule.Relation, rule.Design)
+}
+
+// explainDesignLink adds the DesignLink rule to the schema's problems with
+// a document of the rule's type when one of them is about its links, since
+// the schema can only say that a list is missing.
+func (s *Service) explainDesignLink(raw map[string]any, problems []string) []string {
+	rule := s.kind.DesignLink
+	if rule == nil {
+		return problems
+	}
+	fm, _ := raw["frontMatter"].(map[string]any)
+	if typ, _ := fm["type"].(string); typ != rule.Type {
+		return problems
+	}
+	for _, p := range problems {
+		if strings.HasPrefix(p, "/frontMatter/links:") || p == "/frontMatter: missing property 'links'" {
+			return append(problems, s.designLinkProblem())
+		}
+	}
+	return problems
 }
 
 // checkPlanSections verifies every section is a key of the plan's progress map.
