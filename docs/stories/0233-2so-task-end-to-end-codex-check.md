@@ -1,0 +1,64 @@
+---
+id: 0233-2so
+title: End-to-end Codex check
+purpose: One script proves capture, prime, guards, restore and upgrade survival with a real Codex CLI.
+type: task
+status: ready
+priority: "3"
+created: "2026-12-21T14:51:01.790Z"
+updated: "2026-12-21T14:56:45.915Z"
+tags:
+  - codex
+  - verify
+milestone: ""
+due_date: ""
+planned_start: ""
+planned_end: ""
+order: 0
+links:
+  repo:
+    remote: https://github.com/robbiebyrd/clued
+    local: ~/clued
+  specs:
+    - docs/plans/0030-nrn-dsgn-clued-for-codex-and-other-agents-through-open-standards.md
+    - docs/plans/0032-z7t-impl-implement-clued-for-codex-and-other-agents.md
+  plans:
+    - ["0032-z7t", "included", ["8.1"]]
+progress:
+  "1":
+    status: pending
+  "2":
+    status: pending
+  "3":
+    status: pending
+sessions:
+  - 7c25eee7-c342-4b6e-a22a-120c4b07846d
+---
+
+# End-to-end Codex check
+
+## Problem Statement
+
+Unit tests cannot show that Codex really runs the hooks, keeps trusting them across a plugin upgrade, and resumes a restored session.
+
+## Steps
+
+### 1: Write `scripts/verify-codex.sh`
+
+Gated by `CLUED_VERIFY_CODEX=1`, per plan 0032-z7t section 8.1.
+
+### 2: Run once
+
+Record the output in the PR.
+
+### 3: IDE extension
+
+Capture one IDE session; record the result in `docs/codex.md`.
+
+## Acceptance Criteria
+
+- [ ] [MANUAL] `CLUED_VERIFY_CODEX=1 go test ./plugin -run VerifyCodex` passed once against the pinned Codex, output in the PR
+- [ ] [MANUAL] `docs/codex.md` records whether the Codex IDE extension is captured
+- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
+
+## Work Log
