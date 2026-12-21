@@ -1,0 +1,57 @@
+---
+id: 0229-nqn
+title: Setup, status and uninstall for Codex
+purpose: A user turns Codex capture on in one step and is told when Codex hooks stop running.
+type: feat
+status: pending
+priority: "3"
+created: "2026-12-21T14:50:57.369Z"
+updated: "2026-12-21T14:50:57.369Z"
+tags:
+  - codex
+  - setup
+milestone: ""
+due_date: ""
+planned_start: ""
+planned_end: ""
+order: 0
+links:
+  repo:
+    remote: https://github.com/robbiebyrd/clued
+    local: ~/clued
+  specs:
+    - docs/plans/0030-nrn-dsgn-clued-for-codex-and-other-agents-through-open-standards.md
+    - docs/plans/0032-z7t-impl-implement-clued-for-codex-and-other-agents.md
+  plans:
+    - ["0032-z7t", "included", ["6.4"]]
+progress:
+  "1":
+    status: pending
+  "2":
+    status: pending
+sessions:
+  - 7c25eee7-c342-4b6e-a22a-120c4b07846d
+---
+
+# Setup, status and uninstall for Codex
+
+## Problem Statement
+
+Setup, `check-setup`, `session status` and uninstall know nothing about Codex.
+
+## Steps
+
+### 1: Failing tests
+
+Per plan 0032-z7t section 6.4.
+
+### 2: Setup skill
+
+Opt-in, register, offer import, `/hooks` review.
+
+## Acceptance Criteria
+
+- [ ] VERIFY: `cd mind-palace && go test ./plugin ./cli`
+- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
+
+## Work Log
