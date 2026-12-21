@@ -58,10 +58,10 @@ func TestSessionStartRecordsTheBinaryTheDaemonWasStartedFrom(t *testing.T) {
 // home's release directory.
 func waitForReleaseDownloads(t *testing.T, home string) {
 	t.Helper()
-	locks, _ := filepath.Glob(filepath.Join(home, ".claude/plugins/data/clued/bin/releases/*/.lock"))
+	locks, _ := filepath.Glob(filepath.Join(home, ".claude/plugins/data/clued/bin/releases/*/.download.lock"))
 	for i := 0; i < 100 && len(locks) > 0; i++ {
 		time.Sleep(50 * time.Millisecond)
-		locks, _ = filepath.Glob(filepath.Join(home, ".claude/plugins/data/clued/bin/releases/*/.lock"))
+		locks, _ = filepath.Glob(filepath.Join(home, ".claude/plugins/data/clued/bin/releases/*/.download.lock"))
 	}
 	time.Sleep(100 * time.Millisecond)
 }

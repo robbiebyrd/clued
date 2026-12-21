@@ -422,7 +422,21 @@ func TestShimDoesNotRetryAFailedDownloadOnEveryHook(t *testing.T) {
 }
 
 func TestShimConcurrentHooksDownloadOnce(t *testing.T) {
+	testShimConcurrentHooksDownloadOnce(t, newShimEnv(t))
+}
+
+// TestShimConcurrentHooksDownloadOnceWhenMkdirNeverFails runs the hooks with a
+// mkdir that reports success for a directory that already exists, as the
+// mkdir of GitHub's Ubuntu 26.04 runners did for two hooks racing for the
+// same one: the download lock must not depend on it.
+func TestShimConcurrentHooksDownloadOnceWhenMkdirNeverFails(t *testing.T) {
 	e := newShimEnv(t)
+	writeExecutable(t, e.pathDir, "mkdir", "#!/bin/sh\nfor a; do case \"$a\" in -*) ;; *) /bin/mkdir -p \"$a\" ;; esac; done\n")
+	testShimConcurrentHooksDownloadOnce(t, e)
+}
+
+func testShimConcurrentHooksDownloadOnce(t *testing.T, e shimEnv) {
+	t.Helper()
 	rel := pinnedRelease(t, "release")
 	e.releaseURL = rel.url
 	var wg sync.WaitGroup
@@ -431,9 +445,7 @@ func TestShimConcurrentHooksDownloadOnce(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			env := []string{"HOME=" + e.home, "PATH=" + e.pathDir + ":/usr/bin:/bin", "GOCACHE=" + goCache(t), "GOFLAGS=-mod=mod", "GOTOOLCHAIN=local", "TMPDIR=" + os.TempDir(), "CLUED_RELEASE_URL=" + e.releaseURL,
-				"SHELLOPTS=xtrace", `PS4=+ ${EPOCHREALTIME} ${BASHPID} ${LINENO}: `}
-			results[i] = runScript(t, filepath.Join(repoRoot(t), "scripts/clued"), "", env, "n", fmt.Sprint(i))
+			results[i] = e.run(t, "", "n", fmt.Sprint(i))
 		}(i)
 	}
 	wg.Wait()
@@ -448,7 +460,7 @@ func TestShimConcurrentHooksDownloadOnce(t *testing.T) {
 			t.Logf("run %d stderr:\n%s", i, r.stderr)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(e.releaseBinary(pluginVersion(t))), ".lock")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(filepath.Dir(e.releaseBinary(pluginVersion(t))), ".download.lock")); !os.IsNotExist(err) {
 		t.Errorf("the lock should be released, stat err = %v", err)
 	}
 }
