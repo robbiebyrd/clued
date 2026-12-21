@@ -733,6 +733,16 @@ func sessionAgent(t *testing.T, s session.Store) {
 	if hasKey(ok(s.FindSessions(ctx, session.SessionQuery{AccountID: "acc", Agents: []string{"claude-code"}}))[1], "agent") {
 		t.Errorf("find projects an agent key for a session without one")
 	}
+
+	// A later hook event upserts the session without an agent: the stored one
+	// stays.
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: "cx", AccountID: "acc", LastSeen: t0.Add(5 * time.Hour)}))
+	eq(t, "a re-upsert without an agent keeps it", ok(s.GetSession(ctx, "acc", "cx"))["agent"], "codex")
+	eq(t, "and the filter still finds it", find("codex"), []string{"cx"})
+
+	// An empty name is not an agent: it matches nothing, not the sessions
+	// without one.
+	eq(t, "an empty agent name matches nothing", find(""), []string{})
 }
 
 func findSessionsInvalidRegex(t *testing.T, s session.Store) {

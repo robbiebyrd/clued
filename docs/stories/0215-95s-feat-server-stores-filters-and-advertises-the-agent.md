@@ -3,10 +3,11 @@ id: 0215-95s
 title: Server stores, filters and advertises the agent
 purpose: A clued server keeps the agent of each session and clients can tell whether it does.
 type: feat
-status: ready
+status: in_progress
 priority: "3"
 created: "2026-12-21T14:50:39.562Z"
-updated: "2026-12-21T14:56:17.130Z"
+updated: "2026-12-21T15:52:43.063Z"
+started: "2026-12-21T15:44:46.780Z"
 tags:
   - server
   - agents
@@ -26,9 +27,9 @@ links:
     - ["0032-z7t", "included", ["3.2"]]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
@@ -51,8 +52,10 @@ Remote conformance, `Capabilities`, `ErrNoAgentSupport` on 404.
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test -race ./server/... ./session/...`
-- [ ] [MANUAL] PROTOCOL.md documents `agent`, the `agents` filter and the capabilities route
-- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
+- [x] VERIFY: `cd mind-palace && go test -race ./server/... ./session/...`
+- [x] [MANUAL] PROTOCOL.md documents `agent`, the `agents` filter and the capabilities route
+- [x] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 
 ## Work Log
+
+### 2026-12-21T15:52:43.062Z - GET /api/v1/session/capabilities, remotesession.Capabilities and ErrNoAgentSupport (404), conformance (re-upsert keeps agent; empty agent matches nothing) over mem, mongo and remote; PROTOCOL.md updated.

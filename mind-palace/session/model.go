@@ -147,3 +147,12 @@ func (s Session) AgentName() string {
 	}
 	return s.Agent
 }
+
+// Capabilities is what a clued server's session API advertises at
+// GET /api/v1/session/capabilities. A server that predates the route answers
+// 404; clients treat that as "no agent support".
+type Capabilities struct {
+	// Agent is true when the server stores the session's agent and filters
+	// find sessions by it.
+	Agent bool `json:"agent"`
+}

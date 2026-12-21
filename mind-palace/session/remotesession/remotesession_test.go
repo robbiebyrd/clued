@@ -668,3 +668,64 @@ func TestIDsAreEscapedInPaths(t *testing.T) {
 		t.Errorf("an id with a slash was accepted")
 	}
 }
+
+func TestCapabilitiesOfAServerThatKnowsTheAgent(t *testing.T) {
+	s := newServer(t, false, sessionapi.Options{})
+	c, err := remote.New(session.Config{ServerURL: s.srv.URL, ServerToken: tokenPrefix + "acc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := remotesession.Capabilities(ctx, c)
+	if err != nil || !got.Agent {
+		t.Fatalf("Capabilities = %+v, %v; want agent true", got, err)
+	}
+	// The store method is the same call.
+	got, err = s.client(t, "acc").(*remotesession.Store).Capabilities(ctx)
+	if err != nil || !got.Agent {
+		t.Fatalf("Store.Capabilities = %+v, %v; want agent true", got, err)
+	}
+}
+
+func TestCapabilitiesOfAnOldServerIsErrNoAgentSupport(t *testing.T) {
+	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(old.Close)
+	c, err := remote.New(session.Config{ServerURL: old.URL, ServerToken: "t"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remotesession.New(c).(*remotesession.Store).Capabilities(ctx); !errors.Is(err, remotesession.ErrNoAgentSupport) {
+		t.Fatalf("err = %v, want ErrNoAgentSupport", err)
+	}
+}
+
+func TestCapabilitiesOtherErrorsPassThrough(t *testing.T) {
+	s := newServer(t, false, sessionapi.Options{})
+	c, err := remote.New(session.Config{ServerURL: s.srv.URL, ServerToken: "bogus"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = remotesession.New(c).(*remotesession.Store).Capabilities(ctx)
+	if !errors.Is(err, remote.ErrUnauthorized) || errors.Is(err, remotesession.ErrNoAgentSupport) {
+		t.Fatalf("err = %v, want ErrUnauthorized and not ErrNoAgentSupport", err)
+	}
+}
+
+func TestCapabilitiesOfAnOldServerWithTheNotFoundEnvelope(t *testing.T) {
+	// A server whose mux lacks the route answers the fallback's envelope.
+	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"ok":false,"error":{"kind":"not_found","message":"no route"}}`))
+	}))
+	t.Cleanup(old.Close)
+	c, err := remote.New(session.Config{ServerURL: old.URL, ServerToken: "t"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remotesession.Capabilities(ctx, c); !errors.Is(err, remotesession.ErrNoAgentSupport) {
+		t.Fatalf("err = %v, want ErrNoAgentSupport", err)
+	}
+}
