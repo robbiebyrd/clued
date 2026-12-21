@@ -697,8 +697,12 @@ func (s *Store) FindSessions(_ context.Context, q session.SessionQuery) ([]sessi
 	}
 	out := []session.Doc{}
 	for _, d := range page(found, 0, limit) {
-		out = append(out, project(d, "session_id", "project_path", "git_origin", "project_slug", "cwd", "model", "live_state", "live_state_at", "live_state_reason",
-			"title", "title_kind", "slug", "permission_mode", "pr_link", "worktree", "entrypoint", "claude_version", "started_at", "last_seen"))
+		p := project(d, "session_id", "project_path", "git_origin", "git_branch", "project_slug", "cwd", "model", "live_state", "live_state_at", "live_state_reason",
+			"title", "title_kind", "slug", "permission_mode", "pr_link", "worktree", "entrypoint", "claude_version", "started_at", "last_seen")
+		if hostname, ok := d.Map("host")["hostname"]; ok {
+			p["host"] = session.Doc{"hostname": hostname}
+		}
+		out = append(out, p)
 	}
 	return out, nil
 }
@@ -964,7 +968,7 @@ func (s *Store) FileEvents(_ context.Context, q session.FileQuery) ([]session.Do
 	sort.SliceStable(found, func(i, j int) bool { return timeOf(found[i], "created_at").After(timeOf(found[j], "created_at")) })
 	out := []session.Doc{}
 	for _, d := range page(found, 0, q.Limit) {
-		p := project(d, "session_id", "hook_event_name", "tool_name", "tool_use_id", "created_at")
+		p := project(d, "session_id", "agent_id", "agent_type", "hook_event_name", "tool_name", "tool_use_id", "created_at")
 		if path, ok := d.ToolInput().String("file_path"); ok {
 			p["tool_input"] = session.Doc{"file_path": path}
 		}

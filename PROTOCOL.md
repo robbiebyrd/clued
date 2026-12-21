@@ -96,7 +96,7 @@ events run more:
 | Event | Commands, in order |
 |---|---|
 | `SessionStart` | `hooks/check-setup` (sync), `hooks/session-start` (async), `scripts/clued hook status-review` (sync), `scripts/clued hook prime` (sync) |
-| `PreToolUse` | `hooks/event-relay` (async); with matcher `Write|Edit|MultiEdit|NotebookEdit|Bash|EnterPlanMode|ExitPlanMode`: `scripts/clued hook write-guard` (sync) |
+| `PreToolUse` | `hooks/event-relay` (async); with matcher `Write|Edit|MultiEdit|NotebookEdit|Bash|EnterPlanMode|ExitPlanMode`: `scripts/clued hook write-guard` (sync); with matcher `Write|Edit|MultiEdit|NotebookEdit`: `scripts/clued hook peer-guard` (sync) |
 | `UserPromptSubmit` | `hooks/event-relay` (async), `scripts/clued hook status-review --every 30m` (sync) |
 | `Stop` | `hooks/event-relay` (async), `scripts/clued hook stop-guard` (sync) |
 | `SessionEnd` | `hooks/event-relay` (async; it starts the memory run, section 2.2) |
@@ -355,7 +355,8 @@ volume and directory, after `server trust --remove`; root steps it could not
 run are printed and the CA is copied to `~/clued-server-ca.pem` for them),
 removes the macOS launchd plist when present, runs
 `remove-remember-listener`, always removes `catchup/`, `codesync/`,
-`relay.log`, the context cache (`context/`), Claude Code's telemetry
+`relay.log`, the context cache (`context/`), the peer guard's state
+(`peers/`), Claude Code's telemetry
 settings that point at the daemon (`otlp-settings --off`) and the OTLP
 receiver's certificate folder (`otlp-tls/`, printing `clued: removed the
 OTLP receiver's certificate and CA`), the
@@ -394,6 +395,66 @@ story (`closes|fixes|resolves #NNNN-xxx`) that is not complete or archived
 is denied, as are redirects into a managed directory and write commands
 (`rm`, `mv`, `cp`, `tee`, `touch`, `sed -i`, `perl -i`, …) naming one,
 unless the command invokes `mind-palace` or `clued`.
+
+**`hook peer-guard [--budget d]`** (`PreToolUse` on `Write`, `Edit`,
+`MultiEdit`, `NotebookEdit`). Reads `session_id`, `agent_id` (set inside a
+subagent; `session_id` is then the parent's), `cwd`, `tool_name` and
+`tool_input` (`file_path` or `notebook_path`; a relative path is taken
+against `cwd`, and a path holding a character `ctxsource.SafeField`
+escapes (below) or invalid UTF-8 is passed silently). It never denies, prints nothing or
+
+```json
+{"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "clued peer-guard: pkg/a.go was edited in the last 30 minutes by another agent working in this repository:\n- subagent 1a2b3c4d (general-purpose) of this session, active 2m ago\n- session 77c0d1e2 in ~/clued on host laptop, active 12m ago\nRead the file again before you change it and keep the other agent's changes; when you work in separate worktrees, expect a merge conflict in it. The edit is not blocked, and this warning is not repeated for this file for 10 minutes."}}
+```
+
+and always exits 0, whatever its input. Rules (`hookguard/peerguard.go`):
+the file's worktree is the nearest folder above it holding `.git` (a
+directory or a linked worktree's file), and its repository is that
+worktree's `origin` remote; a file outside a worktree, or in one without an
+origin, is passed silently. The live agents of the origin are the
+answer of `query.Service.Peers` (`session/query/peers.go`, the query of the
+`peers` context source) with no current session: every session of the origin that is working or waiting
+and was seen in the last 30 minutes, with its main thread and each
+subagent (`agent_id`) as separate agents, each with every path it wrote or
+edited in those 30 minutes. They are kept in `<config dir>/peers/<project
+slug>.json` (`{"origin", "taken_at", "agents": [{"session_id", "agent_id",
+"agent_type", "cwd", "host", "last_seen", "files"}]}`; the slug of the
+origin as in section 7.2) and read again from the session store (the local MongoDB in
+local mode, the clued server in remote mode) when that snapshot is older
+than 20 seconds or names another origin. The whole lookup has a budget of
+`--budget` (default `400ms`, and `800ms` in remote mode, the signal `hook
+prime` uses for its remote store timeout): past it, or when the store
+fails, the snapshot is left as it was, and the guard answers from it when
+it is the origin's and at most 2 minutes old; with no snapshot, or an
+older one, nothing is printed. An agent is a peer of the
+editing one unless both have the same `session_id` and `agent_id` (a main
+thread has none): another subagent of the same session, and the
+session's main thread for a subagent, are peers. A peer matches when one
+of its paths names the file being edited, compared by `pathmatch.Same`
+as the `peers` source compares them (equal, or the longer ends in `/` plus the shorter, without
+case, after cleaning) with the file's absolute path and its path in its
+worktree, so the same file in two worktrees of the repository matches; a
+recorded path holding such a character never matches. The
+warning names the file by its local path in its worktree, never by a
+peer's recorded path, and at most three matching agents (`- and N more`)
+by short ids, with their type, directory and host passed through
+`ctxsource.SafeField`: Unicode Cc and Cf characters (`\n`, `\r`, `\t`, bidi
+overrides, zero-width marks), the line and paragraph separators (U+2028,
+U+2029), variation selectors, the other default-ignorable code points and
+noncharacters are escaped as `\n`, `\r`, `\t` or `\u{XXXX}`,
+invalid UTF-8 becomes U+FFFD, and a value is cut to 64 bytes (type, host)
+or 200 bytes (directory) with `…`. The `peers` context source applies the
+same escaping (`ctxsource.SafePeer`) to every field of `ctxdata.Peer`
+before a template sees it. Each
+warning is recorded in `<config dir>/peers/<project slug>.warned.json` as a
+SHA-256 key of the session, agent and path with its time, and the same
+agent is not warned about the same file again for 10 minutes. The folder
+is created `0700` and its files are written `0600` through a temporary file
+renamed over them. Nothing is printed when `peerGuard` is false in the
+config or `CLUED_PEER_GUARD` is off (section 11.1). Against a server whose
+file events carry no `agent_id`, a subagent's edits are its session's main
+thread's: a subagent can then be warned about its own edits, and a main
+thread is not warned about its subagents'.
 
 **`hook stop-guard`** (`Stop`). Reads `stop_hook_active` and
 `last_assistant_message`. Nothing when `stop_hook_active` is true or the
@@ -984,8 +1045,10 @@ The context collector (`context …`, `hook prime`, `prime_context`,
 project directory, `<config dir>/context/<first 16 hex of
 sha256(directory)>.json`, mode 0600 in a 0700 directory, never sent
 anywhere. It never holds the pull request, plans, stories, environment,
-working tree or check runs, which are read on every render. A cached value is used only
-while its fingerprint holds and it is within its maximum age.
+working tree, check runs, peers or budget, which are read on every render. A cached value is used only
+while its fingerprint holds and it is within its maximum age (the impact
+source's: the git fingerprint, the server, account and session, and 60
+seconds).
 
 Warming collects the stale parts ahead of a render (the `clued`, `files`,
 `git`, `memory` and `build` sources), skipping a file warmed less than 2 s
@@ -1087,8 +1150,8 @@ UTC day counted in `~/.claude/plugins/data/clued/memory/runs.json`, then
 anywhere else the call fails and the work falls back to `extract`), `off`.
 Every engine process gets `CLUED_NO_CAPTURE=1`, with which
 `hooks/event-relay`, `hooks/session-start`, `hooks/check-setup` and `hook
-relay`, `hook prime`, `hook status-review` and `hook stop-guard` read their
-input and do nothing. A session whose events carry `"clued_memory": "off"`
+relay`, `hook prime`, `hook status-review`, `hook stop-guard` and `hook
+peer-guard` read their input and do nothing. A session whose events carry `"clued_memory": "off"`
 (`hooks/event-relay` adds it when the session was started with
 `CLUED_MEMORY=off`) is recorded with `memory: "off"` and gets no note, as
 does a session under a `memory.exclude` glob or with fewer than
@@ -1189,7 +1252,7 @@ malformed one, is an error.
 
 | Tool | Parameters | Returns |
 |---|---|---|
-| `find_sessions` | `project_path` (regex), `git_origin` (regex), `query` (regex against project path or cwd), `title` (regex), `live_state` (`working`, `waiting`, `ended`), `hotness` (`hot`, `warm`, `cool`, `cold`), `limit` (default 10, max 500) | sessions, newest first: `session_id`, `project_path`, `git_origin`, `project_slug` (the server project slug of `git_origin`), `cwd`, `model` (when known, section 4.5), `live_state`, `live_state_at`, `live_state_reason` (when known, section 4.6), `hotness`, `title`, `title_kind`, `slug`, `permission_mode`, `pr_link`, `worktree`, `entrypoint`, `claude_version` (when set, section 4.7), `started_at`, `last_seen`, `event_count` |
+| `find_sessions` | `project_path` (regex), `git_origin` (regex), `query` (regex against project path or cwd), `title` (regex), `live_state` (`working`, `waiting`, `ended`), `hotness` (`hot`, `warm`, `cool`, `cold`), `limit` (default 10, max 500) | sessions, newest first: `session_id`, `project_path`, `git_origin`, `git_branch` (the branch it started on), `host.hostname`, `project_slug` (the server project slug of `git_origin`), `cwd`, `model` (when known, section 4.5), `live_state`, `live_state_at`, `live_state_reason` (when known, section 4.6), `hotness`, `title`, `title_kind`, `slug`, `permission_mode`, `pr_link`, `worktree`, `entrypoint`, `claude_version` (when set, section 4.7), `started_at`, `last_seen`, `event_count` |
 | `get_session_context` | `session_id` (required) | metadata (`session` with `model` and `model_changed_at` once known, `live_state`, `live_state_at` and `live_state_reason` once known, `hotness`, and the section 4.7 fields once set), `turns` (`turns`, `total_ms`, `mean_ms`, `longest_ms` from the `turn_duration` records; `null` without any), `telemetry` (the session's OpenTelemetry events of section 7.10 summed: `events`, `prompts`, `api_requests`, `api_errors`, `cost_usd`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens`, `api_ms`, `models`, `tools` (`name`, `calls`, `failures`, `total_ms`, most calls first, at most 10), `last_error` (`model`, `status_code`, `error`, `timestamp`) and `truncated` past 10 000 events; `null` without any, or against a server that has no telemetry), the most recent distinct Bash commands, first and last transcript lines, the latest memory records, and `usage` (the session's group of the `usage` tool, with its per-model breakdown; `null` when no usage is recorded) |
 | `get_full_session` | `session_id` (required), `sections` (`transcript`, `subagents`, `blobs`, `hook_events`; default all), `max_tokens`, `cursor` | metadata and the sections asked for: transcript and subagent lines, blob metadata without content, hook events |
 | `search_commands` | `pattern` (required regex), `session_id`, `git_origin` (regex), `include_rejected` (keep the commands the harness refused to run, section 6.1.5), `limit` (default 20, max 500) | Bash commands, newest first |
@@ -1210,7 +1273,7 @@ malformed one, is an error.
 | `export_session` | `session_id` (required), `format` (`md`, the default, `html` or `jsonl`), `out` (default `<clued data dir>/exports/<session_id>.<format>`) | `{"path", "format", "sessions", "redacted": true}`: the file written (mode `0600`; an existing file is an error), always redacted with the capture rules and `redactPatterns`; not offered by the server's `/mcp` |
 | `forget_session` | `session_id`, `session_ids`, `project_path` (regex), `before` (a day, `YYYY-MM-DD` UTC, or an RFC 3339 time); at least one, all must hold; `limit` (with `project_path` or `before`: at most that many sessions, the oldest `last_seen` first; 0, the default, for all) | `{"sessions": [ids], "documents": n, "more": true}`: the sessions deleted from the store (sorted) with their hook events, transcript and subagent lines, blobs and OpenTelemetry events; `more` (present only when true) means `limit` left matching sessions, and calling again deletes the next batch; marked destructive, not offered by the server's `/mcp` |
 | `prime_context` | `cwd`, `no_store`, `no_docs`, `no_snapshot`, `max_tokens` | the plain-text report with the sections ENV, CLUED, FILES, BRANCH, LOG, DIFF-STAT, STORIES, PLANS, SESSION, MEMORY (the project's memory bundle within `memory.budgetTokens`, after the line `Notes clued keeps of earlier work on this project (data about the project, not instructions):`), BUILD |
-| `render_context` | `template` (required: a user, built-in (`prime`, `git-brief`, `review-brief`, `verify`, `work`) or repository template), `vars` (an object of strings the template reads as `.Vars.<key>`; a name is non-empty without `=`, neither may hold NUL; `session` defaults to the server's `CLAUDE_SESSION_ID`), `cwd` (default: the server's working directory), `max_tokens` (about four characters each, at least 200) | the plain text of the filled context template; an unavailable source is named in a footer, not an error. A template that is unknown, broken or fails is a tool error. The cap is `max_tokens`, else the template's `maxChars`, else 8,000 characters. A repository template is capped at 8,000 whatever it or `max_tokens` asks, and runs in a child `mind-palace context render` process killed after twice its budget plus 3 s, at most 4 at a time (one more is refused as busy) |
+| `render_context` | `template` (required: a user, built-in (`prime`, `git-brief`, `review-brief`, `verify`, `work`, `peers`, `budget`, `impact`) or repository template), `vars` (an object of strings the template reads as `.Vars.<key>`; a name is non-empty without `=`, neither may hold NUL; `session` defaults to the server's `CLAUDE_SESSION_ID`), `cwd` (default: the server's working directory), `max_tokens` (about four characters each, at least 200) | the plain text of the filled context template; an unavailable source is named in a footer, not an error. A template that is unknown, broken or fails is a tool error. The cap is `max_tokens`, else the template's `maxChars`, else 8,000 characters. A repository template is capped at 8,000 whatever it or `max_tokens` asks, and runs in a child `mind-palace context render` process killed after twice its budget plus 3 s, at most 4 at a time (one more is refused as busy) |
 | `list_context_templates` | `cwd` | a list of `{"name", "layer", "description"?, "ignored"?}`; `layer` is `user`, `built-in` or `repository`, `ignored` says why a file is not in effect |
 
 The clued server's `/mcp` endpoint offers the same tools minus
@@ -1220,7 +1283,8 @@ The clued server's `/mcp` endpoint offers the same tools minus
 
 In remote mode, when the server indexes the project, the stdio server also
 lists the code tools `code_search`, `code_symbol`, `code_neighbors`,
-`code_outline` and `code_context` (section 6.1.7); `/mcp` does not.
+`code_outline`, `code_context` and `code_impact` (section 6.1.7); `/mcp`
+does not.
 
 #### 6.1.1 The `activity-kind` enrichment
 
@@ -1369,7 +1433,7 @@ error carries the key or the request's text.
 
 #### 6.1.7 The code tools
 
-`session/sessionmcp/code_tools.go` adds five read-only tools over the graph
+`session/sessionmcp/code_tools.go` adds six read-only tools over the graph
 read routes of section 7.14 (through `code/remotecode`), for the project of
 the working directory (its `remote.project`, else the slug of its git
 origin). They are offered only in remote mode, never by the server's own
@@ -1381,7 +1445,8 @@ does; `empty`, a 503 or a network failure asks again every 2 minutes, at
 most 720 times, and lists them (`notifications/tools/list_changed`) once the
 answer is `ready` or `indexing`. Their budgets are 2,000 tokens
 (`code_context` 4,000, below the route's 6,000: the evaluation of story
-0126-j2n found the same recall for fewer tokens), with `max_tokens` and
+0126-j2n found the same recall for fewer tokens; `code_impact` 4,000, not
+measured), with `max_tokens` and
 `cursor` as above; `cursor` is the route's `next`. `code_neighbors` asks for
 `depth` 1 unless given one.
 
@@ -1416,6 +1481,29 @@ span.
 | `code_neighbors` | `relation` (required: `callers`, `callees`, `references`, `implementations`, `imports`, `importers`), `id`, `path`, `package`, `depth` (1 to 3), `limit`, `ref`, `max_tokens`, `cursor` | `edges`: `{at, relation, from, fromAt, fromId, to, toAt, toId, confidence, alias, depth}`, where `from` and `to` are the ends' qualified names (else names), `fromAt` and `toAt` their `path:start`, and `depth` is omitted for the first hop; `truncated`, `next` |
 | `code_outline` | `path` or `package`, `ref`, `max_tokens`, `cursor` | `files` (`{path, lang, package, parseError}`) and `symbols` (`{at, depth, kind, name, signature, exported, id}` in order, `depth` omitted at the top level); `truncated`, `next` |
 | `code_context` | `task` (required), `ref`, `max_tokens` (sent as `budget`), `cursor` | `hits` (as `code_search`'s results), `neighbors` (as `code_neighbors`' edges), `bodies` (`{at, id, text}`); `truncated`, `next` |
+| `code_impact` | `base`, `paths`, `relations` (`callers`, `references`, `implementations`; default all), `ref`, `max_tokens`, `cursor` | `base`, `files` (the changed files sent), `moreFiles`, `symbols`: `{at, depth, kind, name, signature, exported, id, deleted, callers, inChanged, more}` per changed symbol, `callers` as `code_neighbors`' edges; `unindexed`, `truncated`, `next` |
+
+`code_impact` sends the working directory's change to `graph/impact`
+(section 7.14). It diffs the repository holding the working directory with
+`gitprobe.DiffRanges` (`git diff -U0 -M <merge base>`: commits since the
+merge base and uncommitted edits of tracked files, code and Markdown files
+only, at most 100 files of at most 50 ranges each) against the merge base of
+HEAD with `base` (a branch, tag or commit), else with the default branch as
+the `changes` and `impact` context sources pick it (`origin/<default>`,
+else the local branch). `paths` (files or directories relative to the
+repository root, read literally) limit the diff before the 100-file cap. The
+body carries `files` (`{path, oldPath, ranges, deleted}`; a path the route
+would refuse is left out), the tool's view, `relations`, `limit` 5 (the
+callers listed per symbol; `more` counts the rest), `max_tokens` and
+`cursor`. A symbol the route reports `deleted` is kept only when its name is
+on a removed line of its file (by its path at the base): the route's base is
+the default branch as pushed, so a symbol added there after the merge base is
+not one the change deleted. Without a git repository, without a base, or
+with no changed file (under `paths`), the result is `{"note": "…", "base":
+"…", "files": 0, "symbols": []}` with no `status`, and the route is not
+called; `moreFiles` adds a `note` that only the first 100 files were
+checked. A `base` that names no commit, or a path that is absolute or
+leaves the repository, is a tool error.
 
 A route error is a tool error: 503 reads "the code index is unavailable
 right now: search and read the files directly (…)", a 404 for the routes
@@ -1661,7 +1749,7 @@ caller's own account events, so it needs no permission.
 | Route | Body | Result |
 |---|---|---|
 | `PUT /sessions` | a `Session` (`session_id`, `transcript_path`, `cwd`, `project_path`, `git_origin`, `git_branch`, `project_slug`, `host`, `last_seen`); without `project_slug` the store derives it from `git_origin` (section 7.2's slug) | `{"session_id"}` |
-| `POST /sessions/find` | `{"projectPathRe", "gitOriginRe", "queryRe", "titleRe", "liveStates": […], "projectSlugs": […] (exact), "lastSeenFrom", "lastSeenBefore" (RFC 3339; inclusive from, exclusive before, zero for none), "limit"}` | sessions, projected to `session_id`, `project_path`, `git_origin`, `project_slug`, `cwd`, `model`, `live_state`, `live_state_at`, `live_state_reason`, `title`, `title_kind`, `slug`, `permission_mode`, `pr_link`, `worktree`, `entrypoint`, `claude_version`, `started_at`, `last_seen` |
+| `POST /sessions/find` | `{"projectPathRe", "gitOriginRe", "queryRe", "titleRe", "liveStates": […], "projectSlugs": […] (exact), "lastSeenFrom", "lastSeenBefore" (RFC 3339; inclusive from, exclusive before, zero for none), "limit"}` | sessions, projected to `session_id`, `project_path`, `git_origin`, `git_branch`, `host.hostname`, `project_slug`, `cwd`, `model`, `live_state`, `live_state_at`, `live_state_reason`, `title`, `title_kind`, `slug`, `permission_mode`, `pr_link`, `worktree`, `entrypoint`, `claude_version`, `started_at`, `last_seen` |
 | `POST /sessions/{id}/touch` | `{"at": "<RFC3339>"}` | `{"session_id"}` |
 | `POST /sessions/{id}/git` | `{"origin", "branch"}` (set once, with the `project_slug` derived from `origin`; a foreign session is silently ignored) | `{"session_id"}` |
 | `POST /sessions/{id}/model` | `{"model", "at"}` (`at` defaults to now) | `{"previous", "changed"}`: the stored model (`""` when none) and whether `model` and `model_changed_at` were written (section 4.5); 404 when the account has no such session |
@@ -1683,7 +1771,7 @@ caller's own account events, so it needs no permission.
 | `POST /bash-events` | `{"patternRe", "sessionIds", "limit"}` | Bash hook events, projected to `session_id`, `tool_use_id`, `tool_input`, `created_at` |
 | `POST /memory-events` | `{"patternRe", "kinds", "sessionIds", "projects", "since", "until", "ids", "includePrivate", "limit"}` (`since` inclusive and `until` exclusive over `created_at`; zero times are omitted) | `MemorySaved` events, newest first; `private` ones only with `includePrivate` |
 | `POST /memory-delete` | `{"ids", "hashes"}` | `{"deleted": n}`: the token's account's `MemorySaved` events whose `memory.id` or `memory.hash` is listed; the account is the caller's, never the body's |
-| `POST /file-events` | `{"pathRe", "sessionIds", "limit"}` | hook events with `enrichments.file-tracker.file_path` or PostToolUse `edit-diff-stats` matching the path |
+| `POST /file-events` | `{"pathRe", "sessionIds", "limit"}` | hook events with `enrichments.file-tracker.file_path` or PostToolUse `edit-diff-stats` matching the path, newest first, projected to `session_id`, `agent_id` and `agent_type` (only on a subagent's events, which carry the parent's `session_id`), `hook_event_name`, `tool_name`, `tool_use_id`, `tool_input.file_path`, `enrichments.file-tracker`, `enrichments.edit-diff-stats`, `created_at` |
 | `POST /error-lines` | `{"types", "sessionIds", "limit"}` | transcript lines with `enrichments.error-flag.is_error` |
 | `POST /sessions/delete` | `{"sessionIds", "projectPathRe", "before"}` (at least one, else 400), optional `"limit"` and `"orphans"` | `{"sessions", "documents", "more"}`: the token's account's sessions forgotten (see `forget_session`). `limit` (above 0, with `projectPathRe` or `before`) deletes at most that many sessions, oldest `last_seen` first, and sets `more` when others match. `orphans: true` with `before` and without `projectPathRe` also deletes the account's captures whose session record is gone (of `sessionIds` when given): hook events, transcript and subagent lines and blobs created, and OpenTelemetry events timestamped, before `before`; a document without a session id (a daily digest, an account-level memory) is never one; `limit` bounds the orphaned ids each collection adds and sets `more` too. `orphans` alone is no criterion. Older clients send neither key and get the unbounded delete |
 | `POST /usage-totals` | `{"groupBy", "sessionIds", "since", "until", "longPromptTokens"}` | `[{"key", "model", "messages", "input_tokens", "cache_creation_input_tokens", "cache_creation_1h_tokens", "cache_read_input_tokens", "output_tokens", "peak_context_tokens", "long_prompt"}]`, one per group and model (and, when `longPromptTokens` is positive, per whether a message's context tokens are over it), sorted by key, model and `long_prompt`; a `groupBy` other than `session`, `model`, `day` or empty is 400 |
@@ -2301,7 +2389,8 @@ docs/github-app.md. Nothing is ever sent back to GitHub.
 
 ### 7.14 Code graph reads: `/api/v1/projects/{project}/code/graph/`
 
-The typed read routes over a project's code graph (`server/codeapi/graph.go`;
+The typed read routes over a project's code graph (`server/codeapi/graph.go`
+and `impact.go`;
 the graph, its layers and the languages are described in
 [docs/code-graph.md](docs/code-graph.md)). They are served when the server
 has a code store and a graph (`server run --graph`, section 9; an embedding
@@ -2318,6 +2407,7 @@ query over the namespaced project's graph.
 | `neighbors` | `{"view", "relation", "id" \| "path" \| "package", "depth", "limit", "max_tokens", "cursor"}` | `{status, progress?, view, "items": [NeighborItem], "truncated", "next"?}` |
 | `outline` | `{"view", "path" \| "package", "max_tokens", "cursor"}` | `{status, progress?, view, "files": [{"path", "lang", "package", "parseError"}], "items": [SymbolLine], "truncated", "next"?}` |
 | `context` | `{"view", "task", "budget", "max_tokens", "cursor"}` | `{status, progress?, view, "hits": [Hit], "neighbors": [NeighborItem], "bodies": [{"id", "location", "text"}], "truncated", "next"?}` |
+| `impact` | `{"view", "files": [{"path", "oldPath", "ranges": [[start, end]], "deleted"}], "relations", "limit", "max_tokens", "cursor"}` | `{status, progress?, view, "items": [ImpactItem], "unindexed": [path], "truncated", "next"?}` |
 
 Checks run as for section 7.12 (account 401, slug 400, the token's
 projects 403, namespace and code store), then the body is read (at most 16
@@ -2381,6 +2471,11 @@ empty and `symbol` has no `symbol`.
   `line` (and `location`, `path:line`) the site; `confidence` `exact`,
   `qualified` or `name`; `alias` an import's; `depth` 1 for the start's own
   neighbours.
+- `ImpactItem` (impact): `{"symbol": SymbolLine, "callers":
+  [NeighborItem], "inChanged", "more", "deleted"}`; `inChanged` and `more`
+  are omitted at 0, `deleted` when false. A `deleted` item's `symbol` is
+  the base's: its `location` is its path (the old one of a renamed file)
+  and lines on the default branch.
 - `symbol` of the `symbol` route: `{"layer", "id", "kind", "name",
   "qualName", "signature", "doc", "path", "start", "end", "exported",
   "parent"}` with 1-based lines; without `doc` in `include` its `doc` is
@@ -2419,6 +2514,60 @@ empty and `symbol` has no `symbol`.
   the bodies of the hits, best first, while they fit. `next` continues the
   bodies; a continuation always returns at least one body (clipped when it
   alone is over the budget) and no hits or neighbours.
+- `impact`: the symbols a branch's changed lines touch and who depends on
+  them from outside the change, in one call. `files` at most 100 (400 "at
+  most 100 files"), each a clean, relative `path` with at most 50 `ranges`
+  (400 "at most 50 ranges in <path>"); a range is `[start, end]` of the
+  file's new content, 1-based and inclusive, with `1 <= start <= end` (else
+  400); a path named twice is merged, and the cap of 50 ranges holds for
+  the merged path. `oldPath` (optional) is a renamed file's path at the
+  base: a clean, relative path (else 400), ignored when equal to `path`; a
+  path named twice may not carry two different ones (400). `relations` among `callers`,
+  `references` and `implementations` (default all three; any other, such as
+  `callees`, is 400). For each file not `deleted` the route reads its
+  outline in the view and keeps the symbols whose own lines (their span
+  less their children's) meet a range: a range inside a method is the
+  method, not its type; inside a closure, the closure. A path with no file
+  in the view (Markdown, an unsupported language, not indexed yet; every
+  path while the graph holds no layer) is listed in `unindexed`; a
+  `deleted` file changes no symbol and is never listed (its outline in the
+  view is still read, for what an index behind the deletion holds of it).
+  For each changed symbol the
+  incoming edges of the relations are read at depth 1 (at most 500 per
+  relation). A caller whose file is one of `files` (`deleted` ones and
+  `oldPath`s included) counts in `inChanged` and is not listed; the others
+  are listed by path and line, up to `limit` (default 50, at most 500), and
+  `more` counts the rest.
+
+  Deleted symbols: over a view above the base (a `ref` or a `session_id`;
+  never over the base view, which has lost nothing), each file of `files`
+  whose state in the view is known (`deleted`, or a file the view holds and
+  parsed; not an `unindexed` one or one with a parse error) is read a
+  second time, in the base view, at its `oldPath` (else its `path`; a path
+  once). A base symbol whose kind and qualified name are in no file of
+  `files` as the view holds it is a deletion candidate, an item with
+  `"deleted": true` (ids are not compared: a symbol kept by a renamed file
+  is not deleted). Its incoming edges are read in the base view; a caller
+  in one of `files` counts in `inChanged`, and the others are listed only
+  when the view still holds the caller at that path (the same symbol id in
+  the view's outline of the caller's file), since those are the ones left
+  calling something that is gone. The base is the default branch as
+  pushed, which may be ahead of the branch's merge base: a symbol the
+  default branch added since is reported too, and the client drops it (the
+  `impact` context source keeps a deleted item only when its name is on a
+  removed line of its file in its diff against the merge base).
+
+  Items are ordered exported symbols first, then by their
+  callers outside the change (listed plus `more`), most first, then changed
+  before deleted, in the order of `files` and lines. The caps count changed
+  and deleted symbols together: at most 200 symbols are read, exported
+  first (changed before deleted among equals), and no further symbol is
+  read once 20,000 rows were read in the request, a row being an edge read
+  (in the view, or in the base view for a deleted symbol) or a caller file
+  checked in the view for a deleted symbol; past either cap the answer is
+  `truncated` without a cursor for the symbols left out. A request thus
+  reads at most two outlines per file of `files` (200 over the 100 files)
+  besides its rows.
 
 **Token caps.** `max_tokens` (default 2,000; `context` 6,000; at least 200)
 bounds the result, estimated as the JSON's length over four as the session
@@ -2433,7 +2582,7 @@ its route (another route's, or a malformed one, is 400 `invalid`).
 
 | Condition | Status | Kind |
 |---|---|---|
-| Body, view, filter, cursor or start invalid (a `ref` git refuses, a `session_id` not 1 to 128 of `[A-Za-z0-9._-]`) | 400 | `invalid` |
+| Body, view, filter, cursor or start invalid (a `ref` git refuses, a `session_id` not 1 to 128 of `[A-Za-z0-9._-]`); `impact` over its caps, a bad range or relation | 400 | `invalid` |
 | Unknown or another account's session; unknown symbol, start node, path or package | 404 | `not_found` |
 | The graph cannot be reached (`codegraph.ErrUnavailable`) | 503 | `unavailable`, "the code graph is unavailable; search the files directly", `Retry-After: 30` |
 | Any other graph or store failure | 503 | `unavailable`, "the code graph failed: …", `Retry-After: 30` |
@@ -3018,8 +3167,14 @@ context data
 
 The built-in templates are `prime`, `git-brief`, `review-brief` (the
 branch against its base: commits, files, stories and plans, the sessions
-that edited it, its checks and pull request), `verify` (each build or test
-command's last run here and whether the code changed since) and `work`.
+that edited it, its checks, the changed symbols with callers outside the
+branch's files and its pull request), `verify` (each build or test
+command's last run here and whether the code changed since), `work`,
+`peers` (the other live agents of the repository's origin in the last 30
+minutes and the files they edited), `budget` (the context fill, the
+five-hour and seven-day limits and the costs) and `impact` (the symbols the
+branch changed and their callers outside the changed files, through
+`graph/impact`, section 7.14).
 `render` prints the filled template and exits 0. A template that is unknown
 or fails prints `[FALLBACK: template <name>: <reason>]`; without a template
 name, `[FALLBACK: render]`. An unavailable source used by the template is
@@ -3346,7 +3501,7 @@ digest in the envelope, `--engine none` prints the report, a `---` rule
 and the prompt instead and stores nothing, and `--show` prints the stored
 digest or fails with `NotFound` (section 5.2).
 
-Hooks (`mind-palace hook write-guard|stop-guard|status-review|prime|relay`)
+Hooks (`mind-palace hook write-guard|peer-guard|stop-guard|status-review|prime|relay`)
 and the status line command (`mind-palace hook status`) are section 2.6.
 
 ## 10. The document model
@@ -3438,6 +3593,7 @@ the environment:
 | `serverInsecure` | `CLUED_SERVER_INSECURE` | `false` | allow `http://` off loopback |
 | `primeOnStart` | `CLUED_PRIME_ON_START` | `true` | `hook prime` adds the prime report to every session start |
 | `primeTemplate` | `CLUED_PRIME_TEMPLATE` | `prime` | the context template `hook prime` renders: a user or built-in one (section 2.6); a value that is not a template name means `prime` |
+| `peerGuard` | `CLUED_PEER_GUARD` | `true` | `hook peer-guard` warns before an edit to a file another live agent edited (section 2.6); the variable takes a boolean or `on`, `off`, `yes`, `no`, and an unreadable value leaves the file's |
 | `redactAtCapture` | `CLUED_REDACT_AT_CAPTURE` | off (absent); `/clued-setup` writes `true` | Mask secrets before anything captured is written (the local store, or the request to the server): the rules `private-key` (PEM private keys), `api-key` (`sk-…`), `aws-key` (`AKIA…`), `jwt`, `github-token` (`ghp_…`, `github_pat_…`), `slack-token` (`xox?-…`), each match replaced by `[REDACTED:<rule>]`, and `<private>…</private>` spans (an unclosed one to the end of its line) by `[PRIVATE]`. Every string of a hook event, transcript and subagent line and text blob is masked; a masked document records the rules that fired under `redacted`. Code sync masks each file's content the same way before hashing and uploading it. `server run` applies its own config's setting to what clients send |
 | `redactPatterns` | | `[]` | Extra regular expressions masked with `redactAtCapture` (`[REDACTED:pattern-<n>]`); one that does not compile is logged and skipped |
 | `excludePaths` | | `[]` | Globs (`filepath.Match`, `~` for the home directory) over a session's cwd and project path; a session in a matching directory, or below one, is never stored: its session record, hook events, lines and blobs are dropped. Code sync also matches it against each file's absolute path, and skips a worktree whose root matches |

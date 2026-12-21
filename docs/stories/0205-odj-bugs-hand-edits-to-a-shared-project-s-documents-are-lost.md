@@ -1,0 +1,113 @@
+---
+id: 0205-odj
+title: Hand edits to a shared project's plans and stories are silently lost
+purpose: Stop a body Edit to a plan or story file from being silently overwritten when the project's primary store is the clued server.
+type: bugs
+status: pending
+priority: "2"
+created: "2026-12-19T02:18:54.876Z"
+updated: "2026-12-19T02:18:54.876Z"
+tags:
+  - mind-palace
+  - remote
+  - data-loss
+milestone: ""
+due_date: ""
+planned_start: ""
+planned_end: ""
+order: 0
+links:
+  repo:
+    remote: https://github.com/robbiebyrd/clued
+    local: ~/clued
+    files:
+      - mind-palace/hookguard/write.go
+      - mind-palace/clientcfg/clientcfg.go
+      - mind-palace/store/remotestore
+      - PROTOCOL.md
+progress:
+  "1":
+    status: pending
+  "2":
+    status: pending
+  "3":
+    status: pending
+  "4":
+    status: pending
+  "5":
+    status: pending
+sessions:
+  - 398e2f1b-59a5-4cae-bfe7-7a5bab963ba4
+---
+
+# Hand edits to a shared project's plans and stories are silently lost
+
+## Problem Statement
+
+When Clued Cloud lists a project as part of a workspace, `clientcfg.Open` makes the `clued-server` store the primary store (`Remote.Shared`). The local Markdown files then become fan-out copies. `mind-palace stores` shows `clued-server (clued)` before `file (file)` for this repository.
+
+The write-guard still allows an `Edit` inside a plan's or story's body: it answers "Editing the body of plan …" with additional context and lets the edit through. That edit changes only the local file. Nothing sends it to the server. Two things follow:
+- Reads (`plan get`, `plan validate`, `plan set-progress`'s section check) see the server's older body.
+- The next write through the service (any setter, such as `set-status`, `set-progress`, `check` or `log`) reads the server copy, changes it, and fans it out. That overwrites the local file and silently discards the hand edit.
+
+This happened on 2026-12-19, on branch feat/peers-budget-impact:
+- Body fixes to plan 0028-yf9 (doubled `****` bold) and plan 0029-8t0 (a template path) were reverted by later setter calls without any message.
+- Section 2.2, added to 0029-8t0 by Edit, was invisible to `plan set-progress 0029-8t0 2.2` (UnknownSection) until it was pushed with `plan update`.
+
+**Issue:** hookguard/write.go:246 allows body edits whatever the primary store. On a shared project the fan-out write of the server copy overwrites a local file that changed since the last sync, with no check.
+
+**Impact:** Silent data loss. An agent follows the guard's own advice ("use the Edit tool for a change inside the body"), sees the edit in the file and in `git diff`, and loses it at the next status change. The loss shows up only if someone rereads the file. Reviews, plans and acceptance criteria can regress without anyone noticing, and a commit can capture the reverted text.
+
+## Steps
+
+### 1: Reproduce in a test
+
+Write a test with a shared project: a `server/storeapi` httptest server whose workspaces route binds the project, so `Remote.Shared` is true.
+1. Create a plan through the service.
+2. Change its body in the file directly, as an `Edit` would.
+3. Call a setter (`SetStatus`).
+
+Assert that today the file's body edit is gone (the failing case). Add a second case: `Get` after the file edit returns the server's old body.
+
+### 2: Never overwrite a local copy that changed
+
+Before the fan-out writes a document to the file store, compare the file with the content mind-palace last wrote or read for it. Use a content hash recorded per document, kept beside the file store's state or derived from the server's `updated`. If they differ, do not overwrite. Choose one of these behaviours and document it:
+- (a) push the local body to the server first, as `update` would, with If-Match on the server's version, then apply the setter;
+- (b) refuse the write with a conflict error that names the document and the command that resolves it (`mind-palace sync --from file --to clued-server --id <id>`, or `update`).
+
+(a) keeps the guard's advice true. (b) is safer when another workspace member changed the server copy too: the If-Match conflict then has to surface in either case.
+
+### 3: Make the write-guard tell the truth on shared projects
+
+When the project is server-primary, the write-guard's answer to a body Edit must no longer suggest that the Edit is enough. Do one of these:
+- deny it, naming `plan_update` / `mind-palace plan update <id> --content body.md`;
+- allow it, and have a PostToolUse step push the edited document to the server (one-document sync).
+
+The guard must find out whether the project is shared without a network call on every edit, for example from a cached answer of `GET /api/v1/me/workspaces` under the config dir. If the answer is unknown, keep today's behaviour and rely on step 2's check.
+
+### 4: Reads see a pending local change
+
+When a document's file differs from its last-synced content on a server-primary project, `get`, `validate` and the section checks of `set-progress` and `story link` must not silently use the server's older body. Either step 2's push runs first, or they warn on stderr that the local copy has unsynced changes and name the sync command.
+
+### 5: Docs and run
+
+Document the rule in PROTOCOL.md (the plan and story store section, and the write-guard's answers), README "Where plans and stories live", and the `plan-storage` skill (its "Only an Edit inside a document's body is allowed" line). Then run `go test -race ./...`, the store conformance suites, and `go test ./plugin/`.
+
+## Acceptance Criteria
+
+- [ ] VERIFY: On a shared (server-primary) project, a body change made to the file and followed by a setter call is kept: either it reaches the server before the setter applies, or the setter fails with a conflict that names the document and how to sync it. It is never silently overwritten. A test proves it.
+- [ ] VERIFY: On a shared project the write-guard either denies a body Edit with the `update` command, or the edited document is pushed to the server after the Edit. Either way, `plan get` returns the edited body right after it.
+- [ ] VERIFY: `get`, `validate` and the section checks of `set-progress` do not act on a server body that is older than an unsynced local edit without saying so
+- [ ] VERIFY: Local-primary projects behave exactly as before: the existing write-guard and store tests pass unchanged
+- [ ] VERIFY: `go test -race ./...` and `go test ./plugin/` pass
+- [ ] [MANUAL] In this repository (shared on Clued Cloud): Edit a plan's body, run `mind-palace plan set-status <id> <same-or-next status>`, and confirm the edit is still in the file and in `plan get`
+
+## Files
+
+- `mind-palace/hookguard/write.go` - Body-edit answer on server-primary projects
+- `mind-palace/clientcfg/clientcfg.go` - Expose whether the project is shared to the guard (cached), and the fan-out order
+- `mind-palace/store/remotestore` - Push or refuse before overwriting a changed local copy; If-Match
+- `PROTOCOL.md` - The rule for hand edits on shared projects
+- `skills/plan-storage/SKILL.md` - The body-edit advice
+
+## Work Log

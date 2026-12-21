@@ -16,3 +16,4 @@ wiz-agents.zip
 .history
 __MACOSX
 *.vsix
+.vscode

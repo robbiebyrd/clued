@@ -2,11 +2,12 @@
 id: 0022-z40
 title: Implement clickable checkboxes in the plan and story preview
 type: impl
-status: in_progress
+status: complete
 priority: "3"
 effort: M
 created: "2026-12-17T15:03:30.114Z"
-updated: "2026-12-17T15:38:20.369Z"
+updated: "2026-12-18T17:45:32.003Z"
+completed: "2026-12-18T17:45:32.003Z"
 tags:
   - vscode
   - extension

@@ -1,7 +1,7 @@
 package remotecode
 
 // The client of the graph read routes (server/codeapi/graph.go): typed
-// search, symbol, neighbors, outline and context over the project's code
+// search, symbol, neighbors, outline, context and impact over the project's code
 // graph, under /api/v1/projects/{project}/code/graph/. Each takes the
 // route's body as server/codeapi defines it and decodes the answer into a
 // typed result.
@@ -69,6 +69,16 @@ type ContextResult struct {
 	Next      string                    `json:"next,omitempty"`
 }
 
+// ImpactResult is the answer of graph/impact: the changed symbols with
+// their callers outside the change, and the paths the view has no file for.
+type ImpactResult struct {
+	codeapi.Answer
+	Items     []codeapi.ImpactItem `json:"items"`
+	Unindexed []string             `json:"unindexed"`
+	Truncated bool                 `json:"truncated"`
+	Next      string               `json:"next,omitempty"`
+}
+
 // Search runs POST graph/search: exact and qualified name matches first,
 // then full-text matches.
 func (s *Store) Search(ctx context.Context, body codeapi.SearchBody) (SearchResult, error) {
@@ -106,6 +116,14 @@ func (s *Store) Outline(ctx context.Context, body codeapi.OutlineBody) (OutlineR
 func (s *Store) Context(ctx context.Context, body codeapi.ContextBody) (ContextResult, error) {
 	var out ContextResult
 	err := s.graph(ctx, "context", body, body.View, &out)
+	return out, err
+}
+
+// Impact runs POST graph/impact: the symbols the body's changed line
+// ranges touch, each with its callers outside the changed files.
+func (s *Store) Impact(ctx context.Context, body codeapi.ImpactBody) (ImpactResult, error) {
+	var out ImpactResult
+	err := s.graph(ctx, "impact", body, body.View, &out)
 	return out, err
 }
 

@@ -2,7 +2,9 @@ package sessionmcp
 
 // The code tools (plan 0012, "Read API and agent tools"): code_search,
 // code_symbol, code_neighbors, code_outline and code_context over the
-// clued server's graph read routes (code/remotecode, server/codeapi). They
+// clued server's graph read routes (code/remotecode, server/codeapi), and
+// code_impact (plan 0029, 6.1), which sends the working directory's diff
+// to graph/impact for the symbols it touches and their callers. They
 // pass the current session as the view, so an agent sees its own worktree's
 // edits over its branch and the base, and describe every result by
 // path:line (path:start-end for a span) so the agent opens exactly the
@@ -26,6 +28,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -35,6 +38,8 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/code"
 	"github.com/robbiebyrd/clued/mind-palace/code/remotecode"
 	"github.com/robbiebyrd/clued/mind-palace/codegraph"
+	"github.com/robbiebyrd/clued/mind-palace/collect/ctxsource"
+	"github.com/robbiebyrd/clued/mind-palace/collect/gitprobe"
 	"github.com/robbiebyrd/clued/mind-palace/config"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/server/codeapi"
@@ -50,6 +55,7 @@ type CodeGraph interface {
 	Neighbors(ctx context.Context, body codeapi.NeighborsBody) (remotecode.NeighborsResult, error)
 	Outline(ctx context.Context, body codeapi.OutlineBody) (remotecode.OutlineResult, error)
 	Context(ctx context.Context, body codeapi.ContextBody) (remotecode.ContextResult, error)
+	Impact(ctx context.Context, body codeapi.ImpactBody) (remotecode.ImpactResult, error)
 }
 
 var _ CodeGraph = (*remotecode.Store)(nil)
@@ -92,6 +98,15 @@ const (
 	// depth 2 or 3 found no further file an impact question needed
 	// (recall 0.86, 0.86, 0.85) for three to five times the tokens.
 	CodeNeighborsDepth = 1
+	// CodeImpactTokens is code_impact's budget: code_context's, since an
+	// answer lists many symbols each with callers. It was not measured by
+	// the evaluation; the route orders the symbols exported first, then by
+	// their callers outside the change, so a cut keeps those that matter
+	// most and next continues.
+	CodeImpactTokens = CodeContextTokens
+	// CodeImpactCallers is how many callers code_impact lists per symbol,
+	// as the impact report does; the others are counted in more.
+	CodeImpactCallers = 5
 )
 
 // sessionIDEnv names the current Claude Code session when its environment
@@ -129,13 +144,9 @@ func (t *Tools) codeGraph(ctx context.Context) (CodeGraph, error) {
 	if err != nil {
 		return nil, err
 	}
-	wd, err := os.Getwd()
+	root, err := codeRoot(ctx)
 	if err != nil {
 		return nil, err
-	}
-	root := gitinfo.Root(ctx, wd)
-	if root == "" {
-		root = wd
 	}
 	proj := clientcfg.ResolveProject(ctx, root, repoProject(root))
 	st, err := remotecode.New(client, proj.Slug)
@@ -144,6 +155,19 @@ func (t *Tools) codeGraph(ctx context.Context) (CodeGraph, error) {
 	}
 	c.graph = st
 	return st, nil
+}
+
+// codeRoot is the repository root of the working directory, else the
+// working directory.
+func codeRoot(ctx context.Context) (string, error) {
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	if root := gitinfo.Root(ctx, wd); root != "" {
+		return root, nil
+	}
+	return wd, nil
 }
 
 // repoProject is the remote.project of the repository's mind-palace config
@@ -280,7 +304,9 @@ func (t *Tools) addCodeTools(s *mcp.Server, prefix string) {
 // codeHead starts every code tool result: the index's status, what the view
 // shows, and a note when the answer needs one.
 type codeHead struct {
-	Status string    `json:"status"`
+	// Status is the index's; code_impact leaves it out when it asked the
+	// index nothing (no base, nothing changed).
+	Status string    `json:"status,omitempty"`
 	Note   string    `json:"note,omitempty"`
 	View   *codeSeen `json:"view,omitempty"`
 }
@@ -448,10 +474,13 @@ type codeLine struct {
 func linesOf(ls []codeapi.SymbolLine) []codeLine {
 	out := make([]codeLine, 0, len(ls))
 	for _, l := range ls {
-		out = append(out, codeLine{At: l.Location, Depth: l.Depth, Kind: l.Kind, Name: l.Name, Signature: l.Signature,
-			Exported: l.Exported, ID: l.ID})
+		out = append(out, lineOf(l))
 	}
 	return out
+}
+
+func lineOf(l codeapi.SymbolLine) codeLine {
+	return codeLine{At: l.Location, Depth: l.Depth, Kind: l.Kind, Name: l.Name, Signature: l.Signature, Exported: l.Exported, ID: l.ID}
 }
 
 // codeEdge is one neighbors row: the edge's site (path:line), its ends
@@ -593,6 +622,152 @@ type codeContextOut struct {
 	Next      string     `json:"next,omitempty"`
 }
 
+type codeImpactArgs struct {
+	Base      string   `json:"base"`
+	Paths     []string `json:"paths"`
+	Relations []string `json:"relations"`
+}
+
+// codeImpactItem is one symbol the change touches (or deleted, at its old
+// path) with its callers outside the changed files.
+type codeImpactItem struct {
+	codeLine
+	Deleted   bool       `json:"deleted,omitempty"`
+	Callers   []codeEdge `json:"callers"`
+	InChanged int        `json:"inChanged,omitempty"`
+	More      int        `json:"more,omitempty"`
+}
+
+type codeImpactOut struct {
+	codeHead
+	// Base is what the working directory was compared with: the default
+	// branch's ref (origin/main), or the call's base.
+	Base string `json:"base,omitempty"`
+	// Files counts the changed files sent; MoreFiles says others were left
+	// out (gitprobe.MaxDiffFiles).
+	Files     int              `json:"files"`
+	MoreFiles bool             `json:"moreFiles,omitempty"`
+	Symbols   []codeImpactItem `json:"symbols"`
+	Unindexed []string         `json:"unindexed,omitempty"`
+	Truncated bool             `json:"truncated,omitempty"`
+	Next      string           `json:"next,omitempty"`
+}
+
+// codeDiff is the working directory's change a code_impact call sends;
+// empty, when set, is why there is nothing to send.
+type codeDiff struct {
+	base   string
+	change ctxsource.ImpactChange
+	more   bool
+	empty  string
+}
+
+// impactDiff diffs the working directory's repository against the call's
+// base (its merge base with HEAD), else against the base the changes and
+// impact sources use (ctxsource.DiffBase), limited to paths. No base,
+// no repository and no change are answers (empty), not errors; a base
+// that names nothing, or a path that is not relative to the repository
+// root, is an error.
+func impactDiff(ctx context.Context, a codeImpactArgs) (codeDiff, error) {
+	paths := make([]string, 0, len(a.Paths))
+	for _, p := range a.Paths {
+		clean := strings.TrimSuffix(p, "/")
+		if !code.ValidPath(clean) {
+			return codeDiff{}, fmt.Errorf("path %q: give a file or directory relative to the repository root", p)
+		}
+		paths = append(paths, clean)
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return codeDiff{}, err
+	}
+	root := gitinfo.Root(ctx, wd)
+	if root == "" {
+		return codeDiff{empty: "the working directory is not in a git repository: there is no change to check"}, nil
+	}
+	git := &gitprobe.Probe{Root: root}
+	d := codeDiff{base: a.Base}
+	var mergeBase string
+	if a.Base == "" {
+		var ok bool
+		if d.base, mergeBase, ok, err = ctxsource.DiffBase(ctx, git); err != nil {
+			return codeDiff{}, err
+		}
+		if !ok {
+			return codeDiff{empty: "no base branch to compare with (no default branch, a detached HEAD or no common history with it): name one with base"}, nil
+		}
+	} else {
+		has, err := git.HasRef(ctx, a.Base)
+		if err != nil {
+			return codeDiff{}, err
+		}
+		if !has {
+			return codeDiff{}, fmt.Errorf("base %q names no commit of this repository", a.Base)
+		}
+		if mergeBase, _, err = git.MergeBase(ctx, a.Base, "HEAD"); err != nil {
+			return codeDiff{}, err
+		}
+		if mergeBase == "" {
+			d.empty = a.Base + " has no common history with HEAD: there is no change to check"
+			return d, nil
+		}
+	}
+	files, more, err := git.DiffRanges(ctx, mergeBase, paths...)
+	if err != nil {
+		return codeDiff{}, err
+	}
+	d.change, d.more = ctxsource.NewImpactChange(files), more
+	if len(d.change.Files) == 0 {
+		d.empty = "no code or document changed against " + d.base
+		if len(paths) > 0 {
+			d.empty += " under the paths given"
+		}
+		d.empty += " (untracked files are not counted)"
+	}
+	return d, nil
+}
+
+// codeImpact is code_impact's handler: the diff first, once, and only
+// when it holds a change the graph call (with codeTool's view and its
+// unknown-session retry).
+func (t *Tools) codeImpact() mcp.ToolHandler {
+	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		var a codeImpactArgs
+		if len(req.Params.Arguments) > 0 {
+			if err := json.Unmarshal(req.Params.Arguments, &a); err != nil {
+				return failure(err), nil
+			}
+		}
+		d, err := impactDiff(ctx, a)
+		if err != nil {
+			return failure(err), nil
+		}
+		if d.empty != "" {
+			return success(&codeImpactOut{codeHead: codeHead{Note: d.empty}, Base: d.base, Symbols: []codeImpactItem{}})
+		}
+		return codeTool(t, CodeImpactTokens, func(ctx context.Context, g CodeGraph, view *codeapi.ViewBody, _ codeImpactArgs, b budgetArgs) (codeResult, error) {
+			res, err := g.Impact(ctx, codeapi.ImpactBody{View: view, Files: d.change.Files, Relations: a.Relations, Limit: CodeImpactCallers,
+				MaxTokens: b.MaxTokens, Cursor: b.Cursor})
+			if err != nil {
+				return nil, err
+			}
+			out := &codeImpactOut{codeHead: headOf(res.Answer), Base: d.base, Files: len(d.change.Files), MoreFiles: d.more,
+				Symbols: make([]codeImpactItem, 0, len(res.Items)), Unindexed: res.Unindexed, Truncated: res.Truncated, Next: res.Next}
+			for _, it := range res.Items {
+				if !d.change.Keep(it) {
+					continue
+				}
+				out.Symbols = append(out.Symbols, codeImpactItem{codeLine: lineOf(it.Symbol), Deleted: it.Deleted, Callers: edgesOf(it.Callers),
+					InChanged: it.InChanged, More: it.More})
+			}
+			if d.more {
+				out.Note = joinNotes(out.Note, "more than "+strconv.Itoa(gitprobe.MaxDiffFiles)+" files changed: only the first "+strconv.Itoa(gitprobe.MaxDiffFiles)+" were checked; narrow the call with paths")
+			}
+			return out, nil
+		})(ctx, req)
+	}
+}
+
 // codeRefSchema is the ref argument every code tool takes.
 const codeRefSchema = `"ref":{"type":"string","description":"Read this branch (the base plus its pushed changes) instead of the current session's own view"}`
 
@@ -689,6 +864,14 @@ func (t *Tools) codeSpecs() []toolSpec {
 				}
 				return out, nil
 			}),
+		},
+		{
+			name:        "code_impact",
+			description: "List what the working directory's change touches in the code index: the symbols its changed lines fall in (and those it deleted, at their old path) with their callers outside the changed files, from one git diff against base (default: the merge base with the default branch, as the branch report compares; commits and uncommitted edits of tracked files) and one index call. Each symbol gives path:start-end, kind, signature and id; each caller gives its site as path:line and the caller with its own path:line; inChanged counts the callers inside the change (not listed) and more those past the 5 listed. Use it before finishing a change to see which code outside it depends on what you changed.",
+			schema:      `{"type":"object","properties":{"base":{"type":"string","description":"Compare with this branch, tag or commit (its merge base with HEAD) instead of the default branch"},"paths":{"type":"array","items":{"type":"string"},"description":"Only the changed files under these files or directories (relative to the repository root)"},"relations":{"type":"array","items":{"type":"string","enum":["callers","references","implementations"]},"description":"The incoming edges to list (default all three)"},` + codeRefSchema + `}}`,
+			readOnly:    true,
+			budget:      CodeImpactTokens,
+			handler:     t.codeImpact(),
 		},
 	}
 }

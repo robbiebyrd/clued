@@ -9,7 +9,8 @@
 #          nothing is probed or stopped.
 # Always:  removes the hook relay's catch-up and code sync state
 #          (<data dir>/catchup/, <data dir>/codesync/) and its log (<data dir>/relay.log),
-#          the context cache (<data dir>/context/), clued's entries in settings.json
+#          the context cache (<data dir>/context/), the peer guard's state
+#          (<data dir>/peers/), clued's entries in settings.json
 #          (a settings mirror) and the hook launcher (bin/clued-hook,
 #          plugin-root), Claude Code's telemetry settings that point at the
 #          daemon and the OTLP receiver's certificate (<data dir>/otlp-tls),
@@ -233,6 +234,12 @@ fi
 if [[ -d "${DATA_DIR}/context" ]]; then
   rm -rf "${DATA_DIR}/context"
   echo "clued: removed context cache"
+fi
+# The peer guard's snapshots of live agents and its warning records hold
+# session ids and file paths; the next edit looks the agents up again.
+if [[ -d "${DATA_DIR}/peers" ]]; then
+  rm -rf "${DATA_DIR}/peers"
+  echo "clued: removed peer-guard state"
 fi
 
 # --- The status line: put back the command clued's replaced (register-hooks kept it) ---

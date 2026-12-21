@@ -404,6 +404,11 @@ func TestDisabled(t *testing.T) {
 		{"nil file probe", Deps{}, Options{}, "files", "[FALLBACK: FILES]"},
 		{"nil checks", Deps{Sessions: &fakeSessions{}}, Options{}, "verify", "store disabled"},
 		{"NoStore checks", Deps{Checks: &fakeChecks{}}, Options{NoStore: true}, "verify", "store disabled"},
+		{"nil budget", Deps{Sessions: &fakeSessions{}}, Options{}, "budget", "store disabled"},
+		{"NoStore budget", Deps{Budget: &fakeBudget{}}, Options{NoStore: true}, "budget", "store disabled"},
+		{"nil peers", Deps{Sessions: &fakeSessions{}}, Options{}, "peers", "store disabled"},
+		{"NoStore peers", Deps{Peers: &fakePeers{}}, Options{NoStore: true}, "peers", "store disabled"},
+		{"nil graph", Deps{Git: gitProbe}, Options{}, "impact", "needs a clued server with the code graph"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -477,6 +482,12 @@ func TestSentinels(t *testing.T) {
 		{"worktree", errors.New("x"), "[FALLBACK: BRANCH]"},
 		{"verify", remote.ErrUnauthorized, "store unavailable (unauthorized)"},
 		{"verify", ErrBudget, "[FALLBACK: VERIFY]"},
+		{"budget", deadline, "store unavailable (timeout)"},
+		{"budget", ErrBudget, "[FALLBACK: BUDGET]"},
+		{"peers", remote.ErrForbidden, "store unavailable (forbidden)"},
+		{"peers", ErrBudget, "[FALLBACK: PEERS]"},
+		{"impact", ErrBudget, "[FALLBACK: IMPACT]"},
+		{"impact", deadline, "unavailable (timeout)"},
 	}
 	for _, c := range cases {
 		s, ok := r.ByName(c.source)
@@ -493,7 +504,7 @@ func TestSessionAndMemoryTimeouts(t *testing.T) {
 	check := func(d Deps, want time.Duration) {
 		t.Helper()
 		r := New(d, Options{})
-		for _, name := range []string{"session", "memory", "verify"} {
+		for _, name := range []string{"session", "memory", "verify", "budget", "peers"} {
 			s, _ := r.ByName(name)
 			if s.Timeout != want {
 				t.Errorf("%s timeout = %v, want %v", name, s.Timeout, want)
@@ -635,6 +646,9 @@ func TestRules(t *testing.T) {
 		"changes":  {"Changes", true, 0, false, false},
 		"touches":  {"Touches", false, 30 * time.Second, true, false},
 		"verify":   {"Verify", true, 0, false, false},
+		"budget":   {"Budget", true, 0, false, false},
+		"peers":    {"Peers", true, 0, false, false},
+		"impact":   {"Impact", false, 60 * time.Second, true, false},
 	}
 	if len(r) != len(table) {
 		t.Fatalf("%d sources, want %d", len(r), len(table))
@@ -669,6 +683,9 @@ func TestNewValuesAreOfTheSourceType(t *testing.T) {
 		"session": &ctxdata.Session{}, "memory": &ctxdata.Memory{}, "build": &ctxdata.Build{},
 		"changes": &ctxdata.Changes{}, "touches": &ctxdata.Touches{},
 		"verify": &ctxdata.Verify{},
+		"budget": &ctxdata.Budget{},
+		"peers":  &ctxdata.Peers{},
+		"impact": &ctxdata.Impact{},
 	}
 	for name, w := range want {
 		s, _ := r.ByName(name)

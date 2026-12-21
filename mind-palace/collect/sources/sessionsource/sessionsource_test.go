@@ -4,13 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
+	"github.com/robbiebyrd/clued/mind-palace/collect/prime"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/enrich"
+	"github.com/robbiebyrd/clued/mind-palace/session/enrichers"
 	"github.com/robbiebyrd/clued/mind-palace/session/memory"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 )
@@ -488,5 +493,193 @@ func TestChecksReportsAConnectFailure(t *testing.T) {
 	src := New(func(context.Context) (session.Store, error) { return nil, boom }, testAccount)
 	if _, _, err := src.Checks(context.Background(), []string{"/repo"}, time.Hour); !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want the connect failure", err)
+	}
+}
+
+func TestBudgetTakesTheNewestSessionOfCwdAndLocalMidnight(t *testing.T) {
+	ctx := context.Background()
+	// 10:00 at UTC-6: local midnight is 06:00 UTC, so today's usage is
+	// the UTC day 2026-12-19 on.
+	clock := time.Date(2026, 12, 19, 10, 0, 0, 0, time.FixedZone("x", -6*3600))
+	prev := now
+	now = func() time.Time { return clock }
+	t.Cleanup(func() { now = prev })
+
+	st := seedSessions(t)
+	sample := func(sid string, pct float64, at time.Time) session.Doc {
+		return session.Doc{
+			"session_id": sid, "account_id": testAccount, "hook_event_name": session.LimitsEventName, "cwd": "/work/alpha",
+			"created_at": at, "model": session.Doc{"id": "claude-opus-5-5"},
+			"context_window": session.Doc{"used_percentage": pct, "context_window_size": 200000},
+			"rate_limits":    session.Doc{"seven_day": session.Doc{"used_percentage": 40, "resets_at": clock.Add(72 * time.Hour).Unix()}},
+		}
+	}
+	line := func(sid, msg, at string) session.TranscriptLine {
+		return session.TranscriptLine{SessionID: sid, Seq: len(msg), AccountID: testAccount, Line: map[string]any{
+			"type": "assistant", "timestamp": at,
+			"message": map[string]any{"id": msg, "model": "claude-future-9", "role": "assistant", "usage": map[string]any{"input_tokens": 10.0, "output_tokens": 5.0}},
+		}}
+	}
+	for _, ev := range []session.Doc{sample("a-new", 37, clock.Add(-2*time.Minute)), sample("a-old", 50, clock.Add(-time.Minute))} {
+		if err := st.InsertHookEvent(ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.UpsertTranscriptLines(ctx, []session.TranscriptLine{
+		line("a-new", "m1", "2026-12-19T08:00:00Z"),
+		line("a-new", "m22", "2026-12-18T23:00:00Z"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := enrich.Pass(ctx, st, []session.Enricher{enrichers.Usage}, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+		t.Fatal(err)
+	}
+
+	src := New(connectTo(st), testAccount)
+	defer src.Close(ctx)
+	b, err := src.Budget(ctx, "/work/alpha", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !b.HasContext || b.ContextPct != 37 || b.ContextSize != 200000 || b.Model != "claude-opus-5-5" {
+		t.Errorf("no session id: %+v, want a-new's sample (the newest session of the directory)", b)
+	}
+	if b.SevenDay == nil || b.SevenDay.UsedPct != 40 || b.FiveHour != nil {
+		t.Errorf("windows = %+v, %+v", b.FiveHour, b.SevenDay)
+	}
+	if b.TodayTokens != 15 || b.TodayPriced || !reflect.DeepEqual(b.Unpriced, []string{"claude-future-9"}) {
+		t.Errorf("today = %d tokens, priced %v, unpriced %v; want only m1", b.TodayTokens, b.TodayPriced, b.Unpriced)
+	}
+
+	if b.ContextFrom != "status-line" || b.ContextTokens != 74000 || b.HasSessionCost {
+		t.Errorf("a-new = from %q, %d tokens, session cost %v; want the sample's 37%% of 200k and no cost (m1 is unpriced)", b.ContextFrom, b.ContextTokens, b.HasSessionCost)
+	}
+	// A session without samples (a VSCode session): the context of its
+	// newest request, the size of a-new's sample of the same model, the
+	// cost of its usage.
+	if err := st.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "vs", Seq: 0, AccountID: testAccount, Line: map[string]any{
+		"type": "assistant", "timestamp": clock.Add(-time.Minute).UTC().Format(time.RFC3339),
+		"message": map[string]any{"id": "v1", "model": "claude-opus-5-5", "role": "assistant", "usage": map[string]any{"input_tokens": 1000.0, "cache_read_input_tokens": 49000.0}},
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := enrich.Pass(ctx, st, []session.Enricher{enrichers.Usage}, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+		t.Fatal(err)
+	}
+	if b, err = src.Budget(ctx, "/work/alpha", "vs"); err != nil || b.ContextFrom != "transcript" || b.ContextTokens != 50000 || b.ContextPct != 25 || b.ContextSize != 200000 ||
+		b.Model != "claude-opus-5-5" || !b.HasSessionCost || b.SessionCostFrom != "usage" || b.SessionCostUSD == 0 {
+		t.Errorf("vs = %+v, %v; want 25%% of 200k from the transcript and the usage's cost", b, err)
+	}
+
+	if b, err = src.Budget(ctx, "/work/alpha", "a-old"); err != nil || b.ContextPct != 50 {
+		t.Errorf("a-old = %+v, %v", b, err)
+	}
+	if b, err = src.Budget(ctx, "/work/gamma", ""); err != nil || b.HasContext || b.SevenDay == nil {
+		t.Errorf("no session = %+v, %v; want the account's limits only", b, err)
+	}
+}
+
+func TestPeersListsTheOriginsLiveAgentsAndSelfsEdits(t *testing.T) {
+	ctx := context.Background()
+	const origin = "git@github.com:o/r.git"
+	prev := Origin
+	Origin = func(_ context.Context, dir string) string {
+		if dir == "/p/r" || dir == "/p/r-wt" {
+			return origin
+		}
+		return ""
+	}
+	t.Cleanup(func() { Origin = prev })
+	clock := t0.Add(time.Hour)
+	prevNow := now
+	now = func() time.Time { return clock }
+	t.Cleanup(func() { now = prevNow })
+
+	st := memsession.New()
+	live := func(id, cwd, state string, ago time.Duration) {
+		t.Helper()
+		at := clock.Add(-ago)
+		if err := st.UpsertSession(ctx, session.Session{SessionID: id, AccountID: testAccount, ProjectPath: cwd, Cwd: cwd,
+			GitOrigin: origin, GitBranch: "main", LastSeen: at, Host: &session.HostInfo{Hostname: "dev"}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := st.SetLiveState(ctx, testAccount, id, state, "test", at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit := func(id, agent, path string, ago time.Duration) {
+		t.Helper()
+		ev := session.Doc{
+			"session_id": id, "account_id": testAccount, "hook_event_name": "PreToolUse", "tool_name": "Edit",
+			"tool_input": session.Doc{"file_path": path}, "created_at": clock.Add(-ago),
+			"enrichments": session.Doc{"file-tracker": session.Doc{"file_path": path, "operation": "edit"}},
+		}
+		if agent != "" {
+			ev["agent_id"], ev["agent_type"] = agent, "general-purpose"
+		}
+		if err := st.InsertHookEvent(ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	live("me", "/p/r", "working", time.Minute)
+	live("wt", "/p/r-wt", "waiting", 5*time.Minute)
+	edit("me", "", "/p/r/pkg/mine.go", 2*time.Minute)
+	edit("me", "sub1", "/p/r-sub/pkg/a.go", 3*time.Minute)
+	edit("wt", "", "/p/r-wt/pkg/mine.go", 4*time.Minute)
+
+	src := New(connectTo(st), testAccount)
+	defer src.Close(ctx)
+	got, err := src.Peers(ctx, "/p/r", "me", 30*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := peerSetOf("me", []string{"pkg/mine.go"},
+		ctxdata.Peer{SessionID: "me", AgentID: "sub1", AgentType: "general-purpose", Cwd: "/p/r", ProjectPath: "/p/r",
+			StartedOn: "main", LiveState: "working", Host: "dev", LastSeen: clock.Add(-3 * time.Minute),
+			Files: []string{"/p/r-sub/pkg/a.go"}, Edited: 1},
+		ctxdata.Peer{SessionID: "wt", Cwd: "/p/r-wt", ProjectPath: "/p/r-wt", StartedOn: "main", LiveState: "waiting", Host: "dev",
+			LastSeen: clock.Add(-5 * time.Minute), Files: []string{"pkg/mine.go"}, Edited: 1},
+	)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("peers =\n%+v\nwant\n%+v", got, want)
+	}
+
+	// Without a session id the newest session of the directory is Self.
+	if got, err = src.Peers(ctx, "/p/r-wt", "", 30*time.Minute); err != nil || got.Self != "wt" || !reflect.DeepEqual(got.SelfFiles, []string{"pkg/mine.go"}) {
+		t.Fatalf("no id: %+v, %v; want wt as Self", got, err)
+	}
+	for _, p := range got.Items {
+		if p.SessionID == "wt" && p.AgentID == "" {
+			t.Errorf("Self's main thread listed: %+v", p)
+		}
+	}
+}
+
+// peerSetOf builds a prime.PeerSet for the assertions above.
+func peerSetOf(self string, selfFiles []string, items ...ctxdata.Peer) prime.PeerSet {
+	return prime.PeerSet{Self: self, SelfFiles: selfFiles, Items: items}
+}
+
+func TestPeersWithoutOriginDoesNotConnect(t *testing.T) {
+	noOrigin(t)
+	ctx := context.Background()
+	connects := 0
+	src := New(func(context.Context) (session.Store, error) {
+		connects++
+		return memsession.New(), nil
+	}, testAccount)
+	got, err := src.Peers(ctx, "/p/r", "", 30*time.Minute)
+	if err != nil || len(got.Items) != 0 || got.Self != "" || connects != 0 {
+		t.Fatalf("Peers = %+v, %v after %d connects; want none and no connect", got, err, connects)
+	}
+}
+
+func TestPeersReportsAConnectFailure(t *testing.T) {
+	prev := Origin
+	Origin = func(context.Context, string) string { return "git@github.com:o/r.git" }
+	t.Cleanup(func() { Origin = prev })
+	src := New(func(context.Context) (session.Store, error) { return nil, errors.New("down") }, testAccount)
+	if _, err := src.Peers(context.Background(), "/p/r", "me", time.Minute); err == nil {
+		t.Fatal("want the connect error")
 	}
 }

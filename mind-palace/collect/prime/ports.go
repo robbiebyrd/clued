@@ -33,3 +33,19 @@ type DocSource = ctxsource.DocSource
 // CheckSource reads the build and test checks captured sessions ran, for
 // the verify source; it is separate from SessionSource and optional.
 type CheckSource = ctxsource.CheckSource
+
+// BudgetSource reads the context fill, usage limits and today's cost of the
+// budget source; it is separate from SessionSource and optional.
+type BudgetSource = ctxsource.BudgetSource
+
+// PeerSource finds the other agents working in a repository, for the peers
+// source; it is separate from SessionSource and optional.
+type PeerSource = ctxsource.PeerSource
+
+// PeerSet is what a PeerSource found: the other agents, the current
+// session's own edited paths and the session taken as the current one.
+type PeerSet = ctxsource.PeerSet
+
+// ImpactSource asks the code graph about the branch's changed line ranges,
+// for the impact source; *remotecode.Store implements it.
+type ImpactSource = ctxsource.ImpactSource

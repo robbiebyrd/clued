@@ -1,0 +1,14 @@
+---
+description: How full the context window is, the five-hour and seven-day usage limits, and what this session and today cost
+maxChars: 800
+budget: 8s
+sources: [budget]
+---
+{{with .Budget}}{{if eq .State "fresh"}}{{$sampled := and .HasContext (ne .ContextFrom "transcript")}}budget{{if .Model}} ({{.Model}}{{if $sampled}}, sampled {{age .ContextAt}} ago{{end}}){{else if $sampled}} (sampled {{age .ContextAt}} ago){{end}}:
+{{if .HasContext}}  context   {{if .ContextSize}}{{.ContextPct}}% of {{human .ContextSize}}{{else}}{{human .ContextTokens}} tokens{{end}}{{if eq .ContextFrom "transcript"}} (from the transcript){{end}}
+{{end}}{{if or .FiveHour .SevenDay}}  limits    {{with .FiveHour}}5h {{.UsedPct}}%{{with clock .ResetsAt}} (resets {{.}}){{end}}{{end}}{{if and .FiveHour .SevenDay}} · {{end}}{{with .SevenDay}}7d {{.UsedPct}}%{{with date .ResetsAt}} (resets {{.}}){{end}}{{end}}
+{{else if not .HasContext}}  limits    no status-line samples (statusLine off, or a client without one)
+{{else if eq .ContextFrom "transcript"}}  limits    5h and 7d unknown (no status-line sample in the last 6h)
+{{end}}  cost      {{if .HasSessionCost}}this session {{if eq .SessionCostFrom "usage"}}~${{printf "%.2f" .SessionCostUSD}} (estimated){{else}}${{printf "%.2f" .SessionCostUSD}}{{end}} · {{end}}today {{if .TodayTokens}}~${{printf "%.2f" .TodayCostUSD}} (estimated{{with len .Unpriced}}, {{.}} unpriced model{{if ne . 1}}s{{end}}{{end}}){{else}}none captured{{end}}
+{{else if .Sentinel}}budget: {{.Sentinel}}
+{{end}}{{end -}}

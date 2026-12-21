@@ -31,12 +31,12 @@ func healthProbe(t *testing.T) (port string, hits *int32) {
 
 // writeRelayState creates the files the hook relay leaves behind in remote
 // mode: the catch-up state and lock of one session, the failure log, and a
-// context cache file with its memory stamp; plus a user's context template,
-// which is configuration.
+// context cache file with its memory stamp, a peer-guard snapshot; plus a
+// user's context template, which is configuration.
 func writeRelayState(t *testing.T, home string) {
 	t.Helper()
 	catchup := dataPath(home, "catchup")
-	for _, dir := range []string{catchup, dataPath(home, "context"), dataPath(home, "context-templates")} {
+	for _, dir := range []string{catchup, dataPath(home, "context"), dataPath(home, "context-templates"), dataPath(home, "peers")} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -48,6 +48,7 @@ func writeRelayState(t *testing.T, home string) {
 		filepath.Join(dataPath(home, "context"), "0123abcd.json"):       `{"schema":1,"entries":{"memory":{"data":{"Items":[]}}}}`,
 		filepath.Join(dataPath(home, "context"), "memory.stamp"):        "",
 		filepath.Join(dataPath(home, "context-templates"), "mine.tmpl"): "x",
+		filepath.Join(dataPath(home, "peers"), "github.com__o__r.json"): `{"origin":"o","agents":[]}`,
 	} {
 		if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
@@ -73,13 +74,14 @@ func TestUninstallRemovesRelayStateAndSkipsTheDaemonInRemoteMode(t *testing.T) {
 		mustNotExist(t, dataPath(home, "catchup"), "catch-up state")
 		mustNotExist(t, dataPath(home, "relay.log"), "relay.log")
 		mustNotExist(t, dataPath(home, "context"), "context cache")
+		mustNotExist(t, dataPath(home, "peers"), "peer-guard state")
 		if _, err := os.Stat(dataPath(home, "config.json")); err != nil {
 			t.Errorf("--keep-config should keep config.json: %v", err)
 		}
 		if _, err := os.Stat(filepath.Join(dataPath(home, "context-templates"), "mine.tmpl")); err != nil {
 			t.Errorf("--keep-config should keep the user's context templates: %v", err)
 		}
-		for _, want := range []string{"removed catch-up state", "removed relay log", "removed context cache", "uninstall complete"} {
+		for _, want := range []string{"removed catch-up state", "removed relay log", "removed context cache", "removed peer-guard state", "uninstall complete"} {
 			if !strings.Contains(r.stdout, want) {
 				t.Errorf("stdout lacks %q: %q", want, r.stdout)
 			}

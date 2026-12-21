@@ -9,8 +9,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/code/remotecode"
 	"github.com/robbiebyrd/clued/mind-palace/collect"
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
 	"github.com/robbiebyrd/clued/mind-palace/collect/envprobe"
@@ -18,6 +20,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/collect/ghprobe"
 	"github.com/robbiebyrd/clued/mind-palace/collect/gitprobe"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
+	"github.com/robbiebyrd/clued/mind-palace/server/codeapi"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 )
 
@@ -126,6 +129,78 @@ type CheckSource interface {
 	Checks(ctx context.Context, dirs []string, since time.Duration) ([]ctxdata.CheckRun, []ctxdata.Edit, error)
 }
 
+// BudgetSource reads the budget source's numbers. It is optional and
+// separate from SessionSource; nil switches the budget source off.
+type BudgetSource interface {
+	// Budget returns the context fill and cost of the session sessionID
+	// (when "", of the newest session captured with cwd as its working
+	// directory), the account's usage limits and today's (local) usage.
+	// No status-line sample is a value with every Has flag false, not an
+	// error.
+	Budget(ctx context.Context, cwd, sessionID string) (ctxdata.Budget, error)
+}
+
+// PeerSet is what a PeerSource found: the other live agents, the paths
+// the current session's main thread wrote or edited in the window (the
+// same path rule as a peer's Files), and Self, the session it took as the
+// current one ("" when it found none).
+type PeerSet struct {
+	Self      string
+	Items     []ctxdata.Peer
+	SelfFiles []string
+}
+
+// PeerSource finds the other agents working in a repository. It is
+// optional and separate from SessionSource; nil switches the peers source
+// off.
+type PeerSource interface {
+	// Peers returns the live agents of cwd's git origin seen within the
+	// window, other than the main thread of the session self (when "", of
+	// the newest session captured with cwd as its working directory), the
+	// one seen most recently first. Overlap is left empty. A cwd with no
+	// origin has no peers.
+	Peers(ctx context.Context, cwd, self string, within time.Duration) (PeerSet, error)
+}
+
+// ImpactSource asks the code graph which symbols a set of changed line
+// ranges touches and which callers each has outside the changed files
+// (graph/impact); *remotecode.Store implements it. It is set only in
+// remote mode; nil switches the impact source off.
+type ImpactSource interface {
+	Impact(ctx context.Context, body codeapi.ImpactBody) (remotecode.ImpactResult, error)
+}
+
+var _ ImpactSource = (*remotecode.Store)(nil)
+
+// LazyGraph is an ImpactSource that opens its client on first use, so
+// wiring one costs nothing (no git call for the project's slug) when no
+// render reads the impact source. A failure to open is that call's error;
+// the next call tries again.
+func LazyGraph(open func(context.Context) (ImpactSource, error)) ImpactSource {
+	return &lazyGraph{open: open}
+}
+
+type lazyGraph struct {
+	mu    sync.Mutex
+	open  func(context.Context) (ImpactSource, error)
+	graph ImpactSource
+}
+
+func (l *lazyGraph) Impact(ctx context.Context, body codeapi.ImpactBody) (remotecode.ImpactResult, error) {
+	l.mu.Lock()
+	g := l.graph
+	if g == nil {
+		var err error
+		if g, err = l.open(ctx); err != nil {
+			l.mu.Unlock()
+			return remotecode.ImpactResult{}, err
+		}
+		l.graph = g
+	}
+	l.mu.Unlock()
+	return g.Impact(ctx, body)
+}
+
 // Rule says when a cached collection of a source may be used again.
 type Rule struct {
 	// Always: never use the cache; collect on every render.
@@ -194,6 +269,25 @@ type Deps struct {
 	// it off.
 	Checks CheckSource
 
+	// Budget reads the context fill, usage limits and today's cost the
+	// budget source shows; nil switches it off.
+	Budget BudgetSource
+
+	// Peers finds the other agents working in the repository the peers
+	// source shows; nil switches it off.
+	Peers PeerSource
+	// Graph is the clued server's code graph, which the impact source
+	// asks; nil (local mode) switches it off.
+	Graph ImpactSource
+
+	// SessionID is the current session: CLAUDE_SESSION_ID when set, else
+	// the session id of the hook input (hook prime), else "" (`context
+	// render` and render_context pass the session the template reads,
+	// --session or vars.session, which default to CLAUDE_SESSION_ID). With
+	// "" a source that needs it takes the newest session captured in Root.
+	// nil is "".
+	SessionID func() string
+
 	Host      func() session.HostInfo // nil omits the host
 	AccountID func() string           // nil omits the account
 
@@ -241,6 +335,13 @@ func (d Deps) memoryBudget() int {
 		return d.MemoryBudget
 	}
 	return DefaultMemoryBudget
+}
+
+func (d Deps) sessionID() string {
+	if d.SessionID == nil {
+		return ""
+	}
+	return d.SessionID()
 }
 
 func (d Deps) account() string {

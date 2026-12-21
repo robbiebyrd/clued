@@ -65,6 +65,22 @@ type Collector struct {
 	// Checks reads the check runs of the verify source; nil switches it
 	// off. The prime report does not use it.
 	Checks CheckSource
+	// Limits reads the context fill, usage limits and today's cost of the
+	// budget source; nil switches it off. The prime report does not use
+	// it. (Budget is the render's time budget.)
+	Limits BudgetSource
+	// Peers finds the other agents working in the repository, for the
+	// peers source; nil switches it off. The prime report does not use it.
+	Peers PeerSource
+
+	// Graph is the clued server's code graph the impact source asks (remote
+	// mode); nil switches it off. The prime report does not use it.
+	Graph ImpactSource
+	// SessionID is the current session the sources read
+	// (ctxsource.Deps.SessionID): CLAUDE_SESSION_ID when set, else the
+	// hook input's session id; nil or "" lets each source take the newest
+	// session captured in Root.
+	SessionID func() string
 
 	Host      func() session.HostInfo // nil omits the host line
 	AccountID func() string           // nil omits the account line
@@ -499,6 +515,10 @@ func (c *Collector) registry(o Options) ctxsource.Registry {
 		StoreTimeout:      c.StoreTimeout,
 		ConfigDir:         c.ConfigDir,
 		Checks:            c.Checks,
+		Budget:            c.Limits,
+		Peers:             c.Peers,
+		Graph:             c.Graph,
+		SessionID:         c.SessionID,
 	}
 	if c.Server != nil {
 		d.ServerURL = c.Server.BaseURL()

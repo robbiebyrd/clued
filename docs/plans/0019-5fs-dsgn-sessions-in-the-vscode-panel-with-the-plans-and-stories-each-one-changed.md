@@ -2,11 +2,12 @@
 id: 0019-5fs
 title: Sessions in the VSCode panel, with the plans and stories each one changed
 type: dsgn
-status: ready
+status: complete
 priority: "3"
 effort: M
 created: "2026-12-16T17:56:24.615Z"
-updated: "2026-12-16T18:08:05.505Z"
+updated: "2026-12-18T17:41:43.674Z"
+completed: "2026-12-18T17:41:43.674Z"
 tags:
   - vscode
   - extension

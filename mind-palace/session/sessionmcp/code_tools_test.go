@@ -38,7 +38,7 @@ const (
 	codeCommit  = "1111111111111111111111111111111111111111"
 )
 
-var codeTools = []string{"code_search", "code_symbol", "code_neighbors", "code_outline", "code_context"}
+var codeTools = []string{"code_search", "code_symbol", "code_neighbors", "code_outline", "code_context", "code_impact"}
 
 var codeOverlay = codegraph.WorktreeLayerID(codeWT, "main")
 

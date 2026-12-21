@@ -1,0 +1,13 @@
+---
+description: Which other agents work in this repository now, what they edited, and which of those files this worktree changed too
+maxChars: 2000
+budget: 8s
+sources: [peers]
+---
+{{with .Peers}}{{if eq .State "fresh"}}{{if .Items}}other agents in this repository (active in the last {{.Within}} minutes){{if .SelfUnknown}} (current session unknown){{end}}:
+{{range .Items}}  {{default "active" .LiveState}}  {{trunc 8 .SessionID}}{{if .AgentID}}/{{trunc 8 .AgentID}}{{with .AgentType}} {{.}}{{end}}{{end}}  {{.Dir}}{{if and (not .AgentID) .StartedOn}} (started on {{.StartedOn}}){{end}}  last seen {{age .LastSeen}} ago{{with .Host}}, host {{.}}{{end}}
+{{if .Files}}{{$f := .Files}}{{if gt (len $f) 5}}{{$f = slice $f 0 5}}{{end}}    edited: {{join $f ", "}}{{if gt .Edited (len $f)}} (+{{sub .Edited (len $f)}}){{end}}
+{{end}}{{with .Overlap}}    also changed here: {{join . ", "}}
+{{end}}{{end}}{{else}}other agents: none active in the last {{.Within}} minutes
+{{end}}{{else if .Sentinel}}peers: {{.Sentinel}}
+{{end}}{{end -}}

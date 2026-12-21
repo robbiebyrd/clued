@@ -2,11 +2,12 @@
 id: 0021-2yf
 title: Clickable checkboxes in the plan and story preview
 type: dsgn
-status: ready
+status: complete
 priority: "3"
 effort: M
 created: "2026-12-17T14:59:32.405Z"
-updated: "2026-12-17T15:03:28.927Z"
+updated: "2026-12-18T17:45:25.116Z"
+completed: "2026-12-18T17:45:25.116Z"
 tags:
   - vscode
   - extension

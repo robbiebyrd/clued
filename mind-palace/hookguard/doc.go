@@ -5,6 +5,9 @@
 // continue work it was already asked to do. The write guard reads a
 // PreToolUse hook's input and denies file and shell writes that would
 // create or change plans and stories behind mind-palace's back, naming the
-// MCP tool and CLI command to use instead. Entrypoints (the CLI) only
-// translate stdin and stdout; the rules live here.
+// MCP tool and CLI command to use instead. The peer guard reads the same
+// PreToolUse input and, without ever denying, warns an agent that another
+// live agent of the repository edited the file it is about to change.
+// Entrypoints (the CLI) only translate stdin and stdout; the rules live
+// here.
 package hookguard
