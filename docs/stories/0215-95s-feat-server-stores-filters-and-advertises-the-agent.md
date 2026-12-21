@@ -3,10 +3,10 @@ id: 0215-95s
 title: Server stores, filters and advertises the agent
 purpose: A clued server keeps the agent of each session and clients can tell whether it does.
 type: feat
-status: pending
+status: ready
 priority: "3"
 created: "2026-12-21T14:50:39.562Z"
-updated: "2026-12-21T14:50:39.562Z"
+updated: "2026-12-21T14:56:17.130Z"
 tags:
   - server
   - agents

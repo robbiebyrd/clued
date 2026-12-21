@@ -3,10 +3,10 @@ id: 0209-tdt
 title: Answer Codex's open questions
 purpose: Fix the Codex facts the design depends on before any product code uses them.
 type: task
-status: pending
+status: ready
 priority: "3"
 created: "2026-12-21T14:50:32.187Z"
-updated: "2026-12-21T14:50:32.187Z"
+updated: "2026-12-21T14:56:08.018Z"
 tags:
   - codex
   - spike

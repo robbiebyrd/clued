@@ -2,10 +2,10 @@
 id: 0030-nrn
 title: clued for Codex and other agents through open standards
 type: dsgn
-status: ready
+status: in_progress
 priority: "3"
 created: "2026-12-21T14:44:18.065Z"
-updated: "2026-12-21T14:44:18.065Z"
+updated: "2026-12-21T14:56:54.138Z"
 tags:
   - codex
   - agents
@@ -151,8 +151,12 @@ sessions:
 
 ## Considerations
 
-- **Security:** The `codex` original passes through redaction like the rest of the line; nothing Codex wrote reaches the store unredacted. The Codex root prefix check uses the same cleaned-prefix rule as `ProjectsDir` (no symlink or `..` escapes); paths from hook payloads are validated inline (`filepath.IsLocal` / `Clean` + prefix) where used. `~/.codex/hooks.json` writes follow `hooks/lib/settings.sh` (mode kept, symlink written through, nothing left on failure) and touch only clued's entries. Capture is opt-in; no Codex session is read before the user turns it on.
-- **Performance:** The daemon's watch of the Codex root uses the existing poll tailer; only rollouts of the last day are watched for growth after start, older ones only on backfill. Translation is per line, in memory, no extra store round trips.
+- **Security:** - The `codex` original passes through redaction like the rest of the line; nothing Codex wrote reaches the store unredacted.
+- The Codex root prefix check uses the same cleaned-prefix rule as `ProjectsDir` (no symlink or `..` escapes); paths from hook payloads are validated inline (`filepath.IsLocal` / `Clean` + prefix) where used.
+- `~/.codex/hooks.json` writes follow `hooks/lib/settings.sh` (mode kept, symlink written through, nothing left on failure) and touch only clued's entries.
+- Capture is opt-in; no Codex session is read before the user turns it on.
+- **Performance:** - The daemon's watch of the Codex root uses the existing poll tailer; only rollouts of the last day are watched for growth after start, older ones only on backfill.
+- Translation is per line, in memory, no extra store round trips.
 
 ## Testing
 

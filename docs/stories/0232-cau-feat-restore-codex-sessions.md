@@ -3,10 +3,10 @@ id: 0232-cau
 title: Restore Codex sessions
 purpose: A captured Codex session can be written back and resumed with `codex resume`.
 type: feat
-status: pending
+status: ready
 priority: "3"
 created: "2026-12-21T14:50:59.808Z"
-updated: "2026-12-21T14:50:59.808Z"
+updated: "2026-12-21T14:56:44.418Z"
 tags:
   - codex
   - restore

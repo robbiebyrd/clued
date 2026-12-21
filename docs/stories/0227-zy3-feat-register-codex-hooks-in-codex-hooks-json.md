@@ -3,10 +3,10 @@ id: 0227-zy3
 title: Register Codex hooks in ~/.codex/hooks.json
 purpose: Setup installs and removes clued's Codex hooks without touching anything else.
 type: feat
-status: pending
+status: ready
 priority: "3"
 created: "2026-12-21T14:50:55.156Z"
-updated: "2026-12-21T14:50:55.156Z"
+updated: "2026-12-21T14:56:36.590Z"
 tags:
   - codex
   - hooks

@@ -3,10 +3,10 @@ id: 0225-17h
 title: Backfill Codex sessions and key multi-file sessions
 purpose: Past Codex sessions can be imported, and no line is lost when one session spans several rollout files.
 type: feat
-status: pending
+status: ready
 priority: "3"
 created: "2026-12-21T14:50:53.581Z"
-updated: "2026-12-21T14:50:53.581Z"
+updated: "2026-12-21T14:56:32.365Z"
 tags:
   - codex
   - capture

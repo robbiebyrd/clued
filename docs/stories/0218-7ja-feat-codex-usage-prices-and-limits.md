@@ -3,10 +3,10 @@ id: 0218-7ja
 title: Codex usage, prices and limits
 purpose: Codex tokens, cost and rate limits show up in clued's usage, budget and limits tools.
 type: feat
-status: pending
+status: ready
 priority: "3"
 created: "2026-12-21T14:50:44.594Z"
-updated: "2026-12-21T14:50:44.594Z"
+updated: "2026-12-21T14:56:21.126Z"
 tags:
   - codex
   - usage

@@ -3,10 +3,10 @@ id: 0223-pzk
 title: Daemon captures Codex rollouts
 purpose: The local daemon tails Codex rollouts, keeps transcripts even if hooks are skipped, and reports skipped hooks.
 type: feat
-status: pending
+status: ready
 priority: "3"
 created: "2026-12-21T14:50:51.636Z"
-updated: "2026-12-21T14:50:51.636Z"
+updated: "2026-12-21T14:56:29.089Z"
 tags:
   - codex
   - capture

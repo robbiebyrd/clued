@@ -3,10 +3,10 @@ id: 0221-oy2
 title: Codex capture config
 purpose: Codex capture can be turned on and pointed at Codex's folder.
 type: feat
-status: pending
+status: ready
 priority: "3"
 created: "2026-12-21T14:50:50.100Z"
-updated: "2026-12-21T14:50:50.100Z"
+updated: "2026-12-21T14:56:25.068Z"
 tags:
   - codex
   - config

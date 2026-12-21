@@ -3,10 +3,10 @@ id: 0233-2so
 title: End-to-end Codex check
 purpose: One script proves capture, prime, guards, restore and upgrade survival with a real Codex CLI.
 type: task
-status: pending
+status: ready
 priority: "3"
 created: "2026-12-21T14:51:01.790Z"
-updated: "2026-12-21T14:51:01.790Z"
+updated: "2026-12-21T14:56:45.915Z"
 tags:
   - codex
   - verify

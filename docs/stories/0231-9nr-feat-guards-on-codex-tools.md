@@ -3,10 +3,10 @@ id: 0231-9nr
 title: Guards on Codex tools
 purpose: write-guard, peer-guard and stop-guard protect Codex sessions as they do Claude Code's.
 type: feat
-status: pending
+status: ready
 priority: "3"
 created: "2026-12-21T14:50:58.661Z"
-updated: "2026-12-21T14:50:58.661Z"
+updated: "2026-12-21T14:56:43.613Z"
 tags:
   - codex
   - guards

@@ -3,10 +3,10 @@ id: 0234-03j
 title: Codex and agents documentation
 purpose: Users and contributors can find how Codex support works and what changed in the protocol.
 type: chor
-status: pending
+status: ready
 priority: "3"
 created: "2026-12-21T14:51:03.706Z"
-updated: "2026-12-21T14:51:03.706Z"
+updated: "2026-12-21T14:56:47.598Z"
 tags:
   - docs
   - codex

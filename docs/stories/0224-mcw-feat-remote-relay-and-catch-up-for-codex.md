@@ -3,10 +3,10 @@ id: 0224-mcw
 title: Remote relay and catch-up for Codex
 purpose: Codex sessions reach a clued server in remote mode, and an old server is refused.
 type: feat
-status: pending
+status: ready
 priority: "3"
 created: "2026-12-21T14:50:52.384Z"
-updated: "2026-12-21T14:50:52.384Z"
+updated: "2026-12-21T14:56:30.832Z"
 tags:
   - codex
   - remote

@@ -3,10 +3,10 @@ id: 0210-b0v
 title: Agent-neutral MCP instructions
 purpose: clued's MCP servers describe themselves correctly to any agent, not only Claude Code.
 type: impr
-status: pending
+status: ready
 priority: "3"
 created: "2026-12-21T14:50:32.699Z"
-updated: "2026-12-21T14:50:32.699Z"
+updated: "2026-12-21T14:56:08.830Z"
 tags:
   - mcp
   - agents

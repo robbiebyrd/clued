@@ -3,10 +3,10 @@ id: 0226-8wq
 title: Codex launcher and data folder
 purpose: Codex hooks run the current clued release from a stable command and never write into Codex's own plugin folder.
 type: feat
-status: pending
+status: ready
 priority: "3"
 created: "2026-12-21T14:50:54.602Z"
-updated: "2026-12-21T14:50:54.602Z"
+updated: "2026-12-21T14:56:34.831Z"
 tags:
   - codex
   - hooks

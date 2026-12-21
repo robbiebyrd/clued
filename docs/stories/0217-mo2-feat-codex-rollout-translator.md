@@ -3,10 +3,10 @@ id: 0217-mo2
 title: Codex rollout translator
 purpose: Codex rollout records become the transcript lines clued's readers understand, with the original kept.
 type: feat
-status: pending
+status: ready
 priority: "3"
 created: "2026-12-21T14:50:42.925Z"
-updated: "2026-12-21T14:50:42.925Z"
+updated: "2026-12-21T14:56:20.283Z"
 tags:
   - codex
   - capture

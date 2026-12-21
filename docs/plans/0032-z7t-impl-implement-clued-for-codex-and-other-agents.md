@@ -2,10 +2,10 @@
 id: 0032-z7t
 title: Implement clued for Codex and other agents
 type: impl
-status: pending
+status: in_progress
 priority: "3"
 created: "2026-12-21T14:48:15.073Z"
-updated: "2026-12-21T14:48:15.073Z"
+updated: "2026-12-21T14:56:53.492Z"
 tags:
   - codex
   - agents
@@ -114,11 +114,11 @@ sessions:
 
 # Part 2 — Implementation
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+**Architecture:** > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Spec:** `docs/plans/0030-nrn-dsgn-clued-for-codex-and-other-agents-through-open-standards.md` (read it with this plan).
 
-**Architecture:** Codex data enters through the same paths as Claude Code data (hook event → `session/ingest` → store; transcript file → daemon tailer or `session/catchup` → store). At each entry point an `agent` decides whether the record passes through `session/agents/codex` first. The translator returns a Claude Code-shaped `session.Doc` with the original under `codex`; nothing downstream of the store changes. Phase 1 is a spike that fixes the facts Phases 4–7 depend on; Phases 2 and 3 do not depend on it and may run in parallel with it.
+Codex data enters through the same paths as Claude Code data (hook event → `session/ingest` → store; transcript file → daemon tailer or `session/catchup` → store). At each entry point an `agent` decides whether the record passes through `session/agents/codex` first. The translator returns a Claude Code-shaped `session.Doc` with the original under `codex`; nothing downstream of the store changes. Phase 1 is a spike that fixes the facts Phases 4–7 depend on; Phases 2 and 3 do not depend on it and may run in parallel with it.
 
 **Tech Stack:** Go 1.26 (`mind-palace/`), bash + `jq` hooks, Codex CLI pinned in Phase 1, MongoDB and in-memory session stores, `httptest` for the remote adapters.
 

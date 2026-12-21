@@ -3,10 +3,10 @@ id: 0230-5y5
 title: Prime Codex sessions
 purpose: Codex sessions start with clued's context report.
 type: feat
-status: pending
+status: ready
 priority: "3"
 created: "2026-12-21T14:50:57.979Z"
-updated: "2026-12-21T14:50:57.979Z"
+updated: "2026-12-21T14:56:41.272Z"
 tags:
   - codex
   - prime

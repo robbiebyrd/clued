@@ -3,10 +3,10 @@ id: 0219-dul
 title: Codex hook payload translator and patch parser
 purpose: Codex hook events are stored in the shape clued's hook readers use.
 type: feat
-status: pending
+status: ready
 priority: "3"
 created: "2026-12-21T14:50:46.420Z"
-updated: "2026-12-21T14:50:46.420Z"
+updated: "2026-12-21T14:56:22.648Z"
 tags:
   - codex
   - capture

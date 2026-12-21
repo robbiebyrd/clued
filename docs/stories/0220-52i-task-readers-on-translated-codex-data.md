@@ -3,10 +3,10 @@ id: 0220-52i
 title: Readers on translated Codex data
 purpose: Prove every existing reader works on translated Codex sessions without changes.
 type: task
-status: pending
+status: ready
 priority: "3"
 created: "2026-12-21T14:50:48.237Z"
-updated: "2026-12-21T14:50:48.237Z"
+updated: "2026-12-21T14:56:24.310Z"
 tags:
   - codex
   - capture

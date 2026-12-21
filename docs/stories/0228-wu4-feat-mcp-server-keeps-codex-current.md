@@ -3,10 +3,10 @@ id: 0228-wu4
 title: MCP server keeps Codex current
 purpose: A Codex-only user's launcher pointer and daemon stay right even when a hook is skipped.
 type: feat
-status: pending
+status: ready
 priority: "3"
 created: "2026-12-21T14:50:56.381Z"
-updated: "2026-12-21T14:50:56.381Z"
+updated: "2026-12-21T14:56:38.938Z"
 tags:
   - codex
   - hooks

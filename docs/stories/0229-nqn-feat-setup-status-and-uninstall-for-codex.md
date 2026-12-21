@@ -3,10 +3,10 @@ id: 0229-nqn
 title: Setup, status and uninstall for Codex
 purpose: A user turns Codex capture on in one step and is told when Codex hooks stop running.
 type: feat
-status: pending
+status: ready
 priority: "3"
 created: "2026-12-21T14:50:57.369Z"
-updated: "2026-12-21T14:50:57.369Z"
+updated: "2026-12-21T14:56:39.752Z"
 tags:
   - codex
   - setup

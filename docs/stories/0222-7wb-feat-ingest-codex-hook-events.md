@@ -3,10 +3,10 @@ id: 0222-7wb
 title: Ingest Codex hook events
 purpose: Codex hook events create Codex sessions and are stored translated.
 type: feat
-status: pending
+status: ready
 priority: "3"
 created: "2026-12-21T14:50:51.069Z"
-updated: "2026-12-21T14:50:51.069Z"
+updated: "2026-12-21T14:56:26.601Z"
 tags:
   - codex
   - capture

@@ -3,10 +3,10 @@ id: 0208-8fw
 title: Pin Codex CLI and record fixtures
 purpose: Real, redacted Codex rollouts and hook payloads that every Codex test and mapping is built from.
 type: task
-status: pending
+status: ready
 priority: "3"
 created: "2026-12-21T14:50:31.573Z"
-updated: "2026-12-21T14:50:31.573Z"
+updated: "2026-12-21T14:56:06.295Z"
 tags:
   - codex
   - spike
