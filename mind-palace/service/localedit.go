@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/markdown"
@@ -85,10 +86,10 @@ func (s *Service) pushLocalEdit(ctx context.Context, id string) error {
 		return nil
 	case errors.Is(err, store.ErrPrecondition):
 		return &Error{Kind: KindConflict, Cause: err, Message: fmt.Sprintf(
-			"%s %s: %s has edits that are not on %s, and %s's copy changed since they were made (another workspace member wrote it); nothing was written. "+
-				"To keep the edit over the other change, send the file with %s, which replaces the content with the file's body and ignores its front matter; "+
+			"%s %s: %s has edits that are not on %s, and the copy on %s changed since they were made (another workspace member wrote it); nothing was written. "+
+				"To keep the edit over the other change, send the file with %s, which replaces the content with the body of the file and ignores its front matter; "+
 				"to keep the other change instead, restore the file (for example `git restore %s`) and run the command again",
-			s.kind.Name, id, where, e.Primary, e.Primary, s.updateCommand(id), where)}
+			s.kind.Name, id, where, e.Primary, e.Primary, s.updateCommand(id), shellQuote(where))}
 	case err != nil:
 		return storageErr(err)
 	}
@@ -107,5 +108,15 @@ func (s *Service) alreadyPushed(ctx context.Context, d *model.Document) bool {
 // updateCommand is the command that replaces a document's content with
 // its file's body.
 func (s *Service) updateCommand(id string) string {
-	return fmt.Sprintf("`mind-palace %s update %s --content <file>` (or %s_update over MCP)", s.kind.Name, id, s.kind.Name)
+	return fmt.Sprintf("`mind-palace %s update %s --content <file>` (or %s_update over MCP)", s.kind.Name, shellQuote(id), s.kind.Name)
+}
+
+// shellQuote quotes s for a POSIX shell when it holds anything but the
+// characters of ids and ordinary paths, so a command the messages suggest
+// can be pasted as it is.
+func shellQuote(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
