@@ -3,11 +3,12 @@ id: 0213-0uy
 title: Any-agent setup docs
 purpose: A user of any MCP agent can run clued's MCP servers from one page.
 type: chor
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-21T14:50:36.760Z"
-updated: "2026-12-21T15:33:58.994Z"
+updated: "2026-12-21T15:35:36.454Z"
 started: "2026-12-21T15:32:36.646Z"
+completed: "2026-12-21T15:35:36.454Z"
 tags:
   - docs
   - agents
