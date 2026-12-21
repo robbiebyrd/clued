@@ -3,10 +3,11 @@ id: 0129-dl2
 title: Design docs from brainstorming are not routed to mind-palace design plans
 purpose: A design is tracked, linked and synced by clued from the moment it is written, as a dsgn plan, not a loose file.
 type: bugs
-status: pending
+status: in_progress
 priority: "2"
 created: "2026-12-15T19:06:59.862Z"
-updated: "2026-12-15T19:07:20.830Z"
+updated: "2026-12-21T16:37:11.592Z"
+started: "2026-12-21T16:36:59.393Z"
 tags:
   - plan-storage
   - skills
@@ -21,13 +22,15 @@ links:
     remote: https://github.com/robbiebyrd/clued.git
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
+sessions:
+  - 233e042f-148f-4e98-94a0-b1dd340b9e7e
 ---
 
 # Design docs from brainstorming are not routed to mind-palace design plans
@@ -62,10 +65,10 @@ Update the layout table and conventions in `.claude/CLAUDE.md`, the README and `
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `go test ./hookguard/ ./plugin/` covers a new file under `docs/superpowers/specs/` being denied or reminded with `plan_create` type `dsgn`, and an edit of an existing file there being allowed
-- [ ] VERIFY: `go test ./service/` covers an `impl` plan created with a `links.plans` entry to a `dsgn` plan and no `links.specs`
-- [ ] `skills/plan-storage/SKILL.md` routes brainstorm designs to `plan_create` type `dsgn`, with its description triggering on writing a design doc
-- [ ] `.claude/CLAUDE.md`, README and `PROTOCOL.md` describe designs as `dsgn` plans
+- [x] VERIFY: `go test ./hookguard/ ./plugin/` covers a new file under `docs/superpowers/specs/` being denied or reminded with `plan_create` type `dsgn`, and an edit of an existing file there being allowed
+- [x] VERIFY: `go test ./service/` covers an `impl` plan created with a `links.plans` entry to a `dsgn` plan and no `links.specs`
+- [x] `skills/plan-storage/SKILL.md` routes brainstorm designs to `plan_create` type `dsgn`, with its description triggering on writing a design doc
+- [x] `.claude/CLAUDE.md`, README and `PROTOCOL.md` describe designs as `dsgn` plans
 - [ ] [MANUAL] In a fresh session, a brainstorm that ends in a written design creates a `dsgn` plan and no file under `docs/superpowers/specs/`
 
 ## Files
@@ -77,3 +80,5 @@ Update the layout table and conventions in `.claude/CLAUDE.md`, the README and `
 - `PROTOCOL.md` - Write-guard behaviour
 
 ## Work Log
+
+### 2026-12-21T16:37:11.591Z - Designs are dsgn plans. Write guard (hookguard/write.go): a new file under docs/superpowers/specs/ (Write/Edit/MultiEdit/NotebookEdit, or a shell redirect), wherever the directory appears, is DENIED with plan_getTemplate/plan_getSchema, plan_create type dsgn (drft while incomplete) and the ["<id>", "parent"] link; existing files there pass without a decision. Chose deny over remind: a reminder lets the file be written, which is the bug, and it matches the docs/superpowers/plans rule. Create (kind.DesignLink impl->parent->dsgn): plan.schema.json takes links.specs or a non-empty links.plans; service checkDesignLink requires a parent link to a dsgn plan when specs is empty (drft or non-parent links refused, naming the plan's type), and explainDesignLink adds the rule to the schema's terse missing-property problems. Docs: plan-storage SKILL.md (new 'Writing a design', broader description), README, PROTOCOL.md 2.6 and plan types, .claude/CLAUDE.md. Tests: hookguard TestWriteGuardRoutesNewSuperpowersSpecsToDesignPlans, plugin TestWriteGuardRoutesNewSpecsToDesignPlans (real shim), service TestCreateImplLinksItsDesignPlanInsteadOfASpec. Full go test -race green; eventstream TestFollowEndsWhenTheTokenIsGone flaked once in the full run, passed 3/3 alone (unrelated). Branch fix/0129-design-plans. Left open: the [MANUAL] fresh-session brainstorm check.
