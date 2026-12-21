@@ -2,10 +2,11 @@
 id: 0029-8t0
 title: Implement the peers, budget and impact context reports
 type: impl
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-19T01:06:35.037Z"
-updated: "2026-12-21T16:31:39.171Z"
+updated: "2026-12-21T16:40:15.269Z"
+completed: "2026-12-21T16:40:15.269Z"
 tags:
   - context
   - reports
@@ -42,7 +43,7 @@ progress:
   "3.2":
     status: complete
   "4":
-    status: in_progress
+    status: complete
   "5":
     status: complete
   "5.1":

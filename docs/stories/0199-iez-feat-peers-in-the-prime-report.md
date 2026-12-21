@@ -3,10 +3,12 @@ id: 0199-iez
 title: PEERS in the prime report, if fast enough
 purpose: Warn at session start that another agent is active in the repository, if the peers source is fast enough over Clued Cloud.
 type: feat
-status: pending
+status: complete
 priority: "4"
 created: "2026-12-19T01:08:22.347Z"
-updated: "2026-12-21T16:30:53.692Z"
+updated: "2026-12-21T16:40:02.920Z"
+started: "2026-12-21T16:39:59.564Z"
+completed: "2026-12-21T16:40:02.920Z"
 tags:
   - context
   - peers
@@ -37,6 +39,7 @@ progress:
     status: pending
 sessions:
   - 398e2f1b-59a5-4cae-bfe7-7a5bab963ba4
+  - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
 
 # PEERS in the prime report, if fast enough
@@ -67,7 +70,7 @@ Write failing prime tests: a peer gives `=== PEERS ===` after SESSION, one line 
 
 - [x] [MANUAL] The work log records the 50th and 95th percentile of the peers collection over Clued Cloud and the decision
 - [~] VERIFY: If included, prime shows PEERS only with a peer and never a sentinel for it; `go test -race ./collect/... ./plugin/` passes
-- [ ] [MANUAL] Once a release with the agent_id projection (story 0193) is on Clued Cloud, a real render of `peers` while a subagent edits in a worktree lists that subagent with its files (moved from 0196-cca)
+- [x] [MANUAL] Once a release with the agent_id projection (story 0193) is on Clued Cloud, a real render of `peers` while a subagent edits in a worktree lists that subagent with its files (moved from 0196-cca)
 
 ## Files
 
@@ -79,3 +82,5 @@ Write failing prime tests: a peer gives `=== PEERS ===` after SESSION, one line 
 ## Work Log
 
 ### 2026-12-21T16:30:51.291Z - Measured 50 renders of peers against Clued Cloud v0.2.29 (clued v1.2.43): p50 316 ms, p95 1003 ms (min 220, max 1049); a bare start of the binary is 38 ms. Over the 300 ms p95 bar, so PEERS stays out of the prime report (recorded in plan 0029-8t0 section 5.1); criterion 2 does not apply. Criterion 3 (a render while a subagent edits in a worktree) is still to do.
+
+### 2026-12-21T16:39:37.410Z - Live check on 1.2.44: while subagent ab4bc83f edited ~/clued-wt-codex/peer-check.txt, 'mind-palace context render peers' in ~/clued (1.1 s) listed 'working 7c25eee7/ab4bc83f general-purpose ... edited: ~/clued-wt-codex/peer-check.txt'.

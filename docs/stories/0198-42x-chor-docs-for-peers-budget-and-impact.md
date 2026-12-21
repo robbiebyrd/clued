@@ -3,11 +3,12 @@ id: 0198-42x
 title: Docs for peers, budget and impact
 purpose: Document the three reports, their sources and limits, and the graph/impact route, and check them with real renders.
 type: chor
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-19T01:08:21.821Z"
-updated: "2026-12-21T16:30:50.893Z"
+updated: "2026-12-21T16:39:52.378Z"
 started: "2026-12-19T03:05:07.873Z"
+completed: "2026-12-21T16:39:52.378Z"
 tags:
   - context
   - docs
@@ -44,6 +45,7 @@ progress:
     status: pending
 sessions:
   - 398e2f1b-59a5-4cae-bfe7-7a5bab963ba4
+  - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
 
 # Docs for peers, budget and impact
@@ -77,7 +79,7 @@ After the release is out and Clued Cloud is pinned to it, render `peers`, `budge
 - [x] VERIFY: README, the clued-context skill and the `render_context` description list the three templates, and the sessionmcp fixture test passes
 - [x] [MANUAL] Real renders of the three templates against Clued Cloud are recorded in the work log
 - [x] [MANUAL] Once a release with graph/impact is on Clued Cloud, a real render of `impact` on this repository lists changed symbols and their outside callers (moved from 0197-yc9)
-- [ ] [MANUAL] Once the release is on Clued Cloud: a real code_impact call on this repository returns the branch's changed symbols (moved from 0200-9ix), and a live run with two subagents editing the same file shows the peer-guard warning naming the subagent (moved from 0202-fhc)
+- [x] [MANUAL] Once the release is on Clued Cloud: a real code_impact call on this repository returns the branch's changed symbols (moved from 0200-9ix), and a live run with two subagents editing the same file shows the peer-guard warning naming the subagent (moved from 0202-fhc)
 
 ## Files
 
@@ -94,3 +96,5 @@ After the release is out and Clued Cloud is pinned to it, render `peers`, `budge
 ### 2026-12-19T03:19:43.053Z - Correction: the follow-up commit is 0484935, not '1b…'.
 
 ### 2026-12-21T16:30:48.468Z - Real renders against Clued Cloud v0.2.29 (clued v1.2.43): peers listed one other live session on main with its edited file (1.5 s); budget showed context 155.7k tokens from the transcript, 7d 22% (resets Dec 22), this session ~$2.14 and today ~$41.41 (0.26 s); impact on feat/codex-open-standards (70 files changed vs origin/main) listed changed symbols with outside callers and refs, e.g. struct Config (84 outside references), struct Session, memsession UpsertSession, sessionapi Options and Handler (1.4 s). Still open: a code_impact MCP call (this session's MCP server is the installed plugin's v1.2.41, which predates code_impact) and the two-subagent peer-guard run.
+
+### 2026-12-21T16:39:36.688Z - Live checks on 1.2.44: code_impact (through the v1.2.44 session MCP server, base ecc19b4, paths mind-palace/session/remotesession) returned status ready with the changed symbols ErrNoAgentSupport, Capabilities and the four capability tests. Two parallel subagents edited clued-wt-codex/peer-check.txt; the second got the PreToolUse warning 'clued peer-guard: peer-check.txt was edited in the last 30 minutes by another agent working in this repository: - subagent ab4bc83f (general-purpose) of this session, active 1m ago'.

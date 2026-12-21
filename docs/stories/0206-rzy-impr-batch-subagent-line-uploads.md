@@ -3,11 +3,12 @@ id: 0206-rzy
 title: Batch subagent line uploads
 purpose: Send subagent transcript lines in batches and keep each batch's progress, so long subagent transcripts reach the server within a hook's time budget.
 type: impr
-status: in_progress
+status: complete
 priority: "2"
 created: "2026-12-19T02:28:49.641Z"
-updated: "2026-12-21T16:30:54.994Z"
+updated: "2026-12-21T16:39:51.526Z"
 started: "2026-12-21T14:23:25.839Z"
+completed: "2026-12-21T16:39:51.526Z"
 tags:
   - capture
   - remote
@@ -41,6 +42,7 @@ progress:
     status: in_progress
 sessions:
   - 398e2f1b-59a5-4cae-bfe7-7a5bab963ba4
+  - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
 
 # Batch subagent line uploads
@@ -107,7 +109,7 @@ Run `go test -race ./...` and the Mongo suites. Then, against Clued Cloud, run a
 - [x] VERIFY: A failure after the first batch keeps that batch's progress: the next pass sends only the lines not yet stored (test in `tail` and in `catchup`)
 - [x] VERIFY: `PUT /subagent-lines` refuses an array over `MaxLines` like `PUT /transcript-lines`, writes an array with one store call, and still accepts a single object
 - [x] VERIFY: PROTOCOL.md documents the batch form and the cap; `go test -race ./...` and the Mongo suites pass
-- [ ] [MANUAL] On Clued Cloud, a session with a subagent of over 200 lines shows all of its lines on the server within one relay after the file stops growing, with no subagent-lines timeout in `relay.log`
+- [x] [MANUAL] On Clued Cloud, a session with a subagent of over 200 lines shows all of its lines on the server within one relay after the file stops growing, with no subagent-lines timeout in `relay.log`
 
 ## Files
 
@@ -126,3 +128,5 @@ Run `go test -race ./...` and the Mongo suites. Then, against Clued Cloud, run a
 ### 2026-12-21T14:35:43.221Z - Steps 1-4 and the docs part of step 5 done in worktree wt/0206-subagent-batch: UpsertSubagentLines on the port (memsession, mongosession one unordered BulkWrite, remotesession one PUT array per 500 lines, redact and sessionevents decorators; memory.watched does not override the line methods and needs none); tail.MirrorArtifacts stores subagent lines in batches of at most 500 lines or 4 MiB of JSON (a longer line alone) and stamps each batch, a failed file keeps an unmatched stamp (size -1) at the last batch stored, which catchup saves; PUT /subagent-lines caps arrays at MaxLines (400 invalid) and makes one store call, single object kept; PROTOCOL.md 4.4 and the route row updated. gofmt, go vet, go test -race ./... pass (one unrelated timing flake in server/eventstream TestFollowEndsWhenTheTokenIsGone under load, passes on rerun); Mongo suites pass against 127.0.0.1:27031. Left open: the [MANUAL] Clued Cloud check after a release.
 
 ### 2026-12-21T16:30:54.994Z - Clued Cloud runs v0.2.29 (pins v1.2.43, batched subagent writes on the server). The installed plugin on this machine is still 1.2.41, so its hooks do not send batches yet; the manual check waits for the plugin to update to 1.2.43 or later.
+
+### 2026-12-21T16:39:35.010Z - Live check on 1.2.44 against Clued Cloud: subagent ab4bc83f of session 7c25eee7 wrote 641 transcript lines (120 Bash calls); the server held all 641 after the next relay, and relay.log has no subagent-lines timeout since the update (16:28). The classicy session 3047943f, still driven by an older Claude Code process, has 26 of its 654 subagents stored so far; it catches up as that session relays.
