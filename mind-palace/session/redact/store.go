@@ -251,6 +251,26 @@ func (s *Store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) 
 	return s.Store.UpsertSubagentLine(ctx, l)
 }
 
+// UpsertSubagentLines applies UpsertSubagentLine's rules to each line and
+// passes the lines kept on in one call.
+func (s *Store) UpsertSubagentLines(ctx context.Context, lines []session.SubagentLine) error {
+	kept := make([]session.SubagentLine, 0, len(lines))
+	for _, l := range lines {
+		if s.excludes(l.SessionID, lineCwd(l.Line)) || s.MetadataOnly {
+			continue
+		}
+		if s.R != nil {
+			masked, fired := s.R.Value(l.Line)
+			l.Line, l.Redacted = masked, Merge(l.Redacted, fired)
+		}
+		kept = append(kept, l)
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	return s.Store.UpsertSubagentLines(ctx, kept)
+}
+
 // UpsertBlob redacts text content; base64 content is stored as given.
 func (s *Store) UpsertBlob(ctx context.Context, b session.Blob) error {
 	if s.isExcluded(b.SessionID) || s.MetadataOnly {

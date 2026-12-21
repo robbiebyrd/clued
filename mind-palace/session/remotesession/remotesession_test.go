@@ -1,10 +1,12 @@
 package remotesession_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -243,6 +245,25 @@ func (h *harness) UpsertSubagentLine(ctx context.Context, l session.SubagentLine
 	return h.as(l.AccountID).UpsertSubagentLine(ctx, l)
 }
 
+// UpsertSubagentLines sends each account's lines as that account, keeping
+// the order within an account.
+func (h *harness) UpsertSubagentLines(ctx context.Context, lines []session.SubagentLine) error {
+	var order []string
+	byAccount := map[string][]session.SubagentLine{}
+	for _, l := range lines {
+		if _, seen := byAccount[l.AccountID]; !seen {
+			order = append(order, l.AccountID)
+		}
+		byAccount[l.AccountID] = append(byAccount[l.AccountID], l)
+	}
+	for _, account := range order {
+		if err := h.as(account).UpsertSubagentLines(ctx, byAccount[account]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (h *harness) SubagentIDs(ctx context.Context, accountID, sessionID string) ([]string, error) {
 	return h.as(accountID).SubagentIDs(ctx, accountID, sessionID)
 }
@@ -257,6 +278,10 @@ func (h *harness) UpsertBlob(ctx context.Context, b session.Blob) error {
 
 func (h *harness) Blobs(ctx context.Context, accountID, sessionID string) ([]session.Doc, error) {
 	return h.as(accountID).Blobs(ctx, accountID, sessionID)
+}
+
+func (h *harness) BlobsOfType(ctx context.Context, accountID, sessionID, blobType string) ([]session.Doc, error) {
+	return h.as(accountID).BlobsOfType(ctx, accountID, sessionID, blobType)
 }
 
 func (h *harness) BashEvents(ctx context.Context, q session.CommandQuery) ([]session.Doc, error) {
@@ -548,6 +573,131 @@ func TestTranscriptBatchStopsAtTheFirstFailure(t *testing.T) {
 	}
 	if got := s.count("PUT", "/transcript-lines"); got != 1 {
 		t.Errorf("PUT /transcript-lines was sent %d times after a failure, want 1", got)
+	}
+}
+
+func subagentLines(n int) []session.SubagentLine {
+	out := make([]session.SubagentLine, n)
+	for i := range out {
+		out[i] = session.SubagentLine{SessionID: "s1", SubagentID: "agent-a", Seq: i, Line: map[string]any{"n": i}}
+	}
+	return out
+}
+
+func TestSubagentBatchIsOneRequestPerBatch(t *testing.T) {
+	s := newServer(t, false, sessionapi.Options{})
+	st := s.client(t, "acc")
+	if err := st.UpsertSubagentLines(ctx, subagentLines(remotesession.MaxLines)); err != nil {
+		t.Fatalf("UpsertSubagentLines(%d lines): %v", remotesession.MaxLines, err)
+	}
+	if got := s.count("PUT", "/subagent-lines"); got != 1 {
+		t.Errorf("PUT /subagent-lines was sent %d times for one batch, want 1", got)
+	}
+	// More than the server takes in one request is split, never refused.
+	if err := st.UpsertSubagentLines(ctx, subagentLines(2*remotesession.MaxLines+1)); err != nil {
+		t.Fatalf("UpsertSubagentLines(%d lines): %v", 2*remotesession.MaxLines+1, err)
+	}
+	if got := s.count("PUT", "/subagent-lines"); got != 4 {
+		t.Errorf("PUT /subagent-lines was sent %d times in all, want 4", got)
+	}
+	if docs, err := st.SubagentLines(ctx, "acc", "s1", "agent-a"); err != nil || len(docs) != 2*remotesession.MaxLines+1 {
+		t.Errorf("stored %d lines, %v", len(docs), err)
+	}
+	if err := st.UpsertSubagentLines(ctx, nil); err != nil {
+		t.Errorf("empty batch: %v", err)
+	}
+	if got := s.count("PUT", "/subagent-lines"); got != 4 {
+		t.Errorf("an empty batch sent a request (%d total)", got)
+	}
+}
+
+func TestServerRefusesASubagentBatchOverMaxLines(t *testing.T) {
+	s := newServer(t, false, sessionapi.Options{})
+	cfg := s.cfg
+	cfg.ServerToken = tokenPrefix + "acc"
+	c, err := remote.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 501 lines in one request, as no client of this package sends them.
+	err = c.Do(ctx, "PUT", sessionapi.Prefix+"/subagent-lines", subagentLines(sessionapi.DefaultMaxLines+1), nil)
+	var re *remote.Error
+	if !errors.As(err, &re) || re.Status != http.StatusBadRequest || re.Kind != sessionapi.KindInvalid || !strings.Contains(re.Message, "the limit is 500") {
+		t.Fatalf("err = %v, want the server's batch refusal", err)
+	}
+	if ids, err := s.backing.SubagentIDs(ctx, "acc", "s1"); err != nil || len(ids) != 0 {
+		t.Errorf("the refused batch was stored: %v %v", ids, err)
+	}
+
+	// A server that caps batches below MaxLines refuses the adapter's first
+	// request, and the adapter stops there.
+	small := newServer(t, false, sessionapi.Options{MaxLines: 10})
+	err = small.client(t, "acc").UpsertSubagentLines(ctx, subagentLines(2*remotesession.MaxLines))
+	if err == nil || !strings.Contains(err.Error(), "the limit is 10") {
+		t.Fatalf("err = %v, want the server's batch error", err)
+	}
+	if got := small.count("PUT", "/subagent-lines"); got != 1 {
+		t.Errorf("PUT /subagent-lines was sent %d times after a failure, want 1", got)
+	}
+}
+
+func TestBlobsOfTypeAsksTheServerForOneType(t *testing.T) {
+	backing := memsession.New()
+	api := auth.Middleware(stubSource{})(sessionapi.Handler(backing, sessionapi.Options{Account: accountFromContext}))
+	var mu sync.Mutex
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		if strings.HasSuffix(r.URL.Path, "/blobs/query") {
+			mu.Lock()
+			bodies = append(bodies, string(raw))
+			mu.Unlock()
+		}
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		api.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	c, err := remote.New(session.Config{ServerURL: srv.URL, ServerToken: tokenPrefix + "acc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := remotesession.New(c)
+	for _, b := range []session.Blob{
+		{SessionID: "s1", BlobType: "subagent-meta", Name: "agent-a.meta.json", Content: "{}", Encoding: "utf8"},
+		{SessionID: "s1", BlobType: "file-history", Name: "h@v1", Content: strings.Repeat("x", 4096), Encoding: "utf8"},
+	} {
+		if err := st.UpsertBlob(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := st.BlobsOfType(ctx, "acc", "s1", "subagent-meta")
+	if err != nil || len(got) != 1 || got[0]["name"] != "agent-a.meta.json" {
+		t.Fatalf("BlobsOfType = %v, %v", got, err)
+	}
+	mu.Lock()
+	sent := append([]string(nil), bodies...)
+	mu.Unlock()
+	if len(sent) != 1 || !strings.Contains(sent[0], `"blob_type":"subagent-meta"`) {
+		t.Errorf("request bodies %q, want one naming the type", sent)
+	}
+	if got, err := st.BlobsOfType(ctx, "acc", "s1", "no-such-type"); err != nil || len(got) != 0 {
+		t.Errorf("an unknown type: %v, %v", got, err)
+	}
+}
+
+func TestBlobsOfTypeFiltersAnOlderServersAnswer(t *testing.T) {
+	// A server from before blob_type ignores it and answers every blob.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"ok":true,"result":[{"blob_type":"file-history","name":"h"},{"blob_type":"subagent-meta","name":"agent-a.meta.json"}]}`)
+	}))
+	t.Cleanup(srv.Close)
+	c, err := remote.New(session.Config{ServerURL: srv.URL, ServerToken: "t"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := remotesession.New(c).BlobsOfType(ctx, "acc", "s1", "subagent-meta")
+	if err != nil || len(got) != 1 || got[0]["name"] != "agent-a.meta.json" {
+		t.Fatalf("BlobsOfType = %v, %v", got, err)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -180,15 +181,36 @@ func bumpMtime(t *testing.T, path string) {
 // a second tailer re-reading the file shows up even though upserts converge.
 type recordingStore struct {
 	*memsession.Store
-	mu     sync.Mutex
-	writes []int
+	mu      sync.Mutex
+	writes  []int
+	batches []int // lines per store call
+	fail    int   // the store call (counted from 1) that fails; 0 never
+	calls   int
 }
 
 func (r *recordingStore) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) error {
+	return r.UpsertSubagentLines(ctx, []session.SubagentLine{l})
+}
+
+func (r *recordingStore) UpsertSubagentLines(ctx context.Context, lines []session.SubagentLine) error {
 	r.mu.Lock()
-	r.writes = append(r.writes, l.Seq)
+	r.calls++
+	if r.calls == r.fail {
+		r.mu.Unlock()
+		return errors.New("store down")
+	}
+	for _, l := range lines {
+		r.writes = append(r.writes, l.Seq)
+	}
+	r.batches = append(r.batches, len(lines))
 	r.mu.Unlock()
-	return r.Store.UpsertSubagentLine(ctx, l)
+	return r.Store.UpsertSubagentLines(ctx, lines)
+}
+
+func (r *recordingStore) sizes() []int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]int(nil), r.batches...)
 }
 
 func (r *recordingStore) seqs() []int {
@@ -463,5 +485,140 @@ func TestReadLinesReportsOffsets(t *testing.T) {
 	}
 	if got := DecodeLine("nope"); got.(map[string]any)["raw"] != "nope" {
 		t.Fatalf("DecodeLine: %v", got)
+	}
+}
+
+// jsonLines is n subagent transcript lines numbered from from.
+func jsonLines(n, from int) string {
+	var b strings.Builder
+	for i := from; i < from+n; i++ {
+		fmt.Fprintf(&b, "{\"uuid\":\"u%d\"}\n", i)
+	}
+	return b.String()
+}
+
+func seqRange(from, to int) []int {
+	out := make([]int, 0, to-from)
+	for i := from; i < to; i++ {
+		out = append(out, i)
+	}
+	return out
+}
+
+func TestMirrorArtifactsSendsSubagentLinesInBatches(t *testing.T) {
+	st := &recordingStore{Store: memsession.New()}
+	sessionDir := filepath.Join(t.TempDir(), "s")
+	agent := filepath.Join(sessionDir, "subagents", "agent-b.jsonl")
+	mkdir(t, filepath.Dir(agent))
+	write(t, agent, jsonLines(1200, 0))
+	seen, counts, err := MirrorArtifacts(context.Background(), st, account, "sess-batch", sessionDir, "", host, nil)
+	if err != nil || counts.Subagents != 1200 {
+		t.Fatalf("pass: %+v %v", counts, err)
+	}
+	if got := st.sizes(); !reflect.DeepEqual(got, []int{500, 500, 200}) {
+		t.Fatalf("store calls: %v, want one per batch of at most 500", got)
+	}
+	if got := st.seqs(); !reflect.DeepEqual(got, seqRange(0, 1200)) {
+		t.Fatalf("seqs not 0..1199 in order")
+	}
+	if s := seen["subagents/agent-b.jsonl"]; s.Seq != 1200 || s.Offset != int64(len(jsonLines(1200, 0))) {
+		t.Fatalf("stamp: %+v", s)
+	}
+}
+
+func TestMirrorArtifactsKeepsSubagentBatchesStoredBeforeAFailure(t *testing.T) {
+	st := &recordingStore{Store: memsession.New(), fail: 2}
+	sessionDir := filepath.Join(t.TempDir(), "s")
+	agent := filepath.Join(sessionDir, "subagents", "agent-f.jsonl")
+	key := "subagents/agent-f.jsonl"
+	mkdir(t, filepath.Dir(agent))
+	write(t, agent, jsonLines(1200, 0))
+	ctx := context.Background()
+	seen, counts, err := MirrorArtifacts(ctx, st, account, "sess-partial", sessionDir, "", host, nil)
+	fes := FileErrors(err)
+	if len(fes) != 1 || fes[0].Key != key || fes[0].Op != OpStore || counts.Subagents != 500 {
+		t.Fatalf("pass with a failing second batch: %+v %v", counts, err)
+	}
+	first := int64(len(jsonLines(500, 0)))
+	if s := seen[key]; s.Seq != 500 || s.Offset != first {
+		t.Fatalf("stamp after the failure: %+v, want seq 500 at offset %d", s, first)
+	}
+	info, err := os.Stat(agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The error's stamp is the file as found with what was stored, for a
+	// caller that records it instead of retrying.
+	if s := fes[0].Stamp; s.Seq != 500 || s.Offset != first || s.Size != info.Size() || s.MTime != info.ModTime().UnixNano() {
+		t.Fatalf("error stamp: %+v", s)
+	}
+
+	// The file did not change, yet the next pass sends the rest, and only the rest.
+	seen, counts, err = MirrorArtifacts(ctx, st, account, "sess-partial", sessionDir, "", host, seen)
+	if err != nil || counts.Subagents != 700 {
+		t.Fatalf("retry: %+v %v", counts, err)
+	}
+	if got := st.sizes(); !reflect.DeepEqual(got, []int{500, 500, 200}) {
+		t.Fatalf("stored batches: %v", got)
+	}
+	if got := st.seqs(); !reflect.DeepEqual(got, seqRange(0, 1200)) {
+		t.Fatalf("a line was sent twice or skipped")
+	}
+	if s := seen[key]; s.Seq != 1200 || s.Size != info.Size() {
+		t.Fatalf("final stamp: %+v", s)
+	}
+	if n := len(subLines(t, st.Store, "sess-partial", "agent-f")); n != 1200 {
+		t.Fatalf("stored %d lines", n)
+	}
+}
+
+func TestMirrorArtifactsKeepsTheOffsetWhenTheFirstBatchFails(t *testing.T) {
+	st := &recordingStore{Store: memsession.New()}
+	sessionDir := filepath.Join(t.TempDir(), "s")
+	agent := filepath.Join(sessionDir, "subagents", "agent-k.jsonl")
+	key := "subagents/agent-k.jsonl"
+	mkdir(t, filepath.Dir(agent))
+	write(t, agent, jsonLines(3, 0))
+	ctx := context.Background()
+	seen, _, err := MirrorArtifacts(ctx, st, account, "sess-keep", sessionDir, "", host, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendTo(t, agent, jsonLines(2, 3))
+	bumpMtime(t, agent)
+	st.fail = st.calls + 1
+	seen, _, err = MirrorArtifacts(ctx, st, account, "sess-keep", sessionDir, "", host, seen)
+	if err == nil {
+		t.Fatal("want the store error")
+	}
+	if s := seen[key]; s.Seq != 3 || s.Offset != int64(len(jsonLines(3, 0))) {
+		t.Fatalf("stamp after a failed first batch: %+v", s)
+	}
+	if _, _, err = MirrorArtifacts(ctx, st, account, "sess-keep", sessionDir, "", host, seen); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.seqs(); !reflect.DeepEqual(got, seqRange(0, 5)) {
+		t.Fatalf("seqs %v", got)
+	}
+}
+
+func TestMirrorArtifactsSendsALineOverTheByteLimitAlone(t *testing.T) {
+	st := &recordingStore{Store: memsession.New()}
+	sessionDir := filepath.Join(t.TempDir(), "s")
+	agent := filepath.Join(sessionDir, "subagents", "agent-h.jsonl")
+	mkdir(t, filepath.Dir(agent))
+	huge := `{"text":"` + strings.Repeat("x", subagentBatchBytes) + `"}` + "\n"
+	// Two lines of 40% of the limit share a batch; a third does not fit.
+	part := `{"text":"` + strings.Repeat("y", subagentBatchBytes*2/5) + `"}` + "\n"
+	write(t, agent, jsonLines(2, 0)+huge+jsonLines(1, 3)+part+part+part)
+	_, counts, err := MirrorArtifacts(context.Background(), st, account, "sess-huge", sessionDir, "", host, nil)
+	if err != nil || counts.Subagents != 7 {
+		t.Fatalf("pass: %+v %v", counts, err)
+	}
+	if got := st.sizes(); !reflect.DeepEqual(got, []int{2, 1, 3, 1}) {
+		t.Fatalf("store calls: %v, want [2 1 3 1]", got)
+	}
+	if got := st.seqs(); !reflect.DeepEqual(got, seqRange(0, 7)) {
+		t.Fatalf("seqs %v", got)
 	}
 }

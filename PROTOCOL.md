@@ -791,8 +791,16 @@ exclusively, stale after a minute; a held lock skips the run) and
 
 Transcript lines after `offset` go up in batches of 500 (a shrunken file
 resets the state), then changed artifact files and subagent lines under the
-two watched directories. A blob the server refuses as too large is recorded
-under `refused` and not retried. The state's `model` is the model the pushed
+two watched directories. A subagent transcript's new lines go up as
+`PUT /subagent-lines` arrays of at most 500 lines and about 4 MiB of JSON
+(a longer line goes alone), and its entry in `artifacts` advances after each
+one. When a batch fails (a timeout, a server error), the entry keeps the
+`offset` and `seq` of the batches already stored with a `size` of `-1`, which
+no file has, so the next run sends only the lines not yet stored. A blob, or
+a subagent batch, the server refuses as too large is recorded under
+`refused` and not retried until its file changes; a blob that fails
+otherwise is left out of `artifacts` and sent again by the next run. The
+daemon's artifact watcher (section 4.3) batches subagent lines the same way. The state's `model` is the model the pushed
 lines last named, so each change is recorded once (section 4.5).
 
 #### 4.4.1 Code sync (remote mode)
@@ -1770,11 +1778,11 @@ caller's own account events, so it needs no permission.
 | `PUT /transcript-lines` | up to 500 `TranscriptLine`s (`session_id`, `seq`, `line`) | `{"upserted": n}` |
 | `GET /transcript-lines/count?session=` | | an integer |
 | `POST /transcript-lines/query` | `{"sessionId", "offset", "limit", "descending"}` | lines |
-| `PUT /subagent-lines` | one or more `SubagentLine`s (`session_id`, `subagent_id`, `seq`, `line`) | `{"upserted": n}` |
+| `PUT /subagent-lines` | an array of up to 500 `SubagentLine`s (`session_id`, `subagent_id`, `seq`, `line`): the server's `MaxLines`, as for `PUT /transcript-lines`, and a longer array is 400 `invalid` as there; or, from older clients, one `SubagentLine` object. Upserted on (`session_id`, `subagent_id`, `seq`), so a batch sent again adds nothing. The array is one unordered store write, so a 502 `store` may leave an unknown number of its lines stored | `{"upserted": n}` |
 | `GET /subagents?session=` | | subagent ids |
 | `POST /subagent-lines/query` | `{"session_id", "subagent_id"}` | lines |
 | `PUT /blobs` | a `Blob` (`session_id`, `blob_type`, `name`, `content`, `encoding`) | `{"upserted": 1}` |
-| `POST /blobs/query` | `{"session_id"}` | blobs |
+| `POST /blobs/query` | `{"session_id", "blob_type"}`; `blob_type` is optional (`subagent-meta`, `tool-result`, `file-history`; a value that is not a single path element is 400 `invalid`) | the session's blobs ordered by `blob_type` and `name`, or with `blob_type` only that type's, ordered by `name` (an unknown type has none). A server from before `blob_type` ignores it and answers every blob, so `remotesession` filters the answer too |
 | `POST /bash-events` | `{"patternRe", "sessionIds", "limit"}` | Bash hook events, projected to `session_id`, `tool_use_id`, `tool_input`, `created_at` |
 | `POST /memory-events` | `{"patternRe", "kinds", "sessionIds", "projects", "since", "until", "ids", "includePrivate", "limit"}` (`since` inclusive and `until` exclusive over `created_at`; zero times are omitted) | `MemorySaved` events, newest first; `private` ones only with `includePrivate` |
 | `POST /memory-delete` | `{"ids", "hashes"}` | `{"deleted": n}`: the token's account's `MemorySaved` events whose `memory.id` or `memory.hash` is listed; the account is the caller's, never the body's |

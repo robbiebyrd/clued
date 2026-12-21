@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -394,6 +396,82 @@ func TestSubagentLines(t *testing.T) {
 	mustFail(t, h, accountA, "PUT", "/subagent-lines", `42`, http.StatusBadRequest, KindInvalid)
 }
 
+// subagentCalls counts the store calls behind PUT /subagent-lines and can
+// fail the batch ones.
+type subagentCalls struct {
+	session.Store
+	mu          sync.Mutex
+	single      int
+	batches     []int
+	failBatches error
+}
+
+func (s *subagentCalls) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) error {
+	s.mu.Lock()
+	s.single++
+	s.mu.Unlock()
+	return s.Store.UpsertSubagentLine(ctx, l)
+}
+
+func (s *subagentCalls) UpsertSubagentLines(ctx context.Context, lines []session.SubagentLine) error {
+	s.mu.Lock()
+	s.batches = append(s.batches, len(lines))
+	fail := s.failBatches
+	s.mu.Unlock()
+	if fail != nil {
+		return fail
+	}
+	return s.Store.UpsertSubagentLines(ctx, lines)
+}
+
+func subBatch(n int) []session.SubagentLine {
+	out := make([]session.SubagentLine, n)
+	for i := range out {
+		out[i] = session.SubagentLine{SessionID: "s1", SubagentID: "a", Seq: i, Line: map[string]any{"t": "x"}}
+	}
+	return out
+}
+
+func TestSubagentBatchIsOneStoreCallAndCapped(t *testing.T) {
+	spy := &subagentCalls{Store: memsession.New()}
+	h := Handler(spy, Options{Account: headerAccount, MaxLines: 3})
+	var ack map[string]int
+	mustOK(t, h, accountA, "PUT", "/subagent-lines", subBatch(3), &ack)
+	if ack["upserted"] != 3 {
+		t.Errorf("upserted = %d, want 3", ack["upserted"])
+	}
+	// The cap and its refusal are PUT /transcript-lines'.
+	mustFail(t, h, accountA, "PUT", "/subagent-lines", subBatch(4), http.StatusBadRequest, KindInvalid)
+	mustFail(t, h, accountA, "PUT", "/transcript-lines", make([]session.TranscriptLine, 4), http.StatusBadRequest, KindInvalid)
+	// The single-object body older clients send still works.
+	mustOK(t, h, accountA, "PUT", "/subagent-lines", session.SubagentLine{SessionID: "s1", SubagentID: "b", Seq: 0, Line: map[string]any{}}, &ack)
+	if ack["upserted"] != 1 {
+		t.Errorf("upserted = %d, want 1", ack["upserted"])
+	}
+	spy.mu.Lock()
+	batches, single := append([]int(nil), spy.batches...), spy.single
+	spy.mu.Unlock()
+	if !reflect.DeepEqual(batches, []int{3, 1}) || single != 0 {
+		t.Errorf("store calls: batches %v, single %d; want one batch call per request", batches, single)
+	}
+	if got := docsOf(t, h, accountA, "POST", "/subagent-lines/query", map[string]any{"session_id": "s1", "subagent_id": "a"}); len(got) != 3 {
+		t.Errorf("stored %d lines, want 3 (the refused batch must not be stored)", len(got))
+	}
+
+	// The default cap is 500.
+	h = Handler(spy, Options{Account: headerAccount})
+	mustOK(t, h, accountA, "PUT", "/subagent-lines", subBatch(DefaultMaxLines), nil)
+	mustFail(t, h, accountA, "PUT", "/subagent-lines", subBatch(DefaultMaxLines+1), http.StatusBadRequest, KindInvalid)
+
+	// A failed bulk write cannot say how many lines it stored.
+	spy.failBatches = errors.New("connection reset")
+	status, env := call(t, h, accountA, "PUT", "/subagent-lines", subBatch(2))
+	if status != http.StatusBadGateway || env.Error == nil || env.Error.Kind != KindStore ||
+		!strings.Contains(env.Error.Message, "connection reset") || !strings.Contains(env.Error.Message, "of 2 subagent lines") {
+		t.Errorf("status %d, error %+v", status, env.Error)
+	}
+}
+
 func TestBlobs(t *testing.T) {
 	h, _ := newHandler(t, Options{})
 	blob := session.Blob{SessionID: "s1", BlobType: "tool-result", Name: "r1.txt", Content: "hello", Encoding: "utf8", AccountID: "foreign"}
@@ -411,6 +489,69 @@ func TestBlobs(t *testing.T) {
 	mustFail(t, h, accountA, "PUT", "/blobs", session.Blob{SessionID: "s1", BlobType: "tool-result", Name: "../etc/passwd"}, http.StatusBadRequest, KindInvalid)
 	mustFail(t, h, accountA, "PUT", "/blobs", session.Blob{SessionID: "s1", Name: "x"}, http.StatusBadRequest, KindInvalid)
 	mustFail(t, h, accountA, "POST", "/blobs/query", map[string]any{}, http.StatusBadRequest, KindInvalid)
+}
+
+// blobCalls records which blob read each request made.
+type blobCalls struct {
+	session.Store
+	mu    sync.Mutex
+	calls []string
+}
+
+func (b *blobCalls) Blobs(ctx context.Context, account, sessionID string) ([]session.Doc, error) {
+	b.mu.Lock()
+	b.calls = append(b.calls, "all")
+	b.mu.Unlock()
+	return b.Store.Blobs(ctx, account, sessionID)
+}
+
+func (b *blobCalls) BlobsOfType(ctx context.Context, account, sessionID, blobType string) ([]session.Doc, error) {
+	b.mu.Lock()
+	b.calls = append(b.calls, blobType)
+	b.mu.Unlock()
+	return b.Store.BlobsOfType(ctx, account, sessionID, blobType)
+}
+
+func TestBlobsOfType(t *testing.T) {
+	spy := &blobCalls{Store: memsession.New()}
+	h := Handler(spy, Options{Account: headerAccount})
+	for _, b := range []session.Blob{
+		{SessionID: "s1", BlobType: "subagent-meta", Name: "agent-b.meta.json", Content: "{}", Encoding: "utf8"},
+		{SessionID: "s1", BlobType: "subagent-meta", Name: "agent-a.meta.json", Content: "{}", Encoding: "utf8"},
+		{SessionID: "s1", BlobType: "file-history", Name: "h@v1", Content: "aGk=", Encoding: "base64"},
+	} {
+		mustOK(t, h, accountA, "PUT", "/blobs", b, nil)
+	}
+	names := func(docs []session.Doc) []string {
+		out := []string{}
+		for _, d := range docs {
+			out = append(out, fmt.Sprint(d["name"]))
+		}
+		return out
+	}
+	got := docsOf(t, h, accountA, "POST", "/blobs/query", map[string]any{"session_id": "s1", "blob_type": "subagent-meta"})
+	if !reflect.DeepEqual(names(got), []string{"agent-a.meta.json", "agent-b.meta.json"}) {
+		t.Errorf("subagent-meta blobs = %v", names(got))
+	}
+	if got := docsOf(t, h, accountA, "POST", "/blobs/query", map[string]any{"session_id": "s1"}); len(got) != 3 {
+		t.Errorf("without blob_type: %d blobs, want every one", len(got))
+	}
+	if got := docsOf(t, h, accountA, "POST", "/blobs/query", map[string]any{"session_id": "s1", "blob_type": ""}); len(got) != 3 {
+		t.Errorf("an empty blob_type: %d blobs, want every one", len(got))
+	}
+	if got := docsOf(t, h, accountA, "POST", "/blobs/query", map[string]any{"session_id": "s1", "blob_type": "no-such-type"}); len(got) != 0 {
+		t.Errorf("an unknown type: %v", got)
+	}
+	if got := docsOf(t, h, accountB, "POST", "/blobs/query", map[string]any{"session_id": "s1", "blob_type": "subagent-meta"}); len(got) != 0 {
+		t.Errorf("account B sees %v", got)
+	}
+	mustFail(t, h, accountA, "POST", "/blobs/query", map[string]any{"session_id": "s1", "blob_type": "../x"}, http.StatusBadRequest, KindInvalid)
+	spy.mu.Lock()
+	calls := append([]string(nil), spy.calls...)
+	spy.mu.Unlock()
+	if want := []string{"subagent-meta", "all", "all", "no-such-type", "subagent-meta"}; !reflect.DeepEqual(calls, want) {
+		t.Errorf("store reads %v, want %v", calls, want)
+	}
 }
 
 func TestFullSession(t *testing.T) {
