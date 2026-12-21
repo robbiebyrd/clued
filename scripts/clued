@@ -135,7 +135,7 @@ download_release() {
 # in place (a running daemon keeps its own copy open; on Windows the removal
 # of an in-use file fails harmlessly).
 release_binary() {
-  local version name exename dir exe failed old i
+  local version name exename dir exe failed lock old i
   [[ "$RELEASE_URL" != off ]] || return 1
   version="$(plugin_version)"
   [[ -n "$version" ]] || return 1
@@ -154,34 +154,38 @@ release_binary() {
   fi
   mkdir -p "$dir" || return 1
   # Hooks fire concurrently at session start: one of them downloads, the
-  # others wait for its result.
-  if ! mkdir "${dir}/.lock" 2>/dev/null; then
+  # others wait for its result. The lock is a file bash creates itself
+  # with O_EXCL (noclobber), not a directory made by `mkdir`: the mkdir of
+  # Ubuntu 26.04 (uutils coreutils) told two hooks racing for the same
+  # directory that each had made it. It is named apart from the `.lock`
+  # directory older shims used, so a stale one of those blocks nothing.
+  lock="${dir}/.download.lock"
+  if ! (set -C; : >"$lock") 2>/dev/null; then
     for i in $(seq 1 120); do
       sleep 0.5
       if [[ -x "$exe" ]]; then
         echo "$exe"
         return 0
       fi
-      [[ -d "${dir}/.lock" ]] || break
+      [[ -e "$lock" ]] || break
     done
     [[ -x "$exe" ]] && { echo "$exe"; return 0; }
-    rmdir "${dir}/.lock" 2>/dev/null
+    rm -f "$lock"
     return 1
   fi
   # A hook that held the lock may have installed the binary and let go of
   # the lock since the check above.
   if [[ -x "$exe" ]]; then
-    rmdir "${dir}/.lock" 2>/dev/null
+    rm -f "$lock"
     echo "$exe"
     return 0
   fi
   if ! download_release "$dir" "$name" "$exe" "$version"; then
     touch "$failed"
-    rmdir "${dir}/.lock" 2>/dev/null
+    rm -f "$lock"
     return 1
   fi
-  rm -f "$failed"
-  rmdir "${dir}/.lock" 2>/dev/null
+  rm -f "$failed" "$lock"
   for old in "${BIN_DIR}"/releases/*/; do
     [[ "${old%/}" == "$dir" ]] || rm -rf "$old" 2>/dev/null
   done

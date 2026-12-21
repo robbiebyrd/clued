@@ -91,9 +91,13 @@ MIND_PALACE_TEST_MONGODB_URI=mongodb://127.0.0.1:27017 go test -race ./...   # a
 Use port `27017` for a local `mongod` (what CI's service container uses) or
 `27018` for the MongoDB that `docker-compose.transcripts.yml` starts.
 
-- CI runs exactly those commands with a MongoDB service container, so run
-  them before pushing. Without the env var the Mongo-backed tests skip and
-  everything runs against the in-memory stores.
+- CI runs exactly those commands with MongoDB and FalkorDB service
+  containers, so run them before pushing: the `lint` job (gofmt, vet,
+  build, licences) and `go test -race` in three `test` shards side by side
+  (the `plugin` package alone, every other package split in two by its
+  place in `go list`), each with its own build cache that pushes to main
+  refresh. Without the env var the Mongo-backed tests skip and everything
+  runs against the in-memory stores.
 - The VSCode extension is checked with `cd vscode-extension && npm ci &&
   npm run typecheck && npm test && npm run package` (Node 22, pinned in
   `mise.toml`); `.github/workflows/vscode-extension.yml` runs the same on
@@ -216,7 +220,7 @@ Use port `27017` for a local `mongod` (what CI's service container uses) or
   is completed. The `version` job runs it first so the `binaries` matrix
   stamps that version into the binaries as `remote.Version`. The `release`
   job of `.github/workflows/mind-palace.yml` runs on every push to main
-  after `test`, `binaries` and `image` passed, on the latest main: it skips
+  after `lint`, `test`, `binaries` and `image` passed, on the latest main: it skips
   when main's code moved past the pushed commit (the later push's run
   releases it), otherwise bumps the
   patch version in `plugin.json` and `marketplace.json` (both must agree;

@@ -576,7 +576,8 @@ Resolution order:
    `~/.claude/plugins/data/clued/bin/releases/v<version>/`, verifies the
    checksum and removes older release directories. A failed download leaves
    `.download-failed` behind and is not retried for ten minutes; concurrent
-   hooks wait on `.lock` for up to a minute, and one that takes the lock
+   hooks wait on `.download.lock` (a file created exclusively) for up to a
+   minute, and one that takes the lock
    after another hook installed the binary uses it instead of downloading
    again. `CLUED_RELEASE_URL=off`
    disables downloading.
