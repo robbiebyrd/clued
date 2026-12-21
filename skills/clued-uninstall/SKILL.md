@@ -8,7 +8,7 @@ You are helping the user uninstall or clean up the clued plugin.
 
 ## Locating the plugin
 
-Commands below run `"${CLUED_PLUGIN_ROOT}/scripts/clued"` and the bash hooks next to it. `CLUED_PLUGIN_ROOT` is the folder that holds `scripts/clued`: in Claude Code it is `${CLAUDE_PLUGIN_ROOT}`; in another agent it is the plugin folder two levels above this `SKILL.md`. Export it before running the commands (`export CLUED_PLUGIN_ROOT=<that folder>`), or substitute it.
+Commands below run `"${CLAUDE_PLUGIN_ROOT}/scripts/clued"` and the bash hooks next to it. In Claude Code `${CLAUDE_PLUGIN_ROOT}` is filled in for you. In other agents it is the plugin folder two directories above this `SKILL.md` (the folder that holds `scripts/clued`): set `CLAUDE_PLUGIN_ROOT` to it in each command you run, since every shell call starts fresh.
 
 ## Step 1 — Detect platform and current state
 
@@ -108,7 +108,7 @@ The stdio MCP server is declared by the plugin's `.mcp.json` and goes away with 
 
 First take Claude Code's telemetry settings that point at the daemon out of `~/.claude/settings.json` (the HTTPS endpoint the clued-setup skill wrote, or an older `http://127.0.0.1:8085` one, and `NODE_EXTRA_CA_CERTS` / `OTEL_EXPORTER_OTLP_CERTIFICATE` when they name clued's CA; values the setup replaced are put back, an `otlp` exporter that is left without an endpoint once clued's endpoint is removed is turned off, and the user's other entries stay) and the CA out of the system's trust store (`session otlp-trust --remove`; macOS may ask for the password, and on Linux without passwordless `sudo` it prints the root commands to show the user), then the receiver's certificate and CA. Do this even when the config is kept, so no setting is left naming a CA file that is gone.
 ```bash
-bash "${CLUED_PLUGIN_ROOT}/hooks/otlp-settings" --off
+bash "${CLAUDE_PLUGIN_ROOT}/hooks/otlp-settings" --off
 rm -rf ~/.claude/plugins/data/clued/otlp-tls
 ```
 If `NODE_EXTRA_CA_CERTS` names another file to which the user appended the clued CA (clued 1.2.37's setup told them how), tell them they may remove that certificate from the file.
@@ -171,7 +171,7 @@ bash ~/.clued-server/down.sh && echo "server stack stopped"                     
 Only if the user confirmed deleting the server's data too (re-confirm first: "This will permanently delete every session, plan and story on this server, for every machine that uses it. Are you sure?"), first take its CA out of this machine's trust stores (it is harmless when it was never trusted), while `~/.clued-server/tls/ca.pem` still exists:
 
 ```bash
-"${CLUED_PLUGIN_ROOT}/scripts/clued" server trust --remove
+"${CLAUDE_PLUGIN_ROOT}/scripts/clued" server trust --remove
 ```
 
 If its result lists `pending` commands (the Linux system store needs root, or the macOS keychain could not show its dialog), show them to the user and ask them to run them in their own terminal, or in this prompt prefixed with `!`, before you continue; once the directory is gone the commands cannot find the CA. Then:

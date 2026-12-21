@@ -8,7 +8,7 @@ You are helping the user configure the `clued` Claude Code plugin for the first 
 
 ## Locating the plugin
 
-Commands below run `"${CLUED_PLUGIN_ROOT}/scripts/clued"` and the bash hooks next to it. `CLUED_PLUGIN_ROOT` is the folder that holds `scripts/clued`: in Claude Code it is `${CLAUDE_PLUGIN_ROOT}`; in another agent it is the plugin folder two levels above this `SKILL.md`. Export it before running the commands (`export CLUED_PLUGIN_ROOT=<that folder>`), or substitute it.
+Commands below run `"${CLAUDE_PLUGIN_ROOT}/scripts/clued"` and the bash hooks next to it. In Claude Code `${CLAUDE_PLUGIN_ROOT}` is filled in for you. In other agents it is the plugin folder two directories above this `SKILL.md` (the folder that holds `scripts/clued`): set `CLAUDE_PLUGIN_ROOT` to it in each command you run, since every shell call starts fresh.
 
 ## Step 1 — Detect platform
 
@@ -133,13 +133,13 @@ for port in 8443 8080 8085 8087; do (echo >/dev/tcp/127.0.0.1/$port) 2>/dev/null
 **2. Generate the stack directory**, `~/.clued-server`:
 
 ```bash
-"${CLUED_PLUGIN_ROOT}/scripts/clued" server init --name "$(hostname -s 2>/dev/null || hostname)"
+"${CLAUDE_PLUGIN_ROOT}/scripts/clued" server init --name "$(hostname -s 2>/dev/null || hostname)"
 ```
 
 It writes the runtime's files (Docker: `docker-compose.yml` with the services `nginx`, `clued-server` and `mongo`, every value literal; Apple Containers: `up.sh`, `down.sh` and `launchd/com.robbiebyrd.clued-server.plist`, an agent `up.sh` installs so the stack starts at login), `stack.json` (which runtime runs the stack), `nginx/clued.conf`, `mind-palace.config.yaml`, a private CA with a certificate for `localhost`, `127.0.0.1`, `::1` and this host's name under `tls/`, and mints the first token into `tokens.json`. The CA is name-constrained to those names: trusted on this machine (step 4), it vouches for this server and nothing else. The JSON result carries what the next steps need:
 
 - `runtime` (`compose` or `apple`), `server_url` (`https://localhost:8443`), `ca_file` (`~/.clued-server/tls/ca.pem`), `ca_fingerprint`, `token.token` (printed once; never echo it, never put it on a command line), `up`, `down`, `logs` and `health`.
-- If `token` is absent and `notes` says the name already exists, this machine was set up before: reuse the token already in `config.json`, or mint another with `"${CLUED_PLUGIN_ROOT}/scripts/clued" server token create --tokens ~/.clued-server/tokens.json --name <another name> --project '*'` and use its `token`.
+- If `token` is absent and `notes` says the name already exists, this machine was set up before: reuse the token already in `config.json`, or mint another with `"${CLAUDE_PLUGIN_ROOT}/scripts/clued" server token create --tokens ~/.clued-server/tokens.json --name <another name> --project '*'` and use its `token`.
 - A rerun keeps `tls/` and `tokens.json`. `--force` reissues the server certificate under the **same** CA (kept while it covers every host), so a machine that already trusts the CA keeps trusting the server; only `--new-ca`, or a `--host` the CA does not cover, makes a new CA, and the result's `notes` then say "the CA changed": do step 4 again on this machine and give other clients the new `ca.pem`.
 
 Options to offer only when the user asks: `--runtime compose|apple` to force a runtime; `--port <n>` for another public port; `--host <name>` (repeatable) for every other name or address other machines will use in the URL (the certificate must cover it; rerun with `--force` to add one later); `--proxy none` to leave nginx out and publish the server as plain HTTP on `127.0.0.1:8443` for a terminator the user runs (Caddy, Traefik, their own nginx; the local client then uses `http://127.0.0.1:8443` and other machines go through their terminator); `--no-tls` to use certificates they supply as `~/.clued-server/tls/cert.pem` and `key.pem` (mkcert, a real CA; then no `serverCaFile` is written and step 4 is skipped).
@@ -161,13 +161,13 @@ for i in $(seq 1 60); do curl -sf --cacert ~/.clued-server/tls/ca.pem https://lo
 On yes:
 
 ```bash
-"${CLUED_PLUGIN_ROOT}/scripts/clued" server trust
+"${CLAUDE_PLUGIN_ROOT}/scripts/clued" server trust
 ```
 
 It installs `~/.clued-server/tls/ca.pem` where this platform keeps trusted roots: the macOS login keychain (macOS may show a password dialog: tell the user to approve it), the Linux system store (`update-ca-certificates`, `update-ca-trust` or `trust`) plus the NSS databases Chrome and Firefox use on Linux, or the Windows user Root store (Windows asks to confirm). Read the result:
 
 - `pending` empty and `verified: true`: done; `curl https://localhost:8443/health` now works without `--cacert`.
-- `pending` lists commands (the Linux system store needs root, or the keychain could not show its dialog): show them to the user and ask them to run them in their own terminal, or in this prompt prefixed with `!` so the password prompt reaches them, then run `"${CLUED_PLUGIN_ROOT}/scripts/clued" server trust` again to check (it reports `verified`).
+- `pending` lists commands (the Linux system store needs root, or the keychain could not show its dialog): show them to the user and ask them to run them in their own terminal, or in this prompt prefixed with `!` so the password prompt reaches them, then run `"${CLAUDE_PLUGIN_ROOT}/scripts/clued" server trust` again to check (it reports `verified`).
 - `notes` names what it could not reach (certutil missing for Chrome and Firefox on Linux: `libnss3-tools` on Debian and Ubuntu, `nss-tools` on Fedora). Firefox on macOS and Windows reads the system roots.
 - A browser that was open before keeps its old view until it restarts.
 
@@ -180,7 +180,7 @@ Then continue with Step 6, "clued server", using `server_url`, the token and `ca
 For someone working on the server itself: the same HTTPS endpoint, served by the binary built from their checkout instead of the published image, with no Docker. Do this only when the user asks for it, or when `devRepoPath` is set in the config (the shim then builds and runs the checkout).
 
 1. Do the conflict check of step 1 above. Port 8443 must be free: stop the container stack first if it runs (`docker compose -f ~/.clued-server/docker-compose.yml stop`, or `bash ~/.clued-server/down.sh` on Apple Containers), or use another port everywhere below.
-2. Generate the certificates and the token the same way, without starting anything: `"${CLUED_PLUGIN_ROOT}/scripts/clued" server init --name "$(hostname -s 2>/dev/null || hostname)"` (the compose file or scripts it writes are simply not used).
+2. Generate the certificates and the token the same way, without starting anything: `"${CLAUDE_PLUGIN_ROOT}/scripts/clued" server init --name "$(hostname -s 2>/dev/null || hostname)"` (the compose file or scripts it writes are simply not used).
 3. Trust the CA as in step 4 above (optional).
 4. Run the server from the checkout in its own terminal (it serves until Ctrl-C), with sessions, plans and stories in memory:
 
@@ -304,7 +304,7 @@ docker info 2>&1 | head -1
 If Docker is not running, ask the user to start Docker Desktop first.
 
 ```bash
-docker compose -f "${CLUED_PLUGIN_ROOT}/docker-compose.transcripts.yml" up -d
+docker compose -f "${CLAUDE_PLUGIN_ROOT}/docker-compose.transcripts.yml" up -d
 ```
 
 **Docker default port: `27018`**
@@ -331,10 +331,10 @@ Ask the user for their full connection string (e.g. `mongodb+srv://...` for Atla
 
 clued runs a single Go binary, `mind-palace`, for the daemon, backfill and MCP servers (in server mode: for the hook relay, backfill and MCP servers). Every release publishes it pre-built for macOS (Intel and Apple Silicon), Linux (amd64, arm64 and 32-bit arm) and Windows (amd64 and arm64), so no Go toolchain is needed. The `scripts/clued` shim downloads the asset for this machine from the release the plugin pins (the `version` in `.claude-plugin/plugin.json`) on first use into `~/.claude/plugins/data/clued/bin/releases/v<version>/` and checks it against the release's `SHA256SUMS`; it needs `curl` or `wget` and `sha256sum` or `shasum`.
 
-Confirm the shim can find a binary (`${CLUED_PLUGIN_ROOT}` is the plugin root; see Step 8 if it is not set):
+Confirm the shim can find a binary (`${CLAUDE_PLUGIN_ROOT}` is the plugin root; see Step 8 if it is not set):
 
 ```bash
-"${CLUED_PLUGIN_ROOT}/scripts/clued" --locate
+"${CLAUDE_PLUGIN_ROOT}/scripts/clued" --locate
 ```
 
 It prints the path of the binary that will run and exits 0 (the first run downloads, so give it a moment). Nothing more to do when it succeeds.
@@ -347,10 +347,10 @@ go install github.com/robbiebyrd/clued/mind-palace/cmd/mind-palace@latest
 
 Make sure `$(go env GOPATH)/bin` is on the PATH that Claude Code inherits.
 
-Otherwise copy the release asset for this machine (from another machine, or a browser) into the plugin data directory. The release is `v<version>` for the `version` in `${CLUED_PLUGIN_ROOT}/.claude-plugin/plugin.json`; `uname -s` gives `darwin` or `linux` once lowercased; `x86_64` maps to `amd64`, `aarch64` to `arm64`, `armv7l` to `arm`:
+Otherwise copy the release asset for this machine (from another machine, or a browser) into the plugin data directory. The release is `v<version>` for the `version` in `${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json`; `uname -s` gives `darwin` or `linux` once lowercased; `x86_64` maps to `amd64`, `aarch64` to `arm64`, `armv7l` to `arm`:
 
 ```bash
-VERSION=$(jq -r .version "${CLUED_PLUGIN_ROOT}/.claude-plugin/plugin.json")
+VERSION=$(jq -r .version "${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json")
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
 case "$(uname -m)" in x86_64) ARCH=amd64 ;; aarch64|arm64) ARCH=arm64 ;; armv7l) ARCH=arm ;; esac
 mkdir -p ~/.claude/plugins/data/clued/bin
@@ -456,7 +456,7 @@ and use the chosen region's URL as the server from here on: as `--server` below,
 Then link the machine with the device flow; the command writes `serverUrl` and `serverToken` into the config file itself (mode 0600, every other key kept) once the user approves in a browser:
 
 ```bash
-"${CLUED_PLUGIN_ROOT}/scripts/clued" session login --server https://clued.cloud --name "$(hostname -s 2>/dev/null || hostname)"
+"${CLAUDE_PLUGIN_ROOT}/scripts/clued" session login --server https://clued.cloud --name "$(hostname -s 2>/dev/null || hostname)"
 ```
 
 For the EU region or another clued cloud, pass its URL as `--server` instead.
@@ -507,8 +507,8 @@ The content is redacted only while `redactAtCapture` is on (the config above wri
 Nothing is sent until the next hook event. For a large repository the user may run the first import once, with no time limit, from inside it, after Step 8 has checked the server:
 
 ```bash
-"${CLUED_PLUGIN_ROOT}/scripts/clued" session code-sync --dry-run   # what would be sent
-"${CLUED_PLUGIN_ROOT}/scripts/clued" session code-sync --full      # send it
+"${CLAUDE_PLUGIN_ROOT}/scripts/clued" session code-sync --dry-run   # what would be sent
+"${CLAUDE_PLUGIN_ROOT}/scripts/clued" session code-sync --full      # send it
 ```
 
 A result with `"skipped": "repository opted out (codeSync: false)"`, `"… (directory-name slug)"` (no git origin) or `"not in a git repository"` is expected for such a directory; `"backed_off": "unsupported"` means the server has no code store (`server run --code-store off`) and the client stays quiet for 24 hours.
@@ -516,8 +516,8 @@ A result with `"skipped": "repository opted out (codeSync: false)"`, `"… (dire
 ## Step 7 — MCP servers (no action needed)
 
 The plugin ships its own `.mcp.json`, so Claude Code launches both MCP servers
-itself over stdio: `clued` (`${CLUED_PLUGIN_ROOT}/scripts/clued session mcp`, the
-session tools) and `mind-palace` (`${CLUED_PLUGIN_ROOT}/scripts/clued mcp
+itself over stdio: `clued` (`${CLAUDE_PLUGIN_ROOT}/scripts/clued session mcp`, the
+session tools) and `mind-palace` (`${CLAUDE_PLUGIN_ROOT}/scripts/clued mcp
 --no-session-tools`, the plan and story tools) — no settings edit is required.
 Their tools appear in the next fresh session. In server mode both talk to the
 server: the session tools read from it directly and the plan and story tools
@@ -536,7 +536,7 @@ jq 'del(.mcpServers.clued) | if .mcpServers == {} then del(.mcpServers) else . e
 ### Local MongoDB — start the daemon
 
 ```bash
-bash "${CLUED_PLUGIN_ROOT}/hooks/session-start"
+bash "${CLAUDE_PLUGIN_ROOT}/hooks/session-start"
 ```
 
 Wait 2 seconds, then verify:
@@ -545,9 +545,9 @@ Wait 2 seconds, then verify:
 curl -sf --unix-socket ~/.claude/plugins/data/clued/daemon.sock http://daemon/health && echo "daemon running"
 ```
 
-The daemon takes hook events on its Unix socket in the owner-only config folder (`~/.claude/plugins/data/clued/daemon.sock`; it makes that folder `0700`, and the socket is `0600`), never on its port 8085, so no other user of the machine can receive them while it is down. To see the socket and the port's state, run `"${CLUED_PLUGIN_ROOT}/scripts/clued" context daemon-status`: `healthy (socket <path>; port 8085)` is all well; `… port 8085 unavailable, held by another process …` means capture works but the editors' live events are off until that process lets the port go (find it with `lsof -iTCP:8085 -sTCP:LISTEN`); `not running (socket <path>)` means the daemon is down. The line ends with `; OTLP https://127.0.0.1:8087` when the telemetry receiver runs, `; OTLP port 8087 unavailable …` when another process holds that port (the telemetry is off; that process cannot read it; `lsof -iTCP:8087 -sTCP:LISTEN`), or `; OTLP off …` when its certificate could not be made (the daemon log `~/.claude/plugins/data/clued/daemon.log` says why: a symlink or another user's file under `otlp-tls/`; show it to the user before removing anything). On Windows there is no socket: check `curl -sf http://127.0.0.1:8085/health` instead.
+The daemon takes hook events on its Unix socket in the owner-only config folder (`~/.claude/plugins/data/clued/daemon.sock`; it makes that folder `0700`, and the socket is `0600`), never on its port 8085, so no other user of the machine can receive them while it is down. To see the socket and the port's state, run `"${CLAUDE_PLUGIN_ROOT}/scripts/clued" context daemon-status`: `healthy (socket <path>; port 8085)` is all well; `… port 8085 unavailable, held by another process …` means capture works but the editors' live events are off until that process lets the port go (find it with `lsof -iTCP:8085 -sTCP:LISTEN`); `not running (socket <path>)` means the daemon is down. The line ends with `; OTLP https://127.0.0.1:8087` when the telemetry receiver runs, `; OTLP port 8087 unavailable …` when another process holds that port (the telemetry is off; that process cannot read it; `lsof -iTCP:8087 -sTCP:LISTEN`), or `; OTLP off …` when its certificate could not be made (the daemon log `~/.claude/plugins/data/clued/daemon.log` says why: a symlink or another user's file under `otlp-tls/`; show it to the user before removing anything). On Windows there is no socket: check `curl -sf http://127.0.0.1:8085/health` instead.
 
-If the health check fails: `timeout 3 "${CLUED_PLUGIN_ROOT}/scripts/clued" session daemon 2>&1 || true`
+If the health check fails: `timeout 3 "${CLAUDE_PLUGIN_ROOT}/scripts/clued" session daemon 2>&1 || true`
 
 Most common failure: MongoDB not reachable. Confirm with `nc -z <host> <port>`. When the error says the socket path is too long (a very long home directory), set `socketPath` in `config.json` to an absolute path (or `~/…`) in a folder of its own that only the user can open, such as `~/.clued/daemon.sock` (`mkdir -m 700 ~/.clued`), keeping every other key and the mode `0600`, and start the daemon again. When it says the socket folder lets other users in, the folder of a custom `socketPath` (or of a `--config` file) is wider than `0700`: the daemon never changes it; ask the user to `chmod 700` it or to remove `socketPath`. When it says `daemon lock: …` (operation not supported), the home folder is on a network file system without `flock`: set `socketPath` to a path in a `0700` folder on a local disk (on Linux, `/run/user/<uid>/clued/daemon.sock`) and an absolute `CLUED_WAL_PATH` in Claude Code's environment to a folder of the user's on a local disk (not `/run/user/<uid>`, cleared at logout). When it says the socket path is a symlink, not a socket or another user's, show the path to the user and ask before removing anything. `clued daemon already running (…)` means a daemon of this user's already holds the lock next to the socket or the WAL (a daemon started while an old one stops waits up to 15 seconds for it first); the message names its pid and socket, and `daemon.pid` next to the lock holds them. Stop a daemon only by that pid after checking `ps -o args= -p <pid>` ends in `mind-palace session daemon`, never with `pkill`. When it says the WAL path is not absolute or its folder lets every user write, fix `CLUED_WAL_PATH`.
 
@@ -558,11 +558,11 @@ Claude Code can export its own OpenTelemetry events (each API request with its m
 - **Yes**:
 
   ```bash
-  bash "${CLUED_PLUGIN_ROOT}/hooks/otlp-settings" --on
+  bash "${CLAUDE_PLUGIN_ROOT}/hooks/otlp-settings" --on
   ```
 
   It makes the daemon's certificate (a CA of the user's under `~/.claude/plugins/data/clued/otlp-tls/`, key `0600`, reused across restarts and renewed before it expires) and writes into the `env` block of `~/.claude/settings.json`: `CLAUDE_CODE_ENABLE_TELEMETRY=1`, `OTEL_LOGS_EXPORTER=otlp`, `OTEL_EXPORTER_OTLP_PROTOCOL=http/json`, `OTEL_EXPORTER_OTLP_ENDPOINT=https://127.0.0.1:8087` (`otlpPort`) and the CA's path as `OTEL_EXPORTER_OTLP_CERTIFICATE`. Then it puts the CA in the system's trust store (`scripts/clued session otlp-trust`: the macOS login keychain, the Linux system store, the Windows user Root store), because that is where Claude Code's exporter looks for it: `NODE_EXTRA_CA_CERTS` in `settings.json` is not read for the export. Tell the user why it is HTTPS: Claude Code cannot use the daemon's socket, so the export goes over TCP, and with the daemon down another user of the machine could bind the port; the CA's key stays in the owner-only folder and the CA is name-constrained to `localhost`, `127.0.0.1` and `::1`, so it vouches for nothing else, and a process squatting the port fails the TLS handshake and is sent nothing. macOS may show a password dialog for the keychain: tell the user to approve it. When it prints commands that need root (the Linux system store without passwordless `sudo`), show them and ask the user to run them in their own terminal, or in this prompt prefixed with `!`; check-setup reports at each session start until the CA is trusted. Until then the export fails its handshake (nothing is sent). A user who trusts the CA another way sets `CLUED_OTLP_TRUST=off`. When `OTEL_EXPORTER_OTLP_ENDPOINT` already names a collector of the user's own, it is left alone and only the logs go to the daemon (`OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`); when `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` names one of the user's own, `--on` exits 1 without changing anything: tell the user and leave it. New sessions pick the settings up.
-- **No**: `bash "${CLUED_PLUGIN_ROOT}/hooks/otlp-settings" --off` removes telemetry settings an earlier setup wrote, puts back the values it replaced (nothing else) and takes the CA out of the system's trust store.
+- **No**: `bash "${CLAUDE_PLUGIN_ROOT}/hooks/otlp-settings" --off` removes telemetry settings an earlier setup wrote, puts back the values it replaced (nothing else) and takes the CA out of the system's trust store.
 
 An older setting `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:8085` in `~/.claude/settings.json` is moved to HTTPS at every session start; the daemon's plain port refuses it. One set in the shell or a project's settings is not edited: if `env | grep OTEL_EXPORTER_OTLP` shows `http://127.0.0.1:8085`, tell the user to remove it there, since it reaches whoever holds port 8085 while the daemon is down.
 
@@ -573,7 +573,7 @@ which sends its event and the transcript delta to the server and exits. Ask the
 server who the token is:
 
 ```bash
-"${CLUED_PLUGIN_ROOT}/scripts/clued" session whoami
+"${CLAUDE_PLUGIN_ROOT}/scripts/clued" session whoami
 ```
 
 On success it prints `{"ok": true, "result": {"name", "account_id", "projects", "version", "server"}}`.
@@ -594,7 +594,7 @@ origin uses its directory name). `check-setup` does this comparison and prints t
 exact warning, with the command that fixes it, or nothing when all is well:
 
 ```bash
-bash "${CLUED_PLUGIN_ROOT}/hooks/check-setup"
+bash "${CLAUDE_PLUGIN_ROOT}/hooks/check-setup"
 ```
 
 When it reports that the token does not cover this project, tell the user: sessions
@@ -607,7 +607,7 @@ the hook launcher and removes any clued hook an older version mirrored into
 `~/.claude/settings.json` (the plugin's `hooks/hooks.json` registers every hook):
 
 ```bash
-bash "${CLUED_PLUGIN_ROOT}/hooks/register-hooks"
+bash "${CLAUDE_PLUGIN_ROOT}/hooks/register-hooks"
 ```
 
 Then offer the status line, once:
@@ -619,7 +619,7 @@ status line command configured today to run after each sample:
 
 ```bash
 jq '.statusLine = true' "${HOME}/.claude/plugins/data/clued/config.json" > "${HOME}/.claude/plugins/data/clued/config.json.tmp" && mv "${HOME}/.claude/plugins/data/clued/config.json.tmp" "${HOME}/.claude/plugins/data/clued/config.json" && chmod 600 "${HOME}/.claude/plugins/data/clued/config.json"
-bash "${CLUED_PLUGIN_ROOT}/hooks/register-hooks"
+bash "${CLAUDE_PLUGIN_ROOT}/hooks/register-hooks"
 ```
 
 The status line takes effect on the next Claude Code start. Setting `statusLine`

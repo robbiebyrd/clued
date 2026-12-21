@@ -8,7 +8,7 @@ You are writing a handoff note that clued keeps for this project and injects int
 
 ## Locating the plugin
 
-Commands below run `"${CLUED_PLUGIN_ROOT}/scripts/clued"` and the bash hooks next to it. `CLUED_PLUGIN_ROOT` is the folder that holds `scripts/clued`: in Claude Code it is `${CLAUDE_PLUGIN_ROOT}`; in another agent it is the plugin folder two levels above this `SKILL.md`. Export it before running the commands (`export CLUED_PLUGIN_ROOT=<that folder>`), or substitute it.
+Commands below run `"${CLAUDE_PLUGIN_ROOT}/scripts/clued"` and the bash hooks next to it. In Claude Code `${CLAUDE_PLUGIN_ROOT}` is filled in for you. In other agents it is the plugin folder two directories above this `SKILL.md` (the folder that holds `scripts/clued`): set `CLAUDE_PLUGIN_ROOT` to it in each command you run, since every shell call starts fresh.
 
 ## Step 1 — Write the note
 
@@ -25,7 +25,7 @@ Write only what happened in this session. Leave secrets out; anything between `<
 Call the `remember` MCP tool of the `clued` server with `kind` `handoff` and the note as `text` (the project is the working directory's). If the MCP tool is not available, run instead:
 
 ```bash
-"${CLUED_PLUGIN_ROOT}/scripts/clued" session memory remember --kind handoff - <<'NOTE'
+"${CLAUDE_PLUGIN_ROOT}/scripts/clued" session memory remember --kind handoff - <<'NOTE'
 <the note>
 NOTE
 ```

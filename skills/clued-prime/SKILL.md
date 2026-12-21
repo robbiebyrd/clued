@@ -7,14 +7,14 @@ You are priming this session with the state of the repository in the working dir
 
 ## Locating the plugin
 
-Commands below run `"${CLUED_PLUGIN_ROOT}/scripts/clued"` and the bash hooks next to it. `CLUED_PLUGIN_ROOT` is the folder that holds `scripts/clued`: in Claude Code it is `${CLAUDE_PLUGIN_ROOT}`; in another agent it is the plugin folder two levels above this `SKILL.md`. Export it before running the commands (`export CLUED_PLUGIN_ROOT=<that folder>`), or substitute it.
+Commands below run `"${CLAUDE_PLUGIN_ROOT}/scripts/clued"` and the bash hooks next to it. In Claude Code `${CLAUDE_PLUGIN_ROOT}` is filled in for you. In other agents it is the plugin folder two directories above this `SKILL.md` (the folder that holds `scripts/clued`): set `CLAUDE_PLUGIN_ROOT` to it in each command you run, since every shell call starts fresh.
 
 ## Step 1 — Collect
 
 Run the composite report through Bash:
 
 ```bash
-"${CLUED_PLUGIN_ROOT}/scripts/clued" context prime
+"${CLAUDE_PLUGIN_ROOT}/scripts/clued" context prime
 ```
 
 It always exits 0. Add `--no-store` if MongoDB is known to be down and `--no-docs` outside mind-palace projects. When the daemon is running the report is also stored in MongoDB as a `ContextCollected` event; `--no-snapshot` skips that.

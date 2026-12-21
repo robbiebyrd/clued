@@ -32,9 +32,9 @@ inside a document's body is allowed. Every denial names the MCP tool and
    and never by editing the file; `plan_getTransitions` lists the statuses a
    plan can move to.
 
-## Claude Code plan mode (Claude Code only)
+## Plan mode (Claude Code only)
 
-Other agents have no such mode or reminder; the rule is the same: save the plan with `plan_create`. In Claude Code, entering or leaving Claude Code's own plan mode adds a reminder from the
+Other agents have no such mode or reminder; the rule is the same: save the plan with `plan_create`. Entering or leaving plan mode adds a reminder from the
 same hook: fetch `plan_getTemplate` before drafting, and when the plan is
 approved save it with `plan_create` rather than leaving it in the plan file.
 Then create a story per unit of work with `story_create` and attach it to

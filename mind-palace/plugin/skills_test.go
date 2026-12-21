@@ -66,8 +66,25 @@ func TestSkillsAreAgentSkills(t *testing.T) {
 		if fm["name"] != e.Name() {
 			t.Errorf("%s: name = %q, want %q", path, fm["name"], e.Name())
 		}
-		if fm["description"] == "" {
+		if strings.Trim(fm["description"], ` "'`) == "" {
 			t.Errorf("%s: empty description", path)
+		}
+	}
+	for _, name := range []string{"clued-setup", "clued-uninstall", "clued-prime", "clued-remember"} {
+		if !have[name] {
+			t.Errorf("skills/%s is missing", name)
+		}
+	}
+	// Setup and uninstall change config and stop services: only the user starts them.
+	for _, name := range []string{"clued-setup", "clued-uninstall"} {
+		if fm := frontMatter(t, filepath.Join(root, "skills", name, "SKILL.md")); fm["disable-model-invocation"] != "true" {
+			t.Errorf("skills/%s: disable-model-invocation = %q, want true", name, fm["disable-model-invocation"])
+		}
+		b, err := os.ReadFile(filepath.Join(root, "skills", name, "agents", "openai.yaml"))
+		if err != nil {
+			t.Errorf("skills/%s: %v", name, err)
+		} else if !strings.Contains(string(b), "allow_implicit_invocation: false") {
+			t.Errorf("skills/%s/agents/openai.yaml lacks allow_implicit_invocation: false", name)
 		}
 	}
 	// A command of a skill's name is shadowed by the skill: no such file.

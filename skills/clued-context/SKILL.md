@@ -5,12 +5,12 @@ description: Use when starting or resuming work in a repository, or whenever a f
 
 # Context collection via clued
 
-`CLUED_PLUGIN_ROOT` is the folder that holds `scripts/clued`: in Claude Code it is `${CLAUDE_PLUGIN_ROOT}`; in another agent it is the plugin folder two levels above this `SKILL.md`. Export it before running the commands, or substitute it.
+`${CLAUDE_PLUGIN_ROOT}` is the folder that holds `scripts/clued`. In Claude Code it is filled in for you. In other agents it is the plugin folder two directories above this `SKILL.md`: set `CLAUDE_PLUGIN_ROOT` to it in each command you run, since every shell call starts fresh.
 
 The plugin binary carries a context collector:
 
 ```
-${CLUED_PLUGIN_ROOT}/scripts/clued context <probe> [args] [--limit n] [--root dir]
+${CLAUDE_PLUGIN_ROOT}/scripts/clued context <probe> [args] [--limit n] [--root dir]
 ```
 
 Every probe answers one question with exactly one plain-text answer on
@@ -26,7 +26,7 @@ When a task needs a few facts together, render a context template rather than
 running one probe after another:
 
 ```
-${CLUED_PLUGIN_ROOT}/scripts/clued context render git-brief
+${CLAUDE_PLUGIN_ROOT}/scripts/clued context render git-brief
 ```
 
 `git-brief` (branch, working tree, pull request, recent commits) suits a
@@ -64,7 +64,7 @@ When starting or resuming a task in a repository, run the composite report
 first:
 
 ```
-${CLUED_PLUGIN_ROOT}/scripts/clued context prime
+${CLAUDE_PLUGIN_ROOT}/scripts/clued context prime
 ```
 
 Add `--no-store` when MongoDB is known to be down (the SESSION section then

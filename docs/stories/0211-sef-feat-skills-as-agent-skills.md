@@ -6,7 +6,7 @@ type: feat
 status: in_progress
 priority: "3"
 created: "2026-12-21T14:50:33.889Z"
-updated: "2026-12-21T15:10:30.051Z"
+updated: "2026-12-21T15:20:50.955Z"
 started: "2026-12-21T15:01:23.462Z"
 tags:
   - skills
@@ -59,3 +59,5 @@ The four slash commands exist only for Claude Code, `skills/clued-setup.md` is a
 ## Work Log
 
 ### 2026-12-21T15:10:30.050Z - Four setup/uninstall/prime/remember skills as skills/<name>/SKILL.md (generated from the commands, CLUED_PLUGIN_ROOT convention); commands now load the skill; clued-context and plan-storage marked Claude Code-only parts; TestSkillsAreAgentSkills added; plugin validate --strict passes
+
+### 2026-12-21T15:20:50.955Z - Removed the four commands (the skills are the slash commands, /clued:<name>); kept the original ! pre-run lines in clued-setup and clued-uninstall; skills use ${CLAUDE_PLUGIN_ROOT} as the commands did
