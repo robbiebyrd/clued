@@ -60,6 +60,7 @@ func Run(t *testing.T, open func(*testing.T) session.Store) {
 		{"subagent batch upsert is keyed like one line, adds no duplicates when repeated and stores nothing when empty", subagentBatch},
 		{"blob upsert replaces content and preserves created_at", blobUpsert},
 		{"blobs are ordered by type and name and account scoped", blobsOrdering},
+		{"blobs of one type are that type's only, ordered by name and account scoped", blobsOfType},
 		{"bash events filter by regex, session and account, newest first", bashEvents},
 		{"bash events reject an invalid regex", bashEventsInvalidRegex},
 		{"file events select tracked and measured file events by path, newest first", fileEvents},
@@ -897,6 +898,28 @@ func blobsOrdering(t *testing.T, s session.Store) {
 	got := ok(s.Blobs(ctx, "acc", "s1"))
 	eq(t, "ordered by blob_type then name", strs(got, "name"), []string{"z", "a.txt", "b.txt"})
 	eq(t, "blobs for a foreign account", len(ok(s.Blobs(ctx, "nobody", "s1"))), 0)
+}
+
+func blobsOfType(t *testing.T, s session.Store) {
+	for _, b := range []session.Blob{
+		blob("s1", "subagent-meta", "agent-b.meta.json", "{}", "acc"), blob("s1", "file-history", "z", "2", "acc"),
+		blob("s1", "subagent-meta", "agent-a.meta.json", "{}", "acc"), blob("s1", "tool-result", "a.txt", "3", "acc"),
+		blob("s2", "subagent-meta", "agent-c.meta.json", "{}", "acc"),
+		blob("s1", "subagent-meta", "agent-foreign.meta.json", "{}", "other"),
+	} {
+		must(t, s.UpsertBlob(ctx, b))
+	}
+	got := ok(s.BlobsOfType(ctx, "acc", "s1", "subagent-meta"))
+	eq(t, "only the type asked for, ordered by name", strs(got, "name"), []string{"agent-a.meta.json", "agent-b.meta.json"})
+	eq(t, "content returned", got[0]["content"], "{}")
+	if hasKey(got[0], "_id") {
+		t.Errorf("BlobsOfType returned _id")
+	}
+	eq(t, "another type", strs(ok(s.BlobsOfType(ctx, "acc", "s1", "file-history")), "name"), []string{"z"})
+	eq(t, "the other account's blobs", strs(ok(s.BlobsOfType(ctx, "other", "s1", "subagent-meta")), "name"), []string{"agent-foreign.meta.json"})
+	eq(t, "an account with none", len(ok(s.BlobsOfType(ctx, "nobody", "s1", "subagent-meta"))), 0)
+	eq(t, "an unknown type", len(ok(s.BlobsOfType(ctx, "acc", "s1", "no-such-type"))), 0)
+	eq(t, "Blobs still returns every type", len(ok(s.Blobs(ctx, "acc", "s1"))), 4)
 }
 
 func bash(sid, acc, cmd string, at time.Time) session.Doc {

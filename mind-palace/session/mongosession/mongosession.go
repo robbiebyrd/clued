@@ -1249,6 +1249,12 @@ func (s *Store) Blobs(ctx context.Context, accountID, sessionID string) ([]sessi
 	return s.find(ctx, blobs, key("session_id", sessionID, "account_id", accountID), key("_id", 0), key("blob_type", 1, "name", 1), 0, 0)
 }
 
+// BlobsOfType is served by the unique {session_id, blob_type, name} index:
+// equality on its first two keys, sorted by the third.
+func (s *Store) BlobsOfType(ctx context.Context, accountID, sessionID, blobType string) ([]session.Doc, error) {
+	return s.find(ctx, blobs, key("session_id", sessionID, "blob_type", blobType, "account_id", accountID), key("_id", 0), key("name", 1), 0, 0)
+}
+
 // --- enrichment ---
 
 func (s *Store) Unenriched(ctx context.Context, collection, enricher string, limit int) ([]session.Doc, error) {

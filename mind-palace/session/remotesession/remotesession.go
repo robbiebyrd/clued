@@ -344,6 +344,22 @@ func (s *Store) Blobs(ctx context.Context, _ string, sessionID string) ([]sessio
 	return s.docs(ctx, "POST", prefix+"/blobs/query", map[string]string{"session_id": sessionID})
 }
 
+// BlobsOfType sends blob_type with the query. An older server ignores it and
+// answers every blob, so the answer is filtered here too.
+func (s *Store) BlobsOfType(ctx context.Context, _ string, sessionID, blobType string) ([]session.Doc, error) {
+	found, err := s.docs(ctx, "POST", prefix+"/blobs/query", map[string]string{"session_id": sessionID, "blob_type": blobType})
+	if err != nil {
+		return nil, err
+	}
+	out := found[:0]
+	for _, d := range found {
+		if d["blob_type"] == blobType {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
 // --- enrichment: served on the server, not through this adapter ---
 
 func (s *Store) Unenriched(context.Context, string, string, int) ([]session.Doc, error) {

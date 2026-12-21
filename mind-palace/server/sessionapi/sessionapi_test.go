@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -488,6 +489,69 @@ func TestBlobs(t *testing.T) {
 	mustFail(t, h, accountA, "PUT", "/blobs", session.Blob{SessionID: "s1", BlobType: "tool-result", Name: "../etc/passwd"}, http.StatusBadRequest, KindInvalid)
 	mustFail(t, h, accountA, "PUT", "/blobs", session.Blob{SessionID: "s1", Name: "x"}, http.StatusBadRequest, KindInvalid)
 	mustFail(t, h, accountA, "POST", "/blobs/query", map[string]any{}, http.StatusBadRequest, KindInvalid)
+}
+
+// blobCalls records which blob read each request made.
+type blobCalls struct {
+	session.Store
+	mu    sync.Mutex
+	calls []string
+}
+
+func (b *blobCalls) Blobs(ctx context.Context, account, sessionID string) ([]session.Doc, error) {
+	b.mu.Lock()
+	b.calls = append(b.calls, "all")
+	b.mu.Unlock()
+	return b.Store.Blobs(ctx, account, sessionID)
+}
+
+func (b *blobCalls) BlobsOfType(ctx context.Context, account, sessionID, blobType string) ([]session.Doc, error) {
+	b.mu.Lock()
+	b.calls = append(b.calls, blobType)
+	b.mu.Unlock()
+	return b.Store.BlobsOfType(ctx, account, sessionID, blobType)
+}
+
+func TestBlobsOfType(t *testing.T) {
+	spy := &blobCalls{Store: memsession.New()}
+	h := Handler(spy, Options{Account: headerAccount})
+	for _, b := range []session.Blob{
+		{SessionID: "s1", BlobType: "subagent-meta", Name: "agent-b.meta.json", Content: "{}", Encoding: "utf8"},
+		{SessionID: "s1", BlobType: "subagent-meta", Name: "agent-a.meta.json", Content: "{}", Encoding: "utf8"},
+		{SessionID: "s1", BlobType: "file-history", Name: "h@v1", Content: "aGk=", Encoding: "base64"},
+	} {
+		mustOK(t, h, accountA, "PUT", "/blobs", b, nil)
+	}
+	names := func(docs []session.Doc) []string {
+		out := []string{}
+		for _, d := range docs {
+			out = append(out, fmt.Sprint(d["name"]))
+		}
+		return out
+	}
+	got := docsOf(t, h, accountA, "POST", "/blobs/query", map[string]any{"session_id": "s1", "blob_type": "subagent-meta"})
+	if !reflect.DeepEqual(names(got), []string{"agent-a.meta.json", "agent-b.meta.json"}) {
+		t.Errorf("subagent-meta blobs = %v", names(got))
+	}
+	if got := docsOf(t, h, accountA, "POST", "/blobs/query", map[string]any{"session_id": "s1"}); len(got) != 3 {
+		t.Errorf("without blob_type: %d blobs, want every one", len(got))
+	}
+	if got := docsOf(t, h, accountA, "POST", "/blobs/query", map[string]any{"session_id": "s1", "blob_type": ""}); len(got) != 3 {
+		t.Errorf("an empty blob_type: %d blobs, want every one", len(got))
+	}
+	if got := docsOf(t, h, accountA, "POST", "/blobs/query", map[string]any{"session_id": "s1", "blob_type": "no-such-type"}); len(got) != 0 {
+		t.Errorf("an unknown type: %v", got)
+	}
+	if got := docsOf(t, h, accountB, "POST", "/blobs/query", map[string]any{"session_id": "s1", "blob_type": "subagent-meta"}); len(got) != 0 {
+		t.Errorf("account B sees %v", got)
+	}
+	mustFail(t, h, accountA, "POST", "/blobs/query", map[string]any{"session_id": "s1", "blob_type": "../x"}, http.StatusBadRequest, KindInvalid)
+	spy.mu.Lock()
+	calls := append([]string(nil), spy.calls...)
+	spy.mu.Unlock()
+	if want := []string{"subagent-meta", "all", "all", "no-such-type", "subagent-meta"}; !reflect.DeepEqual(calls, want) {
+		t.Errorf("store reads %v, want %v", calls, want)
+	}
 }
 
 func TestFullSession(t *testing.T) {

@@ -421,6 +421,9 @@ type Store interface {
 	// UpsertBlob updates the content; created_at is set on insert only.
 	UpsertBlob(ctx context.Context, b Blob) error
 	Blobs(ctx context.Context, accountID, sessionID string) ([]Doc, error)
+	// BlobsOfType is Blobs limited to one blob_type, sorted by name; an
+	// unknown type has none.
+	BlobsOfType(ctx context.Context, accountID, sessionID, blobType string) ([]Doc, error)
 	// BashEvents projects session_id, tool_input and created_at.
 	BashEvents(ctx context.Context, q CommandQuery) ([]Doc, error)
 	// MemoryEvents projects session_id, cwd, memory and created_at of the

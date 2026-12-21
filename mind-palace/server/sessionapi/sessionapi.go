@@ -26,7 +26,7 @@
 //	GET  /subagents?session=             SubagentIDs
 //	POST /subagent-lines/query           SubagentLines          body: {"session_id", "subagent_id"}
 //	PUT  /blobs                          UpsertBlob             body: session.Blob
-//	POST /blobs/query                    Blobs                  body: {"session_id"}
+//	POST /blobs/query                    Blobs, BlobsOfType     body: {"session_id", "blob_type" (optional)}
 //	POST /bash-events                    BashEvents             body: session.CommandQuery
 //	POST /memory-events                  MemoryEvents           body: session.MemoryQuery
 //	POST /memory-delete                  DeleteMemory           body: session.MemoryDelete → {"deleted"}
@@ -978,14 +978,25 @@ func (a *api) upsertBlob(w http.ResponseWriter, r *http.Request, account string)
 	ok(w, map[string]any{"upserted": 1})
 }
 
+// blobs answers a session's blobs, or with blob_type only that type's.
 func (a *api) blobs(w http.ResponseWriter, r *http.Request, account string) {
 	var body struct {
 		SessionID string `json:"session_id"`
+		BlobType  string `json:"blob_type"`
 	}
 	if !a.decode(w, r, &body) || !idOrInvalid(w, "session_id", body.SessionID) {
 		return
 	}
-	found, err := a.store.Blobs(r.Context(), account, body.SessionID)
+	var found []session.Doc
+	var err error
+	if body.BlobType == "" {
+		found, err = a.store.Blobs(r.Context(), account, body.SessionID)
+	} else {
+		if !idOrInvalid(w, "blob_type", body.BlobType) {
+			return
+		}
+		found, err = a.store.BlobsOfType(r.Context(), account, body.SessionID, body.BlobType)
+	}
 	if err != nil {
 		storeError(w, err)
 		return

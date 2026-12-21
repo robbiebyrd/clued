@@ -1206,6 +1206,12 @@ func (s *Store) Blobs(_ context.Context, accountID, sessionID string) ([]session
 	return copies(s.sortedBlobs(sessionID, func(d session.Doc) bool { return owned(d, accountID) }), "_id"), nil
 }
 
+func (s *Store) BlobsOfType(_ context.Context, accountID, sessionID, blobType string) ([]session.Doc, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return copies(s.sortedBlobs(sessionID, func(d session.Doc) bool { return owned(d, accountID) && d["blob_type"] == blobType }), "_id"), nil
+}
+
 func (s *Store) sortedBlobs(sessionID string, keep func(session.Doc) bool) []session.Doc {
 	found := s.filter(blobs, func(d session.Doc) bool { return d["session_id"] == sessionID && keep(d) })
 	sort.SliceStable(found, func(i, j int) bool {
