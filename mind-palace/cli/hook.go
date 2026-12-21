@@ -15,8 +15,10 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/config"
 	"github.com/robbiebyrd/clued/mind-palace/hookguard"
+	"github.com/robbiebyrd/clued/mind-palace/kind"
 	"github.com/robbiebyrd/clued/mind-palace/service"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/store"
 )
 
 // hookCmd groups the Claude Code hooks served by the binary. Each reads the
@@ -123,7 +125,27 @@ func (a *App) guardDirs(cwd string) hookguard.Dirs {
 		}
 		return filepath.Join(cwd, p)
 	}
-	return hookguard.Dirs{Plans: abs(plans), Stories: abs(stories)}
+	dirs := hookguard.Dirs{Plans: abs(plans), Stories: abs(stories)}
+	// Whether the project is shared comes from the marker the last
+	// mind-palace command left (clientcfg.Open), never from the server.
+	for k, dir := range map[string]string{kind.Plan: dirs.Plans, kind.Story: dirs.Stories} {
+		if info, ok := store.SharedRoot(a.localEditsDir(), dir); ok {
+			if dirs.Shared == nil {
+				dirs.Shared = map[string]string{}
+			}
+			dirs.Shared[k] = sharedName(info)
+		}
+	}
+	return dirs
+}
+
+// sharedName names a shared project in the write guard's answer: its
+// workspace, else its project slug.
+func sharedName(info store.SharedInfo) string {
+	if info.Workspace != "" {
+		return "workspace " + info.Workspace
+	}
+	return "project " + info.Project
 }
 
 func (a *App) hookStopGuardCmd() *cobra.Command {

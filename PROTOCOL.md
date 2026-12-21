@@ -390,7 +390,14 @@ denied; under the plans or stories directory (default `docs/plans`,
 `templates/` path, a `Write` or `NotebookEdit` over a document, or an `Edit`
 whose `old_string` is empty or overlaps the front matter, the H1, the
 `## Acceptance Criteria` section or the work log is denied; an edit of the
-body gets context instead. For `Bash`, a `git commit` message that closes a
+body gets context instead. When `<config dir>/local-edits/<scope>/shared.json`
+exists for the document's directory (section 7.4, written by the last
+command that found the project shared; the guard makes no request), that
+context says the project is shared, that the edit reaches the server at the
+next `mind-palace` command on the document (which stops with a `Conflict`,
+losing nothing, if another member changed the server's copy), and that
+`<kind>_update` / `mind-palace <kind> update <id> --content <file>` sends
+it now. For `Bash`, a `git commit` message that closes a
 story (`closes|fixes|resolves #NNNN-xxx`) that is not complete or archived
 is denied, as are redirects into a managed directory and write commands
 (`rm`, `mv`, `cp`, `tee`, `touch`, `sed -i`, `perl -i`, …) naming one,
@@ -1861,6 +1868,37 @@ at open: `{"workspaces": [{"id", "name", "role", "projects": ["<slug>", …]}]}`
 (or the bare list; a project may also be `{"slug"}`). A project listed
 there is opened with the server as the primary store, so reads see the
 other members' writes; the local file store becomes a fan-out copy.
+
+Hand edits on a shared project (`store.MultiStore.TrackLocal`,
+`service.pushLocalEdit`): after every write the client records, per
+document, the SHA-256 of the file copy as it reads back (rendered front
+matter and content) and the `updated` it carries, in `<config
+dir>/local-edits/<scope>/docs/<id>.json` (`{"hash", "updated"}`, 0600,
+folders 0700; `<scope>` is the first 16 hex digits of the SHA-256 of the
+kind directory's absolute path). Every operation that resolves a document
+first compares its file with that record:
+
+| File | Then |
+|---|---|
+| Same hash | Nothing to do |
+| Other hash, same `updated` as the record | A hand edit: it is pushed as `update` would (the file's content and front matter, a new `updated`, the session, the schema and `/progress` checks; operation `update`), with `If-Match` on the recorded `updated`, then fanned out, and the operation goes on |
+| No record, or another `updated` | Compared with the server's copy: same `updated` and same rendering is recorded as clean; same `updated` and another rendering is a hand edit (pushed as above, `If-Match` on the server's `updated`); another `updated` is another version (a git checkout), replaced by the next write as before |
+
+A push answered 412 (another member wrote the document since) fails the
+operation with `Conflict` and writes nothing, unless the server's content
+already equals the edit (another command of the checkout pushed it); the
+message names the file, `mind-palace <kind> update <id> --content <file>`
+to keep the edit over the other change (update ignores the front matter of
+a whole document) and restoring the file to keep the other change. A hand
+edit that does not validate fails with `ValidationError` naming the file.
+`update` does not push first: its content replaces the edit. A write
+through the fan-out over a file with an unpushed edit (one that skipped the
+check) is refused (`store.ErrLocalEdit`) and writes nothing. `list` reads
+the server only. When the open finds the project shared it writes
+`<config dir>/local-edits/<scope>/shared.json` (`{"project", "workspace",
+"primary", "checked"}`) for each kind directory, and removes it when the
+server answers that the project is not shared; the write guard reads it.
+Local-primary projects record nothing and behave as before.
 
 ### 7.5 Service API: `/api/v1`
 

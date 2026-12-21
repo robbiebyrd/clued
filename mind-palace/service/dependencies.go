@@ -54,7 +54,7 @@ func (s *Service) openDependencies(ctx context.Context, d *model.Document, compl
 			if l.Relation != "depends" {
 				continue
 			}
-			dep, err := other.Resolve(ctx, l.ID)
+			dep, err := other.resolve(ctx, l.ID, false) // only its status is read
 			if IsKind(err, KindNotFound) {
 				open = append(open, Dependency{Kind: t.kind, ID: l.ID, Status: "not found", Relation: "depends"})
 				continue

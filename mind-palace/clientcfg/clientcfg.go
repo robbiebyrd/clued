@@ -24,6 +24,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/config"
 	"github.com/robbiebyrd/clued/mind-palace/events"
+	"github.com/robbiebyrd/clued/mind-palace/kind"
 	remoteclient "github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/server/projects"
 	"github.com/robbiebyrd/clued/mind-palace/service"
@@ -255,6 +256,34 @@ type Options struct {
 	// Session is the Claude Code session id every write of the palace is
 	// credited to (service.WithSession); "" credits none.
 	Session string
+	// StateDir is the folder of the local-edit records of shared projects
+	// (store.LocalState) and of the marker that tells the write guard a
+	// project is shared; "" is DefaultStateDir.
+	StateDir string
+}
+
+// DefaultStateDir is local-edits/ beside the plugin's config.json.
+func DefaultStateDir() string {
+	return filepath.Join(filepath.Dir(session.DefaultConfigPath()), "local-edits")
+}
+
+// fileRoots is the kind roots of the first file store among stores, the
+// copy a shared project tracks for hand edits.
+func fileRoots(stores []store.Store) (store.Store, map[string]string) {
+	for _, s := range stores {
+		r, ok := s.(interface{ Root(kind string) string })
+		if !ok || s.Driver() != "file" {
+			continue
+		}
+		roots := map[string]string{}
+		for _, k := range kind.Names() {
+			if dir := r.Root(k); dir != "" {
+				roots[k] = dir
+			}
+		}
+		return s, roots
+	}
+	return nil, nil
 }
 
 // Opened is what Open returns: the palace, the store behind it and the
@@ -311,10 +340,30 @@ func Open(ctx context.Context, dir string, cfg *config.Config, sc session.Config
 				}
 			}
 		}
+		local, roots := fileRoots(st.Stores())
+		var state *store.LocalState
+		if local != nil {
+			stateDir := opts.StateDir
+			if stateDir == "" {
+				stateDir = DefaultStateDir()
+			}
+			state = store.NewLocalState(stateDir, roots)
+		}
 		if remote.Shared {
 			cfg.Storage = append([]config.StorageDef{remote.Def}, cfg.Storage...)
 			st = store.NewMulti(append([]store.Store{rs}, st.Stores()...)...)
+			if state != nil {
+				// Hand edits to the files reach the server before an
+				// operation reads them and are never overwritten
+				// (store.TrackLocal, service.Resolve); the marker tells
+				// the write guard.
+				st.TrackLocal(local, state)
+				_ = state.MarkShared(&store.SharedInfo{Project: project.Slug, Workspace: remote.Workspace, Primary: RemoteStoreName})
+			}
 		} else {
+			if state != nil && opts.Probe && remote.ProbeErr == nil && remote.SharedErr == nil {
+				_ = state.MarkShared(nil) // asked, and not shared
+			}
 			cfg.Storage = append(cfg.Storage, remote.Def)
 			st = store.NewMulti(append(st.Stores(), rs)...)
 		}
