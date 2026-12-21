@@ -395,7 +395,9 @@ session store is `session/remotesession` over a clued server, each hook runs
 services opened through `clientcfg` add the server as the `clued-server`
 store (secondary, or primary for a project a clued cloud workspace shares,
 listed by `GET /api/v1/me/workspaces`: reads, `If-Match` writes and claim
-leases then go to the server). `server run` serves `server/sessionapi`, `server/storeapi`,
+leases then go to the server, and a hand edit of a file is pushed to the
+server before the next operation on that document reads it, see
+PROTOCOL.md 7.4). `server run` serves `server/sessionapi`, `server/storeapi`,
 `server/codeapi` (with a code store, `--code-store`; its graph read routes
 and the `codeindex` indexer with `--graph`) and `/api/v1/whoami` behind
 `server/auth`. The repository README's "Remote mode"

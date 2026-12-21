@@ -211,3 +211,34 @@ func TestMetadataOnlyCaptureSendsNoContent(t *testing.T) {
 		t.Errorf("session meta under metadata-only capture = %v", rec)
 	}
 }
+
+func TestSubagentBatchIsRedactedAndExcludedPerLine(t *testing.T) {
+	on := true
+	inner := memsession.New()
+	store, err := redact.FromConfig(inner, session.Config{RedactAtCapture: &on, ExcludePaths: []string{"/work/secret-*"}})
+	must(t, err)
+	ctx := context.Background()
+	line := func(sid string, seq int, cwd string) session.SubagentLine {
+		return session.SubagentLine{SessionID: sid, SubagentID: "agent", Seq: seq, AccountID: account,
+			Line: map[string]any{"type": "user", "cwd": cwd, "message": map[string]any{"content": "the key is " + secrets[0]}}}
+	}
+	must(t, store.UpsertSubagentLines(ctx, []session.SubagentLine{
+		line("hidden", 0, "/work/secret-repo"), line("open", 0, "/repo"), line("open", 1, "/repo"),
+	}))
+	hidden, err := inner.SubagentIDs(ctx, account, "hidden")
+	must(t, err)
+	if len(hidden) != 0 {
+		t.Errorf("stored for an excluded path: %v", hidden)
+	}
+	subs, err := inner.SubagentLines(ctx, account, "open", "agent")
+	must(t, err)
+	raw, err := json.Marshal(session.JSONTimes(subs))
+	must(t, err)
+	if len(subs) != 2 || strings.Contains(string(raw), secrets[0]) || !strings.Contains(string(raw), `"redacted":["`) {
+		t.Errorf("batch not redacted line by line: %s", raw)
+	}
+	must(t, store.UpsertSubagentLines(ctx, []session.SubagentLine{line("hidden", 1, "/repo")}))
+	if hidden, _ = inner.SubagentIDs(ctx, account, "hidden"); len(hidden) != 0 {
+		t.Errorf("a later line of an excluded session was stored: %v", hidden)
+	}
+}

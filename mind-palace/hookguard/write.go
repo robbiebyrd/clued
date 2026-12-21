@@ -41,6 +41,12 @@ type Dirs struct {
 	// templates subdirectories included).
 	Plans   string
 	Stories string
+	// Shared names, per kind name, the workspace (or project) of a shared
+	// project, whose primary copy is on a clued server and whose files are
+	// copies: the answer the last mind-palace command cached
+	// (store.SharedRoot), never asked over the network here. A kind absent
+	// from it is answered as a local-primary project.
+	Shared map[string]string
 }
 
 // of returns the directory configured for a kind.
@@ -242,6 +248,10 @@ func checkFileWrite(tool, cwd, path string, ti *toolInput, dirs Dirs) *PreToolDe
 		if reason := protectedEdit(k, id, doc, strings.ReplaceAll(old, "\r\n", "\n")); reason != "" {
 			return deny(reason)
 		}
+	}
+	if ws, shared := dirs.Shared[k.Name]; shared {
+		return withContext(fmt.Sprintf("Editing the body of %s %s. This project is shared (%s): its primary copy is on the clued server and this file is a copy, so the edit reaches the server at the next mind-palace command on %s %s, which sends the file first and stops with a Conflict, losing nothing, if another member changed the server's copy since. %s sends it now (update takes the file's body). Front matter changes go through mind-palace setters (%s).",
+			k.Name, id, ws, k.Name, id, mcp(k, "update", "update "+id+" --content <file>"), mcp(k, "setStatus", "set-status "+id+" <status>")))
 	}
 	return withContext(fmt.Sprintf("Editing the body of %s %s. Front matter changes go through mind-palace setters (%s); %s replaces the whole content and keeps progress keys consistent.",
 		k.Name, id, mcp(k, "setStatus", "set-status "+id+" <status>"), mcp(k, "update", "update "+id+" --content body.md")))

@@ -30,8 +30,8 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 )
 
-// MaxLines is the largest transcript batch one request carries; the
-// server's sessionapi.DefaultMaxLines. Larger batches are split.
+// MaxLines is the largest transcript or subagent line batch one request
+// carries; the server's sessionapi.DefaultMaxLines. Larger batches are split.
 const MaxLines = 500
 
 // prefix is sessionapi.Prefix, the root every route is under.
@@ -291,6 +291,20 @@ func (s *Store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) 
 	return s.do(ctx, "PUT", prefix+"/subagent-lines", l, nil)
 }
 
+// UpsertSubagentLines sends the lines as an array in batches of at most
+// MaxLines, in order, stopping at the first failure; an empty batch sends
+// nothing.
+func (s *Store) UpsertSubagentLines(ctx context.Context, lines []session.SubagentLine) error {
+	for len(lines) > 0 {
+		n := min(len(lines), MaxLines)
+		if err := s.do(ctx, "PUT", prefix+"/subagent-lines", lines[:n], nil); err != nil {
+			return err
+		}
+		lines = lines[n:]
+	}
+	return nil
+}
+
 func (s *Store) SubagentIDs(ctx context.Context, _ string, sessionID string) ([]string, error) {
 	return s.strList(ctx, "GET", withSession("/subagents", sessionID), nil)
 }
@@ -328,6 +342,22 @@ func (s *Store) UpsertBlob(ctx context.Context, b session.Blob) error {
 
 func (s *Store) Blobs(ctx context.Context, _ string, sessionID string) ([]session.Doc, error) {
 	return s.docs(ctx, "POST", prefix+"/blobs/query", map[string]string{"session_id": sessionID})
+}
+
+// BlobsOfType sends blob_type with the query. An older server ignores it and
+// answers every blob, so the answer is filtered here too.
+func (s *Store) BlobsOfType(ctx context.Context, _ string, sessionID, blobType string) ([]session.Doc, error) {
+	found, err := s.docs(ctx, "POST", prefix+"/blobs/query", map[string]string{"session_id": sessionID, "blob_type": blobType})
+	if err != nil {
+		return nil, err
+	}
+	out := found[:0]
+	for _, d := range found {
+		if d["blob_type"] == blobType {
+			out = append(out, d)
+		}
+	}
+	return out, nil
 }
 
 // --- enrichment: served on the server, not through this adapter ---

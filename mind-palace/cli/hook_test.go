@@ -12,6 +12,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxtmpl"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/store"
 )
 
 // execStdin runs the CLI with the given stdin and no plans directory setup.
@@ -119,6 +120,35 @@ func TestHookWriteGuardUsesTheConfigOfTheHookCwd(t *testing.T) {
 	r = execStdin(t, `{"tool_name":"Bash","cwd":"`+root+`","tool_input":{"command":"rm elsewhere/0001-abc-impl-x.md"}}`, "--plans-dir", filepath.Join(root, "elsewhere"), "hook", "write-guard")
 	if r.code != 0 || !strings.Contains(r.stdout, `"deny"`) {
 		t.Errorf("flag dir: got %+v", r)
+	}
+}
+
+// On a project the last mind-palace command found shared (its marker under
+// local-edits/), a body edit's context says the edit reaches the server at
+// the next command and names update; without the marker it is unchanged.
+func TestHookWriteGuardTellsABodyEditOnASharedProject(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	root := finishedStoryDir(t)
+	in := `{"tool_name":"Edit","cwd":"` + root + `","tool_input":{"file_path":"docs/stories/0001-abc-feat-finished-story.md","old_string":"Done.","new_string":"Done twice."}}`
+	r := execStdin(t, in, "hook", "write-guard")
+	if r.code != 0 || strings.Contains(r.stdout, "shared") || !strings.Contains(r.stdout, "Editing the body of story 0001-abc") {
+		t.Fatalf("local-primary answer: %+v", r)
+	}
+
+	state := filepath.Join(home, ".claude", "plugins", "data", "clued", "local-edits")
+	roots := map[string]string{"plan": filepath.Join(root, "docs", "plans"), "story": filepath.Join(root, "docs", "stories")}
+	if err := store.NewLocalState(state, roots).MarkShared(&store.SharedInfo{Project: "team__thing", Workspace: "Team", Primary: "clued-server"}); err != nil {
+		t.Fatal(err)
+	}
+	r = execStdin(t, in, "hook", "write-guard")
+	if r.code != 0 || strings.Contains(r.stdout, `"deny"`) {
+		t.Fatalf("shared answer: %+v", r)
+	}
+	for _, want := range []string{"shared (workspace Team)", "next mind-palace command on story 0001-abc", "Conflict", "story_update", "mind-palace story update 0001-abc --content"} {
+		if !strings.Contains(r.stdout, want) {
+			t.Errorf("shared answer lacks %q: %s", want, r.stdout)
+		}
 	}
 }
 

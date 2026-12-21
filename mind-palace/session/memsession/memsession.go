@@ -1111,9 +1111,21 @@ func (s *Store) TranscriptLines(_ context.Context, q session.LineQuery) ([]sessi
 	return copies(page(found, q.Offset, q.Limit), "_id"), nil
 }
 
-func (s *Store) UpsertSubagentLine(_ context.Context, l session.SubagentLine) error {
+func (s *Store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) error {
+	return s.UpsertSubagentLines(ctx, []session.SubagentLine{l})
+}
+
+func (s *Store) UpsertSubagentLines(_ context.Context, lines []session.SubagentLine) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := time.Now()
+	for _, l := range lines {
+		s.upsertSubagentLine(l, now)
+	}
+	return nil
+}
+
+func (s *Store) upsertSubagentLine(l session.SubagentLine, now time.Time) {
 	set := session.Doc{"session_id": l.SessionID, "subagent_id": l.SubagentID, "seq": l.Seq, "line": l.Line}
 	present(set, map[string]string{"account_id": l.AccountID})
 	if l.Host != nil {
@@ -1121,8 +1133,7 @@ func (s *Store) UpsertSubagentLine(_ context.Context, l session.SubagentLine) er
 	}
 	withRedacted(set, l.Redacted)
 	key := session.Doc{"session_id": l.SessionID, "subagent_id": l.SubagentID, "seq": l.Seq}
-	s.upsert(subagentLines, key, set, session.Doc{"created_at": time.Now()})
-	return nil
+	s.upsert(subagentLines, key, set, session.Doc{"created_at": now})
 }
 
 func (s *Store) subagentLines(accountID, sessionID string) []session.Doc {
@@ -1193,6 +1204,12 @@ func (s *Store) Blobs(_ context.Context, accountID, sessionID string) ([]session
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return copies(s.sortedBlobs(sessionID, func(d session.Doc) bool { return owned(d, accountID) }), "_id"), nil
+}
+
+func (s *Store) BlobsOfType(_ context.Context, accountID, sessionID, blobType string) ([]session.Doc, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return copies(s.sortedBlobs(sessionID, func(d session.Doc) bool { return owned(d, accountID) && d["blob_type"] == blobType }), "_id"), nil
 }
 
 func (s *Store) sortedBlobs(sessionID string, keep func(session.Doc) bool) []session.Doc {

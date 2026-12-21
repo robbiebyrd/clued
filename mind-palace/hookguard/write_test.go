@@ -224,6 +224,26 @@ func TestWriteGuardAllowsBodyEditsWithContext(t *testing.T) {
 	}
 }
 
+func TestWriteGuardBodyEditOnASharedProject(t *testing.T) {
+	root, dirs := guardDir(t)
+	dirs.Shared = map[string]string{"plan": "workspace Team"}
+	d := CheckWrite(input("Edit", root, map[string]any{"file_path": "docs/plans/0002-def-impl-a-plan.md", "old_string": "Build the thing.", "new_string": "Build it."}), dirs)
+	if d == nil || d.Denied() {
+		t.Fatalf("body edit on a shared project: %+v", d)
+	}
+	ctx := d.HookSpecificOutput.AdditionalContext
+	for _, want := range []string{"shared (workspace Team)", "primary copy is on the clued server", "next mind-palace command on plan 0002-def", "Conflict", "plan_update", "plan_setStatus"} {
+		if !strings.Contains(ctx, want) {
+			t.Errorf("context lacks %q: %s", want, ctx)
+		}
+	}
+	// Stories are not marked shared: their answer is the local-primary one.
+	d = CheckWrite(input("Edit", root, map[string]any{"file_path": "docs/stories/0001-abc-feat-finished-story.md", "old_string": "The guard needs a story to check.", "new_string": "Changed."}), dirs)
+	if d == nil || strings.Contains(d.HookSpecificOutput.AdditionalContext, "shared") {
+		t.Errorf("unmarked kind: %+v", d)
+	}
+}
+
 func TestWriteGuardMatchesCRLFDocuments(t *testing.T) {
 	root, dirs := guardDir(t)
 	p := filepath.Join(dirs.Plans, "0003-crl-impl-windows.md")

@@ -302,10 +302,34 @@ func (s *store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) 
 	if err := s.Store.UpsertSubagentLine(ctx, l); err != nil || replayed(ctx) {
 		return err
 	}
+	s.publishSubagentLine(account, sessionID, sub, seq)
+	return nil
+}
+
+// UpsertSubagentLines publishes one event per line, as UpsertSubagentLine
+// does, once the whole batch is stored.
+func (s *store) UpsertSubagentLines(ctx context.Context, lines []session.SubagentLine) error {
+	type ref struct {
+		account, session, sub string
+		seq                   int
+	}
+	refs := make([]ref, len(lines))
+	for i, l := range lines {
+		refs[i] = ref{l.AccountID, l.SessionID, l.SubagentID, l.Seq}
+	}
+	if err := s.Store.UpsertSubagentLines(ctx, lines); err != nil || replayed(ctx) {
+		return err
+	}
+	for _, r := range refs {
+		s.publishSubagentLine(r.account, r.session, r.sub, r.seq)
+	}
+	return nil
+}
+
+func (s *store) publishSubagentLine(account, sessionID, sub string, seq int) {
 	s.publish(account, sessionID, typeSubagentAppends, s.opts.Now(), map[string]any{
 		"session_id": sessionID, "subagent_id": capRunes(sub, maxNameRunes), "seq": seq,
 	})
-	return nil
 }
 
 func (s *store) UpsertBlob(ctx context.Context, b session.Blob) error {

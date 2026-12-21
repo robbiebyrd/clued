@@ -3,6 +3,7 @@ package tail
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -72,11 +73,14 @@ const (
 	OpStore = "store"
 )
 
-// FileError is one artifact MirrorArtifacts could not mirror. The file is not
-// stamped in the returned map, so the next pass retries it. Stamp is the file
-// as it was found, with the offset and seq the pass started from, so a caller
-// that chooses not to retry can record it. Err is the underlying error (for a
-// store refusal, one for which errors.Is(err, session.ErrTooLarge) may hold).
+// FileError is one artifact MirrorArtifacts could not mirror. The next pass
+// retries it: a blob is not stamped in the returned map, and a subagent
+// transcript is stamped with the lines stored before the failure and a size
+// no file has (see MirrorArtifacts). Stamp is the file as it was found, with
+// the offset and seq of what was stored (for a blob, none), so a caller that
+// chooses not to retry until the file changes can record it. Err is the
+// underlying error (for a store refusal, one for which errors.Is(err,
+// session.ErrTooLarge) may hold).
 type FileError struct {
 	Key   string // "<dir>/<name>", the key MirrorArtifacts uses in the stamp map
 	Op    string // OpRead or OpStore
@@ -132,10 +136,15 @@ const (
 // their entry in seen are read; the returned map holds the stamps of every
 // file mirrored so far (seen is not modified) and is what the next pass
 // receives. A subagent transcript that shrank is read again from the start
-// with seq 0, as a resumed session rewrites it. Missing or empty directory
-// paths are skipped. Files that could not be read or stored are reported
-// together as FileErrors (see FileErrors) and left unstamped; the others are
-// still processed. A cancelled ctx ends the pass with its error.
+// with seq 0, as a resumed session rewrites it. Its new lines are stored in
+// batches of at most subagentBatchLines lines and about subagentBatchBytes
+// of JSON (a longer line goes alone), and its stamp advances after each
+// batch. Missing or empty directory paths are skipped. Files that could not
+// be read or stored are reported together as FileErrors (see FileErrors);
+// the others are still processed. A failed blob is left unstamped. A failed
+// subagent transcript is stamped with the offset and seq of the lines stored
+// before the failure and a Size of -1, so the next pass retries it from the
+// first line not stored. A cancelled ctx ends the pass with its error.
 func MirrorArtifacts(ctx context.Context, store session.Store, accountID, sessionID, sessionDir, fileHistoryDir string, host *session.HostInfo, seen map[string]FileStamp) (map[string]FileStamp, Counts, error) {
 	m := &mirror{ctx: ctx, store: store, accountID: accountID, sessionID: sessionID, host: host, prev: seen, next: map[string]FileStamp{}}
 	if seen == nil {
@@ -240,7 +249,10 @@ func (m *mirror) scan(dirKey, dir string, handle func(key, path string, st FileS
 			if !errors.As(err, &fe) {
 				fe = &FileError{Op: OpRead, Err: err}
 			}
-			fe.Key, fe.Stamp = key, st
+			fe.Key = key
+			if fe.Stamp == (FileStamp{}) {
+				fe.Stamp = st
+			}
 			m.errs = append(m.errs, fe)
 		}
 	}
@@ -277,29 +289,77 @@ func (m *mirror) subagentFile(key, path string, st FileStamp) error {
 	return nil
 }
 
+// The limits on one subagent line batch: at most subagentBatchLines lines
+// and, unless it holds a single line, at most subagentBatchBytes of JSON.
+const (
+	subagentBatchLines = 500
+	subagentBatchBytes = 4 << 20
+)
+
+// unmatched is the Size of a stamp no file has, so the file is read again.
+const unmatched = -1
+
 // subagentLines stores the complete lines written since the stamp's offset,
-// numbered from its seq, and stamps the file at the new offset. A store error
-// stops at the failing line and leaves the stamp as it was, so the next pass
-// starts from the same place (upserts are idempotent by seq).
+// numbered from its seq, in batches, and stamps the file after each batch
+// at the offset and seq it reached. When a read or a store fails, the file is
+// stamped as unmatched at the last batch stored, so the next pass starts
+// from the first line not stored (upserts are idempotent by seq, so a batch
+// stored in part is simply sent again), and the error carries the file's
+// real stamp at that point.
 func (m *mirror) subagentLines(id, key, path string, st FileStamp) error {
 	if st.Size < st.Offset {
 		st.Offset, st.Seq = 0, 0
 	}
+	fail := func(op string, err error) error {
+		m.next[key] = FileStamp{Size: unmatched, Offset: st.Offset, Seq: st.Seq}
+		return &FileError{Op: op, Stamp: st, Err: err}
+	}
 	lines, end, err := ReadLines(path, st.Offset)
 	if err != nil {
-		return err
+		return fail(OpRead, err)
+	}
+	var batch []session.SubagentLine
+	var size int
+	flush := func(offset int64) error {
+		if len(batch) == 0 {
+			return nil
+		}
+		if err := m.store.UpsertSubagentLines(m.ctx, batch); err != nil {
+			return err
+		}
+		m.counts.Subagents += len(batch)
+		st.Seq += len(batch)
+		st.Offset = offset
+		batch, size = nil, 0
+		return nil
 	}
 	for i, l := range lines {
-		line := session.SubagentLine{SessionID: m.sessionID, SubagentID: id, Seq: st.Seq + i, Line: DecodeLine(l.Text), AccountID: m.accountID, Host: m.host}
-		if err := m.store.UpsertSubagentLine(m.ctx, line); err != nil {
-			return &FileError{Op: OpStore, Err: err}
+		line := session.SubagentLine{SessionID: m.sessionID, SubagentID: id, Seq: st.Seq + len(batch), Line: DecodeLine(l.Text), AccountID: m.accountID, Host: m.host}
+		n := encodedSize(line, l.Text)
+		if len(batch) == subagentBatchLines || (len(batch) > 0 && size+n > subagentBatchBytes) {
+			if err := flush(lines[i-1].End); err != nil {
+				return fail(OpStore, err)
+			}
 		}
-		m.counts.Subagents++
+		batch = append(batch, line)
+		size += n
 	}
-	st.Seq += len(lines)
-	st.Offset = end
+	if err := flush(end); err != nil {
+		return fail(OpStore, err)
+	}
+	st.Offset = end // trailing blank lines, or none read
 	m.next[key] = st
 	return nil
+}
+
+// encodedSize is the bytes l takes in a JSON array of lines, as a remote
+// store sends it; text's length stands in if l cannot be encoded.
+func encodedSize(l session.SubagentLine, text string) int {
+	raw, err := json.Marshal(l)
+	if err != nil {
+		return len(text) + 1
+	}
+	return len(raw) + 1 // the comma
 }
 
 // WatchArtifacts mirrors a session's side artifacts into the store as they

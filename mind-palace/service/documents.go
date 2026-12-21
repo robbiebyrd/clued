@@ -521,9 +521,12 @@ func hasStory(fm model.FrontMatter, id string) bool {
 
 // Update replaces the document's content. Front matter only gets a new
 // `updated`. For kinds with strict progress, progress keys that no longer
-// match a numbered heading are rejected.
+// match a numbered heading are rejected. On a shared project it replaces
+// a hand edit of the local copy too (it does not push it first): the
+// content given is the whole new body.
 func (s *Service) Update(ctx context.Context, identifier, content string) (*model.Document, error) {
-	d, err := s.Resolve(ctx, identifier)
+	ctx = store.WithLocalOverwrite(ctx)
+	d, err := s.resolve(ctx, identifier, false)
 	if err != nil {
 		return nil, err
 	}
