@@ -18,7 +18,7 @@ var configEnvKeys = []string{
 	"CLUED_SERVER_URL", "CLUED_SERVER_TOKEN", "CLUED_SERVER_CA_FILE", "CLUED_SERVER_INSECURE",
 	"CLUED_SERVER_KEY", "CLUED_CAPTURE_CONTENT", "CLUED_CODE_SYNC", "CLUED_CODE_SYNC_MAX_FILE_BYTES",
 	"CLUED_MEMORY_ENGINE", "CLUED_MEMORY_BUDGET", "CLUED_PRIME_TEMPLATE", "CLUED_SOCKET_PATH", "CLUED_OTLP_PORT",
-	"CLUED_PEER_GUARD",
+	"CLUED_PEER_GUARD", "CLUED_CODEX_CAPTURE", "CLUED_CODEX_SESSIONS_DIR", "CODEX_HOME",
 }
 
 // cleanEnv unsets every CLUED_* variable for the test and restores them after.
@@ -397,6 +397,7 @@ func TestLoadConfigOldKeysOnlyLoadsIdentically(t *testing.T) {
 		TokenCache:          filepath.Join(dir, "server-token.json"),
 		// Keys added later take their defaults.
 		SocketPath:           socketPath("", p),
+		CodexSessionsDir:     filepath.Join(home(t), ".codex", "sessions"),
 		OTLPPort:             8087,
 		OTLPCertDir:          filepath.Join(dir, "otlp-tls"),
 		CodeSyncMaxFileBytes: DefaultCodeSyncMaxFileBytes,
@@ -659,5 +660,62 @@ func TestPeerGuardEnabled(t *testing.T) {
 	t.Setenv("CLUED_PEER_GUARD", "maybe")
 	if LoadConfig(off).PeerGuardEnabled() {
 		t.Error("an unparseable CLUED_PEER_GUARD should leave the file's value")
+	}
+}
+
+func TestLoadConfigCodexDefaults(t *testing.T) {
+	cleanEnv(t)
+	cfg := LoadConfig(filepath.Join(t.TempDir(), "nonexistent.json"))
+	if cfg.CodexCapture {
+		t.Fatal("CodexCapture defaults to true; capture is opt-in")
+	}
+	if want := filepath.Join(home(t), ".codex", "sessions"); cfg.CodexSessionsDir != want {
+		t.Fatalf("CodexSessionsDir = %q, want %q", cfg.CodexSessionsDir, want)
+	}
+}
+
+func TestLoadConfigCodexHomeHonoured(t *testing.T) {
+	cleanEnv(t)
+	t.Setenv("CODEX_HOME", "/opt/codex")
+	cfg := LoadConfig(filepath.Join(t.TempDir(), "nonexistent.json"))
+	if want := filepath.Join("/opt/codex", "sessions"); cfg.CodexSessionsDir != want {
+		t.Fatalf("CodexSessionsDir = %q, want %q", cfg.CodexSessionsDir, want)
+	}
+	t.Setenv("CODEX_HOME", "~/elsewhere")
+	cfg = LoadConfig(filepath.Join(t.TempDir(), "nonexistent.json"))
+	if want := filepath.Join(home(t), "elsewhere", "sessions"); cfg.CodexSessionsDir != want {
+		t.Fatalf("CodexSessionsDir = %q, want %q", cfg.CodexSessionsDir, want)
+	}
+}
+
+func TestLoadConfigCodexFromFileAndEnv(t *testing.T) {
+	cleanEnv(t)
+	p := writeConfig(t, t.TempDir(), "config.json", `{"codexCapture": true, "codexSessionsDir": "~/rollouts"}`)
+	cfg := LoadConfig(p)
+	if !cfg.CodexCapture || cfg.CodexSessionsDir != filepath.Join(home(t), "rollouts") {
+		t.Fatalf("file: %v %q", cfg.CodexCapture, cfg.CodexSessionsDir)
+	}
+	t.Setenv("CLUED_CODEX_CAPTURE", "false")
+	t.Setenv("CLUED_CODEX_SESSIONS_DIR", "/env/sessions")
+	cfg = LoadConfig(p)
+	if cfg.CodexCapture || cfg.CodexSessionsDir != "/env/sessions" {
+		t.Fatalf("env: %v %q", cfg.CodexCapture, cfg.CodexSessionsDir)
+	}
+	t.Setenv("CLUED_CODEX_CAPTURE", "1")
+	if !LoadConfig(filepath.Join(t.TempDir(), "none.json")).CodexCapture {
+		t.Fatal("CLUED_CODEX_CAPTURE=1 did not turn capture on")
+	}
+}
+
+func TestLoadConfigCodexDefaultDoesNotTouchTheFolder(t *testing.T) {
+	cleanEnv(t)
+	codexHome := filepath.Join(t.TempDir(), "codex")
+	t.Setenv("CODEX_HOME", codexHome)
+	cfg := LoadConfig(filepath.Join(t.TempDir(), "nonexistent.json"))
+	if cfg.CodexSessionsDir != filepath.Join(codexHome, "sessions") {
+		t.Fatalf("CodexSessionsDir = %q", cfg.CodexSessionsDir)
+	}
+	if _, err := os.Stat(codexHome); !os.IsNotExist(err) {
+		t.Fatalf("loading the config touched %s (err %v)", codexHome, err)
 	}
 }
