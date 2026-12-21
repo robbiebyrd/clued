@@ -43,9 +43,10 @@ mind-palace --help
 ```
 
 On Windows, download the `.exe`, compare `Get-FileHash <file>` with its line
-in `SHA256SUMS`, and put it in a folder on your `PATH`. With a Go toolchain,
-`go install github.com/robbiebyrd/clued/mind-palace/cmd/mind-palace@latest`
-works on any platform.
+in `SHA256SUMS`, and put it in a folder on your `PATH`. Prefer the release
+asset: `go install github.com/robbiebyrd/clued/mind-palace/cmd/mind-palace@latest`
+also works, but the module has no `mind-palace/v*` tags, so it builds the
+current `main` as a development version, not a release.
 
 In every snippet below, `command` is either the bare name `mind-palace` (when
 it is on the `PATH` that the agent itself inherits; desktop apps often do not
@@ -86,10 +87,11 @@ args = ["mcp", "--no-session-tools", "--tools", "core"]
 
 On Windows write the path as a TOML literal string, `'C:\Users\you\bin\mind-palace.exe'`.
 
-The repository also carries a Codex plugin entry (`.agents/plugins/marketplace.json`
-and the root `plugin.json`). For now it installs the skills only, not the MCP
-servers, so the `config.toml` above is how Codex gets the tools. Codex session
-capture is planned and not built yet; there is no date.
+A Codex *plugin* install is not supported yet: Codex would discover the
+plugin's `hooks/hooks.json` and offer Claude Code's hooks to Codex, so the
+repository carries no Codex marketplace. Configure MCP in `config.toml` as
+above and install the skills as described below. Codex session capture is
+planned and not built yet; there is no date.
 
 ### Cursor
 
@@ -198,15 +200,22 @@ Skill locations, read 2026-12-21:
 
 | Agent | Skill folders it reads |
 |---|---|
-| Codex | `~/.agents/skills` (user), `.agents/skills` in a repository, and `~/.codex/skills` |
-| Gemini CLI | `~/.gemini/skills` or `~/.agents/skills` (user); `.gemini/skills` or `.agents/skills` (workspace); `gemini skills link <dir>` links a skill folder |
-| VS Code with Copilot | `.agents/skills`, `.github/skills`, `.claude/skills` in the workspace; `~/.agents/skills`, `~/.copilot/skills`, `~/.claude/skills` in your home; more through the `chat.agentSkillsLocations` setting |
+| Codex | `~/.agents/skills` (user) and `~/.codex/skills`; Codex also reads `.agents/skills` in a repository |
+| Gemini CLI | `~/.gemini/skills` or `~/.agents/skills` (user); `gemini skills link <dir>` links a skill folder |
+| VS Code with Copilot | `~/.agents/skills`, `~/.copilot/skills`, `~/.claude/skills` in your home; more through the `chat.agentSkillsLocations` setting |
 
-For example, for Codex or Gemini CLI:
+Link the skills only into a user-level folder, never a repository-level
+`.agents/skills`: the skills run `scripts/clued` from the checkout named by
+`CLAUDE_PLUGIN_ROOT`, and a repository you clone controls its own `.agents`
+folder, so a skill link there could point at a planted binary.
+
+Set the checkout first (an absolute path, symlinks resolved), then link the
+skills, for example for Codex or Gemini CLI:
 
 ```bash
+export CLAUDE_PLUGIN_ROOT=/absolute/path/to/clued
 mkdir -p ~/.agents/skills
-for s in /path/to/clued/skills/*/; do ln -s "$s" ~/.agents/skills/"$(basename "$s")"; done
+for s in "$CLAUDE_PLUGIN_ROOT"/skills/*/; do ln -s "$s" ~/.agents/skills/"$(basename "$s")"; done
 ```
 
 Cursor's skills location is not covered here because it was not checked.

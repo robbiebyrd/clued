@@ -251,15 +251,23 @@ func (s *Service) FindSessions(ctx context.Context, args FindSessionsArgs) ([]se
 	if err != nil {
 		return nil, err
 	}
+	kept := docs[:0]
 	for _, d := range docs {
+		withAgent(d)
+		// A server that predates the agent field ignores the filter and
+		// returns every session; the filter is applied here too, so a short
+		// page is better than another agent's sessions.
+		if args.Agent != "" && d["agent"] != args.Agent {
+			continue
+		}
 		id, _ := d.String("session_id")
 		if d["event_count"], err = s.Store.CountTranscriptLines(ctx, s.AccountID, id); err != nil {
 			return nil, err
 		}
 		addHotness(d, now)
-		withAgent(d)
+		kept = append(kept, d)
 	}
-	return docs, nil
+	return kept, nil
 }
 
 // addHotness sets the session's hotness grade from its last_seen time.

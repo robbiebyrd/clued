@@ -548,3 +548,31 @@ func TestSessionContextIncludesRecentMemory(t *testing.T) {
 		t.Errorf("sess-3 recent memory: %+v", c3.RecentMemory)
 	}
 }
+
+// agentBlindStore stands for an old server: it ignores the agents filter and
+// returns every session, as session.Store.FindSessions of a server that does
+// not know the field does.
+type agentBlindStore struct{ session.Store }
+
+func (s agentBlindStore) FindSessions(ctx context.Context, q session.SessionQuery) ([]session.Doc, error) {
+	q.Agents = nil
+	return s.Store.FindSessions(ctx, q)
+}
+
+func TestFindSessionsAgentFilterAgainstServerThatIgnoresIt(t *testing.T) {
+	st := memsession.New()
+	must(t, st.UpsertSession(ctx, session.Session{SessionID: "cc", AccountID: account, ProjectPath: "/p", LastSeen: t0}))
+	must(t, st.UpsertSession(ctx, session.Session{SessionID: "cx", AccountID: account, ProjectPath: "/p", Agent: session.AgentCodex, LastSeen: t0}))
+	svc := &query.Service{Store: agentBlindStore{st}, AccountID: account}
+
+	got, err := svc.FindSessions(ctx, query.FindSessionsArgs{Agent: session.AgentCodex})
+	must(t, err)
+	if len(got) != 1 || got[0]["session_id"] != "cx" || got[0]["agent"] != session.AgentCodex {
+		t.Fatalf("agent=codex = %v, want only the codex session", got)
+	}
+	got, err = svc.FindSessions(ctx, query.FindSessionsArgs{})
+	must(t, err)
+	if len(got) != 2 {
+		t.Fatalf("no agent filter = %d sessions, want both", len(got))
+	}
+}

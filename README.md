@@ -27,7 +27,7 @@ Go binary, `mind-palace`:
 
 Both are exposed as MCP tools (to Claude Code the plugin registers them itself;
 any MCP client can use them, see [Other agents](#other-agents)). The
-plugin is bash hooks, a shim (`scripts/clued`) and two slash commands; everything
+plugin is bash hooks, a shim (`scripts/clued`) and the skills; everything
 else is the `mind-palace` binary. See [`mind-palace/README.md`](mind-palace/README.md)
 for the plan and story service in depth.
 

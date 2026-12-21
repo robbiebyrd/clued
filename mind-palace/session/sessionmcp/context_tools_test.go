@@ -443,7 +443,7 @@ func testInstructionsAreAgentNeutral(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"Instructions", "RemoteInstructions"} {
-		if !strings.Contains(texts[name], "agent sessions (Claude Code, Codex)") {
+		if !strings.Contains(texts[name], "agent sessions (Claude Code today; the agent field also names codex)") {
 			t.Errorf("%s does not name the agents", name)
 		}
 	}

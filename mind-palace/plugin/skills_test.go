@@ -58,6 +58,12 @@ func TestSkillsAreAgentSkills(t *testing.T) {
 		have[e.Name()] = true
 		path := filepath.Join(root, "skills", e.Name(), "SKILL.md")
 		fm := frontMatter(t, path)
+		// Through a symlink install the folder two directories above a
+		// SKILL.md can be a repository's own .agents folder: skills name an
+		// absolute CLAUDE_PLUGIN_ROOT instead.
+		if body, err := os.ReadFile(path); err == nil && strings.Contains(string(body), "two directories above") {
+			t.Errorf("%s says the plugin folder is \"two directories above\" the skill; name an absolute CLAUDE_PLUGIN_ROOT", path)
+		}
 		for k := range fm {
 			if k != "name" && k != "description" && !optionalSkillKeys[k] {
 				t.Errorf("%s: front matter key %q is not allowed (name, description, %v)", path, k, optionalSkillKeys)

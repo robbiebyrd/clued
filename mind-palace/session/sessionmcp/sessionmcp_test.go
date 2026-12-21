@@ -328,7 +328,7 @@ const toolSchemas = `{
     }
   },
   "find_sessions": {
-    "description": "Find previous agent sessions (Claude Code, Codex), newest first. Filters match (case-insensitive regex) against project path, cwd, and git origin, or keep one live state (working: mid-turn; waiting: yielded to the user; ended) or hotness (hot: active in the last 30 minutes; warm: the last hour; cool: earlier today, UTC; cold: before that). Each session carries its agent (claude-code or codex), model, live_state and hotness once known, and the title, slug, permission mode, pull request link, worktree, entrypoint and Claude Code version its transcript's records set. The result is cut to about 4000 tokens (max_tokens): a cut result says \"truncated\": true (a list becomes {\"items\", \"truncated\", \"next\"}), and its next, passed as cursor, continues it.",
+    "description": "Find previously captured agent sessions (Claude Code today; the agent field also names codex), newest first. Filters match (case-insensitive regex) against project path, cwd, and git origin, or keep one live state (working: mid-turn; waiting: yielded to the user; ended) or hotness (hot: active in the last 30 minutes; warm: the last hour; cool: earlier today, UTC; cold: before that). Each session carries its agent (claude-code or codex), model, live_state and hotness once known, and the title, slug, permission mode, pull request link, worktree, entrypoint and Claude Code version its transcript's records set. The result is cut to about 4000 tokens (max_tokens): a cut result says \"truncated\": true (a list becomes {\"items\", \"truncated\", \"next\"}), and its next, passed as cursor, continues it.",
     "inputSchema": {
       "properties": {
         "agent": {

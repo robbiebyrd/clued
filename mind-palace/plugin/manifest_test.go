@@ -39,38 +39,21 @@ func TestManifestVersionsAgree(t *testing.T) {
 			t.Errorf(".claude-plugin/marketplace.json pins %s at %q, want %q", p.Name, p.Version, want)
 		}
 	}
-	// The Codex marketplace carries no version: it points at the plugin root.
-	var codex struct {
-		Name    string `json:"name"`
-		Plugins []struct {
-			Name   string `json:"name"`
-			Source struct {
-				Source string `json:"source"`
-				Path   string `json:"path"`
-			} `json:"source"`
-			Policy struct {
-				Installation   string `json:"installation"`
-				Authentication string `json:"authentication"`
-			} `json:"policy"`
-			Category string `json:"category"`
-		} `json:"plugins"`
-	}
-	readJSON(t, filepath.Join(root, ".agents", "plugins", "marketplace.json"), &codex)
-	if codex.Name != "clued" || len(codex.Plugins) != 1 {
-		t.Fatalf("Codex marketplace = %+v, want one plugin in marketplace clued", codex)
-	}
-	p := codex.Plugins[0]
-	if p.Name != "clued" || p.Source.Source != "local" || p.Source.Path != "./" ||
-		p.Policy.Installation != "AVAILABLE" || p.Policy.Authentication != "ON_INSTALL" || p.Category == "" {
-		t.Errorf("Codex marketplace plugin = %+v", p)
+	// There is no Codex marketplace: Codex discovers hooks/hooks.json from an
+	// installed plugin by default, which would offer Claude Code's hooks to
+	// Codex. It returns only with a test proving Codex cannot load them
+	// (story 0209-tdt).
+	if _, err := os.Stat(filepath.Join(root, ".agents", "plugins", "marketplace.json")); err == nil {
+		t.Error(".agents/plugins/marketplace.json exists; add it back only with a test proving Codex cannot load Claude Code's hooks (story 0209-tdt)")
 	}
 }
 
 // TestPortableManifest checks the root plugin.json against the
 // agent-plugins.org schema (a copy in testdata, fetched from
 // https://agent-plugins.org/schemas/1.0.0/plugin.schema.json on 2026-12-21,
-// so the test needs no network) and the rules clued adds: Codex's hooks are
-// registered by setup, never by the plugin, and there is no root mcp.json.
+// so the test needs no network) and the rules clued adds: the manifest names
+// no hooks (a Codex plugin install is not supported until story 0209-tdt
+// verifies hook discovery) and there is no root mcp.json.
 func TestPortableManifest(t *testing.T) {
 	root := repoRoot(t)
 	var doc map[string]any
@@ -113,7 +96,7 @@ func TestPortableManifest(t *testing.T) {
 		t.Fatal("plugin.json has no extensions.com.openai")
 	}
 	if _, has := openai["hooks"]; has {
-		t.Error("extensions.com.openai must not carry hooks: setup registers Codex's hooks")
+		t.Error("extensions.com.openai must not carry hooks: a Codex plugin install is not supported until 0209-tdt verifies hook discovery")
 	}
 	if _, err := os.Stat(filepath.Join(root, ".codex-plugin", "plugin.json")); err == nil {
 		t.Error(".codex-plugin/plugin.json exists; Codex would read it instead of the inline extension")
