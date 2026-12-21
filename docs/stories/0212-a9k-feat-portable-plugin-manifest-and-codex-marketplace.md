@@ -3,11 +3,12 @@ id: 0212-a9k
 title: Portable plugin manifest and Codex marketplace
 purpose: clued installs as a Codex plugin and carries a manifest on the open agent-plugins.org schema.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-21T14:50:35.538Z"
-updated: "2026-12-21T15:30:54.929Z"
+updated: "2026-12-21T15:32:12.877Z"
 started: "2026-12-21T15:24:21.073Z"
+completed: "2026-12-21T15:32:12.877Z"
 tags:
   - packaging
   - codex
