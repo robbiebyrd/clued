@@ -1620,6 +1620,24 @@ func TestPeersRenders(t *testing.T) {
 		t.Errorf("self unknown =\n%s\nwant\n%s", got, selfUnknown)
 	}
 
+	// A peer of another agent names it; Claude Code's peers print as before.
+	codex := twoPeers()
+	codex.Items = codex.Items[1:]
+	codex.Items[0].Agent = "codex"
+	const withCodex = `other agents in this repository (active in the last 30 minutes):
+  waiting  77c0d1e2 [codex]  ~/clued (started on main)  last seen 12m ago, host dev
+`
+	if got := render(fresh(codex)); got != withCodex {
+		t.Errorf("codex peer =\n%s\nwant\n%s", got, withCodex)
+	}
+	codex.Items[0].Agent = "claude-code"
+	const asBefore = `other agents in this repository (active in the last 30 minutes):
+  waiting  77c0d1e2  ~/clued (started on main)  last seen 12m ago, host dev
+`
+	if got := render(fresh(codex)); got != asBefore {
+		t.Errorf("claude-code peer =\n%s\nwant\n%s", got, asBefore)
+	}
+
 	const none = "other agents: none active in the last 30 minutes\n"
 	if got := render(fresh(ctxdata.Peers{Within: 30, Items: []ctxdata.Peer{}})); got != none {
 		t.Errorf("none = %q", got)

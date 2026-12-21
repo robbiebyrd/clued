@@ -163,6 +163,32 @@ func TestSessionFind(t *testing.T) {
 	}
 }
 
+func TestSessionFindAgent(t *testing.T) {
+	st := seedSessions(t)
+	if err := st.UpsertSession(context.Background(), session.Session{SessionID: "s3", AccountID: testAccount, Agent: session.AgentCodex, ProjectPath: "/work/gamma", LastSeen: sessionT0.Add(2 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	sessionEnv(t, st)
+
+	res := sessionResult(t, runSession(t, "find", "--agent", "codex"))
+	if got := sessionIDs(t, res); !reflect.DeepEqual(got, []string{"s3"}) {
+		t.Errorf("--agent codex = %v, want [s3]", got)
+	}
+	if a := res.([]any)[0].(map[string]any)["agent"]; a != "codex" {
+		t.Errorf("agent = %v", a)
+	}
+	res = sessionResult(t, runSession(t, "find", "--agent", "claude-code"))
+	if got := sessionIDs(t, res); !reflect.DeepEqual(got, []string{"s1", "s2"}) {
+		t.Errorf("--agent claude-code = %v, want [s1 s2]", got)
+	}
+	if a := res.([]any)[0].(map[string]any)["agent"]; a != "claude-code" {
+		t.Errorf("agent = %v", a)
+	}
+	if r := runSession(t, "find", "--agent", "cursor"); r.code != 2 || !strings.Contains(r.stderr, "BadRequest") || !strings.Contains(r.stderr, "claude-code, codex") {
+		t.Errorf("--agent cursor: %+v", r)
+	}
+}
+
 func TestSessionSearchCommands(t *testing.T) {
 	sessionEnv(t, seedSessions(t))
 
