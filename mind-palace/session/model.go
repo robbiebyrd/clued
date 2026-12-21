@@ -27,6 +27,10 @@ type Session struct {
 	ProjectPath    string `json:"project_path,omitempty" bson:"project_path,omitempty"`
 	GitOrigin      string `json:"git_origin,omitempty" bson:"git_origin,omitempty"`
 	GitBranch      string `json:"git_branch,omitempty" bson:"git_branch,omitempty"`
+	// Agent names the coding agent the session came from (AgentCodex, ...).
+	// Empty means Claude Code, whose documents never carry the key; only
+	// AgentName turns an empty value into AgentClaudeCode.
+	Agent string `json:"agent,omitempty" bson:"agent,omitempty"`
 	// ProjectSlug is the clued server's project slug of the session's
 	// repository (projects.Slug of GitOrigin, github.com__owner__repo). The
 	// session stores derive it from GitOrigin when it is empty and index it
@@ -128,4 +132,18 @@ func ProjectSlugOf(s Session) string {
 		return ""
 	}
 	return projects.Slug(s.GitOrigin)
+}
+
+// The agents a session can come from.
+const (
+	AgentClaudeCode = "claude-code"
+	AgentCodex      = "codex"
+)
+
+// AgentName is the session's agent, AgentClaudeCode when none is recorded.
+func (s Session) AgentName() string {
+	if s.Agent == "" {
+		return AgentClaudeCode
+	}
+	return s.Agent
 }

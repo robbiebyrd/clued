@@ -10,6 +10,7 @@ package sessiontest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -49,6 +50,7 @@ func Run(t *testing.T, open func(*testing.T) session.Store) {
 		{"last model before finds the newest assistant line's model under a seq or time", lastModelBefore},
 		{"find sessions filters by account and regexes", findSessionsFilters},
 		{"project_slug is derived from git_origin and filters find sessions", projectSlug},
+		{"agent is stored only when set and filters find sessions", sessionAgent},
 		{"find sessions projects, orders by last_seen and limits", findSessionsOrdering},
 		{"find sessions rejects an invalid regex", findSessionsInvalidRegex},
 		{"hook event insert stamps nothing extra and copies the input", hookEventInsert},
@@ -688,6 +690,49 @@ func projectSlug(t *testing.T, s session.Store) {
 	eq(t, "scoped to the account", find(session.SessionQuery{AccountID: "other", ProjectSlugs: []string{"github.com__me__alpha"}}), []string{})
 	got := ok(s.FindSessions(ctx, session.SessionQuery{AccountID: "acc", ProjectSlugs: []string{"github.com__me__beta"}}))
 	eq(t, "find projects the slug", got[0]["project_slug"], "github.com__me__beta")
+}
+
+func sessionAgent(t *testing.T, s session.Store) {
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: "cc", AccountID: "acc", LastSeen: t0.Add(1 * time.Hour)}))
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: "cx", AccountID: "acc", Agent: session.AgentCodex, LastSeen: t0.Add(2 * time.Hour)}))
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: "ex", AccountID: "acc", Agent: session.AgentClaudeCode, LastSeen: t0.Add(3 * time.Hour)}))
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: "zz", AccountID: "other", Agent: session.AgentCodex, LastSeen: t0.Add(4 * time.Hour)}))
+
+	// A session upserted without an agent keeps no agent key: the stored and
+	// returned documents are what Claude Code's always were.
+	stored := ok(s.GetSession(ctx, "acc", "cc"))
+	if hasKey(stored, "agent") {
+		t.Errorf("a session without an agent has an agent key: %v", stored["agent"])
+	}
+	raw, err := json.Marshal(stored)
+	must(t, err)
+	if strings.Contains(string(raw), `"agent"`) {
+		t.Errorf("the session's JSON has an agent key: %s", raw)
+	}
+	var back session.Session
+	must(t, json.Unmarshal(raw, &back))
+	eq(t, "no agent is not filled in", back.Agent, "")
+	eq(t, "AgentName of no agent", back.AgentName(), session.AgentClaudeCode)
+	raw, err = json.Marshal(back)
+	must(t, err)
+	if strings.Contains(string(raw), `"agent"`) {
+		t.Errorf("a Session without an agent marshals an agent key: %s", raw)
+	}
+	eq(t, "agent is stored when set", ok(s.GetSession(ctx, "acc", "cx"))["agent"], "codex")
+
+	find := func(agents ...string) []string {
+		return strs(ok(s.FindSessions(ctx, session.SessionQuery{AccountID: "acc", Agents: agents})), "session_id")
+	}
+	eq(t, "no filter returns all", find(), []string{"ex", "cx", "cc"})
+	eq(t, "codex", find("codex"), []string{"cx"})
+	eq(t, "claude-code matches no agent and an explicit one", find("claude-code"), []string{"ex", "cc"})
+	eq(t, "both", find("codex", "claude-code"), []string{"ex", "cx", "cc"})
+	eq(t, "unknown agent", find("other-agent"), []string{})
+	got := ok(s.FindSessions(ctx, session.SessionQuery{AccountID: "acc", Agents: []string{"codex"}}))
+	eq(t, "find projects the agent", got[0]["agent"], "codex")
+	if hasKey(ok(s.FindSessions(ctx, session.SessionQuery{AccountID: "acc", Agents: []string{"claude-code"}}))[1], "agent") {
+		t.Errorf("find projects an agent key for a session without one")
+	}
 }
 
 func findSessionsInvalidRegex(t *testing.T, s session.Store) {

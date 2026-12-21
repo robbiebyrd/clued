@@ -475,7 +475,7 @@ func (s *Store) UpsertSession(_ context.Context, in session.Session) error {
 	present(set, map[string]string{
 		"transcript_path": in.TranscriptPath, "cwd": in.Cwd, "project_path": in.ProjectPath,
 		"git_origin": in.GitOrigin, "git_branch": in.GitBranch, "account_id": in.AccountID,
-		"project_slug": session.ProjectSlugOf(in),
+		"project_slug": session.ProjectSlugOf(in), "agent": in.Agent,
 	})
 	if in.Host != nil {
 		set["host"] = hostDoc(in.Host)
@@ -672,11 +672,15 @@ func (s *Store) FindSessions(_ context.Context, q session.SessionQuery) ([]sessi
 	defer s.mu.Unlock()
 	inStates := setOf(q.LiveStates)
 	inSlugs := setOf(q.ProjectSlugs)
+	inAgents := setOf(q.Agents)
 	found := s.filter(sessions, func(d session.Doc) bool {
 		if len(inStates) > 0 && !inStates[strOf(d, "live_state")] {
 			return false
 		}
 		if len(inSlugs) > 0 && !inSlugs[strOf(d, "project_slug")] {
+			return false
+		}
+		if len(inAgents) > 0 && !inAgents[agentOf(d)] {
 			return false
 		}
 		if !matches(titleRe, d, "title") {
@@ -697,7 +701,7 @@ func (s *Store) FindSessions(_ context.Context, q session.SessionQuery) ([]sessi
 	}
 	out := []session.Doc{}
 	for _, d := range page(found, 0, limit) {
-		p := project(d, "session_id", "project_path", "git_origin", "git_branch", "project_slug", "cwd", "model", "live_state", "live_state_at", "live_state_reason",
+		p := project(d, "session_id", "project_path", "git_origin", "git_branch", "agent", "project_slug", "cwd", "model", "live_state", "live_state_at", "live_state_reason",
 			"title", "title_kind", "slug", "permission_mode", "pr_link", "worktree", "entrypoint", "claude_version", "started_at", "last_seen")
 		if hostname, ok := d.Map("host")["hostname"]; ok {
 			p["host"] = session.Doc{"hostname": hostname}
@@ -1700,4 +1704,9 @@ func anyToken(tokens map[string]int, words []string) bool {
 		}
 	}
 	return false
+}
+
+// agentOf is the agent a stored session document names; no key is Claude Code.
+func agentOf(d session.Doc) string {
+	return session.Session{Agent: strOf(d, "agent")}.AgentName()
 }
