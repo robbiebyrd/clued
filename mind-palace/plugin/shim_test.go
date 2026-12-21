@@ -431,7 +431,9 @@ func TestShimConcurrentHooksDownloadOnce(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			results[i] = e.run(t, "", "n", fmt.Sprint(i))
+			env := []string{"HOME=" + e.home, "PATH=" + e.pathDir + ":/usr/bin:/bin", "GOCACHE=" + goCache(t), "GOFLAGS=-mod=mod", "GOTOOLCHAIN=local", "TMPDIR=" + os.TempDir(), "CLUED_RELEASE_URL=" + e.releaseURL,
+				"SHELLOPTS=xtrace", `PS4=+ ${EPOCHREALTIME} ${BASHPID} ${LINENO}: `}
+			results[i] = runScript(t, filepath.Join(repoRoot(t), "scripts/clued"), "", env, "n", fmt.Sprint(i))
 		}(i)
 	}
 	wg.Wait()
