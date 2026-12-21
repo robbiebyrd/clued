@@ -3,10 +3,11 @@ id: 0212-a9k
 title: Portable plugin manifest and Codex marketplace
 purpose: clued installs as a Codex plugin and carries a manifest on the open agent-plugins.org schema.
 type: feat
-status: ready
+status: in_progress
 priority: "3"
 created: "2026-12-21T14:50:35.538Z"
-updated: "2026-12-21T14:56:12.441Z"
+updated: "2026-12-21T15:29:20.702Z"
+started: "2026-12-21T15:24:21.073Z"
 tags:
   - packaging
   - codex
@@ -26,11 +27,11 @@ links:
     - ["0032-z7t", "included", ["2.3"]]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
@@ -57,8 +58,10 @@ Root `plugin.json` with `extensions.com.openai` (no hooks), `mcp.json`, `.agents
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test ./plugin`
-- [ ] VERIFY: `claude plugin validate . --strict`
-- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
+- [x] VERIFY: `cd mind-palace && go test ./plugin`
+- [x] VERIFY: `claude plugin validate . --strict`
+- [x] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 
 ## Work Log
+
+### 2026-12-21T15:29:20.702Z - Added root plugin.json (schema-validated), mcp.json, .agents/plugins/marketplace.json; release bump and release-plan guard extended; mcp.json commands ./scripts/clued pending Phase 1 check (story 0209).

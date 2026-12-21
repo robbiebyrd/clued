@@ -32,6 +32,13 @@ if [[ -z "$version" ]]; then
   exit 1
 fi
 
+# The portable manifest carries the same version; the release job bumps both.
+portable=$(jq -r '.version // empty' "${ROOT}/plugin.json")
+if [[ "$portable" != "$version" ]]; then
+  echo "release-plan: plugin.json is at '$portable', .claude-plugin/plugin.json at '$version'" >&2
+  exit 1
+fi
+
 emit() { printf 'version=%s\naction=%s\nexists=%s\n' "$1" "$2" "$3"; }
 
 if [[ "$event" == other ]]; then

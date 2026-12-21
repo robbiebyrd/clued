@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "clued": {
+      "type": "stdio",
+      "command": "./scripts/clued",
+      "args": ["session", "mcp"]
+    },
+    "mind-palace": {
+      "type": "stdio",
+      "command": "./scripts/clued",
+      "args": ["mcp", "--no-session-tools", "--tools", "core"]
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "clued",
+  "version": "1.2.41",
+  "description": "Session capture and plan/story storage for coding agents: a Go daemon mirrors hook events and transcripts into MongoDB with an enricher pipeline, and mind-palace keeps plans and stories as validated Markdown with MCP tools for both",
+  "author": {
+    "name": "Robbie Byrd",
+    "email": "me@robbiebyrd.com"
+  },
+  "homepage": "https://github.com/robbiebyrd/clued",
+  "repository": "https://github.com/robbiebyrd/clued",
+  "license": "Apache-2.0",
+  "keywords": ["sessions", "transcripts", "mongodb", "plans", "stories", "mcp"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "clued",
+        "shortDescription": "Session capture, memory, plans and stories"
+      }
+    }
+  }
+}
