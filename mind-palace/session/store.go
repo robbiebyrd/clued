@@ -27,6 +27,10 @@ type SessionQuery struct {
 	// LiveStates keeps only sessions whose live_state is one of these
 	// (working, waiting, ended); empty means no filter.
 	LiveStates []string `json:"liveStates,omitempty"`
+	// Agents keeps only sessions from one of these agents (AgentCodex, ...);
+	// AgentClaudeCode also matches sessions with no agent recorded. Empty
+	// means no filter.
+	Agents []string `json:"agents,omitempty"`
 	// LastSeenFrom and LastSeenBefore bound last_seen (inclusive from,
 	// exclusive before); a zero time is no bound. The query service turns a
 	// hotness (hot, warm, cool, cold) into these.

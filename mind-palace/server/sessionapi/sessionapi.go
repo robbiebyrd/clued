@@ -102,6 +102,10 @@ const (
 // 400 invalid.
 const ReplayHeader = "X-Clued-Replay"
 
+// Capabilities is what GET /capabilities answers; it is session.Capabilities
+// so a client reads it without importing the server.
+type Capabilities = session.Capabilities
+
 // Options configures the handler.
 type Options struct {
 	// Account resolves the principal's account for a request. A nil func or
@@ -128,6 +132,7 @@ func Handler(store session.Store, opts Options) http.Handler {
 	route := func(method, path string, h handler) {
 		mux.HandleFunc(method+" "+Prefix+path, a.with(h))
 	}
+	route("GET", "/capabilities", a.capabilities)
 	route("PUT", "/sessions", a.upsertSession)
 	route("POST", "/sessions/find", a.findSessions)
 	route("POST", "/sessions/{id}/touch", a.touchSession)
@@ -356,6 +361,12 @@ func (a *api) setGitInfo(w http.ResponseWriter, r *http.Request, account string)
 		return
 	}
 	ok(w, map[string]any{"session_id": id})
+}
+
+// capabilities advertises what this server stores: it keeps and filters on
+// the session's agent. A server without the route answers 404.
+func (a *api) capabilities(w http.ResponseWriter, _ *http.Request, _ string) {
+	ok(w, Capabilities{Agent: true})
 }
 
 func (a *api) getSession(w http.ResponseWriter, r *http.Request, account string) {

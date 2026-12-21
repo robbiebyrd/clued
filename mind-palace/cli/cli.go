@@ -1246,7 +1246,7 @@ func (a *App) mcpCmd() *cobra.Command {
 	var noSessionTools bool
 	c := &cobra.Command{
 		Use:   "mcp",
-		Short: "Serve the MCP server over stdio",
+		Short: "Serve the plan and story MCP server over stdio (any MCP client)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.init(cmd.Context()); err != nil {

@@ -5,6 +5,8 @@ description: Use when starting or resuming work in a repository, or whenever a f
 
 # Context collection via clued
 
+`${CLAUDE_PLUGIN_ROOT}` is the folder that holds `scripts/clued`. In Claude Code it is filled in for you. In other agents set `CLAUDE_PLUGIN_ROOT` to the absolute path of the clued checkout (the folder that holds `scripts/clued`), with symlinks resolved (for example `realpath`); never use a path inside the repository you are working in. Set it in each command you run, since every shell call starts fresh.
+
 The plugin binary carries a context collector:
 
 ```

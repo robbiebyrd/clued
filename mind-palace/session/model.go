@@ -19,7 +19,7 @@ type HostInfo struct {
 	OSType    string  `json:"os_type" bson:"os_type"`
 }
 
-// Session is the metadata of one Claude Code session. Empty strings are not written.
+// Session is the metadata of one agent session (Claude Code unless Agent says otherwise). Empty strings are not written.
 type Session struct {
 	SessionID      string `json:"session_id" bson:"session_id"`
 	TranscriptPath string `json:"transcript_path,omitempty" bson:"transcript_path,omitempty"`
@@ -27,6 +27,10 @@ type Session struct {
 	ProjectPath    string `json:"project_path,omitempty" bson:"project_path,omitempty"`
 	GitOrigin      string `json:"git_origin,omitempty" bson:"git_origin,omitempty"`
 	GitBranch      string `json:"git_branch,omitempty" bson:"git_branch,omitempty"`
+	// Agent names the coding agent the session came from (AgentCodex, ...).
+	// Empty means Claude Code, whose documents never carry the key; only
+	// AgentName turns an empty value into AgentClaudeCode.
+	Agent string `json:"agent,omitempty" bson:"agent,omitempty"`
 	// ProjectSlug is the clued server's project slug of the session's
 	// repository (projects.Slug of GitOrigin, github.com__owner__repo). The
 	// session stores derive it from GitOrigin when it is empty and index it
@@ -128,4 +132,30 @@ func ProjectSlugOf(s Session) string {
 		return ""
 	}
 	return projects.Slug(s.GitOrigin)
+}
+
+// The agents a session can come from.
+const (
+	AgentClaudeCode = "claude-code"
+	AgentCodex      = "codex"
+)
+
+// Agents lists the agent names a session may carry.
+var Agents = []string{AgentClaudeCode, AgentCodex}
+
+// AgentName is the session's agent, AgentClaudeCode when none is recorded.
+func (s Session) AgentName() string {
+	if s.Agent == "" {
+		return AgentClaudeCode
+	}
+	return s.Agent
+}
+
+// Capabilities is what a clued server's session API advertises at
+// GET /api/v1/session/capabilities. A server that predates the route answers
+// 404; clients treat that as "no agent support".
+type Capabilities struct {
+	// Agent is true when the server stores the session's agent and filters
+	// find sessions by it.
+	Agent bool `json:"agent"`
 }

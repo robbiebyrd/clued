@@ -6,7 +6,7 @@ type: task
 status: ready
 priority: "3"
 created: "2026-12-21T14:51:01.790Z"
-updated: "2026-12-21T14:56:45.915Z"
+updated: "2026-12-21T16:21:56.902Z"
 tags:
   - codex
   - verify
@@ -23,7 +23,7 @@ links:
     - docs/plans/0030-nrn-dsgn-clued-for-codex-and-other-agents-through-open-standards.md
     - docs/plans/0032-z7t-impl-implement-clued-for-codex-and-other-agents.md
   plans:
-    - ["0032-z7t", "included", ["8.1"]]
+    - ["0033-tlp", "included", ["8.1"]]
 progress:
   "1":
     status: pending

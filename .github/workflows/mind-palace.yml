@@ -10,9 +10,9 @@ on:
       - 'mind-palace/**'
       - 'hooks/**'
       - 'skills/**'
-      - 'commands/**'
       - 'scripts/**'
       - '.mcp.json'
+      - 'plugin.json'
       - '.claude-plugin/plugin.json'
       - '.claude-plugin/marketplace.json'
       - 'LICENSE'
@@ -29,9 +29,9 @@ on:
       - 'mind-palace/**'
       - 'hooks/**'
       - 'skills/**'
-      - 'commands/**'
       - 'scripts/**'
       - '.mcp.json'
+      - 'plugin.json'
       - '.claude-plugin/plugin.json'
       - '.claude-plugin/marketplace.json'
       - 'LICENSE'
@@ -231,7 +231,10 @@ jobs:
             go-build-${{ steps.target.outputs.name }}-${{ hashFiles('mind-palace/go.sum') }}-
             go-build-${{ steps.target.outputs.name }}-
       - name: The plugin manifest pins a release
-        run: jq -e '.version | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")' .claude-plugin/plugin.json
+        run: |
+          for f in .claude-plugin/plugin.json plugin.json; do
+            jq -e '.version | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")' "$f"
+          done
       - name: The matrix lists every target of the build script
         run: diff <(scripts/build-binaries.sh --targets) <(python3 -c 'import yaml; print("\n".join(yaml.safe_load(open(".github/workflows/mind-palace.yml"))["jobs"]["binaries"]["strategy"]["matrix"]["target"]))')
       - id: build
@@ -290,8 +293,9 @@ jobs:
     # to main is a release. scripts/release-plan.sh decides what: a version
     # in .claude-plugin/plugin.json with no GitHub release yet (a minor or
     # major bumped by hand) is released as it is; on a push whose version is
-    # released, the next patch version is (bumped in plugin.json and
-    # marketplace.json, committed to main as "Release v<next> [skip ci]";
+    # released, the next patch version is (bumped in .claude-plugin/plugin.json,
+    # the root plugin.json and .claude-plugin/marketplace.json, committed to main
+    # as "Release v<next> [skip ci]";
     # the token's push starts no workflow); a release missing assets is
     # completed; a manual run or a "Release v" HEAD bumps nothing.
     #
@@ -358,9 +362,10 @@ jobs:
           if [ "$action" = bump ]; then
             current=$(jq -r .version .claude-plugin/plugin.json)
             echo "v$current is released; bumping main to v$version"
-            sed -i -E "s/\"version\": \"$current\"/\"version\": \"$version\"/" .claude-plugin/plugin.json .claude-plugin/marketplace.json
+            sed -i -E "s/\"version\": \"$current\"/\"version\": \"$version\"/" .claude-plugin/plugin.json .claude-plugin/marketplace.json plugin.json
             jq -e --arg v "$version" '.version == $v' .claude-plugin/plugin.json >/dev/null
             jq -e --arg v "$version" 'all(.plugins[]; .version == $v)' .claude-plugin/marketplace.json >/dev/null
+            jq -e --arg v "$version" '.version == $v' plugin.json >/dev/null
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git commit -am "Release v$version [skip ci]"

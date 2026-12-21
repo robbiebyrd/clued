@@ -46,6 +46,7 @@ type PeersArgs struct {
 // counts every such path.
 type Peer struct {
 	SessionID, AgentID, AgentType, Cwd, ProjectPath, StartedOn, LiveState string
+	Agent                                                                 string // the session's agent, claude-code when none is stored
 	LastSeen                                                              time.Time
 	Host                                                                  string
 	Files                                                                 []string
@@ -194,6 +195,8 @@ func newPeer(g *peerGroup, d session.Doc, lastSeen time.Time, n int) Peer {
 	p.ProjectPath, _ = d.String("project_path")
 	p.StartedOn, _ = d.String("git_branch")
 	p.LiveState, _ = d.String("live_state")
+	agent, _ := d.String("agent")
+	p.Agent = session.Session{Agent: agent}.AgentName()
 	p.Host, _ = d.Map("host").String("hostname")
 	return p
 }

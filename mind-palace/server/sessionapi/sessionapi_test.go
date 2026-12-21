@@ -809,3 +809,23 @@ func (r *deletedRecorder) n() int {
 	defer r.mu.Unlock()
 	return r.got
 }
+
+func TestCapabilitiesAdvertiseTheAgent(t *testing.T) {
+	h, _ := newHandler(t, Options{})
+	var got Capabilities
+	mustOK(t, h, accountA, "GET", "/capabilities", nil, &got)
+	if !got.Agent {
+		t.Errorf("capabilities = %+v, want agent true", got)
+	}
+	mustFail(t, h, "", "GET", "/capabilities", nil, http.StatusUnauthorized, KindUnauthorized)
+}
+
+func TestAgentFilterAndFieldPassThrough(t *testing.T) {
+	h, _ := newHandler(t, Options{})
+	putSession(t, h, accountA, session.Session{SessionID: "cx", Agent: session.AgentCodex, LastSeen: t0})
+	putSession(t, h, accountA, session.Session{SessionID: "cc", LastSeen: t0})
+	found := docsOf(t, h, accountA, "POST", "/sessions/find", map[string]any{"agents": []string{"codex"}})
+	if len(found) != 1 || found[0]["session_id"] != "cx" || found[0]["agent"] != "codex" {
+		t.Errorf("agents filter found %v", found)
+	}
+}

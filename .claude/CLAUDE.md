@@ -1,6 +1,6 @@
 # Working in this repository
 
-`clued` is a Claude Code plugin (bash hooks, a shim and two slash commands at
+`clued` is a Claude Code plugin (bash hooks, a shim and the skills at
 the repository root) plus one Go module, `mind-palace/`, that holds all the
 logic: the session-capture daemon, the session MCP tools, and the plan and
 story service. `scripts/clued` runs the `mind-palace` binary. The only Node
@@ -20,8 +20,9 @@ released on its own (see Build and test).
 | `.claude/CLAUDE.md` | This file; it lives under `.claude/` because a `CLAUDE.md` at the plugin root fails `claude plugin validate . --strict` (`plugin/license_test.go` runs it when `claude` is installed) |
 | `.claude-plugin/plugin.json` | The plugin manifest; its `version` names the GitHub release (`v<version>`) whose binaries the shim downloads |
 | `scripts/build-binaries.sh` | Reproducible cross-compile of `mind-palace` for 7 platforms plus `SHA256SUMS` into a directory (`dist/` by default, git-ignored); `--target os/arch` builds one (CI's per-target matrix), `--sums DIR` writes the checksums over collected binaries (the release job), `--licenses DIR` saves every linked module's licence with `go-licenses` as `THIRD_PARTY_LICENSES/` and `THIRD_PARTY_LICENSES.tar.gz` (a release asset, and `/usr/share/licenses/clued-server/` in the image; CI's `go-licenses check` refuses forbidden, restricted and unknown licences); never committed |
+| `plugin.json` | The portable manifest (agent-plugins.org 1.0.0 schema, Codex options under `extensions.com.openai`, never `hooks`: a Codex plugin install is not supported until story 0209-tdt verifies hook discovery); there is deliberately no `.agents/plugins/marketplace.json` (Codex would offer Claude Code's `hooks/hooks.json` to Codex) and no root `mcp.json` until an anchored command form is verified (story 0209-tdt); `plugin.json` carries the version of `.claude-plugin/plugin.json` and the release job bumps three (`.claude-plugin/plugin.json`, the root `plugin.json` and `.claude-plugin/marketplace.json`); `plugin/manifest_test.go` validates it against `plugin/testdata/agent-plugins-plugin.schema.json` |
 | `.mcp.json` | The two stdio MCP servers the plugin registers: `clued` (session tools) and `mind-palace` (plan and story tools) |
-| `commands/`, `skills/` | `/clued-setup`, `/clued-uninstall`, and the `plan-storage` skill |
+| `skills/` | Agent Skills (`skills/<name>/SKILL.md`; front matter `name`, `description`, optionally `argument-hint` and `disable-model-invocation`): `clued-setup`, `clued-uninstall` (also `agents/openai.yaml`, no implicit invocation), `clued-prime`, `clued-remember`, `clued-context` and `plan-storage`; a skill is also the slash command `/clued:<name>`, so no `commands/` folder; `plugin/skills_test.go` |
 | `mind-palace/` | The Go module (`github.com/robbiebyrd/clued/mind-palace`); see its README for the package map |
 | `mind-palace/session/` | Session capture: config (including the remote-mode keys), Mongo and in-memory stores, daemon, tailing, backfill, enrichers, queries, restore, `sessionmcp` |
 | `mind-palace/session/memory/`, `mind-palace/session/summary/` | Native memory (replaces the claude-remember integration): per-session notes (`session/summary`, kind `session-summary`), day, recent and monthly roll-ups and PreCompact checkpoints stored as `MemorySaved` records, the `extract` (default), `claude` and `hosted` engines, and the budgeted MEMORY bundle prime injects; `session memory …`, searched with `search_memory`; see `docs/memory.md` |
@@ -67,6 +68,7 @@ released on its own (see Build and test).
 | `Dockerfile.server` | The clued server image (`ghcr.io/robbiebyrd/clued-server`, published by the release workflow); it compiles nothing and copies `mind-palace_linux_<arch>` from `BINARIES` (`dist/` by default) |
 | `mind-palace/server/stack/` | What `mind-palace server init` generates under `~/.clued-server`: the stack (nginx front-end, clued server, `mongo:8`, FalkorDB for the code graph with its 0600 `falkordb.password`, `falkordb.env` and `graph.env`) as a Compose file with literal values, or as `up.sh`, `down.sh` and a launchd agent for Apple Containers (`--runtime`, `auto` picks compose when docker is installed), `stack.json`, the nginx config, the storage config, a private CA and certificate, the first token |
 | `PROTOCOL.md` | The protocol reference: every entrypoint (hooks, shim, daemon, MCP servers, the server's HTTP API, CLI) with its exact JSON, routes, parameters and exit codes; update it when an entrypoint changes |
+| `docs/agents.md` | Using clued from agents other than Claude Code: the MCP servers in each agent's config, skills locations, what works without capture |
 | `docs/server.md` | Running the clued server (binary, or the container stack from `server init`: Docker Compose, or Apple Containers), tokens, TLS, nginx and other front-ends, the HTTPS `/mcp` endpoint |
 | `docs/code-graph.md` | The code graph: layers and views, what the `code_*` tools return, privacy, the languages per plan 0012 and their state, rebuild and checks, FalkorDB in the stack |
 | `docs/github-app.md` | The clued GitHub App: permissions, events, claims, branch policy, code, plans and stories sync and conflicts, the activity log, what is stored, uninstall and deletion |
@@ -137,7 +139,7 @@ Use port `27017` for a local `mongod` (what CI's service container uses) or
   run come from GitHub releases. A change the binary compiles in reaches
   plugin installs only through a release, and every push to main is one:
   CI bumps the patch version itself (next bullet under Conventions). Bump
-  `version` in `.claude-plugin/plugin.json` and `marketplace.json` by hand
+  `version` in `.claude-plugin/plugin.json`, the root `plugin.json` and `marketplace.json` by hand
   only for a new minor or major.
 
 ## Conventions
@@ -223,7 +225,7 @@ Use port `27017` for a local `mongod` (what CI's service container uses) or
   after `lint`, `test`, `binaries` and `image` passed, on the latest main: it skips
   when main's code moved past the pushed commit (the later push's run
   releases it), otherwise bumps the
-  patch version in `plugin.json` and `marketplace.json` (both must agree;
+  patch version in `.claude-plugin/plugin.json`, the root `plugin.json` and `marketplace.json` (all must agree;
   `go test ./plugin/` checks it) and commits that to main as
   `Release v<next> [skip ci]`, collects the matrix's binaries
   (`scripts/build-binaries.sh --sums`), or rebuilds them in the job when

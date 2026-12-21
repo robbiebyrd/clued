@@ -396,7 +396,7 @@ func (a *App) validated(checks ...error) error {
 func (a *App) sessionFindCmd() *cobra.Command {
 	var args query.FindSessionsArgs
 	c := &cobra.Command{
-		Use:   "find [--project-path re] [--git-origin re] [--query re] [--title re] [--live-state s] [--hotness h] [--limit n]",
+		Use:   "find [--project-path re] [--git-origin re] [--query re] [--title re] [--live-state s] [--hotness h] [--agent a] [--limit n]",
 		Short: "Find sessions by project path, git origin, text, live state or hotness, newest first",
 		Args:  cobra.NoArgs,
 	}
@@ -407,6 +407,7 @@ func (a *App) sessionFindCmd() *cobra.Command {
 		if err := a.validated(
 			checkRegex("--project-path", args.ProjectPath), checkRegex("--git-origin", args.GitOrigin),
 			checkRegex("--query", args.Query), checkRegex("--title", args.Title), checkNotNegative("--limit", args.Limit),
+			query.CheckAgent(args.Agent),
 		); err != nil {
 			return err
 		}
@@ -419,6 +420,7 @@ func (a *App) sessionFindCmd() *cobra.Command {
 	f.StringVar(&args.Title, "title", "", "regular expression matching the session's title")
 	f.StringVar(&args.LiveState, "live-state", "", "only sessions in this live state: working, waiting or ended")
 	f.StringVar(&args.Hotness, "hotness", "", "only sessions last active within this grade: hot (30 minutes), warm (an hour), cool (earlier today, UTC) or cold")
+	f.StringVar(&args.Agent, "agent", "", "only sessions of this agent: claude-code or codex")
 	f.IntVar(&args.Limit, "limit", 0, "maximum sessions (default 10, at most 500)")
 	return c
 }

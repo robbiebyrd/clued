@@ -221,3 +221,27 @@ func TestPeersFilesPerPeer(t *testing.T) {
 	}
 	t.Fatalf("s1 missing from %+v", got.Items)
 }
+
+func TestPeersCarryTheirAgent(t *testing.T) {
+	st := memsession.New()
+	seedPeerSession(t, st, account, "cc", peerOrigin, "working", time.Minute)
+	must(t, st.UpsertSession(ctx, session.Session{
+		SessionID: "cx", AccountID: account, ProjectPath: "/p/r", Cwd: "/p/r", GitOrigin: peerOrigin, Agent: session.AgentCodex,
+		LastSeen: peerNow.Add(-2 * time.Minute),
+	}))
+	if _, _, err := st.SetLiveState(ctx, account, "cx", "working", "test", peerNow.Add(-2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	svc := &query.Service{Store: st, AccountID: account, Now: func() time.Time { return peerNow }}
+	got, err := svc.Peers(ctx, query.PeersArgs{GitOrigin: peerOrigin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents := map[string]string{}
+	for _, p := range got.Items {
+		agents[p.SessionID] = p.Agent
+	}
+	if fmt.Sprint(agents) != "map[cc:claude-code cx:codex]" {
+		t.Errorf("agents = %v", agents)
+	}
+}

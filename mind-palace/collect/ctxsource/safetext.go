@@ -109,7 +109,7 @@ func safePaths(ps []string) []string {
 func SafePeer(p ctxdata.Peer) ctxdata.Peer {
 	name := func(s string) string { out, _ := SafeField(s, SafeNameMax); return out }
 	long := func(s string) string { out, _ := SafeField(s, SafePathMax); return out }
-	p.SessionID, p.AgentID, p.AgentType = name(p.SessionID), name(p.AgentID), name(p.AgentType)
+	p.SessionID, p.AgentID, p.AgentType, p.Agent = name(p.SessionID), name(p.AgentID), name(p.AgentType), name(p.Agent)
 	p.LiveState, p.Host = name(p.LiveState), name(p.Host)
 	p.Cwd, p.Dir, p.ProjectPath, p.StartedOn = long(p.Cwd), long(p.Dir), long(p.ProjectPath), long(p.StartedOn)
 	if p.Files != nil {

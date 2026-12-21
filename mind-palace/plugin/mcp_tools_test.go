@@ -33,8 +33,8 @@ func TestPluginServesTheCoreToolTier(t *testing.T) {
 
 	regs := ops.All()
 	toolRe := regexp.MustCompile(`\b(plan|story)_([a-zA-Z]+)\b`)
-	for _, dir := range []string{"skills", "commands"} {
-		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d os.DirEntry, err error) error {
+	{
+		err := filepath.WalkDir(filepath.Join(root, "skills"), func(path string, d os.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".md") {
 				return err
 			}

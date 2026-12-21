@@ -1,11 +1,18 @@
 ---
 name: clued-uninstall
 description: Stop the clued daemon (local mode) or the server stack this machine hosts, remove the MongoDB launchd plist, clean up config, catch-up state and logs, and tell you how to uninstall the plugin itself
+disable-model-invocation: true
 ---
 
-You are helping the user uninstall or clean up the clued Claude Code plugin.
+You are helping the user uninstall or clean up the clued plugin.
+
+## Locating the plugin
+
+Commands below run `"${CLAUDE_PLUGIN_ROOT}/scripts/clued"` and the bash hooks next to it. In Claude Code `${CLAUDE_PLUGIN_ROOT}` is filled in for you. In other agents set `CLAUDE_PLUGIN_ROOT` to the absolute path of the clued checkout (the folder that holds `scripts/clued`), with symlinks resolved (for example `realpath`); never use a path inside the repository you are working in. Set it in each command you run, since every shell call starts fresh.
 
 ## Step 1 — Detect platform and current state
+
+If these lines were not already replaced by their output (Claude Code does that when it loads the skill), run each command yourself and use its output.
 
 !`uname -s 2>/dev/null || echo "Unknown"`
 
@@ -99,7 +106,7 @@ echo "launchd plist removed"
 
 The stdio MCP server is declared by the plugin's `.mcp.json` and goes away with the plugin. Older setups may have left a `"clued"` key under `mcpServers` in `~/.claude/settings.json`; if present, remove it with the Edit tool. If `mcpServers` becomes empty, remove it entirely.
 
-First take Claude Code's telemetry settings that point at the daemon out of `~/.claude/settings.json` (the HTTPS endpoint `/clued-setup` wrote, or an older `http://127.0.0.1:8085` one, and `NODE_EXTRA_CA_CERTS` / `OTEL_EXPORTER_OTLP_CERTIFICATE` when they name clued's CA; values the setup replaced are put back, an `otlp` exporter that is left without an endpoint once clued's endpoint is removed is turned off, and the user's other entries stay) and the CA out of the system's trust store (`session otlp-trust --remove`; macOS may ask for the password, and on Linux without passwordless `sudo` it prints the root commands to show the user), then the receiver's certificate and CA. Do this even when the config is kept, so no setting is left naming a CA file that is gone.
+First take Claude Code's telemetry settings that point at the daemon out of `~/.claude/settings.json` (the HTTPS endpoint the clued-setup skill wrote, or an older `http://127.0.0.1:8085` one, and `NODE_EXTRA_CA_CERTS` / `OTEL_EXPORTER_OTLP_CERTIFICATE` when they name clued's CA; values the setup replaced are put back, an `otlp` exporter that is left without an endpoint once clued's endpoint is removed is turned off, and the user's other entries stay) and the CA out of the system's trust store (`session otlp-trust --remove`; macOS may ask for the password, and on Linux without passwordless `sudo` it prints the root commands to show the user), then the receiver's certificate and CA. Do this even when the config is kept, so no setting is left naming a CA file that is gone.
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/hooks/otlp-settings" --off
 rm -rf ~/.claude/plugins/data/clued/otlp-tls
@@ -182,7 +189,7 @@ Summarise what was removed and what was kept (in clued server mode: that the dat
 
 ## Step 9 — Tell the user to uninstall the Claude Code plugin
 
-Nothing above removes the plugin itself: its hooks, the `/clued-*` commands and the `clued` and `mind-palace` MCP servers stay registered until the plugin is uninstalled, and you cannot uninstall it from here. End by telling the user, in so many words, that the cleanup is not complete until they do this themselves:
+Nothing above removes the plugin itself: its hooks, the clued commands and skills and the `clued` and `mind-palace` MCP servers stay registered until the plugin is uninstalled, and you cannot uninstall it from here. End by telling the user, in so many words, that the cleanup is not complete until they do this themselves:
 
 1. Uninstall the plugin: `/plugin uninstall clued@clued` in this prompt (or open `/plugin`, pick clued under **Installed** and choose **Uninstall**), or `claude plugin uninstall clued@clued` in a terminal. Uninstall it from the scope it was installed in; a project-scope install is listed in the repository's `.claude/settings.json` and goes for every collaborator once that change is committed.
 2. Optionally remove the marketplace too: `/plugin marketplace remove clued`.

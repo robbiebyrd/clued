@@ -1,0 +1,29 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "clued",
+  "version": "1.2.44",
+  "description": "Plans, stories and session memory over MCP: mind-palace keeps plans and stories as validated Markdown with MCP tools for both, and a Go daemon captures Claude Code sessions",
+  "author": {
+    "name": "Robbie Byrd",
+    "email": "me@robbiebyrd.com"
+  },
+  "homepage": "https://github.com/robbiebyrd/clued",
+  "repository": "https://github.com/robbiebyrd/clued",
+  "license": "Apache-2.0",
+  "keywords": [
+    "sessions",
+    "transcripts",
+    "mongodb",
+    "plans",
+    "stories",
+    "mcp"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "clued",
+        "shortDescription": "Plans, stories and session memory over MCP"
+      }
+    }
+  }
+}

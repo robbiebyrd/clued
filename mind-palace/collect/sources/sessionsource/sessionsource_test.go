@@ -634,10 +634,10 @@ func TestPeersListsTheOriginsLiveAgentsAndSelfsEdits(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := peerSetOf("me", []string{"pkg/mine.go"},
-		ctxdata.Peer{SessionID: "me", AgentID: "sub1", AgentType: "general-purpose", Cwd: "/p/r", ProjectPath: "/p/r",
+		ctxdata.Peer{SessionID: "me", AgentID: "sub1", AgentType: "general-purpose", Agent: "claude-code", Cwd: "/p/r", ProjectPath: "/p/r",
 			StartedOn: "main", LiveState: "working", Host: "dev", LastSeen: clock.Add(-3 * time.Minute),
 			Files: []string{"/p/r-sub/pkg/a.go"}, Edited: 1},
-		ctxdata.Peer{SessionID: "wt", Cwd: "/p/r-wt", ProjectPath: "/p/r-wt", StartedOn: "main", LiveState: "waiting", Host: "dev",
+		ctxdata.Peer{SessionID: "wt", Agent: "claude-code", Cwd: "/p/r-wt", ProjectPath: "/p/r-wt", StartedOn: "main", LiveState: "waiting", Host: "dev",
 			LastSeen: clock.Add(-5 * time.Minute), Files: []string{"pkg/mine.go"}, Edited: 1},
 	)
 	if !reflect.DeepEqual(got, want) {

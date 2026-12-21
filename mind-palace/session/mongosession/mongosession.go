@@ -607,7 +607,7 @@ func withHost(d bson.D, h *session.HostInfo) bson.D {
 func (s *Store) UpsertSession(ctx context.Context, in session.Session) error {
 	set := setPresent(key("session_id", in.SessionID, "last_seen", in.LastSeen),
 		"transcript_path", in.TranscriptPath, "cwd", in.Cwd, "project_path", in.ProjectPath,
-		"git_origin", in.GitOrigin, "git_branch", in.GitBranch, "project_slug", session.ProjectSlugOf(in), "account_id", in.AccountID)
+		"git_origin", in.GitOrigin, "git_branch", in.GitBranch, "agent", in.Agent, "project_slug", session.ProjectSlugOf(in), "account_id", in.AccountID)
 	return s.upsert(ctx, sessions, key("session_id", in.SessionID), withHost(set, in.Host), key("started_at", in.LastSeen))
 }
 
@@ -822,6 +822,18 @@ func (s *Store) FindSessions(ctx context.Context, q session.SessionQuery) ([]ses
 	if len(q.LiveStates) > 0 {
 		filter = append(filter, bson.E{Key: "live_state", Value: key("$in", q.LiveStates)})
 	}
+	if len(q.Agents) > 0 {
+		// A $in with null also matches a missing key: Claude Code's sessions
+		// carry no agent.
+		agents := bson.A{}
+		for _, a := range q.Agents {
+			agents = append(agents, a)
+			if a == session.AgentClaudeCode {
+				agents = append(agents, nil)
+			}
+		}
+		filter = append(filter, bson.E{Key: "agent", Value: key("$in", agents)})
+	}
 	if len(q.ProjectSlugs) > 0 {
 		filter = append(filter, bson.E{Key: "project_slug", Value: key("$in", q.ProjectSlugs)})
 	}
@@ -839,7 +851,7 @@ func (s *Store) FindSessions(ctx context.Context, q session.SessionQuery) ([]ses
 	if limit <= 0 || limit > maxSessions {
 		limit = maxSessions
 	}
-	projection := key("_id", 0, "session_id", 1, "project_path", 1, "git_origin", 1, "git_branch", 1, "project_slug", 1, "cwd", 1, "model", 1, "live_state", 1, "live_state_at", 1, "live_state_reason", 1,
+	projection := key("_id", 0, "session_id", 1, "project_path", 1, "git_origin", 1, "git_branch", 1, "agent", 1, "project_slug", 1, "cwd", 1, "model", 1, "live_state", 1, "live_state_at", 1, "live_state_reason", 1,
 		"host.hostname", 1, "title", 1, "title_kind", 1, "slug", 1, "permission_mode", 1, "pr_link", 1, "worktree", 1, "entrypoint", 1, "claude_version", 1, "started_at", 1, "last_seen", 1)
 	return s.find(ctx, sessions, filter, projection, key("last_seen", -1), 0, limit)
 }

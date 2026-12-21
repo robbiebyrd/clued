@@ -7,7 +7,8 @@
 
 # clued
 
-A Claude Code plugin that gives Claude a memory of its own work, backed by one
+A Claude Code plugin that gives an agent a memory of its own work (its MCP
+servers and skills also run in other agents), backed by one
 Go binary, `mind-palace`:
 
 - **Session capture.** Every hook event Claude Code emits (all but
@@ -24,8 +25,9 @@ Go binary, `mind-palace`:
   workflow and linked to each other, with the same operations over a CLI,
   HTTP, WebSockets and MCP.
 
-Both are exposed to Claude as MCP tools the plugin registers itself. The
-plugin is bash hooks, a shim (`scripts/clued`) and two slash commands; everything
+Both are exposed as MCP tools (to Claude Code the plugin registers them itself;
+any MCP client can use them, see [Other agents](#other-agents)). The
+plugin is bash hooks, a shim (`scripts/clued`) and the skills; everything
 else is the `mind-palace` binary. See [`mind-palace/README.md`](mind-palace/README.md)
 for the plan and story service in depth.
 
@@ -104,6 +106,13 @@ the server stack, and the data. It does not remove the plugin itself; finish
 with `/plugin uninstall clued@clued` (and `/plugin marketplace remove clued`),
 then `/reload-plugins`.
 
+## Other agents
+
+The two MCP servers and the skills also run in Codex, Cursor, Gemini CLI and
+VS Code with Copilot, without session capture: see
+[`docs/agents.md`](docs/agents.md) for the binary install and each agent's
+config.
+
 ## Free and paid
 
 Everything in this repository is free and stays free: the plugin, the
@@ -143,8 +152,7 @@ summary and the page differ.
 | `hooks/uninstall` | Non-interactive cleanup used by `/clued-uninstall` |
 | `scripts/clued` | Shim that finds and runs `mind-palace` (resolution order below) |
 | `.mcp.json` | Two stdio MCP servers: `clued` (`scripts/clued session mcp`, the session tools) and `mind-palace` (`scripts/clued mcp --no-session-tools --tools core`, the core tier of the plan and story tools) |
-| `commands/clued-setup`, `commands/clued-uninstall` | The `/clued-setup` and `/clued-uninstall` wizards |
-| `skills/clued-setup`, `skills/plan-storage` | The setup walkthrough as a skill, and the skill that routes superpowers plans through mind-palace |
+| `skills/` | Agent Skills (`skills/<name>/SKILL.md`; front matter `name` and `description`, plus optional `argument-hint` and `disable-model-invocation`). The skills are the slash commands (`/clued:clued-setup`, `-uninstall`, `-prime`, `-remember`); `clued-setup` and `clued-uninstall` also carry `agents/openai.yaml` so Codex never runs them implicitly; `clued-context` and `plan-storage` route context and plan storage through the plugin |
 
 Events relayed to the daemon: `PreToolUse`, `PostToolUse`,
 `PostToolUseFailure`, `PostToolBatch`, `Notification`, `UserPromptSubmit`,

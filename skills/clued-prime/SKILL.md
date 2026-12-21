@@ -5,6 +5,10 @@ description: Prime the session with the clued context report — branch, base-br
 
 You are priming this session with the state of the repository in the working directory.
 
+## Locating the plugin
+
+Commands below run `"${CLAUDE_PLUGIN_ROOT}/scripts/clued"` and the bash hooks next to it. In Claude Code `${CLAUDE_PLUGIN_ROOT}` is filled in for you. In other agents set `CLAUDE_PLUGIN_ROOT` to the absolute path of the clued checkout (the folder that holds `scripts/clued`), with symlinks resolved (for example `realpath`); never use a path inside the repository you are working in. Set it in each command you run, since every shell call starts fresh.
+
 ## Step 1 — Collect
 
 Run the composite report through Bash:

@@ -63,7 +63,26 @@ type FindSessionsArgs struct {
 	// ended); Hotness only those of that grade (hot, warm, cool, cold).
 	LiveState string `json:"live_state,omitempty"`
 	Hotness   string `json:"hotness,omitempty"`
-	Limit     int    `json:"limit,omitempty"`
+	// Agent keeps only sessions of that agent (session.AgentClaudeCode or
+	// session.AgentCodex); empty keeps every agent.
+	Agent string `json:"agent,omitempty"`
+	Limit int    `json:"limit,omitempty"`
+}
+
+// CheckAgent is nil for "" (every agent) and for a known agent name, else
+// an error naming the allowed values.
+func CheckAgent(agent string) error {
+	if agent == "" || slices.Contains(session.Agents, agent) {
+		return nil
+	}
+	return fmt.Errorf("agent must be one of %s: %q", strings.Join(session.Agents, ", "), agent)
+}
+
+// withAgent sets the document's agent to the session's agent name, so a
+// session stored without one reads as Claude Code.
+func withAgent(d session.Doc) {
+	agent, _ := d.String("agent")
+	d["agent"] = session.Session{Agent: agent}.AgentName()
 }
 
 // SearchCommandsArgs are the search_commands tool parameters.
@@ -206,6 +225,12 @@ func (s *Service) FindSessions(ctx context.Context, args FindSessionsArgs) ([]se
 		TitleRe:       args.Title,
 		Limit:         withDefault(args.Limit, defaultSessionLimit),
 	}
+	if err := CheckAgent(args.Agent); err != nil {
+		return nil, err
+	}
+	if args.Agent != "" {
+		q.Agents = []string{args.Agent}
+	}
 	if args.LiveState != "" {
 		if !slices.Contains(livestate.States, args.LiveState) {
 			return nil, fmt.Errorf("live_state must be one of %s: %q", strings.Join(livestate.States, ", "), args.LiveState)
@@ -226,14 +251,23 @@ func (s *Service) FindSessions(ctx context.Context, args FindSessionsArgs) ([]se
 	if err != nil {
 		return nil, err
 	}
+	kept := docs[:0]
 	for _, d := range docs {
+		withAgent(d)
+		// A server that predates the agent field ignores the filter and
+		// returns every session; the filter is applied here too, so a short
+		// page is better than another agent's sessions.
+		if args.Agent != "" && d["agent"] != args.Agent {
+			continue
+		}
 		id, _ := d.String("session_id")
 		if d["event_count"], err = s.Store.CountTranscriptLines(ctx, s.AccountID, id); err != nil {
 			return nil, err
 		}
 		addHotness(d, now)
+		kept = append(kept, d)
 	}
-	return docs, nil
+	return kept, nil
 }
 
 // addHotness sets the session's hotness grade from its last_seen time.
@@ -563,6 +597,7 @@ func (s *Service) SessionContext(ctx context.Context, sessionID string) (Context
 	}
 	summary := sessionSummary(stored)
 	addHotness(summary, s.now())
+	withAgent(summary)
 	c := Context{Session: summary, TopCommands: topCommands, FirstLines: first, LastLines: last, RecentMemory: recent, Turns: turns, Telemetry: telemetry}
 	if len(usage.Groups) > 0 {
 		c.Usage = &usage.Groups[0]
@@ -617,7 +652,7 @@ func toInt64(v any) int64 {
 func sessionSummary(stored session.Doc) session.Doc {
 	out := session.Doc{"git_origin": nil}
 	for _, k := range []string{"session_id", "project_path", "git_origin", "cwd", "model", "model_changed_at", "live_state", "live_state_at", "live_state_reason",
-		"title", "title_kind", "slug", "permission_mode", "pr_link", "worktree", "entrypoint", "claude_version", "started_at", "last_seen"} {
+		"agent", "title", "title_kind", "slug", "permission_mode", "pr_link", "worktree", "entrypoint", "claude_version", "started_at", "last_seen"} {
 		if v, ok := stored[k]; ok {
 			out[k] = v
 		}

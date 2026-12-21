@@ -328,9 +328,17 @@ const toolSchemas = `{
     }
   },
   "find_sessions": {
-    "description": "Find previous Claude Code sessions, newest first. Filters match (case-insensitive regex) against project path, cwd, and git origin, or keep one live state (working: mid-turn; waiting: yielded to the user; ended) or hotness (hot: active in the last 30 minutes; warm: the last hour; cool: earlier today, UTC; cold: before that). Each session carries its model, live_state and hotness once known, and the title, slug, permission mode, pull request link, worktree, entrypoint and Claude Code version its transcript's records set. The result is cut to about 4000 tokens (max_tokens): a cut result says \"truncated\": true (a list becomes {\"items\", \"truncated\", \"next\"}), and its next, passed as cursor, continues it.",
+    "description": "Find previously captured agent sessions (Claude Code today; the agent field also names codex), newest first. Filters match (case-insensitive regex) against project path, cwd, and git origin, or keep one live state (working: mid-turn; waiting: yielded to the user; ended) or hotness (hot: active in the last 30 minutes; warm: the last hour; cool: earlier today, UTC; cold: before that). Each session carries its agent (claude-code or codex), model, live_state and hotness once known, and the title, slug, permission mode, pull request link, worktree, entrypoint and Claude Code version its transcript's records set. The result is cut to about 4000 tokens (max_tokens): a cut result says \"truncated\": true (a list becomes {\"items\", \"truncated\", \"next\"}), and its next, passed as cursor, continues it.",
     "inputSchema": {
       "properties": {
+        "agent": {
+          "description": "Only sessions of this agent (default: every agent)",
+          "enum": [
+            "claude-code",
+            "codex"
+          ],
+          "type": "string"
+        },
         "cursor": {
           "description": "The next value of a truncated result, to continue after it (the other arguments must stay the same)",
           "type": "string"
@@ -560,7 +568,7 @@ const toolSchemas = `{
     }
   },
   "get_limits": {
-    "description": "Return the context-window and usage-limit samples the status line captured (LimitsSampled events): the context's used percentage and window size, the five-hour and seven-day limits with their reset times, the model and the cost, newest first, across every session and machine of the account unless scoped. The result is cut to about 4000 tokens (max_tokens): a cut result says \"truncated\": true (a list becomes {\"items\", \"truncated\", \"next\"}), and its next, passed as cursor, continues it.",
+    "description": "Return the context-window and usage-limit samples Claude Code's status line captured (LimitsSampled events): the context's used percentage and window size, the five-hour and seven-day limits with their reset times, the model and the cost, newest first, across every session and machine of the account unless scoped. The result is cut to about 4000 tokens (max_tokens): a cut result says \"truncated\": true (a list becomes {\"items\", \"truncated\", \"next\"}), and its next, passed as cursor, continues it.",
     "inputSchema": {
       "properties": {
         "cursor": {
@@ -1144,6 +1152,41 @@ func TestSearchMemory(t *testing.T) {
 		}
 		if got := text(t, call(t, cs, "search_memory", obj{"session_id": "sess-acct-2"})); got != "[]" {
 			t.Fatalf("foreign session leaked: %s", got)
+		}
+	})
+}
+
+func TestFindSessionsAgent(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		cs := client(t)
+		if err := storeUnderTest.UpsertSession(context.Background(), session.Session{
+			SessionID: "sess-codex", AccountID: account, ProjectPath: "/home/user/cx", Cwd: "/home/user/cx", Agent: session.AgentCodex, LastSeen: t0,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		all := okJSON[[]obj](t, call(t, cs, "find_sessions", obj{}))
+		agents := map[string]any{}
+		for _, s := range all {
+			agents[s["session_id"].(string)] = s["agent"]
+		}
+		if agents["sess-1"] != "claude-code" || agents["sess-codex"] != "codex" {
+			t.Fatalf("agents = %v", agents)
+		}
+		if got := ids(okJSON[[]obj](t, call(t, cs, "find_sessions", obj{"agent": "codex"}))); !reflect.DeepEqual(got, []string{"sess-codex"}) {
+			t.Fatalf("agent codex = %v", got)
+		}
+		for _, s := range okJSON[[]obj](t, call(t, cs, "find_sessions", obj{"agent": "claude-code"})) {
+			if s["agent"] != "claude-code" {
+				t.Fatalf("agent claude-code returned %v", s)
+			}
+		}
+		bad := call(t, cs, "find_sessions", obj{"agent": "cursor"})
+		if msg := text(t, bad); !bad.IsError || !strings.Contains(msg, "claude-code, codex") {
+			t.Fatalf("error = %v %q", bad.IsError, msg)
+		}
+		ctx := okJSON[obj](t, call(t, cs, "get_session_context", obj{"session_id": "sess-codex"}))
+		if ctx["session"].(obj)["agent"] != "codex" {
+			t.Fatalf("context session = %v", ctx["session"])
 		}
 	})
 }

@@ -6,9 +6,13 @@ argument-hint: "[what the next session should know]"
 
 You are writing a handoff note that clued keeps for this project and injects into the next sessions (for seven days) through the prime report's MEMORY section.
 
+## Locating the plugin
+
+Commands below run `"${CLAUDE_PLUGIN_ROOT}/scripts/clued"` and the bash hooks next to it. In Claude Code `${CLAUDE_PLUGIN_ROOT}` is filled in for you. In other agents set `CLAUDE_PLUGIN_ROOT` to the absolute path of the clued checkout (the folder that holds `scripts/clued`), with symlinks resolved (for example `realpath`); never use a path inside the repository you are working in. Set it in each command you run, since every shell call starts fresh.
+
 ## Step 1 — Write the note
 
-When the user gave text with the command ($ARGUMENTS), use it as the note, tidied but not reworded. Otherwise write it yourself from this session, in at most 150 words of Markdown:
+When the user gave text with the request ($ARGUMENTS), use it as the note, tidied but not reworded. Otherwise write it yourself from this session, in at most 150 words of Markdown:
 
 - **Done**: what this session finished, naming files, commands and decisions
 - **In progress**: what is half-done and where it stands
