@@ -3,11 +3,12 @@ id: 0211-sef
 title: Skills as Agent Skills
 purpose: Every clued skill and slash command is usable from any agent that reads Agent Skills.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-21T14:50:33.889Z"
-updated: "2026-12-21T15:20:50.955Z"
+updated: "2026-12-21T15:23:56.255Z"
 started: "2026-12-21T15:01:23.462Z"
+completed: "2026-12-21T15:23:56.255Z"
 tags:
   - skills
   - agents
