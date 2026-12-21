@@ -144,7 +144,7 @@ summary and the page differ.
 | `scripts/clued` | Shim that finds and runs `mind-palace` (resolution order below) |
 | `.mcp.json` | Two stdio MCP servers: `clued` (`scripts/clued session mcp`, the session tools) and `mind-palace` (`scripts/clued mcp --no-session-tools --tools core`, the core tier of the plan and story tools) |
 | `commands/clued-setup`, `commands/clued-uninstall` | The `/clued-setup` and `/clued-uninstall` wizards |
-| `skills/clued-setup`, `skills/plan-storage` | The setup walkthrough as a skill, and the skill that routes superpowers plans through mind-palace |
+| `skills/` | Agent Skills (`skills/<name>/SKILL.md`, `name` and `description` only): `clued-setup`, `clued-uninstall`, `clued-prime` and `clued-remember` carry the procedures the slash commands load; `clued-context` and `plan-storage` route context and plan storage through the plugin |
 
 Events relayed to the daemon: `PreToolUse`, `PostToolUse`,
 `PostToolUseFailure`, `PostToolBatch`, `Notification`, `UserPromptSubmit`,

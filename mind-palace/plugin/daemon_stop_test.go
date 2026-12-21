@@ -316,16 +316,16 @@ func TestSessionStartStopsADaemonWithALongCommandLine(t *testing.T) {
 	}
 }
 
-// step3 is the bash block of /clued-uninstall's Step 3, run as written.
+// step3 is the bash block of the clued-uninstall skill's Step 3, run as written.
 func step3(t *testing.T) string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(repoRoot(t), "commands", "clued-uninstall.md"))
+	data, err := os.ReadFile(filepath.Join(repoRoot(t), "skills", "clued-uninstall", "SKILL.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, rest, ok := strings.Cut(string(data), "## Step 3")
 	if !ok {
-		t.Fatal("no Step 3 in clued-uninstall.md")
+		t.Fatal("no Step 3 in the clued-uninstall skill")
 	}
 	_, rest, ok = strings.Cut(rest, "```bash\n")
 	if !ok {

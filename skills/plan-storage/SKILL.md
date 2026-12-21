@@ -8,7 +8,7 @@ description: Use when writing, saving, linking or reading an implementation plan
 Plans are documents managed by the `mind-palace` MCP server, not loose
 markdown files. The superpowers skills still decide *how* a plan is written;
 this skill only changes where the layout comes from and where the result goes.
-A PreToolUse hook (`scripts/clued hook write-guard`) denies `Write` and `Edit`
+In Claude Code, a PreToolUse hook (`scripts/clued hook write-guard`) denies `Write` and `Edit`
 under `docs/superpowers/plans/`, and in the plans and stories directories
 (`docs/plans` and `docs/stories` by default) it denies creating a file,
 overwriting one, editing front matter, the H1, acceptance criteria or the
@@ -32,9 +32,9 @@ inside a document's body is allowed. Every denial names the MCP tool and
    and never by editing the file; `plan_getTransitions` lists the statuses a
    plan can move to.
 
-## Claude Code plan mode
+## Claude Code plan mode (Claude Code only)
 
-Entering or leaving Claude Code's own plan mode adds a reminder from the
+Other agents have no such mode or reminder; the rule is the same: save the plan with `plan_create`. In Claude Code, entering or leaving Claude Code's own plan mode adds a reminder from the
 same hook: fetch `plan_getTemplate` before drafting, and when the plan is
 approved save it with `plan_create` rather than leaving it in the plan file.
 Then create a story per unit of work with `story_create` and attach it to

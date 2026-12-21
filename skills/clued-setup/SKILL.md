@@ -1,42 +1,34 @@
 ---
 name: clued-setup
-description: First-time setup for the clued plugin. Run this after installing clued to choose where sessions, plans and stories are stored (a local MongoDB, a clued server, or Clued Cloud at clued.cloud; in a Claude Code cloud container only a server or Clued Cloud, linked through the environment's settings), write the config, register the hooks and, with a local MongoDB, start the daemon.
+description: Configure the clued plugin — choose a local MongoDB, a clued server or Clued Cloud (clued.cloud; the only choices in a Claude Code cloud container, linked through the environment's settings), write config, register the hooks, and start the daemon (local mode only)
 ---
 
-# clued Setup
-
 You are helping the user configure the `clued` Claude Code plugin for the first time.
+
+## Locating the plugin
+
+Commands below run `"${CLUED_PLUGIN_ROOT}/scripts/clued"` and the bash hooks next to it. `CLUED_PLUGIN_ROOT` is the folder that holds `scripts/clued`: in Claude Code it is `${CLAUDE_PLUGIN_ROOT}`; in another agent it is the plugin folder two levels above this `SKILL.md`. Export it before running the commands (`export CLUED_PLUGIN_ROOT=<that folder>`), or substitute it.
 
 ## Step 1 — Detect platform
 
 ```bash
 uname -s 2>/dev/null || echo "Windows"
+uname -m
+[ "${CLAUDE_CODE_REMOTE:-}" = "true" ] && echo "cloud container: yes (Claude Code on the web)" || echo "cloud container: no"
+[ -n "${CLUED_SERVER_URL:-}" ] && echo "server from the environment: ${CLUED_SERVER_URL} (token $([ -n "${CLUED_SERVER_TOKEN:-}" ] && echo set || echo "not set"), environment key $([ -n "${CLUED_SERVER_KEY:-}" ] && echo set || echo "not set"))" || echo "server from the environment: none"
 ```
 
 - `Darwin` → macOS
 - `Linux`  → Linux
 - anything else / `Windows` → Windows
-
-Also detect CPU architecture on macOS/Linux — needed for tarball download URLs:
-
-```bash
-uname -m   # arm64 = Apple Silicon; x86_64 = Intel
-```
-
-Then whether this is a Claude Code cloud container, and whether the environment already names a server (the token itself is never printed):
-
-```bash
-[ "${CLAUDE_CODE_REMOTE:-}" = "true" ] && echo "cloud container: yes (Claude Code on the web)" || echo "cloud container: no"
-[ -n "${CLUED_SERVER_URL:-}" ] && echo "server from the environment: ${CLUED_SERVER_URL} (token $([ -n "${CLUED_SERVER_TOKEN:-}" ] && echo set || echo "not set"), environment key $([ -n "${CLUED_SERVER_KEY:-}" ] && echo set || echo "not set"))" || echo "server from the environment: none"
-```
-
-`cloud container: yes` → follow "Cloud container" below instead of Step 2.
+- `cloud container: yes` → a Claude Code cloud container (`CLAUDE_CODE_REMOTE=true`): follow "Cloud container" below instead of Step 2
+- `server from the environment` names what `CLUED_SERVER_URL`, `CLUED_SERVER_TOKEN` and `CLUED_SERVER_KEY` already provide (neither secret is ever printed)
 
 ## Cloud container (Claude Code on the web) — Clued Cloud or a clued server only
 
 When Step 1 reports `cloud container: yes`, this section replaces Step 2: do not ask Step 2's question, and skip Steps 3 and 4. The container is reclaimed when the session ends, so anything clued would keep on it (a MongoDB, a container stack, `config.json` and its token) is lost, and a device login has to be approved again in every new container. Local MongoDB and a clued server in containers on this machine are therefore not offered. clued works here only against a server reached over HTTPS, and it stays linked from one container to the next when the server's URL and token come from the **environment's settings**, which every new container starts with.
 
-**Already linked by the environment.** When Step 1 reports `server from the environment: <URL>` with the token or the environment key `set`, ask nothing: do Step 5 and Step 8 (the plugin root), then the "clued server" parts of Step 9 (`register-hooks`, `session whoami`, `check-setup`). Write no config file, and tell the user it is sticky: every new container in this environment is linked the same way. When the URL is set but neither secret is (or a secret without the URL), name the missing variable and continue below with the same choice.
+**Already linked by the environment.** When Step 1 reports `server from the environment: <URL>` with the token or the environment key `set`, ask nothing: do Step 5, then the "clued server" check (`session whoami`, `check-setup`, `register-hooks`). Write no config file, and tell the user it is sticky: every new container in this environment is linked the same way. When the URL is set but neither secret is (or a secret without the URL), name the missing variable and continue below with the same choice.
 
 **Otherwise ask:**
 
@@ -70,18 +62,19 @@ Wait for the answer. For Clued Cloud, pick the region first ("Clued Cloud region
 
    (`CLUED_SERVER_URL=https://eu.clued.cloud` for the EU region, or the server's URL.)
 
+   Ask the code sync question of Step 6 ("Code sync") here too, with the same plain statement that the source of every repository Claude works in will be uploaded; on yes, add `CLUED_CODE_SYNC=true` to the same variables.
+
    (`CLUED_SERVER_TOKEN=<the token>` instead of the key for a server without the exchange, and `CLUED_SERVER_CA_FILE=<path in the checkout>` for a private CA). **Never ask for the key or a token in the chat** and never write either into a file or a command line here: they belong only in the environment's settings, which every new session of this environment reads at its start. The hooks, the relay and both MCP servers take these variables over `config.json`, so no config file is needed; the exchanged token is cached in `~/.claude/plugins/data/clued/server-token.json` (mode 0600), which goes with the container.
 
-4. **Start a new session** in this environment: the variables are read when a session starts, so this one does not see them yet. In the new session `check-setup` probes the server with `session whoami` and reports nothing when the link works; running `/clued-setup` there again only verifies it ("Already linked by the environment" above).
+4. **Start a new session** in this environment: the variables are read when a session starts, so this one does not see them yet. In the new session `check-setup` probes the server with `session whoami` and reports nothing when the link works; running the clued-setup skill there again only verifies it ("Already linked by the environment" above).
 
    If the user wants this container captured too, before the new session: for Clued Cloud, link it with the device flow of Step 6 ("clued cloud", `session login --server <the region's URL>`), which lasts only as long as this container (the extra linked client it creates can be revoked on the Linked clients page); for a clued server there is nothing to do here, since the key must not be typed into this session.
 
-Then confirm (Step 10): where the data goes, that the link comes from the environment's settings and survives new containers, and that revoking the environment key on the cloud's Linked clients page (or `mind-palace server token revoke <name>` on the server) unlinks them all, the tokens its containers hold included. `session logout` in a container revokes only that container's token (with a plain `CLUED_SERVER_TOKEN` it would revoke the one every future container uses).
-
+Then confirm (Step 9): where the data goes, that the link comes from the environment's settings and survives new containers, and that revoking the environment key on the cloud's Linked clients page (or `mind-palace server token revoke <name>` on the server) unlinks them all, the tokens its containers hold included. `session logout` in a container revokes only that container's token (with a plain `CLUED_SERVER_TOKEN` it would revoke the one every future container uses).
 
 ## Step 2 — Ask where clued stores its data
 
-First question. Present the user with four options. **Local MongoDB is the default.**
+First question. Present the user with three options. **Local MongoDB is the default.**
 
 > "Where should clued keep your sessions, plans and stories?
 >
@@ -115,7 +108,7 @@ Wait for their answer before continuing.
 
 ### clued server in containers on this machine — generate and start the stack
 
-Do this after Step 5 (it needs the binary) and after determining the plugin root as in Step 8.
+Do this after Step 5 (it needs the binary).
 
 **1. Check for conflicts and find the runtime first.** One machine can host this stack next to other
 clued pieces, but not on the same port, and an earlier stack must be recognised
@@ -177,7 +170,7 @@ It installs `~/.clued-server/tls/ca.pem` where this platform keeps trusted roots
 - `notes` names what it could not reach (certutil missing for Chrome and Firefox on Linux: `libnss3-tools` on Debian and Ubuntu, `nss-tools` on Fedora). Firefox on macOS and Windows reads the system roots.
 - A browser that was open before keeps its old view until it restarts.
 
-`server trust --dry-run` lists the commands without running them; `server trust --remove` takes the CA out of the same stores (`/clued-uninstall` does it).
+`server trust --dry-run` lists the commands without running them; `server trust --remove` takes the CA out of the same stores (the clued-uninstall skill does it).
 
 Then continue with Step 6, "clued server", using `server_url`, the token and `ca_file`.
 
@@ -208,43 +201,30 @@ Then continue with Step 6, "clued server", exactly as for the container stack.
 
 #### macOS
 
-**Try Homebrew first.** Important: Homebrew has a hard dependency on the current Xcode
-version and will refuse to install even pre-built bottles if Xcode is outdated.
-Attempt the install and check for errors before proceeding:
+**Try Homebrew first.** Homebrew has a hard dependency on the current Xcode version and
+will refuse to install even pre-built bottles if Xcode is outdated. Attempt the install
+and check for errors before proceeding:
 
 ```bash
 brew tap mongodb/brew 2>&1
 brew install mongodb/brew/mongodb-community 2>&1 | grep -E "Error:|successfully installed|already installed"
 ```
 
-**If Homebrew succeeds:**
+**If Homebrew succeeds:** `brew services start mongodb/brew/mongodb-community`
+Homebrew's `brew services` registers a launchd agent automatically — mongod restarts at login without any additional steps.
 
-```bash
-brew services start mongodb/brew/mongodb-community
-```
-
-Homebrew's `brew services` registers a launchd agent automatically — mongod will
-restart at login without any additional steps.
-
-**If Homebrew fails** (common error: "Your Xcode (X.Y) is too outdated. Please update
-to Xcode Y.Z"), fall back to the **direct binary tarball**. This is a pre-compiled
-binary that requires no compiler or Xcode at all:
+**If Homebrew fails** (common error: "Your Xcode (X.Y) is too outdated"), fall back to the
+**direct binary tarball** — a pre-compiled binary that requires no compiler or Xcode:
 
 ```bash
 ARCH=$(uname -m)   # arm64 or x86_64
 curl -fsSL "https://fastdl.mongodb.org/osx/mongodb-macos-${ARCH}-8.0.10.tgz" -o /tmp/mongodb.tgz
 mkdir -p ~/mongodb && tar -xzf /tmp/mongodb.tgz -C ~/mongodb --strip-components=1
-```
-
-Create the data directory and do an initial start:
-
-```bash
 mkdir -p ~/data/db
 ~/mongodb/bin/mongod --dbpath ~/data/db --port 27017 --fork --logpath ~/data/mongod.log
 ```
 
-**Create a launchd plist** so mongod starts automatically at login and restarts if it
-crashes. Use absolute paths — launchd does not expand `~` or `$HOME`:
+**Create a launchd plist** for auto-start at login. Use absolute paths — launchd does not expand `~`:
 
 ```bash
 HOME_DIR="$HOME"
@@ -253,83 +233,58 @@ cat > ~/Library/LaunchAgents/org.mongodb.mongod.plist << EOF
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key>
-  <string>org.mongodb.mongod</string>
+  <key>Label</key><string>org.mongodb.mongod</string>
   <key>ProgramArguments</key>
   <array>
     <string>${HOME_DIR}/mongodb/bin/mongod</string>
-    <string>--dbpath</string>
-    <string>${HOME_DIR}/data/db</string>
-    <string>--port</string>
-    <string>27017</string>
+    <string>--dbpath</string><string>${HOME_DIR}/data/db</string>
+    <string>--port</string><string>27017</string>
   </array>
-  <key>RunAtLoad</key>
-  <true/>
-  <key>KeepAlive</key>
-  <true/>
-  <key>StandardOutPath</key>
-  <string>${HOME_DIR}/data/mongod.log</string>
-  <key>StandardErrorPath</key>
-  <string>${HOME_DIR}/data/mongod.log</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>${HOME_DIR}/data/mongod.log</string>
+  <key>StandardErrorPath</key><string>${HOME_DIR}/data/mongod.log</string>
 </dict>
 </plist>
 EOF
 launchctl load ~/Library/LaunchAgents/org.mongodb.mongod.plist
 ```
 
-**Verify mongod is up.** `mongosh` is not included in the server tarball, so use
-netcat or the HTTP probe instead:
+**Verify** — `mongosh` is not in the server tarball, use netcat instead:
 
 ```bash
 nc -z 127.0.0.1 27017 && echo "port 27017 open"
-# Alternative: curl returns a human-readable error when hitting the native driver port
-curl -sf http://127.0.0.1:27017 2>&1 | grep -q "native driver port" && echo "up"
 ```
 
-If the port is closed, show the last 20 lines of the log: `tail -20 ~/data/mongod.log`
+If the port is closed: `tail -20 ~/data/mongod.log`
 
 ---
 
 #### Linux
 
-Detect the distro:
-
 ```bash
 grep ^ID= /etc/os-release 2>/dev/null
 ```
 
-- `ubuntu` or `debian`: add the official MongoDB apt repo and `sudo apt-get install -y mongodb-org`
-- `rhel`, `centos`, `fedora`, `amzn`: `sudo yum install -y mongodb-org`
+- `ubuntu`/`debian`: add the official MongoDB apt repo and `sudo apt-get install -y mongodb-org`
+- `rhel`/`centos`/`fedora`/`amzn`: `sudo yum install -y mongodb-org`
 - Other: download the Linux tarball:
-
   ```bash
-  ARCH=$(uname -m)  # x86_64 or aarch64
+  ARCH=$(uname -m)
   curl -fsSL "https://fastdl.mongodb.org/linux/mongodb-linux-${ARCH}-ubuntu2204-8.0.10.tgz" -o /tmp/mongodb.tgz
   mkdir -p ~/mongodb && tar -xzf /tmp/mongodb.tgz -C ~/mongodb --strip-components=1
   mkdir -p ~/data/db
   ~/mongodb/bin/mongod --dbpath ~/data/db --port 27017 --fork --logpath ~/data/mongod.log
   ```
 
-After package install, start and enable the service:
-
-```bash
-sudo systemctl start mongod && sudo systemctl enable mongod
-```
+After package install: `sudo systemctl start mongod && sudo systemctl enable mongod`
 
 ---
 
 #### Windows
 
-Check for winget: `winget --version 2>nul`
-
-If available: `winget install MongoDB.Server`
-
-Otherwise check for Chocolatey: `choco install mongodb`
-
-Otherwise direct the user to the MSI installer from
-`https://www.mongodb.com/try/download/community` — select "Run as a Network
-Service" during install, which registers mongod as a Windows service that
-starts automatically.
+Try in order: `winget install MongoDB.Server` → `choco install mongodb` → MSI from
+`https://www.mongodb.com/try/download/community` (select "Run as a Network Service").
 
 After install: `net start MongoDB`
 
@@ -341,70 +296,44 @@ After install: `net start MongoDB`
 
 ### Option B: Docker
 
-Check Docker is running:
-
 ```bash
 docker info 2>&1 | head -1
 ```
 
-If Docker is not running, ask the user to start Docker Desktop and confirm before
-continuing.
-
-Determine the plugin root (same logic as Step 8 — run this now if doing Docker setup):
-
-```bash
-CLUED_PLUGIN_ROOT=$(jq -r '
-  .extraKnownMarketplaces | to_entries[]
-  | select(.value.source.source == "directory")
-  | select(.value.source.path | test("clued"))
-  | .value.source.path
-' ~/.claude/settings.json 2>/dev/null | head -1)
-CLUED_PLUGIN_ROOT="${CLUED_PLUGIN_ROOT:-$(ls -dt ~/.claude/plugins/cache/*/clued/*/ 2>/dev/null | head -1)}"
-```
-
-Start MongoDB using the included compose file:
+If Docker is not running, ask the user to start Docker Desktop first.
 
 ```bash
 docker compose -f "${CLUED_PLUGIN_ROOT}/docker-compose.transcripts.yml" up -d
 ```
 
-**Docker default port: `27018`** (avoids clashing with a local mongod on 27017).
+**Docker default port: `27018`**
 
 The compose file publishes that port on every interface with no authentication. If this machine is reachable from an untrusted network, tell the user to change the mapping in `docker-compose.transcripts.yml` to `127.0.0.1:27018:27017` (or enable authentication) before continuing.
-
-Verify: `docker compose -f "${CLUED_PLUGIN_ROOT}/docker-compose.transcripts.yml" ps`
 
 ---
 
 ### Option C: Remote
 
-Ask the user for their full MongoDB connection string. Examples:
-
-- MongoDB Atlas: `mongodb+srv://user:password@cluster.mongodb.net/`
-- Self-hosted with auth: `mongodb://user:password@host:27017/`
-- Plain remote: `mongodb://host:27017/`
-
-No installation or service steps needed — skip straight to Step 4.
+Ask the user for their full connection string (e.g. `mongodb+srv://...` for Atlas,
+`mongodb://user:pass@host:27017/` for self-hosted). Skip straight to Step 4.
 
 ---
 
 ## Step 4 — Gather clued config (local MongoDB only)
 
-| Setting | Default (binary) | Default (Docker) | Remote |
-|---------|-----------------|-----------------|--------|
+| Setting | Binary default | Docker default | Remote |
+|---------|---------------|----------------|--------|
 | MongoDB URL | `mongodb://localhost:27017` | `mongodb://localhost:27018` | *(user-provided)* |
 | Database name | `claude_sessions` | `claude_sessions` | `claude_sessions` |
-
-Accept defaults unless the user overrides. For remote, the URL is required.
 
 ## Step 5 — Check the mind-palace binary
 
 clued runs a single Go binary, `mind-palace`, for the daemon, backfill and MCP servers (in server mode: for the hook relay, backfill and MCP servers). Every release publishes it pre-built for macOS (Intel and Apple Silicon), Linux (amd64, arm64 and 32-bit arm) and Windows (amd64 and arm64), so no Go toolchain is needed. The `scripts/clued` shim downloads the asset for this machine from the release the plugin pins (the `version` in `.claude-plugin/plugin.json`) on first use into `~/.claude/plugins/data/clued/bin/releases/v<version>/` and checks it against the release's `SHA256SUMS`; it needs `curl` or `wget` and `sha256sum` or `shasum`.
 
-Confirm the shim can find a binary (`${CLAUDE_PLUGIN_ROOT}` is the plugin root; see Step 8 if it is not set):
+Confirm the shim can find a binary (`${CLUED_PLUGIN_ROOT}` is the plugin root; see Step 8 if it is not set):
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/scripts/clued" --locate
+"${CLUED_PLUGIN_ROOT}/scripts/clued" --locate
 ```
 
 It prints the path of the binary that will run and exits 0 (the first run downloads, so give it a moment). Nothing more to do when it succeeds.
@@ -417,10 +346,10 @@ go install github.com/robbiebyrd/clued/mind-palace/cmd/mind-palace@latest
 
 Make sure `$(go env GOPATH)/bin` is on the PATH that Claude Code inherits.
 
-Otherwise copy the release asset for this machine (from another machine, or a browser) into the plugin data directory. The release is `v<version>` for the `version` in `${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json`; `uname -s` gives `darwin` or `linux` once lowercased; `x86_64` maps to `amd64`, `aarch64` to `arm64`, `armv7l` to `arm`:
+Otherwise copy the release asset for this machine (from another machine, or a browser) into the plugin data directory. The release is `v<version>` for the `version` in `${CLUED_PLUGIN_ROOT}/.claude-plugin/plugin.json`; `uname -s` gives `darwin` or `linux` once lowercased; `x86_64` maps to `amd64`, `aarch64` to `arm64`, `armv7l` to `arm`:
 
 ```bash
-VERSION=$(jq -r .version "${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json")
+VERSION=$(jq -r .version "${CLUED_PLUGIN_ROOT}/.claude-plugin/plugin.json")
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
 case "$(uname -m)" in x86_64) ARCH=amd64 ;; aarch64|arm64) ARCH=arm64 ;; armv7l) ARCH=arm ;; esac
 mkdir -p ~/.claude/plugins/data/clued/bin
@@ -449,16 +378,6 @@ cat > ~/.claude/plugins/data/clued/config.json << 'EOF'
 }
 EOF
 ```
-
-**For plugin developers only** — if this machine is the clued development repo, also add `devRepoPath` so `scripts/clued` builds `mind-palace` from that checkout and session-start restarts the daemon when the build changed:
-
-```bash
-jq '.devRepoPath = "/path/to/clued"' \
-  ~/.claude/plugins/data/clued/config.json > /tmp/clued.tmp && \
-  mv /tmp/clued.tmp ~/.claude/plugins/data/clued/config.json
-```
-
-Replace `/path/to/clued` with the actual repo path. Skip this for normal installations.
 
 ### clued server
 
@@ -549,7 +468,7 @@ Later, `session logout` revokes this machine's token on the cloud and takes the 
 
 ### Memory — choose the engine (every mode)
 
-clued keeps its own memory of the work (see `docs/memory.md`): a note of each session when it ends, rolled up into a day, the last seven days and a monthly archive, plus the notes, handoffs (`/clued-remember`) and pinned note you write; the prime report injects a bundle of it within `memory.budgetTokens` (1500 by default). Ask the user which engine writes the notes, with AskUserQuestion:
+clued keeps its own memory of the work (see `docs/memory.md`): a note of each session when it ends, rolled up into a day, the last seven days and a monthly archive, plus the notes, handoffs (the clued-remember skill) and pinned note you write; the prime report injects a bundle of it within `memory.budgetTokens` (1500 by default). Ask the user which engine writes the notes, with AskUserQuestion:
 
 - **extract** (default, free): a deterministic note built from what the session did (its first request, commits, the files it edited, unresolved errors, its last reply). No model runs and nothing leaves the machine.
 - **claude**: your own `claude -p` on your Claude Code subscription, model `haiku`, at most `memory.maxRunsPerDay` (20) runs a day; past the cap, or when a run fails, the free engine takes over. The run is never captured as a session (`CLUED_NO_CAPTURE=1`).
@@ -568,78 +487,50 @@ TMP=$(mktemp) && jq --arg engine "<extract|claude|hosted|off>" --argjson exclude
 
 In a Claude Code cloud container (no config file) the engine is the environment variable `CLUED_MEMORY_ENGINE` in the environment's settings, next to `CLUED_SERVER_URL`. `mind-palace session memory status` shows the engine, the records per layer, the runs used today and what the notes cost this month.
 
+### Code sync — ask (clued server and clued cloud only)
+
+Skip this for local MongoDB: code sync runs only in remote mode. In both server modes (and in a cloud container) ask, with AskUserQuestion, and **say plainly what leaves the machine** — do not soften it:
+
+> "clued can also upload your code to the server, for a code graph built there. **If you turn this on, the source of every git repository Claude works in on this machine will be uploaded to <the server URL or Clued Cloud>** and kept up to date as files change: every file git tracks or would track (`.gitignore` is respected), with paths, branches and commit ids. Secret files (`.env*`, `*.pem`, `*.key`, SSH keys, `.npmrc`, `.netrc`, `credentials*.json`, …) are never sent, binaries and files over 1 MiB go as name and size only, and the redaction rules mask keys and tokens in the content first. The server offers no way to read the code back yet. Any repository can opt out with `codeSync: false` in its `mind-palace.config.yaml`. Turn on code sync? (yes / no — no is the default)"
+
+On **no** (or no answer), write nothing: code sync stays off. On **yes**, ask whether any directories should stay out (globs relative to each repository's root, such as `["vendor", "*.gen.go", "web/dist"]`; empty by default), then set the keys, keeping every other key and the mode `0600`:
+
+```bash
+CFG=~/.claude/plugins/data/clued/config.json
+TMP=$(mktemp) && jq --argjson exclude '<["vendor"] or []>' \
+  '.codeSync = true | .codeSyncExclude = $exclude' "$CFG" > "$TMP" && chmod 600 "$TMP" && mv "$TMP" "$CFG"
+```
+
+The content is redacted only while `redactAtCapture` is on (the config above writes it); code sync is off whenever `captureContent` is `false`. In a Claude Code cloud container (no config file) the switch is the environment variable `CLUED_CODE_SYNC=true` in the environment's settings, next to `CLUED_SERVER_URL`; it applies to new sessions. A clued cloud may also set `codeSync` for the account; `session config-pull` writes it at each session start.
+
+Nothing is sent until the next hook event. For a large repository the user may run the first import once, with no time limit, from inside it, after Step 8 has checked the server:
+
+```bash
+"${CLUED_PLUGIN_ROOT}/scripts/clued" session code-sync --dry-run   # what would be sent
+"${CLUED_PLUGIN_ROOT}/scripts/clued" session code-sync --full      # send it
+```
+
+A result with `"skipped": "repository opted out (codeSync: false)"`, `"… (directory-name slug)"` (no git origin) or `"not in a git repository"` is expected for such a directory; `"backed_off": "unsupported"` means the server has no code store (`server run --code-store off`) and the client stays quiet for 24 hours.
+
 ## Step 7 — MCP servers (no action needed)
 
-The plugin ships a `.mcp.json` that tells Claude Code to run two stdio servers:
+The plugin ships its own `.mcp.json`, so Claude Code launches both MCP servers
+itself over stdio: `clued` (`${CLUED_PLUGIN_ROOT}/scripts/clued session mcp`, the
+session tools) and `mind-palace` (`${CLUED_PLUGIN_ROOT}/scripts/clued mcp
+--no-session-tools`, the plan and story tools) — no settings edit is required.
+Their tools appear in the next fresh session. In server mode both talk to the
+server: the session tools read from it directly and the plan and story tools
+keep the files in the repository and mirror every write to it.
 
-```
-${CLAUDE_PLUGIN_ROOT}/scripts/clued session mcp              # clued: the session tools
-${CLAUDE_PLUGIN_ROOT}/scripts/clued mcp --no-session-tools   # mind-palace: the plan and story tools
-```
-
-Claude Code reads this at startup and spawns both as stdio child processes —
-no settings edit is required. **MCP tools appear in the next fresh
-session** (a new Claude Code window or `exit` + reopen); `/reload-plugins` alone
-is not sufficient. In server mode both talk to the server: the session tools
-read from it directly and the plan and story tools keep the files in the
-repository and mirror every write to it.
-
-If an older setup left a `mcpServers.clued` SSE entry in `~/.claude/settings.json`,
-remove it to avoid a conflicting stale connection:
+Claude Code does not read `mcpServers` from `~/.claude/settings.json`. If an older
+setup left a `mcpServers.clued` entry there, remove it:
 
 ```bash
 jq 'del(.mcpServers.clued) | if .mcpServers == {} then del(.mcpServers) else . end' \
   ~/.claude/settings.json > ~/.claude/settings.json.tmp && mv ~/.claude/settings.json.tmp ~/.claude/settings.json
 ```
 
-## Step 8 — Determine plugin root
-
-For a directory-sourced installation, read the plugin root from `~/.claude/settings.json`:
-
-```bash
-CLUED_PLUGIN_ROOT=$(jq -r '
-  .extraKnownMarketplaces
-  | to_entries[]
-  | select(.value.source.source == "directory")
-  | select(.value.source.path | test("clued"))
-  | .value.source.path
-' ~/.claude/settings.json 2>/dev/null | head -1)
-```
-
-If that returns empty (e.g. installed from a marketplace, not a directory), find the
-most recently modified cache entry instead:
-
-```bash
-CLUED_PLUGIN_ROOT=$(ls -dt ~/.claude/plugins/cache/*/clued/*/ 2>/dev/null | head -1)
-```
-
-Confirm the path looks right before continuing.
-
-## Step 9 — Register hooks, then start the daemon (local MongoDB) or check the server (clued server)
-
-Run `register-hooks` now rather than at the next session start: it writes the hook
-launcher and removes any clued hook an older version mirrored into
-`~/.claude/settings.json` (the plugin's `hooks/hooks.json` registers every hook).
-This is the same in both modes:
-
-```bash
-bash "${CLUED_PLUGIN_ROOT}/hooks/register-hooks"
-```
-
-Then offer the status line, once:
-
-> "Should clued also run Claude Code's status line? It prints your current status line unchanged (or `ctx 37% of 1M · 5h 12% · 7d 40%` when there is none) and records the context window's fill and, on a Pro or Max plan, the five-hour and seven-day usage limits as `LimitsSampled` events you can query with `get_limits`. (yes/no)"
-
-On yes, set `statusLine` in the config file and register again, which keeps the
-status line command configured today to run after each sample:
-
-```bash
-jq '.statusLine = true' "${HOME}/.claude/plugins/data/clued/config.json" > "${HOME}/.claude/plugins/data/clued/config.json.tmp" && mv "${HOME}/.claude/plugins/data/clued/config.json.tmp" "${HOME}/.claude/plugins/data/clued/config.json" && chmod 600 "${HOME}/.claude/plugins/data/clued/config.json"
-bash "${CLUED_PLUGIN_ROOT}/hooks/register-hooks"
-```
-
-The status line takes effect on the next Claude Code start. Setting `statusLine`
-back to `false` and registering again puts the previous command back.
+## Step 8 — Start the daemon (local MongoDB) or check the server (clued server)
 
 ### Local MongoDB — start the daemon
 
@@ -655,16 +546,9 @@ curl -sf --unix-socket ~/.claude/plugins/data/clued/daemon.sock http://daemon/he
 
 The daemon takes hook events on its Unix socket in the owner-only config folder (`~/.claude/plugins/data/clued/daemon.sock`; it makes that folder `0700`, and the socket is `0600`), never on its port 8085, so no other user of the machine can receive them while it is down. To see the socket and the port's state, run `"${CLUED_PLUGIN_ROOT}/scripts/clued" context daemon-status`: `healthy (socket <path>; port 8085)` is all well; `… port 8085 unavailable, held by another process …` means capture works but the editors' live events are off until that process lets the port go (find it with `lsof -iTCP:8085 -sTCP:LISTEN`); `not running (socket <path>)` means the daemon is down. The line ends with `; OTLP https://127.0.0.1:8087` when the telemetry receiver runs, `; OTLP port 8087 unavailable …` when another process holds that port (the telemetry is off; that process cannot read it; `lsof -iTCP:8087 -sTCP:LISTEN`), or `; OTLP off …` when its certificate could not be made (the daemon log `~/.claude/plugins/data/clued/daemon.log` says why: a symlink or another user's file under `otlp-tls/`; show it to the user before removing anything). On Windows there is no socket: check `curl -sf http://127.0.0.1:8085/health` instead.
 
-If the health check fails, run the daemon briefly in the foreground to see the error:
+If the health check fails: `timeout 3 "${CLUED_PLUGIN_ROOT}/scripts/clued" session daemon 2>&1 || true`
 
-```bash
-timeout 3 "${CLUED_PLUGIN_ROOT}/scripts/clued" session daemon 2>&1 || true
-```
-
-Most common failure cause: MongoDB isn't reachable at the configured URL. Confirm
-the port is open with `nc -z <host> <port>` before retrying.
-
-When the error says the socket path is too long (a very long home directory), set `socketPath` in `config.json` to an absolute path (or `~/…`) in a folder of its own that only the user can open, such as `~/.clued/daemon.sock` (`mkdir -m 700 ~/.clued`), keeping every other key and the mode `0600`, and start the daemon again. When it says the socket folder lets other users in, the folder of a custom `socketPath` (or of a `--config` file) is wider than `0700`: the daemon never changes it; ask the user to `chmod 700` it or to remove `socketPath`. When it says `daemon lock: …` (operation not supported), the home folder is on a network file system without `flock`: set `socketPath` to a path in a `0700` folder on a local disk (on Linux, `/run/user/<uid>/clued/daemon.sock`) and an absolute `CLUED_WAL_PATH` in Claude Code's environment to a folder of the user's on a local disk (not `/run/user/<uid>`, cleared at logout). When it says the socket path is a symlink, not a socket or another user's, show the path to the user and ask before removing anything. `clued daemon already running (…)` means a daemon of this user's already holds the lock next to the socket or the WAL (a daemon started while an old one stops waits up to 15 seconds for it first); the message names its pid and socket, and `daemon.pid` next to the lock holds them. Stop a daemon only by that pid after checking `ps -o args= -p <pid>` ends in `mind-palace session daemon`, never with `pkill`. When it says the WAL path is not absolute or its folder lets every user write, fix `CLUED_WAL_PATH`.
+Most common failure: MongoDB not reachable. Confirm with `nc -z <host> <port>`. When the error says the socket path is too long (a very long home directory), set `socketPath` in `config.json` to an absolute path (or `~/…`) in a folder of its own that only the user can open, such as `~/.clued/daemon.sock` (`mkdir -m 700 ~/.clued`), keeping every other key and the mode `0600`, and start the daemon again. When it says the socket folder lets other users in, the folder of a custom `socketPath` (or of a `--config` file) is wider than `0700`: the daemon never changes it; ask the user to `chmod 700` it or to remove `socketPath`. When it says `daemon lock: …` (operation not supported), the home folder is on a network file system without `flock`: set `socketPath` to a path in a `0700` folder on a local disk (on Linux, `/run/user/<uid>/clued/daemon.sock`) and an absolute `CLUED_WAL_PATH` in Claude Code's environment to a folder of the user's on a local disk (not `/run/user/<uid>`, cleared at logout). When it says the socket path is a symlink, not a socket or another user's, show the path to the user and ask before removing anything. `clued daemon already running (…)` means a daemon of this user's already holds the lock next to the socket or the WAL (a daemon started while an old one stops waits up to 15 seconds for it first); the message names its pid and socket, and `daemon.pid` next to the lock holds them. Stop a daemon only by that pid after checking `ps -o args= -p <pid>` ends in `mind-palace session daemon`, never with `pkill`. When it says the WAL path is not absolute or its folder lets every user write, fix `CLUED_WAL_PATH`.
 
 ### Local MongoDB — Claude Code's telemetry (ask)
 
@@ -677,11 +561,11 @@ Claude Code can export its own OpenTelemetry events (each API request with its m
   ```
 
   It makes the daemon's certificate (a CA of the user's under `~/.claude/plugins/data/clued/otlp-tls/`, key `0600`, reused across restarts and renewed before it expires) and writes into the `env` block of `~/.claude/settings.json`: `CLAUDE_CODE_ENABLE_TELEMETRY=1`, `OTEL_LOGS_EXPORTER=otlp`, `OTEL_EXPORTER_OTLP_PROTOCOL=http/json`, `OTEL_EXPORTER_OTLP_ENDPOINT=https://127.0.0.1:8087` (`otlpPort`) and the CA's path as `OTEL_EXPORTER_OTLP_CERTIFICATE`. Then it puts the CA in the system's trust store (`scripts/clued session otlp-trust`: the macOS login keychain, the Linux system store, the Windows user Root store), because that is where Claude Code's exporter looks for it: `NODE_EXTRA_CA_CERTS` in `settings.json` is not read for the export. Tell the user why it is HTTPS: Claude Code cannot use the daemon's socket, so the export goes over TCP, and with the daemon down another user of the machine could bind the port; the CA's key stays in the owner-only folder and the CA is name-constrained to `localhost`, `127.0.0.1` and `::1`, so it vouches for nothing else, and a process squatting the port fails the TLS handshake and is sent nothing. macOS may show a password dialog for the keychain: tell the user to approve it. When it prints commands that need root (the Linux system store without passwordless `sudo`), show them and ask the user to run them in their own terminal, or in this prompt prefixed with `!`; check-setup reports at each session start until the CA is trusted. Until then the export fails its handshake (nothing is sent). A user who trusts the CA another way sets `CLUED_OTLP_TRUST=off`. When `OTEL_EXPORTER_OTLP_ENDPOINT` already names a collector of the user's own, it is left alone and only the logs go to the daemon (`OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`); when `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` names one of the user's own, `--on` exits 1 without changing anything: tell the user and leave it. New sessions pick the settings up.
-- **No**: `bash "${CLAUDE_PLUGIN_ROOT}/hooks/otlp-settings" --off` removes telemetry settings an earlier setup wrote, puts back the values it replaced (nothing else) and takes the CA out of the system's trust store.
+- **No**: `bash "${CLUED_PLUGIN_ROOT}/hooks/otlp-settings" --off` removes telemetry settings an earlier setup wrote, puts back the values it replaced (nothing else) and takes the CA out of the system's trust store.
 
 An older setting `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:8085` in `~/.claude/settings.json` is moved to HTTPS at every session start; the daemon's plain port refuses it. One set in the shell or a project's settings is not edited: if `env | grep OTEL_EXPORTER_OTLP` shows `http://127.0.0.1:8085`, tell the user to remove it there, since it reaches whoever holds port 8085 while the daemon is down.
 
-### clued server — check the server
+### clued server — check the server and register the hooks
 
 Nothing is started: no daemon, no MongoDB. Every hook runs `scripts/clued hook relay`,
 which sends its event and the transcript delta to the server and exits. Ask the
@@ -717,22 +601,43 @@ are captured regardless, but plans and stories stay local here until the server
 operator runs `mind-palace server token grant <token name> --project <slug>` (both
 names are in the message).
 
-## Step 10 — Confirm to user
+Finally run `register-hooks` now rather than at the next session start: it writes
+the hook launcher and removes any clued hook an older version mirrored into
+`~/.claude/settings.json` (the plugin's `hooks/hooks.json` registers every hook):
 
-Tell the user:
+```bash
+bash "${CLUED_PLUGIN_ROOT}/hooks/register-hooks"
+```
+
+Then offer the status line, once:
+
+> "Should clued also run Claude Code's status line? It prints your current status line unchanged (or `ctx 37% of 1M · 5h 12% · 7d 40%` when there is none) and records the context window's fill and, on a Pro or Max plan, the five-hour and seven-day usage limits as `LimitsSampled` events you can query with `get_limits`. (yes/no)"
+
+On yes, set `statusLine` in the config file and register again, which keeps the
+status line command configured today to run after each sample:
+
+```bash
+jq '.statusLine = true' "${HOME}/.claude/plugins/data/clued/config.json" > "${HOME}/.claude/plugins/data/clued/config.json.tmp" && mv "${HOME}/.claude/plugins/data/clued/config.json.tmp" "${HOME}/.claude/plugins/data/clued/config.json" && chmod 600 "${HOME}/.claude/plugins/data/clued/config.json"
+bash "${CLUED_PLUGIN_ROOT}/hooks/register-hooks"
+```
+
+The status line takes effect on the next Claude Code start. Setting `statusLine`
+back to `false` and registering again puts the previous command back.
+
+## Step 9 — Confirm to user
 
 - Where the data goes: the MongoDB option and URL, the clued server URL and the token name and projects `session whoami` reported, or the clued cloud URL and the account `session login` linked (its web app manages linked machines and client settings)
 - Config written to `~/.claude/plugins/data/clued/config.json` (mode `0600` in server mode, it holds the token)
 - mind-palace binary location as printed by `scripts/clued --locate` (the downloaded release under `~/.claude/plugins/data/clued/bin/releases/`, on PATH, or `~/.claude/plugins/data/clued/bin/mind-palace`)
-- MCP servers: `clued` (session tools) and `mind-palace` (plan and story tools), provided by the plugin's `.mcp.json` (stdio) — Claude Code spawns them automatically; tools appear in the **next fresh session** (not just `/reload-plugins`)
-- Hooks registered once, by the plugin's `hooks/hooks.json` (Claude Code loads it from the installed plugin; `scripts/verify-prime.sh` checks the prime report arrives) — no settings edit needed: `register-hooks` keeps only the status line in `~/.claude/settings.json` and removes the mirror older clued versions wrote there, since a hook registered in both places runs twice ([anthropics/claude-code#16538](https://github.com/anthropics/claude-code/issues/16538) was why the mirror existed). `register-hooks --settings` mirrors them into settings through the launcher `~/.claude/plugins/data/clued/bin/clued-hook` only where the plugin's hooks are not loaded. Five of them run the binary directly: `scripts/clued hook write-guard` on PreToolUse (plans and stories change only through mind-palace), `scripts/clued hook peer-guard` on PreToolUse for file edits (a warning when another live agent edited the same file in the last 30 minutes), `scripts/clued hook stop-guard` on Stop, `scripts/clued hook prime` on SessionStart (the prime report) and `scripts/clued hook status-review` on SessionStart and (every 30 minutes) UserPromptSubmit; in server mode `hooks/event-relay` runs `scripts/clued hook relay` for every other event
-- Local MongoDB: daemon status: the line `scripts/clued context daemon-status` printed (`healthy (socket <path>; port 8085; OTLP https://127.0.0.1:8087)`, a port unavailable, or not running) / failed (show error output)
-- Local MongoDB: Claude Code's telemetry on or off as chosen; when on, it goes to `https://127.0.0.1:8087`, whose CA (`~/.claude/plugins/data/clued/otlp-tls/ca.pem`) is in the system's trust store or awaits the root commands shown (new sessions), and `/clued-uninstall` removes the settings, the trust and the certificate
+- MCP servers (`clued` session tools, `mind-palace` plan and story tools) provided by the plugin's `.mcp.json` over stdio — start a new session to load them
+- Local MongoDB: daemon status: the line `scripts/clued context daemon-status` printed (`healthy (socket <path>; port 8085; OTLP https://127.0.0.1:8087)`, a port unavailable, or not running) / failed with error
+- Local MongoDB: Claude Code's telemetry on or off as chosen; when on, it goes to `https://127.0.0.1:8087`, whose CA (`~/.claude/plugins/data/clued/otlp-tls/ca.pem`) is in the system's trust store or awaits the root commands shown (new sessions), and the clued-uninstall skill removes the settings, the trust and the certificate
 - clued server: nothing runs on this machine between hooks; each hook relays to the server, failures are logged to `~/.claude/plugins/data/clued/relay.log` and buffered in the WAL until the server answers; if the project was not covered, the `server token grant` command the operator must run
-- clued server in containers: the stack lives in `~/.clued-server` (`stack.json` names the runtime; the compose file or `up.sh` and `down.sh`; `tokens.json`; `tls/`); with Docker it restarts with Docker, with Apple Containers the launchd agent `com.robbiebyrd.clued-server` starts it at login; it stops with the result's `down` command (`docker compose -f ~/.clued-server/docker-compose.yml down`, or `bash ~/.clued-server/down.sh`) or `/clued-uninstall`. Another machine connects with `https://<this host's name>:8443` (add the name with `server init --host <name> --force` if it was not covered), a copy of `~/.clued-server/tls/ca.pem` as its `serverCaFile`, and its own token from `scripts/clued server token create --tokens ~/.clued-server/tokens.json --name <machine> --project '*'`
+- clued server in containers: the stack lives in `~/.clued-server` (`stack.json` names the runtime; the compose file or `up.sh` and `down.sh`; `tokens.json`; `tls/`); with Docker it restarts with Docker, with Apple Containers the launchd agent `com.robbiebyrd.clued-server` starts it at login; it stops with the result's `down` command (`docker compose -f ~/.clued-server/docker-compose.yml down`, or `bash ~/.clued-server/down.sh`) or the clued-uninstall skill. Another machine connects with `https://<this host's name>:8443` (add the name with `server init --host <name> --force` if it was not covered), a copy of `~/.clued-server/tls/ca.pem` as its `serverCaFile`, and its own token from `scripts/clued server token create --tokens ~/.clued-server/tokens.json --name <machine> --project '*'`
 - In both server modes plans and stories keep their Markdown files under `docs/plans` and `docs/stories` in each repository (the primary store) and every write is also sent to the server; `mind-palace sync --from file --to clued-server` catches the server up after an outage
-- On macOS tarball install: launchd plist written to `~/Library/LaunchAgents/org.mongodb.mongod.plist` — mongod restarts automatically at login with `KeepAlive: true`
-- Ask the user to run `/reload-plugins` then **start a new session** for all changes (hooks + MCP tools) to take effect
-- Native memory with the chosen engine (`memory.engine`): a note of each session at SessionEnd, a checkpoint at PreCompact, day, recent and monthly archive roll-ups, injected as the prime report's MEMORY section; `/clued-remember` writes a handoff for the next session, `search_memory` searches it all (with the records claude-remember wrote before, which stay searchable). If an older clued installed a listener into claude-remember, `session-start` removed it once; clued writes nothing into claude-remember
+- macOS tarball: launchd plist at `~/Library/LaunchAgents/org.mongodb.mongod.plist` auto-restarts mongod at login
+- Hooks registered once, by the plugin's `hooks/hooks.json` (Claude Code loads it from the installed plugin; `scripts/verify-prime.sh` checks the prime report arrives) — no settings edit needed: `register-hooks` keeps only the status line in `~/.claude/settings.json` and removes the mirror older clued versions wrote there, since a hook registered in both places runs twice ([anthropics/claude-code#16538](https://github.com/anthropics/claude-code/issues/16538) was why the mirror existed). `register-hooks --settings` mirrors them into settings through the launcher `~/.claude/plugins/data/clued/bin/clued-hook` only where the plugin's hooks are not loaded. Five of them run the binary directly: `scripts/clued hook write-guard` on PreToolUse (plans and stories change only through mind-palace), `scripts/clued hook peer-guard` on PreToolUse for file edits (a warning when another live agent edited the same file in the last 30 minutes), `scripts/clued hook stop-guard` on Stop, `scripts/clued hook prime` on SessionStart (the prime report) and `scripts/clued hook status-review` on SessionStart and (every 30 minutes) UserPromptSubmit; in server mode `hooks/event-relay` runs `scripts/clued hook relay` for every other event
+- Native memory with the chosen engine (`memory.engine`): a note of each session at SessionEnd, a checkpoint at PreCompact, day, recent and monthly archive roll-ups, injected as the prime report's MEMORY section; the clued-remember skill writes a handoff for the next session, `search_memory` searches it all (with the records claude-remember wrote before, which stay searchable). If an older clued installed a listener into claude-remember, `session-start` removed it once; clued writes nothing into claude-remember
+- Code sync (server modes): on or off as chosen. When on, say again that the source of every git repository Claude works in on this machine is uploaded to the server (minus the deny list of secret files, `excludePaths` and `codeSyncExclude`, redacted, binaries and large files as name and size only), that `codeSync: false` in a repository's `mind-palace.config.yaml` keeps that repository out, that `scripts/clued session code-sync status` shows what was synced, and that removing `codeSync` from `config.json` (or `CLUED_CODE_SYNC`) turns it off
 - Capture-time redaction is on (`"redactAtCapture": true`): API keys, AWS access key ids, JWTs, GitHub and Slack tokens, PEM private keys and `<private>…</private>` spans are masked before anything is written to MongoDB or sent to the server. Add regular expressions to `redactPatterns` to mask more (e-mail addresses, internal host names), and globs to `excludePaths` (`["~/work/client-*"]`) to keep whole directories out; `mind-palace session forget --session <id>` (or `--project <re>`, `--before <day>`) deletes what was captured, and `retentionDays` lets MongoDB expire it.
 - To enable the privacy-redact enricher (off by default): add `"privacy-redact"` to `enabledEnrichers` in `config.json` and restart the daemon (local MongoDB; in server mode enrichers run on the server and are configured there). It stores a masked copy of each transcript line (`sk-` API keys, e-mail addresses, AWS access key ids, JWTs) under `enrichments.privacy-redact`, and of each memory record (native records are redacted before they are stored anyway; claude-remember records captured before native memory) under `enrichments.privacy-redact-memory`; the raw text is still stored. `disabledEnrichers` only switches enrichers off.

@@ -1,0 +1,78 @@
+package plugin_test
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// The plugin's skills follow the open Agent Skills layout (a folder with a
+// SKILL.md whose front matter holds exactly name and description), so any
+// agent that reads the standard can use them, and each slash command has a
+// skill of the same name that carries the procedure.
+
+var frontMatterKey = regexp.MustCompile(`^([A-Za-z_-]+):`)
+
+// frontMatter returns the top-level keys and their raw values of a Markdown
+// file's YAML front matter.
+func frontMatter(t *testing.T, path string) map[string]string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(b), "\n")
+	if len(lines) == 0 || lines[0] != "---" {
+		t.Fatalf("%s: no front matter", path)
+	}
+	fm := map[string]string{}
+	for _, l := range lines[1:] {
+		if l == "---" {
+			return fm
+		}
+		if m := frontMatterKey.FindStringSubmatch(l); m != nil {
+			fm[m[1]] = strings.TrimSpace(strings.TrimPrefix(l, m[1]+":"))
+		}
+	}
+	t.Fatalf("%s: front matter not closed", path)
+	return nil
+}
+
+func TestSkillsAreAgentSkills(t *testing.T) {
+	root := repoRoot(t)
+	entries, err := os.ReadDir(filepath.Join(root, "skills"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	have := map[string]bool{}
+	for _, e := range entries {
+		if !e.IsDir() {
+			t.Errorf("skills/%s is not a folder: a skill is skills/<name>/SKILL.md", e.Name())
+			continue
+		}
+		have[e.Name()] = true
+		path := filepath.Join(root, "skills", e.Name(), "SKILL.md")
+		fm := frontMatter(t, path)
+		if len(fm) != 2 {
+			t.Errorf("%s: front matter keys = %v, want exactly name and description", path, fm)
+		}
+		if fm["name"] != e.Name() {
+			t.Errorf("%s: name = %q, want %q", path, fm["name"], e.Name())
+		}
+		if fm["description"] == "" {
+			t.Errorf("%s: empty description", path)
+		}
+	}
+	cmds, err := filepath.Glob(filepath.Join(root, "commands", "*.md"))
+	if err != nil || len(cmds) == 0 {
+		t.Fatalf("no commands found: %v", err)
+	}
+	for _, c := range cmds {
+		name := strings.TrimSuffix(filepath.Base(c), ".md")
+		if !have[name] {
+			t.Errorf("command %s has no skill of the same name", name)
+		}
+	}
+}

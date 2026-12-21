@@ -3,10 +3,11 @@ id: 0211-sef
 title: Skills as Agent Skills
 purpose: Every clued skill and slash command is usable from any agent that reads Agent Skills.
 type: feat
-status: ready
+status: in_progress
 priority: "3"
 created: "2026-12-21T14:50:33.889Z"
-updated: "2026-12-21T14:56:10.885Z"
+updated: "2026-12-21T15:10:30.051Z"
+started: "2026-12-21T15:01:23.462Z"
 tags:
   - skills
   - agents
@@ -51,8 +52,10 @@ The four slash commands exist only for Claude Code, `skills/clued-setup.md` is a
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test ./plugin -run TestSkillsAreAgentSkills`
-- [ ] VERIFY: `claude plugin validate . --strict`
-- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
+- [x] VERIFY: `cd mind-palace && go test ./plugin -run TestSkillsAreAgentSkills`
+- [x] VERIFY: `claude plugin validate . --strict`
+- [x] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 
 ## Work Log
+
+### 2026-12-21T15:10:30.050Z - Four setup/uninstall/prime/remember skills as skills/<name>/SKILL.md (generated from the commands, CLUED_PLUGIN_ROOT convention); commands now load the skill; clued-context and plan-storage marked Claude Code-only parts; TestSkillsAreAgentSkills added; plugin validate --strict passes
