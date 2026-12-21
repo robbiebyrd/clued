@@ -68,9 +68,9 @@ func TestManifestVersionsAgree(t *testing.T) {
 
 // TestPortableManifest checks the root plugin.json against the
 // agent-plugins.org schema (a copy in testdata, fetched from
-// https://agent-plugins.org/schemas/1.0.0/plugin.schema.json on 2026-12-21, so the test needs no
-// network) and the rules clued adds: Codex's hooks are registered by setup,
-// never by the plugin, and there is no root mcp.json.
+// https://agent-plugins.org/schemas/1.0.0/plugin.schema.json on 2026-12-21,
+// so the test needs no network) and the rules clued adds: Codex's hooks are
+// registered by setup, never by the plugin, and there is no root mcp.json.
 func TestPortableManifest(t *testing.T) {
 	root := repoRoot(t)
 	var doc map[string]any

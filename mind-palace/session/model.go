@@ -19,7 +19,7 @@ type HostInfo struct {
 	OSType    string  `json:"os_type" bson:"os_type"`
 }
 
-// Session is the metadata of one Claude Code session. Empty strings are not written.
+// Session is the metadata of one agent session (Claude Code unless Agent says otherwise). Empty strings are not written.
 type Session struct {
 	SessionID      string `json:"session_id" bson:"session_id"`
 	TranscriptPath string `json:"transcript_path,omitempty" bson:"transcript_path,omitempty"`

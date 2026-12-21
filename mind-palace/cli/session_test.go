@@ -232,6 +232,21 @@ func TestSessionContext(t *testing.T) {
 	}
 }
 
+func TestSessionContextShowsTheAgent(t *testing.T) {
+	st := seedSessions(t)
+	if err := st.UpsertSession(context.Background(), session.Session{SessionID: "s3", AccountID: testAccount, Agent: session.AgentCodex, ProjectPath: "/work/gamma", LastSeen: sessionT0.Add(2 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	sessionEnv(t, st)
+
+	for id, want := range map[string]string{"s1": "claude-code", "s3": "codex"} {
+		res := sessionResult(t, runSession(t, "context", id)).(map[string]any)
+		if got := res["session"].(map[string]any)["agent"]; got != want {
+			t.Errorf("context %s: agent = %v, want %s", id, got, want)
+		}
+	}
+}
+
 func TestSessionFull(t *testing.T) {
 	sessionEnv(t, seedSessions(t))
 

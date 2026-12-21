@@ -195,8 +195,9 @@ jobs:
     # to main is a release. scripts/release-plan.sh decides what: a version
     # in .claude-plugin/plugin.json with no GitHub release yet (a minor or
     # major bumped by hand) is released as it is; on a push whose version is
-    # released, the next patch version is (bumped in .claude-plugin/plugin.json, the root
-    # plugin.json and .claude-plugin/marketplace.json, committed to main as "Release v<next> [skip ci]";
+    # released, the next patch version is (bumped in .claude-plugin/plugin.json,
+    # the root plugin.json and .claude-plugin/marketplace.json, committed to main
+    # as "Release v<next> [skip ci]";
     # the token's push starts no workflow); a release missing assets is
     # completed; a manual run or a "Release v" HEAD bumps nothing.
     #

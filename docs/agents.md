@@ -168,9 +168,10 @@ of the repository:
 }
 ```
 
-The same docs call the older editor-managed `.vscode/mcp.json` (top-level key
-`servers`, otherwise the same fields) deprecated for new configurations; it
-still works for an existing setup.
+The same docs say to use those native destinations "for new Copilot
+configurations, not `.vscode/mcp.json` or profile `mcp.json`" (the older
+editor-managed `.vscode/mcp.json` has the top-level key `servers`, otherwise
+the same fields); it still works for an existing setup.
 
 ### Any other MCP client (generic stdio)
 

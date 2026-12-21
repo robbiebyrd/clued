@@ -7,7 +7,8 @@
 
 # clued
 
-A Claude Code plugin that gives Claude a memory of its own work, backed by one
+A Claude Code plugin that gives an agent a memory of its own work (its MCP
+servers and skills also run in other agents), backed by one
 Go binary, `mind-palace`:
 
 - **Session capture.** Every hook event Claude Code emits (all but
@@ -24,7 +25,8 @@ Go binary, `mind-palace`:
   workflow and linked to each other, with the same operations over a CLI,
   HTTP, WebSockets and MCP.
 
-Both are exposed to Claude as MCP tools the plugin registers itself. The
+Both are exposed as MCP tools (to Claude Code the plugin registers them itself;
+any MCP client can use them, see [Other agents](#other-agents)). The
 plugin is bash hooks, a shim (`scripts/clued`) and two slash commands; everything
 else is the `mind-palace` binary. See [`mind-palace/README.md`](mind-palace/README.md)
 for the plan and story service in depth.

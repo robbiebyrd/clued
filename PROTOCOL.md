@@ -1239,7 +1239,7 @@ missing days first and skips days with no sessions.
 ### 6.1 `clued`: the session tools
 
 `mind-palace session mcp [--mcp-tool-prefix p]` serves an MCP server named
-`clued` (version `1.0.0`). Every tool returns JSON text; a failure is a tool
+`clued` (version `1.0.0`) to any MCP client. Every tool returns JSON text; a failure is a tool
 error carrying the message. All tools except `restore_session`,
 `export_session` and `forget_session` are marked read-only;
 `forget_session` is marked destructive.
