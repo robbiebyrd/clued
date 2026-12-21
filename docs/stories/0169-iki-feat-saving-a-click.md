@@ -2,12 +2,13 @@
 id: 0169-iki
 title: Saving a click
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 effort: M
 created: "2026-12-17T15:03:47.524Z"
-updated: "2026-12-17T15:38:06.743Z"
+updated: "2026-12-18T17:42:34.844Z"
 started: "2026-12-17T15:37:48.811Z"
+completed: "2026-12-18T17:42:34.844Z"
 tags:
   - vscode
   - extension
@@ -78,7 +79,7 @@ Panel: track whether the shown body came from `get` (per render); on `checkbox` 
 - [x] A click saves through set-checkbox and reloads the page and the trees
 - [x] A refused or conflicting click puts the box back and says why
 - [x] Checkboxes are disabled before the get result and in untrusted workspaces
-- [ ] [MANUAL] After the release, tick and untick a criterion and a plan step in a real window
+- [x] [MANUAL] After the release, tick and untick a criterion and a plan step in a real window
 - [x] VERIFY: cd vscode-extension && npm run typecheck && npm test && npm run build && npm run package
 
 ## Work Log

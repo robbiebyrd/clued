@@ -2,11 +2,12 @@
 id: 0020-bnk
 title: Implement sessions in the VSCode panel and the sessions front matter field
 type: impl
-status: in_progress
+status: complete
 priority: "3"
 effort: L
 created: "2026-12-16T18:09:37.690Z"
-updated: "2026-12-16T18:37:36.244Z"
+updated: "2026-12-18T17:45:21.200Z"
+completed: "2026-12-18T17:45:21.200Z"
 tags:
   - vscode
   - extension
