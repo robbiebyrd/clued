@@ -3,11 +3,12 @@ id: 0214-3za
 title: Session agent field and filter
 purpose: Every session says which agent produced it and queries can filter on it.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-21T14:50:37.925Z"
-updated: "2026-12-21T15:42:59.303Z"
+updated: "2026-12-21T15:43:59.509Z"
 started: "2026-12-21T15:36:02.878Z"
+completed: "2026-12-21T15:43:59.509Z"
 tags:
   - sessions
   - agents
