@@ -69,10 +69,26 @@ type Kind struct {
 	ProtectDefaultTemplate bool
 	// LinkTargetsMustExist requires the target of a same-kind link to exist.
 	LinkTargetsMustExist bool
+	// DesignLink, when set, is the rule that a document of one type is
+	// created linked to the design it executes (plans: impl → dsgn).
+	DesignLink *DesignLink
 	// Immutable lists the managed front matter fields a patch may not touch.
 	Immutable []string
 	// EventPrefix prefixes event types ("plan" → plan.created).
 	EventPrefix string
+}
+
+// DesignLink requires a document of Type to be created linked to the design
+// it executes: a path in links.specs, or a Relation link in links.plans to a
+// plan of Design type. The schema asks for one of the two lists; the
+// service checks the linked plan's type.
+type DesignLink struct {
+	// Type is the document type the rule applies to ("impl").
+	Type string
+	// Design is the plan type of a design ("dsgn").
+	Design string
+	// Relation is the links.plans relation naming the design ("parent").
+	Relation string
 }
 
 var (
@@ -86,6 +102,7 @@ var (
 		StoryRelations:          []string{"included", "depends", "blocks"},
 		ProgressStories:         true,
 		LinkTargetsMustExist:    true,
+		DesignLink:              &DesignLink{Type: "impl", Design: "dsgn", Relation: "parent"},
 		Immutable:               []string{"id", "created", "updated", "completed", "sessions"},
 		EventPrefix:             "plan",
 	}

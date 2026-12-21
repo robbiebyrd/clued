@@ -1,6 +1,6 @@
 ---
 name: plan-storage
-description: Use when writing, saving, linking or reading an implementation plan, when a brainstorm has produced a design doc that a plan should reference, or when a plan template is needed. Routes plan storage through the mind-palace MCP tools instead of files under docs/superpowers/plans.
+description: Use when writing a design doc or spec (including at the end of superpowers:brainstorming), when writing, saving, linking or reading an implementation plan, or when a plan template is needed. Routes designs and plans through the mind-palace MCP tools (a design is a plan of type dsgn) instead of files under docs/superpowers/specs or docs/superpowers/plans.
 ---
 
 # Plan storage via mind-palace
@@ -8,8 +8,10 @@ description: Use when writing, saving, linking or reading an implementation plan
 Plans are documents managed by the `mind-palace` MCP server, not loose
 markdown files. The superpowers skills still decide *how* a plan is written;
 this skill only changes where the layout comes from and where the result goes.
-In Claude Code, a PreToolUse hook (`scripts/clued hook write-guard`) denies `Write` and `Edit`
-under `docs/superpowers/plans/`, and in the plans and stories directories
+In Claude Code, a PreToolUse hook (`scripts/clued hook write-guard`) denies
+`Write` and `Edit` under `docs/superpowers/plans/`, denies creating a file
+under `docs/superpowers/specs/` (the designs already there stay editable),
+and in the plans and stories directories
 (`docs/plans` and `docs/stories` by default) it denies creating a file,
 overwriting one, editing front matter, the H1, acceptance criteria or the
 work log, and shell commands that change those directories. Only an `Edit`
@@ -61,12 +63,37 @@ the core tool tier, which leaves out the single-field setters (tags,
 milestone, dates, order); `mind-palace mcp --tools full` serves them.
 Dates are `YYYY-MM-DD`.
 
-## Linking a design doc
+## Writing a design
 
-Design docs from `superpowers:brainstorming` stay as files under
-`docs/superpowers/specs/`; mind-palace does not store them. After creating
-the plan, attach the spec's repo-relative path with `plan_addSpec` so the
-plan records what it implements.
+A design is a plan of type `dsgn`, not a file. When `superpowers:brainstorming`
+(or anything else) reaches the step that writes the design document, save
+it with `plan_create` instead of writing
+`docs/superpowers/specs/<date>-<topic>-design.md`:
+
+1. Fetch the layout with `plan_getTemplate` and the input shape with
+   `plan_getSchema`. A `dsgn` plan fills `summary` and Part 1, `design`
+   (current state, decisions, rejected alternatives, components, testing,
+   scope); `decisions`, `components`, `testing` and `scope` are required.
+2. Create it with `plan_create` and `frontMatter.type` `"dsgn"`. A design
+   that is still incomplete is a `"drft"` plan (Part 1 expected, nothing in
+   it required yet); move it on with `plan_setType` when it is whole.
+3. Ask for review on the plan (its id and the file path `plan_create`
+   returns), and change it with `plan_update`.
+
+The implementation plan that executes the design links it with
+`["<design id>", "parent"]` in `frontMatter.links.plans` (or later with
+`plan_addPlanLink`). An `impl` plan must link its design: that parent link
+to a `dsgn` plan, or a file path in `links.specs`. `links.specs` and
+`plan_addSpec` remain for designs that are files: the historical ones under
+`docs/superpowers/specs/`, or a document outside the repository's plans.
+
+This applies inside `superpowers:brainstorming` and
+`superpowers:writing-plans` too: their "write the spec to
+`docs/superpowers/specs/`" and "invoke writing-plans and no other skill"
+steps are about what to do next, not about where the result is stored, so
+they do not exclude this skill. In Claude Code, the write guard denies a
+new file under `docs/superpowers/specs/` and names `plan_create` with type
+`dsgn`.
 
 ## Reading a plan
 

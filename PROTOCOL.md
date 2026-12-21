@@ -385,7 +385,10 @@ Reads `tool_name`, `cwd` and `tool_input` (`file_path` or `notebook_path`,
 Rules (`hookguard/write.go`): `EnterPlanMode` and `ExitPlanMode` get context
 pointing at `plan_getTemplate` and `plan_create`. For `Write`, `Edit`,
 `MultiEdit` and `NotebookEdit`, any path under `docs/superpowers/plans/` is
-denied; under the plans or stories directory (default `docs/plans`,
+denied, and so is a path under `docs/superpowers/specs/` (wherever it
+appears) that does not exist yet, with a reason naming `plan_create` with
+type `dsgn` and the `["<id>", "parent"]` link an `impl` plan gives it; an
+existing file there is let through without a decision. Under the plans or stories directory (default `docs/plans`,
 `docs/stories`, read from `mind-palace.config.yaml` in `cwd`) a new file, a
 `templates/` path, a `Write` or `NotebookEdit` over a document, or an `Edit`
 whose `old_string` is empty or overlaps the front matter, the H1, the
@@ -399,7 +402,8 @@ losing nothing, if another member changed the server's copy), and that
 `<kind>_update` / `mind-palace <kind> update <id> --content <file>` sends
 it now. For `Bash`, a `git commit` message that closes a
 story (`closes|fixes|resolves #NNNN-xxx`) that is not complete or archived
-is denied, as are redirects into a managed directory and write commands
+is denied, as are redirects into a managed directory or to a new file under
+`docs/superpowers/specs/`, and write commands
 (`rm`, `mv`, `cp`, `tee`, `touch`, `sed -i`, `perl -i`, …) naming one,
 unless the command invokes `mind-palace` or `clued`.
 
@@ -3605,7 +3609,10 @@ Windows checkout), and with LF otherwise.
 
   A story cannot become `complete` while an acceptance criterion is open,
   and moves to `complete` on its own when its last step completes.
-- Types: plans are `drft`, `dsgn` or `impl`; stories are `bugs`, `feat`,
+- Types: plans are `drft`, `dsgn` or `impl`. A design is a `dsgn` plan
+  (`drft` while incomplete); `plan create` refuses an `impl` plan that
+  links no design: it needs a path in `links.specs` or a `parent` link in
+  `links.plans` to a `dsgn` plan (`ValidationError` naming both). Stories are `bugs`, `feat`,
   `impr`, `chor` or `task`, with synonyms such as `bug`, `feature`,
   `refactor`, `chore`. Priority is 0–5 or a label (`P1`, `Critical`);
   effort is `XS` (2 points), `S` (3), `M` (5), `L` (8) or `XL` (13), set by

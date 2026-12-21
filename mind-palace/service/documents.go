@@ -46,6 +46,7 @@ func (s *Service) Create(ctx context.Context, input json.RawMessage, templateID 
 		}
 	}
 	if problems := s.validator.ValidateCreate(raw); len(problems) > 0 {
+		problems = s.explainDesignLink(raw, problems)
 		return nil, &Error{Kind: KindValidation, Message: fmt.Sprintf("create: input does not match the %s schema", s.kind.Name), Problems: problems}
 	}
 	buf, _ := json.Marshal(raw)
@@ -76,6 +77,9 @@ func (s *Service) Create(ctx context.Context, input json.RawMessage, templateID 
 		if err := s.checkStoryLink(ctx, "", l); err != nil {
 			return nil, err
 		}
+	}
+	if err := s.checkDesignLink(ctx, &in.FrontMatter); err != nil {
+		return nil, err
 	}
 	id, err := s.allocateID(ctx, in.FrontMatter.ID)
 	if err != nil {
