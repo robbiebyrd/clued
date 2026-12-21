@@ -140,6 +140,9 @@ const (
 	AgentCodex      = "codex"
 )
 
+// Agents lists the agent names a session may carry.
+var Agents = []string{AgentClaudeCode, AgentCodex}
+
 // AgentName is the session's agent, AgentClaudeCode when none is recorded.
 func (s Session) AgentName() string {
 	if s.Agent == "" {

@@ -3,10 +3,12 @@ id: 0216-26u
 title: Agent in session tools and CLI
 purpose: Users and agents can ask for one agent's sessions and see the agent on each.
 type: feat
-status: ready
+status: complete
 priority: "3"
 created: "2026-12-21T14:50:41.265Z"
-updated: "2026-12-21T14:56:18.714Z"
+updated: "2026-12-21T15:53:33.185Z"
+started: "2026-12-21T15:50:46.407Z"
+completed: "2026-12-21T15:53:33.185Z"
 tags:
   - sessions
   - agents
@@ -51,7 +53,9 @@ Per plan 0032-z7t section 3.3.
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test ./session/... ./cli/...`
-- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
+- [x] VERIFY: `cd mind-palace && go test ./session/... ./cli/...`
+- [x] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 
 ## Work Log
+
+### 2026-12-21T15:52:38.581Z - find_sessions and session find take agent; results and get_session_context carry it; peers report marks non-Claude-Code agents; PROTOCOL.md updated

@@ -174,7 +174,7 @@ func (s *Source) Peers(ctx context.Context, cwd, self string, within time.Durati
 	}
 	for _, p := range r.Items {
 		out.Items = append(out.Items, ctxdata.Peer{
-			SessionID: p.SessionID, AgentID: p.AgentID, AgentType: p.AgentType,
+			SessionID: p.SessionID, AgentID: p.AgentID, AgentType: p.AgentType, Agent: p.Agent,
 			Cwd: p.Cwd, ProjectPath: p.ProjectPath, StartedOn: p.StartedOn, LiveState: p.LiveState, Host: p.Host,
 			LastSeen: p.LastSeen, Files: p.Files, Edited: p.Edited,
 		})

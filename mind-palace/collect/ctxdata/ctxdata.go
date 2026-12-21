@@ -220,6 +220,7 @@ type Budget struct {
 // this worktree, matched by path-segment suffix.
 type Peer struct {
 	SessionID, AgentID, AgentType string
+	Agent                         string // claude-code, codex; "" when unknown
 	Cwd, Dir, ProjectPath         string
 	StartedOn, LiveState, Host    string
 	LastSeen                      time.Time

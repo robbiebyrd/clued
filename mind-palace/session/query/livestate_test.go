@@ -2,6 +2,7 @@ package query_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -112,5 +113,62 @@ func TestActivitiesIncludeStateChanges(t *testing.T) {
 	lines, err := svc.Activities(ctx, query.ActivitiesArgs{Kinds: []string{"user"}})
 	if err != nil || len(lines) != 1 || lines[0].Kind != "user" {
 		t.Errorf("lines only = %+v (%v)", lines, err)
+	}
+}
+
+func TestFindSessionsAgent(t *testing.T) {
+	st := memsession.New()
+	now := time.Date(2026, 10, 14, 10, 0, 0, 0, time.UTC)
+	ctx := context.Background()
+	for i, s := range []session.Session{
+		{SessionID: "cc-none"}, {SessionID: "cc-set", Agent: session.AgentClaudeCode}, {SessionID: "cx", Agent: session.AgentCodex},
+	} {
+		s.AccountID, s.ProjectPath, s.LastSeen = account, "/p", now.Add(-time.Duration(i)*time.Minute)
+		if err := st.UpsertSession(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := &query.Service{Store: st, AccountID: account, Now: func() time.Time { return now }}
+	find := func(agent string) map[string]string {
+		t.Helper()
+		docs, err := svc.FindSessions(ctx, query.FindSessionsArgs{Agent: agent})
+		if err != nil {
+			t.Fatalf("agent %q: %v", agent, err)
+		}
+		out := map[string]string{}
+		for _, d := range docs {
+			id, _ := d.String("session_id")
+			out[id], _ = d.String("agent")
+		}
+		return out
+	}
+	all := find("")
+	if len(all) != 3 || all["cc-none"] != "claude-code" || all["cc-set"] != "claude-code" || all["cx"] != "codex" {
+		t.Errorf("all = %v, want every session with its agent (claude-code when none is stored)", all)
+	}
+	if got := find("codex"); len(got) != 1 || got["cx"] != "codex" {
+		t.Errorf("codex = %v", got)
+	}
+	if got := find("claude-code"); len(got) != 2 || got["cx"] != "" {
+		t.Errorf("claude-code = %v", got)
+	}
+	_, err := svc.FindSessions(ctx, query.FindSessionsArgs{Agent: "cursor"})
+	if err == nil || !strings.Contains(err.Error(), "claude-code, codex") {
+		t.Errorf("unknown agent error = %v, want one naming claude-code, codex", err)
+	}
+
+	c, err := svc.SessionContext(ctx, "cx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Session["agent"] != "codex" {
+		t.Errorf("context agent = %v", c.Session["agent"])
+	}
+	c, err = svc.SessionContext(ctx, "cc-none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Session["agent"] != "claude-code" {
+		t.Errorf("context agent for a session with none = %v, want claude-code", c.Session["agent"])
 	}
 }
