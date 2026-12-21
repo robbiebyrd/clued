@@ -1,6 +1,7 @@
 ---
 name: clued-uninstall
 description: Stop the clued daemon (local mode) or the server stack this machine hosts, remove the MongoDB launchd plist, clean up config, catch-up state and logs, and tell you how to uninstall the plugin itself
+disable-model-invocation: true
 ---
 
 You are helping the user uninstall or clean up the clued plugin.
@@ -11,26 +12,24 @@ Commands below run `"${CLUED_PLUGIN_ROOT}/scripts/clued"` and the bash hooks nex
 
 ## Step 1 — Detect platform and current state
 
-```bash
-uname -s 2>/dev/null || echo "Unknown"
-```
+If these lines were not already replaced by their output (Claude Code does that when it loads the skill), run each command yourself and use its output.
+
+!`uname -s 2>/dev/null || echo "Unknown"`
 
 Run these checks to discover what exists on this machine:
 
-```bash
-test -f ~/.claude/plugins/data/clued/config.json && jq -r 'if (.serverUrl // "") != "" then "mode: clued server (\(.serverUrl))" else "mode: local MongoDB" end' ~/.claude/plugins/data/clued/config.json 2>/dev/null || echo "mode: unknown (no config.json)"
-test -f ~/Library/LaunchAgents/org.mongodb.mongod.plist && echo "plist: present" || echo "plist: absent"
-curl -sf --max-time 1 --unix-socket ~/.claude/plugins/data/clued/daemon.sock http://daemon/health 2>/dev/null && echo "daemon: running" || { curl -sf --max-time 1 http://127.0.0.1:8085/health >/dev/null 2>&1 && echo "daemon: something answers on port 8085 (an older daemon, or another process)" || echo "daemon: stopped"; }
-test -S ~/.claude/plugins/data/clued/daemon.sock && echo "daemon socket: present" || echo "daemon socket: absent"
-test -d ~/.claude/plugins/data/clued && echo "config dir: present" || echo "config dir: absent"
-test -d ~/.claude/plugins/data/clued/bin && echo "binary dir: present" || echo "binary dir: absent"
-test -d ~/.claude/plugins/data/clued/catchup && echo "catch-up state: present" || echo "catch-up state: absent"
-test -d ~/.claude/plugins/data/clued/codesync && echo "code sync state: present" || echo "code sync state: absent"
-test -f ~/.claude/plugins/data/clued/relay.log && echo "relay log: present" || echo "relay log: absent"
-test -d ~/mongodb && echo "mongodb tarball: present at ~/mongodb" || echo "mongodb tarball: absent"
-docker ps -a --filter name=transcripts-mongo --format '{{.Names}} {{.Status}}' 2>/dev/null | grep -q . && echo "docker mongodb: container present" || echo "docker mongodb: absent"
-if test -f ~/.clued-server/down.sh; then echo "server stack: present at ~/.clued-server (Apple Containers; $(container ls --quiet 2>/dev/null | grep -c '^clued-') containers running)"; elif test -f ~/.clued-server/docker-compose.yml; then echo "server stack: present at ~/.clued-server (Docker; $(docker compose -f ~/.clued-server/docker-compose.yml ps --status running -q 2>/dev/null | wc -l | tr -d ' ') containers running)"; else echo "server stack: absent"; fi
-```
+!`test -f ~/.claude/plugins/data/clued/config.json && jq -r 'if (.serverUrl // "") != "" then "mode: clued server (\(.serverUrl))" else "mode: local MongoDB" end' ~/.claude/plugins/data/clued/config.json 2>/dev/null || echo "mode: unknown (no config.json)"`
+!`test -f ~/Library/LaunchAgents/org.mongodb.mongod.plist && echo "plist: present" || echo "plist: absent"`
+!`curl -sf --max-time 1 --unix-socket ~/.claude/plugins/data/clued/daemon.sock http://daemon/health 2>/dev/null && echo "daemon: running" || { curl -sf --max-time 1 http://127.0.0.1:8085/health >/dev/null 2>&1 && echo "daemon: something answers on port 8085 (an older daemon, or another process)" || echo "daemon: stopped"; }`
+!`test -S ~/.claude/plugins/data/clued/daemon.sock && echo "daemon socket: present" || echo "daemon socket: absent"`
+!`test -d ~/.claude/plugins/data/clued && echo "config dir: present" || echo "config dir: absent"`
+!`test -d ~/.claude/plugins/data/clued/bin && echo "binary dir: present" || echo "binary dir: absent"`
+!`test -d ~/.claude/plugins/data/clued/catchup && echo "catch-up state: present" || echo "catch-up state: absent"`
+!`test -d ~/.claude/plugins/data/clued/codesync && echo "code sync state: present" || echo "code sync state: absent"`
+!`test -f ~/.claude/plugins/data/clued/relay.log && echo "relay log: present" || echo "relay log: absent"`
+!`test -d ~/mongodb && echo "mongodb tarball: present at ~/mongodb" || echo "mongodb tarball: absent"`
+!`docker ps -a --filter name=transcripts-mongo --format '{{.Names}} {{.Status}}' 2>/dev/null | grep -q . && echo "docker mongodb: container present" || echo "docker mongodb: absent"`
+!`if test -f ~/.clued-server/down.sh; then echo "server stack: present at ~/.clued-server (Apple Containers; $(container ls --quiet 2>/dev/null | grep -c '^clued-') containers running)"; elif test -f ~/.clued-server/docker-compose.yml; then echo "server stack: present at ~/.clued-server (Docker; $(docker compose -f ~/.clued-server/docker-compose.yml ps --status running -q 2>/dev/null | wc -l | tr -d ' ') containers running)"; else echo "server stack: absent"; fi`
 
 `CLUED_SERVER_URL` in the environment also puts the plugin in server mode, whatever `config.json` says.
 

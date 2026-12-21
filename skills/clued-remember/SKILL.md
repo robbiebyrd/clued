@@ -1,6 +1,7 @@
 ---
 name: clued-remember
 description: Write a handoff note for the next session on this project (clued's native memory) — what was done, what is half-done, what to do next
+argument-hint: "[what the next session should know]"
 ---
 
 You are writing a handoff note that clued keeps for this project and injects into the next sessions (for seven days) through the prime report's MEMORY section.
@@ -11,7 +12,7 @@ Commands below run `"${CLUED_PLUGIN_ROOT}/scripts/clued"` and the bash hooks nex
 
 ## Step 1 — Write the note
 
-When the user gave text with the request, use it as the note, tidied but not reworded. Otherwise write it yourself from this session, in at most 150 words of Markdown:
+When the user gave text with the request ($ARGUMENTS), use it as the note, tidied but not reworded. Otherwise write it yourself from this session, in at most 150 words of Markdown:
 
 - **Done**: what this session finished, naming files, commands and decisions
 - **In progress**: what is half-done and where it stands

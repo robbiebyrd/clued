@@ -10,8 +10,11 @@ import (
 
 // The plugin's skills follow the open Agent Skills layout (a folder with a
 // SKILL.md whose front matter holds exactly name and description), so any
-// agent that reads the standard can use them, and each slash command has a
-// skill of the same name that carries the procedure.
+// agent that reads the standard can use them, and the slash commands are
+// the skills themselves (no command file shares a skill's name).
+
+// optionalSkillKeys are the only front matter keys besides name and description.
+var optionalSkillKeys = map[string]bool{"argument-hint": true, "disable-model-invocation": true}
 
 var frontMatterKey = regexp.MustCompile(`^([A-Za-z_-]+):`)
 
@@ -55,8 +58,10 @@ func TestSkillsAreAgentSkills(t *testing.T) {
 		have[e.Name()] = true
 		path := filepath.Join(root, "skills", e.Name(), "SKILL.md")
 		fm := frontMatter(t, path)
-		if len(fm) != 2 {
-			t.Errorf("%s: front matter keys = %v, want exactly name and description", path, fm)
+		for k := range fm {
+			if k != "name" && k != "description" && !optionalSkillKeys[k] {
+				t.Errorf("%s: front matter key %q is not allowed (name, description, %v)", path, k, optionalSkillKeys)
+			}
 		}
 		if fm["name"] != e.Name() {
 			t.Errorf("%s: name = %q, want %q", path, fm["name"], e.Name())
@@ -65,14 +70,10 @@ func TestSkillsAreAgentSkills(t *testing.T) {
 			t.Errorf("%s: empty description", path)
 		}
 	}
-	cmds, err := filepath.Glob(filepath.Join(root, "commands", "*.md"))
-	if err != nil || len(cmds) == 0 {
-		t.Fatalf("no commands found: %v", err)
-	}
-	for _, c := range cmds {
-		name := strings.TrimSuffix(filepath.Base(c), ".md")
-		if !have[name] {
-			t.Errorf("command %s has no skill of the same name", name)
+	// A command of a skill's name is shadowed by the skill: no such file.
+	for name := range have {
+		if _, err := os.Stat(filepath.Join(root, "commands", name+".md")); err == nil {
+			t.Errorf("commands/%s.md shares a name with a skill, which shadows it", name)
 		}
 	}
 }

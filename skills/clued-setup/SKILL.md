@@ -1,6 +1,7 @@
 ---
 name: clued-setup
 description: Configure the clued plugin — choose a local MongoDB, a clued server or Clued Cloud (clued.cloud; the only choices in a Claude Code cloud container, linked through the environment's settings), write config, register the hooks, and start the daemon (local mode only)
+disable-model-invocation: true
 ---
 
 You are helping the user configure the `clued` Claude Code plugin for the first time.
@@ -11,12 +12,12 @@ Commands below run `"${CLUED_PLUGIN_ROOT}/scripts/clued"` and the bash hooks nex
 
 ## Step 1 — Detect platform
 
-```bash
-uname -s 2>/dev/null || echo "Windows"
-uname -m
-[ "${CLAUDE_CODE_REMOTE:-}" = "true" ] && echo "cloud container: yes (Claude Code on the web)" || echo "cloud container: no"
-[ -n "${CLUED_SERVER_URL:-}" ] && echo "server from the environment: ${CLUED_SERVER_URL} (token $([ -n "${CLUED_SERVER_TOKEN:-}" ] && echo set || echo "not set"), environment key $([ -n "${CLUED_SERVER_KEY:-}" ] && echo set || echo "not set"))" || echo "server from the environment: none"
-```
+If these lines were not already replaced by their output (Claude Code does that when it loads the skill), run each command yourself and use its output.
+
+!`uname -s 2>/dev/null || echo "Windows"`
+!`uname -m`
+!`[ "${CLAUDE_CODE_REMOTE:-}" = "true" ] && echo "cloud container: yes (Claude Code on the web)" || echo "cloud container: no"`
+!`[ -n "${CLUED_SERVER_URL:-}" ] && echo "server from the environment: ${CLUED_SERVER_URL} (token $([ -n "${CLUED_SERVER_TOKEN:-}" ] && echo set || echo "not set"), environment key $([ -n "${CLUED_SERVER_KEY:-}" ] && echo set || echo "not set"))" || echo "server from the environment: none"`
 
 - `Darwin` → macOS
 - `Linux`  → Linux
