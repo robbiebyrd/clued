@@ -5,7 +5,7 @@ type: impl
 status: pending
 priority: "3"
 created: "2026-12-21T16:19:16.974Z"
-updated: "2026-12-21T16:19:25.104Z"
+updated: "2026-12-21T16:20:53.287Z"
 tags:
   - codex
   - capture
@@ -26,6 +26,56 @@ links:
     - ["0032-z7t", "depends"]
 progress:
   "1":
+    status: pending
+  "1.1":
+    status: pending
+  "1.2":
+    status: pending
+  "1.3":
+    status: pending
+  "4":
+    status: pending
+  "4.1":
+    status: pending
+  "4.2":
+    status: pending
+  "4.3":
+    status: pending
+  "4.4":
+    status: pending
+  "5":
+    status: pending
+  "5.2":
+    status: pending
+  "5.3":
+    status: pending
+  "5.4":
+    status: pending
+  "5.5":
+    status: pending
+  "6":
+    status: pending
+  "6.1":
+    status: pending
+  "6.2":
+    status: pending
+  "6.3":
+    status: pending
+  "6.4":
+    status: pending
+  "7":
+    status: pending
+  "7.1":
+    status: pending
+  "7.2":
+    status: pending
+  "7.3":
+    status: pending
+  "8":
+    status: pending
+  "8.1":
+    status: pending
+  "8.2":
     status: pending
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d

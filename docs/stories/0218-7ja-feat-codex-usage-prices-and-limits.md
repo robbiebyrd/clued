@@ -6,7 +6,7 @@ type: feat
 status: ready
 priority: "3"
 created: "2026-12-21T14:50:44.594Z"
-updated: "2026-12-21T14:56:21.126Z"
+updated: "2026-12-21T16:21:14.182Z"
 tags:
   - codex
   - usage
@@ -23,7 +23,7 @@ links:
     - docs/plans/0030-nrn-dsgn-clued-for-codex-and-other-agents-through-open-standards.md
     - docs/plans/0032-z7t-impl-implement-clued-for-codex-and-other-agents.md
   plans:
-    - ["0032-z7t", "included", ["4.2"]]
+    - ["0033-tlp", "included", ["4.2"]]
 progress:
   "1":
     status: pending
