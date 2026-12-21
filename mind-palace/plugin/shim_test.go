@@ -442,6 +442,9 @@ func TestShimConcurrentHooksDownloadOnce(t *testing.T) {
 	}
 	if n := rel.hits.Load(); n != 2 {
 		t.Errorf("server saw %d requests, want 2: one hook downloads, the others wait for it", n)
+		for i, r := range results {
+			t.Logf("run %d stderr:\n%s", i, r.stderr)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(e.releaseBinary(pluginVersion(t))), ".lock")); !os.IsNotExist(err) {
 		t.Errorf("the lock should be released, stat err = %v", err)
