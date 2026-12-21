@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -392,6 +393,82 @@ func TestSubagentLines(t *testing.T) {
 	mustFail(t, h, accountA, "PUT", "/subagent-lines", session.SubagentLine{SessionID: "s1", SubagentID: "../a"}, http.StatusBadRequest, KindInvalid)
 	mustFail(t, h, accountA, "PUT", "/subagent-lines", `[{"session_id": "s1", "subagent_id": "a", "seq": "x"}]`, http.StatusBadRequest, KindInvalid)
 	mustFail(t, h, accountA, "PUT", "/subagent-lines", `42`, http.StatusBadRequest, KindInvalid)
+}
+
+// subagentCalls counts the store calls behind PUT /subagent-lines and can
+// fail the batch ones.
+type subagentCalls struct {
+	session.Store
+	mu          sync.Mutex
+	single      int
+	batches     []int
+	failBatches error
+}
+
+func (s *subagentCalls) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) error {
+	s.mu.Lock()
+	s.single++
+	s.mu.Unlock()
+	return s.Store.UpsertSubagentLine(ctx, l)
+}
+
+func (s *subagentCalls) UpsertSubagentLines(ctx context.Context, lines []session.SubagentLine) error {
+	s.mu.Lock()
+	s.batches = append(s.batches, len(lines))
+	fail := s.failBatches
+	s.mu.Unlock()
+	if fail != nil {
+		return fail
+	}
+	return s.Store.UpsertSubagentLines(ctx, lines)
+}
+
+func subBatch(n int) []session.SubagentLine {
+	out := make([]session.SubagentLine, n)
+	for i := range out {
+		out[i] = session.SubagentLine{SessionID: "s1", SubagentID: "a", Seq: i, Line: map[string]any{"t": "x"}}
+	}
+	return out
+}
+
+func TestSubagentBatchIsOneStoreCallAndCapped(t *testing.T) {
+	spy := &subagentCalls{Store: memsession.New()}
+	h := Handler(spy, Options{Account: headerAccount, MaxLines: 3})
+	var ack map[string]int
+	mustOK(t, h, accountA, "PUT", "/subagent-lines", subBatch(3), &ack)
+	if ack["upserted"] != 3 {
+		t.Errorf("upserted = %d, want 3", ack["upserted"])
+	}
+	// The cap and its refusal are PUT /transcript-lines'.
+	mustFail(t, h, accountA, "PUT", "/subagent-lines", subBatch(4), http.StatusBadRequest, KindInvalid)
+	mustFail(t, h, accountA, "PUT", "/transcript-lines", make([]session.TranscriptLine, 4), http.StatusBadRequest, KindInvalid)
+	// The single-object body older clients send still works.
+	mustOK(t, h, accountA, "PUT", "/subagent-lines", session.SubagentLine{SessionID: "s1", SubagentID: "b", Seq: 0, Line: map[string]any{}}, &ack)
+	if ack["upserted"] != 1 {
+		t.Errorf("upserted = %d, want 1", ack["upserted"])
+	}
+	spy.mu.Lock()
+	batches, single := append([]int(nil), spy.batches...), spy.single
+	spy.mu.Unlock()
+	if !reflect.DeepEqual(batches, []int{3, 1}) || single != 0 {
+		t.Errorf("store calls: batches %v, single %d; want one batch call per request", batches, single)
+	}
+	if got := docsOf(t, h, accountA, "POST", "/subagent-lines/query", map[string]any{"session_id": "s1", "subagent_id": "a"}); len(got) != 3 {
+		t.Errorf("stored %d lines, want 3 (the refused batch must not be stored)", len(got))
+	}
+
+	// The default cap is 500.
+	h = Handler(spy, Options{Account: headerAccount})
+	mustOK(t, h, accountA, "PUT", "/subagent-lines", subBatch(DefaultMaxLines), nil)
+	mustFail(t, h, accountA, "PUT", "/subagent-lines", subBatch(DefaultMaxLines+1), http.StatusBadRequest, KindInvalid)
+
+	// A failed bulk write cannot say how many lines it stored.
+	spy.failBatches = errors.New("connection reset")
+	status, env := call(t, h, accountA, "PUT", "/subagent-lines", subBatch(2))
+	if status != http.StatusBadGateway || env.Error == nil || env.Error.Kind != KindStore ||
+		!strings.Contains(env.Error.Message, "connection reset") || !strings.Contains(env.Error.Message, "of 2 subagent lines") {
+		t.Errorf("status %d, error %+v", status, env.Error)
+	}
 }
 
 func TestBlobs(t *testing.T) {

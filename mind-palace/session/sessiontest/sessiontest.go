@@ -57,6 +57,7 @@ func Run(t *testing.T, open func(*testing.T) session.Store) {
 		{"transcript lines page by offset and limit, ascending or descending", transcriptPaging},
 		{"subagent upsert is keyed by session, subagent and seq", subagentUpsert},
 		{"subagent ids and lines are ordered and account scoped", subagentOrdering},
+		{"subagent batch upsert is keyed like one line, adds no duplicates when repeated and stores nothing when empty", subagentBatch},
 		{"blob upsert replaces content and preserves created_at", blobUpsert},
 		{"blobs are ordered by type and name and account scoped", blobsOrdering},
 		{"bash events filter by regex, session and account, newest first", bashEvents},
@@ -824,6 +825,41 @@ func subagentOrdering(t *testing.T, s session.Store) {
 	eq(t, "ids for a foreign account", ok(s.SubagentIDs(ctx, "nobody", "s1")), []string{})
 	eq(t, "lines ordered by seq", ints(ok(s.SubagentLines(ctx, "acc", "s1", "agent-b")), "seq"), []int{0, 1})
 	eq(t, "lines for a foreign account", len(ok(s.SubagentLines(ctx, "other", "s1", "agent-b"))), 0)
+}
+
+func subagentBatch(t *testing.T, s session.Store) {
+	must(t, s.UpsertSubagentLines(ctx, nil))
+	must(t, s.UpsertSubagentLines(ctx, []session.SubagentLine{}))
+	eq(t, "an empty batch stores nothing", ok(s.SubagentIDs(ctx, "acc", "s1")), []string{})
+
+	host := &session.HostInfo{Hostname: "h"}
+	batch := []session.SubagentLine{sub("s1", "agent-a", 1, "acc"), sub("s1", "agent-a", 0, "acc"), sub("s1", "agent-b", 0, "acc")}
+	batch[0].Line = map[string]any{"type": "assistant"}
+	batch[0].Redacted = []string{"jwt"}
+	batch[2].Host = host
+	must(t, s.UpsertSubagentLines(ctx, batch))
+	first := ok(s.SubagentLines(ctx, "acc", "s1", "agent-a"))
+	created := timeOf(t, first[0], "created_at")
+
+	time.Sleep(5 * time.Millisecond)
+	must(t, s.UpsertSubagentLines(ctx, batch))
+
+	eq(t, "ids", ok(s.SubagentIDs(ctx, "acc", "s1")), []string{"agent-a", "agent-b"})
+	a := ok(s.SubagentLines(ctx, "acc", "s1", "agent-a"))
+	eq(t, "one line per key after a repeated batch", ints(a, "seq"), []int{0, 1})
+	if !timeOf(t, a[0], "created_at").Equal(created) {
+		t.Errorf("created_at overwritten: %v, want %v", a[0]["created_at"], created)
+	}
+	eq(t, "line kept", a[1].Line()["type"], "assistant")
+	eq(t, "redacted kept", strList(a[1]["redacted"]), []string{"jwt"})
+	eq(t, "clean line has no redacted field", hasKey(a[0], "redacted"), false)
+	b := ok(s.SubagentLines(ctx, "acc", "s1", "agent-b"))
+	eq(t, "agent-b lines", ints(b, "seq"), []int{0})
+	eq(t, "host stored", b[0].Map("host")["hostname"], "h")
+	if hasKey(a[0], "_id") {
+		t.Errorf("SubagentLines returned _id")
+	}
+	eq(t, "foreign account sees nothing", ok(s.SubagentIDs(ctx, "other", "s1")), []string{})
 }
 
 func blob(sid, typ, name, content, acc string) session.Blob {

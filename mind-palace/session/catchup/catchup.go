@@ -169,8 +169,10 @@ func pushTranscript(ctx context.Context, store session.Store, p Paths, transcrip
 }
 
 // pushArtifacts mirrors the changed artifact files. A blob the store refuses
-// as too large is stamped and listed in Refused; any other failure leaves the
-// file unstamped for the next run and is returned.
+// as too large is stamped and listed in Refused. Any other failure is
+// returned and retried by the next run: a blob is left unstamped, and a
+// subagent transcript keeps the stamp tail.MirrorArtifacts gave it at the
+// last batch stored, so the next run sends only the lines not yet stored.
 func pushArtifacts(ctx context.Context, store session.Store, p Paths, sessionDir, fileHistory string, st *state, rep *Report) error {
 	before := st.Artifacts
 	seen, counts, merr := tail.MirrorArtifacts(ctx, store, p.AccountID, p.SessionID, sessionDir, fileHistory, p.Host, before)

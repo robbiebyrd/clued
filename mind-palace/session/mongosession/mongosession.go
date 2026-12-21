@@ -1207,6 +1207,25 @@ func (s *Store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) 
 	return s.upsert(ctx, subagentLines, filter, withHost(set, l.Host), key("created_at", time.Now()))
 }
 
+// UpsertSubagentLines is one unordered BulkWrite of upserts, as
+// UpsertTranscriptLines is.
+func (s *Store) UpsertSubagentLines(ctx context.Context, lines []session.SubagentLine) error {
+	if len(lines) == 0 {
+		return nil
+	}
+	now := time.Now()
+	models := make([]mongo.WriteModel, len(lines))
+	for i, l := range lines {
+		set := withRedacted(setPresent(key("session_id", l.SessionID, "subagent_id", l.SubagentID, "seq", l.Seq, "line", l.Line), "account_id", l.AccountID), l.Redacted)
+		models[i] = mongo.NewUpdateOneModel().
+			SetFilter(key("session_id", l.SessionID, "subagent_id", l.SubagentID, "seq", l.Seq)).
+			SetUpdate(key("$set", withHost(set, l.Host), "$setOnInsert", key("created_at", now))).
+			SetUpsert(true)
+	}
+	_, err := s.coll(subagentLines).BulkWrite(ctx, models, options.BulkWrite().SetOrdered(false))
+	return err
+}
+
 func (s *Store) SubagentIDs(ctx context.Context, accountID, sessionID string) ([]string, error) {
 	ids := []string{}
 	err := s.coll(subagentLines).Distinct(ctx, "subagent_id", key("session_id", sessionID, "account_id", accountID)).Decode(&ids)

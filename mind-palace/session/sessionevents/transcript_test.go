@@ -1,6 +1,8 @@
 package sessionevents
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -222,4 +224,46 @@ func TestBlobNotice(t *testing.T) {
 		t.Errorf("data %v", d)
 	}
 	r.rec.validateAll(t)
+}
+
+// failSubagents fails every subagent batch.
+type failSubagents struct{ session.Store }
+
+func (failSubagents) UpsertSubagentLines(context.Context, []session.SubagentLine) error {
+	return errors.New("store down")
+}
+
+func TestSubagentLinesPublishOnePerLine(t *testing.T) {
+	r := newRig(t)
+	r.upsert(t, orig)
+	batch := []session.SubagentLine{
+		{SessionID: sid, SubagentID: "agent-1", Seq: 3, AccountID: acct, Line: map[string]any{}},
+		{SessionID: sid, SubagentID: "agent-1", Seq: 4, AccountID: acct, Line: map[string]any{}},
+		{SessionID: sid, SubagentID: "agent-2", Seq: 0, AccountID: acct, Line: map[string]any{}},
+	}
+	if err := r.s.UpsertSubagentLines(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	got := r.rec.all()
+	if len(got) != 3 {
+		t.Fatalf("got %v", r.rec.types())
+	}
+	for i, ev := range got {
+		d := data(t, ev)
+		if ev.Type != typeSubagentAppends || d["subagent_id"] != batch[i].SubagentID || int(d["seq"].(float64)) != batch[i].Seq {
+			t.Errorf("event %d: %s %v", i, ev.Type, d)
+		}
+	}
+	r.rec.validateAll(t)
+	if ids, _ := r.spy.SubagentIDs(ctx, acct, sid); len(ids) != 2 {
+		t.Errorf("stored subagents %v", ids)
+	}
+
+	r.st.Store = failSubagents{r.spy}
+	if err := r.s.UpsertSubagentLines(ctx, batch[:1]); err == nil {
+		t.Fatal("want the inner error")
+	}
+	if n := len(r.rec.all()); n != 3 {
+		t.Errorf("published after a failed write: %v", r.rec.types())
+	}
 }

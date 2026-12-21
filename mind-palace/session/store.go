@@ -409,7 +409,13 @@ type Store interface {
 	CountTranscriptLines(ctx context.Context, accountID, sessionID string) (int, error)
 	// TranscriptLines returns the lines without _id, ordered by seq.
 	TranscriptLines(ctx context.Context, q LineQuery) ([]Doc, error)
+	// UpsertSubagentLine upserts one subagent line on {session_id,
+	// subagent_id, seq}; created_at is set on insert only.
 	UpsertSubagentLine(ctx context.Context, l SubagentLine) error
+	// UpsertSubagentLines is UpsertSubagentLine for many lines in one write
+	// (unordered, so a failure may leave some of them stored); an empty
+	// batch writes nothing.
+	UpsertSubagentLines(ctx context.Context, lines []SubagentLine) error
 	SubagentIDs(ctx context.Context, accountID, sessionID string) ([]string, error)
 	SubagentLines(ctx context.Context, accountID, sessionID, subagentID string) ([]Doc, error)
 	// UpsertBlob updates the content; created_at is set on insert only.

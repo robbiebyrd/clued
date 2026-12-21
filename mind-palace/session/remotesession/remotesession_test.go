@@ -243,6 +243,25 @@ func (h *harness) UpsertSubagentLine(ctx context.Context, l session.SubagentLine
 	return h.as(l.AccountID).UpsertSubagentLine(ctx, l)
 }
 
+// UpsertSubagentLines sends each account's lines as that account, keeping
+// the order within an account.
+func (h *harness) UpsertSubagentLines(ctx context.Context, lines []session.SubagentLine) error {
+	var order []string
+	byAccount := map[string][]session.SubagentLine{}
+	for _, l := range lines {
+		if _, seen := byAccount[l.AccountID]; !seen {
+			order = append(order, l.AccountID)
+		}
+		byAccount[l.AccountID] = append(byAccount[l.AccountID], l)
+	}
+	for _, account := range order {
+		if err := h.as(account).UpsertSubagentLines(ctx, byAccount[account]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (h *harness) SubagentIDs(ctx context.Context, accountID, sessionID string) ([]string, error) {
 	return h.as(accountID).SubagentIDs(ctx, accountID, sessionID)
 }
@@ -548,6 +567,71 @@ func TestTranscriptBatchStopsAtTheFirstFailure(t *testing.T) {
 	}
 	if got := s.count("PUT", "/transcript-lines"); got != 1 {
 		t.Errorf("PUT /transcript-lines was sent %d times after a failure, want 1", got)
+	}
+}
+
+func subagentLines(n int) []session.SubagentLine {
+	out := make([]session.SubagentLine, n)
+	for i := range out {
+		out[i] = session.SubagentLine{SessionID: "s1", SubagentID: "agent-a", Seq: i, Line: map[string]any{"n": i}}
+	}
+	return out
+}
+
+func TestSubagentBatchIsOneRequestPerBatch(t *testing.T) {
+	s := newServer(t, false, sessionapi.Options{})
+	st := s.client(t, "acc")
+	if err := st.UpsertSubagentLines(ctx, subagentLines(remotesession.MaxLines)); err != nil {
+		t.Fatalf("UpsertSubagentLines(%d lines): %v", remotesession.MaxLines, err)
+	}
+	if got := s.count("PUT", "/subagent-lines"); got != 1 {
+		t.Errorf("PUT /subagent-lines was sent %d times for one batch, want 1", got)
+	}
+	// More than the server takes in one request is split, never refused.
+	if err := st.UpsertSubagentLines(ctx, subagentLines(2*remotesession.MaxLines+1)); err != nil {
+		t.Fatalf("UpsertSubagentLines(%d lines): %v", 2*remotesession.MaxLines+1, err)
+	}
+	if got := s.count("PUT", "/subagent-lines"); got != 4 {
+		t.Errorf("PUT /subagent-lines was sent %d times in all, want 4", got)
+	}
+	if docs, err := st.SubagentLines(ctx, "acc", "s1", "agent-a"); err != nil || len(docs) != 2*remotesession.MaxLines+1 {
+		t.Errorf("stored %d lines, %v", len(docs), err)
+	}
+	if err := st.UpsertSubagentLines(ctx, nil); err != nil {
+		t.Errorf("empty batch: %v", err)
+	}
+	if got := s.count("PUT", "/subagent-lines"); got != 4 {
+		t.Errorf("an empty batch sent a request (%d total)", got)
+	}
+}
+
+func TestServerRefusesASubagentBatchOverMaxLines(t *testing.T) {
+	s := newServer(t, false, sessionapi.Options{})
+	cfg := s.cfg
+	cfg.ServerToken = tokenPrefix + "acc"
+	c, err := remote.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 501 lines in one request, as no client of this package sends them.
+	err = c.Do(ctx, "PUT", sessionapi.Prefix+"/subagent-lines", subagentLines(sessionapi.DefaultMaxLines+1), nil)
+	var re *remote.Error
+	if !errors.As(err, &re) || re.Status != http.StatusBadRequest || re.Kind != sessionapi.KindInvalid || !strings.Contains(re.Message, "the limit is 500") {
+		t.Fatalf("err = %v, want the server's batch refusal", err)
+	}
+	if ids, err := s.backing.SubagentIDs(ctx, "acc", "s1"); err != nil || len(ids) != 0 {
+		t.Errorf("the refused batch was stored: %v %v", ids, err)
+	}
+
+	// A server that caps batches below MaxLines refuses the adapter's first
+	// request, and the adapter stops there.
+	small := newServer(t, false, sessionapi.Options{MaxLines: 10})
+	err = small.client(t, "acc").UpsertSubagentLines(ctx, subagentLines(2*remotesession.MaxLines))
+	if err == nil || !strings.Contains(err.Error(), "the limit is 10") {
+		t.Fatalf("err = %v, want the server's batch error", err)
+	}
+	if got := small.count("PUT", "/subagent-lines"); got != 1 {
+		t.Errorf("PUT /subagent-lines was sent %d times after a failure, want 1", got)
 	}
 }
 
