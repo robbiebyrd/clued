@@ -7,7 +7,9 @@
 #          port, and removes a socket file it left behind.
 # Remote mode (serverUrl set, or CLUED_SERVER_URL): there is no daemon, so
 #          nothing is probed or stopped.
-# Always:  removes the background hook run's catch-up and code sync state
+# Always:  removes clued's entries from Codex's hooks.json when the record
+#          <data dir>/codex-hooks.json exists (register-hooks --codex wrote it),
+#          the background hook run's catch-up and code sync state
 #          (<data dir>/catchup/, <data dir>/codesync/) and its logs (<data dir>/hook.log, and relay.log of an older clued),
 #          the context cache (<data dir>/context/), the peer guard's state
 #          (<data dir>/peers/), clued's entries in settings.json
@@ -281,6 +283,15 @@ fi
 if [[ -d "${DATA_DIR}/otlp-tls" ]]; then
   rm -rf "${DATA_DIR}/otlp-tls"
   echo "clued: removed the OTLP receiver's certificate and CA"
+fi
+# The Codex hooks register-hooks --codex installed (the record names the
+# hooks.json it wrote to); this needs the launcher's binary, so it goes first.
+if [[ -f "${DATA_DIR}/codex-hooks.json" ]]; then
+  if "${PLUGIN_ROOT}/scripts/clued" hook uninstall --agent codex --record-file "${DATA_DIR}/codex-hooks.json" &>/dev/null; then
+    echo "clued: removed clued's hooks from Codex's hooks.json"
+  else
+    echo "clued: could not remove the Codex hooks; see ${DATA_DIR}/codex-hooks.json for what clued wrote" >&2
+  fi
 fi
 # The hook launcher register-hooks wrote under the plugin data dir.
 for d in "$DATA_DIR" ${CLAUDE_PLUGIN_DATA:+"$CLAUDE_PLUGIN_DATA"}; do

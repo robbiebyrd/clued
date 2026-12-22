@@ -109,7 +109,7 @@ The other events (`PostToolUse`, `PostToolUseFailure`, `PostToolBatch`,
 `WorktreeRemove`, `InstructionsLoaded`, `CwdChanged`, `FileChanged`) relay
 only. The `hook run` entries set a timeout (listener deadlines plus 20 s); the others use Claude Code's default.
 
-`hooks/register-hooks [--settings | --plugin] [--quiet]` needs `jq` and
+`hooks/register-hooks [--settings | --plugin] [--codex] [--quiet]` needs `jq` and
 edits `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json`, leaving non-clued
 entries alone:
 
@@ -416,6 +416,37 @@ tool names, none when one takes any tool; `timeout`: their timeouts summed,
 rounded up, plus 20 s for the shim's cold-start download), then the asynchronous `hooks/event-relay` (not on
 `SessionStart`). Two-space JSON, trailing newline. `go generate ./cli`
 rewrites the checked-in file and a test fails when it is stale.
+
+**`hook install|check|uninstall --agent codex [--hooks-file f] [--config-toml f]
+[--record-file f] [--launcher f]`** manage clued's entries in Codex's
+`hooks.json` (`$CODEX_HOME` or `~/.codex`; `register-hooks --codex` runs
+`install` with the launcher and `<data dir>/codex-hooks.json`, and
+`hooks/uninstall` runs `uninstall` when that record exists). Output is the
+envelope of section 1.1; any other `--agent` is a `bad_request` (exit 2).
+
+- `install` writes, for each of the 14 Codex events some listener selects, one
+  group of one handler after the user's own groups:
+  `{"hooks":[{"type":"command","command":"<quoted launcher> hook run --agent codex","timeout":10}]}`
+  (no matcher; `timeout` 1 on `SessionEnd` and `Interrupt`, whose Codex default
+  is 1 s; `SessionStart` also carries `"additionalContextLimit": 10000`). The
+  launcher is `<config dir>/bin/clued-hook`, quoted by `register.Quote`, and the
+  plugin root is not in the command, so a plugin update changes no command. A
+  group clued wrote before is replaced where it stands (Codex's trust keys
+  hold the group index); one the user edited is left alone. The file is
+  written through a temp file and a rename in its directory (mode kept, a
+  symlink written through); the record (0600) lists per entry `event`,
+  `group`, `handler`, `hash` (Codex's definition hash), `key` (the
+  `[hooks.state."<hooks.json>:<event>:<group>:<handler>"]` key) and `command`.
+  The trust table in `config.toml` is not written yet. Prints
+  `{"ok":true,"result":{"hooksFile":"…","entries":14}}`.
+- `check` prints `{"ok":true,"result":{"entries":[{"event","state","reason","next"}]}}`
+  and exits 0 whatever the states: `ok`, `missing`, `outdated` (the launcher or
+  the definition changed), `untrusted` (every current entry, until the trust
+  table is read), `modified` (a recorded entry was edited), `foreign` (an
+  entry that runs clued's launcher but is not in the record).
+- `uninstall` removes the recorded entries that are still as clued wrote them
+  (the other entries stay; a `hooks.json` left empty is removed) and the record.
+  Without a record it does nothing and prints `{"ok":true,"result":{"uninstalled":true}}`.
 
 **Listener `write-guard`** (`PreToolUse`). Reads the tool call as Claude
 Code sends it: `tool_name`, `cwd` and `tool_input` (`file_path` or

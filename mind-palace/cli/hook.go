@@ -44,7 +44,7 @@ func (a *App) hookCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.AddCommand(a.hookRunCmd(), a.hookStatusCmd(), a.hookGenerateCmd())
+	cmd.AddCommand(a.hookRunCmd(), a.hookStatusCmd(), a.hookGenerateCmd(), a.hookInstallCmd(), a.hookCheckCmd(), a.hookUninstallCmd())
 	return cmd
 }
 

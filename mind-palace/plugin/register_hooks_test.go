@@ -267,3 +267,65 @@ func TestRegisterHooksAddsNoHooksKeyByDefault(t *testing.T) {
 		t.Errorf("hooks key written: %s", s["hooks"])
 	}
 }
+
+// register-hooks --codex installs the Codex hooks through the launcher, keeps
+// the user's entries, is idempotent, and hooks/uninstall takes them out again.
+func TestRegisterHooksCodexInstallsAndUninstallRemoves(t *testing.T) {
+	requireJq(t)
+	home := t.TempDir()
+	codexHome := filepath.Join(home, "codex")
+	if err := os.MkdirAll(codexHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	user := `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"/usr/local/bin/mine"}]}]}}`
+	hooksFile := filepath.Join(codexHome, "hooks.json")
+	if err := os.WriteFile(hooksFile, []byte(user), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := remoteEnv(t, home, closedPort(t), "CODEX_HOME="+codexHome, "CLAUDE_CONFIG_DIR="+filepath.Join(home, ".claude"))
+	data := filepath.Join(home, ".claude", "plugins", "data", "clued")
+	env = append(env, "CLAUDE_PLUGIN_DATA="+data)
+	var first []byte
+	for i := 0; i < 2; i++ {
+		r := runScript(t, filepath.Join(repoRoot(t), "hooks/register-hooks"), "", env, "--codex")
+		if r.code != 0 || !strings.Contains(r.stdout, "registered the Codex hooks in "+hooksFile) {
+			t.Fatalf("run %d: %+v", i, r)
+		}
+		b, err := os.ReadFile(hooksFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			first = b
+		} else if string(b) != string(first) {
+			t.Error("second run changed hooks.json")
+		}
+	}
+	var d struct {
+		Hooks map[string][]struct {
+			Hooks []struct{ Command string } `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(first, &d); err != nil {
+		t.Fatal(err)
+	}
+	launcher := filepath.Join(data, "bin", "clued-hook")
+	if g := d.Hooks["PreToolUse"]; len(g) != 2 || g[0].Hooks[0].Command != "/usr/local/bin/mine" || g[1].Hooks[0].Command != launcher+" hook run --agent codex" {
+		t.Errorf("PreToolUse = %+v", g)
+	}
+	if _, err := os.Stat(filepath.Join(data, "codex-hooks.json")); err != nil {
+		t.Fatal(err)
+	}
+	r := runScript(t, filepath.Join(repoRoot(t), "hooks/uninstall"), "", env, "--keep-config", "--keep-server", "--keep-mongo-binary")
+	if r.code != 0 || !strings.Contains(r.stdout, "removed clued's hooks from Codex's hooks.json") {
+		t.Fatalf("uninstall: %+v", r)
+	}
+	b, _ := os.ReadFile(hooksFile)
+	d.Hooks = nil
+	if err := json.Unmarshal(b, &d); err != nil || len(d.Hooks) != 1 || len(d.Hooks["PreToolUse"]) != 1 {
+		t.Errorf("after uninstall: %s (%v)", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(data, "codex-hooks.json")); !os.IsNotExist(err) {
+		t.Error("record kept")
+	}
+}

@@ -20,6 +20,12 @@
 #                               with the plugin installed too, every hook
 #                               runs twice
 #   register-hooks --plugin     remove the settings mirror again
+#   --codex                     also install the hooks into Codex's hooks.json
+#                               ($CODEX_HOME or ~/.codex) through the launcher
+#                               (`hook install --agent codex`); every other
+#                               entry of that file stays, and the entries
+#                               clued wrote are listed in
+#                               <data dir>/codex-hooks.json
 #   --quiet                     print nothing
 #
 # Claude Code's telemetry: an OTLP endpoint in settings.json's env at the
@@ -51,11 +57,13 @@ PLUGIN_HOOKS="${PLUGIN_ROOT}/hooks/hooks.json"
 
 MODE=keep
 QUIET=0
+CODEX=0
 for arg in "$@"; do
   case "$arg" in
     --settings) MODE=settings ;;
     --plugin)   MODE=plugin ;;
     --quiet)    QUIET=1 ;;
+    --codex)    CODEX=1 ;;
   esac
 done
 say() { (( QUIET )) || echo "$@"; }
@@ -155,3 +163,13 @@ fi
 OTLP_ARGS=(--keep)
 (( QUIET )) && OTLP_ARGS+=(--quiet)
 "${PLUGIN_ROOT}/hooks/otlp-settings" "${OTLP_ARGS[@]}" || true
+
+# Codex has no plugin hooks of its own to load: the entries go into its
+# hooks.json, running the launcher, so a moved plugin root changes no command.
+if (( CODEX )); then
+  if out=$("${PLUGIN_ROOT}/scripts/clued" hook install --agent codex --launcher "$LAUNCHER" --record-file "${DATA_DIR}/codex-hooks.json" 2>&1); then
+    say "clued: registered the Codex hooks in $(jq -r '.result.hooksFile // empty' <<<"$out" 2>/dev/null)"
+  else
+    (( QUIET )) || echo "clued register-hooks: could not install the Codex hooks: $out" >&2
+  fi
+fi
