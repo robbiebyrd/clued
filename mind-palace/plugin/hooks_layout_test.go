@@ -293,3 +293,29 @@ func TestSettingsSurvivePluginMove(t *testing.T) {
 		t.Errorf("launcher did not reach the moved root: %+v", r)
 	}
 }
+
+// Every event has at most one synchronous `hook run` entry (the listeners
+// are picked by the event inside the binary, and a second entry would run
+// them twice), carrying a timeout; the relay is its only asynchronous one.
+func TestHooksJSONHasOneSyncHookRunPerEvent(t *testing.T) {
+	for ev, groups := range readHooksJSON(t) {
+		n := 0
+		for _, g := range groups {
+			for _, h := range g.Hooks {
+				if h.Command != hookRunCommand {
+					continue
+				}
+				n++
+				if h.Async != nil {
+					t.Errorf("%s: hook run must be synchronous", ev)
+				}
+				if h.Timeout <= 0 {
+					t.Errorf("%s: hook run has no timeout", ev)
+				}
+			}
+		}
+		if n > 1 {
+			t.Errorf("%s runs `hook run` %d times", ev, n)
+		}
+	}
+}

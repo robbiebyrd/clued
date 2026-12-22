@@ -14,6 +14,8 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 )
 
+//go:generate go run ../cmd/mind-palace hook generate --agent claude-code --out ../../hooks/hooks.json
+
 // hookLogName is the file under the config directory that keeps one line
 // per problem of a hook run (it replaces relay.log).
 const hookLogName = "hook.log"

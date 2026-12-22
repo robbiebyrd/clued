@@ -12,6 +12,7 @@ type hookEntry struct {
 	Type    string `json:"type"`
 	Command string `json:"command"`
 	Async   *bool  `json:"async"`
+	Timeout int    `json:"timeout"`
 }
 
 type hookGroup struct {

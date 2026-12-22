@@ -14,27 +14,29 @@
           },
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/clued\" hook run --agent claude-code"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/clued\" hook run --agent claude-code",
+            "timeout": 9
           }
         ]
       }
     ],
     "PreToolUse": [
       {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|EnterPlanMode|ExitPlanMode",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/clued\" hook run --agent claude-code",
+            "timeout": 5
+          }
+        ]
+      },
+      {
         "hooks": [
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/event-relay\"",
             "async": true
-          }
-        ]
-      },
-      {
-        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|EnterPlanMode|ExitPlanMode",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/clued\" hook run --agent claude-code"
           }
         ]
       }
@@ -88,16 +90,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/event-relay\"",
-            "async": true
-          }
-        ]
-      },
-      {
-        "hooks": [
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/clued\" hook run --agent claude-code",
+            "timeout": 5
+          },
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/clued\" hook run --agent claude-code"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/event-relay\"",
+            "async": true
           }
         ]
       }
@@ -129,16 +128,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/event-relay\"",
-            "async": true
-          }
-        ]
-      },
-      {
-        "hooks": [
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/clued\" hook run --agent claude-code",
+            "timeout": 4
+          },
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/clued\" hook run --agent claude-code"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/event-relay\"",
+            "async": true
           }
         ]
       }

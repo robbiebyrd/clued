@@ -97,7 +97,8 @@ func TestRegisterHooksWritesAllRequiredEventTypes(t *testing.T) {
 func TestRegisterHooksPointsToCorrectAbsolutePaths(t *testing.T) {
 	dir := t.TempDir()
 	h := registerHooks(t, dir, "{}", 1).hooks(t)
-	if got := h["PreToolUse"][0].Hooks[0].Command; got != launcherIn(dir)+" event-relay" {
+	// The generated hooks.json lists the hook run entry before the relay.
+	if got := h["PreToolUse"][1].Hooks[0].Command; got != launcherIn(dir)+" event-relay" {
 		t.Errorf("relay = %q", got)
 	}
 	g := h["SessionStart"][0]
@@ -124,7 +125,7 @@ func TestRegisterHooksReplacesStaleCluedEntries(t *testing.T) {
 	if len(h["PreToolUse"]) != 2 {
 		t.Fatalf("PreToolUse = %d entries, want the relay and hook run only", len(h["PreToolUse"]))
 	}
-	if got := h["PreToolUse"][0].Hooks[0].Command; got != launcherIn(dir)+" event-relay" {
+	if got := h["PreToolUse"][1].Hooks[0].Command; got != launcherIn(dir)+" event-relay" {
 		t.Errorf("relay = %q", got)
 	}
 }
@@ -222,8 +223,11 @@ func TestRegisterHooksMirrorsTheBinaryHooks(t *testing.T) {
 			t.Errorf("%s: %q registered %d times after two runs, want 1", ev, cmd, n)
 		}
 	}
-	if len(h["Stop"]) != 2 || len(h["UserPromptSubmit"]) != 2 {
-		t.Errorf("Stop = %d groups, UserPromptSubmit = %d groups, want relay plus binary hook", len(h["Stop"]), len(h["UserPromptSubmit"]))
+	// hook run and the relay share one group where they share a matcher.
+	for _, ev := range []string{"Stop", "UserPromptSubmit"} {
+		if len(h[ev]) != 1 || len(h[ev][0].Hooks) != 2 {
+			t.Errorf("%s = %+v, want one group of hook run and the relay", ev, h[ev])
+		}
 	}
 }
 
@@ -237,8 +241,8 @@ func TestRegisterHooksReplacesStaleBinaryHooks(t *testing.T) {
 			}
 		}
 	}
-	if len(h["Stop"]) != 2 {
-		t.Errorf("Stop = %d groups, want 2", len(h["Stop"]))
+	if len(h["Stop"]) != 1 || len(h["Stop"][0].Hooks) != 2 {
+		t.Errorf("Stop = %+v, want one group of hook run and the relay", h["Stop"])
 	}
 }
 
