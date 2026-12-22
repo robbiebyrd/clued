@@ -773,7 +773,7 @@ func (c *Clued) Serve(ctx context.Context, l Listen, ready chan<- string) error 
 	}
 	if c.opts.Adapters != nil {
 		loop.Add(1)
-		filler := &agentstore.Filler{Store: c.opts.Sessions, Adapters: c.opts.Adapters, Log: func(m string) { c.opts.Logger.Info(m) }}
+		filler := &agentstore.Filler{Store: c.opts.Sessions, Adapters: c.opts.Adapters, Logger: c.opts.Logger}
 		go func() {
 			defer loop.Done()
 			filler.Run(loopCtx)

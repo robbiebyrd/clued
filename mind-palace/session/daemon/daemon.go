@@ -695,7 +695,7 @@ func (d *Daemon) Run(ctx context.Context, addr string) error {
 	}
 	if d.opts.Adapters != nil && !d.opts.Config.Remote() {
 		loops.Add(1)
-		filler := &agentstore.Filler{Store: d.opts.Store, Adapters: d.opts.Adapters, Log: func(m string) { d.log.Info(m) }}
+		filler := &agentstore.Filler{Store: d.opts.Store, Adapters: d.opts.Adapters, Logger: d.log}
 		go func() {
 			defer loops.Done()
 			filler.Run(ctx)

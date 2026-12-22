@@ -3656,7 +3656,10 @@ with `SetHookEventFieldIfAbsent`, so several fillers never write an event
 twice). The same job runs by itself every 10 minutes (first pass at start)
 in the daemon, only when the store is not remote, and in `server run`, each
 in its own goroutine, so a first pass over a large store never delays the
-socket, `/health` or the enrichment loop. The command prints `filled N` to
+socket, `/health` or the enrichment loop. The job logs `agent_event fill:
+filled N events (first pass)` at Info when its first pass ends, even with
+N 0; a later pass's count at Info, or at Debug when it filled none; a
+failed pass at Warn. The command prints `filled N` to
 stderr every 10 000 events and answers `{"ok":true,"result":{"filled":N}}`;
 `--requeue-skipped` first calls `RequeueSkipped("hook_events", account, name)`
 for `bash-binaries`, `bash-outcome`, `tool-classifier` and `prompt-features`
