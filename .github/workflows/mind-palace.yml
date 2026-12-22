@@ -60,17 +60,17 @@ jobs:
       run:
         working-directory: mind-palace
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: mind-palace/go.mod
           cache: false
       - id: mod
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ~/go/pkg/mod
           key: go-mod-${{ hashFiles('mind-palace/go.sum') }}
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         with:
           path: ~/.cache/go-build
           key: go-build-lint-${{ hashFiles('mind-palace/go.sum') }}-${{ github.sha }}
@@ -86,12 +86,12 @@ jobs:
         # --licenses copies its LICENSE by hand).
         run: go run github.com/google/go-licenses/v2@v2.0.1 check ./... --disallowed_types=forbidden,restricted,unknown --ignore github.com/segmentio/asm
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.mod.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ~/go/pkg/mod
           key: go-mod-${{ hashFiles('mind-palace/go.sum') }}
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ~/.cache/go-build
           key: go-build-lint-${{ hashFiles('mind-palace/go.sum') }}-${{ github.sha }}
@@ -133,16 +133,16 @@ jobs:
       run:
         working-directory: mind-palace
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: mind-palace/go.mod
           cache: false
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         with:
           path: ~/go/pkg/mod
           key: go-mod-${{ hashFiles('mind-palace/go.sum') }}
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         with:
           path: ~/.cache/go-build
           key: go-build-test-${{ matrix.shard }}-${{ hashFiles('mind-palace/go.sum') }}-${{ github.sha }}
@@ -164,7 +164,7 @@ jobs:
           fi
           go test -race $pkgs
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ~/.cache/go-build
           key: go-build-test-${{ matrix.shard }}-${{ hashFiles('mind-palace/go.sum') }}-${{ github.sha }}
@@ -181,7 +181,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: plan
         run: |
           event=other
@@ -214,18 +214,18 @@ jobs:
           - windows/amd64
           - windows/arm64
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: mind-palace/go.mod
           cache: false
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         with:
           path: ~/go/pkg/mod
           key: go-mod-${{ hashFiles('mind-palace/go.sum') }}
       - id: target
         run: echo "name=${{ matrix.target }}" | tr '/' '-' >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         with:
           path: ~/.cache/go-build
           key: go-build-${{ steps.target.outputs.name }}-${{ hashFiles('mind-palace/go.sum') }}-${{ github.sha }}
@@ -245,14 +245,14 @@ jobs:
         run: |
           scripts/build-binaries.sh --target "${{ matrix.target }}" "$RUNNER_TEMP/binaries"
           echo "name=mind-palace-binary-${{ matrix.target }}" | tr '/' '-' >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.build.outputs.name }}
           path: ${{ runner.temp }}/binaries/mind-palace_*
           retention-days: 7
           if-no-files-found: error
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ~/.cache/go-build
           key: go-build-${{ steps.target.outputs.name }}-${{ hashFiles('mind-palace/go.sum') }}-${{ github.sha }}
@@ -264,25 +264,25 @@ jobs:
     needs: binaries
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           pattern: mind-palace-binary-linux-*
           merge-multiple: true
           path: dist
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: mind-palace/go.mod
           cache: false
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         with:
           path: ~/go/pkg/mod
           key: go-mod-${{ hashFiles('mind-palace/go.sum') }}
       - name: Third-party licences for /usr/share/licenses/clued-server/
         run: scripts/build-binaries.sh --licenses dist
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
         with:
           context: .
           file: Dockerfile.server
@@ -331,7 +331,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # The latest main, not the pushed commit: a bump lands on top of
           # whatever merged since. Full history, to compare with the
@@ -387,7 +387,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
       - if: steps.version.outputs.publish == 'true' && steps.version.outputs.rebuild != 'true'
         name: Collect the binaries the matrix built
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: mind-palace-binary-*
           merge-multiple: true
@@ -396,12 +396,12 @@ jobs:
         name: Write SHA256SUMS
         run: scripts/build-binaries.sh --sums release-assets
       - if: steps.version.outputs.publish == 'true'
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: mind-palace/go.mod
           cache: false
       - if: steps.version.outputs.publish == 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ~/go/pkg/mod
           key: go-mod-${{ hashFiles('mind-palace/go.sum') }}
@@ -421,18 +421,18 @@ jobs:
         # published before it existed is not reopened for it.
         run: scripts/build-binaries.sh --licenses release-assets
       - if: steps.version.outputs.publish == 'true'
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@v4
       - if: steps.version.outputs.publish == 'true'
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
       - if: steps.version.outputs.publish == 'true'
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - if: steps.version.outputs.publish == 'true'
         name: Push the server image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: Dockerfile.server
