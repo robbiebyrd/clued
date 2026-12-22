@@ -46,18 +46,14 @@ const peerListed = 3
 // maxPeerFileBytes caps what the guard reads of a snapshot or state file.
 const maxPeerFileBytes = 4 << 20
 
-// PeerInput is the part of a PreToolUse hook's JSON input the peer guard
-// reads. Inside a subagent Claude Code adds agent_id and agent_type, and
-// session_id is the parent's.
-type PeerInput struct {
-	SessionID string `json:"session_id"`
-	AgentID   string `json:"agent_id"`
-	AgentType string `json:"agent_type"`
-	Cwd       string `json:"cwd"`
-	ToolName  string `json:"tool_name"`
-	// ToolInput is the tool's own parameters; the guard reads file_path
-	// and notebook_path.
-	ToolInput json.RawMessage `json:"tool_input"`
+// PeerCall is what the peer guard reads of a call about to write files,
+// in agent-neutral form. Inside a subagent AgentID and AgentType are set
+// and SessionID is the parent's. Paths are the files the call writes or
+// edits (a Codex patch may name several); a relative one is taken against
+// Cwd.
+type PeerCall struct {
+	SessionID, AgentID, AgentType, Cwd string
+	Paths                              []string
 }
 
 // PeerAgent is one live agent of a repository as the snapshot keeps it:
@@ -113,49 +109,53 @@ type PeerGuard struct {
 	Budget, MaxAge, StaleMax, Every, Window time.Duration
 }
 
-// CheckPeers returns additionalContext warning about the other agents that
-// edited the file a Write, Edit, MultiEdit or NotebookEdit call is about to
-// change, or nil: for any other tool, a path outside a git worktree or a
-// worktree without an origin, no matching peer, a warning already given to
-// this agent for this file within Every, or a lookup that fails or takes
-// longer than Budget while the snapshot is missing or older than
-// StaleMax. The editing agent itself (same session and agent id; a main
-// thread has none) is never its own peer; another subagent of the same
-// session, or its main thread, is. What peers recorded reaches the warning
-// only through ctxsource.SafeField: a peer path with a control or format
-// character never matches, and the file is named by its local path in its
-// worktree.
-func (g *PeerGuard) CheckPeers(ctx context.Context, in PeerInput) *PreToolDecision {
-	switch in.ToolName {
-	case toolWrite, toolEdit, toolMultiEdit, toolNotebookEdit:
-	default:
-		return nil
-	}
-	if g.Lookup == nil || g.Slug == nil || g.Dir == "" {
-		return nil
-	}
-	target := peerTarget(in)
-	if target == "" {
-		return nil
+// CheckPeers returns the context warning about the other agents that
+// edited the files a call is about to change, or "": for no path, a path
+// outside a git worktree or a worktree without an origin, no matching
+// peer, a warning already given to this agent for the file within Every,
+// or a lookup that fails or takes longer than Budget while the snapshot
+// is missing or older than StaleMax. A call with several paths gets one
+// warning per file with a peer, joined by a blank line. The editing agent
+// itself (same session and agent id; a main thread has none) is never its
+// own peer; another subagent of the same session, or its main thread, is.
+// What peers recorded reaches the warning only through ctxsource.SafeField:
+// a peer path with a control or format character never matches, and the
+// file is named by its local path in its worktree.
+func (g *PeerGuard) CheckPeers(ctx context.Context, c PeerCall) string {
+	if g.Lookup == nil || g.Slug == nil || g.Dir == "" || len(c.Paths) == 0 {
+		return ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, g.budget())
 	defer cancel()
+	var out []string
+	for _, p := range c.Paths {
+		if w := g.checkPath(ctx, c, p); w != "" {
+			out = append(out, w)
+		}
+	}
+	return strings.Join(out, "\n\n")
+}
 
+func (g *PeerGuard) checkPath(ctx context.Context, in PeerCall, path string) string {
+	target := peerTarget(in.Cwd, path)
+	if target == "" {
+		return ""
+	}
 	root := worktreeRoot(target)
 	if root == "" {
-		return nil
+		return ""
 	}
 	origin := g.origin(ctx, root)
 	if origin == "" {
-		return nil
+		return ""
 	}
 	slug := g.Slug(origin)
 	if slug == "" || !filepath.IsLocal(slug) || strings.ContainsAny(slug, `/\`) || strings.HasPrefix(slug, ".") {
-		return nil
+		return ""
 	}
 	rel, err := filepath.Rel(root, target)
 	if err != nil || !filepath.IsLocal(rel) {
-		return nil
+		return ""
 	}
 	rel = filepath.ToSlash(rel)
 
@@ -163,16 +163,16 @@ func (g *PeerGuard) CheckPeers(ctx context.Context, in PeerInput) *PreToolDecisi
 	key := warnKey(in.SessionID, in.AgentID, rel)
 	warned := g.readWarned(slug)
 	if at, ok := warned[key]; ok && now.Sub(at) < g.every() && !at.After(now) {
-		return nil
+		return ""
 	}
 
 	agents, ok := g.agents(ctx, origin, slug, now)
 	if !ok {
-		return nil
+		return ""
 	}
 	matches := matchPeers(agents, in, []string{filepath.ToSlash(target), rel})
 	if len(matches) == 0 {
-		return nil
+		return ""
 	}
 	for k, at := range warned {
 		if now.Sub(at) >= g.every() || at.After(now) {
@@ -183,28 +183,20 @@ func (g *PeerGuard) CheckPeers(ctx context.Context, in PeerInput) *PreToolDecisi
 	if b, err := json.Marshal(warned); err == nil {
 		_ = writePrivate(g.Dir, slug+".warned.json", b)
 	}
-	return withContext(g.warning(in, rel, matches, now))
+	return g.warning(in, rel, matches, now)
 }
 
-// peerTarget is the absolute, cleaned path the tool call writes, or "".
-// A relative path is taken against an absolute cwd.
-func peerTarget(in PeerInput) string {
-	var ti toolInput
-	if len(in.ToolInput) > 0 && json.Unmarshal(in.ToolInput, &ti) != nil {
-		return ""
-	}
-	p := ti.FilePath
-	if p == "" {
-		p = ti.NotebookPath
-	}
+// peerTarget is the absolute, cleaned path a call writes, or "". A
+// relative path is taken against an absolute cwd.
+func peerTarget(cwd, p string) string {
 	if p == "" || ctxsource.HasControl(p) {
 		return ""
 	}
 	if !filepath.IsAbs(p) {
-		if !filepath.IsAbs(in.Cwd) {
+		if !filepath.IsAbs(cwd) {
 			return ""
 		}
-		p = filepath.Join(in.Cwd, p)
+		p = filepath.Join(cwd, p)
 	}
 	return filepath.Clean(p)
 }
@@ -282,7 +274,7 @@ type peerMatch struct {
 // its path in its worktree), the most recently seen first as the snapshot
 // orders them. A recorded path with a control or format character is
 // never a match.
-func matchPeers(agents []PeerAgent, in PeerInput, names []string) []peerMatch {
+func matchPeers(agents []PeerAgent, in PeerCall, names []string) []peerMatch {
 	var out []peerMatch
 	for _, a := range agents {
 		if a.SessionID == in.SessionID && a.AgentID == in.AgentID {
@@ -301,7 +293,7 @@ func matchPeers(agents []PeerAgent, in PeerInput, names []string) []peerMatch {
 // warning is the additionalContext of a match. The file is named by its
 // local path in its worktree, never by what a peer recorded; every peer
 // field in it goes through ctxsource.SafeField.
-func (g *PeerGuard) warning(in PeerInput, rel string, matches []peerMatch, now time.Time) string {
+func (g *PeerGuard) warning(in PeerCall, rel string, matches []peerMatch, now time.Time) string {
 	var b strings.Builder
 	file, _ := ctxsource.SafeField(rel, ctxsource.SafePathMax)
 	fmt.Fprintf(&b, "clued peer-guard: %s was edited in the last %s by another agent working in this repository:\n", file, minutes(g.window()))
@@ -318,7 +310,7 @@ func (g *PeerGuard) warning(in PeerInput, rel string, matches []peerMatch, now t
 
 // describe names the agent relative to the editing one: short ids, and
 // its type, directory and host escaped and capped.
-func (g *PeerGuard) describe(in PeerInput, a PeerAgent) string {
+func (g *PeerGuard) describe(in PeerCall, a PeerAgent) string {
 	var s string
 	switch {
 	case a.AgentID != "" && a.SessionID == in.SessionID:

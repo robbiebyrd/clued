@@ -46,10 +46,34 @@ config or CLUED_PEER_GUARD is off.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			defer func() { _ = recover() }() // a hook never fails the edit
 			raw, _ := io.ReadAll(a.Stdin)
-			var in hookguard.PeerInput
+			var in struct {
+				SessionID string          `json:"session_id"`
+				AgentID   string          `json:"agent_id"`
+				AgentType string          `json:"agent_type"`
+				Cwd       string          `json:"cwd"`
+				ToolName  string          `json:"tool_name"`
+				ToolInput json.RawMessage `json:"tool_input"`
+			}
 			if json.Unmarshal(raw, &in) != nil {
 				return nil
 			}
+			switch in.ToolName {
+			case "Write", "Edit", "MultiEdit", "NotebookEdit":
+			default:
+				return nil
+			}
+			var ti struct {
+				FilePath     string `json:"file_path"`
+				NotebookPath string `json:"notebook_path"`
+			}
+			if len(in.ToolInput) > 0 && json.Unmarshal(in.ToolInput, &ti) != nil {
+				return nil
+			}
+			path := ti.FilePath
+			if path == "" {
+				path = ti.NotebookPath
+			}
+			call := hookguard.PeerCall{SessionID: in.SessionID, AgentID: in.AgentID, AgentType: in.AgentType, Cwd: in.Cwd, Paths: []string{path}}
 			if a.sess.configPath == "" {
 				a.sess.configPath = session.DefaultConfigPath()
 			}
@@ -68,11 +92,19 @@ config or CLUED_PEER_GUARD is off.`,
 				Budget:   peerGuardBudget(cfg, budget),
 				Window:   ctxsource.PeersWithin,
 			}
-			decision := guard.CheckPeers(cmd.Context(), in)
-			if decision == nil {
+			warning := guard.CheckPeers(cmd.Context(), call)
+			if warning == "" {
 				return nil
 			}
-			return json.NewEncoder(a.Stdout).Encode(decision)
+			var out struct {
+				HookSpecificOutput struct {
+					HookEventName     string `json:"hookEventName"`
+					AdditionalContext string `json:"additionalContext"`
+				} `json:"hookSpecificOutput"`
+			}
+			out.HookSpecificOutput.HookEventName = "PreToolUse"
+			out.HookSpecificOutput.AdditionalContext = warning
+			return json.NewEncoder(a.Stdout).Encode(out)
 		},
 	}
 	cmd.Flags().DurationVar(&budget, "budget", 0, "time allowed to refresh the snapshot of live agents (default 400ms, 800ms in remote mode)")
