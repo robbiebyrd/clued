@@ -193,32 +193,6 @@ var (
 
 var quoteReplacer = strings.NewReplacer("'", "", `"`, "", `\`, "")
 
-// heredocStartRe finds the delimiter of a heredoc (not a <<< here-string).
-var heredocStartRe = regexp.MustCompile(`(?:^|[^<])<<-?[ \t]*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?`)
-
-// stripHeredocBodies drops the lines of every heredoc body, from the line
-// after its << WORD up to the line that is WORD; an unterminated heredoc
-// runs to the end.
-func stripHeredocBodies(script string) string {
-	lines := strings.Split(script, "\n")
-	var out []string
-	for i := 0; i < len(lines); i++ {
-		out = append(out, lines[i])
-		var delims []string
-		for _, m := range heredocStartRe.FindAllStringSubmatch(lines[i], -1) {
-			delims = append(delims, m[1])
-		}
-		for _, d := range delims {
-			for i++; i < len(lines); i++ {
-				if strings.TrimSpace(lines[i]) == d {
-					break
-				}
-			}
-		}
-	}
-	return strings.Join(out, "\n")
-}
-
 // cdBases follows the cd and pushd words of a script from cwd and returns
 // every directory it reaches, each prefix of a chain kept. ok is false when
 // the script's directory cannot be followed: a target that is not a plain
@@ -229,7 +203,7 @@ func cdBases(cwd, cmd string) (bases []string, ok bool) {
 	cur := absPath(cwd, ".")
 	// Heredoc bodies are data, not script; quotes and backslashes are
 	// dropped so "cd", 'cd' and c\d are the word they run as.
-	cmd = quoteReplacer.Replace(stripHeredocBodies(cmd))
+	cmd = quoteReplacer.Replace(agenthook.StripHeredocBodies(cmd))
 	matches := cdRe.FindAllStringSubmatch(cmd, -1)
 	if len(cdWordRe.FindAllString(cmd, -1)) != len(matches) || chdirRe.MatchString(cmd) || strings.Contains(cmd, "(cd") || strings.Contains(cmd, "( cd") {
 		ok = false

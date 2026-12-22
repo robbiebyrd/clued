@@ -262,3 +262,24 @@ func TestCdInAHeredocBodyIsNotACd(t *testing.T) {
 		t.Errorf("unexpected: %+v", d)
 	}
 }
+
+func TestFakeHeredocsDoNotHideACd(t *testing.T) {
+	root, dirs := codexRepo(t)
+	patch := "apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: 0001-abc-impl-x.md\n@@\n-# X\n+# Y\n*** End Patch\nEOF"
+	for name, pre := range map[string]string{
+		"quoted":     "echo '<<X'\ncd docs/plans\n",
+		"comment":    "# <<X\ncd docs/plans\n",
+		"arithmetic": "echo $((1<<N))\ncd docs/plans\n",
+		"hyphen":     "cat <<'A-B'\nz\nA-B\ncd docs/plans\n",
+		"dash":       "cat <<-EOF\n\tz\n\tEOF\ncd docs/plans\n",
+		"dquote":     "cat <<\"EOF\"\nz\nEOF\ncd docs/plans\n",
+		"plain":      "cat <<EOF\nz\nEOF\ncd docs/plans\n",
+	} {
+		wantDeny(t, CheckWrite(shellCall(t, root, "bash", "-lc", pre+patch), dirs), "H1")
+		_ = name
+	}
+	body := "*** Update File: README.md\n@@\n hello\n+x cd y; cd /\n world\n"
+	if d := CheckWrite(shellCall(t, root, "bash", "-lc", "apply_patch <<'EOF'\n*** Begin Patch\n"+body+"*** End Patch\nEOF"), dirs); d.Denied() {
+		t.Errorf("cd in body denied: %+v", d)
+	}
+}

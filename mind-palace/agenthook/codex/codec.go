@@ -225,7 +225,7 @@ func makeTool(p *in) *agenthook.Tool {
 	case agenthook.ToolShell:
 		t.Command = cmdStr
 		patches := heredocPatches(argv, cmdStr)
-		if patchWordsUnread(cmdStr, len(patches)) {
+		if !(len(argv) == 2 && path.Base(argv[0]) == "apply_patch") && patchWordsUnread(cmdStr, len(patches)) {
 			t.FilesIncomplete = true
 		}
 		for _, hp := range patches {
@@ -267,7 +267,7 @@ var harmlessWords = map[string]bool{
 // patches read (a mention as an argument of a harmless command excepted), or
 // one whose input is a redirect, a pipe or a substitution on its own line.
 func patchWordsUnread(script string, parsed int) bool {
-	script = dropHeredocBodies(script)
+	script = agenthook.StripHeredocBodies(script)
 	locs := patchWordRe.FindAllStringIndex(script, -1)
 	live := 0
 	for _, loc := range locs {
@@ -305,26 +305,6 @@ func harmlessMention(before string) bool {
 	}
 	return harmlessWords[path.Base(words[0])]
 }
-
-// dropHeredocBodies removes the lines of each heredoc body; an unterminated
-// body runs to the end.
-func dropHeredocBodies(script string) string {
-	lines := strings.Split(script, "\n")
-	var out []string
-	for i := 0; i < len(lines); i++ {
-		out = append(out, lines[i])
-		for _, m := range heredocStartRe.FindAllStringSubmatch(lines[i], -1) {
-			for i++; i < len(lines); i++ {
-				if strings.TrimSpace(lines[i]) == m[1] {
-					break
-				}
-			}
-		}
-	}
-	return strings.Join(out, "\n")
-}
-
-var heredocStartRe = regexp.MustCompile(`(?:^|[^<])<<-?[ \t]*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?`)
 
 // heredocPatch is one patch found in a shell call; complete is false when the
 // heredoc ran out before its delimiter.

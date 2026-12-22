@@ -231,3 +231,23 @@ func TestApplyPatchWordsTheParserDidNotReadAreIncomplete(t *testing.T) {
 		t.Errorf("argv form: %+v (%v)", ev.Tool, err)
 	}
 }
+
+func TestFakeHeredocsDoNotHideApplyPatch(t *testing.T) {
+	for _, pre := range []string{"echo '<<X'\n", "# <<X\n", "echo $((1<<N))\n", "cat <<'A-B'\nz\nA-B\n"} {
+		if !shellTool(t, pre+"cat p | apply_patch").FilesIncomplete {
+			t.Errorf("hidden: %q", pre)
+		}
+	}
+	if shellTool(t, "cat <<'A-B'\nz\nA-B\nls").FilesIncomplete {
+		t.Error("real heredoc flagged")
+	}
+}
+
+func TestArgvPatchMentioningApplyPatchIsComplete(t *testing.T) {
+	b, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "shell", "session_id": "s", "turn_id": "t",
+		"tool_input": map[string]any{"command": []string{"apply_patch", "*** Begin Patch\n*** Add File: a\n+// uses apply_patch here\n*** End Patch"}}})
+	ev, err := codex.New().Decode(b, agenthooktest.Now)
+	if err != nil || ev.Tool.FilesIncomplete || len(ev.Tool.Files) != 1 {
+		t.Errorf("%+v (%v)", ev.Tool, err)
+	}
+}
