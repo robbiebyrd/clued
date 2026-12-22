@@ -3,10 +3,10 @@ id: 0224-mcw
 title: Remote relay and catch-up for Codex
 purpose: Codex sessions reach a clued server in remote mode, and an old server is refused.
 type: feat
-status: ready
+status: blocked
 priority: "3"
 created: "2026-12-21T14:50:52.384Z"
-updated: "2026-12-21T16:21:32.548Z"
+updated: "2026-12-22T17:51:59.615Z"
 tags:
   - codex
   - remote
@@ -55,3 +55,5 @@ Codex root, translated push, newer-rollout catch-up, refusal on missing capabili
 - [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 
 ## Work Log
+
+### 2026-12-22T17:51:58.341Z - Blocked (2026-12-22): waits on story 0236-td7, the agent-neutral transcript model, which decides how Codex rollouts are stored instead of translating them into Claude Code's shape (design 0036-how). The recorded rollouts are on main under mind-palace/session/agents/codex/testdata/rollouts/.

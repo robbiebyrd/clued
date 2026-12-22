@@ -3,10 +3,10 @@ id: 0231-9nr
 title: Guards on Codex tools
 purpose: write-guard, peer-guard and stop-guard protect Codex sessions as they do Claude Code's.
 type: feat
-status: ready
+status: blocked
 priority: "3"
 created: "2026-12-21T14:50:58.661Z"
-updated: "2026-12-21T16:21:50.892Z"
+updated: "2026-12-22T17:51:51.642Z"
 tags:
   - codex
   - guards
@@ -55,3 +55,5 @@ Reuse `codex.PatchFiles`, validate paths inline.
 - [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 
 ## Work Log
+
+### 2026-12-22T17:51:51.079Z - Blocked (2026-12-22): design 0036-how replaces this story's approach (Codex events become an adapter of the agent-neutral hook library, not a translation into Claude Code's shape). Plan 0037-krm (in progress) carries it; do not start it from plan 0033. 0037-krm step 6.2 relinks it.

@@ -5,7 +5,7 @@ type: dsgn
 status: in_progress
 priority: "3"
 created: "2026-12-21T14:44:18.065Z"
-updated: "2026-12-21T14:56:54.138Z"
+updated: "2026-12-22T18:28:00.462Z"
 tags:
   - codex
   - agents
@@ -47,6 +47,16 @@ sessions:
 - *Plugins.* Root `plugin.json` against `https://agent-plugins.org/schemas/1.0.0/plugin.schema.json`, `mcp.json`, `skills/<name>/SKILL.md`, `hooks/hooks.json`, Codex options under `extensions.com.openai`. Hooks get `PLUGIN_ROOT` / `PLUGIN_DATA` and, for compatibility, `CLAUDE_PLUGIN_ROOT` / `CLAUDE_PLUGIN_DATA`. Installed copies live in `~/.codex/plugins/cache/<marketplace>/<plugin>/<version>/`. Marketplace at `.agents/plugins/marketplace.json`; Codex also reads `.claude-plugin/marketplace.json`.
 - *Skills.* Discovered from `.agents/skills` (cwd up to the repository root), `~/.agents/skills` and a plugin's `skills/`; front matter `name`, `description`.
 - *Not in the docs, verified first against real files:* the rollout location (`$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl` is the known layout), its record types (`session_meta`, `turn_context`, `response_item` with `message` / `reasoning` / `function_call` / `function_call_output` / `custom_tool_call`, `event_msg` with `token_count` carrying usage and `rate_limits`, `compacted`), where subagent transcripts go, whether one session can span several rollout files, whether `codex resume` finds a rollout its state database (`sqlite_home`) does not list, and what a hook's trust hash covers.
+
+**Codex 0.179.0, observed (2026-12-22, plan 0033-tlp 1.1-1.3; fixtures and evidence in `mind-palace/session/agents/codex/testdata/README.md`).**
+
+- *Trust hash.* `trusted_hash` is sha256 of the sorted compact JSON of the hook's event name, matcher (when the event honours one) and normalized handler: the command string as written (before `${VAR}` expansion), timeout (default filled in), async, statusMessage, onFailure, includeWorkspaceRoots, additionalContextLimit. Editing the command, timeout or matcher needs `/hooks` review again; changing the content of the script the command names does not, so a stable launcher path keeps capture running across releases. The state key is `<abs hooks.json>:<event>:<group>:<handler>`: reordering or inserting entries invalidates trust. An untrusted hook is skipped silently. Plugin hooks add `trusted_content_hash` over every file of the installed plugin, so any plugin update stops them until review: hooks belong in `~/.codex/hooks.json`, not in the plugin.
+- *Rollouts.* `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<uuidv7>.jsonl`, lines `{timestamp, ordinal, type, payload}`; types `session_meta`, `event_msg`, `response_item`, `turn_context`, `world_state`, `token_usage_record`, `compacted`, `inter_agent_communication_metadata`. Resume and compaction append to the same file. A fork writes a new file whose `session_meta.history_base {thread_id, end_ordinal_exclusive, end_byte_offset}` points into the parent instead of copying it, so readers stitch the parent's prefix in front. A subagent has its own file, named by `SubagentStop.agent_transcript_path`. Shell and patch calls run in "code mode": the `response_item` is a JS `exec` custom tool call, and the structured data is in `event_msg item_completed` (CommandExecution, FileChange) with ids equal to the hooks' `tool_use_id`.
+- *Resume.* With the rollout moved away, `codex resume <id>` fails ("no rollout found") and the picker hides the session though the `threads` row in `state_5.sqlite` stays; a byte-identical copy back at the same path restores both with no database change. The picker lists interactive sessions only.
+- *Environment.* User hooks (`~/.codex/hooks.json`) run through `$SHELL -lc` in the session cwd with no `CODEX_*`, `CODEX_HOME`, `PLUGIN_*` or session id in the environment (the payload carries the session). Plugin hooks get `PLUGIN_ROOT`, `CLAUDE_PLUGIN_ROOT`, `PLUGIN_DATA`, `CLAUDE_PLUGIN_DATA`. MCP servers get an allow-listed environment; plugin MCP servers also `PLUGIN_ROOT` and `PLUGIN_DATA`, with cwd the plugin root. Shell is tool `Bash` and patch `apply_patch`, both with `tool_input {"command": …}`; MCP tools are `mcp__<server>__<tool>`. A hook is killed with its process group at its timeout (1 s for `SessionEnd` and `Interrupt`); a `setsid nohup … </dev/null` child survives, a plain `&` child does not.
+- *Plugin packaging (corrects the Plugins bullet above).* A root `plugin.json` that names no hooks does not load `hooks/hooks.json`; `extensions.com.openai.hooks` set to an empty value is accepted and loads nothing. A `.claude-plugin/plugin.json` beside the root manifest changes nothing; alone, it makes a legacy plugin that does load `hooks/hooks.json` and `.mcp.json`. The plugin MCP file is `mcp.json` with a required `$schema` and `type` per server; `command` must be a bare name or a `./` path resolved against the plugin root (never the cwd), `${PLUGIN_ROOT}` in `command` is rejected, and `${PLUGIN_ROOT}` / `${PLUGIN_DATA}` are expanded only in args, env and cwd.
+
+- *MCP tool calls (observed 2026-12-22, story 0263-xg5).* A server's environment and `initialize` say nothing about the session, but every `tools/call` carries `params._meta`: `x-codex-turn-metadata` (`session_id`, `turn_id`, `model`, `workspaces` keyed by absolute git root, `codex_version`), `plugin_id`, `sessionId`, and, for a server that advertises the experimental capability `codex/sandbox-state`, `codex/sandbox-state.sandboxCwd`: a `file://` URI of the session's working directory. A plugin MCP server can therefore choose the repository per call though it starts in the plugin cache.
 
 **clued today.**
 
@@ -189,6 +199,8 @@ sessions:
 
 ## Open Questions
 
-- [ ] What does Codex's hook trust hash cover? (Verified first; decides whether the stable launcher keeps capture running across releases.) — builder
-- [ ] Rollout layout and record types, subagent transcript location, several files per session, and what `codex resume` needs, from recorded fixtures. — builder
-- [ ] Should the `clued` MCP server run remote-mode catch-up of Codex rollouts? — builder
+- [x] What does Codex's hook trust hash cover? (Verified first; decides whether the stable launcher keeps capture running across releases.) — builder — The hook's event, matcher and handler settings with the command as written, not the script's content: a stable launcher keeps trust across releases (Current State, Codex 0.179.0).
+- [x] Rollout layout and record types, subagent transcript location, several files per session, and what `codex resume` needs, from recorded fixtures. — builder — Answered in Current State (Codex 0.179.0): one file per session, appended on resume and compaction; forks and subagents get their own files; resume needs the rollout back at its recorded path.
+- [x] Should the `clued` MCP server run remote-mode catch-up of Codex rollouts? — builder — No: its environment and initialize params name neither the session nor the rollout, so catch-up stays with the hooks. (Each tools/call's `_meta` does carry the session id and the working directory; see Current State. That is enough to choose the repository per call, not to run catch-up between calls.)
+
+

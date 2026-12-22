@@ -3,10 +3,10 @@ id: 0220-52i
 title: Readers on translated Codex data
 purpose: Prove every existing reader works on translated Codex sessions without changes.
 type: task
-status: ready
+status: blocked
 priority: "3"
 created: "2026-12-21T14:50:48.237Z"
-updated: "2026-12-21T16:21:19.872Z"
+updated: "2026-12-22T17:51:53.997Z"
 tags:
   - codex
   - capture
@@ -55,3 +55,5 @@ Not in the readers, unless the reader has a bug for Claude Code too.
 - [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 
 ## Work Log
+
+### 2026-12-22T17:51:53.609Z - Blocked (2026-12-22): design 0036-how replaces this story's approach (Codex events become an adapter of the agent-neutral hook library, not a translation into Claude Code's shape). The hook-event readers are carried by plan 0038-vw4; the transcript readers wait on story 0236-td7 (agent-neutral transcript model). Do not start it from plan 0033.

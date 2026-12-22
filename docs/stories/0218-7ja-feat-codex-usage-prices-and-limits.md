@@ -3,10 +3,10 @@ id: 0218-7ja
 title: Codex usage, prices and limits
 purpose: Codex tokens, cost and rate limits show up in clued's usage, budget and limits tools.
 type: feat
-status: ready
+status: blocked
 priority: "3"
 created: "2026-12-21T14:50:44.594Z"
-updated: "2026-12-21T16:21:14.182Z"
+updated: "2026-12-22T17:51:55.517Z"
 tags:
   - codex
   - usage
@@ -55,3 +55,5 @@ Turn deltas on the closing assistant line; `LimitsInput`; OpenAI list prices fet
 - [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 
 ## Work Log
+
+### 2026-12-22T17:51:55.142Z - Blocked (2026-12-22): waits on story 0236-td7, the agent-neutral transcript model, which decides how Codex rollouts are stored instead of translating them into Claude Code's shape (design 0036-how). The recorded rollouts are on main under mind-palace/session/agents/codex/testdata/rollouts/.

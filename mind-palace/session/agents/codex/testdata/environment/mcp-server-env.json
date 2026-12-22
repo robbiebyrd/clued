@@ -1,0 +1,14 @@
+{
+  "note": "stdio MCP server from config.toml [mcp_servers.envdump] (command python3, no cwd), codex exec started with a minimal env",
+  "cwd": "/tmp/scratch/codex-scratch",
+  "argv": [
+    "/tmp/scratch/hookbin/mcp_env.py"
+  ],
+  "env": {
+    "HOME": "/home/user",
+    "LANG": "C.UTF-8",
+    "PATH": "/home/user/.codex/tmp/arg0-linux/codex-arg0gePpO0:/home/user/.codex/packages/standalone/releases/0.179.0-x86_64-unknown-linux-musl/codex-path:<rest of the parent PATH>",
+    "SHELL": "/bin/bash",
+    "USER": "user"
+  }
+}

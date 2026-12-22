@@ -1,0 +1,23 @@
+{
+  "kind": "sampling",
+  "request_id": "11fda1f1-b7a6-4b85-8f15-88ba1c3f7750",
+  "attempt_number": 1,
+  "session_id": "01a29e98-132d-7ca3-bbbf-b1104825bf28",
+  "thread_id": "01a29e98-132d-7ca3-bbbf-b1104825bf28",
+  "turn_id": "01a29e98-159c-7022-913d-e24e5ffe09da",
+  "cwd": "/tmp/scratch/codex-scratch",
+  "transcript_path": "/home/user/.codex/sessions/2026/12/22/rollout-2026-12-22T16-31-36-01a29e98-132d-7ca3-bbbf-b1104825bf28.jsonl",
+  "model": "gpt-6-luna",
+  "hook_event_name": "PostModelRequest",
+  "status": "completed",
+  "error": null,
+  "token_usage": {
+    "input_tokens": 12174,
+    "cached_input_tokens": 12083,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 109,
+    "reasoning_output_tokens": 0,
+    "total_tokens": 12283
+  },
+  "response_id": "resp_06bf26588c53a150016b2aa62cf7b487d2b26b6bf7d7618825"
+}

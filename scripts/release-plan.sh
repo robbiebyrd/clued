@@ -39,6 +39,13 @@ if [[ "$portable" != "$version" ]]; then
   exit 1
 fi
 
+# The Codex marketplace's entries carry no version (Codex reads it from
+# plugin.json); one that does must agree, since the release job bumps it too.
+if ! jq -e --arg v "$version" 'all(.plugins[]; (.version // $v) == $v)' "${ROOT}/.agents/plugins/marketplace.json" >/dev/null; then
+  echo "release-plan: .agents/plugins/marketplace.json pins a version other than '$version'" >&2
+  exit 1
+fi
+
 emit() { printf 'version=%s\naction=%s\nexists=%s\n' "$1" "$2" "$3"; }
 
 if [[ "$event" == other ]]; then

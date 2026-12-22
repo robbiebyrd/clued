@@ -2,10 +2,10 @@
 id: 0033-tlp
 title: Implement Codex session capture, hooks and setup
 type: impl
-status: pending
+status: in_progress
 priority: "3"
 created: "2026-12-21T16:19:16.974Z"
-updated: "2026-12-21T16:20:53.287Z"
+updated: "2026-12-22T17:52:37.691Z"
 tags:
   - codex
   - capture
@@ -26,57 +26,57 @@ links:
     - ["0032-z7t", "depends"]
 progress:
   "1":
-    status: pending
+    status: complete
   "1.1":
-    status: pending
+    status: complete
   "1.2":
-    status: pending
+    status: complete
   "1.3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: blocked
   "4.1":
-    status: pending
+    status: blocked
   "4.2":
-    status: pending
+    status: blocked
   "4.3":
-    status: pending
+    status: blocked
   "4.4":
-    status: pending
+    status: blocked
   "5":
-    status: pending
+    status: blocked
   "5.2":
-    status: pending
+    status: blocked
   "5.3":
-    status: pending
+    status: blocked
   "5.4":
-    status: pending
+    status: blocked
   "5.5":
-    status: pending
+    status: blocked
   "6":
-    status: pending
+    status: blocked
   "6.1":
-    status: pending
+    status: blocked
   "6.2":
-    status: pending
+    status: blocked
   "6.3":
-    status: pending
+    status: blocked
   "6.4":
-    status: pending
+    status: blocked
   "7":
-    status: pending
+    status: blocked
   "7.1":
-    status: pending
+    status: blocked
   "7.2":
-    status: pending
+    status: blocked
   "7.3":
-    status: pending
+    status: blocked
   "8":
-    status: pending
+    status: blocked
   "8.1":
-    status: pending
+    status: blocked
   "8.2":
-    status: pending
+    status: blocked
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---

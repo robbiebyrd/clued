@@ -3,10 +3,10 @@ id: 0225-17h
 title: Backfill Codex sessions and key multi-file sessions
 purpose: Past Codex sessions can be imported, and no line is lost when one session spans several rollout files.
 type: feat
-status: ready
+status: blocked
 priority: "3"
 created: "2026-12-21T14:50:53.581Z"
-updated: "2026-12-21T16:21:33.849Z"
+updated: "2026-12-22T17:52:01.271Z"
 tags:
   - codex
   - capture
@@ -55,3 +55,5 @@ From the 1.2 findings, before any Codex data is stored; rule in `doc.go`.
 - [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 
 ## Work Log
+
+### 2026-12-22T17:52:00.817Z - Blocked (2026-12-22): waits on story 0236-td7, the agent-neutral transcript model, which decides how Codex rollouts are stored instead of translating them into Claude Code's shape (design 0036-how). The recorded rollouts are on main under mind-palace/session/agents/codex/testdata/rollouts/.

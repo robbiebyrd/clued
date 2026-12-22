@@ -1,0 +1,12 @@
+{
+  "kind": "sampling",
+  "request_id": "2c9e4269-d099-478f-8023-e6a27015c033",
+  "attempt_number": 1,
+  "session_id": "01a29e9a-ac38-7c41-9e06-cf02024ccf8a",
+  "thread_id": "01a29e9a-ac38-7c41-9e06-cf02024ccf8a",
+  "turn_id": "01a29e9a-aed3-7680-af89-b7fbd91d05bb",
+  "cwd": "/tmp/scratch/codex-scratch",
+  "transcript_path": "/home/user/.codex/sessions/2026/12/22/rollout-2026-12-22T16-34-26-01a29e9a-ac38-7c41-9e06-cf02024ccf8a.jsonl",
+  "model": "gpt-6-luna",
+  "hook_event_name": "PreModelRequest"
+}
