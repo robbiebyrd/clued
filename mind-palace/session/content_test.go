@@ -49,3 +49,15 @@ func TestWithoutContentEmptiesMemoryText(t *testing.T) {
 		t.Error("an event without content reported a change")
 	}
 }
+
+func TestWithoutContentDropsAgentEventCommand(t *testing.T) {
+	ev := Doc{"hook_event_name": "PreToolUse", "agent_event": Doc{"v": 1, "tool": map[string]any{"name": "Bash", "command": "make x"}}}
+	got, changed := WithoutContent(ev)
+	want := Doc{"hook_event_name": "PreToolUse", "agent_event": Doc{"v": 1, "tool": Doc{"name": "Bash"}}}
+	if !changed || !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, %v; want %v, true", got, changed, want)
+	}
+	if _, still := ev["agent_event"].(Doc)["tool"].(map[string]any)["command"]; !still {
+		t.Errorf("input was mutated")
+	}
+}

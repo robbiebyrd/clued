@@ -492,8 +492,9 @@ func (s *Store) PurgeContent(ctx context.Context, accountID string, sessionIDs [
 	carries := bson.A{
 		key("$expr", toolInputContent),
 		key("memory.text", key("$exists", true, "$ne", "")),
+		key("agent_event.tool.command", key("$exists", true)),
 	}
-	unset := bson.A{}
+	unset := bson.A{"agent_event.tool.command"}
 	for _, f := range session.HookContentFields {
 		carries = append(carries, key(f, key("$exists", true)))
 		unset = append(unset, f)
