@@ -1,38 +1,17 @@
 package hookguard
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/kind"
 	"github.com/robbiebyrd/clued/mind-palace/markdown"
 	"github.com/robbiebyrd/clued/mind-palace/model"
 )
-
-// WriteInput is the part of a PreToolUse hook's JSON input the write guard
-// reads.
-type WriteInput struct {
-	ToolName string `json:"tool_name"`
-	Cwd      string `json:"cwd"`
-	// ToolInput is the tool's own parameters; the guard reads the file path,
-	// the strings an edit replaces and the shell command.
-	ToolInput json.RawMessage `json:"tool_input"`
-}
-
-// toolInput is the union of the tool parameters the guard looks at.
-type toolInput struct {
-	FilePath     string `json:"file_path"`
-	NotebookPath string `json:"notebook_path"`
-	OldString    string `json:"old_string"`
-	Edits        []struct {
-		OldString string `json:"old_string"`
-	} `json:"edits"`
-	Command string `json:"command"`
-}
 
 // Dirs tells the guard where the managed documents live. Paths are
 // absolute; an empty one disables that rule.
@@ -86,85 +65,160 @@ const (
 	superpowersSpecsDenial = "Designs are stored by mind-palace as design plans, not written as new files under " + SuperpowersSpecsDir + "/. Fetch the layout with plan_getTemplate and the input shape with plan_getSchema, then save the design with plan_create (or `mind-palace plan create --input plan.json`) and frontMatter.type \"dsgn\" (\"drft\" while it is incomplete). The implementation plan links it with [\"<design id>\", \"parent\"] in links.plans. Files already under " + SuperpowersSpecsDir + "/ stay editable."
 )
 
-// PreToolDecision is the JSON a PreToolUse hook prints: a denial with its
-// reason, or extra context for the assistant when the call may proceed.
-type PreToolDecision struct {
-	HookSpecificOutput PreToolOutput `json:"hookSpecificOutput"`
+// WriteCall is what the write guard reads of a call about to run, in
+// agent-neutral form.
+type WriteCall struct {
+	Cwd string
+	// Tool is the agent's own tool name (Write, apply_patch, Bash, …).
+	Tool string
+	// PlanMode is "enter" or "exit" when the call starts or ends the
+	// agent's plan mode, else empty.
+	PlanMode string
+	// Files are the file operations the call performs, paths as the agent
+	// wrote them (relative ones to Cwd).
+	Files []agenthook.FileOp
+	// FilesIncomplete means Files could not be read in full (a patch that
+	// failed to parse): the guard cannot prove the call stays clear of the
+	// managed paths, so it denies.
+	FilesIncomplete bool
+	// Command is the shell command, if the call runs one.
+	Command string
 }
 
-// PreToolOutput is the hookSpecificOutput block of a PreToolUse hook.
-type PreToolOutput struct {
-	HookEventName            string `json:"hookEventName"`
-	PermissionDecision       string `json:"permissionDecision,omitempty"`
-	PermissionDecisionReason string `json:"permissionDecisionReason,omitempty"`
-	AdditionalContext        string `json:"additionalContext,omitempty"`
+// Verdict is the guard's answer: a denial with its reason, or extra context
+// for the assistant when the call may proceed.
+type Verdict struct {
+	Deny    bool
+	Reason  string
+	Context string
 }
 
-// Denied reports whether the decision blocks the tool call.
-func (d *PreToolDecision) Denied() bool {
-	return d != nil && d.HookSpecificOutput.PermissionDecision == "deny"
-}
+// Denied reports whether the verdict blocks the call.
+func (v *Verdict) Denied() bool { return v != nil && v.Deny }
 
-func deny(reason string) *PreToolDecision {
-	return &PreToolDecision{HookSpecificOutput: PreToolOutput{
-		HookEventName: "PreToolUse", PermissionDecision: "deny", PermissionDecisionReason: reason,
-	}}
-}
+func deny(reason string) *Verdict { return &Verdict{Deny: true, Reason: reason} }
 
-func withContext(ctx string) *PreToolDecision {
-	return &PreToolDecision{HookSpecificOutput: PreToolOutput{HookEventName: "PreToolUse", AdditionalContext: ctx}}
-}
+func withContext(ctx string) *Verdict { return &Verdict{Context: ctx} }
 
-// Tool names the guard distinguishes.
-const (
-	toolWrite         = "Write"
-	toolEdit          = "Edit"
-	toolMultiEdit     = "MultiEdit"
-	toolNotebookEdit  = "NotebookEdit"
-	toolBash          = "Bash"
-	toolEnterPlanMode = "EnterPlanMode"
-	toolExitPlanMode  = "ExitPlanMode"
-)
+// toolNotebookEdit is the tool whose edit replaces a whole cell of the file.
+const toolNotebookEdit = "NotebookEdit"
 
 // planModeContext is added when Claude Code's own plan mode starts or ends,
 // so the plan it produces lands in mind-palace rather than in a loose file.
 const planModeContext = "mind-palace manages plans: fetch the layout with plan_getTemplate (or `mind-palace plan template get`) before writing the plan, and when it is final save it with plan_create (or `mind-palace plan create --input plan.json`) instead of writing a Markdown file. Break the work into stories with story_create and link them with story_addPlanLink."
 
-// CheckWrite decides whether a tool call may touch the plans and stories
+// CheckWrite decides whether a call may touch the plans and stories
 // mind-palace manages. It returns nil when the call is none of the guard's
 // business, a denial naming the mind-palace tool to use instead, or extra
 // context when the call proceeds but a mind-palace operation would have been
 // the better route.
-func CheckWrite(in WriteInput, dirs Dirs) *PreToolDecision {
-	var ti toolInput
-	if len(in.ToolInput) > 0 {
-		_ = json.Unmarshal(in.ToolInput, &ti) // a tool_input that is not an object carries nothing to check
-	}
-	switch in.ToolName {
-	case toolEnterPlanMode, toolExitPlanMode:
+func CheckWrite(c WriteCall, dirs Dirs) *Verdict {
+	if c.PlanMode != "" {
 		return withContext(planModeContext)
-	case toolWrite, toolEdit, toolMultiEdit, toolNotebookEdit:
-		path := ti.FilePath
-		if path == "" {
-			path = ti.NotebookPath
+	}
+	bases := []string{c.Cwd}
+	if c.Command != "" && len(c.Files) > 0 {
+		// A shell call's paths are relative to wherever the script's own
+		// `cd` left it, which the adapter does not apply: check them from
+		// every directory the script changes to as well.
+		for _, d := range cdTargets(c.Command) {
+			bases = append(bases, absPath(c.Cwd, d))
 		}
-		if path == "" {
-			return nil
+	}
+	var ctx *Verdict
+	for _, base := range bases {
+		for _, op := range c.Files {
+			v := checkFileOp(c.Tool, base, op, dirs)
+			if v.Denied() {
+				return v
+			}
+			if ctx == nil {
+				ctx = v
+			}
 		}
-		return checkFileWrite(in.ToolName, in.Cwd, absPath(in.Cwd, path), &ti, dirs)
-	case toolBash:
-		return checkBash(ti.Command, in.Cwd, dirs)
+	}
+	if c.FilesIncomplete {
+		return deny(incompleteDenial(c.Cwd, dirs))
+	}
+	if c.Command != "" {
+		if v := checkBash(c.Command, c.Cwd, dirs); v != nil {
+			return v
+		}
+	}
+	return ctx
+}
+
+// cdRe matches the target of a cd or pushd in a shell script.
+var cdRe = regexp.MustCompile(`(?:^|[\s;&|(])(?:cd|pushd)\s+["']?([^\s"';&|)]+)`)
+
+func cdTargets(cmd string) []string {
+	var out []string
+	for _, m := range cdRe.FindAllStringSubmatch(cmd, -1) {
+		out = append(out, m[1])
+	}
+	return out
+}
+
+// incompleteDenial is the reason given when the files a call touches could
+// not be read in full.
+func incompleteDenial(cwd string, dirs Dirs) string {
+	var protected []string
+	for _, d := range []string{dirs.Plans, dirs.Stories} {
+		if d != "" {
+			protected = append(protected, shortDir(cwd, d)+"/")
+		}
+	}
+	protected = append(protected, SuperpowersPlansDir+"/", SuperpowersSpecsDir+"/")
+	return fmt.Sprintf("Cannot tell which files this edit changes (it could not be parsed in full), so it cannot be shown to stay clear of %s, which mind-palace manages. Send a well-formed patch, or change plans and stories through the plan_* and story_* tools.", strings.Join(protected, ", "))
+}
+
+// checkFileOp applies the rule of one file operation.
+func checkFileOp(tool, cwd string, op agenthook.FileOp, dirs Dirs) *Verdict {
+	if op.Path == "" {
+		return nil
+	}
+	path := absPath(cwd, op.Path)
+	switch op.Op {
+	case agenthook.OpWrite:
+		return checkFileWrite(true, cwd, path, op, dirs)
+	case agenthook.OpEdit:
+		// A notebook edit replaces a cell of the whole file: the write rule.
+		return checkFileWrite(tool == toolNotebookEdit, cwd, path, op, dirs)
+	case agenthook.OpDelete:
+		return checkRemoval(cwd, path, dirs)
+	case agenthook.OpMove:
+		if v := checkRemoval(cwd, path, dirs); v != nil {
+			return v
+		}
+		if op.From != "" {
+			if v := checkRemoval(cwd, absPath(cwd, op.From), dirs); v != nil {
+				return v
+			}
+		}
+		if isNewSuperpowersSpec(path) {
+			return deny(superpowersSpecsDenial)
+		}
 	}
 	return nil
 }
 
-// CheckWriteJSON parses the hook's JSON input and runs CheckWrite.
-func CheckWriteJSON(input []byte, dirs Dirs) (*PreToolDecision, error) {
-	var in WriteInput
-	if err := json.Unmarshal(input, &in); err != nil {
-		return nil, err
+// checkRemoval refuses to delete or move a path the service manages: every
+// path under a managed directory, and anything under docs/superpowers/plans.
+func checkRemoval(cwd, path string, dirs Dirs) *Verdict {
+	if isSuperpowersPlan(path) {
+		return deny(superpowersPlansDenial)
 	}
-	return CheckWrite(in, dirs), nil
+	if t, ok := locate(path, dirs); ok {
+		return deny(shellDenial(cwd, t.kind, dirs.of(t.kind)))
+	}
+	return nil
+}
+
+// shellDenial is the reason given for changing files under a managed
+// directory without the service.
+func shellDenial(cwd string, k *kind.Kind, dir string) string {
+	return fmt.Sprintf("Cannot change files under %s/ from the shell. Use %s for the content, %s for the workflow, %s to archive and %s to remove a %s; the other %s_* tools cover links, progress and criteria.",
+		shortDir(cwd, dir), mcp(k, "update", "update <id> --content body.md"), mcp(k, "setStatus", "set-status <id> <status>"), mcp(k, "setStatus", "set-status <id> archived"), mcp(k, "delete", "delete <id>"), k.Name, k.Name)
 }
 
 // target is what the guard found out about a path under a managed directory.
@@ -231,7 +285,9 @@ func mcp(k *kind.Kind, op, cli string) string {
 	return fmt.Sprintf("%s_%s (MCP) or `mind-palace %s %s`", k.Name, op, k.Name, cli)
 }
 
-func checkFileWrite(tool, cwd, path string, ti *toolInput, dirs Dirs) *PreToolDecision {
+// checkFileWrite applies the write rule (overwrite true: the whole file is
+// replaced) or the edit rule to one existing or new file.
+func checkFileWrite(overwrite bool, cwd, path string, op agenthook.FileOp, dirs Dirs) *Verdict {
 	if isSuperpowersPlan(path) {
 		return deny(superpowersPlansDenial)
 	}
@@ -258,27 +314,23 @@ func checkFileWrite(tool, cwd, path string, ti *toolInput, dirs Dirs) *PreToolDe
 			k.Title, dir, mcp(k, "getTemplate", "template get"), mcp(k, "getSchema", "schema"), mcp(k, "create", "create --input "+k.Name+".json")))
 	}
 	id := documentID(path)
-	switch tool {
-	case toolWrite, toolNotebookEdit:
+	if overwrite {
 		return deny(fmt.Sprintf("Cannot overwrite %s %s directly. Replace its content with %s; change front matter through the setters (%s, %s, …); use the Edit tool for a change inside the body.",
 			k.Name, id, mcp(k, "update", "update "+id+" --content body.md"), mcp(k, "setStatus", "set-status "+id+" <status>"), mcp(k, "setTitle", "set-title "+id+" <title>")))
-	}
-	olds := []string{ti.OldString}
-	if tool == toolMultiEdit {
-		olds = olds[:0]
-		for _, e := range ti.Edits {
-			olds = append(olds, e.OldString)
-		}
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return deny(fmt.Sprintf("Cannot read %s %s to check the edit (%v); change it through mind-palace instead: %s.", k.Name, id, err, mcp(k, "update", "update "+id+" --content body.md")))
 	}
 	doc := strings.ReplaceAll(string(raw), "\r\n", "\n")
-	for _, old := range olds {
-		if reason := protectedEdit(k, id, doc, strings.ReplaceAll(old, "\r\n", "\n")); reason != "" {
-			return deny(reason)
+	if len(op.Hunks) > 0 {
+		for _, h := range op.Hunks {
+			if reason := protectedHunk(k, id, doc, op.Path, h); reason != "" {
+				return deny(reason)
+			}
 		}
+	} else if reason := protectedEdit(k, id, doc, strings.ReplaceAll(op.Old, "\r\n", "\n")); reason != "" {
+		return deny(reason)
 	}
 	if ws, shared := dirs.Shared[k.Name]; shared {
 		return withContext(fmt.Sprintf("Editing the body of %s %s. This project is shared (%s): its primary copy is on the clued server and this file is a copy, so the edit reaches the server at the next mind-palace command on %s %s, which sends the file first and stops with a Conflict, losing nothing, if another member changed the server's copy since. %s sends it now (update takes the file's body). Front matter changes go through mind-palace setters (%s).",
@@ -305,11 +357,7 @@ func protectedEdit(k *kind.Kind, id, doc, old string) string {
 	ranges := protectedRanges(k, content, contentStart)
 	for p := strings.Index(doc, old); p >= 0; {
 		if p < contentStart {
-			return fmt.Sprintf("Cannot edit the front matter of %s %s directly: status transitions follow the workflow and the managed fields (%s) are immutable. Use %s (see %s for the allowed moves), %s, %s, %s, or the link and progress tools (%s_addPlanLink, %s_setProgress, …).",
-				k.Name, id, strings.Join(k.Immutable, ", "),
-				mcp(k, "setStatus", "set-status "+id+" <status>"), mcp(k, "getTransitions", "transitions "+id),
-				mcp(k, "setTitle", "set-title "+id+" <title>"), mcp(k, "setPriority", "set-priority "+id+" <priority>"), mcp(k, "setType", "set-type "+id+" <type>"),
-				k.Name, k.Name)
+			return frontMatterDenial(k, id)
 		}
 		for _, r := range ranges {
 			if p < r.end && p+len(old) > r.start {
@@ -325,11 +373,105 @@ func protectedEdit(k *kind.Kind, id, doc, old string) string {
 	return ""
 }
 
+// frontMatterDenial is the reason given for an edit that meets the front
+// matter.
+func frontMatterDenial(k *kind.Kind, id string) string {
+	return fmt.Sprintf("Cannot edit the front matter of %s %s directly: status transitions follow the workflow and the managed fields (%s) are immutable. Use %s (see %s for the allowed moves), %s, %s, %s, or the link and progress tools (%s_addPlanLink, %s_setProgress, …).",
+		k.Name, id, strings.Join(k.Immutable, ", "),
+		mcp(k, "setStatus", "set-status "+id+" <status>"), mcp(k, "getTransitions", "transitions "+id),
+		mcp(k, "setTitle", "set-title "+id+" <title>"), mcp(k, "setPriority", "set-priority "+id+" <priority>"), mcp(k, "setType", "set-type "+id+" <type>"),
+		k.Name, k.Name)
+}
+
+// protectedHunk returns the reason a patch hunk must be refused: it cannot
+// be located in doc, or the span it changes (the removed lines, or the
+// insertion point between its context lines when it only adds) meets the
+// front matter or content the service owns. Every place the hunk's
+// before-removed-after sequence matches is checked.
+func protectedHunk(k *kind.Kind, id, doc, path string, h agenthook.Hunk) string {
+	doc = strings.TrimPrefix(doc, "\xEF\xBB\xBF")
+	_, content, err := markdown.Split(doc)
+	if err != nil {
+		return fmt.Sprintf("%s %s is not a valid mind-palace document (%v); repair it with %s.", k.Title, id, err, mcp(k, "update", "update "+id+" --content body.md"))
+	}
+	contentStart := len(doc) - len(content)
+	ranges := protectedRanges(k, content, contentStart)
+	lines := strings.Split(doc, "\n")
+	offsets := make([]int, len(lines)+1)
+	for i, l := range lines {
+		offsets[i+1] = offsets[i] + len(l) + 1
+	}
+	at := func(line int) int { return min(offsets[min(line, len(lines))], len(doc)) }
+	seq := append(append(append([]string(nil), h.Before...), h.Removed...), h.After...)
+	var starts []int // index of the first Before line at each match
+	if len(seq) == 0 {
+		starts = []int{-1} // no context at all: Codex appends at the end
+	} else {
+		for _, norm := range []func(string) string{
+			func(s string) string { return s },
+			func(s string) string { return strings.TrimRight(s, " \t\r") },
+			strings.TrimSpace,
+		} {
+			for i := 0; i+len(seq) <= len(lines); i++ {
+				ok := true
+				for j, w := range seq {
+					if norm(lines[i+j]) != norm(w) {
+						ok = false
+						break
+					}
+				}
+				if ok {
+					starts = append(starts, i)
+				}
+			}
+			if len(starts) > 0 {
+				break
+			}
+		}
+	}
+	if len(starts) == 0 {
+		return fmt.Sprintf("patch does not match %s; edit it with %s", path, mcp(k, "update", "update "+id+" --content body.md"))
+	}
+	for _, i := range starts {
+		var from, to int
+		if i < 0 {
+			from, to = len(doc), len(doc)
+		} else {
+			from, to = at(i+len(h.Before)), at(i+len(h.Before)+len(h.Removed))
+		}
+		if len(h.Removed) > 0 {
+			if from < contentStart {
+				return frontMatterDenial(k, id)
+			}
+			for _, r := range ranges {
+				if from < r.end && to > r.start {
+					return r.reason
+				}
+			}
+			continue
+		}
+		// Only added lines: the insertion point may not sit in the front
+		// matter, or in or at the edge of a section the service owns.
+		if from <= contentStart {
+			return frontMatterDenial(k, id)
+		}
+		for _, r := range ranges {
+			if from >= r.start && (from < r.end || (from == r.end && !r.endOpen)) {
+				return r.reason
+			}
+		}
+	}
+	return ""
+}
+
 // byteRange is a half-open span of doc the service owns and the denial it
 // carries.
 type byteRange struct {
 	start, end int
 	reason     string
+	// endOpen means text inserted right at end is outside the range (the
+	// H1 line), not an addition to it (a section's last entry).
+	endOpen bool
 }
 
 // protectedRanges locates, as offsets into the whole document, the H1 line
@@ -347,7 +489,7 @@ func protectedRanges(k *kind.Kind, content string, base int) []byteRange {
 			continue
 		}
 		if strings.HasPrefix(l.Text, "# ") {
-			out = append(out, byteRange{base + offsets[i], base + offsets[i+1], fmt.Sprintf("The H1 of a %s is its title; change it with %s so the front matter stays in step.", k.Name, mcp(k, "setTitle", "set-title <id> <title>"))})
+			out = append(out, byteRange{base + offsets[i], base + offsets[i+1], fmt.Sprintf("The H1 of a %s is its title; change it with %s so the front matter stays in step.", k.Name, mcp(k, "setTitle", "set-title <id> <title>")), true})
 		}
 		break
 	}
@@ -355,13 +497,13 @@ func protectedRanges(k *kind.Kind, content string, base int) []byteRange {
 		if s, ok := markdown.FindSection(content, markdown.CriteriaHeading); ok {
 			start, end := span(s)
 			out = append(out, byteRange{start, end, fmt.Sprintf("The acceptance criteria of a %s are managed by mind-palace (they gate completion). Use %s to check one, %s to add one and %s to remove one.",
-				k.Name, mcp(k, "setCriterion", "check <id> <position> [done|open|not_applicable]"), mcp(k, "addCriterion", "add-criterion <id> <text>"), mcp(k, "removeCriterion", "remove-criterion <id> <position>"))})
+				k.Name, mcp(k, "setCriterion", "check <id> <position> [done|open|not_applicable]"), mcp(k, "addCriterion", "add-criterion <id> <text>"), mcp(k, "removeCriterion", "remove-criterion <id> <position>")), false})
 		}
 	}
 	if k.WorkLog {
 		if s, ok := markdown.FindSection(content, markdown.WorkLogHeading); ok {
 			start, end := span(s)
-			out = append(out, byteRange{start, end, fmt.Sprintf("The work log of a %s is append-only and timestamped by mind-palace. Add an entry with %s.", k.Name, mcp(k, "appendWorkLog", "log <id> \"<entry>\""))})
+			out = append(out, byteRange{start, end, fmt.Sprintf("The work log of a %s is append-only and timestamped by mind-palace. Add an entry with %s.", k.Name, mcp(k, "appendWorkLog", "log <id> \"<entry>\"")), false})
 		}
 	}
 	return out
@@ -393,7 +535,7 @@ var closesStoryRe = regexp.MustCompile(`(?i)\b(?:closes?|closed|completes?|compl
 
 var gitCommitRe = regexp.MustCompile(`(?:^|[\s;&|(])git\s+(?:[^;&|]*?\s)?commit(?:\s|$)`)
 
-func checkBash(cmd, cwd string, dirs Dirs) *PreToolDecision {
+func checkBash(cmd, cwd string, dirs Dirs) *Verdict {
 	if strings.TrimSpace(cmd) == "" {
 		return nil
 	}
@@ -428,8 +570,7 @@ func checkBash(cmd, cwd string, dirs Dirs) *PreToolDecision {
 		dir string
 	}{{kind.Must(kind.Plan), dirs.Plans}, {kind.Must(kind.Story), dirs.Stories}} {
 		if c.dir != "" && mentionsDir(cmd, cwd, c.dir) {
-			return deny(fmt.Sprintf("Cannot change files under %s/ from the shell. Use %s for the content, %s for the workflow, %s to archive and %s to remove a %s; the other %s_* tools cover links, progress and criteria.",
-				shortDir(cwd, c.dir), mcp(c.k, "update", "update <id> --content body.md"), mcp(c.k, "setStatus", "set-status <id> <status>"), mcp(c.k, "setStatus", "set-status <id> archived"), mcp(c.k, "delete", "delete <id>"), c.k.Name, c.k.Name))
+			return deny(shellDenial(cwd, c.k, c.dir))
 		}
 	}
 	return nil
@@ -459,7 +600,7 @@ func mentionsDir(cmd, cwd, dir string) bool {
 // checkStoryCommit refuses a commit whose message closes a story that is
 // not complete, so the story's criteria gate cannot be skipped by a commit
 // message.
-func checkStoryCommit(cmd string, dirs Dirs) *PreToolDecision {
+func checkStoryCommit(cmd string, dirs Dirs) *Verdict {
 	if dirs.Stories == "" {
 		return nil
 	}

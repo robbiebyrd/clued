@@ -13,6 +13,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/claudecode"
 	"github.com/robbiebyrd/clued/mind-palace/config"
 	"github.com/robbiebyrd/clued/mind-palace/hookguard"
 	"github.com/robbiebyrd/clued/mind-palace/kind"
@@ -79,17 +81,70 @@ plan_create. Nothing is printed for calls the guard does not concern.`,
 			if err != nil {
 				return fmt.Errorf("hook write-guard: read stdin: %w", err)
 			}
-			var in hookguard.WriteInput
-			if err := json.Unmarshal(input, &in); err != nil {
+			ev, err := decodeWriteGuardInput(input)
+			if err != nil {
 				return fmt.Errorf("hook write-guard: parse hook input: %w", err)
 			}
-			decision := hookguard.CheckWrite(in, a.guardDirs(in.Cwd))
-			if decision == nil {
+			call := writeCallFor(ev)
+			verdict := hookguard.CheckWrite(call, a.guardDirs(call.Cwd))
+			if verdict == nil {
 				return nil
 			}
-			return json.NewEncoder(a.Stdout).Encode(decision)
+			var out struct {
+				HookSpecificOutput struct {
+					HookEventName            string `json:"hookEventName"`
+					PermissionDecision       string `json:"permissionDecision,omitempty"`
+					PermissionDecisionReason string `json:"permissionDecisionReason,omitempty"`
+					AdditionalContext        string `json:"additionalContext,omitempty"`
+				} `json:"hookSpecificOutput"`
+			}
+			o := &out.HookSpecificOutput
+			o.HookEventName = "PreToolUse"
+			if verdict.Deny {
+				o.PermissionDecision, o.PermissionDecisionReason = "deny", verdict.Reason
+			}
+			o.AdditionalContext = verdict.Context
+			return json.NewEncoder(a.Stdout).Encode(out)
 		},
 	}
+}
+
+// decodeWriteGuardInput reads a PreToolUse payload through the Claude Code
+// adapter; a payload without hook_event_name is taken as PreToolUse, the
+// only event the guard is registered for.
+func decodeWriteGuardInput(input []byte) (*agenthook.Event, error) {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(input, &m); err != nil {
+		return nil, err
+	}
+	if _, ok := m["hook_event_name"]; !ok {
+		m["hook_event_name"] = json.RawMessage(`"PreToolUse"`)
+		input, _ = json.Marshal(m)
+	}
+	return claudecode.New().Decode(input, time.Now())
+}
+
+// writeCallFor maps a decoded PreToolUse event to the write guard's input.
+// A file edit the adapter returned no files for (outside Claude Code, whose
+// tools always name their file) cannot be shown to stay clear of the managed
+// paths, so it is marked incomplete.
+func writeCallFor(ev *agenthook.Event) hookguard.WriteCall {
+	c := hookguard.WriteCall{Cwd: ev.Session.CWD}
+	t := ev.Tool
+	if t == nil {
+		return c
+	}
+	c.Tool, c.Command, c.Files, c.FilesIncomplete = t.Name, t.Command, t.Files, t.FilesIncomplete
+	if t.Kind == agenthook.ToolFileEdit && len(t.Files) == 0 && ev.Agent != "claude-code" {
+		c.FilesIncomplete = true
+	}
+	switch t.Name {
+	case "EnterPlanMode":
+		c.PlanMode = "enter"
+	case "ExitPlanMode":
+		c.PlanMode = "exit"
+	}
+	return c
 }
 
 // guardDirs resolves the plans and stories directories the write guard

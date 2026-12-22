@@ -88,10 +88,16 @@ type Tool struct {
 	// Files is best effort: paths are as the agent wrote them, unvalidated
 	// and relative to the session's cwd. A shell tool may carry some (an
 	// apply_patch heredoc); empty Files never proves a call edits no files.
-	Files   []FileOp
-	Command string
-	Output  json.RawMessage
-	Error   string
+	Files []FileOp
+	// FilesIncomplete is set when the agent's file operations could not be
+	// read in full (a patch that failed to parse, an unterminated heredoc,
+	// a file edit that yielded no files): Files then holds only what parsed,
+	// possibly nothing. A policy cannot prove such a call stays clear of
+	// the paths it protects and must deny or ask when this is set.
+	FilesIncomplete bool `json:"filesIncomplete,omitempty"`
+	Command         string
+	Output          json.RawMessage
+	Error           string
 }
 
 // Session is what the agent says about its session.

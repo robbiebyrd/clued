@@ -50,6 +50,43 @@ func TestApplyPatchFiles(t *testing.T) {
 	if m.Kind != agenthook.ToolFileEdit || len(m.Files) != 0 {
 		t.Errorf("malformed tool = %+v", m)
 	}
+	if !m.FilesIncomplete {
+		t.Errorf("a file.edit that yields no files must be FilesIncomplete: %+v", m)
+	}
+	if ev.Tool.FilesIncomplete || h.FilesIncomplete {
+		t.Errorf("complete patches flagged incomplete: %+v %+v", ev.Tool, h)
+	}
+}
+
+func TestFilesIncomplete(t *testing.T) {
+	ok := "apply_patch <<'EOF'\n*** Begin Patch\n*** Delete File: a\n*** End Patch\nEOF"
+	if shellTool(t, ok).FilesIncomplete {
+		t.Error("a complete heredoc is flagged")
+	}
+	for name, script := range map[string]string{
+		"unterminated":    "apply_patch <<'EOF'\n*** Begin Patch\n*** Delete File: a\n*** End Patch",
+		"parse error":     "apply_patch <<'EOF'\n*** Begin Patch\n*** Delete File: a\nstray\n*** End Patch\nEOF",
+		"second is bad":   ok + "\napply_patch <<'EOF'\nnonsense\nEOF",
+		"unterminated cd": "cd docs/plans && apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: x.md",
+	} {
+		tool := shellTool(t, script)
+		if !tool.FilesIncomplete {
+			t.Errorf("%s: not flagged: %+v", name, tool)
+		}
+	}
+	if tool := shellTool(t, "ls -la"); tool.FilesIncomplete {
+		t.Errorf("plain shell flagged: %+v", tool)
+	}
+	// A native apply_patch whose patch fails half way keeps the ops read so far, flagged.
+	b, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "apply_patch", "session_id": "s", "turn_id": "t",
+		"tool_input": map[string]any{"input": "*** Begin Patch\n*** Delete File: docs/plans/a.md\ngarbage\n*** End Patch"}})
+	ev, err := codex.New().Decode(b, agenthooktest.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ev.Tool.Files) != 1 || !ev.Tool.FilesIncomplete {
+		t.Errorf("partial patch: %+v", ev.Tool)
+	}
 }
 
 func TestNewEventsMap(t *testing.T) {

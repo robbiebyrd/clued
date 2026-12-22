@@ -24,6 +24,7 @@
       "command": "not a patch"
     },
     "Files": null,
+    "filesIncomplete": true,
     "Command": "",
     "Output": null,
     "Error": ""
