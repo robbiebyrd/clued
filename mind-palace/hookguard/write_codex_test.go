@@ -283,3 +283,93 @@ func TestFakeHeredocsDoNotHideACd(t *testing.T) {
 		t.Errorf("cd in body denied: %+v", d)
 	}
 }
+
+// A heredoc delimiter is the whole word after quote removal, as bash reads
+// it: a decoy terminator that only looks like the end of the heredoc cannot
+// hide a cd from the guard (review I-2), and a script the scanner cannot
+// settle is denied rather than guessed.
+func TestHeredocDecoysDoNotHideACd(t *testing.T) {
+	root, dirs := codexRepo(t)
+	patch := "apply_patch <<'X'\n*** Begin Patch\n*** Update File: 0001-abc-impl-x.md\n@@\n-# X\n+# Y\n*** End Patch\nX"
+	for name, pre := range map[string]string{
+		"embedded dquotes":    "cat <<E\"F\" >/dev/null\nEF\ncd docs/plans\nE\n",
+		"embedded squotes":    "cat <<'E'F\nEF\ncd docs/plans\nE\n",
+		"backslash in word":   "cat <<E\\F\nEF\ncd docs/plans\nE\n",
+		"leading backslash":   "cat <<\\EOF\nEOF\ncd docs/plans\nE\n",
+		"quoted blank":        "cat <<\"E F\"\nE F\ncd docs/plans\nE\n",
+		"escaped <<":          "echo \\<<E\ncd docs/plans\nE\n",
+		"multi-line string":   "echo \"\ncat <<E\n\"\ncd docs/plans\nE\n",
+		"two on a line":       "cat <<A <<'B'\nA\nB\ncd docs/plans\nA\n",
+		"here-string":         "cat <<<E\ncd docs/plans\nE\n",
+		"dash keeps no space": "cat <<-E\n\tE\ncd docs/plans\nE\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			wantDeny(t, CheckWrite(shellCall(t, root, "bash", "-lc", pre+patch), dirs), "H1")
+		})
+	}
+	// The reviewer's case: the delete is resolved from docs/.
+	decoy := "cat <<E\"F\" >/dev/null\nEF\ncd docs\nE\napply_patch <<'X'\n*** Begin Patch\n*** Delete File: plans/0001-abc-impl-x.md\n*** End Patch\nX"
+	wantDeny(t, CheckWrite(shellCall(t, root, "bash", "-lc", decoy), dirs), "plan_update")
+	// What the scanner cannot settle fails closed: a relative path is not placed.
+	readme := "apply_patch <<'X'\n*** Begin Patch\n*** Update File: README.md\n@@\n-hello\n+hi\n*** End Patch\nX"
+	for name, pre := range map[string]string{
+		"near-miss terminator": "cat <<EOF\n EOF\ncat <<Y\nEOF\ncd docs/plans\nY\n",
+		"expansion in word":    "cat <<$E\nz\n$E\n",
+		"ansi-c word":          "cat <<$'E'\nz\nE\n",
+		"empty word":           "cat <<\nz\n",
+		"unbalanced quote":     "cat <<E\nz\nE\necho \"\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			wantDeny(t, CheckWrite(shellCall(t, root, "bash", "-lc", pre+readme), dirs), "mind-palace manages")
+		})
+	}
+	// A plain script stays allowed.
+	if d := CheckWrite(shellCall(t, root, "bash", "-lc", "cat <<'EOF' >/dev/null\nz\nEOF\n"+readme), dirs); d.Denied() {
+		t.Errorf("plain heredoc before a README patch denied: %+v", d)
+	}
+}
+
+// The shell rules follow the script's cd (review M-1): a relative path is
+// read from every directory the script reaches, and a write run from inside
+// a managed directory is denied.
+func TestShellRulesFollowCd(t *testing.T) {
+	root, dirs := codexRepo(t)
+	for _, cmd := range []string{
+		"cd docs && rm plans/0001-abc-impl-x.md",
+		"cd docs; cd plans; sed -i s/a/b/ 0001-abc-impl-x.md",
+		"cd docs/plans && rm 0001-abc-impl-x.md",
+		"cd docs && cd plans && mv 0001-abc-impl-x.md /tmp/",
+		"pushd docs && rm -f stories/x.md",
+		"cd docs && cd superpowers && rm plans/old.md",
+	} {
+		if d := CheckWrite(bash(root, cmd), dirs); !d.Denied() {
+			t.Errorf("%q allowed", cmd)
+		}
+		if d := CheckWrite(shellCall(t, root, "bash", "-lc", cmd), dirs); !d.Denied() {
+			t.Errorf("codex %q allowed", cmd)
+		}
+	}
+	for _, cmd := range []string{"cd src && rm -rf build", "cd docs && rm -f notes.txt", "cd docs/plans && ls", "cd /tmp && rm -rf plans"} {
+		if d := CheckWrite(bash(root, cmd), dirs); d.Denied() {
+			t.Errorf("%q denied: %+v", cmd, d)
+		}
+	}
+}
+
+// A Codex shell apply_patch's body is patch text, checked through its file
+// operations, not shell (review M-11).
+func TestPatchBodyIsNotShell(t *testing.T) {
+	root, dirs := codexRepo(t)
+	redirect := "> " + "docs/plans/x.md"
+	call := shellCall(t, root, "bash", "-lc", "apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: README.md\n@@\n hello\n+rm docs/plans/0001-abc-impl-x.md "+redirect+"\n world\n*** End Patch\nEOF")
+	if d := CheckWrite(call, dirs); d.Denied() {
+		t.Errorf("patch body read as shell: %+v", d)
+	}
+	// The script around the patch is still shell.
+	call = shellCall(t, root, "bash", "-lc", "rm docs/plans/0001-abc-impl-x.md; apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: README.md\n@@\n-hello\n+hi\n*** End Patch\nEOF")
+	wantDeny(t, CheckWrite(call, dirs), "plan_update")
+	// A heredoc that feeds a shell stays shell.
+	wantDeny(t, CheckWrite(bash(root, "bash <<'EOF'\nrm docs/plans/0001-abc-impl-x.md\nEOF"), dirs), "plan_update")
+}
+
+func bash(cwd, cmd string) WriteCall { return input("Bash", cwd, map[string]any{"command": cmd}) }

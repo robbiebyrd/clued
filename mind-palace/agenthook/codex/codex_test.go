@@ -248,3 +248,31 @@ func TestArgvPatchMentioningApplyPatchIsComplete(t *testing.T) {
 		t.Errorf("%+v (%v)", ev.Tool, err)
 	}
 }
+
+// The patch heredocs follow bash's delimiter rule, and what the scan cannot
+// settle leaves the call incomplete (review I-2).
+func TestPatchHeredocDecoysAreIncomplete(t *testing.T) {
+	patch := "*** Begin Patch\n*** Delete File: a\n*** End Patch\n"
+	for name, script := range map[string]string{
+		"decoy terminator":  "cat <<E\"F\"\nEF\ncat p | apply_patch\nE",
+		"escaped <<":        "echo \\<<E\ncat p | apply_patch\nE",
+		"two on its line":   "apply_patch <<'A' <<'B'\n" + patch + "A\n" + patch + "B",
+		"subst in body":     "cat <<E\n$(apply_patch <<'X'\n" + patch + "X\n)\nE",
+		"unsettled word":    "cat <<$E\nz\n$E\napply_patch <<'X'\n" + patch + "X",
+		"near-miss":         "cat <<E\n E\napply_patch <<'X'\n" + patch + "X\nE",
+		"quoted delim body": "apply_patch <<E\"F\"\n" + patch + "E\nEF\ncat p | apply_patch",
+	} {
+		if !shellTool(t, script).FilesIncomplete {
+			t.Errorf("%s: not flagged: %q", name, script)
+		}
+	}
+	// The whole word after quote removal ends the patch.
+	tool := shellTool(t, "apply_patch <<'E'F\n"+patch+"EF")
+	if tool.FilesIncomplete || len(tool.Files) != 1 || tool.Files[0].Path != "a" {
+		t.Errorf("quoted word: %+v", tool)
+	}
+	tool = shellTool(t, "apply_patch <<-EOF\n\t*** Begin Patch\n\t*** Delete File: a\n\t*** End Patch\n\tEOF")
+	if tool.FilesIncomplete || len(tool.Files) != 1 {
+		t.Errorf("<<- body: %+v", tool)
+	}
+}

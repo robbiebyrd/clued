@@ -16,8 +16,72 @@ func TestStripHeredocBodies(t *testing.T) {
 		"arithmetic":   {"echo $((1<<N))\ncd d\nN", "echo $((1<<N))\ncd d\nN"},
 		"here-string":  {"cat <<<X\ncd d\nX", "cat <<<X\ncd d\nX"},
 	} {
-		if got := StripHeredocBodies(c.in); got != c.want {
-			t.Errorf("%s: got %q want %q", name, got, c.want)
+		if got, ok := StripHeredocBodies(c.in); got != c.want || !ok {
+			t.Errorf("%s: got %q, %v want %q", name, got, ok, c.want)
+		}
+	}
+}
+
+// The delimiter is the whole word after quote removal, as bash takes it.
+func TestHeredocDelimiterIsTheWholeWordUnquoted(t *testing.T) {
+	for in, want := range map[string]struct {
+		delim  string
+		quoted bool
+	}{
+		"cat <<E\"F\"":     {"EF", true},
+		"cat <<'E'F":       {"EF", true},
+		"cat <<\"E F\"":    {"E F", true},
+		"cat <<E\\F":       {"EF", true},
+		"cat <<\\EOF":      {"EOF", true},
+		"cat <<EOF;":       {"EOF", false},
+		"cat << EOF >x":    {"EOF", false},
+		"cat <<-'A-B'|x":   {"A-B", true},
+		"cat <<\"a\\\"b\"": {`a"b`, true},
+	} {
+		s := ScanShell(in + "\n")
+		if !s.Settled || len(s.Heredocs) != 1 || s.Heredocs[0].Delim != want.delim || s.Heredocs[0].Quoted != want.quoted {
+			t.Errorf("%q: %+v", in, s)
+		}
+	}
+}
+
+func TestDecoyTerminatorsAreReadAsBashReadsThem(t *testing.T) {
+	for name, c := range map[string]struct{ in, want string }{
+		"embedded quotes":   {"cat <<E\"F\"\nEF\ncd d\nE", "cat <<E\"F\"\nEF\ncd d\nE"},
+		"escaped <<":        {"echo \\<<E\ncd d\nE", "echo \\<<E\ncd d\nE"},
+		"multi-line string": {"echo \"\ncat <<E\n\"\ncd d\nE", "echo \"\ncat <<E\n\"\ncd d\nE"},
+		"inside $()":        {"x=$(cat <<E\nb\nE\n)\ncd d", "x=$(cat <<E\nE\n)\ncd d"},
+		"comment after":     {"cat <<E # c\nb\nE\ncd d", "cat <<E # c\nE\ncd d"},
+		"no blank match":    {"cat <<E\nb\nE \nE\ncd d", ""},
+	} {
+		got, ok := StripHeredocBodies(c.in)
+		if c.want == "" {
+			if ok {
+				t.Errorf("%s: settled: %q", name, got)
+			}
+			continue
+		}
+		if got != c.want || !ok {
+			t.Errorf("%s: got %q, %v want %q", name, got, ok, c.want)
+		}
+	}
+}
+
+func TestUnsettledScripts(t *testing.T) {
+	for _, in := range []string{
+		"cat <<$E\nx\n$E",
+		"cat <<$'E'\nx\nE",
+		"cat <<`e`\nx\n",
+		"cat <<\nx",
+		"cat <<'E\nF'\nx",
+		"cat <<E \"\nx\"\nE",
+		"cat <<E\nx\n E\nE\n",
+		"cat <<E\nx\nE)\nE\n",
+		"cat <<E\nx\nE\necho \"",
+		"cat <<E\n$(cat <<F)\nE\nF",
+	} {
+		if _, ok := StripHeredocBodies(in); ok {
+			t.Errorf("%q settled", in)
 		}
 	}
 }

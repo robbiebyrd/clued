@@ -87,14 +87,30 @@ func (a *App) hookRegistry() *agenthook.Registry {
 	return r
 }
 
+// checkWrite is the write guard's rule; a test replaces it.
+var checkWrite = hookguard.CheckWrite
+
+// writeGuardPanicReason is the denial a panicking write guard gives.
+const writeGuardPanicReason = "clued's write guard failed (see hook.log), so the call is denied: it cannot be shown to stay clear of the plans and stories mind-palace manages."
+
 // listenWriteGuard routes writes to plans and stories through mind-palace.
-func (a *App) listenWriteGuard(_ context.Context, ev *agenthook.Event) (agenthook.Response, error) {
+// A panic inside it denies the call rather than failing open as the
+// dispatcher does for other listeners: the guard's only failure mode is a
+// bug, and the call it was judging may be the one it exists to stop.
+func (a *App) listenWriteGuard(_ context.Context, ev *agenthook.Event) (r agenthook.Response, err error) {
+	defer func() {
+		// The panic value is left out of the log: it may hold hook content.
+		if recover() != nil {
+			a.hookLogf("write-guard: panic (value withheld); the call is denied")
+			r, err = agenthook.Response{Permission: agenthook.PermissionDeny, Reason: writeGuardPanicReason}, nil
+		}
+	}()
 	call := hookguard.WriteCallFor(ev)
-	verdict := hookguard.CheckWrite(call, a.guardDirs(call.Cwd))
+	verdict := checkWrite(call, a.guardDirs(call.Cwd))
 	if verdict == nil {
 		return agenthook.Response{}, nil
 	}
-	r := agenthook.Response{Context: verdict.Context}
+	r = agenthook.Response{Context: verdict.Context}
 	if verdict.Deny {
 		r.Permission, r.Reason = agenthook.PermissionDeny, verdict.Reason
 	}

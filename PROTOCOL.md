@@ -381,7 +381,10 @@ not be encoded) is one line `<RFC3339> <text>` appended (mode 0600) to
 `~/.claude/plugins/data/clued/config.json`; `hook.log` replaces the `relay.log` of older versions);
 a listener that did not answer also adds `clued: <listener> did not answer
 (<timeout|error|panic>); see <hook.log>` as the reply's user message, and a
-panic's value is never logged. The listeners, by mode, priority (lower
+panic's value is never logged. The one exception is a panic inside
+`write-guard`: it is logged the same way but answers with a denial, since
+the guard's only failure mode is a bug and the call may be the one it
+exists to stop. The listeners, by mode, priority (lower
 answers first) and timeout:
 
 | Listener | Mode | Events (tool kinds) | Priority | Timeout |
@@ -520,7 +523,23 @@ story (`closes|fixes|resolves #NNNN-xxx`) that is not complete or archived
 is denied, as are redirects into a managed directory or to a new file under
 `docs/superpowers/specs/`, and write commands
 (`rm`, `mv`, `cp`, `tee`, `touch`, `sed -i`, `perl -i`, …) naming one,
-unless the command invokes `mind-palace` or `clued`.
+unless the command invokes `mind-palace` or `clued`. A relative path in a
+shell command is read from `cwd` and from every directory the script's own
+`cd` and `pushd` words reach (`cd docs && rm plans/x.md`), and a write
+command run after a `cd` into a managed directory is denied. For Codex, the
+file operations of an `apply_patch` (the tool, the argv form or an
+`apply_patch <<DELIM` heredoc of a shell command) get the rules of `Write`
+and `Edit` above, read from every directory the script reaches; the
+heredoc bodies are found the way bash reads them (the delimiter is the whole
+word after quote removal, `<<E"F"` ends at `EF`; the terminator is a line
+that is exactly the delimiter, after leading tabs for `<<-`; a `<<` that is
+quoted, escaped, commented out or arithmetic is none), and a patch body is
+checked through its operations, not as shell. A heredoc the scan cannot
+settle (a delimiter with `$` or a backquote, or none; a body line that is
+almost the terminator; a quote left open) fails closed: a patch with a
+relative path is denied, and so is any script that mentions `apply_patch`,
+as are a patch that cannot be parsed and an `apply_patch` whose input the
+scan did not read (a pipe, a redirect, a substitution).
 
 **Listener `peer-guard`** (`PreToolUse` on `Write`, `Edit`,
 `MultiEdit`, `NotebookEdit`; the refresh budget is 400 ms, 800 ms in remote

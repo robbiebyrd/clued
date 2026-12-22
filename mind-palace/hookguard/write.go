@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/codex"
 	"github.com/robbiebyrd/clued/mind-palace/kind"
 	"github.com/robbiebyrd/clued/mind-palace/markdown"
 	"github.com/robbiebyrd/clued/mind-palace/model"
@@ -175,11 +176,27 @@ func CheckWrite(c WriteCall, dirs Dirs) *Verdict {
 		return deny(incompleteDenial(c.Cwd, dirs))
 	}
 	if c.Command != "" {
-		if v := checkBash(c.Command, c.Cwd, dirs); v != nil {
+		cmd := c.Command
+		if len(c.Files) > 0 {
+			// The bodies of the apply_patch heredocs are patch text, checked
+			// above through Files, not shell.
+			cmd = stripPatchBodies(cmd)
+		}
+		if v := checkBash(cmd, c.Cwd, dirs); v != nil {
 			return v
 		}
 	}
 	return ctx
+}
+
+// stripPatchBodies returns a script without the bodies of its apply_patch
+// heredocs; a script the heredoc scan cannot settle is returned whole.
+func stripPatchBodies(cmd string) string {
+	scan := agenthook.ScanShell(cmd)
+	if !scan.Settled {
+		return cmd
+	}
+	return scan.Stripped(codex.IsPatchHeredoc)
 }
 
 // cdRe matches a cd, pushd or popd at command position, with the rest of
@@ -197,15 +214,17 @@ var quoteReplacer = strings.NewReplacer("'", "", `"`, "", `\`, "")
 // every directory it reaches, each prefix of a chain kept. ok is false when
 // the script's directory cannot be followed: a target that is not a plain
 // literal (a variable, substitution, glob, ~, -, none, a quoted space), a
-// popd, a subshell, env -C, or a cd word the scan did not read.
+// popd, a subshell, env -C, a cd word the scan did not read, or a heredoc
+// the scanner cannot settle (agenthook.ScanShell).
 func cdBases(cwd, cmd string) (bases []string, ok bool) {
 	ok = true
 	cur := absPath(cwd, ".")
 	// Heredoc bodies are data, not script; quotes and backslashes are
 	// dropped so "cd", 'cd' and c\d are the word they run as.
-	cmd = quoteReplacer.Replace(agenthook.StripHeredocBodies(cmd))
+	stripped, settled := agenthook.StripHeredocBodies(cmd)
+	cmd = quoteReplacer.Replace(stripped)
 	matches := cdRe.FindAllStringSubmatch(cmd, -1)
-	if len(cdWordRe.FindAllString(cmd, -1)) != len(matches) || chdirRe.MatchString(cmd) || strings.Contains(cmd, "(cd") || strings.Contains(cmd, "( cd") {
+	if !settled || len(cdWordRe.FindAllString(cmd, -1)) != len(matches) || chdirRe.MatchString(cmd) || strings.Contains(cmd, "(cd") || strings.Contains(cmd, "( cd") {
 		ok = false
 	}
 	for _, m := range matches {
@@ -608,6 +627,9 @@ var closesStoryRe = regexp.MustCompile(`(?i)\b(?:closes?|closed|completes?|compl
 
 var gitCommitRe = regexp.MustCompile(`(?:^|[\s;&|(])git\s+(?:[^;&|]*?\s)?commit(?:\s|$)`)
 
+// checkBash applies the shell rules. Relative paths are read from cwd and
+// from every directory the script's cd and pushd words reach (cdBases), and
+// a write run from inside a managed directory is denied.
 func checkBash(cmd, cwd string, dirs Dirs) *Verdict {
 	if strings.TrimSpace(cmd) == "" {
 		return nil
@@ -617,57 +639,91 @@ func checkBash(cmd, cwd string, dirs Dirs) *Verdict {
 			return d
 		}
 	}
+	reached, _ := cdBases(cwd, cmd)
+	bases := append([]string{cwd}, reached...)
 	// A redirection into a managed directory bypasses the service even when
 	// the command also runs mind-palace, so it is checked first.
 	for _, m := range redirectRe.FindAllStringSubmatch(cmd, -1) {
-		p := absPath(cwd, m[1])
-		if isSuperpowersPlan(p) {
-			return deny(superpowersPlansDenial)
-		}
-		if isNewSuperpowersSpec(p) {
-			return deny(superpowersSpecsDenial)
-		}
-		if t, ok := locate(p, dirs); ok {
-			return deny(fmt.Sprintf("Cannot write into %s/ from the shell. Create a %s with %s and change one with %s, %s or the other %s_* tools.",
-				shortDir(cwd, dirs.of(t.kind)), t.kind.Name, mcp(t.kind, "create", "create --input "+t.kind.Name+".json"), mcp(t.kind, "update", "update <id> --content body.md"), mcp(t.kind, "setStatus", "set-status <id> <status>"), t.kind.Name))
+		for _, base := range bases {
+			p := absPath(base, m[1])
+			if isSuperpowersPlan(p) {
+				return deny(superpowersPlansDenial)
+			}
+			if isNewSuperpowersSpec(p) {
+				return deny(superpowersSpecsDenial)
+			}
+			if t, ok := locate(p, dirs); ok {
+				return deny(fmt.Sprintf("Cannot write into %s/ from the shell. Create a %s with %s and change one with %s, %s or the other %s_* tools.",
+					shortDir(cwd, dirs.of(t.kind)), t.kind.Name, mcp(t.kind, "create", "create --input "+t.kind.Name+".json"), mcp(t.kind, "update", "update <id> --content body.md"), mcp(t.kind, "setStatus", "set-status <id> <status>"), t.kind.Name))
+			}
 		}
 	}
 	if !shellWriteRe.MatchString(cmd) || mindPalaceRe.MatchString(cmd) {
 		return nil
 	}
-	if mentionsDir(cmd, cwd, SuperpowersPlansDir) {
+	if mentionsDir(cmd, cwd, reached, SuperpowersPlansDir) {
 		return deny("Plans are stored by mind-palace, not kept under " + SuperpowersPlansDir + "/. Save a new plan with the plan_create MCP tool, or change an existing plan's content with plan_update.")
 	}
 	for _, c := range []struct {
 		k   *kind.Kind
 		dir string
 	}{{kind.Must(kind.Plan), dirs.Plans}, {kind.Must(kind.Story), dirs.Stories}} {
-		if c.dir != "" && mentionsDir(cmd, cwd, c.dir) {
+		if c.dir != "" && mentionsDir(cmd, cwd, reached, c.dir) {
 			return deny(shellDenial(cwd, c.k, c.dir))
 		}
 	}
 	return nil
 }
 
-// mentionsDir reports whether cmd names dir (absolute, or relative to cwd)
-// as a whole path component.
-func mentionsDir(cmd, cwd, dir string) bool {
+// mentionsDir reports whether cmd names dir as a whole path component: dir
+// absolute, or written relative to cwd or to one of reached (the
+// directories the script's cd words reach); a relative dir (the
+// superpowers plans directory) counts wherever it appears, also as the rest
+// of its path after a directory that ends in its first components. A
+// reached directory inside dir counts too: the script runs there.
+func mentionsDir(cmd, cwd string, reached []string, dir string) bool {
 	candidates := []string{filepath.ToSlash(dir)}
-	if cwd != "" && filepath.IsAbs(dir) {
-		if rel, err := filepath.Rel(cwd, dir); err == nil && !strings.HasPrefix(rel, "..") {
-			candidates = append(candidates, filepath.ToSlash(rel), "./"+filepath.ToSlash(rel))
+	for i, base := range append([]string{cwd}, reached...) {
+		if base == "" {
+			continue
+		}
+		cd := i > 0
+		if filepath.IsAbs(dir) {
+			if cd && isUnder(base, dir) {
+				return true
+			}
+			if rel, err := filepath.Rel(base, dir); err == nil && !strings.HasPrefix(rel, "..") {
+				candidates = append(candidates, filepath.ToSlash(rel), "./"+filepath.ToSlash(rel))
+			}
+			continue
+		}
+		b := filepath.ToSlash(base)
+		if cd && inDirAnywhere(b+"/", dir) {
+			return true
+		}
+		parts := strings.Split(dir, "/")
+		for k := 1; k < len(parts); k++ {
+			if strings.HasSuffix(b, "/"+strings.Join(parts[:k], "/")) {
+				candidates = append(candidates, strings.Join(parts[k:], "/"))
+			}
 		}
 	}
 	for _, c := range candidates {
 		if c == "" || c == "." {
 			continue
 		}
-		re := regexp.MustCompile(`(?:^|[\s"'=:(/])` + regexp.QuoteMeta(c) + `(?:/|\s|"|'|$)`)
+		re := regexp.MustCompile(`(?:^|[\s"'=:(/])` + regexp.QuoteMeta(c) + `(?:/|[\s"';&|)]|$)`)
 		if re.MatchString(cmd) {
 			return true
 		}
 	}
 	return false
+}
+
+// isUnder reports whether path lies inside dir (both absolute and clean).
+func isUnder(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // checkStoryCommit refuses a commit whose message closes a story that is

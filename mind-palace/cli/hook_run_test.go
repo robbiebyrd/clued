@@ -18,6 +18,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/codex"
+	"github.com/robbiebyrd/clued/mind-palace/hookguard"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 )
 
@@ -559,5 +560,28 @@ func TestHookRunBackgroundStartsTheMemoryRunInRemoteMode(t *testing.T) {
 	run("codex", "SessionEnd")
 	if len(*runs) != 0 {
 		t.Errorf("memory runs = %v with the engine or the session off", *runs)
+	}
+}
+
+// A panicking write guard denies the call (review M-8): its only failure
+// mode is a bug, and the old `hook write-guard` blocked on a panic too. The
+// log line holds no content.
+func TestAPanickingWriteGuardDenies(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	prev := checkWrite
+	checkWrite = func(hookguard.WriteCall, hookguard.Dirs) *hookguard.Verdict { panic("PLAN BODY sk-secret") }
+	t.Cleanup(func() { checkWrite = prev })
+	payload := `{"hook_event_name":"PreToolUse","session_id":"s","cwd":"/tmp","tool_name":"Write","tool_input":{"file_path":"/tmp/x.txt","content":"y"}}`
+	r := hookRun(t, payload)
+	if r.code != 0 || !strings.Contains(r.stdout, `"permissionDecision":"deny"`) || strings.Contains(r.stdout, "PLAN BODY") {
+		t.Fatalf("got %+v", r)
+	}
+	r = codexRun(t, `{"hook_event_name":"PreToolUse","session_id":"s","turn_id":"t","cwd":"/tmp","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Add File: x\n+y\n*** End Patch"}}`)
+	if r.code != 0 || !strings.Contains(r.stdout, `"permissionDecision":"deny"`) {
+		t.Fatalf("codex: %+v", r)
+	}
+	lines := strings.Join(hookLogLines(t), "\n")
+	if !strings.Contains(lines, "write-guard: panic") || strings.Contains(lines, "PLAN BODY") {
+		t.Errorf("hook.log = %q", lines)
 	}
 }
