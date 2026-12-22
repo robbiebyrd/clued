@@ -210,6 +210,16 @@ func (h *harness) InsertHookEvent(ctx context.Context, ev session.Doc) error {
 	return h.as(account).InsertHookEvent(ctx, ev)
 }
 
+// The agent_event fill has no route: the adapter's ErrUnsupported makes the
+// suite skip those cases.
+func (h *harness) HookEventsWithout(ctx context.Context, field string, after any, limit int) ([]session.Doc, error) {
+	return h.as("").HookEventsWithout(ctx, field, after, limit)
+}
+
+func (h *harness) SetHookEventFieldIfAbsent(ctx context.Context, id any, field string, value any) (bool, error) {
+	return h.as("").SetHookEventFieldIfAbsent(ctx, id, field, value)
+}
+
 func (h *harness) HookEventIDsByToolUse(ctx context.Context, sessionID string, toolUseIDs []string) ([]string, error) {
 	return h.as("").HookEventIDsByToolUse(ctx, sessionID, toolUseIDs)
 }
@@ -898,5 +908,16 @@ func TestCapabilitiesOfAnOldServerWithTheNotFoundEnvelope(t *testing.T) {
 	}
 	if _, err := remotesession.Capabilities(ctx, c); !errors.Is(err, remotesession.ErrNoAgentSupport) {
 		t.Fatalf("err = %v, want ErrNoAgentSupport", err)
+	}
+}
+
+func TestHookEventFillOperationsAreUnsupported(t *testing.T) {
+	s := newServer(t, false, sessionapi.Options{})
+	st := s.client(t, "acc")
+	if _, err := st.HookEventsWithout(ctx, "agent_event", nil, 10); !errors.Is(err, session.ErrUnsupported) {
+		t.Errorf("HookEventsWithout = %v, want ErrUnsupported", err)
+	}
+	if w, err := st.SetHookEventFieldIfAbsent(ctx, "1", "agent_event", session.Doc{}); !errors.Is(err, session.ErrUnsupported) || w {
+		t.Errorf("SetHookEventFieldIfAbsent = %v, %v, want false, ErrUnsupported", w, err)
 	}
 }

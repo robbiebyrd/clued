@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -375,6 +376,19 @@ var ErrNoAccount = errors.New("account id is required")
 // runs on the server). Callers must not wire such a store to enrich.Loop.
 var ErrUnsupported = errors.New("operation not supported by this store")
 
+// HookEventFillField is the one hook event field HookEventsWithout and
+// SetHookEventFieldIfAbsent accept: the neutral projection of the event.
+const HookEventFillField = "agent_event"
+
+// CheckHookEventFillField returns the error those operations give for any
+// field but HookEventFillField.
+func CheckHookEventFillField(field string) error {
+	if field != HookEventFillField {
+		return fmt.Errorf("session: hook event field %q is not supported (only %q)", field, HookEventFillField)
+	}
+	return nil
+}
+
 // Lookup is the read access an enricher gets to the store.
 type Lookup interface {
 	HookEventIDsByToolUse(ctx context.Context, sessionID string, toolUseIDs []string) ([]string, error)
@@ -431,6 +445,18 @@ type Store interface {
 	// InsertHookEvent stores one event as given. A MemorySaved event whose
 	// memory.hash the account already holds is dropped without error.
 	InsertHookEvent(ctx context.Context, ev Doc) error
+	// HookEventsWithout returns hook events, with their _id, whose field
+	// holds no value yet (for "agent_event": no agent_event.v), in _id order
+	// after the _id after (from the start when nil), at most limit. Only
+	// "agent_event" is accepted; any other field is an error naming it. A
+	// store persists; it does not choose what. ErrUnsupported on a remote
+	// store.
+	HookEventsWithout(ctx context.Context, field string, after any, limit int) ([]Doc, error)
+	// SetHookEventFieldIfAbsent sets field on the hook event with that _id
+	// only while the field is still absent, and reports whether it wrote.
+	// Only "agent_event" is accepted. Of concurrent calls on one event
+	// exactly one writes. ErrUnsupported on a remote store.
+	SetHookEventFieldIfAbsent(ctx context.Context, id any, field string, value any) (bool, error)
 	// UpsertTranscriptLines is an unordered bulk upsert on {session_id, seq};
 	// created_at is set on insert only.
 	UpsertTranscriptLines(ctx context.Context, lines []TranscriptLine) error

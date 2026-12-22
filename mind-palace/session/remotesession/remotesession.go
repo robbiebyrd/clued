@@ -212,6 +212,16 @@ func (s *Store) HookEventIDsByToolUse(ctx context.Context, sessionID string, too
 	return s.strList(ctx, "POST", prefix+"/hook-events/by-tool-use", body)
 }
 
+// HookEventsWithout and SetHookEventFieldIfAbsent have no route: the fill of
+// agent_event runs where the store is local.
+func (s *Store) HookEventsWithout(context.Context, string, any, int) ([]session.Doc, error) {
+	return nil, session.ErrUnsupported
+}
+
+func (s *Store) SetHookEventFieldIfAbsent(context.Context, any, string, any) (bool, error) {
+	return false, session.ErrUnsupported
+}
+
 func (s *Store) BashEvents(ctx context.Context, q session.CommandQuery) ([]session.Doc, error) {
 	return s.docs(ctx, "POST", prefix+"/bash-events", q)
 }

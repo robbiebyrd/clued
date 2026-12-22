@@ -276,7 +276,9 @@ output, or title.
 
 ### Enrichers
 
-An enrichment loop runs inside the daemon every 5 seconds and stores results
+A fill job beside it (every 10 minutes, `session migrate agent-events` runs
+one pass by hand) gives hook events stored without one their `agent_event`
+projection. An enrichment loop runs inside the daemon every 5 seconds and stores results
 under `enrichments.<name>` on each matching document. Documents an enricher
 does not apply to are marked skipped so they leave its queue; transient write
 failures are retried; a panicking enricher is recorded, not fatal. Once an

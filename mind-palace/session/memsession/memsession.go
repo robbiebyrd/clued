@@ -916,6 +916,42 @@ func (s *Store) HookEventIDsByToolUse(_ context.Context, sessionID string, toolU
 	return ids, nil
 }
 
+func (s *Store) HookEventsWithout(_ context.Context, field string, after any, limit int) ([]session.Doc, error) {
+	if err := session.CheckHookEventFillField(field); err != nil {
+		return nil, err
+	}
+	from := int64(-1)
+	if after != nil {
+		from = idNumber(after)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pending := s.filter(hookEvents, func(d session.Doc) bool {
+		return idNumber(d["_id"]) > from && d.Map(field)["v"] == nil
+	})
+	sort.SliceStable(pending, func(i, j int) bool { return idNumber(pending[i]["_id"]) < idNumber(pending[j]["_id"]) })
+	return copies(page(pending, 0, limit)), nil
+}
+
+func (s *Store) SetHookEventFieldIfAbsent(_ context.Context, id any, field string, value any) (bool, error) {
+	if err := session.CheckHookEventFillField(field); err != nil {
+		return false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.find(hookEvents, func(d session.Doc) bool { return d["_id"] == id })
+	if d == nil {
+		return false, nil
+	}
+	// Absent means what HookEventsWithout scans for: no field, a null, or an
+	// object without v (a malformed projection is repaired, not rescanned).
+	if d.Map(field)["v"] != nil {
+		return false, nil
+	}
+	d[field] = storable(value)
+	return true, nil
+}
+
 func (s *Store) BashEvents(_ context.Context, q session.CommandQuery) ([]session.Doc, error) {
 	re, err := compileRe(q.PatternRe)
 	if err != nil {

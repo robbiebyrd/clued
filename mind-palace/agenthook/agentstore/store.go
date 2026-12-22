@@ -41,18 +41,25 @@ func Wrap(inner session.Store, adapters map[string]agenthook.Adapter) session.St
 
 func (s *store) InsertHookEvent(ctx context.Context, ev session.Doc) error {
 	if _, has := ev["agent_event"]; !has {
-		name, _ := ev.String("hook_event_name")
-		var proj map[string]any
-		if isClued(name) {
-			proj = map[string]any{"v": 1, "agent": agenthook.AgentClued, "kind": string(agenthook.KindOther), "native": name}
-		} else {
-			proj = s.project(ev, name)
-		}
 		out := maps.Clone(ev)
-		out["agent_event"] = proj
+		out["agent_event"] = ProjectDoc(ev, s.adapters)
 		ev = out
 	}
 	return s.Store.InsertHookEvent(ctx, ev)
+}
+
+// ProjectDoc is the one rule that gives a stored hook event its agent_event,
+// shared by the insert decorator and the Filler: the clued records
+// (session.CluedRecordNames) become agent "clued" kind "other"; anything
+// else is decoded by the adapter named by its clued_agent ("claude-code"
+// when absent) and projected; a decode failure or an unknown agent gives
+// kind "other" with the native name.
+func ProjectDoc(doc session.Doc, adapters map[string]agenthook.Adapter) map[string]any {
+	name, _ := doc.String("hook_event_name")
+	if isClued(name) {
+		return map[string]any{"v": 1, "agent": agenthook.AgentClued, "kind": string(agenthook.KindOther), "native": name}
+	}
+	return project(doc, name, adapters)
 }
 
 func isClued(name string) bool {
@@ -64,7 +71,7 @@ func isClued(name string) bool {
 	return false
 }
 
-func (s *store) project(ev session.Doc, name string) map[string]any {
+func project(ev session.Doc, name string, adapters map[string]agenthook.Adapter) map[string]any {
 	agent, _ := ev.String("clued_agent")
 	if agent == "" {
 		agent = defaultAgent
@@ -73,7 +80,7 @@ func (s *store) project(ev session.Doc, name string) map[string]any {
 	if name != "" {
 		fallback["native"] = name
 	}
-	a, ok := s.adapters[agent]
+	a, ok := adapters[agent]
 	if !ok {
 		return fallback
 	}

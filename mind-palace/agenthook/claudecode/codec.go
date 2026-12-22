@@ -18,9 +18,11 @@ package claudecode
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
+	"github.com/robbiebyrd/clued/mind-palace/session/structpatch"
 )
 
 // nativeEvents are the hook events hooks/hooks.json registers, in its order.
@@ -152,6 +154,9 @@ func (adapter) Decode(payload []byte, now time.Time) (*agenthook.Event, error) {
 	case agenthook.KindToolPost, agenthook.KindToolError:
 		ev.Tool = makeTool(&p)
 		ev.Tool.Output = p.ToolResponse
+		if ev.Kind == agenthook.KindToolPost {
+			addHunks(ev.Tool)
+		}
 		ev.Tool.Error = p.ToolError
 	case agenthook.KindPromptSubmitted:
 		ev.Prompt = p.Prompt
@@ -325,4 +330,47 @@ func (adapter) Encode(ev *agenthook.Event, r agenthook.Response) ([]byte, error)
 		return nil, nil
 	}
 	return json.Marshal(out)
+}
+
+// addHunks fills the Hunks of a post-edit tool call from the tool_response's
+// structuredPatch (Edit, MultiEdit, Write). Only PostToolUse carries one;
+// MultiEdit's patch covers the whole file, so it goes on the first FileOp
+// (a sum over the call's files counts each hunk once).
+func addHunks(t *agenthook.Tool) {
+	switch t.Name {
+	case "Edit", "MultiEdit", "Write":
+	default:
+		return
+	}
+	if len(t.Files) == 0 || len(t.Output) == 0 {
+		return
+	}
+	var resp map[string]any
+	if json.Unmarshal(t.Output, &resp) != nil {
+		return
+	}
+	sum, ok := structpatch.Parse(resp["structuredPatch"])
+	if !ok {
+		return
+	}
+	for _, lines := range sum.HunkLines {
+		var h agenthook.Hunk
+		changed := false
+		for _, l := range lines {
+			switch {
+			case strings.HasPrefix(l, "-"):
+				h.Removed, changed = append(h.Removed, l[1:]), true
+			case strings.HasPrefix(l, "+"):
+				h.Added, changed = append(h.Added, l[1:]), true
+			default:
+				ctx := strings.TrimPrefix(l, " ")
+				if changed {
+					h.After = append(h.After, ctx)
+				} else {
+					h.Before = append(h.Before, ctx)
+				}
+			}
+		}
+		t.Files[0].Hunks = append(t.Files[0].Hunks, h)
+	}
 }
