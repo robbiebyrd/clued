@@ -20,6 +20,7 @@
   ],
   "extensions": {
     "com.openai": {
+      "hooks": [],
       "interface": {
         "displayName": "clued",
         "shortDescription": "Plans, stories and session memory over MCP"

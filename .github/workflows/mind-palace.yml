@@ -12,9 +12,11 @@ on:
       - 'skills/**'
       - 'scripts/**'
       - '.mcp.json'
+      - 'mcp.json'
       - 'plugin.json'
       - '.claude-plugin/plugin.json'
       - '.claude-plugin/marketplace.json'
+      - '.agents/plugins/marketplace.json'
       - 'LICENSE'
       - 'NOTICE'
       - 'Dockerfile.server'
@@ -31,9 +33,11 @@ on:
       - 'skills/**'
       - 'scripts/**'
       - '.mcp.json'
+      - 'mcp.json'
       - 'plugin.json'
       - '.claude-plugin/plugin.json'
       - '.claude-plugin/marketplace.json'
+      - '.agents/plugins/marketplace.json'
       - 'LICENSE'
       - 'NOTICE'
       - 'Dockerfile.server'
@@ -362,10 +366,13 @@ jobs:
           if [ "$action" = bump ]; then
             current=$(jq -r .version .claude-plugin/plugin.json)
             echo "v$current is released; bumping main to v$version"
-            sed -i -E "s/\"version\": \"$current\"/\"version\": \"$version\"/" .claude-plugin/plugin.json .claude-plugin/marketplace.json plugin.json
+            sed -i -E "s/\"version\": \"$current\"/\"version\": \"$version\"/" .claude-plugin/plugin.json .claude-plugin/marketplace.json plugin.json .agents/plugins/marketplace.json
             jq -e --arg v "$version" '.version == $v' .claude-plugin/plugin.json >/dev/null
             jq -e --arg v "$version" 'all(.plugins[]; .version == $v)' .claude-plugin/marketplace.json >/dev/null
             jq -e --arg v "$version" '.version == $v' plugin.json >/dev/null
+            # The Codex marketplace's entries carry no version today (Codex
+            # reads it from plugin.json); one that does must follow.
+            jq -e --arg v "$version" 'all(.plugins[]; (.version // $v) == $v)' .agents/plugins/marketplace.json >/dev/null
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git commit -am "Release v$version [skip ci]"

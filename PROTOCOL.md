@@ -599,6 +599,18 @@ prints a message starting `clued: mind-palace binary not found for
 `scripts/clued session mcp` and `mind-palace` runs
 `scripts/clued mcp --no-session-tools --tools core`.
 
+For Codex, the root `mcp.json` (Agent Plugins 1.0.0: `$schema`
+`https://agent-plugins.org/schemas/1.0.0/mcp.schema.json`, servers under
+`mcpServers`, each `"type": "stdio"`) registers the same two servers with
+`"command": "./scripts/clued"` and the same arguments; Codex resolves the
+`./` path against the installed plugin folder and starts the servers there
+(cwd = the plugin folder, env `PLUGIN_ROOT` and `PLUGIN_DATA`, no
+`CLAUDE_PLUGIN_*`). The shim needs neither: it finds its folder from its
+own path and its data under `~/.claude/plugins/data/clued/`. The root
+`plugin.json` sets `extensions.com.openai.hooks` to `[]`, so Codex loads no
+hooks from the plugin; `.agents/plugins/marketplace.json` is the Codex
+marketplace `clued`.
+
 ## 4. The capture daemon (local mode)
 
 ### 4.1 HTTP API

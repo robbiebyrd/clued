@@ -111,7 +111,9 @@ then `/reload-plugins`.
 The two MCP servers and the skills also run in Codex, Cursor, Gemini CLI and
 VS Code with Copilot, without session capture: see
 [`docs/agents.md`](docs/agents.md) for the binary install and each agent's
-config.
+config. Codex can also install them as a plugin from this repository's Codex
+marketplace (`codex plugin marketplace add robbiebyrd/clued`, then
+`codex plugin add clued@clued`).
 
 ## Free and paid
 
@@ -152,6 +154,7 @@ summary and the page differ.
 | `hooks/uninstall` | Non-interactive cleanup used by `/clued-uninstall` |
 | `scripts/clued` | Shim that finds and runs `mind-palace` (resolution order below) |
 | `.mcp.json` | Two stdio MCP servers: `clued` (`scripts/clued session mcp`, the session tools) and `mind-palace` (`scripts/clued mcp --no-session-tools --tools core`, the core tier of the plan and story tools) |
+| `plugin.json`, `mcp.json`, `.agents/plugins/marketplace.json` | The Codex plugin (`codex plugin marketplace add robbiebyrd/clued`, `codex plugin add clued@clued`): the same two MCP servers through `./scripts/clued` and the skills, and no hooks (`extensions.com.openai.hooks` is `[]`); see [`docs/agents.md`](docs/agents.md#codex) |
 | `skills/` | Agent Skills (`skills/<name>/SKILL.md`; front matter `name` and `description`, plus optional `argument-hint` and `disable-model-invocation`). The skills are the slash commands (`/clued:clued-setup`, `-uninstall`, `-prime`, `-remember`); `clued-setup` and `clued-uninstall` also carry `agents/openai.yaml` so Codex never runs them implicitly; `clued-context` and `plan-storage` route context and plan storage through the plugin |
 
 Events relayed to the daemon: `PreToolUse`, `PostToolUse`,
