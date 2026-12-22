@@ -6,7 +6,7 @@ type: task
 status: blocked
 priority: "3"
 created: "2026-12-21T14:50:48.237Z"
-updated: "2026-12-22T19:21:21.507Z"
+updated: "2026-12-22T22:28:28.782Z"
 tags:
   - codex
   - capture
@@ -61,3 +61,5 @@ Not in the readers, unless the reader has a bug for Claude Code too.
 ### 2026-12-22T17:51:53.609Z - Blocked (2026-12-22): design 0036-how replaces this story's approach (Codex events become an adapter of the agent-neutral hook library, not a translation into Claude Code's shape). The hook-event readers are carried by plan 0038-vw4; the transcript readers wait on story 0236-td7 (agent-neutral transcript model). Do not start it from plan 0033.
 
 ### 2026-12-22T19:21:21.507Z - Carried out by plan 2 of design 0036-how (0038-vw4)
+
+### 2026-12-22T22:28:28.782Z - Hook-event half carried out by plan 2 of design 0036-how (0038-vw4): file_history, peers and search_commands read agent_event rows for Codex as for Claude Code. The transcript half waits on 0236-td7 (agent-neutral transcript model).
