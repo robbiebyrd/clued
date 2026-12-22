@@ -189,47 +189,71 @@ func CheckWrite(c WriteCall, dirs Dirs) *Verdict {
 	return ctx
 }
 
-// stripPatchBodies returns a script without the bodies of its apply_patch
-// heredocs; a script the heredoc scan cannot settle is returned whole.
+// stripPatchBodies returns a script without the bodies of its quoted
+// apply_patch heredocs, which bash hands to apply_patch as they are; an
+// unquoted body is expanded by bash first, so it stays in the shell scan. A
+// script the heredoc scan cannot settle is returned whole.
 func stripPatchBodies(cmd string) string {
 	scan := agenthook.ScanShell(cmd)
 	if !scan.Settled {
 		return cmd
 	}
-	return scan.Stripped(codex.IsPatchHeredoc)
+	return scan.Stripped(func(h agenthook.Heredoc) bool { return h.Quoted && codex.IsPatchHeredoc(h) })
 }
 
-// cdRe matches a cd, pushd or popd at command position, with the rest of
-// its simple command; cdWordRe matches the word anywhere, to find the ones
-// the first did not read.
+// cdRe matches a cd, pushd or popd at command position (also right after a
+// ( or {), with the rest of its simple command; cdWordRe matches the word
+// anywhere, to find the ones the first did not read.
 var (
-	cdRe     = regexp.MustCompile(`(?:^|[;&|\n])[ \t]*(cd|pushd|popd)\b(?:[ \t]+([^;&|\n)]*))?`)
+	cdRe     = regexp.MustCompile(`(?:^|[;&|\n({])[ \t]*(cd|pushd|popd)\b(?:[ \t]+([^;&|\n)]*))?`)
 	cdWordRe = regexp.MustCompile(`(?:^|[^\w./-])(?:cd|pushd|popd)(?:[ \t;&|)]|$)`)
 	chdirRe  = regexp.MustCompile(`(?:^|\s)env\s+(?:\S+\s+)*?(?:-C|--chdir)\b|(?:^|\s)(?:-C|--chdir)[ =]`)
 )
 
 var quoteReplacer = strings.NewReplacer("'", "", `"`, "", `\`, "")
 
-// cdBases follows the cd and pushd words of a script from cwd and returns
-// every directory it reaches, each prefix of a chain kept. ok is false when
+// maxBases bounds the directories cdBases tracks; past it the script is
+// taken as not followed.
+const maxBases = 64
+
+// cdBases follows the cd, pushd and popd words of a script from cwd and
+// returns every directory (cwd excepted) the script may run in. Each
+// relative target is applied to every directory known at that point, not
+// only to the last one, so a cd inside a subshell or a group, a cd - after
+// a cd, and a popd after a pushd, all of which return to a known
+// directory, need no tracking of where the shell actually is: the result
+// holds every directory the script can reach, and more. ok is false when
 // the script's directory cannot be followed: a target that is not a plain
-// literal (a variable, substitution, glob, ~, -, none, a quoted space), a
-// popd, a subshell, env -C, a cd word the scan did not read, or a heredoc
-// the scanner cannot settle (agenthook.ScanShell).
+// literal (a variable, substitution, glob, ~, none, a quoted space), a cd -
+// before any cd and a popd beyond the script's own pushd (they return to a
+// directory from before the script), env -C, a cd word the scan did not
+// read, more than maxBases directories, or a heredoc the scanner cannot
+// settle (agenthook.ScanShell). A heredoc whose body a shell runs (bash
+// <<EOF, cat <<EOF | sh) is read as script; any other body is data.
 func cdBases(cwd, cmd string) (bases []string, ok bool) {
 	ok = true
-	cur := absPath(cwd, ".")
-	// Heredoc bodies are data, not script; quotes and backslashes are
-	// dropped so "cd", 'cd' and c\d are the word they run as.
-	stripped, settled := agenthook.StripHeredocBodies(cmd)
-	cmd = quoteReplacer.Replace(stripped)
-	matches := cdRe.FindAllStringSubmatch(cmd, -1)
-	if !settled || len(cdWordRe.FindAllString(cmd, -1)) != len(matches) || chdirRe.MatchString(cmd) || strings.Contains(cmd, "(cd") || strings.Contains(cmd, "( cd") {
+	start := absPath(cwd, ".")
+	scan := agenthook.ScanShell(cmd)
+	if !scan.Settled {
 		ok = false
 	}
+	// Quotes and backslashes are dropped so "cd", 'cd' and c\d are the word
+	// they run as.
+	cmd = quoteReplacer.Replace(scan.Stripped(func(h agenthook.Heredoc) bool { return !scan.FeedsShell(h) }))
+	matches := cdRe.FindAllStringSubmatch(cmd, -1)
+	if len(cdWordRe.FindAllString(cmd, -1)) != len(matches) || chdirRe.MatchString(cmd) {
+		ok = false
+	}
+	known := []string{start}
+	seen := map[string]bool{start: true}
+	moved, pushed := false, 0
 	for _, m := range matches {
 		if m[1] == "popd" {
-			ok = false
+			if pushed == 0 {
+				ok = false
+			} else {
+				pushed--
+			}
 			continue
 		}
 		target := strings.TrimSpace(m[2])
@@ -241,14 +265,53 @@ func cdBases(cwd, cmd string) (bases []string, ok bool) {
 		if len(target) >= 2 && (target[0] == '\'' || target[0] == '"') && target[len(target)-1] == target[0] {
 			target = target[1 : len(target)-1]
 		}
-		if target == "" || target == "-" || strings.ContainsAny(target, "$`~*?[{}\\'\" \t") {
+		if target == "-" && m[1] == "cd" {
+			if !moved {
+				ok = false
+			}
+			continue
+		}
+		if target == "" || strings.HasPrefix(target, "-") || strings.ContainsAny(target, "$`~*?[{}\\'\" \t") {
 			ok = false
 			continue
 		}
-		cur = absPath(cur, target)
-		bases = append(bases, cur)
+		var next []string
+		if filepath.IsAbs(filepath.FromSlash(target)) {
+			next = []string{absPath("", target)}
+		} else {
+			for _, b := range known {
+				next = append(next, absPath(b, target))
+			}
+		}
+		for _, d := range next {
+			if !seen[d] {
+				seen[d] = true
+				known = append(known, d)
+				bases = append(bases, d)
+			}
+		}
+		if len(known) > maxBases {
+			return bases, false
+		}
+		moved = true
+		if m[1] == "pushd" {
+			pushed++
+		}
 	}
 	return bases, ok
+}
+
+// unfollowedCdDenial is the reason given for a shell write after a cd the
+// guard cannot follow.
+func unfollowedCdDenial(cwd string, dirs Dirs) string {
+	var protected []string
+	for _, d := range []string{dirs.Plans, dirs.Stories} {
+		if d != "" {
+			protected = append(protected, shortDir(cwd, d)+"/")
+		}
+	}
+	protected = append(protected, SuperpowersPlansDir+"/")
+	return fmt.Sprintf("Cannot tell which directory this command writes in (a cd to a variable, a substitution, ~ or -, or a popd), so its relative paths cannot be shown to stay clear of %s, which mind-palace manages. Use a literal cd target or absolute paths, or change plans and stories through the plan_* and story_* tools.", strings.Join(protected, ", "))
 }
 
 // incompleteDenial is the reason given when the files a call touches could
@@ -639,8 +702,21 @@ func checkBash(cmd, cwd string, dirs Dirs) *Verdict {
 			return d
 		}
 	}
-	reached, _ := cdBases(cwd, cmd)
+	reached, followed := cdBases(cwd, cmd)
 	bases := append([]string{cwd}, reached...)
+	// After a cd the guard cannot follow, a relative path cannot be placed:
+	// a write command, or a redirect to a relative path, is denied.
+	if !followed && !mindPalaceRe.MatchString(cmd) {
+		relRedirect := false
+		for _, m := range redirectRe.FindAllStringSubmatch(cmd, -1) {
+			if !filepath.IsAbs(filepath.FromSlash(m[1])) && !strings.HasPrefix(m[1], "&") {
+				relRedirect = true
+			}
+		}
+		if relRedirect || shellWriteRe.MatchString(cmd) {
+			return deny(unfollowedCdDenial(cwd, dirs))
+		}
+	}
 	// A redirection into a managed directory bypasses the service even when
 	// the command also runs mind-palace, so it is checked first.
 	for _, m := range redirectRe.FindAllStringSubmatch(cmd, -1) {

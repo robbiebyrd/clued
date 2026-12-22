@@ -1,6 +1,7 @@
 package agenthook
 
 import (
+	"regexp"
 	"strings"
 )
 
@@ -86,6 +87,7 @@ const (
 	ctxDquote          // inside " … "
 	ctxArith           // inside (( … )) or $(( … ))
 	ctxBrace           // inside ${ … }
+	ctxBracket         // inside $[ … ] (old arithmetic)
 )
 
 // ScanShell finds the here-documents of a script the way bash reads them: a
@@ -105,7 +107,7 @@ func ScanShell(script string) ShellScan {
 	stack := []int{ctxCode}
 	parens := []int{0} // open ( inside each context
 	var pending []Heredoc
-	line := 0
+	line, subscript := 0, 0
 	top := func() int { return stack[len(stack)-1] }
 	push := func(c int) { stack = append(stack, c); parens = append(parens, 0) }
 	pop := func() {
@@ -131,7 +133,8 @@ func ScanShell(script string) ShellScan {
 		ctx := top()
 		if c == '\n' {
 			line++
-			if ctx == ctxDquote || ctx == ctxBrace {
+			subscript = 0
+			if ctx == ctxDquote || ctx == ctxBrace || ctx == ctxBracket {
 				if len(pending) > 0 {
 					return unsettled() // the command line goes on inside a quote
 				}
@@ -146,6 +149,15 @@ func ScanShell(script string) ShellScan {
 				h.Start, h.End = next, len(s.Lines)
 				for j := next; j < len(s.Lines); j++ {
 					l := s.Lines[j]
+					// In an unquoted body a backslash-newline joins two lines
+					// before bash compares the delimiter.
+					for !h.Quoted && oddBackslashes(l) && j+1 < len(s.Lines) {
+						if h.Dash {
+							return unsettled() // tabs and joins: the order is not settled here
+						}
+						j++
+						l = l[:len(l)-1] + s.Lines[j]
+					}
 					if h.Dash {
 						l = strings.TrimLeft(l, "\t")
 					}
@@ -217,6 +229,14 @@ func ScanShell(script string) ShellScan {
 				i += end + 1
 			}
 			continue
+		case ctxBracket:
+			switch c {
+			case ']':
+				pop()
+			case '[':
+				push(ctxBracket)
+			}
+			continue
 		case ctxArith:
 			switch {
 			case strings.HasPrefix(script[i:], "))") && parens[len(parens)-1] == 0:
@@ -234,7 +254,11 @@ func ScanShell(script string) ShellScan {
 			}
 			continue
 		}
-		// Code: the top level, $( … ) or ` … `.
+		// Code: the top level, $( … ) or ` … `. subscript counts the [ open
+		// inside the current word (an array subscript, a glob class).
+		if strings.IndexByte(" \t;&|()", c) >= 0 {
+			subscript = 0
+		}
 		switch {
 		case c == '\\':
 			if i+1 < len(script) && script[i+1] == '\n' {
@@ -281,6 +305,13 @@ func ScanShell(script string) ShellScan {
 		case strings.HasPrefix(script[i:], "${"):
 			push(ctxBrace)
 			i++
+		case strings.HasPrefix(script[i:], "$["):
+			push(ctxBracket)
+			i++
+		case c == '[' && !wordStart(i):
+			subscript++
+		case c == ']' && subscript > 0:
+			subscript--
 		case c == '`':
 			if ctx == ctxBacktick {
 				pop()
@@ -298,6 +329,9 @@ func ScanShell(script string) ShellScan {
 		case strings.HasPrefix(script[i:], "<<<"):
 			i += 2
 		case strings.HasPrefix(script[i:], "<<"):
+			if subscript > 0 {
+				return unsettled() // a << inside a subscript: a shift, not a heredoc
+			}
 			h := Heredoc{Line: line, Before: script[starts[line]:i]}
 			j := i + 2
 			if j < len(script) && script[j] == '-' {
@@ -345,7 +379,8 @@ func ansiEnd(script string, from int) int {
 // heredocWord reads the delimiter word of a heredoc starting at from: up to
 // an unquoted blank or metacharacter, with quotes and backslashes removed,
 // as bash does. ok is false for what the scanner will not settle: no word,
-// an expansion ($, `), a quote left open, a line break inside the word.
+// an expansion ($, `), a ] (the << may be a shift in a subscript), a quote
+// left open, a line break inside the word.
 func heredocWord(script string, from int) (word string, quoted bool, end int, ok bool) {
 	var b strings.Builder
 	k := from
@@ -355,7 +390,7 @@ loop:
 		switch {
 		case strings.IndexByte(" \t\n;&|()<>", c) >= 0:
 			break loop
-		case c == '$' || c == '`':
+		case c == '$' || c == '`' || c == ']':
 			return "", false, k, false
 		case c == '\\':
 			if k+1 >= len(script) || script[k+1] == '\n' {
@@ -404,4 +439,58 @@ loop:
 		return "", false, k, false
 	}
 	return b.String(), quoted, k, true
+}
+
+// oddBackslashes reports whether a line ends in an odd number of
+// backslashes: a line continuation.
+func oddBackslashes(l string) bool {
+	n := len(l) - len(strings.TrimRight(l, "\\"))
+	return n%2 == 1
+}
+
+// shellWordRe finds a word that runs its input as shell: a shell, source,
+// eval, exec, xargs or the . builtin.
+var shellWordRe = regexp.MustCompile(`(?:^|[\s;&|(/])(?:(?:ba|z|da|k|mk|fi|a)?sh|source|eval|exec|xargs|\.)(?:[\s;&|)]|$)`)
+
+// FeedsShell reports whether a heredoc's line hands something to a shell
+// (bash <<EOF, cat <<EOF | sh, …): its body is then script, not data. It
+// errs on the side of yes.
+func (s ShellScan) FeedsShell(h Heredoc) bool {
+	return h.Line < len(s.Lines) && shellWordRe.MatchString(s.Lines[h.Line])
+}
+
+// reservedWords may stand before a command word in the same simple command.
+var reservedWords = map[string]bool{"then": true, "do": true, "else": true, "elif": true, "!": true, "{": true, "time": true}
+
+// SimpleCommand returns the words of the simple command a line's text ends
+// in (before is the text before a <<): after the last ;, &, |, ( or { that
+// is not quoted, leading reserved words (then, do, !, …) dropped. Quoted
+// words keep their quotes. Nil when the text ends inside a quote.
+func SimpleCommand(before string) []string {
+	start, quote := 0, byte(0)
+	for i := 0; i < len(before); i++ {
+		c := before[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			} else if c == '\\' && quote == '"' {
+				i++
+			}
+		case c == '\\':
+			i++
+		case c == '\'' || c == '"':
+			quote = c
+		case strings.IndexByte(";&|(){", c) >= 0:
+			start = i + 1
+		}
+	}
+	if quote != 0 {
+		return nil
+	}
+	words := strings.Fields(before[start:])
+	for len(words) > 0 && reservedWords[words[0]] {
+		words = words[1:]
+	}
+	return words
 }

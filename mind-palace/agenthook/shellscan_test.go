@@ -1,6 +1,9 @@
 package agenthook
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestStripHeredocBodies(t *testing.T) {
 	for name, c := range map[string]struct{ in, want string }{
@@ -82,6 +85,56 @@ func TestUnsettledScripts(t *testing.T) {
 	} {
 		if _, ok := StripHeredocBodies(in); ok {
 			t.Errorf("%q settled", in)
+		}
+	}
+}
+
+// Security review of 0e2777d, items 5 and 6: a backslash-newline joins the
+// lines of an unquoted body before the terminator is compared, and a << in
+// $[ ] arithmetic or an array subscript is no heredoc.
+func TestContinuationsAndBracketsAreReadAsBashReadsThem(t *testing.T) {
+	// bash: "foo\" + "E" is the line "fooE", not the terminator; the body
+	// ends at the next E, and cd d runs.
+	in := "cat <<E\nfoo\\\nE\ncat <<F\nE\ncd d\nF"
+	if got, ok := StripHeredocBodies(in); !ok || !strings.Contains(got, "cd d") {
+		t.Errorf("continuation: %q, %v", got, ok)
+	}
+	// A quoted heredoc has no continuations.
+	if got, ok := StripHeredocBodies("cat <<'E'\nfoo\\\nE\ncd d"); !ok || got != "cat <<'E'\nE\ncd d" {
+		t.Errorf("quoted: %q, %v", got, ok)
+	}
+	// $[ ] is arithmetic.
+	if got, ok := StripHeredocBodies("echo $[1<<E]\ncd d\nE]"); !ok || !strings.Contains(got, "cd d") {
+		t.Errorf("$[ ]: %q, %v", got, ok)
+	}
+	for _, in := range []string{
+		"a[1<<E]=1\ncd d\nE]=1",  // a << inside a subscript
+		"cat <<E]\ncd d\nE]",     // a ] in the delimiter word
+		"cat <<-E\n\tx\\\n\tE\n", // a continuation in a <<- body
+	} {
+		if got, ok := StripHeredocBodies(in); ok {
+			t.Errorf("%q settled: %q", in, got)
+		}
+	}
+	// The test command and globs are not subscripts.
+	if _, ok := StripHeredocBodies("[ -f x ] && cat <<E\nz\nE\nls [a-z]*"); !ok {
+		t.Error("[ test ] unsettled")
+	}
+}
+
+func TestSimpleCommand(t *testing.T) {
+	for before, want := range map[string]string{
+		"apply_patch ":               "apply_patch",
+		"cd x && apply_patch ":       "apply_patch",
+		"echo 'a;b' | apply_patch ":  "apply_patch",
+		"if true; then apply_patch ": "apply_patch",
+		"( apply_patch ":             "apply_patch",
+		"echo apply_patch ":          "echo apply_patch",
+		"FOO=1 apply_patch ":         "FOO=1 apply_patch",
+		"echo \"x; apply_patch ":     "",
+	} {
+		if got := strings.Join(SimpleCommand(before), " "); got != want {
+			t.Errorf("%q: %q, want %q", before, got, want)
 		}
 	}
 }

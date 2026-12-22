@@ -276,3 +276,41 @@ func TestPatchHeredocDecoysAreIncomplete(t *testing.T) {
 		t.Errorf("<<- body: %+v", tool)
 	}
 }
+
+// Security review of 0e2777d, items 1, 3 and 4.
+func TestPatchHeredocsBashWouldReadDifferently(t *testing.T) {
+	patch := func(line string) string {
+		return "*** Begin Patch\n*** Add File: x\n+" + line + "\n*** End Patch\n"
+	}
+	for name, script := range map[string]string{
+		// 1: an unquoted body is expanded by bash before apply_patch reads it.
+		"substitution": "apply_patch <<EOF\n" + patch("$(rm -rf y)") + "EOF",
+		"variable":     "apply_patch <<EOF\n" + patch("$HOME") + "EOF",
+		"backquote":    "apply_patch <<EOF\n" + patch("`id`") + "EOF",
+		"backslash":    "apply_patch <<EOF\n" + patch(`a\\b`) + "EOF",
+		// 3: a patch inside a heredoc a shell runs.
+		"shell body":  "bash <<'X'\napply_patch <<'P'\n" + patch("y") + "P\nX",
+		"piped body":  "cat <<'X' | sh\napply_patch <<'P'\n" + patch("y") + "P\nX",
+		"python body": "python3 - <<'X'\nimport os; os.system('apply_patch < p')\nX",
+		// 4: apply_patch is not the command word of its simple command.
+		"assignment": "FOO=1 apply_patch <<'EOF'\n" + patch("y") + "EOF",
+		"argument":   "env apply_patch <<'EOF'\n" + patch("y") + "EOF",
+	} {
+		if !shellTool(t, script).FilesIncomplete {
+			t.Errorf("%s: not flagged: %q", name, script)
+		}
+	}
+	for name, script := range map[string]string{
+		"quoted body":   "apply_patch <<'EOF'\n" + patch("$(rm -rf y) `id` $HOME") + "EOF",
+		"plain body":    "apply_patch <<EOF\n" + patch("y") + "EOF",
+		"after cd":      "cd z && apply_patch <<'EOF'\n" + patch("y") + "EOF",
+		"redirected":    "apply_patch 2>/dev/null <<'EOF'\n" + patch("y") + "EOF",
+		"in if":         "if true; then apply_patch <<'EOF'\n" + patch("y") + "EOF\nfi",
+		"cat mentions":  "cat <<'X'\nrun apply_patch here\nX",
+		"cat to a file": "cat <<'X' > notes.md\nrun apply_patch here\nX",
+	} {
+		if tool := shellTool(t, script); tool.FilesIncomplete {
+			t.Errorf("%s: flagged: %q (%+v)", name, script, tool)
+		}
+	}
+}

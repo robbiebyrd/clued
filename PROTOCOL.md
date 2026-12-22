@@ -554,21 +554,35 @@ is denied, as are redirects into a managed directory or to a new file under
 (`rm`, `mv`, `cp`, `tee`, `touch`, `sed -i`, `perl -i`, …) naming one,
 unless the command invokes `mind-palace` or `clued`. A relative path in a
 shell command is read from `cwd` and from every directory the script's own
-`cd` and `pushd` words reach (`cd docs && rm plans/x.md`), and a write
-command run after a `cd` into a managed directory is denied. For Codex, the
-file operations of an `apply_patch` (the tool, the argv form or an
-`apply_patch <<DELIM` heredoc of a shell command) get the rules of `Write`
-and `Edit` above, read from every directory the script reaches; the
-heredoc bodies are found the way bash reads them (the delimiter is the whole
-word after quote removal, `<<E"F"` ends at `EF`; the terminator is a line
-that is exactly the delimiter, after leading tabs for `<<-`; a `<<` that is
-quoted, escaped, commented out or arithmetic is none), and a patch body is
-checked through its operations, not as shell. A heredoc the scan cannot
-settle (a delimiter with `$` or a backquote, or none; a body line that is
-almost the terminator; a quote left open) fails closed: a patch with a
-relative path is denied, and so is any script that mentions `apply_patch`,
-as are a patch that cannot be parsed and an `apply_patch` whose input the
-scan did not read (a pipe, a redirect, a substitution).
+`cd`, `pushd` and `popd` words can reach (`cd docs && rm plans/x.md`; each
+literal target is applied to every directory known at that point, so a
+`cd` in a subshell, a `{ }` group or a heredoc a shell runs, `bash <<EOF`
+or `cat <<EOF | sh`, is followed too), and a write command run after a `cd`
+into a managed directory is denied. When a `cd` cannot be followed (a
+target that is a variable, a substitution, a glob, `~` or none; a `cd -`
+before any `cd`; a `popd` beyond the script's own `pushd`; `env -C`), a
+write command, or a redirect to a relative path, is denied, since its paths
+cannot be placed (use a literal `cd` target or absolute paths). For Codex,
+the file operations of an `apply_patch` (the tool, the argv form or an
+`apply_patch <<DELIM` heredoc of a shell command, where `apply_patch` must
+be the command word of its simple command, followed by nothing but
+redirections) get the rules of `Write` and `Edit` above, read from every
+directory the script reaches; the heredoc bodies are found the way bash
+reads them (the delimiter is the whole word after quote removal, `<<E"F"`
+ends at `EF`; the terminator is a line that is exactly the delimiter, after
+leading tabs for `<<-` and with backslash-newlines joined in an unquoted
+body; a `<<` that is quoted, escaped, commented out, arithmetic, `$[ ]`
+included, is none), and a quoted patch body is checked through its
+operations, not as shell. A heredoc the scan cannot settle (a delimiter
+with `$`, a backquote or `]`, or none; a body line that is almost the
+terminator; a `<<` inside a subscript; a quote left open) fails closed: a
+patch with a relative path is denied, and so is any script that mentions
+`apply_patch`, as are a patch that cannot be parsed, an unquoted patch body
+holding `$`, a backquote or a backslash (bash expands it first), an
+`apply_patch` whose input the scan did not read (a pipe, a redirect, a
+substitution, `FOO=1 apply_patch`, `env apply_patch`) and an `apply_patch`
+mentioned in a heredoc that goes anywhere but a plain `cat` (a shell, an
+interpreter, a pipe).
 
 **Listener `peer-guard`** (`PreToolUse` on `Write`, `Edit`,
 `MultiEdit`, `NotebookEdit`; the refresh budget is 400 ms, 800 ms in remote

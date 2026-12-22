@@ -270,7 +270,9 @@ var harmlessWords = map[string]bool{
 // patches read (a mention as an argument of a harmless command excepted), or
 // one whose input is a redirect, a pipe or a substitution on its own line;
 // or whether it mentions apply_patch at all where the heredoc scan could not
-// be settled, or inside an unquoted heredoc body that runs a substitution.
+// be settled, or in the body of a heredoc that is not a patch and goes to
+// anything but a plain cat (a shell, an interpreter, a pipe), or in an
+// unquoted body that runs a substitution.
 func patchWordsUnread(script string, parsed int) bool {
 	if !patchWordRe.MatchString(script) {
 		return false
@@ -280,11 +282,14 @@ func patchWordsUnread(script string, parsed int) bool {
 		return true
 	}
 	for _, h := range scan.Heredocs {
-		if h.Quoted {
+		body := strings.Join(scan.Body(h), "\n")
+		if !patchWordRe.MatchString(body) || IsPatchHeredoc(h) {
 			continue
 		}
-		body := strings.Join(scan.Body(h), "\n")
-		if patchWordRe.MatchString(body) && (strings.Contains(body, "$(") || strings.Contains(body, "`")) {
+		if !h.Quoted && (strings.Contains(body, "$(") || strings.Contains(body, "`")) {
+			return true
+		}
+		if !inertHeredoc(scan, h) {
 			return true
 		}
 	}
@@ -305,6 +310,16 @@ func patchWordsUnread(script string, parsed int) bool {
 		}
 	}
 	return live > parsed
+}
+
+// inertHeredoc reports whether a heredoc's body only goes to a plain cat
+// (to the terminal or a file): no pipe and no shell on its line.
+func inertHeredoc(scan agenthook.ShellScan, h agenthook.Heredoc) bool {
+	words := agenthook.SimpleCommand(h.Before)
+	if len(words) == 0 || path.Base(words[0]) != "cat" || scan.FeedsShell(h) {
+		return false
+	}
+	return h.Line < len(scan.Lines) && !strings.Contains(scan.Lines[h.Line], "|")
 }
 
 // harmlessMention reports whether the word that follows before is only an
@@ -336,11 +351,15 @@ type heredocPatch struct {
 
 // heredocPatches finds the patches in an apply_patch shell call: argv
 // ["apply_patch", "<patch>"], or every `apply_patch <<'EOF' … EOF` in the
-// script (apply_patch must be the command word before the <<), read by
-// agenthook.ScanShell. A heredoc that is unterminated, or shares its line
-// with another heredoc (which one apply_patch reads is not settled), is not
-// complete; an unterminated one yields its text without the End Patch
-// marker, so the parser stops where it ran out.
+// script (apply_patch must be the command word of the << line's simple
+// command), read by agenthook.ScanShell. A patch is not complete when its
+// heredoc is unterminated, shares its line with another heredoc (which one
+// apply_patch reads is not settled), or is unquoted with a $, ` or \ in its
+// body (bash expands those before apply_patch reads the text); a heredoc
+// whose line ends in the word apply_patch without it being the command word
+// (FOO=1 apply_patch, env apply_patch) counts as a patch not read. An
+// unterminated heredoc yields its text without the End Patch marker, so the
+// parser stops where it ran out.
 func heredocPatches(argv []string, script string) []heredocPatch {
 	if len(argv) == 2 && path.Base(argv[0]) == "apply_patch" {
 		return []heredocPatch{{argv[1], true}}
@@ -353,23 +372,45 @@ func heredocPatches(argv []string, script string) []heredocPatch {
 	var out []heredocPatch
 	for _, h := range scan.Heredocs {
 		if !IsPatchHeredoc(h) {
+			if words := strings.Fields(h.Before); len(words) > 0 && strings.Contains(words[len(words)-1], "apply_patch") {
+				out = append(out, heredocPatch{"", false})
+			}
 			continue
 		}
-		out = append(out, heredocPatch{strings.Join(scan.Body(h), "\n"), h.Terminated && perLine[h.Line] == 1})
+		body := strings.Join(scan.Body(h), "\n")
+		expands := !h.Quoted && strings.ContainsAny(body, "$`\\")
+		out = append(out, heredocPatch{body, h.Terminated && perLine[h.Line] == 1 && !expands})
 	}
 	return out
 }
 
 // IsPatchHeredoc reports whether a heredoc is the input of apply_patch:
-// apply_patch is the word right before its <<. (An applypatch heredoc is
-// not read, so its mention leaves the call incomplete.)
+// apply_patch is the command word of the simple command before its <<,
+// followed by nothing but redirections. (An applypatch heredoc is not read,
+// so its mention leaves the call incomplete.)
 func IsPatchHeredoc(h agenthook.Heredoc) bool {
-	words := strings.Fields(h.Before)
-	if len(words) == 0 {
+	words := agenthook.SimpleCommand(h.Before)
+	if len(words) == 0 || path.Base(words[0]) != "apply_patch" {
 		return false
 	}
-	return path.Base(words[len(words)-1]) == "apply_patch"
+	for i := 1; i < len(words); i++ {
+		w := words[i]
+		if !redirRe.MatchString(w) {
+			return false
+		}
+		if redirOpRe.MatchString(w) {
+			i++ // a bare operator: its target is the next word
+		}
+	}
+	return true
 }
+
+// redirRe matches a redirection word (2>/dev/null, >out, 2>&1, &>log, >);
+// redirOpRe one that is only the operator.
+var (
+	redirRe   = regexp.MustCompile(`^[0-9]*(?:>>?|<|>&|&>>?|<&)`)
+	redirOpRe = regexp.MustCompile(`^[0-9]*(?:>>?|<|&>>?)$`)
+)
 
 // normalizeInput guarantees a JSON object: empty or null becomes {}, a
 // non-object value is wrapped as {"value": ...}.
