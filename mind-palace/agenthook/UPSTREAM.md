@@ -21,4 +21,4 @@ Speakeasy, MIT licence (`LICENSE.agenthooks`, verbatim from upstream).
 ## Original files
 
 Clued's own code, not copied (no attribution header): `adapter.go`,
-`budget.go`, `dispatch.go`, `event.go`, `projection.go`, `registry.go`, `response.go`, `shellscan.go`, `adapters/adapters.go`, `agenthooktest/suite.go`.
+`budget.go`, `dispatch.go`, `event.go`, `projection.go`, `registry.go`, `response.go`, `shellscan.go`, `warmroot.go`, `adapters/adapters.go`, `agenthooktest/suite.go`.
