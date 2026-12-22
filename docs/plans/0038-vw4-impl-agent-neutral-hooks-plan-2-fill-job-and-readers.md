@@ -5,7 +5,7 @@ type: impl
 status: in_progress
 priority: "2"
 created: "2026-12-22T15:58:29.705Z"
-updated: "2026-12-22T23:05:49.337Z"
+updated: "2026-12-22T23:41:35.145Z"
 tags:
   - hooks
   - codex
@@ -511,7 +511,7 @@ Clued Cloud starts the fill job with A and is deployed before B's client release
   - `.claude/CLAUDE.md` (`agenthook/agentstore` row: decorator, `Decode`, filler)
 - [x] **Step 1: Update the docs.**
   `grep -rn "file-tracker\b\|edit-diff-stats\b\|tool_input.file_path\|/file-events\|/bash-events" ../PROTOCOL.md ../README.md ../docs ../.claude/CLAUDE.md` shows only the new descriptions afterwards.
-- [ ] **Step 2: Run the full suite,** with and without MongoDB, then open pull request B (`agent-events-readers`).
+- [x] **Step 2: Run the full suite,** with and without MongoDB, then open pull request B (`agent-events-readers`; opened as #99 from `agent-hooks-p2-3.4`, pull request A is #98).
   Its description says three things:
   - Clued Cloud must run the release before clients update (it does, since the release builds the image).
   - Run `mind-palace session migrate agent-events --requeue-skipped` once locally.

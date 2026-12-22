@@ -7,7 +7,7 @@ status: in_progress
 priority: "2"
 effort: M
 created: "2026-12-22T16:27:56.223Z"
-updated: "2026-12-22T22:44:47.681Z"
+updated: "2026-12-22T23:41:33.817Z"
 started: "2026-12-22T22:27:13.741Z"
 tags:
   - hooks
@@ -80,3 +80,5 @@ Work-log line and plan link on 0222-7wb and 0220-52i; note 0220's transcript hal
 ## Work Log
 
 ### 2026-12-22T22:44:47.681Z - Whole-branch review of plan 2 (a0f00c1..5d97121): With fixes; 0 Critical, 3 Important (I1 Codex edits invisible under metadata-only capture, I2 edits invisible until the v2 backfill ends, I3 the older-server error takes down get_session_context and prime), 10 Minor; fix wave running (FileEvents admits unmeasured changing post rows; a session-level sentinel degrades get_session_context's top commands, prime and peer-guard; index, logging, adapter and doc fixes). Full suite passed on 5d97121 with and without Mongo. Story 0267-2fb filed for the un-scoped by-tool-use route.
+
+### 2026-12-22T23:41:33.817Z - Pull request B opened: https://github.com/robbiebyrd/clued/pull/99 (agent-hooks-p2-3.4 → agent-hooks-p2-1.1, head cc8fe66), with the release-order notes (Clued Cloud first, migrate --requeue-skipped once, older plugins lose file history and command search until they update). Step 2 done; Step 3 (Clued Cloud release, manual check) remains.

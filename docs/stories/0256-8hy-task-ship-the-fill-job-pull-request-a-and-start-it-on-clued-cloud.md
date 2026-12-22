@@ -7,7 +7,7 @@ status: pending
 priority: "2"
 effort: S
 created: "2026-12-22T16:27:48.817Z"
-updated: "2026-12-22T16:35:19.436Z"
+updated: "2026-12-22T23:41:33.347Z"
 tags:
   - hooks
   - agenthook
@@ -65,3 +65,5 @@ The cloud's filler logs a pass with `filled 0`; record the time in the plan.
 - [ ] [MANUAL] Clued Cloud's filler has logged a pass with `filled 0`
 
 ## Work Log
+
+### 2026-12-22T23:41:33.347Z - Pull request A opened: https://github.com/robbiebyrd/clued/pull/98 (agent-hooks-p2-1.1 → agent-hooks, head aa145a6). Remaining: merge after #97, Clued Cloud wires the decorator and the Filler (Logger field) and logs its first pass.
