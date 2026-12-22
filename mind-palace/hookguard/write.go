@@ -422,10 +422,23 @@ func isSuperpowersPlan(path string) bool { return inDirAnywhere(path, Superpower
 // isNewSuperpowersSpec reports whether path is a file under
 // SuperpowersSpecsDir that does not exist yet.
 func isNewSuperpowersSpec(path string) bool {
-	if !inDirAnywhere(path, SuperpowersSpecsDir) {
+	clean := filepath.Clean(path)
+	if !inDirAnywhere(clean, SuperpowersSpecsDir) {
 		return false
 	}
-	_, err := os.Lstat(path)
+	// path comes from the hook request. It is looked up on disk only as a
+	// clean absolute path with no ".." anywhere in it whose part under the
+	// specs directory is local (filepath.IsLocal); anything else under that
+	// directory is treated as new, so the caller denies it (fail closed).
+	if !filepath.IsAbs(clean) || strings.Contains(clean, "..") {
+		return true
+	}
+	p := filepath.ToSlash(clean)
+	rel := p[strings.LastIndex(p, "/"+SuperpowersSpecsDir+"/")+len(SuperpowersSpecsDir)+2:]
+	if !filepath.IsLocal(filepath.FromSlash(rel)) {
+		return true
+	}
+	_, err := os.Lstat(clean)
 	return os.IsNotExist(err)
 }
 
@@ -688,10 +701,12 @@ func documentID(path string) string {
 
 // shellWriteRe matches the commands that create, change, move or remove
 // files (sed and perl only when editing in place, sort only with -o or
-// --output and its abbreviations; git rm, mv, clean, apply and am among
+// --output and its abbreviations, xxd only with two operands, the second
+// its output file (- counts; an option's value is read as an operand, which
+// errs on the side of a write); git rm, mv, clean, apply and am among
 // them, also after git's global options); redirections are checked by
 // their target instead.
-var shellWriteRe = regexp.MustCompile(`(?:^|[\s;&|(` + "`" + `])(?:(?:rm|mv|cp|tee|touch|truncate|dd|install|rsync|ln|shred|unlink|rmdir|mkdir|chmod|chown|xxd|git\s+(?:-[^\s;&|]*\s+(?:[^-\s;&|][^\s;&|]*\s+)?)*?(?:rm|mv|clean|apply|am))(?:\s|$)|sort(?:\s+[^\s;&|]+)*?\s+(?:-[a-zA-Z]*o\S*|--o\S*)(?:\s|$)|sed(?:\s+[^\s;&|]+)*?\s+-(?:[a-zA-Z]*i\S*|-in-place\S*)(?:\s|$)|perl(?:\s+[^\s;&|]+)*?\s+-[a-zA-Z0-9]*i\S*(?:\s|$))`)
+var shellWriteRe = regexp.MustCompile(`(?:^|[\s;&|(` + "`" + `])(?:xxd(?:[^\S\n]+[^\s;&|<>]+)*?[^\S\n]+` + xxdOperand + `(?:[^\S\n]+[^\s;&|<>]+)*?[^\S\n]+` + xxdOperand + `(?:[\s;&|<>)]|$)|(?:rm|mv|cp|tee|touch|truncate|dd|install|rsync|ln|shred|unlink|rmdir|mkdir|chmod|chown|git\s+(?:-[^\s;&|]*\s+(?:[^-\s;&|][^\s;&|]*\s+)?)*?(?:rm|mv|clean|apply|am))(?:\s|$)|sort(?:\s+[^\s;&|]+)*?\s+(?:-[a-zA-Z]*o\S*|--o\S*)(?:\s|$)|sed(?:\s+[^\s;&|]+)*?\s+-(?:[a-zA-Z]*i\S*|-in-place\S*)(?:\s|$)|perl(?:\s+[^\s;&|]+)*?\s+-[a-zA-Z0-9]*i\S*(?:\s|$))`)
 
 // redirectRe captures the target of a > or >> redirection.
 var redirectRe = regexp.MustCompile(`>>?\s*["']?([^\s"';&|<>]+)`)
@@ -776,10 +791,31 @@ func checkBash(cmd, cwd string, dirs Dirs, patchesRead bool) *Verdict {
 	return backstop(norm, unsure, dirs)
 }
 
-// backstopWriteRe matches what can write, delete or run a writer: the shell
-// write commands, any redirection, apply_patch, git apply and git am, and
+// xxdOperand is a word of xxd's that is not an option: - or a word not
+// starting with -.
+const xxdOperand = `(?:-|[^-\s;&|<>][^\s;&|<>]*)`
+
+// writersExpr is what can write, delete or run a writer besides the shell
+// write commands and a redirection: apply_patch, git apply and git am, and
 // the interpreters.
-var backstopWriteRe = regexp.MustCompile(`>|(?:^|[^\w./-])(?:apply_patch|applypatch|git\s+(?:-[^\s;&|]*\s+(?:[^-\s;&|][^\s;&|]*\s+)?)*?(?:apply|am)|python[0-9.]*|perl|node|ruby|php|deno|bun)(?:[^\w.-]|$)`)
+const writersExpr = `(?:^|[^\w./-])(?:apply_patch|applypatch|git\s+(?:-[^\s;&|]*\s+(?:[^-\s;&|][^\s;&|]*\s+)?)*?(?:apply|am)|python[0-9.]*|perl|node|ruby|php|deno|bun)(?:[^\w.-]|$)`
+
+// backstopWriteRe matches what can write, delete or run a writer: any
+// redirection and writersRe (the backstop checks shellWriteRe beside it);
+// writersRe is the same without the redirection.
+var (
+	backstopWriteRe = regexp.MustCompile(`>|` + writersExpr)
+	writersRe       = regexp.MustCompile(writersExpr)
+)
+
+// backstopGitRe matches git apply, am or clean after any words at all on
+// the same line (git -C "my dir" apply, git --work-tree x apply). It is
+// looser than the git form of shellWriteRe and backstopWriteRe, which read
+// only options and their values before the subcommand so that a commit
+// message naming rm or apply stays text; the backstop uses it alone, since
+// it runs only on a command the precise rules cannot follow, where
+// over-matching fails closed.
+var backstopGitRe = regexp.MustCompile(`(?:^|[^\w./-])git[^\S\n]+(?:[^\s;&|]+[^\S\n]+)*?(?:apply|am|clean)(?:[^\w.-]|$)`)
 
 // expansionRe matches a parameter expansion or a command substitution;
 // inlineCodeRe an interpreter given its program on the command line or on
@@ -794,17 +830,19 @@ var (
 // cd is not followed, or a heredoc goes to anything but a known inert
 // command (a shell, an interpreter, a pipe, git apply; a patch heredoc only
 // when its operations were not read). An interpreter running inline code
-// (python -c, perl -e) or a parameter expansion or substitution
-// (d=plans; rm docs/$d/x) puts any command in that mode too. text is the
+// (python -c, perl -e) or a parameter expansion or substitution in a path
+// position of a write (d=plans; rm docs/$d/x, rm "$p", > "$p"; see
+// expansionInWritePath) puts any command in that mode too. text is the
 // script as checkBash normalised it, without the bodies of data heredocs.
 // Such a command is denied when it names a managed directory (the last
 // segment of its path, case ignored, anywhere in the text: plans, stories,
 // superpowers/plans, superpowers/specs; the last two segments when the last
 // is shorter than four characters) and holds anything that writes
-// (shellWriteRe, backstopWriteRe). A command that names no managed
-// directory, or whose every move is followed, keeps the precise rules.
+// (shellWriteRe, backstopWriteRe, backstopGitRe). A command that names no
+// managed directory, or whose every move is followed, keeps the precise
+// rules.
 func backstop(text string, unsure bool, dirs Dirs) *Verdict {
-	if !unsure && !expansionRe.MatchString(text) && !inlineCodeRe.MatchString(text) {
+	if !unsure && !expansionInWritePath(text) && !inlineCodeRe.MatchString(text) {
 		return nil
 	}
 	lower := strings.ToLower(text)
@@ -815,7 +853,7 @@ func backstop(text string, unsure bool, dirs Dirs) *Verdict {
 			break
 		}
 	}
-	if named == "" || !(shellWriteRe.MatchString(text) || backstopWriteRe.MatchString(text)) {
+	if named == "" || !(shellWriteRe.MatchString(text) || backstopWriteRe.MatchString(text) || backstopGitRe.MatchString(text)) {
 		return nil
 	}
 	return deny(fmt.Sprintf("This command names %s and can write, but the guard cannot follow it (a heredoc it cannot read or that goes to a shell or interpreter, a cd it cannot follow, or a variable or substitution in it), so it cannot be shown to stay clear of the plans and stories mind-palace manages. Write it with literal paths and a literal cd, or change plans and stories through the plan_* and story_* tools.", named))
@@ -1107,4 +1145,93 @@ func storyStatus(dir, id string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// expansionInWritePath reports whether a parameter expansion or a
+// substitution stands where a write takes a path: in an argument of a
+// simple command that writes (shellWriteRe, writersRe, backstopGitRe; any
+// argument but sed's script, read as the first operand when only options
+// that take no value stand before it), or in a redirection's target. An
+// expansion anywhere else (echo "$HOME", a read loop's "$f") leaves the
+// precise rules to judge the command.
+func expansionInWritePath(text string) bool {
+	text = strings.ReplaceAll(text, ">|", ">")
+	for _, seg := range strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune(";&|\n", r) }) {
+		words := strings.Fields(seg)
+		if shellWriteRe.MatchString(seg) || writersRe.MatchString(seg) || backstopGitRe.MatchString(seg) {
+			skip := sedScript(words)
+			for i, w := range words {
+				if i != skip && expansionRe.MatchString(w) {
+					return true
+				}
+			}
+			continue
+		}
+		for _, w := range redirectTargets(words) {
+			if expansionRe.MatchString(w) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// sedOptionRe matches sed's options that take no value (-i with its
+// suffix, -n, -E, -r, -s, -u, -z and their long forms).
+var sedOptionRe = regexp.MustCompile(`^(?:-i.*|--in-place(?:=.*)?|-[nErsuz]+|--(?:quiet|silent|regexp-extended|null-data|separate|posix|debug|sandbox|unbuffered))$`)
+
+// sedScript returns the index of sed's script among a simple command's
+// words: its first operand when only sedOptionRe options stand before it
+// (-e or -f make every operand a file); -1 for none.
+func sedScript(words []string) int {
+	for i, w := range words {
+		if path.Base(w) != "sed" {
+			continue
+		}
+		for j := i + 1; j < len(words); j++ {
+			switch {
+			case words[j] != "-" && strings.HasPrefix(words[j], "-"):
+				if !sedOptionRe.MatchString(words[j]) {
+					return -1
+				}
+			default:
+				return j
+			}
+		}
+		return -1
+	}
+	return -1
+}
+
+// redirectTargets returns the targets of a simple command's output
+// redirections (>, >>, >|, &>, >&): the text after each > of a word, cut at
+// a < or >, or the next word when the > ends its word; a duplication (&1,
+// &-) is not a target.
+func redirectTargets(words []string) []string {
+	var out []string
+	for i, w := range words {
+		parts := strings.Split(w, ">")
+		for j := 1; j < len(parts); j++ {
+			t := parts[j]
+			if t == "" && j < len(parts)-1 {
+				continue // the first > of >>
+			}
+			if dup := strings.HasPrefix(t, "&"); dup {
+				t = t[1:]
+				if t == "-" || (t != "" && strings.Trim(t, "0123456789") == "") {
+					continue
+				}
+			}
+			if k := strings.IndexByte(t, '<'); k >= 0 {
+				t = t[:k]
+			}
+			if t == "" && j == len(parts)-1 && i+1 < len(words) {
+				t = words[i+1]
+			}
+			if t != "" {
+				out = append(out, t)
+			}
+		}
+	}
+	return out
 }

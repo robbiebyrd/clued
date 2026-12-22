@@ -67,10 +67,14 @@ func (s ShellScan) Body(h Heredoc) []string {
 // strip selects (every one when strip is nil); the << lines and the
 // terminator lines stay. A quoted body goes whole; an unquoted one, which
 // bash expands, stays whole when it holds a $(, a ${ or a backquote
-// (continuations joined first), since bash runs those. An unterminated
+// (continuations joined first), since bash runs those. In a body kept that
+// way every # that starts a word becomes a space: a body line is no shell
+// code, so a # there comments nothing out, and a guard reading the result
+// as a script must still see the expansion after it. An unterminated
 // heredoc is left in, which errs on the side of what a scan sees.
 func (s ShellScan) Stripped(strip func(Heredoc) bool) string {
 	drop := make([]bool, len(s.Lines))
+	kept := make([]bool, len(s.Lines))
 	for _, h := range s.Heredocs {
 		if !h.Terminated || (strip != nil && !strip(h)) {
 			continue
@@ -78,6 +82,9 @@ func (s ShellScan) Stripped(strip func(Heredoc) bool) string {
 		if !h.Quoted {
 			body := strings.ReplaceAll(strings.Join(s.Body(h), "\n"), "\\\n", "")
 			if strings.Contains(body, "$(") || strings.Contains(body, "${") || strings.Contains(body, "`") {
+				for i := h.Start; i < h.End && i < len(kept); i++ {
+					kept[i] = true
+				}
 				continue
 			}
 		}
@@ -87,11 +94,28 @@ func (s ShellScan) Stripped(strip func(Heredoc) bool) string {
 	}
 	var out []string
 	for i, l := range s.Lines {
-		if !drop[i] {
+		switch {
+		case drop[i]:
+		case kept[i]:
+			out = append(out, uncomment(l))
+		default:
 			out = append(out, l)
 		}
 	}
 	return strings.Join(out, "\n")
+}
+
+// uncomment turns each # of a line that starts a word (at the line's start
+// or after a blank or one of ; & | ( ) < > ` " ') into a space, so that
+// what follows it is not read as a comment.
+func uncomment(line string) string {
+	b := []byte(line)
+	for i, c := range b {
+		if c == '#' && (i == 0 || strings.IndexByte(" \t;&|()<>`\"'", b[i-1]) >= 0) {
+			b[i] = ' '
+		}
+	}
+	return string(b)
 }
 
 // StripHeredocBodies returns a shell script without the bodies of its
@@ -577,10 +601,6 @@ func (s ShellScan) FeedsShell(h Heredoc) bool { return !s.Inert(h) }
 // word carries one.
 var redirTokenRe = regexp.MustCompile(`^[0-9]*(?:&>>?|<<<|<<-?|<>|<&|>&|>>|>\||<|>)(.*)$`)
 
-// redirEndRe matches a word that ends with a redirection operator, whose
-// target is the word glued to it (x>"$( … )", 2>>"$( … )").
-var redirEndRe = regexp.MustCompile(`(?:[<>]|>\||[<>]&)$`)
-
 // commandArgs returns the arguments of a heredoc's simple command, quotes
 // removed and redirections dropped: the words after the command word before
 // the << and those of after (the command line from the << on) up to the
@@ -670,12 +690,15 @@ func inertArgs(cmd string, args []string) bool {
 // up to the substitution; the substitution must follow a text option
 // directly (-m x or --message=x style):
 //   - git commit or git tag after -m or --message, with no git -c and no
-//     -e or --edit (-C <dir>, --no-pager, -P, --no-optional-locks may
-//     stand before the subcommand);
+//     -e (alone or in a short-option cluster) or --edit (or an
+//     abbreviation of it) before the substitution (-C <dir>, --no-pager,
+//     -P, --no-optional-locks may stand before the subcommand);
 //   - gh pr, issue or release create, edit or comment after --body, -b,
 //     --title, -t, --notes or -n;
-//   - mind-palace and clued anywhere but after a word that is or ends with
-//     a redirection operator.
+//   - mind-palace and clued anywhere.
+//
+// No word before the substitution may hold a < or a >, quotes removed: the
+// substitution could be, or be glued to, a redirection's target.
 //
 // The words, = read as a word boundary, may name no shell (. aside, the
 // source builtin only as a command word). An assignment
@@ -697,12 +720,17 @@ func takesText(outer []string) bool {
 			}
 		}
 	}
+	for _, a := range args {
+		if strings.ContainsAny(a, "<>") {
+			// The substitution may be, or be glued to, a redirection's target
+			// (x>"$( … )", a>b"$( … )", > b"$( … )"): fail closed on any < or
+			// > in the words before it, quoted or not.
+			return false
+		}
+	}
 	last := ""
 	if len(args) > 0 {
 		last = args[len(args)-1]
-		if redirTokenRe.MatchString(last) || redirEndRe.MatchString(last) {
-			return false // the substitution is a redirection's target (x>"$( … )")
-		}
 	}
 	after := func(opts ...string) bool {
 		for _, o := range opts {
@@ -735,8 +763,8 @@ func takesText(outer []string) bool {
 			return false
 		}
 		for _, a := range args[i+1:] {
-			if a == "-e" || a == "--edit" {
-				return false
+			if shortOption(a, 'e') || strings.HasPrefix(a, "--e") {
+				return false // -e, a cluster holding e (-ae, -se), --edit and any --e… abbreviation
 			}
 		}
 		return after("-m", "--message")

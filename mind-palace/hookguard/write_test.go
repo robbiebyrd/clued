@@ -177,6 +177,8 @@ func TestWriteGuardRoutesNewSuperpowersSpecsToDesignPlans(t *testing.T) {
 	}
 	wantDeny(t, CheckWrite(input("Write", "/", map[string]any{"file_path": filepath.Join(repo, "docs/superpowers/specs/nested/new.md")}), dirs), parts...)
 	wantDeny(t, CheckWrite(input("Bash", repo, map[string]any{"command": "cat > docs/superpowers/specs/new-design.md <<'EOF'\n# D\nEOF"}), dirs), parts...)
+	// A new name that merely contains ".." is still a new design, denied.
+	wantDeny(t, CheckWrite(input("Write", repo, map[string]any{"file_path": "docs/superpowers/specs/a..b.md", "content": "# D"}), dirs), parts...)
 	// An existing design stays editable: Edit, Write and an appending shell.
 	wantAllow(t, CheckWrite(input("Edit", repo, map[string]any{"file_path": old, "old_string": "Body.", "new_string": "Better body."}), dirs))
 	wantAllow(t, CheckWrite(input("Write", repo, map[string]any{"file_path": "docs/superpowers/specs/2026-10-01-old-design.md", "content": "# Old design\n"}), dirs))
