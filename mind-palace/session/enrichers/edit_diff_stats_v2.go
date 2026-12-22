@@ -48,8 +48,10 @@ var EditDiffStatsV2 = session.Enricher{
 		if s, ok := structpatch.Parse(doc.ToolResponse()["structuredPatch"]); ok {
 			span = s.Span
 		}
-		// A call's patch can ride on one of several ops of the same file
-		// (MultiEdit): the other ops of that file add nothing of their own.
+		// A file is a path: ops on one path within the call (a MultiEdit's
+		// edits) merge into one entry, so a reader finds the call's real
+		// totals for it. The patch rides on one op of the file; the others
+		// add nothing of their own.
 		patched := map[string]bool{}
 		for _, f := range ev.Tool.Files {
 			if len(f.Hunks) > 0 {
@@ -57,20 +59,24 @@ var EditDiffStatsV2 = session.Enricher{
 			}
 		}
 		files := []any{}
+		byPath := map[string]map[string]any{}
 		for _, f := range ev.Tool.Files {
 			if !changesFile(f.Op) {
 				continue
 			}
 			added, removed := opLines(f, patched[f.Path])
-			entry := map[string]any{
-				"file_path": f.Path, "op": string(f.Op),
-				"lines_added": added, "lines_removed": removed, "net_change": added - removed,
-				"span": "",
+			entry := byPath[f.Path]
+			if entry == nil {
+				entry = map[string]any{"file_path": f.Path, "op": string(f.Op), "lines_added": 0, "lines_removed": 0, "net_change": 0, "span": ""}
+				byPath[f.Path] = entry
+				files = append(files, entry)
 			}
+			entry["lines_added"] = entry["lines_added"].(int) + added
+			entry["lines_removed"] = entry["lines_removed"].(int) + removed
+			entry["net_change"] = entry["lines_added"].(int) - entry["lines_removed"].(int)
 			if len(f.Hunks) > 0 {
 				entry["span"] = span
 			}
-			files = append(files, entry)
 		}
 		return map[string]any{"files": files}, nil
 	},

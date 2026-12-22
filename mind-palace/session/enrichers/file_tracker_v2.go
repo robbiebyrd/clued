@@ -27,7 +27,12 @@ var FileTrackerV2 = session.Enricher{
 			return map[string]any{"files": []any{}}, nil
 		}
 		files := make([]any, 0, len(ev.Tool.Files))
+		seen := map[string]bool{}
 		for _, f := range ev.Tool.Files {
+			if seen[f.Path] {
+				continue // one entry per file: a path
+			}
+			seen[f.Path] = true
 			entry := map[string]any{"file_path": f.Path, "op": string(f.Op), "language": nil, "artifact_type": nil}
 			if p := nonEmpty(session.ExtToLang(f.Path)); p != nil {
 				entry["language"] = *p

@@ -1024,9 +1024,15 @@ func (s *Store) FileEvents(_ context.Context, q session.FileQuery) ([]session.Fi
 		ev := d.Map("agent_event")
 		kind, _ := ev.String("kind")
 		tool := ev.Map("tool")
+		seen := map[string]bool{}
 		for _, f := range tool.Docs("files") {
 			path, _ := f.String("path")
 			op, _ := f.String("op")
+			// A file is a path: a path named twice by one event is one row.
+			if seen[path] {
+				continue
+			}
+			seen[path] = true
 			if path == "" || (re != nil && !re.MatchString(path)) {
 				continue
 			}

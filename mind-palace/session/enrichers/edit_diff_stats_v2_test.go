@@ -87,25 +87,28 @@ func TestEditDiffStatsV2HunksGiveTheCountsAndTheSpan(t *testing.T) {
 	expectStats(t, got[0], "/repo/a.go", "edit", 3, 2, "L10-32")
 }
 
-func TestEditDiffStatsV2MultiEditCountsThePatchOnce(t *testing.T) {
-	edits := []any{map[string]any{"old_string": "a", "new_string": "b"}, map[string]any{"old_string": "c", "new_string": "d"}}
+func TestEditDiffStatsV2MultiEditIsOneEntryWithTheTotals(t *testing.T) {
+	edits := []any{map[string]any{"old_string": "a", "new_string": "b\nc"}, map[string]any{"old_string": "d\ne", "new_string": "f"}}
 	got := statsOf(t, "MultiEdit", map[string]any{"file_path": "/a.go", "edits": edits}, nil)
-	if len(got) != 2 {
+	if len(got) != 1 {
 		t.Fatalf("got %v", got)
 	}
-	expectStats(t, got[0], "/a.go", "edit", 1, 1, "")
-	expectStats(t, got[1], "/a.go", "edit", 1, 1, "")
+	expectStats(t, got[0], "/a.go", "edit", 3, 3, "")
 
+	// With the patch, its totals count once (it rides on one of the edits).
 	got = statsOf(t, "MultiEdit", map[string]any{"file_path": "/a.go", "edits": edits}, map[string]any{"structuredPatch": []any{
 		map[string]any{"oldStart": 1.0, "oldLines": 3.0, "newStart": 1.0, "newLines": 3.0, "lines": []any{"-a", "+b", " m", "-c", "+d"}},
 	}})
-	var added, removed int
-	for _, e := range got {
-		added += e["lines_added"].(int)
-		removed += e["lines_removed"].(int)
+	if len(got) != 1 {
+		t.Fatalf("got %v", got)
 	}
-	if added != 2 || removed != 2 {
-		t.Errorf("patch counted %d/%d across %v, want 2/2", added, removed, got)
+	expectStats(t, got[0], "/a.go", "edit", 2, 2, "L1-3")
+}
+
+func TestFileTrackerV2MultiEditIsOneEntry(t *testing.T) {
+	edits := []any{map[string]any{"old_string": "a", "new_string": "b"}, map[string]any{"old_string": "c", "new_string": "d"}}
+	if files := trackedFiles(t, "MultiEdit", map[string]any{"file_path": "/a.go", "edits": edits}); len(files) != 1 {
+		t.Errorf("got %v", files)
 	}
 }
 

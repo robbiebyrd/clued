@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/enrichers"
 )
 
 var (
@@ -1826,9 +1827,44 @@ func fileEvents(t *testing.T, s session.Store) {
 	eq(t, "a subagent's row", sub, []session.FileRow{{SessionID: "s2", AgentID: "ag-1", AgentType: "general-purpose", Agent: "claude-code", Kind: "tool.pre", Tool: "Read", CallID: "tu-sub", Path: "/repo/README.md", Op: "list", CreatedAt: t0.Add(4 * time.Minute)}})
 	mv := ok(s.FileEvents(ctx, session.FileQuery{AccountID: "acc", PathRe: "^new", Limit: 10}))
 	eq(t, "a move keeps its source", mv[0].From, "old.go")
+	multiEdit(t, s)
 	if _, err := s.FileEvents(ctx, session.FileQuery{AccountID: "acc", PathRe: "(", Limit: 1}); err == nil {
 		t.Error("FileEvents accepted an invalid regex")
 	}
+}
+
+// multiEdit stores a Claude Code MultiEdit PostToolUse of two edits to one
+// file, with its enrichments as the real enrichers write them, and expects
+// one row for the file with the call's real totals: a file is a path.
+func multiEdit(t *testing.T, s session.Store) {
+	raw := session.Doc{"hook_event_name": "PostToolUse", "session_id": "sm", "tool_name": "MultiEdit", "tool_use_id": "tu-multi",
+		"tool_input": map[string]any{"file_path": "/repo/multi.go", "edits": []any{
+			map[string]any{"old_string": "a", "new_string": "b\nc"}, map[string]any{"old_string": "d\ne", "new_string": "f"}}}}
+	stored := session.Doc{"session_id": "sm", "account_id": "multi", "created_at": t0, "hook_event_name": "PostToolUse",
+		"tool_name": "MultiEdit", "tool_use_id": "tu-multi", "tool_input": raw["tool_input"],
+		"agent_event": agentEvent("claude-code", "tool.post", "MultiEdit", "file", "tu-multi", nil)}
+	stored["agent_event"].(map[string]any)["tool"].(map[string]any)["files"] = []any{fileOp("/repo/multi.go", "edit"), fileOp("/repo/multi.go", "edit")}
+	enriched := session.Doc{}
+	for _, e := range []session.Enricher{enrichers.EditDiffStatsV2, enrichers.FileTrackerV2} {
+		if !e.Matches(raw) {
+			continue
+		}
+		got, err := e.Enrich(ctx, raw, nil)
+		must(t, err)
+		// Round-trip through JSON, as a store decodes it.
+		b, err := json.Marshal(got)
+		must(t, err)
+		var decoded session.Doc
+		must(t, json.Unmarshal(b, &decoded))
+		enriched[e.Name] = decoded
+	}
+	stored["enrichments"] = enriched
+	must(t, s.InsertHookEvent(ctx, stored))
+	rows := ok(s.FileEvents(ctx, session.FileQuery{AccountID: "multi", Limit: 10}))
+	eq(t, "a MultiEdit of one file is one row with the call's totals", rows, []session.FileRow{
+		{SessionID: "sm", Agent: "claude-code", Kind: "tool.post", Tool: "MultiEdit", CallID: "tu-multi", Path: "/repo/multi.go", Op: "edit",
+			LinesAdded: 3, LinesRemoved: 3, CreatedAt: t0},
+	})
 }
 
 func errorLines(t *testing.T, s session.Store) {

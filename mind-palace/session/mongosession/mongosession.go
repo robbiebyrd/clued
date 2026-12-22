@@ -1145,7 +1145,10 @@ func (s *Store) FileEvents(ctx context.Context, q session.FileQuery) ([]session.
 	})
 	pipeline := bson.A{
 		key("$match", first),
+		// The paths of the event's files, to keep each path's first op only.
+		key("$addFields", key("file_paths", key("$map", key("input", "$agent_event.tool.files", "as", "f", "in", "$$f.path")))),
 		key("$unwind", key("path", "$agent_event.tool.files", "includeArrayIndex", "file_index")),
+		key("$match", key("$expr", key("$eq", bson.A{"$file_index", key("$indexOfArray", bson.A{"$file_paths", "$agent_event.tool.files.path"})}))),
 		key("$match", own),
 		key("$sort", key("created_at", -1, "_id", 1, "file_index", 1)),
 	}
