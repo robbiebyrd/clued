@@ -115,7 +115,7 @@ type in struct {
 	ToolUseID            string          `json:"tool_use_id"`
 	ToolResponse         json.RawMessage `json:"tool_response"`
 	ToolError            string          `json:"tool_error"`
-	Error                string          `json:"error"`
+	Error                json.RawMessage `json:"error"` // any JSON value: see errorText
 	Prompt               string          `json:"prompt"`
 	Message              string          `json:"message"`
 	NotificationType     string          `json:"notification_type"`
@@ -127,6 +127,25 @@ type in struct {
 	AgentID              string          `json:"agent_id"`
 	AgentType            string          `json:"agent_type"`
 	FilePath             string          `json:"file_path"`
+}
+
+// errorText is the payload's error as text: a string as it is, null or
+// absent as "", any other JSON value (the field is not documented as a
+// string for every event) as its compact JSON, so one odd value never fails
+// the whole decode and every reader behind it.
+func errorText(raw json.RawMessage) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		return s
+	}
+	var b bytes.Buffer
+	if err := json.Compact(&b, raw); err != nil {
+		return string(raw)
+	}
+	return b.String()
 }
 
 // Decode parses one Claude Code hook payload.
@@ -161,7 +180,7 @@ func (adapter) Decode(payload []byte, now time.Time) (*agenthook.Event, error) {
 		ev.Tool.Error = p.ToolError
 		if ev.Tool.Error == "" && ev.Kind == agenthook.KindToolError {
 			// PostToolUseFailure carries the failure as error.
-			ev.Tool.Error = p.Error
+			ev.Tool.Error = errorText(p.Error)
 		}
 	case agenthook.KindPromptSubmitted:
 		ev.Prompt = p.Prompt

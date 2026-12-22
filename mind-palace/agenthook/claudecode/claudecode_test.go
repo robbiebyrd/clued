@@ -156,3 +156,31 @@ func TestPostEditHunksFromStructuredPatch(t *testing.T) {
 		t.Errorf("tool.pre has hunks: %+v", ev.Tool.Files[0].Hunks)
 	}
 }
+
+// The error field is a string in every recorded payload, but a payload
+// whose error is another JSON value still decodes: a string is the tool's
+// error, anything else its compact JSON text, null or absent none.
+func TestErrorFieldOfAnyJSONTypeDecodes(t *testing.T) {
+	for name, tc := range map[string]struct{ value, want string }{
+		"string": {`"permission denied"`, "permission denied"},
+		"object": {`{"message": "boom", "code": 1}`, `{"message":"boom","code":1}`},
+		"number": {`42`, "42"},
+		"null":   {`null`, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			payload := `{"session_id":"s","hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{"command":"ls"},"tool_use_id":"tu","error":` + tc.value + `}`
+			ev, err := claudecode.New().Decode([]byte(payload), agenthooktest.Now)
+			if err != nil {
+				t.Fatalf("Decode: %v", err)
+			}
+			if ev.Kind != agenthook.KindToolError || ev.Tool == nil || ev.Tool.Error != tc.want {
+				t.Errorf("kind %s, tool %+v; want tool.error with error %q", ev.Kind, ev.Tool, tc.want)
+			}
+		})
+	}
+	// A StopFailure with an object error decodes too.
+	ev, err := claudecode.New().Decode([]byte(`{"session_id":"s","hook_event_name":"StopFailure","error":{"type":"rate_limit"}}`), agenthooktest.Now)
+	if err != nil || ev.Kind != agenthook.KindAgentStopFailed {
+		t.Errorf("StopFailure: %+v, %v", ev, err)
+	}
+}
