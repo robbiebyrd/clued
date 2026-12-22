@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 
@@ -226,9 +227,16 @@ func makeTool(p *in) *agenthook.Tool {
 	switch t.Kind {
 	case agenthook.ToolShell:
 		t.Command = cmdStr
-		for _, patch := range heredocPatches(argv, cmdStr) {
-			ops, _ := ParsePatch(patch) // what parsed is kept, a malformed rest is dropped
+		patches := heredocPatches(argv, cmdStr)
+		if !(len(argv) == 2 && path.Base(argv[0]) == "apply_patch") && patchWordsUnread(cmdStr, len(patches)) {
+			t.FilesIncomplete = true
+		}
+		for _, hp := range patches {
+			ops, err := ParsePatch(hp.text) // what parsed is kept, a malformed rest is dropped
 			t.Files = append(t.Files, ops...)
+			if err != nil || !hp.complete {
+				t.FilesIncomplete = true
+			}
 		}
 	case agenthook.ToolFileEdit:
 		if strings.ToLower(p.ToolName) == "apply_patch" {
@@ -238,10 +246,74 @@ func makeTool(p *in) *agenthook.Tool {
 			} else if f.Patch != "" {
 				patch = f.Patch
 			}
-			t.Files, _ = ParsePatch(patch) // partial ops are kept on a parse error
+			var err error
+			t.Files, err = ParsePatch(patch) // partial ops are kept on a parse error
+			if err != nil || len(t.Files) == 0 {
+				t.FilesIncomplete = true
+			}
 		}
 	}
 	return t
+}
+
+// patchWordRe finds the word apply_patch or applypatch anywhere in a script.
+var patchWordRe = regexp.MustCompile(`\b(?:apply_patch|applypatch)\b`)
+
+// harmlessWords are commands that only look at or print their arguments.
+var harmlessWords = map[string]bool{
+	"echo": true, "printf": true, "which": true, "type": true, "grep": true, "rg": true,
+	"ls": true, "cat": true, "man": true, "whereis": true,
+}
+
+// patchWordsUnread reports whether the script mentions apply_patch outside a
+// heredoc body in a way the heredoc reader did not cover: more mentions than
+// patches read (a mention as an argument of a harmless command excepted), or
+// one whose input is a redirect, a pipe or a substitution on its own line.
+func patchWordsUnread(script string, parsed int) bool {
+	script = agenthook.StripHeredocBodies(script)
+	locs := patchWordRe.FindAllStringIndex(script, -1)
+	live := 0
+	for _, loc := range locs {
+		if !harmlessMention(script[:loc[0]]) {
+			live++
+		}
+		rest := script[loc[1]:]
+		if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
+			rest = rest[:nl]
+		}
+		rest = strings.ReplaceAll(rest, "<<", "")
+		if strings.ContainsAny(rest, "<|`") || strings.Contains(rest, "$(") {
+			return true
+		}
+	}
+	return live > parsed
+}
+
+// harmlessMention reports whether the word that follows before is only an
+// argument of echo, grep, which and the like: its simple command starts with
+// one of them and holds no substitution.
+func harmlessMention(before string) bool {
+	if i := strings.LastIndexAny(before, ";&|(\n{"); i >= 0 {
+		before = before[i+1:]
+	}
+	if strings.Contains(before, "$(") || strings.Contains(before, "`") || strings.Contains(before, "<(") {
+		return false
+	}
+	words := strings.Fields(before)
+	if len(words) == 0 {
+		return false
+	}
+	if words[0] == "command" {
+		return len(words) > 1 && words[1] == "-v"
+	}
+	return harmlessWords[path.Base(words[0])]
+}
+
+// heredocPatch is one patch found in a shell call; complete is false when the
+// heredoc ran out before its delimiter.
+type heredocPatch struct {
+	text     string
+	complete bool
 }
 
 // heredocPatches finds the patches in an apply_patch shell call: argv
@@ -249,11 +321,11 @@ func makeTool(p *in) *agenthook.Tool {
 // script (apply_patch must be the command word before the <<). An unterminated
 // heredoc yields its text without the End Patch marker a complete one has, so
 // the parser stops where it ran out.
-func heredocPatches(argv []string, script string) []string {
+func heredocPatches(argv []string, script string) []heredocPatch {
 	if len(argv) == 2 && path.Base(argv[0]) == "apply_patch" {
-		return []string{argv[1]}
+		return []heredocPatch{{argv[1], true}}
 	}
-	var out []string
+	var out []heredocPatch
 	lines := strings.Split(script, "\n")
 	for i := 0; i < len(lines); i++ {
 		before, rest, ok := strings.Cut(lines[i], "<<")
@@ -272,13 +344,15 @@ func heredocPatches(argv []string, script string) []string {
 			continue
 		}
 		var body []string
+		complete := false
 		for i++; i < len(lines); i++ {
 			if strings.TrimSpace(lines[i]) == delim {
+				complete = true
 				break
 			}
 			body = append(body, lines[i])
 		}
-		out = append(out, strings.Join(body, "\n"))
+		out = append(out, heredocPatch{strings.Join(body, "\n"), complete})
 	}
 	return out
 }

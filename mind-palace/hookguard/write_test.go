@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/claudecode"
 )
 
 const storyDoc = `---
@@ -95,24 +98,34 @@ func guardDir(t *testing.T) (string, Dirs) {
 	return root, dirs
 }
 
-func input(tool, cwd string, params map[string]any) WriteInput {
+// input decodes a Claude Code PreToolUse payload the way the hook does.
+func input(tool, cwd string, params map[string]any) WriteCall {
 	raw, _ := json.Marshal(params)
-	return WriteInput{ToolName: tool, Cwd: cwd, ToolInput: raw}
+	return decodeInput(tool, cwd, raw)
 }
 
-func wantDeny(t *testing.T, d *PreToolDecision, parts ...string) {
+func decodeInput(tool, cwd string, toolInput json.RawMessage) WriteCall {
+	payload, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": tool, "cwd": cwd, "tool_input": toolInput})
+	ev, err := claudecode.New().Decode(payload, time.Time{})
+	if err != nil {
+		panic(err)
+	}
+	return WriteCallFor(ev)
+}
+
+func wantDeny(t *testing.T, d *Verdict, parts ...string) {
 	t.Helper()
 	if !d.Denied() {
 		t.Fatalf("got %+v, want a denial", d)
 	}
 	for _, p := range parts {
-		if !strings.Contains(d.HookSpecificOutput.PermissionDecisionReason, p) {
-			t.Errorf("reason %q lacks %q", d.HookSpecificOutput.PermissionDecisionReason, p)
+		if !strings.Contains(d.Reason, p) {
+			t.Errorf("reason %q lacks %q", d.Reason, p)
 		}
 	}
 }
 
-func wantAllow(t *testing.T, d *PreToolDecision) {
+func wantAllow(t *testing.T, d *Verdict) {
 	t.Helper()
 	if d != nil {
 		t.Fatalf("got %+v, want no decision", d)
@@ -125,8 +138,8 @@ func TestWriteGuardIgnoresUnrelatedPathsAndTools(t *testing.T) {
 	wantAllow(t, CheckWrite(input("Edit", root, map[string]any{"file_path": "/elsewhere/docs/plans/x.md", "old_string": "a"}), dirs))
 	wantAllow(t, CheckWrite(input("Read", root, map[string]any{"file_path": "docs/plans/0002-def-impl-a-plan.md"}), dirs))
 	wantAllow(t, CheckWrite(input("Write", root, map[string]any{"file_path": "docs/specs/plans.md"}), dirs))
-	wantAllow(t, CheckWrite(input("Write", root, nil), dirs))
-	wantAllow(t, CheckWrite(WriteInput{ToolName: "Write", ToolInput: json.RawMessage(`"not an object"`)}, dirs))
+	wantDeny(t, CheckWrite(input("Write", root, nil), dirs), "mind-palace manages") // a file tool naming no file fails closed
+	wantDeny(t, CheckWrite(decodeInput("Write", "", json.RawMessage(`"not an object"`)), dirs), "mind-palace manages")
 }
 
 func TestWriteGuardBlocksSuperpowersPlansEverywhere(t *testing.T) {
@@ -153,8 +166,14 @@ func TestWriteGuardRoutesNewSuperpowersSpecsToDesignPlans(t *testing.T) {
 	parts := []string{"plan_create", `"dsgn"`, "plan_getTemplate", "links.plans", "stay editable"}
 	// A new design file is denied, by path relative to cwd or absolute, in
 	// any repository, and from a shell redirection.
-	for _, tool := range []string{"Write", "Edit", "MultiEdit", "NotebookEdit"} {
-		wantDeny(t, CheckWrite(input(tool, repo, map[string]any{"file_path": "docs/superpowers/specs/2026-10-09-design.md", "content": "# D"}), dirs), parts...)
+	spec := "docs/superpowers/specs/2026-10-09-design.md"
+	for tool, params := range map[string]map[string]any{
+		"Write":        {"file_path": spec, "content": "# D"},
+		"Edit":         {"file_path": spec, "old_string": "a", "new_string": "# D"},
+		"MultiEdit":    {"file_path": spec, "edits": []map[string]string{{"old_string": "a", "new_string": "# D"}}},
+		"NotebookEdit": {"notebook_path": spec, "new_source": "# D"},
+	} {
+		wantDeny(t, CheckWrite(input(tool, repo, params), dirs), parts...)
 	}
 	wantDeny(t, CheckWrite(input("Write", "/", map[string]any{"file_path": filepath.Join(repo, "docs/superpowers/specs/nested/new.md")}), dirs), parts...)
 	wantDeny(t, CheckWrite(input("Bash", repo, map[string]any{"command": "cat > docs/superpowers/specs/new-design.md <<'EOF'\n# D\nEOF"}), dirs), parts...)
@@ -204,8 +223,8 @@ func TestWriteGuardBlocksFrontMatterEdits(t *testing.T) {
 	for _, old := range []string{"status: in_progress", "in_progress", "id: 0001-abc", "---\nid:", "started:", "    status: complete\n---\n\n# Finished"} {
 		d := CheckWrite(input("Edit", root, map[string]any{"file_path": "docs/stories/0001-abc-feat-finished-story.md", "old_string": old, "new_string": "x"}), dirs)
 		wantDeny(t, d, "front matter", "story_setStatus", "story_getTransitions", "story_setTitle")
-		if !strings.Contains(d.HookSpecificOutput.PermissionDecisionReason, "started, completed") {
-			t.Errorf("old %q: reason does not list the immutable fields: %q", old, d.HookSpecificOutput.PermissionDecisionReason)
+		if !strings.Contains(d.Reason, "started, completed") {
+			t.Errorf("old %q: reason does not list the immutable fields: %q", old, d.Reason)
 		}
 	}
 	d := CheckWrite(input("Edit", root, map[string]any{"file_path": "docs/plans/0002-def-impl-a-plan.md", "old_string": "status: ready"}), dirs)
@@ -235,11 +254,8 @@ func TestWriteGuardAllowsBodyEditsWithContext(t *testing.T) {
 	if d.Denied() {
 		t.Fatalf("body edit denied: %+v", d)
 	}
-	if d == nil || !strings.Contains(d.HookSpecificOutput.AdditionalContext, "story_update") || !strings.Contains(d.HookSpecificOutput.AdditionalContext, "story_setStatus") {
+	if d == nil || !strings.Contains(d.Context, "story_update") || !strings.Contains(d.Context, "story_setStatus") {
 		t.Errorf("context = %+v", d)
-	}
-	if d.HookSpecificOutput.PermissionDecision != "" {
-		t.Errorf("a body edit must not pre-approve the call: %+v", d)
 	}
 	// Multi-edit: every old_string is checked; one in the front matter blocks the lot.
 	d = CheckWrite(input("MultiEdit", root, map[string]any{"file_path": "docs/plans/0002-def-impl-a-plan.md", "edits": []map[string]string{{"old_string": "Build the thing.", "new_string": "Build it."}, {"old_string": "priority: \"2\"", "new_string": "priority: \"1\""}}}), dirs)
@@ -257,7 +273,7 @@ func TestWriteGuardBodyEditOnASharedProject(t *testing.T) {
 	if d == nil || d.Denied() {
 		t.Fatalf("body edit on a shared project: %+v", d)
 	}
-	ctx := d.HookSpecificOutput.AdditionalContext
+	ctx := d.Context
 	for _, want := range []string{"shared (workspace Team)", "primary copy is on the clued server", "next mind-palace command on plan 0002-def", "Conflict", "plan_update", "plan_setStatus"} {
 		if !strings.Contains(ctx, want) {
 			t.Errorf("context lacks %q: %s", want, ctx)
@@ -265,7 +281,7 @@ func TestWriteGuardBodyEditOnASharedProject(t *testing.T) {
 	}
 	// Stories are not marked shared: their answer is the local-primary one.
 	d = CheckWrite(input("Edit", root, map[string]any{"file_path": "docs/stories/0001-abc-feat-finished-story.md", "old_string": "The guard needs a story to check.", "new_string": "Changed."}), dirs)
-	if d == nil || strings.Contains(d.HookSpecificOutput.AdditionalContext, "shared") {
+	if d == nil || strings.Contains(d.Context, "shared") {
 		t.Errorf("unmarked kind: %+v", d)
 	}
 }
@@ -307,7 +323,7 @@ func TestWriteGuardBashRules(t *testing.T) {
 			t.Errorf("%q: got %+v, want a denial", cmd, d)
 			continue
 		}
-		if r := d.HookSpecificOutput.PermissionDecisionReason; !strings.Contains(r, "_update") || !strings.Contains(r, "_setStatus") {
+		if r := d.Reason; !strings.Contains(r, "_update") || !strings.Contains(r, "_setStatus") {
 			t.Errorf("%q: reason names no mind-palace tools: %q", cmd, r)
 		}
 	}
@@ -387,22 +403,8 @@ func TestWriteGuardAddsPlanModeContext(t *testing.T) {
 	_, dirs := guardDir(t)
 	for _, tool := range []string{"EnterPlanMode", "ExitPlanMode"} {
 		d := CheckWrite(input(tool, "/repo", nil), dirs)
-		if d.Denied() || d == nil || !strings.Contains(d.HookSpecificOutput.AdditionalContext, "plan_create") || !strings.Contains(d.HookSpecificOutput.AdditionalContext, "plan_getTemplate") {
+		if d.Denied() || d == nil || !strings.Contains(d.Context, "plan_create") || !strings.Contains(d.Context, "plan_getTemplate") {
 			t.Errorf("%s: %+v", tool, d)
 		}
-	}
-}
-
-func TestCheckWriteJSON(t *testing.T) {
-	root, dirs := guardDir(t)
-	d, err := CheckWriteJSON([]byte(`{"tool_name":"Write","cwd":"`+root+`","tool_input":{"file_path":"docs/plans/0002-def-impl-a-plan.md","content":"x"}}`), dirs)
-	if err != nil || !d.Denied() {
-		t.Fatalf("d=%+v err=%v", d, err)
-	}
-	if d.HookSpecificOutput.HookEventName != "PreToolUse" {
-		t.Errorf("event = %q", d.HookSpecificOutput.HookEventName)
-	}
-	if _, err := CheckWriteJSON([]byte("nope"), dirs); err == nil {
-		t.Error("invalid JSON accepted")
 	}
 }

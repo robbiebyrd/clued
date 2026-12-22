@@ -52,14 +52,24 @@ func ParsePatch(patch string) ([]agenthook.FileOp, error) {
 		flushFile()
 		return ops, err
 	}
-	for _, raw := range lines[i+1:] {
+	for n := i + 1; n < len(lines); n++ {
+		raw := lines[n]
 		l := raw
-		if t := strings.TrimSpace(raw); strings.HasPrefix(t, "*** ") {
-			l = t // Codex trims header lines
+		// Inside an update hunk a header is only a line that starts with ***
+		// in column 0; an indented one is context. Between files Codex trims
+		// header lines.
+		bodyOpen := cur != nil && (cur.Op == agenthook.OpEdit || cur.Op == agenthook.OpMove) && (h != nil || len(pending) > 0)
+		if t := strings.TrimSpace(raw); strings.HasPrefix(t, "*** ") && !bodyOpen {
+			l = t
 		}
 		switch {
-		case strings.TrimSpace(l) == "*** End Patch":
+		case strings.TrimSpace(l) == "*** End Patch" && (!bodyOpen || strings.HasPrefix(raw, "***")):
 			flushFile()
+			for _, rest := range lines[n+1:] {
+				if strings.TrimSpace(rest) != "" {
+					return ops, errors.New("patch: content after *** End Patch")
+				}
+			}
 			return ops, nil
 		case strings.HasPrefix(l, "*** Add File: "):
 			flushFile()
@@ -93,6 +103,11 @@ func ParsePatch(patch string) ([]agenthook.FileOp, error) {
 		case cur.Op == agenthook.OpDelete:
 			return fail(fmt.Errorf("patch: content under a delete: %q", l))
 		default:
+			if l != "" && !strings.ContainsRune(" +-@", rune(l[0])) {
+				// Codex ends the chunk on any other first byte and parses
+				// what follows as a header: what this line is cannot be told.
+				return fail(fmt.Errorf("patch: unexpected line in a hunk: %q", l))
+			}
 			if h == nil {
 				h = &agenthook.Hunk{}
 			}
@@ -120,5 +135,5 @@ func ParsePatch(patch string) ([]agenthook.FileOp, error) {
 		}
 	}
 	flushFile() // End Patch missing: take what was read
-	return ops, nil
+	return ops, errors.New("patch: no *** End Patch")
 }
