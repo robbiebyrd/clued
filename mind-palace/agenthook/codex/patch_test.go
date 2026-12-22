@@ -1,0 +1,54 @@
+package codex_test
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/codex"
+)
+
+func wrap(body ...string) string {
+	return "*** Begin Patch\n" + strings.Join(body, "\n") + "\n*** End Patch"
+}
+
+func TestParsePatch(t *testing.T) {
+	cases := []struct {
+		name  string
+		patch string
+		want  []agenthook.FileOp
+	}{
+		{"add", wrap("*** Add File: a.txt", "+one", "+two"),
+			[]agenthook.FileOp{{Path: "a.txt", Op: agenthook.OpWrite, New: "one\ntwo\n"}}},
+		{"two hunks", wrap("*** Update File: a.go", "@@ f", " b1", "-r1", "+a1", " af1", "@@", " b2", "-r2", "+a2", "+a3", " af2"),
+			[]agenthook.FileOp{{Path: "a.go", Op: agenthook.OpEdit, Hunks: []agenthook.Hunk{
+				{Before: []string{"b1"}, Removed: []string{"r1"}, Added: []string{"a1"}, After: []string{"af1"}},
+				{Before: []string{"b2"}, Removed: []string{"r2"}, Added: []string{"a2", "a3"}, After: []string{"af2"}},
+			}}}},
+		{"delete", wrap("*** Delete File: d.txt"),
+			[]agenthook.FileOp{{Path: "d.txt", Op: agenthook.OpDelete}}},
+		{"move", wrap("*** Update File: p.go", "*** Move to: q.go", "@@", "-a", "+b"),
+			[]agenthook.FileOp{{Path: "q.go", From: "p.go", Op: agenthook.OpMove, Hunks: []agenthook.Hunk{{Removed: []string{"a"}, Added: []string{"b"}}}}}},
+		{"traversal as written", wrap("*** Delete File: ../x"),
+			[]agenthook.FileOp{{Path: "../x", Op: agenthook.OpDelete}}},
+	}
+	for _, c := range cases {
+		got, err := codex.ParsePatch(c.patch)
+		if err != nil || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: got %+v (%v)\nwant %+v", c.name, got, err, c.want)
+		}
+	}
+	three, err := codex.ParsePatch(wrap("*** Add File: a", "+x", "*** Update File: b", "-y", "+z", "*** Delete File: c"))
+	if err != nil || len(three) != 3 || three[0].Op != agenthook.OpWrite || three[1].Op != agenthook.OpEdit || three[2].Op != agenthook.OpDelete {
+		t.Errorf("three files: %+v (%v)", three, err)
+	}
+}
+
+func TestParsePatchMalformed(t *testing.T) {
+	for _, p := range []string{"", "no patch", "*** Add File: a\n+x", "*** Begin Patch\n*** Move to: x\n*** End Patch", "*** Begin Patch\n+orphan\n*** End Patch"} {
+		if _, err := codex.ParsePatch(p); err == nil && !strings.HasPrefix(p, "*** Add") {
+			t.Errorf("%q: no error", p)
+		}
+	}
+}

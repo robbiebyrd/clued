@@ -1,0 +1,14 @@
+{
+  "payload": "stop",
+  "response": {
+    "Permission": 0,
+    "Reason": "",
+    "Context": "",
+    "KeepGoing": true,
+    "KeepGoingReason": "more",
+    "Halt": false,
+    "HaltReason": "",
+    "UserMessage": ""
+  },
+  "want": "{\"decision\":\"block\",\"reason\":\"more\"}"
+}

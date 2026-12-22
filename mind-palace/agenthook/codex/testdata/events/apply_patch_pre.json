@@ -1,0 +1,78 @@
+{
+  "Agent": "codex",
+  "Variant": "",
+  "Kind": "tool.pre",
+  "NativeName": "PreToolUse",
+  "Time": "2026-01-02T03:04:05Z",
+  "Session": {
+    "ID": "sess-codex-1",
+    "TurnID": "turn-45",
+    "CWD": "/work/repo",
+    "TranscriptPath": "",
+    "Model": "",
+    "PermissionMode": "",
+    "Source": "",
+    "Reason": ""
+  },
+  "Subagent": null,
+  "Tool": {
+    "CallID": "call_11",
+    "Name": "apply_patch",
+    "Kind": "file.edit",
+    "MCP": null,
+    "Input": {
+      "command": "*** Begin Patch\n*** Add File: new.txt\n+hello\n*** Update File: a.go\n*** Move to: b.go\n@@ func main\n context\n-old\n+new\n after\n*** Delete File: gone.txt\n*** End Patch"
+    },
+    "Files": [
+      {
+        "Path": "new.txt",
+        "Op": "write",
+        "From": "",
+        "Old": "",
+        "New": "hello\n",
+        "Hunks": null
+      },
+      {
+        "Path": "b.go",
+        "Op": "move",
+        "From": "a.go",
+        "Old": "",
+        "New": "",
+        "Hunks": [
+          {
+            "Before": [
+              "context"
+            ],
+            "Removed": [
+              "old"
+            ],
+            "Added": [
+              "new"
+            ],
+            "After": [
+              "after"
+            ]
+          }
+        ]
+      },
+      {
+        "Path": "gone.txt",
+        "Op": "delete",
+        "From": "",
+        "Old": "",
+        "New": "",
+        "Hunks": null
+      }
+    ],
+    "Command": "",
+    "Output": null,
+    "Error": ""
+  },
+  "Prompt": "",
+  "LastMessage": "",
+  "Notification": null,
+  "CompactTrigger": "",
+  "Usage": null,
+  "StopActive": false,
+  "Raw": null
+}

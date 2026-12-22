@@ -1,0 +1,1 @@
+{"_fixture":"assumed","session_id":"sess-codex-1","turn_id":"turn-44","cwd":"/work/repo","hook_event_name":"PostModelRequest","model":"gpt-5-codex","usage":{"input_tokens":1200,"output_tokens":340}}

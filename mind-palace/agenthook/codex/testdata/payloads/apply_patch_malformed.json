@@ -1,0 +1,1 @@
+{"_fixture":"assumed","session_id":"sess-codex-1","hook_event_name":"PreToolUse","tool_name":"apply_patch","tool_input":{"command":"not a patch"},"tool_use_id":"call_13"}

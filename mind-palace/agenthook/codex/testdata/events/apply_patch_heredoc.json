@@ -1,0 +1,62 @@
+{
+  "Agent": "codex",
+  "Variant": "",
+  "Kind": "tool.pre",
+  "NativeName": "PreToolUse",
+  "Time": "2026-01-02T03:04:05Z",
+  "Session": {
+    "ID": "sess-codex-1",
+    "TurnID": "turn-45",
+    "CWD": "/work/repo",
+    "TranscriptPath": "",
+    "Model": "",
+    "PermissionMode": "",
+    "Source": "",
+    "Reason": ""
+  },
+  "Subagent": null,
+  "Tool": {
+    "CallID": "call_12",
+    "Name": "shell",
+    "Kind": "shell",
+    "MCP": null,
+    "Input": {
+      "command": [
+        "bash",
+        "-lc",
+        "apply_patch \u003c\u003c'EOF'\n*** Begin Patch\n*** Update File: x/y.go\n@@\n-a\n+b\n*** End Patch\nEOF"
+      ]
+    },
+    "Files": [
+      {
+        "Path": "x/y.go",
+        "Op": "edit",
+        "From": "",
+        "Old": "",
+        "New": "",
+        "Hunks": [
+          {
+            "Before": null,
+            "Removed": [
+              "a"
+            ],
+            "Added": [
+              "b"
+            ],
+            "After": null
+          }
+        ]
+      }
+    ],
+    "Command": "apply_patch \u003c\u003c'EOF'\n*** Begin Patch\n*** Update File: x/y.go\n@@\n-a\n+b\n*** End Patch\nEOF",
+    "Output": null,
+    "Error": ""
+  },
+  "Prompt": "",
+  "LastMessage": "",
+  "Notification": null,
+  "CompactTrigger": "",
+  "Usage": null,
+  "StopActive": false,
+  "Raw": null
+}

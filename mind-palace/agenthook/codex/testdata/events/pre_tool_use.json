@@ -1,0 +1,43 @@
+{
+  "Agent": "codex",
+  "Variant": "",
+  "Kind": "tool.pre",
+  "NativeName": "PreToolUse",
+  "Time": "2026-01-02T03:04:05Z",
+  "Session": {
+    "ID": "sess-codex-1",
+    "TurnID": "turn-42",
+    "CWD": "/work/repo",
+    "TranscriptPath": "",
+    "Model": "",
+    "PermissionMode": "on-request",
+    "Source": "",
+    "Reason": ""
+  },
+  "Subagent": null,
+  "Tool": {
+    "CallID": "call_9",
+    "Name": "shell",
+    "Kind": "shell",
+    "MCP": null,
+    "Input": {
+      "command": [
+        "bash",
+        "-lc",
+        "ls -la"
+      ],
+      "timeout_ms": 5000
+    },
+    "Files": null,
+    "Command": "ls -la",
+    "Output": null,
+    "Error": ""
+  },
+  "Prompt": "",
+  "LastMessage": "",
+  "Notification": null,
+  "CompactTrigger": "",
+  "Usage": null,
+  "StopActive": false,
+  "Raw": null
+}

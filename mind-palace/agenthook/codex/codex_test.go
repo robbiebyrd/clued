@@ -1,0 +1,120 @@
+package codex_test
+
+import (
+	"flag"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/agenthooktest"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/codex"
+)
+
+var update = flag.Bool("update", false, "rewrite the goldens")
+
+func TestCodexConformance(t *testing.T) {
+	agenthooktest.Check(t, agenthooktest.Suite{Adapter: codex.New(), Dir: "testdata", Update: *update})
+}
+
+func decode(t *testing.T, name string) *agenthook.Event {
+	t.Helper()
+	b, err := os.ReadFile("testdata/payloads/" + name + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev, err := codex.New().Decode(b, agenthooktest.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ev
+}
+
+func TestShellCommand(t *testing.T) {
+	if c := decode(t, "pre_tool_use").Tool.Command; c != "ls -la" {
+		t.Errorf("command = %q", c)
+	}
+}
+
+func TestApplyPatchFiles(t *testing.T) {
+	ev := decode(t, "apply_patch_pre")
+	if ev.Tool.Kind != agenthook.ToolFileEdit || len(ev.Tool.Files) != 3 {
+		t.Fatalf("tool = %+v", ev.Tool)
+	}
+	h := decode(t, "apply_patch_heredoc").Tool
+	if h.Kind != agenthook.ToolShell || len(h.Files) != 1 || h.Files[0].Path != "x/y.go" {
+		t.Errorf("heredoc tool = %+v", h)
+	}
+	m := decode(t, "apply_patch_malformed").Tool
+	if m.Kind != agenthook.ToolFileEdit || len(m.Files) != 0 {
+		t.Errorf("malformed tool = %+v", m)
+	}
+}
+
+func TestNewEventsMap(t *testing.T) {
+	a := codex.New()
+	for native, want := range map[string]agenthook.Kind{
+		"Interrupt": agenthook.KindAgentInterrupt, "PreModelRequest": agenthook.KindModelRequest,
+		"PostModelRequest": agenthook.KindModelResponse, "Stop": agenthook.KindAgentStop, "Nope": agenthook.KindOther,
+	} {
+		if got := a.KindOf(native); got != want {
+			t.Errorf("KindOf(%s) = %s, want %s", native, got, want)
+		}
+	}
+	if n := len(codex.NativeEvents()); n != 14 {
+		t.Errorf("native events = %d", n)
+	}
+	if u := decode(t, "post_model_request").Usage; u["input_tokens"] != float64(1200) {
+		t.Errorf("usage = %v", u)
+	}
+}
+
+func TestAskLoweredToDeny(t *testing.T) {
+	a := codex.New()
+	r, _ := a.Capabilities().Lower(agenthook.KindPermissionRequest, agenthook.Response{Permission: agenthook.PermissionAsk, Reason: "sure?"})
+	if r.Permission != agenthook.PermissionDeny || r.Reason != "sure?" {
+		t.Errorf("lowered = %+v", r)
+	}
+}
+
+func TestContextOnlyHasNoDecisionKey(t *testing.T) {
+	ev := decode(t, "pre_tool_use")
+	b, _ := codex.New().Encode(ev, agenthook.Response{Context: "c"})
+	if strings.Contains(string(b), "ecision") {
+		t.Errorf("reply = %s", b)
+	}
+	if got := codex.New().NoOpinion(ev); len(got) != 0 {
+		t.Errorf("no opinion = %q", got)
+	}
+}
+
+func TestDecodeNeverPanics(t *testing.T) {
+	a := codex.New()
+	for _, p := range []string{``, `{`, `[1]`, `null`, `"x"`, `{"hook_event_name":"PreToolUse","tool_input":5}`,
+		`{"hook_event_name":"PreToolUse","tool_name":"shell","tool_input":{"command":[]}}`,
+		`{"hook_event_name":"PreToolUse","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Move to: x\n"}}`,
+		`{"hook_event_name":"PostModelRequest","usage":"x"}`} {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("%q panicked: %v", p, r)
+				}
+			}()
+			_, _ = a.Decode([]byte(p), agenthooktest.Now)
+		}()
+	}
+}
+
+func TestEventLabelCoversAllNativeEvents(t *testing.T) {
+	for _, e := range codex.NativeEvents() {
+		if codex.EventLabel(e) == "" {
+			t.Errorf("no label for %s", e)
+		}
+	}
+	for e, want := range map[string]string{"Interrupt": "interrupt", "PreModelRequest": "pre_model_request", "PostModelRequest": "post_model_request"} {
+		if got := codex.EventLabel(e); got != want {
+			t.Errorf("%s = %q", e, got)
+		}
+	}
+}
+

@@ -1,0 +1,14 @@
+{
+  "payload": "pre_tool_use",
+  "response": {
+    "Permission": 0,
+    "Reason": "",
+    "Context": "c",
+    "KeepGoing": false,
+    "KeepGoingReason": "",
+    "Halt": false,
+    "HaltReason": "",
+    "UserMessage": ""
+  },
+  "want": "{\"hookSpecificOutput\":{\"additionalContext\":\"c\",\"hookEventName\":\"PreToolUse\"}}"
+}

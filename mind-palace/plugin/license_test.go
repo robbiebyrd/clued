@@ -243,7 +243,6 @@ func TestCopiedCodeAttribution(t *testing.T) {
 		"IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,",
 		"SOFTWARE.",
 	}
-	// The codex folder arrives with its own task; check it once it exists.
 	headerChecked := 0
 	var licence []byte
 	for _, f := range []string{"claudecode", "codex"} {

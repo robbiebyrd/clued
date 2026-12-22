@@ -1,0 +1,354 @@
+// Adapted from github.com/speakeasy-api/agenthooks v0.7.7 (codec.go, codec_codex.go, event.go), Copyright (c) 2026 Speakeasy, MIT licence; see LICENSE.agenthooks.
+
+// Package codex is the agenthook adapter for Codex: a Claude-shaped dialect
+// (same event names, hookSpecificOutput envelope) with three deltas. Empty
+// stdout means "no opinion", unknown JSON on stdout is rejected, and ask
+// fails the hook run (upstream quirk #8), so ask is lowered to deny before
+// Encode. A shell tool's command is an argv array, and apply_patch carries
+// its edit as a patch.
+package codex
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
+)
+
+// nativeEvents are the 11 events upstream knows, then the 3 clued adds.
+var nativeEvents = []string{
+	"SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse",
+	"PermissionRequest", "Stop", "SubagentStart", "SubagentStop", "PreCompact", "PostCompact",
+	"Interrupt", "PreModelRequest", "PostModelRequest",
+}
+
+var kinds = map[string]agenthook.Kind{
+	"SessionStart":      agenthook.KindSessionStart,
+	"SessionEnd":        agenthook.KindSessionEnd,
+	"UserPromptSubmit":  agenthook.KindPromptSubmitted,
+	"PreToolUse":        agenthook.KindToolPre,
+	"PostToolUse":       agenthook.KindToolPost,
+	"PermissionRequest": agenthook.KindPermissionRequest,
+	"Stop":              agenthook.KindAgentStop,
+	"SubagentStart":     agenthook.KindSubagentStart,
+	"SubagentStop":      agenthook.KindSubagentStop,
+	"PreCompact":        agenthook.KindCompactPre,
+	"PostCompact":       agenthook.KindCompactPost,
+	"Interrupt":         agenthook.KindAgentInterrupt,
+	"PreModelRequest":   agenthook.KindModelRequest,
+	"PostModelRequest":  agenthook.KindModelResponse,
+}
+
+type adapter struct{}
+
+// New returns the Codex adapter.
+func New() agenthook.Adapter { return adapter{} }
+
+func (adapter) Agent() string                           { return "codex" }
+func (adapter) Capabilities() agenthook.Capabilities    { return capabilities }
+func (adapter) ContextLimit() int                       { return ContextLimit }
+func (adapter) NativeEvents() []string                  { return NativeEvents() }
+func (adapter) NoOpinion(*agenthook.Event) []byte       { return nil }
+func (adapter) ToolNames(k agenthook.ToolKind) []string { return toolNames(k) }
+func (adapter) KindOf(native string) agenthook.Kind     { return kindOf(native) }
+
+// NativeEvents returns the 14 events: the 11 upstream ones, plus Interrupt,
+// PreModelRequest and PostModelRequest.
+func NativeEvents() []string { return append([]string(nil), nativeEvents...) }
+
+func kindOf(native string) agenthook.Kind {
+	if k, ok := kinds[native]; ok {
+		return k
+	}
+	return agenthook.KindOther
+}
+
+func toolNames(k agenthook.ToolKind) []string {
+	switch k {
+	case agenthook.ToolShell:
+		return []string{"shell", "local_shell", "Bash"}
+	case agenthook.ToolFileEdit:
+		return []string{"apply_patch"}
+	}
+	return nil
+}
+
+var canonicalNames = map[string]agenthook.ToolKind{
+	"bash": agenthook.ToolShell, "shell": agenthook.ToolShell, "local_shell": agenthook.ToolShell,
+	"exec": agenthook.ToolShell, "exec_command": agenthook.ToolShell, "container.exec": agenthook.ToolShell,
+	"apply_patch": agenthook.ToolFileEdit,
+	"web_search":  agenthook.ToolFetch,
+}
+
+// toolKindFor classifies a native tool name; MCP names classify as ToolMCP.
+func toolKindFor(name string) agenthook.ToolKind {
+	if parseMCPName(name) != nil {
+		return agenthook.ToolMCP
+	}
+	if c, ok := canonicalNames[strings.ToLower(name)]; ok {
+		return c
+	}
+	return agenthook.ToolOther
+}
+
+// parseMCPName decodes mcp__server__tool; nil when the name is not MCP-shaped.
+func parseMCPName(name string) *agenthook.MCPCall {
+	rest, ok := strings.CutPrefix(name, "mcp__")
+	if !ok {
+		return nil
+	}
+	server, tool, ok := strings.Cut(rest, "__")
+	if !ok {
+		return &agenthook.MCPCall{Tool: rest}
+	}
+	return &agenthook.MCPCall{Server: server, Tool: tool}
+}
+
+// synthesizeToolID derives a stable id for a call that has none.
+func synthesizeToolID(sessionID, turnID, toolName string, input []byte) string {
+	h := sha256.New()
+	h.Write([]byte(sessionID))
+	h.Write([]byte{'|'})
+	h.Write([]byte(turnID))
+	h.Write([]byte{'|'})
+	h.Write([]byte(toolName))
+	h.Write([]byte{'|'})
+	h.Write(input)
+	return "hook_synth_" + hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+type in struct {
+	SessionID            string          `json:"session_id"`
+	TurnID               string          `json:"turn_id"`
+	TranscriptPath       string          `json:"transcript_path"`
+	CWD                  string          `json:"cwd"`
+	HookEventName        string          `json:"hook_event_name"`
+	PermissionMode       string          `json:"permission_mode"`
+	Model                string          `json:"model"`
+	ToolName             string          `json:"tool_name"`
+	ToolInput            json.RawMessage `json:"tool_input"`
+	ToolUseID            string          `json:"tool_use_id"`
+	ToolResponse         json.RawMessage `json:"tool_response"`
+	ToolError            string          `json:"tool_error"`
+	Prompt               string          `json:"prompt"`
+	LastAssistantMessage string          `json:"last_assistant_message"`
+	Source               string          `json:"source"`
+	Reason               string          `json:"reason"`
+	StopHookActive       bool            `json:"stop_hook_active"`
+	Trigger              string          `json:"trigger"`
+	AgentID              string          `json:"agent_id"`
+	AgentType            string          `json:"agent_type"`
+	Usage                json.RawMessage `json:"usage"`
+}
+
+// Decode parses one Codex hook payload. It never panics: malformed JSON is an
+// error, and a malformed patch or empty argv gives a tool with no files or command.
+func (adapter) Decode(payload []byte, now time.Time) (*agenthook.Event, error) {
+	var p in
+	if err := json.Unmarshal(payload, &p); err != nil {
+		return nil, err
+	}
+	ev := &agenthook.Event{
+		Agent:      "codex",
+		Kind:       kindOf(p.HookEventName),
+		NativeName: p.HookEventName,
+		Time:       now,
+		Session: agenthook.Session{
+			ID: p.SessionID, TurnID: p.TurnID, CWD: p.CWD, TranscriptPath: p.TranscriptPath,
+			Model: p.Model, PermissionMode: p.PermissionMode, Source: p.Source, Reason: p.Reason,
+		},
+		Raw: json.RawMessage(append([]byte(nil), payload...)),
+	}
+	if p.AgentID != "" || p.AgentType != "" {
+		ev.Subagent = &agenthook.Subagent{ID: p.AgentID, Type: p.AgentType}
+	}
+	switch ev.Kind {
+	case agenthook.KindToolPre, agenthook.KindPermissionRequest:
+		ev.Tool = makeTool(&p)
+	case agenthook.KindToolPost, agenthook.KindToolError:
+		ev.Tool = makeTool(&p)
+		ev.Tool.Output = p.ToolResponse
+		ev.Tool.Error = p.ToolError
+	case agenthook.KindPromptSubmitted:
+		ev.Prompt = p.Prompt
+	case agenthook.KindAgentStop, agenthook.KindSubagentStop:
+		ev.StopActive = p.StopHookActive
+		ev.LastMessage = p.LastAssistantMessage
+	case agenthook.KindCompactPre, agenthook.KindCompactPost:
+		ev.CompactTrigger = p.Trigger
+	case agenthook.KindModelResponse:
+		var u map[string]any
+		if json.Unmarshal(p.Usage, &u) == nil {
+			ev.Usage = u
+		}
+	}
+	return ev, nil
+}
+
+func makeTool(p *in) *agenthook.Tool {
+	input := normalizeInput(p.ToolInput)
+	t := &agenthook.Tool{
+		CallID: p.ToolUseID,
+		Name:   p.ToolName,
+		Kind:   toolKindFor(p.ToolName),
+		MCP:    parseMCPName(p.ToolName),
+		Input:  input,
+	}
+	if t.CallID == "" {
+		t.CallID = synthesizeToolID(p.SessionID, p.TurnID, p.ToolName, input)
+	}
+	var f struct {
+		Command json.RawMessage `json:"command"`
+		Input   string          `json:"input"`
+		Patch   string          `json:"patch"`
+	}
+	_ = json.Unmarshal(input, &f) // a non-object input leaves f empty
+	var argv []string
+	var cmdStr string
+	if json.Unmarshal(f.Command, &argv) == nil {
+		cmdStr = CommandString(argv)
+	} else if json.Unmarshal(f.Command, &cmdStr) != nil {
+		argv, cmdStr = nil, ""
+	}
+	switch t.Kind {
+	case agenthook.ToolShell:
+		t.Command = cmdStr
+		if patch, ok := heredocPatch(argv, cmdStr); ok {
+			t.Files, _ = ParsePatch(patch) // a malformed patch leaves no files
+		}
+	case agenthook.ToolFileEdit:
+		if strings.ToLower(p.ToolName) == "apply_patch" {
+			patch := cmdStr
+			if f.Input != "" {
+				patch = f.Input
+			} else if f.Patch != "" {
+				patch = f.Patch
+			}
+			t.Files, _ = ParsePatch(patch)
+		}
+	}
+	return t
+}
+
+// heredocPatch finds the patch in an apply_patch shell call: argv
+// ["apply_patch", "<patch>"], or a script `apply_patch <<'EOF' … EOF`.
+func heredocPatch(argv []string, script string) (string, bool) {
+	if len(argv) == 2 && path.Base(argv[0]) == "apply_patch" {
+		return argv[1], true
+	}
+	lines := strings.Split(script, "\n")
+	for i, l := range lines {
+		_, rest, ok := strings.Cut(l, "<<")
+		if !ok || !strings.Contains(l, "apply_patch") {
+			continue
+		}
+		delim := strings.Trim(strings.TrimPrefix(strings.TrimSpace(rest), "-"), `'" `)
+		if sp := strings.IndexAny(delim, " \t"); sp >= 0 {
+			delim = delim[:sp]
+		}
+		if delim == "" {
+			continue
+		}
+		var body []string
+		for _, bl := range lines[i+1:] {
+			if strings.TrimSpace(bl) == delim {
+				break
+			}
+			body = append(body, bl)
+		}
+		return strings.Join(body, "\n"), true
+	}
+	return "", false
+}
+
+// normalizeInput guarantees a JSON object: empty or null becomes {}, a
+// non-object value is wrapped as {"value": ...}.
+func normalizeInput(in json.RawMessage) json.RawMessage {
+	trim := bytes.TrimSpace(in)
+	if len(trim) == 0 || bytes.Equal(trim, []byte("null")) {
+		return json.RawMessage("{}")
+	}
+	if trim[0] == '{' && json.Valid(trim) {
+		return append(json.RawMessage(nil), trim...)
+	}
+	wrapped, err := json.Marshal(map[string]json.RawMessage{"value": trim})
+	if err != nil {
+		return json.RawMessage("{}")
+	}
+	return wrapped
+}
+
+// Encode renders a response in Codex's dialect; empty when the response
+// carries nothing for this event. PermissionRequest answers with
+// hookSpecificOutput.decision (behavior, message), never permissionDecision.
+// Ask is not supported by Codex; if one reaches Encode unlowered it is
+// written as deny, the safe side.
+func (adapter) Encode(ev *agenthook.Event, r agenthook.Response) ([]byte, error) {
+	if r.Permission == agenthook.PermissionAsk {
+		r.Permission = agenthook.PermissionDeny
+	}
+	out := map[string]any{}
+	hso := map[string]any{}
+	switch ev.Kind {
+	case agenthook.KindPermissionRequest:
+		switch r.Permission {
+		case agenthook.PermissionAllow:
+			hso["decision"] = map[string]any{"behavior": "allow"}
+		case agenthook.PermissionDeny:
+			hso["decision"] = map[string]any{"behavior": "deny", "message": r.Reason}
+		}
+	case agenthook.KindToolPre:
+		switch r.Permission {
+		case agenthook.PermissionAllow:
+			hso["permissionDecision"] = "allow"
+			if r.Reason != "" {
+				hso["permissionDecisionReason"] = r.Reason
+			}
+		case agenthook.PermissionDeny:
+			hso["permissionDecision"] = "deny"
+			hso["permissionDecisionReason"] = r.Reason
+		}
+		if r.Context != "" {
+			hso["additionalContext"] = r.Context
+		}
+	case agenthook.KindPromptSubmitted:
+		if r.Permission == agenthook.PermissionDeny {
+			out["decision"] = "block"
+			out["reason"] = r.Reason
+		}
+		if r.Context != "" {
+			hso["additionalContext"] = r.Context
+		}
+	case agenthook.KindSessionStart, agenthook.KindToolPost, agenthook.KindToolError:
+		if r.Context != "" {
+			hso["additionalContext"] = r.Context
+		}
+	case agenthook.KindAgentStop, agenthook.KindSubagentStop:
+		if r.KeepGoing {
+			out["decision"] = "block"
+			out["reason"] = r.KeepGoingReason
+		}
+	}
+	if r.UserMessage != "" {
+		out["systemMessage"] = r.UserMessage
+	}
+	if r.Halt {
+		out["continue"] = false
+		if r.HaltReason != "" {
+			out["stopReason"] = r.HaltReason
+		}
+	}
+	if len(hso) > 0 {
+		hso["hookEventName"] = ev.NativeName
+		out["hookSpecificOutput"] = hso
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return json.Marshal(out)
+}
