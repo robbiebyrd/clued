@@ -115,6 +115,7 @@ func Run(t *testing.T, open func(*testing.T) session.Store) {
 		{"hook events without agent_event page by _id", hookEventsWithoutPagesByID},
 		{"set hook event field if absent writes once, also concurrently", setHookEventFieldIfAbsentWritesOnce},
 		{"hook event field operations refuse other fields", hookEventFieldOperationsRefuseOtherFields},
+		{"a malformed agent_event is scanned and repaired", malformedAgentEventIsRepaired},
 		{"find sessions caps the limit at 500 and treats a limit of 0 or less as the cap", findSessionsLimitCap},
 		{"a limit of 0 or less means no limit on lines, bash events and unenriched", nonPositiveLimitIsUnlimited},
 		{"delete account removes only that account's documents", deleteAccount},
@@ -2568,7 +2569,7 @@ func hookEventsWithoutPagesByID(t *testing.T, s session.Store) {
 	must(t, s.InsertHookEvent(ctx, session.Doc{"session_id": "s1", "account_id": "acc", "n": 5}))
 	eq(t, "an event stored after the walk passed is on a later page", ints(ok(s.HookEventsWithout(ctx, "agent_event", docs[0]["_id"], 10)), "n"), []int{2, 4, 5})
 
-	ok(s.SetHookEventFieldIfAbsent(ctx, docs[0]["_id"], "agent_event", session.Doc{"v": 1, "kind": "other"}))
+	eq(t, "the first write lands", ok(s.SetHookEventFieldIfAbsent(ctx, docs[0]["_id"], "agent_event", session.Doc{"v": 1, "kind": "other"})), true)
 	eq(t, "a filled event leaves the scan", ints(ok(s.HookEventsWithout(ctx, "agent_event", nil, 10)), "n"), []int{2, 4, 5})
 }
 
@@ -2608,6 +2609,21 @@ func setHookEventFieldIfAbsentWritesOnce(t *testing.T, s session.Store) {
 	again, err := s.SetHookEventFieldIfAbsent(ctx, id, "agent_event", session.Doc{"v": 2})
 	must(t, err)
 	eq(t, "a later call writes nothing", again, false)
+}
+
+// malformedAgentEventIsRepaired: the scan (agent_event.v null or missing) and
+// the set guard agree, so an agent_event without v is written over once and
+// then leaves the scan.
+func malformedAgentEventIsRepaired(t *testing.T, s session.Store) {
+	fillStore(t, s)
+	must(t, s.InsertHookEvent(ctx, session.Doc{"session_id": "s1", "account_id": "acc", "n": 0, "agent_event": session.Doc{"agent": "claude-code"}}))
+	must(t, s.InsertHookEvent(ctx, session.Doc{"session_id": "s1", "account_id": "acc", "n": 1, "agent_event": nil}))
+	docs := ok(s.HookEventsWithout(ctx, "agent_event", nil, 10))
+	eq(t, "both malformed events are scanned", ints(docs, "n"), []int{0, 1})
+	for _, d := range docs {
+		eq(t, "the guard lets the repair through", ok(s.SetHookEventFieldIfAbsent(ctx, d["_id"], "agent_event", session.Doc{"v": 1, "kind": "other"})), true)
+	}
+	eq(t, "nothing is left to scan", len(ok(s.HookEventsWithout(ctx, "agent_event", nil, 10))), 0)
 }
 
 func hookEventFieldOperationsRefuseOtherFields(t *testing.T, s session.Store) {
