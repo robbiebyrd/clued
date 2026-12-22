@@ -173,10 +173,9 @@ func (adapter) Decode(payload []byte, now time.Time) (*agenthook.Event, error) {
 	case agenthook.KindCompactPre, agenthook.KindCompactPost:
 		ev.CompactTrigger = p.Trigger
 	case agenthook.KindCwdChanged:
-		// The event's directory is the new one.
-		if p.NewCWD != "" {
-			ev.Session.CWD = p.NewCWD
-		}
+		// The event's directory is the new one; without new_cwd it is none,
+		// not the old one.
+		ev.Session.CWD = p.NewCWD
 	case agenthook.KindFileEdited:
 		if p.FilePath != "" {
 			ev.Tool = &agenthook.Tool{

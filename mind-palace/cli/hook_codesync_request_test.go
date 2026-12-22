@@ -57,6 +57,7 @@ func TestCodeSyncRequestFromTheDecodedEvent(t *testing.T) {
 		{"Stop", claude("Stop", nil), codesync.Request{SessionID: "s1", Cwd: cwd, Status: true}, "", true},
 		{"SubagentStop", claude("SubagentStop", nil), codesync.Request{SessionID: "s1", Cwd: cwd, Status: true}, "", true},
 		{"CwdChanged", claude("CwdChanged", session.Doc{"new_cwd": "/work/b"}), codesync.Request{SessionID: "s1", Cwd: "/work/b", Touch: codesync.TouchStart}, "", true},
+		{"CwdChanged without new_cwd", claude("CwdChanged", nil), codesync.Request{}, "", false},
 		{"WorktreeCreate", claude("WorktreeCreate", session.Doc{"worktree_path": "/work/wt"}), codesync.Request{SessionID: "s1", Cwd: "/work/wt", Full: true}, "", true},
 		{"WorktreeCreate without a path", claude("WorktreeCreate", nil), codesync.Request{}, "", false},
 		{"WorktreeRemove", claude("WorktreeRemove", session.Doc{"worktree_path": "/work/wt/../wt2/"}), codesync.Request{SessionID: "s1", Cwd: cwd}, "/work/wt2", true},

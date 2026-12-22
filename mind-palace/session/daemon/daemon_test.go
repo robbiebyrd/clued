@@ -1112,7 +1112,9 @@ func TestWarmFollowsACodexPrompt(t *testing.T) {
 	r := newWarmRecorder(false)
 	f := warmFixture(t, r.warm)
 	root := t.TempDir()
-	f.sendDoc(t, codexDoc(t, "rec_user_prompt_submit", "s-codex", root, f.workIn(t, "s-codex", root)))
+	// The recorded payload names a Codex rollout under ~/.codex, not a
+	// Claude Code transcript under the projects directory.
+	f.sendDoc(t, codexDoc(t, "rec_user_prompt_submit", "s-codex", root, ""))
 	eventually(t, "the warm", func() bool { return r.count(root) == 1 })
 }
 

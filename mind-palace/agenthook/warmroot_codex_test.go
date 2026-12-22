@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/claudecode"
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/codex"
 )
 
@@ -26,5 +27,19 @@ func TestWarmRootOfRecordedCodexEvents(t *testing.T) {
 		if ok != want || (ok && root != "/tmp/scratch/codex-scratch") {
 			t.Errorf("%s: WarmRoot = %q, %v, want ok=%v", name, root, ok, want)
 		}
+	}
+}
+
+func TestWarmRootOfACwdChangedWithoutANewDirectoryIsNothing(t *testing.T) {
+	raw, err := os.ReadFile("claudecode/testdata/payloads/cwd_changed_no_new_cwd.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev, err := claudecode.New().Decode(raw, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if root, ok := agenthook.WarmRoot(ev); ok {
+		t.Errorf("WarmRoot = %q, want none", root)
 	}
 }

@@ -38,8 +38,12 @@ const (
 // when its session ends or changes directory first.
 type warmEvent struct {
 	session, transcript string
-	at                  time.Time
-	overtaken           bool
+	// cwd is the event's own directory, kept only for an agent whose
+	// transcript the lookup cannot read (not Claude Code); it is checked
+	// like a transcript's (usableRoot) before anything is warmed.
+	cwd       string
+	at        time.Time
+	overtaken bool
 }
 
 // warmsOn reports whether a hook event of this kind warms its session's
@@ -88,6 +92,9 @@ func (d *Daemon) noteEvent(event *agenthook.Event) {
 	}
 	e := &warmEvent{session: sessionID, at: d.now()}
 	e.transcript = event.Session.TranscriptPath
+	if event.Agent != "claude-code" {
+		e.cwd = event.Session.CWD
+	}
 	// One event per session waits: the latest replaces an older one.
 	if _, waiting := d.pendingChecks[sessionID]; !waiting {
 		if len(d.checkOrder) >= maxPendingChecks {
@@ -113,6 +120,9 @@ func (d *Daemon) noteEvent(event *agenthook.Event) {
 func (d *Daemon) runChecks() {
 	for e := d.nextCheck(); e != nil; e = d.nextCheck() {
 		root, ok := d.transcriptCwd(e.session, e.transcript)
+		if !ok && filepath.IsAbs(e.cwd) {
+			root, ok = filepath.Clean(e.cwd), true // Codex: its rollout is not under projects
+		}
 		usable := ok && d.usableRoot(root)
 		if d.track(e, root, usable) {
 			d.warmRoot(root)

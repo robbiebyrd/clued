@@ -241,6 +241,9 @@ func codeSyncRequest(ev *agenthook.Event) (req codesync.Request, removeRoot stri
 		req.Status = true
 	case agenthook.KindCwdChanged:
 		// Session.CWD is the new directory.
+		if ev.Session.CWD == "" {
+			return req, "", false
+		}
 		req.Touch = codesync.TouchStart
 	case agenthook.KindWorktreeCreate:
 		// The new worktree has no state yet, so its first run (here, or at
