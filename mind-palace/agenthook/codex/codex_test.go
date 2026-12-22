@@ -117,4 +117,3 @@ func TestEventLabelCoversAllNativeEvents(t *testing.T) {
 		}
 	}
 }
-
