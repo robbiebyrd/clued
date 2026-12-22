@@ -195,10 +195,16 @@ func (a *App) close() {
 
 // init loads config and opens the stores lazily, once.
 func (a *App) init(ctx context.Context) error {
+	return a.initIn(ctx, workingDir())
+}
+
+// initIn is init for the directory dir, without changing the process's
+// working directory.
+func (a *App) initIn(ctx context.Context, dir string) error {
 	if a.palace != nil {
 		return nil
 	}
-	cfg, err := config.Load(a.configPath)
+	cfg, err := config.LoadIn(dir, a.configPath)
 	if err != nil {
 		return &service.Error{Kind: service.KindBadRequest, Message: err.Error()}
 	}
@@ -208,7 +214,7 @@ func (a *App) init(ctx context.Context) error {
 	if a.storiesDir != "" {
 		cfg.Stories.Dir = a.storiesDir
 	}
-	opened, err := a.openPalace(ctx, workingDir(), cfg)
+	opened, err := a.openPalace(ctx, dir, cfg)
 	if err != nil {
 		return err
 	}

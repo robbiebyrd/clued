@@ -100,14 +100,7 @@ func (a *App) guardDirs(cwd string) hookguard.Dirs {
 	if cwd == "" {
 		cwd, _ = os.Getwd()
 	}
-	if cwd != "" {
-		if wd, err := os.Getwd(); err == nil && wd != cwd {
-			if err := os.Chdir(cwd); err == nil {
-				defer func() { _ = os.Chdir(wd) }()
-			}
-		}
-	}
-	cfg, err := config.Load(a.configPath)
+	cfg, err := config.LoadIn(cwd, a.configPath)
 	if err != nil {
 		fmt.Fprintf(a.Stderr, "hook write-guard: %v; guarding the default directories\n", err)
 		cfg = config.Default()
@@ -230,12 +223,12 @@ than that (the time is kept per directory under --state-dir).`,
 				return nil
 			}
 			if dir != "" {
-				if err := os.Chdir(dir); err != nil {
+				if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 					return nil // nothing to review where the hook cannot look
 				}
 			}
 			ctx := cmd.Context()
-			if err := a.init(ctx); err != nil {
+			if err := a.initIn(ctx, dir); err != nil {
 				// A directory without mind-palace documents or a usable
 				// config is not an error for a hook: stay silent.
 				fmt.Fprintf(a.Stderr, "hook status-review: %v\n", err)

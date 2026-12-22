@@ -18,10 +18,6 @@ import (
 // execStdin runs the CLI with the given stdin and no plans directory setup.
 func execStdin(t *testing.T, stdin string, args ...string) run {
 	t.Helper()
-	// hook status-review changes into the hook's cwd; keep the test process where it was.
-	if wd, err := os.Getwd(); err == nil {
-		defer func() { _ = os.Chdir(wd) }()
-	}
 	app := New()
 	var out, errb bytes.Buffer
 	app.Stdout, app.Stderr, app.Stdin = &out, &errb, strings.NewReader(stdin)
@@ -509,5 +505,35 @@ func TestPrimeTemplateNameRuleMatchesTheTemplateLoader(t *testing.T) {
 		if got := cfg.PrimeTemplateName(); got != want {
 			t.Errorf("%q: session says %q, the loader's rule says %q", n, got, want)
 		}
+	}
+}
+
+func TestGuardDirsDoesNotChdir(t *testing.T) {
+	t.Setenv("MIND_PALACE_CONFIG", "")
+	t.Setenv("PLAN_CONFIG", "")
+	t.Chdir(t.TempDir())
+	repo := t.TempDir()
+	t.Setenv("HOME", repo)
+	before, _ := os.Getwd()
+	dirs := New().guardDirs(repo)
+	if !strings.HasPrefix(dirs.Plans, repo) || !strings.HasPrefix(dirs.Stories, repo) {
+		t.Errorf("dirs = %+v, want them under %s", dirs, repo)
+	}
+	if after, _ := os.Getwd(); after != before {
+		t.Errorf("working directory changed: %q -> %q", before, after)
+	}
+}
+
+func TestStatusReviewDoesNotChdir(t *testing.T) {
+	t.Chdir(t.TempDir())
+	root := finishedStoryDir(t)
+	before, _ := os.Getwd()
+	in := `{"hook_event_name":"UserPromptSubmit","cwd":` + strconv.Quote(root) + `}`
+	r := execStdin(t, in, "hook", "status-review", "--state-dir", t.TempDir())
+	if r.code != 0 || !strings.Contains(r.stdout, "additionalContext") {
+		t.Fatalf("got %+v, want the review for the payload's cwd", r)
+	}
+	if after, _ := os.Getwd(); after != before {
+		t.Errorf("working directory changed: %q -> %q", before, after)
 	}
 }

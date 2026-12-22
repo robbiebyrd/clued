@@ -161,7 +161,7 @@ func TestLoadStopsSearchingAboveHomeDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Source != "" || c.Plans.Dir != DefaultPlansDir {
+	if c.Source != "" || c.Plans.Dir != filepath.Join(nested, DefaultPlansDir) {
 		t.Errorf("source = %q plansDir = %q, want a config above the home dir to be ignored", c.Source, c.Plans.Dir)
 	}
 }
@@ -266,8 +266,8 @@ func TestLoadLeavesAbsolutePathsAndDefaultsAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Plans.Dir != DefaultPlansDir {
-		t.Errorf("plansDir = %q, want default %s relative to the working directory", c.Plans.Dir, DefaultPlansDir)
+	if want := filepath.Join(resolvePath(root), DefaultPlansDir); c.Plans.Dir != want && c.Plans.Dir != filepath.Join(root, DefaultPlansDir) {
+		t.Errorf("plansDir = %q, want default %s anchored to the working directory", c.Plans.Dir, DefaultPlansDir)
 	}
 }
 
@@ -483,5 +483,48 @@ func TestGitHubSection(t *testing.T) {
 	}
 	if c.GitHub != (GitHubConfig{Branches: "all", ActiveDays: 7}) {
 		t.Errorf("overlays = %+v", c.GitHub)
+	}
+}
+
+func TestLoadInFindsConfigAboveDirWithoutChdir(t *testing.T) {
+	t.Setenv(EnvConfig, "")
+	t.Setenv(LegacyEnvConfig, "")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	a := filepath.Join(home, "a")
+	b := filepath.Join(a, "b")
+	if err := os.MkdirAll(b, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(a, "mind-palace.config.yaml"), []byte("plans:\n  dir: p\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.Getwd()
+	c, err := LoadIn(b, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(resolvePath(a), "p"); c.Plans.Dir != want {
+		t.Errorf("Plans.Dir = %q, want %q", c.Plans.Dir, want)
+	}
+	if after, _ := os.Getwd(); after != before {
+		t.Errorf("working directory changed: %q -> %q", before, after)
+	}
+}
+
+func TestLoadInAnchorsDefaultsToDir(t *testing.T) {
+	t.Setenv(EnvConfig, "")
+	t.Setenv(LegacyEnvConfig, "")
+	d := t.TempDir()
+	t.Setenv("HOME", d)
+	c, err := LoadIn(d, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(d, "docs", "plans"); c.Plans.Dir != want {
+		t.Errorf("Plans.Dir = %q, want %q", c.Plans.Dir, want)
+	}
+	if want := filepath.Join(d, "docs", "stories"); c.Stories.Dir != want {
+		t.Errorf("Stories.Dir = %q, want %q", c.Stories.Dir, want)
 	}
 }
