@@ -392,18 +392,16 @@ func TestUnquotedPatchBodyIsNotStripped(t *testing.T) {
 	}
 }
 
-// Security review of 0e2777d, item 2: a write after a cd the guard cannot
-// follow is denied; a cd in a subshell, a group or a heredoc a shell runs is
-// followed.
+// Security review of 0e2777d, item 2, as the controller ruled after it: a
+// write after a cd the guard cannot follow is denied when it names a managed
+// directory (the backstop); a cd in a subshell, a group or a heredoc a
+// shell runs is followed; a cd the guard cannot follow alone denies
+// nothing.
 func TestShellWritesAfterAnUnfollowedCdAreDenied(t *testing.T) {
 	root, dirs := codexRepo(t)
 	for _, cmd := range []string{
 		`cd "$D" && rm plans/0001-abc-impl-x.md`,
 		"cd $(git rev-parse --show-toplevel)/docs && rm plans/x.md",
-		"cd ~/x && echo hi > notes.txt",
-		"cd - && rm x",
-		"popd && rm x",
-		"cd docs && cd - && rm notes.txt",
 		"(cd docs && rm plans/0001-abc-impl-x.md)",
 		"{ cd docs; rm plans/0001-abc-impl-x.md; }",
 		"bash <<'EOF'\ncd docs\nrm plans/0001-abc-impl-x.md\nEOF",
@@ -419,6 +417,15 @@ func TestShellWritesAfterAnUnfollowedCdAreDenied(t *testing.T) {
 		"(cd src && rm -rf build)",
 		"pushd src && popd && rm -f notes.txt",
 		"cat <<'EOF' > notes.txt\ncd docs\nEOF",
+		// Controller ruling: a cd the guard cannot follow does not deny on
+		// its own; it only puts the script in backstop mode.
+		"cd ~/x && echo hi > notes.txt",
+		"cd - && rm x",
+		"popd && rm x",
+		"cd docs && cd - && rm notes.txt",
+		`cd "$(git rev-parse --show-toplevel)" && make > out.txt`,
+		"cd x 2>/dev/null && rm y",
+		"cd $X && rm *.tmp",
 	} {
 		if d := CheckWrite(bash(root, cmd), dirs); d.Denied() {
 			t.Errorf("%q denied: %+v", cmd, d)

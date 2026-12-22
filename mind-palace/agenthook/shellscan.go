@@ -26,6 +26,10 @@ type Heredoc struct {
 	// script (End is the number of lines).
 	Start, End int
 	Terminated bool
+	// Piped is true when the heredoc's command line holds a pipe (| or |&,
+	// not || and not the >| redirection) or a process substitution (<( or
+	// >( ), as the scanner read it: anything after it may read the body.
+	Piped bool
 }
 
 // ShellScan is what ScanShell found in a script.
@@ -112,7 +116,8 @@ func ScanShell(script string) ShellScan {
 	parens := []int{0} // open ( inside each context
 	var pending []Heredoc
 	line, subscript := 0, 0
-	logical := 0 // offset where the current command line starts
+	logical := 0   // offset where the current command line starts
+	piped := false // the current command line holds a pipe or a process substitution
 	joined := func(from, to int) string { return strings.ReplaceAll(script[from:to], "\\\n", "") }
 	top := func() int { return stack[len(stack)-1] }
 	push := func(c int) { stack = append(stack, c); parens = append(parens, 0) }
@@ -147,13 +152,13 @@ func ScanShell(script string) ShellScan {
 				continue
 			}
 			if len(pending) == 0 {
-				logical = i + 1
+				logical, piped = i+1, false
 				continue
 			}
 			// The bodies of the pending heredocs follow, one after another.
 			next := line
 			for _, h := range pending {
-				h.After = joined(h.at, i)
+				h.After, h.Piped = joined(h.at, i), piped
 				h.Start, h.End = next, len(s.Lines)
 				for j := next; j < len(s.Lines); j++ {
 					l := s.Lines[j]
@@ -191,7 +196,7 @@ func ScanShell(script string) ShellScan {
 				return s
 			}
 			line = next
-			logical = starts[next]
+			logical, piped = starts[next], false
 			i = starts[next] - 1
 			continue
 		}
@@ -338,6 +343,16 @@ func ScanShell(script string) ShellScan {
 			} else {
 				parens[len(parens)-1]--
 			}
+		case c == '|':
+			if i+1 < len(script) && script[i+1] == '|' {
+				i++ // ||
+			} else if i == 0 || script[i-1] != '>' {
+				piped = true // not the >| redirection
+			}
+		case (c == '<' || c == '>') && i+1 < len(script) && script[i+1] == '(':
+			piped = true // a process substitution: code that may read the body
+			push(ctxSubst)
+			i++
 		case strings.HasPrefix(script[i:], "<<<"):
 			i += 2
 		case strings.HasPrefix(script[i:], "<<"):
@@ -365,7 +380,7 @@ func ScanShell(script string) ShellScan {
 	// The script ends on the command line: those bodies are empty and
 	// unterminated (bash reads to the end of input).
 	for _, h := range pending {
-		h.After = joined(h.at, len(script))
+		h.After, h.Piped = joined(h.at, len(script)), piped
 		h.Start, h.End = len(s.Lines), len(s.Lines)
 		s.Heredocs = append(s.Heredocs, h)
 	}
@@ -470,15 +485,22 @@ var shellWordRe = regexp.MustCompile(`(?:^|[\s;&|(/])(?:(?:ba|z|da|k|mk|fi|a)?sh
 func RunsShell(text string) bool { return shellWordRe.MatchString(text) }
 
 // inertCommands read a heredoc as data: they print, count, compare or store
-// it, and never run it.
+// it, and never run it. git, sort and xxd are inert only in the forms
+// inertArgs accepts; mind-palace and clued take their input as data for the
+// service.
 var inertCommands = map[string]bool{
 	"cat": true, "tee": true, "git": true, "wc": true, "head": true, "tail": true, "grep": true,
 	"sort": true, "uniq": true, "true": true, "echo": true, "printf": true, ":": true, "diff": true,
 	"jq": true, "less": true, "more": true, "base64": true, "sha256sum": true, "md5sum": true, "od": true, "xxd": true,
+	"mind-palace": true, "clued": true,
 }
 
 // unquote drops the quotes and backslashes of a word, as the shell does.
 var unquote = strings.NewReplacer("'", "", `"`, "", `\`, "")
+
+// Unquote drops the quotes and backslashes of a text, as the shell does to
+// a word; it is the guards' rough reading of what runs.
+func Unquote(text string) string { return unquote.Replace(text) }
 
 // CommandWord is the command word of a simple command (SimpleCommand's
 // first word) with its quotes and backslashes removed, "" for none.
@@ -489,9 +511,154 @@ func CommandWord(words []string) string {
 	return unquote.Replace(words[0])
 }
 
-// HasPipe reports whether a command line holds a pipe (| or |&, not || and
-// not the >| redirection) outside quotes.
-func HasPipe(text string) bool {
+// Inert reports whether a heredoc's body is only data: its command word is
+// a known inert command (cat, tee, grep, …; not an expansion, not an
+// assignment) used in a form that reads it as data (inertArgs), and its
+// command line pipes nothing (Piped), holds no command or process
+// substitution ($(, `, <(, >( ) and, quotes removed, names no shell. Any
+// other consumer (a shell, an interpreter, apply_patch, git apply, an
+// unknown program) may run it or write it somewhere.
+func (s ShellScan) Inert(h Heredoc) bool {
+	words := SimpleCommand(h.Before)
+	w := CommandWord(words)
+	if w == "" || strings.ContainsAny(w, "$`=") || !inertCommands[path.Base(w)] {
+		return false
+	}
+	line := h.Before + h.After
+	if h.Piped || strings.Contains(line, "$(") || strings.Contains(line, "`") ||
+		strings.Contains(line, "<(") || strings.Contains(line, ">(") || RunsShell(unquote.Replace(line)) {
+		return false
+	}
+	return inertArgs(path.Base(w), commandArgs(words[1:], h.After))
+}
+
+// FeedsShell reports whether a heredoc's body may run as script: it is not
+// Inert. It errs on the side of yes.
+func (s ShellScan) FeedsShell(h Heredoc) bool { return !s.Inert(h) }
+
+// redirTokenRe matches a redirection word; group 1 is its target when the
+// word carries one.
+var redirTokenRe = regexp.MustCompile(`^[0-9]*(?:&>>?|<<<|<<-?|<>|<&|>&|>>|>\||<|>)(.*)$`)
+
+// commandArgs returns the arguments of a heredoc's simple command, quotes
+// removed and redirections dropped: the words after the command word before
+// the << and those of after (the command line from the << on) up to the
+// command's end.
+func commandArgs(before []string, after string) []string {
+	if cut := separators(after); len(cut) > 0 {
+		after = after[:cut[0]]
+	}
+	var out []string
+	words := append(append([]string(nil), before...), strings.Fields(after)...)
+	for i := 0; i < len(words); i++ {
+		if m := redirTokenRe.FindStringSubmatch(words[i]); m != nil {
+			if m[1] == "" {
+				i++ // a bare operator: its target is the next word
+			}
+			continue
+		}
+		out = append(out, unquote.Replace(words[i]))
+	}
+	return out
+}
+
+// inertArgs reports whether a command that may be inert reads its stdin as
+// data with these arguments: git only as git commit -F -, git tag -F - or
+// git hash-object --stdin (git apply and git am write files); sort without
+// -o or --output; xxd without -r and with no operand but -.
+func inertArgs(cmd string, args []string) bool {
+	switch cmd {
+	case "git":
+		i := 0
+		for i < len(args) && strings.HasPrefix(args[i], "-") {
+			switch args[i] {
+			case "-c", "-C":
+				i += 2
+			case "--no-pager", "-P", "--no-optional-locks":
+				i++
+			default:
+				return false
+			}
+		}
+		if i >= len(args) {
+			return false
+		}
+		rest := args[i+1:]
+		switch args[i] {
+		case "commit", "tag":
+			for k, a := range rest {
+				if a == "-F-" || a == "--file=-" || ((a == "-F" || a == "--file") && k+1 < len(rest) && rest[k+1] == "-") {
+					return true
+				}
+			}
+		case "hash-object":
+			for _, a := range rest {
+				if a == "--stdin" {
+					return true
+				}
+			}
+		}
+		return false
+	case "sort":
+		for _, a := range args {
+			if strings.HasPrefix(a, "--output") || shortOption(a, 'o') {
+				return false
+			}
+		}
+	case "xxd":
+		operands := 0
+		for _, a := range args {
+			switch {
+			case a == "-r" || strings.HasPrefix(a, "-rev") || shortOption(a, 'r'):
+				return false
+			case a == "-" || !strings.HasPrefix(a, "-"):
+				if a != "-" {
+					return false // an output file, or an option's value read as one
+				}
+				operands++
+			}
+		}
+		return operands <= 1
+	}
+	return true
+}
+
+// shortOption reports whether a word is a cluster of short options (-uo)
+// holding the letter.
+func shortOption(word string, letter byte) bool {
+	return len(word) > 1 && word[0] == '-' && word[1] != '-' && strings.IndexByte(word[1:], letter) >= 0
+}
+
+// reservedWords may stand before a command word in the same simple command.
+var reservedWords = map[string]bool{"then": true, "do": true, "else": true, "elif": true, "!": true, "{": true, "time": true}
+
+// SimpleCommand returns the words of the simple command a command line's
+// text ends in (before is the text before a <<): after the last ;, &, |,
+// (, ) or line break that is not quoted and not part of a redirection (>&,
+// <&, &>, >|), leading reserved words (then, do, !, {, …) dropped. Quoted
+// words keep their quotes. Nil when the text ends inside a quote.
+func SimpleCommand(before string) []string {
+	before = strings.ReplaceAll(before, "\\\n", "")
+	cuts := separators(before)
+	if cuts == nil {
+		return nil
+	}
+	start := 0
+	if len(cuts) > 1 {
+		start = cuts[len(cuts)-2] + 1
+	}
+	words := strings.Fields(before[start:])
+	for len(words) > 0 && reservedWords[words[0]] {
+		words = words[1:]
+	}
+	return words
+}
+
+// separators returns the offsets of the ;, &, |, (, ) and line breaks of a
+// text that end a simple command (not quoted, not part of >&, <&, &> or
+// >|), then len(text); nil when the text ends inside a quote.
+func separators(text string) []int {
+	var out []int
 	quote := byte(0)
 	for i := 0; i < len(text); i++ {
 		c := text[i]
@@ -506,76 +673,16 @@ func HasPipe(text string) bool {
 			i++
 		case c == '\'' || c == '"':
 			quote = c
-		case c == '|':
-			if i+1 < len(text) && text[i+1] == '|' {
-				i++
-				continue
-			}
-			if i > 0 && text[i-1] == '>' {
-				continue
-			}
-			return true
-		}
-	}
-	return false
-}
-
-// Inert reports whether a heredoc's body is only data: its command word is
-// a known inert command (cat, tee, git, grep, …; not an expansion, not an
-// assignment) and nothing on its command line is piped or handed to a
-// shell. Any other consumer (a shell, an interpreter, apply_patch, an
-// unknown program) may run it.
-func (s ShellScan) Inert(h Heredoc) bool {
-	w := CommandWord(SimpleCommand(h.Before))
-	if w == "" || strings.ContainsAny(w, "$`=") || !inertCommands[path.Base(w)] {
-		return false
-	}
-	line := h.Before + h.After
-	return !HasPipe(line) && !RunsShell(line)
-}
-
-// FeedsShell reports whether a heredoc's body may run as script: it is not
-// Inert. It errs on the side of yes.
-func (s ShellScan) FeedsShell(h Heredoc) bool { return !s.Inert(h) }
-
-// reservedWords may stand before a command word in the same simple command.
-var reservedWords = map[string]bool{"then": true, "do": true, "else": true, "elif": true, "!": true, "{": true, "time": true}
-
-// SimpleCommand returns the words of the simple command a command line's
-// text ends in (before is the text before a <<): after the last ;, &, |,
-// (, ) or line break that is not quoted and not part of a redirection (>&,
-// <&, &>, >|), leading reserved words (then, do, !, {, …) dropped. Quoted
-// words keep their quotes. Nil when the text ends inside a quote.
-func SimpleCommand(before string) []string {
-	before = strings.ReplaceAll(before, "\\\n", "")
-	start, quote := 0, byte(0)
-	for i := 0; i < len(before); i++ {
-		c := before[i]
-		switch {
-		case quote != 0:
-			if c == quote {
-				quote = 0
-			} else if c == '\\' && quote == '"' {
-				i++
-			}
-		case c == '\\':
-			i++
-		case c == '\'' || c == '"':
-			quote = c
-		case c == '&' && ((i > 0 && (before[i-1] == '>' || before[i-1] == '<')) || (i+1 < len(before) && before[i+1] == '>')):
+		case c == '&' && ((i > 0 && (text[i-1] == '>' || text[i-1] == '<')) || (i+1 < len(text) && text[i+1] == '>')):
 			// >&, <&, &>: a redirection
-		case c == '|' && i > 0 && before[i-1] == '>':
+		case c == '|' && i > 0 && text[i-1] == '>':
 			// >|: a redirection
 		case strings.IndexByte(";&|()\n", c) >= 0:
-			start = i + 1
+			out = append(out, i)
 		}
 	}
 	if quote != 0 {
 		return nil
 	}
-	words := strings.Fields(before[start:])
-	for len(words) > 0 && reservedWords[words[0]] {
-		words = words[1:]
-	}
-	return words
+	return append(out, len(text))
 }

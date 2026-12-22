@@ -549,40 +549,57 @@ losing nothing, if another member changed the server's copy), and that
 `<kind>_update` / `mind-palace <kind> update <id> --content <file>` sends
 it now. For `Bash`, a `git commit` message that closes a
 story (`closes|fixes|resolves #NNNN-xxx`) that is not complete or archived
-is denied, as are redirects into a managed directory or to a new file under
-`docs/superpowers/specs/`, and write commands
-(`rm`, `mv`, `cp`, `tee`, `touch`, `sed -i`, `perl -i`, …) naming one,
-unless that simple command runs `mind-palace` or `clued` itself (the
-exemption covers only that simple command, never the rest of the script,
-and never a redirect). A relative path in a
+is denied. The other shell rules read the script once as bash reads its
+words: backslash-newline continuations joined, quotes and backslash
+escapes resolved (`'…'`, `"…"`, `$'…'`, `\c`), the bodies of data heredocs
+(below) left out, so `docs/pl\ans`, `"pl""ans"` and `pl'an's` all read as
+`plans`. Denied are redirects into a managed directory or to a new file
+under `docs/superpowers/specs/`, and write commands (`rm`, `mv`, `cp`,
+`tee`, `touch`, `sed -i`, `perl -i`, `sort -o`, `xxd`, `git apply`,
+`git am`, …) naming one, unless that simple command runs `mind-palace` or
+`clued` itself (the exemption covers only that simple command, never the
+rest of the script, never a redirect, never a simple command holding a
+substitution; comments and `$'…'` are read as bash reads them, and a
+script with a quote left open gets no exemption). A write whose path is a
+glob, a brace list or an expansion is denied when its literal parts can
+reach a managed directory, component by component (`docs/p*/x`,
+`docs/{plans,x}/y`, `docs/$d/x`, `p*` after `cd docs`); a word with no
+literal part that meets the directory (`*.tmp`, `"$tmp"`, `build/*`) is
+not enough. A relative path in a
 shell command is read from `cwd` and from every directory the script's own
 `cd`, `pushd` and `popd` words can reach (`cd docs && rm plans/x.md`; each
 literal target is applied to every directory known at that point, so a
 `cd` in a subshell, a `{ }` group or a heredoc whose consumer is not a known
 inert command, `bash <<EOF` or `cat <<EOF | sh`, is followed too), and a
-write command run after a `cd` into a managed directory is denied. When a
-`cd` cannot be followed (a target outside `[A-Za-z0-9_./@+,:=-]`, so a
+write command run after a `cd` into a managed directory is denied. A `cd`
+that cannot be followed (a target outside `[A-Za-z0-9_./@+,:=-]`, so a
 variable, a substitution, a glob, `~`, a blank, `<` or `>`, or none; any
 `cd -`; an option; a `popd` beyond the script's own `pushd`; `env -C`; a
-`cd` word where the parser did not read one), a write command, or a
-redirect to a relative path, is denied, since its paths cannot be placed
-(use a literal `cd` target or absolute paths). A heredoc body is data only
-when its consumer is a known inert command (`cat`, `tee`, `git`, `grep`,
-`wc`, …, not an expansion or an assignment) on a command line with no pipe
-and no shell word; any other body (a shell, an interpreter, an unknown
-program) is script.
+`cd` word where the parser did not read one) denies nothing on its own
+(`cd "$(git rev-parse --show-toplevel)" && make > out.txt`, `cd $X && rm
+*.tmp` run): it puts the command in backstop mode, below, where a pattern
+word is also matched at every depth of the managed directory's path
+(`*/plans/*`). A heredoc body is data only when its consumer is a known
+inert command (`cat`, `tee`, `grep`, `wc`, `mind-palace`, …, not an
+expansion or an assignment; `git` only as `git commit -F -`, `git tag -F
+-` or `git hash-object --stdin`; `sort` without `-o`/`--output`; `xxd`
+without `-r` and with no operand but `-`) on a command line with no pipe
+or process substitution (as the heredoc scan reads it, so after `$'…'`
+too), no `$(` or backquote, and, quotes removed, no shell word; any other
+body (a shell, an interpreter, `git apply`, an unknown program) is
+script.
 
 The backstop, last: when the precise rules cannot follow a shell command
 (the heredoc scan is not settled, a `cd` is not followed, a heredoc goes to
 anything but a known inert command, Claude Code's `Bash` included for an
 `apply_patch` heredoc, an interpreter runs inline code such as `python -c`
 or `perl -e`, or the text holds a parameter expansion or a substitution),
-the command is denied when its text, outside inert heredoc bodies, names a
+the command is denied when its normalised text, outside data heredoc bodies, names a
 managed directory (the last segment of its path anywhere, case ignored:
 `plans`, `stories`, and `plans`/`specs` of `docs/superpowers`; the last two
 segments when the last is shorter than four characters) and holds anything
-that writes (the write commands above, a `>`, `apply_patch`, an
-interpreter). A command that never names a managed directory, or that the
+that writes (the write commands above, a `>`, `apply_patch`, `git apply`,
+`git am`, an interpreter). A command that never names a managed directory, or that the
 precise rules follow, is judged by them alone. For Codex,
 the file operations of an `apply_patch` (the tool, the argv form or an
 `apply_patch <<DELIM` heredoc of a shell command, where `apply_patch` must

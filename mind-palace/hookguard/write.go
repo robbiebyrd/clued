@@ -234,8 +234,6 @@ func isWordByte(c byte) bool {
 	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
-var quoteReplacer = strings.NewReplacer("'", "", `"`, "", `\`, "")
-
 // maxBases bounds the directories cdBases tracks; past it the script is
 // taken as not followed.
 const maxBases = 64
@@ -261,9 +259,9 @@ func cdBases(cwd, cmd string) (bases []string, ok bool) {
 	if !scan.Settled {
 		ok = false
 	}
-	// Quotes and backslashes are dropped so "cd", 'cd' and c\d are the word
-	// they run as.
-	cmd = quoteReplacer.Replace(scan.Stripped(func(h agenthook.Heredoc) bool { return scan.Inert(h) || patchData(scan, h) }))
+	// Continuations are joined and quotes and backslashes resolved so "cd",
+	// 'cd', c\d and c\<newline>d are the word they run as.
+	cmd = normalizeShell(scan.Stripped(func(h agenthook.Heredoc) bool { return scan.Inert(h) || patchData(scan, h) }))
 	matches := cdRe.FindAllStringSubmatchIndex(cmd, -1)
 	at := map[int]bool{}
 	for _, m := range matches {
@@ -326,19 +324,6 @@ func cdBases(cwd, cmd string) (bases []string, ok bool) {
 		}
 	}
 	return bases, ok
-}
-
-// unfollowedCdDenial is the reason given for a shell write after a cd the
-// guard cannot follow.
-func unfollowedCdDenial(cwd string, dirs Dirs) string {
-	var protected []string
-	for _, d := range []string{dirs.Plans, dirs.Stories} {
-		if d != "" {
-			protected = append(protected, shortDir(cwd, d)+"/")
-		}
-	}
-	protected = append(protected, SuperpowersPlansDir+"/")
-	return fmt.Sprintf("Cannot tell which directory this command writes in (a cd to a variable, a substitution, ~ or -, or a popd), so its relative paths cannot be shown to stay clear of %s, which mind-palace manages. Use a literal cd target or absolute paths, or change plans and stories through the plan_* and story_* tools.", strings.Join(protected, ", "))
 }
 
 // incompleteDenial is the reason given when the files a call touches could
@@ -702,9 +687,10 @@ func documentID(path string) string {
 }
 
 // shellWriteRe matches the commands that create, change, move or remove
-// files (sed and perl only when editing in place); redirections are checked
-// by their target instead.
-var shellWriteRe = regexp.MustCompile(`(?:^|[\s;&|(])(?:(?:rm|mv|cp|tee|touch|truncate|dd|install|rsync|ln|shred|unlink|rmdir|mkdir|chmod|chown|git\s+(?:rm|mv|clean))(?:\s|$)|sed(?:\s+[^\s;&|]+)*?\s+-(?:[a-zA-Z]*i\S*|-in-place\S*)(?:\s|$)|perl(?:\s+[^\s;&|]+)*?\s+-[a-zA-Z0-9]*i\S*(?:\s|$))`)
+// files (sed and perl only when editing in place, sort only with -o or
+// --output; git apply and git am among them); redirections are checked by
+// their target instead.
+var shellWriteRe = regexp.MustCompile(`(?:^|[\s;&|(])(?:(?:rm|mv|cp|tee|touch|truncate|dd|install|rsync|ln|shred|unlink|rmdir|mkdir|chmod|chown|xxd|git\s+(?:rm|mv|clean|apply|am))(?:\s|$)|sort(?:\s+[^\s;&|]+)*?\s+(?:-[a-zA-Z]*o\S*|--output\S*)(?:\s|$)|sed(?:\s+[^\s;&|]+)*?\s+-(?:[a-zA-Z]*i\S*|-in-place\S*)(?:\s|$)|perl(?:\s+[^\s;&|]+)*?\s+-[a-zA-Z0-9]*i\S*(?:\s|$))`)
 
 // redirectRe captures the target of a > or >> redirection.
 var redirectRe = regexp.MustCompile(`>>?\s*["']?([^\s"';&|<>]+)`)
@@ -714,11 +700,19 @@ var closesStoryRe = regexp.MustCompile(`(?i)\b(?:closes?|closed|completes?|compl
 
 var gitCommitRe = regexp.MustCompile(`(?:^|[\s;&|(])git\s+(?:[^;&|]*?\s)?commit(?:\s|$)`)
 
-// checkBash applies the shell rules. Relative paths are read from cwd and
-// from every directory the script's cd and pushd words reach (cdBases), and
-// a write run from inside a managed directory is denied. The simple
-// commands that run mind-palace itself are exempt from the write-command
-// rules (not from the redirect rules). Last comes the backstop.
+// checkBash applies the shell rules to a script read once as bash reads its
+// words (normalizeShell: continuations joined, quotes and backslash escapes
+// resolved, the bodies of data heredocs left out), so docs/pl\ans,
+// "pl""ans" and pl'an's all read as plans. Relative paths are read from cwd
+// and from every directory the script's cd and pushd words reach
+// (cdBases), and a write run from inside a managed directory is denied.
+// The simple commands that run mind-palace itself are exempt from the
+// write-command rules (not from the redirect rules). A write whose path is
+// a glob, a brace list or an expansion is denied when its literal parts can
+// reach a managed directory (patternDenial). Last comes the backstop.
+//
+// A cd the guard cannot follow does not deny on its own: it only puts the
+// script in backstop mode (unsure).
 //
 // patchesRead is true when the call's apply_patch heredocs were parsed into
 // its Files (Codex) and checked above; otherwise (Claude Code's Bash) a
@@ -732,15 +726,21 @@ func checkBash(cmd, cwd string, dirs Dirs, patchesRead bool) *Verdict {
 			return d
 		}
 	}
+	scan := agenthook.ScanShell(cmd)
+	data := func(h agenthook.Heredoc) bool { return scan.Inert(h) || (patchesRead && patchData(scan, h)) }
 	reached, followed := cdBases(cwd, cmd)
+	unsure := !scan.Settled || !followed
+	for _, h := range scan.Heredocs {
+		if !data(h) {
+			unsure = true
+		}
+	}
+	stripped := scan.Stripped(data)
+	norm := normalizeShell(stripped)
 	bases := append([]string{cwd}, reached...)
 	// A redirection into a managed directory bypasses the service even when
 	// the command also runs mind-palace, so it is checked first.
-	relRedirect := false
-	for _, m := range redirectRe.FindAllStringSubmatch(cmd, -1) {
-		if !filepath.IsAbs(filepath.FromSlash(m[1])) && !strings.HasPrefix(m[1], "&") {
-			relRedirect = true
-		}
+	for _, m := range redirectRe.FindAllStringSubmatch(norm, -1) {
 		for _, base := range bases {
 			p := absPath(base, m[1])
 			if isSuperpowersPlan(p) {
@@ -755,14 +755,8 @@ func checkBash(cmd, cwd string, dirs Dirs, patchesRead bool) *Verdict {
 			}
 		}
 	}
-	rest := withoutMindPalace(cmd)
-	writes := shellWriteRe.MatchString(rest)
-	// After a cd the guard cannot follow, a relative path cannot be placed:
-	// a write command, or a redirect to a relative path, is denied.
-	if !followed && (relRedirect || writes) {
-		return deny(unfollowedCdDenial(cwd, dirs))
-	}
-	if writes {
+	rest := normalizeShell(withoutMindPalace(stripped))
+	if shellWriteRe.MatchString(rest) {
 		if mentionsDir(rest, cwd, reached, SuperpowersPlansDir) {
 			return deny("Plans are stored by mind-palace, not kept under " + SuperpowersPlansDir + "/. Save a new plan with the plan_create MCP tool, or change an existing plan's content with plan_update.")
 		}
@@ -775,12 +769,16 @@ func checkBash(cmd, cwd string, dirs Dirs, patchesRead bool) *Verdict {
 			}
 		}
 	}
-	return backstop(cmd, followed, patchesRead, dirs)
+	if v := patternDenial(rest, cwd, bases, unsure, dirs); v != nil {
+		return v
+	}
+	return backstop(norm, unsure, dirs)
 }
 
 // backstopWriteRe matches what can write, delete or run a writer: the shell
-// write commands, any redirection, apply_patch and the interpreters.
-var backstopWriteRe = regexp.MustCompile(`>|(?:^|[^\w./-])(?:apply_patch|applypatch|python[0-9.]*|perl|node|ruby|php|deno|bun)(?:[^\w.-]|$)`)
+// write commands, any redirection, apply_patch, git apply and git am, and
+// the interpreters.
+var backstopWriteRe = regexp.MustCompile(`>|(?:^|[^\w./-])(?:apply_patch|applypatch|git\s+(?:apply|am)|python[0-9.]*|perl|node|ruby|php|deno|bun)(?:[^\w.-]|$)`)
 
 // expansionRe matches a parameter expansion or a command substitution;
 // inlineCodeRe an interpreter given its program on the command line or on
@@ -791,28 +789,20 @@ var (
 )
 
 // backstop is the write guard's last rule for a shell command the precise
-// rules above could not follow: the heredoc scan is not settled, a cd is
-// not followed, a heredoc goes to anything but a known inert command (a
-// shell, an interpreter, a pipe; a patch heredoc only when its operations
-// were not read, patchesRead false), an interpreter runs inline code
-// (python -c, perl -e), or a word is a parameter expansion or a
-// substitution (d=plans; rm docs/$d/x). Such a command is denied when, outside the
-// bodies of inert heredocs, it names a managed directory (the last segment
-// of its path, case ignored, anywhere in the text: plans, stories,
-// superpowers/plans, superpowers/specs; the last two segments when the
-// last is shorter than four characters) and holds anything that writes
-// (backstopWriteRe). A command that names no managed directory, or whose
-// every move is followed, keeps the precise rules.
-func backstop(cmd string, followed, patchesRead bool, dirs Dirs) *Verdict {
-	scan := agenthook.ScanShell(cmd)
-	unsure := !scan.Settled || !followed
-	data := func(h agenthook.Heredoc) bool { return scan.Inert(h) || (patchesRead && patchData(scan, h)) }
-	for _, h := range scan.Heredocs {
-		if !data(h) {
-			unsure = true
-		}
-	}
-	text := scan.Stripped(data)
+// rules above could not follow (unsure): the heredoc scan is not settled, a
+// cd is not followed, or a heredoc goes to anything but a known inert
+// command (a shell, an interpreter, a pipe, git apply; a patch heredoc only
+// when its operations were not read). An interpreter running inline code
+// (python -c, perl -e) or a parameter expansion or substitution
+// (d=plans; rm docs/$d/x) puts any command in that mode too. text is the
+// script as checkBash normalised it, without the bodies of data heredocs.
+// Such a command is denied when it names a managed directory (the last
+// segment of its path, case ignored, anywhere in the text: plans, stories,
+// superpowers/plans, superpowers/specs; the last two segments when the last
+// is shorter than four characters) and holds anything that writes
+// (shellWriteRe, backstopWriteRe). A command that names no managed
+// directory, or whose every move is followed, keeps the precise rules.
+func backstop(text string, unsure bool, dirs Dirs) *Verdict {
 	if !unsure && !expansionRe.MatchString(text) && !inlineCodeRe.MatchString(text) {
 		return nil
 	}
@@ -858,15 +848,23 @@ func patchData(scan agenthook.ShellScan, h agenthook.Heredoc) bool {
 
 // withoutMindPalace returns a script without its simple commands that run
 // mind-palace (or clued) itself, so their arguments do not count as shell
-// writes; every other simple command stays.
+// writes; every other simple command stays. A simple command holding a
+// substitution is never dropped, and a script the splitter cannot read to
+// the end (a quote left open) is returned whole.
 func withoutMindPalace(cmd string) string {
+	parts, ok := splitSimpleCommands(cmd)
+	if !ok {
+		return cmd
+	}
 	var keep []string
-	for _, sc := range splitSimpleCommands(cmd) {
+	for _, sc := range parts {
 		words := strings.Fields(sc)
 		for len(words) > 0 && (reservedShellWords[words[0]] || assignmentRe.MatchString(words[0])) {
 			words = words[1:]
 		}
-		if w := path.Base(quoteReplacer.Replace(agenthook.CommandWord(words))); w == "mind-palace" || w == "clued" {
+		w := path.Base(normalizeShell(agenthook.CommandWord(words)))
+		if (w == "mind-palace" || w == "clued") && !strings.Contains(sc, "$(") && !strings.Contains(sc, "`") &&
+			!strings.Contains(sc, "<(") && !strings.Contains(sc, ">(") {
 			continue
 		}
 		keep = append(keep, sc)
@@ -880,31 +878,121 @@ var (
 )
 
 // splitSimpleCommands splits a script at the ;, &, |, (, ) and line breaks
-// that are not quoted and not part of a redirection (>&, <&, &>, >|).
-func splitSimpleCommands(cmd string) []string {
-	var out []string
-	start, quote := 0, byte(0)
+// that are not quoted and not part of a redirection (>&, <&, &>, >|), as
+// bash reads the quoting: '…', "…" with its backslash escapes, $'…' with
+// its own, a backslash outside quotes; a # that starts a word comments out
+// the rest of its line, which is left out. A $( … ) or ` … ` stays inside
+// its simple command. ok is false when a quote or substitution is left
+// open.
+func splitSimpleCommands(cmd string) (parts []string, ok bool) {
+	var cur strings.Builder
+	quote := byte(0) // ', ", or $ for $'…'
+	subst, backtick := 0, false
 	for i := 0; i < len(cmd); i++ {
 		c := cmd[i]
 		switch {
-		case quote != 0:
-			if c == quote {
+		case quote == '\'':
+			if c == '\'' {
 				quote = 0
-			} else if c == '\\' && quote == '"' {
+			}
+		case quote == '"' || quote == '$':
+			if c == '\\' && i+1 < len(cmd) {
+				cur.WriteByte(c)
 				i++
+				c = cmd[i]
+			} else if (quote == '"' && c == '"') || (quote == '$' && c == '\'') {
+				quote = 0
 			}
 		case c == '\\':
+			if i+1 < len(cmd) {
+				cur.WriteByte(c)
+				i++
+				c = cmd[i]
+			}
+		case c == '#' && (i == 0 || strings.IndexByte(" \t\n;&|()", cmd[i-1]) >= 0):
+			for i+1 < len(cmd) && cmd[i+1] != '\n' {
+				i++
+			}
+			continue
+		case c == '$' && i+1 < len(cmd) && cmd[i+1] == '\'':
+			quote = '$'
+			cur.WriteByte(c)
 			i++
+			c = cmd[i]
 		case c == '\'' || c == '"':
 			quote = c
+		case c == '`':
+			backtick = !backtick
+		case c == '$' && i+1 < len(cmd) && cmd[i+1] == '(':
+			subst++
+			cur.WriteByte(c)
+			i++
+			c = cmd[i]
+		case c == '(' && subst > 0:
+			subst++
+		case c == ')' && subst > 0:
+			subst--
+		case subst > 0 || backtick:
 		case c == '&' && ((i > 0 && (cmd[i-1] == '>' || cmd[i-1] == '<')) || (i+1 < len(cmd) && cmd[i+1] == '>')):
 		case c == '|' && i > 0 && cmd[i-1] == '>':
 		case strings.IndexByte(";&|()\n", c) >= 0:
-			out = append(out, cmd[start:i])
-			start = i + 1
+			parts = append(parts, cur.String())
+			cur.Reset()
+			continue
+		}
+		cur.WriteByte(c)
+	}
+	if quote != 0 || subst > 0 || backtick {
+		return nil, false
+	}
+	return append(parts, cur.String()), true
+}
+
+// normalizeShell returns a script as bash reads its words: backslash-newline
+// continuations joined, then '…' kept as its text, "…" as its text with \$,
+// \`, \", \\ and \<newline> resolved, $'…' as its text with each escape's
+// backslash dropped, and a backslash outside quotes dropped before the
+// character it escapes. A quote left open keeps the rest as it is.
+func normalizeShell(s string) string {
+	s = strings.ReplaceAll(s, "\\\n", "")
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '\\' && i+1 < len(s):
+			i++
+			b.WriteByte(s[i])
+		case c == '\'':
+			end := strings.IndexByte(s[i+1:], '\'')
+			if end < 0 {
+				b.WriteString(s[i+1:])
+				return b.String()
+			}
+			b.WriteString(s[i+1 : i+1+end])
+			i += end + 1
+		case c == '$' && i+1 < len(s) && s[i+1] == '\'':
+			k := i + 2
+			for ; k < len(s) && s[k] != '\''; k++ {
+				if s[k] == '\\' && k+1 < len(s) {
+					k++
+				}
+				b.WriteByte(s[k])
+			}
+			i = k
+		case c == '"':
+			k := i + 1
+			for ; k < len(s) && s[k] != '"'; k++ {
+				if s[k] == '\\' && k+1 < len(s) && strings.IndexByte("$`\"\\\n", s[k+1]) >= 0 {
+					k++
+				}
+				b.WriteByte(s[k])
+			}
+			i = k
+		default:
+			b.WriteByte(c)
 		}
 	}
-	return append(out, cmd[start:])
+	return b.String()
 }
 
 // mentionsDir reports whether cmd names dir as a whole path component: dir
