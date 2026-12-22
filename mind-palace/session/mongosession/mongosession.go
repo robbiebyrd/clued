@@ -134,6 +134,12 @@ var indexes = []index{
 	{otelEvents, key("account_id", 1, "session_id", 1, "name", 1, "sequence", 1, "timestamp", 1), true},
 	{otelEvents, key("account_id", 1, "session_id", 1, "timestamp", -1), false},
 	{otelEvents, key("account_id", 1, "timestamp", 1), false},
+	// The agent_event fill scans {"agent_event.v": null} by _id; a partial
+	// index cannot say "field missing", a null equality on this one does.
+	{hookEvents, key("agent_event.v", 1, "_id", 1), false},
+	{hookEvents, key("account_id", 1, "agent_event.kind", 1, "created_at", 1), false},
+	{hookEvents, key("account_id", 1, "agent_event.tool.files.path", 1), false},
+	{hookEvents, key("account_id", 1, "agent_event.tool.kind", 1, "created_at", -1), false},
 }
 
 // partialIndexes are unique indexes limited to the documents matching a
@@ -1019,6 +1025,30 @@ func (s *Store) HookEventIDsByToolUse(ctx context.Context, sessionID string, too
 		}
 	}
 	return ids, nil
+}
+
+func (s *Store) HookEventsWithout(ctx context.Context, field string, after any, limit int) ([]session.Doc, error) {
+	if err := session.CheckHookEventFillField(field); err != nil {
+		return nil, err
+	}
+	// A null equality on agent_event.v finds the missing field and is served
+	// by the {agent_event.v, _id} index.
+	filter := key(field+".v", nil)
+	if after != nil {
+		filter = append(filter, bson.E{Key: "_id", Value: key("$gt", objectID(after))})
+	}
+	return s.find(ctx, hookEvents, filter, nil, key("_id", 1), 0, limit)
+}
+
+func (s *Store) SetHookEventFieldIfAbsent(ctx context.Context, id any, field string, value any) (bool, error) {
+	if err := session.CheckHookEventFillField(field); err != nil {
+		return false, err
+	}
+	res, err := s.coll(hookEvents).UpdateOne(ctx, key("_id", objectID(id), field, key("$exists", false)), key("$set", key(field, value)))
+	if err != nil {
+		return false, err
+	}
+	return res.ModifiedCount > 0, nil
 }
 
 func (s *Store) BashEvents(ctx context.Context, q session.CommandQuery) ([]session.Doc, error) {

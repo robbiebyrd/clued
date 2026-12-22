@@ -2080,6 +2080,8 @@ case-insensitively, so the Go field names an older client sent
 older server reads the new keys the same way. No query carries an account.
 
 The enrichment methods of the port (`Unenriched`, `SetEnrichment*`),
+the `agent_event` fill's `HookEventsWithout` and `SetHookEventFieldIfAbsent`
+(local stores only; each accepts the field `agent_event` and no other),
 `SearchVectors` (semantic search runs on the server, as its `/mcp`
 `search_semantic` tool), the hourly aggregates `ActivityCounts`,
 `ErrorCounts` and `LimitBuckets` (for the server's own analytics: counts
@@ -3965,7 +3967,11 @@ the environment:
 | `devRepoPath` | | | read by the shim and `session-start` only: build from this checkout |
 
 Session collections in MongoDB: `sessions`, `hook_events`,
-`transcript_lines`, `subagent_lines`, `blobs`.
+`transcript_lines`, `subagent_lines`, `blobs`. `hook_events` carries indexes
+for the `agent_event` projection: `{agent_event.v, _id}` (the fill's scan, a
+null equality that finds a missing field), `{account_id, agent_event.kind,
+created_at}`, `{account_id, agent_event.tool.files.path}` and `{account_id,
+agent_event.tool.kind, created_at desc}`.
 
 Code sync keeps its state in `<config dir>/codesync/` (section 4.4.1); the
 server's code collections are listed in section 7.12.

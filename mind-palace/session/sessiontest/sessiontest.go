@@ -112,6 +112,9 @@ func Run(t *testing.T, open func(*testing.T) session.Store) {
 		{"requeue skipped returns only that account's skipped documents to the queue", requeueSkipped},
 		{"hook event ids by tool use are scoped to the session", hookEventIDsByToolUse},
 		{"hook event ids by tool use with an empty session id match across sessions", hookEventIDsAcrossSessions},
+		{"hook events without agent_event page by _id", hookEventsWithoutPagesByID},
+		{"set hook event field if absent writes once, also concurrently", setHookEventFieldIfAbsentWritesOnce},
+		{"hook event field operations refuse other fields", hookEventFieldOperationsRefuseOtherFields},
 		{"find sessions caps the limit at 500 and treats a limit of 0 or less as the cap", findSessionsLimitCap},
 		{"a limit of 0 or less means no limit on lines, bash events and unenriched", nonPositiveLimitIsUnlimited},
 		{"delete account removes only that account's documents", deleteAccount},
@@ -2523,4 +2526,100 @@ func legacyMemoryStillListed(t *testing.T, s session.Store) {
 		[]string{"## 09:15 | main\nlegacy work"})
 	eq(t, "both listed without filters", len(memoryTexts(t, s, session.MemoryQuery{AccountID: "acc"})), 2)
 	eq(t, "a project filter leaves the legacy record out (it has no project)", memoryTexts(t, s, session.MemoryQuery{AccountID: "acc", Projects: []string{"a"}}), []string{"native work"})
+}
+
+// fillStore skips the case on a client adapter, which has no route for the
+// agent_event fill (the remote store's own test pins its ErrUnsupported).
+func fillStore(t *testing.T, s session.Store) {
+	t.Helper()
+	if _, err := s.HookEventsWithout(ctx, "agent_event", nil, 1); errors.Is(err, session.ErrUnsupported) {
+		t.Skip("a client adapter: the fill runs where the store is local")
+	}
+}
+
+func hookEventsWithoutPagesByID(t *testing.T, s session.Store) {
+	fillStore(t, s)
+	for i := 0; i < 5; i++ {
+		ev := session.Doc{"session_id": "s1", "account_id": "acc", "hook_event_name": "PreToolUse", "n": i}
+		if i == 1 || i == 3 {
+			ev["agent_event"] = session.Doc{"v": 1, "agent": "claude-code", "kind": "other"}
+		}
+		must(t, s.InsertHookEvent(ctx, ev))
+	}
+	var pages [][]int
+	var after any
+	for range 5 {
+		docs := ok(s.HookEventsWithout(ctx, "agent_event", after, 2))
+		if len(docs) == 0 {
+			break
+		}
+		for _, d := range docs {
+			if d["_id"] == nil {
+				t.Fatalf("document without _id: %#v", d)
+			}
+		}
+		pages = append(pages, ints(docs, "n"))
+		after = docs[len(docs)-1]["_id"]
+	}
+	eq(t, "pages of two in _id order", pages, [][]int{{0, 2}, {4}})
+	eq(t, "one page holds all", ints(ok(s.HookEventsWithout(ctx, "agent_event", nil, 10)), "n"), []int{0, 2, 4})
+
+	docs := ok(s.HookEventsWithout(ctx, "agent_event", nil, 1))
+	must(t, s.InsertHookEvent(ctx, session.Doc{"session_id": "s1", "account_id": "acc", "n": 5}))
+	eq(t, "an event stored after the walk passed is on a later page", ints(ok(s.HookEventsWithout(ctx, "agent_event", docs[0]["_id"], 10)), "n"), []int{2, 4, 5})
+
+	ok(s.SetHookEventFieldIfAbsent(ctx, docs[0]["_id"], "agent_event", session.Doc{"v": 1, "kind": "other"}))
+	eq(t, "a filled event leaves the scan", ints(ok(s.HookEventsWithout(ctx, "agent_event", nil, 10)), "n"), []int{2, 4, 5})
+}
+
+func setHookEventFieldIfAbsentWritesOnce(t *testing.T, s session.Store) {
+	fillStore(t, s)
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "acc", LastSeen: t0}))
+	must(t, s.InsertHookEvent(ctx, session.Doc{"session_id": "s1", "account_id": "acc", "hook_event_name": "Stop"}))
+	id := ok(s.HookEventsWithout(ctx, "agent_event", nil, 1))[0]["_id"]
+
+	const writers = 8
+	wrote := make([]bool, writers)
+	var wg sync.WaitGroup
+	for i := range writers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			w, err := s.SetHookEventFieldIfAbsent(ctx, id, "agent_event", session.Doc{"v": 1, "kind": "other", "writer": i})
+			if err != nil {
+				t.Errorf("writer %d: %v", i, err)
+			}
+			wrote[i] = w
+		}()
+	}
+	wg.Wait()
+	winner, n := -1, 0
+	for i, w := range wrote {
+		if w {
+			winner, n = i, n+1
+		}
+	}
+	eq(t, "exactly one writer reports a write", n, 1)
+
+	events := docList(t, ok(s.FullSession(ctx, "acc", "s1")), "hook_events")
+	eq(t, "one event", len(events), 1)
+	eq(t, "the stored value is the winner's", num(events[0].Map("agent_event")["writer"]), winner)
+
+	again, err := s.SetHookEventFieldIfAbsent(ctx, id, "agent_event", session.Doc{"v": 2})
+	must(t, err)
+	eq(t, "a later call writes nothing", again, false)
+}
+
+func hookEventFieldOperationsRefuseOtherFields(t *testing.T, s session.Store) {
+	fillStore(t, s)
+	must(t, s.InsertHookEvent(ctx, session.Doc{"session_id": "s1", "account_id": "acc"}))
+	id := ok(s.HookEventsWithout(ctx, "agent_event", nil, 1))[0]["_id"]
+	for _, field := range []string{"", "enrichments", "hook_event_name", "agent_event.v", "_id"} {
+		if _, err := s.HookEventsWithout(ctx, field, nil, 1); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%q", field)) {
+			t.Errorf("HookEventsWithout(%q) = %v, want an error naming the field", field, err)
+		}
+		if w, err := s.SetHookEventFieldIfAbsent(ctx, id, field, "x"); err == nil || w || !strings.Contains(err.Error(), fmt.Sprintf("%q", field)) {
+			t.Errorf("SetHookEventFieldIfAbsent(%q) = %v, %v, want false and an error naming the field", field, w, err)
+		}
+	}
 }

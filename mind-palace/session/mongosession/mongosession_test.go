@@ -393,3 +393,36 @@ func TestBlobsOfTypeIsServedByAnIndex(t *testing.T) {
 		t.Errorf("winning plan does not use the blob index without sorting: %s", plan)
 	}
 }
+
+func TestAgentEventIndexesAndNullScan(t *testing.T) {
+	uri, dbName, client := testDB(t)
+	ctx := context.Background()
+	s := mongosession.New(session.Config{MongoURL: uri, DBName: dbName})
+	s.Logger = slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+	if err := s.Connect(ctx); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	defer func() { _ = s.Close(ctx) }()
+	cur, err := client.Database(dbName).Collection("hook_events").Indexes().List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var specs []bson.M
+	if err := cur.All(ctx, &specs); err != nil {
+		t.Fatal(err)
+	}
+	have := map[string]bool{}
+	for _, spec := range specs {
+		have[fmt.Sprint(spec["name"])] = true
+	}
+	for _, name := range []string{
+		"agent_event.v_1__id_1",
+		"account_id_1_agent_event.kind_1_created_at_1",
+		"account_id_1_agent_event.tool.files.path_1",
+		"account_id_1_agent_event.tool.kind_1_created_at_-1",
+	} {
+		if !have[name] {
+			t.Errorf("hook_events index %s missing; have %v", name, have)
+		}
+	}
+}
