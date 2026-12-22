@@ -12,7 +12,8 @@ import (
 
 func insertHookEvent(t *testing.T, store *memsession.Store, sessionID, toolName, toolUseID string) {
 	t.Helper()
-	ev := session.Doc{"session_id": sessionID, "tool_name": toolName, "tool_use_id": toolUseID, "created_at": time.Now()}
+	ev := session.Doc{"session_id": sessionID, "tool_name": toolName, "tool_use_id": toolUseID, "created_at": time.Now(),
+		"agent_event": map[string]any{"v": 1, "agent": "claude-code", "kind": "tool.pre", "tool": map[string]any{"name": toolName, "call_id": toolUseID}}}
 	if err := store.InsertHookEvent(context.Background(), ev); err != nil {
 		t.Fatalf("InsertHookEvent: %v", err)
 	}

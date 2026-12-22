@@ -222,8 +222,15 @@ func (s *Store) SetHookEventFieldIfAbsent(context.Context, any, string, any) (bo
 	return false, session.ErrUnsupported
 }
 
-func (s *Store) BashEvents(ctx context.Context, q session.CommandQuery) ([]session.Doc, error) {
-	return s.docs(ctx, "POST", prefix+"/bash-events", q)
+func (s *Store) BashEvents(ctx context.Context, q session.CommandQuery) ([]session.CommandRow, error) {
+	out := []session.CommandRow{}
+	if err := s.do(ctx, "POST", prefix+"/bash-events", q, &out); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = []session.CommandRow{}
+	}
+	return out, nil
 }
 
 func (s *Store) MemoryEvents(ctx context.Context, q session.MemoryQuery) ([]session.Doc, error) {
@@ -262,8 +269,15 @@ func (s *Store) DeleteMemory(ctx context.Context, q session.MemoryDelete) (int, 
 	return out.Deleted, nil
 }
 
-func (s *Store) FileEvents(ctx context.Context, q session.FileQuery) ([]session.Doc, error) {
-	return s.docs(ctx, "POST", prefix+"/file-events", q)
+func (s *Store) FileEvents(ctx context.Context, q session.FileQuery) ([]session.FileRow, error) {
+	out := []session.FileRow{}
+	if err := s.do(ctx, "POST", prefix+"/file-events", q, &out); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = []session.FileRow{}
+	}
+	return out, nil
 }
 
 func (s *Store) ErrorLines(ctx context.Context, q session.ErrorQuery) ([]session.Doc, error) {

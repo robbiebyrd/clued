@@ -162,7 +162,8 @@ func TestHookEventIDsWithNonObjectIDAndUTCDates(t *testing.T) {
 		t.Fatalf("Connect: %v", err)
 	}
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	if err := s.InsertHookEvent(ctx, session.Doc{"_id": "custom-id", "session_id": "s1", "tool_use_id": "tu1", "created_at": at}); err != nil {
+	if err := s.InsertHookEvent(ctx, session.Doc{"_id": "custom-id", "session_id": "s1", "created_at": at,
+		"agent_event": map[string]any{"v": 1, "agent": "claude-code", "kind": "tool.pre", "tool": map[string]any{"name": "Read", "call_id": "tu1"}}}); err != nil {
 		t.Fatalf("insert: %v", err)
 	}
 	ids, err := s.HookEventIDsByToolUse(ctx, "s1", []string{"tu1"})

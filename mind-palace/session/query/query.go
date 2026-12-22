@@ -305,23 +305,21 @@ func (s *Service) SearchCommands(ctx context.Context, args SearchCommandsArgs) (
 	sessions := map[string]session.Doc{}
 	hits := make([]CommandHit, 0, len(events))
 	for _, ev := range events {
-		if id, _ := ev.String("tool_use_id"); rejected[id] {
+		if rejected[ev.CallID] {
 			continue
 		}
-		id, _ := ev.String("session_id")
+		id := ev.SessionID
 		if _, known := sessions[id]; !known {
 			if sessions[id], err = s.sessionOrNil(ctx, id); err != nil {
 				return nil, err
 			}
 		}
-		command, _ := ev.ToolInput().String("command")
-		createdAt, _ := ev["created_at"].(time.Time)
 		hits = append(hits, CommandHit{
 			SessionID:   id,
 			ProjectPath: stringPtr(sessions[id], "project_path"),
 			GitOrigin:   stringPtr(sessions[id], "git_origin"),
-			Command:     command,
-			CreatedAt:   createdAt,
+			Command:     ev.Command,
+			CreatedAt:   ev.CreatedAt,
 		})
 	}
 	return hits, nil
@@ -677,12 +675,11 @@ func (s *Service) topCommands(ctx context.Context, sessionID string) ([]string, 
 	seen := map[string]bool{}
 	top := []string{}
 	for _, ev := range events {
-		command, _ := ev.ToolInput().String("command")
-		if seen[command] {
+		if seen[ev.Command] {
 			continue
 		}
-		seen[command] = true
-		if top = append(top, command); len(top) == topCommandCount {
+		seen[ev.Command] = true
+		if top = append(top, ev.Command); len(top) == topCommandCount {
 			break
 		}
 	}

@@ -40,7 +40,8 @@ func seed(t *testing.T, st session.Store, id, project string) {
 	}))
 	must(t, st.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: id, SubagentID: "agent-a", Seq: 0, AccountID: account, Line: map[string]any{"type": "user", "n": 1.0}}))
 	must(t, st.UpsertBlob(ctx, session.Blob{SessionID: id, BlobType: "tool-result", Name: "r.txt", Content: "output " + secret, Encoding: "utf8", AccountID: account}))
-	must(t, st.InsertHookEvent(ctx, session.Doc{"session_id": id, "account_id": account, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": map[string]any{"command": "ls"}, "created_at": time.Now()}))
+	must(t, st.InsertHookEvent(ctx, session.Doc{"session_id": id, "account_id": account, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": map[string]any{"command": "ls"}, "created_at": time.Now(),
+		"agent_event": map[string]any{"v": 1, "agent": "claude-code", "kind": "tool.pre", "tool": map[string]any{"name": "Bash", "kind": "shell", "command": "ls"}}}))
 }
 
 func lines(t *testing.T, st session.Store, id string) []any {

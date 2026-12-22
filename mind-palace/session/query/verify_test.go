@@ -401,7 +401,7 @@ func (c *countingStore) RejectedToolUses(ctx context.Context, q session.Activity
 	return c.Store.RejectedToolUses(ctx, q)
 }
 
-func (c *countingStore) BashEvents(ctx context.Context, q session.CommandQuery) ([]session.Doc, error) {
+func (c *countingStore) BashEvents(ctx context.Context, q session.CommandQuery) ([]session.CommandRow, error) {
 	c.count("BashEvents")
 	return c.Store.BashEvents(ctx, q)
 }

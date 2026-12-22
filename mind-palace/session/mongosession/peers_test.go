@@ -49,12 +49,14 @@ func TestPeersOverMongo(t *testing.T) {
 		{"lookalike", "", "/p/r/collect/d.go"},
 	} {
 		ev := session.Doc{
-			"session_id": e.id, "account_id": acc, "hook_event_name": "PreToolUse", "tool_name": "Edit",
-			"tool_input": session.Doc{"file_path": e.path}, "created_at": now.Add(-time.Duration(i+1) * time.Minute),
-			"enrichments": session.Doc{"file-tracker": session.Doc{"file_path": e.path, "operation": "edit"}},
+			"session_id": e.id, "account_id": acc, "hook_event_name": "PostToolUse", "tool_name": "Edit",
+			"created_at": now.Add(-time.Duration(i+1) * time.Minute),
+			"agent_event": map[string]any{"v": 1, "agent": "claude-code", "kind": "tool.post", "tool": map[string]any{"name": "Edit", "kind": "file",
+				"files": []any{map[string]any{"path": e.path, "op": "edit"}}}},
+			"enrichments": session.Doc{"edit-diff-stats-v2": session.Doc{"files": []any{map[string]any{"file_path": e.path, "op": "edit", "lines_added": 1}}}},
 		}
 		if e.agent != "" {
-			ev["agent_id"], ev["agent_type"] = e.agent, "general-purpose"
+			ev["agent_event"].(map[string]any)["subagent"] = map[string]any{"id": e.agent, "type": "general-purpose"}
 		}
 		if err := s.InsertHookEvent(ctx, ev); err != nil {
 			t.Fatal(err)

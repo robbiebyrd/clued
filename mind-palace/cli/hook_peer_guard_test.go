@@ -36,7 +36,8 @@ func peerGuardEnv(t *testing.T, config string) string {
 	if err := st.InsertHookEvent(ctx, session.Doc{
 		"session_id": "other-session", "account_id": testAccount, "hook_event_name": "PreToolUse", "tool_name": "Edit",
 		"tool_input": session.Doc{"file_path": path}, "created_at": now.Add(-time.Minute),
-		"enrichments": session.Doc{"file-tracker": session.Doc{"file_path": path, "operation": "edit"}},
+		"agent_event": map[string]any{"v": 1, "agent": "claude-code", "kind": "tool.post", "tool": map[string]any{"name": "Edit", "kind": "file", "files": []any{map[string]any{"path": path, "op": "edit"}}}},
+		"enrichments": session.Doc{"edit-diff-stats-v2": session.Doc{"files": []any{map[string]any{"file_path": path, "op": "edit", "lines_added": 1}}}},
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -46,10 +46,11 @@ func TestBranchTouchesOverMongo(t *testing.T) {
 	} {
 		if err := s.InsertHookEvent(ctx, session.Doc{
 			"session_id": e.id, "account_id": acc, "hook_event_name": "PostToolUse", "tool_name": "Edit",
-			"tool_input": session.Doc{"file_path": e.path}, "created_at": since.Add(time.Duration(i+1) * time.Minute),
+			"created_at": since.Add(time.Duration(i+1) * time.Minute),
+			"agent_event": map[string]any{"v": 1, "agent": "claude-code", "kind": "tool.post", "tool": map[string]any{"name": "Edit", "kind": "file",
+				"files": []any{map[string]any{"path": e.path, "op": "edit"}}}},
 			"enrichments": session.Doc{
-				"file-tracker":    session.Doc{"file_path": e.path, "operation": "edit"},
-				"edit-diff-stats": session.Doc{"file_path": e.path, "lines_added": 2, "lines_removed": 1},
+				"edit-diff-stats-v2": session.Doc{"files": []any{map[string]any{"file_path": e.path, "op": "edit", "lines_added": 2, "lines_removed": 1}}},
 			},
 		}); err != nil {
 			t.Fatal(err)

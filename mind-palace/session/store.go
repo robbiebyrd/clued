@@ -49,8 +49,10 @@ type LineQuery struct {
 	Descending bool   `json:"descending"`
 }
 
-// CommandQuery selects Bash tool events whose tool_input.command matches
-// PatternRe, newest first.
+// CommandQuery selects the shell tool events (agent_event.tool.kind
+// "shell", whichever the agent) whose agent_event.tool.command matches
+// PatternRe, case-insensitively, newest first. An empty PatternRe matches
+// every command.
 type CommandQuery struct {
 	AccountID  string   `json:"-"`
 	PatternRe  string   `json:"patternRe"`
@@ -91,12 +93,12 @@ type MemoryDelete struct {
 // Empty reports whether the delete selects nothing.
 func (d MemoryDelete) Empty() bool { return len(d.IDs) == 0 && len(d.Hashes) == 0 }
 
-// FileQuery selects the hook events that touched a file, newest first: the
-// PreToolUse events the file-tracker enricher recorded (by
-// enrichments.file-tracker.file_path) and the PostToolUse Edit and Write
-// events the edit-diff-stats enricher measured (by tool_input.file_path).
-// PathRe is a case-insensitive regex over the path; empty matches every
-// file. Empty SessionIDs means no session filter.
+// FileQuery selects file touches, newest first: one FileRow per file of a
+// hook event's agent_event.tool.files, for the tool.pre events that read or
+// list it and the tool.post events that wrote, edited, deleted or moved it
+// and were measured (enrichments.edit-diff-stats-v2 has an entry for the
+// path). PathRe is a case-insensitive regex over the path; empty matches
+// every file. Empty SessionIDs means no session filter.
 type FileQuery struct {
 	AccountID  string   `json:"-"`
 	PathRe     string   `json:"pathRe"`
@@ -391,6 +393,10 @@ func CheckHookEventFillField(field string) error {
 
 // Lookup is the read access an enricher gets to the store.
 type Lookup interface {
+	// HookEventIDsByToolUse returns the ids of the events whose
+	// agent_event.tool.call_id is one of toolUseIDs (the tool_use_id of a
+	// Claude Code transcript line, the call id of a Codex one), in the
+	// session or, with an empty sessionID, in any.
 	HookEventIDsByToolUse(ctx context.Context, sessionID string, toolUseIDs []string) ([]string, error)
 	// LastModelBefore is the model named by the newest assistant line of the
 	// session (its line.message.model, synthetic lines aside) whose seq is
@@ -478,8 +484,9 @@ type Store interface {
 	// BlobsOfType is Blobs limited to one blob_type, sorted by name; an
 	// unknown type has none.
 	BlobsOfType(ctx context.Context, accountID, sessionID, blobType string) ([]Doc, error)
-	// BashEvents projects session_id, tool_input and created_at.
-	BashEvents(ctx context.Context, q CommandQuery) ([]Doc, error)
+	// BashEvents returns one CommandRow per shell event CommandQuery
+	// selects, newest first (ties in insertion order).
+	BashEvents(ctx context.Context, q CommandQuery) ([]CommandRow, error)
 	// MemoryEvents projects session_id, cwd, memory and created_at of the
 	// MemorySaved events matching the query, newest first.
 	MemoryEvents(ctx context.Context, q MemoryQuery) ([]Doc, error)
@@ -487,13 +494,11 @@ type Store interface {
 	// selects and reports how many went; an empty AccountID is
 	// ErrNoAccount.
 	DeleteMemory(ctx context.Context, d MemoryDelete) (int, error)
-	// FileEvents projects session_id, agent_id and agent_type (set only on
-	// a subagent's events, which are stored under the parent's
-	// session_id), hook_event_name, tool_name, tool_use_id,
-	// tool_input.file_path, enrichments.file-tracker,
-	// enrichments.edit-diff-stats and created_at of the events FileQuery
-	// selects.
-	FileEvents(ctx context.Context, q FileQuery) ([]Doc, error)
+	// FileEvents returns one FileRow per matching file of each event
+	// FileQuery selects (a Codex patch touching three files gives three
+	// rows, each with its own lines), newest first (ties in insertion and
+	// file order). A tool.pre read or list row has zero lines and no span.
+	FileEvents(ctx context.Context, q FileQuery) ([]FileRow, error)
 	// ErrorLines projects session_id, seq, line, enrichments.error-flag and
 	// created_at of the lines ErrorQuery selects.
 	ErrorLines(ctx context.Context, q ErrorQuery) ([]Doc, error)

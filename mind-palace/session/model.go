@@ -159,3 +159,42 @@ type Capabilities struct {
 	// find sessions by it.
 	Agent bool `json:"agent"`
 }
+
+// FileRow is one file touch of a hook event, read from its agent_event and
+// its v2 enrichments: a tool.pre read or list, or a measured tool.post
+// write, edit, delete or move. Agent is agent_event.agent, Kind its kind
+// ("tool.pre" or "tool.post"), Tool the tool's name, CallID the tool call's
+// id and AgentID and AgentType the subagent that made the call (empty on the
+// main thread). Op is the neutral file operation (read, list, write, edit,
+// delete, move) and From the source path of a move. LinesAdded, LinesRemoved
+// and Span come from enrichments.edit-diff-stats-v2's entry for Path (zero
+// and empty on a tool.pre row), Language and ArtifactType from
+// enrichments.file-tracker-v2's.
+type FileRow struct {
+	SessionID    string    `json:"session_id"`
+	AgentID      string    `json:"agent_id,omitempty"`
+	AgentType    string    `json:"agent_type,omitempty"`
+	Agent        string    `json:"agent"`
+	Kind         string    `json:"kind"`
+	Tool         string    `json:"tool"`
+	CallID       string    `json:"call_id,omitempty"`
+	Path         string    `json:"path"`
+	Op           string    `json:"op"`
+	From         string    `json:"from,omitempty"`
+	LinesAdded   int       `json:"lines_added"`
+	LinesRemoved int       `json:"lines_removed"`
+	Span         string    `json:"span,omitempty"`
+	Language     string    `json:"language,omitempty"`
+	ArtifactType string    `json:"artifact_type,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+// CommandRow is one shell command of a hook event: agent_event.tool.command
+// of an event whose agent_event.tool.kind is "shell".
+type CommandRow struct {
+	SessionID string    `json:"session_id"`
+	Agent     string    `json:"agent"`
+	CallID    string    `json:"call_id,omitempty"`
+	Command   string    `json:"command"`
+	CreatedAt time.Time `json:"created_at"`
+}
