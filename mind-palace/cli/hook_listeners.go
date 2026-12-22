@@ -111,7 +111,7 @@ func (a *App) guardDirs(cwd string) hookguard.Dirs {
 	}
 	cfg, err := config.LoadIn(cwd, a.configPath)
 	if err != nil {
-		fmt.Fprintf(a.Stderr, "hook write-guard: %v; guarding the default directories\n", err)
+		a.hookLogf("write-guard: %v; guarding the default directories", err)
 		cfg = config.Default()
 	}
 	plans, stories := cfg.Plans.Dir, cfg.Stories.Dir

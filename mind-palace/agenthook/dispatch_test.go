@@ -83,7 +83,7 @@ func TestRunsSyncListenersInPriorityOrderWithBudget(t *testing.T) {
 		ctxListener("second", 2, "bb", &seen),
 		ctxListener("first", 1, strings.Repeat("a", 30), &seen))
 	out := run(d, "x", false, prePayload)
-	if len(seen) != 2 || seen[0] != 100 || seen[1] != 70 {
+	if len(seen) != 2 || seen[0] != 100 || seen[1] != 68 { // 100 - 30 - the 2-rune blank line
 		t.Fatalf("budgets %v", seen)
 	}
 	var r Response

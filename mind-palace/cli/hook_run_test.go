@@ -9,10 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/codex"
@@ -432,5 +434,85 @@ func TestHookRunPrintsNothingButTheReply(t *testing.T) {
 	}
 	if r := hookRun(t, in, "--background"); r.stdout != "" {
 		t.Errorf("--background printed %q", r.stdout)
+	}
+}
+
+// A hook never fails the agent: an exit 2 is a blocking error to Claude Code.
+// The old subcommands (still in a user's settings mirror for a session after
+// an upgrade) and a bad flag exit 0 and print nothing, with one log line.
+func TestOldHookSubcommandsAndBadFlagsExitZeroSilently(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	cases := [][]string{
+		{"hook", "status-review", "--every", "30m"},
+		{"hook", "prime"},
+		{"hook", "write-guard"},
+		{"hook", "relay"},
+		{"hook", "run", "--bogus"},
+		{"hook", "run", "--agent"},
+		{"hook", "run", "--agent", "claude-code", "--bogus", "x"},
+	}
+	for _, args := range cases {
+		r := execStdin(t, `{"hook_event_name":"Stop"}`, args...)
+		if r.code != 0 || r.stdout != "" || r.stderr != "" {
+			t.Errorf("%v: %+v, want exit 0 and no output", args, r)
+		}
+	}
+	lines := hookLogLines(t)
+	// One line per call, but for the last: a payload that decodes and
+	// needs no listener leaves nothing to report (the unknown flag is ignored).
+	if len(lines) != len(cases)-1 {
+		t.Fatalf("hook.log = %q, want one line per call", lines)
+	}
+	if !strings.Contains(lines[0], "unknown hook subcommand status-review") || strings.Contains(lines[0], "30m") {
+		t.Errorf("first line = %q", lines[0])
+	}
+}
+
+// A panic before the dispatcher runs is a content-free log line and exit 0.
+func TestHookRunSurvivesAPanicBeforeTheDispatcher(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	prev := hookRegistryHook
+	hookRegistryHook = func() { panic("PLAN BODY sk-secret") }
+	t.Cleanup(func() { hookRegistryHook = prev })
+	r := hookRun(t, `{"hook_event_name":"Stop"}`)
+	if r.code != 0 || r.stdout != "" || r.stderr != "" {
+		t.Fatalf("got %+v", r)
+	}
+	lines := hookLogLines(t)
+	if len(lines) != 1 || !strings.HasSuffix(lines[0], " hook run: panic") || strings.Contains(lines[0], "PLAN BODY") {
+		t.Errorf("hook.log = %q", lines)
+	}
+}
+
+// Status review and prime together never exceed the agent's limit, the
+// separator included, and keep their order.
+func TestSessionStartContextIsReviewThenPrimeWithinTheLimit(t *testing.T) {
+	sessionEnv(t, nil)
+	t.Setenv("CLUED_PORT", "1")
+	root := finishedStoryDir(t)
+	prev := primeFill
+	// Fill the prime report to the budget it is given, so the pair overflows.
+	primeFill = func(budget int) string { return strings.Repeat("p", budget) }
+	t.Cleanup(func() { primeFill = prev })
+	r := hookRun(t, `{"hook_event_name":"SessionStart","cwd":`+strconv.Quote(root)+`}`)
+	var out struct {
+		HookSpecificOutput struct {
+			AdditionalContext string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal([]byte(r.stdout), &out); err != nil {
+		t.Fatalf("%q: %v", r.stdout, err)
+	}
+	got := out.HookSpecificOutput.AdditionalContext
+	i := strings.LastIndex(got, "\n\n")
+	review, prime, ok := got[:max(i, 0)], got[i+2:], i >= 0
+	if !ok || !strings.HasPrefix(review, "mind-palace status review") || !strings.Contains(review, "Story 0001-abc") {
+		t.Fatalf("not review first: %q", got[:min(len(got), 200)])
+	}
+	if n := utf8.RuneCountInString(got); n > claudecodeContextLimit {
+		t.Errorf("%d runes, limit %d", n, claudecodeContextLimit)
+	}
+	if strings.Contains(got, "[clued: cut]") || !strings.HasSuffix(prime, "p") || strings.Trim(prime, "p") != "" {
+		t.Errorf("prime was cut by the final pass instead of fitted: tail %q", got[max(0, len(got)-60):])
 	}
 }

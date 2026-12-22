@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,6 +27,22 @@ func (a *App) hookCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "hook",
 		Short: "Hooks served by the binary (read hook JSON on stdin)",
+		// The subcommands older versions registered (hook prime, hook
+		// write-guard, …) may still be in a settings mirror: they do nothing,
+		// and never exit 2, which blocks the agent. Not aliases.
+		Args:               cobra.ArbitraryArgs,
+		FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
+		SilenceUsage:       true,
+		SilenceErrors:      true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			_, _ = io.Copy(io.Discard, a.Stdin)
+			if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+				a.hookLogf("unknown hook subcommand %s", filepath.Base(args[0]))
+			} else {
+				a.hookLogf("hook: no subcommand")
+			}
+			return nil
+		},
 	}
 	cmd.AddCommand(a.hookRunCmd(), a.hookStatusCmd())
 	return cmd
@@ -63,12 +80,12 @@ func (a *App) listenStatusReview(ctx context.Context, ev *agenthook.Event) (agen
 	if err := a.initIn(ctx, dir); err != nil {
 		// A directory without mind-palace documents or a usable config is
 		// not an error for a hook: stay silent.
-		fmt.Fprintf(a.Stderr, "hook status-review: %v\n", err)
+		a.hookLogf("status-review: %v", err)
 		return agenthook.Response{}, nil
 	}
 	r, err := a.palace.Review(ctx, a.reviewOptions()...)
 	if err != nil {
-		fmt.Fprintf(a.Stderr, "hook status-review: %v\n", err)
+		a.hookLogf("status-review: %v", err)
 		return agenthook.Response{}, nil
 	}
 	if throttled {

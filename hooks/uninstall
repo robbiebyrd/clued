@@ -7,7 +7,7 @@
 #          port, and removes a socket file it left behind.
 # Remote mode (serverUrl set, or CLUED_SERVER_URL): there is no daemon, so
 #          nothing is probed or stopped.
-# Always:  removes the hook relay's catch-up and code sync state
+# Always:  removes the background hook run's catch-up and code sync state
 #          (<data dir>/catchup/, <data dir>/codesync/) and its logs (<data dir>/hook.log, and relay.log of an older clued),
 #          the context cache (<data dir>/context/), the peer guard's state
 #          (<data dir>/peers/), clued's entries in settings.json

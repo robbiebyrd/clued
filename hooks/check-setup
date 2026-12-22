@@ -21,7 +21,7 @@ SERVER_URL="${CLUED_SERVER_URL:-$SERVER_URL}"
 
 # What the binary serves in this mode, for the missing-binary message.
 if [[ -n "$SERVER_URL" ]]; then
-  NEEDS_BINARY="the hook relay and the MCP servers"
+  NEEDS_BINARY="the hooks and the MCP servers"
 else
   NEEDS_BINARY="the session daemon and the MCP servers"
 fi

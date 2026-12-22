@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +21,9 @@ const hookLogName = "hook.log"
 // detachSelf starts the detached background run of a Codex hook; tests
 // replace it (a test binary must never start itself).
 var detachSelf = agenthook.DetachSelf
+
+// hookRegistryHook runs before the registry is built; a test makes it panic.
+var hookRegistryHook = func() {}
 
 // hookRunCmd is `mind-palace hook run --agent <a> [--background]`: the one
 // entry point every agent's hooks call. It reads one hook payload on stdin,
@@ -50,16 +54,32 @@ The command exits 0 whatever happened. Each problem is one timestamped line
 in hook.log next to the config file (--config, default the plugin's
 config.json). With CLUED_NO_CAPTURE=1 (a memory engine's own claude -p) only
 the write guard runs.`,
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		// A hook never fails the agent (exit 2 blocks it): stray arguments
+		// and unknown flags are logged, not errors.
+		Args:               cobra.ArbitraryArgs,
+		FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
+		SilenceUsage:       true,
+		SilenceErrors:      true,
+		RunE: func(cmd *cobra.Command, args []string) (err error) {
+			defer func() {
+				// Content-free: the panic value may hold hook content.
+				if recover() != nil {
+					a.hookLogf("hook run: panic")
+					err = nil
+				}
+			}()
 			if a.sess.configPath == "" {
 				a.sess.configPath = session.DefaultConfigPath()
 			}
 			// Load the config before any listener runs: a listener that
 			// outlives its deadline must not race the next one on it.
 			_ = a.sessionConfig()
-			logPath := filepath.Join(filepath.Dir(absPath(a.sess.configPath)), hookLogName)
+			logPath := a.hookLogPath()
 			log := hookLog{path: logPath}
+			if len(args) > 0 {
+				log.write("hook run: ignoring unknown arguments")
+			}
+			hookRegistryHook()
 			var detachArgs []string
 			detachArgs = append(detachArgs, "hook", "run", "--agent", agent, "--background")
 			if cmd.Flags().Changed("config") {
@@ -79,10 +99,28 @@ the write guard runs.`,
 			return nil
 		},
 	}
+	c.SetFlagErrorFunc(func(cmd *cobra.Command, _ error) error {
+		a.hookLogf("hook run: bad flags")
+		return nil
+	})
 	c.Flags().StringVar(&agent, "agent", "", "the agent whose hook payload is on stdin: claude-code or codex")
 	c.Flags().BoolVar(&background, "background", false, "run the background listeners (capture, cache warming) and print nothing")
 	c.Flags().StringVar(&a.sess.configPath, "config", session.DefaultConfigPath(), "clued config file")
 	return c
+}
+
+// hookLogPath is hook.log next to the config file.
+func (a *App) hookLogPath() string {
+	path := a.sess.configPath
+	if path == "" {
+		path = session.DefaultConfigPath()
+	}
+	return filepath.Join(filepath.Dir(absPath(path)), hookLogName)
+}
+
+// hookLogf writes one line to hook.log.
+func (a *App) hookLogf(format string, args ...any) {
+	hookLog{path: a.hookLogPath()}.write(fmt.Sprintf(format, args...))
 }
 
 // hookLog appends one timestamped line per problem to hook.log.

@@ -165,7 +165,13 @@ func (d *Dispatcher) runSync(ctx context.Context, ad Adapter, ev *Event, stdout 
 	used := 0
 	var answers []Answer
 	for _, l := range d.Registry.Select(ev, Sync, d.NoCapture) {
-		left := max(limit-used, 0)
+		// Answers join with a blank line (2 runes) each: charge it up front,
+		// so a full budget is not cut again by the final pass.
+		sep := 0
+		if used > 0 {
+			sep = 2
+		}
+		left := max(limit-used-sep, 0)
 		o := call(WithContextBudget(ctx, left), l.Timeout, func(c context.Context) (Response, error) {
 			return l.Handle(c, ev)
 		})
@@ -183,7 +189,7 @@ func (d *Dispatcher) runSync(ctx context.Context, ad Adapter, ev *Event, stdout 
 		r := o.resp
 		if r.Context != "" {
 			r.Context = Cut(r.Context, left)
-			used += len([]rune(r.Context))
+			used += len([]rune(r.Context)) + sep
 		}
 		answers = append(answers, Answer{Listener: l.Name, Response: r})
 	}

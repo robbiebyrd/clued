@@ -16,6 +16,10 @@ import (
 // so a test can make a slow template late.
 var primeBudget = 3 * time.Second
 
+// primeFill, when set by a test, replaces the prime report with text of the
+// length the budget allows.
+var primeFill func(budget int) string
+
 // listenPrime starts the session with the prime report (the one `context
 // prime` prints) of the event's cwd, collected within primeBudget and cut to
 // what is left of the agent's context budget (the longest sections are
@@ -25,6 +29,9 @@ var primeBudget = 3 * time.Second
 // the newest checkpoint). It adds nothing when primeOnStart is false in the
 // clued config or CLUED_PRIME_ON_START is false, and nothing on any failure.
 func (a *App) listenPrime(ctx context.Context, ev *agenthook.Event) (agenthook.Response, error) {
+	if primeFill != nil {
+		return agenthook.Response{Context: primeFill(agenthook.ContextBudget(ctx))}, nil
+	}
 	if !a.sessionConfig().PrimesOnStart() {
 		return agenthook.Response{}, nil
 	}
