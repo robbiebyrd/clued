@@ -478,9 +478,10 @@ envelope of section 1.1; any other `--agent` is a `bad_request` (exit 2).
   Prints
   `{"ok":true,"result":{"hooksFile":"…","entries":14,"notTrusted":0}}`:
   `notTrusted` is how many entries a `check` run right after the write reports
-  in any state but `ok` (an entry the user edited, or one whose trust row is
-  missing or stale), so `0` means every entry is installed and has the trust row
-  clued computes for it.
+  as `untrusted` or `modified` (an entry the user edited, or one whose trust row
+  is missing or stale), so `0` means every entry has the trust row clued
+  computes for it. An `unreachable` entry (the launcher is not written yet, as
+  on an install run before `register-hooks`) is not counted; `check` reports it.
 - `check` prints `{"ok":true,"result":{"entries":[{"event","state","reason","next"}]}}`
   and exits 0 whatever the states: `ok`, `missing`, `outdated` (the launcher or
   the definition changed), `unreachable` (a current entry whose launcher is
@@ -555,7 +556,8 @@ escapes resolved (`'…'`, `"…"`, `$'…'`, `\c`), the bodies of data heredocs
 (below) left out, so `docs/pl\ans`, `"pl""ans"` and `pl'an's` all read as
 `plans`. Denied are redirects into a managed directory or to a new file
 under `docs/superpowers/specs/`, and write commands (`rm`, `mv`, `cp`,
-`tee`, `touch`, `sed -i`, `perl -i`, `sort -o` or `--o…`, `xxd`,
+`tee`, `touch`, `sed -i`, `perl -i`, `sort -o` or `--o…`, `xxd` with an
+output operand (two operands, `-` counting; an option's value counts as one),
 `git apply`, `git am`, also after `git`'s global options, …) naming one,
 unless that simple command runs `mind-palace` or
 `clued` itself (the exemption covers only that simple command, never the
@@ -566,7 +568,10 @@ glob, a brace list or an expansion is denied when its literal parts can
 reach a managed directory, component by component (`docs/p*/x`,
 `docs/{plans,x}/y`, `docs/$d/x`, `p*` after `cd docs`); a word with no
 literal part that meets the directory (`*.tmp`, `"$tmp"`, `build/*`) is
-not enough. A relative path in a
+not enough. Every word of a write command is read that way; of a command
+that writes only by redirection, only the redirection targets (`&N`,
+`&-` and `/dev/null` are none), so `ls docs/plans/*.md 2>/dev/null` and
+`wc -l docs/plans/*.md > /tmp/x` are reads. A relative path in a
 shell command is read from `cwd` and from every directory the script's own
 `cd`, `pushd` and `popd` words can reach (`cd docs && rm plans/x.md`; each
 literal target is applied to every directory known at that point, so a
@@ -596,18 +601,21 @@ double-quoted word) at the top of its line that directly follows a text
 option of a command that takes it as text: `git commit` or `git tag` after
 `-m` or `--message` (only `-C <dir>`, `--no-pager`, `-P` and
 `--no-optional-locks` before the subcommand, so never after `git -c`, and
-no `-e` or `--edit`), `gh pr|issue|release create|edit|comment` after
+no `-e`, a short-option cluster holding `e` such as `-ae`, `--edit` or a
+`--e…` abbreviation before the substitution), `gh pr|issue|release create|edit|comment` after
 `--body`, `-b`, `--title`, `-t`, `--notes` or `-n` (any other `gh`
 command, `gh alias`, `gh api` and extensions included, leaves it script),
-or any argument of `mind-palace` or `clued` but a redirection's target
-(a word that is or ends with a redirection operator, `x>"$( … )"`). The
-outer command's words, read with `=` as a word boundary, may name no
+or any argument of `mind-palace` or `clued`. No outer word before the
+substitution may hold a `<` or a `>`, quotes removed, since the
+substitution could be or be glued to a redirection's target (`x>"$( … )"`,
+`a>b"$( … )"`, `> b"$( … )"`). The outer command's words, read with `=` as a word boundary, may name no
 shell. An assignment (`x=$( … )`), a substitution as command word, a
 backquoted command, a nested substitution or any other outer command
 leaves it script. Data bodies are left out of every shell rule: a quoted
 one (`<<'EOF'`, `<<"EOF"`) whole, an unquoted one whole unless it holds a
 `$(`, a `${` or a backquote (continuations joined first), which bash runs:
-then the whole body stays in the text the rules read.
+then the whole body stays in the text the rules read, each `#` that starts
+a word turned into a space so no body line reads as a comment.
 
 Threat model: the write guard is a tripwire that stops an agent from
 *accidentally* editing the managed directories by shell and points it at
@@ -622,13 +630,16 @@ The backstop, last: when the precise rules cannot follow a shell command
 (the heredoc scan is not settled, a `cd` is not followed, a heredoc goes to
 anything but a known inert command, Claude Code's `Bash` included for an
 `apply_patch` heredoc, an interpreter runs inline code such as `python -c`
-or `perl -e`, or the text holds a parameter expansion or a substitution),
+or `perl -e`, or a parameter expansion or a substitution stands in a path
+position of a write: an argument of a write command, `sed`'s script aside,
+or a redirection's target, as in `rm docs/$d/x`, `rm "$p"` or `> "$p"`),
 the command is denied when its normalised text, outside data heredoc bodies, names a
 managed directory (the last segment of its path anywhere, case ignored:
 `plans`, `stories`, and `plans`/`specs` of `docs/superpowers`; the last two
 segments when the last is shorter than four characters) and holds anything
 that writes (the write commands above, a `>`, `apply_patch`, `git apply`,
-`git am`, an interpreter). A command that never names a managed directory, or that the
+`git am` or `git clean` after any words on the line, such as `git -C "my
+dir" apply`, an interpreter). A command that never names a managed directory, or that the
 precise rules follow, is judged by them alone. For Codex,
 the file operations of an `apply_patch` (the tool, the argv form or an
 `apply_patch <<DELIM` heredoc of a shell command, where `apply_patch` must

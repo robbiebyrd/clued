@@ -18,8 +18,9 @@ const maxPatternWords = 64
 
 // patternDenial applies the rule for a write whose path is a pattern (a
 // glob, a brace list, an expansion): in each simple command of text that
-// writes (shellWriteRe, backstopWriteRe), a word holding one of
-// patternChars is denied when its literal parts can reach a managed
+// writes (shellWriteRe, writersRe: every word; a command that writes only
+// by redirection: its redirection targets, see redirectTargets), a word
+// holding one of patternChars is denied when its literal parts can reach a managed
 // directory: docs/p*/x, docs/{plans,x}/y, docs/$d/x and, from docs, p*.
 // Expansions and substitutions are read as *, brace lists are expanded,
 // and each path component is matched against the managed directory's
@@ -54,23 +55,33 @@ func patternDenial(text, cwd string, bases []string, unsure bool, dirs Dirs) *Ve
 
 	// The text is read as written and with its substitutions already read as
 	// *, so a $( … ) inside a word does not split it at its parentheses.
+	// >| is read as > so its | does not cut the segment.
 	var segs []string
 	for _, t := range []string{text, globify(text)} {
+		t = strings.ReplaceAll(t, ">|", ">")
 		segs = append(segs, strings.FieldsFunc(t, func(r rune) bool { return strings.ContainsRune(";&|()\n", r) })...)
 	}
 	for _, seg := range segs {
-		if !shellWriteRe.MatchString(seg) && !backstopWriteRe.MatchString(seg) {
-			continue
-		}
-		for _, w := range strings.Fields(seg) {
-			if k := strings.LastIndexAny(w, "<>"); k >= 0 {
-				w = w[k+1:]
-			}
-			if strings.HasPrefix(w, "-") {
-				if k := strings.IndexByte(w, '='); k >= 0 {
+		// A write command's every word is a path it may write; a command
+		// that writes only by redirection writes only to the targets.
+		var paths []string
+		switch {
+		case shellWriteRe.MatchString(seg) || writersRe.MatchString(seg):
+			for _, w := range strings.Fields(seg) {
+				if k := strings.LastIndexAny(w, "<>"); k >= 0 {
 					w = w[k+1:]
 				}
+				if strings.HasPrefix(w, "-") {
+					if k := strings.IndexByte(w, '='); k >= 0 {
+						w = w[k+1:]
+					}
+				}
+				paths = append(paths, w)
 			}
+		case strings.Contains(seg, ">"):
+			paths = redirectTargets(strings.Fields(seg))
+		}
+		for _, w := range paths {
 			if !strings.ContainsAny(w, patternChars) {
 				continue
 			}

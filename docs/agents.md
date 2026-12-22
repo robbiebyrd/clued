@@ -132,7 +132,8 @@ review, the prime report and the capture of the session.
 - **Trust.** Codex runs a hook only once its definition hash is trusted, so the
   install also writes a `[hooks.state."<key>"]` table with `trusted_hash` per
   entry into `~/.codex/config.toml` (every other byte stays). The command prints
-  `notTrusted`, the number of entries not `ok` afterwards (`0` is fine); an
+  `notTrusted`, the number of entries left `untrusted` or `modified` afterwards
+  (`0` is fine; an `unreachable` launcher is `hook check`'s to report); an
   entry you edited gets no trust row, so Codex asks for its review in `/hooks`.
   The hash is clued's reimplementation of Codex's: `hook check` compares the
   table with that same hash, so it catches a missing, stale or edited row but
