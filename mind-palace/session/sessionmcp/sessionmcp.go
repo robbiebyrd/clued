@@ -322,7 +322,7 @@ func (t *Tools) specs() []toolSpec {
 		},
 		{
 			name:        "file_history",
-			description: "Which previous sessions touched a file: for each session (most recent first) the matching files, how often it read, edited or wrote them, the lines its edits added and removed, the spans its edits touched (file and line range), and when it first and last touched them. Built from the file-tracker and edit-diff-stats enrichments.",
+			description: "Which previous sessions touched a file: for each session (most recent first) the matching files, how often it read, edited or wrote them, the lines its edits added and removed, the spans its edits touched (file and line range), and when it first and last touched them. Built from the file-tracker-v2 and edit-diff-stats-v2 enrichments.",
 			schema:      `{"type":"object","properties":{"path":{"type":"string","description":"Case-insensitive regex matched against the file path (e.g. \\bauth/session\\.go$)"},"session_id":{"type":"string","description":"Restrict to one session"},"git_origin":{"type":"string","description":"Restrict to sessions whose git origin matches this regex"},"project_path":{"type":"string","description":"Restrict to sessions whose project path matches this regex"},"include_rejected":{"type":"boolean","description":"Count the calls the harness refused to run (left out by default)"},"limit":{"type":"number","description":"Max sessions to return (default 10, max 500)"}},"required":["path"]}`,
 			readOnly:    true,
 			budget:      query.DefaultSearchTokens,

@@ -31,7 +31,7 @@ type FileHistoryArgs struct {
 
 // FileSession is one session that touched the matching files: which files
 // (at most ten), how often each operation ran, the lines its edits and
-// writes added and removed (from edit-diff-stats), the spans its edits
+// writes added and removed (from edit-diff-stats-v2), the spans its edits
 // touched ("<file> L10-12", newest first, at most twenty, from the
 // structured patches the hooks carried), and when it first and last
 // touched them.

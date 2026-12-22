@@ -578,3 +578,22 @@ func TestFindSessionsAgentFilterAgainstServerThatIgnoresIt(t *testing.T) {
 		t.Fatalf("no agent filter = %d sessions, want both", len(got))
 	}
 }
+
+func TestSearchCommandsFindsCodexShell(t *testing.T) {
+	st := memsession.New()
+	seedSession(t, st, account, "cx", "/p/r", "", t0)
+	must(t, st.InsertHookEvent(ctx, session.Doc{"session_id": "cx", "account_id": account, "created_at": t0, "clued_agent": "codex",
+		"agent_event": map[string]any{"v": 1, "agent": "codex", "kind": "tool.pre",
+			"tool": map[string]any{"name": "shell", "kind": "shell", "call_id": "call-1", "command": "cargo test"}}}))
+	svc := &query.Service{Store: st, AccountID: account}
+	hits, err := svc.SearchCommands(ctx, query.SearchCommandsArgs{Pattern: "cargo"})
+	must(t, err)
+	if len(hits) != 1 || hits[0].Command != "cargo test" || hits[0].SessionID != "cx" {
+		t.Fatalf("hits = %+v", hits)
+	}
+	top, err := svc.TopCommands(ctx, "cx")
+	must(t, err)
+	if len(top) != 1 || top[0] != "cargo test" {
+		t.Errorf("top = %v", top)
+	}
+}
