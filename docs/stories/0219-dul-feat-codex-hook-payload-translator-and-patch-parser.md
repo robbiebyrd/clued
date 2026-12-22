@@ -3,10 +3,10 @@ id: 0219-dul
 title: Codex hook payload translator and patch parser
 purpose: Codex hook events are stored in the shape clued's hook readers use.
 type: feat
-status: ready
+status: blocked
 priority: "3"
 created: "2026-12-21T14:50:46.420Z"
-updated: "2026-12-21T16:21:17.651Z"
+updated: "2026-12-22T17:51:46.409Z"
 tags:
   - codex
   - capture
@@ -55,3 +55,5 @@ Goldens per payload, shell to `Bash`, two-file patch to two `Edit` events, `Patc
 - [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 
 ## Work Log
+
+### 2026-12-22T17:51:45.206Z - Blocked (2026-12-22): design 0036-how replaces this story's approach (Codex events become an adapter of the agent-neutral hook library, not a translation into Claude Code's shape). Plan 0037-krm (in progress) carries it; do not start it from plan 0033. 0037-krm step 6.2 relinks it.

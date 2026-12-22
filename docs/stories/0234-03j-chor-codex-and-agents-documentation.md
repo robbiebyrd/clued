@@ -3,10 +3,10 @@ id: 0234-03j
 title: Codex and agents documentation
 purpose: Users and contributors can find how Codex support works and what changed in the protocol.
 type: chor
-status: ready
+status: blocked
 priority: "3"
 created: "2026-12-21T14:51:03.706Z"
-updated: "2026-12-21T16:21:58.325Z"
+updated: "2026-12-22T17:52:12.111Z"
 tags:
   - docs
   - codex
@@ -55,3 +55,5 @@ Every new flag, key, route and package.
 - [ ] [MANUAL] PROTOCOL.md and CLAUDE.md name every new entrypoint and package of plan 0032-z7t
 
 ## Work Log
+
+### 2026-12-22T17:52:11.700Z - Blocked (2026-12-22): runs last, after plan 0037-krm, plan 0038-vw4 and the transcript stories behind 0236-td7.

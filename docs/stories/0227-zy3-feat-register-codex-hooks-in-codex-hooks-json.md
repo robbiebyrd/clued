@@ -3,10 +3,10 @@ id: 0227-zy3
 title: Register Codex hooks in ~/.codex/hooks.json
 purpose: Setup installs and removes clued's Codex hooks without touching anything else.
 type: feat
-status: ready
+status: blocked
 priority: "3"
 created: "2026-12-21T14:50:55.156Z"
-updated: "2026-12-21T16:21:40.778Z"
+updated: "2026-12-22T17:51:47.351Z"
 tags:
   - codex
   - hooks
@@ -55,3 +55,5 @@ Per plan 0032-z7t section 6.2.
 - [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 
 ## Work Log
+
+### 2026-12-22T17:51:46.879Z - Blocked (2026-12-22): design 0036-how replaces this story's approach (Codex events become an adapter of the agent-neutral hook library, not a translation into Claude Code's shape). Plan 0037-krm (in progress) carries it; do not start it from plan 0033. 0037-krm step 6.2 relinks it.

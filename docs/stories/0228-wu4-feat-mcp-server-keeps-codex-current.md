@@ -3,10 +3,10 @@ id: 0228-wu4
 title: MCP server keeps Codex current
 purpose: A Codex-only user's launcher pointer and daemon stay right even when a hook is skipped.
 type: feat
-status: ready
+status: blocked
 priority: "3"
 created: "2026-12-21T14:50:56.381Z"
-updated: "2026-12-21T16:21:43.875Z"
+updated: "2026-12-22T17:52:09.460Z"
 tags:
   - codex
   - hooks
@@ -55,3 +55,5 @@ Per plan 0032-z7t section 6.3.
 - [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 
 ## Work Log
+
+### 2026-12-22T17:52:08.031Z - Blocked (2026-12-22): depends on the Codex hook installer of plan 0037-krm; rescope once it lands.

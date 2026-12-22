@@ -3,10 +3,10 @@ id: 0232-cau
 title: Restore Codex sessions
 purpose: A captured Codex session can be written back and resumed with `codex resume`.
 type: feat
-status: ready
+status: blocked
 priority: "3"
 created: "2026-12-21T14:50:59.808Z"
-updated: "2026-12-21T16:21:53.035Z"
+updated: "2026-12-22T17:52:02.767Z"
 tags:
   - codex
   - restore
@@ -55,3 +55,5 @@ State database if needed.
 - [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 
 ## Work Log
+
+### 2026-12-22T17:52:01.614Z - Blocked (2026-12-22): waits on story 0236-td7, the agent-neutral transcript model, which decides how Codex rollouts are stored instead of translating them into Claude Code's shape (design 0036-how). The recorded rollouts are on main under mind-palace/session/agents/codex/testdata/rollouts/.

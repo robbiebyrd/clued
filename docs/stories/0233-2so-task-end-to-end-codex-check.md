@@ -3,10 +3,10 @@ id: 0233-2so
 title: End-to-end Codex check
 purpose: One script proves capture, prime, guards, restore and upgrade survival with a real Codex CLI.
 type: task
-status: ready
+status: blocked
 priority: "3"
 created: "2026-12-21T14:51:01.790Z"
-updated: "2026-12-21T16:21:56.902Z"
+updated: "2026-12-22T17:52:11.206Z"
 tags:
   - codex
   - verify
@@ -62,3 +62,5 @@ Capture one IDE session; record the result in `docs/codex.md`.
 - [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 
 ## Work Log
+
+### 2026-12-22T17:52:10.048Z - Blocked (2026-12-22): runs last, after plan 0037-krm, plan 0038-vw4 and the transcript stories behind 0236-td7.
