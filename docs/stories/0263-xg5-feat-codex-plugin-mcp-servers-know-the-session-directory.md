@@ -3,10 +3,11 @@ id: 0263-xg5
 title: Codex plugin MCP servers know the session's directory
 purpose: Let the Codex plugin carry clued's MCP servers without them acting on the plugin's cached copy instead of the user's repository.
 type: feat
-status: pending
+status: blocked
 priority: "3"
 created: "2026-12-22T17:16:04.442Z"
-updated: "2026-12-22T17:16:04.442Z"
+updated: "2026-12-22T18:29:55.283Z"
+started: "2026-12-22T18:26:04.498Z"
 tags:
   - codex
   - mcp
@@ -27,13 +28,15 @@ links:
     - mind-palace/session/agents/codex/testdata/README.md
   stories:
     - ["0209-tdt", "included"]
+    - ["0237-kdn", "depends"]
   plans:
     - ["0033-tlp", "included"]
+    - ["0037-krm", "depends"]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: rejected
   "3":
     status: pending
   "4":
@@ -75,3 +78,9 @@ Install clued from a local marketplace into a pinned Codex, open a session in an
 - [ ] Root `mcp.json` is present with `./scripts/clued` commands and the manifest test requires the anchored form
 
 ## Work Log
+
+### 2026-12-22T18:26:05.315Z - Step 1 started. Codex 0.179.0 is the latest release (npm). Its recorded initialize params carry no roots capability. Codex's source (main) shows another way in: a server that advertises the experimental capability codex/sandbox-state receives _meta["codex/sandbox-state"].sandboxCwd (the turn's cwd) on every tools/call (codex-rs/codex-mcp/src/sandbox_metadata.rs, core/src/mcp_tool_call.rs augment_mcp_tool_request_meta_with_sandbox_state). Checking it on 0.179.0 with a plugin MCP server.
+
+### 2026-12-22T18:27:57.111Z - Step 1 answered, observed on codex-cli 0.179.0 with a throwaway plugin MCP server (one exec run in a scratch repository; plugin removed, ~/.codex/config.toml byte-identical afterwards). The server still starts with cwd = the plugin cache copy, but every tools/call carries params._meta with: x-codex-turn-metadata {session_id, thread_id, turn_id, model, workspaces: {<abs git root>: {latest_git_commit_hash, has_changes}}, codex_version} (no capability needed), plugin_id, sessionId, threadId; and, because the server advertised the experimental capability codex/sandbox-state, codex/sandbox-state.sandboxCwd = file://<the session's working directory> (also under the deprecated codex/sandbox-state-meta). So the servers can learn the repository per call; step 2's fallback design is not needed. Tool calls in exec need approval: they were cancelled under the default policy and refused under approval_policy=never.
+
+### 2026-12-22T18:29:53.501Z - Decided (Robbie, 2026-12-22): both MCP servers choose the repository per tool call. They advertise the experimental capability codex/sandbox-state and take, in order, _meta["codex/sandbox-state"].sandboxCwd (a file:// URI), the single key of _meta["x-codex-turn-metadata"].workspaces, then their own working directory. A server running inside a Codex plugin cache with neither refuses repository tools with an error that names config.toml. Claude Code is unchanged. Build it after plan 0037-krm's agent-hooks branch reaches main: it needs story 0237-kdn (config and palace loaded from a directory without os.Chdir), complete there but not on main. Step 2 (a fallback design) is skipped because step 1 found the metadata.

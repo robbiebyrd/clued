@@ -5,7 +5,7 @@ type: dsgn
 status: in_progress
 priority: "3"
 created: "2026-12-21T14:44:18.065Z"
-updated: "2026-12-22T17:03:08.511Z"
+updated: "2026-12-22T18:28:00.462Z"
 tags:
   - codex
   - agents
@@ -55,6 +55,8 @@ sessions:
 - *Resume.* With the rollout moved away, `codex resume <id>` fails ("no rollout found") and the picker hides the session though the `threads` row in `state_5.sqlite` stays; a byte-identical copy back at the same path restores both with no database change. The picker lists interactive sessions only.
 - *Environment.* User hooks (`~/.codex/hooks.json`) run through `$SHELL -lc` in the session cwd with no `CODEX_*`, `CODEX_HOME`, `PLUGIN_*` or session id in the environment (the payload carries the session). Plugin hooks get `PLUGIN_ROOT`, `CLAUDE_PLUGIN_ROOT`, `PLUGIN_DATA`, `CLAUDE_PLUGIN_DATA`. MCP servers get an allow-listed environment; plugin MCP servers also `PLUGIN_ROOT` and `PLUGIN_DATA`, with cwd the plugin root. Shell is tool `Bash` and patch `apply_patch`, both with `tool_input {"command": …}`; MCP tools are `mcp__<server>__<tool>`. A hook is killed with its process group at its timeout (1 s for `SessionEnd` and `Interrupt`); a `setsid nohup … </dev/null` child survives, a plain `&` child does not.
 - *Plugin packaging (corrects the Plugins bullet above).* A root `plugin.json` that names no hooks does not load `hooks/hooks.json`; `extensions.com.openai.hooks` set to an empty value is accepted and loads nothing. A `.claude-plugin/plugin.json` beside the root manifest changes nothing; alone, it makes a legacy plugin that does load `hooks/hooks.json` and `.mcp.json`. The plugin MCP file is `mcp.json` with a required `$schema` and `type` per server; `command` must be a bare name or a `./` path resolved against the plugin root (never the cwd), `${PLUGIN_ROOT}` in `command` is rejected, and `${PLUGIN_ROOT}` / `${PLUGIN_DATA}` are expanded only in args, env and cwd.
+
+- *MCP tool calls (observed 2026-12-22, story 0263-xg5).* A server's environment and `initialize` say nothing about the session, but every `tools/call` carries `params._meta`: `x-codex-turn-metadata` (`session_id`, `turn_id`, `model`, `workspaces` keyed by absolute git root, `codex_version`), `plugin_id`, `sessionId`, and, for a server that advertises the experimental capability `codex/sandbox-state`, `codex/sandbox-state.sandboxCwd`: a `file://` URI of the session's working directory. A plugin MCP server can therefore choose the repository per call though it starts in the plugin cache.
 
 **clued today.**
 
@@ -199,5 +201,6 @@ sessions:
 
 - [x] What does Codex's hook trust hash cover? (Verified first; decides whether the stable launcher keeps capture running across releases.) — builder — The hook's event, matcher and handler settings with the command as written, not the script's content: a stable launcher keeps trust across releases (Current State, Codex 0.179.0).
 - [x] Rollout layout and record types, subagent transcript location, several files per session, and what `codex resume` needs, from recorded fixtures. — builder — Answered in Current State (Codex 0.179.0): one file per session, appended on resume and compaction; forks and subagents get their own files; resume needs the rollout back at its recorded path.
-- [x] Should the `clued` MCP server run remote-mode catch-up of Codex rollouts? — builder — No: neither its environment nor its initialize params name the session or the rollout, so catch-up stays with the hooks.
+- [x] Should the `clued` MCP server run remote-mode catch-up of Codex rollouts? — builder — No: its environment and initialize params name neither the session nor the rollout, so catch-up stays with the hooks. (Each tools/call's `_meta` does carry the session id and the working directory; see Current State. That is enough to choose the repository per call, not to run catch-up between calls.)
+
 
