@@ -922,3 +922,83 @@ func TestHookEventFillOperationsAreUnsupported(t *testing.T) {
 		t.Errorf("SetHookEventFieldIfAbsent = %v, %v, want false, ErrUnsupported", w, err)
 	}
 }
+
+// TestRemoteFileEventsTypedRows runs the suite's file, bash and tool-use
+// cases through the adapter over httptest against sessionapi: the typed
+// FileRow and CommandRow cross the wire and back unchanged.
+func TestRemoteFileEventsTypedRows(t *testing.T) {
+	sessiontest.RunOnly(t, func(t *testing.T) session.Store { return newHarness(t, false) },
+		"file events", "bash events", "hook event ids by tool use")
+}
+
+// oldServer answers every route but /capabilities with the real handler and
+// /capabilities with body.
+func oldServer(t *testing.T, caps string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/session/capabilities" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(caps))
+			return
+		}
+		t.Errorf("unexpected request %s %s: an older server must be refused before it", r.Method, r.URL.Path)
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestFileAndBashEventsAgainstAServerWithoutAgentEventsAreErrServerTooOld(t *testing.T) {
+	for _, tc := range []struct {
+		name, caps, version string
+	}{
+		{"agent only", `{"ok":true,"result":{"agent":true}}`, "a version without agent events"},
+		{"versioned", `{"ok":true,"result":{"agent":true,"version":"1.2.3"}}`, "1.2.3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := oldServer(t, tc.caps)
+			c, err := remote.New(session.Config{ServerURL: srv.URL, ServerToken: tokenPrefix + "acc"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			st := remotesession.New(c)
+			_, err = st.FileEvents(ctx, session.FileQuery{AccountID: "acc"})
+			var tooOld *remotesession.ErrServerTooOld
+			if !errors.As(err, &tooOld) {
+				t.Fatalf("FileEvents err = %v, want *ErrServerTooOld", err)
+			}
+			want := "the clued server at " + srv.URL + " runs " + tc.version + "; file history and peers needs a server from release " + remote.Version + " or later — upgrade the server"
+			if err.Error() != want {
+				t.Errorf("FileEvents error = %q, want %q", err, want)
+			}
+			_, err = st.BashEvents(ctx, session.CommandQuery{AccountID: "acc"})
+			if !errors.As(err, &tooOld) || tooOld.Feature != "command search" {
+				t.Fatalf("BashEvents err = %v, want ErrServerTooOld for command search", err)
+			}
+		})
+	}
+}
+
+func TestCapabilitiesAreAskedOnceAndAFailureIsKept(t *testing.T) {
+	var n int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n++
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	t.Cleanup(srv.Close)
+	c, err := remote.New(session.Config{ServerURL: srv.URL, ServerToken: tokenPrefix + "acc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := remotesession.New(c)
+	for i := 0; i < 2; i++ {
+		_, err = st.FileEvents(ctx, session.FileQuery{AccountID: "acc"})
+		var tooOld *remotesession.ErrServerTooOld
+		if err == nil || errors.As(err, &tooOld) {
+			t.Fatalf("FileEvents err = %v, want the transport error", err)
+		}
+	}
+	if n != 1 {
+		t.Errorf("/capabilities requested %d times, want 1", n)
+	}
+}

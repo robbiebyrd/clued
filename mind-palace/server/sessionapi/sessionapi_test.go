@@ -837,3 +837,13 @@ func TestAgentFilterAndFieldPassThrough(t *testing.T) {
 		t.Errorf("agents filter found %v", found)
 	}
 }
+
+func TestCapabilitiesAdvertiseAgentEventsAndVersion(t *testing.T) {
+	h, _ := newHandler(t, Options{Version: "9.8.7"})
+	var got session.Capabilities
+	mustOK(t, h, accountA, "GET", "/capabilities", nil, &got)
+	want := session.Capabilities{Agent: true, AgentEvents: 1, Version: "9.8.7"}
+	if got != want {
+		t.Fatalf("capabilities = %+v, want %+v", got, want)
+	}
+}

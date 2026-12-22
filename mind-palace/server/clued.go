@@ -352,6 +352,7 @@ func NewClued(opts CluedOptions) *Clued {
 			p, ok := auth.FromContext(r.Context())
 			return p.AccountID, ok
 		},
+		Version: opts.Version,
 	}))
 	ingest := otlp.Handler(otlp.Options{
 		Store:  opts.Sessions,

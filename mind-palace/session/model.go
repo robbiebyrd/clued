@@ -158,7 +158,16 @@ type Capabilities struct {
 	// Agent is true when the server stores the session's agent and filters
 	// find sessions by it.
 	Agent bool `json:"agent"`
+	// AgentEvents is the version of the agent_event rows the server serves:
+	// 1 means /file-events answers []FileRow and /bash-events []CommandRow.
+	// Zero (absent) is a server from before them.
+	AgentEvents int `json:"agentEvents"`
+	// Version is the server's release version ("" when it was not stamped).
+	Version string `json:"version"`
 }
+
+// AgentEventsVersion is the AgentEvents value this build serves and needs.
+const AgentEventsVersion = 1
 
 // FileRow is one file touch of a hook event, read from its agent_event and
 // its v2 enrichments: a tool.pre read or list, or a measured tool.post
