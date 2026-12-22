@@ -1,6 +1,7 @@
 package codex_test
 
 import (
+	"encoding/json"
 	"flag"
 	"os"
 	"strings"
@@ -115,5 +116,38 @@ func TestEventLabelCoversAllNativeEvents(t *testing.T) {
 		if got := codex.EventLabel(e); got != want {
 			t.Errorf("%s = %q", e, got)
 		}
+	}
+}
+
+func shellTool(t *testing.T, script string) *agenthook.Tool {
+	t.Helper()
+	b, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "shell",
+		"tool_input": map[string]any{"command": []string{"bash", "-lc", script}}})
+	ev, err := codex.New().Decode(b, agenthooktest.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ev.Tool
+}
+
+func TestHeredocPatches(t *testing.T) {
+	two := "apply_patch <<'EOF'\n*** Begin Patch\n*** Delete File: a\n*** End Patch\nEOF\ncd x && apply_patch <<EOF\n*** Begin Patch\n*** Delete File: b\n*** End Patch\nEOF"
+	if f := shellTool(t, two).Files; len(f) != 2 || f[0].Path != "a" || f[1].Path != "b" {
+		t.Errorf("two heredocs: %+v", f)
+	}
+	if f := shellTool(t, "cat <<EOF > apply_patch.txt\n*** Begin Patch\n*** Delete File: a\n*** End Patch\nEOF").Files; len(f) != 0 {
+		t.Errorf("lookalike: %+v", f)
+	}
+	f := shellTool(t, "apply_patch <<'EOF'\n*** Begin Patch\n*** Delete File: a\n*** Update File: b\n-x\njunk").Files
+	if len(f) == 0 {
+		t.Errorf("unterminated gave nothing")
+	}
+}
+
+func TestAskWithoutReasonGetsDefault(t *testing.T) {
+	ev := decode(t, "pre_tool_use")
+	b, _ := codex.New().Encode(ev, agenthook.Response{Permission: agenthook.PermissionAsk})
+	if !strings.Contains(string(b), `"permissionDecisionReason":"denied (Codex cannot ask)"`) {
+		t.Errorf("reply = %s", b)
 	}
 }

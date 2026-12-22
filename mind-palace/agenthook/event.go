@@ -85,10 +85,13 @@ type Tool struct {
 	Kind         ToolKind
 	MCP          *MCPCall
 	Input        json.RawMessage
-	Files        []FileOp
-	Command      string
-	Output       json.RawMessage
-	Error        string
+	// Files is best effort: paths are as the agent wrote them, unvalidated
+	// and relative to the session's cwd. A shell tool may carry some (an
+	// apply_patch heredoc); empty Files never proves a call edits no files.
+	Files   []FileOp
+	Command string
+	Output  json.RawMessage
+	Error   string
 }
 
 // Session is what the agent says about its session.

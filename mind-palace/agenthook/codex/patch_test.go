@@ -52,3 +52,17 @@ func TestParsePatchMalformed(t *testing.T) {
 		}
 	}
 }
+
+func TestParsePatchTrimsHeaders(t *testing.T) {
+	got, err := codex.ParsePatch("*** Begin Patch\n  *** Update File:   ../x.go  \n-a\n+b\n   *** End Patch")
+	if err != nil || len(got) != 1 || got[0].Path != "../x.go" {
+		t.Errorf("got %+v (%v)", got, err)
+	}
+}
+
+func TestParsePatchPartialOnError(t *testing.T) {
+	got, err := codex.ParsePatch(wrap("*** Delete File: a", "*** Update File: b", "-x", "+y", "*** Delete File: c", "junk"))
+	if err == nil || len(got) != 3 {
+		t.Errorf("got %+v (%v)", got, err)
+	}
+}

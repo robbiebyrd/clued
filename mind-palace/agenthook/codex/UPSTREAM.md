@@ -34,6 +34,10 @@ Speakeasy, MIT licence (`LICENSE.agenthooks`, verbatim from upstream).
   replaced output, and every other provider.
 - `ContextLimit` is 10000, unverified (plan 0037-krm 2.2 Step 1).
 
+- The apply_patch heredoc detector is clued's own, and so is the third
+  vector of `TestDefinitionHashUpstreamVectors` (`interrupt`). The vectors
+  re-hash the identity JSON rather than paste upstream's literal digests.
+
 ## Fixtures not recorded
 
 These payloads are hand-built and carry `"_fixture": "assumed"`; stories

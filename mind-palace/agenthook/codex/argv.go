@@ -17,7 +17,7 @@ func CommandString(argv []string) string {
 	if len(argv) == 0 {
 		return ""
 	}
-	if len(argv) >= 3 && shells[path.Base(argv[0])] && isCommandFlag(argv[1]) {
+	if len(argv) == 3 && shells[path.Base(argv[0])] && isCommandFlag(argv[1]) {
 		return argv[2]
 	}
 	parts := make([]string, len(argv))

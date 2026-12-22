@@ -23,3 +23,10 @@ func TestCommandString(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandStringKeepsExtraArgs(t *testing.T) {
+	got := codex.CommandString([]string{"bash", "-c", `"$1" -rf /`, "_", "rm"})
+	if got != `bash -c '"$1" -rf /' _ rm` {
+		t.Errorf("got %q", got)
+	}
+}

@@ -248,10 +248,7 @@ func TestCopiedCodeAttribution(t *testing.T) {
 	for _, f := range []string{"claudecode", "codex"} {
 		dir := filepath.Join(root, "mind-palace", "agenthook", f)
 		if _, err := os.Stat(dir); err != nil {
-			if f == "claudecode" {
-				t.Fatalf("%s: %v", dir, err)
-			}
-			continue
+			t.Fatalf("%s: %v", dir, err)
 		}
 		lic, err := os.ReadFile(filepath.Join(dir, "LICENSE.agenthooks"))
 		if err != nil {

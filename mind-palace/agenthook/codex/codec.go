@@ -190,6 +190,11 @@ func (adapter) Decode(payload []byte, now time.Time) (*agenthook.Event, error) {
 	return ev, nil
 }
 
+// makeTool builds a tool call. Files is best effort: it may be set on a shell
+// tool (an apply_patch heredoc); paths are as written, unvalidated and
+// relative to cwd (a leading `cd X &&` is not applied); an empty Files on a
+// file.edit PreToolUse means the patch was unparseable, and an empty Files
+// never proves a shell command edits no files.
 func makeTool(p *in) *agenthook.Tool {
 	input := normalizeInput(p.ToolInput)
 	t := &agenthook.Tool{
@@ -218,8 +223,9 @@ func makeTool(p *in) *agenthook.Tool {
 	switch t.Kind {
 	case agenthook.ToolShell:
 		t.Command = cmdStr
-		if patch, ok := heredocPatch(argv, cmdStr); ok {
-			t.Files, _ = ParsePatch(patch) // a malformed patch leaves no files
+		for _, patch := range heredocPatches(argv, cmdStr) {
+			ops, _ := ParsePatch(patch) // what parsed is kept, a malformed rest is dropped
+			t.Files = append(t.Files, ops...)
 		}
 	case agenthook.ToolFileEdit:
 		if strings.ToLower(p.ToolName) == "apply_patch" {
@@ -229,22 +235,30 @@ func makeTool(p *in) *agenthook.Tool {
 			} else if f.Patch != "" {
 				patch = f.Patch
 			}
-			t.Files, _ = ParsePatch(patch)
+			t.Files, _ = ParsePatch(patch) // partial ops are kept on a parse error
 		}
 	}
 	return t
 }
 
-// heredocPatch finds the patch in an apply_patch shell call: argv
-// ["apply_patch", "<patch>"], or a script `apply_patch <<'EOF' … EOF`.
-func heredocPatch(argv []string, script string) (string, bool) {
+// heredocPatches finds the patches in an apply_patch shell call: argv
+// ["apply_patch", "<patch>"], or every `apply_patch <<'EOF' … EOF` in the
+// script (apply_patch must be the command word before the <<). An unterminated
+// heredoc yields its text without the End Patch marker a complete one has, so
+// the parser stops where it ran out.
+func heredocPatches(argv []string, script string) []string {
 	if len(argv) == 2 && path.Base(argv[0]) == "apply_patch" {
-		return argv[1], true
+		return []string{argv[1]}
 	}
+	var out []string
 	lines := strings.Split(script, "\n")
-	for i, l := range lines {
-		_, rest, ok := strings.Cut(l, "<<")
-		if !ok || !strings.Contains(l, "apply_patch") {
+	for i := 0; i < len(lines); i++ {
+		before, rest, ok := strings.Cut(lines[i], "<<")
+		if !ok {
+			continue
+		}
+		words := strings.Fields(before)
+		if len(words) == 0 || path.Base(words[len(words)-1]) != "apply_patch" {
 			continue
 		}
 		delim := strings.Trim(strings.TrimPrefix(strings.TrimSpace(rest), "-"), `'" `)
@@ -255,15 +269,15 @@ func heredocPatch(argv []string, script string) (string, bool) {
 			continue
 		}
 		var body []string
-		for _, bl := range lines[i+1:] {
-			if strings.TrimSpace(bl) == delim {
+		for i++; i < len(lines); i++ {
+			if strings.TrimSpace(lines[i]) == delim {
 				break
 			}
-			body = append(body, bl)
+			body = append(body, lines[i])
 		}
-		return strings.Join(body, "\n"), true
+		out = append(out, strings.Join(body, "\n"))
 	}
-	return "", false
+	return out
 }
 
 // normalizeInput guarantees a JSON object: empty or null becomes {}, a
@@ -291,6 +305,9 @@ func normalizeInput(in json.RawMessage) json.RawMessage {
 func (adapter) Encode(ev *agenthook.Event, r agenthook.Response) ([]byte, error) {
 	if r.Permission == agenthook.PermissionAsk {
 		r.Permission = agenthook.PermissionDeny
+		if r.Reason == "" {
+			r.Reason = "denied (Codex cannot ask)"
+		}
 	}
 	out := map[string]any{}
 	hso := map[string]any{}

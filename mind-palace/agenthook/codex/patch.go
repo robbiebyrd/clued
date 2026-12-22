@@ -13,6 +13,7 @@ import (
 // unvalidated. Add gives op write with New = the added lines, each ended by a
 // newline; Update gives op edit with Hunks; Delete gives op delete; a
 // `*** Move to:` under an update gives op move (From the old path, Path the new).
+// On a parse error it returns the operations read so far with the error.
 // A context line between two changes splits the hunk in two, the context
 // ending the first and starting the second.
 func ParsePatch(patch string) ([]agenthook.FileOp, error) {
@@ -47,42 +48,50 @@ func ParsePatch(patch string) ([]agenthook.FileOp, error) {
 		ops = append(ops, *cur)
 		cur, added = nil, nil
 	}
-	for _, l := range lines[i+1:] {
+	fail := func(err error) ([]agenthook.FileOp, error) {
+		flushFile()
+		return ops, err
+	}
+	for _, raw := range lines[i+1:] {
+		l := raw
+		if t := strings.TrimSpace(raw); strings.HasPrefix(t, "*** ") {
+			l = t // Codex trims header lines
+		}
 		switch {
 		case strings.TrimSpace(l) == "*** End Patch":
 			flushFile()
 			return ops, nil
 		case strings.HasPrefix(l, "*** Add File: "):
 			flushFile()
-			cur = &agenthook.FileOp{Path: strings.TrimPrefix(l, "*** Add File: "), Op: agenthook.OpWrite}
+			cur = &agenthook.FileOp{Path: strings.TrimSpace(strings.TrimPrefix(l, "*** Add File: ")), Op: agenthook.OpWrite}
 		case strings.HasPrefix(l, "*** Update File: "):
 			flushFile()
-			cur = &agenthook.FileOp{Path: strings.TrimPrefix(l, "*** Update File: "), Op: agenthook.OpEdit}
+			cur = &agenthook.FileOp{Path: strings.TrimSpace(strings.TrimPrefix(l, "*** Update File: ")), Op: agenthook.OpEdit}
 		case strings.HasPrefix(l, "*** Delete File: "):
 			flushFile()
-			cur = &agenthook.FileOp{Path: strings.TrimPrefix(l, "*** Delete File: "), Op: agenthook.OpDelete}
+			cur = &agenthook.FileOp{Path: strings.TrimSpace(strings.TrimPrefix(l, "*** Delete File: ")), Op: agenthook.OpDelete}
 		case strings.HasPrefix(l, "*** Move to: "):
 			if cur == nil || cur.Op != agenthook.OpEdit {
-				return nil, errors.New("patch: *** Move to outside an update")
+				return fail(errors.New("patch: *** Move to outside an update"))
 			}
-			cur.From, cur.Path, cur.Op = cur.Path, strings.TrimPrefix(l, "*** Move to: "), agenthook.OpMove
+			cur.From, cur.Path, cur.Op = cur.Path, strings.TrimSpace(strings.TrimPrefix(l, "*** Move to: ")), agenthook.OpMove
 		case strings.HasPrefix(l, "*** End of File"):
 		case strings.HasPrefix(l, "@@"):
 			if cur == nil {
-				return nil, errors.New("patch: hunk outside a file")
+				return fail(errors.New("patch: hunk outside a file"))
 			}
 			flushHunk()
 		case l == "" && cur != nil && cur.Op != agenthook.OpWrite && h == nil:
 			// a blank line between sections
 		case cur == nil:
-			return nil, fmt.Errorf("patch: line outside a file: %q", l)
+			return fail(fmt.Errorf("patch: line outside a file: %q", l))
 		case cur.Op == agenthook.OpWrite:
 			if !strings.HasPrefix(l, "+") {
-				return nil, fmt.Errorf("patch: add line without +: %q", l)
+				return fail(fmt.Errorf("patch: add line without +: %q", l))
 			}
 			added = append(added, l[1:])
 		case cur.Op == agenthook.OpDelete:
-			return nil, fmt.Errorf("patch: content under a delete: %q", l)
+			return fail(fmt.Errorf("patch: content under a delete: %q", l))
 		default:
 			if h == nil {
 				h = &agenthook.Hunk{}
