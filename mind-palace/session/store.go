@@ -379,6 +379,14 @@ var ErrNoAccount = errors.New("account id is required")
 // runs on the server). Callers must not wire such a store to enrich.Loop.
 var ErrUnsupported = errors.New("operation not supported by this store")
 
+// ErrAgentEventsUnsupported is what FileEvents and BashEvents return (by
+// errors.Is) from a store that cannot answer typed agent-event rows, as the
+// remote adapter does against a server without the agentEvents capability.
+// Callers for which those rows are one part among others (the session
+// context's top commands, prime's SESSION and peers, the peer guard) leave
+// that part out on it; file_history and search_commands report it.
+var ErrAgentEventsUnsupported = errors.New("the server has no agent events")
+
 // HookEventFillField is the one hook event field HookEventsWithout and
 // SetHookEventFieldIfAbsent accept: the neutral projection of the event.
 const HookEventFillField = "agent_event"

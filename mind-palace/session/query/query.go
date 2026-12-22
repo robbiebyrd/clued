@@ -194,6 +194,10 @@ type Context struct {
 	// Telemetry sums the OpenTelemetry events Claude Code exported for the
 	// session (API requests, errors, tool calls); null when none arrived.
 	Telemetry *Telemetry `json:"telemetry"`
+	// Notes says, one line each, what the context leaves out and why: today
+	// the top commands, against a server without agent events. Absent when
+	// nothing is left out.
+	Notes []string `json:"notes,omitempty"`
 }
 
 // TurnStats sums the turn_duration records of a session: how many turns,
@@ -544,13 +548,22 @@ func stringPtr(d session.Doc, key string) *string {
 // SessionContext returns the session's metadata, its ten most recent distinct
 // Bash commands (from the last 100), the first 20 and last 20 transcript
 // lines (last_lines is empty unless the transcript has more than 20 lines)
-// and its five latest memory records.
+// and its five latest memory records. Against a store without agent events
+// (session.ErrAgentEventsUnsupported) the top commands are empty and Notes
+// says why; any other error fails the call.
 func (s *Service) SessionContext(ctx context.Context, sessionID string) (Context, error) {
 	stored, err := s.Store.GetSession(ctx, s.AccountID, sessionID)
 	if err != nil {
 		return Context{}, fmt.Errorf("session %s: %w", sessionID, err)
 	}
+	var notes []string
 	topCommands, err := s.topCommands(ctx, sessionID)
+	if errors.Is(err, session.ErrAgentEventsUnsupported) {
+		// Only the top commands need the server's typed rows: the rest of
+		// the context stands without them.
+		notes = append(notes, "top_commands left out: "+err.Error())
+		topCommands, err = []string{}, nil
+	}
 	if err != nil {
 		return Context{}, err
 	}
@@ -596,7 +609,7 @@ func (s *Service) SessionContext(ctx context.Context, sessionID string) (Context
 	summary := sessionSummary(stored)
 	addHotness(summary, s.now())
 	withAgent(summary)
-	c := Context{Session: summary, TopCommands: topCommands, FirstLines: first, LastLines: last, RecentMemory: recent, Turns: turns, Telemetry: telemetry}
+	c := Context{Session: summary, TopCommands: topCommands, FirstLines: first, LastLines: last, RecentMemory: recent, Turns: turns, Telemetry: telemetry, Notes: notes}
 	if len(usage.Groups) > 0 {
 		c.Usage = &usage.Groups[0]
 	}

@@ -1645,6 +1645,11 @@ func TestPeersRenders(t *testing.T) {
 	if got := render(fresh(ctxdata.Peers{Within: 30, SelfUnknown: true})); got != none {
 		t.Errorf("none, self unknown = %q", got)
 	}
+	// A store that cannot list peers (a server without agent events) says why.
+	const noted = "other agents: unavailable (peers need a newer server)\n"
+	if got := render(fresh(ctxdata.Peers{Within: 30, Items: []ctxdata.Peer{}, Note: "peers need a newer server"})); got != noted {
+		t.Errorf("noted = %q, want %q", got, noted)
+	}
 
 	if got := render(&ctxdata.Peers{Meta: ctxdata.Meta{State: ctxdata.Disabled, Sentinel: "store disabled"}}); got != "peers: store disabled\n" {
 		t.Errorf("disabled = %q", got)

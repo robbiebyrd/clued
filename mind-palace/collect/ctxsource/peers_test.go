@@ -92,6 +92,14 @@ func TestPeersSourceMarksAnUnknownCurrentSession(t *testing.T) {
 	}
 }
 
+func TestPeersSourceCarriesTheNoteOfAStoreThatCannotListPeers(t *testing.T) {
+	fp := &fakePeers{set: PeerSet{Items: []ctxdata.Peer{}, Note: "peers need a newer server"}}
+	p := collectOne(t, New(Deps{Root: t.TempDir(), Peers: fp}, Options{}), "peers").(*ctxdata.Peers)
+	if p.State != ctxdata.Fresh || p.Note != "peers need a newer server" || len(p.Items) != 0 {
+		t.Errorf("peers = %+v, want fresh, no items and the note", p)
+	}
+}
+
 func TestPeersSourceStoreFailureIsAnError(t *testing.T) {
 	s, _ := New(Deps{Root: t.TempDir(), Peers: &fakePeers{err: errors.New("boom")}}, Options{}).ByName("peers")
 	if v, err := s.Collect(context.Background()); err == nil {

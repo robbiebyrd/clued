@@ -4,12 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/session"
 )
 
 const peerOrigin = "git@github.com:o/r.git"
@@ -225,6 +229,36 @@ func TestPeerGuardFailedLookupFallsBackOnARecentSnapshot(t *testing.T) {
 	}
 	if snap := readSnapshot(t, f); !snap.TakenAt.Equal(peerNow.Add(-90 * time.Second)) {
 		t.Errorf("snapshot rewritten: %+v", snap)
+	}
+}
+
+// Against a server without agent events the guard warns nothing, not even
+// from a recent snapshot, logs why, and saves an empty snapshot so the
+// next edits within MaxAge do not ask the server again.
+func TestPeerGuardWithoutAgentEventsWarnsNothingAndLogs(t *testing.T) {
+	f := newPeerFixture(t)
+	writeSnapshot(t, f, PeerSnapshot{Origin: peerOrigin, TakenAt: peerNow.Add(-90 * time.Second),
+		Agents: []PeerAgent{{SessionID: "old-session", Files: []string{"pkg/a.go"}}}})
+	tooOld := fmt.Errorf("the clued server is too old; file history and peers needs a newer one: %w", session.ErrAgentEventsUnsupported)
+	f.guard.Lookup = func(context.Context, string) ([]PeerAgent, error) {
+		f.lookups.Add(1)
+		return nil, tooOld
+	}
+	var logged []string
+	f.guard.Log = func(m string) { logged = append(logged, m) }
+	target := filepath.Join(f.main, "pkg", "a.go")
+	if got := f.guard.CheckPeers(context.Background(), f.edit("", target)); got != "" {
+		t.Errorf("an older server: warning %q, want none", got)
+	}
+	if want := []string{"peer-guard: no peer warnings: " + tooOld.Error()}; !reflect.DeepEqual(logged, want) {
+		t.Errorf("logged %q, want %q", logged, want)
+	}
+	if snap := readSnapshot(t, f); !snap.TakenAt.Equal(peerNow) || len(snap.Agents) != 0 {
+		t.Errorf("snapshot = %+v, want an empty one taken now", snap)
+	}
+	f.now = peerNow.Add(10 * time.Second)
+	if got := f.guard.CheckPeers(context.Background(), f.edit("", target)); got != "" || f.lookups.Load() != 1 {
+		t.Errorf("10 s later: warning %q, lookups %d; want none and no new lookup", got, f.lookups.Load())
 	}
 }
 

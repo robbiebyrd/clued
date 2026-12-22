@@ -684,3 +684,61 @@ func TestPeersReportsAConnectFailure(t *testing.T) {
 		t.Fatal("want the connect error")
 	}
 }
+
+// noAgentEvents stands for a store against a server without agent events:
+// FileEvents and BashEvents fail with session.ErrAgentEventsUnsupported.
+type noAgentEvents struct{ session.Store }
+
+var errTooOld = fmt.Errorf("the clued server is too old; this needs a newer one: %w", session.ErrAgentEventsUnsupported)
+
+func (noAgentEvents) FileEvents(context.Context, session.FileQuery) ([]session.FileRow, error) {
+	return nil, errTooOld
+}
+
+func (noAgentEvents) BashEvents(context.Context, session.CommandQuery) ([]session.CommandRow, error) {
+	return nil, errTooOld
+}
+
+func TestCurrentWithoutAgentEventsKeepsTheSnapshotWithANote(t *testing.T) {
+	ctx := context.Background()
+	src := New(connectTo(noAgentEvents{seedSessions(t)}), testAccount)
+	defer src.Close(ctx)
+	snap, err := src.Current(ctx, "/work/alpha")
+	if err != nil {
+		t.Fatalf("Current: %v, want the snapshot without commands", err)
+	}
+	if snap == nil || snap.SessionID != "a-new" || len(snap.TopCommands) != 0 || snap.CommandsNote != errTooOld.Error() {
+		t.Fatalf("snapshot = %+v, want a-new without commands and with the note", snap)
+	}
+}
+
+func TestPeersWithoutAgentEventsIsANoteNotAnError(t *testing.T) {
+	ctx := context.Background()
+	prev := Origin
+	Origin = func(context.Context, string) string { return "git@github.com:o/r.git" }
+	t.Cleanup(func() { Origin = prev })
+	st := memsession.New()
+	if err := st.UpsertSession(ctx, session.Session{SessionID: "me", AccountID: testAccount, ProjectPath: "/p/r", Cwd: "/p/r",
+		GitOrigin: "git@github.com:o/r.git", LastSeen: now()}); err != nil {
+		t.Fatal(err)
+	}
+	src := New(connectTo(noAgentEvents{st}), testAccount)
+	defer src.Close(ctx)
+	got, err := src.Peers(ctx, "/p/r", "me", 30*time.Minute)
+	if err != nil {
+		t.Fatalf("Peers: %v, want a note", err)
+	}
+	if got.Note != errTooOld.Error() || len(got.Items) != 0 || got.Items == nil || got.Self != "me" {
+		t.Fatalf("peers = %+v, want no items and the note", got)
+	}
+	// Any other error still fails.
+	if _, err := New(connectTo(failingFiles{st}), testAccount).Peers(ctx, "/p/r", "me", 30*time.Minute); err == nil {
+		t.Fatal("Peers swallowed another error")
+	}
+}
+
+type failingFiles struct{ session.Store }
+
+func (failingFiles) FileEvents(context.Context, session.FileQuery) ([]session.FileRow, error) {
+	return nil, errors.New("boom")
+}

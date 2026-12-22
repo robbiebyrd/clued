@@ -55,6 +55,7 @@ func (a *App) listenPeerGuard(ctx context.Context, ev *agenthook.Event) (agentho
 		Hostname: host,
 		Budget:   peerGuardBudget(cfg),
 		Window:   ctxsource.PeersWithin,
+		Log:      func(m string) { a.hookLogf("%s", m) },
 	}
 	return agenthook.Response{Context: guard.CheckPeers(ctx, call)}, nil
 }

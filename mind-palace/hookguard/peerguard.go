@@ -15,6 +15,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxsource"
 	"github.com/robbiebyrd/clued/mind-palace/pathmatch"
+	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
 )
 
@@ -103,6 +104,9 @@ type PeerGuard struct {
 	// Home is shown as "~" in the paths of the warning; Hostname is this
 	// machine's, so only a peer on another host names its host.
 	Home, Hostname string
+	// Log gets one line when the guard stays silent for a reason worth
+	// recording (a server without agent events); nil discards.
+	Log func(string)
 	// Budget, MaxAge, StaleMax, Every and Window default to
 	// PeerGuardBudget, PeerSnapshotMaxAge, PeerSnapshotStaleMax,
 	// PeerWarnEvery and PeerWindow when zero.
@@ -113,9 +117,11 @@ type PeerGuard struct {
 // edited the files a call is about to change, or "": for no path, a path
 // outside a git worktree or a worktree without an origin, no matching
 // peer, a warning already given to this agent for the file within Every,
-// or a lookup that fails or takes longer than Budget while the snapshot
-// is missing or older than StaleMax. A call with several paths gets one
-// warning per file with a peer, joined by a blank line. The editing agent
+// a lookup that fails or takes longer than Budget while the snapshot is
+// missing or older than StaleMax, or a store whose server has no agent
+// events (session.ErrAgentEventsUnsupported, logged to Log). A call with
+// several paths gets one warning per file with a peer, joined by a blank
+// line. The editing agent
 // itself (same session and agent id; a main thread has none) is never its
 // own peer; another subagent of the same session, or its main thread, is.
 // What peers recorded reaches the warning only through ctxsource.SafeField:
@@ -252,16 +258,31 @@ func (g *PeerGuard) agents(ctx context.Context, origin, slug string, now time.Ti
 		return fallback()
 	case r = <-done:
 	}
+	if errors.Is(r.err, session.ErrAgentEventsUnsupported) {
+		// An older server cannot list peers: warn nothing, not even from a
+		// recent snapshot, and save an empty one so the edits of the next
+		// MaxAge do not ask it again.
+		if g.Log != nil {
+			g.Log("peer-guard: no peer warnings: " + r.err.Error())
+		}
+		g.save(slug, PeerSnapshot{Origin: origin, TakenAt: now, Agents: []PeerAgent{}})
+		return nil, false
+	}
 	if r.err != nil || ctx.Err() != nil {
 		return fallback()
 	}
 	if r.agents == nil {
 		r.agents = []PeerAgent{}
 	}
-	if b, err := json.Marshal(PeerSnapshot{Origin: origin, TakenAt: now, Agents: r.agents}); err == nil {
+	g.save(slug, PeerSnapshot{Origin: origin, TakenAt: now, Agents: r.agents})
+	return r.agents, true
+}
+
+// save writes the snapshot of slug; a failure leaves the old one.
+func (g *PeerGuard) save(slug string, snap PeerSnapshot) {
+	if b, err := json.Marshal(snap); err == nil {
 		_ = writePrivate(g.Dir, slug+".json", b)
 	}
-	return r.agents, true
 }
 
 // peerMatch is one other agent that edited the target.

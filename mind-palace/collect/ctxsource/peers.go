@@ -36,7 +36,7 @@ func peersSource(d Deps, o Options) Source {
 			if err != nil {
 				return nil, err
 			}
-			out := &ctxdata.Peers{Items: []ctxdata.Peer{}, Within: int(PeersWithin / time.Minute), SelfUnknown: set.Self == ""}
+			out := &ctxdata.Peers{Items: []ctxdata.Peer{}, Within: int(PeersWithin / time.Minute), SelfUnknown: set.Self == "", Note: set.Note}
 			if len(set.Items) == 0 {
 				return fresh(out), nil
 			}

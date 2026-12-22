@@ -34,9 +34,12 @@ func SessionBody(snap *ctxdata.SessionSnapshot) string {
 	if !snap.LastSeen.IsZero() {
 		lines = append(lines, "last seen: "+snap.LastSeen.UTC().Format(time.RFC3339))
 	}
-	if len(snap.TopCommands) == 0 {
+	switch {
+	case len(snap.TopCommands) == 0 && snap.CommandsNote != "":
+		lines = append(lines, "commands: unavailable ("+snap.CommandsNote+")")
+	case len(snap.TopCommands) == 0:
 		lines = append(lines, "commands: "+collect.None)
-	} else {
+	default:
 		lines = append(lines, "commands:")
 		for _, cmd := range snap.TopCommands {
 			lines = append(lines, "  "+cmd)

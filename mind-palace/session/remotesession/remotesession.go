@@ -81,6 +81,10 @@ func (e *ErrServerTooOld) Error() string {
 	return fmt.Sprintf("the clued server at %s runs %s; %s needs a server from release %s or later — upgrade the server", e.URL, v, e.Feature, e.ClientVersion)
 }
 
+// Is makes errors.Is(err, session.ErrAgentEventsUnsupported) true, so
+// callers outside this package recognise an older server.
+func (e *ErrServerTooOld) Is(target error) bool { return target == session.ErrAgentEventsUnsupported }
+
 // Store is the remote adapter; build it with New.
 type Store struct {
 	c *remote.Client

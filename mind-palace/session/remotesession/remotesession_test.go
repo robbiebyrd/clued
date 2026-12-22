@@ -21,6 +21,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/server/sessionapi"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
+	"github.com/robbiebyrd/clued/mind-palace/session/query"
 	"github.com/robbiebyrd/clued/mind-palace/session/remotesession"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessiontest"
 )
@@ -974,9 +975,15 @@ func TestFileAndBashEventsAgainstAServerWithoutAgentEventsAreErrServerTooOld(t *
 			if err.Error() != want {
 				t.Errorf("FileEvents error = %q, want %q", err, want)
 			}
+			if !errors.Is(err, session.ErrAgentEventsUnsupported) {
+				t.Errorf("FileEvents err %v is not session.ErrAgentEventsUnsupported", err)
+			}
 			_, err = st.BashEvents(ctx, session.CommandQuery{AccountID: "acc"})
 			if !errors.As(err, &tooOld) || tooOld.Feature != "command search" {
 				t.Fatalf("BashEvents err = %v, want ErrServerTooOld for command search", err)
+			}
+			if !errors.Is(err, session.ErrAgentEventsUnsupported) {
+				t.Errorf("BashEvents err %v is not session.ErrAgentEventsUnsupported", err)
 			}
 		})
 	}
@@ -1018,5 +1025,47 @@ func TestCapabilitiesAreAskedOnceAndATransportFailureIsRetried(t *testing.T) {
 	}
 	if caps != 2 {
 		t.Errorf("/capabilities requested %d times, want 2 (one failure, one answer)", caps)
+	}
+}
+
+// TestAgainstAServerWithoutAgentEventsTheSessionContextDegrades runs the
+// query service over the adapter against a server whose capabilities carry
+// no agentEvents (every other route is the real handler): the session
+// context comes back without its top commands and with a note saying why,
+// while command search still fails with ErrServerTooOld.
+func TestAgainstAServerWithoutAgentEventsTheSessionContextDegrades(t *testing.T) {
+	backing := memsession.New()
+	h := auth.Middleware(stubSource{})(sessionapi.Handler(backing, sessionapi.Options{Account: accountFromContext}))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/session/capabilities" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"agent":true,"version":"1.2.3"}}`))
+			return
+		}
+		h.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	if err := backing.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "acc", ProjectPath: "/p", LastSeen: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := remote.New(session.Config{ServerURL: srv.URL, ServerToken: tokenPrefix + "acc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &query.Service{Store: remotesession.New(c), AccountID: "acc"}
+	got, err := svc.SessionContext(ctx, "s1")
+	if err != nil {
+		t.Fatalf("SessionContext: %v, want the context without top commands", err)
+	}
+	want := "top_commands left out: the clued server at " + srv.URL + " runs 1.2.3; command search needs a server from release " + remote.Version + " or later — upgrade the server"
+	if len(got.TopCommands) != 0 || len(got.Notes) != 1 || got.Notes[0] != want {
+		t.Errorf("top_commands %v, notes %q; want none and %q", got.TopCommands, got.Notes, want)
+	}
+	var tooOld *remotesession.ErrServerTooOld
+	if _, err := svc.SearchCommands(ctx, query.SearchCommandsArgs{Pattern: "x"}); !errors.As(err, &tooOld) {
+		t.Errorf("SearchCommands err = %v, want ErrServerTooOld", err)
+	}
+	if _, err := svc.FileHistory(ctx, query.FileHistoryArgs{Path: "x"}); !errors.As(err, &tooOld) {
+		t.Errorf("FileHistory err = %v, want ErrServerTooOld", err)
 	}
 }

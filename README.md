@@ -546,7 +546,15 @@ What runs on the client:
 | Enrichers | In the daemon, from `enabledEnrichers`/`disabledEnrichers` | On the server, from the server's config |
 
 The session MCP tools (`find_sessions`, `restore_session`, …) and `mind-palace
-session …` work the same in both modes. `mind-palace session whoami` is the
+session …` work the same in both modes, against a server from this client's
+release or later. An older server, whose `/capabilities` has no
+`agentEvents`, cannot answer the typed file and shell-command rows: there
+`file_history` and `search_commands` fail with an error that asks to upgrade
+the server, while what uses them only in part goes on without them, with a
+note saying why: `get_session_context` (no `top_commands`, a `notes` line),
+the prime report's SESSION (`commands: unavailable (…)`), the `peers`
+template (`other agents: unavailable (…)`) and the peer guard (no warning,
+a line in `hook.log`). `mind-palace session whoami` is the
 connectivity probe: it prints the token's name, account and projects, exits
 2 when no server is configured and 10 when the server is unreachable or
 rejects the token.

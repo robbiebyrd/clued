@@ -10,6 +10,7 @@ package sessionsource
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"sort"
 	"strings"
@@ -56,7 +57,8 @@ func New(connect func(ctx context.Context) (session.Store, error), accountID str
 
 // Current returns the most recent session whose project path or working
 // directory is exactly cwd, or nil, nil when none was captured. An empty cwd
-// yields nil, nil without touching the store.
+// yields nil, nil without touching the store. Against a server without
+// agent events the snapshot has no commands and CommandsNote says why.
 func (s *Source) Current(ctx context.Context, cwd string) (*prime.SessionSnapshot, error) {
 	if cwd == "" {
 		return nil, nil
@@ -84,6 +86,11 @@ func (s *Source) Current(ctx context.Context, cwd string) (*prime.SessionSnapsho
 	// round trips after the find, where SessionContext makes about ten,
 	// too many for the prime budget over a clued server.
 	top, err := svc.TopCommands(ctx, id)
+	note := ""
+	if errors.Is(err, session.ErrAgentEventsUnsupported) {
+		// The snapshot stands without its commands; the note says why.
+		top, note, err = []string{}, err.Error(), nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -92,13 +99,14 @@ func (s *Source) Current(ctx context.Context, cwd string) (*prime.SessionSnapsho
 	liveState, _ := found.String("live_state")
 	hotness, _ := found.String("hotness")
 	return &prime.SessionSnapshot{
-		SessionID:   id,
-		Model:       model,
-		LiveState:   liveState,
-		Hotness:     hotness,
-		StartedAt:   timeOf(found, "started_at"),
-		LastSeen:    timeOf(found, "last_seen"),
-		TopCommands: top,
+		SessionID:    id,
+		Model:        model,
+		LiveState:    liveState,
+		Hotness:      hotness,
+		StartedAt:    timeOf(found, "started_at"),
+		LastSeen:     timeOf(found, "last_seen"),
+		TopCommands:  top,
+		CommandsNote: note,
 	}, nil
 }
 
@@ -144,7 +152,8 @@ func (s *Source) Budget(ctx context.Context, cwd, sessionID string) (ctxdata.Bud
 // or working directory is exactly cwd, as Budget does; with neither,
 // PeerSet.Self is "" and every live agent is listed. A cwd with no origin
 // yields none without touching the store: without the origin nothing ties
-// another worktree's sessions to this repository.
+// another worktree's sessions to this repository. Against a server without
+// agent events it yields none with PeerSet.Note saying why, not an error.
 func (s *Source) Peers(ctx context.Context, cwd, self string, within time.Duration) (prime.PeerSet, error) {
 	out := prime.PeerSet{Self: self, Items: []ctxdata.Peer{}, SelfFiles: []string{}}
 	if cwd == "" {
@@ -169,6 +178,11 @@ func (s *Source) Peers(ctx context.Context, cwd, self string, within time.Durati
 		}
 	}
 	r, err := svc.Peers(ctx, query.PeersArgs{GitOrigin: origin, Self: out.Self, Within: within})
+	if errors.Is(err, session.ErrAgentEventsUnsupported) {
+		// The store cannot list peers: no items, and the note says why.
+		out.Note = err.Error()
+		return out, nil
+	}
 	if err != nil {
 		return prime.PeerSet{}, err
 	}
