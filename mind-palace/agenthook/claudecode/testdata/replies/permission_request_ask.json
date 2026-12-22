@@ -1,0 +1,14 @@
+{
+  "payload": "permission_request",
+  "response": {
+    "Permission": 2,
+    "Reason": "r",
+    "Context": "",
+    "KeepGoing": false,
+    "KeepGoingReason": "",
+    "Halt": false,
+    "HaltReason": "",
+    "UserMessage": ""
+  },
+  "want": ""
+}

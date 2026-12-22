@@ -24,7 +24,7 @@ func (a *App) sessionCodeSyncCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "code-sync [--full] [--dry-run] [--path DIR]",
 		Short: "Sync a worktree's source files to the clued server's code store now, with no time or size budget",
-		Long: `Runs the code sync the hook relay runs on file-changing events, for the
+		Long: `Runs the code sync the hook run --background runs on file-changing events, for the
 worktree containing --path (the working directory by default), without the
 relay's 3 s and 8 MiB budget: the way to do a first import of a large
 repository or to repair a worktree in one go. Without --full it sends what

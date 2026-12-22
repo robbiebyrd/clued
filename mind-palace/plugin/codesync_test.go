@@ -27,7 +27,7 @@ import (
 )
 
 // The code sync tests run the real event-relay hook, which hands each
-// event to `mind-palace hook relay`, against a clued server with a session
+// event to `mind-palace hook run --background`, against a clued server with a session
 // store and a code store, and read what reached the code store.
 
 const codeSession = "s-code"
@@ -264,8 +264,8 @@ func wantTree(t *testing.T, step string, tree map[string]code.Entry, want map[st
 
 func noRelayLog(t *testing.T, home string) {
 	t.Helper()
-	if log, err := os.ReadFile(dataPath(home, "relay.log")); err == nil {
-		t.Fatalf("relay.log reports a failure:\n%s", log)
+	if log, err := os.ReadFile(dataPath(home, "hook.log")); err == nil {
+		t.Fatalf("hook.log reports a failure:\n%s", log)
 	}
 }
 

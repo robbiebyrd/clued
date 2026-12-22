@@ -1,0 +1,48 @@
+{
+  "Agent": "claude-code",
+  "Variant": "",
+  "Kind": "permission.request",
+  "NativeName": "PermissionRequest",
+  "Time": "2026-01-02T03:04:05Z",
+  "Session": {
+    "ID": "sess-claude-1",
+    "TurnID": "",
+    "CWD": "/work/repo",
+    "TranscriptPath": "/tmp/claude/transcript.jsonl",
+    "Model": "",
+    "PermissionMode": "default",
+    "Source": "",
+    "Reason": ""
+  },
+  "Subagent": null,
+  "Tool": {
+    "CallID": "toolu_04",
+    "Name": "Write",
+    "Kind": "file.write",
+    "MCP": null,
+    "Input": {
+      "file_path": "/work/repo/main.go",
+      "content": "package main"
+    },
+    "Files": [
+      {
+        "Path": "/work/repo/main.go",
+        "Op": "write",
+        "From": "",
+        "Old": "",
+        "New": "package main",
+        "Hunks": null
+      }
+    ],
+    "Command": "",
+    "Output": null,
+    "Error": ""
+  },
+  "Prompt": "",
+  "LastMessage": "",
+  "Notification": null,
+  "CompactTrigger": "",
+  "Usage": null,
+  "StopActive": false,
+  "Raw": null
+}

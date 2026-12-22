@@ -223,3 +223,110 @@ func TestCheckDCO(t *testing.T) {
 		t.Errorf("got %+v, want both unsigned commits named", r)
 	}
 }
+
+// TestCopiedCodeAttribution checks the code adapted from agenthooks (MIT):
+// each adapter folder holds the complete upstream licence and an UPSTREAM.md;
+// every non-test Go file starts with the attribution header unless
+// UPSTREAM.md lists it under "Original files"; both NOTICE files are
+// byte-identical and name agenthooks.
+func TestCopiedCodeAttribution(t *testing.T) {
+	root := repoRoot(t)
+	const header = "// Adapted from github.com/speakeasy-api/agenthooks v0.7.7 ("
+	const tail = "), Copyright (c) 2026 Speakeasy, MIT licence; see LICENSE.agenthooks."
+	mitParts := []string{
+		"MIT License",
+		"Copyright (c) 2026 Speakeasy",
+		"Permission is hereby granted, free of charge, to any person obtaining a copy",
+		"of this software and associated documentation files (the \"Software\"), to deal",
+		"The above copyright notice and this permission notice shall be included in all",
+		"THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR",
+		"IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,",
+		"SOFTWARE.",
+	}
+	headerChecked := 0
+	var licence []byte
+	for _, f := range []string{"", "claudecode", "codex"} {
+		dir := filepath.Join(root, "mind-palace", "agenthook", f)
+		if _, err := os.Stat(dir); err != nil {
+			t.Fatalf("%s: %v", dir, err)
+		}
+		lic, err := os.ReadFile(filepath.Join(dir, "LICENSE.agenthooks"))
+		if err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+		for _, part := range mitParts {
+			if !strings.Contains(string(lic), part) {
+				t.Errorf("%s/LICENSE.agenthooks lacks %q", f, part)
+			}
+		}
+		if licence != nil && !bytes.Equal(licence, lic) {
+			t.Errorf("%s/LICENSE.agenthooks differs from the other folder's", f)
+		}
+		licence = lic
+		upB, err := os.ReadFile(filepath.Join(dir, "UPSTREAM.md"))
+		if err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+		up := string(upB)
+		original := ""
+		if _, after, ok := strings.Cut(up, "## Original files"); ok {
+			original = after
+		}
+		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range files {
+			base := filepath.Base(p)
+			if strings.HasSuffix(base, "_test.go") {
+				continue
+			}
+			b, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			first, _, _ := strings.Cut(string(b), "\n")
+			if strings.HasPrefix(first, header) && strings.HasSuffix(first, tail) {
+				headerChecked++
+				continue
+			}
+			if !strings.Contains(original, "`"+base+"`") {
+				t.Errorf("%s/%s lacks the attribution header and is not under \"Original files\" in UPSTREAM.md; first line: %q", f, base, first)
+			}
+		}
+	}
+	// Clued's own packages under agenthook/: header, or listed by path under
+	// "Original files" in agenthook/UPSTREAM.md.
+	upTop, err := os.ReadFile(filepath.Join(root, "mind-palace", "agenthook", "UPSTREAM.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, origTop, _ := strings.Cut(string(upTop), "## Original files")
+	for _, sub := range []string{"adapters", "agenthooktest"} {
+		files, _ := filepath.Glob(filepath.Join(root, "mind-palace", "agenthook", sub, "*.go"))
+		if len(files) == 0 {
+			t.Errorf("no Go files under agenthook/%s", sub)
+		}
+		for _, p := range files {
+			base := filepath.Base(p)
+			if strings.HasSuffix(base, "_test.go") {
+				continue
+			}
+			b, _ := os.ReadFile(p)
+			first, _, _ := strings.Cut(string(b), "\n")
+			if strings.HasPrefix(first, header) && strings.HasSuffix(first, tail) {
+				continue
+			}
+			if !strings.Contains(origTop, "`"+sub+"/"+base+"`") {
+				t.Errorf("agenthook/%s/%s lacks the header and is not under \"Original files\" in agenthook/UPSTREAM.md", sub, base)
+			}
+		}
+	}
+	if headerChecked == 0 {
+		t.Fatal("no file was checked for the attribution header")
+	}
+	n := readPair(t, "NOTICE") // fails unless byte-identical
+	if !strings.Contains(string(n), "agenthooks v0.7.7") || !strings.Contains(string(n), "Speakeasy") {
+		t.Errorf("NOTICE does not name agenthooks:\n%s", n)
+	}
+}

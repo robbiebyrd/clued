@@ -154,7 +154,7 @@ report() {
   reply="$(jq -r '.result // empty' "$out" 2>/dev/null)"
   # The debug log has one "Hooks: SessionStart:<source> [<command>]
   # [(plugin clued@clued)] finished with status N" line per hook run.
-  ran="$(grep -cE "SessionStart:${source} \[[^]]* hook prime\].* finished with status" "${WORK}/${name}.debug" 2>/dev/null)"
+  ran="$(grep -cE "SessionStart:${source} \[[^]]* hook run --agent claude-code\].* finished with status" "${WORK}/${name}.debug" 2>/dev/null)"
   seen=no
   grep -q '^clued prime report for' <<<"$reply" && seen=yes
   copies="$(grep -c "^clued prime report for .* (session ${source})" <<<"$reply")"

@@ -228,8 +228,7 @@ every operation stays available through the CLI, HTTP and `--tools full`.
 
 ```bash
 mind-palace review                          # plans whose stories are all complete, stories whose steps and criteria are all done, still open
-mind-palace hook stop-guard                 # Stop hook: reads the hook JSON on stdin, prints a block decision on violations
-mind-palace hook status-review --every 30m  # SessionStart/UserPromptSubmit hook: asks about the review's findings
+mind-palace hook run --agent claude-code    # every synchronous hook: reads the hook JSON on stdin, runs the listeners of the event (write guard, peer guard, stop guard, status review, prime), prints the agent's reply
 ```
 
 `review` reports documents whose work is finished while their status is still
@@ -375,7 +374,7 @@ mind-palace session backfill
 mind-palace session daemon [--addr host:port]   # capture (POST /event, /publish) on <config dir>/daemon.sock; OTLP and live events on 127.0.0.1:8085
 mind-palace session mcp                         # session tools only, over stdio
 mind-palace session whoami                      # remote mode: the token's name, account and projects
-mind-palace hook relay                          # remote mode, run by the hooks: store one event, push the transcript delta, sync the code (codeSync)
+mind-palace hook run --agent claude-code --background   # run by the async hooks: capture one event (local: the daemon; remote: the server, the transcript delta, the code sync) and warm the context cache
 mind-palace session code-sync [--full] [--dry-run] [--path DIR]   # remote mode: sync a worktree's code now, no budget
 mind-palace session code-sync status [--path DIR]                 # the local code sync state per worktree
 mind-palace server run [--addr] [--tls-cert --tls-key | --behind-proxy] [--code-store mongo|memory|off] [--graph redis://…|memory]   # the clued server
@@ -389,8 +388,8 @@ mind-palace server trust [--remove] [--dry-run]                          # trust
 `CLUED_SERVER_URL`, `CLUED_SERVER_TOKEN`; optional `serverCaFile`,
 `serverInsecure`), the client keeps no MongoDB and runs no daemon: the
 session store is `session/remotesession` over a clued server, each hook runs
-`hook relay` (`session/ingest` plus `session/catchup`, state under
-`<config dir>/catchup/`, failures in `relay.log`) and, with `codeSync` on,
+`hook run --background` (`session/ingest` plus `session/catchup`, state under
+`<config dir>/catchup/`, failures in `hook.log`) and, with `codeSync` on,
 `session/codesync` (state under `<config dir>/codesync/`), and the plan and story
 services opened through `clientcfg` add the server as the `clued-server`
 store (secondary, or primary for a project a clued cloud workspace shares,
@@ -514,7 +513,7 @@ the tools use, the port has hourly aggregates for analytics
 | `session/sessiontest` | The conformance suite every `session.Store` passes |
 | `session/mongosession` | The MongoDB `session.Store`: collections, indexes and the `session_full` view |
 | `session/memsession` | The in-memory `session.Store`, mirroring the MongoDB adapter's semantics (unique keys, projections, orderings, the `session_full` join); backs the use-case tests |
-| `session/daemon` | The long-running local ingest process the hook relay posts to: stores hook events, tails transcripts and artifacts, replays the WAL, runs the enrichment loop |
+| `session/daemon` | The long-running local ingest process the hooks post to: stores hook events, tails transcripts and artifacts, replays the WAL, runs the enrichment loop |
 | `session/tail` | Polling line tailer, directory change watcher and the session artifact watchers built on them (polling only: fsnotify misses new files on macOS) |
 | `session/wal` | The write-ahead log that holds session documents until a store accepts them |
 | `session/backfill` | Loads existing transcripts from Claude Code's projects directory into a session store |
@@ -539,8 +538,8 @@ the tools use, the port has hourly aggregates for analytics
 | `session/render` | A session as Markdown or a self-contained HTML page (header, turns, tool calls summarised, results folded, errors marked) |
 | `session/export` | `session export` / `export_session` (Markdown, HTML, JSONL, zip; redacted by default) and `session import` |
 | `session/redact` | Capture-time redaction (`redactAtCapture`, `redactPatterns`), exclusion (`excludePaths`) and metadata-only capture (`captureContent: false`, `session.WithoutContent`) as a `session.Store` decorator every client store is wrapped in, so no write path stores a secret |
-| `session/ingest` | Hook-event bookkeeping shared by the daemon and `hook relay`: session tracking, stamping, store write, WAL fallback |
-| `session/codesync` | Code sync, run by `hook relay` and `session code-sync`: resolves the worktree (id, ref, HEAD, upstream, default branch, project), enumerates with git, filters through `codefilter`, redacts and hashes changed files, uploads missing blobs and commits the change through `code/remotecode` within a budget, with state and lock files per worktree under `<config dir>/codesync/` and 24-hour back-offs on refusals |
+| `session/ingest` | Hook-event bookkeeping shared by the daemon and `hook run --background`: session tracking, stamping, store write, WAL fallback |
+| `session/codesync` | Code sync, run by `hook run --background` and `session code-sync`: resolves the worktree (id, ref, HEAD, upstream, default branch, project), enumerates with git, filters through `codefilter`, redacts and hashes changed files, uploads missing blobs and commits the change through `code/remotecode` within a budget, with state and lock files per worktree under `<config dir>/codesync/` and 24-hour back-offs on refusals |
 | `session/catchup` | One-shot replacement for the tailers: pushes a session's transcript delta and changed artifact files, with state and lock files per session |
 | `session/embed/voyage` | The Voyage AI `session.Embedder` (int8 output at the configured dimension, plain `net/http`; no error carries the key) for the `embedding` enricher and `search_semantic` |
 | `session/remotesession` | `session.Store` over a clued server (one HTTP call per port method to `server/sessionapi`); the query service, restore, backfill and the MCP tools run unchanged on it |
@@ -559,7 +558,8 @@ the tools use, the port has hourly aggregates for analytics
 | `collect/sources/docsource` | `prime.DocSource` over the plan and story services, opened for one project root as the CLI opens them |
 | `collect/sources/sessionsource` | `prime.SessionSource` and `prime.MemorySource` over the session store: a directory's latest session, its recent distinct Bash commands, and the project's memory bundle |
 | `collect/snapshot` | Stores a collected report as a synthetic `ContextCollected` hook event beside its session (posted to the daemon in local mode, inserted through the store in remote mode) |
-| `hookguard` | Rules behind the Claude Code hooks the binary serves: the Stop guard (blocks stopping when the last message dodges a failure, defers work or asks whether to continue) the write guard (denies writes to plans and stories behind mind-palace's back, naming the tool to use instead) and the peer guard (warns before an edit to a file another live agent of the repository edited in the last 30 minutes, from a 20-second snapshot of the session store's peers under `<config dir>/peers/`, within 400 ms (800 ms in remote mode) or from a snapshot at most 2 minutes old, once per 10 minutes per agent and file, peer-recorded fields escaped by `ctxsource.SafeField`) |
+| `agenthook` | The agent-neutral hook library behind `mind-palace hook run --agent <claude-code\|codex>`: neutral events and responses, the listener registry and dispatcher (priorities, timeouts, a 10 000-character context budget, contained failures, detached background run), the `claudecode` and `codex` adapters, `adapters` (lookup by name), `agentstore` (the `session.Store` decorator that projects hook events into `agent_event`), `register` (the generated `hooks/hooks.json`, Codex install, check and uninstall with its trust table) and `agenthooktest` (the adapter conformance suite). Core copied from speakeasy-api/agenthooks v0.7.7 (MIT; `LICENSE.agenthooks`, `UPSTREAM.md`) |
+| `hookguard` | Rules behind the hooks the binary serves (listeners of `hook run`): the Stop guard (blocks stopping when the last message dodges a failure, defers work or asks whether to continue) the write guard (denies writes to plans and stories behind mind-palace's back, naming the tool to use instead) and the peer guard (warns before an edit to a file another live agent of the repository edited in the last 30 minutes, from a 20-second snapshot of the session store's peers under `<config dir>/peers/`, within 400 ms (800 ms in remote mode) or from a snapshot at most 2 minutes old, once per 10 minutes per agent and file, peer-recorded fields escaped by `ctxsource.SafeField`) |
 | `pathmatch` | Whether two recorded paths name the same file in one repository (equal, or a path-segment suffix, without case): the matcher the `peers` context source and the peer guard share |
 | `plugin` | Tests for the Claude Code plugin glue (`scripts/clued`, the bash hooks, `hooks/hooks.json`, `scripts/verify-prime.sh`) in local and remote mode |
 | `cli` | The command line: every command prints JSON (`{"ok": true, "result": …}`) and errors to stderr with an exit code per error kind; also `serve`, `mcp`, `server …`, `session …` and the `hook …` subcommands |

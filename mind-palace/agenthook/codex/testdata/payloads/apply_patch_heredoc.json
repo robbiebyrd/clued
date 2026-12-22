@@ -1,0 +1,1 @@
+{"_fixture":"assumed","session_id":"sess-codex-1","turn_id":"turn-45","cwd":"/work/repo","hook_event_name":"PreToolUse","tool_name":"shell","tool_input":{"command":["bash","-lc","apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: x/y.go\n@@\n-a\n+b\n*** End Patch\nEOF"]},"tool_use_id":"call_12"}

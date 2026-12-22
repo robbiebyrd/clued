@@ -6,7 +6,7 @@ type: feat
 status: blocked
 priority: "3"
 created: "2026-12-21T14:50:46.420Z"
-updated: "2026-12-22T17:51:46.409Z"
+updated: "2026-12-22T19:21:12.282Z"
 tags:
   - codex
   - capture
@@ -24,6 +24,7 @@ links:
     - docs/plans/0032-z7t-impl-implement-clued-for-codex-and-other-agents.md
   plans:
     - ["0033-tlp", "included", ["4.3"]]
+    - ["0037-krm", "included"]
 progress:
   "1":
     status: pending
@@ -31,6 +32,7 @@ progress:
     status: pending
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
+  - 59c992dc-7e02-4959-a73e-087c3c15b1de
 ---
 
 # Codex hook payload translator and patch parser
@@ -57,3 +59,5 @@ Goldens per payload, shell to `Bash`, two-file patch to two `Edit` events, `Patc
 ## Work Log
 
 ### 2026-12-22T17:51:45.206Z - Blocked (2026-12-22): design 0036-how replaces this story's approach (Codex events become an adapter of the agent-neutral hook library, not a translation into Claude Code's shape). Plan 0037-krm (in progress) carries it; do not start it from plan 0033. 0037-krm step 6.2 relinks it.
+
+### 2026-12-22T19:21:12.282Z - Carried out by plan 1 of design 0036-how (0037-krm)

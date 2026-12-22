@@ -31,6 +31,9 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	// A hook run that detaches would start this test binary: tests that
+	// look at the detaching replace these two in turn.
+	detachSelf = func([]string, []byte) error { return nil }
 	os.Setenv("HOME", home)
 	os.Setenv("USERPROFILE", home)
 	code := m.Run()

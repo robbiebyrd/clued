@@ -22,7 +22,7 @@ import (
 
 // TestRemoteEndToEnd proves the whole remote loop in one process: the
 // clued server (`server run --store memory`) behind a token file, a client
-// configured through config.json alone, `hook relay` pushing an event and
+// configured through config.json alone, `hook run --background` pushing an event and
 // a transcript, the session MCP tools reading them back over the remote
 // adapter, `plan create` fanning out to the server, an outage with the
 // server stopped, `sync --from file --to clued-server` after the restart,
@@ -44,12 +44,12 @@ func TestRemoteEndToEnd(t *testing.T) {
 	configDir := filepath.Dir(configPath)
 	noMongo(t)
 
-	// 1. One PostToolUse through `hook relay`: the event is stored under
+	// 1. One PostToolUse through `hook run --background`: the event is stored under
 	// the token's account and the transcript is pushed line by line.
 	tp := transcript(t, projectsDir, "sid-e2e", `{"type":"user","n":1}`, `{"type":"assistant","n":2}`, `{"type":"assistant","n":3}`)
 	runRelay(t, configPath, hookEvent("PostToolUse", "sid-e2e", tp))
-	if _, err := os.Stat(filepath.Join(configDir, "relay.log")); err == nil {
-		t.Errorf("relay.log written although the relay succeeded:\n%s", strings.Join(fileLines(t, filepath.Join(configDir, "relay.log")), "\n"))
+	if _, err := os.Stat(filepath.Join(configDir, "hook.log")); err == nil {
+		t.Errorf("hook.log written although the relay succeeded:\n%s", strings.Join(fileLines(t, filepath.Join(configDir, "hook.log")), "\n"))
 	}
 	if _, err := os.Stat(filepath.Join(configDir, "catchup", "sid-e2e.json")); err != nil {
 		t.Errorf("catch-up state not kept under %s/catchup: %v", configDir, err)

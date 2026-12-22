@@ -247,6 +247,11 @@ const StateChangedEventName = "SessionStateChanged"
 // its text; a store keeps one event per account and hash.
 const MemoryEventName = "MemorySaved"
 
+// CluedRecordNames are the hook_event_names of records clued writes itself
+// (not an agent's hook events); their agent_event is agent "clued", kind
+// "other". The last is collect/snapshot.EventName (a test keeps them equal).
+var CluedRecordNames = []string{LimitsEventName, ModelChangedEventName, StateChangedEventName, MemoryEventName, "ContextCollected"}
+
 // HookContentFields are the hook-event fields that carry what was said or
 // done in a session (the prompt, a tool's response, a notification's
 // message, the last assistant message, compaction instructions). Metadata-only
@@ -268,10 +273,11 @@ var SessionContentFields = []string{"title", "title_kind"}
 var HookContentEnrichments = []string{"privacy-redact-memory"}
 
 // WithoutContent returns a copy of the hook event without its content:
-// HookContentFields removed, tool_input reduced to its file_path (removed
-// when it has none), a MemorySaved record's memory.text emptied (its hash,
-// kind and ids stay) and HookContentEnrichments dropped. ev
-// itself is not changed; changed reports whether anything was removed.
+// HookContentFields removed, agent_event.tool.command (a shell call's
+// command) removed, tool_input reduced to its file_path (removed when it has
+// none), a MemorySaved record's memory.text emptied (its hash, kind and ids
+// stay) and HookContentEnrichments dropped. ev itself is not changed;
+// changed reports whether anything was removed.
 func WithoutContent(ev Doc) (out Doc, changed bool) {
 	out = make(Doc, len(ev))
 	for k, v := range ev {
@@ -294,6 +300,24 @@ func WithoutContent(ev Doc) (out Doc, changed bool) {
 		default:
 			delete(out, "tool_input")
 			changed = true
+		}
+	}
+	if ae := asDoc(out["agent_event"]); ae != nil {
+		if tool := asDoc(ae["tool"]); tool != nil {
+			if _, ok := tool["command"]; ok {
+				ae2 := make(Doc, len(ae))
+				for k, v := range ae {
+					ae2[k] = v
+				}
+				tool2 := make(Doc, len(tool))
+				for k, v := range tool {
+					tool2[k] = v
+				}
+				delete(tool2, "command")
+				ae2["tool"] = tool2
+				out["agent_event"] = ae2
+				changed = true
+			}
 		}
 	}
 	if mem := asDoc(out["memory"]); mem != nil {
@@ -463,7 +487,8 @@ type Store interface {
 	DeleteSessions(ctx context.Context, q ForgetQuery) (Forgotten, error)
 	// PurgeContent forgets the content of the account's sessions and keeps
 	// the sessions: it deletes their transcript lines, subagent lines and
-	// blobs, replaces each hook event by WithoutContent of it and removes
+	// blobs, replaces each hook event by WithoutContent of it (tool_input
+	// down to its file_path, agent_event.tool.command dropped) and removes
 	// SessionContentFields from the session records, leaving the rest of
 	// the session metadata, OpenTelemetry events and limit samples as they
 	// are (what metadata-only capture would have stored). sessionIDs

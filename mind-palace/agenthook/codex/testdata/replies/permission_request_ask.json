@@ -1,0 +1,14 @@
+{
+  "payload": "rec_permission_request",
+  "response": {
+    "Permission": 2,
+    "Reason": "sure?",
+    "Context": "",
+    "KeepGoing": false,
+    "KeepGoingReason": "",
+    "Halt": false,
+    "HaltReason": "",
+    "UserMessage": ""
+  },
+  "want": "{\"hookSpecificOutput\":{\"decision\":{\"behavior\":\"deny\",\"message\":\"sure?\"},\"hookEventName\":\"PermissionRequest\"}}"
+}

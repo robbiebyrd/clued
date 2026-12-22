@@ -217,6 +217,20 @@ func TestEnvSection(t *testing.T) {
 	}
 }
 
+func TestCluedSectionReportsCodexHooks(t *testing.T) {
+	root := repo(t)
+	c := collector(t, root)
+	body := sectionMap(t, c.Collect(context.Background(), Options{}))["CLUED"]
+	if strings.Contains(body, "codex hooks") {
+		t.Errorf("no codex line without Codex hooks:\n%s", body)
+	}
+	c.CodexHooks = func() (string, string) { return "untrusted", "review it in Codex with `/hooks`" }
+	body = sectionMap(t, c.Collect(context.Background(), Options{}))["CLUED"]
+	if !strings.Contains(body, "enabled enrichers: line-summary intent-classifier\ncodex hooks: untrusted (review it in Codex with `/hooks`)") {
+		t.Errorf("CLUED body:\n%s", body)
+	}
+}
+
 func TestCluedSection(t *testing.T) {
 	root := repo(t)
 	c := collector(t, root)

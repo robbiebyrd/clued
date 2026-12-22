@@ -1,4 +1,4 @@
-// Package daemon is the long-running ingest process the hook relay posts to.
+// Package daemon is the long-running ingest process the hook run --background posts to.
 // It stores hook events, tails session transcripts and artifacts, replays the
 // write-ahead log, runs the enrichment loop and keeps the context cache of
 // active projects warm.

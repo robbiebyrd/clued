@@ -1,0 +1,33 @@
+{
+  "Agent": "codex",
+  "Variant": "",
+  "Kind": "model.response",
+  "NativeName": "PostModelRequest",
+  "Time": "2026-01-02T03:04:05Z",
+  "Session": {
+    "ID": "01a29e97-953d-7812-9df1-ab437bcfe0f7",
+    "TurnID": "01a29e97-97dd-77a2-a10e-f57a27329567",
+    "CWD": "/tmp/scratch/codex-scratch",
+    "TranscriptPath": "/home/user/.codex/sessions/2026/12/22/rollout-2026-12-22T16-31-04-01a29e97-953d-7812-9df1-ab437bcfe0f7.jsonl",
+    "Model": "gpt-6-luna",
+    "PermissionMode": "",
+    "Source": "",
+    "Reason": ""
+  },
+  "Subagent": null,
+  "Tool": null,
+  "Prompt": "",
+  "LastMessage": "",
+  "Notification": null,
+  "CompactTrigger": "",
+  "Usage": {
+    "cache_write_input_tokens": 0,
+    "cached_input_tokens": 9600,
+    "input_tokens": 12389,
+    "output_tokens": 5,
+    "reasoning_output_tokens": 0,
+    "total_tokens": 12394
+  },
+  "StopActive": false,
+  "Raw": null
+}

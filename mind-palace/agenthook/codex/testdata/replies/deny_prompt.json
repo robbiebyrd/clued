@@ -1,0 +1,14 @@
+{
+  "payload": "user_prompt_submit",
+  "response": {
+    "Permission": 3,
+    "Reason": "nope",
+    "Context": "",
+    "KeepGoing": false,
+    "KeepGoingReason": "",
+    "Halt": false,
+    "HaltReason": "",
+    "UserMessage": ""
+  },
+  "want": "{\"decision\":\"block\",\"reason\":\"nope\"}"
+}

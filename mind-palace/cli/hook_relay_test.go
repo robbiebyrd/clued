@@ -143,11 +143,11 @@ func hookEvent(event, sid, transcriptPath string) string {
 	return string(raw)
 }
 
-// runRelay runs hook relay with stdin and fails the test unless it exited 0
+// runRelay runs hook run --background with stdin and fails the test unless it exited 0
 // without printing anything.
 func runRelay(t *testing.T, configPath, stdin string) run {
 	t.Helper()
-	r := execStdin(t, stdin, "hook", "relay", "--config", configPath)
+	r := execStdin(t, stdin, "hook", "run", "--agent", "claude-code", "--background", "--config", configPath)
 	if r.code != 0 || r.stdout != "" {
 		t.Fatalf("relay must exit 0 and print nothing: %+v", r)
 	}
@@ -192,8 +192,8 @@ func TestHookRelayStoresTheEventAndPushesTheTranscript(t *testing.T) {
 		t.Errorf("transcript pushes = %d, want 1", n)
 	}
 	configDir := filepath.Dir(configPath)
-	if _, err := os.Stat(filepath.Join(configDir, "relay.log")); err == nil {
-		t.Error("relay.log written although nothing failed")
+	if _, err := os.Stat(filepath.Join(configDir, "hook.log")); err == nil {
+		t.Error("hook.log written although nothing failed")
 	}
 	if _, err := os.Stat(filepath.Join(configDir, "catchup", "sid-1.json")); err != nil {
 		t.Errorf("catch-up state not kept under <config dir>/catchup: %v", err)
@@ -237,9 +237,9 @@ func TestHookRelayDropsAnEventWithoutAUsableSession(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(configDir, "events.wal")); err == nil {
 		t.Error("a dropped event was buffered in the WAL")
 	}
-	logLines := fileLines(t, filepath.Join(configDir, "relay.log"))
+	logLines := fileLines(t, filepath.Join(configDir, "hook.log"))
 	if len(logLines) != 2 || !strings.Contains(logLines[0], "Notification") || !strings.Contains(logLines[1], `"../etc"`) {
-		t.Errorf("relay.log = %q, want one line per dropped event", logLines)
+		t.Errorf("hook.log = %q, want one line per dropped event", logLines)
 	}
 }
 
@@ -259,8 +259,8 @@ func TestHookRelaySkipsTheCatchUpWithoutATranscriptPath(t *testing.T) {
 	if _, err := backing.GetSession(context.Background(), testAccount, "sid-5"); err != nil {
 		t.Errorf("session not tracked: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(configPath), "relay.log")); err == nil {
-		t.Error("relay.log written although nothing failed")
+	if _, err := os.Stat(filepath.Join(filepath.Dir(configPath), "hook.log")); err == nil {
+		t.Error("hook.log written although nothing failed")
 	}
 }
 
@@ -277,7 +277,7 @@ func TestHookRelayBuffersWhenTheServerIsDown(t *testing.T) {
 		t.Errorf("relay took %s, over the 5 s budget", elapsed)
 	}
 	if r.stderr != "" {
-		t.Errorf("stderr = %q, want nothing (failures go to relay.log)", r.stderr)
+		t.Errorf("stderr = %q, want nothing (failures go to hook.log)", r.stderr)
 	}
 
 	configDir := filepath.Dir(configPath)
@@ -285,21 +285,21 @@ func TestHookRelayBuffersWhenTheServerIsDown(t *testing.T) {
 	if len(wal) != 1 || !strings.Contains(wal[0], `"session_id":"sid-2"`) || !strings.Contains(wal[0], `"account_id":"`+testAccount+`"`) {
 		t.Errorf("events.wal = %q, want the stamped event", wal)
 	}
-	logLines := fileLines(t, filepath.Join(configDir, "relay.log"))
+	logLines := fileLines(t, filepath.Join(configDir, "hook.log"))
 	if len(logLines) != 1 || !strings.Contains(logLines[0], "sid-2") || !strings.Contains(logLines[0], "PostToolUse") {
-		t.Fatalf("relay.log = %q, want one line naming the event", logLines)
+		t.Fatalf("hook.log = %q, want one line naming the event", logLines)
 	}
 	if _, err := time.Parse(time.RFC3339, strings.Fields(logLines[0])[0]); err != nil {
-		t.Errorf("relay.log line does not start with a timestamp: %q", logLines[0])
+		t.Errorf("hook.log line does not start with a timestamp: %q", logLines[0])
 	}
-	if info, err := os.Stat(filepath.Join(configDir, "relay.log")); err == nil && info.Mode().Perm() != 0o600 {
-		t.Errorf("relay.log mode = %o, want 0600", info.Mode().Perm())
+	if info, err := os.Stat(filepath.Join(configDir, "hook.log")); err == nil && info.Mode().Perm() != 0o600 {
+		t.Errorf("hook.log mode = %o, want 0600", info.Mode().Perm())
 	}
 
 	// A second failure appends a second line; the WAL keeps both events.
 	runRelay(t, configPath, hookEvent("Stop", "sid-2", tp))
-	if n := len(fileLines(t, filepath.Join(configDir, "relay.log"))); n != 2 {
-		t.Errorf("relay.log has %d lines after two failed relays, want 2", n)
+	if n := len(fileLines(t, filepath.Join(configDir, "hook.log"))); n != 2 {
+		t.Errorf("hook.log has %d lines after two failed relays, want 2", n)
 	}
 	if n := len(fileLines(t, filepath.Join(configDir, "events.wal"))); n != 2 {
 		t.Errorf("events.wal has %d events after two failed relays, want 2", n)
@@ -335,31 +335,15 @@ func TestHookRelayFlushesTheWALOnceTheServerIsBack(t *testing.T) {
 	}
 }
 
-func TestHookRelayDoesNothingInLocalMode(t *testing.T) {
-	configPath, projectsDir := relayConfig(t, "", "")
-	tp := transcript(t, projectsDir, "sid-4", `{"n":1}`)
-
-	r := runRelay(t, configPath, hookEvent("PostToolUse", "sid-4", tp))
-	if r.stderr != "" {
-		t.Errorf("stderr = %q", r.stderr)
-	}
-	configDir := filepath.Dir(configPath)
-	for _, name := range []string{"relay.log", "events.wal", "catchup"} {
-		if _, err := os.Stat(filepath.Join(configDir, name)); err == nil {
-			t.Errorf("%s was written in local mode", name)
-		}
-	}
-}
-
 func TestHookRelayLogsUnparsableInput(t *testing.T) {
 	srv := newRelayServer(t, memsession.New())
 	configPath, _ := relayConfig(t, srv.srv.URL, relayToken)
 
 	runRelay(t, configPath, "not json")
 
-	logLines := fileLines(t, filepath.Join(filepath.Dir(configPath), "relay.log"))
-	if len(logLines) != 1 || !strings.Contains(logLines[0], "parse") {
-		t.Errorf("relay.log = %q, want one parse failure", logLines)
+	logLines := fileLines(t, filepath.Join(filepath.Dir(configPath), "hook.log"))
+	if len(logLines) != 1 || !strings.Contains(logLines[0], "decoding payload") {
+		t.Errorf("hook.log = %q, want one decode failure", logLines)
 	}
 	if n := srv.count("POST", sessionapi.Prefix+"/hook-events"); n != 0 {
 		t.Errorf("hook event posts = %d, want none", n)
@@ -510,7 +494,7 @@ func TestHookRelaySendsTheTraceAtSessionEnd(t *testing.T) {
 	if !strings.Contains(string(raw), `"invoke_agent claude-code"`) || !strings.Contains(string(raw), `"sid-o"`) {
 		t.Errorf("the trace does not describe the session: %s", raw)
 	}
-	if log, _ := os.ReadFile(filepath.Join(filepath.Dir(configPath), "relay.log")); strings.Contains(string(log), "otlp-token") {
+	if log, _ := os.ReadFile(filepath.Join(filepath.Dir(configPath), "hook.log")); strings.Contains(string(log), "otlp-token") {
 		t.Error("the OTLP header reached the log")
 	}
 }
@@ -552,8 +536,8 @@ func TestHookRelayWarmsTheContextCache(t *testing.T) {
 	if cache.WarmedAt.IsZero() {
 		t.Error("WarmedAt is not set")
 	}
-	if lines := fileLines(t, filepath.Join(filepath.Dir(configPath), "relay.log")); lines != nil {
-		t.Errorf("relay.log = %v", lines)
+	if lines := fileLines(t, filepath.Join(filepath.Dir(configPath), "hook.log")); lines != nil {
+		t.Errorf("hook.log = %v", lines)
 	}
 }
 
@@ -635,12 +619,12 @@ func TestHookRelayLogsAWarmingFailure(t *testing.T) {
 
 	runRelay(t, configPath, warmEvent("Stop", "sid-w", root))
 
-	lines := fileLines(t, filepath.Join(filepath.Dir(configPath), "relay.log"))
+	lines := fileLines(t, filepath.Join(filepath.Dir(configPath), "hook.log"))
 	if len(lines) != 1 || !strings.Contains(lines[0], "context warm: ") {
-		t.Fatalf("relay.log = %v, want one warming line", lines)
+		t.Fatalf("hook.log = %v, want one warming line", lines)
 	}
 	if strings.Contains(lines[0], relayToken) || strings.Contains(lines[0], "# alpha") {
-		t.Errorf("relay.log holds a token or cached content: %s", lines[0])
+		t.Errorf("hook.log holds a token or cached content: %s", lines[0])
 	}
 }
 
@@ -655,7 +639,7 @@ func TestHookRelaySurvivesAPanic(t *testing.T) {
 	var out, errb bytes.Buffer
 	app.Stdout, app.Stderr, app.Stdin = &out, &errb, panicReader{}
 	root := app.Root()
-	root.SetArgs([]string{"hook", "relay", "--config", configPath})
+	root.SetArgs([]string{"hook", "run", "--agent", "claude-code", "--background", "--config", configPath})
 
 	err := root.Execute()
 	app.close()
@@ -663,8 +647,8 @@ func TestHookRelaySurvivesAPanic(t *testing.T) {
 	if err != nil || out.Len() != 0 || errb.Len() != 0 {
 		t.Fatalf("relay must exit 0 and print nothing: %v %q %q", err, out.String(), errb.String())
 	}
-	lines := fileLines(t, filepath.Join(filepath.Dir(configPath), "relay.log"))
-	if len(lines) != 1 || !strings.HasSuffix(lines[0], " panic in hook relay") {
-		t.Fatalf("relay.log = %v, want one content-free line", lines)
+	lines := fileLines(t, filepath.Join(filepath.Dir(configPath), "hook.log"))
+	if len(lines) != 1 || !strings.HasSuffix(lines[0], " claude-code: panic in dispatcher") || strings.Contains(lines[0], "PLAN BODY") {
+		t.Fatalf("hook.log = %v, want one content-free line", lines)
 	}
 }

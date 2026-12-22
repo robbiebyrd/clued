@@ -1,0 +1,14 @@
+{
+  "payload": "pre_tool_use",
+  "response": {
+    "Permission": 3,
+    "Reason": "blocked",
+    "Context": "",
+    "KeepGoing": false,
+    "KeepGoingReason": "",
+    "Halt": false,
+    "HaltReason": "",
+    "UserMessage": ""
+  },
+  "want": "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"blocked\"}}"
+}

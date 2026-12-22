@@ -17,7 +17,7 @@ func TestMetaIsReachableFromEveryValue(t *testing.T) {
 		meta func(Value) Meta
 	}{
 		{"Env", &Env{Meta: meta, Cwd: "/w", ProjectPath: "/p", AccountID: "a", Host: "h", HasAccount: true, HasHost: true}, func() Value { return &Env{} }, func(v Value) Meta { return v.(*Env).Meta }},
-		{"Clued", &Clued{Meta: meta, ConfigPath: "/c", Mode: "daemon", Health: "ok", ServerURL: "https://s", DaemonPort: 7, DisabledEnrichers: []string{"a"}, EnabledEnrichers: []string{"b"}}, func() Value { return &Clued{} }, func(v Value) Meta { return v.(*Clued).Meta }},
+		{"Clued", &Clued{Meta: meta, ConfigPath: "/c", Mode: "daemon", Health: "ok", ServerURL: "https://s", DaemonPort: 7, DisabledEnrichers: []string{"a"}, EnabledEnrichers: []string{"b"}, CodexHooks: "untrusted", CodexNext: "n"}, func() Value { return &Clued{} }, func(v Value) Meta { return v.(*Clued).Meta }},
 		{"File", &File{Meta: meta, Name: "README.md", Exists: true, Head: "x", Lines: 3, More: 1}, func() Value { return &File{} }, func(v Value) Meta { return v.(*File).Meta }},
 		{"Files", &Files{Meta: meta, Items: []File{{Name: "a", Exists: true}}, PlanFiles: 1, StoryFiles: 2}, func() Value { return &Files{} }, func(v Value) Meta { return v.(*Files).Meta }},
 		{"Commit", &Commit{Meta: meta, SHA: "abc1234", Subject: "s", Author: "me", Time: at}, func() Value { return &Commit{} }, func(v Value) Meta { return v.(*Commit).Meta }},

@@ -87,6 +87,8 @@ type Collector struct {
 
 	ConfigPath string
 	DaemonPort int
+	// CodexHooks is Deps.CodexHooks of the CLUED section.
+	CodexHooks func() (state, next string)
 	// DaemonSocket is the daemon's Unix socket, where its health is
 	// probed (empty on Windows: DaemonPort).
 	DaemonSocket string
@@ -507,6 +509,7 @@ func (c *Collector) registry(o Options) ctxsource.Registry {
 		Host: c.Host, AccountID: c.AccountID,
 		ConfigPath:        c.ConfigPath,
 		DaemonPort:        c.DaemonPort,
+		CodexHooks:        c.CodexHooks,
 		DaemonSocket:      c.DaemonSocket,
 		Server:            c.Server,
 		DisabledEnrichers: c.DisabledEnrichers,

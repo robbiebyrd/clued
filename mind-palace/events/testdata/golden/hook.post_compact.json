@@ -15,7 +15,13 @@
   "data": {
     "hook_event_name": "PostCompact",
     "session_id": "d5a3e1c6-c003-4f41-88d1-16a26f25255c",
-    "created_at": "2026-12-17T15:43:04.120Z"
+    "created_at": "2026-12-17T15:43:04.120Z",
+    "agent_event": {
+      "v": 1,
+      "agent": "claude-code",
+      "kind": "other",
+      "native": "PostCompact"
+    }
   },
   "cluedsession": "d5a3e1c6-c003-4f41-88d1-16a26f25255c"
 }

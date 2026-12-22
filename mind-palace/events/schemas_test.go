@@ -33,7 +33,7 @@ func TestEveryTypeHasSchema(t *testing.T) {
 	}
 	var got []string
 	for _, f := range schemaFiles(t) {
-		if f != "envelope.json" {
+		if f != "envelope.json" && f != "agent-event.json" {
 			got = append(got, f)
 		}
 	}

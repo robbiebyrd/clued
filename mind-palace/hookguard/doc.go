@@ -10,4 +10,15 @@
 // live agent of the repository edited the file it is about to change.
 // Entrypoints (the CLI) only translate stdin and stdout; the rules live
 // here.
+//
+// Threat model. The write guard is a tripwire: it stops an agent from
+// accidentally editing the directories mind-palace manages by shell, and
+// points it at the mind-palace tools. It is not a sandbox against
+// deliberately obfuscated shell: ANSI-C numeric escapes such as
+// $'\x70lans', glob'd or pattern cd targets, .. inside pattern words,
+// heredocs inside groups piped later, scripts written to disk and run
+// later, brace expansions past the cap. Those are out of scope, and the
+// managed directories' integrity rests on the mind-palace tools, review and
+// git history. Where the shell rules cannot follow a command they fail
+// closed only when it names a managed directory (the backstop).
 package hookguard

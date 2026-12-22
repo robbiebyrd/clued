@@ -294,25 +294,28 @@ func TestSettingsSurvivePluginMove(t *testing.T) {
 	}
 }
 
-// The peer guard runs once, synchronously (an async hook's output is not
-// added as context), on the four file-writing tools only, and nowhere else.
-func TestHooksJSONRunsPeerGuardOnceBeforeFileEdits(t *testing.T) {
-	const cmd = `"${CLAUDE_PLUGIN_ROOT}/scripts/clued" hook peer-guard`
-	n := 0
+// Every event has at most one synchronous `hook run` entry (the listeners
+// are picked by the event inside the binary, and a second entry would run
+// them twice), carrying a timeout; the relay is its only asynchronous one.
+func TestHooksJSONHasOneSyncHookRunPerEvent(t *testing.T) {
 	for ev, groups := range readHooksJSON(t) {
+		n := 0
 		for _, g := range groups {
 			for _, h := range g.Hooks {
-				if hookIdentity(h.Command) != "clued hook peer-guard" {
+				if h.Command != hookRunCommand {
 					continue
 				}
 				n++
-				if ev != "PreToolUse" || g.Matcher != "Write|Edit|MultiEdit|NotebookEdit" || h.Command != cmd || h.Async != nil || h.Type != "command" {
-					t.Errorf("%s (matcher %q): %+v, want a synchronous PreToolUse hook on Write|Edit|MultiEdit|NotebookEdit running %s", ev, g.Matcher, h, cmd)
+				if h.Async != nil {
+					t.Errorf("%s: hook run must be synchronous", ev)
+				}
+				if h.Timeout <= 0 {
+					t.Errorf("%s: hook run has no timeout", ev)
 				}
 			}
 		}
-	}
-	if n != 1 {
-		t.Errorf("hook peer-guard registered %d times, want 1", n)
+		if n > 1 {
+			t.Errorf("%s runs `hook run` %d times", ev, n)
+		}
 	}
 }

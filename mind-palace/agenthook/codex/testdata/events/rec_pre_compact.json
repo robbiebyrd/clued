@@ -1,0 +1,26 @@
+{
+  "Agent": "codex",
+  "Variant": "",
+  "Kind": "compact.pre",
+  "NativeName": "PreCompact",
+  "Time": "2026-01-02T03:04:05Z",
+  "Session": {
+    "ID": "01a29e9b-15d2-7462-84c3-3ec21e74dc41",
+    "TurnID": "01a29e9b-7cf4-7970-8b52-d5ffacd70ce0",
+    "CWD": "/tmp/scratch/codex-scratch",
+    "TranscriptPath": "/home/user/.codex/sessions/2026/12/22/rollout-2026-12-22T16-34-53-01a29e9b-15d2-7462-84c3-3ec21e74dc41.jsonl",
+    "Model": "gpt-6-luna",
+    "PermissionMode": "",
+    "Source": "",
+    "Reason": ""
+  },
+  "Subagent": null,
+  "Tool": null,
+  "Prompt": "",
+  "LastMessage": "",
+  "Notification": null,
+  "CompactTrigger": "manual",
+  "Usage": null,
+  "StopActive": false,
+  "Raw": null
+}

@@ -115,6 +115,11 @@ func Run(t *testing.T, open func(*testing.T) session.Store) {
 		{"find sessions caps the limit at 500 and treats a limit of 0 or less as the cap", findSessionsLimitCap},
 		{"a limit of 0 or less means no limit on lines, bash events and unenriched", nonPositiveLimitIsUnlimited},
 		{"delete account removes only that account's documents", deleteAccount},
+		{"agent_event is filled on insert for Claude, Codex and clued records", agentEventDecorator},
+		{"a Codex apply_patch keeps agent_event.tool.files in metadata-only capture", agentEventCodexPatchMetadataOnly},
+		{"metadata-only capture of a shell call stores no agent_event.tool.command", agentEventMetadataOnlyDropsCommand},
+		{"PurgeContent removes agent_event.tool.command", agentEventPurgeDropsCommand},
+		{"a secret in agent_event.tool.command is masked", agentEventCommandIsRedacted},
 		{"returned documents are copies", returnedDocsAreCopies},
 		{"stored inputs are copies", storedInputsAreCopies},
 	}

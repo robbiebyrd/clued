@@ -2,17 +2,13 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/spf13/cobra"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect/prime"
 	"github.com/robbiebyrd/clued/mind-palace/session"
@@ -24,89 +20,38 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/otel"
 )
 
-// otelBudget bounds the trace export a SessionEnd relay runs.
+// otelBudget bounds the trace export a SessionEnd capture runs.
 const otelBudget = 3 * time.Second
 
-// relayBudget bounds one hook relay run end to end: the event insert, the
+// relayBudget bounds one remote capture end to end: the event insert, the
 // catch-up and the WAL flush share it, and whatever is left when it ends is
 // retried by the next hook.
 const relayBudget = 5 * time.Second
 
-// warmBudget caps the warming of the context cache, the relay's last step.
+// warmBudget caps the warming of the context cache.
 const warmBudget = 2 * time.Second
-
-// relayLogName is the file under the config directory that keeps one line
-// per failed relay run.
-const relayLogName = "relay.log"
 
 // catchupDirName is the directory under the config directory that keeps the
 // per-session catch-up state and lock files.
 const catchupDirName = "catchup"
 
-func (a *App) hookRelayCmd() *cobra.Command {
-	c := &cobra.Command{
-		Use:   "relay",
-		Short: "Any hook, remote mode: store the event on the clued server, push the session's transcript delta, flush the WAL",
-		Long: `Reads a hook input on stdin and, when the clued config names a server
-(serverUrl / CLUED_SERVER_URL), does for that one event what the capture
-daemon does in local mode: stores it under the token's account, tracks its
-session, pushes the transcript lines and artifact files written since the
-previous hook (always, including Stop and SessionEnd), and replays the
-write-ahead log. With codeSync on, it then syncs the worktree's source
-files to the server's code store for the events that change them
-(SessionStart, SessionEnd, PostToolUse of Write, Edit, MultiEdit,
-NotebookEdit and Bash, FileChanged, Stop, SubagentStop, CwdChanged,
-WorktreeCreate, WorktreeRemove), last and with what is left of the
-budget, at most 3 s. Last of all, for SessionStart, UserPromptSubmit,
-PostToolUse, CwdChanged, FileChanged and Stop, it collects the stale parts of
-the project's context cache with what is left, at most 2 s. Everything shares
-a 5 s budget. The command prints nothing
-and exits 0 whatever happened: a failed insert is buffered in the WAL, a
-failed catch-up resumes from the same place next time, and every failure is
-one line in relay.log next to the config file. In local mode (no server
-configured) it does nothing; hooks/event-relay posts to the daemon instead.`,
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			a.relay(cmd.Context())
-			return nil
-		},
-	}
-	c.Flags().StringVar(&a.sess.configPath, "config", session.DefaultConfigPath(), "clued config file")
-	return c
-}
-
-// relay runs one relay. It never fails the command: every problem is a
-// line in relay.log.
-func (a *App) relay(parent context.Context) {
-	// A hook never fails: a panic is one line, without its value, which may
-	// hold what was being relayed.
-	defer func() {
-		if recover() != nil {
-			relayLog{path: filepath.Join(filepath.Dir(a.sess.configPath), relayLogName)}.write("panic in hook relay")
-		}
-	}()
-	raw, readErr := io.ReadAll(a.Stdin)
-	cfg := a.sessionConfig()
-	if !cfg.Remote() {
-		return
-	}
+// captureRemote is the remote-mode capture of one event: it stores the
+// event on the clued server under the token's account, tracks its session,
+// pushes the transcript lines and artifact files written since the previous
+// hook (always, including Stop and SessionEnd) and replays the write-ahead
+// log. For SessionEnd it then sends the session's trace, and with codeSync
+// on it syncs the worktree's source files to the server's code store for
+// the events that change them (SessionStart, SessionEnd, PostToolUse of
+// Write, Edit, MultiEdit, NotebookEdit and Bash, FileChanged, Stop,
+// SubagentStop, CwdChanged, WorktreeCreate, WorktreeRemove), last and with
+// what is left of the budget, at most 3 s. Everything shares a 5 s budget.
+// A problem is returned as one error (a failed insert is buffered in the
+// WAL, a failed catch-up resumes from the same place next time) and so is
+// one line in hook.log; the event doc already carries clued_agent.
+func (a *App) captureRemote(parent context.Context, cfg session.Config, event session.Doc) error {
 	ctx, cancel := context.WithTimeout(parent, relayBudget)
 	defer cancel()
-	configDir := filepath.Dir(a.sess.configPath)
-	log := relayLog{path: filepath.Join(configDir, relayLogName)}
-	if readErr != nil {
-		log.write("read hook input: " + readErr.Error())
-		return
-	}
-	var event session.Doc
-	if err := json.Unmarshal(raw, &event); err != nil {
-		log.write(fmt.Sprintf("parse hook input: %v", err))
-		return
-	}
-	if event == nil {
-		log.write("parse hook input: not a JSON object")
-		return
-	}
+	configDir := filepath.Dir(absPath(a.sess.configPath))
 	name, _ := event.String("hook_event_name")
 	sid, _ := event.String("session_id")
 	// The server stores a hook event only under a session id that is a
@@ -114,14 +59,12 @@ func (a *App) relay(parent context.Context) {
 	// would be refused for good, and buffering it would replay that refusal
 	// on every hook, so it is dropped here with a line in the log.
 	if !filepath.IsLocal(sid) || filepath.Base(sid) != sid {
-		log.write(fmt.Sprintf("%s: session_id %q is not a single safe path element; event not stored", name, sid))
-		return
+		return fmt.Errorf("%s: session_id %q is not a single safe path element; event not stored", name, sid)
 	}
 	defer a.closeSessionStore()
 	store, err := a.sessionStore(ctx)
 	if err != nil {
-		log.write(fmt.Sprintf("%s session=%s: open remote store: %v", name, sid, err))
-		return
+		return fmt.Errorf("%s session=%s: open remote store: %w", name, sid, err)
 	}
 
 	problems := &problems{}
@@ -163,17 +106,17 @@ func (a *App) relay(parent context.Context) {
 		}
 		cancel()
 	}
-	// Code sync, then cache warming, run last, with what is left of the
-	// budget.
+	// Code sync runs last, with what is left of the budget; the cache
+	// warming is its own listener (context-warm), after this one.
 	a.relayCodeSync(ctx, cfg, configDir, event, problems)
-	a.relayWarm(ctx, event, problems)
 	if msg := problems.String(); msg != "" {
-		log.write(fmt.Sprintf("%s session=%s: %s", name, sid, msg))
+		return fmt.Errorf("%s session=%s: %s", name, sid, msg)
 	}
+	return nil
 }
 
 // relayCodeSync syncs the worktree an event changed (plan 0010, "Triggers
-// in hook relay") within what is left of the relay's budget, capped at
+// in hook run --background") within what is left of the relay's budget, capped at
 // codesync.DefaultBudget. Its failures are problems of the run; it never
 // fails the hook.
 func (a *App) relayCodeSync(ctx context.Context, cfg session.Config, configDir string, event session.Doc, problems *problems) {
@@ -304,24 +247,6 @@ func codeSyncRequest(event session.Doc) (req codesync.Request, removeRoot string
 		return req, "", false
 	}
 	return req, "", true
-}
-
-// relayLog appends one timestamped line per failed run to relay.log.
-type relayLog struct {
-	path string
-}
-
-func (l relayLog) write(msg string) {
-	if err := os.MkdirAll(filepath.Dir(l.path), 0o700); err != nil {
-		return
-	}
-	f, err := os.OpenFile(l.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	line := time.Now().UTC().Format(time.RFC3339) + " " + strings.ReplaceAll(strings.TrimSpace(msg), "\n", " ") + "\n"
-	_, _ = f.WriteString(line)
 }
 
 // problems collects what went wrong in one relay run: the relay's own

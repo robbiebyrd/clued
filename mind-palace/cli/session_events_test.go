@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -80,8 +81,11 @@ func TestEventsCarryRedactedValues(t *testing.T) {
 
 func TestCapturingWithoutPublisherDoesNotWrap(t *testing.T) {
 	in := memsession.New()
-	if got := capturing(in, session.Config{}, nil); got != session.Store(in) {
-		t.Errorf("capturing(nil publisher) wrapped the store: %T", got)
+	// Only the agent_event projection (no lifecycle decorator, no redaction
+	// with an empty config) sits around the store.
+	got := capturing(in, session.Config{}, nil)
+	if got == session.Store(in) || fmt.Sprintf("%T", got) != "*agentstore.store" {
+		t.Errorf("capturing(nil publisher) = %T, want the agent_event decorator alone", got)
 	}
 }
 

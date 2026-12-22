@@ -1,0 +1,14 @@
+{
+  "payload": "stop",
+  "response": {
+    "Permission": 0,
+    "Reason": "",
+    "Context": "",
+    "KeepGoing": false,
+    "KeepGoingReason": "",
+    "Halt": false,
+    "HaltReason": "",
+    "UserMessage": "m"
+  },
+  "want": "{\"systemMessage\":\"m\"}"
+}

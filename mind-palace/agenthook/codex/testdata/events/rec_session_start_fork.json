@@ -1,0 +1,26 @@
+{
+  "Agent": "codex",
+  "Variant": "",
+  "Kind": "session.start",
+  "NativeName": "SessionStart",
+  "Time": "2026-01-02T03:04:05Z",
+  "Session": {
+    "ID": "01a29e9a-ac38-7c41-9e06-cf02024ccf8a",
+    "TurnID": "",
+    "CWD": "/tmp/scratch/codex-scratch",
+    "TranscriptPath": "/home/user/.codex/sessions/2026/12/22/rollout-2026-12-22T16-34-26-01a29e9a-ac38-7c41-9e06-cf02024ccf8a.jsonl",
+    "Model": "gpt-6-luna",
+    "PermissionMode": "bypassPermissions",
+    "Source": "fork",
+    "Reason": ""
+  },
+  "Subagent": null,
+  "Tool": null,
+  "Prompt": "",
+  "LastMessage": "",
+  "Notification": null,
+  "CompactTrigger": "",
+  "Usage": null,
+  "StopActive": false,
+  "Raw": null
+}

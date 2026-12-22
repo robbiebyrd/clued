@@ -147,6 +147,9 @@ func cluedSource(d Deps) Source {
 				DisabledEnrichers: d.DisabledEnrichers,
 				EnabledEnrichers:  d.EnabledEnrichers,
 			}
+			if d.CodexHooks != nil {
+				c.CodexHooks, c.CodexNext = d.CodexHooks()
+			}
 			switch {
 			case d.Server != nil:
 				c.Mode, c.ServerURL, c.Health = "server", d.Server.BaseURL(), "unreachable"

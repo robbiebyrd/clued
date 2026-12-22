@@ -101,10 +101,10 @@ codex plugin add clued@clued
 clued` undo it.) The plugin gives Codex the skills of `skills/` and nothing
 else:
 
-- **No hooks.** The root `plugin.json` sets `extensions.com.openai.hooks` to
-  `[]`, so Codex never loads Claude Code's `hooks/hooks.json` from the plugin
-  (`/hooks` shows 0 for every event). Codex session capture will install its
-  own hooks into `~/.codex/hooks.json`; it is not built yet.
+- **No hooks in the plugin.** The root `plugin.json` sets
+  `extensions.com.openai.hooks` to `[]`, so Codex never loads Claude Code's
+  `hooks/hooks.json` from the plugin (`/hooks` shows 0 for every event).
+  Codex's hooks are installed separately, below.
 - **No MCP servers yet.** Codex starts a plugin's MCP servers in the
   plugin's cache folder (`~/.codex/plugins/cache/clued/clued/<version>`) and
   tells them nothing about the session (no working directory, no MCP
@@ -114,8 +114,49 @@ else:
   0263-xg5); until then register them in `config.toml` as above, with or
   without the plugin.
 
-Neither way captures Codex sessions: Codex session capture is planned and
-not built yet; there is no date.
+#### Codex hooks (opt-in)
+
+`hooks/register-hooks --codex` (it runs `mind-palace hook install --agent
+codex`) writes one entry per event clued listens to (14) into
+`~/.codex/hooks.json` (`$CODEX_HOME`), each running the launcher's
+`hook run --agent codex` with a 10 s timeout (3 s on `SessionEnd` and
+`Interrupt`, the most Codex allows them), after your own entries. Their
+content is kept, but the file is rewritten with its formatting normalised
+(two-space indent, top-level keys and event names sorted). Every entry runs
+the launcher `~/.claude/plugins/data/clued/bin/clued-hook`, which reads the
+plugin root from `plugin-root` next to it; every Claude Code session start
+rewrites that file, so a plugin update needs no Codex change. The same listeners as in Claude Code answer: the write guard (it
+checks Codex's `apply_patch` hunks too), the peer and stop guards, the status
+review, the prime report and the capture of the session.
+
+- **Trust.** Codex runs a hook only once its definition hash is trusted, so the
+  install also writes a `[hooks.state."<key>"]` table with `trusted_hash` per
+  entry into `~/.codex/config.toml` (every other byte stays). The command prints
+  `notTrusted`, the number of entries left `untrusted` or `modified` afterwards
+  (`0` is fine; an `unreachable` launcher is `hook check`'s to report); an
+  entry you edited gets no trust row, so Codex asks for its review in `/hooks`.
+  The hash is clued's reimplementation of Codex's: `hook check` compares the
+  table with that same hash, so it catches a missing, stale or edited row but
+  cannot see a Codex that hashes differently (Codex then skips the entry
+  silently). The proof is `/hooks` in Codex listing every clued entry as
+  Active with no review asked for; check it once after installing.
+- **Check.** `mind-palace hook check --agent codex` reports each event as `ok`,
+  `missing`, `outdated`, `unreachable` (the launcher's `plugin-root` names no
+  clued plugin any more), `untrusted`, `modified` or `foreign` with the next step;
+  it exits 0 whatever the states are. `hooks/check-setup` runs it at a Claude
+  Code session start when `codex` is installed and prints the entries that are
+  not `ok`, and the prime report's `CLUED` section ends with a `codex hooks:`
+  line (`context prime` and the prime listener print it; the `prime_context` MCP
+  tool omits it).
+- **Uninstall.** `mind-palace hook uninstall --agent codex` (and
+  `hooks/uninstall`) removes the entries that are still as clued wrote them and
+  their trust rows. The record of what was written is
+  `<config dir>/codex-hooks.json`.
+- Problems of any hook are one line each in `<config dir>/hook.log`; `hook run`
+  always exits 0, so a failing listener never blocks Codex.
+
+Registering the MCP servers (above) and installing the hooks are independent.
+Without the hooks, Codex sessions are not captured.
 
 ### Cursor
 
@@ -264,9 +305,10 @@ With the MCP servers registered and no hooks:
   and memory.
 
 What does not work: **nothing records the other agent's own sessions**. There
-are no hooks, no transcript tailing and no usage or limits for Codex, Cursor,
-Gemini CLI or Copilot, so they never show up as sessions of their own. Codex
-capture is planned, as an opt-in; it is not built yet and has no date.
+are no hooks, no transcript tailing and no usage or limits for Cursor, Gemini
+CLI or Copilot, so they never show up as sessions of their own. Codex has
+opt-in hooks ([Codex hooks](#codex-hooks-opt-in)), which record its hook events
+but do not tail its transcripts.
 
 ## Pointing the servers at a store
 

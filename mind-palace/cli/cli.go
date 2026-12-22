@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -195,20 +196,32 @@ func (a *App) close() {
 
 // init loads config and opens the stores lazily, once.
 func (a *App) init(ctx context.Context) error {
+	return a.initIn(ctx, workingDir())
+}
+
+// initIn is init for the directory dir, without changing the process's
+// working directory.
+func (a *App) initIn(ctx context.Context, dir string) error {
 	if a.palace != nil {
 		return nil
 	}
-	cfg, err := config.Load(a.configPath)
+	cfg, err := config.LoadIn(dir, a.configPath)
 	if err != nil {
 		return &service.Error{Kind: service.KindBadRequest, Message: err.Error()}
 	}
+	anchor := func(p string) string {
+		if filepath.IsAbs(p) {
+			return p
+		}
+		return filepath.Join(dir, p)
+	}
 	if a.plansDir != "" {
-		cfg.Plans.Dir = a.plansDir
+		cfg.Plans.Dir = anchor(a.plansDir)
 	}
 	if a.storiesDir != "" {
-		cfg.Stories.Dir = a.storiesDir
+		cfg.Stories.Dir = anchor(a.storiesDir)
 	}
-	opened, err := a.openPalace(ctx, workingDir(), cfg)
+	opened, err := a.openPalace(ctx, dir, cfg)
 	if err != nil {
 		return err
 	}

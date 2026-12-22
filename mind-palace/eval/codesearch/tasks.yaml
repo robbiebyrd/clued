@@ -60,8 +60,8 @@ tasks:
     family: named
     prompt: Where is `MatchStop` defined, and which functions lead to it from the stop-guard hook's JSON input?
     truth:
-      files: [mind-palace/hookguard/stop.go]
-      symbols: [MatchStop, CheckStop, CheckStopJSON]
+      files: [mind-palace/hookguard/stop.go, mind-palace/cli/hook_listeners.go]
+      symbols: [MatchStop, CheckStop, listenStopGuard]
   - id: clued-named-exportsession
     repo: clued
     lang: go
@@ -69,7 +69,7 @@ tasks:
     prompt: Where is the OpenTelemetry `ExportSession` method defined, and from where is it called?
     truth:
       files: [mind-palace/session/otel/export.go, mind-palace/session/daemon/daemon.go, mind-palace/cli/session.go, mind-palace/cli/hook_relay.go]
-      symbols: [ExportSession, exportTrace, sessionOTelExportCmd, relay]
+      symbols: [ExportSession, exportTrace, sessionOTelExportCmd, captureRemote]
       min_recall: 0.75
   - id: clued-named-daemon-ok
     repo: clued
@@ -117,10 +117,10 @@ tasks:
     repo: clued
     lang: go
     family: concept
-    prompt: What bounds how long one `hook relay` run may take in remote mode, and where is that limit applied?
+    prompt: What bounds how long one remote-mode capture (`hook run --background`) may take, and where is that limit applied?
     truth:
       files: [mind-palace/cli/hook_relay.go]
-      symbols: [relayBudget, relay]
+      symbols: [relayBudget, captureRemote]
   - id: clued-concept-redaction
     repo: clued
     lang: go
@@ -144,8 +144,8 @@ tasks:
     family: concept
     prompt: Where is the rule that denies hand edits of files under docs/plans and docs/stories, and where does the hook command call it?
     truth:
-      files: [mind-palace/hookguard/write.go, mind-palace/cli/hook.go]
-      symbols: [CheckWrite, locate, hookWriteGuardCmd]
+      files: [mind-palace/hookguard/write.go, mind-palace/cli/hook_listeners.go]
+      symbols: [CheckWrite, locate, listenWriteGuard]
       min_recall: 0.66
   - id: clued-concept-status-samples
     repo: clued
@@ -196,7 +196,7 @@ tasks:
     prompt: What is affected if `relayBudget` changes?
     truth:
       files: [mind-palace/cli/hook_relay.go, mind-palace/session/ingest/ingest.go]
-      symbols: [relayBudget, relay, Timeout]
+      symbols: [relayBudget, captureRemote, Timeout]
       min_recall: 0.66
   - id: clued-impact-session-store
     repo: clued
@@ -231,8 +231,8 @@ tasks:
     family: impact
     prompt: What calls `hookguard.CheckWrite`, directly or through another function?
     truth:
-      files: [mind-palace/hookguard/write.go, mind-palace/cli/hook.go]
-      symbols: [CheckWrite, CheckWriteJSON, hookWriteGuardCmd]
+      files: [mind-palace/hookguard/write.go, mind-palace/cli/hook_listeners.go]
+      symbols: [CheckWrite, listenWriteGuard]
       min_recall: 0.66
 
   # --- clued: edits -----------------------------------------------------------

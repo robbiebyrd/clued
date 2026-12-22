@@ -7,8 +7,10 @@
 #          port, and removes a socket file it left behind.
 # Remote mode (serverUrl set, or CLUED_SERVER_URL): there is no daemon, so
 #          nothing is probed or stopped.
-# Always:  removes the hook relay's catch-up and code sync state
-#          (<data dir>/catchup/, <data dir>/codesync/) and its log (<data dir>/relay.log),
+# Always:  removes clued's entries from Codex's hooks.json when the record
+#          <data dir>/codex-hooks.json exists (register-hooks --codex wrote it),
+#          the background hook run's catch-up and code sync state
+#          (<data dir>/catchup/, <data dir>/codesync/) and its logs (<data dir>/hook.log, and relay.log of an older clued),
 #          the context cache (<data dir>/context/), the peer guard's state
 #          (<data dir>/peers/), clued's entries in settings.json
 #          (a settings mirror) and the hook launcher (bin/clued-hook,
@@ -228,6 +230,10 @@ if [[ -f "${DATA_DIR}/relay.log" ]]; then
   rm -f "${DATA_DIR}/relay.log"
   echo "clued: removed relay log"
 fi
+if [[ -f "${DATA_DIR}/hook.log" ]]; then
+  rm -f "${DATA_DIR}/hook.log"
+  echo "clued: removed hook log"
+fi
 # The context cache holds collected context (memory notes, recent commands)
 # and stamps; the next render collects again. The user's context templates
 # (context-templates/) are configuration and stay.
@@ -277,6 +283,38 @@ fi
 if [[ -d "${DATA_DIR}/otlp-tls" ]]; then
   rm -rf "${DATA_DIR}/otlp-tls"
   echo "clued: removed the OTLP receiver's certificate and CA"
+fi
+# The Codex hooks register-hooks --codex installed (the record names the
+# hooks.json it wrote to); this needs the launcher's binary, so it goes first.
+if [[ -f "${DATA_DIR}/codex-hooks.json" ]]; then
+  if codex_out=$("${PLUGIN_ROOT}/scripts/clued" hook uninstall --agent codex --record-file "${DATA_DIR}/codex-hooks.json" 2>/dev/null); then
+    echo "clued: removed clued's hooks from Codex's hooks.json"
+    if command -v jq &>/dev/null; then
+      codex_warn=$(jq -r '.result.warning // empty' <<<"$codex_out" 2>/dev/null)
+    else
+      # Without jq: a quote or backslash in the warning comes out escaped.
+      codex_warn=$(sed -n 's/.*"warning": "\(.*\)".*/\1/p' <<<"$codex_out")
+    fi
+    [[ -n "$codex_warn" ]] && echo "clued: ${codex_warn}" >&2
+  else
+    # Keep the record out of the later removal of the data dir: it names what clued wrote.
+    # The record names what clued wrote; the data dir is removed below unless
+    # --keep-config, so only then does it need a copy (0600, in a 0700 dir).
+    saved=0
+    if [[ $KEEP_CONFIG -eq 0 ]]; then
+      if (umask 077; mkdir -p "${HOME}/.clued-uninstall" && cp "${DATA_DIR}/codex-hooks.json" "${HOME}/.clued-uninstall/codex-hooks.json") 2>/dev/null \
+        && chmod 600 "${HOME}/.clued-uninstall/codex-hooks.json" 2>/dev/null; then
+        saved=1
+      fi
+    fi
+    if (( saved )); then
+      echo "clued: could not remove the Codex hooks; the entries clued wrote are listed in ${HOME}/.clued-uninstall/codex-hooks.json" >&2
+    elif [[ $KEEP_CONFIG -eq 1 ]]; then
+      echo "clued: could not remove the Codex hooks; the entries clued wrote are listed in ${DATA_DIR}/codex-hooks.json" >&2
+    else
+      echo "clued: could not remove the Codex hooks, and the list of entries clued wrote could not be saved; remove the entries that run \`clued-hook hook run --agent codex\` from Codex's hooks.json by hand" >&2
+    fi
+  fi
 fi
 # The hook launcher register-hooks wrote under the plugin data dir.
 for d in "$DATA_DIR" ${CLAUDE_PLUGIN_DATA:+"$CLAUDE_PLUGIN_DATA"}; do

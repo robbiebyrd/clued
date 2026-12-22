@@ -1,0 +1,26 @@
+{
+  "Agent": "codex",
+  "Variant": "",
+  "Kind": "session.start",
+  "NativeName": "SessionStart",
+  "Time": "2026-01-02T03:04:05Z",
+  "Session": {
+    "ID": "sess-codex-1",
+    "TurnID": "",
+    "CWD": "/work/repo",
+    "TranscriptPath": "",
+    "Model": "",
+    "PermissionMode": "",
+    "Source": "startup",
+    "Reason": ""
+  },
+  "Subagent": null,
+  "Tool": null,
+  "Prompt": "",
+  "LastMessage": "",
+  "Notification": null,
+  "CompactTrigger": "",
+  "Usage": null,
+  "StopActive": false,
+  "Raw": null
+}

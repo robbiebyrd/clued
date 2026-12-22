@@ -1,0 +1,374 @@
+package agenthook
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+	"unicode/utf8"
+)
+
+// fakeAdapter decodes {"kind": "...", "pad": "..."} and encodes the merged
+// response as JSON; it replies nothing for no opinion.
+type fakeAdapter struct {
+	name  string
+	limit int
+}
+
+func (f fakeAdapter) Agent() string { return f.name }
+func (f fakeAdapter) Decode(p []byte, now time.Time) (*Event, error) {
+	var v struct{ Kind string }
+	if err := json.Unmarshal(p, &v); err != nil {
+		return nil, err
+	}
+	return &Event{Agent: f.name, Kind: Kind(v.Kind), Time: now}, nil
+}
+func (f fakeAdapter) Encode(ev *Event, r Response) ([]byte, error) { return json.Marshal(r) }
+func (fakeAdapter) NoOpinion(*Event) []byte                        { return nil }
+func (fakeAdapter) Capabilities() Capabilities {
+	all := CapDeny | CapAsk | CapAllow | CapAddContext | CapSystemMessage
+	return Capabilities{KindToolPre: all, KindPromptSubmitted: all}
+}
+func (f fakeAdapter) ContextLimit() int         { return f.limit }
+func (fakeAdapter) NativeEvents() []string      { return nil }
+func (fakeAdapter) KindOf(string) Kind          { return KindOther }
+func (fakeAdapter) ToolNames(ToolKind) []string { return nil }
+
+func newDisp(t *testing.T, agent string, limit int, ls ...Listener) (*Dispatcher, *[]string) {
+	t.Helper()
+	reg := &Registry{}
+	for _, l := range ls {
+		if l.Timeout == 0 {
+			l.Timeout = time.Second
+		}
+		if err := reg.Add(l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var logs []string
+	return &Dispatcher{
+		Registry: reg,
+		Adapters: map[string]Adapter{agent: fakeAdapter{agent, limit}},
+		Log:      func(s string) { logs = append(logs, s) },
+		LogPath:  "hook.log",
+	}, &logs
+}
+
+func run(d *Dispatcher, agent string, bg bool, payload string) string {
+	var out bytes.Buffer
+	d.Run(context.Background(), agent, bg, strings.NewReader(payload), &out)
+	return out.String()
+}
+
+const prePayload = `{"kind":"tool.pre"}`
+
+func ctxListener(name string, prio int, text string, seen *[]int) Listener {
+	return Listener{Name: name, Priority: prio, Handle: func(ctx context.Context, ev *Event) (Response, error) {
+		if seen != nil {
+			*seen = append(*seen, ContextBudget(ctx))
+		}
+		return Response{Context: text}, nil
+	}}
+}
+
+func TestRunsSyncListenersInPriorityOrderWithBudget(t *testing.T) {
+	var seen []int
+	d, _ := newDisp(t, "x", 100,
+		ctxListener("second", 2, "bb", &seen),
+		ctxListener("first", 1, strings.Repeat("a", 30), &seen))
+	out := run(d, "x", false, prePayload)
+	if len(seen) != 2 || seen[0] != 100 || seen[1] != 68 { // 100 - 30 - the 2-rune blank line
+		t.Fatalf("budgets %v", seen)
+	}
+	var r Response
+	if err := json.Unmarshal([]byte(out), &r); err != nil || !strings.HasPrefix(r.Context, "aaa") || !strings.HasSuffix(r.Context, "bb") {
+		t.Fatalf("%q %v", out, err)
+	}
+}
+
+func TestBudgetCutsContextAtLimit(t *testing.T) {
+	d, _ := newDisp(t, "x", 40, ctxListener("big", 1, strings.Repeat("é", 100), nil))
+	var r Response
+	if err := json.Unmarshal([]byte(run(d, "x", false, prePayload)), &r); err != nil {
+		t.Fatal(err)
+	}
+	if !utf8.ValidString(r.Context) || utf8.RuneCountInString(r.Context) != 40 || !strings.HasSuffix(r.Context, "[clued: cut]") {
+		t.Fatalf("%q", r.Context)
+	}
+}
+
+func TestTimedOutListenerIsNamedAndOthersStand(t *testing.T) {
+	d, logs := newDisp(t, "x", 100,
+		Listener{Name: "sleeper", Priority: 1, Timeout: 50 * time.Millisecond, Handle: func(ctx context.Context, ev *Event) (Response, error) {
+			time.Sleep(300 * time.Millisecond)
+			return Response{Permission: PermissionAllow}, nil
+		}},
+		Listener{Name: "denier", Priority: 2, Handle: func(context.Context, *Event) (Response, error) {
+			return Response{Permission: PermissionDeny, Reason: "no"}, nil
+		}})
+	var r Response
+	if err := json.Unmarshal([]byte(run(d, "x", false, prePayload)), &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Permission != PermissionDeny || r.UserMessage != "clued: sleeper did not answer (timeout); see hook.log" {
+		t.Fatalf("%+v", r)
+	}
+	if len(*logs) == 0 {
+		t.Fatal("not logged")
+	}
+}
+
+func TestPanicRecovered(t *testing.T) {
+	d, _ := newDisp(t, "x", 100, Listener{Name: "boom", Handle: func(context.Context, *Event) (Response, error) { panic("x") }})
+	var r Response
+	if err := json.Unmarshal([]byte(run(d, "x", false, prePayload)), &r); err != nil || !strings.Contains(r.UserMessage, "boom did not answer (panic)") {
+		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+// A panic value may hold hook content (a plan body, a secret): the log gets
+// the fact, never the value.
+func TestPanicValueStaysOutOfTheLog(t *testing.T) {
+	d, logs := newDisp(t, "x", 100,
+		Listener{Name: "boom", Handle: func(context.Context, *Event) (Response, error) { panic("PLAN BODY sk-secret") }},
+		Listener{Name: "obs", Mode: Background, Observe: func(context.Context, *Event) error { panic("PLAN BODY sk-secret") }})
+	run(d, "x", false, prePayload)
+	run(d, "x", true, prePayload)
+	d.Adapters["x"] = panicAdapter{fakeAdapter{"x", 100}, true, false}
+	run(d, "x", false, prePayload)
+	if len(*logs) < 3 {
+		t.Fatalf("logs = %q, want a line per panic", *logs)
+	}
+	for _, l := range *logs {
+		if strings.Contains(l, "PLAN BODY") || strings.Contains(l, "sk-secret") {
+			t.Errorf("log line holds a panic value: %q", l)
+		}
+	}
+}
+
+func TestErrorListenerContributesNothing(t *testing.T) {
+	d, _ := newDisp(t, "x", 100, Listener{Name: "bad", Handle: func(context.Context, *Event) (Response, error) {
+		return Response{Permission: PermissionDeny, Context: "leak"}, errors.New("nope")
+	}})
+	var r Response
+	if err := json.Unmarshal([]byte(run(d, "x", false, prePayload)), &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Permission != PermissionNone || r.Context != "" || !strings.Contains(r.UserMessage, "bad did not answer (error)") {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestBackgroundNeverWritesStdout(t *testing.T) {
+	var ran, detached atomic.Int32
+	d, _ := newDisp(t, "x", 100,
+		Listener{Name: "obs", Mode: Background, Observe: func(context.Context, *Event) error { ran.Add(1); return nil }},
+		Listener{Name: "obs2", Mode: Background, Observe: func(context.Context, *Event) error { panic("x") }},
+		ctxListener("sync", 1, "c", nil))
+	d.Detach = func(string, []byte) error { detached.Add(1); return nil }
+	if out := run(d, "x", true, prePayload); out != "" {
+		t.Fatalf("stdout %q", out)
+	}
+	if out := run(d, "x", true, "not json"); out != "" {
+		t.Fatalf("stdout %q", out)
+	}
+	if ran.Load() != 1 || detached.Load() != 0 {
+		t.Fatalf("ran %d detached %d", ran.Load(), detached.Load())
+	}
+}
+
+func TestCodexDetachesOnlyWhenABackgroundListenerApplies(t *testing.T) {
+	var calls atomic.Int32
+	var gotAgent string
+	var gotPayload []byte
+	obs := Listener{Name: "obs", Mode: Background, Kinds: []Kind{KindToolPre}, Observe: func(context.Context, *Event) error { return nil }}
+	d, _ := newDisp(t, "codex", 100, obs)
+	d.Adapters["codex"] = detachingAdapter{fakeAdapter{"codex", 100}}
+	d.Detach = func(a string, p []byte) error { calls.Add(1); gotAgent, gotPayload = a, p; return nil }
+	run(d, "codex", false, `{"kind":"tool.post"}`)
+	if calls.Load() != 0 {
+		t.Fatal("detached without a matching listener")
+	}
+	run(d, "codex", false, prePayload)
+	if calls.Load() != 1 || gotAgent != "codex" || string(gotPayload) != prePayload {
+		t.Fatalf("%d %q %q", calls.Load(), gotAgent, gotPayload)
+	}
+	d2, _ := newDisp(t, "claude-code", 100, obs)
+	d2.Detach = d.Detach
+	run(d2, "claude-code", false, prePayload)
+	if calls.Load() != 1 {
+		t.Fatal("detached for another agent")
+	}
+}
+
+func TestNoCaptureSkipsMarkedListeners(t *testing.T) {
+	d, _ := newDisp(t, "x", 100,
+		Listener{Name: "cap", SkipNoCapture: true, Handle: func(context.Context, *Event) (Response, error) {
+			return Response{Context: "captured"}, nil
+		}},
+		ctxListener("plain", 2, "plain", nil))
+	d.NoCapture = true
+	if out := run(d, "x", false, prePayload); strings.Contains(out, "captured") || !strings.Contains(out, "plain") {
+		t.Fatal(out)
+	}
+}
+
+func TestUndecodableAndUnknownAgentGiveNoOpinion(t *testing.T) {
+	d, logs := newDisp(t, "x", 100, ctxListener("l", 1, "c", nil))
+	if out := run(d, "x", false, "garbage"); out != "" {
+		t.Fatal(out)
+	}
+	if out := run(d, "nope", false, prePayload); out != "" {
+		t.Fatal(out)
+	}
+	if len(*logs) != 2 {
+		t.Fatalf("logs %v", *logs)
+	}
+	big := `{"kind":"tool.pre","pad":"` + strings.Repeat("a", MaxPayload) + `"}`
+	if out := run(d, "x", false, big); out != "" {
+		t.Fatal("over cap answered")
+	}
+	if len(*logs) != 3 {
+		t.Fatalf("logs %v", *logs)
+	}
+}
+
+func TestAcceptsSixteenMiBPayload(t *testing.T) {
+	var got int
+	d, _ := newDisp(t, "x", 100, Listener{Name: "l", Handle: func(context.Context, *Event) (Response, error) {
+		got++
+		return Response{}, nil
+	}})
+	head, tail := `{"kind":"tool.pre","pad":"`, `"}`
+	payload := head + strings.Repeat("a", MaxPayload-len(head)-len(tail)) + tail
+	if len(payload) != MaxPayload {
+		t.Fatalf("len %d", len(payload))
+	}
+	run(d, "x", false, payload)
+	if got != 1 {
+		t.Fatal("listener did not run")
+	}
+}
+
+func TestNoListenerChangesWorkingDirectory(t *testing.T) {
+	before, _ := os.Getwd()
+	var in, after string
+	d, _ := newDisp(t, "x", 100, Listener{Name: "l", Handle: func(context.Context, *Event) (Response, error) {
+		in, _ = os.Getwd()
+		return Response{}, nil
+	}})
+	run(d, "x", false, prePayload)
+	after, _ = os.Getwd()
+	if in != before || after != before {
+		t.Fatalf("%q %q %q", before, in, after)
+	}
+	files, _ := filepath.Glob("*.go")
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, _ := os.ReadFile(f)
+		if strings.Contains(string(b), "os.Chdir") {
+			t.Errorf("%s calls os.Chdir", f)
+		}
+	}
+}
+
+func TestRegistryAddValidatesModeAndCopies(t *testing.T) {
+	r := &Registry{}
+	h := func(context.Context, *Event) (Response, error) { return Response{}, nil }
+	if err := r.Add(Listener{Name: "m", Mode: 7, Timeout: time.Second, Handle: h}); err == nil {
+		t.Fatal("bad mode accepted")
+	}
+	kinds := []Kind{KindToolPre}
+	nt := map[string][]string{"x": {"a"}}
+	if err := r.Add(Listener{Name: "c", Kinds: kinds, NativeTools: nt, Timeout: time.Second, Handle: h}); err != nil {
+		t.Fatal(err)
+	}
+	kinds[0] = KindSessionEnd
+	nt["x"][0] = "z"
+	got := r.All()[0]
+	if got.Kinds[0] != KindToolPre || got.NativeTools["x"][0] != "a" {
+		t.Fatalf("aliased: %+v", got)
+	}
+}
+
+type panicAdapter struct {
+	fakeAdapter
+	decode, encode bool
+}
+
+func (p panicAdapter) Decode(b []byte, now time.Time) (*Event, error) {
+	if p.decode {
+		panic("decode")
+	}
+	return p.fakeAdapter.Decode(b, now)
+}
+func (p panicAdapter) Encode(ev *Event, r Response) ([]byte, error) {
+	if p.encode {
+		panic("encode")
+	}
+	return p.fakeAdapter.Encode(ev, r)
+}
+
+func TestRunNeverPanics(t *testing.T) {
+	for _, pa := range []panicAdapter{{fakeAdapter{"x", 100}, true, false}, {fakeAdapter{"x", 100}, false, true}} {
+		d, logs := newDisp(t, "x", 100, ctxListener("l", 1, "c", nil))
+		d.Adapters["x"] = pa
+		if out := run(d, "x", false, prePayload); out != "" {
+			t.Fatalf("stdout %q", out)
+		}
+		if len(*logs) == 0 {
+			t.Fatal("not logged")
+		}
+	}
+	d, _ := newDisp(t, "x", 100)
+	d.Log = func(string) { panic("log") }
+	run(d, "x", false, "garbage")
+}
+
+func TestCancelledParentIsNotATimeout(t *testing.T) {
+	d, _ := newDisp(t, "x", 100, Listener{Name: "slow", Timeout: time.Minute, Handle: func(ctx context.Context, ev *Event) (Response, error) {
+		<-ctx.Done()
+		return Response{}, ctx.Err()
+	}})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var out bytes.Buffer
+	d.Run(ctx, "x", false, strings.NewReader(prePayload), &out)
+	if strings.Contains(out.String(), "timeout") || !strings.Contains(out.String(), "cancelled") {
+		t.Fatal(out.String())
+	}
+}
+
+func TestResultAtDeadlineIsKept(t *testing.T) {
+	o := call(context.Background(), 20*time.Millisecond, func(ctx context.Context) (Response, error) {
+		<-ctx.Done()
+		return Response{Context: "late"}, nil
+	})
+	if o.fail != "" || o.resp.Context != "late" {
+		t.Fatalf("%+v", o)
+	}
+}
+
+type detachingAdapter struct{ fakeAdapter }
+
+func (detachingAdapter) DetachesBackground() bool { return true }
+
+func TestDetachFollowsTheAdapterNotTheName(t *testing.T) {
+	var calls int
+	obs := Listener{Name: "obs", Mode: Background, Observe: func(context.Context, *Event) error { return nil }}
+	d, _ := newDisp(t, "third", 100, obs)
+	d.Adapters["third"] = detachingAdapter{fakeAdapter{"third", 100}}
+	d.Detach = func(string, []byte) error { calls++; return nil }
+	run(d, "third", false, prePayload)
+	if calls != 1 {
+		t.Fatal("no detach")
+	}
+}

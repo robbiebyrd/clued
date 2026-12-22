@@ -12,6 +12,7 @@ type hookEntry struct {
 	Type    string `json:"type"`
 	Command string `json:"command"`
 	Async   *bool  `json:"async"`
+	Timeout int    `json:"timeout"`
 }
 
 type hookGroup struct {
@@ -21,7 +22,12 @@ type hookGroup struct {
 
 const writeGuardMatcher = "Write|Edit|MultiEdit|NotebookEdit|Bash|EnterPlanMode|ExitPlanMode"
 
-func TestHooksJSONRegistersWriteGuardAsBlockingPreToolUse(t *testing.T) {
+// hookRunCommand is what hooks.json runs for every synchronous hook: the
+// listeners registered in the binary (write guard, peer guard, stop guard,
+// status review, prime) are picked by the event, not by the hook entry.
+const hookRunCommand = `"${CLAUDE_PLUGIN_ROOT}/scripts/clued" hook run --agent claude-code`
+
+func TestHooksJSONRunsTheListenersAsABlockingPreToolUse(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(repoRoot(t), "hooks", "hooks.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +41,7 @@ func TestHooksJSONRegistersWriteGuardAsBlockingPreToolUse(t *testing.T) {
 	var guard *hookGroup
 	for i, g := range doc.Hooks["PreToolUse"] {
 		for _, h := range g.Hooks {
-			if strings.HasSuffix(h.Command, "/scripts/clued\" hook write-guard") {
+			if h.Command == hookRunCommand {
 				guard = &doc.Hooks["PreToolUse"][i]
 			}
 		}
@@ -50,7 +56,7 @@ func TestHooksJSONRegistersWriteGuardAsBlockingPreToolUse(t *testing.T) {
 		t.Fatalf("hooks = %d, want 1", len(guard.Hooks))
 	}
 	h := guard.Hooks[0]
-	if h.Type != "command" || h.Command != `"${CLAUDE_PLUGIN_ROOT}/scripts/clued" hook write-guard` {
+	if h.Type != "command" || h.Command != hookRunCommand {
 		t.Errorf("hook = %+v", h)
 	}
 	if h.Async != nil {
@@ -88,9 +94,9 @@ func findHook(groups []hookGroup, suffix string) *hookEntry {
 
 func TestHooksJSONRunsStopGuardSynchronouslyOnStop(t *testing.T) {
 	hooks := readHooksJSON(t)
-	h := findHook(hooks["Stop"], "/scripts/clued\" hook stop-guard")
+	h := findHook(hooks["Stop"], "/scripts/clued\" hook run --agent claude-code")
 	if h == nil {
-		t.Fatal("stop-guard missing from Stop")
+		t.Fatal("hook run missing from Stop (the stop guard)")
 	}
 	if h.Type != "command" || !strings.HasPrefix(h.Command, `"${CLAUDE_PLUGIN_ROOT}/scripts/clued"`) {
 		t.Errorf("hook = %+v", *h)
@@ -103,18 +109,37 @@ func TestHooksJSONRunsStopGuardSynchronouslyOnStop(t *testing.T) {
 	}
 }
 
-func TestHooksJSONRunsStatusReviewOnSessionStartAndThrottledOnPrompts(t *testing.T) {
+// Status review and prime answer SessionStart, the review also each prompt
+// (throttled by the binary), all through one synchronous hook run: an async
+// hook's output is not added as context.
+func TestHooksJSONRunsTheSynchronousListenersOnSessionStartAndPrompts(t *testing.T) {
 	hooks := readHooksJSON(t)
-	const shim = `"${CLAUDE_PLUGIN_ROOT}/scripts/clued"`
-	if h := findHook(hooks["SessionStart"], "/scripts/clued\" hook status-review"); h == nil || h.Async != nil || !strings.HasPrefix(h.Command, shim) {
-		t.Errorf("SessionStart status-review = %+v, want a synchronous hook run from %s", h, shim)
+	for _, ev := range []string{"SessionStart", "UserPromptSubmit", "Stop", "PreToolUse"} {
+		n := 0
+		for _, g := range hooks[ev] {
+			for _, h := range g.Hooks {
+				if h.Command == hookRunCommand {
+					n++
+					if h.Async != nil || h.Type != "command" {
+						t.Errorf("%s: %+v, want a synchronous command hook", ev, h)
+					}
+				}
+			}
+		}
+		if n != 1 {
+			t.Errorf("%s runs `hook run` %d times, want once", ev, n)
+		}
 	}
-	if h := findHook(hooks["SessionStart"], "/scripts/clued\" hook prime"); h == nil || h.Async != nil || !strings.HasPrefix(h.Command, shim) {
-		t.Errorf("SessionStart prime = %+v, want a synchronous hook run from %s (an async hook's output is not added as context)", h, shim)
-	}
-	h := findHook(hooks["UserPromptSubmit"], "/scripts/clued\" hook status-review --every 30m")
-	if h == nil || h.Async != nil || !strings.HasPrefix(h.Command, shim) {
-		t.Errorf("UserPromptSubmit status-review = %+v, want a synchronous throttled hook run from %s", h, shim)
+	for ev, groups := range hooks {
+		for _, g := range groups {
+			for _, h := range g.Hooks {
+				for _, old := range []string{" hook status-review", " hook prime", " hook stop-guard", " hook write-guard", " hook peer-guard", " hook relay"} {
+					if strings.Contains(h.Command, old) {
+						t.Errorf("%s still registers the removed subcommand: %q", ev, h.Command)
+					}
+				}
+			}
+		}
 	}
 }
 

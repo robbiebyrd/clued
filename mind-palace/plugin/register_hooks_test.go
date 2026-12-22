@@ -97,7 +97,8 @@ func TestRegisterHooksWritesAllRequiredEventTypes(t *testing.T) {
 func TestRegisterHooksPointsToCorrectAbsolutePaths(t *testing.T) {
 	dir := t.TempDir()
 	h := registerHooks(t, dir, "{}", 1).hooks(t)
-	if got := h["PreToolUse"][0].Hooks[0].Command; got != launcherIn(dir)+" event-relay" {
+	// The generated hooks.json lists the hook run entry before the relay.
+	if got := h["PreToolUse"][1].Hooks[0].Command; got != launcherIn(dir)+" event-relay" {
 		t.Errorf("relay = %q", got)
 	}
 	g := h["SessionStart"][0]
@@ -108,9 +109,9 @@ func TestRegisterHooksPointsToCorrectAbsolutePaths(t *testing.T) {
 
 func TestRegisterHooksIsIdempotent(t *testing.T) {
 	h := registerHooks(t, t.TempDir(), "{}", 2).hooks(t)
-	// PreToolUse carries three clued entries: the relay, the plan guard and
-	// the peer guard.
-	for ev, want := range map[string]int{"PreToolUse": 3, "PostToolUse": 1, "SessionStart": 1} {
+	// PreToolUse carries two clued entries: the relay and the hook run
+	// (the write guard and the peer guard).
+	for ev, want := range map[string]int{"PreToolUse": 2, "PostToolUse": 1, "SessionStart": 1} {
 		if len(h[ev]) != want {
 			t.Errorf("%s has %d entries after second run, want %d", ev, len(h[ev]), want)
 		}
@@ -121,10 +122,10 @@ func TestRegisterHooksReplacesStaleCluedEntries(t *testing.T) {
 	seed := `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"/old/path/hooks/event-relay","async":true}]}]}}`
 	dir := t.TempDir()
 	h := registerHooks(t, dir, seed, 1).hooks(t)
-	if len(h["PreToolUse"]) != 3 {
-		t.Fatalf("PreToolUse = %d entries, want relay, plan guard and peer guard only", len(h["PreToolUse"]))
+	if len(h["PreToolUse"]) != 2 {
+		t.Fatalf("PreToolUse = %d entries, want the relay and hook run only", len(h["PreToolUse"]))
 	}
-	if got := h["PreToolUse"][0].Hooks[0].Command; got != launcherIn(dir)+" event-relay" {
+	if got := h["PreToolUse"][1].Hooks[0].Command; got != launcherIn(dir)+" event-relay" {
 		t.Errorf("relay = %q", got)
 	}
 }
@@ -133,8 +134,8 @@ func TestRegisterHooksPreservesNonCluedHooks(t *testing.T) {
 	seed := `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"/other/plugin/hook"}]}]}}`
 	dir := t.TempDir()
 	h := registerHooks(t, dir, seed, 1).hooks(t)
-	if len(h["PreToolUse"]) != 4 {
-		t.Fatalf("PreToolUse = %d entries, want 4", len(h["PreToolUse"]))
+	if len(h["PreToolUse"]) != 3 {
+		t.Fatalf("PreToolUse = %d entries, want 3", len(h["PreToolUse"]))
 	}
 	var other, relay bool
 	for _, g := range h["PreToolUse"] {
@@ -161,7 +162,7 @@ func TestRegisterHooksAddsWriteGuardWithItsMatcher(t *testing.T) {
 	h := registerHooks(t, t.TempDir(), "{}", 1).hooks(t)
 	var guards, relays int
 	for _, g := range h["PreToolUse"] {
-		if hasSuffixCommand(g, " hook write-guard") {
+		if hasSuffixCommand(g, " hook run --agent claude-code") {
 			guards++
 			if g.Matcher != writeGuardMatcher {
 				t.Errorf("matcher = %q", g.Matcher)
@@ -180,7 +181,7 @@ func TestRegisterHooksKeepsOneGuardWhenRunTwice(t *testing.T) {
 	h := registerHooks(t, t.TempDir(), "{}", 2).hooks(t)
 	n := 0
 	for _, g := range h["PreToolUse"] {
-		if hasSuffixCommand(g, " hook write-guard") {
+		if hasSuffixCommand(g, " hook run --agent claude-code") {
 			n++
 		}
 	}
@@ -197,27 +198,24 @@ func TestRegisterHooksRetiresTheBashPlanGuard(t *testing.T) {
 			t.Errorf("stale bash guard kept: %+v", g)
 		}
 	}
-	if len(h["PreToolUse"]) != 3 {
-		t.Errorf("PreToolUse = %d entries, want relay, write guard and peer guard", len(h["PreToolUse"]))
+	if len(h["PreToolUse"]) != 2 {
+		t.Errorf("PreToolUse = %d entries, want the relay and hook run", len(h["PreToolUse"]))
 	}
 }
 
 func TestRegisterHooksMirrorsTheBinaryHooks(t *testing.T) {
 	dir := t.TempDir()
 	h := registerHooks(t, dir, "{}", 2).hooks(t)
-	clued := launcherIn(dir)
-	want := map[string]string{
-		"Stop":             clued + " hook stop-guard",
-		"PreToolUse":       clued + " hook write-guard",
-		"UserPromptSubmit": clued + " hook status-review --every 30m",
-		"SessionStart":     clued + " hook status-review",
-	}
-	for ev, cmd := range want {
+	cmd := launcherIn(dir) + " hook run --agent claude-code"
+	for _, ev := range []string{"Stop", "PreToolUse", "UserPromptSubmit", "SessionStart"} {
 		n := 0
 		for _, g := range h[ev] {
 			for _, hk := range g.Hooks {
 				if hk.Command == cmd {
 					n++
+					if ev == "PreToolUse" && g.Matcher != writeGuardMatcher {
+						t.Errorf("PreToolUse matcher = %q", g.Matcher)
+					}
 				}
 			}
 		}
@@ -225,33 +223,11 @@ func TestRegisterHooksMirrorsTheBinaryHooks(t *testing.T) {
 			t.Errorf("%s: %q registered %d times after two runs, want 1", ev, cmd, n)
 		}
 	}
-	primes := 0
-	for _, g := range h["SessionStart"] {
-		for _, hk := range g.Hooks {
-			if hk.Command == clued+" hook prime" {
-				primes++
-			}
+	// hook run and the relay share one group where they share a matcher.
+	for _, ev := range []string{"Stop", "UserPromptSubmit"} {
+		if len(h[ev]) != 1 || len(h[ev][0].Hooks) != 2 {
+			t.Errorf("%s = %+v, want one group of hook run and the relay", ev, h[ev])
 		}
-	}
-	if primes != 1 {
-		t.Errorf("SessionStart: hook prime registered %d times after two runs, want 1", primes)
-	}
-	peerGuards := 0
-	for _, g := range h["PreToolUse"] {
-		for _, hk := range g.Hooks {
-			if hk.Command == clued+" hook peer-guard" {
-				peerGuards++
-				if g.Matcher != "Write|Edit|MultiEdit|NotebookEdit" {
-					t.Errorf("peer-guard matcher = %q", g.Matcher)
-				}
-			}
-		}
-	}
-	if peerGuards != 1 {
-		t.Errorf("PreToolUse: hook peer-guard registered %d times after two runs, want 1", peerGuards)
-	}
-	if len(h["Stop"]) != 2 || len(h["UserPromptSubmit"]) != 2 {
-		t.Errorf("Stop = %d groups, UserPromptSubmit = %d groups, want relay plus binary hook", len(h["Stop"]), len(h["UserPromptSubmit"]))
 	}
 }
 
@@ -265,8 +241,8 @@ func TestRegisterHooksReplacesStaleBinaryHooks(t *testing.T) {
 			}
 		}
 	}
-	if len(h["Stop"]) != 2 {
-		t.Errorf("Stop = %d groups, want 2", len(h["Stop"]))
+	if len(h["Stop"]) != 1 || len(h["Stop"][0].Hooks) != 2 {
+		t.Errorf("Stop = %+v, want one group of hook run and the relay", h["Stop"])
 	}
 }
 
@@ -289,5 +265,199 @@ func TestRegisterHooksAddsNoHooksKeyByDefault(t *testing.T) {
 	s := registerHooksWith(t, t.TempDir(), "{}", 2)
 	if _, ok := s["hooks"]; ok {
 		t.Errorf("hooks key written: %s", s["hooks"])
+	}
+}
+
+// register-hooks --codex installs the Codex hooks through the launcher, keeps
+// the user's entries, is idempotent, and hooks/uninstall takes them out again.
+func TestRegisterHooksCodexInstallsAndUninstallRemoves(t *testing.T) {
+	requireJq(t)
+	home := t.TempDir()
+	codexHome := filepath.Join(home, "codex")
+	if err := os.MkdirAll(codexHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	user := `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"/usr/local/bin/mine"}]}]}}`
+	hooksFile := filepath.Join(codexHome, "hooks.json")
+	if err := os.WriteFile(hooksFile, []byte(user), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := remoteEnv(t, home, closedPort(t), "CODEX_HOME="+codexHome, "CLAUDE_CONFIG_DIR="+filepath.Join(home, ".claude"))
+	data := filepath.Join(home, ".claude", "plugins", "data", "clued")
+	env = append(env, "CLAUDE_PLUGIN_DATA="+data)
+	var first []byte
+	for i := 0; i < 2; i++ {
+		r := runScript(t, filepath.Join(repoRoot(t), "hooks/register-hooks"), "", env, "--codex")
+		if r.code != 0 || !strings.Contains(r.stdout, "registered the Codex hooks as trusted in "+hooksFile) {
+			t.Fatalf("run %d: %+v", i, r)
+		}
+		b, err := os.ReadFile(hooksFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			first = b
+		} else if string(b) != string(first) {
+			t.Error("second run changed hooks.json")
+		}
+	}
+	var d struct {
+		Hooks map[string][]struct {
+			Hooks []struct{ Command string } `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(first, &d); err != nil {
+		t.Fatal(err)
+	}
+	launcher := filepath.Join(data, "bin", "clued-hook")
+	if g := d.Hooks["PreToolUse"]; len(g) != 2 || g[0].Hooks[0].Command != "/usr/local/bin/mine" || g[1].Hooks[0].Command != launcher+" hook run --agent codex" {
+		t.Errorf("PreToolUse = %+v", g)
+	}
+	if _, err := os.Stat(filepath.Join(data, "codex-hooks.json")); err != nil {
+		t.Fatal(err)
+	}
+	r := runScript(t, filepath.Join(repoRoot(t), "hooks/uninstall"), "", env, "--keep-config", "--keep-server", "--keep-mongo-binary")
+	if r.code != 0 || !strings.Contains(r.stdout, "removed clued's hooks from Codex's hooks.json") {
+		t.Fatalf("uninstall: %+v", r)
+	}
+	b, _ := os.ReadFile(hooksFile)
+	d.Hooks = nil
+	if err := json.Unmarshal(b, &d); err != nil || len(d.Hooks) != 1 || len(d.Hooks["PreToolUse"]) != 1 {
+		t.Errorf("after uninstall: %s (%v)", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(data, "codex-hooks.json")); !os.IsNotExist(err) {
+		t.Error("record kept")
+	}
+}
+
+// check-setup reports a Codex entry that is not trusted, and only when codex
+// is installed and register-hooks --codex left its record.
+func TestCheckSetupReportsCodexHooksThatAreNotTrusted(t *testing.T) {
+	requireJq(t)
+	home := t.TempDir()
+	codexHome := filepath.Join(home, "codex")
+	data := filepath.Join(home, ".claude", "plugins", "data", "clued")
+	if err := os.MkdirAll(data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(data, "config.json"), []byte("{}"), 0o644)
+	fake := t.TempDir()
+	writeExecutable(t, fake, "codex", "#!/bin/sh\n")
+	env := remoteEnv(t, home, closedPort(t), "CODEX_HOME="+codexHome, "CLAUDE_PLUGIN_DATA="+data)
+	env = append(env, "PATH="+fake+":"+binaryDir(t)+":/usr/bin:/bin")
+	if r := runScript(t, filepath.Join(repoRoot(t), "hooks/register-hooks"), "", env, "--codex"); r.code != 0 {
+		t.Fatalf("register-hooks: %+v", r)
+	}
+	check := filepath.Join(repoRoot(t), "hooks/check-setup")
+	if r := runScript(t, check, "", env); r.stdout != "" {
+		t.Fatalf("trusted entries reported: %s", r.stdout)
+	}
+	if err := os.Remove(filepath.Join(codexHome, "config.toml")); err != nil {
+		t.Fatal(err)
+	}
+	r := runScript(t, check, "", env)
+	msg := systemMessage(t, r)
+	if !strings.Contains(msg, "Codex hooks: SessionStart untrusted") || !strings.Contains(msg, "register-hooks --codex") {
+		t.Errorf("message = %s", msg)
+	}
+	// Without codex on PATH nothing is checked.
+	env = append(env, "PATH="+binaryDir(t)+":/usr/bin:/bin")
+	if r := runScript(t, check, "", env); r.stdout != "" {
+		t.Errorf("reported without codex: %s", r.stdout)
+	}
+}
+
+// An entry the user edited gets no trust row, so register-hooks must not say
+// everything is trusted.
+func TestRegisterHooksCodexSaysWhenAnEntryIsNotTrusted(t *testing.T) {
+	requireJq(t)
+	home := t.TempDir()
+	codexHome := filepath.Join(home, "codex")
+	data := filepath.Join(home, ".claude", "plugins", "data", "clued")
+	env := remoteEnv(t, home, closedPort(t), "CODEX_HOME="+codexHome, "CLAUDE_CONFIG_DIR="+filepath.Join(home, ".claude"), "CLAUDE_PLUGIN_DATA="+data)
+	script := filepath.Join(repoRoot(t), "hooks/register-hooks")
+	if r := runScript(t, script, "", env, "--codex"); r.code != 0 || !strings.Contains(r.stdout, "as trusted in") {
+		t.Fatalf("first run: %+v", r)
+	}
+	hf := filepath.Join(codexHome, "hooks.json")
+	b, _ := os.ReadFile(hf)
+	os.WriteFile(hf, []byte(strings.Replace(string(b), `"timeout": 10`, `"timeout": 99`, 1)), 0o644)
+	r := runScript(t, script, "", env, "--codex")
+	if r.code != 0 || strings.Contains(r.stdout, "as trusted in") || !strings.Contains(r.stdout, "not trusted") {
+		t.Errorf("second run: %+v", r)
+	}
+}
+
+// The Codex entries run one launcher, in clued's own data folder, whatever
+// CLAUDE_PLUGIN_DATA says: /clued-setup installs them from its Bash tool
+// (CLAUDE_PLUGIN_DATA unset), while every session start refreshes the
+// launcher as a plugin hook (CLAUDE_PLUGIN_DATA set to a folder per plugin
+// id). After a plugin update moved the root, the Codex launcher runs the new
+// root; check-setup reads the record from the same folder, and a plugin-root
+// naming a removed folder is reported, not run as a silent no-op (review I-1).
+func TestCodexLauncherFollowsAMovedPluginRoot(t *testing.T) {
+	requireJq(t)
+	home := t.TempDir()
+	codexHome := filepath.Join(home, "codex")
+	clued := filepath.Join(home, ".claude", "plugins", "data", "clued")
+	perID := filepath.Join(home, ".claude", "plugins", "data", "clued-clued-local")
+	if err := os.MkdirAll(clued, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(clued, "config.json"), []byte("{}"), 0o644)
+	repo := repoRoot(t)
+	env := remoteEnv(t, home, closedPort(t), "CODEX_HOME="+codexHome, "CLAUDE_CONFIG_DIR="+filepath.Join(home, ".claude"))
+
+	// /clued-setup: no CLAUDE_PLUGIN_DATA.
+	if r := runScript(t, filepath.Join(repo, "hooks/register-hooks"), "", env, "--codex"); r.code != 0 || !strings.Contains(r.stdout, "as trusted in") {
+		t.Fatalf("register-hooks --codex: %+v", r)
+	}
+	launcher := filepath.Join(clued, "bin", "clued-hook")
+	if b, _ := os.ReadFile(filepath.Join(codexHome, "hooks.json")); !strings.Contains(string(b), launcher+" hook run --agent codex") {
+		t.Fatalf("hooks.json does not run %s:\n%s", launcher, b)
+	}
+
+	// A plugin update: the new root (symlinked hooks, a scripts/clued that
+	// records its runs) starts a session as a plugin hook would.
+	moved := t.TempDir()
+	for _, d := range []string{"hooks", ".claude-plugin"} {
+		if err := os.Symlink(filepath.Join(repo, d), filepath.Join(moved, d)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.MkdirAll(filepath.Join(moved, "scripts"), 0o755)
+	ran := filepath.Join(moved, "ran")
+	writeExecutable(t, filepath.Join(moved, "scripts"), "clued", "#!/bin/bash\necho \"$*\" >> '"+ran+"'\nexec '"+filepath.Join(repo, "scripts", "clued")+"' \"$@\"\n")
+	if r := runScript(t, filepath.Join(moved, "hooks/register-hooks"), "", append(env, "CLAUDE_PLUGIN_DATA="+perID), "--quiet"); r.code != 0 {
+		t.Fatalf("session-start refresh: %+v", r)
+	}
+	for _, d := range []string{clued, perID} {
+		if b, _ := os.ReadFile(filepath.Join(d, "plugin-root")); strings.TrimSpace(string(b)) != moved {
+			t.Errorf("%s/plugin-root = %q, want %s", d, b, moved)
+		}
+	}
+	// The Codex launcher now runs the moved root.
+	payload := `{"hook_event_name":"Stop","session_id":"s","turn_id":"t","cwd":"/tmp","stop_hook_active":false}`
+	if r := runScript(t, launcher, payload, append(env, "CLUED_NO_CAPTURE=1"), "hook", "run", "--agent", "codex"); r.code != 0 {
+		t.Fatalf("launcher: %+v", r)
+	}
+	if b, _ := os.ReadFile(ran); !strings.Contains(string(b), "hook run --agent codex") {
+		t.Errorf("the moved root did not run: %q", b)
+	}
+
+	// check-setup, run as a plugin hook (CLAUDE_PLUGIN_DATA per plugin id),
+	// reads the record from clued's folder and reports a plugin-root that
+	// names a removed folder.
+	fake := t.TempDir()
+	writeExecutable(t, fake, "codex", "#!/bin/sh\n")
+	checkEnv := append(env, "CLAUDE_PLUGIN_DATA="+perID, "PATH="+fake+":"+binaryDir(t)+":/usr/bin:/bin")
+	check := filepath.Join(repo, "hooks/check-setup")
+	if r := runScript(t, check, "", checkEnv); r.stdout != "" {
+		t.Fatalf("a reachable launcher reported: %s", r.stdout)
+	}
+	os.WriteFile(filepath.Join(clued, "plugin-root"), []byte(filepath.Join(home, "gone", "1.2.39")+"\n"), 0o644)
+	msg := systemMessage(t, runScript(t, check, "", checkEnv))
+	if !strings.Contains(msg, "Codex hooks: SessionStart unreachable") || !strings.Contains(msg, "register-hooks --codex") {
+		t.Errorf("message = %s", msg)
 	}
 }

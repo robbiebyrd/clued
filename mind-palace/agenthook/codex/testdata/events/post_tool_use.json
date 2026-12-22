@@ -1,0 +1,45 @@
+{
+  "Agent": "codex",
+  "Variant": "",
+  "Kind": "tool.post",
+  "NativeName": "PostToolUse",
+  "Time": "2026-01-02T03:04:05Z",
+  "Session": {
+    "ID": "sess-codex-1",
+    "TurnID": "turn-42",
+    "CWD": "/work/repo",
+    "TranscriptPath": "",
+    "Model": "",
+    "PermissionMode": "",
+    "Source": "",
+    "Reason": ""
+  },
+  "Subagent": null,
+  "Tool": {
+    "CallID": "call_9",
+    "Name": "shell",
+    "Kind": "shell",
+    "MCP": null,
+    "Input": {
+      "command": [
+        "bash",
+        "-lc",
+        "ls -la"
+      ]
+    },
+    "Files": null,
+    "Command": "ls -la",
+    "Output": {
+      "exit_code": 0,
+      "stdout": "total 8\n"
+    },
+    "Error": ""
+  },
+  "Prompt": "",
+  "LastMessage": "",
+  "Notification": null,
+  "CompactTrigger": "",
+  "Usage": null,
+  "StopActive": false,
+  "Raw": null
+}

@@ -1,0 +1,39 @@
+{
+  "Agent": "codex",
+  "Variant": "",
+  "Kind": "tool.pre",
+  "NativeName": "PreToolUse",
+  "Time": "2026-01-02T03:04:05Z",
+  "Session": {
+    "ID": "01a29e9d-6ac0-72e2-85bf-2d6696518673",
+    "TurnID": "01a29e9d-6e49-7543-8d54-337f3d3a81d2",
+    "CWD": "/tmp/scratch/codex-scratch",
+    "TranscriptPath": "/home/user/.codex/sessions/2026/12/22/rollout-2026-12-22T16-37-26-01a29e9d-6ac0-72e2-85bf-2d6696518673.jsonl",
+    "Model": "gpt-6-luna",
+    "PermissionMode": "bypassPermissions",
+    "Source": "",
+    "Reason": ""
+  },
+  "Subagent": null,
+  "Tool": {
+    "CallID": "exec-9330b10c-df42-4b91-aef4-d011e3a69fd0",
+    "Name": "mcp__envdump__dump_env",
+    "Kind": "mcp",
+    "MCP": {
+      "Server": "envdump",
+      "Tool": "dump_env"
+    },
+    "Input": {},
+    "Files": null,
+    "Command": "",
+    "Output": null,
+    "Error": ""
+  },
+  "Prompt": "",
+  "LastMessage": "",
+  "Notification": null,
+  "CompactTrigger": "",
+  "Usage": null,
+  "StopActive": false,
+  "Raw": null
+}

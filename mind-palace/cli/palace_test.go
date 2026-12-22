@@ -275,7 +275,7 @@ func TestRemoteStatusReviewNotesProjectFromDirectoryName(t *testing.T) {
 	root := finishedStoryDir(t)
 
 	in := `{"hook_event_name":"UserPromptSubmit","cwd":` + strconv.Quote(root) + `}`
-	r := execStdin(t, in, "hook", "status-review", "--state-dir", t.TempDir())
+	r := hookRun(t, in)
 	if r.code != 0 {
 		t.Fatalf("got %+v", r)
 	}

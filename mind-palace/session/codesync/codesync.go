@@ -27,7 +27,7 @@ import (
 )
 
 // The budget of one run (plan 0010, "Budget"): code sync gets what is left
-// of the hook relay's 5 seconds, at most DefaultBudget, and reads at most
+// of the hook run --background's 5 seconds, at most DefaultBudget, and reads at most
 // DefaultMaxBytes of changed content; the rest stays pending for the next
 // run.
 const (
@@ -100,7 +100,7 @@ type Request struct {
 	// Store is the code store of the project; nil opens code/remotecode
 	// over Config for the resolved project.
 	Store code.Store
-	// Log receives a line worth keeping in relay.log (a quota refusal).
+	// Log receives a line worth keeping in hook.log (a quota refusal).
 	Log func(msg string)
 	// Now is the clock (time.Now when nil).
 	Now func() time.Time
@@ -1043,7 +1043,7 @@ func (r *run) withWorktree(ctx context.Context, fn func() error) error {
 
 // refusal handles a failed request: the server refusing the feature (no
 // code transport, no entitlement, quota full) starts a back-off and ends
-// the run quietly, with one relay.log line for the quota; anything else is
+// the run quietly, with one hook.log line for the quota; anything else is
 // returned and the work stays pending.
 func (r *run) refusal(err error) error {
 	var reason string
@@ -1064,7 +1064,7 @@ func (r *run) refusal(err error) error {
 	return nil
 }
 
-// String renders a report as one line, for relay.log and the CLI.
+// String renders a report as one line, for hook.log and the CLI.
 func (rep Report) String() string {
 	if rep.Skipped != "" {
 		return "code sync skipped: " + rep.Skipped

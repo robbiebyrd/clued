@@ -76,18 +76,18 @@ type Config struct {
 	// next to the config file); not read from the file.
 	TokenCache string `json:"-"`
 
-	// PrimeOnStart, when false, stops `hook prime` from adding the prime
+	// PrimeOnStart, when false, stops the prime hook from adding the prime
 	// report to new, resumed, cleared and compacted sessions; unset means
 	// on. CLUED_PRIME_ON_START (a boolean) overrides it.
 	PrimeOnStart *bool `json:"primeOnStart,omitempty"`
 
-	// PrimeTemplate names the context template `hook prime` renders at
+	// PrimeTemplate names the context template the prime hook renders at
 	// session start (a user template of that name replaces a built-in one;
 	// the repository's are never used); unset means "prime".
 	// CLUED_PRIME_TEMPLATE overrides it.
 	PrimeTemplate string `json:"primeTemplate,omitempty"`
 
-	// PeerGuard, when false, stops `hook peer-guard` from warning before an
+	// PeerGuard, when false, stops the peer guard from warning before an
 	// edit to a file another live agent of the repository edited in the
 	// last 30 minutes; unset means on. CLUED_PEER_GUARD overrides it: a
 	// boolean, or on or off.
@@ -223,7 +223,7 @@ func (c Config) CodeSyncEnabled() bool {
 // PrimesOnStart reports whether sessions start with the prime report.
 func (c Config) PrimesOnStart() bool { return c.PrimeOnStart == nil || *c.PrimeOnStart }
 
-// PeerGuardEnabled reports whether `hook peer-guard` may warn.
+// PeerGuardEnabled reports whether the peer guard may warn.
 func (c Config) PeerGuardEnabled() bool { return c.PeerGuard == nil || *c.PeerGuard }
 
 // Remote reports whether the plugin runs in remote mode, which is the case
@@ -244,7 +244,7 @@ const DefaultPrimeTemplate = "prime"
 // the same one; a test in cli checks the two agree).
 var templateNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
-// PrimeTemplateName is the template `hook prime` renders: PrimeTemplate, or
+// PrimeTemplateName is the template the prime hook renders: PrimeTemplate, or
 // "prime" when it is unset or not a valid template name.
 func (c Config) PrimeTemplateName() string {
 	if c.PrimeTemplate == "" || !templateNameRE.MatchString(c.PrimeTemplate) {

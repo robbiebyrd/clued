@@ -1,0 +1,38 @@
+{
+  "Agent": "codex",
+  "Variant": "",
+  "Kind": "tool.post",
+  "NativeName": "PostToolUse",
+  "Time": "2026-01-02T03:04:05Z",
+  "Session": {
+    "ID": "01a29e97-d3eb-7fe2-9e26-6f17e92bd2ae",
+    "TurnID": "01a29e97-d6d4-7710-bb22-a3d6e3e7e8ad",
+    "CWD": "/tmp/scratch/codex-scratch",
+    "TranscriptPath": "/home/user/.codex/sessions/2026/12/22/rollout-2026-12-22T16-31-20-01a29e97-d3eb-7fe2-9e26-6f17e92bd2ae.jsonl",
+    "Model": "gpt-6-luna",
+    "PermissionMode": "bypassPermissions",
+    "Source": "",
+    "Reason": ""
+  },
+  "Subagent": null,
+  "Tool": {
+    "CallID": "exec-d94c6a91-f3a5-4b58-bd35-c01aa7fbc779",
+    "Name": "Bash",
+    "Kind": "shell",
+    "MCP": null,
+    "Input": {
+      "command": "ls"
+    },
+    "Files": null,
+    "Command": "ls",
+    "Output": "README.md\ncalc.py\nnotes.txt\n",
+    "Error": ""
+  },
+  "Prompt": "",
+  "LastMessage": "",
+  "Notification": null,
+  "CompactTrigger": "",
+  "Usage": null,
+  "StopActive": false,
+  "Raw": null
+}

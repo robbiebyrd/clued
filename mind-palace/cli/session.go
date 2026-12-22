@@ -18,6 +18,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/adapters"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"github.com/robbiebyrd/clued/mind-palace/collect/prime"
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
@@ -164,12 +166,19 @@ func (a *App) closeForwarder() {
 // redacted values; a nil publisher (remote mode) skips it. The daemon and
 // `server run` pass their event hub, the other commands
 // App.sessionPublisher's.
+//
+// The outermost layer is agentstore.Wrap, which fills `agent_event` on every
+// hook event. It MUST stay outside the redacting store: the projection reads
+// tool_input, which metadata-only capture strips, and the redactor then drops
+// (metadata-only) or masks (secrets) agent_event.tool.command along with the
+// rest of the document. Moved inside, a metadata-only capture would lose the
+// files of a Codex apply_patch, and the shell command would be stored unredacted.
 func capturing(store session.Store, cfg session.Config, pub events.Publisher) session.Store {
 	wrapped, err := redact.FromConfig(sessionevents.Wrap(store, pub, sessionevents.Options{}), cfg)
 	if err != nil {
 		log.Printf("clued: %v", err)
 	}
-	return wrapped
+	return agentstore.Wrap(wrapped, adapters.Default())
 }
 
 // sessionTools builds the session MCP tools; the store is connected on the

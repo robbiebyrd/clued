@@ -21,7 +21,7 @@ SERVER_URL="${CLUED_SERVER_URL:-$SERVER_URL}"
 
 # What the binary serves in this mode, for the missing-binary message.
 if [[ -n "$SERVER_URL" ]]; then
-  NEEDS_BINARY="the hook relay and the MCP servers"
+  NEEDS_BINARY="the hooks and the MCP servers"
 else
   NEEDS_BINARY="the session daemon and the MCP servers"
 fi
@@ -150,6 +150,19 @@ if [[ -z "$SERVER_URL" && -f "$SETTINGS_FILE" && -f "$CLUED_CA" && "${CLUED_OTLP
     && jq -e '.result.trusted == false' <<<"$trust_out" &>/dev/null; then
     problems+=("clued: Claude Code's telemetry to the daemon is not sent: the system's trust store does not accept the daemon's certificate ($(jq -r '.result.trust_error // "unknown"' <<<"$trust_out")). Trust its CA with: bash \"${PLUGIN_ROOT}/hooks/otlp-settings\" --on (it prints any step that needs root), or turn the telemetry off with --off")
   fi
+fi
+
+# Codex hooks: when clued installed hooks into Codex (register-hooks --codex
+# left its record) and codex is here, report every entry that is not ok. The
+# record and the launcher Codex runs live in clued's own data folder, never
+# under $CLAUDE_PLUGIN_DATA (a folder per plugin id in a hook process).
+CODEX_DIR="${HOME}/.claude/plugins/data/clued"
+CODEX_RECORD="${CODEX_DIR}/codex-hooks.json"
+if (( have_binary )) && [[ -f "$CODEX_RECORD" ]] && command -v codex &>/dev/null && command -v jq &>/dev/null \
+  && codex_out=$("$CLUED" hook check --agent codex --record-file "$CODEX_RECORD" --launcher "${CODEX_DIR}/bin/clued-hook" 2>/dev/null); then
+  while IFS= read -r line; do
+    [[ -n "$line" ]] && problems+=("clued: Codex hooks: $line")
+  done < <(jq -r '.result.entries[]? | select(.state != "ok") | "\(.event) \(.state) (\(.reason); \(.next))"' <<<"$codex_out" 2>/dev/null)
 fi
 
 if (( ${#problems[@]} > 0 )); then

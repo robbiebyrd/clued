@@ -14,6 +14,8 @@ import (
 // AsyncAPIPath is the repository-relative path of the AsyncAPI document.
 const AsyncAPIPath = "docs/events/asyncapi.yaml"
 
+//go:generate go run ./internal/genagentevent
+
 const envelopeFile = "envelope.json"
 
 //go:embed schemas/v1/*.json

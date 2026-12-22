@@ -62,23 +62,13 @@ func newPeerFixture(t *testing.T) *peerFixture {
 
 // edit is a PreToolUse Edit input of the given agent of session s1 (agent
 // "" is the main thread) for path, with cwd the main checkout.
-func (f *peerFixture) edit(agent, path string) PeerInput {
-	ti, _ := json.Marshal(map[string]string{"file_path": path, "old_string": "a", "new_string": "b"})
-	return PeerInput{SessionID: "s1-0000000000", AgentID: agent, Cwd: f.main, ToolName: "Edit", ToolInput: ti}
+func (f *peerFixture) edit(agent, path string) PeerCall {
+	return PeerCall{SessionID: "s1-0000000000", AgentID: agent, Cwd: f.main, Paths: []string{path}}
 }
 
-func context_(t *testing.T, d *PreToolDecision) string {
+func context_(t *testing.T, d string) string {
 	t.Helper()
-	if d == nil {
-		return ""
-	}
-	if d.Denied() || d.HookSpecificOutput.PermissionDecision != "" {
-		t.Fatalf("peer-guard must never decide a permission: %+v", d)
-	}
-	if d.HookSpecificOutput.HookEventName != "PreToolUse" {
-		t.Errorf("hookEventName = %q", d.HookSpecificOutput.HookEventName)
-	}
-	return d.HookSpecificOutput.AdditionalContext
+	return d
 }
 
 func TestPeerGuardWarnsAboutASiblingSubagentInAnotherWorktree(t *testing.T) {
@@ -324,16 +314,16 @@ func TestPeerGuardIgnoresOtherToolsAndPathsOutsideARepository(t *testing.T) {
 	f := newPeerFixture(t)
 	f.agents = []PeerAgent{{SessionID: "s2", Files: []string{"a.go", "pkg/a.go"}}}
 	in := f.edit("", filepath.Join(f.main, "pkg", "a.go"))
-	in.ToolName = "Read"
-	if f.guard.CheckPeers(context.Background(), in) != nil {
-		t.Error("Read warned")
+	in.Paths = nil
+	if f.guard.CheckPeers(context.Background(), in) != "" {
+		t.Error("a call with no path warned")
 	}
 	outside := filepath.Join(filepath.Dir(f.home), "loose", "a.go")
-	if f.guard.CheckPeers(context.Background(), f.edit("", outside)) != nil {
+	if f.guard.CheckPeers(context.Background(), f.edit("", outside)) != "" {
 		t.Error("a path outside any worktree warned")
 	}
 	f.guard.Origin = func(context.Context, string) string { return "" }
-	if f.guard.CheckPeers(context.Background(), f.edit("", filepath.Join(f.main, "pkg", "a.go"))) != nil {
+	if f.guard.CheckPeers(context.Background(), f.edit("", filepath.Join(f.main, "pkg", "a.go"))) != "" {
 		t.Error("a repository without an origin warned")
 	}
 	if f.lookups.Load() != 0 {
@@ -341,7 +331,7 @@ func TestPeerGuardIgnoresOtherToolsAndPathsOutsideARepository(t *testing.T) {
 	}
 	f.guard.Slug = func(string) string { return "../escape" }
 	f.guard.Origin = func(context.Context, string) string { return peerOrigin }
-	if f.guard.CheckPeers(context.Background(), f.edit("", filepath.Join(f.main, "pkg", "a.go"))) != nil {
+	if f.guard.CheckPeers(context.Background(), f.edit("", filepath.Join(f.main, "pkg", "a.go"))) != "" {
 		t.Error("a slug that is not a file name warned")
 	}
 }
@@ -349,12 +339,11 @@ func TestPeerGuardIgnoresOtherToolsAndPathsOutsideARepository(t *testing.T) {
 func TestPeerGuardReadsNotebookPathAndRelativePaths(t *testing.T) {
 	f := newPeerFixture(t)
 	f.agents = []PeerAgent{{SessionID: "s2", Files: []string{"pkg/n.ipynb", "pkg/r.go"}}}
-	nb := PeerInput{SessionID: "s1", Cwd: f.main, ToolName: "NotebookEdit",
-		ToolInput: json.RawMessage(`{"notebook_path":"` + filepath.Join(f.main, "pkg", "n.ipynb") + `"}`)}
+	nb := PeerCall{SessionID: "s1", Cwd: f.main, Paths: []string{filepath.Join(f.main, "pkg", "n.ipynb")}}
 	if context_(t, f.guard.CheckPeers(context.Background(), nb)) == "" {
 		t.Error("NotebookEdit not warned")
 	}
-	rel := PeerInput{SessionID: "s1", Cwd: f.main, ToolName: "Write", ToolInput: json.RawMessage(`{"file_path":"pkg/./r.go"}`)}
+	rel := PeerCall{SessionID: "s1", Cwd: f.main, Paths: []string{"pkg/./r.go"}}
 	if !strings.Contains(context_(t, f.guard.CheckPeers(context.Background(), rel)), "pkg/r.go was edited") {
 		t.Error("a relative file_path not resolved against cwd")
 	}
@@ -366,7 +355,7 @@ func TestPeerGuardFilesArePrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.agents = []PeerAgent{{SessionID: "s2", Files: []string{"pkg/a.go"}}}
-	if f.guard.CheckPeers(context.Background(), f.edit("", filepath.Join(f.main, "pkg", "a.go"))) == nil {
+	if f.guard.CheckPeers(context.Background(), f.edit("", filepath.Join(f.main, "pkg", "a.go"))) == "" {
 		t.Fatal("not warned")
 	}
 	info, err := os.Stat(f.dir)
@@ -409,4 +398,14 @@ func readSnapshot(t *testing.T, f *peerFixture) PeerSnapshot {
 		t.Fatal(err)
 	}
 	return s
+}
+
+func TestPeerGuardWarnsForEveryFileOfACodexPatch(t *testing.T) {
+	f := newPeerFixture(t)
+	f.agents = []PeerAgent{{SessionID: "s2-0000000000", Cwd: f.main, LastSeen: peerNow.Add(-time.Minute), Files: []string{"pkg/b.go"}}}
+	c := PeerCall{SessionID: "s1-0000000000", Cwd: f.main, Paths: []string{"pkg/a.go", "pkg/b.go"}}
+	got := f.guard.CheckPeers(context.Background(), c)
+	if !strings.Contains(got, "pkg/b.go was edited") || strings.Contains(got, "pkg/a.go") {
+		t.Errorf("warning = %q, want one naming only pkg/b.go", got)
+	}
 }

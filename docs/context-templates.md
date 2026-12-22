@@ -87,7 +87,7 @@ ticket: {{.Vars.ticket}}
 |---|---|
 | `description` | Shown by `context templates` and `list_context_templates` |
 | `maxChars` | Longest output, counted in bytes. `--max-chars` or `max_tokens` overrides it |
-| `budget` | Time to collect the sources, a Go duration. A repository template gets at most `10s`. `hook prime` ignores it: its own `--budget` (default `3s`) applies |
+| `budget` | Time to collect the sources, a Go duration. A repository template gets at most `10s`. the `prime` hook (`hook run` on SessionStart) ignores it: its own 3 s budget applies |
 | `vars` | Variables and their defaults; the caller's values replace them |
 | `sources` | Source names (the field names below, any case). See "Which sources are collected" |
 | `handlesUnavailable` | `true` drops the unavailable footer: the template reports failures itself |
@@ -139,7 +139,7 @@ you say anything about them:
 | Source | Fields |
 |---|---|
 | `.Env` | `Cwd`, `ProjectPath` (the `~/.claude/projects` name), `AccountID`, `Host`, `HasAccount`, `HasHost` |
-| `.Clued` | `ConfigPath`, `Mode` (`server`, `daemon`, `none`), `Health` (`healthy`, `unreachable` for a server, `not running` for the daemon), `ServerURL`, `DaemonPort`, `DisabledEnrichers`, `EnabledEnrichers`, `Account` and `Token` (server mode, when the server answered: the account writes are stamped with and the token's name, never the secret) |
+| `.Clued` | `ConfigPath`, `Mode` (`server`, `daemon`, `none`), `Health` (`healthy`, `unreachable` for a server, `not running` for the daemon), `ServerURL`, `DaemonPort`, `DisabledEnrichers`, `EnabledEnrichers`, `Account` and `Token` (server mode, when the server answered: the account writes are stamped with and the token's name, never the secret), `CodexHooks` and `CodexNext` (the state of clued's Codex hook entries: `ok`, or the first that is not, with what to do; empty when clued installed none) |
 | `.Files` | `Items` (one per key document, present or not), `PlanFiles`, `StoryFiles` (file counts) |
 | `.Git` | `Branch` (empty on a detached HEAD), `DefaultBranch`, `Origin`, `BaseRef` (the base `BaseLog` and `DiffStat` read: `origin/<default>` when that remote-tracking branch exists, else the local `<default>`, else empty), `BaseLog` (last 15 commits of the base), `HeadLog` (last 10 of HEAD), `DiffStat` (committed changes against the base) |
 | `.Changes` | What the branch holds against the base `.Git` uses: `BaseRef` (short, as in `.Git`), `MergeBase` (short SHA) and `MergeBaseTime` (its commit time), `Commits` (the branch's own commits, newest first, at most 50; `MoreCommits` when there are others), `Files` (the files changed since the merge base, at most 100; `MoreFiles` when there are others), `Added` and `Removed` (lines over every changed file, not only the listed ones), `Stories` and `Plans` (the stories and plans among the changed files, with their status now; `deleted` when the store no longer has one, and no status when plans and stories cannot be read). Disabled, printing `[FALLBACK: BRANCH]`, outside a repository, on a detached HEAD, or with no base |
@@ -177,7 +177,7 @@ The key documents and the lines of each kept in `Head`: `README.md` 80,
 
 `.Vars` holds the front matter's `vars` with the caller's values over them.
 A name nobody set prints nothing. `session` is set by `--session` or
-`CLAUDE_SESSION_ID`; `hook prime` passes no variables, so a template it
+`CLAUDE_SESSION_ID`; the `prime` hook passes no variables, so a template it
 renders sees only its own defaults.
 
 A field name clued does not know at the root (a template written for a newer
@@ -241,8 +241,8 @@ caches the new values: run it when a value looks wrong.
 Use `{{age .Memory.CollectedAt}}` to show how old a value is.
 
 The cache is also warmed ahead of renders, for `.Clued`, `.Files`, `.Git`,
-`.Memory` and `.Build`: by the capture daemon in local mode and by `hook
-relay` in remote mode. Warming only saves time. A render checks freshness
+`.Memory` and `.Build`: by the capture daemon in local mode and by `hook run
+--background` in remote mode. Warming only saves time. A render checks freshness
 itself. [PROTOCOL.md](../PROTOCOL.md) section 4.8 says when warming runs and
 what it trusts.
 
@@ -293,7 +293,7 @@ budget again, so allow twice the budget in all.
 ## Repository templates are untrusted
 
 A repository template is whatever the checkout holds. It runs only when a
-caller names it: `hook prime` never reads the repository layer. It is held to
+caller names it: the `prime` hook never reads the repository layer. It is held to
 these rules:
 
 - No `define`, `block` or `template`.
@@ -616,7 +616,7 @@ other agents in this repository (active in the last 30 minutes):
   file in another worktree or clone.
 - The current session is the one the render was given (`--session`,
   `--var session=`, `vars.session` of `render_context`,
-  `CLAUDE_SESSION_ID`, or the hook's input for `hook prime`), else the
+  `CLAUDE_SESSION_ID`, or the hook's input for the `prime` hook), else the
   newest captured session whose working directory or project path is
   exactly the render directory. Its main thread is left out and its
   subagents are listed. Without one the header ends in `(current session
@@ -642,7 +642,7 @@ other agents in this repository (active in the last 30 minutes):
 - It assigns with `=`, so it cannot be copied into a repository's
   directory as it is. It works in your own.
 
-The `hook peer-guard` hook warns an agent from the same lookup before it
+The `peer-guard` listener of `hook run` warns an agent from the same lookup before it
 edits a file a peer edited (see the README's
 [Hooks served by the binary](../README.md#hooks-served-by-the-binary)).
 

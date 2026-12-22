@@ -51,6 +51,11 @@ type Clued struct {
 	// mode): the account writes are stamped with and the token's name, never
 	// the secret. Both are empty otherwise.
 	Account, Token string
+	// CodexHooks is the state of clued's Codex hook entries (ok, missing,
+	// outdated, untrusted, modified, foreign: the first that is not ok) and
+	// CodexNext what to do about it; both are empty when clued installed
+	// no Codex hooks.
+	CodexHooks, CodexNext string
 }
 
 // File is one well-known file of the working tree.

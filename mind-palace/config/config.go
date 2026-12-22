@@ -305,6 +305,18 @@ type fileConfig struct {
 // first DefaultConfigFiles entry found in the working directory or its
 // ancestors (up to the home directory), then defaults alone.
 func Load(path string) (*Config, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		cwd = "."
+	}
+	return LoadIn(cwd, path)
+}
+
+// LoadIn is Load with discovery starting at dir instead of the process's
+// working directory, so a caller serving many directories (the hooks) never
+// changes directory. When no file is found, the relative directories of the
+// defaults are anchored to dir.
+func LoadIn(dir, path string) (*Config, error) {
 	cfg := Default()
 	if path == "" {
 		path = os.Getenv(EnvConfig)
@@ -312,10 +324,14 @@ func Load(path string) (*Config, error) {
 	if path == "" {
 		path = os.Getenv(LegacyEnvConfig)
 	}
-	if path == "" {
-		path = findDefaultConfig()
+	if path != "" && !filepath.IsAbs(path) {
+		path = filepath.Join(dir, path)
 	}
 	if path == "" {
+		path = findDefaultConfig(dir)
+	}
+	if path == "" {
+		cfg.resolvePaths(dir)
 		return cfg, cfg.Validate()
 	}
 	data, err := os.ReadFile(path)
@@ -363,9 +379,8 @@ func resolveAgainst(baseDir, p string) string {
 // when none exists. The search never goes above the user's home directory,
 // so a config planted in a shared ancestor such as /tmp is not honoured;
 // outside the home directory only the working directory is searched.
-func findDefaultConfig() string {
-	dir, err := os.Getwd()
-	if err != nil {
+func findDefaultConfig(dir string) string {
+	if dir == "" {
 		return ""
 	}
 	dir = resolvePath(dir)
