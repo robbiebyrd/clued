@@ -26,7 +26,7 @@ Run these checks to discover what exists on this machine:
 !`test -d ~/.claude/plugins/data/clued/bin && echo "binary dir: present" || echo "binary dir: absent"`
 !`test -d ~/.claude/plugins/data/clued/catchup && echo "catch-up state: present" || echo "catch-up state: absent"`
 !`test -d ~/.claude/plugins/data/clued/codesync && echo "code sync state: present" || echo "code sync state: absent"`
-!`test -f ~/.claude/plugins/data/clued/hook.log -o -f ~/.claude/plugins/data/clued/relay.l* && echo "hook log: present" || echo "hook log: absent"`
+!`test -f ~/.claude/plugins/data/clued/hook.log -o -f ~/.claude/plugins/data/clued/relay.log && echo "hook log: present" || echo "hook log: absent"`
 !`test -d ~/mongodb && echo "mongodb tarball: present at ~/mongodb" || echo "mongodb tarball: absent"`
 !`docker ps -a --filter name=transcripts-mongo --format '{{.Names}} {{.Status}}' 2>/dev/null | grep -q . && echo "docker mongodb: container present" || echo "docker mongodb: absent"`
 !`if test -f ~/.clued-server/down.sh; then echo "server stack: present at ~/.clued-server (Apple Containers; $(container ls --quiet 2>/dev/null | grep -c '^clued-') containers running)"; elif test -f ~/.clued-server/docker-compose.yml; then echo "server stack: present at ~/.clued-server (Docker; $(docker compose -f ~/.clued-server/docker-compose.yml ps --status running -q 2>/dev/null | wc -l | tr -d ' ') containers running)"; else echo "server stack: absent"; fi`
@@ -123,7 +123,7 @@ If the user keeps the config but asked for the relay state to go:
 ```bash
 rm -rf ~/.claude/plugins/data/clued/catchup
 rm -rf ~/.claude/plugins/data/clued/codesync
-rm -f ~/.claude/plugins/data/clued/{hook,relay}.log
+rm -f ~/.claude/plugins/data/clued/hook.log ~/.claude/plugins/data/clued/relay.log
 echo "catch-up state and hook log removed"
 ```
 

@@ -352,7 +352,7 @@ volume and directory, after `server trust --remove`; root steps it could not
 run are printed and the CA is copied to `~/clued-server-ca.pem` for them),
 removes the macOS launchd plist when present, runs
 `remove-remember-listener`, always removes `catchup/`, `codesync/`,
-`hook.log` (and the `hook.log` of an older clued), the context cache (`context/`), the peer guard's state
+`hook.log` (and the `relay.log` an older clued wrote), the context cache (`context/`), the peer guard's state
 (`peers/`), Claude Code's telemetry
 settings that point at the daemon (`otlp-settings --off`) and the OTLP
 receiver's certificate folder (`otlp-tls/`, printing `clued: removed the
@@ -378,7 +378,7 @@ nothing else to stdout: every problem (an unknown agent, an unreadable
 payload, a listener that failed, timed out or panicked, a reply that could
 not be encoded) is one line `<RFC3339> <text>` appended (mode 0600) to
 `hook.log` next to the config file (`--config`, default
-`~/.claude/plugins/data/clued/config.json`; `hook.log` replaces `hook.log`);
+`~/.claude/plugins/data/clued/config.json`; `hook.log` replaces the `relay.log` of older versions);
 a listener that did not answer also adds `clued: <listener> did not answer
 (<timeout|error|panic>); see <hook.log>` as the reply's user message, and a
 panic's value is never logged. The listeners, by mode, priority (lower

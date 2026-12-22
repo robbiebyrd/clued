@@ -159,7 +159,7 @@ Use port `27017` for a local `mongod` (what CI's service container uses) or
   `capture`, `context-warm`, which `hooks/event-relay` and
   `hooks/session-start` run with `--background`) and prints the agent's
   encoded reply, bare hook JSON, not the `{"ok": …}` envelope. It always
-  exits 0 and logs problems to `<config dir>/hook.log` (the former remote-mode log was renamed). The synchronous listeners of one Codex event must add up to
+  exits 0 and logs problems to `<config dir>/hook.log` (it replaces the `relay.log` of older versions). The synchronous listeners of one Codex event must add up to
   at most `codex.EntryTimeout` (10 s): `TestCodexSyncDeadlinesFitTheEntryTimeout`
   fails the build otherwise. `hook generate|install|check|uninstall` write `hooks/hooks.json` and clued's Codex entries; `hook status` is the status line.
   Store plugins persist what they are given and must pass `store/storetest`;

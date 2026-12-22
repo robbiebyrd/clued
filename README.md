@@ -852,7 +852,7 @@ select the event and prints exactly what the agent expects. The listeners'
 rules live in the Go module (`mind-palace/hookguard`, `service.Palace.Review`
 and `mind-palace/cli/hook_listeners.go`), not in bash. `hook run` always
 exits 0; every problem is one timestamped line in `hook.log` next to the
-config file (the former remote-mode log was renamed). In a memory engine's own `claude -p`
+config file (it replaces the `relay.log` of older versions). In a memory engine's own `claude -p`
 (`CLUED_NO_CAPTURE=1`) only the write guard runs. The listeners, in the
 order they answer one event:
 
