@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/spf13/cobra"
 
@@ -33,6 +35,9 @@ regenerates the checked-in file; a test fails when it is stale.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if agent != "claude-code" {
+				if agent == "codex" {
+					return errors.New("hook generate: Codex hooks are not generated; `hook install --agent codex` installs them")
+				}
 				return fmt.Errorf("hook generate: --agent must be claude-code, got %q", agent)
 			}
 			b, err := register.ClaudeHooksJSON(a.hookRegistry(), adapters.Default()[agent], claudeStatics)
@@ -43,10 +48,37 @@ regenerates the checked-in file; a test fails when it is stale.`,
 				_, err = a.Stdout.Write(b)
 				return err
 			}
-			return os.WriteFile(out, b, 0o644)
+			return writeFileAtomic(out, b)
 		},
 	}
 	c.Flags().StringVar(&agent, "agent", "", "the agent to generate the registration for: claude-code")
 	c.Flags().StringVar(&out, "out", "", "write to this file instead of stdout")
 	return c
+}
+
+// writeFileAtomic writes b to path through a temporary file in the same
+// directory and a rename, keeping the mode of an existing file (0644 else).
+func writeFileAtomic(path string, b []byte) error {
+	mode := os.FileMode(0o644)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".hooks-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Chmod(mode); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }

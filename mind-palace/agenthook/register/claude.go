@@ -22,12 +22,17 @@ const (
 	ClaudeRelayCommand = `"${CLAUDE_PLUGIN_ROOT}/hooks/event-relay"`
 )
 
-// timeoutMargin is added, in seconds, to the sum of a Claude event's
-// listener timeouts: the process start and the reply's write.
-const timeoutMargin = 2
+// TimeoutMargin is added, in seconds, to the sum of a Claude event's
+// listener timeouts. The listeners' own deadlines bound a hang inside the
+// binary; the hook timeout only bounds the shim in front of it, which on a
+// cold first use downloads the pinned release and can take far longer than a
+// few seconds. A shorter timeout would kill a first-run write guard and lose
+// its denial.
+const TimeoutMargin = 20
 
 // StaticEntry is a hook entry that is not a listener: a bash hook of the
-// plugin that hooks.json registers as it is.
+// plugin that hooks.json registers as it is. A Timeout of 0 omits the field
+// (Claude Code's default applies).
 type StaticEntry struct {
 	Event, Matcher, Command string
 	Async                   bool
@@ -51,7 +56,7 @@ type claudeGroup struct {
 // one synchronous `hook run` entry when a synchronous listener applies to
 // the event (its matcher the union of the listeners' tool names, none when
 // one of them takes any tool; its timeout the listeners' timeouts summed,
-// rounded up, plus two seconds), then the asynchronous event-relay entry,
+// rounded up, plus TimeoutMargin seconds), then the asynchronous event-relay entry,
 // except on SessionStart. Consecutive entries with the same matcher share a
 // group. The output is two-space-indented JSON with a trailing newline.
 func ClaudeHooksJSON(reg *agenthook.Registry, ad agenthook.Adapter, statics []StaticEntry) ([]byte, error) {
@@ -146,5 +151,5 @@ func syncEntry(reg *agenthook.Registry, ad agenthook.Adapter, native string) (ma
 	if !anyTool {
 		matcher = strings.Join(names, "|")
 	}
-	return matcher, int(math.Ceil(total)) + timeoutMargin, true
+	return matcher, int(math.Ceil(total)) + TimeoutMargin, true
 }

@@ -109,12 +109,12 @@ func TestClaudeHooksJSONShape(t *testing.T) {
 	if len(cmds) != 3 || cmds[0] != "static-sync" || cmds[1] != "static-async" || !strings.HasSuffix(cmds[2], "hook run --agent claude-code") {
 		t.Errorf("SessionStart = %v", cmds)
 	}
-	// PreToolUse: sync with the union matcher and timeout ceil(3.5)+2, then the async relay.
+	// PreToolUse: sync with the union matcher and timeout ceil(3.5)+TimeoutMargin, then the async relay.
 	pre := d.Hooks["PreToolUse"]
 	if len(pre) != 2 || pre[0].Matcher != "Write|Edit|MultiEdit|NotebookEdit|Bash|EnterPlanMode" {
 		t.Fatalf("PreToolUse = %+v", pre)
 	}
-	if h := pre[0].Hooks[0]; h.Async || h.Timeout != 6 || h.Type != "command" {
+	if h := pre[0].Hooks[0]; h.Async || h.Timeout != 4+register.TimeoutMargin || h.Type != "command" {
 		t.Errorf("sync entry = %+v", h)
 	}
 	if h := pre[1].Hooks[0]; !h.Async || h.Timeout != 0 || !strings.HasSuffix(h.Command, "/hooks/event-relay\"") || pre[1].Matcher != "" {

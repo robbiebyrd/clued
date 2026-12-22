@@ -19,6 +19,9 @@ func TestQuoteIsStableAndRunsThroughTheShell(t *testing.T) {
 		{`/data/say "hi"`, `'/data/say "hi"'`},
 		{`/d/$HOME;rm`, `'/d/$HOME;rm'`},
 		{"", "''"},
+		{"/d/a\nb", "'/d/a\nb'"},
+		{"/d/`id`", "'/d/`id`'"},
+		{"/Users/Jösé/日本", "'/Users/Jösé/日本'"},
 	} {
 		if got := register.Quote(tc.in); got != tc.want {
 			t.Errorf("Quote(%q) = %s, want %s", tc.in, got, tc.want)

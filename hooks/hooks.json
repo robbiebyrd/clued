@@ -15,7 +15,7 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/clued\" hook run --agent claude-code",
-            "timeout": 9
+            "timeout": 27
           }
         ]
       }
@@ -27,7 +27,7 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/clued\" hook run --agent claude-code",
-            "timeout": 5
+            "timeout": 23
           }
         ]
       },
@@ -91,7 +91,7 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/clued\" hook run --agent claude-code",
-            "timeout": 5
+            "timeout": 23
           },
           {
             "type": "command",
@@ -129,7 +129,7 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/clued\" hook run --agent claude-code",
-            "timeout": 4
+            "timeout": 22
           },
           {
             "type": "command",

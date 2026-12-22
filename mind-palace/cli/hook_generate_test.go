@@ -1,6 +1,13 @@
 package cli
 
 import (
+	"encoding/json"
+	"math"
+	"slices"
+
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/claudecode"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/register"
 	"os"
 	"strings"
 	"testing"
@@ -53,4 +60,74 @@ func TestHookHelpListsGenerate(t *testing.T) {
 			t.Errorf("hook --help does not list %s:\n%s", w, r.stdout)
 		}
 	}
+}
+
+func TestHookGenerateOutIsAtomicAndKeepsTheFileOnFailure(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/hooks.json"
+	if err := os.WriteFile(path, []byte("old\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A failed generation (wrong agent) leaves the file as it was.
+	if r := execStdin(t, "", "hook", "generate", "--agent", "codex", "--out", path); r.code == 0 {
+		t.Errorf("codex: code %d, %q %q", r.code, r.stdout, r.stderr)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "old\n" {
+		t.Errorf("file changed: %q", b)
+	}
+	if r := execStdin(t, "", "hook", "generate", "--agent", "claude-code", "--out", path); r.code != 0 {
+		t.Fatal(r.stderr)
+	}
+	info, _ := os.Stat(path)
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("mode = %v, want 0600 kept", info.Mode().Perm())
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 1 {
+		t.Errorf("temp file left behind: %v", ents)
+	}
+}
+
+func TestClaudeTimeoutsCoverTheListenerDeadlines(t *testing.T) {
+	reg := New().hookRegistry()
+	for ev, groups := range readGenerated(t) {
+		for _, g := range groups {
+			for _, h := range g.Hooks {
+				if !strings.Contains(h.Command, "hook run") {
+					continue
+				}
+				var sum float64
+				for _, l := range reg.All() {
+					if l.Mode == agenthook.Sync && listenerAppliesTo(l, ev) {
+						sum += l.Timeout.Seconds()
+					}
+				}
+				if min := int(math.Ceil(sum)) + register.TimeoutMargin; h.Timeout < min {
+					t.Errorf("%s: timeout %d < listener deadlines + margin %d", ev, h.Timeout, min)
+				}
+			}
+		}
+	}
+}
+
+func listenerAppliesTo(l agenthook.Listener, native string) bool {
+	k := claudecode.New().KindOf(native)
+	return (len(l.Kinds) == 0 || slices.Contains(l.Kinds, k)) && (len(l.Agents) == 0 || slices.Contains(l.Agents, "claude-code"))
+}
+
+type genGroup struct {
+	Hooks []struct {
+		Command string `json:"command"`
+		Timeout int    `json:"timeout"`
+	} `json:"hooks"`
+}
+
+func readGenerated(t *testing.T) map[string][]genGroup {
+	t.Helper()
+	var d struct {
+		Hooks map[string][]genGroup `json:"hooks"`
+	}
+	if err := json.Unmarshal([]byte(execStdin(t, "", "hook", "generate", "--agent", "claude-code").stdout), &d); err != nil {
+		t.Fatal(err)
+	}
+	return d.Hooks
 }
