@@ -24,7 +24,10 @@ type Hunk struct {
 
 // Summary is what the hunks of one patch amount to.
 type Summary struct {
-	Hunks        []Hunk
+	Hunks []Hunk
+	// HunkLines are the lines of each hunk, prefix included, parallel to
+	// Hunks.
+	HunkLines    [][]string
 	LinesAdded   int
 	LinesRemoved int
 	// Span names the lines the patch touches in the new file, "L10-12" or
@@ -61,7 +64,9 @@ func Parse(v any) (Summary, bool) {
 		hunk := Hunk{OldStart: intOf(h["oldStart"]), OldLines: intOf(h["oldLines"]), NewStart: intOf(h["newStart"]), NewLines: intOf(h["newLines"])}
 		s.Hunks = append(s.Hunks, hunk)
 		fmt.Fprintf(&diff, "@@ -%d,%d +%d,%d @@\n", hunk.OldStart, hunk.OldLines, hunk.NewStart, hunk.NewLines)
-		for _, l := range lines(h["lines"]) {
+		hl := lines(h["lines"])
+		s.HunkLines = append(s.HunkLines, hl)
+		for _, l := range hl {
 			switch {
 			case strings.HasPrefix(l, "+"):
 				s.LinesAdded++

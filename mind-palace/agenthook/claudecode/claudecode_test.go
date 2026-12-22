@@ -1,12 +1,14 @@
 package claudecode_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/agenthooktest"
@@ -129,5 +131,28 @@ func TestMatcher(t *testing.T) {
 	}
 	if _, ok := (claudecode.ToolMatcher{}).Compile(); ok {
 		t.Error("empty matcher compiled")
+	}
+}
+
+func TestPostEditHunksFromStructuredPatch(t *testing.T) {
+	payload := []byte(`{"session_id":"s","hook_event_name":"PostToolUse","tool_name":"Edit","tool_use_id":"t1",
+"tool_input":{"file_path":"/repo/a.txt","old_string":"x","new_string":"y"},
+"tool_response":{"filePath":"/repo/a.txt","structuredPatch":[
+{"oldStart":1,"oldLines":4,"newStart":1,"newLines":4,"lines":[" c1","-old1","+new1"," c2"]},
+{"oldStart":10,"oldLines":3,"newStart":10,"newLines":4,"lines":["-gone","+add1","+add2"," tail"]}]}}`)
+	ev, err := claudecode.New().Decode(payload, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []agenthook.Hunk{
+		{Before: []string{"c1"}, Removed: []string{"old1"}, Added: []string{"new1"}, After: []string{"c2"}},
+		{Removed: []string{"gone"}, Added: []string{"add1", "add2"}, After: []string{"tail"}},
+	}
+	if got := ev.Tool.Files[0].Hunks; !reflect.DeepEqual(got, want) {
+		t.Errorf("hunks = %+v, want %+v", got, want)
+	}
+	pre := bytes.Replace(payload, []byte("PostToolUse"), []byte("PreToolUse"), 1)
+	if ev, _ = claudecode.New().Decode(pre, time.Time{}); ev.Tool.Files[0].Hunks != nil {
+		t.Errorf("tool.pre has hunks: %+v", ev.Tool.Files[0].Hunks)
 	}
 }
