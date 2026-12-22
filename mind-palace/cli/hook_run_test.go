@@ -516,3 +516,48 @@ func TestSessionStartContextIsReviewThenPrimeWithinTheLimit(t *testing.T) {
 		t.Errorf("prime was cut by the final pass instead of fitted: tail %q", got[max(0, len(got)-60):])
 	}
 }
+
+// In remote mode, as in local, a session's end and a compaction start the
+// memory run (the old event-relay did), for both agents; the off switches hold.
+func TestHookRunBackgroundStartsTheMemoryRunInRemoteMode(t *testing.T) {
+	srv := newRelayServer(t, memsession.New())
+	configPath, _ := relayConfig(t, srv.srv.URL, relayToken)
+	runs := memoryRuns(t)
+	run := func(agent, event string) {
+		t.Helper()
+		raw, _ := json.Marshal(map[string]any{"session_id": "sid-r1", "cwd": "/work/alpha", "hook_event_name": event})
+		r := execStdin(t, string(raw), "hook", "run", "--agent", agent, "--background", "--config", configPath)
+		if r.code != 0 || r.stdout != "" {
+			t.Fatalf("got %+v", r)
+		}
+	}
+	note := []string{"session", "memory", "run", "--session", "sid-r1", "--quiet", "--delay", "10s"}
+	checkpoint := []string{"session", "memory", "run", "--session", "sid-r1", "--quiet", "--checkpoint"}
+
+	run("claude-code", "PostToolUse")
+	if len(*runs) != 0 {
+		t.Fatalf("memory runs = %v after a PostToolUse", *runs)
+	}
+	run("claude-code", "SessionEnd")
+	run("claude-code", "PreCompact")
+	if len(*runs) != 2 || !slices.Equal((*runs)[0], note) || !slices.Equal((*runs)[1], checkpoint) {
+		t.Errorf("claude-code memory runs = %v, want %v then %v", *runs, note, checkpoint)
+	}
+	*runs = nil
+	run("codex", "PreCompact")
+	run("codex", "SessionEnd")
+	if len(*runs) == 0 {
+		t.Errorf("codex started no memory run at PreCompact or SessionEnd")
+	}
+
+	*runs = nil
+	t.Setenv("CLUED_MEMORY_ENGINE", "off")
+	run("claude-code", "SessionEnd")
+	t.Setenv("CLUED_MEMORY_ENGINE", "")
+	t.Setenv("CLUED_MEMORY", "off")
+	run("claude-code", "PreCompact")
+	run("codex", "SessionEnd")
+	if len(*runs) != 0 {
+		t.Errorf("memory runs = %v with the engine or the session off", *runs)
+	}
+}

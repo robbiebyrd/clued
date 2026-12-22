@@ -175,7 +175,9 @@ func (a *App) listenCapture(ctx context.Context, ev *agenthook.Event) error {
 		doc["clued_memory"] = "off"
 	}
 	if cfg.Remote() {
-		return a.captureRemote(ctx, cfg, doc)
+		// The memory run does not depend on the server taking the event.
+		err := a.captureRemote(ctx, cfg, doc)
+		return errors.Join(err, startMemoryFor(cfg, ev))
 	}
 	return a.captureLocal(ctx, cfg, ev, doc)
 }
@@ -195,6 +197,13 @@ func (a *App) captureLocal(ctx context.Context, cfg session.Config, ev *agenthoo
 	if err := postToDaemon(ctx, cfg.DaemonEndpoint(), cfg.WalPath, doc); err != nil {
 		return fmt.Errorf("%s session=%s: %w", ev.NativeName, ev.Session.ID, err)
 	}
+	return startMemoryFor(cfg, ev)
+}
+
+// startMemoryFor starts the native memory run a session's end (its note) or a
+// compaction (its checkpoint) calls for, in either mode, unless the session
+// (CLUED_MEMORY=off) or the engine (memory.engine, CLUED_MEMORY_ENGINE) is off.
+func startMemoryFor(cfg session.Config, ev *agenthook.Event) error {
 	if ev.Session.ID == "" || os.Getenv(session.MemoryOffEnv) == "off" || cfg.Memory.Engine == "off" {
 		return nil
 	}
