@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/clued-icon-dark.svg">
-    <img src="docs/assets/clued-icon-light.svg" alt="clued" width="128" height="128">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/clued-icon-light.svg">
+    <img src="docs/assets/clued-icon-dark.svg" alt="clued" width="128" height="128">
   </picture>
 </p>
 
