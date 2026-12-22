@@ -81,20 +81,40 @@ func TestKindsAndNativeEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var h struct {
-		Hooks map[string]json.RawMessage `json:"hooks"`
-	}
-	if err := json.Unmarshal(b, &h); err != nil {
-		t.Fatal(err)
+	// hooks.json's own key order, read token by token.
+	dec := json.NewDecoder(strings.NewReader(string(b)))
+	var order []string
+	depth := 0
+	inHooks := false
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		switch v := tok.(type) {
+		case json.Delim:
+			if v == '{' {
+				depth++
+			} else if v == '}' {
+				depth--
+				if inHooks && depth == 1 {
+					inHooks = false
+				}
+			}
+		case string:
+			if depth == 1 && v == "hooks" {
+				inHooks = true
+			} else if inHooks && depth == 2 {
+				order = append(order, v)
+			}
+		}
 	}
 	ne := claudecode.NativeEvents()
-	if len(ne) != 29 || len(h.Hooks) != 29 {
-		t.Fatalf("native events %d, hooks.json %d", len(ne), len(h.Hooks))
+	if !reflect.DeepEqual(ne, order) {
+		t.Fatalf("native events %v\nhooks.json order %v", ne, order)
 	}
-	for _, n := range ne {
-		if _, ok := h.Hooks[n]; !ok {
-			t.Errorf("%s not in hooks.json", n)
-		}
+	if len(ne) != 29 {
+		t.Fatalf("native events %d", len(ne))
 	}
 	if got := a.ToolNames(agenthook.ToolFileEdit); !reflect.DeepEqual(got, []string{"Edit", "MultiEdit", "NotebookEdit"}) {
 		t.Errorf("ToolNames(file.edit) = %v", got)

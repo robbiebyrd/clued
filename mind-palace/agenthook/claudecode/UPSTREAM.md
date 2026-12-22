@@ -18,6 +18,9 @@ Speakeasy, MIT licence (`LICENSE.agenthooks`, verbatim from upstream).
 - Produces `agenthook` types (one `Event`, one `Response`) instead of
   upstream's typed events and decisions; `Encode` takes a merged `Response`.
 - "No opinion" is empty output, not `{}`.
+- `PermissionRequest` replies use Claude Code's `hookSpecificOutput.decision`
+  (`behavior` allow or deny, `message` on deny); upstream answered like
+  `PreToolUse`. Ask and context-only give no decision.
 - Added kinds and mappings: `CwdChanged` (the event's `Session.CWD` is
   `new_cwd`), `WorktreeCreate`, `WorktreeRemove`, `StopFailure`,
   `PermissionDenied`.
@@ -33,3 +36,8 @@ These payloads are built from Claude Code's documented hook payload shapes and
 carry `"_fixture": "assumed"`: `write_post`, `edit_post`, `multiedit_post`,
 `notebookedit_post`, `read_post`, `glob_post`, `ls_post_no_id`, `cwd_changed`,
 `file_changed`, `stop_failure`.
+
+## Original files
+
+Clued's own code, not copied (no attribution header): none; tests are
+`claudecode_test.go`.

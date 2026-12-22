@@ -264,7 +264,16 @@ func (adapter) Encode(ev *agenthook.Event, r agenthook.Response) ([]byte, error)
 	out := map[string]any{}
 	hso := map[string]any{}
 	switch ev.Kind {
-	case agenthook.KindToolPre, agenthook.KindPermissionRequest:
+	case agenthook.KindPermissionRequest:
+		// Differs from upstream, which answered like PreToolUse: Claude Code's
+		// PermissionRequest takes a decision object; ask is not supported.
+		switch r.Permission {
+		case agenthook.PermissionAllow:
+			hso["decision"] = map[string]any{"behavior": "allow"}
+		case agenthook.PermissionDeny:
+			hso["decision"] = map[string]any{"behavior": "deny", "message": r.Reason}
+		}
+	case agenthook.KindToolPre:
 		switch r.Permission {
 		case agenthook.PermissionAllow:
 			hso["permissionDecision"] = "allow"
