@@ -5,50 +5,43 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 )
 
-type fileTrackerResult struct {
-	FilePath     *string `json:"file_path" bson:"file_path"`
-	Language     *string `json:"language" bson:"language"`
-	Operation    string  `json:"operation" bson:"operation"`
-	ArtifactType *string `json:"artifact_type" bson:"artifact_type"`
-}
-
-var fileOperations = map[string]string{
-	"Read": "read", "Write": "write", "Edit": "edit", "Glob": "glob", "LS": "ls",
-}
-
-// FileTracker records the file each file-tool call targets, with its language
-// and what kind of artifact it is.
-var FileTracker = session.Enricher{
-	Name:       "file-tracker",
+// FileTrackerV2 records each file a tool call is about to touch (neutral
+// ops: read, list, write, edit, delete, move), with its language and what
+// kind of artifact it is. The result is {"files": [{file_path, op, language,
+// artifact_type}]}, one entry per file the call names.
+var FileTrackerV2 = session.Enricher{
+	Name:       "file-tracker-v2",
 	Collection: "hook_events",
 	Enabled:    true,
 	Matches: func(doc session.Doc) bool {
-		event, _ := doc.String("hook_event_name")
-		tool, _ := doc.String("tool_name")
-		_, isFileTool := fileOperations[tool]
-		return event == "PreToolUse" && isFileTool
+		ev, ok := decodeHook(doc)
+		return ok && ev.Kind == agenthook.KindToolPre && ev.Tool != nil && len(ev.Tool.Files) > 0
 	},
 	Enrich: func(_ context.Context, doc session.Doc, _ session.Lookup) (any, error) {
-		tool, _ := doc.String("tool_name")
-		result := fileTrackerResult{Operation: fileOperations[tool]}
-		input := doc.ToolInput()
-		target := input["file_path"]
-		if target == nil {
-			target = input["path"]
+		ev, ok := decodeHook(doc)
+		if !ok || ev.Tool == nil {
+			return map[string]any{"files": []any{}}, nil
 		}
-		if path, ok := target.(string); ok {
-			result.FilePath = &path
-			result.Language = nonEmpty(session.ExtToLang(path))
-			result.ArtifactType = nonEmpty(detectArtifact(path))
+		files := make([]any, 0, len(ev.Tool.Files))
+		for _, f := range ev.Tool.Files {
+			entry := map[string]any{"file_path": f.Path, "op": string(f.Op), "language": nil, "artifact_type": nil}
+			if p := nonEmpty(session.ExtToLang(f.Path)); p != nil {
+				entry["language"] = *p
+			}
+			if p := nonEmpty(detectArtifact(f.Path)); p != nil {
+				entry["artifact_type"] = *p
+			}
+			files = append(files, entry)
 		}
-		return result, nil
+		return map[string]any{"files": files}, nil
 	},
 }
 
-func init() { session.Register(FileTracker) }
+func init() { session.Register(FileTrackerV2) }
 
 var (
 	testDirSegment   = regexp.MustCompile(`/tests?/`)

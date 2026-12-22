@@ -295,8 +295,8 @@ off.
 |---|---|---|
 | `bash-binaries` | `hook_events` | The binary invoked by each stage of a Bash command |
 | `bash-outcome` | `hook_events` | Whether a Bash call wrote to stderr and how much it printed |
-| `edit-diff-stats` | `hook_events` | Lines added and removed by an Edit or Write call, with the file and the span (`L10-12`) when the hook carried the patch |
-| `file-tracker` | `hook_events` | The file each file tool targets, its language and artifact kind (plan, spec, doc, test, config, code) |
+| `edit-diff-stats-v2` | `hook_events` | Per file a finished tool call wrote, edited, deleted or moved (Claude Code's Edit, Write, MultiEdit; a Codex `apply_patch`): the op, lines added and removed, and the span (`L10-12`) when the hook carried the patch; zero counts when the event was stored without content |
+| `file-tracker-v2` | `hook_events` | Per file a tool call is about to touch: the op (`read`, `list`, `write`, `edit`, `delete`, `move`), its language and artifact kind (plan, spec, doc, test, config, code) |
 | `prompt-features` | `hook_events` | Word count, slash-command name and intent of a user prompt |
 | `tool-classifier` | `hook_events` | A category and read-only flag for each tool call |
 | `activity-kind` | `transcript_lines` | What the agent was doing: `user`, `response`, `thinking`, `bash`, `commit`, `edit`, `read`, `task`, `tool`, `result` or `other`, with a label (the tool's name) and a detail (the prompt or reply's start, the command, the file's base name, the pattern, the sub-agent's description, the commit message's first line); for `get_activities` |

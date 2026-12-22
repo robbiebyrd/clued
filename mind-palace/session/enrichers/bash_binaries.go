@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 )
 
@@ -18,13 +19,15 @@ var BashBinaries = session.Enricher{
 	Collection: "hook_events",
 	Enabled:    true,
 	Matches: func(doc session.Doc) bool {
-		tool, _ := doc.String("tool_name")
-		_, hasCommand := doc.ToolInput().String("command")
-		return tool == "Bash" && hasCommand
+		ev, ok := decodeHook(doc)
+		return ok && ev.Tool != nil && ev.Tool.Kind == agenthook.ToolShell && ev.Tool.Command != ""
 	},
 	Enrich: func(_ context.Context, doc session.Doc, _ session.Lookup) (any, error) {
-		command, _ := doc.ToolInput().String("command")
-		return binariesResult{Binaries: extractBinaries(command)}, nil
+		ev, ok := decodeHook(doc)
+		if !ok || ev.Tool == nil {
+			return binariesResult{Binaries: []string{}}, nil
+		}
+		return binariesResult{Binaries: extractBinaries(ev.Tool.Command)}, nil
 	},
 }
 

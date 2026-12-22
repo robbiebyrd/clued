@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 )
 
@@ -22,11 +23,14 @@ var PromptFeatures = session.Enricher{
 	Collection: "hook_events",
 	Enabled:    true,
 	Matches: func(doc session.Doc) bool {
-		event, _ := doc.String("hook_event_name")
-		return event == "UserPromptSubmit"
+		ev, ok := decodeHook(doc)
+		return ok && ev.Kind == agenthook.KindPromptSubmitted
 	},
 	Enrich: func(_ context.Context, doc session.Doc, _ session.Lookup) (any, error) {
-		raw, _ := doc.String("prompt")
+		raw := ""
+		if ev, ok := decodeHook(doc); ok {
+			raw = ev.Prompt
+		}
 		prompt := strings.TrimFunc(raw, hookEventIsSpace)
 		words := strings.FieldsFunc(prompt, hookEventIsSpace)
 		result := promptFeaturesResult{WordCount: len(words), IsSlashCommand: strings.HasPrefix(prompt, "/")}

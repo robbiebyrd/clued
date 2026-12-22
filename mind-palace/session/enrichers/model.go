@@ -71,6 +71,9 @@ var HookModel = session.Enricher{
 		if model, ok := doc.String("model"); ok && model != "" {
 			return ModelResult{Model: model, Source: ModelSourceEvent}, nil
 		}
+		if ev, ok := decodeHook(doc); ok && ev.Session.Model != "" {
+			return ModelResult{Model: ev.Session.Model, Source: ModelSourceEvent}, nil
+		}
 		sessionID, _ := doc.String("session_id")
 		if sessionID == "" || lookup == nil {
 			return ModelResult{Source: ModelSourceUnknown}, nil

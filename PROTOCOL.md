@@ -1650,7 +1650,7 @@ tool its shape reveals in `tool`, a one-line `summary`, and the
 | `text` | a string (a refusal, an error) | `text` (at most 4 KB); summary its first line |
 | `other` | anything else | `keys` (the result's top-level keys, sorted); summary the keys |
 
-A text the caps cut ends in `[truncated]`. The `edit-diff-stats`
+A text the caps cut ends in `[truncated]`. The `edit-diff-stats-v2`
 enrichment of the `PostToolUse` hook event carries the same `file_path` and
 `span` from the hook's `tool_response.structuredPatch`, which is what
 `file_history` reports as `spans`.
