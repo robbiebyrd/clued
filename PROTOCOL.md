@@ -756,7 +756,8 @@ same rules (`session/ingest`):
 - A copy of the event is stamped with `account_id`, `host` (`hostname`,
   `ip`, `mac`, `username`, `uid`, `platform`, `arch`, `os_release`,
   `os_type`) and `created_at`, then inserted into `hook_events` with a
-  ten-second timeout.
+  ten-second timeout. The session store the daemon, the CLI and `server run`
+  open (`capturing`) fills `agent_event` on the way in (below).
 - When the insert fails, `created_at` becomes RFC 3339 text and the stamped
   document is appended to the WAL (`events.wal`, one JSON object per line,
   mode 0600). The daemon flushes the WAL after binding and every minute;
@@ -2767,6 +2768,28 @@ published.
 | `transcript.subagent_lines_appended` | `transcript` (high volume) | session id | full | [schema](mind-palace/events/schemas/v1/transcript.subagent_lines_appended.json) |
 | `usage.recorded` | `usage` | session id | full | [schema](mind-palace/events/schemas/v1/usage.recorded.json) |
 <!-- events-catalogue:end -->
+
+**`agent_event` in every `hook.*` event.** A stored hook event carries
+`agent_event`, the agent-neutral projection of what the agent reported
+(schema `mind-palace/events/schemas/v1/agent-event.json`, copied into each
+`hook.*.json` by `go generate ./events/`; `additionalProperties: false` at
+each level). It is filled when the event is inserted, by the store decorator
+`agenthook/agentstore` (the outermost layer of `capturing`, outside redaction),
+from the agent named by `clued_agent` (`claude-code` when absent); clued's own
+records (`StateChanged`, `MemorySaved`, …) get agent `clued`, kind `other`.
+Fields: `v` (1), `agent`, `kind` (`session.start`, `tool.pre`, `tool.post`,
+`agent.stop`, `permission.request`, …, `other`), `native` (the agent's event
+name), `session` (`id`, `turn_id`, `cwd`, `model`, `permission_mode`,
+`source`), `subagent` (`id`, `type`), `tool` (`call_id`, `name`, `kind`,
+`mcp` `{server, tool}`, `command`, `files` `[{path, op, from}]`,
+`files_incomplete`). It holds no prompt, tool input or output, notification
+text, transcript path or raw payload; `tool.command` (a shell call) is its
+one content-bearing value, so metadata-only capture (`captureContent:
+false`) removes it like `tool_input`, and redaction masks secrets in it.
+OpenTelemetry GenAI names: `session.id` = `gen_ai.conversation.id`,
+`subagent.id` = `gen_ai.agent.id`, `tool.name` = `gen_ai.tool.name`,
+`tool.call_id` = `gen_ai.tool.call.id`, `session.model` =
+`gen_ai.request.model`.
 
 **Who sees what.** Every event carries a route when it is published: an
 account (empty for shared events), a namespace (the store key,

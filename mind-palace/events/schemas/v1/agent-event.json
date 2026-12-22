@@ -1,0 +1,158 @@
+{
+  "title": "agent_event",
+  "description": "The agent-neutral projection of a hook event (v:1), stored as agent_event on every hook record: metadata only, no prompt, tool input or output, notification text, transcript path or raw payload. tool.command is the one content-bearing value (a shell call's command); metadata-only capture drops it. OpenTelemetry GenAI names: session.id = gen_ai.conversation.id; subagent.id = gen_ai.agent.id; tool.name = gen_ai.tool.name; tool.call_id = gen_ai.tool.call.id; session.model = gen_ai.request.model.",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "agent": {
+      "type": "string",
+      "description": "The agent that fired the event (claude-code, codex, or clued for clued's own records)."
+    },
+    "kind": {
+      "enum": [
+        "session.start",
+        "session.end",
+        "prompt.submitted",
+        "tool.pre",
+        "tool.post",
+        "tool.error",
+        "permission.request",
+        "agent.stop",
+        "subagent.start",
+        "subagent.stop",
+        "compact.pre",
+        "compact.post",
+        "notification",
+        "file.edited",
+        "model.request",
+        "model.response",
+        "other",
+        "cwd.changed",
+        "worktree.create",
+        "worktree.remove",
+        "agent.stop_failure",
+        "agent.interrupt",
+        "permission.denied"
+      ]
+    },
+    "native": {
+      "type": "string",
+      "description": "The agent's own event name."
+    },
+    "session": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "turn_id": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "permission_mode": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "subagent": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "tool": {
+      "type": "object",
+      "properties": {
+        "call_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "shell",
+            "file.read",
+            "file.write",
+            "file.edit",
+            "search",
+            "fetch",
+            "task",
+            "mcp",
+            "other"
+          ]
+        },
+        "mcp": {
+          "type": "object",
+          "properties": {
+            "server": {
+              "type": "string"
+            },
+            "tool": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "command": {
+          "type": "string",
+          "description": "The shell command; dropped by metadata-only capture and masked by redaction."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "op": {
+                "enum": [
+                  "read",
+                  "list",
+                  "write",
+                  "edit",
+                  "delete",
+                  "move"
+                ]
+              },
+              "from": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "files_incomplete": {
+          "type": "boolean",
+          "description": "The file operations could not be read in full."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "v"
+  ],
+  "additionalProperties": false
+}

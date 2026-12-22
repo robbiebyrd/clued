@@ -273,10 +273,11 @@ var SessionContentFields = []string{"title", "title_kind"}
 var HookContentEnrichments = []string{"privacy-redact-memory"}
 
 // WithoutContent returns a copy of the hook event without its content:
-// HookContentFields removed, agent_event.tool.command removed, tool_input reduced to its file_path (removed
-// when it has none), a MemorySaved record's memory.text emptied (its hash,
-// kind and ids stay) and HookContentEnrichments dropped. ev
-// itself is not changed; changed reports whether anything was removed.
+// HookContentFields removed, agent_event.tool.command (a shell call's
+// command) removed, tool_input reduced to its file_path (removed when it has
+// none), a MemorySaved record's memory.text emptied (its hash, kind and ids
+// stay) and HookContentEnrichments dropped. ev itself is not changed;
+// changed reports whether anything was removed.
 func WithoutContent(ev Doc) (out Doc, changed bool) {
 	out = make(Doc, len(ev))
 	for k, v := range ev {
@@ -486,7 +487,8 @@ type Store interface {
 	DeleteSessions(ctx context.Context, q ForgetQuery) (Forgotten, error)
 	// PurgeContent forgets the content of the account's sessions and keeps
 	// the sessions: it deletes their transcript lines, subagent lines and
-	// blobs, replaces each hook event by WithoutContent of it and removes
+	// blobs, replaces each hook event by WithoutContent of it (tool_input
+	// down to its file_path, agent_event.tool.command dropped) and removes
 	// SessionContentFields from the session records, leaving the rest of
 	// the session metadata, OpenTelemetry events and limit samples as they
 	// are (what metadata-only capture would have stored). sessionIDs

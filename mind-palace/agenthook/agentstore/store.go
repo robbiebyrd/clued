@@ -11,11 +11,11 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 )
 
-// DefaultAgent decodes a document with no clued_agent.
-const DefaultAgent = "claude-code"
+// defaultAgent names the adapter that decodes a document with no clued_agent.
+const defaultAgent = "claude-code"
 
-// Store is a session.Store that projects hook events on insert.
-type Store struct {
+// store is a session.Store that projects hook events on insert.
+type store struct {
 	session.Store
 	adapters map[string]agenthook.Adapter
 }
@@ -25,13 +25,20 @@ type Store struct {
 // anything else is decoded by the adapter named by its clued_agent
 // ("claude-code" when absent) and projected; a decode failure or an unknown
 // agent gives kind "other" with the native name. A document that already
-// has agent_event is passed on unchanged. Wrap it outside the redacting
-// store, so the projection sees the original tool input.
+// has agent_event is passed on unchanged.
+//
+// ORDER IS LOAD-BEARING: Wrap must sit OUTSIDE the redacting store
+// (agentstore.Wrap(redact.FromConfig(inner))). The projection needs tool_input,
+// which metadata-only capture strips, and the redactor then drops
+// agent_event.tool.command (metadata-only) or masks secrets in it, together
+// with the rest of the document. Inside the redactor the Codex apply_patch
+// files would be lost, and the shell command would be stored unredacted.
+// cli's TestCapturing* tests pin the production chain.
 func Wrap(inner session.Store, adapters map[string]agenthook.Adapter) session.Store {
-	return &Store{Store: inner, adapters: adapters}
+	return &store{Store: inner, adapters: adapters}
 }
 
-func (s *Store) InsertHookEvent(ctx context.Context, ev session.Doc) error {
+func (s *store) InsertHookEvent(ctx context.Context, ev session.Doc) error {
 	if _, has := ev["agent_event"]; !has {
 		name, _ := ev.String("hook_event_name")
 		var proj map[string]any
@@ -59,10 +66,10 @@ func isClued(name string) bool {
 	return false
 }
 
-func (s *Store) project(ev session.Doc, name string) map[string]any {
+func (s *store) project(ev session.Doc, name string) map[string]any {
 	agent, _ := ev.String("clued_agent")
 	if agent == "" {
-		agent = DefaultAgent
+		agent = defaultAgent
 	}
 	fallback := map[string]any{"v": 1, "agent": agent, "kind": string(agenthook.KindOther)}
 	if name != "" {
