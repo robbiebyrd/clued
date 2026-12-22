@@ -169,6 +169,7 @@ func TestCodexDetachesOnlyWhenABackgroundListenerApplies(t *testing.T) {
 	var gotPayload []byte
 	obs := Listener{Name: "obs", Mode: Background, Kinds: []Kind{KindToolPre}, Observe: func(context.Context, *Event) error { return nil }}
 	d, _ := newDisp(t, "codex", 100, obs)
+	d.Adapters["codex"] = detachingAdapter{fakeAdapter{"codex", 100}}
 	d.Detach = func(a string, p []byte) error { calls.Add(1); gotAgent, gotPayload = a, p; return nil }
 	run(d, "codex", false, `{"kind":"tool.post"}`)
 	if calls.Load() != 0 {

@@ -126,10 +126,16 @@ func call(ctx context.Context, timeout time.Duration, fn func(context.Context) (
 	}()
 	select {
 	case o := <-done:
+		if o.fail == "error" && ctx.Err() != nil {
+			return outcome{fail: "cancelled", err: ctx.Err()}
+		}
 		return o
 	case <-cctx.Done():
 		select { // a result that arrived with the deadline wins
 		case o := <-done:
+			if o.fail == "error" && ctx.Err() != nil {
+				return outcome{fail: "cancelled", err: ctx.Err()}
+			}
 			return o
 		case <-time.After(5 * time.Millisecond):
 		}
