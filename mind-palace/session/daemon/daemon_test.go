@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/otel"
@@ -831,6 +832,64 @@ func TestSessionEndSendsTheTrace(t *testing.T) {
 	})
 }
 
+// codexDoc is a recorded Codex payload with the session's id and directory
+// set, as the hook posts it.
+func codexDoc(t *testing.T, name, sessionID, cwd, transcript string) map[string]any {
+	t.Helper()
+	raw, err := os.ReadFile("../../agenthook/codex/testdata/payloads/" + name + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["session_id"], doc["cwd"], doc["clued_agent"] = sessionID, cwd, "codex"
+	if transcript != "" {
+		doc["transcript_path"] = transcript
+	}
+	return doc
+}
+
+func TestACodexSessionEndSendsTheTrace(t *testing.T) {
+	got := make(chan []byte, 4)
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		got <- raw
+	}))
+	defer collector.Close()
+	logs := &syncBuffer{}
+	opts, tmp := newOptions(t, memsession.New(), logs)
+	opts.OTel = &otel.Exporter{Endpoint: collector.URL, StateDir: filepath.Join(tmp, "otel")}
+	opts.OTelDelay = 10 * time.Millisecond
+	d := New(opts)
+	srv := httptest.NewServer(d.Handler())
+	defer func() { srv.Close(); d.shutdown() }()
+	post := func(doc map[string]any) {
+		body, _ := json.Marshal(doc)
+		res, err := http.Post(srv.URL+"/event", "application/json", bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+	}
+	post(codexDoc(t, "rec_pre_tool_use", "s-codex", "/repo", ""))
+	select {
+	case <-got:
+		t.Fatal("a trace was sent before the session ended")
+	case <-time.After(50 * time.Millisecond):
+	}
+	post(codexDoc(t, "rec_session_end", "s-codex", "/repo", ""))
+	select {
+	case raw := <-got:
+		if !strings.Contains(string(raw), `"execute_tool Bash"`) {
+			t.Errorf("the trace lacks the tool span: %s", raw)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("no trace reached the collector; log:\n%s", logs.String())
+	}
+}
+
 func TestDaemonServesOTLPLogsForItsSessions(t *testing.T) {
 	eachStore(t, func(t *testing.T) {
 		f := newFixture(t)
@@ -1047,6 +1106,16 @@ func TestWarmContextIsBounded(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no warm")
 	}
+}
+
+func TestWarmFollowsACodexPrompt(t *testing.T) {
+	r := newWarmRecorder(false)
+	f := warmFixture(t, r.warm)
+	root := t.TempDir()
+	// The recorded payload names a Codex rollout under ~/.codex, not a
+	// Claude Code transcript under the projects directory.
+	f.sendDoc(t, codexDoc(t, "rec_user_prompt_submit", "s-codex", root, ""))
+	eventually(t, "the warm", func() bool { return r.count(root) == 1 })
 }
 
 func TestWarmSkipsEventsAndDirectoriesThatWarmNothing(t *testing.T) {
@@ -1543,7 +1612,7 @@ func TestWarmIgnoresLateEventsOfAnEndedSession(t *testing.T) {
 func TestWarmEndedSessionsAreBounded(t *testing.T) {
 	f := warmFixture(t, newWarmRecorder(false).warm)
 	for i := range maxEndedSessions + 5 {
-		f.d.noteEvent(session.Doc{"hook_event_name": "SessionEnd", "session_id": fmt.Sprintf("s%d", i)})
+		f.d.noteEvent(&agenthook.Event{Kind: agenthook.KindSessionEnd, NativeName: "SessionEnd", Session: agenthook.Session{ID: fmt.Sprintf("s%d", i)}})
 	}
 	f.d.mu.Lock()
 	defer f.d.mu.Unlock()

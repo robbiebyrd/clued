@@ -52,7 +52,7 @@ func seedSessions(t *testing.T) session.Store {
 	for i, c := range []string{"go test ./...", "ls -la", "go test ./..."} {
 		must(st.InsertHookEvent(ctx, session.Doc{
 			"session_id": "a-new", "account_id": testAccount, "tool_name": "Bash",
-			"tool_input": map[string]any{"command": c}, "created_at": t0.Add(time.Duration(i) * time.Minute),
+			"tool_input": map[string]any{"command": c}, "agent_event": map[string]any{"v": 1, "agent": "claude-code", "kind": "tool.pre", "tool": map[string]any{"name": "Bash", "kind": "shell", "command": c}}, "created_at": t0.Add(time.Duration(i) * time.Minute),
 		}))
 	}
 	// Memory records: two for alpha (the handoff newer), one for beta and
@@ -372,9 +372,9 @@ func TestTouchesMapsTheSessionsThatEditedThePaths(t *testing.T) {
 		if err := st.InsertHookEvent(ctx, session.Doc{
 			"session_id": id, "account_id": acct, "hook_event_name": "PostToolUse", "tool_name": "Edit",
 			"tool_input": session.Doc{"file_path": path}, "created_at": at,
+			"agent_event": map[string]any{"v": 1, "agent": "claude-code", "kind": "tool.post", "tool": map[string]any{"name": "Edit", "kind": "file", "files": []any{map[string]any{"path": path, "op": "edit"}}}},
 			"enrichments": session.Doc{
-				"file-tracker":    session.Doc{"file_path": path, "operation": "edit"},
-				"edit-diff-stats": session.Doc{"file_path": path, "lines_added": added, "lines_removed": removed},
+				"edit-diff-stats-v2": session.Doc{"files": []any{map[string]any{"file_path": path, "op": "edit", "lines_added": added, "lines_removed": removed}}},
 			},
 		}); err != nil {
 			t.Fatal(err)
@@ -612,10 +612,11 @@ func TestPeersListsTheOriginsLiveAgentsAndSelfsEdits(t *testing.T) {
 		ev := session.Doc{
 			"session_id": id, "account_id": testAccount, "hook_event_name": "PreToolUse", "tool_name": "Edit",
 			"tool_input": session.Doc{"file_path": path}, "created_at": clock.Add(-ago),
-			"enrichments": session.Doc{"file-tracker": session.Doc{"file_path": path, "operation": "edit"}},
+			"agent_event": map[string]any{"v": 1, "agent": "claude-code", "kind": "tool.post", "tool": map[string]any{"name": "Edit", "kind": "file", "files": []any{map[string]any{"path": path, "op": "edit"}}}},
+			"enrichments": session.Doc{"edit-diff-stats-v2": session.Doc{"files": []any{map[string]any{"file_path": path, "op": "edit", "lines_added": 1}}}},
 		}
 		if agent != "" {
-			ev["agent_id"], ev["agent_type"] = agent, "general-purpose"
+			ev["agent_event"].(map[string]any)["subagent"] = map[string]any{"id": agent, "type": "general-purpose"}
 		}
 		if err := st.InsertHookEvent(ctx, ev); err != nil {
 			t.Fatal(err)
@@ -682,4 +683,62 @@ func TestPeersReportsAConnectFailure(t *testing.T) {
 	if _, err := src.Peers(context.Background(), "/p/r", "me", time.Minute); err == nil {
 		t.Fatal("want the connect error")
 	}
+}
+
+// noAgentEvents stands for a store against a server without agent events:
+// FileEvents and BashEvents fail with session.ErrAgentEventsUnsupported.
+type noAgentEvents struct{ session.Store }
+
+var errTooOld = fmt.Errorf("the clued server is too old; this needs a newer one: %w", session.ErrAgentEventsUnsupported)
+
+func (noAgentEvents) FileEvents(context.Context, session.FileQuery) ([]session.FileRow, error) {
+	return nil, errTooOld
+}
+
+func (noAgentEvents) BashEvents(context.Context, session.CommandQuery) ([]session.CommandRow, error) {
+	return nil, errTooOld
+}
+
+func TestCurrentWithoutAgentEventsKeepsTheSnapshotWithANote(t *testing.T) {
+	ctx := context.Background()
+	src := New(connectTo(noAgentEvents{seedSessions(t)}), testAccount)
+	defer src.Close(ctx)
+	snap, err := src.Current(ctx, "/work/alpha")
+	if err != nil {
+		t.Fatalf("Current: %v, want the snapshot without commands", err)
+	}
+	if snap == nil || snap.SessionID != "a-new" || len(snap.TopCommands) != 0 || snap.CommandsNote != errTooOld.Error() {
+		t.Fatalf("snapshot = %+v, want a-new without commands and with the note", snap)
+	}
+}
+
+func TestPeersWithoutAgentEventsIsANoteNotAnError(t *testing.T) {
+	ctx := context.Background()
+	prev := Origin
+	Origin = func(context.Context, string) string { return "git@github.com:o/r.git" }
+	t.Cleanup(func() { Origin = prev })
+	st := memsession.New()
+	if err := st.UpsertSession(ctx, session.Session{SessionID: "me", AccountID: testAccount, ProjectPath: "/p/r", Cwd: "/p/r",
+		GitOrigin: "git@github.com:o/r.git", LastSeen: now()}); err != nil {
+		t.Fatal(err)
+	}
+	src := New(connectTo(noAgentEvents{st}), testAccount)
+	defer src.Close(ctx)
+	got, err := src.Peers(ctx, "/p/r", "me", 30*time.Minute)
+	if err != nil {
+		t.Fatalf("Peers: %v, want a note", err)
+	}
+	if got.Note != errTooOld.Error() || len(got.Items) != 0 || got.Items == nil || got.Self != "me" {
+		t.Fatalf("peers = %+v, want no items and the note", got)
+	}
+	// Any other error still fails.
+	if _, err := New(connectTo(failingFiles{st}), testAccount).Peers(ctx, "/p/r", "me", 30*time.Minute); err == nil {
+		t.Fatal("Peers swallowed another error")
+	}
+}
+
+type failingFiles struct{ session.Store }
+
+func (failingFiles) FileEvents(context.Context, session.FileQuery) ([]session.FileRow, error) {
+	return nil, errors.New("boom")
 }

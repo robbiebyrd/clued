@@ -2,9 +2,12 @@ package agentstore_test
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
@@ -170,5 +173,76 @@ func TestTwoFillersWriteEachEventOnce(t *testing.T) {
 	}
 	if total.Load() != events {
 		t.Errorf("fillers reported %d filled, want %d (no double count)", total.Load(), events)
+	}
+}
+
+// records is a slog.Handler that keeps every record at every level.
+type records struct {
+	mu   sync.Mutex
+	list []slog.Record
+}
+
+func (r *records) Enabled(context.Context, slog.Level) bool { return true }
+func (r *records) Handle(_ context.Context, rec slog.Record) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.list = append(r.list, rec)
+	return nil
+}
+func (r *records) WithAttrs([]slog.Attr) slog.Handler { return r }
+func (r *records) WithGroup(string) slog.Handler      { return r }
+
+func (r *records) wait(t *testing.T, n int) []slog.Record {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		r.mu.Lock()
+		got := append([]slog.Record(nil), r.list...)
+		r.mu.Unlock()
+		if len(got) >= n {
+			return got
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("fewer than %d log records", n)
+	return nil
+}
+
+// runFor runs the filler until log holds n records and returns them.
+func runFor(t *testing.T, f *agentstore.Filler, log *records, n int) []slog.Record {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); f.Run(ctx) }()
+	got := log.wait(t, n)
+	cancel()
+	<-done
+	return got
+}
+
+func TestFillerRunLogsTheFirstPassAtInfoEvenWhenItFilledNothing(t *testing.T) {
+	log := &records{}
+	f := &agentstore.Filler{Store: memsession.New(), Adapters: fillAdapters(), Interval: 5 * time.Millisecond, Logger: slog.New(log)}
+	got := runFor(t, f, log, 2)
+	if got[0].Level != slog.LevelInfo || got[0].Message != "agent_event fill: filled 0 events (first pass)" {
+		t.Errorf("first record = %v %q, want Info and the first pass's count", got[0].Level, got[0].Message)
+	}
+	if got[1].Level != slog.LevelDebug || got[1].Message != "agent_event fill: filled 0 events" {
+		t.Errorf("second record = %v %q, want a later empty pass at Debug", got[1].Level, got[1].Message)
+	}
+}
+
+type failingFill struct{ session.Store }
+
+func (failingFill) HookEventsWithout(context.Context, string, any, int) ([]session.Doc, error) {
+	return nil, errors.New("store down")
+}
+
+func TestFillerRunLogsAFailedPassAtWarn(t *testing.T) {
+	log := &records{}
+	f := &agentstore.Filler{Store: failingFill{memsession.New()}, Adapters: fillAdapters(), Interval: time.Hour, Logger: slog.New(log)}
+	got := runFor(t, f, log, 1)
+	if got[0].Level != slog.LevelWarn || got[0].Message != "agent_event fill: store down" {
+		t.Errorf("record = %v %q, want Warn and the error", got[0].Level, got[0].Message)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 )
 
@@ -75,13 +76,23 @@ func Lines(ctx context.Context, store session.Store, accountID string, lines []s
 	return last, nil
 }
 
-// EventModel is the model a hook event names: model.id (a LimitsSampled
-// sample) or model as a string; "" when it names none.
-func EventModel(ev session.Doc) string {
-	if id, ok := ev.Map("model").String("id"); ok {
+// EventModel is the model a decoded hook event names (the adapter reads it
+// from the payload's model: a string, or an object with an id); "" when it
+// names none.
+func EventModel(ev *agenthook.Event) string {
+	if ev == nil {
+		return ""
+	}
+	return ev.Session.Model
+}
+
+// SampleModel is the model a status line sample (clued's own LimitsSampled
+// record, which no adapter decodes) names in model.id; "" when it names none.
+func SampleModel(sample session.Doc) string {
+	if id, ok := sample.Map("model").String("id"); ok {
 		return id
 	}
-	model, _ := ev.String("model")
+	model, _ := sample.String("model")
 	return model
 }
 

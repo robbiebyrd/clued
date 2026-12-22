@@ -909,7 +909,7 @@ func (s *Store) HookEventIDsByToolUse(_ context.Context, sessionID string, toolU
 	defer s.mu.Unlock()
 	ids := []string{}
 	for _, d := range s.filter(hookEvents, func(d session.Doc) bool {
-		return (sessionID == "" || d["session_id"] == sessionID) && wanted[strOf(d, "tool_use_id")]
+		return (sessionID == "" || d["session_id"] == sessionID) && wanted[strOf(d.Map("agent_event").Map("tool"), "call_id")]
 	}) {
 		ids = append(ids, d["_id"].(string))
 	}
@@ -952,38 +952,61 @@ func (s *Store) SetHookEventFieldIfAbsent(_ context.Context, id any, field strin
 	return true, nil
 }
 
-func (s *Store) BashEvents(_ context.Context, q session.CommandQuery) ([]session.Doc, error) {
+func (s *Store) BashEvents(_ context.Context, q session.CommandQuery) ([]session.CommandRow, error) {
 	re, err := compileRe(q.PatternRe)
 	if err != nil {
 		return nil, err
 	}
-	inSessions := map[string]bool{}
-	for _, id := range q.SessionIDs {
-		inSessions[id] = true
-	}
+	inSessions := setOf(q.SessionIDs)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	found := s.filter(hookEvents, func(d session.Doc) bool {
-		if d["tool_name"] != "Bash" || !owned(d, q.AccountID) {
+		if !owned(d, q.AccountID) || (len(inSessions) > 0 && !inSessions[strOf(d, "session_id")]) {
 			return false
 		}
-		if len(inSessions) > 0 && !inSessions[strOf(d, "session_id")] {
+		tool := d.Map("agent_event").Map("tool")
+		if kind, _ := tool.String("kind"); kind != "shell" {
 			return false
 		}
-		cmd, isString := d.ToolInput().String("command")
+		cmd, isString := tool.String("command")
 		return isString && (re == nil || re.MatchString(cmd))
 	})
 	sort.SliceStable(found, func(i, j int) bool { return timeOf(found[i], "created_at").After(timeOf(found[j], "created_at")) })
 
-	out := []session.Doc{}
+	out := []session.CommandRow{}
 	for _, d := range page(found, 0, q.Limit) {
-		out = append(out, project(d, "session_id", "tool_use_id", "tool_input", "created_at"))
+		ev := d.Map("agent_event")
+		tool := ev.Map("tool")
+		out = append(out, session.CommandRow{
+			SessionID: strOf(d, "session_id"),
+			Agent:     strOf(ev, "agent"),
+			CallID:    strOf(tool, "call_id"),
+			Command:   strOf(tool, "command"),
+			CreatedAt: timeOf(d, "created_at"),
+		})
 	}
 	return out, nil
 }
 
-func (s *Store) FileEvents(_ context.Context, q session.FileQuery) ([]session.Doc, error) {
+// fileOps are the operations a tool.post row can have; a tool.pre row has
+// read or list.
+var (
+	preFileOps  = map[string]bool{"read": true, "list": true}
+	postFileOps = map[string]bool{"write": true, "edit": true, "delete": true, "move": true}
+)
+
+// enrichedFile is the entry of an enrichment's files list for path.
+func enrichedFile(d session.Doc, enrichment, path string) session.Doc {
+	for _, f := range d.Map("enrichments").Map(enrichment).Docs("files") {
+		if p, _ := f.String("file_path"); p == path {
+			return f
+		}
+	}
+	return nil
+}
+
+func (s *Store) FileEvents(_ context.Context, q session.FileQuery) ([]session.FileRow, error) {
 	re, err := compileRe(q.PathRe)
 	if err != nil {
 		return nil, err
@@ -991,35 +1014,59 @@ func (s *Store) FileEvents(_ context.Context, q session.FileQuery) ([]session.Do
 	inSessions := setOf(q.SessionIDs)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	found := s.filter(hookEvents, func(d session.Doc) bool {
-		if !owned(d, q.AccountID) || (len(inSessions) > 0 && !inSessions[strOf(d, "session_id")]) {
-			return false
-		}
-		e := d.Map("enrichments")
-		var path string
-		var ok bool
-		if tracked := e.Map("file-tracker"); tracked != nil {
-			path, ok = tracked.String("file_path")
-		} else if e["edit-diff-stats"] != nil && strOf(d, "hook_event_name") == "PostToolUse" {
-			path, ok = d.ToolInput().String("file_path")
-		}
-		return ok && (re == nil || re.MatchString(path))
+	events := s.filter(hookEvents, func(d session.Doc) bool {
+		return owned(d, q.AccountID) && (len(inSessions) == 0 || inSessions[strOf(d, "session_id")])
 	})
-	sort.SliceStable(found, func(i, j int) bool { return timeOf(found[i], "created_at").After(timeOf(found[j], "created_at")) })
-	out := []session.Doc{}
-	for _, d := range page(found, 0, q.Limit) {
-		p := project(d, "session_id", "agent_id", "agent_type", "hook_event_name", "tool_name", "tool_use_id", "created_at")
-		if path, ok := d.ToolInput().String("file_path"); ok {
-			p["tool_input"] = session.Doc{"file_path": path}
-		}
-		e := session.Doc{}
-		for _, name := range []string{"file-tracker", "edit-diff-stats"} {
-			if v, ok := d.Map("enrichments")[name]; ok {
-				e[name] = deepCopy(v)
+	sort.SliceStable(events, func(i, j int) bool { return timeOf(events[i], "created_at").After(timeOf(events[j], "created_at")) })
+
+	out := []session.FileRow{}
+	for _, d := range events {
+		ev := d.Map("agent_event")
+		kind, _ := ev.String("kind")
+		tool := ev.Map("tool")
+		seen := map[string]bool{}
+		for _, f := range tool.Docs("files") {
+			path, _ := f.String("path")
+			op, _ := f.String("op")
+			// A file is a path: a path named twice by one event is one row.
+			if seen[path] {
+				continue
+			}
+			seen[path] = true
+			if path == "" || (re != nil && !re.MatchString(path)) {
+				continue
+			}
+			row := session.FileRow{
+				SessionID: strOf(d, "session_id"),
+				AgentID:   strOf(ev.Map("subagent"), "id"),
+				AgentType: strOf(ev.Map("subagent"), "type"),
+				Agent:     strOf(ev, "agent"),
+				Kind:      kind,
+				Tool:      strOf(tool, "name"),
+				CallID:    strOf(tool, "call_id"),
+				Path:      path,
+				Op:        op,
+				From:      strOf(f, "from"),
+				CreatedAt: timeOf(d, "created_at"),
+			}
+			switch {
+			case kind == "tool.pre" && preFileOps[op]:
+			case kind == "tool.post" && postFileOps[op]:
+				// A change is a row whether or not edit-diff-stats-v2 has
+				// measured it yet; unmeasured, it has no lines and no span.
+				if stats := enrichedFile(d, "edit-diff-stats-v2", path); stats != nil {
+					row.LinesAdded, row.LinesRemoved, row.Span = stats.Int("lines_added"), stats.Int("lines_removed"), strOf(stats, "span")
+				}
+			default:
+				continue
+			}
+			tracked := enrichedFile(d, "file-tracker-v2", path)
+			row.Language, row.ArtifactType = strOf(tracked, "language"), strOf(tracked, "artifact_type")
+			out = append(out, row)
+			if q.Limit > 0 && len(out) == q.Limit {
+				return out, nil
 			}
 		}
-		p["enrichments"] = e
-		out = append(out, p)
 	}
 	return out, nil
 }

@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"github.com/robbiebyrd/clued/mind-palace/collect/snapshot"
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/session"
@@ -113,8 +114,36 @@ func (s *store) newHookEvent(ev session.Doc) *hookEvent {
 			"created_at":      h.at.UTC().Format(time.RFC3339Nano),
 			"excerpt":         hookExcerpt(ev),
 		}
+		if ae := agentEventPreview(ev); ae != nil {
+			h.preview["agent_event"] = ae
+		}
 	}
 	return h
+}
+
+// agentEventPreview is the neutral kind and tool name of a hook event: the
+// agent_event the document carries (agentstore.Wrap, outermost, has set
+// it), else what the adapter of its agent decodes; nil for a record with
+// neither.
+func agentEventPreview(ev session.Doc) map[string]any {
+	if ae := ev.Map("agent_event"); ae != nil {
+		if kind, ok := ae.String("kind"); ok && kind != "" {
+			out := map[string]any{"kind": capRunes(kind, maxNameRunes)}
+			if name, _ := ae.Map("tool").String("name"); name != "" {
+				out["tool"] = map[string]any{"name": capRunes(name, maxNameRunes)}
+			}
+			return out
+		}
+	}
+	decoded, err := agentstore.Decode(ev)
+	if err != nil {
+		return nil
+	}
+	out := map[string]any{"kind": string(decoded.Kind)}
+	if decoded.Tool != nil && decoded.Tool.Name != "" {
+		out["tool"] = map[string]any{"name": capRunes(decoded.Tool.Name, maxNameRunes)}
+	}
+	return out
 }
 
 // hookExcerpt is the first 512 characters of the JSON of tool_input, or of

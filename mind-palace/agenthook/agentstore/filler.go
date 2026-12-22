@@ -3,6 +3,7 @@ package agentstore
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
@@ -25,8 +26,10 @@ type Filler struct {
 	Batch int
 	// Interval is the time between the passes of Run (default 10 minutes).
 	Interval time.Duration
-	// Log receives Run's error lines; nil logs nothing.
-	Log func(string)
+	// Logger receives Run's lines: the first pass's count at Info even when
+	// it filled nothing, a later pass's at Info when it filled some and at
+	// Debug when it filled none, a failed pass at Warn. nil logs nothing.
+	Logger *slog.Logger
 }
 
 // Pass pages the events without agent_event, in _id order, until a page
@@ -70,7 +73,7 @@ func (f *Filler) Pass(ctx context.Context, progress func(done int)) (int, error)
 }
 
 // Run makes one Pass at once, then one every Interval until ctx ends,
-// logging the errors a pass returns.
+// logging each pass (see Logger).
 func (f *Filler) Run(ctx context.Context) {
 	interval := f.Interval
 	if interval <= 0 {
@@ -78,15 +81,20 @@ func (f *Filler) Run(ctx context.Context) {
 	}
 	t := time.NewTicker(interval)
 	defer t.Stop()
-	for {
+	for first := true; ; first = false {
 		n, err := f.Pass(ctx, nil)
 		switch {
 		case ctx.Err() != nil:
 			return
 		case err != nil:
-			f.logf("agent_event fill: %v", err)
+			f.log(slog.LevelWarn, fmt.Sprintf("agent_event fill: %v", err))
+		case first:
+			// Operators wait for this line, "filled 0" included.
+			f.log(slog.LevelInfo, fmt.Sprintf("agent_event fill: filled %d events (first pass)", n))
 		case n > 0:
-			f.logf("agent_event fill: %d events filled", n)
+			f.log(slog.LevelInfo, fmt.Sprintf("agent_event fill: filled %d events", n))
+		default:
+			f.log(slog.LevelDebug, "agent_event fill: filled 0 events")
 		}
 		select {
 		case <-ctx.Done():
@@ -96,8 +104,8 @@ func (f *Filler) Run(ctx context.Context) {
 	}
 }
 
-func (f *Filler) logf(format string, args ...any) {
-	if f.Log != nil {
-		f.Log(fmt.Sprintf(format, args...))
+func (f *Filler) log(level slog.Level, msg string) {
+	if f.Logger != nil {
+		f.Logger.Log(context.Background(), level, msg)
 	}
 }

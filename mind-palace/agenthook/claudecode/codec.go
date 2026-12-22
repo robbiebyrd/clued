@@ -108,13 +108,14 @@ type in struct {
 	NewCWD               string          `json:"new_cwd"`
 	HookEventName        string          `json:"hook_event_name"`
 	PermissionMode       string          `json:"permission_mode"`
-	Model                string          `json:"model"`
+	Model                json.RawMessage `json:"model"`
 	PromptID             string          `json:"prompt_id"`
 	ToolName             string          `json:"tool_name"`
 	ToolInput            json.RawMessage `json:"tool_input"`
 	ToolUseID            string          `json:"tool_use_id"`
 	ToolResponse         json.RawMessage `json:"tool_response"`
 	ToolError            string          `json:"tool_error"`
+	Error                json.RawMessage `json:"error"` // any JSON value: see errorText
 	Prompt               string          `json:"prompt"`
 	Message              string          `json:"message"`
 	NotificationType     string          `json:"notification_type"`
@@ -126,6 +127,25 @@ type in struct {
 	AgentID              string          `json:"agent_id"`
 	AgentType            string          `json:"agent_type"`
 	FilePath             string          `json:"file_path"`
+}
+
+// errorText is the payload's error as text: a string as it is, null or
+// absent as "", any other JSON value (the field is not documented as a
+// string for every event) as its compact JSON, so one odd value never fails
+// the whole decode and every reader behind it.
+func errorText(raw json.RawMessage) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		return s
+	}
+	var b bytes.Buffer
+	if err := json.Compact(&b, raw); err != nil {
+		return string(raw)
+	}
+	return b.String()
 }
 
 // Decode parses one Claude Code hook payload.
@@ -141,7 +161,7 @@ func (adapter) Decode(payload []byte, now time.Time) (*agenthook.Event, error) {
 		Time:       now,
 		Session: agenthook.Session{
 			ID: p.SessionID, TurnID: p.PromptID, CWD: p.CWD, TranscriptPath: p.TranscriptPath,
-			Model: p.Model, PermissionMode: p.PermissionMode, Source: p.Source, Reason: p.Reason,
+			Model: modelID(p.Model), PermissionMode: p.PermissionMode, Source: p.Source, Reason: p.Reason,
 		},
 		Raw: json.RawMessage(append([]byte(nil), payload...)),
 	}
@@ -158,6 +178,10 @@ func (adapter) Decode(payload []byte, now time.Time) (*agenthook.Event, error) {
 			addHunks(ev.Tool)
 		}
 		ev.Tool.Error = p.ToolError
+		if ev.Tool.Error == "" && ev.Kind == agenthook.KindToolError {
+			// PostToolUseFailure carries the failure as error.
+			ev.Tool.Error = errorText(p.Error)
+		}
 	case agenthook.KindPromptSubmitted:
 		ev.Prompt = p.Prompt
 	case agenthook.KindAgentStop, agenthook.KindSubagentStop:
@@ -168,10 +192,9 @@ func (adapter) Decode(payload []byte, now time.Time) (*agenthook.Event, error) {
 	case agenthook.KindCompactPre, agenthook.KindCompactPost:
 		ev.CompactTrigger = p.Trigger
 	case agenthook.KindCwdChanged:
-		// The event's directory is the new one.
-		if p.NewCWD != "" {
-			ev.Session.CWD = p.NewCWD
-		}
+		// The event's directory is the new one; without new_cwd it is none,
+		// not the old one.
+		ev.Session.CWD = p.NewCWD
 	case agenthook.KindFileEdited:
 		if p.FilePath != "" {
 			ev.Tool = &agenthook.Tool{
@@ -373,4 +396,20 @@ func addHunks(t *agenthook.Tool) {
 		}
 		t.Files[0].Hunks = append(t.Files[0].Hunks, h)
 	}
+}
+
+// modelID reads the model a payload names: a string, or an object with the
+// model's id (the status line's sample shape, model.id).
+func modelID(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var o struct {
+		ID string `json:"id"`
+	}
+	if json.Unmarshal(raw, &o) == nil {
+		return o.ID
+	}
+	return ""
 }

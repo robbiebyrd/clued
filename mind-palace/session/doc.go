@@ -60,3 +60,36 @@ func (d Doc) ToolResponse() Doc { return d.Map("tool_response") }
 
 // Attachment is the transcript line's "attachment" object.
 func (d Doc) Attachment() Doc { return d.Line().Map("attachment") }
+
+// Int returns the number at key (any integer or float type a stored or
+// decoded document holds) as an int, 0 when absent or not a number.
+func (d Doc) Int(key string) int {
+	switch n := d[key].(type) {
+	case int:
+		return n
+	case int32:
+		return int(n)
+	case int64:
+		return int(n)
+	case float64:
+		return int(n)
+	}
+	return 0
+}
+
+// Docs returns the objects of the list at key, skipping entries that are
+// not objects; nil when key is absent or not a list.
+func (d Doc) Docs(key string) []Doc {
+	var out []Doc
+	switch list := d[key].(type) {
+	case []Doc:
+		return list
+	case []any:
+		for _, item := range list {
+			if m := asDoc(item); m != nil {
+				out = append(out, m)
+			}
+		}
+	}
+	return out
+}

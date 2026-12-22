@@ -243,6 +243,9 @@ type Peers struct {
 	Items       []Peer
 	Within      int
 	SelfUnknown bool
+	// Note says why no peers could be listed (a server without agent
+	// events); "" when they were.
+	Note string
 }
 
 // LimitWindow is one usage limit: the share used and when it resets (zero
@@ -429,7 +432,10 @@ type SessionSnapshot struct {
 	Hotness     string    // hot, warm, cool or cold; "" when unknown
 	StartedAt   time.Time // zero when unknown
 	LastSeen    time.Time // zero when unknown
-	TopCommands []string  // most recent distinct Bash commands, newest first
+	TopCommands []string  // most recent distinct shell commands, newest first
+	// CommandsNote says why TopCommands is left out (a server without
+	// agent events); "" when it is not.
+	CommandsNote string
 }
 
 // MemoryNote is one record of the MEMORY section: a native memory record

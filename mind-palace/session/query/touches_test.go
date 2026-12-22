@@ -23,11 +23,10 @@ const (
 func seedEdit(t *testing.T, st session.Store, id, path string, added, removed int, at time.Time) {
 	t.Helper()
 	must(t, st.InsertHookEvent(ctx, session.Doc{
-		"session_id": id, "account_id": account, "hook_event_name": "PostToolUse", "tool_name": "Edit",
-		"tool_input": session.Doc{"file_path": path}, "created_at": at,
+		"session_id": id, "account_id": account, "tool_name": "Edit", "created_at": at,
+		"agent_event": fileAgentEvent("tool.post", "Edit", "edit", path),
 		"enrichments": session.Doc{
-			"file-tracker":    session.Doc{"file_path": path, "operation": "edit"},
-			"edit-diff-stats": session.Doc{"file_path": path, "lines_added": added, "lines_removed": removed},
+			"edit-diff-stats-v2": session.Doc{"files": []any{map[string]any{"file_path": path, "op": "edit", "lines_added": added, "lines_removed": removed}}},
 		},
 	}))
 }

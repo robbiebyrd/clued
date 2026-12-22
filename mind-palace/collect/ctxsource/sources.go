@@ -424,6 +424,7 @@ func sessionSource(d Deps, o Options) Source {
 			s := &ctxdata.Session{}
 			if snap != nil {
 				s.Found, s.SessionSnapshot = true, *snap
+				s.CommandsNote = safeNote(s.CommandsNote)
 			}
 			return fresh(s), nil
 		},

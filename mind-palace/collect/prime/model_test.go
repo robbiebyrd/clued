@@ -12,3 +12,11 @@ func TestSessionBodyNamesTheModel(t *testing.T) {
 		t.Errorf("SessionBody =\n%q\nwant\n%q", got, want)
 	}
 }
+
+func TestSessionBodySaysWhyTheCommandsAreLeftOut(t *testing.T) {
+	snap := &SessionSnapshot{SessionID: "sess-1", TopCommands: []string{}, CommandsNote: "command search needs a newer server"}
+	want := "session: sess-1\ncommands: unavailable (command search needs a newer server)"
+	if got := SessionBody(snap); got != want {
+		t.Errorf("SessionBody =\n%q\nwant\n%q", got, want)
+	}
+}

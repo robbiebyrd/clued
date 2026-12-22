@@ -9,8 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/robbiebyrd/clued/mind-palace/agenthook"
-	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"log/slog"
 	"net"
 	"net/http"
@@ -22,6 +20,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/server/httpapi"
 	"github.com/robbiebyrd/clued/mind-palace/server/projects"
@@ -363,11 +363,11 @@ func (d *Daemon) handleEvent(w http.ResponseWriter, r *http.Request) {
 	tr, _ := d.ingest.Handle(context.WithoutCancel(r.Context()), body)
 	if tr.SessionID != "" {
 		d.trackSession(tr.SessionID, tr.TranscriptPath)
-		if name, _ := body.String("hook_event_name"); name == "SessionEnd" && d.opts.OTel != nil {
+		if tr.Event != nil && tr.Event.Kind == agenthook.KindSessionEnd && d.opts.OTel != nil {
 			d.exportTrace(tr.SessionID)
 		}
 	}
-	d.noteEvent(body)
+	d.noteEvent(tr.Event)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("ok"))
 }
@@ -695,7 +695,7 @@ func (d *Daemon) Run(ctx context.Context, addr string) error {
 	}
 	if d.opts.Adapters != nil && !d.opts.Config.Remote() {
 		loops.Add(1)
-		filler := &agentstore.Filler{Store: d.opts.Store, Adapters: d.opts.Adapters, Log: func(m string) { d.log.Info(m) }}
+		filler := &agentstore.Filler{Store: d.opts.Store, Adapters: d.opts.Adapters, Logger: d.log}
 		go func() {
 			defer loops.Done()
 			filler.Run(ctx)

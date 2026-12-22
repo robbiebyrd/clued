@@ -697,7 +697,10 @@ than 20 seconds or names another origin. The whole lookup has a budget of
 prime` uses for its remote store timeout): past it, or when the store
 fails, the snapshot is left as it was, and the guard answers from it when
 it is the origin's and at most 2 minutes old; with no snapshot, or an
-older one, nothing is printed. An agent is a peer of the
+older one, nothing is printed. A clued server without `agentEvents`
+(section 7.3) is not a failure of that kind: nothing is printed, not even
+from a recent snapshot, `peer-guard: no peer warnings: <the error>` goes to
+`hook.log` and an empty snapshot is saved. An agent is a peer of the
 editing one unless both have the same `session_id` and `agent_id` (a main
 thread has none): another subagent of the same session, and the
 session's main thread for a subagent, are peers. A peer matches when one
@@ -795,8 +798,8 @@ after the post, for `session.end` it starts `scripts/clued session memory run
 In remote mode it has a five-second budget: it stamps and stores the event
 through the remote session store exactly as the daemon would (section 4.2),
 then, when the event carries `session_id` and `transcript_path`, runs the
-catch-up (section 4.4), then flushes the WAL, then (`SessionEnd`, with
-`otelEndpoint`) exports the session's trace, and last, when code sync is on
+catch-up (section 4.4), then flushes the WAL, then (a `session.end` event,
+`SessionEnd` of either agent, with `otelEndpoint`) exports the session's trace, and last, when code sync is on
 (`codeSync`, section 11.1), syncs the worktree the event changed with what is
 left of the budget, at most 3 s (section 4.4.1). A `session_id` that is not a
 single safe path element drops the event with a log line. Problems are
@@ -1099,7 +1102,15 @@ left of the 5 s budget, at most 3 s. Nothing runs when `codeSync` is unset
 or false, in local mode, when `captureContent` is `false`, or with
 `CLUED_NO_CAPTURE=1`. Nothing is ever read back.
 
-**Triggers** (`cli/hook_relay.go`, `codeSyncRequest`):
+**Triggers** (`cli/hook_relay.go`, `codeSyncRequest`). The trigger reads the
+event as the agent's adapter decodes it (the neutral kinds `session.start`,
+`session.end`, `tool.post`, `file.edited`, `agent.stop`, `subagent.stop`,
+`cwd.changed`, `worktree.create`, `worktree.remove`), so a Codex event triggers
+as a Claude Code one does: a `tool.post` of any tool whose file operations
+write, edit, delete or move files syncs those paths (a Codex `apply_patch`
+among them: one path per file the patch names, a rename's source too), one
+of a shell tool, or whose files could not be read in full, takes the status
+path. The table names Claude Code's events:
 
 | Hook event | What the run looks at |
 |---|---|
@@ -1554,13 +1565,13 @@ malformed one, is an error.
 | Tool | Parameters | Returns |
 |---|---|---|
 | `find_sessions` | `project_path` (regex), `git_origin` (regex), `query` (regex against project path or cwd), `title` (regex), `live_state` (`working`, `waiting`, `ended`), `hotness` (`hot`, `warm`, `cool`, `cold`), `agent` (`claude-code` or `codex`; another value is a tool error naming both; omitted, every agent; `claude-code` also matches a session with no stored agent), `limit` (default 10, max 500) | sessions, newest first: `session_id`, `agent` (`claude-code` or `codex`; always present, `claude-code` for a session stored without one), `project_path`, `git_origin`, `git_branch` (the branch it started on), `host.hostname`, `project_slug` (the server project slug of `git_origin`), `cwd`, `model` (when known, section 4.5), `live_state`, `live_state_at`, `live_state_reason` (when known, section 4.6), `hotness`, `title`, `title_kind`, `slug`, `permission_mode`, `pr_link`, `worktree`, `entrypoint`, `claude_version` (when set, section 4.7), `started_at`, `last_seen`, `event_count` |
-| `get_session_context` | `session_id` (required) | metadata (`session` with `agent` (as in `find_sessions`), `model` and `model_changed_at` once known, `live_state`, `live_state_at` and `live_state_reason` once known, `hotness`, and the section 4.7 fields once set), `turns` (`turns`, `total_ms`, `mean_ms`, `longest_ms` from the `turn_duration` records; `null` without any), `telemetry` (the session's OpenTelemetry events of section 7.10 summed: `events`, `prompts`, `api_requests`, `api_errors`, `cost_usd`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens`, `api_ms`, `models`, `tools` (`name`, `calls`, `failures`, `total_ms`, most calls first, at most 10), `last_error` (`model`, `status_code`, `error`, `timestamp`) and `truncated` past 10 000 events; `null` without any, or against a server that has no telemetry), the most recent distinct Bash commands, first and last transcript lines, the latest memory records, and `usage` (the session's group of the `usage` tool, with its per-model breakdown; `null` when no usage is recorded) |
+| `get_session_context` | `session_id` (required) | metadata (`session` with `agent` (as in `find_sessions`), `model` and `model_changed_at` once known, `live_state`, `live_state_at` and `live_state_reason` once known, `hotness`, and the section 4.7 fields once set), `turns` (`turns`, `total_ms`, `mean_ms`, `longest_ms` from the `turn_duration` records; `null` without any), `telemetry` (the session's OpenTelemetry events of section 7.10 summed: `events`, `prompts`, `api_requests`, `api_errors`, `cost_usd`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens`, `api_ms`, `models`, `tools` (`name`, `calls`, `failures`, `total_ms`, most calls first, at most 10), `last_error` (`model`, `status_code`, `error`, `timestamp`) and `truncated` past 10 000 events; `null` without any, or against a server that has no telemetry), the most recent distinct Bash commands, first and last transcript lines, the latest memory records, and `usage` (the session's group of the `usage` tool, with its per-model breakdown; `null` when no usage is recorded); `notes` (one line per part left out, absent when none: against a server without `agentEvents`, section 7.3, `top_commands` is empty and the note says why) |
 | `get_full_session` | `session_id` (required), `sections` (`transcript`, `subagents`, `blobs`, `hook_events`; default all), `max_tokens`, `cursor` | metadata and the sections asked for: transcript and subagent lines, blob metadata without content, hook events |
-| `search_commands` | `pattern` (required regex), `session_id`, `git_origin` (regex), `include_rejected` (keep the commands the harness refused to run, section 6.1.5), `limit` (default 20, max 500) | Bash commands, newest first |
+| `search_commands` | `pattern` (required regex), `session_id`, `git_origin` (regex), `include_rejected` (keep the commands the harness refused to run, section 6.1.5), `limit` (default 20, max 500) | shell commands (Claude Code's Bash, Codex's shell), newest first |
 | `search_memory` | `pattern` (regex), `kind` (`session-summary`, `memory-checkpoint`, `memory-day`, `memory-recent`, `memory-archive`, `memory-note`, `memory-handoff`, `memory-pinned`, `digest`, and the legacy `entry`, `day`, `recent`, `archive`, `handoff`, `identity`), `project` (a project key: native records only), `include_private` (default false), `session_id`, `git_origin`, `project_path`, `limit` (default 20, max 500) | `MemorySaved` records across the account, newest first |
 | `remember` | `text` (required), `kind` (`note`, the default, `handoff` or `pinned`), `private`, `project` (default: the project key of the server's working directory; required on the server's `/mcp`) | the stored record: `id`, `kind`, `project`, `text`, `private`, `edited`, `created_at`; an unknown kind or an empty note is an error |
 | `forget_memory` | `ids`, `pattern` (regex over the text); at least one; `dry_run` (default true), `project` (default: the working directory's) | `{"dry_run", "project", "records"}`: the records deleted, or that would be |
-| `file_history` | `path` (required regex over the file path), `session_id`, `git_origin`, `project_path`, `include_rejected` (count the calls the harness refused to run, section 6.1.5), `limit` (sessions, default 10, max 500) | per session, most recent first, from the newest 500 file events: `files` (at most 10), `operations` (`read`, `edit`, `write`, `glob`, `ls` counts from `file-tracker`), `lines_added` and `lines_removed` (from `edit-diff-stats`), `spans` (`<file> L10-12` of each edit whose hook carried the patch, newest first, at most 20), `first_touch`, `last_touch`, `project_path`, `git_origin` |
+| `file_history` | `path` (required regex over the file path), `session_id`, `git_origin`, `project_path`, `include_rejected` (count the calls the harness refused to run, section 6.1.5), `limit` (sessions, default 10, max 500) | per session, most recent first, from the newest 500 file events: `files` (at most 10), `operations` (counts of the neutral ops `read`, `list`, `write`, `edit`, `delete`, `move`), `lines_added` and `lines_removed` (from `edit-diff-stats-v2`; an edit it has not measured yet is counted with 0 lines), `spans` (`<file> L10-12` of each edit whose hook carried the patch, Claude Code's only: a Codex patch carries no line numbers; newest first, at most 20), `first_touch`, `last_touch`, `project_path`, `git_origin` |
 | `find_errors` | `type` (`hook_error`, `api_error`, `tool_failure`, `error_text`), `session_id`, `git_origin`, `project_path`, `limit` (default 20, max 500) | lines `error-flag` marked, newest first: `session_id`, `seq`, `type`, `text` (300 characters), `timestamp`, `project_path`, `git_origin`, `created_at` |
 | `search_transcripts` | `query` (required: words, any of which matches, `"quoted phrases"` that must appear, `-words` to exclude; matching ignores case), `session_id`, `git_origin` (regex), `project_path` (regex), `limit` (default 20, max 500) | transcript lines ranked by relevance (MongoDB text score; term frequency in the in-memory store), best first: `session_id`, `seq`, `score`, `snippet` (240 characters around the first matching word), `project_path`, `git_origin`, `created_at`. It searches the `search-text` enrichment, so a line is found once the enricher has run on it |
 | `search_semantic` | `query` (required; at most 1,000 characters are embedded), `session_id`, `git_origin` (regex), `project_path` (regex), `since` (an RFC 3339 time, or a duration back from now such as `720h`; bounds `created_at`), `limit` (default 20, max 100), `max_tokens`, `cursor` | prompts and replies ranked by meaning, best first, in the shape of `search_transcripts` (`session_id`, `seq`, `score`, `snippet` of the line's `search-text`, `project_path`, `git_origin`, `created_at`); `score` is the cosine similarity of the query's embedding (input type `query`) and the line's stored one (section 6.1.6). Offered only when the server is given an embedder (the clued server's `CluedOptions.Semantic`; none is configured by default) |
@@ -1653,7 +1664,7 @@ tool its shape reveals in `tool`, a one-line `summary`, and the
 | `text` | a string (a refusal, an error) | `text` (at most 4 KB); summary its first line |
 | `other` | anything else | `keys` (the result's top-level keys, sorted); summary the keys |
 
-A text the caps cut ends in `[truncated]`. The `edit-diff-stats`
+A text the caps cut ends in `[truncated]`. The `edit-diff-stats-v2`
 enrichment of the `PostToolUse` hook event carries the same `file_path` and
 `span` from the hook's `tool_response.structuredPatch`, which is what
 `file_history` reports as `spans`.
@@ -2049,7 +2060,7 @@ caller's own account events, so it needs no permission.
 
 | Route | Body | Result |
 |---|---|---|
-| `GET /capabilities` | none | `{"agent": true}`: this server stores the session's `agent` and filters `/sessions/find` by `agents`. Authenticated like every route here (401 without a valid token). A server that predates the route answers 404 (`not_found`, or a bare 404 from a proxy in front of it) and would drop an `agent` it is sent without a word, so a client that captures another agent's sessions (Codex) calls this first and refuses an old server (`remotesession.ErrNoAgentSupport`, only for a 404; any other failure is the remote client's error) |
+| `GET /capabilities` | none | `{"agent": true, "agentEvents": 1, "version": "<release>"}`: this server stores the session's `agent` and filters `/sessions/find` by `agents`. Authenticated like every route here (401 without a valid token). A server that predates the route answers 404 (`not_found`, or a bare 404 from a proxy in front of it) and would drop an `agent` it is sent without a word, so a client that captures another agent's sessions (Codex) calls this first and refuses an old server (`remotesession.ErrNoAgentSupport`, only for a 404; any other failure is the remote client's error). `agentEvents` is the version of the typed rows `/file-events` and `/bash-events` answer (`[]FileRow`, `[]CommandRow`; 1 now); `version` is the server's release (empty when unstamped). The client asks once per store and, for a server without `agentEvents` (or a 404), `FileEvents` and `BashEvents` return `remotesession.ErrServerTooOld` ("the clued server at <URL> runs <version or "a version without agent events">; <feature> needs a server from release <client release> or later — upgrade the server"; features "file history and peers" and "command search"; the server's `version` is repeated only when it is a release name of at most 64 bytes, `v?N[.N[.N]]` with an optional `-` or `+` suffix of at most 32 letters, digits, `.`, `+` and `-`, and is otherwise treated as unknown, since the text reaches what a model reads), which `file_history` and `search_commands` report as the tool error. The error satisfies `errors.Is(err, session.ErrAgentEventsUnsupported)`, which is how the readers that use the rows only in part degrade instead of failing: `get_session_context` answers with `top_commands` empty and a `notes` line (`top_commands left out: <the error>`), the prime report's SESSION shows `commands: unavailable (<the error>)`, the `peers` template `other agents: unavailable (<the error>)` (both notes escaped by `ctxsource.SafeField` and cut at 400 bytes), and `hook peer-guard` warns nothing (not even from a recent snapshot), writes `peer-guard: no peer warnings: <the error>` to `hook.log` and saves an empty snapshot, so it asks again after 20 s |
 | `PUT /sessions` | a `Session` (`session_id`, `transcript_path`, `cwd`, `project_path`, `git_origin`, `git_branch`, `project_slug`, `host`, `last_seen`, and `agent` when the session is not Claude Code's: `"codex"`; omitted for Claude Code, whose documents are unchanged, and kept when a later upsert has none); without `project_slug` the store derives it from `git_origin` (section 7.2's slug) | `{"session_id"}` |
 | `POST /sessions/find` | `{"projectPathRe", "gitOriginRe", "queryRe", "titleRe", "liveStates": […], "projectSlugs": […] (exact), "agents": […] (exact names, e.g. `"codex"`; `"claude-code"` also matches sessions with no `agent`; `""` matches nothing; none for all), "lastSeenFrom", "lastSeenBefore" (RFC 3339; inclusive from, exclusive before, zero for none), "limit"}` | sessions, projected to `session_id`, `project_path`, `git_origin`, `git_branch`, `host.hostname`, `project_slug`, `cwd`, `model`, `live_state`, `live_state_at`, `live_state_reason`, `title`, `title_kind`, `slug`, `permission_mode`, `pr_link`, `worktree`, `entrypoint`, `claude_version`, `agent` (when set), `started_at`, `last_seen` |
 | `POST /sessions/{id}/touch` | `{"at": "<RFC3339>"}` | `{"session_id"}` |
@@ -2070,10 +2081,10 @@ caller's own account events, so it needs no permission.
 | `POST /subagent-lines/query` | `{"session_id", "subagent_id"}` | lines |
 | `PUT /blobs` | a `Blob` (`session_id`, `blob_type`, `name`, `content`, `encoding`) | `{"upserted": 1}` |
 | `POST /blobs/query` | `{"session_id", "blob_type"}`; `blob_type` is optional (`subagent-meta`, `tool-result`, `file-history`; a value that is not a single path element is 400 `invalid`) | the session's blobs ordered by `blob_type` and `name`, or with `blob_type` only that type's, ordered by `name` (an unknown type has none). A server from before `blob_type` ignores it and answers every blob, so `remotesession` filters the answer too |
-| `POST /bash-events` | `{"patternRe", "sessionIds", "limit"}` | Bash hook events, projected to `session_id`, `tool_use_id`, `tool_input`, `created_at` |
+| `POST /bash-events` | `{"patternRe", "sessionIds", "limit"}` | `[]CommandRow` (`session.CommandRow`), newest first |
 | `POST /memory-events` | `{"patternRe", "kinds", "sessionIds", "projects", "since", "until", "ids", "includePrivate", "limit"}` (`since` inclusive and `until` exclusive over `created_at`; zero times are omitted) | `MemorySaved` events, newest first; `private` ones only with `includePrivate` |
 | `POST /memory-delete` | `{"ids", "hashes"}` | `{"deleted": n}`: the token's account's `MemorySaved` events whose `memory.id` or `memory.hash` is listed; the account is the caller's, never the body's |
-| `POST /file-events` | `{"pathRe", "sessionIds", "limit"}` | hook events with `enrichments.file-tracker.file_path` or PostToolUse `edit-diff-stats` matching the path, newest first, projected to `session_id`, `agent_id` and `agent_type` (only on a subagent's events, which carry the parent's `session_id`), `hook_event_name`, `tool_name`, `tool_use_id`, `tool_input.file_path`, `enrichments.file-tracker`, `enrichments.edit-diff-stats`, `created_at` |
+| `POST /file-events` | `{"pathRe", "sessionIds", "limit"}` | `[]FileRow` (`session.FileRow`: one row per file touched, a `tool.pre` read or list or a `tool.post` write, edit, delete or move, with the neutral `op`, `lines_added`, `lines_removed` and `span` from the path's entry in `enrichments.edit-diff-stats-v2`; a change is listed whether or not it was measured, and its lines are 0 and its `span` absent until `edit-diff-stats-v2` has measured the event, for instance never for a Codex `apply_patch` stored metadata-only; `span` is Claude Code's only today, from its `structuredPatch`, since a Codex patch's hunks carry no line numbers), newest first |
 | `POST /error-lines` | `{"types", "sessionIds", "limit"}` | transcript lines with `enrichments.error-flag.is_error` |
 | `POST /sessions/delete` | `{"sessionIds", "projectPathRe", "before"}` (at least one, else 400), optional `"limit"` and `"orphans"` | `{"sessions", "documents", "more"}`: the token's account's sessions forgotten (see `forget_session`). `limit` (above 0, with `projectPathRe` or `before`) deletes at most that many sessions, oldest `last_seen` first, and sets `more` when others match. `orphans: true` with `before` and without `projectPathRe` also deletes the account's captures whose session record is gone (of `sessionIds` when given): hook events, transcript and subagent lines and blobs created, and OpenTelemetry events timestamped, before `before`; a document without a session id (a daily digest, an account-level memory) is never one; `limit` bounds the orphaned ids each collection adds and sets `more` too. `orphans` alone is no criterion. Older clients send neither key and get the unbounded delete |
 | `POST /usage-totals` | `{"groupBy", "sessionIds", "since", "until", "longPromptTokens"}` | `[{"key", "model", "messages", "input_tokens", "cache_creation_input_tokens", "cache_creation_1h_tokens", "cache_read_input_tokens", "output_tokens", "peak_context_tokens", "long_prompt"}]`, one per group and model (and, when `longPromptTokens` is positive, per whether a message's context tokens are over it), sorted by key, model and `long_prompt`; a `groupBy` other than `session`, `model`, `day` or empty is 400 |
@@ -3319,6 +3330,9 @@ topic). Every `InsertHookEvent` of a real hook event (not the synthetic
 with the session in `subject` and `cluedsession`. The full `data` is the stored
 hook record without `account_id`; when its encoding exceeds 16 KiB the event is a
 `preview` with `hook_event_name`, `tool_name`, `tool_use_id`, `created_at`,
+`agent_event` (`{"kind": <neutral kind>, "tool": {"name": <tool name>}}`, as the
+agent's adapter decodes the record; `tool` only for an event with a tool; absent
+for a record no adapter decodes),
 `excerpt` (the first 512 characters of the JSON of `tool_input`, or of `prompt`)
 and `fetch` (`{"mcp": {"tool": "get_activities", "args": {"session_id": ...}}}`).
 
@@ -3642,7 +3656,10 @@ with `SetHookEventFieldIfAbsent`, so several fillers never write an event
 twice). The same job runs by itself every 10 minutes (first pass at start)
 in the daemon, only when the store is not remote, and in `server run`, each
 in its own goroutine, so a first pass over a large store never delays the
-socket, `/health` or the enrichment loop. The command prints `filled N` to
+socket, `/health` or the enrichment loop. The job logs `agent_event fill:
+filled N events (first pass)` at Info when its first pass ends, even with
+N 0; a later pass's count at Info, or at Debug when it filled none; a
+failed pass at Warn. The command prints `filled N` to
 stderr every 10 000 events and answers `{"ok":true,"result":{"filled":N}}`;
 `--requeue-skipped` first calls `RequeueSkipped("hook_events", account, name)`
 for `bash-binaries`, `bash-outcome`, `tool-classifier` and `prompt-features`
@@ -3999,7 +4016,8 @@ Session collections in MongoDB: `sessions`, `hook_events`,
 for the `agent_event` projection: `{agent_event.v, _id}` (the fill's scan, a
 null equality that finds a missing field), `{account_id, agent_event.kind,
 created_at}`, `{account_id, agent_event.tool.files.path}` and `{account_id,
-agent_event.tool.kind, created_at desc}`.
+agent_event.tool.kind, created_at desc, _id}` (the `_id` key lets the index
+serve `BashEvents`' sort, newest first, ties by `_id`).
 
 Code sync keeps its state in `<config dir>/codesync/` (section 4.4.1); the
 server's code collections are listed in section 7.12.

@@ -11,11 +11,14 @@ package otel
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 )
 
@@ -42,30 +45,46 @@ func id(n int, parts ...string) string {
 	return hex.EncodeToString(sum[:n])
 }
 
-// event is a hook event with its time.
+// event is a stored hook event decoded through its agent's adapter, with
+// its time.
 type event struct {
-	doc session.Doc
-	at  time.Time
+	ev *agenthook.Event
+	at time.Time
 }
 
-func (e event) name() string { s, _ := e.doc.String("hook_event_name"); return s }
-func (e event) str(k string) string {
-	s, _ := e.doc.String(k)
-	return s
+// toolName and callID are the event's tool, "" for an event without one.
+func (e event) toolName() string {
+	if e.ev.Tool == nil {
+		return ""
+	}
+	return e.ev.Tool.Name
 }
 
-// Build maps a session (as Store.FullSession returns it) to its trace. A
-// turn runs from its UserPromptSubmit to the next one, or to the session's
-// last event; a tool span from PreToolUse to the PostToolUse (or
-// PostToolUseFailure) with the same tool_use_id; a subagent span from its
-// SubagentStart, when there is one, to its SubagentStop.
+func (e event) callID() string {
+	if e.ev.Tool == nil {
+		return ""
+	}
+	return e.ev.Tool.CallID
+}
+
+// Build maps a session (as Store.FullSession returns it) to its trace. Each
+// stored hook event is decoded through its agent's adapter (what no adapter
+// decodes, clued's own records among it, is left out). A turn runs from its
+// prompt.submitted to the next one, or to the session's last event; a tool
+// span from tool.pre to the tool.post (or tool.error) with the same call id;
+// a subagent span from its subagent.start, when there is one, to its
+// subagent.stop. Span names carry the agent's own tool and event names.
 func Build(accountID string, full session.Doc) Trace {
 	sid, _ := full.String("session_id")
 	traceID := id(16, "trace", accountID, sid)
 	events := hookEvents(full)
-	root := Span{ID: id(8, traceID, "session"), Name: "invoke_agent claude-code", Attrs: map[string]any{
+	agentName := "claude-code"
+	if len(events) > 0 && events[0].ev.Agent != "" {
+		agentName = events[0].ev.Agent
+	}
+	root := Span{ID: id(8, traceID, "session"), Name: "invoke_agent " + agentName, Attrs: map[string]any{
 		"gen_ai.operation.name":  "invoke_agent",
-		"gen_ai.agent.name":      "claude-code",
+		"gen_ai.agent.name":      agentName,
 		"gen_ai.conversation.id": sid,
 	}}
 	for _, k := range []string{"project_path", "git_origin", "git_branch", "cwd"} {
@@ -88,18 +107,18 @@ func Build(accountID string, full session.Doc) Trace {
 	}
 	var turns []*turn
 	for i, e := range events {
-		if e.name() != "UserPromptSubmit" {
+		if e.ev.Kind != agenthook.KindPromptSubmitted {
 			continue
 		}
 		end := root.End
 		for _, later := range events[i+1:] {
-			if later.name() == "UserPromptSubmit" {
+			if later.ev.Kind == agenthook.KindPromptSubmitted {
 				end = later.at
 				break
 			}
 		}
 		n := len(turns)
-		prompt := e.str("prompt")
+		prompt := e.ev.Prompt
 		turns = append(turns, &turn{index: n, span: Span{
 			ID: id(8, traceID, "turn", fmt.Sprint(n)), ParentID: root.ID, Name: "turn", Start: e.at, End: end,
 			Attrs: map[string]any{"gen_ai.conversation.id": sid, "clued.turn.index": n, "clued.prompt.chars": len([]rune(prompt))},
@@ -118,19 +137,19 @@ func Build(accountID string, full session.Doc) Trace {
 	// Tool uses.
 	starts := map[string]event{}
 	for _, e := range events {
-		switch e.name() {
-		case "PreToolUse":
-			if use := e.str("tool_use_id"); use != "" {
+		switch e.ev.Kind {
+		case agenthook.KindToolPre:
+			if use := e.callID(); use != "" {
 				starts[use] = e
 			}
-		case "PostToolUse", "PostToolUseFailure":
-			use := e.str("tool_use_id")
+		case agenthook.KindToolPost, agenthook.KindToolError:
+			use := e.callID()
 			start, ok := starts[use]
 			if !ok {
 				start = e
 			}
 			delete(starts, use)
-			name := e.str("tool_name")
+			name := e.toolName()
 			s := Span{ID: id(8, traceID, "tool", use, e.at.String()), ParentID: parentAt(start.at), Name: "execute_tool " + name,
 				Start: start.at, End: e.at, Attrs: map[string]any{
 					"gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": name, "gen_ai.tool.call.id": use,
@@ -144,7 +163,7 @@ func Build(accountID string, full session.Doc) Trace {
 	}
 	// A PreToolUse never answered (the session ended mid-call).
 	for use, start := range starts {
-		name := start.str("tool_name")
+		name := start.toolName()
 		tr.Spans = append(tr.Spans, Span{ID: id(8, traceID, "tool", use, "open"), ParentID: parentAt(start.at), Name: "execute_tool " + name,
 			Start: start.at, End: start.at, Error: "no result", Attrs: map[string]any{
 				"gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": name, "gen_ai.tool.call.id": use, "error.type": "no_result",
@@ -154,19 +173,22 @@ func Build(accountID string, full session.Doc) Trace {
 	// Subagents.
 	var subStarts []event
 	for _, e := range events {
-		switch e.name() {
-		case "SubagentStart":
+		switch e.ev.Kind {
+		case agenthook.KindSubagentStart:
 			subStarts = append(subStarts, e)
-		case "SubagentStop":
+		case agenthook.KindSubagentStop:
 			start := e
 			if n := len(subStarts); n > 0 {
 				start, subStarts = subStarts[n-1], subStarts[:n-1]
 			}
-			agent := e.str("agent_type")
+			agent, agentID := "", ""
+			if e.ev.Subagent != nil {
+				agent, agentID = e.ev.Subagent.Type, e.ev.Subagent.ID
+			}
 			if agent == "" {
 				agent = "subagent"
 			}
-			tr.Spans = append(tr.Spans, Span{ID: id(8, traceID, "subagent", e.str("agent_id"), e.at.String()), ParentID: parentAt(start.at),
+			tr.Spans = append(tr.Spans, Span{ID: id(8, traceID, "subagent", agentID, e.at.String()), ParentID: parentAt(start.at),
 				Name: "invoke_agent " + agent, Start: start.at, End: e.at, Attrs: map[string]any{
 					"gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": agent, "gen_ai.conversation.id": sid,
 				}})
@@ -224,21 +246,31 @@ func Build(accountID string, full session.Doc) Trace {
 	return tr
 }
 
+// toolError is why a tool call failed: the adapter's tool error, or for a
+// tool.post whose output reports one (is_error, error) that message; "" when
+// the call did not fail.
 func toolError(e event) string {
-	if e.name() == "PostToolUseFailure" {
-		if msg := e.str("error"); msg != "" {
-			return msg
-		}
+	t := e.ev.Tool
+	if t == nil {
+		return ""
+	}
+	if t.Error != "" {
+		return t.Error
+	}
+	if e.ev.Kind == agenthook.KindToolError {
 		return "tool failed"
 	}
-	resp := e.doc.Map("tool_response")
-	if isErr, _ := resp["is_error"].(bool); isErr {
+	var resp struct {
+		IsError bool   `json:"is_error"`
+		Error   string `json:"error"`
+	}
+	if json.Unmarshal(t.Output, &resp) != nil {
+		return "" // a string output, or none
+	}
+	if resp.IsError {
 		return "tool failed"
 	}
-	if msg, ok := resp.String("error"); ok && msg != "" {
-		return msg
-	}
-	return ""
+	return resp.Error
 }
 
 func hookEvents(full session.Doc) []event {
@@ -248,7 +280,11 @@ func hookEvents(full session.Doc) []event {
 		if at.IsZero() {
 			continue
 		}
-		out = append(out, event{doc: d, at: at})
+		ev, err := agentstore.Decode(d)
+		if err != nil {
+			continue // clued's own record, or an agent without an adapter
+		}
+		out = append(out, event{ev: ev, at: at})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].at.Before(out[j].at) })
 	return out

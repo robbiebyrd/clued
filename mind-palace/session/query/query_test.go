@@ -52,6 +52,8 @@ func seedBash(t *testing.T, st session.Store, acc, id, command string, at time.T
 	must(t, st.InsertHookEvent(ctx, session.Doc{
 		"session_id": id, "account_id": acc, "tool_name": "Bash",
 		"tool_input": map[string]any{"command": command}, "created_at": at,
+		"agent_event": map[string]any{"v": 1, "agent": "claude-code", "kind": "tool.pre",
+			"tool": map[string]any{"name": "Bash", "kind": "shell", "command": command}},
 	}))
 }
 
@@ -575,4 +577,75 @@ func TestFindSessionsAgentFilterAgainstServerThatIgnoresIt(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("no agent filter = %d sessions, want both", len(got))
 	}
+}
+
+func TestSearchCommandsFindsCodexShell(t *testing.T) {
+	st := memsession.New()
+	seedSession(t, st, account, "cx", "/p/r", "", t0)
+	must(t, st.InsertHookEvent(ctx, session.Doc{"session_id": "cx", "account_id": account, "created_at": t0, "clued_agent": "codex",
+		"agent_event": map[string]any{"v": 1, "agent": "codex", "kind": "tool.pre",
+			"tool": map[string]any{"name": "shell", "kind": "shell", "call_id": "call-1", "command": "cargo test"}}}))
+	svc := &query.Service{Store: st, AccountID: account}
+	hits, err := svc.SearchCommands(ctx, query.SearchCommandsArgs{Pattern: "cargo"})
+	must(t, err)
+	if len(hits) != 1 || hits[0].Command != "cargo test" || hits[0].SessionID != "cx" {
+		t.Fatalf("hits = %+v", hits)
+	}
+	top, err := svc.TopCommands(ctx, "cx")
+	must(t, err)
+	if len(top) != 1 || top[0] != "cargo test" {
+		t.Errorf("top = %v", top)
+	}
+}
+
+// noAgentEventsStore stands for a store against a server without the
+// agentEvents capability: FileEvents and BashEvents fail with err.
+type noAgentEventsStore struct {
+	session.Store
+	err error
+}
+
+func (s noAgentEventsStore) FileEvents(context.Context, session.FileQuery) ([]session.FileRow, error) {
+	return nil, s.err
+}
+
+func (s noAgentEventsStore) BashEvents(context.Context, session.CommandQuery) ([]session.CommandRow, error) {
+	return nil, s.err
+}
+
+func TestSessionContextWithoutAgentEventsLeavesTopCommandsOutWithANote(t *testing.T) {
+	_, st := fixture(t)
+	tooOld := fmt.Errorf("the clued server runs an old release; command search needs a newer one: %w", session.ErrAgentEventsUnsupported)
+	svc := &query.Service{Store: noAgentEventsStore{st, tooOld}, AccountID: account}
+	got, err := svc.SessionContext(ctx, "sess-1")
+	must(t, err)
+	if got.TopCommands == nil || len(got.TopCommands) != 0 {
+		t.Errorf("top_commands = %#v, want empty and non-nil", got.TopCommands)
+	}
+	if len(got.FirstLines) != 20 {
+		t.Errorf("first_lines = %d, want the rest of the context", len(got.FirstLines))
+	}
+	if want := []string{"top_commands left out: " + tooOld.Error()}; !reflect.DeepEqual(got.Notes, want) {
+		t.Errorf("notes = %q, want %q", got.Notes, want)
+	}
+
+	// Any other error still fails the call.
+	boom := errors.New("boom")
+	svc = &query.Service{Store: noAgentEventsStore{st, boom}, AccountID: account}
+	if _, err := svc.SessionContext(ctx, "sess-1"); !errors.Is(err, boom) {
+		t.Errorf("SessionContext err = %v, want boom", err)
+	}
+	// A full context carries no notes.
+	full, err := (&query.Service{Store: st, AccountID: account}).SessionContext(ctx, "sess-1")
+	must(t, err)
+	if b, _ := json.Marshal(full); len(full.Notes) != 0 || containsKey(b, "notes") {
+		t.Errorf("a full context has notes: %s", b)
+	}
+}
+
+func containsKey(b []byte, key string) bool {
+	var m map[string]any
+	_ = json.Unmarshal(b, &m)
+	_, ok := m[key]
+	return ok
 }

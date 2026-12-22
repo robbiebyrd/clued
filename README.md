@@ -295,8 +295,8 @@ off.
 |---|---|---|
 | `bash-binaries` | `hook_events` | The binary invoked by each stage of a Bash command |
 | `bash-outcome` | `hook_events` | Whether a Bash call wrote to stderr and how much it printed |
-| `edit-diff-stats` | `hook_events` | Lines added and removed by an Edit or Write call, with the file and the span (`L10-12`) when the hook carried the patch |
-| `file-tracker` | `hook_events` | The file each file tool targets, its language and artifact kind (plan, spec, doc, test, config, code) |
+| `edit-diff-stats-v2` | `hook_events` | Per file a finished tool call wrote, edited, deleted or moved (Claude Code's Edit, Write, MultiEdit; a Codex `apply_patch`): the op, lines added and removed, and the span (`L10-12`) when the hook carried the patch (Claude Code only: a Codex patch has no line numbers); zero counts when the event was stored without content |
+| `file-tracker-v2` | `hook_events` | Per file a tool call is about to touch: the op (`read`, `list`, `write`, `edit`, `delete`, `move`), its language and artifact kind (plan, spec, doc, test, config, code) |
 | `prompt-features` | `hook_events` | Word count, slash-command name and intent of a user prompt |
 | `tool-classifier` | `hook_events` | A category and read-only flag for each tool call |
 | `activity-kind` | `transcript_lines` | What the agent was doing: `user`, `response`, `thinking`, `bash`, `commit`, `edit`, `read`, `task`, `tool`, `result` or `other`, with a label (the tool's name) and a detail (the prompt or reply's start, the command, the file's base name, the pattern, the sub-agent's description, the commit message's first line); for `get_activities` |
@@ -328,13 +328,13 @@ off.
 | `find_sessions` | Find previous sessions, newest first; regex filters on project path, cwd and git origin, or one `live_state` (`working`, `waiting`, `ended`) or `hotness` (`hot`: active in the last 30 minutes, `warm`: the last hour, `cool`: earlier today, `cold`: before); or a `title` regex; each session carries its current `model`, `live_state` and `hotness` once known, and the title, slug, permission mode, pull request link, entrypoint and Claude Code version its transcript's records set |
 | `get_session_context` | Metadata, the most recent distinct Bash commands, the first and last transcript lines, the session's latest memory records, and its token usage and estimated cost; with the session's model, state, title and pull request link once known, and its turns (count, total, mean and longest duration) |
 | `get_full_session` | The record: metadata, transcript, subagent lines, blob metadata and hook events, or only the `sections` asked for |
-| `search_commands` | Search the Bash commands run in previous sessions; rejected calls left out unless `include_rejected` |
+| `search_commands` | Search the shell commands run in previous sessions (Claude Code's Bash, Codex's shell tool: events whose `agent_event.tool.kind` is `shell`); rejected calls left out unless `include_rejected` |
 | `search_memory` | Search clued's memory across every session and machine of the account (session notes, day, recent and archive roll-ups, notes, handoffs, pinned notes, checkpoints, digests, and the claude-remember records captured before native memory): regex over the text, optional `kind`, `project` (a project key), `include_private`, `session_id`, `git_origin` or `project_path` scope (see [Native memory](#native-memory)) |
 | `remember` | Write a note, a `handoff` for the next sessions or the project's `pinned` note; `private` keeps it out of every bundle and export; `project` defaults to the server's working directory's |
 | `forget_memory` | Delete memory records by `ids` or a `pattern`; a dry run unless `dry_run` is false; not offered by the server's `/mcp` |
 | `get_limits` | The context-window and usage-limit samples the status line captured (`LimitsSampled` events): used percentage and window size, the five-hour and seven-day limits with their reset times, model and cost, newest first; scoped by `session_id`, `git_origin`, `project_path` or `since` |
 | `get_activities` | The timeline of what the agent did, newest first: each line's activity kind, label and detail, the session's state changes (`state` entries: working, waiting, ended), consecutive repeats of one tool activity collapsed into an entry with a count; scoped by `session_id`, `git_origin`, `project_path`, `kinds` or `since`; built from the `activity-kind` enrichment and the `SessionStateChanged` events |
-| `file_history` | Which sessions touched a file (regex over the path): per session the files, how often it read, edited or wrote them, the lines its edits added and removed, the spans they touched, first and last touch; built from the `file-tracker` and `edit-diff-stats` enrichments |
+| `file_history` | Which sessions touched a file (regex over the path): per session the files, how often it read, edited or wrote them, the lines its edits added and removed, the spans they touched, first and last touch; built from the `file-tracker-v2` and `edit-diff-stats-v2` enrichments, with the neutral operations `read`, `list`, `write`, `edit`, `delete` and `move` (a Codex `apply_patch` counts each file it names; an edit counts with 0 lines until `edit-diff-stats-v2` has measured it; a server older than the client reports that it needs an upgrade) |
 | `find_errors` | Transcript lines that reported an error (failed hook, failed tool result, error text), newest first, optionally of one type and scoped to a session, repository or project; built from the `error-flag` enrichment |
 | `search_transcripts` | Search what was said in previous sessions (prompts, replies, tool calls and results) by words, best match first, with a snippet of each line: any word matches, `"quoted phrases"` must appear, `-words` are excluded; optionally scoped to a session, repository or project. Built from the `search-text` enrichment and, in MongoDB, its text index |
 | `search_semantic` | Search prompts and replies by meaning rather than by words, best match first, in the shape of `search_transcripts`; offered only by a server built with an embedder (the `embedding` enrichment and `CluedOptions.Semantic`, as Clued Cloud does), not by `server run` or the local daemon |
@@ -546,7 +546,15 @@ What runs on the client:
 | Enrichers | In the daemon, from `enabledEnrichers`/`disabledEnrichers` | On the server, from the server's config |
 
 The session MCP tools (`find_sessions`, `restore_session`, …) and `mind-palace
-session …` work the same in both modes. `mind-palace session whoami` is the
+session …` work the same in both modes, against a server from this client's
+release or later. An older server, whose `/capabilities` has no
+`agentEvents`, cannot answer the typed file and shell-command rows: there
+`file_history` and `search_commands` fail with an error that asks to upgrade
+the server, while what uses them only in part goes on without them, with a
+note saying why: `get_session_context` (no `top_commands`, a `notes` line),
+the prime report's SESSION (`commands: unavailable (…)`), the `peers`
+template (`other agents: unavailable (…)`) and the peer guard (no warning,
+a line in `hook.log`). `mind-palace session whoami` is the
 connectivity probe: it prints the token's name, account and projects, exits
 2 when no server is configured and 10 when the server is unreachable or
 rejects the token.

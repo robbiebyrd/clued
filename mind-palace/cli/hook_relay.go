@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/collect/prime"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/catchup"
@@ -43,17 +45,19 @@ const catchupDirName = "catchup"
 // on it syncs the worktree's source files to the server's code store for
 // the events that change them (SessionStart, SessionEnd, PostToolUse of
 // Write, Edit, MultiEdit, NotebookEdit and Bash, FileChanged, Stop,
-// SubagentStop, CwdChanged, WorktreeCreate, WorktreeRemove), last and with
+// SubagentStop, CwdChanged, WorktreeCreate, WorktreeRemove; for any agent:
+// session.start, session.end, a tool.post that wrote, edited, deleted or
+// moved a file or ran a shell command, file.edited, agent.stop,
+// subagent.stop, cwd.changed, worktree.create, worktree.remove), last and with
 // what is left of the budget, at most 3 s. Everything shares a 5 s budget.
 // A problem is returned as one error (a failed insert is buffered in the
 // WAL, a failed catch-up resumes from the same place next time) and so is
 // one line in hook.log; the event doc already carries clued_agent.
-func (a *App) captureRemote(parent context.Context, cfg session.Config, event session.Doc) error {
+func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agenthook.Event, event session.Doc) error {
 	ctx, cancel := context.WithTimeout(parent, relayBudget)
 	defer cancel()
 	configDir := filepath.Dir(absPath(a.sess.configPath))
-	name, _ := event.String("hook_event_name")
-	sid, _ := event.String("session_id")
+	name, sid := ev.NativeName, ev.Session.ID
 	// The server stores a hook event only under a session id that is a
 	// single path element (it names files on both sides). One that is not
 	// would be refused for good, and buffering it would replay that refusal
@@ -99,7 +103,7 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, event se
 	}
 	// The session's trace goes out once its end and last lines are on the
 	// server.
-	if exp := otel.New(cfg); exp != nil && name == "SessionEnd" && tr.SessionID != "" {
+	if exp := otel.New(cfg); exp != nil && ev.Kind == agenthook.KindSessionEnd && tr.SessionID != "" {
 		otelCtx, cancel := context.WithTimeout(ctx, otelBudget)
 		if _, err := exp.ExportSession(otelCtx, store, accountID, tr.SessionID); err != nil {
 			problems.add("OpenTelemetry: " + err.Error())
@@ -108,7 +112,7 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, event se
 	}
 	// Code sync runs last, with what is left of the budget; the cache
 	// warming is its own listener (context-warm), after this one.
-	a.relayCodeSync(ctx, cfg, configDir, event, problems)
+	a.relayCodeSync(ctx, cfg, configDir, ev, problems)
 	if msg := problems.String(); msg != "" {
 		return fmt.Errorf("%s session=%s: %s", name, sid, msg)
 	}
@@ -119,11 +123,11 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, event se
 // in hook run --background") within what is left of the relay's budget, capped at
 // codesync.DefaultBudget. Its failures are problems of the run; it never
 // fails the hook.
-func (a *App) relayCodeSync(ctx context.Context, cfg session.Config, configDir string, event session.Doc, problems *problems) {
+func (a *App) relayCodeSync(ctx context.Context, cfg session.Config, configDir string, ev *agenthook.Event, problems *problems) {
 	if !cfg.CodeSyncEnabled() || session.NoCapture() {
 		return
 	}
-	req, removeRoot, ok := codeSyncRequest(event)
+	req, removeRoot, ok := codeSyncRequest(ev)
 	if !ok {
 		return
 	}
@@ -157,8 +161,8 @@ func (a *App) relayCodeSync(ctx context.Context, cfg session.Config, configDir s
 // relayWarm keeps the context cache of the event's project warm within what
 // is left of the relay's budget, capped at warmBudget. Its failures are
 // problems of the run.
-func (a *App) relayWarm(ctx context.Context, event session.Doc, problems *problems) {
-	root, ok := session.WarmRoot(event)
+func (a *App) relayWarm(ctx context.Context, ev *agenthook.Event, problems *problems) {
+	root, ok := agenthook.WarmRoot(ev)
 	if !ok || ctx.Err() != nil {
 		return // nothing to warm, or spent: the next event picks it up
 	}
@@ -179,66 +183,79 @@ func (a *App) relayWarm(ctx context.Context, event session.Doc, problems *proble
 	}
 }
 
-// codeSyncRequest maps a hook event to the code sync it triggers: the
-// request, or the worktree root a WorktreeRemove drops; ok is false for an
-// event that changes no file (PostToolUseFailure among them: nothing was
-// written).
-func codeSyncRequest(event session.Doc) (req codesync.Request, removeRoot string, ok bool) {
-	name, _ := event.String("hook_event_name")
-	req.SessionID, _ = event.String("session_id")
-	req.Cwd, _ = event.String("cwd")
-	switch name {
-	case "SessionStart":
+// codeSyncRequest maps a decoded hook event to the code sync it triggers: the
+// request, or the worktree root a worktree.remove drops; ok is false for an
+// event that changes no file (a tool.error among them: nothing was written).
+// The paths are as the agent wrote them; Run keeps only those inside the
+// worktree root.
+func codeSyncRequest(ev *agenthook.Event) (req codesync.Request, removeRoot string, ok bool) {
+	if ev == nil {
+		return req, "", false
+	}
+	req.SessionID, req.Cwd = ev.Session.ID, ev.Session.CWD
+	switch ev.Kind {
+	case agenthook.KindSessionStart:
 		// A full reconcile when the ref changed or the last one is older
 		// than 6 hours (Run decides), else the pending queue.
 		req.Touch = codesync.TouchStart
-	case "SessionEnd":
+	case agenthook.KindSessionEnd:
 		req.Touch = codesync.TouchEnd
-	case "PostToolUse":
-		tool, _ := event.String("tool_name")
-		switch tool {
-		case "Write", "Edit", "MultiEdit", "NotebookEdit":
-			in := event.ToolInput()
-			p, _ := in.String("file_path")
-			if p == "" {
-				p, _ = in.String("notebook_path")
+	case agenthook.KindToolPost:
+		t := ev.Tool
+		if t == nil {
+			return req, "", false
+		}
+		for _, f := range t.Files {
+			switch f.Op {
+			case agenthook.OpWrite, agenthook.OpEdit, agenthook.OpDelete, agenthook.OpMove:
+				if f.Path != "" {
+					req.Paths = append(req.Paths, f.Path)
+				}
+				if f.Op == agenthook.OpMove && f.From != "" {
+					req.Paths = append(req.Paths, f.From)
+				}
 			}
-			if p == "" {
-				return req, "", false
-			}
-			// Run keeps it only when it sits inside the worktree root.
-			req.Paths = []string{p}
-		case "Bash":
+		}
+		if t.Kind == agenthook.ToolShell || t.FilesIncomplete {
 			// mv, rm, generators, checkouts, and the HEAD and upstream
-			// check after a commit, push, pull, fetch or reset.
+			// check after a commit, push, pull, fetch or reset; and a patch
+			// whose files could not all be read.
 			req.Status = true
-		default:
+		}
+		if len(req.Paths) == 0 && !req.Status {
 			return req, "", false
 		}
-	case "FileChanged":
-		p, _ := event.String("file_path")
-		if p == "" {
+	case agenthook.KindFileEdited:
+		if ev.Tool == nil {
 			return req, "", false
 		}
-		req.Paths = []string{p}
-	case "Stop", "SubagentStop":
+		for _, f := range ev.Tool.Files {
+			if f.Path != "" {
+				req.Paths = append(req.Paths, f.Path)
+			}
+		}
+		if len(req.Paths) == 0 {
+			return req, "", false
+		}
+	case agenthook.KindAgentStop, agenthook.KindSubagentStop:
 		req.Status = true
-	case "CwdChanged":
-		if dir, _ := event.String("new_cwd"); dir != "" {
-			req.Cwd = dir
+	case agenthook.KindCwdChanged:
+		// Session.CWD is the new directory.
+		if ev.Session.CWD == "" {
+			return req, "", false
 		}
 		req.Touch = codesync.TouchStart
-	case "WorktreeCreate":
+	case agenthook.KindWorktreeCreate:
 		// The new worktree has no state yet, so its first run (here, or at
 		// the first event inside it) is a full reconcile.
-		dir, _ := event.String("worktree_path")
+		dir := worktreePath(ev)
 		if dir == "" {
 			return req, "", false
 		}
 		req.Cwd = dir
 		req.Full = true
-	case "WorktreeRemove":
-		dir, _ := event.String("worktree_path")
+	case agenthook.KindWorktreeRemove:
+		dir := worktreePath(ev)
 		if dir == "" || !filepath.IsAbs(dir) {
 			return req, "", false
 		}
@@ -247,6 +264,16 @@ func codeSyncRequest(event session.Doc) (req codesync.Request, removeRoot string
 		return req, "", false
 	}
 	return req, "", true
+}
+
+// worktreePath is the worktree_path of a worktree event's payload (no
+// neutral field carries it).
+func worktreePath(ev *agenthook.Event) string {
+	var p struct {
+		WorktreePath string `json:"worktree_path"`
+	}
+	_ = json.Unmarshal(ev.Raw, &p)
+	return p.WorktreePath
 }
 
 // problems collects what went wrong in one relay run: the relay's own

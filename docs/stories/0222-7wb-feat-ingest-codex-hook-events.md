@@ -6,7 +6,7 @@ type: feat
 status: blocked
 priority: "3"
 created: "2026-12-21T14:50:51.069Z"
-updated: "2026-12-22T19:21:14.018Z"
+updated: "2026-12-22T22:28:27.987Z"
 tags:
   - codex
   - capture
@@ -25,6 +25,7 @@ links:
   plans:
     - ["0033-tlp", "included", ["5.2"]]
     - ["0037-krm", "included"]
+    - ["0038-vw4", "included"]
 progress:
   "1":
     status: pending
@@ -61,3 +62,5 @@ Per plan 0032-z7t section 5.2, including a golden that Claude Code events are un
 ### 2026-12-22T17:51:52.776Z - Blocked (2026-12-22): design 0036-how replaces this story's approach (Codex events become an adapter of the agent-neutral hook library, not a translation into Claude Code's shape). The capture half is carried by plan 0037-krm and the rest by plan 0038-vw4; do not start it from plan 0033.
 
 ### 2026-12-22T19:21:14.018Z - Carried out by plan 1 of design 0036-how (0037-krm)
+
+### 2026-12-22T22:28:27.987Z - Hook-event half carried out by plan 2 of design 0036-how (0038-vw4): Codex hook events are projected to agent_event at insert and back-filled by the filler; the enrichers and readers work on the projection.

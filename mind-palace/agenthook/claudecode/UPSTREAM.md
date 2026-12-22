@@ -29,6 +29,9 @@ Speakeasy, MIT licence (`LICENSE.agenthooks`, verbatim from upstream).
 - Dropped: detection, variants, Claude skill output backfill, `updatedInput`
   and replaced output, and every other provider.
 - `ContextLimit` is 10000, unverified (plan 0037-krm 2.2 Step 1).
+- The payload's `error` is read as any JSON value (`errorText`): a string as
+  it is, null as none, anything else as its compact JSON text, so an odd
+  value never fails the whole decode.
 
 ## Fixtures not recorded
 

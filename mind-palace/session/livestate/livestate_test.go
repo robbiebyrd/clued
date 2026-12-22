@@ -2,10 +2,13 @@ package livestate
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
 	"testing"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 )
@@ -34,11 +37,39 @@ func TestStateOf(t *testing.T) {
 		{session.Doc{"hook_event_name": "PreCompact"}, "", ""},
 		{session.Doc{"hook_event_name": session.LimitsEventName}, "", ""},
 		{session.Doc{}, "", ""},
+		{recorded(t, "rec_stop"), Waiting, "Stop"},
+		{recorded(t, "rec_user_prompt_submit"), Working, "UserPromptSubmit"},
+		{recorded(t, "rec_session_end"), Ended, "SessionEnd"},
 	}
 	for _, c := range cases {
-		if state, reason := StateOf(c.ev); state != c.state || reason != c.reason {
+		ev, err := agentstore.Decode(c.ev)
+		if err != nil {
+			ev = nil // an unknown or clued record says nothing about the state
+		}
+		if state, reason := StateOf(ev); state != c.state || reason != c.reason {
 			t.Errorf("StateOf(%v) = %q/%q, want %q/%q", c.ev, state, reason, c.state, c.reason)
 		}
+	}
+}
+
+// recorded is a Codex payload the adapter's recordings hold, as stored.
+func recorded(t *testing.T, name string) session.Doc {
+	t.Helper()
+	raw, err := os.ReadFile("../../agenthook/codex/testdata/payloads/" + name + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d session.Doc
+	if err := json.Unmarshal(raw, &d); err != nil {
+		t.Fatal(err)
+	}
+	d["clued_agent"] = "codex"
+	return d
+}
+
+func TestStateOfNil(t *testing.T) {
+	if state, reason := StateOf(nil); state != "" || reason != "" {
+		t.Errorf("StateOf(nil) = %q/%q", state, reason)
 	}
 }
 

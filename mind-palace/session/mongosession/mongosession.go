@@ -107,6 +107,10 @@ func key(fields ...any) bson.D {
 	return d
 }
 
+// oldFileTrackerIndex is the generated name of the index on the removed
+// file-tracker enricher's file_path.
+const oldFileTrackerIndex = "account_id_1_enrichments.file-tracker.file_path_1"
+
 var indexes = []index{
 	{sessions, key("session_id", 1), true},
 	{sessions, key("git_origin", 1), false},
@@ -123,7 +127,6 @@ var indexes = []index{
 	{subagentLines, key("account_id", 1, "session_id", 1, "subagent_id", 1, "seq", 1), false},
 	{blobs, key("session_id", 1, "blob_type", 1, "name", 1), true},
 	{blobs, key("account_id", 1, "session_id", 1, "blob_type", 1), false},
-	{hookEvents, key("account_id", 1, "enrichments.file-tracker.file_path", 1), false},
 	{hookEvents, key("account_id", 1, "memory.project", 1, "memory.kind", 1, "created_at", 1), false},
 	{hookEvents, key("account_id", 1, "memory.id", 1), false},
 	{transcriptLines, key("account_id", 1, "enrichments.error-flag.is_error", 1, "created_at", -1), false},
@@ -139,7 +142,9 @@ var indexes = []index{
 	{hookEvents, key("agent_event.v", 1, "_id", 1), false},
 	{hookEvents, key("account_id", 1, "agent_event.kind", 1, "created_at", 1), false},
 	{hookEvents, key("account_id", 1, "agent_event.tool.files.path", 1), false},
-	{hookEvents, key("account_id", 1, "agent_event.tool.kind", 1, "created_at", -1), false},
+	// BashEvents sorts by created_at desc, then _id: the last key lets the
+	// index serve that sort.
+	{hookEvents, key("account_id", 1, "agent_event.tool.kind", 1, "created_at", -1, "_id", 1), false},
 }
 
 // partialIndexes are unique indexes limited to the documents matching a
@@ -191,6 +196,9 @@ func (s *Store) Connect(ctx context.Context) error {
 		}
 		s.client, s.db = client, client.Database(s.dbName)
 	}
+
+	// The index of the removed file-tracker enricher; absent: nothing to drop.
+	_ = s.db.Collection(hookEvents).Indexes().DropOne(ctx, oldFileTrackerIndex)
 
 	for _, ix := range indexes {
 		model := mongo.IndexModel{Keys: ix.keys}
@@ -1009,7 +1017,7 @@ func (s *Store) HookEventIDsByToolUse(ctx context.Context, sessionID string, too
 	if len(toolUseIDs) == 0 {
 		return ids, nil
 	}
-	filter := key("tool_use_id", key("$in", toolUseIDs))
+	filter := key("agent_event.tool.call_id", key("$in", toolUseIDs))
 	if sessionID != "" {
 		filter = append(filter, bson.E{Key: "session_id", Value: sessionID})
 	}
@@ -1055,7 +1063,7 @@ func (s *Store) SetHookEventFieldIfAbsent(ctx context.Context, id any, field str
 	return res.ModifiedCount > 0, nil
 }
 
-func (s *Store) BashEvents(ctx context.Context, q session.CommandQuery) ([]session.Doc, error) {
+func (s *Store) BashEvents(ctx context.Context, q session.CommandQuery) ([]session.CommandRow, error) {
 	command := key("$type", "string")
 	if q.PatternRe != "" {
 		re, err := regexFilter(q.PatternRe)
@@ -1064,15 +1072,58 @@ func (s *Store) BashEvents(ctx context.Context, q session.CommandQuery) ([]sessi
 		}
 		command = re
 	}
-	filter := key("tool_name", "Bash", "tool_input.command", command, "account_id", q.AccountID)
+	filter := key("account_id", q.AccountID, "agent_event.tool.kind", "shell", "agent_event.tool.command", command)
 	if len(q.SessionIDs) > 0 {
 		filter = append(filter, bson.E{Key: "session_id", Value: key("$in", q.SessionIDs)})
 	}
-	projection := key("_id", 0, "session_id", 1, "tool_use_id", 1, "tool_input", 1, "created_at", 1)
-	return s.find(ctx, hookEvents, filter, projection, key("created_at", -1), 0, q.Limit)
+	opts := options.Find().SetSort(key("created_at", -1, "_id", 1)).SetProjection(key("_id", 0, "session_id", 1,
+		"agent_event.agent", 1, "agent_event.tool.call_id", 1, "agent_event.tool.command", 1, "created_at", 1))
+	if q.Limit > 0 {
+		opts.SetLimit(int64(q.Limit))
+	}
+	cur, err := s.coll(hookEvents).Find(ctx, filter, opts)
+	if err != nil {
+		return nil, err
+	}
+	var found []struct {
+		SessionID  string `bson:"session_id"`
+		AgentEvent struct {
+			Agent string `bson:"agent"`
+			Tool  struct {
+				CallID  string `bson:"call_id"`
+				Command string `bson:"command"`
+			} `bson:"tool"`
+		} `bson:"agent_event"`
+		CreatedAt time.Time `bson:"created_at"`
+	}
+	if err := cur.All(ctx, &found); err != nil {
+		return nil, err
+	}
+	out := make([]session.CommandRow, 0, len(found))
+	for _, f := range found {
+		out = append(out, session.CommandRow{SessionID: f.SessionID, Agent: f.AgentEvent.Agent, CallID: f.AgentEvent.Tool.CallID,
+			Command: f.AgentEvent.Tool.Command, CreatedAt: f.CreatedAt})
+	}
+	return out, nil
 }
 
-func (s *Store) FileEvents(ctx context.Context, q session.FileQuery) ([]session.Doc, error) {
+// enrichedEntry is the pipeline expression for the entry of an enrichment's
+// files list whose file_path is the unwound file's path: a $filter over the
+// list ($ifNull so an absent list filters to nothing), its first element.
+func enrichedEntry(enrichment string) bson.D {
+	list := key("$ifNull", bson.A{"$enrichments." + enrichment + ".files", bson.A{}})
+	return key("$arrayElemAt", bson.A{key("$filter", key("input", list, "as", "f",
+		"cond", key("$eq", bson.A{"$$f.file_path", "$agent_event.tool.files.path"}))), 0})
+}
+
+// fileStats is the part of an edit-diff-stats-v2 entry a FileRow takes.
+type fileStats struct {
+	LinesAdded   int64  `bson:"lines_added"`
+	LinesRemoved int64  `bson:"lines_removed"`
+	Span         string `bson:"span"`
+}
+
+func (s *Store) FileEvents(ctx context.Context, q session.FileQuery) ([]session.FileRow, error) {
 	path := key("$type", "string")
 	if q.PathRe != "" {
 		re, err := regexFilter(q.PathRe)
@@ -1081,16 +1132,81 @@ func (s *Store) FileEvents(ctx context.Context, q session.FileQuery) ([]session.
 		}
 		path = re
 	}
-	filter := key("account_id", q.AccountID, "$or", bson.A{
-		key("enrichments.file-tracker.file_path", path),
-		key("hook_event_name", "PostToolUse", "tool_input.file_path", path, "enrichments.edit-diff-stats", key("$exists", true)),
-	})
+	// The first match is what the {account_id, agent_event.tool.files.path}
+	// index serves; the second keeps only the unwound file's own entry.
+	first := key("account_id", q.AccountID, "agent_event.kind", key("$in", bson.A{"tool.pre", "tool.post"}),
+		"agent_event.tool.files.path", path)
 	if len(q.SessionIDs) > 0 {
-		filter = append(filter, bson.E{Key: "session_id", Value: key("$in", q.SessionIDs)})
+		first = append(first, bson.E{Key: "session_id", Value: key("$in", q.SessionIDs)})
 	}
-	projection := key("_id", 0, "session_id", 1, "agent_id", 1, "agent_type", 1, "hook_event_name", 1, "tool_name", 1, "tool_use_id", 1, "tool_input.file_path", 1,
-		"enrichments.file-tracker", 1, "enrichments.edit-diff-stats", 1, "created_at", 1)
-	return s.find(ctx, hookEvents, filter, projection, key("created_at", -1), 0, q.Limit)
+	// A change is a row whether or not edit-diff-stats-v2 has measured it
+	// yet; unmeasured, its stats entry is missing and it has no lines.
+	own := key("agent_event.tool.files.path", path, "$or", bson.A{
+		key("agent_event.kind", "tool.pre", "agent_event.tool.files.op", key("$in", bson.A{"read", "list"})),
+		key("agent_event.kind", "tool.post", "agent_event.tool.files.op", key("$in", bson.A{"write", "edit", "delete", "move"})),
+	})
+	pipeline := bson.A{
+		key("$match", first),
+		// The paths of the event's files, to keep each path's first op only.
+		key("$addFields", key("file_paths", key("$map", key("input", "$agent_event.tool.files", "as", "f", "in", "$$f.path")))),
+		key("$unwind", key("path", "$agent_event.tool.files", "includeArrayIndex", "file_index")),
+		key("$match", key("$expr", key("$eq", bson.A{"$file_index", key("$indexOfArray", bson.A{"$file_paths", "$agent_event.tool.files.path"})}))),
+		key("$match", own),
+		key("$sort", key("created_at", -1, "_id", 1, "file_index", 1)),
+	}
+	if q.Limit > 0 {
+		pipeline = append(pipeline, key("$limit", q.Limit))
+	}
+	pipeline = append(pipeline,
+		key("$addFields", key("stats", enrichedEntry("edit-diff-stats-v2"), "tracked", enrichedEntry("file-tracker-v2"))),
+		key("$project", key("_id", 0, "session_id", 1, "created_at", 1, "agent_event", key("agent", 1, "kind", 1, "subagent", 1,
+			"tool", key("name", 1, "call_id", 1, "files", 1)), "stats", 1, "tracked", 1)),
+	)
+	cur, err := s.coll(hookEvents).Aggregate(ctx, pipeline)
+	if err != nil {
+		return nil, err
+	}
+	var found []struct {
+		SessionID  string `bson:"session_id"`
+		AgentEvent struct {
+			Agent    string `bson:"agent"`
+			Kind     string `bson:"kind"`
+			Subagent struct {
+				ID   string `bson:"id"`
+				Type string `bson:"type"`
+			} `bson:"subagent"`
+			Tool struct {
+				Name   string `bson:"name"`
+				CallID string `bson:"call_id"`
+				Files  struct {
+					Path string `bson:"path"`
+					Op   string `bson:"op"`
+					From string `bson:"from"`
+				} `bson:"files"`
+			} `bson:"tool"`
+		} `bson:"agent_event"`
+		Stats   fileStats `bson:"stats"`
+		Tracked struct {
+			Language     string `bson:"language"`
+			ArtifactType string `bson:"artifact_type"`
+		} `bson:"tracked"`
+		CreatedAt time.Time `bson:"created_at"`
+	}
+	if err := cur.All(ctx, &found); err != nil {
+		return nil, err
+	}
+	out := make([]session.FileRow, 0, len(found))
+	for _, f := range found {
+		ev, file := f.AgentEvent, f.AgentEvent.Tool.Files
+		row := session.FileRow{SessionID: f.SessionID, AgentID: ev.Subagent.ID, AgentType: ev.Subagent.Type, Agent: ev.Agent, Kind: ev.Kind,
+			Tool: ev.Tool.Name, CallID: ev.Tool.CallID, Path: file.Path, Op: file.Op, From: file.From,
+			Language: f.Tracked.Language, ArtifactType: f.Tracked.ArtifactType, CreatedAt: f.CreatedAt}
+		if ev.Kind == "tool.post" {
+			row.LinesAdded, row.LinesRemoved, row.Span = int(f.Stats.LinesAdded), int(f.Stats.LinesRemoved), f.Stats.Span
+		}
+		out = append(out, row)
+	}
+	return out, nil
 }
 
 func (s *Store) SearchTranscripts(ctx context.Context, q session.TextQuery) ([]session.Doc, error) {

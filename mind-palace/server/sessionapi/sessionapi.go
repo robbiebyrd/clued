@@ -117,6 +117,8 @@ type Options struct {
 	// MaxLines caps a transcript, subagent line or OpenTelemetry event batch
 	// (DefaultMaxLines when zero).
 	MaxLines int
+	// Version is the server's release version, advertised by /capabilities.
+	Version string
 }
 
 // Handler serves store under Prefix with the given options.
@@ -366,7 +368,7 @@ func (a *api) setGitInfo(w http.ResponseWriter, r *http.Request, account string)
 // capabilities advertises what this server stores: it keeps and filters on
 // the session's agent. A server without the route answers 404.
 func (a *api) capabilities(w http.ResponseWriter, _ *http.Request, _ string) {
-	ok(w, Capabilities{Agent: true})
+	ok(w, Capabilities{Agent: true, AgentEvents: session.AgentEventsVersion, Version: a.opts.Version})
 }
 
 func (a *api) getSession(w http.ResponseWriter, r *http.Request, account string) {
@@ -618,7 +620,10 @@ func (a *api) bashEvents(w http.ResponseWriter, r *http.Request, account string)
 		storeError(w, err)
 		return
 	}
-	ok(w, docs(found))
+	if found == nil {
+		found = []session.CommandRow{}
+	}
+	ok(w, found)
 }
 
 func (a *api) limitSamples(w http.ResponseWriter, r *http.Request, account string) {
@@ -738,7 +743,10 @@ func (a *api) fileEvents(w http.ResponseWriter, r *http.Request, account string)
 		storeError(w, err)
 		return
 	}
-	ok(w, docs(found))
+	if found == nil {
+		found = []session.FileRow{}
+	}
+	ok(w, found)
 }
 
 func (a *api) errorLines(w http.ResponseWriter, r *http.Request, account string) {

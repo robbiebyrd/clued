@@ -10,11 +10,19 @@ import (
 )
 
 // Caps of SafeField for what other agents recorded: a path, and a short
-// name (host, agent type, live state, branch).
+// name (host, agent type, live state, branch); and for a note a store
+// gives about a part it left out, which may carry what a server answered.
 const (
 	SafePathMax = 200
 	SafeNameMax = 64
+	SafeNoteMax = 400
 )
+
+// safeNote is SafeField over a store's note, at SafeNoteMax.
+func safeNote(s string) string {
+	out, _ := SafeField(s, SafeNoteMax)
+	return out
+}
 
 // SafeField makes a value another agent recorded (a path, a host name, an
 // agent type) safe to print into text a model reads: every control or

@@ -272,7 +272,7 @@ func TestContextSessionProbes(t *testing.T) {
 	}
 	if err := st.InsertHookEvent(ctx, session.Doc{
 		"session_id": "s-here", "account_id": testAccount, "tool_name": "Bash",
-		"tool_input": map[string]any{"command": "go test ./..."}, "created_at": sessionT0,
+		"tool_input": map[string]any{"command": "go test ./..."}, "agent_event": map[string]any{"v": 1, "agent": "claude-code", "kind": "tool.pre", "tool": map[string]any{"name": "Bash", "kind": "shell", "command": "go test ./..."}}, "created_at": sessionT0,
 	}); err != nil {
 		t.Fatal(err)
 	}

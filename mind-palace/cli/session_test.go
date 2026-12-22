@@ -85,7 +85,7 @@ func seedSessions(t *testing.T) session.Store {
 	for i, c := range []struct{ session, command string }{{"s1", "go test ./..."}, {"s1", "ls -la"}, {"s2", "go build"}} {
 		must(st.InsertHookEvent(ctx, session.Doc{
 			"session_id": c.session, "account_id": testAccount, "tool_name": "Bash",
-			"tool_input": map[string]any{"command": c.command}, "created_at": sessionT0.Add(time.Duration(i) * time.Minute),
+			"tool_input": map[string]any{"command": c.command}, "agent_event": map[string]any{"v": 1, "agent": "claude-code", "kind": "tool.pre", "tool": map[string]any{"name": "Bash", "kind": "shell", "command": c.command}}, "created_at": sessionT0.Add(time.Duration(i) * time.Minute),
 		}))
 	}
 	return st

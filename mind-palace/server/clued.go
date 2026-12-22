@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/robbiebyrd/clued/mind-palace/agenthook"
-	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"log/slog"
 	"net"
 	"net/http"
@@ -17,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"github.com/robbiebyrd/clued/mind-palace/code"
 	"github.com/robbiebyrd/clued/mind-palace/code/codeevents"
 	"github.com/robbiebyrd/clued/mind-palace/config"
@@ -352,6 +352,7 @@ func NewClued(opts CluedOptions) *Clued {
 			p, ok := auth.FromContext(r.Context())
 			return p.AccountID, ok
 		},
+		Version: opts.Version,
 	}))
 	ingest := otlp.Handler(otlp.Options{
 		Store:  opts.Sessions,
@@ -772,7 +773,7 @@ func (c *Clued) Serve(ctx context.Context, l Listen, ready chan<- string) error 
 	}
 	if c.opts.Adapters != nil {
 		loop.Add(1)
-		filler := &agentstore.Filler{Store: c.opts.Sessions, Adapters: c.opts.Adapters, Log: func(m string) { c.opts.Logger.Info(m) }}
+		filler := &agentstore.Filler{Store: c.opts.Sessions, Adapters: c.opts.Adapters, Logger: c.opts.Logger}
 		go func() {
 			defer loop.Done()
 			filler.Run(loopCtx)

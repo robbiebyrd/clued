@@ -35,8 +35,9 @@ func hookEventJSON(t *testing.T, v any) string {
 func bashBinariesOf(t *testing.T, command string) []string {
 	t.Helper()
 	got, err := BashBinaries.Enrich(context.Background(), session.Doc{
-		"tool_name":  "Bash",
-		"tool_input": map[string]any{"command": command},
+		"hook_event_name": "PreToolUse",
+		"tool_name":       "Bash",
+		"tool_input":      map[string]any{"command": command},
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -66,13 +67,15 @@ func TestBashBinariesMatchesBashWithStringCommand(t *testing.T) {
 		doc  session.Doc
 		want bool
 	}{
-		{"bash with command", session.Doc{"tool_name": "Bash", "tool_input": map[string]any{"command": "ls"}}, true},
-		{"empty command is still a string", session.Doc{"tool_name": "Bash", "tool_input": map[string]any{"command": ""}}, true},
-		{"non-string command", session.Doc{"tool_name": "Bash", "tool_input": map[string]any{"command": 5.0}}, false},
-		{"missing command", session.Doc{"tool_name": "Bash", "tool_input": map[string]any{}}, false},
-		{"missing tool_input", session.Doc{"tool_name": "Bash"}, false},
-		{"other tool", session.Doc{"tool_name": "Read", "tool_input": map[string]any{"command": "ls"}}, false},
+		{"bash with command", session.Doc{"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": map[string]any{"command": "ls"}}, true},
+		{"empty command has nothing to list", session.Doc{"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": map[string]any{"command": ""}}, false},
+		{"non-string command", session.Doc{"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": map[string]any{"command": 5.0}}, false},
+		{"missing command", session.Doc{"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": map[string]any{}}, false},
+		{"missing tool_input", session.Doc{"hook_event_name": "PreToolUse", "tool_name": "Bash"}, false},
+		{"other tool", session.Doc{"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": map[string]any{"command": "ls"}}, false},
 		{"empty doc", session.Doc{}, false},
+		{"a clued record", session.Doc{"hook_event_name": "LimitsSampled", "tool_name": "Bash", "tool_input": map[string]any{"command": "ls"}}, false},
+		{"unknown agent", session.Doc{"hook_event_name": "PreToolUse", "clued_agent": "nope", "tool_name": "Bash", "tool_input": map[string]any{"command": "ls"}}, false},
 	}
 	for _, c := range cases {
 		if got := BashBinaries.Matches(c.doc); got != c.want {

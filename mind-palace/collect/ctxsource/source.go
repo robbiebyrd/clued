@@ -148,6 +148,9 @@ type PeerSet struct {
 	Self      string
 	Items     []ctxdata.Peer
 	SelfFiles []string
+	// Note says why Items is empty although peers may exist: the store
+	// cannot list them (a server without agent events). "" otherwise.
+	Note string
 }
 
 // PeerSource finds the other agents working in a repository. It is

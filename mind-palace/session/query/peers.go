@@ -73,9 +73,8 @@ type peerGroup struct {
 // thread, in two store calls: the account's sessions of the origin that are
 // working or waiting and were seen within the window (at most twenty), then
 // the newest 500 file events of those sessions and Self. Events older than
-// the window are dropped and only writes and edits count (a file-tracker
-// write or edit, or a measured PostToolUse); reads, globs and listings
-// never do. A subagent is a peer when it edited something; a main thread
+// the window are dropped and only writes, edits, deletes and moves count
+// (a move by its destination path); reads and listings never do. A subagent is a peer when it edited something; a main thread
 // when it edited something or its session is working. No origin returns
 // none without a store call.
 func (s *Service) Peers(ctx context.Context, args PeersArgs) (PeersResult, error) {
@@ -123,12 +122,11 @@ func (s *Service) Peers(ctx context.Context, args PeersArgs) (PeersResult, error
 	groups := map[string]*peerGroup{}
 	order := []string{}
 	for _, ev := range events {
-		at, _ := ev["created_at"].(time.Time)
+		at := ev.CreatedAt
 		if at.Before(from) {
 			continue
 		}
-		sid, _ := ev.String("session_id")
-		agent, _ := ev.String("agent_id")
+		sid, agent := ev.SessionID, ev.AgentID
 		key := sid + "\x00" + agent
 		g := groups[key]
 		if g == nil {
@@ -136,16 +134,16 @@ func (s *Service) Peers(ctx context.Context, args PeersArgs) (PeersResult, error
 			groups[key] = g
 			order = append(order, key)
 		}
-		if typ, ok := ev.String("agent_type"); ok && g.agentType == "" {
-			g.agentType = typ
+		if ev.AgentType != "" && g.agentType == "" {
+			g.agentType = ev.AgentType
 		}
 		if at.After(g.newest) {
 			g.newest = at
 		}
-		p := editedPath(ev)
-		if p == "" {
+		if !editedOp(ev.Op) {
 			continue
 		}
+		p := ev.Path
 		project, _ := sessions[sid].String("project_path")
 		p = peerPath(p, project)
 		if !g.seen[p] {
@@ -201,27 +199,6 @@ func newPeer(g *peerGroup, d session.Doc, lastSeen time.Time, n int) Peer {
 	return p
 }
 
-// editedPath is the path a file event wrote or edited, "" for any other
-// operation: a file-tracker write or edit, or a PostToolUse measured by
-// edit-diff-stats.
-func editedPath(ev session.Doc) string {
-	e := ev.Map("enrichments")
-	if tracked := e.Map("file-tracker"); tracked != nil {
-		if op, _ := tracked.String("operation"); op != "write" && op != "edit" {
-			return ""
-		}
-		p, _ := tracked.String("file_path")
-		return p
-	}
-	if e.Map("edit-diff-stats") != nil {
-		if name, _ := ev.String("hook_event_name"); name == "PostToolUse" {
-			p, _ := ev.ToolInput().String("file_path")
-			return p
-		}
-	}
-	return ""
-}
-
 // peerPath makes p relative to the project path when it is under it and
 // leaves it absolute otherwise (a subagent's worktree, another clone), so
 // a path-segment suffix match still pairs it with the same file elsewhere.
@@ -241,4 +218,13 @@ func peerPath(p, project string) string {
 func capped(files []string, n int) []string {
 	out := make([]string, 0, min(len(files), n))
 	return append(out, files[:min(len(files), n)]...)
+}
+
+// editedOp reports whether a neutral file operation changes the file.
+func editedOp(op string) bool {
+	switch op {
+	case "write", "edit", "delete", "move":
+		return true
+	}
+	return false
 }

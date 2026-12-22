@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 )
@@ -115,16 +117,32 @@ func TestObserveFromASampleAndEventModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	sample := session.Doc{"hook_event_name": session.LimitsEventName, "model": map[string]any{"id": "claude-fable-5-1", "display_name": "Fable 5.1"}}
-	if got := EventModel(sample); got != "claude-fable-5-1" {
-		t.Errorf("EventModel(sample) = %q", got)
+	if got := SampleModel(sample); got != "claude-fable-5-1" {
+		t.Errorf("SampleModel(sample) = %q", got)
 	}
-	if got := EventModel(session.Doc{"model": "claude-x"}); got != "claude-x" {
+	decode := func(d session.Doc) *agenthook.Event {
+		ev, err := agentstore.Decode(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ev
+	}
+	if got := EventModel(decode(session.Doc{"hook_event_name": "SessionStart", "model": "claude-x"})); got != "claude-x" {
 		t.Errorf("EventModel(string) = %q", got)
 	}
-	if got := EventModel(session.Doc{"hook_event_name": "PreToolUse"}); got != "" {
+	if got := EventModel(decode(session.Doc{"hook_event_name": "SessionStart", "model": map[string]any{"id": "claude-y"}})); got != "claude-y" {
+		t.Errorf("EventModel(object) = %q", got)
+	}
+	if got := EventModel(decode(session.Doc{"hook_event_name": "PreToolUse"})); got != "" {
 		t.Errorf("EventModel(none) = %q", got)
 	}
-	changed, err := Observe(ctx, st, "acc", "s3", EventModel(sample), -1, t0, SourceLimits)
+	if got := EventModel(decode(session.Doc{"hook_event_name": "Stop", "clued_agent": "codex", "model": "gpt-6-luna"})); got != "gpt-6-luna" {
+		t.Errorf("EventModel(codex) = %q", got)
+	}
+	if got := EventModel(nil); got != "" {
+		t.Errorf("EventModel(nil) = %q", got)
+	}
+	changed, err := Observe(ctx, st, "acc", "s3", SampleModel(sample), -1, t0, SourceLimits)
 	if err != nil || !changed {
 		t.Fatalf("observe: changed %v err %v", changed, err)
 	}

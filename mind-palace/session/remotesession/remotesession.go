@@ -24,6 +24,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
+	"sync"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/remote"
@@ -64,15 +66,80 @@ func Capabilities(ctx context.Context, c *remote.Client) (session.Capabilities, 
 	return session.Capabilities{}, err
 }
 
+// ErrServerTooOld is what FileEvents and BashEvents return when the server
+// does not serve typed agent-event rows (its capabilities carry no
+// agentEvents): Feature names what needs them, ClientVersion is this
+// client's release.
+type ErrServerTooOld struct {
+	URL, ServerVersion, ClientVersion, Feature string
+}
+
+func (e *ErrServerTooOld) Error() string {
+	v := e.ServerVersion
+	if v == "" {
+		v = "a version without agent events"
+	}
+	return fmt.Sprintf("the clued server at %s runs %s; %s needs a server from release %s or later — upgrade the server", e.URL, v, e.Feature, e.ClientVersion)
+}
+
+// Is makes errors.Is(err, session.ErrAgentEventsUnsupported) true, so
+// callers outside this package recognise an older server.
+func (e *ErrServerTooOld) Is(target error) bool { return target == session.ErrAgentEventsUnsupported }
+
 // Store is the remote adapter; build it with New.
 type Store struct {
 	c *remote.Client
+
+	// capsMu guards the capabilities answer; capsKnown is set only for a
+	// definitive answer (a response, or ErrNoAgentSupport), never for a
+	// transport or context error.
+	capsMu    sync.Mutex
+	capsKnown bool
+	caps      session.Capabilities
+	capsErr   error
 }
 
 var _ session.Store = (*Store)(nil)
 
 // New returns the store that calls the server c talks to.
 func New(c *remote.Client) session.Store { return &Store{c: c} }
+
+// requireAgentEvents asks the server's capabilities until it gets a
+// definitive answer, then keeps it for the store's life. A transport or
+// context error goes to that caller and the next call asks again. A server
+// without agentEvents is refused.
+func (s *Store) requireAgentEvents(ctx context.Context, feature string) error {
+	s.capsMu.Lock()
+	if !s.capsKnown {
+		caps, err := Capabilities(ctx, s.c)
+		if err != nil && !errors.Is(err, ErrNoAgentSupport) {
+			s.capsMu.Unlock()
+			return err
+		}
+		s.caps, s.capsErr, s.capsKnown = caps, err, true
+	}
+	caps, err := s.caps, s.capsErr
+	s.capsMu.Unlock()
+	if err != nil || caps.AgentEvents < session.AgentEventsVersion {
+		return &ErrServerTooOld{URL: s.c.BaseURL(), ServerVersion: releaseName(caps.Version), ClientVersion: remote.Version, Feature: feature}
+	}
+	return nil
+}
+
+// releaseLike is a short release name: 1, 1.2 or 1.2.3, an optional v, an
+// optional pre-release or build suffix of at most 32 characters.
+var releaseLike = regexp.MustCompile(`^v?[0-9]+(\.[0-9]+){0,2}([-+][A-Za-z0-9.+-]{0,32})?$`)
+
+// releaseName is the server's version when it is a short release name and
+// "" (unknown) otherwise: ErrServerTooOld's text reaches what a model reads
+// (the prime report, the session context's notes), so whatever else a
+// server answers is never repeated.
+func releaseName(v string) string {
+	if len(v) > 64 || !releaseLike.MatchString(v) {
+		return ""
+	}
+	return v
+}
 
 // do sends one request and maps the outcome to the port's sentinels.
 // A write made under session.WithReplay carries replayHeader.
@@ -222,8 +289,18 @@ func (s *Store) SetHookEventFieldIfAbsent(context.Context, any, string, any) (bo
 	return false, session.ErrUnsupported
 }
 
-func (s *Store) BashEvents(ctx context.Context, q session.CommandQuery) ([]session.Doc, error) {
-	return s.docs(ctx, "POST", prefix+"/bash-events", q)
+func (s *Store) BashEvents(ctx context.Context, q session.CommandQuery) ([]session.CommandRow, error) {
+	if err := s.requireAgentEvents(ctx, "command search"); err != nil {
+		return nil, err
+	}
+	out := []session.CommandRow{}
+	if err := s.do(ctx, "POST", prefix+"/bash-events", q, &out); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = []session.CommandRow{}
+	}
+	return out, nil
 }
 
 func (s *Store) MemoryEvents(ctx context.Context, q session.MemoryQuery) ([]session.Doc, error) {
@@ -262,8 +339,18 @@ func (s *Store) DeleteMemory(ctx context.Context, q session.MemoryDelete) (int, 
 	return out.Deleted, nil
 }
 
-func (s *Store) FileEvents(ctx context.Context, q session.FileQuery) ([]session.Doc, error) {
-	return s.docs(ctx, "POST", prefix+"/file-events", q)
+func (s *Store) FileEvents(ctx context.Context, q session.FileQuery) ([]session.FileRow, error) {
+	if err := s.requireAgentEvents(ctx, "file history and peers"); err != nil {
+		return nil, err
+	}
+	out := []session.FileRow{}
+	if err := s.do(ctx, "POST", prefix+"/file-events", q, &out); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = []session.FileRow{}
+	}
+	return out, nil
 }
 
 func (s *Store) ErrorLines(ctx context.Context, q session.ErrorQuery) ([]session.Doc, error) {

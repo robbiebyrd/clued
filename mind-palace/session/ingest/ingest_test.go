@@ -193,7 +193,7 @@ func TestHandleDoesNotMutateTheEventItWasGiven(t *testing.T) {
 func TestEventWithoutSessionIsStoredAndNotTracked(t *testing.T) {
 	f := newFixture(t)
 	tr := f.handle(t, session.Doc{"type": "Notification"})
-	if tr != (Tracked{}) {
+	if tr.SessionID != "" || tr.TranscriptPath != "" || tr.Cwd != "" || tr.FirstSeen {
 		t.Fatalf("tracked: %+v", tr)
 	}
 	if n := len(hookEvents(t, f.store)); n != 1 {

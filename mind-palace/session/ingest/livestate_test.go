@@ -2,6 +2,8 @@ package ingest
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -174,5 +176,39 @@ func TestLateGitInfoWaitsForTheSessionUpsert(t *testing.T) {
 	}
 	if out := logs.String(); out != "" {
 		t.Errorf("unexpected log output:\n%s", out)
+	}
+}
+
+func TestCodexHookSequenceDrivesTheLiveState(t *testing.T) {
+	f := newFixture(t)
+	for _, step := range []struct{ native, want string }{
+		{"rec_user_prompt_submit", "working"},
+		{"rec_stop", "waiting"},
+		{"rec_session_end", "ended"},
+	} {
+		raw, err := os.ReadFile("../../agenthook/codex/testdata/payloads/" + step.native + ".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ev session.Doc
+		if err := json.Unmarshal(raw, &ev); err != nil {
+			t.Fatal(err)
+		}
+		ev["clued_agent"] = "codex"
+		tr := f.handle(t, ev)
+		if tr.Event == nil || tr.Event.Agent != "codex" {
+			t.Fatalf("%s: Tracked.Event = %+v", step.native, tr.Event)
+		}
+		if got, _ := sessionDoc(f.store, tr.SessionID).String("live_state"); got != step.want {
+			t.Errorf("after %s: live_state = %q, want %q", step.native, got, step.want)
+		}
+	}
+}
+
+func TestACluedRecordHasNoDecodedEvent(t *testing.T) {
+	f := newFixture(t)
+	tr := f.handle(t, session.Doc{"session_id": "s1", "hook_event_name": session.LimitsEventName})
+	if tr.Event != nil {
+		t.Errorf("Tracked.Event = %+v, want nil", tr.Event)
 	}
 }
