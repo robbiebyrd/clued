@@ -95,10 +95,10 @@ events run more:
 
 | Event | Commands, in order |
 |---|---|
-| `SessionStart` | `hooks/check-setup` (sync), `hooks/session-start` (async), `scripts/clued hook run --agent claude-code` (sync: the status review and the prime report) |
-| `PreToolUse` | `hooks/event-relay` (async); with matcher `Write|Edit|MultiEdit|NotebookEdit|Bash|EnterPlanMode|ExitPlanMode`: `scripts/clued hook run --agent claude-code` (sync: the write guard, then, for file writes and edits, the peer guard) |
-| `UserPromptSubmit` | `hooks/event-relay` (async), `scripts/clued hook run --agent claude-code` (sync: the status review, at most once in 30 minutes per directory) |
-| `Stop` | `hooks/event-relay` (async), `scripts/clued hook run --agent claude-code` (sync: the stop guard) |
+| `SessionStart` | `hooks/check-setup` (sync), `hooks/session-start` (async), `scripts/clued hook run --agent claude-code` (sync, timeout 27 s: the status review and the prime report) |
+| `PreToolUse` | with matcher `Write|Edit|MultiEdit|NotebookEdit|Bash|EnterPlanMode|ExitPlanMode`: `scripts/clued hook run --agent claude-code` (sync, timeout 23 s: the write guard, then, for file writes and edits, the peer guard); `hooks/event-relay` (async) |
+| `UserPromptSubmit` | `scripts/clued hook run --agent claude-code` (sync, timeout 23 s: the status review, at most once in 30 minutes per directory), `hooks/event-relay` (async) |
+| `Stop` | `scripts/clued hook run --agent claude-code` (sync, timeout 22 s: the stop guard), `hooks/event-relay` (async) |
 | `SessionEnd` | `hooks/event-relay` (async; it starts the memory run, section 2.2) |
 
 The other events (`PostToolUse`, `PostToolUseFailure`, `PostToolBatch`,
@@ -107,7 +107,7 @@ The other events (`PostToolUse`, `PostToolUseFailure`, `PostToolBatch`,
 `PermissionDenied`, `Setup`, `TeammateIdle`, `TaskCreated`, `TaskCompleted`,
 `Elicitation`, `ElicitationResult`, `ConfigChange`, `WorktreeCreate`,
 `WorktreeRemove`, `InstructionsLoaded`, `CwdChanged`, `FileChanged`) relay
-only. No hook sets a timeout; Claude Code's defaults apply.
+only. The `hook run` entries set a timeout (listener deadlines plus 20 s); the others use Claude Code's default.
 
 `hooks/register-hooks [--settings | --plugin] [--quiet]` needs `jq` and
 edits `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json`, leaving non-clued
@@ -406,6 +406,16 @@ The old subcommands `hook write-guard`, `peer-guard`, `stop-guard`,
 `status-review`, `prime` and `relay` are gone, with their flags
 (`--plans-dir` and `--stories-dir` still work as global flags; `--every`,
 `--state-dir`, `--max-chars` and `--budget` are fixed in the listeners).
+
+**`hook generate --agent claude-code [--out file]`** prints the plugin's
+`hooks/hooks.json` from the listener registry (`agenthook/register`): for each
+of the 29 events in order, the plugin's bash hooks (`check-setup` and
+`session-start` on `SessionStart`), then one synchronous `hook run` entry when
+a synchronous listener selects the event (matcher: the union of the listeners'
+tool names, none when one takes any tool; `timeout`: their timeouts summed,
+rounded up, plus 20 s for the shim's cold-start download), then the asynchronous `hooks/event-relay` (not on
+`SessionStart`). Two-space JSON, trailing newline. `go generate ./cli`
+rewrites the checked-in file and a test fails when it is stale.
 
 **Listener `write-guard`** (`PreToolUse`). Reads the tool call as Claude
 Code sends it: `tool_name`, `cwd` and `tool_input` (`file_path` or

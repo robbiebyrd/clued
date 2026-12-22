@@ -22,7 +22,7 @@ import (
 // point of every agent's hooks (hooks/hooks.json, Codex's hooks.json): it
 // reads the hook's JSON payload on stdin and prints exactly what the agent
 // expects on stdout (no {"ok": ...} envelope). `status` is Claude Code's
-// status line.
+// status line. `generate` renders the hook registration from the listener registry.
 func (a *App) hookCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "hook",
@@ -44,7 +44,7 @@ func (a *App) hookCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.AddCommand(a.hookRunCmd(), a.hookStatusCmd())
+	cmd.AddCommand(a.hookRunCmd(), a.hookStatusCmd(), a.hookGenerateCmd())
 	return cmd
 }
 
