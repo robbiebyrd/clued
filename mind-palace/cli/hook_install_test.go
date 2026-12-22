@@ -121,3 +121,28 @@ func TestHookInstallRejectsOtherAgents(t *testing.T) {
 		t.Error("claude-code is registered by hooks.json, not installed here")
 	}
 }
+
+// Review N-2: an install whose launcher cannot reach clued yet (run before
+// register-hooks wrote it) still writes the trust rows, so its entries are
+// not counted as notTrusted.
+func TestHookInstallDoesNotCountUnreachableAsNotTrusted(t *testing.T) {
+	args := codexArgs(t, "install")
+	launcher := args[len(args)-1]
+	if err := os.Remove(filepath.Join(filepath.Dir(filepath.Dir(launcher)), "plugin-root")); err != nil {
+		t.Fatal(err)
+	}
+	r := execStdin(t, "", args...)
+	if r.code != 0 {
+		t.Fatalf("install: %d %s", r.code, r.stderr)
+	}
+	var out struct {
+		Result struct{ NotTrusted int }
+	}
+	if err := json.Unmarshal([]byte(r.stdout), &out); err != nil || out.Result.NotTrusted != 0 {
+		t.Fatalf("install output %s (%v): want notTrusted 0", r.stdout, err)
+	}
+	args[1] = "check"
+	if r = execStdin(t, "", args...); !strings.Contains(r.stdout, `"state": "unreachable"`) {
+		t.Fatalf("check does not report the launcher unreachable: %s", r.stdout)
+	}
+}

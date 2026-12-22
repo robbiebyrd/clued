@@ -5,6 +5,7 @@ package agentstore
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
@@ -40,10 +41,7 @@ func Wrap(inner session.Store, adapters map[string]agenthook.Adapter) session.St
 
 func (s *store) InsertHookEvent(ctx context.Context, ev session.Doc) error {
 	if _, has := ev["agent_event"]; !has {
-		out := make(session.Doc, len(ev)+1)
-		for k, v := range ev {
-			out[k] = v
-		}
+		out := maps.Clone(ev)
 		out["agent_event"] = ProjectDoc(ev, s.adapters)
 		ev = out
 	}

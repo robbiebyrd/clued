@@ -57,7 +57,8 @@ entries (their content is kept; the file's formatting is normalised: two-space
 indent, top-level keys and event names sorted), each running the launcher's
 'hook run --agent codex', records what it wrote in <config dir>/codex-hooks.json
 and writes Codex's trust table (config.toml) for them. Safe to run again.
-Prints {"ok": true, "result": {"hooksFile": …, "entries": n, "notTrusted": n}}.`,
+Prints {"ok": true, "result": {"hooksFile": …, "entries": n, "notTrusted": n}},
+notTrusted counting the entries left untrusted or modified.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := f.options(a)
@@ -75,13 +76,17 @@ Prints {"ok": true, "result": {"hooksFile": …, "entries": n, "notTrusted": n}}
 			if err != nil {
 				return a.fail(err)
 			}
-			notOK := 0
+			// notTrusted counts the entries Codex will not run as written: no
+			// current trust row, or edited since. An unreachable launcher
+			// (register-hooks writes it after the install) is no trust
+			// failure; hook check reports it.
+			notTrusted := 0
 			for _, e := range res {
-				if e.State != register.CheckOK {
-					notOK++
+				if e.State == register.CheckUntrusted || e.State == register.CheckModified {
+					notTrusted++
 				}
 			}
-			a.ok(map[string]any{"hooksFile": r.HooksFile, "entries": countEntries(res), "notTrusted": notOK})
+			a.ok(map[string]any{"hooksFile": r.HooksFile, "entries": countEntries(res), "notTrusted": notTrusted})
 			return nil
 		},
 	}
