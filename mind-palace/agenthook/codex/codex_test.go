@@ -188,3 +188,42 @@ func TestAskWithoutReasonGetsDefault(t *testing.T) {
 		t.Errorf("reply = %s", b)
 	}
 }
+
+func TestApplyPatchWordsTheParserDidNotReadAreIncomplete(t *testing.T) {
+	flagged := map[string]string{
+		"stdin file":     "apply_patch < f.patch",
+		"pipe in":        "cat p | apply_patch",
+		"command subst":  `apply_patch "$(cat p)"`,
+		"backticks":      "apply_patch `cat p`",
+		"quoted arg":     `apply_patch "*** Begin Patch\n*** Delete File: a\n*** End Patch"`,
+		"applypatch":     "applypatch <<'EOF'\n*** Begin Patch\n*** Delete File: a\n*** End Patch\nEOF",
+		"path":           "/usr/bin/apply_patch < f.patch",
+		"after cd":       "cd x && apply_patch < f.patch",
+		"one of two":     "apply_patch <<'EOF'\n*** Begin Patch\n*** Delete File: a\n*** End Patch\nEOF\ncat p | apply_patch",
+		"nested bash":    `bash -c 'apply_patch "$(cat p)"'`,
+		"heredoc + pipe": "apply_patch <<'EOF' | cat\n*** Begin Patch\n*** Delete File: a\n*** End Patch\nEOF",
+	}
+	for name, script := range flagged {
+		if !shellTool(t, script).FilesIncomplete {
+			t.Errorf("%s: not flagged: %q", name, script)
+		}
+	}
+	for name, script := range map[string]string{
+		"echo":  "echo apply_patch",
+		"which": "which apply_patch",
+		"ls":    "ls -la",
+		"grep":  "grep -rn apply_patch src/",
+		"good":  "apply_patch <<'EOF'\n*** Begin Patch\n*** Delete File: a\n*** End Patch\nEOF",
+	} {
+		if shellTool(t, script).FilesIncomplete {
+			t.Errorf("%s: flagged: %q", name, script)
+		}
+	}
+	// argv form
+	b, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "shell", "session_id": "s", "turn_id": "t",
+		"tool_input": map[string]any{"command": []string{"apply_patch", "*** Begin Patch\n*** Delete File: a\n*** End Patch"}}})
+	ev, err := codex.New().Decode(b, agenthooktest.Now)
+	if err != nil || ev.Tool.FilesIncomplete || len(ev.Tool.Files) != 1 {
+		t.Errorf("argv form: %+v (%v)", ev.Tool, err)
+	}
+}

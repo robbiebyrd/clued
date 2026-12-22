@@ -52,14 +52,24 @@ func ParsePatch(patch string) ([]agenthook.FileOp, error) {
 		flushFile()
 		return ops, err
 	}
-	for _, raw := range lines[i+1:] {
+	for n := i + 1; n < len(lines); n++ {
+		raw := lines[n]
 		l := raw
-		if t := strings.TrimSpace(raw); strings.HasPrefix(t, "*** ") {
-			l = t // Codex trims header lines
+		// Inside an update hunk a header is only a line that starts with ***
+		// in column 0; an indented one is context. Between files Codex trims
+		// header lines.
+		bodyOpen := cur != nil && (cur.Op == agenthook.OpEdit || cur.Op == agenthook.OpMove) && (h != nil || len(pending) > 0)
+		if t := strings.TrimSpace(raw); strings.HasPrefix(t, "*** ") && !bodyOpen {
+			l = t
 		}
 		switch {
-		case strings.TrimSpace(l) == "*** End Patch":
+		case strings.TrimSpace(l) == "*** End Patch" && (!bodyOpen || strings.HasPrefix(raw, "***")):
 			flushFile()
+			for _, rest := range lines[n+1:] {
+				if strings.TrimSpace(rest) != "" {
+					return ops, errors.New("patch: content after *** End Patch")
+				}
+			}
 			return ops, nil
 		case strings.HasPrefix(l, "*** Add File: "):
 			flushFile()
@@ -120,5 +130,5 @@ func ParsePatch(patch string) ([]agenthook.FileOp, error) {
 		}
 	}
 	flushFile() // End Patch missing: take what was read
-	return ops, nil
+	return ops, errors.New("patch: no *** End Patch")
 }

@@ -55,7 +55,7 @@ func codexCall(t *testing.T, cwd, tool string, toolInput map[string]any) WriteCa
 	if err != nil {
 		t.Fatal(err)
 	}
-	return writeCallFor(ev)
+	return WriteCallFor(ev)
 }
 
 func patchCall(t *testing.T, cwd string, body string) WriteCall {
@@ -175,3 +175,61 @@ func TestCodexUnparseablePatchIsDenied(t *testing.T) {
 	// The flag alone is enough.
 	wantDeny(t, CheckWrite(WriteCall{Cwd: root, Tool: "apply_patch", FilesIncomplete: true}, dirs), "mind-palace manages")
 }
+
+func TestCdChainsAreResolvedCumulatively(t *testing.T) {
+	root, dirs := codexRepo(t)
+	h1 := "*** Update File: 0001-abc-impl-x.md\n@@\n-# X\n+# Y\n"
+	patch := func(prefix, body string) WriteCall {
+		return shellCall(t, root, "bash", "-lc", prefix+"apply_patch <<'EOF'\n*** Begin Patch\n"+body+"*** End Patch\nEOF")
+	}
+	for _, prefix := range []string{"cd docs && cd plans && ", "cd docs; cd plans; ", "pushd docs && pushd plans && ", "cd docs/plans && ", "cd 'docs/plans' && ", `cd "docs" && cd plans && `} {
+		wantDeny(t, CheckWrite(patch(prefix, h1), dirs), "H1")
+	}
+	// Unresolvable moves: a relative path cannot be placed, so the call is denied.
+	for _, prefix := range []string{"cd $D && ", "cd - && ", "cd && ", "popd && ", "(cd docs && cd plans) && ", "cd ~/x && ", "cd docs/* && ", "cd 'my dir' && ", "cd docs && cd $(echo plans) && ", "env -C docs/plans ", "cd docs/pl{ans,x} && ", "cd `pwd` && ", "cd docs && popd && "} {
+		wantDeny(t, CheckWrite(patch(prefix, "*** Update File: README.md\n@@\n-hello\n+hi\n"), dirs), "mind-palace manages")
+	}
+	// A cd count the parser did not resolve (one inside a variable assignment word).
+	wantDeny(t, CheckWrite(patch("true; x=1 cd docs && ", "*** Update File: README.md\n@@\n-hello\n+hi\n"), dirs), "mind-palace manages")
+	// Absolute paths are placed whatever the script does.
+	abs := filepath.Join(root, "README.md")
+	if d := CheckWrite(patch("cd $D && ", "*** Update File: "+abs+"\n@@\n-hello\n+hi\n"), dirs); d.Denied() {
+		t.Errorf("absolute path outside the managed dirs denied: %+v", d)
+	}
+	wantDeny(t, CheckWrite(patch("cd $D && ", "*** Delete File: "+filepath.Join(root, codexPlanPath)+"\n"), dirs), "plan_update")
+	// Plain cd that stays resolved and outside is allowed.
+	if d := CheckWrite(patch("cd src && ", "*** Update File: README.md\n@@\n-hello\n+hi\n"), dirs); d.Denied() {
+		t.Errorf("resolved cd denied: %+v", d)
+	}
+}
+
+func TestWriteCallFor(t *testing.T) {
+	decode := func(tool string, input map[string]any) WriteCall { return decodeInput(tool, "/r", mustJSON(input)) }
+	// Claude file tools that name no file fail closed.
+	for tool, in := range map[string]map[string]any{
+		"Write": nil, "Edit": {"old_string": "a"}, "MultiEdit": {"file_path": "x", "edits": []any{}}, "NotebookEdit": {"cell": 1},
+	} {
+		if c := decode(tool, in); !c.FilesIncomplete {
+			t.Errorf("%s with no files: %+v", tool, c)
+		}
+	}
+	if c := decode("Write", map[string]any{"file_path": "x", "content": "y"}); c.FilesIncomplete {
+		t.Errorf("Write with a file: %+v", c)
+	}
+	// Only a shell tool's command is shell-checked.
+	if c := decode("Bash", map[string]any{"command": "ls"}); c.Command != "ls" {
+		t.Errorf("Bash: %+v", c)
+	}
+	for _, tool := range []string{"Task", "WebFetch", "mcp__x__y", "Read"} {
+		if c := decode(tool, map[string]any{"command": "rm -rf docs/plans"}); c.Command != "" {
+			t.Errorf("%s: command kept: %+v", tool, c)
+		}
+	}
+	c := codexCall(t, "/r", "shell", map[string]any{"command": []string{"bash", "-lc", "ls"}})
+	if c.Command != "ls" {
+		t.Errorf("codex shell: %+v", c)
+	}
+	wantAllow(t, CheckWrite(decode("Task", map[string]any{"command": "rm -rf docs/plans"}), Dirs{Plans: "/r/docs/plans"}))
+}
+
+func mustJSON(v any) json.RawMessage { b, _ := json.Marshal(v); return b }

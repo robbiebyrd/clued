@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 
@@ -223,7 +224,11 @@ func makeTool(p *in) *agenthook.Tool {
 	switch t.Kind {
 	case agenthook.ToolShell:
 		t.Command = cmdStr
-		for _, hp := range heredocPatches(argv, cmdStr) {
+		patches := heredocPatches(argv, cmdStr)
+		if patchWordsUnread(cmdStr, len(patches)) {
+			t.FilesIncomplete = true
+		}
+		for _, hp := range patches {
 			ops, err := ParsePatch(hp.text) // what parsed is kept, a malformed rest is dropped
 			t.Files = append(t.Files, ops...)
 			if err != nil || !hp.complete {
@@ -246,6 +251,31 @@ func makeTool(p *in) *agenthook.Tool {
 		}
 	}
 	return t
+}
+
+// patchWordRe matches apply_patch (or applypatch) at command position: at the
+// start of the script, a line, or after ; & | ( or a quote (bash -c '…').
+var patchWordRe = regexp.MustCompile(`(?:^|[;&|(\n'"])[ \t]*(?:[^\s;&|()'"]*/)?(?:apply_patch|applypatch)\b`)
+
+// patchWordsUnread reports whether the script runs apply_patch in a way the
+// heredoc reader did not cover: more invocations than patches read, or one
+// whose input is a redirect, a pipe or a substitution on its own line.
+func patchWordsUnread(script string, parsed int) bool {
+	locs := patchWordRe.FindAllStringIndex(script, -1)
+	if len(locs) > parsed {
+		return true
+	}
+	for _, loc := range locs {
+		rest := script[loc[1]:]
+		if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
+			rest = rest[:nl]
+		}
+		rest = strings.ReplaceAll(rest, "<<", "")
+		if strings.ContainsAny(rest, "<|`") || strings.Contains(rest, "$(") {
+			return true
+		}
+	}
+	return false
 }
 
 // heredocPatch is one patch found in a shell call; complete is false when the

@@ -107,6 +107,31 @@ const toolNotebookEdit = "NotebookEdit"
 // so the plan it produces lands in mind-palace rather than in a loose file.
 const planModeContext = "mind-palace manages plans: fetch the layout with plan_getTemplate (or `mind-palace plan template get`) before writing the plan, and when it is final save it with plan_create (or `mind-palace plan create --input plan.json`) instead of writing a Markdown file. Break the work into stories with story_create and link them with story_addPlanLink."
 
+// WriteCallFor maps a decoded PreToolUse event to the guard's input.
+func WriteCallFor(ev *agenthook.Event) WriteCall {
+	c := WriteCall{Cwd: ev.Session.CWD}
+	t := ev.Tool
+	if t == nil {
+		return c
+	}
+	c.Tool, c.Files, c.FilesIncomplete = t.Name, t.Files, t.FilesIncomplete
+	if t.Kind == agenthook.ToolShell {
+		c.Command = t.Command
+	}
+	// A file tool that names no file is a payload the adapter could not
+	// read (a drifted schema, an unparsed patch): fail closed.
+	if (t.Kind == agenthook.ToolFileEdit || t.Kind == agenthook.ToolFileWrite) && len(t.Files) == 0 {
+		c.FilesIncomplete = true
+	}
+	switch t.Name {
+	case "EnterPlanMode":
+		c.PlanMode = "enter"
+	case "ExitPlanMode":
+		c.PlanMode = "exit"
+	}
+	return c
+}
+
 // CheckWrite decides whether a call may touch the plans and stories
 // mind-palace manages. It returns nil when the call is none of the guard's
 // business, a denial naming the mind-palace tool to use instead, or extra
@@ -120,9 +145,18 @@ func CheckWrite(c WriteCall, dirs Dirs) *Verdict {
 	if c.Command != "" && len(c.Files) > 0 {
 		// A shell call's paths are relative to wherever the script's own
 		// `cd` left it, which the adapter does not apply: check them from
-		// every directory the script changes to as well.
-		for _, d := range cdTargets(c.Command) {
-			bases = append(bases, absPath(c.Cwd, d))
+		// every directory the script reaches. When it cannot be followed, a
+		// relative path cannot be placed and the call is denied.
+		more, ok := cdBases(c.Cwd, c.Command)
+		bases = append(bases, more...)
+		if !ok {
+			for _, op := range c.Files {
+				for _, p := range []string{op.Path, op.From} {
+					if p != "" && !filepath.IsAbs(filepath.FromSlash(p)) {
+						return deny(incompleteDenial(c.Cwd, dirs))
+					}
+				}
+			}
 		}
 	}
 	var ctx *Verdict
@@ -148,15 +182,52 @@ func CheckWrite(c WriteCall, dirs Dirs) *Verdict {
 	return ctx
 }
 
-// cdRe matches the target of a cd or pushd in a shell script.
-var cdRe = regexp.MustCompile(`(?:^|[\s;&|(])(?:cd|pushd)\s+["']?([^\s"';&|)]+)`)
+// cdRe matches a cd, pushd or popd at command position, with the rest of
+// its simple command; cdWordRe matches the word anywhere, to find the ones
+// the first did not read.
+var (
+	cdRe     = regexp.MustCompile(`(?:^|[;&|\n])[ \t]*(cd|pushd|popd)\b(?:[ \t]+([^;&|\n)]*))?`)
+	cdWordRe = regexp.MustCompile(`(?:^|[^\w./-])(?:cd|pushd|popd)(?:[ \t;&|)]|$)`)
+	chdirRe  = regexp.MustCompile(`(?:^|\s)env\s+(?:\S+\s+)*?(?:-C|--chdir)\b|(?:^|\s)(?:-C|--chdir)[ =]`)
+)
 
-func cdTargets(cmd string) []string {
-	var out []string
-	for _, m := range cdRe.FindAllStringSubmatch(cmd, -1) {
-		out = append(out, m[1])
+// cdBases follows the cd and pushd words of a script from cwd and returns
+// every directory it reaches, each prefix of a chain kept. ok is false when
+// the script's directory cannot be followed: a target that is not a plain
+// literal (a variable, substitution, glob, ~, -, none, a quoted space), a
+// popd, a subshell, env -C, or a cd word the scan did not read.
+func cdBases(cwd, cmd string) (bases []string, ok bool) {
+	ok = true
+	cur := absPath(cwd, ".")
+	if cwd != "" {
+		cur = absPath(cwd, ".")
 	}
-	return out
+	matches := cdRe.FindAllStringSubmatch(cmd, -1)
+	if len(cdWordRe.FindAllString(cmd, -1)) != len(matches) || chdirRe.MatchString(cmd) || strings.Contains(cmd, "(cd") || strings.Contains(cmd, "( cd") {
+		ok = false
+	}
+	for _, m := range matches {
+		if m[1] == "popd" {
+			ok = false
+			continue
+		}
+		target := strings.TrimSpace(m[2])
+		if target == "--" {
+			target = ""
+		} else if strings.HasPrefix(target, "-- ") {
+			target = strings.TrimSpace(target[3:])
+		}
+		if len(target) >= 2 && (target[0] == '\'' || target[0] == '"') && target[len(target)-1] == target[0] {
+			target = target[1 : len(target)-1]
+		}
+		if target == "" || target == "-" || strings.ContainsAny(target, "$`~*?[{}\\'\" \t") {
+			ok = false
+			continue
+		}
+		cur = absPath(cur, target)
+		bases = append(bases, cur)
+	}
+	return bases, ok
 }
 
 // incompleteDenial is the reason given when the files a call touches could

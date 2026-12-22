@@ -85,7 +85,7 @@ plan_create. Nothing is printed for calls the guard does not concern.`,
 			if err != nil {
 				return fmt.Errorf("hook write-guard: parse hook input: %w", err)
 			}
-			call := writeCallFor(ev)
+			call := hookguard.WriteCallFor(ev)
 			verdict := hookguard.CheckWrite(call, a.guardDirs(call.Cwd))
 			if verdict == nil {
 				return nil
@@ -122,29 +122,6 @@ func decodeWriteGuardInput(input []byte) (*agenthook.Event, error) {
 		input, _ = json.Marshal(m)
 	}
 	return claudecode.New().Decode(input, time.Now())
-}
-
-// writeCallFor maps a decoded PreToolUse event to the write guard's input.
-// A file edit the adapter returned no files for (outside Claude Code, whose
-// tools always name their file) cannot be shown to stay clear of the managed
-// paths, so it is marked incomplete.
-func writeCallFor(ev *agenthook.Event) hookguard.WriteCall {
-	c := hookguard.WriteCall{Cwd: ev.Session.CWD}
-	t := ev.Tool
-	if t == nil {
-		return c
-	}
-	c.Tool, c.Command, c.Files, c.FilesIncomplete = t.Name, t.Command, t.Files, t.FilesIncomplete
-	if t.Kind == agenthook.ToolFileEdit && len(t.Files) == 0 && ev.Agent != "claude-code" {
-		c.FilesIncomplete = true
-	}
-	switch t.Name {
-	case "EnterPlanMode":
-		c.PlanMode = "enter"
-	case "ExitPlanMode":
-		c.PlanMode = "exit"
-	}
-	return c
 }
 
 // guardDirs resolves the plans and stories directories the write guard

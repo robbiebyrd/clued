@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/claudecode"
 )
 
@@ -99,24 +98,6 @@ func guardDir(t *testing.T) (string, Dirs) {
 	return root, dirs
 }
 
-// writeCallFor maps a decoded PreToolUse event to the guard's input; it is
-// the mapping the hook listener uses.
-func writeCallFor(ev *agenthook.Event) WriteCall {
-	c := WriteCall{Cwd: ev.Session.CWD}
-	t := ev.Tool
-	if t == nil {
-		return c
-	}
-	c.Tool, c.Command, c.Files, c.FilesIncomplete = t.Name, t.Command, t.Files, t.FilesIncomplete
-	switch t.Name {
-	case "EnterPlanMode":
-		c.PlanMode = "enter"
-	case "ExitPlanMode":
-		c.PlanMode = "exit"
-	}
-	return c
-}
-
 // input decodes a Claude Code PreToolUse payload the way the hook does.
 func input(tool, cwd string, params map[string]any) WriteCall {
 	raw, _ := json.Marshal(params)
@@ -129,7 +110,7 @@ func decodeInput(tool, cwd string, toolInput json.RawMessage) WriteCall {
 	if err != nil {
 		panic(err)
 	}
-	return writeCallFor(ev)
+	return WriteCallFor(ev)
 }
 
 func wantDeny(t *testing.T, d *Verdict, parts ...string) {
@@ -157,8 +138,8 @@ func TestWriteGuardIgnoresUnrelatedPathsAndTools(t *testing.T) {
 	wantAllow(t, CheckWrite(input("Edit", root, map[string]any{"file_path": "/elsewhere/docs/plans/x.md", "old_string": "a"}), dirs))
 	wantAllow(t, CheckWrite(input("Read", root, map[string]any{"file_path": "docs/plans/0002-def-impl-a-plan.md"}), dirs))
 	wantAllow(t, CheckWrite(input("Write", root, map[string]any{"file_path": "docs/specs/plans.md"}), dirs))
-	wantAllow(t, CheckWrite(input("Write", root, nil), dirs))
-	wantAllow(t, CheckWrite(decodeInput("Write", "", json.RawMessage(`"not an object"`)), dirs))
+	wantDeny(t, CheckWrite(input("Write", root, nil), dirs), "mind-palace manages") // a file tool naming no file fails closed
+	wantDeny(t, CheckWrite(decodeInput("Write", "", json.RawMessage(`"not an object"`)), dirs), "mind-palace manages")
 }
 
 func TestWriteGuardBlocksSuperpowersPlansEverywhere(t *testing.T) {

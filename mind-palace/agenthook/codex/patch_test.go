@@ -54,7 +54,7 @@ func TestParsePatchMalformed(t *testing.T) {
 }
 
 func TestParsePatchTrimsHeaders(t *testing.T) {
-	got, err := codex.ParsePatch("*** Begin Patch\n  *** Update File:   ../x.go  \n-a\n+b\n   *** End Patch")
+	got, err := codex.ParsePatch("*** Begin Patch\n  *** Update File:   ../x.go  \n-a\n+b\n*** End Patch")
 	if err != nil || len(got) != 1 || got[0].Path != "../x.go" {
 		t.Errorf("got %+v (%v)", got, err)
 	}
@@ -64,5 +64,33 @@ func TestParsePatchPartialOnError(t *testing.T) {
 	got, err := codex.ParsePatch(wrap("*** Delete File: a", "*** Update File: b", "-x", "+y", "*** Delete File: c", "junk"))
 	if err == nil || len(got) != 3 {
 		t.Errorf("got %+v (%v)", got, err)
+	}
+}
+
+func TestParsePatchHeaderInsideHunkIsContext(t *testing.T) {
+	got, err := codex.ParsePatch("*** Begin Patch\n*** Update File: x\n@@\n-a\n *** Update File: y\n+b\n*** End Patch")
+	if err != nil || len(got) != 1 || got[0].Path != "x" {
+		t.Fatalf("got %+v (%v)", got, err)
+	}
+	if h := got[0].Hunks; len(h) != 2 || len(h[1].Before) != 1 || h[1].Before[0] != "*** Update File: y" {
+		t.Errorf("hunks = %+v", h)
+	}
+	// An indented End Patch inside a hunk is context too: the patch is unterminated.
+	if _, err := codex.ParsePatch("*** Begin Patch\n*** Update File: x\n@@\n-a\n+b\n  *** End Patch"); err == nil {
+		t.Error("indented End Patch inside a hunk accepted")
+	}
+}
+
+func TestParsePatchRequiresEndAndNothingAfter(t *testing.T) {
+	got, err := codex.ParsePatch("*** Begin Patch\n*** Delete File: a")
+	if err == nil || len(got) != 1 {
+		t.Errorf("missing End Patch: %+v (%v)", got, err)
+	}
+	got, err = codex.ParsePatch("*** Begin Patch\n*** Delete File: a\n*** End Patch\n*** Delete File: b\n")
+	if err == nil || len(got) != 1 {
+		t.Errorf("content after End Patch: %+v (%v)", got, err)
+	}
+	if _, err := codex.ParsePatch("*** Begin Patch\n*** Delete File: a\n*** End Patch\n\n  \n"); err != nil {
+		t.Errorf("trailing blank lines: %v", err)
 	}
 }
