@@ -4,18 +4,13 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
-	"sort"
 	"strings"
 	"testing"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-const (
-	portableSchemaURL = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
-	portableMCPURL    = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
-)
+const portableSchemaURL = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 
 // The Codex facts these tests encode were observed with codex-cli 0.179.0
 // and are recorded in session/agents/codex/testdata/README.md ("Plugin
@@ -114,61 +109,18 @@ func TestPortableManifest(t *testing.T) {
 	}
 }
 
-// TestPortableMCP checks the root mcp.json Codex reads for an Agent Plugins
-// plugin: it validates against the agent-plugins.org MCP schema (a copy in
-// testdata, fetched from https://agent-plugins.org/schemas/1.0.0/mcp.schema.json
-// on 2026-12-22), every stdio command is anchored to the plugin root (a
-// `./` path, which Codex resolves against the plugin root and never the
-// session's working directory, or a bare name looked up on PATH), and it
-// names the same servers with the same arguments as Claude Code's .mcp.json.
-func TestPortableMCP(t *testing.T) {
-	root := repoRoot(t)
-	var doc map[string]any
-	readJSON(t, filepath.Join(root, "mcp.json"), &doc)
-	validate(t, portableMCPURL, loadSchema(t, "agent-plugins-mcp.schema.json"), doc, "mcp.json")
-
-	var portable struct {
-		Schema     string `json:"$schema"`
-		MCPServers map[string]struct {
-			Type    string   `json:"type"`
-			Command string   `json:"command"`
-			Args    []string `json:"args"`
-		} `json:"mcpServers"`
-	}
-	readJSON(t, filepath.Join(root, "mcp.json"), &portable)
-	if portable.Schema != portableMCPURL {
-		t.Errorf("mcp.json $schema = %q, want %q (Codex rejects the whole file without it)", portable.Schema, portableMCPURL)
-	}
-	for name, s := range portable.MCPServers {
-		if s.Type != "stdio" {
-			t.Errorf("mcp.json server %s: type = %q, want stdio", name, s.Type)
-		}
-		if !anchoredCommand(s.Command) {
-			t.Errorf("mcp.json server %s: command %q must be a ./ path inside the plugin or a bare name (never absolute, never ${…}, never relative without ./)", name, s.Command)
-		}
-		if strings.HasPrefix(s.Command, "./") {
-			if fi, err := os.Stat(filepath.Join(root, filepath.FromSlash(s.Command))); err != nil || fi.Mode()&0o111 == 0 {
-				t.Errorf("mcp.json server %s: command %s is not an executable file in the plugin (%v)", name, s.Command, err)
-			}
-		}
-	}
-
-	var claude map[string]struct {
-		Command string   `json:"command"`
-		Args    []string `json:"args"`
-	}
-	readJSON(t, filepath.Join(root, ".mcp.json"), &claude)
-	if got, want := keys(portable.MCPServers), keys(claude); !reflect.DeepEqual(got, want) {
-		t.Fatalf("mcp.json servers = %v, .mcp.json servers = %v", got, want)
-	}
-	for name, c := range claude {
-		p := portable.MCPServers[name]
-		if !reflect.DeepEqual(p.Args, c.Args) {
-			t.Errorf("server %s: mcp.json args %q, .mcp.json args %q", name, p.Args, c.Args)
-		}
-		if strings.TrimPrefix(p.Command, "./") != strings.TrimPrefix(c.Command, "${CLAUDE_PLUGIN_ROOT}/") {
-			t.Errorf("server %s: mcp.json runs %q, .mcp.json runs %q", name, p.Command, c.Command)
-		}
+// TestNoPortableMCP keeps the root mcp.json out for now: Codex starts a
+// plugin's MCP servers in the plugin's cache folder
+// (~/.codex/plugins/cache/<marketplace>/<plugin>/<version>) and tells them
+// nothing about the session (no working directory, no MCP roots), so the
+// plan, story, prime and code tools would act on the plugin's own copy of
+// clued, not the user's repository. Codex users register the servers in
+// ~/.codex/config.toml, where they start in the session's working
+// directory (docs/agents.md). mcp.json returns with story 0263-xg5, which makes
+// the servers work from the plugin folder.
+func TestNoPortableMCP(t *testing.T) {
+	if _, err := os.Stat(filepath.Join(repoRoot(t), "mcp.json")); err == nil {
+		t.Error("root mcp.json exists: Codex would start the MCP servers in the plugin cache with no session working directory, so plan/story/prime/code tools would act on the plugin's copy; it returns with story 0263-xg5")
 	}
 }
 
@@ -201,37 +153,6 @@ func TestCodexMarketplace(t *testing.T) {
 	}
 }
 
-// anchoredCommand reports whether an Agent Plugins stdio command is one
-// Codex resolves without the session's working directory: a `./` path that
-// stays inside the plugin, or a bare executable name.
-func anchoredCommand(cmd string) bool {
-	if cmd == "" || strings.Contains(cmd, "$") || strings.Contains(cmd, `\`) {
-		return false
-	}
-	if rest, ok := strings.CutPrefix(cmd, "./"); ok {
-		return rest != "" && filepath.IsLocal(rest)
-	}
-	return !strings.Contains(cmd, "/")
-}
-
-func TestAnchoredCommand(t *testing.T) {
-	for cmd, want := range map[string]bool{
-		"./scripts/clued":                     true,
-		"mind-palace":                         true,
-		"scripts/clued":                       false,
-		"/usr/bin/clued":                      false,
-		"${PLUGIN_ROOT}/scripts/clued":        false,
-		"${CLAUDE_PLUGIN_ROOT}/scripts/clued": false,
-		"./../outside":                        false,
-		"./":                                  false,
-		"":                                    false,
-	} {
-		if got := anchoredCommand(cmd); got != want {
-			t.Errorf("anchoredCommand(%q) = %v, want %v", cmd, got, want)
-		}
-	}
-}
-
 func loadSchema(t *testing.T, file string) any {
 	t.Helper()
 	f, err := os.Open(filepath.Join("testdata", file))
@@ -259,13 +180,4 @@ func validate(t *testing.T, url string, schema, doc any, what string) {
 	if err := sch.Validate(doc); err != nil {
 		t.Errorf("%s does not validate: %v", what, err)
 	}
-}
-
-func keys[V any](m map[string]V) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }

@@ -599,17 +599,14 @@ prints a message starting `clued: mind-palace binary not found for
 `scripts/clued session mcp` and `mind-palace` runs
 `scripts/clued mcp --no-session-tools --tools core`.
 
-For Codex, the root `mcp.json` (Agent Plugins 1.0.0: `$schema`
-`https://agent-plugins.org/schemas/1.0.0/mcp.schema.json`, servers under
-`mcpServers`, each `"type": "stdio"`) registers the same two servers with
-`"command": "./scripts/clued"` and the same arguments; Codex resolves the
-`./` path against the installed plugin folder and starts the servers there
-(cwd = the plugin folder, env `PLUGIN_ROOT` and `PLUGIN_DATA`, no
-`CLAUDE_PLUGIN_*`). The shim needs neither: it finds its folder from its
-own path and its data under `~/.claude/plugins/data/clued/`. The root
-`plugin.json` sets `extensions.com.openai.hooks` to `[]`, so Codex loads no
-hooks from the plugin; `.agents/plugins/marketplace.json` is the Codex
-marketplace `clued`.
+For Codex there is no root `mcp.json` yet (story 0263-xg5): Codex starts a
+plugin's MCP servers in the plugin's cache folder with no session working
+directory (env `PLUGIN_ROOT` and `PLUGIN_DATA` only), so the plan, story,
+prime and code tools would act on the plugin's copy. Codex users register
+the servers in `~/.codex/config.toml`, where they start in the session's
+working directory. The Codex plugin (`.agents/plugins/marketplace.json`, the
+marketplace `clued`) carries the skills only; the root `plugin.json` sets
+`extensions.com.openai.hooks` to `[]`, so Codex loads no hooks from it.
 
 ## 4. The capture daemon (local mode)
 
