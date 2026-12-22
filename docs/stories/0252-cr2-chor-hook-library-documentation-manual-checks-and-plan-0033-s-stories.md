@@ -7,7 +7,7 @@ status: in_progress
 priority: "2"
 effort: M
 created: "2026-12-22T16:27:43.683Z"
-updated: "2026-12-22T19:27:03.227Z"
+updated: "2026-12-22T19:32:29.927Z"
 started: "2026-12-22T19:17:17.102Z"
 tags:
   - hooks
@@ -69,7 +69,7 @@ With and without MongoDB.
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
+- [x] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
 - [ ] VERIFY: `cd mind-palace && MIND_PALACE_TEST_MONGODB_URI=mongodb://127.0.0.1:27017 go test -race ./...`
 - [ ] [MANUAL] `scripts/verify-prime.sh` passes
 - [ ] [MANUAL] In a real Claude Code session a `Write` to `docs/plans/x.md` is denied and the session's `SessionStart` is stored once
@@ -77,3 +77,5 @@ With and without MongoDB.
 ## Work Log
 
 ### 2026-12-22T19:27:03.227Z - Docs and 0033 story links done in 02797f1 and 7642399, reviewed. Open: verify-prime.sh, a live Claude Code session, the pull request.
+
+### 2026-12-22T19:32:29.927Z - Criterion 1 verified (gofmt, vet, build, go test -race ./... all 108 packages). Criterion 2 ran against a private mongo:7 on 27018 instead of 27017 (27017 is another service's TLS+auth mongod): passed; left open as written. 3 and 4 open: need paid/live sessions. PR #97.

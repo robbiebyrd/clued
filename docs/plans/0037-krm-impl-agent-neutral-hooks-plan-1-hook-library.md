@@ -5,7 +5,7 @@ type: impl
 status: in_progress
 priority: "2"
 created: "2026-12-22T15:52:10.735Z"
-updated: "2026-12-22T19:27:02.743Z"
+updated: "2026-12-22T19:32:11.850Z"
 tags:
   - hooks
   - codex
@@ -23,11 +23,11 @@ links:
     - ["0033-tlp", "blocks"]
 progress:
   "1":
-    status: pending
+    status: complete
   "1.1":
     status: complete
   "2":
-    status: pending
+    status: complete
   "2.1":
     status: complete
   "2.2":
@@ -37,19 +37,19 @@ progress:
   "2.4":
     status: complete
   "3":
-    status: pending
+    status: complete
   "3.1":
     status: complete
   "3.2":
     status: complete
   "4":
-    status: pending
+    status: complete
   "4.1":
     status: complete
   "4.2":
     status: complete
   "5":
-    status: pending
+    status: complete
   "5.1":
     status: complete
   "5.2":
@@ -61,7 +61,7 @@ progress:
   "5.5":
     status: complete
   "6":
-    status: pending
+    status: in_progress
   "6.1":
     status: pending
   "6.2":
