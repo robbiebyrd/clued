@@ -427,10 +427,10 @@ func isNewSuperpowersSpec(path string) bool {
 		return false
 	}
 	// path comes from the hook request. It is looked up on disk only as a
-	// clean absolute path whose part under the specs directory is local
-	// (filepath.IsLocal: no "..", not empty); anything else under that
-	// directory is treated as new, so the caller denies it.
-	if !filepath.IsAbs(clean) {
+	// clean absolute path with no ".." anywhere in it whose part under the
+	// specs directory is local (filepath.IsLocal); anything else under that
+	// directory is treated as new, so the caller denies it (fail closed).
+	if !filepath.IsAbs(clean) || strings.Contains(clean, "..") {
 		return true
 	}
 	p := filepath.ToSlash(clean)
