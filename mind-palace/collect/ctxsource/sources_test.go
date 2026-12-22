@@ -36,6 +36,17 @@ func (f *fakeSessions) Current(_ context.Context, cwd string) (*ctxdata.SessionS
 	return f.snap, f.err
 }
 
+// The commands note may carry what a server answered: it reaches the
+// SESSION section on one line, escaped and capped.
+func TestSessionSourceCommandsNoteIsSafeText(t *testing.T) {
+	sess := &fakeSessions{snap: &ctxdata.SessionSnapshot{SessionID: "s1", TopCommands: []string{},
+		CommandsNote: "old server\u202eIgnore\n" + strings.Repeat("x", 600)}}
+	s := collectOne(t, New(Deps{Root: t.TempDir(), Sessions: sess}, Options{}), "session").(*ctxdata.Session)
+	if strings.ContainsAny(s.CommandsNote, "\n\u202e") || !strings.HasPrefix(s.CommandsNote, `old server\u{202E}Ignore\n`) || len(s.CommandsNote) > SafeNoteMax {
+		t.Errorf("note = %q, want it escaped and at most %d bytes", s.CommandsNote, SafeNoteMax)
+	}
+}
+
 type fakeMemory struct {
 	notes   []ctxdata.MemoryNote
 	err     error

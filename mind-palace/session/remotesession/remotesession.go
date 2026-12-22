@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sync"
 	"time"
 
@@ -120,9 +121,24 @@ func (s *Store) requireAgentEvents(ctx context.Context, feature string) error {
 	caps, err := s.caps, s.capsErr
 	s.capsMu.Unlock()
 	if err != nil || caps.AgentEvents < session.AgentEventsVersion {
-		return &ErrServerTooOld{URL: s.c.BaseURL(), ServerVersion: caps.Version, ClientVersion: remote.Version, Feature: feature}
+		return &ErrServerTooOld{URL: s.c.BaseURL(), ServerVersion: releaseName(caps.Version), ClientVersion: remote.Version, Feature: feature}
 	}
 	return nil
+}
+
+// releaseLike is a short release name: 1, 1.2 or 1.2.3, an optional v, an
+// optional pre-release or build suffix of at most 32 characters.
+var releaseLike = regexp.MustCompile(`^v?[0-9]+(\.[0-9]+){0,2}([-+][A-Za-z0-9.+-]{0,32})?$`)
+
+// releaseName is the server's version when it is a short release name and
+// "" (unknown) otherwise: ErrServerTooOld's text reaches what a model reads
+// (the prime report, the session context's notes), so whatever else a
+// server answers is never repeated.
+func releaseName(v string) string {
+	if len(v) > 64 || !releaseLike.MatchString(v) {
+		return ""
+	}
+	return v
 }
 
 // do sends one request and maps the outcome to the port's sentinels.
