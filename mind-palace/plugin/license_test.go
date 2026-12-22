@@ -245,7 +245,7 @@ func TestCopiedCodeAttribution(t *testing.T) {
 	}
 	headerChecked := 0
 	var licence []byte
-	for _, f := range []string{"claudecode", "codex"} {
+	for _, f := range []string{"", "claudecode", "codex"} {
 		dir := filepath.Join(root, "mind-palace", "agenthook", f)
 		if _, err := os.Stat(dir); err != nil {
 			t.Fatalf("%s: %v", dir, err)

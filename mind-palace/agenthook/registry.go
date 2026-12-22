@@ -32,7 +32,8 @@ type Listener struct {
 	Observe       func(context.Context, *Event) error
 }
 
-// Registry holds listeners in add order.
+// Registry holds listeners in add order. It is built, then only read: Add is
+// not safe to call while another goroutine reads.
 type Registry struct{ ls []Listener }
 
 // Add validates and registers a listener.
@@ -45,6 +46,9 @@ func (r *Registry) Add(l Listener) error {
 			return fmt.Errorf("agenthook: duplicate listener %q", l.Name)
 		}
 	}
+	if l.Mode != Sync && l.Mode != Background {
+		return fmt.Errorf("agenthook: listener %q has unknown mode %d", l.Name, l.Mode)
+	}
 	if l.Mode == Sync && l.Handle == nil {
 		return fmt.Errorf("agenthook: sync listener %q has no Handle", l.Name)
 	}
@@ -53,6 +57,16 @@ func (r *Registry) Add(l Listener) error {
 	}
 	if l.Timeout <= 0 {
 		return fmt.Errorf("agenthook: listener %q has no timeout", l.Name)
+	}
+	l.Kinds = slices.Clone(l.Kinds)
+	l.ToolKinds = slices.Clone(l.ToolKinds)
+	l.Agents = slices.Clone(l.Agents)
+	if l.NativeTools != nil {
+		m := make(map[string][]string, len(l.NativeTools))
+		for k, v := range l.NativeTools {
+			m[k] = slices.Clone(v)
+		}
+		l.NativeTools = m
 	}
 	r.ls = append(r.ls, l)
 	return nil

@@ -7,24 +7,29 @@ import (
 
 const cutMarker = "\n[clued: cut]"
 
-// Cut shortens s to at most limit bytes, at a rune boundary, ending with a
-// marker when it cut. A limit too small for the marker cuts without one.
+// Cut shortens s to at most limit characters (runes), ending with a marker
+// when it cut; the marker counts toward the limit. A limit too small for the
+// marker cuts without one. A UTF-8 sequence is never split.
 func Cut(s string, limit int) string {
 	if limit < 0 {
 		limit = 0
 	}
-	if len(s) <= limit {
+	if utf8.RuneCountInString(s) <= limit {
 		return s
 	}
-	room := limit - len(cutMarker)
 	marker := cutMarker
+	room := limit - utf8.RuneCountInString(marker)
 	if room < 0 {
 		room, marker = limit, ""
 	}
-	for room > 0 && !utf8.RuneStart(s[room]) {
-		room--
+	n := 0
+	for i := range s {
+		if n == room {
+			return s[:i] + marker
+		}
+		n++
 	}
-	return s[:room] + marker
+	return s
 }
 
 type budgetKey struct{}

@@ -70,13 +70,13 @@ func TestLowerAskToDenyWithoutCapAsk(t *testing.T) {
 
 func TestCutMarksAndKeepsRunes(t *testing.T) {
 	got := Cut(strings.Repeat("é", 50), 21)
-	if !utf8.ValidString(got) || len(got) > 21 || !strings.HasSuffix(got, "\n[clued: cut]") {
-		t.Fatalf("got %q (%d)", got, len(got))
+	if !utf8.ValidString(got) || utf8.RuneCountInString(got) != 21 || !strings.HasSuffix(got, "\n[clued: cut]") {
+		t.Fatalf("got %q (%d runes)", got, utf8.RuneCountInString(got))
 	}
 	if Cut("short", 100) != "short" {
 		t.Fatal("short changed")
 	}
-	if g := Cut(strings.Repeat("é", 50), 5); !utf8.ValidString(g) || len(g) > 5 {
+	if g := Cut(strings.Repeat("é", 50), 5); !utf8.ValidString(g) || utf8.RuneCountInString(g) != 5 {
 		t.Fatalf("tiny limit: %q", g)
 	}
 }

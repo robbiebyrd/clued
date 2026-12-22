@@ -1,0 +1,178 @@
+package agenthook
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"time"
+)
+
+// MaxPayload is the most payload bytes a hook run reads: the daemon's
+// maxBodyBytes, so anything the daemon would take still decodes here.
+const MaxPayload = 16 << 20
+
+// Dispatcher runs the registered listeners for one hook payload. It never
+// changes the working directory and never fails: every problem is logged and
+// answered with the adapter's no-opinion reply.
+type Dispatcher struct {
+	Registry *Registry
+	Adapters map[string]Adapter
+	// Log gets one line per problem; nil discards.
+	Log func(string)
+	// LogPath names the log in the "see ..." hint of a contained failure.
+	LogPath   string
+	NoCapture bool
+	// Detach starts the background run of a Codex event (hook run
+	// --background) with the payload on its stdin; nil never detaches.
+	Detach func(agent string, payload []byte) error
+	// Now stamps the decoded event; nil is time.Now.
+	Now func() time.Time
+}
+
+func (d *Dispatcher) logf(format string, a ...any) {
+	if d.Log != nil {
+		d.Log(fmt.Sprintf(format, a...))
+	}
+}
+
+// Run reads one payload from stdin, runs the listeners of agent and writes
+// the reply to stdout. A background run writes nothing.
+func (d *Dispatcher) Run(ctx context.Context, agent string, background bool, stdin io.Reader, stdout io.Writer) {
+	ad, ok := d.Adapters[agent]
+	if !ok {
+		d.logf("unknown agent %q", agent)
+		return
+	}
+	noOpinion := func(ev *Event) {
+		if background {
+			return
+		}
+		if b := ad.NoOpinion(ev); len(b) > 0 {
+			_, _ = stdout.Write(b)
+		}
+	}
+	payload, err := io.ReadAll(io.LimitReader(stdin, MaxPayload+1))
+	if err != nil {
+		d.logf("%s: reading payload: %v", agent, err)
+		noOpinion(nil)
+		return
+	}
+	if len(payload) > MaxPayload {
+		d.logf("%s: payload over %d bytes", agent, MaxPayload)
+		noOpinion(nil)
+		return
+	}
+	now := time.Now
+	if d.Now != nil {
+		now = d.Now
+	}
+	ev, err := ad.Decode(payload, now())
+	if err != nil || ev == nil {
+		d.logf("%s: decoding payload: %v", agent, err)
+		noOpinion(nil)
+		return
+	}
+	if background {
+		d.runBackground(ctx, agent, ev)
+		return
+	}
+	d.runSync(ctx, ad, ev, stdout)
+	if agent == "codex" && d.Detach != nil &&
+		len(d.Registry.Select(ev, Background, d.NoCapture)) > 0 {
+		if err := d.Detach(agent, payload); err != nil {
+			d.logf("%s: detaching background run: %v", agent, err)
+		}
+	}
+}
+
+// outcome of one listener call.
+type outcome struct {
+	resp Response
+	err  error
+	// fail is "timeout", "error" or "panic" when the listener did not answer.
+	fail string
+}
+
+// call runs fn under timeout in its own goroutine, recovering a panic. A
+// listener that ignores its context is abandoned, not waited for.
+func call(ctx context.Context, timeout time.Duration, fn func(context.Context) (Response, error)) outcome {
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	done := make(chan outcome, 1)
+	go func() {
+		defer func() {
+			if p := recover(); p != nil {
+				done <- outcome{fail: "panic", err: fmt.Errorf("panic: %v", p)}
+			}
+		}()
+		r, err := fn(cctx)
+		if err != nil {
+			done <- outcome{fail: "error", err: err}
+			return
+		}
+		done <- outcome{resp: r}
+	}()
+	select {
+	case o := <-done:
+		if o.fail == "" && cctx.Err() == context.DeadlineExceeded {
+			return outcome{fail: "timeout", err: cctx.Err()}
+		}
+		return o
+	case <-cctx.Done():
+		return outcome{fail: "timeout", err: cctx.Err()}
+	}
+}
+
+func (d *Dispatcher) runBackground(ctx context.Context, agent string, ev *Event) {
+	for _, l := range d.Registry.Select(ev, Background, d.NoCapture) {
+		o := call(ctx, l.Timeout, func(c context.Context) (Response, error) {
+			return Response{}, l.Observe(c, ev)
+		})
+		if o.fail != "" {
+			d.logf("%s: background listener %s: %s: %v", agent, l.Name, o.fail, o.err)
+		}
+	}
+}
+
+func (d *Dispatcher) runSync(ctx context.Context, ad Adapter, ev *Event, stdout io.Writer) {
+	limit := ad.ContextLimit()
+	used := 0
+	var answers []Answer
+	for _, l := range d.Registry.Select(ev, Sync, d.NoCapture) {
+		left := max(limit-used, 0)
+		o := call(WithContextBudget(ctx, left), l.Timeout, func(c context.Context) (Response, error) {
+			return l.Handle(c, ev)
+		})
+		if o.fail != "" {
+			d.logf("%s: listener %s: %s: %v", ev.Agent, l.Name, o.fail, o.err)
+			path := d.LogPath
+			if path == "" {
+				path = "hook.log"
+			}
+			answers = append(answers, Answer{Listener: l.Name, Response: Response{
+				UserMessage: fmt.Sprintf("clued: %s did not answer (%s); see %s", l.Name, o.fail, path),
+			}})
+			continue
+		}
+		r := o.resp
+		if r.Context != "" {
+			r.Context = Cut(r.Context, left)
+			used += len([]rune(r.Context))
+		}
+		answers = append(answers, Answer{Listener: l.Name, Response: r})
+	}
+	merged := Merge(answers)
+	merged.Context = Cut(merged.Context, limit)
+	lowered, dropped := ad.Capabilities().Lower(ev.Kind, merged)
+	if len(dropped) > 0 {
+		d.logf("%s: %s: dropped %v", ev.Agent, ev.Kind, dropped)
+	}
+	out, err := ad.Encode(ev, lowered)
+	if err != nil {
+		d.logf("%s: encoding reply: %v", ev.Agent, err)
+		out = ad.NoOpinion(ev)
+	}
+	if len(out) > 0 {
+		_, _ = stdout.Write(out)
+	}
+}

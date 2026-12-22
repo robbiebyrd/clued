@@ -79,17 +79,17 @@ type Capabilities map[Kind]Cap
 // Lower removes what the agent cannot honour on kind k and returns what was
 // dropped, for the log. Ask becomes deny where only deny exists (reason kept).
 func (c Capabilities) Lower(k Kind, r Response) (Response, []string) {
-	cap := c[k]
+	caps := c[k]
 	var dropped []string
 	switch r.Permission {
 	case PermissionDeny:
-		if cap&CapDeny == 0 {
+		if caps&CapDeny == 0 {
 			dropped = append(dropped, "deny")
 			r.Permission, r.Reason = PermissionNone, ""
 		}
 	case PermissionAsk:
-		if cap&CapAsk == 0 {
-			if cap&CapDeny != 0 {
+		if caps&CapAsk == 0 {
+			if caps&CapDeny != 0 {
 				dropped = append(dropped, "ask->deny")
 				r.Permission = PermissionDeny
 			} else {
@@ -98,24 +98,24 @@ func (c Capabilities) Lower(k Kind, r Response) (Response, []string) {
 			}
 		}
 	case PermissionAllow:
-		if cap&CapAllow == 0 {
+		if caps&CapAllow == 0 {
 			dropped = append(dropped, "allow")
 			r.Permission, r.Reason = PermissionNone, ""
 		}
 	}
-	if r.Context != "" && cap&CapAddContext == 0 {
+	if r.Context != "" && caps&CapAddContext == 0 {
 		dropped = append(dropped, "context")
 		r.Context = ""
 	}
-	if r.UserMessage != "" && cap&CapSystemMessage == 0 {
+	if r.UserMessage != "" && caps&CapSystemMessage == 0 {
 		dropped = append(dropped, "user message")
 		r.UserMessage = ""
 	}
-	if r.Halt && cap&CapStopAgent == 0 {
+	if r.Halt && caps&CapStopAgent == 0 {
 		dropped = append(dropped, "halt")
 		r.Halt, r.HaltReason = false, ""
 	}
-	if r.KeepGoing && cap&CapContinueAgent == 0 {
+	if r.KeepGoing && caps&CapContinueAgent == 0 {
 		dropped = append(dropped, "keep going")
 		r.KeepGoing, r.KeepGoingReason = false, ""
 	}
