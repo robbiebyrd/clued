@@ -395,6 +395,46 @@ func TestBlobsOfTypeIsServedByAnIndex(t *testing.T) {
 	}
 }
 
+// TestBashEventsIsSortedByItsIndex checks that the BashEvents query without
+// a session filter (search_commands over the whole account: the same
+// filter and sort) is an index scan of {account_id, agent_event.tool.kind,
+// created_at desc, _id} with no sort stage.
+func TestBashEventsIsSortedByItsIndex(t *testing.T) {
+	uri, dbName, client := testDB(t)
+	ctx := context.Background()
+	s := mongosession.New(session.Config{MongoURL: uri, DBName: dbName})
+	s.Logger = slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+	if err := s.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close(ctx) })
+	var out bson.M
+	err := client.Database(dbName).RunCommand(ctx, bson.D{
+		{Key: "explain", Value: bson.D{
+			{Key: "find", Value: "hook_events"},
+			{Key: "filter", Value: bson.D{{Key: "account_id", Value: "acc"}, {Key: "agent_event.tool.kind", Value: "shell"},
+				{Key: "agent_event.tool.command", Value: bson.D{{Key: "$regex", Value: "git"}, {Key: "$options", Value: "i"}}}}},
+			{Key: "sort", Value: bson.D{{Key: "created_at", Value: -1}, {Key: "_id", Value: 1}}},
+		}},
+		{Key: "verbosity", Value: "queryPlanner"},
+	}).Decode(&out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := bson.MarshalExtJSON(bson.M{"plan": out["queryPlanner"]}, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := string(raw)
+	plan = plan[strings.Index(plan, `"winningPlan"`):]
+	if i := strings.Index(plan, `"rejectedPlans"`); i >= 0 {
+		plan = plan[:i]
+	}
+	if !strings.Contains(plan, `"account_id_1_agent_event.tool.kind_1_created_at_-1__id_1"`) || strings.Contains(plan, `"SORT"`) {
+		t.Errorf("winning plan does not sort by the tool.kind index: %s", plan)
+	}
+}
+
 func TestAgentEventIndexesAndNullScan(t *testing.T) {
 	uri, dbName, client := testDB(t)
 	ctx := context.Background()
@@ -420,7 +460,7 @@ func TestAgentEventIndexesAndNullScan(t *testing.T) {
 		"agent_event.v_1__id_1",
 		"account_id_1_agent_event.kind_1_created_at_1",
 		"account_id_1_agent_event.tool.files.path_1",
-		"account_id_1_agent_event.tool.kind_1_created_at_-1",
+		"account_id_1_agent_event.tool.kind_1_created_at_-1__id_1",
 	} {
 		if !have[name] {
 			t.Errorf("hook_events index %s missing; have %v", name, have)

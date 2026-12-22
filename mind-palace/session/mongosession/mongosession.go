@@ -142,7 +142,9 @@ var indexes = []index{
 	{hookEvents, key("agent_event.v", 1, "_id", 1), false},
 	{hookEvents, key("account_id", 1, "agent_event.kind", 1, "created_at", 1), false},
 	{hookEvents, key("account_id", 1, "agent_event.tool.files.path", 1), false},
-	{hookEvents, key("account_id", 1, "agent_event.tool.kind", 1, "created_at", -1), false},
+	// BashEvents sorts by created_at desc, then _id: the last key lets the
+	// index serve that sort.
+	{hookEvents, key("account_id", 1, "agent_event.tool.kind", 1, "created_at", -1, "_id", 1), false},
 }
 
 // partialIndexes are unique indexes limited to the documents matching a

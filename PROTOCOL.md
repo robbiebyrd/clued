@@ -4013,7 +4013,8 @@ Session collections in MongoDB: `sessions`, `hook_events`,
 for the `agent_event` projection: `{agent_event.v, _id}` (the fill's scan, a
 null equality that finds a missing field), `{account_id, agent_event.kind,
 created_at}`, `{account_id, agent_event.tool.files.path}` and `{account_id,
-agent_event.tool.kind, created_at desc}`.
+agent_event.tool.kind, created_at desc, _id}` (the `_id` key lets the index
+serve `BashEvents`' sort, newest first, ties by `_id`).
 
 Code sync keeps its state in `<config dir>/codesync/` (section 4.4.1); the
 server's code collections are listed in section 7.12.
