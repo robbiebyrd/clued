@@ -599,6 +599,15 @@ prints a message starting `clued: mind-palace binary not found for
 `scripts/clued session mcp` and `mind-palace` runs
 `scripts/clued mcp --no-session-tools --tools core`.
 
+For Codex there is no root `mcp.json` yet (story 0263-xg5): Codex starts a
+plugin's MCP servers in the plugin's cache folder with no session working
+directory (env `PLUGIN_ROOT` and `PLUGIN_DATA` only), so the plan, story,
+prime and code tools would act on the plugin's copy. Codex users register
+the servers in `~/.codex/config.toml`, where they start in the session's
+working directory. The Codex plugin (`.agents/plugins/marketplace.json`, the
+marketplace `clued`) carries the skills only; the root `plugin.json` sets
+`extensions.com.openai.hooks` to `[]`, so Codex loads no hooks from it.
+
 ## 4. The capture daemon (local mode)
 
 ### 4.1 HTTP API

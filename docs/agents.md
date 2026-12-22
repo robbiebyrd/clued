@@ -70,10 +70,12 @@ Register either or both. Replace the placeholder path with yours.
 
 ### Codex
 
-Add to `~/.codex/config.toml` (user level), one table per server
-([config source](https://github.com/openai/codex/blob/main/codex-rs/config/src/mcp_types.rs);
+Register the MCP servers in `~/.codex/config.toml` (user level), one table
+per server ([config source](https://github.com/openai/codex/blob/main/codex-rs/config/src/mcp_types.rs);
 format read 2026-12-21). `codex mcp add clued -- /path/to/mind-palace session mcp`
-writes the same entry for you.
+writes the same entry for you. A server registered here starts in the
+session's working directory, so the plan, story and prime tools work on the
+repository you have open.
 
 ```toml
 [mcp_servers.clued]
@@ -87,11 +89,33 @@ args = ["mcp", "--no-session-tools", "--tools", "core"]
 
 On Windows write the path as a TOML literal string, `'C:\Users\you\bin\mind-palace.exe'`.
 
-A Codex *plugin* install is not supported yet: Codex would discover the
-plugin's `hooks/hooks.json` and offer Claude Code's hooks to Codex, so the
-repository carries no Codex marketplace. Configure MCP in `config.toml` as
-above and install the skills as described below. Codex session capture is
-planned and not built yet; there is no date.
+**Plugin (skills only).** The repository is also a Codex marketplace
+(checked with codex-cli 0.179.0, 2026-12-22):
+
+```bash
+codex plugin marketplace add robbiebyrd/clued   # or the path of a checkout
+codex plugin add clued@clued
+```
+
+(`codex plugin remove clued@clued` and `codex plugin marketplace remove
+clued` undo it.) The plugin gives Codex the skills of `skills/` and nothing
+else:
+
+- **No hooks.** The root `plugin.json` sets `extensions.com.openai.hooks` to
+  `[]`, so Codex never loads Claude Code's `hooks/hooks.json` from the plugin
+  (`/hooks` shows 0 for every event). Codex session capture will install its
+  own hooks into `~/.codex/hooks.json`; it is not built yet.
+- **No MCP servers yet.** Codex starts a plugin's MCP servers in the
+  plugin's cache folder (`~/.codex/plugins/cache/clued/clued/<version>`) and
+  tells them nothing about the session (no working directory, no MCP
+  roots), so the plan, story, prime and code tools would act on the
+  plugin's own copy of clued instead of your repository. The plugin will
+  carry the servers once they can work from the plugin folder (story
+  0263-xg5); until then register them in `config.toml` as above, with or
+  without the plugin.
+
+Neither way captures Codex sessions: Codex session capture is planned and
+not built yet; there is no date.
 
 ### Cursor
 

@@ -2,10 +2,10 @@
 id: 0033-tlp
 title: Implement Codex session capture, hooks and setup
 type: impl
-status: pending
+status: in_progress
 priority: "3"
 created: "2026-12-21T16:19:16.974Z"
-updated: "2026-12-21T16:20:53.287Z"
+updated: "2026-12-22T17:20:17.834Z"
 tags:
   - codex
   - capture
@@ -26,13 +26,13 @@ links:
     - ["0032-z7t", "depends"]
 progress:
   "1":
-    status: pending
+    status: complete
   "1.1":
-    status: pending
+    status: complete
   "1.2":
-    status: pending
+    status: complete
   "1.3":
-    status: pending
+    status: complete
   "4":
     status: pending
   "4.1":

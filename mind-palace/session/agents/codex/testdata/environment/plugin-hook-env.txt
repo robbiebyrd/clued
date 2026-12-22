@@ -1,0 +1,13 @@
+# PLUGIN_*/CLAUDE_PLUGIN_*/CODEX_* variables seen by a plugin hook (hooks/hooks.json declared via
+# extensions.com.openai.hooks) in codex exec; the hook script printed argv, cwd and those variables.
+# SessionStart command in hooks.json: ${CLAUDE_PLUGIN_ROOT}/hooks/log.sh SessionStart
+argv: /home/user/.codex/plugins/cache/cluedprobe-market/cluedprobe/0.0.1/hooks/log.sh SessionStart
+cwd: /tmp/scratch/codex-scratch
+PLUGIN_ROOT=/home/user/.codex/plugins/cache/cluedprobe-market/cluedprobe/0.0.1
+CLAUDE_PLUGIN_ROOT=/home/user/.codex/plugins/cache/cluedprobe-market/cluedprobe/0.0.1
+PLUGIN_DATA=/home/user/.codex/plugins/data/agent-plugins/8d75fbe086c53af426ceea45e49e11014eb4e5bbea85eb441cb1a56c74fc3b83
+CLAUDE_PLUGIN_DATA=/home/user/.codex/plugins/data/agent-plugins/8d75fbe086c53af426ceea45e49e11014eb4e5bbea85eb441cb1a56c74fc3b83
+# UserPromptSubmit command in hooks.json: "${PLUGIN_ROOT}/hooks/log.sh" UserPromptSubmit
+argv: /home/user/.codex/plugins/cache/cluedprobe-market/cluedprobe/0.0.1/hooks/log.sh UserPromptSubmit
+cwd: /tmp/scratch/codex-scratch
+(same four variables)

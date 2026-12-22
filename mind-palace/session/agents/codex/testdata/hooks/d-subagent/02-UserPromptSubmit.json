@@ -1,0 +1,10 @@
+{
+  "session_id": "01a29e9a-2fda-7690-8e3c-979d499c38ee",
+  "turn_id": "01a29e9a-3289-7692-b794-14919e7b6c2d",
+  "transcript_path": "/home/user/.codex/sessions/2026/12/22/rollout-2026-12-22T16-33-54-01a29e9a-2fda-7690-8e3c-979d499c38ee.jsonl",
+  "cwd": "/tmp/scratch/codex-scratch",
+  "hook_event_name": "UserPromptSubmit",
+  "model": "gpt-6-luna",
+  "permission_mode": "bypassPermissions",
+  "prompt": "Spawn exactly one subagent (use your spawn-agent tool) and ask it to reply with the number of lines in calc.py. Wait for its result, then reply with that number."
+}

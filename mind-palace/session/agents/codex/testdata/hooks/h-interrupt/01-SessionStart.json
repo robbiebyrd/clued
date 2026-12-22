@@ -1,0 +1,9 @@
+{
+  "session_id": "01a29e9c-6e69-7712-8fa0-48b574c922db",
+  "transcript_path": "/home/user/.codex/sessions/2026/12/22/rollout-2026-12-22T16-36-21-01a29e9c-6e69-7712-8fa0-48b574c922db.jsonl",
+  "cwd": "/tmp/scratch/codex-scratch",
+  "hook_event_name": "SessionStart",
+  "model": "gpt-6-luna",
+  "permission_mode": "bypassPermissions",
+  "source": "startup"
+}

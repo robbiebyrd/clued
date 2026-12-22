@@ -1,0 +1,15 @@
+{
+  "session_id": "01a29e9a-2fda-7690-8e3c-979d499c38ee",
+  "turn_id": "01a29e9a-3289-7692-b794-14919e7b6c2d",
+  "transcript_path": "/home/user/.codex/sessions/2026/12/22/rollout-2026-12-22T16-33-54-01a29e9a-2fda-7690-8e3c-979d499c38ee.jsonl",
+  "cwd": "/tmp/scratch/codex-scratch",
+  "hook_event_name": "PostToolUse",
+  "model": "gpt-6-luna",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "collaborationwait_agent",
+  "tool_input": {
+    "timeout_ms": 3600000
+  },
+  "tool_response": "{\"message\":\"Wait completed.\",\"timed_out\":false}",
+  "tool_use_id": "call_a8734bfca77f475aa8442e2f111f9de2"
+}
