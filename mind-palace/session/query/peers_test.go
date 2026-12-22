@@ -254,3 +254,47 @@ func TestPeersCarryTheirAgent(t *testing.T) {
 		t.Errorf("agents = %v", agents)
 	}
 }
+
+func TestPeersSeeCodexEdits(t *testing.T) {
+	st := memsession.New()
+	seedPeerSession(t, st, account, "cx", peerOrigin, "working", time.Minute)
+	seedPeerSession(t, st, account, "me", peerOrigin, "working", time.Minute)
+	ae := map[string]any{"v": 1, "agent": "codex", "kind": "tool.post",
+		"tool": map[string]any{"name": "apply_patch", "kind": "file", "call_id": "c1", "files": []any{
+			map[string]any{"path": "/p/r/a.go", "op": "edit"},
+			map[string]any{"path": "/p/r/c.go", "op": "delete"},
+			map[string]any{"path": "/p/r/new.go", "op": "move", "from": "/p/r/old.go"},
+			map[string]any{"path": "/p/r/seen.go", "op": "read"},
+		}}}
+	must(t, st.InsertHookEvent(ctx, session.Doc{"session_id": "cx", "account_id": account, "created_at": peerNow.Add(-2 * time.Minute), "agent_event": ae,
+		"enrichments": session.Doc{"edit-diff-stats-v2": session.Doc{"files": []any{
+			map[string]any{"file_path": "/p/r/a.go", "op": "edit", "lines_added": 1},
+			map[string]any{"file_path": "/p/r/c.go", "op": "delete", "lines_removed": 2},
+			map[string]any{"file_path": "/p/r/new.go", "op": "move"},
+		}}}}))
+	svc := &query.Service{Store: st, AccountID: account, Now: func() time.Time { return peerNow }}
+	res, err := svc.Peers(ctx, query.PeersArgs{GitOrigin: peerOrigin, Self: "me"})
+	must(t, err)
+	var got *query.Peer
+	for i := range res.Items {
+		if res.Items[i].SessionID == "cx" {
+			got = &res.Items[i]
+		}
+	}
+	if got == nil {
+		t.Fatalf("codex peer missing: %+v", res.Items)
+	}
+	want := []string{"a.go", "c.go", "new.go"}
+	if len(got.Files) != 3 {
+		t.Fatalf("files = %v, want %v", got.Files, want)
+	}
+	m := map[string]bool{}
+	for _, f := range got.Files {
+		m[f] = true
+	}
+	for _, w := range want {
+		if !m[w] {
+			t.Errorf("files = %v, missing %s", got.Files, w)
+		}
+	}
+}

@@ -73,9 +73,8 @@ type peerGroup struct {
 // thread, in two store calls: the account's sessions of the origin that are
 // working or waiting and were seen within the window (at most twenty), then
 // the newest 500 file events of those sessions and Self. Events older than
-// the window are dropped and only writes and edits count (a file-tracker
-// write or edit, or a measured PostToolUse); reads, globs and listings
-// never do. A subagent is a peer when it edited something; a main thread
+// the window are dropped and only writes, edits, deletes and moves count
+// (a move by its destination path); reads and listings never do. A subagent is a peer when it edited something; a main thread
 // when it edited something or its session is working. No origin returns
 // none without a store call.
 func (s *Service) Peers(ctx context.Context, args PeersArgs) (PeersResult, error) {
@@ -141,7 +140,7 @@ func (s *Service) Peers(ctx context.Context, args PeersArgs) (PeersResult, error
 		if at.After(g.newest) {
 			g.newest = at
 		}
-		if ev.Op != "write" && ev.Op != "edit" {
+		if !editedOp(ev.Op) {
 			continue
 		}
 		p := ev.Path
@@ -219,4 +218,13 @@ func peerPath(p, project string) string {
 func capped(files []string, n int) []string {
 	out := make([]string, 0, min(len(files), n))
 	return append(out, files[:min(len(files), n)]...)
+}
+
+// editedOp reports whether a neutral file operation changes the file.
+func editedOp(op string) bool {
+	switch op {
+	case "write", "edit", "delete", "move":
+		return true
+	}
+	return false
 }

@@ -2,6 +2,7 @@ package query_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -93,4 +94,37 @@ func TestRejectedCallsAreLeftOutUnlessAsked(t *testing.T) {
 func bashAgentEvent(callID, command string) map[string]any {
 	return map[string]any{"v": 1, "agent": "claude-code", "kind": "tool.pre",
 		"tool": map[string]any{"name": "Bash", "kind": "shell", "call_id": callID, "command": command}}
+}
+
+func TestFileHistoryCodexPatchPerFile(t *testing.T) {
+	st := memsession.New()
+	seedSession(t, st, account, "cx", "/p/r", "", t0)
+	ae := map[string]any{"v": 1, "agent": "codex", "kind": "tool.post",
+		"tool": map[string]any{"name": "apply_patch", "kind": "file", "call_id": "c1", "files": []any{
+			map[string]any{"path": "a.go", "op": "edit"}, map[string]any{"path": "b.go", "op": "write"}, map[string]any{"path": "c.go", "op": "delete"}}}}
+	must(t, st.InsertHookEvent(ctx, session.Doc{"session_id": "cx", "account_id": account, "created_at": t0, "agent_event": ae,
+		"enrichments": session.Doc{"edit-diff-stats-v2": session.Doc{"files": []any{
+			map[string]any{"file_path": "a.go", "op": "edit", "lines_added": 2, "lines_removed": 1, "span": "L1-L3"},
+			map[string]any{"file_path": "b.go", "op": "write", "lines_added": 5, "lines_removed": 0, "span": "L1-L5"},
+			map[string]any{"file_path": "c.go", "op": "delete", "lines_added": 0, "lines_removed": 4},
+		}}}}))
+	svc := &query.Service{Store: st, AccountID: account}
+	got, err := svc.FileHistory(ctx, query.FileHistoryArgs{Path: `\.go$`})
+	must(t, err)
+	if len(got) != 1 {
+		t.Fatalf("got %+v", got)
+	}
+	fs := got[0]
+	if fs.LinesAdded != 7 || fs.LinesRemoved != 5 {
+		t.Errorf("lines = +%d -%d, want +7 -5", fs.LinesAdded, fs.LinesRemoved)
+	}
+	if fmt.Sprint(fs.Files) != "[a.go b.go c.go]" {
+		t.Errorf("files = %v", fs.Files)
+	}
+	if fs.Operations["edit"] != 1 || fs.Operations["write"] != 1 || fs.Operations["delete"] != 1 {
+		t.Errorf("operations = %v", fs.Operations)
+	}
+	if fmt.Sprint(fs.Spans) != "[a.go L1-L3 b.go L1-L5]" {
+		t.Errorf("spans = %q", fs.Spans)
+	}
 }

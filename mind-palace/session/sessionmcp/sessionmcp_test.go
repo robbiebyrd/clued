@@ -245,7 +245,7 @@ const toolSchemas = `{
     }
   },
   "file_history": {
-    "description": "Which previous sessions touched a file: for each session (most recent first) the matching files, how often it read, edited or wrote them, the lines its edits added and removed, the spans its edits touched (file and line range), and when it first and last touched them. Built from the file-tracker and edit-diff-stats enrichments. The result is cut to about 4000 tokens (max_tokens): a cut result says \"truncated\": true (a list becomes {\"items\", \"truncated\", \"next\"}), and its next, passed as cursor, continues it.",
+    "description": "Which previous sessions touched a file: for each session (most recent first) the matching files, how often it read, edited or wrote them, the lines its edits added and removed, the spans its edits touched (file and line range), and when it first and last touched them. Built from the file-tracker-v2 and edit-diff-stats-v2 enrichments. The result is cut to about 4000 tokens (max_tokens): a cut result says \"truncated\": true (a list becomes {\"items\", \"truncated\", \"next\"}), and its next, passed as cursor, continues it.",
     "inputSchema": {
       "properties": {
         "cursor": {
