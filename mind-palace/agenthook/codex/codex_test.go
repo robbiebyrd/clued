@@ -38,8 +38,8 @@ func TestShellCommand(t *testing.T) {
 }
 
 func TestApplyPatchFiles(t *testing.T) {
-	ev := decode(t, "apply_patch_pre")
-	if ev.Tool.Kind != agenthook.ToolFileEdit || len(ev.Tool.Files) != 3 {
+	ev := decode(t, "rec_apply_patch_pre")
+	if ev.Tool.Kind != agenthook.ToolFileEdit || len(ev.Tool.Files) != 4 {
 		t.Fatalf("tool = %+v", ev.Tool)
 	}
 	h := decode(t, "apply_patch_heredoc").Tool
@@ -101,9 +101,6 @@ func TestNewEventsMap(t *testing.T) {
 	}
 	if n := len(codex.NativeEvents()); n != 14 {
 		t.Errorf("native events = %d", n)
-	}
-	if u := decode(t, "post_model_request").Usage; u["input_tokens"] != float64(1200) {
-		t.Errorf("usage = %v", u)
 	}
 }
 

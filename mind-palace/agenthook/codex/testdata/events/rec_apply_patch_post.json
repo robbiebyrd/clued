@@ -1,0 +1,84 @@
+{
+  "Agent": "codex",
+  "Variant": "",
+  "Kind": "tool.post",
+  "NativeName": "PostToolUse",
+  "Time": "2026-01-02T03:04:05Z",
+  "Session": {
+    "ID": "01a29e98-132d-7ca3-bbbf-b1104825bf28",
+    "TurnID": "01a29e98-159c-7022-913d-e24e5ffe09da",
+    "CWD": "/tmp/scratch/codex-scratch",
+    "TranscriptPath": "/home/user/.codex/sessions/2026/12/22/rollout-2026-12-22T16-31-36-01a29e98-132d-7ca3-bbbf-b1104825bf28.jsonl",
+    "Model": "gpt-6-luna",
+    "PermissionMode": "bypassPermissions",
+    "Source": "",
+    "Reason": ""
+  },
+  "Subagent": null,
+  "Tool": {
+    "CallID": "exec-73d5922f-e634-4f0f-8d1c-eb647f38027b",
+    "Name": "apply_patch",
+    "Kind": "file.edit",
+    "MCP": null,
+    "Input": {
+      "command": "*** Begin Patch\n*** Update File: calc.py\n@@\n def add(a, b):\n+    \"\"\"Add two numbers.\"\"\"\n     return a + b\n*** Add File: hello.txt\n+hello\n*** Delete File: notes.txt\n*** Update File: README.md\n*** Move to: docs/README.md\n@@\n # Scratch\n*** End Patch"
+    },
+    "Files": [
+      {
+        "Path": "calc.py",
+        "Op": "edit",
+        "From": "",
+        "Old": "",
+        "New": "",
+        "Hunks": [
+          {
+            "Before": [
+              "def add(a, b):"
+            ],
+            "Removed": null,
+            "Added": [
+              "    \"\"\"Add two numbers.\"\"\""
+            ],
+            "After": [
+              "    return a + b"
+            ]
+          }
+        ]
+      },
+      {
+        "Path": "hello.txt",
+        "Op": "write",
+        "From": "",
+        "Old": "",
+        "New": "hello\n",
+        "Hunks": null
+      },
+      {
+        "Path": "notes.txt",
+        "Op": "delete",
+        "From": "",
+        "Old": "",
+        "New": "",
+        "Hunks": null
+      },
+      {
+        "Path": "docs/README.md",
+        "Op": "move",
+        "From": "README.md",
+        "Old": "",
+        "New": "",
+        "Hunks": null
+      }
+    ],
+    "Command": "",
+    "Output": "Exit code: 0\nWall time: 3.4 seconds\nOutput:\nSuccess. Updated the following files:\nA hello.txt\nM calc.py\nM docs/README.md\nD notes.txt\n",
+    "Error": ""
+  },
+  "Prompt": "",
+  "LastMessage": "",
+  "Notification": null,
+  "CompactTrigger": "",
+  "Usage": null,
+  "StopActive": false,
+  "Raw": null
+}

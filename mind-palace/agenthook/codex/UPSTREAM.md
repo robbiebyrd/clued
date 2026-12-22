@@ -24,8 +24,8 @@ Speakeasy, MIT licence (`LICENSE.agenthooks`, verbatim from upstream).
   reaches it as deny. Context-only replies carry no decision key.
 - Added events: `Interrupt` (`agent.interrupt`), `PreModelRequest`
   (`model.request`) and `PostModelRequest` (`model.response`, `Usage` from the
-  payload's `usage` object); their trust labels are `interrupt`,
-  `pre_model_request` and `post_model_request`.
+  payload's `token_usage` object); their trust labels follow the snake_case rule (`interrupt`,
+  `pre_model_request`, `post_model_request`); no recording shows their state keys.
 - `Tool.Command` is the argv rendered by `CommandString` (a shell wrapper
   gives its script); `apply_patch` calls, and shell calls that run
   `apply_patch` (argv `["apply_patch", patch]` or a heredoc), fill
@@ -38,13 +38,26 @@ Speakeasy, MIT licence (`LICENSE.agenthooks`, verbatim from upstream).
   vector of `TestDefinitionHashUpstreamVectors` (`interrupt`). The vectors
   re-hash the identity JSON rather than paste upstream's literal digests.
 
-## Fixtures not recorded
+## Fixtures: recorded and assumed
 
-These payloads are hand-built and carry `"_fixture": "assumed"`; stories
-0208-8fw and 0209-tdt will record real ones: `interrupt`, `pre_model_request`,
-`post_model_request`, `permission_request`, `apply_patch_pre`,
-`apply_patch_heredoc`, `apply_patch_malformed`. The three extra events' labels
-and field names are assumptions.
+`testdata/payloads/rec_*.json` are copies of real payloads recorded from
+codex-cli 0.179.0 (`session/agents/codex/testdata/hooks/<scenario>/NN-<Event>.json`,
+redacted there; stories 0208-8fw, 0209-tdt). Not hand-built, not code:
+`rec_apply_patch_{pre,post}` (c-apply-patch 12, 14), `rec_pre_tool_use{,_mcp,_collab}`
+(b-shell 05, i-env-mcp 05, d-subagent 04), `rec_post_tool_use` (b-shell 06),
+`rec_{pre,post}_model_request` (a-plain 03, 04), `rec_session_start`,
+`rec_user_prompt_submit`, `rec_stop`, `rec_session_end` (a-plain),
+`rec_session_start_{resume,fork,compact}` (f-resume 01, g-fork 01, e-compact 10),
+`rec_{pre,post}_compact` (e-compact 06, 09), `rec_subagent_{start,stop}` (d-subagent 08, 17),
+`rec_interrupt` (h-interrupt 06), `rec_permission_request` (i-env-mcp 06).
+`recorded_test.go` also decodes every recording of every scenario straight
+from `session/agents/codex/testdata/hooks`.
+
+Still assumed (`"_fixture": "assumed"`, kept for cases no recording has): the
+`apply_patch_heredoc` and `apply_patch_malformed` shell/patch edge cases. The
+five upstream payloads and `pre_tool_use` (argv `command`) stay as they are:
+real Codex sends `Bash` with a string `command`, but the argv form is still
+decoded.
 
 ## Original files
 

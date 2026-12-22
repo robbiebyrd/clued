@@ -1,1 +1,0 @@
-{"_fixture":"assumed","session_id":"sess-codex-1","turn_id":"turn-45","cwd":"/work/repo","hook_event_name":"PreToolUse","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Add File: new.txt\n+hello\n*** Update File: a.go\n*** Move to: b.go\n@@ func main\n context\n-old\n+new\n after\n*** Delete File: gone.txt\n*** End Patch"},"tool_use_id":"call_11"}

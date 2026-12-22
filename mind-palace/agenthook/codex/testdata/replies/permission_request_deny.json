@@ -1,5 +1,5 @@
 {
-  "payload": "permission_request",
+  "payload": "rec_permission_request",
   "response": {
     "Permission": 3,
     "Reason": "no",

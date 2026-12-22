@@ -24,3 +24,26 @@ func TestDefinitionHashUpstreamVectors(t *testing.T) {
 		t.Errorf("got %s, want %s", got, want)
 	}
 }
+
+// Codex ignores a matcher on Interrupt and the model-request events (README
+// of session/agents/codex/testdata: matchers are honoured only for nine
+// events), and SessionEnd and Interrupt default to a 1 s timeout, not 600.
+func TestDefinitionHashMatcherAndDefaultsPerEvent(t *testing.T) {
+	h := func(s string) string { x := sha256.Sum256([]byte(s)); return "sha256:" + hex.EncodeToString(x[:]) }
+	for ev, label := range map[string]string{"Interrupt": "interrupt", "PreModelRequest": "pre_model_request", "PostModelRequest": "post_model_request"} {
+		want := h(`{"event_name":"` + label + `","hooks":[{"async":false,"command":"c","timeout":5,"type":"command"}]}`)
+		if got := codex.DefinitionHash(ev, "x", "c", 5); got != want {
+			t.Errorf("%s keeps its matcher: %s", ev, got)
+		}
+	}
+	for ev, label := range map[string]string{"SessionEnd": "session_end", "Interrupt": "interrupt"} {
+		want := h(`{"event_name":"` + label + `","hooks":[{"async":false,"command":"c","timeout":1,"type":"command"}]}`)
+		if got := codex.DefinitionHash(ev, "", "c", 0); got != want {
+			t.Errorf("%s default timeout is not 1: %s", ev, got)
+		}
+	}
+	want := h(`{"event_name":"session_start","hooks":[{"async":false,"command":"c","timeout":600,"type":"command"}],"matcher":"startup"}`)
+	if got := codex.DefinitionHash("SessionStart", "startup", "c", 0); got != want {
+		t.Errorf("SessionStart: %s", got)
+	}
+}

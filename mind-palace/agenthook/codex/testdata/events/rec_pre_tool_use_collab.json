@@ -1,0 +1,40 @@
+{
+  "Agent": "codex",
+  "Variant": "",
+  "Kind": "tool.pre",
+  "NativeName": "PreToolUse",
+  "Time": "2026-01-02T03:04:05Z",
+  "Session": {
+    "ID": "01a29e9a-2fda-7690-8e3c-979d499c38ee",
+    "TurnID": "01a29e9a-3289-7692-b794-14919e7b6c2d",
+    "CWD": "/tmp/scratch/codex-scratch",
+    "TranscriptPath": "/home/user/.codex/sessions/2026/12/22/rollout-2026-12-22T16-33-54-01a29e9a-2fda-7690-8e3c-979d499c38ee.jsonl",
+    "Model": "gpt-6-luna",
+    "PermissionMode": "bypassPermissions",
+    "Source": "",
+    "Reason": ""
+  },
+  "Subagent": null,
+  "Tool": {
+    "CallID": "call_5c5df2a6035145deae75f8d1a1e9d95b",
+    "Name": "collaborationspawn_agent",
+    "Kind": "other",
+    "MCP": null,
+    "Input": {
+      "task_name": "count_lines",
+      "fork_turns": "all",
+      "message": "\u003credacted:encrypted\u003e"
+    },
+    "Files": null,
+    "Command": "",
+    "Output": null,
+    "Error": ""
+  },
+  "Prompt": "",
+  "LastMessage": "",
+  "Notification": null,
+  "CompactTrigger": "",
+  "Usage": null,
+  "StopActive": false,
+  "Raw": null
+}

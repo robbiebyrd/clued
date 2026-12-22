@@ -23,7 +23,10 @@ var eventLabels = map[string]string{
 	"SubagentStart":     "subagent_start",
 	"SubagentStop":      "subagent_stop",
 	"Stop":              "stop",
-	// Not in upstream; the labels are assumed from the naming rule.
+	// Not in upstream. Their labels follow the snake_case rule of the
+	// recorded labels (session_start, user_prompt_submit) and of Codex's
+	// hook_event_key_label; no recording shows a state key for them (the trust
+	// experiments registered SessionStart and UserPromptSubmit only).
 	"Interrupt":        "interrupt",
 	"PreModelRequest":  "pre_model_request",
 	"PostModelRequest": "post_model_request",
@@ -32,6 +35,24 @@ var eventLabels = map[string]string{
 // EventLabel is Codex's snake_case label for a native event name, "" if unknown.
 func EventLabel(event string) string { return eventLabels[event] }
 
+// matcherHonoured are the events whose matcher Codex keeps; on any other
+// event it is ignored and so left out of the hash (observed with codex-cli
+// 0.179.0: session/agents/codex/testdata/README.md, "Hook events").
+var matcherHonoured = map[string]bool{
+	"PreToolUse": true, "PermissionRequest": true, "PostToolUse": true,
+	"PreCompact": true, "PostCompact": true, "SessionStart": true, "SessionEnd": true,
+	"SubagentStart": true, "SubagentStop": true,
+}
+
+// defaultTimeout is the timeout of a handler that sets none: 600 s, but 1 s
+// for SessionEnd and Interrupt (README, "What the hash covers", from source).
+func defaultTimeout(event string) int {
+	if event == "SessionEnd" || event == "Interrupt" {
+		return 1
+	}
+	return 600
+}
+
 // DefinitionHash reimplements Codex's hook definition fingerprint so installs
 // can pre-seed trusted hashes. Codex hashes a normalized identity rather than
 // source text: sha256 over the compact, recursively key-sorted JSON of
@@ -39,12 +60,13 @@ func EventLabel(event string) string { return eventLabels[event] }
 //	{"event_name": <label>, "matcher": <m>?, "hooks": [
 //	  {"async": false, "command": <cmd>, "timeout": <secs>, "type": "command"}]}
 //
-// prefixed "sha256:". The matcher is included only when present and never for
-// UserPromptSubmit/Stop (Codex forces it absent there); an absent timeout
-// defaults to 600.
+// prefixed "sha256:". The matcher is included only when present and only for
+// the events that honour one (matcherHonoured); an absent timeout defaults per
+// defaultTimeout. The inputs match the recorded findings: event label,
+// matcher, command as written, timeout, async=false.
 func DefinitionHash(event, matcher, command string, timeoutSeconds int) string {
 	if timeoutSeconds <= 0 {
-		timeoutSeconds = 600
+		timeoutSeconds = defaultTimeout(event)
 	}
 	identity := map[string]any{
 		"event_name": EventLabel(event),
@@ -55,7 +77,7 @@ func DefinitionHash(event, matcher, command string, timeoutSeconds int) string {
 			"async":   false,
 		}},
 	}
-	if matcher != "" && event != "UserPromptSubmit" && event != "Stop" {
+	if matcher != "" && matcherHonoured[event] {
 		identity["matcher"] = matcher
 	}
 	// encoding/json sorts map keys; serde_json does not HTML-escape, so

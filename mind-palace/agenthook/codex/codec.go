@@ -147,7 +147,7 @@ type in struct {
 	Trigger              string          `json:"trigger"`
 	AgentID              string          `json:"agent_id"`
 	AgentType            string          `json:"agent_type"`
-	Usage                json.RawMessage `json:"usage"`
+	TokenUsage           json.RawMessage `json:"token_usage"`
 }
 
 // Decode parses one Codex hook payload. It never panics: malformed JSON is an
@@ -187,7 +187,7 @@ func (adapter) Decode(payload []byte, now time.Time) (*agenthook.Event, error) {
 		ev.CompactTrigger = p.Trigger
 	case agenthook.KindModelResponse:
 		var u map[string]any
-		if json.Unmarshal(p.Usage, &u) == nil {
+		if json.Unmarshal(p.TokenUsage, &u) == nil {
 			ev.Usage = u
 		}
 	}
