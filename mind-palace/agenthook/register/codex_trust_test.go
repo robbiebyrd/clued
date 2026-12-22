@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/BurntSushi/toml"
-	"github.com/robbiebyrd/clued/mind-palace/agenthook/codex"
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/register"
 )
 
@@ -85,11 +84,12 @@ func TestTrustHashesMatchVectors(t *testing.T) {
 	if got := tt[o.HooksFile+":stop:0:0"]; got != want {
 		t.Errorf("stop hash = %s, want %s", got, want)
 	}
-	sum = sha256.Sum256([]byte(`{"event_name":"session_start","hooks":[{"additionalContextLimit":2500,"async":false,"command":` + jsonStr(cmd) + `,"timeout":10,"type":"command"}]}`))
+	sum = sha256.Sum256([]byte(`{"event_name":"session_start","hooks":[{"async":false,"command":` + jsonStr(cmd) + `,"timeout":10,"type":"command"}]}`))
 	if got, want := tt[o.HooksFile+":session_start:0:0"], "sha256:"+hex.EncodeToString(sum[:]); got != want {
 		t.Errorf("session_start hash = %s, want %s", got, want)
 	}
-	if got, want := tt[o.HooksFile+":session_end:0:0"], codex.DefinitionHash("SessionEnd", "", cmd, 1); got != want {
+	sum = sha256.Sum256([]byte(`{"event_name":"session_end","hooks":[{"async":false,"command":` + jsonStr(cmd) + `,"timeout":3,"type":"command"}]}`))
+	if got, want := tt[o.HooksFile+":session_end:0:0"], "sha256:"+hex.EncodeToString(sum[:]); got != want {
 		t.Errorf("session_end hash = %s, want %s", got, want)
 	}
 }

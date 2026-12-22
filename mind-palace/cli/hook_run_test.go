@@ -173,7 +173,11 @@ func worstSyncDeadline(reg *agenthook.Registry, agent string) (time.Duration, st
 
 // Codex kills a hook past its entry timeout (a fixed 10 s), so what a Codex
 // event runs synchronously must fit it; a listener added later that pushes
-// an event over fails here, not in a user's session.
+// an event over fails here, not in a user's session. The sum covers the
+// listeners only: what the entry timeout leaves over it (3 s for SessionStart,
+// whose status review and prime take 7 s) must also hold the launcher, the
+// shim, the binary's start, decoding and the detach of the background run,
+// so keep that margin when adding a listener rather than filling it.
 func TestCodexSyncDeadlinesFitTheEntryTimeout(t *testing.T) {
 	worst, at := worstSyncDeadline(New().hookRegistry(), "codex")
 	if worst > codex.EntryTimeout {

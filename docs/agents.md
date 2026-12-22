@@ -119,9 +119,13 @@ else:
 `hooks/register-hooks --codex` (it runs `mind-palace hook install --agent
 codex`) writes one entry per event clued listens to (14) into
 `~/.codex/hooks.json` (`$CODEX_HOME`), each running the launcher's
-`hook run --agent codex` with a 10 s timeout (1 s on `SessionEnd` and
-`Interrupt`), after your own entries, which stay
-as they are. The same listeners as in Claude Code answer: the write guard (it
+`hook run --agent codex` with a 10 s timeout (3 s on `SessionEnd` and
+`Interrupt`, the most Codex allows them), after your own entries. Their
+content is kept, but the file is rewritten with its formatting normalised
+(two-space indent, top-level keys and event names sorted). Every entry runs
+the launcher `~/.claude/plugins/data/clued/bin/clued-hook`, which reads the
+plugin root from `plugin-root` next to it; every Claude Code session start
+rewrites that file, so a plugin update needs no Codex change. The same listeners as in Claude Code answer: the write guard (it
 checks Codex's `apply_patch` hunks too), the peer and stop guards, the status
 review, the prime report and the capture of the session.
 
@@ -130,8 +134,14 @@ review, the prime report and the capture of the session.
   entry into `~/.codex/config.toml` (every other byte stays). The command prints
   `notTrusted`, the number of entries not `ok` afterwards (`0` is fine); an
   entry you edited gets no trust row, so Codex asks for its review in `/hooks`.
+  The hash is clued's reimplementation of Codex's: `hook check` compares the
+  table with that same hash, so it catches a missing, stale or edited row but
+  cannot see a Codex that hashes differently (Codex then skips the entry
+  silently). The proof is `/hooks` in Codex listing every clued entry as
+  Active with no review asked for; check it once after installing.
 - **Check.** `mind-palace hook check --agent codex` reports each event as `ok`,
-  `missing`, `outdated`, `untrusted`, `modified` or `foreign` with the next step;
+  `missing`, `outdated`, `unreachable` (the launcher's `plugin-root` names no
+  clued plugin any more), `untrusted`, `modified` or `foreign` with the next step;
   it exits 0 whatever the states are. `hooks/check-setup` runs it at a Claude
   Code session start when `codex` is installed and prints the entries that are
   not `ok`, and the prime report's `CLUED` section ends with a `codex hooks:`

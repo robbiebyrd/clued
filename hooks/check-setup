@@ -153,10 +153,13 @@ if [[ -z "$SERVER_URL" && -f "$SETTINGS_FILE" && -f "$CLUED_CA" && "${CLUED_OTLP
 fi
 
 # Codex hooks: when clued installed hooks into Codex (register-hooks --codex
-# left its record) and codex is here, report every entry that is not ok.
-CODEX_RECORD="${CLAUDE_PLUGIN_DATA:-${HOME}/.claude/plugins/data/clued}/codex-hooks.json"
+# left its record) and codex is here, report every entry that is not ok. The
+# record and the launcher Codex runs live in clued's own data folder, never
+# under $CLAUDE_PLUGIN_DATA (a folder per plugin id in a hook process).
+CODEX_DIR="${HOME}/.claude/plugins/data/clued"
+CODEX_RECORD="${CODEX_DIR}/codex-hooks.json"
 if (( have_binary )) && [[ -f "$CODEX_RECORD" ]] && command -v codex &>/dev/null && command -v jq &>/dev/null \
-  && codex_out=$("$CLUED" hook check --agent codex --record-file "$CODEX_RECORD" 2>/dev/null); then
+  && codex_out=$("$CLUED" hook check --agent codex --record-file "$CODEX_RECORD" --launcher "${CODEX_DIR}/bin/clued-hook" 2>/dev/null); then
   while IFS= read -r line; do
     [[ -n "$line" ]] && problems+=("clued: Codex hooks: $line")
   done < <(jq -r '.result.entries[]? | select(.state != "ok") | "\(.event) \(.state) (\(.reason); \(.next))"' <<<"$codex_out" 2>/dev/null)

@@ -4,8 +4,11 @@ package codex
 
 import "github.com/robbiebyrd/clued/mind-palace/agenthook"
 
-// ContextLimit is the characters of added context Codex accepts from one
-// hook. unverified; see plan 0037-krm 2.2 Step 1
+// ContextLimit is the characters of added context clued sends Codex from one
+// hook, the same cut as Claude Code's. Still unverified for Codex (plan
+// 0037-krm 2.2 Step 1): Codex caps a hook's additionalContext by the entry's
+// additionalContextLimit, 2500 tokens by default (design 0030), which is
+// about this many characters; clued writes no such key.
 const ContextLimit = 10000
 
 // capabilities is what Codex honours per event kind. Codex has no ask, so
@@ -20,10 +23,3 @@ var capabilities = agenthook.Capabilities{
 	agenthook.KindSubagentStop:      agenthook.CapContinueAgent | agenthook.CapSystemMessage,
 	agenthook.KindSessionStart:      agenthook.CapAddContext,
 }
-
-// HookContextLimitTokens is what clued writes as a hook's additionalContextLimit.
-// Codex's key counts tokens (default 2500; design 0030, recorded findings),
-// while ContextLimit counts characters: 2500 tokens is about 10000 characters,
-// so this value matches the character cut. Whether Codex reads the key in
-// tokens is from the design, not observed (see the 5.4 report).
-const HookContextLimitTokens = 2500

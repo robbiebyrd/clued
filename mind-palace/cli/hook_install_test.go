@@ -60,6 +60,21 @@ func eventVariants(agent string, k agenthook.Kind, reg *agenthook.Registry) []*a
 func codexArgs(t *testing.T, verb string) []string {
 	t.Helper()
 	d := t.TempDir()
+	// The layout hooks/register-hooks writes: the launcher, and plugin-root
+	// next to its bin folder naming a plugin root that holds scripts/clued.
+	root := filepath.Join(d, "plugin")
+	for path, body := range map[string]string{
+		filepath.Join(d, "bin", "clued-hook"):   "#!/bin/sh\n",
+		filepath.Join(d, "plugin-root"):         root + "\n",
+		filepath.Join(root, "scripts", "clued"): "#!/bin/sh\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return []string{"hook", verb, "--agent", "codex",
 		"--hooks-file", filepath.Join(d, "codex", "hooks.json"),
 		"--config-toml", filepath.Join(d, "codex", "config.toml"),

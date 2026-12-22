@@ -28,12 +28,80 @@ func codexReg(t *testing.T) *agenthook.Registry {
 func codexOpts(t *testing.T) register.CodexOptions {
 	t.Helper()
 	home := t.TempDir()
-	return register.CodexOptions{
+	o := register.CodexOptions{
 		HooksFile:  filepath.Join(home, "codex", "hooks.json"),
 		ConfigToml: filepath.Join(home, "codex", "config.toml"),
 		RecordFile: filepath.Join(home, "clued", "codex-hooks.json"),
 		Launcher:   filepath.Join(home, "clued", "bin", "clued-hook"),
 	}
+	fakeLauncher(t, o.Launcher, filepath.Join(home, "plugin"))
+	return o
+}
+
+// fakeLauncher writes a launcher and its plugin-root naming root, a folder
+// holding scripts/clued, the layout hooks/register-hooks writes.
+func fakeLauncher(t *testing.T, launcher, root string) {
+	t.Helper()
+	for path, body := range map[string]string{
+		launcher: "#!/bin/sh\n",
+		filepath.Join(filepath.Dir(filepath.Dir(launcher)), "plugin-root"): root + "\n",
+		filepath.Join(root, "scripts", "clued"):                            "#!/bin/sh\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// An entry whose launcher cannot reach clued (no launcher, or a plugin-root
+// naming a folder that is gone, as after a plugin update the launcher was
+// not refreshed for) is unreachable, not ok: Codex would run it as a silent
+// no-op (review I-1).
+func TestCodexCheckReportsAnUnreachableLauncher(t *testing.T) {
+	o := codexOpts(t)
+	if err := register.CodexInstall(codexReg(t), o); err != nil {
+		t.Fatal(err)
+	}
+	if m := stateCounts(t, o); m[register.CheckOK] != 14 {
+		t.Fatalf("states = %v", m)
+	}
+	pr := filepath.Join(filepath.Dir(filepath.Dir(o.Launcher)), "plugin-root")
+	for name, breakIt := range map[string]func(){
+		"plugin root gone":    func() { os.WriteFile(pr, []byte("/nonexistent/clued/1.2.39\n"), 0o644) },
+		"no scripts/clued":    func() { os.WriteFile(pr, []byte(t.TempDir()+"\n"), 0o644) },
+		"no plugin-root file": func() { os.Remove(pr) },
+		"no launcher":         func() { os.Remove(o.Launcher) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			fakeLauncher(t, o.Launcher, filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(o.Launcher))), "plugin"))
+			breakIt()
+			res, err := register.CodexCheck(codexReg(t), o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range res {
+				if r.State != register.CheckUnreachable || !strings.Contains(r.Next, "register-hooks --codex") {
+					t.Errorf("%s: %+v", r.Event, r)
+				}
+			}
+		})
+	}
+}
+
+func stateCounts(t *testing.T, o register.CodexOptions) map[register.CheckState]int {
+	t.Helper()
+	res, err := register.CodexCheck(codexReg(t), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := map[register.CheckState]int{}
+	for _, r := range res {
+		m[r.State]++
+	}
+	return m
 }
 
 func readFile(t *testing.T, p string) string {
@@ -86,13 +154,13 @@ func TestCodexInstallWritesOneGroupPerEvent(t *testing.T) {
 		}
 		wantT := register.CodexEntryTimeout
 		if ev == "SessionEnd" || ev == "Interrupt" {
-			wantT = 1
+			wantT = 3 // the top of Codex's 1..3 s clamp for these events
 		}
 		if h.Timeout != wantT {
 			t.Errorf("%s timeout = %d, want %d", ev, h.Timeout, wantT)
 		}
-		if (ev == "SessionStart") != (h.AdditionalContextLimit == codex.HookContextLimitTokens) {
-			t.Errorf("%s additionalContextLimit = %d", ev, h.AdditionalContextLimit)
+		if h.AdditionalContextLimit != 0 {
+			t.Errorf("%s additionalContextLimit = %d, want none (Codex's default)", ev, h.AdditionalContextLimit)
 		}
 	}
 	if fi, err := os.Stat(o.RecordFile); err != nil || fi.Mode().Perm() != 0o600 {
@@ -363,17 +431,19 @@ func cluedGroups(t *testing.T, o register.CodexOptions, ev string) int {
 	return n
 }
 
-func TestCodexSessionStartHashCoversTheContextLimit(t *testing.T) {
+// No entry carries additionalContextLimit (review I-3): 2500 tokens is
+// Codex's default, so writing it changes nothing but adds a hash input no
+// recording has observed. The recorded hash is the plain definition hash.
+func TestCodexEntriesCarryNoContextLimit(t *testing.T) {
 	o := codexOpts(t)
 	if err := register.CodexInstall(codexReg(t), o); err != nil {
 		t.Fatal(err)
 	}
-	d := parseCodex(t, o.HooksFile)
-	h := d.Hooks["SessionStart"][0].Hooks[0]
-	if h.AdditionalContextLimit != codex.HookContextLimitTokens {
-		t.Errorf("limit = %d", h.AdditionalContextLimit)
+	if strings.Contains(readFile(t, o.HooksFile), "additionalContextLimit") {
+		t.Errorf("hooks.json carries additionalContextLimit:\n%s", readFile(t, o.HooksFile))
 	}
-	want := codex.DefinitionHashLimit("SessionStart", "", h.Command, h.Timeout, h.AdditionalContextLimit)
+	h := parseCodex(t, o.HooksFile).Hooks["SessionStart"][0].Hooks[0]
+	want := codex.DefinitionHash("SessionStart", "", h.Command, h.Timeout)
 	for _, e := range recordOf(t, o).Entries {
 		if e.Event == "SessionStart" && e.Hash != want {
 			t.Errorf("recorded hash %s, want %s", e.Hash, want)
@@ -456,5 +526,23 @@ func TestCodexTimeoutEditIsModifiedAndKept(t *testing.T) {
 	}
 	if readFile(t, o.HooksFile) != edited {
 		t.Error("install overwrote an edited entry")
+	}
+}
+
+// A dangling symlink is refused, not replaced by a regular file: the rule is
+// "a symlink is written through", and a link with no target cannot be
+// (review M-9).
+func TestWriteFileSafelyRefusesADanglingSymlink(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "hooks.json")
+	if err := os.Symlink(filepath.Join(dir, "missing", "hooks.json"), p); err != nil {
+		t.Fatal(err)
+	}
+	err := register.WriteFileSafely(p, []byte("x"))
+	if err == nil || !strings.Contains(err.Error(), "dangling symlink") || !strings.Contains(err.Error(), p) {
+		t.Fatalf("err = %v", err)
+	}
+	if fi, err := os.Lstat(p); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the link was replaced: %v %v", fi, err)
 	}
 }

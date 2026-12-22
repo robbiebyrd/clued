@@ -119,7 +119,16 @@ entries alone:
   launcher reads `plugin-root`, exports `CLAUDE_PLUGIN_DATA` and
   `CLAUDE_PLUGIN_ROOT`, and execs `<root>/hooks/<name>` for `event-relay`,
   `session-start` and `check-setup`, else `<root>/scripts/clued <args>`;
-  it exits 0 when the root is gone.
+  it exits 0 when the root is gone. When `CLAUDE_PLUGIN_DATA` names another
+  folder (Claude Code sets it, per plugin id, for hook processes), the same
+  launcher and `plugin-root` are also written in clued's own data folder
+  `$HOME/.claude/plugins/data/clued`, which Codex's entries run, so every
+  session start refreshes them.
+- `--codex`: runs `hook install --agent codex` with the launcher and record
+  of clued's own data folder (`$HOME/.claude/plugins/data/clued/bin/clued-hook`,
+  `…/codex-hooks.json`), whatever `CLAUDE_PLUGIN_DATA` is, and reads its
+  result with `jq` (with `sed` when `jq` is missing, where a path holding a
+  quote or a backslash comes out escaped).
 - No flag: a mirror written through the launcher is refreshed; any other
   clued entry (an older clued's mirror with absolute paths) is removed, and
   an empty `hooks` key is dropped.
@@ -427,15 +436,23 @@ rewrites the checked-in file and a test fails when it is stale.
 **`hook install|check|uninstall --agent codex [--hooks-file f] [--config-toml f]
 [--record-file f] [--launcher f]`** manage clued's entries in Codex's
 `hooks.json` (`$CODEX_HOME` or `~/.codex`; `register-hooks --codex` runs
-`install` with the launcher and `<data dir>/codex-hooks.json`, and
-`hooks/uninstall` runs `uninstall` when that record exists). Output is the
+`install` with the launcher and the record of clued's own data folder,
+`~/.claude/plugins/data/clued/bin/clued-hook` and
+`~/.claude/plugins/data/clued/codex-hooks.json`, never under
+`$CLAUDE_PLUGIN_DATA`; `hooks/check-setup` runs `check` and
+`hooks/uninstall` runs `uninstall` with them when that record exists). The
+defaults of `--record-file` and `--launcher` are the same files next to the
+config file. Output is the
 envelope of section 1.1; any other `--agent` is a `bad_request` (exit 2).
 
 - `install` writes, for each of the 14 Codex events some listener selects, one
   group of one handler after the user's own groups:
   `{"hooks":[{"type":"command","command":"<quoted launcher> hook run --agent codex","timeout":10}]}`
-  (no matcher; `timeout` 1 on `SessionEnd` and `Interrupt`, whose Codex default
-  is 1 s; `SessionStart` also carries `"additionalContextLimit": 2500`, Codex's token unit, about the 10000 characters the reply is cut to; the hash covers it). The
+  (no matcher; `timeout` 3 on `SessionEnd` and `Interrupt`, the top of the 1..3 s
+  Codex clamps them to, which leaves the launcher, the shim and the detach of
+  the background run the most time; no other key, so no `additionalContextLimit`:
+  Codex's default of 2500 tokens applies, and the hash covers only the event,
+  the command, the timeout and `async`). The
   launcher is `<config dir>/bin/clued-hook`, quoted by `register.Quote`, and the
   plugin root is not in the command, so a plugin update changes no command. A
   group clued wrote before is found by its command (wherever it stands now) and
@@ -445,7 +462,7 @@ envelope of section 1.1; any other `--agent` is a `bad_request` (exit 2).
   hooks file is refused (`hook uninstall` first). The record is written before
   `hooks.json`. The file is
   written through a temp file and a rename in its directory (mode kept, a
-  symlink written through); the record (0600) lists per entry `event`,
+  symlink written through, a dangling symlink refused with an error); the record (0600) lists per entry `event`,
   `group`, `handler`, `hash` (Codex's definition hash), `key` (the
   `[hooks.state."<hooks.json>:<event>:<group>:<handler>"]` key) and `command`.
   It then writes Codex's trust table into `config.toml` (`$CODEX_HOME` or
@@ -461,18 +478,30 @@ envelope of section 1.1; any other `--agent` is a `bad_request` (exit 2).
   Prints
   `{"ok":true,"result":{"hooksFile":"…","entries":14,"notTrusted":0}}`:
   `notTrusted` is how many entries a `check` run right after the write reports
-  in any state but `ok` (an entry the user edited, or one whose trust row Codex
-  wants reviewed), so `0` means every entry is installed and trusted.
+  in any state but `ok` (an entry the user edited, or one whose trust row is
+  missing or stale), so `0` means every entry is installed and has the trust row
+  clued computes for it.
 - `check` prints `{"ok":true,"result":{"entries":[{"event","state","reason","next"}]}}`
   and exits 0 whatever the states: `ok`, `missing`, `outdated` (the launcher or
-  the definition changed), `untrusted` (a current entry whose row is missing from
+  the definition changed), `unreachable` (a current entry whose launcher is
+  missing, or whose `plugin-root` next to it names no folder holding
+  `scripts/clued`, so Codex would run it as a silent no-op; next step a Claude
+  Code session start, which rewrites `plugin-root`, or `register-hooks --codex`),
+  `untrusted` (a current entry whose row is missing from
   `config.toml`'s trust table, next step `register-hooks --codex`, or whose
-  `trusted_hash` differs, next step `/hooks` in Codex; also when the file does
-  not parse), `modified` (a recorded entry was edited), `foreign` (a group that runs
+  `trusted_hash` is not the hash clued computes for it, next step `/hooks` in
+  Codex; also when the file does not parse), `modified` (a recorded entry was edited), `foreign` (a group that runs
   clued's launcher but is not in the record: one clued did not write, or one
   clued wrote whose command or fields were edited so it is no longer found by
   its recorded position; one `foreign` result per such command, next step
   "remove it, or `register-hooks --codex`").
+  `check` compares the trust table with the hash clued computes itself
+  (`codex.DefinitionHash`, a reimplementation of Codex's): it catches a row
+  that is missing, stale or edited, and an entry that drifted, but not a Codex
+  that hashes the entry differently, which would skip the entry silently while
+  `check` says `ok`. The only proof that Codex accepts the rows is the entries
+  listed Active in Codex's `/hooks` with no review asked for (story 0250-xbu's
+  manual check).
 - The prime report's `CLUED` section (`context prime` and the `prime` listener) adds a
   last line `codex hooks: <state> (<next step>)` when the record exists: `ok`, or
   the first entry state that is not (`prime_context` over MCP omits it).

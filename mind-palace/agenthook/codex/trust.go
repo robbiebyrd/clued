@@ -64,14 +64,11 @@ func defaultTimeout(event string) int {
 // the events that honour one (matcherHonoured); an absent timeout defaults per
 // defaultTimeout. The inputs match the recorded findings: event label,
 // matcher, command as written, timeout, async=false.
+//
+// A handler that sets other keys Codex hashes (statusMessage,
+// additionalContextLimit, …; README "What the hash covers") has another
+// hash; clued writes none of them.
 func DefinitionHash(event, matcher, command string, timeoutSeconds int) string {
-	return DefinitionHashLimit(event, matcher, command, timeoutSeconds, 0)
-}
-
-// DefinitionHashLimit is DefinitionHash for a handler that sets
-// additionalContextLimit (tokens; the hash covers it when set, README "What
-// the hash covers"); 0 leaves it out.
-func DefinitionHashLimit(event, matcher, command string, timeoutSeconds, contextLimit int) string {
 	if timeoutSeconds <= 0 {
 		timeoutSeconds = defaultTimeout(event)
 	}
@@ -83,9 +80,6 @@ func DefinitionHashLimit(event, matcher, command string, timeoutSeconds, context
 			"timeout": timeoutSeconds,
 			"async":   false,
 		}},
-	}
-	if contextLimit > 0 {
-		identity["hooks"].([]any)[0].(map[string]any)["additionalContextLimit"] = contextLimit
 	}
 	if matcher != "" && matcherHonoured[event] {
 		identity["matcher"] = matcher

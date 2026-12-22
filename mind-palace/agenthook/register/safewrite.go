@@ -9,8 +9,9 @@ import (
 // WriteFileSafely replaces path with data: the file keeps its mode (0644 for
 // a new file), a symlink is written through to its target (so a dotfiles
 // link stays a link), and the data goes to a temporary file in the target's
-// directory that is synced and renamed over it. On any error the original is
-// untouched, no temporary file is left, and the error names the file.
+// directory that is synced and renamed over it; a dangling symlink is
+// refused. On any error the original is untouched, no temporary file is
+// left, and the error names the file.
 func WriteFileSafely(path string, data []byte) error {
 	return writeFileMode(path, data, 0o644)
 }
@@ -20,6 +21,10 @@ func writeFileMode(path string, data []byte, newMode os.FileMode) error {
 	target := path
 	if p, err := filepath.EvalSymlinks(path); err == nil {
 		target = p
+	} else if fi, lerr := os.Lstat(path); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+		// A link whose target cannot be reached cannot be written through,
+		// and replacing it with a file would break the user's link.
+		return fmt.Errorf("write %s: a dangling symlink (%v); point it at a file or remove it", path, err)
 	}
 	mode := newMode
 	if fi, err := os.Stat(target); err == nil {

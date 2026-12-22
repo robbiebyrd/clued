@@ -48,7 +48,12 @@ const (
 	CheckMissing CheckState = "missing"
 	// CheckOutdated: the entry is clued's but differs from what an install writes now.
 	CheckOutdated CheckState = "outdated"
-	// CheckUntrusted: the entry is current but Codex has no trusted hash for it.
+	// CheckUnreachable: the entry is current but the launcher it runs cannot
+	// reach clued (no launcher, or its plugin-root names no plugin root), so
+	// Codex would run it as a silent no-op.
+	CheckUnreachable CheckState = "unreachable"
+	// CheckUntrusted: the entry is current but config.toml's trust table does
+	// not hold the hash clued computes for it.
 	CheckUntrusted CheckState = "untrusted"
 	// CheckModified: an entry clued wrote was edited since.
 	CheckModified CheckState = "modified"
@@ -83,14 +88,14 @@ func (o CodexOptions) Resolve() (CodexOptions, error) {
 		}
 	}
 	if o.RecordFile == "" || o.Launcher == "" {
-		data := os.Getenv("CLAUDE_PLUGIN_DATA")
-		if data == "" {
-			h, err := os.UserHomeDir()
-			if err != nil {
-				return o, fmt.Errorf("codex hooks: no home directory: %w", err)
-			}
-			data = filepath.Join(h, ".claude", "plugins", "data", "clued")
+		// Always clued's own data folder, never $CLAUDE_PLUGIN_DATA: Claude
+		// Code sets that to a folder per plugin id for hook processes only, so
+		// the Codex launcher would move with whoever ran the install.
+		h, err := os.UserHomeDir()
+		if err != nil {
+			return o, fmt.Errorf("codex hooks: no home directory: %w", err)
 		}
+		data := filepath.Join(h, ".claude", "plugins", "data", "clued")
 		if o.RecordFile == "" {
 			o.RecordFile = filepath.Join(data, "codex-hooks.json")
 		}
@@ -111,11 +116,14 @@ func (o CodexOptions) Resolve() (CodexOptions, error) {
 // that itself), so a plugin update changes no command and loses no trust.
 func codexCommand(launcher string) string { return Quote(launcher) + codexRunArgs }
 
-// codexTimeout is the timeout of an event's entry. SessionEnd and Interrupt
-// default to 1 s in Codex (clamped to 1..3 s); an explicit 1 keeps them there.
+// codexTimeout is the timeout of an event's entry. Codex clamps SessionEnd
+// and Interrupt to 1..3 s (default 1); 3, the top of the clamp, leaves the
+// launcher, the shim, the binary's start and the detach of the background
+// run the most time, and is written explicitly so the hash does not rest on
+// how Codex fills a default.
 func codexTimeout(event string) int {
 	if event == "SessionEnd" || event == "Interrupt" {
-		return 1
+		return 3
 	}
 	return CodexEntryTimeout
 }
@@ -134,11 +142,14 @@ func codexEvents(reg *agenthook.Registry) []string {
 	return out
 }
 
+// codexHandler is the handler of an entry. It sets no
+// additionalContextLimit: Codex's default (2500 tokens, design 0030) is what
+// clued would write, and a key written adds a trust-hash input no recording
+// has observed.
 type codexHandler struct {
-	Type                   string `json:"type"`
-	Command                string `json:"command"`
-	Timeout                int    `json:"timeout,omitempty"`
-	AdditionalContextLimit int    `json:"additionalContextLimit,omitempty"`
+	Type    string `json:"type"`
+	Command string `json:"command"`
+	Timeout int    `json:"timeout,omitempty"`
 }
 
 type codexGroup struct {
@@ -148,15 +159,11 @@ type codexGroup struct {
 // codexHash is Codex's hash of the entry codexGroupFor writes.
 func codexHash(event, command string) string {
 	h := codexGroupFor(event, command).Hooks[0]
-	return codex.DefinitionHashLimit(event, "", command, h.Timeout, h.AdditionalContextLimit)
+	return codex.DefinitionHash(event, "", command, h.Timeout)
 }
 
 func codexGroupFor(event, command string) codexGroup {
-	h := codexHandler{Type: "command", Command: command, Timeout: codexTimeout(event)}
-	if event == "SessionStart" {
-		h.AdditionalContextLimit = codex.HookContextLimitTokens
-	}
-	return codexGroup{Hooks: []codexHandler{h}}
+	return codexGroup{Hooks: []codexHandler{{Type: "command", Command: command, Timeout: codexTimeout(event)}}}
 }
 
 // recordEntry is one entry clued wrote.
@@ -451,9 +458,33 @@ func removeGroup(groups []json.RawMessage, r recordEntry) []json.RawMessage {
 	return groups
 }
 
+// launcherProblem says why the launcher cannot reach clued, "" when it can:
+// it must exist, and the plugin-root file next to its bin folder must name a
+// folder holding scripts/clued (the layout hooks/register-hooks writes).
+func launcherProblem(launcher string) string {
+	if fi, err := os.Stat(launcher); err != nil || fi.IsDir() {
+		return "the launcher " + launcher + " is missing"
+	}
+	pr := filepath.Join(filepath.Dir(filepath.Dir(launcher)), "plugin-root")
+	b, err := os.ReadFile(pr)
+	if err != nil {
+		return "the launcher's " + pr + " is missing"
+	}
+	root := strings.TrimSpace(string(b))
+	if fi, err := os.Stat(filepath.Join(root, "scripts", "clued")); root == "" || err != nil || fi.IsDir() {
+		return "the launcher's plugin-root names " + root + ", which holds no clued plugin (an update removed it?)"
+	}
+	return ""
+}
+
 // CodexCheck reports the state of each entry: one result per event clued
-// installs, then one per foreign entry. An entry that is current is `ok` when
-// config.toml's trust table holds its hash, else `untrusted`.
+// installs, then one per foreign entry. An entry that is current is
+// `unreachable` when its launcher cannot reach clued, else `ok` when
+// config.toml's trust table holds the hash clued computes for it, else
+// `untrusted`. That hash is clued's own (codex.DefinitionHash), so the check
+// catches a missing, stale or edited trust row, not a Codex that hashes the
+// entry differently: only Codex's /hooks listing the entry Active without a
+// review shows that.
 func CodexCheck(reg *agenthook.Registry, opts CodexOptions) ([]CheckResult, error) {
 	o, err := opts.Resolve()
 	if err != nil {
@@ -470,6 +501,7 @@ func CodexCheck(reg *agenthook.Registry, opts CodexOptions) ([]CheckResult, erro
 	install := "run `mind-palace hook install --agent codex`"
 	trusted, terr := readTrust(o.ConfigToml)
 	command := codexCommand(o.Launcher)
+	unreachable := launcherProblem(o.Launcher)
 	var out []CheckResult
 	owned := map[string]bool{} // event:group of recorded entries
 	if rec.HooksFile != "" && rec.HooksFile != o.HooksFile {
@@ -501,12 +533,14 @@ func CodexCheck(reg *agenthook.Registry, opts CodexOptions) ([]CheckResult, erro
 		}
 		key := stateKey(o.HooksFile, ev, idx, 0)
 		switch got, has := trusted[key]; {
+		case unreachable != "":
+			out = append(out, CheckResult{ev, CheckUnreachable, unreachable + ", so Codex runs the entry as a no-op", "start a Claude Code session (it rewrites plugin-root), or run `register-hooks --codex`"})
 		case terr != nil:
 			out = append(out, CheckResult{ev, CheckUntrusted, "Codex's config.toml does not parse, so trust cannot be read", "fix " + o.ConfigToml + ", then run `register-hooks --codex`"})
 		case !has:
 			out = append(out, CheckResult{ev, CheckUntrusted, "no trust row for the entry's position " + key, "run `register-hooks --codex`"})
 		case got != codexHash(ev, command):
-			out = append(out, CheckResult{ev, CheckUntrusted, "the trusted hash is not the entry's: Codex wants it reviewed", "review it in Codex with `/hooks`"})
+			out = append(out, CheckResult{ev, CheckUntrusted, "the trust row's hash is not the one clued computes for the entry", "review it in Codex with `/hooks`"})
 		default:
 			out = append(out, CheckResult{ev, CheckOK, "installed and trusted", ""})
 		}

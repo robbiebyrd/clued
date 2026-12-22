@@ -52,10 +52,12 @@ func (a *App) hookInstallCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "install --agent codex",
 		Short: "Install clued's hooks into Codex's hooks.json",
-		Long: `Writes one entry per event into Codex's hooks.json (after the user's own
-entries, which stay untouched), each running the launcher's 'hook run --agent
-codex', records what it wrote in <config dir>/codex-hooks.json and writes Codex's
-trust table (config.toml) for them. Safe to run again. Prints {"ok": true, "result": {"hooksFile": …, "entries": n}}.`,
+		Long: `Writes one entry per event into Codex's hooks.json, after the user's own
+entries (their content is kept; the file's formatting is normalised: two-space
+indent, top-level keys and event names sorted), each running the launcher's
+'hook run --agent codex', records what it wrote in <config dir>/codex-hooks.json
+and writes Codex's trust table (config.toml) for them. Safe to run again.
+Prints {"ok": true, "result": {"hooksFile": …, "entries": n, "notTrusted": n}}.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := f.options(a)
@@ -93,10 +95,14 @@ func (a *App) hookCheckCmd() *cobra.Command {
 		Use:   "check --agent codex",
 		Short: "Report the state of clued's Codex hook entries",
 		Long: `Reports, per event, whether clued's entry is ok, missing, outdated,
-untrusted, modified or foreign (an entry that runs clued's launcher without
-being in the record). A current entry is ok when config.toml's trust table
-holds its hash, else untrusted. Exits 0 whatever the states are; the states are the
-answer: {"ok": true, "result": {"entries": [{"event", "state", "reason", "next"}]}}.`,
+unreachable (its launcher's plugin-root names no clued plugin), untrusted,
+modified or foreign (an entry that runs clued's launcher without being in the
+record). A current entry is ok when config.toml's trust table holds the hash
+clued computes for it, else untrusted. That hash is clued's reimplementation
+of Codex's: a Codex that hashes differently skips the entry while this says
+ok; only /hooks in Codex listing the entries Active without a review proves
+it. Exits 0 whatever the states are; the states are the answer:
+{"ok": true, "result": {"entries": [{"event", "state", "reason", "next"}]}}.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := f.options(a)

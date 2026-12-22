@@ -289,7 +289,12 @@ fi
 if [[ -f "${DATA_DIR}/codex-hooks.json" ]]; then
   if codex_out=$("${PLUGIN_ROOT}/scripts/clued" hook uninstall --agent codex --record-file "${DATA_DIR}/codex-hooks.json" 2>/dev/null); then
     echo "clued: removed clued's hooks from Codex's hooks.json"
-    codex_warn=$(sed -n 's/.*"warning": "\(.*\)".*/\1/p' <<<"$codex_out")
+    if command -v jq &>/dev/null; then
+      codex_warn=$(jq -r '.result.warning // empty' <<<"$codex_out" 2>/dev/null)
+    else
+      # Without jq: a quote or backslash in the warning comes out escaped.
+      codex_warn=$(sed -n 's/.*"warning": "\(.*\)".*/\1/p' <<<"$codex_out")
+    fi
     [[ -n "$codex_warn" ]] && echo "clued: ${codex_warn}" >&2
   else
     # Keep the record out of the later removal of the data dir: it names what clued wrote.

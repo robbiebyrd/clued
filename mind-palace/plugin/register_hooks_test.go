@@ -387,3 +387,77 @@ func TestRegisterHooksCodexSaysWhenAnEntryIsNotTrusted(t *testing.T) {
 		t.Errorf("second run: %+v", r)
 	}
 }
+
+// The Codex entries run one launcher, in clued's own data folder, whatever
+// CLAUDE_PLUGIN_DATA says: /clued-setup installs them from its Bash tool
+// (CLAUDE_PLUGIN_DATA unset), while every session start refreshes the
+// launcher as a plugin hook (CLAUDE_PLUGIN_DATA set to a folder per plugin
+// id). After a plugin update moved the root, the Codex launcher runs the new
+// root; check-setup reads the record from the same folder, and a plugin-root
+// naming a removed folder is reported, not run as a silent no-op (review I-1).
+func TestCodexLauncherFollowsAMovedPluginRoot(t *testing.T) {
+	requireJq(t)
+	home := t.TempDir()
+	codexHome := filepath.Join(home, "codex")
+	clued := filepath.Join(home, ".claude", "plugins", "data", "clued")
+	perID := filepath.Join(home, ".claude", "plugins", "data", "clued-clued-local")
+	if err := os.MkdirAll(clued, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(clued, "config.json"), []byte("{}"), 0o644)
+	repo := repoRoot(t)
+	env := remoteEnv(t, home, closedPort(t), "CODEX_HOME="+codexHome, "CLAUDE_CONFIG_DIR="+filepath.Join(home, ".claude"))
+
+	// /clued-setup: no CLAUDE_PLUGIN_DATA.
+	if r := runScript(t, filepath.Join(repo, "hooks/register-hooks"), "", env, "--codex"); r.code != 0 || !strings.Contains(r.stdout, "as trusted in") {
+		t.Fatalf("register-hooks --codex: %+v", r)
+	}
+	launcher := filepath.Join(clued, "bin", "clued-hook")
+	if b, _ := os.ReadFile(filepath.Join(codexHome, "hooks.json")); !strings.Contains(string(b), launcher+" hook run --agent codex") {
+		t.Fatalf("hooks.json does not run %s:\n%s", launcher, b)
+	}
+
+	// A plugin update: the new root (symlinked hooks, a scripts/clued that
+	// records its runs) starts a session as a plugin hook would.
+	moved := t.TempDir()
+	for _, d := range []string{"hooks", ".claude-plugin"} {
+		if err := os.Symlink(filepath.Join(repo, d), filepath.Join(moved, d)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.MkdirAll(filepath.Join(moved, "scripts"), 0o755)
+	ran := filepath.Join(moved, "ran")
+	writeExecutable(t, filepath.Join(moved, "scripts"), "clued", "#!/bin/bash\necho \"$*\" >> '"+ran+"'\nexec '"+filepath.Join(repo, "scripts", "clued")+"' \"$@\"\n")
+	if r := runScript(t, filepath.Join(moved, "hooks/register-hooks"), "", append(env, "CLAUDE_PLUGIN_DATA="+perID), "--quiet"); r.code != 0 {
+		t.Fatalf("session-start refresh: %+v", r)
+	}
+	for _, d := range []string{clued, perID} {
+		if b, _ := os.ReadFile(filepath.Join(d, "plugin-root")); strings.TrimSpace(string(b)) != moved {
+			t.Errorf("%s/plugin-root = %q, want %s", d, b, moved)
+		}
+	}
+	// The Codex launcher now runs the moved root.
+	payload := `{"hook_event_name":"Stop","session_id":"s","turn_id":"t","cwd":"/tmp","stop_hook_active":false}`
+	if r := runScript(t, launcher, payload, append(env, "CLUED_NO_CAPTURE=1"), "hook", "run", "--agent", "codex"); r.code != 0 {
+		t.Fatalf("launcher: %+v", r)
+	}
+	if b, _ := os.ReadFile(ran); !strings.Contains(string(b), "hook run --agent codex") {
+		t.Errorf("the moved root did not run: %q", b)
+	}
+
+	// check-setup, run as a plugin hook (CLAUDE_PLUGIN_DATA per plugin id),
+	// reads the record from clued's folder and reports a plugin-root that
+	// names a removed folder.
+	fake := t.TempDir()
+	writeExecutable(t, fake, "codex", "#!/bin/sh\n")
+	checkEnv := append(env, "CLAUDE_PLUGIN_DATA="+perID, "PATH="+fake+":"+binaryDir(t)+":/usr/bin:/bin")
+	check := filepath.Join(repo, "hooks/check-setup")
+	if r := runScript(t, check, "", checkEnv); r.stdout != "" {
+		t.Fatalf("a reachable launcher reported: %s", r.stdout)
+	}
+	os.WriteFile(filepath.Join(clued, "plugin-root"), []byte(filepath.Join(home, "gone", "1.2.39")+"\n"), 0o644)
+	msg := systemMessage(t, runScript(t, check, "", checkEnv))
+	if !strings.Contains(msg, "Codex hooks: SessionStart unreachable") || !strings.Contains(msg, "register-hooks --codex") {
+		t.Errorf("message = %s", msg)
+	}
+}

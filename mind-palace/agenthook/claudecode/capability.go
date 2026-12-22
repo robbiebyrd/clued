@@ -5,7 +5,11 @@ package claudecode
 import "github.com/robbiebyrd/clued/mind-palace/agenthook"
 
 // ContextLimit is the characters of added context Claude Code accepts from
-// one hook. unverified; see plan 0037-krm 2.2 Step 1
+// one hook: verified against the hooks documentation (code.claude.com/docs/en/hooks,
+// "JSON output"), a cap of 10 000 characters on each string on its own,
+// systemMessage included. Claude Code measures JavaScript string length
+// (UTF-16 units) while agenthook.Cut counts runes, so a character outside
+// the Basic Multilingual Plane counts double there; negligible for prime text.
 const ContextLimit = 10000
 
 // capabilities is what Claude Code honours per event kind. Fire-and-forget

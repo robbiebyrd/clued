@@ -616,7 +616,7 @@ If Codex (`codex`) is installed and the user wants clued to capture its sessions
 bash "${CLAUDE_PLUGIN_ROOT}/hooks/register-hooks" --codex
 ```
 
-It writes the entries into Codex's `hooks.json` (`$CODEX_HOME` or `~/.codex`) and registers them as trusted in Codex's `config.toml`, so Codex runs them without a review. Tell the user to restart Codex, that `/hooks` in Codex lists them and is where an entry that was changed by hand is reviewed, and that `scripts/clued hook check --agent codex` reports each entry as `ok`, `untrusted`, `modified` and so on. If it says `config.toml` is not valid TOML, nothing was written: the user fixes the file first.
+It writes the entries into Codex's `hooks.json` (`$CODEX_HOME` or `~/.codex`) and registers them as trusted in Codex's `config.toml`, so Codex runs them without a review. Tell the user to restart Codex, that `/hooks` in Codex lists them and is where an entry that was changed by hand is reviewed, and that `scripts/clued hook check --agent codex` reports each entry as `ok`, `untrusted`, `unreachable`, `modified` and so on. Say plainly that `ok` means the trust rows are the ones clued computes, not that Codex accepted them: clued's hash is a reimplementation of Codex's, and the only proof is `/hooks` in Codex listing every clued entry as Active with no review asked for. Ask the user to look once; if Codex asks to review them, they approve them there and tell us (it means Codex hashes the entries differently). If it says `config.toml` is not valid TOML, nothing was written: the user fixes the file first.
 
 Then offer the status line, once:
 
