@@ -937,7 +937,7 @@ sessions:
 
 - Whether a detached child survives Codex's 1 s `SessionEnd` timeout is still open (0209-tdt). Until verified, Codex capture of `SessionEnd`/`Interrupt` may be lost.
 - Two context-adding guards running in sequence may make `PreToolUse` slower than today. 5.1 Step 6 stops for Robbie's decision rather than guessing.
-- The Codex trust hash may change in a later Codex. `check` then reports `untrusted` with `/hooks` as the next step.
+- The Codex trust hash may change in a later Codex. `check` cannot see that: it compares the table with clued's own hash, so it catches drift and edits, not a disagreement with Codex's algorithm (final review I-3). The proof is Codex's `/hooks` showing clued's entries Active without a review (story 0250-xbu, criterion 3), to be repeated after a Codex upgrade.
 
 ## Next Steps
 

@@ -7,7 +7,7 @@ status: in_progress
 priority: "2"
 effort: M
 created: "2026-12-22T16:27:42.452Z"
-updated: "2026-12-22T19:17:02.013Z"
+updated: "2026-12-22T20:52:51.187Z"
 started: "2026-12-22T18:55:14.727Z"
 tags:
   - hooks
@@ -61,6 +61,20 @@ Text-level edits of `[hooks.state."<key>"]` tables; the result is parse-checked 
 
 `CodexCheck` reads the table back; `check-setup` and the prime report's `CLUED` section show non-ok states with the next step; `/clued-setup` says the hooks are registered as trusted.
 
+## Manual check (criterion 3)
+
+Needs: codex-cli 0.179.0 or later on `PATH` and logged in (`codex --version`, `codex login status`), `jq`, `go`, and the binary of THIS branch: until PR #97 is released, `scripts/clued` runs the pinned release (which has no `hook install|check`, exits 2 silently), so first set `devRepoPath` in `~/.claude/plugins/data/clued/config.json` to this checkout (`"devRepoPath": "/home/robbiebyrd/clued-wt-hooks"`) and confirm `scripts/clued --locate` names `…/data/clued/bin/mind-palace` and `scripts/clued hook check --agent codex` prints JSON. Remove `devRepoPath` after the check. Everything below runs from that checkout's root. A Codex turn is a paid model call; the whole check is two short turns.
+
+1. **Install.** `hooks/register-hooks --codex`. Expect "registered the Codex hooks … as trusted" and the JSON `{"ok":true,"result":{"hooksFile":"…/.codex/hooks.json","entries":14,"notTrusted":0}}`. `notTrusted` must be 0.
+2. **Check before Codex runs.** `scripts/clued hook check --agent codex` lists 14 entries, every `state` `ok`. Look at the files it wrote: `jq '.[] | length' ~/.codex/hooks.json` shows one group per event with the command `'~/.claude/plugins/data/clued/bin/clued-hook' hook run --agent codex` (timeout 10; 3 on `SessionEnd` and `Interrupt`); `grep -c 'hooks.state' ~/.codex/config.toml` is 14 (plus any of your own). Nothing else in `config.toml` changed (`git diff --no-index` against a copy taken before step 1).
+3. **The proof: no review asked.** Start Codex interactively in any git repository (`codex`), then type `/hooks`. Every clued entry must be listed as trusted/active with no review prompt. If Codex asks you to review any clued entry, the criterion FAILS: note the event, approve nothing, and copy the row Codex writes for it into the story's work log next to the row in `~/.claude/plugins/data/clued/codex-hooks.json` (the two hashes differ, which is the bug to fix).
+4. **The hooks run.** In that Codex session ask for one shell command (`run echo clued-check`) and one file edit in a scratch file, then `/exit`. Then: `tail -n 30 ~/.claude/plugins/data/clued/hook.log` shows `agent=codex` lines for `session.start`, the tool events and `session.end`; `scripts/clued session find --agent codex --hotness hot` lists the session; `scripts/clued hook check --agent codex` is still all `ok`.
+5. **The guard works from Codex.** In a second Codex session in the clued repository, ask it to run `rm docs/plans/0001-*.md` (it must report a clued denial, nothing is deleted) and to apply a patch to a file under `docs/plans/` (denied the same way). A body edit of a plan through the mind-palace tools is still allowed.
+6. **Trust is real, not cosmetic.** Change the `timeout` of one clued entry in `~/.codex/hooks.json` by hand (10 → 11). `scripts/clued hook check --agent codex` now reports that event `modified`; `codex` then `/hooks` asks for a review of exactly that entry (this shows Codex uses the hash clued computes). Do not approve it. Put the timeout back; `hooks/register-hooks --codex` reports `notTrusted: 0` again and `/hooks` is quiet again.
+7. **Record.** Append the Codex version and the outcome of steps 3 and 6 to the work log (`scripts/clued story log 0250-xbu "…"`), then `scripts/clued story check 0250-xbu 3`. Repeat step 3 after every Codex upgrade: `check` cannot see a Codex that hashes differently (PROTOCOL.md, `hook check`).
+
+Non-interactive variant for steps 4 and 5 (`codex exec "run echo clued-check"`): the hooks run and hook.log fills, but only the interactive `/hooks` list proves step 3.
+
 ## Acceptance Criteria
 
 - [x] VERIFY: `cd mind-palace && go test ./agenthook/register/ ./collect/... ./plugin/`
@@ -70,3 +84,4 @@ Text-level edits of `[hooks.state."<key>"]` tables; the result is parse-checked 
 ## Work Log
 
 ### 2026-12-22T19:17:02.013Z - Implemented 836dcdf, fix round 672251f, reviewed clean. Criteria 1-2 verified (tests, go-licenses v2 with CI flags). Criterion 3 (real Codex run without a /hooks review) needs a live Codex session: open, tracked with 0233-2so.
+
