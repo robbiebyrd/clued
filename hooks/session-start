@@ -9,6 +9,8 @@ if [[ "${CLUED_NO_CAPTURE:-}" == "1" ]]; then
   exit 0
 fi
 
+BODY=$(cat)
+
 # Point the hook launcher (bin/clued-hook, plugin-root) at this plugin
 # installation, refresh an opt-in settings mirror and remove the mirror an
 # older clued wrote (hooks/hooks.json registers every hook; one in both
@@ -56,7 +58,6 @@ esac
 # the server and catches up its transcript. The backfill loads the older
 # transcripts the same way it does in local mode.
 if [[ -n "$SERVER_URL" ]]; then
-  BODY=$(cat)
   printf '%s' "$BODY" | "$CLUED" hook run --agent claude-code --background &>/dev/null &
   disown
   "$CLUED" session backfill &>/dev/null &
@@ -179,6 +180,15 @@ if ! daemon_ok; then
     fi
     if daemon_ok; then break; fi
   done
+fi
+
+# The SessionStart payload goes through the same background hook run as every
+# other event, once the daemon answers or the wait above is over (the capture
+# listener keeps the event in the WAL when no daemon takes it). Claude Code
+# does not wait on this hook's children.
+if [[ -n "$BODY" ]]; then
+  printf '%s' "$BODY" | "$CLUED" hook run --agent claude-code --background &>/dev/null &
+  disown
 fi
 
 "$CLUED" session backfill &>/dev/null &

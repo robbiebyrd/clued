@@ -262,8 +262,8 @@ func TestEventRelayKeepsTheLoopbackPathWithoutAServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("local mode should buffer in the WAL when no daemon answers: %v", err)
 	}
-	if string(data) != body+"\n" {
-		t.Errorf("WAL = %q, want the body as one line", data)
+	if strings.Count(string(data), "\n") != 1 || !strings.Contains(string(data), "s-local") {
+		t.Errorf("WAL = %q, want the event as one line", data)
 	}
 }
 

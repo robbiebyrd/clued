@@ -240,32 +240,22 @@ unchanged except that a session started with `CLUED_MEMORY=off` gets
 `CLUED_NO_CAPTURE=1` (a memory engine's own run) it reads stdin and exits 0
 at once.
 
-- Remote mode: runs `scripts/clued hook run --agent claude-code --background` with the body on stdin,
-  discards its output and exits 0.
-- Local mode: `POST /event` over the daemon's Unix socket
-  (`curl --unix-socket <socket> http://daemon/event`, section 4.1) with
-  `Content-Type: application/json` and the body as sent, only when the
-  socket path is a socket owned by the user and not a symlink. When it is
-  missing (the daemon is down), refused or the post fails, the body is
-  appended as one line to the write-ahead log
-  `${CLUED_WAL_PATH:-~/.claude/plugins/data/clued/events.wal}`. A post is
-  bounded (`--connect-timeout 2`, `--max-time` 5 s, or
-  `CLUED_RELAY_MAX_TIME` seconds when it is a whole number from 1 to 60;
-  any other value, `0` included, which curl would read as no limit, is
-  5): a daemon that hangs costs the event a
-  WAL line (a slow success then replays as a duplicate, cheaper than a
-  loss). Nothing is ever posted to the daemon's TCP port, which another local user could bind
-  while the daemon is down; on Windows (no socket) the post goes to
-  `http://127.0.0.1:<port>/event`.
+- Both modes: runs `scripts/clued hook run --agent claude-code --background`
+  with the body on stdin and discards its output. The capture listener does
+  the rest: in local mode `POST /event` over the daemon's Unix socket
+  (section 4.1; nothing is ever posted to the TCP port, which another local
+  user could bind while the daemon is down; Windows posts to
+  `http://127.0.0.1:<port>/event`), bounded to 2 s, with the write-ahead log
+  as its fallback; in remote mode the server, the transcript delta and the
+  WAL replay; at `SessionEnd` and `PreCompact` the detached memory run
+  (`SessionEnd`: `scripts/clued session memory run --session <session_id> --quiet --delay 10s`; `PreCompact`: the same with `--checkpoint`; none when `memory.engine` or `CLUED_MEMORY_ENGINE` is `off` or the session has `CLUED_MEMORY=off`).
+- If the shim cannot run (no binary yet) or `hook run` exits non-zero, the
+  body is appended as one line to the write-ahead log
+  `${CLUED_WAL_PATH:-~/.claude/plugins/data/clued/events.wal}` and the hook
+  exits 0. `CLUED_RELAY_MAX_TIME` is gone.
 - Local mode in a Claude Code cloud container (`CLAUDE_CODE_REMOTE=true`):
   reads stdin and exits 0; nothing is posted or buffered (no daemon runs
   there, see 2.3).
-- After forwarding (local and remote mode), for `SessionEnd` it starts
-  `scripts/clued session memory run --session <session_id> --quiet --delay 10s`
-  and for `PreCompact` `scripts/clued session memory run --session
-  <session_id> --quiet --checkpoint`, detached (`nohup`, output discarded),
-  unless `memory.engine` in the config file (or `CLUED_MEMORY_ENGINE`) is
-  `off` or `CLUED_MEMORY=off`; nothing without `jq`.
 
 The socket is `socketPath` from the config file (a leading `~/` expanded),
 overridden by `CLUED_SOCKET_PATH`, default `daemon.sock` in the config
@@ -284,14 +274,17 @@ then writes), `hooks/remove-remember-listener`, then:
 - Remote mode: reads stdin, pipes it to `scripts/clued hook run --agent
   claude-code --background` in the background, starts `scripts/clued session backfill` and
   `scripts/clued session config-pull --quiet` in the background, exits 0.
-- Local mode: does not read stdin. Rebuilds the binary when `devRepoPath` is
+- Local mode: reads stdin. Rebuilds the binary when `devRepoPath` is
   set and restarts the daemon when the binary changed (the path of the
   running binary is kept in `~/.claude/plugins/data/clued/daemon.binary`),
   probes `GET /health` on the daemon's socket (section 2.2; the port on
   Windows) with a one-second timeout, starts `scripts/clued session daemon`
   with its output in `~/.claude/plugins/data/clued/daemon.log` when the
-  probe fails and polls the health endpoint for three seconds, then runs
-  `session backfill` in the background. An answer on the TCP port alone
+  probe fails and polls the health endpoint for three seconds, then pipes
+  the payload to `scripts/clued hook run --agent claude-code --background`
+  in the background (the capture listener posts it to the daemon, or to the
+  write-ahead log when none answered) and runs `session backfill` in the
+  background. An answer on the TCP port alone
   never counts as the daemon (another user's process may hold the port).
   With a changed binary the daemon is restarted: the hook stops the
   process `daemon.pid` next to the socket names (an older daemon without

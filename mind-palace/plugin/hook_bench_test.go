@@ -3,6 +3,8 @@ package plugin_test
 import (
 	"bytes"
 	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock/socktest"
 )
 
 // TestHookRunBenchmark compares the old per-hook pairs (one process per
@@ -110,5 +114,59 @@ func TestHookRunBenchmark(t *testing.T) {
 		if strings.Contains(c.name, "Pre") && newMed-oldMed > 10*time.Millisecond {
 			t.Logf("%-16s NOTE: hook run is more than 10 ms slower", c.name)
 		}
+	}
+}
+
+// TestEventRelayBackgroundBenchmark compares the wall time of today's
+// `hooks/event-relay` (a curl post to the daemon's socket) with the wrapper
+// (`hook run --agent claude-code --background` through the shim) on a
+// PostToolUse payload. Manual, like TestHookRunBenchmark: it runs only with
+// CLUED_BENCH_HOOKS=1, CLUED_BENCH_OLD_PLUGIN naming a checkout of main's
+// plugin root and CLUED_BENCH_NEW_BIN the binary under test (built here
+// when unset). It prints the medians of 20 runs each.
+func TestEventRelayBackgroundBenchmark(t *testing.T) {
+	if os.Getenv("CLUED_BENCH_HOOKS") != "1" {
+		t.Skip("set CLUED_BENCH_HOOKS=1 and CLUED_BENCH_OLD_PLUGIN to measure")
+	}
+	oldRoot := os.Getenv("CLUED_BENCH_OLD_PLUGIN")
+	if oldRoot == "" {
+		t.Skip("set CLUED_BENCH_OLD_PLUGIN to a checkout of main")
+	}
+	newBin := os.Getenv("CLUED_BENCH_NEW_BIN")
+	if newBin == "" {
+		newBin = filepath.Join(binaryDir(t), "mind-palace")
+	}
+	binDir := t.TempDir()
+	if err := os.Symlink(newBin, filepath.Join(binDir, "mind-palace")); err != nil {
+		t.Fatal(err)
+	}
+	sock := socktest.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+	}))
+	home := remoteHome(t, "", "")
+	body := `{"hook_event_name":"PostToolUse","session_id":"bench","cwd":"/work/alpha","tool_name":"Bash","tool_input":{"command":"ls"},"tool_response":{"stdout":"a"}}`
+	env := []string{"HOME=" + home, "PATH=" + binDir + ":/usr/bin:/bin", "CLUED_PORT=" + closedPort(t), "CLUED_SOCKET_PATH=" + sock,
+		"CLUED_WAL_PATH=" + filepath.Join(t.TempDir(), "events.wal"), "CLUED_RELEASE_URL=off"}
+	one := func(root string) time.Duration {
+		cmd := exec.Command("/bin/bash", filepath.Join(root, "hooks", "event-relay"))
+		cmd.Env, cmd.Stdin = env, strings.NewReader(body)
+		began := time.Now()
+		if err := cmd.Run(); err != nil {
+			t.Fatal(err)
+		}
+		return time.Since(began)
+	}
+	median := func(root string) time.Duration {
+		var ds []time.Duration
+		for range 20 {
+			ds = append(ds, one(root))
+		}
+		slices.Sort(ds)
+		return ds[len(ds)/2]
+	}
+	oldMed, newMed := median(oldRoot), median(repoRoot(t))
+	t.Logf("PostToolUse event-relay: old (curl) %v   wrapper (hook run --background) %v   difference %v", oldMed, newMed, newMed-oldMed)
+	if newMed-oldMed > 50*time.Millisecond {
+		t.Errorf("the wrapper is %v slower than today's event-relay: use the curl post for plain events", newMed-oldMed)
 	}
 }

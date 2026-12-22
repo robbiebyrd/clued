@@ -10,32 +10,14 @@ if [[ "${CLUED_NO_CAPTURE:-}" == "1" ]]; then
 fi
 PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONFIG_FILE="${HOME}/.claude/plugins/data/clued/config.json"
-DEFAULT_PORT=8085
 
 WAL_DIR=$(dirname "$CONFIG_FILE")
+SERVER_URL=""
 if command -v jq &>/dev/null && [[ -f "$CONFIG_FILE" ]]; then
-  PORT=$(jq -r ".port // ${DEFAULT_PORT}" "$CONFIG_FILE" 2>/dev/null || echo "$DEFAULT_PORT")
   SERVER_URL=$(jq -r '.serverUrl // empty' "$CONFIG_FILE" 2>/dev/null)
-  SOCKET=$(jq -r '.socketPath // empty' "$CONFIG_FILE" 2>/dev/null)
-else
-  PORT=$DEFAULT_PORT
 fi
-PORT="${CLUED_PORT:-$PORT}"
 SERVER_URL="${CLUED_SERVER_URL:-$SERVER_URL}"
 WAL_FILE="${CLUED_WAL_PATH:-${WAL_DIR}/events.wal}"
-# The daemon takes hook events on its Unix socket in the owner-only config
-# folder, never on its TCP port, which another local user could bind while
-# the daemon is down. Windows has no socket and keeps the port.
-SOCKET="${CLUED_SOCKET_PATH:-$SOCKET}"
-SOCKET="${SOCKET:-${WAL_DIR}/daemon.sock}"
-[[ "$SOCKET" == "~/"* ]] && SOCKET="${HOME}/${SOCKET#\~/}"
-# A relative path is ignored, as the binary does (it would resolve against
-# the project directory here).
-[[ "$SOCKET" == /* ]] || SOCKET="${WAL_DIR}/daemon.sock"
-case "${OSTYPE:-}" in
-  msys*|cygwin*|win32*) USE_TCP=1 ;;
-  *) USE_TCP="" ;;
-esac
 
 BODY=$(cat)
 
@@ -45,74 +27,21 @@ if [[ "${CLUED_MEMORY:-}" == "off" ]] && command -v jq &>/dev/null; then
   BODY=$(printf '%s' "$BODY" | jq -c '. + {clued_memory: "off"}' 2>/dev/null || printf '%s' "$BODY")
 fi
 
-# Native memory: at SessionEnd the session's note (and the roll-ups it
-# completes), at PreCompact its checkpoint, run detached so the hook never
-# waits on an engine. Nothing runs when memory.engine (CLUED_MEMORY_ENGINE)
-# is off or the session was started with CLUED_MEMORY=off.
-run_memory() {
-  command -v jq &>/dev/null || return 0
-  [[ "${CLUED_MEMORY:-}" == "off" ]] && return 0
-  local event sid engine
-  event=$(printf '%s' "$BODY" | jq -r '.hook_event_name // empty' 2>/dev/null)
-  [[ "$event" == "SessionEnd" || "$event" == "PreCompact" ]] || return 0
-  sid=$(printf '%s' "$BODY" | jq -r '.session_id // empty' 2>/dev/null)
-  [[ -n "$sid" ]] || return 0
-  engine=""
-  [[ -f "$CONFIG_FILE" ]] && engine=$(jq -r '.memory.engine // empty' "$CONFIG_FILE" 2>/dev/null)
-  engine="${CLUED_MEMORY_ENGINE:-$engine}"
-  [[ "$engine" == "off" ]] && return 0
-  if [[ "$event" == "SessionEnd" ]]; then
-    nohup "${PLUGIN_ROOT}/scripts/clued" session memory run --session "$sid" --quiet --delay 10s </dev/null &>/dev/null &
-  else
-    nohup "${PLUGIN_ROOT}/scripts/clued" session memory run --session "$sid" --quiet --checkpoint </dev/null &>/dev/null &
-  fi
-  disown
-}
-
-# Remote mode: no daemon listens on loopback. `hook run --background` stores the event
-# on the server, pushes the session's transcript delta and owns the WAL
-# (it buffers a failed insert itself), so nothing is written from here. The
-# hook is async and must never fail the session, whatever the relay did.
-if [[ -n "$SERVER_URL" ]]; then
-  printf '%s' "$BODY" | "${PLUGIN_ROOT}/scripts/clued" hook run --agent claude-code --background >/dev/null 2>&1
-  run_memory
-  exit 0
-fi
-
 # A Claude Code cloud container without a server runs no daemon (see
 # session-start): a WAL there would only fill a disk that is thrown away.
-if [[ "${CLAUDE_CODE_REMOTE:-}" == "true" ]]; then
+if [[ -z "$SERVER_URL" && "${CLAUDE_CODE_REMOTE:-}" == "true" ]]; then
   exit 0
 fi
 
-# post_event sends the body to the daemon: over its socket, which must be a
-# socket of this user's (no symlink); a missing socket means the daemon is
-# down. Never over TCP except on Windows. A post is bounded (2 s to
-# connect, 5 s in all): a daemon that hangs costs the event a WAL line,
-# never the event (a slow success then replays as a duplicate, which is
-# cheaper than a loss).
-# CLUED_RELAY_MAX_TIME is taken only as whole seconds from 1 to 60: curl
-# reads 0 as no limit at all, and anything else it cannot parse fails the
-# post at once, so every other value is the default 5.
-MAX_TIME=5
-if [[ "${CLUED_RELAY_MAX_TIME:-}" =~ ^[1-9][0-9]?$ ]] && (( CLUED_RELAY_MAX_TIME <= 60 )); then
-  MAX_TIME="$CLUED_RELAY_MAX_TIME"
-fi
-POST_LIMITS=(--connect-timeout 2 --max-time "$MAX_TIME")
-post_event() {
-  if [[ -n "$USE_TCP" ]]; then
-    printf '%s' "$BODY" | /usr/bin/curl -sf "${POST_LIMITS[@]}" -X POST "http://127.0.0.1:${PORT}/event" \
-      -H "Content-Type: application/json" --data-binary @- &>/dev/null
-    return
-  fi
-  [[ -S "$SOCKET" && ! -L "$SOCKET" && -O "$SOCKET" ]] || return 1
-  printf '%s' "$BODY" | /usr/bin/curl -sf "${POST_LIMITS[@]}" --unix-socket "$SOCKET" -X POST "http://daemon/event" \
-    -H "Content-Type: application/json" --data-binary @- &>/dev/null
-}
-
-if ! post_event; then
+# `hook run --background` runs the background listeners for the event: the
+# capture (local mode: the daemon over its Unix socket with the write-ahead
+# log as its fallback; remote mode: the server, the transcript delta, the
+# code sync and the WAL replay) and, at SessionEnd and PreCompact, the native
+# memory run, detached. It owns every decision the old script made here, so
+# this script only keeps the event if it cannot run: no binary yet (the shim
+# fails), or a run that fails. The hook is async and never fails the session.
+if ! printf '%s' "$BODY" | "${PLUGIN_ROOT}/scripts/clued" hook run --agent claude-code --background >/dev/null 2>&1; then
   mkdir -p "$(dirname "$WAL_FILE")"
   printf '%s\n' "$BODY" >> "$WAL_FILE"
 fi
-run_memory
 exit 0
