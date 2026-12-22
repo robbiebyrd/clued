@@ -1,23 +1,21 @@
 package hookguard
 
-import (
-	"encoding/json"
-	"regexp"
-)
+import "regexp"
 
-// StopInput is the part of the Stop hook's JSON input the guard reads.
-type StopInput struct {
-	// StopHookActive is true when the assistant continues because a Stop
-	// hook already blocked it once this turn.
-	StopHookActive bool `json:"stop_hook_active"`
-	// LastAssistantMessage is the message the assistant is stopping on.
-	LastAssistantMessage string `json:"last_assistant_message"`
+// StopCall is what the stop guard reads of an agent about to stop.
+type StopCall struct {
+	// Active is true when the assistant continues because a stop hook
+	// already blocked it once this turn.
+	Active bool
+	// LastMessage is the message the assistant is stopping on.
+	LastMessage    string
+	TranscriptPath string
+	Cwd            string
 }
 
-// Decision is the JSON a hook prints to block the assistant from stopping.
-type Decision struct {
-	Decision string `json:"decision"`
-	Reason   string `json:"reason"`
+// StopVerdict is the guard's refusal to let the assistant stop.
+type StopVerdict struct {
+	Reason string
 }
 
 // Rule pairs a phrase with the correction the assistant is sent when its
@@ -118,27 +116,17 @@ func MatchStop(message string) (Rule, bool) {
 }
 
 // CheckStop decides whether the assistant may stop. It returns nil to allow
-// the stop: when a Stop hook already blocked this turn (so the assistant is
+// the stop: when a stop hook already blocked this turn (so the assistant is
 // never trapped in a loop), when there is no message, or when no rule
-// matches. Otherwise it returns the blocking decision carrying the
-// correction of the first matching rule.
-func CheckStop(in StopInput) *Decision {
-	if in.StopHookActive || in.LastAssistantMessage == "" {
+// matches. Otherwise it returns the verdict carrying the correction of the
+// first matching rule.
+func CheckStop(c StopCall) *StopVerdict {
+	if c.Active || c.LastMessage == "" {
 		return nil
 	}
-	rule, ok := MatchStop(in.LastAssistantMessage)
+	rule, ok := MatchStop(c.LastMessage)
 	if !ok {
 		return nil
 	}
-	return &Decision{Decision: "block", Reason: StopReasonPrefix + rule.Correction}
-}
-
-// CheckStopJSON parses the hook's JSON input and runs CheckStop. Fields the
-// guard does not read are ignored.
-func CheckStopJSON(input []byte) (*Decision, error) {
-	var in StopInput
-	if err := json.Unmarshal(input, &in); err != nil {
-		return nil, err
-	}
-	return CheckStop(in), nil
+	return &StopVerdict{Reason: StopReasonPrefix + rule.Correction}
 }

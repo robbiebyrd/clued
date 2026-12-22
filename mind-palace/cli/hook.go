@@ -158,15 +158,23 @@ including when stop_hook_active is set (the guard already fired this turn).`,
 			if err != nil {
 				return fmt.Errorf("hook stop-guard: read stdin: %w", err)
 			}
-			decision, err := hookguard.CheckStopJSON(input)
-			if err != nil {
+			var in struct {
+				Active         bool   `json:"stop_hook_active"`
+				LastMessage    string `json:"last_assistant_message"`
+				TranscriptPath string `json:"transcript_path"`
+				Cwd            string `json:"cwd"`
+			}
+			if err := json.Unmarshal(input, &in); err != nil {
 				return fmt.Errorf("hook stop-guard: parse hook input: %w", err)
 			}
-			if decision == nil {
+			verdict := hookguard.CheckStop(hookguard.StopCall{Active: in.Active, LastMessage: in.LastMessage, TranscriptPath: in.TranscriptPath, Cwd: in.Cwd})
+			if verdict == nil {
 				return nil
 			}
-			enc := json.NewEncoder(a.Stdout)
-			return enc.Encode(decision)
+			return json.NewEncoder(a.Stdout).Encode(struct {
+				Decision string `json:"decision"`
+				Reason   string `json:"reason"`
+			}{"block", verdict.Reason})
 		},
 	}
 }
