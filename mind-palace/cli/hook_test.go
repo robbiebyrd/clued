@@ -537,3 +537,35 @@ func TestStatusReviewDoesNotChdir(t *testing.T) {
 		t.Errorf("working directory changed: %q -> %q", before, after)
 	}
 }
+
+func TestGuardDirsAnchorsRelativeConfigToPayloadCwd(t *testing.T) {
+	t.Chdir(t.TempDir())
+	repo := t.TempDir()
+	t.Setenv("HOME", repo)
+	t.Setenv("PLAN_CONFIG", "")
+	if err := os.WriteFile(filepath.Join(repo, "custom.yaml"), []byte("plans:\n  dir: cp\nstories:\n  dir: cs\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MIND_PALACE_CONFIG", "custom.yaml")
+	dirs := New().guardDirs(repo)
+	if dirs.Plans != filepath.Join(repo, "cp") || dirs.Stories != filepath.Join(repo, "cs") {
+		t.Errorf("dirs = %+v, want cp and cs under %s", dirs, repo)
+	}
+}
+
+func TestInitInAnchorsRelativeDirsToDir(t *testing.T) {
+	t.Chdir(t.TempDir())
+	repo := t.TempDir()
+	t.Setenv("HOME", repo)
+	t.Setenv("MIND_PALACE_CONFIG", "")
+	t.Setenv("PLAN_CONFIG", "")
+	app := New()
+	app.plansDir, app.storiesDir = "pp", "ss"
+	if err := app.initIn(t.Context(), repo); err != nil {
+		t.Fatal(err)
+	}
+	defer app.close()
+	if app.cfg.Plans.Dir != filepath.Join(repo, "pp") || app.cfg.Stories.Dir != filepath.Join(repo, "ss") {
+		t.Errorf("dirs = %q %q", app.cfg.Plans.Dir, app.cfg.Stories.Dir)
+	}
+}

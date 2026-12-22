@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -208,11 +209,17 @@ func (a *App) initIn(ctx context.Context, dir string) error {
 	if err != nil {
 		return &service.Error{Kind: service.KindBadRequest, Message: err.Error()}
 	}
+	anchor := func(p string) string {
+		if filepath.IsAbs(p) {
+			return p
+		}
+		return filepath.Join(dir, p)
+	}
 	if a.plansDir != "" {
-		cfg.Plans.Dir = a.plansDir
+		cfg.Plans.Dir = anchor(a.plansDir)
 	}
 	if a.storiesDir != "" {
-		cfg.Stories.Dir = a.storiesDir
+		cfg.Stories.Dir = anchor(a.storiesDir)
 	}
 	opened, err := a.openPalace(ctx, dir, cfg)
 	if err != nil {

@@ -324,6 +324,9 @@ func LoadIn(dir, path string) (*Config, error) {
 	if path == "" {
 		path = os.Getenv(LegacyEnvConfig)
 	}
+	if path != "" && !filepath.IsAbs(path) {
+		path = filepath.Join(dir, path)
+	}
 	if path == "" {
 		path = findDefaultConfig(dir)
 	}
