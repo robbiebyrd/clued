@@ -422,11 +422,21 @@ func isSuperpowersPlan(path string) bool { return inDirAnywhere(path, Superpower
 // isNewSuperpowersSpec reports whether path is a file under
 // SuperpowersSpecsDir that does not exist yet.
 func isNewSuperpowersSpec(path string) bool {
-	// path comes from the hook request: only a clean absolute path with no
-	// ".." left in it, under the specs directory, is looked up on disk.
 	clean := filepath.Clean(path)
-	if !filepath.IsAbs(clean) || strings.Contains(clean, "..") || !inDirAnywhere(clean, SuperpowersSpecsDir) {
+	if !inDirAnywhere(clean, SuperpowersSpecsDir) {
 		return false
+	}
+	// path comes from the hook request. It is looked up on disk only as a
+	// clean absolute path whose part under the specs directory is local
+	// (filepath.IsLocal: no "..", not empty); anything else under that
+	// directory is treated as new, so the caller denies it.
+	if !filepath.IsAbs(clean) {
+		return true
+	}
+	p := filepath.ToSlash(clean)
+	rel := p[strings.LastIndex(p, "/"+SuperpowersSpecsDir+"/")+len(SuperpowersSpecsDir)+2:]
+	if !filepath.IsLocal(filepath.FromSlash(rel)) {
+		return true
 	}
 	_, err := os.Lstat(clean)
 	return os.IsNotExist(err)
