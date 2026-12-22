@@ -245,3 +245,50 @@ func TestUninstallKeepsFileThisRunRemovedNothingFrom(t *testing.T) {
 		t.Error("a file this run removed nothing from was deleted")
 	}
 }
+
+// A user inserts a group of their own before clued's Stop group and reviews it
+// in Codex, which writes its hash at the key clued used to stand at. That row
+// is the user's, not stale: neither a reinstall nor an uninstall removes it.
+func TestStaleCleanupKeepsAUserReviewedRow(t *testing.T) {
+	for _, uninstall := range []bool{false, true} {
+		o := codexOpts(t)
+		reg := codexReg(t)
+		register.CodexInstall(reg, o)
+		d := readFile(t, o.HooksFile)
+		d = strings.Replace(d, `"Stop": [`, `"Stop": [{"hooks":[{"type":"command","command":"/mine"}]},`, 1)
+		os.WriteFile(o.HooksFile, []byte(d), 0o644)
+		key := o.HooksFile + ":stop:0:0"
+		c := readFile(t, o.ConfigToml)
+		i := strings.Index(c, `[hooks.state."`+key+`"]`)
+		j := i + strings.Index(c[i:], "\n") + 1
+		k := j + strings.Index(c[j:], "\n") + 1
+		c = c[:j] + "trusted_hash = \"sha256:USERS-OWN\"\n" + c[k:]
+		os.WriteFile(o.ConfigToml, []byte(c), 0o600)
+		if uninstall {
+			if err := register.CodexUninstall(o); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := register.CodexInstall(reg, o); err != nil {
+			t.Fatal(err)
+		}
+		if got := trustTable(t, o.ConfigToml)[key]; got != "sha256:USERS-OWN" {
+			t.Errorf("uninstall=%v: user's row = %q", uninstall, got)
+		}
+	}
+}
+
+func TestUninstallWithUnparsableConfigStillRemovesHooksAndRecord(t *testing.T) {
+	o := codexOpts(t)
+	register.CodexInstall(codexReg(t), o)
+	os.WriteFile(o.ConfigToml, []byte("[oops\n"), 0o600)
+	err := register.CodexUninstall(o)
+	if !errors.Is(err, register.ErrTomlUnparsable) {
+		t.Fatalf("err = %v", err)
+	}
+	if _, e := os.Stat(o.HooksFile); !os.IsNotExist(e) {
+		t.Error("hooks.json kept")
+	}
+	if _, e := os.Stat(o.RecordFile); !os.IsNotExist(e) {
+		t.Error("record kept")
+	}
+}

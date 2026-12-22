@@ -287,8 +287,10 @@ fi
 # The Codex hooks register-hooks --codex installed (the record names the
 # hooks.json it wrote to); this needs the launcher's binary, so it goes first.
 if [[ -f "${DATA_DIR}/codex-hooks.json" ]]; then
-  if "${PLUGIN_ROOT}/scripts/clued" hook uninstall --agent codex --record-file "${DATA_DIR}/codex-hooks.json" &>/dev/null; then
+  if codex_out=$("${PLUGIN_ROOT}/scripts/clued" hook uninstall --agent codex --record-file "${DATA_DIR}/codex-hooks.json" 2>/dev/null); then
     echo "clued: removed clued's hooks from Codex's hooks.json"
+    codex_warn=$(sed -n 's/.*"warning": "\(.*\)".*/\1/p' <<<"$codex_out")
+    [[ -n "$codex_warn" ]] && echo "clued: ${codex_warn}" >&2
   else
     # Keep the record out of the later removal of the data dir: it names what clued wrote.
     # The record names what clued wrote; the data dir is removed below unless

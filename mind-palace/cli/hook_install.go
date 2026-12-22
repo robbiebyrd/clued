@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -72,7 +73,13 @@ trust table (config.toml) for them. Safe to run again. Prints {"ok": true, "resu
 			if err != nil {
 				return a.fail(err)
 			}
-			a.ok(map[string]any{"hooksFile": r.HooksFile, "entries": countEntries(res)})
+			notOK := 0
+			for _, e := range res {
+				if e.State != register.CheckOK {
+					notOK++
+				}
+			}
+			a.ok(map[string]any{"hooksFile": r.HooksFile, "entries": countEntries(res), "notTrusted": notOK})
 			return nil
 		},
 	}
@@ -126,7 +133,12 @@ keeps every other entry and deletes the record. Does nothing without a record.`,
 				return err
 			}
 			if err := register.CodexUninstall(o); err != nil {
-				return a.fail(err)
+				if !errors.Is(err, register.ErrTomlUnparsable) {
+					return a.fail(err)
+				}
+				// The hooks and the record are gone; only the trust rows stay.
+				a.ok(map[string]any{"uninstalled": true, "warning": err.Error() + ": clued's trust rows were left in it"})
+				return nil
 			}
 			a.ok(map[string]any{"uninstalled": true})
 			return nil

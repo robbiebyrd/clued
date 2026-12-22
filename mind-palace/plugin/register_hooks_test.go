@@ -366,3 +366,24 @@ func TestCheckSetupReportsCodexHooksThatAreNotTrusted(t *testing.T) {
 		t.Errorf("reported without codex: %s", r.stdout)
 	}
 }
+
+// An entry the user edited gets no trust row, so register-hooks must not say
+// everything is trusted.
+func TestRegisterHooksCodexSaysWhenAnEntryIsNotTrusted(t *testing.T) {
+	requireJq(t)
+	home := t.TempDir()
+	codexHome := filepath.Join(home, "codex")
+	data := filepath.Join(home, ".claude", "plugins", "data", "clued")
+	env := remoteEnv(t, home, closedPort(t), "CODEX_HOME="+codexHome, "CLAUDE_CONFIG_DIR="+filepath.Join(home, ".claude"), "CLAUDE_PLUGIN_DATA="+data)
+	script := filepath.Join(repoRoot(t), "hooks/register-hooks")
+	if r := runScript(t, script, "", env, "--codex"); r.code != 0 || !strings.Contains(r.stdout, "as trusted in") {
+		t.Fatalf("first run: %+v", r)
+	}
+	hf := filepath.Join(codexHome, "hooks.json")
+	b, _ := os.ReadFile(hf)
+	os.WriteFile(hf, []byte(strings.Replace(string(b), `"timeout": 10`, `"timeout": 99`, 1)), 0o644)
+	r := runScript(t, script, "", env, "--codex")
+	if r.code != 0 || strings.Contains(r.stdout, "as trusted in") || !strings.Contains(r.stdout, "not trusted") {
+		t.Errorf("second run: %+v", r)
+	}
+}

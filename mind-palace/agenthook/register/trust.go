@@ -234,3 +234,29 @@ func readTrust(path string) (map[string]string, error) {
 	}
 	return out, nil
 }
+
+// removeTrustIf is removeTrust for rows that still hold the hash clued wrote:
+// a row at the same key with another hash is the user's (or Codex's review of
+// a hook now standing there) and stays.
+func removeTrustIf(src []byte, rows []TrustEntry) ([]byte, error) {
+	if !tomlParses(src) {
+		return src, ErrTomlUnparsable
+	}
+	var v struct {
+		Hooks struct {
+			State map[string]struct {
+				TrustedHash string `toml:"trusted_hash"`
+			} `toml:"state"`
+		} `toml:"hooks"`
+	}
+	if _, err := toml.Decode(string(src), &v); err != nil {
+		return src, ErrTomlUnparsable
+	}
+	var keys []string
+	for _, r := range rows {
+		if s, ok := v.Hooks.State[r.Key]; ok && s.TrustedHash == r.Hash {
+			keys = append(keys, r.Key)
+		}
+	}
+	return removeTrust(src, keys)
+}

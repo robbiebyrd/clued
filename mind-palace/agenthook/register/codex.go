@@ -332,12 +332,12 @@ func CodexInstall(reg *agenthook.Registry, opts CodexOptions) error {
 		trust = append(trust, TrustEntry{Key: e.Key, Hash: e.Hash})
 	}
 	// Keys an earlier install trusted that no entry of ours stands at now.
-	var stale []string
+	var stale []TrustEntry
 	for _, r := range rec.Entries {
 		if r.Key == "" || keep[r.Key] || slices.ContainsFunc(trust, func(t TrustEntry) bool { return t.Key == r.Key }) {
 			continue
 		}
-		stale = append(stale, r.Key)
+		stale = append(stale, TrustEntry{Key: r.Key, Hash: r.Hash})
 	}
 	// Computed before anything is written: a config.toml that does not parse
 	// stops the install with every file as it was.
@@ -346,7 +346,7 @@ func CodexInstall(reg *agenthook.Registry, opts CodexOptions) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if tomlOut, err = removeTrust(tomlIn, stale); err == nil {
+	if tomlOut, err = removeTrustIf(tomlIn, stale); err == nil {
 		tomlOut, err = setTrust(tomlOut, trust)
 	}
 	if err != nil {
@@ -558,7 +558,7 @@ func CodexUninstall(opts CodexOptions) error {
 		return err
 	}
 	removed := 0
-	var keys []string
+	var keys []TrustEntry
 	for _, r := range rec.Entries {
 		groups := doc.hooks[r.Event]
 		i, st := locate(groups, r.Event, &r, r.Command)
@@ -566,9 +566,9 @@ func CodexUninstall(opts CodexOptions) error {
 		case locOurs:
 			doc.hooks[r.Event] = slices.Delete(groups, i, i+1)
 			removed++
-			keys = append(keys, r.Key, stateKey(file, r.Event, i, 0))
+			keys = append(keys, TrustEntry{Key: r.Key, Hash: r.Hash}, TrustEntry{Key: stateKey(file, r.Event, i, 0), Hash: r.Hash})
 		case locAbsent:
-			keys = append(keys, r.Key)
+			keys = append(keys, TrustEntry{Key: r.Key, Hash: r.Hash})
 		}
 		if len(doc.hooks[r.Event]) == 0 {
 			delete(doc.hooks, r.Event)
@@ -590,7 +590,7 @@ func CodexUninstall(opts CodexOptions) error {
 			}
 		}
 	}
-	tomlErr := updateConfigToml(o.ConfigToml, func(b []byte) ([]byte, error) { return removeTrust(b, keys) })
+	tomlErr := updateConfigToml(o.ConfigToml, func(b []byte) ([]byte, error) { return removeTrustIf(b, keys) })
 	if err := os.Remove(o.RecordFile); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
