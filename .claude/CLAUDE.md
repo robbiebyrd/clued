@@ -11,7 +11,7 @@ released on its own (see Build and test).
 
 | Path | What it is |
 |---|---|
-| `hooks/hooks.json`, `hooks/` | The plugin's hook registrations (the only ones: Claude Code loads `hooks/hooks.json`, never a root `hooks.json`) and the bash hooks (`event-relay`, `session-start`, `check-setup`, `register-hooks`, `otlp-settings`, `remove-remember-listener`, `uninstall`; `lib/settings.sh`, the settings.json write they share) |
+| `hooks/hooks.json`, `hooks/` | The plugin's hook registrations, generated from the listener registry by `mind-palace hook generate --agent claude-code` (`go generate ./cli`; a test fails when the file is stale) (the only ones: Claude Code loads `hooks/hooks.json`, never a root `hooks.json`) and the bash hooks (`event-relay`, `session-start`, `check-setup`, `register-hooks`, `otlp-settings`, `remove-remember-listener`, `uninstall`; `lib/settings.sh`, the settings.json write they share) |
 | `scripts/eval-codesearch.sh` | Manual, paid run of the code graph evaluation (`eval/codesearch`) in headless `claude -p` sessions per arm; `--verify-only` checks the ground truth without sessions |
 | `scripts/verify-prime.sh` | Manual check, on each release, that the prime report reaches the model once with the plugin's hooks, the settings mirror, an upgrade and a resume (real `claude -p` sessions; `plugin/verify_prime_test.go` runs it only with `CLUED_VERIFY_PRIME=1`) |
 | `scripts/clued` | Shim that locates `mind-palace` (dev checkout via `devRepoPath`, then the release pinned by `.claude-plugin/plugin.json`'s `version`, downloaded once into `~/.claude/plugins/data/clued/bin/releases/v<version>/`, then PATH, then `~/.claude/plugins/data/clued/bin/mind-palace`); `--locate` prints the choice |
@@ -63,6 +63,7 @@ released on its own (see Build and test).
 | `mind-palace/server/codeapi/` | The write-only code transport under `/api/v1/projects/{project}/code/` (manifest, blobs, worktrees, changes, sessions, capabilities), served with `server run --code-store` (`CLUED_SERVER_CODE_STORE`, `mongo` by default and in the `server init` stack); owner and session stamped from the token, `BeforeCodeWrite` refusals (403 `forbidden`, 413 `quota`); and the code graph read routes under `…/code/graph/` (`graph.go`: `search`, `symbol`, `neighbors`, `outline`, `context`, the caller's own view only, token-capped), served with `server run --graph` (`CLUED_SERVER_GRAPH`); the agent tools over them are `session/sessionmcp/code_tools.go` |
 | `mind-palace/server/projects/` | Project slugs (`github.com__owner__repo`) and one store per project built from the server's storage definitions |
 | `mind-palace/store/remotestore/` | Storage plugin `clued`: plans and stories on a clued server through `remote` and `server/storeapi` |
+| `mind-palace/agenthook/`, `mind-palace/agenthook/{claudecode,codex,adapters,agentstore,register,agenthooktest}/` | The agent-neutral hook library (plan 0037-krm; core copied and adapted from speakeasy-api/agenthooks v0.7.7, MIT, see `LICENSE.agenthooks` and `UPSTREAM.md`): the neutral `Event` and `Response`, the merge (strictest decision wins) and the context budget (10 000 characters), the `Registry` of listeners (sync or background, priority, timeout) and the `Dispatcher`; `claudecode` and `codex` are the adapters (payload to event, response to the agent's reply; Codex's patch parser, argv rule, 10 s entry timeout and definition hash; both pass `agenthooktest`'s conformance suite); `adapters` looks one up by `--agent`; `agentstore` is the `session.Store` decorator that projects every captured hook event into the `agent_event` payload (tool kinds, file operations, no command under `captureContent: false`); `register` generates `hooks/hooks.json` from the registry (`ClaudeHooksJSON`) and installs, checks and uninstalls clued's Codex entries and their trust table in `config.toml` |
 | `mind-palace/hookguard/` | Rules behind the hooks the binary serves (the `write-guard`, `stop-guard` and `peer-guard` listeners of `mind-palace hook run`: a warning, never a denial, before an edit to a file another live agent of the repository edited in the last 30 minutes, from a snapshot under `<config dir>/peers/`; `peerGuard`, `CLUED_PEER_GUARD`); the status review (the `status-review` listener, `review`) lives in `service/review.go`; the remote-mode capture (`hook run --background`) lives in `cli/hook_relay.go` over `session/ingest`, `session/catchup` and `session/codesync` |
 | `mind-palace/plugin/` | Go tests that execute the bash hooks and the shim, in local and remote mode (the remote tests start a clued server in the test) |
 | `Dockerfile.server` | The clued server image (`ghcr.io/robbiebyrd/clued-server`, published by the release workflow); it compiles nothing and copies `mind-palace_linux_<arch>` from `BINARIES` (`dist/` by default) |
@@ -158,10 +159,9 @@ Use port `27017` for a local `mongod` (what CI's service container uses) or
   `capture`, `context-warm`, which `hooks/event-relay` and
   `hooks/session-start` run with `--background`) and prints the agent's
   encoded reply, bare hook JSON, not the `{"ok": …}` envelope. It always
-  exits 0 and logs problems to `<config dir>/hook.log` (it replaces
-  `relay.log`). The synchronous listeners of one Codex event must add up to
+  exits 0 and logs problems to `<config dir>/hook.log` (the former remote-mode log was renamed). The synchronous listeners of one Codex event must add up to
   at most `codex.EntryTimeout` (10 s): `TestCodexSyncDeadlinesFitTheEntryTimeout`
-  fails the build otherwise. `hook status` is the status line.
+  fails the build otherwise. `hook generate|install|check|uninstall` write `hooks/hooks.json` and clued's Codex entries; `hook status` is the status line.
   Store plugins persist what they are given and must pass `store/storetest`;
   session stores pass `session/sessiontest`. The remote adapters
   (`store/remotestore`, `session/remotesession`) run those suites over

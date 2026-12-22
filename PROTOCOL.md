@@ -406,8 +406,8 @@ payload (and `--config` when given). With `--background` only the background
 listeners run, in priority order, and nothing is printed (Claude Code's
 `hooks/event-relay` runs it asynchronously). With `CLUED_NO_CAPTURE=1` (a
 memory engine's own `claude -p`) every listener but `write-guard` is skipped.
-The old subcommands `hook write-guard`, `peer-guard`, `stop-guard`,
-`status-review`, `prime` and `relay` are gone, with their flags
+The old per-hook subcommands (the write, peer and stop guards, the status
+review, prime and relay) are gone, with their flags
 (`--plans-dir` and `--stories-dir` still work as global flags; `--every`,
 `--state-dir`, `--max-chars` and `--budget` are fixed in the listeners).
 
@@ -456,15 +456,21 @@ envelope of section 1.1; any other `--agent` is a `bad_request` (exit 2).
   asks for its review. A `config.toml` that does not parse stops the install
   before any file is written (the error names the file; it is left untouched).
   Prints
-  `{"ok":true,"result":{"hooksFile":"…","entries":14}}`.
+  `{"ok":true,"result":{"hooksFile":"…","entries":14,"notTrusted":0}}`:
+  `notTrusted` is how many entries a `check` run right after the write reports
+  in any state but `ok` (an entry the user edited, or one whose trust row Codex
+  wants reviewed), so `0` means every entry is installed and trusted.
 - `check` prints `{"ok":true,"result":{"entries":[{"event","state","reason","next"}]}}`
   and exits 0 whatever the states: `ok`, `missing`, `outdated` (the launcher or
   the definition changed), `untrusted` (a current entry whose row is missing from
   `config.toml`'s trust table, next step `register-hooks --codex`, or whose
   `trusted_hash` differs, next step `/hooks` in Codex; also when the file does
-  not parse), `modified` (a recorded entry was edited), `foreign` (an
-  entry that runs clued's launcher but is not in the record).
-- The prime report's `CLUED` section (`hook prime`, `context prime`) adds a
+  not parse), `modified` (a recorded entry was edited), `foreign` (a group that runs
+  clued's launcher but is not in the record: one clued did not write, or one
+  clued wrote whose command or fields were edited so it is no longer found by
+  its recorded position; one `foreign` result per such command, next step
+  "remove it, or `register-hooks --codex`").
+- The prime report's `CLUED` section (`context prime` and the `prime` listener) adds a
   last line `codex hooks: <state> (<next step>)` when the record exists: `ok`, or
   the first entry state that is not (`prime_context` over MCP omits it).
 - `uninstall` removes the recorded entries that are still as clued wrote them
@@ -474,6 +480,11 @@ envelope of section 1.1; any other `--agent` is a `bad_request` (exit 2).
   command reports it after the rest is done) and the record. The record's
   `hooksFile` must be a clean absolute path, else the uninstall refuses.
   Without a record it does nothing and prints `{"ok":true,"result":{"uninstalled":true}}`.
+  When `config.toml` does not parse, the hooks entries and the record are still
+  removed, the trust rows stay, and the result carries a `warning` string:
+  `{"ok":true,"result":{"uninstalled":true,"warning":"<file>: … : clued's trust
+  rows were left in it"}}` (a field of `result`, distinct from the envelope's
+  top-level `warning` of section 1.1).
 
 **Listener `write-guard`** (`PreToolUse`). Reads the tool call as Claude
 Code sends it: `tool_name`, `cwd` and `tool_input` (`file_path` or

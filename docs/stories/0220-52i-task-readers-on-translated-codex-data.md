@@ -6,7 +6,7 @@ type: task
 status: blocked
 priority: "3"
 created: "2026-12-21T14:50:48.237Z"
-updated: "2026-12-22T17:51:53.997Z"
+updated: "2026-12-22T19:21:21.507Z"
 tags:
   - codex
   - capture
@@ -24,6 +24,7 @@ links:
     - docs/plans/0032-z7t-impl-implement-clued-for-codex-and-other-agents.md
   plans:
     - ["0033-tlp", "included", ["4.4"]]
+    - ["0038-vw4", "included"]
 progress:
   "1":
     status: pending
@@ -31,6 +32,7 @@ progress:
     status: pending
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
+  - 59c992dc-7e02-4959-a73e-087c3c15b1de
 ---
 
 # Readers on translated Codex data
@@ -57,3 +59,5 @@ Not in the readers, unless the reader has a bug for Claude Code too.
 ## Work Log
 
 ### 2026-12-22T17:51:53.609Z - Blocked (2026-12-22): design 0036-how replaces this story's approach (Codex events become an adapter of the agent-neutral hook library, not a translation into Claude Code's shape). The hook-event readers are carried by plan 0038-vw4; the transcript readers wait on story 0236-td7 (agent-neutral transcript model). Do not start it from plan 0033.
+
+### 2026-12-22T19:21:21.507Z - Carried out by plan 2 of design 0036-how (0038-vw4)

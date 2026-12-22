@@ -6,7 +6,7 @@ type: feat
 status: blocked
 priority: "3"
 created: "2026-12-21T14:50:55.156Z"
-updated: "2026-12-22T17:51:47.351Z"
+updated: "2026-12-22T19:21:16.764Z"
 tags:
   - codex
   - hooks
@@ -24,6 +24,7 @@ links:
     - docs/plans/0032-z7t-impl-implement-clued-for-codex-and-other-agents.md
   plans:
     - ["0033-tlp", "included", ["6.2"]]
+    - ["0037-krm", "included"]
 progress:
   "1":
     status: pending
@@ -31,6 +32,7 @@ progress:
     status: pending
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
+  - 59c992dc-7e02-4959-a73e-087c3c15b1de
 ---
 
 # Register Codex hooks in ~/.codex/hooks.json
@@ -57,3 +59,5 @@ Per plan 0032-z7t section 6.2.
 ## Work Log
 
 ### 2026-12-22T17:51:46.879Z - Blocked (2026-12-22): design 0036-how replaces this story's approach (Codex events become an adapter of the agent-neutral hook library, not a translation into Claude Code's shape). Plan 0037-krm (in progress) carries it; do not start it from plan 0033. 0037-krm step 6.2 relinks it.
+
+### 2026-12-22T19:21:16.764Z - Carried out by plan 1 of design 0036-how (0037-krm)

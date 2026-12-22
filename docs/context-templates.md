@@ -241,8 +241,8 @@ caches the new values: run it when a value looks wrong.
 Use `{{age .Memory.CollectedAt}}` to show how old a value is.
 
 The cache is also warmed ahead of renders, for `.Clued`, `.Files`, `.Git`,
-`.Memory` and `.Build`: by the capture daemon in local mode and by `hook
-relay` in remote mode. Warming only saves time. A render checks freshness
+`.Memory` and `.Build`: by the capture daemon in local mode and by `hook run
+--background` in remote mode. Warming only saves time. A render checks freshness
 itself. [PROTOCOL.md](../PROTOCOL.md) section 4.8 says when warming runs and
 what it trusts.
 
