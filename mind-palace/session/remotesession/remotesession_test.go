@@ -928,7 +928,9 @@ func TestHookEventFillOperationsAreUnsupported(t *testing.T) {
 // FileRow and CommandRow cross the wire and back unchanged.
 func TestRemoteFileEventsTypedRows(t *testing.T) {
 	sessiontest.RunOnly(t, func(t *testing.T) session.Store { return newHarness(t, false) },
-		"file events", "bash events", "hook event ids by tool use")
+		"file events select tracked and measured file events by path, newest first",
+		"bash events filter by regex, session and account, newest first",
+		"hook event ids by tool use are scoped to the session")
 }
 
 // oldServer answers every route but /capabilities with the real handler and
@@ -979,11 +981,20 @@ func TestFileAndBashEventsAgainstAServerWithoutAgentEventsAreErrServerTooOld(t *
 	}
 }
 
-func TestCapabilitiesAreAskedOnceAndAFailureIsKept(t *testing.T) {
-	var n int
+func TestCapabilitiesAreAskedOnceAndATransportFailureIsRetried(t *testing.T) {
+	var caps int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		n++
-		http.Error(w, "boom", http.StatusInternalServerError)
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != "/api/v1/session/capabilities" {
+			_, _ = w.Write([]byte(`{"ok":true,"result":[]}`))
+			return
+		}
+		caps++
+		if caps == 1 {
+			http.Error(w, "boom", http.StatusInternalServerError)
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"agent":true,"agentEvents":1}}`))
 	}))
 	t.Cleanup(srv.Close)
 	c, err := remote.New(session.Config{ServerURL: srv.URL, ServerToken: tokenPrefix + "acc"})
@@ -991,14 +1002,20 @@ func TestCapabilitiesAreAskedOnceAndAFailureIsKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := remotesession.New(c)
-	for i := 0; i < 2; i++ {
-		_, err = st.FileEvents(ctx, session.FileQuery{AccountID: "acc"})
-		var tooOld *remotesession.ErrServerTooOld
-		if err == nil || errors.As(err, &tooOld) {
-			t.Fatalf("FileEvents err = %v, want the transport error", err)
-		}
+	var tooOld *remotesession.ErrServerTooOld
+	// First call: the transport error, not ErrServerTooOld.
+	if _, err = st.FileEvents(ctx, session.FileQuery{AccountID: "acc"}); err == nil || errors.As(err, &tooOld) {
+		t.Fatalf("first FileEvents err = %v, want the transport error", err)
 	}
-	if n != 1 {
-		t.Errorf("/capabilities requested %d times, want 1", n)
+	// Second call asks again, succeeds and caches.
+	if _, err = st.FileEvents(ctx, session.FileQuery{AccountID: "acc"}); err != nil {
+		t.Fatalf("second FileEvents: %v", err)
+	}
+	// Third call makes no capabilities request.
+	if _, err = st.BashEvents(ctx, session.CommandQuery{AccountID: "acc"}); err != nil {
+		t.Fatalf("BashEvents: %v", err)
+	}
+	if caps != 2 {
+		t.Errorf("/capabilities requested %d times, want 2 (one failure, one answer)", caps)
 	}
 }

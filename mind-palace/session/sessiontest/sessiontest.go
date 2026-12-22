@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -33,8 +34,8 @@ func Run(t *testing.T, open func(*testing.T) session.Store) {
 	run(t, open, nil)
 }
 
-// RunOnly executes the suite's cases whose name contains one of the given
-// substrings, so an adapter's own test can pin a few cases by name.
+// RunOnly executes the suite's cases whose name is one of the given
+// exact names, so an adapter's own test can pin a few cases by name.
 func RunOnly(t *testing.T, open func(*testing.T) session.Store, names ...string) {
 	run(t, open, names)
 }
@@ -137,26 +138,19 @@ func run(t *testing.T, open func(*testing.T) session.Store, only []string) {
 		{"returned documents are copies", returnedDocsAreCopies},
 		{"stored inputs are copies", storedInputsAreCopies},
 	}
-	ran := 0
+	ran := map[string]bool{}
 	for _, c := range cases {
-		if only != nil && !containsAny(c.name, only) {
+		if only != nil && !slices.Contains(only, c.name) {
 			continue
 		}
-		ran++
+		ran[c.name] = true
 		t.Run(c.name, func(t *testing.T) { runCase(t, c.run, open(t)) })
 	}
-	if only != nil && ran == 0 {
-		t.Fatalf("no sessiontest case matches %q", only)
-	}
-}
-
-func containsAny(s string, subs []string) bool {
-	for _, sub := range subs {
-		if strings.Contains(s, sub) {
-			return true
+	for _, name := range only {
+		if !ran[name] {
+			t.Fatalf("no sessiontest case is named %q", name)
 		}
 	}
-	return false
 }
 
 func must(t *testing.T, err error) {

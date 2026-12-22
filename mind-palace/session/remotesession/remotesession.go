@@ -85,9 +85,13 @@ func (e *ErrServerTooOld) Error() string {
 type Store struct {
 	c *remote.Client
 
-	capsOnce sync.Once
-	caps     session.Capabilities
-	capsErr  error
+	// capsMu guards the capabilities answer; capsKnown is set only for a
+	// definitive answer (a response, or ErrNoAgentSupport), never for a
+	// transport or context error.
+	capsMu    sync.Mutex
+	capsKnown bool
+	caps      session.Capabilities
+	capsErr   error
 }
 
 var _ session.Store = (*Store)(nil)
@@ -95,16 +99,24 @@ var _ session.Store = (*Store)(nil)
 // New returns the store that calls the server c talks to.
 func New(c *remote.Client) session.Store { return &Store{c: c} }
 
-// requireAgentEvents asks the server's capabilities once for the store's
-// life (a failure is kept too) and refuses a server without typed rows.
+// requireAgentEvents asks the server's capabilities until it gets a
+// definitive answer, then keeps it for the store's life. A transport or
+// context error goes to that caller and the next call asks again. A server
+// without agentEvents is refused.
 func (s *Store) requireAgentEvents(ctx context.Context, feature string) error {
-	s.capsOnce.Do(func() { s.caps, s.capsErr = Capabilities(ctx, s.c) })
-	err := s.capsErr
-	if err != nil && !errors.Is(err, ErrNoAgentSupport) {
-		return err
+	s.capsMu.Lock()
+	if !s.capsKnown {
+		caps, err := Capabilities(ctx, s.c)
+		if err != nil && !errors.Is(err, ErrNoAgentSupport) {
+			s.capsMu.Unlock()
+			return err
+		}
+		s.caps, s.capsErr, s.capsKnown = caps, err, true
 	}
-	if err != nil || s.caps.AgentEvents < session.AgentEventsVersion {
-		return &ErrServerTooOld{URL: s.c.BaseURL(), ServerVersion: s.caps.Version, ClientVersion: remote.Version, Feature: feature}
+	caps, err := s.caps, s.capsErr
+	s.capsMu.Unlock()
+	if err != nil || caps.AgentEvents < session.AgentEventsVersion {
+		return &ErrServerTooOld{URL: s.c.BaseURL(), ServerVersion: caps.Version, ClientVersion: remote.Version, Feature: feature}
 	}
 	return nil
 }
