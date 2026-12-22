@@ -1,0 +1,79 @@
+---
+id: 0252-cr2
+title: 'Hook library: documentation, manual checks and plan 0033''s stories'
+purpose: Leave the docs, the protocol reference and plan 0033's stories describing the hooks as they now are.
+type: chor
+status: in_progress
+priority: "2"
+effort: M
+created: "2026-12-22T16:27:43.683Z"
+updated: "2026-12-22T19:27:03.227Z"
+started: "2026-12-22T19:17:17.102Z"
+tags:
+  - hooks
+  - agenthook
+  - codex
+  - p1-wave-10
+milestone: ""
+due_date: ""
+planned_start: ""
+planned_end: ""
+order: 15
+links:
+  repo:
+    remote: https://github.com/robbiebyrd/clued
+    local: ~/clued
+  stories:
+    - ["0247-omx", "depends"]
+    - ["0250-xbu", "depends"]
+  plans:
+    - ["0037-krm", "included", ["6.2"]]
+progress:
+  "1":
+    status: pending
+  "2":
+    status: pending
+  "3":
+    status: pending
+  "4":
+    status: pending
+sessions:
+  - 59c992dc-7e02-4959-a73e-087c3c15b1de
+---
+
+# Hook library: documentation, manual checks and plan 0033's stories
+
+## Problem Statement
+
+PROTOCOL.md, the READMEs, `docs/agents.md`, CLAUDE.md, two skills and `scripts/verify-prime.sh` name the removed subcommands, and 0033's stories still describe the old Codex approach.
+
+The full task, with interfaces, test names and exact values, is section 6.2 of plan 0037-krm; design 0036-how gives the reasons.
+
+## Steps
+
+### 1: Update every reference
+
+The grep of plan 0037-krm section 6.2 Step 1 prints nothing afterwards.
+
+### 2: Manual checks
+
+`scripts/verify-prime.sh`; one real Claude Code session: a `Write` to `docs/plans/x.md` is denied and `SessionStart` is stored once.
+
+### 3: 0033's stories
+
+Work-log line and plan link on 0219-dul, 0222-7wb, 0227-zy3, 0230-5y5, 0231-9nr.
+
+### 4: Full suite and pull request
+
+With and without MongoDB.
+
+## Acceptance Criteria
+
+- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
+- [ ] VERIFY: `cd mind-palace && MIND_PALACE_TEST_MONGODB_URI=mongodb://127.0.0.1:27017 go test -race ./...`
+- [ ] [MANUAL] `scripts/verify-prime.sh` passes
+- [ ] [MANUAL] In a real Claude Code session a `Write` to `docs/plans/x.md` is denied and the session's `SessionStart` is stored once
+
+## Work Log
+
+### 2026-12-22T19:27:03.227Z - Docs and 0033 story links done in 02797f1 and 7642399, reviewed. Open: verify-prime.sh, a live Claude Code session, the pull request.
