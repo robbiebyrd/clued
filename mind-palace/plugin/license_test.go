@@ -295,6 +295,33 @@ func TestCopiedCodeAttribution(t *testing.T) {
 			}
 		}
 	}
+	// Clued's own packages under agenthook/: header, or listed by path under
+	// "Original files" in agenthook/UPSTREAM.md.
+	upTop, err := os.ReadFile(filepath.Join(root, "mind-palace", "agenthook", "UPSTREAM.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, origTop, _ := strings.Cut(string(upTop), "## Original files")
+	for _, sub := range []string{"adapters", "agenthooktest"} {
+		files, _ := filepath.Glob(filepath.Join(root, "mind-palace", "agenthook", sub, "*.go"))
+		if len(files) == 0 {
+			t.Errorf("no Go files under agenthook/%s", sub)
+		}
+		for _, p := range files {
+			base := filepath.Base(p)
+			if strings.HasSuffix(base, "_test.go") {
+				continue
+			}
+			b, _ := os.ReadFile(p)
+			first, _, _ := strings.Cut(string(b), "\n")
+			if strings.HasPrefix(first, header) && strings.HasSuffix(first, tail) {
+				continue
+			}
+			if !strings.Contains(origTop, "`"+sub+"/"+base+"`") {
+				t.Errorf("agenthook/%s/%s lacks the header and is not under \"Original files\" in agenthook/UPSTREAM.md", sub, base)
+			}
+		}
+	}
 	if headerChecked == 0 {
 		t.Fatal("no file was checked for the attribution header")
 	}

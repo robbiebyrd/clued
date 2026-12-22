@@ -49,10 +49,13 @@ type adapter struct{}
 // New returns the Codex adapter.
 func New() agenthook.Adapter { return adapter{} }
 
-func (adapter) Agent() string                           { return "codex" }
-func (adapter) Capabilities() agenthook.Capabilities    { return capabilities }
-func (adapter) ContextLimit() int                       { return ContextLimit }
-func (adapter) NativeEvents() []string                  { return NativeEvents() }
+func (adapter) Agent() string                        { return "codex" }
+func (adapter) Capabilities() agenthook.Capabilities { return capabilities }
+func (adapter) ContextLimit() int                    { return ContextLimit }
+func (adapter) NativeEvents() []string               { return NativeEvents() }
+
+// DetachesBackground: Codex runs every hook synchronously.
+func (adapter) DetachesBackground() bool                { return true }
 func (adapter) NoOpinion(*agenthook.Event) []byte       { return nil }
 func (adapter) ToolNames(k agenthook.ToolKind) []string { return toolNames(k) }
 func (adapter) KindOf(native string) agenthook.Kind     { return kindOf(native) }

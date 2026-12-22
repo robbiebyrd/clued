@@ -277,3 +277,77 @@ func TestRegistryAddValidatesModeAndCopies(t *testing.T) {
 		t.Fatalf("aliased: %+v", got)
 	}
 }
+
+type panicAdapter struct {
+	fakeAdapter
+	decode, encode bool
+}
+
+func (p panicAdapter) Decode(b []byte, now time.Time) (*Event, error) {
+	if p.decode {
+		panic("decode")
+	}
+	return p.fakeAdapter.Decode(b, now)
+}
+func (p panicAdapter) Encode(ev *Event, r Response) ([]byte, error) {
+	if p.encode {
+		panic("encode")
+	}
+	return p.fakeAdapter.Encode(ev, r)
+}
+
+func TestRunNeverPanics(t *testing.T) {
+	for _, pa := range []panicAdapter{{fakeAdapter{"x", 100}, true, false}, {fakeAdapter{"x", 100}, false, true}} {
+		d, logs := newDisp(t, "x", 100, ctxListener("l", 1, "c", nil))
+		d.Adapters["x"] = pa
+		if out := run(d, "x", false, prePayload); out != "" {
+			t.Fatalf("stdout %q", out)
+		}
+		if len(*logs) == 0 {
+			t.Fatal("not logged")
+		}
+	}
+	d, _ := newDisp(t, "x", 100)
+	d.Log = func(string) { panic("log") }
+	run(d, "x", false, "garbage")
+}
+
+func TestCancelledParentIsNotATimeout(t *testing.T) {
+	d, _ := newDisp(t, "x", 100, Listener{Name: "slow", Timeout: time.Minute, Handle: func(ctx context.Context, ev *Event) (Response, error) {
+		<-ctx.Done()
+		return Response{}, ctx.Err()
+	}})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var out bytes.Buffer
+	d.Run(ctx, "x", false, strings.NewReader(prePayload), &out)
+	if strings.Contains(out.String(), "timeout") || !strings.Contains(out.String(), "cancelled") {
+		t.Fatal(out.String())
+	}
+}
+
+func TestResultAtDeadlineIsKept(t *testing.T) {
+	o := call(context.Background(), 20*time.Millisecond, func(ctx context.Context) (Response, error) {
+		<-ctx.Done()
+		return Response{Context: "late"}, nil
+	})
+	if o.fail != "" || o.resp.Context != "late" {
+		t.Fatalf("%+v", o)
+	}
+}
+
+type detachingAdapter struct{ fakeAdapter }
+
+func (detachingAdapter) DetachesBackground() bool { return true }
+
+func TestDetachFollowsTheAdapterNotTheName(t *testing.T) {
+	var calls int
+	obs := Listener{Name: "obs", Mode: Background, Observe: func(context.Context, *Event) error { return nil }}
+	d, _ := newDisp(t, "third", 100, obs)
+	d.Adapters["third"] = detachingAdapter{fakeAdapter{"third", 100}}
+	d.Detach = func(string, []byte) error { calls++; return nil }
+	run(d, "third", false, prePayload)
+	if calls != 1 {
+		t.Fatal("no detach")
+	}
+}

@@ -8,6 +8,9 @@ import (
 	"os/exec"
 )
 
+// The payload write is synchronous: the parent waits until the child has
+// read it all from the pipe, so a child that never reads stalls the hook.
+//
 // DetachSelf starts this executable with args in a new session (a new process
 // group on Windows), hands it payload on stdin, sends its stdout and stderr to
 // the null device and does not wait for it. The agent only waits on the

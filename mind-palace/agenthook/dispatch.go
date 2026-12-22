@@ -11,6 +11,11 @@ import (
 // maxBodyBytes, so anything the daemon would take still decodes here.
 const MaxPayload = 16 << 20
 
+// BackgroundDetacher is implemented by an adapter whose agent runs every hook
+// synchronously (Codex): the dispatcher then hands the event's background
+// listeners to a detached child instead of running them in the hook.
+type BackgroundDetacher interface{ DetachesBackground() bool }
+
 // Dispatcher runs the registered listeners for one hook payload. It never
 // changes the working directory and never fails: every problem is logged and
 // answered with the adapter's no-opinion reply.
@@ -19,7 +24,8 @@ type Dispatcher struct {
 	Adapters map[string]Adapter
 	// Log gets one line per problem; nil discards.
 	Log func(string)
-	// LogPath names the log in the "see ..." hint of a contained failure.
+	// LogPath names the log in the "see ..." hint of a contained failure;
+	// `hook run` must pass the absolute <config dir>/hook.log.
 	LogPath   string
 	NoCapture bool
 	// Detach starts the background run of a Codex event (hook run
@@ -30,6 +36,7 @@ type Dispatcher struct {
 }
 
 func (d *Dispatcher) logf(format string, a ...any) {
+	defer func() { _ = recover() }() // a failing logger must not fail the hook
 	if d.Log != nil {
 		d.Log(fmt.Sprintf(format, a...))
 	}
@@ -38,6 +45,11 @@ func (d *Dispatcher) logf(format string, a ...any) {
 // Run reads one payload from stdin, runs the listeners of agent and writes
 // the reply to stdout. A background run writes nothing.
 func (d *Dispatcher) Run(ctx context.Context, agent string, background bool, stdin io.Reader, stdout io.Writer) {
+	defer func() {
+		if p := recover(); p != nil {
+			d.logf("%s: panic in dispatcher: %v", agent, p)
+		}
+	}()
 	ad, ok := d.Adapters[agent]
 	if !ok {
 		d.logf("unknown agent %q", agent)
@@ -77,7 +89,7 @@ func (d *Dispatcher) Run(ctx context.Context, agent string, background bool, std
 		return
 	}
 	d.runSync(ctx, ad, ev, stdout)
-	if agent == "codex" && d.Detach != nil &&
+	if bd, ok := ad.(BackgroundDetacher); ok && bd.DetachesBackground() && d.Detach != nil &&
 		len(d.Registry.Select(ev, Background, d.NoCapture)) > 0 {
 		if err := d.Detach(agent, payload); err != nil {
 			d.logf("%s: detaching background run: %v", agent, err)
@@ -114,11 +126,16 @@ func call(ctx context.Context, timeout time.Duration, fn func(context.Context) (
 	}()
 	select {
 	case o := <-done:
-		if o.fail == "" && cctx.Err() == context.DeadlineExceeded {
-			return outcome{fail: "timeout", err: cctx.Err()}
-		}
 		return o
 	case <-cctx.Done():
+		select { // a result that arrived with the deadline wins
+		case o := <-done:
+			return o
+		case <-time.After(5 * time.Millisecond):
+		}
+		if ctx.Err() != nil {
+			return outcome{fail: "cancelled", err: ctx.Err()}
+		}
 		return outcome{fail: "timeout", err: cctx.Err()}
 	}
 }
@@ -162,6 +179,7 @@ func (d *Dispatcher) runSync(ctx context.Context, ad Adapter, ev *Event, stdout 
 		answers = append(answers, Answer{Listener: l.Name, Response: r})
 	}
 	merged := Merge(answers)
+	// Each answer was cut already, so a second marker is possible here; cosmetic.
 	merged.Context = Cut(merged.Context, limit)
 	lowered, dropped := ad.Capabilities().Lower(ev.Kind, merged)
 	if len(dropped) > 0 {
