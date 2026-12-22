@@ -70,6 +70,11 @@ func TestOversizeHookIsPreview(t *testing.T) {
 	if d["hook_event_name"] != "PreToolUse" || d["tool_name"] != "Write" || d["tool_use_id"] != "toolu_2" || d["created_at"] == nil {
 		t.Errorf("preview %v", d)
 	}
+	ae, _ := d["agent_event"].(map[string]any)
+	aeTool, _ := ae["tool"].(map[string]any)
+	if ae["kind"] != "tool.pre" || aeTool["name"] != "Write" {
+		t.Errorf("agent_event preview = %v", d["agent_event"])
+	}
 	f, _ := d["fetch"].(map[string]any)
 	mcp, _ := f["mcp"].(map[string]any)
 	args, _ := mcp["args"].(map[string]any)
@@ -193,4 +198,23 @@ func TestPreviewExcerptEmptyWithoutInput(t *testing.T) {
 	if ex := data(t, r.rec.all()[0])["excerpt"]; ex != "" {
 		t.Errorf("excerpt %q", ex)
 	}
+}
+
+func TestOversizeCodexHookPreviewCarriesTheNeutralKindAndTool(t *testing.T) {
+	r := newRig(t)
+	r.upsert(t, orig)
+	r.hook(t, hookEv("PostToolUse", map[string]any{
+		"clued_agent": "codex", "tool_name": "apply_patch", "tool_use_id": "exec-1",
+		"tool_input": map[string]any{"command": "*** Begin Patch\n*** Add File: a.txt\n+" + strings.Repeat("x", 20<<10) + "\n*** End Patch"},
+	}))
+	got := r.rec.all()
+	if len(got) != 1 || got[0].Payload != events.TierPreview {
+		t.Fatalf("got %v", r.rec.types())
+	}
+	ae, _ := data(t, got[0])["agent_event"].(map[string]any)
+	aeTool, _ := ae["tool"].(map[string]any)
+	if ae["kind"] != "tool.post" || aeTool["name"] != "apply_patch" {
+		t.Errorf("agent_event preview = %v", ae)
+	}
+	r.rec.validateAll(t)
 }

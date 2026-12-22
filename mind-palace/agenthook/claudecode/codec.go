@@ -108,13 +108,14 @@ type in struct {
 	NewCWD               string          `json:"new_cwd"`
 	HookEventName        string          `json:"hook_event_name"`
 	PermissionMode       string          `json:"permission_mode"`
-	Model                string          `json:"model"`
+	Model                json.RawMessage `json:"model"`
 	PromptID             string          `json:"prompt_id"`
 	ToolName             string          `json:"tool_name"`
 	ToolInput            json.RawMessage `json:"tool_input"`
 	ToolUseID            string          `json:"tool_use_id"`
 	ToolResponse         json.RawMessage `json:"tool_response"`
 	ToolError            string          `json:"tool_error"`
+	Error                string          `json:"error"`
 	Prompt               string          `json:"prompt"`
 	Message              string          `json:"message"`
 	NotificationType     string          `json:"notification_type"`
@@ -141,7 +142,7 @@ func (adapter) Decode(payload []byte, now time.Time) (*agenthook.Event, error) {
 		Time:       now,
 		Session: agenthook.Session{
 			ID: p.SessionID, TurnID: p.PromptID, CWD: p.CWD, TranscriptPath: p.TranscriptPath,
-			Model: p.Model, PermissionMode: p.PermissionMode, Source: p.Source, Reason: p.Reason,
+			Model: modelID(p.Model), PermissionMode: p.PermissionMode, Source: p.Source, Reason: p.Reason,
 		},
 		Raw: json.RawMessage(append([]byte(nil), payload...)),
 	}
@@ -158,6 +159,10 @@ func (adapter) Decode(payload []byte, now time.Time) (*agenthook.Event, error) {
 			addHunks(ev.Tool)
 		}
 		ev.Tool.Error = p.ToolError
+		if ev.Tool.Error == "" && ev.Kind == agenthook.KindToolError {
+			// PostToolUseFailure carries the failure as error.
+			ev.Tool.Error = p.Error
+		}
 	case agenthook.KindPromptSubmitted:
 		ev.Prompt = p.Prompt
 	case agenthook.KindAgentStop, agenthook.KindSubagentStop:
@@ -373,4 +378,20 @@ func addHunks(t *agenthook.Tool) {
 		}
 		t.Files[0].Hunks = append(t.Files[0].Hunks, h)
 	}
+}
+
+// modelID reads the model a payload names: a string, or an object with the
+// model's id (the status line's sample shape, model.id).
+func modelID(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var o struct {
+		ID string `json:"id"`
+	}
+	if json.Unmarshal(raw, &o) == nil {
+		return o.ID
+	}
+	return ""
 }

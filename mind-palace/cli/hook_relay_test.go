@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxcache"
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
 	"github.com/robbiebyrd/clued/mind-palace/server/sessionapi"
@@ -598,7 +599,7 @@ func TestRelayWarmIsSkippedWhenTheBudgetIsSpent(t *testing.T) {
 	defer cancel()
 	problems := &problems{}
 
-	app.relayWarm(ctx, session.Doc{"hook_event_name": "Stop", "cwd": root}, problems)
+	app.relayWarm(ctx, &agenthook.Event{Kind: agenthook.KindAgentStop, Session: agenthook.Session{CWD: root}}, problems)
 
 	if _, err := os.Stat(cachePath); err == nil {
 		t.Error("warmed with no budget left")

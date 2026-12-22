@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 )
 
 const (
@@ -42,19 +42,20 @@ type warmEvent struct {
 	overtaken           bool
 }
 
-// warmsOn reports whether a hook event of this name warms its session's
+// warmsOn reports whether a hook event of this kind warms its session's
 // directory.
-func warmsOn(name string) bool {
-	switch name {
-	case "SessionStart", "UserPromptSubmit", "PostToolUse", "FileChanged", "Stop", "CwdChanged":
+func warmsOn(kind agenthook.Kind) bool {
+	switch kind {
+	case agenthook.KindSessionStart, agenthook.KindPromptSubmitted, agenthook.KindToolPost,
+		agenthook.KindFileEdited, agenthook.KindAgentStop, agenthook.KindCwdChanged:
 		return true
 	}
 	return false
 }
 
 // noteEvent starts warming the directory of the event's session for the
-// warm timer. SessionEnd ends its session and CwdChanged takes it out of its
-// old directories. It only touches memory, so the hook waits for neither the
+// warm timer. session.end ends its session and cwd.changed takes it out of its
+// old directories. An event that did not decode (nil) warms nothing. It only touches memory, so the hook waits for neither the
 // file system nor Warm: the event is checked in the background, one check
 // per session at a time (an event that comes meanwhile waits, the latest
 // replacing an older one) and at most maxTranscriptChecks in all.
@@ -64,29 +65,29 @@ func warmsOn(name string) bool {
 // transcript Claude Code wrote, and the directory warmed is one the user
 // worked in. The transcript can name the new directory of a CwdChanged a
 // little later than the event comes.
-func (d *Daemon) noteEvent(event session.Doc) {
-	if d.opts.Warm == nil {
+func (d *Daemon) noteEvent(event *agenthook.Event) {
+	if d.opts.Warm == nil || event == nil {
 		return
 	}
-	sessionID, _ := event.String("session_id")
-	name, _ := event.String("hook_event_name")
+	sessionID := event.Session.ID
+	kind := event.Kind
 
 	d.mu.Lock()
-	switch name {
-	case "SessionEnd":
+	switch kind {
+	case agenthook.KindSessionEnd:
 		d.endWarmSession(sessionID)
-	case "CwdChanged":
+	case agenthook.KindCwdChanged:
 		d.leaveRoots(sessionID)
 	// A resumed session keeps its id.
-	case "SessionStart", "UserPromptSubmit":
+	case agenthook.KindSessionStart, agenthook.KindPromptSubmitted:
 		d.ended = slices.DeleteFunc(d.ended, func(id string) bool { return id == sessionID })
 	}
-	if !warmsOn(name) || slices.Contains(d.ended, sessionID) {
+	if !warmsOn(kind) || slices.Contains(d.ended, sessionID) {
 		d.mu.Unlock()
 		return
 	}
 	e := &warmEvent{session: sessionID, at: d.now()}
-	e.transcript, _ = event.String("transcript_path")
+	e.transcript = event.Session.TranscriptPath
 	// One event per session waits: the latest replaces an older one.
 	if _, waiting := d.pendingChecks[sessionID]; !waiting {
 		if len(d.checkOrder) >= maxPendingChecks {

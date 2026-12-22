@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/server/httpapi"
 	"github.com/robbiebyrd/clued/mind-palace/server/projects"
@@ -355,11 +356,11 @@ func (d *Daemon) handleEvent(w http.ResponseWriter, r *http.Request) {
 	tr, _ := d.ingest.Handle(context.WithoutCancel(r.Context()), body)
 	if tr.SessionID != "" {
 		d.trackSession(tr.SessionID, tr.TranscriptPath)
-		if name, _ := body.String("hook_event_name"); name == "SessionEnd" && d.opts.OTel != nil {
+		if tr.Event != nil && tr.Event.Kind == agenthook.KindSessionEnd && d.opts.OTel != nil {
 			d.exportTrace(tr.SessionID)
 		}
 	}
-	d.noteEvent(body)
+	d.noteEvent(tr.Event)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("ok"))
 }

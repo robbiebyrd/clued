@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 )
 
@@ -51,29 +52,35 @@ const askUserTool = "AskUserQuestion"
 var waitingNotifications = []string{"permission_prompt", "idle_prompt", "elicitation"}
 
 // StateOf is the live state a hook event puts the session in and the
-// reason recorded for it (the event's name, with the tool or notification
-// type that qualified it); "" when the event says nothing about the state.
-func StateOf(ev session.Doc) (state, reason string) {
-	name, _ := ev.String("hook_event_name")
-	switch name {
-	case "UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "SubagentStart":
+// reason recorded for it (the event's native name, with the tool or
+// notification type that qualified it); "" when the event says nothing about
+// the state (or ev is nil).
+func StateOf(ev *agenthook.Event) (state, reason string) {
+	if ev == nil {
+		return "", ""
+	}
+	name := ev.NativeName
+	switch ev.Kind {
+	case agenthook.KindPromptSubmitted, agenthook.KindToolPost, agenthook.KindToolError, agenthook.KindSubagentStart:
 		return Working, name
-	case "PreToolUse":
-		if tool, _ := ev.String("tool_name"); tool == askUserTool {
-			return Waiting, name + ":" + tool
+	case agenthook.KindToolPre:
+		if ev.Agent == "claude-code" && ev.Tool != nil && ev.Tool.Name == askUserTool {
+			return Waiting, name + ":" + askUserTool
 		}
 		return Working, name
-	case "Stop", "StopFailure", "PermissionRequest":
+	case agenthook.KindAgentStop, agenthook.KindAgentStopFailed, agenthook.KindPermissionRequest:
 		return Waiting, name
-	case "Notification":
-		kind, _ := ev.String("notification_type")
+	case agenthook.KindNotification:
+		if ev.Notification == nil {
+			return "", ""
+		}
+		kind := ev.Notification.Type
 		for _, waiting := range waitingNotifications {
 			if strings.HasPrefix(kind, waiting) {
 				return Waiting, name + ":" + kind
 			}
 		}
-		return "", ""
-	case "SessionEnd":
+	case agenthook.KindSessionEnd:
 		return Ended, name
 	}
 	return "", ""

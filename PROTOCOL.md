@@ -784,8 +784,8 @@ after the post, for `session.end` it starts `scripts/clued session memory run
 In remote mode it has a five-second budget: it stamps and stores the event
 through the remote session store exactly as the daemon would (section 4.2),
 then, when the event carries `session_id` and `transcript_path`, runs the
-catch-up (section 4.4), then flushes the WAL, then (`SessionEnd`, with
-`otelEndpoint`) exports the session's trace, and last, when code sync is on
+catch-up (section 4.4), then flushes the WAL, then (a `session.end` event,
+`SessionEnd` of either agent, with `otelEndpoint`) exports the session's trace, and last, when code sync is on
 (`codeSync`, section 11.1), syncs the worktree the event changed with what is
 left of the budget, at most 3 s (section 4.4.1). A `session_id` that is not a
 single safe path element drops the event with a log line. Problems are
@@ -1088,7 +1088,15 @@ left of the 5 s budget, at most 3 s. Nothing runs when `codeSync` is unset
 or false, in local mode, when `captureContent` is `false`, or with
 `CLUED_NO_CAPTURE=1`. Nothing is ever read back.
 
-**Triggers** (`cli/hook_relay.go`, `codeSyncRequest`):
+**Triggers** (`cli/hook_relay.go`, `codeSyncRequest`). The trigger reads the
+event as the agent's adapter decodes it (the neutral kinds `session.start`,
+`session.end`, `tool.post`, `file.edited`, `agent.stop`, `subagent.stop`,
+`cwd.changed`, `worktree.create`, `worktree.remove`), so a Codex event triggers
+as a Claude Code one does: a `tool.post` of any tool whose file operations
+write, edit, delete or move files syncs those paths (a Codex `apply_patch`
+among them: one path per file the patch names, a rename's source too), one
+of a shell tool, or whose files could not be read in full, takes the status
+path. The table names Claude Code's events:
 
 | Hook event | What the run looks at |
 |---|---|
@@ -3306,6 +3314,9 @@ topic). Every `InsertHookEvent` of a real hook event (not the synthetic
 with the session in `subject` and `cluedsession`. The full `data` is the stored
 hook record without `account_id`; when its encoding exceeds 16 KiB the event is a
 `preview` with `hook_event_name`, `tool_name`, `tool_use_id`, `created_at`,
+`agent_event` (`{"kind": <neutral kind>, "tool": {"name": <tool name>}}`, as the
+agent's adapter decodes the record; `tool` only for an event with a tool; absent
+for a record no adapter decodes),
 `excerpt` (the first 512 characters of the JSON of `tool_input`, or of `prompt`)
 and `fetch` (`{"mcp": {"tool": "get_activities", "args": {"session_id": ...}}}`).
 

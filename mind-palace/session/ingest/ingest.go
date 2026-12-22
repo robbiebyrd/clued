@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/backfill"
 	"github.com/robbiebyrd/clued/mind-palace/session/livestate"
@@ -88,6 +90,9 @@ type Tracked struct {
 	// FirstSeen is true when this event is the first the service has seen
 	// for the session, so the caller can start capturing its files.
 	FirstSeen bool
+	// Event is the event decoded through its agent's adapter; nil for a
+	// record clued wrote itself or one no adapter decodes.
+	Event *agenthook.Event
 }
 
 // Handle records one hook event. On the first sight of a session it upserts
@@ -103,6 +108,12 @@ func (s *Service) Handle(ctx context.Context, event session.Doc) (Tracked, error
 	transcriptPath, _ := event.String("transcript_path")
 	cwd, _ := event.String("cwd")
 	tr := Tracked{SessionID: sessionID, TranscriptPath: transcriptPath, Cwd: cwd}
+	// Decoded once: the live state, the model and the caller's own triggers
+	// read the neutral event. A decode error leaves them out, as an unknown
+	// event always did.
+	if decoded, err := agentstore.Decode(event); err == nil {
+		tr.Event = decoded
+	}
 	if sessionID != "" {
 		tr.FirstSeen = s.track(ctx, sessionID, transcriptPath, cwd)
 		s.run(ctx, func(ctx context.Context) { s.touch(ctx, sessionID, time.Now()) })
@@ -123,10 +134,14 @@ func (s *Service) Handle(ctx context.Context, event session.Doc) (Tracked, error
 	}
 	err := s.Store.InsertHookEvent(ictx, ev)
 	if err == nil {
-		if model := modeltrack.EventModel(event); model != "" && sessionID != "" {
+		model := modeltrack.EventModel(tr.Event)
+		if name, _ := event.String("hook_event_name"); name == session.LimitsEventName {
+			model = modeltrack.SampleModel(event) // a status line sample is clued's own record
+		}
+		if model != "" && sessionID != "" {
 			s.run(ctx, func(ctx context.Context) { s.observeModel(ctx, sessionID, model) })
 		}
-		if state, reason := livestate.StateOf(event); state != "" && sessionID != "" {
+		if state, reason := livestate.StateOf(tr.Event); state != "" && sessionID != "" {
 			s.queueState(ctx, sessionID, stateWrite{state: state, reason: reason, at: ev["created_at"].(time.Time)})
 		}
 		if off, _ := event.String(MemoryOffField); off == "off" && sessionID != "" {

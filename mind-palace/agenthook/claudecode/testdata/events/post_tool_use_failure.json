@@ -1,0 +1,47 @@
+{
+  "Agent": "claude-code",
+  "Variant": "",
+  "Kind": "tool.error",
+  "NativeName": "PostToolUseFailure",
+  "Time": "2026-01-02T03:04:05Z",
+  "Session": {
+    "ID": "sess-claude-1",
+    "TurnID": "",
+    "CWD": "/work/repo",
+    "TranscriptPath": "/tmp/claude/transcript.jsonl",
+    "Model": "",
+    "PermissionMode": "",
+    "Source": "",
+    "Reason": ""
+  },
+  "Subagent": null,
+  "Tool": {
+    "CallID": "toolu_fail1",
+    "Name": "Read",
+    "Kind": "file.read",
+    "MCP": null,
+    "Input": {
+      "file_path": "/work/repo/nope.go"
+    },
+    "Files": [
+      {
+        "Path": "/work/repo/nope.go",
+        "Op": "read",
+        "From": "",
+        "Old": "",
+        "New": "",
+        "Hunks": null
+      }
+    ],
+    "Command": "",
+    "Output": null,
+    "Error": "no such file"
+  },
+  "Prompt": "",
+  "LastMessage": "",
+  "Notification": null,
+  "CompactTrigger": "",
+  "Usage": null,
+  "StopActive": false,
+  "Raw": null
+}

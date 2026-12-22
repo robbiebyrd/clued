@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"github.com/robbiebyrd/clued/mind-palace/collect/snapshot"
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/session"
@@ -113,8 +114,26 @@ func (s *store) newHookEvent(ev session.Doc) *hookEvent {
 			"created_at":      h.at.UTC().Format(time.RFC3339Nano),
 			"excerpt":         hookExcerpt(ev),
 		}
+		if ae := agentEventPreview(ev); ae != nil {
+			h.preview["agent_event"] = ae
+		}
 	}
 	return h
+}
+
+// agentEventPreview is the neutral kind and tool name of a hook event, as
+// the adapter of its agent decodes them (the stored agent_event's kind and
+// tool.name); nil for a record no adapter decodes.
+func agentEventPreview(ev session.Doc) map[string]any {
+	decoded, err := agentstore.Decode(ev)
+	if err != nil {
+		return nil
+	}
+	out := map[string]any{"kind": string(decoded.Kind)}
+	if decoded.Tool != nil && decoded.Tool.Name != "" {
+		out["tool"] = map[string]any{"name": capRunes(decoded.Tool.Name, maxNameRunes)}
+	}
+	return out
 }
 
 // hookExcerpt is the first 512 characters of the JSON of tool_input, or of

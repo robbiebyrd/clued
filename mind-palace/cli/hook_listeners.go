@@ -192,7 +192,7 @@ func (a *App) listenCapture(ctx context.Context, ev *agenthook.Event) error {
 	}
 	if cfg.Remote() {
 		// The memory run does not depend on the server taking the event.
-		err := a.captureRemote(ctx, cfg, doc)
+		err := a.captureRemote(ctx, cfg, ev, doc)
 		return errors.Join(err, startMemoryFor(cfg, ev))
 	}
 	return a.captureLocal(ctx, cfg, ev, doc)
@@ -245,12 +245,8 @@ func (a *App) listenContextWarm(ctx context.Context, ev *agenthook.Event) error 
 	if ev.Kind == agenthook.KindToolPost && (ev.Tool == nil || !warmingTools[ev.Tool.Kind]) {
 		return nil
 	}
-	var doc session.Doc
-	if err := json.Unmarshal(ev.Raw, &doc); err != nil || doc == nil {
-		return nil // capture reports an unreadable payload
-	}
 	p := &problems{}
-	a.relayWarm(ctx, doc, p)
+	a.relayWarm(ctx, ev, p)
 	if msg := p.String(); msg != "" {
 		return fmt.Errorf("%s session=%s: %s", ev.NativeName, ev.Session.ID, msg)
 	}

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -274,5 +275,52 @@ func TestNewNeedsAnEndpoint(t *testing.T) {
 	}
 	if e := otel.New(session.Config{OTelEndpoint: "http://collector:4318", WalPath: "/tmp/x/events.wal"}); e == nil || e.StateDir != "/tmp/x/otel" {
 		t.Errorf("exporter = %+v", e)
+	}
+}
+
+// codexEvent is a recorded Codex payload as the store keeps it, at an offset.
+func codexEvent(t *testing.T, name, sid string, at time.Duration) session.Doc {
+	t.Helper()
+	raw, err := os.ReadFile("../../agenthook/codex/testdata/payloads/" + name + ".json")
+	must(t, err)
+	var d session.Doc
+	must(t, json.Unmarshal(raw, &d))
+	d["session_id"], d["account_id"], d["created_at"], d["clued_agent"] = sid, account, t0.Add(at), "codex"
+	return d
+}
+
+func TestACodexSessionBuildsItsTrace(t *testing.T) {
+	st := memsession.New()
+	const sid = "codex-1"
+	must(t, st.UpsertSession(ctx, session.Session{SessionID: sid, AccountID: account, LastSeen: t0.Add(10 * time.Second)}))
+	for _, e := range []session.Doc{
+		codexEvent(t, "rec_user_prompt_submit", sid, time.Second),
+		codexEvent(t, "rec_pre_tool_use", sid, 2*time.Second),
+		codexEvent(t, "rec_post_tool_use", sid, 3*time.Second),
+		codexEvent(t, "rec_stop", sid, 4*time.Second),
+		codexEvent(t, "rec_session_end", sid, 5*time.Second),
+		{"session_id": sid, "account_id": account, "created_at": t0.Add(6 * time.Second), "hook_event_name": session.LimitsEventName},
+	} {
+		must(t, st.InsertHookEvent(ctx, e))
+	}
+	full, err := st.FullSession(ctx, account, sid)
+	must(t, err)
+	tr := otel.Build(account, full)
+	names := map[string]int{}
+	for _, s := range tr.Spans {
+		names[s.Name]++
+		if s.Error != "" {
+			t.Errorf("span %q failed: %s", s.Name, s.Error)
+		}
+	}
+	for _, want := range []string{"invoke_agent codex", "turn", "execute_tool Bash"} {
+		if names[want] != 1 {
+			t.Errorf("spans = %v, want one %q", names, want)
+		}
+	}
+	for _, s := range tr.Spans {
+		if s.Name == "execute_tool Bash" && s.Attrs["gen_ai.tool.call.id"] != "exec-d94c6a91-f3a5-4b58-bd35-c01aa7fbc779" {
+			t.Errorf("tool attrs = %v", s.Attrs)
+		}
 	}
 }
