@@ -28,7 +28,7 @@ func TestWriteGuardRoutesNewSpecsToDesignPlans(t *testing.T) {
 	run := func(tool string, params map[string]any) result {
 		t.Helper()
 		body, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": tool, "cwd": repo, "tool_input": params})
-		r := runScriptIn(t, repo, shim, string(body), env, "hook", "write-guard")
+		r := runScriptIn(t, repo, shim, string(body), env, "hook", "run", "--agent", "claude-code")
 		if r.code != 0 {
 			t.Fatalf("write-guard exited %d: %s", r.code, r.stderr)
 		}

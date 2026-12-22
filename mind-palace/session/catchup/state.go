@@ -72,7 +72,7 @@ func saveState(path string, st state) error {
 }
 
 // staleAfter is how old a lock file must be before another run reclaims it:
-// a hook relay that holds a lock for longer has died.
+// a hook run --background that holds a lock for longer has died.
 const staleAfter = 60 * time.Second
 
 // acquireLock creates the lock file exclusively. held reports that another

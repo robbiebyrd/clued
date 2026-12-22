@@ -51,13 +51,13 @@ case "${OSTYPE:-}" in
 esac
 
 # Remote mode: the client runs no daemon. Each hook relays its own event to
-# the server, so the SessionStart payload goes through the relay as well
+# the server, so the SessionStart payload goes through the background hook run as well
 # (detached, like the daemon launch): that tracks the starting session on
 # the server and catches up its transcript. The backfill loads the older
 # transcripts the same way it does in local mode.
 if [[ -n "$SERVER_URL" ]]; then
   BODY=$(cat)
-  printf '%s' "$BODY" | "$CLUED" hook relay &>/dev/null &
+  printf '%s' "$BODY" | "$CLUED" hook run --agent claude-code --background &>/dev/null &
   disown
   "$CLUED" session backfill &>/dev/null &
   disown

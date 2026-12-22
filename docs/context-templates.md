@@ -87,7 +87,7 @@ ticket: {{.Vars.ticket}}
 |---|---|
 | `description` | Shown by `context templates` and `list_context_templates` |
 | `maxChars` | Longest output, counted in bytes. `--max-chars` or `max_tokens` overrides it |
-| `budget` | Time to collect the sources, a Go duration. A repository template gets at most `10s`. `hook prime` ignores it: its own `--budget` (default `3s`) applies |
+| `budget` | Time to collect the sources, a Go duration. A repository template gets at most `10s`. the `prime` hook (`hook run` on SessionStart) ignores it: its own 3 s budget applies |
 | `vars` | Variables and their defaults; the caller's values replace them |
 | `sources` | Source names (the field names below, any case). See "Which sources are collected" |
 | `handlesUnavailable` | `true` drops the unavailable footer: the template reports failures itself |
@@ -177,7 +177,7 @@ The key documents and the lines of each kept in `Head`: `README.md` 80,
 
 `.Vars` holds the front matter's `vars` with the caller's values over them.
 A name nobody set prints nothing. `session` is set by `--session` or
-`CLAUDE_SESSION_ID`; `hook prime` passes no variables, so a template it
+`CLAUDE_SESSION_ID`; the `prime` hook passes no variables, so a template it
 renders sees only its own defaults.
 
 A field name clued does not know at the root (a template written for a newer
@@ -293,7 +293,7 @@ budget again, so allow twice the budget in all.
 ## Repository templates are untrusted
 
 A repository template is whatever the checkout holds. It runs only when a
-caller names it: `hook prime` never reads the repository layer. It is held to
+caller names it: the `prime` hook never reads the repository layer. It is held to
 these rules:
 
 - No `define`, `block` or `template`.
@@ -616,7 +616,7 @@ other agents in this repository (active in the last 30 minutes):
   file in another worktree or clone.
 - The current session is the one the render was given (`--session`,
   `--var session=`, `vars.session` of `render_context`,
-  `CLAUDE_SESSION_ID`, or the hook's input for `hook prime`), else the
+  `CLAUDE_SESSION_ID`, or the hook's input for the `prime` hook), else the
   newest captured session whose working directory or project path is
   exactly the render directory. Its main thread is left out and its
   subagents are listed. Without one the header ends in `(current session
@@ -642,7 +642,7 @@ other agents in this repository (active in the last 30 minutes):
 - It assigns with `=`, so it cannot be copied into a repository's
   directory as it is. It works in your own.
 
-The `hook peer-guard` hook warns an agent from the same lookup before it
+The `peer-guard` listener of `hook run` warns an agent from the same lookup before it
 edits a file a peer edited (see the README's
 [Hooks served by the binary](../README.md#hooks-served-by-the-binary)).
 

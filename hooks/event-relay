@@ -69,12 +69,12 @@ run_memory() {
   disown
 }
 
-# Remote mode: no daemon listens on loopback. The Go relay stores the event
+# Remote mode: no daemon listens on loopback. `hook run --background` stores the event
 # on the server, pushes the session's transcript delta and owns the WAL
 # (it buffers a failed insert itself), so nothing is written from here. The
 # hook is async and must never fail the session, whatever the relay did.
 if [[ -n "$SERVER_URL" ]]; then
-  printf '%s' "$BODY" | "${PLUGIN_ROOT}/scripts/clued" hook relay >/dev/null 2>&1
+  printf '%s' "$BODY" | "${PLUGIN_ROOT}/scripts/clued" hook run --agent claude-code --background >/dev/null 2>&1
   run_memory
   exit 0
 fi

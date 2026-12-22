@@ -1,5 +1,5 @@
 // Package ingest is the hook-event bookkeeping shared by the session daemon
-// and the daemon-less hook relay: it tracks the sessions it sees, stamps each
+// and the daemon-less hook run --background: it tracks the sessions it sees, stamps each
 // event with the account, host and time, stores it, and buffers it in the
 // write-ahead log when the store is down.
 package ingest

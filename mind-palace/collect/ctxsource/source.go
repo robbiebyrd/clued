@@ -281,7 +281,7 @@ type Deps struct {
 	Graph ImpactSource
 
 	// SessionID is the current session: CLAUDE_SESSION_ID when set, else
-	// the session id of the hook input (hook prime), else "" (`context
+	// the session id of the hook input (the prime hook), else "" (`context
 	// render` and render_context pass the session the template reads,
 	// --session or vars.session, which default to CLAUDE_SESSION_ID). With
 	// "" a source that needs it takes the newest session captured in Root.

@@ -13,7 +13,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 )
 
-// TestHookPrimeSourcesSeeTheInputSessionID runs `hook prime` with a user
+// TestHookPrimeSourcesSeeTheInputSessionID runs the prime hook with a user
 // prime template that prints the budget's context fill. Two sessions were
 // captured in the repository: "picked", which the hook input names, and a
 // newer one. The collector must read the session of the hook input, then
@@ -57,7 +57,7 @@ func TestHookPrimeSourcesSeeTheInputSessionID(t *testing.T) {
 	fill := func(sessionID string) string {
 		t.Helper()
 		in := `{"hook_event_name":"SessionStart","source":"startup","cwd":"` + repo + `","session_id":"` + sessionID + `"}`
-		r := execStdin(t, in, "hook", "prime")
+		r := hookRun(t, in)
 		var out struct {
 			HookSpecificOutput struct {
 				AdditionalContext string `json:"additionalContext"`

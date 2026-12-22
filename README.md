@@ -138,16 +138,11 @@ summary and the page differ.
 |---|---|
 | `hooks/hooks.json` | Registers the hooks below for every Claude Code hook event, once each: it is the file Claude Code loads from an installed plugin (a `hooks.json` at the plugin root is never loaded), so no `settings.json` entry is needed (see [Where the hooks are registered](#where-the-hooks-are-registered)) |
 | `hooks/check-setup` | SessionStart: prints one system message when the config file (and an environment that names a server) or the `mind-palace` binary is missing, or when a Claude Code cloud container has no server; in remote mode also when the server is unreachable, rejects the token, or the token does not cover this repository's project |
-| `hooks/session-start` | SessionStart (async): re-runs `register-hooks --quiet` (the launcher's `plugin-root`, a stale settings mirror), runs `remove-remember-listener` once, rebuilds a dev checkout when `devRepoPath` is set, restarts the daemon when the binary it runs changed, starts `mind-palace session daemon` if its health check fails, then runs `mind-palace session backfill`. In remote mode, and in a Claude Code cloud container, it starts no daemon: in remote mode the SessionStart event goes through `scripts/clued hook relay` and the backfill runs against the server |
+| `hooks/session-start` | SessionStart (async): re-runs `register-hooks --quiet` (the launcher's `plugin-root`, a stale settings mirror), runs `remove-remember-listener` once, rebuilds a dev checkout when `devRepoPath` is set, restarts the daemon when the binary it runs changed, starts `mind-palace session daemon` if its health check fails, then runs `mind-palace session backfill`. In remote mode, and in a Claude Code cloud container, it starts no daemon: in remote mode the SessionStart event goes through `scripts/clued hook run --agent claude-code --background` and the backfill runs against the server |
 | `hooks/remove-remember-listener` | Run once by `session-start` (a stamp in the data directory) and again by `uninstall`: deletes the `70-clued-ingest.sh` listener older clued versions installed into [claude-remember](https://github.com/Digital-Process-Tools/claude-remember), recognised by its marker line, and touches nothing else (see [Native memory](#native-memory)) |
-| `hooks/event-relay` | Every other event: POSTs the hook JSON to the daemon; if the daemon is unreachable the event is appended to a write-ahead log the daemon replays later. In remote mode it runs `scripts/clued hook relay` instead. At SessionEnd it also starts `scripts/clued session memory run --session <id>` detached (the session's memory note), at PreCompact the same with `--checkpoint`, unless `memory.engine` is `off` or the session was started with `CLUED_MEMORY=off`; with `CLUED_NO_CAPTURE=1` (a memory engine's own `claude -p`) it exits at once |
-| `scripts/clued hook relay` | Remote mode, every event: stores the event on the server, pushes the transcript lines and artifact files written since the previous hook, replays the WAL; never fails the hook, logs failures to `relay.log` (see [Remote mode](#remote-mode)) |
-| `scripts/clued hook write-guard` | PreToolUse on `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Bash`, `EnterPlanMode` and `ExitPlanMode`: routes every change to a plan or story through mind-palace (see [Plans and stories are written by mind-palace](#plans-and-stories-are-written-by-mind-palace)) |
-| `scripts/clued hook peer-guard` | PreToolUse on `Write`, `Edit`, `MultiEdit` and `NotebookEdit`: when another live agent of the repository (another session, a subagent of one, or another subagent of this session) edited the same file in the last 30 minutes, adds a warning naming it as context; never blocks, refreshes within 400 ms (800 ms in remote mode) or falls back on a snapshot at most 2 minutes old, warns an agent about a file at most once in 10 minutes; `peerGuard: false` turns it off |
-| `scripts/clued hook stop-guard` | Stop: blocks the assistant from stopping when its last message dodges ownership of a failure, defers work to another session or asks whether to continue (see [Hooks served by the binary](#hooks-served-by-the-binary)) |
-| `scripts/clued hook prime` | SessionStart (startup, resume, clear and after compaction): adds the prime report of the session's directory as context, cut to 8,000 characters and collected within 3 seconds; `primeOnStart: false` turns it off |
+| `hooks/event-relay` | Every other event: POSTs the hook JSON to the daemon; if the daemon is unreachable the event is appended to a write-ahead log the daemon replays later. In remote mode it runs `scripts/clued hook run --agent claude-code --background` instead. At SessionEnd it also starts `scripts/clued session memory run --session <id>` detached (the session's memory note), at PreCompact the same with `--checkpoint`, unless `memory.engine` is `off` or the session was started with `CLUED_MEMORY=off`; with `CLUED_NO_CAPTURE=1` (a memory engine's own `claude -p`) it exits at once |
+| `scripts/clued hook run --agent <agent> [--background]` | The one entry point of the binary's hooks. Without `--background` it runs the synchronous listeners that select the event (write guard, peer guard, stop guard, status review, prime) and prints the agent's reply; with `--background` it runs the capture (local mode: posts to the daemon, falling back on the WAL; remote mode: stores the event on the server, pushes the transcript lines and artifact files written since the previous hook, replays the WAL, syncs the code) and the cache warming. It never fails the hook and logs problems to `hook.log` (see [Hooks served by the binary](#hooks-served-by-the-binary) and [Remote mode](#remote-mode)) |
 | `scripts/clued hook status` | The status line, when the config sets `statusLine: true`: prints the line (the previous status line command's output, or `ctx 37% of 1M · 5h 12% · 7d 40%`) and records the context window's fill, the five-hour and seven-day usage limits, the model and the cost as `LimitsSampled` events |
-| `scripts/clued hook status-review` | SessionStart, and UserPromptSubmit at most every 30 minutes: tells the assistant to ask you about plans whose stories are all complete and stories whose steps and acceptance criteria are all done but still open |
 | `hooks/register-hooks` | Run by `session-start` on every session start and by `/clued-setup` when `jq` is present: writes the hook launcher `~/.claude/plugins/data/clued/bin/clued-hook` (under `$CLAUDE_PLUGIN_DATA` when set) and `plugin-root` next to it, removes the clued entries an older clued mirrored into `~/.claude/settings.json`, and sets or restores the status line; `--settings` mirrors every `hooks/hooks.json` registration into `settings.json` through the launcher instead (for running the hooks without the plugin's hooks loaded), `--plugin` removes that mirror |
 | `hooks/uninstall` | Non-interactive cleanup used by `/clued-uninstall` |
 | `scripts/clued` | Shim that finds and runs `mind-palace` (resolution order below) |
@@ -483,7 +478,7 @@ clued keeps its own memory of the work, written as clued's own code (see
 | `modelPrices` | (none) | | Prices for the `usage` cost estimates by model id prefix, in US dollars per million tokens: `{"<model id prefix>": {"input": 3, "output": 15}}`, optionally with `cacheRead` (default 0.1× `input`) and `longPrompt` (`{"input", "output", "cacheRead"}` for messages whose prompt is over 100,000 tokens). They come before the built-in table, so they also correct it |
 | `primeOnStart` | `true` | `CLUED_PRIME_ON_START` | Start every session (and every session after compaction) with the prime report as context; `false` leaves it to `/clued-prime` |
 | `primeTemplate` | `prime` | `CLUED_PRIME_TEMPLATE` | The [context template](docs/context-templates.md) that session start renders |
-| `peerGuard` | `true` | `CLUED_PEER_GUARD` | Warn an agent before it edits a file another live agent of the repository edited in the last 30 minutes (`hook peer-guard`); `false`, or `CLUED_PEER_GUARD=off`, turns it off |
+| `peerGuard` | `true` | `CLUED_PEER_GUARD` | Warn an agent before it edits a file another live agent of the repository edited in the last 30 minutes (the `peer-guard` listener of `hook run`); `false`, or `CLUED_PEER_GUARD=off`, turns it off |
 | `memory.engine` | `extract` | `CLUED_MEMORY_ENGINE` | What writes the [memory](#native-memory) notes: `extract` (free), `claude` (your own `claude -p`), `hosted` (Clued Cloud Pro) or `off` |
 | `memory.model` | `haiku` | | The model of the `claude` engine |
 | `memory.maxRunsPerDay` | `20` | | Engine calls a UTC day before the work falls back to `extract` (`-1`: no cap) |
@@ -538,7 +533,7 @@ What runs on the client:
 |---|---|---|
 | Storage | MongoDB at `mongoUrl` | The server, over `remotesession` (sessions) and the `clued-server` store (plans and stories) |
 | Resident process | `mind-palace session daemon` on its socket and `127.0.0.1:<port>`, started by `session-start` | None |
-| Per hook event | `event-relay` POSTs to the daemon's socket, WAL when the socket is missing or the post fails | `event-relay` runs `scripts/clued hook relay`: stores the event, pushes the transcript delta and changed artifact files (catch-up state under `~/.claude/plugins/data/clued/catchup/`), replays the WAL and, with `codeSync` on, syncs the worktree's code ([Code sync](#code-sync)); failures go to `~/.claude/plugins/data/clued/relay.log`; 5 s budget, never fails the hook |
+| Per hook event | `event-relay` POSTs to the daemon's socket, WAL when the socket is missing or the post fails | `event-relay` runs `scripts/clued hook run --agent claude-code --background`: stores the event, pushes the transcript delta and changed artifact files (catch-up state under `~/.claude/plugins/data/clued/catchup/`), replays the WAL and, with `codeSync` on, syncs the worktree's code ([Code sync](#code-sync)); failures go to `~/.claude/plugins/data/clued/hook.log`; 5 s budget, never fails the hook |
 | Session start | Starts or restarts the daemon, then `session backfill` | Relays the SessionStart event, then `session backfill` against the server |
 | `check-setup` | Config file and binary present | Also `session whoami`: warns once per session when the server is unreachable, the token is rejected, or the token does not cover this repository's project (with the `server token grant` command to run) |
 | Plans and stories | Files in the repository, plus the stores of `mind-palace.config.yaml` | Files stay primary; every write also goes to the server, and `mind-palace sync --from file --to clued-server` reconciles after an outage. A project a Clued Cloud workspace shares is server-primary: the files are copies, and a hand edit of a body is sent to the server by the next `mind-palace` command on that document (see below) |
@@ -847,28 +842,32 @@ templates, error codes) is in [`mind-palace/README.md`](mind-palace/README.md).
 
 ### Hooks served by the binary
 
-The hooks below run `scripts/clued hook …` directly; their rules live in
-the Go module (`mind-palace/hookguard` and `service.Palace.Review`), not in
-bash, and each reads the hook's JSON on stdin and prints exactly what Claude
-Code expects. One more, `hook relay`, is the remote-mode event path
-described under [Remote mode](#remote-mode).
+Every hook of the binary is one command, `scripts/clued hook run --agent
+<agent>`: it reads the agent's hook JSON on stdin, runs the listeners that
+select the event and prints exactly what the agent expects. The listeners'
+rules live in the Go module (`mind-palace/hookguard`, `service.Palace.Review`
+and `mind-palace/cli/hook_listeners.go`), not in bash. `hook run` always
+exits 0; every problem is one timestamped line in `hook.log` next to the
+config file (it replaces `relay.log`). In a memory engine's own `claude -p`
+(`CLUED_NO_CAPTURE=1`) only the write guard runs. The listeners, in the
+order they answer one event:
 
-- **`hook stop-guard`** (Stop, blocking). When the assistant's last message
+- **`stop-guard`** (Stop, blocking). When the assistant's last message
   contains a phrase that dodges ownership of a failure ("pre-existing",
   "unrelated to my changes"), calls something a known limitation or future
   work, quits because the session is long, defers work to a next session, or
   asks whether to continue work it was already asked to do ("shall I
-  continue"), it prints `{"decision":"block","reason":"STOP HOOK VIOLATION:
+  continue"), it answers `{"decision":"block","reason":"STOP HOOK VIOLATION:
   …"}` and the assistant is sent back to work with that correction. Patterns
   are matched case-insensitively, the first match wins, and the guard lets
   the assistant stop once it has already fired this turn
   (`stop_hook_active`), so it never loops. The rule table is in
   `mind-palace/hookguard/stop.go`.
-- **`hook write-guard`** (PreToolUse, blocking). Keeps plans and stories
+- **`write-guard`** (PreToolUse, blocking). Keeps plans and stories
   under mind-palace's control; the rules are described in the next section
   and live in `mind-palace/hookguard/write.go`.
-- **`hook peer-guard`** (PreToolUse on `Write`, `Edit`, `MultiEdit` and
-  `NotebookEdit`, synchronous, never blocking). Before an agent changes a
+- **`peer-guard`** (PreToolUse on a file write or edit, synchronous, never
+  blocking). Before an agent changes a
   file, warns it when another live agent of the same repository edited
   that file in the last 30 minutes: another session of the git origin, in
   any worktree or clone, a subagent of one, or another subagent of the same
@@ -884,22 +883,28 @@ described under [Remote mode](#remote-mode).
   most once in 10 minutes. Set `peerGuard` to `false` (or
   `CLUED_PEER_GUARD=off`) to turn it off; the rules are in
   `mind-palace/hookguard/peerguard.go`.
-- **`hook prime`** (SessionStart, synchronous). Adds the prime report (the
+- **`prime`** (SessionStart, synchronous). Adds the prime report (the
   one `/clued-prime` prints) as context when a session starts, resumes, is
   cleared or comes back from compaction, so the branch, open PR, plans,
   stories, last session and build tool are known from the first turn. It is
-  cut to 8,000 characters (the longest sections are trimmed first) and
-  collected within 3 seconds; a store that is down costs a line, not the
-  session start. Set `primeOnStart` to `false` to turn it off.
-- **`hook status-review`** (SessionStart; UserPromptSubmit with
-  `--every 30m`). Reviews the plans and stories of the hook's `cwd` and, when
+  cut to what is left of the agent's 10,000-character context limit (the
+  longest sections are trimmed first) and collected within 3 seconds; a
+  store that is down costs a line, not the session start. Set
+  `primeOnStart` to `false` to turn it off.
+- **`status-review`** (SessionStart; UserPromptSubmit at most once in 30
+  minutes per directory). Reviews the plans and stories of the hook's `cwd`
+  and, when
   a plan has all of its stories complete or a story has all of its steps
   complete and all of its acceptance criteria done while its status is still
   open, adds context asking the assistant to ask you whether to close them
   (the hook never changes a status itself). A directory without documents
-  stays silent. `--every` keeps one timestamp per directory under
-  `~/.claude/plugins/data/clued/status-review/`; SessionStart runs without
-  it.
+  stays silent. The prompt throttle keeps one timestamp per directory under
+  `~/.claude/plugins/data/clued/status-review/`; SessionStart is never
+  throttled.
+- **`capture`** and **`context-warm`** (every event, background: `hook run
+  --background`, run by `hooks/event-relay`). The capture stores the event;
+  the warming keeps the context cache of the event's project warm in remote
+  mode.
 
 ### Plans and stories are written by mind-palace
 

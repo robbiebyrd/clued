@@ -9,7 +9,7 @@ for the client setup that points a plugin installation at it.
 How it fits together:
 
 - **Sessions** are stored only on the server. The client runs no daemon: each
-  hook invokes `mind-palace hook relay`, which stores the event, pushes the
+  hook invokes `mind-palace hook run --agent claude-code --background`, which stores the event, pushes the
   transcript lines written since the previous hook and replays the local
   write-ahead log. Enrichment runs on the server.
 - **Plans and stories** keep the repository's files under `docs/plans` and
@@ -384,7 +384,7 @@ server's session config to the machine. The routes behind this are in
   their events on its open streams within 60 s too (`stream.revoked
   {project}` for each on a topic stream; a legacy stream, which reads one
   project, ends when it loses that project). On the client, every relay
-  logs the 401 to `relay.log` and buffers its event in the WAL, and the next
+  logs the 401 to `hook.log` and buffers its event in the WAL, and the next
   session start reports the rejected token through `check-setup`; nothing
   is lost once a new token is written.
 - `GET /api/v1/whoami` returns the principal of the presented token with its
@@ -743,11 +743,11 @@ the cloud (the host name by default); `--wait` bounds the wait (15 minutes).
 
 Nothing stays resident. In remote mode:
 
-- `hooks/event-relay` pipes each hook's JSON to `scripts/clued hook relay`
+- `hooks/event-relay` pipes each hook's JSON to `scripts/clued hook run --agent claude-code --background`
   instead of posting to the loopback daemon, and `hooks/session-start` relays
   the `SessionStart` event and runs `session backfill` detached rather than
   starting a daemon. The hooks stay `async`, so Claude never waits.
-- `hook relay` stores the event under the token's account, upserts the
+- `hook run --background` stores the event under the token's account, upserts the
   session with its cwd, git origin, branch and host on first sight, pushes
   the transcript lines (and subagent files, tool results and file-history
   blobs) written since the previous hook, and replays the WAL, all within a
@@ -758,7 +758,7 @@ Nothing stays resident. In remote mode:
   `<session>.lock` that serializes concurrent hooks of one session; a relay
   that finds the lock held leaves the work to the next hook.
 - A failed relay appends one timestamped line to
-  `~/.claude/plugins/data/clued/relay.log` (mode 0600). A failed event insert
+  `~/.claude/plugins/data/clued/hook.log` (mode 0600). A failed event insert
   is buffered in the write-ahead log, `events.wal` next to `config.json`, and
   replayed in order by the first relay that reaches the server; transcript
   lines are not buffered, they are re-read from the file by offset. A failed
@@ -785,7 +785,7 @@ Nothing stays resident. In remote mode:
 - `session find|context|full|search-commands|transcript|restore`, the `clued`
   MCP server's tools and `prime_context` work unchanged, reading through the
   server. `/clued-uninstall` removes the config directory with the catch-up
-  state, `relay.log` and the WAL.
+  state, `hook.log` and the WAL.
 
 ## Plans and stories from a repository
 
@@ -1070,8 +1070,8 @@ same loop in-process.
 
 3. **Capture.** Start a Claude Code session in a repository with an origin
    and run a couple of commands. No daemon appears in `ps`; each hook runs
-   `hook relay` and exits. `~/.claude/plugins/data/clued/catchup/<session>.json`
-   advances with the transcript and `relay.log` stays absent.
+   `hook run --background` and exits. `~/.claude/plugins/data/clued/catchup/<session>.json`
+   advances with the transcript and `hook.log` stays absent.
 
 4. **Read back.** From any machine with a token of the same account, or in
    the same session through the `clued` tools:

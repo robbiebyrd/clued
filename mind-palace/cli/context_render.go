@@ -15,6 +15,11 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/service"
 )
 
+// defaultRenderChars is the longest text `context render` prints for a
+// template that sets no maxChars (and what a template may not exceed
+// without saying so).
+const defaultRenderChars = 8000
+
 // kindUnavailable is what `render --strict` exits with (exit code 1): the
 // text is printed, and nothing else.
 const kindUnavailable = "Unavailable"
@@ -61,7 +66,7 @@ template's maxChars is held to at most 8000.`,
 			// The session the template reads (--session, else
 			// CLAUDE_SESSION_ID) is the sources' current session.
 			collector.SessionID = func() string { return parsed["session"] }
-			o.Vars, o.DefaultMaxChars = parsed, defaultPrimeChars
+			o.Vars, o.DefaultMaxChars = parsed, defaultRenderChars
 			var res ctxtmpl.Result
 			tpl, err := collector.Lookup(args[0])
 			if err != nil {
@@ -70,8 +75,8 @@ template's maxChars is held to at most 8000.`,
 				// A repository's template cannot raise the cap past the
 				// default; the user's own --max-chars still can.
 				if o.MaxChars <= 0 && tpl.Layer == ctxtmpl.LayerRepoName {
-					o.MaxChars = defaultPrimeChars
-					if tpl.MaxChars > 0 && tpl.MaxChars < defaultPrimeChars {
+					o.MaxChars = defaultRenderChars
+					if tpl.MaxChars > 0 && tpl.MaxChars < defaultRenderChars {
 						o.MaxChars = tpl.MaxChars
 					}
 				}
@@ -79,7 +84,7 @@ template's maxChars is held to at most 8000.`,
 			}
 			text := res.Text
 			if err != nil {
-				text = cappedText(res, defaultPrimeChars) // the reason quotes the template
+				text = cappedText(res, defaultRenderChars) // the reason quotes the template
 			}
 			a.answer(collect.Truncate(strings.TrimRight(text, "\n"), a.ctx.limit))
 			if strict && (err != nil || len(res.Unavailable) > 0) {

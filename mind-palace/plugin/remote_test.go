@@ -238,11 +238,11 @@ func TestEventRelayRoutesToTheServerInRemoteMode(t *testing.T) {
 			}
 			// The bash fallback would have appended the body to the WAL after
 			// the loopback POST failed; the Go relay writes it only when the
-			// server refused the event, which it also notes in relay.log.
+			// server refused the event, which it also notes in hook.log.
 			mustNotExist(t, walPath, "WAL")
 			mustNotExist(t, dataPath(home, "events.wal"), "default WAL")
-			if log, err := os.ReadFile(dataPath(home, "relay.log")); err == nil {
-				t.Errorf("relay.log reports a failure:\n%s", log)
+			if log, err := os.ReadFile(dataPath(home, "hook.log")); err == nil {
+				t.Errorf("hook.log reports a failure:\n%s", log)
 			}
 		})
 	}

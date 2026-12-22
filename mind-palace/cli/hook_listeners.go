@@ -1,0 +1,233 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
+	"github.com/robbiebyrd/clued/mind-palace/config"
+	"github.com/robbiebyrd/clued/mind-palace/hookguard"
+	"github.com/robbiebyrd/clued/mind-palace/kind"
+	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/store"
+)
+
+// The timeouts of the synchronous listeners. For one Codex event they add up
+// (the dispatcher runs them one after the other) and must stay within
+// codex.EntryTimeout; TestCodexSyncDeadlinesFitTheEntryTimeout checks it.
+const (
+	writeGuardTimeout    = 2 * time.Second
+	peerGuardTimeout     = 1 * time.Second
+	stopGuardTimeout     = 2 * time.Second
+	statusReviewTimeout  = 3 * time.Second
+	primeTimeout         = 4 * time.Second
+	captureTimeout       = 10 * time.Second
+	contextWarmTimeout   = 3 * time.Second
+	statusReviewInterval = 30 * time.Minute
+)
+
+// hookRegistry lists the listeners `hook run` dispatches to, whatever the
+// agent: what an agent cannot honour is dropped from the merged reply.
+func (a *App) hookRegistry() *agenthook.Registry {
+	r := &agenthook.Registry{}
+	for _, l := range []agenthook.Listener{
+		{
+			Name: "write-guard", Mode: agenthook.Sync, Priority: 10, Timeout: writeGuardTimeout,
+			Kinds:       []agenthook.Kind{agenthook.KindToolPre},
+			ToolKinds:   []agenthook.ToolKind{agenthook.ToolFileWrite, agenthook.ToolFileEdit, agenthook.ToolShell},
+			NativeTools: map[string][]string{"claude-code": {"EnterPlanMode", "ExitPlanMode"}},
+			Handle:      a.listenWriteGuard,
+		},
+		{
+			Name: "peer-guard", Mode: agenthook.Sync, Priority: 20, Timeout: peerGuardTimeout, SkipNoCapture: true,
+			Kinds:     []agenthook.Kind{agenthook.KindToolPre},
+			ToolKinds: []agenthook.ToolKind{agenthook.ToolFileWrite, agenthook.ToolFileEdit},
+			Handle:    a.listenPeerGuard,
+		},
+		{
+			Name: "stop-guard", Mode: agenthook.Sync, Priority: 10, Timeout: stopGuardTimeout, SkipNoCapture: true,
+			Kinds:  []agenthook.Kind{agenthook.KindAgentStop},
+			Handle: a.listenStopGuard,
+		},
+		{
+			Name: "status-review", Mode: agenthook.Sync, Priority: 10, Timeout: statusReviewTimeout, SkipNoCapture: true,
+			Kinds:  []agenthook.Kind{agenthook.KindSessionStart, agenthook.KindPromptSubmitted},
+			Handle: a.listenStatusReview,
+		},
+		{
+			Name: "prime", Mode: agenthook.Sync, Priority: 20, Timeout: primeTimeout, SkipNoCapture: true,
+			Kinds:  []agenthook.Kind{agenthook.KindSessionStart},
+			Handle: a.listenPrime,
+		},
+		{
+			Name: "capture", Mode: agenthook.Background, Priority: 0, Timeout: captureTimeout, SkipNoCapture: true,
+			Observe: a.listenCapture,
+		},
+		{
+			// A tool.post only warms when the tool can have changed files; that
+			// is checked in the listener, since a registry match on tool kinds
+			// would also hold back the events that carry no tool.
+			Name: "context-warm", Mode: agenthook.Background, Priority: 10, Timeout: contextWarmTimeout, SkipNoCapture: true,
+			Kinds: []agenthook.Kind{
+				agenthook.KindSessionStart, agenthook.KindPromptSubmitted, agenthook.KindToolPost,
+				agenthook.KindFileEdited, agenthook.KindAgentStop, agenthook.KindCwdChanged,
+			},
+			Observe: a.listenContextWarm,
+		},
+	} {
+		if err := r.Add(l); err != nil {
+			panic(err) // the list above is fixed: a mistake in it shows in every test
+		}
+	}
+	return r
+}
+
+// listenWriteGuard routes writes to plans and stories through mind-palace.
+func (a *App) listenWriteGuard(_ context.Context, ev *agenthook.Event) (agenthook.Response, error) {
+	call := hookguard.WriteCallFor(ev)
+	verdict := hookguard.CheckWrite(call, a.guardDirs(call.Cwd))
+	if verdict == nil {
+		return agenthook.Response{}, nil
+	}
+	r := agenthook.Response{Context: verdict.Context}
+	if verdict.Deny {
+		r.Permission, r.Reason = agenthook.PermissionDeny, verdict.Reason
+	}
+	return r, nil
+}
+
+// guardDirs resolves the plans and stories directories the write guard
+// protects: the configuration found from cwd (or --config), with the
+// --plans-dir and --stories-dir flags on top, made absolute against cwd.
+// When no configuration loads, the defaults under cwd apply.
+func (a *App) guardDirs(cwd string) hookguard.Dirs {
+	if cwd == "" {
+		cwd, _ = os.Getwd()
+	}
+	cfg, err := config.LoadIn(cwd, a.configPath)
+	if err != nil {
+		fmt.Fprintf(a.Stderr, "hook write-guard: %v; guarding the default directories\n", err)
+		cfg = config.Default()
+	}
+	plans, stories := cfg.Plans.Dir, cfg.Stories.Dir
+	if a.plansDir != "" {
+		plans = a.plansDir
+	}
+	if a.storiesDir != "" {
+		stories = a.storiesDir
+	}
+	abs := func(p string) string {
+		if p == "" || filepath.IsAbs(p) {
+			return filepath.Clean(p)
+		}
+		return filepath.Join(cwd, p)
+	}
+	dirs := hookguard.Dirs{Plans: abs(plans), Stories: abs(stories)}
+	// Whether the project is shared comes from the marker the last
+	// mind-palace command left (clientcfg.Open), never from the server.
+	for k, dir := range map[string]string{kind.Plan: dirs.Plans, kind.Story: dirs.Stories} {
+		if info, ok := store.SharedRoot(a.localEditsDir(), dir); ok {
+			if dirs.Shared == nil {
+				dirs.Shared = map[string]string{}
+			}
+			dirs.Shared[k] = sharedName(info)
+		}
+	}
+	return dirs
+}
+
+// listenStopGuard sends the assistant back to work when it stops on an
+// ownership-dodging, deferring or permission-seeking phrase.
+func (a *App) listenStopGuard(_ context.Context, ev *agenthook.Event) (agenthook.Response, error) {
+	verdict := hookguard.CheckStop(hookguard.StopCall{
+		Active: ev.StopActive, LastMessage: ev.LastMessage,
+		TranscriptPath: ev.Session.TranscriptPath, Cwd: ev.Session.CWD,
+	})
+	if verdict == nil {
+		return agenthook.Response{}, nil
+	}
+	return agenthook.Response{KeepGoing: true, KeepGoingReason: verdict.Reason}, nil
+}
+
+// listenCapture stores the event: on the local daemon (or its write-ahead
+// log) in local mode, on the clued server with the transcript delta in
+// remote mode. The body is the agent's own payload plus clued_agent; the
+// store it goes through redacts it, and the projection (agent_event) is
+// made there, outside the redactor.
+func (a *App) listenCapture(ctx context.Context, ev *agenthook.Event) error {
+	cfg := a.sessionConfig()
+	var doc session.Doc
+	if err := json.Unmarshal(ev.Raw, &doc); err != nil {
+		return fmt.Errorf("parse hook input: %w", err)
+	}
+	if doc == nil {
+		return errors.New("parse hook input: not a JSON object")
+	}
+	doc["clued_agent"] = ev.Agent
+	// A session started with CLUED_MEMORY=off keeps out of memory: every
+	// event says so, and the capture records it on the session.
+	if os.Getenv(session.MemoryOffEnv) == "off" {
+		doc["clued_memory"] = "off"
+	}
+	if cfg.Remote() {
+		return a.captureRemote(ctx, cfg, doc)
+	}
+	return a.captureLocal(ctx, cfg, ev, doc)
+}
+
+// startMemoryRun starts `session memory run` detached; tests replace it.
+var startMemoryRun = func(args []string) error { return detachSelf(args, nil) }
+
+// captureLocal posts the event to the daemon, which falls back to the
+// write-ahead log it replays, and at a session's end or before a compaction
+// starts the native memory run detached, so the hook never waits on an engine.
+func (a *App) captureLocal(ctx context.Context, cfg session.Config, ev *agenthook.Event, doc session.Doc) error {
+	// A Claude Code cloud container without a server runs no daemon, and a
+	// WAL there would only fill a disk that is thrown away.
+	if os.Getenv("CLAUDE_CODE_REMOTE") == "true" {
+		return nil
+	}
+	if err := postToDaemon(ctx, cfg.DaemonEndpoint(), cfg.WalPath, doc); err != nil {
+		return fmt.Errorf("%s session=%s: %w", ev.NativeName, ev.Session.ID, err)
+	}
+	if ev.Session.ID == "" || os.Getenv(session.MemoryOffEnv) == "off" || cfg.Memory.Engine == "off" {
+		return nil
+	}
+	switch ev.Kind {
+	case agenthook.KindSessionEnd:
+		return startMemoryRun([]string{"session", "memory", "run", "--session", ev.Session.ID, "--quiet", "--delay", "10s"})
+	case agenthook.KindCompactPre:
+		return startMemoryRun([]string{"session", "memory", "run", "--session", ev.Session.ID, "--quiet", "--checkpoint"})
+	}
+	return nil
+}
+
+// warmingTools are the tool kinds whose finished call may have changed
+// files, and so the project's context.
+var warmingTools = map[agenthook.ToolKind]bool{agenthook.ToolFileWrite: true, agenthook.ToolFileEdit: true, agenthook.ToolShell: true}
+
+// listenContextWarm keeps the context cache of the event's project warm
+// (remote mode; in local mode the daemon's own warming does it).
+func (a *App) listenContextWarm(ctx context.Context, ev *agenthook.Event) error {
+	if !a.sessionConfig().Remote() {
+		return nil
+	}
+	if ev.Kind == agenthook.KindToolPost && (ev.Tool == nil || !warmingTools[ev.Tool.Kind]) {
+		return nil
+	}
+	var doc session.Doc
+	if err := json.Unmarshal(ev.Raw, &doc); err != nil || doc == nil {
+		return nil // capture reports an unreadable payload
+	}
+	p := &problems{}
+	a.relayWarm(ctx, doc, p)
+	if msg := p.String(); msg != "" {
+		return fmt.Errorf("%s session=%s: %s", ev.NativeName, ev.Session.ID, msg)
+	}
+	return nil
+}

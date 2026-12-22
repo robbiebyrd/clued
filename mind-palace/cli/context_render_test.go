@@ -182,12 +182,12 @@ func TestContextRenderCapsWhatItPrints(t *testing.T) {
 		args     []string
 		min, max int
 	}{
-		{[]string{"long"}, 7000, defaultPrimeChars + 1},
-		{[]string{"prime"}, 100, defaultPrimeChars + 1},
+		{[]string{"long"}, 7000, defaultRenderChars + 1},
+		{[]string{"prime"}, 100, defaultRenderChars + 1},
 		{[]string{"long", "--max-chars", "100"}, 50, 101},
 		{[]string{"roomy"}, len(long), len(long) + 1},
 		{[]string{"long", "--max-chars", "30000"}, len(long), len(long) + 1},
-		{[]string{"theirs"}, 7000, defaultPrimeChars + 1},
+		{[]string{"theirs"}, 7000, defaultRenderChars + 1},
 		{[]string{"theirs", "--max-chars", "30000"}, len(long), len(long) + 1},
 	} {
 		r := e.run(t, append([]string{"render"}, c.args...)...)
@@ -201,7 +201,7 @@ func TestContextRenderCapsTheFallbackLine(t *testing.T) {
 	e := newRenderEnv(t)
 	e.repoTemplate(t, "broken", "{{"+strings.Repeat("f", 100_000)+"}}")
 	r := e.run(t, "render", "broken")
-	if r.code != 0 || !strings.HasPrefix(r.stdout, "[FALLBACK: template broken: ") || len(r.stdout) > defaultPrimeChars+1 {
+	if r.code != 0 || !strings.HasPrefix(r.stdout, "[FALLBACK: template broken: ") || len(r.stdout) > defaultRenderChars+1 {
 		t.Errorf("code %d, %d bytes: %.80q", r.code, len(r.stdout), r.stdout)
 	}
 }

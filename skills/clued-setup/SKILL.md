@@ -568,7 +568,7 @@ An older setting `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:8085` in `~/.clau
 
 ### clued server — check the server and register the hooks
 
-Nothing is started: no daemon, no MongoDB. Every hook runs `scripts/clued hook relay`,
+Nothing is started: no daemon, no MongoDB. Every hook event goes through `scripts/clued hook run --agent claude-code --background`,
 which sends its event and the transcript delta to the server and exits. Ask the
 server who the token is:
 
@@ -633,7 +633,7 @@ back to `false` and registering again puts the previous command back.
 - MCP servers (`clued` session tools, `mind-palace` plan and story tools) provided by the plugin's `.mcp.json` over stdio — start a new session to load them
 - Local MongoDB: daemon status: the line `scripts/clued context daemon-status` printed (`healthy (socket <path>; port 8085; OTLP https://127.0.0.1:8087)`, a port unavailable, or not running) / failed with error
 - Local MongoDB: Claude Code's telemetry on or off as chosen; when on, it goes to `https://127.0.0.1:8087`, whose CA (`~/.claude/plugins/data/clued/otlp-tls/ca.pem`) is in the system's trust store or awaits the root commands shown (new sessions), and the clued-uninstall skill removes the settings, the trust and the certificate
-- clued server: nothing runs on this machine between hooks; each hook relays to the server, failures are logged to `~/.claude/plugins/data/clued/relay.log` and buffered in the WAL until the server answers; if the project was not covered, the `server token grant` command the operator must run
+- clued server: nothing runs on this machine between hooks; each hook relays to the server, failures are logged to `~/.claude/plugins/data/clued/hook.log` and buffered in the WAL until the server answers; if the project was not covered, the `server token grant` command the operator must run
 - clued server in containers: the stack lives in `~/.clued-server` (`stack.json` names the runtime; the compose file or `up.sh` and `down.sh`; `tokens.json`; `tls/`); with Docker it restarts with Docker, with Apple Containers the launchd agent `com.robbiebyrd.clued-server` starts it at login; it stops with the result's `down` command (`docker compose -f ~/.clued-server/docker-compose.yml down`, or `bash ~/.clued-server/down.sh`) or the clued-uninstall skill. Another machine connects with `https://<this host's name>:8443` (add the name with `server init --host <name> --force` if it was not covered), a copy of `~/.clued-server/tls/ca.pem` as its `serverCaFile`, and its own token from `scripts/clued server token create --tokens ~/.clued-server/tokens.json --name <machine> --project '*'`
 - In both server modes plans and stories keep their Markdown files under `docs/plans` and `docs/stories` in each repository (the primary store) and every write is also sent to the server; `mind-palace sync --from file --to clued-server` catches the server up after an outage
 - macOS tarball: launchd plist at `~/Library/LaunchAgents/org.mongodb.mongod.plist` auto-restarts mongod at login

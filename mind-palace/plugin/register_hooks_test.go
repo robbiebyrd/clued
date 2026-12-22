@@ -108,9 +108,9 @@ func TestRegisterHooksPointsToCorrectAbsolutePaths(t *testing.T) {
 
 func TestRegisterHooksIsIdempotent(t *testing.T) {
 	h := registerHooks(t, t.TempDir(), "{}", 2).hooks(t)
-	// PreToolUse carries three clued entries: the relay, the plan guard and
-	// the peer guard.
-	for ev, want := range map[string]int{"PreToolUse": 3, "PostToolUse": 1, "SessionStart": 1} {
+	// PreToolUse carries two clued entries: the relay and the hook run
+	// (the write guard and the peer guard).
+	for ev, want := range map[string]int{"PreToolUse": 2, "PostToolUse": 1, "SessionStart": 1} {
 		if len(h[ev]) != want {
 			t.Errorf("%s has %d entries after second run, want %d", ev, len(h[ev]), want)
 		}
@@ -121,8 +121,8 @@ func TestRegisterHooksReplacesStaleCluedEntries(t *testing.T) {
 	seed := `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"/old/path/hooks/event-relay","async":true}]}]}}`
 	dir := t.TempDir()
 	h := registerHooks(t, dir, seed, 1).hooks(t)
-	if len(h["PreToolUse"]) != 3 {
-		t.Fatalf("PreToolUse = %d entries, want relay, plan guard and peer guard only", len(h["PreToolUse"]))
+	if len(h["PreToolUse"]) != 2 {
+		t.Fatalf("PreToolUse = %d entries, want the relay and hook run only", len(h["PreToolUse"]))
 	}
 	if got := h["PreToolUse"][0].Hooks[0].Command; got != launcherIn(dir)+" event-relay" {
 		t.Errorf("relay = %q", got)
@@ -133,8 +133,8 @@ func TestRegisterHooksPreservesNonCluedHooks(t *testing.T) {
 	seed := `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"/other/plugin/hook"}]}]}}`
 	dir := t.TempDir()
 	h := registerHooks(t, dir, seed, 1).hooks(t)
-	if len(h["PreToolUse"]) != 4 {
-		t.Fatalf("PreToolUse = %d entries, want 4", len(h["PreToolUse"]))
+	if len(h["PreToolUse"]) != 3 {
+		t.Fatalf("PreToolUse = %d entries, want 3", len(h["PreToolUse"]))
 	}
 	var other, relay bool
 	for _, g := range h["PreToolUse"] {
@@ -161,7 +161,7 @@ func TestRegisterHooksAddsWriteGuardWithItsMatcher(t *testing.T) {
 	h := registerHooks(t, t.TempDir(), "{}", 1).hooks(t)
 	var guards, relays int
 	for _, g := range h["PreToolUse"] {
-		if hasSuffixCommand(g, " hook write-guard") {
+		if hasSuffixCommand(g, " hook run --agent claude-code") {
 			guards++
 			if g.Matcher != writeGuardMatcher {
 				t.Errorf("matcher = %q", g.Matcher)
@@ -180,7 +180,7 @@ func TestRegisterHooksKeepsOneGuardWhenRunTwice(t *testing.T) {
 	h := registerHooks(t, t.TempDir(), "{}", 2).hooks(t)
 	n := 0
 	for _, g := range h["PreToolUse"] {
-		if hasSuffixCommand(g, " hook write-guard") {
+		if hasSuffixCommand(g, " hook run --agent claude-code") {
 			n++
 		}
 	}
@@ -197,58 +197,30 @@ func TestRegisterHooksRetiresTheBashPlanGuard(t *testing.T) {
 			t.Errorf("stale bash guard kept: %+v", g)
 		}
 	}
-	if len(h["PreToolUse"]) != 3 {
-		t.Errorf("PreToolUse = %d entries, want relay, write guard and peer guard", len(h["PreToolUse"]))
+	if len(h["PreToolUse"]) != 2 {
+		t.Errorf("PreToolUse = %d entries, want the relay and hook run", len(h["PreToolUse"]))
 	}
 }
 
 func TestRegisterHooksMirrorsTheBinaryHooks(t *testing.T) {
 	dir := t.TempDir()
 	h := registerHooks(t, dir, "{}", 2).hooks(t)
-	clued := launcherIn(dir)
-	want := map[string]string{
-		"Stop":             clued + " hook stop-guard",
-		"PreToolUse":       clued + " hook write-guard",
-		"UserPromptSubmit": clued + " hook status-review --every 30m",
-		"SessionStart":     clued + " hook status-review",
-	}
-	for ev, cmd := range want {
+	cmd := launcherIn(dir) + " hook run --agent claude-code"
+	for _, ev := range []string{"Stop", "PreToolUse", "UserPromptSubmit", "SessionStart"} {
 		n := 0
 		for _, g := range h[ev] {
 			for _, hk := range g.Hooks {
 				if hk.Command == cmd {
 					n++
+					if ev == "PreToolUse" && g.Matcher != writeGuardMatcher {
+						t.Errorf("PreToolUse matcher = %q", g.Matcher)
+					}
 				}
 			}
 		}
 		if n != 1 {
 			t.Errorf("%s: %q registered %d times after two runs, want 1", ev, cmd, n)
 		}
-	}
-	primes := 0
-	for _, g := range h["SessionStart"] {
-		for _, hk := range g.Hooks {
-			if hk.Command == clued+" hook prime" {
-				primes++
-			}
-		}
-	}
-	if primes != 1 {
-		t.Errorf("SessionStart: hook prime registered %d times after two runs, want 1", primes)
-	}
-	peerGuards := 0
-	for _, g := range h["PreToolUse"] {
-		for _, hk := range g.Hooks {
-			if hk.Command == clued+" hook peer-guard" {
-				peerGuards++
-				if g.Matcher != "Write|Edit|MultiEdit|NotebookEdit" {
-					t.Errorf("peer-guard matcher = %q", g.Matcher)
-				}
-			}
-		}
-	}
-	if peerGuards != 1 {
-		t.Errorf("PreToolUse: hook peer-guard registered %d times after two runs, want 1", peerGuards)
 	}
 	if len(h["Stop"]) != 2 || len(h["UserPromptSubmit"]) != 2 {
 		t.Errorf("Stop = %d groups, UserPromptSubmit = %d groups, want relay plus binary hook", len(h["Stop"]), len(h["UserPromptSubmit"]))

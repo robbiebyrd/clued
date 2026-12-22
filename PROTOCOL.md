@@ -95,10 +95,10 @@ events run more:
 
 | Event | Commands, in order |
 |---|---|
-| `SessionStart` | `hooks/check-setup` (sync), `hooks/session-start` (async), `scripts/clued hook status-review` (sync), `scripts/clued hook prime` (sync) |
-| `PreToolUse` | `hooks/event-relay` (async); with matcher `Write|Edit|MultiEdit|NotebookEdit|Bash|EnterPlanMode|ExitPlanMode`: `scripts/clued hook write-guard` (sync); with matcher `Write|Edit|MultiEdit|NotebookEdit`: `scripts/clued hook peer-guard` (sync) |
-| `UserPromptSubmit` | `hooks/event-relay` (async), `scripts/clued hook status-review --every 30m` (sync) |
-| `Stop` | `hooks/event-relay` (async), `scripts/clued hook stop-guard` (sync) |
+| `SessionStart` | `hooks/check-setup` (sync), `hooks/session-start` (async), `scripts/clued hook run --agent claude-code` (sync: the status review and the prime report) |
+| `PreToolUse` | `hooks/event-relay` (async); with matcher `Write|Edit|MultiEdit|NotebookEdit|Bash|EnterPlanMode|ExitPlanMode`: `scripts/clued hook run --agent claude-code` (sync: the write guard, then, for file writes and edits, the peer guard) |
+| `UserPromptSubmit` | `hooks/event-relay` (async), `scripts/clued hook run --agent claude-code` (sync: the status review, at most once in 30 minutes per directory) |
+| `Stop` | `hooks/event-relay` (async), `scripts/clued hook run --agent claude-code` (sync: the stop guard) |
 | `SessionEnd` | `hooks/event-relay` (async; it starts the memory run, section 2.2) |
 
 The other events (`PostToolUse`, `PostToolUseFailure`, `PostToolBatch`,
@@ -240,7 +240,7 @@ unchanged except that a session started with `CLUED_MEMORY=off` gets
 `CLUED_NO_CAPTURE=1` (a memory engine's own run) it reads stdin and exits 0
 at once.
 
-- Remote mode: runs `scripts/clued hook relay` with the body on stdin,
+- Remote mode: runs `scripts/clued hook run --agent claude-code --background` with the body on stdin,
   discards its output and exits 0.
 - Local mode: `POST /event` over the daemon's Unix socket
   (`curl --unix-socket <socket> http://daemon/event`, section 4.1) with
@@ -281,8 +281,8 @@ engine's own `claude -p`, section 5). Otherwise always runs
 `~/.claude/plugins/data/clued/remember-listener-removed` is absent, which it
 then writes), `hooks/remove-remember-listener`, then:
 
-- Remote mode: reads stdin, pipes it to `scripts/clued hook relay` in the
-  background, starts `scripts/clued session backfill` and
+- Remote mode: reads stdin, pipes it to `scripts/clued hook run --agent
+  claude-code --background` in the background, starts `scripts/clued session backfill` and
   `scripts/clued session config-pull --quiet` in the background, exits 0.
 - Local mode: does not read stdin. Rebuilds the binary when `devRepoPath` is
   set and restarts the daemon when the binary changed (the path of the
@@ -355,7 +355,7 @@ volume and directory, after `server trust --remove`; root steps it could not
 run are printed and the CA is copied to `~/clued-server-ca.pem` for them),
 removes the macOS launchd plist when present, runs
 `remove-remember-listener`, always removes `catchup/`, `codesync/`,
-`relay.log`, the context cache (`context/`), the peer guard's state
+`hook.log` (and the `hook.log` of an older clued), the context cache (`context/`), the peer guard's state
 (`peers/`), Claude Code's telemetry
 settings that point at the daemon (`otlp-settings --off`) and the OTLP
 receiver's certificate folder (`otlp-tls/`, printing `clued: removed the
@@ -369,13 +369,56 @@ itself is still installed (`/plugin uninstall clued@clued`) and
 
 ### 2.6 Hooks the binary serves
 
-`mind-palace hook <name>` reads the whole hook JSON from stdin and prints
-bare hook JSON, never the envelope. No decision means no output and exit 0.
-Unparseable stdin exits 2 with the error on stderr.
+**`hook run --agent <claude-code|codex> [--background] [--config path]`**
+is the one hook command of the binary. It reads the whole hook payload from
+stdin (at most 16 MiB, the daemon's body limit; more is a problem, not a
+payload), decodes it with the adapter of `--agent` (`agenthook/claudecode`,
+`agenthook/codex`) into a neutral event (`session.start`, `tool.pre`,
+`agent.stop`, …, with a tool kind and file operations for a tool call), runs
+the listeners that select it and prints the agent's encoded reply, never the
+envelope. No decision means no output. It **always exits 0** and prints
+nothing else to stdout: every problem (an unknown agent, an unreadable
+payload, a listener that failed, timed out or panicked, a reply that could
+not be encoded) is one line `<RFC3339> <text>` appended (mode 0600) to
+`hook.log` next to the config file (`--config`, default
+`~/.claude/plugins/data/clued/config.json`; `hook.log` replaces `hook.log`);
+a listener that did not answer also adds `clued: <listener> did not answer
+(<timeout|error|panic>); see <hook.log>` as the reply's user message, and a
+panic's value is never logged. The listeners, by mode, priority (lower
+answers first) and timeout:
 
-**`hook write-guard [--plans-dir d] [--stories-dir d]`** (`PreToolUse`).
-Reads `tool_name`, `cwd` and `tool_input` (`file_path` or `notebook_path`,
-`old_string`, `edits[].old_string`, `command`). Output is one of:
+| Listener | Mode | Events (tool kinds) | Priority | Timeout |
+|---|---|---|---|---|
+| `write-guard` | sync | `tool.pre` (`file.write`, `file.edit`, `shell`; Claude Code's `EnterPlanMode`, `ExitPlanMode`) | 10 | 2 s |
+| `peer-guard` | sync | `tool.pre` (`file.write`, `file.edit`) | 20 | 1 s |
+| `stop-guard` | sync | `agent.stop` | 10 | 2 s |
+| `status-review` | sync | `session.start`, `prompt.submitted` | 10 | 3 s |
+| `prime` | sync | `session.start` | 20 | 4 s |
+| `capture` | background | every event | 0 | 10 s |
+| `context-warm` | background | `session.start`, `prompt.submitted`, `tool.post` (after a tool that writes, edits or runs a shell command), `file.edited`, `agent.stop`, `cwd.changed` | 10 | 3 s |
+
+Without `--background` the synchronous listeners run one after the other in
+priority order, each under its timeout; their answers are merged (the
+strictest decision wins, contexts join with a blank line, cut to the agent's
+limit of 10,000 characters, with a marker when cut) and lowered to what the
+agent honours on that event. For Codex, whose hooks all run synchronously
+under a fixed 10 s entry timeout, the synchronous timeouts of one event add
+up to at most 10 s (checked by a test), and a run whose event has background
+listeners starts `hook run --agent codex --background` detached with the same
+payload (and `--config` when given). With `--background` only the background
+listeners run, in priority order, and nothing is printed (Claude Code's
+`hooks/event-relay` runs it asynchronously). With `CLUED_NO_CAPTURE=1` (a
+memory engine's own `claude -p`) every listener but `write-guard` is skipped.
+The old subcommands `hook write-guard`, `peer-guard`, `stop-guard`,
+`status-review`, `prime` and `relay` are gone, with their flags
+(`--plans-dir` and `--stories-dir` still work as global flags; `--every`,
+`--state-dir`, `--max-chars` and `--budget` are fixed in the listeners).
+
+**Listener `write-guard`** (`PreToolUse`). Reads the tool call as Claude
+Code sends it: `tool_name`, `cwd` and `tool_input` (`file_path` or
+`notebook_path`, `old_string`, `edits[].old_string`, `command`); for Codex its
+`apply_patch` hunks and shell commands. Output (Claude Code's shape; Codex's
+carries the same decision) is one of:
 
 ```json
 {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "…"}}
@@ -407,8 +450,9 @@ is denied, as are redirects into a managed directory or to a new file under
 (`rm`, `mv`, `cp`, `tee`, `touch`, `sed -i`, `perl -i`, …) naming one,
 unless the command invokes `mind-palace` or `clued`.
 
-**`hook peer-guard [--budget d]`** (`PreToolUse` on `Write`, `Edit`,
-`MultiEdit`, `NotebookEdit`). Reads `session_id`, `agent_id` (set inside a
+**Listener `peer-guard`** (`PreToolUse` on `Write`, `Edit`,
+`MultiEdit`, `NotebookEdit`; the refresh budget is 400 ms, 800 ms in remote
+mode). Reads `session_id`, `agent_id` (set inside a
 subagent; `session_id` is then the parent's), `cwd`, `tool_name` and
 `tool_input` (`file_path` or `notebook_path`; a relative path is taken
 against `cwd`, and a path holding a character `ctxsource.SafeField`
@@ -467,7 +511,7 @@ file events carry no `agent_id`, a subagent's edits are its session's main
 thread's: a subagent can then be warned about its own edits, and a main
 thread is not warned about its subagents'.
 
-**`hook stop-guard`** (`Stop`). Reads `stop_hook_active` and
+**Listener `stop-guard`** (`Stop`). Reads `stop_hook_active` and
 `last_assistant_message`. Nothing when `stop_hook_active` is true or the
 message is empty; otherwise, when the message matches one of the
 stopping-short patterns in `hookguard/stop.go` ("pre-existing", "unrelated
@@ -478,14 +522,14 @@ to my changes", "known limitation", "future work", "good stopping point",
 {"decision": "block", "reason": "STOP HOOK VIOLATION: <correction>"}
 ```
 
-**`hook prime [--max-chars n] [--budget d]`** (`SessionStart`). Reads `cwd`
-and `source` (`startup`, `resume`, `clear`, `compact`); prints nothing when
-`primeOnStart` is false or `CLUED_PRIME_ON_START` parses as false, when the
-input is not JSON, or on any failure, and always exits 0. Otherwise it
-collects the prime report of section 7 for `cwd` within `--budget` (default
-`3s`; each store lookup gets a third of it), with no snapshot, cuts it to
-`--max-chars` (default 8000: the longest section bodies are halved at a line
-break and end in `… (trimmed)` until it fits) and prints (for the source
+**Listener `prime`** (`SessionStart`). Reads `cwd` and `source`
+(`startup`, `resume`, `clear`, `compact`); adds nothing when `primeOnStart`
+is false or `CLUED_PRIME_ON_START` parses as false, or on any failure.
+Otherwise it collects the prime report of section 7 for `cwd` within 3 s
+(each store lookup gets a third of it), with no snapshot, cuts it to what is
+left of the agent's 10,000-character context limit (the longest section
+bodies are halved at a line break and end in `… (trimmed)` until it fits)
+and adds it as context (for the source
 `compact` the MEMORY section holds the compact bundle: the pinned note, the
 handoff and the newest checkpoint, see section 5 and docs/memory.md):
 
@@ -509,11 +553,11 @@ open or closed, only when the fork belongs to the owner of the `origin`
 remote; a title is one line of at most 120 characters; a detached HEAD has
 no `pr:` line.
 
-**`hook status-review [--every <duration>] [--state-dir d]`**
-(`SessionStart`, `UserPromptSubmit`). Reads `hook_event_name` and `cwd`
-(empty stdin is tolerated). With `--every`, nothing when the state file for
-the directory (`~/.claude/plugins/data/clued/status-review/<sha256(cwd)[:8]>`)
-is younger than the interval. Reports stories that are not complete,
+**Listener `status-review`** (`SessionStart`, `UserPromptSubmit`). Reads
+`hook_event_name` and `cwd`. On `UserPromptSubmit` only, nothing when the
+state file for the directory
+(`~/.claude/plugins/data/clued/status-review/<sha256(cwd)[:8]>`) is younger
+than 30 minutes. Reports stories that are not complete,
 archived or rejected but whose steps are all complete and whose criteria are
 all closed, and plans whose linked stories are all complete:
 
@@ -523,18 +567,30 @@ all closed, and plans whose linked stories are all complete:
 
 Any failure (no palace in `cwd`, store error) is a note on stderr and exit 0.
 
-**`hook relay [--config path]`** (every event, remote mode). Prints nothing
-and always exits 0. In local mode it returns at once. In remote mode it has a
-five-second budget: it stamps and stores the event through the remote
-session store exactly as the daemon would (section 4.2), then, when the
-event carries `session_id` and `transcript_path`, runs the catch-up (section
-4.4), then flushes the WAL, then (`SessionEnd`, with `otelEndpoint`) exports
-the session's trace, and last, when code sync is on (`codeSync`, section
-11.1), syncs the worktree the event changed with what is left of the budget,
-at most 3 s (section 4.4.1). After that, for the events of section 4.8, it
-warms the context cache with what is left, at most 2 s. Problems are appended to
-`~/.claude/plugins/data/clued/relay.log` as
-`<RFC3339> <event> session=<id>: <notes>`.
+**Listener `capture`** (every event, `--background`). Adds `clued_agent`
+(the `--agent`) to the payload, and `clued_memory: "off"` when
+`CLUED_MEMORY=off`. In local mode it posts the body to the daemon's `/event`
+over its Unix socket (section 4.1; the TCP port only on Windows), falling
+back on the write-ahead log the daemon replays, bounded at 2 s; it posts and
+buffers nothing in a Claude Code cloud container (`CLAUDE_CODE_REMOTE=true`);
+after the post, for `session.end` it starts `scripts/clued session memory run
+--session <id> --quiet --delay 10s` and for `compact.pre` the same with
+`--checkpoint`, detached, unless `memory.engine` is `off` or `CLUED_MEMORY=off`.
+In remote mode it has a five-second budget: it stamps and stores the event
+through the remote session store exactly as the daemon would (section 4.2),
+then, when the event carries `session_id` and `transcript_path`, runs the
+catch-up (section 4.4), then flushes the WAL, then (`SessionEnd`, with
+`otelEndpoint`) exports the session's trace, and last, when code sync is on
+(`codeSync`, section 11.1), syncs the worktree the event changed with what is
+left of the budget, at most 3 s (section 4.4.1). A `session_id` that is not a
+single safe path element drops the event with a log line. Problems are
+appended to `hook.log` as `<RFC3339> <agent>: background listener capture:
+error: <event> session=<id>: <notes>`. The event is stored through the
+redacting store; the projection `agent_event` is made on insert, outside it.
+
+**Listener `context-warm`** (remote mode only; it returns at once in local
+mode). For the events of section 4.8 it warms the context cache with 2 s at
+most; its problems are lines of `hook.log` like the capture's.
 
 **`hook status [--then <command>] [--state-dir d] [--quiet]`** (the status
 line, not a hook event). Claude Code runs the `statusLine` command of
@@ -745,7 +801,7 @@ the event has then been written to the WAL.
 
 ### 4.2 Event handling
 
-Every event is a hook JSON object. The daemon and `hook relay` share the
+Every event is a hook JSON object. The daemon and `hook run --background` share the
 same rules (`session/ingest`):
 
 - `session_id`, `transcript_path` and `cwd` identify the session. The first
@@ -785,7 +841,7 @@ Each assistant line that names a model records it as the session's model
 
 ### 4.4 Catch-up (remote mode)
 
-Instead of a resident tailer, `hook relay` pushes one session's delta on
+Instead of a resident tailer, `hook run --background` pushes one session's delta on
 every event (`session/catchup`). State lives under
 `~/.claude/plugins/data/clued/catchup/`: `<session_id>.lock` (created
 exclusively, stale after a minute; a held lock skips the run) and
@@ -811,7 +867,7 @@ lines last named, so each change is recorded once (section 4.5).
 
 #### 4.4.1 Code sync (remote mode)
 
-With `codeSync` on (section 11.1), `hook relay` also mirrors the source of
+With `codeSync` on (section 11.1), `hook run --background` also mirrors the source of
 the worktree an event changed to the server's code store (section 7.12)
 through `session/codesync`, as the last step of the relay, with what is
 left of the 5 s budget, at most 3 s. Nothing runs when `codeSync` is unset
@@ -836,7 +892,7 @@ or false, in local mode, when `captureContent` is `false`, or with
 Every other event, `PostToolUseFailure` included (nothing was written),
 runs nothing. A path an event names is kept only when it sits inside the
 worktree root (`filepath.Rel`, then `filepath.IsLocal`, also through a
-symbolic link of a parent directory). Failures are notes in `relay.log`
+symbolic link of a parent directory). Failures are notes in `hook.log`
 (`code sync: …`); the hook still exits 0.
 
 **One run** (`codesync.Run`):
@@ -933,7 +989,7 @@ refusal of the feature backs the worktree off for 24 hours
 `capabilities`; elsewhere a 404 `not_found` whose message starts with `no
 route for `, a 404 without the envelope, or 405), 403 `forbidden` (the token does not cover the
 project, or the server refuses code for the account), and 413 `quota`
-(which also writes one `relay.log` line). Git missing, or a `cwd` outside a
+(which also writes one `hook.log` line). Git missing, or a `cwd` outside a
 repository, skips quietly.
 
 **State** under `~/.claude/plugins/data/clued/codesync/` (the directory mode
@@ -966,7 +1022,7 @@ a source names a model other than the stored one:
   relay's catch-up and `session backfill`, which tracks it only for a
   session whose model is not known yet, since it replays the whole file);
   the synthetic lines Claude Code writes itself (`<synthetic>`) name none;
-- a `LimitsSampled` sample's `model.id` (the daemon and `hook relay`).
+- a `LimitsSampled` sample's `model.id` (the daemon and `hook run --background`).
 
 Every change, the first model seen included, is also recorded as a hook
 event, so a session's model switches are a queryable sequence:
@@ -987,7 +1043,7 @@ line and event.
 The hooks say what the agent is doing, so each event puts its session in a
 live state (`session/livestate`), kept on the `Session` record as
 `live_state`, `live_state_at` and `live_state_reason` through
-`session.Store.SetLiveState`, in the daemon (local mode) and `hook relay`
+`session.Store.SetLiveState`, in the daemon (local mode) and `hook run --background`
 (remote mode):
 
 | Event | State | Reason recorded |
@@ -1012,7 +1068,7 @@ written last wins. The check and the write are one atomic step (on MongoDB
 a conditional pipeline update, which needs MongoDB 4.2 or later). The daemon also writes one session's states one at a time, in the
 order of their `at` (it handles hook events concurrently), so the
 store normally sees them in order; the rule guards against what still
-arrives late, such as two `hook relay` processes of one session in remote
+arrives late, such as two `hook run --background` processes of one session in remote
 mode.
 
 Only a change is written (the same state again keeps the earlier
@@ -1060,7 +1116,7 @@ last set under `meta`) and `session backfill` read them through
 
 ### 4.8 The context cache and warming
 
-The context collector (`context …`, `hook prime`, `prime_context`,
+The context collector (`context …`, the `prime` listener of `hook run`, `prime_context`,
 `render_context`; template authors see
 [docs/context-templates.md](docs/context-templates.md)) keeps one file per
 project directory, `<config dir>/context/<first 16 hex of
@@ -1084,8 +1140,8 @@ ago. A render checks freshness itself, so warming only saves time.
   directory until an event finds the new one in the transcript, which can
   lag the hook. One warming per directory runs at a time, for at most 2 s. The
   event is answered before anything is checked or collected.
-- **`hook relay`** (remote mode): on the same events and `SessionStart`,
-  last, within the relay's budget and at most 2 s. No process stays behind.
+- **`hook run --background`** (remote mode, the `context-warm` listener): on the same events and `SessionStart`,
+  after the capture, at most 2 s. No process stays behind.
 
 **What the daemon trusts.** `POST /event` is unauthenticated: any process
 of the user's that can open the socket (on Windows, any process that can
@@ -1106,7 +1162,7 @@ directory must also
 On Windows the two ownership checks are not made. Within a directory that
 passes, `git` and the toolchain commands run with that directory's own
 configuration (a repository's git config included); clued does not
-neutralise it. `hook relay` takes its directory from the hook input Claude
+neutralise it. `hook run --background` takes its directory from the hook input Claude
 Code pipes to it and checks only that it is an absolute, existing directory.
 
 Memory writes made through clued on this machine (`remember`, `session
@@ -1170,9 +1226,8 @@ UTC day counted in `~/.claude/plugins/data/clued/memory/runs.json`, then
 `{"prompt", "model"}` answered `{"text", "cost_usd"}`, served by Clued Cloud;
 anywhere else the call fails and the work falls back to `extract`), `off`.
 Every engine process gets `CLUED_NO_CAPTURE=1`, with which
-`hooks/event-relay`, `hooks/session-start`, `hooks/check-setup` and `hook
-relay`, `hook prime`, `hook status-review`, `hook stop-guard` and `hook
-peer-guard` read their input and do nothing. A session whose events carry `"clued_memory": "off"`
+`hooks/event-relay`, `hooks/session-start`, `hooks/check-setup` and every
+listener of `hook run` but the write guard read their input and do nothing. A session whose events carry `"clued_memory": "off"`
 (`hooks/event-relay` adds it when the session was started with
 `CLUED_MEMORY=off`) is recorded with `memory: "off"` and gets no note, as
 does a session under a `memory.exclude` glob or with fewer than
@@ -3220,7 +3275,7 @@ Cross-kind: `sync --from <store> --to <store> [--on-conflict error|skip|overwrit
 `config`, `schema [--kind]`, `stores`, `serve [--addr]` (the plan and story
 service API, WebSocket and MCP over HTTP for one repository, without
 authentication), `mcp [--mcp-tool-prefix] [--no-session-tools] [--tools core|full]`, `review`
-(what `hook status-review` reports), `context <probe>` and `prime
+(what the `status-review` listener reports), `context <probe>` and `prime
 [--no-store] [--no-docs] [--no-snapshot]` (the context collector; `prime`
 posts the report to the daemon's socket as a `ContextCollected` event
 unless told not to, when the daemon answers there; the CLUED section's
@@ -3577,7 +3632,7 @@ digest in the envelope, `--engine none` prints the report, a `---` rule
 and the prompt instead and stores nothing, and `--show` prints the stored
 digest or fails with `NotFound` (section 5.2).
 
-Hooks (`mind-palace hook write-guard|peer-guard|stop-guard|status-review|prime|relay`)
+Hooks (`mind-palace hook run --agent claude-code|codex [--background]`)
 and the status line command (`mind-palace hook status`) are section 2.6.
 
 ## 10. The document model
@@ -3670,18 +3725,18 @@ the environment:
 | `serverKey` | `CLUED_SERVER_KEY` | | an environment key: with no `serverToken`, the client exchanges it for a short-lived token (section 7.11), cached in `<config dir>/server-token.json` |
 | `serverCaFile` | `CLUED_SERVER_CA_FILE` | | extra CA certificate (PEM) |
 | `serverInsecure` | `CLUED_SERVER_INSECURE` | `false` | allow `http://` off loopback |
-| `primeOnStart` | `CLUED_PRIME_ON_START` | `true` | `hook prime` adds the prime report to every session start |
-| `primeTemplate` | `CLUED_PRIME_TEMPLATE` | `prime` | the context template `hook prime` renders: a user or built-in one (section 2.6); a value that is not a template name means `prime` |
-| `peerGuard` | `CLUED_PEER_GUARD` | `true` | `hook peer-guard` warns before an edit to a file another live agent edited (section 2.6); the variable takes a boolean or `on`, `off`, `yes`, `no`, and an unreadable value leaves the file's |
+| `primeOnStart` | `CLUED_PRIME_ON_START` | `true` | the `prime` listener of `hook run` adds the prime report to every session start |
+| `primeTemplate` | `CLUED_PRIME_TEMPLATE` | `prime` | the context template the `prime` listener renders: a user or built-in one (section 2.6); a value that is not a template name means `prime` |
+| `peerGuard` | `CLUED_PEER_GUARD` | `true` | the `peer-guard` listener of `hook run` warns before an edit to a file another live agent edited (section 2.6); the variable takes a boolean or `on`, `off`, `yes`, `no`, and an unreadable value leaves the file's |
 | `redactAtCapture` | `CLUED_REDACT_AT_CAPTURE` | off (absent); `/clued-setup` writes `true` | Mask secrets before anything captured is written (the local store, or the request to the server): the rules `private-key` (PEM private keys), `api-key` (`sk-…`), `aws-key` (`AKIA…`), `jwt`, `github-token` (`ghp_…`, `github_pat_…`), `slack-token` (`xox?-…`), each match replaced by `[REDACTED:<rule>]`, and `<private>…</private>` spans (an unclosed one to the end of its line) by `[PRIVATE]`. Every string of a hook event, transcript and subagent line and text blob is masked; a masked document records the rules that fired under `redacted`. Code sync masks each file's content the same way before hashing and uploading it. `server run` applies its own config's setting to what clients send |
 | `redactPatterns` | | `[]` | Extra regular expressions masked with `redactAtCapture` (`[REDACTED:pattern-<n>]`); one that does not compile is logged and skipped |
 | `excludePaths` | | `[]` | Globs (`filepath.Match`, `~` for the home directory) over a session's cwd and project path; a session in a matching directory, or below one, is never stored: its session record, hook events, lines and blobs are dropped. Code sync also matches it against each file's absolute path, and skips a worktree whose root matches |
 | `captureContent` | `CLUED_CAPTURE_CONTENT` | `true` (absent) | `false` makes capture metadata-only: transcript and subagent lines and artifact files are not written or sent, hook events lose their content (`session.WithoutContent`: `prompt`, `tool_response`, `message`, `last_assistant_message`, `custom_instructions`, `tool_input` except `file_path`, a `MemorySaved` record's `memory.text`, the `privacy-redact-memory` enrichment) and a session's `title` and `title_kind` are not set; sessions, event and tool names, ids, file paths, timestamps, models, OpenTelemetry events and limit samples are still captured. In remote mode it is the server's hint, written by `session config-pull` from `GET /api/v1/me/config` and removed when the server sends no boolean; the server enforces its own policy whatever the client sends. `server run` applies its own config's setting to what clients send and serves it to them |
-| `codeSync` | `CLUED_CODE_SYNC` | off (absent) | `true` turns on code sync (section 4.4.1): in remote mode, `hook relay` uploads the source of every git repository Claude Code works in (tracked and untracked-but-not-ignored files, after the deny list, `excludePaths`, `codeSyncExclude` and the capture redaction) to the server's code store. It needs remote mode, and `captureContent: false` turns it off; a repository opts out with `codeSync: false` in its `mind-palace.config.yaml` (section 11.2). The variable takes a boolean (`1`, `true`, `0`, `false`); `session config-pull` writes the server's value when it sends one |
+| `codeSync` | `CLUED_CODE_SYNC` | off (absent) | `true` turns on code sync (section 4.4.1): in remote mode, `hook run --background` uploads the source of every git repository Claude Code works in (tracked and untracked-but-not-ignored files, after the deny list, `excludePaths`, `codeSyncExclude` and the capture redaction) to the server's code store. It needs remote mode, and `captureContent: false` turns it off; a repository opts out with `codeSync: false` in its `mind-palace.config.yaml` (section 11.2). The variable takes a boolean (`1`, `true`, `0`, `false`); `session config-pull` writes the server's value when it sends one |
 | `codeSyncMaxFileBytes` | `CLUED_CODE_SYNC_MAX_FILE_BYTES` | `1048576` | The content cap per file; a larger file is sent as path and size only. The server's `capabilities` limit wins when it is lower. Must be a positive whole number |
 | `codeSyncExclude` | | `[]` | Extra globs (`path.Match` syntax) relative to the worktree root kept out of code sync: without a slash a glob matches a file or directory name at any depth (`*.gen.go`, `testdata`), with one it is anchored at the root (`web/dist`); a matching directory excludes everything below it. A glob that does not compile is skipped with a warning |
 | `retentionDays` | | `0` (keep) | MongoDB deletes captured documents that many days after they were stored (TTL indexes `retention_ttl` on `created_at`, and on `last_seen` for sessions); `0` drops the indexes |
-| `otelEndpoint` | `CLUED_OTEL_ENDPOINT` | (none) | An OTLP/HTTP collector (`http://localhost:4318`; `/v1/traces` is appended unless present). Each session's trace is sent when it ends: by the daemon 5 s after `SessionEnd` is stored, by `hook relay` right after its catch-up in remote mode, or by `session otel-export`. The trace: a root span `invoke_agent claude-code` (`gen_ai.operation.name`, `gen_ai.agent.name`, `gen_ai.conversation.id` = the session id, `clued.project_path`, `clued.git_origin`, …), a `turn` span per `UserPromptSubmit` (to the next one or the session's last event; `clued.turn.index`, `clued.prompt.chars`, and `gen_ai.usage.input_tokens`, `output_tokens`, `cache_read.input_tokens`, `cache_creation.input_tokens`, `gen_ai.response.model` from the `usage` enrichment, each message once; the session span holds the totals), an `execute_tool <name>` span per tool use from `PreToolUse` to `PostToolUse` or `PostToolUseFailure` (`gen_ai.tool.name`, `gen_ai.tool.call.id`; a failure has status error and `error.type`), and an `invoke_agent <agent_type>` span per subagent. Resource: `service.name` `claude-code`. Trace and span ids derive from the account and session, and `<config dir>/otel/<session>.json` records the spans sent, so each span is sent at most once and a resumed session adds only its new spans. A collector that is down costs a log line (the daemon log, or `relay.log`), never a hook; nothing is retried until the session is exported again |
+| `otelEndpoint` | `CLUED_OTEL_ENDPOINT` | (none) | An OTLP/HTTP collector (`http://localhost:4318`; `/v1/traces` is appended unless present). Each session's trace is sent when it ends: by the daemon 5 s after `SessionEnd` is stored, by `hook run --background` right after its catch-up in remote mode, or by `session otel-export`. The trace: a root span `invoke_agent claude-code` (`gen_ai.operation.name`, `gen_ai.agent.name`, `gen_ai.conversation.id` = the session id, `clued.project_path`, `clued.git_origin`, …), a `turn` span per `UserPromptSubmit` (to the next one or the session's last event; `clued.turn.index`, `clued.prompt.chars`, and `gen_ai.usage.input_tokens`, `output_tokens`, `cache_read.input_tokens`, `cache_creation.input_tokens`, `gen_ai.response.model` from the `usage` enrichment, each message once; the session span holds the totals), an `execute_tool <name>` span per tool use from `PreToolUse` to `PostToolUse` or `PostToolUseFailure` (`gen_ai.tool.name`, `gen_ai.tool.call.id`; a failure has status error and `error.type`), and an `invoke_agent <agent_type>` span per subagent. Resource: `service.name` `claude-code`. Trace and span ids derive from the account and session, and `<config dir>/otel/<session>.json` records the spans sent, so each span is sent at most once and a resumed session adds only its new spans. A collector that is down costs a log line (the daemon log, or `hook.log`), never a hook; nothing is retried until the session is exported again |
 | `otelHeaders` | | `{}` | Headers sent with every OTLP request (`{"Authorization": "Bearer …"}`); secrets, never logged |
 | `memory.engine` | `CLUED_MEMORY_ENGINE` | `extract` | the memory engine: `extract`, `claude`, `hosted` or `off` (section 5) |
 | `memory.model` | | `haiku` | the `claude` engine's model |

@@ -14,11 +14,7 @@
           },
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/clued\" hook status-review"
-          },
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/clued\" hook prime"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/clued\" hook run --agent claude-code"
           }
         ]
       }
@@ -38,16 +34,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/clued\" hook write-guard"
-          }
-        ]
-      },
-      {
-        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/clued\" hook peer-guard"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/clued\" hook run --agent claude-code"
           }
         ]
       }
@@ -110,7 +97,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/clued\" hook status-review --every 30m"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/clued\" hook run --agent claude-code"
           }
         ]
       }
@@ -151,7 +138,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/clued\" hook stop-guard"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/clued\" hook run --agent claude-code"
           }
         ]
       }

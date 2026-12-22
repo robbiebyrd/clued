@@ -66,7 +66,7 @@ func peerGuardInput(repo, session, agent, file string) string {
 
 func TestHookPeerGuardWarnsWithBareHookJSON(t *testing.T) {
 	repo := peerGuardEnv(t, `{}`)
-	r := execStdin(t, peerGuardInput(repo, "mine", "", filepath.Join(repo, "pkg", "a.go")), "hook", "peer-guard")
+	r := hookRun(t, peerGuardInput(repo, "mine", "", filepath.Join(repo, "pkg", "a.go")))
 	if r.code != 0 {
 		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
 	}
@@ -89,15 +89,15 @@ func TestHookPeerGuardWarnsWithBareHookJSON(t *testing.T) {
 	}
 
 	// Warned once: the same agent and file are not warned again.
-	if r := execStdin(t, peerGuardInput(repo, "mine", "", filepath.Join(repo, "pkg", "a.go")), "hook", "peer-guard"); r.code != 0 || r.stdout != "" {
+	if r := hookRun(t, peerGuardInput(repo, "mine", "", filepath.Join(repo, "pkg", "a.go"))); r.code != 0 || r.stdout != "" {
 		t.Errorf("second edit: exit %d, stdout %q; want silence", r.code, r.stdout)
 	}
 	// The session that made the edit is not warned about it.
-	if r := execStdin(t, peerGuardInput(repo, "other-session", "", filepath.Join(repo, "pkg", "a.go")), "hook", "peer-guard"); r.code != 0 || r.stdout != "" {
+	if r := hookRun(t, peerGuardInput(repo, "other-session", "", filepath.Join(repo, "pkg", "a.go"))); r.code != 0 || r.stdout != "" {
 		t.Errorf("the editing session: exit %d, stdout %q; want silence", r.code, r.stdout)
 	}
 	// Another file is none of the guard's business.
-	if r := execStdin(t, peerGuardInput(repo, "mine", "", filepath.Join(repo, "pkg", "b.go")), "hook", "peer-guard"); r.code != 0 || r.stdout != "" {
+	if r := hookRun(t, peerGuardInput(repo, "mine", "", filepath.Join(repo, "pkg", "b.go"))); r.code != 0 || r.stdout != "" {
 		t.Errorf("another file: exit %d, stdout %q; want silence", r.code, r.stdout)
 	}
 }
@@ -105,15 +105,15 @@ func TestHookPeerGuardWarnsWithBareHookJSON(t *testing.T) {
 func TestHookPeerGuardOffInTheConfigOrTheEnvironment(t *testing.T) {
 	repo := peerGuardEnv(t, `{"peerGuard":false}`)
 	in := peerGuardInput(repo, "mine", "", filepath.Join(repo, "pkg", "a.go"))
-	if r := execStdin(t, in, "hook", "peer-guard"); r.code != 0 || r.stdout != "" {
+	if r := hookRun(t, in); r.code != 0 || r.stdout != "" {
 		t.Errorf("peerGuard false: exit %d, stdout %q", r.code, r.stdout)
 	}
 	t.Setenv("CLUED_PEER_GUARD", "on")
-	if r := execStdin(t, in, "hook", "peer-guard"); r.code != 0 || r.stdout == "" {
+	if r := hookRun(t, in); r.code != 0 || r.stdout == "" {
 		t.Errorf("CLUED_PEER_GUARD=on over peerGuard false: exit %d, stdout %q; want the warning", r.code, r.stdout)
 	}
 	t.Setenv("CLUED_PEER_GUARD", "off")
-	if r := execStdin(t, peerGuardInput(repo, "mine", "agent-2", filepath.Join(repo, "pkg", "a.go")), "hook", "peer-guard"); r.code != 0 || r.stdout != "" {
+	if r := hookRun(t, peerGuardInput(repo, "mine", "agent-2", filepath.Join(repo, "pkg", "a.go"))); r.code != 0 || r.stdout != "" {
 		t.Errorf("CLUED_PEER_GUARD=off: exit %d, stdout %q", r.code, r.stdout)
 	}
 }
@@ -121,12 +121,12 @@ func TestHookPeerGuardOffInTheConfigOrTheEnvironment(t *testing.T) {
 func TestHookPeerGuardAlwaysExitsZero(t *testing.T) {
 	repo := peerGuardEnv(t, `{}`)
 	for _, in := range []string{"", "not json", `{"tool_name":"Edit","tool_input":{"file_path":"/nowhere/a.go"}}`, `{"tool_name":"Bash","cwd":"` + repo + `"}`} {
-		if r := execStdin(t, in, "hook", "peer-guard"); r.code != 0 || r.stdout != "" {
+		if r := hookRun(t, in); r.code != 0 || r.stdout != "" {
 			t.Errorf("input %q: exit %d, stdout %q, stderr %q", in, r.code, r.stdout, r.stderr)
 		}
 	}
 	t.Setenv("CLUED_NO_CAPTURE", "1")
-	if r := execStdin(t, peerGuardInput(repo, "mine", "", filepath.Join(repo, "pkg", "a.go")), "hook", "peer-guard"); r.code != 0 || r.stdout != "" {
+	if r := hookRun(t, peerGuardInput(repo, "mine", "", filepath.Join(repo, "pkg", "a.go"))); r.code != 0 || r.stdout != "" {
 		t.Errorf("CLUED_NO_CAPTURE=1: exit %d, stdout %q", r.code, r.stdout)
 	}
 }
@@ -134,13 +134,10 @@ func TestHookPeerGuardAlwaysExitsZero(t *testing.T) {
 func TestHookPeerGuardBudgetIsLongerInRemoteMode(t *testing.T) {
 	local := session.Config{}
 	remoteCfg := session.Config{ServerURL: "https://clued.example.test", ServerToken: "t"}
-	if got := peerGuardBudget(local, 0); got != 400*time.Millisecond {
+	if got := peerGuardBudget(local); got != 400*time.Millisecond {
 		t.Errorf("local mode budget = %v, want 400ms", got)
 	}
-	if got := peerGuardBudget(remoteCfg, 0); got != 800*time.Millisecond {
+	if got := peerGuardBudget(remoteCfg); got != 800*time.Millisecond {
 		t.Errorf("remote mode budget = %v, want 800ms", got)
-	}
-	if got := peerGuardBudget(remoteCfg, time.Second); got != time.Second {
-		t.Errorf("--budget 1s = %v", got)
 	}
 }

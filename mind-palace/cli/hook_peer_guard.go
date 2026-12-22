@@ -2,14 +2,11 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"time"
 
-	"github.com/spf13/cobra"
-
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxsource"
 	"github.com/robbiebyrd/clued/mind-palace/hookguard"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
@@ -22,102 +19,51 @@ import (
 // compares; the peers report shows ten, the guard needs them all.
 const peerGuardFiles = 500
 
-func (a *App) hookPeerGuardCmd() *cobra.Command {
-	var budget time.Duration
-	cmd := &cobra.Command{
-		Use:   "peer-guard",
-		Short: "PreToolUse hook: warn before an edit to a file another live agent edited",
-		Long: `Reads a PreToolUse hook input (Write, Edit, MultiEdit or NotebookEdit) on
-stdin. When another live agent of the same repository (another session of
-its git origin, a subagent of any of them, or this session's main thread
-or another of its subagents) edited the same file in the last 30 minutes,
-it prints
-{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":...}}
-naming them. It never denies and always exits 0. The live agents are kept
-in <config dir>/peers/<project slug>.json and read again from the session
-store (the local MongoDB, or the clued server in remote mode) when that
-snapshot is older than 20 seconds, within --budget (400ms in local mode,
-800ms in remote mode); past it, or when the store fails, the warning comes
-from the snapshot kept if it is at most 2 minutes old, else nothing is
-printed, and the snapshot is left as it was. An agent is warned about a file at most
-once in 10 minutes. Nothing is printed when peerGuard is false in the clued
-config or CLUED_PEER_GUARD is off.`,
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			defer func() { _ = recover() }() // a hook never fails the edit
-			raw, _ := io.ReadAll(a.Stdin)
-			var in struct {
-				SessionID string          `json:"session_id"`
-				AgentID   string          `json:"agent_id"`
-				AgentType string          `json:"agent_type"`
-				Cwd       string          `json:"cwd"`
-				ToolName  string          `json:"tool_name"`
-				ToolInput json.RawMessage `json:"tool_input"`
-			}
-			if json.Unmarshal(raw, &in) != nil {
-				return nil
-			}
-			switch in.ToolName {
-			case "Write", "Edit", "MultiEdit", "NotebookEdit":
-			default:
-				return nil
-			}
-			var ti struct {
-				FilePath     string `json:"file_path"`
-				NotebookPath string `json:"notebook_path"`
-			}
-			if len(in.ToolInput) > 0 && json.Unmarshal(in.ToolInput, &ti) != nil {
-				return nil
-			}
-			path := ti.FilePath
-			if path == "" {
-				path = ti.NotebookPath
-			}
-			call := hookguard.PeerCall{SessionID: in.SessionID, AgentID: in.AgentID, AgentType: in.AgentType, Cwd: in.Cwd, Paths: []string{path}}
-			if a.sess.configPath == "" {
-				a.sess.configPath = session.DefaultConfigPath()
-			}
-			cfg := a.sessionConfig()
-			if !cfg.PeerGuardEnabled() {
-				return nil
-			}
-			home, _ := os.UserHomeDir()
-			host, _ := os.Hostname()
-			guard := &hookguard.PeerGuard{
-				Dir:      filepath.Join(filepath.Dir(absPath(a.sess.configPath)), "peers"),
-				Lookup:   peerLookup(cfg),
-				Slug:     projects.Slug,
-				Home:     home,
-				Hostname: host,
-				Budget:   peerGuardBudget(cfg, budget),
-				Window:   ctxsource.PeersWithin,
-			}
-			warning := guard.CheckPeers(cmd.Context(), call)
-			if warning == "" {
-				return nil
-			}
-			var out struct {
-				HookSpecificOutput struct {
-					HookEventName     string `json:"hookEventName"`
-					AdditionalContext string `json:"additionalContext"`
-				} `json:"hookSpecificOutput"`
-			}
-			out.HookSpecificOutput.HookEventName = "PreToolUse"
-			out.HookSpecificOutput.AdditionalContext = warning
-			return json.NewEncoder(a.Stdout).Encode(out)
-		},
+// listenPeerGuard warns, before a write or edit, about another live agent
+// that edited the same file recently. It never denies.
+func (a *App) listenPeerGuard(ctx context.Context, ev *agenthook.Event) (agenthook.Response, error) {
+	if ev.Tool == nil {
+		return agenthook.Response{}, nil
 	}
-	cmd.Flags().DurationVar(&budget, "budget", 0, "time allowed to refresh the snapshot of live agents (default 400ms, 800ms in remote mode)")
-	return cmd
+	var paths []string
+	for _, f := range ev.Tool.Files {
+		switch f.Op {
+		case agenthook.OpWrite, agenthook.OpEdit, agenthook.OpMove:
+			if f.Path != "" {
+				paths = append(paths, f.Path)
+			}
+		}
+	}
+	if len(paths) == 0 {
+		return agenthook.Response{}, nil
+	}
+	call := hookguard.PeerCall{SessionID: ev.Session.ID, Cwd: ev.Session.CWD, Paths: paths}
+	if ev.Subagent != nil {
+		call.AgentID, call.AgentType = ev.Subagent.ID, ev.Subagent.Type
+	}
+	cfg := a.sessionConfig()
+	if !cfg.PeerGuardEnabled() {
+		return agenthook.Response{}, nil
+	}
+	home, _ := os.UserHomeDir()
+	host, _ := os.Hostname()
+	guard := &hookguard.PeerGuard{
+		Dir:      filepath.Join(filepath.Dir(absPath(a.sess.configPath)), "peers"),
+		Lookup:   peerLookup(cfg),
+		Slug:     projects.Slug,
+		Home:     home,
+		Hostname: host,
+		Budget:   peerGuardBudget(cfg),
+		Window:   ctxsource.PeersWithin,
+	}
+	return agenthook.Response{Context: guard.CheckPeers(ctx, call)}, nil
 }
 
-// peerGuardBudget is the --budget given, else the remote budget when the
-// session store is a clued server (the same signal that gives `hook prime`
-// prime.RemoteStoreTimeout: remote.FromConfig), else the local one.
-func peerGuardBudget(cfg session.Config, flag time.Duration) time.Duration {
-	if flag > 0 {
-		return flag
-	}
+// peerGuardBudget is the time allowed to refresh the snapshot of live
+// agents: the remote budget when the session store is a clued server (the
+// same signal that gives the prime report prime.RemoteStoreTimeout), else
+// the local one.
+func peerGuardBudget(cfg session.Config) time.Duration {
 	if _, ok := remote.FromConfig(cfg); ok {
 		return hookguard.PeerGuardRemoteBudget
 	}

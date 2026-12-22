@@ -132,6 +132,26 @@ func TestPanicRecovered(t *testing.T) {
 	}
 }
 
+// A panic value may hold hook content (a plan body, a secret): the log gets
+// the fact, never the value.
+func TestPanicValueStaysOutOfTheLog(t *testing.T) {
+	d, logs := newDisp(t, "x", 100,
+		Listener{Name: "boom", Handle: func(context.Context, *Event) (Response, error) { panic("PLAN BODY sk-secret") }},
+		Listener{Name: "obs", Mode: Background, Observe: func(context.Context, *Event) error { panic("PLAN BODY sk-secret") }})
+	run(d, "x", false, prePayload)
+	run(d, "x", true, prePayload)
+	d.Adapters["x"] = panicAdapter{fakeAdapter{"x", 100}, true, false}
+	run(d, "x", false, prePayload)
+	if len(*logs) < 3 {
+		t.Fatalf("logs = %q, want a line per panic", *logs)
+	}
+	for _, l := range *logs {
+		if strings.Contains(l, "PLAN BODY") || strings.Contains(l, "sk-secret") {
+			t.Errorf("log line holds a panic value: %q", l)
+		}
+	}
+}
+
 func TestErrorListenerContributesNothing(t *testing.T) {
 	d, _ := newDisp(t, "x", 100, Listener{Name: "bad", Handle: func(context.Context, *Event) (Response, error) {
 		return Response{Permission: PermissionDeny, Context: "leak"}, errors.New("nope")

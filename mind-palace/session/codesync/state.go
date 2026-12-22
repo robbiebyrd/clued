@@ -285,7 +285,7 @@ func RemoveState(dir, id string) error {
 }
 
 // StaleAfter is how old a lock file must be before another run reclaims it:
-// a hook relay that holds a lock for longer has died.
+// a hook run --background that holds a lock for longer has died.
 const StaleAfter = 60 * time.Second
 
 // AcquireLock creates <dir>/<id>.lock exclusively (dir is created with mode

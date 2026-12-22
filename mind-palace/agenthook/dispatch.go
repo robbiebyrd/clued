@@ -2,6 +2,7 @@ package agenthook
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -46,8 +47,9 @@ func (d *Dispatcher) logf(format string, a ...any) {
 // the reply to stdout. A background run writes nothing.
 func (d *Dispatcher) Run(ctx context.Context, agent string, background bool, stdin io.Reader, stdout io.Writer) {
 	defer func() {
-		if p := recover(); p != nil {
-			d.logf("%s: panic in dispatcher: %v", agent, p)
+		// The panic value is left out of the log: it may hold what was being read.
+		if recover() != nil {
+			d.logf("%s: panic in dispatcher", agent)
 		}
 	}()
 	ad, ok := d.Adapters[agent]
@@ -113,8 +115,9 @@ func call(ctx context.Context, timeout time.Duration, fn func(context.Context) (
 	done := make(chan outcome, 1)
 	go func() {
 		defer func() {
-			if p := recover(); p != nil {
-				done <- outcome{fail: "panic", err: fmt.Errorf("panic: %v", p)}
+			// The panic value is left out of the log: it may hold hook content.
+			if recover() != nil {
+				done <- outcome{fail: "panic", err: errors.New("value withheld")}
 			}
 		}()
 		r, err := fn(cctx)

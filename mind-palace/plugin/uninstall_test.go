@@ -45,6 +45,7 @@ func writeRelayState(t *testing.T, home string) {
 		filepath.Join(catchup, "s-1.json"):                              `{"offset":42,"seq":3}`,
 		filepath.Join(catchup, "s-1.lock"):                              "",
 		dataPath(home, "relay.log"):                                     "2026-10-12T00:00:00Z relay: insert: 401\n",
+		dataPath(home, "hook.log"):                                      "2026-10-12T00:00:00Z claude-code: background listener capture: error: insert: 401\n",
 		filepath.Join(dataPath(home, "context"), "0123abcd.json"):       `{"schema":1,"entries":{"memory":{"data":{"Items":[]}}}}`,
 		filepath.Join(dataPath(home, "context"), "memory.stamp"):        "",
 		filepath.Join(dataPath(home, "context-templates"), "mine.tmpl"): "x",
@@ -73,6 +74,7 @@ func TestUninstallRemovesRelayStateAndSkipsTheDaemonInRemoteMode(t *testing.T) {
 		}
 		mustNotExist(t, dataPath(home, "catchup"), "catch-up state")
 		mustNotExist(t, dataPath(home, "relay.log"), "relay.log")
+		mustNotExist(t, dataPath(home, "hook.log"), "hook.log")
 		mustNotExist(t, dataPath(home, "context"), "context cache")
 		mustNotExist(t, dataPath(home, "peers"), "peer-guard state")
 		if _, err := os.Stat(dataPath(home, "config.json")); err != nil {
@@ -81,7 +83,7 @@ func TestUninstallRemovesRelayStateAndSkipsTheDaemonInRemoteMode(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dataPath(home, "context-templates"), "mine.tmpl")); err != nil {
 			t.Errorf("--keep-config should keep the user's context templates: %v", err)
 		}
-		for _, want := range []string{"removed catch-up state", "removed relay log", "removed context cache", "removed peer-guard state", "uninstall complete"} {
+		for _, want := range []string{"removed catch-up state", "removed relay log", "removed hook log", "removed context cache", "removed peer-guard state", "uninstall complete"} {
 			if !strings.Contains(r.stdout, want) {
 				t.Errorf("stdout lacks %q: %q", want, r.stdout)
 			}
@@ -135,7 +137,7 @@ func TestUninstallLocalModeWithoutADaemon(t *testing.T) {
 	if strings.Contains(r.stdout, "daemon stopped") {
 		t.Errorf("no daemon answers, so none should be reported stopped: %q", r.stdout)
 	}
-	if strings.Contains(r.stdout, "catch-up") || strings.Contains(r.stdout, "relay log") {
+	if strings.Contains(r.stdout, "catch-up") || strings.Contains(r.stdout, "relay log") || strings.Contains(r.stdout, "hook log") {
 		t.Errorf("local mode has no relay state to report: %q", r.stdout)
 	}
 	mustNotExist(t, filepath.Join(home, ".claude/plugins/data/clued"), "data dir")

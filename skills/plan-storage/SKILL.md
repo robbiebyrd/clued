@@ -8,7 +8,7 @@ description: Use when writing a design doc or spec (including at the end of supe
 Plans are documents managed by the `mind-palace` MCP server, not loose
 markdown files. The superpowers skills still decide *how* a plan is written;
 this skill only changes where the layout comes from and where the result goes.
-In Claude Code, a PreToolUse hook (`scripts/clued hook write-guard`) denies
+In Claude Code, a PreToolUse hook (the write guard of `scripts/clued hook run --agent claude-code`) denies
 `Write` and `Edit` under `docs/superpowers/plans/`, denies creating a file
 under `docs/superpowers/specs/` (the designs already there stay editable),
 and in the plans and stories directories

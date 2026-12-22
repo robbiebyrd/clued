@@ -48,5 +48,5 @@ and field names are assumptions.
 
 ## Original files
 
-Clued's own code, not copied (no attribution header): `argv.go`, `patch.go`;
+Clued's own code, not copied (no attribution header): `argv.go`, `entry.go`, `patch.go`;
 tests are `codex_test.go`, `patch_test.go`, `argv_test.go` and `trust_test.go`.
