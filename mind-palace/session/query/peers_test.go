@@ -29,35 +29,44 @@ func seedPeerSession(t *testing.T, st session.Store, acc, id, origin, state stri
 	}
 }
 
-// seedTracked stores a PreToolUse file-tool call with its file-tracker
-// enrichment; agent is empty for a main thread.
+// fileAgentEvent is the agent_event of a file-tool call on path: a tool.pre
+// read or list, or a tool.post write or edit.
+func fileAgentEvent(kind, tool, op, path string) map[string]any {
+	return map[string]any{"v": 1, "agent": "claude-code", "kind": kind,
+		"tool": map[string]any{"name": tool, "kind": "file", "files": []any{map[string]any{"path": path, "op": op}}}}
+}
+
+// seedTracked stores a file-tool call: a Read, Glob or LS as a tool.pre read
+// or list, a Write or Edit as a measured tool.post; agent is empty for a
+// main thread.
 func seedTracked(t *testing.T, st session.Store, acc, id, agent, tool, path string, ago time.Duration) {
 	t.Helper()
-	ev := session.Doc{
-		"session_id": id, "account_id": acc, "hook_event_name": "PreToolUse", "tool_name": tool,
-		"tool_input": session.Doc{"file_path": path}, "created_at": peerNow.Add(-ago),
-		"enrichments": session.Doc{"file-tracker": session.Doc{"file_path": path, "operation": map[string]string{
-			"Read": "read", "Write": "write", "Edit": "edit", "Glob": "glob", "LS": "ls",
-		}[tool]}},
+	op := map[string]string{"Read": "read", "Write": "write", "Edit": "edit", "Glob": "list", "LS": "list"}[tool]
+	ev := session.Doc{"session_id": id, "account_id": acc, "tool_name": tool, "created_at": peerNow.Add(-ago)}
+	if op == "write" || op == "edit" {
+		ev["agent_event"] = fileAgentEvent("tool.post", tool, op, path)
+		ev["enrichments"] = session.Doc{"edit-diff-stats-v2": session.Doc{"files": []any{map[string]any{"file_path": path, "op": op, "lines_added": 1}}}}
+	} else {
+		ev["agent_event"] = fileAgentEvent("tool.pre", tool, op, path)
 	}
 	if agent != "" {
-		ev["agent_id"], ev["agent_type"] = agent, "general-purpose"
+		ev["agent_event"].(map[string]any)["subagent"] = map[string]any{"id": agent, "type": "general-purpose"}
 	}
 	must(t, st.InsertHookEvent(ctx, ev))
 }
 
-// seedMeasured stores a PostToolUse Edit with only its edit-diff-stats.
+// seedMeasured stores a measured tool.post Edit.
 func seedMeasured(t *testing.T, st session.Store, acc, id, path string, ago time.Duration) {
 	t.Helper()
 	must(t, st.InsertHookEvent(ctx, session.Doc{
-		"session_id": id, "account_id": acc, "hook_event_name": "PostToolUse", "tool_name": "Edit",
-		"tool_input": session.Doc{"file_path": path}, "created_at": peerNow.Add(-ago),
-		"enrichments": session.Doc{"edit-diff-stats": session.Doc{"lines_added": 1, "lines_removed": 0}},
+		"session_id": id, "account_id": acc, "tool_name": "Edit", "created_at": peerNow.Add(-ago),
+		"agent_event": fileAgentEvent("tool.post", "Edit", "edit", path),
+		"enrichments": session.Doc{"edit-diff-stats-v2": session.Doc{"files": []any{map[string]any{"file_path": path, "op": "edit", "lines_added": 1}}}},
 	}))
 }
 
 // FileEvents counts the call too (countingStore is in verify_test.go).
-func (c *countingStore) FileEvents(ctx context.Context, q session.FileQuery) ([]session.Doc, error) {
+func (c *countingStore) FileEvents(ctx context.Context, q session.FileQuery) ([]session.FileRow, error) {
 	c.count("FileEvents")
 	return c.Store.FileEvents(ctx, q)
 }

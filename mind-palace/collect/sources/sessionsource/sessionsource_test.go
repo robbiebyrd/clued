@@ -52,7 +52,7 @@ func seedSessions(t *testing.T) session.Store {
 	for i, c := range []string{"go test ./...", "ls -la", "go test ./..."} {
 		must(st.InsertHookEvent(ctx, session.Doc{
 			"session_id": "a-new", "account_id": testAccount, "tool_name": "Bash",
-			"tool_input": map[string]any{"command": c}, "created_at": t0.Add(time.Duration(i) * time.Minute),
+			"tool_input": map[string]any{"command": c}, "agent_event": map[string]any{"v": 1, "agent": "claude-code", "kind": "tool.pre", "tool": map[string]any{"name": "Bash", "kind": "shell", "command": c}}, "created_at": t0.Add(time.Duration(i) * time.Minute),
 		}))
 	}
 	// Memory records: two for alpha (the handoff newer), one for beta and
@@ -372,9 +372,9 @@ func TestTouchesMapsTheSessionsThatEditedThePaths(t *testing.T) {
 		if err := st.InsertHookEvent(ctx, session.Doc{
 			"session_id": id, "account_id": acct, "hook_event_name": "PostToolUse", "tool_name": "Edit",
 			"tool_input": session.Doc{"file_path": path}, "created_at": at,
+			"agent_event": map[string]any{"v": 1, "agent": "claude-code", "kind": "tool.post", "tool": map[string]any{"name": "Edit", "kind": "file", "files": []any{map[string]any{"path": path, "op": "edit"}}}},
 			"enrichments": session.Doc{
-				"file-tracker":    session.Doc{"file_path": path, "operation": "edit"},
-				"edit-diff-stats": session.Doc{"file_path": path, "lines_added": added, "lines_removed": removed},
+				"edit-diff-stats-v2": session.Doc{"files": []any{map[string]any{"file_path": path, "op": "edit", "lines_added": added, "lines_removed": removed}}},
 			},
 		}); err != nil {
 			t.Fatal(err)
@@ -612,10 +612,11 @@ func TestPeersListsTheOriginsLiveAgentsAndSelfsEdits(t *testing.T) {
 		ev := session.Doc{
 			"session_id": id, "account_id": testAccount, "hook_event_name": "PreToolUse", "tool_name": "Edit",
 			"tool_input": session.Doc{"file_path": path}, "created_at": clock.Add(-ago),
-			"enrichments": session.Doc{"file-tracker": session.Doc{"file_path": path, "operation": "edit"}},
+			"agent_event": map[string]any{"v": 1, "agent": "claude-code", "kind": "tool.post", "tool": map[string]any{"name": "Edit", "kind": "file", "files": []any{map[string]any{"path": path, "op": "edit"}}}},
+			"enrichments": session.Doc{"edit-diff-stats-v2": session.Doc{"files": []any{map[string]any{"file_path": path, "op": "edit", "lines_added": 1}}}},
 		}
 		if agent != "" {
-			ev["agent_id"], ev["agent_type"] = agent, "general-purpose"
+			ev["agent_event"].(map[string]any)["subagent"] = map[string]any{"id": agent, "type": "general-purpose"}
 		}
 		if err := st.InsertHookEvent(ctx, ev); err != nil {
 			t.Fatal(err)

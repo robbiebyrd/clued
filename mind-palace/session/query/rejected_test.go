@@ -38,10 +38,17 @@ func TestRejectedCallsAreLeftOutUnlessAsked(t *testing.T) {
 	now := time.Now()
 	seedSession(t, st, account, "s1", "/p/one", "", now)
 	for _, ev := range []session.Doc{
-		{"session_id": "s1", "account_id": account, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "tu-ok", "tool_input": session.Doc{"command": "go test ./..."}, "created_at": now.Add(-2 * time.Minute)},
-		{"session_id": "s1", "account_id": account, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "tu-no", "tool_input": session.Doc{"command": "rm -rf /"}, "created_at": now.Add(-time.Minute)},
+		{"session_id": "s1", "account_id": account, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "tu-ok", "tool_input": session.Doc{"command": "go test ./..."}, "created_at": now.Add(-2 * time.Minute),
+			"agent_event": bashAgentEvent("tu-ok", "go test ./...")},
+		{"session_id": "s1", "account_id": account, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "tu-no", "tool_input": session.Doc{"command": "rm -rf /"}, "created_at": now.Add(-time.Minute),
+			"agent_event": bashAgentEvent("tu-no", "rm -rf /")},
 		{"session_id": "s1", "account_id": account, "hook_event_name": "PreToolUse", "tool_name": "Edit", "tool_use_id": "tu-edit", "tool_input": session.Doc{"file_path": "/p/one/a.go"}, "created_at": now,
-			"enrichments": session.Doc{"file-tracker": session.Doc{"file_path": "/p/one/a.go", "operation": "edit"}}},
+			"agent_event": func() map[string]any {
+				ae := fileAgentEvent("tool.post", "Edit", "edit", "/p/one/a.go")
+				ae["tool"].(map[string]any)["call_id"] = "tu-edit"
+				return ae
+			}(),
+			"enrichments": session.Doc{"edit-diff-stats-v2": session.Doc{"files": []any{map[string]any{"file_path": "/p/one/a.go", "op": "edit", "lines_added": 1}}}}},
 	} {
 		if err := st.InsertHookEvent(ctx, ev); err != nil {
 			t.Fatal(err)
@@ -80,4 +87,10 @@ func TestRejectedCallsAreLeftOutUnlessAsked(t *testing.T) {
 	if err != nil || len(acts) != 3 {
 		t.Errorf("activities with rejected = %+v (%v)", acts, err)
 	}
+}
+
+// bashAgentEvent is the agent_event of a Bash call.
+func bashAgentEvent(callID, command string) map[string]any {
+	return map[string]any{"v": 1, "agent": "claude-code", "kind": "tool.pre",
+		"tool": map[string]any{"name": "Bash", "kind": "shell", "call_id": callID, "command": command}}
 }

@@ -71,6 +71,8 @@ func seedBash(t *testing.T, st session.Store, acc, id, command string, at time.T
 	must(t, st.InsertHookEvent(context.Background(), session.Doc{
 		"session_id": id, "account_id": acc, "tool_name": "Bash",
 		"tool_input": map[string]any{"command": command}, "created_at": at,
+		"agent_event": map[string]any{"v": 1, "agent": "claude-code", "kind": "tool.pre",
+			"tool": map[string]any{"name": "Bash", "kind": "shell", "command": command}},
 	}))
 }
 
@@ -1515,18 +1517,23 @@ func TestPrimeContextPostsASnapshotWhenTheDaemonRuns(t *testing.T) {
 	})
 }
 
+// fileEvent is the agent_event of a file-tool call on path.
+func fileEvent(kind, tool, op, path string) map[string]any {
+	return map[string]any{"v": 1, "agent": "claude-code", "kind": kind,
+		"tool": map[string]any{"name": tool, "kind": "file", "files": []any{map[string]any{"path": path, "op": op}}}}
+}
+
 func TestFileHistoryAndFindErrors(t *testing.T) {
 	eachStore(t, func(t *testing.T) {
 		st := seeded(t)
 		ctx := context.Background()
 		t0 := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
 		for i, ev := range []session.Doc{
-			{"session_id": "sess-1", "account_id": account, "hook_event_name": "PreToolUse", "tool_name": "Edit", "tool_input": session.Doc{"file_path": "/home/user/myrepo/auth.go"}, "created_at": t0,
-				"enrichments": session.Doc{"file-tracker": session.Doc{"file_path": "/home/user/myrepo/auth.go", "operation": "edit"}}},
-			{"session_id": "sess-1", "account_id": account, "hook_event_name": "PostToolUse", "tool_name": "Edit", "tool_input": session.Doc{"file_path": "/home/user/myrepo/auth.go"}, "created_at": t0.Add(time.Second),
-				"enrichments": session.Doc{"edit-diff-stats": session.Doc{"lines_added": 3, "lines_removed": 1, "net_change": 2, "file_path": "/home/user/myrepo/auth.go", "span": "L10-12"}}},
-			{"session_id": "sess-3", "account_id": account, "hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": session.Doc{"file_path": "/home/user/myrepo/auth.go"}, "created_at": t0.Add(time.Hour),
-				"enrichments": session.Doc{"file-tracker": session.Doc{"file_path": "/home/user/myrepo/auth.go", "operation": "read"}}},
+			{"session_id": "sess-1", "account_id": account, "hook_event_name": "PostToolUse", "tool_name": "Edit", "created_at": t0.Add(time.Second),
+				"agent_event": fileEvent("tool.post", "Edit", "edit", "/home/user/myrepo/auth.go"),
+				"enrichments": session.Doc{"edit-diff-stats-v2": session.Doc{"files": []any{map[string]any{"file_path": "/home/user/myrepo/auth.go", "op": "edit", "lines_added": 3, "lines_removed": 1, "net_change": 2, "span": "L10-12"}}}}},
+			{"session_id": "sess-3", "account_id": account, "hook_event_name": "PreToolUse", "tool_name": "Read", "created_at": t0.Add(time.Hour),
+				"agent_event": fileEvent("tool.pre", "Read", "read", "/home/user/myrepo/auth.go")},
 		} {
 			if err := st.InsertHookEvent(ctx, ev); err != nil {
 				t.Fatalf("event %d: %v", i, err)

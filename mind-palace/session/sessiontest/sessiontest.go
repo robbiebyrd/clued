@@ -987,44 +987,63 @@ func blobsOfType(t *testing.T, s session.Store) {
 }
 
 func bash(sid, acc, cmd string, at time.Time) session.Doc {
-	return session.Doc{"session_id": sid, "account_id": acc, "tool_name": "Bash", "tool_input": session.Doc{"command": cmd}, "created_at": at, "extra": "x"}
+	d := session.Doc{"session_id": sid, "account_id": acc, "tool_name": "Bash", "tool_input": session.Doc{"command": cmd}, "created_at": at, "extra": "x"}
+	d["agent_event"] = agentEvent("claude-code", "tool.pre", "Bash", "shell", "toolu-"+sid+cmd, map[string]any{"command": cmd})
+	return d
 }
 
+// agentEvent is a stored agent_event projection (v 1) of a tool event; extra
+// is merged into tool (command, files).
+func agentEvent(agent, kind, tool, toolKind, callID string, extra map[string]any) map[string]any {
+	t := map[string]any{"name": tool, "kind": toolKind, "call_id": callID}
+	for k, v := range extra {
+		t[k] = v
+	}
+	return map[string]any{"v": 1, "agent": agent, "kind": kind, "tool": t}
+}
+
+// fileOp is one entry of agent_event.tool.files.
+func fileOp(path, op string) any { return map[string]any{"path": path, "op": op} }
+
 func bashEvents(t *testing.T, s session.Store) {
+	codex := session.Doc{"session_id": "s2", "account_id": "acc", "tool_name": "shell", "clued_agent": "codex", "created_at": t0.Add(90 * time.Second),
+		"agent_event": agentEvent("codex", "tool.pre", "shell", "shell", "call-1", map[string]any{"command": "git diff --stat"})}
 	for _, ev := range []session.Doc{
 		bash("s1", "acc", "git push origin", t0),
 		bash("s1", "acc", "ls -la", t0.Add(time.Minute)),
+		codex,
 		bash("s2", "acc", "GIT status", t0.Add(2*time.Minute)),
 		bash("s3", "other", "git log", t0.Add(3*time.Minute)),
-		{"session_id": "s1", "account_id": "acc", "tool_name": "Read", "tool_input": session.Doc{"command": "git"}, "created_at": t0},
-		{"session_id": "s1", "account_id": "acc", "tool_name": "Bash", "tool_input": session.Doc{"command": 7}, "created_at": t0},
+		// Not shell events, whatever their name or tool_input: a file tool, a Bash-named event whose projection says
+		// otherwise, a shell event without a command, and one without a projection at all.
+		{"session_id": "s1", "account_id": "acc", "tool_name": "Read", "tool_input": session.Doc{"command": "git"}, "created_at": t0,
+			"agent_event": agentEvent("claude-code", "tool.pre", "Read", "file", "r1", map[string]any{"command": "git read"})},
+		{"session_id": "s1", "account_id": "acc", "tool_name": "Bash", "tool_input": session.Doc{"command": "git named"}, "created_at": t0,
+			"agent_event": agentEvent("claude-code", "tool.pre", "Bash", "other", "r2", map[string]any{"command": "git named"})},
+		{"session_id": "s1", "account_id": "acc", "tool_name": "Bash", "tool_input": session.Doc{"command": 7}, "created_at": t0,
+			"agent_event": agentEvent("claude-code", "tool.pre", "Bash", "shell", "r3", nil)},
+		{"session_id": "s1", "account_id": "acc", "tool_name": "Bash", "tool_input": session.Doc{"command": "git raw"}, "created_at": t0},
 	} {
 		must(t, s.InsertHookEvent(ctx, ev))
 	}
 	cmds := func(q session.CommandQuery) []string {
 		var out []string
 		for _, d := range ok(s.BashEvents(ctx, q)) {
-			out = append(out, d.ToolInput()["command"].(string))
+			out = append(out, d.Command)
 		}
 		return out
 	}
 
-	eq(t, "regex is case-insensitive, newest first, own account and Bash only",
-		cmds(session.CommandQuery{AccountID: "acc", PatternRe: "git", Limit: 10}), []string{"GIT status", "git push origin"})
+	eq(t, "regex is case-insensitive, newest first, own account and shell events only, Claude Code and Codex alike",
+		cmds(session.CommandQuery{AccountID: "acc", PatternRe: "git", Limit: 10}), []string{"GIT status", "git diff --stat", "git push origin"})
 	eq(t, "session scoping", cmds(session.CommandQuery{AccountID: "acc", PatternRe: "git", SessionIDs: []string{"s1"}, Limit: 10}), []string{"git push origin"})
 	eq(t, "limit", cmds(session.CommandQuery{AccountID: "acc", PatternRe: ".", Limit: 1}), []string{"GIT status"})
 	eq(t, "no match", cmds(session.CommandQuery{AccountID: "acc", PatternRe: "zzz", Limit: 10}), []string(nil))
 
-	got := ok(s.BashEvents(ctx, session.CommandQuery{AccountID: "acc", PatternRe: "ls", Limit: 10}))
-	if len(got) != 1 {
-		t.Fatalf("got %d events, want 1", len(got))
-	}
-	eq(t, "projection fields", sortedKeys(got[0]), []string{"created_at", "session_id", "tool_input"})
-	eq(t, "session_id", got[0]["session_id"], "s1")
-	eq(t, "tool_input.command", got[0].ToolInput()["command"], "ls -la")
-	if !timeOf(t, got[0], "created_at").Equal(t0.Add(time.Minute)) {
-		t.Errorf("created_at = %v, want %v", got[0]["created_at"], t0.Add(time.Minute))
-	}
+	got := ok(s.BashEvents(ctx, session.CommandQuery{AccountID: "acc", PatternRe: "diff", Limit: 10}))
+	eq(t, "a Codex shell event", got, []session.CommandRow{{SessionID: "s2", Agent: "codex", CallID: "call-1", Command: "git diff --stat", CreatedAt: t0.Add(90 * time.Second)}})
+	got = ok(s.BashEvents(ctx, session.CommandQuery{AccountID: "acc", PatternRe: "ls", Limit: 10}))
+	eq(t, "a Claude Code Bash event", got, []session.CommandRow{{SessionID: "s1", Agent: "claude-code", CallID: "toolu-s1ls -la", Command: "ls -la", CreatedAt: t0.Add(time.Minute)}})
 }
 
 func bashEventsInvalidRegex(t *testing.T, s session.Store) {
@@ -1306,42 +1325,55 @@ func requeueSkipped(t *testing.T, s session.Store) {
 
 func hookEventIDsByToolUse(t *testing.T, s session.Store) {
 	for _, ev := range []session.Doc{
-		{"session_id": "s1", "tool_use_id": "tu1"},
-		{"session_id": "s1", "tool_use_id": "tu2"},
-		{"session_id": "s1", "tool_use_id": "tu3"},
-		{"session_id": "s2", "tool_use_id": "tu1"},
+		callEvent("s1", "claude-code", "tu1"),
+		callEvent("s1", "claude-code", "tu2"),
+		callEvent("s1", "claude-code", "tu3"),
+		callEvent("s1", "codex", "call-7"),
+		callEvent("s2", "claude-code", "tu1"),
+		// The raw tool_use_id is not what the lookup reads, and an event without a call id never matches.
+		{"session_id": "s1", "tool_use_id": "tu9"},
 		{"session_id": "s1"},
 	} {
 		must(t, s.InsertHookEvent(ctx, ev))
 	}
 	want := map[string]bool{}
 	for _, d := range ok(s.Unenriched(ctx, "hook_events", "probe", 10)) {
-		if d["session_id"] == "s1" && (d["tool_use_id"] == "tu1" || d["tool_use_id"] == "tu2") {
+		if id := callID(d); d["session_id"] == "s1" && (id == "tu1" || id == "tu2" || id == "call-7") {
 			want[idString(d["_id"])] = true
 		}
 	}
 
-	got := ok(s.HookEventIDsByToolUse(ctx, "s1", []string{"tu1", "tu2", "absent"}))
+	got := ok(s.HookEventIDsByToolUse(ctx, "s1", []string{"tu1", "tu2", "call-7", "tu9", "absent"}))
 	gotSet := map[string]bool{}
 	for _, id := range got {
 		gotSet[id] = true
 	}
-	eq(t, "ids of the session's matching events", gotSet, want)
+	eq(t, "ids of the session's matching events, a Codex one by its call id", gotSet, want)
+	eq(t, "three of them", len(want), 3)
 	eq(t, "no duplicates", len(got), len(want))
 	eq(t, "empty list", len(ok(s.HookEventIDsByToolUse(ctx, "s1", nil))), 0)
 }
 
+// callEvent is a tool.pre hook event of the agent with the given call id.
+func callEvent(sid, agent, id string) session.Doc {
+	return session.Doc{"session_id": sid, "account_id": "acc", "agent_event": agentEvent(agent, "tool.pre", "t", "other", id, nil)}
+}
+
+func callID(d session.Doc) string { return strOr(d.Map("agent_event").Map("tool")["call_id"]) }
+
+func strOr(v any) string { s, _ := v.(string); return s }
+
 func hookEventIDsAcrossSessions(t *testing.T, s session.Store) {
 	for _, ev := range []session.Doc{
-		{"session_id": "s1", "tool_use_id": "tu1"},
-		{"session_id": "s2", "tool_use_id": "tu1"},
-		{"session_id": "s2", "tool_use_id": "tu9"},
+		callEvent("s1", "claude-code", "tu1"),
+		callEvent("s2", "codex", "tu1"),
+		callEvent("s2", "claude-code", "tu9"),
 	} {
 		must(t, s.InsertHookEvent(ctx, ev))
 	}
 	want := map[string]bool{}
 	for _, d := range ok(s.Unenriched(ctx, "hook_events", "probe", 10)) {
-		if d["tool_use_id"] == "tu1" {
+		if callID(d) == "tu1" {
 			want[idString(d["_id"])] = true
 		}
 	}
@@ -1387,8 +1419,6 @@ func returnedDocsAreCopies(t *testing.T, s session.Store) {
 	eq(t, "subagent lines are copies", ok(s.SubagentLines(ctx, "acc", "s1", "ag"))[0].Line()["type"], "user")
 	ok(s.Blobs(ctx, "acc", "s1"))[0]["content"] = "mutated"
 	eq(t, "blobs are copies", ok(s.Blobs(ctx, "acc", "s1"))[0]["content"], "c")
-	ok(s.BashEvents(ctx, session.CommandQuery{AccountID: "acc", PatternRe: "git", Limit: 5}))[0].ToolInput()["command"] = "mutated"
-	eq(t, "bash events are copies", ok(s.BashEvents(ctx, session.CommandQuery{AccountID: "acc", PatternRe: "git", Limit: 5}))[0].ToolInput()["command"], "git x")
 	ok(s.FindSessions(ctx, session.SessionQuery{AccountID: "acc", Limit: 5}))[0]["cwd"] = "mutated"
 	eq(t, "found sessions are copies", ok(s.FindSessions(ctx, session.SessionQuery{AccountID: "acc", Limit: 5}))[0]["cwd"], "/a")
 	ok(s.Unenriched(ctx, "hook_events", "e", 5))[0].ToolInput()["command"] = "mutated"
@@ -1694,54 +1724,108 @@ func deleteAccount(t *testing.T, s session.Store) {
 }
 
 func fileEvents(t *testing.T, s session.Store) {
-	tracked := func(sid, acc, tool, path string, at time.Time) session.Doc {
-		return session.Doc{"session_id": sid, "account_id": acc, "hook_event_name": "PreToolUse", "tool_name": tool, "tool_use_id": "tu-" + sid + tool,
-			"tool_input": session.Doc{"file_path": path}, "created_at": at,
-			"enrichments": session.Doc{"file-tracker": session.Doc{"file_path": path, "operation": strings.ToLower(tool)}}}
+	// v2 enrichments as the enrichers store them; the entries are matched to a row by file_path.
+	stats := func(entries ...map[string]any) session.Doc {
+		files := []any{}
+		for _, e := range entries {
+			files = append(files, e)
+		}
+		return session.Doc{"files": files}
 	}
-	// A subagent's hook events carry agent_id and agent_type under the parent's session_id.
-	withAgent := func(d session.Doc, id, typ string) session.Doc {
-		d["agent_id"], d["agent_type"] = id, typ
+	stat := func(path, op string, added, removed int, span string) map[string]any {
+		return map[string]any{"file_path": path, "op": op, "lines_added": added, "lines_removed": removed, "net_change": added - removed, "span": span}
+	}
+	tracked := func(entries ...map[string]any) session.Doc { return stats(entries...) }
+	track := func(path, op, lang, art string) map[string]any {
+		return map[string]any{"file_path": path, "op": op, "language": lang, "artifact_type": art}
+	}
+	event := func(sid, acc string, at time.Time, ae map[string]any, enrichments session.Doc) session.Doc {
+		d := session.Doc{"session_id": sid, "account_id": acc, "created_at": at, "agent_event": ae}
+		if enrichments != nil {
+			d["enrichments"] = enrichments
+		}
 		return d
 	}
+	files := func(ae map[string]any, fs ...any) map[string]any {
+		ae["tool"].(map[string]any)["files"] = fs
+		return ae
+	}
+	withAgent := func(ae map[string]any, id, typ string) map[string]any {
+		ae["subagent"] = map[string]any{"id": id, "type": typ}
+		return ae
+	}
 	for _, ev := range []session.Doc{
-		tracked("s1", "acc", "Read", "/repo/main.go", t0),
-		tracked("s1", "acc", "Edit", "/repo/main.go", t0.Add(time.Minute)),
-		{"session_id": "s1", "account_id": "acc", "hook_event_name": "PostToolUse", "tool_name": "Edit", "tool_use_id": "tu-s1Edit",
-			"tool_input": session.Doc{"file_path": "/repo/main.go", "old_string": "a", "new_string": "b\nc"}, "created_at": t0.Add(2 * time.Minute),
-			"enrichments": session.Doc{"edit-diff-stats": session.Doc{"lines_added": 2, "lines_removed": 1, "net_change": 1}}},
-		withAgent(tracked("s2", "acc", "Write", "/repo/README.md", t0.Add(3*time.Minute)), "ag-1", "general-purpose"),
-		tracked("s3", "other", "Read", "/repo/main.go", t0.Add(4*time.Minute)),
-		// A PostToolUse without diff stats and a PreToolUse without a tracked path are not file events.
-		{"session_id": "s1", "account_id": "acc", "hook_event_name": "PostToolUse", "tool_name": "Read", "tool_input": session.Doc{"file_path": "/repo/main.go"}, "created_at": t0},
-		{"session_id": "s1", "account_id": "acc", "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": session.Doc{"command": "cat main.go"}, "created_at": t0},
+		// Claude Code: a Read (pre), then an Edit (post, measured), the post tracked as Go.
+		event("s1", "acc", t0, files(agentEvent("claude-code", "tool.pre", "Read", "file", "tu-read", nil), fileOp("/repo/main.go", "read")),
+			session.Doc{"file-tracker-v2": tracked(track("/repo/main.go", "read", "go", "source"))}),
+		event("s1", "acc", t0.Add(2*time.Minute), files(agentEvent("claude-code", "tool.post", "Edit", "file", "tu-edit", nil), fileOp("/repo/main.go", "edit")),
+			session.Doc{"edit-diff-stats-v2": stats(stat("/repo/main.go", "edit", 2, 1, "L10-L12")), "file-tracker-v2": tracked(track("/repo/main.go", "edit", "go", "source"))}),
+		// Codex: one apply_patch over three files, each measured on its own.
+		event("s3", "acc", t0.Add(3*time.Minute), files(agentEvent("codex", "tool.post", "apply_patch", "file", "call-patch", nil),
+			fileOp("a.go", "edit"), fileOp("b.go", "write"), fileOp("c.go", "delete")),
+			session.Doc{"edit-diff-stats-v2": stats(stat("a.go", "edit", 2, 1, "L1-L3"), stat("b.go", "write", 5, 0, "L1-L5"), stat("c.go", "delete", 0, 4, "")),
+				"file-tracker-v2": tracked(track("a.go", "edit", "go", "source"), track("b.go", "write", "go", "source"))}),
+		// A subagent's read, under the parent's session id.
+		event("s2", "acc", t0.Add(4*time.Minute), withAgent(files(agentEvent("claude-code", "tool.pre", "Read", "file", "tu-sub", nil), fileOp("/repo/README.md", "list")), "ag-1", "general-purpose"), nil),
+		// A move keeps its source.
+		event("s2", "acc", t0.Add(5*time.Minute), files(agentEvent("codex", "tool.post", "apply_patch", "file", "call-mv", nil), map[string]any{"path": "new.go", "op": "move", "from": "old.go"}),
+			session.Doc{"edit-diff-stats-v2": stats(stat("new.go", "move", 0, 0, ""))}),
+		// Not file rows: an unmeasured post Write, a pre Write, a post Read, an entry measured for another path,
+		// a post with an empty files list, a post without any files, another account's read.
+		event("s1", "acc", t0.Add(6*time.Minute), files(agentEvent("claude-code", "tool.post", "Write", "file", "tu-w", nil), fileOp("/repo/unmeasured.go", "write")), nil),
+		event("s1", "acc", t0.Add(7*time.Minute), files(agentEvent("claude-code", "tool.pre", "Write", "file", "tu-w2", nil), fileOp("/repo/prewrite.go", "write")),
+			session.Doc{"edit-diff-stats-v2": stats(stat("/repo/prewrite.go", "write", 1, 0, "L1"))}),
+		event("s1", "acc", t0.Add(8*time.Minute), files(agentEvent("claude-code", "tool.post", "Read", "file", "tu-pr", nil), fileOp("/repo/postread.go", "read")), nil),
+		event("s1", "acc", t0.Add(9*time.Minute), files(agentEvent("claude-code", "tool.post", "Edit", "file", "tu-o", nil), fileOp("/repo/other.go", "edit")),
+			session.Doc{"edit-diff-stats-v2": stats(stat("/repo/elsewhere.go", "edit", 1, 1, "L1"))}),
+		event("s1", "acc", t0.Add(10*time.Minute), files(agentEvent("codex", "tool.post", "apply_patch", "file", "call-empty", nil)), session.Doc{"edit-diff-stats-v2": stats()}),
+		event("s1", "acc", t0.Add(11*time.Minute), agentEvent("claude-code", "tool.post", "Bash", "shell", "tu-b", map[string]any{"command": "ls"}), nil),
+		event("s4", "other", t0.Add(12*time.Minute), files(agentEvent("claude-code", "tool.pre", "Read", "file", "tu-x", nil), fileOp("/repo/main.go", "read")), nil),
+		// An event without a projection, as before the fill reaches it.
+		{"session_id": "s1", "account_id": "acc", "hook_event_name": "PostToolUse", "tool_name": "Edit", "tool_input": session.Doc{"file_path": "/repo/raw.go"}, "created_at": t0.Add(13 * time.Minute)},
 	} {
 		must(t, s.InsertHookEvent(ctx, ev))
 	}
-	kinds := func(q session.FileQuery) []string {
+	paths := func(q session.FileQuery) []string {
 		var out []string
-		for _, d := range ok(s.FileEvents(ctx, q)) {
-			ev, _ := d.String("hook_event_name")
-			tool, _ := d.String("tool_name")
-			out = append(out, ev+":"+tool)
+		for _, r := range ok(s.FileEvents(ctx, q)) {
+			out = append(out, r.Kind+":"+r.Tool+":"+r.Op+":"+r.Path)
 		}
 		return out
 	}
-	eq(t, "path regex, newest first, own account", kinds(session.FileQuery{AccountID: "acc", PathRe: "MAIN\\.go$", Limit: 10}),
-		[]string{"PostToolUse:Edit", "PreToolUse:Edit", "PreToolUse:Read"})
-	eq(t, "every file", len(ok(s.FileEvents(ctx, session.FileQuery{AccountID: "acc", Limit: 10}))), 4)
-	eq(t, "session scoping", kinds(session.FileQuery{AccountID: "acc", SessionIDs: []string{"s2"}, Limit: 10}), []string{"PreToolUse:Write"})
-	eq(t, "limit", len(ok(s.FileEvents(ctx, session.FileQuery{AccountID: "acc", Limit: 1}))), 1)
-	got := ok(s.FileEvents(ctx, session.FileQuery{AccountID: "acc", PathRe: "main", Limit: 1}))[0]
-	eq(t, "diff stats", num(got.Map("enrichments").Map("edit-diff-stats")["lines_added"]), 2)
-	eq(t, "file path", got.ToolInput()["file_path"], "/repo/main.go")
-	eq(t, "tool use id", got["tool_use_id"], "tu-s1Edit")
-	if _, has := got["agent_id"]; has {
-		t.Errorf("main-thread event has agent_id %v", got["agent_id"])
-	}
-	sub := ok(s.FileEvents(ctx, session.FileQuery{AccountID: "acc", SessionIDs: []string{"s2"}, Limit: 10}))[0]
-	eq(t, "agent id", sub["agent_id"], "ag-1")
-	eq(t, "agent type", sub["agent_type"], "general-purpose")
+	eq(t, "every file row, newest first", paths(session.FileQuery{AccountID: "acc", Limit: 20}), []string{
+		"tool.post:apply_patch:move:new.go",
+		"tool.pre:Read:list:/repo/README.md",
+		"tool.post:apply_patch:edit:a.go", "tool.post:apply_patch:write:b.go", "tool.post:apply_patch:delete:c.go",
+		"tool.post:Edit:edit:/repo/main.go",
+		"tool.pre:Read:read:/repo/main.go",
+	})
+	eq(t, "path regex is case-insensitive", paths(session.FileQuery{AccountID: "acc", PathRe: "MAIN\\.go$", Limit: 10}),
+		[]string{"tool.post:Edit:edit:/repo/main.go", "tool.pre:Read:read:/repo/main.go"})
+	eq(t, "only b.go", paths(session.FileQuery{AccountID: "acc", PathRe: "^b\\.", Limit: 10}), []string{"tool.post:apply_patch:write:b.go"})
+	eq(t, "session scoping", paths(session.FileQuery{AccountID: "acc", SessionIDs: []string{"s2"}, Limit: 10}),
+		[]string{"tool.post:apply_patch:move:new.go", "tool.pre:Read:list:/repo/README.md"})
+	eq(t, "limit cuts inside an event's files", paths(session.FileQuery{AccountID: "acc", Limit: 3}),
+		[]string{"tool.post:apply_patch:move:new.go", "tool.pre:Read:list:/repo/README.md", "tool.post:apply_patch:edit:a.go"})
+	eq(t, "the other account's own rows", len(ok(s.FileEvents(ctx, session.FileQuery{AccountID: "other", Limit: 10}))), 1)
+
+	// A Codex patch over three files gives each file its own lines, not the event's total.
+	patch := ok(s.FileEvents(ctx, session.FileQuery{AccountID: "acc", SessionIDs: []string{"s3"}, Limit: 10}))
+	at := t0.Add(3 * time.Minute)
+	eq(t, "one row per patched file with its own lines", patch, []session.FileRow{
+		{SessionID: "s3", Agent: "codex", Kind: "tool.post", Tool: "apply_patch", CallID: "call-patch", Path: "a.go", Op: "edit", LinesAdded: 2, LinesRemoved: 1, Span: "L1-L3", Language: "go", ArtifactType: "source", CreatedAt: at},
+		{SessionID: "s3", Agent: "codex", Kind: "tool.post", Tool: "apply_patch", CallID: "call-patch", Path: "b.go", Op: "write", LinesAdded: 5, Span: "L1-L5", Language: "go", ArtifactType: "source", CreatedAt: at},
+		{SessionID: "s3", Agent: "codex", Kind: "tool.post", Tool: "apply_patch", CallID: "call-patch", Path: "c.go", Op: "delete", LinesRemoved: 4, CreatedAt: at},
+	})
+	read := ok(s.FileEvents(ctx, session.FileQuery{AccountID: "acc", PathRe: "main", Limit: 10}))
+	eq(t, "a read has no lines and a Claude Code edit has its own", read, []session.FileRow{
+		{SessionID: "s1", Agent: "claude-code", Kind: "tool.post", Tool: "Edit", CallID: "tu-edit", Path: "/repo/main.go", Op: "edit", LinesAdded: 2, LinesRemoved: 1, Span: "L10-L12", Language: "go", ArtifactType: "source", CreatedAt: t0.Add(2 * time.Minute)},
+		{SessionID: "s1", Agent: "claude-code", Kind: "tool.pre", Tool: "Read", CallID: "tu-read", Path: "/repo/main.go", Op: "read", Language: "go", ArtifactType: "source", CreatedAt: t0},
+	})
+	sub := ok(s.FileEvents(ctx, session.FileQuery{AccountID: "acc", PathRe: "README", Limit: 10}))
+	eq(t, "a subagent's row", sub, []session.FileRow{{SessionID: "s2", AgentID: "ag-1", AgentType: "general-purpose", Agent: "claude-code", Kind: "tool.pre", Tool: "Read", CallID: "tu-sub", Path: "/repo/README.md", Op: "list", CreatedAt: t0.Add(4 * time.Minute)}})
+	mv := ok(s.FileEvents(ctx, session.FileQuery{AccountID: "acc", PathRe: "^new", Limit: 10}))
+	eq(t, "a move keeps its source", mv[0].From, "old.go")
 	if _, err := s.FileEvents(ctx, session.FileQuery{AccountID: "acc", PathRe: "(", Limit: 1}); err == nil {
 		t.Error("FileEvents accepted an invalid regex")
 	}
@@ -2077,7 +2161,7 @@ func forgetOrphans(t *testing.T, s session.Store) {
 	commands := func(acc string) []string {
 		var out []string
 		for _, d := range ok(s.BashEvents(ctx, session.CommandQuery{AccountID: acc, Limit: 50})) {
-			out = append(out, d.ToolInput()["command"].(string))
+			out = append(out, d.Command)
 		}
 		sort.Strings(out)
 		return out

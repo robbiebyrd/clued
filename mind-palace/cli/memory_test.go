@@ -605,7 +605,7 @@ func TestForgetDropsTheTextFromTheContextCache(t *testing.T) {
 	must(st.UpsertSession(ctx, session.Session{SessionID: "f1", AccountID: testAccount, ProjectPath: filepath.ToSlash(root), Cwd: root, LastSeen: time.Now()}))
 	must(st.InsertHookEvent(ctx, session.Doc{
 		"session_id": "f1", "account_id": testAccount, "tool_name": "Bash", "cwd": root,
-		"tool_input": map[string]any{"command": "deploy --token sekrit"}, "created_at": time.Now(),
+		"tool_input": map[string]any{"command": "deploy --token sekrit"}, "agent_event": map[string]any{"v": 1, "agent": "claude-code", "kind": "tool.pre", "tool": map[string]any{"name": "Bash", "kind": "shell", "command": "deploy --token sekrit"}}, "created_at": time.Now(),
 	}))
 	sessionEnv(t, st)
 	cfg := memoryConfig(t, `{"engine": "extract"}`)
@@ -658,7 +658,7 @@ func TestForgetDropsTheTextFromTheContextCache(t *testing.T) {
 	must(st.UpsertSession(ctx, session.Session{SessionID: "f2", AccountID: testAccount, ProjectPath: filepath.ToSlash(root), Cwd: root, LastSeen: time.Now()}))
 	must(st.InsertHookEvent(ctx, session.Doc{
 		"session_id": "f2", "account_id": testAccount, "tool_name": "Bash", "cwd": root,
-		"tool_input": map[string]any{"command": "deploy --token other"}, "created_at": time.Now(),
+		"tool_input": map[string]any{"command": "deploy --token other"}, "agent_event": map[string]any{"v": 1, "agent": "claude-code", "kind": "tool.pre", "tool": map[string]any{"name": "Bash", "kind": "shell", "command": "deploy --token other"}}, "created_at": time.Now(),
 	}))
 	must(os.Remove(cache)) // f2 was stored behind clued's back
 	memoryReport(t, cfg, root)

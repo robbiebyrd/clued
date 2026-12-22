@@ -52,6 +52,8 @@ func seedBash(t *testing.T, st session.Store, acc, id, command string, at time.T
 	must(t, st.InsertHookEvent(ctx, session.Doc{
 		"session_id": id, "account_id": acc, "tool_name": "Bash",
 		"tool_input": map[string]any{"command": command}, "created_at": at,
+		"agent_event": map[string]any{"v": 1, "agent": "claude-code", "kind": "tool.pre",
+			"tool": map[string]any{"name": "Bash", "kind": "shell", "command": command}},
 	}))
 }
 

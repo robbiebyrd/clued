@@ -74,10 +74,10 @@ func (s *Service) FileHistory(ctx context.Context, args FileHistoryArgs) ([]File
 	bySession := map[string]*FileSession{}
 	order := []string{}
 	for _, ev := range events {
-		if id, _ := ev.String("tool_use_id"); rejected[id] {
+		if rejected[ev.CallID] {
 			continue
 		}
-		id, _ := ev.String("session_id")
+		id := ev.SessionID
 		fs := bySession[id]
 		if fs == nil {
 			if len(order) == limit {
@@ -87,35 +87,21 @@ func (s *Service) FileHistory(ctx context.Context, args FileHistoryArgs) ([]File
 			bySession[id] = fs
 			order = append(order, id)
 		}
-		at, _ := ev["created_at"].(time.Time)
+		at := ev.CreatedAt
 		if fs.LastTouch.IsZero() || at.After(fs.LastTouch) {
 			fs.LastTouch = at
 		}
 		if fs.FirstTouch.IsZero() || at.Before(fs.FirstTouch) {
 			fs.FirstTouch = at
 		}
-		e := ev.Map("enrichments")
-		path, _ := ev.ToolInput().String("file_path")
-		if tracked := e.Map("file-tracker"); tracked != nil {
-			if p, ok := tracked.String("file_path"); ok {
-				path = p
-			}
-			if op, ok := tracked.String("operation"); ok {
-				fs.Operations[op]++
-			}
+		fs.Operations[ev.Op]++
+		fs.LinesAdded += ev.LinesAdded
+		fs.LinesRemoved += ev.LinesRemoved
+		if ev.Span != "" && len(fs.Spans) < spansPerSession {
+			fs.Spans = append(fs.Spans, strings.TrimSpace(ev.Path+" "+ev.Span))
 		}
-		if stats := e.Map("edit-diff-stats"); stats != nil {
-			fs.LinesAdded += toInt(stats["lines_added"])
-			fs.LinesRemoved += toInt(stats["lines_removed"])
-			if p, ok := stats.String("file_path"); ok && p != "" && path == "" {
-				path = p
-			}
-			if span, ok := stats.String("span"); ok && span != "" && len(fs.Spans) < spansPerSession {
-				fs.Spans = append(fs.Spans, strings.TrimSpace(path+" "+span))
-			}
-		}
-		if path != "" && len(fs.Files) < filesPerSession && !contains(fs.Files, path) {
-			fs.Files = append(fs.Files, path)
+		if ev.Path != "" && len(fs.Files) < filesPerSession && !contains(fs.Files, ev.Path) {
+			fs.Files = append(fs.Files, ev.Path)
 		}
 	}
 	out := make([]FileSession, 0, len(order))

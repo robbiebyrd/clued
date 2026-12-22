@@ -294,7 +294,7 @@ func (h *harness) BlobsOfType(ctx context.Context, accountID, sessionID, blobTyp
 	return h.as(accountID).BlobsOfType(ctx, accountID, sessionID, blobType)
 }
 
-func (h *harness) BashEvents(ctx context.Context, q session.CommandQuery) ([]session.Doc, error) {
+func (h *harness) BashEvents(ctx context.Context, q session.CommandQuery) ([]session.CommandRow, error) {
 	return h.as(q.AccountID).BashEvents(ctx, q)
 }
 
@@ -311,7 +311,7 @@ func (h *harness) DeleteMemory(ctx context.Context, q session.MemoryDelete) (int
 	return h.as(q.AccountID).DeleteMemory(ctx, q)
 }
 
-func (h *harness) FileEvents(ctx context.Context, q session.FileQuery) ([]session.Doc, error) {
+func (h *harness) FileEvents(ctx context.Context, q session.FileQuery) ([]session.FileRow, error) {
 	return h.as(q.AccountID).FileEvents(ctx, q)
 }
 
@@ -736,7 +736,8 @@ func TestResultsAreTypedLikeTheLocalStores(t *testing.T) {
 	must(st.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", Seq: 7, Line: map[string]any{"timestamp": "2026-01-02T03:04:05.000Z"}, Host: host}}))
 	must(st.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: "s1", SubagentID: "ag", Seq: 2, Line: map[string]any{}}))
 	must(st.UpsertBlob(ctx, session.Blob{SessionID: "s1", BlobType: "tool-result", Name: "n", Content: "c", Encoding: "utf8"}))
-	must(st.InsertHookEvent(ctx, session.Doc{"session_id": "s1", "tool_name": "Bash", "tool_input": session.Doc{"command": "ls"}, "created_at": t0}))
+	must(st.InsertHookEvent(ctx, session.Doc{"session_id": "s1", "tool_name": "Bash", "tool_input": session.Doc{"command": "ls"}, "created_at": t0,
+		"agent_event": map[string]any{"v": 1, "agent": "claude-code", "kind": "tool.pre", "tool": map[string]any{"name": "Bash", "kind": "shell", "command": "ls"}}}))
 	// An enrichment failure written on the server comes back with its time.
 	pending, err := s.backing.Unenriched(ctx, "transcript_lines", "e", 1)
 	must(err)
@@ -771,8 +772,8 @@ func TestResultsAreTypedLikeTheLocalStores(t *testing.T) {
 
 	events, err := st.BashEvents(ctx, session.CommandQuery{PatternRe: "ls", Limit: 5})
 	must(err)
-	if at, ok := events[0]["created_at"].(time.Time); !ok || !at.Equal(t0) {
-		t.Errorf("bash event created_at = %#v, want time %v", events[0]["created_at"], t0)
+	if len(events) != 1 || !events[0].CreatedAt.Equal(t0) || events[0].Command != "ls" {
+		t.Errorf("bash events = %+v, want one `ls` at %v", events, t0)
 	}
 
 	full, err := st.FullSession(ctx, "acc", "s1")

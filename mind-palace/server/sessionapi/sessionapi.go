@@ -618,7 +618,10 @@ func (a *api) bashEvents(w http.ResponseWriter, r *http.Request, account string)
 		storeError(w, err)
 		return
 	}
-	ok(w, docs(found))
+	if found == nil {
+		found = []session.CommandRow{}
+	}
+	ok(w, found)
 }
 
 func (a *api) limitSamples(w http.ResponseWriter, r *http.Request, account string) {
@@ -738,7 +741,10 @@ func (a *api) fileEvents(w http.ResponseWriter, r *http.Request, account string)
 		storeError(w, err)
 		return
 	}
-	ok(w, docs(found))
+	if found == nil {
+		found = []session.FileRow{}
+	}
+	ok(w, found)
 }
 
 func (a *api) errorLines(w http.ResponseWriter, r *http.Request, account string) {

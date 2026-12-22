@@ -218,7 +218,8 @@ func TestFindSessions(t *testing.T) {
 }
 
 func bashEvent(sid, cmd string, at time.Time) session.Doc {
-	return session.Doc{"session_id": sid, "account_id": "foreign", "tool_name": "Bash", "tool_input": map[string]any{"command": cmd}, "created_at": at.Format(time.RFC3339Nano)}
+	return session.Doc{"session_id": sid, "account_id": "foreign", "tool_name": "Bash", "tool_input": map[string]any{"command": cmd}, "created_at": at.Format(time.RFC3339Nano),
+		"agent_event": map[string]any{"v": 1, "agent": "claude-code", "kind": "tool.pre", "tool": map[string]any{"name": "Bash", "kind": "shell", "command": cmd}}}
 }
 
 func TestHookEventsAndBashEvents(t *testing.T) {
@@ -247,17 +248,19 @@ func TestHookEventsAndBashEvents(t *testing.T) {
 	}
 
 	// BashEvents: newest first, projected, scoped.
-	found := docsOf(t, h, accountA, "POST", "/bash-events", session.CommandQuery{AccountID: accountB, PatternRe: "^g"})
-	if len(found) != 2 || found[0].ToolInput()["command"] != "go test" || found[1].ToolInput()["command"] != "git status" {
-		t.Fatalf("bash events = %v", found)
+	var found []session.CommandRow
+	mustOK(t, h, accountA, "POST", "/bash-events", session.CommandQuery{AccountID: accountB, PatternRe: "^g"}, &found)
+	if len(found) != 2 || found[0].Command != "go test" || found[1].Command != "git status" || found[0].Agent != "claude-code" || found[0].SessionID != "s1" {
+		t.Fatalf("bash events = %+v", found)
 	}
-	if found[0]["created_at"] != t0.Add(time.Minute).Format(time.RFC3339Nano) {
-		t.Errorf("created_at = %v", found[0]["created_at"])
+	if !found[0].CreatedAt.Equal(t0.Add(time.Minute)) {
+		t.Errorf("created_at = %v", found[0].CreatedAt)
 	}
-	if found := docsOf(t, h, accountB, "POST", "/bash-events", session.CommandQuery{}); len(found) != 0 {
+	mustOK(t, h, accountB, "POST", "/bash-events", session.CommandQuery{}, &found)
+	if len(found) != 0 {
 		t.Errorf("account B sees %v", found)
 	}
-	found = docsOf(t, h, accountA, "POST", "/bash-events", session.CommandQuery{SessionIDs: []string{"other"}})
+	mustOK(t, h, accountA, "POST", "/bash-events", session.CommandQuery{SessionIDs: []string{"other"}}, &found)
 	if len(found) != 0 {
 		t.Errorf("session filter ignored: %v", found)
 	}
@@ -274,12 +277,17 @@ func TestHookEventsAndBashEvents(t *testing.T) {
 	}
 }
 
+// toolEvent is a hook event whose agent_event carries the tool call id.
+func toolEvent(sid, callID string) session.Doc {
+	return session.Doc{"session_id": sid, "agent_event": map[string]any{"v": 1, "agent": "claude-code", "kind": "tool.pre", "tool": map[string]any{"name": "Read", "call_id": callID}}}
+}
+
 func TestHookEventIDsByToolUse(t *testing.T) {
 	h, _ := newHandler(t, Options{})
 	mustOK(t, h, accountA, "POST", "/hook-events", []session.Doc{
-		{"session_id": "s1", "tool_use_id": "tu-1"},
-		{"session_id": "s1", "tool_use_id": "tu-2"},
-		{"session_id": "s2", "tool_use_id": "tu-1"},
+		toolEvent("s1", "tu-1"),
+		toolEvent("s1", "tu-2"),
+		toolEvent("s2", "tu-1"),
 	}, nil)
 	var ids []string
 	mustOK(t, h, accountA, "POST", "/hook-events/by-tool-use", map[string]any{"session_id": "s1", "tool_use_ids": []string{"tu-1", "tu-3"}}, &ids)
