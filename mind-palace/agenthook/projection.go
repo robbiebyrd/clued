@@ -45,6 +45,9 @@ func Projection(ev *Event) map[string]any {
 			setObj(tool, "mcp", mcp)
 		}
 		set(tool, "command", t.Command)
+		if t.FilesIncomplete {
+			tool["files_incomplete"] = true
+		}
 		var files []any
 		for _, f := range t.Files {
 			if f.Path == "" {

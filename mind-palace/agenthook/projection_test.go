@@ -104,3 +104,14 @@ func TestProjectionTypesAreWalkable(t *testing.T) {
 		walk(name, p)
 	}
 }
+
+func TestProjectionCarriesFilesIncomplete(t *testing.T) {
+	ev := &agenthook.Event{Tool: &agenthook.Tool{Name: "apply_patch", FilesIncomplete: true}}
+	if got := agenthook.Projection(ev)["tool"].(map[string]any)["files_incomplete"]; got != true {
+		t.Errorf("files_incomplete = %v, want true", got)
+	}
+	ev.Tool.FilesIncomplete = false
+	if _, ok := agenthook.Projection(ev)["tool"].(map[string]any)["files_incomplete"]; ok {
+		t.Error("files_incomplete present when false")
+	}
+}
