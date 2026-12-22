@@ -261,7 +261,7 @@ func TestDetectBuildToolFindsSubdirectoryProjects(t *testing.T) {
 	}
 	r := &scriptedRunner{out: map[string]string{"go": "go version go1.26 linux/amd64", "node": "v22", "npm": "10"}}
 	got := (Probe{Root: root, Runner: r}).DetectBuildTool(context.Background())
-	want := "=== Go Project (api/) ===\ngo version go1.26 linux/amd64\n=== Node Project (web/) ===\nv22\n10\n=== mise (mise.toml) ==="
+	want := "=== Go Project (api/) ===\ngo version go1.26 linux/amd64\n=== Node Project (web/) ===\nv22\n10\n=== mise (mise.toml) ===\nno tools pinned"
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
@@ -300,8 +300,56 @@ func TestDetectBuildToolMiseOnly(t *testing.T) {
 	root := t.TempDir()
 	mkfile(t, root, "mise.toml")
 	got := (Probe{Root: root, Runner: failingRunner{}}).DetectBuildTool(context.Background())
-	if want := "=== mise (mise.toml) ==="; got != want {
+	if want := "=== mise (mise.toml) ===\nno tools pinned"; got != want {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestDetectBuildToolListsMiseTools(t *testing.T) {
+	root := t.TempDir()
+	toml := `# pins
+[env]
+GO = "not a tool"
+
+[tools]
+go = "1.26"   # the module's floor
+node = '22'
+"npm:prettier" = "latest"
+python = ["3.12", "3.11"]
+terraform = { version = "1.9", os = ["linux"] }
+
+[tasks.build]
+run = "go build"
+`
+	if err := os.WriteFile(filepath.Join(root, "mise.toml"), []byte(toml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := (Probe{Root: root, Runner: failingRunner{}}).DetectBuildTool(context.Background())
+	want := "=== mise (mise.toml) ===\n" +
+		"go 1.26\n" +
+		"node 22\n" +
+		"npm:prettier latest\n" +
+		"python [\"3.12\", \"3.11\"]\n" +
+		"terraform { version = \"1.9\", os = [\"linux\"] }"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestDetectBuildToolCapsMiseTools(t *testing.T) {
+	root := t.TempDir()
+	var b strings.Builder
+	b.WriteString("[tools]\n")
+	for i := range 30 {
+		b.WriteString("t" + strconv.Itoa(i) + " = \"1\"\n")
+	}
+	if err := os.WriteFile(filepath.Join(root, "mise.toml"), []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := (Probe{Root: root, Runner: failingRunner{}}).DetectBuildTool(context.Background())
+	lines := strings.Split(got, "\n")
+	if len(lines) != 1+20+1 || lines[len(lines)-1] != "… 10 more" {
+		t.Fatalf("want the header, 20 tools and \"… 10 more\", got:\n%s", got)
 	}
 }
 
