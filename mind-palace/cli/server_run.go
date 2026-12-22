@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/adapters"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -386,6 +387,7 @@ func (a *App) runCluedServer(ctx context.Context, o serverRunOptions) error {
 		Open:         opener.Open,
 		Config:       cfg,
 		Enrichers:    session.Active(sessionCfg.DisabledEnrichers, sessionCfg.EnabledEnrichers),
+		Adapters:     adapters.Default(),
 		Logger:       logger,
 		Device:       device.New(device.Options{Tokens: tokens}),
 		Exchange:     tokens,

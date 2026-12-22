@@ -1044,7 +1044,11 @@ func (s *Store) SetHookEventFieldIfAbsent(ctx context.Context, id any, field str
 	if err := session.CheckHookEventFillField(field); err != nil {
 		return false, err
 	}
-	res, err := s.coll(hookEvents).UpdateOne(ctx, key("_id", objectID(id), field, key("$exists", false)), key("$set", key(field, value)))
+	// The guard is the scan's predicate (field.v null or missing), so a
+	// malformed projection without v is repaired instead of rescanned forever.
+	filter := key("_id", objectID(id))
+	filter = append(filter, bson.E{Key: "$or", Value: bson.A{key(field, key("$exists", false)), key(field+".v", nil)}})
+	res, err := s.coll(hookEvents).UpdateOne(ctx, filter, key("$set", key(field, value)))
 	if err != nil {
 		return false, err
 	}

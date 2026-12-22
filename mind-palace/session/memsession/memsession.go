@@ -943,7 +943,9 @@ func (s *Store) SetHookEventFieldIfAbsent(_ context.Context, id any, field strin
 	if d == nil {
 		return false, nil
 	}
-	if _, has := d[field]; has {
+	// Absent means what HookEventsWithout scans for: no field, a null, or an
+	// object without v (a malformed projection is repaired, not rescanned).
+	if d.Map(field)["v"] != nil {
 		return false, nil
 	}
 	d[field] = storable(value)

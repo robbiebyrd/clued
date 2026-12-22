@@ -226,7 +226,7 @@ func (a *App) sessionCmd() *cobra.Command {
 		a.sessionTranscriptCmd(), a.sessionRestoreCmd(), a.sessionBackfillCmd(),
 		a.sessionDaemonCmd(), a.sessionMCPCmd(), a.sessionWhoamiCmd(), a.sessionOTLPEnvCmd(), a.sessionOTLPTrustCmd(),
 		a.sessionSearchMemoryCmd(), a.sessionLimitsCmd(), a.sessionActivitiesCmd(), a.sessionReportCmd(), a.sessionDigestCmd(), a.sessionMemoryCmd(), a.sessionMemoryIngestCmd(),
-		a.sessionLoginCmd(), a.sessionLogoutCmd(), a.sessionConfigPullCmd(), a.sessionCodeSyncCmd(),
+		a.sessionMigrateCmd(), a.sessionLoginCmd(), a.sessionLogoutCmd(), a.sessionConfigPullCmd(), a.sessionCodeSyncCmd(),
 	)
 	return c
 }
@@ -857,6 +857,7 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 				Config:    cfg,
 				Store:     store,
 				Enrichers: session.Active(cfg.DisabledEnrichers, cfg.EnabledEnrichers),
+				Adapters:  adapters.Default(),
 				AccountID: session.AccountIDFor(cfg),
 				Host:      hostinfo.Read(),
 				Git: func(ctx context.Context, dir string) (string, string) {
