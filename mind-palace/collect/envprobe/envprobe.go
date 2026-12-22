@@ -9,6 +9,7 @@ package envprobe
 
 import (
 	"context"
+	"io"
 	"io/fs"
 	"net"
 	"os"
@@ -193,6 +194,13 @@ const maxBuildProjects = 8
 // miseMarker is the mise config DetectBuildTool notes at the root.
 const miseMarker = "mise.toml"
 
+// maxMiseTools caps how many of mise.toml's tools DetectBuildTool lists;
+// maxMiseBytes caps how much of the file it reads.
+const (
+	maxMiseTools = 20
+	maxMiseBytes = 64 << 10
+)
+
 // skippedBuildDirs are the subdirectories DetectBuildTool never looks in,
 // besides symlinks and names starting with a dot.
 var skippedBuildDirs = map[string]bool{"node_modules": true, "vendor": true, "testdata": true}
@@ -273,7 +281,9 @@ func (p Probe) BuildMarkerPaths() []string {
 // the output of its version commands; a command that fails or prints
 // nothing is skipped. A subdirectory's label names it ("=== Go Project
 // (api/) ==="). A mise.toml in Root adds a last line "=== mise (mise.toml)
-// ===". It answers collect.NoBuildTool when there is neither.
+// ===" followed by the tools its [tools] table pins, one "name version"
+// line each (at most maxMiseTools, then "… N more"), or "no tools pinned".
+// It answers collect.NoBuildTool when there is neither.
 func (p Probe) DetectBuildTool(ctx context.Context) string {
 	var lines []string
 	for _, proj := range p.buildProjects() {
@@ -296,11 +306,114 @@ func (p Probe) DetectBuildTool(ctx context.Context) string {
 	}
 	if p.exists(miseMarker) {
 		lines = append(lines, "=== mise ("+miseMarker+") ===")
+		tools := p.miseTools()
+		switch {
+		case len(tools) == 0:
+			lines = append(lines, "no tools pinned")
+		case len(tools) > maxMiseTools:
+			lines = append(lines, tools[:maxMiseTools]...)
+			lines = append(lines, "… "+strconv.Itoa(len(tools)-maxMiseTools)+" more")
+		default:
+			lines = append(lines, tools...)
+		}
 	}
 	if len(lines) == 0 {
 		return collect.NoBuildTool
 	}
 	return strings.Join(lines, "\n")
+}
+
+// miseTools lists, in file order, the tools Root's mise.toml pins in its
+// [tools] table as "name version": a quoted key or string value loses its
+// quotes, an array or inline table is kept as written, comments are
+// dropped. It reads the file and runs nothing (mise itself may refuse an
+// untrusted config or install tools); it answers nil when the file cannot
+// be read. Only single-line values are understood, which is how mise
+// writes them.
+func (p Probe) miseTools() []string {
+	f, err := os.Open(collect.Resolve(p.Root, miseMarker))
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxMiseBytes))
+	if err != nil {
+		return nil
+	}
+	var tools []string
+	inTools := false
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(stripTOMLComment(line))
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "[") {
+			inTools = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "["), "]")) == "tools"
+			continue
+		}
+		if !inTools {
+			continue
+		}
+		key, rest, ok := cutTOMLKey(line)
+		if !ok {
+			continue
+		}
+		value, ok := strings.CutPrefix(strings.TrimSpace(rest), "=")
+		if !ok {
+			continue
+		}
+		value = unquoteTOML(strings.TrimSpace(value))
+		if key == "" || value == "" {
+			continue
+		}
+		tools = append(tools, key+" "+value)
+	}
+	return tools
+}
+
+// stripTOMLComment drops a "#" comment from line, leaving a "#" inside a
+// quoted string alone.
+func stripTOMLComment(line string) string {
+	var quote byte
+	for i := 0; i < len(line); i++ {
+		switch c := line[i]; {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '#':
+			return line[:i]
+		}
+	}
+	return line
+}
+
+// cutTOMLKey splits a "key = value" line after its key: a bare key ends at
+// the "=", a quoted key at its closing quote, which it loses.
+func cutTOMLKey(line string) (key, rest string, ok bool) {
+	if q := line[0]; q == '"' || q == '\'' {
+		end := strings.IndexByte(line[1:], q)
+		if end < 0 {
+			return "", "", false
+		}
+		return line[1 : end+1], line[end+2:], true
+	}
+	i := strings.IndexByte(line, '=')
+	if i < 0 {
+		return "", "", false
+	}
+	return strings.TrimSpace(line[:i]), line[i:], true
+}
+
+// unquoteTOML returns a quoted string value without its quotes and any
+// other value as it is.
+func unquoteTOML(v string) string {
+	if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') && v[len(v)-1] == v[0] {
+		return v[1 : len(v)-1]
+	}
+	return v
 }
 
 // DetectPort returns the first of ports that accepts a TCP connection on

@@ -101,6 +101,12 @@ Use port `27017` for a local `mongod` (what CI's service container uses) or
   place in `go list`), each with its own build cache that pushes to main
   refresh. Without the env var the Mongo-backed tests skip and everything
   runs against the in-memory stores.
+- No workflow builds for a change to Markdown or `docs/` alone: the
+  mind-palace and extension workflows run only on their `paths`, and
+  `.github/workflows/codeql.yml` (code scanning as an advanced setup; the
+  repository's CodeQL default setup stays off, since it cannot filter
+  paths) ignores `**.md` and `docs/**`. `dco.yml` still checks every pull
+  request's sign-off.
 - The VSCode extension is checked with `cd vscode-extension && npm ci &&
   npm run typecheck && npm test && npm run package` (Node 22, pinned in
   `mise.toml`); `.github/workflows/vscode-extension.yml` runs the same on
