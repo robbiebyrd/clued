@@ -1,0 +1,15 @@
+{
+  "session_id": "01a29e98-132d-7ca3-bbbf-b1104825bf28",
+  "turn_id": "01a29e98-159c-7022-913d-e24e5ffe09da",
+  "transcript_path": "/home/user/.codex/sessions/2026/12/22/rollout-2026-12-22T16-31-36-01a29e98-132d-7ca3-bbbf-b1104825bf28.jsonl",
+  "cwd": "/tmp/scratch/codex-scratch",
+  "hook_event_name": "PostToolUse",
+  "model": "gpt-6-luna",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "cat calc.py && cat README.md"
+  },
+  "tool_response": "def add(a, b):\n    return a + b\n# Scratch\n\nA tiny scratch repo.\n",
+  "tool_use_id": "exec-a32e2a35-8173-4497-baf3-ab61453ce9d8"
+}

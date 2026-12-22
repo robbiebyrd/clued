@@ -1,0 +1,11 @@
+{
+  "session_id": "01a29e9d-6ac0-72e2-85bf-2d6696518673",
+  "turn_id": "01a29e9d-6e49-7543-8d54-337f3d3a81d2",
+  "transcript_path": "/home/user/.codex/sessions/2026/12/22/rollout-2026-12-22T16-37-26-01a29e9d-6ac0-72e2-85bf-2d6696518673.jsonl",
+  "cwd": "/tmp/scratch/codex-scratch",
+  "hook_event_name": "Stop",
+  "model": "gpt-6-luna",
+  "permission_mode": "bypassPermissions",
+  "stop_hook_active": false,
+  "last_assistant_message": "done"
+}

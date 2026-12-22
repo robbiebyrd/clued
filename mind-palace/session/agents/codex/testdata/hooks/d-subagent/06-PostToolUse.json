@@ -1,0 +1,17 @@
+{
+  "session_id": "01a29e9a-2fda-7690-8e3c-979d499c38ee",
+  "turn_id": "01a29e9a-3289-7692-b794-14919e7b6c2d",
+  "transcript_path": "/home/user/.codex/sessions/2026/12/22/rollout-2026-12-22T16-33-54-01a29e9a-2fda-7690-8e3c-979d499c38ee.jsonl",
+  "cwd": "/tmp/scratch/codex-scratch",
+  "hook_event_name": "PostToolUse",
+  "model": "gpt-6-luna",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "collaborationspawn_agent",
+  "tool_input": {
+    "task_name": "count_lines",
+    "fork_turns": "all",
+    "message": "<redacted:encrypted>"
+  },
+  "tool_response": "{\"task_name\":\"/root/count_lines\"}",
+  "tool_use_id": "call_5c5df2a6035145deae75f8d1a1e9d95b"
+}

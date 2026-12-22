@@ -1,0 +1,23 @@
+{
+  "note": "stdio MCP server p_rel from an Agent Plugins mcp.json: command ./bin/mcp.sh, args [rel, ${PLUGIN_ROOT}, ${CLAUDE_PLUGIN_ROOT}, ${PLUGIN_DATA}] (argv[0] is the python script the wrapper execs)",
+  "cwd": "/home/user/.codex/plugins/cache/cluedprobe-market/cluedprobe/0.0.1",
+  "argv": [
+    "/tmp/scratch/plugtest/mcp_tag.py",
+    "rel",
+    "/home/user/.codex/plugins/cache/cluedprobe-market/cluedprobe/0.0.1",
+    "${CLAUDE_PLUGIN_ROOT}",
+    "/home/user/.codex/plugins/data/agent-plugins/8d75fbe086c53af426ceea45e49e11014eb4e5bbea85eb441cb1a56c74fc3b83"
+  ],
+  "env": {
+    "HOME": "/home/user",
+    "LANG": "en_US.UTF-8",
+    "LOGNAME": "user",
+    "PATH": "/home/user/.codex/tmp/arg0-linux/codex-arg0Sqhv1B:/home/user/.codex/packages/standalone/releases/0.179.0-x86_64-unknown-linux-musl/codex-path:<rest of the parent PATH>",
+    "PLUGIN_DATA": "/home/user/.codex/plugins/data/agent-plugins/8d75fbe086c53af426ceea45e49e11014eb4e5bbea85eb441cb1a56c74fc3b83",
+    "PLUGIN_ROOT": "/home/user/.codex/plugins/cache/cluedprobe-market/cluedprobe/0.0.1",
+    "PWD": "/home/user/.codex/plugins/cache/cluedprobe-market/cluedprobe/0.0.1",
+    "SHELL": "/bin/bash",
+    "SHLVL": "0",
+    "USER": "user"
+  }
+}

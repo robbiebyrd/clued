@@ -1,0 +1,10 @@
+# env of a user hook (~/.codex/hooks.json) in a 'codex exec' started with env -i HOME PATH USER SHELL=/bin/bash LANG=C.UTF-8
+# cwd: /tmp/scratch/codex-scratch
+HOME=/home/user
+LANG=C.UTF-8
+PWD=/tmp/scratch/codex-scratch
+SHELL=/bin/bash
+SHLVL=1
+USER=user
+_=/usr/bin/env
+PATH=/home/user/.codex/tmp/arg0-linux/codex-arg0gePpO0:/home/user/.codex/packages/standalone/releases/0.179.0-x86_64-unknown-linux-musl/codex-path:<rest of the parent PATH>

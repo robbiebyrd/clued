@@ -1,0 +1,15 @@
+{
+  "session_id": "01a29e98-132d-7ca3-bbbf-b1104825bf28",
+  "turn_id": "01a29e98-159c-7022-913d-e24e5ffe09da",
+  "transcript_path": "/home/user/.codex/sessions/2026/12/22/rollout-2026-12-22T16-31-36-01a29e98-132d-7ca3-bbbf-b1104825bf28.jsonl",
+  "cwd": "/tmp/scratch/codex-scratch",
+  "hook_event_name": "PreToolUse",
+  "model": "gpt-6-luna",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "apply_patch",
+  "tool_input": {
+    "command": "*** Begin Patch\n*** Update File: calc.py\n@@\n def add(a, b):\n+    \"\"\"Add two numbers.\"\"\"\n     return a + b\n*** Add File: hello.txt\n+hello\n*** Delete File: notes.txt\n*** Update File: README.md\n*** Move to: docs/README.md\n@@\n # Scratch\n*** End Patch"
+  },
+  "tool_use_id": "exec-73d5922f-e634-4f0f-8d1c-eb647f38027b",
+  "tool_target_is_remote": false
+}
