@@ -1,0 +1,52 @@
+{
+  "Agent": "claude-code",
+  "Variant": "",
+  "Kind": "tool.post",
+  "NativeName": "PostToolUse",
+  "Time": "2026-01-02T03:04:05Z",
+  "Session": {
+    "ID": "sess-claude-1",
+    "TurnID": "",
+    "CWD": "/repo",
+    "TranscriptPath": "/tmp/claude/transcript.jsonl",
+    "Model": "",
+    "PermissionMode": "default",
+    "Source": "",
+    "Reason": ""
+  },
+  "Subagent": null,
+  "Tool": {
+    "CallID": "toolu_r1",
+    "Name": "Read",
+    "Kind": "file.read",
+    "MCP": null,
+    "Input": {
+      "file_path": "/repo/a.txt"
+    },
+    "Files": [
+      {
+        "Path": "/repo/a.txt",
+        "Op": "read",
+        "From": "",
+        "Old": "",
+        "New": "",
+        "Hunks": null
+      }
+    ],
+    "Command": "",
+    "Output": {
+      "type": "text",
+      "file": {
+        "filePath": "/repo/a.txt"
+      }
+    },
+    "Error": ""
+  },
+  "Prompt": "",
+  "LastMessage": "",
+  "Notification": null,
+  "CompactTrigger": "",
+  "Usage": null,
+  "StopActive": false,
+  "Raw": null
+}

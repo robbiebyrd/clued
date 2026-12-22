@@ -1,0 +1,52 @@
+{
+  "Agent": "claude-code",
+  "Variant": "",
+  "Kind": "tool.post",
+  "NativeName": "PostToolUse",
+  "Time": "2026-01-02T03:04:05Z",
+  "Session": {
+    "ID": "sess-claude-1",
+    "TurnID": "",
+    "CWD": "/repo",
+    "TranscriptPath": "/tmp/claude/transcript.jsonl",
+    "Model": "",
+    "PermissionMode": "default",
+    "Source": "",
+    "Reason": ""
+  },
+  "Subagent": null,
+  "Tool": {
+    "CallID": "toolu_g1",
+    "Name": "Glob",
+    "Kind": "search",
+    "MCP": null,
+    "Input": {
+      "pattern": "*.go",
+      "path": "/repo/src"
+    },
+    "Files": [
+      {
+        "Path": "/repo/src",
+        "Op": "list",
+        "From": "",
+        "Old": "",
+        "New": "",
+        "Hunks": null
+      }
+    ],
+    "Command": "",
+    "Output": {
+      "filenames": [
+        "/repo/src/a.go"
+      ]
+    },
+    "Error": ""
+  },
+  "Prompt": "",
+  "LastMessage": "",
+  "Notification": null,
+  "CompactTrigger": "",
+  "Usage": null,
+  "StopActive": false,
+  "Raw": null
+}

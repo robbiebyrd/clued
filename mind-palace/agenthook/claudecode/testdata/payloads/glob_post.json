@@ -1,0 +1,1 @@
+{"_fixture":"assumed","session_id":"sess-claude-1","transcript_path":"/tmp/claude/transcript.jsonl","cwd":"/repo","hook_event_name":"PostToolUse","permission_mode":"default","tool_name":"Glob","tool_input":{"pattern":"*.go","path":"/repo/src"},"tool_use_id":"toolu_g1","tool_response":{"filenames":["/repo/src/a.go"]}}

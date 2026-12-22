@@ -1,0 +1,42 @@
+{
+  "Agent": "claude-code",
+  "Variant": "",
+  "Kind": "tool.pre",
+  "NativeName": "PreToolUse",
+  "Time": "2026-01-02T03:04:05Z",
+  "Session": {
+    "ID": "sess-claude-1",
+    "TurnID": "",
+    "CWD": "/work/repo",
+    "TranscriptPath": "/tmp/claude/transcript.jsonl",
+    "Model": "",
+    "PermissionMode": "default",
+    "Source": "",
+    "Reason": ""
+  },
+  "Subagent": null,
+  "Tool": {
+    "CallID": "toolu_02MCP",
+    "Name": "mcp__github__create_issue",
+    "Kind": "mcp",
+    "MCP": {
+      "Server": "github",
+      "Tool": "create_issue"
+    },
+    "Input": {
+      "title": "bug: flaky test",
+      "body": "details"
+    },
+    "Files": null,
+    "Command": "",
+    "Output": null,
+    "Error": ""
+  },
+  "Prompt": "",
+  "LastMessage": "",
+  "Notification": null,
+  "CompactTrigger": "",
+  "Usage": null,
+  "StopActive": false,
+  "Raw": null
+}

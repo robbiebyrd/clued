@@ -1,0 +1,1 @@
+{"_fixture":"assumed","session_id":"sess-claude-1","transcript_path":"/tmp/claude/transcript.jsonl","cwd":"/repo","hook_event_name":"PostToolUse","permission_mode":"default","tool_name":"Read","tool_input":{"file_path":"/repo/a.txt"},"tool_use_id":"toolu_r1","tool_response":{"type":"text","file":{"filePath":"/repo/a.txt"}}}

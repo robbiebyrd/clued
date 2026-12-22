@@ -1,0 +1,14 @@
+{
+  "payload": "session_start",
+  "response": {
+    "Permission": 0,
+    "Reason": "",
+    "Context": "c",
+    "KeepGoing": false,
+    "KeepGoingReason": "",
+    "Halt": false,
+    "HaltReason": "",
+    "UserMessage": ""
+  },
+  "want": "{\"hookSpecificOutput\":{\"additionalContext\":\"c\",\"hookEventName\":\"SessionStart\"}}"
+}

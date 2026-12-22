@@ -3,3 +3,8 @@ Copyright 2026 Space Hippo, LC
 
 This product includes software developed by Space Hippo, LC
 (https://github.com/robbiebyrd/clued).
+
+The adapter folders mind-palace/agenthook/claudecode and
+mind-palace/agenthook/codex contain code adapted from agenthooks v0.7.7
+(https://github.com/speakeasy-api/agenthooks), Copyright (c) 2026 Speakeasy,
+licensed under the MIT licence (LICENSE.agenthooks in each folder).

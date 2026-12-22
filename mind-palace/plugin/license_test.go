@@ -223,3 +223,67 @@ func TestCheckDCO(t *testing.T) {
 		t.Errorf("got %+v, want both unsigned commits named", r)
 	}
 }
+
+// TestCopiedCodeAttribution checks the code adapted from agenthooks (MIT):
+// each adapter folder holds the upstream licence verbatim and an UPSTREAM.md,
+// every Go file UPSTREAM.md lists starts with the attribution header, and
+// both NOTICE files name agenthooks.
+func TestCopiedCodeAttribution(t *testing.T) {
+	root := repoRoot(t)
+	const header = "// Adapted from github.com/speakeasy-api/agenthooks v0.7.7 ("
+	const tail = "), Copyright (c) 2026 Speakeasy, MIT licence; see LICENSE.agenthooks."
+	// The codex folder arrives with its own task; check it once it exists.
+	folders := []string{"claudecode", "codex"}
+	checked := 0
+	var licence []byte
+	for _, f := range folders {
+		dir := filepath.Join(root, "mind-palace", "agenthook", f)
+		if _, err := os.Stat(dir); err != nil {
+			if f == "claudecode" {
+				t.Fatalf("%s: %v", dir, err)
+			}
+			continue
+		}
+		checked++
+		lic, err := os.ReadFile(filepath.Join(dir, "LICENSE.agenthooks"))
+		if err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+		if !strings.Contains(string(lic), "MIT License") || !strings.Contains(string(lic), "Speakeasy") {
+			t.Errorf("%s/LICENSE.agenthooks is not upstream's MIT text", f)
+		}
+		if licence != nil && !bytes.Equal(licence, lic) {
+			t.Errorf("%s/LICENSE.agenthooks differs from the other folder's", f)
+		}
+		licence = lic
+		up, err := os.ReadFile(filepath.Join(dir, "UPSTREAM.md"))
+		if err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range files {
+			base := filepath.Base(p)
+			if strings.HasSuffix(base, "_test.go") || !strings.Contains(string(up), "`"+base+"`") {
+				continue // not copied code: UPSTREAM.md does not list it
+			}
+			b, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			first, _, _ := strings.Cut(string(b), "\n")
+			if !strings.HasPrefix(first, header) || !strings.HasSuffix(first, tail) {
+				t.Errorf("%s/%s lacks the attribution header; first line: %q", f, base, first)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no adapter folder found")
+	}
+	n := readPair(t, "NOTICE")
+	if !strings.Contains(string(n), "agenthooks v0.7.7") || !strings.Contains(string(n), "Speakeasy") {
+		t.Errorf("NOTICE does not name agenthooks:\n%s", n)
+	}
+}
