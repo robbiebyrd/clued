@@ -233,3 +233,32 @@ func TestWriteCallFor(t *testing.T) {
 }
 
 func mustJSON(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
+
+func TestCdWordsHiddenByQuotesAreStillSeen(t *testing.T) {
+	root, dirs := codexRepo(t)
+	h1 := "*** Update File: 0001-abc-impl-x.md\n@@\n-# X\n+# Y\n"
+	patch := func(prefix, body string) WriteCall {
+		return shellCall(t, root, "bash", "-lc", prefix+"apply_patch <<'EOF'\n*** Begin Patch\n"+body+"*** End Patch\nEOF")
+	}
+	for _, prefix := range []string{`"cd" docs && "cd" plans && `, `'cd' docs/plans && `, `c\d docs/plans && `, `cd "docs/plans" && `, `cd docs/pl\ans && `} {
+		wantDeny(t, CheckWrite(patch(prefix, h1), dirs), "H1")
+	}
+}
+
+func TestCdInAHeredocBodyIsNotACd(t *testing.T) {
+	root, dirs := codexRepo(t)
+	patch := func(body string) WriteCall {
+		return shellCall(t, root, "bash", "-lc", "apply_patch <<'EOF'\n*** Begin Patch\n"+body+"*** End Patch\nEOF")
+	}
+	readme := "*** Update File: README.md\n@@\n hello\n+cd mind-palace\n+run cd mind-palace\n world\n"
+	if d := CheckWrite(patch(readme), dirs); d.Denied() {
+		t.Errorf("README patch mentioning cd denied: %+v", d)
+	}
+	wantDeny(t, CheckWrite(patch("*** Update File: "+codexPlanPath+"\n@@\n-# X\n+cd mind-palace\n"), dirs), "H1")
+	// A real cd before a heredoc whose body also says cd is still followed.
+	wantDeny(t, CheckWrite(shellCall(t, root, "bash", "-lc", "cd docs/plans && apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: 0001-abc-impl-x.md\n@@\n-# X\n+cd y\n*** End Patch\nEOF"), dirs), "H1")
+	// An unterminated heredoc's remainder is body.
+	if d := CheckWrite(shellCall(t, root, "bash", "-lc", "apply_patch <<EOF\n*** Begin Patch\n*** Update File: README.md\n@@\n-hello\n+cd x\n*** End Patch"), dirs); d.Denied() && !strings.Contains(d.Reason, "mind-palace manages") {
+		t.Errorf("unexpected: %+v", d)
+	}
+}

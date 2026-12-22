@@ -103,6 +103,11 @@ func ParsePatch(patch string) ([]agenthook.FileOp, error) {
 		case cur.Op == agenthook.OpDelete:
 			return fail(fmt.Errorf("patch: content under a delete: %q", l))
 		default:
+			if l != "" && !strings.ContainsRune(" +-@", rune(l[0])) {
+				// Codex ends the chunk on any other first byte and parses
+				// what follows as a header: what this line is cannot be told.
+				return fail(fmt.Errorf("patch: unexpected line in a hunk: %q", l))
+			}
 			if h == nil {
 				h = &agenthook.Hunk{}
 			}

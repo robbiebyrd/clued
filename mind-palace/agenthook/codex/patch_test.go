@@ -94,3 +94,20 @@ func TestParsePatchRequiresEndAndNothingAfter(t *testing.T) {
 		t.Errorf("trailing blank lines: %v", err)
 	}
 }
+
+func TestParsePatchOddWhitespaceBeforeHeaderFailsClosed(t *testing.T) {
+	for _, prefix := range []string{"\t", "\v", "\f", "\t "} {
+		got, err := codex.ParsePatch("*** Begin Patch\n*** Update File: a\n@@\n-x\n+y\n" + prefix + "*** Delete File: docs/plans/p.md\n*** End Patch")
+		if err == nil {
+			t.Errorf("%q: no error: %+v", prefix, got)
+		}
+		if len(got) != 1 || got[0].Path != "a" {
+			t.Errorf("%q: ops so far = %+v", prefix, got)
+		}
+	}
+	// One space is still context, and a context line that is empty too.
+	got, err := codex.ParsePatch("*** Begin Patch\n*** Update File: a\n@@\n-x\n+y\n *** foo\n\n*** End Patch")
+	if err != nil || len(got) != 1 || len(got[0].Hunks) != 1 || got[0].Hunks[0].After[0] != "*** foo" {
+		t.Errorf("single-space context: %+v (%v)", got, err)
+	}
+}

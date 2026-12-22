@@ -209,11 +209,15 @@ func TestApplyPatchWordsTheParserDidNotReadAreIncomplete(t *testing.T) {
 		}
 	}
 	for name, script := range map[string]string{
-		"echo":  "echo apply_patch",
-		"which": "which apply_patch",
-		"ls":    "ls -la",
-		"grep":  "grep -rn apply_patch src/",
-		"good":  "apply_patch <<'EOF'\n*** Begin Patch\n*** Delete File: a\n*** End Patch\nEOF",
+		"echo":             "echo apply_patch",
+		"which":            "which apply_patch",
+		"ls":               "ls -la",
+		"command -v":       "command -v apply_patch",
+		"type":             "type apply_patch",
+		"cat":              "cat apply_patch.txt",
+		"body mentions it": "apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: a\n+apply_patch is a tool\n*** End Patch\nEOF",
+		"grep":             "grep -rn apply_patch src/",
+		"good":             "apply_patch <<'EOF'\n*** Begin Patch\n*** Delete File: a\n*** End Patch\nEOF",
 	} {
 		if shellTool(t, script).FilesIncomplete {
 			t.Errorf("%s: flagged: %q", name, script)

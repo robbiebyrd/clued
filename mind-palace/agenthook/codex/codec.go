@@ -253,19 +253,27 @@ func makeTool(p *in) *agenthook.Tool {
 	return t
 }
 
-// patchWordRe matches apply_patch (or applypatch) at command position: at the
-// start of the script, a line, or after ; & | ( or a quote (bash -c '…').
-var patchWordRe = regexp.MustCompile(`(?:^|[;&|(\n'"])[ \t]*(?:[^\s;&|()'"]*/)?(?:apply_patch|applypatch)\b`)
+// patchWordRe finds the word apply_patch or applypatch anywhere in a script.
+var patchWordRe = regexp.MustCompile(`\b(?:apply_patch|applypatch)\b`)
 
-// patchWordsUnread reports whether the script runs apply_patch in a way the
-// heredoc reader did not cover: more invocations than patches read, or one
-// whose input is a redirect, a pipe or a substitution on its own line.
+// harmlessWords are commands that only look at or print their arguments.
+var harmlessWords = map[string]bool{
+	"echo": true, "printf": true, "which": true, "type": true, "grep": true, "rg": true,
+	"ls": true, "cat": true, "man": true, "whereis": true,
+}
+
+// patchWordsUnread reports whether the script mentions apply_patch outside a
+// heredoc body in a way the heredoc reader did not cover: more mentions than
+// patches read (a mention as an argument of a harmless command excepted), or
+// one whose input is a redirect, a pipe or a substitution on its own line.
 func patchWordsUnread(script string, parsed int) bool {
+	script = dropHeredocBodies(script)
 	locs := patchWordRe.FindAllStringIndex(script, -1)
-	if len(locs) > parsed {
-		return true
-	}
+	live := 0
 	for _, loc := range locs {
+		if !harmlessMention(script[:loc[0]]) {
+			live++
+		}
 		rest := script[loc[1]:]
 		if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
 			rest = rest[:nl]
@@ -275,8 +283,48 @@ func patchWordsUnread(script string, parsed int) bool {
 			return true
 		}
 	}
-	return false
+	return live > parsed
 }
+
+// harmlessMention reports whether the word that follows before is only an
+// argument of echo, grep, which and the like: its simple command starts with
+// one of them and holds no substitution.
+func harmlessMention(before string) bool {
+	if i := strings.LastIndexAny(before, ";&|(\n{"); i >= 0 {
+		before = before[i+1:]
+	}
+	if strings.Contains(before, "$(") || strings.Contains(before, "`") || strings.Contains(before, "<(") {
+		return false
+	}
+	words := strings.Fields(before)
+	if len(words) == 0 {
+		return false
+	}
+	if words[0] == "command" {
+		return len(words) > 1 && words[1] == "-v"
+	}
+	return harmlessWords[path.Base(words[0])]
+}
+
+// dropHeredocBodies removes the lines of each heredoc body; an unterminated
+// body runs to the end.
+func dropHeredocBodies(script string) string {
+	lines := strings.Split(script, "\n")
+	var out []string
+	for i := 0; i < len(lines); i++ {
+		out = append(out, lines[i])
+		for _, m := range heredocStartRe.FindAllStringSubmatch(lines[i], -1) {
+			for i++; i < len(lines); i++ {
+				if strings.TrimSpace(lines[i]) == m[1] {
+					break
+				}
+			}
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+var heredocStartRe = regexp.MustCompile(`(?:^|[^<])<<-?[ \t]*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?`)
 
 // heredocPatch is one patch found in a shell call; complete is false when the
 // heredoc ran out before its delimiter.
