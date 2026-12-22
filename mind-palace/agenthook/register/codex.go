@@ -263,7 +263,10 @@ func stateKey(hooksFile, event string, group, handler int) string {
 // clued wrote before is replaced where it stands (so the order, which Codex's
 // trust keys depend on, stays); one the user edited is left alone. The file
 // is written safely, nothing but clued's entries changes, and the record of
-// what was written is saved. It does not write the trust table.
+// what was written is saved. It then writes Codex's trust table for each entry it wrote (not for an
+// edited one, which the user must review) in config.toml, and removes the
+// rows of positions its entries no longer stand at; a config.toml that does
+// not parse stops the install before any file is written (ErrTomlUnparsable).
 func CodexInstall(reg *agenthook.Registry, opts CodexOptions) error {
 	o, err := opts.Resolve()
 	if err != nil {
@@ -283,6 +286,8 @@ func CodexInstall(reg *agenthook.Registry, opts CodexOptions) error {
 	command := codexCommand(o.Launcher)
 	events := codexEvents(reg)
 	var entries []recordEntry
+	var trust []TrustEntry
+	keep := map[string]bool{} // keys of edited entries: their trust is the user's call
 	for _, r := range rec.Entries {
 		if !slices.Contains(events, r.Event) {
 			doc.hooks[r.Event] = removeGroup(doc.hooks[r.Event], r)
@@ -299,8 +304,10 @@ func CodexInstall(reg *agenthook.Registry, opts CodexOptions) error {
 		}
 		idx, st := locate(groups, ev, r, command)
 		if st == locEdited {
-			if r != nil { // edited by the user: left as it is, still recorded
+			if r != nil { // edited by the user: left as it is, still recorded, never trusted
 				r.Group = idx
+				r.Key = stateKey(o.HooksFile, ev, idx, 0)
+				keep[r.Key] = true
 				entries = append(entries, *r)
 			}
 			continue
@@ -316,11 +323,34 @@ func CodexInstall(reg *agenthook.Registry, opts CodexOptions) error {
 			idx = len(groups) - 1
 		}
 		doc.hooks[ev] = groups
-		entries = append(entries, recordEntry{
+		e := recordEntry{
 			Event: ev, Group: idx, Handler: 0, Command: command,
 			Hash: codexHash(ev, command),
 			Key:  stateKey(o.HooksFile, ev, idx, 0),
-		})
+		}
+		entries = append(entries, e)
+		trust = append(trust, TrustEntry{Key: e.Key, Hash: e.Hash})
+	}
+	// Keys an earlier install trusted that no entry of ours stands at now.
+	var stale []string
+	for _, r := range rec.Entries {
+		if r.Key == "" || keep[r.Key] || slices.ContainsFunc(trust, func(t TrustEntry) bool { return t.Key == r.Key }) {
+			continue
+		}
+		stale = append(stale, r.Key)
+	}
+	// Computed before anything is written: a config.toml that does not parse
+	// stops the install with every file as it was.
+	var tomlOut []byte
+	tomlIn, err := os.ReadFile(o.ConfigToml)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if tomlOut, err = removeTrust(tomlIn, stale); err == nil {
+		tomlOut, err = setTrust(tomlOut, trust)
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", o.ConfigToml, err)
 	}
 	hb, err := doc.marshal()
 	if err != nil {
@@ -343,7 +373,16 @@ func CodexInstall(reg *agenthook.Registry, opts CodexOptions) error {
 	if err := writeFileMode(o.RecordFile, append(rb, '\n'), 0o600); err != nil {
 		return err
 	}
-	return WriteFileSafely(o.HooksFile, hb)
+	if err := WriteFileSafely(o.HooksFile, hb); err != nil {
+		return err
+	}
+	if bytes.Equal(tomlOut, tomlIn) {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(o.ConfigToml), 0o755); err != nil {
+		return fmt.Errorf("write %s: %w", o.ConfigToml, err)
+	}
+	return writeFileMode(o.ConfigToml, tomlOut, 0o600)
 }
 
 type location int
@@ -413,8 +452,8 @@ func removeGroup(groups []json.RawMessage, r recordEntry) []json.RawMessage {
 }
 
 // CodexCheck reports the state of each entry: one result per event clued
-// installs, then one per foreign entry. Until the trust table is written,
-// an entry that is current is `untrusted`.
+// installs, then one per foreign entry. An entry that is current is `ok` when
+// config.toml's trust table holds its hash, else `untrusted`.
 func CodexCheck(reg *agenthook.Registry, opts CodexOptions) ([]CheckResult, error) {
 	o, err := opts.Resolve()
 	if err != nil {
@@ -429,6 +468,7 @@ func CodexCheck(reg *agenthook.Registry, opts CodexOptions) ([]CheckResult, erro
 		return nil, err
 	}
 	install := "run `mind-palace hook install --agent codex`"
+	trusted, terr := readTrust(o.ConfigToml)
 	command := codexCommand(o.Launcher)
 	var out []CheckResult
 	owned := map[string]bool{} // event:group of recorded entries
@@ -457,8 +497,18 @@ func CodexCheck(reg *agenthook.Registry, opts CodexOptions) ([]CheckResult, erro
 		owned[fmt.Sprintf("%s:%d", ev, idx)] = true
 		if r.Command != command || r.Hash != codexHash(ev, command) {
 			out = append(out, CheckResult{ev, CheckOutdated, "the entry differs from what an install writes now", install})
-		} else {
-			out = append(out, CheckResult{ev, CheckUntrusted, "trust state not checked yet: the trust table is not read", install})
+			continue
+		}
+		key := stateKey(o.HooksFile, ev, idx, 0)
+		switch got, has := trusted[key]; {
+		case terr != nil:
+			out = append(out, CheckResult{ev, CheckUntrusted, "Codex's config.toml does not parse, so trust cannot be read", "fix " + o.ConfigToml + ", then run `register-hooks --codex`"})
+		case !has:
+			out = append(out, CheckResult{ev, CheckUntrusted, "no trust row for the entry's position " + key, "run `register-hooks --codex`"})
+		case got != codexHash(ev, command):
+			out = append(out, CheckResult{ev, CheckUntrusted, "the trusted hash is not the entry's: Codex wants it reviewed", "review it in Codex with `/hooks`"})
+		default:
+			out = append(out, CheckResult{ev, CheckOK, "installed and trusted", ""})
 		}
 	}
 	events := make([]string, 0, len(doc.hooks))
@@ -482,9 +532,11 @@ func CodexCheck(reg *agenthook.Registry, opts CodexOptions) ([]CheckResult, erro
 }
 
 // CodexUninstall removes the entries the record lists from hooks.json (those
-// still as clued wrote them), leaving every other entry; a hooks.json left
-// with nothing is removed. The record goes last. Without a record it does
-// nothing.
+// still as clued wrote them) and their rows from config.toml's trust table,
+// leaving every other entry and byte; a hooks.json this run removed an entry
+// from and left with nothing is removed. The record goes last. Without a
+// record it does nothing. A config.toml that does not parse is left as it is
+// and reported (ErrTomlUnparsable) after the rest is done.
 func CodexUninstall(opts CodexOptions) error {
 	o, err := opts.Resolve()
 	if err != nil {
@@ -496,19 +548,33 @@ func CodexUninstall(opts CodexOptions) error {
 	}
 	file := o.HooksFile
 	if rec.HooksFile != "" {
+		if !filepath.IsAbs(rec.HooksFile) || filepath.Clean(rec.HooksFile) != rec.HooksFile {
+			return fmt.Errorf("codex hooks: %s names %q as the hooks file, which is not a clean absolute path; remove the record by hand", o.RecordFile, rec.HooksFile)
+		}
 		file = rec.HooksFile
 	}
 	doc, err := loadHooks(file)
 	if err != nil {
 		return err
 	}
+	removed := 0
+	var keys []string
 	for _, r := range rec.Entries {
-		doc.hooks[r.Event] = removeGroup(doc.hooks[r.Event], r)
+		groups := doc.hooks[r.Event]
+		i, st := locate(groups, r.Event, &r, r.Command)
+		switch st {
+		case locOurs:
+			doc.hooks[r.Event] = slices.Delete(groups, i, i+1)
+			removed++
+			keys = append(keys, r.Key, stateKey(file, r.Event, i, 0))
+		case locAbsent:
+			keys = append(keys, r.Key)
+		}
 		if len(doc.hooks[r.Event]) == 0 {
 			delete(doc.hooks, r.Event)
 		}
 	}
-	if fi, err := os.Lstat(file); err == nil {
+	if fi, err := os.Lstat(file); err == nil && removed > 0 {
 		// A symlink (a dotfiles checkout) is written through, never removed.
 		if len(doc.hooks) == 0 && len(doc.top) <= 1 && fi.Mode()&os.ModeSymlink == 0 {
 			if err := os.Remove(file); err != nil {
@@ -524,8 +590,9 @@ func CodexUninstall(opts CodexOptions) error {
 			}
 		}
 	}
+	tomlErr := updateConfigToml(o.ConfigToml, func(b []byte) ([]byte, error) { return removeTrust(b, keys) })
 	if err := os.Remove(o.RecordFile); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return nil
+	return tomlErr
 }

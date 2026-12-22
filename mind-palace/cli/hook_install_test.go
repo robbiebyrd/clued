@@ -88,7 +88,7 @@ func TestHookInstallCheckUninstallCodex(t *testing.T) {
 	}
 	args[1] = "check"
 	r = execStdin(t, "", args...)
-	if r.code != 0 || !strings.Contains(r.stdout, `"state": "untrusted"`) {
+	if r.code != 0 || !strings.Contains(r.stdout, `"state": "ok"`) {
 		t.Fatalf("check: %d %s %s", r.code, r.stdout, r.stderr)
 	}
 	args[1] = "uninstall"

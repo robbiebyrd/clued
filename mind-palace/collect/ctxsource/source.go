@@ -293,6 +293,9 @@ type Deps struct {
 
 	ConfigPath string
 	DaemonPort int
+	// CodexHooks reports the state of clued's Codex hook entries and the next
+	// step; nil or an empty state leaves the CLUED section's codex line out.
+	CodexHooks func() (state, next string)
 	// DaemonSocket is the daemon's Unix socket (session.Config.SocketPath),
 	// where its health is probed; empty on Windows, where DaemonPort is.
 	DaemonSocket string

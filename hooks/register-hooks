@@ -85,7 +85,7 @@ chmod 755 "${LAUNCHER}.tmp.$$" && mv "${LAUNCHER}.tmp.$$" "$LAUNCHER"
 # hooks.json, running the launcher, so a moved plugin root changes no command.
 if (( CODEX )); then
   if out=$("${PLUGIN_ROOT}/scripts/clued" hook install --agent codex --launcher "$LAUNCHER" --record-file "${DATA_DIR}/codex-hooks.json" 2>&1); then
-    say "clued: registered the Codex hooks in $(sed -n 's/.*"hooksFile": "\([^"]*\)".*/\1/p' <<<"$out")"
+    say "clued: registered the Codex hooks as trusted in $(sed -n 's/.*"hooksFile": "\([^"]*\)".*/\1/p' <<<"$out")"
   else
     (( QUIET )) || echo "clued register-hooks: could not install the Codex hooks: $out" >&2
   fi

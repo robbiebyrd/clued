@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"github.com/spf13/cobra"
@@ -52,8 +53,8 @@ func (a *App) hookInstallCmd() *cobra.Command {
 		Short: "Install clued's hooks into Codex's hooks.json",
 		Long: `Writes one entry per event into Codex's hooks.json (after the user's own
 entries, which stay untouched), each running the launcher's 'hook run --agent
-codex', and records what it wrote in <config dir>/codex-hooks.json. Safe to run
-again. Prints {"ok": true, "result": {"hooksFile": …, "entries": n}}.`,
+codex', records what it wrote in <config dir>/codex-hooks.json and writes Codex's
+trust table (config.toml) for them. Safe to run again. Prints {"ok": true, "result": {"hooksFile": …, "entries": n}}.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := f.options(a)
@@ -86,8 +87,8 @@ func (a *App) hookCheckCmd() *cobra.Command {
 		Short: "Report the state of clued's Codex hook entries",
 		Long: `Reports, per event, whether clued's entry is ok, missing, outdated,
 untrusted, modified or foreign (an entry that runs clued's launcher without
-being in the record). Until the trust table is read, a current entry is
-reported untrusted. Exits 0 whatever the states are; the states are the
+being in the record). A current entry is ok when config.toml's trust table
+holds its hash, else untrusted. Exits 0 whatever the states are; the states are the
 answer: {"ok": true, "result": {"entries": [{"event", "state", "reason", "next"}]}}.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -144,4 +145,30 @@ func countEntries(res []register.CheckResult) int {
 		}
 	}
 	return n
+}
+
+// codexHooksState summarises CodexCheck for the prime report: "" when clued
+// installed no Codex hooks (no record), "ok" when every entry is, else the
+// first state that is not ok with its next step.
+func (a *App) codexHooksState() (state, next string) {
+	f := codexFlags{agent: "codex"}
+	o, err := f.options(a)
+	if err != nil {
+		return "", ""
+	}
+	if r, err := o.Resolve(); err != nil {
+		return "", ""
+	} else if _, err := os.Stat(r.RecordFile); err != nil {
+		return "", ""
+	}
+	res, err := register.CodexCheck(a.hookRegistry(), o)
+	if err != nil {
+		return "unreadable", err.Error()
+	}
+	for _, r := range res {
+		if r.State != register.CheckOK {
+			return string(r.State), r.Next
+		}
+	}
+	return "ok", ""
 }

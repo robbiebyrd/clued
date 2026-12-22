@@ -288,7 +288,7 @@ func TestRegisterHooksCodexInstallsAndUninstallRemoves(t *testing.T) {
 	var first []byte
 	for i := 0; i < 2; i++ {
 		r := runScript(t, filepath.Join(repoRoot(t), "hooks/register-hooks"), "", env, "--codex")
-		if r.code != 0 || !strings.Contains(r.stdout, "registered the Codex hooks in "+hooksFile) {
+		if r.code != 0 || !strings.Contains(r.stdout, "registered the Codex hooks as trusted in "+hooksFile) {
 			t.Fatalf("run %d: %+v", i, r)
 		}
 		b, err := os.ReadFile(hooksFile)
@@ -327,5 +327,42 @@ func TestRegisterHooksCodexInstallsAndUninstallRemoves(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(data, "codex-hooks.json")); !os.IsNotExist(err) {
 		t.Error("record kept")
+	}
+}
+
+// check-setup reports a Codex entry that is not trusted, and only when codex
+// is installed and register-hooks --codex left its record.
+func TestCheckSetupReportsCodexHooksThatAreNotTrusted(t *testing.T) {
+	requireJq(t)
+	home := t.TempDir()
+	codexHome := filepath.Join(home, "codex")
+	data := filepath.Join(home, ".claude", "plugins", "data", "clued")
+	if err := os.MkdirAll(data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(data, "config.json"), []byte("{}"), 0o644)
+	fake := t.TempDir()
+	writeExecutable(t, fake, "codex", "#!/bin/sh\n")
+	env := remoteEnv(t, home, closedPort(t), "CODEX_HOME="+codexHome, "CLAUDE_PLUGIN_DATA="+data)
+	env = append(env, "PATH="+fake+":"+binaryDir(t)+":/usr/bin:/bin")
+	if r := runScript(t, filepath.Join(repoRoot(t), "hooks/register-hooks"), "", env, "--codex"); r.code != 0 {
+		t.Fatalf("register-hooks: %+v", r)
+	}
+	check := filepath.Join(repoRoot(t), "hooks/check-setup")
+	if r := runScript(t, check, "", env); r.stdout != "" {
+		t.Fatalf("trusted entries reported: %s", r.stdout)
+	}
+	if err := os.Remove(filepath.Join(codexHome, "config.toml")); err != nil {
+		t.Fatal(err)
+	}
+	r := runScript(t, check, "", env)
+	msg := systemMessage(t, r)
+	if !strings.Contains(msg, "Codex hooks: SessionStart untrusted") || !strings.Contains(msg, "register-hooks --codex") {
+		t.Errorf("message = %s", msg)
+	}
+	// Without codex on PATH nothing is checked.
+	env = append(env, "PATH="+binaryDir(t)+":/usr/bin:/bin")
+	if r := runScript(t, check, "", env); r.stdout != "" {
+		t.Errorf("reported without codex: %s", r.stdout)
 	}
 }

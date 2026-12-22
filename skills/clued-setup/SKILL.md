@@ -610,6 +610,14 @@ the hook launcher and removes any clued hook an older version mirrored into
 bash "${CLAUDE_PLUGIN_ROOT}/hooks/register-hooks"
 ```
 
+If Codex (`codex`) is installed and the user wants clued to capture its sessions, also register clued's hooks there:
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/hooks/register-hooks" --codex
+```
+
+It writes the entries into Codex's `hooks.json` (`$CODEX_HOME` or `~/.codex`) and registers them as trusted in Codex's `config.toml`, so Codex runs them without a review. Tell the user to restart Codex, that `/hooks` in Codex lists them and is where an entry that was changed by hand is reviewed, and that `scripts/clued hook check --agent codex` reports each entry as `ok`, `untrusted`, `modified` and so on. If it says `config.toml` is not valid TOML, nothing was written: the user fixes the file first.
+
 Then offer the status line, once:
 
 > "Should clued also run Claude Code's status line? It prints your current status line unchanged (or `ctx 37% of 1M · 5h 12% · 7d 40%` when there is none) and records the context window's fill and, on a Pro or Max plan, the five-hour and seven-day usage limits as `LimitsSampled` events you can query with `get_limits`. (yes/no)"

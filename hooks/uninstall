@@ -291,8 +291,22 @@ if [[ -f "${DATA_DIR}/codex-hooks.json" ]]; then
     echo "clued: removed clued's hooks from Codex's hooks.json"
   else
     # Keep the record out of the later removal of the data dir: it names what clued wrote.
-    mkdir -p "${HOME}/.clued-uninstall" && cp "${DATA_DIR}/codex-hooks.json" "${HOME}/.clued-uninstall/codex-hooks.json" 2>/dev/null
-    echo "clued: could not remove the Codex hooks; the entries clued wrote are listed in ${HOME}/.clued-uninstall/codex-hooks.json" >&2
+    # The record names what clued wrote; the data dir is removed below unless
+    # --keep-config, so only then does it need a copy (0600, in a 0700 dir).
+    saved=0
+    if [[ $KEEP_CONFIG -eq 0 ]]; then
+      if (umask 077; mkdir -p "${HOME}/.clued-uninstall" && cp "${DATA_DIR}/codex-hooks.json" "${HOME}/.clued-uninstall/codex-hooks.json") 2>/dev/null \
+        && chmod 600 "${HOME}/.clued-uninstall/codex-hooks.json" 2>/dev/null; then
+        saved=1
+      fi
+    fi
+    if (( saved )); then
+      echo "clued: could not remove the Codex hooks; the entries clued wrote are listed in ${HOME}/.clued-uninstall/codex-hooks.json" >&2
+    elif [[ $KEEP_CONFIG -eq 1 ]]; then
+      echo "clued: could not remove the Codex hooks; the entries clued wrote are listed in ${DATA_DIR}/codex-hooks.json" >&2
+    else
+      echo "clued: could not remove the Codex hooks, and the list of entries clued wrote could not be saved; remove the entries that run \`clued-hook hook run --agent codex\` from Codex's hooks.json by hand" >&2
+    fi
   fi
 fi
 # The hook launcher register-hooks wrote under the plugin data dir.

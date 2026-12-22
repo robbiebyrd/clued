@@ -4,6 +4,7 @@ go 1.26.12
 
 require (
 	cloud.google.com/go/firestore v1.26.0
+	github.com/BurntSushi/toml v1.6.0
 	github.com/ClickHouse/clickhouse-go/v2 v2.49.0
 	github.com/go-sql-driver/mysql v1.10.1
 	github.com/google/jsonschema-go v0.4.3

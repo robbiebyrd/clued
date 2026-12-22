@@ -86,6 +86,7 @@ func (a *App) primeCollector(ctx context.Context, root string, opts prime.Option
 		EnabledEnrichers:  cfg.EnabledEnrichers,
 		MemoryBudget:      cfg.Memory.BudgetTokens,
 		SessionID:         currentSession(""),
+		CodexHooks:        a.codexHooksState,
 	}
 	if a.sess.configPath != "" {
 		c.ConfigDir = filepath.Dir(absPath(a.sess.configPath))

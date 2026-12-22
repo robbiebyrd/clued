@@ -152,6 +152,16 @@ if [[ -z "$SERVER_URL" && -f "$SETTINGS_FILE" && -f "$CLUED_CA" && "${CLUED_OTLP
   fi
 fi
 
+# Codex hooks: when clued installed hooks into Codex (register-hooks --codex
+# left its record) and codex is here, report every entry that is not ok.
+CODEX_RECORD="${CLAUDE_PLUGIN_DATA:-${HOME}/.claude/plugins/data/clued}/codex-hooks.json"
+if (( have_binary )) && [[ -f "$CODEX_RECORD" ]] && command -v codex &>/dev/null && command -v jq &>/dev/null \
+  && codex_out=$("$CLUED" hook check --agent codex --record-file "$CODEX_RECORD" 2>/dev/null); then
+  while IFS= read -r line; do
+    [[ -n "$line" ]] && problems+=("clued: Codex hooks: $line")
+  done < <(jq -r '.result.entries[]? | select(.state != "ok") | "\(.event) \(.state) (\(.reason); \(.next))"' <<<"$codex_out" 2>/dev/null)
+fi
+
 if (( ${#problems[@]} > 0 )); then
   # A hook may print a single JSON object, so every problem goes into one message.
   joined=""

@@ -324,7 +324,11 @@ telemetry to the daemon (a certificate variable names clued's CA),
 `CLUED_OTLP_TRUST` is not `off`, `scripts/clued session otlp-trust --check`
 reports `"trusted": false` and no `NODE_EXTRA_CA_CERTS` file in the
 environment holds the clued CA, it says the telemetry is not sent, why, and
-that `hooks/otlp-settings --on` trusts the CA.
+that `hooks/otlp-settings --on` trusts the CA. When `codex` is on `PATH`,
+`jq` is installed and `register-hooks --codex` left its record
+(`<data dir>/codex-hooks.json`), it runs `hook check --agent codex` and adds
+one `clued: Codex hooks: <event> <state> (<reason>; <next step>)` problem per
+entry that is not `ok`.
 
 ### 2.5 `hooks/remove-remember-listener` and `hooks/uninstall`
 
@@ -441,15 +445,34 @@ envelope of section 1.1; any other `--agent` is a `bad_request` (exit 2).
   symlink written through); the record (0600) lists per entry `event`,
   `group`, `handler`, `hash` (Codex's definition hash), `key` (the
   `[hooks.state."<hooks.json>:<event>:<group>:<handler>"]` key) and `command`.
-  The trust table in `config.toml` is not written yet. Prints
+  It then writes Codex's trust table into `config.toml` (`$CODEX_HOME` or
+  `~/.codex`, `--config-toml`): one `[hooks.state."<key>"]` table with
+  `trusted_hash = "<hash>"` per entry it wrote, an existing table of the same
+  key replaced where it stands (never duplicated), a missing one appended at the
+  end after a blank line, and the rows of positions its entries no longer stand
+  at removed. Every other byte of the file is kept (comments, CRLF, user tables);
+  the mode is kept (a new file is 0600), the write is atomic and goes through a
+  symlink. An entry the user edited (`modified`) gets no trust row, so Codex
+  asks for its review. A `config.toml` that does not parse stops the install
+  before any file is written (the error names the file; it is left untouched).
+  Prints
   `{"ok":true,"result":{"hooksFile":"…","entries":14}}`.
 - `check` prints `{"ok":true,"result":{"entries":[{"event","state","reason","next"}]}}`
   and exits 0 whatever the states: `ok`, `missing`, `outdated` (the launcher or
-  the definition changed), `untrusted` (every current entry, until the trust
-  table is read), `modified` (a recorded entry was edited), `foreign` (an
+  the definition changed), `untrusted` (a current entry whose row is missing from
+  `config.toml`'s trust table, next step `register-hooks --codex`, or whose
+  `trusted_hash` differs, next step `/hooks` in Codex; also when the file does
+  not parse), `modified` (a recorded entry was edited), `foreign` (an
   entry that runs clued's launcher but is not in the record).
+- The prime report's `CLUED` section (`hook prime`, `context prime`) adds a
+  last line `codex hooks: <state> (<next step>)` when the record exists: `ok`, or
+  the first entry state that is not (`prime_context` over MCP omits it).
 - `uninstall` removes the recorded entries that are still as clued wrote them
-  (the other entries stay; a `hooks.json` left empty is removed) and the record.
+  (the other entries stay; a `hooks.json` this run removed an entry from and left
+  empty is removed), their `[hooks.state."<key>"]` tables from `config.toml`
+  (every other byte stays; a file that does not parse is left as it is and the
+  command reports it after the rest is done) and the record. The record's
+  `hooksFile` must be a clean absolute path, else the uninstall refuses.
   Without a record it does nothing and prints `{"ok":true,"result":{"uninstalled":true}}`.
 
 **Listener `write-guard`** (`PreToolUse`). Reads the tool call as Claude

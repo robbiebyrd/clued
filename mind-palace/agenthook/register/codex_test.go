@@ -151,8 +151,8 @@ func TestCodexReportsForeignAndModified(t *testing.T) {
 		t.Fatalf("results = %d", len(res))
 	}
 	for _, r := range res {
-		if r.State != register.CheckUntrusted {
-			t.Errorf("%s = %s, want untrusted until the trust table exists", r.Event, r.State)
+		if r.State != register.CheckOK {
+			t.Errorf("%s = %s, want ok (installed and trusted)", r.Event, r.State)
 		}
 	}
 	// Edit a recorded entry; add a clued-launcher entry that is not recorded.
@@ -182,7 +182,7 @@ func TestCodexReportsForeignAndModified(t *testing.T) {
 		}
 		return false
 	}
-	if !has("PostToolUse", register.CheckForeign) || !has("PostToolUse", register.CheckUntrusted) {
+	if !has("PostToolUse", register.CheckForeign) || !has("PostToolUse", register.CheckOK) {
 		t.Errorf("PostToolUse = %v", got["PostToolUse"])
 	}
 }
