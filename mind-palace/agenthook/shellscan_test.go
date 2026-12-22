@@ -103,9 +103,15 @@ func TestContinuationsAndBracketsAreReadAsBashReadsThem(t *testing.T) {
 	if got, ok := StripHeredocBodies("cat <<'E'\nfoo\\\nE\ncd d"); !ok || got != "cat <<'E'\nE\ncd d" {
 		t.Errorf("quoted: %q, %v", got, ok)
 	}
-	// $[ ] is arithmetic.
-	if got, ok := StripHeredocBodies("echo $[1<<E]\ncd d\nE]"); !ok || !strings.Contains(got, "cd d") {
+	// $[ ] is arithmetic: its brackets are tracked, and a << (or quoting, or
+	// a substitution) inside it is not settled.
+	if got, ok := StripHeredocBodies("echo $[1+2] && cat <<E\nz\nE\ncd d"); !ok || got != "echo $[1+2] && cat <<E\nE\ncd d" {
 		t.Errorf("$[ ]: %q, %v", got, ok)
+	}
+	for _, in := range []string{"echo $[1<<E]\ncd d\nE]", "echo $[$(x)]", "echo $[\"1\"]", "echo $[`x`]", "echo $[${a}]"} {
+		if _, ok := StripHeredocBodies(in); ok {
+			t.Errorf("%q settled", in)
+		}
 	}
 	for _, in := range []string{
 		"a[1<<E]=1\ncd d\nE]=1",  // a << inside a subscript
@@ -132,9 +138,43 @@ func TestSimpleCommand(t *testing.T) {
 		"echo apply_patch ":          "echo apply_patch",
 		"FOO=1 apply_patch ":         "FOO=1 apply_patch",
 		"echo \"x; apply_patch ":     "",
+		"cat >&2 apply_patch ":       "cat >&2 apply_patch",
+		"cat &>log apply_patch ":     "cat &>log apply_patch",
+		"cat >|f apply_patch ":       "cat >|f apply_patch",
+		"{ apply_patch ":             "apply_patch",
+		"x{y apply_patch ":           "x{y apply_patch",
+		"a \\\n apply_patch ":        "a apply_patch",
 	} {
 		if got := strings.Join(SimpleCommand(before), " "); got != want {
 			t.Errorf("%q: %q, want %q", before, got, want)
+		}
+	}
+}
+
+// A heredoc's command line is its logical line (backslash-newlines joined),
+// and its body is data only for a known inert consumer with no pipe.
+func TestHeredocConsumers(t *testing.T) {
+	for in, inert := range map[string]bool{
+		"cat <<'X'\nz\nX":             true,
+		"cat <<'X' > f.md\nz\nX":      true,
+		"git commit -F - <<'X'\nz\nX": true,
+		"bash <<'X'\nz\nX":            false,
+		"cat <<'X' | sh\nz\nX":        false,
+		"cat <<'X' \\\n| bash\nz\nX":  false,
+		"b\\\nash <<'X'\nz\nX":        false,
+		"\"cat\" <<'X'\nz\nX":         true,
+		"$C <<'X'\nz\nX":              false,
+		"python3 - <<'X'\nz\nX":       false,
+		"FOO=1 cat <<'X'\nz\nX":       false,
+		"cat <<'X' || true\nz\nX":     true,
+		"cat <<'X' >|f\nz\nX":         true,
+	} {
+		s := ScanShell(in)
+		if !s.Settled || len(s.Heredocs) != 1 {
+			t.Fatalf("%q: %+v", in, s)
+		}
+		if got := s.Inert(s.Heredocs[0]); got != inert {
+			t.Errorf("%q: inert = %v (before %q after %q)", in, got, s.Heredocs[0].Before, s.Heredocs[0].After)
 		}
 	}
 }

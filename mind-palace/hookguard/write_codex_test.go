@@ -182,11 +182,11 @@ func TestCdChainsAreResolvedCumulatively(t *testing.T) {
 	patch := func(prefix, body string) WriteCall {
 		return shellCall(t, root, "bash", "-lc", prefix+"apply_patch <<'EOF'\n*** Begin Patch\n"+body+"*** End Patch\nEOF")
 	}
-	for _, prefix := range []string{"cd docs && cd plans && ", "cd docs; cd plans; ", "pushd docs && pushd plans && ", "cd docs/plans && ", "cd 'docs/plans' && ", `cd "docs" && cd plans && `, "(cd docs && cd plans) && ", "{ cd docs; cd plans; } && ", "cd docs && cd - && cd plans && "} {
+	for _, prefix := range []string{"cd docs && cd plans && ", "cd docs; cd plans; ", "pushd docs && pushd plans && ", "cd docs/plans && ", "cd 'docs/plans' && ", `cd "docs" && cd plans && `, "(cd docs && cd plans) && ", "{ cd docs; cd plans; } && "} {
 		wantDeny(t, CheckWrite(patch(prefix, h1), dirs), "H1")
 	}
 	// Unresolvable moves: a relative path cannot be placed, so the call is denied.
-	for _, prefix := range []string{"cd $D && ", "cd - && ", "cd && ", "popd && ", "cd ~/x && ", "cd docs/* && ", "cd 'my dir' && ", "cd docs && cd $(echo plans) && ", "env -C docs/plans ", "cd docs/pl{ans,x} && ", "cd `pwd` && ", "cd docs && popd && "} {
+	for _, prefix := range []string{"cd $D && ", "cd - && ", "cd docs && cd - && cd plans && ", "cd && ", "popd && ", "cd ~/x && ", "cd docs/* && ", "cd 'my dir' && ", "cd docs && cd $(echo plans) && ", "env -C docs/plans ", "cd docs/pl{ans,x} && ", "cd `pwd` && ", "cd docs && popd && "} {
 		if d := CheckWrite(patch(prefix, "*** Update File: README.md\n@@\n-hello\n+hi\n"), dirs); !d.Denied() {
 			t.Errorf("%q allowed", prefix)
 		}
@@ -403,6 +403,7 @@ func TestShellWritesAfterAnUnfollowedCdAreDenied(t *testing.T) {
 		"cd ~/x && echo hi > notes.txt",
 		"cd - && rm x",
 		"popd && rm x",
+		"cd docs && cd - && rm notes.txt",
 		"(cd docs && rm plans/0001-abc-impl-x.md)",
 		"{ cd docs; rm plans/0001-abc-impl-x.md; }",
 		"bash <<'EOF'\ncd docs\nrm plans/0001-abc-impl-x.md\nEOF",
@@ -416,7 +417,6 @@ func TestShellWritesAfterAnUnfollowedCdAreDenied(t *testing.T) {
 		`cd "$D" && ls`,
 		"cd src && rm -rf build",
 		"(cd src && rm -rf build)",
-		"cd docs && cd - && rm notes.txt",
 		"pushd src && popd && rm -f notes.txt",
 		"cat <<'EOF' > notes.txt\ncd docs\nEOF",
 	} {

@@ -552,17 +552,38 @@ story (`closes|fixes|resolves #NNNN-xxx`) that is not complete or archived
 is denied, as are redirects into a managed directory or to a new file under
 `docs/superpowers/specs/`, and write commands
 (`rm`, `mv`, `cp`, `tee`, `touch`, `sed -i`, `perl -i`, …) naming one,
-unless the command invokes `mind-palace` or `clued`. A relative path in a
+unless that simple command runs `mind-palace` or `clued` itself (the
+exemption covers only that simple command, never the rest of the script,
+and never a redirect). A relative path in a
 shell command is read from `cwd` and from every directory the script's own
 `cd`, `pushd` and `popd` words can reach (`cd docs && rm plans/x.md`; each
 literal target is applied to every directory known at that point, so a
-`cd` in a subshell, a `{ }` group or a heredoc a shell runs, `bash <<EOF`
-or `cat <<EOF | sh`, is followed too), and a write command run after a `cd`
-into a managed directory is denied. When a `cd` cannot be followed (a
-target that is a variable, a substitution, a glob, `~` or none; a `cd -`
-before any `cd`; a `popd` beyond the script's own `pushd`; `env -C`), a
-write command, or a redirect to a relative path, is denied, since its paths
-cannot be placed (use a literal `cd` target or absolute paths). For Codex,
+`cd` in a subshell, a `{ }` group or a heredoc whose consumer is not a known
+inert command, `bash <<EOF` or `cat <<EOF | sh`, is followed too), and a
+write command run after a `cd` into a managed directory is denied. When a
+`cd` cannot be followed (a target outside `[A-Za-z0-9_./@+,:=-]`, so a
+variable, a substitution, a glob, `~`, a blank, `<` or `>`, or none; any
+`cd -`; an option; a `popd` beyond the script's own `pushd`; `env -C`; a
+`cd` word where the parser did not read one), a write command, or a
+redirect to a relative path, is denied, since its paths cannot be placed
+(use a literal `cd` target or absolute paths). A heredoc body is data only
+when its consumer is a known inert command (`cat`, `tee`, `git`, `grep`,
+`wc`, …, not an expansion or an assignment) on a command line with no pipe
+and no shell word; any other body (a shell, an interpreter, an unknown
+program) is script.
+
+The backstop, last: when the precise rules cannot follow a shell command
+(the heredoc scan is not settled, a `cd` is not followed, a heredoc goes to
+anything but a known inert command, Claude Code's `Bash` included for an
+`apply_patch` heredoc, an interpreter runs inline code such as `python -c`
+or `perl -e`, or the text holds a parameter expansion or a substitution),
+the command is denied when its text, outside inert heredoc bodies, names a
+managed directory (the last segment of its path anywhere, case ignored:
+`plans`, `stories`, and `plans`/`specs` of `docs/superpowers`; the last two
+segments when the last is shorter than four characters) and holds anything
+that writes (the write commands above, a `>`, `apply_patch`, an
+interpreter). A command that never names a managed directory, or that the
+precise rules follow, is judged by them alone. For Codex,
 the file operations of an `apply_patch` (the tool, the argv form or an
 `apply_patch <<DELIM` heredoc of a shell command, where `apply_patch` must
 be the command word of its simple command, followed by nothing but
@@ -572,17 +593,21 @@ reads them (the delimiter is the whole word after quote removal, `<<E"F"`
 ends at `EF`; the terminator is a line that is exactly the delimiter, after
 leading tabs for `<<-` and with backslash-newlines joined in an unquoted
 body; a `<<` that is quoted, escaped, commented out, arithmetic, `$[ ]`
-included, is none), and a quoted patch body is checked through its
+included, is none), and a patch body bash hands over as written (quoted,
+or holding no `$`, backquote or backslash) is checked through its
 operations, not as shell. A heredoc the scan cannot settle (a delimiter
 with `$`, a backquote or `]`, or none; a body line that is almost the
-terminator; a `<<` inside a subscript; a quote left open) fails closed: a
+terminator; a `<<` inside a subscript; quoting or a substitution inside
+`$[ ]`; a quote left open) fails closed: a
 patch with a relative path is denied, and so is any script that mentions
 `apply_patch`, as are a patch that cannot be parsed, an unquoted patch body
 holding `$`, a backquote or a backslash (bash expands it first), an
 `apply_patch` whose input the scan did not read (a pipe, a redirect, a
-substitution, `FOO=1 apply_patch`, `env apply_patch`) and an `apply_patch`
-mentioned in a heredoc that goes anywhere but a plain `cat` (a shell, an
-interpreter, a pipe).
+substitution, `FOO=1 apply_patch`, `env apply_patch`, a patch heredoc whose
+command line pipes or names a shell) and an `apply_patch` mentioned in a
+heredoc that is not inert. The command line of a heredoc is its logical
+line (backslash-newlines joined), and `>&`, `<&`, `&>` and `>|` are
+redirections, not separators.
 
 **Listener `peer-guard`** (`PreToolUse` on `Write`, `Edit`,
 `MultiEdit`, `NotebookEdit`; the refresh budget is 400 ms, 800 ms in remote

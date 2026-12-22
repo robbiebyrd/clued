@@ -3,6 +3,7 @@ package hookguard
 import (
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -182,33 +183,56 @@ func CheckWrite(c WriteCall, dirs Dirs) *Verdict {
 			// above through Files, not shell.
 			cmd = stripPatchBodies(cmd)
 		}
-		if v := checkBash(cmd, c.Cwd, dirs); v != nil {
+		if v := checkBash(cmd, c.Cwd, dirs, len(c.Files) > 0); v != nil {
 			return v
 		}
 	}
 	return ctx
 }
 
-// stripPatchBodies returns a script without the bodies of its quoted
-// apply_patch heredocs, which bash hands to apply_patch as they are; an
-// unquoted body is expanded by bash first, so it stays in the shell scan. A
-// script the heredoc scan cannot settle is returned whole.
+// stripPatchBodies returns a script without the bodies of its apply_patch
+// heredocs that bash hands over as written (patchData); a body bash expands
+// first stays in the shell scan. A script the heredoc scan cannot settle is
+// returned whole.
 func stripPatchBodies(cmd string) string {
 	scan := agenthook.ScanShell(cmd)
 	if !scan.Settled {
 		return cmd
 	}
-	return scan.Stripped(func(h agenthook.Heredoc) bool { return h.Quoted && codex.IsPatchHeredoc(h) })
+	return scan.Stripped(func(h agenthook.Heredoc) bool { return patchData(scan, h) })
 }
 
 // cdRe matches a cd, pushd or popd at command position (also right after a
-// ( or {), with the rest of its simple command; cdWordRe matches the word
+// ( or {), with the rest of its simple command; cdWordAt finds the word
 // anywhere, to find the ones the first did not read.
 var (
 	cdRe     = regexp.MustCompile(`(?:^|[;&|\n({])[ \t]*(cd|pushd|popd)\b(?:[ \t]+([^;&|\n)]*))?`)
-	cdWordRe = regexp.MustCompile(`(?:^|[^\w./-])(?:cd|pushd|popd)(?:[ \t;&|)]|$)`)
+	cdWordRe = regexp.MustCompile(`cd|pushd|popd`)
 	chdirRe  = regexp.MustCompile(`(?:^|\s)env\s+(?:\S+\s+)*?(?:-C|--chdir)\b|(?:^|\s)(?:-C|--chdir)[ =]`)
+	// cdTargetRe is what a followed target may hold.
+	cdTargetRe = regexp.MustCompile(`^[\w./@+,:=-]+$`)
 )
+
+// cdWordStarts returns where the words cd, pushd and popd start in a script,
+// wherever they stand: not inside a longer word or path, and followed by a
+// blank, ;, &, |, ), <, >, a line break or the end.
+func cdWordStarts(cmd string) []int {
+	var out []int
+	for _, loc := range cdWordRe.FindAllStringIndex(cmd, -1) {
+		if loc[0] > 0 && (isWordByte(cmd[loc[0]-1]) || strings.IndexByte("./-", cmd[loc[0]-1]) >= 0) {
+			continue
+		}
+		if loc[1] < len(cmd) && strings.IndexByte(" \t;&|)\n<>", cmd[loc[1]]) < 0 {
+			continue
+		}
+		out = append(out, loc[0])
+	}
+	return out
+}
+
+func isWordByte(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
 
 var quoteReplacer = strings.NewReplacer("'", "", `"`, "", `\`, "")
 
@@ -219,17 +243,17 @@ const maxBases = 64
 // cdBases follows the cd, pushd and popd words of a script from cwd and
 // returns every directory (cwd excepted) the script may run in. Each
 // relative target is applied to every directory known at that point, not
-// only to the last one, so a cd inside a subshell or a group, a cd - after
-// a cd, and a popd after a pushd, all of which return to a known
-// directory, need no tracking of where the shell actually is: the result
-// holds every directory the script can reach, and more. ok is false when
-// the script's directory cannot be followed: a target that is not a plain
-// literal (a variable, substitution, glob, ~, none, a quoted space), a cd -
-// before any cd and a popd beyond the script's own pushd (they return to a
-// directory from before the script), env -C, a cd word the scan did not
-// read, more than maxBases directories, or a heredoc the scanner cannot
-// settle (agenthook.ScanShell). A heredoc whose body a shell runs (bash
-// <<EOF, cat <<EOF | sh) is read as script; any other body is data.
+// only to the last one, so a cd inside a subshell or a group and a popd
+// after a pushd, which return to a known directory, need no tracking of
+// where the shell actually is: the result holds every directory the script
+// can reach, and more. ok is false when the script's directory cannot be
+// followed: a target outside cdTargetRe (a variable, substitution, glob, ~,
+// <, >, a blank) or none, an option, any cd -, a popd beyond the script's
+// own pushd, env -C, a cd word that is not where the parser read one, more
+// than maxBases directories, or a heredoc the scanner cannot settle
+// (agenthook.ScanShell). The body of a heredoc that goes to anything but a
+// known inert command (bash <<EOF, cat <<EOF | sh, an interpreter) is read
+// as script; inert and patch bodies are data.
 func cdBases(cwd, cmd string) (bases []string, ok bool) {
 	ok = true
 	start := absPath(cwd, ".")
@@ -239,40 +263,44 @@ func cdBases(cwd, cmd string) (bases []string, ok bool) {
 	}
 	// Quotes and backslashes are dropped so "cd", 'cd' and c\d are the word
 	// they run as.
-	cmd = quoteReplacer.Replace(scan.Stripped(func(h agenthook.Heredoc) bool { return !scan.FeedsShell(h) }))
-	matches := cdRe.FindAllStringSubmatch(cmd, -1)
-	if len(cdWordRe.FindAllString(cmd, -1)) != len(matches) || chdirRe.MatchString(cmd) {
+	cmd = quoteReplacer.Replace(scan.Stripped(func(h agenthook.Heredoc) bool { return scan.Inert(h) || patchData(scan, h) }))
+	matches := cdRe.FindAllStringSubmatchIndex(cmd, -1)
+	at := map[int]bool{}
+	for _, m := range matches {
+		at[m[2]] = true
+	}
+	words := cdWordStarts(cmd)
+	if len(words) != len(matches) || chdirRe.MatchString(cmd) {
 		ok = false
+	}
+	for _, w := range words {
+		if !at[w] {
+			ok = false
+		}
 	}
 	known := []string{start}
 	seen := map[string]bool{start: true}
-	moved, pushed := false, 0
+	pushed := 0
 	for _, m := range matches {
-		if m[1] == "popd" {
-			if pushed == 0 {
+		word, target := cmd[m[2]:m[3]], ""
+		if m[4] >= 0 {
+			target = strings.TrimSpace(cmd[m[4]:m[5]])
+		}
+		if word == "popd" {
+			if pushed == 0 || target != "" {
 				ok = false
 			} else {
 				pushed--
 			}
 			continue
 		}
-		target := strings.TrimSpace(m[2])
 		if target == "--" {
 			target = ""
 		} else if strings.HasPrefix(target, "-- ") {
 			target = strings.TrimSpace(target[3:])
 		}
-		if len(target) >= 2 && (target[0] == '\'' || target[0] == '"') && target[len(target)-1] == target[0] {
-			target = target[1 : len(target)-1]
-		}
-		if target == "-" && m[1] == "cd" {
-			if !moved {
-				ok = false
-			}
-			continue
-		}
-		if target == "" || strings.HasPrefix(target, "-") || strings.ContainsAny(target, "$`~*?[{}\\'\" \t") {
-			ok = false
+		if target == "" || strings.HasPrefix(target, "-") || (word == "pushd" && strings.HasPrefix(target, "+")) || !cdTargetRe.MatchString(target) {
+			ok = false // includes every cd -
 			continue
 		}
 		var next []string
@@ -293,8 +321,7 @@ func cdBases(cwd, cmd string) (bases []string, ok bool) {
 		if len(known) > maxBases {
 			return bases, false
 		}
-		moved = true
-		if m[1] == "pushd" {
+		if word == "pushd" {
 			pushed++
 		}
 	}
@@ -682,9 +709,6 @@ var shellWriteRe = regexp.MustCompile(`(?:^|[\s;&|(])(?:(?:rm|mv|cp|tee|touch|tr
 // redirectRe captures the target of a > or >> redirection.
 var redirectRe = regexp.MustCompile(`>>?\s*["']?([^\s"';&|<>]+)`)
 
-// mindPalaceRe matches an invocation of the binary that manages the documents.
-var mindPalaceRe = regexp.MustCompile(`(?:^|[\s;&|(/])(?:mind-palace|clued)(?:\s|$)`)
-
 // closesStoryRe matches a commit message that closes a story by id.
 var closesStoryRe = regexp.MustCompile(`(?i)\b(?:closes?|closed|completes?|completed|fix|fixes|fixed|resolves?|resolved)(?::\s*|\s+)#?([0-9]{4}-[a-z0-9]{3})\b`)
 
@@ -692,8 +716,14 @@ var gitCommitRe = regexp.MustCompile(`(?:^|[\s;&|(])git\s+(?:[^;&|]*?\s)?commit(
 
 // checkBash applies the shell rules. Relative paths are read from cwd and
 // from every directory the script's cd and pushd words reach (cdBases), and
-// a write run from inside a managed directory is denied.
-func checkBash(cmd, cwd string, dirs Dirs) *Verdict {
+// a write run from inside a managed directory is denied. The simple
+// commands that run mind-palace itself are exempt from the write-command
+// rules (not from the redirect rules). Last comes the backstop.
+//
+// patchesRead is true when the call's apply_patch heredocs were parsed into
+// its Files (Codex) and checked above; otherwise (Claude Code's Bash) a
+// patch heredoc is one more thing the shell rules cannot follow.
+func checkBash(cmd, cwd string, dirs Dirs, patchesRead bool) *Verdict {
 	if strings.TrimSpace(cmd) == "" {
 		return nil
 	}
@@ -704,22 +734,13 @@ func checkBash(cmd, cwd string, dirs Dirs) *Verdict {
 	}
 	reached, followed := cdBases(cwd, cmd)
 	bases := append([]string{cwd}, reached...)
-	// After a cd the guard cannot follow, a relative path cannot be placed:
-	// a write command, or a redirect to a relative path, is denied.
-	if !followed && !mindPalaceRe.MatchString(cmd) {
-		relRedirect := false
-		for _, m := range redirectRe.FindAllStringSubmatch(cmd, -1) {
-			if !filepath.IsAbs(filepath.FromSlash(m[1])) && !strings.HasPrefix(m[1], "&") {
-				relRedirect = true
-			}
-		}
-		if relRedirect || shellWriteRe.MatchString(cmd) {
-			return deny(unfollowedCdDenial(cwd, dirs))
-		}
-	}
 	// A redirection into a managed directory bypasses the service even when
 	// the command also runs mind-palace, so it is checked first.
+	relRedirect := false
 	for _, m := range redirectRe.FindAllStringSubmatch(cmd, -1) {
+		if !filepath.IsAbs(filepath.FromSlash(m[1])) && !strings.HasPrefix(m[1], "&") {
+			relRedirect = true
+		}
 		for _, base := range bases {
 			p := absPath(base, m[1])
 			if isSuperpowersPlan(p) {
@@ -734,21 +755,156 @@ func checkBash(cmd, cwd string, dirs Dirs) *Verdict {
 			}
 		}
 	}
-	if !shellWriteRe.MatchString(cmd) || mindPalaceRe.MatchString(cmd) {
-		return nil
+	rest := withoutMindPalace(cmd)
+	writes := shellWriteRe.MatchString(rest)
+	// After a cd the guard cannot follow, a relative path cannot be placed:
+	// a write command, or a redirect to a relative path, is denied.
+	if !followed && (relRedirect || writes) {
+		return deny(unfollowedCdDenial(cwd, dirs))
 	}
-	if mentionsDir(cmd, cwd, reached, SuperpowersPlansDir) {
-		return deny("Plans are stored by mind-palace, not kept under " + SuperpowersPlansDir + "/. Save a new plan with the plan_create MCP tool, or change an existing plan's content with plan_update.")
-	}
-	for _, c := range []struct {
-		k   *kind.Kind
-		dir string
-	}{{kind.Must(kind.Plan), dirs.Plans}, {kind.Must(kind.Story), dirs.Stories}} {
-		if c.dir != "" && mentionsDir(cmd, cwd, reached, c.dir) {
-			return deny(shellDenial(cwd, c.k, c.dir))
+	if writes {
+		if mentionsDir(rest, cwd, reached, SuperpowersPlansDir) {
+			return deny("Plans are stored by mind-palace, not kept under " + SuperpowersPlansDir + "/. Save a new plan with the plan_create MCP tool, or change an existing plan's content with plan_update.")
+		}
+		for _, c := range []struct {
+			k   *kind.Kind
+			dir string
+		}{{kind.Must(kind.Plan), dirs.Plans}, {kind.Must(kind.Story), dirs.Stories}} {
+			if c.dir != "" && mentionsDir(rest, cwd, reached, c.dir) {
+				return deny(shellDenial(cwd, c.k, c.dir))
+			}
 		}
 	}
-	return nil
+	return backstop(cmd, followed, patchesRead, dirs)
+}
+
+// backstopWriteRe matches what can write, delete or run a writer: the shell
+// write commands, any redirection, apply_patch and the interpreters.
+var backstopWriteRe = regexp.MustCompile(`>|(?:^|[^\w./-])(?:apply_patch|applypatch|python[0-9.]*|perl|node|ruby|php|deno|bun)(?:[^\w.-]|$)`)
+
+// expansionRe matches a parameter expansion or a command substitution;
+// inlineCodeRe an interpreter given its program on the command line or on
+// stdin (python -c, perl -e, node -e, python3 -).
+var (
+	expansionRe  = regexp.MustCompile("\\$[\\w{(@*#?!$-]|`")
+	inlineCodeRe = regexp.MustCompile(`(?:^|[^\w./-])(?:python[0-9.]*|perl|node|ruby|php|deno|bun)\s+(?:\S+\s+)*?-(?:[a-zA-Z]*[ceE]\b|\s|$)`)
+)
+
+// backstop is the write guard's last rule for a shell command the precise
+// rules above could not follow: the heredoc scan is not settled, a cd is
+// not followed, a heredoc goes to anything but a known inert command (a
+// shell, an interpreter, a pipe; a patch heredoc only when its operations
+// were not read, patchesRead false), an interpreter runs inline code
+// (python -c, perl -e), or a word is a parameter expansion or a
+// substitution (d=plans; rm docs/$d/x). Such a command is denied when, outside the
+// bodies of inert heredocs, it names a managed directory (the last segment
+// of its path, case ignored, anywhere in the text: plans, stories,
+// superpowers/plans, superpowers/specs; the last two segments when the
+// last is shorter than four characters) and holds anything that writes
+// (backstopWriteRe). A command that names no managed directory, or whose
+// every move is followed, keeps the precise rules.
+func backstop(cmd string, followed, patchesRead bool, dirs Dirs) *Verdict {
+	scan := agenthook.ScanShell(cmd)
+	unsure := !scan.Settled || !followed
+	data := func(h agenthook.Heredoc) bool { return scan.Inert(h) || (patchesRead && patchData(scan, h)) }
+	for _, h := range scan.Heredocs {
+		if !data(h) {
+			unsure = true
+		}
+	}
+	text := scan.Stripped(data)
+	if !unsure && !expansionRe.MatchString(text) && !inlineCodeRe.MatchString(text) {
+		return nil
+	}
+	lower := strings.ToLower(text)
+	named := ""
+	for _, d := range []string{dirs.Plans, dirs.Stories, SuperpowersPlansDir, SuperpowersSpecsDir} {
+		if t := dirTail(d); t != "" && strings.Contains(lower, strings.ToLower(t)) {
+			named = t
+			break
+		}
+	}
+	if named == "" || !(shellWriteRe.MatchString(text) || backstopWriteRe.MatchString(text)) {
+		return nil
+	}
+	return deny(fmt.Sprintf("This command names %s and can write, but the guard cannot follow it (a heredoc it cannot read or that goes to a shell or interpreter, a cd it cannot follow, or a variable or substitution in it), so it cannot be shown to stay clear of the plans and stories mind-palace manages. Write it with literal paths and a literal cd, or change plans and stories through the plan_* and story_* tools.", named))
+}
+
+// dirTail is the part of a managed directory the backstop looks for: its
+// last segment, or its last two when the last is shorter than four
+// characters.
+func dirTail(dir string) string {
+	parts := strings.Split(strings.Trim(filepath.ToSlash(dir), "/"), "/")
+	if len(parts) == 0 || parts[len(parts)-1] == "" {
+		return ""
+	}
+	tail := parts[len(parts)-1]
+	if len(tail) < 4 && len(parts) > 1 {
+		tail = parts[len(parts)-2] + "/" + tail
+	}
+	return tail
+}
+
+// patchData reports whether a heredoc is an apply_patch input bash hands
+// over as written: a patch heredoc (codex.IsPatchHeredoc) that is quoted,
+// or whose body holds no $, ` or \ to expand. Its operations are checked
+// through the call's Files.
+func patchData(scan agenthook.ShellScan, h agenthook.Heredoc) bool {
+	if !codex.IsPatchHeredoc(scan, h) {
+		return false
+	}
+	return h.Quoted || !strings.ContainsAny(strings.Join(scan.Body(h), "\n"), "$`\\")
+}
+
+// withoutMindPalace returns a script without its simple commands that run
+// mind-palace (or clued) itself, so their arguments do not count as shell
+// writes; every other simple command stays.
+func withoutMindPalace(cmd string) string {
+	var keep []string
+	for _, sc := range splitSimpleCommands(cmd) {
+		words := strings.Fields(sc)
+		for len(words) > 0 && (reservedShellWords[words[0]] || assignmentRe.MatchString(words[0])) {
+			words = words[1:]
+		}
+		if w := path.Base(quoteReplacer.Replace(agenthook.CommandWord(words))); w == "mind-palace" || w == "clued" {
+			continue
+		}
+		keep = append(keep, sc)
+	}
+	return strings.Join(keep, "\n")
+}
+
+var (
+	reservedShellWords = map[string]bool{"then": true, "do": true, "else": true, "elif": true, "!": true, "{": true, "time": true, "if": true, "while": true, "until": true}
+	assignmentRe       = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+)
+
+// splitSimpleCommands splits a script at the ;, &, |, (, ) and line breaks
+// that are not quoted and not part of a redirection (>&, <&, &>, >|).
+func splitSimpleCommands(cmd string) []string {
+	var out []string
+	start, quote := 0, byte(0)
+	for i := 0; i < len(cmd); i++ {
+		c := cmd[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			} else if c == '\\' && quote == '"' {
+				i++
+			}
+		case c == '\\':
+			i++
+		case c == '\'' || c == '"':
+			quote = c
+		case c == '&' && ((i > 0 && (cmd[i-1] == '>' || cmd[i-1] == '<')) || (i+1 < len(cmd) && cmd[i+1] == '>')):
+		case c == '|' && i > 0 && cmd[i-1] == '>':
+		case strings.IndexByte(";&|()\n", c) >= 0:
+			out = append(out, cmd[start:i])
+			start = i + 1
+		}
+	}
+	return append(out, cmd[start:])
 }
 
 // mentionsDir reports whether cmd names dir as a whole path component: dir

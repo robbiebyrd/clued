@@ -283,13 +283,13 @@ func patchWordsUnread(script string, parsed int) bool {
 	}
 	for _, h := range scan.Heredocs {
 		body := strings.Join(scan.Body(h), "\n")
-		if !patchWordRe.MatchString(body) || IsPatchHeredoc(h) {
+		if !patchWordRe.MatchString(body) || IsPatchHeredoc(scan, h) {
 			continue
 		}
 		if !h.Quoted && (strings.Contains(body, "$(") || strings.Contains(body, "`")) {
 			return true
 		}
-		if !inertHeredoc(scan, h) {
+		if !scan.Inert(h) {
 			return true
 		}
 	}
@@ -310,16 +310,6 @@ func patchWordsUnread(script string, parsed int) bool {
 		}
 	}
 	return live > parsed
-}
-
-// inertHeredoc reports whether a heredoc's body only goes to a plain cat
-// (to the terminal or a file): no pipe and no shell on its line.
-func inertHeredoc(scan agenthook.ShellScan, h agenthook.Heredoc) bool {
-	words := agenthook.SimpleCommand(h.Before)
-	if len(words) == 0 || path.Base(words[0]) != "cat" || scan.FeedsShell(h) {
-		return false
-	}
-	return h.Line < len(scan.Lines) && !strings.Contains(scan.Lines[h.Line], "|")
 }
 
 // harmlessMention reports whether the word that follows before is only an
@@ -371,7 +361,7 @@ func heredocPatches(argv []string, script string) []heredocPatch {
 	}
 	var out []heredocPatch
 	for _, h := range scan.Heredocs {
-		if !IsPatchHeredoc(h) {
+		if !IsPatchHeredoc(scan, h) {
 			if words := strings.Fields(h.Before); len(words) > 0 && strings.Contains(words[len(words)-1], "apply_patch") {
 				out = append(out, heredocPatch{"", false})
 			}
@@ -385,12 +375,16 @@ func heredocPatches(argv []string, script string) []heredocPatch {
 }
 
 // IsPatchHeredoc reports whether a heredoc is the input of apply_patch:
-// apply_patch is the command word of the simple command before its <<,
-// followed by nothing but redirections. (An applypatch heredoc is not read,
-// so its mention leaves the call incomplete.)
-func IsPatchHeredoc(h agenthook.Heredoc) bool {
+// apply_patch (quotes removed) is the command word of the simple command
+// before its <<, followed by nothing but redirections, and its command line
+// pipes nothing and names no shell. (An applypatch heredoc is not read, so
+// its mention leaves the call incomplete.)
+func IsPatchHeredoc(scan agenthook.ShellScan, h agenthook.Heredoc) bool {
 	words := agenthook.SimpleCommand(h.Before)
-	if len(words) == 0 || path.Base(words[0]) != "apply_patch" {
+	if path.Base(agenthook.CommandWord(words)) != "apply_patch" {
+		return false
+	}
+	if line := h.Before + h.After; agenthook.HasPipe(line) || agenthook.RunsShell(line) {
 		return false
 	}
 	for i := 1; i < len(words); i++ {
