@@ -2367,7 +2367,9 @@ token the same way: the response ends, and the reconnect answers 401 or
   together. `--addr` defaults to `127.0.0.1:8443` (`CLUED_SERVER_ADDR`).
 - One log line per request: principal name (or `-`), method, path, status,
   duration; never the query string, so an event ticket (`?ticket=`) is not
-  logged. The enrichment loop runs on the server.
+  logged. The enrichment loop runs on the server, and so does the
+  `agent_event` fill job (`agentstore.Filler` over the session store: one
+  pass at start, then every 10 minutes; section 9, `session migrate`).
 - Unknown routes answer 404 with the envelope (`no route for GET /x`).
 
 ### 7.9 Device login and the account routes
@@ -3558,6 +3560,7 @@ report [--day YYYY-MM-DD | --from d --to d] [--include kinds] [--format markdown
 digest [--day YYYY-MM-DD | --from d --to d] [--engine claude|none] [--model m] [--force] [--show] [--include kinds] [--project-path re] [--git-origin re] [--template-dir d]
 context <session>                         full <session>                         transcript <session> [--offset n] [--limit n]
 restore <session> [--project-path p] [--projects-dir d]                          backfill
+migrate agent-events [--requeue-skipped]
 memory-ingest …                            (retired: a hidden no-op that exits 0)
 login --server URL [--name NAME] [--ca-file PEM] [--insecure] [--wait 15m]      logout [--keep-config]      config-pull [--quiet]
 code-sync [--full] [--dry-run] [--path DIR]                                      code-sync status [--path DIR]
@@ -3621,6 +3624,20 @@ and no commit`, `another run holds the worktree's lock` and `backed off
 until a refusal expires`. Settings it cannot apply (a bad glob) are
 `warning: …` lines on stderr.
 
+`session migrate agent-events [--requeue-skipped]` runs one pass of the
+`agent_event` fill job now (`agentstore.Filler`: it pages the hook events
+without `agent_event` in `_id` order, 500 at a time, writes each projection
+with `SetHookEventFieldIfAbsent`, so several fillers never write an event
+twice). The same job runs by itself every 10 minutes (first pass at start)
+in the daemon, only when the store is not remote, and in `server run`, each
+in its own goroutine, so a first pass over a large store never delays the
+socket, `/health` or the enrichment loop. The command prints `filled N` to
+stderr every 10 000 events and answers `{"ok":true,"result":{"filled":N}}`;
+`--requeue-skipped` first calls `RequeueSkipped("hook_events", account, name)`
+for `bash-binaries`, `bash-outcome`, `tool-classifier` and `prompt-features`
+(the Codex events they skipped before they decoded through the adapters) and
+adds `"requeued":{name:count}`. In remote mode it exits 2 (`BadRequest`) with
+`the server fills its own store`; a store error is exit 1 (`StorageError`).
 `session code-sync status` reads only the state files (it asks the server
 nothing) and prints `{"enabled", "remote", "state_dir", "worktrees": [{"worktree",
 "root", "project", "ref", "head", "upstream", "ahead", "default_branch",

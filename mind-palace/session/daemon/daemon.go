@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"log/slog"
 	"net"
 	"net/http"
@@ -55,9 +57,15 @@ var ErrAddrInUse = errors.New("address already in use")
 // Options configures a Daemon. Zero intervals select the defaults (enrichment
 // every 5 s, WAL flush every 60 s, store calls bounded to 10 s); Git may be nil to skip git lookups.
 type Options struct {
-	Config           session.Config
-	Store            session.Store
-	Enrichers        []session.Enricher
+	Config    session.Config
+	Store     session.Store
+	Enrichers []session.Enricher
+	// Adapters are the agents' hook adapters. With them, and a store that is
+	// not remote (Config.Remote), Run starts the agent_event fill job
+	// (agentstore.Filler) beside the enrichment loop: its first pass runs in
+	// its own goroutine, so it never delays the socket, /health or the
+	// enrichment loop. Nil starts no fill.
+	Adapters         map[string]agenthook.Adapter
 	AccountID        string
 	Host             session.HostInfo
 	Git              backfill.GitInfo
@@ -683,6 +691,14 @@ func (d *Daemon) Run(ctx context.Context, addr string) error {
 		go func() {
 			defer loops.Done()
 			d.warmLoop(ctx)
+		}()
+	}
+	if d.opts.Adapters != nil && !d.opts.Config.Remote() {
+		loops.Add(1)
+		filler := &agentstore.Filler{Store: d.opts.Store, Adapters: d.opts.Adapters, Log: func(m string) { d.log.Info(m) }}
+		go func() {
+			defer loops.Done()
+			filler.Run(ctx)
 		}()
 	}
 	loops.Add(2)

@@ -64,6 +64,17 @@ func socketDaemon(t *testing.T) (*Daemon, Options, string) {
 	return New(opts), opts, opts.Socket
 }
 
+// socketDaemonWith is socketDaemon over the given options: the socket moves
+// to a fresh short folder (a temp dir's path can exceed the socket path limit).
+func socketDaemonWith(t *testing.T, opts Options) (*Daemon, Options, string) {
+	t.Helper()
+	opts.Events = events.NewHub(events.HubOptions{})
+	opts.EventsTokenPath = filepath.Join(filepath.Dir(opts.Config.WalPath), "..", "conf", EventsTokenFile)
+	opts.Socket = filepath.Join(socktest.Dir(t), "data", daemonsock.FileName)
+	opts.SocketFolder = filepath.Dir(opts.Socket)
+	return New(opts), opts, opts.Socket
+}
+
 func waitSocket(t *testing.T, path string) {
 	t.Helper()
 	eventually(t, "socket health", func() bool {

@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"log/slog"
 	"net"
 	"net/http"
@@ -126,6 +128,10 @@ type CluedOptions struct {
 	Config *config.Config
 	// Enrichers run on the server over Sessions; none disables the loop.
 	Enrichers []session.Enricher
+	// Adapters are the agents' hook adapters; with them Serve runs the
+	// agent_event fill job (agentstore.Filler) over Sessions beside the
+	// enrichment loop. Nil runs none.
+	Adapters map[string]agenthook.Adapter
 	// EnrichInterval is the enrichment period (DefaultEnrichInterval when zero).
 	EnrichInterval time.Duration
 	// EnrichPolicy, when set, decides per document's account whether each
@@ -762,6 +768,14 @@ func (c *Clued) Serve(ctx context.Context, l Listen, ready chan<- string) error 
 		go func() {
 			defer loop.Done()
 			enrich.LoopWithPolicy(loopCtx, c.opts.Sessions, c.opts.Enrichers, c.opts.EnrichPolicy, c.opts.EnrichInterval, c.opts.Logger)
+		}()
+	}
+	if c.opts.Adapters != nil {
+		loop.Add(1)
+		filler := &agentstore.Filler{Store: c.opts.Sessions, Adapters: c.opts.Adapters, Log: func(m string) { c.opts.Logger.Info(m) }}
+		go func() {
+			defer loop.Done()
+			filler.Run(loopCtx)
 		}()
 	}
 	stop := func() {
