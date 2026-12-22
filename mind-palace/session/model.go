@@ -177,7 +177,9 @@ const AgentEventsVersion = 1
 // main thread). Op is the neutral file operation (read, list, write, edit,
 // delete, move) and From the source path of a move. LinesAdded, LinesRemoved
 // and Span come from enrichments.edit-diff-stats-v2's entry for Path (zero
-// and empty on a tool.pre row and until that entry is written), Language and ArtifactType from
+// and empty on a tool.pre row and until that entry is written; Span is
+// Claude Code's only today, as Codex patch hunks carry no line numbers),
+// Language and ArtifactType from
 // enrichments.file-tracker-v2's.
 type FileRow struct {
 	SessionID    string    `json:"session_id"`

@@ -218,3 +218,25 @@ func TestOversizeCodexHookPreviewCarriesTheNeutralKindAndTool(t *testing.T) {
 	}
 	r.rec.validateAll(t)
 }
+
+// The preview reads the projection the document carries (agentstore.Wrap
+// is outermost, so it is there) and decodes the payload only without one.
+func TestOversizeHookPreviewReadsTheStoredProjection(t *testing.T) {
+	r := newRig(t)
+	r.upsert(t, orig)
+	r.hook(t, hookEv("PreToolUse", map[string]any{
+		"tool_name": "Write", "tool_use_id": "toolu_p",
+		"tool_input":  map[string]any{"content": strings.Repeat("x", 20<<10)},
+		"agent_event": map[string]any{"v": 1, "agent": "claude-code", "kind": "tool.post", "tool": map[string]any{"name": "Projected", "kind": "file"}},
+	}))
+	got := r.rec.all()
+	if len(got) != 1 || got[0].Payload != events.TierPreview {
+		t.Fatalf("got %v", r.rec.types())
+	}
+	ae, _ := data(t, got[0])["agent_event"].(map[string]any)
+	aeTool, _ := ae["tool"].(map[string]any)
+	if ae["kind"] != "tool.post" || aeTool["name"] != "Projected" {
+		t.Errorf("agent_event preview = %v, want the stored projection's kind and tool", ae)
+	}
+	r.rec.validateAll(t)
+}

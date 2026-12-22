@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/robbiebyrd/clued/mind-palace/agenthook"
-	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"log/slog"
 	"net"
 	"net/http"
@@ -17,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"github.com/robbiebyrd/clued/mind-palace/code"
 	"github.com/robbiebyrd/clued/mind-palace/code/codeevents"
 	"github.com/robbiebyrd/clued/mind-palace/config"

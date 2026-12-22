@@ -121,10 +121,20 @@ func (s *store) newHookEvent(ev session.Doc) *hookEvent {
 	return h
 }
 
-// agentEventPreview is the neutral kind and tool name of a hook event, as
-// the adapter of its agent decodes them (the stored agent_event's kind and
-// tool.name); nil for a record no adapter decodes.
+// agentEventPreview is the neutral kind and tool name of a hook event: the
+// agent_event the document carries (agentstore.Wrap, outermost, has set
+// it), else what the adapter of its agent decodes; nil for a record with
+// neither.
 func agentEventPreview(ev session.Doc) map[string]any {
+	if ae := ev.Map("agent_event"); ae != nil {
+		if kind, ok := ae.String("kind"); ok && kind != "" {
+			out := map[string]any{"kind": capRunes(kind, maxNameRunes)}
+			if name, _ := ae.Map("tool").String("name"); name != "" {
+				out["tool"] = map[string]any{"name": capRunes(name, maxNameRunes)}
+			}
+			return out
+		}
+	}
 	decoded, err := agentstore.Decode(ev)
 	if err != nil {
 		return nil
