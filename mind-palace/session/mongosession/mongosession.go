@@ -107,6 +107,10 @@ func key(fields ...any) bson.D {
 	return d
 }
 
+// oldFileTrackerIndex is the generated name of the index on the removed
+// file-tracker enricher's file_path.
+const oldFileTrackerIndex = "account_id_1_enrichments.file-tracker.file_path_1"
+
 var indexes = []index{
 	{sessions, key("session_id", 1), true},
 	{sessions, key("git_origin", 1), false},
@@ -123,7 +127,6 @@ var indexes = []index{
 	{subagentLines, key("account_id", 1, "session_id", 1, "subagent_id", 1, "seq", 1), false},
 	{blobs, key("session_id", 1, "blob_type", 1, "name", 1), true},
 	{blobs, key("account_id", 1, "session_id", 1, "blob_type", 1), false},
-	{hookEvents, key("account_id", 1, "enrichments.file-tracker.file_path", 1), false},
 	{hookEvents, key("account_id", 1, "memory.project", 1, "memory.kind", 1, "created_at", 1), false},
 	{hookEvents, key("account_id", 1, "memory.id", 1), false},
 	{transcriptLines, key("account_id", 1, "enrichments.error-flag.is_error", 1, "created_at", -1), false},
@@ -191,6 +194,9 @@ func (s *Store) Connect(ctx context.Context) error {
 		}
 		s.client, s.db = client, client.Database(s.dbName)
 	}
+
+	// The index of the removed file-tracker enricher; absent: nothing to drop.
+	_ = s.db.Collection(hookEvents).Indexes().DropOne(ctx, oldFileTrackerIndex)
 
 	for _, ix := range indexes {
 		model := mongo.IndexModel{Keys: ix.keys}
@@ -1139,7 +1145,10 @@ func (s *Store) FileEvents(ctx context.Context, q session.FileQuery) ([]session.
 	})
 	pipeline := bson.A{
 		key("$match", first),
+		// The paths of the event's files, to keep each path's first op only.
+		key("$addFields", key("file_paths", key("$map", key("input", "$agent_event.tool.files", "as", "f", "in", "$$f.path")))),
 		key("$unwind", key("path", "$agent_event.tool.files", "includeArrayIndex", "file_index")),
+		key("$match", key("$expr", key("$eq", bson.A{"$file_index", key("$indexOfArray", bson.A{"$file_paths", "$agent_event.tool.files.path"})}))),
 		key("$match", own),
 		key("$sort", key("created_at", -1, "_id", 1, "file_index", 1)),
 	}

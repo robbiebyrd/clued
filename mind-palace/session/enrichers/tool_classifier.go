@@ -3,6 +3,7 @@ package enrichers
 import (
 	"context"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 )
 
@@ -11,18 +12,14 @@ type toolClassResult struct {
 	IsReadOnly bool   `json:"is_read_only" bson:"is_read_only"`
 }
 
-var toolClasses = map[string]toolClassResult{
-	"Read":      {"file_read", true},
-	"Write":     {"file_write", false},
-	"Edit":      {"file_edit", false},
-	"Bash":      {"shell_exec", false},
-	"WebFetch":  {"web_fetch", true},
-	"WebSearch": {"web_fetch", true},
-	"Grep":      {"code_search", true},
-	"Glob":      {"code_search", true},
-	"LS":        {"code_search", true},
-	"Agent":     {"agent_dispatch", false},
-	"Task":      {"agent_dispatch", false},
+var toolClasses = map[agenthook.ToolKind]toolClassResult{
+	agenthook.ToolFileRead:  {"file_read", true},
+	agenthook.ToolFileWrite: {"file_write", false},
+	agenthook.ToolFileEdit:  {"file_edit", false},
+	agenthook.ToolShell:     {"shell_exec", false},
+	agenthook.ToolFetch:     {"web_fetch", true},
+	agenthook.ToolSearch:    {"code_search", true},
+	agenthook.ToolTask:      {"agent_dispatch", false},
 }
 
 // ToolClassifier sorts each tool call into a category and read-only flag.
@@ -31,13 +28,14 @@ var ToolClassifier = session.Enricher{
 	Collection: "hook_events",
 	Enabled:    true,
 	Matches: func(doc session.Doc) bool {
-		event, _ := doc.String("hook_event_name")
-		return event == "PreToolUse"
+		ev, ok := decodeHook(doc)
+		return ok && ev.Kind == agenthook.KindToolPre
 	},
 	Enrich: func(_ context.Context, doc session.Doc, _ session.Lookup) (any, error) {
-		tool, _ := doc.String("tool_name")
-		if class, known := toolClasses[tool]; known {
-			return class, nil
+		if ev, ok := decodeHook(doc); ok && ev.Tool != nil {
+			if class, known := toolClasses[ev.Tool.Kind]; known {
+				return class, nil
+			}
 		}
 		return toolClassResult{Category: "other"}, nil
 	},
