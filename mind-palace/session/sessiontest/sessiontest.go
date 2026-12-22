@@ -77,7 +77,8 @@ func run(t *testing.T, open func(*testing.T) session.Store, only []string) {
 		{"blobs of one type are that type's only, ordered by name and account scoped", blobsOfType},
 		{"bash events filter by regex, session and account, newest first", bashEvents},
 		{"bash events reject an invalid regex", bashEventsInvalidRegex},
-		{"file events select tracked and measured file events by path, newest first", fileEvents},
+		{"file events select file events by path, measured or not, newest first", fileEvents},
+		{"a Codex apply_patch stored metadata-only gives one file row per file with zero lines", fileEventsCodexPatchMetadataOnly},
 		{"error lines select flagged lines by type and session, newest first", errorLines},
 		{"search transcripts ranks lines by their indexed words, scoped to the account", searchTranscripts},
 		{"usage totals count each message once, by session, model or day", usageTotals},
@@ -1792,9 +1793,9 @@ func fileEvents(t *testing.T, s session.Store) {
 		// A move keeps its source.
 		event("s2", "acc", t0.Add(5*time.Minute), files(agentEvent("codex", "tool.post", "apply_patch", "file", "call-mv", nil), map[string]any{"path": "new.go", "op": "move", "from": "old.go"}),
 			session.Doc{"edit-diff-stats-v2": stats(stat("new.go", "move", 0, 0, ""))}),
-		// Not file rows: an unmeasured post Write, a pre Write, a post Read, an entry measured for another path,
-		// a post with an empty files list, a post without any files, another account's read.
+		// An unmeasured post Write is a row with zero lines and no span, as is an edit measured for another path only.
 		event("s1", "acc", t0.Add(6*time.Minute), files(agentEvent("claude-code", "tool.post", "Write", "file", "tu-w", nil), fileOp("/repo/unmeasured.go", "write")), nil),
+		// Not file rows: a pre Write, a post Read, a post with an empty files list, a post without any files, another account's read.
 		event("s1", "acc", t0.Add(7*time.Minute), files(agentEvent("claude-code", "tool.pre", "Write", "file", "tu-w2", nil), fileOp("/repo/prewrite.go", "write")),
 			session.Doc{"edit-diff-stats-v2": stats(stat("/repo/prewrite.go", "write", 1, 0, "L1"))}),
 		event("s1", "acc", t0.Add(8*time.Minute), files(agentEvent("claude-code", "tool.post", "Read", "file", "tu-pr", nil), fileOp("/repo/postread.go", "read")), nil),
@@ -1816,6 +1817,8 @@ func fileEvents(t *testing.T, s session.Store) {
 		return out
 	}
 	eq(t, "every file row, newest first", paths(session.FileQuery{AccountID: "acc", Limit: 20}), []string{
+		"tool.post:Edit:edit:/repo/other.go",
+		"tool.post:Write:write:/repo/unmeasured.go",
 		"tool.post:apply_patch:move:new.go",
 		"tool.pre:Read:list:/repo/README.md",
 		"tool.post:apply_patch:edit:a.go", "tool.post:apply_patch:write:b.go", "tool.post:apply_patch:delete:c.go",
@@ -1827,7 +1830,7 @@ func fileEvents(t *testing.T, s session.Store) {
 	eq(t, "only b.go", paths(session.FileQuery{AccountID: "acc", PathRe: "^b\\.", Limit: 10}), []string{"tool.post:apply_patch:write:b.go"})
 	eq(t, "session scoping", paths(session.FileQuery{AccountID: "acc", SessionIDs: []string{"s2"}, Limit: 10}),
 		[]string{"tool.post:apply_patch:move:new.go", "tool.pre:Read:list:/repo/README.md"})
-	eq(t, "limit cuts inside an event's files", paths(session.FileQuery{AccountID: "acc", Limit: 3}),
+	eq(t, "limit cuts inside an event's files", paths(session.FileQuery{AccountID: "acc", SessionIDs: []string{"s2", "s3"}, Limit: 3}),
 		[]string{"tool.post:apply_patch:move:new.go", "tool.pre:Read:list:/repo/README.md", "tool.post:apply_patch:edit:a.go"})
 	eq(t, "the other account's own rows", len(ok(s.FileEvents(ctx, session.FileQuery{AccountID: "other", Limit: 10}))), 1)
 
@@ -1846,6 +1849,11 @@ func fileEvents(t *testing.T, s session.Store) {
 	})
 	sub := ok(s.FileEvents(ctx, session.FileQuery{AccountID: "acc", PathRe: "README", Limit: 10}))
 	eq(t, "a subagent's row", sub, []session.FileRow{{SessionID: "s2", AgentID: "ag-1", AgentType: "general-purpose", Agent: "claude-code", Kind: "tool.pre", Tool: "Read", CallID: "tu-sub", Path: "/repo/README.md", Op: "list", CreatedAt: t0.Add(4 * time.Minute)}})
+	unmeasured := ok(s.FileEvents(ctx, session.FileQuery{AccountID: "acc", PathRe: "unmeasured|other", Limit: 10}))
+	eq(t, "an unmeasured post gives one row with zero lines and no span", unmeasured, []session.FileRow{
+		{SessionID: "s1", Agent: "claude-code", Kind: "tool.post", Tool: "Edit", CallID: "tu-o", Path: "/repo/other.go", Op: "edit", CreatedAt: t0.Add(9 * time.Minute)},
+		{SessionID: "s1", Agent: "claude-code", Kind: "tool.post", Tool: "Write", CallID: "tu-w", Path: "/repo/unmeasured.go", Op: "write", CreatedAt: t0.Add(6 * time.Minute)},
+	})
 	mv := ok(s.FileEvents(ctx, session.FileQuery{AccountID: "acc", PathRe: "^new", Limit: 10}))
 	eq(t, "a move keeps its source", mv[0].From, "old.go")
 	multiEdit(t, s)

@@ -95,9 +95,10 @@ func (d MemoryDelete) Empty() bool { return len(d.IDs) == 0 && len(d.Hashes) == 
 
 // FileQuery selects file touches, newest first: one FileRow per file of a
 // hook event's agent_event.tool.files, for the tool.pre events that read or
-// list it and the tool.post events that wrote, edited, deleted or moved it
-// and were measured (enrichments.edit-diff-stats-v2 has an entry for the
-// path). PathRe is a case-insensitive regex over the path; empty matches
+// list it and the tool.post events that wrote, edited, deleted or moved it,
+// whether or not they were measured (a row's lines and span come from the
+// path's entry in enrichments.edit-diff-stats-v2 and are zero and empty
+// until it has one). PathRe is a case-insensitive regex over the path; empty matches
 // every file. Empty SessionIDs means no session filter.
 type FileQuery struct {
 	AccountID  string   `json:"-"`
@@ -497,7 +498,8 @@ type Store interface {
 	// FileEvents returns one FileRow per matching file of each event
 	// FileQuery selects (a Codex patch touching three files gives three
 	// rows, each with its own lines), newest first (ties in insertion and
-	// file order). A tool.pre read or list row has zero lines and no span.
+	// file order). A tool.pre read or list row has zero lines and no span,
+	// and so has a tool.post row edit-diff-stats-v2 has not measured.
 	FileEvents(ctx context.Context, q FileQuery) ([]FileRow, error)
 	// ErrorLines projects session_id, seq, line, enrichments.error-flag and
 	// created_at of the lines ErrorQuery selects.

@@ -928,7 +928,8 @@ func TestHookEventFillOperationsAreUnsupported(t *testing.T) {
 // FileRow and CommandRow cross the wire and back unchanged.
 func TestRemoteFileEventsTypedRows(t *testing.T) {
 	sessiontest.RunOnly(t, func(t *testing.T) session.Store { return newHarness(t, false) },
-		"file events select tracked and measured file events by path, newest first",
+		"file events select file events by path, measured or not, newest first",
+		"a Codex apply_patch stored metadata-only gives one file row per file with zero lines",
 		"bash events filter by regex, session and account, newest first",
 		"hook event ids by tool use are scoped to the session")
 }

@@ -2,6 +2,9 @@ package sessiontest
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -10,6 +13,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/claudecode"
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/enrichers"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 )
 
@@ -85,6 +89,45 @@ func agentEventCodexPatchMetadataOnly(t *testing.T, s session.Store) {
 	if pathOf(ev, "tool_input") != nil {
 		t.Errorf("tool_input stored in metadata-only capture: %v", ev["tool_input"])
 	}
+}
+
+// fileEventsCodexPatchMetadataOnly stores the recorded Codex apply_patch
+// PostToolUse in metadata-only capture (tool_input removed, the projection's
+// files kept), runs the v2 file enrichers over the stored document as the
+// loop does (neither can measure it, so both skip it) and expects one row
+// per patched file with zero lines and no span: an edit is listed whether or
+// not edit-diff-stats-v2 measured it.
+func fileEventsCodexPatchMetadataOnly(t *testing.T, s session.Store) {
+	const sid = "ae-md"
+	seedAgentSession(t, s, sid)
+	_, self, _, _ := runtime.Caller(0)
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(self), "..", "..", "agenthook", "codex", "testdata", "payloads", "rec_apply_patch_post.json"))
+	must(t, err)
+	var payload session.Doc
+	must(t, json.Unmarshal(raw, &payload))
+	payload["session_id"], payload["account_id"], payload["clued_agent"], payload["created_at"] = sid, "acc", "codex", t0
+	off := false
+	st, err := redact.FromConfig(s, session.Config{CaptureContent: &off})
+	must(t, err)
+	must(t, agentstore.Wrap(st, agentAdapters()).InsertHookEvent(ctx, payload))
+
+	for _, e := range []session.Enricher{enrichers.EditDiffStatsV2, enrichers.FileTrackerV2} {
+		for _, d := range ok(s.Unenriched(ctx, "hook_events", e.Name, 0)) {
+			if !e.Matches(d) {
+				must(t, s.SetEnrichmentSkipped(ctx, "hook_events", d["_id"], e.Name))
+				continue
+			}
+			result, err := e.Enrich(ctx, d, nil)
+			must(t, err)
+			must(t, s.SetEnrichment(ctx, "hook_events", d["_id"], e.Name, result))
+		}
+	}
+	row := func(path, op, from string) session.FileRow {
+		return session.FileRow{SessionID: sid, Agent: "codex", Kind: "tool.post", Tool: "apply_patch",
+			CallID: "exec-73d5922f-e634-4f0f-8d1c-eb647f38027b", Path: path, Op: op, From: from, CreatedAt: t0}
+	}
+	eq(t, "one row per patched file, zero lines, no span", ok(s.FileEvents(ctx, session.FileQuery{AccountID: "acc", SessionIDs: []string{sid}, Limit: 10})),
+		[]session.FileRow{row("calc.py", "edit", ""), row("hello.txt", "write", ""), row("notes.txt", "delete", ""), row("docs/README.md", "move", "README.md")})
 }
 
 func agentEventMetadataOnlyDropsCommand(t *testing.T, s session.Store) {

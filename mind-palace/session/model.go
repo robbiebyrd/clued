@@ -170,14 +170,14 @@ type Capabilities struct {
 const AgentEventsVersion = 1
 
 // FileRow is one file touch of a hook event, read from its agent_event and
-// its v2 enrichments: a tool.pre read or list, or a measured tool.post
-// write, edit, delete or move. Agent is agent_event.agent, Kind its kind
+// its v2 enrichments: a tool.pre read or list, or a tool.post write, edit,
+// delete or move, measured or not. Agent is agent_event.agent, Kind its kind
 // ("tool.pre" or "tool.post"), Tool the tool's name, CallID the tool call's
 // id and AgentID and AgentType the subagent that made the call (empty on the
 // main thread). Op is the neutral file operation (read, list, write, edit,
 // delete, move) and From the source path of a move. LinesAdded, LinesRemoved
 // and Span come from enrichments.edit-diff-stats-v2's entry for Path (zero
-// and empty on a tool.pre row), Language and ArtifactType from
+// and empty on a tool.pre row and until that entry is written), Language and ArtifactType from
 // enrichments.file-tracker-v2's.
 type FileRow struct {
 	SessionID    string    `json:"session_id"`

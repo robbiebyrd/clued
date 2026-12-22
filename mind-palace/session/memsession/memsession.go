@@ -989,8 +989,8 @@ func (s *Store) BashEvents(_ context.Context, q session.CommandQuery) ([]session
 	return out, nil
 }
 
-// fileOps are the operations a measured tool.post row can have; a tool.pre
-// row has read or list.
+// fileOps are the operations a tool.post row can have; a tool.pre row has
+// read or list.
 var (
 	preFileOps  = map[string]bool{"read": true, "list": true}
 	postFileOps = map[string]bool{"write": true, "edit": true, "delete": true, "move": true}
@@ -1052,11 +1052,11 @@ func (s *Store) FileEvents(_ context.Context, q session.FileQuery) ([]session.Fi
 			switch {
 			case kind == "tool.pre" && preFileOps[op]:
 			case kind == "tool.post" && postFileOps[op]:
-				stats := enrichedFile(d, "edit-diff-stats-v2", path)
-				if stats == nil {
-					continue
+				// A change is a row whether or not edit-diff-stats-v2 has
+				// measured it yet; unmeasured, it has no lines and no span.
+				if stats := enrichedFile(d, "edit-diff-stats-v2", path); stats != nil {
+					row.LinesAdded, row.LinesRemoved, row.Span = stats.Int("lines_added"), stats.Int("lines_removed"), strOf(stats, "span")
 				}
-				row.LinesAdded, row.LinesRemoved, row.Span = stats.Int("lines_added"), stats.Int("lines_removed"), strOf(stats, "span")
 			default:
 				continue
 			}

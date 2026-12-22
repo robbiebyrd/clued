@@ -1137,11 +1137,11 @@ func (s *Store) FileEvents(ctx context.Context, q session.FileQuery) ([]session.
 	if len(q.SessionIDs) > 0 {
 		first = append(first, bson.E{Key: "session_id", Value: key("$in", q.SessionIDs)})
 	}
-	measured := key("$in", bson.A{"$agent_event.tool.files.path",
-		key("$ifNull", bson.A{"$enrichments.edit-diff-stats-v2.files.file_path", bson.A{}})})
+	// A change is a row whether or not edit-diff-stats-v2 has measured it
+	// yet; unmeasured, its stats entry is missing and it has no lines.
 	own := key("agent_event.tool.files.path", path, "$or", bson.A{
 		key("agent_event.kind", "tool.pre", "agent_event.tool.files.op", key("$in", bson.A{"read", "list"})),
-		key("agent_event.kind", "tool.post", "agent_event.tool.files.op", key("$in", bson.A{"write", "edit", "delete", "move"}), "$expr", measured),
+		key("agent_event.kind", "tool.post", "agent_event.tool.files.op", key("$in", bson.A{"write", "edit", "delete", "move"})),
 	})
 	pipeline := bson.A{
 		key("$match", first),
