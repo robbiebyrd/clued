@@ -109,7 +109,7 @@ The other events (`PostToolUse`, `PostToolUseFailure`, `PostToolBatch`,
 `WorktreeRemove`, `InstructionsLoaded`, `CwdChanged`, `FileChanged`) relay
 only. The `hook run` entries set a timeout (listener deadlines plus 20 s); the others use Claude Code's default.
 
-`hooks/register-hooks [--settings | --plugin] [--codex] [--quiet]` needs `jq` and
+`hooks/register-hooks [--settings | --plugin] [--codex] [--quiet]` (`--codex` needs no `jq`) needs `jq` and
 edits `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json`, leaving non-clued
 entries alone:
 
@@ -428,11 +428,15 @@ envelope of section 1.1; any other `--agent` is a `bad_request` (exit 2).
   group of one handler after the user's own groups:
   `{"hooks":[{"type":"command","command":"<quoted launcher> hook run --agent codex","timeout":10}]}`
   (no matcher; `timeout` 1 on `SessionEnd` and `Interrupt`, whose Codex default
-  is 1 s; `SessionStart` also carries `"additionalContextLimit": 10000`). The
+  is 1 s; `SessionStart` also carries `"additionalContextLimit": 2500`, Codex's token unit, about the 10000 characters the reply is cut to; the hash covers it). The
   launcher is `<config dir>/bin/clued-hook`, quoted by `register.Quote`, and the
   plugin root is not in the command, so a plugin update changes no command. A
-  group clued wrote before is replaced where it stands (Codex's trust keys
-  hold the group index); one the user edited is left alone. The file is
+  group clued wrote before is found by its command (wherever it stands now) and
+  replaced in place; a group with clued's exact command but no record is
+  adopted, never duplicated; one the user edited (command, timeout or any
+  field) is left alone and reported `modified`. A record that names another
+  hooks file is refused (`hook uninstall` first). The record is written before
+  `hooks.json`. The file is
   written through a temp file and a rename in its directory (mode kept, a
   symlink written through); the record (0600) lists per entry `event`,
   `group`, `handler`, `hash` (Codex's definition hash), `key` (the

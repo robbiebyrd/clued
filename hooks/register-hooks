@@ -68,11 +68,6 @@ for arg in "$@"; do
 done
 say() { (( QUIET )) || echo "$@"; }
 
-if ! command -v jq &>/dev/null; then
-  (( QUIET )) || echo "clued register-hooks: jq not found, skipping hook registration" >&2
-  exit 0
-fi
-
 # The launcher: 5 lines that run a hook of the plugin root plugin-root names
 # (hooks/<name> for the bash hooks, scripts/clued for everything else).
 mkdir -p "${DATA_DIR}/bin"
@@ -85,6 +80,22 @@ export CLAUDE_PLUGIN_DATA="$data" CLAUDE_PLUGIN_ROOT="$root"
 case "${1:-}" in event-relay|session-start|check-setup) n="$1"; shift; exec "${root}/hooks/${n}" "$@" ;; *) exec "${root}/scripts/clued" "$@" ;; esac
 LAUNCHER
 chmod 755 "${LAUNCHER}.tmp.$$" && mv "${LAUNCHER}.tmp.$$" "$LAUNCHER"
+
+# Codex has no plugin hooks of its own to load: the entries go into its
+# hooks.json, running the launcher, so a moved plugin root changes no command.
+if (( CODEX )); then
+  if out=$("${PLUGIN_ROOT}/scripts/clued" hook install --agent codex --launcher "$LAUNCHER" --record-file "${DATA_DIR}/codex-hooks.json" 2>&1); then
+    say "clued: registered the Codex hooks in $(sed -n 's/.*"hooksFile": "\([^"]*\)".*/\1/p' <<<"$out")"
+  else
+    (( QUIET )) || echo "clued register-hooks: could not install the Codex hooks: $out" >&2
+  fi
+fi
+
+if ! command -v jq &>/dev/null; then
+  (( QUIET )) || echo "clued register-hooks: jq not found, skipping hook registration" >&2
+  exit 0
+fi
+
 
 if [[ ! -f "$SETTINGS" ]]; then
   mkdir -p "$(dirname "$SETTINGS")"
@@ -164,12 +175,3 @@ OTLP_ARGS=(--keep)
 (( QUIET )) && OTLP_ARGS+=(--quiet)
 "${PLUGIN_ROOT}/hooks/otlp-settings" "${OTLP_ARGS[@]}" || true
 
-# Codex has no plugin hooks of its own to load: the entries go into its
-# hooks.json, running the launcher, so a moved plugin root changes no command.
-if (( CODEX )); then
-  if out=$("${PLUGIN_ROOT}/scripts/clued" hook install --agent codex --launcher "$LAUNCHER" --record-file "${DATA_DIR}/codex-hooks.json" 2>&1); then
-    say "clued: registered the Codex hooks in $(jq -r '.result.hooksFile // empty' <<<"$out" 2>/dev/null)"
-  else
-    (( QUIET )) || echo "clued register-hooks: could not install the Codex hooks: $out" >&2
-  fi
-fi

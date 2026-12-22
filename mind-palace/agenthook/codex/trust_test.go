@@ -47,3 +47,19 @@ func TestDefinitionHashMatcherAndDefaultsPerEvent(t *testing.T) {
 		t.Errorf("SessionStart: %s", got)
 	}
 }
+
+func TestDefinitionHashCoversContextLimit(t *testing.T) {
+	plain := codex.DefinitionHash("SessionStart", "", "c", 10)
+	if got := codex.DefinitionHashLimit("SessionStart", "", "c", 10, 0); got != plain {
+		t.Errorf("limit 0 = %s, want the plain hash", got)
+	}
+	a, b := codex.DefinitionHashLimit("SessionStart", "", "c", 10, 2500), codex.DefinitionHashLimit("SessionStart", "", "c", 10, 2501)
+	if a == plain || a == b {
+		t.Errorf("the limit does not change the hash: %s %s %s", plain, a, b)
+	}
+	// The normalized handler of the recorded findings, with the limit.
+	sum := sha256.Sum256([]byte(`{"event_name":"session_start","hooks":[{"additionalContextLimit":2500,"async":false,"command":"c","timeout":10,"type":"command"}]}`))
+	if want := "sha256:" + hex.EncodeToString(sum[:]); a != want {
+		t.Errorf("hash = %s, want %s", a, want)
+	}
+}

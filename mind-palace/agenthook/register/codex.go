@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -144,10 +145,16 @@ type codexGroup struct {
 	Hooks []codexHandler `json:"hooks"`
 }
 
+// codexHash is Codex's hash of the entry codexGroupFor writes.
+func codexHash(event, command string) string {
+	h := codexGroupFor(event, command).Hooks[0]
+	return codex.DefinitionHashLimit(event, "", command, h.Timeout, h.AdditionalContextLimit)
+}
+
 func codexGroupFor(event, command string) codexGroup {
 	h := codexHandler{Type: "command", Command: command, Timeout: codexTimeout(event)}
 	if event == "SessionStart" {
-		h.AdditionalContextLimit = codex.ContextLimit
+		h.AdditionalContextLimit = codex.HookContextLimitTokens
 	}
 	return codexGroup{Hooks: []codexHandler{h}}
 }
@@ -266,6 +273,9 @@ func CodexInstall(reg *agenthook.Registry, opts CodexOptions) error {
 	if err != nil {
 		return err
 	}
+	if rec.HooksFile != "" && rec.HooksFile != o.HooksFile && len(rec.Entries) > 0 {
+		return fmt.Errorf("codex hooks: %s records entries written to %s; run `hook uninstall --agent codex` first", o.RecordFile, rec.HooksFile)
+	}
 	doc, err := loadHooks(o.HooksFile)
 	if err != nil {
 		return err
@@ -283,20 +293,23 @@ func CodexInstall(reg *agenthook.Registry, opts CodexOptions) error {
 	}
 	for _, ev := range events {
 		groups := doc.hooks[ev]
-		idx := -1
-		if r, ok := findRecord(rec, ev); ok && r.Group < len(groups) {
-			if cmds := groupCommands(groups[r.Group]); len(cmds) == 1 && cmds[0] == r.Command {
-				idx = r.Group
-			} else {
-				entries = append(entries, r) // edited by the user: left as it is
-				continue
+		var r *recordEntry
+		if e, ok := findRecord(rec, ev); ok {
+			r = &e
+		}
+		idx, st := locate(groups, ev, r, command)
+		if st == locEdited {
+			if r != nil { // edited by the user: left as it is, still recorded
+				r.Group = idx
+				entries = append(entries, *r)
 			}
+			continue
 		}
 		g, err := json.Marshal(codexGroupFor(ev, command))
 		if err != nil {
 			return err
 		}
-		if idx >= 0 {
+		if st == locOurs {
 			groups[idx] = g
 		} else {
 			groups = append(groups, g)
@@ -305,7 +318,7 @@ func CodexInstall(reg *agenthook.Registry, opts CodexOptions) error {
 		doc.hooks[ev] = groups
 		entries = append(entries, recordEntry{
 			Event: ev, Group: idx, Handler: 0, Command: command,
-			Hash: codex.DefinitionHash(ev, "", command, codexTimeout(ev)),
+			Hash: codexHash(ev, command),
 			Key:  stateKey(o.HooksFile, ev, idx, 0),
 		})
 	}
@@ -320,13 +333,65 @@ func CodexInstall(reg *agenthook.Registry, opts CodexOptions) error {
 	if err := os.MkdirAll(filepath.Dir(o.HooksFile), 0o755); err != nil {
 		return fmt.Errorf("write %s: %w", o.HooksFile, err)
 	}
-	if err := WriteFileSafely(o.HooksFile, hb); err != nil {
-		return err
-	}
+	// The record first: a failure between the two writes leaves a record of
+	// entries that are not (yet) in the file, which a reinstall repairs; the
+	// other order leaves groups no record knows, and the lookup by command
+	// adopts them as well.
 	if err := os.MkdirAll(filepath.Dir(o.RecordFile), 0o700); err != nil {
 		return fmt.Errorf("write %s: %w", o.RecordFile, err)
 	}
-	return writeFileMode(o.RecordFile, append(rb, '\n'), 0o600)
+	if err := writeFileMode(o.RecordFile, append(rb, '\n'), 0o600); err != nil {
+		return err
+	}
+	return WriteFileSafely(o.HooksFile, hb)
+}
+
+type location int
+
+const (
+	locAbsent location = iota // no group of clued's
+	locOurs                   // a group exactly as clued writes it
+	locEdited                 // a group of clued's that the user changed
+)
+
+// locate finds clued's group for an event: by the command the record names
+// or the current one, wherever it stands, else the group at the recorded
+// index when it still runs clued's launcher (a command edited).
+func locate(groups []json.RawMessage, ev string, r *recordEntry, command string) (int, location) {
+	cands := []string{command}
+	if r != nil && r.Command != command {
+		cands = append(cands, r.Command)
+	}
+	for i, g := range groups {
+		if cmds := groupCommands(g); len(cmds) == 1 && slices.Contains(cands, cmds[0]) {
+			if sameGroup(g, codexGroupFor(ev, cmds[0])) {
+				return i, locOurs
+			}
+			return i, locEdited
+		}
+	}
+	if r != nil && r.Group < len(groups) {
+		for _, c := range groupCommands(groups[r.Group]) {
+			if strings.Contains(c, "clued-hook") {
+				return r.Group, locEdited
+			}
+		}
+	}
+	return -1, locAbsent
+}
+
+// sameGroup reports whether the raw group is the one codexGroup describes,
+// field for field.
+func sameGroup(raw json.RawMessage, want codexGroup) bool {
+	b, err := json.Marshal(want)
+	if err != nil {
+		return false
+	}
+	var x, y any
+	if json.Unmarshal(raw, &x) != nil || json.Unmarshal(b, &y) != nil {
+		return false
+	}
+	return reflect.DeepEqual(x, y)
 }
 
 func findRecord(rec codexRecord, event string) (recordEntry, bool) {
@@ -339,19 +404,10 @@ func findRecord(rec codexRecord, event string) (recordEntry, bool) {
 }
 
 // removeGroup drops the group the record entry describes, if it is still
-// clued's unedited one (at its index, or wherever the same command stands).
+// exactly clued's (wherever it stands now).
 func removeGroup(groups []json.RawMessage, r recordEntry) []json.RawMessage {
-	match := func(i int) bool {
-		cmds := groupCommands(groups[i])
-		return len(cmds) == 1 && cmds[0] == r.Command
-	}
-	if r.Group < len(groups) && match(r.Group) {
-		return slices.Delete(groups, r.Group, r.Group+1)
-	}
-	for i := range groups {
-		if match(i) {
-			return slices.Delete(groups, i, i+1)
-		}
+	if i, st := locate(groups, r.Event, &r, r.Command); st == locOurs {
+		return slices.Delete(groups, i, i+1)
 	}
 	return groups
 }
@@ -376,25 +432,32 @@ func CodexCheck(reg *agenthook.Registry, opts CodexOptions) ([]CheckResult, erro
 	command := codexCommand(o.Launcher)
 	var out []CheckResult
 	owned := map[string]bool{} // event:group of recorded entries
+	if rec.HooksFile != "" && rec.HooksFile != o.HooksFile {
+		rec = codexRecord{} // another file's record says nothing about this one
+	}
 	for _, ev := range codexEvents(reg) {
-		r, ok := findRecord(rec, ev)
-		if !ok {
-			out = append(out, CheckResult{ev, CheckMissing, "no entry of clued's is recorded for " + ev, install})
-			continue
+		var r *recordEntry
+		if e, ok := findRecord(rec, ev); ok {
+			r = &e
 		}
-		owned[fmt.Sprintf("%s:%d", ev, r.Group)] = true
-		groups := doc.hooks[ev]
-		if r.Group >= len(groups) {
-			out = append(out, CheckResult{ev, CheckMissing, "the recorded entry is gone from " + o.HooksFile, install})
-			continue
-		}
-		cmds := groupCommands(groups[r.Group])
+		idx, st := locate(doc.hooks[ev], ev, r, command)
 		switch {
-		case len(cmds) != 1 || cmds[0] != r.Command:
+		case r == nil || st == locAbsent:
+			reason := "no entry of clued's is recorded for " + ev
+			if r != nil {
+				reason = "the recorded entry is gone from " + o.HooksFile
+			}
+			out = append(out, CheckResult{ev, CheckMissing, reason, install})
+			continue
+		case st == locEdited:
+			owned[fmt.Sprintf("%s:%d", ev, idx)] = true
 			out = append(out, CheckResult{ev, CheckModified, "the entry was edited after clued wrote it", "restore it, or remove it and " + install})
-		case r.Command != command || r.Hash != codex.DefinitionHash(ev, "", command, codexTimeout(ev)):
+			continue
+		}
+		owned[fmt.Sprintf("%s:%d", ev, idx)] = true
+		if r.Command != command || r.Hash != codexHash(ev, command) {
 			out = append(out, CheckResult{ev, CheckOutdated, "the entry differs from what an install writes now", install})
-		default:
+		} else {
 			out = append(out, CheckResult{ev, CheckUntrusted, "trust state not checked yet: the trust table is not read", install})
 		}
 	}

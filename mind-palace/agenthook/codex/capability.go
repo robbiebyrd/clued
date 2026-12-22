@@ -20,3 +20,10 @@ var capabilities = agenthook.Capabilities{
 	agenthook.KindSubagentStop:      agenthook.CapContinueAgent | agenthook.CapSystemMessage,
 	agenthook.KindSessionStart:      agenthook.CapAddContext,
 }
+
+// HookContextLimitTokens is what clued writes as a hook's additionalContextLimit.
+// Codex's key counts tokens (default 2500; design 0030, recorded findings),
+// while ContextLimit counts characters: 2500 tokens is about 10000 characters,
+// so this value matches the character cut. Whether Codex reads the key in
+// tokens is from the design, not observed (see the 5.4 report).
+const HookContextLimitTokens = 2500

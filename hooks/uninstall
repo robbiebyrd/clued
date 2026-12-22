@@ -290,7 +290,9 @@ if [[ -f "${DATA_DIR}/codex-hooks.json" ]]; then
   if "${PLUGIN_ROOT}/scripts/clued" hook uninstall --agent codex --record-file "${DATA_DIR}/codex-hooks.json" &>/dev/null; then
     echo "clued: removed clued's hooks from Codex's hooks.json"
   else
-    echo "clued: could not remove the Codex hooks; see ${DATA_DIR}/codex-hooks.json for what clued wrote" >&2
+    # Keep the record out of the later removal of the data dir: it names what clued wrote.
+    mkdir -p "${HOME}/.clued-uninstall" && cp "${DATA_DIR}/codex-hooks.json" "${HOME}/.clued-uninstall/codex-hooks.json" 2>/dev/null
+    echo "clued: could not remove the Codex hooks; the entries clued wrote are listed in ${HOME}/.clued-uninstall/codex-hooks.json" >&2
   fi
 fi
 # The hook launcher register-hooks wrote under the plugin data dir.

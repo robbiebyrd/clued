@@ -65,6 +65,13 @@ func defaultTimeout(event string) int {
 // defaultTimeout. The inputs match the recorded findings: event label,
 // matcher, command as written, timeout, async=false.
 func DefinitionHash(event, matcher, command string, timeoutSeconds int) string {
+	return DefinitionHashLimit(event, matcher, command, timeoutSeconds, 0)
+}
+
+// DefinitionHashLimit is DefinitionHash for a handler that sets
+// additionalContextLimit (tokens; the hash covers it when set, README "What
+// the hash covers"); 0 leaves it out.
+func DefinitionHashLimit(event, matcher, command string, timeoutSeconds, contextLimit int) string {
 	if timeoutSeconds <= 0 {
 		timeoutSeconds = defaultTimeout(event)
 	}
@@ -76,6 +83,9 @@ func DefinitionHash(event, matcher, command string, timeoutSeconds int) string {
 			"timeout": timeoutSeconds,
 			"async":   false,
 		}},
+	}
+	if contextLimit > 0 {
+		identity["hooks"].([]any)[0].(map[string]any)["additionalContextLimit"] = contextLimit
 	}
 	if matcher != "" && matcherHonoured[event] {
 		identity["matcher"] = matcher

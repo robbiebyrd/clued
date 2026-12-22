@@ -91,7 +91,7 @@ func TestCodexInstallWritesOneGroupPerEvent(t *testing.T) {
 		if h.Timeout != wantT {
 			t.Errorf("%s timeout = %d, want %d", ev, h.Timeout, wantT)
 		}
-		if (ev == "SessionStart") != (h.AdditionalContextLimit == codex.ContextLimit) {
+		if (ev == "SessionStart") != (h.AdditionalContextLimit == codex.HookContextLimitTokens) {
 			t.Errorf("%s additionalContextLimit = %d", ev, h.AdditionalContextLimit)
 		}
 	}
@@ -332,5 +332,129 @@ func TestCodexUninstallRemovesOnlyOurs(t *testing.T) {
 	// No record: nothing to do.
 	if err := register.CodexUninstall(codexOpts(t)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func recordOf(t *testing.T, o register.CodexOptions) (rec struct {
+	HooksFile string `json:"hooksFile"`
+	Entries   []struct {
+		Event string `json:"event"`
+		Group int    `json:"group"`
+		Hash  string `json:"hash"`
+	} `json:"entries"`
+}) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(readFile(t, o.RecordFile)), &rec); err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
+func cluedGroups(t *testing.T, o register.CodexOptions, ev string) int {
+	t.Helper()
+	n := 0
+	for _, g := range parseCodex(t, o.HooksFile).Hooks[ev] {
+		for _, h := range g.Hooks {
+			if strings.HasSuffix(h.Command, "hook run --agent codex") {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func TestCodexSessionStartHashCoversTheContextLimit(t *testing.T) {
+	o := codexOpts(t)
+	if err := register.CodexInstall(codexReg(t), o); err != nil {
+		t.Fatal(err)
+	}
+	d := parseCodex(t, o.HooksFile)
+	h := d.Hooks["SessionStart"][0].Hooks[0]
+	if h.AdditionalContextLimit != codex.HookContextLimitTokens {
+		t.Errorf("limit = %d", h.AdditionalContextLimit)
+	}
+	want := codex.DefinitionHashLimit("SessionStart", "", h.Command, h.Timeout, h.AdditionalContextLimit)
+	for _, e := range recordOf(t, o).Entries {
+		if e.Event == "SessionStart" && e.Hash != want {
+			t.Errorf("recorded hash %s, want %s", e.Hash, want)
+		}
+	}
+}
+
+func TestCodexRecordOfAnotherHooksFileIsRefused(t *testing.T) {
+	o := codexOpts(t)
+	reg := codexReg(t)
+	if err := register.CodexInstall(reg, o); err != nil {
+		t.Fatal(err)
+	}
+	o2 := o
+	o2.HooksFile = filepath.Join(t.TempDir(), "hooks.json")
+	if err := register.CodexInstall(reg, o2); err == nil {
+		t.Error("install into a second file with the first one's record succeeded")
+	}
+	if _, err := os.Stat(o2.HooksFile); !os.IsNotExist(err) {
+		t.Error("second file written")
+	}
+}
+
+func TestCodexReinstallAfterAUserGroupBeforeOursWasDeleted(t *testing.T) {
+	o := codexOpts(t)
+	os.MkdirAll(filepath.Dir(o.HooksFile), 0o755)
+	os.WriteFile(o.HooksFile, []byte(userHooks), 0o644)
+	reg := codexReg(t)
+	register.CodexInstall(reg, o)
+	var raw map[string]any
+	json.Unmarshal([]byte(readFile(t, o.HooksFile)), &raw)
+	pre := raw["hooks"].(map[string]any)
+	pre["PreToolUse"] = pre["PreToolUse"].([]any)[1:] // the user removed theirs
+	out, _ := json.Marshal(raw)
+	os.WriteFile(o.HooksFile, out, 0o644)
+	if err := register.CodexInstall(reg, o); err != nil {
+		t.Fatal(err)
+	}
+	if n := cluedGroups(t, o, "PreToolUse"); n != 1 {
+		t.Errorf("clued groups = %d, want 1", n)
+	}
+	for _, r := range recordOf(t, o).Entries {
+		if r.Event == "PreToolUse" && r.Group != 0 {
+			t.Errorf("recorded group %d, want 0", r.Group)
+		}
+	}
+}
+
+func TestCodexReinstallWithoutARecordAdoptsOurGroups(t *testing.T) {
+	o := codexOpts(t)
+	reg := codexReg(t)
+	register.CodexInstall(reg, o)
+	before := readFile(t, o.HooksFile)
+	os.Remove(o.RecordFile)
+	if err := register.CodexInstall(reg, o); err != nil {
+		t.Fatal(err)
+	}
+	if readFile(t, o.HooksFile) != before {
+		t.Error("hooks.json changed: groups were duplicated")
+	}
+	if len(recordOf(t, o).Entries) != 14 {
+		t.Error("record not rebuilt")
+	}
+}
+
+func TestCodexTimeoutEditIsModifiedAndKept(t *testing.T) {
+	o := codexOpts(t)
+	reg := codexReg(t)
+	register.CodexInstall(reg, o)
+	edited := strings.Replace(readFile(t, o.HooksFile), `"timeout": 10`, `"timeout": 99`, -1)
+	os.WriteFile(o.HooksFile, []byte(edited), 0o644)
+	res, _ := register.CodexCheck(reg, o)
+	for _, r := range res {
+		if r.Event != "SessionEnd" && r.Event != "Interrupt" && r.State != register.CheckModified {
+			t.Errorf("%s = %s, want modified", r.Event, r.State)
+		}
+	}
+	if err := register.CodexInstall(reg, o); err != nil {
+		t.Fatal(err)
+	}
+	if readFile(t, o.HooksFile) != edited {
+		t.Error("install overwrote an edited entry")
 	}
 }
