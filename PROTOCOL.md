@@ -555,8 +555,9 @@ escapes resolved (`'…'`, `"…"`, `$'…'`, `\c`), the bodies of data heredocs
 (below) left out, so `docs/pl\ans`, `"pl""ans"` and `pl'an's` all read as
 `plans`. Denied are redirects into a managed directory or to a new file
 under `docs/superpowers/specs/`, and write commands (`rm`, `mv`, `cp`,
-`tee`, `touch`, `sed -i`, `perl -i`, `sort -o`, `xxd`, `git apply`,
-`git am`, …) naming one, unless that simple command runs `mind-palace` or
+`tee`, `touch`, `sed -i`, `perl -i`, `sort -o` or `--o…`, `xxd`,
+`git apply`, `git am`, also after `git`'s global options, …) naming one,
+unless that simple command runs `mind-palace` or
 `clued` itself (the exemption covers only that simple command, never the
 rest of the script, never a redirect, never a simple command holding a
 substitution; comments and `$'…'` are read as bash reads them, and a
@@ -582,21 +583,40 @@ word is also matched at every depth of the managed directory's path
 (`*/plans/*`). A heredoc body is data only when its consumer is a known
 inert command (`cat`, `tee`, `grep`, `wc`, `mind-palace`, …, not an
 expansion or an assignment; `git` only as `git commit -F -`, `git tag -F
--` or `git hash-object --stdin`; `sort` without `-o`/`--output`; `xxd`
-without `-r` and with no operand but `-`) on a command line with no pipe
+-` or `git hash-object --stdin`; `sort` without `-o`/`--output` (or an
+abbreviation of it, `--o…`); `xxd` without `-r` and with no operand but
+`-`) on a command line with no pipe
 or process substitution (as the heredoc scan reads it, so after `$'…'`
 too), no `$(` or backquote, and, quotes removed, no shell word; any other
 body (a shell, an interpreter, `git apply`, an unknown program) is
 script. A heredoc inside a command substitution is read through to the
 command inside it: in `git commit -m "$(cat <<'EOF' … EOF)"` the consumer
 is `cat`, and the body is data when the substitution is a word (or the
-double-quoted word) of `git commit`, `git tag`, `gh`, `mind-palace` or
-`clued` at the top of its line; an assignment (`x=$( … )`), a
-substitution as command word, a backquoted command, a nested substitution
-or any other outer command leaves it script. Data bodies are left out of
-every shell rule: a quoted one (`<<'EOF'`, `<<"EOF"`) whole, an unquoted
-one except its `$( … )`, backquote and `${ … }` expansions, which bash
-runs and the rules read.
+double-quoted word) at the top of its line that directly follows a text
+option of a command that takes it as text: `git commit` or `git tag` after
+`-m` or `--message` (only `-C <dir>`, `--no-pager`, `-P` and
+`--no-optional-locks` before the subcommand, so never after `git -c`, and
+no `-e` or `--edit`), `gh pr|issue|release create|edit|comment` after
+`--body`, `-b`, `--title`, `-t`, `--notes` or `-n` (any other `gh`
+command, `gh alias`, `gh api` and extensions included, leaves it script),
+or any argument of `mind-palace` or `clued` but a redirection's target
+(a word that is or ends with a redirection operator, `x>"$( … )"`). The
+outer command's words, read with `=` as a word boundary, may name no
+shell. An assignment (`x=$( … )`), a substitution as command word, a
+backquoted command, a nested substitution or any other outer command
+leaves it script. Data bodies are left out of every shell rule: a quoted
+one (`<<'EOF'`, `<<"EOF"`) whole, an unquoted one whole unless it holds a
+`$(`, a `${` or a backquote (continuations joined first), which bash runs:
+then the whole body stays in the text the rules read.
+
+Threat model: the write guard is a tripwire that stops an agent from
+*accidentally* editing the managed directories by shell and points it at
+the mind-palace tools. It is not a sandbox against deliberately obfuscated
+shell: ANSI-C numeric escapes such as `$'\x70lans'`, glob'd or pattern
+`cd` targets, `..` inside pattern words, heredocs inside groups piped
+later, scripts written to disk and run later, brace expansions past the
+cap. Those are out of scope, and the managed directories' integrity rests
+on the mind-palace tools, review and git history.
 
 The backstop, last: when the precise rules cannot follow a shell command
 (the heredoc scan is not settled, a `cd` is not followed, a heredoc goes to

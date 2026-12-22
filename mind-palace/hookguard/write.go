@@ -688,9 +688,10 @@ func documentID(path string) string {
 
 // shellWriteRe matches the commands that create, change, move or remove
 // files (sed and perl only when editing in place, sort only with -o or
-// --output; git apply and git am among them); redirections are checked by
+// --output and its abbreviations; git rm, mv, clean, apply and am among
+// them, also after git's global options); redirections are checked by
 // their target instead.
-var shellWriteRe = regexp.MustCompile(`(?:^|[\s;&|(` + "`" + `])(?:(?:rm|mv|cp|tee|touch|truncate|dd|install|rsync|ln|shred|unlink|rmdir|mkdir|chmod|chown|xxd|git\s+(?:rm|mv|clean|apply|am))(?:\s|$)|sort(?:\s+[^\s;&|]+)*?\s+(?:-[a-zA-Z]*o\S*|--output\S*)(?:\s|$)|sed(?:\s+[^\s;&|]+)*?\s+-(?:[a-zA-Z]*i\S*|-in-place\S*)(?:\s|$)|perl(?:\s+[^\s;&|]+)*?\s+-[a-zA-Z0-9]*i\S*(?:\s|$))`)
+var shellWriteRe = regexp.MustCompile(`(?:^|[\s;&|(` + "`" + `])(?:(?:rm|mv|cp|tee|touch|truncate|dd|install|rsync|ln|shred|unlink|rmdir|mkdir|chmod|chown|xxd|git\s+(?:-[^\s;&|]*\s+(?:[^-\s;&|][^\s;&|]*\s+)?)*?(?:rm|mv|clean|apply|am))(?:\s|$)|sort(?:\s+[^\s;&|]+)*?\s+(?:-[a-zA-Z]*o\S*|--o\S*)(?:\s|$)|sed(?:\s+[^\s;&|]+)*?\s+-(?:[a-zA-Z]*i\S*|-in-place\S*)(?:\s|$)|perl(?:\s+[^\s;&|]+)*?\s+-[a-zA-Z0-9]*i\S*(?:\s|$))`)
 
 // redirectRe captures the target of a > or >> redirection.
 var redirectRe = regexp.MustCompile(`>>?\s*["']?([^\s"';&|<>]+)`)
@@ -778,7 +779,7 @@ func checkBash(cmd, cwd string, dirs Dirs, patchesRead bool) *Verdict {
 // backstopWriteRe matches what can write, delete or run a writer: the shell
 // write commands, any redirection, apply_patch, git apply and git am, and
 // the interpreters.
-var backstopWriteRe = regexp.MustCompile(`>|(?:^|[^\w./-])(?:apply_patch|applypatch|git\s+(?:apply|am)|python[0-9.]*|perl|node|ruby|php|deno|bun)(?:[^\w.-]|$)`)
+var backstopWriteRe = regexp.MustCompile(`>|(?:^|[^\w./-])(?:apply_patch|applypatch|git\s+(?:-[^\s;&|]*\s+(?:[^-\s;&|][^\s;&|]*\s+)?)*?(?:apply|am)|python[0-9.]*|perl|node|ruby|php|deno|bun)(?:[^\w.-]|$)`)
 
 // expansionRe matches a parameter expansion or a command substitution;
 // inlineCodeRe an interpreter given its program on the command line or on
@@ -948,20 +949,35 @@ func splitSimpleCommands(cmd string) (parts []string, ok bool) {
 	return append(parts, cur.String()), true
 }
 
-// normalizeShell returns a script as bash reads its words: backslash-newline
-// continuations joined, then '…' kept as its text, "…" as its text with \$,
-// \`, \", \\ and \<newline> resolved, $'…' as its text with each escape's
-// backslash dropped, and a backslash outside quotes dropped before the
-// character it escapes. A quote left open keeps the rest as it is.
+// normalizeShell returns a script as bash reads its words: outside quotes a
+// backslash-newline is a continuation and goes, \\ is one backslash (the
+// newline after it stays), and a backslash is dropped before the character
+// it escapes; '…' is kept as its text; "…" as its text with \$, \`, \", \\
+// resolved and \<newline> gone; $'…' as its text with each escape's
+// backslash dropped; a comment (a # that starts a word) is kept as written
+// to the end of its line. A quote left open keeps the rest as it is.
 func normalizeShell(s string) string {
-	s = strings.ReplaceAll(s, "\\\n", "")
 	var b strings.Builder
+	start := true // the next character starts a word: a # there opens a comment
 	for i := 0; i < len(s); i++ {
 		c := s[i]
+		wasStart := start
+		start = false
 		switch {
 		case c == '\\' && i+1 < len(s):
 			i++
+			if s[i] == '\n' {
+				start = wasStart // a continuation joins the line, as if it were not there
+				continue
+			}
 			b.WriteByte(s[i])
+		case c == '#' && wasStart:
+			end := strings.IndexByte(s[i:], '\n')
+			if end < 0 {
+				end = len(s) - i
+			}
+			b.WriteString(s[i : i+end])
+			i += end - 1
 		case c == '\'':
 			end := strings.IndexByte(s[i+1:], '\'')
 			if end < 0 {
@@ -984,12 +1000,16 @@ func normalizeShell(s string) string {
 			for ; k < len(s) && s[k] != '"'; k++ {
 				if s[k] == '\\' && k+1 < len(s) && strings.IndexByte("$`\"\\\n", s[k+1]) >= 0 {
 					k++
+					if s[k] == '\n' {
+						continue
+					}
 				}
 				b.WriteByte(s[k])
 			}
 			i = k
 		default:
 			b.WriteByte(c)
+			start = strings.IndexByte(" \t\n;&|()", c) >= 0
 		}
 	}
 	return b.String()

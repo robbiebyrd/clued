@@ -65,74 +65,33 @@ func (s ShellScan) Body(h Heredoc) []string {
 
 // Stripped returns the script without the bodies of the terminated heredocs
 // strip selects (every one when strip is nil); the << lines and the
-// terminator lines stay. A quoted body goes whole; of an unquoted one, which
-// bash expands, the $( … ), ` … ` and ${ … } expansions stay, one per line,
-// since bash runs them. An unterminated heredoc is left in, which errs on
-// the side of what a scan sees.
+// terminator lines stay. A quoted body goes whole; an unquoted one, which
+// bash expands, stays whole when it holds a $(, a ${ or a backquote
+// (continuations joined first), since bash runs those. An unterminated
+// heredoc is left in, which errs on the side of what a scan sees.
 func (s ShellScan) Stripped(strip func(Heredoc) bool) string {
 	drop := make([]bool, len(s.Lines))
-	keep := map[int][]string{}
 	for _, h := range s.Heredocs {
 		if !h.Terminated || (strip != nil && !strip(h)) {
 			continue
 		}
+		if !h.Quoted {
+			body := strings.ReplaceAll(strings.Join(s.Body(h), "\n"), "\\\n", "")
+			if strings.Contains(body, "$(") || strings.Contains(body, "${") || strings.Contains(body, "`") {
+				continue
+			}
+		}
 		for i := h.Start; i < h.End && i < len(drop); i++ {
 			drop[i] = true
-		}
-		if !h.Quoted && h.Start < len(drop) {
-			keep[h.Start] = Expansions(strings.Join(s.Body(h), "\n"))
 		}
 	}
 	var out []string
 	for i, l := range s.Lines {
-		out = append(out, keep[i]...)
 		if !drop[i] {
 			out = append(out, l)
 		}
 	}
 	return strings.Join(out, "\n")
-}
-
-// Expansions returns the $( … ), ` … ` and ${ … } expansions of an unquoted
-// heredoc body, as written; an expansion left open runs to the end.
-func Expansions(body string) []string {
-	var out []string
-	for i := 0; i < len(body); i++ {
-		switch c := body[i]; {
-		case c == '\\':
-			i++
-		case c == '`':
-			end := strings.IndexByte(body[i+1:], '`')
-			if end < 0 {
-				return append(out, body[i:])
-			}
-			out = append(out, body[i:i+end+2])
-			i += end + 1
-		case c == '$' && i+1 < len(body) && (body[i+1] == '(' || body[i+1] == '{'):
-			open, closer := body[i+1], byte(')')
-			if open == '{' {
-				closer = '}'
-			}
-			depth, k := 0, i+1
-			for ; k < len(body); k++ {
-				if body[k] == '\\' {
-					k++
-				} else if body[k] == open {
-					depth++
-				} else if body[k] == closer {
-					if depth--; depth == 0 {
-						break
-					}
-				}
-			}
-			if k >= len(body) {
-				return append(out, body[i:])
-			}
-			out = append(out, body[i:k+1])
-			i = k
-		}
-	}
-	return out
 }
 
 // StripHeredocBodies returns a shell script without the bodies of its
@@ -618,6 +577,10 @@ func (s ShellScan) FeedsShell(h Heredoc) bool { return !s.Inert(h) }
 // word carries one.
 var redirTokenRe = regexp.MustCompile(`^[0-9]*(?:&>>?|<<<|<<-?|<>|<&|>&|>>|>\||<|>)(.*)$`)
 
+// redirEndRe matches a word that ends with a redirection operator, whose
+// target is the word glued to it (x>"$( … )", 2>>"$( … )").
+var redirEndRe = regexp.MustCompile(`(?:[<>]|>\||[<>]&)$`)
+
 // commandArgs returns the arguments of a heredoc's simple command, quotes
 // removed and redirections dropped: the words after the command word before
 // the << and those of after (the command line from the << on) up to the
@@ -643,7 +606,8 @@ func commandArgs(before []string, after string) []string {
 // inertArgs reports whether a command that may be inert reads its stdin as
 // data with these arguments: git only as git commit -F -, git tag -F - or
 // git hash-object --stdin (git apply and git am write files); sort without
-// -o or --output; xxd without -r and with no operand but -.
+// -o or --output (or an abbreviation, --o…); xxd without -r and with no
+// operand but -.
 func inertArgs(cmd string, args []string) bool {
 	switch cmd {
 	case "git":
@@ -679,7 +643,7 @@ func inertArgs(cmd string, args []string) bool {
 		return false
 	case "sort":
 		for _, a := range args {
-			if strings.HasPrefix(a, "--output") || shortOption(a, 'o') {
+			if strings.HasPrefix(a, "--o") || shortOption(a, 'o') { // --output and its abbreviations
 				return false
 			}
 		}
@@ -702,35 +666,80 @@ func inertArgs(cmd string, args []string) bool {
 }
 
 // takesText reports whether the command a $( … ) is an argument of takes
-// it as text, never as code or a path to write: git commit and git tag
-// (the message), gh (a title or body), mind-palace and clued. An assignment
+// it as text, never as code or a path to write. outer is the command's words
+// up to the substitution; the substitution must follow a text option
+// directly (-m x or --message=x style):
+//   - git commit or git tag after -m or --message, with no git -c and no
+//     -e or --edit (-C <dir>, --no-pager, -P, --no-optional-locks may
+//     stand before the subcommand);
+//   - gh pr, issue or release create, edit or comment after --body, -b,
+//     --title, -t, --notes or -n;
+//   - mind-palace and clued anywhere but after a word that is or ends with
+//     a redirection operator.
+//
+// The words, = read as a word boundary, may name no shell (. aside, the
+// source builtin only as a command word). An assignment
 // (x=$( … ), run later as $x), a command word the substitution itself is,
-// and any other command do not.
+// and any other command do not take text.
 func takesText(outer []string) bool {
 	w := CommandWord(outer)
 	if w == "" || strings.ContainsAny(w, "$`=") {
 		return false
 	}
-	switch path.Base(w) {
-	case "gh", "mind-palace", "clued":
-		return true
-	case "git":
-		args := make([]string, 0, len(outer)-1)
-		for _, a := range outer[1:] {
-			args = append(args, unquote.Replace(a))
+	args := make([]string, 0, len(outer))
+	for _, a := range outer[1:] {
+		args = append(args, unquote.Replace(a))
+	}
+	for _, a := range args {
+		for _, part := range strings.Split(a, "=") {
+			if part != "." && RunsShell(part) { // . is the source builtin only as a command word
+				return false
+			}
 		}
+	}
+	last := ""
+	if len(args) > 0 {
+		last = args[len(args)-1]
+		if redirTokenRe.MatchString(last) || redirEndRe.MatchString(last) {
+			return false // the substitution is a redirection's target (x>"$( … )")
+		}
+	}
+	after := func(opts ...string) bool {
+		for _, o := range opts {
+			if last == o || (strings.HasPrefix(o, "--") && last == o+"=") {
+				return true
+			}
+		}
+		return false
+	}
+	switch path.Base(w) {
+	case "mind-palace", "clued":
+		return true
+	case "gh":
+		return len(args) >= 2 && (args[0] == "pr" || args[0] == "issue" || args[0] == "release") &&
+			(args[1] == "create" || args[1] == "edit" || args[1] == "comment") &&
+			after("--body", "-b", "--title", "-t", "--notes", "-n")
+	case "git":
 		i := 0
 		for i < len(args) && strings.HasPrefix(args[i], "-") {
 			switch args[i] {
-			case "-c", "-C":
+			case "-C":
 				i += 2
 			case "--no-pager", "-P", "--no-optional-locks":
 				i++
 			default:
+				return false // -c and any other option before the subcommand
+			}
+		}
+		if i >= len(args) || (args[i] != "commit" && args[i] != "tag") {
+			return false
+		}
+		for _, a := range args[i+1:] {
+			if a == "-e" || a == "--edit" {
 				return false
 			}
 		}
-		return i < len(args) && (args[i] == "commit" || args[i] == "tag")
+		return after("-m", "--message")
 	}
 	return false
 }

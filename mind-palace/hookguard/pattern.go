@@ -3,7 +3,6 @@ package hookguard
 import (
 	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/robbiebyrd/clued/mind-palace/kind"
@@ -147,20 +146,56 @@ func reaches(seq []string, from int, dir []string) bool {
 	}
 	literal := false
 	for i := 0; i < n; i++ {
-		ok, err := path.Match(strings.ToLower(seq[i]), strings.ToLower(dir[i]))
-		if err != nil || !ok {
-			return false
+		comp := bracketsToAny(seq[i])
+		ok, err := path.Match(strings.ToLower(comp), strings.ToLower(dir[i]))
+		if err == nil && !ok {
+			return false // a pattern Match cannot read counts as a match
 		}
-		if i >= from && globLiteralRe.ReplaceAllString(seq[i], "") != "" {
+		if i >= from && strings.NewReplacer("*", "", "?", "").Replace(comp) != "" {
 			literal = true
 		}
 	}
 	return literal
 }
 
-// globLiteralRe matches what in a glob component is not a literal
-// character.
-var globLiteralRe = regexp.MustCompile(`\[[^\]]*\]|[*?]`)
+// bracketsToAny returns a glob component with each bracket expression
+// ([abc], [!a-z], [^x], [[:alpha:]], []a]) read as ?, any one character,
+// and the rest of the component read as * from a [ that never closes.
+func bracketsToAny(comp string) string {
+	var b strings.Builder
+	for i := 0; i < len(comp); i++ {
+		if comp[i] != '[' {
+			b.WriteByte(comp[i])
+			continue
+		}
+		k := i + 1
+		if k < len(comp) && (comp[k] == '!' || comp[k] == '^') {
+			k++
+		}
+		if k < len(comp) && comp[k] == ']' {
+			k++ // a ] first is a member
+		}
+		for k < len(comp) && comp[k] != ']' {
+			if strings.HasPrefix(comp[k:], "[:") || strings.HasPrefix(comp[k:], "[=") || strings.HasPrefix(comp[k:], "[.") {
+				end := strings.Index(comp[k+2:], string(comp[k+1])+"]")
+				if end < 0 {
+					k = len(comp)
+					break
+				}
+				k += end + 4
+				continue
+			}
+			k++
+		}
+		if k >= len(comp) {
+			b.WriteByte('*')
+			return b.String()
+		}
+		b.WriteByte('?')
+		i = k
+	}
+	return b.String()
+}
 
 // globify returns a word with each parameter expansion, command
 // substitution and backquoted command replaced by *, the glob of whatever
