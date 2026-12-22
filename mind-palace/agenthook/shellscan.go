@@ -30,6 +30,14 @@ type Heredoc struct {
 	// not || and not the >| redirection) or a process substitution (<( or
 	// >( ), as the scanner read it: anything after it may read the body.
 	Piped bool
+	// InSubst is true when the << sits inside a command substitution or a
+	// backquoted command. For a $( … ) that is a word, or the double-quoted
+	// word, of a command at the top of its line, Before starts at the
+	// substitution's text (its consumer is the command inside) and Outer
+	// holds the words of the command the substitution is an argument of, up
+	// to the substitution; Outer is nil for any other substitution.
+	InSubst bool
+	Outer   []string
 }
 
 // ShellScan is what ScanShell found in a script.
@@ -57,10 +65,13 @@ func (s ShellScan) Body(h Heredoc) []string {
 
 // Stripped returns the script without the bodies of the terminated heredocs
 // strip selects (every one when strip is nil); the << lines and the
-// terminator lines stay. An unterminated heredoc is left in, which errs on
+// terminator lines stay. A quoted body goes whole; of an unquoted one, which
+// bash expands, the $( … ), ` … ` and ${ … } expansions stay, one per line,
+// since bash runs them. An unterminated heredoc is left in, which errs on
 // the side of what a scan sees.
 func (s ShellScan) Stripped(strip func(Heredoc) bool) string {
 	drop := make([]bool, len(s.Lines))
+	keep := map[int][]string{}
 	for _, h := range s.Heredocs {
 		if !h.Terminated || (strip != nil && !strip(h)) {
 			continue
@@ -68,14 +79,60 @@ func (s ShellScan) Stripped(strip func(Heredoc) bool) string {
 		for i := h.Start; i < h.End && i < len(drop); i++ {
 			drop[i] = true
 		}
+		if !h.Quoted && h.Start < len(drop) {
+			keep[h.Start] = Expansions(strings.Join(s.Body(h), "\n"))
+		}
 	}
 	var out []string
 	for i, l := range s.Lines {
+		out = append(out, keep[i]...)
 		if !drop[i] {
 			out = append(out, l)
 		}
 	}
 	return strings.Join(out, "\n")
+}
+
+// Expansions returns the $( … ), ` … ` and ${ … } expansions of an unquoted
+// heredoc body, as written; an expansion left open runs to the end.
+func Expansions(body string) []string {
+	var out []string
+	for i := 0; i < len(body); i++ {
+		switch c := body[i]; {
+		case c == '\\':
+			i++
+		case c == '`':
+			end := strings.IndexByte(body[i+1:], '`')
+			if end < 0 {
+				return append(out, body[i:])
+			}
+			out = append(out, body[i:i+end+2])
+			i += end + 1
+		case c == '$' && i+1 < len(body) && (body[i+1] == '(' || body[i+1] == '{'):
+			open, closer := body[i+1], byte(')')
+			if open == '{' {
+				closer = '}'
+			}
+			depth, k := 0, i+1
+			for ; k < len(body); k++ {
+				if body[k] == '\\' {
+					k++
+				} else if body[k] == open {
+					depth++
+				} else if body[k] == closer {
+					if depth--; depth == 0 {
+						break
+					}
+				}
+			}
+			if k >= len(body) {
+				return append(out, body[i:])
+			}
+			out = append(out, body[i:k+1])
+			i = k
+		}
+	}
+	return out
 }
 
 // StripHeredocBodies returns a shell script without the bodies of its
@@ -114,16 +171,17 @@ func ScanShell(script string) ShellScan {
 	}
 	stack := []int{ctxCode}
 	parens := []int{0} // open ( inside each context
+	opens := []int{-1} // where a $( … )'s text starts, -1 for every other context
 	var pending []Heredoc
 	line, subscript := 0, 0
 	logical := 0   // offset where the current command line starts
 	piped := false // the current command line holds a pipe or a process substitution
 	joined := func(from, to int) string { return strings.ReplaceAll(script[from:to], "\\\n", "") }
 	top := func() int { return stack[len(stack)-1] }
-	push := func(c int) { stack = append(stack, c); parens = append(parens, 0) }
+	push := func(c, open int) { stack = append(stack, c); parens = append(parens, 0); opens = append(opens, open) }
 	pop := func() {
 		if len(stack) > 1 {
-			stack, parens = stack[:len(stack)-1], parens[:len(parens)-1]
+			stack, parens, opens = stack[:len(stack)-1], parens[:len(parens)-1], opens[:len(opens)-1]
 		}
 	}
 	unsettled := func() ShellScan { s.Settled = false; return s }
@@ -211,16 +269,16 @@ func ScanShell(script string) ShellScan {
 			case c == '"':
 				pop()
 			case strings.HasPrefix(script[i:], "$(("):
-				push(ctxArith)
+				push(ctxArith, -1)
 				i += 2
 			case strings.HasPrefix(script[i:], "$("):
-				push(ctxSubst)
+				push(ctxSubst, i+2)
 				i++
 			case strings.HasPrefix(script[i:], "${"):
-				push(ctxBrace)
+				push(ctxBrace, -1)
 				i++
 			case c == '`':
-				push(ctxBacktick)
+				push(ctxBacktick, -1)
 			}
 			continue
 		case ctxBrace:
@@ -233,7 +291,7 @@ func ScanShell(script string) ShellScan {
 			case '}':
 				pop()
 			case '"':
-				push(ctxDquote)
+				push(ctxDquote, -1)
 			case '\'':
 				end := strings.IndexByte(script[i+1:], '\'')
 				if end < 0 {
@@ -248,7 +306,7 @@ func ScanShell(script string) ShellScan {
 			case c == ']':
 				pop()
 			case c == '[':
-				push(ctxBracket)
+				push(ctxBracket, -1)
 			case strings.IndexByte("\\'\"`", c) >= 0 || strings.HasPrefix(script[i:], "$(") ||
 				strings.HasPrefix(script[i:], "${") || strings.HasPrefix(script[i:], "<<"):
 				return unsettled() // quoting or a substitution inside $[ ]: not followed
@@ -264,9 +322,9 @@ func ScanShell(script string) ShellScan {
 			case c == ')':
 				parens[len(parens)-1]--
 			case c == '"':
-				push(ctxDquote)
+				push(ctxDquote, -1)
 			case strings.HasPrefix(script[i:], "$("):
-				push(ctxSubst)
+				push(ctxSubst, -1)
 				i++
 			}
 			continue
@@ -309,21 +367,21 @@ func ScanShell(script string) ShellScan {
 			line += strings.Count(script[i:end], "\n")
 			i = end - 1
 		case c == '"':
-			push(ctxDquote)
+			push(ctxDquote, -1)
 		case strings.HasPrefix(script[i:], "$(("):
-			push(ctxArith)
+			push(ctxArith, -1)
 			i += 2
 		case strings.HasPrefix(script[i:], "(("):
-			push(ctxArith)
+			push(ctxArith, -1)
 			i++
 		case strings.HasPrefix(script[i:], "$("):
-			push(ctxSubst)
+			push(ctxSubst, i+2)
 			i++
 		case strings.HasPrefix(script[i:], "${"):
-			push(ctxBrace)
+			push(ctxBrace, -1)
 			i++
 		case strings.HasPrefix(script[i:], "$["):
-			push(ctxBracket)
+			push(ctxBracket, -1)
 			i++
 		case c == '[' && !wordStart(i):
 			subscript++
@@ -333,7 +391,7 @@ func ScanShell(script string) ShellScan {
 			if ctx == ctxBacktick {
 				pop()
 			} else {
-				push(ctxBacktick)
+				push(ctxBacktick, -1)
 			}
 		case c == '(' && ctx == ctxSubst:
 			parens[len(parens)-1]++
@@ -351,7 +409,7 @@ func ScanShell(script string) ShellScan {
 			}
 		case (c == '<' || c == '>') && i+1 < len(script) && script[i+1] == '(':
 			piped = true // a process substitution: code that may read the body
-			push(ctxSubst)
+			push(ctxSubst, -1)
 			i++
 		case strings.HasPrefix(script[i:], "<<<"):
 			i += 2
@@ -360,6 +418,23 @@ func ScanShell(script string) ShellScan {
 				return unsettled() // a << inside a subscript: a shift, not a heredoc
 			}
 			h := Heredoc{Line: line, Before: joined(logical, i), at: i}
+			if t := top(); t == ctxSubst || t == ctxBacktick {
+				h.InSubst = true
+				// Only a $( … ) that is a word of a top-level command (bare, or
+				// the whole of a double-quoted word) is read through.
+				o := opens[len(opens)-1]
+				outerOK := len(stack) == 2 || (len(stack) == 3 && stack[1] == ctxDquote)
+				if t == ctxSubst && o >= 2 && o-2 >= logical && outerOK {
+					h.Before = joined(o, i)
+					outer := joined(logical, o-2)
+					if q := strings.LastIndexByte(outer, '"'); len(stack) == 3 && q >= 0 {
+						outer = outer[:q] + outer[q+1:] // the quote the substitution opens in
+					}
+					if words := SimpleCommand(outer); len(words) > 0 {
+						h.Outer = words
+					}
+				}
+			}
 			j := i + 2
 			if j < len(script) && script[j] == '-' {
 				h.Dash = true
@@ -524,6 +599,9 @@ func (s ShellScan) Inert(h Heredoc) bool {
 	if w == "" || strings.ContainsAny(w, "$`=") || !inertCommands[path.Base(w)] {
 		return false
 	}
+	if h.InSubst && !takesText(h.Outer) {
+		return false
+	}
 	line := h.Before + h.After
 	if h.Piped || strings.Contains(line, "$(") || strings.Contains(line, "`") ||
 		strings.Contains(line, "<(") || strings.Contains(line, ">(") || RunsShell(unquote.Replace(line)) {
@@ -621,6 +699,40 @@ func inertArgs(cmd string, args []string) bool {
 		return operands <= 1
 	}
 	return true
+}
+
+// takesText reports whether the command a $( … ) is an argument of takes
+// it as text, never as code or a path to write: git commit and git tag
+// (the message), gh (a title or body), mind-palace and clued. An assignment
+// (x=$( … ), run later as $x), a command word the substitution itself is,
+// and any other command do not.
+func takesText(outer []string) bool {
+	w := CommandWord(outer)
+	if w == "" || strings.ContainsAny(w, "$`=") {
+		return false
+	}
+	switch path.Base(w) {
+	case "gh", "mind-palace", "clued":
+		return true
+	case "git":
+		args := make([]string, 0, len(outer)-1)
+		for _, a := range outer[1:] {
+			args = append(args, unquote.Replace(a))
+		}
+		i := 0
+		for i < len(args) && strings.HasPrefix(args[i], "-") {
+			switch args[i] {
+			case "-c", "-C":
+				i += 2
+			case "--no-pager", "-P", "--no-optional-locks":
+				i++
+			default:
+				return false
+			}
+		}
+		return i < len(args) && (args[i] == "commit" || args[i] == "tag")
+	}
+	return false
 }
 
 // shortOption reports whether a word is a cluster of short options (-uo)

@@ -690,7 +690,7 @@ func documentID(path string) string {
 // files (sed and perl only when editing in place, sort only with -o or
 // --output; git apply and git am among them); redirections are checked by
 // their target instead.
-var shellWriteRe = regexp.MustCompile(`(?:^|[\s;&|(])(?:(?:rm|mv|cp|tee|touch|truncate|dd|install|rsync|ln|shred|unlink|rmdir|mkdir|chmod|chown|xxd|git\s+(?:rm|mv|clean|apply|am))(?:\s|$)|sort(?:\s+[^\s;&|]+)*?\s+(?:-[a-zA-Z]*o\S*|--output\S*)(?:\s|$)|sed(?:\s+[^\s;&|]+)*?\s+-(?:[a-zA-Z]*i\S*|-in-place\S*)(?:\s|$)|perl(?:\s+[^\s;&|]+)*?\s+-[a-zA-Z0-9]*i\S*(?:\s|$))`)
+var shellWriteRe = regexp.MustCompile(`(?:^|[\s;&|(` + "`" + `])(?:(?:rm|mv|cp|tee|touch|truncate|dd|install|rsync|ln|shred|unlink|rmdir|mkdir|chmod|chown|xxd|git\s+(?:rm|mv|clean|apply|am))(?:\s|$)|sort(?:\s+[^\s;&|]+)*?\s+(?:-[a-zA-Z]*o\S*|--output\S*)(?:\s|$)|sed(?:\s+[^\s;&|]+)*?\s+-(?:[a-zA-Z]*i\S*|-in-place\S*)(?:\s|$)|perl(?:\s+[^\s;&|]+)*?\s+-[a-zA-Z0-9]*i\S*(?:\s|$))`)
 
 // redirectRe captures the target of a > or >> redirection.
 var redirectRe = regexp.MustCompile(`>>?\s*["']?([^\s"';&|<>]+)`)

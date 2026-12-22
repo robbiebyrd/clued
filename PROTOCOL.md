@@ -587,7 +587,16 @@ without `-r` and with no operand but `-`) on a command line with no pipe
 or process substitution (as the heredoc scan reads it, so after `$'…'`
 too), no `$(` or backquote, and, quotes removed, no shell word; any other
 body (a shell, an interpreter, `git apply`, an unknown program) is
-script.
+script. A heredoc inside a command substitution is read through to the
+command inside it: in `git commit -m "$(cat <<'EOF' … EOF)"` the consumer
+is `cat`, and the body is data when the substitution is a word (or the
+double-quoted word) of `git commit`, `git tag`, `gh`, `mind-palace` or
+`clued` at the top of its line; an assignment (`x=$( … )`), a
+substitution as command word, a backquoted command, a nested substitution
+or any other outer command leaves it script. Data bodies are left out of
+every shell rule: a quoted one (`<<'EOF'`, `<<"EOF"`) whole, an unquoted
+one except its `$( … )`, backquote and `${ … }` expansions, which bash
+runs and the rules read.
 
 The backstop, last: when the precise rules cannot follow a shell command
 (the heredoc scan is not settled, a `cd` is not followed, a heredoc goes to

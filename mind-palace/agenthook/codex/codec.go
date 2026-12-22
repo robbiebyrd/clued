@@ -377,9 +377,13 @@ func heredocPatches(argv []string, script string) []heredocPatch {
 // IsPatchHeredoc reports whether a heredoc is the input of apply_patch:
 // apply_patch (quotes removed) is the command word of the simple command
 // before its <<, followed by nothing but redirections, and its command line
-// pipes nothing (Heredoc.Piped) and, quotes removed, names no shell. (An applypatch heredoc is not read, so
+// pipes nothing (Heredoc.Piped) and, quotes removed, names no shell; it is
+// not inside a command substitution. (An applypatch heredoc is not read, so
 // its mention leaves the call incomplete.)
 func IsPatchHeredoc(scan agenthook.ShellScan, h agenthook.Heredoc) bool {
+	if h.InSubst {
+		return false // its output goes to another command
+	}
 	words := agenthook.SimpleCommand(h.Before)
 	if path.Base(agenthook.CommandWord(words)) != "apply_patch" {
 		return false
