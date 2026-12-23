@@ -73,7 +73,9 @@ scripts/verify-prime.sh            # real claude -p sessions; needs Claude crede
    asset for the `uname -s` / `uname -m` of this machine is downloaded on
    first use into `~/.claude/plugins/data/clued/bin/releases/v<version>/`
    and verified against the release's `SHA256SUMS`. A plugin update that
-   bumps the version fetches the new release and removes the old copy. Needs
+   bumps the version fetches the new release. After a download, the copies
+   of other releases that were not used for about two days are removed, so
+   two checkouts that pin different versions keep both of theirs. Needs
    `curl` or `wget` and `sha256sum` or `shasum`; a failed download is retried
    ten minutes later, not on every hook. Hooks that fire together at session
    start wait up to a minute for the one that holds the download lock.

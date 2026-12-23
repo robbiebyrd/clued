@@ -936,7 +936,12 @@ Resolution order:
    and `mind-palace_<os>_<arch>[.exe]` (`<os>` is `darwin`, `linux` or
    `windows`; `<arch>` is `amd64`, `arm64` or `arm`) into
    `~/.claude/plugins/data/clued/bin/releases/v<version>/`, verifies the
-   checksum and removes older release directories. A failed download leaves
+   checksum and then removes every other release directory in which nothing
+   changed for 49 hours. A call that uses a release writes the time (epoch
+   seconds) to `.last-used` in its directory when the time there is an hour
+   old or more, so a release that another checkout used in the last 48 hours
+   stays; a directory that cannot be written is used without the marker. A
+   failed download leaves
    `.download-failed` behind and is not retried for ten minutes; concurrent
    hooks wait on `.download.lock` (a file created exclusively) for up to a
    minute, and one that takes the lock
