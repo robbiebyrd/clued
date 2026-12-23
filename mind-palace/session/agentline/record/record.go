@@ -103,7 +103,8 @@ const (
 )
 
 // Step is something the user, the agent or the harness said, with the calls
-// the agent made in it.
+// the agent made in it: one of Actions for each action part of Content, in
+// the same order.
 type Step struct {
 	Source     string                 `json:"source" bson:"source"`
 	Content    []Part                 `json:"content,omitempty" bson:"content,omitempty"`

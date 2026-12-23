@@ -172,7 +172,7 @@ func messageOf(t testing.TB, line, message map[string]any, s *record.Step) []any
 		return nil
 	}
 	var blocks []any
-	for _, p := range s.Content {
+	for i, p := range s.Content {
 		switch p.Type {
 		case record.PartText:
 			blocks = append(blocks, map[string]any{"type": "text", "text": *p.Text})
@@ -181,7 +181,7 @@ func messageOf(t testing.TB, line, message map[string]any, s *record.Step) []any
 		case record.PartData:
 			blocks = append(blocks, p.Data)
 		case record.PartAction:
-			a := s.Action(p.ActionID)
+			a := s.ActionAt(i)
 			if a == nil {
 				t.Fatalf("the step does not hold its action %s", p.ActionID)
 			}

@@ -203,12 +203,22 @@ func TestActionRules(t *testing.T) {
 			t.Errorf("native id of %q is %q, want %q", id, got, want)
 		}
 	}
-	s := &Step{Actions: []Action{{ActionID: "a"}, {ActionID: "b", Name: "Bash"}}}
-	if got := s.Action("b"); got == nil || got.Name != "Bash" {
-		t.Errorf("action b is %+v", got)
+}
+
+func TestActionAt(t *testing.T) {
+	call := Part{Type: PartAction, ActionID: "a"}
+	s := &Step{
+		Content: []Part{call, TextPart("between"), call, {Type: PartAction, ActionID: "b"}},
+		Actions: []Action{{ActionID: "a", Name: "Bash"}, {ActionID: "a", Name: "Read"}},
 	}
-	if got := s.Action("c"); got != nil {
-		t.Errorf("action c is %+v, want none", got)
+	for i, want := range []string{"Bash", "", "Read", ""} {
+		var got string
+		if a := s.ActionAt(i); a != nil {
+			got = a.Name
+		}
+		if got != want {
+			t.Errorf("part %d is the call %q, want %q", i, got, want)
+		}
 	}
 }
 

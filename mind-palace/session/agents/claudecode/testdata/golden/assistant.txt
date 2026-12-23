@@ -154,3 +154,6 @@ assistant-one-hour-cache
     {"v":1,"agent":"claude-code","native":"assistant","model":"claude-opus-4-1-20250805","events":[{"step":{"source":"agent","content":[{"type":"text","text":"Cached for an hour."}],"metrics":{"input_tokens":4310,"output_tokens":20,"cache_read_tokens":300,"cache_write_tokens":4000,"response_id":"msg_x1","extensions":{"com.robbiebyrd.clued":{"cache_write_1h_tokens":3000}}}}}]}
 assistant-meta
     {"v":1,"agent":"claude-code","native":"assistant","model":"claude-opus-4-1-20250805","events":[{"step":{"source":"system","content":[{"type":"text","text":"A note in the agent's name, not shown."}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"assistant"}}}}}]}
+two-calls-with-one-id
+    {"v":1,"agent":"claude-code","native":"assistant","events":[{"step":{"source":"agent","content":[{"type":"action","action_id":"toolu_x12"},{"type":"text","text":"And the rates."},{"type":"action","action_id":"toolu_x12"}],"actions":[{"action_id":"toolu_x12","name":"Bash","arguments":{"command":"go vet ./..."},"canonical":{"type":"shell_command","shell_command":{"command":"go vet ./..."}}},{"action_id":"toolu_x12","name":"Read","arguments":{"file_path":"/home/dev/shop/rates.csv"},"canonical":{"type":"file_read","file_read":{"path":"/home/dev/shop/rates.csv"}}}]}}]}
+    note: two calls have the same id

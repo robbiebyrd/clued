@@ -50,14 +50,23 @@ func (s *Step) Text() string {
 	return strings.Join(texts, "\n")
 }
 
-// Action is the step's action with that id, nil when it has none.
-func (s *Step) Action(id string) *Action {
-	for i := range s.Actions {
-		if s.Actions[i].ActionID == id {
-			return &s.Actions[i]
+// ActionAt is the call Content[i] stands for, nil when that part is none.
+// The two are paired by their order: a damaged line can have two calls with
+// one id.
+func (s *Step) ActionAt(i int) *Action {
+	if s.Content[i].Type != PartAction {
+		return nil
+	}
+	n := 0
+	for _, p := range s.Content[:i] {
+		if p.Type == PartAction {
+			n++
 		}
 	}
-	return nil
+	if n >= len(s.Actions) {
+		return nil
+	}
+	return &s.Actions[n]
 }
 
 // OutputText is the text of the action's result: its text parts as they

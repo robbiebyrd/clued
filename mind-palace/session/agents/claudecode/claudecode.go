@@ -133,6 +133,7 @@ func readMessage(r *record.Record, seq int, typ string, line, msg session.Doc) {
 	}
 
 	structured := line["toolUseResult"]
+	calls := map[string]bool{}
 	for i, item := range list(msg["content"]) {
 		block := object(item)
 		if block == nil {
@@ -149,6 +150,10 @@ func readMessage(r *record.Record, seq int, typ string, line, msg session.Doc) {
 			if a.Arguments == nil && block["input"] != nil {
 				r.Notes = append(r.Notes, "the input of a tool_use is not an object")
 			}
+			if calls[a.ActionID] {
+				r.Notes = append(r.Notes, "two calls have the same id")
+			}
+			calls[a.ActionID] = true
 			s := open()
 			s.Content = append(s.Content, record.Part{Type: record.PartAction, ActionID: a.ActionID})
 			s.Actions = append(s.Actions, a)
