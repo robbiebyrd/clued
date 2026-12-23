@@ -1,6 +1,7 @@
 package query_test
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
@@ -175,6 +176,70 @@ func TestActivityNamesTheAuthor(t *testing.T) {
 	}
 	if len(authors) != 1 || !strings.HasPrefix(authors[0], "/root/count_lines: ") || !strings.HasSuffix(authors[0], "3 lines.") {
 		t.Errorf("authors = %q, want the answer of /root/count_lines", authors)
+	}
+}
+
+func TestTurnStatsCountAFailedTurn(t *testing.T) {
+	ends := func(ms int) string {
+		return fmt.Sprintf(`{"type":"event_msg","timestamp":"2026-01-15T10:00:00Z","payload":{"type":"task_complete","turn_id":"t","duration_ms":%d}}`, ms)
+	}
+	const failed = `{"type":"event_msg","timestamp":"2026-01-15T10:01:00Z","payload":{"type":"task_complete","turn_id":"t","duration_ms":4000,"error":{"message":"the model is overloaded","codex_error_info":"server_overloaded"}}}`
+	const noTime = `{"type":"event_msg","timestamp":"2026-01-15T10:02:00Z","payload":{"type":"task_complete","turn_id":"t","error":{"message":"the stream was cut"}}}`
+	st := seedLinesOf(t, "cx", session.AgentCodex, ends(1000), failed, noTime)
+	svc := &query.Service{Store: st, AccountID: account}
+	kinds := map[string]int{}
+	acts, err := svc.Activities(ctx, query.ActivitiesArgs{SessionID: "cx"})
+	must(t, err)
+	for _, a := range acts {
+		kinds[a.Kind]++
+	}
+	if kinds["turn"] != 1 || kinds["api_error"] != 2 {
+		t.Fatalf("the lines are of the kinds %v, want a turn and two errors", kinds)
+	}
+	c, err := svc.SessionContext(ctx, "cx")
+	must(t, err)
+	if want := (query.TurnStats{Turns: 2, TotalMs: 5000, MeanMs: 2500, LongestMs: 4000}); c.Turns == nil || *c.Turns != want {
+		t.Errorf("turns = %+v, want %+v", c.Turns, want)
+	}
+}
+
+// kindStore keeps the kinds each query of activities asked for.
+type kindStore struct {
+	session.Store
+	asked []string
+}
+
+func (k *kindStore) Activities(ctx context.Context, q session.ActivityQuery) ([]session.Doc, error) {
+	k.asked = append(k.asked, strings.Join(q.Kinds, ","))
+	return k.Store.Activities(ctx, q)
+}
+
+// TestTurnStatsOfALongSession: the errors of a Claude Code session, which
+// have no duration, do not use up the turns that are read.
+func TestTurnStatsOfALongSession(t *testing.T) {
+	var lines []string
+	for i := range 620 {
+		if i%2 == 0 {
+			lines = append(lines, fmt.Sprintf(`{"type":"system","subtype":"turn_duration","durationMs":%d}`, 1000+i))
+		} else {
+			lines = append(lines, `{"type":"system","subtype":"api_error","status":529}`)
+		}
+	}
+	for _, agent := range []string{"", session.AgentClaudeCode} {
+		st := &kindStore{Store: seedLinesOf(t, "cc", agent, lines...)}
+		svc := &query.Service{Store: st, AccountID: account}
+		c, err := svc.SessionContext(ctx, "cc")
+		must(t, err)
+		total := int64(0)
+		for i := 0; i < 620; i += 2 {
+			total += int64(1000 + i)
+		}
+		if want := (query.TurnStats{Turns: 310, TotalMs: total, MeanMs: total / 310, LongestMs: 1618}); c.Turns == nil || *c.Turns != want {
+			t.Errorf("turns = %+v, want %+v", c.Turns, want)
+		}
+		if got := strings.Join(st.asked, "; "); got != "turn" {
+			t.Errorf("the store was asked for %q, want turn only", got)
+		}
 	}
 }
 
