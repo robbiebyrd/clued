@@ -2315,14 +2315,17 @@ none. Sessions, lines, subagent lines and blobs are keyed without the
 account (`session_id`; `session_id`, `seq`; `session_id`, `subagent_id`,
 `seq`; `session_id`, `blob_type`, `name`), so `PUT /sessions`,
 `/transcript-lines`, `/subagent-lines` and `/blobs` can meet such a
-document: it is left as it is, the other documents of the request are
-stored, and the answer is the one of a write that stored them all
-(`upserted` counts what was sent). Sending it again would change nothing, so
+document: it is left as it is. Nor does a write add lines, subagent lines or
+blobs to a session whose record is stored under another account, or under
+none, so the keys its owner has not written yet stay free; before the first
+`PUT /sessions` of an id, any account can write under it. Such documents are
+left out, the other documents of the request are stored, and the answer is
+the one of a write that stored them all (`upserted` counts what was sent). Sending it again would change nothing, so
 a client goes on as after any stored write. The server logs one line per
 collection and request, with the collection, the token's account, the first
 session id and the counts. The writes under `/sessions/{id}/…` find no such
-session, as below. Which account holds a key is decided by the store in the
-write itself: the first one to write it.
+session, as below. Which account holds a session or a key is decided by the
+store in the write itself: the first one to write it.
 
 A write may carry `X-Clued-Replay: 1`: it replays history (`session
 backfill`, which makes every write under `session.WithReplay`;

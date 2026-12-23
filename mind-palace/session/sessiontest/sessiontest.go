@@ -145,6 +145,7 @@ func run(t *testing.T, open func(*testing.T) session.Store, only []string) {
 		{caseLineOwner, lineOwner},
 		{caseSubagentOwner, subagentOwner},
 		{caseBlobOwner, blobOwner},
+		{caseUnwrittenKeys, unwrittenKeys},
 		{caseUnownedDocs, unownedDocs},
 		{caseFirstWriteRace, firstWriteRace},
 		{caseSameAccountRace, sameAccountRace},

@@ -16,7 +16,7 @@ import (
 // another account's documents, for RunOnly: a host that puts its own
 // decorators around a store runs at least these over the wrapped store.
 var OwnershipCases = []string{
-	caseSessionOwner, caseLineOwner, caseSubagentOwner, caseBlobOwner,
+	caseSessionOwner, caseLineOwner, caseSubagentOwner, caseBlobOwner, caseUnwrittenKeys,
 	caseGitInfo, caseUnownedDocs, caseFirstWriteRace, caseSameAccountRace, caseExclusionOwner,
 }
 
@@ -25,6 +25,7 @@ const (
 	caseLineOwner       = "a transcript batch never changes another account's lines and stores its others"
 	caseSubagentOwner   = "a subagent write never changes another account's lines and stores its others"
 	caseBlobOwner       = "a blob upsert never changes another account's blob"
+	caseUnwrittenKeys   = "no account writes under a session another account has, so its owner's later writes are stored"
 	caseGitInfo         = "git info is written only when git_origin is missing, and only by the owning account"
 	caseUnownedDocs     = "a document stored without an account is not taken by one"
 	caseFirstWriteRace  = "of two accounts writing one session at once a single one owns each document"
@@ -135,6 +136,47 @@ func blobOwner(t *testing.T, s session.Store) {
 
 	must(t, s.UpsertBlob(ctx, blobFrom("s1", "n", "acc", "a2")))
 	eq(t, "the owner's later write", ok(s.Blobs(ctx, "acc", "s1"))[0]["content"], "a2")
+}
+
+// unwrittenKeys has another account write the lines, subagent lines and blobs
+// of a session that its owner has not written yet; those keys stay free.
+func unwrittenKeys(t *testing.T, s session.Store) {
+	for _, owner := range []string{"acc", "unknown", ""} {
+		sid, own := "s-"+owner, "own-"+owner
+		must(t, s.UpsertSession(ctx, session.Session{SessionID: sid, AccountID: owner, LastSeen: t0}))
+		must(t, s.UpsertTranscriptLines(ctx, []session.TranscriptLine{lineFrom(sid, 0, owner, "a")}))
+
+		var lines []session.TranscriptLine
+		var subs []session.SubagentLine
+		for seq := range 4 {
+			lines = append(lines, lineFrom(sid, seq, "other", "b"), lineFrom(own, seq, "other", "b"))
+			subs = append(subs, subLineFrom(sid, seq, "other", "b"), subLineFrom(own, seq, "other", "b"))
+		}
+		must(t, s.UpsertTranscriptLines(ctx, lines))
+		must(t, s.UpsertSubagentLines(ctx, subs))
+		must(t, s.UpsertSubagentLine(ctx, subLineFrom(sid, 4, "other", "b")))
+		must(t, s.UpsertBlob(ctx, blobFrom(sid, "n", "other", "b")))
+		must(t, s.UpsertBlob(ctx, blobFrom(own, "n", "other", "b")))
+
+		what := fmt.Sprintf(" (owner %q)", owner)
+		eq(t, "the other account's lines"+what, ok(s.CountTranscriptLines(ctx, "other", sid)), 0)
+		eq(t, "the other account's subagents"+what, ok(s.SubagentIDs(ctx, "other", sid)), []string{})
+		eq(t, "the other account's blobs"+what, len(ok(s.Blobs(ctx, "other", sid))), 0)
+		// Its writes to a session nobody has a record of are stored.
+		eq(t, "the batch's other lines"+what, ok(s.CountTranscriptLines(ctx, "other", own)), 4)
+		eq(t, "the batch's other subagent lines"+what, len(ok(s.SubagentLines(ctx, "other", own, "ag"))), 4)
+		eq(t, "the other account's own blob"+what, len(ok(s.Blobs(ctx, "other", own))), 1)
+
+		must(t, s.UpsertTranscriptLines(ctx, []session.TranscriptLine{lineFrom(sid, 1, owner, "a"), lineFrom(sid, 2, owner, "a")}))
+		must(t, s.UpsertSubagentLines(ctx, []session.SubagentLine{subLineFrom(sid, 0, owner, "a")}))
+		must(t, s.UpsertSubagentLine(ctx, subLineFrom(sid, 4, owner, "a")))
+		must(t, s.UpsertBlob(ctx, blobFrom(sid, "n", owner, "a")))
+		if owner != "" { // a read with no account is every account's
+			eq(t, "the owner's lines"+what, writers(ok(s.TranscriptLines(ctx, session.LineQuery{AccountID: owner, SessionID: sid}))), []string{"a", "a", "a"})
+			eq(t, "the owner's subagent lines"+what, writers(ok(s.SubagentLines(ctx, owner, sid, "ag"))), []string{"a", "a"})
+			eq(t, "the owner's blobs"+what, len(ok(s.Blobs(ctx, owner, sid))), 1)
+		}
+	}
 }
 
 // unownedDocs writes over documents stored with no account and under

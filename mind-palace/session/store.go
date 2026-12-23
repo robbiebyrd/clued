@@ -430,11 +430,13 @@ type Lookup interface {
 // writer with an account, under none. The upserts (UpsertSession,
 // UpsertTranscriptLines, UpsertSubagentLine, UpsertSubagentLines and
 // UpsertBlob) are keyed without the account, so one can meet such a
-// document: the store leaves it as it is, stores the rest of the batch, logs
+// document: the store leaves it as it is. Telling whose document it is and
+// writing are one atomic step. Nor does a store take lines, subagent lines or
+// blobs of a session whose record is another account's, so the keys the owner
+// has not written yet stay free. The store stores the rest of the batch, logs
 // what it left out (LogRefused) and returns nil, since trying again would
-// give the same answer. Telling whose document it is and writing are one
-// atomic step. A store of one person's (the adapters' WithRestamp) instead
-// stamps the document with the writer's account.
+// give the same answer. A store of one person's (the adapters' WithRestamp)
+// instead stamps the document with the writer's account.
 type Store interface {
 	Lookup
 	// UpsertSession sets the present fields and sets started_at on insert only.
@@ -442,7 +444,7 @@ type Store interface {
 	TouchSession(ctx context.Context, accountID, sessionID string, at time.Time) error
 	// SetGitInfoIfMissing writes the git info of the account's session only
 	// when git_origin is absent; a session the account does not have is left
-	// alone.
+	// alone (a store of one person's takes it whatever its account).
 	SetGitInfoIfMissing(ctx context.Context, accountID, sessionID, origin, branch string) error
 	// SetModel records the model serving the session: when the stored model
 	// differs, it sets model and model_changed_at (to at) and reports the

@@ -27,6 +27,19 @@ func RunRestamp(t *testing.T, open func(*testing.T) session.Store) {
 	} {
 		t.Run(c.name, func(t *testing.T) { restamped(t, open(t), c.from, c.to) })
 	}
+	t.Run("git info is written whatever account the session is stored under", func(t *testing.T) { restampedGitInfo(t, open(t)) })
+}
+
+// restampedGitInfo is a daemon started before the login: its late git lookup
+// still names "unknown" when another writer has stamped the session.
+func restampedGitInfo(t *testing.T, s session.Store) {
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "unknown", LastSeen: t0}))
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "acc", LastSeen: t0}))
+	must(t, s.SetGitInfoIfMissing(ctx, "unknown", "s1", "git@github.com:a/a.git", "main"))
+	must(t, s.SetGitInfoIfMissing(ctx, "unknown", "s1", "git@github.com:b/b.git", "b"))
+	got := ok(s.GetSession(ctx, "acc", "s1"))
+	eq(t, "git_origin", got["git_origin"], "git@github.com:a/a.git")
+	eq(t, "git_branch", got["git_branch"], "main")
 }
 
 func restamped(t *testing.T, s session.Store, from, to string) {

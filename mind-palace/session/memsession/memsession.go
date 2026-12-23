@@ -298,11 +298,12 @@ func (s *Store) filter(col string, match func(session.Doc) bool) []session.Doc {
 }
 
 // upsert applies set to the document matching key, or inserts a new one made
-// of key, set and onInsert. A document another account holds is left as it
-// is, unless the store restamps, and stored is false.
+// of key, set and onInsert. Unless the store restamps, a document another
+// account holds is left as it is and nothing is inserted under a session
+// whose record is another account's; stored is then false.
 func (s *Store) upsert(col, accountID string, key, set, onInsert session.Doc) (stored bool) {
 	d := s.find(col, func(d session.Doc) bool { return hasFields(d, key) })
-	if d != nil && !s.restamp && !owned(d, accountID) {
+	if !s.restamp && (d != nil && !owned(d, accountID) || col != sessions && s.sessionHeld(accountID, strOf(key, "session_id"))) {
 		return false
 	}
 	if d == nil {
@@ -319,6 +320,12 @@ func (s *Store) upsert(col, accountID string, key, set, onInsert session.Doc) (s
 		d[k] = deepCopy(v)
 	}
 	return true
+}
+
+// sessionHeld reports whether the session has a record, and only of another
+// account.
+func (s *Store) sessionHeld(accountID, sessionID string) bool {
+	return s.ownedSession(accountID, sessionID) == nil && s.find(sessions, func(d session.Doc) bool { return d["session_id"] == sessionID }) != nil
 }
 
 func hasFields(d, fields session.Doc) bool {
@@ -520,7 +527,9 @@ func (s *Store) TouchSession(_ context.Context, accountID, sessionID string, at 
 func (s *Store) SetGitInfoIfMissing(_ context.Context, accountID, sessionID, origin, branch string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	d := s.ownedSession(accountID, sessionID)
+	d := s.find(sessions, func(d session.Doc) bool {
+		return d["session_id"] == sessionID && (s.restamp || owned(d, accountID))
+	})
 	if d == nil || d["git_origin"] != nil {
 		return nil
 	}

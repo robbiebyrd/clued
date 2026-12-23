@@ -99,6 +99,19 @@ func TestAWriteLeftOutIsLogged(t *testing.T) {
 		t.Errorf("log = %q, want one line without the holder or the content", out)
 	}
 
+	// Lines left out for their session's record and lines left out for the
+	// key itself are one line of the log.
+	if err := s.UpsertSession(ctx, session.Session{SessionID: "s4", AccountID: "holder", LastSeen: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	logs.Reset()
+	if err := s.UpsertTranscriptLines(ctx, []session.TranscriptLine{line("writer", "s1", 0, "x"), line("writer", "s4", 0, "x"), line("writer", "s4", 1, "x")}); err != nil {
+		t.Fatal(err)
+	}
+	if out := logs.String(); strings.Count(out, "\n") != 1 || !strings.Contains(out, "documents=3") || !strings.Contains(out, "sessions=2") {
+		t.Errorf("log = %q, want one line for the 3 documents of 2 sessions", out)
+	}
+
 	// A document over MongoDB's 16 MiB is an error beside the one left out.
 	err := s.UpsertTranscriptLines(ctx, []session.TranscriptLine{line("writer", "s1", 0, "x"), line("writer", "s3", 0, strings.Repeat("x", 17<<20))})
 	if err == nil {

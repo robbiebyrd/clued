@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -82,6 +83,51 @@ func TestWritesNeverChangeAnotherAccountsDocuments(t *testing.T) {
 		}
 		if got := docsOf(t, h, accountB, "POST", "/transcript-lines/query", map[string]any{"sessionId": "s2"}); len(got) != 2 {
 			t.Errorf("the batch's other lines: %d stored, want 2", len(got))
+		}
+	})
+}
+
+// Lines, subagent lines and blobs another account sends for the owner's
+// session before the owner has written them do not take their keys.
+func TestTheOwnersLaterWritesAreStored(t *testing.T) {
+	sessiontest.EachStore(t, func(t *testing.T, st session.Store) {
+		h := ownRoutes(t, st)
+		writes := func(account, by string, from, to int) {
+			t.Helper()
+			var lines []session.TranscriptLine
+			var subs []session.SubagentLine
+			for seq := from; seq < to; seq++ {
+				lines = append(lines, session.TranscriptLine{SessionID: "s1", Seq: seq, Line: map[string]any{"type": "user", "by": by}})
+				subs = append(subs, session.SubagentLine{SessionID: "s1", SubagentID: "ag", Seq: seq, Line: map[string]any{"type": "user", "by": by}})
+			}
+			var got struct{ Upserted int }
+			mustOK(t, h, account, "PUT", "/transcript-lines", lines, &got)
+			if got.Upserted != to-from {
+				t.Errorf("upserted = %d, want what was sent: %d", got.Upserted, to-from)
+			}
+			mustOK(t, h, account, "PUT", "/subagent-lines", subs, nil)
+			mustOK(t, h, account, "PUT", "/blobs", session.Blob{SessionID: "s1", BlobType: "tool-result", Name: fmt.Sprint("n", from), Content: by, Encoding: "utf8"}, nil)
+		}
+		putSession(t, h, accountA, session.Session{SessionID: "s1", Cwd: "/a", LastSeen: t0})
+		writes(accountA, "a", 0, 2)
+		writes(accountB, "b", 0, 400)
+		writes(accountB, "b", 2, 3)
+		writes(accountA, "a", 2, 4)
+
+		ctx := context.Background()
+		for account, want := range map[string]int{accountA: 4, accountB: 0} {
+			n, err := st.CountTranscriptLines(ctx, account, "s1")
+			if err != nil || n != want {
+				t.Errorf("%s has %d lines (%v), want %d", account, n, err, want)
+			}
+			subs, err := st.SubagentLines(ctx, account, "s1", "ag")
+			if err != nil || len(subs) != want {
+				t.Errorf("%s has %d subagent lines (%v), want %d", account, len(subs), err, want)
+			}
+			blobs, err := st.Blobs(ctx, account, "s1")
+			if err != nil || len(blobs) != want/2 {
+				t.Errorf("%s has %d blobs (%v), want %d", account, len(blobs), err, want/2)
+			}
 		}
 	})
 }

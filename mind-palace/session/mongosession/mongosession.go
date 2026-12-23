@@ -596,9 +596,9 @@ func (s *Store) find(ctx context.Context, col string, filter bson.D, projection,
 	return toDocs(raw), nil
 }
 
-// mine narrows the unique key of an upsert to the writing account's
-// document, unless the store restamps. Where another account holds the key
-// nothing matches, the insert follows and the unique index refuses it, so
+// mine narrows the filter of a write to the writing account's document,
+// unless the store restamps. Where another account holds the key of an
+// upsert nothing matches, the insert follows and the unique index refuses it, so
 // whose document it is and the write are one atomic step.
 func (s *Store) mine(filter bson.D, accountID string) bson.D {
 	if s.restamp {
@@ -617,20 +617,50 @@ func upsertModel(filter, set, onInsert bson.D) mongo.WriteModel {
 }
 
 // bulkUpsert makes the upserts in one unordered write; refs[i] names the
-// account and session of models[i]. An upsert the unique index refuses is
-// tried once more: it may have lost the insert to another write of the same
-// account, whose document it then matches (MongoDB retries that itself only
-// when the filter is the unique key alone). One refused twice met another
-// account's document: it is left out and logged, and is no error, so the
-// caller does not send it again. The other upserts are stored either way.
+// account and session of models[i]. An upsert is left out and logged, and is
+// no error, so the caller does not send it again, when
+//   - the session's record is another account's (heldSessions): a line or
+//     blob its owner has not written yet would take the key from the owner; or
+//   - another account's document holds the key: the unique index refuses the
+//     insert.
+//
+// A refused upsert is tried once more first: it may have lost the insert to
+// another write of the same account, whose document it then matches (MongoDB
+// retries that itself only when the filter is the unique key alone). The
+// other upserts are stored either way.
 func (s *Store) bulkUpsert(ctx context.Context, col string, refs []session.SessionRef, models []mongo.WriteModel) error {
 	write := func(models []mongo.WriteModel) error {
 		_, err := s.coll(col).BulkWrite(ctx, models, options.BulkWrite().SetOrdered(false))
 		return err
 	}
+	if s.restamp {
+		return write(models)
+	}
+	var leftOut []session.SessionRef
+	defer func() { session.LogRefused(s.logger(), col, leftOut) }()
+	if col != sessions {
+		held, err := s.heldSessions(ctx, refs)
+		if err != nil {
+			return fmt.Errorf("look up the owners of the sessions: %w", err)
+		}
+		if len(held) > 0 {
+			var freeRefs []session.SessionRef
+			var free []mongo.WriteModel
+			for i, ref := range refs {
+				if held[ref] {
+					leftOut = append(leftOut, ref)
+					continue
+				}
+				freeRefs, free = append(freeRefs, ref), append(free, models[i])
+			}
+			if refs, models = freeRefs, free; len(models) == 0 {
+				return nil
+			}
+		}
+	}
 	err := write(models)
-	if err == nil || s.restamp {
-		return err
+	if err == nil {
+		return nil
 	}
 	dup, failed := duplicates(err)
 	if len(dup) == 0 {
@@ -641,12 +671,43 @@ func (s *Store) bulkUpsert(ctx context.Context, col string, refs []session.Sessi
 		again[i] = models[at]
 	}
 	dup2, failed2 := duplicates(write(again))
-	refused := make([]session.SessionRef, len(dup2))
-	for i, at := range dup2 {
-		refused[i] = refs[dup[at]]
+	for _, at := range dup2 {
+		leftOut = append(leftOut, refs[dup[at]])
 	}
-	session.LogRefused(s.logger(), col, refused)
 	return errors.Join(failed, failed2)
+}
+
+// heldSessions returns the refs whose session has a record, and only of
+// another account (or of none, for a writer with one). It is read before the
+// write, not with it: a session's record never changes its account, so once
+// the owner has one, every later write of another account finds it. Only what
+// was written before the owner's first session upsert can hold a key.
+func (s *Store) heldSessions(ctx context.Context, refs []session.SessionRef) (map[session.SessionRef]bool, error) {
+	distinct := map[session.SessionRef]bool{}
+	var ids []string
+	for _, r := range refs {
+		if !distinct[r] {
+			distinct[r] = true
+			ids = append(ids, r.SessionID)
+		}
+	}
+	docs, err := s.find(ctx, sessions, key("session_id", key("$in", uniqueSorted(ids))), key("_id", 0, "session_id", 1, "account_id", 1), nil, 0, 0)
+	if err != nil {
+		return nil, err
+	}
+	recorded, own := map[string]bool{}, map[session.SessionRef]bool{}
+	for _, d := range docs {
+		sid, _ := d.String("session_id")
+		account, _ := d.String("account_id")
+		recorded[sid], own[session.SessionRef{AccountID: account, SessionID: sid}] = true, true
+	}
+	held := map[session.SessionRef]bool{}
+	for r := range distinct {
+		if recorded[r.SessionID] && !own[r] {
+			held[r] = true
+		}
+	}
+	return held, nil
 }
 
 // duplicates splits the error of a bulk write into the positions of the
@@ -716,7 +777,7 @@ func (s *Store) TouchSession(ctx context.Context, accountID, sessionID string, a
 
 func (s *Store) SetGitInfoIfMissing(ctx context.Context, accountID, sessionID, origin, branch string) error {
 	set := setPresent(key("git_origin", origin), "git_branch", branch, "project_slug", session.ProjectSlugOf(session.Session{GitOrigin: origin}))
-	return s.update(ctx, sessions, key("session_id", sessionID, "account_id", accountOrNone(accountID), "git_origin", key("$exists", false)), set)
+	return s.update(ctx, sessions, s.mine(key("session_id", sessionID, "git_origin", key("$exists", false)), accountID), set)
 }
 
 func (s *Store) SetModel(ctx context.Context, accountID, sessionID, model string, at time.Time) (string, bool, error) {
