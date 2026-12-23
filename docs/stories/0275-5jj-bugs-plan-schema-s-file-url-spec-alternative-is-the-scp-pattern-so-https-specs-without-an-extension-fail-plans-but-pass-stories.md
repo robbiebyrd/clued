@@ -3,11 +3,12 @@ id: 0275-5jj
 title: Plan schema's "File URL" spec alternative is the scp pattern, so https specs without an extension fail plans but pass stories
 purpose: A spec link that one schema accepts, the other accepts too.
 type: bugs
-status: pending
+status: in_progress
 priority: "3"
 effort: S
 created: "2026-12-23T04:23:13.618Z"
-updated: "2026-12-23T04:23:13.618Z"
+updated: "2026-12-23T06:53:07.021Z"
+started: "2026-12-23T06:53:07.021Z"
 tags:
   - schema
   - plans
@@ -27,6 +28,7 @@ progress:
     status: pending
 sessions:
   - 7d27cf17-fb92-477e-b060-e69bfbeb42bb
+  - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
 
 # Plan schema's "File URL" spec alternative is the scp pattern, so https specs without an extension fail plans but pass stories

@@ -2,10 +2,11 @@
 id: 0267-2fb
 title: The session API's hook-events-by-tool-use route ignores the token's account
 type: bugs
-status: pending
+status: in_progress
 priority: "3"
 created: "2026-12-22T22:44:39.245Z"
-updated: "2026-12-22T22:44:39.245Z"
+updated: "2026-12-23T06:53:02.214Z"
+started: "2026-12-23T06:53:02.214Z"
 tags: []
 milestone: ""
 due_date: ""
@@ -24,6 +25,7 @@ progress:
     status: pending
 sessions:
   - 59c992dc-7e02-4959-a73e-087c3c15b1de
+  - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
 
 # The session API's hook-events-by-tool-use route ignores the token's account

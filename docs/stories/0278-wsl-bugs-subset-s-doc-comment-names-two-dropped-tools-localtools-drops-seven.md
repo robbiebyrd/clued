@@ -3,11 +3,13 @@ id: 0278-wsl
 title: Subset's doc comment names two dropped tools; localTools drops seven
 purpose: The comment on `sessionmcp.Subset` lists the tools remote mode leaves out.
 type: bugs
-status: pending
+status: complete
 priority: "5"
 effort: XS
 created: "2026-12-23T04:23:52.091Z"
-updated: "2026-12-23T04:23:52.091Z"
+updated: "2026-12-23T06:53:37.782Z"
+started: "2026-12-23T06:50:43.568Z"
+completed: "2026-12-23T06:53:37.782Z"
 tags:
   - mcp
   - remote
@@ -20,11 +22,14 @@ links:
   repo:
     remote: https://github.com/robbiebyrd/clued
     local: ~/clued
+  web:
+    pull-request: https://github.com/robbiebyrd/clued/pull/111
 progress:
   "1":
-    status: pending
+    status: complete
 sessions:
   - 7d27cf17-fb92-477e-b060-e69bfbeb42bb
+  - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
 
 # Subset's doc comment names two dropped tools; localTools drops seven
@@ -43,6 +48,10 @@ Say that remote mode leaves out every tool in `localTools` and why (they need th
 
 ## Acceptance Criteria
 
-- [ ] [MANUAL] The `Subset` doc comment agrees with the contents of `localTools`
+- [x] [MANUAL] The `Subset` doc comment agrees with the contents of `localTools`
 
 ## Work Log
+
+### 2026-12-23T06:50:45.125Z - Fixed (2026-12-23) on fix/doc-comments; the text was checked against the code it describes.
+
+### 2026-12-23T06:53:36.835Z - Merged to main in PR #111.

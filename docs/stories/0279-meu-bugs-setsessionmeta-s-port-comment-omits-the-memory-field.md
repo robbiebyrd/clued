@@ -3,11 +3,13 @@ id: 0279-meu
 title: SetSessionMeta's port comment omits the memory field
 purpose: The comment on the `SetSessionMeta` port lists every field the transport and the ingest set through it.
 type: bugs
-status: pending
+status: complete
 priority: "5"
 effort: XS
 created: "2026-12-23T04:23:56.781Z"
-updated: "2026-12-23T04:23:56.781Z"
+updated: "2026-12-23T06:53:40.011Z"
+started: "2026-12-23T06:50:47.851Z"
+completed: "2026-12-23T06:53:40.011Z"
 tags:
   - session
 milestone: ""
@@ -19,11 +21,14 @@ links:
   repo:
     remote: https://github.com/robbiebyrd/clued
     local: ~/clued
+  web:
+    pull-request: https://github.com/robbiebyrd/clued/pull/111
 progress:
   "1":
-    status: pending
+    status: complete
 sessions:
   - 7d27cf17-fb92-477e-b060-e69bfbeb42bb
+  - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
 
 # SetSessionMeta's port comment omits the memory field
@@ -42,6 +47,10 @@ Name `memory` beside the eight fields, with what sets it and what reads it.
 
 ## Acceptance Criteria
 
-- [ ] [MANUAL] The `SetSessionMeta` comment names every field `sessionapi.go` and `ingest.go` pass to it, including `memory`
+- [x] [MANUAL] The `SetSessionMeta` comment names every field `sessionapi.go` and `ingest.go` pass to it, including `memory`
 
 ## Work Log
+
+### 2026-12-23T06:50:48.661Z - Fixed (2026-12-23) on fix/doc-comments; the text was checked against the code it describes.
+
+### 2026-12-23T06:53:39.447Z - Merged to main in PR #111.
