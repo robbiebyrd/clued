@@ -915,9 +915,9 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 			case errors.Is(err, daemon.ErrAddrInUse):
 				if cfg.SocketPath != "" {
 					// The lock or the socket: another daemon of this user's.
-					fmt.Fprintf(a.Stderr, "clued daemon already running (%s)\n", strings.TrimPrefix(err.Error(), daemon.ErrAddrInUse.Error()+": "))
+					fmt.Fprintf(a.Stderr, "%s (%s)\n", daemon.AlreadyRunning, strings.TrimPrefix(err.Error(), daemon.ErrAddrInUse.Error()+": "))
 				} else {
-					fmt.Fprintf(a.Stderr, "clued daemon already running on %s\n", addr)
+					fmt.Fprintf(a.Stderr, "%s on %s\n", daemon.AlreadyRunning, addr)
 				}
 				return nil
 			case err != nil:

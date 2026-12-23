@@ -308,9 +308,10 @@ names the running daemon's pid and socket). A daemon started while an old
 one is still stopping, its socket gone, waits up to 15 seconds for the old
 one's lock. A socket left by a daemon that died is replaced on the next
 start. The daemon writes its pid in `daemon.pid` next to its lock;
-`session-start` (after a plugin update) and `uninstall` stop the daemon by
-that pid, after checking it is your `mind-palace session daemon`, never by
-name.
+`session-start` (after a plugin update), Codex's session start (the same
+rules, see [plugin.md](plugin.md#hooks-served-by-the-binary)) and
+`uninstall` stop the daemon by that pid, after checking it is your
+`mind-palace session daemon`, never by name.
 
 **Home folder on NFS or SMB.** The lock is a `flock`. With a home shared
 between hosts, one host's daemon holds it and the other hosts' hooks write

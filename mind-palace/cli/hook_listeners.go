@@ -14,6 +14,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/hookguard"
 	"github.com/robbiebyrd/clued/mind-palace/kind"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonstart"
 	"github.com/robbiebyrd/clued/mind-palace/store"
 )
 
@@ -28,6 +29,7 @@ const (
 	primeTimeout         = 4 * time.Second
 	captureTimeout       = 10 * time.Second
 	contextWarmTimeout   = 3 * time.Second
+	daemonStartTimeout   = 15 * time.Second
 	statusReviewInterval = 30 * time.Minute
 )
 
@@ -63,6 +65,14 @@ func (a *App) hookRegistry() *agenthook.Registry {
 			Name: "prime", Mode: agenthook.Sync, Priority: 20, Timeout: primeTimeout, SkipNoCapture: true,
 			Kinds:  []agenthook.Kind{agenthook.KindSessionStart},
 			Handle: a.listenPrime,
+		},
+		{
+			// Codex has no session-start script: its session start starts the
+			// daemon, before the capture posts the event to it.
+			Name: "daemon-start", Mode: agenthook.Background, Priority: -10, Timeout: daemonStartTimeout, SkipNoCapture: true,
+			Agents:  []string{"codex"},
+			Kinds:   []agenthook.Kind{agenthook.KindSessionStart},
+			Observe: a.listenDaemonStart,
 		},
 		{
 			Name: "capture", Mode: agenthook.Background, Priority: 0, Timeout: captureTimeout, SkipNoCapture: true,
@@ -196,6 +206,23 @@ func (a *App) listenCapture(ctx context.Context, ev *agenthook.Event) error {
 		return errors.Join(err, startMemoryFor(cfg, ev))
 	}
 	return a.captureLocal(ctx, cfg, ev, doc)
+}
+
+// ensureDaemon is daemonstart.Ensure; tests replace it.
+var ensureDaemon = daemonstart.Ensure
+
+// listenDaemonStart starts the local daemon at a Codex session start when
+// none answers, as hooks/session-start does for Claude Code
+// (daemonstart.ForCodex says when).
+func (a *App) listenDaemonStart(ctx context.Context, ev *agenthook.Event) error {
+	o, ok := daemonstart.ForCodex(a.sessionConfig(), defaultConfigFolder(a.sess.configPath))
+	if !ok {
+		return nil
+	}
+	if _, err := ensureDaemon(ctx, o); err != nil {
+		return fmt.Errorf("%s session=%s: %w", ev.NativeName, ev.Session.ID, err)
+	}
+	return nil
 }
 
 // startMemoryRun starts `session memory run` detached; tests replace it.

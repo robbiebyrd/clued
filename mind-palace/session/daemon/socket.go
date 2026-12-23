@@ -26,6 +26,10 @@ const LockFile = "daemon.lock"
 // holding it: its pid and its socket, one per line.
 const PidFile = "daemon.pid"
 
+// AlreadyRunning starts the line `session daemon` prints before it exits 0
+// because another daemon holds the lock (ErrAddrInUse).
+const AlreadyRunning = "clued daemon already running"
+
 // lockRetryInterval is how often a held lock is tried again (lockFolders).
 const lockRetryInterval = 100 * time.Millisecond
 

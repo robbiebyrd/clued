@@ -102,6 +102,7 @@ func TestHookRegistryHoldsTheDesignedListeners(t *testing.T) {
 		"status-review": {agenthook.Sync, []agenthook.Kind{"session.start", "prompt.submitted"}, nil, 10, 3 * time.Second, true},
 		"prime":         {agenthook.Sync, []agenthook.Kind{"session.start"}, nil, 20, 4 * time.Second, true},
 		"capture":       {agenthook.Background, nil, nil, 0, 10 * time.Second, true},
+		"daemon-start":  {agenthook.Background, []agenthook.Kind{"session.start"}, nil, -10, 15 * time.Second, true},
 		"context-warm": {agenthook.Background, []agenthook.Kind{"session.start", "prompt.submitted", "tool.post", "file.edited", "agent.stop", "cwd.changed"},
 			nil, 10, 3 * time.Second, true},
 	}
@@ -122,6 +123,14 @@ func TestHookRegistryHoldsTheDesignedListeners(t *testing.T) {
 	for _, l := range got {
 		if l.Name == "write-guard" && !slices.Equal(l.NativeTools["claude-code"], []string{"EnterPlanMode", "ExitPlanMode"}) {
 			t.Errorf("write-guard native tools = %v", l.NativeTools)
+		}
+		// Claude Code's session start has its own script that starts the daemon.
+		var agents []string
+		if l.Name == "daemon-start" {
+			agents = []string{"codex"}
+		}
+		if !slices.Equal(l.Agents, agents) {
+			t.Errorf("%s agents = %v, want %v", l.Name, l.Agents, agents)
 		}
 	}
 }

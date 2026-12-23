@@ -160,6 +160,20 @@ order they answer one event:
   longest sections are trimmed first) and collected within 3 seconds; a
   store that is down costs a line, not the session start. Set
   `primeOnStart` to `false` to turn it off.
+- **`daemon-start`** (Codex's SessionStart only, background, before the
+  capture). Codex has no `session-start` script, so once its hooks are
+  installed (the record `codex-hooks.json` exists) its session start starts
+  the local daemon the way `hooks/session-start` does: it resolves the
+  binary through the launcher (`bin/clued-hook --locate`), stops this
+  config's daemon when that binary is not the one `daemon.binary` records
+  or was built after the daemon started (a dev checkout, whichever run of
+  the shim rebuilt it), finding it by `daemon.pid` and checking it is your
+  `mind-palace session daemon`, and starts `bin/clued-hook session daemon`
+  detached, in the data folder, its output added to `daemon.log`, when
+  nothing answers on the socket. A lock file (`daemon.start.lock`) keeps session starts that run at
+  once to one launch. Nothing is started in remote mode, with
+  `CLUED_NO_CAPTURE=1`, in a Claude Code cloud container, for a `--config`
+  other than the default one, or on Windows (the launcher is a bash script).
 - **`capture`** and **`context-warm`** (background: `hook run
   --background`, run by `hooks/event-relay`; the capture on every event, the
   warming on the events that can change a project's context: SessionStart,
