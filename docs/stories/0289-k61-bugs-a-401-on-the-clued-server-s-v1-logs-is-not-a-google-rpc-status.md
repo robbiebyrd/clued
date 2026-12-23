@@ -3,11 +3,12 @@ id: 0289-k61
 title: A 401 on the clued server's /v1/logs is not a google.rpc.Status
 purpose: An OTLP exporter gets the error body the protocol promises on every failure.
 type: bugs
-status: in_progress
+status: complete
 priority: "4"
 created: "2026-12-23T07:21:55.027Z"
-updated: "2026-12-23T07:22:16.863Z"
+updated: "2026-12-23T07:45:45.620Z"
 started: "2026-12-23T07:22:16.863Z"
+completed: "2026-12-23T07:45:45.620Z"
 tags:
   - server
   - otel
@@ -16,9 +17,12 @@ due_date: ""
 planned_start: ""
 planned_end: ""
 order: 0
+links:
+  web:
+    pull-request: https://github.com/robbiebyrd/clued/pull/119
 progress:
   "1":
-    status: pending
+    status: complete
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
@@ -41,6 +45,8 @@ Confirm it with a request to the server's handler, then answer 401 on the OTLP p
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: A test sends an unauthenticated POST to `/v1/logs` on the clued server and checks the body PROTOCOL.md 7.10 describes
+- [x] VERIFY: A test sends an unauthenticated POST to `/v1/logs` on the clued server and checks the body PROTOCOL.md 7.10 describes
 
 ## Work Log
+
+### 2026-12-23T07:45:43.948Z - Merged to main in PR #119.
