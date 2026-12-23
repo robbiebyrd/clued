@@ -82,32 +82,59 @@ func SortUsage(totals []UsageTotal) {
 }
 
 // LongPromptTokens is the prompt size above which a model with a
-// LongPrompt price charges it: Claude Haiku 5.5 prices a request whose
-// prompt (input, cache writes and cache reads) is over 100,000 tokens higher.
+// LongPrompt price charges it, unless the price names another size: Claude
+// Haiku 5.5 prices a request whose prompt (input, cache writes and cache
+// reads) is over 100,000 tokens higher.
 const LongPromptTokens = 100_000
 
 // ModelPrice is what a model costs in US dollars per million tokens. Cache
-// writes cost 1.25 times the input price (2 times for the one-hour cache),
-// as on the Anthropic API; cache reads cost CacheRead, or 0.1 times the
-// input price when it is unset. LongPrompt, when set, is the price of a
-// message whose prompt is over LongPromptTokens.
+// writes cost CacheWrite, or 1.25 times the input price when it is unset, as
+// on the Anthropic API and for OpenAI's GPT-5.6 and later; Anthropic's
+// one-hour writes cost 2 times the input price. Cache reads cost CacheRead,
+// or 0.1 times the input price when it is unset. LongPrompt, when set, is
+// the price of a message whose prompt is over LongPromptTokens, or over the
+// package's LongPromptTokens when that is 0.
 type ModelPrice struct {
-	Input      float64     `json:"input"`
-	Output     float64     `json:"output"`
-	CacheRead  *float64    `json:"cacheRead,omitempty"`
-	LongPrompt *ModelPrice `json:"longPrompt,omitempty"`
+	Input            float64     `json:"input"`
+	Output           float64     `json:"output"`
+	CacheRead        *float64    `json:"cacheRead,omitempty"`
+	CacheWrite       *float64    `json:"cacheWrite,omitempty"`
+	LongPrompt       *ModelPrice `json:"longPrompt,omitempty"`
+	LongPromptTokens int64       `json:"longPromptTokens,omitempty"`
+}
+
+// LongPromptOver is the prompt size above which LongPrompt applies.
+func (p ModelPrice) LongPromptOver() int64 {
+	if p.LongPromptTokens > 0 {
+		return p.LongPromptTokens
+	}
+	return LongPromptTokens
 }
 
 func usd(v float64) *float64 { return &v }
 
+// openAIPrice is the price of an OpenAI model from GPT-5.6 on: a request
+// with over 272,000 input tokens, cached ones included, costs twice as much
+// for input and cache and 1.5 times as much for output.
+func openAIPrice(input, output, cacheRead float64) ModelPrice {
+	return ModelPrice{Input: input, Output: output, CacheRead: usd(cacheRead), LongPromptTokens: 272_000,
+		LongPrompt: &ModelPrice{Input: 2 * input, Output: 1.5 * output, CacheRead: usd(2 * cacheRead)}}
+}
+
 // DefaultModelPrices are the list prices on Anthropic's pricing page
-// (platform.claude.com/docs/en/about-claude/pricing, read 2026-10-14) by
+// (platform.claude.com/docs/en/about-claude/pricing, read 2026-10-14) and
+// OpenAI's (developers.openai.com/api/docs/pricing, read 2026-12-23) by
 // model id. An entry matches that id and its dated or platform forms
 // (claude-opus-4-1-20250805, claude-haiku-4-5@20251001, Bedrock and
 // Vertex ids; see NormalizeModelID), never a newer model whose id merely
 // starts with it: those have no estimated cost until
 // the config's modelPrices (Config.ModelPrices) names them. Batch, fast-mode
-// and US-only (inference_geo) prices are not applied.
+// and regional (Anthropic's inference_geo) prices are not applied.
+//
+// The OpenAI models are the ones Codex 0.179 lists. OpenAI bills a cache
+// write kept for 12 hours at 2.5 times the input price, but Codex does not
+// record how long a write is kept, so all are priced as its default, 30
+// minutes.
 var DefaultModelPrices = map[string]ModelPrice{
 	"claude-fable-5-1":  {Input: 10, Output: 50, CacheRead: usd(0.25)},
 	"claude-mythos-5-1": {Input: 10, Output: 50, CacheRead: usd(0.25)},
@@ -129,12 +156,30 @@ var DefaultModelPrices = map[string]ModelPrice{
 	"claude-haiku-5-5":  {Input: 0.10, Output: 0.50, LongPrompt: &ModelPrice{Input: 0.50, Output: 2.50}},
 	"claude-haiku-4-5":  {Input: 1, Output: 5},
 	"claude-3-5-haiku":  {Input: 0.80, Output: 4},
+
+	"gpt-6.3-astra": openAIPrice(8, 40, 0.40),
+	"gpt-6.2-astra": openAIPrice(8, 40, 0.40),
+	"gpt-6.2-sol":   openAIPrice(2, 10, 0.10),
+	"gpt-6.1-sol":   openAIPrice(2, 10, 0.10),
+	"gpt-6.1-terra": openAIPrice(1, 5, 0.05),
+	"gpt-6-astra":   openAIPrice(10, 50, 1),
+	"gpt-6-sol":     openAIPrice(2, 10, 0.20),
+	"gpt-6-luna":    openAIPrice(0.10, 0.50, 0.01),
+	"gpt-5.6-sol":   openAIPrice(5, 30, 0.50),
+	"gpt-5.6-terra": openAIPrice(2, 12, 0.20),
+	"gpt-5.6-luna":  openAIPrice(0.20, 1.20, 0.02),
+	// Before GPT-5.6 a cache write costs what other input does.
+	"gpt-5.5": {Input: 5, Output: 30, CacheRead: usd(0.50), CacheWrite: usd(5), LongPromptTokens: 272_000,
+		LongPrompt: &ModelPrice{Input: 10, Output: 45, CacheRead: usd(1), CacheWrite: usd(10)}},
 }
 
 // modelSuffix is one trailing decoration of a platform model id: a context
 // tag ([1m]), a Vertex snapshot (@20251001), a dated snapshot
 // (-20250805) or a Bedrock version (-v1:0, -v2, :0).
 var modelSuffix = regexp.MustCompile(`(\[[^\]]*\]|@\d{8}|-\d{8}|-v\d+(:\d+)?|:\d+)$`)
+
+// openAISnapshot is the date of an OpenAI snapshot id (gpt-5.5-2026-04-23).
+var openAISnapshot = regexp.MustCompile(`^(gpt-.+)-\d{4}-\d{2}-\d{2}$`)
 
 // NormalizeModelID maps a model id as the Anthropic API, Amazon Bedrock or
 // Google Vertex AI reports it to the plain model id the price table uses:
@@ -144,12 +189,13 @@ var modelSuffix = regexp.MustCompile(`(\[[^\]]*\]|@\d{8}|-\d{8}|-v\d+(:\d+)?|:\d
 // snapshot, version and context tags (-20250805, @20250805, -v1:0, [1m]).
 // "us.anthropic.claude-opus-4-1-20250805-v1:0" and
 // "claude-opus-4-1@20250805" are both "claude-opus-4-1". An id without
-// "claude-" is returned trimmed and lower-cased.
+// "claude-" is returned trimmed and lower-cased, an OpenAI one (gpt-…) also
+// without the date of its snapshot.
 func NormalizeModelID(model string) string {
 	id := strings.ToLower(strings.TrimSpace(model))
 	i := strings.Index(id, "claude-")
 	if i < 0 {
-		return id
+		return openAISnapshot.ReplaceAllString(id, "$1")
 	}
 	id = id[i:]
 	for {
@@ -181,7 +227,9 @@ func PriceFor(model string, overrides map[string]ModelPrice) (price ModelPrice, 
 }
 
 // Cost is the estimated price in US dollars of the tokens of t at p, at
-// p.LongPrompt when t holds messages with long prompts and p has one.
+// p.LongPrompt when t holds messages with long prompts and p has one. The
+// input, cache write and cache read counters must not overlap, as in Claude
+// Code's usage; OpenAI's input_tokens includes the other two.
 func (t UsageTotal) Cost(p ModelPrice) float64 {
 	if t.LongPrompt && p.LongPrompt != nil {
 		p = *p.LongPrompt
@@ -190,7 +238,11 @@ func (t UsageTotal) Cost(p ModelPrice) float64 {
 	if p.CacheRead != nil {
 		cacheRead = *p.CacheRead
 	}
+	cacheWrite := 1.25 * p.Input
+	if p.CacheWrite != nil {
+		cacheWrite = *p.CacheWrite
+	}
 	fiveMinute := max(t.CacheCreationInputTokens-t.CacheCreation1hTokens, 0)
-	input := float64(t.InputTokens) + 1.25*float64(fiveMinute) + 2*float64(t.CacheCreation1hTokens)
-	return (input*p.Input + float64(t.CacheReadInputTokens)*cacheRead + float64(t.OutputTokens)*p.Output) / 1e6
+	input := float64(t.InputTokens) + 2*float64(t.CacheCreation1hTokens)
+	return (input*p.Input + float64(fiveMinute)*cacheWrite + float64(t.CacheReadInputTokens)*cacheRead + float64(t.OutputTokens)*p.Output) / 1e6
 }

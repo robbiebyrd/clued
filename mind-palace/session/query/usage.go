@@ -71,8 +71,8 @@ type UsageReport struct {
 
 // Usage totals the tokens of the scope's assistant messages, each message
 // once, and estimates their cost from s.Prices over the built-in price
-// table, pricing messages whose prompt is over session.LongPromptTokens at
-// the model's LongPrompt price when it has one. Lines count once the usage
+// table, pricing messages whose prompt is over the model's long-prompt size
+// at its LongPrompt price when it has one. Lines count once the usage
 // enricher has recorded them.
 func (s *Service) Usage(ctx context.Context, args UsageArgs) (UsageReport, error) {
 	if !session.ValidUsageGroup(args.GroupBy) {
@@ -98,9 +98,8 @@ func (s *Service) Usage(ctx context.Context, args UsageArgs) (UsageReport, error
 	if scoped && len(sessionIDs) == 0 {
 		return report, nil
 	}
-	totals, err := s.Store.UsageTotals(ctx, session.UsageQuery{
+	totals, err := s.usageTotals(ctx, session.UsageQuery{
 		AccountID: s.AccountID, GroupBy: group, SessionIDs: sessionIDs, Since: args.Since, Until: args.Until,
-		LongPromptTokens: session.LongPromptTokens,
 	})
 	if err != nil {
 		return UsageReport{}, err
@@ -151,6 +150,49 @@ func (s *Service) Usage(ctx context.Context, args UsageArgs) (UsageReport, error
 		report.Groups = report.Groups[:limit]
 	}
 	return report, nil
+}
+
+// usageTotals totals the usage of q with each model's messages split at its
+// own long-prompt size. A store splits a query at one size, the common one
+// first; a model with another size is asked for again at that size, but only
+// when one of its prompts is over it.
+func (s *Service) usageTotals(ctx context.Context, q session.UsageQuery) ([]session.UsageTotal, error) {
+	q.LongPromptTokens = session.LongPromptTokens
+	totals, err := s.Store.UsageTotals(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	again := map[int64]map[string]bool{} // size → models
+	for i, t := range totals {
+		p, ok := session.PriceFor(t.Model, s.Prices)
+		size := p.LongPromptOver()
+		if !ok || p.LongPrompt == nil || size == q.LongPromptTokens {
+			continue
+		}
+		if t.PeakContextTokens <= size {
+			totals[i].LongPrompt = false
+			continue
+		}
+		if again[size] == nil {
+			again[size] = map[string]bool{}
+		}
+		again[size][t.Model] = true
+	}
+	for size, models := range again {
+		q.LongPromptTokens = size
+		split, err := s.Store.UsageTotals(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+		totals = slices.DeleteFunc(totals, func(t session.UsageTotal) bool { return models[t.Model] })
+		for _, t := range split {
+			if models[t.Model] {
+				totals = append(totals, t)
+			}
+		}
+	}
+	session.SortUsage(totals)
+	return totals, nil
 }
 
 // restrict narrows a scope to the given session ids: those ids when the
