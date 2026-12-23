@@ -291,6 +291,17 @@ func TestNoOpenPRIsFresh(t *testing.T) {
 	}
 }
 
+// A document source that finds, once read, that the project has none is the
+// same as no document source.
+func TestStoriesAndPlansWithoutDocuments(t *testing.T) {
+	r := New(Deps{Root: t.TempDir(), Docs: &fakeDocs{err: ErrNoDocs}}, Options{})
+	for _, name := range []string{"stories", "plans"} {
+		if m := collectOne(t, r, name).Info(); m.State != ctxdata.Disabled || m.Sentinel != collect.NoPlansDir {
+			t.Errorf("%s = %+v, want disabled with %q", name, m, collect.NoPlansDir)
+		}
+	}
+}
+
 func TestStoriesAndPlansSources(t *testing.T) {
 	docs := &fakeDocs{
 		stories: []ctxdata.DocSummary{{ID: "s1", Type: "bug", Status: "ready", Title: "S"}},

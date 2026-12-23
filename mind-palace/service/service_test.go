@@ -14,6 +14,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/kind"
 	"github.com/robbiebyrd/clued/mind-palace/model"
+	"github.com/robbiebyrd/clued/mind-palace/schema"
 	"github.com/robbiebyrd/clued/mind-palace/store"
 	"github.com/robbiebyrd/clued/mind-palace/store/filestore"
 	"github.com/robbiebyrd/clued/mind-palace/store/memstore"
@@ -832,6 +833,22 @@ func TestCreateImplLinksItsDesignPlanInsteadOfASpec(t *testing.T) {
 			if !strings.Contains(all, w) {
 				t.Errorf("%s: problems %q lack %q", name, all, w)
 			}
+		}
+	}
+}
+
+// A schema that does not compile is the service's own fault: a write says so
+// instead of calling the document invalid.
+func TestABrokenSchemaIsNotAValidationProblem(t *testing.T) {
+	s, _, _ := newService(t)
+	d := create(t, s, "create-dsgn.json")
+	s.validator = &schema.Validator{} // holds no schema to compile
+	_, created := s.Create(ctx, input(t, "create-dsgn.json"), "")
+	_, saved := s.SetPriority(ctx, d.ID(), "1")
+	_, validated := s.Validate(ctx, d.ID())
+	for op, err := range map[string]error{"create": created, "set-priority": saved, "validate": validated} {
+		if !IsKind(err, KindStorage) {
+			t.Errorf("%s: %v, want a %s", op, err, KindStorage)
 		}
 	}
 }

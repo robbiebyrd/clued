@@ -23,8 +23,8 @@ func Read() session.HostInfo {
 		UID:       -1,
 		Platform:  runtime.GOOS,
 		Arch:      runtime.GOARCH,
-		OSRelease: uname("-r"),
-		OSType:    uname("-s"),
+		OSRelease: kernel("osrelease", "-r"),
+		OSType:    kernel("ostype", "-s"),
 	}
 	if u, err := user.Current(); err == nil {
 		h.Username = u.Username
@@ -59,6 +59,20 @@ func primaryInterface() (ip, mac *string) {
 		}
 	}
 	return nil, nil
+}
+
+// kernel returns what uname prints for flag, from the file Linux keeps it in
+// (/proc/sys/kernel/<name>) or, without one, from uname: a file read costs
+// no process at a session's start.
+func kernel(name, flag string) string {
+	if runtime.GOOS == "linux" {
+		if b, err := os.ReadFile("/proc/sys/kernel/" + name); err == nil {
+			if v := strings.TrimSpace(string(b)); v != "" {
+				return v
+			}
+		}
+	}
+	return uname(flag)
 }
 
 // uname returns the output of uname with the given flag; the standard library

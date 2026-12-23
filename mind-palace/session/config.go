@@ -16,8 +16,13 @@ import (
 // Config is the capture configuration. The JSON names match the config file
 // the plugin has always read.
 type Config struct {
-	MongoURL            string   `json:"mongoUrl"`
-	DBName              string   `json:"dbName"`
+	MongoURL string `json:"mongoUrl"`
+	DBName   string `json:"dbName"`
+	// MongoFailFast gives up on a MongoDB as soon as every host of MongoURL
+	// refused the connection, for a caller that would otherwise wait out a
+	// deadline for it (mongosession.Store.Connect). No file or variable
+	// sets it.
+	MongoFailFast       bool     `json:"-"`
 	Port                int      `json:"port"`
 	ProjectsDir         string   `json:"projectsDir"`
 	FileHistoryDir      string   `json:"fileHistoryDir"`

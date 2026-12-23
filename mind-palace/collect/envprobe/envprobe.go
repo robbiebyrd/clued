@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect"
@@ -286,22 +287,18 @@ func (p Probe) BuildMarkerPaths() []string {
 // It answers collect.NoBuildTool when there is neither.
 func (p Probe) DetectBuildTool(ctx context.Context) string {
 	var lines []string
-	for _, proj := range p.buildProjects() {
+	projects := p.buildProjects()
+	versions := p.versions(ctx, projects)
+	for _, proj := range projects {
 		label := proj.tool.label
 		if proj.dir != "" {
 			label = strings.TrimSuffix(label, " ===") + " (" + proj.dir + "/) ==="
 		}
 		lines = append(lines, label)
-		// Every version command runs in the root, as before subdirectories
-		// were scanned: a subdirectory's own toolchain pin (go.mod's
-		// toolchain line, rust-toolchain.toml) must not make the probe
-		// fetch or run another toolchain.
 		for _, cmd := range proj.tool.commands {
-			out, err := p.runner().Run(ctx, p.Root, cmd[0], cmd[1:]...)
-			if err != nil || out == "" {
-				continue
+			if out := versions[strings.Join(cmd, " ")]; out != "" {
+				lines = append(lines, out)
 			}
-			lines = append(lines, out)
 		}
 	}
 	if p.exists(miseMarker) {
@@ -321,6 +318,39 @@ func (p Probe) DetectBuildTool(ctx context.Context) string {
 		return collect.NoBuildTool
 	}
 	return strings.Join(lines, "\n")
+}
+
+// versions runs the version commands of projects side by side, each once
+// however many projects name it, and returns what each printed, keyed by its
+// words; one that failed is left out. Every command runs in the root, as
+// before subdirectories were scanned: a subdirectory's own toolchain pin
+// (go.mod's toolchain line, rust-toolchain.toml) must not make the probe
+// fetch or run another toolchain.
+func (p Probe) versions(ctx context.Context, projects []buildProject) map[string]string {
+	out := map[string]string{}
+	seen := map[string]bool{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, proj := range projects {
+		for _, cmd := range proj.tool.commands {
+			key := strings.Join(cmd, " ")
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			wg.Go(func() {
+				v, err := p.runner().Run(ctx, p.Root, cmd[0], cmd[1:]...)
+				if err != nil {
+					return
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				out[key] = v
+			})
+		}
+	}
+	wg.Wait()
+	return out
 }
 
 // miseTools lists, in file order, the tools Root's mise.toml pins in its

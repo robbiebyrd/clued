@@ -3,10 +3,15 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/genproto/googleapis/rpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/otlp"
@@ -105,5 +110,73 @@ func TestCluedIngestsClaudeCodeTelemetryUnderTheTokensAccount(t *testing.T) {
 	if tel == nil || tel.Events != 2 || tel.Prompts != 1 || tel.APIRequests != 1 || tel.CostUSD != 0.02 || tel.InputTokens != 1000 ||
 		len(tel.Models) != 1 || tel.Models[0] != "claude-opus-5-5" || len(tel.Tools) != 1 || tel.Tools[0].Name != "Bash" || tel.Tools[0].Calls != 1 {
 		t.Errorf("telemetry = %+v in %s", tel, text)
+	}
+}
+
+// Without a good token the auth middleware answers before the OTLP handler
+// does: on the OTLP paths it still owes an exporter the google.rpc.Status of
+// PROTOCOL.md 7.10, and on every other route clued's own envelope.
+func TestCluedOTLPUnauthorizedIsAStatusInTheRequestsEncoding(t *testing.T) {
+	ts, _, _, _ := newCluedServer(t)
+	post := func(path, contentType, authorization string) (*http.Response, []byte) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+path, strings.NewReader("{}"))
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		if authorization != "" {
+			req.Header.Set("Authorization", authorization)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.StatusCode != http.StatusUnauthorized || res.Header.Get("WWW-Authenticate") != "Bearer" {
+			t.Errorf("%s %q %q: %d, WWW-Authenticate %q", path, contentType, authorization, res.StatusCode, res.Header.Get("WWW-Authenticate"))
+		}
+		return res, body
+	}
+	credentials := map[string]string{
+		"":             "missing Authorization header",
+		"Basic abc":    `malformed Authorization header: expected "Bearer <token>"`,
+		"Bearer wrong": "unknown or revoked token",
+	}
+	for _, path := range []string{otlp.PathLogs, otlp.PathMetrics} {
+		for sent, want := range map[string]string{
+			otlp.ContentJSON:     otlp.ContentJSON,
+			otlp.ContentProtobuf: otlp.ContentProtobuf,
+			"text/plain":         otlp.ContentJSON,
+			"":                   otlp.ContentJSON,
+		} {
+			for authorization, message := range credentials {
+				res, body := post(path, sent, authorization)
+				if got := res.Header.Get("Content-Type"); got != want {
+					t.Errorf("%s %q: answered as %q, want %q", path, sent, got, want)
+				}
+				var st status.Status
+				var err error
+				if want == otlp.ContentProtobuf {
+					err = proto.Unmarshal(body, &st)
+				} else {
+					err = protojson.Unmarshal(body, &st)
+				}
+				if err != nil || st.Code != 16 || st.Message != message {
+					t.Errorf("%s %q %q: body %q (%v), want a google.rpc.Status of code 16, %q", path, sent, authorization, body, err, message)
+				}
+			}
+		}
+	}
+
+	for _, path := range []string{PathMCP, "/api/v1/sessions/s-1", otlp.PathLogs + "/x"} {
+		_, body := post(path, otlp.ContentProtobuf, "")
+		var env envelope
+		if err := json.Unmarshal(body, &env); err != nil || env.OK || env.Error == nil || env.Error.Kind != "unauthorized" {
+			t.Errorf("%s: body %q (%v), want the unauthorized envelope", path, body, err)
+		}
 	}
 }

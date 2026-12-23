@@ -1,7 +1,9 @@
 package hostinfo
 
 import (
+	"os/exec"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -44,5 +46,20 @@ func TestReadIPAndMACPresentTogether(t *testing.T) {
 func TestReadUIDIsNumeric(t *testing.T) {
 	if h := Read(); h.UID < 0 {
 		t.Fatalf("uid = %d", h.UID)
+	}
+}
+
+// The kernel's name and release are read without uname where /proc has them:
+// the answers must be uname's.
+func TestReadKernelMatchesUname(t *testing.T) {
+	h := Read()
+	for flag, got := range map[string]string{"-r": h.OSRelease, "-s": h.OSType} {
+		out, err := exec.Command("uname", flag).Output()
+		if err != nil {
+			t.Skipf("uname: %v", err)
+		}
+		if want := strings.TrimSpace(string(out)); got != want {
+			t.Errorf("uname %s = %q, Read has %q", flag, want, got)
+		}
 	}
 }

@@ -21,7 +21,10 @@ CONFIG_FILE="${DATA_DIR}/config.json"
 BIN_DIR="${DATA_DIR}/bin"
 BIN="${BIN_DIR}/mind-palace"
 REBUILT_MARKER="${BIN_DIR}/.rebuilt"
-PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+case "${BASH_SOURCE[0]}" in
+  */*) PLUGIN_ROOT="$(cd "${BASH_SOURCE[0]%/*}/.." && pwd)" ;;
+  *) PLUGIN_ROOT="$(cd .. && pwd)" ;;
+esac
 MANIFEST="${PLUGIN_ROOT}/.claude-plugin/plugin.json"
 RELEASE_URL="${CLUED_RELEASE_URL:-https://github.com/robbiebyrd/clued/releases/download}"
 # A failed download is not retried for this many minutes, so an offline
@@ -50,9 +53,30 @@ json_string() {
   fi
 }
 
-dev_repo_path() { json_string "$CONFIG_FILE" devRepoPath; }
+# The shim runs before every hook, and one jq takes longer than the rest of
+# it: neither of the two lookups below starts one unless it has to.
 
-plugin_version() { json_string "$MANIFEST" version; }
+# The config file holds the server token, so it is not read into a variable
+# (`bash -x` would print it): grep looks for the key first.
+dev_repo_path() {
+  grep -q devRepoPath "$CONFIG_FILE" 2>/dev/null && json_string "$CONFIG_FILE" devRepoPath
+}
+
+# plugin_version prints the manifest's version. bash reads it when it is a
+# plain string that comes before any nested object or array; json_string reads
+# every other manifest.
+plugin_version() {
+  local text="" re='"version"[[:space:]]*:[[:space:]]*"([^"\\]*)"'
+  { IFS= read -r -d '' text <"$MANIFEST"; } 2>/dev/null
+  if [[ "$text" =~ $re ]]; then
+    local version="${BASH_REMATCH[1]}" before="${text%%"${BASH_REMATCH[0]}"*}"
+    case "${before#*\{}" in
+      *[{[]*) ;;
+      *) echo "$version"; return 0 ;;
+    esac
+  fi
+  json_string "$MANIFEST" version
+}
 
 # Builds the dev checkout into $BIN when it is missing or any .go file is newer.
 build_from_dev_repo() {
@@ -69,14 +93,15 @@ build_from_dev_repo() {
 
 # Prints the name of the release asset for this machine (mind-palace_<os>_<arch>[.exe]).
 release_asset_name() {
-  local os arch
-  case "$(uname -s)" in
+  local machine os arch
+  machine="$(uname -sm)"
+  case "${machine%% *}" in
     Darwin) os=darwin ;;
     Linux) os=linux ;;
     MINGW*|MSYS*|CYGWIN*|Windows_NT) os=windows ;;
     *) return 1 ;;
   esac
-  case "$(uname -m)" in
+  case "${machine##* }" in
     x86_64|amd64) arch=amd64 ;;
     aarch64|arm64) arch=arm64 ;;
     armv6l|armv7l|armv8l) arch=arm ;;
@@ -169,9 +194,8 @@ prune_releases() {
 # it on first use. Releases no longer used are removed once the new one is in
 # place.
 release_binary() {
-  local version name exename dir exe failed lock i
+  local version="$VERSION" name exename dir exe failed lock i
   [[ "$RELEASE_URL" != off ]] || return 1
-  version="$(plugin_version)"
   [[ -n "$version" ]] || return 1
   name="$(release_asset_name)" || return 1
   exename=mind-palace
@@ -233,6 +257,8 @@ if [[ "$MODE" == build-only ]]; then
   exit 0
 fi
 
+VERSION="$(plugin_version)"
+
 resolve() {
   # A developer who set devRepoPath wants their own build, not a release.
   if [[ -n "$DEV_REPO" ]] && [[ -x "$BIN" ]]; then
@@ -263,12 +289,10 @@ if TARGET="$(resolve)"; then
   fi
   # The binary learns the plugin's version (the release it came from, and
   # the server image `server init` pins) from the environment.
-  VERSION="$(plugin_version)"
   [[ -n "$VERSION" ]] && export CLUED_PLUGIN_VERSION="$VERSION"
   exec "$TARGET" "$@"
 fi
 
-VERSION="$(plugin_version)"
 cat >&2 <<MSG
 clued: mind-palace binary not found for $(uname -s)/$(uname -m): release v${VERSION:-?} of robbiebyrd/clued could not be downloaded and none is on PATH.
 Run /clued-setup, or install it with:

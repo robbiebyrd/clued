@@ -52,6 +52,11 @@ func TestReadAccountIDUnknownAndWarns(t *testing.T) {
 			os.WriteFile(p, []byte(`{"someOtherKey":"value"}`), 0o644)
 			return p
 		},
+		"empty value": func(t *testing.T) string {
+			p := filepath.Join(t.TempDir(), "empty.json")
+			os.WriteFile(p, []byte(`{"lastKnownAccountUuid":""}`), 0o644)
+			return p
+		},
 	}
 	for name, mk := range cases {
 		t.Run(name, func(t *testing.T) {

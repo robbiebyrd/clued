@@ -1,0 +1,39 @@
+usage since 2026-01-15
+context_at: "2026-01-16T09:00:10Z"
+context_from: "transcript"
+context_pct: 32
+context_size: 200000
+context_tokens: 63200
+has_context: true
+has_session_cost: true
+limits_at: "0001-01-01T00:00:00Z"
+model: "claude-opus-4-1-20250805"
+session_cost_from: "usage"
+session_cost_usd: 0.2088
+today_cost_usd: 0.2088
+today_priced: false
+today_tokens: 191379
+unpriced: ["claude-nova-9"]
+
+usage since 2026-01-16
+context_at: "2026-01-16T09:00:10Z"
+context_from: "transcript"
+context_pct: 32
+context_size: 200000
+context_tokens: 63200
+has_context: true
+has_session_cost: true
+limits_at: "0001-01-01T00:00:00Z"
+model: "claude-opus-4-1-20250805"
+session_cost_from: "usage"
+session_cost_usd: 0.2088
+today_cost_usd: 0.1641
+today_priced: true
+today_tokens: 63247
+unpriced: []
+
+had the session ended at assistant-without-id-or-time
+context_at: "2026-01-16T09:30:00.000Z"
+context_from: transcript
+context_tokens: 15
+model: claude-opus-4-1-20250805

@@ -35,10 +35,10 @@ Each session document records the Claude account (`lastKnownAccountUuid`
 from the Claude desktop app's config), the host (hostname, user, platform,
 primary IP and MAC) and the git origin and branch of the working directory.
 Every query and restore is scoped to the current account. When the account id
-cannot be read the daemon logs a warning and stamps `unknown`; every machine
-in that state shares that id, so on a database shared between people make
-sure `claudeAppConfigPath` is readable on each of them (or give them
-separate databases).
+is empty or cannot be read the daemon logs a warning and stamps `unknown`;
+every machine in that state shares that id, so on a database shared between
+people make sure `claudeAppConfigPath` is readable on each of them (or give
+them separate databases).
 
 ## Data model
 
