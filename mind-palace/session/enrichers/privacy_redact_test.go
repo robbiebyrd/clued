@@ -119,6 +119,28 @@ func TestPrivacyRedactJSONEncodingMatchesJavaScript(t *testing.T) {
 	}
 }
 
+func TestPrivacyRedactMasksInsideJSON(t *testing.T) {
+	secrets := madeUpSecrets()
+	secrets["email"] = "nobody@example.com"
+	for label, secret := range secrets {
+		for _, beside := range besides {
+			for place, input := range inArguments(t, "x"+beside+" "+beside+secret+beside+" y") {
+				masked := inArguments(t, "x"+beside+" "+beside+"[REDACTED:"+label+"]"+beside+" y")[place]
+				want := callLines(t, masked)
+				for agent, doc := range callLines(t, input) {
+					raw, err := lineText(want[agent]["line"], func(text string) string { return text })
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got := privacyRedactOf(t, doc["line"]); got != raw {
+						t.Errorf("%s, %s after %q in %s:\n got %s\nwant %s", agent, label, beside, place, got, raw)
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestPrivacyRedactMemoryMetadata(t *testing.T) {
 	if PrivacyRedactMemory.Name != "privacy-redact-memory" || PrivacyRedactMemory.Group != "privacy-redact" || PrivacyRedactMemory.Collection != "hook_events" || PrivacyRedactMemory.Enabled {
 		t.Fatalf("metadata = %+v", PrivacyRedactMemory)

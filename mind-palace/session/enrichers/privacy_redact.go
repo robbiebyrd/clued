@@ -71,11 +71,11 @@ var redactionPatterns = []struct {
 }
 
 func enrichPrivacyRedact(_ context.Context, doc session.Doc, _ session.Lookup) (any, error) {
-	raw, err := lineText(doc["line"])
+	masked, err := lineText(doc["line"], func(text string) string { return maskText(text, redact) })
 	if err != nil {
 		return nil, err
 	}
-	return privacyRedactResult{RedactedLine: redact(raw)}, nil
+	return privacyRedactResult{RedactedLine: masked}, nil
 }
 
 func enrichPrivacyRedactMemory(_ context.Context, doc session.Doc, _ session.Lookup) (any, error) {
@@ -96,10 +96,11 @@ func redact(text string) string {
 
 // lineText is the line itself when it is a string, else its compact JSON
 // encoding as JSON.stringify writes it: no HTML escaping, no trailing
-// newline, U+2028 and U+2029 left unescaped.
-func lineText(line any) (string, error) {
+// newline, U+2028 and U+2029 left unescaped. mask is applied to it while it
+// is still JSON as encoding/json writes it.
+func lineText(line any, mask func(string) string) (string, error) {
 	if s, ok := line.(string); ok {
-		return s, nil
+		return mask(s), nil
 	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -107,6 +108,6 @@ func lineText(line any) (string, error) {
 	if err := enc.Encode(line); err != nil {
 		return "", err
 	}
-	text := strings.TrimSuffix(buf.String(), "\n")
+	text := mask(strings.TrimSuffix(buf.String(), "\n"))
 	return strings.NewReplacer(` `, " ", ` `, " ").Replace(text), nil
 }
