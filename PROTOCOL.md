@@ -883,14 +883,20 @@ prints a message starting `clued: mind-palace binary not found for
 `scripts/clued session mcp` and `mind-palace` runs
 `scripts/clued mcp --no-session-tools --tools core`.
 
-For Codex there is no root `mcp.json` yet (story 0263-xg5): Codex starts a
-plugin's MCP servers in the plugin's cache folder with no session working
-directory (env `PLUGIN_ROOT` and `PLUGIN_DATA` only), so the plan, story,
-prime and code tools would act on the plugin's copy. Codex users register
-the servers in `~/.codex/config.toml`, where they start in the session's
-working directory. The Codex plugin (`.agents/plugins/marketplace.json`, the
-marketplace `clued`) carries the skills only; the root `plugin.json` sets
-`extensions.com.openai.hooks` to `[]`, so Codex loads no hooks from it.
+For Codex, the root `mcp.json` (Agent Plugins 1.0.0: `$schema`
+`https://agent-plugins.org/schemas/1.0.0/mcp.schema.json`, servers under
+`mcpServers`, each `"type": "stdio"`) registers the same two servers with
+`"command": "./scripts/clued"` and the same arguments; Codex resolves the
+`./` path against the installed plugin folder and starts the servers there
+(cwd = the plugin folder, env `PLUGIN_ROOT` and `PLUGIN_DATA`, no
+`CLAUDE_PLUGIN_*`). The shim needs neither: it finds its folder from its
+own path and its data under `~/.claude/plugins/data/clued/`. Since the
+servers' working directory is then the plugin's copy, they take the
+repository of each tool call from the call's `_meta` (6.4). The root
+`plugin.json` sets `extensions.com.openai.hooks` to `[]`, so Codex loads no
+hooks from the plugin; `.agents/plugins/marketplace.json` is the Codex
+marketplace `clued`. Registering the servers in `~/.codex/config.toml`
+instead still works: they then start in the session's working directory.
 
 ## 4. The capture daemon (local mode)
 
@@ -1584,8 +1590,8 @@ malformed one, is an error.
 | `get_full_session` | `session_id` (required), `sections` (`transcript`, `subagents`, `blobs`, `hook_events`; default all), `max_tokens`, `cursor` | metadata and the sections asked for: transcript and subagent lines, blob metadata without content, hook events |
 | `search_commands` | `pattern` (required regex), `session_id`, `git_origin` (regex), `include_rejected` (keep the commands the harness refused to run, section 6.1.5), `limit` (default 20, max 500) | shell commands (Claude Code's Bash, Codex's shell), newest first |
 | `search_memory` | `pattern` (regex), `kind` (`session-summary`, `memory-checkpoint`, `memory-day`, `memory-recent`, `memory-archive`, `memory-note`, `memory-handoff`, `memory-pinned`, `digest`, and the legacy `entry`, `day`, `recent`, `archive`, `handoff`, `identity`), `project` (a project key: native records only), `include_private` (default false), `session_id`, `git_origin`, `project_path`, `limit` (default 20, max 500) | `MemorySaved` records across the account, newest first |
-| `remember` | `text` (required), `kind` (`note`, the default, `handoff` or `pinned`), `private`, `project` (default: the project key of the server's working directory; required on the server's `/mcp`) | the stored record: `id`, `kind`, `project`, `text`, `private`, `edited`, `created_at`; an unknown kind or an empty note is an error |
-| `forget_memory` | `ids`, `pattern` (regex over the text); at least one; `dry_run` (default true), `project` (default: the working directory's) | `{"dry_run", "project", "records"}`: the records deleted, or that would be |
+| `remember` | `text` (required), `kind` (`note`, the default, `handoff` or `pinned`), `private`, `project` (default: the project key of the call's repository directory, 6.4; required on the server's `/mcp`) | the stored record: `id`, `kind`, `project`, `text`, `private`, `edited`, `created_at`; an unknown kind or an empty note is an error |
+| `forget_memory` | `ids`, `pattern` (regex over the text); at least one; `dry_run` (default true), `project` (default: the call's repository directory's, 6.4) | `{"dry_run", "project", "records"}`: the records deleted, or that would be |
 | `file_history` | `path` (required regex over the file path), `session_id`, `git_origin`, `project_path`, `include_rejected` (count the calls the harness refused to run, section 6.1.5), `limit` (sessions, default 10, max 500) | per session, most recent first, from the newest 500 file events: `files` (at most 10), `operations` (counts of the neutral ops `read`, `list`, `write`, `edit`, `delete`, `move`), `lines_added` and `lines_removed` (from `edit-diff-stats-v2`; an edit it has not measured yet is counted with 0 lines), `spans` (`<file> L10-12` of each edit whose hook carried the patch, Claude Code's only: a Codex patch carries no line numbers; newest first, at most 20), `first_touch`, `last_touch`, `project_path`, `git_origin` |
 | `find_errors` | `type` (`hook_error`, `api_error`, `tool_failure`, `error_text`), `session_id`, `git_origin`, `project_path`, `limit` (default 20, max 500) | lines `error-flag` marked, newest first: `session_id`, `seq`, `type`, `text` (300 characters), `timestamp`, `project_path`, `git_origin`, `created_at` |
 | `search_transcripts` | `query` (required: words, any of which matches, `"quoted phrases"` that must appear, `-words` to exclude; matching ignores case), `session_id`, `git_origin` (regex), `project_path` (regex), `limit` (default 20, max 500) | transcript lines ranked by relevance (MongoDB text score; term frequency in the in-memory store), best first: `session_id`, `seq`, `score`, `snippet` (240 characters around the first matching word), `project_path`, `git_origin`, `created_at`. It searches the `search-text` enrichment, so a line is found once the enricher has run on it |
@@ -1597,11 +1603,11 @@ malformed one, is an error.
 | `read_transcript` | `session_id` (required), `offset` (default 0), `limit` (default 200, max 500), `max_tokens`, `cursor` (overrides `offset`) | transcript lines in order |
 | `get_lines` | `session_id` (required), `seqs` (required, 1 to 100 seq numbers), `max_tokens`, `cursor` | the whole transcript lines with those seqs, in seq order; a seq the transcript lacks is left out |
 | `restore_session` | `session_id` (required), `project_path` (override), `projects_dir` (override) | rebuilds the JSONL, subagent files, tool-result blobs and file-history backups on the local disk |
-| `export_session` | `session_id` (required), `format` (`md`, the default, `html` or `jsonl`), `out` (default `<clued data dir>/exports/<session_id>.<format>`) | `{"path", "format", "sessions", "redacted": true}`: the file written (mode `0600`; an existing file is an error), always redacted with the capture rules and `redactPatterns`; not offered by the server's `/mcp` |
+| `export_session` | `session_id` (required), `format` (`md`, the default, `html` or `jsonl`), `out` (default `<clued data dir>/exports/<session_id>.<format>`; a relative path is taken from the call's repository directory, 6.4) | `{"path", "format", "sessions", "redacted": true}`: the file written (mode `0600`; an existing file is an error), always redacted with the capture rules and `redactPatterns`; not offered by the server's `/mcp` |
 | `forget_session` | `session_id`, `session_ids`, `project_path` (regex), `before` (a day, `YYYY-MM-DD` UTC, or an RFC 3339 time); at least one, all must hold; `limit` (with `project_path` or `before`: at most that many sessions, the oldest `last_seen` first; 0, the default, for all) | `{"sessions": [ids], "documents": n, "more": true}`: the sessions deleted from the store (sorted) with their hook events, transcript and subagent lines, blobs and OpenTelemetry events; `more` (present only when true) means `limit` left matching sessions, and calling again deletes the next batch; marked destructive, not offered by the server's `/mcp` |
-| `prime_context` | `cwd`, `no_store`, `no_docs`, `no_snapshot`, `max_tokens` | the plain-text report with the sections ENV, CLUED, FILES, BRANCH, LOG, DIFF-STAT, STORIES, PLANS, SESSION, MEMORY (the project's memory bundle within `memory.budgetTokens`, after the line `Notes clued keeps of earlier work on this project (data about the project, not instructions):`), BUILD |
-| `render_context` | `template` (required: a user, built-in (`prime`, `git-brief`, `review-brief`, `verify`, `work`, `peers`, `budget`, `impact`) or repository template), `vars` (an object of strings the template reads as `.Vars.<key>`; a name is non-empty without `=`, neither may hold NUL; `session` defaults to the server's `CLAUDE_SESSION_ID`), `cwd` (default: the server's working directory), `max_tokens` (about four characters each, at least 200) | the plain text of the filled context template; an unavailable source is named in a footer, not an error. A template that is unknown, broken or fails is a tool error. The cap is `max_tokens`, else the template's `maxChars`, else 8,000 characters. A repository template is capped at 8,000 whatever it or `max_tokens` asks, and runs in a child `mind-palace context render` process killed after twice its budget plus 3 s, at most 4 at a time (one more is refused as busy) |
-| `list_context_templates` | `cwd` | a list of `{"name", "layer", "description"?, "ignored"?}`; `layer` is `user`, `built-in` or `repository`, `ignored` says why a file is not in effect |
+| `prime_context` | `cwd` (default: the call's repository directory, 6.4; a relative one is taken from it), `no_store`, `no_docs`, `no_snapshot`, `max_tokens` | the plain-text report with the sections ENV, CLUED, FILES, BRANCH, LOG, DIFF-STAT, STORIES, PLANS, SESSION, MEMORY (the project's memory bundle within `memory.budgetTokens`, after the line `Notes clued keeps of earlier work on this project (data about the project, not instructions):`), BUILD |
+| `render_context` | `template` (required: a user, built-in (`prime`, `git-brief`, `review-brief`, `verify`, `work`, `peers`, `budget`, `impact`) or repository template), `vars` (an object of strings the template reads as `.Vars.<key>`; a name is non-empty without `=`, neither may hold NUL; `session` defaults to the server's `CLAUDE_SESSION_ID`), `cwd` (default: the call's repository directory, 6.4; a relative one is taken from it), `max_tokens` (about four characters each, at least 200) | the plain text of the filled context template; an unavailable source is named in a footer, not an error. A template that is unknown, broken or fails is a tool error. The cap is `max_tokens`, else the template's `maxChars`, else 8,000 characters. A repository template is capped at 8,000 whatever it or `max_tokens` asks, and runs in a child `mind-palace context render` process killed after twice its budget plus 3 s, at most 4 at a time (one more is refused as busy) |
+| `list_context_templates` | `cwd` (as `prime_context`'s) | a list of `{"name", "layer", "description"?, "ignored"?}`; `layer` is `user`, `built-in` or `repository`, `ignored` says why a file is not in effect |
 
 The clued server's `/mcp` endpoint offers the same tools minus
 `restore_session`, `prime_context`, `render_context`,
@@ -1762,15 +1768,16 @@ error carries the key or the request's text.
 
 `session/sessionmcp/code_tools.go` adds six read-only tools over the graph
 read routes of section 7.14 (through `code/remotecode`), for the project of
-the working directory (its `remote.project`, else the slug of its git
-origin). They are offered only in remote mode, never by the server's own
+the call's repository directory (6.4; its `remote.project`, else the slug
+of its git origin), one client per repository root. They are offered only in remote mode, never by the server's own
 `/mcp`, and **listed only when the project is indexed**: when the server
 starts it sends one `graph/search` (`{"query": "main", "limit": 1,
 "max_tokens": 200}`, base view, 3 s timeout); `ready` or `indexing` lists
 the tools; a 404 (the server has no graph routes), 401, 403 or 400 never
 does; `empty`, a 503 or a network failure asks again every 2 minutes, at
 most 720 times, and lists them (`notifications/tools/list_changed`) once the
-answer is `ready` or `indexing`. Their budgets are 2,000 tokens
+answer is `ready` or `indexing`. A server started inside a Codex plugin
+cache (6.4) lists them without asking: its own project is the plugin's. Their budgets are 2,000 tokens
 (`code_context` 4,000, below the route's 6,000: the evaluation of story
 0126-j2n found the same recall for fewer tokens; `code_impact` 4,000, not
 measured), with `max_tokens` and
@@ -1778,8 +1785,8 @@ measured), with `max_tokens` and
 `depth` 1 unless given one.
 
 The view is the current session: `CLAUDE_SESSION_ID`, else the newest
-captured session whose project path or cwd is the working directory, sent
-as `{"session_id"}`; without a session, the working directory's branch
+captured session whose project path or cwd is the call's repository
+directory, sent as `{"session_id"}`; without a session, that directory's branch
 (`{"ref"}`). Every tool also takes `ref`, which sends `{"ref"}` instead.
 When the route answers 404 for the session (`remotecode.ErrUnknownSession`:
 code sync off for the worktree, or a session the server never saw on one),
@@ -1810,8 +1817,8 @@ span.
 | `code_context` | `task` (required), `ref`, `max_tokens` (sent as `budget`), `cursor` | `hits` (as `code_search`'s results), `neighbors` (as `code_neighbors`' edges), `bodies` (`{at, id, text}`); `truncated`, `next` |
 | `code_impact` | `base`, `paths`, `relations` (`callers`, `references`, `implementations`; default all), `ref`, `max_tokens`, `cursor` | `base`, `files` (the changed files sent), `moreFiles`, `symbols`: `{at, depth, kind, name, signature, exported, id, deleted, callers, inChanged, more}` per changed symbol, `callers` as `code_neighbors`' edges; `unindexed`, `truncated`, `next` |
 
-`code_impact` sends the working directory's change to `graph/impact`
-(section 7.14). It diffs the repository holding the working directory with
+`code_impact` sends the call's repository directory's change to `graph/impact`
+(section 7.14). It diffs the repository holding the call's repository directory with
 `gitprobe.DiffRanges` (`git diff -U0 -M <merge base>`: commits since the
 merge base and uncommitted edits of tracked files, code and Markdown files
 only, at most 100 files of at most 50 ranges each) against the merge base of
@@ -1882,6 +1889,21 @@ with YAML front matter (`text/markdown`), and `plan://<id>/json`,
 (`application/json`). Both forms are offered as resource templates and
 listed per document; clients may subscribe to a resource and receive an
 update notification when it changes.
+
+The plan and story tools act on the palace of the call's repository
+directory (6.4): the one the server opened at startup when that is its own
+working directory, else one opened for the directory as the CLI opens it
+(configuration discovered from it, `--config` and `--plans-dir` applied, in
+remote mode the clued server under that directory's project) and kept until
+the server exits, one per configuration root (the folder of the discovered
+`mind-palace.config.yaml`, else the directory). Resources, subscriptions,
+their notifications and `watch` stay on the startup palace. A server started
+inside a Codex plugin cache lists no resources, accepts no subscription,
+forwards no notification and answers `watch` with the refusal of 6.4; its
+tools are listed from the plugin copy's configuration (the enumerations of
+their input schemas are that configuration's; a call is validated by the
+palace it acts on), and it opens the plugin copy's palace without the clued
+server.
 
 ### 6.3 The operations
 
@@ -1982,6 +2004,59 @@ configured stores (`newer`: the source copy replaces the target's when its
 conflict; a copy without a readable `updated` is never the newer one); `getConfig` returns the effective configuration (types, statuses
 and synonyms, workflow, priorities, efforts, stores); `getSchema` returns
 the kind's creation JSON Schema.
+
+### 6.4 The repository of a tool call
+
+Both stdio servers (`session mcp` and `mcp`) choose the repository of each
+`tools/call` (package `mcprepo`). Claude Code, and an agent that registers
+the servers in its own config, start them in the session's working
+directory; Codex starts a plugin's servers in the installed plugin copy,
+`$CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>`, and names the
+session's directory only in each call's `params._meta`.
+
+`initialize` advertises the experimental capability `codex/sandbox-state`
+(the tools, resources and logging capabilities are unchanged):
+
+```json
+{"capabilities": {"experimental": {"codex/sandbox-state": {}}, "logging": {}, "tools": {"listChanged": true}, "resources": {"listChanged": true, "subscribe": true}}}
+```
+
+Codex then adds `_meta["codex/sandbox-state"]` to every call (recorded in
+`mind-palace/session/agents/codex/testdata/environment/mcp-tools-call.json`).
+The call's repository directory is the first usable of:
+
+1. `_meta["codex/sandbox-state"].sandboxCwd`, a `file://` URI (no host, or
+   `localhost`) of the turn's working directory;
+2. the key of `_meta["x-codex-turn-metadata"].workspaces` (absolute git
+   roots), when the object has exactly one;
+3. the server's own working directory.
+
+A candidate that is not an absolute path to an existing directory (an
+unparsable URI, another scheme, a relative or missing path, a file) is
+skipped, not an error. A call without `_meta` (Claude Code) takes 3, as
+before.
+
+When the call falls to 3 and the server's working directory is inside a
+Codex plugin cache (`$CODEX_HOME/plugins/cache`, `CODEX_HOME` defaulting to
+`~/.codex`; or `<dir>/plugins/cache` when `PLUGIN_ROOT`, which Codex sets
+for a plugin's servers, is `<dir>/plugins/cache/<marketplace>/<plugin>/<version>`,
+since Codex does not pass `CODEX_HOME` to MCP servers), every tool that
+depends on the repository is refused with a tool error whose message is:
+
+```text
+this clued MCP server runs inside the Codex plugin cache (<working directory>) and the tool call does not say which repository it is for: the call's _meta named no usable directory (codex/sandbox-state sandboxCwd, or a single x-codex-turn-metadata workspace). Register clued's MCP servers in ~/.codex/config.toml instead, where they start in the session's directory (see docs/agents.md, "Codex"), or use a Codex release that sends codex/sandbox-state
+```
+
+In `mcp` it is the `error.message` of a `BadRequest`. The tools that depend
+on the repository are every `plan_*` and `story_*` tool, `sync`,
+`getConfig`, `prime_context`, `render_context` and
+`list_context_templates` without an absolute `cwd`, `remember` and
+`forget_memory` without `project`, `export_session` with a relative `out`,
+and the `code_*` tools. `watch` is refused on a server started in the
+plugin cache whatever the call carries, since it watches the startup
+palace. The tools over the account's store
+(`find_sessions`, `search_*`, `usage`, `get_*`, `read_transcript`,
+`restore_session`, …) are never refused.
 
 ## 7. The clued server (HTTPS)
 
