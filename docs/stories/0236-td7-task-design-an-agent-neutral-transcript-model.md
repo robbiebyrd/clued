@@ -3,10 +3,10 @@ id: 0236-td7
 title: Design an agent-neutral transcript model
 purpose: Plan how transcript readers stop depending on Claude Code's line shapes and read a standardized, agent-neutral payload instead.
 type: task
-status: pending
+status: ready
 priority: "3"
 created: "2026-12-22T14:51:57.150Z"
-updated: "2026-12-22T14:51:57.150Z"
+updated: "2026-12-23T06:29:10.066Z"
 tags:
   - agents
   - codex
@@ -28,13 +28,14 @@ links:
     - ["0030-nrn", "depends"]
 progress:
   "1":
-    status: pending
+    status: in_progress
   "2":
-    status: pending
+    status: in_progress
   "3":
     status: pending
 sessions:
   - 59c992dc-7e02-4959-a73e-087c3c15b1de
+  - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
 
 # Design an agent-neutral transcript model
@@ -69,3 +70,5 @@ Create a `dsgn` plan with `plan_create`, linked to 0030-nrn and to the hook adap
 - [ ] [MANUAL] The plan lists every transcript reader from step 2 and the fields it needs.
 
 ## Work Log
+
+### 2026-12-23T06:29:10.066Z - Started (2026-12-23): the standards survey and the reader inventory run in parallel; the dsgn plan follows as a draft for Robbie's review. This story blocks 0217, 0218, 0220, 0223, 0224, 0225 and 0232.

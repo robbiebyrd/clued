@@ -6,7 +6,7 @@ type: feat
 status: in_progress
 priority: "3"
 created: "2026-12-21T14:50:56.381Z"
-updated: "2026-12-23T06:04:25.230Z"
+updated: "2026-12-23T06:28:15.161Z"
 started: "2026-12-23T05:50:26.856Z"
 tags:
   - codex
@@ -31,7 +31,7 @@ progress:
   "1":
     status: in_progress
   "2":
-    status: pending
+    status: in_progress
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
   - 59c992dc-7e02-4959-a73e-087c3c15b1de
@@ -63,7 +63,6 @@ An MCP server started from a Codex plugin folder rewrites `plugin-root` when the
 - [ ] With the Codex record present, local mode and no daemon, one Codex `SessionStart` background run starts exactly one daemon and the event reaches the store (test)
 - [ ] Remote mode, `CLUED_NO_CAPTURE=1`, or no Codex record: no daemon is started (test)
 - [ ] A `plugin-root` naming a removed folder is repaired by an MCP server started from a Codex plugin folder; one naming a valid root is left byte-identical (test)
-- [ ] [MANUAL] After a Codex plugin update on a machine without Claude Code, `hook check --agent codex` reports every entry `ok`
 - [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 
 ## Work Log
@@ -77,3 +76,9 @@ An MCP server started from a Codex plugin folder rewrites `plugin-root` when the
 ### 2026-12-23T05:50:29.067Z - Started step 1 (2026-12-23): the daemon start for Codex-only users, off main in its own worktree; step 2 waits for 0263-xg5's code to reach main.
 
 ### 2026-12-23T06:04:25.230Z - Step 1 (Codex session start starts the daemon) in progress on feat/0228-codex-daemon-start.
+
+### 2026-12-23T06:22:16.019Z - Step 1 implemented (0747595 on feat/0228-codex-daemon-start), review running. Step 2's premise checked in Codex's source (rust-v0.179.0, codex-rs/core-plugins/src/manager/cache_refresh_tests.rs: refresh_non_curated_plugin_cache_replaces_existing_local_version_with_manifest_version): a plugin cache refresh installs the new version folder and removes the old one, so a plugin-root naming the old Codex folder goes stale on update. Step 2 is unblocked (0263-xg5 on main via #104).
+
+### 2026-12-23T06:23:10.773Z - Step 2 started (2026-12-23) on feat/0228-plugin-root-repair.
+
+### 2026-12-23T06:28:15.161Z - Manual criteria moved to 0285-bbw (2026-12-23, Robbie's request: all manual checks at the end, in one story).

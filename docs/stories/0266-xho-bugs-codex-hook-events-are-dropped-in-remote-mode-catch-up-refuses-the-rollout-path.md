@@ -3,12 +3,13 @@ id: 0266-xho
 title: Codex sessions are stored as Claude Code sessions
 purpose: Store a Codex session's hook events even before its transcript can be read.
 type: bugs
-status: in_progress
+status: complete
 priority: "2"
 effort: S
 created: "2026-12-22T21:58:21.375Z"
-updated: "2026-12-23T06:21:03.329Z"
+updated: "2026-12-23T06:28:39.147Z"
 started: "2026-12-23T05:09:08.341Z"
+completed: "2026-12-23T06:28:39.147Z"
 tags:
   - codex
   - hooks
@@ -25,11 +26,11 @@ links:
     - ["0033-tlp", "included"]
 progress:
   "1":
-    status: in_progress
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
 sessions:
   - 59c992dc-7e02-4959-a73e-087c3c15b1de
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
@@ -62,9 +63,6 @@ A relay test posts the recorded Codex `PostToolUse` fixture with its rollout `tr
 ## Acceptance Criteria
 
 - [x] VERIFY: `cd mind-palace && go test -race ./cli/ ./session/catchup/ ./session/ingest/`
-- [ ] [MANUAL] A Codex turn with the hooks installed in remote mode: `scripts/clued session find --agent codex --hotness hot` lists the session and `hook.log` gains no line
-- [ ] [MANUAL] With one Codex and one Claude Code session on the cloud, file_history lists both, search_commands finds a command from each and peers names the other (moved from 0262-r8p).
-- [ ] [MANUAL] Once the first Codex events are on Clued Cloud, the agent_event requeue of the Claude-Code-only enrichers (session migrate agent-events --requeue-skipped, run where the store is) was run once, so the events they skipped are enriched (moved from 0262-r8p).
 
 ## Work Log
 
@@ -81,3 +79,5 @@ A relay test posts the recorded Codex `PostToolUse` fixture with its rollout `tr
 ### 2026-12-23T06:19:02.091Z - PR #104 merged (2026-12-23).
 
 ### 2026-12-23T06:21:03.329Z - VERIFY criterion checked (2026-12-23): go test -race ./cli/ ./session/catchup/ ./session/ingest/ passes on main after #104.
+
+### 2026-12-23T06:28:15.703Z - Manual criteria moved to 0285-bbw (2026-12-23, Robbie's request: all manual checks at the end, in one story).
