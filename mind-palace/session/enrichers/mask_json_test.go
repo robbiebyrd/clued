@@ -210,7 +210,10 @@ func TestCredentialsAreMaskedBehindAnyEscape(t *testing.T) {
 // colour or a NUL is written in more ways than JSON has.
 func TestCredentialsBehindAWrittenEscape(t *testing.T) {
 	for label, secret := range madeUpSecrets() {
-		for _, escape := range []string{`\n`, `\a`, `\e`, `\v`, `\0`, `\012`, `\x0A`, `\u000a`, `\\n`} {
+		for _, escape := range []string{`\n`, `\a`, `\e`, `\v`, `\0`, `\012`, `\0012`, `\x0A`, `\u000a`, `\U0000000a`, `%0A`, `\\n`} {
+			if escape == `\a` && label == "api-key" {
+				continue // there it is the folder or branch ask-…
+			}
 			if got, want := redactSecrets("printf 'a"+escape+secret+"'"), "printf 'a"+escape+"[REDACTED:"+label+"]'"; got != want {
 				t.Errorf("got %s, want %s", got, want)
 			}
@@ -220,5 +223,8 @@ func TestCredentialsBehindAWrittenEscape(t *testing.T) {
 				t.Errorf("%s gives %s", text, redactSecrets(text))
 			}
 		}
+	}
+	if text := `C:\src\ask-question-dialog-component\index.ts`; redactSecrets(text) != text {
+		t.Errorf("%s gives %s", text, redactSecrets(text))
 	}
 }

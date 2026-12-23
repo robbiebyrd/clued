@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -330,4 +331,59 @@ func TestRunRefusesWhatItCannotWrite(t *testing.T) {
 	if _, err := export.Run(ctx, st, account, export.Options{SessionIDs: []string{"s1"}, Format: "pdf"}); err == nil {
 		t.Error("format pdf accepted")
 	}
+}
+
+// TestAnExportMasksBehindAnEscapeAndInKeys: of a session stored without
+// masking, no format shows a credential that follows a written escape or
+// stands in a key, and no entry gets lost.
+func TestAnExportMasksBehindAnEscapeAndInKeys(t *testing.T) {
+	made := "sk-" + "TESTFAKE" + strings.Repeat("0a", 10)
+	const mask = "[REDACTED:api-key]"
+	call := func(first, second, held string) map[string]any {
+		return map[string]any{"type": "assistant", "sessionId": "s1", "cwd": "/repo", "message": map[string]any{"role": "assistant", "content": []any{
+			map[string]any{"type": "text", "text": `It printed {"log":"start\n` + held + `\nend"}`},
+			map[string]any{"type": "tool_use", "id": "t", "name": "Bash", "input": map[string]any{"command": `printf 'a\n` + held + `'`, "env": map[string]any{first: "one", second: "two"}}},
+		}}}
+	}
+	sessiontest.EachStore(t, func(t *testing.T, st session.Store) {
+		seed(t, st, "s1", "/repo")
+		must(t, st.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", Seq: 2, AccountID: account, Line: call(made+"a", made+"b", made)}}))
+		must(t, st.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: "s1", SubagentID: "agent-a", Seq: 1, AccountID: account, Line: call(made+"a", made+"b", made)}))
+		must(t, st.UpsertBlob(ctx, session.Blob{SessionID: "s1", BlobType: "tool-result", Name: "j.txt", Content: `"\n` + made + `"`, Encoding: "utf8", AccountID: account}))
+		must(t, st.InsertHookEvent(ctx, session.Doc{"session_id": "s1", "account_id": account, "hook_event_name": "PostToolUse", "tool_name": "T",
+			"tool_input": map[string]any{made: `\t` + made}, "created_at": time.Now()}))
+		dir := t.TempDir()
+		for _, f := range []string{export.Markdown, export.HTML, export.JSONL, export.Zip} {
+			res, err := export.Run(ctx, st, account, export.Options{SessionIDs: []string{"s1"}, Format: f, Out: filepath.Join(dir, "s1."+f)})
+			must(t, err)
+			files := map[string]string{}
+			if f == export.Zip {
+				zr, err := zip.OpenReader(res.Path)
+				must(t, err)
+				for _, file := range zr.File {
+					r, err := file.Open()
+					must(t, err)
+					raw, err := io.ReadAll(r)
+					must(t, err)
+					files[file.Name] = string(raw)
+				}
+				zr.Close()
+			} else {
+				raw, err := os.ReadFile(res.Path)
+				must(t, err)
+				files[f] = string(raw)
+			}
+			for name, text := range files {
+				if strings.Contains(text, made) || !strings.Contains(text, mask) {
+					t.Errorf("%s is not masked: %s", name, text)
+				}
+			}
+		}
+		fresh := memsession.New()
+		_, err := export.Import(ctx, fresh, account, filepath.Join(dir, "s1.zip"))
+		must(t, err)
+		if got, want := lines(t, fresh, "s1")[2], call(mask, mask+" (2)", mask); !reflect.DeepEqual(got, any(want)) {
+			t.Errorf("the line reads %v, want %v", got, want)
+		}
+	})
 }
