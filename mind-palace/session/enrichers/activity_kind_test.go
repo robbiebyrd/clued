@@ -2,12 +2,15 @@ package enrichers
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
 )
 
 func TestActivityKindNameAndCollection(t *testing.T) {
@@ -269,6 +272,31 @@ func TestActivityOfAnInjectedStep(t *testing.T) {
 	}
 	if got := marshalEnrichment(t, ActivityKind, transcriptLine("user", "user", "hi")); strings.Contains(got, "author") {
 		t.Errorf("a line of Claude Code has an author: %s", got)
+	}
+}
+
+// TestActivityOfAHugeLine: one goroutine enriches the lines of every account,
+// so the time must grow with the line, not with its square. Quadratic code
+// takes far longer than the limit, linear code a small part of it.
+func TestActivityOfAHugeLine(t *testing.T) {
+	const n, limit = 100_000, 5 * time.Second
+	step := &record.Step{Source: record.SourceAgent}
+	c := &record.Canonical{Multi: &record.Multi{}}
+	for i := range n {
+		id := fmt.Sprintf("call_%06d", i)
+		step.Content = append(step.Content, record.Part{Type: record.PartAction})
+		step.Actions = append(step.Actions, record.Action{ActionID: id, Name: "ls"})
+		c.Multi.Actions = append(c.Multi.Actions, record.Canonical{FileDelete: &record.FileDelete{Path: id}})
+	}
+	start := time.Now()
+	rows := stepActivities(step)
+	if took := time.Since(start); len(rows) != n || rows[n-1].ToolUseID != step.Actions[n-1].ActionID || took > limit {
+		t.Errorf("%d calls give %d rows in %s, the last of %q", n, len(rows), took, rows[len(rows)-1].ToolUseID)
+	}
+	start = time.Now()
+	files := changedFiles(c)
+	if took := time.Since(start); len(files) != n || took > limit {
+		t.Errorf("%d changes give %d files in %s", n, len(files), took)
 	}
 }
 

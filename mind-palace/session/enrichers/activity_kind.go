@@ -182,10 +182,11 @@ func stepActivities(s *record.Step) []ActivityKindResult {
 		return []ActivityKindResult{{Kind: kind, Label: kind, Detail: activityDetail(s.Compaction.Summary)}}
 	}
 	var rows []ActivityKindResult
-	for i, p := range s.Content {
+	calls := s.Actions // one for each action part, in the same order
+	for _, p := range s.Content {
 		a := ActivityKindResult{Kind: ActivityOther, Label: p.Type}
-		if call := s.ActionAt(i); call != nil {
-			a = callActivity(call)
+		if p.Type == record.PartAction && len(calls) > 0 {
+			a, calls = callActivity(&calls[0]), calls[1:]
 		} else if p.Text != nil {
 			a.Kind, a.Label, a.Detail = kind, kind, activityDetail(*p.Text)
 		} else if p.Reasoning != nil {
@@ -279,6 +280,7 @@ func canonicalDetail(c *record.Canonical, input session.Doc) string {
 // file that is moved goes by its new name.
 func changedFiles(c *record.Canonical) []string {
 	var files []string
+	seen := map[string]bool{"": true}
 	for _, one := range eachChange(c) {
 		var file string
 		switch {
@@ -289,7 +291,8 @@ func changedFiles(c *record.Canonical) []string {
 		case one.FileMove != nil:
 			file = one.FileMove.Destination
 		}
-		if file != "" && !slices.Contains(files, file) {
+		if !seen[file] {
+			seen[file] = true
 			files = append(files, file)
 		}
 	}
