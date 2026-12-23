@@ -6,7 +6,7 @@ type: task
 status: pending
 priority: "3"
 created: "2026-12-23T06:27:54.757Z"
-updated: "2026-12-23T06:28:09.744Z"
+updated: "2026-12-23T07:27:25.555Z"
 tags:
   - codex
   - manual
@@ -22,6 +22,7 @@ links:
     - ["0229-nqn", "depends"]
     - ["0266-xho", "depends"]
     - ["0283-hqm", "depends"]
+    - ["0282-j9o", "depends"]
   plans:
     - ["0033-tlp", "included"]
 progress:
@@ -72,5 +73,7 @@ Last, on a machine with clued's status line, a settings.json hook mirror and the
 - [ ] [MANUAL] (0228-wu4) After a Codex plugin update on a machine without Claude Code, `hook check --agent codex` reports every entry `ok`
 - [ ] [MANUAL] (0229-nqn) After `/clued-uninstall` on a machine with Codex hooks, `~/.codex/hooks.json` holds only the user's entries and Codex's `/hooks` lists no clued entry
 - [ ] [MANUAL] (0283-hqm) After `/clued-uninstall` on a machine with clued's status line and a settings mirror, settings.json holds neither and the user's own entries are unchanged
+- [ ] [MANUAL] (0282-j9o) Running `/clued-setup` in a repository with an `AGENTS.md` asks before adding the pointer and adds it between the markers only on yes
+- [ ] [MANUAL] (0282-j9o) Running `/clued-uninstall` removes the marked block and nothing else from that file
 
 ## Work Log
