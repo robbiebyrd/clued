@@ -1,25 +1,38 @@
 package summary
 
 import (
+	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
+	"github.com/robbiebyrd/clued/mind-palace/session/enrich"
+	"github.com/robbiebyrd/clued/mind-palace/session/enrichers"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/query"
+	"github.com/robbiebyrd/clued/mind-palace/session/tail"
 )
 
 // command is a call that holds its result, as Codex writes a command that a
 // script ran.
 func command(id, text string, isError bool, result session.Doc) query.Activity {
-	return query.Activity{Kind: "bash", Label: "exec_command", Detail: text, ToolName: "exec_command", ToolUseID: id, IsError: isError, Result: result}
+	return query.Activity{Kind: "bash", Label: "exec_command", Detail: text, ToolName: "exec_command", ToolUseID: id, IsError: isError, Result: result, OtherAgent: true}
 }
 
 func resultOf(id string, isError bool, result session.Doc) query.Activity {
 	summary, _ := result["summary"].(string)
-	return query.Activity{Kind: "result", Label: "result", Detail: summary, ToolUseID: id, IsError: isError, Result: result}
+	return query.Activity{Kind: "result", Label: "result", Detail: summary, ToolUseID: id, IsError: isError, Result: result, OtherAgent: true}
+}
+
+// tool is a call of a tool whose arguments do not say what it was about, as
+// of most MCP tools.
+func tool(id, name string, isError bool, result session.Doc) query.Activity {
+	return query.Activity{Kind: "tool", Label: name, ToolName: name, ToolUseID: id, IsError: isError, Result: result, OtherAgent: true}
 }
 
 // errorsIn are the unresolved errors of the activities, oldest first.
@@ -37,6 +50,9 @@ func errorsIn(t *testing.T, acts ...query.Activity) string {
 var (
 	exit0   = session.Doc{"tool": "bash", "summary": "exit 0, 1 lines", "exit_code": 0}
 	exit1   = session.Doc{"tool": "bash", "summary": "exit 1, 3 lines", "exit_code": 1}
+	stopped = session.Doc{"tool": "bash", "summary": "exit -1, 0 lines", "exit_code": -1}
+	aborted = session.Doc{"tool": "text", "summary": "aborted by user after 7.6s", "interrupted": true}
+	said    = session.Doc{"tool": "text", "summary": "never weighed"}
 	running = session.Doc{"tool": "bash", "summary": "1 lines, [running]", "status": record.StatusRunning}
 )
 
@@ -48,6 +64,13 @@ func TestFailureOnOneLineIsListed(t *testing.T) {
 	// One failure on two lines, one with the exit code alone, is one error.
 	if got := errorsIn(t, command("c-1", "go test ./...", false, nil),
 		resultOf("c-1", true, session.Doc{"summary": "exit 1", "exit_code": 1}), resultOf("c-1", true, exit1)); got != want {
+		t.Errorf("errors = %q, want %q", got, want)
+	}
+	// Nor does a line without a text take the text away.
+	if got := errorsIn(t, command("c-1", "go test ./...", false, nil), resultOf("c-1", true, exit1), resultOf("c-1", true, nil)); got != want {
+		t.Errorf("errors = %q, want %q", got, want)
+	}
+	if got, want := errorsIn(t, tool("c-1", "wait", false, nil), resultOf("c-1", true, nil)), "- tool wait : failed"; got != want {
 		t.Errorf("errors = %q, want %q", got, want)
 	}
 	// Without a summary the failure is still told.
@@ -70,6 +93,7 @@ func TestLaterSuccessClearsIt(t *testing.T) {
 		"one that still runs":           {[]query.Activity{command("c-2", "go test ./...", false, nil), resultOf("c-2", false, running)}, want},
 		"a script's that still runs":    {[]query.Activity{command("exec-2", "go test ./...", false, running)}, want},
 		"the output of the failed call": {[]query.Activity{resultOf("exec-1", false, session.Doc{"summary": "3 lines"})}, want},
+		"one that was stopped":          {[]query.Activity{command("exec-2", "go test ./...", true, stopped)}, want},
 		"one that ran and then ended": {[]query.Activity{command("c-2", "go test ./...", false, nil), resultOf("c-2", false, running),
 			resultOf("c-2", false, session.Doc{"summary": "exit 0", "exit_code": 0})}, ""},
 	} {
@@ -77,6 +101,132 @@ func TestLaterSuccessClearsIt(t *testing.T) {
 			t.Errorf("%s: errors = %q, want %q", name, got, c.want)
 		}
 	}
+}
+
+// TestStoppedCommandIsNoOpenError: a command the user or the end of the
+// session stopped has neither failed nor succeeded.
+func TestStoppedCommandIsNoOpenError(t *testing.T) {
+	if got := errorsIn(t, command("exec-1", "./slow.sh", true, stopped),
+		tool("c-1", "exec", false, nil), resultOf("c-1", true, aborted)); got != "" {
+		t.Errorf("errors = %q, want none", got)
+	}
+}
+
+// TestAnotherToolClearsNoFailure: calls that do not say what they were about
+// are told apart by their tool.
+func TestAnotherToolClearsNoFailure(t *testing.T) {
+	const want = "- tool mcp__abacus__weigh : never weighed"
+	weigh := tool("exec-1", "mcp__abacus__weigh", true, said)
+	if got := errorsIn(t, weigh, tool("exec-2", "mcp__abacus__add", false, session.Doc{"summary": "5"}), tool("c-3", "wait", false, nil), resultOf("c-3", false, nil)); got != want {
+		t.Errorf("errors = %q, want %q", got, want)
+	}
+	if got := errorsIn(t, weigh, tool("exec-2", "mcp__abacus__weigh", false, session.Doc{"summary": "7 grams"})); got != "" {
+		t.Errorf("errors = %q, want none after a success of the tool", got)
+	}
+	// A command is the same whichever tool ran it.
+	shell := command("exec-2", "make", false, exit0)
+	shell.Label = "shell"
+	if got := errorsIn(t, command("exec-1", "make", true, exit1), shell); got != "" {
+		t.Errorf("errors = %q, want none after a success of the command", got)
+	}
+}
+
+// TestErrorsOfClaudeCode: what a note says of Claude Code's lines does not
+// change with the rules for agents that tell of one call on several lines.
+func TestErrorsOfClaudeCode(t *testing.T) {
+	call := func(id, kind, name, detail string) query.Activity {
+		return query.Activity{Kind: kind, Label: name, Detail: detail, ToolName: name, ToolUseID: id}
+	}
+	result := func(id, detail string, isError bool, result session.Doc) query.Activity {
+		return query.Activity{Kind: "result", Label: "result", Detail: detail, ToolUseID: id, IsError: isError, Result: result}
+	}
+	mixed := call("t2", "bash", "Bash", "make")
+	mixed.IsError, mixed.Result = true, exit1
+	for name, c := range map[string]struct {
+		acts []query.Activity
+		want string
+	}{
+		"two results of one id":       {[]query.Activity{call("t1", "bash", "Bash", "make"), result("t1", "Exit code 1", true, nil), result("t1", "ok", false, nil)}, ""},
+		"a task that is running":      {[]query.Activity{call("t1", "task", "Task", "Review"), result("t1", "Exit code 1", true, nil), call("t2", "task", "Task", "Review"), result("t2", "Review (running)", false, session.Doc{"status": "running"})}, ""},
+		"another tool without detail": {[]query.Activity{call("t1", "tool", "mcp__a__x", ""), result("t1", "no", true, nil), call("t2", "tool", "mcp__a__y", ""), result("t2", "yes", false, nil)}, ""},
+		"a call that holds a result":  {[]query.Activity{mixed}, ""},
+		"the exit code -1":            {[]query.Activity{call("t1", "bash", "Bash", "make"), result("t1", "exit -1", true, stopped)}, "- bash Bash make: exit -1"},
+		"no text":                     {[]query.Activity{call("t1", "bash", "Bash", "make"), result("t1", "", true, nil)}, "- bash Bash make: "},
+	} {
+		if got := errorsIn(t, c.acts...); got != c.want {
+			t.Errorf("%s: errors = %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// TestErrorsOfCodexSessions reads recordings the way capture and the
+// enrichers store them.
+func TestErrorsOfCodexSessions(t *testing.T) {
+	const weigh = "- tool mcp__abacus__weigh : pebbles are never weighed"
+	mcp := rollout(t, "n-mcp/*.jsonl")
+	// The script whose call fails, in front of those whose calls succeed.
+	at := slices.IndexFunc(mcp, func(l string) bool { return strings.Contains(l, `"custom_tool_call"`) })
+	failing := slices.IndexFunc(mcp, func(l string) bool {
+		return strings.Contains(l, `"custom_tool_call"`) && strings.Contains(l, "weigh")
+	})
+	if at < 0 || failing <= at {
+		t.Fatalf("the scripts are on the lines %d and %d", at, failing)
+	}
+	const script = 4 // the call, what it did, its tokens and its output
+	first := slices.Concat(mcp[:at], mcp[failing:failing+script], mcp[at:failing], mcp[failing+script:])
+	for name, lines := range map[string][]string{
+		"called by a script": mcp, "before other calls": first,
+		"called by the model": rollout(t, "p-policy/*-01a2a348-*.jsonl"), "in the legacy mode": rollout(t, "t-legacy/*-01a2a34c-*.jsonl"),
+	} {
+		svc := &query.Service{Store: seedLines(t, lines), AccountID: account}
+		acts, err := svc.Activities(ctx, query.ActivitiesArgs{SessionID: "cx", Limit: 500})
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Reverse(acts)
+		if got := errorsIn(t, acts...); !slices.Contains(strings.Split(got, "\n"), weigh) {
+			t.Errorf("%s: errors\n%s\nwant one\n%s", name, got, weigh)
+		}
+	}
+}
+
+// rollout are the lines of a recorded Codex session.
+func rollout(t *testing.T, glob string) []string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join("..", "agents", "codex", "testdata", "rollouts", glob))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("%s names the files %v (%v), want one", glob, files, err)
+	}
+	raw, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSpace(string(raw)), "\n")
+}
+
+// seedLines stores the lines as a Codex session and enriches them.
+func seedLines(t *testing.T, lines []string) session.Store {
+	t.Helper()
+	st := linestore.Wrap(memsession.New())
+	var batch []session.TranscriptLine
+	for i, l := range lines {
+		batch = append(batch, session.TranscriptLine{SessionID: "cx", AccountID: account, Seq: i, Agent: session.AgentCodex, Line: tail.DecodeLine(l)})
+	}
+	var active []session.Enricher
+	for _, e := range []session.Enricher{enrichers.ActivityKind, enrichers.ErrorFlag, enrichers.ToolResultDetailEnricher} {
+		e.BatchLimit = 10 * len(lines) // one pass reads every line
+		active = append(active, e)
+	}
+	for _, err := range []error{
+		st.UpsertSession(ctx, session.Session{SessionID: "cx", AccountID: account, ProjectPath: "/r", Agent: session.AgentCodex, LastSeen: t0}),
+		st.UpsertTranscriptLines(ctx, batch),
+		enrich.Pass(ctx, st, active, slog.New(slog.DiscardHandler)),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return st
 }
 
 // TestMaterialMasksBeforeItCuts: half a credential is not recognised as one,

@@ -145,58 +145,77 @@ func topFiles(edits map[string]int) []string {
 	return out
 }
 
-// unresolved lists the failed calls (a result marked as an error, on a line
-// of its own or on the call's) whose last outcome is still a failure: no
-// later successful result of the same call (same kind and detail) fixed them;
-// oldest first, at most maxErrors.
+// unresolved lists the failed calls (a result marked as an error) whose last
+// outcome is still a failure: no later successful result of the same call
+// (same kind and detail) fixed them; oldest first, at most maxErrors.
+//
+// Another agent than Claude Code can have the result on the line of the call,
+// or tell of one call on several lines, of which only one need say that it
+// failed. Its commands that still ran or were stopped have no outcome.
 func unresolved(ordered []query.Activity, calls map[string]query.Activity, cut func(string, int) string) []string {
+	type failure struct{ call, what, why string } // no what once it is fixed
 	var order []string
-	last := map[string]string{}     // key → failure text, "" once fixed
-	failedBy := map[string]string{} // key → the id of the call that failed
+	last := map[string]failure{}
 	for _, a := range ordered {
-		detail := a.Detail
+		why := a.Detail
 		if a.Kind != "result" {
-			if a.ToolUseID == "" || a.Result == nil && !a.IsError {
+			if !a.OtherAgent || a.ToolUseID == "" || a.Result == nil && !a.IsError {
 				continue // no call, or one whose result is on another line
 			}
-			if detail, _ = a.Result.String("summary"); detail == "" {
-				detail = "failed"
-			}
+			why, _ = a.Result.String("summary")
 		}
-		if !a.IsError && a.Result["status"] == record.StatusRunning && a.Result["exit_code"] == nil {
-			continue // it had not ended
+		if a.OtherAgent && (a.Stopped() || !a.IsError && a.Result["status"] == record.StatusRunning && a.Result["exit_code"] == nil) {
+			continue
 		}
 		call, known := calls[a.ToolUseID]
 		key := "id\x00" + a.ToolUseID
 		if known {
-			key = call.Kind + "\x00" + call.Detail
+			key = callKey(call)
 		}
+		before, seen := last[key]
+		again := a.OtherAgent && a.ToolUseID != "" && before.call == a.ToolUseID // one more line about the failed call
 		if !a.IsError {
-			// Another line about the call that failed is no later success.
-			if _, seen := last[key]; seen && (a.ToolUseID == "" || failedBy[key] != a.ToolUseID) {
-				last[key] = ""
+			if seen && !again {
+				last[key] = failure{}
 			}
 			continue
+		}
+		if a.OtherAgent && why == "" {
+			why = "failed"
+			if again {
+				why = before.why
+			}
 		}
 		what := "a call"
 		if known {
 			what = label(call) + " " + cut(call.Detail, 80)
 		}
-		if _, seen := last[key]; !seen {
+		if !seen {
 			order = append(order, key)
 		}
-		last[key], failedBy[key] = fmt.Sprintf("- %s: %s", what, cut(detail, rowChars)), a.ToolUseID
+		last[key] = failure{a.ToolUseID, what, why}
 	}
 	var out []string
 	for _, k := range order {
-		if last[k] != "" {
-			out = append(out, last[k])
+		if f := last[k]; f.what != "" {
+			out = append(out, fmt.Sprintf("- %s: %s", f.what, cut(f.why, rowChars)))
 		}
 	}
 	if len(out) > maxErrors {
 		out = out[len(out)-maxErrors:]
 	}
 	return out
+}
+
+// callKey is the same for two calls that do the same. Most tools of an MCP
+// server have no detail, so those of another agent than Claude Code are told
+// apart by their name as well.
+func callKey(call query.Activity) string {
+	key := call.Kind + "\x00" + call.Detail
+	if call.OtherAgent && call.Kind == "tool" {
+		key += "\x00" + call.Label
+	}
+	return key
 }
 
 func activityTime(a query.Activity) time.Time {
