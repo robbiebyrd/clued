@@ -76,3 +76,35 @@ func TestRemotesOfABrokenRepositoryIsAnError(t *testing.T) {
 		t.Errorf("Remotes = %q, want an error", got)
 	}
 }
+
+// What git reads from the environment, as in a hook, names another
+// repository; the remotes are still those of dir's.
+func TestRemotesAreTheFoldersWhateverTheEnvironmentNames(t *testing.T) {
+	ctx := context.Background()
+	dir, other, outside := newRepo(t), newRepo(t), t.TempDir()
+	runGit(t, dir, "remote", "add", "origin", "https://example.com/a.git")
+	runGit(t, dir, "config", "branch.main.remote", "https://example.com/b.git")
+	runGit(t, other, "remote", "add", "origin", "https://example.com/other.git")
+	gitDir := filepath.Join(other, ".git")
+	for name, env := range map[string]map[string]string{
+		"GIT_DIR":        {"GIT_DIR": gitDir},
+		"all of a hook":  {"GIT_DIR": gitDir, "GIT_WORK_TREE": other, "GIT_INDEX_FILE": filepath.Join(gitDir, "index")},
+		"GIT_COMMON_DIR": {"GIT_COMMON_DIR": gitDir},
+		"GIT_CONFIG":     {"GIT_CONFIG": filepath.Join(gitDir, "config")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for k, v := range env {
+				t.Setenv(k, v)
+			}
+			want := []string{"https://example.com/a.git", "https://example.com/b.git"}
+			if got, err := Remotes(ctx, dir); err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("Remotes = %q, %v; want %q", got, err, want)
+			}
+			// Files outside any repository may be tracked by the one GIT_DIR
+			// names (a home folder's dotfiles): that is not known.
+			if _, err := Remotes(ctx, outside); (err != nil) != (env["GIT_DIR"] != "") {
+				t.Errorf("outside a repository: error = %v", err)
+			}
+		})
+	}
+}

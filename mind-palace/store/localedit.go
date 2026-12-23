@@ -259,7 +259,8 @@ func (m *MultiStore) Tracked() Store { return m.local }
 // compares the copy with the primary's: an equal copy is recorded as
 // clean, a copy with the primary's updated and another content holds a
 // hand edit, and a copy with another updated is another version that the
-// next write replaces.
+// next write replaces. The version a hand edit was made on is recorded too:
+// once found, it stays a hand edit when the primary's copy changes.
 func (m *MultiStore) LocalEdit(ctx context.Context, kindName, id string) (*LocalEdit, error) {
 	if m.local == nil {
 		return nil, nil
@@ -297,8 +298,8 @@ func (m *MultiStore) LocalEdit(ctx context.Context, kindName, id string) (*Local
 	if err != nil {
 		return nil, err
 	}
+	_ = m.localState.put(kindName, id, localRecord{Hash: ph, Updated: p.FrontMatter.Updated})
 	if ph == h {
-		_ = m.localState.put(kindName, id, localRecord{Hash: h, Updated: p.FrontMatter.Updated})
 		return nil, nil
 	}
 	return m.localEdit(kindName, l, p.FrontMatter.Updated), nil

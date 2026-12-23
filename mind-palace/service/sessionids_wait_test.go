@@ -2,10 +2,12 @@ package service
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/config"
 	"github.com/robbiebyrd/clued/mind-palace/kind"
@@ -282,5 +284,210 @@ func TestAWriteThatSendsALinkedPlansEditAsksFirst(t *testing.T) {
 	sent, err := server.Get(ctx, kind.Plan, plan.ID())
 	if err != nil || !strings.Contains(sent.Content, "By hand.") || !equal(sent.FrontMatter.Sessions, []string{sessionA}) {
 		t.Errorf("the plan on the server: %+v, %v", sent, err)
+	}
+}
+
+// countingStore counts the documents read from and written to it.
+type countingStore struct {
+	store.Store
+	calls int
+}
+
+func (c *countingStore) Get(ctx context.Context, k, id string) (*model.Document, error) {
+	c.calls++
+	return c.Store.Get(ctx, k, id)
+}
+
+func (c *countingStore) List(ctx context.Context, k string) ([]*model.Document, error) {
+	c.calls++
+	return c.Store.List(ctx, k)
+}
+
+func (c *countingStore) Put(ctx context.Context, d *model.Document) error {
+	c.calls++
+	return c.Store.Put(ctx, d)
+}
+
+// An operation given up while the visibility is asked about ends there: it
+// does not go on without the id. The cases are the callers of startWrite.
+func TestAnOperationCancelledDuringTheQuestionDoesNothing(t *testing.T) {
+	for name, run := range map[string]func(ctx context.Context, s *Service, id string) error{
+		"Create": func(ctx context.Context, s *Service, _ string) error {
+			return onlyErr(s.Create(ctx, input(t, "create-impl.json"), ""))
+		},
+		"Update": func(ctx context.Context, s *Service, id string) error {
+			return onlyErr(s.Update(ctx, id, "# T\n\nNew.\n"))
+		},
+		"a setter":   func(ctx context.Context, s *Service, id string) error { return onlyErr(s.SetOrder(ctx, id, 3)) },
+		"a read":     func(ctx context.Context, s *Service, id string) error { return onlyErr(s.Get(ctx, id)) }, // sends the hand edit
+		"a deletion": func(ctx context.Context, s *Service, id string) error { _, err := s.Delete(ctx, id, false); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			server, files := &countingStore{Store: memstore.New("server")}, &countingStore{Store: memstore.New("files")}
+			st := store.NewMulti(server, files)
+			st.TrackLocal(files, store.NewLocalState(t.TempDir(), map[string]string{kind.Plan: "plans", kind.Story: "stories"}))
+			id := create(t, plansWith(t, st), "create-impl.json").ID()
+			editByHand(t, files, kind.Plan, id)
+
+			ctx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			s := plansWith(t, st, WithSession(sessionA, func(context.Context, string) Visibility {
+				cancel()
+				server.calls, files.calls = 0, 0
+				return VisibilityUnknown
+			}))
+			if err := run(ctx, s, id); !errors.Is(err, context.Canceled) {
+				t.Errorf("error = %v, want the context's", err)
+			}
+			if server.calls+files.calls != 0 {
+				t.Errorf("%d calls to the server's store and %d to the files after the cancellation", server.calls, files.calls)
+			}
+		})
+	}
+}
+
+const byHand = "By hand."
+
+// editByHand appends a line to the document in files, its front matter untouched.
+func editByHand(t *testing.T, files store.Store, kindName, id string) {
+	t.Helper()
+	d, err := files.Get(ctx, kindName, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Content += "\n" + byHand + "\n"
+	if err := files.Put(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// unrecordedEdit is a shared project's store on a machine without a record of
+// its files (the first command after an upgrade): the server, the files and
+// both together, with a plan and a story that depends on it, one of them
+// (kind edited) edited by hand. theirs is another member, a minute ahead.
+func unrecordedEdit(t *testing.T, edited string) (st *store.MultiStore, server, files store.Store, theirs *Palace, storyID, planID string) {
+	t.Helper()
+	server, files = memstore.New("server"), memstore.New("files")
+	both, err := NewPalace(config.Default(), store.NewMulti(server, files), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planID = create(t, both.Plans(), "create-impl.json").ID()
+	storyID = createStory(t, both.Stories(), `, "links": {"plans": [["`+planID+`", "depends"]]}`).ID()
+	id := storyID
+	if edited == kind.Plan {
+		id = planID
+	}
+	editByHand(t, files, edited, id)
+	if theirs, err = NewPalace(config.Default(), server, nil); err != nil {
+		t.Fatal(err)
+	}
+	theirs.SetClock(func() time.Time { return time.Now().Add(time.Minute) })
+	st = store.NewMulti(server, files)
+	st.TrackLocal(files, store.NewLocalState(t.TempDir(), map[string]string{kind.Plan: "plans", kind.Story: "stories"}))
+	return st, server, files, theirs, storyID, planID
+}
+
+// Another member may write the document while the visibility is asked about.
+// A hand edit nothing is recorded of is then a conflict, now and at the next
+// command, and never another version of the document that a write replaces.
+func TestAnUnrecordedHandEditConflictsWithAWriteDuringTheQuestion(t *testing.T) {
+	withPlan := func(planID string) []any { return []any{[]any{planID, "included", []any{"1"}}} }
+	for name, tc := range map[string]struct {
+		edited string
+		run    func(p *Palace, storyID, planID string) error
+	}{
+		"a write":    {kind.Story, func(p *Palace, id, _ string) error { return onlyErr(p.Stories().SetOrder(ctx, id, 3)) }},
+		"a read":     {kind.Story, func(p *Palace, id, _ string) error { return onlyErr(p.Stories().Get(ctx, id)) }},
+		"a deletion": {kind.Story, func(p *Palace, id, _ string) error { _, err := p.Stories().Delete(ctx, id, true); return err }},
+		"AddPlanLink": {kind.Plan, func(p *Palace, id, planID string) error {
+			return onlyErr(p.Stories().AddPlanLink(ctx, id, planID, "included", []string{"1"}))
+		}},
+		"SetPlanSections": {kind.Plan, func(p *Palace, id, planID string) error {
+			return onlyErr(p.Stories().SetPlanSections(ctx, id, planID, []string{"1"}))
+		}},
+		"a patch of plans": {kind.Plan, func(p *Palace, id, planID string) error {
+			return onlyErr(p.Stories().PatchFrontMatter(ctx, id, map[string]any{"plans": withPlan(planID)}, false))
+		}},
+		"a patch of links": {kind.Plan, func(p *Palace, id, planID string) error {
+			return onlyErr(p.Stories().PatchFrontMatter(ctx, id, map[string]any{"links": map[string]any{"plans": withPlan(planID)}}, false))
+		}},
+		"Create": {kind.Plan, func(p *Palace, _, planID string) error {
+			return onlyErr(p.Stories().Create(ctx, storyJSON(`, "links": {"plans": [["`+planID+`", "included", ["1"]]]}`), ""))
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st, server, files, theirs, storyID, planID := unrecordedEdit(t, tc.edited)
+			id := storyID
+			if tc.edited == kind.Plan {
+				id = planID
+			}
+			asked := false
+			p, err := NewPalace(config.Default(), st, nil, WithSession(sessionA, func(context.Context, string) Visibility {
+				if !asked {
+					asked = true
+					other, _ := theirs.Service(tc.edited)
+					if _, err := other.SetOrder(ctx, id, 7); err != nil {
+						t.Error(err)
+					}
+				}
+				return VisibilityPrivate
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if err := tc.run(p, storyID, planID); !IsKind(err, KindConflict) {
+					t.Errorf("error = %v, want a Conflict", err)
+				}
+			}
+			if d, err := files.Get(ctx, tc.edited, id); err != nil || !strings.Contains(d.Content, byHand) {
+				t.Errorf("the edit is gone from the file: %v", err)
+			}
+			if d, err := server.Get(ctx, tc.edited, id); err != nil || d.FrontMatter.Order != 7 || strings.Contains(d.Content, byHand) {
+				t.Errorf("the other member's write is gone from the server: %v", err)
+			}
+		})
+	}
+}
+
+// Without another write the edit is sent, linked plans included.
+func TestAnUnrecordedHandEditIsSent(t *testing.T) {
+	st, server, _, _, id, planID := unrecordedEdit(t, kind.Plan)
+	p, err := NewPalace(config.Default(), st, nil, WithSession(sessionA, ownRepository))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Stories().AddPlanLink(ctx, id, planID, "included", []string{"1"}); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := server.Get(ctx, kind.Plan, planID); err != nil || !strings.Contains(d.Content, byHand) || !equal(d.FrontMatter.Sessions, []string{sessionA}) {
+		t.Errorf("the plan on the server: %+v, %v", d, err)
+	}
+}
+
+// unreadablePlans has plan files that cannot be parsed, as with a merge
+// conflict marker in the front matter.
+type unreadablePlans struct{ store.Store }
+
+func (s unreadablePlans) Get(ctx context.Context, k, id string) (*model.Document, error) {
+	if k == kind.Plan {
+		return nil, errors.New("front matter: yaml: line 2")
+	}
+	return s.Store.Get(ctx, k, id)
+}
+
+// Clearing the sections of a plan link does not look at the plan.
+func TestClearingPlanSectionsNeedsNoReadablePlan(t *testing.T) {
+	_, server, files, _, id, planID := unrecordedEdit(t, kind.Story)
+	files = unreadablePlans{files}
+	st := store.NewMulti(server, files)
+	st.TrackLocal(files, store.NewLocalState(t.TempDir(), map[string]string{kind.Plan: "plans", kind.Story: "stories"}))
+	p, err := NewPalace(config.Default(), st, nil, WithSession(sessionA, ownRepository))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Stories().SetPlanSections(ctx, id, planID, nil); err != nil {
+		t.Error(err)
 	}
 }
