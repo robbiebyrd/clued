@@ -304,6 +304,55 @@ func TestActivityOfAPromptWithAPicture(t *testing.T) {
 	}
 }
 
+// TestActivityOfAPromptWithAnUnreadablePicture: Codex puts a note in the
+// picture's place. The words decide the row, but a prompt without words still
+// shows the note.
+func TestActivityOfAPromptWithAnUnreadablePicture(t *testing.T) {
+	const note, open, end = "image content omitted because it could not be processed", `<image name=[Image #1] path="/work/a.png">`, "</image>"
+	prompt := func(textsAndKinds ...string) session.Doc {
+		var content, kinds []any
+		for i := 0; i < len(textsAndKinds); i += 2 {
+			content = append(content, map[string]any{"type": "input_text", "text": textsAndKinds[i]})
+			kinds = append(kinds, textsAndKinds[i+1])
+		}
+		payload, err := json.Marshal(map[string]any{"type": "message", "role": "user", "content": content,
+			"internal_chat_message_metadata_passthrough": map[string]any{"content_item_kinds": kinds}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return codexLine(t, "response_item", string(payload))
+	}
+	const text, failed = "user.text", "images.preparation_error"
+	row := func(detail string, blocks ...string) ActivityKindResult {
+		return ActivityKindResult{Kind: ActivityUser, Label: ActivityUser, Detail: detail, Blocks: blocks}
+	}
+	for _, tc := range []struct {
+		name string
+		doc  session.Doc
+		want ActivityKindResult
+	}{
+		{"before the words", prompt(open, text, note, failed, end, text, "What is wrong here?", text), row("What is wrong here?", ActivityUser)},
+		{"behind the words", prompt("What is wrong here?", text, open, text, note, failed, end, text), row("What is wrong here?", ActivityUser)},
+		{"two pictures and a blank", prompt(open, text, note, failed, end, text, open, text, note, failed, end, text, " \n", text, "Why?", text),
+			row("Why?", ActivityUser, ActivityUser, ActivityUser)},
+		{"behind what Codex added", prompt("Use tabs.", "agents_md.instructions", open, text, note, failed, end, text, "Why?", text), row("Why?", ActivityOther, ActivityUser)},
+		{"alone", prompt(open, text, note, failed, end, text), row(note)},
+		{"with a blank", prompt(" ", text, open, text, note, failed, end, text), row(note, ActivityUser)},
+		{"only a blank", prompt(" ", text), row("")},
+		// The person may write the very words of the note.
+		{"typed", prompt(note, text, "Why?", text), row(note, ActivityUser)},
+	} {
+		if got := activityOf(t, tc.doc); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: got %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+	// Of Claude Code the first block decides, also a blank one.
+	claude := transcriptLine("user", "user", []any{map[string]any{"type": "text", "text": " "}, map[string]any{"type": "text", "text": "Why?"}})
+	if got, want := activityOf(t, claude), row("", ActivityUser); !reflect.DeepEqual(got, want) {
+		t.Errorf("of Claude Code: got %+v, want %+v", got, want)
+	}
+}
+
 // TestActivityOfAResultWithoutABlock: the structured result of a Claude Code
 // line without a tool_result belongs to no call, so it is no result.
 func TestActivityOfAResultWithoutABlock(t *testing.T) {

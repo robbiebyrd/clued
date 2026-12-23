@@ -92,16 +92,16 @@ func classifyActivity(r agentline.Record) ActivityKindResult {
 			return a
 		}
 	}
-	rows := rowsOf(r)
+	rows, notes := rowsOf(r)
 	if len(rows) == 0 {
 		return otherActivity(r)
 	}
 	// The first block decides, but what the harness added to a prompt does
 	// not hide the prompt, nor do the pictures another agent than Claude Code
-	// writes before the words.
+	// writes before the words, or the notes in the place of such pictures.
 	at := -1
 	if r.Agent != session.AgentClaudeCode {
-		at = slices.IndexFunc(rows, func(a ActivityKindResult) bool { return a.Kind == ActivityUser })
+		at = promptRow(rows, notes)
 	}
 	if at < 0 {
 		at = max(slices.IndexFunc(rows, func(a ActivityKindResult) bool { return a.Label != ActivityInjected }), 0)
@@ -113,6 +113,28 @@ func classifyActivity(r agentline.Record) ActivityKindResult {
 		}
 	}
 	return first
+}
+
+// promptRow is the row of the user's that says most about the prompt, -1
+// when there is none: the first with words of the user's own, else a note in
+// the place of a picture, else a blank one.
+func promptRow(rows []ActivityKindResult, notes map[int]bool) int {
+	at, best := -1, 0
+	for i, a := range rows {
+		rank := 3
+		switch {
+		case a.Kind != ActivityUser:
+			continue
+		case a.Detail == "":
+			rank = 1
+		case notes[i]:
+			rank = 2
+		}
+		if rank > best {
+			at, best = i, rank
+		}
+	}
+	return at
 }
 
 // systemActivity is the activity of a system record a timeline shows: a
@@ -140,21 +162,26 @@ func systemActivity(r SystemRecord) (a ActivityKindResult, shown bool) {
 
 // rowsOf are the activities of the line's messages, calls and results in
 // their order, nil when it is no part of the conversation: a copied request,
-// or a message of an unknown role.
-func rowsOf(r agentline.Record) []ActivityKindResult {
+// or a message of an unknown role. notes has the rows that are a note in the
+// place of a picture or sound.
+func rowsOf(r agentline.Record) (rows []ActivityKindResult, notes map[int]bool) {
 	if typ, _, _ := strings.Cut(r.Native, ":"); r.Agent == session.AgentClaudeCode && typ != "user" && typ != "assistant" {
-		return nil
+		return nil, nil
 	}
-	var rows []ActivityKindResult
+	notes = map[int]bool{}
 	for _, e := range r.Events {
 		switch {
 		case e.Step != nil:
-			switch in := e.Step.Extensions.Facts().Injected; {
+			facts := e.Step.Extensions.Facts()
+			switch in := facts.Injected; {
 			case in != nil && len(in.Kinds) > 0:
 				rows = append(rows, injectedActivity(e.Step))
 			case e.Step.ShownRole() == record.SourceSystem:
-				return nil
+				return nil, nil
 			default:
+				for _, i := range facts.MediaNotes { // each part is a row
+					notes[len(rows)+i] = true
+				}
 				rows = append(rows, stepActivities(e.Step)...)
 			}
 		case e.Action == nil:
@@ -165,7 +192,7 @@ func rowsOf(r agentline.Record) []ActivityKindResult {
 				ToolUseID: e.Action.NativeID(), IsError: hasFailed(e.Action)})
 		}
 	}
-	return rows
+	return rows, notes
 }
 
 // injectedActivity is the activity of what the harness added. Its text is of

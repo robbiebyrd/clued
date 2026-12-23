@@ -1786,6 +1786,7 @@ the agent's own name for the tool. For Codex:
 | only what Codex added to the conversation (instructions, the surroundings) | `other` with the label `injected` and an empty `detail` |
 | a message from one agent to another | the same, with the sender in `author` and the text as `detail` |
 | a prompt behind parts Codex added or behind a picture or sound | `user`; the parts before it are `other` in `blocks` |
+| a prompt with a picture or sound Codex could not use (a note stands in its place) | `user` with the first words that are neither the note nor blank, else the note |
 | the end of a turn, a turn an error ended, a compaction | `turn`, `api_error` (never `turn` as well), `compaction` |
 | turns taken back | `other`, with their number as `detail` |
 

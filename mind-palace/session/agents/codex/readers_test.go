@@ -280,6 +280,48 @@ func TestLabelsOfMedia(t *testing.T) {
 	}
 }
 
+// TestLabelsOfUnreadableMedia: the tags stay around the note that stands in
+// the place of a picture or sound. They are left out, the note is kept and
+// marked, and tags around any other text are the person's.
+func TestLabelsOfUnreadableMedia(t *testing.T) {
+	const open, words = "<image name=[Image #1] path=\"/a.png\">", "Why?"
+	for _, tc := range []struct {
+		parts, kinds []string
+		want         []string
+		notes        []int
+	}{
+		{[]string{open, "no picture", "</image>", words}, []string{"user.text", "images.preparation_error", "user.text", "user.text"}, []string{"no picture", words}, []int{0}},
+		{[]string{words, "<image>", "no picture", "</image>"}, []string{"user.text", "user.text", "images.unsupported", "user.text"}, []string{words, "no picture"}, []int{1}},
+		{[]string{"<audio>", "no sound", "</audio>", words}, []string{"user.text", "audio.unsupported", "user.text", "user.text"}, []string{"no sound", words}, []int{0}},
+		{[]string{open, "one", "</image>", open, "two", "</image>", words},
+			[]string{"user.text", "images.preparation_error", "user.text", "user.text", "images.unavailable", "user.text", "user.text"}, []string{"one", "two", words}, []int{0, 1}},
+		// The place counts in the step, not in the message.
+		{[]string{"Use tabs.", open, "no picture", "</image>", words}, []string{"agents_md.instructions", "user.text", "images.preparation_error", "user.text", "user.text"},
+			[]string{"no picture", words}, []int{0}},
+		{[]string{"<audio>", "no picture", "</audio>"}, []string{"user.text", "images.preparation_error", "user.text"}, []string{"<audio>", "no picture", "</audio>"}, []int{1}},
+		{[]string{"<image>", "a word", "</image>"}, []string{"user.text", "user.text", "user.text"}, []string{"<image>", "a word", "</image>"}, nil},
+	} {
+		m := user(tc.parts...)
+		m["internal_chat_message_metadata_passthrough"] = session.Doc{"content_item_kinds": anyList(tc.kinds)}
+		events := decodeAll("response_item", m)[0].Events
+		s := events[len(events)-1].Step
+		var got []string
+		for _, p := range s.Content {
+			got = append(got, *p.Text)
+		}
+		if notes := s.Extensions.Facts().MediaNotes; !slices.Equal(got, tc.want) || !slices.Equal(notes, tc.notes) || s.ShownRole() != "user" {
+			t.Errorf("%q is the %s's %q with the notes %v, want %q and %v", tc.parts, s.ShownRole(), got, notes, tc.want, tc.notes)
+		}
+	}
+}
+
+func anyList(texts []string) (out []any) {
+	for _, text := range texts {
+		out = append(out, text)
+	}
+	return out
+}
+
 // TestManyKinds: the time grows with the parts, not with their square.
 func TestManyKinds(t *testing.T) {
 	const n = 200_000
