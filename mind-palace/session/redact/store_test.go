@@ -63,6 +63,7 @@ func capture(t *testing.T, store session.Store, cwd string) string {
 	transcript := filepath.Join(projects, "-repo", sid+".jsonl")
 	writeJSONL(t, transcript,
 		map[string]any{"type": "summary", "summary": "set the key " + secrets[0]},
+		map[string]any{"type": "ai-title", "aiTitle": "rotate " + secrets[0], "sessionId": sid},
 		map[string]any{"type": "user", "cwd": cwd, "sessionId": sid, "message": map[string]any{"role": "user", "content": "use " + secrets[1] + " and <private>my private diary</private>"}},
 		map[string]any{"type": "assistant", "cwd": cwd, "sessionId": sid, "message": map[string]any{"role": "assistant", "content": []any{
 			map[string]any{"type": "tool_use", "id": "t1", "name": "Bash", "input": map[string]any{"command": "gh auth login --with-token " + secrets[2]}},
@@ -120,6 +121,9 @@ func TestNoStoredDocumentHoldsASeededSecret(t *testing.T) {
 			t.Errorf("the store holds no %s", mark)
 		}
 	}
+	if !strings.Contains(stored, `"title":"rotate [REDACTED:api-key]"`) {
+		t.Error("the store holds no masked title")
+	}
 	// What was captured is still there: the session, its lines, the blob.
 	if !strings.Contains(stored, `"t1.txt"`) || !strings.Contains(stored, `"agent-a"`) || !strings.Contains(stored, `"seq":2`) {
 		t.Errorf("capture lost documents: %s", stored)
@@ -158,6 +162,53 @@ func TestASessionUnderAnExcludedPathIsNeverStored(t *testing.T) {
 	}
 	// Another path is captured as usual by the same store.
 	capture(t, store, "/work/open")
+}
+
+// One person's writes can name several accounts: an event the hooks put in
+// the write-ahead log names none, and an earlier one names "unknown". Their
+// store keeps an excluded session out whatever account a write names; a
+// store of many accounts keeps each account's marks apart.
+func TestAnExclusionHoldsForEveryAccountOfOnePersonOnly(t *testing.T) {
+	ctx := context.Background()
+	type testCase struct {
+		name    string
+		opts    []redact.Option
+		want    int
+		exclude func(*testing.T, session.Store)
+	}
+	var cases []testCase
+	add := func(how string, exclude func(*testing.T, session.Store)) {
+		cases = append(cases, testCase{"one person, " + how, []redact.Option{redact.OnePerson()}, 0, exclude},
+			testCase{"many accounts, " + how, nil, 2, exclude})
+	}
+	add("by the session", func(t *testing.T, st session.Store) {
+		must(t, st.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: account, Cwd: "/work/secret-repo", LastSeen: time.Now()}))
+	})
+	for name, write := range lineWriters {
+		add("by the folder sent with a line, "+name, func(t *testing.T, st session.Store) {
+			must(t, write(st, codexLine(0, "/work/secret-repo", "compacted", nil)))
+		})
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			inner := memsession.New()
+			store, err := redact.FromConfig(inner, session.Config{ExcludePaths: []string{"/work/secret-*"}}, c.opts...)
+			must(t, err)
+			c.exclude(t, store)
+			for _, acc := range []string{"unknown", "another"} {
+				must(t, store.UpsertBlob(ctx, session.Blob{SessionID: "s1", BlobType: "tool-result", Name: acc, Content: "x", Encoding: "utf8", AccountID: acc}))
+			}
+			stored := 0
+			for _, acc := range []string{"unknown", "another"} {
+				blobs, err := inner.Blobs(ctx, acc, "s1")
+				must(t, err)
+				stored += len(blobs)
+			}
+			if stored != c.want {
+				t.Errorf("%d blobs stored, want %d", stored, c.want)
+			}
+		})
+	}
 }
 
 func TestABadPatternIsReportedAndTheRestStillApply(t *testing.T) {

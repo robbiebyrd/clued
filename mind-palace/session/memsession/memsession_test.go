@@ -11,3 +11,7 @@ import (
 func TestConformance(t *testing.T) {
 	sessiontest.Run(t, func(*testing.T) session.Store { return memsession.New() })
 }
+
+func TestRestampConformance(t *testing.T) {
+	sessiontest.RunRestamp(t, func(*testing.T) session.Store { return memsession.New(memsession.WithRestamp()) })
+}

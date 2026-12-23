@@ -244,3 +244,31 @@ func TestServerRunSessionEventsReachTheServerHub(t *testing.T) {
 		t.Fatal("the sentinel never arrived")
 	}
 }
+
+// The local store is one person's: a session excluded under their account
+// stays excluded for a write that names another, as an event replayed from
+// the write-ahead log can.
+func TestTheLocalStoreExcludesASessionWhateverAccountAWriteNames(t *testing.T) {
+	inner := memsession.New()
+	sessionEnv(t, inner)
+	cfg := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(cfg, []byte(`{"excludePaths":["/secret/*"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app := New()
+	app.sess.configPath = cfg
+	ctx := context.Background()
+	st, err := app.sessionStore(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: testAccount, Cwd: "/secret/x", LastSeen: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertBlob(ctx, session.Blob{SessionID: "s1", BlobType: "tool-result", Name: "n", Content: "x", Encoding: "utf8", AccountID: "unknown"}); err != nil {
+		t.Fatal(err)
+	}
+	if blobs, err := inner.Blobs(ctx, "unknown", "s1"); err != nil || len(blobs) != 0 {
+		t.Errorf("stored %d blobs of an excluded session, %v", len(blobs), err)
+	}
+}

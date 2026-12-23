@@ -327,6 +327,15 @@ func importBundle(ctx context.Context, store session.Store, accountID string, b 
 	if err := store.UpsertSession(ctx, s); err != nil {
 		return err
 	}
+	if !existed {
+		// The store leaves out a session it holds under another account, or
+		// one it excludes: the rest of the bundle is not stored without it.
+		if _, err := store.GetSession(ctx, accountID, id); errors.Is(err, session.ErrNotFound) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+	}
 	lines := make([]session.TranscriptLine, 0, len(b.TranscriptLines))
 	for _, l := range b.TranscriptLines {
 		agent, cwd := agentOf(l, s.Cwd)

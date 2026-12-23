@@ -3,6 +3,7 @@ package session
 import (
 	"encoding/json"
 	"log"
+	"log/slog"
 	"os"
 )
 
@@ -37,4 +38,20 @@ func readAccountID(path string, warn bool) string {
 		return unknownAccount
 	}
 	return data.LastKnownAccountUUID
+}
+
+// LogRefused logs, in one line, the documents of a collection that were not
+// written because another account holds them or their session: refs names the
+// writing account and the session of each. Nothing of their content, nor of
+// who holds them, is logged. No refs, no line.
+func LogRefused(l *slog.Logger, collection string, refs []SessionRef) {
+	if len(refs) == 0 {
+		return
+	}
+	distinct := map[SessionRef]bool{}
+	for _, r := range refs {
+		distinct[r] = true
+	}
+	l.Warn("clued: write left out: the session or the documents are another account's", "collection", collection,
+		"account_id", refs[0].AccountID, "session_id", refs[0].SessionID, "documents", len(refs), "sessions", len(distinct))
 }
