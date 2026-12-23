@@ -58,13 +58,16 @@ type creditKey struct{}
 // the visibility may take seconds, so an operation calls it before it reads
 // anything it writes back or takes a lock: what others write meanwhile would
 // be overwritten otherwise. Within a write that has begun it decides nothing.
-func (s *Service) startWrite(ctx context.Context) context.Context {
+//
+// The error is that of a cancelled ctx: the visibility is then unknown only
+// because the operation was given up, so it ends here.
+func (s *Service) startWrite(ctx context.Context) (context.Context, error) {
 	if s.palace.session == "" {
-		return ctx
+		return ctx, nil
 	}
 	credit, _ := ctx.Value(creditKey{}).(map[string]bool)
 	if _, ok := credit[s.kind.Name]; ok {
-		return ctx
+		return ctx, nil
 	}
 	kinds := []string{s.kind.Name}
 	// Where hand edits are tracked, a write also sends those of the documents
@@ -76,7 +79,10 @@ func (s *Service) startWrite(ctx context.Context) context.Context {
 	for _, k := range kinds {
 		credit[k] = s.other(k).writesSessionIDs(ctx)
 	}
-	return context.WithValue(ctx, creditKey{}, credit)
+	if err := ctx.Err(); err != nil {
+		return ctx, storageErr(err)
+	}
+	return context.WithValue(ctx, creditKey{}, credit), nil
 }
 
 // creditSession adds the palace's session to the document about to be

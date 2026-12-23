@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -282,5 +283,79 @@ func TestAWriteThatSendsALinkedPlansEditAsksFirst(t *testing.T) {
 	sent, err := server.Get(ctx, kind.Plan, plan.ID())
 	if err != nil || !strings.Contains(sent.Content, "By hand.") || !equal(sent.FrontMatter.Sessions, []string{sessionA}) {
 		t.Errorf("the plan on the server: %+v, %v", sent, err)
+	}
+}
+
+// countingStore counts the documents read from and written to it.
+type countingStore struct {
+	store.Store
+	calls int
+}
+
+func (c *countingStore) Get(ctx context.Context, k, id string) (*model.Document, error) {
+	c.calls++
+	return c.Store.Get(ctx, k, id)
+}
+
+func (c *countingStore) List(ctx context.Context, k string) ([]*model.Document, error) {
+	c.calls++
+	return c.Store.List(ctx, k)
+}
+
+func (c *countingStore) Put(ctx context.Context, d *model.Document) error {
+	c.calls++
+	return c.Store.Put(ctx, d)
+}
+
+// An operation given up while the visibility is asked about ends there: it
+// does not go on without the id. The cases are the callers of startWrite.
+func TestAnOperationCancelledDuringTheQuestionDoesNothing(t *testing.T) {
+	for name, run := range map[string]func(ctx context.Context, s *Service, id string) error{
+		"Create": func(ctx context.Context, s *Service, _ string) error {
+			return onlyErr(s.Create(ctx, input(t, "create-impl.json"), ""))
+		},
+		"Update": func(ctx context.Context, s *Service, id string) error {
+			return onlyErr(s.Update(ctx, id, "# T\n\nNew.\n"))
+		},
+		"a setter":   func(ctx context.Context, s *Service, id string) error { return onlyErr(s.SetOrder(ctx, id, 3)) },
+		"a read":     func(ctx context.Context, s *Service, id string) error { return onlyErr(s.Get(ctx, id)) }, // sends the hand edit
+		"a deletion": func(ctx context.Context, s *Service, id string) error { _, err := s.Delete(ctx, id, false); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			server, files := &countingStore{Store: memstore.New("server")}, &countingStore{Store: memstore.New("files")}
+			st := store.NewMulti(server, files)
+			st.TrackLocal(files, store.NewLocalState(t.TempDir(), map[string]string{kind.Plan: "plans", kind.Story: "stories"}))
+			id := create(t, plansWith(t, st), "create-impl.json").ID()
+			editByHand(t, files, id)
+
+			ctx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			s := plansWith(t, st, WithSession(sessionA, func(context.Context, string) Visibility {
+				cancel()
+				server.calls, files.calls = 0, 0
+				return VisibilityUnknown
+			}))
+			if err := run(ctx, s, id); !errors.Is(err, context.Canceled) {
+				t.Errorf("error = %v, want the context's", err)
+			}
+			if server.calls+files.calls != 0 {
+				t.Errorf("%d calls to the server's store and %d to the files after the cancellation", server.calls, files.calls)
+			}
+		})
+	}
+}
+
+const byHand = "By hand."
+
+// editByHand appends a line to the plan in files, its front matter untouched.
+func editByHand(t *testing.T, files store.Store, id string) {
+	t.Helper()
+	d, err := files.Get(ctx, kind.Plan, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Content += "\n" + byHand + "\n"
+	if err := files.Put(ctx, d); err != nil {
+		t.Fatal(err)
 	}
 }

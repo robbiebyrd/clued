@@ -4428,7 +4428,9 @@ access, no answer in time or a git failure is unknown. Every write by a
 session asks, before it reads the document or allocates a number, so that it
 does not overwrite what is written while it waits. A read asks only when it is the one that sends
 a hand edit of a shared project's file to the server, which is a write. No
-failure reaches the write or a log.
+failure reaches the write or a log, but an operation cancelled while it asks
+ends with a `StorageError` of the cancellation and reads and writes nothing
+more.
 
 The answer is kept in `<config dir>/repo-visibility/<hash>.json`
 (`{"visibility": "private" | "public" | "unknown", "checkedAt": "<RFC

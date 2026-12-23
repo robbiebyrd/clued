@@ -42,7 +42,9 @@ func (s *Service) pushLocalEdit(ctx context.Context, id string) error {
 	}
 	// This is a write, also inside a read. startWrite may wait, so the edit
 	// is read again after it.
-	ctx = s.startWrite(ctx)
+	if ctx, err = s.startWrite(ctx); err != nil {
+		return err
+	}
 	if e, err = le.LocalEdit(ctx, s.kind.Name, id); err != nil {
 		return storageErr(err)
 	}

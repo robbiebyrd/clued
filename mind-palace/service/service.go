@@ -237,7 +237,10 @@ func (s *Service) Resolve(ctx context.Context, identifier string) (*model.Docume
 // resolveToWrite is Resolve for an operation that saves what it reads: it
 // runs startWrite first and returns its context for the rest of the operation.
 func (s *Service) resolveToWrite(ctx context.Context, identifier string) (context.Context, *model.Document, error) {
-	ctx = s.startWrite(ctx)
+	ctx, err := s.startWrite(ctx)
+	if err != nil {
+		return ctx, nil, err
+	}
 	d, err := s.Resolve(ctx, identifier)
 	return ctx, d, err
 }
