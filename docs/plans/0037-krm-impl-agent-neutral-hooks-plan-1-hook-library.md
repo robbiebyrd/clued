@@ -2,10 +2,11 @@
 id: 0037-krm
 title: 'Agent-neutral hooks, plan 1: the hook library, its listeners and registration'
 type: impl
-status: in_progress
+status: complete
 priority: "2"
 created: "2026-12-22T15:52:10.735Z"
-updated: "2026-12-23T03:17:17.561Z"
+updated: "2026-12-23T03:23:31.817Z"
+completed: "2026-12-23T03:23:31.817Z"
 tags:
   - hooks
   - codex
@@ -669,7 +670,7 @@ sessions:
   - If `hook run`'s median for an event exceeds the old one by more than 10 ms, add `Parallel bool` to `Listener` for listeners that return no context (stop-guard). If `PreToolUse` is still slower, stop and bring the numbers to Robbie before going on: the design leaves no further fallback for two context-adding guards.
   - **Medians (2026-12-22, 20 runs, repeated 3 times; old binary built from main at `ecaf38d`):**
     - PreToolUse `Edit`: old process pair about 40.6 ms, `hook run` about 42 ms (+0.7 to +2.2 ms, inside the 10 ms threshold).
-    - SessionStart: old pair about 1.085 s, `hook run` about 1.10 s (+18 to +27 ms; status-review now runs before prime instead of beside it). Both return context, so `Parallel` does not apply. Ruling by the controller, pending Robbie's confirmation: accept (about 2%).
+    - SessionStart: old pair about 1.085 s, `hook run` about 1.10 s (+18 to +27 ms; status-review now runs before prime instead of beside it). Both return context, so `Parallel` does not apply. Ruling by the controller: accept (about 2%); Robbie accepted the numbers on 2026-12-23.
 - [x] **Step 7: Commit** `cli: hook run with the listener registry; old hook subcommands removed`.
 
 ### 5.2: The `event-relay` wrapper, SessionStart delivery, and the background benchmark
@@ -866,9 +867,9 @@ sessions:
   - `docs/context-templates.md`, `docs/server.md`, `skills/plan-storage/SKILL.md`, `scripts/verify-prime.sh` (references to `hook write-guard` or `hook prime`)
 - [x] **Step 1: Update every reference.**
   `grep -rn "hook write-guard\|hook peer-guard\|hook stop-guard\|hook status-review\|hook prime\|hook relay\|relay.log" --include=*.md --include=*.sh --include=*.json . | grep -v "docs/plans\|docs/stories\|docs/superpowers"` prints nothing afterwards.
-- [ ] **Step 2: Run the manual checks and record them in this section's notes.**
+- [x] **Step 2: Run the manual checks and record them in this section's notes.**
   - `scripts/verify-prime.sh` passed on 2026-12-23 against main at v1.2.49 (Claude Code 2.1.357): A plugin, B settings, C upgrade and D resume each ran the hook once, the model saw the report, one copy (recorded on 0252-cr2).
-  - Open: a live Claude Code session with the v1.2.49 plugin installed, where a `Write` to `docs/plans/x.md` is denied and the session's `SessionStart` is stored once (0252-cr2 criterion 4). This machine still runs the 1.2.45 plugin.
+  - Live session (2026-12-23, plugin 1.2.49 installed, Claude Code 2.1.357, haiku, a scratch repository): the `Write` of `docs/plans/x.md` was denied with the guard's message naming `plan_create`, and the session on Clued Cloud holds one `SessionStart` among its 11 hook events, every one carrying `agent_event` (session 1aa10e1b; recorded on 0252-cr2).
   - Run `scripts/verify-prime.sh`: the prime report reaches the model once.
   - Run one real Claude Code session in this repository with the dev checkout. A `Write` to `docs/plans/x.md` is denied, and the session's `SessionStart` is stored once (`mind-palace session find`).
 - [x] **Step 3: Update plan 0033's stories.**
@@ -888,7 +889,7 @@ sessions:
 - [x] Every stored hook event carries `clued_agent` (hook-run captures) and `agent_event`. Metadata-only capture stores no `agent_event.tool.command`.
 - [x] Every hook schema carries `agent_event`, and the goldens, asyncapi and PROTOCOL.md agree.
 - [x] Copied code carries its MIT notice, `LICENSE.agenthooks` and `UPSTREAM.md`, and NOTICE names it. `plugin/license_test.go` checks all of it.
-- [ ] Benchmarks recorded. No synchronous event is more than 10 ms slower than before, or Robbie accepted the numbers.
+- [x] Benchmarks recorded. No synchronous event is more than 10 ms slower than before, or Robbie accepted the numbers. Robbie accepted SessionStart's +18 to +27 ms (about 2%) on 2026-12-23; story 0264-a8r trims the prime report.
 - [x] `SessionStart` is stored once per session in local and remote mode.
 - [x] Clued Cloud's store projects hook events. (clued-cloud #56, v0.2.32, 2026-12-23: capabilities agentEvents 1; typed rows for events sent after the rollout.)
 - [x] `go test -race ./...` passes with and without MongoDB, and gofmt and vet are clean.
