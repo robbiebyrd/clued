@@ -13,8 +13,8 @@ questions go to `legal@clued.cloud`.
 
 ## Before you open a pull request
 
-Build and test from `mind-palace/` (see the Development section of the
-[README](docs/development.md)):
+Build and test from `mind-palace/` (see
+[docs/development.md](docs/development.md)):
 
 ```bash
 cd mind-palace
@@ -24,7 +24,10 @@ go test -race ./...
 
 Hook and shim changes are covered by `go test ./plugin/` (it runs the
 real bash scripts; install `jq`). Update [PROTOCOL.md](PROTOCOL.md) when an
-entrypoint changes.
+entrypoint changes. Never bump a version or push a `v*` tag by hand: every
+push to main is a release, and CI bumps the patch version itself; a new
+minor or major is the only hand bump (see
+[docs/development.md#release-binaries](docs/development.md#release-binaries)).
 
 ## Sign-off
 
@@ -32,7 +35,9 @@ Every commit in a pull request must be signed off under the Developer
 Certificate of Origin (DCO) 1.1 below: a `Signed-off-by:` trailer with
 your real name and the e-mail address the commit is authored with. The
 `DCO` workflow (`.github/workflows/dco.yml`, `scripts/check-dco.sh`) fails
-a pull request that has a commit without it.
+a pull request that has a commit without it. The check compares the
+trailer's e-mail with the commit author's, ignoring case; merge commits and
+commits by GitHub bots are skipped.
 
 ```bash
 git commit -s -m "Explain the change"      # adds Signed-off-by: Your Name <you@example.com>

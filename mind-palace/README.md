@@ -68,9 +68,11 @@ MIND_PALACE_TEST_MONGODB_URI=mongodb://127.0.0.1:27017 go test -race ./...   # p
 Requires Go 1.26 (the toolchain is downloaded automatically by `go`). The
 `plugin` package tests execute the Claude Code plugin's bash hooks and shim
 from the repository root, so they need `bash`, `jq` and `curl`. Release
-binaries for darwin, linux and windows are built by the `release` job of the
-`Mind palace` workflow when a push to main carries a new `version` in
-`.claude-plugin/plugin.json`; no tag is pushed by hand.
+binaries for darwin, linux and windows are built by the `binaries` matrix and
+published by the `release` job of the `Mind palace` workflow on every push to
+main: CI bumps the patch version in the manifests itself, a minor or major
+bumped by hand in `.claude-plugin/plugin.json` is released as it is, and no
+tag is pushed by hand.
 
 ## Quick start
 
@@ -245,9 +247,16 @@ rather than the usual envelope; the `stop-guard` rules are in `hookguard`.
 `$PLAN_CONFIG`), then `mind-palace.config.yaml` (`.yml`, `.json`,
 `.mind-palace.yaml`, `.mind-palace.json`, or the older `plan.config.*` /
 `.plan.*` names) in the working directory, then in each parent directory up
-to your home directory; the nearest readable file wins. Relative `dir` values
+to your home directory (outside your home directory only the working
+directory is searched); the nearest readable file wins. Relative `dir` values
 and file-store directories are anchored to the config file's directory. Every
 list replaces the default when given; see `mind-palace.config.example.yaml`.
+Three more top-level keys belong to remote mode: `remote.project` (the
+project slug on the clued server, instead of the one derived from the git
+origin), `codeSync` (`false` opts the repository out of code sync whatever
+the machine's `config.json` says; it never turns it on) and `github`
+(`branches`: `active`, `default` or `all`; `activeDays`; `maxBranches`, the
+GitHub App sync's branch policy).
 
 ```yaml
 plans:
@@ -299,6 +308,7 @@ and `mind-palace sync` reconciles.
 | `mongodb` (`mongo`) | `uri`, `database` (default `mind-palace`), `collection` prefix (default `mp_`) | |
 | `firestore` | `project`, `database`, `collection` prefix (default `mp_`) | Application Default Credentials; honours `FIRESTORE_EMULATOR_HOST` |
 | `webdav` (`dav`) | `url` (required), `plansPath` (default `plans`), `storiesPath` (default `stories`), `username`, `password` or `token`, `timeout` (default `30s`) | Markdown files in a WebDAV folder (Nextcloud, ownCloud, mod_dav, a NAS) with the file store's layout under each path; credentials may also come from the URL's userinfo or `MIND_PALACE_WEBDAV_USERNAME` / `_PASSWORD` / `_TOKEN`; missing folders are created on first use |
+| `clued` | `url`, `token`, `project` (all required), `caFile`, `insecure` | plans and stories on a clued server (`store/remotestore` over `server/storeapi`); `clientcfg` adds it as the `clued-server` store from the plugin's `config.json`, so it is not written by hand |
 | `memory` | | in-process, for tests |
 
 Databases created by the earlier `plan` tool (tables `plan_plans`,
@@ -352,12 +362,20 @@ when `MIND_PALACE_TEST_MONGODB_URI` points at a MongoDB.
 `dbName` (`claude_sessions`), `port` (`8085`), `projectsDir`
 (`~/.claude/projects`), `fileHistoryDir` (`~/.claude/file-history`),
 `disabledEnrichers`, `enabledEnrichers` (switches on enrichers that ship
-disabled, such as `privacy-redact`), `claudeAppConfigPath` and `devRepoPath` (read by the
+disabled, such as `privacy-redact`), `claudeAppConfigPath` (the Claude app
+config the account id is read from) and `devRepoPath` (read by the
 plugin's `scripts/clued` shim, not by the binary). The write-ahead log defaults
 to `events.wal` next to the config file and is set only through
 `CLUED_WAL_PATH`, not a config key. Environment variables override the file:
 `CLUED_MONGO_URL`, `CLUED_DB_NAME`, `CLUED_PORT`, `CLUED_PROJECTS_DIR`,
 `CLUED_FILE_HISTORY_DIR`, `CLUED_CLAUDE_APP_CONFIG_PATH`, `CLUED_WAL_PATH`.
+The other keys (`socketPath`, `otlpPort`, `statusLine`, `codexCapture`,
+`codexSessionsDir`, the `server*` keys below, `primeOnStart`,
+`primeTemplate`, `peerGuard`, `modelPrices`, `redactAtCapture`,
+`redactPatterns`, `excludePaths`, `captureContent`, `codeSync`,
+`codeSyncMaxFileBytes`, `codeSyncExclude`, `retentionDays`, `otelEndpoint`,
+`otelHeaders`, `memory`), each with its `CLUED_*` override, are listed in
+PROTOCOL.md.
 
 **Commands.**
 
@@ -371,7 +389,7 @@ mind-palace session full <session>
 mind-palace session transcript <session> [--offset n] [--limit n]
 mind-palace session restore <session> [--project-path p] [--projects-dir d]
 mind-palace session backfill
-mind-palace session daemon [--addr host:port]   # capture (POST /event, /publish) on <config dir>/daemon.sock; OTLP and live events on 127.0.0.1:8085
+mind-palace session daemon [--addr host:port]   # capture (POST /event, /publish) on <config dir>/daemon.sock; live events on 127.0.0.1:8085; Claude Code's OTLP export over TLS on 127.0.0.1:8087
 mind-palace session mcp                         # session tools only, over stdio
 mind-palace session whoami                      # remote mode: the token's name, account and projects
 mind-palace hook run --agent claude-code --background   # run by the async hooks: capture one event (local: the daemon; remote: the server, the transcript delta, the code sync) and warm the context cache
@@ -414,8 +432,9 @@ is stamped with the Claude account id (from `claudeAppConfigPath`, or
 primary IP and MAC); queries and restores are scoped to the account.
 
 The enrichment loop runs every 5 seconds over the enrichers in
-`session/enrichers` (six on `hook_events`, fourteen on `transcript_lines`;
-`privacy-redact` is off unless listed in `enabledEnrichers`) and stores results under
+`session/enrichers` (eight on `hook_events`, eighteen on `transcript_lines`,
+plus `embedding` when an embedder is configured; `privacy-redact` and
+`privacy-redact-memory` are off unless listed in `enabledEnrichers`) and stores results under
 `enrichments.<name>`. Documents an enricher does not apply to are marked
 skipped so they leave its queue; transient write failures are retried; a
 panicking enricher is recorded, not fatal. Restore writes only under the
@@ -424,7 +443,7 @@ order may differ from the original file.
 
 **MCP tools.** `find_sessions`, `get_session_context`, `get_full_session`,
 `search_commands`, `search_memory`, `file_history`, `find_errors`, `get_limits`,
-`get_activities`, `get_digest`, `search_transcripts`, `usage`, `read_transcript`, `get_lines`, `restore_session`, `export_session`, `forget_session`, `prime_context`
+`get_activities`, `get_digest`, `search_transcripts`, `usage`, `read_transcript`, `get_lines`, `restore_session`, `export_session`, `forget_session`, `remember`, `forget_memory`, `prime_context`
 (the context collector's report for a `cwd`; see `mind-palace context --help`),
 `render_context` (a context template filled for a `cwd`) and
 `list_context_templates` (the templates in effect; see
@@ -489,7 +508,7 @@ the tools use, the port has hourly aggregates for analytics
 | `codeindex` | The indexer `Service`: replays each project's `code.Store` change log in batches under a lease and cursor (`MemCursors`, `MongoCursors`: `code_index_cursors`), selects the base, branch layers and session overlays (`Select`, `Diff`), writes files through an `Applier` (`FileApplier`, `NewResolver`), drops idle overlays, `Rebuild`, `Purge`, `Status`, `Check`/`RunChecks`; run by `server run --graph` and `server graph rebuild\|status`; the resolver engine is `resolve.go`, one rule set per language family in `resolvers/` |
 | `codeindex/resolvers` | One rule set per language family (`Resolver`: package keys, import scopes, visibility), registered from `<family>.go`; the engine in `codeindex/resolve.go` walks the scopes and writes edges with a confidence |
 | `eval/codesearch` | The evaluation of the code graph tools: tasks and ground truth (`tasks.yaml`), the pinned corpus (`corpus.yaml`), the three arms, the runner reading tokens, turns and tool calls from clued's capture, scoring and the report; `scripts/eval-codesearch.sh` runs it (`CLUED_EVAL=1`); the loader and scorer run on every `go test`, only the paid run needs the switch |
-| `ghapp` | GitHub App plumbing on the standard library: `App` (RS256 JWT, `InstallationToken` cached until five minutes before expiry, `InstallationClient`, `AppClient`), `Verify`/`Sign` for `X-Hub-Signature-256` (HMAC-SHA256, `hmac.Equal`, `MaxWebhookBody` 25 MiB), a read-only REST `Client` (installations, repositories, branches, open pulls, compare, trees, blobs, contents) with retries, `RateLimitError` and `RetryAfter`, and typed webhook events (`ParseEvent`); never logs a key, token or payload |
+| `ghapp` | GitHub App plumbing on the standard library: `App` (RS256 JWT, `InstallationToken` cached until five minutes before expiry, `InstallationClient`, `AppClient`), `Verify`/`Sign` for `X-Hub-Signature-256` (HMAC-SHA256, `hmac.Equal`, `MaxWebhookBody` 25 MiB), a read-only REST `Client` (installations, repositories, branches, open pulls, compare, trees, blobs, contents) with retries, `APIError` (`RateLimited`, `RetryAfter`) and `RateLimit`, and typed webhook events (`ParseEvent`); never logs a key, token or payload |
 | `ghapp/ghapptest` | An in-process fake GitHub over `httptest` with real git object ids: installations and tokens, repositories, branches, truncated trees, blobs, compare, contents, open pulls, injected failures and signed webhook deliveries |
 | `ghsync` | The GitHub App sync: `Service` (`Handle`, `Work`, `RunOne`, `Reconcile`, `EnqueueImport`, `SyncDocs`) over the `Claims`, `Jobs` (`NewMemJobs`) and `StateStore` (`NewMemState`) ports; pushes, full imports, branch deletes and the nightly reconcile into the GitHub-backed worktree `gh_<repository id>` (clean, pushed entries with GitHub's blob ids, `codefilter` and redaction on the server), the branch policy (`BranchPolicy`, `EffectivePolicy`, `ParseRepoConfig` for `github.*`), plans and stories from the default branch (`store.ConflictNewer`, archive on delete) and the activity log (`ActivityEvents`, `AppendActivity`); see `docs/github-app.md`; the host (Clued Cloud) owns the webhook, claims and namespaces |
 | `server` | Puts the network entrypoints (HTTP/REST, WebSocket, MCP Streamable HTTP) on one `http.Handler`, and the clued server (`server/clued.go`, `mind-palace server run`) |
