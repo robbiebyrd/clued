@@ -3,11 +3,12 @@ id: 0294-a8a
 title: 'Enrichers read the neutral record: model, usage, search text, embedding'
 purpose: Four enrichers work for any agent, and the eight unused ones leave other agents' lines alone.
 type: feat
-status: in_progress
+status: complete
 priority: "2"
 created: "2026-12-23T14:28:14.403Z"
-updated: "2026-12-23T14:47:02.626Z"
+updated: "2026-12-23T15:56:05.953Z"
 started: "2026-12-23T14:47:01.914Z"
+completed: "2026-12-23T15:56:05.953Z"
 tags:
   - agents
   - transcripts
@@ -20,14 +21,16 @@ links:
   repo:
     remote: https://github.com/robbiebyrd/clued
     local: ~/clued
+  web:
+    'Pull request #131': https://github.com/robbiebyrd/clued/pull/131
   plans:
     - ["0042-xa0", "included", ["2.1"]]
     - ["0041-he5", "included"]
 progress:
   "1":
-    status: in_progress
+    status: complete
   "2":
-    status: pending
+    status: complete
 ---
 
 # Enrichers read the neutral record: model, usage, search text, embedding
@@ -50,10 +53,14 @@ Section 2.1: old and new reader on every 0290 line; usage per request with cache
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test -race ./session/enrichers ./session/agentline/...`: the four readers on Claude Code and Codex lines, and the guard on all eight
-- [ ] VERIFY: `cd mind-palace && go test ./session/transcriptgolden/ && git diff --exit-code $(git merge-base origin/main HEAD) -- session/transcriptgolden/testdata && test -z "$(git status --porcelain -- session/transcriptgolden/testdata)"`: Claude Code output is unchanged on every reader
-- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
+- [x] VERIFY: `cd mind-palace && go test -race ./session/enrichers ./session/agentline/...`: the four readers on Claude Code and Codex lines, and the guard on all eight
+- [x] VERIFY: `cd mind-palace && go test ./session/transcriptgolden/ && git diff --exit-code $(git merge-base origin/main HEAD) -- session/transcriptgolden/testdata && test -z "$(git status --porcelain -- session/transcriptgolden/testdata)"`: Claude Code output is unchanged on every reader
+- [x] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
 
 ## Work Log
 
 ### 2026-12-23T14:28:16.197Z - Ready (2026-12-23): needs only the adapters, which are on main (0291-y6w, 0217-mo2). Can run beside the story that stores the record; they share no file.
+
+### 2026-12-23T15:23:20.281Z - Follow-up after this story, as a change of its own: search text masks credentials after the call's arguments are JSON, so a pattern that needs a word boundary misses a key after a line break. Mask the strings before they are encoded.
+
+### 2026-12-23T15:56:02.836Z - Merged in PR #131 (2026-12-23). The full race suite and the goldens pass on the merged code; reviewed twice, every finding handled.

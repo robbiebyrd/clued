@@ -3,11 +3,12 @@ id: 0217-mo2
 title: Codex adapter for neutral transcript records
 purpose: Each line of a Codex rollout becomes the neutral record clued's readers will use, with the original line left as it is.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-21T14:50:42.925Z"
-updated: "2026-12-23T14:46:58.741Z"
+updated: "2026-12-23T15:25:57.469Z"
 started: "2026-12-23T10:41:20.130Z"
+completed: "2026-12-23T15:25:54.924Z"
 tags:
   - codex
   - capture
@@ -25,6 +26,7 @@ links:
     - docs/plans/0032-z7t-impl-implement-clued-for-codex-and-other-agents.md
   web:
     'Pull request #125': https://github.com/robbiebyrd/clued/pull/125
+    'Pull request #128': https://github.com/robbiebyrd/clued/pull/128
   plans:
     - ["0033-tlp", "included", ["4.1"]]
     - ["0041-he5", "included"]
@@ -34,7 +36,7 @@ progress:
   "2":
     status: complete
   "3":
-    status: in_progress
+    status: complete
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
@@ -65,8 +67,8 @@ Visible reasoning, an image, an API error, a long-running script, a successful M
 - [x] VERIFY: every row of the design's Codex mapping is covered by a test on a recorded line, or on a synthetic one made after Codex's source
 - [x] VERIFY: the usage of each recorded thread equals Codex's own total
 - [x] [MANUAL] The goldens were read by hand and agree with the design's mapping tables
-- [ ] [MANUAL] The rules that follow only Codex's source are checked against recordings
 - [x] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
+- [x] VERIFY: The scenarios of step 3 are recorded, the adapter agrees with them, and `testdata/README.md` lists the rules that still have no recording
 
 ## Work Log
 
@@ -79,3 +81,7 @@ Visible reasoning, an image, an API error, a long-running script, a successful M
 ### 2026-12-23T12:19:01.117Z - For the stories that move readers: join a call, its output and its item by action id and count errors by id. The status running is no outcome, but an exit code on any line of the action overrules it. A system step with an error comes before the turn_duration_ms case, because a failed turn gives both. The error flag must read Step.CheckedTexts, or the instructions of every session are flagged. A digest joins a subagent's answer to its spawn by the step's author.
 
 ### 2026-12-23T14:46:58.478Z - PR #125 merged on 2026-12-23, after the design was approved. The owner allowed more recordings; step 3 has started.
+
+### 2026-12-23T15:23:19.742Z - Recorded (2026-12-23): 19 rollouts for every scenario of step 3 and some more, in PR #128. One rule was wrong (the address of a page a script searches in) and is corrected. Two mappings were decided before anything is stored: view_image is a file read whoever calls it, and a script's web search keeps its hits in the output, not in the stored form. The last criterion said that all rules known only from Codex's source are checked against recordings; some cannot be recorded with 0.179.0, so it now asks for the scenarios of step 3 and a list of the rest.
+
+### 2026-12-23T15:25:57.469Z - PR #128 merged on 2026-12-23 with all checks passed, the MongoDB suites included.

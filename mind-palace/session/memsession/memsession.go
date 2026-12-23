@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"sort"
 	"strconv"
@@ -37,12 +38,28 @@ type Store struct {
 	cols   map[string][]session.Doc
 	// stored is when each document was inserted, by _id (UnenrichedSince).
 	stored map[any]time.Time
+	// restamp is WithRestamp's.
+	restamp bool
 }
 
 var _ session.Store = (*Store)(nil)
 
+// Option changes what a store does from New's defaults.
+type Option func(*Store)
+
+// WithRestamp makes the store one person's, as mongosession.WithRestamp
+// does: an upsert matches a document whatever account it is stored under
+// and stamps it with the writer's.
+func WithRestamp() Option { return func(s *Store) { s.restamp = true } }
+
 // New returns an empty store.
-func New() *Store { return &Store{cols: map[string][]session.Doc{}, stored: map[any]time.Time{}} }
+func New(opts ...Option) *Store {
+	s := &Store{cols: map[string][]session.Doc{}, stored: map[any]time.Time{}}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
+}
 
 // DeleteSessions deletes the sessions the query selects with their
 // documents, oldest first under a limit, and orphaned captures when asked.
@@ -282,9 +299,15 @@ func (s *Store) filter(col string, match func(session.Doc) bool) []session.Doc {
 }
 
 // upsert applies set to the document matching key, or inserts a new one made
-// of key, set and onInsert. It returns the stored document.
-func (s *Store) upsert(col string, key, set, onInsert session.Doc) session.Doc {
+// of key, set and onInsert. It returns the stored document. Unless the store
+// restamps, a document another account holds is left as it is and nothing is
+// inserted under a session whose record is another account's; it then returns
+// nil, and the caller must not touch the document either.
+func (s *Store) upsert(col, accountID string, key, set, onInsert session.Doc) session.Doc {
 	d := s.find(col, func(d session.Doc) bool { return hasFields(d, key) })
+	if !s.restamp && (d != nil && !owned(d, accountID) || col != sessions && s.sessionHeld(accountID, strOf(key, "session_id"))) {
+		return nil
+	}
 	if d == nil {
 		d = session.Doc{}
 		for k, v := range key {
@@ -299,6 +322,12 @@ func (s *Store) upsert(col string, key, set, onInsert session.Doc) session.Doc {
 		d[k] = deepCopy(v)
 	}
 	return d
+}
+
+// sessionHeld reports whether the session has a record, and only of another
+// account.
+func (s *Store) sessionHeld(accountID, sessionID string) bool {
+	return s.ownedSession(accountID, sessionID) == nil && s.find(sessions, func(d session.Doc) bool { return d["session_id"] == sessionID }) != nil
 }
 
 func hasFields(d, fields session.Doc) bool {
@@ -482,7 +511,9 @@ func (s *Store) UpsertSession(_ context.Context, in session.Session) error {
 	if in.Host != nil {
 		set["host"] = hostDoc(in.Host)
 	}
-	s.upsert(sessions, session.Doc{"session_id": in.SessionID}, set, session.Doc{"started_at": in.LastSeen})
+	if s.upsert(sessions, in.AccountID, session.Doc{"session_id": in.SessionID}, set, session.Doc{"started_at": in.LastSeen}) == nil {
+		session.LogRefused(slog.Default(), sessions, []session.SessionRef{{AccountID: in.AccountID, SessionID: in.SessionID}})
+	}
 	return nil
 }
 
@@ -495,10 +526,12 @@ func (s *Store) TouchSession(_ context.Context, accountID, sessionID string, at 
 	return nil
 }
 
-func (s *Store) SetGitInfoIfMissing(_ context.Context, sessionID, origin, branch string) error {
+func (s *Store) SetGitInfoIfMissing(_ context.Context, accountID, sessionID, origin, branch string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	d := s.find(sessions, func(d session.Doc) bool { return d["session_id"] == sessionID })
+	d := s.find(sessions, func(d session.Doc) bool {
+		return d["session_id"] == sessionID && (s.restamp || owned(d, accountID))
+	})
 	if d == nil || d["git_origin"] != nil {
 		return nil
 	}
@@ -622,11 +655,11 @@ func (s *Store) RejectedToolUses(_ context.Context, q session.ActivityQuery) ([]
 	return out, nil
 }
 
-func (s *Store) LastModelBefore(_ context.Context, sessionID string, seq int, at time.Time) (string, error) {
+func (s *Store) LastModelBefore(_ context.Context, accountID, sessionID string, seq int, at time.Time) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	best, bestSeq := "", -1
-	for _, d := range s.filter(transcriptLines, func(d session.Doc) bool { return strOf(d, "session_id") == sessionID }) {
+	for _, d := range s.filter(transcriptLines, func(d session.Doc) bool { return owned(d, accountID) && strOf(d, "session_id") == sessionID }) {
 		lineSeq := intOf(d, "seq")
 		if seq >= 0 && lineSeq >= seq || !at.IsZero() && timeOf(d, "created_at").After(at) || lineSeq <= bestSeq {
 			continue
@@ -1227,20 +1260,26 @@ func lineSet(line any, agent string, r *record.Record) session.Doc {
 }
 
 // upsertLine upserts a line and removes the fields of lineUnit that set does
-// not have.
-func (s *Store) upsertLine(col string, key, set session.Doc, now time.Time) {
-	d := s.upsert(col, key, set, session.Doc{"created_at": now})
+// not have. A line that upsert leaves out keeps all of its fields; stored is
+// then false.
+func (s *Store) upsertLine(col, accountID string, key, set session.Doc, now time.Time) (stored bool) {
+	d := s.upsert(col, accountID, key, set, session.Doc{"created_at": now})
+	if d == nil {
+		return false
+	}
 	for _, f := range lineUnit {
 		if _, ok := set[f]; !ok {
 			delete(d, f)
 		}
 	}
+	return true
 }
 
 func (s *Store) UpsertTranscriptLines(_ context.Context, lines []session.TranscriptLine) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
+	var refused []session.SessionRef
 	for _, l := range lines {
 		set := lineSet(l.Line, l.Agent, l.AgentLine)
 		set["session_id"], set["seq"] = l.SessionID, l.Seq
@@ -1249,8 +1288,11 @@ func (s *Store) UpsertTranscriptLines(_ context.Context, lines []session.Transcr
 			set["host"] = hostDoc(l.Host)
 		}
 		withRedacted(set, l.Redacted)
-		s.upsertLine(transcriptLines, session.Doc{"session_id": l.SessionID, "seq": l.Seq}, set, now)
+		if !s.upsertLine(transcriptLines, l.AccountID, session.Doc{"session_id": l.SessionID, "seq": l.Seq}, set, now) {
+			refused = append(refused, session.SessionRef{AccountID: l.AccountID, SessionID: l.SessionID})
+		}
 	}
+	session.LogRefused(slog.Default(), transcriptLines, refused)
 	return nil
 }
 
@@ -1285,13 +1327,17 @@ func (s *Store) UpsertSubagentLines(_ context.Context, lines []session.SubagentL
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
+	var refused []session.SessionRef
 	for _, l := range lines {
-		s.upsertSubagentLine(l, now)
+		if !s.upsertSubagentLine(l, now) {
+			refused = append(refused, session.SessionRef{AccountID: l.AccountID, SessionID: l.SessionID})
+		}
 	}
+	session.LogRefused(slog.Default(), subagentLines, refused)
 	return nil
 }
 
-func (s *Store) upsertSubagentLine(l session.SubagentLine, now time.Time) {
+func (s *Store) upsertSubagentLine(l session.SubagentLine, now time.Time) (stored bool) {
 	set := lineSet(l.Line, l.Agent, l.AgentLine)
 	set["session_id"], set["subagent_id"], set["seq"] = l.SessionID, l.SubagentID, l.Seq
 	present(set, map[string]string{"account_id": l.AccountID})
@@ -1300,7 +1346,7 @@ func (s *Store) upsertSubagentLine(l session.SubagentLine, now time.Time) {
 	}
 	withRedacted(set, l.Redacted)
 	key := session.Doc{"session_id": l.SessionID, "subagent_id": l.SubagentID, "seq": l.Seq}
-	s.upsertLine(subagentLines, key, set, now)
+	return s.upsertLine(subagentLines, l.AccountID, key, set, now)
 }
 
 func (s *Store) subagentLines(accountID, sessionID string) []session.Doc {
@@ -1363,7 +1409,9 @@ func (s *Store) UpsertBlob(_ context.Context, b session.Blob) error {
 	present(set, map[string]string{"account_id": b.AccountID})
 	withRedacted(set, b.Redacted)
 	key := session.Doc{"session_id": b.SessionID, "blob_type": b.BlobType, "name": b.Name}
-	s.upsert(blobs, key, set, session.Doc{"created_at": time.Now()})
+	if s.upsert(blobs, b.AccountID, key, set, session.Doc{"created_at": time.Now()}) == nil {
+		session.LogRefused(slog.Default(), blobs, []session.SessionRef{{AccountID: b.AccountID, SessionID: b.SessionID}})
+	}
 	return nil
 }
 
@@ -1392,8 +1440,9 @@ func (s *Store) sortedBlobs(sessionID string, keep func(session.Doc) bool) []ses
 
 // --- session_full ---
 
-// FullSession is the session_full view: the session joined with its
-// transcript lines, subagent lines, blobs (without content) and hook events.
+// FullSession is the session_full view scoped to the account: the session
+// joined with the account's transcript lines, subagent lines, blobs (without
+// content) and hook events of it.
 func (s *Store) FullSession(_ context.Context, accountID, sessionID string) (session.Doc, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1401,7 +1450,7 @@ func (s *Store) FullSession(_ context.Context, accountID, sessionID string) (ses
 	if base == nil {
 		return nil, session.ErrNotFound
 	}
-	forSession := func(d session.Doc) bool { return d["session_id"] == sessionID }
+	forSession := func(d session.Doc) bool { return d["session_id"] == sessionID && owned(d, accountID) }
 
 	lines := s.filter(transcriptLines, forSession)
 	sort.SliceStable(lines, func(i, j int) bool { return intOf(lines[i], "seq") < intOf(lines[j], "seq") })
@@ -1414,7 +1463,7 @@ func (s *Store) FullSession(_ context.Context, accountID, sessionID string) (ses
 	stripped := append([]string{"_id", "session_id", "account_id", "host"}, hiddenLineFields...)
 	full["transcript_lines"] = copies(lines, stripped...)
 	full["subagent_lines"] = copies(agents, stripped...)
-	full["blobs"] = copies(s.sortedBlobs(sessionID, func(session.Doc) bool { return true }), "_id", "session_id", "account_id", "content")
+	full["blobs"] = copies(s.sortedBlobs(sessionID, func(d session.Doc) bool { return owned(d, accountID) }), "_id", "session_id", "account_id", "content")
 	full["hook_events"] = copies(events, "_id", "session_id", "account_id")
 	return full, nil
 }

@@ -188,7 +188,7 @@ func (s *Store) TouchSession(ctx context.Context, _ string, sessionID string, at
 
 // SetGitInfoIfMissing sends nothing for an empty origin: there is nothing to
 // write, and the server would refuse the request.
-func (s *Store) SetGitInfoIfMissing(ctx context.Context, sessionID, origin, branch string) error {
+func (s *Store) SetGitInfoIfMissing(ctx context.Context, _, sessionID, origin, branch string) error {
 	if origin == "" {
 		return nil
 	}
@@ -238,7 +238,7 @@ func (s *Store) RejectedToolUses(ctx context.Context, q session.ActivityQuery) (
 	return s.docs(ctx, "POST", prefix+"/rejected-tool-uses", q)
 }
 
-func (s *Store) LastModelBefore(ctx context.Context, sessionID string, seq int, at time.Time) (string, error) {
+func (s *Store) LastModelBefore(ctx context.Context, _, sessionID string, seq int, at time.Time) (string, error) {
 	var model string
 	body := map[string]any{"session_id": sessionID, "seq": seq}
 	if !at.IsZero() {

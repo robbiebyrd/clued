@@ -375,7 +375,55 @@ server's session config to the machine. The routes behind this are in
   write and scopes every session read by it, ignoring whatever account id the
   client sends; two tokens with the same `--account` share one session
   history (a laptop and a desktop of the same person), two with different
-  accounts never see each other's sessions.
+  accounts never see each other's sessions. A write never changes a document
+  another account stored, nor adds lines, subagent lines or blobs to a
+  session another account has: the server leaves those out, stores the rest
+  and logs `write left out: the session or the documents are another
+  account's`. So sessions stay with the account that stored them: a person's
+  new token needs their old `--account` to go on writing to them. `session
+  backfill` counts the sessions it could not store as `left_out`.
+  The same holds for documents stored under `unknown` or without an account,
+  as in a database that local mode filled before a server used it: no token
+  reads or changes them. On a server with one person's data, move them to
+  that person's account once, in `mongosh` on the session database, with a
+  backup at hand (`server token list` shows the account):
+
+  ```js
+  const from = [null, "", "unknown"], to = "<account id>";
+  for (const c of ["sessions", "transcript_lines", "subagent_lines", "blobs"])
+    db[c].updateMany({account_id: {$in: from}}, {$set: {account_id: to}});
+  for (const c of ["hook_events", "otel_events"]) {
+    let ops = [], kept = 0;
+    const write = () => {
+      try { if (ops.length) db[c].bulkWrite(ops, {ordered: false}); }
+      catch (e) {
+        const errs = [].concat(e.writeErrors || []);
+        if (!errs.length || errs.some(w => w.code !== 11000)) throw e;
+        kept += errs.length;
+      }
+      ops = [];
+    };
+    db[c].find({account_id: {$in: from}}, {_id: 1}).forEach(d => {
+      ops.push({updateOne: {filter: {_id: d._id}, update: {$set: {account_id: to}}}});
+      if (ops.length === 1000) write();
+    });
+    write();
+    print(c + ": " + kept + " duplicates left behind");
+  }
+  ```
+
+  The duplicates left behind are memory records and telemetry events the
+  account already has a copy of; they can stay. To bring back what a person
+  stored under a second account by mistake (a token created without their
+  old `--account`), first replace that token by one with the old account
+  (`server token create --account`, then revoke the other), then run the
+  same command with `from = ["<the second account id>"]`. Run `session
+  backfill` afterwards on the machine that holds the transcripts: it stores
+  the transcript lines the server left out meanwhile. It does not send
+  subagent lines or artifact files.
+
+  Do not point local mode (`mongoUrl` in a machine's own config) at a
+  server's database: the local commands treat a store as one person's.
 - **Projects.** The list names the project slugs (see [Project slugs](#project-slugs))
   the token may read and write plans and stories for; `'*'` grants every
   project. The session routes carry no project and are scoped by account

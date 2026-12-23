@@ -217,7 +217,7 @@ func lastModelWithAndWithoutRecords(t *testing.T, s session.Store) {
 	}
 	last := func(what, want string) {
 		t.Helper()
-		eq(t, what, ok(s.LastModelBefore(ctx, "s1", -1, time.Time{})), want)
+		eq(t, what, ok(s.LastModelBefore(ctx, "acc", "s1", -1, time.Time{})), want)
 	}
 	message := func(typ, model string) map[string]any {
 		return map[string]any{"type": typ, "message": map[string]any{"role": "assistant", "model": model, "content": "hi"}}
@@ -252,8 +252,8 @@ func lastModelWithAndWithoutRecords(t *testing.T, s session.Store) {
 	last("a usage record of another thread", "gpt-a")
 	write(recording, session.AgentCodex, usage("s1", "gpt-b"))
 	last("a usage record of the session's own thread", "gpt-b")
-	eq(t, "below the Codex lines", ok(s.LastModelBefore(ctx, "s1", seq-3, time.Time{})), "claude-c")
-	eq(t, "not after a time", ok(s.LastModelBefore(ctx, "s1", -1, t0)), "")
+	eq(t, "below the Codex lines", ok(s.LastModelBefore(ctx, "acc", "s1", seq-3, time.Time{})), "claude-c")
+	eq(t, "not after a time", ok(s.LastModelBefore(ctx, "acc", "s1", -1, t0)), "")
 }
 
 // A store reads only the lines created at or after Since minus
