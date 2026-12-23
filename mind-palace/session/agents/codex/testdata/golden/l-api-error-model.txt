@@ -1,0 +1,20 @@
+l-api-error-model:0
+    {"v":1,"agent":"codex","native":"session_meta","cwd":"/tmp/scratch/l-api-error","timestamp":"2026-12-23T14:18:47.399Z","session_id":"01a2a344-d6aa-7ae2-9446-75e67adbc40a","thread_id":"01a2a344-d6aa-7ae2-9446-75e67adbc40a","agent_version":"0.179.0","entrypoint":"exec","events":[{"trajectory":{"agent":{"version":"0.179.0"},"environments":[{"name":"main","cwd":"/tmp/scratch/l-api-error","vcs":{"system":"git","branch":"main","commit":"639e678c9982eaf8ee99bae03a3d566fa48bdac3"}}]}}]}
+l-api-error-model:1
+    {"v":1,"agent":"codex","native":"event_msg:task_started","timestamp":"2026-12-23T14:18:47.406Z"}
+l-api-error-model:2
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:18:48.163Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<permissions instructions>\nFilesystem sandboxing defines which files can be read or written. `sandbox_mode` is `read-only`: The sandbox only permits reading files. Network access is restricted.\nApproval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.\n</permissions instructions>"},{"type":"text","text":"<tools>\nDeferred tool namespaces:\n- message_user: Ask the user questions.\n</tools>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"developer","kinds":["permissions.instructions","tools.deferred_namespaces"]}}}}}]}
+l-api-error-model:3
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:18:48.163Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<environment_context>\n  <cwd>/tmp/scratch/l-api-error</cwd>\n  <shell>bash</shell>\n  <current_date>2026-12-23</current_date>\n  <timezone>Etc/UTC</timezone>\n  <filesystem><workspace_roots><root>/tmp/scratch/l-api-error</root></workspace_roots><permission_profile type=\"managed\"><file_system type=\"restricted\"><entry access=\"read\"><special>:root</special></entry></file_system></permission_profile></filesystem>\n</environment_context>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user","kinds":["environments.environment_context"]}}}}}]}
+l-api-error-model:4
+    {"v":1,"agent":"codex","native":"world_state","timestamp":"2026-12-23T14:18:48.165Z"}
+l-api-error-model:5
+    {"v":1,"agent":"codex","native":"turn_context","model":"no-such-model","cwd":"/tmp/scratch/l-api-error","timestamp":"2026-12-23T14:18:48.166Z","events":[{"trajectory":{"agent":{"model":{"name":"no-such-model","reasoning_effort":"low"}},"environments":[{"name":"main","cwd":"/tmp/scratch/l-api-error","sandbox":{"type":"read-only","approval_mode":"never"}}]}}]}
+l-api-error-model:6
+    {"v":1,"agent":"codex","native":"event_msg:thread_settings_applied","timestamp":"2026-12-23T14:18:48.166Z"}
+l-api-error-model:7
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:18:48.171Z","events":[{"step":{"source":"user","content":[{"type":"text","text":"Say pong."}]}}]}
+l-api-error-model:8
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:UserMessage","timestamp":"2026-12-23T14:18:48.173Z"}
+l-api-error-model:9
+    {"v":1,"agent":"codex","native":"event_msg:task_complete","timestamp":"2026-12-23T14:18:48.368Z","events":[{"step":{"source":"system","error":{"code":"model_not_found","message":"The 'no-such-model' model is not supported when using Codex with a ChatGPT account."}}},{"step":{"source":"agent","stop_reason":"errored"}},{"extension":{"turn_duration_ms":969}}]}

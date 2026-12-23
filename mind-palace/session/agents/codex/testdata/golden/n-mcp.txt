@@ -1,0 +1,72 @@
+n-mcp:0
+    {"v":1,"agent":"codex","native":"session_meta","cwd":"/tmp/scratch/n-mcp","timestamp":"2026-12-23T14:21:27.099Z","session_id":"01a2a347-44f2-7bb2-9f97-e9e0a0fa7932","thread_id":"01a2a347-44f2-7bb2-9f97-e9e0a0fa7932","agent_version":"0.179.0","entrypoint":"exec","events":[{"trajectory":{"agent":{"version":"0.179.0"},"environments":[{"name":"main","cwd":"/tmp/scratch/n-mcp","vcs":{"system":"git","branch":"main","commit":"639e678c9982eaf8ee99bae03a3d566fa48bdac3"}}]}}]}
+n-mcp:1
+    {"v":1,"agent":"codex","native":"event_msg:task_started","timestamp":"2026-12-23T14:21:27.099Z"}
+n-mcp:2
+    {"v":1,"agent":"codex","native":"response_item:additional_tools","timestamp":"2026-12-23T14:21:27.368Z"}
+n-mcp:3
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:21:27.368Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"You are a coding agent in a small scratch project. Do exactly what the user asks, with as few tool calls as possible, and answer in one short sentence."}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"developer","kinds":["model.base_instructions"]}}}}}]}
+n-mcp:4
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:21:27.368Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<permissions instructions>\nFilesystem sandboxing defines which files can be read or written. `sandbox_mode` is `read-only`: The sandbox only permits reading files. Network access is restricted.\nApproval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.\n</permissions instructions>"},{"type":"text","text":"<tools>\nDeferred tool namespaces:\n- mcp__abacus\n- message_user: Ask the user questions.\n</tools>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"developer","kinds":["permissions.instructions","tools.deferred_namespaces"]}}}}}]}
+n-mcp:5
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:21:27.368Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<environment_context>\n  <cwd>/tmp/scratch/n-mcp</cwd>\n  <shell>bash</shell>\n  <current_date>2026-12-23</current_date>\n  <timezone>Etc/UTC</timezone>\n  <filesystem><workspace_roots><root>/tmp/scratch/n-mcp</root></workspace_roots><permission_profile type=\"managed\"><file_system type=\"restricted\"><entry access=\"read\"><special>:root</special></entry></file_system></permission_profile></filesystem>\n</environment_context>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user","kinds":["environments.environment_context"]}}}}}]}
+n-mcp:6
+    {"v":1,"agent":"codex","native":"world_state","timestamp":"2026-12-23T14:21:27.371Z"}
+n-mcp:7
+    {"v":1,"agent":"codex","native":"turn_context","model":"gpt-6-luna","cwd":"/tmp/scratch/n-mcp","timestamp":"2026-12-23T14:21:27.372Z","events":[{"trajectory":{"agent":{"model":{"name":"gpt-6-luna","reasoning_effort":"low"}},"environments":[{"name":"main","cwd":"/tmp/scratch/n-mcp","sandbox":{"type":"read-only","approval_mode":"never"}}]}}]}
+n-mcp:8
+    {"v":1,"agent":"codex","native":"event_msg:thread_settings_applied","timestamp":"2026-12-23T14:21:27.372Z"}
+n-mcp:9
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:21:27.379Z","events":[{"step":{"source":"user","content":[{"type":"text","text":"Call three tools of the MCP server abacus, one script for each: add with a=2 and b=3, then picture, then weigh. Then say what each gave."}]}}]}
+n-mcp:10
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:UserMessage","timestamp":"2026-12-23T14:21:27.381Z"}
+n-mcp:11
+    {"v":1,"agent":"codex","native":"response_item:configuration_update","timestamp":"2026-12-23T14:21:27.389Z"}
+n-mcp:12
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call","timestamp":"2026-12-23T14:21:28.415Z","events":[{"action":{"action_id":"call_f4ef93bd17ce441e8953777b5f630a75","name":"exec","arguments":{"input":"text(ALL_TOOLS.filter(t=>t.name.includes(\"abacus\")))\n"},"canonical":{"type":"script_exec","script_exec":{"language":"javascript"}}}}]}
+n-mcp:13
+    {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6-luna","timestamp":"2026-12-23T14:21:28.429Z","session_id":"01a2a347-44f2-7bb2-9f97-e9e0a0fa7932","thread_id":"01a2a347-44f2-7bb2-9f97-e9e0a0fa7932","events":[{"step":{"source":"agent","metrics":{"input_tokens":5173,"output_tokens":25,"response_id":"resp_0be0851cde3c9610016b2bd8e78b8887d189e212b942371572"}}}]}
+n-mcp:14
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-12-23T14:21:28.436Z","events":[{"action":{"action_id":"call_f4ef93bd17ce441e8953777b5f630a75","output":[{"type":"text","text":"Script completed\nWall time 0.0 seconds\nOutput:\n"},{"type":"text","text":"[{\"name\":\"mcp__abacus__add\",\"description\":\"Adds two numbers of pebbles.\\n\\nexec tool declaration:\\n```ts\\ndeclare const tools: { mcp__abacus__add(args: { a: number; b: number; }): Promise<CallToolResult>; };\\n```\"},{\"name\":\"mcp__abacus__picture\",\"description\":\"A picture of the pebbles.\\n\\nexec tool declaration:\\n```ts\\ndeclare const tools: { mcp__abacus__picture(args: { [key: string]: unknown; }): Promise<CallToolResult>; };\\n```\"},{\"name\":\"mcp__abacus__weigh\",\"description\":\"Weighs the pebbles.\\n\\nexec tool declaration:\\n```ts\\ndeclare const tools: { mcp__abacus__weigh(args: { [key: string]: unknown; }): Promise<CallToolResult>; };\\n```\"}]"}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+n-mcp:15
+    {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-23T14:21:28.438Z"}
+n-mcp:16
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call","timestamp":"2026-12-23T14:21:29.537Z","events":[{"action":{"action_id":"call_9dc2d42b2ffc4e0580ca3a9df300d472","name":"exec","arguments":{"input":"const a=await tools.mcp__abacus__add({a:2,b:3}); text(JSON.stringify(a))\n"},"canonical":{"type":"script_exec","script_exec":{"language":"javascript"}}}}]}
+n-mcp:17
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:McpToolCall","timestamp":"2026-12-23T14:21:29.552Z","events":[{"action":{"action_id":"exec-9f66980e-8549-41ab-8f4f-54845c222576","name":"mcp__abacus__add","arguments":{"a":2,"b":3},"output":[{"type":"text","text":"5 pebbles"}],"start_time":"2026-12-23T14:21:29.551Z","end_time":"2026-12-23T14:21:29.552Z","canonical":{"type":"mcp_tool","mcp":{"server_name":"abacus","tool_name":"add"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+n-mcp:18
+    {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6-luna","timestamp":"2026-12-23T14:21:29.558Z","session_id":"01a2a347-44f2-7bb2-9f97-e9e0a0fa7932","thread_id":"01a2a347-44f2-7bb2-9f97-e9e0a0fa7932","events":[{"step":{"source":"agent","metrics":{"input_tokens":5422,"output_tokens":35,"cache_read_tokens":5170,"response_id":"resp_0be0851cde3c9610016b2bd8e8a28487d1a124d1a3740bb339"}}}]}
+n-mcp:19
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-12-23T14:21:29.566Z","events":[{"action":{"action_id":"call_9dc2d42b2ffc4e0580ca3a9df300d472","output":[{"type":"text","text":"Script completed\nWall time 0.0 seconds\nOutput:\n"},{"type":"text","text":"{\"content\":[{\"type\":\"text\",\"text\":\"5 pebbles\"}],\"structuredContent\":{\"sum\":5},\"isError\":false}"}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+n-mcp:20
+    {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-23T14:21:29.568Z"}
+n-mcp:21
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call","timestamp":"2026-12-23T14:21:30.707Z","events":[{"action":{"action_id":"call_4d2348189bfa4801afe2027d231ba3d5","name":"exec","arguments":{"input":"const p=await tools.mcp__abacus__picture({}); text(JSON.stringify(p))\n"},"canonical":{"type":"script_exec","script_exec":{"language":"javascript"}}}}]}
+n-mcp:22
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:McpToolCall","timestamp":"2026-12-23T14:21:30.718Z","events":[{"action":{"action_id":"exec-c3444220-6dde-4a28-afba-8c4bdf75bd3b","name":"mcp__abacus__picture","arguments":{},"output":[{"type":"text","text":"two pebbles"},{"type":"image","source":{"media_type":"image/png","digest":"urn:sha256:b1819da4fa2c89ff6965fb869a0fc85016ce251a343ee0ff859db143e4aa8d13"}}],"start_time":"2026-12-23T14:21:30.717Z","end_time":"2026-12-23T14:21:30.718Z","canonical":{"type":"mcp_tool","mcp":{"server_name":"abacus","tool_name":"picture"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+n-mcp:23
+    {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6-luna","timestamp":"2026-12-23T14:21:30.724Z","session_id":"01a2a347-44f2-7bb2-9f97-e9e0a0fa7932","thread_id":"01a2a347-44f2-7bb2-9f97-e9e0a0fa7932","events":[{"step":{"source":"agent","metrics":{"input_tokens":5508,"output_tokens":29,"cache_read_tokens":5419,"response_id":"resp_0be0851cde3c9610016b2bd8e9ccf887d1a0d9bf01d465042b"}}}]}
+n-mcp:24
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-12-23T14:21:30.726Z","events":[{"action":{"action_id":"call_4d2348189bfa4801afe2027d231ba3d5","output":[{"type":"text","text":"Script completed\nWall time 0.0 seconds\nOutput:\n"},{"type":"text","text":"{\"content\":[{\"type\":\"text\",\"text\":\"two pebbles\"},{\"type\":\"image\",\"data\":\"iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR42mO4oKCAFeEQvsAwqmFUw/DVAACbcBAQTsOcWAAAAABJRU5ErkJggg==\",\"mimeType\":\"image/png\"}]}"}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+n-mcp:25
+    {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-23T14:21:30.727Z"}
+n-mcp:26
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call","timestamp":"2026-12-23T14:21:31.773Z","events":[{"action":{"action_id":"call_7fb50a70cf454778a682692af1df48da","name":"exec","arguments":{"input":"const w=await tools.mcp__abacus__weigh({}); text(JSON.stringify(w))\n"},"canonical":{"type":"script_exec","script_exec":{"language":"javascript"}}}}]}
+n-mcp:27
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:McpToolCall","timestamp":"2026-12-23T14:21:31.785Z","events":[{"action":{"action_id":"exec-bc117238-dbba-4ef6-af58-6b7f0ff1eb99","name":"mcp__abacus__weigh","arguments":{},"output":[{"type":"text","text":"pebbles are never weighed"}],"errored":true,"start_time":"2026-12-23T14:21:31.784Z","end_time":"2026-12-23T14:21:31.785Z","canonical":{"type":"mcp_tool","mcp":{"server_name":"abacus","tool_name":"weigh"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+n-mcp:28
+    {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6-luna","timestamp":"2026-12-23T14:21:31.797Z","session_id":"01a2a347-44f2-7bb2-9f97-e9e0a0fa7932","thread_id":"01a2a347-44f2-7bb2-9f97-e9e0a0fa7932","events":[{"step":{"source":"agent","metrics":{"input_tokens":5652,"output_tokens":30,"cache_read_tokens":5505,"response_id":"resp_0be0851cde3c9610016b2bd8eafa2c87d19f55f1151443a6f1"}}}]}
+n-mcp:29
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-12-23T14:21:31.799Z","events":[{"action":{"action_id":"call_7fb50a70cf454778a682692af1df48da","output":[{"type":"text","text":"Script completed\nWall time 0.0 seconds\nOutput:\n"},{"type":"text","text":"{\"content\":[{\"type\":\"text\",\"text\":\"pebbles are never weighed\"}],\"isError\":true}"}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+n-mcp:30
+    {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-23T14:21:31.800Z"}
+n-mcp:31
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:AgentMessage","timestamp":"2026-12-23T14:21:33.025Z"}
+n-mcp:32
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:21:33.035Z","events":[{"step":{"source":"agent","content":[{"type":"text","text":"add returned **5 pebbles**; picture returned **“two pebbles”** and an image; weigh returned **“pebbles are never weighed”** (error)."}]}}]}
+n-mcp:33
+    {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6-luna","timestamp":"2026-12-23T14:21:33.038Z","session_id":"01a2a347-44f2-7bb2-9f97-e9e0a0fa7932","thread_id":"01a2a347-44f2-7bb2-9f97-e9e0a0fa7932","events":[{"step":{"source":"agent","metrics":{"input_tokens":5728,"output_tokens":42,"cache_read_tokens":5649,"response_id":"resp_0be0851cde3c9610016b2bd8ebfe6c87d1a95147157536586d"}}}]}
+n-mcp:34
+    {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-23T14:21:33.040Z"}
+n-mcp:35
+    {"v":1,"agent":"codex","native":"event_msg:task_complete","timestamp":"2026-12-23T14:21:33.046Z","events":[{"step":{"source":"agent","stop_reason":"completed"}},{"extension":{"turn_duration_ms":5947}}]}
