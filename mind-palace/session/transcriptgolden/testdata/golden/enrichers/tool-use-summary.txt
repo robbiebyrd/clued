@@ -22,10 +22,14 @@
     assistant-bad-time, assistant-odd-usage, result-only-stdout, result-only-stderr, result-only-interrupted,
     result-read-only-start, result-read-only-count, turn-duration-as-duration_ms, turn-duration-as-duration,
     compact-boundary-snake-keys, api-error-status, api-error-status_code, api-error-nested-statusCode,
-    api-error-nested-status_code, role-unlike-type, prompt-with-offset-time, result-bash-in-subfolder,
-    result-bash-in-other-folder, result-bash-passes, result-edit-after-check, result-read-again-1,
-    prompt-next-day, reply-newest-request, sidechain-reply, sidechain-prompt, synthetic-no-response,
-    reply-zero-usage, trailing-record-without-cwd
+    api-error-nested-status_code, role-unlike-type, prompt-with-offset-time, result-check-exit-code-in-text,
+    result-check-without-exit-code, result-check-without-cwd, result-two-blocks-second-failed,
+    reply-two-texts-second-an-error, reply-error-word-enoent, reply-error-word-eacces,
+    reply-error-word-exception, system-content-like-an-error, result-without-id, result-over-16-kb,
+    notice-with-earliest-time, result-bash-in-subfolder, result-bash-in-other-folder, result-bash-passes,
+    result-edit-after-check, result-read-again-1, reply-other-day-in-utc, prompt-next-day,
+    notice-with-latest-time, reply-newest-request, sidechain-reply, sidechain-prompt, synthetic-no-response,
+    reply-zero-usage, synthetic-with-usage, copy-assistant-other-model, trailing-record-without-cwd
 {"has_thinking":true,"tools":[]}
     thinking, thinking-empty
 {"has_thinking":true,"tools":[{"id":"toolu_two_a","inputKeys":["file_path"],"name":"Read"},{"id":"toolu_two_b","inputKeys":["path","pattern"],"name":"Grep"}]}
@@ -100,6 +104,18 @@
     call-other-with-prompt
 {"has_thinking":false,"tools":[{"id":"toolu_grep_path","inputKeys":["path"],"name":"Grep"}]}
     call-grep-path-only
+{"has_thinking":false,"tools":[{"id":"toolu_check_text","inputKeys":["command"],"name":"Bash"}]}
+    call-check-exit-code-in-text
+{"has_thinking":false,"tools":[{"id":"toolu_check_timeout","inputKeys":["command"],"name":"Bash"}]}
+    call-check-without-exit-code
+{"has_thinking":false,"tools":[{"id":"toolu_check_no_cwd","inputKeys":["command"],"name":"Bash"}]}
+    call-check-without-cwd
+{"has_thinking":false,"tools":[{"id":"toolu_pair_a","inputKeys":["file_path"],"name":"Read"},{"id":"toolu_pair_b","inputKeys":["file_path"],"name":"Read"}]}
+    call-two-reads
+{"has_thinking":false,"tools":[{"id":"toolu_commit_flag","inputKeys":["command"],"name":"Bash"}]}
+    call-commit-message-flag
+{"has_thinking":false,"tools":[{"id":"","inputKeys":["query"],"name":""}]}
+    call-without-id-or-name
 {"has_thinking":false,"tools":[{"id":"toolu_bash_sub","inputKeys":["command"],"name":"Bash"}]}
     call-bash-in-subfolder
 {"has_thinking":false,"tools":[{"id":"toolu_bash_other","inputKeys":["command"],"name":"Bash"}]}

@@ -3,9 +3,9 @@
 - **Session:** golden-session
 - **Repository:** git@github.com:example/shop.git
 - **Branch:** fix/coupon
-- **Started:** 2026-01-15 10:00 UTC
-- **Last seen:** 2026-01-16 09:00 UTC
-- **Usage:** 14 messages, 1199 input, 189712 cache and 418 output tokens, about $0.21
+- **Started:** 2026-01-15 09:59 UTC
+- **Last seen:** 2026-01-16 09:01 UTC
+- **Usage:** 15 messages, 1219 input, 189712 cache and 448 output tokens, about $0.21
 
 ## User · 2026-01-15 10:00 UTC
 
@@ -486,7 +486,89 @@ The type says assistant, the role user.
 
 Thanks! Run the checks again, please.
 
-## Assistant · 2026-01-15 11:40 UTC
+## Assistant · 2026-01-15 11:31 UTC
+
+- 🔧 **Bash** `go test ./tax/...`
+
+<details><summary>⚠️ Error</summary>
+
+```
+Exit code 1
+--- FAIL: TestTax
+want 8, got 9
+```
+
+</details>
+
+- 🔧 **Bash** `npm test`
+
+<details><summary>⚠️ Error</summary>
+
+```
+Command timed out after 2m 0.0s
+```
+
+</details>
+
+- 🔧 **Bash** `make lint`
+
+<details><summary>Result</summary>
+
+```
+ok
+```
+
+</details>
+
+- 🔧 **Read** `/home/dev/shop/checkout/tax.go`
+
+- 🔧 **Read** `/home/dev/shop/checkout/gone.go`
+
+<details><summary>Result</summary>
+
+```
+package checkout
+```
+
+</details>
+
+<details><summary>⚠️ Error</summary>
+
+```
+File does not exist.
+```
+
+</details>
+
+The tax is rounded up now.
+
+Error: the tax table is still missing.
+
+It stopped with ENOENT.
+
+It stopped with EACCES.
+
+It stopped with an exception.
+
+- 🔧 **Bash** `git commit -s -m 'fix: round the tax' -m 'Half a cent goes up.'`
+
+- 🔧 **** `a damaged call`
+
+<details><summary>Result</summary>
+
+```
+a damaged result
+```
+
+</details>
+
+<details><summary>Result</summary>
+
+```
+line 1 and on and on and on and on and on and on and on and … (2027 bytes, sha256 ba236fca2aa0)
+```
+
+</details>
 
 - 🔧 **Bash** `go test ./...`
 
@@ -542,6 +624,8 @@ Updated.
 
 - 🔧 **Read** `/home/dev/shop/README.md`
 
+Past midnight here, the day before in UTC.
+
 ## User · 2026-01-16 09:00 UTC
 
 Good morning. Is the coupon done?
@@ -561,3 +645,5 @@ A subagent's prompt kept in the main file.
 No response requested.
 
 A reply with empty counters.
+
+A notice with counters.

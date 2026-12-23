@@ -4,6 +4,7 @@
 The checkout total is <b>wrong</b> when a coupon & tax apply. Why? Error: want 10, got 12
 ## Commits
 - fix: apply the coupon before tax
+- fix: round the tax
 ## Files edited
 - total.go (2)
 - README.md (1)
@@ -13,8 +14,10 @@ The checkout total is <b>wrong</b> when a coupon & tax apply. Why? Error: want 1
 ## Unresolved errors
 - a call: exit status 1
 - a call: grep found: Blocked: 3 matches
+- bash Bash go test ./tax/...: Error: Exit code 1
+- bash Bash npm test: Error: Command timed out after 2m 0.0s
 ## Last reply
-A reply with empty counters.
+A notice with counters.
 ## Timeline
 [09:30] other permission-mode: 
 [09:30] other mode: 
@@ -168,6 +171,24 @@ A reply with empty counters.
 [10:10] api_error: 504
 [10:10] user: The type says assistant, the role user.
 [11:30] user: Thanks! Run the checks again, please.
+[11:31] bash Bash: go test ./tax/...
+[11:31] result: Error: Exit code 1
+[11:31] bash Bash: npm test
+[11:31] result: Error: Command timed out after 2m 0.0s
+[11:31] bash Bash: make lint
+[11:31] result: 1 lines
+[11:31] read Read: tax.go
+[11:31] result: tax.go L1
+[11:31] response: The tax is rounded up now.
+[11:31] response: It stopped with ENOENT.
+[11:31] response: It stopped with EACCES.
+[11:31] response: It stopped with an exception.
+[11:32] other system:informational: 
+[11:32] commit Bash: fix: round the tax
+[11:32] tool: a damaged call
+[11:32] result: a damaged result
+[11:32] result: long.txt L1-9 +9 -0
+[09:59] other system:informational: 
 [11:40] bash Bash: go test ./...
 [11:40] result: 1 lines
 [11:40] bash Bash: go test ./other/...
@@ -179,12 +200,16 @@ A reply with empty counters.
 [11:40] read Read: README.md
 [11:40] result: # Shop
 [11:41] read Read: README.md
+[23:30] response: Past midnight here, the day before in UTC.
 [09:00] user: Good morning. Is the coupon done?
+[09:01] other system:informational: 
 [09:00] response: Yes, the coupon is applied before tax.
 [09:00] response: A subagent's line kept in the main file.
 [09:00] user: A subagent's prompt kept in the main file.
 [09:00] response: No response requested.
 [09:00] response: A reply with empty counters.
+[09:00] response: A notice with counters.
+[09:00] other api-request-blob: 
 [09:30] other last-prompt: 
 </session>
 
@@ -193,6 +218,7 @@ A reply with empty counters.
 The checkout total is <b>wrong</b> when a coupon & tax apply. Why? Error: want 10, got 12
 ## Commits
 - fix: apply the coupon before tax
+- fix: round the tax
 ## Files edited
 - total.go (2)
 - README.md (1)
@@ -202,5 +228,7 @@ The checkout total is <b>wrong</b> when a coupon & tax apply. Why? Error: want 1
 ## Unresolved errors
 - a call: exit status 1
 - a call: grep found: Blocked: 3 matches
+- bash Bash go test ./tax/...: Error: Exit code 1
+- bash Bash npm test: Error: Command timed out after 2m 0.0s
 ## Last reply
-A reply with empty counters.
+A notice with counters.

@@ -23,10 +23,15 @@
     call-other-with-description, call-other-with-command, call-other-with-file_path, call-other-with-pattern,
     call-other-with-prompt, call-grep-path-only, turn-duration-as-duration_ms, turn-duration-as-duration,
     compact-boundary-snake-keys, api-error-status, api-error-status_code, api-error-nested-statusCode,
-    api-error-nested-status_code, role-unlike-type, prompt-with-offset-time, call-bash-in-subfolder,
-    call-bash-in-other-folder, call-bash-passes, call-edit-after-check, call-read-again-1, result-read-again-1,
-    call-read-again-2, call-read-again-3, prompt-next-day, reply-newest-request, sidechain-reply,
-    sidechain-prompt, synthetic-no-response, reply-zero-usage, trailing-record-without-cwd
+    api-error-nested-status_code, role-unlike-type, prompt-with-offset-time, call-check-exit-code-in-text,
+    call-check-without-exit-code, call-check-without-cwd, call-two-reads, reply-two-texts-second-an-error,
+    reply-error-word-enoent, reply-error-word-eacces, reply-error-word-exception, system-content-like-an-error,
+    call-commit-message-flag, call-without-id-or-name, result-without-id, notice-with-earliest-time,
+    call-bash-in-subfolder, call-bash-in-other-folder, call-bash-passes, call-edit-after-check,
+    call-read-again-1, result-read-again-1, call-read-again-2, call-read-again-3, reply-other-day-in-utc,
+    prompt-next-day, notice-with-latest-time, reply-newest-request, sidechain-reply, sidechain-prompt,
+    synthetic-no-response, reply-zero-usage, synthetic-with-usage, copy-assistant-other-model,
+    trailing-record-without-cwd
 {"summary":"Error: Exit code 1","text":"Error: Exit code 1\n--- FAIL: TestTotal\nwant 10, got 12","tool":"text","tool_use_id":"toolu_bash_fail"}
     result-bash-exit-1
 {"file_path":"/home/dev/shop/checkout/total.go","num_lines":2,"span":"L10-11","start_line":10,"summary":"total.go L10-11","tool":"read","tool_use_id":"toolu_read","total_lines":40}
@@ -87,6 +92,16 @@
     result-read-only-start
 {"file_path":"/home/dev/shop/b.txt","num_lines":6,"span":"L0-5","summary":"b.txt L0-5","tool":"read","tool_use_id":"toolu_only_count"}
     result-read-only-count
+{"summary":"Error: Exit code 1","text":"Error: Exit code 1\n--- FAIL: TestTax\nwant 8, got 9","tool":"text","tool_use_id":"toolu_check_text"}
+    result-check-exit-code-in-text
+{"summary":"Error: Command timed out after 2m 0.0s","text":"Error: Command timed out after 2m 0.0s","tool":"text","tool_use_id":"toolu_check_timeout"}
+    result-check-without-exit-code
+{"stdout":"ok","summary":"1 lines","tool":"bash","tool_use_id":"toolu_check_no_cwd"}
+    result-check-without-cwd
+{"file_path":"/home/dev/shop/checkout/tax.go","num_lines":1,"span":"L1","start_line":1,"summary":"tax.go L1","tool":"read","tool_use_id":"toolu_pair_a","total_lines":1}
+    result-two-blocks-second-failed
+{"diff":"@@ -0,0 +1,9 @@\n+line 1 and on and on and on and on and on a… (16396 bytes, sha256 c33f6f2d1850)","file_path":"/home/dev/shop/long.txt","hunks":[{"new_lines":9,"new_start":1,"old_lines":0,"old_start":0}],"lines_added":9,"span":"L1-9","summary":"long.txt L1-9 +9 -0","tool":"edit","tool_use_id":"toolu_long"}
+    result-over-16-kb
 {"stdout":"ok  \tshop/checkout\t0.1s","summary":"1 lines","tool":"bash","tool_use_id":"toolu_bash_sub"}
     result-bash-in-subfolder
 {"stdout":"ok","summary":"1 lines","tool":"bash","tool_use_id":"toolu_bash_other"}

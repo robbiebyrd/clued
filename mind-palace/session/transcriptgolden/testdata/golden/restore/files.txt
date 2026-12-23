@@ -3,5 +3,5 @@
     raw-not-json: {"raw":"a broken line of the subagent {"}
 -home-dev-shop/golden-session/subagents/agent-review.meta.json: 57 bytes, the same: true
 -home-dev-shop/golden-session/tool-results/toolu_bash_long.txt: 23 bytes, the same: true
--home-dev-shop/golden-session.jsonl: 180 lines of 180, 1 changed
+-home-dev-shop/golden-session.jsonl: 202 lines of 202, 1 changed
     raw-not-json: {"raw":"this line is not JSON {"}

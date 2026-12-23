@@ -1,5 +1,5 @@
-raw: 180 lines of 180, 1 changed
+raw: 202 lines of 202, 1 changed
     raw-not-json: {"raw":"this line is not JSON {"}
-redacted: 180 lines of 180, 2 changed
+redacted: 202 lines of 202, 2 changed
     result-bash-secrets: {"cwd":"/home/dev/shop","entrypoint":"cli","message":{"content":[{"content":"KEY=[REDACTED:api-key]\nAWS=[REDACTED:aws-key]\n[PRIVATE] dev@example.com","tool_use_id":"toolu_bash_secrets","type":"tool_result"}],"role":"user"},"sessionId":"golden-session","timestamp":"2026-01-15T10:03:25.000Z","toolUseResult":{"interrupted":false,"stderr":"","stdout":"KEY=[REDACTED:api-key]"},"type":"user","uuid":"result-bash-secrets","version":"2.1.300"}
     raw-not-json: {"raw":"this line is not JSON {"}

@@ -206,7 +206,7 @@
 {"detail":"","kind":"other","label":"attachment","tool_name":"","tool_use_id":""}
     attachment-without-type
 {"detail":"","kind":"other","label":"api-request-blob","tool_name":"","tool_use_id":""}
-    copy-user, copy-user-blocks, copy-assistant, copy-system
+    copy-user, copy-user-blocks, copy-assistant, copy-system, copy-assistant-other-model
 {"detail":"A reply stored as a plain string.","kind":"response","label":"response","tool_name":"","tool_use_id":""}
     assistant-string-content
 {"detail":"The coupon is long.","kind":"response","label":"response","tool_name":"","tool_use_id":""}
@@ -265,6 +265,40 @@
     role-unlike-type
 {"detail":"Thanks! Run the checks again, please.","kind":"user","label":"user","tool_name":"","tool_use_id":""}
     prompt-with-offset-time
+{"detail":"go test ./tax/...","kind":"bash","label":"Bash","tool_name":"Bash","tool_use_id":"toolu_check_text"}
+    call-check-exit-code-in-text
+{"detail":"Exit code 1 --- FAIL: TestTax want 8, got 9","is_error":true,"kind":"result","label":"result","tool_name":"","tool_use_id":"toolu_check_text"}
+    result-check-exit-code-in-text
+{"detail":"npm test","kind":"bash","label":"Bash","tool_name":"Bash","tool_use_id":"toolu_check_timeout"}
+    call-check-without-exit-code
+{"detail":"Command timed out after 2m 0.0s","is_error":true,"kind":"result","label":"result","tool_name":"","tool_use_id":"toolu_check_timeout"}
+    result-check-without-exit-code
+{"detail":"make lint","kind":"bash","label":"Bash","tool_name":"Bash","tool_use_id":"toolu_check_no_cwd"}
+    call-check-without-cwd
+{"detail":"ok","kind":"result","label":"result","tool_name":"","tool_use_id":"toolu_check_no_cwd"}
+    result-check-without-cwd
+{"blocks":["read"],"detail":"tax.go","kind":"read","label":"Read","tool_name":"Read","tool_use_id":"toolu_pair_a"}
+    call-two-reads
+{"blocks":["result"],"detail":"package checkout","kind":"result","label":"result","tool_name":"","tool_use_id":"toolu_pair_a"}
+    result-two-blocks-second-failed
+{"blocks":["response"],"detail":"The tax is rounded up now.","kind":"response","label":"response","tool_name":"","tool_use_id":""}
+    reply-two-texts-second-an-error
+{"detail":"It stopped with ENOENT.","kind":"response","label":"response","tool_name":"","tool_use_id":""}
+    reply-error-word-enoent
+{"detail":"It stopped with EACCES.","kind":"response","label":"response","tool_name":"","tool_use_id":""}
+    reply-error-word-eacces
+{"detail":"It stopped with an exception.","kind":"response","label":"response","tool_name":"","tool_use_id":""}
+    reply-error-word-exception
+{"detail":"","kind":"other","label":"system:informational","tool_name":"","tool_use_id":""}
+    system-content-like-an-error, notice-with-earliest-time, notice-with-latest-time
+{"detail":"fix: round the tax","kind":"commit","label":"Bash","tool_name":"Bash","tool_use_id":"toolu_commit_flag"}
+    call-commit-message-flag
+{"detail":"a damaged call","kind":"tool","label":"tool","tool_name":"","tool_use_id":""}
+    call-without-id-or-name
+{"detail":"a damaged result","kind":"result","label":"result","tool_name":"","tool_use_id":""}
+    result-without-id
+{"detail":"line 1 and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on and on…","kind":"result","label":"result","tool_name":"","tool_use_id":"toolu_long"}
+    result-over-16-kb
 {"detail":"go test ./...","kind":"bash","label":"Bash","tool_name":"Bash","tool_use_id":"toolu_bash_sub"}
     call-bash-in-subfolder
 {"detail":"ok","kind":"result","label":"result","tool_name":"","tool_use_id":"toolu_bash_sub"}
@@ -289,6 +323,8 @@
     call-read-again-2
 {"detail":"README.md","kind":"read","label":"Read","tool_name":"Read","tool_use_id":"toolu_again_3"}
     call-read-again-3
+{"detail":"Past midnight here, the day before in UTC.","kind":"response","label":"response","tool_name":"","tool_use_id":""}
+    reply-other-day-in-utc
 {"detail":"Good morning. Is the coupon done?","kind":"user","label":"user","tool_name":"","tool_use_id":""}
     prompt-next-day
 {"detail":"Yes, the coupon is applied before tax.","kind":"response","label":"response","tool_name":"","tool_use_id":""}
@@ -301,3 +337,5 @@
     synthetic-no-response
 {"detail":"A reply with empty counters.","kind":"response","label":"response","tool_name":"","tool_use_id":""}
     reply-zero-usage
+{"detail":"A notice with counters.","kind":"response","label":"response","tool_name":"","tool_use_id":""}
+    synthetic-with-usage

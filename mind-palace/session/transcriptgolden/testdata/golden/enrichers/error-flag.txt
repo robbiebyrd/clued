@@ -24,13 +24,18 @@
     call-other-with-description, call-other-with-command, call-other-with-file_path, call-other-with-pattern,
     call-other-with-prompt, call-grep-path-only, result-only-stdout, result-only-stderr, result-only-interrupted,
     result-read-only-start, result-read-only-count, turn-duration-as-duration_ms, turn-duration-as-duration,
-    compact-boundary-snake-keys, role-unlike-type, prompt-with-offset-time, call-bash-in-subfolder,
-    result-bash-in-subfolder, call-bash-in-other-folder, result-bash-in-other-folder, call-bash-passes,
-    result-bash-passes, call-edit-after-check, result-edit-after-check, call-read-again-1, result-read-again-1,
-    call-read-again-2, call-read-again-3, prompt-next-day, reply-newest-request, sidechain-reply,
-    sidechain-prompt, synthetic-no-response, reply-zero-usage, trailing-record-without-cwd
+    compact-boundary-snake-keys, role-unlike-type, prompt-with-offset-time, call-check-exit-code-in-text,
+    call-check-without-exit-code, call-check-without-cwd, result-check-without-cwd, call-two-reads,
+    system-content-like-an-error, call-commit-message-flag, call-without-id-or-name, result-without-id,
+    result-over-16-kb, notice-with-earliest-time, call-bash-in-subfolder, result-bash-in-subfolder,
+    call-bash-in-other-folder, result-bash-in-other-folder, call-bash-passes, result-bash-passes,
+    call-edit-after-check, result-edit-after-check, call-read-again-1, result-read-again-1, call-read-again-2,
+    call-read-again-3, reply-other-day-in-utc, prompt-next-day, notice-with-latest-time, reply-newest-request,
+    sidechain-reply, sidechain-prompt, synthetic-no-response, reply-zero-usage, synthetic-with-usage,
+    copy-assistant-other-model, trailing-record-without-cwd
 {"error_type":"tool_failure","is_error":true}
-    result-bash-exit-1, result-without-call, not-refused-blocked-inside, copy-user-blocks
+    result-bash-exit-1, result-without-call, not-refused-blocked-inside, copy-user-blocks,
+    result-check-exit-code-in-text, result-check-without-exit-code, result-two-blocks-second-failed
 {"error_type":"tool_failure","is_error":true,"rejected":true,"rejection":"permission_denied","tool_use_id":"toolu_refused_check"}
     refused-permission
 {"error_type":"tool_failure","is_error":true,"rejected":true,"rejection":"blocked_by_hook","tool_use_id":"toolu_refused_edit"}
@@ -49,6 +54,7 @@
     api-error-nested, api-error-flat, api-error-string, api-error-content-only, api-error-status,
     api-error-status_code, api-error-nested-statusCode, api-error-nested-status_code
 {"error_type":"error_text","is_error":true}
-    synthetic-api-error, assistant-error-text
+    synthetic-api-error, assistant-error-text, reply-two-texts-second-an-error, reply-error-word-enoent,
+    reply-error-word-eacces, reply-error-word-exception
 {"error_type":"hook_error","is_error":true}
     attachment-hook-error

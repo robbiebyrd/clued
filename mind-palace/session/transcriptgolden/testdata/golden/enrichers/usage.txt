@@ -26,11 +26,16 @@
     call-other-with-prompt, call-grep-path-only, result-only-stdout, result-only-stderr, result-only-interrupted,
     result-read-only-start, result-read-only-count, turn-duration-as-duration_ms, turn-duration-as-duration,
     compact-boundary-snake-keys, api-error-status, api-error-status_code, api-error-nested-statusCode,
-    api-error-nested-status_code, role-unlike-type, prompt-with-offset-time, call-bash-in-subfolder,
+    api-error-nested-status_code, role-unlike-type, prompt-with-offset-time, call-check-exit-code-in-text,
+    result-check-exit-code-in-text, call-check-without-exit-code, result-check-without-exit-code,
+    call-check-without-cwd, result-check-without-cwd, call-two-reads, result-two-blocks-second-failed,
+    reply-two-texts-second-an-error, reply-error-word-enoent, reply-error-word-eacces,
+    reply-error-word-exception, system-content-like-an-error, call-commit-message-flag, call-without-id-or-name,
+    result-without-id, result-over-16-kb, notice-with-earliest-time, call-bash-in-subfolder,
     result-bash-in-subfolder, call-bash-in-other-folder, result-bash-in-other-folder, call-bash-passes,
     result-bash-passes, call-edit-after-check, result-edit-after-check, call-read-again-1, result-read-again-1,
-    call-read-again-2, call-read-again-3, prompt-next-day, sidechain-prompt, synthetic-no-response,
-    trailing-record-without-cwd
+    call-read-again-2, call-read-again-3, prompt-next-day, notice-with-latest-time, sidechain-prompt,
+    synthetic-no-response, synthetic-with-usage, copy-assistant-other-model, trailing-record-without-cwd
 {"cache_creation_1h_tokens":300,"cache_creation_input_tokens":400,"cache_read_input_tokens":1000,"context_tokens":1412,"day":"2026-01-15","input_tokens":12,"message_id":"msg_01","model":"claude-opus-4-1-20250805","output_tokens":5}
     reply-text
 {"cache_creation_1h_tokens":300,"cache_creation_input_tokens":400,"cache_read_input_tokens":1000,"context_tokens":1412,"day":"2026-01-15","input_tokens":12,"message_id":"msg_01","model":"claude-opus-4-1-20250805","output_tokens":45}
@@ -59,6 +64,8 @@
     assistant-bad-time
 {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":3,"context_tokens":3,"day":"2026-01-15","input_tokens":0,"message_id":"msg_10","model":"claude-opus-4-1-20250805","output_tokens":0}
     assistant-odd-usage
+{"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"context_tokens":20,"day":"2026-01-15","input_tokens":20,"message_id":"msg_14","model":"claude-opus-4-1-20250805","output_tokens":30}
+    reply-other-day-in-utc
 {"cache_creation_1h_tokens":500,"cache_creation_input_tokens":2000,"cache_read_input_tokens":60000,"context_tokens":63000,"day":"2026-01-16","input_tokens":1000,"message_id":"msg_11","model":"claude-opus-4-1-20250805","output_tokens":200}
     reply-newest-request
 {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":9,"context_tokens":18,"day":"2026-01-16","input_tokens":9,"message_id":"msg_12","model":"claude-haiku-5-5","output_tokens":9}

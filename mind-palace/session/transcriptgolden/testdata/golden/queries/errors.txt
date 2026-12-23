@@ -1,3 +1,10 @@
+reply-error-word-exception {"text":"It stopped with an exception.","timestamp":"2026-01-15T11:31:55.000Z","type":"error_text"}
+reply-error-word-eacces {"text":"It stopped with EACCES.","timestamp":"2026-01-15T11:31:50.000Z","type":"error_text"}
+reply-error-word-enoent {"text":"It stopped with ENOENT.","timestamp":"2026-01-15T11:31:45.000Z","type":"error_text"}
+reply-two-texts-second-an-error {"text":"The tax is rounded up now. Error: the tax table is still missing.","timestamp":"2026-01-15T11:31:40.000Z","type":"error_text"}
+result-two-blocks-second-failed {"text":"package checkout File does not exist.","timestamp":"2026-01-15T11:31:35.000Z","type":"tool_failure"}
+result-check-without-exit-code {"text":"Command timed out after 2m 0.0s","timestamp":"2026-01-15T11:31:15.000Z","type":"tool_failure"}
+result-check-exit-code-in-text {"text":"Exit code 1 --- FAIL: TestTax want 8, got 9","timestamp":"2026-01-15T11:31:05.000Z","type":"tool_failure"}
 api-error-nested-status_code {"text":"","timestamp":"2026-01-15T10:10:25.000Z","type":"api_error"}
 api-error-nested-statusCode {"text":"","timestamp":"2026-01-15T10:10:20.000Z","type":"api_error"}
 api-error-status_code {"text":"","timestamp":"2026-01-15T10:10:15.000Z","type":"api_error"}

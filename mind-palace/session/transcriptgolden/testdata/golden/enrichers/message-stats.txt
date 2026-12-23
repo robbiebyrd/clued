@@ -10,7 +10,8 @@
     attachment-without-type, copy-user, copy-system, assistant-string-content, assistant-empty-content,
     user-without-message, turn-duration-as-duration_ms, turn-duration-as-duration, compact-boundary-snake-keys,
     api-error-status, api-error-status_code, api-error-nested-statusCode, api-error-nested-status_code,
-    prompt-with-offset-time, prompt-next-day, sidechain-prompt, trailing-record-without-cwd
+    prompt-with-offset-time, system-content-like-an-error, notice-with-earliest-time, prompt-next-day,
+    notice-with-latest-time, sidechain-prompt, trailing-record-without-cwd
 {"block_count":1,"char_count":39,"token_estimate":10,"word_count":7}
     reply-text, role-unlike-type
 {"block_count":1,"char_count":36,"token_estimate":9,"word_count":7}
@@ -29,16 +30,19 @@
     refused-declined, refused-rejected, refused-symlink, refused-blocked, not-refused-blocked-inside,
     call-other-with-query, call-other-with-description, call-other-with-command, call-other-with-file_path,
     call-other-with-pattern, call-other-with-prompt, call-grep-path-only, result-only-stdout, result-only-stderr,
-    result-only-interrupted, result-read-only-start, result-read-only-count, call-bash-in-subfolder,
-    result-bash-in-subfolder, call-bash-in-other-folder, result-bash-in-other-folder, call-bash-passes,
-    result-bash-passes, call-edit-after-check, result-edit-after-check, call-read-again-1, result-read-again-1,
-    call-read-again-2, call-read-again-3
+    result-only-interrupted, result-read-only-start, result-read-only-count, call-check-exit-code-in-text,
+    result-check-exit-code-in-text, call-check-without-exit-code, result-check-without-exit-code,
+    call-check-without-cwd, result-check-without-cwd, call-commit-message-flag, call-without-id-or-name,
+    result-without-id, result-over-16-kb, call-bash-in-subfolder, result-bash-in-subfolder,
+    call-bash-in-other-folder, result-bash-in-other-folder, call-bash-passes, result-bash-passes,
+    call-edit-after-check, result-edit-after-check, call-read-again-1, result-read-again-1, call-read-again-2,
+    call-read-again-3
 {"block_count":3,"char_count":20,"token_estimate":5,"word_count":4}
     prompt-blocks
 {"block_count":4,"char_count":37,"token_estimate":10,"word_count":6}
     reply-several-blocks
 {"block_count":2,"char_count":0,"token_estimate":0,"word_count":0}
-    result-two-blocks
+    result-two-blocks, call-two-reads, result-two-blocks-second-failed
 {"block_count":1,"char_count":100,"token_estimate":25,"word_count":21}
     reply-code-fences
 {"block_count":2,"char_count":42,"token_estimate":11,"word_count":7}
@@ -77,6 +81,14 @@
     assistant-bad-time
 {"block_count":1,"char_count":27,"token_estimate":7,"word_count":5}
     assistant-odd-usage
+{"block_count":2,"char_count":64,"token_estimate":16,"word_count":12}
+    reply-two-texts-second-an-error
+{"block_count":1,"char_count":23,"token_estimate":6,"word_count":4}
+    reply-error-word-enoent, reply-error-word-eacces, synthetic-with-usage
+{"block_count":1,"char_count":29,"token_estimate":8,"word_count":5}
+    reply-error-word-exception
+{"block_count":1,"char_count":42,"token_estimate":11,"word_count":8}
+    reply-other-day-in-utc
 {"block_count":1,"char_count":38,"token_estimate":10,"word_count":7}
     reply-newest-request
 {"block_count":1,"char_count":40,"token_estimate":10,"word_count":8}
@@ -85,3 +97,5 @@
     synthetic-no-response
 {"block_count":1,"char_count":28,"token_estimate":7,"word_count":5}
     reply-zero-usage
+{"block_count":1,"char_count":45,"token_estimate":12,"word_count":9}
+    copy-assistant-other-model

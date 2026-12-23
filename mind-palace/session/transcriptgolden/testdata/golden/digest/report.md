@@ -1,7 +1,7 @@
 # Activity report 2026-01-15
 
 ## Session golden-session
-title: Coupon work · project: /home/dev/shop · repository: git@github.com:example/shop.git · model: claude-opus-4-1-20250805 · from 2026-01-15 10:00 to 11:40 UTC
+title: Coupon work · project: /home/dev/shop · repository: git@github.com:example/shop.git · model: claude-opus-4-1-20250805 · from 2026-01-15 10:00 to 23:30 UTC
 
 [10:00] 👤 user: The checkout total is <b>wrong</b> when a coupon & tax apply. Why? Error: want 10, got 12
 [10:00] 🤖 response: I'll look at the **coupon** code first.
@@ -38,7 +38,15 @@ title: Coupon work · project: /home/dev/shop · repository: git@github.com:exam
 [10:08] 🤖 response: Counters of the wrong type.
 [10:10] 👤 user: The type says assistant, the role user.
 [11:30] 👤 user: Thanks! Run the checks again, please.
+[11:31] $ Bash: go test ./tax/...
+[11:31] $ Bash: npm test
+[11:31] $ Bash: make lint
+[11:31] 🤖 response: The tax is rounded up now.
+[11:31] 🤖 response: It stopped with ENOENT.
+[11:31] 🤖 response: It stopped with EACCES.
+[11:31] 🤖 response: It stopped with an exception.
 [11:40] $ Bash: go test ./...
 [11:40] $ Bash: go test ./other/...
 [11:40] $ Bash: go test ./checkout/...
 [11:40] ✏ Edit: total.go
+[23:30] 🤖 response: Past midnight here, the day before in UTC.

@@ -1,10 +1,14 @@
 trailing-record-without-cwd {"count":1,"detail":"","kind":"other","label":"last-prompt"}
+copy-assistant-other-model {"count":1,"detail":"","kind":"other","label":"api-request-blob","timestamp":"2026-01-16T09:00:40.000Z"}
+synthetic-with-usage {"count":1,"detail":"A notice with counters.","kind":"response","label":"response","timestamp":"2026-01-16T09:00:35.000Z"}
 reply-zero-usage {"count":1,"detail":"A reply with empty counters.","kind":"response","label":"response","timestamp":"2026-01-16T09:00:30.000Z"}
 synthetic-no-response {"count":1,"detail":"No response requested.","kind":"response","label":"response","timestamp":"2026-01-16T09:00:25.000Z"}
 sidechain-prompt {"count":1,"detail":"A subagent's prompt kept in the main file.","kind":"user","label":"user","timestamp":"2026-01-16T09:00:20.000Z"}
 sidechain-reply {"count":1,"detail":"A subagent's line kept in the main file.","kind":"response","label":"response","timestamp":"2026-01-16T09:00:15.000Z"}
 reply-newest-request {"count":1,"detail":"Yes, the coupon is applied before tax.","kind":"response","label":"response","timestamp":"2026-01-16T09:00:10.000Z"}
+notice-with-latest-time {"count":1,"detail":"","kind":"other","label":"system:informational","timestamp":"2026-01-16T09:01:00.000Z"}
 prompt-next-day {"count":1,"detail":"Good morning. Is the coupon done?","kind":"user","label":"user","timestamp":"2026-01-16T09:00:05.000Z"}
+reply-other-day-in-utc {"count":1,"detail":"Past midnight here, the day before in UTC.","kind":"response","label":"response","timestamp":"2026-01-16T00:30:00.000+01:00"}
 call-read-again-3 {"count":2,"detail":"README.md","kind":"read","label":"Read","timestamp":"2026-01-15T11:41:00.000Z","tool_name":"Read","tool_use_id":"toolu_again_3"}
 result-read-again-1 {"count":1,"detail":"# Shop","kind":"result","label":"result","timestamp":"2026-01-15T11:40:50.000Z","tool_use_id":"toolu_again_1"}
 call-read-again-1 {"count":1,"detail":"README.md","kind":"read","label":"Read","timestamp":"2026-01-15T11:40:45.000Z","tool_name":"Read","tool_use_id":"toolu_again_1"}
@@ -16,6 +20,24 @@ result-bash-in-other-folder {"count":1,"detail":"1 lines","kind":"result","label
 call-bash-in-other-folder {"count":1,"detail":"go test ./other/...","kind":"bash","label":"Bash","timestamp":"2026-01-15T11:40:15.000Z","tool_name":"Bash","tool_use_id":"toolu_bash_other"}
 result-bash-in-subfolder {"count":1,"detail":"1 lines","kind":"result","label":"result","result":{"summary":"1 lines","tool":"bash","tool_use_id":"toolu_bash_sub"},"timestamp":"2026-01-15T11:40:10.000Z","tool_use_id":"toolu_bash_sub"}
 call-bash-in-subfolder {"count":1,"detail":"go test ./...","kind":"bash","label":"Bash","timestamp":"2026-01-15T11:40:05.000Z","tool_name":"Bash","tool_use_id":"toolu_bash_sub"}
+notice-with-earliest-time {"count":1,"detail":"","kind":"other","label":"system:informational","timestamp":"2026-01-15T09:59:00.000Z"}
+result-over-16-kb {"count":1,"detail":"long.txt L1-9 +9 -0","kind":"result","label":"result","result":{"file_path":"/home/dev/shop/long.txt","lines_added":9,"span":"L1-9","summary":"long.txt L1-9 +9 -0","tool":"edit","tool_use_id":"toolu_long"},"timestamp":"2026-01-15T11:32:20.000Z","tool_use_id":"toolu_long"}
+result-without-id {"count":1,"detail":"a damaged result","kind":"result","label":"result","timestamp":"2026-01-15T11:32:15.000Z"}
+call-without-id-or-name {"count":1,"detail":"a damaged call","kind":"tool","label":"tool","timestamp":"2026-01-15T11:32:10.000Z"}
+call-commit-message-flag {"count":1,"detail":"fix: round the tax","kind":"commit","label":"Bash","timestamp":"2026-01-15T11:32:05.000Z","tool_name":"Bash","tool_use_id":"toolu_commit_flag"}
+system-content-like-an-error {"count":1,"detail":"","kind":"other","label":"system:informational","timestamp":"2026-01-15T11:32:00.000Z"}
+reply-error-word-exception {"count":1,"detail":"It stopped with an exception.","kind":"response","label":"response","timestamp":"2026-01-15T11:31:55.000Z"}
+reply-error-word-eacces {"count":1,"detail":"It stopped with EACCES.","kind":"response","label":"response","timestamp":"2026-01-15T11:31:50.000Z"}
+reply-error-word-enoent {"count":1,"detail":"It stopped with ENOENT.","kind":"response","label":"response","timestamp":"2026-01-15T11:31:45.000Z"}
+reply-two-texts-second-an-error {"blocks":["response"],"count":1,"detail":"The tax is rounded up now.","kind":"response","label":"response","timestamp":"2026-01-15T11:31:40.000Z"}
+result-two-blocks-second-failed {"blocks":["result"],"count":1,"detail":"tax.go L1","kind":"result","label":"result","result":{"file_path":"/home/dev/shop/checkout/tax.go","num_lines":1,"span":"L1","start_line":1,"summary":"tax.go L1","tool":"read","tool_use_id":"toolu_pair_a","total_lines":1},"timestamp":"2026-01-15T11:31:35.000Z","tool_use_id":"toolu_pair_a"}
+call-two-reads {"blocks":["read"],"count":1,"detail":"tax.go","kind":"read","label":"Read","timestamp":"2026-01-15T11:31:30.000Z","tool_name":"Read","tool_use_id":"toolu_pair_a"}
+result-check-without-cwd {"count":1,"detail":"1 lines","kind":"result","label":"result","result":{"summary":"1 lines","tool":"bash","tool_use_id":"toolu_check_no_cwd"},"timestamp":"2026-01-15T11:31:25.000Z","tool_use_id":"toolu_check_no_cwd"}
+call-check-without-cwd {"count":1,"detail":"make lint","kind":"bash","label":"Bash","timestamp":"2026-01-15T11:31:20.000Z","tool_name":"Bash","tool_use_id":"toolu_check_no_cwd"}
+result-check-without-exit-code {"count":1,"detail":"Error: Command timed out after 2m 0.0s","is_error":true,"kind":"result","label":"result","result":{"summary":"Error: Command timed out after 2m 0.0s","tool":"text","tool_use_id":"toolu_check_timeout"},"timestamp":"2026-01-15T11:31:15.000Z","tool_use_id":"toolu_check_timeout"}
+call-check-without-exit-code {"count":1,"detail":"npm test","kind":"bash","label":"Bash","timestamp":"2026-01-15T11:31:10.000Z","tool_name":"Bash","tool_use_id":"toolu_check_timeout"}
+result-check-exit-code-in-text {"count":1,"detail":"Error: Exit code 1","is_error":true,"kind":"result","label":"result","result":{"summary":"Error: Exit code 1","tool":"text","tool_use_id":"toolu_check_text"},"timestamp":"2026-01-15T11:31:05.000Z","tool_use_id":"toolu_check_text"}
+call-check-exit-code-in-text {"count":1,"detail":"go test ./tax/...","kind":"bash","label":"Bash","timestamp":"2026-01-15T11:31:00.000Z","tool_name":"Bash","tool_use_id":"toolu_check_text"}
 prompt-with-offset-time {"count":1,"detail":"Thanks! Run the checks again, please.","kind":"user","label":"user","timestamp":"2026-01-15T12:30:00.500+01:00"}
 role-unlike-type {"count":1,"detail":"The type says assistant, the role user.","kind":"user","label":"user","timestamp":"2026-01-15T10:10:30.000Z"}
 api-error-nested-status_code {"count":1,"detail":"504","kind":"api_error","label":"api_error","timestamp":"2026-01-15T10:10:25.000Z"}

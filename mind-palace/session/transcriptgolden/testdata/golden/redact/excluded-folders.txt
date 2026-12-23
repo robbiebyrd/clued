@@ -1,4 +1,4 @@
-excluding /home/dev/shop drops 119 lines
+excluding /home/dev/shop drops 136 lines
     prompt-string, reply-text, thinking, thinking-empty, thinking-redacted, prompt-blocks, reply-several-blocks,
     result-two-blocks, reply-code-fences, call-bash-exit-1, result-bash-exit-1, call-read, result-read,
     call-read-image, result-read-image, call-grep, result-grep, call-glob, result-glob, call-ls, result-ls,
@@ -18,12 +18,17 @@ excluding /home/dev/shop drops 119 lines
     call-other-with-query, call-other-with-description, call-other-with-command, call-other-with-file_path,
     call-other-with-pattern, call-other-with-prompt, call-grep-path-only, result-only-stdout, result-only-stderr,
     result-only-interrupted, result-read-only-start, result-read-only-count, role-unlike-type,
-    prompt-with-offset-time, call-bash-in-subfolder, result-bash-in-subfolder, call-bash-passes,
+    prompt-with-offset-time, call-check-exit-code-in-text, result-check-exit-code-in-text,
+    call-check-without-exit-code, result-check-without-exit-code, call-two-reads,
+    result-two-blocks-second-failed, reply-two-texts-second-an-error, reply-error-word-enoent,
+    reply-error-word-eacces, reply-error-word-exception, call-commit-message-flag, call-without-id-or-name,
+    result-without-id, result-over-16-kb, call-bash-in-subfolder, result-bash-in-subfolder, call-bash-passes,
     result-bash-passes, call-edit-after-check, result-edit-after-check, call-read-again-1, result-read-again-1,
-    call-read-again-2, call-read-again-3, prompt-next-day, reply-newest-request, sidechain-reply,
-    sidechain-prompt, synthetic-no-response, reply-zero-usage
-excluding /home/dev/shop/* drops 7 lines
+    call-read-again-2, call-read-again-3, reply-other-day-in-utc, prompt-next-day, reply-newest-request,
+    sidechain-reply, sidechain-prompt, synthetic-no-response, reply-zero-usage, synthetic-with-usage,
+    copy-assistant-other-model
+excluding /home/dev/shop/* drops 9 lines
     call-bash-in-subfolder, result-bash-in-subfolder, reply-newest-request, sidechain-reply, sidechain-prompt,
-    synthetic-no-response, reply-zero-usage
+    synthetic-no-response, reply-zero-usage, synthetic-with-usage, copy-assistant-other-model
 excluding /home/dev/other drops 2 lines
     call-bash-in-other-folder, result-bash-in-other-folder

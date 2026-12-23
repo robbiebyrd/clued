@@ -60,7 +60,7 @@ var readerTable = []covered{
 	{34, "query activityOf", []string{"queries/activities.txt"}, "through Service.Activities"},
 	{35, "query FindErrors", []string{"queries/errors.txt"}, ""},
 	{36, "query Verification", []string{"queries/verification.txt"}, ""},
-	{37, "query newestRequest", []string{"queries/budget.txt"}, "through Service.Budget"},
+	{37, "query newestRequest", []string{"queries/budget.txt"}, "through Service.Budget, of the whole session and as if it had ended at a request without a time"},
 	{38, "render Build", []string{"export/session.md", "export/session.html"}, "through export.Run, redacted"},
 	{39, "otel Build", []string{"otel/trace.txt"}, ""},
 	{40, "export WriteJSONL, zip", []string{"export/jsonl.txt", "export/zip.txt"}, "the lines are compared with the file's own"},

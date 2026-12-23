@@ -18,6 +18,7 @@ coupon
     reply-newest-request {"snippet":"Yes, the coupon is applied before tax."}
 "go test"
     call-bash-exit-1 {"snippet":"Bash {\"command\":\"go test ./checkout/...\",\"description\":\"Run the checkout tests\"}"}
+    call-check-exit-code-in-text {"snippet":"Bash {\"command\":\"go test ./tax/...\"}"}
     call-bash-in-subfolder {"snippet":"Bash {\"command\":\"go test ./...\"}"}
     call-bash-in-other-folder {"snippet":"Bash {\"command\":\"go test ./other/...\"}"}
     call-bash-passes {"snippet":"Bash {\"command\":\"go test ./checkout/...\"}"}
@@ -42,6 +43,8 @@ total.go
     result-mcp {"snippet":"Issue 7: coupon total"}
     call-refused-check {"snippet":"Bash {\"command\":\"go build ./...\"}"}
     summary {"snippet":"Coupon total fixed"}
+    call-check-exit-code-in-text {"snippet":"Bash {\"command\":\"go test ./tax/...\"}"}
+    call-two-reads {"snippet":"Read {\"file_path\":\"/home/dev/shop/checkout/tax.go\"} Read {\"file_path\":\"/home/dev/shop/checkout/gone.go\"}"}
     call-bash-in-subfolder {"snippet":"Bash {\"command\":\"go test ./...\"}"}
     call-bash-in-other-folder {"snippet":"Bash {\"command\":\"go test ./other/...\"}"}
     call-bash-passes {"snippet":"Bash {\"command\":\"go test ./checkout/...\"}"}

@@ -22,9 +22,14 @@
     result-only-stderr, result-only-interrupted, result-read-only-start, result-read-only-count,
     turn-duration-as-duration_ms, turn-duration-as-duration, compact-boundary-snake-keys, api-error-status,
     api-error-status_code, api-error-nested-statusCode, api-error-nested-status_code, role-unlike-type,
-    prompt-with-offset-time, result-bash-in-subfolder, result-bash-in-other-folder, result-bash-passes,
-    result-edit-after-check, result-read-again-1, prompt-next-day, reply-newest-request, sidechain-reply,
-    sidechain-prompt, synthetic-no-response, reply-zero-usage, trailing-record-without-cwd
+    prompt-with-offset-time, result-check-exit-code-in-text, result-check-without-exit-code,
+    result-check-without-cwd, result-two-blocks-second-failed, reply-two-texts-second-an-error,
+    reply-error-word-enoent, reply-error-word-eacces, reply-error-word-exception, system-content-like-an-error,
+    call-without-id-or-name, result-without-id, result-over-16-kb, notice-with-earliest-time,
+    result-bash-in-subfolder, result-bash-in-other-folder, result-bash-passes, result-edit-after-check,
+    result-read-again-1, reply-other-day-in-utc, prompt-next-day, notice-with-latest-time, reply-newest-request,
+    sidechain-reply, sidechain-prompt, synthetic-no-response, reply-zero-usage, synthetic-with-usage,
+    copy-assistant-other-model, trailing-record-without-cwd
 {"hook_event_ids":[],"tool_use_ids":["toolu_two_a","toolu_two_b"]}
     reply-several-blocks
 {"hook_event_ids":["hook event 1 of toolu_bash_fail","hook event 2 of toolu_bash_fail"],"tool_use_ids":["toolu_bash_fail"]}
@@ -97,6 +102,16 @@
     call-other-with-prompt
 {"hook_event_ids":[],"tool_use_ids":["toolu_grep_path"]}
     call-grep-path-only
+{"hook_event_ids":[],"tool_use_ids":["toolu_check_text"]}
+    call-check-exit-code-in-text
+{"hook_event_ids":[],"tool_use_ids":["toolu_check_timeout"]}
+    call-check-without-exit-code
+{"hook_event_ids":[],"tool_use_ids":["toolu_check_no_cwd"]}
+    call-check-without-cwd
+{"hook_event_ids":[],"tool_use_ids":["toolu_pair_a","toolu_pair_b"]}
+    call-two-reads
+{"hook_event_ids":[],"tool_use_ids":["toolu_commit_flag"]}
+    call-commit-message-flag
 {"hook_event_ids":["hook event 1 of toolu_bash_sub"],"tool_use_ids":["toolu_bash_sub"]}
     call-bash-in-subfolder
 {"hook_event_ids":[],"tool_use_ids":["toolu_bash_other"]}

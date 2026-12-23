@@ -26,10 +26,15 @@
     call-grep-path-only, result-only-stdout, result-only-stderr, result-only-interrupted, result-read-only-start,
     result-read-only-count, turn-duration-as-duration_ms, turn-duration-as-duration, compact-boundary-snake-keys,
     api-error-status, api-error-status_code, api-error-nested-statusCode, api-error-nested-status_code,
-    role-unlike-type, call-bash-in-subfolder, result-bash-in-subfolder, call-bash-in-other-folder,
-    result-bash-in-other-folder, call-bash-passes, result-bash-passes, call-edit-after-check,
-    result-edit-after-check, call-read-again-1, result-read-again-1, call-read-again-2, call-read-again-3,
-    synthetic-no-response, trailing-record-without-cwd
+    role-unlike-type, call-check-exit-code-in-text, result-check-exit-code-in-text, call-check-without-exit-code,
+    result-check-without-exit-code, call-check-without-cwd, result-check-without-cwd, call-two-reads,
+    result-two-blocks-second-failed, reply-error-word-enoent, reply-error-word-eacces,
+    system-content-like-an-error, call-commit-message-flag, call-without-id-or-name, result-without-id,
+    result-over-16-kb, notice-with-earliest-time, call-bash-in-subfolder, result-bash-in-subfolder,
+    call-bash-in-other-folder, result-bash-in-other-folder, call-bash-passes, result-bash-passes,
+    call-edit-after-check, result-edit-after-check, call-read-again-1, result-read-again-1, call-read-again-2,
+    call-read-again-3, notice-with-latest-time, synthetic-no-response, synthetic-with-usage,
+    copy-assistant-other-model, trailing-record-without-cwd
 {"dim":2,"model":"fake","scale":0.7007874250411987,"v":[127,24]}
     prompt-string
 {"dim":2,"model":"fake","scale":0.30708661675453186,"v":[127,23]}
@@ -54,13 +59,17 @@
     assistant-odd-usage
 {"dim":2,"model":"fake","scale":0.29133859276771545,"v":[127,21]}
     prompt-with-offset-time
+{"dim":2,"model":"fake","scale":0.5118110179901123,"v":[127,25]}
+    reply-two-texts-second-an-error
+{"dim":2,"model":"fake","scale":0.22834645211696625,"v":[127,22]}
+    reply-error-word-exception
+{"dim":2,"model":"fake","scale":0.33070865273475647,"v":[127,24]}
+    reply-other-day-in-utc, sidechain-prompt
 {"dim":2,"model":"fake","scale":0.25984251499176025,"v":[127,23]}
     prompt-next-day
 {"dim":2,"model":"fake","scale":0.29921260476112366,"v":[127,23]}
     reply-newest-request
 {"dim":2,"model":"fake","scale":0.31496062874794006,"v":[127,25]}
     sidechain-reply
-{"dim":2,"model":"fake","scale":0.33070865273475647,"v":[127,24]}
-    sidechain-prompt
 {"dim":2,"model":"fake","scale":0.22047244012355804,"v":[127,23]}
     reply-zero-usage

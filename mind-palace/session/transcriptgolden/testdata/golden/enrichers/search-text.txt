@@ -68,7 +68,8 @@
 "Bash {\"command\":\"cd checkout \\u0026\\u0026 go vet ./... | tail -5\"}"
     call-bash-masked
 "ok"
-    result-bash-masked, result-bash-in-subfolder, result-bash-in-other-folder, result-bash-passes
+    result-bash-masked, result-check-without-cwd, result-bash-in-subfolder, result-bash-in-other-folder,
+    result-bash-passes
 "Bash {\"command\":\"make test\"}"
     call-bash-interrupted
 "[Request interrupted by user]"
@@ -219,6 +220,40 @@
     role-unlike-type
 "Thanks! Run the checks again, please."
     prompt-with-offset-time
+"Bash {\"command\":\"go test ./tax/...\"}"
+    call-check-exit-code-in-text
+"Exit code 1\n--- FAIL: TestTax\nwant 8, got 9"
+    result-check-exit-code-in-text
+"Bash {\"command\":\"npm test\"}"
+    call-check-without-exit-code
+"Command timed out after 2m 0.0s"
+    result-check-without-exit-code
+"Bash {\"command\":\"make lint\"}"
+    call-check-without-cwd
+"Read {\"file_path\":\"/home/dev/shop/checkout/tax.go\"}\nRead {\"file_path\":\"/home/dev/shop/checkout/gone.go\"}"
+    call-two-reads
+"package checkout\nFile does not exist."
+    result-two-blocks-second-failed
+"The tax is rounded up now.\nError: the tax table is still missing."
+    reply-two-texts-second-an-error
+"It stopped with ENOENT."
+    reply-error-word-enoent
+"It stopped with EACCES."
+    reply-error-word-eacces
+"It stopped with an exception."
+    reply-error-word-exception
+"Error: the status line printed a stack trace"
+    system-content-like-an-error
+"Bash {\"command\":\"git commit -s -m 'fix: round the tax' -m 'Half a cent goes up.'\"}"
+    call-commit-message-flag
+"{\"query\":\"a damaged call\"}"
+    call-without-id-or-name
+"a damaged result"
+    result-without-id
+"line 1 and on and on and on and on and on and on and on and … (16384 bytes, sha256 1f4d407847aa)"
+    result-over-16-kb
+"Stored late, written before everything else."
+    notice-with-earliest-time
 "Bash {\"command\":\"go test ./...\"}"
     call-bash-in-subfolder
 "Bash {\"command\":\"go test ./other/...\"}"
@@ -233,8 +268,12 @@
     call-read-again-1, call-read-again-2, call-read-again-3
 "# Shop"
     result-read-again-1
+"Past midnight here, the day before in UTC."
+    reply-other-day-in-utc
 "Good morning. Is the coupon done?"
     prompt-next-day
+"Written after everything else, stored before it."
+    notice-with-latest-time
 "Yes, the coupon is applied before tax."
     reply-newest-request
 "A subagent's line kept in the main file."
@@ -245,3 +284,7 @@
     synthetic-no-response
 "A reply with empty counters."
     reply-zero-usage
+"A notice with counters."
+    synthetic-with-usage
+"A copied reply of a model nothing else names."
+    copy-assistant-other-model

@@ -19,9 +19,12 @@
     copy-user-blocks, copy-assistant, copy-system, user-without-message, result-only-stdout, result-only-stderr,
     result-only-interrupted, result-read-only-start, result-read-only-count, turn-duration-as-duration_ms,
     turn-duration-as-duration, compact-boundary-snake-keys, api-error-status, api-error-status_code,
-    api-error-nested-statusCode, api-error-nested-status_code, prompt-with-offset-time, result-bash-in-subfolder,
-    result-bash-in-other-folder, result-bash-passes, result-edit-after-check, result-read-again-1,
-    prompt-next-day, sidechain-prompt, trailing-record-without-cwd
+    api-error-nested-statusCode, api-error-nested-status_code, prompt-with-offset-time,
+    result-check-exit-code-in-text, result-check-without-exit-code, result-check-without-cwd,
+    result-two-blocks-second-failed, system-content-like-an-error, result-without-id, result-over-16-kb,
+    notice-with-earliest-time, result-bash-in-subfolder, result-bash-in-other-folder, result-bash-passes,
+    result-edit-after-check, result-read-again-1, prompt-next-day, notice-with-latest-time, sidechain-prompt,
+    copy-assistant-other-model, trailing-record-without-cwd
 {"text_chars":39,"thinking_chars":0}
     reply-text
 {"text_chars":0,"thinking_chars":36}
@@ -34,8 +37,10 @@
     call-todo-no-input, call-refused-check, call-refused-edit, assistant-string-content, assistant-empty-content,
     assistant-unknown-block, assistant-without-role, call-other-with-query, call-other-with-description,
     call-other-with-command, call-other-with-file_path, call-other-with-pattern, call-other-with-prompt,
-    call-grep-path-only, role-unlike-type, call-bash-in-subfolder, call-bash-in-other-folder, call-bash-passes,
-    call-edit-after-check, call-read-again-1, call-read-again-2, call-read-again-3
+    call-grep-path-only, role-unlike-type, call-check-exit-code-in-text, call-check-without-exit-code,
+    call-check-without-cwd, call-two-reads, call-commit-message-flag, call-without-id-or-name,
+    call-bash-in-subfolder, call-bash-in-other-folder, call-bash-passes, call-edit-after-check,
+    call-read-again-1, call-read-again-2, call-read-again-3
 {"text_chars":19,"thinking_chars":18}
     reply-several-blocks
 {"text_chars":100,"thinking_chars":0}
@@ -52,6 +57,14 @@
     assistant-bad-time
 {"text_chars":27,"thinking_chars":0}
     assistant-odd-usage
+{"text_chars":64,"thinking_chars":0}
+    reply-two-texts-second-an-error
+{"text_chars":23,"thinking_chars":0}
+    reply-error-word-enoent, reply-error-word-eacces, synthetic-with-usage
+{"text_chars":29,"thinking_chars":0}
+    reply-error-word-exception
+{"text_chars":42,"thinking_chars":0}
+    reply-other-day-in-utc
 {"text_chars":38,"thinking_chars":0}
     reply-newest-request
 {"text_chars":40,"thinking_chars":0}

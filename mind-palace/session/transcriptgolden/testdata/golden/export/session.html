@@ -9,7 +9,7 @@
 <body>
 <main>
 <h1>/home/dev/shop</h1>
-<dl><dt>Session</dt><dd>golden-session</dd><dt>Repository</dt><dd>git@github.com:example/shop.git</dd><dt>Branch</dt><dd>fix/coupon</dd><dt>Started</dt><dd>2026-01-15 10:00 UTC</dd><dt>Last seen</dt><dd>2026-01-16 09:00 UTC</dd><dt>Usage</dt><dd>14 messages, 1199 input, 189712 cache and 418 output tokens, about $0.21</dd></dl>
+<dl><dt>Session</dt><dd>golden-session</dd><dt>Repository</dt><dd>git@github.com:example/shop.git</dd><dt>Branch</dt><dd>fix/coupon</dd><dt>Started</dt><dd>2026-01-15 09:59 UTC</dd><dt>Last seen</dt><dd>2026-01-16 09:01 UTC</dd><dt>Usage</dt><dd>15 messages, 1219 input, 189712 cache and 448 output tokens, about $0.21</dd></dl>
 
 <section class="user">
 <h2>user · 2026-01-15 10:00 UTC</h2>
@@ -153,7 +153,28 @@ agentId: agent-review</pre></details>
 <div class="text">Thanks! Run the checks again, please.</div>
 </section>
 <section class="assistant">
-<h2>assistant · 2026-01-15 11:40 UTC</h2>
+<h2>assistant · 2026-01-15 11:31 UTC</h2>
+<div class="tool">🔧 <strong>Bash</strong> go test ./tax/...</div>
+<details class="error"><summary>⚠ Error</summary><pre>Exit code 1
+--- FAIL: TestTax
+want 8, got 9</pre></details>
+<div class="tool">🔧 <strong>Bash</strong> npm test</div>
+<details class="error"><summary>⚠ Error</summary><pre>Command timed out after 2m 0.0s</pre></details>
+<div class="tool">🔧 <strong>Bash</strong> make lint</div>
+<details><summary>Result</summary><pre>ok</pre></details>
+<div class="tool">🔧 <strong>Read</strong> /home/dev/shop/checkout/tax.go</div>
+<div class="tool">🔧 <strong>Read</strong> /home/dev/shop/checkout/gone.go</div>
+<details><summary>Result</summary><pre>package checkout</pre></details>
+<details class="error"><summary>⚠ Error</summary><pre>File does not exist.</pre></details>
+<div class="text">The tax is rounded up now.</div>
+<div class="text">Error: the tax table is still missing.</div>
+<div class="text">It stopped with ENOENT.</div>
+<div class="text">It stopped with EACCES.</div>
+<div class="text">It stopped with an exception.</div>
+<div class="tool">🔧 <strong>Bash</strong> git commit -s -m &#39;fix: round the tax&#39; -m &#39;Half a cent goes up.&#39;</div>
+<div class="tool">🔧 <strong></strong> a damaged call</div>
+<details><summary>Result</summary><pre>a damaged result</pre></details>
+<details><summary>Result</summary><pre>line 1 and on and on … (2082 bytes, sha256 bdf150d477b2)
 <div class="tool">🔧 <strong>Bash</strong> go test ./...</div>
 <details><summary>Result</summary><pre>ok</pre></details>
 <div class="tool">🔧 <strong>Bash</strong> go test ./other/...</div>
@@ -166,6 +187,7 @@ agentId: agent-review</pre></details>
 <details><summary>Result</summary><pre># Shop</pre></details>
 <div class="tool">🔧 <strong>Read</strong> /home/dev/shop/README.md</div>
 <div class="tool">🔧 <strong>Read</strong> /home/dev/shop/README.md</div>
+<div class="text">Past midnight here, the day before in UTC.</div>
 </section>
 <section class="user">
 <h2>user · 2026-01-16 09:00 UTC</h2>
@@ -184,6 +206,7 @@ agentId: agent-review</pre></details>
 <h2>assistant · 2026-01-16 09:00 UTC</h2>
 <div class="text">No response requested.</div>
 <div class="text">A reply with empty counters.</div>
+<div class="text">A notice with counters.</div>
 </section>
 </main>
 </body>

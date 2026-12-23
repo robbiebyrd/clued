@@ -17,7 +17,7 @@
 {"excerpt":"The coupon may be applied after tax.","type":"assistant"}
     thinking
 {"excerpt":"","type":"assistant"}
-    thinking-empty, thinking-redacted, assistant-empty-content
+    thinking-empty, thinking-redacted, assistant-empty-content, call-without-id-or-name
 {"excerpt":"Here is the receipt.","type":"user"}
     prompt-blocks
 {"excerpt":"Two reads at once. Reading both files. Read {\"file_path\":\"/home/dev/shop/checkout/tax.go\"} Grep {\"path\":\"/home/dev/shop\",\"pattern\":\"applyCoupon\"}","type":"assistant"}
@@ -73,7 +73,8 @@
 {"excerpt":"Bash {\"command\":\"cd checkout \\u0026\\u0026 go vet ./... | tail -5\"}","type":"assistant"}
     call-bash-masked
 {"excerpt":"ok","type":"user"}
-    result-bash-masked, result-bash-in-subfolder, result-bash-in-other-folder, result-bash-passes
+    result-bash-masked, result-check-without-cwd, result-bash-in-subfolder, result-bash-in-other-folder,
+    result-bash-passes
 {"excerpt":"Bash {\"command\":\"make test\"}","type":"assistant"}
     call-bash-interrupted
 {"excerpt":"[Request interrupted by user]","type":"user"}
@@ -253,6 +254,38 @@
     role-unlike-type
 {"excerpt":"Thanks! Run the checks again, please.","type":"user"}
     prompt-with-offset-time
+{"excerpt":"Bash {\"command\":\"go test ./tax/...\"}","type":"assistant"}
+    call-check-exit-code-in-text
+{"excerpt":"Exit code 1\n--- FAIL: TestTax\nwant 8, got 9","type":"user"}
+    result-check-exit-code-in-text
+{"excerpt":"Bash {\"command\":\"npm test\"}","type":"assistant"}
+    call-check-without-exit-code
+{"excerpt":"Command timed out after 2m 0.0s","type":"user"}
+    result-check-without-exit-code
+{"excerpt":"Bash {\"command\":\"make lint\"}","type":"assistant"}
+    call-check-without-cwd
+{"excerpt":"Read {\"file_path\":\"/home/dev/shop/checkout/tax.go\"} Read {\"file_path\":\"/home/dev/shop/checkout/gone.go\"}","type":"assistant"}
+    call-two-reads
+{"excerpt":"package checkout File does not exist.","type":"user"}
+    result-two-blocks-second-failed
+{"excerpt":"The tax is rounded up now. Error: the tax table is still missing.","type":"assistant"}
+    reply-two-texts-second-an-error
+{"excerpt":"It stopped with ENOENT.","type":"assistant"}
+    reply-error-word-enoent
+{"excerpt":"It stopped with EACCES.","type":"assistant"}
+    reply-error-word-eacces
+{"excerpt":"It stopped with an exception.","type":"assistant"}
+    reply-error-word-exception
+{"excerpt":"Error: the status line printed a stack trace","type":"system"}
+    system-content-like-an-error
+{"excerpt":"Bash {\"command\":\"git commit -s -m 'fix: round the tax' -m 'Half a cent goes up.'\"}","type":"assistant"}
+    call-commit-message-flag
+{"excerpt":"a damaged result","type":"user"}
+    result-without-id
+{"excerpt":"line 1 and on and on and on and on and on and on and on and … (512 bytes, sha256 c5ae99b11166)","type":"user"}
+    result-over-16-kb
+{"excerpt":"Stored late, written before everything else.","type":"system"}
+    notice-with-earliest-time
 {"excerpt":"Bash {\"command\":\"go test ./...\"}","type":"assistant"}
     call-bash-in-subfolder
 {"excerpt":"Bash {\"command\":\"go test ./other/...\"}","type":"assistant"}
@@ -267,8 +300,12 @@
     call-read-again-1, call-read-again-2, call-read-again-3
 {"excerpt":"# Shop","type":"user"}
     result-read-again-1
+{"excerpt":"Past midnight here, the day before in UTC.","type":"assistant"}
+    reply-other-day-in-utc
 {"excerpt":"Good morning. Is the coupon done?","type":"user"}
     prompt-next-day
+{"excerpt":"Written after everything else, stored before it.","type":"system"}
+    notice-with-latest-time
 {"excerpt":"Yes, the coupon is applied before tax.","type":"assistant"}
     reply-newest-request
 {"excerpt":"A subagent's line kept in the main file.","type":"assistant"}
@@ -279,3 +316,7 @@
     synthetic-no-response
 {"excerpt":"A reply with empty counters.","type":"assistant"}
     reply-zero-usage
+{"excerpt":"A notice with counters.","type":"assistant"}
+    synthetic-with-usage
+{"excerpt":"A copied reply of a model nothing else names.","type":"api-request-blob"}
+    copy-assistant-other-model

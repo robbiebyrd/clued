@@ -10,8 +10,8 @@ trace 60ad7fd30c1d53586378fa9712d4b650
     gen_ai.response.model: "one of claude-haiku-5-5, claude-nova-9, claude-opus-4-1-20250805"
     gen_ai.usage.cache_creation.input_tokens: 2500
     gen_ai.usage.cache_read.input_tokens: 187212
-    gen_ai.usage.input_tokens: 1199
-    gen_ai.usage.output_tokens: 418
+    gen_ai.usage.input_tokens: 1219
+    gen_ai.usage.output_tokens: 448
 2026-01-15T10:00:04Z to 2026-01-15T11:30:00Z turn, span d02a2f8547023d24 in 1163c09e6cd2ccf8
     clued.prompt.chars: 27
     clued.turn.index: 0
@@ -42,8 +42,8 @@ trace 60ad7fd30c1d53586378fa9712d4b650
     gen_ai.response.model: "one of claude-haiku-5-5, claude-opus-4-1-20250805"
     gen_ai.usage.cache_creation.input_tokens: 2000
     gen_ai.usage.cache_read.input_tokens: 60009
-    gen_ai.usage.input_tokens: 1018
-    gen_ai.usage.output_tokens: 220
+    gen_ai.usage.input_tokens: 1038
+    gen_ai.usage.output_tokens: 250
 2026-01-15T11:40:05Z to 2026-01-15T11:40:05Z execute_tool Bash, span fad1d6ac3794b941 in a5b17564e0b357e1
     error: no result
     error.type: "no_result"

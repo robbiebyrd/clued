@@ -347,7 +347,31 @@ func queryBudget(t *testing.T, s *seeded) string {
 		check(t, err)
 		fmt.Fprintf(&b, "usage since %s\n%s\n", day.Format(time.DateOnly), fields(asDoc(t, report)))
 	}
+
+	// The newest request has a time; one without counts as of when it was
+	// stored.
+	const untimed = "assistant-without-id-or-time"
+	svc := *s.svc
+	svc.Store = &endsAt{Store: s.store, seq: slices.Index(s.names, untimed)}
+	report, err := svc.Budget(t.Context(), query.BudgetArgs{SessionID: sessionID})
+	check(t, err)
+	fmt.Fprintf(&b, "had the session ended at %s\ncontext_at: %s\ncontext_from: %s\ncontext_tokens: %d\nmodel: %s\n",
+		untimed, show(report.ContextAt), report.ContextFrom, report.ContextTokens, report.Model)
 	return b.String()
+}
+
+// endsAt answers TranscriptLines as if the session's last line were seq.
+type endsAt struct {
+	session.Store
+	seq int
+}
+
+func (s *endsAt) TranscriptLines(ctx context.Context, q session.LineQuery) ([]session.Doc, error) {
+	limit := q.Limit
+	q.Limit = everything
+	docs, err := s.Store.TranscriptLines(ctx, q)
+	docs = slices.DeleteFunc(docs, func(d session.Doc) bool { return number(d["seq"]) > s.seq })
+	return docs[:min(limit, len(docs))], err
 }
 
 func queryUsage(t *testing.T, s *seeded) string {
