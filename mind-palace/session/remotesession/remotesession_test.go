@@ -27,6 +27,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/catchup"
+	"github.com/robbiebyrd/clued/mind-palace/session/linebatch"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/query"
 	"github.com/robbiebyrd/clued/mind-palace/session/remotesession"
@@ -866,9 +867,14 @@ func TestNamedLinesOfEveryBatch(t *testing.T) {
 
 // Only an answer that names lines of the batch is one about lines. Any other
 // 413, from a body limit or from something in front of the server, does not
-// say which line it was.
+// say which line it was, unless it can only be one: a line sent alone and
+// without an original text, which nothing can be left out of.
 func TestA413WithoutLines(t *testing.T) {
 	line := session.TranscriptLine{SessionID: "s1", Seq: 4, Line: map[string]any{}}
+	next, codex, withText := line, line, line
+	next.Seq = 6
+	codex.Agent, codex.Cwd = session.AgentCodex, "/work"
+	withText.Original = "{}"
 	for name, body := range map[string]string{
 		"no problems":       `{"ok":false,"error":{"kind":"too_large","message":"request body exceeds 10 bytes"}}`,
 		"no number":         `{"ok":false,"error":{"kind":"too_large","message":"m","problems":["4","all"]}}`,
@@ -877,6 +883,10 @@ func TestA413WithoutLines(t *testing.T) {
 		"an empty envelope": `{}`,
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/capabilities") {
+				_, _ = io.WriteString(w, `{"ok":true,"result":{"agent":true,"transcriptLines":1}}`)
+				return
+			}
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
 			_, _ = io.WriteString(w, body)
 		}))
@@ -885,13 +895,65 @@ func TestA413WithoutLines(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for method, write := range writes(remotesession.New(c), []session.TranscriptLine{line}) {
-			err := write()
-			var named session.LinesTooLarge
-			if !errors.Is(err, session.ErrTooLarge) || errors.As(err, &named) {
-				t.Errorf("%s, %s: err = %v, want a plain ErrTooLarge", name, method, err)
+		for _, sent := range []struct {
+			name  string
+			lines []session.TranscriptLine
+			known bool
+		}{
+			{"a line", []session.TranscriptLine{line}, true},
+			{"a line of Codex", []session.TranscriptLine{codex}, true},
+			{"a line with its text", []session.TranscriptLine{withText}, false},
+			{"two lines", []session.TranscriptLine{line, next}, false},
+		} {
+			for method, write := range writes(remotesession.New(c), sent.lines) {
+				err := write()
+				if sent.known || method == "UpsertSubagentLine" && len(sent.lines) > 1 {
+					if want := (session.LinesTooLarge{Seqs: []int{4}}); !reflect.DeepEqual(err, error(want)) {
+						t.Errorf("%s, %s, %s: err = %v, want %v", name, sent.name, method, err, want)
+					}
+					continue
+				}
+				var named session.LinesTooLarge
+				if !errors.Is(err, session.ErrTooLarge) || errors.As(err, &named) {
+					t.Errorf("%s, %s, %s: err = %v, want a plain ErrTooLarge", name, sent.name, method, err)
+				}
 			}
 		}
+	}
+}
+
+// A line alone above what a server takes in a request is not sent at all: on a
+// slow connection the refused upload would use up a hook's time, every time.
+func TestALineAboveTheServersLimitIsNotSent(t *testing.T) {
+	if linebatch.MaxRequest != sessionapi.DefaultMaxBody {
+		t.Fatalf("a client sends lines of up to %d bytes, a server takes %d", linebatch.MaxRequest, sessionapi.DefaultMaxBody)
+	}
+	s := newServer(t, false, sessionapi.Options{TranscriptLines: true})
+	st := linestore.Wrap(s.client(t, "acc"))
+	line := func(seq, size int) session.TranscriptLine {
+		return session.TranscriptLine{SessionID: "s1", Seq: seq, Line: strings.Repeat("x", size)}
+	}
+	big := line(1, linebatch.MaxRequest)
+	codex := big
+	codex.Seq, codex.Agent, codex.Cwd, codex.Original = 2, session.AgentCodex, "/work", "a text"
+	for name, write := range writes(st, []session.TranscriptLine{line(0, 1), big, codex, line(3, 1)}) {
+		if name == "UpsertSubagentLine" {
+			continue // stops at the first refusal
+		}
+		if err, want := write(), (session.LinesTooLarge{Seqs: []int{1, 2}}); !reflect.DeepEqual(err, error(want)) {
+			t.Errorf("%s: err = %v, want %v", name, err, want)
+		}
+	}
+	for _, path := range []string{"/transcript-lines", "/subagent-lines"} {
+		if n := s.count("PUT", path); n != 2 {
+			t.Errorf("PUT %s was sent %d times, want only the two small lines", path, n)
+		}
+	}
+	if err, want := writes(st, []session.TranscriptLine{big})["UpsertSubagentLine"](), (session.LinesTooLarge{Seqs: []int{1}}); !reflect.DeepEqual(err, error(want)) {
+		t.Errorf("one subagent line: err = %v, want %v", err, want)
+	}
+	if n := s.count("PUT", "/subagent-lines"); n != 2 {
+		t.Error("the subagent line was sent")
 	}
 }
 

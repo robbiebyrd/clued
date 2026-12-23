@@ -9,7 +9,7 @@
 // enrichment methods are not served (enrichment runs on the server) and
 // return session.ErrUnsupported; Close is a no-op. A not_found answer is
 // session.ErrNotFound and a 413 wraps session.ErrTooLarge, or is a
-// session.LinesTooLarge when the server names the lines it could not store;
+// session.LinesTooLarge when it is known which lines are too large to store;
 // every other failure is the remote package's error.
 //
 // Results come back as JSON, so the adapter restores what the local stores
@@ -451,11 +451,12 @@ func (s *Store) LimitSamples(ctx context.Context, q session.LimitQuery) ([]sessi
 // --- transcript, subagent lines and blobs ---
 
 // UpsertTranscriptLines sends the lines in the batches of linebatch.Split, in
-// order, stopping at the first failure. Lines that the server names as too
-// large do not stop it: the other batches are sent too, and the
-// session.LinesTooLarge at the end names the lines of all of them. A line
-// whose request would be too long for a server goes without its original text
-// (linebatch.Trim). Lines of another agent than Claude Code go only to a
+// order, stopping at the first failure. Lines that are too large to store do
+// not stop it: the other batches are sent too, and the session.LinesTooLarge
+// at the end names the lines of all of them. Those are the lines the server
+// names, a line refused on its own without an original text, and a line that
+// no server takes (linebatch.TooLong), which is not sent. A line whose request
+// would be too long goes without its original text (linebatch.Trim). Lines of another agent than Claude Code go only to a
 // server that keeps them: for one that does not, nothing of the call is sent
 // and the error is an ErrServerTooOld. An answer that does not say that each
 // original text sent with them arrived, also when none was sent, is
@@ -477,6 +478,10 @@ func putLines[T session.TranscriptLine | session.SubagentLine](ctx context.Conte
 	}
 	var tooLarge []int
 	for _, batch := range linebatch.Split(lines) {
+		if len(batch) == 1 && linebatch.TooLong(batch[0]) {
+			tooLarge = append(tooLarge, of(batch[0]).seq)
+			continue
+		}
 		all := make([]sent, len(batch))
 		for i, l := range batch {
 			all[i] = of(l)
@@ -548,21 +553,38 @@ func (s *Store) putBatch(ctx context.Context, path string, body any, lines ...se
 
 // named is err, or the session.LinesTooLarge it stands for: a 413 whose
 // problems are the numbers of lines that were sent. Any other 413 is about the
-// request as a whole, and does not tell which of its lines were stored.
+// request as a whole. That tells which line it was only for one sent alone, and
+// is the last word on it when it had no original text: without one, the same
+// request would be sent again.
 func named(err error, lines []sent) error {
-	var detail *remote.Error
-	if !errors.Is(err, session.ErrTooLarge) || !errors.As(err, &detail) || len(detail.Problems) == 0 {
+	if !errors.Is(err, session.ErrTooLarge) {
 		return err
+	}
+	if seqs := refusedSeqs(err, lines); len(seqs) > 0 {
+		return session.LinesTooLarge{Seqs: seqs}
+	}
+	if len(lines) == 1 && lines[0].original == "" {
+		return session.LinesTooLarge{Seqs: []int{lines[0].seq}}
+	}
+	return err
+}
+
+// refusedSeqs is the lines the answer names, or none unless all it names are
+// numbers of lines that were sent.
+func refusedSeqs(err error, lines []sent) []int {
+	var detail *remote.Error
+	if !errors.As(err, &detail) {
+		return nil
 	}
 	seqs := make([]int, len(detail.Problems))
 	for i, p := range detail.Problems {
-		seq, nerr := strconv.Atoi(p)
-		if nerr != nil || !slices.ContainsFunc(lines, func(l sent) bool { return l.seq == seq }) {
-			return err
+		seq, err := strconv.Atoi(p)
+		if err != nil || !slices.ContainsFunc(lines, func(l sent) bool { return l.seq == seq }) {
+			return nil
 		}
 		seqs[i] = seq
 	}
-	return session.LinesTooLarge{Seqs: seqs}
+	return seqs
 }
 
 func (s *Store) CountTranscriptLines(ctx context.Context, _ string, sessionID string) (int, error) {
@@ -602,7 +624,9 @@ func (s *Store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) 
 	if err := s.requireFor(ctx, sent{l.Seq, l.Agent, l.Original}); err != nil {
 		return err
 	}
-	l = linebatch.Trim(l)
+	if l = linebatch.Trim(l); linebatch.TooLong(l) {
+		return session.LinesTooLarge{Seqs: []int{l.Seq}}
+	}
 	return s.putBatch(ctx, "/subagent-lines", l, sent{l.Seq, l.Agent, l.Original})
 }
 

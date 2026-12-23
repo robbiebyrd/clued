@@ -127,3 +127,22 @@ func TestTrimOfHTML(t *testing.T) {
 		t.Error("a line without an original was changed")
 	}
 }
+
+func TestTooLong(t *testing.T) {
+	fits := sized(t, 0, MaxRequest, 1)
+	if got := request(t, []session.TranscriptLine{fits}); got != MaxRequest {
+		t.Fatalf("the request has %d bytes, want %d", got, MaxRequest)
+	}
+	if TooLong(fits) {
+		t.Error("a line of exactly the longest request is too long")
+	}
+	if !TooLong(sized(t, 0, MaxRequest+1, 1)) {
+		t.Error("a line one byte above it is not")
+	}
+	if !TooLong(session.SubagentLine{Line: strings.Repeat("x", MaxRequest)}) {
+		t.Error("a long subagent line is not")
+	}
+	if TooLong(session.SubagentLine{Line: func() {}}) {
+		t.Error("a line that is no JSON is too long")
+	}
+}

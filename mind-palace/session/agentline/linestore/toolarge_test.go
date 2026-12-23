@@ -99,7 +99,7 @@ func TestLargeLineIsStoredWithoutItsOriginal(t *testing.T) {
 		want := []string{method + "[1] refused", method + "[1]"} // no second try of the same line
 		if method != "one" {
 			lines = []session.SubagentLine{withOriginal(0), withOriginal(1), withOriginal(2)}
-			want = []string{method + "[0 1 2] refused", method + "[0]", method + "[1] refused", method + "[1]", method + "[2]"}
+			want = []string{method + "[0 1 2] refused", method + "[0]", method + "[1 2] refused", method + "[1] refused", method + "[1]", method + "[2]"}
 		}
 		must(t, tooLargeWrites(Wrap(inner))[method](lines...))
 		eq(t, method+": the writes", inner.writes, want)
@@ -155,15 +155,15 @@ func TestOnlyAnUnnamedLineIsTriedAgain(t *testing.T) {
 		}
 	}
 
-	// Written line by line, a line can be named by the store as well, and
-	// another failure ends the write: the caller sends all of it again.
+	// Written in parts, a line can be named by the store as well, and another
+	// failure ends the write: the caller sends all of it again.
 	for _, c := range []struct {
 		name   string
 		second error
 		want   error
 		writes int
 	}{
-		{"named on its own", session.LinesTooLarge{Seqs: []int{1}}, session.LinesTooLarge{Seqs: []int{1}}, 4},
+		{"named on its own", session.LinesTooLarge{Seqs: []int{1}}, session.LinesTooLarge{Seqs: []int{1}}, 3},
 		{"fails on its own", boom, boom, 3},
 	} {
 		fresh(t)
@@ -181,4 +181,93 @@ func TestOnlyAnUnnamedLineIsTriedAgain(t *testing.T) {
 		eq(t, c.name+": the error", err, c.want)
 		eq(t, c.name+": the number of writes", len(inner.writes), c.writes)
 	}
+}
+
+// A refused batch is halved until each part is taken, so that a limit on a
+// request below the size of a batch, as a proxy has one, does not cost one
+// request for each line. The parts go in order, and the lines that the store
+// names in one of them are reported with the others.
+func TestARefusedBatchIsHalved(t *testing.T) {
+	const count = 500
+	// 500 lines are cut nine times, in two parts each, to have one line alone,
+	// and that is written once more without its original.
+	const perLine = 2*9 + 1
+	batch := make([]session.SubagentLine, count)
+	for i := range batch {
+		batch[i] = withOriginal(i)
+	}
+	for _, method := range []string{"lines", "subagent"} {
+		for _, c := range []struct {
+			name          string
+			limit, writes int
+			always, named []int
+		}{
+			{name: "half a batch fits", limit: count / 2, writes: 3},
+			{name: "a quarter fits", limit: count / 4, writes: 7},
+			{name: "two lines never do", limit: count, always: []int{3, 400}, writes: 1 + 2*perLine},
+			{name: "one of them is named", limit: count / 2, always: []int{3}, named: []int{400}, writes: 1 + perLine},
+		} {
+			fresh(t)
+			inner := &parts{limit: c.limit, always: c.always, named: c.named}
+			err := tooLargeWrites(Wrap(inner))[method](batch...)
+			want := slices.Concat(c.always, c.named)
+			slices.Sort(want)
+			var named session.LinesTooLarge
+			if len(want) == 0 {
+				must(t, err)
+			} else if !errors.As(err, &named) || !slices.Equal(named.Seqs, want) {
+				t.Errorf("%s, %s: err = %v, want the lines %v", method, c.name, err, want)
+			}
+			if len(inner.stored) != count-len(want) || !slices.IsSorted(inner.stored) {
+				t.Errorf("%s, %s: stored %d lines (in order: %v), want %d", method, c.name, len(inner.stored), slices.IsSorted(inner.stored), count-len(want))
+			}
+			if inner.writes > c.writes {
+				t.Errorf("%s, %s: %d writes, want at most %d", method, c.name, inner.writes, c.writes)
+			}
+		}
+	}
+}
+
+// parts takes at most limit lines in a write and none of always, stores a
+// write without the lines named and names those.
+type parts struct {
+	session.Store
+	limit, writes int
+	always, named []int
+	stored        []int
+}
+
+func (s *parts) write(seqs []int) error {
+	s.writes++
+	if len(seqs) > s.limit || slices.ContainsFunc(seqs, func(n int) bool { return slices.Contains(s.always, n) }) {
+		return session.ErrTooLarge
+	}
+	var refused []int
+	for _, n := range seqs {
+		if slices.Contains(s.named, n) {
+			refused = append(refused, n)
+			continue
+		}
+		s.stored = append(s.stored, n)
+	}
+	if len(refused) > 0 {
+		return session.LinesTooLarge{Seqs: refused}
+	}
+	return nil
+}
+
+func (s *parts) UpsertTranscriptLines(_ context.Context, lines []session.TranscriptLine) error {
+	var seqs []int
+	for _, l := range lines {
+		seqs = append(seqs, l.Seq)
+	}
+	return s.write(seqs)
+}
+
+func (s *parts) UpsertSubagentLines(_ context.Context, lines []session.SubagentLine) error {
+	var seqs []int
+	for _, l := range lines {
+		seqs = append(seqs, l.Seq)
+	}
+	return s.write(seqs)
 }

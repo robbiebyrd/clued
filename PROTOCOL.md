@@ -1232,6 +1232,9 @@ directories. A subagent transcript's new lines go up as
 `artifacts` advances after each one. A line that is too large to store
 (section 7.3, "Large lines") is counted and passed: `offset` and `seq` move
 past it, the other lines of its batch are stored, and it is not sent again.
+The relay adds one problem with their number to its `hook.log` line, and
+nothing of their content: `catch-up: 1 line too large to store, skipped`, or
+`catch-up: 3 lines too large to store, skipped`.
 When a batch fails (a timeout, a server error), the entry keeps the
 `offset` and `seq` of the batches already stored with a `size` of `-1`, which
 no file has, so the next run sends only the lines not yet stored. A blob the
@@ -2395,8 +2398,8 @@ the one of a write that stored them all: `upserted` and `originals` count what
 was sent, whoever has the session. So the answer tells nothing about another
 account's session, and sending the write again would change nothing: a client
 goes on as after any stored write. The server logs one line per
-collection and store write (a request is one, or one per line when a line of
-it is too large), with the collection, the token's account, the first
+collection and store write (a request is one, or several when a line of it is
+too large: it is then stored in parts), with the collection, the token's account, the first
 session id and the counts. The writes under `/sessions/{id}/…` find no such
 session, as below. Which account holds a session or a key is decided by the
 store in the write itself: the first one to write it.
@@ -2406,9 +2409,11 @@ store in the write itself: the first one to write it.
 of JSON; a longer line goes alone (`session/linebatch`, which catch-up,
 `session backfill`, `session import`, the artifact watcher and
 `remotesession` use). A line of which the request alone would be above 12
-MiB is sent without its `original`. MongoDB stores no document above 16 MiB:
-a line that is too large for that with its `original` and `agent_line` is
-stored without the two. One that is too large without them is left out. Then
+MiB is sent without its `original`. When it would then still be above 16 MiB
+the line is not sent, and `remotesession` reports it as too large itself.
+MongoDB stores no document above 16 MiB: a line that is too large for that
+with its `original` and `agent_line` is stored without the two. One that is
+too large without them is left out. Then
 `PUT /transcript-lines` and `PUT /subagent-lines` store the other lines of
 the batch and answer 413 `too_large` with the numbers (`seq`) of the lines
 left out in `error.problems`, as strings and in the order of the batch:
@@ -2421,8 +2426,10 @@ left out in `error.problems`, as strings and in the order of the batch:
 lines with an `original`: this answer needs no `originals`. The client counts
 these lines and goes on, since sending them again would give the same answer.
 A 413 without `problems` is about the body as a whole (above 16 MiB, here or
-at a proxy), and nothing of it is stored; the client then sends the lines one
-by one, and a line refused alone once more without its `original`.
+at a proxy), and nothing of it is stored; the client then sends the lines in
+two halves, each by the same rule. A line refused alone is sent once more
+without its `original`. One that has none, or no longer, is too large: the
+request would be the same again.
 
 Whether a line is too large depends on the line, and is decided before the
 store looks whose session it is. So the 413 and its numbers are the same for a

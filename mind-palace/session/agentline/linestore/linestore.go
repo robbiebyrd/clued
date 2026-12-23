@@ -18,6 +18,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/value"
+	"github.com/robbiebyrd/clued/mind-palace/session/linebatch"
 )
 
 // store is a session.Store that gives each line it writes its record.
@@ -79,44 +80,45 @@ func bareSubagentLine(l *session.SubagentLine) int {
 	return l.Seq
 }
 
-// write passes lines to put. A refusal as too large that does not say which
-// line it is about makes it write them one by one, and a line refused on its
-// own once more as bare leaves it: without its original text and its record.
-// The lines refused then too are named in a session.LinesTooLarge; all others
-// are stored. Any other error ends the write. bare is also the line's number.
+// write passes lines to put. The lines that are too large in any form are named
+// in a session.LinesTooLarge, and all others are stored. Any other error ends
+// the write. bare leaves a line without its original text and its record, and
+// is its number.
 func write[T any](lines []T, put func([]T) error, bare func(*T) int) error {
-	err := put(lines)
-	if !unnamed(err) {
-		return err
-	}
-	var refused []int
-	for _, l := range lines {
-		one := []T{l}
-		if len(lines) > 1 {
-			err = put(one)
-		}
-		seq := bare(&one[0])
-		if unnamed(err) {
-			err = put(one)
-		}
-		switch {
-		case errors.Is(err, session.ErrTooLarge):
-			refused = append(refused, seq)
-		case err != nil:
-			return err
-		}
-	}
-	if len(refused) > 0 {
+	refused, err := writeParts(lines, put, bare)
+	if err == nil && len(refused) > 0 {
 		return session.LinesTooLarge{Seqs: refused}
 	}
-	return nil
+	return err
 }
 
-// unnamed reports whether err is a refusal as too large that names no line.
-// A server that names them has tried them again itself.
-func unnamed(err error) bool {
-	var named session.LinesTooLarge
-	return errors.Is(err, session.ErrTooLarge) && !errors.As(err, &named)
+// writeParts is write that returns the numbers of the refused lines. A refusal
+// as too large that names no line can be about one of them or about all of them
+// together, as a proxy's limit on a request is. So the lines are written in two
+// halves, each by the same rule: with a limit that takes half of them that is
+// two more writes, where one by one would be hundreds. A line refused on its
+// own is written once more as bare leaves it. Lines that a refusal names are
+// not tried again: who names them has done that.
+func writeParts[T any](lines []T, put func([]T) error, bare func(*T) int) (refused []int, err error) {
+	refused, err = linebatch.Refused(put(lines))
+	if !errors.Is(err, session.ErrTooLarge) {
+		return refused, err
+	}
+	if half := len(lines) / 2; half > 0 {
+		first, err := writeParts(lines[:half:half], put, bare)
+		if err != nil {
+			return nil, err
+		}
+		second, err := writeParts(lines[half:], put, bare)
+		return append(first, second...), err
+	}
+	one := slices.Clone(lines)
+	seq := bare(&one[0])
+	refused, err = linebatch.Refused(put(one))
+	if errors.Is(err, session.ErrTooLarge) {
+		return []int{seq}, nil
+	}
+	return refused, err
 }
 
 // stored is the agent a line is stored with, "" for Claude Code, and the

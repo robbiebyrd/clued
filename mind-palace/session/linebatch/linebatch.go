@@ -16,8 +16,11 @@ const (
 	// a line that is longer by itself makes a larger one.
 	MaxBytes = 4 << 20
 	// MaxOriginalRequest is the largest request, in bytes of JSON, that a
-	// line is sent in together with its original text. A server takes 16 MiB.
+	// line is sent in together with its original text.
 	MaxOriginalRequest = 12 << 20
+	// MaxRequest is the largest request a server takes, in bytes: its
+	// sessionapi.DefaultMaxBody.
+	MaxRequest = 16 << 20
 )
 
 // Split cuts lines into batches of at most MaxLines and MaxBytes, in order. A
@@ -54,6 +57,13 @@ func Trim[T session.TranscriptLine | session.SubagentLine](line T) T {
 		*original, *length = "", 0
 	}
 	return line
+}
+
+// TooLong reports whether no server takes the line, because the request for it
+// alone would pass MaxRequest.
+func TooLong[T session.TranscriptLine | session.SubagentLine](line T) bool {
+	raw, err := json.Marshal(line)
+	return err == nil && len(raw)+len("[]") > MaxRequest
 }
 
 func originalOf[T session.TranscriptLine | session.SubagentLine](line *T) (original *string, length *int) {
