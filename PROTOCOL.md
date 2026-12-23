@@ -4420,7 +4420,10 @@ Under `auto` the client (`repovis.Checker`) reads the fetch and push URLs
 of `git remote -v` in the folder the file store keeps the kind's documents
 in, not in the working directory, and the URLs in `branch.*.remote`,
 `branch.*.pushRemote` and `remote.pushDefault` (`git push -u <url>` names no
-remote). A github.com remote is asked about with
+remote). That folder decides also when `GIT_DIR`, `GIT_WORK_TREE`,
+`GIT_COMMON_DIR`, `GIT_INDEX_FILE` or `GIT_CONFIG` in the environment (a git
+hook's) names another repository; only a folder in no repository is unknown
+while `GIT_DIR` is set. A github.com remote is asked about with
 `gh repo view github.com/<owner>/<name> --json visibility`, all of them at
 once and at most 2 s for the whole question. Any other host (GitHub
 Enterprise Server and ssh host aliases included), no `gh`, no login, no
