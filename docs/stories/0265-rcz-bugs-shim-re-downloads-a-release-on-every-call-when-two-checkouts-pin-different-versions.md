@@ -2,10 +2,11 @@
 id: 0265-rcz
 title: Shim re-downloads a release on every call when two checkouts pin different versions
 type: bugs
-status: pending
+status: in_progress
 priority: "3"
 created: "2026-12-22T20:53:32.700Z"
-updated: "2026-12-22T20:53:32.700Z"
+updated: "2026-12-23T06:52:58.182Z"
+started: "2026-12-23T06:52:58.182Z"
 tags: []
 milestone: ""
 due_date: ""
@@ -19,6 +20,7 @@ progress:
     status: pending
 sessions:
   - 59c992dc-7e02-4959-a73e-087c3c15b1de
+  - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
 
 # Shim re-downloads a release on every call when two checkouts pin different versions

@@ -3,11 +3,12 @@ id: 0280-jkz
 title: OTLP receiver answers 405 with plain text, not a google.rpc.Status body
 purpose: Every error the OTLP receiver returns carries the same body shape.
 type: bugs
-status: pending
+status: in_progress
 priority: "5"
 effort: XS
 created: "2026-12-23T04:24:01.383Z"
-updated: "2026-12-23T04:24:01.383Z"
+updated: "2026-12-23T06:53:12.425Z"
+started: "2026-12-23T06:53:12.425Z"
 tags:
   - otlp
   - server
@@ -25,6 +26,7 @@ progress:
     status: pending
 sessions:
   - 7d27cf17-fb92-477e-b060-e69bfbeb42bb
+  - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
 
 # OTLP receiver answers 405 with plain text, not a google.rpc.Status body

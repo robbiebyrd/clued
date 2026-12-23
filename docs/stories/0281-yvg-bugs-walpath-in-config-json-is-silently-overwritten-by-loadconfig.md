@@ -3,11 +3,12 @@ id: 0281-yvg
 title: walPath in config.json is silently overwritten by LoadConfig
 purpose: A `walPath` key in the plugin config either takes effect or is rejected, never ignored.
 type: bugs
-status: pending
+status: in_progress
 priority: "4"
 effort: XS
 created: "2026-12-23T04:24:09.069Z"
-updated: "2026-12-23T04:24:09.069Z"
+updated: "2026-12-23T06:53:15.368Z"
+started: "2026-12-23T06:53:15.368Z"
 tags:
   - config
   - session
@@ -27,6 +28,7 @@ progress:
     status: pending
 sessions:
   - 7d27cf17-fb92-477e-b060-e69bfbeb42bb
+  - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
 
 # walPath in config.json is silently overwritten by LoadConfig

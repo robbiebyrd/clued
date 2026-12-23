@@ -3,11 +3,12 @@ id: 0276-kvz
 title: GitHubConfig.validate accepts activeDays or maxBranches of 0 that the server rejects
 purpose: The client-side check of `github.activeDays` and `github.maxBranches` agrees with the server's.
 type: bugs
-status: pending
+status: in_progress
 priority: "4"
 effort: XS
 created: "2026-12-23T04:23:19.781Z"
-updated: "2026-12-23T04:23:19.781Z"
+updated: "2026-12-23T06:53:08.941Z"
+started: "2026-12-23T06:53:08.941Z"
 tags:
   - config
   - github
@@ -27,6 +28,7 @@ progress:
     status: pending
 sessions:
   - 7d27cf17-fb92-477e-b060-e69bfbeb42bb
+  - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
 
 # GitHubConfig.validate accepts activeDays or maxBranches of 0 that the server rejects
