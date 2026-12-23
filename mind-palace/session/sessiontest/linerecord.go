@@ -248,3 +248,45 @@ func lastModelWithAndWithoutRecords(t *testing.T, s session.Store) {
 	eq(t, "below the Codex line", ok(s.LastModelBefore(ctx, "s1", seq-1, time.Time{})), "claude-c")
 	eq(t, "not after a time", ok(s.LastModelBefore(ctx, "s1", -1, t0)), "")
 }
+
+// enrichLine sets an enrichment on the one line of the session at seq.
+func enrichLine(t *testing.T, s session.Store, sid string, seq int, enricher string, result session.Doc) {
+	t.Helper()
+	for _, d := range ok(s.Unenriched(ctx, "transcript_lines", enricher, 0)) {
+		if d["session_id"] == sid && num(d["seq"]) == seq {
+			must(t, s.SetEnrichment(ctx, "transcript_lines", d["_id"], enricher, result))
+			return
+		}
+	}
+	t.Fatalf("no line %s/%d without %s", sid, seq, enricher)
+}
+
+func activitiesNameTheFolderOfTheRecord(t *testing.T, s session.Store) {
+	_, remote := s.(recordsStayBehind)
+	recording := linestore.Wrap(s)
+	for seq, l := range []session.TranscriptLine{
+		{Line: map[string]any{"type": "user", "cwd": "/work/claude", "message": map[string]any{"role": "user", "content": "hi"}}},
+		{Agent: session.AgentCodex, Line: map[string]any{"type": "turn_context", "payload": map[string]any{"cwd": "/work/codex", "model": "gpt-a"}}},
+		{Agent: session.AgentCodex, Line: map[string]any{"type": "response_item", "payload": map[string]any{"type": "message", "role": "assistant"}}},
+	} {
+		l.SessionID, l.Seq, l.AccountID, l.Cwd = "s1", seq, "acc", "/work/sent"
+		must(t, recording.UpsertTranscriptLines(ctx, []session.TranscriptLine{l}))
+		enrichLine(t, s, "s1", seq, "activity-kind", session.Doc{"kind": "other"})
+	}
+	bySeq := map[int]session.Doc{}
+	for _, d := range ok(s.Activities(ctx, session.ActivityQuery{AccountID: "acc"})) {
+		bySeq[num(d["seq"])] = d
+	}
+	eq(t, "rows", len(bySeq), 3)
+	eq(t, "fields of a Claude Code line", sortedKeys(bySeq[0]), []string{"created_at", "enrichments", "line", "seq", "session_id"})
+	eq(t, "agent", bySeq[1]["agent"], session.AgentCodex)
+	eq(t, "agent of a line without a folder", bySeq[2]["agent"], session.AgentCodex)
+	if hasKey(bySeq[2], "agent_line") {
+		t.Errorf("a record without a folder gives agent_line %#v", bySeq[2]["agent_line"])
+	}
+	if remote {
+		return
+	}
+	eq(t, "fields of the record", sortedKeys(bySeq[1].Map("agent_line")), []string{"cwd"})
+	eq(t, "the folder of the record", bySeq[1].Map("agent_line")["cwd"], "/work/codex")
+}

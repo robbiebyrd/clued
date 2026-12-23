@@ -1177,6 +1177,12 @@ func (s *Store) Activities(_ context.Context, q session.ActivityQuery) ([]sessio
 		if len(line) > 0 {
 			p["line"] = line
 		}
+		if agent := strOf(d, "agent"); agent != "" {
+			p["agent"] = agent
+			if cwd := strOf(d.Map("agent_line"), "cwd"); cwd != "" {
+				p["agent_line"] = session.Doc{"cwd": cwd}
+			}
+		}
 		p["enrichments"] = session.Doc{"activity-kind": deepCopy(d.Map("enrichments")["activity-kind"])}
 		for _, name := range []string{"tool-result-detail", "system-record"} {
 			if detail, ok := d.Map("enrichments")[name]; ok {

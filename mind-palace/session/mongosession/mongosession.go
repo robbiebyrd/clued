@@ -1386,7 +1386,13 @@ func (s *Store) Activities(ctx context.Context, q session.ActivityQuery) ([]sess
 	if !q.Since.IsZero() {
 		filter = append(filter, bson.E{Key: "created_at", Value: key("$gte", q.Since)})
 	}
-	projection := key("_id", 0, "session_id", 1, "seq", 1, "line.timestamp", 1, "line.cwd", 1, "enrichments.activity-kind", 1, "enrichments.tool-result-detail", 1, "enrichments.system-record", 1, "created_at", 1)
+	// The folder of the record is for a line that names its agent: a Claude
+	// Code line has it in line.cwd.
+	recordCwd := key("$cond", bson.A{
+		key("$and", bson.A{key("$gt", bson.A{"$agent", ""}), key("$gt", bson.A{"$agent_line.cwd", ""})}),
+		key("cwd", "$agent_line.cwd"), "$$REMOVE",
+	})
+	projection := key("_id", 0, "session_id", 1, "seq", 1, "line.timestamp", 1, "line.cwd", 1, "agent", 1, "agent_line", recordCwd, "enrichments.activity-kind", 1, "enrichments.tool-result-detail", 1, "enrichments.system-record", 1, "created_at", 1)
 	return s.find(ctx, transcriptLines, filter, projection, key("created_at", -1, "seq", -1), 0, q.Limit)
 }
 

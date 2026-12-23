@@ -579,7 +579,9 @@ type Store interface {
 	// events matching the query, newest first.
 	LimitSamples(ctx context.Context, q LimitQuery) ([]Doc, error)
 	// Activities projects session_id, seq, line.timestamp, line.cwd (the
-	// shell's directory, when the line has one), enrichments.activity-kind, enrichments.tool-result-detail and
+	// shell's directory, when the line has one), on a line that names an
+	// agent also agent and agent_line.cwd (when its record has one),
+	// enrichments.activity-kind, enrichments.tool-result-detail and
 	// enrichments.system-record (when present) and created_at of the
 	// lines ActivityQuery selects, newest first (created_at, then seq,
 	// descending).

@@ -118,6 +118,7 @@ func run(t *testing.T, open func(*testing.T) session.Store, only []string) {
 		{"otel events go with their sessions and their account", otelEventsDeleted},
 		{"activities select labelled lines by kind, session and time, newest first", activities},
 		{"rejected tool uses select the lines error-flag marked rejected, newest first", rejectedToolUses},
+		{"activities name the folder of the record", activitiesNameTheFolderOfTheRecord},
 		{"full session joins sub-collections and strips redundant fields", fullSessionShape},
 		{"full session of a session with nothing else has empty arrays", fullSessionEmpty},
 		{"full session is not found for a missing or foreign session", fullSessionNotFound},
