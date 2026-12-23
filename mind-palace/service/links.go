@@ -169,7 +169,11 @@ func (s *Service) SetPlanSections(ctx context.Context, identifier, target string
 	}
 	target = model.NormalizeID(target)
 	sections = cleanSections(sections)
-	ctx, d, err := s.resolveToWrite(ctx, identifier, model.Link{ID: target})
+	var read []model.Link
+	if len(sections) > 0 { // else the plan is not looked at
+		read = append(read, model.Link{ID: target})
+	}
+	ctx, d, err := s.resolveToWrite(ctx, identifier, read...)
 	if err != nil {
 		return nil, err
 	}

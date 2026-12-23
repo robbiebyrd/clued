@@ -465,3 +465,29 @@ func TestAnUnrecordedHandEditIsSent(t *testing.T) {
 		t.Errorf("the plan on the server: %+v, %v", d, err)
 	}
 }
+
+// unreadablePlans has plan files that cannot be parsed, as with a merge
+// conflict marker in the front matter.
+type unreadablePlans struct{ store.Store }
+
+func (s unreadablePlans) Get(ctx context.Context, k, id string) (*model.Document, error) {
+	if k == kind.Plan {
+		return nil, errors.New("front matter: yaml: line 2")
+	}
+	return s.Store.Get(ctx, k, id)
+}
+
+// Clearing the sections of a plan link does not look at the plan.
+func TestClearingPlanSectionsNeedsNoReadablePlan(t *testing.T) {
+	_, server, files, _, id, planID := unrecordedEdit(t, kind.Story)
+	files = unreadablePlans{files}
+	st := store.NewMulti(server, files)
+	st.TrackLocal(files, store.NewLocalState(t.TempDir(), map[string]string{kind.Plan: "plans", kind.Story: "stories"}))
+	p, err := NewPalace(config.Default(), st, nil, WithSession(sessionA, ownRepository))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Stories().SetPlanSections(ctx, id, planID, nil); err != nil {
+		t.Error(err)
+	}
+}
