@@ -62,6 +62,11 @@ type Activity struct {
 	// OtherAgent says that the line is of another agent than Claude Code,
 	// which can tell of one call on several lines.
 	OtherAgent bool `json:"-"`
+	// Repeats are the older activities that the entry stands for besides its
+	// own, newest first. They are kept for another agent than Claude Code
+	// only: Codex can write calls on adjacent lines and their results later,
+	// each with the id of its call.
+	Repeats []Activity `json:"-"`
 }
 
 // stoppedExit is the exit code Codex gives a command that had none of its own.
@@ -158,6 +163,9 @@ func (s *Service) Activities(ctx context.Context, args ActivitiesArgs) ([]Activi
 		a.ProjectPath, a.GitOrigin = stringPtr(sessions[a.SessionID], "project_path"), stringPtr(sessions[a.SessionID], "git_origin")
 		if n := len(out); n > 0 && sameActivity(out[n-1], a) {
 			out[n-1].Count++
+			if a.OtherAgent {
+				out[n-1].Repeats = append(out[n-1].Repeats, a)
+			}
 			continue
 		}
 		out = append(out, a)

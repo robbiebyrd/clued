@@ -43,7 +43,7 @@ func errorsIn(t *testing.T, acts ...query.Activity) string {
 	if !ok {
 		return ""
 	}
-	list, _, _ := strings.Cut(rest, "\n"+sectionTimeline)
+	list, _, _ := strings.Cut(rest, "\n## ")
 	return list
 }
 
@@ -167,30 +167,54 @@ func TestResultsAfterTheWholeResponse(t *testing.T) {
 }
 
 // TestLateOutputsOfACodexSession is the same through capture and the
-// enrichers, with the lines Codex writes.
+// enrichers, with the lines Codex writes. Calls on adjacent lines are one
+// entry of the timeline, but each has its own outcome.
 func TestLateOutputsOfACodexSession(t *testing.T) {
 	call := func(id string) string {
-		return `{"type":"response_item","payload":{"type":"function_call","name":"weigh","namespace":"mcp__abacus","arguments":"{}","call_id":"` + id + `"}}`
+		return `{"type":"response_item","payload":{"type":"function_call","name":"weigh","namespace":"mcp__abacus","arguments":"{\"pebble\":\"` + id + `\"}","call_id":"` + id + `"}}`
 	}
 	item := func(id, status, text string) string {
-		return `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","id":"` + id + `","server":"abacus","tool":"weigh","arguments":{},"status":"` + status +
+		return `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","id":"` + id + `","server":"abacus","tool":"weigh","arguments":{"pebble":"` + id + `"},"status":"` + status +
 			`","result":{"content":[{"type":"text","text":"` + text + `"}]}}}}`
 	}
 	output := func(id, text string) string {
 		return `{"type":"response_item","payload":{"type":"function_call_output","call_id":"` + id + `","output":[{"type":"input_text","text":"Wall time: 0.1 seconds\nOutput:"},{"type":"input_text","text":"` + text + `"}]}}`
 	}
-	for name, lines := range map[string][]string{
-		"both failed":               {call("c1"), item("c1", "failed", "first"), call("c2"), item("c2", "failed", "second"), output("c1", "first"), output("c2", "second")},
-		"a success, then a failure": {call("c1"), item("c1", "completed", "7 grams"), call("c2"), item("c2", "failed", "second"), output("c1", "7 grams"), output("c2", "second")},
+	run := func(id string) string {
+		return `{"type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"make\"}","call_id":"` + id + `"}}`
+	}
+	exits := func(id, code string) string {
+		return `{"type":"response_item","payload":{"type":"function_call_output","call_id":"` + id + `","output":"Wall time: 0.1 seconds\nProcess exited with code ` + code + `\nOutput:\nmade"}}`
+	}
+	const message = `{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Weighed."}]}}`
+	const second = "- tool mcp__abacus__weigh : second"
+	allFailed := []string{call("c1"), call("c2"), call("c3"), item("c1", "failed", "first"), item("c2", "failed", "second"), item("c3", "failed", "third"),
+		output("c1", "first"), output("c2", "second"), output("c3", "third"), message}
+	for name, c := range map[string]struct {
+		lines []string
+		want  string
+	}{
+		"both failed":               {[]string{call("c1"), item("c1", "failed", "first"), call("c2"), item("c2", "failed", "second"), output("c1", "first"), output("c2", "second")}, second},
+		"a success, then a failure": {[]string{call("c1"), item("c1", "completed", "7 grams"), call("c2"), item("c2", "failed", "second"), output("c1", "7 grams"), output("c2", "second")}, second},
+		"side by side, the older failed": {[]string{call("c1"), call("c2"), item("c1", "failed", "first"), item("c2", "completed", "7 grams"),
+			output("c1", "first"), output("c2", "7 grams"), message}, ""},
+		"side by side, the older failed last": {[]string{call("c1"), call("c2"), item("c2", "completed", "7 grams"), item("c1", "failed", "first"),
+			output("c1", "first"), output("c2", "7 grams"), message}, ""},
+		"side by side, the newer failed": {[]string{call("c1"), call("c2"), item("c1", "completed", "7 grams"), item("c2", "failed", "second"),
+			output("c1", "7 grams"), output("c2", "second"), message}, second},
+		"side by side, all failed":                  {allFailed, "- tool mcp__abacus__weigh : third"},
+		"side by side, all failed, a later success": {append(slices.Clone(allFailed), call("c4"), item("c4", "completed", "7 grams"), output("c4", "7 grams")), ""},
+		"commands side by side, the older failed":   {[]string{run("c1"), run("c2"), exits("c1", "2"), exits("c2", "0"), message}, ""},
+		"commands side by side, the newer failed":   {[]string{run("c1"), run("c2"), exits("c1", "0"), exits("c2", "2"), message}, "- bash exec_command make: exit 2, 1 lines"},
 	} {
-		svc := &query.Service{Store: seedLines(t, lines), AccountID: account}
+		svc := &query.Service{Store: seedLines(t, c.lines), AccountID: account}
 		acts, err := svc.Activities(ctx, query.ActivitiesArgs{SessionID: "cx"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		slices.Reverse(acts)
-		if got, want := errorsIn(t, acts...), "- tool mcp__abacus__weigh : second"; got != want {
-			t.Errorf("%s: errors = %q, want %q", name, got, want)
+		if got := errorsIn(t, acts...); got != c.want {
+			t.Errorf("%s: errors = %q, want %q", name, got, c.want)
 		}
 	}
 }

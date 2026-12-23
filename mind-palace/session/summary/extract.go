@@ -73,8 +73,12 @@ func materialOf(sessionID string, acts []query.Activity, mask func(string) strin
 				edits[a.Detail] += max(a.Count, 1)
 			}
 		}
-		if a.ToolUseID != "" && a.Kind != "result" {
-			calls[a.ToolUseID] = a
+		if a.Kind != "result" {
+			for _, c := range append([]query.Activity{a}, a.Repeats...) {
+				if c.ToolUseID != "" {
+					calls[c.ToolUseID] = c
+				}
+			}
 		}
 		if a.Kind == "state" {
 			continue
