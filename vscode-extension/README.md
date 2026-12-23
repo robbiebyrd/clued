@@ -1,7 +1,7 @@
 # Clued: Plans and Stories for VSCode
 
 A sidebar for the plans and stories that
-[mind-palace](../README.md#plans-and-stories) keeps in a repository, so you
+[mind-palace](../docs/plans-and-stories.md) keeps in a repository, so you
 can see each document's status without opening its file.
 
 The **Clued** activity-bar container holds three sections, **Plans**,
