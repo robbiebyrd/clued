@@ -3,10 +3,12 @@ id: 0295-ww8
 title: 'Enrichers read the neutral record: timeline, results, system records, errors'
 purpose: The timeline, result details, turn times and error flags work for any agent.
 type: feat
-status: blocked
+status: complete
 priority: "2"
 created: "2026-12-23T14:28:18.754Z"
-updated: "2026-12-23T14:45:18.442Z"
+updated: "2026-12-23T17:13:21.623Z"
+started: "2026-12-23T15:56:09.345Z"
+completed: "2026-12-23T17:13:21.623Z"
 tags:
   - agents
   - transcripts
@@ -19,6 +21,8 @@ links:
   repo:
     remote: https://github.com/robbiebyrd/clued
     local: ~/clued
+  web:
+    'Pull request #133': https://github.com/robbiebyrd/clued/pull/133
   stories:
     - ["0294-a8a", "depends"]
   plans:
@@ -26,9 +30,9 @@ links:
     - ["0041-he5", "included"]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
 ---
 
 # Enrichers read the neutral record: timeline, results, system records, errors
@@ -51,10 +55,18 @@ The four readers; the refusal texts stay only in the Claude Code adapter; the ad
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test -race ./session/enrichers ./session/agents/...`: the four readers on Claude Code and Codex lines
-- [ ] VERIFY: `cd mind-palace && go test ./session/transcriptgolden/ && git diff --exit-code $(git merge-base origin/main HEAD) -- session/transcriptgolden/testdata && test -z "$(git status --porcelain -- session/transcriptgolden/testdata)"`: Claude Code output is unchanged on every reader
-- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
+- [x] VERIFY: `cd mind-palace && go test -race ./session/enrichers ./session/agents/...`: the four readers on Claude Code and Codex lines
+- [x] VERIFY: `cd mind-palace && go test ./session/transcriptgolden/ && git diff --exit-code $(git merge-base origin/main HEAD) -- session/transcriptgolden/testdata && test -z "$(git status --porcelain -- session/transcriptgolden/testdata)"`: Claude Code output is unchanged on every reader
+- [x] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
 
 ## Work Log
 
 ### 2026-12-23T14:28:19.866Z - Blocked (2026-12-23): waits only on the first enricher story, whose helper it uses.
+
+### 2026-12-23T15:42:11.851Z - Started 2026-12-23 on top of the branch of 0294-a8a, which is in PR #131.
+
+### 2026-12-23T16:44:40.250Z - 2026-12-23: built and reviewed twice; every important finding is corrected and confirmed (time per line on huge lines, a Codex prompt behind a picture, line counts of Codex commands). Left before the pull request: PROTOCOL.md 6.1.4 and 6.1.5, and a prompt behind a picture that could not be read.
+
+### 2026-12-23T17:07:53.614Z - 2026-12-23: in PR #133; the last corrections were checked independently and found ready.
+
+### 2026-12-23T17:13:17.795Z - Merged in PR #133 (2026-12-23). The full race suite and the goldens pass on the merged code, the MongoDB suites in CI.

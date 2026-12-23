@@ -86,14 +86,10 @@ func (c *slugCache) putMiss(account, sessionID string, until time.Time) {
 	c.set(slugEntry{key: k, until: until})
 }
 
-// clearMisses removes the negative entries of a session id, of every
-// account.
-func (c *slugCache) clearMisses(sessionID string) {
-	for k, el := range c.byKey {
-		if k.session == sessionID && el.Value.(*slugEntry).slug == "" {
-			c.order.Remove(el)
-			delete(c.byKey, k)
-		}
+// clearMiss removes the negative entry of the account's session.
+func (c *slugCache) clearMiss(account, sessionID string) {
+	if c.slugOf(account, sessionID) == "" {
+		c.remove(account, sessionID)
 	}
 }
 

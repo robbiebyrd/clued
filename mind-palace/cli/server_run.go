@@ -323,7 +323,7 @@ func (a *App) runCluedServer(ctx context.Context, o serverRunOptions) error {
 	if o.Store == "memory" {
 		sessions = newMemorySessionStore()
 	} else {
-		sessions, err = openSessionStore(ctx, sessionCfg)
+		sessions, err = openServerSessionStore(ctx, sessionCfg)
 		if err != nil {
 			_ = opener.Close(ctx)
 			return a.fail(&service.Error{Kind: kindConnect, Message: err.Error()})

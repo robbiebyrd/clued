@@ -317,6 +317,57 @@ func TestHookEventIDsByToolUse(t *testing.T) {
 	mustFail(t, h, accountA, "POST", "/hook-events/by-tool-use", map[string]any{"session_id": "a/b"}, http.StatusBadRequest, KindInvalid)
 }
 
+// insertSpy keeps the hook events the handler passes to the store.
+type insertSpy struct {
+	session.Store
+	events []session.Doc
+}
+
+func (s *insertSpy) InsertHookEvent(ctx context.Context, ev session.Doc) error {
+	s.events = append(s.events, ev)
+	return s.Store.InsertHookEvent(ctx, ev)
+}
+
+// TestHookEventsDropTheCallersID: a string _id spelling another event's
+// ObjectID would make the enrichment loop, which writes by _id, enrich that
+// event, whichever account has it.
+func TestHookEventsDropTheCallersID(t *testing.T) {
+	spy := &insertSpy{Store: memsession.New()}
+	h := Handler(spy, Options{Account: func(*http.Request) (string, bool) { return accountB, true }})
+	mustOK(t, h, accountB, "POST", "/hook-events", []session.Doc{{"_id": "6b2b77f27fc99e5bbcf99a33", "session_id": "s1", "hook_event_name": "Stop"}}, nil)
+	if len(spy.events) != 1 || spy.events[0]["hook_event_name"] != "Stop" {
+		t.Fatalf("stored %v, want the event", spy.events)
+	}
+	if id, ok := spy.events[0]["_id"]; ok {
+		t.Errorf("the caller's _id %v reached the store", id)
+	}
+}
+
+func TestLastModelBefore(t *testing.T) {
+	h, _ := newHandler(t, Options{})
+	assistant := func(sid string, seq int, model string) session.TranscriptLine {
+		return session.TranscriptLine{SessionID: sid, Seq: seq, Line: map[string]any{"type": "assistant", "message": map[string]any{"model": model}}}
+	}
+	mustOK(t, h, accountA, "PUT", "/transcript-lines", []session.TranscriptLine{assistant("s1", 0, "claude-a"), assistant("s1", 1, "claude-b")}, nil)
+	for _, c := range []struct {
+		name, account string
+		body          map[string]any
+		want          string
+	}{
+		{"newest", accountA, map[string]any{"session_id": "s1"}, "claude-b"},
+		{"below a seq", accountA, map[string]any{"session_id": "s1", "seq": 1}, "claude-a"},
+		{"another account's session", accountB, map[string]any{"session_id": "s1"}, ""},
+		{"an account named in the body is ignored", accountB, map[string]any{"account_id": accountA, "accountID": accountA, "session_id": "s1"}, ""},
+	} {
+		model := "unset"
+		mustOK(t, h, c.account, "POST", "/transcript-lines/last-model", c.body, &model)
+		if model != c.want {
+			t.Errorf("%s: model = %q, want %q", c.name, model, c.want)
+		}
+	}
+	mustFail(t, h, accountA, "POST", "/transcript-lines/last-model", map[string]any{"session_id": "a/b"}, http.StatusBadRequest, KindInvalid)
+}
+
 func line(sid string, seq int) session.TranscriptLine {
 	return session.TranscriptLine{SessionID: sid, Seq: seq, Line: map[string]any{"type": "human", "seq": seq}, AccountID: "foreign"}
 }
@@ -768,6 +819,10 @@ func (f failingStore) InsertHookEvent(context.Context, session.Doc) error { retu
 
 func (f failingStore) UpsertSession(context.Context, session.Session) error { return f.err }
 
+func (f failingStore) SetGitInfoIfMissing(context.Context, string, string, string, string) error {
+	return f.err
+}
+
 func TestStoreFailureIs502(t *testing.T) {
 	boom := errors.New("connection reset")
 	h := Handler(failingStore{Store: memsession.New(), err: boom}, Options{Account: headerAccount})
@@ -780,7 +835,6 @@ func TestStoreFailureIs502(t *testing.T) {
 	if status != http.StatusBadGateway || env.Error == nil || !strings.Contains(env.Error.Message, "inserted 0 of 2") {
 		t.Errorf("status %d, error %+v", status, env.Error)
 	}
-	// Ownership check failing on the git route is a store failure too.
 	mustFail(t, h, accountA, "POST", "/sessions/s1/git", map[string]any{"origin": "o"}, http.StatusBadGateway, KindStore)
 }
 

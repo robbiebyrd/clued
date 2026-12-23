@@ -93,13 +93,13 @@ func TestHookModelEnricher(t *testing.T) {
 		doc  session.Doc
 		want ModelResult
 	}{
-		{"sample names it", session.Doc{"session_id": "s1", "hook_event_name": "LimitsSampled", "model": map[string]any{"id": "claude-z"}}, ModelResult{Model: "claude-z", Source: "event"}},
-		{"string model", session.Doc{"session_id": "s1", "model": "claude-y"}, ModelResult{Model: "claude-y", Source: "event"}},
-		{"event between the lines", session.Doc{"session_id": "s1", "hook_event_name": "PreToolUse", "created_at": firstAt}, ModelResult{Model: "claude-a", Source: "carried"}},
-		{"event after both", session.Doc{"session_id": "s1", "hook_event_name": "PreToolUse", "created_at": time.Now()}, ModelResult{Model: "claude-b", Source: "carried"}},
-		{"event before any line falls back to the session's latest", session.Doc{"session_id": "s1", "hook_event_name": "SessionStart", "created_at": firstAt.Add(-time.Hour)}, ModelResult{Model: "claude-b", Source: "session"}},
-		{"no created_at", session.Doc{"session_id": "s1", "hook_event_name": "Stop"}, ModelResult{Model: "claude-b", Source: "session"}},
-		{"unknown session", session.Doc{"session_id": "s9", "hook_event_name": "Stop"}, ModelResult{Source: "unknown"}},
+		{"sample names it", session.Doc{"account_id": "acc", "session_id": "s1", "hook_event_name": "LimitsSampled", "model": map[string]any{"id": "claude-z"}}, ModelResult{Model: "claude-z", Source: "event"}},
+		{"string model", session.Doc{"account_id": "acc", "session_id": "s1", "model": "claude-y"}, ModelResult{Model: "claude-y", Source: "event"}},
+		{"event between the lines", session.Doc{"account_id": "acc", "session_id": "s1", "hook_event_name": "PreToolUse", "created_at": firstAt}, ModelResult{Model: "claude-a", Source: "carried"}},
+		{"event after both", session.Doc{"account_id": "acc", "session_id": "s1", "hook_event_name": "PreToolUse", "created_at": time.Now()}, ModelResult{Model: "claude-b", Source: "carried"}},
+		{"event before any line falls back to the session's latest", session.Doc{"account_id": "acc", "session_id": "s1", "hook_event_name": "SessionStart", "created_at": firstAt.Add(-time.Hour)}, ModelResult{Model: "claude-b", Source: "session"}},
+		{"no created_at", session.Doc{"account_id": "acc", "session_id": "s1", "hook_event_name": "Stop"}, ModelResult{Model: "claude-b", Source: "session"}},
+		{"unknown session", session.Doc{"account_id": "acc", "session_id": "s9", "hook_event_name": "Stop"}, ModelResult{Source: "unknown"}},
 		{"no session", session.Doc{"hook_event_name": "Stop"}, ModelResult{Source: "unknown"}},
 	}
 	for _, c := range cases {
@@ -109,6 +109,59 @@ func TestHookModelEnricher(t *testing.T) {
 		}
 		if got != c.want {
 			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
+		}
+	}
+}
+
+// TestModelEnrichersStayInTheAccount: a line and a hook event take the model
+// of their own account's lines only, and ones stored without an account that
+// of the lines stored without one.
+func TestModelEnrichersStayInTheAccount(t *testing.T) {
+	ctx, st := context.Background(), memsession.New()
+	lines := []session.TranscriptLine{modelLine("s1", 0, "assistant", "claude-acc"), modelLine("s1", 1, "assistant", "claude-none"), modelLine("s1", 2, "assistant", "claude-other")}
+	lines[1].AccountID, lines[2].AccountID = "", "other"
+	if err := st.UpsertTranscriptLines(ctx, lines); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Add(time.Minute)
+	for _, c := range []struct {
+		name  string
+		stamp session.Doc
+		model string
+	}{
+		{"acc", session.Doc{"account_id": "acc"}, "claude-acc"},
+		{"other", session.Doc{"account_id": "other"}, "claude-other"},
+		{"an account without lines", session.Doc{"account_id": "third"}, ""},
+		{"no account", session.Doc{}, "claude-none"},
+		{"an empty account", session.Doc{"account_id": ""}, "claude-none"},
+	} {
+		for _, k := range []struct {
+			kind   string
+			e      session.Enricher
+			fields session.Doc
+			source string
+		}{
+			{"line", Model, session.Doc{"seq": 3, "line": map[string]any{"type": "user"}}, ModelSourceCarried},
+			{"event", HookModel, session.Doc{"hook_event_name": "Stop", "created_at": at}, ModelSourceCarried},
+			{"event before any line", HookModel, session.Doc{"hook_event_name": "Stop", "created_at": at.Add(-time.Hour)}, ModelSourceSession},
+		} {
+			doc := session.Doc{"session_id": "s1"}
+			for _, from := range []session.Doc{c.stamp, k.fields} {
+				for f, v := range from {
+					doc[f] = v
+				}
+			}
+			want := ModelResult{Model: c.model, Source: k.source}
+			if c.model == "" {
+				want.Source = ModelSourceUnknown
+			}
+			got, err := k.e.Enrich(ctx, doc, st)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != want {
+				t.Errorf("%s, %s: got %+v, want %+v", c.name, k.kind, got, want)
+			}
 		}
 	}
 }

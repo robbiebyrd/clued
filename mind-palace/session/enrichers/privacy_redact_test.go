@@ -119,6 +119,46 @@ func TestPrivacyRedactJSONEncodingMatchesJavaScript(t *testing.T) {
 	}
 }
 
+func TestPrivacyRedactMasksInsideJSON(t *testing.T) {
+	secrets := madeUpSecrets()
+	secrets["email"] = "nobody@example.com"
+	for label, secret := range secrets {
+		for _, beside := range besides {
+			for place, input := range inArguments(t, "x"+beside+" "+beside+secret+beside+" y") {
+				masked := inArguments(t, "x"+beside+" "+beside+"[REDACTED:"+label+"]"+beside+" y")[place]
+				want := callLines(t, masked)
+				for agent, doc := range callLines(t, input) {
+					raw, err := lineText(want[agent]["line"], func(text string) string { return text })
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got := privacyRedactOf(t, doc["line"]); got != raw {
+						t.Errorf("%s, %s after %q in %s:\n got %s\nwant %s", agent, label, beside, place, got, raw)
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestPrivacyRedactLeavesCodeAfterALineBreak: the n of an escape is no part
+// of an address, and masking it would leave broken JSON.
+func TestPrivacyRedactLeavesCodeAfterALineBreak(t *testing.T) {
+	const code = "import app\n@app.route('/x')\ndef f(): pass"
+	for agent, doc := range callLines(t, map[string]any{"c": code, code: jsonText(t, code)}) {
+		want, err := lineText(doc["line"], func(text string) string { return text })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := privacyRedactOf(t, doc["line"]); got != want {
+			t.Errorf("%s:\n got %s\nwant %s", agent, got, want)
+		}
+		if got := privacyRedactOf(t, want); got != want {
+			t.Errorf("%s, a line stored as text:\n got %s\nwant %s", agent, got, want)
+		}
+	}
+}
+
 func TestPrivacyRedactMemoryMetadata(t *testing.T) {
 	if PrivacyRedactMemory.Name != "privacy-redact-memory" || PrivacyRedactMemory.Group != "privacy-redact" || PrivacyRedactMemory.Collection != "hook_events" || PrivacyRedactMemory.Enabled {
 		t.Fatalf("metadata = %+v", PrivacyRedactMemory)

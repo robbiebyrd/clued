@@ -6,7 +6,7 @@ type: feat
 status: blocked
 priority: "3"
 created: "2026-12-21T14:50:51.636Z"
-updated: "2026-12-23T14:45:22.504Z"
+updated: "2026-12-23T17:15:09.322Z"
 tags:
   - codex
   - capture
@@ -25,6 +25,7 @@ links:
   stories:
     - ["0220-52i", "depends"]
     - ["0298-imh", "depends"]
+    - ["0301-y5e", "depends"]
   plans:
     - ["0033-tlp", "included", ["5.3"]]
     - ["0041-he5", "included"]

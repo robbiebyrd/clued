@@ -415,23 +415,40 @@ type Lookup interface {
 	// accountID matches only events stored without an account or with an
 	// empty one, never every account's.
 	HookEventIDsByToolUse(ctx context.Context, accountID, sessionID string, toolUseIDs []string) ([]string, error)
-	// LastModelBefore is the model named by the newest line of the session
-	// that names one (its agent_line.model, unless line.payload.thread_id is
-	// another thread's; for a line with neither a record nor an agent,
-	// session.LineModel) whose seq is below seq (any seq when seq is
-	// negative) and whose created_at is not after at (any time when at is
-	// zero); "" when there is none.
-	LastModelBefore(ctx context.Context, sessionID string, seq int, at time.Time) (string, error)
+	// LastModelBefore is the model named by the newest of the account's lines
+	// of the session that names one (its agent_line.model, unless
+	// line.payload.thread_id is another thread's; for a line with neither a
+	// record nor an agent, session.LineModel) whose seq is below seq (any seq
+	// when seq is negative) and whose created_at is not after at (any time
+	// when at is zero); "" when there is none. An empty accountID matches only
+	// lines stored without an account or with an empty one, never every
+	// account's.
+	LastModelBefore(ctx context.Context, accountID, sessionID string, seq int, at time.Time) (string, error)
 }
 
 // Store is the persistence port for sessions and everything captured with them.
+//
+// A write never changes a document stored under another account, or, for a
+// writer with an account, under none. The upserts (UpsertSession,
+// UpsertTranscriptLines, UpsertSubagentLine, UpsertSubagentLines and
+// UpsertBlob) are keyed without the account, so one can meet such a
+// document: the store leaves it as it is. Telling whose document it is and
+// writing are one atomic step. Nor does a store take lines, subagent lines or
+// blobs of a session whose record is another account's, so the keys the owner
+// has not written yet stay free. The store stores the rest of the batch, logs
+// what it left out (LogRefused) and returns nil, since trying again would
+// give the same answer. A store of one person's (the adapters' WithRestamp)
+// instead stamps the document with the writer's account. A line left out
+// keeps all it has: its agent and agent_line are neither set nor removed.
 type Store interface {
 	Lookup
 	// UpsertSession sets the present fields and sets started_at on insert only.
 	UpsertSession(ctx context.Context, s Session) error
 	TouchSession(ctx context.Context, accountID, sessionID string, at time.Time) error
-	// SetGitInfoIfMissing writes the git info only when git_origin is absent.
-	SetGitInfoIfMissing(ctx context.Context, sessionID, origin, branch string) error
+	// SetGitInfoIfMissing writes the git info of the account's session only
+	// when git_origin is absent; a session the account does not have is left
+	// alone (a store of one person's takes it whatever its account).
+	SetGitInfoIfMissing(ctx context.Context, accountID, sessionID, origin, branch string) error
 	// SetModel records the model serving the session: when the stored model
 	// differs, it sets model and model_changed_at (to at) and reports the
 	// previous model ("" when none was stored) with changed true; when it is
@@ -613,7 +630,9 @@ type Store interface {
 	// LimitBuckets sums the account's LimitsSampled events per UTC hour of
 	// created_at (see LimitBucket), sorted by hour; [] when none.
 	LimitBuckets(ctx context.Context, q CountQuery) ([]LimitBucket, error)
-	// FullSession is the session_full join; ErrNotFound when the session does not exist.
+	// FullSession is the session joined with the account's lines, blobs and
+	// hook events of it, never what another account stored under its id;
+	// ErrNotFound when the account has no such session.
 	FullSession(ctx context.Context, accountID, sessionID string) (Doc, error)
 	// Unenriched returns documents (including _id) that have none of
 	// enrichments.<enricher>, enrichments.<enricher>_failed and
