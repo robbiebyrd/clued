@@ -128,6 +128,56 @@ func TestErrorsOfACodexSession(t *testing.T) {
 	}
 }
 
+func TestCallKeepsItsDetail(t *testing.T) {
+	st := memsession.New()
+	seedSessionIn(t, st, account, "cx", "/r", "/r")
+	exit := session.Doc{"tool": "bash", "summary": "exit 0, 0 lines", "exit_code": 0, "stdout": "x"}
+	var lines []verifyLine
+	for _, l := range []verifyLine{
+		withResult(bashCall("cx", "10:00", "exec-1", "go vet ./..."), false, exit),
+		withResult(bashCall("cx", "10:01", "exec-2", "gofmt -l ."), false, exit),
+		// The same command again is one entry, but not with one that failed.
+		withResult(bashCall("cx", "10:02", "exec-3", "gofmt -l ."), false, exit),
+		withResult(bashCall("cx", "10:03", "exec-4", "gofmt -l ."), true, session.Doc{"tool": "bash", "summary": "exit 2", "exit_code": 2}),
+		toolResult("cx", "10:04", "call-5", false, session.Doc{"tool": "bash", "summary": "exit 0, 9 lines"}),
+	} {
+		lines = append(lines, codexIn(l, "/r"))
+	}
+	seedVerify(t, st, account, lines)
+	svc := &query.Service{Store: st, AccountID: account}
+	acts, err := svc.Activities(ctx, query.ActivitiesArgs{SessionID: "cx"})
+	must(t, err)
+	var got []string
+	for _, a := range acts {
+		got = append(got, fmt.Sprintf("%s x%d (%v)", a.Detail, a.Count, a.Result["summary"]))
+		if a.Result["stdout"] != nil {
+			t.Errorf("the entry %q holds the output", a.Detail)
+		}
+	}
+	want := []string{"exit 0, 9 lines x1 (exit 0, 9 lines)", "gofmt -l . x1 (exit 2)", "gofmt -l . x2 (exit 0, 0 lines)", "go vet ./... x1 (exit 0, 0 lines)"}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("timeline:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// TestActivityNamesTheAuthor: only its author says which subagent a message
+// is from.
+func TestActivityNamesTheAuthor(t *testing.T) {
+	st := seedLinesOf(t, "cx", session.AgentCodex, rollout(t, "d-subagent/*-01a29e9a-2fda-*.jsonl")...)
+	svc := &query.Service{Store: st, AccountID: account}
+	acts, err := svc.Activities(ctx, query.ActivitiesArgs{SessionID: "cx"})
+	must(t, err)
+	var authors []string
+	for _, a := range acts {
+		if a.Author != "" {
+			authors = append(authors, a.Author+": "+a.Detail)
+		}
+	}
+	if len(authors) != 1 || !strings.HasPrefix(authors[0], "/root/count_lines: ") || !strings.HasSuffix(authors[0], "3 lines.") {
+		t.Errorf("authors = %q, want the answer of /root/count_lines", authors)
+	}
+}
+
 func TestNewestRequestOfACodexThread(t *testing.T) {
 	usage := func(thread, model string, minute, input int) string {
 		return fmt.Sprintf(`{"type":"token_usage_record","timestamp":"2026-12-19T14:%02d:00Z","payload":{"thread_id":%q,"response_id":"r%d","model":%q,`+

@@ -31,8 +31,8 @@ const ActivityState = "state"
 
 // Activity is one entry of the timeline: a transcript line's activity-kind
 // enrichment, or a session state change, with where it happened. Count is
-// how many consecutive lines of the same tool activity (same kind, label
-// and detail in one session) the entry stands for; Seq is the newest of
+// how many consecutive lines of the same tool activity (same kind, label,
+// detail and is_error in one session) the entry stands for; Seq is the newest of
 // them (-1 for a state change, which is no line).
 type Activity struct {
 	SessionID string   `json:"session_id"`
@@ -44,11 +44,15 @@ type Activity struct {
 	ToolUseID string   `json:"tool_use_id,omitempty"`
 	IsError   bool     `json:"is_error,omitempty"`
 	Blocks    []string `json:"blocks,omitempty"`
-	// Result is the tool-result-detail enrichment of a result line (the
-	// tool its shape revealed, the file, span and line counts of an edit,
-	// the exit code and interruption of a command, the range of a read,
-	// the sub-agent's description) without its diff, output and result
-	// texts; the entry's Detail is then that enrichment's summary.
+	// Author names the agent that wrote a message between agents, such as
+	// the answer of a subagent.
+	Author string `json:"author,omitempty"`
+	// Result is the tool-result-detail enrichment of a line with a result
+	// (the tool its shape revealed, the file, span and line counts of an
+	// edit, the exit code and interruption of a command, the range of a
+	// read, the sub-agent's description) without its diff, output and result
+	// texts; the Detail of a result is then that enrichment's summary. A call
+	// that holds its result keeps its own Detail.
 	Result      session.Doc `json:"result,omitempty"`
 	Count       int         `json:"count"`
 	Timestamp   string      `json:"timestamp,omitempty"`
@@ -163,12 +167,13 @@ func activityOf(l session.Doc) Activity {
 	detail, _ := e.String("detail")
 	toolName, _ := e.String("tool_name")
 	toolUseID, _ := e.String("tool_use_id")
+	author, _ := e.String("author")
 	isErr, _ := e["is_error"].(bool)
 	ts, _ := l.Line().String("timestamp")
 	createdAt, _ := l["created_at"].(time.Time)
 	a := Activity{
 		SessionID: id, Seq: toInt(l["seq"]), Kind: kind, Label: label, Detail: detail,
-		ToolName: toolName, ToolUseID: toolUseID, IsError: isErr, Blocks: stringList(e["blocks"]),
+		ToolName: toolName, ToolUseID: toolUseID, IsError: isErr, Blocks: stringList(e["blocks"]), Author: author,
 		Count: 1, Timestamp: ts, CreatedAt: createdAt,
 	}
 	if result := l.Map("enrichments").Map("tool-result-detail"); result != nil {
@@ -178,7 +183,7 @@ func activityOf(l session.Doc) Activity {
 				a.Result[k] = v
 			}
 		}
-		if summary, _ := result.String("summary"); summary != "" {
+		if summary, _ := result.String("summary"); summary != "" && toolName == "" {
 			a.Detail = summary
 		}
 	}
@@ -190,9 +195,10 @@ func activityOf(l session.Doc) Activity {
 var resultTexts = map[string]bool{"diff": true, "stdout": true, "stderr": true, "result": true, "text": true, "hunks": true}
 
 // sameActivity reports whether b repeats a: the same tool activity in the
-// same session.
+// same session. Of calls that hold their results, one that failed is no
+// repeat of one that did not.
 func sameActivity(a, b Activity) bool {
-	return collapsibleKinds[a.Kind] && a.SessionID == b.SessionID && a.Kind == b.Kind && a.Label == b.Label && a.Detail == b.Detail && len(a.Blocks) == 0 && len(b.Blocks) == 0
+	return collapsibleKinds[a.Kind] && a.SessionID == b.SessionID && a.Kind == b.Kind && a.Label == b.Label && a.Detail == b.Detail && a.IsError == b.IsError && len(a.Blocks) == 0 && len(b.Blocks) == 0
 }
 
 // stringList reads a stored list of strings whatever its decoded type.
