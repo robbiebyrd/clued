@@ -52,6 +52,11 @@ type Result struct {
 	Format   string   `json:"format"`
 	Sessions []string `json:"sessions"`
 	Redacted bool     `json:"redacted"`
+	// LinesWithoutOriginal counts the lines of another agent than Claude
+	// Code that the file holds as decoded, not as they were written, because
+	// their original text is missing or not theirs. md and html hold no line
+	// as it was written, so they count none.
+	LinesWithoutOriginal int `json:"lines_without_original,omitempty"`
 }
 
 // ErrNoSessions is returned when the options select nothing.
@@ -115,7 +120,16 @@ func Run(ctx context.Context, store session.Store, accountID string, o Options) 
 		return Result{}, err
 	}
 	abs, _ := filepath.Abs(out)
-	return Result{Path: abs, Format: o.Format, Sessions: ids, Redacted: !o.Raw}, nil
+	res := Result{Path: abs, Format: o.Format, Sessions: ids, Redacted: !o.Raw}
+	for _, b := range bundles {
+		if o.Format == JSONL || o.Format == Zip {
+			res.LinesWithoutOriginal += withoutOriginal(b.TranscriptLines)
+		}
+		if o.Format == Zip {
+			res.LinesWithoutOriginal += withoutOriginal(b.SubagentLines)
+		}
+	}
+	return res, nil
 }
 
 func selectSessions(ctx context.Context, store session.Store, accountID string, o Options) ([]string, error) {

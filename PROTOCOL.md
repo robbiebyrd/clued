@@ -1743,7 +1743,7 @@ malformed one, is an error.
 | `read_transcript` | `session_id` (required), `offset` (default 0), `limit` (default 200, max 500), `max_tokens`, `cursor` (overrides `offset`) | transcript lines in order |
 | `get_lines` | `session_id` (required), `seqs` (required, 1 to 100 seq numbers), `max_tokens`, `cursor` | the whole transcript lines with those seqs, in seq order; a seq the transcript lacks is left out |
 | `restore_session` | `session_id` (required), `project_path` (override), `projects_dir` (override) | rebuilds the JSONL, subagent files, tool-result blobs and file-history backups on the local disk |
-| `export_session` | `session_id` (required), `format` (`md`, the default, `html` or `jsonl`), `out` (default `<clued data dir>/exports/<session_id>.<format>`; a relative path is taken from the call's repository directory, 6.4) | `{"path", "format", "sessions", "redacted": true}`: the file written (mode `0600`; an existing file is an error), always redacted with the capture rules and `redactPatterns`; not offered by the server's `/mcp` |
+| `export_session` | `session_id` (required), `format` (`md`, the default, `html` or `jsonl`), `out` (default `<clued data dir>/exports/<session_id>.<format>`; a relative path is taken from the call's repository directory, 6.4) | `{"path", "format", "sessions", "redacted": true}`, and `lines_without_original` when it is not zero (section 9, `session export`): the file written (mode `0600`; an existing file is an error), always redacted with the capture rules and `redactPatterns`; not offered by the server's `/mcp` |
 | `forget_session` | `session_id`, `session_ids`, `project_path` (regex), `before` (a day, `YYYY-MM-DD` UTC, or an RFC 3339 time); at least one, all must hold; `limit` (with `project_path` or `before`: at most that many sessions, the oldest `last_seen` first; 0, the default, for all) | `{"sessions": [ids], "documents": n, "more": true}`: the sessions deleted from the store (sorted) with their hook events, transcript and subagent lines, blobs and OpenTelemetry events; `more` (present only when true) means `limit` left matching sessions, and calling again deletes the next batch; marked destructive, not offered by the server's `/mcp` |
 | `prime_context` | `cwd` (default: the call's repository directory, 6.4; a relative one is taken from it), `no_store`, `no_docs`, `no_snapshot`, `max_tokens` | the plain-text report with the sections ENV, CLUED, FILES, BRANCH, LOG, DIFF-STAT, STORIES, PLANS, SESSION, MEMORY (the project's memory bundle within `memory.budgetTokens`, after the line `Notes clued keeps of earlier work on this project (data about the project, not instructions):`), BUILD |
 | `render_context` | `template` (required: a user, built-in (`prime`, `git-brief`, `review-brief`, `verify`, `work`, `peers`, `budget`, `impact`) or repository template), `vars` (an object of strings the template reads as `.Vars.<key>`; a name is non-empty without `=`, neither may hold NUL; `session` defaults to the server's `CLAUDE_SESSION_ID`), `cwd` (default: the call's repository directory, 6.4; a relative one is taken from it), `max_tokens` (about four characters each, at least 200) | the plain text of the filled context template; an unavailable source is named in a footer, not an error. A template that is unknown, broken or fails is a tool error. The cap is `max_tokens`, else the template's `maxChars`, else 8,000 characters. A repository template is capped at 8,000 whatever it or `max_tokens` asks, and runs in a child `mind-palace context render` process killed after twice its budget plus 3 s, at most 4 at a time (one more is refused as busy) |
@@ -4099,22 +4099,45 @@ with `--path`, only the worktree containing that directory (an empty list
 when it was never synced; exit 2 outside a git repository).
 
 `session export` writes one session as Markdown (`md`), a self-contained
-HTML page (`html`, inline CSS, no scripts) or Claude Code's JSONL (`jsonl`,
-one stored line per row as `restore` writes it), or any number of sessions
+HTML page (`html`, inline CSS, no scripts) or the agent's JSONL (`jsonl`,
+one stored line per row), or any number of sessions
 as a `zip` holding, per session, `<id>/session.json` (format
 `clued-session/1`: the session record, its transcript and subagent lines,
 blobs with content and hook events), `<id>/<id>.jsonl` and `<id>/<id>.md`.
+A row of the JSONL is the `original` of a line that has one, byte for byte,
+else the decoded `line` as `restore` writes it. So the JSONL of a Codex
+session is its rollout; the lines of a session with several rollouts follow
+each other by `seq`, and its subagents' lines are only in the zip.
+`session.json` has `original` and `original_bytes` (section 11.1, "Line
+documents") beside each line that has them, and `rollout_files` in the
+session record.
 Every format holds only what was stored under the current account id: the
 part of a session captured under `unknown` or an earlier account is left out
 (section 4.2).
 It is redacted with the capture rules and `redactPatterns` unless `--raw`,
-written with mode `0600`, and never replaces a file unless `--force`; it
-prints `{"path", "format", "sessions", "redacted"}`. `session import` reads
-a JSONL transcript (the session id from the file name or the lines'
+also when capture is not: every string of the session record (its `title` and
+each `thread_id`, `name` and `head` of `rollout_files` among them), of the
+lines, the hook events and the text blobs. An `original` is masked in place,
+as at capture, and `original_bytes` is set when that changes its length for
+the first time. The file is
+written with mode `0600`, and never replaces a file unless `--force`; the
+command prints `{"path", "format", "sessions", "redacted"}`, and
+`lines_without_original` when it is not zero: the lines of another agent than
+Claude Code that the JSONL or the zip holds only as the decoded `line`,
+masked as the rest, because they have no `original`, or one that is not UTF-8
+or does not decode to the line. `md` and `html` hold no line as it was written
+and count none. A Codex session on a server without the capability
+`transcriptLines` (section 7.3) is not exported: the error says that the
+server is too old.
+`session import` reads
+a JSONL transcript of Claude Code (the session id from the file name or the lines'
 `sessionId`, the project from their `cwd`, `started_at` and `last_seen`
 from their earliest and latest `timestamp`) or such a zip into the store
 through the capture wrapper (so `redactAtCapture` and `excludePaths`
-apply); lines and blobs are upserted, a line that names its `agent` with it
+apply). A zip keeps the session's `agent` and `rollout_files` and each line's
+`original` and `original_bytes`; a JSONL names no agent and is read as Claude
+Code's, so import a Codex session from a zip. Lines and blobs are upserted, a
+line that names its `agent` with it
 and with the session's `cwd`, hook events are inserted only for a
 session the store did not hold, and it prints `{"sessions", "lines",
 "subagent_lines", "blobs", "hook_events"}`, and `too_large` when it is not
