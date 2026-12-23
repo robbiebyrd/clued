@@ -1000,13 +1000,16 @@ func TestOriginalsRoute(t *testing.T) {
 	codex := func(seq int, text string) session.TranscriptLine {
 		l := line("s1", seq)
 		l.Agent, l.Cwd, l.Original = "codex", "/work/shop", text
+		if err := json.Unmarshal([]byte(text), &l.Line); err != nil {
+			t.Fatal(err)
+		}
 		return l
 	}
 	masked := codex(1, `{ "b":1, "a":"<é>" }`)
 	masked.OriginalBytes = 99
 	mustOK(t, h, accountA, "PUT", "/transcript-lines", []session.TranscriptLine{codex(0, `{"seq":0}`), masked, line("s1", 2)}, nil)
 	sub := subBatch(1)
-	sub[0].Original = `{"sub":0}`
+	sub[0].Line, sub[0].Original = map[string]any{"sub": 0}, `{"sub":0}`
 	mustOK(t, h, accountA, "PUT", "/subagent-lines", sub, nil)
 
 	read := func(account string, body any) (out []session.OriginalLine) {
@@ -1039,8 +1042,8 @@ func TestOriginalsRoute(t *testing.T) {
 	}
 
 	// An answer ends at 4 MiB, but has a line.
-	for seq, size := range []int{5 << 20, 3 << 20, 1 << 20, 1} {
-		l := codex(seq, strings.Repeat("x", size))
+	for seq, size := range []int{5 << 20, 3 << 20, 1 << 20, 2} {
+		l := codex(seq, `"`+strings.Repeat("x", size-2)+`"`)
 		l.SessionID = "big"
 		mustOK(t, h, accountA, "PUT", "/transcript-lines", []session.TranscriptLine{l}, nil)
 	}

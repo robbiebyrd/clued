@@ -20,6 +20,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/value"
 )
 
 const (
@@ -1664,23 +1665,37 @@ func (s *Store) TranscriptLines(ctx context.Context, q session.LineQuery) ([]ses
 }
 
 // OriginalLines reads line by line, so that it can stop at the size of an
-// answer instead of fetching a whole page of long lines.
+// answer instead of fetching a whole page of long lines. It reads the line
+// beside the text, to leave out one that is not the line's (value.OwnOriginal).
 func (s *Store) OriginalLines(ctx context.Context, q session.OriginalQuery) ([]session.OriginalLine, error) {
 	col, filter := transcriptLines, key("account_id", accountOrNone(q.AccountID), "session_id", q.SessionID, "seq", key("$gte", q.FromSeq))
 	if q.SubagentID != "" {
 		col, filter = subagentLines, append(filter, bson.E{Key: "subagent_id", Value: q.SubagentID})
 	}
 	cur, err := s.coll(col).Find(ctx, filter, options.Find().SetSort(key("seq", 1)).SetLimit(int64(q.Lines())).
-		SetProjection(key("_id", 0, "seq", 1, "original", 1, "original_bytes", 1)))
+		SetProjection(key("_id", 0, "seq", 1, "line", 1, "original", 1, "original_bytes", 1)))
 	if err != nil {
 		return nil, err
 	}
 	defer cur.Close(ctx)
 	out, size := []session.OriginalLine{}, 0
 	for cur.Next(ctx) {
-		var l session.OriginalLine
-		if err := cur.Decode(&l); err != nil {
+		var d struct {
+			session.OriginalLine `bson:",inline"`
+			Line                 bson.RawValue `bson:"line"`
+		}
+		if err := cur.Decode(&d); err != nil {
 			return nil, err
+		}
+		l := d.OriginalLine
+		if l.Original != "" { // the line is decoded only to compare it
+			var line any
+			if !d.Line.IsZero() {
+				if err := d.Line.Unmarshal(&line); err != nil {
+					return nil, err
+				}
+			}
+			l = value.OwnOriginal(l, normalize(line))
 		}
 		if size += len(l.Original); len(out) > 0 && size > session.MaxOriginalBytes {
 			break

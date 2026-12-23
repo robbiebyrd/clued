@@ -80,6 +80,7 @@ func run(t *testing.T, open func(*testing.T) session.Store, only []string) {
 		{"a secret of a line is neither in the line nor in its record", lineRecordHasNoSecret},
 		{"originals are read in order", originalsInOrder},
 		{"an answer of originals is limited", originalsAreLimited},
+		{"an original that is not the text of its line reads as empty", staleOriginalReadsAsEmpty},
 		{"originals are hidden", originalsAreHidden},
 		{"a line rewritten without its original loses it", originalGoesWithItsLine},
 		{"masking twice keeps the first length", maskingTwiceKeepsTheFirstLength},

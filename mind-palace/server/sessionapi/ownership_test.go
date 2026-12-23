@@ -41,12 +41,13 @@ func TestWritesNeverChangeAnotherAccountsDocuments(t *testing.T) {
 			return session.Blob{SessionID: sid, BlobType: "tool-result", Name: "n", Content: by, Encoding: "utf8"}
 		}
 		codex := map[string]any{"type": "turn_context", "payload": map[string]any{"cwd": "/a", "model": "gpt-a"}}
+		const codexText = `{ "type":"turn_context", "payload":{ "model":"gpt-a", "cwd":"/a" } }`
 		putSession(t, h, accountA, session.Session{SessionID: "s1", Cwd: "/a", GitOrigin: "git@github.com:a/a.git", LastSeen: t0})
 		mustOK(t, h, accountA, "POST", "/sessions/s1/meta", map[string]any{"fields": map[string]any{"title": "a title"}}, nil)
 		mustOK(t, h, accountA, "PUT", "/transcript-lines", []session.TranscriptLine{line("s1", 0, "a"),
-			{SessionID: "s1", Seq: 1, Line: codex, Agent: session.AgentCodex, Cwd: "/a", Original: `{"by":"a"}`, OriginalBytes: 40}}, nil)
+			{SessionID: "s1", Seq: 1, Line: codex, Agent: session.AgentCodex, Cwd: "/a", Original: codexText, OriginalBytes: 40}}, nil)
 		mustOK(t, h, accountA, "PUT", "/subagent-lines", []session.SubagentLine{sub("s1", 0, "a"),
-			{SessionID: "s1", SubagentID: "ag", Seq: 1, Line: codex, Agent: session.AgentCodex, Cwd: "/a", Original: `{"by":"a"}`}}, nil)
+			{SessionID: "s1", SubagentID: "ag", Seq: 1, Line: codex, Agent: session.AgentCodex, Cwd: "/a", Original: codexText}}, nil)
 		mustOK(t, h, accountA, "PUT", "/blobs", blob("s1", "a"), nil)
 		snapshot := func() string {
 			_, env := call(t, h, accountA, "GET", "/sessions/s1/full", nil)
@@ -58,7 +59,7 @@ func TestWritesNeverChangeAnotherAccountsDocuments(t *testing.T) {
 			return string(env.Result) + string(blobs.Result) + string(model.Result) + string(texts.Result) + string(subTexts.Result)
 		}
 		before := snapshot()
-		if strings.Count(before, `\"by\":\"a\"`) != 2 {
+		if strings.Count(before, `\"model\":\"gpt-a\"`) != 2 {
 			t.Fatalf("the owner does not read the two original texts: %s", before)
 		}
 

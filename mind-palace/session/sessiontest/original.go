@@ -16,15 +16,16 @@ func originalsInOrder(t *testing.T, s session.Store) {
 	write := func(account, sid, subagent string, seqs ...int) {
 		t.Helper()
 		for _, seq := range seqs {
-			text := fmt.Sprintf(`{"of":"%s/%s/%s/%d"}`, account, sid, subagent, seq)
+			of := fmt.Sprintf("%s/%s/%s/%d", account, sid, subagent, seq)
+			line, text := map[string]any{"of": of}, `{"of":"`+of+`"}`
 			if seq == 2 {
 				text = "" // a line without an original
 			}
 			if subagent == "" {
-				must(t, s.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: sid, Seq: seq, AccountID: account, Line: map[string]any{}, Original: text, OriginalBytes: seq}}))
+				must(t, s.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: sid, Seq: seq, AccountID: account, Line: line, Original: text, OriginalBytes: seq}}))
 				continue
 			}
-			must(t, s.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: sid, SubagentID: subagent, Seq: seq, AccountID: account, Line: map[string]any{}, Original: text, OriginalBytes: seq}))
+			must(t, s.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: sid, SubagentID: subagent, Seq: seq, AccountID: account, Line: line, Original: text, OriginalBytes: seq}))
 		}
 	}
 	write("acc", "s1", "", 3, 0, 2, 1)
@@ -77,9 +78,8 @@ func originalsAreLimited(t *testing.T, s session.Store) {
 		return out
 	}
 	const mib = 1 << 20
-	for seq, size := range []int{5 * mib, 2 * mib, 2 * mib, 1} {
-		l := codexLine("big", seq)
-		l.Original = strings.Repeat("x", size)
+	for seq, size := range []int{5 * mib, 2 * mib, 2 * mib, 2} {
+		l := withText(t, codexLine("big", seq), `"`+strings.Repeat("x", size-2)+`"`)
 		for _, w := range lineWrites(s)[:2] {
 			must(t, w.write(l))
 		}
@@ -97,6 +97,39 @@ func originalsAreLimited(t *testing.T, s session.Store) {
 	must(t, s.UpsertTranscriptLines(ctx, lines))
 	for _, limit := range []int{0, -1, session.MaxOriginalLines + 1} {
 		eq(t, fmt.Sprintf("lines with limit %d", limit), len(seqs("many", "", 0, limit)), session.MaxOriginalLines)
+	}
+}
+
+// withText is l as the line whose exact text is text.
+func withText(t *testing.T, l session.TranscriptLine, text string) session.TranscriptLine {
+	t.Helper()
+	l.Line, l.Original = nil, text
+	must(t, json.Unmarshal([]byte(text), &l.Line))
+	return l
+}
+
+// staleOriginalReadsAsEmpty: a server from before the original text writes a
+// line again and leaves the text of the earlier line beside it. That text may
+// hold what the line masks now, so it is not given back as the line's.
+func staleOriginalReadsAsEmpty(t *testing.T, s session.Store) {
+	const text = `{ "z":[1,2.50,-0.0,1e21,true,null,[],{}], "a":{ "n":12345678901234567890, "s":"\u00e9\n<b>" } }`
+	for _, w := range lineWrites(s) {
+		sid := "s-" + w.name
+		own := withText(t, codexLine(sid, 0), text)
+		must(t, w.write(own))
+		stale := func(seq int, line any, original string) {
+			l := codexLine(sid, seq)
+			l.Line, l.Original = line, original
+			must(t, w.write(l))
+		}
+		stale(1, map[string]any{"a": "[MASKED]"}, `{"a":"secret"}`)
+		stale(2, map[string]any{"a": "x"}, `{"a":"x","b":null}`)
+		stale(3, map[string]any{"raw": "no JSON"}, "no JSON")
+		// Its size does not end the answer either.
+		stale(4, map[string]any{}, `"`+strings.Repeat("x", session.MaxOriginalBytes)+`"`)
+		must(t, w.write(withText(t, codexLine(sid, 5), codexText)))
+		eq(t, w.name, originalsOf(s, "acc", w.name, sid), []session.OriginalLine{
+			{Original: text, OriginalBytes: 40}, {Seq: 1}, {Seq: 2}, {Seq: 3}, {Seq: 4}, {Seq: 5, Original: codexText, OriginalBytes: 40}})
 	}
 }
 

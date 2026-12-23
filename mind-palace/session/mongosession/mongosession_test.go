@@ -714,12 +714,13 @@ func TestOriginalsOfAnEmptyAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = s.Close(ctx) }()
-	line := bson.D{{Key: "type", Value: "compacted"}}
+	line := func(of string) bson.D { return bson.D{{Key: "of", Value: of}} }
+	text := func(of string) string { return `{ "of":"` + of + `" }` }
 	for _, collection := range []string{"transcript_lines", "subagent_lines"} {
 		docs := []any{
-			bson.D{{Key: "session_id", Value: "s1"}, {Key: "subagent_id", Value: "a"}, {Key: "seq", Value: 0}, {Key: "line", Value: line}, {Key: "original", Value: "none"}},
-			bson.D{{Key: "session_id", Value: "s1"}, {Key: "subagent_id", Value: "a"}, {Key: "seq", Value: 1}, {Key: "line", Value: line}, {Key: "original", Value: "empty"}, {Key: "account_id", Value: ""}},
-			bson.D{{Key: "session_id", Value: "s1"}, {Key: "subagent_id", Value: "a"}, {Key: "seq", Value: 2}, {Key: "line", Value: line}, {Key: "original", Value: "acc"}, {Key: "account_id", Value: "acc"}},
+			bson.D{{Key: "session_id", Value: "s1"}, {Key: "subagent_id", Value: "a"}, {Key: "seq", Value: 0}, {Key: "line", Value: line("none")}, {Key: "original", Value: text("none")}},
+			bson.D{{Key: "session_id", Value: "s1"}, {Key: "subagent_id", Value: "a"}, {Key: "seq", Value: 1}, {Key: "line", Value: line("empty")}, {Key: "original", Value: text("empty")}, {Key: "account_id", Value: ""}},
+			bson.D{{Key: "session_id", Value: "s1"}, {Key: "subagent_id", Value: "a"}, {Key: "seq", Value: 2}, {Key: "line", Value: line("acc")}, {Key: "original", Value: text("acc")}, {Key: "account_id", Value: "acc"}},
 		}
 		if _, err := client.Database(dbName).Collection(collection).InsertMany(ctx, docs); err != nil {
 			t.Fatal(err)
@@ -727,8 +728,8 @@ func TestOriginalsOfAnEmptyAccount(t *testing.T) {
 	}
 	for _, subagent := range []string{"", "a"} {
 		for account, want := range map[string][]session.OriginalLine{
-			"":      {{Original: "none"}, {Seq: 1, Original: "empty"}},
-			"acc":   {{Seq: 2, Original: "acc"}},
+			"":      {{Original: text("none")}, {Seq: 1, Original: text("empty")}},
+			"acc":   {{Seq: 2, Original: text("acc")}},
 			"other": {},
 		} {
 			got, err := s.OriginalLines(ctx, session.OriginalQuery{AccountID: account, SessionID: "s1", SubagentID: subagent})
@@ -740,9 +741,10 @@ func TestOriginalsOfAnEmptyAccount(t *testing.T) {
 }
 
 // A server from before the original text writes a line again without touching
-// it, so after a rollback the text of the earlier line is still there. The
-// same line sent again through this version replaces or removes it, as
-// PROTOCOL.md says (section 11.1, "Line documents").
+// it, so after a rollback the text of the earlier line is still there. It is
+// not read as the line's, and the same line sent again through this version
+// replaces or removes it, as PROTOCOL.md says (section 11.1, "Line
+// documents").
 func TestALineSentAgainAfterARollback(t *testing.T) {
 	ctx := context.Background()
 	uri, dbName, client := testDB(t)
@@ -776,8 +778,12 @@ func TestALineSentAgainAfterARollback(t *testing.T) {
 			if res.ModifiedCount != 1 {
 				t.Fatalf("%s: the older version changed %d lines, want 1", collection, res.ModifiedCount)
 			}
-			must(write(masked, again.Original, again.OriginalBytes))
 			got, err := s.OriginalLines(ctx, q)
+			if want := []session.OriginalLine{{}}; err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("%s: the original after the rollback = %+v, %v; want %+v", collection, got, err, want)
+			}
+			must(write(masked, again.Original, again.OriginalBytes))
+			got, err = s.OriginalLines(ctx, q)
 			if want := []session.OriginalLine{again}; err != nil || !reflect.DeepEqual(got, want) {
 				t.Errorf("%s: the original of the line sent again = %+v, %v; want %+v", collection, got, err, want)
 			}

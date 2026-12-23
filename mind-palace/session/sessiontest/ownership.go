@@ -47,6 +47,9 @@ func lineFrom(sid string, seq int, acc, by string) session.TranscriptLine {
 	return session.TranscriptLine{SessionID: sid, Seq: seq, AccountID: acc, Line: map[string]any{"type": "user", "by": by}}
 }
 
+// byText is the text of lineFrom(…, by).
+func byText(by string) string { return `{ "type":"user", "by":"` + by + `" }` }
+
 func subLineFrom(sid string, seq int, acc, by string) session.SubagentLine {
 	return session.SubagentLine{SessionID: sid, SubagentID: "ag", Seq: seq, AccountID: acc, Line: map[string]any{"type": "user", "by": by}}
 }
@@ -249,7 +252,8 @@ func firstWriteRace(t *testing.T, s session.Store) {
 			var subs []session.SubagentLine
 			for seq := range seqs {
 				l, sub := lineFrom(sid, seq, acc, acc), subLineFrom(sid, seq, acc, acc)
-				l.Original, sub.Original = acc, acc
+				l.Original = byText(acc)
+				sub.Original = l.Original
 				lines, subs = append(lines, l), append(subs, sub)
 			}
 			fns = append(fns,
@@ -268,7 +272,7 @@ func firstWriteRace(t *testing.T, s session.Store) {
 		for _, acc := range accounts {
 			for _, subagent := range []string{"", "ag"} {
 				for _, l := range ok(s.OriginalLines(ctx, session.OriginalQuery{AccountID: acc, SessionID: sid, SubagentID: subagent})) {
-					eq(t, "the writer of the original", l.Original, acc)
+					eq(t, "the writer of the original", l.Original, byText(acc))
 				}
 			}
 			if d, err := s.GetSession(ctx, acc, sid); err == nil {
@@ -492,6 +496,9 @@ func originalOwner(t *testing.T, s session.Store) {
 					sid := fmt.Sprintf("%s of %q, %s, session recorded: %v", w.name, owner, c.name, recorded)
 					line := func(account, text string) session.TranscriptLine {
 						l := codexLine(sid, 0)
+						if text != "" {
+							l = withText(t, l, text)
+						}
 						l.AccountID, l.Original, l.OriginalBytes = account, text, 2*len(text)
 						return l
 					}
@@ -520,14 +527,15 @@ func originalOwner(t *testing.T, s session.Store) {
 func originalUnwritten(t *testing.T, s session.Store) {
 	const theirs, own = "theirs", "own"
 	must(t, s.UpsertSession(ctx, session.Session{SessionID: theirs, AccountID: "acc", LastSeen: t0}))
-	batch := func(account, text string, sids ...string) {
+	batch := func(account string, sids ...string) {
 		t.Helper()
 		var lines []session.TranscriptLine
 		var subs []session.SubagentLine
 		for seq := range 2 {
 			for _, sid := range sids {
 				l, sub := lineFrom(sid, seq, account, account), subLineFrom(sid, seq, account, account)
-				l.Original, sub.Original = text, text
+				l.Original = byText(account)
+				sub.Original = l.Original
 				lines, subs = append(lines, l), append(subs, sub)
 			}
 		}
@@ -541,12 +549,12 @@ func originalUnwritten(t *testing.T, s session.Store) {
 			eq(t, what+", subagent "+subagent, got, append([]session.OriginalLine{}, want...))
 		}
 	}
-	batch("other", "b", theirs, own)
+	batch("other", theirs, own)
 	check("the other account of the owner's session", "other", theirs)
 	check("the owner before a write", "acc", theirs)
-	check("the batch's other lines", "other", own, session.OriginalLine{Original: "b"}, session.OriginalLine{Seq: 1, Original: "b"})
-	batch("acc", "a", theirs)
-	check("the owner after its write", "acc", theirs, session.OriginalLine{Original: "a"}, session.OriginalLine{Seq: 1, Original: "a"})
+	check("the batch's other lines", "other", own, session.OriginalLine{Original: byText("other")}, session.OriginalLine{Seq: 1, Original: byText("other")})
+	batch("acc", theirs)
+	check("the owner after its write", "acc", theirs, session.OriginalLine{Original: byText("acc")}, session.OriginalLine{Seq: 1, Original: byText("acc")})
 }
 
 // originalDelete has three writers' lines in one session, as an id they all

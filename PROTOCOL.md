@@ -2422,7 +2422,7 @@ caller's own account events, so it needs no permission.
 | `PUT /transcript-lines` | up to 500 `TranscriptLine`s (`session_id`, `seq`, `line`, and for another agent than Claude Code `agent`, `cwd`, `original` and `original_bytes`; section 11.1, "Line documents"). A line that names another agent and has no `cwd` is 400 `invalid`, and nothing of the batch is stored | `{"upserted": n, "originals": m}`: `m` of the lines came with an `original`, as the server received them: also those it then drops by a policy or leaves out as another account's (above). So `m` says that the server knows the field, not that it stored each text, and is the same for every session. A server from before the field drops it, and `agent` with it, and gives no `originals`. For a batch that holds a line of another agent, or one with an `original`, `remotesession` therefore fails with `session.ErrOriginalsNotStored` when `originals` is absent, also when it sent none, or is not the number it sent, and the lines are to be sent again later. For Claude Code's lines alone it does not look |
 | `GET /transcript-lines/count?session=` | | an integer |
 | `POST /transcript-lines/query` | `{"sessionId", "offset", "limit", "descending"}` | lines |
-| `POST /transcript-lines/originals` | `{"sessionId", "subagentId" (omitted for the transcript itself), "fromSeq", "limit" (at most 500; 0 or less for 500)}` | `[{"seq", "original", "original_bytes"}]`: the exact text of the lines that the token's account stored, from `fromSeq` on, by `seq`, as it is stored, that is masked (section 11.1, "Line documents"). A line without one is named with an empty `original`; `original_bytes` is left out when 0. An answer ends at 500 lines or before the line that would take its texts over 4 MiB, but has at least one line while any is left: go on from the last `seq` plus one until an answer is empty. For another account's session the answer is empty, as for an unknown one, and an account named in the body is ignored. 404 `not_found` on a server without the capability `transcriptLines` |
+| `POST /transcript-lines/originals` | `{"sessionId", "subagentId" (omitted for the transcript itself), "fromSeq", "limit" (at most 500; 0 or less for 500)}` | `[{"seq", "original", "original_bytes"}]`: the exact text of the lines that the token's account stored, from `fromSeq` on, by `seq`, as it is stored, that is masked (section 11.1, "Line documents"). A line without one is named with an empty `original`, and so is one beside which an older server left the text of its earlier content; `original_bytes` is left out when 0. An answer ends at 500 lines or before the line that would take its texts over 4 MiB, but has at least one line while any is left: go on from the last `seq` plus one until an answer is empty. For another account's session the answer is empty, as for an unknown one, and an account named in the body is ignored. 404 `not_found` on a server without the capability `transcriptLines` |
 | `PUT /subagent-lines` | an array of up to 500 `SubagentLine`s (`session_id`, `subagent_id`, `seq`, `line`, and `agent`, `cwd`, `original` and `original_bytes` as in `PUT /transcript-lines`, with its 400): the server's `MaxLines`, as for `PUT /transcript-lines`, and a longer array is 400 `invalid` as there; or, from older clients, one `SubagentLine` object. Upserted on (`session_id`, `subagent_id`, `seq`), so a batch sent again adds nothing. The array is one unordered store write, so a 502 `store` may leave an unknown number of its lines stored | `{"upserted": n, "originals": m}` as for `PUT /transcript-lines` |
 | `GET /subagents?session=` | | subagent ids |
 | `POST /subagent-lines/query` | `{"session_id", "subagent_id"}` | lines |
@@ -4484,10 +4484,13 @@ account's (section 7.3) does neither: the line keeps its `agent`,
 A server from before one of these fields does not know it, and leaves it as
 it was when it writes the line again. So after a rollback, a line that the
 older server wrote again can have the `original` of its earlier content
-beside it, and the newer server returns that text. It can hold what is
-masked in `line` since then. Send every line written during the rollback
-again through the newer server, also one that has no `original`: that write
-sets or removes the whole unit.
+beside it, and that text can hold what is masked in `line` since then. The
+newer server does not return it: it compares each `original` with the stored
+`line` when it is read, and answers one that does not decode to it (nor does
+a text that is not JSON) as empty, without `original_bytes`, as for a line
+without one. The old text is still stored, and the line has lost its own. So
+send every line written during the rollback again through the newer server,
+also one that has no `original`: that write sets or removes the whole unit.
 
 Code sync keeps its state in `<config dir>/codesync/` (section 4.4.1); the
 server's code collections are listed in section 7.12.

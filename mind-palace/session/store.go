@@ -78,7 +78,7 @@ func (q OriginalQuery) Lines() int {
 }
 
 // OriginalLine is the original text of one line, "" when the line has none
-// (see TranscriptLine.Original).
+// or the store holds one that is not its own (see TranscriptLine.Original).
 type OriginalLine struct {
 	Seq           int    `json:"seq" bson:"seq"`
 	Original      string `json:"original" bson:"original"`
@@ -569,7 +569,8 @@ type Store interface {
 	TranscriptLines(ctx context.Context, q LineQuery) ([]Doc, error)
 	// OriginalLines returns the original text of the lines OriginalQuery
 	// selects, by seq; a line without one is in the answer with an empty
-	// text. An answer ends at MaxOriginalLines lines or before the line that
+	// text, and so is a line whose stored text does not decode to it: a store
+	// from before the texts wrote it again. An answer ends at MaxOriginalLines lines or before the line that
 	// would take its texts over MaxOriginalBytes, but has at least one line
 	// when any is left: the next one starts at the last seq plus one, and an
 	// empty answer is the end.
