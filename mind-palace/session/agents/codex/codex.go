@@ -114,7 +114,7 @@ func (d *decoder) decode(l session.Doc) {
 		if payload["encrypted_content"] != nil {
 			content = append(content, session.Doc{"type": "encrypted_content"})
 		}
-		d.agentMessage(content)
+		d.agentMessage(value.Str(payload, "author"), content)
 	default:
 		if !slices.Contains(quietRecords, typ) {
 			d.note("the type of the line is unknown")

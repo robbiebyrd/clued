@@ -51,7 +51,7 @@ d-subagent-child:24
 d-subagent-child:25
     {"v":1,"agent":"codex","native":"inter_agent_communication_metadata","timestamp":"2026-12-22T16:33:57.742Z"}
 d-subagent-child:26
-    {"v":1,"agent":"codex","native":"response_item:agent_message","timestamp":"2026-12-22T16:33:57.742Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"Message Type: NEW_TASK\nTask name: /root/count_lines\nSender: /root\nPayload:\n"},{"type":"data","data":{"type":"encrypted_content"}}],"extensions":{"com.robbiebyrd.clued":{"injected":{"kinds":["agent_message"]}}}}}]}
+    {"v":1,"agent":"codex","native":"response_item:agent_message","timestamp":"2026-12-22T16:33:57.742Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"Message Type: NEW_TASK\nTask name: /root/count_lines\nSender: /root\nPayload:\n"},{"type":"data","data":{"type":"encrypted_content"}}],"extensions":{"com.robbiebyrd.clued":{"injected":{"kinds":["agent_message"]},"author":"/root"}}}}]}
 d-subagent-child:27
     {"v":1,"agent":"codex","native":"response_item:configuration_update","timestamp":"2026-12-22T16:33:57.771Z"}
 d-subagent-child:28

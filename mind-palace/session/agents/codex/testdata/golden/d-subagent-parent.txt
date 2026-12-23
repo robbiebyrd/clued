@@ -53,7 +53,7 @@ d-subagent-parent:25
 d-subagent-parent:26
     {"v":1,"agent":"codex","native":"inter_agent_communication_metadata","timestamp":"2026-12-22T16:34:00.501Z"}
 d-subagent-parent:27
-    {"v":1,"agent":"codex","native":"response_item:agent_message","timestamp":"2026-12-22T16:34:00.501Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/count_lines\nPayload:\n3 lines."}],"extensions":{"com.robbiebyrd.clued":{"injected":{"kinds":["agent_message"]}}}}}]}
+    {"v":1,"agent":"codex","native":"response_item:agent_message","timestamp":"2026-12-22T16:34:00.501Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/count_lines\nPayload:\n3 lines."}],"extensions":{"com.robbiebyrd.clued":{"injected":{"kinds":["agent_message"]},"author":"/root/count_lines"}}}}]}
 d-subagent-parent:28
     {"v":1,"agent":"codex","native":"event_msg:item_completed:AgentMessage","timestamp":"2026-12-22T16:34:01.178Z"}
 d-subagent-parent:29

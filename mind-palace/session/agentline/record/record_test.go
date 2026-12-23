@@ -182,6 +182,23 @@ func TestShownRole(t *testing.T) {
 	}
 }
 
+func TestCheckedTexts(t *testing.T) {
+	for name, tc := range map[string]struct {
+		facts StepFacts
+		want  []string
+	}{
+		"blocks":              {StepFacts{}, []string{"one", "two"}},
+		"a plain string":      {StepFacts{StringContent: true}, nil},
+		"injected by Claude":  {StepFacts{Injected: &Injected{Role: "user"}}, []string{"one", "two"}},
+		"injected with kinds": {StepFacts{Injected: &Injected{Role: "user", Kinds: []string{"environment"}}}, nil},
+	} {
+		s := &Step{Content: []Part{TextPart("one"), {Type: PartImage}, TextPart("two")}, Extensions: Extend(tc.facts)}
+		if got := s.CheckedTexts(); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
 func TestTextOfAStep(t *testing.T) {
 	s := &Step{Content: []Part{
 		TextPart(" one\n"), TextPart(" "), {Type: PartReasoning, Reasoning: &Reasoning{Text: "a thought"}},

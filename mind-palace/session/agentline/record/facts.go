@@ -37,6 +37,10 @@ type StepFacts struct {
 	// StringContent marks a text that was a plain string, not blocks: a
 	// prompt, or the content of a system record. error-flag skips it.
 	StringContent bool `json:"string_content,omitempty" bson:"string_content,omitempty"`
+	// Author names the agent a message between agents is from. For Codex it
+	// is the task_name in the output of the call that spawned the agent:
+	// nothing else joins what a subagent returned to that call.
+	Author string `json:"author,omitempty" bson:"author,omitempty"`
 }
 
 // Injected marks what the harness wrote into the conversation: the role it

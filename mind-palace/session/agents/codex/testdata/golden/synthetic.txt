@@ -18,6 +18,10 @@ a prompt with links and a sound
     {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-01-15T10:00:05.100Z","events":[{"step":{"source":"user","content":[{"type":"image","source":{"media_type":"image/*","uri":"https://img.example/a.png"}},{"type":"audio","source":{"media_type":"audio/wav","digest":"urn:sha256:a40ff3d5900fb7698b8c865041347cb49eccedc8f93945f89629ad104aaecce4"}},{"type":"data","data":{"type":"image"}},{"type":"text","text":"[image could not be read]"}]}}]}
 a user message of both sorts
     {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-01-15T10:00:05.200Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<environment_context>\n  <cwd>/work/shop</cwd>\n</environment_context>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user","kinds":["environments.environment_context"]}}}}},{"step":{"source":"user","content":[{"type":"text","text":"Run the tests."}]}},{"step":{"source":"system","content":[{"type":"text","text":"The picture was made smaller."}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user","kinds":["images.resize_notice"]}}}}}]}
+a goal the user set
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-01-15T10:00:05.210Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<codex_internal_context source=\"user_goal\">\nUser set the goal: \"Ship the coupon\"\n</codex_internal_context>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user","kinds":["user.goal"]}}}}}]}
+a goal that was too long
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-01-15T10:00:05.220Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<codex_internal_context source=\"user_goal\">\nUser set the goal: [objective omitted; exceeds the evidence limit].\n</codex_internal_context>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user","kinds":["user.goal.omitted"]}}}}}]}
 no kinds: the instructions of the repository
     {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-01-15T10:00:05.300Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"# AGENTS.md instructions for /work/shop\n\n<INSTRUCTIONS>\nUse tabs.\n</INSTRUCTIONS>"},{"type":"text","text":"<environment_context>\n  <cwd>/work/shop</cwd>\n</environment_context>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user","kinds":["agents_md.instructions","environments.environment_context"]}}}}}]}
 no kinds: added context
@@ -51,7 +55,7 @@ a message a tool sent, in the legacy mode
 a reply in the legacy mode, the copy
     {"v":1,"agent":"codex","native":"event_msg:agent_message","timestamp":"2026-01-15T10:00:08.300Z"}
 a message between agents, of an older version
-    {"v":1,"agent":"codex","native":"inter_agent_communication","timestamp":"2026-01-15T10:00:08.400Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"Two findings."}],"extensions":{"com.robbiebyrd.clued":{"injected":{"kinds":["agent_message"]}}}}}]}
+    {"v":1,"agent":"codex","native":"inter_agent_communication","timestamp":"2026-01-15T10:00:08.400Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"Two findings."}],"extensions":{"com.robbiebyrd.clued":{"injected":{"kinds":["agent_message"]},"author":"/root/review"}}}}]}
 a command the model called itself
     {"v":1,"agent":"codex","native":"response_item:function_call","cwd":"/work/shop/api","timestamp":"2026-01-15T10:00:10.000Z","events":[{"action":{"action_id":"call_1","name":"exec_command","arguments":{"cmd":"go test ./...","workdir":"/work/shop/api","yield_time_ms":10000},"canonical":{"type":"shell_command","shell_command":{"command":"go test ./...","cwd":"/work/shop/api"}}}}]}
 the item of the model's own command: it adds to the call
@@ -143,7 +147,7 @@ a web search
 the copy of a web search
     {"v":1,"agent":"codex","native":"event_msg:item_completed:WebSearch","timestamp":"2026-01-15T10:00:20.150Z"}
 a web page that was opened
-    {"v":1,"agent":"codex","native":"response_item:web_search_call","timestamp":"2026-01-15T10:00:20.200Z","events":[{"action":{"action_id":"seq:72#0","name":"web_search","arguments":{"type":"open_page","url":"https://go.example/fuzz"},"output":[],"canonical":{"type":"web_fetch","web_fetch":{"url":"https://go.example/fuzz"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+    {"v":1,"agent":"codex","native":"response_item:web_search_call","timestamp":"2026-01-15T10:00:20.200Z","events":[{"action":{"action_id":"seq:74#0","name":"web_search","arguments":{"type":"open_page","url":"https://go.example/fuzz"},"output":[],"canonical":{"type":"web_fetch","web_fetch":{"url":"https://go.example/fuzz"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
 a web page that was searched
     {"v":1,"agent":"codex","native":"response_item:web_search_call","timestamp":"2026-01-15T10:00:20.300Z","events":[{"action":{"action_id":"ws_3","name":"web_search","arguments":{"pattern":"seed","type":"find_in_page","url":"https://go.example/fuzz"},"output":[],"canonical":{"type":"web_fetch","web_fetch":{"url":"https://go.example/fuzz"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
 a picture the model made

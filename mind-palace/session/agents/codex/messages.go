@@ -27,7 +27,7 @@ func (d *decoder) responseItem(p session.Doc) {
 	case "message":
 		d.message(p)
 	case "agent_message":
-		d.agentMessage(p["content"])
+		d.agentMessage(value.Str(p, "author"), p["content"])
 	case "reasoning":
 		// Raw text would be here only for some models, and then again in
 		// the Reasoning item.
@@ -77,10 +77,10 @@ func (d *decoder) reply(content any) {
 
 // agentMessage is a message between agents. It is part of the conversation,
 // but the user did not write it.
-func (d *decoder) agentMessage(content any) {
+func (d *decoder) agentMessage(author string, content any) {
 	if parts := d.parts(content); len(parts) > 0 {
 		d.step(record.Step{Source: record.SourceSystem, Content: parts,
-			Extensions: record.Extend(record.StepFacts{Injected: &record.Injected{Kinds: []string{"agent_message"}}})})
+			Extensions: record.Extend(record.StepFacts{Author: author, Injected: &record.Injected{Kinds: []string{"agent_message"}}})})
 	}
 }
 
@@ -106,6 +106,7 @@ func (d *decoder) input(role string, p session.Doc) {
 	kinds := kindsOf(p, len(content))
 	var step *record.Step
 	var injected *record.Injected
+	var seen map[string]bool // the kinds in injected
 	for i, item := range content {
 		part, ok := d.part(item)
 		if !ok {
@@ -116,8 +117,9 @@ func (d *decoder) input(role string, p session.Doc) {
 			continue
 		}
 		if step == nil || person != (step.Source == record.SourceUser) {
-			step, injected = &record.Step{Source: record.SourceUser}, nil
+			step = &record.Step{Source: record.SourceUser}
 			if !person {
+				seen = map[string]bool{}
 				injected = &record.Injected{Role: role}
 				step.Source, step.Extensions = record.SourceSystem, record.Extend(record.StepFacts{Injected: injected})
 			}
@@ -127,7 +129,8 @@ func (d *decoder) input(role string, p session.Doc) {
 		if person {
 			continue
 		}
-		if kind := injectedKind(kinds[i], part); !slices.Contains(injected.Kinds, kind) {
+		if kind := injectedKind(kinds[i], part); !seen[kind] {
+			seen[kind] = true
 			injected.Kinds = append(injected.Kinds, kind)
 		}
 	}
@@ -156,6 +159,11 @@ func unlabelled(kind string) bool { return kind == "" || kind == "unknown" }
 func isPersons(kind string, part record.Part) bool {
 	if unlabelled(kind) {
 		return part.Text == nil || markedKind(*part.Text) == ""
+	}
+	// A goal is the user's, but the text around it is Codex's own
+	// (core/src/context/user_goal.rs).
+	if kind == "user.goal" || strings.HasPrefix(kind, "user.goal.") {
+		return false
 	}
 	return strings.HasPrefix(kind, "user.") || slices.Contains(personsMedia, kind)
 }
@@ -216,16 +224,19 @@ func markedKind(text string) string {
 // isMediaLabel reports whether part i is a tag Codex puts around a picture
 // or sound of the person's message (protocol/src/models.rs image_open_tag_text).
 func isMediaLabel(content []any, i int) bool {
-	isMedia := func(i int) bool {
-		if i < 0 || i >= len(content) {
-			return false
-		}
-		_, known := mediaTypes[value.Str(value.Object(content[i]), "type")]
-		return known
-	}
 	text := value.Str(value.Object(content[i]), "text")
-	opens := strings.HasPrefix(text, "<image") || strings.HasPrefix(text, "<audio")
-	return opens && strings.HasSuffix(text, ">") && isMedia(i+1) || (text == "</image>" || text == "</audio>") && isMedia(i-1)
+	media := func(i int) string { // the tag for the picture or sound at i
+		if i < 0 || i >= len(content) {
+			return ""
+		}
+		return mediaTypes[value.Str(value.Object(content[i]), "type")]
+	}
+	if tag := media(i + 1); tag != "" &&
+		(text == "<"+tag+">" || strings.HasPrefix(text, "<"+tag+" name=") && strings.HasSuffix(text, ">")) {
+		return true
+	}
+	tag := media(i - 1)
+	return tag != "" && text == "</"+tag+">"
 }
 
 // listOf is a content as a list: a plain text is one text part.

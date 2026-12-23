@@ -2,9 +2,11 @@ package codex_test
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
@@ -136,6 +138,111 @@ func TestTheConversation(t *testing.T) {
 				t.Errorf("%s: injected text %v is shown as the user's", name, in.Kinds)
 			}
 		}
+	}
+}
+
+func user(texts ...string) session.Doc {
+	var content []any
+	for _, text := range texts {
+		part := session.Doc{"type": "input_text", "text": text}
+		if text == "a picture" || text == "a sound" {
+			part = session.Doc{"type": map[string]string{"a picture": "input_image", "a sound": "input_audio"}[text], "file_id": "f"}
+		}
+		content = append(content, part)
+	}
+	return session.Doc{"type": "message", "role": "user", "content": content}
+}
+
+// TestMarkersOfOlderVersions has for each text Codex adds to a message an
+// example as its source writes it. None is shown as the user's.
+func TestMarkersOfOlderVersions(t *testing.T) {
+	for text, kind := range map[string]string{
+		"# AGENTS.md instructions for /work\n\n<INSTRUCTIONS>\nUse tabs.\n</INSTRUCTIONS>":                          "agents_md.instructions",
+		"<user_instructions>\n\nUse tabs.\n\n</user_instructions>":                                                  "agents_md.instructions",
+		"<environment_context>\n  <cwd>/work</cwd>\n</environment_context>":                                         "environments.environment_context",
+		"<agent_message_board_notification>\none\n</agent_message_board_notification>":                              "agent_message_board.notification",
+		"<skill>\n<name>go</name>\n</skill>":                                                                        "skills.instructions",
+		"<user_shell_command>\n<command>\nls\n</command>\n</user_shell_command>":                                    "shell.user_command",
+		"<turn_aborted>\nstopped\n</turn_aborted>":                                                                  "generic.turn_aborted",
+		"<subagent_notification>\n{}\n</subagent_notification>":                                                     "multi_agent.subagent_notification",
+		"<codex_internal_context source=\"goal\">\nGo on.\n</codex_internal_context>":                               "internal_context",
+		"<goal_context>\nGo on.\n</goal_context>":                                                                   "goal.internal_context",
+		"<recommended_plugins>\none\n</recommended_plugins>":                                                        "plugins.recommendations",
+		"<hook_prompt hook_run_id=\"1\">Go on.</hook_prompt>":                                                       "hooks.prompt",
+		"<external_editor>a.go is open</external_editor>":                                                           "additional_context",
+		"Warning: The maximum number of unified exec processes you can keep open is 60 and you have 61.":            "generic.warning",
+		"Warning: apply_patch was requested via exec_command. Use the apply_patch tool instead of exec_command.":    "generic.warning",
+		"Warning: Your account was flagged for potentially high-risk cyber activity and this request was rerouted.": "generic.warning",
+	} {
+		s := decodeAll("response_item", user(text))[0].Events[0].Step
+		if in := s.Extensions.Facts().Injected; s.ShownRole() != record.SourceSystem || in == nil || !slices.Equal(in.Kinds, []string{kind}) {
+			t.Errorf("%q is %s, want the kind %s", text, jsonText(t, s), kind)
+		}
+		// In the middle of a prompt it is the person's.
+		if s := decodeAll("response_item", user("Look: "+text))[0].Events[0].Step; s.ShownRole() != "user" {
+			t.Errorf("a prompt with %q is shown as the %s's", text, s.ShownRole())
+		}
+	}
+}
+
+// TestLabelsOfMedia: only the tags Codex puts around a picture or a sound
+// are left out, not a prompt that looks like one.
+func TestLabelsOfMedia(t *testing.T) {
+	for _, tc := range []struct {
+		parts []string
+		want  string
+	}{
+		{[]string{"<image>", "a picture", "</image>", "Why?"}, "Why?"},
+		{[]string{"<image name=[Image #1] path=\"/a.png\">", "a picture", "</image>", "Why?"}, "Why?"},
+		{[]string{"<audio name=[Audio #1] path=\"/a.wav\">", "a sound", "</audio>", "Why?"}, "Why?"},
+		{[]string{"<image is broken>", "a picture"}, "<image is broken>"},
+		{[]string{"<images look odd> fix <b>", "a picture"}, "<images look odd> fix <b>"},
+		{[]string{"<image>", "Why?"}, "<image>\nWhy?"},
+		{[]string{"<audio>", "a picture", "</audio>"}, "<audio>\n</audio>"},
+	} {
+		if got := decodeAll("response_item", user(tc.parts...))[0].Events[0].Step.Text(); got != tc.want {
+			t.Errorf("%q is the prompt %q, want %q", tc.parts, got, tc.want)
+		}
+	}
+}
+
+// TestManyKinds: the time grows with the parts, not with their square.
+func TestManyKinds(t *testing.T) {
+	const n = 200_000
+	content, kinds := make([]any, n), make([]any, n)
+	for i := range n {
+		content[i], kinds[i] = session.Doc{"type": "input_text", "text": "a"}, fmt.Sprint("kind", i)
+	}
+	start := time.Now()
+	s := decodeAll("response_item", session.Doc{"type": "message", "role": "developer", "content": content,
+		"internal_chat_message_metadata_passthrough": session.Doc{"content_item_kinds": kinds}})[0].Events[0].Step
+	if got := len(s.Extensions.Facts().Injected.Kinds); got != n {
+		t.Errorf("%d kinds, want %d", got, n)
+	}
+	if took := time.Since(start); took > 20*time.Second { // well under 1 s; with the square over 60 s
+		t.Errorf("%d parts took %s", n, took)
+	}
+}
+
+// TestNoErrorInInstructions looks for errors as the error-flag enricher
+// does. The recordings have none, but the instructions speak of exceptions.
+func TestNoErrorInInstructions(t *testing.T) {
+	errorText := regexp.MustCompile(`\b(Error:|ENOENT|EACCES|exception|stack trace|exit code [^0])`)
+	found := 0
+	for name := range rollouts {
+		for _, s := range steps(recordsOf(t, name)) {
+			if errorText.MatchString(s.Text()) {
+				found++
+			}
+			for _, text := range s.CheckedTexts() {
+				if errorText.MatchString(text) {
+					t.Errorf("%s: an error is seen in %.80q", name, text)
+				}
+			}
+		}
+	}
+	if found == 0 {
+		t.Error("no text of the recordings would be taken for an error, so nothing was tested")
 	}
 }
 
@@ -503,6 +610,16 @@ func TestSubagentOfTheParent(t *testing.T) {
 	spawn := folded(parent)["call_5c5df2a6035145deae75f8d1a1e9d95b"]
 	if spawn.Name != "spawn_agent" || spawn.Canonical.Subagent == nil || spawn.Canonical.Subagent.TrajectoryID != child || spawn.Output == nil {
 		t.Errorf("the spawn is %s", jsonText(t, spawn))
+	}
+	// What the subagent returned is joined to its call by the author.
+	var returned []string
+	for _, s := range steps(parent) {
+		if author := s.Extensions.Facts().Author; author != "" && spawn.OutputText() == `{"task_name":"`+author+`"}` {
+			returned = append(returned, s.Text())
+		}
+	}
+	if len(returned) != 1 || !strings.HasSuffix(returned[0], "\n3 lines.") {
+		t.Errorf("the subagent returned %q", returned)
 	}
 	first := recordsOf(t, "d-subagent-child")[0]
 	if first.ThreadID != child || first.SessionID != parent[0].ThreadID {
