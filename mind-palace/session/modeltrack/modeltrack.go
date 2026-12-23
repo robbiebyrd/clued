@@ -1,6 +1,6 @@
 // Package modeltrack keeps a session's model up to date from what the
-// capture sees: the model each assistant transcript line names and the one
-// a status-line sample (LimitsSampled) carries. A change sets the session's
+// capture sees: the model a transcript line names (an answer of Claude Code,
+// a turn_context of Codex) and the one a status-line sample (LimitsSampled) carries. A change sets the session's
 // model and records a ModelChanged hook event, so a session's model
 // switches are a queryable sequence. The daemon, the catch-up of the relay,
 // the backfill and the hook ingest all go through it.
@@ -13,6 +13,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline"
 )
 
 // The sources a ModelChanged event names.
@@ -60,7 +61,7 @@ func Observe(ctx context.Context, store session.Store, accountID, sessionID, mod
 // leaves last unchanged, so the next line tries again.
 func Lines(ctx context.Context, store session.Store, accountID string, lines []session.TranscriptLine, last string) (string, error) {
 	for _, l := range lines {
-		model := session.LineModel(session.Doc{"line": l.Line})
+		model := agentline.Decode(l.Agent, l.Seq, l.Line).Model
 		if model == "" || model == last {
 			continue
 		}
