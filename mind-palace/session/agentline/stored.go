@@ -28,6 +28,12 @@ const inputBytes = 500
 // trimmed, in their order, one per line, without thoughts. A call reads
 // "<name> <arguments as JSON>".
 func LineText(r Record) string {
+	return LineTextCut(r, func(_ string, at int) int { return at })
+}
+
+// LineTextCut is LineText for a caller that must not split some words of it:
+// a text LineText cuts at byte at is cut at end(text, at) instead.
+func LineTextCut(r Record, end func(text string, at int) int) string {
 	var texts []string
 	add := func(text string) {
 		if text = strings.TrimSpace(text); text != "" {
@@ -37,10 +43,10 @@ func LineText(r Record) string {
 	for _, e := range r.Events {
 		switch {
 		case e.Step != nil:
-			addStep(add, e.Step)
+			addStep(add, e.Step, end)
 		case e.Action != nil:
 			if e.Action.Name != "" { // else it is a result, or adds to a call
-				add(callText(e.Action))
+				add(callText(e.Action, end))
 			}
 			add(e.Action.OutputText())
 		case e.Extension != nil:
@@ -50,17 +56,21 @@ func LineText(r Record) string {
 	return strings.Join(texts, "\n")
 }
 
-func addStep(add func(string), s *record.Step) {
+func addStep(add func(string), s *record.Step, end func(string, int) int) {
 	in := s.Extensions.Facts().Injected
 	cutParts := in != nil && len(in.Kinds) > 0
 	calls := s.Actions // one for each action part, in the same order
 	for _, p := range s.Content {
 		switch {
 		case p.Type == record.PartAction && len(calls) > 0:
-			add(callText(&calls[0]))
+			add(callText(&calls[0], end))
 			calls = calls[1:]
 		case p.Text != nil && cutParts:
-			add(firstChars(strings.TrimSpace(*p.Text), InjectedSearchChars))
+			text := strings.TrimSpace(*p.Text)
+			if at := charsLen(text, InjectedSearchChars); at < len(text) {
+				text = text[:end(text, at)]
+			}
+			add(text)
 		case p.Text != nil:
 			add(*p.Text)
 		}
@@ -70,26 +80,26 @@ func addStep(add func(string), s *record.Step) {
 	}
 }
 
-func callText(a *record.Action) string {
+func callText(a *record.Action, end func(string, int) int) string {
 	input, _ := json.Marshal(a.Arguments)
 	text := string(input)
 	if len(text) > inputBytes {
-		n := inputBytes
-		for n > 0 && !utf8.RuneStart(text[n]) {
-			n--
+		at := inputBytes
+		for at > 0 && !utf8.RuneStart(text[at]) {
+			at--
 		}
-		text = text[:n] + "…"
+		text = text[:end(text, at)] + "…"
 	}
 	return a.Name + " " + text
 }
 
-// firstChars is s up to its n-th character.
-func firstChars(s string, n int) string {
+// charsLen is the length in bytes of the first n characters of s.
+func charsLen(s string, n int) int {
 	for i := range s {
 		if n == 0 {
-			return s[:i]
+			return i
 		}
 		n--
 	}
-	return s
+	return len(s)
 }
