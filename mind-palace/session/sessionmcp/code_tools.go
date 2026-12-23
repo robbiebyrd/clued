@@ -41,6 +41,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxsource"
 	"github.com/robbiebyrd/clued/mind-palace/collect/gitprobe"
 	"github.com/robbiebyrd/clued/mind-palace/config"
+	"github.com/robbiebyrd/clued/mind-palace/mcprepo"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/server/codeapi"
 	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
@@ -113,11 +114,11 @@ const (
 // carries it.
 const sessionIDEnv = "CLAUDE_SESSION_ID"
 
-// codeConn is the lazily opened default graph client, shared by a Tools and
-// its subsets.
+// codeConn holds the lazily opened default graph clients, one per
+// repository root a call acts on, shared by a Tools and its subsets.
 type codeConn struct {
-	mu    sync.Mutex
-	graph CodeGraph
+	mu     sync.Mutex
+	graphs map[string]CodeGraph
 }
 
 // codeEnabled reports whether this set of tools may offer the code tools:
@@ -134,17 +135,17 @@ func (t *Tools) codeGraph(ctx context.Context) (CodeGraph, error) {
 	if t.CodeGraph != nil {
 		return t.CodeGraph(ctx)
 	}
-	c := t.code
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.graph != nil {
-		return c.graph, nil
-	}
-	client, err := remote.New(t.cfg)
+	root, err := codeRoot(ctx)
 	if err != nil {
 		return nil, err
 	}
-	root, err := codeRoot(ctx)
+	c := t.code
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if g, ok := c.graphs[root]; ok {
+		return g, nil
+	}
+	client, err := remote.New(t.cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -153,14 +154,17 @@ func (t *Tools) codeGraph(ctx context.Context) (CodeGraph, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.graph = st
+	if c.graphs == nil {
+		c.graphs = map[string]CodeGraph{}
+	}
+	c.graphs[root] = st
 	return st, nil
 }
 
-// codeRoot is the repository root of the working directory, else the
-// working directory.
+// codeRoot is the repository root of the call's directory (mcprepo.Dir),
+// else that directory.
 func codeRoot(ctx context.Context) (string, error) {
-	wd, err := os.Getwd()
+	wd, err := mcprepo.Dir(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -193,7 +197,7 @@ func (t *Tools) codeView(ctx context.Context) CodeView {
 	if t.CodeView != nil {
 		return t.CodeView(ctx)
 	}
-	wd, err := os.Getwd()
+	wd, err := mcprepo.Dir(ctx)
 	if err != nil {
 		return CodeView{SessionID: os.Getenv(sessionIDEnv)}
 	}
@@ -263,6 +267,10 @@ func (t *Tools) addCodeTools(s *mcp.Server, prefix string) {
 		for _, spec := range t.codeSpecs() {
 			register(s, prefix, spec)
 		}
+	}
+	if t.CodeUnprobed {
+		add()
+		return
 	}
 	timeout := t.CodeProbeTimeout
 	if timeout <= 0 {
@@ -677,7 +685,7 @@ func impactDiff(ctx context.Context, a codeImpactArgs) (codeDiff, error) {
 		}
 		paths = append(paths, clean)
 	}
-	wd, err := os.Getwd()
+	wd, err := mcprepo.Dir(ctx)
 	if err != nil {
 		return codeDiff{}, err
 	}
@@ -769,15 +777,15 @@ func (t *Tools) codeImpact() mcp.ToolHandler {
 }
 
 // codeRefSchema is the ref argument every code tool takes.
-const codeRefSchema = `"ref":{"type":"string","description":"Read this branch (the base plus its pushed changes) instead of the current session's own view"}`
+const codeRefSchema = `"ref":{"type":"string","description":"Read this branch, not the session's view"}`
 
 // codeSpecs are the code tools.
 func (t *Tools) codeSpecs() []toolSpec {
 	return []toolSpec{
 		{
 			name:        "code_search",
-			description: "Search the project's code index for symbols (functions, types, methods, constants, sections) by name or words: exact and qualified name matches first, then matches in names, signatures and doc comments. Each result gives where it is as path:start-end (open just those lines), its kind, signature, one-line doc and id (for code_symbol and code_neighbors). It reads the current session's view: the worktree's own edits over its branch and the default branch. Use it instead of grep to find where something is defined.",
-			schema:      `{"type":"object","properties":{"query":{"type":"string","description":"A name (Alloc, pkg.Alloc, T.M) or words to look for"},"kinds":{"type":"array","items":{"type":"string"},"description":"Only these symbol kinds (function, method, struct, interface, …)"},"langs":{"type":"array","items":{"type":"string"},"description":"Only files of these languages (go, typescript, python, …)"},"paths":{"type":"array","items":{"type":"string"},"description":"Only files under these path prefixes"},"limit":{"type":"number","description":"Max results (default 20)"},` + codeRefSchema + `},"required":["query"]}`,
+			description: "Search the code index for symbols by name or words; each hit has path:start-end, signature and id. Reads the session's view (its worktree's edits over its branch). Use it instead of grep to find definitions.",
+			schema:      `{"type":"object","properties":{"query":{"type":"string","description":"A name (Alloc, pkg.Alloc, T.M) or words"},"kinds":{"type":"array","items":{"type":"string"},"description":"function, method, struct, …"},"langs":{"type":"array","items":{"type":"string"},"description":"go, typescript, python, …"},"paths":{"type":"array","items":{"type":"string"},"description":"Path prefixes"},"limit":{"type":"number","description":"Default 20"},` + codeRefSchema + `},"required":["query"]}`,
 			readOnly:    true,
 			budget:      CodeToolTokens,
 			handler: codeTool(t, CodeToolTokens, func(ctx context.Context, g CodeGraph, view *codeapi.ViewBody, a codeSearchArgs, b budgetArgs) (codeResult, error) {
@@ -791,8 +799,8 @@ func (t *Tools) codeSpecs() []toolSpec {
 		},
 		{
 			name:        "code_symbol",
-			description: "Read one symbol from the code index by id (from code_search) or qualified name: where it is (path:start-end), its signature and doc, its children (methods, fields) each with path:line, and its source lines from the collected (redacted) code. include picks the parts (default all three); a cut body continues with next.",
-			schema:      `{"type":"object","properties":{"id":{"type":"string","description":"Symbol id from code_search or code_outline"},"qualName":{"type":"string","description":"Qualified name (pkg.Alloc, pkg.T.M) when no id is given"},"include":{"type":"array","items":{"type":"string","enum":["body","doc","children"]},"description":"Parts to include (default all)"},` + codeRefSchema + `}}`,
+			description: "Read one symbol by id or qualified name: path:start-end, signature, doc, children and its (redacted) source; include defaults to all.",
+			schema:      `{"type":"object","properties":{"id":{"type":"string","description":"From code_search or code_outline"},"qualName":{"type":"string","description":"pkg.Alloc, pkg.T.M (without id)"},"include":{"type":"array","items":{"type":"string","enum":["body","doc","children"]}},` + codeRefSchema + `}}`,
 			readOnly:    true,
 			budget:      CodeToolTokens,
 			handler: codeTool(t, CodeToolTokens, func(ctx context.Context, g CodeGraph, view *codeapi.ViewBody, a codeSymbolArgs, b budgetArgs) (codeResult, error) {
@@ -815,8 +823,8 @@ func (t *Tools) codeSpecs() []toolSpec {
 		},
 		{
 			name:        "code_neighbors",
-			description: "Walk the code index from a symbol, file or package: callers, callees, references and implementations of a symbol (id), the packages a file imports (path), or the files that import a package. Each edge gives the site as path:line, both ends with their own path:line and id, and its confidence (exact, or name when only the name matched). Use it instead of grepping for call sites, e.g. before changing a function.",
-			schema:      `{"type":"object","properties":{"id":{"type":"string","description":"Symbol id (callers, callees, references, implementations)"},"path":{"type":"string","description":"File path (imports)"},"package":{"type":"string","description":"Package name (importers)"},"relation":{"type":"string","enum":["callers","callees","references","implementations","imports","importers"]},"depth":{"type":"number","description":"Hops to follow (default 1, at most 3; one hop finds what a change needs, deeper hops mostly add tokens)"},"limit":{"type":"number","description":"Max edges"},` + codeRefSchema + `},"required":["relation"]}`,
+			description: "Walk the code index: callers, callees, references or implementations of a symbol (id), a file's imports (path) or a package's importers (package), each edge with its site as path:line. Use it instead of grepping for call sites.",
+			schema:      `{"type":"object","properties":{"id":{"type":"string"},"path":{"type":"string"},"package":{"type":"string"},"relation":{"type":"string","enum":["callers","callees","references","implementations","imports","importers"]},"depth":{"type":"number","description":"Hops, default 1, max 3"},"limit":{"type":"number","description":"Max edges"},` + codeRefSchema + `},"required":["relation"]}`,
 			readOnly:    true,
 			budget:      CodeToolTokens,
 			handler: codeTool(t, CodeToolTokens, func(ctx context.Context, g CodeGraph, view *codeapi.ViewBody, a codeNeighborsArgs, b budgetArgs) (codeResult, error) {
@@ -830,8 +838,8 @@ func (t *Tools) codeSpecs() []toolSpec {
 		},
 		{
 			name:        "code_outline",
-			description: "Outline a file (path) or a package from the code index: its symbols in order with their kind, signature, nesting depth and path:start-end, without bodies. Cheaper than reading the file to see what it holds.",
-			schema:      `{"type":"object","properties":{"path":{"type":"string","description":"File path relative to the repository root"},"package":{"type":"string","description":"Package name, instead of a path"},` + codeRefSchema + `}}`,
+			description: "Outline a file (path) or package: its symbols in order with signature and path:start-end, no bodies.",
+			schema:      `{"type":"object","properties":{"path":{"type":"string","description":"Relative to the repository root"},"package":{"type":"string"},` + codeRefSchema + `}}`,
 			readOnly:    true,
 			budget:      CodeToolTokens,
 			handler: codeTool(t, CodeToolTokens, func(ctx context.Context, g CodeGraph, view *codeapi.ViewBody, a codeOutlineArgs, b budgetArgs) (codeResult, error) {
@@ -848,8 +856,8 @@ func (t *Tools) codeSpecs() []toolSpec {
 		},
 		{
 			name:        "code_context",
-			description: "Gather the code a task needs in one call: the best code_search hits for the task's words, one hop of their callers and callees, and the bodies of the best hits that fit the budget, each with path:start-end. Start a change here, then open only the lines it points to.",
-			schema:      `{"type":"object","properties":{"task":{"type":"string","description":"The task in plain words, naming the identifiers you know"},` + codeRefSchema + `},"required":["task"]}`,
+			description: "Gather the code a task needs in one call: the best code_search hits for its words, their callers and callees, and the bodies that fit. Start a change here.",
+			schema:      `{"type":"object","properties":{"task":{"type":"string","description":"Plain words naming the identifiers you know"},` + codeRefSchema + `},"required":["task"]}`,
 			readOnly:    true,
 			budget:      CodeContextTokens,
 			handler: codeTool(t, CodeContextTokens, func(ctx context.Context, g CodeGraph, view *codeapi.ViewBody, a codeContextArgs, b budgetArgs) (codeResult, error) {
@@ -867,8 +875,8 @@ func (t *Tools) codeSpecs() []toolSpec {
 		},
 		{
 			name:        "code_impact",
-			description: "List what the working directory's change touches in the code index: the symbols its changed lines fall in (and those it deleted, at their old path) with their callers outside the changed files, from one git diff against base (default: the merge base with the default branch, as the branch report compares; commits and uncommitted edits of tracked files) and one index call. Each symbol gives path:start-end, kind, signature and id; each caller gives its site as path:line and the caller with its own path:line; inChanged counts the callers inside the change (not listed) and more those past the 5 listed. Use it before finishing a change to see which code outside it depends on what you changed.",
-			schema:      `{"type":"object","properties":{"base":{"type":"string","description":"Compare with this branch, tag or commit (its merge base with HEAD) instead of the default branch"},"paths":{"type":"array","items":{"type":"string"},"description":"Only the changed files under these files or directories (relative to the repository root)"},"relations":{"type":"array","items":{"type":"string","enum":["callers","references","implementations"]},"description":"The incoming edges to list (default all three)"},` + codeRefSchema + `}}`,
+			description: "What the working directory's change (commits and uncommitted edits of tracked files, against base) touches: the symbols its changed lines fall in and their callers outside the change; inChanged counts callers inside it, more those past the 5 listed. Use it before finishing a change.",
+			schema:      `{"type":"object","properties":{"base":{"type":"string","description":"Branch, tag or commit (its merge base with HEAD); default: the default branch"},"paths":{"type":"array","items":{"type":"string"},"description":"Only changed files under these paths"},"relations":{"type":"array","items":{"type":"string","enum":["callers","references","implementations"]},"description":"Default all three"},` + codeRefSchema + `}}`,
 			readOnly:    true,
 			budget:      CodeImpactTokens,
 			handler:     t.codeImpact(),

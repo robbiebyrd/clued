@@ -3,11 +3,12 @@ id: 0263-xg5
 title: Codex plugin MCP servers know the session's directory
 purpose: Let the Codex plugin carry clued's MCP servers without them acting on the plugin's cached copy instead of the user's repository.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-22T17:16:04.442Z"
-updated: "2026-12-23T03:05:48.758Z"
+updated: "2026-12-23T06:04:51.620Z"
 started: "2026-12-23T03:05:48.410Z"
+completed: "2026-12-23T05:08:22.536Z"
 tags:
   - codex
   - mcp
@@ -26,6 +27,8 @@ links:
       - docs/agents.md
   specs:
     - mind-palace/session/agents/codex/testdata/README.md
+  web:
+    pull-request: https://github.com/robbiebyrd/clued/pull/104
   stories:
     - ["0209-tdt", "included"]
     - ["0237-kdn", "depends"]
@@ -38,9 +41,9 @@ progress:
   "2":
     status: rejected
   "3":
-    status: in_progress
+    status: complete
   "4":
-    status: pending
+    status: complete
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
@@ -73,9 +76,9 @@ Install clued from a local marketplace into a pinned Codex, open a session in an
 
 ## Acceptance Criteria
 
-- [ ] [MANUAL] A Codex session in a repository other than clued, with clued installed as a Codex plugin, lists that repository's plans with `plan_list` and primes it with `prime_context`
-- [ ] No tool that depends on the repository acts on the plugin's cached copy: it uses the session's repository or refuses with an error that says how to fix it (test)
-- [ ] Root `mcp.json` is present with `./scripts/clued` commands and the manifest test requires the anchored form
+- [x] [MANUAL] A Codex session in a repository other than clued, with clued installed as a Codex plugin, lists that repository's plans with `plan_list` and primes it with `prime_context`
+- [x] No tool that depends on the repository acts on the plugin's cached copy: it uses the session's repository or refuses with an error that says how to fix it (test)
+- [x] Root `mcp.json` is present with `./scripts/clued` commands and the manifest test requires the anchored form
 
 ## Work Log
 
@@ -88,3 +91,17 @@ Install clued from a local marketplace into a pinned Codex, open a session in an
 ### 2026-12-23T03:05:42.051Z - Unblocked: plan 0037-krm (#97, with 0237-kdn's config.LoadIn and App.initIn) and plan 0038-vw4 (#98, #99) are on main (v1.2.49). Step 3 started on branch feat/codex-continue.
 
 ### 2026-12-23T03:05:48.758Z - Started with force: plan 0037-krm stays in progress only for 0252-cr2's manual checks; the code this story needs (0237-kdn) is on main.
+
+### 2026-12-23T03:42:36.450Z - Step 3 done in e26dc35, da5f56c, dc8097a (per-call repository from Codex's _meta in both servers, codex/sandbox-state advertised, refusal in a plugin cache, palace cache keyed by config source, plans/stories dirs, git root and server project; root mcp.json restored). Task review: spec compliant, approved, no Critical or Important findings; go test -race ./... passed (109 packages).
+
+### 2026-12-23T03:42:36.902Z - Step 4, real check on codex-cli 0.179.0 (plugin installed from a local marketplace copy of the branch, scratch repository with one plan, removed afterwards; ~/.codex/config.toml identical to its backup): prime_context described the scratch repository (cwd and project_path of the session, server cwd in the plugin cache). plan_list was NOT offered: Codex caps the MCP tool specs of all agent plugins at 64,000 bytes in total and 8,000 per tool (core/src/mcp_tool_exposure.rs, MAX_AGENT_PLUGIN_MCP_TOTAL_BYTES), and hides the tools past the cap. clued's session server came first and the mind-palace tools were all hidden. With the session server removed from the cached mcp.json, plan_list returned the scratch repository's plan (so the per-call repository works), but only 43 of mind-palace's 54 core tools were visible: Codex counts about 1,500 bytes per tool, roughly the server instructions on top of each tool's name, description and schema. Criterion 1 is open until clued's plugin tools fit the cap.
+
+### 2026-12-23T03:47:56.255Z - Decided (Robbie, 2026-12-23): fit Codex's cap by trimming every tool description, schema and the server instructions for all clients (Claude Code too), keeping every tool. Codex 0.179.0's accounting (core/src/tools/handlers/mcp.rs, tools/src/mcp_tool.rs): each agent-plugin tool's spec is a namespace {name, description = the server's instructions cut to 1,000 bytes, tools: [the function: name, description cut to 1,000 bytes plus the plugin note, parameters]}; the specs of all agent-plugin tools together may hold 64,000 bytes, one at most 8,000, and tools past the cap are hidden.
+
+### 2026-12-23T04:42:44.115Z - Step 4 re-run after the trim (745640b, b84c4b2, 84bbd0b; TestCodexPluginToolBudget counts 54,647 of the 56,000 bytes it allows; Codex's cap is 64,000) on codex-cli 0.179.0, plugin from a local marketplace copy of the branch in a scratch repository: Codex showed all 28 clued and all 54 mind-palace tools; plan_list returned the scratch repository's plan 0001-00q and prime_context reported cwd and project_path of the scratch repository, while both servers ran in the plugin cache. Plugin and marketplace removed afterwards; ~/.codex/config.toml identical to its backup.
+
+### 2026-12-23T05:08:20.625Z - Trim reviewed (two findings rounds; re-review approved): fix round 1 (07971ee, fcd5e3c) restored two facts and made TestCodexPluginToolBudget an upper bound of Codex 0.179.0's count (55,973 of 56,000 with the environment-qualified names; about 54,800 with Codex's default naming, cap 64,000). Criterion 1 checked on the build before fix round 1 (text only changed since, still under the cap). go test -race ./... passed (109 packages); the MongoDB suites run in CI.
+
+### 2026-12-23T06:04:07.501Z - Rebuilt on main after the documentation restructure (2026-12-23): branch feat/codex-mcp-repo carries the reviewed code commits of feat/codex-continue, docs moved into the new layout; tests pass (race, MongoDB suites, plugin).
+
+### 2026-12-23T06:04:51.620Z - PR #104 opened (2026-12-23): https://github.com/robbiebyrd/clued/pull/104

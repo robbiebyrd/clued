@@ -70,12 +70,77 @@ Register either or both. Replace the placeholder path with yours.
 
 ### Codex
 
-Register the MCP servers in `~/.codex/config.toml` (user level), one table
-per server ([config source](https://github.com/openai/codex/blob/main/codex-rs/config/src/mcp_types.rs);
+Two ways: the clued plugin from the repository's Codex marketplace, or the
+servers in `~/.codex/config.toml`. Checked with codex-cli 0.179.0
+(2026-12-22).
+
+**Plugin.** Add the marketplace and install the plugin:
+
+```bash
+codex plugin marketplace add robbiebyrd/clued   # or the path of a checkout
+codex plugin add clued@clued
+```
+
+(`codex plugin remove clued@clued` and `codex plugin marketplace remove
+clued` undo it.) Codex copies the plugin to
+`~/.codex/plugins/cache/clued/clued/<version>` and reads three files of it:
+
+- `.agents/plugins/marketplace.json`: the marketplace `clued`, one plugin
+  `clued` at the repository root.
+- `plugin.json`: the Agent Plugins manifest. Its
+  `extensions.com.openai.hooks` is `[]`, so Codex loads **no hooks** from the
+  plugin (`/hooks` shows 0 for every event). Claude Code's `hooks/hooks.json`
+  is never offered to Codex; Codex's hooks are installed separately, below.
+- `mcp.json`: the same two servers as `.mcp.json`, started as
+  `./scripts/clued`. Codex resolves a `./` command against the installed
+  plugin folder, never the session's working directory, so a repository you
+  open cannot put its own `scripts/clued` in its place. The shim downloads
+  the release binary the plugin's version pins, as in Claude Code (into
+  `~/.claude/plugins/data/clued/bin/`), so no binary install is needed.
+
+`/mcp` then lists `clued` and `mind-palace` as connected. Codex also reads
+the plugin's `skills/` folder.
+
+**Codex's cap on plugin tools.** Codex 0.179.0 hides a plugin's MCP tool
+whose spec (name, description, input schema and the server's instructions,
+which it repeats in every tool's spec) is over 8,000 bytes, and every tool
+past 64,000 bytes for all installed plugins together, without a word. So
+clued keeps its tool descriptions, parameter descriptions and server
+instructions short: `TestCodexPluginToolBudget`
+(`mind-palace/plugin/codex_budget_test.go`) starts both servers as
+`mcp.json` does inside a plugin cache, counts each tool as Codex does but
+never lower (the longer, environment-qualified namespace; the input schema
+with Codex's additions and every keyword kept) and fails over 57,500 bytes
+for the two servers, which leaves 6,500 for other plugins, or over 120
+bytes of instructions for a server. Today that count is about 56,000
+bytes, 82 tools; Codex's own count, with its default namespace, is at least
+1,100 lower.
+
+**Which repository the plugin's servers act on.** Codex starts a plugin's
+MCP servers in the plugin's cache folder, not in your repository, and says
+nothing about the session when it starts them. It names the session's
+directory on every tool call instead, in the call's `_meta`, so clued's
+servers choose the repository per call: they advertise the experimental
+capability `codex/sandbox-state` and take the directory Codex then sends
+(`codex/sandbox-state` `sandboxCwd`), else the single workspace of the turn
+(`x-codex-turn-metadata` `workspaces`), else their own working directory
+([PROTOCOL.md](../PROTOCOL.md#64-the-repository-of-a-tool-call)). The plan,
+story, prime, context and code tools therefore work on the repository you
+have open. A server that finds no directory while it runs in the plugin
+cache (a Codex that sends none of this) refuses those tools with an error
+that says to register the servers in `config.toml` (below) instead; the
+tools over the store (`find_sessions`, `search_transcripts`,
+`search_memory`, …) work either way. Resources (`plan://…`) and `watch` are
+not offered from the plugin cache: they would show the plugin's copy.
+
+**config.toml.** Add to `~/.codex/config.toml` (user level), one table per
+server ([config source](https://github.com/openai/codex/blob/main/codex-rs/config/src/mcp_types.rs);
 format read 2026-12-21). `codex mcp add clued -- /path/to/mind-palace session mcp`
 writes the same entry for you. A server registered here starts in the
-session's working directory, so the plan, story and prime tools work on the
-repository you have open.
+session's working directory, so every tool, resources and `watch`
+included, works on the repository you have open without any metadata. Use
+these with the binary from [Install the binary](#1-install-the-binary), not
+together with the plugin's servers of the same names.
 
 ```toml
 [mcp_servers.clued]
@@ -88,31 +153,6 @@ args = ["mcp", "--no-session-tools", "--tools", "core"]
 ```
 
 On Windows write the path as a TOML literal string, `'C:\Users\you\bin\mind-palace.exe'`.
-
-**Plugin (skills only).** The repository is also a Codex marketplace
-(checked with codex-cli 0.179.0, 2026-12-22):
-
-```bash
-codex plugin marketplace add robbiebyrd/clued   # or the path of a checkout
-codex plugin add clued@clued
-```
-
-(`codex plugin remove clued@clued` and `codex plugin marketplace remove
-clued` undo it.) The plugin gives Codex the skills of `skills/` and nothing
-else:
-
-- **No hooks in the plugin.** The root `plugin.json` sets
-  `extensions.com.openai.hooks` to `[]`, so Codex never loads Claude Code's
-  `hooks/hooks.json` from the plugin (`/hooks` shows 0 for every event).
-  Codex's hooks are installed separately, below.
-- **No MCP servers yet.** Codex starts a plugin's MCP servers in the
-  plugin's cache folder (`~/.codex/plugins/cache/clued/clued/<version>`) and
-  tells them nothing about the session (no working directory, no MCP
-  roots), so the plan, story, prime and code tools would act on the
-  plugin's own copy of clued instead of your repository. The plugin will
-  carry the servers once they can work from the plugin folder (story
-  0263-xg5); until then register them in `config.toml` as above, with or
-  without the plugin.
 
 #### Codex hooks (opt-in)
 
@@ -298,7 +338,9 @@ With the MCP servers registered and no hooks:
 - **Plans and stories**: the `plan_*` and `story_*` tools of the `core` set
   (the one Claude Code registers too), on the repository the agent is working
   in, exactly as in Claude Code
-  ([Plans and stories](plans-and-stories.md)).
+  ([Plans and stories](plans-and-stories.md)): the server's working
+  directory or, for the Codex plugin, the directory each call's `_meta`
+  names ([Codex](#codex)).
 - **Reading sessions Claude Code captured**: the session tools (`find_sessions`,
   `search_transcripts`, `search_memory`, `get_session_context`, `usage`,
   `prime_context` and the rest) read whatever store the machine's config

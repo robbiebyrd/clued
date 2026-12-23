@@ -952,6 +952,34 @@ func (s *Store) SetHookEventFieldIfAbsent(_ context.Context, id any, field strin
 	return true, nil
 }
 
+func (s *Store) AgentEventSessions(_ context.Context, agent string) ([]session.SessionRef, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	seen := map[session.SessionRef]bool{}
+	out := []session.SessionRef{}
+	for _, d := range s.filter(hookEvents, func(d session.Doc) bool {
+		return (strOf(d.Map("agent_event"), "agent") == agent || strOf(d, "clued_agent") == agent) && strOf(d, "session_id") != ""
+	}) {
+		ref := session.SessionRef{AccountID: strOf(d, "account_id"), SessionID: strOf(d, "session_id")}
+		if !seen[ref] {
+			seen[ref] = true
+			out = append(out, ref)
+		}
+	}
+	sortRefs(out)
+	return out, nil
+}
+
+// sortRefs orders refs by account, then session id.
+func sortRefs(refs []session.SessionRef) {
+	sort.Slice(refs, func(i, j int) bool {
+		if refs[i].AccountID != refs[j].AccountID {
+			return refs[i].AccountID < refs[j].AccountID
+		}
+		return refs[i].SessionID < refs[j].SessionID
+	})
+}
+
 func (s *Store) BashEvents(_ context.Context, q session.CommandQuery) ([]session.CommandRow, error) {
 	re, err := compileRe(q.PatternRe)
 	if err != nil {

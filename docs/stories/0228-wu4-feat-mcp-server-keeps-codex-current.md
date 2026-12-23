@@ -1,12 +1,13 @@
 ---
 id: 0228-wu4
-title: MCP server keeps Codex current
+title: Codex-only setups keep a daemon and a current launcher
 purpose: A Codex-only user's launcher pointer and daemon stay right even when a hook is skipped.
 type: feat
-status: pending
+status: in_progress
 priority: "3"
 created: "2026-12-21T14:50:56.381Z"
-updated: "2026-12-23T03:13:01.110Z"
+updated: "2026-12-23T06:04:25.230Z"
+started: "2026-12-23T05:50:26.856Z"
 tags:
   - codex
   - hooks
@@ -22,11 +23,13 @@ links:
   specs:
     - docs/plans/0030-nrn-dsgn-clued-for-codex-and-other-agents-through-open-standards.md
     - docs/plans/0032-z7t-impl-implement-clued-for-codex-and-other-agents.md
+  stories:
+    - ["0263-xg5", "depends"]
   plans:
     - ["0033-tlp", "included", ["6.3"]]
 progress:
   "1":
-    status: pending
+    status: in_progress
   "2":
     status: pending
 sessions:
@@ -34,25 +37,33 @@ sessions:
   - 59c992dc-7e02-4959-a73e-087c3c15b1de
 ---
 
-# MCP server keeps Codex current
+# Codex-only setups keep a daemon and a current launcher
 
 ## Problem Statement
 
-Only Claude Code's session-start updates the pointer and starts the daemon; Codex starts the `clued` MCP server every session without a hook review.
+Rescoped 2026-12-23 after plan 0037-krm (Robbie accepted the rescope). The Go installer (0249-ud8, 0250-xbu) registers Codex hooks through the stable launcher `<data>/bin/clued-hook`, which reads `plugin-root`. Two gaps remain for a user who runs Codex without Claude Code:
+
+- **No daemon.** Only Claude Code's `hooks/session-start` starts (and replaces) the local daemon. Codex capture posts to the daemon and falls back to the WAL (`cli/daemon_post.go`), so in local mode a Codex-only user's events sit in `events.wal` until something else starts a daemon.
+- **Stale launcher.** `plugin-root` is refreshed only by `hooks/register-hooks`. A plugin update that removes the old folder turns every Codex hook into a silent no-op (the launcher exits 0 when the root is missing).
+
+**Impact:** Codex-only users lose capture in local mode, and silently lose every hook after an update.
 
 ## Steps
 
-### 1: Failing tests
+### 1: Start the daemon from Codex's session start (local mode)
 
-Per plan 0032-z7t section 6.3.
+The Codex background run on `session.start` starts the daemon when none answers, the way `hooks/session-start` does (pinned binary through the launcher, the same pid and lock rules, replace an older daemon by its binary marker). Remote mode, `CLUED_NO_CAPTURE=1` or no Codex install record: nothing is started. Document it in PROTOCOL.md.
 
-### 2: Implement
+### 2: Repair plugin-root from the plugin's MCP server (after 0263-xg5)
 
-`codex.EnsureCurrent`, called from the MCP server.
+An MCP server started from a Codex plugin folder rewrites `plugin-root` when the Codex install record exists and the current value names no clued plugin; a value naming a valid clued root is never overwritten (Claude Code shares the file). Verify first that Codex removes the old cache folder on upgrade (plan 0033 assumes it).
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test ./session/agents/codex ./plugin`
+- [ ] With the Codex record present, local mode and no daemon, one Codex `SessionStart` background run starts exactly one daemon and the event reaches the store (test)
+- [ ] Remote mode, `CLUED_NO_CAPTURE=1`, or no Codex record: no daemon is started (test)
+- [ ] A `plugin-root` naming a removed folder is repaired by an MCP server started from a Codex plugin folder; one naming a valid root is left byte-identical (test)
+- [ ] [MANUAL] After a Codex plugin update on a machine without Claude Code, `hook check --agent codex` reports every entry `ok`
 - [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 
 ## Work Log
@@ -60,3 +71,9 @@ Per plan 0032-z7t section 6.3.
 ### 2026-12-22T17:52:08.031Z - Blocked (2026-12-22): depends on the Codex hook installer of plan 0037-krm; rescope once it lands.
 
 ### 2026-12-23T03:13:01.110Z - Unblocked (2026-12-23): the Codex hook installer of plan 0037-krm is on main (v1.2.49). Rescope before starting.
+
+### 2026-12-23T03:26:09.811Z - Rescoped (2026-12-23, accepted by Robbie): what is left after 0249-ud8/0250-xbu is starting the daemon for Codex-only users (step 1, startable) and repairing plugin-root from the plugin's MCP server (step 2, after 0263-xg5).
+
+### 2026-12-23T05:50:29.067Z - Started step 1 (2026-12-23): the daemon start for Codex-only users, off main in its own worktree; step 2 waits for 0263-xg5's code to reach main.
+
+### 2026-12-23T06:04:25.230Z - Step 1 (Codex session start starts the daemon) in progress on feat/0228-codex-daemon-start.

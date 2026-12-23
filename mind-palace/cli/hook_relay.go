@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/collect/prime"
+	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/catchup"
 	"github.com/robbiebyrd/clued/mind-palace/session/codesync"
@@ -20,6 +22,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/hostinfo"
 	"github.com/robbiebyrd/clued/mind-palace/session/ingest"
 	"github.com/robbiebyrd/clued/mind-palace/session/otel"
+	"github.com/robbiebyrd/clued/mind-palace/session/remotesession"
 )
 
 // otelBudget bounds the trace export a SessionEnd capture runs.
@@ -52,7 +55,11 @@ const catchupDirName = "catchup"
 // what is left of the budget, at most 3 s. Everything shares a 5 s budget.
 // A problem is returned as one error (a failed insert is buffered in the
 // WAL, a failed catch-up resumes from the same place next time) and so is
-// one line in hook.log; the event doc already carries clued_agent.
+// one line in hook.log; the event doc already carries clued_agent, which
+// ingest records as the session's agent (relayAgentNote notes, once, a
+// server that drops it). The catch-up's refusal of another
+// agent's transcript outside the projects directory is no problem
+// (expectedCatchupRefusal).
 func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agenthook.Event, event session.Doc) error {
 	ctx, cancel := context.WithTimeout(parent, relayBudget)
 	defer cancel()
@@ -89,12 +96,13 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 	if err != nil {
 		problems.add(err.Error()) // ErrBuffered included: the event is safe, the outage is worth a line
 	}
+	a.relayAgentNote(ctx, cfg, configDir, ev, problems)
 	if tr.SessionID != "" && tr.TranscriptPath != "" {
 		paths := catchup.Paths{
 			SessionID: tr.SessionID, AccountID: accountID, Transcript: tr.TranscriptPath,
 			ProjectsDir: cfg.ProjectsDir, FileHistoryDir: cfg.FileHistoryDir, Host: &host,
 		}
-		if _, err := catchup.Run(ctx, store, paths, filepath.Join(configDir, catchupDirName)); err != nil {
+		if _, err := catchup.Run(ctx, store, paths, filepath.Join(configDir, catchupDirName)); err != nil && !expectedCatchupRefusal(ev, err) {
 			problems.add("catch-up: " + err.Error())
 		}
 	}
@@ -117,6 +125,37 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 		return fmt.Errorf("%s session=%s: %s", name, sid, msg)
 	}
 	return nil
+}
+
+// relayAgentNote notes, once per config directory and server, that the
+// server drops the agent of another agent's session (an older server keeps
+// the rest of it, so the session is listed as Claude Code's until the
+// server is upgraded and session migrate session-agents relabels it). It
+// asks the server only for such an event and only until an answer is kept
+// under the config directory (remotesession.CheckAgentOnce); a failed
+// check says nothing and is asked again next time.
+func (a *App) relayAgentNote(ctx context.Context, cfg session.Config, configDir string, ev *agenthook.Event, problems *problems) {
+	if session.RecordedAgent(ev.Agent) == "" {
+		return
+	}
+	c, err := remote.New(cfg)
+	if err != nil {
+		return // the store opened with the same config; nothing to add
+	}
+	if note, err := remotesession.CheckAgentOnce(ctx, c, configDir); err == nil && note != "" {
+		problems.add(note)
+	}
+}
+
+// expectedCatchupRefusal reports whether the catch-up's error is the
+// refusal every event of an agent other than Claude Code gets: its
+// transcript (a Codex rollout under ~/.codex/sessions) is not under the
+// projects directory, so there is nothing to push and nothing to retry, and
+// a line in hook.log per event would only bury real problems. The event
+// itself is stored by then. Claude Code's transcript is always under the
+// projects directory, so its refusal stays a problem.
+func expectedCatchupRefusal(ev *agenthook.Event, err error) bool {
+	return ev.Agent != session.AgentClaudeCode && errors.Is(err, catchup.ErrOutsideProjects)
 }
 
 // relayCodeSync syncs the worktree an event changed (plan 0010, "Triggers

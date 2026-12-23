@@ -3,10 +3,10 @@ id: 0226-8wq
 title: Codex launcher and data folder
 purpose: Codex hooks run the current clued release from a stable command and never write into Codex's own plugin folder.
 type: feat
-status: pending
+status: rejected
 priority: "3"
 created: "2026-12-21T14:50:54.602Z"
-updated: "2026-12-23T03:12:58.641Z"
+updated: "2026-12-23T06:04:23.995Z"
 tags:
   - codex
   - hooks
@@ -60,3 +60,7 @@ Per plan 0032-z7t section 6.1.
 ### 2026-12-22T17:52:03.224Z - Blocked (2026-12-22): overlaps plan 0037-krm, whose Go installer registers Codex hooks through the stable launcher <data>/bin/clued-hook with install, check and uninstall (stories 0249-ud8, 0250-xbu). Rescope what is left once 0037-krm lands.
 
 ### 2026-12-23T03:12:58.641Z - Unblocked (2026-12-23): plan 0037-krm is on main (v1.2.49). Rescope what is left against hook install|check|uninstall --agent codex (stories 0249-ud8, 0250-xbu) before starting.
+
+### 2026-12-23T03:26:47.374Z - Rejected as superseded (2026-12-23, accepted by Robbie): plan 0037-krm delivered it differently. Codex entries run <launcher> hook run --agent codex (agenthook/register/codex.go); the data folder is fixed at ~/.claude/plugins/data/clued (register.Resolve, hooks/register-hooks); one plugin-root replaces plugin-root-codex; the launcher follows a moved root and exits 0 on a missing one (TestCodexLauncherFollowsAMovedPluginRoot, TestCodexCheckReportsAnUnreachableLauncher); clued_agent is set by listenCapture. Stories 0249-ud8 and 0250-xbu. The stale-pointer case for Codex-only users moved to 0228-wu4.
+
+### 2026-12-23T06:04:23.995Z - Rejected stands (2026-12-23): the Go installer of plan 0037-krm covers the launcher and data folder.

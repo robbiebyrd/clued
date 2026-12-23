@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -220,6 +221,10 @@ func (h *harness) HookEventsWithout(ctx context.Context, field string, after any
 
 func (h *harness) SetHookEventFieldIfAbsent(ctx context.Context, id any, field string, value any) (bool, error) {
 	return h.as("").SetHookEventFieldIfAbsent(ctx, id, field, value)
+}
+
+func (h *harness) AgentEventSessions(ctx context.Context, agent string) ([]session.SessionRef, error) {
+	return h.as("").AgentEventSessions(ctx, agent)
 }
 
 func (h *harness) HookEventIDsByToolUse(ctx context.Context, sessionID string, toolUseIDs []string) ([]string, error) {
@@ -923,6 +928,9 @@ func TestHookEventFillOperationsAreUnsupported(t *testing.T) {
 	if w, err := st.SetHookEventFieldIfAbsent(ctx, "1", "agent_event", session.Doc{}); !errors.Is(err, session.ErrUnsupported) || w {
 		t.Errorf("SetHookEventFieldIfAbsent = %v, %v, want false, ErrUnsupported", w, err)
 	}
+	if refs, err := st.AgentEventSessions(ctx, "codex"); !errors.Is(err, session.ErrUnsupported) || refs != nil {
+		t.Errorf("AgentEventSessions = %v, %v, want nil, ErrUnsupported", refs, err)
+	}
 }
 
 // TestRemoteFileEventsTypedRows runs the suite's file, bash and tool-use
@@ -1102,5 +1110,175 @@ func TestAgainstAServerWithoutAgentEventsTheSessionContextDegrades(t *testing.T)
 	}
 	if _, err := svc.FileHistory(ctx, query.FileHistoryArgs{Path: "x"}); !errors.As(err, &tooOld) {
 		t.Errorf("FileHistory err = %v, want ErrServerTooOld", err)
+	}
+}
+
+// upsertAt is the last_seen of the upsert tests.
+var upsertAt = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+// UpsertSession sends another agent's session as it is, to any server,
+// without asking its capabilities: an older server drops agent and keeps
+// the rest (CheckAgentOnce is how a writer notes that).
+func TestUpsertOfACodexSessionIsSentWithoutACapabilitiesRequest(t *testing.T) {
+	var puts, capsAsked atomic.Int32
+	var body atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/session/capabilities":
+			capsAsked.Add(1)
+			http.NotFound(w, r)
+		case r.Method == "PUT" && r.URL.Path == "/api/v1/session/sessions":
+			puts.Add(1)
+			raw, _ := io.ReadAll(r.Body)
+			body.Store(string(raw))
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"session_id":"cx"}}`))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c, err := remote.New(session.Config{ServerURL: srv.URL, ServerToken: tokenPrefix + "acc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := remotesession.New(c)
+	if err := st.UpsertSession(ctx, session.Session{SessionID: "cx", AccountID: "acc", Agent: session.AgentCodex, Cwd: "/w", LastSeen: upsertAt}); err != nil {
+		t.Fatal(err)
+	}
+	if puts.Load() != 1 || capsAsked.Load() != 0 {
+		t.Errorf("%d puts, %d capabilities requests; want 1 and 0", puts.Load(), capsAsked.Load())
+	}
+	if b, _ := body.Load().(string); !strings.Contains(b, `"agent":"codex"`) || !strings.Contains(b, `"cwd":"/w"`) {
+		t.Errorf("body = %s", b)
+	}
+}
+
+// capsServer answers the capabilities route with caps ("" for a 404) and
+// counts the requests.
+func capsServer(t *testing.T, caps string, asked *atomic.Int32) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/session/capabilities" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		asked.Add(1)
+		if caps == "" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(caps))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestCheckAgentOnceNotesAnOldServerOnce(t *testing.T) {
+	for _, tc := range []struct{ name, caps string }{
+		{"no route", ""},
+		{"agent false", `{"ok":true,"result":{"agent":false}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var asked atomic.Int32
+			srv := capsServer(t, tc.caps, &asked)
+			c, err := remote.New(session.Config{ServerURL: srv.URL, ServerToken: "t"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			note, err := remotesession.CheckAgentOnce(ctx, c, dir)
+			if err != nil || !strings.Contains(note, srv.URL) || !strings.Contains(note, "session migrate session-agents") {
+				t.Fatalf("first check = %q, %v; want the note", note, err)
+			}
+			for range 3 {
+				if note, err := remotesession.CheckAgentOnce(ctx, c, dir); note != "" || err != nil {
+					t.Errorf("a later check = %q, %v; want nothing", note, err)
+				}
+			}
+			if asked.Load() != 1 {
+				t.Errorf("capabilities asked %d times, want once per state directory", asked.Load())
+			}
+			files, _ := filepath.Glob(filepath.Join(dir, "agent-capability-*.json"))
+			if len(files) != 1 {
+				t.Fatalf("state files = %v", files)
+			}
+			if fi, err := os.Stat(files[0]); err != nil || fi.Mode().Perm() != 0o600 {
+				t.Errorf("state file mode = %v (%v), want 0600", fi.Mode().Perm(), err)
+			}
+			// Another server is asked on its own.
+			other := capsServer(t, `{"ok":true,"result":{"agent":true}}`, &asked)
+			oc, _ := remote.New(session.Config{ServerURL: other.URL, ServerToken: "t"})
+			if note, err := remotesession.CheckAgentOnce(ctx, oc, dir); note != "" || err != nil || asked.Load() != 2 {
+				t.Errorf("another server: %q, %v, %d requests", note, err, asked.Load())
+			}
+		})
+	}
+}
+
+func TestCheckAgentOnceAsksAServerThatStoresTheAgentOnce(t *testing.T) {
+	var asked atomic.Int32
+	srv := capsServer(t, `{"ok":true,"result":{"agent":true,"agentEvents":1}}`, &asked)
+	c, err := remote.New(session.Config{ServerURL: srv.URL, ServerToken: "t"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for range 3 {
+		if note, err := remotesession.CheckAgentOnce(ctx, c, dir); note != "" || err != nil {
+			t.Errorf("check = %q, %v; want nothing", note, err)
+		}
+	}
+	if asked.Load() != 1 {
+		t.Errorf("capabilities asked %d times, want once", asked.Load())
+	}
+}
+
+// A transport error (or any failure but a 404) keeps nothing: the next
+// check asks again, and no note is given for it.
+func TestCheckAgentOnceKeepsNothingOnATransportError(t *testing.T) {
+	closed := httptest.NewServer(http.NotFoundHandler())
+	url := closed.URL
+	closed.Close()
+	c, err := remote.New(session.Config{ServerURL: url, ServerToken: "t"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if note, err := remotesession.CheckAgentOnce(ctx, c, dir); err == nil || note != "" {
+		t.Fatalf("check = %q, %v; want an error and no note", note, err)
+	}
+	if files, _ := filepath.Glob(filepath.Join(dir, "agent-capability-*")); len(files) != 0 {
+		t.Errorf("a failed check kept %v", files)
+	}
+	var asked atomic.Int32
+	five := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"ok":false,"error":{"kind":"x","message":"m"}}`))
+	}))
+	t.Cleanup(five.Close)
+	c, _ = remote.New(session.Config{ServerURL: five.URL, ServerToken: "t"})
+	for range 2 {
+		if note, err := remotesession.CheckAgentOnce(ctx, c, dir); err == nil || note != "" {
+			t.Errorf("500: %q, %v", note, err)
+		}
+	}
+	if asked.Load() != 2 {
+		t.Errorf("a 500 was kept: asked %d times, want 2", asked.Load())
+	}
+}
+
+func TestUpsertOfACodexSessionReachesAServerThatStoresTheAgent(t *testing.T) {
+	s := newServer(t, false, sessionapi.Options{})
+	st := s.client(t, "acc")
+	if err := st.UpsertSession(ctx, session.Session{SessionID: "cx", AccountID: "acc", Agent: session.AgentCodex, ProjectPath: "/p/cx", LastSeen: upsertAt}); err != nil {
+		t.Fatal(err)
+	}
+	d, err := st.GetSession(ctx, "acc", "cx")
+	if err != nil || d["agent"] != "codex" || d["project_path"] != "/p/cx" {
+		t.Fatalf("stored session = %v, %v", d, err)
 	}
 }

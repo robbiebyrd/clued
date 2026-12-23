@@ -19,6 +19,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/collect"
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxtmpl"
 	"github.com/robbiebyrd/clued/mind-palace/collect/prime"
+	"github.com/robbiebyrd/clued/mind-palace/mcprepo"
 	"github.com/robbiebyrd/clued/mind-palace/session/query"
 )
 
@@ -76,21 +77,21 @@ type templateEntry struct {
 	Ignored     string `json:"ignored,omitempty"`
 }
 
-// projectDir is the directory a context tool reads: cwd made absolute, the
-// server's working directory when empty. It must be a directory.
-func projectDir(cwd string) (string, error) {
+// projectDir is the directory a context tool reads: cwd when absolute;
+// otherwise the call's repository directory (mcprepo.Dir: the directory
+// the call's _meta names, else the server's working directory, refused
+// inside a Codex plugin cache) when cwd is empty, or cwd joined to it when
+// relative. It must be a directory.
+func projectDir(ctx context.Context, cwd string) (string, error) {
 	root := cwd
-	if root == "" {
-		wd, err := os.Getwd()
+	if !filepath.IsAbs(root) {
+		dir, err := mcprepo.Dir(ctx)
 		if err != nil {
 			return "", err
 		}
-		root = wd
+		root = filepath.Join(dir, root)
 	}
-	root, err := filepath.Abs(root)
-	if err != nil {
-		return "", err
-	}
+	root = filepath.Clean(root)
 	if info, err := os.Stat(root); err != nil || !info.IsDir() {
 		return "", fmt.Errorf("cwd %q is not a directory", root)
 	}
@@ -140,7 +141,7 @@ func (t *Tools) renderContextHandler() mcp.ToolHandler {
 		if err != nil {
 			return failure(err), nil
 		}
-		root, err := projectDir(args.Cwd)
+		root, err := projectDir(ctx, args.Cwd)
 		if err != nil {
 			return failure(err), nil
 		}
@@ -320,7 +321,7 @@ func (t *Tools) listTemplatesHandler() mcp.ToolHandler {
 		if err := decodeArgs(req, &args); err != nil {
 			return failure(err), nil
 		}
-		root, err := projectDir(args.Cwd)
+		root, err := projectDir(ctx, args.Cwd)
 		if err != nil {
 			return failure(err), nil
 		}

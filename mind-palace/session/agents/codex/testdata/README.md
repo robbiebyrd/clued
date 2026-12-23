@@ -3,7 +3,7 @@
 Real recordings from the OpenAI Codex CLI, for the Codex agent adapter (plan
 0033-tlp, stories 0208-8fw and 0209-tdt). Nothing here is written by hand
 except `environment/plugin-hook-env.txt` (transcribed from a hook's log, see
-below).
+below); `environment/mcp-tools-call.json` was redacted by hand (section 6).
 
 ## Pinned version
 
@@ -25,7 +25,7 @@ account listed). OS: Linux x86_64, `TZ` = UTC.
 |---|---|
 | `rollouts/<scenario>/` | The rollout file(s) Codex wrote under `$CODEX_HOME/sessions/YYYY/MM/DD/`, redacted, file names kept |
 | `hooks/<scenario>/NN-<Event>.json` | Every hook payload Codex sent on stdin, in arrival order (pretty-printed by the redaction) |
-| `environment/` | What a hook process and an MCP server process see (env, cwd, argv), and the MCP `initialize` params |
+| `environment/` | What a hook process and an MCP server process see (env, cwd, argv), the MCP `initialize` params, and one `tools/call` with its `_meta` (`mcp-tools-call.json`, see section 6) |
 | `redact.sh` | The redaction that turned the raw recordings into these files |
 
 Scenarios (all in a scratch git repository, `/tmp/scratch/codex-scratch`):
@@ -354,9 +354,23 @@ hand off stdin.
 
 ### 6. Can an MCP server find the session?
 
-No (observed): neither the MCP server's env nor its `initialize` params carry
-a session id, thread id, rollout path or `CODEX_HOME`; cwd is the session cwd
-(config servers) or the plugin root (plugin servers). With
+Not at startup (observed): neither the MCP server's env nor its `initialize`
+params carry a session id, thread id, rollout path or `CODEX_HOME`; cwd is
+the session cwd (config servers) or the plugin root (plugin servers).
+
+Per tool call, yes (observed 2026-12-22, story 0263-xg5, with a throwaway
+plugin MCP server in a scratch repository): every `tools/call` carries
+`params._meta` with `x-codex-turn-metadata` (`session_id`, `thread_id`,
+`turn_id`, `model`, `workspaces` keyed by absolute git root, `codex_version`,
+…), `plugin_id`, `sessionId`, `threadId`; and, because the server advertised
+the experimental capability `codex/sandbox-state` in `initialize`,
+`codex/sandbox-state` (and the deprecated `codex/sandbox-state-meta`) with
+`sandboxCwd`, a `file://` URI of the turn's working directory.
+`environment/mcp-tools-call.json` is that call as the probe server logged it
+(its `cwd` key is the server's working directory, added by the probe, not
+part of the request), redacted by hand: the scratch repository is
+`/work/repo` and `$HOME` is `/home/user`. `mind-palace/mcprepo` reads it
+(the servers choose the repository per call from it). With
 `mcp_connection_sharing` on by default, one server process may also serve
 several sessions. A remote-mode catch-up in the MCP server would have to find
 the rollout itself (for example the newest `threads` row for its cwd in

@@ -12,6 +12,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -24,6 +25,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/kind"
 	"github.com/robbiebyrd/clued/mind-palace/markdown"
+	"github.com/robbiebyrd/clued/mind-palace/mcprepo"
 	"github.com/robbiebyrd/clued/mind-palace/model"
 	"github.com/robbiebyrd/clued/mind-palace/ops"
 	"github.com/robbiebyrd/clued/mind-palace/server/eventstream"
@@ -64,6 +66,23 @@ type Options struct {
 	// (eventstream.Follow: revoked, or no longer allowed the request's
 	// project, ends the call with a forbidden error).
 	Recheck time.Duration
+	// Repo, when set, resolves the repository directory of every tool
+	// call from its _meta (mcprepo.Resolver.Middleware) and advertises the
+	// experimental capability codex/sandbox-state, so Codex names the
+	// session's directory on each call. The stdio server sets it; the
+	// HTTPS endpoint (Multi) does not.
+	Repo *mcprepo.Resolver
+	// PalaceFor, when set, returns the palace a plan or story tool call
+	// acts on (the stdio server: the palace of the directory Repo resolved
+	// for the call); its error is the call's tool error. Nil acts on the
+	// bound palace.
+	PalaceFor func(ctx context.Context) (*service.Palace, error)
+	// Unbound, when set, says the bound palace is not the caller's
+	// repository (the server started inside a Codex plugin cache): its
+	// documents are neither offered as resources nor forwarded as
+	// notifications, and watch answers this error. Tools are still
+	// registered from it.
+	Unbound error
 	// sessionPrefix, when set by Multi, starts every Streamable HTTP
 	// session id of this server so a session can be told apart from those
 	// of the other palaces.
@@ -115,19 +134,32 @@ func New(palace *service.Palace, regs ops.Registries, opts *Options) *Server {
 		Instructions: serverInstructions,
 		Logger:       opts.Logger,
 		SubscribeHandler: func(ctx context.Context, req *mcp.SubscribeRequest) error {
+			if opts.Unbound != nil {
+				return opts.Unbound
+			}
 			_, _, err := s.documentFromURI(ctx, req.Params.URI)
 			return err
 		},
 		UnsubscribeHandler: func(context.Context, *mcp.UnsubscribeRequest) error { return nil },
+	}
+	if opts.Repo != nil {
+		serverOpts.Capabilities = mcprepo.Capabilities()
 	}
 	if opts.sessionPrefix != "" {
 		prefix := opts.sessionPrefix
 		serverOpts.GetSessionID = func() string { return prefix + rand.Text() }
 	}
 	s.MCP = mcp.NewServer(&mcp.Implementation{Name: "mind-palace", Title: "Mind Palace (plans and stories)", Version: Version}, serverOpts)
+	if opts.Repo != nil {
+		opts.Repo.Install(s.MCP)
+	}
 	s.addTools()
 	for _, p := range opts.Tools {
 		p.AddTools(s.MCP, opts.ToolPrefix)
+	}
+	if opts.Unbound != nil {
+		// The bound palace is the plugin cache's copy, not the caller's.
+		return s
 	}
 	s.addResources()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -153,10 +185,11 @@ func (s *Server) RunStdio(ctx context.Context) error {
 	return s.MCP.Run(ctx, &mcp.StdioTransport{})
 }
 
-const instructions = `Mind Palace: create, read, update and monitor Plans (design and implementation plans) and Stories (issues: bugs, features, improvements, chores, tasks), stored as Markdown with YAML front matter.
-Tools are named <kind>_<operation> (plan_create, story_setStatus); sync and getConfig span both kinds.
-Start with plan_getTemplate / story_getTemplate to learn the content layouts and <kind>_getSchema / getConfig for the creation schemas, types, statuses and workflow.
-Every write is validated; status changes follow the configured workflow (see <kind>_getTransitions). A story cannot be completed while an acceptance criterion is open (story_getCriteria, story_setCriterion). Documents are also resources at plan://<id> and story://<id> (Markdown; append /json for the structured form); subscribe to them or call watch to receive updates.`
+// instructions are the server's instructions. Codex repeats them in the
+// spec of every tool (plugin/codex_budget_test.go), so they hold one
+// sentence; the rules a model must follow are in the descriptions of the
+// tools that apply them (setStatus: the workflow and the open criteria).
+const instructions = `Plans and stories; JSON results.`
 
 // ToolName returns the tool name of an operation of a kind.
 func (s *Server) ToolName(kindName, op string) string {
@@ -192,7 +225,7 @@ func (s *Server) addTools() {
 				// The core tier leaves the inlined document schema out of
 				// the tool list; getSchema serves it.
 				schema, err = op.CompactInputSchema(svc)
-				description += fmt.Sprintf(" The input's JSON Schema is returned by %s.", s.ToolName(k.Name, "getSchema"))
+				description += fmt.Sprintf(" Input schema: %s; content layout: %s.", s.ToolName(k.Name, "getSchema"), s.ToolName(k.Name, "getTemplate"))
 			}
 			if err != nil {
 				continue
@@ -203,6 +236,10 @@ func (s *Server) addTools() {
 				InputSchema: schema,
 				Annotations: &mcp.ToolAnnotations{ReadOnlyHint: op.ReadOnly, DestructiveHint: boolPtr(op.Destructive), IdempotentHint: op.ReadOnly},
 			}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				svc, err := s.serviceFor(ctx, svc)
+				if err != nil {
+					return errorResult(err), nil
+				}
 				res, err := reg.Invoke(ctx, svc, op.Name, req.Params.Arguments)
 				if err != nil {
 					return errorResult(err), nil
@@ -213,18 +250,48 @@ func (s *Server) addTools() {
 	}
 	s.MCP.AddTool(&mcp.Tool{
 		Name:        s.opts.ToolPrefix + "watch",
-		Description: "Block until one of the given documents (or any document when none are given) changes, or the timeout passes. Returns the events seen. Use it to monitor progress when resource subscriptions are not available.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{"kind":{"type":"string","enum":["plan","story"],"description":"Document kind to watch (empty = every kind)"},"ids":{"type":"array","items":{"type":"string"},"description":"Document ids to watch (empty = every document of the kind)"},"plans":{"type":"array","items":{"type":"string"},"description":"Shortcut: plan ids to watch"},"stories":{"type":"array","items":{"type":"string"},"description":"Shortcut: story ids to watch"},"timeoutSeconds":{"type":"number","description":"Seconds to wait (default 30, max 600)"},"topics":{"type":"array","items":{"type":"string"},"description":"Topic mode: event topics to watch (plan, story, template, session, ...; * = all but hook and transcript). Returns CloudEvents and next, a position to pass as since"},"types":{"type":"array","items":{"type":"string"},"description":"Topic mode: narrow by event type (exact, or a prefix ending in *)"},"subjects":{"type":"array","items":{"type":"string"},"description":"Topic mode: narrow by subject"},"scope":{"type":"string","enum":["project","account"],"description":"Topic mode: project (default) or account"},"projects":{"type":"array","items":{"type":"string"},"description":"Topic mode, account scope: project slugs to watch"},"since":{"description":"Topic mode: resume after this position, the next of the last call (\"<epoch>:<seq>\" or {epoch, seq}); absent = from now"}},"additionalProperties":false}`),
+		Description: "Wait until a document changes (those named, else any) or the timeout; returns the events. With topics: CloudEvents and next, narrowed by types, subjects, scope, projects, since. For clients that cannot subscribe to plan://<id>, story://<id>.",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"kind":{"type":"string","enum":["plan","story"]},"ids":{"type":"array","items":{"type":"string"}},"plans":{"type":"array","items":{"type":"string"},"description":"Plan ids (sets kind)"},"stories":{"type":"array","items":{"type":"string"},"description":"Story ids (sets kind)"},"timeoutSeconds":{"type":"number","description":"Default 30, max 600"},"topics":{"type":"array","items":{"type":"string"},"description":"plan, story, session, …; * = all but hook and transcript"},"types":{"type":"array","items":{"type":"string"},"description":"Exact, or a prefix ending in *"},"subjects":{"type":"array","items":{"type":"string"}},"scope":{"type":"string","enum":["project","account"],"description":"Default project"},"projects":{"type":"array","items":{"type":"string"},"description":"Slugs (account scope)"},"since":{"description":"The last call's next; absent = from now"}},"additionalProperties":false}`),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, s.watch)
 }
 
 func boolPtr(b bool) *bool { return &b }
 
+// serviceFor returns the service of bound's kind a tool call acts on: from
+// the palace PalaceFor picks for the call, else bound itself.
+func (s *Server) serviceFor(ctx context.Context, bound *service.Service) (*service.Service, error) {
+	if s.opts.PalaceFor == nil {
+		return bound, nil
+	}
+	palace, err := s.opts.PalaceFor(ctx)
+	if err != nil {
+		var refused *mcprepo.RefusedError
+		if errors.As(err, &refused) {
+			return nil, &service.Error{Kind: service.KindBadRequest, Message: err.Error(), Cause: err}
+		}
+		return nil, err
+	}
+	if palace == nil || palace == s.palace {
+		return bound, nil
+	}
+	svc, err := palace.Service(bound.Kind().Name)
+	if err != nil {
+		return nil, err
+	}
+	if svc == nil {
+		return nil, &service.Error{Kind: service.KindBadRequest, Message: fmt.Sprintf("the repository of this call has no %s documents", bound.Kind().Name)}
+	}
+	return svc, nil
+}
+
 func (s *Server) watch(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	// A server shutting down ends the call (eventstream.WithShutdown).
 	ctx, cancel := eventstream.UntilShutdown(ctx)
 	defer cancel()
+	if s.opts.Unbound != nil {
+		return errorResult(&service.Error{Kind: service.KindBadRequest, Message: s.opts.Unbound.Error(), Cause: s.opts.Unbound}), nil
+	}
 	var p struct {
 		Kind           string   `json:"kind"`
 		IDs            []string `json:"ids"`

@@ -115,7 +115,7 @@ func (s *Service) Handle(ctx context.Context, event session.Doc) (Tracked, error
 		tr.Event = decoded
 	}
 	if sessionID != "" {
-		tr.FirstSeen = s.track(ctx, sessionID, transcriptPath, cwd)
+		tr.FirstSeen = s.track(ctx, sessionSeen{id: sessionID, transcriptPath: transcriptPath, cwd: cwd, agent: agentOf(event)})
 		s.run(ctx, func(ctx context.Context) { s.touch(ctx, sessionID, time.Now()) })
 	}
 	ev := make(session.Doc)
@@ -189,7 +189,8 @@ func (s *Service) FlushWAL(ctx context.Context) error {
 // track registers a session the first time it is seen and reports whether
 // this was that first time. Later events trigger one git lookup at a time
 // until an origin is known.
-func (s *Service) track(ctx context.Context, sessionID, transcriptPath, cwd string) bool {
+func (s *Service) track(ctx context.Context, seen sessionSeen) bool {
+	sessionID, cwd := seen.id, seen.cwd
 	// A session id becomes a path element for the daemon's tailers and the
 	// relay's catch-up state, so one that is not a single local element is
 	// stored as an event but never tracked as a session.
@@ -201,7 +202,7 @@ func (s *Service) track(ctx context.Context, sessionID, transcriptPath, cwd stri
 	if s.seen == nil {
 		s.seen = map[string]*sessionState{}
 	}
-	if state, seen := s.seen[sessionID]; seen {
+	if state, known := s.seen[sessionID]; known {
 		lookup := !state.gitOriginFound && !state.gitLookup && cwd != "" && s.Git != nil
 		if lookup {
 			state.gitLookup = true
@@ -215,12 +216,35 @@ func (s *Service) track(ctx context.Context, sessionID, transcriptPath, cwd stri
 	state := &sessionState{stored: make(chan struct{})}
 	s.seen[sessionID] = state
 	s.mu.Unlock()
-	s.run(ctx, func(ctx context.Context) { s.upsertSession(ctx, sessionID, transcriptPath, cwd, state) })
+	s.run(ctx, func(ctx context.Context) { s.upsertSession(ctx, seen, state) })
 	return true
 }
 
-func (s *Service) upsertSession(ctx context.Context, sessionID, transcriptPath, cwd string, state *sessionState) {
+// sessionSeen is what an event says about its session.
+type sessionSeen struct {
+	id, transcriptPath, cwd string
+	// agent is the session's Session.Agent: "" for Claude Code.
+	agent string
+}
+
+// agentOf is the Session.Agent of the event's session, from the agent the
+// hook path named (clued_agent, which listenCapture sets to the adapter's
+// agent before the event reaches the daemon or the relay): "" for Claude
+// Code, for an event without it (clued's own records, a status line
+// sample) and for an agent clued does not know.
+func agentOf(event session.Doc) string {
+	name, _ := event.String("clued_agent")
+	return session.RecordedAgent(name)
+}
+
+// upsertSession records the session on its first sight. A session of
+// another agent than Claude Code (seen.agent set) is stored with its agent
+// and with the project_path its cwd gives (session.AgentProjectPath); a
+// Claude Code session gets neither, so its document is what it always was
+// (its project_path comes from its transcript's directory, in backfill).
+func (s *Service) upsertSession(ctx context.Context, seen sessionSeen, state *sessionState) {
 	defer close(state.stored)
+	sessionID, cwd := seen.id, seen.cwd
 	origin, branch := s.lookupGit(ctx, cwd)
 	if origin != "" {
 		s.mu.Lock()
@@ -229,11 +253,15 @@ func (s *Service) upsertSession(ctx context.Context, sessionID, transcriptPath, 
 	}
 	sctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
-	err := s.Store.UpsertSession(sctx, session.Session{
-		SessionID: sessionID, TranscriptPath: transcriptPath, Cwd: cwd,
+	rec := session.Session{
+		SessionID: sessionID, TranscriptPath: seen.transcriptPath, Cwd: cwd,
 		GitOrigin: origin, GitBranch: branch,
 		AccountID: s.AccountID, Host: &s.Host, LastSeen: time.Now(),
-	})
+	}
+	if seen.agent != "" {
+		rec.Agent, rec.ProjectPath = seen.agent, session.AgentProjectPath(cwd)
+	}
+	err := s.Store.UpsertSession(sctx, rec)
 	if err != nil && ctx.Err() == nil {
 		s.logger().Error("upsert session failed", "session_id", sessionID, "err", err)
 	}

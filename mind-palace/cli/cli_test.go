@@ -14,6 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/sessionmcp"
 	_ "github.com/robbiebyrd/clued/mind-palace/store/filestore"
 	_ "github.com/robbiebyrd/clued/mind-palace/store/memstore"
 )
@@ -403,7 +404,7 @@ func TestMCPNoSessionToolsFlagKeepsOnlyPalaceTools(t *testing.T) {
 			t.Errorf("session tool %s present despite --no-session-tools: %v", unwanted, names)
 		}
 	}
-	if strings.Contains(cs.InitializeResult().Instructions, "find_sessions") {
+	if strings.Contains(cs.InitializeResult().Instructions, sessionmcp.Instructions) {
 		t.Errorf("instructions = %q, want no session tools described", cs.InitializeResult().Instructions)
 	}
 	if code := rc.stop(t); code != 0 {
@@ -430,7 +431,7 @@ func TestServeExposesSessionToolsOverStreamableHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertPalaceAndSessionTools(t, toolNames(t, ctx, cs))
-	if !strings.Contains(cs.InitializeResult().Instructions, "find_sessions") {
+	if !strings.HasSuffix(cs.InitializeResult().Instructions, "\n\n"+sessionmcp.Instructions) {
 		t.Errorf("instructions = %q, want the session tools described", cs.InitializeResult().Instructions)
 	}
 	_ = cs.Close() // an open stream would hold the server's shutdown

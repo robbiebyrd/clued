@@ -98,8 +98,13 @@ then `/reload-plugins`.
 
 For an agent other than Claude Code (Codex, Cursor, Gemini CLI, VS Code with
 Copilot) the two MCP servers and the skills install by hand, without session
-capture: see [docs/other-agents.md](docs/other-agents.md). To host a clued
-server for several machines, see [docs/server.md](docs/server.md).
+capture: see [docs/other-agents.md](docs/other-agents.md). Codex can also
+install the servers and the skills as a plugin from this repository's Codex
+marketplace (`codex plugin marketplace add robbiebyrd/clued`, then `codex
+plugin add clued@clued`): the servers then start in the plugin's folder and
+take the repository of each tool call from the directory Codex names in the
+call. To host a clued server for several machines, see
+[docs/server.md](docs/server.md).
 
 ## A short tour
 

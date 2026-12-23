@@ -2,6 +2,7 @@ package sessionmcp_test
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -53,6 +54,33 @@ func TestSubsetDropsTheToolsThatNeedTheLocalDisk(t *testing.T) {
 		remote.AddTools(shared, "pfx_")
 		if names := toolNames(t, connectClient(t, shared, nil)); len(names) != 15 || names["pfx_restore_session"] || !names["pfx_find_sessions"] {
 			t.Errorf("prefixed subset = %v", names)
+		}
+		// remember's project has a default only where the caller has a
+		// repository: the remote subset (the server's /mcp) requires it.
+		for _, c := range []struct {
+			tools *sessionmcp.Tools
+			want  string
+		}{{remote, "(required)"}, {full, "(default: the call's repository's)"}} {
+			res, err := connectClient(t, c.tools.Server(), nil).ListTools(context.Background(), nil)
+			must(t, err)
+			for _, tool := range res.Tools {
+				if tool.Name != "remember" {
+					continue
+				}
+				raw, err := json.Marshal(tool.InputSchema)
+				must(t, err)
+				var schema struct {
+					Properties struct {
+						Project struct {
+							Description string `json:"description"`
+						} `json:"project"`
+					} `json:"properties"`
+				}
+				must(t, json.Unmarshal(raw, &schema))
+				if !strings.Contains(schema.Properties.Project.Description, c.want) {
+					t.Errorf("remember's project = %q, want it to say %s", schema.Properties.Project.Description, c.want)
+				}
+			}
 		}
 		if remote.Instructions() != sessionmcp.RemoteInstructions || full.Instructions() != sessionmcp.Instructions {
 			t.Error("Instructions does not follow the subset")

@@ -22,6 +22,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"github.com/robbiebyrd/clued/mind-palace/collect/prime"
 	"github.com/robbiebyrd/clued/mind-palace/events"
+	"github.com/robbiebyrd/clued/mind-palace/mcprepo"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/service"
 	"github.com/robbiebyrd/clued/mind-palace/session"
@@ -196,7 +197,16 @@ func (a *App) sessionTools() *sessionmcp.Tools {
 	if a.sess.configPath != "" {
 		tools.ConfigPath = absPath(a.sess.configPath)
 	}
+	// Started inside a Codex plugin cache, the working directory's project
+	// is the plugin's copy: each call names its own (mcprepo).
+	tools.CodeUnprobed = a.repoResolver().InPluginCache(workingDir())
 	return tools
+}
+
+// repoResolver is the resolver of the stdio MCP servers' tool calls
+// (mcprepo): the call's _meta, else this process's working directory.
+func (a *App) repoResolver() *mcprepo.Resolver {
+	return &mcprepo.Resolver{Getwd: processDir}
 }
 
 // closeSessionStore disconnects the store if one was opened.
@@ -967,7 +977,11 @@ func (a *App) sessionMCPCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			srv := mcp.NewServer(&mcp.Implementation{Name: "clued", Version: sessionmcp.Version}, &mcp.ServerOptions{Instructions: sessionmcp.Instructions})
+			// The repository of each tool call: the directory the call's
+			// _meta names (Codex, which sends codex/sandbox-state to a
+			// server that advertises it), else this working directory.
+			srv := mcp.NewServer(&mcp.Implementation{Name: "clued", Version: sessionmcp.Version}, &mcp.ServerOptions{Instructions: sessionmcp.Instructions, Capabilities: mcprepo.Capabilities()})
+			a.repoResolver().Install(srv)
 			a.sessionTools().AddTools(srv, prefix)
 			if err := srv.Run(ctx, stdioTransport()); err != nil && !errors.Is(err, context.Canceled) {
 				return a.sessionFail(err)

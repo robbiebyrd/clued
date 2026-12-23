@@ -1063,6 +1063,39 @@ func (s *Store) SetHookEventFieldIfAbsent(ctx context.Context, id any, field str
 	return res.ModifiedCount > 0, nil
 }
 
+func (s *Store) AgentEventSessions(ctx context.Context, agent string) ([]session.SessionRef, error) {
+	// No index serves agent_event.agent or clued_agent: a one-off
+	// migration scans.
+	pipeline := bson.A{
+		key("$match", key("$or", bson.A{key("agent_event.agent", agent), key("clued_agent", agent)}, "session_id", key("$nin", bson.A{nil, ""}))),
+		key("$group", key("_id", key("account_id", "$account_id", "session_id", "$session_id"))),
+		key("$sort", key("_id.account_id", 1, "_id.session_id", 1)),
+	}
+	cur, err := s.coll(hookEvents).Aggregate(ctx, pipeline, options.Aggregate().SetAllowDiskUse(true))
+	if err != nil {
+		return nil, err
+	}
+	var found []struct {
+		ID struct {
+			AccountID any `bson:"account_id"`
+			SessionID any `bson:"session_id"`
+		} `bson:"_id"`
+	}
+	if err := cur.All(ctx, &found); err != nil {
+		return nil, err
+	}
+	out := make([]session.SessionRef, 0, len(found))
+	for _, f := range found {
+		account, _ := f.ID.AccountID.(string)
+		sid, ok := f.ID.SessionID.(string)
+		if !ok {
+			continue // a session id that is not a string names no session record
+		}
+		out = append(out, session.SessionRef{AccountID: account, SessionID: sid})
+	}
+	return out, nil
+}
+
 func (s *Store) BashEvents(ctx context.Context, q session.CommandQuery) ([]session.CommandRow, error) {
 	command := key("$type", "string")
 	if q.PatternRe != "" {

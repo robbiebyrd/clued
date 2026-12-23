@@ -41,13 +41,18 @@ func budgetSchema(spec toolSpec) toolSpec {
 		props = map[string]any{}
 		schema["properties"] = props
 	}
-	props["max_tokens"] = map[string]any{"type": "number", "description": fmt.Sprintf("Approximate size limit of the result in tokens (default %d, at least %d)", spec.budget, query.MinTokens)}
-	if spec.name != "get_session_context" { // its next is a read_transcript cursor
-		props["cursor"] = map[string]any{"type": "string", "description": "The next value of a truncated result, to continue after it (the other arguments must stay the same)"}
+	// The rule is said once, in the description: every byte of the
+	// schema is in front of the model (plugin/codex_budget_test.go).
+	props["max_tokens"] = map[string]any{"type": "number"}
+	spec.description += fmt.Sprintf(" Result cut to about %d tokens (max_tokens ≥ %d)", spec.budget, query.MinTokens)
+	if spec.name == "get_session_context" { // its next is a read_transcript cursor
+		spec.description += "."
+	} else {
+		props["cursor"] = map[string]any{"type": "string"}
+		spec.description += "; to continue, pass its next as cursor with the same arguments."
 	}
 	raw, _ := json.Marshal(schema)
 	spec.schema = string(raw)
-	spec.description += fmt.Sprintf(" The result is cut to about %d tokens (max_tokens): a cut result says \"truncated\": true (a list becomes {\"items\", \"truncated\", \"next\"}), and its next, passed as cursor, continues it.", spec.budget)
 	return spec
 }
 

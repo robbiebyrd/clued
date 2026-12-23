@@ -129,6 +129,7 @@ func run(t *testing.T, open func(*testing.T) session.Store, only []string) {
 		{"set hook event field if absent writes once, also concurrently", setHookEventFieldIfAbsentWritesOnce},
 		{"hook event field operations refuse other fields", hookEventFieldOperationsRefuseOtherFields},
 		{"a malformed agent_event is scanned and repaired", malformedAgentEventIsRepaired},
+		{"agent event sessions lists each account's sessions of one agent once", agentEventSessions},
 		{"find sessions caps the limit at 500 and treats a limit of 0 or less as the cap", findSessionsLimitCap},
 		{"a limit of 0 or less means no limit on lines, bash events and unenriched", nonPositiveLimitIsUnlimited},
 		{"delete account removes only that account's documents", deleteAccount},
@@ -777,6 +778,15 @@ func sessionAgent(t *testing.T, s session.Store) {
 	// An empty name is not an agent: it matches nothing, not the sessions
 	// without one.
 	eq(t, "an empty agent name matches nothing", find(""), []string{})
+
+	// A Codex session's project_path comes from its first hook event; a
+	// later upsert without one (or without an agent) keeps both.
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: "cx", AccountID: "acc", Agent: session.AgentCodex, ProjectPath: "/p/cx", LastSeen: t0.Add(6 * time.Hour)}))
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: "cx", AccountID: "acc", Cwd: "/elsewhere", LastSeen: t0.Add(7 * time.Hour)}))
+	cx := ok(s.GetSession(ctx, "acc", "cx"))
+	eq(t, "a re-upsert without a project_path keeps it", cx["project_path"], "/p/cx")
+	eq(t, "and keeps the agent", cx["agent"], "codex")
+	eq(t, "codex still finds it", find("codex"), []string{"cx"})
 }
 
 func findSessionsInvalidRegex(t *testing.T, s session.Store) {
@@ -2685,6 +2695,29 @@ func fillStore(t *testing.T, s session.Store) {
 	if _, err := s.HookEventsWithout(ctx, "agent_event", nil, 1); errors.Is(err, session.ErrUnsupported) {
 		t.Skip("a client adapter: the fill runs where the store is local")
 	}
+}
+
+func agentEventSessions(t *testing.T, s session.Store) {
+	fillStore(t, s)
+	codex := session.Doc{"v": 1, "agent": "codex", "kind": "tool.post"}
+	claude := session.Doc{"v": 1, "agent": "claude-code", "kind": "tool.post"}
+	for _, ev := range []session.Doc{
+		{"session_id": "s2", "account_id": "acc", "agent_event": codex},
+		{"session_id": "s1", "account_id": "acc", "agent_event": codex},
+		{"session_id": "s2", "account_id": "acc", "agent_event": codex}, // the same session again
+		{"session_id": "s2", "account_id": "other", "agent_event": codex},
+		{"session_id": "cc", "account_id": "acc", "agent_event": claude},
+		{"session_id": "s3", "account_id": "acc"},                         // no projection and no agent named
+		{"session_id": "s4", "account_id": "acc", "clued_agent": "codex"}, // named by the hook, not filled yet
+		{"account_id": "acc", "agent_event": codex},                       // no session
+	} {
+		must(t, s.InsertHookEvent(ctx, ev))
+	}
+	eq(t, "codex sessions", ok(s.AgentEventSessions(ctx, "codex")), []session.SessionRef{
+		{AccountID: "acc", SessionID: "s1"}, {AccountID: "acc", SessionID: "s2"}, {AccountID: "acc", SessionID: "s4"}, {AccountID: "other", SessionID: "s2"},
+	})
+	eq(t, "claude-code sessions", ok(s.AgentEventSessions(ctx, "claude-code")), []session.SessionRef{{AccountID: "acc", SessionID: "cc"}})
+	eq(t, "an agent without events", ok(s.AgentEventSessions(ctx, "cursor")), []session.SessionRef{})
 }
 
 func hookEventsWithoutPagesByID(t *testing.T, s session.Store) {

@@ -173,6 +173,11 @@ func withSession(path, id string) string {
 
 // --- sessions ---
 
+// UpsertSession sends the session as it is. A server that predates the
+// agent field (no capabilities route) drops agent and keeps the rest, so
+// another agent's session is still recorded there, listed as Claude
+// Code's until the server is upgraded and session migrate session-agents
+// relabels it; CheckAgentOnce is how a writer says so once.
 func (s *Store) UpsertSession(ctx context.Context, in session.Session) error {
 	return s.do(ctx, "PUT", prefix+"/sessions", in, nil)
 }
@@ -287,6 +292,12 @@ func (s *Store) HookEventsWithout(context.Context, string, any, int) ([]session.
 
 func (s *Store) SetHookEventFieldIfAbsent(context.Context, any, string, any) (bool, error) {
 	return false, session.ErrUnsupported
+}
+
+// AgentEventSessions has no route either: session migrate session-agents
+// runs where the store is.
+func (s *Store) AgentEventSessions(context.Context, string) ([]session.SessionRef, error) {
+	return nil, session.ErrUnsupported
 }
 
 func (s *Store) BashEvents(ctx context.Context, q session.CommandQuery) ([]session.CommandRow, error) {

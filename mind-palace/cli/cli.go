@@ -31,6 +31,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/config"
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/kind"
+	"github.com/robbiebyrd/clued/mind-palace/mcprepo"
 	"github.com/robbiebyrd/clued/mind-palace/ops"
 	"github.com/robbiebyrd/clued/mind-palace/server"
 	"github.com/robbiebyrd/clued/mind-palace/server/mcpserver"
@@ -91,6 +92,10 @@ type App struct {
 	// noSession keeps writes uncredited: serve answers many clients, so
 	// the session that started it is not theirs.
 	noSession bool
+	// localOnly opens palaces without the clued server even in remote
+	// mode: `mcp` started inside a Codex plugin cache opens the cache's
+	// palace only to describe its tools.
+	localOnly bool
 }
 
 // New returns an App bound to the standard streams.
@@ -205,9 +210,25 @@ func (a *App) initIn(ctx context.Context, dir string) error {
 	if a.palace != nil {
 		return nil
 	}
+	cfg, err := a.loadConfigIn(dir)
+	if err != nil {
+		return err
+	}
+	opened, err := a.openPalace(ctx, dir, cfg)
+	if err != nil {
+		return err
+	}
+	a.cfg, a.st, a.palace, a.remote = cfg, opened.Store, opened.Palace, opened.Remote
+	return nil
+}
+
+// loadConfigIn loads the configuration for dir (discovery from dir, or the
+// --config file) with --plans-dir and --stories-dir anchored to dir. It
+// changes no state of the App.
+func (a *App) loadConfigIn(dir string) (*config.Config, error) {
 	cfg, err := config.LoadIn(dir, a.configPath)
 	if err != nil {
-		return &service.Error{Kind: service.KindBadRequest, Message: err.Error()}
+		return nil, &service.Error{Kind: service.KindBadRequest, Message: err.Error()}
 	}
 	anchor := func(p string) string {
 		if filepath.IsAbs(p) {
@@ -221,12 +242,7 @@ func (a *App) initIn(ctx context.Context, dir string) error {
 	if a.storiesDir != "" {
 		cfg.Stories.Dir = anchor(a.storiesDir)
 	}
-	opened, err := a.openPalace(ctx, dir, cfg)
-	if err != nil {
-		return err
-	}
-	a.cfg, a.st, a.palace, a.remote = cfg, opened.Store, opened.Palace, opened.Remote
-	return nil
+	return cfg, nil
 }
 
 // Palace exposes the palace (after init) for embedding callers.
@@ -1262,19 +1278,39 @@ func (a *App) mcpCmd() *cobra.Command {
 		Short: "Serve the plan and story MCP server over stdio (any MCP client)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := a.init(cmd.Context()); err != nil {
-				return a.fail(err)
-			}
 			if !mcpserver.ValidTier(tier) {
 				return a.fail(&service.Error{Kind: service.KindBadRequest, Message: fmt.Sprintf("--tools must be %s or %s, not %q", mcpserver.TierCore, mcpserver.TierFull, tier)})
 			}
+			// The repository of each tool call comes from the call's
+			// _meta (Codex), else this working directory; inside a Codex
+			// plugin cache this directory is the plugin's copy, never the
+			// caller's repository (mcprepo).
+			repo := a.repoResolver()
+			startDir := workingDir()
+			var unbound error
+			if repo.InPluginCache(startDir) {
+				unbound = &mcprepo.RefusedError{Dir: startDir}
+				// The cache's palace only describes the tools: it never
+				// reaches the clued server under the cache's project.
+				a.localOnly = true
+			}
+			err := a.initIn(cmd.Context(), startDir)
+			a.localOnly = false
+			if err != nil {
+				return a.fail(err)
+			}
+			palaces := newCallPalaces(cmd.Context(), a, startDir, unbound != nil)
+			defer palaces.Close()
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			tools, instructions := a.sessionToolProviders(noSessionTools)
 			// Topic mode of watch: a single-tenant hub fed by this palace.
 			hub := events.NewHub(events.HubOptions{SingleTenant: true})
 			defer events.Bridge(a.palace.Bus(), hub, events.Route{})()
-			srv := mcpserver.New(a.palace, a.regs, &mcpserver.Options{ToolPrefix: prefix, Tools: tools, ExtraInstructions: instructions, Tier: tier, Hub: hub})
+			srv := mcpserver.New(a.palace, a.regs, &mcpserver.Options{
+				ToolPrefix: prefix, Tools: tools, ExtraInstructions: instructions, Tier: tier, Hub: hub,
+				Repo: repo, PalaceFor: palaces.For, Unbound: unbound,
+			})
 			defer srv.Close()
 			if err := srv.MCP.Run(ctx, stdioTransport()); err != nil && !errors.Is(err, context.Canceled) {
 				return a.fail(&service.Error{Kind: service.KindStorage, Message: err.Error()})

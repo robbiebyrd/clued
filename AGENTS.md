@@ -32,6 +32,7 @@ changes are tested by `go test ./plugin/` (real bash, skipped without `jq`).
 | `gofmt` clean, `go vet` silent. | CI's `lint` job fails on either. [more](docs/agents/working-on-clued.md#code-style) |
 | Business rules live in `service/`, `session/` and `hookguard/`; `cli/`, `server/` and `sessionmcp` only translate. Behaviour that differs between plans and stories is a flag in `kind/`. | The clued server is a bare transport: it authenticates, namespaces and persists, and holds no plan or story rules. [more](docs/agents/working-on-clued.md#where-rules-live) |
 | The plugin config file keeps its existing keys, `serverUrl` and `serverToken` put it in remote mode, and nothing may log the token. | `/clued-setup` writes it with mode `0600`; hooks and every local command reach the daemon over its Unix socket, never its TCP port (Windows, with no Unix socket, is the exception). [more](docs/agents/working-on-clued.md#configuration-and-secrets) |
+| MCP tool text stays within Codex's budget: every tool's description and schema, and each server's instructions (120 bytes at most), count against 57,500 bytes in all. | Codex hides a plugin's tools past 64,000 bytes across all plugins and repeats the server instructions in every tool; `TestCodexPluginToolBudget` fails past the limit. Put a rule on the tool it applies to, never in the instructions. [more](docs/agents/working-on-clued.md#mcp-tool-text) |
 | PROTOCOL.md changes in the same commit as any entrypoint: a hook, a shim flag, a daemon route, an MCP tool, a server route, a CLI command, a config key. | It is the protocol reference other implementations read. [more](docs/agents/working-on-clued.md#protocol-reference) |
 
 ## Map
@@ -42,7 +43,7 @@ changes are tested by `go test ./plugin/` (real bash, skipped without `jq`).
 | `hooks/hooks.json`, `hooks/` | The hook registrations and the bash hooks (`event-relay`, `session-start`, `check-setup`, `register-hooks`, `otlp-settings`, `remove-remember-listener`, `uninstall`; `lib/settings.sh`) |
 | `scripts/clued` | The shim that locates the `mind-palace` binary (dev checkout, pinned release, PATH, data dir); `scripts/build-binaries.sh`, `release-plan.sh`, `check-dco.sh`, `eval-codesearch.sh`, `verify-prime.sh` beside it |
 | `skills/<name>/SKILL.md` | The Agent Skills, also the slash commands `/clued:<name>` |
-| `.claude-plugin/plugin.json`, `plugin.json`, `.mcp.json`, `.agents/plugins/marketplace.json` | The Claude Code manifest (its `version` names the release), the portable Codex manifest, the two stdio MCP servers, the Codex marketplace |
+| `.claude-plugin/plugin.json`, `plugin.json`, `.mcp.json`, `mcp.json`, `.agents/plugins/marketplace.json` | The Claude Code manifest (its `version` names the release), the portable Codex manifest, the two stdio MCP servers for Claude Code and for the Codex plugin, the Codex marketplace |
 | `.claude/CLAUDE.md` | Imports this file and adds Claude Code-only notes (a root `CLAUDE.md` fails strict plugin validation) |
 | `PROTOCOL.md` | Every entrypoint with its exact JSON, routes, parameters and exit codes |
 | `docs/*.md`, `README.md` | The guides for people; README.md is their front door |
