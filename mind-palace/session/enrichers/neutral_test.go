@@ -12,6 +12,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline"
+	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/tail"
 )
 
@@ -146,6 +147,105 @@ func oldEmbedText(doc session.Doc) (string, bool) {
 	}
 	text := strings.Join(parts, "\n")
 	return text, text != ""
+}
+
+// codexLine is a stored line of a rollout.
+func codexLine(t *testing.T, typ, payload string) session.Doc {
+	t.Helper()
+	line := map[string]any{"type": typ, "timestamp": "2026-01-15T23:30:00.000Z"}
+	var p map[string]any
+	if err := json.Unmarshal([]byte(payload), &p); err != nil {
+		t.Fatal(err)
+	}
+	line["payload"] = p
+	return session.Doc{"agent": session.AgentCodex, "session_id": "t-1", "account_id": "acc", "seq": 9, "line": line}
+}
+
+const codexTokens = `"model":"gpt-6","usage":{"input_tokens":1000,"cached_input_tokens":600,"cache_write_input_tokens":100,` +
+	`"output_tokens":50,"reasoning_output_tokens":20,"total_tokens":1050},"thread_token_usage":{"input_tokens":9000,"output_tokens":900}`
+
+func TestUsageOfACodexRequest(t *testing.T) {
+	want := UsageResult{Model: "gpt-6", MessageID: "resp_1", Day: "2026-01-15", InputTokens: 300, CacheCreationInputTokens: 100,
+		CacheReadInputTokens: 600, OutputTokens: 50, ContextTokens: 1000}
+	if got := enrichOf(t, Usage, codexLine(t, "token_usage_record", `{"thread_id":"t-1","response_id":"resp_1",`+codexTokens+`}`)); got != want {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	want.MessageID = "seq:9"
+	if got := enrichOf(t, Usage, codexLine(t, "token_usage_record", `{"thread_id":"t-1",`+codexTokens+`}`)); got != want {
+		t.Errorf("without a response id: got %+v, want %+v", got, want)
+	}
+	if Usage.Matches(codexLine(t, "turn_context", `{"model":"gpt-6"}`)) {
+		t.Error("a line without usage is matched")
+	}
+}
+
+// TestUsageOfAnotherThread: a fork made by copying holds its parent's
+// records, which are counted in the parent's session.
+func TestUsageOfAnotherThread(t *testing.T) {
+	if Usage.Matches(codexLine(t, "token_usage_record", `{"thread_id":"t-0","response_id":"resp_1",`+codexTokens+`}`)) {
+		t.Error("the usage of another thread is matched")
+	}
+}
+
+// injectedMessage has a part Codex added, longer than is searched, and what
+// the person wrote.
+func injectedMessage(t *testing.T, added, written string) session.Doc {
+	t.Helper()
+	payload, err := json.Marshal(map[string]any{"type": "message", "role": "user",
+		"content": []any{map[string]any{"type": "input_text", "text": added}, map[string]any{"type": "input_text", "text": written}},
+		"internal_chat_message_metadata_passthrough": map[string]any{"content_item_kinds": []any{"agents_md.instructions", "user.text"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return codexLine(t, "response_item", string(payload))
+}
+
+func TestSearchTextOfInjectedParts(t *testing.T) {
+	added, written := strings.Repeat("rule ", 1000), strings.TrimSpace(strings.Repeat("wish ", 1000))
+	if got, want := enrichOf(t, SearchText, injectedMessage(t, added, written)), added[:agentline.InjectedSearchChars]+"\n"+written; got != want {
+		t.Errorf("%d bytes are searched, want %d", len(got.(string)), len(want))
+	}
+}
+
+func TestEmbeddingSkipsInjectedText(t *testing.T) {
+	const added, written = "Use tabs in this repository, never spaces.", "Please page the session store."
+	if got, ok := EmbedText(injectedMessage(t, added, written)); !ok || got != written {
+		t.Errorf("embedded %q, want only what the person wrote", got)
+	}
+	reply := codexLine(t, "response_item", `{"type":"message","role":"assistant","content":[{"type":"output_text","text":"The store is paged now."}]}`)
+	if got, ok := EmbedText(reply); !ok || got != "The store is paged now." {
+		t.Errorf("embedded %q, want the reply", got)
+	}
+	for name, d := range map[string]session.Doc{
+		"instructions":             codexLine(t, "response_item", `{"type":"message","role":"developer","content":[{"type":"input_text","text":"`+added+`"}]}`),
+		"a message between agents": codexLine(t, "response_item", `{"type":"agent_message","author":"/root/a","content":[{"type":"input_text","text":"`+added+`"}]}`),
+		"a call":                   codexLine(t, "response_item", `{"type":"function_call","call_id":"c","name":"exec_command","arguments":"{\"cmd\":\"go test ./...\"}"}`),
+		"a thought":                codexLine(t, "response_item", `{"type":"reasoning","summary":[{"type":"summary_text","text":"`+added+`"}]}`),
+	} {
+		if got, ok := EmbedText(d); ok || got != "" {
+			t.Errorf("%s: embedded %q", name, got)
+		}
+	}
+	summary := map[string]any{"type": "user", "isCompactSummary": true, "message": map[string]any{"role": "user", "content": "The store was paged."}}
+	if got, ok := EmbedText(session.Doc{"line": summary}); !ok || got != "The store was paged." {
+		t.Errorf("embedded %q, want Claude Code's compaction summary", got)
+	}
+}
+
+func TestModelOfACodexLine(t *testing.T) {
+	want := ModelResult{Model: "gpt-6", Source: ModelSourceLine}
+	if got := enrichOf(t, Model, codexLine(t, "turn_context", `{"turn_id":"turn-1","cwd":"/work/shop","model":"gpt-6"}`)); got != want {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	// Any other line takes it from the store, as Claude Code's do.
+	st := memsession.New()
+	if err := st.UpsertTranscriptLines(context.Background(), []session.TranscriptLine{modelLine("t-1", 0, "assistant", "a-model")}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Model.Enrich(context.Background(), codexLine(t, "response_item", `{"type":"message","role":"assistant","content":"hi"}`), st)
+	if want := (ModelResult{Model: "a-model", Source: ModelSourceCarried}); err != nil || got != want {
+		t.Errorf("got %+v, %v, want %+v", got, err, want)
+	}
 }
 
 // TestUnusedEnrichersSkipOtherAgents: the enrichers whose results nobody
