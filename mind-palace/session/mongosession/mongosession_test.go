@@ -489,6 +489,84 @@ func TestHookEventIDsByToolUseIsServedByAnIndex(t *testing.T) {
 	}
 }
 
+// TestLastModelBeforeIsServedByAnIndex checks that the lookup's query (the
+// same filter, projection, sort and limit) walks an index in seq order, with
+// no blocking sort, and stops at the newest assistant line, for an account
+// and for the lines stored without one or with an empty one.
+func TestLastModelBeforeIsServedByAnIndex(t *testing.T) {
+	uri, dbName, client := testDB(t)
+	ctx := context.Background()
+	s := mongosession.New(session.Config{MongoURL: uri, DBName: dbName})
+	s.Logger = slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+	if err := s.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close(ctx) })
+	coll := client.Database(dbName).Collection("transcript_lines")
+	at := time.Now()
+	var docs []any
+	for i := range 400 {
+		d := bson.M{"session_id": fmt.Sprintf("s%d", i%2), "seq": i, "created_at": at, "line": bson.M{"type": "assistant", "message": bson.M{"model": fmt.Sprintf("m%d", i)}}}
+		switch i / 2 % 4 {
+		case 0:
+			d["account_id"] = "acc"
+		case 1:
+			d["account_id"] = "other"
+		case 2:
+			d["account_id"] = "" // stored as is; a store write leaves it out
+		}
+		docs = append(docs, d)
+	}
+	if _, err := coll.InsertMany(ctx, docs); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, account string
+		filter        any
+		want          string
+	}{
+		{"an account", "acc", "acc", "m392"},
+		{"no account or an empty one", "", bson.D{{Key: "$in", Value: bson.A{nil, ""}}}, "m398"},
+	} {
+		if got, err := s.LastModelBefore(ctx, c.account, "s0", -1, time.Time{}); err != nil || got != c.want {
+			t.Errorf("%s: model = %q, %v, want %q", c.name, got, err, c.want)
+		}
+		for _, bound := range []bson.D{{}, {{Key: "seq", Value: bson.D{{Key: "$lt", Value: 350}}}}, {{Key: "created_at", Value: bson.D{{Key: "$lte", Value: at}}}}} {
+			filter := append(bson.D{{Key: "account_id", Value: c.filter}, {Key: "session_id", Value: "s0"}, {Key: "line.type", Value: "assistant"},
+				{Key: "line.message.model", Value: bson.D{{Key: "$exists", Value: true}, {Key: "$nin", Value: bson.A{"", session.SyntheticModel}}}}}, bound...)
+			var out struct {
+				QueryPlanner   struct{ WinningPlan bson.M }
+				ExecutionStats struct{ TotalDocsExamined int }
+			}
+			err := client.Database(dbName).RunCommand(ctx, bson.D{
+				{Key: "explain", Value: bson.D{
+					{Key: "find", Value: "transcript_lines"},
+					{Key: "filter", Value: filter},
+					{Key: "projection", Value: bson.D{{Key: "_id", Value: 0}, {Key: "line.message.model", Value: 1}}},
+					{Key: "sort", Value: bson.D{{Key: "seq", Value: -1}}},
+					{Key: "limit", Value: 1},
+				}},
+				{Key: "verbosity", Value: "executionStats"},
+			}).Decode(&out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := bson.MarshalExtJSON(out.QueryPlanner.WinningPlan, false, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan := string(raw)
+			if strings.Contains(plan, `"COLLSCAN"`) || strings.Contains(plan, `"stage":"SORT"`) || !strings.Contains(plan, `session_id_1_seq_1"`) {
+				t.Errorf("%s, %v: not walked in seq order through an index: %s", c.name, bound, plan)
+			}
+			// At most the session's few newest lines, not its 200.
+			if out.ExecutionStats.TotalDocsExamined > 8 {
+				t.Errorf("%s, %v: %d documents examined", c.name, bound, out.ExecutionStats.TotalDocsExamined)
+			}
+		}
+	}
+}
+
 func TestAgentEventIndexesAndNullScan(t *testing.T) {
 	uri, dbName, client := testDB(t)
 	ctx := context.Background()

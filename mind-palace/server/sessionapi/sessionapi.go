@@ -431,6 +431,9 @@ func (a *api) insertHookEvents(w http.ResponseWriter, r *http.Request, account s
 			return
 		}
 		ev["account_id"] = account
+		// The store names the event: a caller's _id could spell another
+		// account's, which the enrichment loop would then write to.
+		delete(ev, "_id")
 		// A created_at sent as text becomes a time, as the daemon's WAL does.
 		if s, isText := ev["created_at"].(string); isText {
 			if at, err := time.Parse(time.RFC3339Nano, s); err == nil {
@@ -563,7 +566,7 @@ func (a *api) rejectedToolUses(w http.ResponseWriter, r *http.Request, account s
 	ok(w, docs(found))
 }
 
-func (a *api) lastModelBefore(w http.ResponseWriter, r *http.Request, _ string) {
+func (a *api) lastModelBefore(w http.ResponseWriter, r *http.Request, account string) {
 	var body struct {
 		SessionID string    `json:"session_id"`
 		Seq       *int      `json:"seq"`
@@ -576,7 +579,7 @@ func (a *api) lastModelBefore(w http.ResponseWriter, r *http.Request, _ string) 
 	if body.Seq != nil {
 		seq = *body.Seq
 	}
-	model, err := a.store.LastModelBefore(r.Context(), body.SessionID, seq, body.At)
+	model, err := a.store.LastModelBefore(r.Context(), account, body.SessionID, seq, body.At)
 	if err != nil {
 		storeError(w, err)
 		return

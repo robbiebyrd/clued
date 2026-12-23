@@ -1704,8 +1704,11 @@ when it was written, as `{"model": "<id>", "source": "<how>"}` under
 | `session` | an event no assistant line preceded in time takes the session's latest assistant line |
 | `unknown` | none found; `model` is `""` |
 
-The lookup is `Lookup.LastModelBefore(session_id, seq, at)` of the store
-(`POST /transcript-lines/last-model` on the server, section 7.3).
+The lookup is `Lookup.LastModelBefore(account_id, session_id, seq, at)` of
+the store (`POST /transcript-lines/last-model` on the server, section 7.3),
+with the `account_id` of the line or event being labelled: only lines of the
+same account count, and for a document without an account only lines without
+one.
 
 #### 6.1.3 The `tool-result-detail` enrichment
 
@@ -2247,10 +2250,10 @@ caller's own account events, so it needs no permission.
 | `POST /sessions/{id}/meta` | `{"fields": {…}}` (only `title`, `title_kind`, `slug`, `permission_mode`, `pr_link`, `worktree`, `entrypoint`, `claude_version` and `memory`, the `"off"` mark the ingest sets when memory is off; another key is 400) | `{"session_id"}`; sets the fields (section 4.7); 404 when the account has no such session |
 | `POST /sessions/{id}/state` | `{"state", "reason", "at"}` (`at` defaults to now) | `{"previous", "changed"}`: the stored live state before the write (`""` when none) and whether `live_state`, `live_state_at` and `live_state_reason` were written; a write older than the latest one the server took is stale and answers `changed: false` with the stored state (section 4.6); 404 when the account has no such session |
 | `GET /sessions/{id}` | | the session |
-| `GET /sessions/{id}/full` | | the session joined with its lines, blobs and events |
-| `POST /hook-events` | an array of events, each with `session_id`; a string `created_at` is parsed as RFC 3339 | `{"inserted": n}` (a partial failure is 502 naming how many went in) |
+| `GET /sessions/{id}/full` | | the session joined with the lines, blobs and events the token's account stored for it; what another account stored under the same session id is left out |
+| `POST /hook-events` | an array of events, each with `session_id`; a string `created_at` is parsed as RFC 3339, and an `_id` is dropped: the store names the event | `{"inserted": n}` (a partial failure is 502 naming how many went in) |
 | `POST /hook-events/by-tool-use` | `{"session_id", "tool_use_ids": […]}` (an empty session id matches every session of the account) | ids of the token's account's events whose `agent_event.tool.call_id` is one of `tool_use_ids`; another account's events are never matched, and an account named in the body is ignored |
-| `POST /transcript-lines/last-model` | `{"session_id", "seq" (omitted or negative for any), "at" (omitted for any time)}` | the model of the newest assistant line of the session below `seq` and not after `at`, as a string (`""` when none) |
+| `POST /transcript-lines/last-model` | `{"session_id", "seq" (omitted or negative for any), "at" (omitted for any time)}` | the model of the newest of the token's account's assistant lines of the session below `seq` and not after `at`, as a string (`""` when none, also for another account's session); an account named in the body is ignored |
 | `PUT /transcript-lines` | up to 500 `TranscriptLine`s (`session_id`, `seq`, `line`) | `{"upserted": n}` |
 | `GET /transcript-lines/count?session=` | | an integer |
 | `POST /transcript-lines/query` | `{"sessionId", "offset", "limit", "descending"}` | lines |

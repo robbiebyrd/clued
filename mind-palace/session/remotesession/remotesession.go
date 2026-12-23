@@ -238,7 +238,7 @@ func (s *Store) RejectedToolUses(ctx context.Context, q session.ActivityQuery) (
 	return s.docs(ctx, "POST", prefix+"/rejected-tool-uses", q)
 }
 
-func (s *Store) LastModelBefore(ctx context.Context, sessionID string, seq int, at time.Time) (string, error) {
+func (s *Store) LastModelBefore(ctx context.Context, _, sessionID string, seq int, at time.Time) (string, error) {
 	var model string
 	body := map[string]any{"session_id": sessionID, "seq": seq}
 	if !at.IsZero() {

@@ -620,11 +620,11 @@ func (s *Store) RejectedToolUses(_ context.Context, q session.ActivityQuery) ([]
 	return out, nil
 }
 
-func (s *Store) LastModelBefore(_ context.Context, sessionID string, seq int, at time.Time) (string, error) {
+func (s *Store) LastModelBefore(_ context.Context, accountID, sessionID string, seq int, at time.Time) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	best, bestSeq := "", -1
-	for _, d := range s.filter(transcriptLines, func(d session.Doc) bool { return strOf(d, "session_id") == sessionID }) {
+	for _, d := range s.filter(transcriptLines, func(d session.Doc) bool { return owned(d, accountID) && strOf(d, "session_id") == sessionID }) {
 		lineSeq := intOf(d, "seq")
 		if seq >= 0 && lineSeq >= seq || !at.IsZero() && timeOf(d, "created_at").After(at) || lineSeq <= bestSeq {
 			continue
@@ -1340,8 +1340,9 @@ func (s *Store) sortedBlobs(sessionID string, keep func(session.Doc) bool) []ses
 
 // --- session_full ---
 
-// FullSession is the session_full view: the session joined with its
-// transcript lines, subagent lines, blobs (without content) and hook events.
+// FullSession is the session_full view scoped to the account: the session
+// joined with the account's transcript lines, subagent lines, blobs (without
+// content) and hook events of it.
 func (s *Store) FullSession(_ context.Context, accountID, sessionID string) (session.Doc, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1349,7 +1350,7 @@ func (s *Store) FullSession(_ context.Context, accountID, sessionID string) (ses
 	if base == nil {
 		return nil, session.ErrNotFound
 	}
-	forSession := func(d session.Doc) bool { return d["session_id"] == sessionID }
+	forSession := func(d session.Doc) bool { return d["session_id"] == sessionID && owned(d, accountID) }
 
 	lines := s.filter(transcriptLines, forSession)
 	sort.SliceStable(lines, func(i, j int) bool { return intOf(lines[i], "seq") < intOf(lines[j], "seq") })
@@ -1361,7 +1362,7 @@ func (s *Store) FullSession(_ context.Context, accountID, sessionID string) (ses
 	full := without(base, "_id")
 	full["transcript_lines"] = copies(lines, "_id", "session_id", "account_id", "host")
 	full["subagent_lines"] = copies(agents, "_id", "session_id", "account_id", "host")
-	full["blobs"] = copies(s.sortedBlobs(sessionID, func(session.Doc) bool { return true }), "_id", "session_id", "account_id", "content")
+	full["blobs"] = copies(s.sortedBlobs(sessionID, func(d session.Doc) bool { return owned(d, accountID) }), "_id", "session_id", "account_id", "content")
 	full["hook_events"] = copies(events, "_id", "session_id", "account_id")
 	return full, nil
 }

@@ -44,7 +44,10 @@ var Model = session.Enricher{
 		if sessionID == "" || !ok || lookup == nil {
 			return ModelResult{Source: ModelSourceUnknown}, nil
 		}
-		model, err := lookup.LastModelBefore(ctx, sessionID, seq, time.Time{})
+		// The line's own account, not the process's: a server's enrichment
+		// loop works on every account's lines.
+		accountID, _ := doc.String("account_id")
+		model, err := lookup.LastModelBefore(ctx, accountID, sessionID, seq, time.Time{})
 		if err != nil {
 			return nil, err
 		}
@@ -78,8 +81,10 @@ var HookModel = session.Enricher{
 		if sessionID == "" || lookup == nil {
 			return ModelResult{Source: ModelSourceUnknown}, nil
 		}
+		// The event's own account, as for a line.
+		accountID, _ := doc.String("account_id")
 		if at, ok := doc["created_at"].(time.Time); ok {
-			model, err := lookup.LastModelBefore(ctx, sessionID, -1, at)
+			model, err := lookup.LastModelBefore(ctx, accountID, sessionID, -1, at)
 			if err != nil {
 				return nil, err
 			}
@@ -87,7 +92,7 @@ var HookModel = session.Enricher{
 				return ModelResult{Model: model, Source: ModelSourceCarried}, nil
 			}
 		}
-		model, err := lookup.LastModelBefore(ctx, sessionID, -1, time.Time{})
+		model, err := lookup.LastModelBefore(ctx, accountID, sessionID, -1, time.Time{})
 		if err != nil {
 			return nil, err
 		}

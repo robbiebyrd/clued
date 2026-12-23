@@ -746,8 +746,8 @@ func (s *Store) RejectedToolUses(ctx context.Context, q session.ActivityQuery) (
 	return s.find(ctx, transcriptLines, filter, projection, key("created_at", -1, "seq", -1), 0, q.Limit)
 }
 
-func (s *Store) LastModelBefore(ctx context.Context, sessionID string, seq int, at time.Time) (string, error) {
-	filter := key("session_id", sessionID, "line.type", "assistant",
+func (s *Store) LastModelBefore(ctx context.Context, accountID, sessionID string, seq int, at time.Time) (string, error) {
+	filter := key("account_id", accountOrNone(accountID), "session_id", sessionID, "line.type", "assistant",
 		"line.message.model", key("$exists", true, "$nin", bson.A{"", session.SyntheticModel}))
 	if seq >= 0 {
 		filter = append(filter, bson.E{Key: "seq", Value: key("$lt", seq)})
@@ -769,7 +769,8 @@ func (s *Store) GetSession(ctx context.Context, accountID, sessionID string) (se
 
 // FullSession assembles the session_full document from one query per
 // collection. It does not read the session_full view, whose result is a single
-// document and so fails past the 16 MB document limit on long sessions.
+// document and so fails past the 16 MB document limit on long sessions, and
+// which joins by session id alone: here only the account's documents join.
 func (s *Store) FullSession(ctx context.Context, accountID, sessionID string) (session.Doc, error) {
 	full, err := s.findOne(ctx, sessions, key("session_id", sessionID, "account_id", accountID))
 	if err != nil {
@@ -789,7 +790,7 @@ func (s *Store) FullSession(ctx context.Context, accountID, sessionID string) (s
 		for _, field := range part.stripped {
 			projection = append(projection, bson.E{Key: field, Value: 0})
 		}
-		docs, err := s.find(ctx, part.collection, key("session_id", sessionID), projection, part.sort, 0, 0)
+		docs, err := s.find(ctx, part.collection, key("account_id", accountID, "session_id", sessionID), projection, part.sort, 0, 0)
 		if err != nil {
 			return nil, err
 		}
@@ -968,6 +969,16 @@ func accountValue(accountID string) any {
 	return accountID
 }
 
+// accountOrNone is the condition on account_id of a Lookup read. Without a
+// local account id hook events carry an empty account_id while transcript
+// lines, and so the accountID of a line, have none: empty matches both forms.
+func accountOrNone(accountID string) any {
+	if accountID == "" {
+		return key("$in", bson.A{nil, ""})
+	}
+	return accountID
+}
+
 // InsertOtelEvents upserts each event on its account, session, name,
 // sequence and timestamp, writing only on insert, so a resent event changes
 // nothing; the new ones are the upserts.
@@ -1017,13 +1028,7 @@ func (s *Store) HookEventIDsByToolUse(ctx context.Context, accountID, sessionID 
 	if len(toolUseIDs) == 0 {
 		return ids, nil
 	}
-	// Without a local account id the events carry an empty account_id while
-	// the lines, and so the caller's accountID, have none: match both forms.
-	var account any = accountID
-	if accountID == "" {
-		account = key("$in", bson.A{nil, ""})
-	}
-	filter := key("account_id", account, "agent_event.tool.call_id", key("$in", toolUseIDs))
+	filter := key("account_id", accountOrNone(accountID), "agent_event.tool.call_id", key("$in", toolUseIDs))
 	if sessionID != "" {
 		filter = append(filter, bson.E{Key: "session_id", Value: sessionID})
 	}

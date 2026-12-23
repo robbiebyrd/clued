@@ -415,11 +415,13 @@ type Lookup interface {
 	// accountID matches only events stored without an account or with an
 	// empty one, never every account's.
 	HookEventIDsByToolUse(ctx context.Context, accountID, sessionID string, toolUseIDs []string) ([]string, error)
-	// LastModelBefore is the model named by the newest assistant line of the
-	// session (its line.message.model, synthetic lines aside) whose seq is
-	// below seq (any seq when seq is negative) and whose created_at is not
-	// after at (any time when at is zero); "" when there is none.
-	LastModelBefore(ctx context.Context, sessionID string, seq int, at time.Time) (string, error)
+	// LastModelBefore is the model named by the newest of the account's
+	// assistant lines of the session (its line.message.model, synthetic
+	// lines aside) whose seq is below seq (any seq when seq is negative) and
+	// whose created_at is not after at (any time when at is zero); "" when
+	// there is none. An empty accountID matches only lines stored without an
+	// account or with an empty one, never every account's.
+	LastModelBefore(ctx context.Context, accountID, sessionID string, seq int, at time.Time) (string, error)
 }
 
 // Store is the persistence port for sessions and everything captured with them.
@@ -596,7 +598,9 @@ type Store interface {
 	// LimitBuckets sums the account's LimitsSampled events per UTC hour of
 	// created_at (see LimitBucket), sorted by hour; [] when none.
 	LimitBuckets(ctx context.Context, q CountQuery) ([]LimitBucket, error)
-	// FullSession is the session_full join; ErrNotFound when the session does not exist.
+	// FullSession is the session joined with the account's lines, blobs and
+	// hook events of it, never what another account stored under its id;
+	// ErrNotFound when the account has no such session.
 	FullSession(ctx context.Context, accountID, sessionID string) (Doc, error)
 	// Unenriched returns documents (including _id) that have none of
 	// enrichments.<enricher>, enrichments.<enricher>_failed and

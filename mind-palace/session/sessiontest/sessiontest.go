@@ -60,6 +60,7 @@ func run(t *testing.T, open func(*testing.T) session.Store, only []string) {
 		{"state changes select SessionStateChanged events by session and time, newest first", stateChanges},
 		{"find sessions filters by live state and last-seen bounds", findSessionsByStateAndTime},
 		{"last model before finds the newest assistant line's model under a seq or time", lastModelBefore},
+		{"last model before is per account", lastModelBeforePerAccount},
 		{"find sessions filters by account and regexes", findSessionsFilters},
 		{"project_slug is derived from git_origin and filters find sessions", projectSlug},
 		{"agent is stored only when set and filters find sessions", sessionAgent},
@@ -114,6 +115,7 @@ func run(t *testing.T, open func(*testing.T) session.Store, only []string) {
 		{"activities select labelled lines by kind, session and time, newest first", activities},
 		{"rejected tool uses select the lines error-flag marked rejected, newest first", rejectedToolUses},
 		{"full session joins sub-collections and strips redundant fields", fullSessionShape},
+		{"full session joins only the account's documents", fullSessionPerAccount},
 		{"full session of a session with nothing else has empty arrays", fullSessionEmpty},
 		{"full session is not found for a missing or foreign session", fullSessionNotFound},
 		{"unenriched excludes documents that are enriched or failed", unenrichedSelection},
@@ -678,13 +680,13 @@ func findSessionsByStateAndTime(t *testing.T, s session.Store) {
 
 func lastModelBefore(t *testing.T, s session.Store) {
 	assistant := func(sid string, seq int, model string) session.TranscriptLine {
-		return session.TranscriptLine{SessionID: sid, Seq: seq, AccountID: "acc", Line: map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "model": model}}}
+		return assistantLine("acc", sid, seq, model)
 	}
 	must(t, s.UpsertTranscriptLines(ctx, []session.TranscriptLine{tl("s1", 0, "user", "acc"), assistant("s1", 1, "claude-a"), assistant("s1", 2, session.SyntheticModel)}))
 	time.Sleep(5 * time.Millisecond)
 	must(t, s.UpsertTranscriptLines(ctx, []session.TranscriptLine{assistant("s1", 3, "claude-b"), assistant("s2", 0, "claude-z")}))
 	model := func(sid string, seq int, at time.Time) string {
-		return ok(s.LastModelBefore(ctx, sid, seq, at))
+		return ok(s.LastModelBefore(ctx, "acc", sid, seq, at))
 	}
 	eq(t, "newest model of the session", model("s1", -1, time.Time{}), "claude-b")
 	eq(t, "below a seq, skipping synthetic lines", model("s1", 3, time.Time{}), "claude-a")
@@ -694,6 +696,40 @@ func lastModelBefore(t *testing.T, s session.Store) {
 	at := timeOf(t, first[1], "created_at")
 	eq(t, "not after a time", model("s1", -1, at), "claude-a")
 	eq(t, "before the first line", model("s1", -1, at.Add(-time.Second)), "")
+}
+
+// assistantLine is an assistant transcript line of the account naming model.
+func assistantLine(account, sid string, seq int, model string) session.TranscriptLine {
+	return session.TranscriptLine{SessionID: sid, Seq: seq, AccountID: account,
+		Line: map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "model": model}}}
+}
+
+// lastModelBeforePerAccount: an account gets no model of another account's
+// line, even in the same session, and a line stored without an account is
+// found only by the empty account.
+func lastModelBeforePerAccount(t *testing.T, s session.Store) {
+	must(t, s.UpsertTranscriptLines(ctx, []session.TranscriptLine{
+		assistantLine("acc", "s1", 0, "claude-acc"),
+		assistantLine("", "s1", 1, "claude-none"),
+		assistantLine("other", "s1", 2, "claude-other"),
+		assistantLine("other", "s2", 0, "claude-other-2"),
+	}))
+	for _, c := range []struct {
+		name, account, sid string
+		seq                int
+		want               string
+	}{
+		{"the account's own line, though others' are newer", "acc", "s1", -1, "claude-acc"},
+		{"nothing of a session only the other account has", "acc", "s2", -1, ""},
+		{"the other account's own line", "other", "s1", -1, "claude-other"},
+		{"nothing below a seq when only others' lines are", "other", "s1", 2, ""},
+		{"nothing for an account without lines", "third", "s1", -1, ""},
+		{"the empty account finds only the line without an account", "", "s1", -1, "claude-none"},
+		{"the empty account does not find an account's session", "", "s2", -1, ""},
+	} {
+		eq(t, c.name, ok(s.LastModelBefore(ctx, c.account, c.sid, c.seq, time.Time{})), c.want)
+		eq(t, c.name+", with a time", ok(s.LastModelBefore(ctx, c.account, c.sid, c.seq, time.Now().Add(time.Minute))), c.want)
+	}
 }
 
 func findSessionsOrdering(t *testing.T, s session.Store) {
@@ -1152,6 +1188,23 @@ func fullSessionShape(t *testing.T, s session.Store) {
 			t.Errorf("hook event still has %s", k)
 		}
 	}
+}
+
+// fullSessionPerAccount: what another account stored under the session's id
+// is not joined to the account's session.
+func fullSessionPerAccount(t *testing.T, s session.Store) {
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "acc", LastSeen: t0}))
+	for i, account := range []string{"acc", "other"} {
+		must(t, s.UpsertTranscriptLines(ctx, []session.TranscriptLine{tl("s1", i, "human", account)}))
+		must(t, s.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: "s1", SubagentID: "a-" + account, Seq: 0, Line: map[string]any{}, AccountID: account}))
+		must(t, s.UpsertBlob(ctx, blob("s1", "tool-result", "b-"+account, "x", account)))
+		must(t, s.InsertHookEvent(ctx, session.Doc{"session_id": "s1", "hook_event_name": "E-" + account, "account_id": account, "created_at": t0}))
+	}
+	doc := ok(s.FullSession(ctx, "acc", "s1"))
+	eq(t, "transcript lines", ints(docList(t, doc, "transcript_lines"), "seq"), []int{0})
+	eq(t, "subagent lines", strs(docList(t, doc, "subagent_lines"), "subagent_id"), []string{"a-acc"})
+	eq(t, "blobs", strs(docList(t, doc, "blobs"), "name"), []string{"b-acc"})
+	eq(t, "hook events", strs(docList(t, doc, "hook_events"), "hook_event_name"), []string{"E-acc"})
 }
 
 func fullSessionEmpty(t *testing.T, s session.Store) {

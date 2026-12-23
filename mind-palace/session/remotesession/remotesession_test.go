@@ -35,12 +35,11 @@ const (
 	// a principal of that account, so one harness can act as any account.
 	tokenPrefix = "token-"
 	// defaultAccount is the account the suite uses whenever a port call
-	// carries none (SetGitInfoIfMissing, LastModelBefore, a query with
-	// an empty AccountID). A server always acts as one principal, so the
+	// carries none (SetGitInfoIfMissing, a query with an empty AccountID). A server always acts as one principal, so the
 	// harness acts as this one.
 	defaultAccount = "acc"
-	// unscopedAccount is the principal a hook event without account_id is
-	// written as; the server stamps every write, and the harness strips this
+	// unscopedAccount is the principal a hook event or transcript line
+	// without account_id is written as; the server stamps every write, and the harness strips this
 	// stamp again where the suite reads the raw document (Unenriched).
 	unscopedAccount = "unscoped"
 )
@@ -193,8 +192,11 @@ func (h *harness) RejectedToolUses(ctx context.Context, q session.ActivityQuery)
 	return h.as(q.AccountID).RejectedToolUses(ctx, q)
 }
 
-func (h *harness) LastModelBefore(ctx context.Context, sessionID string, seq int, at time.Time) (string, error) {
-	return h.as("").LastModelBefore(ctx, sessionID, seq, at)
+func (h *harness) LastModelBefore(ctx context.Context, accountID, sessionID string, seq int, at time.Time) (string, error) {
+	if accountID == "" {
+		accountID = unscopedAccount // the lines stored without an account
+	}
+	return h.as(accountID).LastModelBefore(ctx, accountID, sessionID, seq, at)
 }
 
 func (h *harness) GetSession(ctx context.Context, accountID, sessionID string) (session.Doc, error) {
@@ -234,8 +236,8 @@ func (h *harness) HookEventIDsByToolUse(ctx context.Context, accountID, sessionI
 	return h.as(accountID).HookEventIDsByToolUse(ctx, accountID, sessionID, toolUseIDs)
 }
 
-// UpsertTranscriptLines sends each account's lines as that account, keeping
-// the order within an account.
+// UpsertTranscriptLines sends each account's lines as that account, and
+// those without one as unscopedAccount, keeping the order within an account.
 func (h *harness) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
 	var order []string
 	byAccount := map[string][]session.TranscriptLine{}
@@ -246,7 +248,11 @@ func (h *harness) UpsertTranscriptLines(ctx context.Context, lines []session.Tra
 		byAccount[l.AccountID] = append(byAccount[l.AccountID], l)
 	}
 	for _, account := range order {
-		if err := h.as(account).UpsertTranscriptLines(ctx, byAccount[account]); err != nil {
+		as := account
+		if as == "" {
+			as = unscopedAccount
+		}
+		if err := h.as(as).UpsertTranscriptLines(ctx, byAccount[account]); err != nil {
 			return err
 		}
 	}

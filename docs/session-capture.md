@@ -93,8 +93,8 @@ off.
 | `intent-classifier` | `transcript_lines` | question, instruction, feedback, correction, approval or slash_command |
 | `line-classifier` | `transcript_lines` | user_prompt, assistant, tool_result, hook_success, hook_error, session_meta or unknown |
 | `message-stats` | `transcript_lines` | Characters, words and content blocks |
-| `model` | `transcript_lines` | The model in use when the line was written: an assistant line's own, else carried from the nearest preceding assistant line (`source`: `line`, `carried` or `unknown`) |
-| `hook-model` | `hook_events` | The model in use when the event happened: the event's own (`event`), the newest assistant line stored by then (`carried`), else the session's latest (`session`) |
+| `model` | `transcript_lines` | The model in use when the line was written: an assistant line's own, else carried from the nearest preceding assistant line of the same session and account (`source`: `line`, `carried` or `unknown`) |
+| `hook-model` | `hook_events` | The model in use when the event happened: the event's own (`event`), the newest assistant line of the same session and account stored by then (`carried`), else the session's latest (`session`) |
 | `system-record` | `transcript_lines` | The subtype and payload of a `system` record: a turn's duration, an API error's status and message, a compaction's trigger and tokens, a stop-hook summary |
 | `skill-detector` | `transcript_lines` | Skill tool invocations of an assistant line |
 | `thinking-stats` | `transcript_lines` | Size of the thinking and text of an assistant line |
