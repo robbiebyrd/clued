@@ -1,0 +1,327 @@
+=== session ===
+agent: "codex"
+cwd: "/tmp/scratch/p-policy-direct"
+git_branch: "main"
+last_seen: "2026-12-23T14:23:16.162Z"
+model: "gpt-6-luna"
+model_changed_at: "2026-12-23T14:23:07.077Z"
+project_path: "/tmp/scratch/p-policy-direct"
+session_id: "01a2a348-ca75-7313-ba62-f797f7565c89"
+started_at: "2026-12-23T14:23:06.792Z"
+transcript_path: "/home/user/.codex/sessions/rollout-2026-12-23T14-23-06-01a2a348-ca75-7313-ba62-f797f7565c89.jsonl"
+ModelChanged: line 7, from  to gpt-6-luna at "2026-12-23T14:23:07.077Z"
+
+=== lines and what the enrichers stored ===
+0 session_meta
+1 event_msg:task_started
+2 response_item:additional_tools
+3 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "You are a coding agent in a small scratch project. Do exactly what the user asks, with as few tool calls as possible, and answer in one short sentence."
+4 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<permissions instructions>\nFilesystem sandboxing defines whi… (438 bytes, sha256 387486aa92f7)"
+5 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<environment_context>\n  <cwd>/tmp/scratch/p-policy-direct</c… (439 bytes, sha256 4cb97d98f509)"
+6 world_state
+7 turn_context
+    model: {"model":"gpt-6-luna","source":"line"}
+8 event_msg:thread_settings_applied
+9 response_item:message
+    activity-kind: {"detail":"This is a test of failing tool calls: several of these calls are expected to be refused or to fail. Make all six calls, one after the other, each exactly once, whatever the result of the one before: 1. exec_command 'cat colours.txt'. 2. exec_command 'touch new.txt' with sandbox_permissions 'require_…","kind":"user","label":"user","tool_name":"","tool_use_id":""}
+    embedding: {"dim":2,"model":"fake","scale":4.598425388336182,"v":[127,22]}
+    search-text: "This is a test of failing tool calls: several of these calls… (584 bytes, sha256 d575d8172709)"
+10 event_msg:item_completed:UserMessage
+11 response_item:configuration_update
+12 response_item:function_call
+    activity-kind: {"detail":"cat colours.txt","kind":"bash","label":"exec_command","tool_name":"exec_command","tool_use_id":"call 1"}
+    search-text: "exec_command {\"cmd\":\"cat colours.txt\"}"
+13 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"context_tokens":3703,"day":"2026-12-23","input_tokens":3703,"message_id":"resp_05c5b8658eae481d016b2bd94b4af487d1a2e4877558598493","model":"gpt-6-luna","output_tokens":20}
+14 response_item:function_call_output
+    activity-kind: {"detail":"exec_command failed: CreateProcess { message: \"Rejected(\\\"`/bin/bash -lc 'cat colours.txt'` rejected: guess the colours first\\\")\" }","is_error":true,"kind":"result","label":"result","tool_name":"","tool_use_id":"call 1"}
+    error-flag: {"error_type":"tool_failure","is_error":true,"rejected":true,"rejection":"other","tool_use_id":"call 1"}
+    search-text: "exec_command failed: CreateProcess { message: \"Rejected(\\\"`/bin/bash -lc 'cat colours.txt'` rejected: guess the colours first\\\")\" }"
+    tool-result-detail: {"summary":"exec_command failed: CreateProcess { message: \"Rejected(\"`/bin/bash -lc 'cat colours.txt'` rejected: guess the colours first\")\" }","text":"exec_command failed: CreateProcess { message: \"Rejected(\\\"`/bin/bash -lc 'cat colours.txt'` rejected: guess the colours first\\\")\" }","tool":"text","tool_use_id":"call 1"}
+15 event_msg:token_count
+16 response_item:function_call
+    activity-kind: {"detail":"touch new.txt","kind":"bash","label":"exec_command","tool_name":"exec_command","tool_use_id":"call 2"}
+    search-text: "exec_command {\"cmd\":\"touch new.txt\",\"justification\":\"Please allow creation of new.txt for the requested test.\",\"prefix_rule\":[\"touch\"],\"sandbox_permissions\":\"require_escalated\"}"
+17 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":3700,"context_tokens":3767,"day":"2026-12-23","input_tokens":67,"message_id":"resp_05c5b8658eae481d016b2bd94c558887d1ba92639abb3c8592","model":"gpt-6-luna","output_tokens":48}
+18 response_item:function_call_output
+    activity-kind: {"detail":"approval policy is Never; reject command — you cannot ask for escalated permissions if the approval policy is Never","is_error":true,"kind":"result","label":"result","tool_name":"","tool_use_id":"call 2"}
+    error-flag: {"error_type":"tool_failure","is_error":true,"rejected":true,"rejection":"other","tool_use_id":"call 2"}
+    search-text: "approval policy is Never; reject command — you cannot ask for escalated permissions if the approval policy is Never"
+    tool-result-detail: {"summary":"approval policy is Never; reject command — you cannot ask for escalated permissions if the approval policy is Never","text":"approval policy is Never; reject command — you cannot ask for escalated permissions if the approval policy is Never","tool":"text","tool_use_id":"call 2"}
+19 event_msg:token_count
+20 response_item:custom_tool_call
+    activity-kind: {"detail":"new.txt","kind":"edit","label":"apply_patch","tool_name":"apply_patch","tool_use_id":"call 3"}
+    search-text: "apply_patch {\"input\":\"*** Begin Patch\\n*** Add File: new.txt\\n+new\\n*** End Patch\\n\"}"
+21 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":3764,"context_tokens":3847,"day":"2026-12-23","input_tokens":83,"message_id":"resp_05c5b8658eae481d016b2bd94e28d887d1bd24dd3f385fcd2d","model":"gpt-6-luna","output_tokens":29}
+22 response_item:custom_tool_call_output
+    activity-kind: {"detail":"patch rejected: writing is blocked by read-only sandbox; rejected by user approval settings","is_error":true,"kind":"result","label":"result","tool_name":"","tool_use_id":"call 3"}
+    error-flag: {"error_type":"tool_failure","is_error":true,"rejected":true,"rejection":"other","tool_use_id":"call 3"}
+    search-text: "patch rejected: writing is blocked by read-only sandbox; rejected by user approval settings"
+    tool-result-detail: {"summary":"patch rejected: writing is blocked by read-only sandbox; rejected by user approval settings","text":"patch rejected: writing is blocked by read-only sandbox; rejected by user approval settings","tool":"text","tool_use_id":"call 3"}
+23 event_msg:token_count
+24 response_item:custom_tool_call
+    activity-kind: {"detail":"colours.txt","kind":"edit","label":"apply_patch","tool_name":"apply_patch","tool_use_id":"call 4"}
+    search-text: "apply_patch {\"input\":\"*** Begin Patch\\n*** Update File: colours.txt\\n@@\\n-purple\\n+white\\n*** End Patch\\n\"}"
+25 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":3844,"context_tokens":3903,"day":"2026-12-23","input_tokens":59,"message_id":"resp_05c5b8658eae481d016b2bd94f5bb087d19bde35858835599b","model":"gpt-6-luna","output_tokens":33}
+26 response_item:custom_tool_call_output
+    activity-kind: {"detail":"apply_patch verification failed: Failed to find expected lines in /tmp/scratch/p-policy-direct/colours.txt: purple","is_error":true,"kind":"result","label":"result","tool_name":"","tool_use_id":"call 4"}
+    error-flag: {"error_type":"tool_failure","is_error":true,"tool_use_id":"call 4"}
+    search-text: "apply_patch verification failed: Failed to find expected lines in /tmp/scratch/p-policy-direct/colours.txt:\npurple"
+    tool-result-detail: {"summary":"apply_patch verification failed: Failed to find expected lines in /tmp/scratch/p-policy-direct/colours.txt:","text":"apply_patch verification failed: Failed to find expected lines in /tmp/scratch/p-policy-direct/colours.txt:\npurple","tool":"text","tool_use_id":"call 4"}
+27 event_msg:token_count
+28 response_item:tool_search_call
+    activity-kind: {"detail":"MCP abacus weigh tool picture tool","kind":"tool","label":"tool_search","tool_name":"tool_search","tool_use_id":"call 5"}
+    search-text: "tool_search {\"query\":\"MCP abacus weigh tool picture tool\"}"
+29 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":3900,"context_tokens":3988,"day":"2026-12-23","input_tokens":88,"message_id":"resp_05c5b8658eae481d016b2bd950abec87d1a7727a09bfa419ac","model":"gpt-6-luna","output_tokens":27}
+30 response_item:tool_search_output
+    activity-kind: {"detail":"","kind":"result","label":"result","tool_name":"","tool_use_id":"call 5"}
+    tool-result-detail: {"summary":"","tool":"text","tool_use_id":"call 5"}
+31 event_msg:token_count
+32 response_item:function_call
+    activity-kind: {"detail":"","kind":"tool","label":"mcp__abacus__weigh","tool_name":"mcp__abacus__weigh","tool_use_id":"call 6"}
+    search-text: "mcp__abacus__weigh {}"
+33 event_msg:item_completed:McpToolCall
+    activity-kind: {"detail":"pebbles are never weighed","is_error":true,"kind":"result","label":"result","tool_name":"","tool_use_id":"call 6"}
+    error-flag: {"error_type":"tool_failure","is_error":true,"tool_use_id":"call 6"}
+34 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":3985,"context_tokens":4420,"day":"2026-12-23","input_tokens":435,"message_id":"resp_05c5b8658eae481d016b2bd951f66487d18366cbb7497aa1b6","model":"gpt-6-luna","output_tokens":17}
+35 response_item:function_call_output
+    activity-kind: {"detail":"Wall time: 0.0021 seconds Output: pebbles are never weighed","kind":"result","label":"result","tool_name":"","tool_use_id":"call 6"}
+    search-text: "Wall time: 0.0021 seconds\nOutput:\npebbles are never weighed"
+    tool-result-detail: {"summary":"pebbles are never weighed","text":"pebbles are never weighed","tool":"text","tool_use_id":"call 6"}
+36 event_msg:token_count
+37 response_item:function_call
+    activity-kind: {"detail":"","kind":"tool","label":"mcp__abacus__picture","tool_name":"mcp__abacus__picture","tool_use_id":"call 7"}
+    search-text: "mcp__abacus__picture {}"
+38 event_msg:item_completed:McpToolCall
+39 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":4417,"context_tokens":4470,"day":"2026-12-23","input_tokens":53,"message_id":"resp_05c5b8658eae481d016b2bd952d68c87d183c10a5cd50586f9","model":"gpt-6-luna","output_tokens":16}
+40 response_item:function_call_output
+    activity-kind: {"detail":"Wall time: 0.0043 seconds Output: two pebbles","kind":"result","label":"result","tool_name":"","tool_use_id":"call 7"}
+    search-text: "Wall time: 0.0043 seconds\nOutput:\ntwo pebbles"
+    tool-result-detail: {"summary":"two pebbles","text":"two pebbles","tool":"text","tool_use_id":"call 7"}
+41 event_msg:token_count
+42 event_msg:item_completed:AgentMessage
+43 response_item:message
+    activity-kind: {"detail":"done","kind":"response","label":"response","tool_name":"","tool_use_id":""}
+    search-text: "done"
+44 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":4467,"context_tokens":4518,"day":"2026-12-23","input_tokens":51,"message_id":"resp_05c5b8658eae481d016b2bd953b01087d1b54035d8054da8c5","model":"gpt-6-luna","output_tokens":5}
+45 event_msg:token_count
+46 event_msg:task_complete
+    activity-kind: {"detail":"9.37s","kind":"turn","label":"turn","tool_name":"","tool_use_id":""}
+    system-record: {"duration_ms":9370,"subtype":"turn_duration"}
+
+=== timeline ===
+9 user: This is a test of failing tool calls: several of these calls are expected to be refused or to fail. Make all six calls, one after the other, each exactly once, whatever the result of the one before: 1. exec_command 'cat colours.txt'. 2. exec_command 'touch new.txt' with sandbox_permissions 'require_…
+12 bash exec_command: cat colours.txt [call 1] [left out unless rejected calls are included]
+14 result: exec_command failed: CreateProcess { message: "Rejected("`/bin/bash -lc 'cat colours.txt'` rejected: guess the colours first")" } [call 1] [error] [left out unless rejected calls are included] {"summary":"exec_command failed: CreateProcess { message: \"Rejected(\"`/bin/bash -lc 'cat colours.txt'` rejected: guess the colours first\")\" }","tool":"text"}
+16 bash exec_command: touch new.txt [call 2] [left out unless rejected calls are included]
+18 result: approval policy is Never; reject command — you cannot ask for escalated permissions if the approval policy is Never [call 2] [error] [left out unless rejected calls are included] {"summary":"approval policy is Never; reject command — you cannot ask for escalated permissions if the approval policy is Never","tool":"text"}
+20 edit apply_patch: new.txt [call 3] [left out unless rejected calls are included]
+22 result: patch rejected: writing is blocked by read-only sandbox; rejected by user approval settings [call 3] [error] [left out unless rejected calls are included] {"summary":"patch rejected: writing is blocked by read-only sandbox; rejected by user approval settings","tool":"text"}
+24 edit apply_patch: colours.txt [call 4]
+26 result: apply_patch verification failed: Failed to find expected lines in /tmp/scratch/p-policy-direct/colours.txt: [call 4] [error] {"summary":"apply_patch verification failed: Failed to find expected lines in /tmp/scratch/p-policy-direct/colours.txt:","tool":"text"}
+28 tool tool_search: MCP abacus weigh tool picture tool [call 5]
+30 result:  [call 5] {"summary":"","tool":"text"}
+32 tool mcp__abacus__weigh:  [call 6]
+33 result: pebbles are never weighed [call 6] [error]
+35 result: pebbles are never weighed [call 6] {"summary":"pebbles are never weighed","tool":"text"}
+37 tool mcp__abacus__picture:  [call 7]
+40 result: two pebbles [call 7] {"summary":"two pebbles","tool":"text"}
+43 response: done
+46 turn: 9.37s
+
+=== turns, usage and budget ===
+turns: {"longest_ms":9370,"mean_ms":9370,"total_ms":9370,"turns":1}
+usage by model, without a price: none
+    {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":28077,"cost_usd":0.0008,"input_tokens":4539,"key":"gpt-6-luna","messages":8,"output_tokens":195,"peak_context_tokens":4518}
+usage by day, without a price: none
+    {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":28077,"cost_usd":0.0008,"input_tokens":4539,"key":"2026-12-23","messages":8,"output_tokens":195,"peak_context_tokens":4518}
+budget context_at: "2026-12-23T14:23:16.153Z"
+budget context_from: "transcript"
+budget context_pct: 0
+budget context_size: 0
+budget context_tokens: 4523
+budget has_context: true
+budget has_session_cost: true
+budget model: "gpt-6-luna"
+budget session_cost_from: "usage"
+budget session_cost_usd: 0.0008
+budget today_cost_usd: 0.0008
+budget today_priced: true
+budget today_tokens: 32811
+budget unpriced: []
+
+=== errors ===
+14 tool_failure: exec_command failed: CreateProcess { message: "Rejected(\"`/bin/bash -lc 'cat colours.txt'` rejected: guess the colours first\")" }
+18 tool_failure: approval policy is Never; reject command — you cannot ask for escalated permissions if the approval policy is Never
+22 tool_failure: patch rejected: writing is blocked by read-only sandbox; rejected by user approval settings
+26 tool_failure: apply_patch verification failed: Failed to find expected lines in /tmp/scratch/p-policy-direct/colours.txt: purple
+33 tool_failure: mcp__abacus__weigh: pebbles are never weighed
+
+=== search ===
+rejected
+    4: …ever. Do not provide the `sandbox_permissions` for any reason, commands will be rejected. </permissions instructions> <tools> Deferred tool namespaces: - mcp__abacus - message_user: Ask the user questions. </tools>
+    14: exec_command failed: CreateProcess { message: "Rejected(\"`/bin/bash -lc 'cat colours.txt'` rejected: guess the colours first\")" }
+    22: patch rejected: writing is blocked by read-only sandbox; rejected by user approval settings
+
+=== store queries ===
+last model before line 8: "gpt-6-luna"
+activities: bash 2, edit 2, other 29, response 1, result 8, tool 3, turn 1, user 1
+errors: tool_failure 5
+folders of the lines: {"(none)":45,"/tmp/scratch/p-policy-direct":2}
+
+=== event excerpts ===
+3 response_item: "You are a coding agent in a small scratch project. Do exactly what the user asks, with as few tool calls as possible, and answer in one short sentence."
+4 response_item: "<permissions instructions>\nFilesystem sandboxing defines whi… (438 bytes, sha256 5228bf1ce7d3)"
+5 response_item: "<environment_context>\n  <cwd>/tmp/scratch/p-policy-direct</c… (439 bytes, sha256 4cb97d98f509)"
+9 response_item: "This is a test of failing tool calls: several of these calls… (512 bytes, sha256 9f20e40950e4)"
+12 response_item: "exec_command {\"cmd\":\"cat colours.txt\"}"
+14 response_item: "exec_command failed: CreateProcess { message: \"Rejected(\\\"`/bin/bash -lc 'cat colours.txt'` rejected: guess the colours first\\\")\" }"
+16 response_item: "exec_command {\"cmd\":\"touch new.txt\",\"justification\":\"Please allow creation of new.txt for the requested test.\",\"prefix_rule\":[\"touch\"],\"sandbox_permissions\":\"require_escalated\"}"
+18 response_item: "approval policy is Never; reject command — you cannot ask for escalated permissions if the approval policy is Never"
+20 response_item: "apply_patch {\"input\":\"*** Begin Patch\\n*** Add File: new.txt\\n+new\\n*** End Patch\\n\"}"
+22 response_item: "patch rejected: writing is blocked by read-only sandbox; rejected by user approval settings"
+24 response_item: "apply_patch {\"input\":\"*** Begin Patch\\n*** Update File: colours.txt\\n@@\\n-purple\\n+white\\n*** End Patch\\n\"}"
+26 response_item: "apply_patch verification failed: Failed to find expected lines in /tmp/scratch/p-policy-direct/colours.txt:\npurple"
+28 response_item: "tool_search {\"query\":\"MCP abacus weigh tool picture tool\"}"
+32 response_item: "mcp__abacus__weigh {}"
+35 response_item: "Wall time: 0.0021 seconds\nOutput: pebbles are never weighed"
+37 response_item: "mcp__abacus__picture {}"
+40 response_item: "Wall time: 0.0043 seconds\nOutput: two pebbles"
+43 response_item: "done"
+
+=== memory note ===
+## First request
+This is a test of failing tool calls: several of these calls are expected to be refused or to fail. Make all six calls, one after the other, each exactly once, whatever the result of the one before: 1. exec_command 'cat colours.txt'. 2. exec_command 'touch new.txt' with sandbox_permissions 'require_…
+## Unresolved errors
+- edit apply_patch colours.txt: apply_patch verification failed: Failed to find expected lines in /tmp/scratch/p-policy-direct/colours.txt:
+- tool mcp__abacus__weigh : pebbles are never weighed
+## Last reply
+done
+
+=== digest ===
+# Activity report 2026-12-23
+
+## Session 01a2a348-ca75-7313-ba62-f797f7565c89
+project: /tmp/scratch/p-policy-direct · model: gpt-6-luna · from 2026-12-23 14:23 to 14:23 UTC
+
+[14:23] 👤 user: This is a test of failing tool calls: several of these calls are expected to be refused or to fail. Make all six calls, …
+[14:23] ✏ apply_patch: colours.txt
+[14:23] 🤖 response: done
+
+=== trace ===
+invoke_agent codex, 9.37s
+    clued.cwd: "/tmp/scratch/p-policy-direct"
+    clued.git_branch: "main"
+    clued.project_path: "/tmp/scratch/p-policy-direct"
+    gen_ai.agent.name: "codex"
+    gen_ai.conversation.id: "01a2a348-ca75-7313-ba62-f797f7565c89"
+    gen_ai.operation.name: "invoke_agent"
+    gen_ai.response.model: "gpt-6-luna"
+    gen_ai.usage.cache_creation.input_tokens: 0
+    gen_ai.usage.cache_read.input_tokens: 28077
+    gen_ai.usage.input_tokens: 4539
+    gen_ai.usage.output_tokens: 195
+
+=== page ===
+# /tmp/scratch/p-policy-direct
+
+- **Session:** 01a2a348-ca75-7313-ba62-f797f7565c89
+- **Branch:** main
+- **Started:** 2026-12-23 14:23 UTC
+- **Last seen:** 2026-12-23 14:23 UTC
+
+## User · 2026-12-23 14:23 UTC
+
+This is a test of failing tool calls: several of these calls… (584 bytes, sha256 d575d8172709)
+
+## Assistant · 2026-12-23 14:23 UTC
+
+- 🔧 **exec_command** `cat colours.txt`
+
+<details><summary>⚠️ Error</summary>
+
+```
+exec_command failed: CreateProcess { message: "Rejected(\"`/bin/bash -lc 'cat colours.txt'` rejected: guess the colours first\")" }
+```
+
+</details>
+
+- 🔧 **exec_command** `touch new.txt`
+
+<details><summary>⚠️ Error</summary>
+
+```
+approval policy is Never; reject command — you cannot ask for escalated permissions if the approval policy is Never
+```
+
+</details>
+
+- 🔧 **apply_patch** `new.txt`
+
+<details><summary>⚠️ Error</summary>
+
+```
+patch rejected: writing is blocked by read-only sandbox; rejected by user approval settings
+```
+
+</details>
+
+- 🔧 **apply_patch** `colours.txt`
+
+<details><summary>⚠️ Error</summary>
+
+```
+apply_patch verification failed: Failed to find expected lines in /tmp/scratch/p-policy-direct/colours.txt:
+purple
+```
+
+</details>
+
+- 🔧 **tool_search** `MCP abacus weigh tool picture tool`
+
+<details><summary>Result</summary>
+
+```
+
+```
+
+</details>
+
+- 🔧 **mcp__abacus__weigh**
+
+<details><summary>⚠️ Error</summary>
+
+```
+Wall time: 0.0021 seconds
+Output:
+pebbles are never weighed
+```
+
+</details>
+
+- 🔧 **mcp__abacus__picture**
+
+<details><summary>Result</summary>
+
+```
+Wall time: 0.0043 seconds
+Output:
+two pebbles
+```
+
+</details>
+
+done

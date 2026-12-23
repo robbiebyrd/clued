@@ -1,0 +1,303 @@
+=== session ===
+agent: "codex"
+cwd: "/tmp/scratch/n-mcp"
+git_branch: "main"
+last_seen: "2026-12-23T14:21:33.046Z"
+model: "gpt-6-luna"
+model_changed_at: "2026-12-23T14:21:27.372Z"
+project_path: "/tmp/scratch/n-mcp"
+session_id: "01a2a347-44f2-7bb2-9f97-e9e0a0fa7932"
+started_at: "2026-12-23T14:21:27.099Z"
+transcript_path: "/home/user/.codex/sessions/rollout-2026-12-23T14-21-26-01a2a347-44f2-7bb2-9f97-e9e0a0fa7932.jsonl"
+ModelChanged: line 7, from  to gpt-6-luna at "2026-12-23T14:21:27.372Z"
+
+=== lines and what the enrichers stored ===
+0 session_meta
+1 event_msg:task_started
+2 response_item:additional_tools
+3 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "You are a coding agent in a small scratch project. Do exactly what the user asks, with as few tool calls as possible, and answer in one short sentence."
+4 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<permissions instructions>\nFilesystem sandboxing defines whi… (438 bytes, sha256 387486aa92f7)"
+5 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<environment_context>\n  <cwd>/tmp/scratch/n-mcp</cwd>\n  <she… (419 bytes, sha256 f70ec1794cd9)"
+6 world_state
+7 turn_context
+    model: {"model":"gpt-6-luna","source":"line"}
+8 event_msg:thread_settings_applied
+9 response_item:message
+    activity-kind: {"detail":"Call three tools of the MCP server abacus, one script for each: add with a=2 and b=3, then picture, then weigh. Then say what each gave.","kind":"user","label":"user","tool_name":"","tool_use_id":""}
+    embedding: {"dim":2,"model":"fake","scale":1.0708661079406738,"v":[127,24]}
+    search-text: "Call three tools of the MCP server abacus, one script for each: add with a=2 and b=3, then picture, then weigh. Then say what each gave."
+10 event_msg:item_completed:UserMessage
+11 response_item:configuration_update
+12 response_item:custom_tool_call
+    activity-kind: {"detail":"text(ALL_TOOLS.filter(t=>t.name.includes(\"abacus\")))","kind":"tool","label":"exec","tool_name":"exec","tool_use_id":"call 1"}
+    search-text: "exec {\"input\":\"text(ALL_TOOLS.filter(t=>t.name.includes(\\\"abacus\\\")))\\n\"}"
+13 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"context_tokens":5173,"day":"2026-12-23","input_tokens":5173,"message_id":"resp_0be0851cde3c9610016b2bd8e78b8887d189e212b942371572","model":"gpt-6-luna","output_tokens":25}
+14 response_item:custom_tool_call_output
+    activity-kind: {"detail":"Script completed Wall time 0.0 seconds Output: [{\"name\":\"mcp__abacus__add\",\"description\":\"Adds two numbers of pebbles.\\n\\nexec tool declaration:\\n```ts\\ndeclare const tools: { mcp__abacus__add(args: { a: number; b: number; }): Promise<CallToolResult>; };\\n```\"},{\"name\":\"mcp__abacus__picture\",\"descri…","kind":"result","label":"result","tool_name":"","tool_use_id":"call 1"}
+    search-text: "Script completed\nWall time 0.0 seconds\nOutput:\n\n[{\"name\":\"mc… (695 bytes, sha256 f37153aaa7fa)"
+    tool-result-detail: {"summary":"[{\"name\":\"mcp__abacus__add\",\"description\":\"Adds two numbers of pebbles.\\n\\nexec tool declaration:\\n```ts\\ndeclare const tools: { mcp__abacus__add(args: { a: number; b: number; }): Promise<CallToolResult>; };\\n```\"},{\"name\":\"mcp__abacus__picture\",\"description\":\"A picture of the pebbles.\\n\\nexec tool …","text":"[{\"name\":\"mcp__abacus__add\",\"description\":\"Adds two numbers … (647 bytes, sha256 1ba7197997be)","tool":"text","tool_use_id":"call 1"}
+15 event_msg:token_count
+16 response_item:custom_tool_call
+    activity-kind: {"detail":"const a=await tools.mcp__abacus__add({a:2,b:3}); text(JSON.stringify(a))","kind":"tool","label":"exec","tool_name":"exec","tool_use_id":"call 2"}
+    search-text: "exec {\"input\":\"const a=await tools.mcp__abacus__add({a:2,b:3}); text(JSON.stringify(a))\\n\"}"
+17 event_msg:item_completed:McpToolCall
+    activity-kind: {"detail":"","kind":"tool","label":"mcp__abacus__add","tool_name":"mcp__abacus__add","tool_use_id":"call 3"}
+    search-text: "mcp__abacus__add {\"a\":2,\"b\":3}\n5 pebbles"
+    tool-result-detail: {"summary":"5 pebbles","text":"5 pebbles","tool":"text","tool_use_id":"call 3"}
+18 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":5170,"context_tokens":5422,"day":"2026-12-23","input_tokens":252,"message_id":"resp_0be0851cde3c9610016b2bd8e8a28487d1a124d1a3740bb339","model":"gpt-6-luna","output_tokens":35}
+19 response_item:custom_tool_call_output
+    activity-kind: {"detail":"Script completed Wall time 0.0 seconds Output: {\"content\":[{\"type\":\"text\",\"text\":\"5 pebbles\"}],\"structuredContent\":{\"sum\":5},\"isError\":false}","kind":"result","label":"result","tool_name":"","tool_use_id":"call 2"}
+    search-text: "Script completed\nWall time 0.0 seconds\nOutput:\n\n{\"content\":[{\"type\":\"text\",\"text\":\"5 pebbles\"}],\"structuredContent\":{\"sum\":5},\"isError\":false}"
+    tool-result-detail: {"summary":"{\"content\":[{\"type\":\"text\",\"text\":\"5 pebbles\"}],\"structuredContent\":{\"sum\":5},\"isError\":false}","text":"{\"content\":[{\"type\":\"text\",\"text\":\"5 pebbles\"}],\"structuredContent\":{\"sum\":5},\"isError\":false}","tool":"text","tool_use_id":"call 2"}
+20 event_msg:token_count
+21 response_item:custom_tool_call
+    activity-kind: {"detail":"const p=await tools.mcp__abacus__picture({}); text(JSON.stringify(p))","kind":"tool","label":"exec","tool_name":"exec","tool_use_id":"call 4"}
+    search-text: "exec {\"input\":\"const p=await tools.mcp__abacus__picture({}); text(JSON.stringify(p))\\n\"}"
+22 event_msg:item_completed:McpToolCall
+    activity-kind: {"detail":"","kind":"tool","label":"mcp__abacus__picture","tool_name":"mcp__abacus__picture","tool_use_id":"call 5"}
+    search-text: "mcp__abacus__picture {}\ntwo pebbles"
+    tool-result-detail: {"summary":"two pebbles","text":"two pebbles","tool":"text","tool_use_id":"call 5"}
+23 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":5419,"context_tokens":5508,"day":"2026-12-23","input_tokens":89,"message_id":"resp_0be0851cde3c9610016b2bd8e9ccf887d1a0d9bf01d465042b","model":"gpt-6-luna","output_tokens":29}
+24 response_item:custom_tool_call_output
+    activity-kind: {"detail":"Script completed Wall time 0.0 seconds Output: {\"content\":[{\"type\":\"text\",\"text\":\"two pebbles\"},{\"type\":\"image\",\"data\":\"iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR42mO4oKCAFeEQvsAwqmFUw/DVAACbcBAQTsOcWAAAAABJRU5ErkJggg==\",\"mimeType\":\"image/png\"}]}","kind":"result","label":"result","tool_name":"","tool_use_id":"call 4"}
+    search-text: "Script completed\nWall time 0.0 seconds\nOutput:\n\n{\"content\":[{\"type\":\"text\",\"text\":\"two pebbles\"},{\"type\":\"image\",\"data\":\"…\",\"mimeType\":\"image/png\"}]}"
+    tool-result-detail: {"summary":"{\"content\":[{\"type\":\"text\",\"text\":\"two pebbles\"},{\"type\":\"image\",\"data\":\"iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR42mO4oKCAFeEQvsAwqmFUw/DVAACbcBAQTsOcWAAAAABJRU5ErkJggg==\",\"mimeType\":\"image/png\"}]}","text":"{\"content\":[{\"type\":\"text\",\"text\":\"two pebbles\"},{\"type\":\"image\",\"data\":\"iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR42mO4oKCAFeEQvsAwqmFUw/DVAACbcBAQTsOcWAAAAABJRU5ErkJggg==\",\"mimeType\":\"image/png\"}]}","tool":"text","tool_use_id":"call 4"}
+25 event_msg:token_count
+26 response_item:custom_tool_call
+    activity-kind: {"detail":"const w=await tools.mcp__abacus__weigh({}); text(JSON.stringify(w))","kind":"tool","label":"exec","tool_name":"exec","tool_use_id":"call 6"}
+    search-text: "exec {\"input\":\"const w=await tools.mcp__abacus__weigh({}); text(JSON.stringify(w))\\n\"}"
+27 event_msg:item_completed:McpToolCall
+    activity-kind: {"detail":"","is_error":true,"kind":"tool","label":"mcp__abacus__weigh","tool_name":"mcp__abacus__weigh","tool_use_id":"call 7"}
+    error-flag: {"error_type":"tool_failure","is_error":true,"tool_use_id":"call 7"}
+    search-text: "mcp__abacus__weigh {}\npebbles are never weighed"
+    tool-result-detail: {"summary":"pebbles are never weighed","text":"pebbles are never weighed","tool":"text","tool_use_id":"call 7"}
+28 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":5505,"context_tokens":5652,"day":"2026-12-23","input_tokens":147,"message_id":"resp_0be0851cde3c9610016b2bd8eafa2c87d19f55f1151443a6f1","model":"gpt-6-luna","output_tokens":30}
+29 response_item:custom_tool_call_output
+    activity-kind: {"detail":"Script completed Wall time 0.0 seconds Output: {\"content\":[{\"type\":\"text\",\"text\":\"pebbles are never weighed\"}],\"isError\":true}","kind":"result","label":"result","tool_name":"","tool_use_id":"call 6"}
+    search-text: "Script completed\nWall time 0.0 seconds\nOutput:\n\n{\"content\":[{\"type\":\"text\",\"text\":\"pebbles are never weighed\"}],\"isError\":true}"
+    tool-result-detail: {"summary":"{\"content\":[{\"type\":\"text\",\"text\":\"pebbles are never weighed\"}],\"isError\":true}","text":"{\"content\":[{\"type\":\"text\",\"text\":\"pebbles are never weighed\"}],\"isError\":true}","tool":"text","tool_use_id":"call 6"}
+30 event_msg:token_count
+31 event_msg:item_completed:AgentMessage
+32 response_item:message
+    activity-kind: {"detail":"add returned **5 pebbles**; picture returned **“two pebbles”** and an image; weigh returned **“pebbles are never weighed”** (error).","kind":"response","label":"response","tool_name":"","tool_use_id":""}
+    embedding: {"dim":2,"model":"fake","scale":1.039370059967041,"v":[127,17]}
+    search-text: "add returned **5 pebbles**; picture returned **“two pebbles”** and an image; weigh returned **“pebbles are never weighed”** (error)."
+33 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":5649,"context_tokens":5728,"day":"2026-12-23","input_tokens":79,"message_id":"resp_0be0851cde3c9610016b2bd8ebfe6c87d1a95147157536586d","model":"gpt-6-luna","output_tokens":42}
+34 event_msg:token_count
+35 event_msg:task_complete
+    activity-kind: {"detail":"5.947s","kind":"turn","label":"turn","tool_name":"","tool_use_id":""}
+    system-record: {"duration_ms":5947,"subtype":"turn_duration"}
+
+=== timeline ===
+9 user: Call three tools of the MCP server abacus, one script for each: add with a=2 and b=3, then picture, then weigh. Then say what each gave.
+12 tool exec: text(ALL_TOOLS.filter(t=>t.name.includes("abacus"))) [call 1]
+14 result: [{"name":"mcp__abacus__add","description":"Adds two numbers of pebbles.\n\nexec tool declaration:\n```ts\ndeclare const tools: { mcp__abacus__add(args: { a: number; b: number; }): Promise<CallToolResult>; };\n```"},{"name":"mcp__abacus__picture","description":"A picture of the pebbles.\n\nexec tool … [call 1] {"summary":"[{\"name\":\"mcp__abacus__add\",\"description\":\"Adds two numbers of pebbles.\\n\\nexec tool declaration:\\n```ts\\ndeclare const tools: { mcp__abacus__add(args: { a: number; b: number; }): Promise<CallToolResult>; };\\n```\"},{\"name\":\"mcp__abacus__picture\",\"description\":\"A picture of the pebbles.\\n\\nexec tool …","tool":"text"}
+16 tool exec: const a=await tools.mcp__abacus__add({a:2,b:3}); text(JSON.stringify(a)) [call 2]
+17 tool mcp__abacus__add:  [call 3] {"summary":"5 pebbles","tool":"text"}
+19 result: {"content":[{"type":"text","text":"5 pebbles"}],"structuredContent":{"sum":5},"isError":false} [call 2] {"summary":"{\"content\":[{\"type\":\"text\",\"text\":\"5 pebbles\"}],\"structuredContent\":{\"sum\":5},\"isError\":false}","tool":"text"}
+21 tool exec: const p=await tools.mcp__abacus__picture({}); text(JSON.stringify(p)) [call 4]
+22 tool mcp__abacus__picture:  [call 5] {"summary":"two pebbles","tool":"text"}
+24 result: {"content":[{"type":"text","text":"two pebbles"},{"type":"image","data":"iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR42mO4oKCAFeEQvsAwqmFUw/DVAACbcBAQTsOcWAAAAABJRU5ErkJggg==","mimeType":"image/png"}]} [call 4] {"summary":"{\"content\":[{\"type\":\"text\",\"text\":\"two pebbles\"},{\"type\":\"image\",\"data\":\"iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR42mO4oKCAFeEQvsAwqmFUw/DVAACbcBAQTsOcWAAAAABJRU5ErkJggg==\",\"mimeType\":\"image/png\"}]}","tool":"text"}
+26 tool exec: const w=await tools.mcp__abacus__weigh({}); text(JSON.stringify(w)) [call 6]
+27 tool mcp__abacus__weigh:  [call 7] [error] {"summary":"pebbles are never weighed","tool":"text"}
+29 result: {"content":[{"type":"text","text":"pebbles are never weighed"}],"isError":true} [call 6] {"summary":"{\"content\":[{\"type\":\"text\",\"text\":\"pebbles are never weighed\"}],\"isError\":true}","tool":"text"}
+32 response: add returned **5 pebbles**; picture returned **“two pebbles”** and an image; weigh returned **“pebbles are never weighed”** (error).
+35 turn: 5.947s
+
+=== turns, usage and budget ===
+turns: {"longest_ms":5947,"mean_ms":5947,"total_ms":5947,"turns":1}
+usage by model, without a price: none
+    {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":21743,"cost_usd":0.0009,"input_tokens":5740,"key":"gpt-6-luna","messages":5,"output_tokens":161,"peak_context_tokens":5728}
+usage by day, without a price: none
+    {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":21743,"cost_usd":0.0009,"input_tokens":5740,"key":"2026-12-23","messages":5,"output_tokens":161,"peak_context_tokens":5728}
+budget context_at: "2026-12-23T14:21:33.038Z"
+budget context_from: "transcript"
+budget context_pct: 0
+budget context_size: 0
+budget context_tokens: 5770
+budget has_context: true
+budget has_session_cost: true
+budget model: "gpt-6-luna"
+budget session_cost_from: "usage"
+budget session_cost_usd: 0.0009
+budget today_cost_usd: 0.0009
+budget today_priced: true
+budget today_tokens: 27644
+budget unpriced: []
+
+=== errors ===
+27 tool_failure: mcp__abacus__weigh {} pebbles are never weighed
+
+=== search ===
+abacus
+    9: Call three tools of the MCP server abacus, one script for each: add with a=2 and b=3, then picture, then weigh. Then say what each gave.
+    12: exec {"input":"text(ALL_TOOLS.filter(t=>t.name.includes(\"abacus\")))\n"}
+iVBORw0KGgo
+
+=== store queries ===
+last model before line 8: "gpt-6-luna"
+activities: other 22, response 1, result 4, tool 7, turn 1, user 1
+errors: tool_failure 1
+folders of the lines: {"(none)":34,"/tmp/scratch/n-mcp":2}
+
+=== event excerpts ===
+3 response_item: "You are a coding agent in a small scratch project. Do exactly what the user asks, with as few tool calls as possible, and answer in one short sentence."
+4 response_item: "<permissions instructions>\nFilesystem sandboxing defines whi… (438 bytes, sha256 5228bf1ce7d3)"
+5 response_item: "<environment_context>\n  <cwd>/tmp/scratch/n-mcp</cwd>\n  <she… (419 bytes, sha256 f70ec1794cd9)"
+9 response_item: "Call three tools of the MCP server abacus, one script for each: add with a=2 and b=3, then picture, then weigh. Then say what each gave."
+12 response_item: "exec {\"input\":\"text(ALL_TOOLS.filter(t=>t.name.includes(\\\"abacus\\\")))\\n\"}"
+14 response_item: "Script completed\nWall time 0.0 seconds\nOutput:\n [{\"name\":\"mc… (512 bytes, sha256 9d8216201c49)"
+16 response_item: "exec {\"input\":\"const a=await tools.mcp__abacus__add({a:2,b:3}); text(JSON.stringify(a))\\n\"}"
+17 event_msg: "mcp__abacus__add {\"a\":2,\"b\":3} 5 pebbles"
+19 response_item: "Script completed\nWall time 0.0 seconds\nOutput:\n {\"content\":[{\"type\":\"text\",\"text\":\"5 pebbles\"}],\"structuredContent\":{\"sum\":5},\"isError\":false}"
+21 response_item: "exec {\"input\":\"const p=await tools.mcp__abacus__picture({}); text(JSON.stringify(p))\\n\"}"
+22 event_msg: "mcp__abacus__picture {} two pebbles"
+24 response_item: "Script completed\nWall time 0.0 seconds\nOutput:\n {\"content\":[{\"type\":\"text\",\"text\":\"two pebbles\"},{\"type\":\"image\",\"data\":\"…\",\"mimeType\":\"image/png\"}]}"
+26 response_item: "exec {\"input\":\"const w=await tools.mcp__abacus__weigh({}); text(JSON.stringify(w))\\n\"}"
+27 event_msg: "mcp__abacus__weigh {} pebbles are never weighed"
+29 response_item: "Script completed\nWall time 0.0 seconds\nOutput:\n {\"content\":[{\"type\":\"text\",\"text\":\"pebbles are never weighed\"}],\"isError\":true}"
+32 response_item: "add returned **5 pebbles**; picture returned **“two pebbles”** and an image; weigh returned **“pebbles are never weighed”** (error)."
+
+=== memory note ===
+## First request
+Call three tools of the MCP server abacus, one script for each: add with a=2 and b=3, then picture, then weigh. Then say what each gave.
+## Unresolved errors
+- tool mcp__abacus__weigh : pebbles are never weighed
+## Last reply
+add returned **5 pebbles**; picture returned **“two pebbles”** and an image; weigh returned **“pebbles are never weighed”** (error).
+
+=== digest ===
+# Activity report 2026-12-23
+
+## Session 01a2a347-44f2-7bb2-9f97-e9e0a0fa7932
+project: /tmp/scratch/n-mcp · model: gpt-6-luna · from 2026-12-23 14:21 to 14:21 UTC
+
+[14:21] 👤 user: Call three tools of the MCP server abacus, one script for each: add with a=2 and b=3, then picture, then weigh. Then say…
+[14:21] 🤖 response: add returned **5 pebbles**; picture returned **“two pebbles”** and an image; weigh returned **“pebbles are never weighed…
+
+=== trace ===
+invoke_agent codex, 5.947s
+    clued.cwd: "/tmp/scratch/n-mcp"
+    clued.git_branch: "main"
+    clued.project_path: "/tmp/scratch/n-mcp"
+    gen_ai.agent.name: "codex"
+    gen_ai.conversation.id: "01a2a347-44f2-7bb2-9f97-e9e0a0fa7932"
+    gen_ai.operation.name: "invoke_agent"
+    gen_ai.response.model: "gpt-6-luna"
+    gen_ai.usage.cache_creation.input_tokens: 0
+    gen_ai.usage.cache_read.input_tokens: 21743
+    gen_ai.usage.input_tokens: 5740
+    gen_ai.usage.output_tokens: 161
+
+=== page ===
+# /tmp/scratch/n-mcp
+
+- **Session:** 01a2a347-44f2-7bb2-9f97-e9e0a0fa7932
+- **Branch:** main
+- **Started:** 2026-12-23 14:21 UTC
+- **Last seen:** 2026-12-23 14:21 UTC
+
+## User · 2026-12-23 14:21 UTC
+
+Call three tools of the MCP server abacus, one script for each: add with a=2 and b=3, then picture, then weigh. Then say what each gave.
+
+## Assistant · 2026-12-23 14:21 UTC
+
+- 🔧 **exec** `text(ALL_TOOLS.filter(t=>t.name.includes("abacus")))`
+
+<details><summary>Result</summary>
+
+````
+Script completed
+Wall time 0.0 seconds
+Output:
+
+[{"name":"mcp__abacus__add","description":"Adds two numbers … (647 bytes, sha256 1ba7197997be)
+````
+
+</details>
+
+- 🔧 **exec** `const a=await tools.mcp__abacus__add({a:2,b:3}); text(JSON.stringify(a))`
+
+- 🔧 **mcp__abacus__add** `{"a":2,"b":3}`
+
+<details><summary>Result</summary>
+
+```
+5 pebbles
+```
+
+</details>
+
+<details><summary>Result</summary>
+
+```
+Script completed
+Wall time 0.0 seconds
+Output:
+
+{"content":[{"type":"text","text":"5 pebbles"}],"structuredContent":{"sum":5},"isError":false}
+```
+
+</details>
+
+- 🔧 **exec** `const p=await tools.mcp__abacus__picture({}); text(JSON.stringify(p))`
+
+- 🔧 **mcp__abacus__picture**
+
+<details><summary>Result</summary>
+
+```
+two pebbles
+```
+
+</details>
+
+<details><summary>Result</summary>
+
+```
+Script completed
+Wall time 0.0 seconds
+Output:
+
+{"content":[{"type":"text","text":"two pebbles"},{"type":"image","data":"iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR42mO4oKCAFeEQvsAwqmFUw/DVAACbcBAQTsOcWAAAAABJRU5ErkJggg==","mimeType":"image/png"}]}
+```
+
+</details>
+
+- 🔧 **exec** `const w=await tools.mcp__abacus__weigh({}); text(JSON.stringify(w))`
+
+- 🔧 **mcp__abacus__weigh**
+
+<details><summary>⚠️ Error</summary>
+
+```
+pebbles are never weighed
+```
+
+</details>
+
+<details><summary>Result</summary>
+
+```
+Script completed
+Wall time 0.0 seconds
+Output:
+
+{"content":[{"type":"text","text":"pebbles are never weighed"}],"isError":true}
+```
+
+</details>
+
+add returned **5 pebbles**; picture returned **“two pebbles”** and an image; weigh returned **“pebbles are never weighed”** (error).

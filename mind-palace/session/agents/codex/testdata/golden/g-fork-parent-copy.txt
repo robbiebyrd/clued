@@ -33,7 +33,7 @@ g-fork-parent-copy:15
 g-fork-parent-copy:16
     {"v":1,"agent":"codex","native":"event_msg:item_completed:CommandExecution","cwd":"/tmp/scratch/codex-scratch","timestamp":"2026-12-22T16:31:22.958Z","events":[{"action":{"action_id":"exec-d94c6a91-f3a5-4b58-bd35-c01aa7fbc779","name":"exec_command","arguments":{"cmd":"ls","workdir":"/tmp/scratch/codex-scratch"},"output":[{"type":"text","text":"README.md\ncalc.py\nnotes.txt\n"}],"start_time":"2026-12-22T16:31:22.645Z","end_time":"2026-12-22T16:31:22.958Z","canonical":{"type":"shell_command","shell_command":{"command":"ls","cwd":"/tmp/scratch/codex-scratch","exit_code":0}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"bash"}}}}]}
 g-fork-parent-copy:17
-    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-12-22T16:31:23.004Z","events":[{"action":{"action_id":"call_281654482af1478ea4a491b1fd17eef5","output":[{"type":"text","text":"Script completed\nWall time 0.7 seconds\nOutput:\n"},{"type":"text","text":"README.md\ncalc.py\nnotes.txt\n"}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-12-22T16:31:23.004Z","events":[{"action":{"action_id":"call_281654482af1478ea4a491b1fd17eef5","output":[{"type":"text","text":"Script completed\nWall time 0.7 seconds\nOutput:\n"},{"type":"text","text":"README.md\ncalc.py\nnotes.txt\n"}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text","text":"README.md\ncalc.py\nnotes.txt\n"}}}}]}
 g-fork-parent-copy:18
     {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-22T16:31:23.007Z"}
 g-fork-parent-copy:19
@@ -43,7 +43,7 @@ g-fork-parent-copy:20
 g-fork-parent-copy:21
     {"v":1,"agent":"codex","native":"event_msg:item_completed:CommandExecution","cwd":"/tmp/scratch/codex-scratch","timestamp":"2026-12-22T16:31:24.528Z","events":[{"action":{"action_id":"exec-7581b314-3fec-4b73-acc7-acf28d6d0941","name":"exec_command","arguments":{"cmd":"cat notes.txt","workdir":"/tmp/scratch/codex-scratch"},"output":[{"type":"text","text":"alpha\nbeta\ngamma\n"}],"start_time":"2026-12-22T16:31:24.212Z","end_time":"2026-12-22T16:31:24.528Z","canonical":{"type":"shell_command","shell_command":{"command":"cat notes.txt","cwd":"/tmp/scratch/codex-scratch","exit_code":0}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"bash"}}}}]}
 g-fork-parent-copy:22
-    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-12-22T16:31:24.564Z","events":[{"action":{"action_id":"call_0e5f9c697ebf400db9a536db820ff4a7","output":[{"type":"text","text":"Script completed\nWall time 0.6 seconds\nOutput:\n"},{"type":"text","text":"alpha\nbeta\ngamma\n"}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-12-22T16:31:24.564Z","events":[{"action":{"action_id":"call_0e5f9c697ebf400db9a536db820ff4a7","output":[{"type":"text","text":"Script completed\nWall time 0.6 seconds\nOutput:\n"},{"type":"text","text":"alpha\nbeta\ngamma\n"}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text","text":"alpha\nbeta\ngamma\n"}}}}]}
 g-fork-parent-copy:23
     {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-22T16:31:24.566Z"}
 g-fork-parent-copy:24

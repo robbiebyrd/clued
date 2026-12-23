@@ -78,7 +78,10 @@ func Build(accountID string, full session.Doc) Trace {
 	sid, _ := full.String("session_id")
 	traceID := id(16, "trace", accountID, sid)
 	events := hookEvents(full)
-	agentName := "claude-code"
+	agentName := session.AgentClaudeCode
+	if agent, _ := full.String("agent"); agent != "" {
+		agentName = agent
+	}
 	if len(events) > 0 && events[0].ev.Agent != "" {
 		agentName = events[0].ev.Agent
 	}

@@ -3,6 +3,7 @@ package summary
 import (
 	"context"
 	"fmt"
+	"path"
 	"sort"
 	"strings"
 	"time"
@@ -53,6 +54,12 @@ func materialOf(sessionID string, acts []query.Activity, mask func(string) strin
 	}
 	var request, reply string
 	var commits []string
+	failed := map[string]bool{} // the calls of another agent a line says failed
+	for _, a := range acts {
+		if a.OtherAgent && a.IsError && a.ToolUseID != "" {
+			failed[a.ToolUseID] = true
+		}
+	}
 	edits := map[string]int{}
 	calls := map[string]query.Activity{}
 	var rows []string
@@ -69,8 +76,19 @@ func materialOf(sessionID string, acts []query.Activity, mask func(string) strin
 				commits = append(commits, cut(a.Detail, rowChars))
 			}
 		case "edit":
-			if a.Detail != "" {
-				edits[a.Detail] += max(a.Count, 1)
+			files, times := a.Files, max(a.Count, 1)
+			if len(files) == 0 && a.Detail != "" {
+				files = []string{a.Detail}
+			}
+			for _, c := range append([]query.Activity{a}, a.Repeats...) {
+				if failed[c.ToolUseID] {
+					times-- // the patch changed nothing
+				}
+			}
+			for _, f := range files {
+				if times > 0 {
+					edits[f] += times
+				}
 			}
 		}
 		if a.Kind != "result" {
@@ -160,10 +178,24 @@ func topFiles(edits map[string]int) []string {
 // the output of a failed MCP call reads like a success. So a call that failed
 // clears nothing, and of calls that do the same, such as two of one MCP tool,
 // the outcome of the newest call stands: at most one error is listed for them.
+// A command that Codex ran in two folders did not do the same; one that names
+// no folder ran in the session's.
 func unresolved(ordered []query.Activity, calls map[string]query.Activity, cut func(string, int) string) []string {
 	type failure struct {
 		call, what, why string // no what once it is fixed
 		seq             int    // of the line of the call
+	}
+	folders := map[string]string{} // of the calls: what one of their lines names, or the session's
+	for _, a := range ordered {
+		for _, c := range append([]query.Activity{a}, a.Repeats...) {
+			folder := c.Cwd
+			if folder == "" && folders[c.ToolUseID] == "" {
+				folder = c.SessionCwd
+			}
+			if folder != "" {
+				folders[c.ToolUseID] = path.Clean(folder)
+			}
+		}
 	}
 	var order []string
 	failed := map[string]bool{} // the ids of the calls that failed
@@ -182,7 +214,7 @@ func unresolved(ordered []query.Activity, calls map[string]query.Activity, cut f
 		call, known := calls[a.ToolUseID]
 		key := "id\x00" + a.ToolUseID
 		if known {
-			key = callKey(call)
+			key = callKey(call) + "\x00" + folders[a.ToolUseID]
 		}
 		before, seen := last[key]
 		again := a.OtherAgent && a.ToolUseID != "" && before.call == a.ToolUseID // one more line about the failed call

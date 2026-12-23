@@ -33,7 +33,7 @@ u-declined-script:15
 u-declined-script:16
     {"v":1,"agent":"codex","native":"event_msg:item_completed:CommandExecution","cwd":"/tmp/scratch/u-declined-script","timestamp":"2026-12-23T14:29:08.373Z","events":[{"action":{"action_id":"exec-8a3a3c77-ae73-4568-9621-40b808e01741","name":"exec_command","arguments":{"cmd":"touch new.txt","workdir":"/tmp/scratch/u-declined-script"},"output":[],"errored":true,"error":{"code":"declined"},"start_time":"2026-12-23T14:29:08.369Z","end_time":"2026-12-23T14:29:08.373Z","canonical":{"type":"shell_command","shell_command":{"command":"touch new.txt","cwd":"/tmp/scratch/u-declined-script"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"bash"}}}}]}
 u-declined-script:17
-    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-12-23T14:29:08.377Z","events":[{"action":{"action_id":"call_3121a8cdb15043338865113bbe9ccdf0","output":[{"type":"text","text":"Script failed\nWall time 0.0 seconds\nOutput:\n"},{"type":"text","text":"Script error:\nexec_command failed: CreateProcess { message: \"Rejected(\\\"rejected by user\\\")\" }"}],"errored":true,"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-12-23T14:29:08.377Z","events":[{"action":{"action_id":"call_3121a8cdb15043338865113bbe9ccdf0","output":[{"type":"text","text":"Script failed\nWall time 0.0 seconds\nOutput:\n"},{"type":"text","text":"Script error:\nexec_command failed: CreateProcess { message: \"Rejected(\\\"rejected by user\\\")\" }"}],"errored":true,"error":{"message":"exec_command failed: CreateProcess { message: \"Rejected(\\\"rejected by user\\\")\" }"},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text","text":"exec_command failed: CreateProcess { message: \"Rejected(\\\"rejected by user\\\")\" }"}}}}]}
 u-declined-script:18
     {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-23T14:29:08.379Z"}
 u-declined-script:19
@@ -43,7 +43,7 @@ u-declined-script:20
 u-declined-script:21
     {"v":1,"agent":"codex","native":"event_msg:item_completed:FileChange","timestamp":"2026-12-23T14:29:09.802Z","events":[{"action":{"action_id":"exec-ac12b4e6-ccb2-4311-b9b7-94dd3ec023d2","name":"apply_patch","output":[{"type":"text","text":"patch rejected by user"}],"errored":true,"error":{"code":"declined"},"start_time":"2026-12-23T14:29:09.800Z","end_time":"2026-12-23T14:29:09.802Z","canonical":{"type":"file_write","file_write":{"path":"/tmp/scratch/u-declined-script/new.txt","operation":"create"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
 u-declined-script:22
-    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-12-23T14:29:09.806Z","events":[{"action":{"action_id":"call_4f6e7ca09aae4c94a63f0cf117a638bf","output":[{"type":"text","text":"Script failed\nWall time 0.0 seconds\nOutput:\n"},{"type":"text","text":"Script error:\npatch rejected by user"}],"errored":true,"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-12-23T14:29:09.806Z","events":[{"action":{"action_id":"call_4f6e7ca09aae4c94a63f0cf117a638bf","output":[{"type":"text","text":"Script failed\nWall time 0.0 seconds\nOutput:\n"},{"type":"text","text":"Script error:\npatch rejected by user"}],"errored":true,"error":{"message":"patch rejected by user"},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text","text":"patch rejected by user"}}}}]}
 u-declined-script:23
     {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-23T14:29:09.809Z"}
 u-declined-script:24
@@ -53,7 +53,7 @@ u-declined-script:25
 u-declined-script:26
     {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6-luna","timestamp":"2026-12-23T14:29:11.567Z","session_id":"01a2a34e-4723-7fb0-9e7f-9ef922bad7b9","thread_id":"01a2a34e-4723-7fb0-9e7f-9ef922bad7b9","events":[{"step":{"source":"agent","metrics":{"input_tokens":7610,"output_tokens":61,"cache_read_tokens":7539,"response_id":"resp_020baf844bda709a016b2bdab5faec87d2aefe407673a09bf4"}}}]}
 u-declined-script:27
-    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-12-23T14:29:11.574Z","events":[{"action":{"action_id":"call_b7a881d8c09d4325827c75ea42d6b724","output":[{"type":"text","text":"Script completed\nWall time 0.0 seconds\nOutput:\n"},{"type":"text","text":"{\"content\":[{\"type\":\"text\",\"text\":\"user rejected MCP tool call\"}],\"isError\":true}"}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-12-23T14:29:11.574Z","events":[{"action":{"action_id":"call_b7a881d8c09d4325827c75ea42d6b724","output":[{"type":"text","text":"Script completed\nWall time 0.0 seconds\nOutput:\n"},{"type":"text","text":"{\"content\":[{\"type\":\"text\",\"text\":\"user rejected MCP tool call\"}],\"isError\":true}"}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text","text":"{\"content\":[{\"type\":\"text\",\"text\":\"user rejected MCP tool call\"}],\"isError\":true}"}}}}]}
 u-declined-script:28
     {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-23T14:29:11.576Z"}
 u-declined-script:29
@@ -63,7 +63,7 @@ u-declined-script:30
 u-declined-script:31
     {"v":1,"agent":"codex","native":"event_msg:item_completed:DynamicToolCall","timestamp":"2026-12-23T14:29:12.661Z","events":[{"action":{"action_id":"exec-79576379-c282-4e33-8329-2c82a2674eb1","name":"stock","arguments":{"colour":"red"},"output":[{"type":"text","text":"4 red pebbles"}],"start_time":"2026-12-23T14:29:12.659Z","end_time":"2026-12-23T14:29:12.661Z","extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
 u-declined-script:32
-    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-12-23T14:29:12.665Z","events":[{"action":{"action_id":"call_b0f1609cafeb43c4b3a45c60c369b382","output":[{"type":"text","text":"Script completed\nWall time 0.0 seconds\nOutput:\n"},{"type":"text","text":"4 red pebbles"}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-12-23T14:29:12.665Z","events":[{"action":{"action_id":"call_b0f1609cafeb43c4b3a45c60c369b382","output":[{"type":"text","text":"Script completed\nWall time 0.0 seconds\nOutput:\n"},{"type":"text","text":"4 red pebbles"}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text","text":"4 red pebbles"}}}}]}
 u-declined-script:33
     {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-23T14:29:12.666Z"}
 u-declined-script:34

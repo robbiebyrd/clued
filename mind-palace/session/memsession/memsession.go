@@ -1991,10 +1991,10 @@ func parseTextQuery(query string) (words, phrases, excluded []string) {
 }
 
 // textTokens counts the words of lower-cased text, split on anything that
-// is not a letter or digit.
+// is not a letter, a digit or, as in MongoDB's text index, an underscore.
 func textTokens(text string) map[string]int {
 	out := map[string]int{}
-	for _, w := range strings.FieldsFunc(text, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+	for _, w := range strings.FieldsFunc(text, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' }) {
 		out[w]++
 	}
 	return out

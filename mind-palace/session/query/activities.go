@@ -32,7 +32,7 @@ const ActivityState = "state"
 // Activity is one entry of the timeline: a transcript line's activity-kind
 // enrichment, or a session state change, with where it happened. Count is
 // how many consecutive lines of the same tool activity (same kind, label,
-// detail and is_error in one session) the entry stands for; Seq is the newest of
+// detail, files and is_error in one session) the entry stands for; Seq is the newest of
 // them (-1 for a state change, which is no line).
 type Activity struct {
 	SessionID string   `json:"session_id"`
@@ -44,6 +44,9 @@ type Activity struct {
 	ToolUseID string   `json:"tool_use_id,omitempty"`
 	IsError   bool     `json:"is_error,omitempty"`
 	Blocks    []string `json:"blocks,omitempty"`
+	// Files are the base names of all the files of an edit that changed more
+	// than one; Detail is then the first.
+	Files []string `json:"files,omitempty"`
 	// Author names the agent that wrote a message between agents, such as
 	// the answer of a subagent.
 	Author string `json:"author,omitempty"`
@@ -62,6 +65,13 @@ type Activity struct {
 	// OtherAgent says that the line is of another agent than Claude Code,
 	// which can tell of one call on several lines.
 	OtherAgent bool `json:"-"`
+	// Cwd is the folder the line's neutral record names, of a line of another
+	// agent than Claude Code: Codex runs one command in two folders without
+	// a word of it in the command.
+	Cwd string `json:"-"`
+	// SessionCwd is the folder of the session of such a line, its project's
+	// when it has none: a call that names no folder ran there.
+	SessionCwd string `json:"-"`
 	// Repeats are the older activities that the entry stands for besides its
 	// own, newest first. They are kept for another agent than Claude Code
 	// only: Codex can write calls on adjacent lines and their results later,
@@ -161,6 +171,11 @@ func (s *Service) Activities(ctx context.Context, args ActivitiesArgs) ([]Activi
 			}
 		}
 		a.ProjectPath, a.GitOrigin = stringPtr(sessions[a.SessionID], "project_path"), stringPtr(sessions[a.SessionID], "git_origin")
+		if a.OtherAgent {
+			if a.SessionCwd, _ = sessions[a.SessionID].String("cwd"); a.SessionCwd == "" {
+				a.SessionCwd, _ = sessions[a.SessionID].String("project_path")
+			}
+		}
 		if n := len(out); n > 0 && sameActivity(out[n-1], a) {
 			out[n-1].Count++
 			if a.OtherAgent {
@@ -201,8 +216,11 @@ func activityOf(l session.Doc) Activity {
 	createdAt, _ := l["created_at"].(time.Time)
 	a := Activity{
 		SessionID: id, Seq: toInt(l["seq"]), Kind: kind, Label: label, Detail: detail,
-		ToolName: toolName, ToolUseID: toolUseID, IsError: isErr, Blocks: stringList(e["blocks"]), Author: author,
+		ToolName: toolName, ToolUseID: toolUseID, IsError: isErr, Blocks: stringList(e["blocks"]), Files: stringList(e["files"]), Author: author,
 		Count: 1, Timestamp: ts, CreatedAt: createdAt, OtherAgent: ofOtherAgent(l),
+	}
+	if a.OtherAgent {
+		a.Cwd = recordCwd(l)
 	}
 	if result := l.Map("enrichments").Map("tool-result-detail"); result != nil {
 		a.Result = session.Doc{}
@@ -226,7 +244,7 @@ var resultTexts = map[string]bool{"diff": true, "stdout": true, "stderr": true, 
 // same session. Of calls that hold their results, one that failed is no
 // repeat of one that did not.
 func sameActivity(a, b Activity) bool {
-	return collapsibleKinds[a.Kind] && a.SessionID == b.SessionID && a.Kind == b.Kind && a.Label == b.Label && a.Detail == b.Detail && a.IsError == b.IsError && len(a.Blocks) == 0 && len(b.Blocks) == 0
+	return collapsibleKinds[a.Kind] && a.SessionID == b.SessionID && a.Kind == b.Kind && a.Label == b.Label && a.Detail == b.Detail && a.IsError == b.IsError && slices.Equal(a.Files, b.Files) && (a.Cwd == b.Cwd || a.Cwd == "" || b.Cwd == "") && len(a.Blocks) == 0 && len(b.Blocks) == 0
 }
 
 // stringList reads a stored list of strings whatever its decoded type.

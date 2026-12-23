@@ -944,7 +944,7 @@ func TestRefusals(t *testing.T) {
 	// refused the script. Of what the policy refused there is no item.
 	n := 0
 	for _, a := range folded(recordsOf(t, "p-policy-script")) {
-		if a.Name != "exec" || !a.Errored || a.Error != nil {
+		if a.Name != "exec" || !a.Errored || a.Error == nil || a.Error.Code != "" || !strings.HasSuffix(a.OutputText(), "\nScript error:\n"+a.Error.Message) {
 			t.Errorf("of the scripts with a refused command one is %s", jsonText(t, a))
 		}
 		n++

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -443,6 +444,20 @@ func TestActivityKindOfEachCanonicalType(t *testing.T) {
 		if got.Kind != tc.kind || got.Detail != tc.detail || got.ToolUseID != "call_1" || got.ToolName == "" || got.Label != got.ToolName {
 			t.Errorf("%s: got %+v, want %s %q", tc.name, got, tc.kind, tc.detail)
 		}
+	}
+}
+
+// TestActivityNamesEveryFileOfAPatch: Detail has room for one file only.
+func TestActivityNamesEveryFileOfAPatch(t *testing.T) {
+	patch := func(body string) session.Doc {
+		return codexLine(t, "response_item", `{"type":"custom_tool_call","call_id":"c","name":"apply_patch","input":"*** Begin Patch\n`+body+`*** End Patch\n"}`)
+	}
+	got := activityOf(t, patch(`*** Update File: shop/a.go\n*** Move to: shop/b.go\n@@\n-a\n+b\n*** Add File: c.go\n+a\n*** Delete File: old/c.go\n`))
+	if want := []string{"b.go", "c.go", "c.go"}; got.Detail != "b.go" || !slices.Equal(got.Files, want) {
+		t.Errorf("got %q and the files %q, want the first of %q", got.Detail, got.Files, want)
+	}
+	if got := activityOf(t, patch(`*** Update File: shop/a.go\n@@\n-a\n+b\n`)); got.Files != nil {
+		t.Errorf("one file: got the files %q, want none beside %q", got.Files, got.Detail)
 	}
 }
 

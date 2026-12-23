@@ -144,7 +144,17 @@ func (s *Service) Verification(ctx context.Context, args VerificationArgs) (Veri
 		at := lineTime(l)
 		switch kind {
 		case "edit":
-			edits = append(edits, EditEvent{File: detail, At: at, SessionID: id})
+			call := activityOf(l)
+			if res := results[toolUseID]; call.OtherAgent && (call.IsError || res.failed) {
+				continue // the patch changed nothing
+			}
+			files := call.Files
+			if len(files) == 0 {
+				files = []string{detail}
+			}
+			for _, f := range files {
+				edits = append(edits, EditEvent{File: f, At: at, SessionID: id})
+			}
 		case "bash":
 			p := parseCommand(detail)
 			if !p.ok {
@@ -208,6 +218,8 @@ type callResult struct {
 	// cwd is the folder the newest record that has one names.
 	cwd  string
 	seen bool
+	// failed says one of the lines is an error.
+	failed bool
 	// other says the lines are of another agent than Claude Code.
 	other bool
 }
@@ -223,6 +235,7 @@ func (c *callResult) add(l session.Doc) {
 		c.cwd = recordCwd(l)
 	}
 	c.other = ofOtherAgent(l)
+	c.failed = c.failed || a.IsError
 	if !c.seen || c.other && says(a) > says(c.Activity) {
 		c.Activity = a
 	}

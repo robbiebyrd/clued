@@ -91,7 +91,7 @@ func TestLineTextCutShowsTheArgumentsGiven(t *testing.T) {
 	call := record.Action{ActionID: "a", Name: "T", Arguments: map[string]any{"b": 1, "a": "<"}}
 	alone := call
 	alone.Output = []record.Part{record.TextPart("done")}
-	r := Record{Events: []record.Event{
+	r := Record{Agent: session.AgentClaudeCode, Events: []record.Event{
 		{Step: &record.Step{Content: []record.Part{{Type: record.PartAction, ActionID: "a"}}, Actions: []record.Action{call}}},
 		{Action: &alone},
 	}}

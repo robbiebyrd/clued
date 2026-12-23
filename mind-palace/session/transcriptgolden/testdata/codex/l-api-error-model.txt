@@ -1,0 +1,103 @@
+=== session ===
+agent: "codex"
+cwd: "/tmp/scratch/l-api-error"
+git_branch: "main"
+last_seen: "2026-12-23T14:18:48.368Z"
+model: "no-such-model"
+model_changed_at: "2026-12-23T14:18:48.166Z"
+project_path: "/tmp/scratch/l-api-error"
+session_id: "01a2a344-d6aa-7ae2-9446-75e67adbc40a"
+started_at: "2026-12-23T14:18:47.399Z"
+transcript_path: "/home/user/.codex/sessions/rollout-2026-12-23T14-18-47-01a2a344-d6aa-7ae2-9446-75e67adbc40a.jsonl"
+ModelChanged: line 5, from  to no-such-model at "2026-12-23T14:18:48.166Z"
+
+=== lines and what the enrichers stored ===
+0 session_meta
+1 event_msg:task_started
+2 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<permissions instructions>\nFilesystem sandboxing defines whi… (424 bytes, sha256 6bcc7520bcd4)"
+3 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<environment_context>\n  <cwd>/tmp/scratch/l-api-error</cwd>\n… (431 bytes, sha256 577e82334180)"
+4 world_state
+5 turn_context
+    model: {"model":"no-such-model","source":"line"}
+6 event_msg:thread_settings_applied
+7 response_item:message
+    activity-kind: {"detail":"Say pong.","kind":"user","label":"user","tool_name":"","tool_use_id":""}
+    search-text: "Say pong."
+8 event_msg:item_completed:UserMessage
+9 event_msg:task_complete
+    activity-kind: {"detail":"The 'no-such-model' model is not supported when using Codex with a ChatGPT account.","kind":"api_error","label":"api_error","tool_name":"","tool_use_id":""}
+    error-flag: {"error_type":"api_error","is_error":true}
+    system-record: {"duration_ms":969,"message":"The 'no-such-model' model is not supported when using Codex with a ChatGPT account.","subtype":"api_error"}
+
+=== timeline ===
+7 user: Say pong.
+9 api_error: The 'no-such-model' model is not supported when using Codex with a ChatGPT account.
+
+=== turns, usage and budget ===
+turns: {"longest_ms":969,"mean_ms":969,"total_ms":969,"turns":1}
+usage by model, without a price: none
+usage by day, without a price: none
+budget context_pct: 0
+budget context_size: 0
+budget context_tokens: 0
+budget has_context: false
+budget has_session_cost: false
+budget session_cost_usd: 0
+budget today_cost_usd: 0
+budget today_priced: true
+budget today_tokens: 0
+budget unpriced: []
+
+=== errors ===
+9 api_error: model_not_found: The 'no-such-model' model is not supported when using Codex with a ChatGPT account.
+
+=== search ===
+no-such-model
+
+=== store queries ===
+last model before line 6: "no-such-model"
+activities: api_error 1, other 8, user 1
+errors: api_error 1
+folders of the lines: {"(none)":8,"/tmp/scratch/l-api-error":2}
+
+=== event excerpts ===
+2 response_item: "<permissions instructions>\nFilesystem sandboxing defines whi… (424 bytes, sha256 27ee4b61cec3)"
+3 response_item: "<environment_context>\n  <cwd>/tmp/scratch/l-api-error</cwd>\n… (431 bytes, sha256 577e82334180)"
+7 response_item: "Say pong."
+
+=== memory note ===
+## First request
+Say pong.
+
+=== digest ===
+# Activity report 2026-12-23
+
+## Session 01a2a344-d6aa-7ae2-9446-75e67adbc40a
+project: /tmp/scratch/l-api-error · model: no-such-model · from 2026-12-23 14:18 to 14:18 UTC
+
+[14:18] 👤 user: Say pong.
+
+=== trace ===
+invoke_agent codex, 969ms
+    clued.cwd: "/tmp/scratch/l-api-error"
+    clued.git_branch: "main"
+    clued.project_path: "/tmp/scratch/l-api-error"
+    gen_ai.agent.name: "codex"
+    gen_ai.conversation.id: "01a2a344-d6aa-7ae2-9446-75e67adbc40a"
+    gen_ai.operation.name: "invoke_agent"
+
+=== page ===
+# /tmp/scratch/l-api-error
+
+- **Session:** 01a2a344-d6aa-7ae2-9446-75e67adbc40a
+- **Branch:** main
+- **Started:** 2026-12-23 14:18 UTC
+- **Last seen:** 2026-12-23 14:18 UTC
+
+## User · 2026-12-23 14:18 UTC
+
+Say pong.

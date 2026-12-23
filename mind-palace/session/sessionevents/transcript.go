@@ -113,7 +113,11 @@ func excerptText(agent string, seq int, line map[string]any) string {
 		}
 		addRaw(add, line[k])
 	}
-	return strings.Join(parts, " ")
+	text := strings.Join(parts, " ")
+	if r.Agent != session.AgentClaudeCode {
+		text = agentline.WithoutPictures(text)
+	}
+	return text
 }
 
 // addRaw adds the texts of content no record has read: a text, or blocks with

@@ -23,6 +23,9 @@ const ActivityKindName = "activity-kind"
 // command) so a timeline stays readable.
 const activityDetailChars = 300
 
+// activityFiles bounds the files an activity names.
+const activityFiles = 100
+
 // The activity kinds. A line's kind is what the agent was doing when it was
 // written: the user spoke, the agent replied or thought, or it called a tool
 // of a family a timeline tells apart (a shell command, a file edit, a read or
@@ -60,7 +63,8 @@ const (
 // characters. ToolName and ToolUseID are set for a tool call, ToolUseID and
 // IsError for a tool result; a call that holds its result has all three.
 // Blocks lists the kinds of the other content blocks when a line holds
-// several. Author names the agent a message between agents is from.
+// several. Files are the base names of all the files of an edit that changes
+// more than one. Author names the agent a message between agents is from.
 type ActivityKindResult struct {
 	Kind      string   `json:"kind" bson:"kind"`
 	Label     string   `json:"label" bson:"label"`
@@ -69,6 +73,7 @@ type ActivityKindResult struct {
 	ToolUseID string   `json:"tool_use_id" bson:"tool_use_id"`
 	IsError   bool     `json:"is_error,omitempty" bson:"is_error,omitempty"`
 	Blocks    []string `json:"blocks,omitempty" bson:"blocks,omitempty"`
+	Files     []string `json:"files,omitempty" bson:"files,omitempty"`
 	Author    string   `json:"author,omitempty" bson:"author,omitempty"`
 }
 
@@ -274,8 +279,14 @@ func callActivity(a *record.Action) ActivityKindResult {
 		}
 	case record.KindFileWrite, record.KindFileDelete, record.KindFileMove, record.KindMulti:
 		r.Kind = ActivityEdit
-		if files := c.ChangedFiles(); len(files) > 0 {
+		files := c.ChangedFiles()
+		if len(files) > 0 {
 			r.Detail = baseName(files[0])
+		}
+		if len(files) > 1 {
+			for _, f := range files[:min(len(files), activityFiles)] {
+				r.Files = append(r.Files, baseName(f))
+			}
 		}
 	case record.KindFileRead:
 		r.Kind, r.Detail = ActivityRead, baseName(c.FileRead.Path)
