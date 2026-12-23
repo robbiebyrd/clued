@@ -108,9 +108,13 @@ past 64,000 bytes for all installed plugins together, without a word. So
 clued keeps its tool descriptions, parameter descriptions and server
 instructions short: `TestCodexPluginToolBudget`
 (`mind-palace/plugin/codex_budget_test.go`) starts both servers as
-`mcp.json` does inside a plugin cache, counts each tool as Codex does and
-fails over 56,000 bytes for the two servers, which leaves 8,000 for other
-plugins. Today they take about 55,000 bytes, 82 tools.
+`mcp.json` does inside a plugin cache, counts each tool as Codex does but
+never lower (the longer, environment-qualified namespace; the input schema
+with Codex's additions and every keyword kept) and fails over 56,000 bytes
+for the two servers, which leaves 8,000 for other plugins, or over 120
+bytes of instructions for a server. Today that count is just under 56,000
+bytes, 82 tools; Codex's own count, with its default namespace, is at least
+1,100 lower.
 
 **Which repository the plugin's servers act on.** Codex starts a plugin's
 MCP servers in the plugin's cache folder, not in your repository, and says

@@ -38,6 +38,9 @@ const (
 	// cluedCodexBudget is clued's share of codexTotalMax: it leaves 8,000
 	// bytes for the tools of other plugins.
 	cluedCodexBudget = 56_000
+	// maxInstructions bounds each server's instructions: one sentence, as
+	// Codex repeats them in every tool's spec.
+	maxInstructions = 120
 )
 
 // codexSpec is a tool as Codex 0.179.0 puts it in front of the model:
@@ -70,10 +73,21 @@ func takeBytes(s string, n int) string {
 	return s[:n]
 }
 
-// codexNamespace is the callable namespace of a server key:
-// mcp__<key, every byte outside [A-Za-z0-9_] as _>__.
+// nonIdentifier is what sanitize_responses_api_tool_name
+// (codex-rs/codex-mcp/src/mcp/mod.rs) replaces with _.
+var nonIdentifier = regexp.MustCompile(`[^A-Za-z0-9_]`)
+
+// codexNamespace is the longest callable namespace Codex 0.179.0 gives the
+// tools of a server (normalize_tools_for_model_with_prefix,
+// codex-rs/codex-mcp/src/tools.rs). With the Legacy exposure, the default,
+// it is "mcp__" + the sanitized server name (callable_namespace_with_prefix;
+// no trailing "__", which is only reserved when a name is joined). With
+// EnvironmentQualified, the sanitized name is preceded by 12 hex digits of
+// the environment's SHA-1 and "__", 14 bytes more. The test counts that
+// longer form, so it is an upper bound whichever exposure Codex uses; the
+// digits stand in for the hash.
 func codexNamespace(server string) string {
-	return "mcp__" + regexp.MustCompile(`[^A-Za-z0-9_]`).ReplaceAllString(server, "_") + "__"
+	return "mcp__" + nonIdentifier.ReplaceAllString("000000000000__"+server, "_")
 }
 
 // codexToolDescription is the description with the plugin note
@@ -94,10 +108,12 @@ func codexToolDescription(description string) string {
 }
 
 // codexSpecBytes is model_spec_bytes of one tool: serde_json::to_vec of its
-// spec. The parameters are the raw input schema with "properties" added
-// when absent; Codex sends its parsed form of it
-// (parse_external_tool_input_schema), which keeps only the keywords it
-// knows, so the raw schema over-approximates it.
+// spec (codex-rs/core/src/tools/handlers/mcp.rs). The parameters are the
+// input schema after codexNormalize, as parse_mcp_tool and
+// parse_external_tool_input_schema leave it, but with every keyword of the
+// raw schema kept: Codex's JsonSchema drops the keywords it does not know
+// and compaction only shortens, so this is an upper bound of what Codex
+// sends.
 func codexSpecBytes(t *testing.T, server, instructions string, tool *mcp.Tool) int {
 	t.Helper()
 	params := map[string]any{}
@@ -108,6 +124,8 @@ func codexSpecBytes(t *testing.T, server, instructions string, tool *mcp.Tool) i
 	if err := json.Unmarshal(raw, &params); err != nil {
 		t.Fatalf("%s: input schema is not an object: %v", tool.Name, err)
 	}
+	// parse_mcp_tool_with_description_limit (codex-rs/tools/src/mcp_tool.rs)
+	// adds "properties" to the root whatever its type.
 	if params["properties"] == nil {
 		params["properties"] = map[string]any{}
 	}
@@ -119,7 +137,7 @@ func codexSpecBytes(t *testing.T, server, instructions string, tool *mcp.Tool) i
 			Type:        "function",
 			Name:        tool.Name,
 			Description: codexToolDescription(tool.Description),
-			Parameters:  params,
+			Parameters:  codexNormalize(params),
 		}},
 	}
 	// serde_json writes <, > and & as they are.
@@ -130,6 +148,104 @@ func codexSpecBytes(t *testing.T, server, instructions string, tool *mcp.Tool) i
 		t.Fatal(err)
 	}
 	return len(bytes.TrimRight(buf.Bytes(), "\n"))
+}
+
+// codexNormalize adds to a schema what sanitize_json_schema
+// (codex-rs/tools/src/json_schema.rs) adds, and removes nothing: a boolean
+// schema becomes {"type":"string"}; const becomes a one-value enum; a schema
+// without a type gets the one Codex infers (object from properties,
+// required or additionalProperties; array from items or prefixItems; string
+// from enum or format; number from a numeric bound); an object type gets
+// "properties":{} and an array type "items":{"type":"string"} when absent.
+// Codex reduces a schema it infers nothing for to {}; it is kept here as it
+// is, which is never smaller.
+func codexNormalize(v any) any {
+	switch v := v.(type) {
+	case bool:
+		return map[string]any{"type": "string"}
+	case []any:
+		for i := range v {
+			v[i] = codexNormalize(v[i])
+		}
+		return v
+	case map[string]any:
+		for _, key := range []string{"properties", "$defs", "definitions"} {
+			if table, ok := v[key].(map[string]any); ok {
+				for name, child := range table {
+					table[name] = codexNormalize(child)
+				}
+			}
+		}
+		for _, key := range []string{"items", "anyOf", "oneOf", "allOf", "prefixItems", "additionalProperties"} {
+			child, ok := v[key]
+			if _, isBool := child.(bool); !ok || key == "additionalProperties" && isBool {
+				continue
+			}
+			v[key] = codexNormalize(child)
+		}
+		if c, ok := v["const"]; ok {
+			delete(v, "const")
+			v["enum"] = []any{c}
+		}
+		types := schemaTypes(v["type"])
+		if len(types) == 0 {
+			_, ref := v["$ref"]
+			_, anyOf := v["anyOf"]
+			_, oneOf := v["oneOf"]
+			_, allOf := v["allOf"]
+			if ref || anyOf || oneOf || allOf {
+				return v
+			}
+			has := func(keys ...string) bool {
+				for _, k := range keys {
+					if _, ok := v[k]; ok {
+						return true
+					}
+				}
+				return false
+			}
+			switch {
+			case has("properties", "required", "additionalProperties"):
+				types = []string{"object"}
+			case has("items", "prefixItems"):
+				types = []string{"array"}
+			case has("enum", "format"):
+				types = []string{"string"}
+			case has("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf"):
+				types = []string{"number"}
+			default:
+				return v
+			}
+			v["type"] = types[0]
+		}
+		for _, typ := range types {
+			if _, ok := v["properties"]; typ == "object" && !ok {
+				v["properties"] = map[string]any{}
+			}
+			if _, ok := v["items"]; typ == "array" && !ok {
+				v["items"] = map[string]any{"type": "string"}
+			}
+		}
+		return v
+	}
+	return v
+}
+
+// schemaTypes are the JSON Schema types a "type" value names.
+func schemaTypes(v any) []string {
+	switch v := v.(type) {
+	case string:
+		return []string{v}
+	case []any:
+		var out []string
+		for _, t := range v {
+			if s, ok := t.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 // listedServer is what one server of mcp.json offers: its instructions and
@@ -213,6 +329,9 @@ func TestCodexPluginToolBudget(t *testing.T) {
 				t.Fatal(err)
 			}
 			listed := listServer(t, server.Command, server.Args, cache, remoteEnv(t, home, closedPort(t)))
+			if len(listed.instructions) > maxInstructions {
+				t.Errorf("%s (%s mode): instructions are %d bytes, over %d (Codex repeats them in every tool's spec): %q", name, mode, len(listed.instructions), maxInstructions, listed.instructions)
+			}
 			sizes := map[string]int{}
 			sum := 0
 			for _, tool := range listed.tools {
