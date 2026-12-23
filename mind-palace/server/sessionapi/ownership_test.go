@@ -1,0 +1,141 @@
+package sessionapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"testing"
+
+	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/redact"
+	"github.com/robbiebyrd/clued/mind-palace/session/sessiontest"
+)
+
+// ownRoutes serves st with the redacting store over it, as a server does.
+func ownRoutes(t *testing.T, st session.Store) http.Handler {
+	t.Helper()
+	wrapped, err := redact.FromConfig(st, session.Config{ExcludePaths: []string{"/excluded"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Handler(wrapped, Options{Account: headerAccount})
+}
+
+// Every write route, called by another account with the owner's ids, leaves
+// the owner's documents as they are and answers what an accepted write
+// answers.
+func TestWritesNeverChangeAnotherAccountsDocuments(t *testing.T) {
+	sessiontest.EachStore(t, func(t *testing.T, st session.Store) {
+		h := ownRoutes(t, st)
+		line := func(sid string, seq int, by string) session.TranscriptLine {
+			return session.TranscriptLine{SessionID: sid, Seq: seq, Line: map[string]any{"type": "user", "by": by}}
+		}
+		sub := func(sid string, seq int, by string) session.SubagentLine {
+			return session.SubagentLine{SessionID: sid, SubagentID: "ag", Seq: seq, Line: map[string]any{"type": "user", "by": by}}
+		}
+		blob := func(sid, by string) session.Blob {
+			return session.Blob{SessionID: sid, BlobType: "tool-result", Name: "n", Content: by, Encoding: "utf8"}
+		}
+		putSession(t, h, accountA, session.Session{SessionID: "s1", Cwd: "/a", GitOrigin: "git@github.com:a/a.git", LastSeen: t0})
+		mustOK(t, h, accountA, "POST", "/sessions/s1/meta", map[string]any{"fields": map[string]any{"title": "a title"}}, nil)
+		mustOK(t, h, accountA, "PUT", "/transcript-lines", []session.TranscriptLine{line("s1", 0, "a")}, nil)
+		mustOK(t, h, accountA, "PUT", "/subagent-lines", []session.SubagentLine{sub("s1", 0, "a")}, nil)
+		mustOK(t, h, accountA, "PUT", "/blobs", blob("s1", "a"), nil)
+		snapshot := func() string {
+			_, env := call(t, h, accountA, "GET", "/sessions/s1/full", nil)
+			_, blobs := call(t, h, accountA, "POST", "/blobs/query", map[string]any{"session_id": "s1"})
+			return string(env.Result) + string(blobs.Result)
+		}
+		before := snapshot()
+
+		for _, w := range []struct {
+			method, path string
+			body         any
+			want         string
+		}{
+			{"PUT", "/sessions", session.Session{SessionID: "s1", Cwd: "/b", LastSeen: t0}, `{"session_id":"s1"}`},
+			{"PUT", "/transcript-lines", []session.TranscriptLine{line("s2", 0, "b"), line("s1", 0, "b"), line("s2", 1, "b")}, `{"upserted":3}`},
+			{"PUT", "/subagent-lines", []session.SubagentLine{sub("s2", 0, "b"), sub("s1", 0, "b"), sub("s2", 1, "b")}, `{"upserted":3}`},
+			{"PUT", "/subagent-lines", sub("s1", 0, "b"), `{"upserted":1}`},
+			{"PUT", "/blobs", blob("s1", "b"), `{"upserted":1}`},
+			{"POST", "/sessions/s1/touch", map[string]any{"at": t0}, `{"session_id":"s1"}`},
+			{"POST", "/sessions/s1/git", map[string]any{"origin": "git@github.com:b/b.git", "branch": "b"}, `{"session_id":"s1"}`},
+			{"POST", "/sessions/delete", map[string]any{"sessionIds": []string{"s1"}}, `{"sessions":["s1"],"documents":0}`},
+		} {
+			status, env := call(t, h, accountB, w.method, w.path, w.body)
+			var got bytes.Buffer
+			if err := json.Compact(&got, env.Result); err != nil {
+				t.Fatal(err)
+			}
+			if status != http.StatusOK || got.String() != w.want {
+				t.Errorf("%s %s = %d %s, want 200 %s", w.method, w.path, status, got.String(), w.want)
+			}
+		}
+		if after := snapshot(); after != before {
+			t.Errorf("the owner's session changed:\n%s\nwant\n%s", after, before)
+		}
+		mustFail(t, h, accountB, "GET", "/sessions/s1", nil, http.StatusNotFound, KindNotFound)
+		mustFail(t, h, accountB, "GET", "/sessions/s1/full", nil, http.StatusNotFound, KindNotFound)
+		if got := docsOf(t, h, accountB, "POST", "/transcript-lines/query", map[string]any{"sessionId": "s1"}); len(got) != 0 {
+			t.Errorf("the other account reads %v", got)
+		}
+		if got := docsOf(t, h, accountB, "POST", "/transcript-lines/query", map[string]any{"sessionId": "s2"}); len(got) != 2 {
+			t.Errorf("the batch's other lines: %d stored, want 2", len(got))
+		}
+	})
+}
+
+// An account that names another's session under a path the server excludes
+// does not make the server drop the owner's later writes.
+func TestAnExclusionIsTheAccountsOwn(t *testing.T) {
+	sessiontest.EachStore(t, func(t *testing.T, st session.Store) {
+		h := ownRoutes(t, st)
+		mustOK(t, h, accountB, "PUT", "/sessions", session.Session{SessionID: "s1", Cwd: "/excluded", LastSeen: t0}, nil)
+		mustOK(t, h, accountB, "POST", "/hook-events", []session.Doc{{"session_id": "s1", "cwd": "/excluded", "hook_event_name": "Stop"}}, nil)
+
+		putSession(t, h, accountA, session.Session{SessionID: "s1", Cwd: "/a", LastSeen: t0})
+		mustOK(t, h, accountA, "PUT", "/transcript-lines", []session.TranscriptLine{{SessionID: "s1", Line: map[string]any{"type": "user"}}}, nil)
+		var got session.Doc
+		mustOK(t, h, accountA, "GET", "/sessions/s1", nil, &got)
+		if got["cwd"] != "/a" {
+			t.Errorf("the owner's session = %v", got)
+		}
+		if lines := docsOf(t, h, accountA, "POST", "/transcript-lines/query", map[string]any{"sessionId": "s1"}); len(lines) != 1 {
+			t.Errorf("the owner's lines: %d stored, want 1", len(lines))
+		}
+	})
+}
+
+// handedOver runs handOver just before the git info is written, the moment
+// between a check of the owner and the write.
+type handedOver struct {
+	session.Store
+	handOver func()
+}
+
+func (s handedOver) SetGitInfoIfMissing(ctx context.Context, accountID, sessionID, origin, branch string) error {
+	s.handOver()
+	return s.Store.SetGitInfoIfMissing(ctx, accountID, sessionID, origin, branch)
+}
+
+func TestGitInfoIsNotWrittenToASessionThatChangedHands(t *testing.T) {
+	sessiontest.EachStore(t, func(t *testing.T, st session.Store) {
+		h := Handler(handedOver{st, func() {
+			ctx := context.Background()
+			if _, err := st.DeleteSessions(ctx, session.ForgetQuery{AccountID: accountB, SessionIDs: []string{"s1"}}); err != nil {
+				t.Error(err)
+			}
+			if err := st.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: accountA, LastSeen: t0}); err != nil {
+				t.Error(err)
+			}
+		}}, Options{Account: headerAccount})
+		putSession(t, h, accountB, session.Session{SessionID: "s1", LastSeen: t0})
+		mustOK(t, h, accountB, "POST", "/sessions/s1/git", map[string]any{"origin": "o-b", "branch": "b"}, nil)
+		var got session.Doc
+		mustOK(t, h, accountA, "GET", "/sessions/s1", nil, &got)
+		if got["git_origin"] != nil || got["git_branch"] != nil {
+			t.Errorf("another account's git info was written: %v", got)
+		}
+	})
+}

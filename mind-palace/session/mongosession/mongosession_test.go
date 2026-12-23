@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"strings"
@@ -48,16 +49,61 @@ func testDB(t *testing.T) (uri, dbName string, client *mongo.Client) {
 }
 
 func TestConformance(t *testing.T) {
-	sessiontest.Run(t, func(t *testing.T) session.Store {
-		uri, dbName, _ := testDB(t)
-		s := mongosession.New(session.Config{MongoURL: uri, DBName: dbName})
-		s.Logger = slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
-		if err := s.Connect(context.Background()); err != nil {
-			t.Fatalf("Connect: %v", err)
-		}
-		t.Cleanup(func() { _ = s.Close(context.Background()) })
-		return s
+	sessiontest.Run(t, func(t *testing.T) session.Store { return connected(t, &bytes.Buffer{}) })
+}
+
+func TestRestampConformance(t *testing.T) {
+	sessiontest.RunRestamp(t, func(t *testing.T) session.Store {
+		return connected(t, &bytes.Buffer{}, mongosession.WithRestamp())
 	})
+}
+
+// connected is a store on a database of its own, logging to logs.
+func connected(t *testing.T, logs io.Writer, opts ...mongosession.Option) *mongosession.Store {
+	t.Helper()
+	uri, dbName, _ := testDB(t)
+	s := mongosession.New(session.Config{MongoURL: uri, DBName: dbName}, opts...)
+	s.Logger = slog.New(slog.NewTextHandler(logs, nil))
+	if err := s.Connect(context.Background()); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close(context.Background()) })
+	return s
+}
+
+// What is left out is logged once per write, with neither its content nor
+// the account that holds it; what else fails in the same write still does.
+func TestAWriteLeftOutIsLogged(t *testing.T) {
+	ctx := context.Background()
+	var logs bytes.Buffer
+	s := connected(t, &logs)
+	line := func(acc, sid string, seq int, content any) session.TranscriptLine {
+		return session.TranscriptLine{SessionID: sid, Seq: seq, AccountID: acc, Line: map[string]any{"text": content}}
+	}
+	if err := s.UpsertTranscriptLines(ctx, []session.TranscriptLine{line("holder", "s1", 0, "x"), line("holder", "s1", 1, "x")}); err != nil {
+		t.Fatal(err)
+	}
+	logs.Reset()
+	if err := s.UpsertTranscriptLines(ctx, []session.TranscriptLine{
+		line("writer", "s1", 0, "some words"), line("writer", "s1", 1, "some words"), line("writer", "s2", 0, "some words"),
+	}); err != nil {
+		t.Fatalf("a line left out failed the write: %v", err)
+	}
+	out := logs.String()
+	for _, want := range []string{"level=WARN", "collection=transcript_lines", "account_id=writer", "session_id=s1", "documents=2", "sessions=1"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the log lacks %s: %q", want, out)
+		}
+	}
+	if strings.Count(out, "\n") != 1 || strings.Contains(out, "holder") || strings.Contains(out, "some words") {
+		t.Errorf("log = %q, want one line without the holder or the content", out)
+	}
+
+	// A document over MongoDB's 16 MiB is an error beside the one left out.
+	err := s.UpsertTranscriptLines(ctx, []session.TranscriptLine{line("writer", "s1", 0, "x"), line("writer", "s3", 0, strings.Repeat("x", 17<<20))})
+	if err == nil {
+		t.Error("a line that could not be stored was reported as stored")
+	}
 }
 
 func TestConnectTwiceLeavesOneViewWithPipeline(t *testing.T) {

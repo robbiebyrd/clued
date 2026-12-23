@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/catchup"
@@ -153,6 +154,41 @@ func TestASessionUnderAnExcludedPathIsNeverStored(t *testing.T) {
 	}
 	// Another path is captured as usual by the same store.
 	capture(t, store, "/work/open")
+}
+
+// One person's writes can name several accounts: an event the hooks put in
+// the write-ahead log names none, and an earlier one names "unknown". Their
+// store keeps an excluded session out whatever account a write names; a
+// store of many accounts keeps each account's marks apart.
+func TestAnExclusionHoldsForEveryAccountOfOnePersonOnly(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name string
+		opts []redact.Option
+		want int
+	}{
+		{"one person", []redact.Option{redact.OnePerson()}, 0},
+		{"many accounts", nil, 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			inner := memsession.New()
+			store, err := redact.FromConfig(inner, session.Config{ExcludePaths: []string{"/work/secret-*"}}, c.opts...)
+			must(t, err)
+			must(t, store.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: account, Cwd: "/work/secret-repo", LastSeen: time.Now()}))
+			for _, acc := range []string{"unknown", "another"} {
+				must(t, store.UpsertBlob(ctx, session.Blob{SessionID: "s1", BlobType: "tool-result", Name: acc, Content: "x", Encoding: "utf8", AccountID: acc}))
+			}
+			stored := 0
+			for _, acc := range []string{"unknown", "another"} {
+				blobs, err := inner.Blobs(ctx, acc, "s1")
+				must(t, err)
+				stored += len(blobs)
+			}
+			if stored != c.want {
+				t.Errorf("%d blobs stored, want %d", stored, c.want)
+			}
+		})
+	}
 }
 
 func TestABadPatternIsReportedAndTheRestStillApply(t *testing.T) {

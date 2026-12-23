@@ -149,7 +149,7 @@ func zipRoundTrip(t *testing.T, st session.Store) {
 // A session whose account id changed during capture ("unknown" until the
 // login) is exported with the current account's part only.
 func TestAnExportHoldsOnlyTheCurrentAccountsPart(t *testing.T) {
-	sessiontest.EachStore(t, func(t *testing.T, st session.Store) {
+	sessiontest.EachRestampStore(t, func(t *testing.T, st session.Store) {
 		for i, id := range []string{"unknown", account} {
 			must(t, st.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: id, LastSeen: time.Date(2026, 10, 14, 9, i, 0, 0, time.UTC)}))
 			must(t, st.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", Seq: i, AccountID: id, Line: map[string]any{"type": "user"}}}))
@@ -168,6 +168,36 @@ func TestAnExportHoldsOnlyTheCurrentAccountsPart(t *testing.T) {
 		}
 		if _, err := export.Load(ctx, st, "unknown", "s1"); !errors.Is(err, session.ErrNotFound) {
 			t.Errorf("Load for the earlier account: err = %v, want ErrNotFound", err)
+		}
+	})
+}
+
+// A session the store holds under another account is not imported, and says
+// so by its absence; the export's other sessions are.
+func TestImportLeavesOutASessionTheStoreHoldsForAnotherAccount(t *testing.T) {
+	sessiontest.EachStore(t, func(t *testing.T, st session.Store) {
+		from := memsession.New()
+		seed(t, from, "s1", "/repo")
+		seed(t, from, "s2", "/repo")
+		out := filepath.Join(t.TempDir(), "sessions.zip")
+		_, err := export.Run(ctx, from, account, export.Options{SessionIDs: []string{"s1", "s2"}, Format: export.Zip, Out: out, Raw: true})
+		must(t, err)
+		must(t, st.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "another", Cwd: "/theirs", LastSeen: time.Date(2026, 10, 14, 9, 0, 0, 0, time.UTC)}))
+
+		for i, wantEvents := range []int{1, 0} {
+			got, err := export.Import(ctx, st, account, out)
+			must(t, err)
+			if !reflect.DeepEqual(got.Sessions, []string{"s2"}) || got.Lines != 2 || got.HookEvents != wantEvents {
+				t.Errorf("import %d = %+v, want s2 alone with %d hook events", i, got, wantEvents)
+			}
+		}
+		if n, err := st.CountTranscriptLines(ctx, account, "s1"); err != nil || n != 0 {
+			t.Errorf("lines of the session left out: %d, %v", n, err)
+		}
+		theirs, err := st.GetSession(ctx, "another", "s1")
+		must(t, err)
+		if theirs["cwd"] != "/theirs" {
+			t.Errorf("the other account's session changed: %v", theirs)
 		}
 	})
 }

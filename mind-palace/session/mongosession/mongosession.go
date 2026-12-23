@@ -43,17 +43,35 @@ type Store struct {
 	url       string
 	dbName    string
 	retention int
-	client    *mongo.Client
-	db        *mongo.Database
+	// restamp is WithRestamp's.
+	restamp bool
+	client  *mongo.Client
+	db      *mongo.Database
 }
 
 var _ session.Store = (*Store)(nil)
 
+// Option changes what a store does from New's defaults.
+type Option func(*Store)
+
+// WithRestamp makes the store one person's: an upsert matches a document
+// whatever account it is stored under and stamps it with the writer's, so a
+// session begun before the account was known ("unknown"), or under an
+// earlier login, follows its owner. Only a store whose every writer is the
+// same person may use it (the local daemon and the local commands). Without
+// it an upsert never changes a document stored under another account, or
+// under none.
+func WithRestamp() Option { return func(s *Store) { s.restamp = true } }
+
 // New prepares a store for cfg.MongoURL and cfg.DBName, keeping documents
 // cfg.RetentionDays days when it is positive; the connection is made by
 // Connect.
-func New(cfg session.Config) *Store {
-	return &Store{url: cfg.MongoURL, dbName: cfg.DBName, retention: cfg.RetentionDays}
+func New(cfg session.Config, opts ...Option) *Store {
+	s := &Store{url: cfg.MongoURL, dbName: cfg.DBName, retention: cfg.RetentionDays}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // retentionIndex names the TTL index of each collection.
@@ -578,13 +596,78 @@ func (s *Store) find(ctx context.Context, col string, filter bson.D, projection,
 	return toDocs(raw), nil
 }
 
-func (s *Store) upsert(ctx context.Context, col string, filter, set, onInsert bson.D) error {
-	update := key("$set", set)
-	if onInsert != nil {
-		update = append(update, bson.E{Key: "$setOnInsert", Value: onInsert})
+// mine narrows the unique key of an upsert to the writing account's
+// document, unless the store restamps. Where another account holds the key
+// nothing matches, the insert follows and the unique index refuses it, so
+// whose document it is and the write are one atomic step.
+func (s *Store) mine(filter bson.D, accountID string) bson.D {
+	if s.restamp {
+		return filter
 	}
-	_, err := s.coll(col).UpdateOne(ctx, filter, update, options.UpdateOne().SetUpsert(true))
-	return err
+	return append(filter, bson.E{Key: "account_id", Value: accountOrNone(accountID)})
+}
+
+// upsert is one of bulkUpsert.
+func (s *Store) upsert(ctx context.Context, col string, ref session.SessionRef, filter, set, onInsert bson.D) error {
+	return s.bulkUpsert(ctx, col, []session.SessionRef{ref}, []mongo.WriteModel{upsertModel(s.mine(filter, ref.AccountID), set, onInsert)})
+}
+
+func upsertModel(filter, set, onInsert bson.D) mongo.WriteModel {
+	return mongo.NewUpdateOneModel().SetFilter(filter).SetUpdate(key("$set", set, "$setOnInsert", onInsert)).SetUpsert(true)
+}
+
+// bulkUpsert makes the upserts in one unordered write; refs[i] names the
+// account and session of models[i]. An upsert the unique index refuses is
+// tried once more: it may have lost the insert to another write of the same
+// account, whose document it then matches (MongoDB retries that itself only
+// when the filter is the unique key alone). One refused twice met another
+// account's document: it is left out and logged, and is no error, so the
+// caller does not send it again. The other upserts are stored either way.
+func (s *Store) bulkUpsert(ctx context.Context, col string, refs []session.SessionRef, models []mongo.WriteModel) error {
+	write := func(models []mongo.WriteModel) error {
+		_, err := s.coll(col).BulkWrite(ctx, models, options.BulkWrite().SetOrdered(false))
+		return err
+	}
+	err := write(models)
+	if err == nil || s.restamp {
+		return err
+	}
+	dup, failed := duplicates(err)
+	if len(dup) == 0 {
+		return err
+	}
+	again := make([]mongo.WriteModel, len(dup))
+	for i, at := range dup {
+		again[i] = models[at]
+	}
+	dup2, failed2 := duplicates(write(again))
+	refused := make([]session.SessionRef, len(dup2))
+	for i, at := range dup2 {
+		refused[i] = refs[dup[at]]
+	}
+	session.LogRefused(s.logger(), col, refused)
+	return errors.Join(failed, failed2)
+}
+
+// duplicates splits the error of a bulk write into the positions of the
+// models a unique index refused and what else failed.
+func duplicates(err error) (dup []int, rest error) {
+	var bulk mongo.BulkWriteException
+	if !errors.As(err, &bulk) {
+		return nil, err
+	}
+	other := mongo.BulkWriteException{WriteConcernError: bulk.WriteConcernError, Labels: bulk.Labels}
+	for _, we := range bulk.WriteErrors {
+		if mongo.IsDuplicateKeyError(we) {
+			dup = append(dup, we.Index)
+		} else {
+			other.WriteErrors = append(other.WriteErrors, we)
+		}
+	}
+	if other.WriteConcernError == nil && len(other.WriteErrors) == 0 {
+		return dup, nil
+	}
+	return dup, other
 }
 
 func (s *Store) update(ctx context.Context, col string, filter, set bson.D) error {
@@ -623,16 +706,17 @@ func (s *Store) UpsertSession(ctx context.Context, in session.Session) error {
 	set := setPresent(key("session_id", in.SessionID, "last_seen", in.LastSeen),
 		"transcript_path", in.TranscriptPath, "cwd", in.Cwd, "project_path", in.ProjectPath,
 		"git_origin", in.GitOrigin, "git_branch", in.GitBranch, "agent", in.Agent, "project_slug", session.ProjectSlugOf(in), "account_id", in.AccountID)
-	return s.upsert(ctx, sessions, key("session_id", in.SessionID), withHost(set, in.Host), key("started_at", in.LastSeen))
+	ref := session.SessionRef{AccountID: in.AccountID, SessionID: in.SessionID}
+	return s.upsert(ctx, sessions, ref, key("session_id", in.SessionID), withHost(set, in.Host), key("started_at", in.LastSeen))
 }
 
 func (s *Store) TouchSession(ctx context.Context, accountID, sessionID string, at time.Time) error {
 	return s.update(ctx, sessions, key("session_id", sessionID, "account_id", accountID), key("last_seen", at))
 }
 
-func (s *Store) SetGitInfoIfMissing(ctx context.Context, sessionID, origin, branch string) error {
+func (s *Store) SetGitInfoIfMissing(ctx context.Context, accountID, sessionID, origin, branch string) error {
 	set := setPresent(key("git_origin", origin), "git_branch", branch, "project_slug", session.ProjectSlugOf(session.Session{GitOrigin: origin}))
-	return s.update(ctx, sessions, key("session_id", sessionID, "git_origin", key("$exists", false)), set)
+	return s.update(ctx, sessions, key("session_id", sessionID, "account_id", accountOrNone(accountID), "git_origin", key("$exists", false)), set)
 }
 
 func (s *Store) SetModel(ctx context.Context, accountID, sessionID, model string, at time.Time) (string, bool, error) {
@@ -1379,16 +1463,13 @@ func (s *Store) UpsertTranscriptLines(ctx context.Context, lines []session.Trans
 		return nil
 	}
 	now := time.Now()
-	models := make([]mongo.WriteModel, len(lines))
+	models, refs := make([]mongo.WriteModel, len(lines)), make([]session.SessionRef, len(lines))
 	for i, l := range lines {
 		set := withRedacted(setPresent(key("session_id", l.SessionID, "seq", l.Seq, "line", l.Line), "account_id", l.AccountID), l.Redacted)
-		models[i] = mongo.NewUpdateOneModel().
-			SetFilter(key("session_id", l.SessionID, "seq", l.Seq)).
-			SetUpdate(key("$set", withHost(set, l.Host), "$setOnInsert", key("created_at", now))).
-			SetUpsert(true)
+		refs[i] = session.SessionRef{AccountID: l.AccountID, SessionID: l.SessionID}
+		models[i] = upsertModel(s.mine(key("session_id", l.SessionID, "seq", l.Seq), l.AccountID), withHost(set, l.Host), key("created_at", now))
 	}
-	_, err := s.coll(transcriptLines).BulkWrite(ctx, models, options.BulkWrite().SetOrdered(false))
-	return err
+	return s.bulkUpsert(ctx, transcriptLines, refs, models)
 }
 
 func (s *Store) CountTranscriptLines(ctx context.Context, accountID, sessionID string) (int, error) {
@@ -1409,9 +1490,7 @@ func (s *Store) TranscriptLines(ctx context.Context, q session.LineQuery) ([]ses
 }
 
 func (s *Store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) error {
-	set := withRedacted(setPresent(key("session_id", l.SessionID, "subagent_id", l.SubagentID, "seq", l.Seq, "line", l.Line), "account_id", l.AccountID), l.Redacted)
-	filter := key("session_id", l.SessionID, "subagent_id", l.SubagentID, "seq", l.Seq)
-	return s.upsert(ctx, subagentLines, filter, withHost(set, l.Host), key("created_at", time.Now()))
+	return s.UpsertSubagentLines(ctx, []session.SubagentLine{l})
 }
 
 // UpsertSubagentLines is one unordered BulkWrite of upserts, as
@@ -1421,16 +1500,14 @@ func (s *Store) UpsertSubagentLines(ctx context.Context, lines []session.Subagen
 		return nil
 	}
 	now := time.Now()
-	models := make([]mongo.WriteModel, len(lines))
+	models, refs := make([]mongo.WriteModel, len(lines)), make([]session.SessionRef, len(lines))
 	for i, l := range lines {
 		set := withRedacted(setPresent(key("session_id", l.SessionID, "subagent_id", l.SubagentID, "seq", l.Seq, "line", l.Line), "account_id", l.AccountID), l.Redacted)
-		models[i] = mongo.NewUpdateOneModel().
-			SetFilter(key("session_id", l.SessionID, "subagent_id", l.SubagentID, "seq", l.Seq)).
-			SetUpdate(key("$set", withHost(set, l.Host), "$setOnInsert", key("created_at", now))).
-			SetUpsert(true)
+		refs[i] = session.SessionRef{AccountID: l.AccountID, SessionID: l.SessionID}
+		filter := s.mine(key("session_id", l.SessionID, "subagent_id", l.SubagentID, "seq", l.Seq), l.AccountID)
+		models[i] = upsertModel(filter, withHost(set, l.Host), key("created_at", now))
 	}
-	_, err := s.coll(subagentLines).BulkWrite(ctx, models, options.BulkWrite().SetOrdered(false))
-	return err
+	return s.bulkUpsert(ctx, subagentLines, refs, models)
 }
 
 func (s *Store) SubagentIDs(ctx context.Context, accountID, sessionID string) ([]string, error) {
@@ -1449,7 +1526,8 @@ func (s *Store) UpsertBlob(ctx context.Context, b session.Blob) error {
 	set := withRedacted(setPresent(key("session_id", b.SessionID, "blob_type", b.BlobType, "name", b.Name, "content", b.Content, "encoding", b.Encoding),
 		"account_id", b.AccountID), b.Redacted)
 	filter := key("session_id", b.SessionID, "blob_type", b.BlobType, "name", b.Name)
-	return s.upsert(ctx, blobs, filter, set, key("created_at", time.Now()))
+	ref := session.SessionRef{AccountID: b.AccountID, SessionID: b.SessionID}
+	return s.upsert(ctx, blobs, ref, filter, set, key("created_at", time.Now()))
 }
 
 func (s *Store) Blobs(ctx context.Context, accountID, sessionID string) ([]session.Doc, error) {

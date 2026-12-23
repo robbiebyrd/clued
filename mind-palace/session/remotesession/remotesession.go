@@ -188,7 +188,7 @@ func (s *Store) TouchSession(ctx context.Context, _ string, sessionID string, at
 
 // SetGitInfoIfMissing sends nothing for an empty origin: there is nothing to
 // write, and the server would refuse the request.
-func (s *Store) SetGitInfoIfMissing(ctx context.Context, sessionID, origin, branch string) error {
+func (s *Store) SetGitInfoIfMissing(ctx context.Context, _, sessionID, origin, branch string) error {
 	if origin == "" {
 		return nil
 	}

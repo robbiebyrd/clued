@@ -71,8 +71,9 @@ func (p Paths) Match(path string) (pattern string, ok bool) {
 // whose sessions under an excluded path are never written: their session
 // record, hook events, transcript and subagent lines and blobs are dropped.
 // A session is known to be excluded from the cwd or project path of its
-// session record, its hook events or its transcript lines; a batch of lines
-// with one excluded line is dropped whole for that session. Reads pass
+// session record, its hook events or its transcript lines, and only for the
+// account that wrote them (OnePerson aside); a batch of lines with one excluded line is
+// dropped whole for that session. Reads pass
 // through. With MetadataOnly, content is never written either: transcript
 // and subagent lines and blobs are dropped (with a nil error, so a caller
 // moves on rather than retrying) and hook events are stored as
@@ -84,8 +85,21 @@ type Store struct {
 	MetadataOnly bool
 
 	mu       sync.Mutex
-	excluded map[string]bool
+	excluded map[session.SessionRef]bool // keyed by account too: a mark binds only who made it
+	// onePerson is OnePerson's: the marks then name no account.
+	onePerson bool
 }
+
+// Option changes what FromConfig's store does by default.
+type Option func(*Store)
+
+// OnePerson says every writer is the same person (a machine's own daemon
+// and commands), whose writes may name several accounts: none in an event
+// the hooks put in the write-ahead log, "unknown" before a login. A session
+// is then excluded whatever account a write to it names. A store that
+// serves many accounts must not use it: one could exclude another's
+// session.
+func OnePerson() Option { return func(s *Store) { s.onePerson = true } }
 
 // Wrap returns inner itself when there is nothing to redact or exclude,
 // else the Store around it.
@@ -101,7 +115,7 @@ func Wrap(inner session.Store, r *Redactor, exclude Paths) session.Store {
 // when cfg.CaptureContent is false. Patterns that do not compile are
 // skipped and returned as one error beside the store, which still applies
 // the others.
-func FromConfig(inner session.Store, cfg session.Config) (session.Store, error) {
+func FromConfig(inner session.Store, cfg session.Config, opts ...Option) (session.Store, error) {
 	var errs []error
 	var r *Redactor
 	if cfg.RedactsAtCapture() {
@@ -111,37 +125,49 @@ func FromConfig(inner session.Store, cfg session.Config) (session.Store, error) 
 	}
 	paths, bad := NewPaths(cfg.ExcludePaths)
 	errs = append(errs, bad...)
-	if !cfg.CapturesContent() {
-		return &Store{Store: inner, R: r, Exclude: paths, MetadataOnly: true}, errors.Join(errs...)
+	if cfg.CapturesContent() && r == nil && len(paths) == 0 {
+		return inner, errors.Join(errs...)
 	}
-	return Wrap(inner, r, paths), errors.Join(errs...)
+	st := &Store{Store: inner, R: r, Exclude: paths, MetadataOnly: !cfg.CapturesContent()}
+	for _, opt := range opts {
+		opt(st)
+	}
+	return st, errors.Join(errs...)
 }
 
-func (s *Store) mark(sessionID string) {
+// markKey is what a mark on the account's session is kept under.
+func (s *Store) markKey(accountID, sessionID string) session.SessionRef {
+	if s.onePerson {
+		accountID = ""
+	}
+	return session.SessionRef{AccountID: accountID, SessionID: sessionID}
+}
+
+func (s *Store) mark(accountID, sessionID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.excluded == nil {
-		s.excluded = map[string]bool{}
+		s.excluded = map[session.SessionRef]bool{}
 	}
-	s.excluded[sessionID] = true
+	s.excluded[s.markKey(accountID, sessionID)] = true
 }
 
-func (s *Store) isExcluded(sessionID string) bool {
+func (s *Store) isExcluded(accountID, sessionID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.excluded[sessionID]
+	return s.excluded[s.markKey(accountID, sessionID)]
 }
 
-// excludes marks and reports a session whose path is excluded, or reports
-// one already marked.
-func (s *Store) excludes(sessionID string, paths ...string) bool {
+// excludes marks and reports a session of the account whose path is
+// excluded, or reports one already marked.
+func (s *Store) excludes(accountID, sessionID string, paths ...string) bool {
 	for _, p := range paths {
 		if s.Exclude.Excludes(p) {
-			s.mark(sessionID)
+			s.mark(accountID, sessionID)
 			return true
 		}
 	}
-	return s.isExcluded(sessionID)
+	return s.isExcluded(accountID, sessionID)
 }
 
 func lineCwd(line any) string {
@@ -153,30 +179,30 @@ func lineCwd(line any) string {
 }
 
 func (s *Store) UpsertSession(ctx context.Context, in session.Session) error {
-	if s.excludes(in.SessionID, in.ProjectPath, in.Cwd) {
+	if s.excludes(in.AccountID, in.SessionID, in.ProjectPath, in.Cwd) {
 		return nil
 	}
 	return s.Store.UpsertSession(ctx, in)
 }
 
 func (s *Store) TouchSession(ctx context.Context, accountID, sessionID string, at time.Time) error {
-	if s.isExcluded(sessionID) {
+	if s.isExcluded(accountID, sessionID) {
 		return nil
 	}
 	return s.Store.TouchSession(ctx, accountID, sessionID, at)
 }
 
-func (s *Store) SetGitInfoIfMissing(ctx context.Context, sessionID, origin, branch string) error {
-	if s.isExcluded(sessionID) {
+func (s *Store) SetGitInfoIfMissing(ctx context.Context, accountID, sessionID, origin, branch string) error {
+	if s.isExcluded(accountID, sessionID) {
 		return nil
 	}
-	return s.Store.SetGitInfoIfMissing(ctx, sessionID, origin, branch)
+	return s.Store.SetGitInfoIfMissing(ctx, accountID, sessionID, origin, branch)
 }
 
 // SetSessionMeta drops session.SessionContentFields (the title) under
 // MetadataOnly; the other fields pass through.
 func (s *Store) SetSessionMeta(ctx context.Context, accountID, sessionID string, fields session.Doc) error {
-	if s.isExcluded(sessionID) {
+	if s.isExcluded(accountID, sessionID) {
 		return nil
 	}
 	if s.MetadataOnly {
@@ -200,7 +226,8 @@ func (s *Store) SetSessionMeta(ctx context.Context, accountID, sessionID string,
 func (s *Store) InsertHookEvent(ctx context.Context, ev session.Doc) error {
 	sid, _ := ev.String("session_id")
 	cwd, _ := ev.String("cwd")
-	if s.excludes(sid, cwd) {
+	account, _ := ev.String("account_id")
+	if s.excludes(account, sid, cwd) {
 		return nil
 	}
 	if s.MetadataOnly {
@@ -218,14 +245,14 @@ func (s *Store) InsertHookEvent(ctx context.Context, ev session.Doc) error {
 
 func (s *Store) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
 	for _, l := range lines {
-		s.excludes(l.SessionID, lineCwd(l.Line))
+		s.excludes(l.AccountID, l.SessionID, lineCwd(l.Line))
 	}
 	if s.MetadataOnly {
 		return nil
 	}
 	kept := make([]session.TranscriptLine, 0, len(lines))
 	for _, l := range lines {
-		if s.isExcluded(l.SessionID) {
+		if s.isExcluded(l.AccountID, l.SessionID) {
 			continue
 		}
 		if s.R != nil {
@@ -241,7 +268,7 @@ func (s *Store) UpsertTranscriptLines(ctx context.Context, lines []session.Trans
 }
 
 func (s *Store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) error {
-	if s.excludes(l.SessionID, lineCwd(l.Line)) || s.MetadataOnly {
+	if s.excludes(l.AccountID, l.SessionID, lineCwd(l.Line)) || s.MetadataOnly {
 		return nil
 	}
 	if s.R != nil {
@@ -256,7 +283,7 @@ func (s *Store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) 
 func (s *Store) UpsertSubagentLines(ctx context.Context, lines []session.SubagentLine) error {
 	kept := make([]session.SubagentLine, 0, len(lines))
 	for _, l := range lines {
-		if s.excludes(l.SessionID, lineCwd(l.Line)) || s.MetadataOnly {
+		if s.excludes(l.AccountID, l.SessionID, lineCwd(l.Line)) || s.MetadataOnly {
 			continue
 		}
 		if s.R != nil {
@@ -273,7 +300,7 @@ func (s *Store) UpsertSubagentLines(ctx context.Context, lines []session.Subagen
 
 // UpsertBlob redacts text content; base64 content is stored as given.
 func (s *Store) UpsertBlob(ctx context.Context, b session.Blob) error {
-	if s.isExcluded(b.SessionID) || s.MetadataOnly {
+	if s.isExcluded(b.AccountID, b.SessionID) || s.MetadataOnly {
 		return nil
 	}
 	if s.R != nil && b.Encoding != "base64" {
@@ -288,7 +315,7 @@ func (s *Store) UpsertBlob(ctx context.Context, b session.Blob) error {
 func (s *Store) InsertOtelEvents(ctx context.Context, events []session.OtelEvent) (int, error) {
 	kept := make([]session.OtelEvent, 0, len(events))
 	for _, e := range events {
-		if s.isExcluded(e.SessionID) {
+		if s.isExcluded(e.AccountID, e.SessionID) {
 			continue
 		}
 		if s.R != nil {

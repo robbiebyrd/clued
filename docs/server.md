@@ -375,7 +375,25 @@ server's session config to the machine. The routes behind this are in
   write and scopes every session read by it, ignoring whatever account id the
   client sends; two tokens with the same `--account` share one session
   history (a laptop and a desktop of the same person), two with different
-  accounts never see each other's sessions.
+  accounts never see each other's sessions. A write never changes a document
+  another account stored: the server leaves that document as it is, stores
+  the rest and logs `write left out: another account holds the documents`.
+  So sessions stay with the account that stored them: a person's new token
+  needs their old `--account` to go on writing to them.
+  The same holds for documents stored under `unknown` or without an account,
+  as in a database that local mode filled before a server used it: no token
+  reads or changes them. On a server with one person's data, move them to
+  that person's account once, in `mongosh` on the session database, with a
+  backup at hand (`server token list` shows the account):
+
+  ```js
+  const account = "<account id>";
+  for (const c of ["sessions", "transcript_lines", "subagent_lines", "blobs", "hook_events"])
+    db[c].updateMany({account_id: {$in: [null, "", "unknown"]}}, {$set: {account_id: account}});
+  ```
+
+  Do not point local mode (`mongoUrl` in a machine's own config) at a
+  server's database: the local commands treat a store as one person's.
 - **Projects.** The list names the project slugs (see [Project slugs](#project-slugs))
   the token may read and write plans and stories for; `'*'` grants every
   project. The session routes carry no project and are scoped by account

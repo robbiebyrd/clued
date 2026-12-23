@@ -229,34 +229,29 @@ func (s *store) UpsertSession(ctx context.Context, sess session.Session) error {
 	return nil
 }
 
-// SetGitInfoIfMissing carries no account, so it publishes nothing and
-// caches nothing (it may have been a no-op, and the slug would not be any
-// account's to claim). It clears the negative entries of that session id, so
-// its next event is looked up again, and wakes the FIFOs waiting on it: each
-// re-runs its own account-scoped lookup, and only that confirmed answer is
-// cached.
-func (s *store) SetGitInfoIfMissing(ctx context.Context, sessionID, origin, branch string) error {
-	if err := s.Store.SetGitInfoIfMissing(ctx, sessionID, origin, branch); err != nil {
+// SetGitInfoIfMissing publishes nothing and caches nothing: it may have been
+// a no-op. It clears the negative entry of the account's session, so its
+// next event is looked up again, and wakes the FIFO waiting on it, which
+// re-runs its lookup; only that confirmed answer is cached.
+func (s *store) SetGitInfoIfMissing(ctx context.Context, accountID, sessionID, origin, branch string) error {
+	if err := s.Store.SetGitInfoIfMissing(ctx, accountID, sessionID, origin, branch); err != nil {
 		return err
 	}
 	if sessionID == "" || projects.Slug(origin) == "" {
 		return nil
 	}
 	s.mu.Lock()
-	s.cache.clearMisses(sessionID)
-	var wake []*fifo
-	for k, f := range s.fifos {
-		if k.session == sessionID {
-			f.attempts = 0
-			if f.stopRetry != nil {
-				f.stopRetry()
-				f.stopRetry = nil
-			}
-			wake = append(wake, f)
+	s.cache.clearMiss(accountID, sessionID)
+	f := s.fifos[fifoKey{accountID, sessionID}]
+	if f != nil {
+		f.attempts = 0
+		if f.stopRetry != nil {
+			f.stopRetry()
+			f.stopRetry = nil
 		}
 	}
 	s.mu.Unlock()
-	for _, f := range wake {
+	if f != nil {
 		s.startLookup(f)
 	}
 	return nil

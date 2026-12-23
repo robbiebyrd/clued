@@ -49,6 +49,10 @@ restore return only the part stored under the current id, without a warning.
 The earlier part stays in the database, and `session forget` under the
 current id does not delete it.
 
+This is how a local store works, where every writer is the same person. A
+clued server never moves a document from one account to another: see
+"Account" in [server.md](server.md).
+
 ## Data model
 
 Collections in `dbName` (default `claude_sessions`): `sessions`,

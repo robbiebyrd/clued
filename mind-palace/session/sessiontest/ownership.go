@@ -1,0 +1,322 @@
+package sessiontest
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/redact"
+)
+
+// OwnershipCases names the cases of Run about one account's writes meeting
+// another account's documents, for RunOnly: a host that puts its own
+// decorators around a store runs at least these over the wrapped store.
+var OwnershipCases = []string{
+	caseSessionOwner, caseLineOwner, caseSubagentOwner, caseBlobOwner,
+	caseGitInfo, caseUnownedDocs, caseFirstWriteRace, caseSameAccountRace, caseExclusionOwner,
+}
+
+const (
+	caseSessionOwner    = "a session upsert never changes another account's session"
+	caseLineOwner       = "a transcript batch never changes another account's lines and stores its others"
+	caseSubagentOwner   = "a subagent write never changes another account's lines and stores its others"
+	caseBlobOwner       = "a blob upsert never changes another account's blob"
+	caseGitInfo         = "git info is written only when git_origin is missing, and only by the owning account"
+	caseUnownedDocs     = "a document stored without an account is not taken by one"
+	caseFirstWriteRace  = "of two accounts writing one session at once a single one owns each document"
+	caseSameAccountRace = "one account's concurrent upserts of the same documents all succeed"
+	caseExclusionOwner  = "one account's excluded session does not exclude another account's"
+)
+
+// lineFrom is a transcript line whose content says who wrote it.
+func lineFrom(sid string, seq int, acc, by string) session.TranscriptLine {
+	return session.TranscriptLine{SessionID: sid, Seq: seq, AccountID: acc, Line: map[string]any{"type": "user", "by": by}}
+}
+
+func subLineFrom(sid string, seq int, acc, by string) session.SubagentLine {
+	return session.SubagentLine{SessionID: sid, SubagentID: "ag", Seq: seq, AccountID: acc, Line: map[string]any{"type": "user", "by": by}}
+}
+
+func blobFrom(sid, name, acc, by string) session.Blob {
+	return session.Blob{SessionID: sid, BlobType: "tool-result", Name: name, Content: by, Encoding: "utf8", AccountID: acc}
+}
+
+// writers is who wrote each line, in order.
+func writers(docs []session.Doc) []string {
+	out := []string{}
+	for _, d := range docs {
+		by, _ := d.Line().String("by")
+		out = append(out, by)
+	}
+	return out
+}
+
+func notFound(t *testing.T, what string, err error) {
+	t.Helper()
+	if !errors.Is(err, session.ErrNotFound) {
+		t.Errorf("%s: err = %v, want ErrNotFound", what, err)
+	}
+}
+
+func sessionOwner(t *testing.T, s session.Store) {
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "acc", Cwd: "/a", ProjectPath: "/a", GitOrigin: "git@github.com:a/a.git", LastSeen: t0}))
+	must(t, s.SetSessionMeta(ctx, "acc", "s1", session.Doc{"title": "a title"}))
+	before := ok(s.GetSession(ctx, "acc", "s1"))
+
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "other", Cwd: "/b", ProjectPath: "/b", TranscriptPath: "/b.jsonl",
+		GitOrigin: "git@github.com:b/b.git", GitBranch: "b", Agent: session.AgentCodex, Host: &session.HostInfo{Hostname: "b"}, LastSeen: t0.Add(time.Hour)}))
+
+	eq(t, "the owner's session", ok(s.GetSession(ctx, "acc", "s1")), before)
+	_, err := s.GetSession(ctx, "other", "s1")
+	notFound(t, "the other account's session", err)
+	eq(t, "the other account's sessions", len(ok(s.FindSessions(ctx, session.SessionQuery{AccountID: "other"}))), 0)
+
+	// The other account's own sessions are stored, and the owner still
+	// writes to its own.
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: "s2", AccountID: "other", Cwd: "/b", LastSeen: t0}))
+	eq(t, "the other account's own session", ok(s.GetSession(ctx, "other", "s2"))["cwd"], "/b")
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "acc", Cwd: "/a2", LastSeen: t0.Add(time.Minute)}))
+	eq(t, "the owner's later upsert", ok(s.GetSession(ctx, "acc", "s1"))["cwd"], "/a2")
+}
+
+func lineOwner(t *testing.T, s session.Store) {
+	must(t, s.UpsertTranscriptLines(ctx, []session.TranscriptLine{lineFrom("s1", 0, "acc", "a"), lineFrom("s1", 1, "acc", "a")}))
+	for _, d := range ok(s.Unenriched(ctx, "transcript_lines", "search-text", 0)) {
+		must(t, s.SetEnrichment(ctx, "transcript_lines", d["_id"], "search-text", "confidential words"))
+	}
+	before := ok(s.TranscriptLines(ctx, session.LineQuery{AccountID: "acc", SessionID: "s1"}))
+
+	must(t, s.UpsertTranscriptLines(ctx, []session.TranscriptLine{
+		lineFrom("s2", 0, "other", "b"), lineFrom("s1", 0, "other", "b"), lineFrom("s1", 1, "other", "b"), lineFrom("s2", 1, "other", "b"),
+	}))
+
+	eq(t, "the owner's lines", ok(s.TranscriptLines(ctx, session.LineQuery{AccountID: "acc", SessionID: "s1"})), before)
+	eq(t, "the owner's count", ok(s.CountTranscriptLines(ctx, "acc", "s1")), 2)
+	eq(t, "the other account's lines of the owner's session", ok(s.CountTranscriptLines(ctx, "other", "s1")), 0)
+	eq(t, "the batch's other lines", writers(ok(s.TranscriptLines(ctx, session.LineQuery{AccountID: "other", SessionID: "s2"}))), []string{"b", "b"})
+	eq(t, "the other account's hits", len(ok(s.SearchTranscripts(ctx, session.TextQuery{AccountID: "other", Query: "confidential", Limit: 10}))), 0)
+	eq(t, "the owner's hits", len(ok(s.SearchTranscripts(ctx, session.TextQuery{AccountID: "acc", Query: "confidential", Limit: 10}))), 2)
+
+	must(t, s.UpsertTranscriptLines(ctx, []session.TranscriptLine{lineFrom("s1", 1, "acc", "a2"), lineFrom("s1", 2, "acc", "a2")}))
+	eq(t, "the owner's later write", writers(ok(s.TranscriptLines(ctx, session.LineQuery{AccountID: "acc", SessionID: "s1"}))), []string{"a", "a2", "a2"})
+}
+
+func subagentOwner(t *testing.T, s session.Store) {
+	must(t, s.UpsertSubagentLines(ctx, []session.SubagentLine{subLineFrom("s1", 0, "acc", "a"), subLineFrom("s1", 1, "acc", "a")}))
+	before := ok(s.SubagentLines(ctx, "acc", "s1", "ag"))
+
+	must(t, s.UpsertSubagentLine(ctx, subLineFrom("s1", 0, "other", "b")))
+	must(t, s.UpsertSubagentLines(ctx, []session.SubagentLine{
+		subLineFrom("s2", 0, "other", "b"), subLineFrom("s1", 0, "other", "b"), subLineFrom("s1", 1, "other", "b"), subLineFrom("s2", 1, "other", "b"),
+	}))
+
+	eq(t, "the owner's lines", ok(s.SubagentLines(ctx, "acc", "s1", "ag")), before)
+	eq(t, "the other account's subagents of the owner's session", ok(s.SubagentIDs(ctx, "other", "s1")), []string{})
+	eq(t, "the batch's other lines", writers(ok(s.SubagentLines(ctx, "other", "s2", "ag"))), []string{"b", "b"})
+
+	must(t, s.UpsertSubagentLine(ctx, subLineFrom("s1", 1, "acc", "a2")))
+	eq(t, "the owner's later write", writers(ok(s.SubagentLines(ctx, "acc", "s1", "ag"))), []string{"a", "a2"})
+}
+
+func blobOwner(t *testing.T, s session.Store) {
+	must(t, s.UpsertBlob(ctx, blobFrom("s1", "n", "acc", "a")))
+	before := ok(s.Blobs(ctx, "acc", "s1"))
+
+	must(t, s.UpsertBlob(ctx, blobFrom("s1", "n", "other", "b")))
+	must(t, s.UpsertBlob(ctx, blobFrom("s2", "n", "other", "b")))
+
+	eq(t, "the owner's blobs", ok(s.Blobs(ctx, "acc", "s1")), before)
+	eq(t, "the other account's blobs of the owner's session", len(ok(s.Blobs(ctx, "other", "s1"))), 0)
+	eq(t, "the other account's own blob", ok(s.Blobs(ctx, "other", "s2"))[0]["content"], "b")
+
+	must(t, s.UpsertBlob(ctx, blobFrom("s1", "n", "acc", "a2")))
+	eq(t, "the owner's later write", ok(s.Blobs(ctx, "acc", "s1"))[0]["content"], "a2")
+}
+
+// unownedDocs writes over documents stored with no account and under
+// "unknown" (a local store's, before the Claude app names an account).
+func unownedDocs(t *testing.T, s session.Store) {
+	for _, from := range []string{"", "unknown"} {
+		sid := "s-" + from
+		must(t, s.UpsertSession(ctx, session.Session{SessionID: sid, AccountID: from, Cwd: "/a", LastSeen: t0}))
+		must(t, s.UpsertTranscriptLines(ctx, []session.TranscriptLine{lineFrom(sid, 0, from, "a")}))
+		must(t, s.UpsertSubagentLine(ctx, subLineFrom(sid, 0, from, "a")))
+		must(t, s.UpsertBlob(ctx, blobFrom(sid, "n", from, "a")))
+
+		must(t, s.UpsertSession(ctx, session.Session{SessionID: sid, AccountID: "other", Cwd: "/b", LastSeen: t0}))
+		must(t, s.UpsertTranscriptLines(ctx, []session.TranscriptLine{lineFrom(sid, 0, "other", "b")}))
+		must(t, s.UpsertSubagentLine(ctx, subLineFrom(sid, 0, "other", "b")))
+		must(t, s.UpsertBlob(ctx, blobFrom(sid, "n", "other", "b")))
+
+		_, err := s.GetSession(ctx, "other", sid)
+		notFound(t, fmt.Sprintf("session of %q", from), err)
+		eq(t, fmt.Sprintf("lines of %q", from), ok(s.CountTranscriptLines(ctx, "other", sid)), 0)
+		eq(t, fmt.Sprintf("subagents of %q", from), ok(s.SubagentIDs(ctx, "other", sid)), []string{})
+		eq(t, fmt.Sprintf("blobs of %q", from), len(ok(s.Blobs(ctx, "other", sid))), 0)
+
+		// Who stored them still writes to them.
+		must(t, s.UpsertTranscriptLines(ctx, []session.TranscriptLine{lineFrom(sid, 0, from, "a2"), lineFrom(sid, 1, from, "a2")}))
+		if from != "" { // a read with no account is every account's
+			eq(t, "the later write", writers(ok(s.TranscriptLines(ctx, session.LineQuery{AccountID: from, SessionID: sid}))), []string{"a2", "a2"})
+		}
+	}
+}
+
+// together runs the functions at once and reports their errors.
+func together(t *testing.T, fns ...func() error) {
+	t.Helper()
+	start := make(chan struct{})
+	errs := make([]error, len(fns))
+	var wg sync.WaitGroup
+	for i, fn := range fns {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			errs[i] = fn()
+		}()
+	}
+	close(start)
+	wg.Wait()
+	for _, err := range errs {
+		must(t, err)
+	}
+}
+
+func firstWriteRace(t *testing.T, s session.Store) {
+	const seqs = 20
+	accounts := []string{"acc", "other"}
+	for round := range 10 {
+		sid := fmt.Sprintf("s%d", round)
+		var fns []func() error
+		for _, acc := range accounts {
+			var lines []session.TranscriptLine
+			var subs []session.SubagentLine
+			for seq := range seqs {
+				lines = append(lines, lineFrom(sid, seq, acc, acc))
+				subs = append(subs, subLineFrom(sid, seq, acc, acc))
+			}
+			fns = append(fns,
+				func() error {
+					return s.UpsertSession(ctx, session.Session{SessionID: sid, AccountID: acc, Cwd: "/" + acc, LastSeen: t0})
+				},
+				func() error { return s.UpsertTranscriptLines(ctx, lines) },
+				func() error { return s.UpsertSubagentLines(ctx, subs) },
+				func() error { return s.UpsertBlob(ctx, blobFrom(sid, "n", acc, acc)) },
+			)
+		}
+		together(t, fns...)
+
+		var owners, seen []string
+		subs, blobs := 0, 0
+		for _, acc := range accounts {
+			if d, err := s.GetSession(ctx, acc, sid); err == nil {
+				owners = append(owners, acc)
+				eq(t, "the owner's cwd", d["cwd"], "/"+acc)
+			}
+			for _, d := range ok(s.TranscriptLines(ctx, session.LineQuery{AccountID: acc, SessionID: sid})) {
+				eq(t, "the line's writer", writers([]session.Doc{d}), []string{acc})
+				seen = append(seen, fmt.Sprintf("%02d", num(d["seq"])))
+			}
+			for _, d := range ok(s.SubagentLines(ctx, acc, sid, "ag")) {
+				eq(t, "the subagent line's writer", writers([]session.Doc{d}), []string{acc})
+				subs++
+			}
+			for _, d := range ok(s.Blobs(ctx, acc, sid)) {
+				eq(t, "the blob's writer", d["content"], acc)
+				blobs++
+			}
+		}
+		eq(t, "owners", len(owners), 1)
+		slices.Sort(seen)
+		eq(t, "each line once", len(slices.Compact(seen)), seqs)
+		eq(t, "subagent lines", subs, seqs)
+		eq(t, "blobs", blobs, 1)
+	}
+}
+
+func sameAccountRace(t *testing.T, s session.Store) {
+	const seqs = 20
+	for round := range 10 {
+		sid := fmt.Sprintf("s%d", round)
+		var fns []func() error
+		for range 4 {
+			var lines []session.TranscriptLine
+			var subs []session.SubagentLine
+			for seq := range seqs {
+				lines = append(lines, lineFrom(sid, seq, "acc", "a"))
+				subs = append(subs, subLineFrom(sid, seq, "acc", "a"))
+			}
+			fns = append(fns,
+				func() error {
+					return s.UpsertSession(ctx, session.Session{SessionID: sid, AccountID: "acc", LastSeen: t0})
+				},
+				func() error { return s.UpsertTranscriptLines(ctx, lines) },
+				func() error { return s.UpsertSubagentLines(ctx, subs) },
+				func() error { return s.UpsertSubagentLine(ctx, subLineFrom(sid, 0, "acc", "a")) },
+				func() error { return s.UpsertBlob(ctx, blobFrom(sid, "n", "acc", "a")) },
+			)
+		}
+		// Each writer names a field of its own, so a write lost to a race
+		// is missing from the record.
+		fns = append(fns,
+			func() error {
+				return s.UpsertSession(ctx, session.Session{SessionID: sid, AccountID: "acc", Cwd: "/a", LastSeen: t0})
+			},
+			func() error {
+				return s.UpsertSession(ctx, session.Session{SessionID: sid, AccountID: "acc", GitBranch: "b", LastSeen: t0})
+			})
+		together(t, fns...)
+		got := ok(s.GetSession(ctx, "acc", sid))
+		eq(t, "cwd", got["cwd"], "/a")
+		eq(t, "git_branch", got["git_branch"], "b")
+		eq(t, "lines", ok(s.CountTranscriptLines(ctx, "acc", sid)), seqs)
+		eq(t, "subagent lines", len(ok(s.SubagentLines(ctx, "acc", sid, "ag"))), seqs)
+		eq(t, "blobs", len(ok(s.Blobs(ctx, "acc", sid))), 1)
+	}
+}
+
+// exclusionOwner puts the redacting store over s, as every host does, and
+// has another account name the owner's session under an excluded path.
+func exclusionOwner(t *testing.T, s session.Store) {
+	st, err := redact.FromConfig(s, session.Config{ExcludePaths: []string{"/excluded"}})
+	must(t, err)
+	must(t, st.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "acc", Cwd: "/a", LastSeen: t0}))
+
+	must(t, st.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "other", Cwd: "/excluded", LastSeen: t0}))
+	must(t, st.InsertHookEvent(ctx, session.Doc{"session_id": "s1", "account_id": "other", "hook_event_name": "Stop", "cwd": "/excluded/x", "created_at": t0}))
+	must(t, st.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", AccountID: "other", Line: map[string]any{"cwd": "/excluded"}}}))
+	must(t, st.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: "s1", SubagentID: "ag", AccountID: "other", Line: map[string]any{"cwd": "/excluded"}}))
+
+	later := t0.Add(time.Hour)
+	must(t, st.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "acc", TranscriptPath: "/a.jsonl", LastSeen: t0}))
+	must(t, st.TouchSession(ctx, "acc", "s1", later))
+	must(t, st.SetSessionMeta(ctx, "acc", "s1", session.Doc{"title": "t"}))
+	must(t, st.UpsertTranscriptLines(ctx, []session.TranscriptLine{lineFrom("s1", 0, "acc", "a")}))
+	must(t, st.UpsertSubagentLine(ctx, subLineFrom("s1", 0, "acc", "a")))
+	must(t, st.UpsertSubagentLines(ctx, []session.SubagentLine{subLineFrom("s1", 1, "acc", "a")}))
+	must(t, st.UpsertBlob(ctx, blobFrom("s1", "n", "acc", "a")))
+	must(t, st.InsertHookEvent(ctx, session.Doc{"session_id": "s1", "account_id": "acc", "hook_event_name": session.LimitsEventName, "cwd": "/a", "created_at": t0}))
+	inserted := ok(st.InsertOtelEvents(ctx, []session.OtelEvent{{SessionID: "s1", AccountID: "acc", Name: "api_request", Timestamp: t0}}))
+
+	got := ok(s.GetSession(ctx, "acc", "s1"))
+	eq(t, "transcript_path", got["transcript_path"], "/a.jsonl")
+	eq(t, "title", got["title"], "t")
+	if !timeOf(t, got, "last_seen").Equal(later) {
+		t.Errorf("last_seen = %v, want %v", got["last_seen"], later)
+	}
+	eq(t, "lines", ok(s.CountTranscriptLines(ctx, "acc", "s1")), 1)
+	eq(t, "subagent lines", len(ok(s.SubagentLines(ctx, "acc", "s1", "ag"))), 2)
+	eq(t, "blobs", len(ok(s.Blobs(ctx, "acc", "s1"))), 1)
+	eq(t, "hook events", len(ok(s.LimitSamples(ctx, session.LimitQuery{AccountID: "acc", Limit: 10}))), 1)
+	eq(t, "telemetry events", inserted, 1)
+
+	// The other account's part stays excluded.
+	must(t, st.UpsertBlob(ctx, blobFrom("s1", "m", "other", "b")))
+	eq(t, "the excluded account's lines", ok(s.CountTranscriptLines(ctx, "other", "s1")), 0)
+	eq(t, "the excluded account's blobs", len(ok(s.Blobs(ctx, "other", "s1"))), 0)
+}

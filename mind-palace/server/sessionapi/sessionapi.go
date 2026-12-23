@@ -48,7 +48,10 @@
 // …); the Go field names older clients sent ("ProjectPathRe", "SessionID")
 // still decode, since keys match case-insensitively. Their AccountID is
 // never read. Writes answer with a small acknowledgement
-// ({"session_id"}, {"inserted"}, {"upserted"}); reads answer with exactly
+// ({"session_id"}, {"inserted"}, {"upserted"}), the same one when a session,
+// line or blob was left out because another account holds it (session.Store),
+// so a client neither resends it nor loses the rest of its batch; reads
+// answer with exactly
 // what the port returns, times encoded as RFC3339Nano strings and empty lists
 // as []. A hook event's created_at may be sent as an RFC3339Nano string and is
 // stored as a time, as the daemon's WAL does.
@@ -332,10 +335,8 @@ func (a *api) touchSession(w http.ResponseWriter, r *http.Request, account strin
 	ok(w, map[string]any{"session_id": id})
 }
 
-// setGitInfo writes the git info of a session the account owns. The port
-// takes no account, so ownership is checked first; a session that is missing
-// or belongs to another account is left alone, as the port leaves a missing
-// session alone.
+// setGitInfo writes the git info of a session the account owns; a session
+// that is missing or belongs to another account is left alone.
 func (a *api) setGitInfo(w http.ResponseWriter, r *http.Request, account string) {
 	id := r.PathValue("id")
 	var body struct {
@@ -349,16 +350,7 @@ func (a *api) setGitInfo(w http.ResponseWriter, r *http.Request, account string)
 		invalid(w, `"origin" is required`)
 		return
 	}
-	ctx := writeCtx(r)
-	if _, err := a.store.GetSession(ctx, account, id); err != nil {
-		if errors.Is(err, session.ErrNotFound) {
-			ok(w, map[string]any{"session_id": id})
-			return
-		}
-		storeError(w, err)
-		return
-	}
-	if err := a.store.SetGitInfoIfMissing(ctx, id, body.Origin, body.Branch); err != nil {
+	if err := a.store.SetGitInfoIfMissing(writeCtx(r), account, id, body.Origin, body.Branch); err != nil {
 		storeError(w, err)
 		return
 	}

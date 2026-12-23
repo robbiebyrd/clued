@@ -750,6 +750,10 @@ func (f failingStore) InsertHookEvent(context.Context, session.Doc) error { retu
 
 func (f failingStore) UpsertSession(context.Context, session.Session) error { return f.err }
 
+func (f failingStore) SetGitInfoIfMissing(context.Context, string, string, string, string) error {
+	return f.err
+}
+
 func TestStoreFailureIs502(t *testing.T) {
 	boom := errors.New("connection reset")
 	h := Handler(failingStore{Store: memsession.New(), err: boom}, Options{Account: headerAccount})
@@ -762,7 +766,6 @@ func TestStoreFailureIs502(t *testing.T) {
 	if status != http.StatusBadGateway || env.Error == nil || !strings.Contains(env.Error.Message, "inserted 0 of 2") {
 		t.Errorf("status %d, error %+v", status, env.Error)
 	}
-	// Ownership check failing on the git route is a store failure too.
 	mustFail(t, h, accountA, "POST", "/sessions/s1/git", map[string]any{"origin": "o"}, http.StatusBadGateway, KindStore)
 }
 

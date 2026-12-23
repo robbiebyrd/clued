@@ -35,7 +35,7 @@ const (
 	// a principal of that account, so one harness can act as any account.
 	tokenPrefix = "token-"
 	// defaultAccount is the account the suite uses whenever a port call
-	// carries none (SetGitInfoIfMissing, a query with an empty AccountID). A server always acts as one principal, so the
+	// carries none (a query with an empty AccountID). A server always acts as one principal, so the
 	// harness acts as this one.
 	defaultAccount = "acc"
 	// unscopedAccount is the principal a hook event or transcript line
@@ -168,8 +168,11 @@ func (h *harness) TouchSession(ctx context.Context, accountID, sessionID string,
 	return h.as(accountID).TouchSession(ctx, accountID, sessionID, at)
 }
 
-func (h *harness) SetGitInfoIfMissing(ctx context.Context, sessionID, origin, branch string) error {
-	return h.as("").SetGitInfoIfMissing(ctx, sessionID, origin, branch)
+func (h *harness) SetGitInfoIfMissing(ctx context.Context, accountID, sessionID, origin, branch string) error {
+	if accountID == "" {
+		accountID = unscopedAccount
+	}
+	return h.as(accountID).SetGitInfoIfMissing(ctx, accountID, sessionID, origin, branch)
 }
 
 func (h *harness) SetModel(ctx context.Context, accountID, sessionID, model string, at time.Time) (string, bool, error) {
@@ -811,7 +814,7 @@ func TestResultsAreTypedLikeTheLocalStores(t *testing.T) {
 func TestEmptyGitOriginSendsNothing(t *testing.T) {
 	s := newServer(t, false, sessionapi.Options{})
 	st := s.client(t, "acc")
-	if err := st.SetGitInfoIfMissing(ctx, "s1", "", "main"); err != nil {
+	if err := st.SetGitInfoIfMissing(ctx, defaultAccount, "s1", "", "main"); err != nil {
 		t.Fatalf("SetGitInfoIfMissing with an empty origin: %v", err)
 	}
 	if got := s.count("POST", "/sessions/s1/git"); got != 0 {

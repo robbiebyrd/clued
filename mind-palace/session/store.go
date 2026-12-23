@@ -425,13 +425,25 @@ type Lookup interface {
 }
 
 // Store is the persistence port for sessions and everything captured with them.
+//
+// A write never changes a document stored under another account, or, for a
+// writer with an account, under none. The upserts (UpsertSession,
+// UpsertTranscriptLines, UpsertSubagentLine, UpsertSubagentLines and
+// UpsertBlob) are keyed without the account, so one can meet such a
+// document: the store leaves it as it is, stores the rest of the batch, logs
+// what it left out (LogRefused) and returns nil, since trying again would
+// give the same answer. Telling whose document it is and writing are one
+// atomic step. A store of one person's (the adapters' WithRestamp) instead
+// stamps the document with the writer's account.
 type Store interface {
 	Lookup
 	// UpsertSession sets the present fields and sets started_at on insert only.
 	UpsertSession(ctx context.Context, s Session) error
 	TouchSession(ctx context.Context, accountID, sessionID string, at time.Time) error
-	// SetGitInfoIfMissing writes the git info only when git_origin is absent.
-	SetGitInfoIfMissing(ctx context.Context, sessionID, origin, branch string) error
+	// SetGitInfoIfMissing writes the git info of the account's session only
+	// when git_origin is absent; a session the account does not have is left
+	// alone.
+	SetGitInfoIfMissing(ctx context.Context, accountID, sessionID, origin, branch string) error
 	// SetModel records the model serving the session: when the stored model
 	// differs, it sets model and model_changed_at (to at) and reports the
 	// previous model ("" when none was stored) with changed true; when it is

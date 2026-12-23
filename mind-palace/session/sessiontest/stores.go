@@ -28,15 +28,20 @@ var dbCounter atomic.Int64
 // Each subtest receives a fresh, empty store.
 func EachStore(t *testing.T, fn func(t *testing.T, st session.Store)) {
 	t.Helper()
-	t.Run("memsession", func(t *testing.T) { fn(t, memsession.New()) })
+	eachStore(t, fn, nil, nil)
+}
+
+func eachStore(t *testing.T, fn func(t *testing.T, st session.Store), mem []memsession.Option, mongo []mongosession.Option) {
+	t.Helper()
+	t.Run("memsession", func(t *testing.T) { fn(t, memsession.New(mem...)) })
 	uri := os.Getenv(MongoURIEnv)
 	if uri == "" {
 		return
 	}
-	t.Run("mongosession", func(t *testing.T) { fn(t, mongoStore(t, uri)) })
+	t.Run("mongosession", func(t *testing.T) { fn(t, mongoStore(t, uri, mongo...)) })
 }
 
-func mongoStore(t *testing.T, uri string) session.Store {
+func mongoStore(t *testing.T, uri string, opts ...mongosession.Option) session.Store {
 	t.Helper()
 	ctx := context.Background()
 	dbName := fmt.Sprintf("clued_sessions_test_%d_%d", time.Now().UnixNano(), dbCounter.Add(1))
@@ -44,7 +49,7 @@ func mongoStore(t *testing.T, uri string) session.Store {
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	s := mongosession.New(session.Config{MongoURL: uri, DBName: dbName})
+	s := mongosession.New(session.Config{MongoURL: uri, DBName: dbName}, opts...)
 	s.Logger = slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
 	t.Cleanup(func() {
 		_ = s.Close(ctx)

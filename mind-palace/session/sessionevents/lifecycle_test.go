@@ -170,7 +170,7 @@ func TestGitInfoClearsMiss(t *testing.T) {
 	r.clk.Advance(retryAfter)
 	r.st.lookups.Wait()
 	r.clk.Advance(defaultResolveWait)
-	if err := r.s.SetGitInfoIfMissing(ctx, sid, orig, "main"); err != nil {
+	if err := r.s.SetGitInfoIfMissing(ctx, acct, sid, orig, "main"); err != nil {
 		t.Fatal(err)
 	}
 	r.hook(t, stateEv(acct, "b", "c", t0))
