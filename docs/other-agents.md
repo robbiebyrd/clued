@@ -63,7 +63,7 @@ arguments:
 
 | Server name | Arguments | Tools |
 |---|---|---|
-| `clued` | `session mcp` | The session tools (`find_sessions`, `search_transcripts`, `search_memory`, `remember`, `prime_context`, `code_search`, and the rest) |
+| `clued` | `session mcp` | The session tools (`find_sessions`, `search_transcripts`, `search_memory`, `remember`, `prime_context`, and the rest; the `code_*` tools are listed only when the config names a clued server that has indexed the project) |
 | `mind-palace` | `mcp --no-session-tools --tools core` | The plan and story tools (`plan_*`, `story_*`) |
 
 Register either or both. Replace the placeholder path with yours.
@@ -144,10 +144,10 @@ review, the prime report and the capture of the session.
   `missing`, `outdated`, `unreachable` (the launcher's `plugin-root` names no
   clued plugin any more), `untrusted`, `modified` or `foreign` with the next step;
   it exits 0 whatever the states are. `hooks/check-setup` runs it at a Claude
-  Code session start when `codex` is installed and prints the entries that are
-  not `ok`, and the prime report's `CLUED` section ends with a `codex hooks:`
-  line (`context prime` and the prime listener print it; the `prime_context` MCP
-  tool omits it).
+  Code session start when the record `codex-hooks.json` exists and `codex` and
+  `jq` are installed, and prints the entries that are not `ok`; the prime
+  report's `CLUED` section ends with a `codex hooks:` line (`context prime` and
+  the prime listener print it; the `prime_context` MCP tool omits it).
 - **Uninstall.** `mind-palace hook uninstall --agent codex` (and
   `hooks/uninstall`) removes the entries that are still as clued wrote them and
   their trust rows. The record of what was written is
@@ -295,8 +295,9 @@ story and memory skills are the useful ones.
 
 With the MCP servers registered and no hooks:
 
-- **Plans and stories**: every `plan_*` and `story_*` tool, on the repository
-  the agent is working in, exactly as in Claude Code
+- **Plans and stories**: the `plan_*` and `story_*` tools of the `core` set
+  (the one Claude Code registers too), on the repository the agent is working
+  in, exactly as in Claude Code
   ([Plans and stories](plans-and-stories.md)).
 - **Reading sessions Claude Code captured**: the session tools (`find_sessions`,
   `search_transcripts`, `search_memory`, `get_session_context`, `usage`,

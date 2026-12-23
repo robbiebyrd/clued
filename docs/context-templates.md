@@ -148,10 +148,10 @@ you say anything about them:
 | `.PR` | The open pull request of the branch: `Number` (0: none open), `Title`, `URL`, `PRState`, `Draft`; with none open, the latest merged or closed one: `ClosedNumber` (0: none), `ClosedTitle`, `ClosedState` (`MERGED` or `CLOSED`). A pull request from a fork counts only when the fork belongs to the `origin` remote's owner; titles are one line of at most 120 characters |
 | `.Stories` | `Items` (stories that are `pending`, `ready` or `in_progress`) |
 | `.Plans` | `Items` (`in_progress` first, then `ready`), `TopID`, `TopContent` (the whole first plan) |
-| `.Session` | The most recent captured session of the directory, which need not be the caller's: `Found`, `SessionID`, `Model`, `LiveState`, `Hotness`, `StartedAt`, `LastSeen`, `TopCommands` |
+| `.Session` | The most recent captured session of the directory, which need not be the caller's: `Found`, `SessionID`, `Model`, `LiveState`, `Hotness`, `StartedAt`, `LastSeen`, `TopCommands`, `CommandsNote` (why `TopCommands` is empty: a server without agent events; else empty) |
 | `.Memory` | `Items` (the memory bundle, within `memory.budgetTokens`) |
 | `.Verify` | The build and test checks captured sessions ran here in the last `Days` (7) days: `Runs` (the newest run of each check, newest first, at most 10). Read from the sessions whose working directory is exactly the repository's top level or the render directory, and only the runs whose leading `cd` stays inside the top level. Disabled (`store disabled`) without a session store or with `--no-store`; unavailable when the store or git fails, never reported current because staleness could not be checked |
-| `.Peers` | The other agents working in the repository now (see [`peers`](#peers)): `Items` (seen most recently first), `Within` (the window in minutes, 30), `SelfUnknown` (the current session was not found, so its own main thread may be among the items). Fresh and empty outside a repository or without an `origin` remote; disabled (`store disabled`) without a session store or with `--no-store` |
+| `.Peers` | The other agents working in the repository now (see [`peers`](#peers)): `Items` (seen most recently first), `Within` (the window in minutes, 30), `SelfUnknown` (the current session was not found, so its own main thread may be among the items), `Note` (why `Items` is empty although peers may exist: `the server has no agent events`; else empty). Fresh and empty outside a repository or without an `origin` remote; disabled (`store disabled`) without a session store or with `--no-store` |
 | `.Budget` | How much of its budgets the current session and the account used (see [`budget`](#budget)): `Model`; `HasContext`, `ContextTokens`, `ContextPct` and `ContextSize` (both 0 when the window's size is unknown), `ContextAt`, `ContextFrom` (`status-line`: the session's newest status-line sample; `transcript`: its newest main-thread request); `FiveHour` and `SevenDay` (nil when no status-line sample of the last 6 hours has that window), `LimitsAt` (the newer of their samples); `HasSessionCost`, `SessionCostUSD`, `SessionCostFrom` (`status-line`: Claude Code's own; `usage`: estimated from the session's priced usage); `TodayCostUSD` (estimated) and `TodayTokens`, over the account's captured messages of today on every machine, `TodayPriced`, `Unpriced` (the models of today without a price, left out of the cost). No sample and no transcript is fresh with `HasContext` false. Disabled (`store disabled`) without a session store or with `--no-store` |
 | `.Impact` | The symbols the branch changed against its base and their callers outside the changed files, from the clued server's code graph (see [`impact`](#impact)): `Base` (short, `origin/main`), `View` (what the answer read: `session 398e2f1b on branch feat/x`, `branch feat/x`, `the default branch`), `Note` (a fallback the reader must know: the graph did not know the session), `Status` (`ready`, `indexing`, `empty`), `Files` (the changed files sent; 0: nothing changed), `MoreFiles` (the branch changed more than the 100 sent), `Items` (exported first, then by callers outside the change, most first), `Contained` (how many items have no caller outside), `Unindexed` (changed paths the graph has no file for), `Truncated` (the answer was cut). Disabled in local mode (`needs a clued server with the code graph`), on a server without `graph/impact` (`code graph not available`) and without a base (`no base branch to compare with`); unavailable with the graph's failure as its cause (`code graph unavailable (unreachable)`) |
 | `.Build` | `Text` (build tool and toolchain versions: the repository root's project, then each project one directory down (dot directories, symlinks, `node_modules`, `vendor` and `testdata` skipped; at most 8 projects in all), each labelled with its directory, and `=== mise (mise.toml) ===` when the root has a mise config, followed by the tools its `[tools]` table pins (`go 1.26`, one per line, at most 20) or `no tools pinned`, read from the file without running mise; the version commands always run in the root) |
@@ -166,7 +166,7 @@ List entries:
 | `.Stories.Items`, `.Plans.Items`, `.Changes.Stories`, `.Changes.Plans` | `ID`, `Type`, `Status`, `Title` |
 | `.Touches.Items` | `SessionID`, `FirstTouch` and `LastTouch` (its first and last edit of those files), `Files` (the changed paths it edited, repository-relative, at most 10), `LinesAdded`, `LinesRemoved` (its edits of those files) |
 | `.Memory.Items` | `ID`, `Kind`, `Day`, `Time`, `Branch`, `Text`, `Legacy`, `CreatedAt` |
-| `.Peers.Items` | `SessionID`, `AgentID` (empty for a session's main thread), `AgentType` (a subagent's), `LiveState` (its session's: `working`, `waiting`), `LastSeen` (the session's last activity for a main thread, the subagent's newest event for a subagent), `Cwd` and `Dir` (the session's working directory; `Dir` with the home directory as `~`), `ProjectPath`, `StartedOn` (the branch its session started on), `Host` (empty when it is this machine), `Files` (the paths it wrote or edited in the window, newest first, at most 10, relative to its project path when under it), `Edited` (how many paths in all), `Overlap` (the `Files` the current session's main thread also edited in the window, or that `git status` reports changed here) |
+| `.Peers.Items` | `SessionID`, `AgentID` (empty for a session's main thread), `AgentType` (a subagent's), `Agent` (the agent that recorded the session, `claude-code` or `codex`), `LiveState` (its session's: `working`, `waiting`), `LastSeen` (the session's last activity for a main thread, the subagent's newest event for a subagent), `Cwd` and `Dir` (the session's working directory; `Dir` with the home directory as `~`), `ProjectPath`, `StartedOn` (the branch its session started on), `Host` (empty when it is this machine), `Files` (the paths it wrote or edited in the window, newest first, at most 10, relative to its project path when under it), `Edited` (how many paths in all), `Overlap` (the `Files` the current session's main thread also edited in the window, or that `git status` reports changed here) |
 | `.Budget.FiveHour`, `.Budget.SevenDay` | `UsedPct`, `ResetsAt` (zero when the sample did not say) |
 | `.Impact.Items` | `Kind`, `Name`, `Location` (`path:start-end`), `Exported`, `Deleted` (a symbol the branch removed: `Location` is its place on the default branch, at its old path for a renamed file), `Callers` (outside the changed files, at most 5), `More` (the callers outside left out), `InChanged` (callers inside the changed files, not listed) |
 | `.Impact.Items.Callers` | `Relation` (`callers`, `references`, `implementations`), `Name` (the caller's qualified name, else its name), `Location` (the line of the reference, `path:line`) |
@@ -579,10 +579,11 @@ budget: 8s
 sources: [peers]
 ---
 {{with .Peers}}{{if eq .State "fresh"}}{{if .Items}}other agents in this repository (active in the last {{.Within}} minutes){{if .SelfUnknown}} (current session unknown){{end}}:
-{{range .Items}}  {{default "active" .LiveState}}  {{trunc 8 .SessionID}}{{if .AgentID}}/{{trunc 8 .AgentID}}{{with .AgentType}} {{.}}{{end}}{{end}}  {{.Dir}}{{if and (not .AgentID) .StartedOn}} (started on {{.StartedOn}}){{end}}  last seen {{age .LastSeen}} ago{{with .Host}}, host {{.}}{{end}}
+{{range .Items}}  {{default "active" .LiveState}}  {{trunc 8 .SessionID}}{{with .Agent}}{{if ne . "claude-code"}} [{{.}}]{{end}}{{end}}{{if .AgentID}}/{{trunc 8 .AgentID}}{{with .AgentType}} {{.}}{{end}}{{end}}  {{.Dir}}{{if and (not .AgentID) .StartedOn}} (started on {{.StartedOn}}){{end}}  last seen {{age .LastSeen}} ago{{with .Host}}, host {{.}}{{end}}
 {{if .Files}}{{$f := .Files}}{{if gt (len $f) 5}}{{$f = slice $f 0 5}}{{end}}    edited: {{join $f ", "}}{{if gt .Edited (len $f)}} (+{{sub .Edited (len $f)}}){{end}}
 {{end}}{{with .Overlap}}    also changed here: {{join . ", "}}
-{{end}}{{end}}{{else}}other agents: none active in the last {{.Within}} minutes
+{{end}}{{end}}{{else if .Note}}other agents: unavailable ({{.Note}})
+{{else}}other agents: none active in the last {{.Within}} minutes
 {{end}}{{else if .Sentinel}}peers: {{.Sentinel}}
 {{end}}{{end -}}
 ```
@@ -604,7 +605,8 @@ other agents in this repository (active in the last 30 minutes):
   30 minutes or its session is working; a subagent when it wrote or edited
   one. Reads, searches and listings never count. The lookup reads at most
   20 sessions and their newest 500 file events.
-- Each peer is its session id's first 8 characters, `/` and its agent
+- Each peer is its session id's first 8 characters, `[codex]` when
+  another agent than Claude Code recorded the session, `/` and its agent
   id's for a subagent (with its type), its directory, the branch its
   session started on (for a main thread), when it was last seen and its
   host when that is not this machine. `edited` lists 5 of its files,
@@ -636,7 +638,9 @@ other agents in this repository (active in the last 30 minutes):
   200, ending in `…`.
 - No peer prints `other agents: none active in the last 30 minutes`;
   outside a repository or without an `origin` remote there are none
-  either. Without a session store it prints `peers: store disabled`.
+  either. Without a session store it prints `peers: store disabled`; a
+  clued server that cannot list agent events prints `other agents:
+  unavailable (the server has no agent events)`, from `.Peers.Note`.
 - It is collected on every render, never cached or warmed. Its budget is 8
   seconds: over a clued server it is two or three store calls.
 - It assigns with `=`, so it cannot be copied into a repository's

@@ -38,10 +38,13 @@ How it fits together:
   mode read and write through the server, and additionally over HTTPS at
   `/mcp` for clients that want no local process at all.
 
-Every route but `GET /health` and the public event catalogue
-(`/api/v1/events/types`, `/api/v1/events/schemas/v1/…`) requires a bearer
-token, or on the two event streams an event ticket minted with one (see
-[Following events](#following-events)). Tokens are minted on the server,
+Every route but `GET /health`, the public event catalogue
+(`/api/v1/events/types`, `/api/v1/events/schemas/v1/…`), the two routes a
+machine logging in calls before it has a token (`POST /api/v1/device/code`,
+`POST /api/v1/device/token`; see [Device login](#device-login)) and the
+token exchange (`POST /api/v1/token/exchange`, which takes an environment
+key) requires a bearer token, or on the two event streams an event ticket
+minted with one (see [Following events](#following-events)). Tokens are minted on the server,
 bound to an account and a list of projects, and stored hashed.
 
 ## Running the server
@@ -171,7 +174,7 @@ The directory holds everything the stack needs and is the server's home:
 | File | What it is |
 |---|---|
 | `stack.json` | Which runtime runs the stack, the proxy, the port, the server URL and the `up`, `down` and `logs` commands |
-| `docker-compose.yml` | Runtime `compose`. Four services: `nginx` (publishes `--port`, 8443 by default, over HTTPS and forwards to the server), `clued-server` (plain HTTP inside the compose network, `CLUED_SERVER_BEHIND_PROXY=true`, runs as your uid so it can read the token file, the code store and the code graph on), `mongo` (`mongo:8` on the named volume `clued_mongo_data`, not published) and `falkordb` (the code graph, `falkordb/falkordb:v4.22.1` by default, `--falkordb-image` to change it: not published, no browser, its graphs on the named volume `clued_falkordb_data`; the server starts once it is healthy). The server image is the release of the plugin that ran `init` (`ghcr.io/robbiebyrd/clued-server:v<version>`, `:latest` from a bare binary; `--image` overrides it). Every value is literal, with no `${VAR:-default}` interpolation (Apple's compose plugin, among others, does not support it): change one by rerunning `init` with the matching flag |
+| `docker-compose.yml` | Runtime `compose`. Four services: `nginx` (`nginx:stable-alpine` by default, `--nginx-image` to change it; publishes `--port`, 8443 by default, over HTTPS and forwards to the server), `clued-server` (plain HTTP inside the compose network, `CLUED_SERVER_BEHIND_PROXY=true`, runs as your uid so it can read the token file, the code store and the code graph on), `mongo` (`mongo:8` by default, `--mongo-image` to change it, on the named volume `clued_mongo_data`, not published) and `falkordb` (the code graph, `falkordb/falkordb:v4.22.1` by default, `--falkordb-image` to change it: not published, no browser, its graphs on the named volume `clued_falkordb_data`; the server starts once it is healthy). The server image is the release of the plugin that ran `init` (`ghcr.io/robbiebyrd/clued-server:v<version>`, `:latest` from a bare binary; `--image` overrides it). Every value is literal, with no `${VAR:-default}` interpolation (Apple's compose plugin, among others, does not support it): change one by rerunning `init` with the matching flag |
 | `up.sh`, `down.sh` | Runtime `apple`. `up.sh` starts `container system` when needed, creates the `clued_mongo_data` and `clued_falkordb_data` volumes, starts `clued-mongo`, waits for it with `mongosh`, starts `clued-server` with the MongoDB address from `container inspect` (container names do not resolve inside Apple containers without a DNS domain set up with sudo) and, with nginx, renders `run/nginx/clued.conf` with the server's address and starts `clued-nginx` publishing `--port` on every interface. It is a no-op while the containers run (`up.sh --recreate` replaces them, which a rerun of `init` needs) and installs the launchd agent. The server container runs as root because bind-mounted files appear root-owned inside Apple containers. `down.sh` removes the containers and the agent; `down.sh --volumes` deletes the data too (both volumes) |
 | `launchd/com.robbiebyrd.clued-server.plist` | Runtime `apple`: the agent `up.sh` copies into `~/Library/LaunchAgents` so the stack starts at login (Apple Containers have no restart policy); it logs to `launchd/up.log` |
 | `run/` | Runtime `apple`: the storage and nginx configs rendered with the addresses of the current start |
@@ -357,7 +360,10 @@ approver's account, with the approver's projects unless `--project` narrows
 them, named after the new machine (`-2`, `-3`, … when the name is taken).
 `session login` then writes `serverUrl`, `serverToken` and `serverCaFile`
 into the new machine's config file and checks them with `whoami`. A request
-expires after 15 minutes. `session logout` revokes a machine's own token on
+expires after 15 minutes. Beside the code, the command prints the link the
+server returned; a self-hosted server's is `GET /api/v1/device?user_code=…`,
+a plain-text page that repeats the `server device approve` command, served
+without a token like the two device routes the new machine calls. `session logout` revokes a machine's own token on
 the server and takes the keys out of its config file; `session config-pull`
 (run by the session-start hook) applies the enricher settings of the
 server's session config to the machine. The routes behind this are in
@@ -478,8 +484,9 @@ server {
 }
 ```
 
-Request bodies are capped at 16 MiB on the server, headers at 1 MiB, and the
-header read at 10 s, independently of the proxy's own limits.
+Request bodies are capped at 16 MiB on the server (8 MiB on the plan and
+story API under `/api/v1`, whose bodies are documents), headers at 1 MiB,
+and the header read at 10 s, independently of the proxy's own limits.
 
 **Do not log query strings of the event paths.** A browser opens
 `GET /ws?ticket=…` and `GET /api/v1/events?ticket=…` with a short-lived
@@ -591,7 +598,7 @@ and how to remove it are in [github-app.md](github-app.md).
 With `--graph` the server turns the collected code into a code graph and
 serves the first routes that read code back: typed, token-capped queries
 under `/api/v1/projects/{project}/code/graph/` (`search`, `symbol`,
-`neighbors`, `outline`, `context`; PROTOCOL.md section 7.14), each answering
+`neighbors`, `outline`, `context`, `impact`; PROTOCOL.md section 7.14), each answering
 for the caller's own view (the base, a branch, or the caller's own session
 overlay; never another account's). The plugin's `clued` MCP server offers
 them to agents as `code_search`, `code_symbol`, `code_neighbors`,
@@ -798,7 +805,7 @@ own stores. `mind-palace stores` lists it and `mind-palace config` (and the
 
 ```
 $ mind-palace stores
-{"ok": true, "result": {"stores": ["file (file)", "clued-server (clued)"]}}
+{"ok": true, "result": {"plugins": ["…"], "stores": ["file (file)", "clued-server (clued)"]}}
 ```
 
 The file store stays primary: reads come from the files, every write goes
@@ -935,12 +942,17 @@ claude mcp add --transport http clued-remote https://clued.example.com/mcp \
 ```
 
 The endpoint serves every `plan_*` and `story_*` tool plus `sync` and
-`getConfig` for that project, and the session tools that need no local disk:
-`find_sessions`, `get_session_context`, `get_full_session`, `search_commands`
-and `read_transcript`, scoped to the token's account. `restore_session`
-(writes the local filesystem) and `prime_context` (probes the local
-repository) are not there; they stay on the plugin's stdio `clued` server,
-which in remote mode reads through the same server. The plan and story
+`getConfig` for that project, and every session tool that neither touches
+the local disk nor deletes: `find_sessions`, `get_session_context`,
+`get_full_session`, `search_commands`, `search_transcripts`,
+`read_transcript`, `get_lines`, `get_activities`, `get_digest`,
+`file_history`, `find_errors`, `get_limits`, `usage`, `search_memory` and
+`remember` (and `search_semantic` when the server has an embedder), scoped
+to the token's account. `restore_session` and `export_session` (write the
+local filesystem), `prime_context`, `render_context` and
+`list_context_templates` (read the local repository) and `forget_session`
+and `forget_memory` (delete) are not there; they stay on the plugin's stdio
+`clued` server, which in remote mode reads through the same server. The plan and story
 resources (`plan://<id>`, `story://<id>`) and the `watch` tool work over the
 endpoint as well, so a client gets change notifications for its project.
 

@@ -12,7 +12,7 @@ claude-remember and writes nothing into it.
 
 | Record | Id | When |
 |---|---|---|
-| Session note (`session-summary`) | `session-summary/<session_id>` | When a session ends (SessionEnd), or on the next run once a session has been idle for 30 minutes. It carries the session's id, so it expires with the session. |
+| Session note (`session-summary`) | `session-summary/<session_id>` | When a session ends (SessionEnd), or on the next run once a session of the last seven days has been idle for 30 minutes. It carries the session's id, so it expires with the session. |
 | Checkpoint (`memory-checkpoint`) | `memory-checkpoint/<session_id>` | Before Claude Code compacts a running session (PreCompact); the session's note replaces it. |
 | Day (`memory-day`) | `memory-day/<project>/<YYYY-MM-DD>` | Once a UTC day is over: one record from that day's session notes, notes and handoffs. Never for today. |
 | Recent (`memory-recent`) | `memory-recent/<project>` | Rebuilt from the day records of the last seven finished days. |
@@ -64,7 +64,7 @@ prints the bundle.
 
 | Engine | What writes the notes | Cost |
 |---|---|---|
-| `extract` (default) | A deterministic note from what the session did: its first request, the commit subjects, the ten files edited most, the errors no later run fixed, the head of its last reply; roll-ups keep the first lines of each source. No model runs; nothing leaves the machine. | Free |
+| `extract` (default) | A deterministic note from what the session did: its first request, the commit subjects, the ten files edited most, the errors no later run fixed, the head of its last reply; roll-ups keep the first eight lines of each source. No model runs; nothing leaves the machine. | Free |
 | `claude` | Your own `claude -p --no-session-persistence`, model `memory.model` (`haiku`), at most `memory.maxRunsPerDay` (20) calls a UTC day; past the cap, or when a call fails, the rest of the work falls back to `extract`. | Your Claude Code subscription |
 | `hosted` | Clued Cloud (Pro): the plan's monthly AI allowance, then your own Anthropic key, then `extract`. On a plain clued server or in local mode it falls back to `extract`. | The Pro allowance |
 | `off` | Nothing runs; the records you have stay searchable. | — |
@@ -97,7 +97,7 @@ The prompts are clued's own; put a `summary.md`, `day.md`, `recent.md` or
 ## Reading, editing and forgetting
 
 - `search_memory` (MCP) and `mind-palace session search-memory` search every
-  record, native and legacy, newest first; `project` keeps one project's
+  record, native, legacy and digests, newest first; `project` keeps one project's
   native records and `include_private` adds private notes.
 - `remember` (MCP), `/clued-remember` and `session memory remember` write
   notes, handoffs and the pinned note.
@@ -117,9 +117,10 @@ The prompts are clued's own; put a `summary.md`, `day.md`, `recent.md` or
 There is no separate memory store and no git remote. In server mode or with
 Clued Cloud, memory records are stored on the server with your sessions,
 under your account, so every linked machine and cloud container shares one
-memory. With a local MongoDB, `mind-palace session memory export [--all]
-[--out file]` writes the records as JSONL (private notes never) and
-`session memory import <file>` restores them, each once.
+memory. In either mode, `mind-palace session memory export [--all]
+[--out file]` writes the records as JSONL (private notes never; `--out`
+creates the file with mode 0600 and never replaces one) and
+`session memory import <file|->` restores them, each once.
 
 ## Migration from claude-remember
 
