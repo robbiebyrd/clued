@@ -5,14 +5,18 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/events"
+	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
+	"github.com/robbiebyrd/clued/mind-palace/session/remotesession"
 )
 
 type eventRecorder struct {
@@ -116,6 +120,71 @@ func TestCapturingStoresTheRecord(t *testing.T) {
 		if rec["native"] != "user" || rec["cwd"] != "/work/[REDACTED:github-token]" || len(rec.Docs("events")) != 1 {
 			t.Errorf("%s: agent_line = %v, want the record of the masked line", collection, rec)
 		}
+	}
+}
+
+// The server applies its own excludePaths to the lines of another agent, by
+// the folder sent with them: over the routes, for each way a client writes a
+// line, without a hook event or a session record, and again after a restart.
+func TestServerRunExcludesAFolderSentWithALine(t *testing.T) {
+	clearServerEnv(t)
+	tokens, raw, _ := tokenFile(t, "laptop", "alpha")
+	cfg := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(cfg, []byte(`{"excludePaths": ["/work/secret-*"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	message := map[string]any{"type": "response_item", "payload": map[string]any{"type": "message", "role": "assistant"}}
+	turn := map[string]any{"type": "turn_context", "payload": map[string]any{"cwd": "/work/secret-repo", "model": "gpt-a"}}
+	for name, write := range map[string]func(session.Store, session.SubagentLine) error{
+		"UpsertTranscriptLines": func(st session.Store, l session.SubagentLine) error {
+			return st.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: l.SessionID, Seq: l.Seq, Line: l.Line, Agent: l.Agent, Cwd: l.Cwd}})
+		},
+		"UpsertSubagentLine": func(st session.Store, l session.SubagentLine) error { return st.UpsertSubagentLine(ctx, l) },
+		"UpsertSubagentLines": func(st session.Store, l session.SubagentLine) error {
+			return st.UpsertSubagentLines(ctx, []session.SubagentLine{l})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kept := memsession.New()
+			newMemorySessionStore = func() session.Store { return kept }
+			defer func() { newMemorySessionStore = func() session.Store { return memsession.New() } }()
+			for run := range 2 {
+				r := startServer(t, serverRunOptions{Addr: "127.0.0.1:0", Tokens: tokens, SessionConfig: cfg}, nil)
+				client, err := remote.New(session.Config{ServerURL: "http://" + r.addr, ServerToken: raw})
+				if err != nil {
+					t.Fatal(err)
+				}
+				st := remotesession.New(client)
+				for seq, l := range []session.SubagentLine{
+					{SessionID: "sent", Cwd: "/work/secret-repo/sub", Line: message},
+					{SessionID: "sent", Cwd: "/work/open", Line: message},
+					{SessionID: "named", Cwd: "/work/open", Line: turn},
+					{SessionID: "open", Cwd: "/work/open", Line: message},
+				} {
+					l.SubagentID, l.Seq, l.Agent = "a", 10*run+seq, session.AgentCodex
+					if err := write(st, l); err != nil {
+						t.Fatalf("run %d, line %d: %v", run, seq, err)
+					}
+				}
+				if err := r.wait(t); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stored := map[any]int{}
+			for _, collection := range []string{"transcript_lines", "subagent_lines"} {
+				docs, err := kept.Unenriched(ctx, collection, "none", 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, d := range docs {
+					stored[d["session_id"]]++
+				}
+			}
+			if len(stored) != 1 || stored["open"] != 2 {
+				t.Errorf("lines stored by session = %v, want the 2 of the open folder alone", stored)
+			}
+		})
 	}
 }
 

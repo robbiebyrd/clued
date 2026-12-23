@@ -26,7 +26,7 @@ const onMongoDB = "runs with MIND_PALACE_TEST_MONGODB_URI set"
 var readerTable = []covered{
 	{1, "modeltrack Lines", []string{"session/model-changes.txt", "session/record.txt"}, "called by backfill"},
 	{2, "sidecar Meta, Tracker", []string{"sidecar/meta.txt", "session/record.txt"}, "Meta by line, what Tracker wrote in the session record"},
-	{3, "redact lineCwd", []string{"redact/excluded-folders.txt"}, "through the redacting store"},
+	{3, "redact excludesLine", []string{"redact/excluded-folders.txt"}, "through the redacting store"},
 	{4, "redact Redactor.Value", []string{"redact/value.txt", "export/jsonl.txt"}, ""},
 	{5, "sessionevents transcript excerpts", []string{"sessionevents/excerpts.txt"}, ""},
 	{6, "daemon transcriptCwd", []string{"daemon/warm-folder.txt"}, "through a running daemon's Warm; skipped where the daemon has no socket (Windows)"},

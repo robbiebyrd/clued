@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline"
 )
 
 // Paths are the excludePaths globs (filepath.Match syntax, a leading ~
@@ -71,8 +72,9 @@ func (p Paths) Match(path string) (pattern string, ok bool) {
 // whose sessions under an excluded path are never written: their session
 // record, hook events, transcript and subagent lines and blobs are dropped.
 // A session is known to be excluded from the cwd or project path of its
-// session record, its hook events or its transcript lines; a batch of lines
-// with one excluded line is dropped whole for that session. Reads pass
+// session record, its hook events or its transcript lines (the folder a line
+// names and the one sent with it); a batch of lines with one excluded line is
+// dropped whole for that session. Reads pass
 // through. With MetadataOnly, content is never written either: transcript
 // and subagent lines and blobs are dropped (with a nil error, so a caller
 // moves on rather than retrying) and hook events are stored as
@@ -144,12 +146,15 @@ func (s *Store) excludes(sessionID string, paths ...string) bool {
 	return s.isExcluded(sessionID)
 }
 
-func lineCwd(line any) string {
-	if m, ok := line.(map[string]any); ok {
-		cwd, _ := m["cwd"].(string)
-		return cwd
+// excludesLine is excludes for a transcript line: by the folder sent with it
+// and the one the line itself names. A line of another agent than Claude Code
+// need not name one, so the folder sent with it is what a store that has seen
+// nothing else of the session, such as a server just started, goes by.
+func (s *Store) excludesLine(sessionID, agent, cwd string, seq int, line any) bool {
+	if len(s.Exclude) == 0 || s.isExcluded(sessionID) {
+		return s.isExcluded(sessionID)
 	}
-	return ""
+	return s.excludes(sessionID, cwd, agentline.Decode(agent, seq, line).Cwd)
 }
 
 func (s *Store) UpsertSession(ctx context.Context, in session.Session) error {
@@ -218,7 +223,7 @@ func (s *Store) InsertHookEvent(ctx context.Context, ev session.Doc) error {
 
 func (s *Store) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
 	for _, l := range lines {
-		s.excludes(l.SessionID, lineCwd(l.Line))
+		s.excludesLine(l.SessionID, l.Agent, l.Cwd, l.Seq, l.Line)
 	}
 	if s.MetadataOnly {
 		return nil
@@ -241,7 +246,7 @@ func (s *Store) UpsertTranscriptLines(ctx context.Context, lines []session.Trans
 }
 
 func (s *Store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) error {
-	if s.excludes(l.SessionID, lineCwd(l.Line)) || s.MetadataOnly {
+	if s.excludesLine(l.SessionID, l.Agent, l.Cwd, l.Seq, l.Line) || s.MetadataOnly {
 		return nil
 	}
 	if s.R != nil {
@@ -251,12 +256,18 @@ func (s *Store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) 
 	return s.Store.UpsertSubagentLine(ctx, l)
 }
 
-// UpsertSubagentLines applies UpsertSubagentLine's rules to each line and
-// passes the lines kept on in one call.
+// UpsertSubagentLines applies UpsertTranscriptLines' rules and passes the
+// lines kept on in one call.
 func (s *Store) UpsertSubagentLines(ctx context.Context, lines []session.SubagentLine) error {
+	for _, l := range lines {
+		s.excludesLine(l.SessionID, l.Agent, l.Cwd, l.Seq, l.Line)
+	}
+	if s.MetadataOnly {
+		return nil
+	}
 	kept := make([]session.SubagentLine, 0, len(lines))
 	for _, l := range lines {
-		if s.excludes(l.SessionID, lineCwd(l.Line)) || s.MetadataOnly {
+		if s.isExcluded(l.SessionID) {
 			continue
 		}
 		if s.R != nil {

@@ -242,3 +242,93 @@ func TestSubagentBatchIsRedactedAndExcludedPerLine(t *testing.T) {
 		t.Errorf("a later line of an excluded session was stored: %v", hidden)
 	}
 }
+
+// lineWriters are the three ways to write a line.
+var lineWriters = map[string]func(session.Store, session.SubagentLine) error{
+	"UpsertTranscriptLines": func(s session.Store, l session.SubagentLine) error {
+		return s.UpsertTranscriptLines(context.Background(), []session.TranscriptLine{{SessionID: l.SessionID, Seq: l.Seq, Line: l.Line, AccountID: l.AccountID, Agent: l.Agent, Cwd: l.Cwd}})
+	},
+	"UpsertSubagentLine": func(s session.Store, l session.SubagentLine) error {
+		return s.UpsertSubagentLine(context.Background(), l)
+	},
+	"UpsertSubagentLines": func(s session.Store, l session.SubagentLine) error {
+		return s.UpsertSubagentLines(context.Background(), []session.SubagentLine{l})
+	},
+}
+
+func codexLine(seq int, cwd, typ string, payload map[string]any) session.SubagentLine {
+	return session.SubagentLine{SessionID: "s1", SubagentID: "a", Seq: seq, AccountID: account, Agent: session.AgentCodex, Cwd: cwd,
+		Line: map[string]any{"type": typ, "payload": payload}}
+}
+
+// countLines is how many lines of both kinds the store has.
+func countLines(t *testing.T, st session.Store) int {
+	t.Helper()
+	n := 0
+	for _, collection := range []string{"transcript_lines", "subagent_lines"} {
+		found, err := st.Unenriched(context.Background(), collection, "none", 0)
+		must(t, err)
+		n += len(found)
+	}
+	return n
+}
+
+// No hook event names the folder of these sessions, and a store that starts
+// anew remembers nothing: each line has to be enough.
+func TestExcludedFolderOfACodexLine(t *testing.T) {
+	cfg := session.Config{ExcludePaths: []string{"/work/secret-*"}}
+	message := map[string]any{"type": "message", "role": "assistant"}
+	const secret, open = "/work/secret-repo/sub", "/work/open"
+	for name, write := range lineWriters {
+		t.Run(name, func(t *testing.T) {
+			inner := memsession.New()
+			for instance := range 2 {
+				store, err := redact.FromConfig(inner, cfg)
+				must(t, err)
+				must(t, write(store, codexLine(2*instance, secret, "response_item", message)))
+				must(t, write(store, codexLine(2*instance+1, open, "response_item", message)))
+			}
+			if n := countLines(t, inner); n != 0 {
+				t.Errorf("%d lines stored by the folder sent with the line, want 0", n)
+			}
+
+			// The folder the line itself names counts too, whatever was sent.
+			for seq, l := range []session.SubagentLine{
+				codexLine(0, open, "session_meta", map[string]any{"id": "s1", "session_id": "s1", "cwd": secret}),
+				codexLine(1, open, "turn_context", map[string]any{"cwd": secret, "model": "gpt-a"}),
+			} {
+				store, err := redact.FromConfig(inner, cfg)
+				must(t, err)
+				must(t, write(store, l))
+				if n := countLines(t, inner); n != 0 {
+					t.Errorf("line %d: %d lines stored by the folder the line names, want 0", seq, n)
+				}
+			}
+
+			store, err := redact.FromConfig(inner, cfg)
+			must(t, err)
+			must(t, write(store, codexLine(0, open, "response_item", message)))
+			if n := countLines(t, inner); n != 1 {
+				t.Errorf("%d lines stored of an open folder, want 1", n)
+			}
+		})
+	}
+}
+
+// One excluded line drops the whole batch of its session, also the lines
+// before it.
+func TestABatchWithOneExcludedLineIsDroppedWhole(t *testing.T) {
+	inner := memsession.New()
+	store, err := redact.FromConfig(inner, session.Config{ExcludePaths: []string{"/work/secret-*"}})
+	must(t, err)
+	ctx := context.Background()
+	first, second := codexLine(0, "/work/open", "compacted", nil), codexLine(1, "/work/secret-repo", "compacted", nil)
+	other := codexLine(0, "/work/open", "compacted", nil)
+	other.SessionID = "s2"
+	must(t, store.UpsertSubagentLines(ctx, []session.SubagentLine{first, other, second}))
+	ids, err := inner.SubagentIDs(ctx, account, "s1")
+	must(t, err)
+	if n := countLines(t, inner); n != 1 || len(ids) != 0 {
+		t.Errorf("%d lines stored, subagents of the excluded session %v; want the other session's line alone", n, ids)
+	}
+}
