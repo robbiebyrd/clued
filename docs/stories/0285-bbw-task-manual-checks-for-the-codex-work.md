@@ -6,7 +6,7 @@ type: task
 status: pending
 priority: "3"
 created: "2026-12-23T06:27:54.757Z"
-updated: "2026-12-23T07:27:25.555Z"
+updated: "2026-12-23T14:47:00.434Z"
 tags:
   - codex
   - manual
@@ -75,5 +75,8 @@ Last, on a machine with clued's status line, a settings.json hook mirror and the
 - [ ] [MANUAL] (0283-hqm) After `/clued-uninstall` on a machine with clued's status line and a settings mirror, settings.json holds neither and the user's own entries are unchanged
 - [ ] [MANUAL] (0282-j9o) Running `/clued-setup` in a repository with an `AGENTS.md` asks before adding the pointer and adds it between the markers only on yes
 - [ ] [MANUAL] (0282-j9o) Running `/clued-uninstall` removes the marked block and nothing else from that file
+- [ ] [MANUAL] A Codex session restored from masked text: `codex resume` opens it, or says clearly why not
+- [ ] [MANUAL] After the Clued Cloud deployment of 0299-fop, one real Codex session shows on its page and is complete in the account export
+- [ ] [MANUAL] Every machine that shares a MongoDB is upgraded before `codexCapture` is turned on (upgrade order: plan 0033-tlp, section 8.2)
 
 ## Work Log

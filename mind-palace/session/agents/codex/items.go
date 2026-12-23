@@ -40,13 +40,19 @@ func (d *decoder) turnItem(item session.Doc, at times) {
 		}
 	case "Reasoning":
 		d.reasoning(false, value.List(item["raw_content"])...)
-	case "DynamicToolCall", "ImageView":
-		// The model's own call has lines of its own.
+	case "DynamicToolCall":
+		// The model's own call has lines of its own, which say all of it.
 		if strings.HasPrefix(id, nestedID) {
-			d.nestedCall(id, typ, item, at)
+			d.dynamicCall(id, item, at)
 		}
+	case "ImageView":
+		d.imageView(id, item, at)
 	case "Extension":
 		d.extension(id, value.Str(item, "kind"), item, at)
+	case "WebSearch":
+		// A copy of what the provider ran or, in a rollout migrated from the
+		// legacy mode, a script's own search, which its id tells apart.
+		d.extension(id, extensionSearch, item, at)
 	default:
 		if !slices.Contains(quietTurnItems, typ) {
 			d.note("the type of the item is unknown")
@@ -253,47 +259,56 @@ func (d *decoder) collabCall(id string, item session.Doc, at times) {
 	d.done(a, strings.HasPrefix(id, nestedID), at, record.ActionFacts{ResultKind: record.ResultTask})
 }
 
-// nestedCall reads the item of a tool that has no other record when a
-// script called it.
-func (d *decoder) nestedCall(id, typ string, item session.Doc, at times) {
-	a, kind := record.Action{ActionID: id, Output: []record.Part{}}, record.ResultText
-	switch typ {
-	case "DynamicToolCall":
-		if a.Name = value.Str(item, "tool"); a.Name == "" {
-			d.note("a call has no name")
-			return
-		}
-		a.Arguments, a.Output = arguments(item["arguments"]), d.parts(item["content_items"])
-		a.Output = append(a.Output, d.parts(textOf(item["error"]))...)
-		a.Errored, _ = failed(item)
-		if item["success"] == false {
-			a.Errored = true
-		}
-	case "ImageView":
-		path := d.folder(value.Str(item, "path"))
-		a.Name, a.Arguments, kind = "view_image", textArguments("path", path), record.ResultRead
-		a.Canonical = &record.Canonical{Type: record.KindFileRead, FileRead: &record.FileRead{Path: path}}
+// dynamicCall reads the item of a client's tool that a script called: no
+// other line speaks of it.
+func (d *decoder) dynamicCall(id string, item session.Doc, at times) {
+	a := record.Action{ActionID: id, Name: value.Str(item, "tool"), Arguments: arguments(item["arguments"])}
+	if a.Name == "" {
+		d.note("a call has no name")
+		return
 	}
-	d.done(a, true, at, record.ActionFacts{ResultKind: kind})
+	a.Output = append(d.parts(item["content_items"]), d.parts(textOf(item["error"]))...)
+	a.Errored, _ = failed(item)
+	if item["success"] == false {
+		a.Errored = true
+	}
+	d.done(a, true, at, record.ActionFacts{ResultKind: record.ResultText})
+}
+
+// imageView reads the item of view_image, which has the full path. To the
+// model's own call it adds that path, and nothing when it has none.
+func (d *decoder) imageView(id string, item session.Doc, at times) {
+	path, nested := d.folder(value.Str(item, "path")), strings.HasPrefix(id, nestedID)
+	if path == "" && !nested {
+		return
+	}
+	d.done(record.Action{ActionID: id, Name: toolView, Arguments: textArguments("path", path), Output: []record.Part{}, Canonical: readFile(path)},
+		nested, at, record.ActionFacts{ResultKind: record.ResultRead})
 }
 
 // The kinds of an Extension item (ext/items/src/lib.rs), by which the web
-// search, the picture and the pause of a script are told apart. The item
-// types WebSearch and ImageGeneration are copies of what the provider ran.
+// search, the picture and the pause of a script are told apart. An item of
+// type ImageGeneration is always a copy of what the provider ran.
 const (
 	extensionSearch = "web.search"
 	extensionImage  = "image_gen.generation"
 	extensionSleep  = "clock.sleep"
 )
 
-// extension reads an Extension item or, in the legacy mode, the event of the
-// same call. The model's own call has lines of its own.
+// extension reads an Extension item, the event of the same call in the
+// legacy mode, or the WebSearch item that Codex's migration makes of that
+// event. The model's own call has lines of its own.
 func (d *decoder) extension(id, kind string, item session.Doc, at times) {
 	a := record.Action{ActionID: id, Output: []record.Part{}}
 	switch kind {
 	case extensionSearch:
+		results := value.List(item["results"])
 		a.Name, a.Arguments = "web_search", value.Object(item["action"])
-		a.Canonical = webAction(a.Arguments)
+		a.Canonical, a.Output = webAction(a.Arguments), d.parts(hitsText(results))
+		if c := a.Canonical; c != nil && c.WebFetch != nil && c.WebFetch.URL == "" && len(results) > 0 {
+			// A page named by an earlier search: only its result has the address.
+			c.WebFetch.URL = value.Str(value.Object(results[0]), "url")
+		}
 	case extensionImage:
 		a.Name, a.Canonical, a.Output = "image_generation", imageGeneration(item), images(item)
 		a.Errored, _ = failed(item)
@@ -309,6 +324,28 @@ func (d *decoder) extension(id, kind string, item session.Doc, at times) {
 	if strings.HasPrefix(id, nestedID) {
 		d.done(a, true, at, record.ActionFacts{ResultKind: record.ResultText})
 	}
+}
+
+// hitsText is what a web search found, or the page a script opened, in
+// Codex's order: a paragraph to a hit, "title (address)" as Codex itself
+// writes it and below it the snippet as one line. What a hit lacks is left
+// out, and so is a hit with none of the three.
+func hitsText(results []any) string {
+	var hits []string
+	for _, r := range results {
+		hit := value.Object(r)
+		text := func(key string) string { return strings.Join(strings.Fields(value.Str(hit, key)), " ") }
+		head, address := text("title"), text("url")
+		if head == "" {
+			head = address
+		} else if address != "" {
+			head += " (" + address + ")"
+		}
+		if all := strings.TrimSpace(head + "\n" + text("snippet")); all != "" {
+			hits = append(hits, all)
+		}
+	}
+	return strings.Join(hits, "\n\n")
 }
 
 // textArguments are the arguments with a value, by name, nil without any.
