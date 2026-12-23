@@ -54,27 +54,43 @@ type privacyRedactMemoryResult struct {
 	RedactedText string `json:"redacted_text" bson:"redacted_text"`
 }
 
+// wordStart matches where a word starts, also right after an escape such as
+// \n in JSON, a program or a shell command, whose last letter would hide the
+// start from \b. The escape is its group.
+const wordStart = `(\\(?:[abefnrtv]|[0-7]{1,3}|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4})|\b)`
+
+type redactionPattern struct {
+	label, has string
+	re         *regexp.Regexp // its group 1 is not part of what is masked
+}
+
+func (p redactionPattern) mask(text string) string {
+	if !strings.Contains(text, p.has) {
+		return text
+	}
+	return p.re.ReplaceAllString(text, "${1}[REDACTED:"+p.label+"]")
+}
+
 // The patterns are applied in order. RE2's \b is ASCII-only like JavaScript's
 // non-Unicode \b. The email TLD spells out [A-Za-z] instead of using the i
 // flag: RE2 folds U+212A (Kelvin sign) and U+017F to K and S under (?i),
-// JavaScript's i flag does not.
-var redactionPatterns = []struct {
-	label string
-	re    *regexp.Regexp
-}{
+// JavaScript's i flag does not. Every match holds the text of has, which is
+// much faster to look for than the pattern. A credential also starts after an
+// escape (wordStart), which stays in front of the mask.
+var redactionPatterns = []redactionPattern{
 	// Hyphens and underscores are part of real keys (sk-ant-api03-…, sk-proj-…).
-	{"api-key", regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}`)},
-	{"email", regexp.MustCompile(`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`)},
-	{"aws-key", regexp.MustCompile(`\b(AKIA[0-9A-Z]{16})\b`)},
-	{"jwt", regexp.MustCompile(`\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b`)},
+	{"api-key", "sk-", regexp.MustCompile(wordStart + `sk-[A-Za-z0-9_-]{20,}`)},
+	{"email", "@", regexp.MustCompile(`()\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`)},
+	{"aws-key", "AKIA", regexp.MustCompile(wordStart + `AKIA[0-9A-Z]{16}\b`)},
+	{"jwt", "eyJ", regexp.MustCompile(wordStart + `eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b`)},
 }
 
 func enrichPrivacyRedact(_ context.Context, doc session.Doc, _ session.Lookup) (any, error) {
-	raw, err := lineText(doc["line"])
+	masked, err := lineText(doc["line"], func(text string) string { return maskText(text, redact) })
 	if err != nil {
 		return nil, err
 	}
-	return privacyRedactResult{RedactedLine: redact(raw)}, nil
+	return privacyRedactResult{RedactedLine: masked}, nil
 }
 
 func enrichPrivacyRedactMemory(_ context.Context, doc session.Doc, _ session.Lookup) (any, error) {
@@ -85,17 +101,18 @@ func enrichPrivacyRedactMemory(_ context.Context, doc session.Doc, _ session.Loo
 // redact applies the redaction patterns in order.
 func redact(text string) string {
 	for _, p := range redactionPatterns {
-		text = p.re.ReplaceAllLiteralString(text, "[REDACTED:"+p.label+"]")
+		text = p.mask(text)
 	}
 	return text
 }
 
 // lineText is the line itself when it is a string, else its compact JSON
 // encoding as JSON.stringify writes it: no HTML escaping, no trailing
-// newline, U+2028 and U+2029 left unescaped.
-func lineText(line any) (string, error) {
+// newline, U+2028 and U+2029 left unescaped. mask is applied to it while it
+// is still JSON as encoding/json writes it.
+func lineText(line any, mask func(string) string) (string, error) {
 	if s, ok := line.(string); ok {
-		return s, nil
+		return mask(s), nil
 	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -103,6 +120,6 @@ func lineText(line any) (string, error) {
 	if err := enc.Encode(line); err != nil {
 		return "", err
 	}
-	text := strings.TrimSuffix(buf.String(), "\n")
+	text := mask(strings.TrimSuffix(buf.String(), "\n"))
 	return strings.NewReplacer(` `, " ", ` `, " ").Replace(text), nil
 }

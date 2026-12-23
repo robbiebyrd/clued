@@ -112,13 +112,17 @@ func TestEmbeddingInputRedacted(t *testing.T) {
 	secret := "sk-ant-api03-" + strings.Repeat("x", 40)
 	seedLines(t, st, "acct", "s1",
 		line("user", map[string]any{"role": "user", "content": "use the key " + secret + " for the deploy"}),
-		line("user", map[string]any{"role": "user", "content": strings.Repeat("é", 6000)}))
+		line("user", map[string]any{"role": "user", "content": strings.Repeat("é", 6000)}),
+		line("user", map[string]any{"role": "user", "content": `{"log":"the environment\n` + secret + `\nEND"}`}))
 	if err := enrich.Pass(context.Background(), st, []session.Enricher{Embedding(fake, nil)}, quiet()); err != nil {
 		t.Fatal(err)
 	}
 	sent := fake.sent()
-	if len(sent) != 2 {
+	if len(sent) != 3 {
 		t.Fatalf("sent %d texts", len(sent))
+	}
+	if want := `{"log":"the environment\n[REDACTED:api-key]\nEND"}`; sent[2] != want {
+		t.Errorf("a JSON prompt: sent %q, want %q", sent[2], want)
 	}
 	if strings.Contains(sent[0], "sk-ant-") || !strings.Contains(sent[0], "[REDACTED:api-key]") {
 		t.Errorf("secret reached the embedder: %q", sent[0])

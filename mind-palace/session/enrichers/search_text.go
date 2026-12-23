@@ -2,6 +2,7 @@ package enrichers
 
 import (
 	"context"
+	"regexp"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline"
@@ -23,7 +24,7 @@ var SearchText = session.Enricher{
 	Enabled:    true,
 	Matches:    func(session.Doc) bool { return true },
 	Enrich: func(_ context.Context, doc session.Doc, _ session.Lookup) (any, error) {
-		text := redactSecrets(agentline.LineTextCut(agentline.OfDoc(doc), pastSecret))
+		text := searchText(agentline.OfDoc(doc))
 		if len(text) > searchTextLimit {
 			text = text[:searchTextLimit]
 			for len(text) > 0 && text[len(text)-1]&0xC0 == 0x80 {
@@ -38,6 +39,40 @@ var SearchText = session.Enricher{
 }
 
 func init() { session.Register(SearchText) }
+
+// searchText is the readable text of the line with its credentials masked:
+// in the arguments of a call before they are cut, and in the whole text.
+func searchText(r agentline.Record) string {
+	var masked string // the last arguments that held a credential
+	arguments := func(encoded string) string {
+		text := maskStrings(encoded, true, func(s string) string { return maskText(s, redactSecrets) })
+		if text != encoded {
+			masked = text
+		}
+		return text
+	}
+	end := func(text string, at int) int {
+		if text == masked {
+			at = pastMask(text, at)
+		}
+		return pastSecret(text, at)
+	}
+	return redactSecrets(agentline.LineTextCut(r, end, arguments))
+}
+
+// secretMask is what redactSecrets writes for a credential.
+var secretMask = regexp.MustCompile(`\[REDACTED:[a-z-]+\]`)
+
+// pastMask is where to cut text instead of at at: behind a mask that starts
+// before at and ends after it.
+func pastMask(text string, at int) int {
+	for _, loc := range secretMask.FindAllStringIndex(text, -1) {
+		if loc[0] < at && at < loc[1] {
+			return loc[1]
+		}
+	}
+	return at
+}
 
 // pastSecret is where to cut text instead of at at: behind a credential that
 // starts before at and ends after it. Its first half alone would not be
@@ -72,10 +107,9 @@ func isSecretByte(b byte) bool {
 // the e-mail one).
 func redactSecrets(text string) string {
 	for _, p := range redactionPatterns {
-		if p.label == "email" {
-			continue
+		if p.label != "email" {
+			text = p.mask(text)
 		}
-		text = p.re.ReplaceAllLiteralString(text, "[REDACTED:"+p.label+"]")
 	}
 	return text
 }

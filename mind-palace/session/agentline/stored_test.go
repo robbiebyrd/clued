@@ -81,6 +81,30 @@ func TestLineTextOfCodex(t *testing.T) {
 	}
 }
 
+// TestLineTextCutShowsTheArgumentsGiven: a caller can change the encoded
+// arguments of a call, before they are cut.
+func TestLineTextCutShowsTheArgumentsGiven(t *testing.T) {
+	call := record.Action{ActionID: "a", Name: "T", Arguments: map[string]any{"b": 1, "a": "<"}}
+	alone := call
+	alone.Output = []record.Part{record.TextPart("done")}
+	r := Record{Events: []record.Event{
+		{Step: &record.Step{Content: []record.Part{{Type: record.PartAction, ActionID: "a"}}, Actions: []record.Action{call}}},
+		{Action: &alone},
+	}}
+	var given []string
+	got := LineTextCut(r, func(_ string, at int) int { return at + 1 }, func(encoded string) string {
+		given = append(given, encoded)
+		return strings.Repeat("x", 600)
+	})
+	shown := "T " + strings.Repeat("x", 501) + "…"
+	if want := shown + "\n" + shown + "\ndone"; got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+	if want := `{"a":"\u003c","b":1}`; len(given) != 2 || given[0] != want || given[1] != want {
+		t.Errorf("the arguments given are %q", given)
+	}
+}
+
 // TestLineTextOfInjectedParts: of what the harness added only the start of
 // each part is searched, counted in characters.
 func TestLineTextOfInjectedParts(t *testing.T) {

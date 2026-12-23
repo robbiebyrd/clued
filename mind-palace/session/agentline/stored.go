@@ -29,12 +29,14 @@ const inputBytes = 500
 // trimmed, in their order, one per line, without thoughts. A call reads
 // "<name> <arguments as JSON>".
 func LineText(r Record) string {
-	return LineTextCut(r, func(_ string, at int) int { return at })
+	return LineTextCut(r, func(_ string, at int) int { return at }, func(encoded string) string { return encoded })
 }
 
 // LineTextCut is LineText for a caller that must not split some words of it:
-// a text LineText cuts at byte at is cut at end(text, at) instead.
-func LineTextCut(r Record, end func(text string, at int) int) string {
+// a text LineText cuts at byte at is cut at end(text, at) instead. The
+// arguments of a call, encoded as JSON, are replaced by arguments(encoded)
+// before the cut, because an escape such as \n hides where a word starts.
+func LineTextCut(r Record, end func(text string, at int) int, arguments func(encoded string) string) string {
 	var texts []string
 	add := func(text string) {
 		if text = strings.TrimSpace(text); text != "" {
@@ -44,10 +46,10 @@ func LineTextCut(r Record, end func(text string, at int) int) string {
 	for _, e := range r.Events {
 		switch {
 		case e.Step != nil:
-			addStep(add, e.Step, end)
+			addStep(add, e.Step, end, arguments)
 		case e.Action != nil:
 			if e.Action.Name != "" { // else it is a result, or adds to a call
-				add(callText(e.Action, end))
+				add(callText(e.Action, end, arguments))
 			}
 			add(e.Action.OutputText())
 		case e.Extension != nil:
@@ -57,14 +59,14 @@ func LineTextCut(r Record, end func(text string, at int) int) string {
 	return strings.Join(texts, "\n")
 }
 
-func addStep(add func(string), s *record.Step, end func(string, int) int) {
+func addStep(add func(string), s *record.Step, end func(string, int) int, arguments func(string) string) {
 	in := s.Extensions.Facts().Injected
 	cutParts := in != nil && len(in.Kinds) > 0 && !slices.Contains(in.Kinds, record.InjectedAgentMessage)
 	calls := s.Actions // one for each action part, in the same order
 	for _, p := range s.Content {
 		switch {
 		case p.Type == record.PartAction && len(calls) > 0:
-			add(callText(&calls[0], end))
+			add(callText(&calls[0], end, arguments))
 			calls = calls[1:]
 		case p.Text != nil && cutParts:
 			text := strings.TrimSpace(*p.Text)
@@ -81,9 +83,9 @@ func addStep(add func(string), s *record.Step, end func(string, int) int) {
 	}
 }
 
-func callText(a *record.Action, end func(string, int) int) string {
+func callText(a *record.Action, end func(string, int) int, arguments func(string) string) string {
 	input, _ := json.Marshal(a.Arguments)
-	text := string(input)
+	text := arguments(string(input))
 	if len(text) > inputBytes {
 		at := inputBytes
 		for at > 0 && !utf8.RuneStart(text[at]) {
