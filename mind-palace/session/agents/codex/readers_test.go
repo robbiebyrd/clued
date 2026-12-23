@@ -186,6 +186,25 @@ func TestMarkersOfOlderVersions(t *testing.T) {
 	}
 }
 
+// TestPartsOfAPerson: the notes in the place of a picture or sound are the
+// person's, and a kind that occurs twice is named once.
+func TestPartsOfAPerson(t *testing.T) {
+	message := func(kinds ...any) record.Step {
+		m := user(slices.Repeat([]string{"a text"}, len(kinds))...)
+		m["internal_chat_message_metadata_passthrough"] = session.Doc{"content_item_kinds": kinds}
+		return *decodeAll("response_item", m)[0].Events[0].Step
+	}
+	for _, kind := range []string{"user.text", "images.preparation_error", "images.unsupported", "images.unavailable", "audio.unsupported"} {
+		if s := message(kind); s.ShownRole() != "user" {
+			t.Errorf("%s is shown as the %s's", kind, s.ShownRole())
+		}
+	}
+	s := message("skills.instructions", "skills.instructions", "user.goal")
+	if got := s.Extensions.Facts().Injected.Kinds; s.ShownRole() != "system" || !slices.Equal(got, []string{"skills.instructions", "user.goal"}) {
+		t.Errorf("shown as the %s's with the kinds %q", s.ShownRole(), got)
+	}
+}
+
 // TestLabelsOfMedia: only the tags Codex puts around a picture or a sound
 // are left out, not a prompt that looks like one.
 func TestLabelsOfMedia(t *testing.T) {
@@ -534,6 +553,10 @@ func TestCommandsOfOlderVersions(t *testing.T) {
 			t.Errorf("%s: %s", tc.call, jsonText(t, a))
 		}
 	}
+	old := decodeAll("response_item", session.Doc{"type": "function_call", "call_id": "a", "name": "container.exec", "arguments": `{"command":["bash","-lc","ls"]}`})
+	if c := shell(t, *old[0].Events[0].Action); c.Command != "ls" {
+		t.Errorf("container.exec runs %q", c.Command)
+	}
 	if a := named(t, "the output of a patch of an older version").Events[0].Action; !a.Errored || a.Canonical != nil {
 		t.Errorf("a patch that failed is %s", jsonText(t, a))
 	}
@@ -685,6 +708,48 @@ func TestSubagentOfTheParent(t *testing.T) {
 	fork := recordsOf(t, "g-fork-child")[0].Events[0].Trajectory
 	if fork.ParentTrajectoryID != recordsOf(t, "g-fork-parent-copy")[0].ThreadID || fork.ParentReason != "fork" {
 		t.Errorf("the parent of the fork is %q (%s)", fork.ParentTrajectoryID, fork.ParentReason)
+	}
+}
+
+// TestParentOfASubagent: which field names it differs by version and source.
+func TestParentOfASubagent(t *testing.T) {
+	for meta, want := range map[string]string{
+		`"parent_thread_id":"t-p","source":"cli"`: "t-p",
+		`"source":{"subagent":{"thread_spawn":{"parent_thread_id":"t-p","depth":1}}},"forked_from_id":"t-other"`: "t-p",
+		`"source":{"subagent":"review"}`: "t-root",
+		`"source":"cli"`:                 "",
+	} {
+		line := tail.DecodeLine(`{"type":"session_meta","payload":{"id":"t-1","session_id":"t-root",` + meta + `}}`)
+		of := codex.Decode(0, line).Events[0].Trajectory
+		if of.ParentTrajectoryID != want || (of.ParentReason == "subagent") != (want != "") {
+			t.Errorf("%s: the parent is %q (%s), want %q", meta, of.ParentTrajectoryID, of.ParentReason, want)
+		}
+	}
+	own := tail.DecodeLine(`{"type":"session_meta","payload":{"id":"t-1","session_id":"t-1","source":{"subagent":"review"}}}`)
+	if of := codex.Decode(0, own).Events[0].Trajectory; of.ParentTrajectoryID != "" {
+		t.Errorf("a thread is its own parent %q", of.ParentTrajectoryID)
+	}
+}
+
+// TestFailedItems has the ways an item says that its call failed.
+func TestFailedItems(t *testing.T) {
+	for item, want := range map[string]bool{
+		`"type":"McpToolCall","server":"s","tool":"t","status":"completed","result":{"content":[],"isError":true}`:  true,
+		`"type":"McpToolCall","server":"s","tool":"t","status":"completed","result":{"content":[],"isError":false}`: false,
+		`"type":"McpToolCall","server":"s","tool":"t","status":"failed"`:                                            true,
+		`"type":"McpToolCall","server":"s","tool":"t","error":{"message":"gone"}`:                                   true,
+		`"type":"DynamicToolCall","tool":"t","status":"completed","success":false`:                                  true,
+		`"type":"DynamicToolCall","tool":"t","status":"failed"`:                                                     true,
+		`"type":"DynamicToolCall","tool":"t","status":"completed","success":true`:                                   false,
+		`"type":"FileChange","changes":{},"success":false`:                                                          true,
+		`"type":"FileChange","changes":{},"status":"completed"`:                                                     false,
+		`"type":"CollabAgentToolCall","tool":"wait","status":"failed"`:                                              true,
+		`"type":"Extension","kind":"image_gen.generation","status":"failed","result":""`:                            true,
+	} {
+		line := tail.DecodeLine(`{"type":"event_msg","payload":{"type":"item_completed","item":{"id":"exec-1",` + item + `}}}`)
+		if a := codex.Decode(1, line).Events[0].Action; a.Errored != want || a.Error != nil {
+			t.Errorf("%s is %s, want errored %v", item, jsonText(t, a), want)
+		}
 	}
 }
 

@@ -72,3 +72,28 @@ func TestNotes(t *testing.T) {
 		}
 	}
 }
+
+// TestQuietTypes has every type that is known to give nothing: no note, or
+// a caller would report each such line of a session.
+func TestQuietTypes(t *testing.T) {
+	quiet := func(line string) {
+		if r := codex.Decode(5, tail.DecodeLine(line)); len(r.Events) > 0 || len(r.Notes) > 0 {
+			t.Errorf("%s gives %s and the notes %q", line, jsonText(t, r), r.Notes)
+		}
+	}
+	for typ := range strings.FieldsSeq(`world_state inter_agent_communication_metadata dynamic_tools_updated retained_context
+		security_risk_score realtime_item session_meta`) {
+		quiet(`{"type":"` + typ + `","payload":{}}`)
+	}
+	for typ := range strings.FieldsSeq(`additional_tools configuration_update compaction compaction_summary context_compaction compaction_trigger`) {
+		quiet(`{"type":"response_item","payload":{"type":"` + typ + `"}}`)
+	}
+	for typ := range strings.FieldsSeq(`task_started turn_started token_count thread_settings_applied thread_goal_updated raw_response_completed
+		user_message agent_message agent_reasoning entered_review_mode exited_review_mode context_compacted web_search_end image_generation_end`) {
+		quiet(`{"type":"event_msg","payload":{"type":"` + typ + `"}}`)
+	}
+	for typ := range strings.FieldsSeq(`UserMessage AgentMessage FunctionCallOutput HookPrompt Plan WebSearch ImageGeneration ImageView DynamicToolCall
+		EnteredReviewMode ExitedReviewMode ContextCompaction`) {
+		quiet(`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"` + typ + `","id":"a"}}}`)
+	}
+}
