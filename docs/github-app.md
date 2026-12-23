@@ -22,7 +22,7 @@ activity log, the branch policy, the job queue port). Clued Cloud composes
 them: the webhook endpoint, the install and claim pages, a MongoDB job queue
 and sync state, entitlements and purgers. A self-hosted `mind-palace server
 run` does not wire the app; its clients keep uploading code themselves
-(`codeSync`, see the [README](../README.md#code-sync)).
+(`codeSync`, see the [README](code-sync.md)).
 
 ## Permissions and events
 

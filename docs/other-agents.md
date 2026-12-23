@@ -297,7 +297,7 @@ With the MCP servers registered and no hooks:
 
 - **Plans and stories**: every `plan_*` and `story_*` tool, on the repository
   the agent is working in, exactly as in Claude Code
-  ([Plans and stories](../README.md#plans-and-stories)).
+  ([Plans and stories](plans-and-stories.md)).
 - **Reading sessions Claude Code captured**: the session tools (`find_sessions`,
   `search_transcripts`, `search_memory`, `get_session_context`, `usage`,
   `prime_context` and the rest) read whatever store the machine's config
@@ -314,7 +314,7 @@ but do not tail its transcripts.
 
 The servers read the same per-machine config as the Claude Code plugin,
 `~/.claude/plugins/data/clued/config.json`, with `CLUED_*` environment
-overrides ([Configuration](../README.md#configuration)). Without the file they
+overrides ([Configuration](session-capture.md#configuration)). Without the file they
 use a local MongoDB for the session tools and the repository's own
 `mind-palace.config.yaml` for plans and stories.
 

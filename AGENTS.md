@@ -51,6 +51,6 @@ changes are tested by `go test ./plugin/` (real bash, skipped without `jq`).
 | `vscode-extension/` | The VSCode side panel (TypeScript); its own README, tests and semantic-release |
 
 Details for all of the above: [`docs/agents/working-on-clued.md`](docs/agents/working-on-clued.md).
-Build, CI and the release job for people: [`docs/development.md`](README.md#development).
+Build, CI and the release job for people: [`docs/development.md`](docs/development.md).
 
 To use clued's tools, memory and plans from any repository, read `docs/agents/using-clued.md`.

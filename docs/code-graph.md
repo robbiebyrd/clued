@@ -1,7 +1,32 @@
 # The code graph
 
+A clued server started with `--graph` (on in the `server init` stack, with
+FalkorDB as its fourth container) parses the collected code with
+tree-sitter and keeps one graph per project: symbols with their signatures
+and doc comments, imports, calls and references, in layers for the default
+branch, each pushed branch and each checkout's own uncommitted and
+unpushed edits. Once a project is indexed, the `clued` MCP server lists
+five more tools that read it for the session's own working tree and answer
+with `path:line` locations, so an agent opens only the lines it needs:
+
+| Tool | Does |
+|---|---|
+| `code_search` | Find symbols by name, qualified name or words in their names, signatures and doc comments |
+| `code_symbol` | One symbol: signature, doc, children and its source lines |
+| `code_neighbors` | Callers, callees, references, implementations, a file's imports or a package's importers, up to three hops |
+| `code_outline` | The symbols of a file or package in order, without bodies |
+| `code_context` | For a task in plain words: the best matches, their callers and callees, and the bodies that fit a token budget |
+| `code_impact` | The symbols the working directory's change touches (against the default branch or a given base) with their callers outside the change |
+
+Each is capped in tokens like the session tools. Nobody sees another
+account's local edits, nothing is sent to a third party (no embeddings),
+and no raw query reaches the graph. The layers, the tools' results, the
+languages understood today and rebuilding a graph are in
+[`docs/code-graph.md`](code-graph.md); running it is in
+[`docs/server.md`](server.md#the-code-graph).
+
 The code graph is the first read path for the code clued collects (code sync,
-[README.md](../README.md#code-sync), and the GitHub App,
+[code-sync.md](code-sync.md), and the GitHub App,
 [github-app.md](github-app.md)). The clued server parses every file version
 it holds, builds one graph per project with the symbols, imports, references
 and retrieval chunks of each file, and answers typed, token-capped questions

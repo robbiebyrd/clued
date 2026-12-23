@@ -1,0 +1,151 @@
+# The clued plugin
+
+What `/clued-setup` installs and registers, where the hooks live, how the shim finds the binary, and the hooks the binary itself serves.
+
+## What the plugin installs
+
+| Piece | Role |
+|---|---|
+| `hooks/hooks.json` | Registers the hooks below for every Claude Code hook event, once each: it is the file Claude Code loads from an installed plugin (a `hooks.json` at the plugin root is never loaded), so no `settings.json` entry is needed (see [Where the hooks are registered](#where-the-hooks-are-registered)) |
+| `hooks/check-setup` | SessionStart: prints one system message when the config file (and an environment that names a server) or the `mind-palace` binary is missing, or when a Claude Code cloud container has no server; in remote mode also when the server is unreachable, rejects the token, or the token does not cover this repository's project |
+| `hooks/session-start` | SessionStart (async): re-runs `register-hooks --quiet` (the launcher's `plugin-root`, a stale settings mirror), runs `remove-remember-listener` once, rebuilds a dev checkout when `devRepoPath` is set, restarts the daemon when the binary it runs changed, starts `mind-palace session daemon` if its health check fails, then runs `mind-palace session backfill`. In remote mode, and in a Claude Code cloud container, it starts no daemon: in remote mode the SessionStart event goes through `scripts/clued hook run --agent claude-code --background` and the backfill runs against the server |
+| `hooks/remove-remember-listener` | Run once by `session-start` (a stamp in the data directory) and again by `uninstall`: deletes the `70-clued-ingest.sh` listener older clued versions installed into [claude-remember](https://github.com/Digital-Process-Tools/claude-remember), recognised by its marker line, and touches nothing else (see [Native memory](session-capture.md#native-memory)) |
+| `hooks/event-relay` | Every other event: runs `scripts/clued hook run --agent claude-code --background`, whose capture listener POSTs the hook JSON to the daemon's socket (local mode; if the daemon is unreachable the event is appended to a write-ahead log the daemon replays later) or stores it on the server (remote mode); if the binary cannot run, the event goes to the write-ahead log. At SessionEnd that run also starts `session memory run --session <id>` detached (the session's memory note), at PreCompact the same with `--checkpoint`, unless `memory.engine` is `off` or the session was started with `CLUED_MEMORY=off`; with `CLUED_NO_CAPTURE=1` (a memory engine's own `claude -p`) it exits at once |
+| `scripts/clued hook run --agent <agent> [--background]` | The one entry point of the binary's hooks. Without `--background` it runs the synchronous listeners that select the event (write guard, peer guard, stop guard, status review, prime) and prints the agent's reply; with `--background` it runs the capture (local mode: posts to the daemon, falling back on the WAL; remote mode: stores the event on the server, pushes the transcript lines and artifact files written since the previous hook, replays the WAL, syncs the code) and the cache warming. It never fails the hook and logs problems to `hook.log` (see [Hooks served by the binary](#hooks-served-by-the-binary) and [Remote mode](../README.md#remote-mode)) |
+| `scripts/clued hook status` | The status line, when the config sets `statusLine: true`: prints the line (the previous status line command's output, or `ctx 37% of 1M · 5h 12% · 7d 40%`) and records the context window's fill, the five-hour and seven-day usage limits, the model and the cost as `LimitsSampled` events |
+| `hooks/register-hooks` | Run by `session-start` on every session start and by `/clued-setup` when `jq` is present: writes the hook launcher `~/.claude/plugins/data/clued/bin/clued-hook` and `plugin-root` next to it (under `$CLAUDE_PLUGIN_DATA` too when set; Codex's entries always run the one in `~/.claude/plugins/data/clued`), removes the clued entries an older clued mirrored into `~/.claude/settings.json`, and sets or restores the status line; `--settings` mirrors every `hooks/hooks.json` registration into `settings.json` through the launcher instead (for running the hooks without the plugin's hooks loaded), `--plugin` removes that mirror |
+| `hooks/uninstall` | Non-interactive cleanup used by `/clued-uninstall` |
+| `scripts/clued` | Shim that finds and runs `mind-palace` (resolution order below) |
+| `.mcp.json` | Two stdio MCP servers: `clued` (`scripts/clued session mcp`, the session tools) and `mind-palace` (`scripts/clued mcp --no-session-tools --tools core`, the core tier of the plan and story tools) |
+| `plugin.json`, `.agents/plugins/marketplace.json` | The Codex plugin (`codex plugin marketplace add robbiebyrd/clued`, `codex plugin add clued@clued`): the skills only. No hooks in the plugin (`extensions.com.openai.hooks` is `[]`; `register-hooks --codex` installs clued's entries into `~/.codex/hooks.json` and trusts them, see [`docs/agents.md`](other-agents.md#codex)) and no MCP servers yet (Codex would start them in the plugin's cache folder, not the session's directory), so Codex registers the servers in `~/.codex/config.toml`; see [`docs/agents.md`](other-agents.md#codex) |
+| `skills/` | Agent Skills (`skills/<name>/SKILL.md`; front matter `name` and `description`, plus optional `argument-hint` and `disable-model-invocation`). The skills are the slash commands (`/clued:clued-setup`, `-uninstall`, `-prime`, `-remember`); `clued-setup` and `clued-uninstall` also carry `agents/openai.yaml` so Codex never runs them implicitly; `clued-context` and `plan-storage` route context and plan storage through the plugin |
+
+Events relayed to the daemon: `PreToolUse`, `PostToolUse`,
+`PostToolUseFailure`, `PostToolBatch`, `Notification`, `UserPromptSubmit`,
+`UserPromptExpansion`, `SessionEnd`, `Stop`, `StopFailure`, `SubagentStart`,
+`SubagentStop`, `PreCompact`, `PostCompact`, `PermissionRequest`,
+`PermissionDenied`, `Setup`, `TeammateIdle`, `TaskCreated`, `TaskCompleted`,
+`Elicitation`, `ElicitationResult`, `ConfigChange`, `WorktreeCreate`,
+`WorktreeRemove`, `InstructionsLoaded`, `CwdChanged` and `FileChanged`.
+
+## Where the hooks are registered
+
+Every hook is registered exactly once. The plugin's `hooks/hooks.json` is
+the one registration: Claude Code loads it from the installed plugin and
+delivers a hook's `additionalContext` (the prime report) from it, which
+`scripts/verify-prime.sh` checks on each release (Claude Code 2.1.300: one
+prime report with the plugin's hooks, with a resumed session, with the
+settings mirror alone, and after an upgrade that removed an older mirror).
+Older clued versions also mirrored the core hooks into
+`~/.claude/settings.json` because plugin hook output was reported lost
+([anthropics/claude-code#16538](https://github.com/anthropics/claude-code/issues/16538),
+closed without a fix and not reproducible on 2.1.300); a hook registered in
+both places runs twice, so `register-hooks` now removes that mirror on the
+next session start. The status line is the only clued entry `settings.json`
+keeps (plugins cannot set one).
+
+`register-hooks --settings` writes the mirror back, every registration of
+`hooks/hooks.json` with its command run through the launcher
+`~/.claude/plugins/data/clued/bin/clued-hook`, which reads the plugin root
+from `plugin-root` next to it; every session start rewrites `plugin-root`,
+so the entries survive a plugin root that moves (`clued` to `clued~g2`).
+Use it only where the plugin's own hooks are not loaded (a checkout used
+without installing the plugin, or a Claude Code build where
+`verify-prime.sh` shows plugin hook output lost again): with the plugin
+installed too, every hook runs twice. `register-hooks --plugin` removes it.
+
+```bash
+scripts/verify-prime.sh            # real claude -p sessions; needs Claude credentials
+```
+
+## How `scripts/clued` finds the binary
+
+1. When `devRepoPath` is set in the config file, a build of
+   `<devRepoPath>/mind-palace`, rebuilt whenever a `.go` file there is newer
+   than the binary. This wins over everything below, so plugin developers run
+   their own checkout.
+2. The release the plugin pins: the `version` in `.claude-plugin/plugin.json`
+   names the GitHub release `v<version>`, whose `mind-palace_<os>_<arch>[.exe]`
+   asset for the `uname -s` / `uname -m` of this machine is downloaded on
+   first use into `~/.claude/plugins/data/clued/bin/releases/v<version>/`
+   and verified against the release's `SHA256SUMS`. A plugin update that
+   bumps the version fetches the new release and removes the old copy. Needs
+   `curl` or `wget` and `sha256sum` or `shasum`; a failed download is retried
+   ten minutes later, not on every hook. `CLUED_RELEASE_URL` points the
+   download at a mirror (`off` disables it).
+3. `mind-palace` on the PATH.
+4. `~/.claude/plugins/data/clued/bin/mind-palace`, a binary placed there by
+   hand (or by `/clued-setup` when the download is not possible).
+
+`scripts/clued --locate` prints the path that would run; `check-setup` uses it at
+session start and warns when nothing resolves. `session-start` records the
+path the daemon was started from and restarts the daemon when that path
+changes (a plugin update downloads into a new version directory) or a dev
+rebuild happened; relaunch Claude Code to reconnect the MCP servers to the new
+build.
+
+## Hooks served by the binary
+
+Every hook of the binary is one command, `scripts/clued hook run --agent
+<agent>`: it reads the agent's hook JSON on stdin, runs the listeners that
+select the event and prints exactly what the agent expects. The listeners'
+rules live in the Go module (`mind-palace/hookguard`, `service.Palace.Review`
+and `mind-palace/cli/hook_listeners.go`), not in bash. `hook run` always
+exits 0; every problem is one timestamped line in `hook.log` next to the
+config file (it replaces the `relay.log` of older versions). In a memory engine's own `claude -p`
+(`CLUED_NO_CAPTURE=1`) only the write guard runs. The listeners, in the
+order they answer one event:
+
+- **`stop-guard`** (Stop, blocking). When the assistant's last message
+  contains a phrase that dodges ownership of a failure ("pre-existing",
+  "unrelated to my changes"), calls something a known limitation or future
+  work, quits because the session is long, defers work to a next session, or
+  asks whether to continue work it was already asked to do ("shall I
+  continue"), it answers `{"decision":"block","reason":"STOP HOOK VIOLATION:
+  …"}` and the assistant is sent back to work with that correction. Patterns
+  are matched case-insensitively, the first match wins, and the guard lets
+  the assistant stop once it has already fired this turn
+  (`stop_hook_active`), so it never loops. The rule table is in
+  `mind-palace/hookguard/stop.go`.
+- **`write-guard`** (PreToolUse, blocking). Keeps plans and stories
+  under mind-palace's control; the rules are described in the next section
+  and live in `mind-palace/hookguard/write.go`.
+- **`peer-guard`** (PreToolUse on a file write or edit, synchronous, never
+  blocking). Before an agent changes a
+  file, warns it when another live agent of the same repository edited
+  that file in the last 30 minutes: another session of the git origin, in
+  any worktree or clone, a subagent of one, or another subagent of the same
+  session (the agents launched with the Agent tool collide most often). A
+  file is the same file in two worktrees when its path in the repository
+  is. The live agents come from the session store (the local MongoDB, or
+  the clued server in remote mode), kept for 20 seconds in
+  `~/.claude/plugins/data/clued/peers/`; the lookup gets 400 ms (800 ms in
+  remote mode), and past that the warning comes from a snapshot at most 2
+  minutes old, or the edit proceeds without a word. What another agent
+  recorded (paths, directories, host names) is escaped and capped before
+  it reaches the warning or the `peers` report. An agent hears about a file at
+  most once in 10 minutes. Set `peerGuard` to `false` (or
+  `CLUED_PEER_GUARD=off`) to turn it off; the rules are in
+  `mind-palace/hookguard/peerguard.go`.
+- **`prime`** (SessionStart, synchronous). Adds the prime report (the
+  one `/clued-prime` prints) as context when a session starts, resumes, is
+  cleared or comes back from compaction, so the branch, open PR, plans,
+  stories, last session and build tool are known from the first turn. It is
+  cut to what is left of the agent's 10,000-character context limit (the
+  longest sections are trimmed first) and collected within 3 seconds; a
+  store that is down costs a line, not the session start. Set
+  `primeOnStart` to `false` to turn it off.
+- **`status-review`** (SessionStart; UserPromptSubmit at most once in 30
+  minutes per directory). Reviews the plans and stories of the hook's `cwd`
+  and, when
+  a plan has all of its stories complete or a story has all of its steps
+  complete and all of its acceptance criteria done while its status is still
+  open, adds context asking the assistant to ask you whether to close them
+  (the hook never changes a status itself). A directory without documents
+  stays silent. The prompt throttle keeps one timestamp per directory under
+  `~/.claude/plugins/data/clued/status-review/`; SessionStart is never
+  throttled.
+- **`capture`** and **`context-warm`** (every event, background: `hook run
+  --background`, run by `hooks/event-relay`). The capture stores the event;
+  the warming keeps the context cache of the event's project warm in remote
+  mode.

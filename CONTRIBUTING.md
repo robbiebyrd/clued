@@ -14,7 +14,7 @@ questions go to `legal@clued.cloud`.
 ## Before you open a pull request
 
 Build and test from `mind-palace/` (see the Development section of the
-[README](README.md#development)):
+[README](docs/development.md)):
 
 ```bash
 cd mind-palace

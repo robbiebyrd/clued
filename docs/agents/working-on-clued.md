@@ -115,7 +115,7 @@ keep two kinds of clued entries: the status line, and the `env` keys
 `<config dir>/otlp-settings.json` so `--off` puts it back, and a key the
 user set is never overwritten). Every settings write goes through
 `hooks/lib/settings.sh` (mode kept, symlink written through, nothing
-left on a jq failure). See README "Where the hooks are registered" and
+left on a jq failure). See [plugin.md](../plugin.md#where-the-hooks-are-registered) and
 anthropics/claude-code#16538.
 
 ### Paths from hook requests
@@ -204,4 +204,4 @@ A hook behaviour: a listener in `mind-palace/cli/hook_listeners.go` (sync or bac
 
 ## Build, test, CI and release
 
-The commands are in `AGENTS.md`; CI, the shards, the extension's release and the plugin release job are described for people in the README's [Development](../../README.md#development) and [Release binaries](../../README.md#release-binaries) sections.
+The commands are in `AGENTS.md`; CI, the shards, the extension's release and the plugin release job are described for people in the README's [Development](../development.md) and [Release binaries](../development.md#release-binaries) sections.

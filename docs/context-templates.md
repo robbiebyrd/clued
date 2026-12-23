@@ -644,7 +644,7 @@ other agents in this repository (active in the last 30 minutes):
 
 The `peer-guard` listener of `hook run` warns an agent from the same lookup before it
 edits a file a peer edited (see the README's
-[Hooks served by the binary](../README.md#hooks-served-by-the-binary)).
+[Hooks served by the binary](plugin.md#hooks-served-by-the-binary)).
 
 ### `budget`
 
@@ -699,7 +699,7 @@ budget:
 - The status-line samples are the `LimitsSampled` events `hook status`
   records. It runs only as Claude Code's status line, which
   `register-hooks` installs when the config sets `statusLine: true`
-  ([README](../README.md#configuration)). The VSCode extension runs no
+  ([README](session-capture.md#configuration)). The VSCode extension runs no
   status-line command, so its sessions have none.
 - **Context.** From the session's newest status-line sample, unless the
   transcript's newest main-thread request (its input, cache and output
