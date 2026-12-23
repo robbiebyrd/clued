@@ -19,7 +19,7 @@ var update = flag.Bool("update", false, "rewrite testdata/golden from the adapte
 // with the golden that holds the records of its lines.
 var mappingRows = []string{
 	"assistant", "assistant-synthetic",
-	"user", "user-meta", "user-compact-summary", "user-tool-result", "user-mixed",
+	"user", "user-meta", "user-compact-summary", "user-tool-result", "user-mixed", "user-structure-alone",
 	"system-compact-boundary", "system-api-error", "system-turn-and-hooks", "system-other",
 	"session", "text", "api-request-blob", "other-message", "none",
 }
@@ -50,9 +50,6 @@ func rowOf(line any) string {
 	case "custom-title", "ai-title", "slug", "permission-mode", "mode", "pr-link", "worktree-state":
 		return "session"
 	case "user":
-		if msg == nil {
-			break
-		}
 		blocks, _ := msg["content"].([]any)
 		results := 0
 		for _, b := range blocks {
@@ -65,6 +62,10 @@ func rowOf(line any) string {
 			return "user-tool-result"
 		case results > 0:
 			return "user-mixed"
+		case l["toolUseResult"] != nil: // no row of the design either
+			return "user-structure-alone"
+		case msg == nil:
+			return textRow(l)
 		case l["isMeta"] == true:
 			return "user-meta"
 		case l["isCompactSummary"] == true:
@@ -75,6 +76,11 @@ func rowOf(line any) string {
 	if msg != nil { // no row of the design: a type it does not know
 		return "other-message"
 	}
+	return textRow(l)
+}
+
+// textRow is the row of a line without a message.
+func textRow(l map[string]any) string {
 	_, content := l["content"].(string)
 	_, summary := l["summary"].(string)
 	if content || summary {

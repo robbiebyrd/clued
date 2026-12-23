@@ -34,19 +34,28 @@ func Decode(seq int, line any) record.Record {
 	r.AgentVersion, r.Entrypoint = str(l, "version"), str(l, "entrypoint")
 	r.SideThread = l["isSidechain"] == true
 
+	msg, structured := object(l["message"]), l["toolUseResult"]
 	if typ == "system" {
 		readSystem(&r, l)
-		return r
+	} else {
+		readSession(&r, typ, l)
 	}
-	readSession(&r, typ, l)
 	// Search, error-flag and the event excerpts read a message on a line of
 	// any type, so it is kept like a copied request's. Native tells the
 	// other readers that the line is no part of the conversation.
-	if msg := object(l["message"]); msg != nil {
-		readMessage(&r, seq, typ, l, msg)
+	if msg != nil && typ != "system" {
+		if readMessage(&r, seq, typ, l, msg) {
+			structured = nil
+		}
 	}
-	if text := lineText(l); text != "" && !hasText(r.Events) {
+	if text := lineText(l); text != "" && typ != "system" && !hasText(r.Events) {
 		r.Events = append(r.Events, record.Event{Extension: &record.LineFacts{Text: text}})
+	}
+	if structured != nil {
+		// tool-result-detail reads it whether or not a block has the result.
+		a := record.Action{ActionID: record.MadeUpID(seq, len(list(msg["content"])))}
+		readStructured(&a, structured, "")
+		r.Events = append(r.Events, record.Event{Action: &a})
 	}
 	return r
 }
@@ -92,8 +101,10 @@ func lineText(line session.Doc) string {
 }
 
 // readMessage reads a message: a step for the text and the calls between
-// two results, and an action for each result, in the order of the blocks.
-func readMessage(r *record.Record, seq int, typ string, line, msg session.Doc) {
+// two results, and an action for each result, in the order of the blocks. It
+// reports whether there was a result, the first of which has the line's
+// toolUseResult.
+func readMessage(r *record.Record, seq int, typ string, line, msg session.Doc) (hasResult bool) {
 	role := str(msg, "role")
 	source, facts := record.SourceSystem, record.StepFacts{}
 	switch role {
@@ -140,7 +151,7 @@ func readMessage(r *record.Record, seq int, typ string, line, msg session.Doc) {
 		} else {
 			step.Content = append(step.Content, record.TextPart(text))
 		}
-		return
+		return false
 	}
 
 	structured := line["toolUseResult"]
@@ -154,7 +165,7 @@ func readMessage(r *record.Record, seq int, typ string, line, msg session.Doc) {
 		case "tool_result":
 			step = nil
 			a := result(seq, i, block, structured)
-			structured = nil // it belongs to the first result
+			structured, hasResult = nil, true
 			if meta {
 				of := a.Extensions.Facts()
 				of.Injected = facts.Injected
@@ -184,6 +195,7 @@ func readMessage(r *record.Record, seq int, typ string, line, msg session.Doc) {
 			s.Content = append(s.Content, otherPart(block, kind))
 		}
 	}
+	return hasResult
 }
 
 // metrics is the usage of a message, nil when it has none. Claude Code

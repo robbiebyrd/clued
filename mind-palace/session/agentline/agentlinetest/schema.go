@@ -106,7 +106,7 @@ func payloads(e record.Event) int {
 
 // checkRules are the rules of ATIF and of the design a schema cannot say.
 func checkRules(e record.Event) error {
-	if e.Action != nil && e.Action.Name == "" && e.Action.Output == nil && e.Action.Canonical == nil {
+	if e.Action != nil && e.Action.Name == "" && e.Action.Output == nil && e.Action.Canonical == nil && e.Action.Extensions == nil {
 		return fmt.Errorf("the update of action %s says nothing", e.Action.ActionID)
 	}
 	if e.Step == nil {

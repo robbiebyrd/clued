@@ -35,3 +35,8 @@
 {"uuid": "no-type-with-message", "message": {"role": "assistant", "content": "A reply without a type."}}
 {"uuid": "thought-beside-content", "type": "assistant", "message": {"role": "assistant", "content": [{"type": "thinking", "thinking": "Which rate?"}]}, "content": "text beside the message"}
 {"uuid": "empty-message-beside-summary", "type": "user", "message": {"role": "user", "content": ""}, "summary": "text beside an empty message"}
+{"uuid": "structure-beside-text", "type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "[Request interrupted by user]"}]}, "toolUseResult": "User rejected tool use"}
+{"uuid": "structure-beside-a-prompt", "type": "user", "message": {"role": "user", "content": "go on"}, "toolUseResult": {"stdout": "one\ntwo", "stderr": "", "exitCode": 2}}
+{"uuid": "structure-without-blocks", "type": "user", "message": {"role": "user", "content": []}, "toolUseResult": {"agentId": "agent-7", "description": "Review", "status": "completed", "result": "Fine."}}
+{"uuid": "structure-without-message", "type": "user", "toolUseResult": {"answers": {}}}
+{"uuid": "structure-of-a-system-record", "type": "system", "subtype": "informational", "content": "A command ran.", "toolUseResult": {"stdout": "", "stderr": "no such file"}}
