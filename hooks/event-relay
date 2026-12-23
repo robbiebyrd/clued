@@ -22,11 +22,19 @@ SERVER_URL="${CLUED_SERVER_URL:-$SERVER_URL}"
 # The WAL as the binary resolves it: CLUED_WAL_PATH, else walPath from the
 # config file (a relative one is ignored: it would resolve against the
 # project directory here), else events.wal next to that file; a leading ~/
-# is expanded.
-case "$WAL_FILE" in
-  "~/"* | /*) ;;
-  [A-Za-z]:[/\\]*) [[ "${OSTYPE:-}" == msys* || "${OSTYPE:-}" == cygwin* ]] || WAL_FILE="" ;;
-  *) WAL_FILE="" ;;
+# is expanded. On Windows (Git Bash) an absolute path starts with a drive or
+# \\server\share, in either slash: /c/... is relative to the binary.
+case "${OSTYPE:-}" in
+  msys* | cygwin*)
+    case "$WAL_FILE" in
+      "~/"* | [A-Za-z]:[/\\]* | [/\\][/\\]*) ;;
+      *) WAL_FILE="" ;;
+    esac ;;
+  *)
+    case "$WAL_FILE" in
+      "~/"* | /*) ;;
+      *) WAL_FILE="" ;;
+    esac ;;
 esac
 WAL_FILE="${CLUED_WAL_PATH:-${WAL_FILE:-${WAL_DIR}/events.wal}}"
 [[ "$WAL_FILE" == "~/"* ]] && WAL_FILE="${HOME}/${WAL_FILE#\~/}"
