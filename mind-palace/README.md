@@ -36,7 +36,7 @@ Both kinds share: `id`, `title`, `type`, `status`, `priority`, optional
 below, `links` (`repo`, `specs`, `web`, `stories`, `plans`), `progress` and
 the managed `sessions`: the Claude Code sessions that wrote the document,
 appended once per session from `CLAUDE_CODE_SESSION_ID` by the CLI and the
-MCP server (see PROTOCOL.md).
+MCP server when the `sessionIds` setting allows it (see PROTOCOL.md).
 Plan files written with the earlier top-level `plans` key still parse and
 are rewritten under `links.plans`.
 
@@ -257,7 +257,10 @@ project slug on the clued server, instead of the one derived from the git
 origin), `codeSync` (`false` opts the repository out of code sync whatever
 the machine's `config.json` says; it never turns it on) and `github`
 (`branches`: `active`, `default` or `all`; `activeDays`; `maxBranches`, the
-GitHub App sync's branch policy).
+GitHub App sync's branch policy). `sessionIds` (`auto`, `always` or `never`)
+says when a write records its session's id in the document;
+[Session ids in documents](../docs/plans-and-stories.md#session-ids-in-documents)
+explains it.
 
 ```yaml
 plans:
@@ -529,6 +532,7 @@ the tools use, the port has hourly aggregates for analytics
 | `server/stack` | The container stack `mind-palace server init` generates (nginx front-end, clued server, MongoDB, FalkorDB with its generated password in 0600 `falkordb.password`, `falkordb.env` and `graph.env`) as a Docker Compose file or, for Apple Containers, as start and stop scripts with a launchd agent; its nginx and storage configs, a private name-constrained CA with a server certificate, the first token, and the trust-store plan behind `server trust`; under `~/.clued-server`: `mongo:8`, `--runtime` (`auto` picks compose when docker is installed), `stack.json` |
 | `remote` | The HTTP client the remote adapters share: base URL, bearer token, CA file, the plain-`http://`-off-loopback refusal, envelope decoding into typed errors |
 | `clientcfg` | Opens the plan and story services as the client does: the repository's config plus, in remote mode, the `clued-server` store as a secondary store, or as the primary for a shared project (`Remote.Shared`, from `GET /api/v1/me/workspaces`); resolves the project slug (`remote.project`, git origin, directory name) |
+| `repovis` | Learns whether the repository a folder is in is private, public or unknown from its git remotes (`gh repo view`, 2 s at most) and keeps the answer under `<config dir>/repo-visibility/`; `clientcfg` gives it to `service.WithSession` for `sessionIds: auto` |
 | `session` | The domain of the session capture: the documents stored for Claude Code sessions (hook events, transcript lines, blobs), the `Store` port, the enricher registry and the capture configuration (local and remote mode); standard library only |
 | `session/sessiontest` | The conformance suite every `session.Store` passes |
 | `session/mongosession` | The MongoDB `session.Store`: collections, indexes and the `session_full` view |

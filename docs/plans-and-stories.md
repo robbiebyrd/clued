@@ -103,6 +103,48 @@ are under `docs/plans`, the story tracker under `docs/stories`, its designs
 are `dsgn` plans there too, and `docs/superpowers/specs` holds the
 historical design documents written before designs were plans.
 
+## Session ids in documents
+
+When an agent writes a plan or a story, mind-palace can record which
+session it was, in the document's `sessions` front matter field. The VSCode
+panel uses it to show what a session wrote. The file is then committed, and
+the id is of use only to the person whose sessions clued captured, so by
+default it stays out of documents that others may read. The key
+`sessionIds` in the repository's `mind-palace.config.yaml` decides, for
+everybody who works in the repository:
+
+```yaml
+sessionIds: auto    # auto (the default), always or never
+```
+
+- `auto` records the id when the files are in no git repository, in a
+  repository without a remote, or in one whose remotes are all known to be
+  private. One remote that is public, or whose visibility mind-palace cannot
+  learn, leaves the id out; so a private fork with the public repository as
+  `upstream` records none.
+- `always` records it. Use it for a private repository on a host that
+  mind-palace cannot ask, such as GitLab or GitHub Enterprise Server.
+- `never` records none.
+
+Ids already in a document stay as they are, whatever the setting is.
+
+For `auto`, mind-palace asks GitHub with the `gh` CLI, so `gh` has to be
+installed and logged in (`gh auth status`). It asks on the first write and
+then remembers the answer on this machine: a day for a private repository, a
+week for a public one, and 15 minutes when there was no answer. That first
+write takes as long as `gh` does, 2 seconds at most; without an answer it
+goes through without the id. When a repository changes between private and
+public, delete the folder `~/.claude/plugins/data/clued/repo-visibility/` to
+have it asked again at once.
+
+The setting also decides for the copy on a clued server, private or not.
+There is always a file next to that copy, and both hold the same document.
+The sessions the server captured are not affected: they are stored in full,
+only the link from the document to them is missing.
+
+A clued from before this key refuses a config file that has it, so update
+clued for everybody before you commit `sessionIds`.
+
 ## VSCode side panel
 
 `vscode-extension/` is a VSCode extension that shows a repository's plans
@@ -114,7 +156,8 @@ group on request, and moves a document to one of its workflow's next
 statuses. A click on a row opens a formatted preview with the front matter
 as a header, and Open as Text opens the Markdown file. A Sessions section
 lists the repository's Claude Code sessions, and choosing one narrows both
-sections to the documents it wrote (the `sessions` front matter field). It
+sections to the documents that name it in their `sessions` field
+([Session ids in documents](#session-ids-in-documents)). It
 reads and writes through the `mind-palace` CLI. Install it from the
 Visual Studio Marketplace (`robbiebyrd.clued-vscode`); see
 [vscode-extension/README.md](../vscode-extension/README.md) to build it, and

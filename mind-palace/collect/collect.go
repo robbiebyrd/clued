@@ -56,6 +56,10 @@ type Runner interface {
 type ExecRunner struct {
 	// Timeout bounds each call; zero means DefaultTimeout.
 	Timeout time.Duration
+	// WaitDelay bounds how long Run waits, once the command ended or was
+	// stopped at its timeout, for a child of it that still holds the output
+	// open; zero waits until the child closes it.
+	WaitDelay time.Duration
 }
 
 // Run implements Runner.
@@ -68,6 +72,7 @@ func (r ExecRunner) Run(ctx context.Context, dir, name string, args ...string) (
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
+	cmd.WaitDelay = r.WaitDelay
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()

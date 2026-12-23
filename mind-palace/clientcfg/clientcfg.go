@@ -26,6 +26,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/kind"
 	remoteclient "github.com/robbiebyrd/clued/mind-palace/remote"
+	"github.com/robbiebyrd/clued/mind-palace/repovis"
 	"github.com/robbiebyrd/clued/mind-palace/server/projects"
 	"github.com/robbiebyrd/clued/mind-palace/service"
 	"github.com/robbiebyrd/clued/mind-palace/session"
@@ -253,9 +254,14 @@ type Options struct {
 	// A read-only caller leaves it off. With Probe on Open also asks
 	// whether the project is shared (see Remote.Shared).
 	Probe bool
-	// Session is the Claude Code session id every write of the palace is
-	// credited to (service.WithSession); "" credits none.
+	// Session is the Claude Code session id the writes of the palace are
+	// credited to, as the configuration's sessionIds says
+	// (service.WithSession); "" credits none.
 	Session string
+	// VisibilityDir is the folder that keeps the visibility of the remotes
+	// sessionIds auto asked about (package repovis); "" is
+	// DefaultVisibilityDir.
+	VisibilityDir string
 	// StateDir is the folder of the local-edit records of shared projects
 	// (store.LocalState) and of the marker that tells the write guard a
 	// project is shared; "" is DefaultStateDir.
@@ -265,6 +271,30 @@ type Options struct {
 // DefaultStateDir is local-edits/ beside the plugin's config.json.
 func DefaultStateDir() string {
 	return filepath.Join(filepath.Dir(session.DefaultConfigPath()), "local-edits")
+}
+
+// DefaultVisibilityDir is repo-visibility/ beside the plugin's config.json.
+func DefaultVisibilityDir() string {
+	return filepath.Join(filepath.Dir(session.DefaultConfigPath()), "repo-visibility")
+}
+
+// visibility answers service.WithSession for the folders the file stores
+// keep a kind's documents in: those, not the working directory, are what is
+// committed. The other stores hold copies of the same documents.
+func visibility(stores []store.Store, cacheDir string) func(context.Context, string) service.Visibility {
+	if cacheDir == "" {
+		cacheDir = DefaultVisibilityDir()
+	}
+	checker := repovis.Checker{CacheDir: cacheDir}
+	return func(ctx context.Context, kindName string) service.Visibility {
+		var dirs []string
+		for _, s := range stores {
+			if r, ok := s.(interface{ Root(kind string) string }); ok && s.Driver() == "file" {
+				dirs = append(dirs, r.Root(kindName))
+			}
+		}
+		return checker.Of(ctx, dirs...)
+	}
 }
 
 // fileRoots is the kind roots of the first file store among stores, the
@@ -368,7 +398,7 @@ func Open(ctx context.Context, dir string, cfg *config.Config, sc session.Config
 			st = store.NewMulti(append(st.Stores(), rs)...)
 		}
 	}
-	palace, err := service.NewPalace(cfg, st, events.New(), service.WithSession(opts.Session))
+	palace, err := service.NewPalace(cfg, st, events.New(), service.WithSession(opts.Session, visibility(st.Stores(), opts.VisibilityDir)))
 	if err != nil {
 		_ = st.Close()
 		return nil, err

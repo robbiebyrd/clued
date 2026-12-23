@@ -14,7 +14,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +29,62 @@ const gitTimeout = 2 * time.Second
 // or "" when there is none or git fails.
 func Origin(ctx context.Context, dir string) string {
 	return run(ctx, dir, "remote", "get-url", "origin")
+}
+
+// Remotes returns the fetch and push URLs of every remote of the repository
+// at dir, each once, with git's insteadOf rewrites applied. A URL can hold a
+// credential: strip it before showing or storing one. A repository without a
+// remote and a directory outside any repository have none and no error; an
+// error means git failed and nothing is known.
+func Remotes(ctx context.Context, dir string) ([]string, error) {
+	out, err := output(ctx, dir, "remote", "-v")
+	if err != nil {
+		if outsideRepository(dir) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var urls []string
+	for _, line := range strings.Split(string(out), "\n") {
+		_, rest, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+		// "<url> (fetch)" or "<url> (push)"; a partial clone adds " [<filter>]".
+		end := max(strings.LastIndex(rest, " (fetch)"), strings.LastIndex(rest, " (push)"))
+		if end >= 0 {
+			rest = rest[:end]
+		}
+		if !slices.Contains(urls, rest) {
+			urls = append(urls, rest)
+		}
+	}
+	return urls, nil
+}
+
+// outsideRepository reports that dir is certainly in no repository: neither
+// it nor a parent has a .git, and the environment names none.
+func outsideRepository(dir string) bool {
+	if os.Getenv("GIT_DIR") != "" {
+		return false
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return false
+	}
+	if dir, err = filepath.EvalSymlinks(dir); err != nil {
+		return false
+	}
+	for {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return true
+		}
+		dir = parent
+	}
 }
 
 // Branch returns the checked-out branch of the repository at dir, or ""

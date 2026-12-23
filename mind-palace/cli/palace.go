@@ -23,9 +23,9 @@ const sessionIDEnv = "CLAUDE_CODE_SESSION_ID"
 // remote store go to stderr: a server that does not answer (writes are
 // still made locally and reported, `mind-palace sync --from file --to
 // clued-server` reconciles) and a project derived from the directory name.
-// Every write is credited to the session in CLAUDE_CODE_SESSION_ID (the
-// `sessions` front matter field); `mcp` opens through here too, `serve`
-// credits nothing (noSession).
+// Writes are credited to the session in CLAUDE_CODE_SESSION_ID (the
+// `sessions` front matter field) as the repository's sessionIds says; `mcp`
+// opens through here too, `serve` credits nothing (noSession).
 func (a *App) openPalace(ctx context.Context, cwd string, cfg *config.Config) (*clientcfg.Opened, error) {
 	sessionID := os.Getenv(sessionIDEnv)
 	if a.noSession {
@@ -35,7 +35,7 @@ func (a *App) openPalace(ctx context.Context, cwd string, cfg *config.Config) (*
 	if a.localOnly {
 		sc = session.Config{}
 	}
-	opened, err := clientcfg.Open(ctx, cwd, cfg, sc, clientcfg.Options{Probe: true, Session: sessionID, StateDir: a.localEditsDir()})
+	opened, err := clientcfg.Open(ctx, cwd, cfg, sc, clientcfg.Options{Probe: true, Session: sessionID, StateDir: a.besideConfig("local-edits"), VisibilityDir: a.besideConfig("repo-visibility")})
 	if err != nil {
 		return nil, &service.Error{Kind: service.KindStorage, Message: err.Error()}
 	}
@@ -53,15 +53,16 @@ func (a *App) openPalace(ctx context.Context, cwd string, cfg *config.Config) (*
 	return opened, nil
 }
 
-// localEditsDir is the folder of the local-edit records and shared
-// markers of shared projects (clientcfg.Options.StateDir): local-edits/
-// beside the clued config file.
-func (a *App) localEditsDir() string {
+// besideConfig is the folder name beside the clued config file:
+// local-edits/ holds the local-edit records and shared markers of shared
+// projects (clientcfg.Options.StateDir), repo-visibility/ what sessionIds
+// auto learned about remotes (clientcfg.Options.VisibilityDir).
+func (a *App) besideConfig(name string) string {
 	p := a.sess.configPath
 	if p == "" {
 		p = session.DefaultConfigPath()
 	}
-	return filepath.Join(filepath.Dir(absPath(p)), "local-edits")
+	return filepath.Join(filepath.Dir(absPath(p)), name)
 }
 
 // processDir reads the process's working directory; tests replace it to

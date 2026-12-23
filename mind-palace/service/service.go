@@ -13,8 +13,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -44,27 +42,14 @@ type Palace struct {
 	// claimMu serialises claims within the process (see Service.Claim).
 	claimMu  sync.Mutex
 	services map[string]*Service
-	// session is the Claude Code session every write is credited to ("" for none).
-	session string
+	// session is the Claude Code session writes are credited to ("" for
+	// none) and visibility what decides it under sessionIds auto (sessionids.go).
+	session    string
+	visibility func(ctx context.Context, kind string) Visibility
 }
 
 // PalaceOption tunes NewPalace.
 type PalaceOption func(*Palace)
-
-// sessionIDRe is the shape of a session id the schemas accept.
-var sessionIDRe = regexp.MustCompile(`^[A-Za-z0-9-]{8,64}$`)
-
-// WithSession credits every write of the palace to the Claude Code session
-// id: save appends it to the document's `sessions` once. An id that does
-// not look like one (empty, spaces, too short) is ignored, so writes go on
-// uncredited rather than failing.
-func WithSession(id string) PalaceOption {
-	return func(p *Palace) {
-		if sessionIDRe.MatchString(id) {
-			p.session = id
-		}
-	}
-}
 
 // NewPalace builds a service for every registered kind. bus may be nil.
 func NewPalace(cfg *config.Config, st store.Store, bus *events.Bus, opts ...PalaceOption) (*Palace, error) {
@@ -128,9 +113,6 @@ func (p *Palace) Services() []*Service {
 
 // Config returns the effective configuration.
 func (p *Palace) Config() *config.Config { return p.cfg }
-
-// Session returns the session id writes are credited to ("" for none).
-func (p *Palace) Session() string { return p.session }
 
 // Bus returns the event bus.
 func (p *Palace) Bus() *events.Bus { return p.bus }
@@ -379,13 +361,11 @@ func (s *Service) sameKindLinks(fm *model.FrontMatter) []model.Link {
 	return fm.PlanLinks()
 }
 
-// save stamps `updated` and the palace's session, validates and writes the
+// save stamps `updated` and credits the session, validates and writes the
 // document, then publishes.
 func (s *Service) save(ctx context.Context, d *model.Document, op string, action string) (*model.Document, error) {
 	d.Kind = s.kind.Name
-	if id := s.palace.session; id != "" && !slices.Contains(d.FrontMatter.Sessions, id) {
-		d.FrontMatter.Sessions = append(d.FrontMatter.Sessions, id)
-	}
+	s.creditSession(ctx, d)
 	if action == events.ActionCreated {
 		d.FrontMatter.Updated = d.FrontMatter.Created
 	} else {

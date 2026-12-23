@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/robbiebyrd/clued/mind-palace/events"
@@ -54,9 +53,7 @@ func (s *Service) pushLocalEdit(ctx context.Context, id string) error {
 	d.Kind = s.kind.Name
 	d.Content = e.Doc.Content
 	d.FrontMatter.NormalizeDates()
-	if sid := s.palace.session; sid != "" && !slices.Contains(d.FrontMatter.Sessions, sid) {
-		d.FrontMatter.Sessions = append(d.FrontMatter.Sessions, sid)
-	}
+	s.creditSession(ctx, d)
 	d.FrontMatter.Updated = s.timestamp()
 	d.Content = markdown.SetH1(d.Content, d.FrontMatter.Title)
 	where := e.Store

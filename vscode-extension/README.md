@@ -53,9 +53,15 @@ button, and every minute while the section is open.
 A document records the sessions that wrote it in its `sessions` front
 matter field, which mind-palace fills from the release that added it on:
 writes made earlier, and status moves made from VSCode, are not credited to
-any session, so an older session shows empty sections. If the sessions
-cannot be listed (no session store configured, the server is down) the
-message shows in this section only, and Plans and Stories stay unfiltered.
+any session, so an older session shows empty sections. In a repository that
+is public, or whose visibility mind-palace cannot learn, it leaves the field
+out by default, so a session there shows no plans or stories, or only those
+that already name it; `sessionIds` in the repository's
+`mind-palace.config.yaml` changes that
+([Session ids in documents](../docs/plans-and-stories.md#session-ids-in-documents)).
+If the sessions cannot be listed (no session store configured, the server is
+down) the message shows in this section only, and Plans and Stories stay
+unfiltered.
 
 ## The preview
 

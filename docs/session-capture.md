@@ -264,6 +264,10 @@ config file from the earlier Node implementation keeps working; its
 `mcpPort` is no longer read (the session tools are served over stdio, not
 SSE on port 8086).
 
+Whether plans and stories name the session that wrote them is set per
+repository, not here: see
+[Session ids in documents](plans-and-stories.md#session-ids-in-documents).
+
 ## Running the daemon by hand
 
 Either let the hook do what every session start does:
