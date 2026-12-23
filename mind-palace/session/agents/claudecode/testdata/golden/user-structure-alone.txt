@@ -1,0 +1,9 @@
+structure-beside-text
+    {"v":1,"agent":"claude-code","native":"user","events":[{"step":{"source":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}},{"action":{"action_id":"seq:37#1","extensions":{"com.robbiebyrd.clued":{"result_kind":"text","text":"User rejected tool use"}}}}]}
+structure-beside-a-prompt
+    {"v":1,"agent":"claude-code","native":"user","events":[{"step":{"source":"user","content":[{"type":"text","text":"go on"}],"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}},{"action":{"action_id":"seq:38#0","canonical":{"type":"shell_command","shell_command":{"exit_code":2}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"bash","stdout":"one\ntwo"}}}}]}
+structure-without-blocks
+    {"v":1,"agent":"claude-code","native":"user","events":[{"action":{"action_id":"seq:39#0","canonical":{"type":"subagent","subagent":{"trajectory_id":"agent-7"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"task","text":"Fine.","description":"Review","status":"completed"}}}}]}
+structure-without-message
+    {"v":1,"agent":"claude-code","native":"user","events":[{"action":{"action_id":"seq:40#0","extensions":{"com.robbiebyrd.clued":{"result_kind":"other","keys":["answers"]}}}}]}
+    note: the line has no message object

@@ -1,0 +1,6 @@
+unknown-type-with-message
+    {"v":1,"agent":"claude-code","native":"frobnicate","events":[{"step":{"source":"user","content":[{"type":"text","text":"Error: said by a type no one knows"}]}},{"action":{"action_id":"toolu_x15","output":[{"type":"text","text":"no"}],"errored":true}}]}
+    note: the type of the line is unknown
+no-type-with-message
+    {"v":1,"agent":"claude-code","native":"other","events":[{"step":{"source":"agent","content":[{"type":"text","text":"A reply without a type."}],"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}}]}
+    note: the line has no type

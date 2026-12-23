@@ -1,0 +1,16 @@
+away-summary
+    {"v":1,"agent":"claude-code","native":"system:away_summary","timestamp":"2026-01-15T10:07:00.000Z","session_id":"golden-session","events":[{"step":{"source":"system","content":[{"type":"text","text":"You were away: the coupon tests passed."}],"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}}]}
+system-without-subtype
+    {"v":1,"agent":"claude-code","native":"system","timestamp":"2026-01-15T10:07:05.000Z","session_id":"golden-session","events":[{"step":{"source":"system","content":[{"type":"text","text":"A note of the harness."}],"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}}]}
+system-content-like-an-error
+    {"v":1,"agent":"claude-code","native":"system:informational","timestamp":"2026-01-15T11:32:00.000Z","session_id":"golden-session","events":[{"step":{"source":"system","content":[{"type":"text","text":"Error: the status line printed a stack trace"}],"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}}]}
+notice-with-earliest-time
+    {"v":1,"agent":"claude-code","native":"system:informational","timestamp":"2026-01-15T09:59:00.000Z","session_id":"golden-session","events":[{"step":{"source":"system","content":[{"type":"text","text":"Stored late, written before everything else."}],"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}}]}
+notice-with-latest-time
+    {"v":1,"agent":"claude-code","native":"system:informational","timestamp":"2026-01-16T09:01:00.000Z","session_id":"golden-session","events":[{"step":{"source":"system","content":[{"type":"text","text":"Written after everything else, stored before it."}],"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}}]}
+system-content-and-summary
+    {"v":1,"agent":"claude-code","native":"system:away_summary","events":[{"step":{"source":"system","content":[{"type":"text","text":"You were away."}],"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}},{"extension":{"text":"The coupon tests passed."}}]}
+system-summary-alone
+    {"v":1,"agent":"claude-code","native":"system:away_summary","events":[{"extension":{"text":"The rates were updated."}}]}
+structure-of-a-system-record
+    {"v":1,"agent":"claude-code","native":"system:informational","events":[{"step":{"source":"system","content":[{"type":"text","text":"A command ran."}],"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}},{"action":{"action_id":"seq:41#0","canonical":{"type":"shell_command","shell_command":{}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"bash","stderr":"no such file"}}}}]}
