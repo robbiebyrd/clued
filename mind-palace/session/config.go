@@ -54,9 +54,11 @@ type Config struct {
 	// which posts LimitsSampled events (CLUED_STATUS_LINE).
 	StatusLine bool `json:"statusLine"`
 
-	// CodexCapture turns on capture of Codex sessions (codexCapture,
-	// CLUED_CODEX_CAPTURE; off by default): with it false nothing reads,
-	// watches or tails under the Codex folder. CodexSessionsDir is where
+	// CodexCapture (codexCapture, CLUED_CODEX_CAPTURE; off by default) is
+	// reserved for the Codex rollout tailer of story 0223-pzk, which it will
+	// turn on. Nothing reads it, or CodexSessionsDir, today: Codex hook events
+	// are captured through `hook install --agent codex` whatever it says, and
+	// nothing reads the rollouts. CodexSessionsDir is where
 	// Codex keeps its rollouts (codexSessionsDir, CLUED_CODEX_SESSIONS_DIR;
 	// $CODEX_HOME/sessions, CODEX_HOME defaulting to ~/.codex, ~/ expanded).
 	// Resolving it only builds the path; it never stats or creates it.

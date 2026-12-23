@@ -453,7 +453,9 @@ type Store interface {
 	SetLiveState(ctx context.Context, accountID, sessionID, state, reason string, at time.Time) (previous string, changed bool, err error)
 	// SetSessionMeta sets the given fields (the session metadata the
 	// transcript's sidecar records carry: title, title_kind, slug,
-	// permission_mode, pr_link, worktree, entrypoint, claude_version) on
+	// permission_mode, pr_link, worktree, entrypoint, claude_version; and
+	// memory, "off" when a hook event says CLUED_MEMORY turned memory off,
+	// which the memory engine reads to leave the session alone) on
 	// the session; empty fields write nothing; a session the account does
 	// not have is ErrNotFound. Where the store is local it also takes
 	// agent and project_path, which session migrate session-agents

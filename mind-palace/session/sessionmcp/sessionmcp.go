@@ -125,10 +125,6 @@ func New(cfg session.Config, connect func(ctx context.Context) (session.Store, e
 	return &Tools{cfg: cfg, accountID: accountID, conn: &storeConn{connect: connect}, code: &codeConn{}, child: repoChild{slots: make(chan struct{}, maxChildren)}}
 }
 
-// Subset returns the tools for one deployment: remote leaves out
-// restore_session and prime_context, which need the local disk, so a server
-// can offer the rest over HTTPS; false is the full set the stdio servers
-// serve. The result shares the store connection and the account rule.
 // annotations are the hints of a tool: read-only, or destructive.
 func annotations(spec toolSpec) *mcp.ToolAnnotations {
 	a := &mcp.ToolAnnotations{ReadOnlyHint: spec.readOnly}
@@ -139,6 +135,10 @@ func annotations(spec toolSpec) *mcp.ToolAnnotations {
 	return a
 }
 
+// Subset returns the tools for one deployment: remote leaves out every tool
+// in localTools (they touch the local disk or repository, or delete), so a
+// server can offer the rest over HTTPS; false is the full set the stdio
+// servers serve. The result shares the store connection and the account rule.
 func (t *Tools) Subset(remote bool) *Tools {
 	out := *t
 	out.remote = remote
