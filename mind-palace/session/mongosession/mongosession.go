@@ -35,6 +35,8 @@ const (
 
 	// namespaceExists is the server error code for creating a collection that exists.
 	namespaceExists = 48
+	// unauthorized is the server error code for a command the user has no right to.
+	unauthorized = 13
 )
 
 // Store is a MongoDB-backed session.Store. Connect must be called before use.
@@ -260,11 +262,40 @@ func (s *Store) Connect(ctx context.Context) error {
 	s.applyRetention(ctx)
 
 	err := s.db.CreateView(ctx, sessionFull, sessions, sessionFullPipeline)
-	var cmdErr mongo.CommandError
-	if errors.As(err, &cmdErr) && cmdErr.Code == namespaceExists {
-		err = s.db.RunCommand(ctx, key("collMod", sessionFull, "viewOn", sessions, "pipeline", sessionFullPipeline)).Err()
+	if hasCode(err, namespaceExists) {
+		err = s.updateView(ctx, func() error {
+			return s.db.RunCommand(ctx, key("collMod", sessionFull, "viewOn", sessions, "pipeline", sessionFullPipeline)).Err()
+		})
 	}
 	return err
+}
+
+// updateView gives an existing session_full view this version's pipeline.
+// modify does it in one command, which the readWrite role does not allow; the
+// view is then dropped and created again, which that role does. Nothing in
+// clued reads the view, so a user who may do neither keeps the old one.
+func (s *Store) updateView(ctx context.Context, modify func() error) error {
+	err := modify()
+	if !hasCode(err, unauthorized) {
+		return err
+	}
+	// Only ever drop a view: a collection of this name would hold data.
+	views, err := s.db.ListCollectionNames(ctx, key("name", sessionFull, "type", "view"))
+	if err == nil && len(views) == 1 {
+		err = s.db.Collection(sessionFull).Drop(ctx)
+	}
+	if err == nil {
+		err = s.db.CreateView(ctx, sessionFull, sessions, sessionFullPipeline)
+	}
+	if err != nil && !hasCode(err, namespaceExists) { // exists: another process was faster
+		s.logger().Warn("clued: the session_full view keeps its old pipeline", "error", err)
+	}
+	return nil
+}
+
+func hasCode(err error, code int32) bool {
+	var cmdErr mongo.CommandError
+	return errors.As(err, &cmdErr) && cmdErr.Code == code
 }
 
 // Close disconnects from MongoDB.

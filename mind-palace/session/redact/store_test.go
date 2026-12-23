@@ -63,6 +63,7 @@ func capture(t *testing.T, store session.Store, cwd string) string {
 	transcript := filepath.Join(projects, "-repo", sid+".jsonl")
 	writeJSONL(t, transcript,
 		map[string]any{"type": "summary", "summary": "set the key " + secrets[0]},
+		map[string]any{"type": "ai-title", "aiTitle": "rotate " + secrets[0], "sessionId": sid},
 		map[string]any{"type": "user", "cwd": cwd, "sessionId": sid, "message": map[string]any{"role": "user", "content": "use " + secrets[1] + " and <private>my private diary</private>"}},
 		map[string]any{"type": "assistant", "cwd": cwd, "sessionId": sid, "message": map[string]any{"role": "assistant", "content": []any{
 			map[string]any{"type": "tool_use", "id": "t1", "name": "Bash", "input": map[string]any{"command": "gh auth login --with-token " + secrets[2]}},
@@ -119,6 +120,9 @@ func TestNoStoredDocumentHoldsASeededSecret(t *testing.T) {
 		if !strings.Contains(stored, mark) {
 			t.Errorf("the store holds no %s", mark)
 		}
+	}
+	if !strings.Contains(stored, `"title":"rotate [REDACTED:api-key]"`) {
+		t.Error("the store holds no masked title")
 	}
 	// What was captured is still there: the session, its lines, the blob.
 	if !strings.Contains(stored, `"t1.txt"`) || !strings.Contains(stored, `"agent-a"`) || !strings.Contains(stored, `"seq":2`) {
