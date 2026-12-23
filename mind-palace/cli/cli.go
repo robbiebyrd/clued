@@ -1286,6 +1286,7 @@ func (a *App) mcpCmd() *cobra.Command {
 			// plugin cache this directory is the plugin's copy, never the
 			// caller's repository (mcprepo).
 			repo := a.repoResolver()
+			a.repairPluginRoot(repo)
 			startDir := workingDir()
 			var unbound error
 			if repo.InPluginCache(startDir) {

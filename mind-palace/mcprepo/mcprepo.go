@@ -116,7 +116,8 @@ func Capabilities() *mcp.ServerCapabilities {
 type Resolver struct {
 	// Getwd returns the server's working directory (os.Getwd when nil).
 	Getwd func() (string, error)
-	// Getenv reads CODEX_HOME and PLUGIN_ROOT (os.Getenv when nil).
+	// Getenv reads CODEX_HOME, PLUGIN_ROOT and CLAUDE_CONFIG_DIR
+	// (os.Getenv when nil).
 	Getenv func(string) string
 	// HomeDir is the home directory CODEX_HOME defaults under
 	// (os.UserHomeDir when nil).
@@ -278,6 +279,35 @@ func (r *Resolver) InPluginCache(dir string) bool {
 		}
 	}
 	return false
+}
+
+// CodexPluginRoot is the plugin folder Codex started this server from: the
+// PLUGIN_ROOT Codex sets for a plugin's MCP servers, when it lies in a Codex
+// plugin cache. It is "" for any other server: one without PLUGIN_ROOT
+// (Claude Code sets CLAUDE_PLUGIN_ROOT; a server registered in a config file
+// has neither), a folder outside a cache (a dev checkout), or Claude Code's
+// own cache, which has the same shape under $CLAUDE_CONFIG_DIR or ~/.claude.
+func (r *Resolver) CodexPluginRoot() string {
+	root := r.getenv("PLUGIN_ROOT")
+	if !filepath.IsAbs(root) || !r.InPluginCache(root) {
+		return ""
+	}
+	claude := r.getenv("CLAUDE_CONFIG_DIR")
+	if claude == "" {
+		h, err := r.homeDir()
+		if err != nil || h == "" {
+			return ""
+		}
+		claude = filepath.Join(h, ".claude")
+	}
+	for _, c := range spellings(filepath.Join(claude, "plugins")) {
+		for _, d := range spellings(root) {
+			if within(d, c) {
+				return ""
+			}
+		}
+	}
+	return filepath.Clean(root)
 }
 
 // spellings is p cleaned, and p with its symbolic links followed when that

@@ -165,9 +165,14 @@ content is kept, but the file is rewritten with its formatting normalised
 (two-space indent, top-level keys and event names sorted). Every entry runs
 the launcher `~/.claude/plugins/data/clued/bin/clued-hook`, which reads the
 plugin root from `plugin-root` next to it; every Claude Code session start
-rewrites that file, so a plugin update needs no Codex change. The same listeners as in Claude Code answer: the write guard (it
-checks Codex's `apply_patch` hunks too), the peer and stop guards, the status
-review, the prime report and the capture of the session.
+rewrites that file, so a plugin update needs no Codex change. If you use only
+Codex, with clued installed as a Codex plugin, its MCP servers repair the file
+when they start and the folder it names is gone (an update removed it); hooks
+that run before the servers have started still do nothing.
+
+The same listeners as in Claude Code answer: the write guard (it checks Codex's
+`apply_patch` hunks too), the peer and stop guards, the status review, the
+prime report and the capture of the session.
 
 - **Trust.** Codex runs a hook only once its definition hash is trusted, so the
   install also writes a `[hooks.state."<key>"]` table with `trusted_hash` per

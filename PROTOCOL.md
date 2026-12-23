@@ -124,7 +124,8 @@ entries alone:
   folder (Claude Code sets it, per plugin id, for hook processes), the same
   launcher and `plugin-root` are also written in clued's own data folder
   `$HOME/.claude/plugins/data/clued`, which Codex's entries run, so every
-  session start refreshes them.
+  session start refreshes them. A Codex session, too, repairs a stale
+  `plugin-root` in that folder (6.5).
 - `--codex`: runs `hook install --agent codex` with the launcher and record
   of clued's own data folder (`$HOME/.claude/plugins/data/clued/bin/clued-hook`,
   `…/codex-hooks.json`), whatever `CLAUDE_PLUGIN_DATA` is, and reads its
@@ -504,7 +505,9 @@ envelope of section 1.1; any other `--agent` is a `bad_request` (exit 2).
   the definition changed), `unreachable` (a current entry whose launcher is
   missing, or whose `plugin-root` next to it names no folder holding
   `scripts/clued`, so Codex would run it as a silent no-op; next step a Claude
-  Code session start, which rewrites `plugin-root`, or `register-hooks --codex`),
+  Code session start, which rewrites the launcher and `plugin-root`, or a Codex
+  session with the clued plugin, whose MCP servers repair a stale `plugin-root`
+  (6.5), or `register-hooks --codex`),
   `untrusted` (a current entry whose row is missing from
   `config.toml`'s trust table, next step `register-hooks --codex`, or whose
   `trusted_hash` is not the hash clued computes for it, next step `/hooks` in
@@ -911,6 +914,8 @@ repository of each tool call from the call's `_meta` (6.4). The root
 hooks from the plugin; `.agents/plugins/marketplace.json` is the Codex
 marketplace `clued`. Registering the servers in `~/.codex/config.toml`
 instead still works: they then start in the session's working directory.
+Started from the plugin folder, the servers also repair the Codex hook
+launcher's `plugin-root` (6.5).
 
 ## 4. The capture daemon (local mode)
 
@@ -2101,6 +2106,32 @@ plugin cache whatever the call carries, since it watches the startup
 palace. The tools over the account's store
 (`find_sessions`, `search_*`, `usage`, `get_*`, `read_transcript`,
 `restore_session`, …) are never refused.
+
+### 6.5 The hook launcher's `plugin-root`
+
+A Codex plugin update installs the new version's folder and removes the old
+one, which the hook launcher's `plugin-root` (2.5) may name; every Codex hook
+is then a silent no-op. So each stdio server (`session mcp` and `mcp`) checks
+it once at start, before it serves, and rewrites
+`$HOME/.claude/plugins/data/clued/plugin-root` (the plugin folder and a
+newline, through a temporary file and a rename) when all of these hold:
+
+- `PLUGIN_ROOT` is an absolute folder that holds `scripts/clued` and lies in
+  a Codex plugin cache (as in 6.4), and not under Claude Code's
+  `$CLAUDE_CONFIG_DIR/plugins` (`~/.claude/plugins`). A dev checkout, a
+  Claude Code plugin folder and a server without `PLUGIN_ROOT` (one
+  registered in a config file) repair nothing.
+- the Codex install record `$HOME/.claude/plugins/data/clued/codex-hooks.json`
+  exists;
+- `plugin-root` is missing or empty, or names a folder without
+  `scripts/clued` (the rule by which `hook check` reports `unreachable`).
+
+A value naming a clued plugin is left byte-identical, whatever folder it
+names (Claude Code shares the file). The launcher itself is not written. The
+repair never fails the server and prints nothing on stdout; a problem is one
+line on stderr, `clued: could not repair the Codex hooks' plugin-root: <error>`.
+Both servers do it, since either may be disabled; it is idempotent. Hooks
+Codex runs before a server has started are still no-ops.
 
 ## 7. The clued server (HTTPS)
 
