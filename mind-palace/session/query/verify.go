@@ -121,12 +121,12 @@ func (s *Service) Verification(ctx context.Context, args VerificationArgs) (Veri
 	if err != nil {
 		return out, err
 	}
-	results := map[string]Activity{}
+	results := map[string]callResult{}
 	for _, l := range resultLines {
-		if a := activityOf(l); a.ToolUseID != "" {
-			if _, seen := results[a.ToolUseID]; !seen {
-				results[a.ToolUseID] = a
-			}
+		if id := toolUseIDOf(l); id != "" {
+			res := results[id]
+			res.add(l)
+			results[id] = res
 		}
 	}
 
@@ -150,20 +150,30 @@ func (s *Service) Verification(ctx context.Context, args VerificationArgs) (Veri
 			if !p.ok {
 				continue
 			}
+			res := results[toolUseID] // none for a call without an id
+			if l.Map("enrichments").Map("tool-result-detail") != nil {
+				res.add(l) // the call holds its result
+			}
 			// The line's cwd is the shell's directory when the call was
 			// made (a cd in an earlier call moves it); the session's cwd is
-			// the fallback for lines stored without one.
+			// the fallback for lines stored without one. A line of another
+			// agent names it in its record, that of the call or, when the
+			// call did not say, that of a result.
 			dir, fromLine := cwds[id], false
-			if c, _ := l.Line().String("cwd"); filepath.IsAbs(c) {
-				dir, fromLine = c, true
+			lineCwd, _ := l.Line().String("cwd")
+			for _, c := range []string{recordCwd(l), res.cwd, lineCwd} {
+				if filepath.IsAbs(c) {
+					dir, fromLine = c, true
+					break
+				}
 			}
 			cd, inside := runDir(dir, dirs[0], p.cds, !fromLine)
 			if !inside {
 				continue
 			}
 			run := CheckRun{Command: p.label, Status: CheckUnknown, At: at, SessionID: id, ToolUseID: toolUseID, Cd: cd}
-			if res, ok := results[toolUseID]; ok && toolUseID != "" {
-				run.ExitCode, run.Status = checkStatus(res, p.masked)
+			if res.known() {
+				run.ExitCode, run.Status = checkStatus(res.Activity, p.masked)
 			}
 			runs = append(runs, run)
 		}
@@ -189,6 +199,64 @@ func (s *Service) Verification(ctx context.Context, args VerificationArgs) (Veri
 		}
 	}
 	return out, nil
+}
+
+// callResult is what the lines of one call say of how it ended.
+type callResult struct {
+	// Activity is the line that says most: see add.
+	Activity
+	// cwd is the folder the newest record that has one names.
+	cwd  string
+	seen bool
+	// other says the lines are of another agent than Claude Code.
+	other bool
+}
+
+// add reads one more line with a result of the call; the newest comes first.
+// Claude Code writes one result, and of copies the newest counts. Another
+// agent can write several: one with the exit code, one with the output, one
+// from when the command still ran. The newest with an exit code counts, else
+// the newest that says the call failed, else the newest.
+func (c *callResult) add(l session.Doc) {
+	a := activityOf(l)
+	if c.cwd == "" {
+		c.cwd = recordCwd(l)
+	}
+	c.other = ofOtherAgent(l)
+	if !c.seen || c.other && says(a) > says(c.Activity) {
+		c.Activity = a
+	}
+	c.seen = true
+}
+
+// says ranks a result by what it says of how the call ended.
+func says(a Activity) int {
+	switch {
+	case a.Result["exit_code"] != nil:
+		return 2
+	case a.IsError:
+		return 1
+	}
+	return 0
+}
+
+// known reports whether the lines say how the call ended. Any result of
+// Claude Code does. One of another agent with neither an exit code nor an
+// error does not: the command still ran when it was written.
+func (c *callResult) known() bool {
+	return c.seen && (!c.other || says(c.Activity) > 0)
+}
+
+// recordCwd is the folder the line's neutral record names, "" when the store
+// returned none.
+func recordCwd(l session.Doc) string {
+	cwd, _ := l.Map("agent_line").String("cwd")
+	return cwd
+}
+
+func toolUseIDOf(l session.Doc) string {
+	id, _ := l.Map("enrichments").Map("activity-kind").String("tool_use_id")
+	return id
 }
 
 // sessionsIn returns the cwd (the project path when it has none) of each of
@@ -242,9 +310,15 @@ func checkStatus(res Activity, masked bool) (*int, string) {
 		}
 	}
 	interrupted, _ := res.Result["interrupted"].(bool)
+	stopped := res.Stopped()
+	if stopped {
+		exit = nil // the code is not the command's
+	}
 	switch {
 	case masked:
 		return exit, CheckMasked
+	case stopped:
+		return exit, CheckInterrupted
 	case res.IsError || exit != nil && *exit != 0:
 		return exit, CheckFailed
 	case interrupted:

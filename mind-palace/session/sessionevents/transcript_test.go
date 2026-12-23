@@ -10,6 +10,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/tail"
 )
 
 func tline(seq int, text string) session.TranscriptLine {
@@ -265,5 +266,61 @@ func TestSubagentLinesPublishOnePerLine(t *testing.T) {
 	}
 	if n := len(r.rec.all()); n != 3 {
 		t.Errorf("published after a failed write: %v", r.rec.types())
+	}
+}
+
+func codexTLine(seq int, line string) session.TranscriptLine {
+	return session.TranscriptLine{SessionID: sid, Seq: seq, AccountID: acct, Agent: session.AgentCodex, Line: tail.DecodeLine(line)}
+}
+
+// TestExcerptOfACodexLine: the text of a message or a tool is what is said;
+// any other line falls back to the raw line.
+func TestExcerptOfACodexLine(t *testing.T) {
+	long := strings.Repeat("é", 600)
+	r := newRig(t)
+	r.upsert(t, orig)
+	want := [][2]string{}
+	var ls []session.TranscriptLine
+	for _, c := range []struct{ line, typ, excerpt string }{
+		{`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Fix the total."}]}}`, "response_item", "Fix the total."},
+		{`{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Fixed."},{"type":"output_text","text":"Anything else?"}]}}`, "response_item", "Fixed. Anything else?"},
+		{`{"type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"Which total?"}]}}`, "response_item", "Which total?"},
+		{`{"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"c","arguments":"{\"cmd\":\"ls\"}"}}`, "response_item", `exec_command {"cmd":"ls"}`},
+		{`{"type":"response_item","payload":{"type":"function_call_output","call_id":"c","output":"a.go"}}`, "response_item", "a.go"},
+		{`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"exec-1","command":["bash","-lc","ls"],"cwd":"/r","status":"completed","exit_code":0,"aggregated_output":"a.go"}}}`, "event_msg", `exec_command {"cmd":"ls","workdir":"/r"} a.go`},
+		{`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"exec-2","status":"declined","changes":{"/r/a.go":{"type":"delete"}},"stderr":"patch rejected by user"}}}`, "event_msg", "apply_patch /r/a.go patch rejected by user"},
+		{`{"type":"response_item","payload":{"type":"function_call","name":"list_agents","call_id":"c","arguments":""}}`, "response_item", "list_agents"},
+		{`{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"` + long + `"}]}}`, "response_item", long[:2*maxLineExcerpt]},
+		{`{"type":"event_msg","payload":{"type":"token_count"}}`, "event_msg", ""},
+		{`{"type":"note","text":"a text of the line itself"}`, "note", "a text of the line itself"},
+		{`not JSON`, "", "not JSON"},
+	} {
+		ls = append(ls, codexTLine(len(ls), c.line))
+		want = append(want, [2]string{c.typ, c.excerpt})
+	}
+	r.lines(t, ls...)
+	r.clk.Advance(time.Second)
+	listed := data(t, r.rec.all()[0])["lines"].([]any)
+	if len(listed) != len(want) {
+		t.Fatalf("%d lines are listed, want %d", len(listed), len(want))
+	}
+	for i, l := range listed {
+		got := l.(map[string]any)
+		if got["type"] != want[i][0] || got["excerpt"] != want[i][1] {
+			t.Errorf("line %d: type %q, excerpt %q, want %q, %q", i, got["type"], got["excerpt"], want[i][0], want[i][1])
+		}
+	}
+}
+
+// TestExcerptOfAnInputThatIsNoObject: Claude Code's calls read as they are
+// written, whatever their input is.
+func TestExcerptOfAnInputThatIsNoObject(t *testing.T) {
+	for input, want := range map[string]string{
+		`"input":"system"`: `Edit "system"`, `"input":[1]`: "Edit [1]", `"input":null`: "Edit null", `"id":"t1"`: "Edit null", `"input":{"a":1}`: `Edit {"a":1}`,
+	} {
+		line := tail.DecodeLine(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Edit",` + input + `}]}}`)
+		if got := excerptText("", 0, lineMap(line)); got != want {
+			t.Errorf("%s: excerpt %q, want %q", input, got, want)
+		}
 	}
 }

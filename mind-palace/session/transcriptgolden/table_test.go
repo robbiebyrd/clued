@@ -44,7 +44,7 @@ var readerTable = []covered{
 	{18, "enricher message-stats", []string{"enrichers/message-stats.txt"}, ""},
 	{19, "enricher model", []string{"enrichers/model.txt"}, ""},
 	{20, "enricher privacy-redact", []string{"enrichers/privacy-redact.txt"}, ""},
-	{21, "enricher search-text", []string{"enrichers/search-text.txt"}, "session.LineText"},
+	{21, "enricher search-text", []string{"enrichers/search-text.txt"}, "agentline.LineText"},
 	{22, "enricher skill-detector", []string{"enrichers/skill-detector.txt"}, ""},
 	{23, "enricher system-record", []string{"enrichers/system-record.txt"}, ""},
 	{24, "enricher thinking-stats", []string{"enrichers/thinking-stats.txt"}, ""},

@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/query"
 )
@@ -99,6 +100,21 @@ type verifyLine struct {
 	cwd      string
 	activity session.Doc
 	result   session.Doc
+	// agent and agentCwd are those of a line of another agent than Claude Code.
+	agent    string
+	agentCwd string
+}
+
+// codexIn makes l a line of Codex, whose record names the folder dir.
+func codexIn(l verifyLine, dir string) verifyLine {
+	l.agent, l.agentCwd = session.AgentCodex, dir
+	return l
+}
+
+// withResult makes a call hold its own result.
+func withResult(l verifyLine, isError bool, detail session.Doc) verifyLine {
+	l.activity["is_error"], l.result = isError, detail
+	return l
 }
 
 // inDir sets the line's own cwd, the shell's directory when Claude Code
@@ -139,7 +155,10 @@ func seedVerify(t *testing.T, st session.Store, acc string, lines []verifyLine) 
 		if l.cwd != "" {
 			raw["cwd"] = l.cwd
 		}
-		line := session.TranscriptLine{SessionID: l.session, Seq: seq, AccountID: acc, Line: raw}
+		line := session.TranscriptLine{SessionID: l.session, Seq: seq, AccountID: acc, Line: raw, Agent: l.agent}
+		if l.agentCwd != "" {
+			line.AgentLine = &record.Record{Agent: l.agent, Cwd: l.agentCwd}
+		}
 		must(t, st.UpsertTranscriptLines(ctx, []session.TranscriptLine{line}))
 		enrich := func(name string, value session.Doc) {
 			pending, err := st.Unenriched(ctx, "transcript_lines", name, 0)
@@ -498,5 +517,130 @@ func TestVerificationReadsTheLinesCwd(t *testing.T) {
 	}
 	if _, ok := byLabel["cargo test"]; ok {
 		t.Error("a run whose shell was outside the repository must be skipped")
+	}
+}
+
+// codexRuns are the runs of the lines, which are of a Codex session in /r.
+func codexRuns(t *testing.T, lines ...verifyLine) map[string]query.CheckRun {
+	t.Helper()
+	st := memsession.New()
+	seedSessionIn(t, st, account, "cx", "/r", "/r")
+	for i := range lines {
+		lines[i].agent = session.AgentCodex
+	}
+	seedVerify(t, st, account, lines)
+	return runByLabel(verification(t, st, "/r"))
+}
+
+func requireRun(t *testing.T, runs map[string]query.CheckRun, label, status string, exit any) {
+	t.Helper()
+	r, ok := runs[label]
+	var got any
+	if r.ExitCode != nil {
+		got = *r.ExitCode
+	}
+	if !ok || r.Status != status || got != exit {
+		t.Errorf("%s = %q with exit code %v (found: %v), want %q with %v", label, r.Status, got, ok, status, exit)
+	}
+}
+
+// TestCheckWithItsResultOnOneLine: Codex writes one line for a command a
+// script ran, with the call and its result.
+func TestCheckWithItsResultOnOneLine(t *testing.T) {
+	runs := codexRuns(t,
+		withResult(bashCall("cx", "10:00", "exec-1", "go test ./..."), true, session.Doc{"tool": "bash", "summary": "exit 1, 3 lines", "exit_code": 1}),
+		withResult(bashCall("cx", "10:01", "exec-2", "go vet ./..."), false, session.Doc{"tool": "bash", "summary": "exit 0, 0 lines", "exit_code": 0}),
+		withResult(bashCall("cx", "10:02", "exec-3", "go test ./x | tail -5"), false, session.Doc{"tool": "bash", "summary": "exit 0, 5 lines", "exit_code": 0}),
+		bashCall("cx", "10:03", "exec-4", "go build ./..."),
+	)
+	requireRun(t, runs, "go test ./...", query.CheckFailed, 1)
+	requireRun(t, runs, "go vet ./...", query.CheckPassed, 0)
+	requireRun(t, runs, "go test ./x", query.CheckMasked, 0)
+	requireRun(t, runs, "go build ./...", query.CheckUnknown, nil)
+}
+
+// TestCheckThatStillRan: Codex answers a long command before it ends, and
+// writes how it ended on a later line of the same call.
+func TestCheckThatStillRan(t *testing.T) {
+	running := session.Doc{"tool": "bash", "summary": "1 lines, [running]", "status": record.StatusRunning}
+	exit := func(code int) session.Doc { return session.Doc{"tool": "bash", "summary": "exit", "exit_code": code} }
+	runs := codexRuns(t,
+		bashCall("cx", "10:00", "c-ends", "go test ./ends"),
+		toolResult("cx", "10:01", "c-ends", false, running),
+		toolResult("cx", "10:05", "c-ends", true, exit(1)),
+		bashCall("cx", "10:10", "c-runs", "go test ./runs"),
+		toolResult("cx", "10:11", "c-runs", false, running),
+		// The line with the exit code can also come first, and the output,
+		// on the other line, does not say how the command ended.
+		bashCall("cx", "10:20", "c-first", "go test ./first"),
+		toolResult("cx", "10:21", "c-first", true, exit(2)),
+		toolResult("cx", "10:22", "c-first", false, running),
+		bashCall("cx", "10:30", "c-output", "go test ./output"),
+		toolResult("cx", "10:31", "c-output", false, exit(0)),
+		toolResult("cx", "10:32", "c-output", false, session.Doc{"tool": "text", "summary": "ok"}),
+		withResult(bashCall("cx", "10:40", "c-piped", "go test ./piped | tail -5"), false, running),
+		// Nothing says how this one ended.
+		bashCall("cx", "10:50", "c-silent", "go test ./silent"),
+		toolResult("cx", "10:51", "c-silent", false, session.Doc{"tool": "text", "summary": "started"}),
+	)
+	requireRun(t, runs, "go test ./ends", query.CheckFailed, 1)
+	requireRun(t, runs, "go test ./runs", query.CheckUnknown, nil)
+	requireRun(t, runs, "go test ./first", query.CheckFailed, 2)
+	requireRun(t, runs, "go test ./output", query.CheckPassed, 0)
+	requireRun(t, runs, "go test ./piped", query.CheckUnknown, nil)
+	requireRun(t, runs, "go test ./silent", query.CheckUnknown, nil)
+}
+
+// TestCheckThatWasStopped: Codex gives a command it ended itself, because the
+// user or the session stopped it, the exit code -1. The check has no verdict.
+func TestCheckThatWasStopped(t *testing.T) {
+	exit := session.Doc{"tool": "bash", "summary": "exit -1, 0 lines", "exit_code": -1}
+	aborted := session.Doc{"tool": "text", "summary": "aborted by user after 7.6s", "interrupted": true}
+	runs := codexRuns(t,
+		withResult(bashCall("cx", "10:00", "exec-1", "go test ./script"), true, exit),
+		bashCall("cx", "10:10", "c-1", "go test ./direct"),
+		toolResult("cx", "10:11", "c-1", true, exit),
+		toolResult("cx", "10:12", "c-1", true, aborted),
+		bashCall("cx", "10:20", "c-2", "go test ./aborted"),
+		toolResult("cx", "10:21", "c-2", true, aborted),
+		withResult(bashCall("cx", "10:30", "exec-2", "go test ./piped | tail -5"), true, exit),
+	)
+	requireRun(t, runs, "go test ./script", query.CheckInterrupted, nil)
+	requireRun(t, runs, "go test ./direct", query.CheckInterrupted, nil)
+	requireRun(t, runs, "go test ./aborted", query.CheckInterrupted, nil)
+	requireRun(t, runs, "go test ./piped", query.CheckMasked, nil)
+
+	// Of Claude Code such a code is the command's own, as it always was.
+	st := memsession.New()
+	seedSessionIn(t, st, account, "cc", "/r", "/r")
+	seedVerify(t, st, account, []verifyLine{
+		bashCall("cc", "10:00", "t-1", "go test ./script"), toolResult("cc", "10:01", "t-1", true, exit),
+		bashCall("cc", "10:10", "t-2", "go test ./aborted"), toolResult("cc", "10:11", "t-2", true, aborted),
+	})
+	runs = runByLabel(verification(t, st, "/r"))
+	requireRun(t, runs, "go test ./script", query.CheckFailed, -1)
+	requireRun(t, runs, "go test ./aborted", query.CheckFailed, nil)
+}
+
+// TestCheckInAnotherFolder: a command of Codex names its folder in the
+// line's record, or, called directly, in that of its result.
+func TestCheckInAnotherFolder(t *testing.T) {
+	exit := session.Doc{"tool": "bash", "summary": "exit 0", "exit_code": 0}
+	runs := codexRuns(t,
+		codexIn(withResult(bashCall("cx", "10:00", "exec-1", "go test ./own"), false, exit), "/r/mind-palace"),
+		codexIn(inDir(bashCall("cx", "10:10", "exec-2", "go test ./both"), "/elsewhere"), "/r/web"),
+		codexIn(bashCall("cx", "10:20", "exec-3", "go test ./away"), "/elsewhere"),
+		bashCall("cx", "10:30", "call-4", "go test ./direct"),
+		codexIn(toolResult("cx", "10:31", "call-4", false, exit), "/r/docs"),
+		toolResult("cx", "10:32", "call-4", false, exit),
+		bashCall("cx", "10:40", "call-5", "go test ./session"),
+	)
+	for label, want := range map[string]string{"go test ./own": "mind-palace", "go test ./both": "web", "go test ./direct": "docs", "go test ./session": ""} {
+		if r, ok := runs[label]; !ok || r.Cd != want {
+			t.Errorf("%s ran in %q (found: %v), want %q", label, r.Cd, ok, want)
+		}
+	}
+	if r, ok := runs["go test ./away"]; ok {
+		t.Errorf("a run outside the folder is found: %+v", r)
 	}
 }

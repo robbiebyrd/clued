@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
 	"github.com/robbiebyrd/clued/mind-palace/session/query"
 )
 
@@ -36,8 +37,16 @@ const (
 // query.Service.Activities returns them) as the input of its note: the
 // first request, the commit subjects, the ten files edited most, the
 // errors no later run of the same call fixed, the head of the last reply
-// and the timeline, oldest first. It is deterministic.
+// and the timeline, oldest first. It is deterministic. The texts are cut as
+// they are: a Service masks them first.
 func Material(sessionID string, acts []query.Activity) string {
+	return materialOf(sessionID, acts, func(text string) string { return text })
+}
+
+// materialOf is Material with each text masked before it is cut: half a
+// credential, or half a private span, is not recognised as one afterwards.
+func materialOf(sessionID string, acts []query.Activity, mask func(string) string) string {
+	cut := func(s string, n int) string { return cutMasked(s, n, mask) }
 	ordered := make([]query.Activity, len(acts))
 	for i, a := range acts {
 		ordered[len(acts)-1-i] = a
@@ -64,8 +73,12 @@ func Material(sessionID string, acts []query.Activity) string {
 				edits[a.Detail] += max(a.Count, 1)
 			}
 		}
-		if a.ToolUseID != "" && a.Kind != "result" {
-			calls[a.ToolUseID] = a
+		if a.Kind != "result" {
+			for _, c := range append([]query.Activity{a}, a.Repeats...) {
+				if c.ToolUseID != "" {
+					calls[c.ToolUseID] = c
+				}
+			}
 		}
 		if a.Kind == "state" {
 			continue
@@ -89,7 +102,7 @@ func Material(sessionID string, acts []query.Activity) string {
 	}
 	section(sectionCommits, bullets(commits))
 	section(sectionFiles, topFiles(edits))
-	section(sectionErrors, unresolved(ordered, calls))
+	section(sectionErrors, unresolved(ordered, calls, cut))
 	if reply != "" {
 		section(sectionReply, []string{cut(reply, replyChars)})
 	}
@@ -136,46 +149,91 @@ func topFiles(edits map[string]int) []string {
 	return out
 }
 
-// unresolved lists the failed calls (a result marked as an error) whose
-// last outcome is still a failure: no later successful result of the same
-// call (same kind and detail) fixed them; oldest first, at most maxErrors.
-func unresolved(ordered []query.Activity, calls map[string]query.Activity) []string {
+// unresolved lists the failed calls (a result marked as an error) whose last
+// outcome is still a failure: no later successful result of the same call
+// (same kind and detail) fixed them; oldest first, at most maxErrors.
+//
+// Another agent than Claude Code can have the result on the line of the call,
+// or tell of one call on several lines, of which only one need say that it
+// failed. Its commands that still ran or were stopped have no outcome.
+// Codex writes the outputs of a response's calls after all of them ended, and
+// the output of a failed MCP call reads like a success. So a call that failed
+// clears nothing, and of calls that do the same, such as two of one MCP tool,
+// the outcome of the newest call stands: at most one error is listed for them.
+func unresolved(ordered []query.Activity, calls map[string]query.Activity, cut func(string, int) string) []string {
+	type failure struct {
+		call, what, why string // no what once it is fixed
+		seq             int    // of the line of the call
+	}
 	var order []string
-	last := map[string]string{} // key → failure text, "" once fixed
+	failed := map[string]bool{} // the ids of the calls that failed
+	last := map[string]failure{}
 	for _, a := range ordered {
+		why := a.Detail
 		if a.Kind != "result" {
+			if !a.OtherAgent || a.ToolUseID == "" || a.Result == nil && !a.IsError {
+				continue // no call, or one whose result is on another line
+			}
+			why, _ = a.Result.String("summary")
+		}
+		if a.OtherAgent && (a.Stopped() || !a.IsError && a.Result["status"] == record.StatusRunning && a.Result["exit_code"] == nil) {
 			continue
 		}
 		call, known := calls[a.ToolUseID]
 		key := "id\x00" + a.ToolUseID
 		if known {
-			key = call.Kind + "\x00" + call.Detail
+			key = callKey(call)
 		}
+		before, seen := last[key]
+		again := a.OtherAgent && a.ToolUseID != "" && before.call == a.ToolUseID // one more line about the failed call
 		if !a.IsError {
-			if _, seen := last[key]; seen {
-				last[key] = ""
+			if seen && !(a.OtherAgent && (failed[a.ToolUseID] || call.Seq < before.seq)) {
+				last[key] = failure{seq: call.Seq}
 			}
 			continue
+		}
+		if a.OtherAgent && a.ToolUseID != "" {
+			failed[a.ToolUseID] = true
+			if call.Seq < before.seq {
+				continue // a newer call has an outcome
+			}
+		}
+		if a.OtherAgent && why == "" {
+			why = "failed"
+			if again {
+				why = before.why
+			}
 		}
 		what := "a call"
 		if known {
 			what = label(call) + " " + cut(call.Detail, 80)
 		}
-		if _, seen := last[key]; !seen {
+		if !seen {
 			order = append(order, key)
 		}
-		last[key] = fmt.Sprintf("- %s: %s", what, cut(a.Detail, rowChars))
+		last[key] = failure{a.ToolUseID, what, why, call.Seq}
 	}
 	var out []string
 	for _, k := range order {
-		if last[k] != "" {
-			out = append(out, last[k])
+		if f := last[k]; f.what != "" {
+			out = append(out, fmt.Sprintf("- %s: %s", f.what, cut(f.why, rowChars)))
 		}
 	}
 	if len(out) > maxErrors {
 		out = out[len(out)-maxErrors:]
 	}
 	return out
+}
+
+// callKey is the same for two calls that do the same. Most tools of an MCP
+// server have no detail, so those of another agent than Claude Code are told
+// apart by their name as well.
+func callKey(call query.Activity) string {
+	key := call.Kind + "\x00" + call.Detail
+	if call.OtherAgent && call.Kind == "tool" {
+		key += "\x00" + call.Label
+	}
+	return key
 }
 
 func activityTime(a query.Activity) time.Time {
@@ -185,9 +243,10 @@ func activityTime(a query.Activity) time.Time {
 	return a.CreatedAt
 }
 
-// cut keeps at most n characters of the text on one line, marking the cut.
-func cut(s string, n int) string {
-	s = strings.Join(strings.Fields(s), " ")
+// cutMasked keeps at most n characters of the masked text on one line,
+// marking the cut.
+func cutMasked(s string, n int, mask func(string) string) string {
+	s = mask(strings.Join(strings.Fields(s), " "))
 	if utf8.RuneCountInString(s) <= n {
 		return s
 	}

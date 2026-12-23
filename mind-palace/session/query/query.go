@@ -598,7 +598,7 @@ func (s *Service) SessionContext(ctx context.Context, sessionID string) (Context
 	if err != nil {
 		return Context{}, err
 	}
-	turns, err := s.turnStats(ctx, sessionID)
+	turns, err := s.turnStats(ctx, sessionID, ofOtherAgent(stored))
 	if err != nil {
 		return Context{}, err
 	}
@@ -621,11 +621,26 @@ const turnScan = maxLimit
 
 // turnStats sums the session's turn_duration records (the lines the
 // activity-kind enricher labelled "turn", with their system-record); nil
-// when there is none.
-func (s *Service) turnStats(ctx context.Context, sessionID string) (*TurnStats, error) {
-	lines, err := s.Store.Activities(ctx, session.ActivityQuery{AccountID: s.AccountID, SessionIDs: []string{sessionID}, Kinds: []string{"turn"}, Limit: turnScan})
+// when there is none. A turn of another agent that ended in an error is an
+// "api_error" line with a duration. Those are read apart, with a limit of
+// their own, and not for Claude Code, which has no such line.
+func (s *Service) turnStats(ctx context.Context, sessionID string, otherAgent bool) (*TurnStats, error) {
+	q := session.ActivityQuery{AccountID: s.AccountID, SessionIDs: []string{sessionID}, Kinds: []string{"turn"}, Limit: turnScan}
+	lines, err := s.Store.Activities(ctx, q)
 	if err != nil {
 		return nil, err
+	}
+	if otherAgent {
+		q.Kinds = []string{"api_error"}
+		failed, err := s.Store.Activities(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+		for _, l := range failed {
+			if l.Map("enrichments").Map("system-record")["duration_ms"] != nil {
+				lines = append(lines, l)
+			}
+		}
 	}
 	var st TurnStats
 	for _, l := range lines {
