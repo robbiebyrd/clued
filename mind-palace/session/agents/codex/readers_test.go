@@ -465,3 +465,24 @@ func TestStoredHoldsNoText(t *testing.T) {
 		}
 	}
 }
+
+// TestPatchWithoutPaths: ATIF wants the path of every action of a multi.
+func TestPatchWithoutPaths(t *testing.T) {
+	const edit = "*** Update File: a\n@@\n-x\n+y\n"
+	for body, want := range map[string]string{
+		edit + "*** Update File: ":                    "a",
+		edit + "*** Delete File: ":                    "a",
+		edit + "*** Add File: \n+x":                   "a",
+		edit + "*** Update File: b\n \n*** Move to: ": "a",
+		edit + "*** Update File: \n*** Move to: b":    "a",
+		"*** Update File: ":                           "",
+	} {
+		line := session.Doc{"type": "response_item", "payload": session.Doc{
+			"type": "custom_tool_call", "call_id": "a", "name": "apply_patch", "input": "*** Begin Patch\n" + body + "\n*** End Patch"}}
+		checkRecord(t, 1, line)
+		c := codex.Decode(1, line).Events[0].Action.Canonical
+		if c.FileWrite == nil || c.FileWrite.Path != want {
+			t.Errorf("%q writes %s, want the file %q", body, jsonText(t, c), want)
+		}
+	}
+}

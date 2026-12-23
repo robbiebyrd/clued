@@ -86,6 +86,10 @@
 {"timestamp":"2026-01-15T10:00:16.100Z","type":"response_item","payload":{"type":"custom_tool_call","status":"completed","call_id":"call_10","name":"apply_patch","input":"*** Begin Patch\n*** Add File: a.go\n+package a\n*** End Patch\n"}}
 # a patch that cannot be read
 {"timestamp":"2026-01-15T10:00:16.200Z","type":"response_item","payload":{"type":"custom_tool_call","status":"completed","call_id":"call_11","name":"apply_patch","input":"add a file please"}}
+# a patch for one of several environments: core/src/tools/handlers/apply_patch_spec.rs
+{"timestamp":"2026-01-15T10:00:16.210Z","type":"response_item","payload":{"type":"custom_tool_call","status":"completed","call_id":"call_26","name":"apply_patch","input":"*** Begin Patch\n*** Environment ID: remote\n*** Add File: a.go\n+package a\n*** End Patch\n"}}
+# a patch in which one file has no name
+{"timestamp":"2026-01-15T10:00:16.220Z","type":"response_item","payload":{"type":"custom_tool_call","status":"completed","call_id":"call_27","name":"apply_patch","input":"*** Begin Patch\n*** Update File: a.go\n@@\n-x\n+y\n*** Update File: b.go\n \n*** Move to: \n*** End Patch\n"}}
 # the output of a patch: its head is no command's
 {"timestamp":"2026-01-15T10:00:16.300Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"call_10","output":"Exit code: 0\nWall time: 0.1 seconds\nOutput:\nSuccess. Updated the following files:\nA a.go\n"}}
 # the output of a patch that did not fit

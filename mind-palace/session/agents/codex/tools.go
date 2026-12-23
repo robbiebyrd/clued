@@ -263,10 +263,13 @@ func folder(address string) string {
 }
 
 // patched is what each operation of a patch does. The patch has no line
-// numbers, so there is no diff.
+// numbers, so there is no diff. An operation that lacks a path is left out.
 func patched(ops []agenthook.FileOp) []record.Canonical {
 	var out []record.Canonical
 	for _, op := range ops {
+		if op.Path == "" || op.Op == agenthook.OpMove && op.From == "" {
+			continue
+		}
 		switch op.Op {
 		case agenthook.OpWrite:
 			out = append(out, writeFile(record.FileWrite{Path: op.Path, Operation: record.WriteCreate}))

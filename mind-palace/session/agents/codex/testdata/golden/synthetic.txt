@@ -86,6 +86,10 @@ a patch of one file
     {"v":1,"agent":"codex","native":"response_item:custom_tool_call","timestamp":"2026-01-15T10:00:16.100Z","events":[{"action":{"action_id":"call_10","name":"apply_patch","arguments":{"input":"*** Begin Patch\n*** Add File: a.go\n+package a\n*** End Patch\n"},"canonical":{"type":"file_write","file_write":{"path":"a.go","operation":"create"}}}}]}
 a patch that cannot be read
     {"v":1,"agent":"codex","native":"response_item:custom_tool_call","timestamp":"2026-01-15T10:00:16.200Z","events":[{"action":{"action_id":"call_11","name":"apply_patch","arguments":{"input":"add a file please"},"canonical":{"type":"file_write","file_write":{}}}}]}
+a patch for one of several environments
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call","timestamp":"2026-01-15T10:00:16.210Z","events":[{"action":{"action_id":"call_26","name":"apply_patch","arguments":{"input":"*** Begin Patch\n*** Environment ID: remote\n*** Add File: a.go\n+package a\n*** End Patch\n"},"canonical":{"type":"file_write","file_write":{"path":"a.go","operation":"create"}}}}]}
+a patch in which one file has no name
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call","timestamp":"2026-01-15T10:00:16.220Z","events":[{"action":{"action_id":"call_27","name":"apply_patch","arguments":{"input":"*** Begin Patch\n*** Update File: a.go\n@@\n-x\n+y\n*** Update File: b.go\n \n*** Move to: \n*** End Patch\n"},"canonical":{"type":"file_write","file_write":{"path":"a.go","operation":"edit"}}}}]}
 the output of a patch: its head is no command's
     {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-01-15T10:00:16.300Z","events":[{"action":{"action_id":"call_10","output":[{"type":"text","text":"Exit code: 0\nWall time: 0.1 seconds\nOutput:\nSuccess. Updated the following files:\nA a.go\n"}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
 the output of a patch that did not fit
@@ -125,7 +129,7 @@ a web search
 the copy of a web search
     {"v":1,"agent":"codex","native":"event_msg:item_completed:WebSearch","timestamp":"2026-01-15T10:00:20.150Z"}
 a web page that was opened
-    {"v":1,"agent":"codex","native":"response_item:web_search_call","timestamp":"2026-01-15T10:00:20.200Z","events":[{"action":{"action_id":"seq:63#0","name":"web_search","arguments":{"type":"open_page","url":"https://go.example/fuzz"},"output":[],"canonical":{"type":"web_fetch","web_fetch":{"url":"https://go.example/fuzz"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+    {"v":1,"agent":"codex","native":"response_item:web_search_call","timestamp":"2026-01-15T10:00:20.200Z","events":[{"action":{"action_id":"seq:65#0","name":"web_search","arguments":{"type":"open_page","url":"https://go.example/fuzz"},"output":[],"canonical":{"type":"web_fetch","web_fetch":{"url":"https://go.example/fuzz"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
 a web page that was searched
     {"v":1,"agent":"codex","native":"response_item:web_search_call","timestamp":"2026-01-15T10:00:20.300Z","events":[{"action":{"action_id":"ws_3","name":"web_search","arguments":{"pattern":"seed","type":"find_in_page","url":"https://go.example/fuzz"},"output":[],"canonical":{"type":"web_fetch","web_fetch":{"url":"https://go.example/fuzz"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
 a picture the model made

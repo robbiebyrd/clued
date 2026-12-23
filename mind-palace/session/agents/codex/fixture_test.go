@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -52,6 +53,9 @@ func recorded(t testing.TB, name string) []fixtureLine {
 	return out
 }
 
+// sourceFile is the end of a comment: the file of Codex that gives the shape.
+var sourceFile = regexp.MustCompile(`: [\w-]+/\S+( \S+)?$`)
+
 // synthetic are the lines of testdata/synthetic.txt, for what no recording
 // shows: each has the shape Codex's source gives it, and before it a comment
 // that says what it is for.
@@ -66,8 +70,7 @@ func synthetic(t testing.TB) []fixtureLine {
 	name := ""
 	for _, text := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
 		if rest, ok := strings.CutPrefix(text, "# "); ok {
-			name, _, _ = strings.Cut(rest, ": core/")
-			name, _, _ = strings.Cut(name, ": protocol/")
+			name = sourceFile.ReplaceAllString(rest, "")
 			continue
 		}
 		if name == "" || seen[name] {
