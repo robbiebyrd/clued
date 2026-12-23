@@ -43,8 +43,11 @@ func enrichHookLinker(ctx context.Context, doc session.Doc, lookup session.Looku
 		return hookLinkerResult{ToolUseIDs: ids, HookEventIDs: []string{}}, nil
 	}
 
+	// The line's own account, not the process's: a server's enrichment loop
+	// works on every account's lines.
+	accountID, _ := doc.String("account_id")
 	sessionID, _ := doc.String("session_id")
-	hookEventIDs, err := lookup.HookEventIDsByToolUse(ctx, sessionID, ids)
+	hookEventIDs, err := lookup.HookEventIDsByToolUse(ctx, accountID, sessionID, ids)
 	if err != nil {
 		return nil, err
 	}
