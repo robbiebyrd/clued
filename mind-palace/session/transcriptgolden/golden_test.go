@@ -16,6 +16,11 @@
 // MIND_PALACE_TEST_MONGODB_URI set the store readers run on MongoDB too and
 // must give the same files; where the two stores differ, MongoDB's answer
 // is kept in testdata/golden/mongosession.
+//
+// testdata/codex holds the same of whole Codex sessions (codex_test.go), one
+// file each: the recordings of session/agents/codex/testdata/rollouts, and
+// the made-up session of testdata/rollouts for what none of them shows. They
+// say what the readers should do, and both stores give the same.
 package transcriptgolden
 
 import (
@@ -37,7 +42,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 )
 
-var update = flag.Bool("update", false, "rewrite testdata/golden from the readers' output")
+var update = flag.Bool("update", false, "rewrite testdata/golden and testdata/codex from the readers' output")
 
 // memory names the store whose output is the golden; another store's is
 // compared with it.
@@ -57,10 +62,16 @@ func goldenPath(elem ...string) string {
 // differs.
 func checkGolden(t *testing.T, store, name, got string) {
 	t.Helper()
+	checkGoldenIn(t, goldenPath(), store, name, got)
+}
+
+// checkGoldenIn is checkGolden for the goldens in dir.
+func checkGoldenIn(t *testing.T, dir, store, name, got string) {
+	t.Helper()
 	got = strings.TrimRight(got, "\n") + "\n"
-	path := goldenPath(filepath.FromSlash(name))
+	path := filepath.Join(dir, filepath.FromSlash(name))
 	if store != memory {
-		own := goldenPath(store, filepath.FromSlash(name))
+		own := filepath.Join(dir, store, filepath.FromSlash(name))
 		if *update {
 			base, err := os.ReadFile(path)
 			if err != nil {

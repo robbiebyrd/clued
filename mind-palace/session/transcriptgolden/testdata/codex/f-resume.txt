@@ -1,0 +1,176 @@
+=== session ===
+agent: "codex"
+cwd: "/tmp/scratch/codex-scratch"
+git_branch: "master"
+last_seen: "2026-12-22T16:34:16.523Z"
+model: "gpt-6-luna"
+model_changed_at: "2026-12-22T16:31:05.090Z"
+project_path: "/tmp/scratch/codex-scratch"
+session_id: "01a29e97-953d-7812-9df1-ab437bcfe0f7"
+started_at: "2026-12-22T16:31:04.691Z"
+transcript_path: "/home/user/.codex/sessions/rollout-2026-12-22T16-31-04-01a29e97-953d-7812-9df1-ab437bcfe0f7.jsonl"
+ModelChanged: line 9, from  to gpt-6-luna at "2026-12-22T16:31:05.090Z"
+
+=== lines and what the enrichers stored ===
+0 session_meta
+1 event_msg:task_started
+2 response_item:additional_tools
+3 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "You are Codex, an agent based on GPT-6. You and the user sha… (1026 bytes, sha256 939d44965b67)"
+4 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<skills_instructions>\n## Skills\nA skill is a set of local in… (3073 bytes, sha256 9b26d503aedb)"
+5 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<multi_agent_role>You are `/root`, the primary agent in a te… (1024 bytes, sha256 1577cdf62681)"
+6 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents, delegation, or parallel agent work.</multi_agent_mode>"
+7 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<environment_context>\n  <cwd>/tmp/scratch/codex-scratch</cwd… (435 bytes, sha256 b4c3fa3bda29)"
+8 world_state
+9 turn_context
+    model: {"model":"gpt-6-luna","source":"line"}
+10 event_msg:thread_settings_applied
+11 response_item:message
+    activity-kind: {"detail":"Reply with the single word: pong","kind":"user","label":"user","tool_name":"","tool_use_id":""}
+    embedding: {"dim":2,"model":"fake","scale":0.25196850299835205,"v":[127,24]}
+    search-text: "Reply with the single word: pong"
+12 event_msg:item_completed:UserMessage
+13 response_item:configuration_update
+14 event_msg:item_completed:AgentMessage
+15 response_item:message
+    activity-kind: {"detail":"pong","kind":"response","label":"response","tool_name":"","tool_use_id":""}
+    search-text: "pong"
+16 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":9600,"context_tokens":12389,"day":"2026-12-22","input_tokens":2789,"message_id":"resp_0956dd748f618c28016b2aa5c96b1087d1aa9e03a3ba8b52f4","model":"gpt-6-luna","output_tokens":5}
+17 event_msg:token_count
+18 event_msg:task_complete
+    activity-kind: {"detail":"1.331s","kind":"turn","label":"turn","tool_name":"","tool_use_id":""}
+    system-record: {"duration_ms":1331,"subtype":"turn_duration"}
+19 event_msg:task_started
+20 turn_context
+21 response_item:message
+    activity-kind: {"detail":"Reply with the single word: again","kind":"user","label":"user","tool_name":"","tool_use_id":""}
+    embedding: {"dim":2,"model":"fake","scale":0.25984251499176025,"v":[127,23]}
+    search-text: "Reply with the single word: again"
+22 event_msg:item_completed:UserMessage
+23 response_item:configuration_update
+24 event_msg:item_completed:AgentMessage
+25 response_item:message
+    activity-kind: {"detail":"again","kind":"response","label":"response","tool_name":"","tool_use_id":""}
+    search-text: "again"
+26 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":12386,"context_tokens":12407,"day":"2026-12-22","input_tokens":21,"message_id":"resp_0956dd748f618c28016b2aa687ec0c87d19e5660a3c32a220f","model":"gpt-6-luna","output_tokens":5}
+27 event_msg:token_count
+28 event_msg:task_complete
+    activity-kind: {"detail":"1.297s","kind":"turn","label":"turn","tool_name":"","tool_use_id":""}
+    system-record: {"duration_ms":1297,"subtype":"turn_duration"}
+
+=== timeline ===
+11 user: Reply with the single word: pong
+15 response: pong
+18 turn: 1.331s
+21 user: Reply with the single word: again
+25 response: again
+28 turn: 1.297s
+
+=== turns, usage and budget ===
+turns: {"longest_ms":1331,"mean_ms":1314,"total_ms":2628,"turns":2}
+usage by model, without a price: none
+    {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":21986,"cost_usd":0.0005,"input_tokens":2810,"key":"gpt-6-luna","messages":2,"output_tokens":10,"peak_context_tokens":12407}
+usage by day, without a price: none
+    {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":21986,"cost_usd":0.0005,"input_tokens":2810,"key":"2026-12-22","messages":2,"output_tokens":10,"peak_context_tokens":12407}
+budget context_at: "2026-12-22T16:34:16.476Z"
+budget context_from: "transcript"
+budget context_pct: 0
+budget context_size: 0
+budget context_tokens: 12412
+budget has_context: true
+budget has_session_cost: true
+budget model: "gpt-6-luna"
+budget session_cost_from: "usage"
+budget session_cost_usd: 0.0005
+budget today_cost_usd: 0.0005
+budget today_priced: true
+budget today_tokens: 24806
+budget unpriced: []
+
+=== search ===
+again
+    21: Reply with the single word: again
+    25: again
+
+=== store queries ===
+last model before line 10: "gpt-6-luna"
+activities: other 23, response 2, turn 2, user 2
+errors: none
+folders of the lines: {"(none)":26,"/tmp/scratch/codex-scratch":3}
+
+=== event excerpts ===
+3 response_item: "You are Codex, an agent based on GPT-6. You and the user sha… (512 bytes, sha256 959ffb3de3a5)"
+4 response_item: "<skills_instructions>\n## Skills\nA skill is a set of local in… (512 bytes, sha256 03bb44ba52a2)"
+5 response_item: "<multi_agent_role>You are `/root`, the primary agent in a te… (512 bytes, sha256 a2b154361fcc)"
+6 response_item: "<multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents, delegation, or parallel agent work.</multi_agent_mode>"
+7 response_item: "<environment_context>\n  <cwd>/tmp/scratch/codex-scratch</cwd… (435 bytes, sha256 b4c3fa3bda29)"
+11 response_item: "Reply with the single word: pong"
+15 response_item: "pong"
+21 response_item: "Reply with the single word: again"
+25 response_item: "again"
+
+=== memory note ===
+## First request
+Reply with the single word: pong
+## Last reply
+again
+
+=== digest ===
+# Activity report 2026-12-22
+
+## Session 01a29e97-953d-7812-9df1-ab437bcfe0f7
+project: /tmp/scratch/codex-scratch · model: gpt-6-luna · from 2026-12-22 16:31 to 16:34 UTC
+
+[16:31] 👤 user: Reply with the single word: pong
+[16:31] 🤖 response: pong
+[16:34] 👤 user: Reply with the single word: again
+[16:34] 🤖 response: again
+
+=== trace ===
+invoke_agent codex, 3m11.832s
+    clued.cwd: "/tmp/scratch/codex-scratch"
+    clued.git_branch: "master"
+    clued.project_path: "/tmp/scratch/codex-scratch"
+    gen_ai.agent.name: "codex"
+    gen_ai.conversation.id: "01a29e97-953d-7812-9df1-ab437bcfe0f7"
+    gen_ai.operation.name: "invoke_agent"
+    gen_ai.response.model: "gpt-6-luna"
+    gen_ai.usage.cache_creation.input_tokens: 0
+    gen_ai.usage.cache_read.input_tokens: 21986
+    gen_ai.usage.input_tokens: 2810
+    gen_ai.usage.output_tokens: 10
+
+=== page ===
+# /tmp/scratch/codex-scratch
+
+- **Session:** 01a29e97-953d-7812-9df1-ab437bcfe0f7
+- **Branch:** master
+- **Started:** 2026-12-22 16:31 UTC
+- **Last seen:** 2026-12-22 16:34 UTC
+
+## User · 2026-12-22 16:31 UTC
+
+Reply with the single word: pong
+
+## Assistant · 2026-12-22 16:31 UTC
+
+pong
+
+## User · 2026-12-22 16:34 UTC
+
+Reply with the single word: again
+
+## Assistant · 2026-12-22 16:34 UTC
+
+again

@@ -1,0 +1,131 @@
+=== session ===
+agent: "codex"
+cwd: "/tmp/scratch/codex-scratch"
+git_branch: "master"
+last_seen: "2026-12-22T16:34:28.249Z"
+model: "gpt-6-luna"
+model_changed_at: "2026-12-22T16:34:27.454Z"
+project_path: "/tmp/scratch/codex-scratch"
+session_id: "01a29e9a-ac38-7c41-9e06-cf02024ccf8a"
+started_at: "2026-12-22T16:34:26.523Z"
+transcript_path: "/home/user/.codex/sessions/rollout-2026-12-22T16-34-26-01a29e9a-ac38-7c41-9e06-cf02024ccf8a.jsonl"
+ModelChanged: line 7, from  to gpt-6-luna at "2026-12-22T16:34:27.454Z"
+
+=== lines and what the enrichers stored ===
+0 session_meta
+1 event_msg:thread_settings_applied
+2 event_msg:thread_settings_applied
+3 event_msg:task_started
+4 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<skills_instructions>\n## Skills\nA skill is a set of local in… (1003 bytes, sha256 78fa839bbf91)"
+5 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<environment_context>\n  <current_date>2026-12-22</current_da… (373 bytes, sha256 faa864ba3126)"
+6 world_state
+7 turn_context
+    model: {"model":"gpt-6-luna","source":"line"}
+8 response_item:message
+    activity-kind: {"detail":"Reply with the single word: forked","kind":"user","label":"user","tool_name":"","tool_use_id":""}
+    embedding: {"dim":2,"model":"fake","scale":0.26771652698516846,"v":[127,22]}
+    search-text: "Reply with the single word: forked"
+9 event_msg:item_completed:UserMessage
+10 response_item:configuration_update
+11 event_msg:item_completed:AgentMessage
+12 response_item:message
+    activity-kind: {"detail":"forked","kind":"response","label":"response","tool_name":"","tool_use_id":""}
+    search-text: "forked"
+13 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":9600,"context_tokens":12508,"day":"2026-12-22","input_tokens":2908,"message_id":"resp_0f9a4836baff74fe016b2aa693c8e087d1a131809d3e3c8967","model":"gpt-6-luna","output_tokens":6}
+14 event_msg:token_count
+15 event_msg:task_complete
+    activity-kind: {"detail":"1.083s","kind":"turn","label":"turn","tool_name":"","tool_use_id":""}
+    system-record: {"duration_ms":1083,"subtype":"turn_duration"}
+
+=== timeline ===
+8 user: Reply with the single word: forked
+12 response: forked
+15 turn: 1.083s
+
+=== turns, usage and budget ===
+turns: {"longest_ms":1083,"mean_ms":1083,"total_ms":1083,"turns":1}
+usage by model, without a price: none
+    {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":9600,"cost_usd":0.0004,"input_tokens":2908,"key":"gpt-6-luna","messages":1,"output_tokens":6,"peak_context_tokens":12508}
+usage by day, without a price: none
+    {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":9600,"cost_usd":0.0004,"input_tokens":2908,"key":"2026-12-22","messages":1,"output_tokens":6,"peak_context_tokens":12508}
+budget context_at: "2026-12-22T16:34:28.221Z"
+budget context_from: "transcript"
+budget context_pct: 0
+budget context_size: 0
+budget context_tokens: 12514
+budget has_context: true
+budget has_session_cost: true
+budget model: "gpt-6-luna"
+budget session_cost_from: "usage"
+budget session_cost_usd: 0.0004
+budget today_cost_usd: 0.0004
+budget today_priced: true
+budget today_tokens: 12514
+budget unpriced: []
+
+=== search ===
+forked
+    8: Reply with the single word: forked
+    12: forked
+
+=== store queries ===
+last model before line 8: "gpt-6-luna"
+activities: other 13, response 1, turn 1, user 1
+errors: none
+folders of the lines: {"(none)":14,"/tmp/scratch/codex-scratch":2}
+
+=== event excerpts ===
+4 response_item: "<skills_instructions>\n## Skills\nA skill is a set of local in… (512 bytes, sha256 af5892f36379)"
+5 response_item: "<environment_context>\n  <current_date>2026-12-22</current_da… (373 bytes, sha256 faa864ba3126)"
+8 response_item: "Reply with the single word: forked"
+12 response_item: "forked"
+
+=== memory note ===
+## First request
+Reply with the single word: forked
+## Last reply
+forked
+
+=== digest ===
+# Activity report 2026-12-22
+
+## Session 01a29e9a-ac38-7c41-9e06-cf02024ccf8a
+project: /tmp/scratch/codex-scratch · model: gpt-6-luna · from 2026-12-22 16:34 to 16:34 UTC
+
+[16:34] 👤 user: Reply with the single word: forked
+[16:34] 🤖 response: forked
+
+=== trace ===
+invoke_agent codex, 1.726s
+    clued.cwd: "/tmp/scratch/codex-scratch"
+    clued.git_branch: "master"
+    clued.project_path: "/tmp/scratch/codex-scratch"
+    gen_ai.agent.name: "codex"
+    gen_ai.conversation.id: "01a29e9a-ac38-7c41-9e06-cf02024ccf8a"
+    gen_ai.operation.name: "invoke_agent"
+    gen_ai.response.model: "gpt-6-luna"
+    gen_ai.usage.cache_creation.input_tokens: 0
+    gen_ai.usage.cache_read.input_tokens: 9600
+    gen_ai.usage.input_tokens: 2908
+    gen_ai.usage.output_tokens: 6
+
+=== page ===
+# /tmp/scratch/codex-scratch
+
+- **Session:** 01a29e9a-ac38-7c41-9e06-cf02024ccf8a
+- **Branch:** master
+- **Started:** 2026-12-22 16:34 UTC
+- **Last seen:** 2026-12-22 16:34 UTC
+
+## User · 2026-12-22 16:34 UTC
+
+Reply with the single word: forked
+
+## Assistant · 2026-12-22 16:34 UTC
+
+forked
