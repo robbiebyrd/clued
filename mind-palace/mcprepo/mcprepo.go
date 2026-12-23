@@ -93,7 +93,7 @@ type RefusedError struct {
 // directory. PROTOCOL.md quotes it.
 const RefusalFormat = "this clued MCP server runs inside the Codex plugin cache (%s) and the tool call does not say which repository it is for: " +
 	"the call's _meta named no usable directory (codex/sandbox-state sandboxCwd, or a single x-codex-turn-metadata workspace). " +
-	"Register clued's MCP servers in ~/.codex/config.toml instead, where they start in the session's directory (see docs/agents.md, \"Codex\"), " +
+	"Register clued's MCP servers in ~/.codex/config.toml instead, where they start in the session's directory (see docs/other-agents.md, \"Codex\"), " +
 	"or use a Codex release that sends codex/sandbox-state"
 
 func (e *RefusedError) Error() string { return fmt.Sprintf(RefusalFormat, e.Dir) }

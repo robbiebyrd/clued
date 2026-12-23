@@ -175,7 +175,7 @@ func TestResolveRefusesInsidePluginCache(t *testing.T) {
 	if !errors.As(res.Err, &refused) || refused.Dir != cache || res.Dir != cache {
 		t.Fatalf("no meta in the plugin cache: %+v, want a refusal", res)
 	}
-	for _, want := range []string{cache, "~/.codex/config.toml", "docs/agents.md", "codex/sandbox-state"} {
+	for _, want := range []string{cache, "~/.codex/config.toml", "docs/other-agents.md", "codex/sandbox-state"} {
 		if !strings.Contains(res.Err.Error(), want) {
 			t.Errorf("refusal %q does not mention %q", res.Err, want)
 		}

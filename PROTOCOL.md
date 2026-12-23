@@ -1898,7 +1898,7 @@ session tools' instructions when it carries them; the workflow and
 acceptance criteria rules are in the descriptions of `<kind>_setStatus`.
 Tool descriptions and server instructions are kept short because Codex
 caps a plugin's tools by their bytes (`mind-palace/plugin/codex_budget_test.go`,
-[docs/agents.md](docs/agents.md#codex)).
+[docs/other-agents.md](docs/other-agents.md#codex)).
 
 One more tool, `watch`, blocks until a document changes or a timeout
 passes and returns the events seen:
@@ -2079,7 +2079,7 @@ since Codex does not pass `CODEX_HOME` to MCP servers), every tool that
 depends on the repository is refused with a tool error whose message is:
 
 ```text
-this clued MCP server runs inside the Codex plugin cache (<working directory>) and the tool call does not say which repository it is for: the call's _meta named no usable directory (codex/sandbox-state sandboxCwd, or a single x-codex-turn-metadata workspace). Register clued's MCP servers in ~/.codex/config.toml instead, where they start in the session's directory (see docs/agents.md, "Codex"), or use a Codex release that sends codex/sandbox-state
+this clued MCP server runs inside the Codex plugin cache (<working directory>) and the tool call does not say which repository it is for: the call's _meta named no usable directory (codex/sandbox-state sandboxCwd, or a single x-codex-turn-metadata workspace). Register clued's MCP servers in ~/.codex/config.toml instead, where they start in the session's directory (see docs/other-agents.md, "Codex"), or use a Codex release that sends codex/sandbox-state
 ```
 
 In `mcp` it is the `error.message` of a `BadRequest`. The tools that depend
