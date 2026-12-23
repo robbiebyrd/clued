@@ -172,12 +172,17 @@ func (s *Service) FindErrors(ctx context.Context, args FindErrorsArgs) ([]ErrorH
 		createdAt, _ := l["created_at"].(time.Time)
 		hits = append(hits, ErrorHit{
 			SessionID: id, Seq: toInt(l["seq"]), Type: typ,
-			Text:      session.Snippet(session.LineText(l), nil, errorSnippetChars),
+			Text:      errorText(l),
 			Timestamp: ts, ProjectPath: stringPtr(sessions[id], "project_path"), GitOrigin: stringPtr(sessions[id], "git_origin"),
 			CreatedAt: createdAt,
 		})
 	}
 	return hits, nil
+}
+
+// errorText is the start of what the line says.
+func errorText(l session.Doc) string {
+	return session.Snippet(session.LineText(l), nil, errorSnippetChars)
 }
 
 // toInt reads a stored number whatever its decoded type.
