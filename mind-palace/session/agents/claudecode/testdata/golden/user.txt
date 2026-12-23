@@ -20,3 +20,5 @@ empty-string-prompt
     {"v":1,"agent":"claude-code","native":"user","events":[{"step":{"source":"user","content":[{"type":"text","text":""}],"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}}]}
 empty-message-beside-summary
     {"v":1,"agent":"claude-code","native":"user","events":[{"step":{"source":"user","content":[{"type":"text","text":""}],"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}},{"extension":{"text":"text beside an empty message"}}]}
+media-in-the-address
+    {"v":1,"agent":"claude-code","native":"user","events":[{"step":{"source":"user","content":[{"type":"data","data":{"type":"image"}},{"type":"data","data":{"type":"image"}}]}}]}

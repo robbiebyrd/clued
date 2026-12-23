@@ -40,3 +40,4 @@
 {"uuid": "structure-without-blocks", "type": "user", "message": {"role": "user", "content": []}, "toolUseResult": {"agentId": "agent-7", "description": "Review", "status": "completed", "result": "Fine."}}
 {"uuid": "structure-without-message", "type": "user", "toolUseResult": {"answers": {}}}
 {"uuid": "structure-of-a-system-record", "type": "system", "subtype": "informational", "content": "A command ran.", "toolUseResult": {"stdout": "", "stderr": "no such file"}}
+{"uuid": "media-in-the-address", "type": "user", "message": {"role": "user", "content": [{"type": "image", "source": {"type": "url", "url": "data:image/png;base64,iVBORw0KGgo="}}, {"type": "image", "source": {"type": "url", "url": " DATA:image/png;base64,iVBORw0KGgo="}}]}}

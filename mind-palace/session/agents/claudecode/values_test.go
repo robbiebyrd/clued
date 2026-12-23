@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"strconv"
+	"strings"
 	"testing"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -102,5 +103,23 @@ func TestDamagedNumbers(t *testing.T) {
 		if got := claudecode.Decode(0, line).Events[0].Step.Metrics.OutputTokens; got != tc.want {
 			t.Errorf("%s: %d tokens, want %d", name, got, tc.want)
 		}
+	}
+}
+
+// TestNoBytesOfMedia has the bytes of a picture in each place a line can
+// hold them: the record has none of them.
+func TestNoBytesOfMedia(t *testing.T) {
+	found := 0
+	for _, l := range fixture(t) {
+		if !strings.Contains(l.text, "iVBORw0KGgo=") {
+			continue
+		}
+		found++
+		if got := jsonText(t, claudecode.Decode(l.seq, l.line)); strings.Contains(got, "iVBORw0KGgo=") {
+			t.Errorf("%s: the picture is in the record %s", l.name, got)
+		}
+	}
+	if found < 2 {
+		t.Errorf("only %d lines of the fixture hold a picture", found)
 	}
 }

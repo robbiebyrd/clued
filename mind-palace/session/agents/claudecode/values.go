@@ -164,7 +164,8 @@ func otherPart(b session.Doc, kind string) record.Part {
 }
 
 // media names what a picture or document block holds, nil when the block
-// holds neither data nor an address.
+// holds neither data nor an address. A data: address is none: it is the
+// bytes themselves.
 func media(source session.Doc, kind string) *record.Media {
 	m := &record.Media{MediaType: str(source, "media_type")}
 	if m.MediaType == "" { // ATIF requires one, an address has none
@@ -174,6 +175,9 @@ func media(source session.Doc, kind string) *record.Media {
 		}
 	}
 	if m.URI = str(source, "url"); m.URI != "" {
+		if scheme, _, _ := strings.Cut(m.URI, ":"); strings.EqualFold(strings.TrimSpace(scheme), "data") {
+			return nil
+		}
 		return m
 	}
 	data, ok := source["data"].(string)
