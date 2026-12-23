@@ -8,9 +8,11 @@ and stories from the default branch, and a log of what happened in it
 
 **Information flows one way, GitHub → clued.** The app asks for read-only
 permissions and never writes to GitHub: no check runs, commit statuses,
-comments, issues, labels or commits. clued sends no notification about CI
-results or sync outcomes either; the only messages are the existing security
-notifications when an installation is claimed or removed. What the app
+comments, issues, labels or commits. clued sends no e-mail or GitHub
+notification about CI results or sync outcomes either; the only messages are
+the existing security notifications when an installation is claimed or
+removed (what the sync does is published on the project's own event streams,
+see [Activity log](#activity-log)). What the app
 collects is kept for later use (the code graph, the board, memory) and
 **stays until it is wiped** (see [Uninstalling and deleting](#uninstalling-and-deleting)).
 
@@ -22,7 +24,7 @@ activity log, the branch policy, the job queue port). Clued Cloud composes
 them: the webhook endpoint, the install and claim pages, a MongoDB job queue
 and sync state, entitlements and purgers. A self-hosted `mind-palace server
 run` does not wire the app; its clients keep uploading code themselves
-(`codeSync`, see the [README](../README.md#code-sync)).
+(`codeSync`, see [Code sync](code-sync.md)).
 
 ## Permissions and events
 
@@ -43,12 +45,14 @@ Subscribed events: `installation`, `installation_repositories`,
 webhook is set up, which is acknowledged and ignored).
 
 The REST calls the workers make through an installation token are reads
-only: the installation's repositories, a repository by id, its branches
-and one branch, the open pull requests, `compare/{before}...{after}`,
-`git/trees/{sha}` (recursive, or one level when GitHub truncates),
-`git/blobs/{sha}` and `contents/{path}?ref=` (the config file, plans and
-stories). The checks, statuses and workflow runs are taken from the
-webhook payloads only; the app never fetches CI logs or artifacts.
+only: the installation's repositories, a repository by name or id, its
+branches and one branch, the open pull requests,
+`compare/{before}...{after}`, `git/trees/{sha}` (recursive, or one level
+when GitHub truncates), `git/blobs/{sha}` and `contents/{path}?ref=` (the
+config file, plans and stories); the nightly reconcile also lists the app's
+installations with the app JWT. The checks, statuses and workflow runs are
+taken from the webhook payloads only; the app never fetches CI logs or
+artifacts.
 
 Clued Cloud's app: **Webhook URL** `https://clued.cloud/github/webhook`,
 **Setup URL** `https://clued.cloud/settings/integrations/github/setup`,
@@ -88,7 +92,9 @@ before the claim were dropped, and the import makes up for them.
 
 The choice between all repositories and selected ones is made on GitHub's
 install screen; `installation_repositories` deliveries keep the selection
-current (added repositories are imported, removed ones stop syncing).
+current (added repositories are imported, removed ones stop syncing). An
+`installation` delivery that unsuspends the app or accepts new permissions
+queues a full import too.
 
 **Repository → project.** A repository syncs into the project
 `github.com__<owner>__<repo>` (the slug clients derive from the origin),
@@ -108,7 +114,7 @@ is moved.
 GitHub's signature is the authentication). PROTOCOL.md section 7.13 has the
 exact answers.
 
-1. The body is capped at 25 MiB (GitHub's maximum). Without
+1. The body is capped at 25 MiB (GitHub's maximum; 413 beyond). Without
    `X-Hub-Signature-256`, or when the HMAC-SHA256 of the raw body under the
    webhook secret does not match (`hmac.Equal`), the delivery is refused
    (401) before anything in it is read. A signed delivery without a valid
@@ -134,9 +140,11 @@ the outcome.
 
 **Workers** drain the queue, one job per repository at a time in delivery
 order. A failed job is retried with exponential back-off (30 s, doubling,
-at most 1 hour) and dead-lettered after 10 attempts; a GitHub rate limit
-(`Retry-After`, `X-RateLimit-Reset`) pauses that installation's jobs until
-it resets instead of failing them. A job for something that is no longer
+at most 1 hour) and dead-lettered after 10 attempts; one run of a job is
+cut off after 6 hours and counts as a failed attempt. A GitHub rate limit
+(`Retry-After`, `X-RateLimit-Reset`; a minute when GitHub names no wait)
+pauses that installation's jobs until it resets instead of failing them,
+without counting an attempt. A job for something that is no longer
 claimed, or gone on GitHub (404), is finished without doing anything. A
 **nightly reconcile** compares each synced branch's tip with the stored
 head and re-imports drifted ones, drops branches deleted on GitHub and
@@ -190,7 +198,8 @@ the built-in deny list (`.env`, `*.pem`, `*.key`, `id_rsa*`,
 `credentials*.json`, …; these paths are not stored at all), the 1 MiB
 content cap and binary detection (such files are entries with
 `sha256: ""` and their size; a binary format's extension, such as `.png`,
-is enough, so the file costs no GitHub API request), submodules as entries of mode `160000`
+is enough, so the file costs no GitHub API request; a blob GitHub refuses
+to serve as too large is such an entry too), submodules as entries of mode `160000`
 without content, and the built-in redaction rules plus the account's
 `redactPatterns` applied to content before it is hashed and stored.
 `excludePaths` does not apply (it names local paths), and `.gitignore` is
@@ -299,14 +308,21 @@ payload itself and never an e-mail address:
 | `push` to a branch | `push` | branch, before, after, commit count, forced, pusher login |
 | `create` / `delete` of a branch | `branch_created` / `branch_deleted` | branch, sender login |
 | `pull_request` opened, synchronize, closed, reopened, ready_for_review | `pr_<action>` | number, head branch (only when it is in the repository itself) and commit, base branch and commit, merged and merge commit, sender login, page URL |
-| `check_suite`, `check_run`, `workflow_run` completed; every `status` | `ci` | commit, branch, name (check, workflow or status context), status, conclusion, page URL (none for a status, whose target URL points outside GitHub) |
+| `check_suite`, `check_run`, `workflow_run` completed; every `status` | `ci` | commit, branch (a suite's or workflow run's head branch), name (check run, workflow or status context; a check suite has none), status, conclusion, page URL (a check run's or workflow run's; none for a status, whose target URL points outside GitHub) |
 | `repository` renamed, transferred, archived, deleted | `repo_<action>` | repository, its previous name for a rename or transfer, sender login |
 | A plans and stories sync | `plan_sync`, `plan_sync_conflict`, `plan_sync_problem` | commit, kind, id, repository path, action or validation messages (never a document's content) |
 
 Every event carries the delivery id (empty for an import or a reconcile),
 the worktree (`gh_<id>`) and `owner/repo`. Tag pushes, other pull request
-actions and installation events record nothing. The log is write-only: no
-route, page or MCP tool reads it yet.
+actions and installation events record nothing. No route, page or MCP tool
+reads the log back yet, but every event appended to it is also published
+live as a `github.activity` event on the project's event streams (the
+`github` topic, shared with the project; PROTOCOL.md section 7.15), beside
+the sync's own `github.sync_started`, `github.sync_completed`,
+`github.sync_failed`, `github.import_queued`, `github.import_completed` and
+`github.installation_changed` events; a failure carries a fixed error code
+(`github_unavailable`, `rate_limited`, `not_found`, `conflict`,
+`internal`), never the error's text.
 
 ## What is stored
 

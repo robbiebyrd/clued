@@ -1,0 +1,36 @@
+name: Docs
+
+# The documentation tests (mind-palace/plugin/docs_test.go: every relative
+# Markdown link and anchor resolves, AGENTS.md stays small and free of tool
+# usage, .claude/CLAUDE.md imports it, docs/agents/using-clued.md names
+# every tool and skill). mind-palace.yml runs only on code paths and ignores
+# Markdown, so that a documentation push to main is not a release (story
+# 0235-03j); this workflow is what checks a Markdown-only change.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**.md'
+      - '.claude/**'
+      - 'docs/**'
+  pull_request:
+    paths:
+      - '**.md'
+      - '.claude/**'
+      - 'docs/**'
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: mind-palace/go.mod
+          cache-dependency-path: mind-palace/go.sum
+      - name: Documentation tests
+        working-directory: mind-palace
+        run: go test ./plugin/ -run 'TestDocs|TestHeadingSlugs'

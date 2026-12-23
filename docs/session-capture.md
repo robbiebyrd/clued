@@ -1,0 +1,397 @@
+# Session capture
+
+## Daemon
+
+`mind-palace session daemon` listens on a Unix socket in the owner-only
+config folder (`~/.claude/plugins/data/clued/daemon.sock`, `socketPath`) and
+on `127.0.0.1:<port>` (default 8085). Capture data (hook events, the events
+local commands forward) and `events tail --daemon` go to the socket only,
+so no other user of the machine can receive them by binding the port while
+the daemon is down; the port serves Claude Code's OTLP export, the
+[live events](#live-events) for editors and browsers, and the health probe.
+A lock next to the socket keeps one daemon per user, and the port is
+optional: when another process holds it, the daemon still captures over
+the socket. Windows has no socket and uses the port for everything.
+
+- `POST /event` (socket) stores a hook event. The first event for a session starts a
+  tailer on its transcript (`transcript_path`) and watchers on its subagent
+  JSONL files, subagent meta files, tool-result blobs and file-history
+  backups, so those land in the database as they are written.
+- `GET /health` (socket and port) is what the hooks and the setup wizard
+  probe; the hooks take only the socket's answer for a running daemon.
+- `POST /publish` (socket) takes the live events a local writer (the stdio
+  MCP tools, the session commands) raised after writing to the store itself
+  and republishes them on the daemon's stream, storing nothing; it needs the
+  publish-only token `events.publish.token` next to the config file.
+
+Store writes happen off the request path, so hooks return immediately.
+Guards: session ids must be a single path element, transcripts are tailed
+only under `projectsDir`, requests with a browser `Origin` are refused, and
+bodies are capped at 16 MiB. Events that reach the write-ahead log (daemon
+down or MongoDB unreachable) are replayed on start and every 60 seconds; the
+log and its directory are private (`0600`/`0700`).
+
+Each session document records the Claude account (`lastKnownAccountUuid`
+from the Claude desktop app's config), the host (hostname, user, platform,
+primary IP and MAC) and the git origin and branch of the working directory.
+Every query and restore is scoped to the current account. When the account id
+cannot be read the daemon logs a warning and stamps `unknown`; every machine
+in that state shares that id, so on a database shared between people make
+sure `claudeAppConfigPath` is readable on each of them (or give them
+separate databases).
+
+## Data model
+
+Collections in `dbName` (default `claude_sessions`): `sessions`,
+`hook_events`, `transcript_lines`, `subagent_lines`, `blobs`, plus the
+`session_full` view that joins them. Transcript lines are keyed by
+`{session_id, seq}` so restarts and backfills never duplicate them. Blobs
+hold tool results and subagent meta files as UTF-8 and file-history backups
+as base64.
+
+With `redactAtCapture` on, every write is masked first (see
+[Configuration](#configuration)): the store, the server and every backup
+hold `[REDACTED:<rule>]` where the secret was, and the document lists the
+rules under `redacted`. Sessions under `excludePaths` are not written at
+all; `session forget` takes back what was, and `retentionDays` bounds how
+long MongoDB keeps the rest. With `captureContent` set to `false` only
+metadata is written: sessions, which events and tools ran, file paths,
+timestamps, models and usage, but no transcript, prompt, tool input or
+output, or title.
+
+## Enrichers
+
+A fill job beside it (every 10 minutes, `session migrate agent-events` runs
+one pass by hand) gives hook events stored without one their `agent_event`
+projection. An enrichment loop runs inside the daemon every 5 seconds and stores results
+under `enrichments.<name>` on each matching document. Documents an enricher
+does not apply to are marked skipped so they leave its queue; transient write
+failures are retried; a panicking enricher is recorded, not fatal. Once an
+enricher's queue is empty it asks only for documents stored since its last
+query (an `_id` index read), and sweeps its whole queue again every 15
+minutes, a batch a pass in `_id` order, which is when a retried write or a
+requeued document is picked up. Disable
+any of them with `disabledEnrichers` in the config; switch on the ones that
+ship disabled (`privacy-redact`, which also switches on its sibling
+`privacy-redact-memory`) with `enabledEnrichers`. A name in both lists stays
+off.
+
+| Enricher | Collection | Records |
+|---|---|---|
+| `bash-binaries` | `hook_events` | The binary invoked by each stage of a Bash command |
+| `bash-outcome` | `hook_events` | Whether a Bash call wrote to stderr and how much it printed |
+| `edit-diff-stats-v2` | `hook_events` | Per file a finished tool call wrote, edited, deleted or moved (Claude Code's Edit, Write, MultiEdit; a Codex `apply_patch`): the op, lines added and removed, and the span (`L10-12`) when the hook carried the patch (Claude Code only: a Codex patch has no line numbers); zero counts when the event was stored without content |
+| `file-tracker-v2` | `hook_events` | Per file a tool call is about to touch: the op (`read`, `list`, `write`, `edit`, `delete`, `move`), its language and artifact kind (plan, spec, doc, test, config, code) |
+| `prompt-features` | `hook_events` | Word count, slash-command name and intent of a user prompt |
+| `tool-classifier` | `hook_events` | A category and read-only flag for each tool call |
+| `activity-kind` | `transcript_lines` | What the agent was doing: `user`, `response`, `thinking`, `bash`, `commit`, `edit`, `read`, `task`, `tool`, `result`, `compaction`, `api_error`, `turn` or `other`, with a label (the tool's name) and a detail (the prompt or reply's start, the command, the file's base name, the pattern, the sub-agent's description, the commit message's first line); for `get_activities` |
+| `attachment-extractor` | `transcript_lines` | Path, language and size of an attached file |
+| `code-language-detector` | `transcript_lines` | Languages of fenced code blocks |
+| `error-flag` | `transcript_lines` | Lines that report an error (failed hook, failed tool, error text); a tool result that is the harness's refusal (denied permission, blocked by a hook, invalid input, declined by the user, symlink) is also `rejected` with its `rejection` and `tool_use_id`, and `search_commands`, `file_history` and `get_activities` leave such calls out unless `include_rejected` |
+| `file-snapshot-extractor` | `transcript_lines` | Files and languages in a file-history snapshot |
+| `hook-linker` | `transcript_lines` | Links a line to the hook events of the tool calls it mentions |
+| `intent-classifier` | `transcript_lines` | question, instruction, feedback, correction, approval or slash_command |
+| `line-classifier` | `transcript_lines` | user_prompt, assistant, tool_result, hook_success, hook_error, session_meta or unknown |
+| `message-stats` | `transcript_lines` | Characters, words and content blocks |
+| `model` | `transcript_lines` | The model in use when the line was written: an assistant line's own, else carried from the nearest preceding assistant line (`source`: `line`, `carried` or `unknown`) |
+| `hook-model` | `hook_events` | The model in use when the event happened: the event's own (`event`), the newest assistant line stored by then (`carried`), else the session's latest (`session`) |
+| `system-record` | `transcript_lines` | The subtype and payload of a `system` record: a turn's duration, an API error's status and message, a compaction's trigger and tokens, a stop-hook summary |
+| `skill-detector` | `transcript_lines` | Skill tool invocations of an assistant line |
+| `thinking-stats` | `transcript_lines` | Size of the thinking and text of an assistant line |
+| `tool-result-detail` | `transcript_lines` | The facts of a tool result's `toolUseResult`: an edit's file, hunks, span (`L10-12`), lines added and removed and unified diff (16 KB); a command's stdout and stderr (4 KB each), exit code and interruption; a read's range; a sub-agent's description, status and result; with a one-line summary |
+| `tool-use-summary` | `transcript_lines` | The tools an assistant line calls and whether it thinks |
+| `usage` | `transcript_lines` | The token usage of an assistant line (input, cache writes, one-hour cache writes, cache reads, output, input context) with its model, message id and UTC day, for the `usage` tool |
+| `search-text` | `transcript_lines` | The readable text of the line (message text, tool calls and results, no thinking), at most 16 KB, with the credential patterns of `privacy-redact` (not e-mail addresses) masked; MongoDB keeps a text index on it for `search_transcripts` |
+| `privacy-redact` | `transcript_lines` | A copy of the raw line with four patterns masked (`sk-…` API keys, e-mail addresses, `AKIA…` AWS access key ids and JWTs), stored under `enrichments.privacy-redact.redacted_line`; the raw line itself is kept unchanged. **Off by default**: add it to `enabledEnrichers` to run it |
+| `embedding` | `transcript_lines` | Not registered: a server holding an embedder (`enrichers.Embedding`, e.g. over `session/embed/voyage`) adds it. The int8 vector of a prompt or reply of at least 24 characters (no tool calls or results), credentials masked, for `search_semantic` |
+| `privacy-redact-memory` | `hook_events` | The same masked copy of the text of each memory record (`MemorySaved` event: native records, already redacted before they are stored, digests, and claude-remember records captured before native memory); switched on and off together with `privacy-redact` |
+
+## MCP tools (`clued` server)
+
+| Tool | Does |
+|---|---|
+| `find_sessions` | Find previous sessions, newest first; regex filters on project path, cwd and git origin, or one `live_state` (`working`, `waiting`, `ended`) or `hotness` (`hot`: active in the last 30 minutes, `warm`: the last hour, `cool`: earlier today, `cold`: before); or a `title` regex, or an `agent` (`claude-code`, `codex`); each session carries its `agent`, current `model`, `live_state` and `hotness` once known, and the title, slug, permission mode, pull request link, worktree, entrypoint and Claude Code version its transcript's records set |
+| `get_session_context` | Metadata, the most recent distinct Bash commands, the first and last transcript lines, the session's latest memory records, and its token usage and estimated cost; with the session's model, state, title and pull request link once known, and its turns (count, total, mean and longest duration) |
+| `get_full_session` | The record: metadata, transcript, subagent lines, blob metadata and hook events, or only the `sections` asked for |
+| `search_commands` | Search the shell commands run in previous sessions (Claude Code's Bash, Codex's shell tool: events whose `agent_event.tool.kind` is `shell`); rejected calls left out unless `include_rejected` |
+| `search_memory` | Search clued's memory across every session and machine of the account (session notes, day, recent and archive roll-ups, notes, handoffs, pinned notes, checkpoints, digests, and the claude-remember records captured before native memory): regex over the text, optional `kind`, `project` (a project key), `include_private`, `session_id`, `git_origin` or `project_path` scope (see [Native memory](#native-memory)) |
+| `remember` | Write a note, a `handoff` for the next sessions or the project's `pinned` note; `private` keeps it out of every bundle and export; `project` defaults to the server's working directory's |
+| `forget_memory` | Delete memory records by `ids` or a `pattern`; a dry run unless `dry_run` is false; not offered by the server's `/mcp` |
+| `get_limits` | The context-window and usage-limit samples the status line captured (`LimitsSampled` events): used percentage and window size, the five-hour and seven-day limits with their reset times, model and cost, newest first; scoped by `session_id`, `git_origin`, `project_path` or `since` |
+| `get_activities` | The timeline of what the agent did, newest first: each line's activity kind, label and detail, the session's state changes (`state` entries: working, waiting, ended), consecutive repeats of one tool activity collapsed into an entry with a count; scoped by `session_id`, `git_origin`, `project_path`, `kinds` or `since`; built from the `activity-kind` enrichment and the `SessionStateChanged` events |
+| `file_history` | Which sessions touched a file (regex over the path): per session the files, how often it read, edited or wrote them, the lines its edits added and removed, the spans they touched, first and last touch; built from the `file-tracker-v2` and `edit-diff-stats-v2` enrichments, with the neutral operations `read`, `list`, `write`, `edit`, `delete` and `move` (a Codex `apply_patch` counts each file it names; an edit counts with 0 lines until `edit-diff-stats-v2` has measured it; a server older than the client reports that it needs an upgrade) |
+| `find_errors` | Transcript lines that reported an error (failed hook, API error record, failed tool result, error text), newest first, optionally of one type and scoped to a session, repository or project; built from the `error-flag` enrichment |
+| `search_transcripts` | Search what was said in previous sessions (prompts, replies, tool calls and results) by words, best match first, with a snippet of each line: any word matches, `"quoted phrases"` must appear, `-words` are excluded; optionally scoped to a session, repository or project. Built from the `search-text` enrichment and, in MongoDB, its text index |
+| `search_semantic` | Search prompts and replies by meaning rather than by words, best match first, in the shape of `search_transcripts`; offered only by a server built with an embedder (the `embedding` enrichment and `CluedOptions.Semantic`, as Clued Cloud does), not by `server run` or the local daemon |
+| `usage` | Token usage and estimated cost (US dollars at list prices) by session, model or day, each message counted once, optionally scoped to a session, repository, project or range of days; built from the `usage` enrichment. The built-in prices are the ones on Anthropic's pricing page (Claude 5.x, 4.x and Haiku 3.5, with each model's cache-read price and Claude Haiku 5.5's price for prompts over 100,000 tokens); other models have no cost until `modelPrices` names them |
+| `get_digest` | The stored retro digest of a day or a range (what `session digest` wrote), with its engine, model and cost; null when none |
+| `read_transcript` | Transcript lines in order, paginated by offset and limit (default 200, max 500) |
+| `get_lines` | Whole transcript lines by their seq numbers: search first (`search_transcripts`, `find_errors`), then fetch only the lines needed |
+| `restore_session` | Rebuild the main JSONL, subagent files, tool-result blobs and file-history backups on this machine |
+| `export_session` | Write one session to a redacted Markdown, HTML or JSONL file and return its path; not offered by the server's `/mcp` |
+| `forget_session` | Delete captured sessions (by id, project path or last seen before a day) with everything stored for them; not offered by the server's `/mcp` |
+| `prime_context` | The context collector's `prime` report for a `cwd` (see [Context collector](context.md)); `no_store`, `no_docs` and `no_snapshot` mirror the CLI flags; not offered by the server's `/mcp` |
+| `render_context` | Fill a [context template](context-templates.md) (the user's, a built-in one or the repository's) with freshly checked context and return its text; not offered by the server's `/mcp` |
+| `list_context_templates` | The templates `render_context` fills: name, layer and description; not offered by the server's `/mcp` |
+
+Results are cut to a token budget (`max_tokens`; about 4,000 tokens for
+searches and lists, 8,000 for reads). A list that does not fit comes back
+as `{"items", "truncated": true, "next"}`; pass `next` as `cursor` to
+continue. An item too large for the budget alone is returned with its
+longest strings clipped.
+
+In remote mode, when the server indexes the project, the server also lists
+the code tools `code_search`, `code_symbol`, `code_neighbors`,
+`code_outline`, `code_context` and `code_impact` ([Code graph](code-graph.md)).
+
+## Session commands
+
+The same operations from the shell, via `mind-palace session` (or
+`scripts/clued session`). Every command takes `--config` (default
+`~/.claude/plugins/data/clued/config.json`) and, except `daemon` and `mcp`,
+prints JSON.
+
+| Command | Does |
+|---|---|
+| `session find [--project-path re] [--git-origin re] [--query re] [--title re] [--live-state s] [--hotness h] [--agent a] [--limit n]` | Find sessions, newest first |
+| `session search-commands <pattern> [--session id] [--git-origin re] [--include-rejected] [--limit n]` | Search the Bash commands run in sessions |
+| `session search <words…> [--session id] [--git-origin re] [--project re] [--limit n]` | Ranked search over the text of transcript lines (what `search_transcripts` does) |
+| `session export [--session id]... [--project re] [--since day] [--format md\|html\|jsonl\|zip] [--out path] [--force] [--raw]` | Write sessions to Markdown, a self-contained HTML page, Claude Code's JSONL, or a zip of many (which `session import` reads back); redacted unless `--raw` |
+| `session otel-export [--session id]... [--project re] [--since day]` | Send sessions to `otelEndpoint` as traces (older sessions, or after an outage; spans sent before are skipped) |
+| `session import <file.jsonl\|export.zip>` | Read a JSONL transcript or a zip export back into the store |
+| `session forget [--session id]... [--project re] [--before day] [--limit n]` | Delete captured sessions from the store (local MongoDB or the server) with everything stored for them; at least one criterion; `--limit` deletes the oldest n and reports `more` when others match |
+| `session usage [--by session\|model\|day] [--session id] [--git-origin re] [--project re] [--since day] [--until day] [--limit n]` | Token usage and estimated cost (what `usage` does) |
+| `session limits [--session id] [--git-origin re] [--project-path re] [--since t] [--limit n]` | The status line's context and usage-limit samples (what `get_limits` does) |
+| `session activities [--session id] [--git-origin re] [--project-path re] [--kind k]... [--since t] [--include-rejected] [--limit n]` | What the agent did, newest first, repeats collapsed (what `get_activities` does) |
+| `session report [--day d \| --from d --to d] [--include kinds] [--format markdown\|json] [--project-path re] [--git-origin re]` | The activity report of a day or a range: one section per session, one `[HH:MM] <icon> <label>: <detail>` row per activity, sub-agents with what they returned, the size in tokens |
+| `session digest [--day d \| --from d --to d] [--engine claude\|none] [--model m] [--force] [--show]` | The first-person retro of a day or a range, written by `claude -p` from the report and kept as a memory record of kind `digest` (`get_digest`, `search_memory`, the prime report's MEMORY section); `--engine none` prints the report and the prompt |
+| `session search-memory [pattern] [--kind k] [--project key] [--include-private] [--session id] [--git-origin re] [--project-path re] [--limit n]` | Search memory records (what `search_memory` does) |
+| `session memory run [--project p \| --cwd d \| --all] [--session id [--checkpoint]] [--engine e] [--model m] [--delay d] [--quiet]` | Bring memory up to date: session notes, then the day, recent and archive roll-ups (what the SessionEnd and PreCompact hooks start) |
+| `session memory status [--project p \| --cwd d \| --all]` | Records per layer, engine runs today against the cap, cost this month, the engine |
+| `session memory show [--kind k]... [--include-private] [--bundle [--compact]]` | List the project's records, or the bundle the prime report injects |
+| `session memory edit` | Edit the project's records as Markdown in `$VISUAL`/`$EDITOR` |
+| `session memory remember [--kind note\|handoff\|pinned] [--private] text…` | Write a note |
+| `session memory forget [--id id]... [--pattern re] [--yes]` | Delete records (a dry run without `--yes`) |
+| `session memory export [--all] [--out file]` / `session memory import file` | JSONL backup and restore of memory (private notes never exported) |
+| `session context <session>` | Metadata, recent commands, first and last transcript lines |
+| `session full <session>` | The session joined with its transcript, subagents, blobs and hook events |
+| `session transcript <session> [--offset n] [--limit n]` | Read transcript lines |
+| `session restore <session> [--project-path p] [--projects-dir d]` | Rebuild the session's files for Claude Code; writes only under the projects and file-history directories |
+| `session backfill` | Load every transcript under `projectsDir` into the store (idempotent) |
+| `session migrate agent-events [--requeue-skipped]` | One pass of the fill job: give the stored hook events their `agent_event` projection now; `--requeue-skipped` also requeues the events the Claude Code-only enrichers skipped |
+| `session daemon [--addr host:port]` | Run the capture daemon |
+| `session mcp [--mcp-tool-prefix p]` | Serve only the session tools over stdio |
+| `session whoami` | Remote mode: ask the server who the token is (name, account, projects, server version); exit 2 when no server is configured, 10 when it is unreachable or rejects the token |
+
+The remote-mode commands are described with the server: `session login` and
+`session logout` under [Device login](server.md#device-login), `session
+config-pull` under [Client setup](server.md#client-setup) and `session
+code-sync` in [Code sync](code-sync.md). `session otlp-env` prints the
+environment that points Claude Code's telemetry at the daemon's receiver and
+`session otlp-trust [--check] [--remove]` puts its CA in the system's trust
+store (see [below](#running-the-daemon-by-hand)).
+
+## Native memory
+
+clued keeps a memory of the project: notes, handoffs, a pinned note and the day, recent (a rolling seven days) and archive (monthly) roll-ups it writes itself. [memory.md](memory.md) describes the records, the engines and the `session memory` commands.
+
+## Configuration
+
+`~/.claude/plugins/data/clued/config.json` (written by `/clued-setup`):
+
+```json
+{
+  "mongoUrl": "mongodb://localhost:27018",
+  "dbName": "claude_sessions",
+  "port": 8085,
+  "projectsDir": "~/.claude/projects",
+  "fileHistoryDir": "~/.claude/file-history",
+  "disabledEnrichers": [],
+  "enabledEnrichers": []
+}
+```
+
+| Field | Default | Environment override | Description |
+|---|---|---|---|
+| `mongoUrl` | `mongodb://localhost:27018` | `CLUED_MONGO_URL` | MongoDB connection string (`/clued-setup` writes `27017` for a local install, `27018` for Docker) |
+| `dbName` | `claude_sessions` | `CLUED_DB_NAME` | Database name |
+| `port` | `8085` | `CLUED_PORT` | Daemon HTTP port (live events, health; capture data only on Windows) |
+| `otlpPort` | `8087` | `CLUED_OTLP_PORT` | The daemon's HTTPS port on 127.0.0.1 for Claude Code's telemetry (OTLP), with a certificate of its own CA under `otlp-tls/` next to the config file |
+| `socketPath` | `daemon.sock` next to the config file | `CLUED_SOCKET_PATH` | The daemon's Unix socket, where hooks and local commands send capture data; an absolute path or `~/…` (a relative one is ignored) in a folder of its own that only you can open (`chmod 700`; the daemon tightens only the default config folder and refuses any other wider folder, a `--config` file's included); ignored on Windows |
+| `projectsDir` | `~/.claude/projects` | `CLUED_PROJECTS_DIR` | Where Claude Code keeps transcripts; the daemon only tails files under it |
+| `fileHistoryDir` | `~/.claude/file-history` | `CLUED_FILE_HISTORY_DIR` | Claude Code's file-history backups |
+| `disabledEnrichers` | `[]` | | Enricher names to skip |
+| `enabledEnrichers` | `[]` | | Enricher names to switch on among those that ship disabled (`["privacy-redact"]`); `disabledEnrichers` wins when a name is in both |
+| `claudeAppConfigPath` | the Claude desktop app's `config.json` | `CLUED_CLAUDE_APP_CONFIG_PATH` | Where the account id is read from |
+| (env only) | `events.wal` next to the config file | `CLUED_WAL_PATH` | Write-ahead log; not read from the config file |
+| `devRepoPath` | | | Source checkout that `scripts/clued` builds and runs instead of an installed binary (plugin developers) |
+| `serverUrl` | | `CLUED_SERVER_URL` | Switches to [remote mode](../README.md#remote-mode): the clued server everything is sent to; `mongoUrl` is then ignored |
+| `serverToken` | | `CLUED_SERVER_TOKEN` | The bearer token the server minted; the file is written `0600` because of it |
+| `serverKey` | | `CLUED_SERVER_KEY` | An environment key (`server token create --environment`, or the cloud's Linked clients page): with no `serverToken`, each client trades it for a short-lived token of its own, cached in `server-token.json` next to this file; meant for a Claude Code cloud environment's settings |
+| `serverCaFile` | | `CLUED_SERVER_CA_FILE` | PEM bundle trusted in addition to the system roots (a private CA) |
+| `serverInsecure` | `false` | `CLUED_SERVER_INSECURE` | Allow a plain `http://` server URL off loopback; never set it outside a network you trust |
+| `redactAtCapture` | off; `/clued-setup` writes `true` | `CLUED_REDACT_AT_CAPTURE` | Mask API keys, AWS access key ids, JWTs, GitHub and Slack tokens, PEM private keys and `<private>…</private>` spans in everything captured before it is written or sent to the server |
+| `redactPatterns` | `[]` | | More regular expressions to mask with `redactAtCapture` (e-mail addresses, internal host names) |
+| `excludePaths` | `[]` | | Globs over the session's directory (`["~/work/client-*"]`): sessions in or below a match are never stored |
+| `captureContent` | `true` | `CLUED_CAPTURE_CONTENT` | `false` captures metadata only: no transcript lines or artifact files, hook events without prompts, tool inputs (file paths aside) or responses, no session titles. In remote mode the server sets it (`session config-pull`) when it keeps metadata only for the account |
+| `codeSync` | off | `CLUED_CODE_SYNC` | Remote mode only: `true` uploads the source of every git repository Claude Code works in to the server's code store; see [Code sync](code-sync.md) |
+| `codeSyncMaxFileBytes` | `1048576` | `CLUED_CODE_SYNC_MAX_FILE_BYTES` | Files larger than this are sent as path and size only |
+| `codeSyncExclude` | `[]` | | Globs relative to the repository root kept out of code sync (`["*.gen.go", "web/dist"]`) |
+| `retentionDays` | `0` | | MongoDB deletes captured documents after this many days |
+| `otelEndpoint` | (none) | `CLUED_OTEL_ENDPOINT` | An OTLP/HTTP collector (Grafana Alloy, Langfuse, Phoenix, an OpenTelemetry Collector) that receives each session as a trace when it ends: a span per prompt turn, tool use and subagent, with token usage, under the GenAI conventions |
+| `otelHeaders` | `{}` | | Headers for the collector (`Authorization`); never logged |
+| `modelPrices` | (none) | | Prices for the `usage` cost estimates by model id prefix, in US dollars per million tokens: `{"<model id prefix>": {"input": 3, "output": 15}}`, optionally with `cacheRead` (default 0.1× `input`) and `longPrompt` (`{"input", "output", "cacheRead"}` for messages whose prompt is over 100,000 tokens). They come before the built-in table, so they also correct it |
+| `primeOnStart` | `true` | `CLUED_PRIME_ON_START` | Start every session (and every session after compaction) with the prime report as context; `false` leaves it to `/clued-prime` |
+| `primeTemplate` | `prime` | `CLUED_PRIME_TEMPLATE` | The [context template](context-templates.md) that session start renders |
+| `statusLine` | `false` | `CLUED_STATUS_LINE` | `true` makes `mind-palace hook status` Claude Code's status line (`register-hooks` writes it into `settings.json`, since a plugin cannot set one, and keeps running the status line configured before it after the sample); it posts the `LimitsSampled` events behind `get_limits`. `/clued-setup` asks |
+| `peerGuard` | `true` | `CLUED_PEER_GUARD` | Warn an agent before it edits a file another live agent of the repository edited in the last 30 minutes (the `peer-guard` listener of `hook run`); `false`, or `CLUED_PEER_GUARD=off`, turns it off |
+| `memory.engine` | `extract` | `CLUED_MEMORY_ENGINE` | What writes the [memory](#native-memory) notes: `extract` (free), `claude` (your own `claude -p`), `hosted` (Clued Cloud Pro) or `off` |
+| `memory.model` | `haiku` | | The model of the `claude` engine |
+| `memory.maxRunsPerDay` | `20` | | Engine calls a UTC day before the work falls back to `extract` (`-1`: no cap) |
+| `memory.minPrompts` | `2` | | Fewest prompts a session needs for a note |
+| `memory.budgetTokens` | `1500` | `CLUED_MEMORY_BUDGET` | Token budget of the prime report's MEMORY bundle |
+| `memory.exclude` | `[]` | | Project path globs (the `excludePaths` syntax) whose sessions get no memory; `CLUED_MEMORY=off` in a session's environment keeps that one session out |
+
+`otelEndpoint` sends clued's own traces out. The other direction, Claude
+Code's OpenTelemetry events (API requests with cost and tokens, API errors,
+tool results), comes in at `/v1/logs` on the clued server or the local
+daemon (over HTTPS on its `otlpPort`) and shows under `telemetry` in
+`get_session_context`; see
+[Claude Code telemetry](server.md#claude-code-telemetry).
+
+A leading `~/` is expanded in every path. Unknown keys are ignored, so a
+config file from the earlier Node implementation keeps working; its
+`mcpPort` is no longer read (the session tools are served over stdio, not
+SSE on port 8086).
+
+## Running the daemon by hand
+
+Either let the hook do what every session start does:
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/hooks/session-start"
+```
+
+or, when no daemon is running on the port (a second one fails to bind), run
+it in the foreground to see its output:
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/scripts/clued" session daemon
+```
+
+The most common failure is MongoDB not being reachable at `mongoUrl`; check
+with `nc -z <host> <port>`. The daemon's log is
+`~/.claude/plugins/data/clued/daemon.log`.
+
+The socket is checked before the daemon listens, and it refuses to start
+(the reason is the log's last line, which `session-start` shows) when:
+
+- the socket path is longer than a Unix socket allows (107 bytes on Linux,
+  103 on macOS), which happens with a very long home directory: set
+  `socketPath` in `config.json` (or `CLUED_SOCKET_PATH`) to a shorter path
+  in a folder of its own, such as `~/.clued/daemon.sock`;
+- the folder of a custom `socketPath`, or of a `--config` file, lets other
+  users in (mode wider than `0700`): the daemon never changes a folder
+  other than the default config folder (`~/.claude/plugins/data/clued`);
+  `chmod 700` it, or remove `socketPath`;
+- `daemon lock: …`: the folder's file system does not support `flock`
+  (some network home folders; see below);
+- `CLUED_WAL_PATH` is relative (it must be absolute), or its folder can be
+  written by every user;
+- the path is a symlink, a file that is not a socket, or a socket or folder
+  another user owns: remove it after checking what it is.
+
+`clued daemon already running (another clued daemon holds …/daemon.lock)`
+means a daemon of yours is running already (the lock is next to the socket
+and next to the WAL, so one daemon runs per socket and per WAL; the message
+names the running daemon's pid and socket). A daemon started while an old
+one is still stopping, its socket gone, waits up to 15 seconds for the old
+one's lock. A socket left by a daemon that died is replaced on the next
+start. The daemon writes its pid in `daemon.pid` next to its lock;
+`session-start` (after a plugin update) and `uninstall` stop the daemon by
+that pid, after checking it is your `mind-palace session daemon`, never by
+name.
+
+**Home folder on NFS or SMB.** The lock is a `flock`. With a home shared
+between hosts, one host's daemon holds it and the other hosts' hooks write
+the WAL for that daemon to replay, when the file system carries the lock
+across hosts; when it does not, two daemons can share the WAL; and where
+`flock` is not supported at all (some network file systems, macOS network
+homes among them) the daemon refuses to start with `daemon lock: …`. Give
+each host local paths: `socketPath` in a `chmod 700` folder on a local
+disk (on Linux, `/run/user/<uid>`), and an absolute `CLUED_WAL_PATH` in
+the environment Claude Code starts with, in a folder of yours on a local
+disk (not `/run/user/<uid>`, which is cleared at logout).
+
+When another process holds the daemon's port, capture goes on over the
+socket; `scripts/clued context daemon-status` then says `port 8085
+unavailable, held by another process`, and the editors' live events are
+off until it lets go: the daemon tries the port again every 30 seconds and
+takes it once it is free (`daemon-status` then says `port 8085` again).
+Check who holds it with `lsof -iTCP:8085 -sTCP:LISTEN`.
+
+**Claude Code's telemetry goes over HTTPS.** Claude Code cannot use the
+daemon's socket for its OpenTelemetry export, so the daemon receives it on
+its own port, `https://127.0.0.1:8087` (`otlpPort`), with a certificate
+signed by a CA of yours that it keeps in
+`~/.claude/plugins/data/clued/otlp-tls/` (a `0700` folder, keys `0600`,
+renewed before they expire). `/clued-setup` (or
+`hooks/otlp-settings --on`) writes the settings and puts that CA in your
+system's trust store (`scripts/clued session otlp-trust`: the login
+keychain on macOS, the system store on Linux, the user Root store on
+Windows), which is where Claude Code's exporter looks for it. The CA is
+name-constrained to `localhost`, `127.0.0.1` and `::1`, so it vouches for
+nothing else, and another user who binds the port while the daemon is down
+cannot complete the handshake and receives nothing. `daemon-status` ends with `OTLP https://127.0.0.1:8087` when the
+receiver runs; otherwise:
+
+- `OTLP port 8087 unavailable, held by another process`: the telemetry is
+  off (that process cannot read it) until the port is free; the daemon
+  tries again every 30 seconds. Check with `lsof -iTCP:8087 -sTCP:LISTEN`.
+- `OTLP off`: the certificate could not be made; the daemon log says why
+  (a symlink, a file of another user's, or a folder it cannot write).
+  Remove `otlp-tls/` after checking what is there, and restart the daemon.
+- A settings line `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:8085` (from
+  older docs; also `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=…:8085/v1/logs`) is
+  moved to HTTPS at the next session start: that key alone changes (a logs
+  endpoint keeps `/v1/logs`) and the CA variable is added; your other
+  telemetry settings stay as they are. `--keep` moves a stale endpoint to
+  the daemon's HTTPS port; it never removes it, even with
+  `CLAUDE_CODE_ENABLE_TELEMETRY` off or unset (a terminal's shell may turn
+  it on). In remote mode, or when the certificate cannot be made, it moves
+  without the CA variables, so the export fails rather than going in plain
+  HTTP to OTel's default `localhost:4318`. The daemon's plain port answers such an export with `403` and
+  logs `refused an OTLP export over plain HTTP`. One set in your shell or a
+  project's settings is not edited: remove it there, since it reaches
+  whoever holds port 8085 while the daemon is down.
+- With a collector of your own in `OTEL_EXPORTER_OTLP_ENDPOINT`,
+  `otlp-settings --on` leaves it and sends only the logs to the daemon
+  (`OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`); a logs endpoint of your own is never
+  replaced (`--on` says so and changes nothing). `--off` puts back what
+  `--on` replaced, as recorded in
+  `~/.claude/plugins/data/clued/otlp-settings.json`. After `--off` (and
+  uninstall), an `otlp` exporter that is left without an endpoint once
+  clued's endpoint is removed is turned off.
+- On Linux the system store needs root: without passwordless `sudo`,
+  `otlp-settings --on` prints the two commands to run. Until the CA is
+  trusted the export fails its handshake and nothing is sent; the session
+  start notice says so. `NODE_EXTRA_CA_CERTS` in `settings.json` does not
+  work for this (Claude Code reads it too late for its exporter), so clued
+  no longer writes it and removes the one clued 1.2.37 wrote; a proxy's CA
+  file you set is left alone. Set `CLUED_OTLP_TRUST=off` if you trust the
+  CA another way (a `NODE_EXTRA_CA_CERTS` file in the environment Claude
+  Code starts with that holds it also counts).
+- On Windows the CA key is protected only by your profile folder's
+  permissions: there are no file modes or owners to check.
+
+## Live events
+
+Every change the clued server, the capture daemon or `mind-palace serve`
+makes to sessions, plans, stories, code and the code graph is also published
+as a CloudEvents 1.0 event on a WebSocket (`/ws`, subprotocol
+`clued.events.v1`) or Server-Sent Events (`GET /api/v1/events`), with resume,
+per-topic subscriptions and tickets for browsers. `mind-palace events tail
+[--daemon]` prints the stream. The contract is in [PROTOCOL.md section
+7.15](../PROTOCOL.md#715-events) and the AsyncAPI document
+[`docs/events/asyncapi.yaml`](events/asyncapi.yaml); `mind-palace events
+conformance` checks a server against it.

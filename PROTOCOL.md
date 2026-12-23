@@ -90,7 +90,8 @@ to MongoDB. The bash hooks read the mode with
 (Claude Code loads a plugin's hooks from that path; commands quote
 `"${CLAUDE_PLUGIN_ROOT}"`). Each hook is registered once, there or in the
 settings mirror below, never both. Every
-event runs `${CLAUDE_PLUGIN_ROOT}/hooks/event-relay` asynchronously; these
+event but `SessionStart` runs `${CLAUDE_PLUGIN_ROOT}/hooks/event-relay`
+asynchronously (`hooks/session-start` relays that one); these
 events run more:
 
 | Event | Commands, in order |
@@ -321,8 +322,9 @@ any, otherwise nothing:
 
 Problems: in a Claude Code cloud container (`CLAUDE_CODE_REMOTE=true`)
 without a server, that clued needs Clued Cloud (`https://clued.cloud`) or a
-clued server, best linked through `CLUED_SERVER_URL` and `CLUED_SERVER_TOKEN`
-in the environment's settings (`run /clued-setup`); elsewhere a missing config
+clued server, best linked through `CLUED_SERVER_URL` and `CLUED_SERVER_KEY` (an
+environment key, or `CLUED_SERVER_TOKEN`) in the environment's settings
+(`run /clued-setup`); elsewhere a missing config
 file while the environment names no server (`run /clued-setup`); the binary
 cannot be located, and in remote mode the result of `scripts/clued --compact session
 whoami`: a rejected token, an unreachable server (events keep buffering in
@@ -333,8 +335,8 @@ telemetry to the daemon (a certificate variable names clued's CA),
 `CLUED_OTLP_TRUST` is not `off`, `scripts/clued session otlp-trust --check`
 reports `"trusted": false` and no `NODE_EXTRA_CA_CERTS` file in the
 environment holds the clued CA, it says the telemetry is not sent, why, and
-that `hooks/otlp-settings --on` trusts the CA. When `codex` is on `PATH`,
-`jq` is installed and `register-hooks --codex` left its record
+that `hooks/otlp-settings --on` trusts the CA. When the binary was located,
+`codex` is on `PATH`, `jq` is installed and `register-hooks --codex` left its record
 (`<data dir>/codex-hooks.json`), it runs `hook check --agent codex` and adds
 one `clued: Codex hooks: <event> <state> (<reason>; <next step>)` problem per
 entry that is not `ok`.
@@ -369,7 +371,13 @@ OTLP receiver's certificate and CA`), the
 memory run state (`memory/runs.json`, `memory/run-*.lock`), the old
 `remember/` ingest state and the `remember-listener-removed` stamp from the
 config directory, and removes the config directory
-unless `--keep-config` is given. Its last two lines say that the plugin
+unless `--keep-config` is given. It also puts back the status line clued
+replaced (from `statusline.json`), removes clued's hook entries from
+`settings.json` (a mirror), runs `hook uninstall --agent codex` when
+`codex-hooks.json` exists (section 2.6), removes the launcher
+(`bin/clued-hook`, `plugin-root`; under `CLAUDE_PLUGIN_DATA` too) and removes
+`~/mongodb` unless `--keep-mongo-binary` is given; `--keep-server` leaves the
+server stack running. Its last two lines say that the plugin
 itself is still installed (`/plugin uninstall clued@clued`) and
 `clued: uninstall complete`; it always exits 0.
 
@@ -693,8 +701,8 @@ slug>.json` (`{"origin", "taken_at", "agents": [{"session_id", "agent_id",
 origin as in section 7.2) and read again from the session store (the local MongoDB in
 local mode, the clued server in remote mode) when that snapshot is older
 than 20 seconds or names another origin. The whole lookup has a budget of
-`--budget` (default `400ms`, and `800ms` in remote mode, the signal `hook
-prime` uses for its remote store timeout): past it, or when the store
+400 ms (`hookguard.PeerGuardBudget`; 800 ms in remote mode, the signal that
+gives the `prime` listener its remote store timeout): past it, or when the store
 fails, the snapshot is left as it was, and the guard answers from it when
 it is the origin's and at most 2 minutes old; with no snapshot, or an
 older one, nothing is printed. A clued server without `agentEvents`
@@ -832,8 +840,9 @@ reset time, or five minutes since the last one, never within fifteen
 seconds of it; the last kept sample of each session lives under
 `~/.claude/plugins/data/clued/limits/`. It never fails the status line:
 problems are notes on stderr and the exit code is 0. `register-hooks`
-installs it as the status line when the config sets `statusLine: true`
-(section 11.1) and puts the previous command back when that is unset;
+installs it as the status line when the config sets `statusLine: true` or
+`CLUED_STATUS_LINE` is `1`, `true`, `yes` or `on` (section 11.1) and puts the
+previous command back when that is unset;
 `hooks/uninstall` restores it too.
 
 ## 3. The shim: `scripts/clued`
@@ -1099,8 +1108,11 @@ With `codeSync` on (section 11.1), `hook run --background` also mirrors the sour
 the worktree an event changed to the server's code store (section 7.12)
 through `session/codesync`, as the last step of the relay, with what is
 left of the 5 s budget, at most 3 s. Nothing runs when `codeSync` is unset
-or false, in local mode, when `captureContent` is `false`, or with
-`CLUED_NO_CAPTURE=1`. Nothing is ever read back.
+or false (`CLUED_CODE_SYNC`, a boolean, overrides it), in local mode, when `captureContent` is `false`, or with
+`CLUED_NO_CAPTURE=1`. The sync itself never reads anything back: none of the
+seven code routes of section 7.12 returns file content. The code graph's
+routes (section 7.14, served only with `server run --graph`) do return
+stored lines, to the account that stored them.
 
 **Triggers** (`cli/hook_relay.go`, `codeSyncRequest`). The trigger reads the
 event as the agent's adapter decodes it (the neutral kinds `session.start`,
@@ -1342,7 +1354,7 @@ last set under `meta`) and `session backfill` read them through
 | `{"type": "ai-title", "title"}` | `title`, `title_kind: "ai"` | the generated title |
 | `{"type": "slug", "slug"}` | `slug` | |
 | `{"type": "permission-mode", "permissionMode"}` or `{"type": "mode", "mode"}` | `permission_mode` | the mode last recorded |
-| `{"type": "pr-link", "prUrl"}` (or `url`, `link`) | `pr_link` | |
+| `{"type": "pr-link", "prUrl"}` (or `url`, `link`, `prLink`, `pr_link`, `href`) | `pr_link` | |
 | `{"type": "worktree-state", …}` | `worktree` | the record without `type`, `sessionId`, `uuid` and `timestamp` |
 | any message line's `entrypoint` | `entrypoint` | `cli` for an interactive session, `sdk-cli` for a non-interactive one, `remote` for a cloud session |
 | any message line's `version` | `claude_version` | the Claude Code version |
@@ -1367,8 +1379,8 @@ Warming collects the stale parts ahead of a render (the `clued`, `files`,
 `git`, `memory` and `build` sources), skipping a file warmed less than 2 s
 ago. A render checks freshness itself, so warming only saves time.
 
-- **Daemon** (local mode): on `UserPromptSubmit`, `PostToolUse`,
-  `CwdChanged`, `FileChanged` and `Stop`, the directory the session's
+- **Daemon** (local mode): on `SessionStart`, `UserPromptSubmit`,
+  `PostToolUse`, `CwdChanged`, `FileChanged` and `Stop`, the directory the session's
   transcript names last (below), and every 60 s for directories with a
   session event in the last 30 minutes (at most 64 directories; a session
   counts in one directory, the latest its transcript names; `SessionEnd`
@@ -1376,13 +1388,15 @@ ago. A render checks freshness itself, so warming only saves time.
   directory until an event finds the new one in the transcript, which can
   lag the hook. One warming per directory runs at a time, for at most 2 s. The
   event is answered before anything is checked or collected.
-- **`hook run --background`** (remote mode, the `context-warm` listener): on the same events and `SessionStart`,
+- **`hook run --background`** (remote mode, the `context-warm` listener): on the same events
+  (a `PostToolUse` only when the tool writes or edits a file or runs a shell command),
   after the capture, at most 2 s. No process stays behind.
 
 **What the daemon trusts.** `POST /event` is unauthenticated: any process
 of the user's that can open the socket (on Windows, any process that can
 reach the loopback port) can post one. So the daemon takes no path
-to warm from the event. It reads the event's `transcript_path` only when it
+to warm from a Claude Code event (a Codex event's `cwd` is used as it is, since a Codex
+rollout is not under `projectsDir`; the checks below still apply to it). It reads the event's `transcript_path` only when it
 is an existing regular file named `<session_id>.jsonl` under `projectsDir`,
 symlinks resolved, and warms the `cwd` of the newest complete line of that
 transcript that has one (only its last 1 MiB is read): a directory Claude
@@ -1510,7 +1524,7 @@ text indented under its task; kinds `user`, `response`, `bash`, `edit`,
 tokens, with a warning past 300,000). The prompt is `templates/daily.md`
 (or `templates/range.md`, which wraps each day's stored digest in
 `<day date="…">`) of `mind-palace/session/digest`, overridden by a file of
-the same name under `~/.claude/plugins/data/clued/digest/`; the `claude`
+the same name under `~/.claude/plugins/data/clued/digest/` (or `--template-dir`); the `claude`
 engine pipes it to `claude -p --no-session-persistence --output-format
 stream-json --verbose [--model m]` and reads the `result` event's text and
 `total_cost_usd`.
@@ -1537,14 +1551,15 @@ missing days first and skips days with no sessions.
 
 `mind-palace session mcp [--mcp-tool-prefix p]` serves an MCP server named
 `clued` (version `1.0.0`) to any MCP client. Every tool returns JSON text; a failure is a tool
-error carrying the message. All tools except `restore_session`,
+error carrying the message. All tools except `remember`, `forget_memory`, `restore_session`,
 `export_session` and `forget_session` are marked read-only;
-`forget_session` is marked destructive.
+`forget_memory` and `forget_session` are marked destructive.
 
-**Token budgets.** Every tool but `restore_session`, `export_session` and
-`forget_session` takes `max_tokens`, the approximate size of its result in tokens, estimated
+**Token budgets.** Every tool but `remember`, `forget_memory`, `get_digest`,
+`restore_session`, `export_session` and `forget_session` takes `max_tokens`, the approximate size of its result in tokens, estimated
 as the JSON's length over four (default 4,000 for `find_sessions`, the
-`search_*` tools, `usage`, `file_history`, `find_errors` and `get_limits`; 8,000 for
+`search_*` tools, `usage`, `file_history`, `find_errors`, `get_limits` and
+`get_activities`; 8,000 for
 `get_session_context`, `get_full_session`, `read_transcript`, `get_lines`
 and `prime_context`; at least 200). `render_context` returns plain text with
 a cap of its own (below) and `list_context_templates` takes no
@@ -1872,7 +1887,9 @@ update notification when it changes.
 
 The registry (`ops/documents.go`) defines the operations below for both
 kinds unless noted. Every document-scoped operation takes `document`, an id
-such as `0002-a3f` or the file path. The same operations are reachable over
+such as `0002-a3f` or the file path; the schemas (`mind-palace ops`, the tool
+list) expose it under the kind's name, `plan` or `story`, and either name is
+accepted (both together is an error). The same operations are reachable over
 HTTP (section 7.5), WebSocket (7.6) and `mind-palace call` (section 9).
 
 Documents:
@@ -1926,7 +1943,8 @@ Relations: a plan links to plans with `parent`, `included`, `depends` or
 links to plans with `included`, `depends` or `blocks` and to stories with
 `parent`, `included`, `depends` or `blocks`. Link targets must exist.
 
-Progress: `getProgress` (read-only), `setProgress` (`section`, `status`),
+Progress: `getProgress` (read-only), `setProgress` (`section`, `status`;
+`section` is exposed as `step` for stories, either name accepted),
 `addProgressStory` and `removeProgressStory` (`section`, `story`; plans),
 `removeProgress` (`section`). Plan sections are numbered `2` or `1.1`; story
 steps may nest deeper.
@@ -1951,8 +1969,8 @@ two writers ticking different boxes both land.
 
 Criteria (stories): `getCriteria` (read-only; each item has its 1-based
 position, text, kind and state `open`, `done` or `not_applicable`),
-`setCriterion` (`position`, `state`), `addCriterion` (`text`, optionally
-marked verify or manual), `removeCriterion` (`position`).
+`setCriterion` (`position`, `state`), `addCriterion` (`text`, `kind`: `verify`
+or `manual`), `removeCriterion` (`position`).
 
 Work log (stories): `appendWorkLog` (`entry`); the service adds the
 timestamp and the section is append-only.
@@ -2066,7 +2084,7 @@ caller's own account events, so it needs no permission.
 | `POST /sessions/{id}/touch` | `{"at": "<RFC3339>"}` | `{"session_id"}` |
 | `POST /sessions/{id}/git` | `{"origin", "branch"}` (set once, with the `project_slug` derived from `origin`; a foreign session is silently ignored) | `{"session_id"}` |
 | `POST /sessions/{id}/model` | `{"model", "at"}` (`at` defaults to now) | `{"previous", "changed"}`: the stored model (`""` when none) and whether `model` and `model_changed_at` were written (section 4.5); 404 when the account has no such session |
-| `POST /sessions/{id}/meta` | `{"fields": {…}}` (only `title`, `title_kind`, `slug`, `permission_mode`, `pr_link`, `worktree`, `entrypoint`, `claude_version`; another key is 400) | `{"session_id"}`; sets the fields (section 4.7); 404 when the account has no such session |
+| `POST /sessions/{id}/meta` | `{"fields": {…}}` (only `title`, `title_kind`, `slug`, `permission_mode`, `pr_link`, `worktree`, `entrypoint`, `claude_version` and `memory`, the `"off"` mark the ingest sets when memory is off; another key is 400) | `{"session_id"}`; sets the fields (section 4.7); 404 when the account has no such session |
 | `POST /sessions/{id}/state` | `{"state", "reason", "at"}` (`at` defaults to now) | `{"previous", "changed"}`: the stored live state before the write (`""` when none) and whether `live_state`, `live_state_at` and `live_state_reason` were written; a write older than the latest one the server took is stale and answers `changed: false` with the stored state (section 4.6); 404 when the account has no such session |
 | `GET /sessions/{id}` | | the session |
 | `GET /sessions/{id}/full` | | the session joined with its lines, blobs and events |
@@ -2351,7 +2369,10 @@ The MCP Streamable HTTP transport, one server per project, built on first
 use. Clients send `Authorization: Bearer`, `X-Clued-Project` (or
 `?project=`) and `Accept: application/json, text/event-stream`. The server
 carries every tool of section 6.2 plus the session tools of section 6.1
-minus `restore_session` and `prime_context`; session tool calls use the
+minus the tools that need the local disk or delete (`restore_session`,
+`prime_context`, `export_session`, `render_context`,
+`list_context_templates`, `forget_session` and `forget_memory`:
+`sessionmcp.Tools.Subset(true)`); session tool calls use the
 principal's account. `search_semantic` is listed only when the server was
 built with `CluedOptions.Semantic` (an embedder, and an `Allow` hook asked
 with the principal's account before each search, whose error is the tool's
@@ -3480,7 +3501,8 @@ Plans and stories in local mode come from
   Problems}`. The session adapter maps these to `session.ErrNotFound` and
   `session.ErrTooLarge`; the store adapter to `store.ErrNotFound`.
 - The storage plugin `clued` takes the options `url`, `token`, `project`,
-  `caFile` and `insecure`; `clientcfg.Open` appends it as a secondary store
+  `caFile` and `insecure` (and `key` with `tokenCache` for an environment
+  key, section 7.11); `clientcfg.Open` appends it as a secondary store
   in remote mode so no write misses the server.
 
 ## 9. The command line
@@ -3505,20 +3527,21 @@ set-status <doc> <status> [--force]              transitions <doc>              
 set-effort <doc> <e>                             clear-effort <doc>                     set-tags <doc> [a,b]
 add-tag | remove-tag <doc> <tag>                 set-milestone <doc> [m]                set-due-date <doc> [YYYY-MM-DD]
 set-planned <doc> [--start] [--end]              set-order <doc> <n>                    set-assignee <doc> [provider:handle]
-patch <doc> [--title …] [--json '{…}']           link-plan | unlink-plan …              link-story | unlink-story …
+patch <doc> [--title …] [--json '{…}']           link | unlink <doc> <target> [relation]  link-plan | unlink-plan …              link-story | unlink-story …
 plan-sections <doc> <plan> [sections]            add-spec | remove-spec <doc> <spec>    set-web <doc> <label> <url> | remove-web <doc> <label>
 set-repo … | clear-repo <doc>                    add-file | remove-file <doc> <path>    progress <doc> | set-progress … | progress-story | progress-unstory
-criteria <doc>                                   check <doc> <position> [state]         add-criterion <doc> <text> | remove-criterion <doc> <position>
+criteria <doc>                                   check <doc> <position> [state]         add-criterion <doc> <text> [--kind verify|manual] | remove-criterion <doc> <position>
 set-checkbox <doc> <index> [state] [--text <expected>] [--count <n>]
-log <doc> <entry>
+log <doc> <entry>                                claim <doc> <provider:handle> [--force]   dependencies <doc>
+ready [--limit n] [--milestone m] [--tag t] [--unassigned]                         remove-progress <doc> <section>
 ```
 
 Cross-kind: `sync --from <store> --to <store> [--on-conflict error|skip|overwrite|newer]` (aliases: `fail`, `abort`; `report`; `force`, `source`; `latest`),
 `call <operation> [--kind plan|story] [--params '{…}'|file|-]`, `ops`,
-`config`, `schema [--kind]`, `stores`, `serve [--addr]` (the plan and story
+`config`, `schema [--kind]`, `stores`, `serve [--addr] [--no-http] [--no-ws] [--no-mcp] [--allow-any-origin] [--mcp-tool-prefix] [--no-session-tools]` (the plan and story
 service API, WebSocket and MCP over HTTP for one repository, without
 authentication), `mcp [--mcp-tool-prefix] [--no-session-tools] [--tools core|full]`, `review`
-(what the `status-review` listener reports), `context <probe>` and `prime
+(what the `status-review` listener reports), `context <probe>` and `context prime
 [--no-store] [--no-docs] [--no-snapshot]` (the context collector; `prime`
 posts the report to the daemon's socket as a `ContextCollected` event
 unless told not to, when the daemon answers there; the CLUED section's
@@ -3665,7 +3688,7 @@ stderr every 10 000 events and answers `{"ok":true,"result":{"filled":N}}`;
 for `bash-binaries`, `bash-outcome`, `tool-classifier` and `prompt-features`
 (the Codex events they skipped before they decoded through the adapters) and
 adds `"requeued":{name:count}`. In remote mode it exits 2 (`BadRequest`) with
-`the server fills its own store`; a store error is exit 1 (`StorageError`).
+`the server fills its own store`; a store error is exit 10 (`StorageError`).
 `session code-sync status` reads only the state files (it asks the server
 nothing) and prints `{"enabled", "remote", "state_dir", "worktrees": [{"worktree",
 "root", "project", "ref", "head", "upstream", "ahead", "default_branch",
@@ -3754,7 +3777,7 @@ graph status <project>… [--check [--repair]] [--graph redis://…] [--code-sto
 token create --name <name> [--project <slug>]… [--account <id>] [--environment [--ttl 24h]] [--tokens file]
 token list | token revoke <name> | token grant <name> --project <slug>…
 device list | device approve <code> [--name n] [--project slug]… | device deny <code>   (each takes --server, --token, --ca-file, --insecure; defaults from the clued config)
-init [--dir ~/.clued-server] [--runtime auto|compose|apple] [--proxy nginx|none] [--port 8443] [--host name]… [--name token] [--no-tls] [--force] [--new-ca] [--no-token] [--account id] [--image ref] [--nginx-image ref] [--mongo-image ref] [--falkordb-image ref]
+init [--dir ~/.clued-server] [--runtime auto|compose|apple] [--proxy nginx|none] [--port 8443] [--host name]… [--name token] [--project slug]… [--no-tls] [--force] [--new-ca] [--no-token] [--account id] [--image ref] [--nginx-image ref] [--mongo-image ref] [--falkordb-image ref]
 trust [--dir ~/.clued-server] [--ca file] [--url https://localhost:8443] [--remove] [--dry-run]
 ```
 
@@ -3894,7 +3917,10 @@ and the prompt instead and stores nothing, and `--show` prints the stored
 digest or fails with `NotFound` (section 5.2).
 
 Hooks (`mind-palace hook run --agent claude-code|codex [--background]`)
-and the status line command (`mind-palace hook status`) are section 2.6.
+and the status line command (`mind-palace hook status`) are section 2.6,
+as are `hook generate --agent claude-code [--out file]` and
+`hook install|check|uninstall --agent codex`. `mind-palace completion
+bash|fish|powershell|zsh` prints the shell's autocompletion script.
 
 ## 10. The document model
 
@@ -3928,9 +3954,10 @@ Windows checkout), and with LF otherwise.
   `files`), `specs` (paths or URLs), `web` (label to URL), `plans` and
   `stories` (lists of `[id, relation]`, a story's plan link optionally
   `[id, relation, sections]`).
-- `progress`: a map from numbered heading (`2`, `1.1`) to `{status,
-  stories}`; the headings of the body must match it (stories reject a body
-  update that orphans a key).
+- `progress`: a map from numbered heading to `{status}`, with a `stories`
+  list on a plan's entries; a plan's key is a phase or section (`2`, `1.1`),
+  a story's a step at any depth (`2.1.3`). The headings of the body must
+  match it (stories reject a body update that orphans a key).
 - Statuses: `pending`, `validated`, `ready`, `in_progress`, `complete`,
   `blocked`, `rejected`, `archived`, each with synonyms (`done` for
   `complete`, `approved` for `ready`, …). The default workflow:
@@ -3993,7 +4020,7 @@ the environment:
 | `redactPatterns` | | `[]` | Extra regular expressions masked with `redactAtCapture` (`[REDACTED:pattern-<n>]`); one that does not compile is logged and skipped |
 | `excludePaths` | | `[]` | Globs (`filepath.Match`, `~` for the home directory) over a session's cwd and project path; a session in a matching directory, or below one, is never stored: its session record, hook events, lines and blobs are dropped. Code sync also matches it against each file's absolute path, and skips a worktree whose root matches |
 | `captureContent` | `CLUED_CAPTURE_CONTENT` | `true` (absent) | `false` makes capture metadata-only: transcript and subagent lines and artifact files are not written or sent, hook events lose their content (`session.WithoutContent`: `prompt`, `tool_response`, `message`, `last_assistant_message`, `custom_instructions`, `tool_input` except `file_path`, a `MemorySaved` record's `memory.text`, the `privacy-redact-memory` enrichment) and a session's `title` and `title_kind` are not set; sessions, event and tool names, ids, file paths, timestamps, models, OpenTelemetry events and limit samples are still captured. In remote mode it is the server's hint, written by `session config-pull` from `GET /api/v1/me/config` and removed when the server sends no boolean; the server enforces its own policy whatever the client sends. `server run` applies its own config's setting to what clients send and serves it to them |
-| `codeSync` | `CLUED_CODE_SYNC` | off (absent) | `true` turns on code sync (section 4.4.1): in remote mode, `hook run --background` uploads the source of every git repository Claude Code works in (tracked and untracked-but-not-ignored files, after the deny list, `excludePaths`, `codeSyncExclude` and the capture redaction) to the server's code store. It needs remote mode, and `captureContent: false` turns it off; a repository opts out with `codeSync: false` in its `mind-palace.config.yaml` (section 11.2). The variable takes a boolean (`1`, `true`, `0`, `false`); `session config-pull` writes the server's value when it sends one |
+| `codeSync` | `CLUED_CODE_SYNC` | off (absent) | `true` turns on code sync (section 4.4.1): in remote mode, `hook run --background` uploads the source of every git repository Claude Code works in (tracked and untracked-but-not-ignored files, after the deny list, `excludePaths`, `codeSyncExclude` and the capture redaction) to the server's code store. It needs remote mode, and `captureContent: false` turns it off; a repository opts out with `codeSync: false` in its `mind-palace.config.yaml` (section 11.2). The variable takes a boolean (`1`, `true`, `0`, `false`); `session config-pull` writes the server's `codeSync`, `codeSyncMaxFileBytes` and `codeSyncExclude` when it sends them |
 | `codeSyncMaxFileBytes` | `CLUED_CODE_SYNC_MAX_FILE_BYTES` | `1048576` | The content cap per file; a larger file is sent as path and size only. The server's `capabilities` limit wins when it is lower. Must be a positive whole number |
 | `codeSyncExclude` | | `[]` | Extra globs (`path.Match` syntax) relative to the worktree root kept out of code sync: without a slash a glob matches a file or directory name at any depth (`*.gen.go`, `testdata`), with one it is anchored at the root (`web/dist`); a matching directory excludes everything below it. A glob that does not compile is skipped with a warning |
 | `retentionDays` | | `0` (keep) | MongoDB deletes captured documents that many days after they were stored (TTL indexes `retention_ttl` on `created_at`, and on `last_seen` for sessions); `0` drops the indexes |
@@ -4006,7 +4033,7 @@ the environment:
 | `memory.budgetTokens` | `CLUED_MEMORY_BUDGET` | `1500` | the MEMORY bundle's budget (four characters a token) |
 | `memory.exclude` | | `[]` | project path globs (the `excludePaths` syntax) whose sessions get no note |
 | `statusLine` | `CLUED_STATUS_LINE` | `false` | `register-hooks` makes `hook status` the Claude Code status line, keeping the previous command in `statusline.json` to run after each sample, and puts it back when unset |
-| `codexCapture` | `CLUED_CODEX_CAPTURE` | `false` | reserved: read by nothing yet (Codex capture is not built), so setting it has no effect today; meant to opt in to capturing Codex sessions |
+| `codexCapture` | `CLUED_CODEX_CAPTURE` | `false` | reserved: read by nothing yet, so setting it has no effect today; meant to opt in to tailing Codex rollouts (Codex hook events are already captured through `hook install --agent codex`, section 2.6) |
 | `codexSessionsDir` | `CLUED_CODEX_SESSIONS_DIR` | `$CODEX_HOME/sessions` (`CODEX_HOME` defaults to `~/.codex`) | reserved: read by nothing yet, so setting it has no effect today; meant as where Codex keeps its rollouts (`~/` expanded); the default only builds the path, it never stats or creates the folder |
 | `modelPrices` | | | Prices for the `usage` estimates, by model id prefix, in US dollars per million tokens: `{"<prefix>": {"input": n, "output": n, "cacheRead": n, "longPrompt": {"input": n, "output": n, "cacheRead": n}}}` (`cacheRead` defaults to 0.1× `input`; `longPrompt` prices messages whose prompt is over 100,000 tokens). The longest matching prefix wins and these come before the built-in table, whose entries match only their own model ids and those ids' dated or platform forms (`claude-opus-4-1-20250805`, Bedrock's `anthropic.claude-sonnet-4-5-20250929-v1:0`, `us.`/`global.` inference profiles and ARNs, Vertex's `claude-opus-4-1@20250805` and publisher paths, a `[1m]` tag), never a newer model whose id starts with them; a prefix matches the id as reported or its normalized form (`claude-opus-4-1`) |
 | `devRepoPath` | | | read by the shim and `session-start` only: build from this checkout |
@@ -4024,15 +4051,15 @@ server's code collections are listed in section 7.12.
 
 ### 11.2 The repository config: `mind-palace.config.yaml`
 
-Per repository (`MIND_PALACE_CONFIG` or `--config` override the location):
+Per repository (`MIND_PALACE_CONFIG`, the legacy `PLAN_CONFIG`, or `--config` override the location). Without them the first of `mind-palace.config.yaml`, `.yml`, `.json`, `.mind-palace.yaml`, `.mind-palace.json`, `plan.config.yaml`, `.yml`, `.json`, `.plan.yaml`, `.plan.json` found in the working directory or an ancestor (no higher than the home directory) is read; an unknown key is an error, and the legacy top-level `plansDir`, `types`, `statuses`, `workflow`, `priorities` and `efforts` still apply to plans:
 
 ```yaml
 plans:    {dir: docs/plans,   types: […], statuses: […], workflow: {…}, priorities: […], efforts: […]}
 stories:  {dir: docs/stories, types: […], statuses: […], workflow: {…}, priorities: […], efforts: […]}
 storage:                     # every store writes fan out to; the first is the primary
-  - {name: files, kind: file, enabled: true, options: {…}}
-  - {name: clued-server, kind: clued, options: {url: …, token: …, project: …, caFile: …, insecure: …}}
-server:   {addr: 127.0.0.1:8080}
+  - {name: file, kind: file, enabled: true, options: {dir: …, plansDir: …, storiesDir: …}}   # the default store; `enabled` defaults to true
+  - {name: clued-server, kind: clued, options: {url: …, token: … (or key: …), project: …, caFile: …, insecure: …, tokenCache: …}}
+server:   {addr: 127.0.0.1:8087}                 # the default of `mind-palace serve`
 remote:   {project: github.com__owner__repo}   # overrides the project slug derived from the git origin
 codeSync: false                                # keeps this repository out of code sync (section 4.4.1), whatever config.json says
 github:   {branches: active, activeDays: 14, maxBranches: 200}   # the GitHub App's branch policy (below)

@@ -1,7 +1,31 @@
 # The code graph
 
+A clued server started with `--graph` (on in the `server init` stack, with
+FalkorDB as its fourth container) parses the collected code with
+tree-sitter and keeps one graph per project: symbols with their signatures
+and doc comments, imports, calls and references, in layers for the default
+branch, each pushed branch and each checkout's own uncommitted and
+unpushed edits. Once a project is indexed, the `clued` MCP server lists
+six more tools that read it for the session's own working tree and answer
+with `path:line` locations, so an agent opens only the lines it needs:
+
+| Tool | Does |
+|---|---|
+| `code_search` | Find symbols by name, qualified name or words in their names, signatures and doc comments |
+| `code_symbol` | One symbol: signature, doc, children and its source lines |
+| `code_neighbors` | Callers, callees, references, implementations, a file's imports or a package's importers, up to three hops |
+| `code_outline` | The symbols of a file or package in order, without bodies |
+| `code_context` | For a task in plain words: the best matches, their callers and callees, and the bodies that fit a token budget |
+| `code_impact` | The symbols the working directory's change touches (against the default branch or a given base) with their callers outside the change |
+
+Each is capped in tokens like the session tools. Nobody sees another
+account's local edits, nothing is sent to a third party (no embeddings),
+and no raw query reaches the graph. The layers, the tools' results, the
+languages understood today and rebuilding a graph are below; running it is
+in [`docs/server.md`](server.md#the-code-graph).
+
 The code graph is the first read path for the code clued collects (code sync,
-[README.md](../README.md#code-sync), and the GitHub App,
+[code-sync.md](code-sync.md), and the GitHub App,
 [github-app.md](github-app.md)). The clued server parses every file version
 it holds, builds one graph per project with the symbols, imports, references
 and retrieval chunks of each file, and answers typed, token-capped questions
@@ -322,13 +346,13 @@ are narrower than anything else on the server:
 - **No third party.** Parsing, resolution and search run on the server; no
   embedding or other external service sees code.
 - **FalkorDB stays inside.** In the generated stack FalkorDB publishes no
-  port, requires a password generated into a 0600 file, and keeps nothing on
-  disk. Graphs carry no secrets beyond the redacted code.
+  port, requires a password generated into a 0600 file, and its volume holds
+  nothing but the graphs. Graphs carry no secrets beyond the redacted code.
 
 ## Languages
 
-Plan 0012 covers 21 languages. Detection (`codeparse/detect.go`) knows all
-of them; a language is **parsed** once its grammar, query file and profile
+Plan 0012 covers 20 languages (its title counts 21; Lisp's five dialects
+are one). Detection (`codeparse/detect.go`) knows all of them; a language is **parsed** once its grammar, query file and profile
 have landed (`codeparse/grammars/<lang>.go`, `codeparse/queries/<lang>/`),
 and its references are **resolved into edges** once its family's resolver is
 registered (`codeindex/resolvers/<family>.go`). Adding a language is that
@@ -624,7 +648,8 @@ its turn ends.
 
 The same work can be started by hand, beside a running server and against
 the same MongoDB and FalkorDB (they take the project's lease, so they never
-write while the server's indexer does):
+write while the server's indexer does; `rebuild` retries a project another
+worker is indexing until `--wait`, two minutes by default, runs out):
 
 ```bash
 export CLUED_SERVER_GRAPH='redis://default:<password>@127.0.0.1:6379'

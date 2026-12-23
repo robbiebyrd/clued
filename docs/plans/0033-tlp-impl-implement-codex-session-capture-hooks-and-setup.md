@@ -5,7 +5,7 @@ type: impl
 status: in_progress
 priority: "3"
 created: "2026-12-21T16:19:16.974Z"
-updated: "2026-12-22T17:52:37.691Z"
+updated: "2026-12-23T00:00:26.189Z"
 tags:
   - codex
   - capture
@@ -79,6 +79,7 @@ progress:
     status: blocked
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
+  - 59c992dc-7e02-4959-a73e-087c3c15b1de
 ---
 
 # Implement Codex session capture, hooks and setup
@@ -160,10 +161,10 @@ sessions:
 
 **Depends on:** none
 
-- [ ] **Step 1: Install a pinned Codex CLI** — Latest stable at the time; record the exact version in `testdata/README.md` and in `mise.toml` only if mise can pin it (otherwise the README is the source).
-- [ ] **Step 2: Record scripted sessions with `codex exec`** — One each: plain prompt and reply; shell calls; an `apply_patch` touching two files; a subagent; a manual compaction; `codex resume` of an earlier session; a fork. Use a scratch repository. Copy the rollout files and, via a logging hook in `~/.codex/hooks.json` that tees stdin to a file, every hook payload.
-- [ ] **Step 3: Redact and commit the fixtures** — Replace home paths with `/home/user`, usernames, hostnames, tokens, encrypted reasoning blobs (keep the key, shorten the value).
-- [ ] **Step 4: Commit** — `git add mind-palace/session/agents/codex/testdata && git commit -s -m "codex: recorded fixtures for the pinned Codex CLI"`
+- [x] **Step 1: Install a pinned Codex CLI** — Latest stable at the time; record the exact version in `testdata/README.md` and in `mise.toml` only if mise can pin it (otherwise the README is the source).
+- [x] **Step 2: Record scripted sessions with `codex exec`** — One each: plain prompt and reply; shell calls; an `apply_patch` touching two files; a subagent; a manual compaction; `codex resume` of an earlier session; a fork. Use a scratch repository. Copy the rollout files and, via a logging hook in `~/.codex/hooks.json` that tees stdin to a file, every hook payload.
+- [x] **Step 3: Redact and commit the fixtures** — Replace home paths with `/home/user`, usernames, hostnames, tokens, encrypted reasoning blobs (keep the key, shorten the value).
+- [x] **Step 4: Commit** — `git add mind-palace/session/agents/codex/testdata && git commit -s -m "codex: recorded fixtures for the pinned Codex CLI"`
 
 ### 1.2: Answer the open questions
 
@@ -172,12 +173,12 @@ sessions:
 
 **Depends on:** 1.1
 
-- [ ] **Step 1: Trust hash** — Edit one hook entry in `~/.codex/hooks.json` four ways (command string, timeout, matcher, the file the command points at while the string stays the same) and record which edits make Codex skip the hook until `/hooks` review. Also: does replacing the plugin folder change anything for hooks in `~/.codex/hooks.json`?
-- [ ] **Step 2: Rollout facts** — Record: location and naming under `$CODEX_HOME/sessions`; every record type and `payload.type` seen; where subagent transcripts go (`agent_transcript_path`); whether resume, fork or compaction writes a new file under the same session id, or rewrites the old one.
-- [ ] **Step 3: Resume facts** — Delete a session's rollout, write it back byte-identical, and record whether `codex resume <id>` and the picker find it; if not, what the state database (`sqlite_home`) needs.
-- [ ] **Step 4: Environment facts** — Record what Codex sets in a hook's and an MCP server's environment (`CLAUDE_PLUGIN_DATA`, `PLUGIN_ROOT`, `CODEX_HOME`, cwd), the tool names Codex uses for shell and patch, and the exact `tool_input` shapes.
-- [ ] **Step 5: Record the outcome on the design plan** — Tick 0030-nrn's open questions with `plan_setCheckbox` and append the answers to its Current State with `plan_update`. If the trust hash covers anything the launcher cannot hold stable, stop and bring it to Robbie before Phase 6.
-- [ ] **Step 6: Commit** — `git commit -s -am "codex: findings from the pinned Codex CLI"`
+- [x] **Step 1: Trust hash** — Edit one hook entry in `~/.codex/hooks.json` four ways (command string, timeout, matcher, the file the command points at while the string stays the same) and record which edits make Codex skip the hook until `/hooks` review. Also: does replacing the plugin folder change anything for hooks in `~/.codex/hooks.json`?
+- [x] **Step 2: Rollout facts** — Record: location and naming under `$CODEX_HOME/sessions`; every record type and `payload.type` seen; where subagent transcripts go (`agent_transcript_path`); whether resume, fork or compaction writes a new file under the same session id, or rewrites the old one.
+- [x] **Step 3: Resume facts** — Delete a session's rollout, write it back byte-identical, and record whether `codex resume <id>` and the picker find it; if not, what the state database (`sqlite_home`) needs.
+- [x] **Step 4: Environment facts** — Record what Codex sets in a hook's and an MCP server's environment (`CLAUDE_PLUGIN_DATA`, `PLUGIN_ROOT`, `CODEX_HOME`, cwd), the tool names Codex uses for shell and patch, and the exact `tool_input` shapes.
+- [x] **Step 5: Record the outcome on the design plan** — Tick 0030-nrn's open questions with `plan_setCheckbox` and append the answers to its Current State with `plan_update`. If the trust hash covers anything the launcher cannot hold stable, stop and bring it to Robbie before Phase 6.
+- [x] **Step 6: Commit** — `git commit -s -am "codex: findings from the pinned Codex CLI"`
 
 ### 1.3: Codex plugin packaging returns, or stays out
 
@@ -187,10 +188,10 @@ sessions:
 
 **Depends on:** 1.2
 
-- [ ] **Step 1: Hook discovery** — With the pinned Codex, install the plugin from a local marketplace in a scratch `CODEX_HOME` and record: does Codex offer `hooks/hooks.json` when `extensions.com.openai` names no `hooks`; does it read `.claude-plugin/plugin.json` or `.claude-plugin/marketplace.json` as compatibility manifests; is an explicit `extensions.com.openai.hooks` naming a file with no hooks accepted, and does it stop default discovery.
-- [ ] **Step 2: MCP command form** — Record which command form in a plugin's `mcp.json` Codex anchors to the plugin folder (a plugin-root variable or a documented base directory), never the session's cwd.
-- [ ] **Step 3: Decide** — If both are proven safe: add the explicit no-hooks value, `mcp.json` with the anchored form and `.agents/plugins/marketplace.json`, with tests that require the anchored form and the explicit `hooks` value, invert the "must not exist" assertions, add them back to version agreement, CI path filters and the release bump, and update `docs/agents.md`. If not: record why in the testdata README and on 0030-nrn, keep them out, and tell Robbie.
-- [ ] **Step 4: Commit**
+- [x] **Step 1: Hook discovery** — With the pinned Codex, install the plugin from a local marketplace in a scratch `CODEX_HOME` and record: does Codex offer `hooks/hooks.json` when `extensions.com.openai` names no `hooks`; does it read `.claude-plugin/plugin.json` or `.claude-plugin/marketplace.json` as compatibility manifests; is an explicit `extensions.com.openai.hooks` naming a file with no hooks accepted, and does it stop default discovery.
+- [x] **Step 2: MCP command form** — Record which command form in a plugin's `mcp.json` Codex anchors to the plugin folder (a plugin-root variable or a documented base directory), never the session's cwd.
+- [x] **Step 3: Decide** — If both are proven safe: add the explicit no-hooks value, `mcp.json` with the anchored form and `.agents/plugins/marketplace.json`, with tests that require the anchored form and the explicit `hooks` value, invert the "must not exist" assertions, add them back to version agreement, CI path filters and the release bump, and update `docs/agents.md`. If not: record why in the testdata README and on 0030-nrn, keep them out, and tell Robbie.
+- [x] **Step 4: Commit**
 
 ## Phase 4: Codex translator
 

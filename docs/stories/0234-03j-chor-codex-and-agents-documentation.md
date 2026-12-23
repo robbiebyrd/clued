@@ -6,7 +6,7 @@ type: chor
 status: blocked
 priority: "3"
 created: "2026-12-21T14:51:03.706Z"
-updated: "2026-12-22T17:52:12.111Z"
+updated: "2026-12-23T03:31:24.913Z"
 tags:
   - docs
   - codex
@@ -24,6 +24,7 @@ links:
     - docs/plans/0032-z7t-impl-implement-clued-for-codex-and-other-agents.md
   plans:
     - ["0033-tlp", "included", ["8.2"]]
+    - ["0040-q5c", "depends"]
 progress:
   "1":
     status: pending
@@ -31,29 +32,37 @@ progress:
     status: pending
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
+  - 7d27cf17-fb92-477e-b060-e69bfbeb42bb
 ---
 
 # Codex and agents documentation
 
 ## Problem Statement
 
-PROTOCOL.md, CLAUDE.md and the README do not describe Codex support.
+PROTOCOL.md, the agent instruction files and the human guides do not describe Codex support: the hooks `mind-palace hook install --agent codex` writes, the trust table in `config.toml`, capture, limits, restore and what differs from Claude Code. The documentation is being split into two trees by plan 0039-u8z (README.md and `docs/*.md` for people; `AGENTS.md`, `docs/agents/working-on-clued.md` and `docs/agents/using-clued.md` for agents), so the Codex pages must land in that structure, not in README.md or `.claude/CLAUDE.md`.
 
 ## Steps
 
 ### 1: Write `docs/codex.md`
 
-Setup, `/hooks` review, capture, limits, restore, troubleshooting.
+A human guide in the *Using clued* group of README's Guides table: install the binary and the skills plugin, register the two MCP servers (`docs/other-agents.md#codex` keeps the `config.toml` snippet and points here for everything else), `mind-palace hook install --agent codex`, the `/hooks` review in Codex, the trust table, what is captured and what is not, limits, restore, troubleshooting (`hook check`, `<config dir>/hook.log`). `docs/other-agents.md#codex` loses its capture caveat and links this page.
 
-### 2: PROTOCOL.md and CLAUDE.md
+### 2: PROTOCOL.md
 
-Every new flag, key, route and package.
+Every new flag, key, route and package of plans 0032-z7t, 0033-tlp and 0037-krm, in the sections that already hold their kind: 2 (hooks: `hook run --agent codex`, `hook install|check|uninstall`, the Codex payloads), 9 (the command line) and 11 (the trust keys in `config.toml`, the config file keys).
+
+### 3: The agent tree
+
+`AGENTS.md` names the Codex adapter where its Rules and Map tables name the Claude Code one (the hook command, `hook generate|install|check|uninstall`, the `TestCodexSyncDeadlinesFitTheEntryTimeout` rule); `docs/agents/working-on-clued.md` carries the full conventions (`agenthook/codex`, fixtures in `mind-palace/session/agents/codex/testdata/README.md`, the entry timeout); `docs/agents/using-clued.md` marks, per tool and skill, what works in Codex. `go test ./plugin/ -run TestDocs` keeps the links and the `AGENTS.md` line cap.
 
 ## Acceptance Criteria
 
-- [ ] [MANUAL] `docs/codex.md` exists and README links it
-- [ ] [MANUAL] PROTOCOL.md and CLAUDE.md name every new entrypoint and package of plan 0032-z7t
+- [ ] [MANUAL] `docs/codex.md` exists, README's Guides table and `docs/other-agents.md#codex` link it, and `go test ./plugin/ -run TestDocs` passes
+- [ ] [MANUAL] PROTOCOL.md names every new entrypoint, flag, key and route of plans 0032-z7t, 0033-tlp and 0037-krm
+- [ ] [MANUAL] `AGENTS.md` and `docs/agents/working-on-clued.md` name the Codex adapter, its hook commands and its test rule; `docs/agents/using-clued.md` says what works in Codex
 
 ## Work Log
 
 ### 2026-12-22T17:52:11.700Z - Blocked (2026-12-22): runs last, after plan 0037-krm, plan 0038-vw4 and the transcript stories behind 0236-td7.
+
+### 2026-12-23 - Re-scoped to the two-tree documentation structure of design 0039-u8z: `docs/codex.md` in the human tree, Codex facts in `AGENTS.md` and `docs/agents/`, nothing in README.md or `.claude/CLAUDE.md`; also depends on the implementation plan of 0039-u8z.
