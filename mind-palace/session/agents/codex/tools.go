@@ -187,9 +187,10 @@ func elicitation(questions []any) *record.Elicitation {
 
 // webAction is what a web search did: WebSearchAction of
 // protocol/src/models.rs or, for a script's, of ext/items/src/web_search.rs,
-// which writes the types in another case. A page that is known only as a
-// result of an earlier search has no address. Of any other action, nil,
-// Codex does not say what it was.
+// which writes the types in another case. The action has no address for a
+// page that is known only as a result of an earlier search; extension takes
+// it from the item's result. Of any other action, nil, Codex does not say
+// what it was.
 func webAction(do session.Doc) *record.Canonical {
 	switch value.Str(do, "type") {
 	case "search":

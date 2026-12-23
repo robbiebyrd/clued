@@ -80,8 +80,9 @@ func TestLimitsInputOfTheRecordedRollouts(t *testing.T) {
 				t.Errorf("%s:%d: rate limits = %v", file, i+1, in.RateLimits)
 			}
 			used, _ := in.ContextWindow["used_percentage"].(float64)
-			if in.ContextWindow["context_window_size"] != 258400.0 || used < 1 || used > 8 {
-				t.Errorf("%s:%d: context window = %v", file, i+1, in.ContextWindow)
+			tokens, _ := rec.Map("payload").Map("info").Map("last_token_usage")["total_tokens"].(float64)
+			if in.ContextWindow["context_window_size"] != 258400.0 || tokens <= 0 || math.Abs(used*258400/100-tokens) > 1e-6 {
+				t.Errorf("%s:%d: context window = %v, want %v tokens", file, i+1, in.ContextWindow, tokens)
 			}
 		}
 		// A request the API refused tells nothing of the limits.

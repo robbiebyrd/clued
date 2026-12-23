@@ -294,6 +294,12 @@ func (d *decoder) extension(id, kind string, item session.Doc, at times) {
 	case extensionSearch:
 		a.Name, a.Arguments = "web_search", value.Object(item["action"])
 		a.Canonical = webAction(a.Arguments)
+		if c := a.Canonical; c != nil && c.WebFetch != nil && c.WebFetch.URL == "" {
+			// A page named by an earlier search: only its result has the address.
+			if results := value.List(item["results"]); len(results) > 0 {
+				c.WebFetch.URL = value.Str(value.Object(results[0]), "url")
+			}
+		}
 	case extensionImage:
 		a.Name, a.Canonical, a.Output = "image_generation", imageGeneration(item), images(item)
 		a.Errored, _ = failed(item)

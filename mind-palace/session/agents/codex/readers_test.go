@@ -587,6 +587,33 @@ func TestWebActions(t *testing.T) {
 	}
 }
 
+// TestAddressOfAPage: a script that looks into a page of an earlier search
+// gives no address with the action, but the result has it. It is the address
+// of a page only, never of a search's first hit.
+func TestAddressOfAPage(t *testing.T) {
+	const results = `"results":[{"type":"text_result","url":"https://a.example/"}]`
+	for fields, want := range map[string]string{
+		`"action":{"type":"findInPage","url":null,"pattern":"seed"},` + results:       `{"type":"web_fetch","web_fetch":{"url":"https://a.example/"}}`,
+		`"action":{"type":"open_page"},` + results:                                    `{"type":"web_fetch","web_fetch":{"url":"https://a.example/"}}`,
+		`"action":{"type":"openPage","url":"https://b.example/"},` + results:          `{"type":"web_fetch","web_fetch":{"url":"https://b.example/"}}`,
+		`"action":{"type":"findInPage","url":null,"pattern":"seed"},"results":[]`:     `{"type":"web_fetch","web_fetch":{}}`,
+		`"action":{"type":"findInPage","url":null,"pattern":"seed"},"results":["no"]`: `{"type":"web_fetch","web_fetch":{}}`,
+		`"action":{"type":"search","query":"go"},` + results:                          `{"type":"search","search":{"query":"go","source":"web"}}`,
+		`"action":{"type":"other"},` + results:                                        `null`,
+	} {
+		for _, raw := range []string{
+			`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"Extension","kind":"web.search","id":"exec-a",` + fields + `}}}`,
+			`{"type":"event_msg","payload":{"type":"web_search_end","call_id":"exec-a",` + fields + `}}`,
+		} {
+			line := tail.DecodeLine(raw)
+			checkRecord(t, 1, line)
+			if got := jsonText(t, codex.Decode(1, line).Events[0].Action.Canonical); got != want {
+				t.Errorf("%s is %s, want %s", raw, got, want)
+			}
+		}
+	}
+}
+
 // TestPartsOfAnOutput has the parts no recording shows.
 func TestPartsOfAnOutput(t *testing.T) {
 	const sound = `{"type":"audio","source":{"media_type":"audio/wav","digest":"urn:sha256:709e80c88487a2411e1ee4dfb9f22a861492d20c4765150c0c794abd70f8147c"}}` // three zero bytes

@@ -451,7 +451,9 @@ Observed, unless it says otherwise:
   refused, that text is the only trace.
 - Web: a script's search is an `Extension` item with `action` (`search`,
   `openPage`, `findInPage`) and `results` (title, address, snippet); the
-  legacy event writes `open_page`. The hosted search gives no results.
+  legacy event writes `open_page`. The hosted search gives no results. For a
+  page known from an earlier search (`findInPage` with a `ref_id`) the
+  action's `url` is null and only `results[0].url` has the address.
 - Taking turns back (`thread/revert`) starts a second file with the same
   thread id, `rollout-<time>-<thread id>_<rollout id>.jsonl`. Its first line
   is a `session_meta` whose `history_base` names the thread itself; ordinals
@@ -465,7 +467,22 @@ Observed, unless it says otherwise:
   times. For a command or a picture of a script it has nothing.
 
 The adapter's rules against the recordings (tests: `TestGoldenRecords` and
-the whole-rollout tests in `readers_test.go`). No rule had to change.
+the whole-rollout tests in `readers_test.go`). One rule changed: the address
+of a script's page comes from the result when the action has none
+(`TestAddressOfAPage`).
+
+What the neutral record leaves out or tells unevenly, although the line has
+it; the original line keeps all of it:
+
+- The hits of a script's web search (`results`: title, address, snippet) are
+  not in the record: its `output` is `[]`. Only what the script prints of
+  them shows, in the script's own output (r-web-search, a script that prints
+  nothing).
+- `view_image` called by a script is a `file_read` with the full path and
+  result kind `read` (k-image). Called by the model itself it has only its
+  name and arguments, with the path as the model wrote it, and result kind
+  `text` (q-direct); its `ImageView` item gives no event. A reader that lists
+  the files read by `canonical` misses that one.
 
 Shown by a recording since then: summaries and their copies; a picture in a
 prompt; instructions and environment in one message; an API error by name
