@@ -3,6 +3,7 @@ package summary
 import (
 	"context"
 	"fmt"
+	"path"
 	"sort"
 	"strings"
 	"time"
@@ -177,17 +178,22 @@ func topFiles(edits map[string]int) []string {
 // the output of a failed MCP call reads like a success. So a call that failed
 // clears nothing, and of calls that do the same, such as two of one MCP tool,
 // the outcome of the newest call stands: at most one error is listed for them.
-// A command that Codex ran in two folders did not do the same.
+// A command that Codex ran in two folders did not do the same; one that names
+// no folder ran in the session's.
 func unresolved(ordered []query.Activity, calls map[string]query.Activity, cut func(string, int) string) []string {
 	type failure struct {
 		call, what, why string // no what once it is fixed
 		seq             int    // of the line of the call
 	}
-	folders := map[string]string{} // of the calls, which one of their lines names
+	folders := map[string]string{} // of the calls: what one of their lines names, or the session's
 	for _, a := range ordered {
 		for _, c := range append([]query.Activity{a}, a.Repeats...) {
-			if c.Cwd != "" && c.ToolUseID != "" {
-				folders[c.ToolUseID] = c.Cwd
+			folder := c.Cwd
+			if folder == "" && folders[c.ToolUseID] == "" {
+				folder = c.SessionCwd
+			}
+			if folder != "" {
+				folders[c.ToolUseID] = path.Clean(folder)
 			}
 		}
 	}

@@ -109,18 +109,27 @@ func EncodeInput(input any, html bool) string {
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
-// pictureData finds base64: long texts in the places where a picture's is,
-// and elsewhere what is too long and too mixed to be a word (see isData).
+// These find base64: long texts in the places where a picture's is, and
+// elsewhere what is too long and too mixed to be a word (see isData). A field
+// named data can hold a hash too, so its text must be mixed as well.
 var (
-	pictureData = regexp.MustCompile(`((?:;base64,|\\*"data\\*":\s*\\*"))[A-Za-z0-9+/_-]{64,}={0,2}`)
-	longData    = regexp.MustCompile(`[A-Za-z0-9+/_-]{256,}={0,2}`)
+	pictureAddress = regexp.MustCompile(`(;base64,)[A-Za-z0-9+/_-]{64,}={0,2}`)
+	pictureField   = regexp.MustCompile(`\\*"data\\*":\s*\\*"[A-Za-z0-9+/_-]{64,}={0,2}`)
+	longData       = regexp.MustCompile(`[A-Za-z0-9+/_-]{256,}={0,2}`)
 )
 
 // WithoutPictures is text with each picture written into it as base64
 // replaced by "…": a script of Codex's can print the picture of an MCP tool.
 // Mask the credentials in the text first, for half of one is not recognised.
 func WithoutPictures(text string) string {
-	text = pictureData.ReplaceAllString(text, "$1…")
+	text = pictureAddress.ReplaceAllString(text, "$1…")
+	text = pictureField.ReplaceAllStringFunc(text, func(field string) string {
+		at := strings.LastIndex(field, `"`) + 1
+		if !isMixed(field[at:]) {
+			return field
+		}
+		return field[:at] + "…"
+	})
 	return longData.ReplaceAllStringFunc(text, func(run string) string {
 		if !isData(run) {
 			return run
@@ -134,12 +143,16 @@ func WithoutPictures(text string) string {
 func isData(run string) bool {
 	const part = 128
 	for ; len(run) >= part; run = run[part:] {
-		if !strings.ContainsAny(run[:part], "ABCDEFGHIJKLMNOPQRSTUVWXYZ") || !strings.ContainsAny(run[:part], "abcdefghijklmnopqrstuvwxyz") ||
-			!strings.ContainsAny(run[:part], "0123456789") {
+		if !isMixed(run[:part]) {
 			return false
 		}
 	}
 	return true
+}
+
+func isMixed(text string) bool {
+	return strings.ContainsAny(text, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") && strings.ContainsAny(text, "abcdefghijklmnopqrstuvwxyz") &&
+		strings.ContainsAny(text, "0123456789")
 }
 
 func callText(agent string, a *record.Action, end func(string, int) int, arguments func(string) string) string {

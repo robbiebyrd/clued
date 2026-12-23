@@ -394,3 +394,72 @@ func TestFailureInAnotherFolderStands(t *testing.T) {
 		t.Errorf("errors = %q, want none", got)
 	}
 }
+
+// TestFailureInTheFolderOfTheSession: a call that names no folder ran in the
+// session's, here /r. Only some of the lines Codex writes name one.
+func TestFailureInTheFolderOfTheSession(t *testing.T) {
+	call := func(id, workdir string) string {
+		args := `{\"cmd\":\"make lint\"}`
+		if workdir != "" {
+			args = `{\"cmd\":\"make lint\",\"workdir\":\"` + workdir + `\"}`
+		}
+		return `{"type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"` + args + `","call_id":"` + id + `"}}`
+	}
+	item := func(id, folder string) string {
+		return `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"` + id + `","command":["/bin/bash","-lc","make lint"],"cwd":"` + folder + `","status":"completed","exit_code":0,"aggregated_output":"ok\n"}}}`
+	}
+	output := func(id, text string) string {
+		return `{"type":"response_item","payload":{"type":"function_call_output","call_id":"` + id + `","output":"` + text + `"}}`
+	}
+	exits := func(id, code string) string {
+		return output(id, `Wall time: 0.1 seconds\nProcess exited with code `+code+`\nOutput:\nmade`)
+	}
+	// Codex writes no item for a command that it could not start.
+	notStarted := func(id string) string {
+		return output(id, `exec_command failed: CreateProcess { message: \"No such file or directory (os error 2)\" }`)
+	}
+	const open, noStart = "- bash exec_command make lint: exit 1, 1 lines",
+		`- bash exec_command make lint: exec_command failed: CreateProcess { message: "No such file or directory (os error 2)" }`
+	for name, c := range map[string]struct {
+		lines []string
+		want  string
+	}{
+		"not started, then an item names the folder": {[]string{call("c1", ""), notStarted("c1"), call("c2", ""), item("c2", "/r"), exits("c2", "0")}, ""},
+		"only the second call names it":              {[]string{call("c1", ""), exits("c1", "1"), call("c2", "/r"), exits("c2", "0")}, ""},
+		"only the first call names it":               {[]string{call("c1", "/r"), exits("c1", "1"), call("c2", ""), exits("c2", "0")}, ""},
+		"no call names it":                           {[]string{call("c1", ""), exits("c1", "1"), call("c2", ""), exits("c2", "0")}, ""},
+		"it is written with a slash at its end":      {[]string{call("c1", "/r/"), exits("c1", "1"), call("c2", ""), exits("c2", "0")}, ""},
+		// Another folder is still another one.
+		"not started here, then passed in tools": {[]string{call("c1", ""), notStarted("c1"), call("c2", ""), item("c2", "/r/tools"), exits("c2", "0")}, noStart},
+		"failed here, then passed in tools":      {[]string{call("c1", ""), exits("c1", "1"), call("c2", "/r/tools"), exits("c2", "0")}, open},
+		"failed in tools, then passed here":      {[]string{call("c1", "/r/tools"), exits("c1", "1"), call("c2", ""), exits("c2", "0")}, open},
+	} {
+		svc := &query.Service{Store: seedLines(t, c.lines), AccountID: account}
+		acts, err := svc.Activities(ctx, query.ActivitiesArgs{SessionID: "cx"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Reverse(acts)
+		if got := errorsIn(t, acts...); got != c.want {
+			t.Errorf("%s: errors = %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// TestErrorOfAScriptThatPrinted: the reason of an open error is the error, not
+// what the script printed before it.
+func TestErrorOfAScriptThatPrinted(t *testing.T) {
+	lines := []string{
+		`{"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","input":"text(\"tests ok\"); throw new Error(\"disk full\")","call_id":"c1"}}`,
+		`{"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"c1","output":[{"type":"input_text","text":"Script failed\nWall time 1.0 seconds\nOutput:\n"},{"type":"input_text","text":"ok  all 12 tests passed"},{"type":"input_text","text":"Script error:\nError: disk full\n    at exec_main.mjs:1:7"}]}}`,
+	}
+	svc := &query.Service{Store: seedLines(t, lines), AccountID: account}
+	acts, err := svc.Activities(ctx, query.ActivitiesArgs{SessionID: "cx"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Reverse(acts)
+	if got, want := errorsIn(t, acts...), `- tool exec text("tests ok"); throw new Error("disk full"): Error: disk full`; got != want {
+		t.Errorf("errors = %q, want %q", got, want)
+	}
+}

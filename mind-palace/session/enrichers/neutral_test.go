@@ -188,6 +188,7 @@ func TestSearchTextLeavesOutPictures(t *testing.T) {
 	}
 	data := base64.StdEncoding.EncodeToString(bytes)
 	small := base64.StdEncoding.EncodeToString(bytes[:60])
+	const sha256Hex = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
 	output := func(text string) session.Doc {
 		payload, err := json.Marshal(map[string]any{"type": "custom_tool_call_output", "call_id": "c", "output": text})
 		if err != nil {
@@ -202,9 +203,12 @@ func TestSearchTextLeavesOutPictures(t *testing.T) {
 		"an address":          {`<img src="data:image/png;base64,` + small + `"> two pebbles`, `<img src="data:image/png;base64,…"> two pebbles`},
 		"the data alone":      {data + "\ntwo pebbles", "…\ntwo pebbles"},
 		// These are words.
-		"a short text": {`{"data":"iVBORw0KGgo"} two pebbles`, `{"data":"iVBORw0KGgo"} two pebbles`},
-		"a hash":       {"sha512 " + strings.Repeat("0123456789abcdef", 32) + " two pebbles", "sha512 " + strings.Repeat("0123456789abcdef", 32) + " two pebbles"},
-		"a rule":       {strings.Repeat("=", 400) + " two pebbles", strings.Repeat("=", 400) + " two pebbles"},
+		"a short text":              {`{"data":"iVBORw0KGgo"} two pebbles`, `{"data":"iVBORw0KGgo"} two pebbles`},
+		"a hash":                    {"sha512 " + strings.Repeat("0123456789abcdef", 32) + " two pebbles", "sha512 " + strings.Repeat("0123456789abcdef", 32) + " two pebbles"},
+		"a hash as data":            {`{"data": "` + sha256Hex + `"} two pebbles`, `{"data": "` + sha256Hex + `"} two pebbles`},
+		"a longer hash as data":     {`{"data":"` + sha256Hex + sha256Hex + `"} two pebbles`, `{"data":"` + sha256Hex + sha256Hex + `"} two pebbles`},
+		"a hash as data, in a text": {`"{\"data\":\"` + strings.ToUpper(sha256Hex) + `\"} two pebbles"`, `"{\"data\":\"` + strings.ToUpper(sha256Hex) + `\"} two pebbles"`},
+		"a rule":                    {strings.Repeat("=", 400) + " two pebbles", strings.Repeat("=", 400) + " two pebbles"},
 	} {
 		if got := enrichOf(t, SearchText, output(tc[0])); got != tc[1] {
 			t.Errorf("%s: %d bytes are searched, %.200q, want %q", name, len(got.(string)), got, tc[1])

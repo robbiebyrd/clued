@@ -69,6 +69,9 @@ type Activity struct {
 	// agent than Claude Code: Codex runs one command in two folders without
 	// a word of it in the command.
 	Cwd string `json:"-"`
+	// SessionCwd is the folder of the session of such a line, its project's
+	// when it has none: a call that names no folder ran there.
+	SessionCwd string `json:"-"`
 	// Repeats are the older activities that the entry stands for besides its
 	// own, newest first. They are kept for another agent than Claude Code
 	// only: Codex can write calls on adjacent lines and their results later,
@@ -168,6 +171,11 @@ func (s *Service) Activities(ctx context.Context, args ActivitiesArgs) ([]Activi
 			}
 		}
 		a.ProjectPath, a.GitOrigin = stringPtr(sessions[a.SessionID], "project_path"), stringPtr(sessions[a.SessionID], "git_origin")
+		if a.OtherAgent {
+			if a.SessionCwd, _ = sessions[a.SessionID].String("cwd"); a.SessionCwd == "" {
+				a.SessionCwd, _ = sessions[a.SessionID].String("project_path")
+			}
+		}
 		if n := len(out); n > 0 && sameActivity(out[n-1], a) {
 			out[n-1].Count++
 			if a.OtherAgent {

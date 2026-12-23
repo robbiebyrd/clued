@@ -53,7 +53,7 @@ v-script-tools:25
 v-script-tools:26
     {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6-luna","timestamp":"2026-12-23T14:29:35.010Z","session_id":"01a2a34e-9700-78c2-a3e6-c3a5bab60703","thread_id":"01a2a34e-9700-78c2-a3e6-c3a5bab60703","events":[{"step":{"source":"agent","metrics":{"input_tokens":5674,"output_tokens":19,"cache_read_tokens":5629,"response_id":"resp_0038c179ac06a5ac016b2bdace3e3887d1afee492149050e18"}}}]}
 v-script-tools:27
-    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-12-23T14:29:35.012Z","events":[{"action":{"action_id":"call_8198de20e0f44dd1b76855193f1a0c54","output":[{"type":"text","text":"Script failed\nWall time 0.0 seconds\nOutput:\n"},{"type":"text","text":"Script error:\nError: no pebbles\n    at exec_main.mjs:1:7"}],"errored":true,"extensions":{"com.robbiebyrd.clued":{"result_kind":"text","text":"Error: no pebbles\n    at exec_main.mjs:1:7"}}}}]}
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-12-23T14:29:35.012Z","events":[{"action":{"action_id":"call_8198de20e0f44dd1b76855193f1a0c54","output":[{"type":"text","text":"Script failed\nWall time 0.0 seconds\nOutput:\n"},{"type":"text","text":"Script error:\nError: no pebbles\n    at exec_main.mjs:1:7"}],"errored":true,"error":{"message":"Error: no pebbles\n    at exec_main.mjs:1:7"},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text","text":"Error: no pebbles\n    at exec_main.mjs:1:7"}}}}]}
 v-script-tools:28
     {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-23T14:29:35.015Z"}
 v-script-tools:29

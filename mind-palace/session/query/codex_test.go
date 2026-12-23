@@ -407,3 +407,27 @@ func TestOneCommandInTwoFoldersIsNoRepeat(t *testing.T) {
 		t.Errorf("got %+v, want one in /r/tools and two in /r", acts)
 	}
 }
+
+// TestFolderOfTheSession: an entry of a Codex line knows the folder a call ran
+// in that names none. Those of Claude Code have no folder.
+func TestFolderOfTheSession(t *testing.T) {
+	const codexCall = `{"type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"make\"}","call_id":"c1"}}`
+	const claudeCall = `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"make"}}]}}`
+	for name, c := range map[string]struct {
+		agent, line, cwd, want string
+	}{
+		"the session's":          {session.AgentCodex, codexCall, "/r/web", "/r/web"},
+		"the project's, if none": {session.AgentCodex, codexCall, "", "/r"},
+		"of Claude Code":         {session.AgentClaudeCode, claudeCall, "/r/web", ""},
+	} {
+		st := linestore.Wrap(memsession.New())
+		must(t, st.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: account, ProjectPath: "/r", Cwd: c.cwd, Agent: c.agent, LastSeen: time.Now()}))
+		must(t, st.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", AccountID: account, Agent: c.agent, Line: tail.DecodeLine(c.line)}}))
+		must(t, enrich.Pass(ctx, st, []session.Enricher{enrichers.ActivityKind}, slog.New(slog.DiscardHandler)))
+		acts, err := (&query.Service{Store: st, AccountID: account}).Activities(ctx, query.ActivitiesArgs{SessionID: "s1"})
+		must(t, err)
+		if len(acts) != 1 || acts[0].Kind != "bash" || acts[0].Cwd != "" || acts[0].SessionCwd != c.want {
+			t.Errorf("%s: got %+v, want one command with the session's folder %q", name, acts, c.want)
+		}
+	}
+}
