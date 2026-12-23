@@ -6,7 +6,7 @@ type: bugs
 status: in_progress
 priority: "3"
 created: "2026-12-21T14:50:57.369Z"
-updated: "2026-12-23T05:46:45.819Z"
+updated: "2026-12-23T06:18:58.245Z"
 started: "2026-12-23T05:34:49.941Z"
 tags:
   - codex
@@ -31,7 +31,7 @@ progress:
   "1":
     status: complete
   "2":
-    status: in_progress
+    status: complete
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
   - 59c992dc-7e02-4959-a73e-087c3c15b1de
@@ -77,3 +77,5 @@ When `~/.claude/plugins/data/clued/codex-hooks.json` exists, the skill offers to
 ### 2026-12-23T05:46:20.425Z - Done in 3a04ff7 and 96d9c8a (review: one Important, fixed; the minors taken): the skill detects codex-hooks.json, offers the removal, checks then runs hook uninstall --agent codex before any step that removes the data folder or the launcher, keeps a 0600 copy of the record in ~/.clued-uninstall when it fails and the folder goes, and says what hooks/uninstall does and does not do. Tests in plugin/skills_test.go; go test ./plugin passes. Open: the [MANUAL] real uninstall. Status line and settings mirror gap: story 0283-hqm.
 
 ### 2026-12-23T05:46:45.819Z - Pull request #103.
+
+### 2026-12-23T06:18:56.360Z - PR #103 merged (2026-12-23, release v1.2.50). Left: the manual uninstall check.

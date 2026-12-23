@@ -7,7 +7,7 @@ status: in_progress
 priority: "2"
 effort: S
 created: "2026-12-22T21:58:21.375Z"
-updated: "2026-12-23T06:04:52.110Z"
+updated: "2026-12-23T06:21:03.329Z"
 started: "2026-12-23T05:09:08.341Z"
 tags:
   - codex
@@ -61,7 +61,7 @@ A relay test posts the recorded Codex `PostToolUse` fixture with its rollout `tr
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test -race ./cli/ ./session/catchup/ ./session/ingest/`
+- [x] VERIFY: `cd mind-palace && go test -race ./cli/ ./session/catchup/ ./session/ingest/`
 - [ ] [MANUAL] A Codex turn with the hooks installed in remote mode: `scripts/clued session find --agent codex --hotness hot` lists the session and `hook.log` gains no line
 - [ ] [MANUAL] With one Codex and one Claude Code session on the cloud, file_history lists both, search_commands finds a command from each and peers names the other (moved from 0262-r8p).
 - [ ] [MANUAL] Once the first Codex events are on Clued Cloud, the agent_event requeue of the Claude-Code-only enrichers (session migrate agent-events --requeue-skipped, run where the store is) was run once, so the events they skipped are enriched (moved from 0262-r8p).
@@ -77,3 +77,7 @@ A relay test posts the recorded Codex `PostToolUse` fixture with its rollout `tr
 ### 2026-12-23T06:04:07.907Z - Rebuilt on main after the documentation restructure (2026-12-23): branch feat/codex-mcp-repo carries the reviewed code commits of feat/codex-continue, docs moved into the new layout; tests pass (race, MongoDB suites, plugin).
 
 ### 2026-12-23T06:04:52.110Z - PR #104 opened (2026-12-23): https://github.com/robbiebyrd/clued/pull/104
+
+### 2026-12-23T06:19:02.091Z - PR #104 merged (2026-12-23).
+
+### 2026-12-23T06:21:03.329Z - VERIFY criterion checked (2026-12-23): go test -race ./cli/ ./session/catchup/ ./session/ingest/ passes on main after #104.
