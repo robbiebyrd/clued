@@ -467,22 +467,29 @@ Observed, unless it says otherwise:
   times. For a command or a picture of a script it has nothing.
 
 The adapter's rules against the recordings (tests: `TestGoldenRecords` and
-the whole-rollout tests in `readers_test.go`). One rule changed: the address
-of a script's page comes from the result when the action has none
-(`TestAddressOfAPage`).
+the whole-rollout tests in `readers_test.go`). Three rules changed:
 
-What the neutral record leaves out or tells unevenly, although the line has
-it; the original line keeps all of it:
+- The address of a script's page comes from the result when the action has
+  none (`TestAddressOfAPage`).
+- What a script's web search found (`results`), and the page it opened, is
+  the `output` of the action, one text in Codex's order: for each hit
+  `title (address)`, below it the snippet as one line, and an empty line
+  between hits. Without hits `output` is `[]`. The stored form has none of it
+  (`TestHitsOfAWebSearch`, `TestHitsOfTheRecordings`, `TestStoredHoldsNoText`).
+- `view_image` is a `file_read` whoever calls it
+  (`TestPictureTheModelLookedAt`). Called by a script, the `ImageView` item is
+  the whole action, with the full path and result kind `read` (k-image).
+  Called by the model itself (q-direct), the call has the path as the model
+  wrote it, often relative, and the item adds the full path to the same
+  `action_id`, as items do for a command and a patch. A reader that lists the
+  files read joins the two by that id and takes the later path.
 
-- The hits of a script's web search (`results`: title, address, snippet) are
-  not in the record: its `output` is `[]`. Only what the script prints of
-  them shows, in the script's own output (r-web-search, a script that prints
-  nothing).
-- `view_image` called by a script is a `file_read` with the full path and
-  result kind `read` (k-image). Called by the model itself it has only its
-  name and arguments, with the path as the model wrote it, and result kind
-  `text` (q-direct); its `ImageView` item gives no event. A reader that lists
-  the files read by `canonical` misses that one.
+What the neutral record still tells unevenly: the result kind of the model's
+own `view_image` is `text`, not `read`. The output line holds only the picture
+and does not name the tool, and a client's own tool can answer with a picture
+alone as well. The item cannot give the kind, because the facts of the output
+line replace those of an earlier one. The legacy history has no such item, so
+there the path stays as the model wrote it (no recording has such a call).
 
 Shown by a recording since then: summaries and their copies; a picture in a
 prompt; instructions and environment in one message; an API error by name

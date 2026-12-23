@@ -79,9 +79,9 @@ q-direct:38
 q-direct:39
     {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-23T14:22:35.206Z"}
 q-direct:40
-    {"v":1,"agent":"codex","native":"response_item:function_call","timestamp":"2026-12-23T14:22:36.185Z","events":[{"action":{"action_id":"call_c294b3cead3d43b1aef0cf013fee7d02","name":"view_image","arguments":{"path":"pebble.png"}}}]}
+    {"v":1,"agent":"codex","native":"response_item:function_call","timestamp":"2026-12-23T14:22:36.185Z","events":[{"action":{"action_id":"call_c294b3cead3d43b1aef0cf013fee7d02","name":"view_image","arguments":{"path":"pebble.png"},"canonical":{"type":"file_read","file_read":{"path":"pebble.png"}}}}]}
 q-direct:41
-    {"v":1,"agent":"codex","native":"event_msg:item_completed:ImageView","timestamp":"2026-12-23T14:22:36.189Z"}
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:ImageView","timestamp":"2026-12-23T14:22:36.189Z","events":[{"action":{"action_id":"call_c294b3cead3d43b1aef0cf013fee7d02","start_time":"2026-12-23T14:22:36.189Z","end_time":"2026-12-23T14:22:36.189Z","canonical":{"type":"file_read","file_read":{"path":"/tmp/scratch/q-direct/pebble.png"}}}}]}
 q-direct:42
     {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6-luna","timestamp":"2026-12-23T14:22:36.209Z","session_id":"01a2a348-130d-74a3-aa03-5c687df1f04f","thread_id":"01a2a348-130d-74a3-aa03-5c687df1f04f","events":[{"step":{"source":"agent","metrics":{"input_tokens":4408,"output_tokens":21,"cache_read_tokens":4306,"response_id":"resp_0e302bb89875211c016b2bd92b67a887d18e2068596ecd7d42"}}}]}
 q-direct:43

@@ -26,6 +26,7 @@ const (
 	toolSpawn   = "spawn_agent"
 	toolWait    = "wait_agent"
 	toolClose   = "close_agent"
+	toolView    = "view_image"
 )
 
 // call reads a call of the model's. Its result is on a later line.
@@ -137,6 +138,11 @@ func (d *decoder) canonicalCall(tool string, args session.Doc) *record.Canonical
 	case toolPatch:
 		ops, _ := hook.ParsePatch(value.Str(args, "input")) // what parsed is kept
 		return several(patched(ops))
+	case toolView:
+		// As the model wrote it, often relative; the item has the full path.
+		if file := d.folder(value.Str(args, "path")); file != "" {
+			return readFile(file)
+		}
 	case toolSpawn:
 		return &record.Canonical{Type: record.KindSubagent, Reason: value.Str(args, "task_name"), Subagent: &record.Subagent{}}
 	case toolWait:
@@ -278,7 +284,7 @@ func commandText(argv []string) string {
 // powershellSwitches change nothing about the script and take no value.
 var powershellSwitches = []string{"-noprofile", "-nologo", "-noninteractive"}
 
-// folder is a folder as a plain path, "" when it cannot be read.
+// folder is a folder or a file as a plain path, "" when it cannot be read.
 func (d *decoder) folder(address string) string {
 	p, ok := plainPath(address)
 	if !ok || strings.ContainsRune(p, 0) {
@@ -357,6 +363,10 @@ func patched(ops []agenthook.FileOp) []record.Canonical {
 
 func writeFile(w record.FileWrite) record.Canonical {
 	return record.Canonical{Type: record.KindFileWrite, FileWrite: &w}
+}
+
+func readFile(path string) *record.Canonical {
+	return &record.Canonical{Type: record.KindFileRead, FileRead: &record.FileRead{Path: path}}
 }
 
 func deleteFile(path string) record.Canonical {

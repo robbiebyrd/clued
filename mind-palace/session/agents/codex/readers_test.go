@@ -82,7 +82,8 @@ func folded(records []record.Record) map[string]record.Action {
 				command.ExitCode = code
 			}
 			all.Canonical = &record.Canonical{Type: record.KindShellCommand, ShellCommand: &command}
-		case a.Canonical != nil && a.Canonical.Subagent != nil && a.Canonical.Subagent.TrajectoryID != "":
+		case a.Canonical != nil && a.Canonical.Subagent != nil && a.Canonical.Subagent.TrajectoryID != "",
+			a.Canonical != nil && a.Canonical.FileRead != nil:
 			all.Canonical = a.Canonical
 		}
 		out[a.ActionID] = all
@@ -325,8 +326,9 @@ func TestNoErrorInInstructions(t *testing.T) {
 // as said here, is in the rollout for each time.
 func TestNoTextTwice(t *testing.T) {
 	again := map[string]map[string]int{
-		"m-running":       {"start\nend\n": 2},                   // the same command, run twice
-		"t-legacy-direct": {"**Rechecking Burnside counts**": 3}, // the model's titles
+		"m-running":           {"start\nend\n": 2},                                          // the same command, run twice
+		"t-legacy-direct":     {"**Rechecking Burnside counts**": 3},                        // the model's titles
+		"r-web-search-script": {"Example Domain (https://example.com/)\nTotal lines: 1": 2}, // a page opened, then looked into
 	}
 	for name := range rollouts {
 		records := recordsOf(t, name)
@@ -537,6 +539,7 @@ func outputOf(id string, output any) session.Doc {
 // TestToolsOfAScript: a call no other line speaks of is whole, and what it
 // did is in its arguments too, where search looks.
 func TestToolsOfAScript(t *testing.T) {
+	withOutput := regexp.MustCompile(`picture a script made|web search|a page`)
 	for line, want := range map[string]string{
 		"a web search a script made":              `web_search {"queries":null,"query":"atif schema","type":"search"} {"type":"search","search":{"query":"atif schema","source":"web"}}`,
 		"a picture a script made":                 `image_generation null {"type":"generate_media","generate_media":{"modality":"image","prompt":"a blue door"}}`,
@@ -556,7 +559,7 @@ func TestToolsOfAScript(t *testing.T) {
 		if got := a.Name + " " + jsonText(t, a.Arguments) + " " + jsonText(t, a.Canonical); got != want {
 			t.Errorf("%s\n got %s\nwant %s", line, got, want)
 		}
-		if a.Output == nil || a.Errored || a.Extensions.Facts().ResultKind == "" || strings.Contains(line, "picture a script made") != (len(a.Output) == 1) {
+		if a.Output == nil || a.Errored || a.Extensions.Facts().ResultKind == "" || (len(a.Output) == 1) != withOutput.MatchString(line) {
 			t.Errorf("%s has the result %s", line, jsonText(t, a))
 		}
 	}
@@ -566,6 +569,48 @@ func TestToolsOfAScript(t *testing.T) {
 	// The model's own call is on its own line, which has the arguments.
 	if a := named(t, "the item of the model's own command: it adds to the call").Events[0].Action; a.Name != "" || a.Arguments != nil {
 		t.Errorf("the item of a call repeats it: %s", jsonText(t, a))
+	}
+}
+
+// TestPictureTheModelLookedAt: view_image is a file_read whoever called it.
+// The model's own call has the path as the model wrote it; its item adds the
+// full one and is neither a second call nor a result.
+func TestPictureTheModelLookedAt(t *testing.T) {
+	const full = "/tmp/scratch/q-direct/pebble.png"
+	records := recordsOf(t, "q-direct")
+	var got []string
+	var id string
+	for _, a := range actions(records) {
+		if a.Canonical != nil && a.Canonical.FileRead != nil {
+			got = append(got, fmt.Sprintf("%q %s %v %v %s", a.Name, jsonText(t, a.Arguments), a.Output != nil, a.Extensions != nil, a.Canonical.FileRead.Path))
+			id = a.ActionID
+		}
+	}
+	want := []string{`"view_image" {"path":"pebble.png"} false false pebble.png`, `"" null false false ` + full}
+	if !slices.Equal(got, want) {
+		t.Errorf("the lines of the call are\n%q, want\n%q", got, want)
+	}
+	a := folded(records)[id]
+	if a.Name != "view_image" || a.Canonical == nil || a.Canonical.FileRead == nil || a.Canonical.FileRead.Path != full ||
+		len(a.Output) != 1 || a.Output[0].Type != record.PartImage {
+		t.Errorf("the call is %s", jsonText(t, a))
+	}
+	// Without a path nothing says what was read.
+	for typ, payloads := range map[string][]string{
+		"response_item": {`{"type":"function_call","name":"view_image","call_id":"a","arguments":"{}"}`,
+			`{"type":"function_call","name":"view_image","call_id":"a","arguments":"{\"path\":[1]}"}`},
+		"event_msg": {`{"type":"item_completed","item":{"type":"ImageView","id":"a"}}`,
+			`{"type":"item_completed","item":{"type":"ImageView","id":"a","path":{}}}`},
+	} {
+		for _, payload := range payloads {
+			line := tail.DecodeLine(`{"type":"` + typ + `","payload":` + payload + `}`)
+			checkRecord(t, 1, line)
+			for _, a := range actions([]record.Record{codex.Decode(1, line)}) {
+				if a.Name == "" || a.Canonical != nil {
+					t.Errorf("%s is %s", payload, jsonText(t, a))
+				}
+			}
+		}
 	}
 }
 
@@ -610,6 +655,70 @@ func TestAddressOfAPage(t *testing.T) {
 			if got := jsonText(t, codex.Decode(1, line).Events[0].Action.Canonical); got != want {
 				t.Errorf("%s is %s, want %s", raw, got, want)
 			}
+		}
+	}
+}
+
+// TestHitsOfAWebSearch: what a script's search found is the output of the
+// action, a paragraph to a hit, in Codex's order. A damaged hit gives what
+// can be read of it.
+func TestHitsOfAWebSearch(t *testing.T) {
+	const a, b = `{"type":"text_result","domain":"a.example","ref_id":"turn0search0","title":"A","url":"https://a.example/","snippet":"About a"}`,
+		`{"type":"text_result","title":"B","url":"https://b.example/","snippet":" About\n\n b "}`
+	for results, want := range map[string]string{
+		`[` + b + `,` + a + `]`: "B (https://b.example/)\nAbout b\n\nA (https://a.example/)\nAbout a",
+		`[{"title":"A"},{"url":"https://a.example/"},{"snippet":"About a"}]`:        "A\n\nhttps://a.example/\n\nAbout a",
+		`[{"title":5,"url":["x"],"snippet":"About a"},null,"no",{},[],7,` + a + `]`: "About a\n\nA (https://a.example/)\nAbout a",
+		`[{"title":" ","url":"","snippet":"\n"}]`:                                   "",
+		`[]`:   "",
+		`null`: "",
+		`"no"`: "",
+		a:      "",
+	} {
+		for _, raw := range []string{
+			`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"Extension","kind":"web.search","id":"exec-a","action":{"type":"search","query":"go"},"results":` + results + `}}}`,
+			`{"type":"event_msg","payload":{"type":"web_search_end","call_id":"exec-a","action":{"type":"search","query":"go"},"results":` + results + `}}`,
+		} {
+			line := tail.DecodeLine(raw)
+			checkRecord(t, 1, line)
+			r := codex.Decode(1, line)
+			got := r.Events[0].Action
+			if got.Output == nil || got.OutputText() != want || (len(got.Output) == 0) != (want == "") || len(r.Notes) > 0 {
+				t.Errorf("%s gives %s and the notes %q, want %q", raw, jsonText(t, got.Output), r.Notes, want)
+			}
+		}
+	}
+}
+
+// TestHitsOfTheRecordings compares the output with the results of the line.
+func TestHitsOfTheRecordings(t *testing.T) {
+	for name, searches := range map[string]int{"r-web-search-script": 3, "t-legacy-script": 1} {
+		for _, l := range recorded(t, name) {
+			payload := value.Object(value.Object(l.line)["payload"])
+			if item := value.Object(payload["item"]); item != nil {
+				payload = item
+			}
+			results := value.List(payload["results"])
+			if len(results) == 0 {
+				continue
+			}
+			searches--
+			rest := codex.Decode(l.seq, l.line).Events[0].Action.OutputText()
+			if hits := strings.Count(rest, "\n\n") + 1; hits != len(results) {
+				t.Errorf("%s has %d hits of %d", l.name, hits, len(results))
+			}
+			for i, hit := range results {
+				for _, key := range []string{"title", "url", "snippet"} {
+					_, after, found := strings.Cut(rest, strings.Join(strings.Fields(value.Str(value.Object(hit), key)), " "))
+					if !found {
+						t.Fatalf("%s: the %s of hit %d is not in its place in %q", l.name, key, i, rest)
+					}
+					rest = after
+				}
+			}
+		}
+		if searches != 0 {
+			t.Errorf("%s: %d searches are missing", name, searches)
 		}
 	}
 }
@@ -1077,6 +1186,12 @@ func TestStoredHoldsNoText(t *testing.T) {
 				texts = append(texts, a.OutputText())
 				if c := a.Canonical; c != nil && c.ShellCommand != nil {
 					texts = append(texts, c.ShellCommand.Command)
+				}
+				if a.Name == "web_search" { // the hits one by one
+					texts = append(texts, strings.Split(a.OutputText(), "\n")...)
+				}
+				if c := a.Canonical; c != nil && c.FileRead != nil {
+					texts = append(texts, c.FileRead.Path)
 				}
 				if c := a.Canonical; c != nil && c.FileWrite != nil {
 					texts = append(texts, c.FileWrite.Path, c.FileWrite.Diff)
