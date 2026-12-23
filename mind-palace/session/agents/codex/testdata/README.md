@@ -28,10 +28,10 @@ account listed). OS: Linux x86_64, `TZ` = UTC.
 | `hooks/<scenario>/NN-<Event>.json` | Every hook payload Codex sent on stdin, in arrival order (pretty-printed by the redaction) |
 | `environment/` | What a hook process and an MCP server process see (env, cwd, argv), the MCP `initialize` params, and one `tools/call` with its `_meta` (`mcp-tools-call.json`, see section 6) |
 | `redact.sh` | The redaction that turned the raw recordings into these files |
-| `synthetic.txt` | Invented rollout lines for what no recording shows, in the shape Codex's source gives them. The comment before a line names it and, for a new shape, the source file under `codex-rs/` |
+| `synthetic.txt` | Invented rollout lines for what no recording showed when they were written, in the shape Codex's source gives them. Section 7 says which of them a recording shows by now; those stay, because a test of one rule reads them. The comment before a line names it and, for a new shape, the source file under `codex-rs/` |
 | `golden/` | The neutral record (`session/agentline`) of every line of `rollouts/` and `synthetic.txt`, written by `go test ./session/agents/codex -run TestGoldenRecords -update` |
 
-Scenarios (all in a scratch git repository, `/tmp/scratch/codex-scratch`):
+Scenarios `a` to `i` (2026-12-22, all in a scratch git repository, `/tmp/scratch/codex-scratch`):
 
 | Scenario | Session id(s) | How it was made |
 |---|---|---|
@@ -45,10 +45,37 @@ Scenarios (all in a scratch git repository, `/tmp/scratch/codex-scratch`):
 | `h-interrupt` | `01a29e9c-6e69-7712-8fa0-48b574c922db` | TUI in tmux: the prompt runs `sleep 30`, Ctrl-C mid-turn, then `/quit` |
 | `i-env-mcp` | `01a29e9d-6ac0-72e2-85bf-2d6696518673` | `codex exec` under `env -i` with a stdio MCP server registered; the model called its tool, which `exec` refused (approval needed), so this holds the `PermissionRequest` payload and an MCP `PreToolUse` |
 
-Hooks were registered in `~/.codex/hooks.json` for all 14 events of 0.179.0
-with one logging command each and the runs used
+For these, hooks were registered in `~/.codex/hooks.json` for all 14 events of
+0.179.0 with one logging command each and the runs used
 `--dangerously-bypass-hook-trust`, except the trust experiments, which used
 the real `/hooks` review.
+
+Scenarios `j` to `v` (2026-12-23) are rollouts only, each in a scratch
+repository of its own (a few invented files, a 16x16 `pebble.png`, and a
+`slow.sh` that prints `start` and, 8 s later, `end`). No hook was registered.
+
+| Scenario | Session id(s) | How it was made |
+|---|---|---|
+| `j-reasoning` | `01a2a344-203e-7711-bc35-38c9093d68cd` | `codex exec`, a counting puzzle at effort `high` with `model_reasoning_summary=detailed` and `show_raw_agent_reasoning=true` |
+| `k-image` | `01a2a344-c68c-7ce0-be7f-96b47cbc767d` | `codex exec -i pebble.png`; then a script calls `view_image` on the same file. The repository has an `AGENTS.md` |
+| `l-api-error` | model `01a2a344-d6aa-7ae2-9446-75e67adbc40a`, network `01a2a347-8eae-7e31-8b05-1fe1351e5808` | `-m no-such-model`; a custom provider at a closed local port without retries |
+| `m-running` | `01a2a346-c4e2-7f42-9518-ec683f1d6533` | `slow.sh` twice: a command that outlives its call (`write_stdin` waits for it), and a script that outlives its own (`wait`) |
+| `n-mcp` | `01a2a347-44f2-7bb2-9f97-e9e0a0fa7932` | scripts call a small local stdio MCP server whose tools are approved: `add`, `picture` (text and image), `weigh` (`isError`) |
+| `o-refused` | `01a2a349-412b-72c0-836a-3922f9d2a46c` | TUI in tmux: `! ls colours.txt`, then a command that wants to leave the sandbox, refused with Esc, then one more prompt |
+| `p-policy` | script `01a2a347-acdd-7561-80fe-aa3aa643b019`, direct `01a2a348-ca75-7313-ba62-f797f7565c89` | `approval_policy=never`, a read-only sandbox and a rule that forbids `cat colours.txt`: commands and a patch the policy refuses, a patch that does not fit |
+| `q-direct` | `01a2a348-130d-74a3-aa03-5c687df1f04f` | direct mode (below): commands (one fails, one runs on), a patch, `view_image`, `tool_search`, an MCP call |
+| `r-web-search` | hosted `01a2a348-9d7c-77d1-8745-fa08e8736052`, script `01a2a348-f985-7eb1-a240-14a7f65388de` | the provider's own search; a script's search, page and find in page. Both only of `example.com` and `iana.org` |
+| `s-revert` | `01a2a34a-6bdd-7f51-95fc-a58e67e735c2`, two files (the second has the rollout id `01a2a34a-d004-7671-92bd-3f0a6a886275`) | TUI in tmux: "Say one.", "Say two.", Esc Esc Enter to take the second turn back, "Say three." |
+| `t-legacy` | script `01a2a34b-9b90-7840-bae2-56d44ccc6fd2`, direct `01a2a34c-1cc9-7043-951a-dfff9240f9fd` | `codex app-server` over stdio, `thread/start` with `historyMode: "legacy"`: commands, a patch, MCP calls, a picture, a web page, reasoning |
+| `u-declined` | direct `01a2a34e-10bc-7372-aa57-a47e909cb2b9`, script `01a2a34e-4723-7fb0-9e7f-9ef922bad7b9` | `codex app-server`: the client declines a command, a patch and an MCP call, answers a dynamic tool (`stock`) and, in the first, a question |
+| `v-script-tools` | `01a2a34e-9700-78c2-a3e6-c3a5bab60703` | `codex exec`: a script that throws, the model's `clock.sleep`, `wait` with `terminate`, and a command still running when the session ends |
+
+Direct mode, in which the model calls `exec_command` and `apply_patch`
+itself, is not a setting: `gpt-6-luna` has `tool_mode: "code_mode_only"` in
+the model catalog. The runs used `-c model_catalog_json=<file>` with a copy
+of its entry that says `"direct"`, and for the hosted search also
+`"use_responses_lite": false`. `codex exec` and the TUI write only the
+paginated history; the legacy one takes the app server.
 
 ## How the fixtures were made
 
@@ -62,8 +89,17 @@ the real `/hooks` review.
 4. `REDACT_SCRATCH=<scratch folder> ./redact.sh <raw dir> <this dir>`.
 5. Check: `grep -rIl -e "$HOME" -e "$USER" -e "$(hostname)" .` and greps for
    e-mail shapes, `eyJ`, `sk-`, the account ids and `gAAAAA` find nothing
-   outside `redact.sh` (whose regexes contain the last two).
+   outside `redact.sh` and this list, but for two that are no secret: the
+   namespace `com.robbiebyrd.clued` in `golden/`, and `sk-` in the word
+   `task-…` of Codex's own texts.
 6. Remove `hooks.json`, restore `config.toml` byte for byte (sha256 checked).
+
+For `j` to `v` nothing in `~/.codex` was edited: every setting was a `-c`
+option or an environment variable. A short `model_instructions_file` took the
+place of the long instructions; skills, apps, plugins, memories, goals and
+hooks were off (`--disable`), `history.persistence=none`, and
+`CODEX_SQLITE_HOME` was a scratch folder. Search results of other sites were
+not kept: a recording that had some was made again.
 
 Redaction keeps session, thread, turn, call and request ids and every
 timestamp. It replaces the scratch path with `/tmp/scratch`, `$HOME` with
@@ -72,9 +108,10 @@ timestamp. It replaces the scratch path with `/tmp/scratch`, `$HOME` with
 UUID, and `encrypted_content` values and Fernet blobs (`gAAAAA…`, such as the
 encrypted `spawn_agent` message) with `"<redacted:encrypted>"`. Rollout lines
 are re-serialized compactly in key order, which reproduces Codex's own
-serialization byte for byte (checked on all 322 raw lines), so only redacted
-values change length. Because paths got shorter, `g-fork`'s
-`history_base.end_byte_offset` is recomputed against the redacted parent;
+serialization byte for byte (checked on all 322 raw lines of `a` to `i` and
+the 690 of `j` to `v`), so only redacted values change length. Because paths
+got shorter, `history_base.end_byte_offset` of `g-fork` and `s-revert` is
+recomputed against the redacted parent;
 the original is kept as `end_byte_offset_unredacted` (that key is the
 script's, not Codex's).
 
@@ -243,7 +280,7 @@ Observed:
 - `response_item` `payload.type`s: `message` (roles developer, user,
   assistant), `additional_tools`, `configuration_update`, `custom_tool_call`
   / `custom_tool_call_output`, `function_call` / `function_call_output`,
-  `agent_message`. No `reasoning` item at effort low, no `local_shell_call`.
+  `agent_message`. No `reasoning` item in `a` to `i`, at effort low; no `local_shell_call`.
 - Tools run in code mode: shell and patch calls appear in `response_item` as
   a `custom_tool_call` named `exec` whose `input` is JavaScript
   (`await tools.exec_command({cmd:"ls"})`, `await tools.apply_patch(patch)`).
@@ -378,6 +415,85 @@ part of the request), redacted by hand: the scratch repository is
 several sessions. A remote-mode catch-up in the MCP server would have to find
 the rollout itself (for example the newest `threads` row for its cwd in
 `state_5.sqlite`, or a hook that records `transcript_path`).
+
+### 7. What the recordings of 2026-12-23 show
+
+Observed, unless it says otherwise:
+
+- Reasoning: the item `Reasoning` (`summary_text`, `raw_content`) comes just
+  before the `reasoning` response item with the same summary. Either may be
+  empty. `raw_content` was always `[]`, also with
+  `show_raw_agent_reasoning=true`.
+- A prompt with a picture is four parts: `<image name=[Image #1] path="…">`,
+  the `input_image`, `</image>`, the text; the item has a `local_image`.
+- An API error is on `task_complete` only: `error.codex_error_info` is a name
+  (`"model_not_found"`) or an object
+  (`{"http_connection_failed":{"http_status_code":null}}`). Such a turn has
+  no `token_count` and no `token_usage_record`.
+- A command that runs on: the call's output has `Process running with session
+  ID …` (in a script, JSON with `session_id`). Its item comes when it ends,
+  which can be between the lines of other calls, or after `task_complete`
+  with `status: "failed"` and `exit_code: -1` when Codex killed it. A script
+  that runs on answers `Script running with cell ID …`; its rest is the
+  output of a `function_call` named `wait`.
+- MCP in direct mode: the output is one text
+  (`Wall time: … seconds\nOutput:\n{…}`) for a structured result, otherwise a
+  list whose first part ends at `Output:` without a line break. Only the item
+  says that the tool failed (`status: "failed"`, `isError`).
+- Who refused shows in the text only. The user in the TUI (Esc): the item is
+  `declined`, the output `aborted by user after 10.6s`, and the turn is
+  aborted. A client that declines: the item is `declined` too, the output
+  `… Rejected(\"rejected by user\")` or `patch rejected by user`; an MCP call
+  is `failed` with `user rejected MCP tool call`. The policy: an output and
+  no item at all.
+- In a script a refusal is an exception. A script that does not catch it
+  fails (`Script failed … Script error:`), so of a command the *policy*
+  refused, that text is the only trace.
+- Web: a script's search is an `Extension` item with `action` (`search`,
+  `openPage`, `findInPage`) and `results` (title, address, snippet); the
+  legacy event writes `open_page`. The hosted search gives no results.
+- Taking turns back (`thread/revert`) starts a second file with the same
+  thread id, `rollout-<time>-<thread id>_<rollout id>.jsonl`. Its first line
+  is a `session_meta` whose `history_base` names the thread itself; ordinals
+  go on from `end_ordinal_exclusive` (19), so they overlap those of the turns
+  taken back, which stay in the first file. No line says how many turns that
+  were. Codex's usage total goes on from the kept part. `thread_rolled_back`
+  is not written by 0.179.0 (from source).
+- The legacy history has no `ordinal` and no `item_completed`; it has
+  `user_message`, `agent_message`, `agent_reasoning` (one per part),
+  `patch_apply_end`, `mcp_tool_call_end` and `web_search_end` instead, without
+  times. For a command or a picture of a script it has nothing.
+
+The adapter's rules against the recordings (tests: `TestGoldenRecords` and
+the whole-rollout tests in `readers_test.go`). No rule had to change.
+
+Shown by a recording since then: summaries and their copies; a picture in a
+prompt; instructions and environment in one message; an API error by name
+and by kind; running commands and scripts, `write_stdin`, `wait`; the model's
+own command, patch, MCP call and tool search, with item and output joined; a
+patch that does not fit; a script that throws; MCP results with text, image
+and error; refusals by the user, by the policy and of an MCP call; a command
+the user typed; a dynamic tool, nested and direct; `request_user_input` and
+`retained_context`; web search, page and find in page; the hosted search and
+its copy; `clock.sleep` of the model; the second file of a thread; in the
+legacy mode replies, summaries, a patch, MCP calls and an opened page.
+
+Still from source only:
+
+- texts and messages: raw reasoning, links and sound in a prompt, a goal the
+  user set, messages without `content_item_kinds`, an asynchronous message to
+  the user and its copy, a hook's prompt, a compaction summary as a message;
+- calls: a command a hook blocked, one that did not start, one on Windows, a
+  call Codex does not know, `Script terminated`, `local_shell_call`, a patch
+  for one of several environments, a nested patch that failed, a nested
+  pause, picture generation in every form, `close_agent` and the older agent
+  tools, an output without a call, a hosted page or find in page;
+- the legacy mode: raw reasoning, a refused MCP call, a declined patch, a
+  subagent's start, a generated picture, the copy of a hosted search;
+- turns and settings: the usage limit, an HTTP status in an error, a turn
+  another one replaced, `thread_rolled_back`, granular approvals, cache
+  writes;
+- everything of versions before 0.179.0.
 
 ### Plugin packaging
 

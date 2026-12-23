@@ -2,6 +2,7 @@ package codex_test
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -101,12 +102,17 @@ func said(records []record.Record, role string) []string {
 }
 
 // copies are the texts of the items of a rollout that repeat what the user
-// or the agent said, which gives a second opinion on the messages.
-func copies(t testing.TB, rollout, item, part string) []string {
+// or the agent said, which gives a second opinion on the messages. The
+// legacy mode has the event instead.
+func copies(t testing.TB, rollout, item, part, event string) []string {
 	t.Helper()
 	var out []string
 	for _, l := range recorded(t, rollout) {
-		it := value.Object(value.Object(value.Object(l.line)["payload"])["item"])
+		payload := value.Object(value.Object(l.line)["payload"])
+		if text := value.Str(payload, "message"); strings.HasPrefix(rollout, "t-legacy") && value.Str(payload, "type") == event {
+			out = append(out, text)
+		}
+		it := value.Object(payload["item"])
 		if value.Str(it, "type") != item {
 			continue
 		}
@@ -124,21 +130,59 @@ func copies(t testing.TB, rollout, item, part string) []string {
 func TestTheConversation(t *testing.T) {
 	for name := range rollouts {
 		records := recordsOf(t, name)
-		if got, want := said(records, "user"), copies(t, name, "UserMessage", "text"); !slices.Equal(got, want) {
+		if got, want := said(records, "user"), copies(t, name, "UserMessage", "text", "user_message"); !slices.Equal(got, want) {
 			t.Errorf("%s: the user said %q, want %q", name, got, want)
 		}
-		got, want := said(records, record.RoleAssistant), copies(t, name, "AgentMessage", "Text")
+		got, want := said(records, record.RoleAssistant), copies(t, name, "AgentMessage", "Text", "agent_message")
 		if !slices.Equal(got, want) {
 			t.Errorf("%s: the agent said %q, want %q", name, got, want)
 		}
-		if len(want) == 0 && name != "h-interrupt" { // stopped before a reply
-			t.Errorf("%s has no reply", name)
+		// One was stopped before a reply, the others got none from the API.
+		if silent := name == "h-interrupt" || strings.HasPrefix(name, "l-api-error"); (len(want) == 0) != silent {
+			t.Errorf("%s has %d replies", name, len(want))
 		}
 		for _, s := range steps(records) {
 			if in := s.Extensions.Facts().Injected; in != nil && s.ShownRole() == "user" {
 				t.Errorf("%s: injected text %v is shown as the user's", name, in.Kinds)
 			}
 		}
+	}
+}
+
+// TestReasoningOfTheRecordings compares the summaries with Codex's copies of
+// them: an item, or in the legacy mode an event for each part.
+func TestReasoningOfTheRecordings(t *testing.T) {
+	n := map[string]int{}
+	for name := range rollouts {
+		var got, want []string
+		for _, s := range steps(recordsOf(t, name)) {
+			for _, p := range s.Content {
+				if p.Reasoning == nil {
+					continue
+				}
+				if got = append(got, p.Reasoning.Text); !p.Reasoning.Summarized {
+					t.Errorf("%s: %q is no summary", name, p.Reasoning.Text)
+				}
+			}
+		}
+		for _, l := range recorded(t, name) {
+			payload := value.Object(value.Object(l.line)["payload"])
+			if value.Str(payload, "type") == "agent_reasoning" {
+				want = append(want, value.Str(payload, "text"))
+			}
+			for _, text := range value.List(value.Object(payload["item"])["summary_text"]) {
+				want = append(want, text.(string))
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: the reasoning is %q, want %q", name, got, want)
+		}
+		if len(got) > 0 {
+			n[name] = len(got)
+		}
+	}
+	if n["j-reasoning"] != 9 || n["t-legacy-direct"] == 0 {
+		t.Errorf("the summaries of the recordings: %v", n)
 	}
 }
 
@@ -277,17 +321,17 @@ func TestNoErrorInInstructions(t *testing.T) {
 
 // TestNoTextTwice has the one case the design allows: a script prints what a
 // command in it already printed. The files of a subagent and of a fork do
-// not repeat their parent's.
+// not repeat their parent's. A text that did occur more than once, as often
+// as said here, is in the rollout for each time.
 func TestNoTextTwice(t *testing.T) {
+	again := map[string]map[string]int{
+		"m-running":       {"start\nend\n": 2},                   // the same command, run twice
+		"t-legacy-direct": {"**Rechecking Burnside counts**": 3}, // the model's titles
+	}
 	for name := range rollouts {
 		records := recordsOf(t, name)
-		seen := map[string]bool{}
-		once := func(text string) {
-			if text != "" && seen[text] {
-				t.Errorf("%s: twice in the records: %.80q", name, text)
-			}
-			seen[text] = true
-		}
+		seen := map[string]int{}
+		once := func(text string) { seen[text]++ }
 		for _, s := range steps(records) {
 			for _, p := range s.Content {
 				if p.Text != nil {
@@ -308,6 +352,16 @@ func TestNoTextTwice(t *testing.T) {
 			}
 			if !scripts[a.ActionID] {
 				once(a.OutputText())
+			}
+		}
+		for text, n := range seen {
+			if want := max(1, again[name][text]); text != "" && n != want {
+				t.Errorf("%s: %d times in the records, want %d: %.80q", name, n, want, text)
+			}
+		}
+		for text := range again[name] {
+			if seen[text] == 0 {
+				t.Errorf("%s: not in the records: %q", name, text)
 			}
 		}
 	}
@@ -340,11 +394,15 @@ func TestEachResultHasACall(t *testing.T) {
 }
 
 // TestUsageEqualsCodexsTotal sums the metrics and compares them with the
-// total beside the last ones, which for a fork goes on from its parent's.
+// total beside the last ones, which for a file that goes on from a base (a
+// fork, or the second file of a thread) goes on from there.
 func TestUsageEqualsCodexsTotal(t *testing.T) {
-	total := func(rollout string) (sum, codexs record.Metrics) {
+	total := func(rollout string, end int) (sum, codexs record.Metrics) {
 		var thread string
 		for _, l := range recorded(t, rollout) {
+			if ordinal, ok := value.Number(value.Object(l.line)["ordinal"]); ok && ordinal >= end {
+				break
+			}
 			r := codex.Decode(l.seq, l.line)
 			if r.Native == "session_meta" && len(r.Events) > 0 {
 				thread = r.ThreadID
@@ -370,15 +428,23 @@ func TestUsageEqualsCodexsTotal(t *testing.T) {
 		}
 		return sum, codexs
 	}
+	bases := map[string]string{"g-fork-child": "g-fork-parent-copy", "s-revert-second": "s-revert-first"}
 	for name := range rollouts {
-		sum, codexs := total(name)
-		if name == "g-fork-child" {
-			parent, _ := total("g-fork-parent-copy")
-			codexs.InputTokens -= parent.InputTokens
-			codexs.OutputTokens -= parent.OutputTokens
-			codexs.CacheReadTokens -= parent.CacheReadTokens
+		sum, codexs := total(name, math.MaxInt)
+		if base := bases[name]; base != "" {
+			first := value.Object(value.Object(recorded(t, name)[0].line)["payload"])
+			end, ok := value.Number(value.Object(first["history_base"])["end_ordinal_exclusive"])
+			if !ok {
+				t.Fatalf("%s has no base", name)
+			}
+			before, _ := total(base, end)
+			codexs.InputTokens -= before.InputTokens
+			codexs.OutputTokens -= before.OutputTokens
+			codexs.CacheReadTokens -= before.CacheReadTokens
+			codexs.ReasoningTokens -= before.ReasoningTokens
 		}
-		if sum != codexs || sum.InputTokens == 0 {
+		// A request the API refused has no usage.
+		if refused := strings.HasPrefix(name, "l-api-error"); sum != codexs || (sum.InputTokens == 0) != refused {
 			t.Errorf("%s: the sum is %+v, Codex's own total %+v", name, sum, codexs)
 		}
 	}
@@ -576,6 +642,57 @@ func TestCommandThatStillRuns(t *testing.T) {
 	}
 }
 
+// TestCommandsThatRanOn: recorded commands that had not ended when the call
+// returned. How each ended is on the item, wherever that stands.
+func TestCommandsThatRanOn(t *testing.T) {
+	for _, tc := range []struct {
+		rollout, id, output string
+		code                int
+	}{
+		{"q-direct", "call_14198e7b21734f98aff161c1fc5464a0", "start\n", 0},
+		{"m-running", "exec-216deff8-28c5-469d-a2e7-3ef5846719b7", "start\nend\n", 0},
+		{"m-running", "exec-d5e310d4-d007-4d33-a1cc-c92ab4202b32", "start\nend\n", 0},
+		{"v-script-tools", "exec-12d7f0f0-2045-48dd-89fd-db444b720914", "start\n", -1}, // killed at the end
+	} {
+		a := folded(recordsOf(t, tc.rollout))[tc.id]
+		output := a.OutputText()
+		if out := a.Extensions.Facts().Stdout; out != nil {
+			output = *out
+		}
+		c := shell(t, a)
+		if c.Command != "./slow.sh" || c.ExitCode == nil || *c.ExitCode != tc.code || a.Errored != (tc.code != 0) || output != tc.output {
+			t.Errorf("%s: %s", tc.rollout, jsonText(t, a))
+		}
+	}
+	// A script that goes on answers with its state, and the wait with the rest.
+	calls := folded(recordsOf(t, "m-running"))
+	script, wait := calls["call_fd0ffa6613134f7681cba21a7e406a69"], calls["call_675dbba3d5924b52b6feb3271fcf8a79"]
+	if script.Extensions.Facts().Status != record.StatusRunning || script.Errored ||
+		wait.Name != "wait" || wait.Extensions.Facts().Status != "" || !strings.HasPrefix(wait.OutputText(), "Script completed\n") {
+		t.Errorf("the script is %s\nand the wait %s", jsonText(t, script), jsonText(t, wait))
+	}
+}
+
+// TestSecondFileOfAThread: the file Codex began when turns were taken back
+// starts with a session_meta of the same thread, at the ordinal of its base.
+func TestSecondFileOfAThread(t *testing.T) {
+	first, second := recorded(t, "s-revert-first")[0], recorded(t, "s-revert-second")[0]
+	line := value.Object(second.line)
+	ordinal, _ := value.Number(line["ordinal"])
+	if ordinal != 19 {
+		t.Fatalf("the second file starts at the ordinal %d", ordinal)
+	}
+	whole, r := codex.Decode(0, first.line), codex.Decode(ordinal, line)
+	if len(r.Events) != 1 || r.Events[0].Trajectory == nil || r.ThreadID == "" || r.ThreadID != whole.ThreadID {
+		t.Errorf("it starts with %s, the first file with %s", jsonText(t, r), jsonText(t, whole))
+	}
+	// Were it a copy, it would stand at another ordinal.
+	line["ordinal"] = 20.0
+	if r := codex.Decode(20, line); len(r.Events) != 0 {
+		t.Errorf("a copied session_meta gives %s", jsonText(t, r))
+	}
+}
+
 // TestCommandsOfOlderVersions: they have no items, so the call and its
 // output say all.
 func TestCommandsOfOlderVersions(t *testing.T) {
@@ -612,24 +729,48 @@ func TestCommandsOfOlderVersions(t *testing.T) {
 // TestRefusals: a reader tells a call that was refused from one that failed.
 func TestRefusals(t *testing.T) {
 	refused := func(a record.Action) bool { return a.Errored && a.Error != nil && a.Error.Code == "declined" }
-	n := 0
+	const launch = `exec_command failed: CreateProcess { message: "Rejected(\"%s\")" }`
+	// The calls the recordings have refused, each with what the model was told
+	// or, for a call of a script, what its item says.
+	want := map[string][]string{
+		"i-env-mcp": {"mcp__envdump__dump_env: MCP tool call requires approval, but approval policy is never"},
+		"o-refused": {"exec_command: "},
+		"p-policy-direct": {
+			"apply_patch: patch rejected: writing is blocked by read-only sandbox; rejected by user approval settings",
+			"exec_command: approval policy is Never; reject command — you cannot ask for escalated permissions if the approval policy is Never",
+			"exec_command: " + fmt.Sprintf(launch, "`/bin/bash -lc 'cat colours.txt'` rejected: guess the colours first"),
+		},
+		"u-declined-direct": {
+			"apply_patch: patch rejected by user",
+			"exec_command: " + fmt.Sprintf(launch, "rejected by user"),
+			"mcp__abacus__add: Wall time: 0.0063 seconds\nOutput:\nuser rejected MCP tool call",
+		},
+		"u-declined-script": {"apply_patch: patch rejected by user", "exec_command: ", "mcp__abacus__add: user rejected MCP tool call"},
+	}
 	for name := range rollouts {
-		for _, a := range actions(recordsOf(t, name)) {
-			if !refused(a) {
-				continue
-			}
-			n++
-			if name != "i-env-mcp" || a.Name != "mcp__envdump__dump_env" || a.Canonical.MCP == nil ||
-				a.OutputText() != "MCP tool call requires approval, but approval policy is never" {
-				t.Errorf("%s: refused is %s", name, jsonText(t, a))
+		var got []string
+		for _, a := range folded(recordsOf(t, name)) {
+			if refused(a) {
+				got = append(got, a.Name+": "+a.OutputText())
 			}
 		}
+		if slices.Sort(got); !slices.Equal(got, want[name]) {
+			t.Errorf("%s: refused are\n%q, want\n%q", name, got, want[name])
+		}
 	}
-	if n != 1 {
-		t.Errorf("%d refusals in the recordings, want 1", n)
+	// A script that did not catch the refusal of a call failed; nobody
+	// refused the script. Of what the policy refused there is no item.
+	n := 0
+	for _, a := range folded(recordsOf(t, "p-policy-script")) {
+		if a.Name != "exec" || !a.Errored || a.Error != nil {
+			t.Errorf("of the scripts with a refused command one is %s", jsonText(t, a))
+		}
+		n++
+	}
+	if n != 2 {
+		t.Errorf("%d calls in p-policy-script, want 2", n)
 	}
 
-	const launch = `exec_command failed: CreateProcess { message: "Rejected(\"%s\")" }`
 	mcp := func(text string) []any {
 		return []any{session.Doc{"type": "input_text", "text": "Wall time: 0.0012 seconds\nOutput:"}, session.Doc{"type": "input_text", "text": text}}
 	}
@@ -817,8 +958,17 @@ func TestTurnThatFailed(t *testing.T) {
 	for line, want := range map[string]record.ErrorInfo{
 		"a turn that ended in an error of the API": {Code: "502", Message: "stream disconnected before completion"},
 		"a turn that ended at the usage limit":     {Code: "usage_limit_exceeded", Message: "You've hit your usage limit."},
+		"l-api-error-model": {Code: "model_not_found",
+			Message: "The 'no-such-model' model is not supported when using Codex with a ChatGPT account."},
+		"l-api-error-network": {Code: "http_connection_failed", Message: "Connection failed: error sending request"},
 	} {
-		s := steps([]record.Record{named(t, line)})
+		var s []record.Step
+		if rollouts[line] != "" {
+			s = steps(recordsOf(t, line))
+			s = s[len(s)-2:]
+		} else {
+			s = steps([]record.Record{named(t, line)})
+		}
 		if len(s) != 2 || s[0].Source != record.SourceSystem || s[0].Error == nil || *s[0].Error != want ||
 			s[1].Source != record.SourceAgent || s[1].StopReason != "errored" || s[1].Error != nil {
 			t.Errorf("%s: %s", line, jsonText(t, s))

@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,6 +55,12 @@ func TestLimitsInputOfTheRecordedRollouts(t *testing.T) {
 	}
 	for _, file := range files {
 		samples := 0
+		// The window of the day of the recording; Codex's own figure wavers
+		// by a second between two responses.
+		resets := []any{1797973442.0}
+		if strings.Contains(filepath.Base(file), "2026-12-23T") {
+			resets = []any{1798053470.0, 1798053471.0}
+		}
 		for i, rec := range rollout(t, file) {
 			in, ok := codex.LimitsInput(rec)
 			isCount := rec["type"] == "event_msg" && rec.Map("payload")["type"] == "token_count"
@@ -63,20 +71,22 @@ func TestLimitsInputOfTheRecordedRollouts(t *testing.T) {
 				continue
 			}
 			samples++
+			five, _ := in.RateLimits["five_hour"].(map[string]any)
 			want := map[string]any{
-				"five_hour": map[string]any{"used_percentage": 0.0, "resets_at": 1797973442.0},
+				"five_hour": map[string]any{"used_percentage": 0.0, "resets_at": five["resets_at"]},
 				"seven_day": map[string]any{"used_percentage": 0.0, "resets_at": 1798560242.0},
 			}
-			if !reflect.DeepEqual(in.RateLimits, want) {
+			if !reflect.DeepEqual(in.RateLimits, want) || !slices.Contains(resets, five["resets_at"]) {
 				t.Errorf("%s:%d: rate limits = %v", file, i+1, in.RateLimits)
 			}
 			used, _ := in.ContextWindow["used_percentage"].(float64)
-			if in.ContextWindow["context_window_size"] != 258400.0 || used < 4 || used > 8 {
+			if in.ContextWindow["context_window_size"] != 258400.0 || used < 1 || used > 8 {
 				t.Errorf("%s:%d: context window = %v", file, i+1, in.ContextWindow)
 			}
 		}
-		if samples == 0 {
-			t.Errorf("%s: no sample", file)
+		// A request the API refused tells nothing of the limits.
+		if refused := strings.Contains(file, "l-api-error"); (samples == 0) != refused {
+			t.Errorf("%s: %d samples", file, samples)
 		}
 	}
 }
