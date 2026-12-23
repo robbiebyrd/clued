@@ -824,6 +824,9 @@ func (s *Store) UpsertSession(ctx context.Context, in session.Session) error {
 	set := setPresent(key("session_id", in.SessionID, "last_seen", in.LastSeen),
 		"transcript_path", in.TranscriptPath, "cwd", in.Cwd, "project_path", in.ProjectPath,
 		"git_origin", in.GitOrigin, "git_branch", in.GitBranch, "agent", in.Agent, "project_slug", session.ProjectSlugOf(in), "account_id", in.AccountID)
+	if len(in.RolloutFiles) > 0 {
+		set = append(set, bson.E{Key: "rollout_files", Value: in.RolloutFiles})
+	}
 	ref := session.SessionRef{AccountID: in.AccountID, SessionID: in.SessionID}
 	return s.upsert(ctx, sessions, ref, key("session_id", in.SessionID), withHost(set, in.Host), key("started_at", in.LastSeen))
 }

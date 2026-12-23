@@ -510,14 +510,16 @@ func (a *App) sessionExportCmd() *cobra.Command {
 	var since string
 	c := &cobra.Command{
 		Use:   "export [--session id]... [--project re] [--since day] [--format md|html|jsonl|zip] [--out path] [--force] [--raw]",
-		Short: "Write sessions to Markdown, HTML, Claude Code's JSONL or a zip",
+		Short: "Write sessions to Markdown, HTML, the agent's JSONL or a zip",
 		Long: `Writes the account's sessions to a file: one session as Markdown (md), a
-self-contained HTML page (html) or Claude Code's JSONL (jsonl), or any
+self-contained HTML page (html) or the agent's JSONL (jsonl), or any
 number as a zip holding, per session, session.json (what session import
 reads back), the JSONL and the Markdown. Sessions are named by --session,
 else matched by --project and --since. The export is redacted with the
 capture rules and redactPatterns unless --raw. The file is written with
-mode 0600 and never replaces another unless --force.`,
+mode 0600 and never replaces another unless --force. Codex lines are written
+with their exact text; those without one are written as decoded and counted
+in lines_without_original, which is there only then.`,
 		Args: cobra.NoArgs,
 	}
 	run := a.sessionAction(func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
@@ -621,13 +623,14 @@ func (a *App) sessionImportCmd() *cobra.Command {
 		Short: "Read a JSONL transcript or a zip export back into the store",
 		Long: `Reads a Claude Code JSONL transcript (the session id from the file name or
 its lines, the project from their cwd) or a zip written by session export
-into the store, under this machine's account. Lines and blobs are upserted,
-so importing twice changes nothing; hook events are imported only for a
-session the store did not hold. What is imported is redacted and excluded
-as capture is (redactAtCapture, excludePaths). A session the store does not
-take, because it is excluded or stored under another account, is left out
-of the result. A line too large to store is skipped and counted in too_large,
-which is there only then.`,
+into the store, under this machine's account. A Codex session is read only
+from a zip: its JSONL is refused, and nothing is written. Lines and blobs are
+upserted, so importing twice changes nothing; hook events are imported only
+for a session the store did not hold.
+What is imported is redacted and excluded as capture is (redactAtCapture,
+excludePaths). A session the store does not take, because it is excluded or
+stored under another account, is left out of the result. A line too large to
+store is skipped and counted in too_large, which is there only then.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.sessionAction(func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {

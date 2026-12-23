@@ -503,6 +503,7 @@ type Lookup interface {
 type Store interface {
 	Lookup
 	// UpsertSession sets the present fields and sets started_at on insert only.
+	// A list of rollout files replaces the stored one whole.
 	UpsertSession(ctx context.Context, s Session) error
 	TouchSession(ctx context.Context, accountID, sessionID string, at time.Time) error
 	// SetGitInfoIfMissing writes the git info of the account's session only

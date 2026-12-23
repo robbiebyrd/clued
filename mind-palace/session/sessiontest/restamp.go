@@ -68,7 +68,8 @@ func restampedGitInfo(t *testing.T, s session.Store) {
 }
 
 func restamped(t *testing.T, s session.Store, from, to string) {
-	must(t, s.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: from, Cwd: "/a", LastSeen: t0}))
+	files := []session.RolloutFile{{ThreadID: "s1", Name: "rollout-1-s1.jsonl", Head: "aa"}}
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: from, Cwd: "/a", RolloutFiles: files, LastSeen: t0}))
 	must(t, s.UpsertTranscriptLines(ctx, []session.TranscriptLine{lineFrom("s1", 0, from, "a"), lineFrom("s1", 1, from, "a")}))
 	must(t, s.UpsertSubagentLines(ctx, []session.SubagentLine{subLineFrom("s1", 0, from, "a"), subLineFrom("s1", 1, from, "a")}))
 	must(t, s.UpsertBlob(ctx, blobFrom("s1", "n", from, "a")))
@@ -82,6 +83,7 @@ func restamped(t *testing.T, s session.Store, from, to string) {
 	got := ok(s.GetSession(ctx, to, "s1"))
 	eq(t, "cwd", got["cwd"], "/a")
 	eq(t, "git_branch", got["git_branch"], "b")
+	eq(t, "rollout_files", rolloutFiles(t, got), files)
 	if !timeOf(t, got, "started_at").Equal(t0) {
 		t.Errorf("started_at = %v, want the first upsert's %v", got["started_at"], t0)
 	}
