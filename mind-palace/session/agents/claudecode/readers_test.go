@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -26,9 +27,9 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/structpatch"
 )
 
-// The readers still read Claude Code's line. These tests show that they can
-// read the record instead: a line built from nothing but the record gives
-// each of them the same result as the line itself.
+// Some readers read Claude Code's line, some its record. These tests show that
+// the record holds all any of them needs: a line built from nothing but the
+// record gives each of them the same result as the line itself.
 
 const (
 	testSession = "readers-session"
@@ -456,9 +457,21 @@ func activity(t testing.TB, line any) enrichers.ActivityKindResult {
 	return enriched(enrichers.ActivityKind)(t, stored(0, line)).(enrichers.ActivityKindResult)
 }
 
-// TestFactsOfALine compares the facts the later stories read straight from
-// the record with what the readers find in the line.
+// refusedLines are the refusals of the fixture and why each call was refused.
+var refusedLines = map[string]string{
+	"refused-permission": "permission_denied",
+	"refused-hook-list":  "blocked_by_hook",
+	"refused-validation": "input_validation",
+	"refused-declined":   "user_declined",
+	"refused-rejected":   "user_declined",
+	"refused-symlink":    "symlink",
+	"refused-blocked":    "other",
+}
+
+// TestFactsOfALine compares the facts the readers take straight from the
+// record with the line.
 func TestFactsOfALine(t *testing.T) {
+	structuredLines := map[string]bool{}
 	for _, l := range fixture(t) {
 		line, ok := l.line.(map[string]any)
 		if !ok {
@@ -466,9 +479,6 @@ func TestFactsOfALine(t *testing.T) {
 		}
 		r := agentline.Decode("", l.seq, line)
 
-		if a := activity(t, line); a.Kind == enrichers.ActivityOther && len(stored(0, line).Content()) == 0 && a.Label != r.Native {
-			t.Errorf("%s: native is %q, activity-kind prints %q", l.name, r.Native, a.Label)
-		}
 		if model := session.LineModel(stored(0, line)); r.Model != model {
 			t.Errorf("%s: model %q, want %q", l.name, r.Model, model)
 		}
@@ -490,12 +500,13 @@ func TestFactsOfALine(t *testing.T) {
 				if text := strings.TrimSpace(a.OutputText()); text != "" {
 					texts = append(texts, text)
 				}
-				reason, refused := enrichers.Rejection(a.OutputText())
+				reason, refused := refusedLines[l.name]
 				if refused != (a.Approval != nil) || refused && (a.Approval.Decision != record.DecisionRejected || a.Approval.Reason != reason) {
 					t.Errorf("%s: approval %+v, want the reason %q", l.name, a.Approval, reason)
 				}
 				if structured != nil {
-					compareDetail(t, l.name, a, enriched(enrichers.ToolResultDetailEnricher)(t, stored(0, line)).(enrichers.ToolResultDetail))
+					structuredLines[l.name] = true
+					compareResult(t, l.name, a, structured)
 					structured = nil
 				}
 			}
@@ -506,6 +517,13 @@ func TestFactsOfALine(t *testing.T) {
 		if noCalls(r) {
 			if got, want := strings.Join(texts, "\n"), session.LineText(stored(0, line)); got != want {
 				t.Errorf("%s: text %q, want %q", l.name, got, want)
+			}
+		}
+	}
+	for facts, names := range structuredResults {
+		for name := range strings.FieldsSeq(names) {
+			if !structuredLines[name] {
+				t.Errorf("no line %s has a structured result, want %s", name, facts)
 			}
 		}
 	}
@@ -520,51 +538,81 @@ func noCalls(r record.Record) bool {
 	return true
 }
 
-func compareDetail(t *testing.T, name string, a *record.Action, want enrichers.ToolResultDetail) {
+// structuredResults are the facts of the fixture's structured results, each
+// with the names of its lines: the kind, then of a file its path, the first
+// line read or the lines added and removed, and of a command its exit code.
+var structuredResults = map[string]string{
+	"read /home/dev/shop/checkout/total.go 10":      "result-read",
+	"read /home/dev/shop/checkout/total.go 1":       "sub-result-read",
+	"read /home/dev/shop/checkout/tax.go 1":         "result-two-blocks-second-failed",
+	"read /home/dev/shop/a.txt 5":                   "result-read-only-start",
+	"read /home/dev/shop/b.txt 0":                   "result-read-only-count",
+	"read /home/dev/shop/a.txt 0":                   "result-read-first-line-as-0",
+	"edit /home/dev/shop/checkout/total.go +2 -1":   "result-edit",
+	"edit /home/dev/shop/checkout/total.go +1 -1":   "result-edit-after-check",
+	"edit /home/dev/shop/README.md +0 -0":           "result-write-update",
+	"edit /home/dev/shop/checkout/tax.go +1 -2":     "result-multiedit",
+	"edit /home/dev/shop/long.txt +9 -0":            "result-over-16-kb",
+	"edit /home/dev/shop/a.txt +0 -0":               "result-patch-not-a-list",
+	"write /home/dev/shop/checkout/coupon.go +1 -0": "result-write",
+	"bash exit 2": "result-bash-exit-code-field structure-beside-a-prompt",
+	"bash exit 3": "result-only-stdout",
+	"bash exit 4": "result-only-stderr",
+	// The code in the text of a failed command is no part of the detail.
+	"bash": `result-bash-masked result-bash-interrupted result-bash-long-output result-bash-secrets result-commit
+		result-only-interrupted result-check-without-cwd result-bash-in-subfolder result-bash-in-other-folder
+		result-bash-passes result-bash-failed-with-structure meta-text-and-result structure-of-a-system-record`,
+	"task": "result-task result-agent-async result-task-result-string result-skill-forked structure-without-blocks",
+	"text": `result-bash-exit-1 refused-permission result-check-exit-code-in-text result-check-without-exit-code
+		text-result-text structure-beside-text`,
+	"other": `result-read-image result-grep result-glob result-notebook-edit result-webfetch result-skill result-mcp
+		result-todo-no-input result-without-content structure-without-message`,
+}
+
+// compareResult compares the result of the action with structuredResults and
+// its diff with the hunks of the line.
+func compareResult(t *testing.T, name string, a *record.Action, structured any) {
 	t.Helper()
-	facts, c := a.Extensions.Facts(), a.Canonical
-	if facts.ResultKind != want.Tool || a.NativeID() != want.ToolUseID {
-		t.Errorf("%s: a %s result of %q, want %s of %q", name, facts.ResultKind, a.NativeID(), want.Tool, want.ToolUseID)
-	}
-	if c == nil {
-		return
-	}
-	if w := c.FileWrite; w != nil {
-		got := []any{w.Path, w.LinesAdded, w.LinesDeleted}
-		if fmt.Sprint(got) != fmt.Sprint([]any{want.FilePath, want.LinesAdded, want.LinesRemoved}) {
-			t.Errorf("%s: path and line counts %v, want %+v", name, got, want)
-		}
-		if parsed, _ := structpatch.Parse(patchOf(t, w.Diff)); jsonText(t, parsed.Hunks) != jsonText(t, append([]structpatch.Hunk(nil), want.Hunks...)) {
+	got, c := a.Extensions.Facts().ResultKind, a.Canonical
+	switch {
+	case c == nil:
+	case c.FileWrite != nil:
+		w := c.FileWrite
+		got += fmt.Sprintf(" %s +%d -%d", w.Path, w.LinesAdded, w.LinesDeleted)
+		line, _ := structured.(map[string]any)
+		want, _ := structpatch.Parse(line["structuredPatch"])
+		if parsed, _ := structpatch.Parse(patchOf(t, w.Diff)); fmt.Sprint(parsed.Hunks) != fmt.Sprint(want.Hunks) {
 			t.Errorf("%s: hunks %v, want %v", name, parsed.Hunks, want.Hunks)
 		}
+	case c.FileRead != nil:
+		got += fmt.Sprintf(" %s %d", c.FileRead.Path, c.FileRead.LineStart)
+	case c.ShellCommand != nil && got == record.ResultBash && c.ShellCommand.ExitCode != nil:
+		got += fmt.Sprintf(" exit %d", *c.ShellCommand.ExitCode)
 	}
-	// The code in the text of a failed command is no part of the detail.
-	if s := c.ShellCommand; s != nil && facts.ResultKind == record.ResultBash && jsonText(t, s.ExitCode) != jsonText(t, want.ExitCode) {
-		t.Errorf("%s: exit code %v, want %v", name, jsonText(t, s.ExitCode), jsonText(t, want.ExitCode))
-	}
-	if r := c.FileRead; r != nil && (r.Path != want.FilePath || r.LineStart != want.StartLine) {
-		t.Errorf("%s: read %+v, want %+v", name, r, want)
+	if names := strings.Fields(structuredResults[got]); !slices.Contains(names, name) {
+		t.Errorf("%s: %q is not what the result says", name, got)
 	}
 }
 
 // TestToolNames has a call for each name of the design's table and for the
-// names it lists as having no kind.
+// names it lists as having no kind; the timeline takes its kind and its detail
+// from that action.
 func TestToolNames(t *testing.T) {
-	for _, tc := range []struct{ name, input, canonical string }{
-		{"Bash", `{"command":"go test ./...","cwd":"/elsewhere"}`, `{"type":"shell_command","shell_command":{"command":"go test ./..."}}`},
-		{"Write", `{"file_path":"/a/b.go","content":"package b"}`, `{"type":"file_write","file_write":{"path":"/a/b.go"}}`},
-		{"Edit", `{"file_path":"/a/b.go","old_string":"x","new_string":"y"}`, `{"type":"file_write","file_write":{"path":"/a/b.go","operation":"edit"}}`},
-		{"MultiEdit", `{"file_path":"/a/b.go","edits":[]}`, `{"type":"file_write","file_write":{"path":"/a/b.go","operation":"edit"}}`},
-		{"NotebookEdit", `{"notebook_path":"/a/b.ipynb"}`, `{"type":"file_write","file_write":{"path":"/a/b.ipynb","operation":"edit"}}`},
-		{"Read", `{"file_path":"/a/b.go","offset":5}`, `{"type":"file_read","file_read":{"path":"/a/b.go"}}`},
-		{"Grep", `{"pattern":"total","path":"/a"}`, `{"type":"file_search","file_search":{"query":"total","directory":"/a"}}`},
-		{"Glob", `{"pattern":"**/*.go","path":"/a"}`, `{"type":"file_list","file_list":{"directory":"/a","glob_pattern":"**/*.go"}}`},
-		{"Task", `{"description":"Review","prompt":"Read it"}`, `{"type":"subagent","reason":"Review","subagent":{}}`},
-		{"Agent", `{"description":"Review","prompt":"Read it"}`, `{"type":"subagent","reason":"Review","subagent":{}}`},
-		{"LS", `{"path":"/a"}`, `null`},
-		{"WebFetch", `{"url":"https://example.com"}`, `null`},
-		{"mcp__tracker__get_issue", `{"id":7}`, `null`},
-		{"", `{}`, `null`},
+	for _, tc := range []struct{ name, input, canonical, kind, detail string }{
+		{"Bash", `{"command":"go test ./...","cwd":"/elsewhere"}`, `{"type":"shell_command","shell_command":{"command":"go test ./..."}}`, enrichers.ActivityBash, "go test ./..."},
+		{"Write", `{"file_path":"/a/b.go","content":"package b"}`, `{"type":"file_write","file_write":{"path":"/a/b.go"}}`, enrichers.ActivityEdit, "b.go"},
+		{"Edit", `{"file_path":"/a/b.go","old_string":"x","new_string":"y"}`, `{"type":"file_write","file_write":{"path":"/a/b.go","operation":"edit"}}`, enrichers.ActivityEdit, "b.go"},
+		{"MultiEdit", `{"file_path":"/a/b.go","edits":[]}`, `{"type":"file_write","file_write":{"path":"/a/b.go","operation":"edit"}}`, enrichers.ActivityEdit, "b.go"},
+		{"NotebookEdit", `{"notebook_path":"/a/b.ipynb"}`, `{"type":"file_write","file_write":{"path":"/a/b.ipynb","operation":"edit"}}`, enrichers.ActivityEdit, "b.ipynb"},
+		{"Read", `{"file_path":"/a/b.go","offset":5}`, `{"type":"file_read","file_read":{"path":"/a/b.go"}}`, enrichers.ActivityRead, "b.go"},
+		{"Grep", `{"pattern":"total","path":"/a"}`, `{"type":"file_search","file_search":{"query":"total","directory":"/a"}}`, enrichers.ActivityRead, "total"},
+		{"Glob", `{"pattern":"**/*.go","path":"/a"}`, `{"type":"file_list","file_list":{"directory":"/a","glob_pattern":"**/*.go"}}`, enrichers.ActivityRead, "**/*.go"},
+		{"Task", `{"description":"Review","prompt":"Read it"}`, `{"type":"subagent","reason":"Review","subagent":{}}`, enrichers.ActivityTask, "Review"},
+		{"Agent", `{"description":"Review","prompt":"Read it"}`, `{"type":"subagent","reason":"Review","subagent":{}}`, enrichers.ActivityTask, "Review"},
+		{"LS", `{"path":"/a"}`, `null`, enrichers.ActivityTool, ""},
+		{"WebFetch", `{"url":"https://example.com"}`, `null`, enrichers.ActivityTool, "https://example.com"},
+		{"mcp__tracker__get_issue", `{"id":7}`, `null`, enrichers.ActivityTool, ""},
+		{"", `{}`, `null`, enrichers.ActivityTool, ""},
 	} {
 		line := lineOf(t, `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"`+tc.name+`","input":`+tc.input+`}]}}`)
 		a := claudecode.Decode(0, line).Events[0].Step.Actions[0]
@@ -573,6 +621,9 @@ func TestToolNames(t *testing.T) {
 		}
 		if a.Name != tc.name || jsonText(t, a.Arguments) != jsonText(t, lineOf(t, tc.input)) {
 			t.Errorf("%s: name %q and arguments %s, want them as written", tc.name, a.Name, jsonText(t, a.Arguments))
+		}
+		if got := activity(t, line); got.Kind != tc.kind || got.Detail != tc.detail {
+			t.Errorf("%s: the timeline has %s %q, want %s %q", tc.name, got.Kind, got.Detail, tc.kind, tc.detail)
 		}
 	}
 }
@@ -586,123 +637,68 @@ func lineOf(t testing.TB, text string) map[string]any {
 	return line
 }
 
-// TestActivityOfACanonicalCall shows that the kind and the detail of a call
-// need no tool name: the canonical action says them.
-func TestActivityOfACanonicalCall(t *testing.T) {
-	seen := map[string]bool{}
-	for _, l := range fixture(t) {
-		for _, e := range agentline.Decode("", l.seq, l.line).Events {
-			if e.Step == nil {
-				continue
-			}
-			for _, a := range e.Step.Actions {
-				c := a.Canonical
-				if c == nil {
-					continue
-				}
-				seen[c.Type] = true
-				var name string
-				input := map[string]any{}
-				switch c.Type {
-				case record.KindShellCommand:
-					name, input["command"] = "Bash", c.ShellCommand.Command
-				case record.KindFileWrite:
-					name, input["file_path"] = "Edit", c.FileWrite.Path
-				case record.KindFileRead:
-					name, input["file_path"] = "Read", c.FileRead.Path
-				case record.KindFileSearch:
-					name, input["pattern"], input["path"] = "Grep", c.FileSearch.Query, c.FileSearch.Directory
-				case record.KindFileList:
-					name, input["pattern"], input["path"] = "Glob", c.FileList.GlobPattern, c.FileList.Directory
-				case record.KindSubagent:
-					name, input["description"], input["prompt"] = "Task", c.Reason, a.Arguments["prompt"]
-				}
-				call := func(name string, input map[string]any) enrichers.ActivityKindResult {
-					return activity(t, map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant",
-						"content": []any{map[string]any{"type": "tool_use", "name": name, "input": input}}}})
-				}
-				want, got := call(a.Name, a.Arguments), call(name, input)
-				if got.Kind != want.Kind || got.Detail != want.Detail {
-					t.Errorf("%s: %s %q from the canonical action, want %s %q", l.name, got.Kind, got.Detail, want.Kind, want.Detail)
-				}
-			}
-		}
-	}
-	if len(seen) != 6 {
-		t.Errorf("the fixture has calls of the kinds %v only", seen)
-	}
-}
-
-// TestErrorFlagOfARecord reads the error flag from the record by the rule of
-// the design: a refused or failed result, else a text part that looks like an
+// TestErrorFlagOfEachLine: a failed hook, else an error of the model's
+// provider, else a failed or refused call, else a text part that looks like an
 // error in a message that was no plain string.
-func TestErrorFlagOfARecord(t *testing.T) {
-	flag := enriched(enrichers.ErrorFlag)
-	looksLikeAnError := func(text string) bool {
-		line := map[string]any{"message": map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}}}
-		return flag(t, stored(0, line)).(enrichers.ErrorFlagResult).IsError
+func TestErrorFlagOfEachLine(t *testing.T) {
+	want := map[string]string{}
+	for errorType, names := range map[string]string{
+		"hook_error": "attachment-hook-error",
+		"api_error": `api-error-nested api-error-flat api-error-string api-error-content-only api-error-empty-message
+			api-error-status api-error-status_code api-error-nested-statusCode api-error-nested-status_code`,
+		"tool_failure": `result-bash-exit-1 result-without-call not-refused-blocked-inside copy-user-blocks
+			result-check-exit-code-in-text result-check-without-exit-code result-two-blocks-second-failed
+			result-bash-failed-with-structure result-exit-code-without-structure unknown-type-with-message`,
+		"error_text": `synthetic-api-error assistant-error-text reply-two-texts-second-an-error reply-error-word-enoent
+			reply-error-word-eacces reply-error-word-exception summary-as-blocks`,
+	} {
+		for name := range strings.FieldsSeq(names) {
+			want[name] = errorType
+		}
 	}
-	ofRecord := func(r record.Record) string {
-		switch r.Native {
-		case "attachment:hook_error":
-			return "hook_error"
-		case "system:api_error":
-			return "api_error"
-		}
-		for _, e := range r.Events {
-			if a := e.Action; a != nil && a.Output != nil && (a.Approval != nil || a.Errored) {
-				return "tool_failure"
-			}
-		}
-		for _, e := range r.Events {
-			if e.Step == nil || e.Step.Extensions.Facts().StringContent {
-				continue
-			}
-			for _, p := range e.Step.Content {
-				if p.Text != nil && looksLikeAnError(*p.Text) {
-					return "error_text"
-				}
-			}
-		}
-		return ""
+	for name := range refusedLines {
+		want[name] = "tool_failure"
 	}
-	seen := map[string]bool{}
 	for _, l := range fixture(t) {
 		if _, ok := l.line.(map[string]any); !ok {
 			continue
 		}
-		var want string
-		if f := flag(t, stored(l.seq, l.line)).(enrichers.ErrorFlagResult); f.ErrorType != nil {
-			want = *f.ErrorType
+		got := enriched(enrichers.ErrorFlag)(t, stored(l.seq, l.line)).(enrichers.ErrorFlagResult)
+		var errorType string
+		if got.ErrorType != nil {
+			errorType = *got.ErrorType
 		}
-		seen[want] = true
-		if got := ofRecord(agentline.Decode("", l.seq, l.line)); got != want {
-			t.Errorf("%s: %q from the record, want %q", l.name, got, want)
+		if errorType != want[l.name] || got.Rejection != refusedLines[l.name] {
+			t.Errorf("%s: %q %q, want %q %q", l.name, errorType, got.Rejection, want[l.name], refusedLines[l.name])
 		}
+		delete(want, l.name)
 	}
-	if len(seen) != 5 {
-		t.Errorf("the fixture has the errors %v only", seen)
+	if len(want) > 0 {
+		t.Errorf("the fixture has no such lines: %v", want)
 	}
 }
 
-// TestRefusals keeps the adapter's list of refusals like the error-flag
-// enricher's.
 func TestRefusals(t *testing.T) {
-	texts := []string{
-		"", "fine", "Blocked: no", "  Blocked: no", "it was Blocked: no",
-		"InputValidationError: x", "Permission for this action was denied", "Refusing to write through symlink /a",
-		"The user doesn't want to proceed", "Tool use was rejected", "This operation was blocked by a hook",
-		"the user doesn't want to proceed", "Tool use was rejected, InputValidationError: x", "Blocked: Tool use was rejected",
-	}
-	for _, text := range texts {
+	for text, want := range map[string]string{
+		"": "", "fine": "", "it was Blocked: no": "", "the user doesn't want to proceed": "",
+		"Blocked: no":                                    enrichers.RejectionOther,
+		"  Blocked: no":                                  enrichers.RejectionOther,
+		"InputValidationError: x":                        enrichers.RejectionInputValidation,
+		"Permission for this action was denied":          enrichers.RejectionPermissionDenied,
+		"Refusing to write through symlink /a":           enrichers.RejectionSymlink,
+		"The user doesn't want to proceed":               enrichers.RejectionUserDeclined,
+		"Tool use was rejected":                          enrichers.RejectionUserDeclined,
+		"This operation was blocked by a hook":           enrichers.RejectionBlockedByHook,
+		"Tool use was rejected, InputValidationError: x": enrichers.RejectionInputValidation,
+		"Blocked: Tool use was rejected":                 enrichers.RejectionUserDeclined,
+	} {
 		line := map[string]any{"type": "user", "message": map[string]any{"role": "user",
 			"content": []any{map[string]any{"type": "tool_result", "tool_use_id": "toolu_1", "content": text}}}}
-		want, refused := enrichers.Rejection(text)
 		got := claudecode.Decode(0, line).Events[0].Action.Approval
-		if (got != nil) != refused || refused && got.Reason != want {
+		if (got != nil) != (want != "") || got != nil && got.Reason != want {
 			t.Errorf("%q: approval %+v, want the reason %q", text, got, want)
 		}
-		if refused && (got.Authority == record.AuthorityUser) != (want == enrichers.RejectionUserDeclined) {
+		if got != nil && (got.Authority == record.AuthorityUser) != (want == enrichers.RejectionUserDeclined) {
 			t.Errorf("%q: refused by %s", text, got.Authority)
 		}
 	}

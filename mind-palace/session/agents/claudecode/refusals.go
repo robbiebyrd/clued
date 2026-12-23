@@ -5,8 +5,8 @@ import "strings"
 const userDeclined = "user_declined"
 
 // refusals are the texts Claude Code answers a call with when it refuses to
-// run it, and why; the first that occurs wins. The error-flag enricher has
-// the same list until it reads the record; a test compares the two.
+// run it, and why; the first that occurs wins. Add a text here when Claude Code
+// gains a refusal.
 var refusals = []struct{ text, reason string }{
 	{"InputValidationError:", "input_validation"},
 	{"Permission for this action was denied", "permission_denied"},
