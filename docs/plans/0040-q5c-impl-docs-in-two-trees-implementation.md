@@ -2,11 +2,12 @@
 id: 0040-q5c
 title: 'Documentation in two trees: implementation'
 type: impl
-status: pending
+status: complete
 priority: "2"
 effort: L
 created: "2026-12-23T03:30:55.382Z"
-updated: "2026-12-23T03:33:35.840Z"
+updated: "2026-12-23T04:28:31.803Z"
+completed: "2026-12-23T04:28:31.803Z"
 tags:
   - docs
   - agents
@@ -25,43 +26,43 @@ progress:
   "1":
     status: pending
   "1.1":
-    status: pending
+    status: complete
   "1.2":
-    status: pending
+    status: complete
   "1.3":
-    status: pending
+    status: complete
   "2":
     status: pending
   "2.1":
-    status: pending
+    status: complete
   "2.2":
-    status: pending
+    status: complete
   "2.3":
-    status: pending
+    status: complete
   "3":
     status: pending
   "3.1":
-    status: pending
+    status: complete
   "3.2":
-    status: pending
+    status: complete
   "3.3":
-    status: pending
+    status: complete
   "4":
     status: pending
   "4.1":
-    status: pending
+    status: complete
   "4.2":
-    status: pending
+    status: complete
   "4.3":
-    status: pending
+    status: complete
   "4.4":
-    status: pending
+    status: complete
   "4.5":
-    status: pending
+    status: complete
   "5":
     status: pending
   "5.1":
-    status: pending
+    status: complete
 sessions:
   - 7d27cf17-fb92-477e-b060-e69bfbeb42bb
 ---

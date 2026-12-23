@@ -2,11 +2,12 @@
 id: 0039-u8z
 title: 'Documentation in two trees: README.md for people, AGENTS.md for agents'
 type: dsgn
-status: ready
+status: complete
 priority: "2"
 effort: L
 created: "2026-12-23T03:13:35.752Z"
-updated: "2026-12-23T03:26:45.507Z"
+updated: "2026-12-23T04:30:42.595Z"
+completed: "2026-12-23T04:30:42.595Z"
 tags:
   - docs
   - agents

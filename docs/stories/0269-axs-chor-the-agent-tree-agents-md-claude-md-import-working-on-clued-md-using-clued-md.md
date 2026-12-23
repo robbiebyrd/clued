@@ -3,11 +3,13 @@ id: 0269-axs
 title: 'The agent tree: AGENTS.md, CLAUDE.md import, working-on-clued.md, using-clued.md'
 purpose: An agent working on the repository reads only what that work needs; an agent using clued as a tool has one self-contained page.
 type: chor
-status: pending
+status: complete
 priority: "2"
 effort: L
 created: "2026-12-23T03:31:47.927Z"
-updated: "2026-12-23T03:31:47.927Z"
+updated: "2026-12-23T04:28:09.775Z"
+started: "2026-12-23T03:59:56.025Z"
+completed: "2026-12-23T04:22:21.546Z"
 tags:
   - docs
   - agents
@@ -20,6 +22,7 @@ links:
   repo:
     remote: https://github.com/robbiebyrd/clued
     local: ~/clued
+    pull_request: https://github.com/robbiebyrd/clued/pull/102
   plans:
     - ["0040-q5c", "included", ["2.1", "2.2", "2.3"]]
 progress:
@@ -57,9 +60,9 @@ Plan section 2.3: `TestDocsUsingCluedCoversToolsAndSkills`, then the self-contai
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: cd mind-palace && go test ./plugin/ -run 'TestDocs|TestHeadingSlugs'
-- [ ] VERIFY: test $(wc -l < AGENTS.md) -le 150 && test $(wc -l < .claude/CLAUDE.md) -le 30 && awk 'NR<=60' AGENTS.md | grep -q '^## Map'
-- [ ] VERIFY: cd mind-palace && go test ./plugin/ -run 'TestPluginValidateStrict|TestDocsAgentsFile'
-- [ ] [MANUAL] Every convention bullet of the old `.claude/CLAUDE.md` (git show main:.claude/CLAUDE.md) has a heading in `docs/agents/working-on-clued.md`, and no `mind-palace/` package is described in two tables
+- [x] VERIFY: cd mind-palace && go test ./plugin/ -run 'TestDocs|TestHeadingSlugs'
+- [x] VERIFY: test $(wc -l < AGENTS.md) -le 150 && test $(wc -l < .claude/CLAUDE.md) -le 30 && awk 'NR<=60' AGENTS.md | grep -q '^## Map'
+- [x] VERIFY: cd mind-palace && go test ./plugin/ -run 'TestPluginValidateStrict|TestDocsAgentsFile'
+- [x] [MANUAL] Every convention bullet of the old `.claude/CLAUDE.md` (git show main:.claude/CLAUDE.md) has a heading in `docs/agents/working-on-clued.md`, and no `mind-palace/` package is described in two tables
 
 ## Work Log
