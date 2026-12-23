@@ -812,7 +812,12 @@ catch-up (section 4.4), then flushes the WAL, then (a `session.end` event,
 left of the budget, at most 3 s (section 4.4.1). A `session_id` that is not a
 single safe path element drops the event with a log line. Problems are
 appended to `hook.log` as `<RFC3339> <agent>: background listener capture:
-error: <event> session=<id>: <notes>`. The event is stored through the
+error: <event> session=<id>: <notes>`. The catch-up's refusal of a
+transcript outside the projects directory is no problem for an agent other
+than Claude Code (a Codex rollout under `~/.codex/sessions`): the event is
+stored, nothing is pushed or retried and `hook.log` gets no line; for Claude
+Code it stays a `catch-up: transcript path is outside the projects
+directory: "<path>"` note. The event is stored through the
 redacting store; the projection `agent_event` is made on insert, outside it.
 
 **Listener `context-warm`** (remote mode only; it returns at once in local
