@@ -157,7 +157,7 @@
 # the tools it found
 {"timestamp":"2026-01-15T10:00:20.600Z","type":"response_item","payload":{"type":"tool_search_output","call_id":"call_17","status":"completed","execution":"client","tools":[{"type":"function","name":"list_events","description":"Lists events","parameters":{"type":"object"}}]}}
 # a question to the user: protocol/src/request_user_input.rs
-{"timestamp":"2026-01-15T10:00:21.000Z","type":"response_item","payload":{"type":"function_call","name":"request_user_input","arguments":"{\"questions\":[{\"id\":\"db\",\"header\":\"Store\",\"question\":\"Which store?\",\"options\":[{\"label\":\"MongoDB\",\"description\":\"kept\"},{\"label\":\"Memory\",\"description\":\"lost\"}]}],\"isBlocking\":true}","call_id":"call_18"}}
+{"timestamp":"2026-01-15T10:00:21.000Z","type":"response_item","payload":{"type":"function_call","name":"request_user_input","namespace":"message_user","arguments":"{\"questions\":[{\"id\":\"db\",\"header\":\"Store\",\"question\":\"Which store?\",\"options\":[{\"label\":\"MongoDB\",\"description\":\"kept\"},{\"label\":\"Memory\",\"description\":\"lost\"}]}],\"isBlocking\":true}","call_id":"call_18"}}
 # a subagent is closed: core/src/tools/handlers/multi_agents/close_agent.rs
 {"timestamp":"2026-01-15T10:00:21.100Z","type":"response_item","payload":{"type":"function_call","name":"close_agent","arguments":"{\"target\":\"t-child\"}","call_id":"call_19"}}
 # the item of the close: protocol/src/items.rs CollabAgentToolCallItem
@@ -181,7 +181,7 @@
 # a picture a script looked at
 {"timestamp":"2026-01-15T10:00:22.400Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"ImageView","id":"exec-00000000-0000-4000-8000-00000000000c","path":"file:///work/shot.png"}}}
 # a web search a script made: ext/items/src/web_search.rs
-{"timestamp":"2026-01-15T10:00:22.500Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"Extension","kind":"web.search","id":"exec-00000000-0000-4000-8000-00000000000d","query":"atif schema","action":{"type":"search","query":"atif schema","queries":null},"results":[{"title":"ATIF","url":"https://atif.example"}]},"started_at_ms":1768471222000,"completed_at_ms":1768471222500}}
+{"timestamp":"2026-01-15T10:00:22.500Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"Extension","kind":"web.search","id":"exec-00000000-0000-4000-8000-00000000000d","query":"atif schema","action":{"type":"search","query":"atif schema","queries":null},"results":[{"type":"text_result","domain":"atif.example","ref_id":"turn0search0","snippet":"A format for transcripts","title":"ATIF","url":"https://atif.example"}]},"started_at_ms":1768471222000,"completed_at_ms":1768471222500}}
 # a picture a script made: ext/items/src/image_generation.rs
 {"timestamp":"2026-01-15T10:00:22.600Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"Extension","kind":"image_gen.generation","id":"exec-00000000-0000-4000-8000-00000000000e","status":"completed","revisedPrompt":"a blue door","result":"iVBORw0KGgo=","transparentBackground":false,"failure":null,"savedPath":"/work/shop/door.png","generationId":null},"started_at_ms":1768471222000,"completed_at_ms":1768471222500}}
 # a picture a script made, kept as a file
@@ -193,7 +193,7 @@
 # the model's own web search with the extension: none
 {"timestamp":"2026-01-15T10:00:22.640Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"Extension","kind":"web.search","id":"call_33","query":"atif","action":{"type":"search","query":"atif","queries":null},"results":null},"started_at_ms":1768471222000,"completed_at_ms":1768471222500}}
 # legacy mode, a page a script opened: protocol/src/protocol.rs WebSearchEndEvent
-{"timestamp":"2026-01-15T10:00:22.650Z","type":"event_msg","payload":{"type":"web_search_end","call_id":"exec-00000000-0000-4000-8000-000000000012","query":"https://atif.example","action":{"type":"open_page","url":"https://atif.example"}}}
+{"timestamp":"2026-01-15T10:00:22.650Z","type":"event_msg","payload":{"type":"web_search_end","call_id":"exec-00000000-0000-4000-8000-000000000012","query":"https://atif.example","action":{"type":"open_page","url":"https://atif.example"},"results":[{"type":"text_result","domain":"atif.example","ref_id":"turn0view0","snippet":"A format for transcripts","title":"ATIF","url":"https://atif.example"}]}}
 # legacy mode, a picture a script made: protocol/src/protocol.rs ImageGenerationEndEvent
 {"timestamp":"2026-01-15T10:00:22.660Z","type":"event_msg","payload":{"type":"image_generation_end","call_id":"exec-00000000-0000-4000-8000-000000000013","status":"completed","revised_prompt":"a white door","result":"iVBORw0KGgo="}}
 # legacy mode, the copy of a web search: none
@@ -211,6 +211,6 @@
 # a plan, the copy: none
 {"timestamp":"2026-01-15T10:00:24.100Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"Plan","id":"plan_1","text":"1. Write it"}}}
 # a record of the harness: none
-{"timestamp":"2026-01-15T10:00:24.200Z","type":"retained_context","payload":{"type":"any"}}
+{"timestamp":"2026-01-15T10:00:24.200Z","type":"retained_context","payload":{"type":"verified_answer","call_id":"call_18","questions":[{"question":"Which store?\nMongoDB: kept","answer":"MongoDB"}],"acceptance_order":1}}
 # a record of a new type
 {"timestamp":"2026-01-15T10:00:25.000Z","type":"brand_new","payload":{"text":"secret"}}
