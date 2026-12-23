@@ -58,7 +58,7 @@ func lineWrites(s session.Store) []struct {
 } {
 	asSubagent := func(l session.TranscriptLine, id string) session.SubagentLine {
 		return session.SubagentLine{SessionID: l.SessionID, SubagentID: id, Seq: l.Seq, Line: l.Line, AccountID: l.AccountID,
-			Agent: l.Agent, Cwd: l.Cwd, AgentLine: l.AgentLine}
+			Agent: l.Agent, Cwd: l.Cwd, AgentLine: l.AgentLine, Original: l.Original, OriginalBytes: l.OriginalBytes}
 	}
 	return []struct {
 		name, collection string
@@ -76,11 +76,14 @@ func lineWrites(s session.Store) []struct {
 	}
 }
 
+// codexText is the text of codexLine as Codex could have written it.
+const codexText = `{ "type":"response_item" }`
+
 // codexLine is a line of another agent with everything that is sent or
 // computed for it.
 func codexLine(sid string, seq int) session.TranscriptLine {
 	return session.TranscriptLine{SessionID: sid, Seq: seq, AccountID: "acc", Line: map[string]any{"type": "response_item"},
-		Agent: session.AgentCodex, Cwd: "/work/sent", AgentLine: lineRecord()}
+		Agent: session.AgentCodex, Cwd: "/work/sent", AgentLine: lineRecord(), Original: codexText, OriginalBytes: 40}
 }
 
 // rawLine is the one line of the session in the collection as it is stored.
