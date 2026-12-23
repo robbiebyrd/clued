@@ -1,0 +1,107 @@
+{} with activity-kind
+    trailing-record-without-cwd, call-check-without-cwd "2026-01-15T11:31:20.000Z", history-blank,
+    history-feedback, history-correction, history-approval, history-instruction, history-question, history-slash,
+    attachment-without-type "2026-01-15T10:07:50.000Z", attachment-queued-command "2026-01-15T10:07:45.000Z",
+    attachment-file "2026-01-15T10:07:40.000Z", attachment-hook-error "2026-01-15T10:07:35.000Z",
+    attachment-hook-success "2026-01-15T10:07:30.000Z", bare-json-string, raw-not-json, unknown-type,
+    permission-mode-default, permission-mode-snake-key, worktree-state "2026-01-15T10:07:25.000Z", pr-link,
+    pr-link-url, pr-link-link, pr-link-prLink, pr-link-pr_link, pr-link-href, ai-title-after-custom,
+    custom-title, custom-title-short-key, top-level-list-content, top-level-text, summary-and-content, summary,
+    queue-dequeue "2026-01-15T10:07:20.000Z", queue-enqueue "2026-01-15T10:07:15.000Z", last-prompt,
+    snapshot-empty, snapshot-with-files, ai-title, slug, mode-accept-edits, permission-mode-plan
+{"cwd":"/home/dev/shop/web"} with activity-kind
+    copy-assistant-other-model "2026-01-16T09:00:40.000Z", synthetic-with-usage "2026-01-16T09:00:35.000Z",
+    reply-zero-usage "2026-01-16T09:00:30.000Z", synthetic-no-response "2026-01-16T09:00:25.000Z",
+    sidechain-prompt "2026-01-16T09:00:20.000Z", sidechain-reply "2026-01-16T09:00:15.000Z",
+    reply-newest-request "2026-01-16T09:00:10.000Z"
+{} with activity-kind, system-record
+    notice-with-latest-time "2026-01-16T09:01:00.000Z", notice-with-earliest-time "2026-01-15T09:59:00.000Z",
+    system-content-like-an-error "2026-01-15T11:32:00.000Z",
+    api-error-nested-status_code "2026-01-15T10:10:25.000Z",
+    api-error-nested-statusCode "2026-01-15T10:10:20.000Z", api-error-status_code "2026-01-15T10:10:15.000Z",
+    api-error-status "2026-01-15T10:10:10.000Z", compact-boundary-snake-keys "2026-01-15T10:10:05.000Z",
+    turn-duration-as-duration "2026-01-15T10:10:00.000Z",
+    turn-duration-as-duration_ms "2026-01-15T10:09:55.000Z", system-without-subtype "2026-01-15T10:07:05.000Z",
+    away-summary "2026-01-15T10:07:00.000Z", stop-hook-summary-errors "2026-01-15T10:06:55.000Z",
+    stop-hook-summary-clean "2026-01-15T10:06:50.000Z", turn-duration "2026-01-15T10:06:45.000Z",
+    api-error-content-only "2026-01-15T10:06:40.000Z", api-error-string "2026-01-15T10:06:35.000Z",
+    api-error-flat "2026-01-15T10:06:30.000Z", api-error-nested "2026-01-15T10:06:25.000Z",
+    compact-boundary-flat "2026-01-15T10:06:20.000Z", compact-boundary "2026-01-15T10:06:15.000Z"
+{"cwd":"/home/dev/shop"} with activity-kind
+    prompt-next-day "2026-01-16T09:00:05.000Z", reply-other-day-in-utc "2026-01-16T00:30:00.000+01:00",
+    call-read-again-3 "2026-01-15T11:41:00.000Z", call-read-again-2 "2026-01-15T11:40:55.000Z",
+    result-read-again-1 "2026-01-15T11:40:50.000Z", call-read-again-1 "2026-01-15T11:40:45.000Z",
+    call-edit-after-check "2026-01-15T11:40:35.000Z", call-bash-passes "2026-01-15T11:40:25.000Z",
+    result-without-id "2026-01-15T11:32:15.000Z", call-without-id-or-name "2026-01-15T11:32:10.000Z",
+    call-commit-message-flag "2026-01-15T11:32:05.000Z", reply-error-word-exception "2026-01-15T11:31:55.000Z",
+    reply-error-word-eacces "2026-01-15T11:31:50.000Z", reply-error-word-enoent "2026-01-15T11:31:45.000Z",
+    reply-two-texts-second-an-error "2026-01-15T11:31:40.000Z", call-two-reads "2026-01-15T11:31:30.000Z",
+    call-check-without-exit-code "2026-01-15T11:31:10.000Z",
+    call-check-exit-code-in-text "2026-01-15T11:31:00.000Z",
+    prompt-with-offset-time "2026-01-15T12:30:00.500+01:00", role-unlike-type "2026-01-15T10:10:30.000Z",
+    call-grep-path-only "2026-01-15T10:09:25.000Z", call-other-with-prompt "2026-01-15T10:09:20.000Z",
+    call-other-with-pattern "2026-01-15T10:09:15.000Z", call-other-with-file_path "2026-01-15T10:09:10.000Z",
+    call-other-with-command "2026-01-15T10:09:05.000Z", call-other-with-description "2026-01-15T10:09:00.000Z",
+    call-other-with-query "2026-01-15T10:08:55.000Z", assistant-odd-usage "2026-01-15T10:08:50.000Z",
+    assistant-bad-time "yesterday", assistant-without-id-or-time,
+    user-without-message "2026-01-15T10:08:45.000Z", assistant-without-role "2026-01-15T10:08:40.000Z",
+    assistant-error-text "2026-01-15T10:08:35.000Z", assistant-unknown-block "2026-01-15T10:08:30.000Z",
+    assistant-empty-content "2026-01-15T10:08:25.000Z", assistant-long-prompt "2026-01-15T10:08:20.000Z",
+    assistant-string-content "2026-01-15T10:08:15.000Z", copy-system "2026-01-15T10:08:10.000Z",
+    copy-assistant "2026-01-15T10:08:05.000Z", copy-user-blocks "2026-01-15T10:08:00.000Z",
+    copy-user "2026-01-15T10:07:55.000Z", synthetic-api-error "2026-01-15T10:07:10.000Z",
+    compact-summary "2026-01-15T10:06:10.000Z", meta-blocks "2026-01-15T10:06:05.000Z",
+    meta-string "2026-01-15T10:06:00.000Z", not-refused-blocked-inside "2026-01-15T10:05:55.000Z",
+    refused-blocked "2026-01-15T10:05:50.000Z", refused-symlink "2026-01-15T10:05:45.000Z",
+    refused-rejected "2026-01-15T10:05:40.000Z", refused-declined "2026-01-15T10:05:35.000Z",
+    refused-validation "2026-01-15T10:05:30.000Z", refused-hook-list "2026-01-15T10:05:25.000Z",
+    call-refused-edit "2026-01-15T10:05:20.000Z", call-refused-check "2026-01-15T10:05:10.000Z",
+    result-and-text "2026-01-15T10:05:05.000Z", result-without-call "2026-01-15T10:05:00.000Z",
+    call-todo-no-input "2026-01-15T10:04:50.000Z", call-mcp "2026-01-15T10:04:40.000Z",
+    call-skill-forked "2026-01-15T10:04:30.000Z", call-skill "2026-01-15T10:04:20.000Z",
+    call-webfetch "2026-01-15T10:04:10.000Z", call-task-result-string "2026-01-15T10:04:00.000Z",
+    call-agent-async "2026-01-15T10:03:50.000Z", call-task "2026-01-15T10:03:40.000Z",
+    call-commit "2026-01-15T10:03:30.000Z", call-bash-secrets "2026-01-15T10:03:20.000Z",
+    call-bash-long-output "2026-01-15T10:03:10.000Z", call-bash-exit-code-field "2026-01-15T10:03:00.000Z",
+    call-bash-interrupted "2026-01-15T10:02:50.000Z", call-bash-masked "2026-01-15T10:02:40.000Z",
+    call-notebook-edit "2026-01-15T10:02:30.000Z", call-multiedit "2026-01-15T10:02:20.000Z",
+    call-write-update "2026-01-15T10:02:10.000Z", call-write "2026-01-15T10:02:00.000Z",
+    call-edit "2026-01-15T10:01:50.000Z", result-ls "2026-01-15T10:01:45.000Z",
+    call-ls "2026-01-15T10:01:40.000Z", call-glob "2026-01-15T10:01:30.000Z",
+    call-grep "2026-01-15T10:01:20.000Z", call-read-image "2026-01-15T10:01:10.000Z",
+    call-read "2026-01-15T10:01:00.000Z", call-bash-exit-1 "2026-01-15T10:00:50.000Z",
+    reply-code-fences "2026-01-15T10:00:45.000Z", result-two-blocks "2026-01-15T10:00:40.000Z",
+    reply-several-blocks "2026-01-15T10:00:35.000Z", prompt-blocks "2026-01-15T10:00:30.000Z",
+    thinking-redacted "2026-01-15T10:00:25.000Z", thinking-empty "2026-01-15T10:00:20.000Z",
+    thinking "2026-01-15T10:00:15.000Z", reply-text "2026-01-15T10:00:10.000Z",
+    prompt-string "2026-01-15T10:00:05.000Z"
+{"cwd":"/home/dev/shop"} with activity-kind, tool-result-detail
+    result-edit-after-check "2026-01-15T11:40:40.000Z", result-bash-passes "2026-01-15T11:40:30.000Z",
+    result-over-16-kb "2026-01-15T11:32:20.000Z", result-two-blocks-second-failed "2026-01-15T11:31:35.000Z",
+    result-check-without-exit-code "2026-01-15T11:31:15.000Z",
+    result-check-exit-code-in-text "2026-01-15T11:31:05.000Z", result-read-only-count "2026-01-15T10:09:50.000Z",
+    result-read-only-start "2026-01-15T10:09:45.000Z", result-only-interrupted "2026-01-15T10:09:40.000Z",
+    result-only-stderr "2026-01-15T10:09:35.000Z", result-only-stdout "2026-01-15T10:09:30.000Z",
+    refused-permission "2026-01-15T10:05:15.000Z", result-todo-no-input "2026-01-15T10:04:55.000Z",
+    result-mcp "2026-01-15T10:04:45.000Z", result-skill-forked "2026-01-15T10:04:35.000Z",
+    result-skill "2026-01-15T10:04:25.000Z", result-webfetch "2026-01-15T10:04:15.000Z",
+    result-task-result-string "2026-01-15T10:04:05.000Z", result-agent-async "2026-01-15T10:03:55.000Z",
+    result-task "2026-01-15T10:03:45.000Z", result-commit "2026-01-15T10:03:35.000Z",
+    result-bash-secrets "2026-01-15T10:03:25.000Z", result-bash-long-output "2026-01-15T10:03:15.000Z",
+    result-bash-exit-code-field "2026-01-15T10:03:05.000Z", result-bash-interrupted "2026-01-15T10:02:55.000Z",
+    result-bash-masked "2026-01-15T10:02:45.000Z", result-notebook-edit "2026-01-15T10:02:35.000Z",
+    result-multiedit "2026-01-15T10:02:25.000Z", result-write-update "2026-01-15T10:02:15.000Z",
+    result-write "2026-01-15T10:02:05.000Z", result-edit "2026-01-15T10:01:55.000Z",
+    result-glob "2026-01-15T10:01:35.000Z", result-grep "2026-01-15T10:01:25.000Z",
+    result-read-image "2026-01-15T10:01:15.000Z", result-read "2026-01-15T10:01:05.000Z",
+    result-bash-exit-1 "2026-01-15T10:00:55.000Z"
+{"cwd":"/home/dev/other"} with activity-kind, tool-result-detail
+    result-bash-in-other-folder "2026-01-15T11:40:20.000Z"
+{"cwd":"/home/dev/other"} with activity-kind
+    call-bash-in-other-folder "2026-01-15T11:40:15.000Z"
+{"cwd":"/home/dev/shop/checkout"} with activity-kind, tool-result-detail
+    result-bash-in-subfolder "2026-01-15T11:40:10.000Z"
+{"cwd":"/home/dev/shop/checkout"} with activity-kind
+    call-bash-in-subfolder "2026-01-15T11:40:05.000Z"
+{} with activity-kind, tool-result-detail
+    result-check-without-cwd "2026-01-15T11:31:25.000Z"

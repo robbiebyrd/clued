@@ -1,0 +1,207 @@
+trailing-record-without-cwd {"count":1,"detail":"","kind":"other","label":"last-prompt"}
+copy-assistant-other-model {"count":1,"detail":"","kind":"other","label":"api-request-blob","timestamp":"2026-01-16T09:00:40.000Z"}
+synthetic-with-usage {"count":1,"detail":"A notice with counters.","kind":"response","label":"response","timestamp":"2026-01-16T09:00:35.000Z"}
+reply-zero-usage {"count":1,"detail":"A reply with empty counters.","kind":"response","label":"response","timestamp":"2026-01-16T09:00:30.000Z"}
+synthetic-no-response {"count":1,"detail":"No response requested.","kind":"response","label":"response","timestamp":"2026-01-16T09:00:25.000Z"}
+sidechain-prompt {"count":1,"detail":"A subagent's prompt kept in the main file.","kind":"user","label":"user","timestamp":"2026-01-16T09:00:20.000Z"}
+sidechain-reply {"count":1,"detail":"A subagent's line kept in the main file.","kind":"response","label":"response","timestamp":"2026-01-16T09:00:15.000Z"}
+reply-newest-request {"count":1,"detail":"Yes, the coupon is applied before tax.","kind":"response","label":"response","timestamp":"2026-01-16T09:00:10.000Z"}
+notice-with-latest-time {"count":1,"detail":"","kind":"other","label":"system:informational","timestamp":"2026-01-16T09:01:00.000Z"}
+prompt-next-day {"count":1,"detail":"Good morning. Is the coupon done?","kind":"user","label":"user","timestamp":"2026-01-16T09:00:05.000Z"}
+reply-other-day-in-utc {"count":1,"detail":"Past midnight here, the day before in UTC.","kind":"response","label":"response","timestamp":"2026-01-16T00:30:00.000+01:00"}
+call-read-again-3 {"count":2,"detail":"README.md","kind":"read","label":"Read","timestamp":"2026-01-15T11:41:00.000Z","tool_name":"Read","tool_use_id":"toolu_again_3"}
+result-read-again-1 {"count":1,"detail":"# Shop","kind":"result","label":"result","timestamp":"2026-01-15T11:40:50.000Z","tool_use_id":"toolu_again_1"}
+call-read-again-1 {"count":1,"detail":"README.md","kind":"read","label":"Read","timestamp":"2026-01-15T11:40:45.000Z","tool_name":"Read","tool_use_id":"toolu_again_1"}
+result-edit-after-check {"count":1,"detail":"total.go L1 +1 -1","kind":"result","label":"result","result":{"file_path":"/home/dev/shop/checkout/total.go","lines_added":1,"lines_removed":1,"span":"L1","summary":"total.go L1 +1 -1","tool":"edit","tool_use_id":"toolu_edit_late"},"timestamp":"2026-01-15T11:40:40.000Z","tool_use_id":"toolu_edit_late"}
+call-edit-after-check {"count":1,"detail":"total.go","kind":"edit","label":"Edit","timestamp":"2026-01-15T11:40:35.000Z","tool_name":"Edit","tool_use_id":"toolu_edit_late"}
+result-bash-passes {"count":1,"detail":"1 lines","kind":"result","label":"result","result":{"summary":"1 lines","tool":"bash","tool_use_id":"toolu_bash_pass"},"timestamp":"2026-01-15T11:40:30.000Z","tool_use_id":"toolu_bash_pass"}
+call-bash-passes {"count":1,"detail":"go test ./checkout/...","kind":"bash","label":"Bash","timestamp":"2026-01-15T11:40:25.000Z","tool_name":"Bash","tool_use_id":"toolu_bash_pass"}
+result-bash-in-other-folder {"count":1,"detail":"1 lines","kind":"result","label":"result","result":{"summary":"1 lines","tool":"bash","tool_use_id":"toolu_bash_other"},"timestamp":"2026-01-15T11:40:20.000Z","tool_use_id":"toolu_bash_other"}
+call-bash-in-other-folder {"count":1,"detail":"go test ./other/...","kind":"bash","label":"Bash","timestamp":"2026-01-15T11:40:15.000Z","tool_name":"Bash","tool_use_id":"toolu_bash_other"}
+result-bash-in-subfolder {"count":1,"detail":"1 lines","kind":"result","label":"result","result":{"summary":"1 lines","tool":"bash","tool_use_id":"toolu_bash_sub"},"timestamp":"2026-01-15T11:40:10.000Z","tool_use_id":"toolu_bash_sub"}
+call-bash-in-subfolder {"count":1,"detail":"go test ./...","kind":"bash","label":"Bash","timestamp":"2026-01-15T11:40:05.000Z","tool_name":"Bash","tool_use_id":"toolu_bash_sub"}
+notice-with-earliest-time {"count":1,"detail":"","kind":"other","label":"system:informational","timestamp":"2026-01-15T09:59:00.000Z"}
+result-over-16-kb {"count":1,"detail":"long.txt L1-9 +9 -0","kind":"result","label":"result","result":{"file_path":"/home/dev/shop/long.txt","lines_added":9,"span":"L1-9","summary":"long.txt L1-9 +9 -0","tool":"edit","tool_use_id":"toolu_long"},"timestamp":"2026-01-15T11:32:20.000Z","tool_use_id":"toolu_long"}
+result-without-id {"count":1,"detail":"a damaged result","kind":"result","label":"result","timestamp":"2026-01-15T11:32:15.000Z"}
+call-without-id-or-name {"count":1,"detail":"a damaged call","kind":"tool","label":"tool","timestamp":"2026-01-15T11:32:10.000Z"}
+call-commit-message-flag {"count":1,"detail":"fix: round the tax","kind":"commit","label":"Bash","timestamp":"2026-01-15T11:32:05.000Z","tool_name":"Bash","tool_use_id":"toolu_commit_flag"}
+system-content-like-an-error {"count":1,"detail":"","kind":"other","label":"system:informational","timestamp":"2026-01-15T11:32:00.000Z"}
+reply-error-word-exception {"count":1,"detail":"It stopped with an exception.","kind":"response","label":"response","timestamp":"2026-01-15T11:31:55.000Z"}
+reply-error-word-eacces {"count":1,"detail":"It stopped with EACCES.","kind":"response","label":"response","timestamp":"2026-01-15T11:31:50.000Z"}
+reply-error-word-enoent {"count":1,"detail":"It stopped with ENOENT.","kind":"response","label":"response","timestamp":"2026-01-15T11:31:45.000Z"}
+reply-two-texts-second-an-error {"blocks":["response"],"count":1,"detail":"The tax is rounded up now.","kind":"response","label":"response","timestamp":"2026-01-15T11:31:40.000Z"}
+result-two-blocks-second-failed {"blocks":["result"],"count":1,"detail":"tax.go L1","kind":"result","label":"result","result":{"file_path":"/home/dev/shop/checkout/tax.go","num_lines":1,"span":"L1","start_line":1,"summary":"tax.go L1","tool":"read","tool_use_id":"toolu_pair_a","total_lines":1},"timestamp":"2026-01-15T11:31:35.000Z","tool_use_id":"toolu_pair_a"}
+call-two-reads {"blocks":["read"],"count":1,"detail":"tax.go","kind":"read","label":"Read","timestamp":"2026-01-15T11:31:30.000Z","tool_name":"Read","tool_use_id":"toolu_pair_a"}
+result-check-without-cwd {"count":1,"detail":"1 lines","kind":"result","label":"result","result":{"summary":"1 lines","tool":"bash","tool_use_id":"toolu_check_no_cwd"},"timestamp":"2026-01-15T11:31:25.000Z","tool_use_id":"toolu_check_no_cwd"}
+call-check-without-cwd {"count":1,"detail":"make lint","kind":"bash","label":"Bash","timestamp":"2026-01-15T11:31:20.000Z","tool_name":"Bash","tool_use_id":"toolu_check_no_cwd"}
+result-check-without-exit-code {"count":1,"detail":"Error: Command timed out after 2m 0.0s","is_error":true,"kind":"result","label":"result","result":{"summary":"Error: Command timed out after 2m 0.0s","tool":"text","tool_use_id":"toolu_check_timeout"},"timestamp":"2026-01-15T11:31:15.000Z","tool_use_id":"toolu_check_timeout"}
+call-check-without-exit-code {"count":1,"detail":"npm test","kind":"bash","label":"Bash","timestamp":"2026-01-15T11:31:10.000Z","tool_name":"Bash","tool_use_id":"toolu_check_timeout"}
+result-check-exit-code-in-text {"count":1,"detail":"Error: Exit code 1","is_error":true,"kind":"result","label":"result","result":{"summary":"Error: Exit code 1","tool":"text","tool_use_id":"toolu_check_text"},"timestamp":"2026-01-15T11:31:05.000Z","tool_use_id":"toolu_check_text"}
+call-check-exit-code-in-text {"count":1,"detail":"go test ./tax/...","kind":"bash","label":"Bash","timestamp":"2026-01-15T11:31:00.000Z","tool_name":"Bash","tool_use_id":"toolu_check_text"}
+prompt-with-offset-time {"count":1,"detail":"Thanks! Run the checks again, please.","kind":"user","label":"user","timestamp":"2026-01-15T12:30:00.500+01:00"}
+role-unlike-type {"count":1,"detail":"The type says assistant, the role user.","kind":"user","label":"user","timestamp":"2026-01-15T10:10:30.000Z"}
+api-error-nested-status_code {"count":1,"detail":"504","kind":"api_error","label":"api_error","timestamp":"2026-01-15T10:10:25.000Z"}
+api-error-nested-statusCode {"count":1,"detail":"503","kind":"api_error","label":"api_error","timestamp":"2026-01-15T10:10:20.000Z"}
+api-error-status_code {"count":1,"detail":"502","kind":"api_error","label":"api_error","timestamp":"2026-01-15T10:10:15.000Z"}
+api-error-status {"count":1,"detail":"501","kind":"api_error","label":"api_error","timestamp":"2026-01-15T10:10:10.000Z"}
+compact-boundary-snake-keys {"count":1,"detail":"auto 800 tokens","kind":"compaction","label":"compaction","timestamp":"2026-01-15T10:10:05.000Z"}
+turn-duration-as-duration {"count":1,"detail":"1s","kind":"turn","label":"turn","timestamp":"2026-01-15T10:10:00.000Z"}
+turn-duration-as-duration_ms {"count":1,"detail":"1s","kind":"turn","label":"turn","timestamp":"2026-01-15T10:09:55.000Z"}
+result-read-only-count {"count":1,"detail":"b.txt L0-5","kind":"result","label":"result","result":{"file_path":"/home/dev/shop/b.txt","num_lines":6,"span":"L0-5","summary":"b.txt L0-5","tool":"read","tool_use_id":"toolu_only_count"},"timestamp":"2026-01-15T10:09:50.000Z","tool_use_id":"toolu_only_count"}
+result-read-only-start {"count":1,"detail":"a.txt","kind":"result","label":"result","result":{"file_path":"/home/dev/shop/a.txt","start_line":5,"summary":"a.txt","tool":"read","tool_use_id":"toolu_only_start"},"timestamp":"2026-01-15T10:09:45.000Z","tool_use_id":"toolu_only_start"}
+result-only-interrupted {"count":1,"detail":"0 lines, [interrupted]","kind":"result","label":"result","result":{"interrupted":true,"summary":"0 lines, [interrupted]","tool":"bash","tool_use_id":"toolu_only_interrupted"},"timestamp":"2026-01-15T10:09:40.000Z","tool_use_id":"toolu_only_interrupted"}
+result-only-stderr {"count":1,"detail":"exit 4, 0 lines, stderr","kind":"result","label":"result","result":{"exit_code":4,"summary":"exit 4, 0 lines, stderr","tool":"bash","tool_use_id":"toolu_only_stderr"},"timestamp":"2026-01-15T10:09:35.000Z","tool_use_id":"toolu_only_stderr"}
+result-only-stdout {"count":1,"detail":"exit 3, 1 lines","kind":"result","label":"result","result":{"exit_code":3,"summary":"exit 3, 1 lines","tool":"bash","tool_use_id":"toolu_only_stdout"},"timestamp":"2026-01-15T10:09:30.000Z","tool_use_id":"toolu_only_stdout"}
+call-grep-path-only {"count":1,"detail":"/home/dev/shop/docs","kind":"read","label":"Grep","timestamp":"2026-01-15T10:09:25.000Z","tool_name":"Grep","tool_use_id":"toolu_grep_path"}
+call-other-with-prompt {"count":1,"detail":"the prompt","kind":"tool","label":"Other","timestamp":"2026-01-15T10:09:20.000Z","tool_name":"Other","tool_use_id":"toolu_other_prompt"}
+call-other-with-pattern {"count":1,"detail":"the pattern","kind":"tool","label":"Other","timestamp":"2026-01-15T10:09:15.000Z","tool_name":"Other","tool_use_id":"toolu_other_pattern"}
+call-other-with-file_path {"count":1,"detail":"the file_path","kind":"tool","label":"Other","timestamp":"2026-01-15T10:09:10.000Z","tool_name":"Other","tool_use_id":"toolu_other_file_path"}
+call-other-with-command {"count":1,"detail":"the command","kind":"tool","label":"Other","timestamp":"2026-01-15T10:09:05.000Z","tool_name":"Other","tool_use_id":"toolu_other_command"}
+call-other-with-description {"count":1,"detail":"the description","kind":"tool","label":"Other","timestamp":"2026-01-15T10:09:00.000Z","tool_name":"Other","tool_use_id":"toolu_other_description"}
+call-other-with-query {"count":1,"detail":"the query","kind":"tool","label":"Other","timestamp":"2026-01-15T10:08:55.000Z","tool_name":"Other","tool_use_id":"toolu_other_query"}
+assistant-odd-usage {"count":1,"detail":"Counters of the wrong type.","kind":"response","label":"response","timestamp":"2026-01-15T10:08:50.000Z"}
+assistant-bad-time {"count":1,"detail":"The timestamp does not parse, says the coupon.","kind":"response","label":"response","timestamp":"yesterday"}
+assistant-without-id-or-time {"count":1,"detail":"No message id and no timestamp.","kind":"response","label":"response"}
+user-without-message {"count":1,"detail":"","kind":"other","label":"user","timestamp":"2026-01-15T10:08:45.000Z"}
+assistant-without-role {"count":1,"detail":"","kind":"other","label":"assistant","timestamp":"2026-01-15T10:08:40.000Z"}
+assistant-error-text {"count":1,"detail":"The command ended with exit code 2, see the stack trace.","kind":"response","label":"response","timestamp":"2026-01-15T10:08:35.000Z"}
+assistant-unknown-block {"blocks":["other"],"count":1,"detail":"","kind":"other","label":"server_tool_use","timestamp":"2026-01-15T10:08:30.000Z"}
+assistant-empty-content {"count":1,"detail":"","kind":"other","label":"assistant","timestamp":"2026-01-15T10:08:25.000Z"}
+assistant-long-prompt {"count":1,"detail":"The coupon is long.","kind":"response","label":"response","timestamp":"2026-01-15T10:08:20.000Z"}
+assistant-string-content {"count":1,"detail":"A reply stored as a plain string.","kind":"response","label":"response","timestamp":"2026-01-15T10:08:15.000Z"}
+copy-system {"count":1,"detail":"","kind":"other","label":"api-request-blob","timestamp":"2026-01-15T10:08:10.000Z"}
+copy-assistant {"count":1,"detail":"","kind":"other","label":"api-request-blob","timestamp":"2026-01-15T10:08:05.000Z"}
+copy-user-blocks {"count":1,"detail":"","kind":"other","label":"api-request-blob","timestamp":"2026-01-15T10:08:00.000Z"}
+copy-user {"count":1,"detail":"","kind":"other","label":"api-request-blob","timestamp":"2026-01-15T10:07:55.000Z"}
+history-blank {"count":1,"detail":"","kind":"other","label":"other"}
+history-feedback {"count":1,"detail":"","kind":"other","label":"other"}
+history-correction {"count":1,"detail":"","kind":"other","label":"other"}
+history-approval {"count":1,"detail":"","kind":"other","label":"other"}
+history-instruction {"count":1,"detail":"","kind":"other","label":"other"}
+history-question {"count":1,"detail":"","kind":"other","label":"other"}
+history-slash {"count":1,"detail":"","kind":"other","label":"other"}
+attachment-without-type {"count":1,"detail":"","kind":"other","label":"attachment","timestamp":"2026-01-15T10:07:50.000Z"}
+attachment-queued-command {"count":1,"detail":"","kind":"other","label":"attachment:queued_command","timestamp":"2026-01-15T10:07:45.000Z"}
+attachment-file {"count":1,"detail":"","kind":"other","label":"attachment:file","timestamp":"2026-01-15T10:07:40.000Z"}
+attachment-hook-error {"count":1,"detail":"","kind":"other","label":"attachment:hook_error","timestamp":"2026-01-15T10:07:35.000Z"}
+attachment-hook-success {"count":1,"detail":"","kind":"other","label":"attachment:hook_success","timestamp":"2026-01-15T10:07:30.000Z"}
+bare-json-string {"count":1,"detail":"","kind":"other","label":"other"}
+raw-not-json {"count":1,"detail":"","kind":"other","label":"other"}
+unknown-type {"count":1,"detail":"","kind":"other","label":"frobnicate"}
+permission-mode-default {"count":1,"detail":"","kind":"other","label":"permission-mode"}
+permission-mode-snake-key {"count":1,"detail":"","kind":"other","label":"permission-mode"}
+worktree-state {"count":1,"detail":"","kind":"other","label":"worktree-state","timestamp":"2026-01-15T10:07:25.000Z"}
+pr-link {"count":1,"detail":"","kind":"other","label":"pr-link"}
+pr-link-url {"count":1,"detail":"","kind":"other","label":"pr-link"}
+pr-link-link {"count":1,"detail":"","kind":"other","label":"pr-link"}
+pr-link-prLink {"count":1,"detail":"","kind":"other","label":"pr-link"}
+pr-link-pr_link {"count":1,"detail":"","kind":"other","label":"pr-link"}
+pr-link-href {"count":1,"detail":"","kind":"other","label":"pr-link"}
+ai-title-after-custom {"count":1,"detail":"","kind":"other","label":"ai-title"}
+custom-title {"count":1,"detail":"","kind":"other","label":"custom-title"}
+custom-title-short-key {"count":1,"detail":"","kind":"other","label":"custom-title"}
+top-level-list-content {"count":1,"detail":"","kind":"other","label":"note"}
+top-level-text {"count":1,"detail":"","kind":"other","label":"note"}
+summary-and-content {"count":1,"detail":"","kind":"other","label":"note"}
+summary {"count":1,"detail":"","kind":"other","label":"summary"}
+queue-dequeue {"count":1,"detail":"","kind":"other","label":"queue-operation","timestamp":"2026-01-15T10:07:20.000Z"}
+queue-enqueue {"count":1,"detail":"","kind":"other","label":"queue-operation","timestamp":"2026-01-15T10:07:15.000Z"}
+synthetic-api-error {"count":1,"detail":"API Error: 529 Overloaded","kind":"response","label":"response","timestamp":"2026-01-15T10:07:10.000Z"}
+system-without-subtype {"count":1,"detail":"","kind":"other","label":"system","timestamp":"2026-01-15T10:07:05.000Z"}
+away-summary {"count":1,"detail":"","kind":"other","label":"system:away_summary","timestamp":"2026-01-15T10:07:00.000Z"}
+stop-hook-summary-errors {"count":1,"detail":"","kind":"other","label":"system:stop_hook_summary","timestamp":"2026-01-15T10:06:55.000Z"}
+stop-hook-summary-clean {"count":1,"detail":"","kind":"other","label":"system:stop_hook_summary","timestamp":"2026-01-15T10:06:50.000Z"}
+turn-duration {"count":1,"detail":"6.084s","kind":"turn","label":"turn","timestamp":"2026-01-15T10:06:45.000Z"}
+api-error-content-only {"count":1,"detail":"Connection error.","kind":"api_error","label":"api_error","timestamp":"2026-01-15T10:06:40.000Z"}
+api-error-string {"count":1,"detail":"socket closed","kind":"api_error","label":"api_error","timestamp":"2026-01-15T10:06:35.000Z"}
+api-error-flat {"count":1,"detail":"500 boom","kind":"api_error","label":"api_error","timestamp":"2026-01-15T10:06:30.000Z"}
+api-error-nested {"count":1,"detail":"529 Overloaded","kind":"api_error","label":"api_error","timestamp":"2026-01-15T10:06:25.000Z"}
+compact-boundary-flat {"count":1,"detail":"manual","kind":"compaction","label":"compaction","timestamp":"2026-01-15T10:06:20.000Z"}
+compact-boundary {"count":1,"detail":"auto 150000 tokens","kind":"compaction","label":"compaction","timestamp":"2026-01-15T10:06:15.000Z"}
+compact-summary {"count":1,"detail":"This session continues an earlier one. The coupon is applied before tax now.","kind":"user","label":"user","timestamp":"2026-01-15T10:06:10.000Z"}
+meta-blocks {"count":1,"detail":"Caveat: the messages below were generated by the user's shell, coupon included.","kind":"user","label":"user","timestamp":"2026-01-15T10:06:05.000Z"}
+meta-string {"count":1,"detail":"<command-name>/clear</command-name>","kind":"user","label":"user","timestamp":"2026-01-15T10:06:00.000Z"}
+not-refused-blocked-inside {"count":1,"detail":"grep found: Blocked: 3 matches","is_error":true,"kind":"result","label":"result","timestamp":"2026-01-15T10:05:55.000Z","tool_use_id":"toolu_r8"}
+refused-blocked {"count":1,"detail":"Blocked: path outside the project","is_error":true,"kind":"result","label":"result","timestamp":"2026-01-15T10:05:50.000Z","tool_use_id":"toolu_r7"}
+refused-symlink {"count":1,"detail":"Refusing to write through symlink /home/dev/shop/link","is_error":true,"kind":"result","label":"result","timestamp":"2026-01-15T10:05:45.000Z","tool_use_id":"toolu_r6"}
+refused-rejected {"count":1,"detail":"Tool use was rejected","kind":"result","label":"result","timestamp":"2026-01-15T10:05:40.000Z","tool_use_id":"toolu_r5"}
+refused-declined {"count":1,"detail":"The user doesn't want to proceed with this tool use.","is_error":true,"kind":"result","label":"result","timestamp":"2026-01-15T10:05:35.000Z","tool_use_id":"toolu_r4"}
+refused-validation {"count":1,"detail":"InputValidationError: file_path is required","is_error":true,"kind":"result","label":"result","timestamp":"2026-01-15T10:05:30.000Z","tool_use_id":"toolu_r3"}
+refused-hook-list {"count":1,"detail":"This operation was blocked by a hook: not here","is_error":true,"kind":"result","label":"result","timestamp":"2026-01-15T10:05:25.000Z","tool_use_id":"toolu_refused_edit"}
+call-refused-edit {"count":1,"detail":"plan.md","kind":"edit","label":"Edit","timestamp":"2026-01-15T10:05:20.000Z","tool_name":"Edit","tool_use_id":"toolu_refused_edit"}
+refused-permission {"count":1,"detail":"Error: Permission for this action was denied by the user's settings.","is_error":true,"kind":"result","label":"result","result":{"summary":"Error: Permission for this action was denied by the user's settings.","tool":"text","tool_use_id":"toolu_refused_check"},"timestamp":"2026-01-15T10:05:15.000Z","tool_use_id":"toolu_refused_check"}
+call-refused-check {"count":1,"detail":"go build ./...","kind":"bash","label":"Bash","timestamp":"2026-01-15T10:05:10.000Z","tool_name":"Bash","tool_use_id":"toolu_refused_check"}
+result-and-text {"blocks":["user"],"count":1,"detail":"partial","kind":"result","label":"result","timestamp":"2026-01-15T10:05:05.000Z","tool_use_id":"toolu_unknown_2"}
+result-without-call {"count":1,"detail":"exit status 1","is_error":true,"kind":"result","label":"result","timestamp":"2026-01-15T10:05:00.000Z","tool_use_id":"toolu_unknown"}
+result-todo-no-input {"count":1,"detail":"newTodos, oldTodos","kind":"result","label":"result","result":{"keys":["newTodos","oldTodos"],"summary":"newTodos, oldTodos","tool":"other","tool_use_id":"toolu_todo"},"timestamp":"2026-01-15T10:04:55.000Z","tool_use_id":"toolu_todo"}
+call-todo-no-input {"count":1,"detail":"","kind":"tool","label":"TodoWrite","timestamp":"2026-01-15T10:04:50.000Z","tool_name":"TodoWrite","tool_use_id":"toolu_todo"}
+result-mcp {"count":1,"detail":"Issue 7: coupon total","kind":"result","label":"result","result":{"summary":"","tool":"other","tool_use_id":"toolu_mcp"},"timestamp":"2026-01-15T10:04:45.000Z","tool_use_id":"toolu_mcp"}
+call-mcp {"count":1,"detail":"","kind":"tool","label":"mcp__tracker__get_issue","timestamp":"2026-01-15T10:04:40.000Z","tool_name":"mcp__tracker__get_issue","tool_use_id":"toolu_mcp"}
+result-skill-forked {"count":1,"detail":"(forked)","kind":"result","label":"result","result":{"agent_id":"agent-audit","status":"forked","summary":"(forked)","tool":"task","tool_use_id":"toolu_skill_forked"},"timestamp":"2026-01-15T10:04:35.000Z","tool_use_id":"toolu_skill_forked"}
+call-skill-forked {"count":1,"detail":"audit","kind":"tool","label":"Skill","timestamp":"2026-01-15T10:04:30.000Z","tool_name":"Skill","tool_use_id":"toolu_skill_forked"}
+result-skill {"count":1,"detail":"commandName, success","kind":"result","label":"result","result":{"keys":["commandName","success"],"summary":"commandName, success","tool":"other","tool_use_id":"toolu_skill"},"timestamp":"2026-01-15T10:04:25.000Z","tool_use_id":"toolu_skill"}
+call-skill {"count":1,"detail":"changelog","kind":"tool","label":"Skill","timestamp":"2026-01-15T10:04:20.000Z","tool_name":"Skill","tool_use_id":"toolu_skill"}
+result-webfetch {"count":1,"detail":"bytes, code, result, url","kind":"result","label":"result","result":{"keys":["bytes","code","result","url"],"summary":"bytes, code, result, url","tool":"other","tool_use_id":"toolu_webfetch"},"timestamp":"2026-01-15T10:04:15.000Z","tool_use_id":"toolu_webfetch"}
+call-webfetch {"count":1,"detail":"https://example.com/tax","kind":"tool","label":"WebFetch","timestamp":"2026-01-15T10:04:10.000Z","tool_name":"WebFetch","tool_use_id":"toolu_webfetch"}
+result-task-result-string {"count":1,"detail":"Count the tests","kind":"result","label":"result","result":{"description":"Count the tests","summary":"Count the tests","tool":"task","tool_use_id":"toolu_task_string"},"timestamp":"2026-01-15T10:04:05.000Z","tool_use_id":"toolu_task_string"}
+call-task-result-string {"count":1,"detail":"Count the tests","kind":"task","label":"Task","timestamp":"2026-01-15T10:04:00.000Z","tool_name":"Task","tool_use_id":"toolu_task_string"}
+result-agent-async {"count":1,"detail":"Find the callers (async_launched)","kind":"result","label":"result","result":{"agent_id":"agent-callers","description":"Find the callers","status":"async_launched","summary":"Find the callers (async_launched)","tool":"task","tool_use_id":"toolu_agent"},"timestamp":"2026-01-15T10:03:55.000Z","tool_use_id":"toolu_agent"}
+call-agent-async {"count":1,"detail":"Find every caller of applyCoupon","kind":"task","label":"Agent","timestamp":"2026-01-15T10:03:50.000Z","tool_name":"Agent","tool_use_id":"toolu_agent"}
+result-task {"count":1,"detail":"(completed)","kind":"result","label":"result","result":{"agent_id":"agent-review","status":"completed","summary":"(completed)","tool":"task","tool_use_id":"toolu_task"},"timestamp":"2026-01-15T10:03:45.000Z","tool_use_id":"toolu_task"}
+call-task {"count":1,"detail":"Review the diff","kind":"task","label":"Task","timestamp":"2026-01-15T10:03:40.000Z","tool_name":"Task","tool_use_id":"toolu_task"}
+result-commit {"count":1,"detail":"1 lines","kind":"result","label":"result","result":{"summary":"1 lines","tool":"bash","tool_use_id":"toolu_commit"},"timestamp":"2026-01-15T10:03:35.000Z","tool_use_id":"toolu_commit"}
+call-commit {"count":1,"detail":"fix: apply the coupon before tax","kind":"commit","label":"Bash","timestamp":"2026-01-15T10:03:30.000Z","tool_name":"Bash","tool_use_id":"toolu_commit"}
+result-bash-secrets {"count":1,"detail":"1 lines","kind":"result","label":"result","result":{"summary":"1 lines","tool":"bash","tool_use_id":"toolu_bash_secrets"},"timestamp":"2026-01-15T10:03:25.000Z","tool_use_id":"toolu_bash_secrets"}
+call-bash-secrets {"count":1,"detail":"cat .env","kind":"bash","label":"Bash","timestamp":"2026-01-15T10:03:20.000Z","tool_name":"Bash","tool_use_id":"toolu_bash_secrets"}
+result-bash-long-output {"count":1,"detail":"1 lines","kind":"result","label":"result","result":{"summary":"1 lines","tool":"bash","tool_use_id":"toolu_bash_long"},"timestamp":"2026-01-15T10:03:15.000Z","tool_use_id":"toolu_bash_long"}
+call-bash-long-output {"count":1,"detail":"cat words.txt","kind":"bash","label":"Bash","timestamp":"2026-01-15T10:03:10.000Z","tool_name":"Bash","tool_use_id":"toolu_bash_long"}
+result-bash-exit-code-field {"count":1,"detail":"exit 2, 1 lines","kind":"result","label":"result","result":{"exit_code":2,"summary":"exit 2, 1 lines","tool":"bash","tool_use_id":"toolu_bash_code"},"timestamp":"2026-01-15T10:03:05.000Z","tool_use_id":"toolu_bash_code"}
+call-bash-exit-code-field {"count":1,"detail":"npm run lint","kind":"bash","label":"Bash","timestamp":"2026-01-15T10:03:00.000Z","tool_name":"Bash","tool_use_id":"toolu_bash_code"}
+result-bash-interrupted {"count":1,"detail":"0 lines, stderr, [interrupted]","kind":"result","label":"result","result":{"interrupted":true,"summary":"0 lines, stderr, [interrupted]","tool":"bash","tool_use_id":"toolu_bash_interrupted"},"timestamp":"2026-01-15T10:02:55.000Z","tool_use_id":"toolu_bash_interrupted"}
+call-bash-interrupted {"count":1,"detail":"make test","kind":"bash","label":"Bash","timestamp":"2026-01-15T10:02:50.000Z","tool_name":"Bash","tool_use_id":"toolu_bash_interrupted"}
+result-bash-masked {"count":1,"detail":"2 lines","kind":"result","label":"result","result":{"summary":"2 lines","tool":"bash","tool_use_id":"toolu_bash_masked"},"timestamp":"2026-01-15T10:02:45.000Z","tool_use_id":"toolu_bash_masked"}
+call-bash-masked {"count":1,"detail":"cd checkout && go vet ./... | tail -5","kind":"bash","label":"Bash","timestamp":"2026-01-15T10:02:40.000Z","tool_name":"Bash","tool_use_id":"toolu_bash_masked"}
+result-notebook-edit {"count":1,"detail":"cell_id, new_source","kind":"result","label":"result","result":{"keys":["cell_id","new_source"],"summary":"cell_id, new_source","tool":"other","tool_use_id":"toolu_notebook"},"timestamp":"2026-01-15T10:02:35.000Z","tool_use_id":"toolu_notebook"}
+call-notebook-edit {"count":1,"detail":"sales.ipynb","kind":"edit","label":"NotebookEdit","timestamp":"2026-01-15T10:02:30.000Z","tool_name":"NotebookEdit","tool_use_id":"toolu_notebook"}
+result-multiedit {"count":1,"detail":"tax.go L3-20 +1 -2","kind":"result","label":"result","result":{"file_path":"/home/dev/shop/checkout/tax.go","lines_added":1,"lines_removed":2,"span":"L3-20","summary":"tax.go L3-20 +1 -2","tool":"edit","tool_use_id":"toolu_multiedit"},"timestamp":"2026-01-15T10:02:25.000Z","tool_use_id":"toolu_multiedit"}
+call-multiedit {"count":1,"detail":"tax.go","kind":"edit","label":"MultiEdit","timestamp":"2026-01-15T10:02:20.000Z","tool_name":"MultiEdit","tool_use_id":"toolu_multiedit"}
+result-write-update {"count":1,"detail":"README.md  +0 -0","kind":"result","label":"result","result":{"file_path":"/home/dev/shop/README.md","summary":"README.md  +0 -0","tool":"edit","tool_use_id":"toolu_write_update"},"timestamp":"2026-01-15T10:02:15.000Z","tool_use_id":"toolu_write_update"}
+call-write-update {"count":1,"detail":"README.md","kind":"edit","label":"Write","timestamp":"2026-01-15T10:02:10.000Z","tool_name":"Write","tool_use_id":"toolu_write_update"}
+result-write {"count":1,"detail":"coupon.go L1 +1 -0","kind":"result","label":"result","result":{"file_path":"/home/dev/shop/checkout/coupon.go","lines_added":1,"span":"L1","summary":"coupon.go L1 +1 -0","tool":"write","tool_use_id":"toolu_write"},"timestamp":"2026-01-15T10:02:05.000Z","tool_use_id":"toolu_write"}
+call-write {"count":1,"detail":"coupon.go","kind":"edit","label":"Write","timestamp":"2026-01-15T10:02:00.000Z","tool_name":"Write","tool_use_id":"toolu_write"}
+result-edit {"count":1,"detail":"total.go L10-12 +2 -1","kind":"result","label":"result","result":{"file_path":"/home/dev/shop/checkout/total.go","lines_added":2,"lines_removed":1,"span":"L10-12","summary":"total.go L10-12 +2 -1","tool":"edit","tool_use_id":"toolu_edit"},"timestamp":"2026-01-15T10:01:55.000Z","tool_use_id":"toolu_edit"}
+call-edit {"count":1,"detail":"total.go","kind":"edit","label":"Edit","timestamp":"2026-01-15T10:01:50.000Z","tool_name":"Edit","tool_use_id":"toolu_edit"}
+result-ls {"count":1,"detail":"- total.go - tax.go","kind":"result","label":"result","timestamp":"2026-01-15T10:01:45.000Z","tool_use_id":"toolu_ls"}
+call-ls {"count":1,"detail":"","kind":"tool","label":"LS","timestamp":"2026-01-15T10:01:40.000Z","tool_name":"LS","tool_use_id":"toolu_ls"}
+result-glob {"count":1,"detail":"filenames, numFiles","kind":"result","label":"result","result":{"keys":["filenames","numFiles"],"summary":"filenames, numFiles","tool":"other","tool_use_id":"toolu_glob"},"timestamp":"2026-01-15T10:01:35.000Z","tool_use_id":"toolu_glob"}
+call-glob {"count":1,"detail":"**/*_test.go","kind":"read","label":"Glob","timestamp":"2026-01-15T10:01:30.000Z","tool_name":"Glob","tool_use_id":"toolu_glob"}
+result-grep {"count":1,"detail":"filenames, mode, numFiles","kind":"result","label":"result","result":{"keys":["filenames","mode","numFiles"],"summary":"filenames, mode, numFiles","tool":"other","tool_use_id":"toolu_grep"},"timestamp":"2026-01-15T10:01:25.000Z","tool_use_id":"toolu_grep"}
+call-grep {"count":1,"detail":"applyCoupon\\(","kind":"read","label":"Grep","timestamp":"2026-01-15T10:01:20.000Z","tool_name":"Grep","tool_use_id":"toolu_grep"}
+result-read-image {"count":1,"detail":"file, type","kind":"result","label":"result","result":{"keys":["file","type"],"summary":"file, type","tool":"other","tool_use_id":"toolu_read_image"},"timestamp":"2026-01-15T10:01:15.000Z","tool_use_id":"toolu_read_image"}
+call-read-image {"count":1,"detail":"receipt.png","kind":"read","label":"Read","timestamp":"2026-01-15T10:01:10.000Z","tool_name":"Read","tool_use_id":"toolu_read_image"}
+result-read {"count":1,"detail":"total.go L10-11","kind":"result","label":"result","result":{"file_path":"/home/dev/shop/checkout/total.go","num_lines":2,"span":"L10-11","start_line":10,"summary":"total.go L10-11","tool":"read","tool_use_id":"toolu_read","total_lines":40},"timestamp":"2026-01-15T10:01:05.000Z","tool_use_id":"toolu_read"}
+call-read {"count":1,"detail":"total.go","kind":"read","label":"Read","timestamp":"2026-01-15T10:01:00.000Z","tool_name":"Read","tool_use_id":"toolu_read"}
+result-bash-exit-1 {"count":1,"detail":"Error: Exit code 1","is_error":true,"kind":"result","label":"result","result":{"summary":"Error: Exit code 1","tool":"text","tool_use_id":"toolu_bash_fail"},"timestamp":"2026-01-15T10:00:55.000Z","tool_use_id":"toolu_bash_fail"}
+call-bash-exit-1 {"count":1,"detail":"go test ./checkout/...","kind":"bash","label":"Bash","timestamp":"2026-01-15T10:00:50.000Z","tool_name":"Bash","tool_use_id":"toolu_bash_fail"}
+reply-code-fences {"count":1,"detail":"Try this: ```go func total() int { return 10 } ``` and ```JSON {\"total\": 10} ``` ```go var x int ```","kind":"response","label":"response","timestamp":"2026-01-15T10:00:45.000Z"}
+result-two-blocks {"blocks":["result"],"count":1,"detail":"package checkout","kind":"result","label":"result","timestamp":"2026-01-15T10:00:40.000Z","tool_use_id":"toolu_two_a"}
+reply-several-blocks {"blocks":["response","read","read"],"count":1,"detail":"Two reads at once.","kind":"thinking","label":"thinking","timestamp":"2026-01-15T10:00:35.000Z"}
+prompt-blocks {"blocks":["other","other"],"count":1,"detail":"Here is the receipt.","kind":"user","label":"user","timestamp":"2026-01-15T10:00:30.000Z"}
+thinking-redacted {"count":1,"detail":"","kind":"thinking","label":"thinking","timestamp":"2026-01-15T10:00:25.000Z"}
+thinking-empty {"count":1,"detail":"","kind":"thinking","label":"thinking","timestamp":"2026-01-15T10:00:20.000Z"}
+thinking {"count":1,"detail":"The coupon may be applied after tax.","kind":"thinking","label":"thinking","timestamp":"2026-01-15T10:00:15.000Z"}
+reply-text {"count":1,"detail":"I'll look at the **coupon** code first.","kind":"response","label":"response","timestamp":"2026-01-15T10:00:10.000Z"}
+prompt-string {"count":1,"detail":"The checkout total is <b>wrong</b> when a coupon & tax apply. Why? Error: want 10, got 12","kind":"user","label":"user","timestamp":"2026-01-15T10:00:05.000Z"}
+last-prompt {"count":1,"detail":"","kind":"other","label":"last-prompt"}
+snapshot-empty {"count":1,"detail":"","kind":"other","label":"file-history-snapshot"}
+snapshot-with-files {"count":1,"detail":"","kind":"other","label":"file-history-snapshot"}
+ai-title {"count":1,"detail":"","kind":"other","label":"ai-title"}
+slug {"count":1,"detail":"","kind":"other","label":"slug"}
+mode-accept-edits {"count":1,"detail":"","kind":"other","label":"mode"}
+permission-mode-plan {"count":1,"detail":"","kind":"other","label":"permission-mode"}
+(no line) {"count":1,"created_at":"2026-01-15T11:41:01Z","detail":"Stop","kind":"state","label":"waiting","timestamp":"2026-01-15T11:41:01Z"}
+(no line) {"count":1,"created_at":"2026-01-15T10:00:05Z","detail":"UserPromptSubmit","kind":"state","label":"working","timestamp":"2026-01-15T10:00:05Z"}
+
+left out unless rejected calls are included
+    refused-blocked, refused-symlink, refused-rejected, refused-declined, refused-validation, refused-hook-list,
+    call-refused-edit, refused-permission, call-refused-check

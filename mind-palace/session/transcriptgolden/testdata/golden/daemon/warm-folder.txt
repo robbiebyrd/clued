@@ -1,0 +1,6 @@
+up to prompt-string: /home/dev/shop
+up to call-bash-in-subfolder: /home/dev/shop/checkout
+up to call-bash-in-other-folder: /home/dev/other
+up to call-bash-passes: /home/dev/shop
+up to reply-newest-request: /home/dev/shop/web
+up to trailing-record-without-cwd: /home/dev/shop/web
