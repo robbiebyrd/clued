@@ -60,20 +60,19 @@ func Decode(seq int, line any) record.Record {
 		}
 	} else {
 		readSession(&r, typ, l)
-	}
-	// Search, error-flag and the event excerpts read a message on a line of
-	// any type, so it is kept like a copied request's. Native tells the
-	// other readers that the line is no part of the conversation.
-	if msg != nil && typ != "system" {
-		if readMessage(&r, seq, typ, l, msg) {
-			structured = nil
+		// Search, error-flag and the event excerpts read a message on a line
+		// of any type, so it is kept like a copied request's. Native tells
+		// the other readers that the line is no part of the conversation.
+		if msg != nil {
+			if readMessage(&r, seq, typ, l, msg) {
+				structured = nil
+			}
+		} else if typ == "user" || typ == "assistant" || typ == copiedRequest {
+			note("the line has no message object")
 		}
-	}
-	if msg == nil && (typ == "user" || typ == "assistant" || typ == copiedRequest) {
-		note("the line has no message object")
-	}
-	if text := lineText(l); text != "" && typ != "system" && !hasText(r.Events) {
-		r.Events = append(r.Events, record.Event{Extension: &record.LineFacts{Text: text}})
+		if text := lineText(l); text != "" && !hasText(r.Events) {
+			r.Events = append(r.Events, record.Event{Extension: &record.LineFacts{Text: text}})
+		}
 	}
 	if structured != nil {
 		// tool-result-detail reads it whether or not a block has the result.
@@ -136,6 +135,9 @@ func readMessage(r *record.Record, seq int, typ string, line, msg session.Doc) (
 		source = record.SourceAgent
 	case "user":
 		source = record.SourceUser
+	case "system":
+	default:
+		r.Notes = append(r.Notes, "the role of the message is unknown")
 	}
 	meta := line["isMeta"] == true
 	summary := line["isCompactSummary"] == true && role == "user" && !meta

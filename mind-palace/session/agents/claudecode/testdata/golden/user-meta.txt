@@ -6,3 +6,4 @@ summary-that-is-meta
     {"v":1,"agent":"claude-code","native":"user","events":[{"step":{"source":"system","content":[{"type":"text","text":"A summary nobody is shown."}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user"},"string_content":true}}}}]}
 meta-without-role
     {"v":1,"agent":"claude-code","native":"user","events":[{"step":{"source":"system","content":[{"type":"text","text":"Nobody said this."}],"extensions":{"com.robbiebyrd.clued":{"injected":{},"string_content":true}}}}]}
+    note: the role of the message is unknown
