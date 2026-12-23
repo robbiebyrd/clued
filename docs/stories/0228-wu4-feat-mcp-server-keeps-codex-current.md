@@ -6,7 +6,7 @@ type: feat
 status: in_progress
 priority: "3"
 created: "2026-12-21T14:50:56.381Z"
-updated: "2026-12-23T06:28:15.161Z"
+updated: "2026-12-23T06:39:08.950Z"
 started: "2026-12-23T05:50:26.856Z"
 tags:
   - codex
@@ -82,3 +82,7 @@ An MCP server started from a Codex plugin folder rewrites `plugin-root` when the
 ### 2026-12-23T06:23:10.773Z - Step 2 started (2026-12-23) on feat/0228-plugin-root-repair.
 
 ### 2026-12-23T06:28:15.161Z - Manual criteria moved to 0285-bbw (2026-12-23, Robbie's request: all manual checks at the end, in one story).
+
+### 2026-12-23T06:35:11.459Z - Step 1 reviewed (2026-12-23): spec met, 2 Important findings (a context that ends mid-start clears daemon.binary and launches next to a healthy daemon; a dev rebuild is not noticed) and 6 Minor; fix round 1 running. Step 2 implemented (4b04d64 on feat/0228-plugin-root-repair), review running.
+
+### 2026-12-23T06:39:08.949Z - Step 2 reviewed (2026-12-23): approved, 6 Minor findings, fix round 1 running.
