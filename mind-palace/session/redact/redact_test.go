@@ -3,6 +3,8 @@ package redact
 import (
 	"fmt"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -135,6 +137,8 @@ func TestStringLeavesFolderNames(t *testing.T) {
 		`{"path":"C:\\src\\ask-question-dialog-component\\index.ts"}`,
 		`git checkout feat\ask-user-question-tool-support`,
 		`/feat%2Fask-user-question-tool-support`,
+		`LIKE '%desk-reservation-service-backend'`,
+		`%ROOT%dask-distributed-cluster-setup`,
 	} {
 		if !unchanged(r, in) {
 			got, _ := r.String(in)
@@ -213,6 +217,41 @@ func TestValueNumbersManyKeys(t *testing.T) {
 	out := got.(map[string]any)
 	if len(out) != n || out["[PRIVATE]"] != 0 || out[fmt.Sprintf("[PRIVATE] (%d)", n)] != 9999 {
 		t.Errorf("%d entries, the first %v, the last %v", len(out), out["[PRIVATE]"], out[fmt.Sprintf("[PRIVATE] (%d)", n)])
+	}
+}
+
+// TestStringMasksPrivateSpans: the result is that of the regular expression
+// the spans once had, for every way to put a few tags and lines together.
+func TestStringMasksPrivateSpans(t *testing.T) {
+	r, _ := New(nil)
+	span := regexp.MustCompile(`<private>(?s:.*?)</private>|<private>[^\n]*`)
+	parts := []string{"<private>", "</private>", "\n", "a"}
+	texts := []string{""}
+	for range 6 {
+		for _, text := range texts {
+			for _, part := range parts {
+				texts = append(texts, text+part)
+			}
+		}
+		texts = slices.Compact(slices.Sorted(slices.Values(texts)))
+	}
+	for _, in := range texts {
+		if got, _ := r.String(in); got != span.ReplaceAllLiteralString(in, "[PRIVATE]") {
+			t.Fatalf("%q became %q", in, got)
+		}
+	}
+}
+
+func TestStringMasksManyUnclosedSpans(t *testing.T) {
+	r, _ := New(nil)
+	const n = 100_000
+	start := time.Now()
+	got, _ := r.String(strings.Repeat("<private>a\n", n))
+	if took := time.Since(start); took > 20*time.Second {
+		t.Errorf("%d spans took %v", n, took)
+	}
+	if got != strings.Repeat("[PRIVATE]\n", n) {
+		t.Errorf("got %.40q…", got)
 	}
 }
 

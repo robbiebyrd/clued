@@ -21,12 +21,14 @@ import (
 // command or %0A in an address, whose last letter would hide the start from
 // \b. The escape is its group, which a caller writes back in front of the mask.
 // KeyStart is the same for a pattern that begins with sk-, without \a: that is
-// far more often a folder or a branch, C:\src\ask-first, than a bell.
+// far more often a folder or a branch, C:\src\ask-first, than a bell. A percent
+// code counts when it holds a digit: the others stand for no ASCII character
+// and would match a word, as in 100%cask-strength.
 const (
 	WordStart = `(\\(?:a|` + escapes
 	KeyStart  = `(\\(?:` + escapes
 
-	escapes = `[befnrtv]|0?[0-7]{1,3}|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})|%(?:25)*[0-9A-Fa-f]{2}|\b)`
+	escapes = `[befnrtv]|0?[0-7]{1,3}|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})|%(?:25)*(?:[0-9][0-9A-Fa-f]|[A-Fa-f][0-9])|\b)`
 )
 
 // Rule is a named pattern whose matches are replaced by [REDACTED:<name>].
@@ -67,10 +69,6 @@ var Builtin = []Rule{
 // PrivateRule is the name recorded for a <private> span.
 const PrivateRule = "private"
 
-// privateSpan is a <private>…</private> span; an unclosed one runs to the
-// end of its line.
-var privateSpan = regexp.MustCompile(`<private>(?s:.*?)</private>|<private>[^\n]*`)
-
 // Redactor applies the rules; build it with New.
 type Redactor struct {
 	rules []Rule
@@ -98,8 +96,8 @@ func (r *Redactor) String(s string) (string, []string) { return apply(r.rules, s
 
 func apply(rules []Rule, s string) (string, []string) {
 	var fired []string
-	if strings.Contains(s, "<private>") {
-		s = privateSpan.ReplaceAllLiteralString(s, "[PRIVATE]")
+	if strings.Contains(s, openPrivate) {
+		s = maskPrivate(s)
 		fired = append(fired, PrivateRule)
 	}
 	for _, rule := range rules {
@@ -110,6 +108,33 @@ func apply(rules []Rule, s string) (string, []string) {
 		}
 	}
 	return s, fired
+}
+
+// maskPrivate replaces each <private>…</private> span of s with [PRIVATE]; an
+// unclosed one runs to the end of its line. It reads s once: a regular
+// expression looks for the closing tag up to the end of the text again at
+// every unclosed one.
+func maskPrivate(s string) string {
+	var b strings.Builder
+	closed := true // a closing tag may follow
+	for {
+		before, rest, found := strings.Cut(s, openPrivate)
+		b.WriteString(before)
+		if !found {
+			return b.String()
+		}
+		b.WriteString("[PRIVATE]")
+		if closed {
+			if _, s, closed = strings.Cut(rest, closePrivate); closed {
+				continue
+			}
+		}
+		line := strings.IndexByte(rest, '\n')
+		if line < 0 {
+			return b.String()
+		}
+		s = rest[line:]
+	}
 }
 
 // Value masks every string in a JSON-shaped value (maps, slices, strings)
