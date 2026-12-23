@@ -25,9 +25,9 @@ var adapters = map[string]adapter{
 }
 
 // Decode is the neutral record of the line an agent wrote as number seq of
-// its file; an empty agent is Claude Code. It never fails: a line the
-// adapter cannot read, or one of an unknown agent, has a header, no events
-// and a note.
+// its file; an empty agent is Claude Code. It never fails: a line of an
+// unknown agent or type, or a damaged one, has a header, a note for each
+// thing the adapter did not expect, and events only for what it could read.
 func Decode(agent string, seq int, line any) Record {
 	if agent == "" {
 		agent = session.AgentClaudeCode

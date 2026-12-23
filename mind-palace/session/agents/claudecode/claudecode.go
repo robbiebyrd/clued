@@ -19,6 +19,15 @@ const Version = 1
 // copiedRequest is the type of a line that copies a message of a request.
 const copiedRequest = "api-request-blob"
 
+// knownTypes are the types of line the mapping has in mind, also those that
+// give no event. Another type is noted, so that a new one is noticed.
+var knownTypes = map[string]bool{
+	"user": true, "assistant": true, "system": true, copiedRequest: true,
+	"custom-title": true, "ai-title": true, "slug": true, "permission-mode": true, "mode": true,
+	"pr-link": true, "worktree-state": true, "queue-operation": true, "summary": true,
+	"attachment": true, "last-prompt": true, "file-history-snapshot": true, "agent-name": true, "progress": true,
+}
+
 // Decode is the neutral record of one line, decoded from JSON or read from
 // a store. seq is its number in the file.
 func Decode(seq int, line any) record.Record {
@@ -28,7 +37,16 @@ func Decode(seq int, line any) record.Record {
 		r.Notes = append(r.Notes, "the line is not an object")
 		return r
 	}
+	note := func(text string) { r.Notes = append(r.Notes, text) }
 	typ := str(l, "type")
+	switch {
+	case typ == "" && has(l, "raw"): // how capture keeps such a line
+		note("the line is not JSON")
+	case typ == "":
+		note("the line has no type")
+	case !knownTypes[typ]:
+		note("the type of the line is unknown")
+	}
 	r.Native = nativeType(l, typ)
 	r.Timestamp, r.SessionID, r.Cwd = str(l, "timestamp"), str(l, "sessionId"), str(l, "cwd")
 	r.AgentVersion, r.Entrypoint = str(l, "version"), str(l, "entrypoint")
@@ -37,6 +55,9 @@ func Decode(seq int, line any) record.Record {
 	msg, structured := object(l["message"]), l["toolUseResult"]
 	if typ == "system" {
 		readSystem(&r, l)
+		if has(msg, "content") {
+			note("the message of a system record is not kept")
+		}
 	} else {
 		readSession(&r, typ, l)
 	}
@@ -47,6 +68,9 @@ func Decode(seq int, line any) record.Record {
 		if readMessage(&r, seq, typ, l, msg) {
 			structured = nil
 		}
+	}
+	if msg == nil && (typ == "user" || typ == "assistant" || typ == copiedRequest) {
+		note("the line has no message object")
 	}
 	if text := lineText(l); text != "" && typ != "system" && !hasText(r.Events) {
 		r.Events = append(r.Events, record.Event{Extension: &record.LineFacts{Text: text}})
@@ -154,11 +178,19 @@ func readMessage(r *record.Record, seq int, typ string, line, msg session.Doc) (
 		return false
 	}
 
+	blocks := list(msg["content"])
+	if blocks == nil {
+		r.Notes = append(r.Notes, "the content of the message is neither a text nor a list")
+	}
 	structured := line["toolUseResult"]
+	noted := false
 	calls := map[string]bool{}
-	for i, item := range list(msg["content"]) {
+	for i, item := range blocks {
 		block := object(item)
 		if block == nil {
+			if !noted {
+				r.Notes, noted = append(r.Notes, "a block of the message is not an object"), true
+			}
 			continue
 		}
 		switch kind := str(block, "type"); kind {

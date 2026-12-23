@@ -8,12 +8,16 @@ queue-dequeue
     {"v":1,"agent":"claude-code","native":"queue-operation","timestamp":"2026-01-15T10:07:20.000Z","session_id":"golden-session"}
 top-level-text
     {"v":1,"agent":"claude-code","native":"note","session_id":"golden-session"}
+    note: the type of the line is unknown
 top-level-list-content
     {"v":1,"agent":"claude-code","native":"note","session_id":"golden-session"}
+    note: the type of the line is unknown
 unknown-type
     {"v":1,"agent":"claude-code","native":"frobnicate","session_id":"golden-session"}
+    note: the type of the line is unknown
 not JSON: this line is not JSON {
     {"v":1,"agent":"claude-code","native":"other"}
+    note: the line is not JSON
 a bare JSON string
     {"v":1,"agent":"claude-code","native":"other"}
     note: the line is not an object
@@ -29,21 +33,30 @@ attachment-without-type
     {"v":1,"agent":"claude-code","native":"attachment","timestamp":"2026-01-15T10:07:50.000Z","session_id":"golden-session"}
 history-slash
     {"v":1,"agent":"claude-code","native":"other","session_id":"golden-session"}
+    note: the line has no type
 history-question
     {"v":1,"agent":"claude-code","native":"other","session_id":"golden-session"}
+    note: the line has no type
 history-instruction
     {"v":1,"agent":"claude-code","native":"other","session_id":"golden-session"}
+    note: the line has no type
 history-approval
     {"v":1,"agent":"claude-code","native":"other","session_id":"golden-session"}
+    note: the line has no type
 history-correction
     {"v":1,"agent":"claude-code","native":"other","session_id":"golden-session"}
+    note: the line has no type
 history-feedback
     {"v":1,"agent":"claude-code","native":"other","session_id":"golden-session"}
+    note: the line has no type
 history-blank
     {"v":1,"agent":"claude-code","native":"other","session_id":"golden-session"}
+    note: the line has no type
 user-without-message
     {"v":1,"agent":"claude-code","native":"user","cwd":"/home/dev/shop","timestamp":"2026-01-15T10:08:45.000Z","session_id":"golden-session","agent_version":"2.1.300","entrypoint":"cli"}
+    note: the line has no message object
 trailing-record-without-cwd
     {"v":1,"agent":"claude-code","native":"last-prompt","session_id":"golden-session"}
 not JSON: a broken line of the subagent {
     {"v":1,"agent":"claude-code","native":"other"}
+    note: the line is not JSON

@@ -72,6 +72,7 @@ assistant-empty-content
     {"v":1,"agent":"claude-code","native":"assistant","model":"claude-haiku-5-5","cwd":"/home/dev/shop","timestamp":"2026-01-15T10:08:25.000Z","session_id":"golden-session","agent_version":"2.1.300","entrypoint":"cli","events":[{"step":{"source":"agent","metrics":{"input_tokens":1,"output_tokens":1,"response_id":"msg_07"}}}]}
 assistant-unknown-block
     {"v":1,"agent":"claude-code","native":"assistant","model":"claude-haiku-5-5","cwd":"/home/dev/shop","timestamp":"2026-01-15T10:08:30.000Z","session_id":"golden-session","agent_version":"2.1.300","entrypoint":"cli","events":[{"step":{"source":"agent","content":[{"type":"data","data":{"id":"srv_1","name":"web_search","type":"server_tool_use"}},{"type":"data","data":{"text":"a block without a type"}}],"metrics":{"input_tokens":1,"output_tokens":2,"response_id":"msg_07"}}}]}
+    note: a block of the message is not an object
 assistant-error-text
     {"v":1,"agent":"claude-code","native":"assistant","model":"claude-nova-9","cwd":"/home/dev/shop","timestamp":"2026-01-15T10:08:35.000Z","session_id":"golden-session","agent_version":"2.1.300","entrypoint":"cli","events":[{"step":{"source":"agent","content":[{"type":"text","text":"The command ended with exit code 2, see the stack trace."}],"metrics":{"input_tokens":50,"output_tokens":5,"response_id":"msg_08"}}}]}
 assistant-without-role

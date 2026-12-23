@@ -4,5 +4,7 @@ summary
     {"v":1,"agent":"claude-code","native":"summary","session_id":"golden-session","events":[{"extension":{"text":"Coupon total fixed"}}]}
 summary-and-content
     {"v":1,"agent":"claude-code","native":"note","session_id":"golden-session","events":[{"extension":{"text":"the content part\nthe summary part"}}]}
+    note: the type of the line is unknown
 prompt-without-message
     {"v":1,"agent":"claude-code","native":"user","events":[{"extension":{"text":"text beside the message field"}}]}
+    note: the line has no message object
