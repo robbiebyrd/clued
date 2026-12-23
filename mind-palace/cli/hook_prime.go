@@ -28,19 +28,41 @@ var primeFill func(budget int) string
 // section then holds the smaller compact bundle: pinned note, handoff and
 // the newest checkpoint). It adds nothing when primeOnStart is false in the
 // clued config or CLUED_PRIME_ON_START is false, and nothing on any failure.
+// The dispatcher collects the report ahead (preparePrime); what is left here
+// is the cut, which needs to know what the status review added.
 func (a *App) listenPrime(ctx context.Context, ev *agenthook.Event) (agenthook.Response, error) {
+	v, err, ok := agenthook.Prepared(ctx)
+	if !ok {
+		v, err = a.preparePrime(ctx, ev)
+	}
 	if primeFill != nil {
 		return agenthook.Response{Context: primeFill(agenthook.ContextBudget(ctx))}, nil
 	}
-	if !a.sessionConfig().PrimesOnStart() {
-		return agenthook.Response{}, nil
+	r, _ := v.(*primeReport)
+	if err != nil || r == nil {
+		return agenthook.Response{}, err
+	}
+	return agenthook.Response{Context: r.header + cappedText(r.body, agenthook.ContextBudget(ctx)-len(r.header))}, nil
+}
+
+// primeReport is a collected report and the lines that open it.
+type primeReport struct {
+	header string
+	body   ctxtmpl.Result
+}
+
+// preparePrime collects listenPrime's report; a nil one adds nothing. It
+// shares only the loaded config with the status review it runs beside.
+func (a *App) preparePrime(ctx context.Context, ev *agenthook.Event) (any, error) {
+	if primeFill != nil || !a.sessionConfig().PrimesOnStart() {
+		return nil, nil
 	}
 	dir := ev.Session.CWD
 	if dir == "" {
 		dir, _ = os.Getwd()
 	}
 	if dir == "" {
-		return agenthook.Response{}, nil
+		return nil, nil
 	}
 	budget := primeBudget
 	ctx, cancel := context.WithTimeout(ctx, budget)
@@ -63,7 +85,7 @@ func (a *App) listenPrime(ctx context.Context, ev *agenthook.Event) (agenthook.R
 	chosen := collector.CollectChosen(ctx, a.sessionConfig().PrimeTemplateName(), opts)
 	body := chosen.Result
 	if strings.TrimSpace(body.Text) == "" {
-		return agenthook.Response{}, nil
+		return nil, nil
 	}
 	source := ev.Session.Source
 	if source == "" {
@@ -74,7 +96,7 @@ func (a *App) listenPrime(ctx context.Context, ev *agenthook.Event) (agenthook.R
 		header += chosen.Note + "\n"
 	}
 	header += "\n"
-	return agenthook.Response{Context: header + cappedText(body, agenthook.ContextBudget(ctx)-len(header))}, nil
+	return &primeReport{header: header, body: body}, nil
 }
 
 // cappedText is the rendered template in at most max bytes. A report made of

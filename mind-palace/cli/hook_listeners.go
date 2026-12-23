@@ -63,8 +63,10 @@ func (a *App) hookRegistry() *agenthook.Registry {
 		},
 		{
 			Name: "prime", Mode: agenthook.Sync, Priority: 20, Timeout: primeTimeout, SkipNoCapture: true,
-			Kinds:  []agenthook.Kind{agenthook.KindSessionStart},
-			Handle: a.listenPrime,
+			Kinds: []agenthook.Kind{agenthook.KindSessionStart},
+			// The report is collected while the status review runs.
+			Prepare: a.preparePrime,
+			Handle:  a.listenPrime,
 		},
 		{
 			// Codex has no session-start script: its session start starts the

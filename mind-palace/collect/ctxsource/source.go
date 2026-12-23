@@ -97,6 +97,11 @@ type TouchSource interface {
 	Touches(ctx context.Context, cwd string, paths []string, since time.Time) ([]ctxdata.Touch, error)
 }
 
+// ErrNoDocs is what a DocSource that opens the project's documents on first
+// use returns when the project has none, or they cannot be opened: the
+// sources then answer as they do without a DocSource.
+var ErrNoDocs = errors.New("the project has no plans or stories")
+
 // DocSource reads the plans and stories mind-palace holds for a project.
 type DocSource interface {
 	// ActiveStories lists stories in pending, ready or in_progress status, by id.

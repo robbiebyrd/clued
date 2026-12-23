@@ -29,7 +29,12 @@ type Listener struct {
 	Timeout       time.Duration
 	SkipNoCapture bool
 	Handle        func(context.Context, *Event) (Response, error)
-	Observe       func(context.Context, *Event) error
+	// Prepare is the slow part of a sync listener's work that needs no
+	// earlier listener's answer: the dispatcher starts it before the first
+	// listener's Handle, within Timeout, and this listener's Handle, at its
+	// turn, takes the result with Prepared. nil prepares nothing.
+	Prepare func(context.Context, *Event) (any, error)
+	Observe func(context.Context, *Event) error
 }
 
 // Registry holds listeners in add order. It is built, then only read: Add is
