@@ -1178,7 +1178,9 @@ same rules (`session/ingest`):
   session's `live_state` when one is known.
 
 The account id is `lastKnownAccountUuid` from the Claude app's config file
-(`claudeAppConfigPath`), or `unknown`.
+(`claudeAppConfigPath`), or `unknown` when the file cannot be read or the
+key is missing or empty; outside remote mode `unknown` logs a warning.
+Documents an earlier version stored under an empty account stay as they are.
 
 ### 4.3 Transcript tailing
 
@@ -2235,7 +2237,9 @@ credential. The scheme is case-insensitive; the token must be non-empty without
 whitespace. Failures answer 401 with `WWW-Authenticate: Bearer` and the
 envelope kind `unauthorized`, with the message `missing Authorization
 header`, `malformed Authorization header: expected "Bearer <token>"` or
-`unknown or revoked token`.
+`unknown or revoked token`. On `/v1/logs` and `/v1/metrics` the same header
+and message come with a `google.rpc.Status` (code 16, `UNAUTHENTICATED`) in
+place of the envelope, in the encoding section 7.10 gives.
 
 A token is 32 random bytes in unpadded base64url, shown once by
 `server token create`. The server keeps only its hex SHA-256 in the token

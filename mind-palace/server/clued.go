@@ -442,15 +442,26 @@ func NewClued(opts CluedOptions) *Clued {
 		mux.Handle("POST "+PathTokenExchange, exchangeHandler(opts.Exchange))
 	}
 	// Every request authenticates with the bearer header through
-	// auth.Middleware, except GET PathWS and GET /api/v1/events carrying a
+	// auth.MiddlewareWith, except GET PathWS and GET /api/v1/events carrying a
 	// ticket (ticketGate). The ticket route answers cross-origin.
-	authed := auth.Middleware(opts.Tokens)(notePrincipal(protected))
+	authed := auth.MiddlewareWith(opts.Tokens, unauthorized)(notePrincipal(protected))
 	mux.HandleFunc("OPTIONS "+tickets.Path, ticketPreflight)
 	mux.Handle("POST "+tickets.Path, anyOrigin(authed))
 	mux.Handle("/", c.ticketGate(notePrincipal(protected), authed))
 
 	c.Handler = requestLog(opts.Logger, c.untilShutdown(mux))
 	return c
+}
+
+// unauthorized answers a request without a valid bearer token: a
+// google.rpc.Status on the OTLP paths, as every other error there, and the
+// envelope on every other route.
+func unauthorized(w http.ResponseWriter, r *http.Request, msg string) {
+	if r.URL.Path == otlp.PathLogs || r.URL.Path == otlp.PathMetrics {
+		otlp.Unauthorized(w, r, msg)
+		return
+	}
+	auth.Unauthorized(w, msg)
 }
 
 // untilShutdown carries c.streams on every request (an MCP watch call opts

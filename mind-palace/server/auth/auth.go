@@ -664,16 +664,24 @@ func Ticketed(ctx context.Context) bool {
 // unknown or revoked bearer token answers 401 with WWW-Authenticate: Bearer;
 // otherwise the principal is put on the context and next runs.
 func Middleware(src Source) func(http.Handler) http.Handler {
+	return MiddlewareWith(src, func(w http.ResponseWriter, _ *http.Request, msg string) { Unauthorized(w, msg) })
+}
+
+// MiddlewareWith is Middleware whose failures deny answers, for a host with
+// routes whose protocol has its own error body. deny must write a 401 with
+// the Bearer challenge; msg says what is wrong with the credential and never
+// holds it.
+func MiddlewareWith(src Source, deny func(w http.ResponseWriter, r *http.Request, msg string)) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, msg := bearer(r.Header.Get("Authorization"))
 			if msg != "" {
-				Unauthorized(w, msg)
+				deny(w, r, msg)
 				return
 			}
 			p, ok := src.Lookup(raw)
 			if !ok {
-				Unauthorized(w, "unknown or revoked token")
+				deny(w, r, "unknown or revoked token")
 				return
 			}
 			next.ServeHTTP(w, r.WithContext(WithPrincipal(r.Context(), p)))
