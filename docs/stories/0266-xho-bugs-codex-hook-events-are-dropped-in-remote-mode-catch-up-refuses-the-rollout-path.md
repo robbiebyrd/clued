@@ -7,7 +7,7 @@ status: in_progress
 priority: "2"
 effort: S
 created: "2026-12-22T21:58:21.375Z"
-updated: "2026-12-23T06:04:07.907Z"
+updated: "2026-12-23T06:04:52.110Z"
 started: "2026-12-23T05:09:08.341Z"
 tags:
   - codex
@@ -19,6 +19,8 @@ planned_start: ""
 planned_end: ""
 order: 0
 links:
+  web:
+    pull-request: https://github.com/robbiebyrd/clued/pull/104
   plans:
     - ["0033-tlp", "included"]
 progress:
@@ -73,3 +75,5 @@ A relay test posts the recorded Codex `PostToolUse` fixture with its rollout `tr
 ### 2026-12-23T05:09:10.840Z - Started on branch feat/codex-continue (implementer subagent), with 0222-7wb's two open criteria.
 
 ### 2026-12-23T06:04:07.907Z - Rebuilt on main after the documentation restructure (2026-12-23): branch feat/codex-mcp-repo carries the reviewed code commits of feat/codex-continue, docs moved into the new layout; tests pass (race, MongoDB suites, plugin).
+
+### 2026-12-23T06:04:52.110Z - PR #104 opened (2026-12-23): https://github.com/robbiebyrd/clued/pull/104

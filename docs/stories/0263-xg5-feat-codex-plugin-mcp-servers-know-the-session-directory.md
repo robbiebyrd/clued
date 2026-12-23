@@ -6,7 +6,7 @@ type: feat
 status: complete
 priority: "3"
 created: "2026-12-22T17:16:04.442Z"
-updated: "2026-12-23T06:04:07.502Z"
+updated: "2026-12-23T06:04:51.620Z"
 started: "2026-12-23T03:05:48.410Z"
 completed: "2026-12-23T05:08:22.536Z"
 tags:
@@ -27,6 +27,8 @@ links:
       - docs/agents.md
   specs:
     - mind-palace/session/agents/codex/testdata/README.md
+  web:
+    pull-request: https://github.com/robbiebyrd/clued/pull/104
   stories:
     - ["0209-tdt", "included"]
     - ["0237-kdn", "depends"]
@@ -101,3 +103,5 @@ Install clued from a local marketplace into a pinned Codex, open a session in an
 ### 2026-12-23T05:08:20.625Z - Trim reviewed (two findings rounds; re-review approved): fix round 1 (07971ee, fcd5e3c) restored two facts and made TestCodexPluginToolBudget an upper bound of Codex 0.179.0's count (55,973 of 56,000 with the environment-qualified names; about 54,800 with Codex's default naming, cap 64,000). Criterion 1 checked on the build before fix round 1 (text only changed since, still under the cap). go test -race ./... passed (109 packages); the MongoDB suites run in CI.
 
 ### 2026-12-23T06:04:07.501Z - Rebuilt on main after the documentation restructure (2026-12-23): branch feat/codex-mcp-repo carries the reviewed code commits of feat/codex-continue, docs moved into the new layout; tests pass (race, MongoDB suites, plugin).
+
+### 2026-12-23T06:04:51.620Z - PR #104 opened (2026-12-23): https://github.com/robbiebyrd/clued/pull/104

@@ -6,7 +6,7 @@ type: feat
 status: in_progress
 priority: "3"
 created: "2026-12-21T14:50:51.069Z"
-updated: "2026-12-23T06:04:08.153Z"
+updated: "2026-12-23T06:04:53.393Z"
 started: "2026-12-23T03:25:00.127Z"
 completed: "2026-12-23T03:12:54.827Z"
 tags:
@@ -24,6 +24,8 @@ links:
   specs:
     - docs/plans/0030-nrn-dsgn-clued-for-codex-and-other-agents-through-open-standards.md
     - docs/plans/0032-z7t-impl-implement-clued-for-codex-and-other-agents.md
+  web:
+    pull-request: https://github.com/robbiebyrd/clued/pull/104
   stories:
     - ["0266-xho", "depends"]
   plans:
@@ -78,3 +80,5 @@ Per plan 0032-z7t section 5.2, including a golden that Claude Code events are un
 ### 2026-12-23T05:37:11.604Z - Criterion wording changed (2026-12-23, controller ruling after review of 0266-xho): project_path is the decoded form backfill already stores for Claude Code, not the encoded folder name; the encoded form would break restore, which encodes the stored value again.
 
 ### 2026-12-23T06:04:08.152Z - Rebuilt on main after the documentation restructure (2026-12-23): branch feat/codex-mcp-repo carries the reviewed code commits of feat/codex-continue, docs moved into the new layout; tests pass (race, MongoDB suites, plugin).
+
+### 2026-12-23T06:04:53.393Z - PR #104 opened (2026-12-23): https://github.com/robbiebyrd/clued/pull/104
