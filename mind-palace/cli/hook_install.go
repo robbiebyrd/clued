@@ -39,10 +39,10 @@ func (f *codexFlags) options(a *App) (register.CodexOptions, error) {
 	dir := filepath.Dir(absPath(path))
 	o := register.CodexOptions{HooksFile: f.hooksFile, ConfigToml: f.configToml, RecordFile: f.recordFile, Launcher: f.launcher}
 	if o.RecordFile == "" {
-		o.RecordFile = filepath.Join(dir, "codex-hooks.json")
+		o.RecordFile = filepath.Join(dir, register.CodexRecordName)
 	}
 	if o.Launcher == "" {
-		o.Launcher = filepath.Join(dir, "bin", "clued-hook")
+		o.Launcher = filepath.Join(dir, "bin", register.LauncherName)
 	}
 	return o, nil
 }

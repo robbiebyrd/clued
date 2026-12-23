@@ -89,7 +89,7 @@ off.
 | `code-language-detector` | `transcript_lines` | Languages of fenced code blocks |
 | `error-flag` | `transcript_lines` | Lines that report an error (failed hook, failed tool, error text); a tool result that is the harness's refusal (denied permission, blocked by a hook, invalid input, declined by the user, symlink) is also `rejected` with its `rejection` and `tool_use_id`, and `search_commands`, `file_history` and `get_activities` leave such calls out unless `include_rejected` |
 | `file-snapshot-extractor` | `transcript_lines` | Files and languages in a file-history snapshot |
-| `hook-linker` | `transcript_lines` | Links a line to the hook events of the tool calls it mentions |
+| `hook-linker` | `transcript_lines` | Links a line to the hook events of the tool calls it mentions, within its own session and account |
 | `intent-classifier` | `transcript_lines` | question, instruction, feedback, correction, approval or slash_command |
 | `line-classifier` | `transcript_lines` | user_prompt, assistant, tool_result, hook_success, hook_error, session_meta or unknown |
 | `message-stats` | `transcript_lines` | Characters, words and content blocks |
@@ -223,7 +223,7 @@ clued keeps a memory of the project: notes, handoffs, a pinned note and the day,
 | `disabledEnrichers` | `[]` | | Enricher names to skip |
 | `enabledEnrichers` | `[]` | | Enricher names to switch on among those that ship disabled (`["privacy-redact"]`); `disabledEnrichers` wins when a name is in both |
 | `claudeAppConfigPath` | the Claude desktop app's `config.json` | `CLUED_CLAUDE_APP_CONFIG_PATH` | Where the account id is read from |
-| (env only) | `events.wal` next to the config file | `CLUED_WAL_PATH` | Write-ahead log; not read from the config file |
+| `walPath` | `events.wal` next to the config file | `CLUED_WAL_PATH` | Write-ahead log, where events wait while the daemon or the server cannot take them; an absolute path or `~/…` (a relative one is ignored, and on Windows so is `/c/…`: write `C:/…`) in a folder of yours that not everyone can write to. Restart the daemon after changing it; events still in the old file are not moved |
 | `devRepoPath` | | | Source checkout that `scripts/clued` builds and runs instead of an installed binary (plugin developers) |
 | `serverUrl` | | `CLUED_SERVER_URL` | Switches to [remote mode](../README.md#remote-mode): the clued server everything is sent to; `mongoUrl` is then ignored |
 | `serverToken` | | `CLUED_SERVER_TOKEN` | The bearer token the server minted; the file is written `0600` because of it |
@@ -296,8 +296,8 @@ The socket is checked before the daemon listens, and it refuses to start
   `chmod 700` it, or remove `socketPath`;
 - `daemon lock: …`: the folder's file system does not support `flock`
   (some network home folders; see below);
-- `CLUED_WAL_PATH` is relative (it must be absolute), or its folder can be
-  written by every user;
+- `CLUED_WAL_PATH` is relative (it must be absolute), or the folder of the
+  WAL (`walPath` or `CLUED_WAL_PATH`) can be written by every user;
 - the path is a symlink, a file that is not a socket, or a socket or folder
   another user owns: remove it after checking what it is.
 
@@ -308,9 +308,10 @@ names the running daemon's pid and socket). A daemon started while an old
 one is still stopping, its socket gone, waits up to 15 seconds for the old
 one's lock. A socket left by a daemon that died is replaced on the next
 start. The daemon writes its pid in `daemon.pid` next to its lock;
-`session-start` (after a plugin update) and `uninstall` stop the daemon by
-that pid, after checking it is your `mind-palace session daemon`, never by
-name.
+`session-start` (after a plugin update), Codex's session start (the same
+rules, see [plugin.md](plugin.md#hooks-served-by-the-binary)) and
+`uninstall` stop the daemon by that pid, after checking it is your
+`mind-palace session daemon`, never by name.
 
 **Home folder on NFS or SMB.** The lock is a `flock`. With a home shared
 between hosts, one host's daemon holds it and the other hosts' hooks write
@@ -319,9 +320,11 @@ across hosts; when it does not, two daemons can share the WAL; and where
 `flock` is not supported at all (some network file systems, macOS network
 homes among them) the daemon refuses to start with `daemon lock: …`. Give
 each host local paths: `socketPath` in a `chmod 700` folder on a local
-disk (on Linux, `/run/user/<uid>`), and an absolute `CLUED_WAL_PATH` in
-the environment Claude Code starts with, in a folder of yours on a local
-disk (not `/run/user/<uid>`, which is cleared at logout).
+disk (on Linux, `/run/user/<uid>`), and an absolute `walPath` in a folder
+of yours on a local disk (not `/run/user/<uid>`, which is cleared at
+logout). The hosts share `config.json` too: where one path is not local on
+each of them, set `CLUED_SOCKET_PATH` and `CLUED_WAL_PATH` in the
+environment Claude Code starts with instead.
 
 When another process holds the daemon's port, capture goes on over the
 socket; `scripts/clued context daemon-status` then says `port 8085

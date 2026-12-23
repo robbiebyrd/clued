@@ -70,8 +70,9 @@ Business rules live in `service/` (plans and stories), `session/`
 (`agenthook/claudecode`, `agenthook/codex`), runs the listeners of
 `App.hookRegistry` in `cli/hook_listeners.go` (sync: `write-guard`,
 `peer-guard`, `stop-guard`, `status-review`, `prime`; background:
-`capture`, `context-warm`, which `hooks/event-relay` and
-`hooks/session-start` run with `--background`) and prints the agent's
+`daemon-start` (Codex's session start only; the start rules are in
+`session/daemonstart`), `capture`, `context-warm`, which `hooks/event-relay`
+and `hooks/session-start` run with `--background`) and prints the agent's
 encoded reply, bare hook JSON, not the `{"ok": …}` envelope. It always
 exits 0 and logs problems to `<config dir>/hook.log` (it replaces the `relay.log` of older versions). The synchronous listeners of one Codex event must add up to
 at most `codex.EntryTimeout` (10 s): `TestCodexSyncDeadlinesFitTheEntryTimeout`

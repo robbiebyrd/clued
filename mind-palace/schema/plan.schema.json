@@ -151,13 +151,14 @@
           "additionalProperties": false,
           "properties": {
             "specs": {
-              "description": "File paths of the designs/specs this plan builds on. A design written today is a dsgn plan, linked through plans instead; an impl plan needs one or the other.",
+              "description": "Paths or URLs of the designs/specs this plan builds on. A design written today is a dsgn plan, linked through plans instead; an impl plan needs one or the other.",
               "type": "array",
               "minItems": 1,
               "items": {
                 "anyOf": [
                   { "type": "string", "pattern": "^\\.{0,2}/?[^\\s]+\\.[A-Za-z0-9]+$", "description": "Relative file path." },
-                  { "type": "string", "pattern": "^[A-Za-z0-9._~-]+@[A-Za-z0-9.-]+:[^\\s]+$", "description": "File URL." }
+                  { "type": "string", "format": "uri", "pattern": "^https?://", "description": "Web URL." },
+                  { "type": "string", "pattern": "^[A-Za-z0-9._~-]+@[A-Za-z0-9.-]+:[^\\s]+$", "description": "scp-style git address (user@host:path)." }
                 ]
               }
             },

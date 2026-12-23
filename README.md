@@ -111,7 +111,8 @@ call. To host a clued server for several machines, see
 ## A short tour
 
 **Session start.** The plugin's `SessionStart` hooks start the local daemon
-(local mode) and inject the prime report: the environment, the clued
+(local mode; Codex's session start does too once its hooks are installed)
+and inject the prime report: the environment, the clued
 config in use, the first lines of README.md, AGENTS.md and CLAUDE.md, the branch and
 its divergence from the base branch, the last commits, the diff stat, the
 open stories and plans, the last captured session and the project's memory

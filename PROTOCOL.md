@@ -261,9 +261,11 @@ at once.
   WAL replay; at `SessionEnd` and `PreCompact` the detached memory run
   (`SessionEnd`: `scripts/clued session memory run --session <session_id> --quiet --delay 10s`; `PreCompact`: the same with `--checkpoint`; none when `memory.engine` or `CLUED_MEMORY_ENGINE` is `off` or the session has `CLUED_MEMORY=off`).
 - If the shim cannot run (no binary yet) or `hook run` exits non-zero, the
-  body is appended as one line to the write-ahead log
-  `${CLUED_WAL_PATH:-~/.claude/plugins/data/clued/events.wal}` and the hook
-  exits 0. `CLUED_RELAY_MAX_TIME` is gone.
+  body is appended as one line to the write-ahead log and the hook exits 0.
+  The log is the one the binary uses (`walPath`, section 11.1):
+  `CLUED_WAL_PATH`, else `walPath` from the config file (read with `jq`;
+  without it, only the variable moves this fallback), else
+  `~/.claude/plugins/data/clued/events.wal`. `CLUED_RELAY_MAX_TIME` is gone.
 - Local mode in a Claude Code cloud container (`CLAUDE_CODE_REMOTE=true`):
   reads stdin and exits 0; nothing is posted or buffered (no daemon runs
   there, see 2.3).
@@ -311,6 +313,10 @@ then writes), `hooks/remove-remember-listener`, then:
 - Local mode in a Claude Code cloud container (`CLAUDE_CODE_REMOTE=true`):
   exits 0 after the two hooks above; no daemon is started, since the
   container is reclaimed with the session (`check-setup` asks for a server).
+
+Codex has no such script: once its hooks are installed, the `daemon-start`
+listener of its `SessionStart` (section 2.6) starts the daemon by the same
+rules.
 
 ### 2.4 `hooks/check-setup`
 
@@ -427,6 +433,7 @@ answers first) and timeout:
 | `stop-guard` | sync | `agent.stop` | 10 | 2 s |
 | `status-review` | sync | `session.start`, `prompt.submitted` | 10 | 3 s |
 | `prime` | sync | `session.start` | 20 | 4 s |
+| `daemon-start` | background | `session.start` of Codex only | -10 | 15 s |
 | `capture` | background | every event | 0 | 10 s |
 | `context-warm` | background | `session.start`, `prompt.submitted`, `tool.post` (after a tool that writes, edits or runs a shell command), `file.edited`, `agent.stop`, `cwd.changed` | 10 | 3 s |
 
@@ -838,6 +845,58 @@ Code it stays a `catch-up: transcript path is outside the projects
 directory: "<path>"` note. The event is stored through the
 redacting store; the projection `agent_event` is made on insert, outside it.
 
+**Listener `daemon-start`** (Codex's `SessionStart` only, `--background`,
+before `capture`). Codex has no session-start script, so its session start
+starts the local daemon the way `hooks/session-start` does for Claude Code
+(section 2.3). It does nothing in remote mode (`serverUrl` or
+`CLUED_SERVER_URL`), with `CLUED_NO_CAPTURE=1` (the listener is skipped), in a
+Claude Code cloud container (`CLAUDE_CODE_REMOTE=true`), for a `--config`
+other than the default `~/.claude/plugins/data/clued/config.json`, when
+`codex-hooks.json` (the record `hook install --agent codex` writes) is not
+next to that config, or on Windows: the launcher is a bash script that cannot
+be executed there, so the start is skipped and nothing is logged. Otherwise, in the config folder:
+
+1. It takes `daemon.start.lock` (an exclusive `flock`, created 0600, never
+   through a symlink), waiting for another start to finish,
+   so session starts that run at once launch one daemon.
+2. It runs `bin/clued-hook --locate` (the launcher, which runs the plugin's
+   `scripts/clued`: the binary it would run, the release the plugin pins, a
+   dev build rebuilt first when `devRepoPath` is set), and stops this
+   config's daemon when it is older than that binary: the located path
+   differs from `daemon.binary` and the daemon answers `GET /health` on its
+   socket (or anything does on its TCP port), or the file at the located
+   path was modified after the daemon started: when `daemon.pid` was
+   written, or `daemon.binary` when that is earlier (a time in the future is
+   ignored). The second rule sees a
+   dev build whoever rebuilt it, the hook run Codex just started included;
+   `bin/.rebuilt` is `hooks/session-start`'s signal and is neither read nor
+   removed. The daemon to stop is found and checked by the rules of section
+   2.3 (`daemon.pid` next to the socket, else the `lsof` listener on the port
+   holding no `daemon.lock`; `ps -ww` shows a process of the user's whose
+   command line ends in `/mind-palace session daemon`); it is sent `SIGTERM`
+   and waited for up to 5 s. Nothing is stopped by name.
+3. When nothing answers on the socket, it writes the located path to
+   `daemon.binary` (0600), starts `bin/clued-hook session daemon` in a new
+   session (detached: it outlives the hook run) with the config folder as its
+   working directory and stdout and stderr appended to `daemon.log` (emptied
+   first when it is over 1 MiB), and polls the health endpoint for up to 3 s. A daemon that exits in that time
+   is the hook.log line `codex: background listener daemon-start: error:
+   SessionStart session=<id>: daemon exited on startup: <the last line it
+   logged>`; one still starting is not a problem (the capture writes the
+   event to the WAL, which the daemon replays), nor is one that exits because
+   another daemon of the config holds the lock.
+
+When the launcher resolves no binary and no daemon answers, nothing is
+launched and `daemon.binary` stays; the hook.log line gives the shim's
+reason. The same holds when the listener's 15 s end before the launch: what
+could not be checked in time is never taken for a missing daemon or binary.
+An older daemon is stopped only with 6 s left, enough to start the next.
+
+A second daemon of the same config, started anyway (by Claude Code's
+`session-start` at the same moment, or after the 3 s wait), cannot take the
+one-daemon lock (section 4.1) and exits 0 with `clued daemon already
+running`, touching neither the socket nor the WAL.
+
 **Listener `context-warm`** (remote mode only; it returns at once in local
 mode). For the events of section 4.8 it warms the context cache with 2 s at
 most; its problems are lines of `hook.log` like the capture's.
@@ -885,7 +944,12 @@ Resolution order:
    and `mind-palace_<os>_<arch>[.exe]` (`<os>` is `darwin`, `linux` or
    `windows`; `<arch>` is `amd64`, `arm64` or `arm`) into
    `~/.claude/plugins/data/clued/bin/releases/v<version>/`, verifies the
-   checksum and removes older release directories. A failed download leaves
+   checksum and then removes every other release directory in which nothing
+   changed for 49 hours. A call that uses a release writes the time (epoch
+   seconds) to `.last-used` in its directory when the time there is an hour
+   old or more, so a release that another checkout used in the last 48 hours
+   stays; a directory that cannot be written is used without the marker. A
+   failed download leaves
    `.download-failed` behind and is not retried for ten minutes; concurrent
    hooks wait on `.download.lock` (a file created exclusively) for up to a
    minute, and one that takes the lock
@@ -1044,9 +1108,11 @@ socket. Where `flock` fails outright (some network file systems answer
 refuses to start (`daemon lock: …`). In each case give every host its own
 local paths: `socketPath` in a folder on a local disk that only the user
 can open (on Linux, `$XDG_RUNTIME_DIR`, `/run/user/<uid>`), and an
-absolute `CLUED_WAL_PATH` in the environment Claude Code starts with, in a
-folder of the user's on a local disk (not `/run/user/<uid>`, a tmpfs
-cleared at logout, which would lose the events the WAL holds).
+absolute `walPath` in a folder of the user's on a local disk (not
+`/run/user/<uid>`, a tmpfs cleared at logout, which would lose the events
+the WAL holds). The config file is shared by those hosts too: where the
+same path is not local on each, set `CLUED_SOCKET_PATH` and
+`CLUED_WAL_PATH` in the environment Claude Code starts with instead.
 
 Windows has no socket (`socketPath` is ignored there) and serves every
 route on TCP; the port is then required: taken, the daemon prints `clued
@@ -2255,7 +2321,7 @@ caller's own account events, so it needs no permission.
 | `GET /sessions/{id}` | | the session |
 | `GET /sessions/{id}/full` | | the session joined with its lines, blobs and events |
 | `POST /hook-events` | an array of events, each with `session_id`; a string `created_at` is parsed as RFC 3339 | `{"inserted": n}` (a partial failure is 502 naming how many went in) |
-| `POST /hook-events/by-tool-use` | `{"session_id", "tool_use_ids": […]}` (an empty session id matches every session) | event ids |
+| `POST /hook-events/by-tool-use` | `{"session_id", "tool_use_ids": […]}` (an empty session id matches every session of the account) | ids of the token's account's events whose `agent_event.tool.call_id` is one of `tool_use_ids`; another account's events are never matched, and an account named in the body is ignored |
 | `POST /transcript-lines/last-model` | `{"session_id", "seq" (omitted or negative for any), "at" (omitted for any time)}` | the model of the newest assistant line of the session below `seq` and not after `at`, as a string (`""` when none) |
 | `PUT /transcript-lines` | up to 500 `TranscriptLine`s (`session_id`, `seq`, `line`) | `{"upserted": n}` |
 | `GET /transcript-lines/count?session=` | | an integer |
@@ -2656,10 +2722,11 @@ behind the bearer token as OTLP/HTTP (`session/otlp`):
 | `POST /v1/metrics` | `ExportMetricsServiceRequest`, the same encodings | `200` with an empty `ExportMetricsServiceResponse`; the data points are decoded and not stored |
 
 Errors carry a `google.rpc.Status` (`code`, `message`) in the request's
-encoding (JSON for an unknown content type): `400` for a body that does not
-decode or an unknown `Content-Encoding`, `401` without a token, `405` for
-another method, `413` above the limit, `415` for a content type other than
-those two, `503` when the store fails (an exporter retries it).
+encoding (JSON for a missing or unknown content type): `400` for a body that
+does not decode or an unknown `Content-Encoding`, `401` without a token,
+`405` with `Allow: POST` for another method, `413` above the limit, `415` for
+a content type other than those two, `503` when the store fails (an exporter
+retries it).
 
 **Local mode.** The daemon receives the export over HTTPS on its OTLP
 receiver, `https://127.0.0.1:<otlpPort>` (section 4.1), without a token:
@@ -4185,7 +4252,9 @@ Windows checkout), and with LF otherwise.
   the stored list. The HTTP and WebSocket server, the clued server's store
   API and the GitHub sync stamp nothing.
 - `links`: `repo` (`remote`, `local`; stories also `pull_request` and
-  `files`), `specs` (paths or URLs), `web` (label to URL), `plans` and
+  `files`), `specs` (each a file path with an extension, an `http://` or
+  `https://` URL, or an scp-style `user@host:path` address, the same for
+  plans and stories), `web` (label to URL), `plans` and
   `stories` (lists of `[id, relation]`, a story's plan link optionally
   `[id, relation, sections]`).
 - `progress`: a map from numbered heading to `{status}`, with a `stories`
@@ -4241,7 +4310,7 @@ the environment:
 | `fileHistoryDir` | `CLUED_FILE_HISTORY_DIR` | `~/.claude/file-history` | file-history backups |
 | `enabledEnrichers`, `disabledEnrichers` | | `[]` | enricher names or groups to switch on or off |
 | `claudeAppConfigPath` | `CLUED_CLAUDE_APP_CONFIG_PATH` | `~/Library/Application Support/Claude/config.json` | where the account id is read |
-| `walPath` | `CLUED_WAL_PATH` | `<config dir>/events.wal` | the write-ahead log |
+| `walPath` | `CLUED_WAL_PATH` | `<config dir>/events.wal` | the write-ahead log, where hooks buffer events the daemon or the server did not take: an absolute path or `~/…`. A relative key is ignored with a warning, for the default; a relative variable is refused by the daemon (section 4.1). On Windows an absolute path starts with a drive (`C:/…`) or a share (`//server/share/…`); Git Bash's `/c/…` counts as relative. Its folder must be the user's and not writable by everyone. Only the log moves: the other state stays in `<config dir>`. Restart the daemon after a change; events still in the old file are not moved |
 | `serverUrl` | `CLUED_SERVER_URL` | | remote mode when set |
 | `serverToken` | `CLUED_SERVER_TOKEN` | | the bearer token |
 | `serverKey` | `CLUED_SERVER_KEY` | | an environment key: with no `serverToken`, the client exchanges it for a short-lived token (section 7.11), cached in `<config dir>/server-token.json` |

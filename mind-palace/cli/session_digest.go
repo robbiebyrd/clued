@@ -199,7 +199,7 @@ func (a *App) digestService(store session.Store) *digest.Service {
 		Store:       store,
 		AccountID:   account,
 		Query:       &query.Service{Store: store, AccountID: account, Prices: cfg.ModelPrices},
-		TemplateDir: filepath.Join(configDir(cfg), "digest"),
+		TemplateDir: filepath.Join(cfg.Dir(), "digest"),
 	}
 }
 
