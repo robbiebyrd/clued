@@ -176,6 +176,14 @@ The same listeners as in Claude Code answer: the write guard (it checks Codex's
 `apply_patch` hunks too), the peer and stop guards, the status review, the
 prime report and the capture of the session.
 
+- **Daemon.** In local mode a Codex session start starts the capture daemon
+  when none answers, as a Claude Code session start does, so Codex works
+  without Claude Code running: the binary comes from the launcher, the
+  daemon's output goes to `~/.claude/plugins/data/clued/daemon.log`, and a
+  daemon left from an older release is replaced. It is not started in remote
+  mode, with `CLUED_NO_CAPTURE=1`, or before the hooks are installed (no
+  `codex-hooks.json`). Until a daemon answers, events wait in `events.wal`.
+
 - **Trust.** Codex runs a hook only once its definition hash is trusted, so the
   install also writes a `[hooks.state."<key>"]` table with `trusted_hash` per
   entry into `~/.codex/config.toml` (every other byte stays). The command prints

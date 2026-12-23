@@ -10,10 +10,12 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/register"
 	"github.com/robbiebyrd/clued/mind-palace/config"
 	"github.com/robbiebyrd/clued/mind-palace/hookguard"
 	"github.com/robbiebyrd/clued/mind-palace/kind"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonstart"
 	"github.com/robbiebyrd/clued/mind-palace/store"
 )
 
@@ -28,6 +30,7 @@ const (
 	primeTimeout         = 4 * time.Second
 	captureTimeout       = 10 * time.Second
 	contextWarmTimeout   = 3 * time.Second
+	daemonStartTimeout   = 15 * time.Second
 	statusReviewInterval = 30 * time.Minute
 )
 
@@ -63,6 +66,14 @@ func (a *App) hookRegistry() *agenthook.Registry {
 			Name: "prime", Mode: agenthook.Sync, Priority: 20, Timeout: primeTimeout, SkipNoCapture: true,
 			Kinds:  []agenthook.Kind{agenthook.KindSessionStart},
 			Handle: a.listenPrime,
+		},
+		{
+			// Codex has no session-start script: its session start starts the
+			// daemon, before the capture posts the event to it.
+			Name: "daemon-start", Mode: agenthook.Background, Priority: -10, Timeout: daemonStartTimeout, SkipNoCapture: true,
+			Agents:  []string{"codex"},
+			Kinds:   []agenthook.Kind{agenthook.KindSessionStart},
+			Observe: a.listenDaemonStart,
 		},
 		{
 			Name: "capture", Mode: agenthook.Background, Priority: 0, Timeout: captureTimeout, SkipNoCapture: true,
@@ -196,6 +207,33 @@ func (a *App) listenCapture(ctx context.Context, ev *agenthook.Event) error {
 		return errors.Join(err, startMemoryFor(cfg, ev))
 	}
 	return a.captureLocal(ctx, cfg, ev, doc)
+}
+
+// ensureDaemon is daemonstart.Ensure; tests replace it.
+var ensureDaemon = daemonstart.Ensure
+
+// listenDaemonStart starts the local daemon at a Codex session start when
+// none answers, as hooks/session-start does for Claude Code: in local mode
+// only, outside a Claude Code cloud container, for the default config (the
+// launcher and the daemon it runs read that one) and only once Codex's hooks
+// are installed (the record codex-hooks.json next to it).
+func (a *App) listenDaemonStart(ctx context.Context, ev *agenthook.Event) error {
+	cfg := a.sessionConfig()
+	if cfg.Remote() || os.Getenv("CLAUDE_CODE_REMOTE") == "true" {
+		return nil
+	}
+	dir := defaultConfigFolder(a.sess.configPath)
+	if dir == "" || !register.CodexRecorded(filepath.Join(dir, register.CodexRecordName)) {
+		return nil
+	}
+	_, err := ensureDaemon(ctx, daemonstart.Options{
+		Endpoint: cfg.DaemonEndpoint(), Port: cfg.Port, Dir: dir,
+		Launcher: filepath.Join(dir, "bin", register.LauncherName),
+	})
+	if err != nil {
+		return fmt.Errorf("%s session=%s: %w", ev.NativeName, ev.Session.ID, err)
+	}
+	return nil
 }
 
 // startMemoryRun starts `session memory run` detached; tests replace it.
