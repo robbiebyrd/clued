@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -470,8 +471,16 @@ func testInstructionsAreAgentNeutral(t *testing.T) {
 		}
 		raw, err := json.Marshal(tool.InputSchema)
 		must(t, err)
-		if !strings.Contains(string(raw), `"agent":{"enum":["claude-code","codex"]`) {
-			t.Errorf("find_sessions does not name the agents: %s", raw)
+		var schema struct {
+			Properties struct {
+				Agent struct {
+					Enum []string `json:"enum"`
+				} `json:"agent"`
+			} `json:"properties"`
+		}
+		must(t, json.Unmarshal(raw, &schema))
+		if got := schema.Properties.Agent.Enum; !slices.Equal(got, []string{"claude-code", "codex"}) {
+			t.Errorf("find_sessions' agent parameter names %q, want claude-code and codex: %s", got, raw)
 		}
 	}
 	// Where the data comes from Claude Code only, the description says so.

@@ -245,7 +245,7 @@ const toolSchemas = `{
     }
   },
   "file_history": {
-    "description": "Which captured sessions touched a file, most recent first: files, read, edit and write counts, lines added and removed, edited spans, first and last touch. Result cut to about 4000 tokens (max_tokens, at least 200); to continue, pass its next as cursor with the same arguments.",
+    "description": "Which captured sessions touched a file, most recent first: files, read, edit and write counts, lines added and removed, edited spans, first and last touch. Result cut to about 4000 tokens (max_tokens ≥ 200); to continue, pass its next as cursor with the same arguments.",
     "inputSchema": {
       "properties": {
         "cursor": {
@@ -285,7 +285,7 @@ const toolSchemas = `{
     }
   },
   "find_errors": {
-    "description": "Transcript lines that reported an error (failed hook, API error, failed tool result, error text), newest first. Result cut to about 4000 tokens (max_tokens, at least 200); to continue, pass its next as cursor with the same arguments.",
+    "description": "Transcript lines that reported an error (failed hook, API error, failed tool result, error text), newest first. Result cut to about 4000 tokens (max_tokens ≥ 200); to continue, pass its next as cursor with the same arguments.",
     "inputSchema": {
       "properties": {
         "cursor": {
@@ -323,7 +323,7 @@ const toolSchemas = `{
     }
   },
   "find_sessions": {
-    "description": "Find captured agent sessions, newest first, with agent, model, live state, hotness and title. Text filters are case-insensitive regexes. Result cut to about 4000 tokens (max_tokens, at least 200); to continue, pass its next as cursor with the same arguments.",
+    "description": "Find captured agent sessions, newest first, with agent, model, live state, hotness and title. Text filters are case-insensitive regexes. Result cut to about 4000 tokens (max_tokens ≥ 200); to continue, pass its next as cursor with the same arguments.",
     "inputSchema": {
       "properties": {
         "agent": {
@@ -436,7 +436,7 @@ const toolSchemas = `{
     }
   },
   "get_activities": {
-    "description": "What agents did in captured sessions, newest first: per transcript line its kind, label (the tool) and detail (prompt, command, file, pattern, commit subject…), and state changes (kind state, label the state). Repeats of one tool activity are one entry with a count. Result cut to about 4000 tokens (max_tokens, at least 200); to continue, pass its next as cursor with the same arguments.",
+    "description": "What agents did in captured sessions, newest first: per transcript line its kind, label (the tool) and detail (prompt, command, file, pattern, commit subject…), and state changes (kind state, label the state). Repeats of one tool activity are one entry with a count. Result cut to about 4000 tokens (max_tokens ≥ 200); to continue, pass its next as cursor with the same arguments.",
     "inputSchema": {
       "properties": {
         "cursor": {
@@ -516,7 +516,7 @@ const toolSchemas = `{
     }
   },
   "get_full_session": {
-    "description": "One session's record: metadata, transcript and subagent lines, blob metadata (no content) and hook events, or the sections asked for, each with an equal share of the budget. Result cut to about 8000 tokens (max_tokens, at least 200); to continue, pass its next as cursor with the same arguments.",
+    "description": "One session's record: metadata, transcript and subagent lines, blob metadata (no content) and hook events, or the sections asked for, each with an equal share of the budget. Result cut to about 8000 tokens (max_tokens ≥ 200); to continue, pass its next as cursor with the same arguments.",
     "inputSchema": {
       "properties": {
         "cursor": {
@@ -549,7 +549,7 @@ const toolSchemas = `{
     }
   },
   "get_limits": {
-    "description": "Context-window and usage-limit samples from Claude Code's status line, newest first: context use, five-hour and seven-day limits with resets, model, cost. Result cut to about 4000 tokens (max_tokens, at least 200); to continue, pass its next as cursor with the same arguments.",
+    "description": "Context-window and usage-limit samples from Claude Code's status line, newest first, account-wide unless scoped: context use, five-hour and seven-day limits with resets, model, cost. Result cut to about 4000 tokens (max_tokens ≥ 200); to continue, pass its next as cursor with the same arguments.",
     "inputSchema": {
       "properties": {
         "cursor": {
@@ -582,7 +582,7 @@ const toolSchemas = `{
     }
   },
   "get_lines": {
-    "description": "Whole transcript lines of a session by seq (from search_transcripts, find_errors, read_transcript). Result cut to about 8000 tokens (max_tokens, at least 200); to continue, pass its next as cursor with the same arguments.",
+    "description": "Whole transcript lines of a session by seq (from search_transcripts, find_errors, read_transcript). Result cut to about 8000 tokens (max_tokens ≥ 200); to continue, pass its next as cursor with the same arguments.",
     "inputSchema": {
       "properties": {
         "cursor": {
@@ -592,7 +592,7 @@ const toolSchemas = `{
           "type": "number"
         },
         "seqs": {
-          "description": "1 to 100",
+          "description": "1 to 100 seqs",
           "items": {
             "type": "number"
           },
@@ -610,7 +610,7 @@ const toolSchemas = `{
     }
   },
   "get_session_context": {
-    "description": "Summarise one session: metadata, recent shell commands, first and last transcript lines, latest memory records, usage, turns and, when Claude Code exported OpenTelemetry events for it, their telemetry. A cut result trims the lines; its next is a read_transcript cursor. Result cut to about 8000 tokens (max_tokens, at least 200).",
+    "description": "Summarise one session: metadata, recent shell commands, first and last transcript lines, latest memory records, usage, turns and, when Claude Code exported OpenTelemetry events for it, their telemetry. A cut result trims the lines; its next is a read_transcript cursor. Result cut to about 8000 tokens (max_tokens ≥ 200).",
     "inputSchema": {
       "properties": {
         "max_tokens": {
@@ -667,7 +667,7 @@ const toolSchemas = `{
     }
   },
   "read_transcript": {
-    "description": "Read a session's transcript lines in order from offset. Result cut to about 8000 tokens (max_tokens, at least 200); to continue, pass its next as cursor with the same arguments.",
+    "description": "Read a session's transcript lines in order from offset. Result cut to about 8000 tokens (max_tokens ≥ 200); to continue, pass its next as cursor with the same arguments.",
     "inputSchema": {
       "properties": {
         "cursor": {
@@ -760,7 +760,7 @@ const toolSchemas = `{
     "inputSchema": {
       "properties": {
         "project_path": {
-          "description": "Overrides the recorded one",
+          "description": "Overrides the recorded one (another user or home)",
           "type": "string"
         },
         "projects_dir": {
@@ -778,7 +778,7 @@ const toolSchemas = `{
     }
   },
   "search_commands": {
-    "description": "Search the shell commands of captured sessions, newest first. Result cut to about 4000 tokens (max_tokens, at least 200); to continue, pass its next as cursor with the same arguments.",
+    "description": "Search the shell commands of captured sessions, newest first. Result cut to about 4000 tokens (max_tokens ≥ 200); to continue, pass its next as cursor with the same arguments.",
     "inputSchema": {
       "properties": {
         "cursor": {
@@ -814,7 +814,7 @@ const toolSchemas = `{
     }
   },
   "search_memory": {
-    "description": "Search clued's memory across the account (session notes, roll-ups, remember's notes, digests, legacy claude-remember records), newest first; private notes only with include_private. Result cut to about 4000 tokens (max_tokens, at least 200); to continue, pass its next as cursor with the same arguments.",
+    "description": "Search clued's memory across the account (session notes, roll-ups, remember's notes, digests, legacy claude-remember records), newest first; private notes only with include_private. Result cut to about 4000 tokens (max_tokens ≥ 200); to continue, pass its next as cursor with the same arguments.",
     "inputSchema": {
       "properties": {
         "cursor": {
@@ -874,7 +874,7 @@ const toolSchemas = `{
     }
   },
   "search_transcripts": {
-    "description": "Search what captured sessions said (prompts, replies, tool calls and results) by words, best first, with a snippet per line; read_transcript at offset seq reads around a hit. Result cut to about 4000 tokens (max_tokens, at least 200); to continue, pass its next as cursor with the same arguments.",
+    "description": "Search what captured sessions said (prompts, replies, tool calls and results) by words, best first, with a snippet per line; read_transcript at offset seq reads around a hit. Result cut to about 4000 tokens (max_tokens ≥ 200); to continue, pass its next as cursor with the same arguments.",
     "inputSchema": {
       "properties": {
         "cursor": {
@@ -910,7 +910,7 @@ const toolSchemas = `{
     }
   },
   "usage": {
-    "description": "Token usage and estimated cost (USD, list prices) of captured sessions by session, model or day, each assistant message once; costliest first (days in order), per model, unpriced models in unpriced_models. Result cut to about 4000 tokens (max_tokens, at least 200); to continue, pass its next as cursor with the same arguments.",
+    "description": "Token usage and estimated cost (USD, list prices) of captured sessions by session, model or day, each assistant message once; costliest first (days in order), per model, unpriced models in unpriced_models. Result cut to about 4000 tokens (max_tokens ≥ 200); to continue, pass its next as cursor with the same arguments.",
     "inputSchema": {
       "properties": {
         "cursor": {

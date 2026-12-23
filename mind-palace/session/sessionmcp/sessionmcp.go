@@ -211,6 +211,11 @@ type toolSpec struct {
 }
 
 func (t *Tools) specs() []toolSpec {
+	// A remote set of tools has no repository of the caller's (project).
+	rememberProject := `"Project key (default: the call's repository's)"`
+	if t.remote {
+		rememberProject = `"Project key (required)"`
+	}
 	return []toolSpec{
 		{
 			name:        "find_sessions",
@@ -264,7 +269,7 @@ func (t *Tools) specs() []toolSpec {
 		{
 			name:        "remember",
 			description: "Write a memory note for this project: note, handoff (the next sessions start with it for seven days) or pinned (in every session; replaces the last). A private note is never injected or exported; <private>…</private> spans are dropped from others; secrets are masked.",
-			schema:      `{"type":"object","properties":{"text":{"type":"string","description":"Markdown"},"kind":{"type":"string","enum":["note","handoff","pinned"],"description":"Default note"},"private":{"type":"boolean"},"project":{"type":"string","description":"Project key (default: the call's repository's)"}},"required":["text"]}`,
+			schema:      `{"type":"object","properties":{"text":{"type":"string","description":"Markdown"},"kind":{"type":"string","enum":["note","handoff","pinned"],"description":"Default note"},"private":{"type":"boolean"},"project":{"type":"string","description":` + rememberProject + `}},"required":["text"]}`,
 			handler: tool(t, func(ctx context.Context, q *query.Service, args rememberArgs, _ *mcp.CallToolRequest) (any, error) {
 				project, err := t.project(ctx, args.Project)
 				if err != nil {
@@ -350,7 +355,7 @@ func (t *Tools) specs() []toolSpec {
 		},
 		{
 			name:        "get_limits",
-			description: "Context-window and usage-limit samples from Claude Code's status line, newest first: context use, five-hour and seven-day limits with resets, model, cost.",
+			description: "Context-window and usage-limit samples from Claude Code's status line, newest first, account-wide unless scoped: context use, five-hour and seven-day limits with resets, model, cost.",
 			schema:      `{"type":"object","properties":{"session_id":{"type":"string"},"git_origin":{"type":"string","description":"Regex"},"project_path":{"type":"string","description":"Regex"},"since":{"type":"string","description":"RFC 3339 time, or a duration back from now (24h)"},"limit":{"type":"number","description":"Default 20, max 500"}}}`,
 			readOnly:    true,
 			budget:      query.DefaultSearchTokens,
@@ -390,7 +395,7 @@ func (t *Tools) specs() []toolSpec {
 		{
 			name:        "get_lines",
 			description: "Whole transcript lines of a session by seq (from search_transcripts, find_errors, read_transcript).",
-			schema:      `{"type":"object","properties":{"session_id":{"type":"string"},"seqs":{"type":"array","items":{"type":"number"},"description":"1 to 100"}},"required":["session_id","seqs"]}`,
+			schema:      `{"type":"object","properties":{"session_id":{"type":"string"},"seqs":{"type":"array","items":{"type":"number"},"description":"1 to 100 seqs"}},"required":["session_id","seqs"]}`,
 			readOnly:    true,
 			budget:      query.DefaultReadTokens,
 			handler: listTool(t, "get_lines", query.DefaultReadTokens, func(ctx context.Context, q *query.Service, args query.GetLinesArgs) (any, error) {
@@ -400,7 +405,7 @@ func (t *Tools) specs() []toolSpec {
 		{
 			name:        "restore_session",
 			description: "Restore a captured session to the local disk: JSONL, subagent files, tool-result blobs, file-history backups.",
-			schema:      `{"type":"object","properties":{"session_id":{"type":"string"},"project_path":{"type":"string","description":"Overrides the recorded one"},"projects_dir":{"type":"string","description":"Overrides ~/.claude/projects"}},"required":["session_id"]}`,
+			schema:      `{"type":"object","properties":{"session_id":{"type":"string"},"project_path":{"type":"string","description":"Overrides the recorded one (another user or home)"},"projects_dir":{"type":"string","description":"Overrides ~/.claude/projects"}},"required":["session_id"]}`,
 			handler:     t.restoreHandler(),
 		},
 		{

@@ -142,7 +142,7 @@ type SetAssigneeParams struct {
 
 type PatchParams struct {
 	Document string         `json:"document"`
-	Patch    map[string]any `json:"patch" jsonschema:"Fields to set: title, purpose, type, status, priority, effort and tags (null clears), milestone, due_date, planned_start, planned_end (YYYY-MM-DD; empty clears), order, assignee (empty clears), progress, links (merged per kind; null clears a kind), plans"`
+	Patch    map[string]any `json:"patch" jsonschema:"Fields to set: title, purpose (stories), type, status, priority, effort (null clears), tags (list; null clears), milestone, due_date, planned_start, planned_end (YYYY-MM-DD; empty clears), order (integer), assignee (stories; empty clears), progress, links (merged per kind; null clears a kind), plans (= links.plans)"`
 	Force    bool           `json:"force,omitempty" jsonschema:"Skip the workflow check for status"`
 }
 
@@ -222,7 +222,7 @@ type CheckboxParams struct {
 	Document string  `json:"document"`
 	Index    int     `json:"index" jsonschema:"1-based, in document order, outside code blocks"`
 	State    string  `json:"state,omitempty" jsonschema:"open, done or not_applicable"`
-	Text     *string `json:"text,omitempty" jsonschema:"As last read"`
+	Text     *string `json:"text,omitempty" jsonschema:"As last read (empty too)"`
 	Count    int     `json:"count,omitempty" jsonschema:"Checkboxes as last read"`
 }
 
@@ -341,7 +341,12 @@ func For(k *kind.Kind) *Registry {
 	if k.CriteriaGate {
 		statusDesc += " complete needs every acceptance criterion checked, even with force."
 	}
-	statusDesc += " in_progress needs its dependencies complete, rejected or archived; complete also the documents whose blocks link names it (force overrides)."
+	statusDesc += " in_progress needs its dependencies complete, rejected or archived; complete needs the same of the documents whose blocks link names it (force overrides)."
+	if k.TracksStarted {
+		statusDesc += " Reaching in_progress sets started, complete sets completed (again on a later return)."
+	} else {
+		statusDesc += " Reaching complete sets completed (again on a later return)."
+	}
 	statusDesc += " archived moves the file to archive/ (leaving moves it back)."
 	Register(r, &Op{Name: "setStatus", Group: "fields", Description: statusDesc},
 		func(ctx context.Context, svc *service.Service, p SetStatusParams) (any, error) {

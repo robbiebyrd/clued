@@ -44,7 +44,7 @@ func budgetSchema(spec toolSpec) toolSpec {
 	// The rule is said once, in the description: every byte of the
 	// schema is in front of the model (plugin/codex_budget_test.go).
 	props["max_tokens"] = map[string]any{"type": "number"}
-	spec.description += fmt.Sprintf(" Result cut to about %d tokens (max_tokens, at least %d)", spec.budget, query.MinTokens)
+	spec.description += fmt.Sprintf(" Result cut to about %d tokens (max_tokens ≥ %d)", spec.budget, query.MinTokens)
 	if spec.name == "get_session_context" { // its next is a read_transcript cursor
 		spec.description += "."
 	} else {
