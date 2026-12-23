@@ -12,6 +12,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/value"
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
+	"github.com/robbiebyrd/clued/mind-palace/session/tail"
 )
 
 // These tests read whole rollouts as a later reader of the records will.
@@ -437,6 +438,59 @@ func decodeAll(typ string, payloads ...session.Doc) []record.Record {
 
 func outputOf(id string, output any) session.Doc {
 	return session.Doc{"type": "function_call_output", "call_id": id, "output": output}
+}
+
+// TestToolsOfAScript: a call no other line speaks of is whole, and what it
+// did is in its arguments too, where search looks.
+func TestToolsOfAScript(t *testing.T) {
+	for line, want := range map[string]string{
+		"a web search a script made":              `web_search {"queries":null,"query":"atif schema","type":"search"} {"type":"search","search":{"query":"atif schema","source":"web"}}`,
+		"a picture a script made":                 `image_generation null {"type":"generate_media","generate_media":{"modality":"image","prompt":"a blue door"}}`,
+		"a picture a script made, kept as a file": `image_generation null {"type":"generate_media","generate_media":{"modality":"image","prompt":"a green door"}}`,
+		"a pause of a script":                     `sleep {"duration_ms":500} null`,
+		"legacy mode, a page a script opened":     `web_search {"type":"open_page","url":"https://atif.example"} {"type":"web_fetch","web_fetch":{"url":"https://atif.example"}}`,
+		"legacy mode, a picture a script made":    `image_generation null {"type":"generate_media","generate_media":{"modality":"image","prompt":"a white door"}}`,
+		"a picture a script looked at":            `view_image {"path":"/work/shot.png"} {"type":"file_read","file_read":{"path":"/work/shot.png"}}`,
+		"a command on Windows":                    `exec_command {"cmd":"Get-ChildItem","workdir":"C:/work/shop"} {"type":"shell_command","shell_command":{"command":"Get-ChildItem","cwd":"C:/work/shop","exit_code":0}}`,
+	} {
+		r := named(t, line)
+		if len(r.Events) != 1 || r.Events[0].Action == nil {
+			t.Errorf("%s: %s", line, jsonText(t, r))
+			continue
+		}
+		a := r.Events[0].Action
+		if got := a.Name + " " + jsonText(t, a.Arguments) + " " + jsonText(t, a.Canonical); got != want {
+			t.Errorf("%s\n got %s\nwant %s", line, got, want)
+		}
+		if a.Output == nil || a.Errored || a.Extensions.Facts().ResultKind == "" || strings.Contains(line, "picture a script made") != (len(a.Output) == 1) {
+			t.Errorf("%s has the result %s", line, jsonText(t, a))
+		}
+	}
+	if a := named(t, "a picture a script could not make").Events[0].Action; !a.Errored || a.Error == nil || a.Error.Code != "usageLimitExceeded" {
+		t.Errorf("the picture that failed is %s", jsonText(t, a))
+	}
+	// The model's own call is on its own line, which has the arguments.
+	if a := named(t, "the item of the model's own command: it adds to the call").Events[0].Action; a.Name != "" || a.Arguments != nil {
+		t.Errorf("the item of a call repeats it: %s", jsonText(t, a))
+	}
+}
+
+// TestWebActions: the type of the action says what it was, not its fields.
+func TestWebActions(t *testing.T) {
+	for action, want := range map[string]string{
+		`{"type":"search","query":"go"}`:                  `{"type":"search","search":{"query":"go","source":"web"}}`,
+		`{"type":"open_page"}`:                            `{"type":"web_fetch","web_fetch":{}}`,
+		`{"type":"find_in_page","pattern":"seed"}`:        `{"type":"web_fetch","web_fetch":{}}`,
+		`{"type":"findInPage","url":"https://a.example"}`: `{"type":"web_fetch","web_fetch":{"url":"https://a.example"}}`,
+		`{"type":"openPage","url":"https://a.example"}`:   `{"type":"web_fetch","web_fetch":{"url":"https://a.example"}}`,
+		`{"type":"other"}`:                                `null`,
+	} {
+		line := tail.DecodeLine(`{"type":"response_item","payload":{"type":"web_search_call","id":"ws","action":` + action + `}}`)
+		checkRecord(t, 1, line)
+		if a := codex.Decode(1, line).Events[0].Action; a.Name != "web_search" || jsonText(t, a.Canonical) != want {
+			t.Errorf("%s is %s, want %s", action, jsonText(t, a), want)
+		}
+	}
 }
 
 // TestCommandThatStillRuns: a call that returned before its command ended is

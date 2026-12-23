@@ -185,11 +185,18 @@ func elicitation(questions []any) *record.Elicitation {
 	return e
 }
 
-// webAction is what a hosted web search did (protocol/src/models.rs
-// WebSearchAction).
+// webAction is what a web search did: WebSearchAction of
+// protocol/src/models.rs or, for a script's, of ext/items/src/web_search.rs,
+// which writes the types in another case. A page that is known only as a
+// result of an earlier search has no address. Of any other action, nil,
+// Codex does not say what it was.
 func webAction(do session.Doc) *record.Canonical {
-	if address := value.Str(do, "url"); address != "" {
-		return &record.Canonical{Type: record.KindWebFetch, WebFetch: &record.WebFetch{URL: address}}
+	switch value.Str(do, "type") {
+	case "search":
+	case "open_page", "openPage", "find_in_page", "findInPage":
+		return &record.Canonical{Type: record.KindWebFetch, WebFetch: &record.WebFetch{URL: value.Str(do, "url")}}
+	default:
+		return nil
 	}
 	query := value.Str(do, "query")
 	if query == "" {
@@ -206,13 +213,18 @@ func webAction(do session.Doc) *record.Canonical {
 
 func imageGeneration(p session.Doc) *record.Canonical {
 	return &record.Canonical{Type: record.KindGenerateMedia,
-		GenerateMedia: &record.GenerateMedia{Modality: record.PartImage, Prompt: value.Str(p, "revised_prompt")}}
+		GenerateMedia: &record.GenerateMedia{Modality: record.PartImage,
+			Prompt: firstText(value.Str(p, "revised_prompt"), value.Str(p, "revisedPrompt"))}}
 }
 
-// images is the picture of an image generation, whose bytes are the result.
-func images(result any) []record.Part {
-	if data, _ := result.(string); data != "" {
+// images is the picture of an image generation: its bytes are the result,
+// or Codex keeps it as a file of its own.
+func images(p session.Doc) []record.Part {
+	if data := value.Str(p, "result"); data != "" {
 		return []record.Part{mediaPart(record.PartImage, session.Doc{"mimeType": "image/png", "data": data})}
+	}
+	if value.Str(p, "fileId") != "" {
+		return []record.Part{mediaPart(record.PartImage, nil)}
 	}
 	return []record.Part{}
 }

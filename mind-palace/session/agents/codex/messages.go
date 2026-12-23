@@ -43,7 +43,7 @@ func (d *decoder) responseItem(p session.Doc) {
 	case "web_search_call":
 		d.hosted(value.Str(p, "id"), "web_search", value.Object(p["action"]), webAction(value.Object(p["action"])), []record.Part{})
 	case "image_generation_call":
-		d.hosted(value.Str(p, "id"), "image_generation", nil, imageGeneration(p), images(p["result"]))
+		d.hosted(value.Str(p, "id"), "image_generation", nil, imageGeneration(p), images(p))
 	default:
 		if !slices.Contains(quietItems, typ) {
 			d.note("the type of the response item is unknown")

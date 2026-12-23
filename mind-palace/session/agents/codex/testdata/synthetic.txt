@@ -180,10 +180,24 @@
 {"timestamp":"2026-01-15T10:00:22.300Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"DynamicToolCall","id":"call_25","tool":"open_tab","arguments":{},"status":"completed","content_items":[{"type":"inputText","text":"tab 1"}],"success":true}}}
 # a picture a script looked at
 {"timestamp":"2026-01-15T10:00:22.400Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"ImageView","id":"exec-00000000-0000-4000-8000-00000000000c","path":"file:///work/shot.png"}}}
-# a web search a script made
-{"timestamp":"2026-01-15T10:00:22.500Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"WebSearch","id":"exec-00000000-0000-4000-8000-00000000000d","query":"atif schema","action":{"type":"other"},"results":[]}}}
-# a picture a script made
-{"timestamp":"2026-01-15T10:00:22.600Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"ImageGeneration","id":"exec-00000000-0000-4000-8000-00000000000e","status":"completed","revised_prompt":"a blue door","result":"iVBORw0KGgo="}}}
+# a web search a script made: ext/items/src/web_search.rs
+{"timestamp":"2026-01-15T10:00:22.500Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"Extension","kind":"web.search","id":"exec-00000000-0000-4000-8000-00000000000d","query":"atif schema","action":{"type":"search","query":"atif schema","queries":null},"results":[{"title":"ATIF","url":"https://atif.example"}]},"started_at_ms":1768471222000,"completed_at_ms":1768471222500}}
+# a picture a script made: ext/items/src/image_generation.rs
+{"timestamp":"2026-01-15T10:00:22.600Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"Extension","kind":"image_gen.generation","id":"exec-00000000-0000-4000-8000-00000000000e","status":"completed","revisedPrompt":"a blue door","result":"iVBORw0KGgo=","transparentBackground":false,"failure":null,"savedPath":"/work/shop/door.png","generationId":null},"started_at_ms":1768471222000,"completed_at_ms":1768471222500}}
+# a picture a script made, kept as a file
+{"timestamp":"2026-01-15T10:00:22.610Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"Extension","kind":"image_gen.generation","id":"exec-00000000-0000-4000-8000-00000000000f","status":"completed","revisedPrompt":"a green door","fileId":"file-2","transparentBackground":null,"failure":null,"generationId":null},"started_at_ms":1768471222000,"completed_at_ms":1768471222500}}
+# a picture a script could not make
+{"timestamp":"2026-01-15T10:00:22.620Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"Extension","kind":"image_gen.generation","id":"exec-00000000-0000-4000-8000-000000000010","status":"failed","revisedPrompt":"a red door","result":"","transparentBackground":null,"failure":{"type":"usageLimitExceeded","limitId":"images","resetsAt":null},"generationId":null},"started_at_ms":1768471222000,"completed_at_ms":1768471222500}}
+# a pause of a script: ext/items/src/sleep.rs
+{"timestamp":"2026-01-15T10:00:22.630Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"Extension","kind":"clock.sleep","id":"exec-00000000-0000-4000-8000-000000000011","durationMs":500},"started_at_ms":1768471222000,"completed_at_ms":1768471222500}}
+# the model's own web search with the extension: none
+{"timestamp":"2026-01-15T10:00:22.640Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"Extension","kind":"web.search","id":"call_33","query":"atif","action":{"type":"search","query":"atif","queries":null},"results":null},"started_at_ms":1768471222000,"completed_at_ms":1768471222500}}
+# legacy mode, a page a script opened: protocol/src/protocol.rs WebSearchEndEvent
+{"timestamp":"2026-01-15T10:00:22.650Z","type":"event_msg","payload":{"type":"web_search_end","call_id":"exec-00000000-0000-4000-8000-000000000012","query":"https://atif.example","action":{"type":"open_page","url":"https://atif.example"}}}
+# legacy mode, a picture a script made: protocol/src/protocol.rs ImageGenerationEndEvent
+{"timestamp":"2026-01-15T10:00:22.660Z","type":"event_msg","payload":{"type":"image_generation_end","call_id":"exec-00000000-0000-4000-8000-000000000013","status":"completed","revised_prompt":"a white door","result":"iVBORw0KGgo="}}
+# legacy mode, the copy of a web search: none
+{"timestamp":"2026-01-15T10:00:22.670Z","type":"event_msg","payload":{"type":"web_search_end","call_id":"ws_1","query":"go fuzzing ...","action":{"type":"search","queries":["go fuzzing","go test flags"]}}}
 # a turn that ended in an error of the API
 {"timestamp":"2026-01-15T10:00:23.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"turn-3","last_agent_message":null,"error":{"message":"stream disconnected before completion","codex_error_info":{"response_stream_disconnected":{"http_status_code":502}}},"duration_ms":0}}
 # a turn that ended at the usage limit

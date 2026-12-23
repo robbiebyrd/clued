@@ -30,10 +30,10 @@ var (
 	quietEvents = []string{ // rollout/src/policy.rs persisted_event_msg
 		"task_started", "turn_started", "token_count", "thread_settings_applied", "thread_goal_updated", "raw_response_completed",
 		"user_message", "agent_reasoning", "entered_review_mode", "exited_review_mode",
-		"context_compacted", "web_search_end", "image_generation_end",
+		"context_compacted",
 	}
 	quietTurnItems = []string{ // protocol/src/items.rs TurnItem
-		"UserMessage", "FunctionCallOutput", "HookPrompt", "Plan", "Extension",
+		"UserMessage", "FunctionCallOutput", "HookPrompt", "Plan", "WebSearch", "ImageGeneration",
 		"EnteredReviewMode", "ExitedReviewMode", "ContextCompaction",
 	}
 )
@@ -221,6 +221,10 @@ func (d *decoder) event(p session.Doc) {
 		d.fileChange(value.Str(p, "call_id"), p, times{})
 	case "mcp_tool_call_end":
 		d.mcpCallEnd(p)
+	case "web_search_end":
+		d.extension(value.Str(p, "call_id"), extensionSearch, p, times{})
+	case "image_generation_end":
+		d.extension(value.Str(p, "call_id"), extensionImage, p, times{})
 	case "sub_agent_activity":
 		d.subagentActivity(value.Str(p, "event_id"), p, times{})
 	case "agent_message":

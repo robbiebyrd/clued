@@ -40,11 +40,13 @@ func (d *decoder) turnItem(item session.Doc, at times) {
 		}
 	case "Reasoning":
 		d.reasoning(false, value.List(item["raw_content"])...)
-	case "DynamicToolCall", "ImageView", "WebSearch", "ImageGeneration":
+	case "DynamicToolCall", "ImageView":
 		// The model's own call has lines of its own.
 		if strings.HasPrefix(id, nestedID) {
 			d.nestedCall(id, typ, item, at)
 		}
+	case "Extension":
+		d.extension(id, value.Str(item, "kind"), item, at)
 	default:
 		if !slices.Contains(quietTurnItems, typ) {
 			d.note("the type of the item is unknown")
@@ -69,7 +71,10 @@ func (d *decoder) done(a record.Action, nested bool, at times, facts record.Acti
 func (d *decoder) command(id string, item session.Doc, at times) {
 	c := d.shellCommand(item["command"], value.Str(item, "cwd"))
 	d.Cwd = c.ShellCommand.Cwd
-	a := record.Action{ActionID: id, Name: toolCommand, Output: d.parts(textOf(item["aggregated_output"])), Canonical: c}
+	a := record.Action{ActionID: id, Name: toolCommand, Output: d.parts(textOf(item["aggregated_output"])), Canonical: c,
+		// As the model would have given them: the script may build the
+		// command, and then no other text of the rollout has it.
+		Arguments: textArguments("cmd", c.ShellCommand.Command, "workdir", c.ShellCommand.Cwd)}
 	a.Errored, a.Error = failed(item)
 	// One that was refused never ran; its exit code is made up.
 	if code, ok := value.Number(item["exit_code"]); ok && a.Error == nil {
@@ -265,16 +270,57 @@ func (d *decoder) nestedCall(id, typ string, item session.Doc, at times) {
 			a.Errored = true
 		}
 	case "ImageView":
-		a.Name, kind = "view_image", record.ResultRead
-		a.Canonical = &record.Canonical{Type: record.KindFileRead, FileRead: &record.FileRead{Path: d.folder(value.Str(item, "path"))}}
-	case "WebSearch":
-		a.Name, a.Arguments = "web_search", value.Object(item["action"])
-		a.Canonical = webAction(value.Object(item["action"]))
-		if s := a.Canonical.Search; s != nil && s.Query == "" {
-			s.Query = value.Str(item, "query")
-		}
-	case "ImageGeneration":
-		a.Name, a.Canonical, a.Output = "image_generation", imageGeneration(item), images(item["result"])
+		path := d.folder(value.Str(item, "path"))
+		a.Name, a.Arguments, kind = "view_image", textArguments("path", path), record.ResultRead
+		a.Canonical = &record.Canonical{Type: record.KindFileRead, FileRead: &record.FileRead{Path: path}}
 	}
 	d.done(a, true, at, record.ActionFacts{ResultKind: kind})
+}
+
+// The kinds of an Extension item (ext/items/src/lib.rs), by which the web
+// search, the picture and the pause of a script are told apart. The item
+// types WebSearch and ImageGeneration are copies of what the provider ran.
+const (
+	extensionSearch = "web.search"
+	extensionImage  = "image_gen.generation"
+	extensionSleep  = "clock.sleep"
+)
+
+// extension reads an Extension item or, in the legacy mode, the event of the
+// same call. The model's own call has lines of its own.
+func (d *decoder) extension(id, kind string, item session.Doc, at times) {
+	a := record.Action{ActionID: id, Output: []record.Part{}}
+	switch kind {
+	case extensionSearch:
+		a.Name, a.Arguments = "web_search", value.Object(item["action"])
+		a.Canonical = webAction(a.Arguments)
+	case extensionImage:
+		a.Name, a.Canonical, a.Output = "image_generation", imageGeneration(item), images(item)
+		a.Errored, _ = failed(item)
+		if why := value.Str(value.Object(item["failure"]), "type"); why != "" {
+			a.Error = &record.ErrorInfo{Code: why}
+		}
+	case extensionSleep:
+		a.Name, a.Arguments = "sleep", map[string]any{"duration_ms": value.Count(item["durationMs"])}
+	default:
+		d.note("the kind of the extension item is unknown")
+		return
+	}
+	if strings.HasPrefix(id, nestedID) {
+		d.done(a, true, at, record.ActionFacts{ResultKind: record.ResultText})
+	}
+}
+
+// textArguments are the arguments with a value, by name, nil without any.
+func textArguments(pairs ...string) map[string]any {
+	var out map[string]any
+	for i := 0; i < len(pairs); i += 2 {
+		if pairs[i+1] != "" {
+			if out == nil {
+				out = map[string]any{}
+			}
+			out[pairs[i]] = pairs[i+1]
+		}
+	}
+	return out
 }
