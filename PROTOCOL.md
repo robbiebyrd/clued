@@ -147,7 +147,7 @@ clued hook in <path>` or `clued: mirrored the plugin's hooks into <path>
 through <launcher>` (nothing with `--quiet`) and exits 0.
 
 Every write to `settings.json` (`register-hooks`, `otlp-settings`,
-`uninstall`) goes through `hooks/lib/settings.sh`: a symlinked file is
+`settings-cleanup`) goes through `hooks/lib/settings.sh`: a symlinked file is
 written through to its target (the link stays), the file keeps its mode,
 nothing is written when the result is unchanged, and a file `jq` cannot
 parse (or a rename that fails) leaves it as it was with no temp file behind.
@@ -341,7 +341,7 @@ that `hooks/otlp-settings --on` trusts the CA. When the binary was located,
 one `clued: Codex hooks: <event> <state> (<reason>; <next step>)` problem per
 entry that is not `ok`.
 
-### 2.5 `hooks/remove-remember-listener` and `hooks/uninstall`
+### 2.5 `hooks/remove-remember-listener`, `hooks/settings-cleanup` and `hooks/uninstall`
 
 `remove-remember-listener` finds every claude-remember plugin root
 (`CLUED_REMEMBER_ROOTS`, the `remember@*` entries of
@@ -351,6 +351,17 @@ deletes `70-clued-ingest.sh` from its `hooks.d/after_save/` and
 `# Installed by the clued plugin (hooks/install-remember-listener)` that
 older clued versions wrote into it; any other file is left alone. Prints
 nothing, always exits 0.
+
+`settings-cleanup` (no arguments) edits
+`${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json`: a `statusLine` that runs
+clued's `hook status` gets back the command in `<data dir>/statusline.json`
+(or is removed when there is none) and that file is deleted, printing
+`clued: status line restored`; when `settings.json` cannot be written, that
+file is kept and a note on stderr says the status line was not restored.
+clued's hook entries (a mirror) are removed, printing `clued: removed clued
+hooks from <path>`; a file without any is not rewritten. Without `jq` it changes
+nothing and says so on stderr. It always exits 0. `uninstall` runs it, and
+so does the `clued-uninstall` skill before it removes the data directory.
 
 `uninstall [--keep-config] [--keep-mongo-binary] [--keep-server] [--purge-server]`
 stops the daemon in local mode (when it answers on its socket, or an older
@@ -371,9 +382,7 @@ OTLP receiver's certificate and CA`), the
 memory run state (`memory/runs.json`, `memory/run-*.lock`), the old
 `remember/` ingest state and the `remember-listener-removed` stamp from the
 config directory, and removes the config directory
-unless `--keep-config` is given. It also puts back the status line clued
-replaced (from `statusline.json`), removes clued's hook entries from
-`settings.json` (a mirror), runs `hook uninstall --agent codex` when
+unless `--keep-config` is given. It also runs `settings-cleanup` (above), runs `hook uninstall --agent codex` when
 `codex-hooks.json` exists (section 2.6), removes the launcher
 (`bin/clued-hook`, `plugin-root`; under `CLAUDE_PLUGIN_DATA` too) and removes
 `~/mongodb` unless `--keep-mongo-binary` is given; `--keep-server` leaves the
@@ -848,7 +857,7 @@ problems are notes on stderr and the exit code is 0. `register-hooks`
 installs it as the status line when the config sets `statusLine: true` or
 `CLUED_STATUS_LINE` is `1`, `true`, `yes` or `on` (section 11.1) and puts the
 previous command back when that is unset;
-`hooks/uninstall` restores it too.
+`hooks/settings-cleanup` (section 2.5) restores it too.
 
 ## 3. The shim: `scripts/clued`
 

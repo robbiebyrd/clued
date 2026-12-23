@@ -1,4 +1,4 @@
-# Sourced by register-hooks, otlp-settings and uninstall: the one way they
+# Sourced by register-hooks, otlp-settings and settings-cleanup: the one way they
 # rewrite Claude Code's settings.json.
 #
 # settings_write FILE JQ_ARGS... runs `jq JQ_ARGS... FILE` and puts the

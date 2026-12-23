@@ -189,6 +189,35 @@ func TestRemovesDataDirPattern(t *testing.T) {
 	}
 }
 
+// The status line is restored from statusline.json in the data folder, so
+// the skill runs the script hooks/uninstall uses before anything deletes it,
+// whether or not the folder goes.
+func TestUninstallSkillCleansSettingsFirst(t *testing.T) {
+	const cleanup = `bash "${CLAUDE_PLUGIN_ROOT}/hooks/settings-cleanup"`
+	skill := uninstallSkill(t)
+	step := skillSection(t, skill, "Step 4c ")
+	if !strings.Contains(step, "\n"+cleanup+"\n") {
+		t.Errorf("Step 4c does not run %s", cleanup)
+	}
+	at := strings.Index(skill, cleanup)
+	for _, block := range bashBlock.FindAllStringSubmatchIndex(skill, -1) {
+		for _, r := range removesDataDir.FindAllStringIndex(skill[block[2]:block[3]], -1) {
+			if at < 0 || block[2]+r[0] < at {
+				t.Errorf("the data folder is removed before the settings cleanup, at byte %d", block[2]+r[0])
+			}
+		}
+	}
+	if !strings.Contains(step, "even when the config folder is kept") {
+		t.Error("Step 4c does not say it runs when the config is kept")
+	}
+	if strings.Contains(skill, "do not handle") {
+		t.Error("the skill still says the status line and mirror are not handled")
+	}
+	if s := skillSection(t, skill, "Step 8 "); !strings.Contains(s, "status line") || !strings.Contains(s, "hook mirror") {
+		t.Error("Step 8 does not report the status line and hook mirror")
+	}
+}
+
 // The skill says what the non-interactive hooks/uninstall leaves behind, so
 // nobody takes it for a full replacement of the steps.
 func TestUninstallSkillSaysWhatTheScriptLeaves(t *testing.T) {

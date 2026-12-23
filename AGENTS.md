@@ -40,7 +40,7 @@ changes are tested by `go test ./plugin/` (real bash, skipped without `jq`).
 | Path | What it is |
 |---|---|
 | `mind-palace/` | The Go module (`github.com/robbiebyrd/clued/mind-palace`); the package map is [`mind-palace/README.md#layout`](mind-palace/README.md#layout) |
-| `hooks/hooks.json`, `hooks/` | The hook registrations and the bash hooks (`event-relay`, `session-start`, `check-setup`, `register-hooks`, `otlp-settings`, `remove-remember-listener`, `uninstall`; `lib/settings.sh`) |
+| `hooks/hooks.json`, `hooks/` | The hook registrations and the bash hooks (`event-relay`, `session-start`, `check-setup`, `register-hooks`, `otlp-settings`, `remove-remember-listener`, `settings-cleanup`, `uninstall`; `lib/settings.sh`) |
 | `scripts/clued` | The shim that locates the `mind-palace` binary (dev checkout, pinned release, PATH, data dir); `scripts/build-binaries.sh`, `release-plan.sh`, `check-dco.sh`, `eval-codesearch.sh`, `verify-prime.sh` beside it |
 | `skills/<name>/SKILL.md` | The Agent Skills, also the slash commands `/clued:<name>` |
 | `.claude-plugin/plugin.json`, `plugin.json`, `.mcp.json`, `mcp.json`, `.agents/plugins/marketplace.json` | The Claude Code manifest (its `version` names the release), the portable Codex manifest, the two stdio MCP servers for Claude Code and for the Codex plugin, the Codex marketplace |

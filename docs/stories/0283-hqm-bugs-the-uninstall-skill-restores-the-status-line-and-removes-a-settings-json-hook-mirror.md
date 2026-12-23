@@ -2,10 +2,11 @@
 id: 0283-hqm
 title: The uninstall skill restores the status line and removes a settings.json hook mirror
 type: bugs
-status: pending
+status: in_progress
 priority: "3"
 created: "2026-12-23T05:42:32.597Z"
-updated: "2026-12-23T05:42:32.597Z"
+updated: "2026-12-23T06:11:24.838Z"
+started: "2026-12-23T05:47:26.874Z"
 tags:
   - uninstall
   - skills
@@ -15,6 +16,8 @@ planned_start: ""
 planned_end: ""
 order: 0
 links:
+  web:
+    pull-request: https://github.com/robbiebyrd/clued/pull/105
   stories:
     - ["0229-nqn", "included"]
   plans:
@@ -50,7 +53,15 @@ plugin/skills_test.go pins the order (both before the data folder goes) and the 
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test ./plugin/`
+- [x] VERIFY: `cd mind-palace && go test ./plugin/`
 - [ ] [MANUAL] After `/clued-uninstall` on a machine with clued's status line and a settings mirror, settings.json holds neither and the user's own entries are unchanged
 
 ## Work Log
+
+### 2026-12-23T05:47:27.178Z - Started on branch fix/0283-uninstall-settings, stacked on fix/0229-uninstall-codex-hooks (PR #103).
+
+### 2026-12-23T05:58:46.920Z - Implemented (2026-12-23): hooks/settings-cleanup holds the status-line restore and settings mirror removal; hooks/uninstall and the uninstall skill call it (commit f1341f3 on fix/0283-uninstall-settings). Review running.
+
+### 2026-12-23T06:10:55.469Z - Review approved (no Critical/Important); fix round 1 (2709472): a failed settings.json write keeps statusline.json, a file with no clued hook is left as is, the test looks bash up. go test ./plugin/ and -race pass. Manual uninstall check left.
+
+### 2026-12-23T06:11:24.838Z - PR #105 opened (2026-12-23), stacked on #103.
