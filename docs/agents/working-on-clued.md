@@ -49,6 +49,14 @@ adding things. The packages of `mind-palace/` are mapped once, in
 
 Keep `gofmt` clean and `go vet` silent; CI fails on either.
 
+### MCP tool text
+
+Tool descriptions, parameter descriptions and server instructions of both
+MCP servers are budgeted for Codex's cap on plugin tools
+(`TestCodexPluginToolBudget`, `plugin/codex_budget_test.go`: 56,000 bytes
+as Codex counts them): keep them short, put a rule on the tool it applies
+to, never in the instructions (Codex repeats those in every tool).
+
 ### Where rules live
 
 Business rules live in `service/` (plans and stories), `session/`

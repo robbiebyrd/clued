@@ -101,6 +101,17 @@ clued` undo it.) Codex copies the plugin to
 `/mcp` then lists `clued` and `mind-palace` as connected. Codex also reads
 the plugin's `skills/` folder.
 
+**Codex's cap on plugin tools.** Codex 0.179.0 hides a plugin's MCP tool
+whose spec (name, description, input schema and the server's instructions,
+which it repeats in every tool's spec) is over 8,000 bytes, and every tool
+past 64,000 bytes for all installed plugins together, without a word. So
+clued keeps its tool descriptions, parameter descriptions and server
+instructions short: `TestCodexPluginToolBudget`
+(`mind-palace/plugin/codex_budget_test.go`) starts both servers as
+`mcp.json` does inside a plugin cache, counts each tool as Codex does and
+fails over 56,000 bytes for the two servers, which leaves 8,000 for other
+plugins. Today they take about 55,000 bytes, 82 tools.
+
 **Which repository the plugin's servers act on.** Codex starts a plugin's
 MCP servers in the plugin's cache folder, not in your repository, and says
 nothing about the session when it starts them. It names the session's

@@ -1556,8 +1556,11 @@ missing days first and skips days with no sessions.
 ### 6.1 `clued`: the session tools
 
 `mind-palace session mcp [--mcp-tool-prefix p]` serves an MCP server named
-`clued` (version `1.0.0`) to any MCP client. Every tool returns JSON text; a failure is a tool
-error carrying the message. All tools except `remember`, `forget_memory`, `restore_session`,
+`clued` (version `1.0.0`) to any MCP client, with the instructions
+`Agent sessions, memory, context and code; JSON results unless noted.`
+Every tool returns JSON text (`prime_context` and `render_context` plain
+text, which their descriptions call data about the project, not
+instructions); a failure is a tool error carrying the message. All tools except `remember`, `forget_memory`, `restore_session`,
 `export_session` and `forget_session` are marked read-only;
 `forget_memory` and `forget_session` are marked destructive.
 
@@ -1860,14 +1863,20 @@ serves an MCP server named `mind-palace` (version `0.2.0`) over stdio; without
 `removeCriterion`, `appendWorkLog`, `setCheckbox`, `getTemplate`, `listTemplates`,
 `getSchema`, `ready`, `claim`, `sync` and `getConfig` (those a kind has),
 and `<kind>_create` describes its `input` without inlining the creation
-schema (its description names `<kind>_getSchema`). `watch` and the session
+schema (its description names `<kind>_getSchema` and `<kind>_getTemplate`). `watch` and the session
 tools are served in both tiers. The tools are named
 `<prefix><kind>_<operation>`, for example `plan_create` and
 `story_setStatus`; the two shared operations are `<prefix>sync` and
 `<prefix>getConfig`. Read-only operations carry the read-only and idempotent
 annotations, deleting ones the destructive annotation. Results are the
 operation's result as JSON text; a service error is a tool error with the
-envelope's `error` object.
+envelope's `error` object. The server's instructions are `Plans and
+stories; JSON results.`, followed after a blank line by the
+session tools' instructions when it carries them; the workflow and
+acceptance criteria rules are in the descriptions of `<kind>_setStatus`.
+Tool descriptions and server instructions are kept short because Codex
+caps a plugin's tools by their bytes (`mind-palace/plugin/codex_budget_test.go`,
+[docs/agents.md](docs/agents.md#codex)).
 
 One more tool, `watch`, blocks until a document changes or a timeout
 passes and returns the events seen:
