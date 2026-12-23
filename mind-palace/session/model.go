@@ -1,6 +1,8 @@
 package session
 
 import (
+	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/server/projects"
@@ -149,6 +151,30 @@ func (s Session) AgentName() string {
 		return AgentClaudeCode
 	}
 	return s.Agent
+}
+
+// RecordedAgent is the Session.Agent a session of the named agent (an
+// adapter's agent name, the clued_agent of its hook events) is stored
+// with: "" for Claude Code, whose documents never carry the key, and for a
+// name that is not in Agents; the name itself otherwise.
+func RecordedAgent(name string) string {
+	if name == AgentClaudeCode || !slices.Contains(Agents, name) {
+		return ""
+	}
+	return name
+}
+
+// AgentProjectPath is the project_path of a session of an agent that keeps
+// no transcript under Claude Code's projects directory (Codex): its cwd in
+// the projects directory naming, read back as a path, which is the
+// project_path a Claude Code session in the same directory is stored with
+// (backfill decodes the directory name), so a repository's sessions of
+// both agents group together. "" for an empty cwd.
+func AgentProjectPath(cwd string) string {
+	if cwd == "" {
+		return ""
+	}
+	return DecodeProjectPath(EncodeProjectPath(filepath.ToSlash(cwd)))
 }
 
 // Capabilities is what a clued server's session API advertises at

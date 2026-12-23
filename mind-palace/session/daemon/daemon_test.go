@@ -1770,3 +1770,29 @@ func TestWarmBoundsTheTranscriptChecks(t *testing.T) {
 		t.Errorf("tracked %d directories, want every session's", len(got))
 	}
 }
+
+// The local capture path: the hook posts the event with clued_agent to
+// /event, and ingest records the agent on the session.
+func TestACodexEventRecordsTheSessionAsCodex(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		f := newFixture(t)
+		f.sendDoc(t, codexDoc(t, "rec_user_prompt_submit", "s-codex", "/work/codex-app", ""))
+		eventually(t, "the Codex session", func() bool { return sessionDoc(f.store, "s-codex") != nil })
+		sd := sessionDoc(f.store, "s-codex")
+		if sd["agent"] != "codex" || sd["project_path"] != "/work/codex/app" {
+			t.Errorf("session = agent %v, project_path %v", sd["agent"], sd["project_path"])
+		}
+		// The rollout path of the recorded payload is not tailed.
+		f.expectWarn(t, "transcript_path is outside the projects directory")
+
+		f.sendDoc(t, map[string]any{"hook_event_name": "UserPromptSubmit", "session_id": "s-claude", "cwd": "/work/alpha", "clued_agent": "claude-code"})
+		eventually(t, "the Claude Code session", func() bool { return sessionDoc(f.store, "s-claude") != nil })
+		sd = sessionDoc(f.store, "s-claude")
+		if _, has := sd["agent"]; has {
+			t.Errorf("a Claude Code session has an agent key: %v", sd["agent"])
+		}
+		if _, has := sd["project_path"]; has {
+			t.Errorf("a Claude Code session got a project_path from its hook: %v", sd["project_path"])
+		}
+	})
+}

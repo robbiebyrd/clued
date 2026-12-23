@@ -104,26 +104,53 @@ var _ session.Store = (*Store)(nil)
 // New returns the store that calls the server c talks to.
 func New(c *remote.Client) session.Store { return &Store{c: c} }
 
-// requireAgentEvents asks the server's capabilities until it gets a
-// definitive answer, then keeps it for the store's life. A transport or
-// context error goes to that caller and the next call asks again. A server
-// without agentEvents is refused.
-func (s *Store) requireAgentEvents(ctx context.Context, feature string) error {
+// capabilities asks the server's capabilities until it gets a definitive
+// answer, then keeps it for the store's life. A transport or context error
+// is returned as transport and the next call asks again; a definitive
+// answer is the capabilities with ErrNoAgentSupport (wrapped) as definite
+// for a server that predates the route.
+func (s *Store) capabilities(ctx context.Context) (caps session.Capabilities, definite, transport error) {
 	s.capsMu.Lock()
+	defer s.capsMu.Unlock()
 	if !s.capsKnown {
-		caps, err := Capabilities(ctx, s.c)
+		got, err := Capabilities(ctx, s.c)
 		if err != nil && !errors.Is(err, ErrNoAgentSupport) {
-			s.capsMu.Unlock()
-			return err
+			return session.Capabilities{}, nil, err
 		}
-		s.caps, s.capsErr, s.capsKnown = caps, err, true
+		s.caps, s.capsErr, s.capsKnown = got, err, true
 	}
-	caps, err := s.caps, s.capsErr
-	s.capsMu.Unlock()
+	return s.caps, s.capsErr, nil
+}
+
+// requireAgentEvents refuses a server without agentEvents (capabilities
+// asked once per store, see capabilities).
+func (s *Store) requireAgentEvents(ctx context.Context, feature string) error {
+	caps, err, transport := s.capabilities(ctx)
+	if transport != nil {
+		return transport
+	}
 	if err != nil || caps.AgentEvents < session.AgentEventsVersion {
-		return &ErrServerTooOld{URL: s.c.BaseURL(), ServerVersion: releaseName(caps.Version), ClientVersion: remote.Version, Feature: feature}
+		return s.tooOld(caps, feature)
 	}
 	return nil
+}
+
+// requireAgent refuses a server that does not store a session's agent: one
+// that predates the capabilities route would drop the field without a word
+// and list the session as Claude Code's.
+func (s *Store) requireAgent(ctx context.Context, feature string) error {
+	caps, err, transport := s.capabilities(ctx)
+	if transport != nil {
+		return transport
+	}
+	if err != nil || !caps.Agent {
+		return s.tooOld(caps, feature)
+	}
+	return nil
+}
+
+func (s *Store) tooOld(caps session.Capabilities, feature string) error {
+	return &ErrServerTooOld{URL: s.c.BaseURL(), ServerVersion: releaseName(caps.Version), ClientVersion: remote.Version, Feature: feature}
 }
 
 // releaseLike is a short release name: 1, 1.2 or 1.2.3, an optional v, an
@@ -173,7 +200,18 @@ func withSession(path, id string) string {
 
 // --- sessions ---
 
+// UpsertSession of a session with an agent (another agent's than Claude
+// Code's) first checks that the server stores it (requireAgent, asked once
+// per store) and sends nothing to a server that does not: the session is
+// left unrecorded, with ErrServerTooOld as the error, rather than recorded
+// as Claude Code's. A Claude Code session (no agent) is sent as it always
+// was, without the check.
 func (s *Store) UpsertSession(ctx context.Context, in session.Session) error {
+	if in.Agent != "" {
+		if err := s.requireAgent(ctx, "recording a "+in.Agent+" session"); err != nil {
+			return err
+		}
+	}
 	return s.do(ctx, "PUT", prefix+"/sessions", in, nil)
 }
 

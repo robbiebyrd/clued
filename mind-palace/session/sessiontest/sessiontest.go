@@ -777,6 +777,15 @@ func sessionAgent(t *testing.T, s session.Store) {
 	// An empty name is not an agent: it matches nothing, not the sessions
 	// without one.
 	eq(t, "an empty agent name matches nothing", find(""), []string{})
+
+	// A Codex session's project_path comes from its first hook event; a
+	// later upsert without one (or without an agent) keeps both.
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: "cx", AccountID: "acc", Agent: session.AgentCodex, ProjectPath: "/p/cx", LastSeen: t0.Add(6 * time.Hour)}))
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: "cx", AccountID: "acc", Cwd: "/elsewhere", LastSeen: t0.Add(7 * time.Hour)}))
+	cx := ok(s.GetSession(ctx, "acc", "cx"))
+	eq(t, "a re-upsert without a project_path keeps it", cx["project_path"], "/p/cx")
+	eq(t, "and keeps the agent", cx["agent"], "codex")
+	eq(t, "codex still finds it", find("codex"), []string{"cx"})
 }
 
 func findSessionsInvalidRegex(t *testing.T, s session.Store) {

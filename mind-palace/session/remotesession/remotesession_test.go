@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1102,5 +1103,81 @@ func TestAgainstAServerWithoutAgentEventsTheSessionContextDegrades(t *testing.T)
 	}
 	if _, err := svc.FileHistory(ctx, query.FileHistoryArgs{Path: "x"}); !errors.As(err, &tooOld) {
 		t.Errorf("FileHistory err = %v, want ErrServerTooOld", err)
+	}
+}
+
+// upsertAt is the last_seen of the upsert tests.
+var upsertAt = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+// A server that does not store the agent (no capabilities route, or one
+// without agent) is sent no Codex session: it would list it as Claude
+// Code's. A Claude Code session goes out as it always did, without asking.
+func TestUpsertOfACodexSessionAgainstAServerWithoutTheAgentSendsNothing(t *testing.T) {
+	for _, tc := range []struct{ name, caps string }{
+		{"no route", ""},
+		{"agent false", `{"ok":true,"result":{"agent":false}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var puts, capsAsked atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/api/v1/session/capabilities":
+					capsAsked.Add(1)
+					if tc.caps == "" {
+						http.NotFound(w, r)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(tc.caps))
+				case r.Method == "PUT" && r.URL.Path == "/api/v1/session/sessions":
+					puts.Add(1)
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"ok":true,"result":{"session_id":"s"}}`))
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			c, err := remote.New(session.Config{ServerURL: srv.URL, ServerToken: tokenPrefix + "acc"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			st := remotesession.New(c)
+			if err := st.UpsertSession(ctx, session.Session{SessionID: "cc", AccountID: "acc", LastSeen: upsertAt}); err != nil {
+				t.Fatalf("a Claude Code session: %v", err)
+			}
+			if puts.Load() != 1 || capsAsked.Load() != 0 {
+				t.Errorf("Claude Code upsert: %d puts, %d capabilities requests; want 1 and 0", puts.Load(), capsAsked.Load())
+			}
+			for range 2 {
+				err = st.UpsertSession(ctx, session.Session{SessionID: "cx", AccountID: "acc", Agent: session.AgentCodex, LastSeen: upsertAt})
+				var tooOld *remotesession.ErrServerTooOld
+				if !errors.As(err, &tooOld) || tooOld.Feature != "recording a codex session" {
+					t.Fatalf("Codex upsert err = %v, want ErrServerTooOld", err)
+				}
+				if !strings.Contains(err.Error(), "upgrade the server") {
+					t.Errorf("error %q does not say to upgrade", err)
+				}
+			}
+			if puts.Load() != 1 {
+				t.Errorf("a Codex session was sent to a server that drops its agent (%d puts)", puts.Load())
+			}
+			if capsAsked.Load() != 1 {
+				t.Errorf("capabilities asked %d times, want once per store", capsAsked.Load())
+			}
+		})
+	}
+}
+
+func TestUpsertOfACodexSessionReachesAServerThatStoresTheAgent(t *testing.T) {
+	s := newServer(t, false, sessionapi.Options{})
+	st := s.client(t, "acc")
+	if err := st.UpsertSession(ctx, session.Session{SessionID: "cx", AccountID: "acc", Agent: session.AgentCodex, ProjectPath: "/p/cx", LastSeen: upsertAt}); err != nil {
+		t.Fatal(err)
+	}
+	d, err := st.GetSession(ctx, "acc", "cx")
+	if err != nil || d["agent"] != "codex" || d["project_path"] != "/p/cx" {
+		t.Fatalf("stored session = %v, %v", d, err)
 	}
 }

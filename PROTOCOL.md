@@ -1049,9 +1049,23 @@ same rules (`session/ingest`):
 
 - `session_id`, `transcript_path` and `cwd` identify the session. The first
   event of a session upserts a `Session` record (`session_id`,
-  `transcript_path`, `cwd`, `project_path`, `git_origin`, `git_branch`,
-  `account_id`, `host`, `last_seen`); later events fill in git information
-  once and touch `last_seen`.
+  `transcript_path`, `cwd`, `git_origin`, `git_branch`, `account_id`,
+  `host`, `last_seen`); later events fill in git information once and touch
+  `last_seen`. An event whose `clued_agent` (the capture listener's
+  `--agent`, section 2.6) names another agent than Claude Code (`codex`) also
+  gives the record `agent` (`"codex"`) and `project_path`: its `cwd` in the
+  projects directory naming read back as a path
+  (`DecodeProjectPath(EncodeProjectPath(cwd))`, so `/work/my-app` gives
+  `/work/my/app`), which is the `project_path` `session backfill` gives a
+  Claude Code session in the same directory, so a repository's sessions of
+  both agents group together. A Claude Code event (`clued_agent`
+  `claude-code`, absent, or an agent clued does not know) sets neither: its
+  record has no `agent` key, and its `project_path` comes from its
+  transcript's directory (backfill). An upsert never clears a stored
+  `agent` or `project_path` (empty fields are not written), so a later event
+  without `clued_agent`, such as a `LimitsSampled` sample, keeps them. In
+  remote mode a Codex session is not sent to a server that does not store
+  the agent (`PUT /sessions`, section 7.3).
 - A copy of the event is stamped with `account_id`, `host` (`hostname`,
   `ip`, `mac`, `username`, `uid`, `platform`, `arch`, `os_release`,
   `os_type`) and `created_at`, then inserted into `hook_events` with a
@@ -2167,7 +2181,7 @@ caller's own account events, so it needs no permission.
 | Route | Body | Result |
 |---|---|---|
 | `GET /capabilities` | none | `{"agent": true, "agentEvents": 1, "version": "<release>"}`: this server stores the session's `agent` and filters `/sessions/find` by `agents`. Authenticated like every route here (401 without a valid token). A server that predates the route answers 404 (`not_found`, or a bare 404 from a proxy in front of it) and would drop an `agent` it is sent without a word, so a client that captures another agent's sessions (Codex) calls this first and refuses an old server (`remotesession.ErrNoAgentSupport`, only for a 404; any other failure is the remote client's error). `agentEvents` is the version of the typed rows `/file-events` and `/bash-events` answer (`[]FileRow`, `[]CommandRow`; 1 now); `version` is the server's release (empty when unstamped). The client asks once per store and, for a server without `agentEvents` (or a 404), `FileEvents` and `BashEvents` return `remotesession.ErrServerTooOld` ("the clued server at <URL> runs <version or "a version without agent events">; <feature> needs a server from release <client release> or later — upgrade the server"; features "file history and peers" and "command search"; the server's `version` is repeated only when it is a release name of at most 64 bytes, `v?N[.N[.N]]` with an optional `-` or `+` suffix of at most 32 letters, digits, `.`, `+` and `-`, and is otherwise treated as unknown, since the text reaches what a model reads), which `file_history` and `search_commands` report as the tool error. The error satisfies `errors.Is(err, session.ErrAgentEventsUnsupported)`, which is how the readers that use the rows only in part degrade instead of failing: `get_session_context` answers with `top_commands` empty and a `notes` line (`top_commands left out: <the error>`), the prime report's SESSION shows `commands: unavailable (<the error>)`, the `peers` template `other agents: unavailable (<the error>)` (both notes escaped by `ctxsource.SafeField` and cut at 400 bytes), and `hook peer-guard` warns nothing (not even from a recent snapshot), writes `peer-guard: no peer warnings: <the error>` to `hook.log` and saves an empty snapshot, so it asks again after 20 s |
-| `PUT /sessions` | a `Session` (`session_id`, `transcript_path`, `cwd`, `project_path`, `git_origin`, `git_branch`, `project_slug`, `host`, `last_seen`, and `agent` when the session is not Claude Code's: `"codex"`; omitted for Claude Code, whose documents are unchanged, and kept when a later upsert has none); without `project_slug` the store derives it from `git_origin` (section 7.2's slug) | `{"session_id"}` |
+| `PUT /sessions` | a `Session` (`session_id`, `transcript_path`, `cwd`, `project_path`, `git_origin`, `git_branch`, `project_slug`, `host`, `last_seen`, and `agent` when the session is not Claude Code's: `"codex"`; omitted for Claude Code, whose documents are unchanged, and kept when a later upsert has none; an empty field never clears a stored one); without `project_slug` the store derives it from `git_origin` (section 7.2's slug). The remote store sends a session with an `agent` only to a server whose `GET /capabilities` says `agent: true` (asked once per store, before the first such upsert; never for a Claude Code session): against an older server (404) or one answering `agent: false` it sends nothing and returns `remotesession.ErrServerTooOld` with the feature `recording a codex session`, so the session is left unrecorded instead of listed as Claude Code's, and `hook run --background` notes `upsert session failed … upgrade the server` in `hook.log` for each Codex event; its hook events are still stored | `{"session_id"}` |
 | `POST /sessions/find` | `{"projectPathRe", "gitOriginRe", "queryRe", "titleRe", "liveStates": […], "projectSlugs": […] (exact), "agents": […] (exact names, e.g. `"codex"`; `"claude-code"` also matches sessions with no `agent`; `""` matches nothing; none for all), "lastSeenFrom", "lastSeenBefore" (RFC 3339; inclusive from, exclusive before, zero for none), "limit"}` | sessions, projected to `session_id`, `project_path`, `git_origin`, `git_branch`, `host.hostname`, `project_slug`, `cwd`, `model`, `live_state`, `live_state_at`, `live_state_reason`, `title`, `title_kind`, `slug`, `permission_mode`, `pr_link`, `worktree`, `entrypoint`, `claude_version`, `agent` (when set), `started_at`, `last_seen` |
 | `POST /sessions/{id}/touch` | `{"at": "<RFC3339>"}` | `{"session_id"}` |
 | `POST /sessions/{id}/git` | `{"origin", "branch"}` (set once, with the `project_slug` derived from `origin`; a foreign session is silently ignored) | `{"session_id"}` |
