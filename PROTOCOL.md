@@ -1773,6 +1773,26 @@ result. A message with several content blocks takes the kind of its first
 block; the kinds of the rest are listed in `blocks` (absent when there is
 only one). `is_error` and `blocks` are stored only when set.
 
+A line of another agent gets the same kinds. The kind and `detail` of a
+call follow what the call does, not its name; `label` and `tool_name` are
+the agent's own name for the tool. For Codex:
+
+| Line | Row |
+|---|---|
+| a command, `apply_patch`, `view_image`, `spawn_agent` | `bash` or `commit`, `edit` (the first of the changed files; a moved file by its new name), `read`, `task` |
+| a script (`exec`), an MCP tool, `wait`, `write_stdin`, a web search, any other tool | `tool` |
+| a call and its result on one line | the kind of the call, with `is_error` when it failed or was refused |
+| an update: a line that adds to a call of another line | `result` with the call's `tool_use_id` when it holds output or an exit code, else `other` without the id (a sub-agent that started) |
+| only what Codex added to the conversation (instructions, the surroundings) | `other` with the label `injected` and an empty `detail` |
+| a message from one agent to another | the same, with the sender in `author` and the text as `detail` |
+| a prompt behind parts Codex added or behind a picture or sound | `user`; the parts before it are `other` in `blocks` |
+| a prompt with a picture or sound Codex could not use (a note stands in its place) | `user` with the first words that are neither the note nor blank, else the note |
+| the end of a turn, a turn an error ended, a compaction | `turn`, `api_error` (never `turn` as well), `compaction` |
+| turns taken back | `other`, with their number as `detail` |
+
+`author` is stored only for a message between agents, never for a Claude
+Code line.
+
 #### 6.1.2 The `model` and `hook-model` enrichments
 
 Every transcript line and hook event is labelled with the model in use
@@ -1807,6 +1827,23 @@ tool its shape reveals in `tool`, a one-line `summary`, and the
 | `text` | a string (a refusal, an error) | `text` (at most 4 KB); summary its first line |
 | `other` | anything else | `keys` (the result's top-level keys, sorted); summary the keys |
 
+The result of another agent's call has the same fields. For Codex:
+
+- The enricher takes every line that holds a tool's result, also one with
+  the call on it, and an update that holds only an exit code (`tool`
+  `bash`, summary `exit 0`; the output is on another line of the same
+  `tool_use_id`). Any other update has no detail.
+- `status` is `running` when a command or script had not ended when the
+  result was written; the summary of a command then ends in `[running]`.
+  Such a result is no outcome: an `exit_code` on another line of the same
+  `tool_use_id` overrules it.
+- The summary of a command that was refused, and so never ran, is
+  `[declined]`. A newline at the end of an output counts as no further line.
+- A change of several files gives the first file as `file_path`, the diffs
+  one after the other in `diff` and the sums of the line counts, without
+  `hunks` and `span`; summary `a.go and 2 more +5 -1`. The lines of a
+  deleted file are not counted (`old.go +0 -0`).
+
 A text the caps cut ends in `[truncated]`. The `edit-diff-stats-v2`
 enrichment of the `PostToolUse` hook event carries the same `file_path` and
 `span` from the hook's `tool_response.structuredPatch`, which is what
@@ -1817,15 +1854,16 @@ enrichment of the `PostToolUse` hook event carries the same `file_path` and
 A transcript line of type `system` is a record Claude Code writes between
 the messages. The `system-record` enricher stores its `subtype`, its
 `content` as `text` (300 characters) and the payload of the subtypes it
-knows, under `enrichments.system-record`:
+knows, under `enrichments.system-record`. A Codex line about the same gets
+the same `subtype`:
 
-| `subtype` | Fields |
-|---|---|
-| `turn_duration` | `duration_ms` (from `durationMs`) |
-| `api_error` | `status`, `message`, `retry` (from `status`/`error.status`, `message`/`error.message`, `retryAttempt`); the `error-flag` enrichment marks the line `api_error` |
-| `compact_boundary` | `trigger`, `pre_tokens`, `post_tokens` (from `compactMetadata`) |
-| `stop_hook_summary` | `hook_count`, `hook_error` (any entry in `hookErrors`) |
-| `away_summary` and others | `text` only |
+| `subtype` | Fields | Codex line |
+|---|---|---|
+| `turn_duration` | `duration_ms` (from `durationMs`) | the end of a turn that says how long it took (`duration_ms`) |
+| `api_error` | `status`, `message`, `retry` (from `status`/`error.status`, `message`/`error.message`, `retryAttempt`); the `error-flag` enrichment marks the line `api_error` | the end of a turn an error ended: `message`, `status` when Codex names an HTTP status, and `duration_ms` when the line has it; no `retry` |
+| `compact_boundary` | `trigger`, `pre_tokens`, `post_tokens` (from `compactMetadata`) | `compacted`: only the summary, if it has one, as `text` |
+| `stop_hook_summary` | `hook_count`, `hook_error` (any entry in `hookErrors`) | none |
+| `away_summary` and others | `text` only | none |
 
 `get_session_context` sums the `turn_duration` records into `turns`, and
 the activity timeline shows compactions, API errors and turns (section
@@ -1833,12 +1871,12 @@ the activity timeline shows compactions, API errors and turns (section
 
 #### 6.1.5 Rejected tool calls
 
-A tool call Claude Code refused (a denied permission, a hook that blocked
+A tool call the agent refused (a denied permission, a hook that blocked
 it, invalid input) still has a `tool_use` and a `tool_result`, but the
 result's text is the harness's refusal and the call never ran. The
 `error-flag` enricher marks such a result line `tool_failure` with
-`rejected: true`, `rejection` and the `tool_use_id` of the call, by the
-text of the result:
+`rejected: true`, `rejection` and the `tool_use_id` of the call, for Claude
+Code by the text of the result:
 
 | Text | `rejection` |
 |---|---|
@@ -1849,11 +1887,21 @@ text of the result:
 | `This operation was blocked by a hook` | `blocked_by_hook` |
 | `Blocked:` (at the start of the text only) | `other` |
 
-The markers live in `session/enrichers/rejections.go`. The hook events of
-the call (written before the refusal) are not marked; `search_commands`,
-`file_history` and `get_activities` look the rejected `tool_use_id`s of
-their scope up (`POST /rejected-tool-uses`, the newest 500) and leave those
-calls, and their results, out unless `include_rejected` is true.
+These texts live in `session/agents/claudecode/refusals.go`. Codex does not
+say who refused a call, so the `rejection` of one is always `other`; it is
+known by the status `declined` of its item or by the texts in
+`session/agents/codex/refusals.go`.
+
+A call that ran and failed is a `tool_failure` without `rejected`. Codex can
+tell of one failure on several lines, so each such line has the
+`tool_use_id` too, by which a failure can be counted once; a Claude Code line has the
+id only when the call was refused.
+
+The hook events of a refused call (written before the refusal) are not
+marked; `search_commands`, `file_history` and `get_activities` look the
+rejected `tool_use_id`s of their scope up (`POST /rejected-tool-uses`, the
+newest 500) and leave those calls, and their results, out unless
+`include_rejected` is true.
 
 #### 6.1.6 The `embedding` enrichment
 

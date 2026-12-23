@@ -70,7 +70,8 @@ func (s *Step) Text() string {
 
 // ActionAt is the call Content[i] stands for, nil when that part is none.
 // The two are paired by their order: a damaged line can have two calls with
-// one id.
+// one id. It counts the calls before i, so a reader of all parts walks along
+// Actions instead.
 func (s *Step) ActionAt(i int) *Action {
 	if s.Content[i].Type != PartAction {
 		return nil
