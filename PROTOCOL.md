@@ -1716,7 +1716,7 @@ malformed one, is an error.
 | `forget_memory` | `ids`, `pattern` (regex over the text); at least one; `dry_run` (default true), `project` (default: the call's repository directory's, 6.4) | `{"dry_run", "project", "records"}`: the records deleted, or that would be |
 | `file_history` | `path` (required regex over the file path), `session_id`, `git_origin`, `project_path`, `include_rejected` (count the calls the harness refused to run, section 6.1.5), `limit` (sessions, default 10, max 500) | per session, most recent first, from the newest 500 file events: `files` (at most 10), `operations` (counts of the neutral ops `read`, `list`, `write`, `edit`, `delete`, `move`), `lines_added` and `lines_removed` (from `edit-diff-stats-v2`; an edit it has not measured yet is counted with 0 lines), `spans` (`<file> L10-12` of each edit whose hook carried the patch, Claude Code's only: a Codex patch carries no line numbers; newest first, at most 20), `first_touch`, `last_touch`, `project_path`, `git_origin` |
 | `find_errors` | `type` (`hook_error`, `api_error`, `tool_failure`, `error_text`), `session_id`, `git_origin`, `project_path`, `limit` (default 20, max 500) | lines `error-flag` marked, newest first: `session_id`, `seq`, `type`, `text` (300 characters), `timestamp`, `project_path`, `git_origin`, `created_at` |
-| `search_transcripts` | `query` (required: words, any of which matches, `"quoted phrases"` that must appear, `-words` to exclude; matching ignores case), `session_id`, `git_origin` (regex), `project_path` (regex), `limit` (default 20, max 500) | transcript lines ranked by relevance (MongoDB text score; term frequency in the in-memory store), best first: `session_id`, `seq`, `score`, `snippet` (240 characters around the first matching word), `project_path`, `git_origin`, `created_at`. It searches the `search-text` enrichment, so a line is found once the enricher has run on it |
+| `search_transcripts` | `query` (required: words, any of which matches, `"quoted phrases"` that must appear, `-words` to exclude; matching ignores case), `session_id`, `git_origin` (regex), `project_path` (regex), `limit` (default 20, max 500) | transcript lines ranked by relevance (MongoDB text score; term frequency in the in-memory store), best first: `session_id`, `seq`, `score`, `snippet` (240 characters around the first matching word), `project_path`, `git_origin`, `created_at`. It searches the `search-text` enrichment, so a line is found once the enricher has run on it: the readable text of the line, of a part Codex added to a message only the first 1,024 characters (a message between agents is whole), with credentials masked, also one that such a cut would split |
 | `search_semantic` | `query` (required; at most 1,000 characters are embedded), `session_id`, `git_origin` (regex), `project_path` (regex), `since` (an RFC 3339 time, or a duration back from now such as `720h`; bounds `created_at`), `limit` (default 20, max 100), `max_tokens`, `cursor` | prompts and replies ranked by meaning, best first, in the shape of `search_transcripts` (`session_id`, `seq`, `score`, `snippet` of the line's `search-text`, `project_path`, `git_origin`, `created_at`); `score` is the cosine similarity of the query's embedding (input type `query`) and the line's stored one (section 6.1.6). Offered only when the server is given an embedder (the clued server's `CluedOptions.Semantic`; none is configured by default) |
 | `usage` | `group_by` (`session`, the default, `model` or `day`), `session_id`, `git_origin` (regex), `project_path` (regex), `since` and `until` (inclusive UTC days, `YYYY-MM-DD`), `limit` (groups, default 50, max 500) | `{"group_by", "groups", "total", "unpriced_models"}`. Each group has `key` (the session id, model or day), `messages`, `input_tokens`, `cache_creation_input_tokens`, `cache_creation_1h_tokens`, `cache_read_input_tokens`, `output_tokens`, `peak_context_tokens` (the largest input context of one message), `cost_usd` and, unless grouped by model, `models` (the same counters per model). Every assistant message counts once (the lines of one message repeat its usage). `cost_usd` is an estimate at list prices (cache writes 1.25× the input price unless the table says otherwise, 2× for the one-hour cache; cache reads at the model's cache-read price, 0.1× the input price unless the table says otherwise; a message whose prompt, input plus cache tokens, is over 100,000 tokens, or 272,000 for the OpenAI models, at the model's long-prompt price when it has one, as Claude Haiku 5.5 does) from the built-in table (the models and prices on Anthropic's pricing page, and on OpenAI's for the models Codex 0.179 lists; batch, fast-mode and regional prices are not applied) and the config's `modelPrices`, rounded to 0.0001; it covers the priced models only and is `null` when none is priced; the others are listed in `unpriced_models`. Groups come costliest first, or in day order by day; `total` covers every group |
 | `get_limits` | `session_id`, `git_origin` (regex), `project_path` (regex), `since` (an RFC 3339 time, or a duration back from now such as `24h`), `limit` (default 20, max 500), `max_tokens`, `cursor` | `LimitsSampled` samples newest first: `session_id`, `project_path`, `git_origin`, `cwd`, `model`, `version`, `context_window`, `rate_limits`, `cost`, `live_state` (when stamped), `sampled_at`, `created_at` (section 5.1) |
@@ -1781,7 +1781,7 @@ when it was written, as `{"model": "<id>", "source": "<how>"}` under
 
 | `source` | Meaning |
 |---|---|
-| `line` | an assistant line's own `message.model` (synthetic lines excluded) |
+| `line` | the line names it itself: Claude Code's assistant line in `message.model` (synthetic lines excluded), Codex's `turn_context` or `token_usage_record` |
 | `carried` | the model of the nearest preceding assistant line of the session (for a line: by `seq`; for an event: the newest line stored no later than the event's `created_at`) |
 | `event` | the event names it itself (`model.id` of a `LimitsSampled` sample, or a string `model`) |
 | `session` | an event no assistant line preceded in time takes the session's latest assistant line |
@@ -1863,11 +1863,12 @@ with `v` the vector quantised to int8 (each component `v[i] * scale`;
 MongoDB keeps `v` as a BSON binary vector of subtype 9, int8). It is not
 registered and is off by default: a server that holds an embedder adds it
 to its enrichers and switches it on per account (it sends the text to the
-embedder's provider). It applies to `user` and `assistant` lines that are
-not `isMeta`, embedding their string content or their `text` blocks
-(tool calls, tool results and thinking are left out) when that is at
-least 24 characters long; the credential patterns of `search-text` are
-masked first and the text is cut to 8 KB. It embeds up to 64 lines per
+embedder's provider). It applies to Claude Code's `user` and `assistant`
+lines that are not `isMeta`, embedding their string content or their
+`text` blocks, and to Codex's messages of the user and the agent, without
+the parts Codex added (tool calls, tool results and thinking are left
+out), when that is at least 24 characters long; the credential patterns of
+`search-text` are masked first and the text is cut to 8 KB. It embeds up to 64 lines per
 pass in one call (`EnrichBatch`), with input type `document`. The meter,
 when given, is called once per account of the batch before anything is
 sent, with that account's number of lines; an error marks those lines
@@ -2456,7 +2457,7 @@ first compares its file with that record:
 |---|---|
 | Same hash | Nothing to do |
 | Other hash, same `updated` as the record | A hand edit: it is pushed as `update` would (the file's body on the server's front matter, so a field changed in the file by hand never reaches the server and the fan-out rewrites it; a new `updated`, the session, the schema and `/progress` checks; operation `update`), with `If-Match` on the recorded `updated`, then fanned out, and the operation goes on |
-| No record, or another `updated` | Compared with the server's copy: same `updated` and same rendering is recorded as clean; same `updated` and another rendering is a hand edit (pushed as above, `If-Match` on the server's `updated`); another `updated` is another version (a git checkout), replaced by the next write as before |
+| No record, or another `updated` | Compared with the server's copy: same `updated` and same rendering is recorded as clean; same `updated` and another rendering is a hand edit (pushed as above, `If-Match` on the server's `updated`), and the server's copy is recorded, so it stays a hand edit when another member writes the document before the push; another `updated` is another version (a git checkout), replaced by the next write as before |
 
 A push answered 412 (another member wrote the document since) fails the
 operation with `Conflict` and writes nothing, unless the server's content
@@ -4259,9 +4260,12 @@ Windows checkout), and with LF otherwise.
   patched.
 - `sessions`: the ids of the Claude Code sessions that wrote the document
   (each `^[A-Za-z0-9-]{8,64}$`, unique), in the order they first wrote it;
-  omitted when empty. Every write by the CLI or the `mind-palace` MCP server
+  omitted when empty. A write by the CLI or the `mind-palace` MCP server
   appends the id in `CLAUDE_CODE_SESSION_ID` once (an id of another shape
-  is not stamped); reads never stamp. `create` ignores the field in its
+  is not stamped) when the repository's `sessionIds` allows it (section
+  11.2); a read stamps only when it sends a hand edit of a shared project's
+  file to the server, and an id already in the list stays whatever
+  `sessionIds` says. `create` ignores the field in its
   input, `patchFrontMatter` rejects it (`ImmutableField`) and `update` keeps
   the stored list. The HTTP and WebSocket server, the clued server's store
   API and the GitHub sync stamp nothing.
@@ -4393,8 +4397,58 @@ storage:                     # every store writes fan out to; the first is the p
 server:   {addr: 127.0.0.1:8087}                 # the default of `mind-palace serve`
 remote:   {project: github.com__owner__repo}   # overrides the project slug derived from the git origin
 codeSync: false                                # keeps this repository out of code sync (section 4.4.1), whatever config.json says
+sessionIds: auto                               # auto, always or never: when a write adds the session's id to `sessions` (below)
 github:   {branches: active, activeDays: 14, maxBranches: 200}   # the GitHub App's branch policy (below)
 ```
+
+`sessionIds` (case and surrounding space ignored; another value is an
+error) decides whether a write adds its session's id to the document's
+`sessions` (section 10). It never removes an id:
+
+| Value | The id is written |
+|---|---|
+| `auto` (default) | When the files are in no git repository, in one without a remote, or in one whose every remote is known to be private. A remote that is public, internal to an enterprise, or of unknown visibility leaves it out |
+| `always` | Always; no remote is asked about |
+| `never` | Never |
+
+A clued from before this key, client or server, refuses a config file that
+has it as it refuses every unknown key; on a server that is a
+`plan_sync_problem`, and the GitHub App syncs none of the repository's plans
+and stories until the server is updated.
+
+Under `auto` the client (`repovis.Checker`) reads the fetch and push URLs
+of `git remote -v` in the folder the file store keeps the kind's documents
+in, not in the working directory, and the URLs in `branch.*.remote`,
+`branch.*.pushRemote` and `remote.pushDefault` (`git push -u <url>` names no
+remote). That folder decides also when `GIT_DIR`, `GIT_WORK_TREE`,
+`GIT_COMMON_DIR`, `GIT_INDEX_FILE` or `GIT_CONFIG` in the environment (a git
+hook's) names another repository; only a folder in no repository is unknown
+while `GIT_DIR` is set. A github.com remote is asked about with
+`gh repo view github.com/<owner>/<name> --json visibility`, all of them at
+once and at most 2 s for the whole question. Any other host (GitHub
+Enterprise Server and ssh host aliases included), no `gh`, no login, no
+access, no answer in time or a git failure is unknown. Every write by a
+session asks, before it reads the document or allocates a number, so that it
+does not overwrite what is written while it waits. On a shared project it
+first compares the files of the document and of the plans it links with their
+records (section 7.4), so a hand edit is found before the wait and sent after
+it, or refused with `Conflict` when another member wrote the document
+meanwhile. A read asks only when it is the one that sends a hand edit of a
+shared project's file to the server, which is a write. No failure reaches
+the write or a log, but an operation cancelled while it asks ends with a
+`StorageError` of the cancellation and reads and writes nothing more.
+
+The answer is kept in `<config dir>/repo-visibility/<hash>.json`
+(`{"visibility": "private" | "public" | "unknown", "checkedAt": "<RFC
+3339>"}`, 0600, folder 0700; `<hash>` is the first 32 hex digits of the
+SHA-256 of `github.com/<owner>/<name>` in lower case, so neither a
+credential in the URL nor the repository's name is in it) and used for 24
+hours when private, 7 days when public and 15 minutes when unknown.
+
+Every store of the repository gets the same document, so `sessionIds`
+decides for the copy on a clued server too, also when the server is the
+primary store: the client always keeps files next to it, and copies that
+differed would read as edits.
 
 `github:` is read only by the GitHub App sync (`ghsync.ParseRepoConfig`,
 from the file on the repository's default branch); the client validates it

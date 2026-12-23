@@ -90,7 +90,7 @@ func checkPlannedDates(fm *model.FrontMatter) error {
 
 // SetTags replaces the tags (an empty list clears them).
 func (s *Service) SetTags(ctx context.Context, identifier string, tags []string) (*model.Document, error) {
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +104,7 @@ func (s *Service) SetTags(ctx context.Context, identifier string, tags []string)
 
 // AddTag appends a tag unless it is already present.
 func (s *Service) AddTag(ctx context.Context, identifier, tag string) (*model.Document, error) {
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +124,7 @@ func (s *Service) AddTag(ctx context.Context, identifier, tag string) (*model.Do
 
 // RemoveTag removes a tag; removing one that is absent is not an error.
 func (s *Service) RemoveTag(ctx context.Context, identifier, tag string) (*model.Document, error) {
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +144,7 @@ func (s *Service) RemoveTag(ctx context.Context, identifier, tag string) (*model
 
 // SetMilestone sets the milestone (empty clears it).
 func (s *Service) SetMilestone(ctx context.Context, identifier, milestone string) (*model.Document, error) {
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +155,7 @@ func (s *Service) SetMilestone(ctx context.Context, identifier, milestone string
 // SetDueDate sets due_date from a YYYY-MM-DD date or an accepted timestamp
 // (its UTC day is kept); empty clears it.
 func (s *Service) SetDueDate(ctx context.Context, identifier, date string) (*model.Document, error) {
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +170,7 @@ func (s *Service) SetDueDate(ctx context.Context, identifier, date string) (*mod
 // SetPlannedDates sets planned_start and planned_end together; an empty
 // value clears that date, and the end may not be before the start.
 func (s *Service) SetPlannedDates(ctx context.Context, identifier, start, end string) (*model.Document, error) {
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +188,7 @@ func (s *Service) SetPlannedDates(ctx context.Context, identifier, start, end st
 
 // SetOrder sets the sort position.
 func (s *Service) SetOrder(ctx context.Context, identifier string, order int) (*model.Document, error) {
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +201,7 @@ func (s *Service) SetAssignee(ctx context.Context, identifier, assignee string) 
 	if !s.kind.HasAssignee {
 		return nil, newErr(KindBadRequest, "%ss have no assignee field", s.kind.Name)
 	}
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}

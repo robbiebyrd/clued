@@ -39,12 +39,12 @@ remote is matched by its top folder's path instead. The newest 100 are
 listed, and a session with no events and no title is left out. **All
 sessions** comes first, then the sessions with the most recent first. Each row shows the session's title (or the start of its
 id), its live state and when it was last seen (`working · now`,
-`waiting · 8m`, `ended · 2d`), how many of the listed plans and stories it
-changed, and the folder it ran in when that is not this one. Hover a row for
+`waiting · 8m`, `ended · 2d`), how many of the listed plans and stories
+name it, and the folder it ran in when that is not this one. Hover a row for
 the id, start time, model, folder and pull request.
 
-Click a session to narrow Plans and Stories to the documents it created or
-changed (the **Archived** group too, when it is shown); the session's title
+Click a session to narrow Plans and Stories to the documents that name it
+(the **Archived** group too, when it is shown); the session's title
 then shows beside each section's name. **All sessions** shows everything again. The choice is kept
 per workspace, and goes back to All sessions when the session is no longer
 listed. The list refreshes with the rest of the panel, with its own Refresh
@@ -53,9 +53,15 @@ button, and every minute while the section is open.
 A document records the sessions that wrote it in its `sessions` front
 matter field, which mind-palace fills from the release that added it on:
 writes made earlier, and status moves made from VSCode, are not credited to
-any session, so an older session shows empty sections. If the sessions
-cannot be listed (no session store configured, the server is down) the
-message shows in this section only, and Plans and Stories stay unfiltered.
+any session, so an older session shows empty sections. In a repository that
+is public, or whose visibility mind-palace cannot learn, it leaves the field
+out by default, so a session there shows no plans or stories, or only those
+that already name it; `sessionIds` in the repository's
+`mind-palace.config.yaml` changes that
+([Session ids in documents](../docs/plans-and-stories.md#session-ids-in-documents)).
+If the sessions cannot be listed (no session store configured, the server is
+down) the message shows in this section only, and Plans and Stories stay
+unfiltered.
 
 ## The preview
 

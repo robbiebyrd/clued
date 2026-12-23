@@ -7,6 +7,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
 )
 
 // Limits of what the embedding enricher sends.
@@ -33,11 +35,11 @@ type EmbedUsage func(ctx context.Context, accountID string, tokens int)
 // on transcript_lines, disabled by default (an account opts in: the text
 // goes to the embedder's provider), 64 lines per pass. It embeds prompts
 // and replies only: the text of user and assistant messages (a string, or
-// their text blocks; tool calls, tool results, thinking and meta lines
-// are left out) of at least EmbedMinChars characters, with credentials
-// masked as search-text masks them and cut to about 8 KB. The result is a
-// session.Embedding (int8 plus scale). meter, when not nil, is asked per
-// account before anything is sent.
+// their text blocks; tool calls, tool results, thinking, meta lines and
+// what Codex adds to a message are left out) of at least EmbedMinChars
+// characters, with credentials masked as search-text masks them and cut to
+// about 8 KB. The result is a session.Embedding (int8 plus scale). meter,
+// when not nil, is asked per account before anything is sent.
 func Embedding(e session.Embedder, meter EmbedMeter) session.Enricher {
 	return EmbeddingWithUsage(e, meter, nil)
 }
@@ -120,33 +122,36 @@ func embedBatch(ctx context.Context, e session.Embedder, meter EmbedMeter, usage
 }
 
 // EmbedText is the text the embedding enricher embeds for a transcript
-// line, and whether the line is a prompt or a reply at all: the message's
-// string content, or its text blocks joined by newlines, of a user or
-// assistant line that is not a meta line.
+// line, and whether the line is a prompt or a reply at all: the texts of the
+// user and the agent, joined by newlines, without what the harness added.
 func EmbedText(doc session.Doc) (string, bool) {
-	line := doc.Line()
-	lineType, _ := line.String("type")
-	role, _ := doc.Message().String("role")
-	if (lineType != "user" && lineType != "assistant") || role != lineType {
-		return "", false
-	}
-	if meta, _ := line["isMeta"].(bool); meta {
-		return "", false
-	}
-	if text, ok := doc.Message().String("content"); ok {
-		text = strings.TrimSpace(text)
-		return text, text != ""
-	}
-	var parts []string
-	for _, b := range doc.Content() {
-		if kind, _ := b.String("type"); kind == "text" {
-			if s, _ := b.String("text"); strings.TrimSpace(s) != "" {
-				parts = append(parts, strings.TrimSpace(s))
-			}
+	r := agentline.OfDoc(doc)
+	var texts []string
+	for _, e := range r.Events {
+		if e.Step == nil || !isConversation(r, e.Step) {
+			continue
+		}
+		if text := e.Step.Text(); text != "" {
+			texts = append(texts, text)
 		}
 	}
-	text := strings.Join(parts, "\n")
+	text := strings.Join(texts, "\n")
 	return text, text != ""
+}
+
+// isConversation reports whether the step of the line is a prompt or a
+// reply. The summary Claude Code goes on from after a compaction is one.
+func isConversation(r agentline.Record, s *record.Step) bool {
+	if s.Extensions.Facts().Injected != nil && s.Compaction == nil {
+		return false
+	}
+	if r.Agent != session.AgentClaudeCode {
+		return s.Source == record.SourceUser || s.Source == record.SourceAgent
+	}
+	// A copied request or a line of an unknown type can hold a message too,
+	// and one of a conversation type a message of another role.
+	typ, _, _ := strings.Cut(r.Native, ":")
+	return (typ == "user" || typ == "assistant") && s.ShownRole() == typ
 }
 
 // truncateUTF8 cuts s to at most n bytes at a rune boundary.

@@ -80,7 +80,7 @@ func (d *decoder) reply(content any) {
 func (d *decoder) agentMessage(author string, content any) {
 	if parts := d.parts(content); len(parts) > 0 {
 		d.step(record.Step{Source: record.SourceSystem, Content: parts,
-			Extensions: record.Extend(record.StepFacts{Author: author, Injected: &record.Injected{Kinds: []string{"agent_message"}}})})
+			Extensions: record.Extend(record.StepFacts{Author: author, Injected: &record.Injected{Kinds: []string{record.InjectedAgentMessage}}})})
 	}
 }
 
