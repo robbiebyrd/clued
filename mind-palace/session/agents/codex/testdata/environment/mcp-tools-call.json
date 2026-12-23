@@ -1,0 +1,60 @@
+{
+  "cwd": "/home/user/.codex/plugins/cache/probe-market/probe/0.0.1",
+  "method": "tools/call",
+  "params": {
+    "_meta": {
+      "callId": "exec-ce37b586-771b-4d73-af60-642c929bba8b",
+      "codex/sandbox-launcher": {
+        "codexExecutable": "/home/user/.codex/packages/standalone/releases/0.179.0-x86_64-unknown-linux-musl/bin/codex"
+      },
+      "codex/sandbox-state": {
+        "codexLinuxSandboxExe": "/home/user/.codex/tmp/arg0-linux/codex-arg00nOloK/codex-linux-sandbox",
+        "permissionProfile": {
+          "type": "disabled"
+        },
+        "sandboxCwd": "file:///work/repo",
+        "useLegacyLandlock": false,
+        "useMxc": false
+      },
+      "codex/sandbox-state-meta": {
+        "codexLinuxSandboxExe": "/home/user/.codex/tmp/arg0-linux/codex-arg00nOloK/codex-linux-sandbox",
+        "permissionProfile": {
+          "type": "disabled"
+        },
+        "sandboxCwd": "file:///work/repo",
+        "useLegacyLandlock": false,
+        "useMxc": false
+      },
+      "itemId": "ctc_06933f03f61df526016b2ac0f9aee887d18fcce0067f1510b8",
+      "plugin_id": "probe@probe-market",
+      "progressToken": 1,
+      "sessionId": "01a29f01-c48f-7d52-935b-2e4da218f052",
+      "threadId": "01a29f01-c48f-7d52-935b-2e4da218f052",
+      "windowId": "01a29f01-c48f-7d52-935b-2e4da218f052:0",
+      "x-codex-turn-metadata": {
+        "auto_review_enabled": false,
+        "codex_version": "0.179.0",
+        "model": "gpt-6-luna",
+        "node_repl_auto_review_required": false,
+        "node_repl_disabled": false,
+        "reasoning_effort": "low",
+        "sandbox": "none",
+        "sandbox_mode": "danger-full-access",
+        "session_id": "01a29f01-c48f-7d52-935b-2e4da218f052",
+        "thread_id": "01a29f01-c48f-7d52-935b-2e4da218f052",
+        "thread_source": "user",
+        "turn_id": "01a29f01-c699-7152-a72e-94c28338fb89",
+        "turn_started_at_unix_ms": 1797964023459,
+        "turn_trigger": "exec",
+        "workspaces": {
+          "/work/repo": {
+            "has_changes": false,
+            "latest_git_commit_hash": "b10411cd2e261a92ac606d98c8838baa25c67f90"
+          }
+        }
+      }
+    },
+    "arguments": {},
+    "name": "whereami"
+  }
+}

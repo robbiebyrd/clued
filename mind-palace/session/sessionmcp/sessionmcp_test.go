@@ -412,7 +412,7 @@ const toolSchemas = `{
           "type": "string"
         },
         "project": {
-          "description": "Project key (default: the project of the server's working directory)",
+          "description": "Project key (default: the project of the session's directory: the one the call's _meta names (Codex), else the server's working directory)",
           "type": "string"
         }
       },
@@ -658,7 +658,7 @@ const toolSchemas = `{
     "inputSchema": {
       "properties": {
         "cwd": {
-          "description": "Project directory (default: the server's working directory)",
+          "description": "Project directory (default: the session's directory: the one the call's _meta names (Codex), else the server's working directory)",
           "type": "string"
         },
         "max_tokens": {
@@ -686,7 +686,7 @@ const toolSchemas = `{
     "inputSchema": {
       "properties": {
         "cwd": {
-          "description": "Project directory whose repository templates are listed (default: the server's working directory)",
+          "description": "Project directory whose repository templates are listed (default: the session's directory: the one the call's _meta names (Codex), else the server's working directory)",
           "type": "string"
         }
       },
@@ -698,7 +698,7 @@ const toolSchemas = `{
     "inputSchema": {
       "properties": {
         "cwd": {
-          "description": "Project directory (default: the server's working directory)",
+          "description": "Project directory (default: the session's directory: the one the call's _meta names (Codex), else the server's working directory)",
           "type": "string"
         },
         "max_tokens": {
@@ -771,7 +771,7 @@ const toolSchemas = `{
           "type": "boolean"
         },
         "project": {
-          "description": "Project key (default: the project of the server's working directory)",
+          "description": "Project key (default: the project of the session's directory: the one the call's _meta names (Codex), else the server's working directory)",
           "type": "string"
         },
         "text": {

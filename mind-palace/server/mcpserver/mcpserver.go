@@ -12,6 +12,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -24,6 +25,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/kind"
 	"github.com/robbiebyrd/clued/mind-palace/markdown"
+	"github.com/robbiebyrd/clued/mind-palace/mcprepo"
 	"github.com/robbiebyrd/clued/mind-palace/model"
 	"github.com/robbiebyrd/clued/mind-palace/ops"
 	"github.com/robbiebyrd/clued/mind-palace/server/eventstream"
@@ -64,6 +66,23 @@ type Options struct {
 	// (eventstream.Follow: revoked, or no longer allowed the request's
 	// project, ends the call with a forbidden error).
 	Recheck time.Duration
+	// Repo, when set, resolves the repository directory of every tool
+	// call from its _meta (mcprepo.Resolver.Middleware) and advertises the
+	// experimental capability codex/sandbox-state, so Codex names the
+	// session's directory on each call. The stdio server sets it; the
+	// HTTPS endpoint (Multi) does not.
+	Repo *mcprepo.Resolver
+	// PalaceFor, when set, returns the palace a plan or story tool call
+	// acts on (the stdio server: the palace of the directory Repo resolved
+	// for the call); its error is the call's tool error. Nil acts on the
+	// bound palace.
+	PalaceFor func(ctx context.Context) (*service.Palace, error)
+	// Unbound, when set, says the bound palace is not the caller's
+	// repository (the server started inside a Codex plugin cache): its
+	// documents are neither offered as resources nor forwarded as
+	// notifications, and watch answers this error. Tools are still
+	// registered from it.
+	Unbound error
 	// sessionPrefix, when set by Multi, starts every Streamable HTTP
 	// session id of this server so a session can be told apart from those
 	// of the other palaces.
@@ -115,19 +134,32 @@ func New(palace *service.Palace, regs ops.Registries, opts *Options) *Server {
 		Instructions: serverInstructions,
 		Logger:       opts.Logger,
 		SubscribeHandler: func(ctx context.Context, req *mcp.SubscribeRequest) error {
+			if opts.Unbound != nil {
+				return opts.Unbound
+			}
 			_, _, err := s.documentFromURI(ctx, req.Params.URI)
 			return err
 		},
 		UnsubscribeHandler: func(context.Context, *mcp.UnsubscribeRequest) error { return nil },
+	}
+	if opts.Repo != nil {
+		serverOpts.Capabilities = mcprepo.Capabilities()
 	}
 	if opts.sessionPrefix != "" {
 		prefix := opts.sessionPrefix
 		serverOpts.GetSessionID = func() string { return prefix + rand.Text() }
 	}
 	s.MCP = mcp.NewServer(&mcp.Implementation{Name: "mind-palace", Title: "Mind Palace (plans and stories)", Version: Version}, serverOpts)
+	if opts.Repo != nil {
+		opts.Repo.Install(s.MCP)
+	}
 	s.addTools()
 	for _, p := range opts.Tools {
 		p.AddTools(s.MCP, opts.ToolPrefix)
+	}
+	if opts.Unbound != nil {
+		// The bound palace is the plugin cache's copy, not the caller's.
+		return s
 	}
 	s.addResources()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -203,6 +235,10 @@ func (s *Server) addTools() {
 				InputSchema: schema,
 				Annotations: &mcp.ToolAnnotations{ReadOnlyHint: op.ReadOnly, DestructiveHint: boolPtr(op.Destructive), IdempotentHint: op.ReadOnly},
 			}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				svc, err := s.serviceFor(ctx, svc)
+				if err != nil {
+					return errorResult(err), nil
+				}
 				res, err := reg.Invoke(ctx, svc, op.Name, req.Params.Arguments)
 				if err != nil {
 					return errorResult(err), nil
@@ -221,10 +257,40 @@ func (s *Server) addTools() {
 
 func boolPtr(b bool) *bool { return &b }
 
+// serviceFor returns the service of bound's kind a tool call acts on: from
+// the palace PalaceFor picks for the call, else bound itself.
+func (s *Server) serviceFor(ctx context.Context, bound *service.Service) (*service.Service, error) {
+	if s.opts.PalaceFor == nil {
+		return bound, nil
+	}
+	palace, err := s.opts.PalaceFor(ctx)
+	if err != nil {
+		var refused *mcprepo.RefusedError
+		if errors.As(err, &refused) {
+			return nil, &service.Error{Kind: service.KindBadRequest, Message: err.Error(), Cause: err}
+		}
+		return nil, err
+	}
+	if palace == nil || palace == s.palace {
+		return bound, nil
+	}
+	svc, err := palace.Service(bound.Kind().Name)
+	if err != nil {
+		return nil, err
+	}
+	if svc == nil {
+		return nil, &service.Error{Kind: service.KindBadRequest, Message: fmt.Sprintf("the repository of this call has no %s documents", bound.Kind().Name)}
+	}
+	return svc, nil
+}
+
 func (s *Server) watch(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	// A server shutting down ends the call (eventstream.WithShutdown).
 	ctx, cancel := eventstream.UntilShutdown(ctx)
 	defer cancel()
+	if s.opts.Unbound != nil {
+		return errorResult(&service.Error{Kind: service.KindBadRequest, Message: s.opts.Unbound.Error(), Cause: s.opts.Unbound}), nil
+	}
 	var p struct {
 		Kind           string   `json:"kind"`
 		IDs            []string `json:"ids"`

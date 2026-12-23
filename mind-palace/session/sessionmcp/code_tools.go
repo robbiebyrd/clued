@@ -41,6 +41,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxsource"
 	"github.com/robbiebyrd/clued/mind-palace/collect/gitprobe"
 	"github.com/robbiebyrd/clued/mind-palace/config"
+	"github.com/robbiebyrd/clued/mind-palace/mcprepo"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/server/codeapi"
 	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
@@ -113,11 +114,11 @@ const (
 // carries it.
 const sessionIDEnv = "CLAUDE_SESSION_ID"
 
-// codeConn is the lazily opened default graph client, shared by a Tools and
-// its subsets.
+// codeConn holds the lazily opened default graph clients, one per
+// repository root a call acts on, shared by a Tools and its subsets.
 type codeConn struct {
-	mu    sync.Mutex
-	graph CodeGraph
+	mu     sync.Mutex
+	graphs map[string]CodeGraph
 }
 
 // codeEnabled reports whether this set of tools may offer the code tools:
@@ -134,17 +135,17 @@ func (t *Tools) codeGraph(ctx context.Context) (CodeGraph, error) {
 	if t.CodeGraph != nil {
 		return t.CodeGraph(ctx)
 	}
-	c := t.code
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.graph != nil {
-		return c.graph, nil
-	}
-	client, err := remote.New(t.cfg)
+	root, err := codeRoot(ctx)
 	if err != nil {
 		return nil, err
 	}
-	root, err := codeRoot(ctx)
+	c := t.code
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if g, ok := c.graphs[root]; ok {
+		return g, nil
+	}
+	client, err := remote.New(t.cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -153,14 +154,17 @@ func (t *Tools) codeGraph(ctx context.Context) (CodeGraph, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.graph = st
+	if c.graphs == nil {
+		c.graphs = map[string]CodeGraph{}
+	}
+	c.graphs[root] = st
 	return st, nil
 }
 
-// codeRoot is the repository root of the working directory, else the
-// working directory.
+// codeRoot is the repository root of the call's directory (mcprepo.Dir),
+// else that directory.
 func codeRoot(ctx context.Context) (string, error) {
-	wd, err := os.Getwd()
+	wd, err := mcprepo.Dir(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -193,7 +197,7 @@ func (t *Tools) codeView(ctx context.Context) CodeView {
 	if t.CodeView != nil {
 		return t.CodeView(ctx)
 	}
-	wd, err := os.Getwd()
+	wd, err := mcprepo.Dir(ctx)
 	if err != nil {
 		return CodeView{SessionID: os.Getenv(sessionIDEnv)}
 	}
@@ -263,6 +267,10 @@ func (t *Tools) addCodeTools(s *mcp.Server, prefix string) {
 		for _, spec := range t.codeSpecs() {
 			register(s, prefix, spec)
 		}
+	}
+	if t.CodeUnprobed {
+		add()
+		return
 	}
 	timeout := t.CodeProbeTimeout
 	if timeout <= 0 {
@@ -677,7 +685,7 @@ func impactDiff(ctx context.Context, a codeImpactArgs) (codeDiff, error) {
 		}
 		paths = append(paths, clean)
 	}
-	wd, err := os.Getwd()
+	wd, err := mcprepo.Dir(ctx)
 	if err != nil {
 		return codeDiff{}, err
 	}

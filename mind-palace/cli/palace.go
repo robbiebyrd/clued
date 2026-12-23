@@ -27,11 +27,15 @@ const sessionIDEnv = "CLAUDE_CODE_SESSION_ID"
 // `sessions` front matter field); `mcp` opens through here too, `serve`
 // credits nothing (noSession).
 func (a *App) openPalace(ctx context.Context, cwd string, cfg *config.Config) (*clientcfg.Opened, error) {
-	session := os.Getenv(sessionIDEnv)
+	sessionID := os.Getenv(sessionIDEnv)
 	if a.noSession {
-		session = ""
+		sessionID = ""
 	}
-	opened, err := clientcfg.Open(ctx, cwd, cfg, a.sessionConfig(), clientcfg.Options{Probe: true, Session: session, StateDir: a.localEditsDir()})
+	sc := a.sessionConfig()
+	if a.localOnly {
+		sc = session.Config{}
+	}
+	opened, err := clientcfg.Open(ctx, cwd, cfg, sc, clientcfg.Options{Probe: true, Session: sessionID, StateDir: a.localEditsDir()})
 	if err != nil {
 		return nil, &service.Error{Kind: service.KindStorage, Message: err.Error()}
 	}
@@ -60,10 +64,14 @@ func (a *App) localEditsDir() string {
 	return filepath.Join(filepath.Dir(absPath(p)), "local-edits")
 }
 
+// processDir reads the process's working directory; tests replace it to
+// start a command "in" another directory without os.Chdir.
+var processDir = os.Getwd
+
 // workingDir is the directory the project is derived from: the working
 // directory, which the hooks set to the hook's cwd before opening.
 func workingDir() string {
-	wd, err := os.Getwd()
+	wd, err := processDir()
 	if err != nil {
 		return "."
 	}
