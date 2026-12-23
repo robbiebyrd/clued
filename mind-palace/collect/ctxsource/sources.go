@@ -321,6 +321,10 @@ func prSource(d Deps) Source {
 			if d.GH == nil || d.Git == nil {
 				return disabled(&ctxdata.PR{}, ""), nil
 			}
+			// gh is the slowest part of the report, so the two git reads it
+			// waits for run side by side.
+			owner := make(chan string, 1)
+			go func() { owner <- originOwner(d.Git.Origin(ctx)) }()
 			branch, err := d.Git.CurrentBranch(ctx)
 			if errors.Is(err, gitprobe.ErrNotRepo) {
 				return disabled(&ctxdata.PR{}, ""), nil
@@ -331,7 +335,7 @@ func prSource(d Deps) Source {
 			if branch == "" {
 				return disabled(&ctxdata.PR{}, ""), nil
 			}
-			pr, err := d.GH.BranchPR(ctx, branch, originOwner(d.Git.Origin(ctx)))
+			pr, err := d.GH.BranchPR(ctx, branch, <-owner)
 			switch {
 			case errors.Is(err, ghprobe.ErrNotSetUp):
 				return disabled(&ctxdata.PR{}, collect.None), nil
@@ -368,6 +372,9 @@ func storiesSource(d Deps, o Options) Source {
 				return disabled(&ctxdata.Stories{}, collect.NoPlansDir), nil
 			}
 			items, err := d.Docs.ActiveStories(ctx)
+			if errors.Is(err, ErrNoDocs) {
+				return disabled(&ctxdata.Stories{}, collect.NoPlansDir), nil
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -387,6 +394,9 @@ func plansSource(d Deps, o Options) Source {
 				return disabled(&ctxdata.Plans{}, collect.NoPlansDir), nil
 			}
 			items, err := d.Docs.ActivePlans(ctx)
+			if errors.Is(err, ErrNoDocs) {
+				return disabled(&ctxdata.Plans{}, collect.NoPlansDir), nil
+			}
 			if err != nil {
 				return nil, err
 			}

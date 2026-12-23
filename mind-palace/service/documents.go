@@ -45,6 +45,9 @@ func (s *Service) Create(ctx context.Context, input json.RawMessage, templateID 
 			fm["completed"] = now
 		}
 	}
+	if err := s.validator.Compile(); err != nil {
+		return nil, storageErr(err)
+	}
 	if problems := s.validator.ValidateCreate(raw); len(problems) > 0 {
 		problems = s.explainDesignLink(raw, problems)
 		return nil, &Error{Kind: KindValidation, Message: fmt.Sprintf("create: input does not match the %s schema", s.kind.Name), Problems: problems}
@@ -635,7 +638,10 @@ func (s *Service) Validate(ctx context.Context, identifier string) (*ValidationR
 	if err != nil {
 		return nil, err
 	}
-	problems := s.check(d)
+	problems, err := s.check(d)
+	if err != nil {
+		return nil, err
+	}
 	for _, k := range d.FrontMatter.Progress.SortedKeys() {
 		if !markdown.HasSection(d.Content, k) {
 			problems = append(problems, fmt.Sprintf("/progress/%s: no numbered heading %q in the content", k, k))

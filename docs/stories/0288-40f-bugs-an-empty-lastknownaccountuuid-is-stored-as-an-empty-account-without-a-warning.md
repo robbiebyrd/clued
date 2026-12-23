@@ -3,11 +3,12 @@ id: 0288-40f
 title: An empty lastKnownAccountUuid is stored as an empty account without a warning
 purpose: Every capture carries a usable account id, or a warning says that isolation is degraded.
 type: bugs
-status: in_progress
+status: complete
 priority: "4"
 created: "2026-12-23T07:21:53.369Z"
-updated: "2026-12-23T07:22:17.291Z"
+updated: "2026-12-23T07:45:41.350Z"
 started: "2026-12-23T07:22:13.219Z"
+completed: "2026-12-23T07:45:41.350Z"
 tags:
   - session
   - daemon
@@ -16,9 +17,12 @@ due_date: ""
 planned_start: ""
 planned_end: ""
 order: 0
+links:
+  web:
+    pull-request: https://github.com/robbiebyrd/clued/pull/119
 progress:
   "1":
-    status: pending
+    status: complete
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
@@ -41,9 +45,11 @@ Treat an empty value as absent (`unknown`, with the warning). Data already store
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: A config with an empty `lastKnownAccountUuid` gives `unknown` and the warning (test)
-- [ ] [MANUAL] The work log records what happens to data already stored under the empty account
+- [x] VERIFY: A config with an empty `lastKnownAccountUuid` gives `unknown` and the warning (test)
+- [x] [MANUAL] The work log records what happens to data already stored under the empty account
 
 ## Work Log
 
 ### 2026-12-23T07:22:17.290Z - Decision: an empty value counts as absent. Data already stored under the empty account stays as it is: the case is rare, reads never merged accounts, and rewriting account ids is riskier than leaving a few old sessions apart.
+
+### 2026-12-23T07:45:39.766Z - Merged to main in PR #119.

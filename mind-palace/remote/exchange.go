@@ -62,6 +62,16 @@ func (c *Client) bearer(ctx context.Context) (string, error) {
 	return c.obtain(ctx, "")
 }
 
+// Authenticate gets the token the requests will carry, exchanging the
+// environment key when neither this client nor the cache holds a usable one,
+// so that a caller about to make requests under short deadlines of their own
+// does not spend them on the exchange. It does nothing for a client with a
+// configured token.
+func (c *Client) Authenticate(ctx context.Context) error {
+	_, err := c.bearer(ctx)
+	return err
+}
+
 // renew replaces rejected, a token the server refused, and returns the new
 // one.
 func (c *Client) renew(ctx context.Context, rejected string) (string, error) {
