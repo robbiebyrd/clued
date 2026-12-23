@@ -3,11 +3,13 @@ id: 0274-mbr
 title: server init --help says FalkorDB persistence is off while the stack enables AOF
 purpose: The help of `server init` describes the FalkorDB container the stack really writes.
 type: bugs
-status: pending
+status: complete
 priority: "4"
 effort: XS
 created: "2026-12-23T04:22:58.896Z"
-updated: "2026-12-23T04:22:58.896Z"
+updated: "2026-12-23T06:53:31.896Z"
+started: "2026-12-23T06:50:33.789Z"
+completed: "2026-12-23T06:53:31.896Z"
 tags:
   - server
   - code-graph
@@ -20,11 +22,14 @@ links:
   repo:
     remote: https://github.com/robbiebyrd/clued
     local: ~/clued
+  web:
+    pull-request: https://github.com/robbiebyrd/clued/pull/111
 progress:
   "1":
-    status: pending
+    status: complete
 sessions:
   - 7d27cf17-fb92-477e-b060-e69bfbeb42bb
+  - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
 
 # server init --help says FalkorDB persistence is off while the stack enables AOF
@@ -43,7 +48,11 @@ Say that FalkorDB publishes no port and persists its graph with an append-only f
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: cd mind-palace && ! go run ./cmd/mind-palace server init --help | grep -q 'persistence off'
-- [ ] [MANUAL] The help's description of FalkorDB matches `server/stack/stack.go`'s `REDIS_ARGS` and the volume in `templates.go`
+- [x] VERIFY: cd mind-palace && ! go run ./cmd/mind-palace server init --help | grep -q 'persistence off'
+- [x] [MANUAL] The help's description of FalkorDB matches `server/stack/stack.go`'s `REDIS_ARGS` and the volume in `templates.go`
 
 ## Work Log
+
+### 2026-12-23T06:50:36.658Z - Fixed (2026-12-23) on fix/doc-comments; the text was checked against the code it describes.
+
+### 2026-12-23T06:53:31.403Z - Merged to main in PR #111.

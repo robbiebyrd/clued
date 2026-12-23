@@ -2,10 +2,12 @@
 id: 0267-2fb
 title: The session API's hook-events-by-tool-use route ignores the token's account
 type: bugs
-status: pending
+status: complete
 priority: "3"
 created: "2026-12-22T22:44:39.245Z"
-updated: "2026-12-22T22:44:39.245Z"
+updated: "2026-12-23T07:26:50.412Z"
+started: "2026-12-23T06:53:02.214Z"
+completed: "2026-12-23T07:26:50.412Z"
 tags: []
 milestone: ""
 due_date: ""
@@ -13,17 +15,20 @@ planned_start: ""
 planned_end: ""
 order: 0
 links:
+  web:
+    pull-request: https://github.com/robbiebyrd/clued/pull/115
   plans:
     - ["0038-vw4", "included"]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
 sessions:
   - 59c992dc-7e02-4959-a73e-087c3c15b1de
+  - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
 
 # The session API's hook-events-by-tool-use route ignores the token's account
@@ -52,8 +57,12 @@ PROTOCOL.md's route table says the route is scoped to the token's account.
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: A request with account A's token returns no id for an event stored under account B, in all three stores (sessiontest over memsession, mongosession and remotesession/httptest).
-- [ ] VERIFY: The `hook-linker` enricher still links Claude Code and Codex hook events to transcript lines of the same account.
-- [ ] [MANUAL] PROTOCOL.md's route table says the route is scoped to the token's account.
+- [x] VERIFY: A request with account A's token returns no id for an event stored under account B, in all three stores (sessiontest over memsession, mongosession and remotesession/httptest).
+- [x] VERIFY: The `hook-linker` enricher still links Claude Code and Codex hook events to transcript lines of the same account.
+- [x] [MANUAL] PROTOCOL.md's route table says the route is scoped to the token's account.
 
 ## Work Log
+
+### 2026-12-23T07:21:43.767Z - Implemented, reviewed and the findings fixed; PR #115 open.
+
+### 2026-12-23T07:26:49.738Z - Merged to main in PR #115.

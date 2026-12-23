@@ -170,7 +170,8 @@
               "items": {
                 "anyOf": [
                   { "type": "string", "pattern": "^\\.{0,2}/?[^\\s]+\\.[A-Za-z0-9]+$", "description": "Relative file path." },
-                  { "type": "string", "format": "uri", "pattern": "^https?://", "description": "Web URL." }
+                  { "type": "string", "format": "uri", "pattern": "^https?://", "description": "Web URL." },
+                  { "type": "string", "pattern": "^[A-Za-z0-9._~-]+@[A-Za-z0-9.-]+:[^\\s]+$", "description": "scp-style git address (user@host:path)." }
                 ]
               }
             },

@@ -35,8 +35,8 @@ CLI (--runtime apple, macOS 26), with the code store on in the same MongoDB
 server's --graph, CLUED_SERVER_GRAPH, from graph.env); FalkorDB's password,
 generated once into falkordb.password and handed to FalkorDB and the server
 through falkordb.env and graph.env (all 0600, never printed), with no port
-published and persistence off, since the server rebuilds the graph from the
-code store; nginx/clued.conf; mind-palace.config.yaml
+published and the graph kept in an append-only file, fsynced every second, on
+the volume clued_falkordb_data; nginx/clued.conf; mind-palace.config.yaml
 (plans and stories in MongoDB, per project); a private CA and a server
 certificate under tls/ covering localhost, this host's name and every
 --host; a first token in tokens.json, printed once; and stack.json saying

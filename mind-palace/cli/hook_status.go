@@ -156,7 +156,7 @@ func (a *App) postSample(ctx context.Context, cfg session.Config, doc session.Do
 // register-hooks keeps in statusline.json next to the config file as
 // {"then": "<command>"}.
 func statusThen(cfg session.Config) string {
-	b, err := os.ReadFile(filepath.Join(configDir(cfg), statusThenFile))
+	b, err := os.ReadFile(filepath.Join(cfg.Dir(), statusThenFile))
 	if err != nil {
 		return ""
 	}
@@ -170,17 +170,7 @@ func statusThen(cfg session.Config) string {
 }
 
 // statusStateDir is where the sampler keeps its state: limits/ next to the
-// write-ahead log, which lives next to the config file.
+// config file.
 func statusStateDir(cfg session.Config) string {
-	return filepath.Join(configDir(cfg), "limits")
-}
-
-// configDir is the plugin's data directory: where the write-ahead log and
-// the config file live.
-func configDir(cfg session.Config) string {
-	base := cfg.WalPath
-	if base == "" {
-		base = session.DefaultConfigPath()
-	}
-	return filepath.Dir(base)
+	return filepath.Join(cfg.Dir(), "limits")
 }

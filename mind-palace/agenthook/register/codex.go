@@ -22,6 +22,21 @@ import (
 // longest a hook run may take before Codex kills it.
 const CodexEntryTimeout = int(codex.EntryTimeout / time.Second)
 
+// CodexRecordName is the record of what an install wrote, in clued's config
+// folder; LauncherName the hook launcher, in its bin folder.
+const (
+	CodexRecordName = "codex-hooks.json"
+	LauncherName    = "clued-hook"
+)
+
+// CodexRecorded reports whether the record at path exists as a regular
+// file, or a link to one (the installer writes through a link): Codex's
+// hooks were installed by clued and not uninstalled since.
+func CodexRecorded(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
 // codexRunArgs is what follows the quoted launcher in an entry's command.
 const codexRunArgs = " hook run --agent codex"
 
@@ -98,10 +113,10 @@ func (o CodexOptions) Resolve() (CodexOptions, error) {
 		}
 		data := filepath.Join(h, ".claude", "plugins", "data", "clued")
 		if o.RecordFile == "" {
-			o.RecordFile = filepath.Join(data, "codex-hooks.json")
+			o.RecordFile = filepath.Join(data, CodexRecordName)
 		}
 		if o.Launcher == "" {
-			o.Launcher = filepath.Join(data, "bin", "clued-hook")
+			o.Launcher = filepath.Join(data, "bin", LauncherName)
 		}
 	}
 	abs, err := filepath.Abs(o.HooksFile)

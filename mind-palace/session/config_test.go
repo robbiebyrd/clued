@@ -216,6 +216,55 @@ func TestLoadConfigWalPathEnvOverride(t *testing.T) {
 	}
 }
 
+// The file's walPath replaces the default, CLUED_WAL_PATH wins over both,
+// and a leading ~/ is expanded in either.
+func TestLoadConfigWalPathFromFile(t *testing.T) {
+	cleanEnv(t)
+	dir := t.TempDir()
+	load := func(value string) string {
+		t.Helper()
+		return LoadConfig(writeConfig(t, dir, "config.json", `{"walPath": `+strconv.Quote(value)+`}`)).WalPath
+	}
+	abs := filepath.Join(t.TempDir(), "wal", "events.wal")
+	if got := load(abs); got != abs {
+		t.Errorf("WalPath = %s, want the file's %s", got, abs)
+	}
+	if got, want := load("~/wal/events.wal"), filepath.Join(home(t), "wal", "events.wal"); got != want {
+		t.Errorf("WalPath = %s, want %s", got, want)
+	}
+	// Empty is unset, and a relative path (it would resolve against each
+	// process's own directory) is ignored, as socketPath's is.
+	for _, value := range []string{"", "wal/events.wal"} {
+		if got, want := load(value), filepath.Join(dir, "events.wal"); got != want {
+			t.Errorf("walPath %q: WalPath = %s, want the default %s", value, got, want)
+		}
+	}
+	t.Setenv("CLUED_WAL_PATH", "/env/events.wal")
+	if got := load(abs); got != "/env/events.wal" {
+		t.Errorf("WalPath = %s, want CLUED_WAL_PATH", got)
+	}
+	t.Setenv("CLUED_WAL_PATH", "~/env/events.wal")
+	if got, want := load(abs), filepath.Join(home(t), "env", "events.wal"); got != want {
+		t.Errorf("WalPath = %s, want %s", got, want)
+	}
+}
+
+// A WAL kept elsewhere does not take the config folder's other files along.
+func TestConfigDir(t *testing.T) {
+	cleanEnv(t)
+	dir := t.TempDir()
+	cfg := LoadConfig(writeConfig(t, dir, "config.json", `{"walPath": "/elsewhere/events.wal"}`))
+	if got := cfg.Dir(); got != dir {
+		t.Errorf("Dir = %s, want %s", got, dir)
+	}
+	if got := (Config{WalPath: "/x/events.wal"}).Dir(); got != "/x" {
+		t.Errorf("Dir of a config with only a WalPath = %s, want /x", got)
+	}
+	if got, want := (Config{}).Dir(), filepath.Dir(DefaultConfigPath()); got != want {
+		t.Errorf("Dir of the zero Config = %s, want %s", got, want)
+	}
+}
+
 // The daemon socket sits next to the config file unless the file's
 // socketPath or CLUED_SOCKET_PATH names another; Windows has none.
 func TestLoadConfigSocketPath(t *testing.T) {

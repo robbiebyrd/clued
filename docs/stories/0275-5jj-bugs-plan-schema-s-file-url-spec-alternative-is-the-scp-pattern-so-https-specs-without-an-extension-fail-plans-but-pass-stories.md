@@ -3,11 +3,13 @@ id: 0275-5jj
 title: Plan schema's "File URL" spec alternative is the scp pattern, so https specs without an extension fail plans but pass stories
 purpose: A spec link that one schema accepts, the other accepts too.
 type: bugs
-status: pending
+status: complete
 priority: "3"
 effort: S
 created: "2026-12-23T04:23:13.618Z"
-updated: "2026-12-23T04:23:13.618Z"
+updated: "2026-12-23T07:26:56.478Z"
+started: "2026-12-23T06:53:07.021Z"
+completed: "2026-12-23T07:26:56.478Z"
 tags:
   - schema
   - plans
@@ -20,13 +22,16 @@ links:
   repo:
     remote: https://github.com/robbiebyrd/clued
     local: ~/clued
+  web:
+    pull-request: https://github.com/robbiebyrd/clued/pull/116
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
 sessions:
   - 7d27cf17-fb92-477e-b060-e69bfbeb42bb
+  - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
 
 # Plan schema's "File URL" spec alternative is the scp pattern, so https specs without an extension fail plans but pass stories
@@ -49,7 +54,11 @@ Give the plan schema's "File URL" alternative the same `^https?://` pattern as t
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: cd mind-palace && go test ./schema/... ./service/...
-- [ ] [MANUAL] A plan and a story with `links.specs: ["https://example.test/design"]` both validate
+- [x] VERIFY: cd mind-palace && go test ./schema/... ./service/...
+- [x] [MANUAL] A plan and a story with `links.specs: ["https://example.test/design"]` both validate
 
 ## Work Log
+
+### 2026-12-23T07:21:44.277Z - Implemented, reviewed and the findings fixed; PR #116 open.
+
+### 2026-12-23T07:26:54.905Z - Merged to main in PR #116.

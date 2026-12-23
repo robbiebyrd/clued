@@ -3,11 +3,13 @@ id: 0281-yvg
 title: walPath in config.json is silently overwritten by LoadConfig
 purpose: A `walPath` key in the plugin config either takes effect or is rejected, never ignored.
 type: bugs
-status: pending
+status: complete
 priority: "4"
 effort: XS
 created: "2026-12-23T04:24:09.069Z"
-updated: "2026-12-23T04:24:09.069Z"
+updated: "2026-12-23T07:27:13.106Z"
+started: "2026-12-23T06:53:15.368Z"
+completed: "2026-12-23T07:27:13.106Z"
 tags:
   - config
   - session
@@ -20,13 +22,16 @@ links:
   repo:
     remote: https://github.com/robbiebyrd/clued
     local: ~/clued
+  web:
+    pull-request: https://github.com/robbiebyrd/clued/pull/116
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
 sessions:
   - 7d27cf17-fb92-477e-b060-e69bfbeb42bb
+  - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
 
 # walPath in config.json is silently overwritten by LoadConfig
@@ -49,7 +54,11 @@ Either apply the default only when the decoded value is empty (then `CLUED_WAL_P
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: cd mind-palace && go test ./session/ -run Config
-- [ ] [MANUAL] `PROTOCOL.md` 11.1's `walPath` row describes what `LoadConfig` does with the file key
+- [x] VERIFY: cd mind-palace && go test ./session/ -run Config
+- [x] [MANUAL] `PROTOCOL.md` 11.1's `walPath` row describes what `LoadConfig` does with the file key
 
 ## Work Log
+
+### 2026-12-23T07:21:47.872Z - Implemented, reviewed and the findings fixed; PR #116 open.
+
+### 2026-12-23T07:27:11.579Z - Merged to main in PR #116.

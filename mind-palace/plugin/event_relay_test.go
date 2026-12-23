@@ -3,7 +3,9 @@ package plugin_test
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -40,6 +42,103 @@ func TestEventRelayFallsBackToAPrivateWALWhenNothingListens(t *testing.T) {
 		}
 		if info.Mode().Perm() != want {
 			t.Errorf("%s mode = %#o, want %#o", path, info.Mode().Perm(), want)
+		}
+	}
+}
+
+// The relay's own fallback (no binary) and the binary's agree on the WAL:
+// the config file's walPath, its ~/ expanded, a relative one ignored for
+// the default, and CLUED_WAL_PATH over it.
+func TestEventRelayBuffersToTheConfiguredWAL(t *testing.T) {
+	requireJq(t)
+	custom := filepath.Join(t.TempDir(), "wal", "events.wal")
+	fromEnv := filepath.Join(t.TempDir(), "events.wal")
+	jq, err := exec.LookPath("jq")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, dirs := range map[string]string{
+		"no binary": filepath.Dir(jq) + ":/usr/bin:/bin",
+		"binary":    binaryDir(t) + ":" + filepath.Dir(jq) + ":/usr/bin:/bin",
+	} {
+		for name, c := range map[string]struct {
+			walPath, env string
+			want         func(home string) string
+		}{
+			"absolute": {custom, "", func(string) string { return custom }},
+			"home":     {"~/wal/events.wal", "", func(home string) string { return filepath.Join(home, "wal", "events.wal") }},
+			"relative": {"wal/events.wal", "", func(home string) string { return dataPath(home, "events.wal") }},
+			"env wins": {custom, fromEnv, func(string) string { return fromEnv }},
+			"env home": {custom, "~/env/events.wal", func(home string) string { return filepath.Join(home, "env", "events.wal") }},
+		} {
+			t.Run(path+"/"+name, func(t *testing.T) {
+				home := t.TempDir()
+				if err := os.MkdirAll(dataPath(home, ""), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(dataPath(home, "config.json"), []byte(`{"walPath": "`+c.walPath+`"}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				want := c.want(home)
+				os.Remove(want)
+				env := []string{"HOME=" + home, "PATH=" + dirs, "CLUED_PORT=" + closedPort(t), "CLUED_SOCKET_PATH=" + filepath.Join(home, "none.sock"), "CLUED_RELEASE_URL=off"}
+				if c.env != "" {
+					env = append(env, "CLUED_WAL_PATH="+c.env)
+				}
+				r := runScript(t, hook(t, "event-relay"), `{"session_id":"s-wal","hook_event_name":"PreToolUse","tool_name":"Bash"}`, env)
+				if r.code != 0 {
+					t.Fatalf("got %+v", r)
+				}
+				if data, err := os.ReadFile(want); err != nil || strings.Count(string(data), "s-wal") != 1 {
+					t.Errorf("WAL %s = %q, %v; want the event", want, data, err)
+				}
+			})
+		}
+	}
+}
+
+// Under Git Bash the binary is a Windows one, for which a rooted path with
+// no drive or share is not absolute: it ignores such a walPath, so the
+// relay's fallback does too. On Linux bash takes OSTYPE from the
+// environment and //x is /x, which lets the script's branch run here.
+func TestEventRelayWALPathOnWindows(t *testing.T) {
+	requireJq(t)
+	if runtime.GOOS != "linux" {
+		t.Skip("stands in for Git Bash with OSTYPE on Linux only")
+	}
+	jq, err := exec.LookPath("jq")
+	if err != nil {
+		t.Fatal(err)
+	}
+	custom := filepath.Join(t.TempDir(), "wal", "events.wal")
+	for _, ostype := range []string{"msys", "cygwin"} {
+		for name, c := range map[string]struct {
+			walPath string
+			want    func(home string) string
+		}{
+			"rooted": {custom, func(home string) string { return dataPath(home, "events.wal") }},
+			"share":  {"/" + custom, func(string) string { return custom }},
+			"home":   {"~/wal/events.wal", func(home string) string { return filepath.Join(home, "wal", "events.wal") }},
+		} {
+			t.Run(ostype+"/"+name, func(t *testing.T) {
+				home := t.TempDir()
+				if err := os.MkdirAll(dataPath(home, ""), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(dataPath(home, "config.json"), []byte(`{"walPath": "`+c.walPath+`"}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				want := c.want(home)
+				os.Remove(want)
+				env := []string{"HOME=" + home, "PATH=" + filepath.Dir(jq) + ":/usr/bin:/bin", "OSTYPE=" + ostype, "CLUED_PORT=" + closedPort(t), "CLUED_RELEASE_URL=off"}
+				r := runScript(t, hook(t, "event-relay"), `{"session_id":"s-win","hook_event_name":"PreToolUse","tool_name":"Bash"}`, env)
+				if r.code != 0 {
+					t.Fatalf("got %+v", r)
+				}
+				if data, err := os.ReadFile(want); err != nil || strings.Count(string(data), "s-win") != 1 {
+					t.Errorf("WAL %s = %q, %v; want the event", want, data, err)
+				}
+			})
 		}
 	}
 }

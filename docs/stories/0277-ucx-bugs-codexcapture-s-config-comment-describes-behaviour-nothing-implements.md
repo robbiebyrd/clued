@@ -3,11 +3,13 @@ id: 0277-ucx
 title: CodexCapture's config comment describes behaviour nothing implements
 purpose: 'The comment on the `codexCapture` and `codexSessionsDir` keys says what the code does today: nothing.'
 type: bugs
-status: pending
+status: complete
 priority: "4"
 effort: XS
 created: "2026-12-23T04:23:47.461Z"
-updated: "2026-12-23T04:23:47.461Z"
+updated: "2026-12-23T06:53:35.190Z"
+started: "2026-12-23T06:50:38.709Z"
+completed: "2026-12-23T06:53:35.190Z"
 tags:
   - codex
   - config
@@ -20,11 +22,14 @@ links:
   repo:
     remote: https://github.com/robbiebyrd/clued
     local: ~/clued
+  web:
+    pull-request: https://github.com/robbiebyrd/clued/pull/111
 progress:
   "1":
-    status: pending
+    status: complete
 sessions:
   - 7d27cf17-fb92-477e-b060-e69bfbeb42bb
+  - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
 
 # CodexCapture's config comment describes behaviour nothing implements
@@ -43,6 +48,10 @@ Say the two keys are parsed and kept for the Codex rollout tailer (story 0226-8w
 
 ## Acceptance Criteria
 
-- [ ] [MANUAL] The comment on `CodexCapture` and `CodexSessionsDir` in `session/config.go` matches the readers of those fields (`grep -rn 'CodexCapture\|CodexSessionsDir' mind-palace --include='*.go'`)
+- [x] [MANUAL] The comment on `CodexCapture` and `CodexSessionsDir` in `session/config.go` matches the readers of those fields (`grep -rn 'CodexCapture\|CodexSessionsDir' mind-palace --include='*.go'`)
 
 ## Work Log
+
+### 2026-12-23T06:50:40.910Z - Fixed (2026-12-23) on fix/doc-comments; the text was checked against the code it describes.
+
+### 2026-12-23T06:53:34.537Z - Merged to main in PR #111.

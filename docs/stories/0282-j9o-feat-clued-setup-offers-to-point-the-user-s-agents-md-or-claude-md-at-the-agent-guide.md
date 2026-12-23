@@ -3,11 +3,13 @@ id: 0282-j9o
 title: /clued-setup offers to point the user's AGENTS.md or CLAUDE.md at the agent guide
 purpose: An agent in a repository with clued installed learns how to use clued's tools without the user pasting a page by hand.
 type: feat
-status: pending
+status: complete
 priority: "3"
 effort: S
 created: "2026-12-23T04:25:02.595Z"
-updated: "2026-12-23T04:25:02.595Z"
+updated: "2026-12-23T07:30:39.281Z"
+started: "2026-12-23T06:54:59.504Z"
+completed: "2026-12-23T07:30:39.281Z"
 tags:
   - docs
   - agents
@@ -21,19 +23,22 @@ links:
   repo:
     remote: https://github.com/robbiebyrd/clued
     local: ~/clued
+  web:
+    pull-request: https://github.com/robbiebyrd/clued/pull/117
   plans:
     - ["0040-q5c", "depends"]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
 sessions:
   - 7d27cf17-fb92-477e-b060-e69bfbeb42bb
+  - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
 
 # /clued-setup offers to point the user's AGENTS.md or CLAUDE.md at the agent guide
@@ -64,8 +69,14 @@ In `skills/clued-uninstall/SKILL.md` and `hooks/uninstall`, remove the marked bl
 
 ## Acceptance Criteria
 
-- [ ] [MANUAL] Running `/clued-setup` in a repository with an `AGENTS.md` asks before adding the pointer and adds it under a marker only on yes
-- [ ] [MANUAL] Running `/clued-uninstall` removes the marked block and nothing else from that file
-- [ ] VERIFY: cd mind-palace && go test -count=1 ./plugin/
+- [x] VERIFY: cd mind-palace && go test -count=1 ./plugin/
 
 ## Work Log
+
+### 2026-12-23T06:55:02.158Z - Step 1 decided: a short block between clued markers that names the main tools and links to the guide's public page. An @-import is read by Claude Code only and would put one user's cache path, which changes at every plugin update, into a shared file; a full copy goes stale.
+
+### 2026-12-23T07:21:49.327Z - Implemented, reviewed and the findings fixed; PR #117 open.
+
+### 2026-12-23T07:27:28.851Z - The two checks that need a person in a live session moved to 0285-bbw.
+
+### 2026-12-23T07:30:38.635Z - Merged to main in PR #117.

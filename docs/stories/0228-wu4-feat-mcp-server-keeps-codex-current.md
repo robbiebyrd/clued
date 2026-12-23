@@ -3,11 +3,12 @@ id: 0228-wu4
 title: Codex-only setups keep a daemon and a current launcher
 purpose: A Codex-only user's launcher pointer and daemon stay right even when a hook is skipped.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-21T14:50:56.381Z"
-updated: "2026-12-23T06:28:15.161Z"
+updated: "2026-12-23T07:08:37.735Z"
 started: "2026-12-23T05:50:26.856Z"
+completed: "2026-12-23T07:08:37.394Z"
 tags:
   - codex
   - hooks
@@ -23,15 +24,17 @@ links:
   specs:
     - docs/plans/0030-nrn-dsgn-clued-for-codex-and-other-agents-through-open-standards.md
     - docs/plans/0032-z7t-impl-implement-clued-for-codex-and-other-agents.md
+  web:
+    pull-request: https://github.com/robbiebyrd/clued/pull/113
   stories:
     - ["0263-xg5", "depends"]
   plans:
     - ["0033-tlp", "included", ["6.3"]]
 progress:
   "1":
-    status: in_progress
+    status: complete
   "2":
-    status: in_progress
+    status: complete
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
   - 59c992dc-7e02-4959-a73e-087c3c15b1de
@@ -60,10 +63,10 @@ An MCP server started from a Codex plugin folder rewrites `plugin-root` when the
 
 ## Acceptance Criteria
 
-- [ ] With the Codex record present, local mode and no daemon, one Codex `SessionStart` background run starts exactly one daemon and the event reaches the store (test)
-- [ ] Remote mode, `CLUED_NO_CAPTURE=1`, or no Codex record: no daemon is started (test)
-- [ ] A `plugin-root` naming a removed folder is repaired by an MCP server started from a Codex plugin folder; one naming a valid root is left byte-identical (test)
-- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
+- [x] With the Codex record present, local mode and no daemon, one Codex `SessionStart` background run starts exactly one daemon and the event reaches the store (test)
+- [x] Remote mode, `CLUED_NO_CAPTURE=1`, or no Codex record: no daemon is started (test)
+- [x] A `plugin-root` naming a removed folder is repaired by an MCP server started from a Codex plugin folder; one naming a valid root is left byte-identical (test)
+- [x] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 
 ## Work Log
 
@@ -82,3 +85,15 @@ An MCP server started from a Codex plugin folder rewrites `plugin-root` when the
 ### 2026-12-23T06:23:10.773Z - Step 2 started (2026-12-23) on feat/0228-plugin-root-repair.
 
 ### 2026-12-23T06:28:15.161Z - Manual criteria moved to 0285-bbw (2026-12-23, Robbie's request: all manual checks at the end, in one story).
+
+### 2026-12-23T06:35:11.459Z - Step 1 reviewed (2026-12-23): spec met, 2 Important findings (a context that ends mid-start clears daemon.binary and launches next to a healthy daemon; a dev rebuild is not noticed) and 6 Minor; fix round 1 running. Step 2 implemented (4b04d64 on feat/0228-plugin-root-repair), review running.
+
+### 2026-12-23T06:39:08.949Z - Step 2 reviewed (2026-12-23): approved, 6 Minor findings, fix round 1 running.
+
+### 2026-12-23T06:49:02.458Z - Step 2 done (2026-12-23), PR #110: fix round 1 (e282566) answers all six review findings; suites pass. Not tried with a real Codex update (0285-bbw).
+
+### 2026-12-23T06:52:55.342Z - Step 2 merged to main in PR #110. Step 1 (daemon start) is rebased, its review findings are fixed, and it is in re-review.
+
+### 2026-12-23T07:05:21.294Z - Step 1 re-reviewed (all seven findings addressed); three small follow-up fixes added; PR #113 open.
+
+### 2026-12-23T07:08:37.735Z - Merged to main in PR #113.

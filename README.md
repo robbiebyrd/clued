@@ -77,7 +77,8 @@ Cursor, Gemini CLI and VS Code with Copilot.
    browser log-in (`mind-palace session login`) instead of a token. In
    every server mode the config is written at `0600`, the token is checked
    with `mind-palace session whoami`, the hooks are registered and no
-   daemon starts.
+   daemon starts. Last, it offers to add a short block to your `AGENTS.md` or
+   `CLAUDE.md` that tells agents how to use clued, and writes it only on a yes.
 5. Start a new Claude Code session so the MCP servers connect.
 
 Verify (local mode; in remote mode `scripts/clued session whoami` instead of
@@ -91,8 +92,9 @@ mind-palace session find --limit 3
 Remove it again with `/clued-uninstall`, which detects what is present and
 asks before stopping the daemon (local mode only) or the server stack,
 removing the config and downloaded binary, the relay's catch-up state and
-log, and (optionally) the MongoDB binaries, the containers and volumes of
-the server stack, and the data. It does not remove the plugin itself; finish
+log, the block setup added to your `AGENTS.md` or `CLAUDE.md`, and
+(optionally) the MongoDB binaries, the containers and volumes of the server
+stack, and the data. It does not remove the plugin itself; finish
 with `/plugin uninstall clued@clued` (and `/plugin marketplace remove clued`),
 then `/reload-plugins`.
 
@@ -109,7 +111,8 @@ call. To host a clued server for several machines, see
 ## A short tour
 
 **Session start.** The plugin's `SessionStart` hooks start the local daemon
-(local mode) and inject the prime report: the environment, the clued
+(local mode; Codex's session start does too once its hooks are installed)
+and inject the prime report: the environment, the clued
 config in use, the first lines of README.md, AGENTS.md and CLAUDE.md, the branch and
 its divergence from the base branch, the last commits, the diff stat, the
 open stories and plans, the last captured session and the project's memory

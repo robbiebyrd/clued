@@ -180,6 +180,38 @@ func TestStorySchema(t *testing.T) {
 	}
 }
 
+// A spec link one schema accepts, the other accepts too: a file path, any
+// http(s) URL and an scp-style git address.
+func TestSpecLinkAlternativesMatch(t *testing.T) {
+	for _, k := range []string{"plan", "story"} {
+		kc, typ := &config.Default().Plans, "dsgn"
+		if k == "story" {
+			kc, typ = &config.Default().Stories, "feat"
+		}
+		v, err := New(k, kc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for spec, want := range map[string]bool{
+			"./docs/design/x.md":            true,
+			"docs/design/x.md":              true,
+			"https://example.test/design":   true,
+			"http://example.test/design":    true,
+			"https://example.test/x.md":     true,
+			"https://example.test/d/1a?t=0": true,
+			"git@example.test:org/designs":  true,
+			"design":                        false,
+			"ftp://example.test/design":     false,
+		} {
+			p := v.ValidateFrontMatter(map[string]any{"title": "x", "type": typ, "status": "pending", "priority": "1",
+				"links": map[string]any{"specs": []any{spec}}})
+			if (len(p) == 0) != want {
+				t.Errorf("%s: spec %q accepted = %v, want %v: %v", k, spec, len(p) == 0, want, p)
+			}
+		}
+	}
+}
+
 func TestSessionsField(t *testing.T) {
 	for _, k := range []string{"plan", "story"} {
 		kc := &config.Default().Plans
