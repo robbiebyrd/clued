@@ -270,7 +270,7 @@ func callActivity(a *record.Action) ActivityKindResult {
 		}
 	case record.KindFileWrite, record.KindFileDelete, record.KindFileMove, record.KindMulti:
 		r.Kind = ActivityEdit
-		if files := changedFiles(c); len(files) > 0 {
+		if files := c.ChangedFiles(); len(files) > 0 {
 			r.Detail = baseName(files[0])
 		}
 	case record.KindFileRead:
@@ -308,29 +308,6 @@ func canonicalDetail(c *record.Canonical, input session.Doc) string {
 		return c.GenerateMedia.Prompt
 	}
 	return ""
-}
-
-// changedFiles are the files a call changes, each once and in its order; a
-// file that is moved goes by its new name.
-func changedFiles(c *record.Canonical) []string {
-	var files []string
-	seen := map[string]bool{"": true}
-	for _, one := range eachChange(c) {
-		var file string
-		switch {
-		case one.FileWrite != nil:
-			file = one.FileWrite.Path
-		case one.FileDelete != nil:
-			file = one.FileDelete.Path
-		case one.FileMove != nil:
-			file = one.FileMove.Destination
-		}
-		if !seen[file] {
-			seen[file] = true
-			files = append(files, file)
-		}
-	}
-	return files
 }
 
 // eachChange is what the call does to each file.

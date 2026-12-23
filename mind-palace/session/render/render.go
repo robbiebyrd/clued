@@ -10,7 +10,6 @@ package render
 import (
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -214,7 +213,7 @@ func callEntry(a *record.Action, claudeCode bool) Entry {
 		e.Summary = summaryOf(a)
 	}
 	if e.Summary == "" {
-		e.Summary = toolSummary(a.Arguments)
+		e.Summary = toolSummary(a)
 	}
 	return e
 }
@@ -232,7 +231,7 @@ func summaryOf(a *record.Action) string {
 		case c.Elicitation != nil:
 			text = c.Elicitation.Question
 		default:
-			if files := changedFiles(c); len(files) > 0 {
+			if files := c.ChangedFiles(); len(files) > 0 {
 				text = strings.Join(files, ", ")
 			}
 		}
@@ -240,40 +239,19 @@ func summaryOf(a *record.Action) string {
 	return clip(firstLine(strings.TrimSpace(text)), 200)
 }
 
-// changedFiles are the files the call changes, each once; a file that is
-// moved goes by its new name.
-func changedFiles(c *record.Canonical) []string {
-	changes := []record.Canonical{*c}
-	if c.Multi != nil {
-		changes = c.Multi.Actions
-	}
-	var files []string
-	for _, one := range changes {
-		var file string
-		switch {
-		case one.FileWrite != nil:
-			file = one.FileWrite.Path
-		case one.FileDelete != nil:
-			file = one.FileDelete.Path
-		case one.FileMove != nil:
-			file = one.FileMove.Destination
-		}
-		if file != "" && !slices.Contains(files, file) {
-			files = append(files, file)
-		}
-	}
-	return files
-}
-
 // toolSummary is the one argument that says what a tool call did, else its
 // input cut short.
-func toolSummary(input map[string]any) string {
+func toolSummary(a *record.Action) string {
 	for _, k := range []string{"command", "file_path", "path", "pattern", "url", "query", "description", "prompt"} {
-		if v := strings.TrimSpace(str(input, k)); v != "" {
+		if v := strings.TrimSpace(str(a.Arguments, k)); v != "" {
 			return clip(firstLine(v), 200)
 		}
 	}
-	if len(input) == 0 {
+	input := a.RawArguments
+	if len(a.Arguments) > 0 {
+		input = a.Arguments
+	}
+	if input == nil {
 		return ""
 	}
 	raw, _ := json.Marshal(input)

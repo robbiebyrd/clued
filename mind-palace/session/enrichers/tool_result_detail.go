@@ -205,7 +205,7 @@ func readChanges(d *ToolResultDetail, c *record.Canonical, claudeCode bool) {
 		}
 	}
 	var where string
-	files := changedFiles(c)
+	files := c.ChangedFiles()
 	if len(files) > 0 {
 		d.FilePath = files[0]
 	}

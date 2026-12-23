@@ -100,6 +100,36 @@ func (a *Action) OutputText() string {
 	return strings.Join(texts, "\n")
 }
 
+// ChangedFiles are the files a call changes, each once and in its order; a
+// file that is moved goes by its new name.
+func (c *Canonical) ChangedFiles() []string {
+	if c == nil {
+		return nil
+	}
+	changes := []Canonical{*c}
+	if c.Multi != nil {
+		changes = c.Multi.Actions
+	}
+	var files []string
+	seen := map[string]bool{"": true}
+	for _, one := range changes {
+		var file string
+		switch {
+		case one.FileWrite != nil:
+			file = one.FileWrite.Path
+		case one.FileDelete != nil:
+			file = one.FileDelete.Path
+		case one.FileMove != nil:
+			file = one.FileMove.Destination
+		}
+		if !seen[file] {
+			seen[file] = true
+			files = append(files, file)
+		}
+	}
+	return files
+}
+
 var madeUpID = regexp.MustCompile(`^seq:-?\d+#\d+$`)
 
 // MadeUpID is the id of an action whose block has none, from the line's seq

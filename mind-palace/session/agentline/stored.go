@@ -27,7 +27,7 @@ const inputBytes = 500
 
 // LineText is the readable text of the line: its texts, calls and results,
 // trimmed, in their order, one per line, without thoughts. A call reads
-// "<name> <arguments as JSON>".
+// "<name> <arguments as JSON>", see CallInput.
 func LineText(r Record) string {
 	return LineTextCut(r, func(_ string, at int) int { return at })
 }
@@ -44,10 +44,10 @@ func LineTextCut(r Record, end func(text string, at int) int) string {
 	for _, e := range r.Events {
 		switch {
 		case e.Step != nil:
-			addStep(add, e.Step, end)
+			addStep(add, r.Agent, e.Step, end)
 		case e.Action != nil:
 			if e.Action.Name != "" { // else it is a result, or adds to a call
-				add(callText(e.Action, end))
+				add(callText(r.Agent, e.Action, end))
 			}
 			add(e.Action.OutputText())
 		case e.Extension != nil:
@@ -57,14 +57,14 @@ func LineTextCut(r Record, end func(text string, at int) int) string {
 	return strings.Join(texts, "\n")
 }
 
-func addStep(add func(string), s *record.Step, end func(string, int) int) {
+func addStep(add func(string), agent string, s *record.Step, end func(string, int) int) {
 	in := s.Extensions.Facts().Injected
 	cutParts := in != nil && len(in.Kinds) > 0 && !slices.Contains(in.Kinds, record.InjectedAgentMessage)
 	calls := s.Actions // one for each action part, in the same order
 	for _, p := range s.Content {
 		switch {
 		case p.Type == record.PartAction && len(calls) > 0:
-			add(callText(&calls[0], end))
+			add(callText(agent, &calls[0], end))
 			calls = calls[1:]
 		case p.Text != nil && cutParts:
 			text := strings.TrimSpace(*p.Text)
@@ -81,9 +81,23 @@ func addStep(add func(string), s *record.Step, end func(string, int) int) {
 	}
 }
 
-func callText(a *record.Action, end func(string, int) int) string {
-	input, _ := json.Marshal(a.Arguments)
-	text := string(input)
+// CallInput is what a call was given: its arguments as JSON or, of Claude
+// Code, whatever it wrote in their place, "null" for nothing. A call of
+// another agent without arguments, such as a patch a script applied, reads as
+// the files it changes, "" for none.
+func CallInput(agent string, a *record.Action) string {
+	input := a.RawArguments
+	if a.Arguments != nil {
+		input = a.Arguments
+	} else if input == nil && agent != session.AgentClaudeCode {
+		return strings.Join(a.Canonical.ChangedFiles(), ", ")
+	}
+	text, _ := json.Marshal(input)
+	return string(text)
+}
+
+func callText(agent string, a *record.Action, end func(string, int) int) string {
+	text := CallInput(agent, a)
 	if len(text) > inputBytes {
 		at := inputBytes
 		for at > 0 && !utf8.RuneStart(text[at]) {

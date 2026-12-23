@@ -390,7 +390,7 @@ func TestActivityOfAHugeLine(t *testing.T) {
 		t.Errorf("%d calls give %d rows in %s, the last of %q", n, len(rows), took, rows[len(rows)-1].ToolUseID)
 	}
 	start = time.Now()
-	files := changedFiles(c)
+	files := c.ChangedFiles()
 	if took := time.Since(start); len(files) != n || took > limit {
 		t.Errorf("%d changes give %d files in %s", n, len(files), took)
 	}

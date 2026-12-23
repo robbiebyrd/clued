@@ -100,10 +100,10 @@ func excerptText(agent string, seq int, line map[string]any) string {
 	if typ, _, _ := strings.Cut(r.Native, ":"); r.Agent != session.AgentClaudeCode || typ != record.SourceSystem {
 		for _, e := range r.Events {
 			if e.Step != nil {
-				addStep(add, e.Step)
+				addStep(add, r.Agent, e.Step)
 			}
 			if e.Action != nil {
-				addAction(add, e.Action)
+				addAction(add, r.Agent, e.Action)
 			}
 		}
 	}
@@ -141,12 +141,12 @@ func addRaw(add func(string), content any) {
 	}
 }
 
-func addStep(add func(string), s *record.Step) {
+func addStep(add func(string), agent string, s *record.Step) {
 	calls := s.Actions // one for each action part, in the same order
 	for _, p := range s.Content {
 		switch {
 		case p.Type == record.PartAction && len(calls) > 0:
-			addAction(add, &calls[0])
+			addAction(add, agent, &calls[0])
 			calls = calls[1:]
 		case p.Text != nil:
 			add(*p.Text)
@@ -162,10 +162,13 @@ func addStep(add func(string), s *record.Step) {
 }
 
 // addAction adds a call, its result, or both.
-func addAction(add func(string), a *record.Action) {
+func addAction(add func(string), agent string, a *record.Action) {
 	if a.Name != "" {
-		in, _ := json.Marshal(a.Arguments)
-		add(a.Name + " " + string(in))
+		text := a.Name
+		if in := agentline.CallInput(agent, a); in != "" {
+			text += " " + in
+		}
+		add(text)
 	}
 	for _, p := range a.Output {
 		if p.Text != nil {
