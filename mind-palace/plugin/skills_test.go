@@ -268,3 +268,39 @@ func TestUninstallSkillKeepsTheCodexRecordOnFailure(t *testing.T) {
 		t.Error("Step 8 does not report the Codex hooks' state")
 	}
 }
+
+// The block in the user's AGENTS.md or CLAUDE.md is written and removed by
+// mind-palace, never by the model: setup shows the file and asks first, and
+// uninstall runs before the record in the data folder can go.
+func TestSkillsManageTheAgentGuideBlock(t *testing.T) {
+	const (
+		dryRun = `"${CLAUDE_PLUGIN_ROOT}/scripts/clued" agent-guide add --dry-run`
+		add    = `"${CLAUDE_PLUGIN_ROOT}/scripts/clued" agent-guide add --file `
+		remove = `"${CLAUDE_PLUGIN_ROOT}/scripts/clued" agent-guide remove`
+	)
+	b, err := os.ReadFile(filepath.Join(repoRoot(t), "skills", "clued-setup", "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := skillSection(t, string(b), "Step 8b ")
+	look, ask, write := strings.Index(step, dryRun), strings.Index(step, "AskUserQuestion"), strings.Index(step, add)
+	if look < 0 || ask < look || write < ask {
+		t.Errorf("Step 8b should look (%d), ask (%d) and only then write (%d)", look, ask, write)
+	}
+	if !strings.Contains(step, "without a yes") {
+		t.Error("Step 8b does not say that nothing is written without a yes")
+	}
+
+	skill := uninstallSkill(t)
+	at := strings.Index(skill, "\n"+remove+"\n")
+	if at < 0 {
+		t.Fatalf("the uninstall skill does not run %s", remove)
+	}
+	for _, block := range bashBlock.FindAllStringSubmatchIndex(skill, -1) {
+		for _, r := range removesDataDir.FindAllStringIndex(skill[block[2]:block[3]], -1) {
+			if block[2]+r[0] < at {
+				t.Errorf("the data folder is removed before the agent guide block, at byte %d", block[2]+r[0])
+			}
+		}
+	}
+}

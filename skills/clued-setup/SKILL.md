@@ -633,6 +633,31 @@ bash "${CLAUDE_PLUGIN_ROOT}/hooks/register-hooks"
 The status line takes effect on the next Claude Code start. Setting `statusLine`
 back to `false` and registering again puts the previous command back.
 
+## Step 8b — Offer to point the user's agents at the guide (ask)
+
+A short block in the user's `AGENTS.md` or `CLAUDE.md` tells every agent that reads the file which clued tools to reach for, with a link to the full guide. Skip this step in a cloud container. `mind-palace` does the edit and records the file for the clued-uninstall skill: never write the block yourself.
+
+First see which file it would change, from the folder the user is working in. This writes nothing:
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/scripts/clued" agent-guide add --dry-run
+```
+
+It picks the repository's `AGENTS.md`, its `CLAUDE.md` (or `.claude/CLAUDE.md`) when only that exists, a new `AGENTS.md` when neither does, and the user's own `~/.claude/CLAUDE.md` outside a repository. By `result.action`:
+
+- `unchanged`: the block is there already. Say so and ask nothing.
+- `created`, `appended` or `replaced`: ask with AskUserQuestion, every time, even if the user agreed in an earlier setup. Name `result.file` in full (and `result.target`, the file behind a symlink), show `result.block`, and say what would happen: the file does not exist and would be created, the block would go at its end, or an older block of clued's would be replaced. In a repository, say that everyone who shares it gets the block once the file is committed. Options: **Yes** / **No** / **Another file**.
+
+When it picked `AGENTS.md` and the repository also has a `CLAUDE.md` that does not import it, tell the user before asking: Claude Code then reads only the `CLAUDE.md` by default, so for Claude Code the block belongs there.
+
+On yes, run it for the file the user agreed to; without a yes write nothing. For another file, run the dry run with that `--file` first and ask again.
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/scripts/clued" agent-guide add --file "<result.file>"
+```
+
+If it is refused (exit 9), a start or end marker of clued's in that file has lost its other half. Show the user the message and leave the file to them.
+
 ## Step 9 — Confirm to user
 
 - Where the data goes: the MongoDB option and URL, the clued server URL and the token name and projects `session whoami` reported, or the clued cloud URL and the account `session login` linked (its web app manages linked machines and client settings)
@@ -647,6 +672,7 @@ back to `false` and registering again puts the previous command back.
 - macOS tarball: launchd plist at `~/Library/LaunchAgents/org.mongodb.mongod.plist` auto-restarts mongod at login
 - Hooks registered once, by the plugin's `hooks/hooks.json` (Claude Code loads it from the installed plugin; `scripts/verify-prime.sh` checks the prime report arrives) — no settings edit needed: `register-hooks` keeps only the status line in `~/.claude/settings.json` and removes the mirror older clued versions wrote there, since a hook registered in both places runs twice ([anthropics/claude-code#16538](https://github.com/anthropics/claude-code/issues/16538) was why the mirror existed). `register-hooks --settings` mirrors them into settings through the launcher `~/.claude/plugins/data/clued/bin/clued-hook` only where the plugin's hooks are not loaded. One command serves the synchronous ones: `scripts/clued hook run --agent claude-code` on PreToolUse (the write guard: plans and stories change only through mind-palace; and for file edits the peer guard, a warning when another live agent edited the same file in the last 30 minutes), on Stop (the stop guard), on SessionStart (the status review and the prime report) and on UserPromptSubmit (the status review, at most every 30 minutes); in server mode `hooks/event-relay` runs `scripts/clued hook run --agent claude-code --background` for every other event
 - Native memory with the chosen engine (`memory.engine`): a note of each session at SessionEnd, a checkpoint at PreCompact, day, recent and monthly archive roll-ups, injected as the prime report's MEMORY section; the clued-remember skill writes a handoff for the next session, `search_memory` searches it all (with the records claude-remember wrote before, which stay searchable). If an older clued installed a listener into claude-remember, `session-start` removed it once; clued writes nothing into claude-remember
+- The agent guide block: the file it was added to, or that it was not added; the clued-uninstall skill takes it out again
 - Code sync (server modes): on or off as chosen. When on, say again that the source of every git repository Claude works in on this machine is uploaded to the server (minus the deny list of secret files, `excludePaths` and `codeSyncExclude`, redacted, binaries and large files as name and size only), that `codeSync: false` in a repository's `mind-palace.config.yaml` keeps that repository out, that `scripts/clued session code-sync status` shows what was synced, and that removing `codeSync` from `config.json` (or `CLUED_CODE_SYNC`) turns it off
 - Capture-time redaction is on (`"redactAtCapture": true`): API keys, AWS access key ids, JWTs, GitHub and Slack tokens, PEM private keys and `<private>…</private>` spans are masked before anything is written to MongoDB or sent to the server. Add regular expressions to `redactPatterns` to mask more (e-mail addresses, internal host names), and globs to `excludePaths` (`["~/work/client-*"]`) to keep whole directories out; `mind-palace session forget --session <id>` (or `--project <re>`, `--before <day>`) deletes what was captured, and `retentionDays` lets MongoDB expire it.
 - To enable the privacy-redact enricher (off by default): add `"privacy-redact"` to `enabledEnrichers` in `config.json` and restart the daemon (local MongoDB; in server mode enrichers run on the server and are configured there). It stores a masked copy of each transcript line (`sk-` API keys, e-mail addresses, AWS access key ids, JWTs) under `enrichments.privacy-redact`, and of each memory record (native records are redacted before they are stored anyway; claude-remember records captured before native memory) under `enrichments.privacy-redact-memory`; the raw text is still stored. `disabledEnrichers` only switches enrichers off.

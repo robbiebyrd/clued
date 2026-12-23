@@ -9,6 +9,8 @@
 #          nothing is probed or stopped.
 # Always:  removes clued's entries from Codex's hooks.json when the record
 #          <data dir>/codex-hooks.json exists (register-hooks --codex wrote it),
+#          the block /clued-setup put into AGENTS.md or CLAUDE.md files when
+#          the record <data dir>/agent-guide.json exists,
 #          the background hook run's catch-up and code sync state
 #          (<data dir>/catchup/, <data dir>/codesync/) and its logs (<data dir>/hook.log, and relay.log of an older clued),
 #          the context cache (<data dir>/context/), the peer guard's state
@@ -289,6 +291,19 @@ if [[ -f "${DATA_DIR}/codex-hooks.json" ]]; then
     else
       echo "clued: could not remove the Codex hooks, and the list of entries clued wrote could not be saved; remove the entries that run \`clued-hook hook run --agent codex\` from Codex's hooks.json by hand" >&2
     fi
+  fi
+fi
+# The block that points agents at clued's guide, in the AGENTS.md or CLAUDE.md
+# files the setup added it to (the record names them). What cannot be removed,
+# or all of it without the binary, is named: the record goes with the data dir.
+GUIDE_RECORD="${DATA_DIR}/agent-guide.json"
+if [[ -f "$GUIDE_RECORD" ]]; then
+  if "${PLUGIN_ROOT}/scripts/clued" agent-guide remove --record-file "$GUIDE_RECORD" &>/dev/null; then
+    echo "clued: removed clued's block from the AGENTS.md or CLAUDE.md files the setup added it to"
+  else
+    echo "clued: could not remove clued's block from these files; delete the lines from \`<!-- clued agent guide: start -->\` to \`<!-- clued agent guide: end -->\` by hand:" >&2
+    # One "path" per line, as the record is written.
+    sed -n 's/^ *"path": "\(.*\)",$/  \1/p' "$GUIDE_RECORD" >&2
   fi
 fi
 # The hook launcher register-hooks wrote under the plugin data dir.

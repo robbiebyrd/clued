@@ -384,7 +384,11 @@ memory run state (`memory/runs.json`, `memory/run-*.lock`), the old
 `remember/` ingest state and the `remember-listener-removed` stamp from the
 config directory, and removes the config directory
 unless `--keep-config` is given. It also runs `settings-cleanup` (above), runs `hook uninstall --agent codex` when
-`codex-hooks.json` exists (section 2.6), removes the launcher
+`codex-hooks.json` exists (section 2.6), runs `agent-guide remove`
+(section 9) when `agent-guide.json` exists, even with `--keep-config`
+(printing `clued: removed clued's block from the AGENTS.md or CLAUDE.md files
+the setup added it to`; when that fails or there is no binary, stderr names
+the files that still have the block), removes the launcher
 (`bin/clued-hook`, `plugin-root`; under `CLAUDE_PLUGIN_DATA` too) and removes
 `~/mongodb` unless `--keep-mongo-binary` is given; `--keep-server` leaves the
 server stack running. Its last two lines say that the plugin
@@ -4099,6 +4103,45 @@ structure in the envelope: `period`, `from`, `to`, `sessions` with their
 digest in the envelope, `--engine none` prints the report, a `---` rule
 and the prompt instead and stores nothing, and `--show` prints the stored
 digest or fails with `NotFound` (section 5.2).
+
+The agent guide block (what the `clued-setup` and `clued-uninstall` skills
+and `hooks/uninstall` run):
+
+```
+agent-guide add [--file f] [--record-file f] [--dry-run]
+agent-guide remove [--record-file f] [--dry-run]
+```
+
+`agent-guide add` puts a short block into an agent instruction file. It
+starts with the line `<!-- clued agent guide: start -->`, ends with the line
+`<!-- clued agent guide: end -->`, and names the clued tools to use and the
+public address of `docs/agents/using-clued.md`. Without `--file` the file is
+the repository's `AGENTS.md`; its `CLAUDE.md`, else `.claude/CLAUDE.md`, when
+there is no `AGENTS.md`; a new `AGENTS.md` when there is none of them; and
+outside a repository `${CLAUDE_CONFIG_DIR:-~/.claude}/CLAUDE.md`. It prints
+`{"ok": true, "result": {"file", "target", "action", "dryRun", "block"}}`:
+`action` is `created`, `appended` (at the end, after one blank line),
+`replaced` (an older block, in place) or `unchanged` (the current block is
+there; nothing is written or recorded), `target` the file behind a symlink
+and `block` the text, with `--dry-run` only. The block takes the line end of
+the file's first line; every other byte, the mode and a symlink stay.
+
+Each changed file is listed in `--record-file` (default
+`~/.claude/plugins/data/clued/agent-guide.json`): `{"files": [{"path",
+"created", "separator"}]}`, `separator` being what was put between the
+file's text and the block. `agent-guide remove` takes the block and, when no
+text follows it, the separator out of each, deletes a file that `add` created
+and that holds nothing else (never a symlink), then deletes the record. It
+prints `{"ok": true, "result": {"files": [{"file", "target", "action"}],
+"dryRun"}}`, `action` being `removed`, `deleted`, `missing` (no such file) or
+`absent` (no block in it); without a record `files` is empty.
+
+A file with one marker but not the other, with more than one of either, with
+them in the wrong order or not on lines of their own, one in UTF-16, and one
+that is not a regular file (for `add` also a dangling symlink) is left as it
+is: `Conflict`, exit 9. `remove` still does the other files and keeps the
+refused ones, and those it cannot write (`StorageError`, exit 10), in the
+record.
 
 Hooks (`mind-palace hook run --agent claude-code|codex [--background]`)
 and the status line command (`mind-palace hook status`) are section 2.6,

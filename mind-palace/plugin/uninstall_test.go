@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -375,4 +376,76 @@ func TestUninstallRemovesTheSettingsMirror(t *testing.T) {
 		t.Errorf("settings hooks after uninstall = %v, want only the other plugin's", got)
 	}
 	mustNotExist(t, filepath.Join(data, "bin", "clued-hook"), "launcher")
+}
+
+// The block the setup skill put into an instruction file goes by the record
+// in the data folder, which is read before the folder is removed.
+func TestUninstallRemovesTheAgentGuideBlock(t *testing.T) {
+	const rules = "# Rules\r\n\r\nBe kind."
+	setUp := func(t *testing.T) (home, file string, env []string) {
+		t.Helper()
+		home = remoteHome(t, "", "")
+		file = filepath.Join(t.TempDir(), "AGENTS.md")
+		if err := os.WriteFile(file, []byte(rules), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		env = remoteEnv(t, home, closedPort(t))
+		cmd := exec.Command(filepath.Join(binaryDir(t), "mind-palace"), "agent-guide", "add", "--file", file)
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("agent-guide add: %v\n%s", err, out)
+		}
+		return home, file, env
+	}
+	content := func(t *testing.T, file string) string {
+		t.Helper()
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+
+	for _, args := range [][]string{nil, {"--keep-config"}} {
+		t.Run("removed "+strings.Join(args, ""), func(t *testing.T) {
+			home, file, env := setUp(t)
+			r := runScript(t, hook(t, "uninstall"), "", env, args...)
+			if r.code != 0 || !strings.Contains(r.stdout, "removed clued's block") {
+				t.Fatalf("got %+v", r)
+			}
+			if got := content(t, file); got != rules {
+				t.Errorf("file = %q, want %q", got, rules)
+			}
+			mustNotExist(t, dataPath(home, "agent-guide.json"), "record")
+		})
+	}
+
+	t.Run("without the binary it names the file and finishes", func(t *testing.T) {
+		home, file, _ := setUp(t)
+		before := content(t, file)
+		env := append(uninstallEnv(home, closedPort(t)), "CLUED_RELEASE_URL=off")
+		r := runScript(t, hook(t, "uninstall"), "", env)
+		if r.code != 0 || !strings.Contains(r.stdout, "uninstall complete") || !strings.Contains(r.stderr, file) || !strings.Contains(r.stderr, "by hand") {
+			t.Fatalf("got %+v", r)
+		}
+		if content(t, file) != before {
+			t.Error("the file changed")
+		}
+		mustNotExist(t, filepath.Join(home, ".claude/plugins/data/clued"), "data dir")
+	})
+
+	t.Run("a damaged block is left and named", func(t *testing.T) {
+		_, file, env := setUp(t)
+		damaged, _, _ := strings.Cut(content(t, file), "<!-- clued agent guide: end -->")
+		if err := os.WriteFile(file, []byte(damaged), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		r := runScript(t, hook(t, "uninstall"), "", env)
+		if r.code != 0 || !strings.Contains(r.stdout, "uninstall complete") || !strings.Contains(r.stderr, file) {
+			t.Fatalf("got %+v", r)
+		}
+		if content(t, file) != damaged {
+			t.Error("the file changed")
+		}
+	})
 }
