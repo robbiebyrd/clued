@@ -147,3 +147,33 @@ func oldEmbedText(doc session.Doc) (string, bool) {
 	text := strings.Join(parts, "\n")
 	return text, text != ""
 }
+
+// TestUnusedEnrichersSkipOtherAgents: the enrichers whose results nobody
+// uses read Claude Code's line only.
+func TestUnusedEnrichersSkipOtherAgents(t *testing.T) {
+	assistant := map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": "hi"}}
+	attachment := map[string]any{"type": "attachment", "attachment": map[string]any{"type": "file"}}
+	for _, tc := range []struct {
+		enricher session.Enricher
+		line     map[string]any
+	}{
+		{AttachmentExtractor, attachment},
+		{CodeLanguageDetector, assistant},
+		{HookLinker, assistant},
+		{LineClassifier, assistant},
+		{MessageStats, assistant},
+		{SkillDetector, assistant},
+		{ThinkingStats, assistant},
+		{ToolUseSummary, assistant},
+	} {
+		if !tc.enricher.Matches(session.Doc{"line": tc.line}) || !tc.enricher.Matches(session.Doc{"line": tc.line, "agent": session.AgentClaudeCode}) {
+			t.Errorf("%s does not match a line of Claude Code", tc.enricher.Name)
+		}
+		if tc.enricher.Matches(session.Doc{"line": tc.line, "agent": session.AgentCodex}) {
+			t.Errorf("%s matches a line of Codex", tc.enricher.Name)
+		}
+	}
+	if ThinkingStats.Matches(session.Doc{"line": attachment}) || AttachmentExtractor.Matches(session.Doc{"line": assistant}) {
+		t.Error("a type of line is matched that was not before")
+	}
+}

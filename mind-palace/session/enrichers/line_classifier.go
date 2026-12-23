@@ -18,7 +18,7 @@ var LineClassifier = session.Enricher{
 	Name:       "line-classifier",
 	Collection: "transcript_lines",
 	Enabled:    true,
-	Matches:    func(session.Doc) bool { return true },
+	Matches:    isClaudeCode,
 	Enrich: func(_ context.Context, doc session.Doc, _ session.Lookup) (any, error) {
 		return LineClassification{Type: classifyLine(doc)}, nil
 	},

@@ -13,7 +13,7 @@ var MessageStats = session.Enricher{
 	Name:       "message-stats",
 	Collection: "transcript_lines",
 	Enabled:    true,
-	Matches:    func(session.Doc) bool { return true },
+	Matches:    isClaudeCode,
 	Enrich:     enrichMessageStats,
 }
 
