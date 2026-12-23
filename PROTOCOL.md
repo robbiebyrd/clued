@@ -4135,7 +4135,9 @@ Windows checkout), and with LF otherwise.
   the stored list. The HTTP and WebSocket server, the clued server's store
   API and the GitHub sync stamp nothing.
 - `links`: `repo` (`remote`, `local`; stories also `pull_request` and
-  `files`), `specs` (paths or URLs), `web` (label to URL), `plans` and
+  `files`), `specs` (each a file path with an extension, an `http://` or
+  `https://` URL, or an scp-style `user@host:path` address, the same for
+  plans and stories), `web` (label to URL), `plans` and
   `stories` (lists of `[id, relation]`, a story's plan link optionally
   `[id, relation, sections]`).
 - `progress`: a map from numbered heading to `{status}`, with a `stories`
