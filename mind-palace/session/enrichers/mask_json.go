@@ -55,11 +55,13 @@ func maskString(quoted string, html bool, mask func(string) string) string {
 	return strings.TrimSuffix(out.String(), "\n")
 }
 
-// maskText applies mask to text and, when text is a JSON object or list as
-// the arguments of a Codex call are, first to the texts and keys in it.
+// maskText applies mask to text or, when text is a JSON object, list or
+// string as the arguments of a Codex call are, to the texts and keys in it.
+// Not to that JSON as a whole: the n of an escape is no part of an address.
 func maskText(text string, mask func(string) string) string {
-	if start := strings.TrimLeft(text, " \t\r\n"); start != "" && (start[0] == '{' || start[0] == '[') && json.Valid([]byte(text)) {
-		text = maskStrings(text, false, func(s string) string { return maskText(s, mask) })
+	start := strings.TrimLeft(text, " \t\r\n")
+	if start == "" || !strings.Contains(`{["`, start[:1]) || !json.Valid([]byte(text)) {
+		return mask(text)
 	}
-	return mask(text)
+	return maskStrings(text, false, func(s string) string { return maskText(s, mask) })
 }
