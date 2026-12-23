@@ -12,8 +12,9 @@
 Every operation is available as `mind-palace plan …` / `mind-palace story …`,
 over HTTP, WebSockets and MCP (`plan_*` and `story_*` tools, served by the
 plugin's `mind-palace` MCP server), and can mirror documents into SQLite,
-PostgreSQL, MySQL, ClickHouse, MongoDB, Firestore or a WebDAV folder
-(Nextcloud, ownCloud, a NAS) next to the files.
+PostgreSQL, MySQL, ClickHouse, MongoDB, Firestore, a WebDAV folder
+(Nextcloud, ownCloud, a NAS) or a clued server (the `clued-server` store
+remote mode adds) next to the files.
 Configuration lives in `mind-palace.config.yaml` in the repository (the
 example file in `mind-palace/` documents every key).
 
@@ -28,7 +29,15 @@ mind-palace serve                          # HTTP + WebSocket + MCP on 127.0.0.1
 
 `mind-palace review` lists the plans whose linked stories are all complete
 and the stories whose steps and acceptance criteria are all done while their
-own status is still open; the `status-review` hook below runs it for you.
+own status is still open; the `status-review` hook
+([plugin.md](plugin.md#hooks-served-by-the-binary)) runs it for you.
+
+Every entrypoint exposes the same operations with the same parameters for
+both kinds. `mind-palace ops` lists every operation of every kind with its
+parameter JSON Schema (`mind-palace plan ops` and `mind-palace story ops`
+list one kind's); `mind-palace call <operation> --kind plan|story --params
+'{…}'` invokes any of them by name, the parameters read from inline JSON, a
+file or `-` for stdin (`--kind` defaults to `plan`).
 
 The full reference (front matter, workflow, every operation, storage plugins,
 templates, error codes) is in [`mind-palace/README.md`](../mind-palace/README.md).
@@ -99,7 +108,8 @@ historical design documents written before designs were plans.
 `vscode-extension/` is a VSCode extension that shows a repository's plans
 and stories in a sidebar, with a Plans section and a Stories section. Each
 one groups by type, status, priority or effort (stories also by plan), sorts
-by any front matter field, shows archived documents in a separate Archived
+by type, status, priority, effort, created, updated, tags, milestone, due
+date or order, shows archived documents in a separate Archived
 group on request, and moves a document to one of its workflow's next
 statuses. A click on a row opens a formatted preview with the front matter
 as a header, and Open as Text opens the Markdown file. A Sessions section

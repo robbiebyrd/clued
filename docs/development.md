@@ -1,20 +1,9 @@
 # Development
 
-```bash
-cd mind-palace
-go build ./... && go vet ./... && test -z "$(gofmt -l .)"
-go test -race ./...                                          # in-memory stores
-MIND_PALACE_TEST_MONGODB_URI=mongodb://127.0.0.1:27017 go test -race ./...   # plus the MongoDB suites
-```
-
-The URI points at whatever MongoDB you have: `27017` for a local `mongod` or
-the CI service container, `27018` for the one `docker-compose.transcripts.yml`
-starts.
-
 `mind-palace/plugin` holds Go tests that execute the bash hooks and the
 `scripts/clued` shim, so plugin changes are covered by `go test` too. CI
-(`.github/workflows/mind-palace.yml`) runs all of this against a MongoDB
-service container.
+(`.github/workflows/mind-palace.yml`) runs the commands below against MongoDB
+and FalkorDB service containers.
 
 ## Build and test
 
@@ -38,12 +27,18 @@ Use port `27017` for a local `mongod` (what CI's service container uses) or
   place in `go list`), each with its own build cache that pushes to main
   refresh. Without the env var the Mongo-backed tests skip and everything
   runs against the in-memory stores.
-- No workflow builds for a change to Markdown or `docs/` alone: the
+- Nothing builds or releases for a change to Markdown or `docs/` alone: the
   mind-palace and extension workflows run only on their `paths`, and
   `.github/workflows/codeql.yml` (code scanning as an advanced setup; the
   repository's CodeQL default setup stays off, since it cannot filter
-  paths) ignores `**.md` and `docs/**`. `dco.yml` still checks every pull
-  request's sign-off.
+  paths) ignores `**.md` and `docs/**`. `.github/workflows/docs.yml` runs
+  the documentation tests on `**.md`, `.claude/**` and `docs/**` (`go test
+  ./plugin/ -run 'TestDocs|TestHeadingSlugs'`: every relative link and
+  anchor resolves, `AGENTS.md` stays small and `.claude/CLAUDE.md` imports
+  it, `docs/agents/using-clued.md` names every tool and skill), and
+  `dco.yml` still checks every pull request's sign-off
+  (`scripts/check-dco.sh`: a `Signed-off-by:` with the author's e-mail on
+  every non-merge, non-bot commit).
 - The VSCode extension is checked with `cd vscode-extension && npm ci &&
   npm run typecheck && npm test && npm run package` (Node 22, pinned in
   `mise.toml`); `.github/workflows/vscode-extension.yml` runs the same on
@@ -60,7 +55,9 @@ Use port `27017` for a local `mongod` (what CI's service container uses) or
 - Hook or shim changes are tested by `go test ./plugin/`; those tests run the
   real bash scripts and skip when `jq` is not installed.
 - Other store plugins (Postgres, MySQL, ClickHouse, Mongo, Firestore) run
-  their conformance suite only when their `MIND_PALACE_TEST_*` DSN is set.
+  their conformance suite only when their `MIND_PALACE_TEST_*` variable
+  (`POSTGRES_DSN`, `MYSQL_DSN`, `CLICKHOUSE_DSN`, `MONGODB_URI`,
+  `FIRESTORE_PROJECT`) is set.
   The WebDAV store runs it against an in-process `golang.org/x/net/webdav`
   server always, and against a real server when `MIND_PALACE_TEST_WEBDAV_URL`
   is set. The FalkorDB code graph adapter runs `codegraphtest` only when
@@ -81,16 +78,44 @@ Use port `27017` for a local `mongod` (what CI's service container uses) or
   script's targets; a step checks it), and keeps each as a workflow
   artifact that the `image` and `release` jobs reuse; the binaries users
   run come from GitHub releases. A change the binary compiles in reaches
-  plugin installs only through a release, and every push to main is one:
-  CI bumps the patch version itself (next bullet under Conventions). Bump
-  `version` in `.claude-plugin/plugin.json`, the root `plugin.json` and `marketplace.json` by hand
-  only for a new minor or major.
+  plugin installs only through a release, and every push to main on those
+  paths is one: CI bumps the patch version itself ([Release
+  binaries](#release-binaries) below). Bump `version` in
+  `.claude-plugin/plugin.json`, the root `plugin.json` and
+  `.claude-plugin/marketplace.json` by hand only for a new minor or major.
+
+## Evaluation and benchmarks
+
+Manual, behind a switch: paid `claude -p` sessions or a second binary, so CI
+never runs them and a plain `go test` skips them.
+
+- `scripts/eval-codesearch.sh` measures the code graph tools: every task of
+  `mind-palace/eval/codesearch/tasks.yaml` in a headless session per arm
+  (`grep` alone, `graph` with the code graph tools, `context` with
+  `code_context`; the last two need remote mode), 3 runs each, reporting
+  tokens, turns, tool calls and success from clued's capture. Its flags
+  (`--tasks`, `--arms`, `--runs`, `--model`, `--budget`, `--cloud-dir`, `--out`,
+  `--cache`, `--claude`, `--plugin-dir`, `--tool-prefix`, `--config`, `--keep`)
+  are the `CLUED_EVAL_*` variables `TestEvalLive` reads behind `CLUED_EVAL=1`;
+  `--verify-only` only checks the ground truth (`CLUED_EVAL_VERIFY=1`).
+- `scripts/verify-prime.sh [--claude <bin>] [--repo <dir>] [--keep]` checks
+  that the SessionStart prime report reaches the model exactly once per way
+  of registering the hooks (plugin, settings mirror, upgrade, resume), as
+  does `CLUED_VERIFY_PRIME=1 go test ./plugin/ -run TestVerifyPrimeLive`.
+  Both scripts exit 3 without Claude credentials.
+- `CLUED_BENCH_HOOKS=1 go test ./plugin/ -run Benchmark` prints medians of 20
+  runs: `TestHookRunBenchmark`, the old per-hook process pairs
+  (`CLUED_BENCH_OLD_BIN`, a build from before `hook run`) against one `hook
+  run --agent claude-code` process (`CLUED_BENCH_NEW_BIN`, built when unset);
+  `TestEventRelayBackgroundBenchmark`, `hooks/event-relay` from
+  `CLUED_BENCH_OLD_PLUGIN` (a checkout of main) against `hook run --background`.
 
 ## Protocol reference
 
 [PROTOCOL.md](../PROTOCOL.md) describes every entrypoint and the contract it
-speaks: the hooks, the shim, the daemon, the MCP servers, the clued server's
-HTTP API, the command line and the document model.
+speaks: the hooks, the shim, the daemon, the memory events, the MCP servers,
+the clued server's HTTPS API and its client, the command line, the document
+model and the configuration files.
 
 ## Release binaries
 
@@ -121,14 +146,17 @@ and CI fails when a dependency's licence is forbidden, restricted or
 unknown.
 
 Releasing is CI's job and needs no tag pushed by hand: every push to main
-is a release. The `release` job of `.github/workflows/mind-palace.yml` runs
-after the tests and builds passed; when the version in
-`.claude-plugin/plugin.json` is already released it bumps the patch version
-in `plugin.json` and `marketplace.json`, commits `Release v<next> [skip ci]`
-to main and releases that commit, and a version with no release yet (a
-minor or major bumped by hand before merging) is released as it is
-(`scripts/release-plan.sh` makes that decision, once before the builds so
-they stamp the right version and again in the release job). The release
+on the workflow's `paths` is a release. The `release` job of
+`.github/workflows/mind-palace.yml` runs after the tests and builds passed;
+when the version in `.claude-plugin/plugin.json` is already released it
+bumps the patch version in `.claude-plugin/plugin.json`, the root
+`plugin.json` and `.claude-plugin/marketplace.json`, commits
+`Release v<next> [skip ci]` to main and releases that commit, and a version
+with no release yet (a minor or major bumped by hand before merging) is
+released as it is; a release missing assets gets them uploaded, and a manual
+run (`workflow_dispatch`) bumps nothing (`scripts/release-plan.sh` makes
+that decision, once before the builds so they stamp the right version and
+again in the release job). The release
 collects the binaries the matrix built with the version stamped in
 (`/health` and the client's `User-Agent` report it; `--sums` writes their
 `SHA256SUMS`), or rebuilds them in the job when a release that finished
