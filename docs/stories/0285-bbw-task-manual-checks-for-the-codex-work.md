@@ -6,7 +6,7 @@ type: task
 status: pending
 priority: "3"
 created: "2026-12-23T06:27:54.757Z"
-updated: "2026-12-23T14:47:00.434Z"
+updated: "2026-12-23T18:34:13.135Z"
 tags:
   - codex
   - manual
@@ -78,5 +78,8 @@ Last, on a machine with clued's status line, a settings.json hook mirror and the
 - [ ] [MANUAL] A Codex session restored from masked text: `codex resume` opens it, or says clearly why not
 - [ ] [MANUAL] After the Clued Cloud deployment of 0299-fop, one real Codex session shows on its page and is complete in the account export
 - [ ] [MANUAL] Every machine that shares a MongoDB is upgraded before `codexCapture` is turned on (upgrade order: plan 0033-tlp, section 8.2)
+- [ ] [MANUAL] (clued PR 140) On clued.cloud, two accounts keep their own sessions: with an access token of each of two accounts, `~/clued-backup/check-fix.sh` (on the machine that runs Clued Cloud) ends with `RESULT: OK, the fix works.`; both tokens are revoked afterwards
 
 ## Work Log
+
+### 2026-12-23T18:34:13.135Z - Added on request: the two-account check of PR 140 on clued.cloud. The script asks for the tokens, stores neither, and deletes its one test session.
