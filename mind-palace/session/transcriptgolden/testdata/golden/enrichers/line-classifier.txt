@@ -1,0 +1,52 @@
+{"type":"session_meta"}
+    permission-mode-plan, last-prompt, permission-mode-snake-key, permission-mode-default,
+    trailing-record-without-cwd
+{"type":"unknown"}
+    mode-accept-edits, slug, ai-title, snapshot-with-files, snapshot-empty, prompt-string, prompt-blocks,
+    meta-string, meta-blocks, compact-summary, compact-boundary, compact-boundary-flat, api-error-nested,
+    api-error-flat, api-error-string, api-error-content-only, turn-duration, stop-hook-summary-clean,
+    stop-hook-summary-errors, away-summary, system-without-subtype, queue-enqueue, queue-dequeue, summary,
+    summary-and-content, top-level-text, top-level-list-content, custom-title-short-key, custom-title,
+    ai-title-after-custom, pr-link-href, pr-link-pr_link, pr-link-prLink, pr-link-link, pr-link-url, pr-link,
+    worktree-state, unknown-type, raw-not-json, bare-json-string, attachment-file, attachment-queued-command,
+    attachment-without-type, copy-user, copy-system, assistant-without-role, user-without-message,
+    turn-duration-as-duration_ms, turn-duration-as-duration, compact-boundary-snake-keys, api-error-status,
+    api-error-status_code, api-error-nested-statusCode, api-error-nested-status_code, role-unlike-type,
+    prompt-with-offset-time, system-content-like-an-error, notice-with-earliest-time, prompt-next-day,
+    notice-with-latest-time, sidechain-prompt
+{"type":"assistant"}
+    reply-text, thinking, thinking-empty, thinking-redacted, reply-several-blocks, reply-code-fences,
+    call-bash-exit-1, call-read, call-read-image, call-grep, call-glob, call-ls, call-edit, call-write,
+    call-write-update, call-multiedit, call-notebook-edit, call-bash-masked, call-bash-interrupted,
+    call-bash-exit-code-field, call-bash-long-output, call-bash-secrets, call-commit, call-task,
+    call-agent-async, call-task-result-string, call-webfetch, call-skill, call-skill-forked, call-mcp,
+    call-todo-no-input, call-refused-check, call-refused-edit, synthetic-api-error, copy-assistant,
+    assistant-string-content, assistant-long-prompt, assistant-empty-content, assistant-unknown-block,
+    assistant-error-text, assistant-without-id-or-time, assistant-bad-time, assistant-odd-usage,
+    call-other-with-query, call-other-with-description, call-other-with-command, call-other-with-file_path,
+    call-other-with-pattern, call-other-with-prompt, call-grep-path-only, call-check-exit-code-in-text,
+    call-check-without-exit-code, call-check-without-cwd, call-two-reads, reply-two-texts-second-an-error,
+    reply-error-word-enoent, reply-error-word-eacces, reply-error-word-exception, call-commit-message-flag,
+    call-without-id-or-name, call-bash-in-subfolder, call-bash-in-other-folder, call-bash-passes,
+    call-edit-after-check, call-read-again-1, call-read-again-2, call-read-again-3, reply-other-day-in-utc,
+    reply-newest-request, sidechain-reply, synthetic-no-response, reply-zero-usage, synthetic-with-usage,
+    copy-assistant-other-model
+{"type":"tool_result"}
+    result-two-blocks, result-bash-exit-1, result-read, result-read-image, result-grep, result-glob, result-ls,
+    result-edit, result-write, result-write-update, result-multiedit, result-notebook-edit, result-bash-masked,
+    result-bash-interrupted, result-bash-exit-code-field, result-bash-long-output, result-bash-secrets,
+    result-commit, result-task, result-agent-async, result-task-result-string, result-webfetch, result-skill,
+    result-skill-forked, result-mcp, result-todo-no-input, result-without-call, result-and-text,
+    refused-permission, refused-hook-list, refused-validation, refused-declined, refused-rejected,
+    refused-symlink, refused-blocked, not-refused-blocked-inside, copy-user-blocks, result-only-stdout,
+    result-only-stderr, result-only-interrupted, result-read-only-start, result-read-only-count,
+    result-check-exit-code-in-text, result-check-without-exit-code, result-check-without-cwd,
+    result-two-blocks-second-failed, result-without-id, result-over-16-kb, result-bash-in-subfolder,
+    result-bash-in-other-folder, result-bash-passes, result-edit-after-check, result-read-again-1
+{"type":"hook_success"}
+    attachment-hook-success
+{"type":"hook_error"}
+    attachment-hook-error
+{"type":"user_prompt"}
+    history-slash, history-question, history-instruction, history-approval, history-correction, history-feedback,
+    history-blank

@@ -1,0 +1,43 @@
+{"uuid": "summary-as-blocks", "type": "user", "isCompactSummary": true, "message": {"role": "user", "content": [{"type": "text", "text": "Earlier: the build stopped with Error: no space left."}, {"type": "text", "text": "It works again."}]}}
+{"uuid": "summary-that-is-meta", "type": "user", "isCompactSummary": true, "isMeta": true, "message": {"role": "user", "content": "A summary nobody is shown."}}
+{"uuid": "prompt-with-media", "type": "user", "message": {"role": "user", "content": [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}}, {"type": "image", "source": {"type": "url", "url": "https://example.com/receipt.png"}}, {"type": "document", "source": {"type": "text", "media_type": "text/plain", "data": "Tax rates"}}, {"type": "text", "text": "What do these say?"}]}}
+{"uuid": "media-without-content", "type": "user", "message": {"role": "user", "content": [{"type": "image", "source": {"type": "file", "file_id": "file_1"}}, {"type": "document"}, {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "%%%"}}]}}
+{"uuid": "text-result-text", "type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "Before."}, {"type": "tool_result", "tool_use_id": "toolu_x1", "content": "one"}, {"type": "text", "text": "Between."}, {"type": "tool_result", "tool_use_id": "toolu_x2", "content": "two"}, {"type": "text", "text": "After."}]}, "toolUseResult": "one, told apart"}
+{"uuid": "text-blocks-without-text", "type": "user", "message": {"role": "user", "content": [{"type": "text", "text": ""}, {"type": "text"}, {"type": "text", "text": 7}]}}
+{"uuid": "empty-string-prompt", "type": "user", "message": {"role": "user", "content": ""}}
+{"uuid": "meta-without-role", "type": "user", "isMeta": true, "message": {"content": "Nobody said this."}}
+{"uuid": "copy-without-role", "type": "api-request-blob", "message": {"content": [{"type": "text", "text": "Copied, by whom is not said."}]}}
+{"uuid": "turn-duration-with-content", "type": "system", "subtype": "turn_duration", "durationMs": 1500, "content": "Worked for a moment"}
+{"uuid": "turn-duration-missing", "type": "system", "subtype": "turn_duration"}
+{"uuid": "stop-hook-summary-with-content", "type": "system", "subtype": "stop_hook_summary", "hookCount": 1, "hookErrors": [], "content": "1 hook ran"}
+{"uuid": "api-error-empty-message", "type": "system", "subtype": "api_error", "message": "", "content": "Not the message.", "status": "529"}
+{"uuid": "title-with-summary", "type": "custom-title", "customTitle": "Coupons", "summary": "What the title sums up"}
+{"uuid": "title-of-the-wrong-type", "type": "ai-title", "aiTitle": 7}
+{"uuid": "prompt-without-message", "type": "user", "content": "text beside the message field"}
+{"uuid": "result-read-first-line-as-0", "type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_x3", "content": "a"}]}, "toolUseResult": {"file": {"filePath": "/home/dev/shop/a.txt", "startLine": 0, "numLines": 1, "totalLines": 1}}}
+{"uuid": "result-bash-failed-with-structure", "type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_x4", "is_error": true, "content": "Exit code 1\nboom"}]}, "toolUseResult": {"stdout": "boom", "stderr": "", "interrupted": false}}
+{"uuid": "result-exit-code-not-an-error", "type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_x5", "content": "Exit code 3 is what the page says"}]}}
+{"uuid": "result-exit-code-without-structure", "type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_x6", "is_error": true, "content": [{"type": "text", "text": "Exit code 127"}, {"type": "text", "text": "not found"}]}]}}
+{"uuid": "result-odd-parts", "type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_x7", "content": [{"type": "text", "text": "a"}, {"type": "text", "text": ""}, {"type": "tool_reference", "tool_name": "Other"}, {"type": "text"}, "bare", {"text": "b"}]}]}}
+{"uuid": "result-without-content", "type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_x8"}]}, "toolUseResult": false}
+{"uuid": "result-patch-not-a-list", "type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_x9", "content": "Updated."}]}, "toolUseResult": {"filePath": "/home/dev/shop/a.txt", "structuredPatch": "none"}}
+{"uuid": "call-edit-blank-file-path", "type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_x10", "name": "NotebookEdit", "input": {"file_path": " ", "notebook_path": "/home/dev/shop/sales.ipynb"}}]}}
+{"uuid": "call-task-blank-description", "type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_x11", "name": "Task", "input": {"description": " ", "prompt": "Count the coupons"}}]}}
+{"uuid": "assistant-one-hour-cache", "type": "assistant", "message": {"role": "assistant", "id": "msg_x1", "model": "claude-opus-4-1-20250805", "content": [{"type": "text", "text": "Cached for an hour."}], "usage": {"input_tokens": 10, "output_tokens": 20, "cache_read_input_tokens": 300, "cache_creation_input_tokens": 4000, "cache_creation": {"ephemeral_5m_input_tokens": 1000, "ephemeral_1h_input_tokens": 3000}}}}
+{"uuid": "assistant-meta", "type": "assistant", "isMeta": true, "message": {"role": "assistant", "model": "claude-opus-4-1-20250805", "content": [{"type": "text", "text": "A note in the agent's name, not shown."}]}}
+{"uuid": "two-calls-with-one-id", "type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_x12", "name": "Bash", "input": {"command": "go vet ./..."}}, {"type": "text", "text": "And the rates."}, {"type": "tool_use", "id": "toolu_x12", "name": "Read", "input": {"file_path": "/home/dev/shop/rates.csv"}}]}}
+{"uuid": "meta-result", "type": "user", "isMeta": true, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_x13", "content": "A result nobody is shown."}]}}
+{"uuid": "meta-text-and-result", "type": "user", "isMeta": true, "message": {"role": "user", "content": [{"type": "text", "text": "Not shown either."}, {"type": "tool_result", "tool_use_id": "toolu_x14", "content": "one"}]}, "toolUseResult": {"stdout": "one", "stderr": ""}}
+{"uuid": "system-content-and-summary", "type": "system", "subtype": "away_summary", "content": "You were away.", "summary": "The coupon tests passed."}
+{"uuid": "system-summary-alone", "type": "system", "subtype": "away_summary", "summary": "The rates were updated."}
+{"uuid": "turn-duration-with-summary", "type": "system", "subtype": "turn_duration", "durationMs": 900, "summary": "A short turn"}
+{"uuid": "unknown-type-with-message", "type": "frobnicate", "message": {"role": "user", "content": [{"type": "text", "text": "Error: said by a type no one knows"}, {"type": "tool_result", "tool_use_id": "toolu_x15", "is_error": true, "content": "no"}]}}
+{"uuid": "no-type-with-message", "message": {"role": "assistant", "content": "A reply without a type."}}
+{"uuid": "thought-beside-content", "type": "assistant", "message": {"role": "assistant", "content": [{"type": "thinking", "thinking": "Which rate?"}]}, "content": "text beside the message"}
+{"uuid": "empty-message-beside-summary", "type": "user", "message": {"role": "user", "content": ""}, "summary": "text beside an empty message"}
+{"uuid": "structure-beside-text", "type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "[Request interrupted by user]"}]}, "toolUseResult": "User rejected tool use"}
+{"uuid": "structure-beside-a-prompt", "type": "user", "message": {"role": "user", "content": "go on"}, "toolUseResult": {"stdout": "one\ntwo", "stderr": "", "exitCode": 2}}
+{"uuid": "structure-without-blocks", "type": "user", "message": {"role": "user", "content": []}, "toolUseResult": {"agentId": "agent-7", "description": "Review", "status": "completed", "result": "Fine."}}
+{"uuid": "structure-without-message", "type": "user", "toolUseResult": {"answers": {}}}
+{"uuid": "structure-of-a-system-record", "type": "system", "subtype": "informational", "content": "A command ran.", "toolUseResult": {"stdout": "", "stderr": "no such file"}}
+{"uuid": "media-in-the-address", "type": "user", "message": {"role": "user", "content": [{"type": "image", "source": {"type": "url", "url": "data:image/png;base64,iVBORw0KGgo="}}, {"type": "image", "source": {"type": "url", "url": " DATA:image/png;base64,iVBORw0KGgo="}}]}}

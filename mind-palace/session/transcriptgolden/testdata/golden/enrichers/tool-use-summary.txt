@@ -1,0 +1,132 @@
+{"has_thinking":false,"tools":[]}
+    permission-mode-plan, mode-accept-edits, slug, ai-title, snapshot-with-files, snapshot-empty, last-prompt,
+    prompt-string, reply-text, thinking-redacted, prompt-blocks, result-two-blocks, reply-code-fences,
+    result-bash-exit-1, result-read, result-read-image, result-grep, result-glob, result-ls, result-edit,
+    result-write, result-write-update, result-multiedit, result-notebook-edit, result-bash-masked,
+    result-bash-interrupted, result-bash-exit-code-field, result-bash-long-output, result-bash-secrets,
+    result-commit, result-task, result-agent-async, result-task-result-string, result-webfetch, result-skill,
+    result-skill-forked, result-mcp, result-todo-no-input, result-without-call, result-and-text,
+    refused-permission, refused-hook-list, refused-validation, refused-declined, refused-rejected,
+    refused-symlink, refused-blocked, not-refused-blocked-inside, meta-string, meta-blocks, compact-summary,
+    compact-boundary, compact-boundary-flat, api-error-nested, api-error-flat, api-error-string,
+    api-error-content-only, turn-duration, stop-hook-summary-clean, stop-hook-summary-errors, away-summary,
+    system-without-subtype, synthetic-api-error, queue-enqueue, queue-dequeue, summary, summary-and-content,
+    top-level-text, top-level-list-content, custom-title-short-key, custom-title, ai-title-after-custom,
+    pr-link-href, pr-link-pr_link, pr-link-prLink, pr-link-link, pr-link-url, pr-link, worktree-state,
+    permission-mode-snake-key, permission-mode-default, unknown-type, raw-not-json, bare-json-string,
+    attachment-hook-success, attachment-hook-error, attachment-file, attachment-queued-command,
+    attachment-without-type, history-slash, history-question, history-instruction, history-approval,
+    history-correction, history-feedback, history-blank, copy-user, copy-user-blocks, copy-system,
+    assistant-string-content, assistant-long-prompt, assistant-empty-content, assistant-unknown-block,
+    assistant-error-text, assistant-without-role, user-without-message, assistant-without-id-or-time,
+    assistant-bad-time, assistant-odd-usage, result-only-stdout, result-only-stderr, result-only-interrupted,
+    result-read-only-start, result-read-only-count, turn-duration-as-duration_ms, turn-duration-as-duration,
+    compact-boundary-snake-keys, api-error-status, api-error-status_code, api-error-nested-statusCode,
+    api-error-nested-status_code, role-unlike-type, prompt-with-offset-time, result-check-exit-code-in-text,
+    result-check-without-exit-code, result-check-without-cwd, result-two-blocks-second-failed,
+    reply-two-texts-second-an-error, reply-error-word-enoent, reply-error-word-eacces,
+    reply-error-word-exception, system-content-like-an-error, result-without-id, result-over-16-kb,
+    notice-with-earliest-time, result-bash-in-subfolder, result-bash-in-other-folder, result-bash-passes,
+    result-edit-after-check, result-read-again-1, reply-other-day-in-utc, prompt-next-day,
+    notice-with-latest-time, reply-newest-request, sidechain-reply, sidechain-prompt, synthetic-no-response,
+    reply-zero-usage, synthetic-with-usage, copy-assistant-other-model, trailing-record-without-cwd
+{"has_thinking":true,"tools":[]}
+    thinking, thinking-empty
+{"has_thinking":true,"tools":[{"id":"toolu_two_a","inputKeys":["file_path"],"name":"Read"},{"id":"toolu_two_b","inputKeys":["path","pattern"],"name":"Grep"}]}
+    reply-several-blocks
+{"has_thinking":false,"tools":[{"id":"toolu_bash_fail","inputKeys":["command","description"],"name":"Bash"}]}
+    call-bash-exit-1
+{"has_thinking":false,"tools":[{"id":"toolu_read","inputKeys":["file_path"],"name":"Read"}]}
+    call-read
+{"has_thinking":false,"tools":[{"id":"toolu_read_image","inputKeys":["file_path"],"name":"Read"}]}
+    call-read-image
+{"has_thinking":false,"tools":[{"id":"toolu_grep","inputKeys":["output_mode","pattern"],"name":"Grep"}]}
+    call-grep
+{"has_thinking":false,"tools":[{"id":"toolu_glob","inputKeys":["pattern"],"name":"Glob"}]}
+    call-glob
+{"has_thinking":false,"tools":[{"id":"toolu_ls","inputKeys":["path"],"name":"LS"}]}
+    call-ls
+{"has_thinking":false,"tools":[{"id":"toolu_edit","inputKeys":["file_path","new_string","old_string"],"name":"Edit"}]}
+    call-edit
+{"has_thinking":false,"tools":[{"id":"toolu_write","inputKeys":["content","file_path"],"name":"Write"}]}
+    call-write
+{"has_thinking":false,"tools":[{"id":"toolu_write_update","inputKeys":["content","file_path"],"name":"Write"}]}
+    call-write-update
+{"has_thinking":false,"tools":[{"id":"toolu_multiedit","inputKeys":["edits","file_path"],"name":"MultiEdit"}]}
+    call-multiedit
+{"has_thinking":false,"tools":[{"id":"toolu_notebook","inputKeys":["new_source","notebook_path"],"name":"NotebookEdit"}]}
+    call-notebook-edit
+{"has_thinking":false,"tools":[{"id":"toolu_bash_masked","inputKeys":["command"],"name":"Bash"}]}
+    call-bash-masked
+{"has_thinking":false,"tools":[{"id":"toolu_bash_interrupted","inputKeys":["command"],"name":"Bash"}]}
+    call-bash-interrupted
+{"has_thinking":false,"tools":[{"id":"toolu_bash_code","inputKeys":["command"],"name":"Bash"}]}
+    call-bash-exit-code-field
+{"has_thinking":false,"tools":[{"id":"toolu_bash_long","inputKeys":["command"],"name":"Bash"}]}
+    call-bash-long-output
+{"has_thinking":false,"tools":[{"id":"toolu_bash_secrets","inputKeys":["command"],"name":"Bash"}]}
+    call-bash-secrets
+{"has_thinking":false,"tools":[{"id":"toolu_commit","inputKeys":["command"],"name":"Bash"}]}
+    call-commit
+{"has_thinking":false,"tools":[{"id":"toolu_task","inputKeys":["description","prompt","subagent_type"],"name":"Task"}]}
+    call-task
+{"has_thinking":false,"tools":[{"id":"toolu_agent","inputKeys":["prompt"],"name":"Agent"}]}
+    call-agent-async
+{"has_thinking":false,"tools":[{"id":"toolu_task_string","inputKeys":["description","prompt"],"name":"Task"}]}
+    call-task-result-string
+{"has_thinking":false,"tools":[{"id":"toolu_webfetch","inputKeys":["prompt","url"],"name":"WebFetch"}]}
+    call-webfetch
+{"has_thinking":false,"tools":[{"id":"toolu_skill","inputKeys":["args","skill"],"name":"Skill"}]}
+    call-skill
+{"has_thinking":false,"tools":[{"id":"toolu_skill_forked","inputKeys":["skill"],"name":"Skill"}]}
+    call-skill-forked
+{"has_thinking":false,"tools":[{"id":"toolu_mcp","inputKeys":["id"],"name":"mcp__tracker__get_issue"}]}
+    call-mcp
+{"has_thinking":false,"tools":[{"id":"toolu_todo","inputKeys":[],"name":"TodoWrite"}]}
+    call-todo-no-input
+{"has_thinking":false,"tools":[{"id":"toolu_refused_check","inputKeys":["command"],"name":"Bash"}]}
+    call-refused-check
+{"has_thinking":false,"tools":[{"id":"toolu_refused_edit","inputKeys":["file_path"],"name":"Edit"}]}
+    call-refused-edit
+{"has_thinking":true,"tools":[{"id":"toolu_skill","inputKeys":["skill"],"name":"Skill"}]}
+    copy-assistant
+{"has_thinking":false,"tools":[{"id":"toolu_other_query","inputKeys":["query"],"name":"Other"}]}
+    call-other-with-query
+{"has_thinking":false,"tools":[{"id":"toolu_other_description","inputKeys":["description"],"name":"Other"}]}
+    call-other-with-description
+{"has_thinking":false,"tools":[{"id":"toolu_other_command","inputKeys":["command"],"name":"Other"}]}
+    call-other-with-command
+{"has_thinking":false,"tools":[{"id":"toolu_other_file_path","inputKeys":["file_path"],"name":"Other"}]}
+    call-other-with-file_path
+{"has_thinking":false,"tools":[{"id":"toolu_other_pattern","inputKeys":["pattern"],"name":"Other"}]}
+    call-other-with-pattern
+{"has_thinking":false,"tools":[{"id":"toolu_other_prompt","inputKeys":["prompt"],"name":"Other"}]}
+    call-other-with-prompt
+{"has_thinking":false,"tools":[{"id":"toolu_grep_path","inputKeys":["path"],"name":"Grep"}]}
+    call-grep-path-only
+{"has_thinking":false,"tools":[{"id":"toolu_check_text","inputKeys":["command"],"name":"Bash"}]}
+    call-check-exit-code-in-text
+{"has_thinking":false,"tools":[{"id":"toolu_check_timeout","inputKeys":["command"],"name":"Bash"}]}
+    call-check-without-exit-code
+{"has_thinking":false,"tools":[{"id":"toolu_check_no_cwd","inputKeys":["command"],"name":"Bash"}]}
+    call-check-without-cwd
+{"has_thinking":false,"tools":[{"id":"toolu_pair_a","inputKeys":["file_path"],"name":"Read"},{"id":"toolu_pair_b","inputKeys":["file_path"],"name":"Read"}]}
+    call-two-reads
+{"has_thinking":false,"tools":[{"id":"toolu_commit_flag","inputKeys":["command"],"name":"Bash"}]}
+    call-commit-message-flag
+{"has_thinking":false,"tools":[{"id":"","inputKeys":["query"],"name":""}]}
+    call-without-id-or-name
+{"has_thinking":false,"tools":[{"id":"toolu_bash_sub","inputKeys":["command"],"name":"Bash"}]}
+    call-bash-in-subfolder
+{"has_thinking":false,"tools":[{"id":"toolu_bash_other","inputKeys":["command"],"name":"Bash"}]}
+    call-bash-in-other-folder
+{"has_thinking":false,"tools":[{"id":"toolu_bash_pass","inputKeys":["command"],"name":"Bash"}]}
+    call-bash-passes
+{"has_thinking":false,"tools":[{"id":"toolu_edit_late","inputKeys":["file_path","new_string","old_string"],"name":"Edit"}]}
+    call-edit-after-check
+{"has_thinking":false,"tools":[{"id":"toolu_again_1","inputKeys":["file_path"],"name":"Read"}]}
+    call-read-again-1
+{"has_thinking":false,"tools":[{"id":"toolu_again_2","inputKeys":["file_path"],"name":"Read"}]}
+    call-read-again-2
+{"has_thinking":false,"tools":[{"id":"toolu_again_3","inputKeys":["file_path"],"name":"Read"}]}
+    call-read-again-3

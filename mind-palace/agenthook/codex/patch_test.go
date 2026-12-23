@@ -111,3 +111,20 @@ func TestParsePatchOddWhitespaceBeforeHeaderFailsClosed(t *testing.T) {
 		t.Errorf("single-space context: %+v (%v)", got, err)
 	}
 }
+
+func TestParsePatchEnvironmentID(t *testing.T) {
+	got, err := codex.ParsePatch(wrap("*** Environment ID: remote", "*** Add File: a.go", "+x"))
+	if err != nil || len(got) != 1 || got[0].Path != "a.go" || got[0].New != "x\n" {
+		t.Errorf("got %+v (%v)", got, err)
+	}
+	// Codex takes one line with a name, right after the first.
+	for _, body := range [][]string{
+		{"*** Environment ID:  ", "*** Delete File: a"},
+		{"*** Environment ID: a", "*** Environment ID: b", "*** Delete File: a"},
+		{"*** Delete File: a", "*** Environment ID: b"},
+	} {
+		if got, err := codex.ParsePatch(wrap(body...)); err == nil {
+			t.Errorf("%q: no error: %+v", body, got)
+		}
+	}
+}

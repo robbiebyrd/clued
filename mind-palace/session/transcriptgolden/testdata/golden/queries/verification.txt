@@ -1,0 +1,11 @@
+checks
+    {"At":"2026-01-15T11:40:25Z","Cd":"","Command":"go test ./checkout/...","ExitCode":null,"SessionID":"golden-session","Status":"passed","ToolUseID":"toolu_bash_pass"}
+    {"At":"2026-01-15T11:40:05Z","Cd":"checkout","Command":"go test ./...","ExitCode":null,"SessionID":"golden-session","Status":"passed","ToolUseID":"toolu_bash_sub"}
+    {"At":"2026-01-15T11:31:20Z","Cd":"","Command":"make lint","ExitCode":null,"SessionID":"golden-session","Status":"passed","ToolUseID":"toolu_check_no_cwd"}
+    {"At":"2026-01-15T11:31:10Z","Cd":"","Command":"npm test","ExitCode":null,"SessionID":"golden-session","Status":"failed","ToolUseID":"toolu_check_timeout"}
+    {"At":"2026-01-15T11:31:00Z","Cd":"","Command":"go test ./tax/...","ExitCode":1,"SessionID":"golden-session","Status":"failed","ToolUseID":"toolu_check_text"}
+    {"At":"2026-01-15T10:03:00Z","Cd":"","Command":"npm run lint","ExitCode":2,"SessionID":"golden-session","Status":"failed","ToolUseID":"toolu_bash_code"}
+    {"At":"2026-01-15T10:02:50Z","Cd":"","Command":"make test","ExitCode":null,"SessionID":"golden-session","Status":"interrupted","ToolUseID":"toolu_bash_interrupted"}
+    {"At":"2026-01-15T10:02:40Z","Cd":"checkout","Command":"go vet ./...","ExitCode":null,"SessionID":"golden-session","Status":"masked","ToolUseID":"toolu_bash_masked"}
+edits since
+    {"At":"2026-01-15T11:40:35Z","File":"total.go","SessionID":"golden-session"}

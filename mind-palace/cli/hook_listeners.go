@@ -26,7 +26,7 @@ const (
 	peerGuardTimeout     = 1 * time.Second
 	stopGuardTimeout     = 2 * time.Second
 	statusReviewTimeout  = 3 * time.Second
-	primeTimeout         = 4 * time.Second
+	primeTimeout         = 6 * time.Second // primeTokenWait, primeBudget and a second to render
 	captureTimeout       = 10 * time.Second
 	contextWarmTimeout   = 3 * time.Second
 	daemonStartTimeout   = 15 * time.Second
@@ -63,8 +63,10 @@ func (a *App) hookRegistry() *agenthook.Registry {
 		},
 		{
 			Name: "prime", Mode: agenthook.Sync, Priority: 20, Timeout: primeTimeout, SkipNoCapture: true,
-			Kinds:  []agenthook.Kind{agenthook.KindSessionStart},
-			Handle: a.listenPrime,
+			Kinds: []agenthook.Kind{agenthook.KindSessionStart},
+			// The report is collected while the status review runs.
+			Prepare: a.preparePrime,
+			Handle:  a.listenPrime,
 		},
 		{
 			// Codex has no session-start script: its session start starts the

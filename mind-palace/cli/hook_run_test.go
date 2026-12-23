@@ -100,7 +100,7 @@ func TestHookRegistryHoldsTheDesignedListeners(t *testing.T) {
 		"peer-guard":    {agenthook.Sync, []agenthook.Kind{"tool.pre"}, []agenthook.ToolKind{"file.write", "file.edit"}, 20, time.Second, true},
 		"stop-guard":    {agenthook.Sync, []agenthook.Kind{"agent.stop"}, nil, 10, 2 * time.Second, true},
 		"status-review": {agenthook.Sync, []agenthook.Kind{"session.start", "prompt.submitted"}, nil, 10, 3 * time.Second, true},
-		"prime":         {agenthook.Sync, []agenthook.Kind{"session.start"}, nil, 20, 4 * time.Second, true},
+		"prime":         {agenthook.Sync, []agenthook.Kind{"session.start"}, nil, 20, 6 * time.Second, true},
 		"capture":       {agenthook.Background, nil, nil, 0, 10 * time.Second, true},
 		"daemon-start":  {agenthook.Background, []agenthook.Kind{"session.start"}, nil, -10, 15 * time.Second, true},
 		"context-warm": {agenthook.Background, []agenthook.Kind{"session.start", "prompt.submitted", "tool.post", "file.edited", "agent.stop", "cwd.changed"},
@@ -205,7 +205,7 @@ func TestTheDeadlineCheckSeesAListenerThatPushesAnEventOver(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// status-review (3 s) and prime (4 s) already answer a session start.
+	// status-review (3 s) and prime (6 s) already answer a session start.
 	err := reg.Add(agenthook.Listener{
 		Name: "slow", Mode: agenthook.Sync, Priority: 30, Timeout: 4 * time.Second,
 		Kinds:  []agenthook.Kind{agenthook.KindSessionStart},
@@ -216,7 +216,7 @@ func TestTheDeadlineCheckSeesAListenerThatPushesAnEventOver(t *testing.T) {
 	}
 	worst, at := worstSyncDeadline(reg, "codex")
 	if worst <= codex.EntryTimeout || at != "session.start" {
-		t.Errorf("worst = %v at %q, want 11s at session.start", worst, at)
+		t.Errorf("worst = %v at %q, want 13s at session.start", worst, at)
 	}
 }
 

@@ -1,0 +1,24 @@
+prompt-string
+    {"v":1,"agent":"claude-code","native":"user","cwd":"/home/dev/shop","timestamp":"2026-01-15T10:00:05.000Z","session_id":"golden-session","agent_version":"2.1.300","entrypoint":"cli","events":[{"step":{"source":"user","content":[{"type":"text","text":"The checkout total is <b>wrong</b> when a coupon & tax apply.\nWhy? Error: want 10, got 12"}],"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}}]}
+prompt-blocks
+    {"v":1,"agent":"claude-code","native":"user","cwd":"/home/dev/shop","timestamp":"2026-01-15T10:00:30.000Z","session_id":"golden-session","agent_version":"2.1.300","entrypoint":"cli","events":[{"step":{"source":"user","content":[{"type":"text","text":"Here is the receipt."},{"type":"image","source":{"media_type":"image/png","digest":"urn:sha256:4c4b6a3be1314ab86138bef4314dde022e600960d8689a2c8f8631802d20dab6"}},{"type":"document","source":{"media_type":"application/octet-stream","uri":"https://example.com/receipt.pdf"}}]}}]}
+prompt-with-offset-time
+    {"v":1,"agent":"claude-code","native":"user","cwd":"/home/dev/shop","timestamp":"2026-01-15T12:30:00.500+01:00","session_id":"golden-session","agent_version":"2.1.300","entrypoint":"cli","events":[{"step":{"source":"user","content":[{"type":"text","text":"Thanks! Run the checks again, please."}],"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}}]}
+prompt-next-day
+    {"v":1,"agent":"claude-code","native":"user","cwd":"/home/dev/shop","timestamp":"2026-01-16T09:00:05.000Z","session_id":"golden-session","agent_version":"2.1.300","entrypoint":"cli","events":[{"step":{"source":"user","content":[{"type":"text","text":"Good morning. Is the coupon done?"}],"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}}]}
+sidechain-prompt
+    {"v":1,"agent":"claude-code","native":"user","cwd":"/home/dev/shop/web","timestamp":"2026-01-16T09:00:20.000Z","session_id":"golden-session","side_thread":true,"agent_version":"2.1.300","entrypoint":"cli","events":[{"step":{"source":"user","content":[{"type":"text","text":"A subagent's prompt kept in the main file."}],"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}}]}
+sub-prompt
+    {"v":1,"agent":"claude-code","native":"user","cwd":"/home/dev/shop","timestamp":"2026-01-15T10:05:05.000Z","session_id":"golden-session","side_thread":true,"agent_version":"2.1.300","entrypoint":"cli","events":[{"step":{"source":"user","content":[{"type":"text","text":"Review the coupon change"}],"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}}]}
+prompt-with-media
+    {"v":1,"agent":"claude-code","native":"user","events":[{"step":{"source":"user","content":[{"type":"image","source":{"media_type":"image/png","digest":"urn:sha256:4c4b6a3be1314ab86138bef4314dde022e600960d8689a2c8f8631802d20dab6"}},{"type":"image","source":{"media_type":"image/*","uri":"https://example.com/receipt.png"}},{"type":"document","source":{"media_type":"text/plain","digest":"urn:sha256:e15f5606be6f152d6e440077eb15a215c7a477ce6a03f2290606acfb89910d28"}},{"type":"text","text":"What do these say?"}]}}]}
+media-without-content
+    {"v":1,"agent":"claude-code","native":"user","events":[{"step":{"source":"user","content":[{"type":"data","data":{"type":"image"}},{"type":"data","data":{"type":"document"}},{"type":"data","data":{"type":"image"}}]}}]}
+text-blocks-without-text
+    {"v":1,"agent":"claude-code","native":"user","events":[{"step":{"source":"user","content":[{"type":"text","text":""},{"type":"text","text":""},{"type":"text","text":""}]}}]}
+empty-string-prompt
+    {"v":1,"agent":"claude-code","native":"user","events":[{"step":{"source":"user","content":[{"type":"text","text":""}],"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}}]}
+empty-message-beside-summary
+    {"v":1,"agent":"claude-code","native":"user","events":[{"step":{"source":"user","content":[{"type":"text","text":""}],"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}},{"extension":{"text":"text beside an empty message"}}]}
+media-in-the-address
+    {"v":1,"agent":"claude-code","native":"user","events":[{"step":{"source":"user","content":[{"type":"data","data":{"type":"image"}},{"type":"data","data":{"type":"image"}}]}}]}

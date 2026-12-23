@@ -15,7 +15,7 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/clued\" hook run --agent claude-code",
-            "timeout": 27
+            "timeout": 29
           }
         ]
       }

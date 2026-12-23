@@ -10,8 +10,8 @@ import (
 const unknownAccount = "unknown"
 
 // ReadAccountID returns lastKnownAccountUuid from the Claude app config at
-// path. It returns "unknown", and warns, when the file is absent, unparsable
-// or lacks the key.
+// path. It returns "unknown", and warns, when the file is absent or
+// unparsable, or the key is missing or empty.
 func ReadAccountID(path string) string {
 	return readAccountID(path, true)
 }
@@ -25,19 +25,19 @@ func AccountIDFor(cfg Config) string {
 
 func readAccountID(path string, warn bool) string {
 	var data struct {
-		LastKnownAccountUUID *string `json:"lastKnownAccountUuid"`
+		LastKnownAccountUUID string `json:"lastKnownAccountUuid"`
 	}
 	raw, err := os.ReadFile(path)
 	if err == nil {
 		err = json.Unmarshal(raw, &data)
 	}
-	if err != nil || data.LastKnownAccountUUID == nil || *data.LastKnownAccountUUID == unknownAccount {
+	if err != nil || data.LastKnownAccountUUID == "" || data.LastKnownAccountUUID == unknownAccount {
 		if warn {
 			log.Println("clued: account ID unavailable — isolation is degraded")
 		}
 		return unknownAccount
 	}
-	return *data.LastKnownAccountUUID
+	return data.LastKnownAccountUUID
 }
 
 // LogRefused logs, in one line, the documents of a collection that were not

@@ -1,0 +1,4 @@
+compact-summary
+    {"v":1,"agent":"claude-code","native":"user","cwd":"/home/dev/shop","timestamp":"2026-01-15T10:06:10.000Z","session_id":"golden-session","agent_version":"2.1.300","entrypoint":"cli","events":[{"step":{"source":"system","compaction":{"summary":"This session continues an earlier one. The coupon is applied before tax now."},"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user"},"string_content":true}}}}]}
+summary-as-blocks
+    {"v":1,"agent":"claude-code","native":"user","events":[{"step":{"source":"system","content":[{"type":"text","text":"Earlier: the build stopped with Error: no space left."},{"type":"text","text":"It works again."}],"compaction":{},"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user"}}}}}]}

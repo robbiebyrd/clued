@@ -63,7 +63,10 @@ func (s *Service) pushLocalEdit(ctx context.Context, id string) error {
 	if e.File != "" {
 		where = e.File
 	}
-	problems := s.check(d)
+	problems, err := s.check(d)
+	if err != nil {
+		return err
+	}
 	if s.kind.StrictProgressOnUpdate { // as Update checks a new content
 		for _, k := range d.FrontMatter.Progress.SortedKeys() {
 			if !markdown.HasSection(d.Content, k) {

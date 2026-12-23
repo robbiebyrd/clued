@@ -14,6 +14,7 @@ import (
 // newline; Update gives op edit with Hunks; Delete gives op delete; a
 // `*** Move to:` under an update gives op move (From the old path, Path the new).
 // On a parse error it returns the operations read so far with the error.
+// An `*** Environment ID:` line after `*** Begin Patch` is skipped.
 // A context line between two changes splits the hunk in two, the context
 // ending the first and starting the second.
 func ParsePatch(patch string) ([]agenthook.FileOp, error) {
@@ -24,6 +25,15 @@ func ParsePatch(patch string) ([]agenthook.FileOp, error) {
 	}
 	if i == len(lines) {
 		return nil, errors.New("patch: no *** Begin Patch")
+	}
+	// Where several environments are attached, the next line names one
+	// (apply-patch/src/streaming_parser.rs). An empty name is an error there
+	// and, as any other line, here.
+	if i+1 < len(lines) {
+		id, named := strings.CutPrefix(strings.TrimSpace(lines[i+1]), "*** Environment ID:")
+		if named && strings.TrimSpace(id) != "" {
+			i++
+		}
 	}
 	var ops []agenthook.FileOp
 	var cur *agenthook.FileOp

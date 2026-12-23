@@ -189,3 +189,35 @@ func TestAnEnvironmentKeyIsNoToken(t *testing.T) {
 		t.Errorf("against a server without the exchange: %v", err)
 	}
 }
+
+// Authenticate leaves the token to the requests that follow, in this client
+// and, through the cache, in others; a configured token needs no server.
+func TestAuthenticateExchangesAheadOfTheRequests(t *testing.T) {
+	ts, tokens, key := exchangeServer(t)
+	cache := filepath.Join(t.TempDir(), "server-token.json")
+	c := keyClient(t, ts, key, cache)
+	for range 2 {
+		if err := c.Authenticate(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []*remote.Client{c, keyClient(t, ts, key, cache)} {
+		if _, err := whoami(t, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := exchangedTokens(t, tokens); n != 1 {
+		t.Errorf("%d exchanges, want 1", n)
+	}
+	if err := keyClient(t, ts, "cle_wrong", filepath.Join(t.TempDir(), "c.json")).Authenticate(t.Context()); !errors.Is(err, remote.ErrUnauthorized) {
+		t.Errorf("a refused key: %v, want ErrUnauthorized", err)
+	}
+	ts.Close()
+	plain, err := remote.New(session.Config{ServerURL: ts.URL, ServerToken: "configured"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := plain.Authenticate(t.Context()); err != nil {
+		t.Errorf("a configured token: %v", err)
+	}
+}

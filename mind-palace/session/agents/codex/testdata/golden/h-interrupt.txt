@@ -1,0 +1,40 @@
+h-interrupt:0
+    {"v":1,"agent":"codex","native":"session_meta","cwd":"/tmp/scratch/codex-scratch","timestamp":"2026-12-22T16:36:28.122Z","session_id":"01a29e9c-6e69-7712-8fa0-48b574c922db","thread_id":"01a29e9c-6e69-7712-8fa0-48b574c922db","agent_version":"0.179.0","entrypoint":"cli","events":[{"trajectory":{"agent":{"version":"0.179.0"},"environments":[{"name":"main","cwd":"/tmp/scratch/codex-scratch","vcs":{"system":"git","branch":"master","commit":"c8f1a059296ff0d417b065f01702af779356624d"}}]}}]}
+h-interrupt:1
+    {"v":1,"agent":"codex","native":"event_msg:task_started","timestamp":"2026-12-22T16:36:28.123Z"}
+h-interrupt:2
+    {"v":1,"agent":"codex","native":"response_item:additional_tools","timestamp":"2026-12-22T16:36:28.312Z"}
+h-interrupt:3
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-22T16:36:28.312Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"You are Codex, an agent based on GPT-6. You and the user share one workspace, and your job is to collaborate with them until their int… (18704 bytes, sha256 ca7661563e2baa22edd5bb269705c27ab03188ef550dfcd3150c1de1106cba42)
+h-interrupt:4
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-22T16:36:28.312Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<skills_instructions>\n## Skills\nA skill is a set of local instructions to follow that is stored in a `SKILL.md` file. Below is the l… (4831 bytes, sha256 373b66a35e4f8f9e509f744dfca4a36812b85f9d24822f33ef3ad24567aa0f1b)
+h-interrupt:5
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-22T16:36:28.313Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<multi_agent_role>You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.\n\nAt the start of… (2723 bytes, sha256 e976155ed95a46b581b440a0ba5d52df1f6079d493f673b095b1837b098ae279)
+h-interrupt:6
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-22T16:36:28.313Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents, delegation, or parallel agent work.</multi_agent_mode>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"developer","kinds":["multi_agent.mode_instructions"]}}}}}]}
+h-interrupt:7
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-22T16:36:28.313Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<environment_context>\n  <cwd>/tmp/scratch/codex-scratch</cwd>\n  <shell>bash</shell>\n  <current_date>2026-12-22</current_date>\n  <timezone>Etc/UTC</timezone>\n  <filesystem><workspace_roots><root>/tmp/scratch/codex-scratch</root></workspace_roots><permission_profile type=\"managed\"><file_system type=\"restricted\"><entry access=\"read\"><special>:root</special></entry><entry access=\"write\"><path>/tmp/scratch/codex-scratch</path></entry><entry access=\"write\"><special>:slash_tmp</special></entry><entry access=\"write\"><special>:tmpdir</special></entry><entry access=\"read\"><path>/tmp/scratch/codex-scratch/.git</path></entry><entry access=\"read\"><path>/tmp/scratch/codex-scratch/.agents</path></entry><entry access=\"read\"><path>/tmp/scratch/codex-scratch/.codex</path></entry><entry access=\"read\"><path>/tmp/scratch/codex-scratch/.aws</path></entry></file_system></permission_profile></filesystem>\n</environment_context>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user","kinds":["environments.environment_context"]}}}}}]}
+h-interrupt:8
+    {"v":1,"agent":"codex","native":"world_state","timestamp":"2026-12-22T16:36:28.316Z"}
+h-interrupt:9
+    {"v":1,"agent":"codex","native":"turn_context","model":"gpt-6-luna","cwd":"/tmp/scratch/codex-scratch","timestamp":"2026-12-22T16:36:28.318Z","events":[{"trajectory":{"agent":{"model":{"name":"gpt-6-luna","reasoning_effort":"low"}},"environments":[{"name":"main","cwd":"/tmp/scratch/codex-scratch","sandbox":{"type":"workspace-write","approval_mode":"never"}}]}}]}
+h-interrupt:10
+    {"v":1,"agent":"codex","native":"event_msg:thread_settings_applied","timestamp":"2026-12-22T16:36:28.318Z"}
+h-interrupt:11
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-22T16:36:28.367Z","events":[{"step":{"source":"user","content":[{"type":"text","text":"Run the shell command: sleep 30 . Then reply: done"}]}}]}
+h-interrupt:12
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:UserMessage","timestamp":"2026-12-22T16:36:28.369Z"}
+h-interrupt:13
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call","timestamp":"2026-12-22T16:36:29.582Z","events":[{"action":{"action_id":"call_c4301b7ce36f4640822d5ec464295114","name":"exec","arguments":{"input":"const r = await tools.exec_command({cmd:\"sleep 30\",yield_time_ms:30000});\ntext(r.output);\n"},"canonical":{"type":"script_exec","script_exec":{"language":"javascript"}}}}]}
+h-interrupt:14
+    {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6-luna","timestamp":"2026-12-22T16:36:29.634Z","session_id":"01a29e9c-6e69-7712-8fa0-48b574c922db","thread_id":"01a29e9c-6e69-7712-8fa0-48b574c922db","events":[{"step":{"source":"agent","metrics":{"input_tokens":12263,"output_tokens":35,"cache_read_tokens":9856,"response_id":"resp_01d2beb3e5975d28016b2aa70ca3cc87d291354eb68ec8fe67"}}}]}
+h-interrupt:15
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-12-22T16:36:37.140Z","events":[{"action":{"action_id":"call_c4301b7ce36f4640822d5ec464295114","output":[{"type":"text","text":"aborted by user after 7.6s"}],"errored":true,"extensions":{"com.robbiebyrd.clued":{"result_kind":"text","interrupted":true}}}}]}
+h-interrupt:16
+    {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-22T16:36:37.146Z"}
+h-interrupt:17
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-22T16:36:37.154Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<turn_aborted>\nThe previous turn was interrupted on purpose. Any running unified exec processes may still be running in the background. If any tools/commands were aborted, they may have partially executed.\n</turn_aborted>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"developer","kinds":["generic.turn_aborted"]}}}}}]}
+h-interrupt:18
+    {"v":1,"agent":"codex","native":"event_msg:turn_aborted","timestamp":"2026-12-22T16:36:38.167Z","events":[{"step":{"source":"agent","stop_reason":"cancelled"}},{"extension":{"turn_duration_ms":10044}}]}
+h-interrupt:19
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:CommandExecution","cwd":"/tmp/scratch/codex-scratch","timestamp":"2026-12-22T16:36:47.716Z","events":[{"action":{"action_id":"exec-990920a5-9b80-4e21-bdb0-e9939c9303ea","name":"exec_command","arguments":{"cmd":"sleep 30","workdir":"/tmp/scratch/codex-scratch"},"output":[],"errored":true,"start_time":"2026-12-22T16:36:29.834Z","end_time":"2026-12-22T16:36:47.716Z","canonical":{"type":"shell_command","shell_command":{"command":"sleep 30","cwd":"/tmp/scratch/codex-scratch","exit_code":-1}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"bash"}}}}]}

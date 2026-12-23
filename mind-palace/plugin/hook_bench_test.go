@@ -24,11 +24,16 @@ import (
 // CLUED_BENCH_HOOKS=1, with CLUED_BENCH_OLD_BIN naming a mind-palace built
 // from before `hook run` and CLUED_BENCH_NEW_BIN naming the one under test
 // (built here when unset). It prints the medians of 20 runs each.
+// CLUED_BENCH_BASE_BIN names an earlier build that already has `hook run`:
+// the same event then goes to both builds in turn, base and new, so that the
+// load of the machine falls on both alike. No MongoDB answers here, so a
+// SessionStart measures the report with its session store down.
 func TestHookRunBenchmark(t *testing.T) {
 	if os.Getenv("CLUED_BENCH_HOOKS") != "1" {
 		t.Skip("set CLUED_BENCH_HOOKS=1 (and CLUED_BENCH_OLD_BIN) to measure")
 	}
 	oldBin := os.Getenv("CLUED_BENCH_OLD_BIN")
+	baseBin := os.Getenv("CLUED_BENCH_BASE_BIN")
 	newBin := os.Getenv("CLUED_BENCH_NEW_BIN")
 	if newBin == "" {
 		newBin = filepath.Join(t.TempDir(), "mind-palace")
@@ -85,14 +90,21 @@ func TestHookRunBenchmark(t *testing.T) {
 		wg.Wait()
 		return time.Since(began)
 	}
-	median := func(n int, f func() time.Duration) time.Duration {
-		var ds []time.Duration
+	// medians runs every f in turn, n times, and gives the median of each.
+	medians := func(n int, fs ...func() time.Duration) []time.Duration {
+		ds := make([][]time.Duration, len(fs))
 		for range n {
-			refreshSnapshot()
-			ds = append(ds, f())
+			for i, f := range fs {
+				refreshSnapshot()
+				ds[i] = append(ds[i], f())
+			}
 		}
-		slices.Sort(ds)
-		return ds[len(ds)/2]
+		out := make([]time.Duration, len(fs))
+		for i := range ds {
+			slices.Sort(ds[i])
+			out[i] = ds[i][n/2]
+		}
+		return out
 	}
 	const runs = 20
 	cases := []struct {
@@ -104,12 +116,24 @@ func TestHookRunBenchmark(t *testing.T) {
 		{"SessionStart", start, [2][]string{{"hook", "status-review"}, {"hook", "prime"}}},
 	}
 	for _, c := range cases {
-		newMed := median(runs, func() time.Duration { return one(newBin, c.stdin, "hook", "run", "--agent", "claude-code") })
+		hookRun := func(bin string) func() time.Duration {
+			return func() time.Duration { return one(bin, c.stdin, "hook", "run", "--agent", "claude-code") }
+		}
+		var newMed time.Duration
+		if baseBin != "" {
+			m := medians(runs, hookRun(baseBin), hookRun(newBin))
+			newMed = m[1]
+			t.Logf("%-16s base (hook run): %v   new (hook run): %v   %.0f%% of base", c.name, m[0], newMed, 100*float64(newMed)/float64(m[0]))
+		} else {
+			newMed = medians(runs, hookRun(newBin))[0]
+		}
 		if oldBin == "" {
-			t.Logf("%-16s new (hook run): %v", c.name, newMed)
+			if baseBin == "" {
+				t.Logf("%-16s new (hook run): %v", c.name, newMed)
+			}
 			continue
 		}
-		oldMed := median(runs, func() time.Duration { return pair(oldBin, c.stdin, c.old[0], c.old[1]) })
+		oldMed := medians(runs, func() time.Duration { return pair(oldBin, c.stdin, c.old[0], c.old[1]) })[0]
 		t.Logf("%-16s old pair: %v   new (hook run): %v   difference: %v", c.name, oldMed, newMed, newMed-oldMed)
 		if strings.Contains(c.name, "Pre") && newMed-oldMed > 10*time.Millisecond {
 			t.Logf("%-16s NOTE: hook run is more than 10 ms slower", c.name)

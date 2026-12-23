@@ -1,0 +1,217 @@
+session_meta of a fork
+    {"v":1,"agent":"codex","native":"session_meta","cwd":"/work/shop","timestamp":"2026-01-15T10:00:00.000Z","session_id":"t-fork","thread_id":"t-fork","agent_version":"0.150.0","entrypoint":"vscode","events":[{"trajectory":{"agent":{"version":"0.150.0"},"environments":[{"name":"main","cwd":"/work/shop","vcs":{"system":"git","repo_uri":"https://git.example/shop.git","branch":"main","commit":"0123456789abcdef0123456789abcdef01234567"}}],"parent_trajectory_id":"t-old","parent_reason":"fork"}}]}
+session_meta of a thread that goes on in a second file, at a seq of its own
+    {"v":1,"agent":"codex","native":"session_meta","cwd":"/work/shop","timestamp":"2026-01-15T10:00:01.000Z","session_id":"t-1","thread_id":"t-1","agent_version":"0.179.0","entrypoint":"cli","events":[{"trajectory":{"agent":{"version":"0.179.0"},"environments":[{"name":"main","cwd":"/work/shop"}]}}]}
+session_meta copied from the parent: none
+    {"v":1,"agent":"codex","native":"session_meta","timestamp":"2026-01-15T10:00:01.500Z"}
+turn_context with granular approvals
+    {"v":1,"agent":"codex","native":"turn_context","model":"gpt-6","cwd":"/work/shop","timestamp":"2026-01-15T10:00:02.000Z","events":[{"trajectory":{"agent":{"model":{"name":"gpt-6"}},"environments":[{"name":"main","cwd":"/work/shop","sandbox":{"type":"danger-full-access","approval_mode":"granular"}}]}}]}
+usage with cache writes and reasoning
+    {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6","timestamp":"2026-01-15T10:00:03.000Z","session_id":"t-1","thread_id":"t-1","events":[{"step":{"source":"agent","metrics":{"input_tokens":1000,"output_tokens":50,"cache_read_tokens":600,"cache_write_tokens":100,"reasoning_tokens":20,"response_id":"resp_1"}}}]}
+compaction by the model, its summary as a message
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-01-15T10:00:04.000Z"}
+compaction by the model, the record
+    {"v":1,"agent":"codex","native":"compacted","timestamp":"2026-01-15T10:00:04.100Z","events":[{"step":{"source":"system","compaction":{"summary":"The coupon code works; tests are open."}}}]}
+a prompt with a picture between its labels
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-01-15T10:00:05.000Z","events":[{"step":{"source":"user","content":[{"type":"image","source":{"media_type":"image/png","digest":"urn:sha256:4c4b6a3be1314ab86138bef4314dde022e600960d8689a2c8f8631802d20dab6"}},{"type":"text","text":"What is wrong here?"}]}}]}
+a prompt with links and a sound
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-01-15T10:00:05.100Z","events":[{"step":{"source":"user","content":[{"type":"image","source":{"media_type":"image/*","uri":"https://img.example/a.png"}},{"type":"audio","source":{"media_type":"audio/wav","digest":"urn:sha256:a40ff3d5900fb7698b8c865041347cb49eccedc8f93945f89629ad104aaecce4"}},{"type":"data","data":{"type":"image"}},{"type":"text","text":"[image could not be read]"}]}}]}
+a user message of both sorts
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-01-15T10:00:05.200Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<environment_context>\n  <cwd>/work/shop</cwd>\n</environment_context>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user","kinds":["environments.environment_context"]}}}}},{"step":{"source":"user","content":[{"type":"text","text":"Run the tests."}]}},{"step":{"source":"system","content":[{"type":"text","text":"The picture was made smaller."}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user","kinds":["images.resize_notice"]}}}}}]}
+a goal the user set
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-01-15T10:00:05.210Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<codex_internal_context source=\"user_goal\">\nUser set the goal: \"Ship the coupon\"\n</codex_internal_context>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user","kinds":["user.goal"]}}}}}]}
+a goal that was too long
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-01-15T10:00:05.220Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<codex_internal_context source=\"user_goal\">\nUser set the goal: [objective omitted; exceeds the evidence limit].\n</codex_internal_context>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user","kinds":["user.goal.omitted"]}}}}}]}
+no kinds: the instructions of the repository
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-01-15T10:00:05.300Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"# AGENTS.md instructions for /work/shop\n\n<INSTRUCTIONS>\nUse tabs.\n</INSTRUCTIONS>"},{"type":"text","text":"<environment_context>\n  <cwd>/work/shop</cwd>\n</environment_context>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user","kinds":["agents_md.instructions","environments.environment_context"]}}}}}]}
+no kinds: added context
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-01-15T10:00:05.400Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<external_editor>a.go is open</external_editor>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user","kinds":["additional_context"]}}}}}]}
+no kinds: a prompt that only mentions a marker
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-01-15T10:00:05.500Z","events":[{"step":{"source":"user","content":[{"type":"text","text":"What does <environment_context> mean?"}]}}]}
+too few kinds: the markers decide
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-01-15T10:00:05.600Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<turn_aborted>\nstopped\n</turn_aborted>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user","kinds":["generic.turn_aborted"]}}}}},{"step":{"source":"user","content":[{"type":"text","text":"Go on."}]}}]}
+a developer message without kinds
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-01-15T10:00:05.700Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"Answer in short sentences."}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"developer","kinds":["unlabelled"]}}}}}]}
+a command the user typed, as the model is told
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-01-15T10:00:06.000Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<user_shell_command>\n<command>\ndate\n</command>\n<result>\nExit code: 0\nDuration: 0.0100 seconds\nOutput:\nThu Jan 15\n</result>\n</user_shell_command>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user","kinds":["shell.user_command"]}}}}}]}
+a command the user typed, the item
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:CommandExecution","cwd":"/work/shop","timestamp":"2026-01-15T10:00:06.100Z","events":[{"action":{"action_id":"01a2aaaa-0000-7000-8000-000000000001","name":"exec_command","arguments":{"cmd":"date","workdir":"/work/shop"},"output":[{"type":"text","text":"Thu Jan 15\n"}],"start_time":"2026-01-15T10:00:06.000Z","end_time":"2026-01-15T10:00:06.010Z","canonical":{"type":"shell_command","shell_command":{"command":"date","cwd":"/work/shop","exit_code":0}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"bash"}}}}]}
+reasoning, the summary
+    {"v":1,"agent":"codex","native":"response_item:reasoning","timestamp":"2026-01-15T10:00:07.000Z","events":[{"step":{"source":"agent","content":[{"type":"reasoning","reasoning":{"text":"Look at the tests","summarized":true}},{"type":"reasoning","reasoning":{"text":"Then fix them","summarized":true}}]}}]}
+reasoning, the raw text
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:Reasoning","timestamp":"2026-01-15T10:00:07.100Z","events":[{"step":{"source":"agent","content":[{"type":"reasoning","reasoning":{"text":"The user wants green tests."}}]}}]}
+reasoning, only encrypted
+    {"v":1,"agent":"codex","native":"response_item:reasoning","timestamp":"2026-01-15T10:00:07.200Z"}
+reasoning in the legacy mode, the copy of the summary
+    {"v":1,"agent":"codex","native":"event_msg:agent_reasoning","timestamp":"2026-01-15T10:00:07.300Z"}
+reasoning in the legacy mode, the raw text
+    {"v":1,"agent":"codex","native":"event_msg:agent_reasoning_raw_content","timestamp":"2026-01-15T10:00:07.400Z","events":[{"step":{"source":"agent","content":[{"type":"reasoning","reasoning":{"text":"The user wants green tests."}}]}}]}
+a message a tool sent
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:AgentMessage","timestamp":"2026-01-15T10:00:08.000Z","events":[{"step":{"source":"agent","content":[{"type":"text","text":"The build is broken."}]}}]}
+its copy for the model
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-01-15T10:00:08.100Z"}
+a message a tool sent, in the legacy mode
+    {"v":1,"agent":"codex","native":"event_msg:agent_message","timestamp":"2026-01-15T10:00:08.200Z","events":[{"step":{"source":"agent","content":[{"type":"text","text":"The build is green again."}]}}]}
+a reply in the legacy mode, the copy
+    {"v":1,"agent":"codex","native":"event_msg:agent_message","timestamp":"2026-01-15T10:00:08.300Z"}
+a message between agents, of an older version
+    {"v":1,"agent":"codex","native":"inter_agent_communication","timestamp":"2026-01-15T10:00:08.400Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"Two findings."}],"extensions":{"com.robbiebyrd.clued":{"injected":{"kinds":["agent_message"]},"author":"/root/review"}}}}]}
+a command the model called itself
+    {"v":1,"agent":"codex","native":"response_item:function_call","cwd":"/work/shop/api","timestamp":"2026-01-15T10:00:10.000Z","events":[{"action":{"action_id":"call_1","name":"exec_command","arguments":{"cmd":"go test ./...","workdir":"/work/shop/api","yield_time_ms":10000},"canonical":{"type":"shell_command","shell_command":{"command":"go test ./...","cwd":"/work/shop/api"}}}}]}
+the item of the model's own command: it adds to the call
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:CommandExecution","cwd":"/work/shop/api","timestamp":"2026-01-15T10:00:12.000Z","events":[{"action":{"action_id":"call_1","errored":true,"start_time":"2026-01-15T10:00:10.000Z","end_time":"2026-01-15T10:00:12.000Z","canonical":{"type":"shell_command","shell_command":{"command":"go test ./...","cwd":"/work/shop/api","exit_code":1}}}}]}
+the output of a command that failed
+    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:12.100Z","events":[{"action":{"action_id":"call_1","output":[{"type":"text","text":"Chunk ID: a1b2c3\nWall time: 2.0012 seconds\nProcess exited with code 1\nOriginal token count: 5\nOutput:\nFAIL shop/api\n"}],"errored":true,"canonical":{"type":"shell_command","shell_command":{"exit_code":1}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"bash","stdout":"FAIL shop/api\n"}}}}]}
+the output of a command that still runs
+    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:12.200Z","events":[{"action":{"action_id":"call_2","output":[{"type":"text","text":"Chunk ID: a1b2c4\nWall time: 10.0000 seconds\nProcess running with session ID 4711\nOutput:\nlistening\n"}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"bash","stdout":"listening\n","status":"running"}}}}]}
+input for it
+    {"v":1,"agent":"codex","native":"response_item:function_call","timestamp":"2026-01-15T10:00:12.300Z","events":[{"action":{"action_id":"call_3","name":"write_stdin","arguments":{"chars":"q\n","session_id":4711},"canonical":{"type":"shell_send_input","shell_send_input":{"task_id":"4711","input":"q\n"}}}}]}
+a shell call of an older version
+    {"v":1,"agent":"codex","native":"response_item:function_call","cwd":"/work/shop","timestamp":"2026-01-15T10:00:13.000Z","events":[{"action":{"action_id":"call_4","name":"shell","arguments":{"command":["bash","-lc","npm test"],"workdir":"/work/shop"},"canonical":{"type":"shell_command","shell_command":{"command":"npm test","cwd":"/work/shop"}}}}]}
+its output, which is JSON
+    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:14.000Z","events":[{"action":{"action_id":"call_4","output":[{"type":"text","text":"{\"output\":\"1 failing\\n\",\"metadata\":{\"exit_code\":1,\"duration_seconds\":1.2}}"}],"errored":true,"canonical":{"type":"shell_command","shell_command":{"exit_code":1}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"bash","stdout":"1 failing\n"}}}}]}
+the command tool of 0.80 to 0.130
+    {"v":1,"agent":"codex","native":"response_item:function_call","cwd":"/work/shop","timestamp":"2026-01-15T10:00:14.010Z","events":[{"action":{"action_id":"call_28","name":"shell_command","arguments":{"command":"npm test","workdir":"/work/shop"},"canonical":{"type":"shell_command","shell_command":{"command":"npm test","cwd":"/work/shop"}}}}]}
+its output, which has a head
+    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:14.020Z","events":[{"action":{"action_id":"call_28","output":[{"type":"text","text":"Exit code: 0\nWall time: 1.2 seconds\nTotal output lines: 900\nOutput:\n3 passing\n"}],"canonical":{"type":"shell_command","shell_command":{"exit_code":0}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"bash","stdout":"3 passing\n"}}}}]}
+the output of a patch of an older version
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-01-15T10:00:14.030Z","events":[{"action":{"action_id":"call_29","output":[{"type":"text","text":"{\"output\":\"Failed to find expected lines\",\"metadata\":{\"exit_code\":1,\"duration_seconds\":0.0}}"}],"errored":true,"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+a command stopped by the user
+    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:14.100Z","events":[{"action":{"action_id":"call_5","output":[{"type":"text","text":"Wall time: 3.4 seconds\naborted by user"}],"errored":true,"extensions":{"com.robbiebyrd.clued":{"result_kind":"text","interrupted":true}}}}]}
+a call Codex could not run
+    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:14.200Z","events":[{"action":{"action_id":"call_6","output":[{"type":"text","text":"unsupported call: fetch_all"}],"errored":true,"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+a command the user declined, the item
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:CommandExecution","cwd":"/work/shop","timestamp":"2026-01-15T10:00:15.000Z","events":[{"action":{"action_id":"call_7","errored":true,"error":{"code":"declined"},"canonical":{"type":"shell_command","shell_command":{"command":"rm -r build","cwd":"/work/shop"}}}}]}
+a command the user declined, the output
+    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:15.100Z","events":[{"action":{"action_id":"call_7","output":[{"type":"text","text":"exec_command failed: CreateProcess { message: \"Rejected(\\\"rejected by user\\\")\" }"}],"errored":true,"error":{"code":"declined"},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+a command the policy forbids, which has no item
+    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:15.200Z","events":[{"action":{"action_id":"call_8","output":[{"type":"text","text":"exec_command failed: CreateProcess { message: \"Rejected(\\\"`git push` rejected: blocked by policy\\\")\" }"}],"errored":true,"error":{"code":"declined"},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+a command that did not start
+    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:15.210Z","events":[{"action":{"action_id":"call_31","output":[{"type":"text","text":"exec_command failed: CreateProcess { message: \"Rejected(\\\"No such file or directory (os error 2)\\\")\" }"}],"errored":true,"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+a command a hook blocked
+    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:15.220Z","events":[{"action":{"action_id":"call_32","output":[{"type":"text","text":"Command blocked by PreToolUse hook: use the test script"}],"errored":true,"error":{"code":"declined"},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+a nested command that was declined
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:CommandExecution","cwd":"/work/my shop","timestamp":"2026-01-15T10:00:15.300Z","events":[{"action":{"action_id":"exec-00000000-0000-4000-8000-000000000002","name":"exec_command","arguments":{"cmd":"git push origin 'my branch'","workdir":"/work/my shop"},"output":[],"errored":true,"error":{"code":"declined"},"canonical":{"type":"shell_command","shell_command":{"command":"git push origin 'my branch'","cwd":"/work/my shop"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"bash"}}}}]}
+a command on Windows
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:CommandExecution","cwd":"C:/work/shop","timestamp":"2026-01-15T10:00:15.400Z","events":[{"action":{"action_id":"exec-00000000-0000-4000-8000-000000000003","name":"exec_command","arguments":{"cmd":"Get-ChildItem","workdir":"C:/work/shop"},"output":[],"canonical":{"type":"shell_command","shell_command":{"command":"Get-ChildItem","cwd":"C:/work/shop","exit_code":0}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"bash"}}}}]}
+a patch the model called itself
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call","timestamp":"2026-01-15T10:00:16.000Z","events":[{"action":{"action_id":"call_9","name":"apply_patch","arguments":{"input":"*** Begin Patch\n*** Update File: b.go\n@@\n-old\n+new\n*** Add File: a.go\n+package a\n*** Delete File: c.go\n*** Update File: d.go\n*** Move to: e.go\n@@\n-x\n+y\n*** End Patch\n"},"canonical":{"type":"multi","multi":{"actions":[{"type":"file_write","file_write":{"path":"b.go","operation":"edit"}},{"type":"file_write","file_write":{"path":"a.go","operation":"create"}},{"type":"file_delete","file_delete":{"path":"c.go"}},{"type":"file_move","file_move":{"source":"d.go","destination":"e.go"}},{"type":"file_write","file_write":{"path":"e.go","operation":"edit"}}]}}}}]}
+a patch of one file
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call","timestamp":"2026-01-15T10:00:16.100Z","events":[{"action":{"action_id":"call_10","name":"apply_patch","arguments":{"input":"*** Begin Patch\n*** Add File: a.go\n+package a\n*** End Patch\n"},"canonical":{"type":"file_write","file_write":{"path":"a.go","operation":"create"}}}}]}
+a patch that cannot be read
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call","timestamp":"2026-01-15T10:00:16.200Z","events":[{"action":{"action_id":"call_11","name":"apply_patch","arguments":{"input":"add a file please"},"canonical":{"type":"file_write","file_write":{}}}}]}
+a patch for one of several environments
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call","timestamp":"2026-01-15T10:00:16.210Z","events":[{"action":{"action_id":"call_26","name":"apply_patch","arguments":{"input":"*** Begin Patch\n*** Environment ID: remote\n*** Add File: a.go\n+package a\n*** End Patch\n"},"canonical":{"type":"file_write","file_write":{"path":"a.go","operation":"create"}}}}]}
+a patch in which one file has no name
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call","timestamp":"2026-01-15T10:00:16.220Z","events":[{"action":{"action_id":"call_27","name":"apply_patch","arguments":{"input":"*** Begin Patch\n*** Update File: a.go\n@@\n-x\n+y\n*** Update File: b.go\n \n*** Move to: \n*** End Patch\n"},"canonical":{"type":"file_write","file_write":{"path":"a.go","operation":"edit"}}}}]}
+the output of a patch: its head is no command's
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-01-15T10:00:16.300Z","events":[{"action":{"action_id":"call_10","output":[{"type":"text","text":"Exit code: 0\nWall time: 0.1 seconds\nOutput:\nSuccess. Updated the following files:\nA a.go\n"}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+the output of a patch that did not fit
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-01-15T10:00:16.400Z","events":[{"action":{"action_id":"call_11","output":[{"type":"text","text":"apply_patch verification failed: invalid patch: The first line of the patch must be '*** Begin Patch'"}],"errored":true,"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+a script that failed
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-01-15T10:00:16.500Z","events":[{"action":{"action_id":"call_12","output":[{"type":"text","text":"Script failed\nWall time 0.1 seconds\nOutput:\n"},{"type":"text","text":"Script error:\nTypeError: r is undefined"}],"errored":true,"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+a script that was stopped, with a picture
+    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:16.600Z","events":[{"action":{"action_id":"call_13","output":[{"type":"text","text":"Script terminated\nWall time 5.0 seconds\nOutput:\n"},{"type":"image","source":{"media_type":"image/png","digest":"urn:sha256:4c4b6a3be1314ab86138bef4314dde022e600960d8689a2c8f8631802d20dab6"}},{"type":"data","data":{"type":"encrypted_content"}}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text","interrupted":true}}}}]}
+a script that still runs
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-01-15T10:00:16.700Z","events":[{"action":{"action_id":"call_30","output":[{"type":"text","text":"Script running with cell ID 3\nWall time 10.0 seconds\nOutput:\n"}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text","status":"running"}}}}]}
+an output without a call
+    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:17.000Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"Agent name: /root"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"kinds":["agent.thread_hint"]}}}}}]}
+an MCP call the model made itself
+    {"v":1,"agent":"codex","native":"response_item:function_call","timestamp":"2026-01-15T10:00:18.000Z","events":[{"action":{"action_id":"call_14","name":"mcp__tracker__find_issue","arguments":{"id":7},"canonical":{"type":"mcp_tool","mcp":{"server_name":"tracker","tool_name":"find_issue"}}}}]}
+an MCP call of an older version
+    {"v":1,"agent":"codex","native":"response_item:function_call","timestamp":"2026-01-15T10:00:18.100Z","events":[{"action":{"action_id":"call_15","name":"mcp__tracker__find_issue","arguments":{},"canonical":{"type":"mcp_tool","mcp":{"server_name":"tracker","tool_name":"find_issue"}}}}]}
+a nested MCP call that worked
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:McpToolCall","timestamp":"2026-01-15T10:00:18.200Z","events":[{"action":{"action_id":"exec-00000000-0000-4000-8000-000000000004","name":"mcp__tracker__find_issue","arguments":{"id":7},"output":[{"type":"text","text":"Issue 7 is open"},{"type":"image","source":{"media_type":"image/png","digest":"urn:sha256:4c4b6a3be1314ab86138bef4314dde022e600960d8689a2c8f8631802d20dab6"}},{"type":"data","data":{"type":"resource","uri":"file:///work/a.bin"}},{"type":"data","data":{"type":"resource_link","uri":"https://tracker.example/7"}}],"start_time":"2026-01-15T10:00:18.000Z","end_time":"2026-01-15T10:00:18.200Z","canonical":{"type":"mcp_tool","mcp":{"server_name":"tracker","tool_name":"find_issue"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+a nested MCP call that failed at the server
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:McpToolCall","timestamp":"2026-01-15T10:00:18.300Z","events":[{"action":{"action_id":"exec-00000000-0000-4000-8000-000000000005","name":"mcp__tracker__find_issue","output":[{"type":"text","text":"no such issue"}],"errored":true,"canonical":{"type":"mcp_tool","mcp":{"server_name":"tracker","tool_name":"find_issue"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+an MCP call of the model's that the user rejected
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:McpToolCall","timestamp":"2026-01-15T10:00:18.400Z","events":[{"action":{"action_id":"call_14","errored":true,"error":{"code":"declined"},"canonical":{"type":"mcp_tool","mcp":{"server_name":"tracker","tool_name":"find_issue"}}}}]}
+its output
+    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:18.410Z","events":[{"action":{"action_id":"call_14","output":[{"type":"text","text":"Wall time: 0.0000 seconds\nOutput:"},{"type":"text","text":"user rejected MCP tool call"}],"errored":true,"error":{"code":"declined"},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+legacy mode, an MCP call that worked
+    {"v":1,"agent":"codex","native":"event_msg:mcp_tool_call_end","timestamp":"2026-01-15T10:00:18.500Z","events":[{"action":{"action_id":"exec-00000000-0000-4000-8000-000000000006","name":"mcp__tracker__find_issue","arguments":{"id":8},"output":[{"type":"text","text":"Issue 8 is closed"}],"canonical":{"type":"mcp_tool","mcp":{"server_name":"tracker","tool_name":"find_issue"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+legacy mode, an MCP call that was refused
+    {"v":1,"agent":"codex","native":"event_msg:mcp_tool_call_end","timestamp":"2026-01-15T10:00:18.600Z","events":[{"action":{"action_id":"exec-00000000-0000-4000-8000-000000000007","name":"mcp__tracker__drop_issue","output":[{"type":"text","text":"MCP tool call blocked by app configuration"}],"errored":true,"error":{"code":"declined"},"canonical":{"type":"mcp_tool","mcp":{"server_name":"tracker","tool_name":"drop_issue"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+the item of the model's own patch
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:FileChange","timestamp":"2026-01-15T10:00:19.000Z","events":[{"action":{"action_id":"call_10","canonical":{"type":"file_write","file_write":{"path":"/work/shop/a.go","operation":"create","diff":"@@ -0,0 +1,1 @@\n+package a\n\\ No newline at end of file\n","lines_added":1}}}}]}
+legacy mode, a patch that moved and changed a file
+    {"v":1,"agent":"codex","native":"event_msg:patch_apply_end","timestamp":"2026-01-15T10:00:19.100Z","events":[{"action":{"action_id":"exec-00000000-0000-4000-8000-000000000008","name":"apply_patch","output":[{"type":"text","text":"Success. Updated the following files:\nM e.go\n"}],"canonical":{"type":"multi","multi":{"actions":[{"type":"file_move","file_move":{"source":"/work/shop/d.go","destination":"/work/shop/e.go"}},{"type":"file_write","file_write":{"path":"/work/shop/e.go","operation":"edit","diff":"@@ -1 +1,2 @@\n-x\n+y\n+z\n","lines_added":2,"lines_deleted":1}}]}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"edit"}}}}]}
+legacy mode, a patch that was declined
+    {"v":1,"agent":"codex","native":"event_msg:patch_apply_end","timestamp":"2026-01-15T10:00:19.200Z","events":[{"action":{"action_id":"call_11","errored":true,"error":{"code":"declined"},"canonical":{"type":"file_delete","file_delete":{"path":"/work/shop/c.go"}}}}]}
+a nested patch that failed
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:FileChange","timestamp":"2026-01-15T10:00:19.300Z","events":[{"action":{"action_id":"exec-00000000-0000-4000-8000-000000000009","name":"apply_patch","output":[{"type":"text","text":"no space left"}],"errored":true,"canonical":{"type":"file_write","file_write":{"path":"/work/shop/n.go","operation":"create"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+a local shell call
+    {"v":1,"agent":"codex","native":"response_item:local_shell_call","cwd":"/work/shop","timestamp":"2026-01-15T10:00:20.000Z","events":[{"action":{"action_id":"call_16","name":"local_shell","arguments":{"command":["ls","-l","my file"],"env":null,"timeout_ms":1000,"type":"exec","user":null,"working_directory":"/work/shop"},"canonical":{"type":"shell_command","shell_command":{"command":"ls -l 'my file'","cwd":"/work/shop"}}}}]}
+a web search
+    {"v":1,"agent":"codex","native":"response_item:web_search_call","timestamp":"2026-01-15T10:00:20.100Z","events":[{"action":{"action_id":"ws_1","name":"web_search","arguments":{"queries":["go fuzzing","go test flags"],"query":"","type":"search"},"output":[],"canonical":{"type":"search","search":{"query":"go fuzzing\ngo test flags","source":"web"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+the copy of a web search
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:WebSearch","timestamp":"2026-01-15T10:00:20.150Z"}
+a web page that was opened
+    {"v":1,"agent":"codex","native":"response_item:web_search_call","timestamp":"2026-01-15T10:00:20.200Z","events":[{"action":{"action_id":"seq:74#0","name":"web_search","arguments":{"type":"open_page","url":"https://go.example/fuzz"},"output":[],"canonical":{"type":"web_fetch","web_fetch":{"url":"https://go.example/fuzz"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+a web page that was searched
+    {"v":1,"agent":"codex","native":"response_item:web_search_call","timestamp":"2026-01-15T10:00:20.300Z","events":[{"action":{"action_id":"ws_3","name":"web_search","arguments":{"pattern":"seed","type":"find_in_page","url":"https://go.example/fuzz"},"output":[],"canonical":{"type":"web_fetch","web_fetch":{"url":"https://go.example/fuzz"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+a picture the model made
+    {"v":1,"agent":"codex","native":"response_item:image_generation_call","timestamp":"2026-01-15T10:00:20.400Z","events":[{"action":{"action_id":"ig_1","name":"image_generation","output":[{"type":"image","source":{"media_type":"image/png","digest":"urn:sha256:4c4b6a3be1314ab86138bef4314dde022e600960d8689a2c8f8631802d20dab6"}}],"canonical":{"type":"generate_media","generate_media":{"modality":"image","prompt":"a red bicycle"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+a search for tools
+    {"v":1,"agent":"codex","native":"response_item:tool_search_call","timestamp":"2026-01-15T10:00:20.500Z","events":[{"action":{"action_id":"call_17","name":"tool_search","arguments":{"limit":2,"query":"calendar"},"canonical":{"type":"resource_discovery","resource_discovery":{"query":"calendar","types":["tool"]}}}}]}
+the tools it found
+    {"v":1,"agent":"codex","native":"response_item:tool_search_output","timestamp":"2026-01-15T10:00:20.600Z","events":[{"action":{"action_id":"call_17","output":[{"type":"data","data":{"names":["list_events"],"type":"tools"}}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+a question to the user
+    {"v":1,"agent":"codex","native":"response_item:function_call","timestamp":"2026-01-15T10:00:21.000Z","events":[{"action":{"action_id":"call_18","name":"request_user_input","arguments":{"isBlocking":true,"questions":[{"header":"Store","id":"db","options":[{"description":"kept","label":"MongoDB"},{"description":"lost","label":"Memory"}],"question":"Which store?"}]},"canonical":{"type":"elicitation","elicitation":{"question":"Which store?","choices":["MongoDB","Memory"]}}}}]}
+a subagent is closed
+    {"v":1,"agent":"codex","native":"response_item:function_call","timestamp":"2026-01-15T10:00:21.100Z","events":[{"action":{"action_id":"call_19","name":"close_agent","arguments":{"target":"t-child"},"canonical":{"type":"task_stop","task_stop":{"task_id":"t-child"}}}}]}
+the item of the close
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:CollabAgentToolCall","timestamp":"2026-01-15T10:00:21.200Z","events":[{"action":{"action_id":"call_19","errored":true,"canonical":{"type":"task_stop","task_stop":{"task_id":"t-child"}}}}]}
+the item of a spawn of the older agent tools
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:CollabAgentToolCall","timestamp":"2026-01-15T10:00:21.300Z","events":[{"action":{"action_id":"call_20","canonical":{"type":"subagent","subagent":{"trajectory_id":"t-child"}}}}]}
+the item of an agent tool without a kind: none
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:CollabAgentToolCall","timestamp":"2026-01-15T10:00:21.400Z"}
+a subagent a script started
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:SubAgentActivity","timestamp":"2026-01-15T10:00:21.500Z","events":[{"action":{"action_id":"exec-00000000-0000-4000-8000-00000000000a","name":"spawn_agent","output":[],"canonical":{"type":"subagent","subagent":{"trajectory_id":"t-child"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"task"}}}}]}
+legacy mode, a subagent started
+    {"v":1,"agent":"codex","native":"event_msg:sub_agent_activity","timestamp":"2026-01-15T10:00:21.600Z","events":[{"action":{"action_id":"call_22","canonical":{"type":"subagent","subagent":{"trajectory_id":"t-child"}}}}]}
+another tool of the model's: no kind
+    {"v":1,"agent":"codex","native":"response_item:function_call","timestamp":"2026-01-15T10:00:22.000Z","events":[{"action":{"action_id":"call_23","name":"update_plan","arguments":{"plan":[{"status":"pending","step":"Write it"}]}}}]}
+arguments that are no object
+    {"v":1,"agent":"codex","native":"response_item:function_call","timestamp":"2026-01-15T10:00:22.100Z","events":[{"action":{"action_id":"call_24","name":"exec_command","arguments":{"input":"{\"cmd\":"},"canonical":{"type":"shell_command","shell_command":{}}}}]}
+a nested tool of the client
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:DynamicToolCall","timestamp":"2026-01-15T10:00:22.200Z","events":[{"action":{"action_id":"exec-00000000-0000-4000-8000-00000000000b","name":"open_tab","arguments":{"path":"a.go"},"output":[{"type":"text","text":"tab 1"},{"type":"image","source":{"media_type":"image/*","uri":"https://img.example/tab.png"}},{"type":"text","text":"no editor"}],"errored":true,"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+the model's own call of a tool of the client: none
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:DynamicToolCall","timestamp":"2026-01-15T10:00:22.300Z"}
+a picture a script looked at
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:ImageView","timestamp":"2026-01-15T10:00:22.400Z","events":[{"action":{"action_id":"exec-00000000-0000-4000-8000-00000000000c","name":"view_image","arguments":{"path":"/work/shot.png"},"output":[],"canonical":{"type":"file_read","file_read":{"path":"/work/shot.png"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"read"}}}}]}
+a web search a script made
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:Extension","timestamp":"2026-01-15T10:00:22.500Z","events":[{"action":{"action_id":"exec-00000000-0000-4000-8000-00000000000d","name":"web_search","arguments":{"queries":null,"query":"atif schema","type":"search"},"output":[],"start_time":"2026-01-15T10:00:22.000Z","end_time":"2026-01-15T10:00:22.500Z","canonical":{"type":"search","search":{"query":"atif schema","source":"web"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+a picture a script made
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:Extension","timestamp":"2026-01-15T10:00:22.600Z","events":[{"action":{"action_id":"exec-00000000-0000-4000-8000-00000000000e","name":"image_generation","output":[{"type":"image","source":{"media_type":"image/png","digest":"urn:sha256:4c4b6a3be1314ab86138bef4314dde022e600960d8689a2c8f8631802d20dab6"}}],"start_time":"2026-01-15T10:00:22.000Z","end_time":"2026-01-15T10:00:22.500Z","canonical":{"type":"generate_media","generate_media":{"modality":"image","prompt":"a blue door"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+a picture a script made, kept as a file
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:Extension","timestamp":"2026-01-15T10:00:22.610Z","events":[{"action":{"action_id":"exec-00000000-0000-4000-8000-00000000000f","name":"image_generation","output":[{"type":"data","data":{"type":"image"}}],"start_time":"2026-01-15T10:00:22.000Z","end_time":"2026-01-15T10:00:22.500Z","canonical":{"type":"generate_media","generate_media":{"modality":"image","prompt":"a green door"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+a picture a script could not make
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:Extension","timestamp":"2026-01-15T10:00:22.620Z","events":[{"action":{"action_id":"exec-00000000-0000-4000-8000-000000000010","name":"image_generation","output":[],"errored":true,"error":{"code":"usageLimitExceeded"},"start_time":"2026-01-15T10:00:22.000Z","end_time":"2026-01-15T10:00:22.500Z","canonical":{"type":"generate_media","generate_media":{"modality":"image","prompt":"a red door"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+a pause of a script
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:Extension","timestamp":"2026-01-15T10:00:22.630Z","events":[{"action":{"action_id":"exec-00000000-0000-4000-8000-000000000011","name":"sleep","arguments":{"duration_ms":500},"output":[],"start_time":"2026-01-15T10:00:22.000Z","end_time":"2026-01-15T10:00:22.500Z","extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+the model's own web search with the extension: none
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:Extension","timestamp":"2026-01-15T10:00:22.640Z"}
+legacy mode, a page a script opened
+    {"v":1,"agent":"codex","native":"event_msg:web_search_end","timestamp":"2026-01-15T10:00:22.650Z","events":[{"action":{"action_id":"exec-00000000-0000-4000-8000-000000000012","name":"web_search","arguments":{"type":"open_page","url":"https://atif.example"},"output":[],"canonical":{"type":"web_fetch","web_fetch":{"url":"https://atif.example"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+legacy mode, a picture a script made
+    {"v":1,"agent":"codex","native":"event_msg:image_generation_end","timestamp":"2026-01-15T10:00:22.660Z","events":[{"action":{"action_id":"exec-00000000-0000-4000-8000-000000000013","name":"image_generation","output":[{"type":"image","source":{"media_type":"image/png","digest":"urn:sha256:4c4b6a3be1314ab86138bef4314dde022e600960d8689a2c8f8631802d20dab6"}}],"canonical":{"type":"generate_media","generate_media":{"modality":"image","prompt":"a white door"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+legacy mode, the copy of a web search: none
+    {"v":1,"agent":"codex","native":"event_msg:web_search_end","timestamp":"2026-01-15T10:00:22.670Z"}
+a turn that ended in an error of the API
+    {"v":1,"agent":"codex","native":"event_msg:task_complete","timestamp":"2026-01-15T10:00:23.000Z","events":[{"step":{"source":"system","error":{"code":"502","message":"stream disconnected before completion"}}},{"step":{"source":"agent","stop_reason":"errored"}},{"extension":{"turn_duration_ms":0}}]}
+a turn that ended at the usage limit
+    {"v":1,"agent":"codex","native":"event_msg:task_complete","timestamp":"2026-01-15T10:00:23.100Z","events":[{"step":{"source":"system","error":{"code":"usage_limit_exceeded","message":"You've hit your usage limit."}}},{"step":{"source":"agent","stop_reason":"errored"}}]}
+a turn that another one replaced
+    {"v":1,"agent":"codex","native":"event_msg:turn_aborted","timestamp":"2026-01-15T10:00:23.200Z","events":[{"step":{"source":"agent","stop_reason":"cancelled"}},{"extension":{"turn_duration_ms":120}}]}
+turns that were taken back
+    {"v":1,"agent":"codex","native":"event_msg:thread_rolled_back","timestamp":"2026-01-15T10:00:23.300Z","events":[{"extension":{"rolled_back_turns":2}}]}
+a line copied from the parent of a subagent: none
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-01-15T10:00:24.000Z"}
+a plan, the copy: none
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:Plan","timestamp":"2026-01-15T10:00:24.100Z"}
+a record of the harness: none
+    {"v":1,"agent":"codex","native":"retained_context","timestamp":"2026-01-15T10:00:24.200Z"}
+a record of a new type
+    {"v":1,"agent":"codex","native":"brand_new","timestamp":"2026-01-15T10:00:25.000Z"}
+    note: the type of the line is unknown

@@ -768,3 +768,57 @@ func TestPluginManifestPinsARelease(t *testing.T) {
 		}
 	}
 }
+
+// The shim runs before every hook, and one jq costs more than the rest of it:
+// an installed release with no dev checkout configured starts none, and asks
+// for the machine once.
+func TestShimStartsNoJqForAnInstalledRelease(t *testing.T) {
+	requireJq(t)
+	e, _, one, _ := twoCheckouts(t)
+	e.installRelease(t, "1.0.1")
+	log := filepath.Join(t.TempDir(), "ran")
+	for _, name := range []string{"jq", "uname"} {
+		real, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeExecutable(t, e.pathDir, name, "#!/bin/sh\necho "+name+" >>'"+log+"'\nexec '"+real+"' \"$@\"\n")
+	}
+	ran := func() string {
+		b, _ := os.ReadFile(log)
+		_ = os.Remove(log)
+		return strings.Join(strings.Fields(string(b)), " ")
+	}
+	e.writeConfig(t, `{"port": 8085, "serverUrl": ""}`)
+	e.runCheckout(t, one, "1.0.1")
+	if got := ran(); got != "uname" {
+		t.Errorf("no devRepoPath: ran %q, want one uname", got)
+	}
+	e.writeConfig(t, `{"devRepoPath": ""}`)
+	e.runCheckout(t, one, "1.0.1")
+	if got := ran(); got != "jq uname" {
+		t.Errorf("a devRepoPath key: ran %q, want jq to read it", got)
+	}
+}
+
+// The shim reads the version without jq only where that gives jq's answer.
+func TestShimReadsTheVersionOfAnyManifest(t *testing.T) {
+	requireJq(t)
+	for name, manifest := range map[string]string{
+		"one line":          `{"name":"clued","version":"1.0.1"}`,
+		"indented":          "{\n  \"name\": \"clued\",\n  \"version\" : \"1.0.1\",\n  \"author\": {\"name\": \"x\"}\n}\n",
+		"after an object":   `{"engine":{"version":"9.9.9"},"version":"1.0.1"}`,
+		"after an array":    `{"needs":[{"version":"9.9.9"}],"version":"1.0.1"}`,
+		"escaped character": `{"version":"1.0\u002e1"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, _, one, _ := twoCheckouts(t)
+			e.installRelease(t, "1.0.1")
+			path := filepath.Join(filepath.Dir(filepath.Dir(one)), ".claude-plugin", "plugin.json")
+			if err := os.WriteFile(path, []byte(manifest), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			e.runCheckout(t, one, "1.0.1")
+		})
+	}
+}

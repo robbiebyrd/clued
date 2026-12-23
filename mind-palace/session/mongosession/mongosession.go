@@ -43,6 +43,7 @@ type Store struct {
 	url       string
 	dbName    string
 	retention int
+	failFast  bool
 	// restamp is WithRestamp's.
 	restamp bool
 	client  *mongo.Client
@@ -67,7 +68,7 @@ func WithRestamp() Option { return func(s *Store) { s.restamp = true } }
 // cfg.RetentionDays days when it is positive; the connection is made by
 // Connect.
 func New(cfg session.Config, opts ...Option) *Store {
-	s := &Store{url: cfg.MongoURL, dbName: cfg.DBName, retention: cfg.RetentionDays}
+	s := &Store{url: cfg.MongoURL, dbName: cfg.DBName, retention: cfg.RetentionDays, failFast: cfg.MongoFailFast}
 	for _, opt := range opts {
 		opt(s)
 	}
@@ -204,12 +205,22 @@ var sessionFullPipeline = bson.A{
 // re-applies the indexes and the view pipeline.
 func (s *Store) Connect(ctx context.Context) error {
 	if s.client == nil {
-		client, err := mongo.Connect(options.Client().ApplyURI(s.url))
+		opts := options.Client().ApplyURI(s.url)
+		pingCtx, giveUp := context.WithCancelCause(ctx)
+		defer giveUp(nil)
+		if s.failFast {
+			opts.SetDialer(&refusalDialer{hosts: len(opts.Hosts), giveUp: giveUp, refused: map[string]bool{}})
+		}
+		client, err := mongo.Connect(opts)
 		if err != nil {
 			return err
 		}
-		if err := client.Ping(ctx, nil); err != nil {
-			_ = client.Disconnect(ctx)
+		if err := client.Ping(pingCtx, nil); err != nil {
+			_ = client.Disconnect(pingCtx)
+			var refused *refusedError
+			if errors.As(context.Cause(pingCtx), &refused) {
+				return refused
+			}
 			return err
 		}
 		s.client, s.db = client, client.Database(s.dbName)
