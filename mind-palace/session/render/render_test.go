@@ -93,6 +93,19 @@ func TestModelGroupsTurnsAndLeavesOutBookkeeping(t *testing.T) {
 	}
 }
 
+// TestResultsOfMetaLinesAreNotShown: neither a text nor a result on a line
+// the harness wrote for itself is part of the page.
+func TestResultsOfMetaLinesAreNotShown(t *testing.T) {
+	meta := func(blocks ...any) session.Doc {
+		return line(0, map[string]any{"type": "user", "isMeta": true, "message": map[string]any{"role": "user", "content": blocks}})
+	}
+	result := map[string]any{"type": "tool_result", "tool_use_id": "t1", "content": "A result nobody is shown."}
+	text := map[string]any{"type": "text", "text": "Not shown either."}
+	if turns := render.Build(render.Input{Session: session.Doc{}, Lines: []session.Doc{meta(result), meta(text, result)}}).Turns; len(turns) != 0 {
+		t.Errorf("turns = %+v, want none", turns)
+	}
+}
+
 func TestRedactedLinesAreNoted(t *testing.T) {
 	in := fixture()
 	in.Lines[7]["redacted"] = []any{"api-key"}
