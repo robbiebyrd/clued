@@ -122,7 +122,7 @@ func openAIPrice(input, output, cacheRead float64) ModelPrice {
 }
 
 // DefaultModelPrices are the list prices on Anthropic's pricing page
-// (platform.claude.com/docs/en/about-claude/pricing, read 2026-10-14) and
+// (platform.claude.com/docs/en/about-claude/pricing, read 2026-12-23) and
 // OpenAI's (developers.openai.com/api/docs/pricing, read 2026-12-23) by
 // model id. An entry matches that id and its dated or platform forms
 // (claude-opus-4-1-20250805, claude-haiku-4-5@20251001, Bedrock and
@@ -136,10 +136,13 @@ func openAIPrice(input, output, cacheRead float64) ModelPrice {
 // record how long a write is kept, so all are priced as its default, 30
 // minutes.
 var DefaultModelPrices = map[string]ModelPrice{
+	"claude-fable-5-2":  {Input: 8, Output: 40, CacheRead: usd(0.20)},
+	"claude-mythos-5-2": {Input: 8, Output: 40, CacheRead: usd(0.20)},
 	"claude-fable-5-1":  {Input: 10, Output: 50, CacheRead: usd(0.25)},
 	"claude-mythos-5-1": {Input: 10, Output: 50, CacheRead: usd(0.25)},
 	"claude-fable-5":    {Input: 10, Output: 50},
 	"claude-mythos-5":   {Input: 10, Output: 50},
+	"claude-opus-5-6":   {Input: 4, Output: 20, CacheRead: usd(0.20)},
 	"claude-opus-5-5":   {Input: 4, Output: 20, CacheRead: usd(0.20)},
 	"claude-opus-5":     {Input: 5, Output: 25},
 	"claude-opus-4-8":   {Input: 5, Output: 25},
@@ -148,6 +151,7 @@ var DefaultModelPrices = map[string]ModelPrice{
 	"claude-opus-4-5":   {Input: 5, Output: 25},
 	"claude-opus-4-1":   {Input: 15, Output: 75},
 	"claude-opus-4":     {Input: 15, Output: 75},
+	"claude-sonnet-5-6": {Input: 2, Output: 10, CacheRead: usd(0.10)},
 	"claude-sonnet-5-5": {Input: 2, Output: 10, CacheRead: usd(0.10)},
 	"claude-sonnet-5":   {Input: 2, Output: 10},
 	"claude-sonnet-4-6": {Input: 3, Output: 15},
@@ -155,7 +159,8 @@ var DefaultModelPrices = map[string]ModelPrice{
 	"claude-sonnet-4":   {Input: 3, Output: 15},
 	"claude-haiku-5-5":  {Input: 0.10, Output: 0.50, LongPrompt: &ModelPrice{Input: 0.50, Output: 2.50}},
 	"claude-haiku-4-5":  {Input: 1, Output: 5},
-	"claude-3-5-haiku":  {Input: 0.80, Output: 4},
+	// No longer on the page; the price it had there on 2026-10-14.
+	"claude-3-5-haiku": {Input: 0.80, Output: 4},
 
 	"gpt-6.3-astra": openAIPrice(8, 40, 0.40),
 	"gpt-6.2-astra": openAIPrice(8, 40, 0.40),

@@ -14,9 +14,13 @@ func TestPriceForMatchesModelIDsAndTheirSnapshots(t *testing.T) {
 		output    float64
 		ok        bool
 	}{
+		{"claude-fable-5-2", nil, 8, 40, true},
+		{"claude-mythos-5-2", nil, 8, 40, true},
 		{"claude-fable-5-1", nil, 10, 50, true},
+		{"claude-opus-5-6", nil, 4, 20, true},
 		{"claude-opus-5-5", nil, 4, 20, true},
 		{"claude-opus-5", nil, 5, 25, true},
+		{"claude-sonnet-5-6", nil, 2, 10, true},
 		{"claude-sonnet-5-5", nil, 2, 10, true},
 		{"claude-sonnet-4-6", nil, 3, 15, true},
 		{"claude-haiku-5-5", nil, 0.10, 0.50, true},
@@ -39,9 +43,9 @@ func TestPriceForMatchesModelIDsAndTheirSnapshots(t *testing.T) {
 		{"claude-sonnet-4-5@20250929", nil, 3, 15, true},
 		{"publishers/anthropic/models/claude-sonnet-4@20250514", nil, 3, 15, true},
 		{"Claude-Sonnet-4-5[1m]", nil, 3, 15, true},
-		{"us.anthropic.claude-opus-5-6-20261001-v1:0", nil, 0, 0, false}, // a newer model, on Bedrock too
+		{"us.anthropic.claude-opus-5-9-20270101-v1:0", nil, 0, 0, false}, // a newer model, on Bedrock too
 		{"us.anthropic.claude-unknown-9-v1:0", map[string]ModelPrice{"claude-unknown-9": {Input: 2, Output: 4}}, 2, 4, true},
-		{"claude-opus-5-6", nil, 0, 0, false},   // a newer model is not priced as Opus 5
+		{"claude-opus-5-9", nil, 0, 0, false},   // a newer model is not priced as Opus 5
 		{"claude-sonnet-4-7", nil, 0, 0, false}, // nor as Sonnet 4
 		{"claude-opus-4-5x", nil, 0, 0, false},  // a suffix that is no snapshot
 		// OpenAI, whose snapshots are dated with dashes.
@@ -94,6 +98,11 @@ func TestCostWeighsTheCacheTokens(t *testing.T) {
 		{"claude-sonnet-4-5", 3 + 7.5 + 6 + 3 + 15},
 		// Opus 5.5 reads at $0.20 (0.05×): 4 + 2M×1.25×4 + 1M×2×4 + 10M×0.20 + 20
 		{"claude-opus-5-5", 4 + 10 + 8 + 2 + 20},
+		{"claude-opus-5-6", 4 + 10 + 8 + 2 + 20},
+		// Sonnet 5.6 reads at $0.10 (0.05×): 2 + 5 + 4 + 1 + 10
+		{"claude-sonnet-5-6", 2 + 5 + 4 + 1 + 10},
+		// Fable 5.2 reads at $0.20 (0.025×): 8 + 20 + 16 + 2 + 40
+		{"claude-fable-5-2", 8 + 20 + 16 + 2 + 40},
 		// Fable 5.1 reads at $0.25 (0.025×): 10 + 25 + 20 + 2.5 + 50
 		{"claude-fable-5-1", 10 + 25 + 20 + 2.5 + 50},
 	}
