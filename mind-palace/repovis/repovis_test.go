@@ -266,3 +266,22 @@ func TestGithubRepo(t *testing.T) {
 		}
 	}
 }
+
+// A git hook has GIT_DIR in its environment. The folder decides, not the
+// repository that names.
+func TestOfIgnoresTheRepositoryInTheEnvironment(t *testing.T) {
+	gh := &fakeGH{answers: map[string]string{"me/mine": "PRIVATE", "acme/open": "PUBLIC"}}
+	c := Checker{CacheDir: t.TempDir(), Runner: gh}
+	mine, open, alone := repoWith(t, "https://github.com/me/mine"), repoWith(t, "https://github.com/acme/open"), repoWith(t)
+	for _, other := range []string{mine, alone} {
+		t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+		t.Setenv("GIT_WORK_TREE", other)
+		if got := c.Of(context.Background(), open); got != public {
+			t.Errorf("Of = %s, want public", got)
+		}
+	}
+	t.Setenv("GIT_DIR", filepath.Join(open, ".git"))
+	if got := c.Of(context.Background(), mine); got != private {
+		t.Errorf("Of = %s, want private", got)
+	}
+}

@@ -138,11 +138,11 @@ func (s *Service) checkStoryLink(ctx context.Context, selfID string, l model.Lin
 // sections, for kinds that support them, lists the plan sections this
 // document implements; each must be in the plan's progress map.
 func (s *Service) AddPlanLink(ctx context.Context, identifier, target, relation string, sections []string) (*model.Document, error) {
-	ctx, d, err := s.resolveToWrite(ctx, identifier)
+	l := model.Link{ID: model.NormalizeID(target), Relation: relation, Sections: cleanSections(sections)}
+	ctx, d, err := s.resolveToWrite(ctx, identifier, l)
 	if err != nil {
 		return nil, err
 	}
-	l := model.Link{ID: model.NormalizeID(target), Relation: relation, Sections: cleanSections(sections)}
 	if err := s.checkPlanLink(ctx, d.ID(), l); err != nil {
 		return nil, err
 	}
@@ -167,12 +167,16 @@ func (s *Service) SetPlanSections(ctx context.Context, identifier, target string
 	if !s.kind.PlanLinkSections {
 		return nil, newErr(KindBadRequest, "plan links from a %s cannot carry sections", s.kind.Name)
 	}
-	ctx, d, err := s.resolveToWrite(ctx, identifier)
+	target = model.NormalizeID(target)
+	sections = cleanSections(sections)
+	var read []model.Link
+	if len(sections) > 0 { // else the plan is not looked at
+		read = append(read, model.Link{ID: target})
+	}
+	ctx, d, err := s.resolveToWrite(ctx, identifier, read...)
 	if err != nil {
 		return nil, err
 	}
-	target = model.NormalizeID(target)
-	sections = cleanSections(sections)
 	links := d.FrontMatter.PlanLinks()
 	found := false
 	for i := range links {

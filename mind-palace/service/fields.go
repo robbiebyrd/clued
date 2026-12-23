@@ -212,10 +212,21 @@ func (s *Service) ClearEffort(ctx context.Context, identifier string) (*model.Do
 	return s.save(ctx, d, "clearEffort", events.ActionUpdated)
 }
 
+// patchedPlanLinks are the plan links a front matter patch sets, as far as
+// they can be read: PatchFrontMatter reports what is wrong with them.
+func patchedPlanLinks(patch map[string]any) []model.Link {
+	var short, long []model.Link
+	_ = reencode(patch["plans"], &short)
+	if links, ok := patch["links"].(map[string]any); ok {
+		_ = reencode(links["plans"], &long)
+	}
+	return append(short, long...)
+}
+
 // PatchFrontMatter applies several field changes in one write.
 func (s *Service) PatchFrontMatter(ctx context.Context, identifier string, patch map[string]any, force bool) (*model.Document, error) {
 	ctx = forced(ctx, force)
-	ctx, d, err := s.resolveToWrite(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier, patchedPlanLinks(patch)...)
 	if err != nil {
 		return nil, err
 	}

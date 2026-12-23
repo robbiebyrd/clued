@@ -58,13 +58,37 @@ type creditKey struct{}
 // the visibility may take seconds, so an operation calls it before it reads
 // anything it writes back or takes a lock: what others write meanwhile would
 // be overwritten otherwise. Within a write that has begun it decides nothing.
-func (s *Service) startWrite(ctx context.Context) context.Context {
+//
+// Before the wait it looks for a hand edit of the document id ("" for none)
+// and of the plans the operation links, which pushLocalEdit sends after it:
+// the store then knows the version each was made on, so another member's write
+// meanwhile makes it a conflict and not an old copy to replace.
+//
+// The error is the store's, or that of a cancelled ctx: the visibility is then
+// unknown only because the operation was given up, so it ends here.
+func (s *Service) startWrite(ctx context.Context, id string, plans ...model.Link) (context.Context, error) {
 	if s.palace.session == "" {
-		return ctx
+		return ctx, nil
 	}
 	credit, _ := ctx.Value(creditKey{}).(map[string]bool)
 	if _, ok := credit[s.kind.Name]; ok {
-		return ctx
+		return ctx, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return ctx, storageErr(err)
+	}
+	if id != "" {
+		if _, err := s.localEdit(ctx, id); err != nil {
+			return ctx, err
+		}
+	}
+	for _, l := range plans {
+		if !model.PlanIDRe.MatchString(l.ID) {
+			continue // checkPlanLink refuses it
+		}
+		if _, err := s.other(kind.Plan).localEdit(ctx, l.ID); err != nil {
+			return ctx, err
+		}
 	}
 	kinds := []string{s.kind.Name}
 	// Where hand edits are tracked, a write also sends those of the documents
@@ -76,7 +100,10 @@ func (s *Service) startWrite(ctx context.Context) context.Context {
 	for _, k := range kinds {
 		credit[k] = s.other(k).writesSessionIDs(ctx)
 	}
-	return context.WithValue(ctx, creditKey{}, credit)
+	if err := ctx.Err(); err != nil {
+		return ctx, storageErr(err)
+	}
+	return context.WithValue(ctx, creditKey{}, credit), nil
 }
 
 // creditSession adds the palace's session to the document about to be
