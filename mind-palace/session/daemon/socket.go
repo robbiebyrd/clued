@@ -151,7 +151,7 @@ func (d *Daemon) openSocket(ctx context.Context, path string) (ln net.Listener, 
 // needs no more.
 func (d *Daemon) walFolder(wal string, own bool) (string, error) {
 	if !filepath.IsAbs(wal) {
-		return "", fmt.Errorf("daemon WAL path %s is not absolute; refused: set CLUED_WAL_PATH to an absolute path", wal)
+		return "", fmt.Errorf("daemon WAL path %s is not absolute; refused: set CLUED_WAL_PATH (or walPath) to an absolute path", wal)
 	}
 	dir := filepath.Dir(filepath.Clean(wal))
 	if own {
@@ -169,7 +169,7 @@ func (d *Daemon) walFolder(wal string, own bool) (string, error) {
 	case !d.ownedByUser(info):
 		return "", fmt.Errorf("daemon WAL folder %s is not owned by this user; refused", dir)
 	case info.Mode().Perm()&0o002 != 0:
-		return "", fmt.Errorf("daemon WAL folder %s has mode %#o, which lets other users write to it; refused: use a folder only you can write to for CLUED_WAL_PATH", dir, info.Mode().Perm())
+		return "", fmt.Errorf("daemon WAL folder %s has mode %#o, which lets other users write to it; refused: use a folder only you can write to for walPath or CLUED_WAL_PATH", dir, info.Mode().Perm())
 	}
 	return dir, nil
 }

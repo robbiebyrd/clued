@@ -133,6 +133,13 @@ func TestHookStatusSamplesAndPrintsTheLine(t *testing.T) {
 	if r.code != 0 || r.stdout != "kept\n" {
 		t.Errorf("statusline.json run: %+v", r)
 	}
+	// It is found next to the config file wherever the WAL is kept.
+	t.Setenv("CLUED_WAL_PATH", filepath.Join(t.TempDir(), "events.wal"))
+	r = execStdin(t, statusLineJSON, "hook", "status", "--state-dir", state)
+	if r.code != 0 || r.stdout != "kept\n" {
+		t.Errorf("statusline.json run with a WAL elsewhere: %+v", r)
+	}
+	t.Setenv("CLUED_WAL_PATH", "")
 	r = execStdin(t, statusLineJSON, "hook", "status", "--state-dir", state, "--quiet")
 	if r.code != 0 || r.stdout != "" {
 		t.Errorf("--quiet run: %+v", r)

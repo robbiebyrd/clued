@@ -779,8 +779,8 @@ Nothing stays resident. In remote mode:
   that finds the lock held leaves the work to the next hook.
 - A failed relay appends one timestamped line to
   `~/.claude/plugins/data/clued/hook.log` (mode 0600). A failed event insert
-  is buffered in the write-ahead log, `events.wal` next to `config.json`, and
-  replayed in order by the first relay that reaches the server; transcript
+  is buffered in the write-ahead log, `events.wal` next to `config.json`
+  (or `walPath`), and replayed in order by the first relay that reaches the server; transcript
   lines are not buffered, they are re-read from the file by offset. A failed
   catch-up leaves the offset unchanged, so the next hook retries from the
   same place.
@@ -805,7 +805,8 @@ Nothing stays resident. In remote mode:
 - `session find|context|full|search-commands|transcript|restore`, the `clued`
   MCP server's tools and `prime_context` work unchanged, reading through the
   server. `/clued-uninstall` removes the config directory with the catch-up
-  state, `hook.log` and the WAL.
+  state, `hook.log` and the WAL (one kept elsewhere through `walPath` or
+  `CLUED_WAL_PATH` stays).
 
 ## Plans and stories from a repository
 

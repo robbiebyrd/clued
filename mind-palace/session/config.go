@@ -24,7 +24,11 @@ type Config struct {
 	DisabledEnrichers   []string `json:"disabledEnrichers"`
 	EnabledEnrichers    []string `json:"enabledEnrichers"`
 	ClaudeAppConfigPath string   `json:"claudeAppConfigPath"`
-	WalPath             string   `json:"walPath"`
+	// WalPath is the write-ahead log: events.wal next to the config file
+	// unless the file's walPath or CLUED_WAL_PATH names another. A relative
+	// walPath is ignored, as SocketPath's is; the daemon refuses a relative
+	// CLUED_WAL_PATH.
+	WalPath string `json:"walPath"`
 	// SocketPath is the daemon's Unix socket, where local clients (the
 	// hooks, `hook status`, the prime snapshot, the /publish forwarder)
 	// send capture data: <config dir>/daemon.sock unless the file's
@@ -297,8 +301,7 @@ func expandHome(val string) string {
 // LoadConfig builds the configuration from defaults, then the JSON file at
 // path, then the CLUED_* environment variables, and expands a leading ~/. It
 // never fails: an absent file means defaults, and an unparsable one means
-// defaults plus a warning on the log. WalPath defaults
-// to events.wal next to the config file unless CLUED_WAL_PATH is set.
+// defaults plus a warning on the log.
 func LoadConfig(path string) Config {
 	cfg := defaultConfig()
 	if raw, err := os.ReadFile(path); err == nil {
@@ -416,16 +419,47 @@ func LoadConfig(path string) Config {
 	cfg.ClaudeAppConfigPath = expandHome(cfg.ClaudeAppConfigPath)
 	cfg.ServerCAFile = expandHome(cfg.ServerCAFile)
 
-	cfg.WalPath = filepath.Join(filepath.Dir(path), "events.wal")
+	if v := os.Getenv("CLUED_WAL_PATH"); v != "" {
+		cfg.WalPath = expandHome(v)
+	} else {
+		cfg.WalPath = walPath(cfg.WalPath, path)
+	}
 	cfg.TokenCache = filepath.Join(filepath.Dir(path), "server-token.json")
 	cfg.OTLPCertDir = otlptls.Dir(path)
 	if abs, err := filepath.Abs(cfg.OTLPCertDir); err == nil {
 		cfg.OTLPCertDir = abs
 	}
-	setFromEnv(&cfg.WalPath, "CLUED_WAL_PATH")
 	setFromEnv(&cfg.SocketPath, "CLUED_SOCKET_PATH")
 	cfg.SocketPath = socketPath(cfg.SocketPath, path)
 	return cfg
+}
+
+// walPath is the write-ahead log of a config file at configPath: the file's
+// walPath (absolute, or ~/ expanded) or events.wal next to the file. A
+// relative one is ignored with a warning, for the reason socketPath gives,
+// as hooks/event-relay does.
+func walPath(configured, configPath string) string {
+	p := expandHome(configured)
+	if p != "" && !filepath.IsAbs(p) {
+		log.Printf("clued: ignoring walPath %q: not an absolute path or ~/…; using the default", configured)
+		p = ""
+	}
+	if p == "" {
+		p = filepath.Join(filepath.Dir(configPath), "events.wal")
+	}
+	return p
+}
+
+// Dir is the folder of the config file, where the plugin keeps its state;
+// the write-ahead log may be elsewhere. A Config LoadConfig did not build
+// falls back to the WAL's folder, then to the default config folder.
+func (c Config) Dir() string {
+	for _, p := range []string{c.TokenCache, c.WalPath} {
+		if p != "" {
+			return filepath.Dir(p)
+		}
+	}
+	return filepath.Dir(DefaultConfigPath())
 }
 
 // socketPath is the daemon socket of a config file at configPath: the

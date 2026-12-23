@@ -94,11 +94,7 @@ func New(cfg session.Config) *Exporter {
 	if cfg.OTelEndpoint == "" {
 		return nil
 	}
-	base := cfg.WalPath
-	if base == "" {
-		base = session.DefaultConfigPath()
-	}
-	return &Exporter{Endpoint: cfg.OTelEndpoint, Headers: cfg.OTelHeaders, StateDir: filepath.Join(filepath.Dir(base), "otel")}
+	return &Exporter{Endpoint: cfg.OTelEndpoint, Headers: cfg.OTelHeaders, StateDir: filepath.Join(cfg.Dir(), "otel")}
 }
 
 // Sent counts what one export sent.
