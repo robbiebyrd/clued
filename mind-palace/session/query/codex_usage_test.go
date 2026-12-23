@@ -226,9 +226,7 @@ func requestCost(r codexRequest) (usd float64, priced bool) {
 }
 
 // checkUsage compares the counters of a group with the requests it stands
-// for: one message for each, and their cost, summed one by one. The query adds
-// the rounded costs of a group's models, so a group of several models can be
-// 0.0001 off; none is here.
+// for: one message for each, and their cost, summed one by one.
 func checkUsage(t *testing.T, name string, got query.UsageCounts, requests []codexRequest) {
 	t.Helper()
 	var sum codexTokens
@@ -462,5 +460,18 @@ func TestCodexCostIsSummedByRequest(t *testing.T) {
 			b.TodayPriced || !slices.Equal(b.Unpriced, []string{unknown}) {
 			t.Errorf("today is %d tokens for %v without %v, want %d", b.TodayTokens, b.TodayCostUSD, b.Unpriced, tokens)
 		}
+	})
+}
+
+// TestCodexCostIsRoundedOnce: a request to a small model costs a fraction of
+// a cent, so rounding the cost of each model before adding them shows.
+func TestCodexCostIsRoundedOnce(t *testing.T) {
+	request := func(model string) codexRequest {
+		return codexRequest{model: model, day: "2026-12-22", used: codexTokens{Input: 12_389, Cached: 9600, Output: 5}}
+	}
+	files := []rolloutFile{madeUpRollout(t, "thread-1", request("gpt-6-luna"), request("gpt-5.6-luna"), request("gpt-6.2-sol"))}
+	sessiontest.EachStore(t, func(t *testing.T, st session.Store) {
+		svc := captureRollouts(t, st, files...)
+		checkGroups(t, svc, files)
 	})
 }
