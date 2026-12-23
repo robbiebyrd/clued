@@ -149,8 +149,8 @@ review, the prime report and the capture of the session.
   report's `CLUED` section ends with a `codex hooks:` line (`context prime` and
   the prime listener print it; the `prime_context` MCP tool omits it).
 - **Uninstall.** `mind-palace hook uninstall --agent codex` (and
-  `hooks/uninstall`) removes the entries that are still as clued wrote them and
-  their trust rows. The record of what was written is
+  `hooks/uninstall` and the `clued-uninstall` skill) removes the entries that
+  are still as clued wrote them and their trust rows. The record of what was written is
   `<config dir>/codex-hooks.json`.
 - Problems of any hook are one line each in `<config dir>/hook.log`; `hook run`
   always exits 0, so a failing listener never blocks Codex.
