@@ -1,6 +1,8 @@
 package enrichers
 
 import (
+	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -181,6 +183,150 @@ func TestCommitMessageFromAFileHereDocument(t *testing.T) {
 		got, ok := commitMessage(c.command)
 		if !ok || got != c.want {
 			t.Errorf("%s: got %q, %v, want %q, true", c.name, got, ok, c.want)
+		}
+	}
+}
+
+// commandItem is a command a script ran: call and result on one line.
+func commandItem(t *testing.T, id, script, rest string) session.Doc {
+	t.Helper()
+	command, err := json.Marshal([]string{"/bin/bash", "-lc", script})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return codexLine(t, "event_msg", `{"type":"item_completed","item":{"type":"CommandExecution","id":"`+id+`","command":`+string(command)+`,"cwd":"file:///work/shop",`+rest+`}}`)
+}
+
+func TestActivityOfACompleteAction(t *testing.T) {
+	failed := commandItem(t, "exec-1", "go test ./...", `"status":"failed","exit_code":1,"aggregated_output":"FAIL shop\n"`)
+	want := ActivityKindResult{Kind: ActivityBash, Label: "exec_command", Detail: "go test ./...", ToolName: "exec_command", ToolUseID: "exec-1", IsError: true}
+	if got := activityOf(t, failed); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	commit := commandItem(t, "exec-2", "git commit -m 'Page the store'", `"status":"completed","exit_code":0,"aggregated_output":""`)
+	if got := activityOf(t, commit); got.Kind != ActivityCommit || got.Detail != "Page the store" || got.IsError {
+		t.Errorf("a commit: %+v", got)
+	}
+}
+
+func TestActivityOfAnActionUpdate(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		doc  session.Doc
+		want ActivityKindResult
+	}{
+		{"output", codexLine(t, "response_item", `{"type":"function_call_output","call_id":"call_1","output":"Plan updated"}`),
+			ActivityKindResult{Kind: ActivityResult, Label: ActivityResult, Detail: "Plan updated", ToolUseID: "call_1"}},
+		{"no text in the output", codexLine(t, "response_item", `{"type":"function_call_output","call_id":"call_1","output":""}`),
+			ActivityKindResult{Kind: ActivityResult, Label: ActivityResult, ToolUseID: "call_1"}},
+		{"exit code", commandItem(t, "call_1", "go test ./...", `"status":"failed","exit_code":1,"aggregated_output":"FAIL shop"`),
+			ActivityKindResult{Kind: ActivityResult, Label: ActivityResult, ToolUseID: "call_1", IsError: true}},
+		{"subagent started", codexLine(t, "event_msg", `{"type":"item_completed","item":{"type":"SubAgentActivity","id":"call_1","kind":"started","agent_thread_id":"t-2"}}`),
+			ActivityKindResult{Kind: ActivityOther, Label: "event_msg:item_completed:SubAgentActivity"}},
+	} {
+		if got := activityOf(t, tc.doc); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: got %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestActivityOfAFailedTurn(t *testing.T) {
+	failed := codexLine(t, "event_msg", `{"type":"task_complete","duration_ms":969,"error":{"message":"No such model","codex_error_info":"model_not_found"}}`)
+	if got, want := activityOf(t, failed), (ActivityKindResult{Kind: ActivityAPIError, Label: ActivityAPIError, Detail: "No such model"}); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	status := codexLine(t, "event_msg", `{"type":"task_complete","error":{"message":"Disconnected","codex_error_info":{"response_stream_disconnected":{"http_status_code":502}}}}`)
+	if got := activityOf(t, status); got.Kind != ActivityAPIError || got.Detail != "502 Disconnected" {
+		t.Errorf("with a status: %+v", got)
+	}
+	ended := codexLine(t, "event_msg", `{"type":"turn_aborted","duration_ms":1500}`)
+	if got := activityOf(t, ended); got.Kind != ActivityTurn || got.Detail != "1.5s" {
+		t.Errorf("an aborted turn: %+v", got)
+	}
+}
+
+func TestActivityOfAnInjectedStep(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		doc  session.Doc
+		want ActivityKindResult
+	}{
+		{"instructions", codexLine(t, "response_item", `{"type":"message","role":"developer","content":[{"type":"input_text","text":"Use tabs."},{"type":"input_text","text":"Be brief."}]}`),
+			ActivityKindResult{Kind: ActivityOther, Label: ActivityInjected}},
+		// The digest shows the text, and nothing else of the row has it.
+		{"a message between agents", codexLine(t, "response_item", `{"type":"agent_message","author":"/root/review","content":[{"type":"input_text","text":"Two\nfindings."}]}`),
+			ActivityKindResult{Kind: ActivityOther, Label: ActivityInjected, Detail: "Two findings.", Author: "/root/review"}},
+		// The person's prompt is what the line is about, wherever it stands.
+		{"a prompt behind what Codex added", injectedMessage(t, "Use tabs.", "Page the store."),
+			ActivityKindResult{Kind: ActivityUser, Label: ActivityUser, Detail: "Page the store.", Blocks: []string{ActivityOther}}},
+	} {
+		if got := activityOf(t, tc.doc); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: got %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+	if got := marshalEnrichment(t, ActivityKind, transcriptLine("user", "user", "hi")); strings.Contains(got, "author") {
+		t.Errorf("a line of Claude Code has an author: %s", got)
+	}
+}
+
+func TestActivityKindOfEachCanonicalType(t *testing.T) {
+	item := func(payload string) session.Doc { return codexLine(t, "response_item", payload) }
+	call := func(name, arguments string) session.Doc {
+		text, err := json.Marshal(arguments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return item(`{"type":"function_call","call_id":"call_1","name":"` + name + `","arguments":` + string(text) + `}`)
+	}
+	patch := func(body string) session.Doc {
+		return item(`{"type":"custom_tool_call","call_id":"call_1","name":"apply_patch","input":"*** Begin Patch\n` + body + `*** End Patch\n"}`)
+	}
+	for _, tc := range []struct {
+		name         string
+		doc          session.Doc
+		kind, detail string
+	}{
+		{"a command", call("exec_command", `{"cmd":"go vet ./..."}`), ActivityBash, "go vet ./..."},
+		{"a changed file", patch(`*** Update File: shop/a.go\n@@\n-a\n+b\n`), ActivityEdit, "a.go"},
+		{"a deleted file", patch(`*** Delete File: shop/old.go\n`), ActivityEdit, "old.go"},
+		{"a moved file", patch(`*** Update File: shop/a.go\n*** Move to: shop/b.go\n`), ActivityEdit, "b.go"},
+		{"several files", patch(`*** Add File: shop/first.go\n+a\n*** Delete File: shop/second.go\n`), ActivityEdit, "first.go"},
+		{"a patch that cannot be read", patch(``), ActivityEdit, ""},
+		{"a picture", call("view_image", `{"path":"/work/shot.png"}`), ActivityRead, "shot.png"},
+		{"a subagent", call("spawn_agent", `{"task_name":"review","message":"Read it"}`), ActivityTask, "review"},
+		{"a script", item(`{"type":"custom_tool_call","call_id":"call_1","name":"exec","input":"text(\"hi\");\n"}`), ActivityTool, `text("hi");`},
+		{"an MCP tool", item(`{"type":"function_call","call_id":"call_1","namespace":"mcp__tracker","name":"find_issue","arguments":"{\"query\":\"coupon\"}"}`), ActivityTool, "coupon"},
+		{"waiting", call("wait_agent", `{"timeout_ms":1000}`), ActivityTool, ""},
+		{"stopping a subagent", call("close_agent", `{"target":"t-2"}`), ActivityTool, "t-2"},
+		{"input for a command", call("write_stdin", `{"session_id":7,"chars":"yes\n"}`), ActivityTool, "yes"},
+		{"a question", call("request_user_input", `{"questions":[{"question":"Which rate?"}]}`), ActivityTool, "Which rate?"},
+		{"a search for tools", item(`{"type":"tool_search_call","call_id":"call_1","arguments":{"query":"issues"}}`), ActivityTool, "issues"},
+		{"a web search", item(`{"type":"web_search_call","id":"call_1","action":{"type":"search","query":"go 1.26"}}`), ActivityTool, "go 1.26"},
+		{"a web page", item(`{"type":"web_search_call","id":"call_1","action":{"type":"open_page","url":"https://example.com"}}`), ActivityTool, "https://example.com"},
+		{"a picture made", item(`{"type":"image_generation_call","id":"call_1","revised_prompt":"a red door"}`), ActivityTool, "a red door"},
+		{"a tool without a kind", call("update_plan", `{"plan":[]}`), ActivityTool, ""},
+	} {
+		got := activityOf(t, tc.doc)
+		if got.Kind != tc.kind || got.Detail != tc.detail || got.ToolUseID != "call_1" || got.ToolName == "" || got.Label != got.ToolName {
+			t.Errorf("%s: got %+v, want %s %q", tc.name, got, tc.kind, tc.detail)
+		}
+	}
+}
+
+func TestActivityOfOtherCodexLines(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		doc  session.Doc
+		want ActivityKindResult
+	}{
+		{"rolled back turns", codexLine(t, "event_msg", `{"type":"thread_rolled_back","num_turns":2}`), ActivityKindResult{Kind: ActivityOther, Label: "event_msg:thread_rolled_back", Detail: "2"}},
+		{"compaction", codexLine(t, "compacted", `{"message":"The store is paged."}`), ActivityKindResult{Kind: ActivityCompaction, Label: ActivityCompaction}},
+		{"usage", codexLine(t, "token_usage_record", `{"thread_id":"t-1",`+codexTokens+`}`), ActivityKindResult{Kind: ActivityOther, Label: "token_usage_record"}},
+		{"reply", codexLine(t, "response_item", `{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Paged."}]}`), ActivityKindResult{Kind: ActivityResponse, Label: ActivityResponse, Detail: "Paged."}},
+		{"thought", codexLine(t, "response_item", `{"type":"reasoning","summary":[{"type":"summary_text","text":"Which rate?"}]}`), ActivityKindResult{Kind: ActivityThinking, Label: ActivityThinking, Detail: "Which rate?"}},
+	} {
+		if got := activityOf(t, tc.doc); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: got %+v, want %+v", tc.name, got, tc.want)
 		}
 	}
 }

@@ -1770,6 +1770,25 @@ result. A message with several content blocks takes the kind of its first
 block; the kinds of the rest are listed in `blocks` (absent when there is
 only one). `is_error` and `blocks` are stored only when set.
 
+A line of another agent gets the same kinds. The kind and `detail` of a
+call follow what the call does, not its name; `label` and `tool_name` are
+the agent's own name for the tool. For Codex:
+
+| Line | Row |
+|---|---|
+| a command, `apply_patch`, `view_image`, `spawn_agent` | `bash` or `commit`, `edit` (the first of the changed files; a moved file by its new name), `read`, `task` |
+| a script (`exec`), an MCP tool, `wait`, `write_stdin`, a web search, any other tool | `tool` |
+| a call and its result on one line | the kind of the call, with `is_error` when it failed or was refused |
+| an update: a line that adds to a call of another line | `result` with the call's `tool_use_id` when it holds output or an exit code, else `other` without the id (a sub-agent that started) |
+| only what Codex added to the conversation (instructions, the surroundings) | `other` with the label `injected` and an empty `detail` |
+| a message from one agent to another | the same, with the sender in `author` and the text as `detail` |
+| a prompt behind parts Codex added | `user`; the added parts are `other` in `blocks` |
+| the end of a turn, a turn an error ended, a compaction | `turn`, `api_error` (never `turn` as well), `compaction` |
+| turns taken back | `other`, with their number as `detail` |
+
+`author` is stored only for a message between agents, never for a Claude
+Code line.
+
 #### 6.1.2 The `model` and `hook-model` enrichments
 
 Every transcript line and hook event is labelled with the model in use

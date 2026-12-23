@@ -1,6 +1,10 @@
 package enrichers
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/robbiebyrd/clued/mind-palace/session"
+)
 
 // The reasons a tool call was rejected and never ran.
 const (
@@ -46,4 +50,29 @@ func Rejection(text string) (reason string, rejected bool) {
 		}
 	}
 	return "", false
+}
+
+// resultText is the text of a tool_result's content: a string, or the text
+// blocks of a list joined.
+func resultText(content any) string {
+	switch c := content.(type) {
+	case string:
+		return c
+	case []any:
+		var parts []string
+		for _, item := range c {
+			var b session.Doc
+			switch m := item.(type) {
+			case map[string]any:
+				b = session.Doc(m)
+			case session.Doc:
+				b = m
+			}
+			if text, ok := b.String("text"); ok {
+				parts = append(parts, text)
+			}
+		}
+		return strings.Join(parts, "\n")
+	}
+	return ""
 }
