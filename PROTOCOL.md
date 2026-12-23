@@ -2116,22 +2116,32 @@ it once at start, before it serves, and rewrites
 `$HOME/.claude/plugins/data/clued/plugin-root` (the plugin folder and a
 newline, through a temporary file and a rename) when all of these hold:
 
-- `PLUGIN_ROOT` is an absolute folder that holds `scripts/clued` and lies in
-  a Codex plugin cache (as in 6.4), and not under Claude Code's
-  `$CLAUDE_CONFIG_DIR/plugins` (`~/.claude/plugins`). A dev checkout, a
-  Claude Code plugin folder and a server without `PLUGIN_ROOT` (one
-  registered in a config file) repair nothing.
+- `PLUGIN_ROOT` is an absolute folder that holds `scripts/clued`, has no line
+  break in its name, and lies in a Codex plugin cache (as in 6.4), and the
+  server's working directory is inside it. It is not under Claude Code's
+  `~/.claude/plugins` or `$CLAUDE_CONFIG_DIR/plugins`, and
+  `CLAUDE_PLUGIN_ROOT` is unset. A dev checkout, a Claude Code plugin folder
+  and a server without `PLUGIN_ROOT` (one registered in a config file) repair
+  nothing.
 - the Codex install record `$HOME/.claude/plugins/data/clued/codex-hooks.json`
   exists;
-- `plugin-root` is missing or empty, or names a folder without
-  `scripts/clued` (the rule by which `hook check` reports `unreachable`).
+- `plugin-root` is missing or empty, or its value is not an absolute path to a
+  folder holding `scripts/clued` (the rule by which `hook check` reports
+  `unreachable`). The value is read as the launcher reads it: trailing
+  newlines stripped and nothing else, so leading spaces or a CR make it stale.
+  On Windows Git Bash's `/c/…` is read as `c:/…`.
 
 A value naming a clued plugin is left byte-identical, whatever folder it
 names (Claude Code shares the file). The launcher itself is not written. The
+value is read again just before the rename; `register-hooks` takes no lock, so
+a value it writes between that read and the rename is still overwritten with
+the Codex folder, until the next Claude Code session start. The
 repair never fails the server and prints nothing on stdout; a problem is one
 line on stderr, `clued: could not repair the Codex hooks' plugin-root: <error>`.
 Both servers do it, since either may be disabled; it is idempotent. Hooks
-Codex runs before a server has started are still no-ops.
+Codex runs before a server has started are still no-ops, and so are those of a
+session during which an update removes the folder: the check runs only at
+start, so they stay no-ops until a server next starts.
 
 ## 7. The clued server (HTTPS)
 

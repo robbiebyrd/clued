@@ -116,8 +116,8 @@ func Capabilities() *mcp.ServerCapabilities {
 type Resolver struct {
 	// Getwd returns the server's working directory (os.Getwd when nil).
 	Getwd func() (string, error)
-	// Getenv reads CODEX_HOME, PLUGIN_ROOT and CLAUDE_CONFIG_DIR
-	// (os.Getenv when nil).
+	// Getenv reads CODEX_HOME, PLUGIN_ROOT, CLAUDE_PLUGIN_ROOT and
+	// CLAUDE_CONFIG_DIR (os.Getenv when nil).
 	Getenv func(string) string
 	// HomeDir is the home directory CODEX_HOME defaults under
 	// (os.UserHomeDir when nil).
@@ -270,12 +270,8 @@ func (r *Resolver) InPluginCache(dir string) bool {
 		return false
 	}
 	for _, cache := range r.PluginCaches() {
-		for _, c := range spellings(cache) {
-			for _, d := range spellings(dir) {
-				if within(d, c) {
-					return true
-				}
-			}
+		if inside(dir, cache) {
+			return true
 		}
 	}
 	return false
@@ -283,31 +279,52 @@ func (r *Resolver) InPluginCache(dir string) bool {
 
 // CodexPluginRoot is the plugin folder Codex started this server from: the
 // PLUGIN_ROOT Codex sets for a plugin's MCP servers, when it lies in a Codex
-// plugin cache. It is "" for any other server: one without PLUGIN_ROOT
-// (Claude Code sets CLAUDE_PLUGIN_ROOT; a server registered in a config file
-// has neither), a folder outside a cache (a dev checkout), or Claude Code's
-// own cache, which has the same shape under $CLAUDE_CONFIG_DIR or ~/.claude.
+// plugin cache and the server's working directory is inside it (Codex starts
+// them there). It is "" for any other server: one with CLAUDE_PLUGIN_ROOT
+// (Codex passes its MCP servers none), one without PLUGIN_ROOT (a server
+// registered in a config file), a folder outside a cache (a dev checkout),
+// or one in Claude Code's plugins folder (~/.claude/plugins and
+// $CLAUDE_CONFIG_DIR/plugins), whose cache has the same shape.
+//
+// Through scripts/clued, PLUGIN_ROOT is the folder the shim resolved: the
+// shim assigns the variable Codex exported.
 func (r *Resolver) CodexPluginRoot() string {
 	root := r.getenv("PLUGIN_ROOT")
-	if !filepath.IsAbs(root) || !r.InPluginCache(root) {
+	if r.getenv("CLAUDE_PLUGIN_ROOT") != "" || !filepath.IsAbs(root) || !r.InPluginCache(root) {
 		return ""
 	}
-	claude := r.getenv("CLAUDE_CONFIG_DIR")
-	if claude == "" {
-		h, err := r.homeDir()
-		if err != nil || h == "" {
-			return ""
-		}
-		claude = filepath.Join(h, ".claude")
+	wd, err := r.getwd()
+	if err != nil || !inside(wd, root) {
+		return ""
 	}
-	for _, c := range spellings(filepath.Join(claude, "plugins")) {
-		for _, d := range spellings(root) {
-			if within(d, c) {
-				return ""
-			}
+	var claude []string
+	if h, err := r.homeDir(); err == nil && h != "" {
+		claude = append(claude, filepath.Join(h, ".claude"))
+	} else {
+		return ""
+	}
+	if dir := r.getenv("CLAUDE_CONFIG_DIR"); dir != "" {
+		claude = append(claude, dir)
+	}
+	for _, dir := range claude {
+		if inside(root, filepath.Join(dir, "plugins")) {
+			return ""
 		}
 	}
 	return filepath.Clean(root)
+}
+
+// inside reports whether p is root or lies under it, each compared as written
+// and with symbolic links followed.
+func inside(p, root string) bool {
+	for _, c := range spellings(root) {
+		for _, d := range spellings(p) {
+			if within(d, c) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // spellings is p cleaned, and p with its symbolic links followed when that

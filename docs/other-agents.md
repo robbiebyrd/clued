@@ -167,8 +167,10 @@ the launcher `~/.claude/plugins/data/clued/bin/clued-hook`, which reads the
 plugin root from `plugin-root` next to it; every Claude Code session start
 rewrites that file, so a plugin update needs no Codex change. If you use only
 Codex, with clued installed as a Codex plugin, its MCP servers repair the file
-when they start and the folder it names is gone (an update removed it); hooks
-that run before the servers have started still do nothing.
+when they start and the folder it names is gone (an update removed it). Hooks
+that run before the servers have started still do nothing, and so do the hooks
+of a session during which an update removes the folder, until the next session
+starts the servers.
 
 The same listeners as in Claude Code answer: the write guard (it checks Codex's
 `apply_patch` hunks too), the peer and stop guards, the status review, the
