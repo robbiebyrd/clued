@@ -262,8 +262,33 @@ func TestSchemasCompileOnFirstUse(t *testing.T) {
 			wg.Go(func() { v.JSON() })
 		}
 		wg.Wait()
-		if err := v.compile(); err != nil || v.create == nil || v.stored == nil || v.fm == nil || v.body == nil {
+		if err := v.Compile(); err != nil || v.create == nil || v.stored == nil || v.fm == nil || v.body == nil {
 			t.Errorf("%s: compile: %v", k, err)
+		}
+	}
+}
+
+// A configuration that names none of the built-in types leaves no condition
+// on the type: the schema still compiles and holds documents to the rest.
+func TestOnlyCustomTypes(t *testing.T) {
+	for _, k := range kind.Names() {
+		cfg := config.Default().Kind(k)
+		cfg.Types = []config.TypeDef{{Name: "rfc", Label: "RFC"}}
+		v, err := New(k, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := v.Compile(); err != nil {
+			t.Errorf("%s: compile: %v", k, err)
+			continue
+		}
+		fm := map[string]any{"title": "x", "type": "rfc", "status": "pending", "priority": "1"}
+		if p := v.ValidateFrontMatter(fm); len(p) != 0 {
+			t.Errorf("%s: a configured type should validate: %v", k, p)
+		}
+		fm["type"] = "impl"
+		if p := v.ValidateFrontMatter(fm); len(p) == 0 {
+			t.Errorf("%s: a type that is not configured should be rejected", k)
 		}
 	}
 }

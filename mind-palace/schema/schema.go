@@ -79,10 +79,12 @@ func New(k string, cfg *config.KindConfig) (*Validator, error) {
 	return &Validator{kind: k, doc: doc}, nil
 }
 
-// compile compiles the schemas once. The configuration only fills in
-// enumerations of strings, which every draft 2020-12 schema allows, so an
-// error here never comes from it.
-func (v *Validator) compile() error {
+// Compile compiles the schemas once; later calls return the same error. A
+// caller that validates checks it first, so that a schema that does not
+// compile is not reported as a fault of the document. An error is a mistake
+// in the embedded schema: what New changes in it for a configuration (the
+// enumerations of strings, the conditions on a type) leaves it a schema.
+func (v *Validator) Compile() error {
 	v.once.Do(func() {
 		c := jsonschema.NewCompiler()
 		c.AssertFormat()
@@ -111,7 +113,7 @@ func (v *Validator) compile() error {
 
 // validate checks instance against the schema s points at.
 func (v *Validator) validate(s **jsonschema.Schema, instance any) []string {
-	if err := v.compile(); err != nil {
+	if err := v.Compile(); err != nil {
 		return []string{err.Error()}
 	}
 	return problems((*s).Validate(toInstance(instance)))
@@ -234,6 +236,10 @@ func filterTypeConditions(doc map[string]any, types []string) {
 		if typ == "" || known[typ] {
 			kept = append(kept, cond)
 		}
+	}
+	if len(kept) == 0 {
+		delete(doc, "allOf") // an allOf must not be empty
+		return
 	}
 	doc["allOf"] = kept
 }
