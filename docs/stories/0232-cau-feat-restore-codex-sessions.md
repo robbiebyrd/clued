@@ -1,12 +1,12 @@
 ---
 id: 0232-cau
 title: Restore Codex sessions
-purpose: A captured Codex session can be written back and resumed with `codex resume`.
+purpose: A captured Codex session can be written back byte for byte and resumed with `codex resume`.
 type: feat
 status: blocked
 priority: "3"
 created: "2026-12-21T14:50:59.808Z"
-updated: "2026-12-22T17:52:02.767Z"
+updated: "2026-12-23T14:31:16.867Z"
 tags:
   - codex
   - restore
@@ -22,8 +22,11 @@ links:
   specs:
     - docs/plans/0030-nrn-dsgn-clued-for-codex-and-other-agents-through-open-standards.md
     - docs/plans/0032-z7t-impl-implement-clued-for-codex-and-other-agents.md
+  stories:
+    - ["0225-17h", "depends"]
   plans:
     - ["0033-tlp", "included", ["7.3"]]
+    - ["0041-he5", "included"]
 progress:
   "1":
     status: pending
@@ -37,23 +40,27 @@ sessions:
 
 ## Problem Statement
 
-`session/restore` writes only Claude Code transcripts under `~/.claude/projects`.
+`session/restore` writes only Claude Code transcripts under `~/.claude/projects`. Codex finds a session only when its rollout is back at its recorded path, cannot open a fork without its parent's file, and refuses a fork whose parent file is shorter than the recorded offset.
 
 ## Steps
 
 ### 1: Failing tests
 
-Byte-identical round trip, multi-file, missing original fails cleanly.
+Section 7.3 of plan 0033-tlp: byte equality for every recorded rollout, and each refusal.
 
-### 2: Apply the 1.2 resume finding
+### 2: Restore
 
-State database if needed.
+Writes `original` line by line to `<codexSessionsDir>/YYYY/MM/DD/<recorded name>`, for every file of the thread and its subagents and for each missing ancestor. Everything is read and checked first, then written to a temporary file in the same folder and renamed. An existing file, plain or `.jsonl.zst`, is never overwritten. A session whose text was masked is restored with a notice. Restore refuses, and names the cause, when a line has no `original`, an ancestor was never captured, or masking changed the length of a file that another one refers to. The recorded findings show that `codex resume` needs no change to Codex's state database.
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test ./session/restore ./session/sessionmcp`
+- [ ] VERIFY: `cd mind-palace && go test ./session/restore`: every recorded rollout comes back byte for byte, and a fork restored into an empty folder brings its parent
+- [ ] VERIFY: `cd mind-palace && go test ./session/restore`: a line without its original, an ancestor never captured or changed in length, and an existing file with other content are each refused by name; a failure in the middle leaves no file behind and changes none
+- [ ] VERIFY: `cd mind-palace && go test ./session/restore ./session/sessionmcp`: a masked session is restored with a notice, and the result names `codex resume <id>`
 - [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 
 ## Work Log
 
 ### 2026-12-22T17:52:01.614Z - Blocked (2026-12-22): waits on story 0236-td7, the agent-neutral transcript model, which decides how Codex rollouts are stored instead of translating them into Claude Code's shape (design 0036-how). The recorded rollouts are on main under mind-palace/session/agents/codex/testdata/rollouts/.
+
+### 2026-12-23T14:31:16.867Z - Rewritten in part (2026-12-23) as approved design 0041-he5 says: restore from the original text, missing ancestors of a fork, existing files never overwritten, a masked session restored with a notice (approved by the owner). Blocked: it waits only on 0225-17h. Whether codex resume accepts a masked file is a check by a person and belongs to 0285-bbw.

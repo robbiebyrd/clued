@@ -1,12 +1,12 @@
 ---
 id: 0220-52i
-title: Readers on translated Codex data
-purpose: Prove every existing reader works on translated Codex sessions without changes.
+title: Readers on Codex data
+purpose: Every transcript reader gives right output on real Codex rollout lines.
 type: task
 status: blocked
 priority: "3"
 created: "2026-12-21T14:50:48.237Z"
-updated: "2026-12-22T22:28:28.782Z"
+updated: "2026-12-23T14:45:22.256Z"
 tags:
   - codex
   - capture
@@ -22,9 +22,16 @@ links:
   specs:
     - docs/plans/0030-nrn-dsgn-clued-for-codex-and-other-agents-through-open-standards.md
     - docs/plans/0032-z7t-impl-implement-clued-for-codex-and-other-agents.md
+  stories:
+    - ["0217-mo2", "depends"]
+    - ["0294-a8a", "depends"]
+    - ["0295-ww8", "depends"]
+    - ["0296-3qi", "depends"]
+    - ["0297-0bo", "depends"]
   plans:
     - ["0033-tlp", "included", ["4.4"]]
     - ["0038-vw4", "included"]
+    - ["0041-he5", "included"]
 progress:
   "1":
     status: pending
@@ -35,25 +42,30 @@ sessions:
   - 59c992dc-7e02-4959-a73e-087c3c15b1de
 ---
 
-# Readers on translated Codex data
+# Readers on Codex data
 
 ## Problem Statement
 
-Approach A promises that activities, search, file history, render, digest, budget, code sync, live state and peers work unchanged on Codex data; nothing checks it yet.
+Codex lines are stored as Codex wrote them, and every reader works from the neutral record. Each reader is tested alone when it moves. Nothing yet runs whole recorded Codex sessions through all of them together, on both stores.
+
+The hook-event readers (`file_history`, peers, `search_commands`) are done: plan 0038-vw4 carried them out.
 
 ## Steps
 
 ### 1: Tests
 
-Per plan 0032-z7t section 4.4, memory store and Mongo.
+Section 4.4 of plan 0033-tlp: load every recorded rollout, main thread and subagents, into the memory store and MongoDB, run the enrichers and check the timeline, search, errors, checks, budget, page, event excerpts, memory notes and digest. Golden outputs beside the Claude Code ones.
 
-### 2: Fix in the translator
+### 2: Fix what fails
 
-Not in the readers, unless the reader has a bug for Claude Code too.
+In the reader or in the Codex adapter, whichever is wrong. A fix in a reader keeps the Claude Code goldens as they are.
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test ./session/... ./cli/...`
+- [ ] VERIFY: `cd mind-palace && go test -race ./session/...`: a `go test` is found as a check with its folder and exit code, also when it ran in another folder; the rollout b-shell gives 1 turn of 6,084 ms; the refused MCP call of i-env-mcp counts as rejected; the digest shows what the subagent of d-subagent returned
+- [ ] VERIFY: `cd mind-palace && go test -race ./session/...`: no injected text is shown as the person's, no text of the conversation appears twice, and no session is flagged with an error because of its instructions
+- [ ] VERIFY: `cd mind-palace && MIND_PALACE_TEST_MONGODB_URI=mongodb://127.0.0.1:27017 go test -race ./session/...`: the same on MongoDB
+- [ ] VERIFY: `cd mind-palace && go test ./session/transcriptgolden/ && git diff --exit-code $(git merge-base origin/main HEAD) -- session/transcriptgolden/testdata/golden && test -z "$(git status --porcelain -- session/transcriptgolden/testdata/golden)"`: Claude Code output is unchanged (the Codex goldens are in `testdata/codex`)
 - [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 
 ## Work Log
@@ -63,3 +75,5 @@ Not in the readers, unless the reader has a bug for Claude Code too.
 ### 2026-12-22T19:21:21.507Z - Carried out by plan 2 of design 0036-how (0038-vw4)
 
 ### 2026-12-22T22:28:28.782Z - Hook-event half carried out by plan 2 of design 0036-how (0038-vw4): file_history, peers and search_commands read agent_event rows for Codex as for Claude Code. The transcript half waits on 0236-td7 (agent-neutral transcript model).
+
+### 2026-12-23T14:30:46.934Z - Rewritten (2026-12-23) as approved design 0041-he5 says: raw rollout lines through every reader instead of translated ones, and a failure is fixed in the reader or the adapter. Blocked: it waits only on other stories, 0217-mo2 for more recordings and 0294-a8a, 0295-ww8, 0296-3qi and 0297-0bo for the moved readers.
