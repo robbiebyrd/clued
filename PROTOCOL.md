@@ -2336,7 +2336,7 @@ caller's own account events, so it needs no permission.
 | `GET /sessions/{id}/full` | | the session joined with its lines, blobs and events |
 | `POST /hook-events` | an array of events, each with `session_id`; a string `created_at` is parsed as RFC 3339 | `{"inserted": n}` (a partial failure is 502 naming how many went in) |
 | `POST /hook-events/by-tool-use` | `{"session_id", "tool_use_ids": […]}` (an empty session id matches every session of the account) | ids of the token's account's events whose `agent_event.tool.call_id` is one of `tool_use_ids`; another account's events are never matched, and an account named in the body is ignored |
-| `POST /transcript-lines/last-model` | `{"session_id", "seq" (omitted or negative for any), "at" (omitted for any time)}` | the model of the newest assistant line of the session below `seq` and not after `at`, as a string (`""` when none) |
+| `POST /transcript-lines/last-model` | `{"session_id", "seq" (omitted or negative for any), "at" (omitted for any time)}` | the model of the newest line of the session that names one (a line of another thread aside) below `seq` and not after `at`, as a string (`""` when none) |
 | `PUT /transcript-lines` | up to 500 `TranscriptLine`s (`session_id`, `seq`, `line`, and for another agent than Claude Code `agent` and `cwd`; section 11.1, "Line documents"). A line that names another agent and has no `cwd` is 400 `invalid`, and nothing of the batch is stored | `{"upserted": n}` |
 | `GET /transcript-lines/count?session=` | | an integer |
 | `POST /transcript-lines/query` | `{"sessionId", "offset", "limit", "descending"}` | lines |
@@ -4375,7 +4375,7 @@ holds the line as the agent wrote it (`line`), its keys, `account_id`,
 |---|---|---|
 | `agent` | the client that sends the line: the agent whose format `line` has (`"codex"`). Absent for Claude Code, whose documents are unchanged: a line sent with `"claude-code"` is stored without it | every read of whole lines and `POST /error-lines`, on a line that has it |
 | `agent_line` | the process that stores the line, never a client (it is not in the JSON of a line, and a server computes its own): the short form of the line's neutral record (`session/agentline/record`), its facts without the text `line` holds. `linestore` makes it from the masked line. A line it cannot fully read is stored all the same, with what could be read; its agent and type, each cut at 64 characters, never its content, are logged once per process, for at most 100 types: the lines of all others are counted together. The daemon logs the counts when it stops. A record above 1 MiB of JSON is stored without its `events` and counted the same way | no read of whole lines: `POST /transcript-lines/query`, `POST /subagent-lines/query`, `POST /error-lines`, `GET /sessions/{id}/full` and the `session_full` view leave it out |
-| `cwd` | the client, on a line of another agent than Claude Code: the folder the session was in at that line | the session API, which refuses a line of another agent without it (400, section 7.3); it is not stored, so no read returns it |
+| `cwd` | the client, on a line of another agent than Claude Code: the folder the session was in at that line | the session API, which refuses a line of another agent without it (400, section 7.3), and the `excludePaths` check (above); it is not stored, so no read returns it |
 
 `line`, `agent` and `agent_line` are one unit: every write of a line sets
 those it has and removes those it has not; `created_at` and `enrichments`
