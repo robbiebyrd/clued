@@ -3,10 +3,11 @@ id: 0223-pzk
 title: Daemon captures Codex rollouts
 purpose: The local daemon stores each Codex rollout where it belongs, keeps transcripts even if hooks are skipped, and reports skipped hooks.
 type: feat
-status: blocked
+status: in_progress
 priority: "3"
 created: "2026-12-21T14:50:51.636Z"
-updated: "2026-12-23T22:12:49.317Z"
+updated: "2026-12-23T22:24:43.802Z"
+started: "2026-12-23T22:24:42.750Z"
 tags:
   - codex
   - capture
@@ -31,7 +32,7 @@ links:
     - ["0041-he5", "included"]
 progress:
   "1":
-    status: pending
+    status: in_progress
   "2":
     status: pending
   "3":
@@ -74,3 +75,5 @@ Shared code that places a rollout by its first line, as "Which Codex file goes w
 ### 2026-12-23T14:30:56.212Z - Rewritten in part (2026-12-23) as approved design 0041-he5 says: no transform of lines; each file is placed by its first line; the warm folder learns Codex; rate limits are sampled here (from 0218-7ja). The skipped-hook watch stays. Blocked: it waits only on 0220-52i (every reader proven on Codex data) and 0298-imh (the original text, which cannot be added to a line later).
 
 ### 2026-12-23T22:12:49.317Z - 2026-12-23: 0220-52i is merged (PR 147); waits only on 0298-imh, whose last two parts are built and in review.
+
+### 2026-12-23T22:24:41.113Z - Unblocked and started 2026-12-23: 0220-52i (PR 147) and 0298-imh (PR 150) are merged.
