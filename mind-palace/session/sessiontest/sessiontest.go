@@ -2173,6 +2173,7 @@ func searchTranscripts(t *testing.T, s session.Store) {
 	index("s1", 1, "acc", "oauth tokens were rotated today for the whole team")
 	index("s2", 0, "acc", "unrelated build output from the compiler run")
 	index("s3", 0, "other", "oauth migration notes from another account")
+	index("s4", 0, "acc", "mcp__abacus__add {\"a\":2} from tool_search in pebbles.py")
 	keys := func(q session.TextQuery) []string {
 		var out []string
 		for _, d := range ok(s.SearchTranscripts(ctx, q)) {
@@ -2185,6 +2186,9 @@ func searchTranscripts(t *testing.T, s session.Store) {
 	eq(t, "case-insensitive", keys(session.TextQuery{AccountID: "acc", Query: "COMPILER", Limit: 10}), []string{"s2/0"})
 	eq(t, "phrase", keys(session.TextQuery{AccountID: "acc", Query: `"oauth login"`, Limit: 10}), []string{"s1/0"})
 	eq(t, "excluded word", keys(session.TextQuery{AccountID: "acc", Query: "oauth -tokens", Limit: 10}), []string{"s1/0"})
+	eq(t, "a name with underscores is one word", keys(session.TextQuery{AccountID: "acc", Query: "mcp__abacus__add", Limit: 10}), []string{"s4/0"})
+	eq(t, "a part of such a name is none", keys(session.TextQuery{AccountID: "acc", Query: "abacus", Limit: 10}), []string(nil))
+	eq(t, "nor is it excluded by a part", keys(session.TextQuery{AccountID: "acc", Query: "pebbles.py -search", Limit: 10}), []string{"s4/0"})
 	eq(t, "session scoping", keys(session.TextQuery{AccountID: "acc", Query: "oauth", SessionIDs: []string{"s2"}, Limit: 10}), []string(nil))
 	eq(t, "limit", len(ok(s.SearchTranscripts(ctx, session.TextQuery{AccountID: "acc", Query: "oauth", Limit: 1}))), 1)
 	eq(t, "empty query", len(ok(s.SearchTranscripts(ctx, session.TextQuery{AccountID: "acc", Query: "  ", Limit: 10}))), 0)

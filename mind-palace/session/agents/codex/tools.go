@@ -373,9 +373,21 @@ func (d *decoder) output(typ string, p session.Doc) {
 	if _, plain := p["output"].(string); isRefusedOutput(text, plain) {
 		a.Errored, a.Error = true, &record.ErrorInfo{Code: declined}
 	}
-	// apply_patch has such a head too, but it is a custom tool.
+	// apply_patch has a command's head too, but it is a custom tool.
+	body := strings.TrimPrefix(head.body, "\n") // ends the head of a script
+	if head.scriptFailed {
+		why := scriptError(parts, body)
+		a.Error = &record.ErrorInfo{Message: why}
+		if body == scriptErrorTitle+why { // it printed nothing else
+			body = why
+		}
+	}
+	if body != text && strings.TrimSpace(body) != "" {
+		facts.Text = &body
+	}
 	if typ == "function_call_output" && head.command {
 		facts.ResultKind = record.ResultBash
+		facts.Text = nil
 		if head.body != text {
 			facts.Stdout = &head.body
 		}
@@ -400,12 +412,41 @@ func foundTools(tools any) []record.Part {
 
 // head is what Codex writes before the output of a tool.
 type head struct {
-	command     bool // it ran a command
-	exitCode    *int
-	failed      bool
-	interrupted bool
-	running     bool // it had not ended
-	body        string
+	command      bool // it ran a command
+	exitCode     *int
+	failed       bool
+	scriptFailed bool // what failed is a script
+	interrupted  bool
+	running      bool // it had not ended
+	body         string
+}
+
+const (
+	scriptFailure    = "Script failed"
+	scriptErrorTitle = "Script error:\n"
+)
+
+// scriptError is why a script failed: what is below the title in the last
+// part that begins with it. The parts before are what the script printed. An
+// output with all of it in one text has the title on a line of its own. Of a
+// script that gives no reason it is only that it failed.
+func scriptError(parts []record.Part, body string) string {
+	why := ""
+	for _, p := range parts {
+		if p.Text == nil {
+			continue
+		}
+		if below, ok := strings.CutPrefix(*p.Text, scriptErrorTitle); ok {
+			why = below
+		}
+	}
+	if at := strings.LastIndex("\n"+body, "\n"+scriptErrorTitle); why == "" && at >= 0 {
+		why = body[at+len(scriptErrorTitle):]
+	}
+	if strings.TrimSpace(why) == "" {
+		return scriptFailure
+	}
+	return why
 }
 
 // headLine are the lines of a head but the exit code: ExecCommandToolOutput
@@ -447,8 +488,8 @@ func readHead(text string) head {
 			read.command, read.running = true, true
 		case strings.HasPrefix(line, "Script running"):
 			read.running = true
-		case line == "Script failed":
-			read.failed = true
+		case line == scriptFailure:
+			read.failed, read.scriptFailed = true, true
 		case line == "Script terminated":
 			read.interrupted = true
 		}

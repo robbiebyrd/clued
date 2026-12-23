@@ -69,7 +69,7 @@ p-policy-direct:33
 p-policy-direct:34
     {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6-luna","timestamp":"2026-12-23T14:23:14.626Z","session_id":"01a2a348-ca75-7313-ba62-f797f7565c89","thread_id":"01a2a348-ca75-7313-ba62-f797f7565c89","events":[{"step":{"source":"agent","metrics":{"input_tokens":4420,"output_tokens":17,"cache_read_tokens":3985,"response_id":"resp_05c5b8658eae481d016b2bd951f66487d18366cbb7497aa1b6"}}}]}
 p-policy-direct:35
-    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-12-23T14:23:14.627Z","events":[{"action":{"action_id":"call_9f6b1f8052624baaa25045bca2cbf0de","output":[{"type":"text","text":"Wall time: 0.0021 seconds\nOutput:"},{"type":"text","text":"pebbles are never weighed"}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-12-23T14:23:14.627Z","events":[{"action":{"action_id":"call_9f6b1f8052624baaa25045bca2cbf0de","output":[{"type":"text","text":"Wall time: 0.0021 seconds\nOutput:"},{"type":"text","text":"pebbles are never weighed"}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text","text":"pebbles are never weighed"}}}}]}
 p-policy-direct:36
     {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-23T14:23:14.628Z"}
 p-policy-direct:37
@@ -79,7 +79,7 @@ p-policy-direct:38
 p-policy-direct:39
     {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6-luna","timestamp":"2026-12-23T14:23:15.486Z","session_id":"01a2a348-ca75-7313-ba62-f797f7565c89","thread_id":"01a2a348-ca75-7313-ba62-f797f7565c89","events":[{"step":{"source":"agent","metrics":{"input_tokens":4470,"output_tokens":16,"cache_read_tokens":4417,"response_id":"resp_05c5b8658eae481d016b2bd952d68c87d183c10a5cd50586f9"}}}]}
 p-policy-direct:40
-    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-12-23T14:23:15.490Z","events":[{"action":{"action_id":"call_9e1405cab4f641baa5a885e7c8bbb64a","output":[{"type":"text","text":"Wall time: 0.0043 seconds\nOutput:"},{"type":"text","text":"two pebbles"},{"type":"image","source":{"media_type":"image/png","digest":"urn:sha256:b1819da4fa2c89ff6965fb869a0fc85016ce251a343ee0ff859db143e4aa8d13"}}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-12-23T14:23:15.490Z","events":[{"action":{"action_id":"call_9e1405cab4f641baa5a885e7c8bbb64a","output":[{"type":"text","text":"Wall time: 0.0043 seconds\nOutput:"},{"type":"text","text":"two pebbles"},{"type":"image","source":{"media_type":"image/png","digest":"urn:sha256:b1819da4fa2c89ff6965fb869a0fc85016ce251a343ee0ff859db143e4aa8d13"}}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text","text":"two pebbles"}}}}]}
 p-policy-direct:41
     {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-23T14:23:15.492Z"}
 p-policy-direct:42

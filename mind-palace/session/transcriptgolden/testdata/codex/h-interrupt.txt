@@ -1,0 +1,180 @@
+=== session ===
+agent: "codex"
+cwd: "/tmp/scratch/codex-scratch"
+git_branch: "master"
+last_seen: "2026-12-22T16:36:47.716Z"
+model: "gpt-6-luna"
+model_changed_at: "2026-12-22T16:36:28.318Z"
+project_path: "/tmp/scratch/codex-scratch"
+session_id: "01a29e9c-6e69-7712-8fa0-48b574c922db"
+started_at: "2026-12-22T16:36:28.122Z"
+transcript_path: "/home/user/.codex/sessions/rollout-2026-12-22T16-36-21-01a29e9c-6e69-7712-8fa0-48b574c922db.jsonl"
+ModelChanged: line 9, from  to gpt-6-luna at "2026-12-22T16:36:28.318Z"
+
+=== lines and what the enrichers stored ===
+0 session_meta
+1 event_msg:task_started
+2 response_item:additional_tools
+3 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "You are Codex, an agent based on GPT-6. You and the user sha… (1026 bytes, sha256 939d44965b67)"
+4 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<skills_instructions>\n## Skills\nA skill is a set of local in… (2557 bytes, sha256 6a7d0b736677)"
+5 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<multi_agent_role>You are `/root`, the primary agent in a te… (1024 bytes, sha256 1577cdf62681)"
+6 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents, delegation, or parallel agent work.</multi_agent_mode>"
+7 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<environment_context>\n  <cwd>/tmp/scratch/codex-scratch</cwd… (916 bytes, sha256 7e73ea91f0b6)"
+8 world_state
+9 turn_context
+    model: {"model":"gpt-6-luna","source":"line"}
+10 event_msg:thread_settings_applied
+11 response_item:message
+    activity-kind: {"detail":"Run the shell command: sleep 30 . Then reply: done","kind":"user","label":"user","tool_name":"","tool_use_id":""}
+    embedding: {"dim":2,"model":"fake","scale":0.3937007784843445,"v":[127,25]}
+    search-text: "Run the shell command: sleep 30 . Then reply: done"
+12 event_msg:item_completed:UserMessage
+13 response_item:custom_tool_call
+    activity-kind: {"detail":"const r = await tools.exec_command({cmd:\"sleep 30\",yield_time_ms:30000}); text(r.output);","kind":"tool","label":"exec","tool_name":"exec","tool_use_id":"call 1"}
+    search-text: "exec {\"input\":\"const r = await tools.exec_command({cmd:\\\"sleep 30\\\",yield_time_ms:30000});\\ntext(r.output);\\n\"}"
+14 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":9856,"context_tokens":12263,"day":"2026-12-22","input_tokens":2407,"message_id":"resp_01d2beb3e5975d28016b2aa70ca3cc87d291354eb68ec8fe67","model":"gpt-6-luna","output_tokens":35}
+15 response_item:custom_tool_call_output
+    activity-kind: {"detail":"aborted by user after 7.6s","is_error":true,"kind":"result","label":"result","tool_name":"","tool_use_id":"call 1"}
+    error-flag: {"error_type":"tool_failure","is_error":true,"tool_use_id":"call 1"}
+    search-text: "aborted by user after 7.6s"
+    tool-result-detail: {"interrupted":true,"summary":"aborted by user after 7.6s","text":"aborted by user after 7.6s","tool":"text","tool_use_id":"call 1"}
+16 event_msg:token_count
+17 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<turn_aborted>\nThe previous turn was interrupted on purpose. Any running unified exec processes may still be running in the background. If any tools/commands were aborted, they may have partially executed.\n</turn_aborted>"
+18 event_msg:turn_aborted
+    activity-kind: {"detail":"10.044s","kind":"turn","label":"turn","tool_name":"","tool_use_id":""}
+    system-record: {"duration_ms":10044,"subtype":"turn_duration"}
+19 event_msg:item_completed:CommandExecution
+    activity-kind: {"detail":"sleep 30","is_error":true,"kind":"bash","label":"exec_command","tool_name":"exec_command","tool_use_id":"call 2"}
+    error-flag: {"error_type":"tool_failure","is_error":true,"tool_use_id":"call 2"}
+    search-text: "exec_command {\"cmd\":\"sleep 30\",\"workdir\":\"/tmp/scratch/codex-scratch\"}"
+    tool-result-detail: {"exit_code":-1,"summary":"exit -1, 0 lines","tool":"bash","tool_use_id":"call 2"}
+
+=== timeline ===
+11 user: Run the shell command: sleep 30 . Then reply: done
+13 tool exec: const r = await tools.exec_command({cmd:"sleep 30",yield_time_ms:30000}); text(r.output); [call 1]
+15 result: aborted by user after 7.6s [call 1] [error] [stopped] {"interrupted":true,"summary":"aborted by user after 7.6s","tool":"text"}
+18 turn: 10.044s
+19 bash exec_command: sleep 30 [call 2] [error] [stopped] {"exit_code":-1,"summary":"exit -1, 0 lines","tool":"bash"}
+
+=== turns, usage and budget ===
+turns: {"longest_ms":10044,"mean_ms":10044,"total_ms":10044,"turns":1}
+usage by model, without a price: none
+    {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":9856,"cost_usd":0.0004,"input_tokens":2407,"key":"gpt-6-luna","messages":1,"output_tokens":35,"peak_context_tokens":12263}
+usage by day, without a price: none
+    {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":9856,"cost_usd":0.0004,"input_tokens":2407,"key":"2026-12-22","messages":1,"output_tokens":35,"peak_context_tokens":12263}
+budget context_at: "2026-12-22T16:36:29.634Z"
+budget context_from: "transcript"
+budget context_pct: 0
+budget context_size: 0
+budget context_tokens: 12298
+budget has_context: true
+budget has_session_cost: true
+budget model: "gpt-6-luna"
+budget session_cost_from: "usage"
+budget session_cost_usd: 0.0004
+budget today_cost_usd: 0.0004
+budget today_priced: true
+budget today_tokens: 12298
+budget unpriced: []
+
+=== errors ===
+15 tool_failure: aborted by user after 7.6s
+19 tool_failure: exec_command {"cmd":"sleep 30","workdir":"/tmp/scratch/codex-scratch"}
+
+=== search ===
+sleep
+    11: Run the shell command: sleep 30 . Then reply: done
+    13: exec {"input":"const r = await tools.exec_command({cmd:\"sleep 30\",yield_time_ms:30000});\ntext(r.output);\n"}
+    19: exec_command {"cmd":"sleep 30","workdir":"/tmp/scratch/codex-scratch"}
+
+=== store queries ===
+last model before line 10: "gpt-6-luna"
+activities: bash 1, other 15, result 1, tool 1, turn 1, user 1
+errors: tool_failure 2
+folders of the lines: {"(none)":17,"/tmp/scratch/codex-scratch":3}
+
+=== event excerpts ===
+3 response_item: "You are Codex, an agent based on GPT-6. You and the user sha… (512 bytes, sha256 959ffb3de3a5)"
+4 response_item: "<skills_instructions>\n## Skills\nA skill is a set of local in… (512 bytes, sha256 03bb44ba52a2)"
+5 response_item: "<multi_agent_role>You are `/root`, the primary agent in a te… (512 bytes, sha256 a2b154361fcc)"
+6 response_item: "<multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents, delegation, or parallel agent work.</multi_agent_mode>"
+7 response_item: "<environment_context>\n  <cwd>/tmp/scratch/codex-scratch</cwd… (512 bytes, sha256 0f3c73d2aa94)"
+11 response_item: "Run the shell command: sleep 30 . Then reply: done"
+13 response_item: "exec {\"input\":\"const r = await tools.exec_command({cmd:\\\"sleep 30\\\",yield_time_ms:30000});\\ntext(r.output);\\n\"}"
+15 response_item: "aborted by user after 7.6s"
+17 response_item: "<turn_aborted>\nThe previous turn was interrupted on purpose. Any running unified exec processes may still be running in the background. If any tools/commands were aborted, they may have partially executed.\n</turn_aborted>"
+19 event_msg: "exec_command {\"cmd\":\"sleep 30\",\"workdir\":\"/tmp/scratch/codex-scratch\"}"
+
+=== memory note ===
+## First request
+Run the shell command: sleep 30 . Then reply: done
+
+=== digest ===
+# Activity report 2026-12-22
+
+## Session 01a29e9c-6e69-7712-8fa0-48b574c922db
+project: /tmp/scratch/codex-scratch · model: gpt-6-luna · from 2026-12-22 16:36 to 16:36 UTC
+
+[16:36] 👤 user: Run the shell command: sleep 30 . Then reply: done
+[16:36] $ exec_command: sleep 30
+
+=== trace ===
+invoke_agent codex, 19.594s
+    clued.cwd: "/tmp/scratch/codex-scratch"
+    clued.git_branch: "master"
+    clued.project_path: "/tmp/scratch/codex-scratch"
+    gen_ai.agent.name: "codex"
+    gen_ai.conversation.id: "01a29e9c-6e69-7712-8fa0-48b574c922db"
+    gen_ai.operation.name: "invoke_agent"
+    gen_ai.response.model: "gpt-6-luna"
+    gen_ai.usage.cache_creation.input_tokens: 0
+    gen_ai.usage.cache_read.input_tokens: 9856
+    gen_ai.usage.input_tokens: 2407
+    gen_ai.usage.output_tokens: 35
+
+=== page ===
+# /tmp/scratch/codex-scratch
+
+- **Session:** 01a29e9c-6e69-7712-8fa0-48b574c922db
+- **Branch:** master
+- **Started:** 2026-12-22 16:36 UTC
+- **Last seen:** 2026-12-22 16:36 UTC
+
+## User · 2026-12-22 16:36 UTC
+
+Run the shell command: sleep 30 . Then reply: done
+
+## Assistant · 2026-12-22 16:36 UTC
+
+- 🔧 **exec** `const r = await tools.exec_command({cmd:"sleep 30",yield_time_ms:30000}); …`
+
+<details><summary>⚠️ Error</summary>
+
+```
+aborted by user after 7.6s
+```
+
+</details>
+
+- 🔧 **exec_command** `sleep 30`
+
+<details><summary>⚠️ Error</summary>
+
+```
+stopped
+```
+
+</details>

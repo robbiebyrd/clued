@@ -61,7 +61,7 @@ d-subagent-child:29
 d-subagent-child:30
     {"v":1,"agent":"codex","native":"event_msg:item_completed:CommandExecution","cwd":"/tmp/scratch/codex-scratch","timestamp":"2026-12-22T16:33:59.594Z","events":[{"action":{"action_id":"exec-406c051d-ddda-474c-a75b-1ec377617adc","name":"exec_command","arguments":{"cmd":"wc -l calc.py","workdir":"/tmp/scratch/codex-scratch"},"output":[{"type":"text","text":"3 calc.py\n"}],"start_time":"2026-12-22T16:33:59.305Z","end_time":"2026-12-22T16:33:59.594Z","canonical":{"type":"shell_command","shell_command":{"command":"wc -l calc.py","cwd":"/tmp/scratch/codex-scratch","exit_code":0}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"bash"}}}}]}
 d-subagent-child:31
-    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-12-22T16:33:59.626Z","events":[{"action":{"action_id":"call_cd2099a783a34c9ea284e8ad32a476b8","output":[{"type":"text","text":"Script completed\nWall time 0.5 seconds\nOutput:\n"},{"type":"text","text":"3 calc.py\n"}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-12-22T16:33:59.626Z","events":[{"action":{"action_id":"call_cd2099a783a34c9ea284e8ad32a476b8","output":[{"type":"text","text":"Script completed\nWall time 0.5 seconds\nOutput:\n"},{"type":"text","text":"3 calc.py\n"}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text","text":"3 calc.py\n"}}}}]}
 d-subagent-child:32
     {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-22T16:33:59.628Z"}
 d-subagent-child:33

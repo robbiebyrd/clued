@@ -212,3 +212,14 @@ func TestDigestTakesTheAnswerOfItsDay(t *testing.T) {
 		t.Errorf("tasks = %+v, want no answer yet", tasks)
 	}
 }
+
+func TestDigestSaysHowManyFilesAPatchChanged(t *testing.T) {
+	const day = "2026-12-23"
+	st := seedLines(t, day, session.AgentCodex, []string{
+		`{"timestamp":"2026-12-23T10:00:00Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"c","name":"apply_patch","input":"*** Begin Patch\n*** Add File: a.go\n+a\n*** Add File: b.go\n+a\n*** Add File: c.go\n+a\n*** End Patch\n"}}`,
+	})
+	rows := reportOf(t, st, day, Options{}).Rows
+	if len(rows) != 1 || rows[0].Detail != "a.go and 2 more" {
+		t.Errorf("rows = %+v, want one of a.go and 2 more", rows)
+	}
+}

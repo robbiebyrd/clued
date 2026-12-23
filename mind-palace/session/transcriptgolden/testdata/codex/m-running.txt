@@ -1,0 +1,323 @@
+=== session ===
+agent: "codex"
+cwd: "/tmp/scratch/m-running"
+git_branch: "main"
+last_seen: "2026-12-23T14:21:16.002Z"
+model: "gpt-6-luna"
+model_changed_at: "2026-12-23T14:20:54.890Z"
+project_path: "/tmp/scratch/m-running"
+session_id: "01a2a346-c4e2-7f42-9518-ec683f1d6533"
+started_at: "2026-12-23T14:20:54.599Z"
+transcript_path: "/home/user/.codex/sessions/rollout-2026-12-23T14-20-53-01a2a346-c4e2-7f42-9518-ec683f1d6533.jsonl"
+ModelChanged: line 7, from  to gpt-6-luna at "2026-12-23T14:20:54.890Z"
+
+=== lines and what the enrichers stored ===
+0 session_meta
+1 event_msg:task_started
+2 response_item:additional_tools
+3 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "You are a coding agent in a small scratch project. Do exactly what the user asks, with as few tool calls as possible, and answer in one short sentence."
+4 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<permissions instructions>\nFilesystem sandboxing defines whi… (424 bytes, sha256 6bcc7520bcd4)"
+5 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<environment_context>\n  <cwd>/tmp/scratch/m-running</cwd>\n  … (427 bytes, sha256 aad2194caf30)"
+6 world_state
+7 turn_context
+    model: {"model":"gpt-6-luna","source":"line"}
+8 event_msg:thread_settings_applied
+9 response_item:message
+    activity-kind: {"detail":"Two steps. First: run ./slow.sh with exec_command and yield_time_ms 1000 so that it is still running when the call returns; print the whole result, and in a second script use write_stdin with empty chars and its session_id to wait until it ends; print that result too. Second: start one script whose …","kind":"user","label":"user","tool_name":"","tool_use_id":""}
+    embedding: {"dim":2,"model":"fake","scale":3.889763832092285,"v":[127,22]}
+    search-text: "Two steps. First: run ./slow.sh with exec_command and yield_… (494 bytes, sha256 8774b5870354)"
+10 event_msg:item_completed:UserMessage
+11 response_item:configuration_update
+12 response_item:custom_tool_call
+    activity-kind: {"detail":"const r = await tools.exec_command({cmd:\"./slow.sh\",yield_time_ms:1000}); text(r);","kind":"tool","label":"exec","tool_name":"exec","tool_use_id":"call 1"}
+    search-text: "exec {\"input\":\"const r = await tools.exec_command({cmd:\\\"./slow.sh\\\",yield_time_ms:1000}); text(r);\\n\"}"
+13 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"context_tokens":5243,"day":"2026-12-23","input_tokens":5243,"message_id":"resp_03af909c72e498d2016b2bd8c714d487d196170beae44b73a3","model":"gpt-6-luna","output_tokens":34}
+14 response_item:custom_tool_call_output
+    activity-kind: {"detail":"Script completed Wall time 1.3 seconds Output: {\"chunk_id\":\"c4f06c\",\"wall_time_seconds\":1.000392637,\"session_id\":81122,\"original_token_count\":2,\"output\":\"start\\n\"}","kind":"result","label":"result","tool_name":"","tool_use_id":"call 1"}
+    search-text: "Script completed\nWall time 1.3 seconds\nOutput:\n\n{\"chunk_id\":\"c4f06c\",\"wall_time_seconds\":1.000392637,\"session_id\":81122,\"original_token_count\":2,\"output\":\"start\\n\"}"
+    tool-result-detail: {"summary":"{\"chunk_id\":\"c4f06c\",\"wall_time_seconds\":1.000392637,\"session_id\":81122,\"original_token_count\":2,\"output\":\"start\\n\"}","text":"{\"chunk_id\":\"c4f06c\",\"wall_time_seconds\":1.000392637,\"session_id\":81122,\"original_token_count\":2,\"output\":\"start\\n\"}","tool":"text","tool_use_id":"call 1"}
+15 event_msg:token_count
+16 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<command_sessions>running 81122</command_sessions>"
+17 world_state
+18 response_item:custom_tool_call
+    activity-kind: {"detail":"const r = await tools.write_stdin({session_id:81122,chars:\"\",yield_time_ms:1000}); text(r);","kind":"tool","label":"exec","tool_name":"exec","tool_use_id":"call 2"}
+    search-text: "exec {\"input\":\"const r = await tools.write_stdin({session_id:81122,chars:\\\"\\\",yield_time_ms:1000}); text(r);\\n\"}"
+19 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":5240,"context_tokens":5353,"day":"2026-12-23","input_tokens":113,"message_id":"resp_03af909c72e498d2016b2bd8c9b0a887d1a9065284bce5df35","model":"gpt-6-luna","output_tokens":38}
+20 response_item:custom_tool_call_output
+    activity-kind: {"detail":"Script completed Wall time 5.0 seconds Output: {\"chunk_id\":\"dfb14f\",\"wall_time_seconds\":5.000806829,\"session_id\":81122,\"original_token_count\":0,\"output\":\"\"}","kind":"result","label":"result","tool_name":"","tool_use_id":"call 2"}
+    search-text: "Script completed\nWall time 5.0 seconds\nOutput:\n\n{\"chunk_id\":\"dfb14f\",\"wall_time_seconds\":5.000806829,\"session_id\":81122,\"original_token_count\":0,\"output\":\"\"}"
+    tool-result-detail: {"summary":"{\"chunk_id\":\"dfb14f\",\"wall_time_seconds\":5.000806829,\"session_id\":81122,\"original_token_count\":0,\"output\":\"\"}","text":"{\"chunk_id\":\"dfb14f\",\"wall_time_seconds\":5.000806829,\"session_id\":81122,\"original_token_count\":0,\"output\":\"\"}","tool":"text","tool_use_id":"call 2"}
+21 event_msg:token_count
+22 event_msg:item_completed:CommandExecution
+    activity-kind: {"detail":"./slow.sh","kind":"bash","label":"exec_command","tool_name":"exec_command","tool_use_id":"call 3"}
+    search-text: "exec_command {\"cmd\":\"./slow.sh\",\"workdir\":\"/tmp/scratch/m-running\"}\nstart\nend"
+    tool-result-detail: {"exit_code":0,"stdout":"start\nend\n","summary":"exit 0, 2 lines","tool":"bash","tool_use_id":"call 3"}
+23 response_item:custom_tool_call
+    activity-kind: {"detail":"const r = await tools.write_stdin({session_id:81122,chars:\"\",yield_time_ms:30000}); text(r);","kind":"tool","label":"exec","tool_name":"exec","tool_use_id":"call 4"}
+    search-text: "exec {\"input\":\"const r = await tools.write_stdin({session_id:81122,chars:\\\"\\\",yield_time_ms:30000}); text(r);\\n\"}"
+24 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":5334,"context_tokens":5449,"day":"2026-12-23","input_tokens":115,"message_id":"resp_03af909c72e498d2016b2bd8d01cf487d1aa767f8b73162eb6","model":"gpt-6-luna","output_tokens":38}
+25 response_item:custom_tool_call_output
+    activity-kind: {"detail":"Script completed Wall time 0.0 seconds Output: {\"chunk_id\":\"8826b2\",\"wall_time_seconds\":0.00000622,\"exit_code\":0,\"original_token_count\":1,\"output\":\"end\\n\"}","kind":"result","label":"result","tool_name":"","tool_use_id":"call 4"}
+    search-text: "Script completed\nWall time 0.0 seconds\nOutput:\n\n{\"chunk_id\":\"8826b2\",\"wall_time_seconds\":0.00000622,\"exit_code\":0,\"original_token_count\":1,\"output\":\"end\\n\"}"
+    tool-result-detail: {"summary":"{\"chunk_id\":\"8826b2\",\"wall_time_seconds\":0.00000622,\"exit_code\":0,\"original_token_count\":1,\"output\":\"end\\n\"}","text":"{\"chunk_id\":\"8826b2\",\"wall_time_seconds\":0.00000622,\"exit_code\":0,\"original_token_count\":1,\"output\":\"end\\n\"}","tool":"text","tool_use_id":"call 4"}
+26 event_msg:token_count
+27 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<command_sessions>none</command_sessions>"
+28 world_state
+29 response_item:custom_tool_call
+    activity-kind: {"detail":"// @exec: {\"yield_time_ms\": 1000} const r = await tools.exec_command({cmd:\"./slow.sh\",yield_time_ms:30000}); text(r);","kind":"tool","label":"exec","tool_name":"exec","tool_use_id":"call 5"}
+    search-text: "exec {\"input\":\"// @exec: {\\\"yield_time_ms\\\": 1000}\\nconst r = await tools.exec_command({cmd:\\\"./slow.sh\\\",yield_time_ms:30000}); text(r);\\n\"}"
+30 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":5446,"context_tokens":5558,"day":"2026-12-23","input_tokens":112,"message_id":"resp_03af909c72e498d2016b2bd8d182a087d1a4d3dfe56dbfd1c5","model":"gpt-6-luna","output_tokens":47}
+31 response_item:custom_tool_call_output
+    activity-kind: {"detail":"Script running with cell ID 4 Wall time 1.0 seconds Output:","kind":"result","label":"result","tool_name":"","tool_use_id":"call 5"}
+    search-text: "Script running with cell ID 4\nWall time 1.0 seconds\nOutput:"
+    tool-result-detail: {"status":"running","summary":"Script running with cell ID 4","text":"Script running with cell ID 4\nWall time 1.0 seconds\nOutput:\n","tool":"text","tool_use_id":"call 5"}
+32 event_msg:token_count
+33 response_item:function_call
+    activity-kind: {"detail":"","kind":"tool","label":"wait","tool_name":"wait","tool_use_id":"call 6"}
+    search-text: "wait {\"cell_id\":\"4\",\"yield_time_ms\":30000}"
+34 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":5542,"context_tokens":5633,"day":"2026-12-23","input_tokens":91,"message_id":"resp_03af909c72e498d2016b2bd8d3d68087d1bf26147d3277fa6a","model":"gpt-6-luna","output_tokens":25}
+35 event_msg:item_completed:CommandExecution
+    activity-kind: {"detail":"./slow.sh","kind":"bash","label":"exec_command","tool_name":"exec_command","tool_use_id":"call 7"}
+    search-text: "exec_command {\"cmd\":\"./slow.sh\",\"workdir\":\"/tmp/scratch/m-running\"}\nstart\nend"
+    tool-result-detail: {"exit_code":0,"stdout":"start\nend\n","summary":"exit 0, 2 lines","tool":"bash","tool_use_id":"call 7"}
+36 response_item:function_call_output
+    activity-kind: {"detail":"Script completed Wall time 6.4 seconds Output: {\"chunk_id\":\"086d1b\",\"wall_time_seconds\":8.136494202,\"exit_code\":0,\"original_token_count\":3,\"output\":\"start\\nend\\n\"}","kind":"result","label":"result","tool_name":"","tool_use_id":"call 6"}
+    search-text: "Script completed\nWall time 6.4 seconds\nOutput:\n\n{\"chunk_id\":\"086d1b\",\"wall_time_seconds\":8.136494202,\"exit_code\":0,\"original_token_count\":3,\"output\":\"start\\nend\\n\"}"
+    tool-result-detail: {"summary":"{\"chunk_id\":\"086d1b\",\"wall_time_seconds\":8.136494202,\"exit_code\":0,\"original_token_count\":3,\"output\":\"start\\nend\\n\"}","text":"{\"chunk_id\":\"086d1b\",\"wall_time_seconds\":8.136494202,\"exit_code\":0,\"original_token_count\":3,\"output\":\"start\\nend\\n\"}","tool":"text","tool_use_id":"call 6"}
+37 event_msg:token_count
+38 event_msg:item_completed:AgentMessage
+39 response_item:message
+    activity-kind: {"detail":"First run: `start`, then `end`; second run: `start`, then `end`.","kind":"response","label":"response","tool_name":"","tool_use_id":""}
+    embedding: {"dim":2,"model":"fake","scale":0.5039370059967041,"v":[127,20]}
+    search-text: "First run: `start`, then `end`; second run: `start`, then `end`."
+40 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":5630,"context_tokens":5718,"day":"2026-12-23","input_tokens":88,"message_id":"resp_03af909c72e498d2016b2bd8db268887d1be73bd428ed7d6b7","model":"gpt-6-luna","output_tokens":24}
+41 event_msg:token_count
+42 event_msg:task_complete
+    activity-kind: {"detail":"21.403s","kind":"turn","label":"turn","tool_name":"","tool_use_id":""}
+    system-record: {"duration_ms":21403,"subtype":"turn_duration"}
+
+=== timeline ===
+9 user: Two steps. First: run ./slow.sh with exec_command and yield_time_ms 1000 so that it is still running when the call returns; print the whole result, and in a second script use write_stdin with empty chars and its session_id to wait until it ends; print that result too. Second: start one script whose …
+12 tool exec: const r = await tools.exec_command({cmd:"./slow.sh",yield_time_ms:1000}); text(r); [call 1]
+14 result: {"chunk_id":"c4f06c","wall_time_seconds":1.000392637,"session_id":81122,"original_token_count":2,"output":"start\n"} [call 1] {"summary":"{\"chunk_id\":\"c4f06c\",\"wall_time_seconds\":1.000392637,\"session_id\":81122,\"original_token_count\":2,\"output\":\"start\\n\"}","tool":"text"}
+18 tool exec: const r = await tools.write_stdin({session_id:81122,chars:"",yield_time_ms:1000}); text(r); [call 2]
+20 result: {"chunk_id":"dfb14f","wall_time_seconds":5.000806829,"session_id":81122,"original_token_count":0,"output":""} [call 2] {"summary":"{\"chunk_id\":\"dfb14f\",\"wall_time_seconds\":5.000806829,\"session_id\":81122,\"original_token_count\":0,\"output\":\"\"}","tool":"text"}
+22 bash exec_command: ./slow.sh [call 3] {"exit_code":0,"summary":"exit 0, 2 lines","tool":"bash"}
+23 tool exec: const r = await tools.write_stdin({session_id:81122,chars:"",yield_time_ms:30000}); text(r); [call 4]
+25 result: {"chunk_id":"8826b2","wall_time_seconds":0.00000622,"exit_code":0,"original_token_count":1,"output":"end\n"} [call 4] {"summary":"{\"chunk_id\":\"8826b2\",\"wall_time_seconds\":0.00000622,\"exit_code\":0,\"original_token_count\":1,\"output\":\"end\\n\"}","tool":"text"}
+29 tool exec: // @exec: {"yield_time_ms": 1000} const r = await tools.exec_command({cmd:"./slow.sh",yield_time_ms:30000}); text(r); [call 5]
+31 result: Script running with cell ID 4 [call 5] {"status":"running","summary":"Script running with cell ID 4","tool":"text"}
+33 tool wait:  [call 6]
+35 bash exec_command: ./slow.sh [call 7] {"exit_code":0,"summary":"exit 0, 2 lines","tool":"bash"}
+36 result: {"chunk_id":"086d1b","wall_time_seconds":8.136494202,"exit_code":0,"original_token_count":3,"output":"start\nend\n"} [call 6] {"summary":"{\"chunk_id\":\"086d1b\",\"wall_time_seconds\":8.136494202,\"exit_code\":0,\"original_token_count\":3,\"output\":\"start\\nend\\n\"}","tool":"text"}
+39 response: First run: `start`, then `end`; second run: `start`, then `end`.
+42 turn: 21.403s
+
+=== turns, usage and budget ===
+turns: {"longest_ms":21403,"mean_ms":21403,"total_ms":21403,"turns":1}
+usage by model, without a price: none
+    {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":27192,"cost_usd":0.001,"input_tokens":5762,"key":"gpt-6-luna","messages":6,"output_tokens":206,"peak_context_tokens":5718}
+usage by day, without a price: none
+    {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":27192,"cost_usd":0.001,"input_tokens":5762,"key":"2026-12-23","messages":6,"output_tokens":206,"peak_context_tokens":5718}
+budget context_at: "2026-12-23T14:21:15.998Z"
+budget context_from: "transcript"
+budget context_pct: 0
+budget context_size: 0
+budget context_tokens: 5742
+budget has_context: true
+budget has_session_cost: true
+budget model: "gpt-6-luna"
+budget session_cost_from: "usage"
+budget session_cost_usd: 0.001
+budget today_cost_usd: 0.001
+budget today_priced: true
+budget today_tokens: 33160
+budget unpriced: []
+
+=== search ===
+slow.sh
+    9: Two steps. First: run ./slow.sh with exec_command and yield_time_ms 1000 so that it is still running when the call returns; print the whole result, and in a second script use write_stdin with empty chars and its session_id to wait until it …
+    12: exec {"input":"const r = await tools.exec_command({cmd:\"./slow.sh\",yield_time_ms:1000}); text(r);\n"}
+    22: exec_command {"cmd":"./slow.sh","workdir":"/tmp/scratch/m-running"} start end
+    29: exec {"input":"// @exec: {\"yield_time_ms\": 1000}\nconst r = await tools.exec_command({cmd:\"./slow.sh\",yield_time_ms:30000}); text(r);\n"}
+    35: exec_command {"cmd":"./slow.sh","workdir":"/tmp/scratch/m-running"} start end
+
+=== store queries ===
+last model before line 8: "gpt-6-luna"
+activities: bash 2, other 28, response 1, result 5, tool 5, turn 1, user 1
+errors: none
+folders of the lines: {"(none)":39,"/tmp/scratch/m-running":4}
+
+=== event excerpts ===
+3 response_item: "You are a coding agent in a small scratch project. Do exactly what the user asks, with as few tool calls as possible, and answer in one short sentence."
+4 response_item: "<permissions instructions>\nFilesystem sandboxing defines whi… (424 bytes, sha256 27ee4b61cec3)"
+5 response_item: "<environment_context>\n  <cwd>/tmp/scratch/m-running</cwd>\n  … (427 bytes, sha256 aad2194caf30)"
+9 response_item: "Two steps. First: run ./slow.sh with exec_command and yield_… (494 bytes, sha256 8774b5870354)"
+12 response_item: "exec {\"input\":\"const r = await tools.exec_command({cmd:\\\"./slow.sh\\\",yield_time_ms:1000}); text(r);\\n\"}"
+14 response_item: "Script completed\nWall time 1.3 seconds\nOutput:\n {\"chunk_id\":\"c4f06c\",\"wall_time_seconds\":1.000392637,\"session_id\":81122,\"original_token_count\":2,\"output\":\"start\\n\"}"
+16 response_item: "<command_sessions>running 81122</command_sessions>"
+18 response_item: "exec {\"input\":\"const r = await tools.write_stdin({session_id:81122,chars:\\\"\\\",yield_time_ms:1000}); text(r);\\n\"}"
+20 response_item: "Script completed\nWall time 5.0 seconds\nOutput:\n {\"chunk_id\":\"dfb14f\",\"wall_time_seconds\":5.000806829,\"session_id\":81122,\"original_token_count\":0,\"output\":\"\"}"
+22 event_msg: "exec_command {\"cmd\":\"./slow.sh\",\"workdir\":\"/tmp/scratch/m-running\"} start\nend\n"
+23 response_item: "exec {\"input\":\"const r = await tools.write_stdin({session_id:81122,chars:\\\"\\\",yield_time_ms:30000}); text(r);\\n\"}"
+25 response_item: "Script completed\nWall time 0.0 seconds\nOutput:\n {\"chunk_id\":\"8826b2\",\"wall_time_seconds\":0.00000622,\"exit_code\":0,\"original_token_count\":1,\"output\":\"end\\n\"}"
+27 response_item: "<command_sessions>none</command_sessions>"
+29 response_item: "exec {\"input\":\"// @exec: {\\\"yield_time_ms\\\": 1000}\\nconst r = await tools.exec_command({cmd:\\\"./slow.sh\\\",yield_time_ms:30000}); text(r);\\n\"}"
+31 response_item: "Script running with cell ID 4\nWall time 1.0 seconds\nOutput:\n"
+33 response_item: "wait {\"cell_id\":\"4\",\"yield_time_ms\":30000}"
+35 event_msg: "exec_command {\"cmd\":\"./slow.sh\",\"workdir\":\"/tmp/scratch/m-running\"} start\nend\n"
+36 response_item: "Script completed\nWall time 6.4 seconds\nOutput:\n {\"chunk_id\":\"086d1b\",\"wall_time_seconds\":8.136494202,\"exit_code\":0,\"original_token_count\":3,\"output\":\"start\\nend\\n\"}"
+39 response_item: "First run: `start`, then `end`; second run: `start`, then `end`."
+
+=== memory note ===
+## First request
+Two steps. First: run ./slow.sh with exec_command and yield_time_ms 1000 so that it is still running when the call returns; print the whole result, and in a second script use write_stdin with empty chars and its session_id to wait until it ends; print that result too. Second: start one script whose …
+## Last reply
+First run: `start`, then `end`; second run: `start`, then `end`.
+
+=== digest ===
+# Activity report 2026-12-23
+
+## Session 01a2a346-c4e2-7f42-9518-ec683f1d6533
+project: /tmp/scratch/m-running · model: gpt-6-luna · from 2026-12-23 14:20 to 14:21 UTC
+
+[14:20] 👤 user: Two steps. First: run ./slow.sh with exec_command and yield_time_ms 1000 so that it is still running when the call retur…
+[14:21] $ exec_command: ./slow.sh
+[14:21] $ exec_command: ./slow.sh
+[14:21] 🤖 response: First run: `start`, then `end`; second run: `start`, then `end`.
+
+=== trace ===
+invoke_agent codex, 21.403s
+    clued.cwd: "/tmp/scratch/m-running"
+    clued.git_branch: "main"
+    clued.project_path: "/tmp/scratch/m-running"
+    gen_ai.agent.name: "codex"
+    gen_ai.conversation.id: "01a2a346-c4e2-7f42-9518-ec683f1d6533"
+    gen_ai.operation.name: "invoke_agent"
+    gen_ai.response.model: "gpt-6-luna"
+    gen_ai.usage.cache_creation.input_tokens: 0
+    gen_ai.usage.cache_read.input_tokens: 27192
+    gen_ai.usage.input_tokens: 5762
+    gen_ai.usage.output_tokens: 206
+
+=== page ===
+# /tmp/scratch/m-running
+
+- **Session:** 01a2a346-c4e2-7f42-9518-ec683f1d6533
+- **Branch:** main
+- **Started:** 2026-12-23 14:20 UTC
+- **Last seen:** 2026-12-23 14:21 UTC
+
+## User · 2026-12-23 14:20 UTC
+
+Two steps. First: run ./slow.sh with exec_command and yield_… (494 bytes, sha256 8774b5870354)
+
+## Assistant · 2026-12-23 14:20 UTC
+
+- 🔧 **exec** `const r = await tools.exec_command({cmd:"./slow.sh",yield_time_ms:1000}); text(r);`
+
+<details><summary>Result</summary>
+
+```
+Script completed
+Wall time 1.3 seconds
+Output:
+
+{"chunk_id":"c4f06c","wall_time_seconds":1.000392637,"session_id":81122,"original_token_count":2,"output":"start\n"}
+```
+
+</details>
+
+- 🔧 **exec** `const r = await tools.write_stdin({session_id:81122,chars:"",yield_time_ms:1000}); text(r);`
+
+<details><summary>Result</summary>
+
+```
+Script completed
+Wall time 5.0 seconds
+Output:
+
+{"chunk_id":"dfb14f","wall_time_seconds":5.000806829,"session_id":81122,"original_token_count":0,"output":""}
+```
+
+</details>
+
+- 🔧 **exec_command** `./slow.sh`
+
+<details><summary>Result</summary>
+
+```
+start
+end
+```
+
+</details>
+
+- 🔧 **exec** `const r = await tools.write_stdin({session_id:81122,chars:"",yield_time_ms:30000}); text(r);`
+
+<details><summary>Result</summary>
+
+```
+Script completed
+Wall time 0.0 seconds
+Output:
+
+{"chunk_id":"8826b2","wall_time_seconds":0.00000622,"exit_code":0,"original_token_count":1,"output":"end\n"}
+```
+
+</details>
+
+- 🔧 **exec** `// @exec: {"yield_time_ms": 1000} …`
+
+<details><summary>Result</summary>
+
+```
+Script running with cell ID 4
+Wall time 1.0 seconds
+Output:
+```
+
+</details>
+
+- 🔧 **wait** `{"cell_id":"4","yield_time_ms":30000}`
+
+- 🔧 **exec_command** `./slow.sh`
+
+<details><summary>Result</summary>
+
+```
+start
+end
+```
+
+</details>
+
+<details><summary>Result</summary>
+
+```
+Script completed
+Wall time 6.4 seconds
+Output:
+
+{"chunk_id":"086d1b","wall_time_seconds":8.136494202,"exit_code":0,"original_token_count":3,"output":"start\nend\n"}
+```
+
+</details>
+
+First run: `start`, then `end`; second run: `start`, then `end`.

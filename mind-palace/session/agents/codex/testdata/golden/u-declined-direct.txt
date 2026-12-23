@@ -61,7 +61,7 @@ u-declined-direct:29
 u-declined-direct:30
     {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6-luna","timestamp":"2026-12-23T14:28:57.964Z","session_id":"01a2a34e-10bc-7372-aa57-a47e909cb2b9","thread_id":"01a2a34e-10bc-7372-aa57-a47e909cb2b9","events":[{"step":{"source":"agent","metrics":{"input_tokens":6419,"output_tokens":24,"cache_read_tokens":5978,"response_id":"resp_021204b2df4e8f60016b2bdaa92a1c87d18a90a9607af2b3ca"}}}]}
 u-declined-direct:31
-    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-12-23T14:28:57.966Z","events":[{"action":{"action_id":"call_5c33caa585a24588b0f6070e0515a873","output":[{"type":"text","text":"Wall time: 0.0063 seconds\nOutput:"},{"type":"text","text":"user rejected MCP tool call"}],"errored":true,"error":{"code":"declined"},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-12-23T14:28:57.966Z","events":[{"action":{"action_id":"call_5c33caa585a24588b0f6070e0515a873","output":[{"type":"text","text":"Wall time: 0.0063 seconds\nOutput:"},{"type":"text","text":"user rejected MCP tool call"}],"errored":true,"error":{"code":"declined"},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text","text":"user rejected MCP tool call"}}}}]}
 u-declined-direct:32
     {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-23T14:28:57.968Z"}
 u-declined-direct:33

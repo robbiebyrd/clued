@@ -246,6 +246,9 @@ func sessionReport(s session.Doc, acts []query.Activity, answers map[string]stri
 			continue
 		}
 		row := Row{At: at, Kind: a.Kind, Label: a.Label, Detail: a.Detail, Count: a.Count}
+		if more := len(a.Files) - 1; more > 0 {
+			row.Detail += fmt.Sprintf(" and %d more", more)
+		}
 		if a.Kind == "task" {
 			row.Returned = returned[a.ToolUseID]
 			if name := spawned(row.Returned); answers != nil && name != "" {

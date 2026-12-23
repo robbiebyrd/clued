@@ -13,7 +13,7 @@ const searchTextLimit = 16 << 10
 
 // SearchText stores the readable text of each transcript line (its message
 // text, tool calls and tool results, without thinking, and only the start of
-// a text Codex added) for the transcript search: the Mongo store keeps a
+// a text Codex added, and without a picture it wrote as text) for the transcript search: the Mongo store keeps a
 // text index on it. Credentials the
 // privacy-redact patterns recognise (API keys, AWS keys, JWTs) are masked
 // whether or not that enricher runs, so the index is never the easiest
@@ -24,7 +24,11 @@ var SearchText = session.Enricher{
 	Enabled:    true,
 	Matches:    func(session.Doc) bool { return true },
 	Enrich: func(_ context.Context, doc session.Doc, _ session.Lookup) (any, error) {
-		text := searchText(agentline.OfDoc(doc))
+		r := agentline.OfDoc(doc)
+		text := searchText(r)
+		if r.Agent != session.AgentClaudeCode {
+			text = agentline.WithoutPictures(text)
+		}
 		if len(text) > searchTextLimit {
 			text = text[:searchTextLimit]
 			for len(text) > 0 && text[len(text)-1]&0xC0 == 0x80 {
@@ -45,7 +49,7 @@ func init() { session.Register(SearchText) }
 func searchText(r agentline.Record) string {
 	var masked string // the last arguments that held a credential
 	arguments := func(encoded string) string {
-		text := maskStrings(encoded, true, func(s string) string { return maskText(s, redactSecrets) })
+		text := maskStrings(encoded, r.Agent == session.AgentClaudeCode, func(s string) string { return maskText(s, redactSecrets) })
 		if text != encoded {
 			masked = text
 		}
