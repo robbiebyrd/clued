@@ -236,30 +236,43 @@ func (s *Service) Resolve(ctx context.Context, identifier string) (*model.Docume
 
 // resolveToWrite is Resolve for an operation that saves what it reads: it
 // runs startWrite first and returns its context for the rest of the operation.
-func (s *Service) resolveToWrite(ctx context.Context, identifier string) (context.Context, *model.Document, error) {
-	ctx, err := s.startWrite(ctx)
+// plans are the plan links the operation checks.
+func (s *Service) resolveToWrite(ctx context.Context, identifier string, plans ...model.Link) (context.Context, *model.Document, error) {
+	id, err := s.documentID(identifier)
 	if err != nil {
 		return ctx, nil, err
 	}
-	d, err := s.Resolve(ctx, identifier)
+	if ctx, err = s.startWrite(ctx, id, plans...); err != nil {
+		return ctx, nil, err
+	}
+	d, err := s.Resolve(ctx, id)
 	return ctx, d, err
+}
+
+// documentID is the id that identifier, an id or a file path, names.
+func (s *Service) documentID(identifier string) (string, error) {
+	id := strings.TrimSpace(identifier)
+	if id == "" {
+		return "", newErr(KindBadRequest, "a %s identifier (id or path) is required", s.kind.Name)
+	}
+	id = model.NormalizeID(id)
+	if !model.IDRe.MatchString(id) {
+		fid, _, _, ok := model.ParseFileName(id)
+		if !ok {
+			return "", newErr(KindNotFound, "%q is neither a %s id nor a %s file name", identifier, s.kind.Name, s.kind.Name)
+		}
+		id = fid
+	}
+	return id, nil
 }
 
 // resolve is Resolve; push false skips pushLocalEdit, for a caller that
 // replaces the content anyway (Update) or reads only another document's
 // front matter (a dependency's status).
 func (s *Service) resolve(ctx context.Context, identifier string, push bool) (*model.Document, error) {
-	id := strings.TrimSpace(identifier)
-	if id == "" {
-		return nil, newErr(KindBadRequest, "a %s identifier (id or path) is required", s.kind.Name)
-	}
-	id = model.NormalizeID(id)
-	if !model.IDRe.MatchString(id) {
-		fid, _, _, ok := model.ParseFileName(id)
-		if !ok {
-			return nil, newErr(KindNotFound, "%q is neither a %s id nor a %s file name", identifier, s.kind.Name, s.kind.Name)
-		}
-		id = fid
+	id, err := s.documentID(identifier)
+	if err != nil {
+		return nil, err
 	}
 	if push {
 		if err := s.pushLocalEdit(ctx, id); err != nil {

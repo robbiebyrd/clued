@@ -19,6 +19,20 @@ type localEditor interface {
 	LocalEdit(ctx context.Context, kind, id string) (*store.LocalEdit, error)
 }
 
+// localEdit is the hand edit of the document's local copy that the primary
+// store does not have; nil for none and on a store that tracks nothing.
+func (s *Service) localEdit(ctx context.Context, id string) (*store.LocalEdit, error) {
+	le, ok := s.palace.store.(localEditor)
+	if !ok {
+		return nil, nil
+	}
+	e, err := le.LocalEdit(ctx, s.kind.Name, id)
+	if err != nil {
+		return nil, storageErr(err)
+	}
+	return e, nil
+}
+
 // pushLocalEdit sends a hand edit of the document's local copy (its file)
 // to the primary store before an operation reads it, as Update would: the
 // copy's body on the primary's front matter, with a new updated, written only while
@@ -29,27 +43,17 @@ type localEditor interface {
 // it) nothing is written and the error is a Conflict naming the document
 // and how to resolve it. A store that tracks nothing makes it a no-op.
 func (s *Service) pushLocalEdit(ctx context.Context, id string) error {
-	le, ok := s.palace.store.(localEditor)
-	if !ok {
-		return nil
-	}
-	e, err := le.LocalEdit(ctx, s.kind.Name, id)
-	if err != nil {
-		return storageErr(err)
-	}
-	if e == nil {
-		return nil
+	e, err := s.localEdit(ctx, id)
+	if err != nil || e == nil {
+		return err
 	}
 	// This is a write, also inside a read. startWrite may wait, so the edit
 	// is read again after it.
-	if ctx, err = s.startWrite(ctx); err != nil {
+	if ctx, err = s.startWrite(ctx, ""); err != nil {
 		return err
 	}
-	if e, err = le.LocalEdit(ctx, s.kind.Name, id); err != nil {
-		return storageErr(err)
-	}
-	if e == nil {
-		return nil
+	if e, err = s.localEdit(ctx, id); err != nil || e == nil {
+		return err
 	}
 	// Only the body travels, as with Update: the front matter is the
 	// primary's, so a status, criterion state or any other field changed

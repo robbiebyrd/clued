@@ -2457,7 +2457,7 @@ first compares its file with that record:
 |---|---|
 | Same hash | Nothing to do |
 | Other hash, same `updated` as the record | A hand edit: it is pushed as `update` would (the file's body on the server's front matter, so a field changed in the file by hand never reaches the server and the fan-out rewrites it; a new `updated`, the session, the schema and `/progress` checks; operation `update`), with `If-Match` on the recorded `updated`, then fanned out, and the operation goes on |
-| No record, or another `updated` | Compared with the server's copy: same `updated` and same rendering is recorded as clean; same `updated` and another rendering is a hand edit (pushed as above, `If-Match` on the server's `updated`); another `updated` is another version (a git checkout), replaced by the next write as before |
+| No record, or another `updated` | Compared with the server's copy: same `updated` and same rendering is recorded as clean; same `updated` and another rendering is a hand edit (pushed as above, `If-Match` on the server's `updated`), and the server's copy is recorded, so it stays a hand edit when another member writes the document before the push; another `updated` is another version (a git checkout), replaced by the next write as before |
 
 A push answered 412 (another member wrote the document since) fails the
 operation with `Conflict` and writes nothing, unless the server's content
@@ -4426,11 +4426,14 @@ once and at most 2 s for the whole question. Any other host (GitHub
 Enterprise Server and ssh host aliases included), no `gh`, no login, no
 access, no answer in time or a git failure is unknown. Every write by a
 session asks, before it reads the document or allocates a number, so that it
-does not overwrite what is written while it waits. A read asks only when it is the one that sends
-a hand edit of a shared project's file to the server, which is a write. No
-failure reaches the write or a log, but an operation cancelled while it asks
-ends with a `StorageError` of the cancellation and reads and writes nothing
-more.
+does not overwrite what is written while it waits. On a shared project it
+first compares the files of the document and of the plans it links with their
+records (section 7.4), so a hand edit is found before the wait and sent after
+it, or refused with `Conflict` when another member wrote the document
+meanwhile. A read asks only when it is the one that sends a hand edit of a
+shared project's file to the server, which is a write. No failure reaches
+the write or a log, but an operation cancelled while it asks ends with a
+`StorageError` of the cancellation and reads and writes nothing more.
 
 The answer is kept in `<config dir>/repo-visibility/<hash>.json`
 (`{"visibility": "private" | "public" | "unknown", "checkedAt": "<RFC
