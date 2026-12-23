@@ -3,11 +3,12 @@ id: 0129-dl2
 title: Design docs from brainstorming are not routed to mind-palace design plans
 purpose: A design is tracked, linked and synced by clued from the moment it is written, as a dsgn plan, not a loose file.
 type: bugs
-status: in_progress
+status: complete
 priority: "2"
 created: "2026-12-15T19:06:59.862Z"
-updated: "2026-12-21T16:37:11.592Z"
+updated: "2026-12-23T03:31:44.696Z"
 started: "2026-12-21T16:36:59.393Z"
+completed: "2026-12-23T03:31:44.696Z"
 tags:
   - plan-storage
   - skills
@@ -69,7 +70,7 @@ Update the layout table and conventions in `.claude/CLAUDE.md`, the README and `
 - [x] VERIFY: `go test ./service/` covers an `impl` plan created with a `links.plans` entry to a `dsgn` plan and no `links.specs`
 - [x] `skills/plan-storage/SKILL.md` routes brainstorm designs to `plan_create` type `dsgn`, with its description triggering on writing a design doc
 - [x] `.claude/CLAUDE.md`, README and `PROTOCOL.md` describe designs as `dsgn` plans
-- [ ] [MANUAL] In a fresh session, a brainstorm that ends in a written design creates a `dsgn` plan and no file under `docs/superpowers/specs/`
+- [x] [MANUAL] In a fresh session, a brainstorm that ends in a written design creates a `dsgn` plan and no file under `docs/superpowers/specs/`
 
 ## Files
 
