@@ -38,6 +38,9 @@ func registerHooks(t *testing.T, dir, seed string, times int) settings {
 	return registerHooksWith(t, dir, seed, times, "--settings")
 }
 
+// developerHome is the HOME the tests were started with.
+var developerHome = os.Getenv("HOME")
+
 // registerHooksWith is registerHooks with the given register-hooks arguments.
 func registerHooksWith(t *testing.T, dir, seed string, times int, args ...string) settings {
 	t.Helper()
@@ -48,6 +51,13 @@ func registerHooksWith(t *testing.T, dir, seed string, times int, args ...string
 		if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// register-hooks always writes the launcher and plugin-root of clued's own
+	// data folder under HOME, whatever CLAUDE_PLUGIN_DATA says: never under
+	// the developer's, which would then name this checkout. A test that set
+	// its own HOME keeps it.
+	if os.Getenv("HOME") == developerHome {
+		t.Setenv("HOME", t.TempDir())
 	}
 	env := append(os.Environ(), "CLAUDE_CONFIG_DIR="+dir, "CLAUDE_PLUGIN_DATA="+filepath.Join(dir, "data"))
 	for i := 0; i < times; i++ {
