@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
 	"github.com/robbiebyrd/clued/mind-palace/session/query"
 )
 
@@ -36,8 +37,16 @@ const (
 // query.Service.Activities returns them) as the input of its note: the
 // first request, the commit subjects, the ten files edited most, the
 // errors no later run of the same call fixed, the head of the last reply
-// and the timeline, oldest first. It is deterministic.
+// and the timeline, oldest first. It is deterministic. The texts are cut as
+// they are: a Service masks them first.
 func Material(sessionID string, acts []query.Activity) string {
+	return materialOf(sessionID, acts, func(text string) string { return text })
+}
+
+// materialOf is Material with each text masked before it is cut: half a
+// credential, or half a private span, is not recognised as one afterwards.
+func materialOf(sessionID string, acts []query.Activity, mask func(string) string) string {
+	cut := func(s string, n int) string { return cutMasked(s, n, mask) }
 	ordered := make([]query.Activity, len(acts))
 	for i, a := range acts {
 		ordered[len(acts)-1-i] = a
@@ -89,7 +98,7 @@ func Material(sessionID string, acts []query.Activity) string {
 	}
 	section(sectionCommits, bullets(commits))
 	section(sectionFiles, topFiles(edits))
-	section(sectionErrors, unresolved(ordered, calls))
+	section(sectionErrors, unresolved(ordered, calls, cut))
 	if reply != "" {
 		section(sectionReply, []string{cut(reply, replyChars)})
 	}
@@ -136,15 +145,26 @@ func topFiles(edits map[string]int) []string {
 	return out
 }
 
-// unresolved lists the failed calls (a result marked as an error) whose
-// last outcome is still a failure: no later successful result of the same
-// call (same kind and detail) fixed them; oldest first, at most maxErrors.
-func unresolved(ordered []query.Activity, calls map[string]query.Activity) []string {
+// unresolved lists the failed calls (a result marked as an error, on a line
+// of its own or on the call's) whose last outcome is still a failure: no
+// later successful result of the same call (same kind and detail) fixed them;
+// oldest first, at most maxErrors.
+func unresolved(ordered []query.Activity, calls map[string]query.Activity, cut func(string, int) string) []string {
 	var order []string
-	last := map[string]string{} // key → failure text, "" once fixed
+	last := map[string]string{}     // key → failure text, "" once fixed
+	failedBy := map[string]string{} // key → the id of the call that failed
 	for _, a := range ordered {
+		detail := a.Detail
 		if a.Kind != "result" {
-			continue
+			if a.ToolUseID == "" || a.Result == nil && !a.IsError {
+				continue // no call, or one whose result is on another line
+			}
+			if detail, _ = a.Result.String("summary"); detail == "" {
+				detail = "failed"
+			}
+		}
+		if !a.IsError && a.Result["status"] == record.StatusRunning && a.Result["exit_code"] == nil {
+			continue // it had not ended
 		}
 		call, known := calls[a.ToolUseID]
 		key := "id\x00" + a.ToolUseID
@@ -152,7 +172,8 @@ func unresolved(ordered []query.Activity, calls map[string]query.Activity) []str
 			key = call.Kind + "\x00" + call.Detail
 		}
 		if !a.IsError {
-			if _, seen := last[key]; seen {
+			// Another line about the call that failed is no later success.
+			if _, seen := last[key]; seen && (a.ToolUseID == "" || failedBy[key] != a.ToolUseID) {
 				last[key] = ""
 			}
 			continue
@@ -164,7 +185,7 @@ func unresolved(ordered []query.Activity, calls map[string]query.Activity) []str
 		if _, seen := last[key]; !seen {
 			order = append(order, key)
 		}
-		last[key] = fmt.Sprintf("- %s: %s", what, cut(a.Detail, rowChars))
+		last[key], failedBy[key] = fmt.Sprintf("- %s: %s", what, cut(detail, rowChars)), a.ToolUseID
 	}
 	var out []string
 	for _, k := range order {
@@ -185,9 +206,10 @@ func activityTime(a query.Activity) time.Time {
 	return a.CreatedAt
 }
 
-// cut keeps at most n characters of the text on one line, marking the cut.
-func cut(s string, n int) string {
-	s = strings.Join(strings.Fields(s), " ")
+// cutMasked keeps at most n characters of the masked text on one line,
+// marking the cut.
+func cutMasked(s string, n int, mask func(string) string) string {
+	s = mask(strings.Join(strings.Fields(s), " "))
 	if utf8.RuneCountInString(s) <= n {
 		return s
 	}
