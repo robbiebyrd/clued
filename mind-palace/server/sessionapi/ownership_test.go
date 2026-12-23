@@ -216,14 +216,16 @@ func TestTheAnswerTellsNothingOfAnotherAccountsSession(t *testing.T) {
 // names it does not tell either whose session it was, and a line that is left
 // out as another account's is not in it.
 func TestARefusalTellsNothingOfAnotherAccountsSession(t *testing.T) {
-	// 1.2 million numbers take 2.4 MB of a request and more than MongoDB's
-	// 16 MiB as a document.
-	numbers := make([]int, 1_200_000)
 	sessiontest.EachStore(t, func(t *testing.T, st session.Store) {
-		h := ownRoutes(t, sessiontest.WithLineLimit(st, 2<<20))
+		big := map[string]any{"type": "user", "text": strings.Repeat("x", 5000)}
 		if _, mongo := st.(*mongosession.Store); mongo {
-			h = ownRoutes(t, st)
+			// Below the 16 MiB of a request, and above those of a document: a
+			// number of a list takes two bytes there and 16 here.
+			big = map[string]any{"type": "user", "text": strings.Repeat("x", 15<<20), "numbers": make([]int, 120_000)}
+		} else {
+			st = sessiontest.WithLineLimit(st, 4096)
 		}
+		h := ownRoutes(t, st)
 		putSession(t, h, accountA, session.Session{SessionID: "theirs", LastSeen: t0})
 		putSession(t, h, accountA, session.Session{SessionID: "theirs, with lines", LastSeen: t0})
 		putSession(t, h, accountB, session.Session{SessionID: "own", LastSeen: t0})
@@ -239,7 +241,7 @@ func TestARefusalTellsNothingOfAnotherAccountsSession(t *testing.T) {
 			}
 			mustOK(t, h, accountA, "PUT", path, batch("theirs, with lines", small), nil)
 			for _, sid := range []string{"free", "own", "theirs", "theirs, with lines"} {
-				status, env := call(t, h, accountB, "PUT", path, batch(sid, numbers))
+				status, env := call(t, h, accountB, "PUT", path, batch(sid, big))
 				if status != http.StatusRequestEntityTooLarge || env.Error == nil {
 					t.Fatalf("PUT %s, session %s = %d %+v, want 413", path, sid, status, env.Error)
 				}
