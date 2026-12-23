@@ -2650,10 +2650,11 @@ behind the bearer token as OTLP/HTTP (`session/otlp`):
 | `POST /v1/metrics` | `ExportMetricsServiceRequest`, the same encodings | `200` with an empty `ExportMetricsServiceResponse`; the data points are decoded and not stored |
 
 Errors carry a `google.rpc.Status` (`code`, `message`) in the request's
-encoding (JSON for an unknown content type): `400` for a body that does not
-decode or an unknown `Content-Encoding`, `401` without a token, `405` for
-another method, `413` above the limit, `415` for a content type other than
-those two, `503` when the store fails (an exporter retries it).
+encoding (JSON for a missing or unknown content type): `400` for a body that
+does not decode or an unknown `Content-Encoding`, `401` without a token,
+`405` with `Allow: POST` for another method, `413` above the limit, `415` for
+a content type other than those two, `503` when the store fails (an exporter
+retries it).
 
 **Local mode.** The daemon receives the export over HTTPS on its OTLP
 receiver, `https://127.0.0.1:<otlpPort>` (section 4.1), without a token:

@@ -81,8 +81,9 @@ type Options struct {
 // Handler serves POST PathLogs and POST PathMetrics as OTLP/HTTP: JSON or
 // protobuf bodies, gzip or not, answered in the request's encoding with an
 // empty Export…ServiceResponse. A body that does not decode is 400, an
-// unknown content type 415, a body above MaxBody 413 and a store failure
-// 503 (an exporter retries it), each with a google.rpc.Status.
+// unknown content type 415, another method 405, a body above MaxBody 413
+// and a store failure 503 (an exporter retries it), each with a
+// google.rpc.Status.
 func Handler(opts Options) http.Handler {
 	if opts.Store == nil {
 		panic("otlp: Options.Store is required")
@@ -101,14 +102,17 @@ func Handler(opts Options) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
 		format, err := FormatOf(r.Header.Get("Content-Type"))
 		if err != nil {
-			writeStatus(w, FormatJSON, http.StatusUnsupportedMediaType, err.Error())
+			format = FormatJSON
+		}
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			writeStatus(w, format, http.StatusMethodNotAllowed, "method "+r.Method+" not allowed: send POST")
+			return
+		}
+		if err != nil {
+			writeStatus(w, format, http.StatusUnsupportedMediaType, err.Error())
 			return
 		}
 		account := ""
@@ -171,6 +175,8 @@ func grpcCode(httpStatus int) int {
 		return 3 // INVALID_ARGUMENT
 	case http.StatusUnauthorized:
 		return 16 // UNAUTHENTICATED
+	case http.StatusMethodNotAllowed:
+		return 12 // UNIMPLEMENTED
 	case http.StatusRequestEntityTooLarge:
 		return 8 // RESOURCE_EXHAUSTED
 	case http.StatusServiceUnavailable:
