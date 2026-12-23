@@ -261,9 +261,11 @@ at once.
   WAL replay; at `SessionEnd` and `PreCompact` the detached memory run
   (`SessionEnd`: `scripts/clued session memory run --session <session_id> --quiet --delay 10s`; `PreCompact`: the same with `--checkpoint`; none when `memory.engine` or `CLUED_MEMORY_ENGINE` is `off` or the session has `CLUED_MEMORY=off`).
 - If the shim cannot run (no binary yet) or `hook run` exits non-zero, the
-  body is appended as one line to the write-ahead log
-  `${CLUED_WAL_PATH:-~/.claude/plugins/data/clued/events.wal}` and the hook
-  exits 0. `CLUED_RELAY_MAX_TIME` is gone.
+  body is appended as one line to the write-ahead log and the hook exits 0.
+  The log is the one the binary uses (`walPath`, section 11.1):
+  `CLUED_WAL_PATH`, else `walPath` from the config file (read with `jq`;
+  without it, only the variable moves this fallback), else
+  `~/.claude/plugins/data/clued/events.wal`. `CLUED_RELAY_MAX_TIME` is gone.
 - Local mode in a Claude Code cloud container (`CLAUDE_CODE_REMOTE=true`):
   reads stdin and exits 0; nothing is posted or buffered (no daemon runs
   there, see 2.3).
@@ -1100,9 +1102,11 @@ socket. Where `flock` fails outright (some network file systems answer
 refuses to start (`daemon lock: …`). In each case give every host its own
 local paths: `socketPath` in a folder on a local disk that only the user
 can open (on Linux, `$XDG_RUNTIME_DIR`, `/run/user/<uid>`), and an
-absolute `CLUED_WAL_PATH` in the environment Claude Code starts with, in a
-folder of the user's on a local disk (not `/run/user/<uid>`, a tmpfs
-cleared at logout, which would lose the events the WAL holds).
+absolute `walPath` in a folder of the user's on a local disk (not
+`/run/user/<uid>`, a tmpfs cleared at logout, which would lose the events
+the WAL holds). The config file is shared by those hosts too: where the
+same path is not local on each, set `CLUED_SOCKET_PATH` and
+`CLUED_WAL_PATH` in the environment Claude Code starts with instead.
 
 Windows has no socket (`socketPath` is ignored there) and serves every
 route on TCP; the port is then required: taken, the daemon prints `clued
@@ -2712,10 +2716,11 @@ behind the bearer token as OTLP/HTTP (`session/otlp`):
 | `POST /v1/metrics` | `ExportMetricsServiceRequest`, the same encodings | `200` with an empty `ExportMetricsServiceResponse`; the data points are decoded and not stored |
 
 Errors carry a `google.rpc.Status` (`code`, `message`) in the request's
-encoding (JSON for an unknown content type): `400` for a body that does not
-decode or an unknown `Content-Encoding`, `401` without a token, `405` for
-another method, `413` above the limit, `415` for a content type other than
-those two, `503` when the store fails (an exporter retries it).
+encoding (JSON for a missing or unknown content type): `400` for a body that
+does not decode or an unknown `Content-Encoding`, `401` without a token,
+`405` with `Allow: POST` for another method, `413` above the limit, `415` for
+a content type other than those two, `503` when the store fails (an exporter
+retries it).
 
 **Local mode.** The daemon receives the export over HTTPS on its OTLP
 receiver, `https://127.0.0.1:<otlpPort>` (section 4.1), without a token:
@@ -4197,7 +4202,9 @@ Windows checkout), and with LF otherwise.
   the stored list. The HTTP and WebSocket server, the clued server's store
   API and the GitHub sync stamp nothing.
 - `links`: `repo` (`remote`, `local`; stories also `pull_request` and
-  `files`), `specs` (paths or URLs), `web` (label to URL), `plans` and
+  `files`), `specs` (each a file path with an extension, an `http://` or
+  `https://` URL, or an scp-style `user@host:path` address, the same for
+  plans and stories), `web` (label to URL), `plans` and
   `stories` (lists of `[id, relation]`, a story's plan link optionally
   `[id, relation, sections]`).
 - `progress`: a map from numbered heading to `{status}`, with a `stories`
@@ -4253,7 +4260,7 @@ the environment:
 | `fileHistoryDir` | `CLUED_FILE_HISTORY_DIR` | `~/.claude/file-history` | file-history backups |
 | `enabledEnrichers`, `disabledEnrichers` | | `[]` | enricher names or groups to switch on or off |
 | `claudeAppConfigPath` | `CLUED_CLAUDE_APP_CONFIG_PATH` | `~/Library/Application Support/Claude/config.json` | where the account id is read |
-| `walPath` | `CLUED_WAL_PATH` | `<config dir>/events.wal` | the write-ahead log |
+| `walPath` | `CLUED_WAL_PATH` | `<config dir>/events.wal` | the write-ahead log, where hooks buffer events the daemon or the server did not take: an absolute path or `~/…`. A relative key is ignored with a warning, for the default; a relative variable is refused by the daemon (section 4.1). On Windows an absolute path starts with a drive (`C:/…`) or a share (`//server/share/…`); Git Bash's `/c/…` counts as relative. Its folder must be the user's and not writable by everyone. Only the log moves: the other state stays in `<config dir>`. Restart the daemon after a change; events still in the old file are not moved |
 | `serverUrl` | `CLUED_SERVER_URL` | | remote mode when set |
 | `serverToken` | `CLUED_SERVER_TOKEN` | | the bearer token |
 | `serverKey` | `CLUED_SERVER_KEY` | | an environment key: with no `serverToken`, the client exchanges it for a short-lived token (section 7.11), cached in `<config dir>/server-token.json` |

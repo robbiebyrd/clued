@@ -457,6 +457,7 @@ unknown: ignored
 	for _, bad := range []string{
 		"github:\n  branches: some\n",
 		"github:\n  activeDays: 0\n",
+		"github:\n  maxBranches: 0\n",
 		"github:\n  maxBranches: -3\n",
 		"github: [\n",
 	} {

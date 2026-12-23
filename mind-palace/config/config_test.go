@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -454,7 +455,7 @@ func TestGitHubSection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (GitHubConfig{Branches: "all", ActiveDays: 30, MaxBranches: 50}); c.GitHub != want {
+	if want := (GitHubConfig{Branches: "all", ActiveDays: new(30), MaxBranches: new(50)}); !reflect.DeepEqual(c.GitHub, want) {
 		t.Errorf("github = %+v, want %+v", c.GitHub, want)
 	}
 	jsonPath := filepath.Join(dir, "mind-palace.config.json")
@@ -466,11 +467,24 @@ func TestGitHubSection(t *testing.T) {
 		"github:\n  branches: some\n",
 		"github:\n  activeDays: -1\n",
 		"github:\n  maxBranches: -2\n",
+		"github:\n  activeDays: 0\n",
+		"github:\n  maxBranches: 0\n",
 		"github:\n  unknown: 1\n",
 	} {
 		os.WriteFile(yamlPath, []byte(body), 0o644)
 		if _, err := Load(yamlPath); err == nil {
 			t.Errorf("%q: want an error", body)
+		}
+	}
+	os.WriteFile(jsonPath, []byte(`{"github": {"maxBranches": 0}}`), 0o644)
+	if _, err := Load(jsonPath); err == nil || !strings.Contains(err.Error(), "github.maxBranches must be positive") {
+		t.Errorf("maxBranches 0 from JSON: err = %v", err)
+	}
+	// A key left out, or without a value, is not a zero.
+	for _, body := range []string{"codeSync: true\n", "github:\n", "github:\n  branches: all\n", "github:\n  activeDays:\n"} {
+		os.WriteFile(yamlPath, []byte(body), 0o644)
+		if _, err := Load(yamlPath); err != nil {
+			t.Errorf("%q: %v", body, err)
 		}
 	}
 	// A later overlay keeps keys it does not set.
@@ -481,7 +495,7 @@ func TestGitHubSection(t *testing.T) {
 	if err := c.Overlay([]byte("github:\n  activeDays: 7\n"), ".yaml"); err != nil {
 		t.Fatal(err)
 	}
-	if c.GitHub != (GitHubConfig{Branches: "all", ActiveDays: 7}) {
+	if !reflect.DeepEqual(c.GitHub, GitHubConfig{Branches: "all", ActiveDays: new(7)}) {
 		t.Errorf("overlays = %+v", c.GitHub)
 	}
 }

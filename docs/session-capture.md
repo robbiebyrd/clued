@@ -223,7 +223,7 @@ clued keeps a memory of the project: notes, handoffs, a pinned note and the day,
 | `disabledEnrichers` | `[]` | | Enricher names to skip |
 | `enabledEnrichers` | `[]` | | Enricher names to switch on among those that ship disabled (`["privacy-redact"]`); `disabledEnrichers` wins when a name is in both |
 | `claudeAppConfigPath` | the Claude desktop app's `config.json` | `CLUED_CLAUDE_APP_CONFIG_PATH` | Where the account id is read from |
-| (env only) | `events.wal` next to the config file | `CLUED_WAL_PATH` | Write-ahead log; not read from the config file |
+| `walPath` | `events.wal` next to the config file | `CLUED_WAL_PATH` | Write-ahead log, where events wait while the daemon or the server cannot take them; an absolute path or `~/…` (a relative one is ignored, and on Windows so is `/c/…`: write `C:/…`) in a folder of yours that not everyone can write to. Restart the daemon after changing it; events still in the old file are not moved |
 | `devRepoPath` | | | Source checkout that `scripts/clued` builds and runs instead of an installed binary (plugin developers) |
 | `serverUrl` | | `CLUED_SERVER_URL` | Switches to [remote mode](../README.md#remote-mode): the clued server everything is sent to; `mongoUrl` is then ignored |
 | `serverToken` | | `CLUED_SERVER_TOKEN` | The bearer token the server minted; the file is written `0600` because of it |
@@ -296,8 +296,8 @@ The socket is checked before the daemon listens, and it refuses to start
   `chmod 700` it, or remove `socketPath`;
 - `daemon lock: …`: the folder's file system does not support `flock`
   (some network home folders; see below);
-- `CLUED_WAL_PATH` is relative (it must be absolute), or its folder can be
-  written by every user;
+- `CLUED_WAL_PATH` is relative (it must be absolute), or the folder of the
+  WAL (`walPath` or `CLUED_WAL_PATH`) can be written by every user;
 - the path is a symlink, a file that is not a socket, or a socket or folder
   another user owns: remove it after checking what it is.
 
@@ -320,9 +320,11 @@ across hosts; when it does not, two daemons can share the WAL; and where
 `flock` is not supported at all (some network file systems, macOS network
 homes among them) the daemon refuses to start with `daemon lock: …`. Give
 each host local paths: `socketPath` in a `chmod 700` folder on a local
-disk (on Linux, `/run/user/<uid>`), and an absolute `CLUED_WAL_PATH` in
-the environment Claude Code starts with, in a folder of yours on a local
-disk (not `/run/user/<uid>`, which is cleared at logout).
+disk (on Linux, `/run/user/<uid>`), and an absolute `walPath` in a folder
+of yours on a local disk (not `/run/user/<uid>`, which is cleared at
+logout). The hosts share `config.json` too: where one path is not local on
+each of them, set `CLUED_SOCKET_PATH` and `CLUED_WAL_PATH` in the
+environment Claude Code starts with instead.
 
 When another process holds the daemon's port, capture goes on over the
 socket; `scripts/clued context daemon-status` then says `port 8085

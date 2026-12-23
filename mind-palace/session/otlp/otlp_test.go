@@ -13,6 +13,7 @@ import (
 	"time"
 
 	collogs "go.opentelemetry.io/proto/otlp/collector/logs/v1"
+	statuspb "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
@@ -261,11 +262,25 @@ func TestHandlerErrors(t *testing.T) {
 	if stored, _ := store.OtelEvents(ctx, session.OtelQuery{}); len(stored) != 0 {
 		t.Errorf("metrics or a failed export stored %d events", len(stored))
 	}
-	r := httptest.NewRequest(http.MethodGet, otlp.PathLogs, nil)
+	for _, path := range []string{otlp.PathLogs, otlp.PathMetrics} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != 405 || w.Header().Get("Allow") != http.MethodPost || w.Header().Get("Content-Type") != otlp.ContentJSON {
+			t.Errorf("GET %s: %d, headers %v", path, w.Code, w.Header())
+		}
+		var st statuspb.Status
+		if err := protojson.Unmarshal(w.Body.Bytes(), &st); err != nil || st.Code != 12 || st.Message == "" {
+			t.Errorf("GET %s: body %s is no google.rpc.Status with UNIMPLEMENTED: %v", path, w.Body.String(), err)
+		}
+	}
+	// Like every other error, it is in the request's encoding.
+	r := httptest.NewRequest(http.MethodPut, otlp.PathLogs, nil)
+	r.Header.Set("Content-Type", otlp.ContentProtobuf)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
-	if w.Code != 405 {
-		t.Errorf("GET: %d", w.Code)
+	var st statuspb.Status
+	if err := proto.Unmarshal(w.Body.Bytes(), &st); err != nil || w.Code != 405 || w.Header().Get("Content-Type") != otlp.ContentProtobuf || st.Message == "" {
+		t.Errorf("protobuf PUT: %d %s %q: %v", w.Code, w.Header().Get("Content-Type"), w.Body.String(), err)
 	}
 	// A failing store is 503, which an exporter retries.
 	h = otlp.Handler(otlp.Options{Store: failing{store}})

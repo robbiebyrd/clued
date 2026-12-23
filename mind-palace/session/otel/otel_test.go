@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -275,6 +276,13 @@ func TestNewNeedsAnEndpoint(t *testing.T) {
 	}
 	if e := otel.New(session.Config{OTelEndpoint: "http://collector:4318", WalPath: "/tmp/x/events.wal"}); e == nil || e.StateDir != "/tmp/x/otel" {
 		t.Errorf("exporter = %+v", e)
+	}
+	// A WAL kept elsewhere leaves the state next to the config file.
+	dir := t.TempDir()
+	config := filepath.Join(dir, "config.json")
+	must(t, os.WriteFile(config, []byte(`{"otelEndpoint": "http://collector:4318", "walPath": "/tmp/x/events.wal"}`), 0o600))
+	if e := otel.New(session.LoadConfig(config)); e == nil || e.StateDir != filepath.Join(dir, "otel") {
+		t.Errorf("exporter with a walPath = %+v, want its state in %s", e, dir)
 	}
 }
 

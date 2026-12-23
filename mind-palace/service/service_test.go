@@ -756,6 +756,30 @@ func implInput(t *testing.T, links map[string]any, extra map[string]any) json.Ra
 	return out
 }
 
+func TestAddSpecAcceptsTheSameValuesForPlansAndStories(t *testing.T) {
+	s, _, _ := newService(t)
+	stories := s.Palace().Stories()
+	for name, c := range map[string]struct {
+		svc *Service
+		id  string
+	}{
+		"plan":  {s, create(t, s, "create-dsgn.json").ID()},
+		"story": {stories, createStory(t, stories, "").ID()},
+	} {
+		for _, spec := range []string{"./docs/x.md", "https://example.test/design", "git@example.test:org/designs"} {
+			d, err := c.svc.AddSpec(ctx, c.id, spec)
+			if err != nil {
+				t.Errorf("%s: addSpec %q: %v", name, spec, err)
+			} else if !contains(d.FrontMatter.Links.Specs, spec) {
+				t.Errorf("%s: specs = %v, want %q", name, d.FrontMatter.Links.Specs, spec)
+			}
+		}
+		if _, err := c.svc.AddSpec(ctx, c.id, "design"); !IsKind(err, KindValidation) {
+			t.Errorf("%s: addSpec of a bare word: %v, want %s", name, err, KindValidation)
+		}
+	}
+}
+
 func TestCreateImplLinksItsDesignPlanInsteadOfASpec(t *testing.T) {
 	s, _, _ := newService(t)
 	design := create(t, s, "create-dsgn.json")

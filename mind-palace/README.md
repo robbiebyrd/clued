@@ -365,9 +365,9 @@ when `MIND_PALACE_TEST_MONGODB_URI` points at a MongoDB.
 `disabledEnrichers`, `enabledEnrichers` (switches on enrichers that ship
 disabled, such as `privacy-redact`), `claudeAppConfigPath` (the Claude app
 config the account id is read from) and `devRepoPath` (read by the
-plugin's `scripts/clued` shim, not by the binary). The write-ahead log defaults
-to `events.wal` next to the config file and is set only through
-`CLUED_WAL_PATH`, not a config key. Environment variables override the file:
+plugin's `scripts/clued` shim, not by the binary). `walPath` is the write-ahead
+log (default `events.wal` next to the config file; an absolute path or
+`~/…`, a relative one is ignored). Environment variables override the file:
 `CLUED_MONGO_URL`, `CLUED_DB_NAME`, `CLUED_PORT`, `CLUED_PROJECTS_DIR`,
 `CLUED_FILE_HISTORY_DIR`, `CLUED_CLAUDE_APP_CONFIG_PATH`, `CLUED_WAL_PATH`.
 The other keys (`socketPath`, `otlpPort`, `statusLine`, `codexCapture`,

@@ -104,17 +104,19 @@ type RemoteConfig struct {
 }
 
 // GitHubConfig is the github: section of a repository's config: the
-// branch policy of the GitHub App sync. Zero fields are unset.
+// branch policy of the GitHub App sync. An empty Branches and nil counts
+// are unset; a set 0 is not, so validate can refuse it as the sync does.
 type GitHubConfig struct {
 	// Branches is active, default or all.
 	Branches string `yaml:"branches,omitempty" json:"branches,omitempty"`
 	// ActiveDays is how recent a push keeps a branch active.
-	ActiveDays int `yaml:"activeDays,omitempty" json:"activeDays,omitempty"`
+	ActiveDays *int `yaml:"activeDays,omitempty" json:"activeDays,omitempty"`
 	// MaxBranches caps the branches synced under all.
-	MaxBranches int `yaml:"maxBranches,omitempty" json:"maxBranches,omitempty"`
+	MaxBranches *int `yaml:"maxBranches,omitempty" json:"maxBranches,omitempty"`
 }
 
-// validate checks the set fields: a known mode, positive counts.
+// validate checks the set fields: a known mode, positive counts
+// (ghsync.ParseRepoConfig refuses the same values).
 func (g GitHubConfig) validate() []error {
 	var errs []error
 	switch strings.ToLower(strings.TrimSpace(g.Branches)) {
@@ -122,10 +124,10 @@ func (g GitHubConfig) validate() []error {
 	default:
 		errs = append(errs, fmt.Errorf("github.branches must be active, default or all, not %q", g.Branches))
 	}
-	if g.ActiveDays < 0 {
+	if g.ActiveDays != nil && *g.ActiveDays <= 0 {
 		errs = append(errs, errors.New("github.activeDays must be positive"))
 	}
-	if g.MaxBranches < 0 {
+	if g.MaxBranches != nil && *g.MaxBranches <= 0 {
 		errs = append(errs, errors.New("github.maxBranches must be positive"))
 	}
 	return errs
@@ -462,10 +464,10 @@ func (c *Config) Overlay(data []byte, ext string) error {
 		if g.Branches != "" {
 			c.GitHub.Branches = g.Branches
 		}
-		if g.ActiveDays != 0 {
+		if g.ActiveDays != nil {
 			c.GitHub.ActiveDays = g.ActiveDays
 		}
-		if g.MaxBranches != 0 {
+		if g.MaxBranches != nil {
 			c.GitHub.MaxBranches = g.MaxBranches
 		}
 	}
