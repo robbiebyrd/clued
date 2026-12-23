@@ -843,34 +843,45 @@ starts the local daemon the way `hooks/session-start` does for Claude Code
 (section 2.3). It does nothing in remote mode (`serverUrl` or
 `CLUED_SERVER_URL`), with `CLUED_NO_CAPTURE=1` (the listener is skipped), in a
 Claude Code cloud container (`CLAUDE_CODE_REMOTE=true`), for a `--config`
-other than the default `~/.claude/plugins/data/clued/config.json`, or when
+other than the default `~/.claude/plugins/data/clued/config.json`, when
 `codex-hooks.json` (the record `hook install --agent codex` writes) is not
-next to that config. Otherwise, in the config folder:
+next to that config, or on Windows: the launcher is a bash script that cannot
+be executed there, so the start is skipped and nothing is logged. Otherwise, in the config folder:
 
 1. It takes `daemon.start.lock` (an exclusive `flock`, created 0600, never
-   through a symlink; none on Windows), waiting for another start to finish,
+   through a symlink), waiting for another start to finish,
    so session starts that run at once launch one daemon.
-2. It removes `bin/.rebuilt`, runs `bin/clued-hook --locate` (the launcher,
-   which runs the plugin's `scripts/clued`: the binary it would run, the
-   release the plugin pins, a dev build rebuilt first when `devRepoPath` is
-   set), and stops this config's daemon when the shim rebuilt it
-   (`bin/.rebuilt` came back), or when the located path differs from
-   `daemon.binary` and the daemon answers `GET /health` on its socket (or
-   anything does on its TCP port). The daemon to stop is found and checked
-   by the rules of section 2.3 (`daemon.pid` next to the socket, else the
-   `lsof` listener on the port holding no `daemon.lock`; `ps -ww` shows a
-   process of the user's whose command line ends in `/mind-palace session
-   daemon`); it is sent `SIGTERM` and waited for up to 5 s. Nothing is
-   stopped by name.
-3. When nothing answers on the socket (the port on Windows), it writes the
-   located path to `daemon.binary` (0600), starts `bin/clued-hook session
-   daemon` in a new session (detached: it outlives the hook run) with stdout
-   and stderr in `daemon.log` (truncated), and polls the health endpoint for
-   up to 3 s. A daemon that exits in that time is the hook.log line
-   `codex: background listener daemon-start: error: SessionStart
-   session=<id>: daemon exited on startup: <the log's last line>`; one still
-   starting is not a problem (the capture writes the event to the WAL,
-   which the daemon replays).
+2. It runs `bin/clued-hook --locate` (the launcher, which runs the plugin's
+   `scripts/clued`: the binary it would run, the release the plugin pins, a
+   dev build rebuilt first when `devRepoPath` is set), and stops this
+   config's daemon when it is older than that binary: the located path
+   differs from `daemon.binary` and the daemon answers `GET /health` on its
+   socket (or anything does on its TCP port), or the file at the located
+   path was modified after `daemon.pid` was written, which is when the
+   daemon started (a time in the future is ignored). The second rule sees a
+   dev build whoever rebuilt it, the hook run Codex just started included;
+   `bin/.rebuilt` is `hooks/session-start`'s signal and is neither read nor
+   removed. The daemon to stop is found and checked by the rules of section
+   2.3 (`daemon.pid` next to the socket, else the `lsof` listener on the port
+   holding no `daemon.lock`; `ps -ww` shows a process of the user's whose
+   command line ends in `/mind-palace session daemon`); it is sent `SIGTERM`
+   and waited for up to 5 s. Nothing is stopped by name.
+3. When nothing answers on the socket, it writes the located path to
+   `daemon.binary` (0600), starts `bin/clued-hook session daemon` in a new
+   session (detached: it outlives the hook run) with the config folder as its
+   working directory and stdout and stderr appended to `daemon.log`, and
+   polls the health endpoint for up to 3 s. A daemon that exits in that time
+   is the hook.log line `codex: background listener daemon-start: error:
+   SessionStart session=<id>: daemon exited on startup: <the last line it
+   logged>`; one still starting is not a problem (the capture writes the
+   event to the WAL, which the daemon replays), nor is one that exits because
+   another daemon of the config holds the lock.
+
+When the launcher resolves no binary and no daemon answers, nothing is
+launched and `daemon.binary` stays; the hook.log line gives the shim's
+reason. The same holds when the listener's 15 s end before the launch: what
+could not be checked in time is never taken for a missing daemon or binary.
+An older daemon is stopped only with 6 s left, enough to start the next.
 
 A second daemon of the same config, started anyway (by Claude Code's
 `session-start` at the same moment, or after the 3 s wait), cannot take the

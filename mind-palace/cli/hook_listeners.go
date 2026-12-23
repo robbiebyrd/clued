@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
-	"github.com/robbiebyrd/clued/mind-palace/agenthook/register"
 	"github.com/robbiebyrd/clued/mind-palace/config"
 	"github.com/robbiebyrd/clued/mind-palace/hookguard"
 	"github.com/robbiebyrd/clued/mind-palace/kind"
@@ -213,24 +212,14 @@ func (a *App) listenCapture(ctx context.Context, ev *agenthook.Event) error {
 var ensureDaemon = daemonstart.Ensure
 
 // listenDaemonStart starts the local daemon at a Codex session start when
-// none answers, as hooks/session-start does for Claude Code: in local mode
-// only, outside a Claude Code cloud container, for the default config (the
-// launcher and the daemon it runs read that one) and only once Codex's hooks
-// are installed (the record codex-hooks.json next to it).
+// none answers, as hooks/session-start does for Claude Code
+// (daemonstart.ForCodex says when).
 func (a *App) listenDaemonStart(ctx context.Context, ev *agenthook.Event) error {
-	cfg := a.sessionConfig()
-	if cfg.Remote() || os.Getenv("CLAUDE_CODE_REMOTE") == "true" {
+	o, ok := daemonstart.ForCodex(a.sessionConfig(), defaultConfigFolder(a.sess.configPath))
+	if !ok {
 		return nil
 	}
-	dir := defaultConfigFolder(a.sess.configPath)
-	if dir == "" || !register.CodexRecorded(filepath.Join(dir, register.CodexRecordName)) {
-		return nil
-	}
-	_, err := ensureDaemon(ctx, daemonstart.Options{
-		Endpoint: cfg.DaemonEndpoint(), Port: cfg.Port, Dir: dir,
-		Launcher: filepath.Join(dir, "bin", register.LauncherName),
-	})
-	if err != nil {
+	if _, err := ensureDaemon(ctx, o); err != nil {
 		return fmt.Errorf("%s session=%s: %w", ev.NativeName, ev.Session.ID, err)
 	}
 	return nil

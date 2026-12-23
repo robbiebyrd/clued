@@ -3,8 +3,8 @@
 // is resolved and run through the hook launcher (<config dir>/bin/clued-hook,
 // which runs the plugin's scripts/clued), the path it resolves is recorded
 // in daemon.binary, and a daemon of this config that runs another binary
-// (a plugin update pinned a new release, a dev checkout was rebuilt) is
-// stopped first. It only ever signals a process that is this user's
+// (a plugin update pinned a new release) or an older build of the same path
+// (a dev checkout was rebuilt since it started) is stopped first. It only ever signals a process that is this user's
 // `mind-palace session daemon` named by this config's pid file (or, for a
 // daemon from before the pid file, the one listening on its port and
 // holding no daemon.lock), never one matched by name alone.
@@ -20,6 +20,7 @@ package daemonstart
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -47,9 +48,6 @@ const (
 	LogFile = "daemon.log"
 	// StartLock serialises the starts of this package.
 	StartLock = "daemon.start.lock"
-	// RebuiltMarker is the file scripts/clued touches in the launcher's
-	// folder (<config dir>/bin) when it rebuilt a dev checkout.
-	RebuiltMarker = ".rebuilt"
 )
 
 // Default waits, the ones hooks/session-start uses.
@@ -59,6 +57,10 @@ const (
 )
 
 const pollInterval = 100 * time.Millisecond
+
+// replaceMargin is the time a replacement needs beyond StopWait: the launch
+// of the new daemon.
+const replaceMargin = time.Second
 
 // Options locates the daemon of one config.
 type Options struct {
@@ -82,8 +84,8 @@ type Options struct {
 
 // Result says what Ensure did.
 type Result struct {
-	// Stopped: a daemon of this config running another binary (or a
-	// rebuilt one) was stopped.
+	// Stopped: a daemon of this config running another binary (or an older
+	// build of the same one) was stopped.
 	Stopped bool
 	// Started: a daemon was launched.
 	Started bool
@@ -94,9 +96,15 @@ type Result struct {
 // Ensure makes sure a daemon of the config answers: it stops one that runs
 // an older binary than the launcher resolves, then starts one, detached,
 // when none answers, and waits up to StartWait for it to answer. A daemon
-// that exits during the wait is an error naming the last line of
-// daemon.log; one that is still starting when the wait ends is not (the
-// capture's write-ahead log keeps the events until it replays them).
+// that exits during the wait is an error naming the last line it wrote to
+// daemon.log, unless it made way for another daemon of the config; one that
+// is still starting when the wait ends is not (the capture's write-ahead
+// log keeps the events until it replays them).
+//
+// When ctx ends before the launch, Ensure returns its error with
+// daemon.binary as it was and nothing launched: a caller that gave up (the
+// hook dispatcher abandons a listener past its timeout, it cannot stop it)
+// says nothing about the binary or the daemon.
 func Ensure(ctx context.Context, o Options) (Result, error) {
 	var res Result
 	if o.StartWait <= 0 {
@@ -120,57 +128,118 @@ func Ensure(ctx context.Context, o Options) (Result, error) {
 	}
 	defer unlock()
 
-	rebuilt := filepath.Join(filepath.Dir(o.Launcher), RebuiltMarker)
-	_ = os.Remove(rebuilt)
-	resolved := locate(ctx, o.Launcher)
-	_, statErr := os.Stat(rebuilt)
-	wasRebuilt := statErr == nil
-
+	resolved, locateErr := locate(ctx, o.Launcher)
+	if err := ctx.Err(); err != nil {
+		return res, fmt.Errorf("daemon start: %w", err)
+	}
 	marker := filepath.Join(o.Dir, BinaryMarker)
-	if wasRebuilt {
-		res.Stopped = o.stop(ctx)
-	} else if resolved != "" && readMarker(marker) != resolved && (o.Endpoint.Healthy(ctx) || o.tcpHealthy(ctx)) {
-		res.Stopped = o.stop(ctx)
+	if resolved != "" {
+		replace := o.outdated(resolved) ||
+			(readMarker(marker) != resolved && (o.Endpoint.Healthy(ctx) || o.tcpHealthy(ctx)))
+		if replace {
+			if pid, ok := o.Pid(ctx); ok {
+				// A daemon is only stopped with the time left to start the next.
+				if end, ok := ctx.Deadline(); ok && time.Until(end) < o.StopWait+replaceMargin {
+					return res, fmt.Errorf("daemon start: no time left to replace the older daemon: %w", context.DeadlineExceeded)
+				}
+				res.Stopped = o.stop(ctx, pid)
+			}
+		}
 	}
 
-	if o.Endpoint.Healthy(ctx) {
-		res.Answering = true
+	res.Answering = o.Endpoint.Healthy(ctx)
+	if res.Answering {
 		return res, nil
+	}
+	// A probe under an ended ctx fails whatever the daemon does.
+	if err := ctx.Err(); err != nil {
+		return res, fmt.Errorf("daemon start: %w", err)
+	}
+	if locateErr != nil {
+		return res, fmt.Errorf("daemon start: %w", locateErr)
 	}
 	if err := os.WriteFile(marker, []byte(resolved+"\n"), 0o600); err != nil {
 		return res, fmt.Errorf("daemon start: %w", err)
 	}
+	logPath := filepath.Join(o.Dir, LogFile)
+	logStart := fileSize(logPath)
 	exited, err := o.launch()
 	if err != nil {
 		return res, fmt.Errorf("daemon start: %w", err)
 	}
 	res.Started = true
-	deadline := time.Now().Add(o.StartWait)
-	for time.Now().Before(deadline) {
+	for deadline := time.Now().Add(o.StartWait); time.Now().Before(deadline); {
+		var gone bool
 		select {
 		case <-ctx.Done():
 			return res, nil
 		case <-exited:
-			return res, fmt.Errorf("daemon exited on startup: %s", lastLine(filepath.Join(o.Dir, LogFile)))
-		case <-time.After(200 * time.Millisecond):
+			gone = true
+		case <-time.After(2 * pollInterval):
 		}
 		if o.Endpoint.Healthy(ctx) {
 			res.Answering = true
 			return res, nil
 		}
+		if gone {
+			// Another daemon of the config holds the lock (one still
+			// starting when this one was launched): that one serves.
+			line, lost := startupOutput(logPath, logStart)
+			if lost {
+				return res, nil
+			}
+			return res, fmt.Errorf("daemon exited on startup: %s", line)
+		}
 	}
 	return res, nil
 }
 
-// locate is the binary the launcher resolves, "" when it resolves none.
-func locate(ctx context.Context, launcher string) string {
-	cmd := exec.CommandContext(ctx, launcher, "--locate")
-	cmd.Stderr = io.Discard
-	out, err := cmd.Output()
-	if err != nil {
-		return ""
+// outdated reports whether the binary at path was written after this
+// config's daemon started (the time of its daemon.pid, which it writes once
+// it holds its lock): the daemon then runs an older build of the same path.
+// That holds whoever rebuilt it: in a dev checkout every run of
+// scripts/clued rebuilds, the hook run that led here included, so the
+// shim's own signal (bin/.rebuilt) says nothing here; it is
+// hooks/session-start's and is left alone. A binary dated in the future is
+// no evidence (it would restart the daemon at every session start).
+func (o Options) outdated(path string) bool {
+	pidfile, ok := o.pidFile()
+	if !ok {
+		return false
 	}
-	return strings.TrimSpace(string(out))
+	started, err := os.Stat(pidfile)
+	if err != nil {
+		return false
+	}
+	built, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	return built.ModTime().After(started.ModTime()) && !built.ModTime().After(time.Now())
+}
+
+// locate is the binary the launcher resolves; the error says why it
+// resolves none, in the shim's words.
+func locate(ctx context.Context, launcher string) (string, error) {
+	cmd := exec.CommandContext(ctx, launcher, "--locate")
+	// A build or a download the shim started may outlive it and hold its
+	// output open: do not wait for that once ctx ends.
+	cmd.WaitDelay = pollInterval
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if path := strings.TrimSpace(string(out)); err == nil && path != "" {
+		return path, nil
+	}
+	for line := range strings.Lines(stderr.String()) {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "clued: ") {
+			return "", errors.New(strings.TrimPrefix(line, "clued: "))
+		}
+	}
+	if err != nil {
+		return "", fmt.Errorf("the launcher resolves no binary: %w", err)
+	}
+	return "", errors.New("the launcher resolves no binary")
 }
 
 // readMarker is the path daemon.binary records.
@@ -183,16 +252,18 @@ func readMarker(path string) string {
 }
 
 // launch starts `<Launcher> session daemon` in a new session with its
-// output to daemon.log (truncated, as session-start does) and returns a
-// channel closed when it exits. Nothing ties it to the caller: it outlives
-// the hook run.
+// output added to daemon.log and returns a channel closed when it exits.
+// The log is not truncated: a daemon still starting may be writing to it.
+// Nothing ties the daemon to the caller: it outlives the hook run, and it
+// runs in the config folder, so it keeps no project's folder busy.
 func (o Options) launch() (<-chan struct{}, error) {
-	logf, err := os.OpenFile(filepath.Join(o.Dir, LogFile), os.O_WRONLY|os.O_CREATE|os.O_TRUNC|os.O_APPEND, 0o600)
+	logf, err := os.OpenFile(filepath.Join(o.Dir, LogFile), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, err
 	}
 	defer logf.Close()
 	cmd := exec.Command(o.Launcher, "session", "daemon")
+	cmd.Dir = o.Dir
 	cmd.SysProcAttr = detachAttr()
 	cmd.Stdout, cmd.Stderr = logf, logf
 	if err := cmd.Start(); err != nil {
@@ -206,14 +277,34 @@ func (o Options) launch() (<-chan struct{}, error) {
 	return exited, nil
 }
 
-// lastLine is the last non-empty line of the file at path.
-func lastLine(path string) string {
-	b, err := os.ReadFile(path)
+// fileSize is the size of the file at path, 0 when there is none.
+func fileSize(path string) int64 {
+	info, err := os.Stat(path)
 	if err != nil {
-		return "(no " + filepath.Base(path) + ")"
+		return 0
 	}
-	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
-	return strings.TrimSpace(lines[len(lines)-1])
+	return info.Size()
+}
+
+// startupOutput is what a daemon launched when the log at path had from
+// bytes says about its exit: the last line written since, and whether it
+// lost the one-daemon lock to another (which may be logging there too).
+func startupOutput(path string, from int64) (last string, lost bool) {
+	last = "no output in " + filepath.Base(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return last, false
+	}
+	defer f.Close()
+	b, _ := io.ReadAll(io.NewSectionReader(f, from, 1<<20))
+	for line := range strings.Lines(string(b)) {
+		if line = strings.TrimSpace(line); line == "" {
+			continue
+		}
+		last = line
+		lost = lost || strings.HasPrefix(line, daemon.AlreadyRunning)
+	}
+	return last, lost
 }
 
 // tcpHealthy reports whether something answers GET /health on the daemon's
@@ -238,14 +329,10 @@ func (o Options) tcpHealthy(ctx context.Context) bool {
 	return resp.StatusCode == http.StatusOK
 }
 
-// stop stops this config's daemon (Pid) and waits up to StopWait for it to
+// stop stops this config's daemon, pid (Pid), and waits up to StopWait for it to
 // exit, so the daemon started next finds its lock free. It reports whether
 // it signalled one.
-func (o Options) stop(ctx context.Context) bool {
-	pid, ok := o.Pid(ctx)
-	if !ok {
-		return false
-	}
+func (o Options) stop(ctx context.Context, pid int) bool {
 	p, err := os.FindProcess(pid)
 	if err != nil || p.Signal(syscall.SIGTERM) != nil {
 		return false

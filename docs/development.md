@@ -169,7 +169,7 @@ always matches the hooks it shipped with.
 
 To run the plugin against your own checkout, add `"devRepoPath": "/path/to/clued"`
 to the config file: `scripts/clued` rebuilds the binary when sources change and
-`session-start` restarts the daemon.
+the next session start (Claude Code's or Codex's) restarts the daemon.
 
 `docker-compose.transcripts.yml` starts a MongoDB on port 27018 for the
 Docker setup option. It publishes the port on every interface without

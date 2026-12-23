@@ -103,15 +103,156 @@ if [ "$1 $2" = "session daemon" ]; then
 fi
 exec "`+filepath.Join(binaryDir(t), "mind-palace")+`" "$@"
 `)
+	stopRecorded(t, pids)
+	return bin, events, launches
+}
+
+// stopRecorded stops, when the test ends, every process whose pid is a line
+// of the file pids: SIGTERM, then SIGKILL after 5 s.
+func stopRecorded(t *testing.T, pids string) {
+	t.Helper()
 	t.Cleanup(func() {
 		b, _ := os.ReadFile(pids)
 		for _, l := range strings.Fields(string(b)) {
-			if pid, err := strconv.Atoi(l); err == nil && pid > 0 {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
+			pid, err := strconv.Atoi(l)
+			if err != nil || pid <= 0 {
+				continue
 			}
+			_ = syscall.Kill(pid, syscall.SIGTERM)
+			for i := 0; i < 100 && syscall.Kill(pid, 0) == nil; i++ {
+				time.Sleep(50 * time.Millisecond)
+			}
+			_ = syscall.Kill(pid, syscall.SIGKILL)
 		}
 	})
-	return bin, events, launches
+}
+
+// devDaemon is the source of a dev checkout's binary, small enough to build
+// in a test: `session daemon` serves the daemon's socket, writes daemon.pid
+// next to it, its pid to $CLUED_FAKE_PIDS and each event to
+// $CLUED_FAKE_EVENTS; anything else is the real binary.
+const devDaemon = `package main
+
+import (
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+)
+
+func add(path, line string) {
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	fmt.Fprintln(f, line)
+	f.Close()
+}
+
+func main() {
+	if strings.Join(os.Args[1:], " ") != "session daemon" {
+		panic(syscall.Exec(os.Getenv("CLUED_REAL_BINARY"), os.Args, os.Environ()))
+	}
+	add(os.Getenv("CLUED_FAKE_PIDS"), fmt.Sprint(os.Getpid()))
+	sock := os.Getenv("CLUED_SOCKET_PATH")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		panic(err)
+	}
+	pidfile := filepath.Join(filepath.Dir(sock), "daemon.pid")
+	os.WriteFile(pidfile, []byte(fmt.Sprintf("%d\n%s\n", os.Getpid(), sock)), 0o600)
+	go http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if b, _ := io.ReadAll(r.Body); r.Method == "POST" {
+			add(os.Getenv("CLUED_FAKE_EVENTS"), strings.ReplaceAll(string(b), "\n", " "))
+		}
+	}))
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM)
+	<-stop
+	ln.Close()
+	os.Remove(pidfile)
+}
+`
+
+// A developer who uses only Codex: devRepoPath is set, so the shim rebuilds
+// in the hook run Codex starts, before the listener looks. The session
+// start after a source change replaces the daemon; one without a change
+// keeps it.
+func TestCodexSessionStartReplacesTheDaemonOfAnOlderDevBuild(t *testing.T) {
+	real := filepath.Join(binaryDir(t), "mind-palace")
+	goEnv, err := exec.Command("go", "env", "GOROOT", "GOCACHE").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	goDirs := strings.Fields(string(goEnv))
+	repo, dir := t.TempDir(), t.TempDir()
+	source := filepath.Join(repo, "mind-palace", "cmd", "mind-palace", "main.go")
+	if err := os.MkdirAll(filepath.Dir(source), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for path, body := range map[string]string{
+		source: devDaemon,
+		filepath.Join(repo, "mind-palace", "go.mod"): "module example.com/dev\n\ngo 1.24\n",
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	events, pids := filepath.Join(dir, "events.jsonl"), filepath.Join(dir, "pids")
+	stopRecorded(t, pids)
+	env, launcher := codexDaemonHome(t, filepath.Join(goDirs[0], "bin")+":"+binaryDir(t),
+		"CLUED_FAKE_EVENTS="+events, "CLUED_FAKE_PIDS="+pids, "CLUED_REAL_BINARY="+real,
+		"GOCACHE="+goDirs[1], "GOTOOLCHAIN=local", "GOFLAGS=")
+	home := envValue(env, "HOME")
+	raw, err := os.ReadFile(dataPath(home, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := strings.Replace(string(raw), "{", fmt.Sprintf("{%q:%q,", "devRepoPath", repo), 1)
+	if err := os.WriteFile(dataPath(home, "config.json"), []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	started := 0
+	sessionStart := func() (daemon string) {
+		t.Helper()
+		started++
+		body := fmt.Sprintf(`{"session_id":"cx-dev-%d","cwd":"/work/alpha","hook_event_name":"SessionStart","source":"startup"}`, started)
+		if r := runScript(t, launcher, body, env, "hook", "run", "--agent", "codex"); r.code != 0 {
+			t.Fatalf("hook run: %+v", r)
+		}
+		// The capture runs after the daemon start: its event marks the end.
+		if lines := waitForLines(t, events, started); len(lines) != started {
+			hookLog, _ := os.ReadFile(dataPath(home, "hook.log"))
+			t.Fatalf("session start %d: %d events reached a daemon; hook.log:\n%s", started, len(lines), hookLog)
+		}
+		b, err := os.ReadFile(filepath.Join(filepath.Dir(envValue(env, "CLUED_SOCKET_PATH")), "daemon.pid"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		daemon, _, _ = strings.Cut(string(b), "\n")
+		return daemon
+	}
+
+	first := sessionStart()
+	if again := sessionStart(); again != first {
+		t.Errorf("the daemon was replaced (%s, then %s) without a rebuild", first, again)
+	}
+	if err := os.WriteFile(source, []byte(devDaemon+"\nconst changed = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	second := sessionStart()
+	if second == first {
+		t.Fatalf("the daemon %s of the older build still runs after a rebuild", first)
+	}
+	if again := sessionStart(); again != second {
+		t.Errorf("the daemon was replaced (%s, then %s) without another rebuild", second, again)
+	}
+	if n := countLines(pids); n != 2 {
+		t.Errorf("%d daemons were started, want 2", n)
+	}
 }
 
 func countLines(path string) int {
@@ -246,18 +387,16 @@ func TestCodexSessionStartStartsTheRealDaemon(t *testing.T) {
 		_ = client.Database(db).Drop(context.Background())
 		_ = client.Disconnect(context.Background())
 	})
-	env, launcher := codexDaemonHome(t, binaryDir(t), "CLUED_MONGO_URL="+uri, "CLUED_DB_NAME="+db)
+	// The daemon's pid is recorded as it is launched (exec keeps it), so
+	// one that never gets as far as daemon.pid is stopped too.
+	bin, pids := t.TempDir(), filepath.Join(t.TempDir(), "pids")
+	writeExecutable(t, bin, "mind-palace", `#!/bin/sh
+[ "$1 $2" = "session daemon" ] && echo $$ >> "`+pids+`"
+exec "`+filepath.Join(binaryDir(t), "mind-palace")+`" "$@"
+`)
+	stopRecorded(t, pids)
+	env, launcher := codexDaemonHome(t, bin, "CLUED_MONGO_URL="+uri, "CLUED_DB_NAME="+db)
 	pidfile := filepath.Join(filepath.Dir(envValue(env, "CLUED_SOCKET_PATH")), "daemon.pid")
-	t.Cleanup(func() {
-		b, _ := os.ReadFile(pidfile)
-		first, _, _ := strings.Cut(string(b), "\n")
-		if pid, err := strconv.Atoi(first); err == nil && pid > 0 {
-			_ = syscall.Kill(pid, syscall.SIGTERM)
-			for i := 0; i < 100 && syscall.Kill(pid, 0) == nil; i++ {
-				time.Sleep(50 * time.Millisecond)
-			}
-		}
-	})
 
 	body := `{"session_id":"cx-real","cwd":"/work/alpha","hook_event_name":"SessionStart","source":"startup"}`
 	if r := runScript(t, launcher, body, env, "hook", "run", "--agent", "codex"); r.code != 0 {

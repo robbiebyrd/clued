@@ -4,6 +4,7 @@ package daemonstart_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -64,7 +65,7 @@ func fakeDaemon(sock string) {
 // fixture is a config folder with a launcher whose `--locate` prints
 // `located` (or what the file "located" holds) and whose `session daemon`
 // appends a line to "launches" and runs this test binary as the daemon
-// through a link named mind-palace, so its command line ends in
+// through a copy named mind-palace, so its command line ends in
 // "mind-palace session daemon" as a real one does.
 type fixture struct {
 	dir, sock, bin string
@@ -78,11 +79,16 @@ func newFixture(t *testing.T, daemonScript string) *fixture {
 	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// A copy, not a link: a test dates it as a rebuild would.
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(exe, f.bin); err != nil {
+	raw, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.bin, raw, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "located"), []byte(f.bin+"\n"), 0o600); err != nil {
@@ -94,7 +100,7 @@ func newFixture(t *testing.T, daemonScript string) *fixture {
 	launcher := filepath.Join(dir, "bin", "clued-hook")
 	script := "#!/bin/sh\nD=" + strconv.Quote(dir) + "\n" +
 		`case "$1" in
---locate) [ -f "$D/rebuild" ] && touch "$D/bin/.rebuilt"; cat "$D/located" ;;
+--locate) [ -f "$D/slow" ] && sleep 2; [ -f "$D/unresolved" ] && { echo "clued: mind-palace binary not found for x" >&2; echo "more help" >&2; exit 1; }; cat "$D/located" ;;
 session) echo launch >> "$D/launches"; ` + daemonScript + ` ;;
 esac
 `
@@ -229,23 +235,199 @@ func TestEnsureReplacesADaemonOfAnotherBinary(t *testing.T) {
 	}
 }
 
-// A dev checkout the launcher rebuilt restarts the daemon, whose binary
-// path does not change.
-func TestEnsureRestartsTheDaemonAfterARebuild(t *testing.T) {
+// A binary written after the daemon started (a dev checkout rebuilt by any
+// run of the shim, so at the same path) replaces the daemon, once: the next
+// start finds a daemon newer than its binary. bin/.rebuilt is
+// session-start's signal: it decides nothing here and stays.
+func TestEnsureReplacesADaemonOlderThanItsBinary(t *testing.T) {
 	f := newFixture(t, "")
 	if _, err := daemonstart.Ensure(context.Background(), f.opts); err != nil {
 		t.Fatal(err)
 	}
 	old := f.pid(t)
-	if err := os.WriteFile(filepath.Join(f.dir, "rebuild"), nil, 0o600); err != nil {
+	rebuilt := filepath.Join(f.dir, "bin", ".rebuilt")
+	if err := os.WriteFile(rebuilt, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The marker alone, of a build the daemon already runs, replaces nothing.
+	if res, err := daemonstart.Ensure(context.Background(), f.opts); err != nil || res.Stopped || res.Started {
+		t.Fatalf("without a newer binary: %+v, %v; want the daemon kept", res, err)
+	}
+
+	time.Sleep(20 * time.Millisecond)
+	now := time.Now()
+	if err := os.Chtimes(f.bin, now, now); err != nil {
 		t.Fatal(err)
 	}
 	res, err := daemonstart.Ensure(context.Background(), f.opts)
-	if err != nil || !res.Stopped || !res.Started {
-		t.Fatalf("result = %+v, %v; want a restart", res, err)
+	if err != nil || !res.Stopped || !res.Started || !res.Answering {
+		t.Fatalf("result = %+v, %v; want the daemon replaced", res, err)
 	}
 	if daemonstart.IsDaemon(context.Background(), old) {
 		t.Errorf("the old daemon %d still runs", old)
+	}
+	if res, err := daemonstart.Ensure(context.Background(), f.opts); err != nil || res.Stopped || res.Started {
+		t.Errorf("the start after: %+v, %v; want the daemon kept", res, err)
+	}
+	if n := f.launches(t); n != 2 {
+		t.Errorf("%d launches, want 2", n)
+	}
+	if _, err := os.Stat(rebuilt); err != nil {
+		t.Errorf("session-start's marker: %v", err)
+	}
+}
+
+// A binary dated in the future does not restart the daemon at every start.
+func TestEnsureIgnoresABinaryFromTheFuture(t *testing.T) {
+	f := newFixture(t, "")
+	if _, err := daemonstart.Ensure(context.Background(), f.opts); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(f.bin, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := daemonstart.Ensure(context.Background(), f.opts); err != nil || res.Stopped || res.Started {
+		t.Errorf("result = %+v, %v; want the daemon kept", res, err)
+	}
+}
+
+// A context that ends while the launcher resolves the binary says nothing
+// about the daemon: nothing is launched or stopped and daemon.binary stays,
+// with a daemon answering or without one.
+func TestEnsureDoesNothingOnceItsContextEnds(t *testing.T) {
+	for _, running := range []bool{true, false} {
+		t.Run(fmt.Sprintf("daemon running %v", running), func(t *testing.T) {
+			f := newFixture(t, "")
+			launches := 0
+			if running {
+				if _, err := daemonstart.Ensure(context.Background(), f.opts); err != nil {
+					t.Fatal(err)
+				}
+				launches = 1
+			}
+			marker := filepath.Join(f.dir, daemonstart.BinaryMarker)
+			if err := os.WriteFile(marker, []byte("/recorded/mind-palace\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(f.dir, "slow"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			defer cancel()
+			begun := time.Now()
+			res, err := daemonstart.Ensure(ctx, f.opts)
+			if !errors.Is(err, context.DeadlineExceeded) || res.Started || res.Stopped {
+				t.Errorf("result = %+v, %v; want nothing done and the deadline's error", res, err)
+			}
+			if d := time.Since(begun); d > 1500*time.Millisecond {
+				t.Errorf("Ensure took %v: it waited for the launcher past its context", d)
+			}
+			if n := f.launches(t); n != launches {
+				t.Errorf("%d launches, want %d", n, launches)
+			}
+			if b, _ := os.ReadFile(marker); string(b) != "/recorded/mind-palace\n" {
+				t.Errorf("daemon.binary = %q, want it as it was", b)
+			}
+			if running && !f.opts.Endpoint.Healthy(context.Background()) {
+				t.Error("the running daemon no longer answers")
+			}
+		})
+	}
+}
+
+// An older daemon is not stopped when too little time is left to start the
+// next one.
+func TestEnsureKeepsAnOlderDaemonItHasNoTimeToReplace(t *testing.T) {
+	f := newFixture(t, "")
+	if _, err := daemonstart.Ensure(context.Background(), f.opts); err != nil {
+		t.Fatal(err)
+	}
+	old := f.pid(t)
+	marker := filepath.Join(f.dir, daemonstart.BinaryMarker)
+	if err := os.WriteFile(marker, []byte("/old/mind-palace\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second) // under StopWait
+	defer cancel()
+	res, err := daemonstart.Ensure(ctx, f.opts)
+	if err == nil || res.Stopped || res.Started {
+		t.Errorf("result = %+v, %v; want an error and the daemon kept", res, err)
+	}
+	if f.pid(t) != old {
+		t.Error("the daemon was replaced")
+	}
+	if b, _ := os.ReadFile(marker); string(b) != "/old/mind-palace\n" {
+		t.Errorf("daemon.binary = %q: the next start would not replace the daemon", b)
+	}
+}
+
+// A launcher that resolves no binary launches nothing; the error is the
+// shim's reason. A daemon that answers is kept, without an error.
+func TestEnsureWithoutABinary(t *testing.T) {
+	f := newFixture(t, "")
+	unresolved := filepath.Join(f.dir, "unresolved")
+	if err := os.WriteFile(unresolved, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := daemonstart.Ensure(context.Background(), f.opts)
+	if err == nil || err.Error() != "daemon start: mind-palace binary not found for x" || res.Started {
+		t.Errorf("result = %+v, %v", res, err)
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, daemonstart.BinaryMarker)); err == nil {
+		t.Error("daemon.binary written without a binary")
+	}
+
+	os.Remove(unresolved)
+	if _, err := daemonstart.Ensure(context.Background(), f.opts); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(unresolved, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := daemonstart.Ensure(context.Background(), f.opts); err != nil || !res.Answering || res.Stopped {
+		t.Errorf("with a daemon answering: %+v, %v", res, err)
+	}
+	if n := f.launches(t); n != 1 {
+		t.Errorf("%d launches, want 1", n)
+	}
+}
+
+// A daemon launched next to one still starting loses the lock: that is no
+// error, and the log keeps what the other one wrote.
+func TestEnsureNextToADaemonStillStarting(t *testing.T) {
+	f := newFixture(t, `echo "clued daemon already running (another clued daemon holds x)" >&2; echo "late line of the other daemon" >&2`)
+	logPath := filepath.Join(f.dir, daemonstart.LogFile)
+	if err := os.WriteFile(logPath, []byte("connecting to the store\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := daemonstart.Ensure(context.Background(), f.opts); err != nil {
+		t.Errorf("err = %v, want none", err)
+	}
+	if b, _ := os.ReadFile(logPath); !strings.HasPrefix(string(b), "connecting to the store\n") {
+		t.Errorf("daemon.log = %q, want the first daemon's output kept", b)
+	}
+
+	// The line of an earlier start says nothing about this one.
+	g := newFixture(t, `exit 1`)
+	if err := os.WriteFile(filepath.Join(g.dir, daemonstart.LogFile), []byte("clued daemon already running (x)\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := daemonstart.Ensure(context.Background(), g.opts); err == nil || !strings.Contains(err.Error(), "daemon exited on startup: no output in daemon.log") {
+		t.Errorf("err = %v, want the silent exit reported", err)
+	}
+}
+
+// The daemon runs in the config folder, not in the project the hook ran in.
+func TestTheDaemonRunsInTheConfigFolder(t *testing.T) {
+	f := newFixture(t, `pwd -P > "$D/cwd"; exit 1`)
+	_, _ = daemonstart.Ensure(context.Background(), f.opts)
+	want, err := filepath.EvalSymlinks(f.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(f.dir, "cwd")); strings.TrimSpace(string(b)) != want {
+		t.Errorf("the daemon ran in %q, want %q", b, want)
 	}
 }
 
