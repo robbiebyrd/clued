@@ -6,7 +6,7 @@ type: feat
 status: in_progress
 priority: "3"
 created: "2026-12-21T14:50:42.925Z"
-updated: "2026-12-23T12:19:01.117Z"
+updated: "2026-12-23T14:46:58.741Z"
 started: "2026-12-23T10:41:20.130Z"
 tags:
   - codex
@@ -34,7 +34,7 @@ progress:
   "2":
     status: complete
   "3":
-    status: pending
+    status: in_progress
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
@@ -77,3 +77,5 @@ Visible reasoning, an image, an API error, a long-running script, a successful M
 ### 2026-12-23T12:18:59.882Z - Built and reviewed (2026-12-23), in draft pull request #125 on top of #124. Three reviews gave ten important and eleven minor findings; the important ones are fixed and a fourth review confirmed it. The goldens were read by agents: by the one that wrote the adapter, and in part by a reviewer. Whole suite passes with the race detector, without MongoDB. Each row of the mapping was compared with the recorded and synthetic lines: all are covered. Step 3 and its criterion wait for the recordings.
 
 ### 2026-12-23T12:19:01.117Z - For the stories that move readers: join a call, its output and its item by action id and count errors by id. The status running is no outcome, but an exit code on any line of the action overrules it. A system step with an error comes before the turn_duration_ms case, because a failed turn gives both. The error flag must read Step.CheckedTexts, or the instructions of every session are flagged. A digest joins a subagent's answer to its spawn by the step's author.
+
+### 2026-12-23T14:46:58.478Z - PR #125 merged on 2026-12-23, after the design was approved. The owner allowed more recordings; step 3 has started.

@@ -1,12 +1,12 @@
 ---
 id: 0224-mcw
 title: Remote relay and catch-up for Codex
-purpose: Codex sessions reach a clued server in remote mode, and an old server is refused.
+purpose: Codex sessions reach a clued server in remote mode with their exact text, and an old server is refused.
 type: feat
 status: blocked
 priority: "3"
 created: "2026-12-21T14:50:52.384Z"
-updated: "2026-12-22T17:51:59.615Z"
+updated: "2026-12-23T14:45:22.781Z"
 tags:
   - codex
   - remote
@@ -22,8 +22,12 @@ links:
   specs:
     - docs/plans/0030-nrn-dsgn-clued-for-codex-and-other-agents-through-open-standards.md
     - docs/plans/0032-z7t-impl-implement-clued-for-codex-and-other-agents.md
+  stories:
+    - ["0223-pzk", "depends"]
+    - ["0299-fop", "depends"]
   plans:
     - ["0033-tlp", "included", ["5.4"]]
+    - ["0041-he5", "included"]
 progress:
   "1":
     status: pending
@@ -37,23 +41,26 @@ sessions:
 
 ## Problem Statement
 
-`hook relay` and `session/catchup` accept only Claude Code transcripts and know nothing of server capabilities.
+In remote mode there is no daemon: `hook relay` runs `session/catchup`, which accepts only Claude Code transcripts and keeps one offset per session. A Codex thread can have several files, and a server without the capability `transcriptLines` would drop the line's agent and treat it as Claude Code's.
 
 ## Steps
 
 ### 1: Failing tests
 
-Per plan 0032-z7t section 5.4.
+Section 5.4 of plan 0033-tlp.
 
 ### 2: Implement
 
-Codex root, translated push, newer-rollout catch-up, refusal on missing capability.
+Catch-up accepts the Codex root, places files with the code of 0223-pzk and keeps its offset per file. It sends `line`, `agent`, `cwd` and `original`, and goes on only when the server names as many originals as were sent. Rollouts newer than the last run are caught up too. A `token_count` line gives a limits sample on the server, picked by the code of 0223-pzk, because no daemon samples it. Against a server below `transcriptLines: 1` it sends nothing for Codex, notes it once and exits 0.
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test ./session/catchup ./cli ./plugin`
+- [ ] VERIFY: `cd mind-palace && go test ./session/catchup ./cli ./plugin`: a relay stores a rollout line by line with its exact text, the second file of a thread follows the first, a `token_count` line gives a limits sample, and Claude Code relays are unchanged
+- [ ] VERIFY: `cd mind-palace && go test ./session/catchup`: a server without the capability gets no Codex line; an answer that names fewer originals leaves the offset where it was
 - [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 
 ## Work Log
 
 ### 2026-12-22T17:51:58.341Z - Blocked (2026-12-22): waits on story 0236-td7, the agent-neutral transcript model, which decides how Codex rollouts are stored instead of translating them into Claude Code's shape (design 0036-how). The recorded rollouts are on main under mind-palace/session/agents/codex/testdata/rollouts/.
+
+### 2026-12-23T14:31:03.991Z - Rewritten in part (2026-12-23) as approved design 0041-he5 says: lines as written with their original text, an offset per file, refused below the capability transcriptLines 1. Blocked: it waits only on 0223-pzk, whose placing code it shares, and on 0299-fop, because Clued Cloud must be deployed with the capability before this ships.

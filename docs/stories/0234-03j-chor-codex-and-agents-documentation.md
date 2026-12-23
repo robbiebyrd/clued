@@ -6,7 +6,7 @@ type: chor
 status: blocked
 priority: "3"
 created: "2026-12-21T14:51:03.706Z"
-updated: "2026-12-23T03:31:24.913Z"
+updated: "2026-12-23T14:45:24.260Z"
 tags:
   - docs
   - codex
@@ -49,7 +49,7 @@ A human guide in the *Using clued* group of README's Guides table: install the b
 
 ### 2: PROTOCOL.md
 
-Every new flag, key, route and package of plans 0032-z7t, 0033-tlp and 0037-krm, in the sections that already hold their kind: 2 (hooks: `hook run --agent codex`, `hook install|check|uninstall`, the Codex payloads), 9 (the command line) and 11 (the trust keys in `config.toml`, the config file keys).
+Every new flag, key, route and package of plans 0032-z7t, 0033-tlp, 0037-krm and 0042-xa0, in the sections that already hold their kind: 2 (hooks: `hook run --agent codex`, `hook install|check|uninstall`, the Codex payloads), 9 (the command line) and 11 (the trust keys in `config.toml`, the config file keys). Plan 0042-xa0 documents its line fields, the capability `transcriptLines` and the route of the original text (7.3) itself; check that they are complete.
 
 ### 3: The agent tree
 
@@ -58,7 +58,7 @@ Every new flag, key, route and package of plans 0032-z7t, 0033-tlp and 0037-krm,
 ## Acceptance Criteria
 
 - [ ] [MANUAL] `docs/codex.md` exists, README's Guides table and `docs/other-agents.md#codex` link it, and `go test ./plugin/ -run TestDocs` passes
-- [ ] [MANUAL] PROTOCOL.md names every new entrypoint, flag, key and route of plans 0032-z7t, 0033-tlp and 0037-krm
+- [ ] [MANUAL] PROTOCOL.md names every new entrypoint, flag, key and route of plans 0032-z7t, 0033-tlp, 0037-krm and 0042-xa0, with the new line fields and the capability `transcriptLines`
 - [ ] [MANUAL] `AGENTS.md` and `docs/agents/working-on-clued.md` name the Codex adapter, its hook commands and its test rule; `docs/agents/using-clued.md` says what works in Codex
 
 ## Work Log
