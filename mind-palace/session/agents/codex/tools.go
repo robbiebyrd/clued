@@ -1,12 +1,16 @@
 package codex
 
 import (
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	hook "github.com/robbiebyrd/clued/mind-palace/agenthook/codex"
@@ -31,20 +35,20 @@ func (d *decoder) call(typ string, p session.Doc) {
 	case "local_shell_call":
 		do := value.Object(p["action"])
 		a.Name, a.Arguments = "local_shell", do
-		a.Canonical = shellCommand(do["command"], value.Str(do, "working_directory"))
+		a.Canonical = d.shellCommand(do["command"], value.Str(do, "working_directory"))
 	case "tool_search_call":
 		a.Name, a.Arguments = "tool_search", arguments(p["arguments"])
 		a.Canonical = &record.Canonical{Type: record.KindResourceDiscovery,
 			ResourceDiscovery: &record.ResourceDiscovery{Query: value.Str(a.Arguments, "query"), Types: []string{"tool"}}}
 	case "custom_tool_call":
 		a.Name, a.Arguments = value.Str(p, "name"), arguments(p["input"])
-		a.Canonical = canonicalCall(a.Name, a.Arguments)
+		a.Canonical = d.canonicalCall(a.Name, a.Arguments)
 	default:
 		a.Name, a.Arguments = value.Str(p, "name"), arguments(p["arguments"])
 		if server, tool, ok := mcpName(value.Str(p, "namespace"), a.Name); ok {
 			a.Name, a.Canonical = mcpTool(server, tool)
 		} else {
-			a.Canonical = canonicalCall(a.Name, a.Arguments)
+			a.Canonical = d.canonicalCall(a.Name, a.Arguments)
 		}
 	}
 	if a.Name == "" {
@@ -120,7 +124,7 @@ func mcpTool(server, tool string) (string, *record.Canonical) {
 // canonicalCall is what a call of one of Codex's own tools does, nil for a
 // tool no reader tells apart. The arguments are those of the handlers in
 // core/src/tools/handlers.
-func canonicalCall(tool string, args session.Doc) *record.Canonical {
+func (d *decoder) canonicalCall(tool string, args session.Doc) *record.Canonical {
 	switch tool {
 	case "exec":
 		return &record.Canonical{Type: record.KindScriptExec, ScriptExec: &record.ScriptExec{Language: "javascript"}}
@@ -129,7 +133,7 @@ func canonicalCall(tool string, args session.Doc) *record.Canonical {
 		if command == nil {
 			command = args["command"]
 		}
-		return shellCommand(command, value.Str(args, "workdir"))
+		return d.shellCommand(command, value.Str(args, "workdir"))
 	case toolPatch:
 		ops, _ := hook.ParsePatch(value.Str(args, "input")) // what parsed is kept
 		return several(patched(ops))
@@ -214,16 +218,20 @@ func images(result any) []record.Part {
 }
 
 // shellCommand is a command given as its arguments or as one text.
-func shellCommand(command any, cwd string) *record.Canonical {
-	c := &record.ShellCommand{Cwd: folder(cwd)}
+func (d *decoder) shellCommand(command any, cwd string) *record.Canonical {
+	c := &record.ShellCommand{Cwd: d.folder(cwd)}
 	if text, ok := command.(string); ok {
 		c.Command = text
 	} else {
 		var argv []string
 		for _, a := range value.List(command) {
-			if s, ok := a.(string); ok {
-				argv = append(argv, s)
+			s, ok := a.(string)
+			if !ok { // shown as it is, or the command would be another one
+				d.note("an argument of a command is not a text")
+				odd, _ := json.Marshal(a)
+				s = string(odd)
 			}
+			argv = append(argv, s)
 		}
 		c.Command = commandText(argv)
 	}
@@ -231,35 +239,82 @@ func shellCommand(command any, cwd string) *record.Canonical {
 }
 
 // commandText is argv as a person would type it: the script of a shell that
-// runs one, without the shell, or else the arguments, quoted.
+// runs one, without the shell, or else the arguments, quoted. The shell is
+// taken off only where Codex itself puts it (core/src/shell.rs): anything
+// else before the script can change what runs.
 func commandText(argv []string) string {
 	if n := len(argv); n >= 3 {
 		shell := strings.ToLower(argv[0][strings.LastIndexAny(argv[0], `/\`)+1:])
-		switch strings.TrimSuffix(shell, ".exe") + " " + strings.ToLower(argv[n-2]) {
-		case "powershell -command", "pwsh -command", "cmd /c":
-			return argv[n-1]
+		flags, script := argv[1:n-1], argv[n-1]
+		switch strings.TrimSuffix(shell, ".exe") {
+		case "cmd":
+			if n == 3 && strings.EqualFold(flags[0], "/c") {
+				return script
+			}
+		case "powershell", "pwsh":
+			last := len(flags) - 1
+			unknown := func(flag string) bool { return !slices.Contains(powershellSwitches, strings.ToLower(flag)) }
+			if strings.EqualFold(flags[last], "-Command") && !slices.ContainsFunc(flags[:last], unknown) {
+				return script
+			}
 		}
 	}
 	return hook.CommandString(argv)
 }
 
-// folder is a folder as a plain path. Codex writes some as a file: address
+// powershellSwitches change nothing about the script and take no value.
+var powershellSwitches = []string{"-noprofile", "-nologo", "-noninteractive"}
+
+// folder is a folder as a plain path, "" when it cannot be read.
+func (d *decoder) folder(address string) string {
+	p, ok := plainPath(address)
+	if !ok || strings.ContainsRune(p, 0) {
+		d.note("a folder cannot be read")
+		return ""
+	}
+	return p
+}
+
+// opaquePath begins the address of a path that has none of its own.
+const opaquePath = "file:///%00/bad/path/"
+
+// plainPath reads a path that Codex may write as a file: address
 // (utils/path-uri), where a Windows drive has a slash before it.
-func folder(address string) string {
+func plainPath(address string) (string, bool) {
+	if text, ok := strings.CutPrefix(address, opaquePath); ok {
+		return decodedPath(text)
+	}
 	if !strings.HasPrefix(address, "file://") {
-		return address
+		return address, true
 	}
 	u, err := url.Parse(address)
 	if err != nil {
-		return strings.TrimPrefix(address, "file://")
+		return strings.TrimPrefix(address, "file://"), true
 	}
 	if len(u.Path) > 2 && u.Path[0] == '/' && u.Path[2] == ':' {
-		return u.Path[1:]
+		return u.Path[1:], true
 	}
 	if u.Host != "" && u.Host != "localhost" {
-		return "//" + u.Host + u.Path
+		return "//" + u.Host + u.Path, true
 	}
-	return u.Path
+	return u.Path, true
+}
+
+// decodedPath is the path in an opaque address: the bytes of a Unix path, or
+// the UTF-16 of a Windows one, whose second byte is 0.
+func decodedPath(text string) (string, bool) {
+	raw, err := base64.RawURLEncoding.DecodeString(text)
+	if err != nil {
+		return "", false
+	}
+	if len(raw) < 2 || raw[0] == '/' || raw[1] != 0 {
+		return strings.ToValidUTF8(string(raw), "\uFFFD"), true
+	}
+	units := make([]uint16, len(raw)/2)
+	for i := range units {
+		units[i] = binary.LittleEndian.Uint16(raw[2*i:])
+	}
+	return string(utf16.Decode(units)), true
 }
 
 // patched is what each operation of a patch does. The patch has no line

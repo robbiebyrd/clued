@@ -137,7 +137,7 @@ func firstOfFile(seq int, line, payload session.Doc) bool {
 
 func (d *decoder) sessionMeta(p session.Doc) {
 	d.ThreadID, d.SessionID = value.Str(p, "id"), value.Str(p, "session_id")
-	d.AgentVersion, d.Cwd = value.Str(p, "cli_version"), folder(value.Str(p, "cwd"))
+	d.AgentVersion, d.Cwd = value.Str(p, "cli_version"), d.folder(value.Str(p, "cwd"))
 	d.Entrypoint = value.Str(p, "source")
 
 	t := &record.Trajectory{Environments: []record.Environment{{Name: record.EnvironmentName, Cwd: d.Cwd}}}
@@ -163,7 +163,7 @@ func (d *decoder) sessionMeta(p session.Doc) {
 }
 
 func (d *decoder) turnContext(p session.Doc) {
-	d.Model, d.Cwd = value.Str(p, "model"), folder(value.Str(p, "cwd"))
+	d.Model, d.Cwd = value.Str(p, "model"), d.folder(value.Str(p, "cwd"))
 	t := &record.Trajectory{Environments: []record.Environment{{Name: record.EnvironmentName, Cwd: d.Cwd}}}
 	if m := (record.Model{Name: d.Model, ReasoningEffort: value.Str(p, "effort")}); m != (record.Model{}) {
 		t.Agent = &record.Agent{Model: &m}

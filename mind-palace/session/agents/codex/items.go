@@ -67,7 +67,7 @@ func (d *decoder) done(a record.Action, nested bool, at times, facts record.Acti
 }
 
 func (d *decoder) command(id string, item session.Doc, at times) {
-	c := shellCommand(item["command"], value.Str(item, "cwd"))
+	c := d.shellCommand(item["command"], value.Str(item, "cwd"))
 	d.Cwd = c.ShellCommand.Cwd
 	a := record.Action{ActionID: id, Name: toolCommand, Output: d.parts(textOf(item["aggregated_output"])), Canonical: c}
 	a.Errored, a.Error = failed(item)
@@ -266,7 +266,7 @@ func (d *decoder) nestedCall(id, typ string, item session.Doc, at times) {
 		}
 	case "ImageView":
 		a.Name, kind = "view_image", record.ResultRead
-		a.Canonical = &record.Canonical{Type: record.KindFileRead, FileRead: &record.FileRead{Path: folder(value.Str(item, "path"))}}
+		a.Canonical = &record.Canonical{Type: record.KindFileRead, FileRead: &record.FileRead{Path: d.folder(value.Str(item, "path"))}}
 	case "WebSearch":
 		a.Name, a.Arguments = "web_search", value.Object(item["action"])
 		a.Canonical = webAction(value.Object(item["action"]))

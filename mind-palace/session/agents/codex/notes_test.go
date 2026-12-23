@@ -46,6 +46,8 @@ func TestNotes(t *testing.T) {
 		item("function_call", `,"arguments":"secret"`):                                 {noName},
 		turnItem("DynamicToolCall", ""):                                                {noName},
 		turnItem("McpToolCall", `,"server":"secret"`):                                  {noServer},
+		turnItem("CommandExecution", `,"command":["secret",5]`):                        {"an argument of a command is not a text"},
+		turnItem("CommandExecution", `,"command":["ls"],"cwd":"file:///secret%00"`):    {"a folder cannot be read"},
 		event("mcp_tool_call_end", ""):                                                 {noServer},
 		`{"type":"token_usage_record","payload":{"usage":"secret"}}`:                   {"the usage record has no usage"},
 

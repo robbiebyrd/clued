@@ -415,6 +415,7 @@ func TestCompaction(t *testing.T) {
 
 // TestCommandLines has the ways a command and its folder are written.
 func TestCommandLines(t *testing.T) {
+	const opaque = "file:///%00/bad/path/"
 	for _, tc := range []struct {
 		argv      []any
 		cwd       string
@@ -427,6 +428,19 @@ func TestCommandLines(t *testing.T) {
 		{[]any{`C:\Windows\System32\cmd.exe`, "/c", "dir"}, "file://share/work", "dir", "//share/work"},
 		{[]any{"git", "commit", "-m", "it's"}, "", `git commit -m 'it'\''s'`, ""},
 		{[]any{"echo"}, "file:///a%zz", "echo", "/a%zz"},
+		// Only what Codex puts around a script is taken off.
+		{[]any{"pwsh", "-NoLogo", "-NonInteractive", "-Command", "dir"}, "", "dir", ""},
+		{[]any{"cmd", "/c", "rm", "-rf", "/c", "ok"}, "", "cmd /c rm -rf /c ok", ""},
+		{[]any{"powershell", "-Command", "Remove-Item", "-Command", "x"}, "", "powershell -Command Remove-Item -Command x", ""},
+		{[]any{"powershell.exe", "-File", "-Command", "x"}, "", "powershell.exe -File -Command x", ""},
+		{[]any{"rm", 5.0, "x"}, "", "rm 5 x", ""},
+		{[]any{"bash", "-lc", 5.0, "x"}, "", "bash -lc 5 x", ""},
+		// Paths without an address of their own: utils/path-uri/src/lib.rs.
+		{[]any{"ls"}, opaque + "L3RtcC9hAGI", "ls", ""},
+		{[]any{"ls"}, opaque + "L3RtcC_DvA", "ls", "/tmp/ü"},
+		{[]any{"ls"}, opaque + "XABcAC4AXABwAGkAcABlAA", "ls", `\\.\pipe`},
+		{[]any{"ls"}, opaque + "no base64!", "ls", ""},
+		{[]any{"ls"}, "file:///a%00b", "ls", ""},
 		{nil, "", "", ""},
 	} {
 		line := session.Doc{"type": "event_msg", "payload": session.Doc{"type": "item_completed", "item": session.Doc{
