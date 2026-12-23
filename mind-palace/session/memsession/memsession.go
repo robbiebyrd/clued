@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
 )
 
 const (
@@ -281,8 +282,8 @@ func (s *Store) filter(col string, match func(session.Doc) bool) []session.Doc {
 }
 
 // upsert applies set to the document matching key, or inserts a new one made
-// of key, set and onInsert.
-func (s *Store) upsert(col string, key, set, onInsert session.Doc) {
+// of key, set and onInsert. It returns the stored document.
+func (s *Store) upsert(col string, key, set, onInsert session.Doc) session.Doc {
 	d := s.find(col, func(d session.Doc) bool { return hasFields(d, key) })
 	if d == nil {
 		d = session.Doc{}
@@ -297,6 +298,7 @@ func (s *Store) upsert(col string, key, set, onInsert session.Doc) {
 	for k, v := range set {
 		d[k] = deepCopy(v)
 	}
+	return d
 }
 
 func hasFields(d, fields session.Doc) bool {
@@ -1123,7 +1125,7 @@ func (s *Store) ErrorLines(_ context.Context, q session.ErrorQuery) ([]session.D
 	})
 	out := []session.Doc{}
 	for _, d := range page(found, 0, q.Limit) {
-		p := project(d, "session_id", "seq", "line", "created_at")
+		p := project(d, "session_id", "seq", "line", "agent", "created_at")
 		p["enrichments"] = session.Doc{"error-flag": deepCopy(d.Map("enrichments")["error-flag"])}
 		out = append(out, p)
 	}
@@ -1187,18 +1189,47 @@ func setOf(values []string) map[string]bool {
 
 // --- transcript, subagent lines and blobs ---
 
+// lineUnit names the fields that are one unit with "line", which every write
+// has: a write sets those present and removes those absent.
+var lineUnit = []string{"agent", "agent_line"}
+
+// hiddenLineFields are left out of every read that returns whole lines.
+var hiddenLineFields = []string{"agent_line"}
+
+// lineSet is the unit of a line, the fields that are present.
+func lineSet(line any, agent string, r *record.Record) session.Doc {
+	set := session.Doc{"line": line}
+	present(set, map[string]string{"agent": agent})
+	if r != nil {
+		set["agent_line"] = storable(r)
+	}
+	return set
+}
+
+// upsertLine upserts a line and removes the fields of lineUnit that set does
+// not have.
+func (s *Store) upsertLine(col string, key, set session.Doc, now time.Time) {
+	d := s.upsert(col, key, set, session.Doc{"created_at": now})
+	for _, f := range lineUnit {
+		if _, ok := set[f]; !ok {
+			delete(d, f)
+		}
+	}
+}
+
 func (s *Store) UpsertTranscriptLines(_ context.Context, lines []session.TranscriptLine) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
 	for _, l := range lines {
-		set := session.Doc{"session_id": l.SessionID, "seq": l.Seq, "line": l.Line}
+		set := lineSet(l.Line, l.Agent, l.AgentLine)
+		set["session_id"], set["seq"] = l.SessionID, l.Seq
 		present(set, map[string]string{"account_id": l.AccountID})
 		if l.Host != nil {
 			set["host"] = hostDoc(l.Host)
 		}
 		withRedacted(set, l.Redacted)
-		s.upsert(transcriptLines, session.Doc{"session_id": l.SessionID, "seq": l.Seq}, set, session.Doc{"created_at": now})
+		s.upsertLine(transcriptLines, session.Doc{"session_id": l.SessionID, "seq": l.Seq}, set, now)
 	}
 	return nil
 }
@@ -1223,7 +1254,7 @@ func (s *Store) TranscriptLines(_ context.Context, q session.LineQuery) ([]sessi
 		}
 		return intOf(found[i], "seq") < intOf(found[j], "seq")
 	})
-	return copies(page(found, q.Offset, q.Limit), "_id"), nil
+	return copies(page(found, q.Offset, q.Limit), append([]string{"_id"}, hiddenLineFields...)...), nil
 }
 
 func (s *Store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) error {
@@ -1241,14 +1272,15 @@ func (s *Store) UpsertSubagentLines(_ context.Context, lines []session.SubagentL
 }
 
 func (s *Store) upsertSubagentLine(l session.SubagentLine, now time.Time) {
-	set := session.Doc{"session_id": l.SessionID, "subagent_id": l.SubagentID, "seq": l.Seq, "line": l.Line}
+	set := lineSet(l.Line, l.Agent, l.AgentLine)
+	set["session_id"], set["subagent_id"], set["seq"] = l.SessionID, l.SubagentID, l.Seq
 	present(set, map[string]string{"account_id": l.AccountID})
 	if l.Host != nil {
 		set["host"] = hostDoc(l.Host)
 	}
 	withRedacted(set, l.Redacted)
 	key := session.Doc{"session_id": l.SessionID, "subagent_id": l.SubagentID, "seq": l.Seq}
-	s.upsert(subagentLines, key, set, session.Doc{"created_at": now})
+	s.upsertLine(subagentLines, key, set, now)
 }
 
 func (s *Store) subagentLines(accountID, sessionID string) []session.Doc {
@@ -1289,7 +1321,7 @@ func (s *Store) SubagentLines(_ context.Context, accountID, sessionID, subagentI
 			found = append(found, d)
 		}
 	}
-	return copies(found, "_id"), nil
+	return copies(found, append([]string{"_id"}, hiddenLineFields...)...), nil
 }
 
 // withRedacted records the redaction rules that fired, as a list of
@@ -1359,8 +1391,9 @@ func (s *Store) FullSession(_ context.Context, accountID, sessionID string) (ses
 	sort.SliceStable(events, func(i, j int) bool { return timeOf(events[i], "created_at").Before(timeOf(events[j], "created_at")) })
 
 	full := without(base, "_id")
-	full["transcript_lines"] = copies(lines, "_id", "session_id", "account_id", "host")
-	full["subagent_lines"] = copies(agents, "_id", "session_id", "account_id", "host")
+	stripped := append([]string{"_id", "session_id", "account_id", "host"}, hiddenLineFields...)
+	full["transcript_lines"] = copies(lines, stripped...)
+	full["subagent_lines"] = copies(agents, stripped...)
 	full["blobs"] = copies(s.sortedBlobs(sessionID, func(session.Doc) bool { return true }), "_id", "session_id", "account_id", "content")
 	full["hook_events"] = copies(events, "_id", "session_id", "account_id")
 	return full, nil
