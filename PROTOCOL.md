@@ -1654,7 +1654,9 @@ per session and one `[HH:MM] <icon> <label>: <detail>` row per activity,
 details cut at 120 characters, repeats marked `×N`, a sub-agent's returned
 text indented under its task; kinds `user`, `response`, `bash`, `edit`,
 `thinking`, `task` unless `--include` says otherwise; the estimated size in
-tokens, with a warning past 300,000). The prompt is `templates/daily.md`
+tokens, with a warning past 300,000). A Codex call that starts a sub-agent
+returns only its name, so the last message the sub-agent sent in the period
+stands there instead. The prompt is `templates/daily.md`
 (or `templates/range.md`, which wraps each day's stored digest in
 `<day date="…">`) of `mind-palace/session/digest`, overridden by a file of
 the same name under `~/.claude/plugins/data/clued/digest/` (or `--template-dir`); the `claude`
@@ -3753,7 +3755,7 @@ when the store is closed.
 
 | Type | Data | Published |
 |---|---|---|
-| `transcript.lines_appended` | `session_id`, `from_seq`, `to_seq`, `count`, `lines` (`[{seq, type, excerpt}]`, the excerpt is the first 512 characters of the line's text; lines are listed until 8 KiB of excerpts, then `truncated` is `true` and the rest are counted only) and `truncated`; over 16 KiB a preview without `lines`; `fetch` `{rest:"POST /api/v1/session/transcript-lines/query", mcp:{tool:"get_lines", args:{session_id, from_seq, to_seq}}}` | `UpsertTranscriptLines`, coalesced as above |
+| `transcript.lines_appended` | `session_id`, `from_seq`, `to_seq`, `count`, `lines` (`[{seq, type, excerpt}]`, the excerpt is the first 512 characters of the line's text, of a Codex line that of its messages, thoughts, calls and results; lines are listed until 8 KiB of excerpts, then `truncated` is `true` and the rest are counted only) and `truncated`; over 16 KiB a preview without `lines`; `fetch` `{rest:"POST /api/v1/session/transcript-lines/query", mcp:{tool:"get_lines", args:{session_id, from_seq, to_seq}}}` | `UpsertTranscriptLines`, coalesced as above |
 | `transcript.subagent_lines_appended` | `session_id`, `subagent_id`, `seq` | `UpsertSubagentLine` |
 | `transcript.blob_stored` | `session_id`, `path` (`<blob_type>/<name>`) | `UpsertBlob` |
 
