@@ -186,6 +186,15 @@ func TestMarkersOfOlderVersions(t *testing.T) {
 	}
 }
 
+// TestUnclosedMarker: a prompt that only begins like a marked text is a prompt.
+func TestUnclosedMarker(t *testing.T) {
+	for _, text := range []string{"<external_editor> is broken", "<external_a>x</external_b>", "</external_a>"} {
+		if s := decodeAll("response_item", user(text))[0].Events[0].Step; s.ShownRole() != "user" {
+			t.Errorf("%q is shown as the %s's", text, s.ShownRole())
+		}
+	}
+}
+
 // TestPartsOfAPerson: the notes in the place of a picture or sound are the
 // person's, and a kind that occurs twice is named once.
 func TestPartsOfAPerson(t *testing.T) {
@@ -512,6 +521,37 @@ func TestWebActions(t *testing.T) {
 	}
 }
 
+// TestPartsOfAnOutput has the parts no recording shows.
+func TestPartsOfAnOutput(t *testing.T) {
+	const sound = `{"type":"audio","source":{"media_type":"audio/wav","digest":"urn:sha256:709e80c88487a2411e1ee4dfb9f22a861492d20c4765150c0c794abd70f8147c"}}` // three zero bytes
+	for part, want := range map[string]string{
+		`{"type":"inputAudio","audioUrl":"data:audio/wav;base64,AAAA"}`:            sound,
+		`{"type":"audio","mimeType":"audio/wav","data":"AAAA"}`:                    sound,
+		`{"type":"resource","resource":{"uri":"file:///a.md","text":"the text"}}`:  `{"type":"text","text":"the text"}`,
+		`{"type":"resource","resource":{"uri":"data:text/plain,secret-bytes"}}`:    `{"type":"data","data":{"type":"resource"}}`,
+		`{"type":"resource_link","uri":"https://atif.example/a.md","name":"a.md"}`: `{"type":"data","data":{"type":"resource_link","uri":"https://atif.example/a.md"}}`,
+		`{"type":"encrypted_content","encrypted_content":"secret-bytes"}`:          `{"type":"data","data":{"type":"encrypted_content"}}`,
+	} {
+		line := tail.DecodeLine(`{"type":"response_item","payload":{"type":"function_call_output","call_id":"a","output":[` + part + `]}}`)
+		if got := jsonText(t, codex.Decode(1, line).Events[0].Action.Output); got != "["+want+"]" {
+			t.Errorf("%s is %s, want %s", part, got, want)
+		}
+	}
+	line := tail.DecodeLine(`{"type":"inter_agent_communication","payload":{"author":"/root","content":"","encrypted_content":"secret-bytes"}}`)
+	if got := jsonText(t, codex.Decode(1, line).Events[0].Step.Content); got != `[{"type":"data","data":{"type":"encrypted_content"}}]` {
+		t.Errorf("an encrypted message between agents is %s", got)
+	}
+}
+
+// TestHeadOfAnOutput: a chunk is what only a command gives, also when the
+// head has neither an exit code nor a session.
+func TestHeadOfAnOutput(t *testing.T) {
+	a := *decodeAll("response_item", outputOf("a", "Chunk ID: a1\nWall time: 0.1 seconds\nOutput:\nhello"))[0].Events[0].Action
+	if f := a.Extensions.Facts(); f.ResultKind != "bash" || f.Stdout == nil || *f.Stdout != "hello" {
+		t.Errorf("the output of a command is %s", jsonText(t, a))
+	}
+}
+
 // TestCommandThatStillRuns: a call that returned before its command ended is
 // no success. The later item of the same call says how it ended.
 func TestCommandThatStillRuns(t *testing.T) {
@@ -782,6 +822,11 @@ func TestTurnThatFailed(t *testing.T) {
 			s[1].Source != record.SourceAgent || s[1].StopReason != "errored" || s[1].Error != nil {
 			t.Errorf("%s: %s", line, jsonText(t, s))
 		}
+	}
+	// The older name of the record.
+	old := decodeAll("event_msg", session.Doc{"type": "turn_complete", "error": session.Doc{"message": "gone"}})
+	if s := steps(old); len(s) != 2 || s[0].Error == nil || s[0].Error.Message != "gone" {
+		t.Errorf("turn_complete gives %s", jsonText(t, old))
 	}
 }
 
