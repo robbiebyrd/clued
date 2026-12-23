@@ -5,11 +5,7 @@
 package value
 
 import (
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
-	"io"
 	"math"
 	"reflect"
 	"strings"
@@ -131,14 +127,6 @@ func Media(source session.Doc, kind string) *record.Media {
 	if !ok {
 		return nil
 	}
-	var content io.Reader = strings.NewReader(data)
-	if Str(source, "type") != "text" {
-		content = base64.NewDecoder(base64.StdEncoding, content)
-	}
-	sum := sha256.New()
-	if _, err := io.Copy(sum, content); err != nil {
-		return nil
-	}
-	m.Digest = "urn:sha256:" + hex.EncodeToString(sum.Sum(nil))
+	m.Data, m.Plain = &data, Str(source, "type") == "text"
 	return m
 }

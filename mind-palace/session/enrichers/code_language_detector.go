@@ -31,7 +31,7 @@ var CodeLanguageDetector = session.Enricher{
 	Name:       "code-language-detector",
 	Collection: "transcript_lines",
 	Enabled:    true,
-	Matches:    func(session.Doc) bool { return true },
+	Matches:    isClaudeCode,
 	Enrich: func(_ context.Context, doc session.Doc, _ session.Lookup) (any, error) {
 		languages := []string{}
 		if role, _ := doc.Message().String("role"); role != "assistant" {

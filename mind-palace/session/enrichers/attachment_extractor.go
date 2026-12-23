@@ -22,7 +22,7 @@ var AttachmentExtractor = session.Enricher{
 	Enabled:    true,
 	Matches: func(doc session.Doc) bool {
 		lineType, _ := doc.Line().String("type")
-		return lineType == "attachment"
+		return isClaudeCode(doc) && lineType == "attachment"
 	},
 	Enrich: func(_ context.Context, doc session.Doc, _ session.Lookup) (any, error) {
 		att := doc.Attachment()

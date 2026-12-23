@@ -13,7 +13,7 @@ sub-prompt
 prompt-with-media
     {"v":1,"agent":"claude-code","native":"user","events":[{"step":{"source":"user","content":[{"type":"image","source":{"media_type":"image/png","digest":"urn:sha256:4c4b6a3be1314ab86138bef4314dde022e600960d8689a2c8f8631802d20dab6"}},{"type":"image","source":{"media_type":"image/*","uri":"https://example.com/receipt.png"}},{"type":"document","source":{"media_type":"text/plain","digest":"urn:sha256:e15f5606be6f152d6e440077eb15a215c7a477ce6a03f2290606acfb89910d28"}},{"type":"text","text":"What do these say?"}]}}]}
 media-without-content
-    {"v":1,"agent":"claude-code","native":"user","events":[{"step":{"source":"user","content":[{"type":"data","data":{"type":"image"}},{"type":"data","data":{"type":"document"}},{"type":"data","data":{"type":"image"}}]}}]}
+    {"v":1,"agent":"claude-code","native":"user","events":[{"step":{"source":"user","content":[{"type":"data","data":{"type":"image"}},{"type":"data","data":{"type":"document"}},{"type":"image","source":{"media_type":"image/png","digest":"urn:sha256:918e8c75f83e920feac35df4d25308a1ce91a523423f5291192b466d1662c7a3"}}]}}]}
 text-blocks-without-text
     {"v":1,"agent":"claude-code","native":"user","events":[{"step":{"source":"user","content":[{"type":"text","text":""},{"type":"text","text":""},{"type":"text","text":""}]}}]}
 empty-string-prompt
