@@ -132,7 +132,7 @@ In both cases, when there is a record, tell the user where it is and that they m
 
 Always run this, even when the config folder is kept, and do it before Step 5: the status line clued replaced is recorded in `statusline.json` in that folder.
 
-The setup may have set clued's status line (`statusLine: true`), and `register-hooks --settings` may have mirrored clued's hooks into `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`). This puts the previous status line command back (or removes clued's when there was none) and removes clued's mirrored hooks; the user's own status line and hooks stay. It prints a line for each thing it changed, and nothing when there was nothing to change. It needs `jq`; without it, it says on stderr that it left the file as it was.
+The setup may have set clued's status line (`statusLine: true`), and `register-hooks --settings` may have mirrored clued's hooks into `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`). This puts the previous status line command back (or removes clued's when there was none) and removes clued's mirrored hooks; the user's own status line and hooks stay. It prints a line for each thing it changed, and nothing when there was nothing to change. It needs `jq`; without it, it says on stderr that it left the file as it was. If it says the status line was not restored, tell the user and ask before Step 5, which removes the record of the previous command.
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/hooks/settings-cleanup"
 ```

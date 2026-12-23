@@ -356,8 +356,10 @@ nothing, always exits 0.
 `${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json`: a `statusLine` that runs
 clued's `hook status` gets back the command in `<data dir>/statusline.json`
 (or is removed when there is none) and that file is deleted, printing
-`clued: status line restored`; clued's hook entries (a mirror) are removed,
-printing `clued: removed clued hooks from <path>`. Without `jq` it changes
+`clued: status line restored`; when `settings.json` cannot be written, that
+file is kept and a note on stderr says the status line was not restored.
+clued's hook entries (a mirror) are removed, printing `clued: removed clued
+hooks from <path>`; a file without any is not rewritten. Without `jq` it changes
 nothing and says so on stderr. It always exits 0. `uninstall` runs it, and
 so does the `clued-uninstall` skill before it removes the data directory.
 

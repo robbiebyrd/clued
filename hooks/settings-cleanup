@@ -24,21 +24,29 @@ fi
 current=$(jq -r '.statusLine.command // empty' "$SETTINGS" 2>/dev/null || true)
 if [[ "$current" == *"/scripts/clued hook status"* || "$current" == *"/bin/clued-hook"*" hook status"* ]]; then
   then=$(jq -r '.then // empty' "${DATA_DIR}/statusline.json" 2>/dev/null || true)
+  # settings_write returns 2 when the write failed: the record is still needed.
+  rc=0
   if [[ -n "$then" ]]; then
-    settings_write "$SETTINGS" --arg cmd "$then" '.statusLine.command = $cmd' || true
+    settings_write "$SETTINGS" --arg cmd "$then" '.statusLine.command = $cmd' || rc=$?
   else
-    settings_write "$SETTINGS" 'del(.statusLine)' || true
+    settings_write "$SETTINGS" 'del(.statusLine)' || rc=$?
   fi
-  rm -f "${DATA_DIR}/statusline.json"
-  echo "clued: status line restored"
+  if (( rc == 2 )); then
+    echo "clued: could not write $SETTINGS; the status line was not restored (${DATA_DIR}/statusline.json is kept)" >&2
+  else
+    rm -f "${DATA_DIR}/statusline.json"
+    echo "clued: status line restored"
+  fi
 fi
 
 # --- Settings hooks: a mirror (`register-hooks --settings`, or an older clued's) would dangle ---
-settings_write "$SETTINGS" '
+IS_CLUED='
   def is_clued:
-    [.hooks[]?.command // empty] | any(test("/hooks/(event-relay|session-start|check-setup|guard-superpowers-plans)\"?$|/(bin|scripts)/clued\"? (hook |session memory-ingest)|/bin/clued-hook\"?( |$)"));
-  if .hooks then
+    [.hooks[]?.command // empty] | any(test("/hooks/(event-relay|session-start|check-setup|guard-superpowers-plans)\"?$|/(bin|scripts)/clued\"? (hook |session memory-ingest)|/bin/clued-hook\"?( |$)"));'
+# Only when an entry of clued's is there: a rewrite also reformats the file.
+if jq -e "$IS_CLUED"' [.hooks[]?[]? | is_clued] | any' "$SETTINGS" &>/dev/null; then
+  settings_write "$SETTINGS" "$IS_CLUED"'
     (.hooks | with_entries(.value |= map(select(is_clued | not))) | with_entries(select(.value | length > 0))) as $h
-    | if $h == {} then del(.hooks) else .hooks = $h end
-  else . end' && echo "clued: removed clued hooks from $SETTINGS"
+    | if $h == {} then del(.hooks) else .hooks = $h end' && echo "clued: removed clued hooks from $SETTINGS"
+fi
 exit 0

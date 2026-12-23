@@ -2,6 +2,7 @@ package plugin_test
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -124,6 +125,11 @@ func TestSettingsCleanupLeavesAUsersSettingsAlone(t *testing.T) {
 }
 `,
 		"not JSON": "{not json",
+		// Not laid out as jq writes it: a rewrite would change the bytes.
+		"compact, no hooks":    `{"model":"m","permissions":{"allow":["Bash(ls)"]}}`,
+		"compact, user hooks":  `{` + userHookSettings + `}`,
+		"compact, empty hooks": `{"hooks":{"Stop":[]}}`,
+		"no trailing newline":  "{\n  \"model\": \"m\"\n}",
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
@@ -157,7 +163,11 @@ func TestSettingsCleanupWithoutJqSaysSo(t *testing.T) {
 	}
 	bin := t.TempDir()
 	for _, name := range []string{"bash", "dirname"} {
-		if err := os.Symlink(filepath.Join("/usr/bin", name), filepath.Join(bin, name)); err != nil {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(path, filepath.Join(bin, name)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -167,5 +177,31 @@ func TestSettingsCleanupWithoutJqSaysSo(t *testing.T) {
 	}
 	if got := readSettings(t, cfg); got != seed {
 		t.Errorf("settings changed: %s", got)
+	}
+}
+
+// A status line that cannot be written back keeps the record of the command
+// it replaced, and is not reported as restored.
+func TestSettingsCleanupKeepsTheRecordWhenTheWriteFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a read-only folder")
+	}
+	home, cfg, env := installedSettings(t, `{"statusLine":{"type":"command","command":"my-line"}}`)
+	before := readSettings(t, cfg)
+	// No temp file can be made next to settings.json.
+	if err := os.Chmod(cfg, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(cfg, 0o700) })
+
+	r := runScript(t, hook(t, "settings-cleanup"), "", env)
+	if r.code != 0 || r.stdout != "" || !strings.Contains(r.stderr, "status line was not restored") {
+		t.Errorf("settings-cleanup: %+v", r)
+	}
+	if got := readSettings(t, cfg); got != before {
+		t.Errorf("settings changed: %s", got)
+	}
+	if _, err := os.Stat(dataPath(home, "statusline.json")); err != nil {
+		t.Errorf("statusline.json: %v", err)
 	}
 }
