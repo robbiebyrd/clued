@@ -1163,7 +1163,9 @@ same rules (`session/ingest`):
   session's `live_state` when one is known.
 
 The account id is `lastKnownAccountUuid` from the Claude app's config file
-(`claudeAppConfigPath`), or `unknown`.
+(`claudeAppConfigPath`), or `unknown` when the file cannot be read or the
+key is missing or empty; outside remote mode `unknown` logs a warning.
+Documents an earlier version stored under an empty account stay as they are.
 
 ### 4.3 Transcript tailing
 
