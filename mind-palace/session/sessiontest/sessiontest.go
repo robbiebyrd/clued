@@ -167,6 +167,9 @@ func run(t *testing.T, open func(*testing.T) session.Store, only []string) {
 		{caseRecordOwner, recordOwner},
 		{caseModelOwner, modelOwner},
 		{caseActionOwner, actionOwner},
+		{caseOriginalOwner, originalOwner},
+		{caseOriginalUnwritten, originalUnwritten},
+		{caseOriginalDelete, originalDelete},
 		{"returned documents are copies", returnedDocsAreCopies},
 		{"stored inputs are copies", storedInputsAreCopies},
 	}

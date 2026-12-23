@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
@@ -21,7 +22,7 @@ func ownRoutes(t *testing.T, st session.Store) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Handler(wrapped, Options{Account: headerAccount})
+	return Handler(wrapped, Options{Account: headerAccount, TranscriptLines: true})
 }
 
 // Every write route, called by another account with the owner's ids, leaves
@@ -43,18 +44,23 @@ func TestWritesNeverChangeAnotherAccountsDocuments(t *testing.T) {
 		putSession(t, h, accountA, session.Session{SessionID: "s1", Cwd: "/a", GitOrigin: "git@github.com:a/a.git", LastSeen: t0})
 		mustOK(t, h, accountA, "POST", "/sessions/s1/meta", map[string]any{"fields": map[string]any{"title": "a title"}}, nil)
 		mustOK(t, h, accountA, "PUT", "/transcript-lines", []session.TranscriptLine{line("s1", 0, "a"),
-			{SessionID: "s1", Seq: 1, Line: codex, Agent: session.AgentCodex, Cwd: "/a"}}, nil)
+			{SessionID: "s1", Seq: 1, Line: codex, Agent: session.AgentCodex, Cwd: "/a", Original: `{"by":"a"}`, OriginalBytes: 40}}, nil)
 		mustOK(t, h, accountA, "PUT", "/subagent-lines", []session.SubagentLine{sub("s1", 0, "a"),
-			{SessionID: "s1", SubagentID: "ag", Seq: 1, Line: codex, Agent: session.AgentCodex, Cwd: "/a"}}, nil)
+			{SessionID: "s1", SubagentID: "ag", Seq: 1, Line: codex, Agent: session.AgentCodex, Cwd: "/a", Original: `{"by":"a"}`}}, nil)
 		mustOK(t, h, accountA, "PUT", "/blobs", blob("s1", "a"), nil)
 		snapshot := func() string {
 			_, env := call(t, h, accountA, "GET", "/sessions/s1/full", nil)
 			_, blobs := call(t, h, accountA, "POST", "/blobs/query", map[string]any{"session_id": "s1"})
 			// The model is in the line's record, which no route returns.
 			_, model := call(t, h, accountA, "POST", "/transcript-lines/last-model", map[string]any{"session_id": "s1"})
-			return string(env.Result) + string(blobs.Result) + string(model.Result)
+			_, texts := call(t, h, accountA, "POST", "/transcript-lines/originals", map[string]any{"sessionId": "s1"})
+			_, subTexts := call(t, h, accountA, "POST", "/transcript-lines/originals", map[string]any{"sessionId": "s1", "subagentId": "ag"})
+			return string(env.Result) + string(blobs.Result) + string(model.Result) + string(texts.Result) + string(subTexts.Result)
 		}
 		before := snapshot()
+		if strings.Count(before, `\"by\":\"a\"`) != 2 {
+			t.Fatalf("the owner does not read the two original texts: %s", before)
+		}
 
 		for _, w := range []struct {
 			method, path string
@@ -66,11 +72,13 @@ func TestWritesNeverChangeAnotherAccountsDocuments(t *testing.T) {
 			{"PUT", "/subagent-lines", []session.SubagentLine{sub("s2", 0, "b"), sub("s1", 0, "b"), sub("s2", 1, "b")}, `{"originals":0,"upserted":3}`},
 			{"PUT", "/subagent-lines", sub("s1", 0, "b"), `{"originals":0,"upserted":1}`},
 			// Over a line of the other agent, each way.
-			{"PUT", "/transcript-lines", []session.TranscriptLine{line("s1", 1, "b"), {SessionID: "s1", Seq: 0, Line: codex, Agent: session.AgentCodex, Cwd: "/b"}}, `{"originals":0,"upserted":2}`},
-			{"PUT", "/subagent-lines", []session.SubagentLine{sub("s1", 1, "b"), {SessionID: "s1", SubagentID: "ag", Seq: 0, Line: codex, Agent: session.AgentCodex, Cwd: "/b"}}, `{"originals":0,"upserted":2}`},
+			{"PUT", "/transcript-lines", []session.TranscriptLine{line("s1", 1, "b"), {SessionID: "s1", Seq: 0, Line: codex, Agent: session.AgentCodex, Cwd: "/b", Original: "{}"}}, `{"originals":1,"upserted":2}`},
+			{"PUT", "/subagent-lines", []session.SubagentLine{sub("s1", 1, "b"), {SessionID: "s1", SubagentID: "ag", Seq: 0, Line: codex, Agent: session.AgentCodex, Cwd: "/b", Original: "{}"}}, `{"originals":1,"upserted":2}`},
+			{"POST", "/transcript-lines/originals", map[string]any{"sessionId": "s1"}, `[]`},
+			{"POST", "/transcript-lines/originals", map[string]any{"sessionId": "s1", "subagentId": "ag", "AccountID": accountA}, `[]`},
 			{"POST", "/transcript-lines/last-model", map[string]any{"session_id": "s1"}, `""`},
 			// A folder that is excluded marks the session for the sender alone.
-			{"PUT", "/transcript-lines", []session.TranscriptLine{{SessionID: "s1", Seq: 9, Line: codex, Agent: session.AgentCodex, Cwd: "/excluded"}}, `{"originals":0,"upserted":1}`},
+			{"PUT", "/transcript-lines", []session.TranscriptLine{{SessionID: "s1", Seq: 9, Line: codex, Agent: session.AgentCodex, Cwd: "/excluded", Original: "{}"}}, `{"originals":1,"upserted":1}`},
 			{"PUT", "/blobs", blob("s1", "b"), `{"upserted":1}`},
 			{"POST", "/sessions/s1/touch", map[string]any{"at": t0}, `{"session_id":"s1"}`},
 			{"POST", "/sessions/s1/git", map[string]any{"origin": "git@github.com:b/b.git", "branch": "b"}, `{"session_id":"s1"}`},
@@ -165,6 +173,39 @@ func TestAnExclusionIsTheAccountsOwn(t *testing.T) {
 		}
 		if lines := docsOf(t, h, accountA, "POST", "/transcript-lines/query", map[string]any{"sessionId": "s1"}); len(lines) != 1 {
 			t.Errorf("the owner's lines: %d stored, want 1", len(lines))
+		}
+	})
+}
+
+// What a write answers does not depend on whose session it names: one that is
+// free, one of the account and one of another account look the same, so the
+// answer tells the client that the server took the texts, and nothing else.
+func TestTheAnswerTellsNothingOfAnotherAccountsSession(t *testing.T) {
+	sessiontest.EachStore(t, func(t *testing.T, st session.Store) {
+		h := ownRoutes(t, st)
+		putSession(t, h, accountA, session.Session{SessionID: "theirs", LastSeen: t0})
+		putSession(t, h, accountB, session.Session{SessionID: "own", LastSeen: t0})
+		codex := map[string]any{"type": "turn_context"}
+		for _, path := range []string{"/transcript-lines", "/subagent-lines"} {
+			answers := map[string]string{}
+			for _, sid := range []string{"free", "own", "theirs"} {
+				var lines []session.SubagentLine
+				for seq, text := range []string{"{}", "", "{}"} {
+					lines = append(lines, session.SubagentLine{SessionID: sid, SubagentID: "ag", Seq: seq, Line: codex, Agent: session.AgentCodex, Cwd: "/b", Original: text})
+				}
+				status, env := call(t, h, accountB, "PUT", path, lines)
+				var answer bytes.Buffer
+				if err := json.Compact(&answer, env.Result); err != nil {
+					t.Fatal(err)
+				}
+				answers[sid] = fmt.Sprint(status, answer.String())
+			}
+			const want = `200{"originals":2,"upserted":3}`
+			for sid, got := range answers {
+				if got != want {
+					t.Errorf("PUT %s, session %s = %s, want %s", path, sid, got, want)
+				}
+			}
 		}
 	})
 }

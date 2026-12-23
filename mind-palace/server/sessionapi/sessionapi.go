@@ -913,8 +913,10 @@ func (a *api) upsertTranscriptLines(w http.ResponseWriter, r *http.Request, acco
 }
 
 // linesStored acknowledges a write of lines. originals is how many of them came
-// with their original text, also those a policy then dropped: the client only
-// has to learn whether this server knows the field.
+// with their original text, also those the store then left out, by a policy or
+// as another account's: the client only has to learn whether this server knows
+// the field. A smaller number would make it send the lines again for good, and
+// tell it that the session is somebody else's.
 func linesStored(w http.ResponseWriter, upserted, originals int) {
 	ok(w, map[string]any{"upserted": upserted, "originals": originals})
 }

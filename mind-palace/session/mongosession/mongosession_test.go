@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -699,6 +700,41 @@ func TestSessionFullHidesTheRecord(t *testing.T) {
 		must(err)
 		if text := string(raw); strings.Contains(text, "agent_line") || strings.Contains(text, "original") || !strings.Contains(text, `"agent":"codex"`) {
 			t.Errorf("%s through the view = %s, want the agent, no agent_line and no original", collection, text)
+		}
+	}
+}
+
+// Lines without an account have no account_id, or an empty one that an
+// earlier version stored. Both are the empty account's, and nobody else's.
+func TestOriginalsOfAnEmptyAccount(t *testing.T) {
+	ctx := context.Background()
+	uri, dbName, client := testDB(t)
+	s := mongosession.New(session.Config{MongoURL: uri, DBName: dbName})
+	if err := s.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close(ctx) }()
+	line := bson.D{{Key: "type", Value: "compacted"}}
+	for _, collection := range []string{"transcript_lines", "subagent_lines"} {
+		docs := []any{
+			bson.D{{Key: "session_id", Value: "s1"}, {Key: "subagent_id", Value: "a"}, {Key: "seq", Value: 0}, {Key: "line", Value: line}, {Key: "original", Value: "none"}},
+			bson.D{{Key: "session_id", Value: "s1"}, {Key: "subagent_id", Value: "a"}, {Key: "seq", Value: 1}, {Key: "line", Value: line}, {Key: "original", Value: "empty"}, {Key: "account_id", Value: ""}},
+			bson.D{{Key: "session_id", Value: "s1"}, {Key: "subagent_id", Value: "a"}, {Key: "seq", Value: 2}, {Key: "line", Value: line}, {Key: "original", Value: "acc"}, {Key: "account_id", Value: "acc"}},
+		}
+		if _, err := client.Database(dbName).Collection(collection).InsertMany(ctx, docs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, subagent := range []string{"", "a"} {
+		for account, want := range map[string][]session.OriginalLine{
+			"":      {{Original: "none"}, {Seq: 1, Original: "empty"}},
+			"acc":   {{Seq: 2, Original: "acc"}},
+			"other": {},
+		} {
+			got, err := s.OriginalLines(ctx, session.OriginalQuery{AccountID: account, SessionID: "s1", SubagentID: subagent})
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("originals of account %q, subagent %q = %+v, %v; want %+v", account, subagent, got, err, want)
+			}
 		}
 	}
 }

@@ -2382,8 +2382,10 @@ blobs to a session whose record is stored under another account, or under
 none, so the keys its owner has not written yet stay free; before the first
 `PUT /sessions` of an id, any account can write under it. Such documents are
 left out, the other documents of the request are stored, and the answer is
-the one of a write that stored them all (`upserted` counts what was sent). Sending it again would change nothing, so
-a client goes on as after any stored write. The server logs one line per
+the one of a write that stored them all: `upserted` and `originals` count what
+was sent, whoever has the session. So the answer tells nothing about another
+account's session, and sending the write again would change nothing: a client
+goes on as after any stored write. The server logs one line per
 collection and request, with the collection, the token's account, the first
 session id and the counts. The writes under `/sessions/{id}/…` find no such
 session, as below. Which account holds a session or a key is decided by the
@@ -2413,10 +2415,10 @@ caller's own account events, so it needs no permission.
 | `POST /hook-events` | an array of events, each with `session_id`; a string `created_at` is parsed as RFC 3339, and an `_id` is dropped: the store names the event | `{"inserted": n}` (a partial failure is 502 naming how many went in) |
 | `POST /hook-events/by-tool-use` | `{"session_id", "tool_use_ids": […]}` (an empty session id matches every session of the account) | ids of the token's account's events whose `agent_event.tool.call_id` is one of `tool_use_ids`; another account's events are never matched, and an account named in the body is ignored |
 | `POST /transcript-lines/last-model` | `{"session_id", "seq" (omitted or negative for any), "at" (omitted for any time)}` | the model of the newest of the token's account's lines of the session that names one (a line of another thread aside) below `seq` and not after `at`, as a string (`""` when none, also for another account's session); an account named in the body is ignored |
-| `PUT /transcript-lines` | up to 500 `TranscriptLine`s (`session_id`, `seq`, `line`, and for another agent than Claude Code `agent`, `cwd`, `original` and `original_bytes`; section 11.1, "Line documents"). A line that names another agent and has no `cwd` is 400 `invalid`, and nothing of the batch is stored | `{"upserted": n, "originals": m}`: `m` of the lines came with an `original`, those the server then drops by a policy included. A server from before the field drops it, and `agent` with it, and gives no `originals`. For a batch that holds a line of another agent, or one with an `original`, `remotesession` therefore fails with `session.ErrOriginalsNotStored` when `originals` is absent, also when it sent none, or is not the number it sent, and the lines are to be sent again later. For Claude Code's lines alone it does not look |
+| `PUT /transcript-lines` | up to 500 `TranscriptLine`s (`session_id`, `seq`, `line`, and for another agent than Claude Code `agent`, `cwd`, `original` and `original_bytes`; section 11.1, "Line documents"). A line that names another agent and has no `cwd` is 400 `invalid`, and nothing of the batch is stored | `{"upserted": n, "originals": m}`: `m` of the lines came with an `original`, as the server received them: also those it then drops by a policy or leaves out as another account's (above). So `m` says that the server knows the field, not that it stored each text, and is the same for every session. A server from before the field drops it, and `agent` with it, and gives no `originals`. For a batch that holds a line of another agent, or one with an `original`, `remotesession` therefore fails with `session.ErrOriginalsNotStored` when `originals` is absent, also when it sent none, or is not the number it sent, and the lines are to be sent again later. For Claude Code's lines alone it does not look |
 | `GET /transcript-lines/count?session=` | | an integer |
 | `POST /transcript-lines/query` | `{"sessionId", "offset", "limit", "descending"}` | lines |
-| `POST /transcript-lines/originals` | `{"sessionId", "subagentId" (omitted for the transcript itself), "fromSeq", "limit" (at most 500; 0 or less for 500)}` | `[{"seq", "original", "original_bytes"}]`: the exact text of the lines from `fromSeq` on, by `seq`, as it is stored, that is masked (section 11.1, "Line documents"). A line without one is named with an empty `original`; `original_bytes` is left out when 0. An answer ends at 500 lines or before the line that would take its texts over 4 MiB, but has at least one line while any is left: go on from the last `seq` plus one until an answer is empty. 404 `not_found` on a server without the capability `transcriptLines` |
+| `POST /transcript-lines/originals` | `{"sessionId", "subagentId" (omitted for the transcript itself), "fromSeq", "limit" (at most 500; 0 or less for 500)}` | `[{"seq", "original", "original_bytes"}]`: the exact text of the lines that the token's account stored, from `fromSeq` on, by `seq`, as it is stored, that is masked (section 11.1, "Line documents"). A line without one is named with an empty `original`; `original_bytes` is left out when 0. An answer ends at 500 lines or before the line that would take its texts over 4 MiB, but has at least one line while any is left: go on from the last `seq` plus one until an answer is empty. For another account's session the answer is empty, as for an unknown one, and an account named in the body is ignored. 404 `not_found` on a server without the capability `transcriptLines` |
 | `PUT /subagent-lines` | an array of up to 500 `SubagentLine`s (`session_id`, `subagent_id`, `seq`, `line`, and `agent`, `cwd`, `original` and `original_bytes` as in `PUT /transcript-lines`, with its 400): the server's `MaxLines`, as for `PUT /transcript-lines`, and a longer array is 400 `invalid` as there; or, from older clients, one `SubagentLine` object. Upserted on (`session_id`, `subagent_id`, `seq`), so a batch sent again adds nothing. The array is one unordered store write, so a 502 `store` may leave an unknown number of its lines stored | `{"upserted": n, "originals": m}` as for `PUT /transcript-lines` |
 | `GET /subagents?session=` | | subagent ids |
 | `POST /subagent-lines/query` | `{"session_id", "subagent_id"}` | lines |
@@ -4472,8 +4474,8 @@ holds the line as the agent wrote it (`line`), its keys, `account_id`,
 `line`, `agent`, `agent_line`, `original` and `original_bytes` are one unit: every write of a line sets
 those it has and removes those it has not; `created_at` and `enrichments`
 stay. A write that is left out because the line or its session is another
-account's (section 7.3) does neither: the line keeps its `agent` and
-`agent_line`.
+account's (section 7.3) does neither: the line keeps its `agent`,
+`agent_line`, `original` and `original_bytes`.
 
 Code sync keeps its state in `<config dir>/codesync/` (section 4.4.1); the
 server's code collections are listed in section 7.12.

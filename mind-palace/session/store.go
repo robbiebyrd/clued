@@ -51,7 +51,8 @@ type LineQuery struct {
 
 // OriginalQuery selects the original text of the lines of a session's
 // transcript or, with a SubagentID, of one subagent's, whose seq is FromSeq
-// or above. An empty AccountID matches only lines stored without an account.
+// or above. An empty AccountID matches only lines stored without an account or
+// with an empty one, never every account's.
 // Limit is capped at MaxOriginalLines; 0 or less means the cap.
 type OriginalQuery struct {
 	AccountID  string `json:"-"`
@@ -481,7 +482,8 @@ type Lookup interface {
 // what it left out (LogRefused) and returns nil, since trying again would
 // give the same answer. A store of one person's (the adapters' WithRestamp)
 // instead stamps the document with the writer's account. A line left out
-// keeps all it has: its agent and agent_line are neither set nor removed.
+// keeps all it has: its agent, agent_line, original and original_bytes are
+// neither set nor removed.
 type Store interface {
 	Lookup
 	// UpsertSession sets the present fields and sets started_at on insert only.

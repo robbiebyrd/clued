@@ -123,11 +123,14 @@ func originalsAreHidden(t *testing.T, s session.Store) {
 	}
 }
 
+// writtenAs is the subagent whose lines each write of lineWrites stores, none
+// for the transcript.
+var writtenAs = map[string]string{"UpsertSubagentLine": "one", "UpsertSubagentLines": "many"}
+
 // original is the original text of the one line that the write w stored.
 func original(t *testing.T, s session.Store, w, sid string) session.OriginalLine {
 	t.Helper()
-	subagent := map[string]string{"UpsertSubagentLine": "one", "UpsertSubagentLines": "many"}[w]
-	lines := ok(s.OriginalLines(ctx, session.OriginalQuery{AccountID: "acc", SessionID: sid, SubagentID: subagent}))
+	lines := originalsOf(s, "acc", w, sid)
 	if len(lines) != 1 {
 		t.Fatalf("%s: %d lines, want 1", w, len(lines))
 	}
@@ -179,19 +182,48 @@ func maskingTwiceKeepsTheFirstLength(t *testing.T, s session.Store) {
 	}
 }
 
+// secretIsInNeitherCopy: whatever a credential stands behind or in, the text
+// decodes to the masked line. The writer masks, and so does the store it
+// writes to, as a client and its server do.
 func secretIsInNeitherCopy(t *testing.T, s session.Store) {
-	text := `{ "type":"response_item", "payload":{ "type":"message", "role":"user", "content":[{"type":"input_text","text":"say \"` + ghToken + `\""}] } }`
-	var line any
-	must(t, json.Unmarshal([]byte(text), &line))
-	for _, w := range lineWrites(maskingWith(t, linestore.Wrap(s))) {
-		sid := "s-" + w.name
-		must(t, w.write(session.TranscriptLine{SessionID: sid, AccountID: "acc", Agent: session.AgentCodex, Cwd: "/work/shop", Line: line, Original: text}))
-		raw, err := json.Marshal(rawLine(t, s, w.collection, sid))
-		must(t, err)
-		if strings.Contains(string(raw), ghToken) {
-			t.Errorf("%s: the secret is in the line", w.name)
+	const mask = "[REDACTED:github-token]"
+	for name, c := range map[string]struct{ text, want string }{
+		"in a text": {`{ "type":"response_item", "payload":{ "text":"say \"SECRET\"" } }`, `{ "type":"response_item", "payload":{ "text":"say \"MASK\"" } }`},
+		"after a written escape": {`{ "n":1.0, "payload":{ "arguments":"{\"cmd\":\"a\\nSECRET\\u000aSECRET %0ASECRET\"}" } }`,
+			`{ "n":1.0, "payload":{ "arguments":"{\"cmd\":\"a\\nMASK\\u000aMASK %0AMASK\"}" } }`},
+		"in keys": {`{ "payload":{ "SECRETb":{"SECRET":"SECRET"}, "a\\nSECRET":1, "SECRETa":2, "MASK":3 } }`,
+			`{ "payload":{ "MASK (3)":{"MASK":"MASK"}, "a\\nMASK":1, "MASK (2)":2, "MASK":3 } }`},
+		"in private spans":        {`{ "a":"<private>SECRET</private> b <private>SECRET\nc", "<private>1":1, "<private>2":2 }`, `{ "a":"[PRIVATE] b [PRIVATE]\nc", "[PRIVATE]":1, "[PRIVATE] (2)":2 }`},
+		"in a value written over": {`{ "a":"SECRET", "b":{"SECRET":1}, "a":"kept", "b":2 }`, `{ "a":"MASK", "b":{"MASK":1}, "a":"kept", "b":2 }`},
+		"beside half a character": {`{ "a":"\ud800", "b":"\udc00 SECRET" }`, "{ \"a\":\"\\ud800\", \"b\":\"\ufffd MASK\" }"},
+		"beside damaged UTF-8":    {"{ \"a\":\"\xff SECRET\" }", ""},
+		"in damaged UTF-8":        {"{ \"a\":\"SEC\xffRET SECRET\" }", ""},
+	} {
+		text := strings.NewReplacer("SECRET", ghToken, "MASK", mask).Replace(c.text)
+		want := session.OriginalLine{Original: strings.ReplaceAll(c.want, "MASK", mask), OriginalBytes: len(text)}
+		if c.want == "" {
+			want = session.OriginalLine{} // the line is kept without its text
 		}
-		eq(t, w.name, original(t, s, w.name, sid),
-			session.OriginalLine{Original: strings.ReplaceAll(text, ghToken, "[REDACTED:github-token]"), OriginalBytes: len(text)})
+		var line any
+		must(t, json.Unmarshal([]byte(text), &line))
+		for _, w := range lineWrites(maskingWith(t, maskingWith(t, linestore.Wrap(s)))) {
+			sid := name + " " + w.name
+			must(t, w.write(session.TranscriptLine{SessionID: sid, AccountID: "acc", Agent: session.AgentCodex, Cwd: "/work/shop", Line: line, Original: text}))
+			stored := rawLine(t, s, w.collection, sid)
+			if all, err := json.Marshal(stored); err != nil || strings.Contains(string(all), ghToken) {
+				t.Errorf("%s: the secret is in the line, %v", sid, err)
+			}
+			got := original(t, s, w.name, sid)
+			eq(t, sid, got, want)
+			if got.Original == "" {
+				continue
+			}
+			raw, err := json.Marshal(stored["line"])
+			must(t, err)
+			var a, b any
+			must(t, json.Unmarshal(raw, &a))
+			must(t, json.Unmarshal([]byte(got.Original), &b))
+			eq(t, sid+": what the text decodes to", b, a)
+		}
 	}
 }
