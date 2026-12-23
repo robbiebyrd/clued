@@ -96,7 +96,7 @@ events run more:
 
 | Event | Commands, in order |
 |---|---|
-| `SessionStart` | `hooks/check-setup` (sync), `hooks/session-start` (async), `scripts/clued hook run --agent claude-code` (sync, timeout 27 s: the status review and the prime report) |
+| `SessionStart` | `hooks/check-setup` (sync), `hooks/session-start` (async), `scripts/clued hook run --agent claude-code` (sync, timeout 29 s: the status review and the prime report) |
 | `PreToolUse` | with matcher `Write|Edit|MultiEdit|NotebookEdit|Bash|EnterPlanMode|ExitPlanMode`: `scripts/clued hook run --agent claude-code` (sync, timeout 23 s: the write guard, then, for file writes and edits, the peer guard); `hooks/event-relay` (async) |
 | `UserPromptSubmit` | `scripts/clued hook run --agent claude-code` (sync, timeout 23 s: the status review, at most once in 30 minutes per directory), `hooks/event-relay` (async) |
 | `Stop` | `scripts/clued hook run --agent claude-code` (sync, timeout 22 s: the stop guard), `hooks/event-relay` (async) |
@@ -432,13 +432,15 @@ answers first) and timeout:
 | `peer-guard` | sync | `tool.pre` (`file.write`, `file.edit`) | 20 | 1 s |
 | `stop-guard` | sync | `agent.stop` | 10 | 2 s |
 | `status-review` | sync | `session.start`, `prompt.submitted` | 10 | 3 s |
-| `prime` | sync | `session.start` | 20 | 4 s |
+| `prime` | sync | `session.start` | 20 | 6 s |
 | `daemon-start` | background | `session.start` of Codex only | -10 | 15 s |
 | `capture` | background | every event | 0 | 10 s |
 | `context-warm` | background | `session.start`, `prompt.submitted`, `tool.post` (after a tool that writes, edits or runs a shell command), `file.edited`, `agent.stop`, `cwd.changed` | 10 | 3 s |
 
 Without `--background` the synchronous listeners run one after the other in
-priority order, each under its timeout; their answers are merged (the
+priority order, each under its timeout (`prime` collects its report from the
+start of the run, beside `status-review`, and is cut and added at its turn,
+so the order of the answers does not change); their answers are merged (the
 strictest decision wins, contexts join with a blank line, cut to the agent's
 limit of 10,000 characters, with a marker when cut) and lowered to what the
 agent honours on that event. For Codex, whose hooks all run synchronously
@@ -778,7 +780,11 @@ to my changes", "known limitation", "future work", "good stopping point",
 (`startup`, `resume`, `clear`, `compact`); adds nothing when `primeOnStart`
 is false or `CLUED_PRIME_ON_START` parses as false, or on any failure.
 Otherwise it collects the prime report of section 7 for `cwd` within 3 s
-(each store lookup gets a third of it), with no snapshot, cuts it to what is
+(each store lookup gets a third of it; a local MongoDB whose every host
+refuses the connection is given up on at once and reads as the timeout it
+would have been, `store unavailable (timeout)`; with an environment key and
+no cached token, section 7.11, the 3 s start once the key is exchanged, or
+after 2 s of waiting for it), with no snapshot, cuts it to what is
 left of the agent's 10,000-character context limit (the longest section
 bodies are halved at a line break and end in `… (trimmed)` until it fits)
 and adds it as context (for the source

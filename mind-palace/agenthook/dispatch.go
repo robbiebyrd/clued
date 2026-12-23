@@ -121,6 +121,10 @@ func call(ctx context.Context, timeout time.Duration, fn func(context.Context) (
 			}
 		}()
 		r, err := fn(cctx)
+		if errors.Is(err, errPrepareTimeout) {
+			done <- outcome{fail: "timeout", err: err}
+			return
+		}
 		if err != nil {
 			done <- outcome{fail: "error", err: err}
 			return
@@ -149,6 +153,67 @@ func call(ctx context.Context, timeout time.Duration, fn func(context.Context) (
 	}
 }
 
+// preparation is the running Prepare of one listener.
+type preparation struct {
+	ctx      context.Context
+	done     chan struct{} // closed once the fields below are set
+	value    any
+	err      error
+	panicked bool
+}
+
+type preparedKey struct{}
+
+// errPrepareTimeout is a Prepare that outlived the listener's timeout.
+var errPrepareTimeout = errors.New("the listener's Prepare timed out")
+
+// prepare starts l's Prepare in its own goroutine, bounded by l.Timeout from
+// now, and returns ctx carrying it for l's Handle. The returned function
+// cancels it.
+func prepare(ctx context.Context, l Listener, ev *Event) (context.Context, context.CancelFunc) {
+	pctx, cancel := context.WithTimeout(ctx, l.Timeout)
+	p := &preparation{ctx: pctx, done: make(chan struct{})}
+	go func() {
+		defer close(p.done)
+		defer func() {
+			// The panic value is left out: it may hold hook content.
+			if recover() != nil {
+				p.panicked = true
+			}
+		}()
+		p.value, p.err = l.Prepare(pctx, ev)
+	}()
+	return context.WithValue(ctx, preparedKey{}, p), cancel
+}
+
+// Prepared waits for the result of the listener's Prepare. ok is false when
+// nothing was prepared (a Handle called without a dispatcher), and the caller
+// then does the work itself. A Prepare that panicked panics here, and one
+// that outlived the listener's timeout is an error the dispatcher knows, so
+// both are reported as the listener's own panic and timeout.
+func Prepared(ctx context.Context) (value any, err error, ok bool) {
+	p, ok := ctx.Value(preparedKey{}).(*preparation)
+	if !ok {
+		return nil, nil, false
+	}
+	select {
+	case <-p.done:
+	case <-p.ctx.Done():
+		select { // a result that arrived with the deadline wins
+		case <-p.done:
+		default:
+			if errors.Is(p.ctx.Err(), context.DeadlineExceeded) {
+				return nil, errPrepareTimeout, true
+			}
+			return nil, p.ctx.Err(), true
+		}
+	}
+	if p.panicked {
+		panic("the listener's Prepare panicked")
+	}
+	return p.value, p.err, true
+}
+
 func (d *Dispatcher) runBackground(ctx context.Context, agent string, ev *Event) {
 	for _, l := range d.Registry.Select(ev, Background, d.NoCapture) {
 		o := call(ctx, l.Timeout, func(c context.Context) (Response, error) {
@@ -164,7 +229,17 @@ func (d *Dispatcher) runSync(ctx context.Context, ad Adapter, ev *Event, stdout 
 	limit := ad.ContextLimit()
 	used := 0
 	var answers []Answer
-	for _, l := range d.Registry.Select(ev, Sync, d.NoCapture) {
+	listeners := d.Registry.Select(ev, Sync, d.NoCapture)
+	ctxs := make([]context.Context, len(listeners))
+	for i, l := range listeners {
+		ctxs[i] = ctx
+		if l.Prepare != nil {
+			var cancel context.CancelFunc
+			ctxs[i], cancel = prepare(ctx, l, ev)
+			defer cancel()
+		}
+	}
+	for i, l := range listeners {
 		// Answers join with a blank line (2 runes) each: charge it up front,
 		// so a full budget is not cut again by the final pass.
 		sep := 0
@@ -172,7 +247,7 @@ func (d *Dispatcher) runSync(ctx context.Context, ad Adapter, ev *Event, stdout 
 			sep = 2
 		}
 		left := max(limit-used-sep, 0)
-		o := call(WithContextBudget(ctx, left), l.Timeout, func(c context.Context) (Response, error) {
+		o := call(WithContextBudget(ctxs[i], left), l.Timeout, func(c context.Context) (Response, error) {
 			return l.Handle(c, ev)
 		})
 		if o.fail != "" {

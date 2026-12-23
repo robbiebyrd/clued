@@ -6,9 +6,12 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/collect"
 )
@@ -33,12 +36,15 @@ func write(t *testing.T, root, name, content string) {
 // scriptedRunner records every call and answers with canned stdout per
 // command name; a command without an entry fails.
 type scriptedRunner struct {
+	mu    sync.Mutex // the commands run side by side
 	out   map[string]string
 	calls []string
 	dirs  []string
 }
 
 func (r *scriptedRunner) Run(_ context.Context, dir, name string, args ...string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.calls = append(r.calls, strings.Join(append([]string{name}, args...), " "))
 	r.dirs = append(r.dirs, dir)
 	if s, ok := r.out[name]; ok {
@@ -134,7 +140,7 @@ func TestDetectBuildTool(t *testing.T) {
 		if got != want {
 			t.Fatalf("got %q, want %q", got, want)
 		}
-		if want := []string{"cargo --version", "rustc --version"}; strings.Join(r.calls, ",") != strings.Join(want, ",") {
+		if want := []string{"cargo --version", "rustc --version"}; !slices.Equal(slices.Sorted(slices.Values(r.calls)), want) {
 			t.Fatalf("calls %v, want %v", r.calls, want)
 		}
 	})
@@ -147,7 +153,7 @@ func TestDetectBuildTool(t *testing.T) {
 		if got != want {
 			t.Fatalf("got %q, want %q", got, want)
 		}
-		if want := []string{"node --version", "npm --version"}; strings.Join(r.calls, ",") != strings.Join(want, ",") {
+		if want := []string{"node --version", "npm --version"}; !slices.Equal(slices.Sorted(slices.Values(r.calls)), want) {
 			t.Fatalf("calls %v, want %v", r.calls, want)
 		}
 	})
@@ -160,7 +166,7 @@ func TestDetectBuildTool(t *testing.T) {
 		if got != want {
 			t.Fatalf("got %q, want %q", got, want)
 		}
-		if want := []string{"go version"}; strings.Join(r.calls, ",") != strings.Join(want, ",") {
+		if want := []string{"go version"}; !slices.Equal(slices.Sorted(slices.Values(r.calls)), want) {
 			t.Fatalf("calls %v, want %v", r.calls, want)
 		}
 	})
@@ -380,5 +386,57 @@ func TestBuildMarkerPaths(t *testing.T) {
 	}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("BuildMarkerPaths() = %v, want %v", got, want)
+	}
+}
+
+// barrierRunner answers a command only once want of them are running.
+type barrierRunner struct {
+	mu   sync.Mutex
+	n    int
+	want int
+	open chan struct{}
+}
+
+func (r *barrierRunner) Run(ctx context.Context, _, name string, _ ...string) (string, error) {
+	r.mu.Lock()
+	if r.n++; r.n == r.want {
+		close(r.open)
+	}
+	r.mu.Unlock()
+	select {
+	case <-r.open:
+		return name + " version", nil
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+// The version commands run side by side and are listed in detection order.
+func TestDetectBuildToolRunsItsCommandsSideBySide(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "go.mod", "module x\n")
+	mkfile(t, root, "web/package.json")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	got := (Probe{Root: root, Runner: &barrierRunner{want: 3, open: make(chan struct{})}}).DetectBuildTool(ctx)
+	want := "=== Go Project ===\ngo version\n=== Node Project (web/) ===\nnode version\nnpm version"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// Projects of one kind share a command's answer: it runs once.
+func TestDetectBuildToolRunsACommandOnce(t *testing.T) {
+	root := t.TempDir()
+	for _, f := range []string{"go.mod", "a/go.mod", "b/go.mod"} {
+		mkfile(t, root, f)
+	}
+	r := &scriptedRunner{out: map[string]string{"go": "go1"}}
+	got := (Probe{Root: root, Runner: r}).DetectBuildTool(context.Background())
+	if want := "=== Go Project ===\ngo1\n=== Go Project (a/) ===\ngo1\n=== Go Project (b/) ===\ngo1"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if len(r.calls) != 1 {
+		t.Errorf("calls %v, want one", r.calls)
 	}
 }
