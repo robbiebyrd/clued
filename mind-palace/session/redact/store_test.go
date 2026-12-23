@@ -11,9 +11,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf16"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/catchup"
 	"github.com/robbiebyrd/clued/mind-palace/session/ingest"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
@@ -451,4 +453,89 @@ func TestAnUnreadableAddressWithoutExcludePaths(t *testing.T) {
 	if n := countLines(t, inner); n != 1 {
 		t.Errorf("%d lines stored, want 1", n)
 	}
+}
+
+// TestCaptureMasksBehindAnEscapeAndInKeys: JSON or program text held in a
+// text writes a line break as \n, as the arguments of a Codex call do.
+func TestCaptureMasksBehindAnEscapeAndInKeys(t *testing.T) {
+	on := true
+	secret := "sk-" + "TESTFAKE" + strings.Repeat("0a", 10)
+	const mask = "[REDACTED:api-key]"
+	arguments := func(secret string) string {
+		raw, err := json.Marshal(map[string]any{"cmd": "export A=1\n" + secret + "\n<" + secret, "env": map[string]any{secret: "\t" + secret}})
+		must(t, err)
+		return string(raw)
+	}
+	payload := func(secret string) map[string]any {
+		return map[string]any{"type": "function_call", "name": "exec_command", "call_id": "c", "arguments": arguments(secret)}
+	}
+	script := func(secret string) map[string]any {
+		return map[string]any{"type": "custom_tool_call", "name": "exec", "call_id": "c", "input": `await tools.exec_command({cmd: "cat <<E\n` + secret + `\nE"})`}
+	}
+	claude := func(secret string) map[string]any {
+		return map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": []any{
+			map[string]any{"type": "tool_use", "id": "t", "name": "T", "input": map[string]any{secret: arguments(secret), "/repo/a.go": "kept\\n"}}}}}
+	}
+	same := func(what string, got, want any) {
+		t.Helper()
+		g, err := json.Marshal(got)
+		must(t, err)
+		w, err := json.Marshal(want)
+		must(t, err)
+		if string(g) != string(w) {
+			t.Errorf("%s:\n got %s\nwant %s", what, g, w)
+		}
+	}
+	ctx := context.Background()
+
+	for name, write := range lineWriters {
+		for what, l := range map[string][2]session.SubagentLine{
+			"a call":        {codexLine(0, "/repo", "response_item", payload(secret)), codexLine(0, "/repo", "response_item", payload(mask))},
+			"a script":      {codexLine(0, "/repo", "response_item", script(secret)), codexLine(0, "/repo", "response_item", script(mask))},
+			"a Claude line": {{SessionID: "s1", SubagentID: "a", AccountID: account, Line: claude(secret)}, {Line: claude(mask)}},
+		} {
+			inner := memsession.New()
+			store, err := redact.FromConfig(linestore.Wrap(inner), session.Config{RedactAtCapture: &on})
+			must(t, err)
+			must(t, write(store, l[0]))
+			var docs []session.Doc
+			for _, collection := range []string{"transcript_lines", "subagent_lines"} {
+				found, err := inner.Unenriched(ctx, collection, "none", 0)
+				must(t, err)
+				docs = append(docs, found...)
+			}
+			if len(docs) != 1 {
+				t.Fatalf("%s, %s: %d lines stored", name, what, len(docs))
+			}
+			same(name+", "+what, docs[0]["line"], l[1].Line)
+			same(name+", "+what+", redacted", docs[0]["redacted"], []string{"api-key"})
+			if raw, err := json.Marshal(session.JSONTimes(docs)); err != nil || strings.Contains(string(raw), secret) {
+				t.Errorf("%s, %s: the document holds the credential: %s, %v", name, what, raw, err)
+			}
+		}
+	}
+
+	inner := memsession.New()
+	store, err := redact.FromConfig(inner, session.Config{RedactAtCapture: &on})
+	must(t, err)
+	must(t, store.InsertHookEvent(ctx, session.Doc{"session_id": "s1", "account_id": account, "hook_event_name": "PreToolUse",
+		"tool_name": "exec_command", "tool_input": map[string]any{secret: arguments(secret), "env": map[string]any{secret: 1.0}}}))
+	events, err := inner.Unenriched(ctx, "hook_events", "none", 0)
+	must(t, err)
+	if len(events) != 1 {
+		t.Fatalf("%d hook events stored", len(events))
+	}
+	same("a hook event", events[0]["tool_input"], map[string]any{mask: arguments(mask), "env": map[string]any{mask: 1.0}})
+	same("a hook event, redacted", events[0]["redacted"], []string{"api-key"})
+
+	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	_, err = store.InsertOtelEvents(ctx, []session.OtelEvent{{AccountID: account, SessionID: "s1", Name: "api_error", Timestamp: at,
+		Attributes: session.Doc{"error": `{"message":"bad key\n` + secret + `"}`, secret: "v"}}})
+	must(t, err)
+	otel, err := inner.OtelEvents(ctx, session.OtelQuery{AccountID: account, SessionIDs: []string{"s1"}})
+	must(t, err)
+	if len(otel) != 1 {
+		t.Fatalf("%d OpenTelemetry events stored", len(otel))
+	}
+	same("attributes", otel[0]["attributes"], map[string]any{"error": `{"message":"bad key\n` + mask + `"}`, mask: "v"})
 }
