@@ -30,9 +30,10 @@ const (
 )
 
 // CodexRecorded reports whether the record at path exists as a regular
-// file: Codex's hooks were installed by clued and not uninstalled since.
+// file, or a link to one (the installer writes through a link): Codex's
+// hooks were installed by clued and not uninstalled since.
 func CodexRecorded(path string) bool {
-	info, err := os.Lstat(path)
+	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular()
 }
 

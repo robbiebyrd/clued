@@ -93,6 +93,9 @@ type Result struct {
 	Answering bool
 }
 
+// maxLog is the size past which a launch empties daemon.log first.
+const maxLog = 1 << 20
+
 // Ensure makes sure a daemon of the config answers: it stops one that runs
 // an older binary than the launcher resolves, then starts one, detached,
 // when none answers, and waits up to StartWait for it to answer. A daemon
@@ -162,6 +165,10 @@ func Ensure(ctx context.Context, o Options) (Result, error) {
 		return res, fmt.Errorf("daemon start: %w", err)
 	}
 	logPath := filepath.Join(o.Dir, LogFile)
+	if fileSize(logPath) > maxLog {
+		// Every writer appends, so one still starting goes on at the new end.
+		_ = os.Truncate(logPath, 0)
+	}
 	logStart := fileSize(logPath)
 	exited, err := o.launch()
 	if err != nil {
@@ -195,8 +202,10 @@ func Ensure(ctx context.Context, o Options) (Result, error) {
 }
 
 // outdated reports whether the binary at path was written after this
-// config's daemon started (the time of its daemon.pid, which it writes once
-// it holds its lock): the daemon then runs an older build of the same path.
+// config's daemon started: the daemon then runs an older build of the same
+// path. It started no later than its daemon.pid, which it writes once its
+// store answers and it holds its lock, and daemon.binary, written just
+// before each launch, is the earlier time when a rebuild came in between.
 // That holds whoever rebuilt it: in a dev checkout every run of
 // scripts/clued rebuilds, the hook run that led here included, so the
 // shim's own signal (bin/.rebuilt) says nothing here; it is
@@ -207,19 +216,24 @@ func (o Options) outdated(path string) bool {
 	if !ok {
 		return false
 	}
-	started, err := os.Stat(pidfile)
+	info, err := os.Stat(pidfile)
 	if err != nil {
 		return false
+	}
+	started := info.ModTime()
+	if marker, err := os.Stat(filepath.Join(o.Dir, BinaryMarker)); err == nil && marker.ModTime().Before(started) {
+		started = marker.ModTime()
 	}
 	built, err := os.Stat(path)
 	if err != nil {
 		return false
 	}
-	return built.ModTime().After(started.ModTime()) && !built.ModTime().After(time.Now())
+	return built.ModTime().After(started) && !built.ModTime().After(time.Now())
 }
 
 // locate is the binary the launcher resolves; the error says why it
-// resolves none, in the shim's words.
+// resolves none, in the shim's words (its first message that is not the
+// announcement of a download).
 func locate(ctx context.Context, launcher string) (string, error) {
 	cmd := exec.CommandContext(ctx, launcher, "--locate")
 	// A build or a download the shim started may outlive it and hold its
@@ -232,7 +246,7 @@ func locate(ctx context.Context, launcher string) (string, error) {
 		return path, nil
 	}
 	for line := range strings.Lines(stderr.String()) {
-		if line = strings.TrimSpace(line); strings.HasPrefix(line, "clued: ") {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "clued: ") && !strings.HasPrefix(line, "clued: downloading ") {
 			return "", errors.New(strings.TrimPrefix(line, "clued: "))
 		}
 	}
@@ -253,7 +267,7 @@ func readMarker(path string) string {
 
 // launch starts `<Launcher> session daemon` in a new session with its
 // output added to daemon.log and returns a channel closed when it exits.
-// The log is not truncated: a daemon still starting may be writing to it.
+// The log is not started afresh: a daemon still starting may be writing to it.
 // Nothing ties the daemon to the caller: it outlives the hook run, and it
 // runs in the config folder, so it keeps no project's folder busy.
 func (o Options) launch() (<-chan struct{}, error) {

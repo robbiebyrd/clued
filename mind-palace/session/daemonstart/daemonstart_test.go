@@ -100,7 +100,7 @@ func newFixture(t *testing.T, daemonScript string) *fixture {
 	launcher := filepath.Join(dir, "bin", "clued-hook")
 	script := "#!/bin/sh\nD=" + strconv.Quote(dir) + "\n" +
 		`case "$1" in
---locate) [ -f "$D/slow" ] && sleep 2; [ -f "$D/unresolved" ] && { echo "clued: mind-palace binary not found for x" >&2; echo "more help" >&2; exit 1; }; cat "$D/located" ;;
+--locate) [ -f "$D/slow" ] && sleep 2; [ -f "$D/unresolved" ] && { echo "clued: downloading mind-palace v9 (x)" >&2; echo "clued: mind-palace binary not found for x" >&2; echo "more help" >&2; exit 1; }; cat "$D/located" ;;
 session) echo launch >> "$D/launches"; ` + daemonScript + ` ;;
 esac
 `
@@ -274,6 +274,48 @@ func TestEnsureReplacesADaemonOlderThanItsBinary(t *testing.T) {
 	}
 	if _, err := os.Stat(rebuilt); err != nil {
 		t.Errorf("session-start's marker: %v", err)
+	}
+}
+
+// A rebuild between a daemon's launch and its daemon.pid (written once its
+// store answers) still replaces it: daemon.binary dates the launch.
+func TestEnsureSeesARebuildWhileTheDaemonStarts(t *testing.T) {
+	f := newFixture(t, "")
+	if _, err := daemonstart.Ensure(context.Background(), f.opts); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for name, at := range map[string]time.Time{
+		daemonstart.BinaryMarker: now.Add(-3 * time.Second),
+		"bin/mind-palace":        now.Add(-2 * time.Second),
+		daemon.PidFile:           now.Add(-time.Second),
+	} {
+		if err := os.Chtimes(filepath.Join(f.dir, name), at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if res, err := daemonstart.Ensure(context.Background(), f.opts); err != nil || !res.Stopped || !res.Started {
+		t.Fatalf("result = %+v, %v; want the daemon replaced", res, err)
+	}
+	if res, err := daemonstart.Ensure(context.Background(), f.opts); err != nil || res.Stopped || res.Started {
+		t.Errorf("the start after: %+v, %v; want the daemon kept", res, err)
+	}
+}
+
+// A launch empties a daemon.log past its limit and keeps a smaller one.
+func TestEnsureTrimsTheLog(t *testing.T) {
+	for size, kept := range map[int]bool{100: true, 1<<20 + 1: false} {
+		f := newFixture(t, "")
+		log := filepath.Join(f.dir, daemonstart.LogFile)
+		if err := os.WriteFile(log, []byte(strings.Repeat("x", size)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := daemonstart.Ensure(context.Background(), f.opts); err != nil {
+			t.Fatal(err)
+		}
+		if b, err := os.ReadFile(log); err != nil || strings.HasPrefix(string(b), "xxx") != kept {
+			t.Errorf("log of %d bytes: %d left, %v; kept = %v wanted", size, len(b), err, kept)
+		}
 	}
 }
 

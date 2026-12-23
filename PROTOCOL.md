@@ -857,8 +857,9 @@ be executed there, so the start is skipped and nothing is logged. Otherwise, in 
    config's daemon when it is older than that binary: the located path
    differs from `daemon.binary` and the daemon answers `GET /health` on its
    socket (or anything does on its TCP port), or the file at the located
-   path was modified after `daemon.pid` was written, which is when the
-   daemon started (a time in the future is ignored). The second rule sees a
+   path was modified after the daemon started: when `daemon.pid` was
+   written, or `daemon.binary` when that is earlier (a time in the future is
+   ignored). The second rule sees a
    dev build whoever rebuilt it, the hook run Codex just started included;
    `bin/.rebuilt` is `hooks/session-start`'s signal and is neither read nor
    removed. The daemon to stop is found and checked by the rules of section
@@ -869,8 +870,8 @@ be executed there, so the start is skipped and nothing is logged. Otherwise, in 
 3. When nothing answers on the socket, it writes the located path to
    `daemon.binary` (0600), starts `bin/clued-hook session daemon` in a new
    session (detached: it outlives the hook run) with the config folder as its
-   working directory and stdout and stderr appended to `daemon.log`, and
-   polls the health endpoint for up to 3 s. A daemon that exits in that time
+   working directory and stdout and stderr appended to `daemon.log` (emptied
+   first when it is over 1 MiB), and polls the health endpoint for up to 3 s. A daemon that exits in that time
    is the hook.log line `codex: background listener daemon-start: error:
    SessionStart session=<id>: daemon exited on startup: <the last line it
    logged>`; one still starting is not a problem (the capture writes the

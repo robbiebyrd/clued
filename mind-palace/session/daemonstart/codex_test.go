@@ -13,6 +13,10 @@ func TestForCodex(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(recorded, "codex-hooks.json"), []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	linked := t.TempDir()
+	if err := os.Symlink(filepath.Join(recorded, "codex-hooks.json"), filepath.Join(linked, "codex-hooks.json")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
 	local := session.Config{Port: 8085, SocketPath: filepath.Join(recorded, "daemon.sock")}
 	remote := local
 	remote.ServerURL = "https://clued.example"
@@ -24,6 +28,7 @@ func TestForCodex(t *testing.T) {
 		want      bool
 	}{
 		"local mode, hooks installed": {cfg: local, dir: recorded, want: true},
+		"a linked codex record":       {cfg: local, dir: linked, want: true},
 		"remote mode":                 {cfg: remote, dir: recorded},
 		"no codex record":             {cfg: local, dir: bare},
 		"a config elsewhere":          {cfg: local, dir: ""},
