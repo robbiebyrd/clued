@@ -1,10 +1,13 @@
 package enrichers
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
+	"github.com/robbiebyrd/clued/mind-palace/session/structpatch"
 )
 
 func resultLine(toolUseID string, result any) session.Doc {
@@ -97,5 +100,83 @@ func TestToolResultDetailCommandsReadsTasksAndOthers(t *testing.T) {
 	}
 	if got := marshalEnrichment(t, ToolResultDetailEnricher, resultLine("t-x", 42)); got != `{"tool":"other","summary":"","tool_use_id":"t-x"}` {
 		t.Errorf("stored shape = %s", got)
+	}
+}
+
+func TestResultDetailOfACodexCommand(t *testing.T) {
+	output := codexLine(t, "response_item", `{"type":"function_call_output","call_id":"call_1","output":"Chunk ID: 1a2b3c\nWall time: 0.1 seconds\nProcess exited with code 2\nOriginal token count: 5\nOutput:\nboom\nbang\n"}`)
+	got := detailOf(t, output)
+	if got.Tool != ResultBash || got.ToolUseID != "call_1" || got.ExitCode == nil || *got.ExitCode != 2 || got.Stdout != "boom\nbang\n" || got.Status != "" || got.Summary != "exit 2, 3 lines" {
+		t.Errorf("a finished command: %+v", got)
+	}
+	// The readers take no outcome from a command that had not ended.
+	running := codexLine(t, "response_item", `{"type":"function_call_output","call_id":"call_1","output":"Chunk ID: 1a2b3c\nWall time: 10.0 seconds\nProcess running with session ID 7\nOutput:\nstarting"}`)
+	if got := detailOf(t, running); got.Tool != ResultBash || got.Status != record.StatusRunning || got.ExitCode != nil || got.Summary != "1 lines, [running]" {
+		t.Errorf("a running command: %+v", got)
+	}
+	script := codexLine(t, "response_item", `{"type":"custom_tool_call_output","call_id":"call_1","output":"Script running with cell ID 3\nWall time 10.0 seconds\nOutput:\n"}`)
+	if got := detailOf(t, script); got.Tool != ResultText || got.Status != record.StatusRunning {
+		t.Errorf("a running script: %+v", got)
+	}
+}
+
+func TestResultDetailOfSeveralFiles(t *testing.T) {
+	item := func(changes string) session.Doc {
+		return codexLine(t, "event_msg", `{"type":"item_completed","item":{"type":"FileChange","id":"exec-1","status":"completed","stdout":"Success.","changes":{`+changes+`}}}`)
+	}
+	const update = `"/work/shop/a.go":{"type":"update","unified_diff":"@@ -10 +10,3 @@ func total()\n-a\n+b\n+c\n+d\n"}`
+	one := detailOf(t, item(update))
+	if one.Tool != ResultEdit || one.FilePath != "/work/shop/a.go" || one.Span != "L10-12" || one.LinesAdded != 3 || one.LinesRemoved != 1 || one.Summary != "a.go L10-12 +3 -1" ||
+		len(one.Hunks) != 1 || one.Hunks[0] != (structpatch.Hunk{OldStart: 10, OldLines: 1, NewStart: 10, NewLines: 3}) {
+		t.Errorf("one file: %+v", one)
+	}
+	several := detailOf(t, item(update+`,"/work/shop/b.go":{"type":"add","content":"x\ny\n"},"/work/shop/c.go":{"type":"delete","content":"z\n"}`))
+	want := ToolResultDetail{Tool: ResultEdit, ToolUseID: "exec-1", FilePath: "/work/shop/a.go", LinesAdded: 5, LinesRemoved: 1, Summary: "a.go and 2 more +5 -1",
+		Diff: "@@ -10 +10,3 @@ func total()\n-a\n+b\n+c\n+d\n@@ -0,0 +1,2 @@\n+x\n+y\n"}
+	if !reflect.DeepEqual(several, want) {
+		t.Errorf("several files:\n got  %+v\n want %+v", several, want)
+	}
+	moved := detailOf(t, item(`"/work/shop/a.go":{"type":"update","move_path":"/work/shop/z.go","unified_diff":"@@ -1 +1 @@\n-a\n+b\n"}`))
+	if moved.FilePath != "/work/shop/z.go" || moved.Summary != "z.go L1 +1 -1" {
+		t.Errorf("a moved file is one file: %+v", moved)
+	}
+	created := detailOf(t, item(`"/work/shop/b.go":{"type":"add","content":"x\ny\n"}`))
+	if created.Tool != ResultWrite || created.Summary != "b.go L1-2 +2 -0" {
+		t.Errorf("a new file: %+v", created)
+	}
+}
+
+func TestNoDetailWithoutAResultKind(t *testing.T) {
+	plain := transcriptLine("user", "user", []any{map[string]any{"type": "tool_result", "tool_use_id": "toolu_1", "is_error": true, "content": "Exit code 1"}})
+	if ToolResultDetailEnricher.Matches(plain) {
+		t.Error("a Claude Code result without a structured part is matched")
+	}
+	if ToolResultDetailEnricher.Matches(codexLine(t, "response_item", `{"type":"function_call","call_id":"call_1","name":"exec_command","arguments":"{\"cmd\":\"ls\"}"}`)) {
+		t.Error("a call is matched")
+	}
+	ended := commandItem(t, "call_1", "go test ./...", `"status":"failed","exit_code":1,"aggregated_output":"FAIL shop"`)
+	if !ToolResultDetailEnricher.Matches(ended) {
+		t.Fatal("an update with an exit code is not matched")
+	}
+	if got := detailOf(t, ended); got.Tool != ResultBash || got.ToolUseID != "call_1" || got.ExitCode == nil || *got.ExitCode != 1 || got.Summary != "exit 1" {
+		t.Errorf("an update with an exit code: %+v", got)
+	}
+}
+
+func TestResultDetailOfOtherCodexResults(t *testing.T) {
+	picture := codexLine(t, "event_msg", `{"type":"item_completed","item":{"type":"ImageView","id":"exec-1","path":"/work/shot.png"}}`)
+	if got, want := detailOf(t, picture), (ToolResultDetail{Tool: ResultRead, ToolUseID: "exec-1", FilePath: "/work/shot.png", Summary: "shot.png"}); !reflect.DeepEqual(got, want) {
+		t.Errorf("a picture: got %+v, want %+v", got, want)
+	}
+	spawned := codexLine(t, "event_msg", `{"type":"item_completed","item":{"type":"SubAgentActivity","id":"exec-1","kind":"started","agent_thread_id":"t-2"}}`)
+	if got, want := detailOf(t, spawned), (ToolResultDetail{Tool: ResultTask, ToolUseID: "exec-1", AgentID: "t-2"}); !reflect.DeepEqual(got, want) {
+		t.Errorf("a subagent: got %+v, want %+v", got, want)
+	}
+	// Waiting for an agent and stopping one are results of the same kind.
+	for tool, agent := range map[string]string{"wait": "", "close_agent": "t-2"} {
+		doc := codexLine(t, "event_msg", `{"type":"item_completed","item":{"type":"CollabAgentToolCall","id":"exec-1","tool":"`+tool+`","receiver_thread_ids":["t-2"]}}`)
+		if got := detailOf(t, doc); got.Tool != ResultTask || got.AgentID != agent {
+			t.Errorf("%s: %+v", tool, got)
+		}
 	}
 }

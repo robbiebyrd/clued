@@ -203,6 +203,9 @@ func TestActivityOfACompleteAction(t *testing.T) {
 	if got := activityOf(t, failed); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
+	if got := detailOf(t, failed); got.Tool != ResultBash || got.ToolUseID != "exec-1" || got.Stdout != "FAIL shop\n" || got.ExitCode == nil || *got.ExitCode != 1 {
+		t.Errorf("the result on the same line: %+v", got)
+	}
 	commit := commandItem(t, "exec-2", "git commit -m 'Page the store'", `"status":"completed","exit_code":0,"aggregated_output":""`)
 	if got := activityOf(t, commit); got.Kind != ActivityCommit || got.Detail != "Page the store" || got.IsError {
 		t.Errorf("a commit: %+v", got)

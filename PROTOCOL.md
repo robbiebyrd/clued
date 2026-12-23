@@ -1823,6 +1823,20 @@ tool its shape reveals in `tool`, a one-line `summary`, and the
 | `text` | a string (a refusal, an error) | `text` (at most 4 KB); summary its first line |
 | `other` | anything else | `keys` (the result's top-level keys, sorted); summary the keys |
 
+The result of another agent's call has the same fields. For Codex:
+
+- The enricher takes every line that holds a tool's result, also one with
+  the call on it, and an update that holds only an exit code (`tool`
+  `bash`, summary `exit 0`; the output is on another line of the same
+  `tool_use_id`). Any other update has no detail.
+- `status` is `running` when a command or script had not ended when the
+  result was written; the summary of a command then ends in `[running]`.
+  Such a result is no outcome: an `exit_code` on another line of the same
+  `tool_use_id` overrules it.
+- A change of several files gives the first file as `file_path`, the diffs
+  one after the other in `diff` and the sums of the line counts, without
+  `hunks` and `span`; summary `a.go and 2 more +5 -1`.
+
 A text the caps cut ends in `[truncated]`. The `edit-diff-stats-v2`
 enrichment of the `PostToolUse` hook event carries the same `file_path` and
 `span` from the hook's `tool_response.structuredPatch`, which is what

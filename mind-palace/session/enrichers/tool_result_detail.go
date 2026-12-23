@@ -3,10 +3,14 @@ package enrichers
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
 	"github.com/robbiebyrd/clued/mind-palace/session/structpatch"
 )
 
@@ -24,23 +28,26 @@ const truncatedMark = "\n[truncated]"
 
 // The tools a result's shape reveals.
 const (
-	ResultEdit  = "edit"
-	ResultWrite = "write"
-	ResultBash  = "bash"
-	ResultRead  = "read"
-	ResultTask  = "task"
-	ResultText  = "text"
-	ResultOther = "other"
+	ResultEdit  = record.ResultEdit
+	ResultWrite = record.ResultWrite
+	ResultBash  = record.ResultBash
+	ResultRead  = record.ResultRead
+	ResultTask  = record.ResultTask
+	ResultText  = record.ResultText
+	ResultOther = record.ResultOther
 )
 
 // ToolResultDetail is what the tool-result-detail enricher stores: the
-// facts of one tool call's structured result (the line's toolUseResult),
-// by the tool its shape reveals, with a one-line Summary a timeline shows.
+// facts of one tool call's result (of Claude Code, the structured one in the
+// line's toolUseResult), by the tool it is of, with a one-line Summary a
+// timeline shows.
 type ToolResultDetail struct {
 	Tool      string `json:"tool" bson:"tool"`
 	Summary   string `json:"summary" bson:"summary"`
 	ToolUseID string `json:"tool_use_id,omitempty" bson:"tool_use_id,omitempty"`
-	// An edit or write.
+	// An edit or write. Of a call that changed several files FilePath is the
+	// first, Diff holds the diffs one after the other and the line counts are
+	// their sums; Hunks and Span, which belong to one file, are left out.
 	FilePath     string             `json:"file_path,omitempty" bson:"file_path,omitempty"`
 	Hunks        []structpatch.Hunk `json:"hunks,omitempty" bson:"hunks,omitempty"`
 	LinesAdded   int                `json:"lines_added,omitempty" bson:"lines_added,omitempty"`
@@ -56,7 +63,10 @@ type ToolResultDetail struct {
 	StartLine  int `json:"start_line,omitempty" bson:"start_line,omitempty"`
 	NumLines   int `json:"num_lines,omitempty" bson:"num_lines,omitempty"`
 	TotalLines int `json:"total_lines,omitempty" bson:"total_lines,omitempty"`
-	// A sub-agent.
+	// A sub-agent. Status is also set, to record.StatusRunning, on the result
+	// of a command or script that had not ended: such a result is neither a
+	// success nor a failure, and an exit code on another line of the same call
+	// overrules it.
 	Description string `json:"description,omitempty" bson:"description,omitempty"`
 	Status      string `json:"status,omitempty" bson:"status,omitempty"`
 	AgentID     string `json:"agent_id,omitempty" bson:"agent_id,omitempty"`
@@ -67,127 +77,160 @@ type ToolResultDetail struct {
 	Keys []string `json:"keys,omitempty" bson:"keys,omitempty"`
 }
 
-// ToolResultDetailEnricher reduces each tool result's toolUseResult to the
-// facts a timeline shows.
+// ToolResultDetailEnricher reduces each tool result to the facts a timeline
+// shows. Of Claude Code it reads the structured results only.
 var ToolResultDetailEnricher = session.Enricher{
 	Name:       ToolResultDetailName,
 	Collection: "transcript_lines",
 	Enabled:    true,
-	Matches:    func(doc session.Doc) bool { return doc.Line()["toolUseResult"] != nil },
+	Matches:    func(doc session.Doc) bool { return resultOf(agentline.OfDoc(doc)) != nil },
 	Enrich: func(_ context.Context, doc session.Doc, _ session.Lookup) (any, error) {
-		return summarizeToolResult(doc), nil
+		return summarizeResult(resultOf(agentline.OfDoc(doc))), nil
 	},
 }
 
 func init() { session.Register(ToolResultDetailEnricher) }
 
-// summarizeToolResult reads the line's toolUseResult.
-func summarizeToolResult(doc session.Doc) ToolResultDetail {
-	var d ToolResultDetail
-	for _, block := range doc.Content() {
-		if block["type"] == "tool_result" {
-			d.ToolUseID, _ = block.String("tool_use_id")
-			break
+// resultOf is the action of the line whose result has a detail, nil when it
+// has none: a result with a kind, or the exit code alone.
+func resultOf(r agentline.Record) *record.Action {
+	for _, e := range r.Events {
+		if a := e.Action; a != nil && (a.Extensions.Facts().ResultKind != "" || endsCommand(a)) {
+			return a
 		}
 	}
-	raw := doc.Line()["toolUseResult"]
-	if text, ok := raw.(string); ok {
-		d.Tool, d.Text = ResultText, capText(stripANSI(text), outputCap)
+	return nil
+}
+
+// summarizeResult reads the result of the action.
+func summarizeResult(a *record.Action) ToolResultDetail {
+	facts := a.Extensions.Facts()
+	d := ToolResultDetail{Tool: facts.ResultKind, ToolUseID: a.NativeID(), Interrupted: facts.Interrupted, Status: facts.Status}
+	orOutput := func(s *string) string {
+		if s == nil {
+			return a.OutputText()
+		}
+		return *s
+	}
+	c := a.Canonical
+	if c == nil {
+		c = &record.Canonical{}
+	}
+	switch d.Tool {
+	case ResultText:
+		text := orOutput(facts.Text)
+		d.Text = capText(stripANSI(text), outputCap)
 		d.Summary = activityDetail(firstLine(text))
-		return d
-	}
-	r := session.Doc(nil)
-	switch m := raw.(type) {
-	case map[string]any:
-		r = session.Doc(m)
-	case session.Doc:
-		r = m
-	}
-	if r == nil {
-		d.Tool = ResultOther
-		return d
-	}
-	switch {
-	case r["structuredPatch"] != nil:
-		d.FilePath, _ = r.String("filePath")
-		if s, ok := structpatch.Parse(r["structuredPatch"]); ok {
-			d.Hunks, d.LinesAdded, d.LinesRemoved, d.Span, d.Diff = s.Hunks, s.LinesAdded, s.LinesRemoved, s.Span, capText(s.Diff, diffCap)
+	case ResultEdit, ResultWrite:
+		readChanges(&d, c)
+	case ResultBash:
+		stdout := orOutput(facts.Stdout)
+		d.Stdout, d.Stderr = capText(stripANSI(stdout), outputCap), capText(stripANSI(facts.Stderr), outputCap)
+		d.ExitCode = exitCode(a)
+		d.Summary = commandSummary(d, fmt.Sprintf("%d lines", countTextLines(stdout)), facts.Stderr != "")
+	case ResultRead:
+		if f := c.FileRead; f != nil {
+			d.FilePath, d.StartLine, d.NumLines, d.TotalLines = f.Path, f.LineStart, facts.NumLines, facts.TotalLines
+			if d.NumLines == 0 && f.LineEnd > 0 {
+				d.NumLines = f.LineEnd - f.LineStart + 1
+			}
 		}
-		d.Tool = ResultEdit
-		if kind, _ := r.String("type"); kind == "create" {
-			d.Tool = ResultWrite
-		}
-		d.Summary = strings.TrimSpace(fmt.Sprintf("%s %s +%d -%d", baseName(d.FilePath), d.Span, d.LinesAdded, d.LinesRemoved))
-	case has(r, "stdout") || has(r, "stderr") || has(r, "interrupted"):
-		d.Tool = ResultBash
-		stdout, _ := r.String("stdout")
-		stderr, _ := r.String("stderr")
-		d.Stdout, d.Stderr = capText(stripANSI(stdout), outputCap), capText(stripANSI(stderr), outputCap)
-		d.Interrupted, _ = r["interrupted"].(bool)
-		if code, ok := intField(r, "exitCode", "exit_code", "code"); ok {
-			d.ExitCode = &code
-		}
-		var parts []string
-		if d.ExitCode != nil {
-			parts = append(parts, fmt.Sprintf("exit %d", *d.ExitCode))
-		}
-		parts = append(parts, fmt.Sprintf("%d lines", countTextLines(stdout)))
-		if stderr != "" {
-			parts = append(parts, "stderr")
-		}
-		if d.Interrupted {
-			parts = append(parts, "[interrupted]")
-		}
-		d.Summary = strings.Join(parts, ", ")
-	case r.Map("file") != nil && (has(r.Map("file"), "startLine") || has(r.Map("file"), "numLines")):
-		file := r.Map("file")
-		d.Tool = ResultRead
-		d.FilePath, _ = file.String("filePath")
-		d.StartLine, _ = intField(file, "startLine")
-		d.NumLines, _ = intField(file, "numLines")
-		d.TotalLines, _ = intField(file, "totalLines")
 		if d.NumLines > 0 {
 			d.Span = structpatch.SpanOf(d.StartLine, d.StartLine+d.NumLines-1)
 		}
 		d.Summary = strings.TrimSpace(baseName(d.FilePath) + " " + d.Span)
-	case has(r, "agentId") || has(r, "description") && has(r, "prompt"):
-		d.Tool = ResultTask
-		d.Description, _ = r.String("description")
-		d.Status, _ = r.String("status")
-		d.AgentID, _ = r.String("agentId")
-		result, _ := r.String("result")
-		if result == "" {
-			result = resultText(r["content"])
+	case ResultTask:
+		d.Description, d.Result = facts.Description, capText(orOutput(facts.Text), outputCap)
+		switch {
+		case c.Subagent != nil:
+			d.AgentID = c.Subagent.TrajectoryID
+		case c.TaskStop != nil:
+			d.AgentID = c.TaskStop.TaskID
 		}
-		d.Result = capText(result, outputCap)
 		d.Summary = activityDetail(d.Description)
 		if d.Status != "" {
 			d.Summary = strings.TrimSpace(d.Summary + " (" + d.Status + ")")
 		}
-	default:
-		d.Tool = ResultOther
-		d.Keys = sortedKeys(r)
+	case ResultOther:
+		d.Keys = facts.Keys
 		d.Summary = strings.Join(d.Keys, ", ")
+	default: // the exit code alone, whose output is on another line
+		d.Tool, d.ExitCode = ResultBash, exitCode(a)
+		d.Summary = commandSummary(d, "", false)
 	}
 	return d
 }
 
-// has reports whether the key is present.
-func has(d session.Doc, key string) bool {
-	_, ok := d[key]
-	return ok
+// commandSummary says how a command ended and how much it printed.
+func commandSummary(d ToolResultDetail, printed string, stderr bool) string {
+	var parts []string
+	if d.ExitCode != nil {
+		parts = append(parts, fmt.Sprintf("exit %d", *d.ExitCode))
+	}
+	if printed != "" {
+		parts = append(parts, printed)
+	}
+	if stderr {
+		parts = append(parts, "stderr")
+	}
+	if d.Interrupted {
+		parts = append(parts, "[interrupted]")
+	}
+	if d.Status == record.StatusRunning {
+		parts = append(parts, "[running]")
+	}
+	return strings.Join(parts, ", ")
 }
 
-// intField reads the first of the keys present as a number.
-func intField(d session.Doc, keys ...string) (int, bool) {
-	for _, k := range keys {
-		if v, ok := d[k]; ok {
-			if n, ok := seqOf(v); ok {
-				return n, true
+// readChanges reads what an edit did to its files.
+func readChanges(d *ToolResultDetail, c *record.Canonical) {
+	var diffs []string
+	for _, one := range eachChange(c) {
+		if w := one.FileWrite; w != nil {
+			d.LinesAdded += w.LinesAdded
+			d.LinesRemoved += w.LinesDeleted
+			if w.Diff != "" {
+				diffs = append(diffs, w.Diff)
 			}
 		}
 	}
-	return 0, false
+	var where string
+	files := changedFiles(c)
+	if len(files) > 0 {
+		d.FilePath = files[0]
+	}
+	if len(files) > 1 {
+		where = fmt.Sprintf("and %d more", len(files)-1)
+		for i, diff := range diffs {
+			diffs[i] = strings.TrimSuffix(diff, "\n") + "\n"
+		}
+	} else if len(diffs) == 1 {
+		d.Hunks, d.Span = hunksOf(diffs[0])
+		where = d.Span
+	}
+	d.Diff = capText(strings.Join(diffs, ""), diffCap)
+	d.Summary = strings.TrimSpace(fmt.Sprintf("%s %s +%d -%d", baseName(d.FilePath), where, d.LinesAdded, d.LinesRemoved))
+}
+
+// hunkHeader begins a hunk of a unified diff; a length that is left out is 1.
+var hunkHeader = regexp.MustCompile(`(?m)^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
+
+// hunksOf are the hunks of one file's unified diff and the lines they span.
+func hunksOf(diff string) ([]structpatch.Hunk, string) {
+	var hunks []session.Doc
+	for _, m := range hunkHeader.FindAllStringSubmatch(diff, -1) {
+		hunk := session.Doc{}
+		for i, key := range []string{"oldStart", "oldLines", "newStart", "newLines"} {
+			n := 1
+			if text := m[i+1]; text != "" {
+				n, _ = strconv.Atoi(text)
+			}
+			hunk[key] = n
+		}
+		hunks = append(hunks, hunk)
+	}
+	patch, _ := structpatch.Parse(hunks)
+	return patch.Hunks, patch.Span
 }
 
 // capText keeps at most n bytes of text (cut at a rune boundary) and marks
