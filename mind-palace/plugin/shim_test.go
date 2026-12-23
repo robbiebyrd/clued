@@ -350,20 +350,247 @@ func TestShimLocatePrintsTheResolvedBinary(t *testing.T) {
 	}
 }
 
-func TestShimReplacesTheCopyOfAnOlderRelease(t *testing.T) {
-	e := newShimEnv(t)
-	e.releaseURL = pinnedRelease(t, "new").url
-	old := e.releaseBinary("0.0.0")
-	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
+// fakeCheckout is a plugin checkout with this repository's scripts/clued and
+// a manifest that pins version. It returns the path of its shim.
+func fakeCheckout(t *testing.T, version string) string {
+	t.Helper()
+	root := t.TempDir()
+	shim, err := os.ReadFile(filepath.Join(repoRoot(t), "scripts", "clued"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	writeExecutable(t, filepath.Dir(old), "mind-palace", strings.Replace(fakeBinary, "%s", "old", 1))
-	r := e.run(t, "", "y")
-	if r.code != 0 || strings.TrimSpace(r.stdout) != "new y" {
-		t.Fatalf("the pinned release should be downloaded: %+v", r)
+	for _, dir := range []string{"scripts", ".claude-plugin"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if _, err := os.Stat(filepath.Dir(old)); !os.IsNotExist(err) {
-		t.Errorf("the older release should be removed, stat err = %v", err)
+	writeExecutable(t, filepath.Join(root, "scripts"), "clued", string(shim))
+	manifest := `{"name":"clued","version":"` + version + `"}`
+	if err := os.WriteFile(filepath.Join(root, ".claude-plugin", "plugin.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(root, "scripts", "clued")
+}
+
+// installRelease puts release version in place as an earlier download did,
+// without a marker of its last use.
+func (e shimEnv) installRelease(t *testing.T, version string) {
+	t.Helper()
+	dir := filepath.Dir(e.releaseBinary(version))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeExecutable(t, dir, "mind-palace", strings.Replace(fakeBinary, "%s", version, 1))
+}
+
+func (e shimEnv) lastUsed(version string) string {
+	return filepath.Join(filepath.Dir(e.releaseBinary(version)), ".last-used")
+}
+
+// ageRelease makes release version look untouched, and last used, for age.
+func (e shimEnv) ageRelease(t *testing.T, version string, age time.Duration) {
+	t.Helper()
+	then := time.Now().Add(-age)
+	marker := e.lastUsed(version)
+	if _, err := os.Stat(marker); err == nil {
+		if err := os.WriteFile(marker, []byte(fmt.Sprintln(then.Unix())), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := filepath.Dir(marker)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if err := os.Chtimes(filepath.Join(dir, entry.Name()), then, then); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chtimes(dir, then, then); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e shimEnv) hasRelease(version string) bool {
+	_, err := os.Stat(filepath.Dir(e.releaseBinary(version)))
+	return err == nil
+}
+
+// runCheckout runs a fake checkout's shim and checks that it ran the release
+// labelled want.
+func (e shimEnv) runCheckout(t *testing.T, shim, want string) result {
+	t.Helper()
+	env := []string{"HOME=" + e.home, "PATH=" + e.pathDir + ":/usr/bin:/bin", "CLUED_RELEASE_URL=" + e.releaseURL}
+	r := runScript(t, shim, "", env, "x")
+	if r.code != 0 || strings.TrimSpace(r.stdout) != want+" x" {
+		t.Fatalf("want release %s to run: %+v", want, r)
+	}
+	return r
+}
+
+// twoCheckouts returns the shims of two checkouts pinning 1.0.1 and 1.0.2,
+// both published on the returned server.
+func twoCheckouts(t *testing.T) (e shimEnv, rel *releaseServer, one, two string) {
+	t.Helper()
+	e, rel = newShimEnv(t), newReleaseServer(t)
+	e.releaseURL = rel.url
+	rel.publish(t, "1.0.1", "1.0.1", "")
+	rel.publish(t, "1.0.2", "1.0.2", "")
+	return e, rel, fakeCheckout(t, "1.0.1"), fakeCheckout(t, "1.0.2")
+}
+
+func TestShimTwoCheckoutsDownloadEachReleaseOnce(t *testing.T) {
+	e, rel, one, two := twoCheckouts(t)
+	for i := 0; i < 3; i++ {
+		for _, c := range []struct{ shim, version string }{{one, "1.0.1"}, {two, "1.0.2"}} {
+			r := e.runCheckout(t, c.shim, c.version)
+			if i > 0 && r.stderr != "" {
+				t.Errorf("round %d, %s: stderr = %q, want a silent run of the installed copy", i, c.version, r.stderr)
+			}
+		}
+	}
+	if n := rel.hits.Load(); n != 4 {
+		t.Errorf("server saw %d requests, want 4 (SHA256SUMS and the asset of each release)", n)
+	}
+}
+
+func TestShimPrunesReleasesUnusedForTwoDaysAtTheNextDownload(t *testing.T) {
+	e, _, one, two := twoCheckouts(t)
+	e.runCheckout(t, one, "1.0.1")
+	e.installRelease(t, "0.0.1") // an older shim's, never marked
+	e.installRelease(t, "0.0.2")
+	e.ageRelease(t, "1.0.1", 49*time.Hour)
+	e.ageRelease(t, "0.0.1", 49*time.Hour)
+	e.ageRelease(t, "0.0.2", 47*time.Hour)
+	e.runCheckout(t, two, "1.0.2")
+	for version, want := range map[string]bool{"0.0.1": false, "0.0.2": true, "1.0.1": false, "1.0.2": true} {
+		if got := e.hasRelease(version); got != want {
+			t.Errorf("release %s kept = %v, want %v", version, got, want)
+		}
+	}
+}
+
+func TestShimPrunesOnlyAfterASuccessfulDownload(t *testing.T) {
+	e, _, one, _ := twoCheckouts(t)
+	e.runCheckout(t, one, "1.0.1")
+	e.installRelease(t, "0.0.1")
+	e.ageRelease(t, "0.0.1", 72*time.Hour)
+	e.runCheckout(t, one, "1.0.1")
+	writeExecutable(t, e.pathDir, "mind-palace", strings.Replace(fakeBinary, "%s", "path", 1))
+	e.runCheckout(t, fakeCheckout(t, "9.9.9"), "path") // not published
+	if !e.hasRelease("0.0.1") {
+		t.Error("release 0.0.1 was removed without a successful download")
+	}
+}
+
+func TestShimUseRefreshesTheMarkerOfARelease(t *testing.T) {
+	e, _, one, two := twoCheckouts(t)
+	e.runCheckout(t, one, "1.0.1")
+	e.ageRelease(t, "1.0.1", 49*time.Hour)
+	e.runCheckout(t, one, "1.0.1")
+	e.runCheckout(t, two, "1.0.2")
+	if !e.hasRelease("1.0.1") {
+		t.Error("release 1.0.1 was removed right after a use")
+	}
+}
+
+// TestShimRefreshesTheMarkerAtMostOnceAnHour also counts the processes a use
+// adds to a hook call: none, beside a `date` for a bash before 4.2 (macOS).
+func TestShimRefreshesTheMarkerAtMostOnceAnHour(t *testing.T) {
+	e, _, one, _ := twoCheckouts(t)
+	e.runCheckout(t, one, "1.0.1")
+	marker := e.lastUsed("1.0.1")
+	mtime := func() time.Time {
+		info, err := os.Stat(marker)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.ModTime()
+	}
+	log := filepath.Join(t.TempDir(), "calls")
+	oldBash := exec.Command("/bin/bash", "-c", "printf -v now '%(%s)T' -1").Run() != nil
+	for _, name := range []string{"date", "find", "stat", "touch", "cat", "rm", "mkdir"} {
+		if name == "date" && oldBash {
+			continue
+		}
+		writeExecutable(t, e.pathDir, name, "#!/bin/sh\necho "+name+" >>'"+log+"'\n")
+	}
+
+	e.ageRelease(t, "1.0.1", 50*time.Minute)
+	before := mtime()
+	e.runCheckout(t, one, "1.0.1")
+	if !mtime().Equal(before) {
+		t.Error("a marker written 50 minutes ago was refreshed")
+	}
+	e.ageRelease(t, "1.0.1", 70*time.Minute)
+	e.runCheckout(t, one, "1.0.1")
+	if age := time.Since(mtime()); age > 5*time.Minute {
+		t.Errorf("a marker written 70 minutes ago was not refreshed: %v old", age)
+	}
+	// A marker that says nothing useful is replaced, never evaluated.
+	for _, body := range []string{"", "x[$(touch " + log + ")]\n", "99999999999\n", "0899\n"} {
+		if err := os.WriteFile(marker, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		then := time.Now().Add(-49 * time.Hour)
+		if err := os.Chtimes(marker, then, then); err != nil {
+			t.Fatal(err)
+		}
+		if r := e.runCheckout(t, one, "1.0.1"); r.stderr != "" {
+			t.Errorf("marker %q: stderr = %q", body, r.stderr)
+		}
+		if age := time.Since(mtime()); age > 5*time.Minute {
+			t.Errorf("marker %q was not refreshed", body)
+		}
+	}
+	if calls, err := os.ReadFile(log); err == nil {
+		t.Errorf("a use of an installed release ran extra processes: %q", calls)
+	}
+}
+
+func TestShimPruneLeavesADownloadInProgressAlone(t *testing.T) {
+	e, _, one, _ := twoCheckouts(t)
+	e.installRelease(t, "0.0.1")
+	dir := filepath.Dir(e.releaseBinary("0.0.1"))
+	if err := os.Remove(e.releaseBinary("0.0.1")); err != nil {
+		t.Fatal(err)
+	}
+	e.ageRelease(t, "0.0.1", 72*time.Hour)
+	lock, partial := filepath.Join(dir, ".download.lock"), filepath.Join(dir, ".asset.1")
+	for _, path := range []string{lock, partial} {
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Now().Add(-72 * time.Hour)
+	if err := os.Chtimes(dir, old, old); err != nil {
+		t.Fatal(err)
+	}
+	e.runCheckout(t, one, "1.0.1")
+	for _, path := range []string{lock, partial} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("the prune touched a download in progress: %v", err)
+		}
+	}
+}
+
+func TestShimRunsAnInstalledReleaseFromAReadOnlyFolder(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores the mode bits")
+	}
+	e, rel, one, _ := twoCheckouts(t)
+	e.installRelease(t, "1.0.1")
+	dir := filepath.Dir(e.releaseBinary("1.0.1"))
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	if r := e.runCheckout(t, one, "1.0.1"); r.stderr != "" {
+		t.Errorf("stderr = %q, want silence", r.stderr)
+	}
+	if n := rel.hits.Load(); n != 0 {
+		t.Errorf("server saw %d requests, want 0", n)
 	}
 }
 
