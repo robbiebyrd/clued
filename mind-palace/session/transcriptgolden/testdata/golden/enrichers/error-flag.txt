@@ -1,0 +1,60 @@
+{"error_type":null,"is_error":false}
+    permission-mode-plan, mode-accept-edits, slug, ai-title, snapshot-with-files, snapshot-empty, last-prompt,
+    prompt-string, reply-text, thinking, thinking-empty, thinking-redacted, prompt-blocks, reply-several-blocks,
+    result-two-blocks, reply-code-fences, call-bash-exit-1, call-read, result-read, call-read-image,
+    result-read-image, call-grep, result-grep, call-glob, result-glob, call-ls, result-ls, call-edit,
+    result-edit, call-write, result-write, call-write-update, result-write-update, call-multiedit,
+    result-multiedit, call-notebook-edit, result-notebook-edit, call-bash-masked, result-bash-masked,
+    call-bash-interrupted, result-bash-interrupted, call-bash-exit-code-field, result-bash-exit-code-field,
+    call-bash-long-output, result-bash-long-output, call-bash-secrets, result-bash-secrets, call-commit,
+    result-commit, call-task, result-task, call-agent-async, result-agent-async, call-task-result-string,
+    result-task-result-string, call-webfetch, result-webfetch, call-skill, result-skill, call-skill-forked,
+    result-skill-forked, call-mcp, result-mcp, call-todo-no-input, result-todo-no-input, result-and-text,
+    call-refused-check, call-refused-edit, meta-string, meta-blocks, compact-summary, compact-boundary,
+    compact-boundary-flat, turn-duration, stop-hook-summary-clean, stop-hook-summary-errors, away-summary,
+    system-without-subtype, queue-enqueue, queue-dequeue, summary, summary-and-content, top-level-text,
+    top-level-list-content, custom-title-short-key, custom-title, ai-title-after-custom, pr-link-href,
+    pr-link-pr_link, pr-link-prLink, pr-link-link, pr-link-url, pr-link, worktree-state,
+    permission-mode-snake-key, permission-mode-default, unknown-type, raw-not-json, bare-json-string,
+    attachment-hook-success, attachment-file, attachment-queued-command, attachment-without-type, history-slash,
+    history-question, history-instruction, history-approval, history-correction, history-feedback, history-blank,
+    copy-user, copy-assistant, copy-system, assistant-string-content, assistant-long-prompt,
+    assistant-empty-content, assistant-unknown-block, assistant-without-role, user-without-message,
+    assistant-without-id-or-time, assistant-bad-time, assistant-odd-usage, call-other-with-query,
+    call-other-with-description, call-other-with-command, call-other-with-file_path, call-other-with-pattern,
+    call-other-with-prompt, call-grep-path-only, result-only-stdout, result-only-stderr, result-only-interrupted,
+    result-read-only-start, result-read-only-count, turn-duration-as-duration_ms, turn-duration-as-duration,
+    compact-boundary-snake-keys, role-unlike-type, prompt-with-offset-time, call-check-exit-code-in-text,
+    call-check-without-exit-code, call-check-without-cwd, result-check-without-cwd, call-two-reads,
+    system-content-like-an-error, call-commit-message-flag, call-without-id-or-name, result-without-id,
+    result-over-16-kb, notice-with-earliest-time, call-bash-in-subfolder, result-bash-in-subfolder,
+    call-bash-in-other-folder, result-bash-in-other-folder, call-bash-passes, result-bash-passes,
+    call-edit-after-check, result-edit-after-check, call-read-again-1, result-read-again-1, call-read-again-2,
+    call-read-again-3, reply-other-day-in-utc, prompt-next-day, notice-with-latest-time, reply-newest-request,
+    sidechain-reply, sidechain-prompt, synthetic-no-response, reply-zero-usage, synthetic-with-usage,
+    copy-assistant-other-model, trailing-record-without-cwd
+{"error_type":"tool_failure","is_error":true}
+    result-bash-exit-1, result-without-call, not-refused-blocked-inside, copy-user-blocks,
+    result-check-exit-code-in-text, result-check-without-exit-code, result-two-blocks-second-failed
+{"error_type":"tool_failure","is_error":true,"rejected":true,"rejection":"permission_denied","tool_use_id":"toolu_refused_check"}
+    refused-permission
+{"error_type":"tool_failure","is_error":true,"rejected":true,"rejection":"blocked_by_hook","tool_use_id":"toolu_refused_edit"}
+    refused-hook-list
+{"error_type":"tool_failure","is_error":true,"rejected":true,"rejection":"input_validation","tool_use_id":"toolu_r3"}
+    refused-validation
+{"error_type":"tool_failure","is_error":true,"rejected":true,"rejection":"user_declined","tool_use_id":"toolu_r4"}
+    refused-declined
+{"error_type":"tool_failure","is_error":true,"rejected":true,"rejection":"user_declined","tool_use_id":"toolu_r5"}
+    refused-rejected
+{"error_type":"tool_failure","is_error":true,"rejected":true,"rejection":"symlink","tool_use_id":"toolu_r6"}
+    refused-symlink
+{"error_type":"tool_failure","is_error":true,"rejected":true,"rejection":"other","tool_use_id":"toolu_r7"}
+    refused-blocked
+{"error_type":"api_error","is_error":true}
+    api-error-nested, api-error-flat, api-error-string, api-error-content-only, api-error-status,
+    api-error-status_code, api-error-nested-statusCode, api-error-nested-status_code
+{"error_type":"error_text","is_error":true}
+    synthetic-api-error, assistant-error-text, reply-two-texts-second-an-error, reply-error-word-enoent,
+    reply-error-word-eacces, reply-error-word-exception
+{"error_type":"hook_error","is_error":true}
+    attachment-hook-error

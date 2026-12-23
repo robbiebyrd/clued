@@ -1,0 +1,9 @@
+{"blobs":0,"hook_events":0,"lines":202,"sessions":["golden-session"],"subagent_lines":0}
+account_id: "golden-account"
+cwd: "/home/dev/shop"
+last_seen: "2026-01-16T09:01:00.000Z"
+project_path: "/home/dev/shop"
+session_id: "golden-session"
+started_at: "2026-01-15T09:59:00.000Z"
+lines unlike those the daemon stores: 202 lines of 202, 1 changed
+    raw-not-json: "this line is not JSON {"

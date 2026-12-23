@@ -1,0 +1,75 @@
+(skipped)
+    permission-mode-plan, mode-accept-edits, slug, ai-title, snapshot-with-files, snapshot-empty, last-prompt,
+    prompt-string, prompt-blocks, result-two-blocks, result-bash-exit-1, result-read, result-read-image,
+    result-grep, result-glob, result-ls, result-edit, result-write, result-write-update, result-multiedit,
+    result-notebook-edit, result-bash-masked, result-bash-interrupted, result-bash-exit-code-field,
+    result-bash-long-output, result-bash-secrets, result-commit, result-task, result-agent-async,
+    result-task-result-string, result-webfetch, result-skill, result-skill-forked, result-mcp,
+    result-todo-no-input, result-without-call, result-and-text, refused-permission, refused-hook-list,
+    refused-validation, refused-declined, refused-rejected, refused-symlink, refused-blocked,
+    not-refused-blocked-inside, meta-string, meta-blocks, compact-summary, compact-boundary,
+    compact-boundary-flat, api-error-nested, api-error-flat, api-error-string, api-error-content-only,
+    turn-duration, stop-hook-summary-clean, stop-hook-summary-errors, away-summary, system-without-subtype,
+    queue-enqueue, queue-dequeue, summary, summary-and-content, top-level-text, top-level-list-content,
+    custom-title-short-key, custom-title, ai-title-after-custom, pr-link-href, pr-link-pr_link, pr-link-prLink,
+    pr-link-link, pr-link-url, pr-link, worktree-state, permission-mode-snake-key, permission-mode-default,
+    unknown-type, raw-not-json, bare-json-string, attachment-hook-success, attachment-hook-error,
+    attachment-file, attachment-queued-command, attachment-without-type, history-slash, history-question,
+    history-instruction, history-approval, history-correction, history-feedback, history-blank, copy-user,
+    copy-user-blocks, copy-assistant, copy-system, user-without-message, result-only-stdout, result-only-stderr,
+    result-only-interrupted, result-read-only-start, result-read-only-count, turn-duration-as-duration_ms,
+    turn-duration-as-duration, compact-boundary-snake-keys, api-error-status, api-error-status_code,
+    api-error-nested-statusCode, api-error-nested-status_code, prompt-with-offset-time,
+    result-check-exit-code-in-text, result-check-without-exit-code, result-check-without-cwd,
+    result-two-blocks-second-failed, system-content-like-an-error, result-without-id, result-over-16-kb,
+    notice-with-earliest-time, result-bash-in-subfolder, result-bash-in-other-folder, result-bash-passes,
+    result-edit-after-check, result-read-again-1, prompt-next-day, notice-with-latest-time, sidechain-prompt,
+    copy-assistant-other-model, trailing-record-without-cwd
+{"text_chars":39,"thinking_chars":0}
+    reply-text
+{"text_chars":0,"thinking_chars":36}
+    thinking
+{"text_chars":0,"thinking_chars":0}
+    thinking-empty, thinking-redacted, call-bash-exit-1, call-read, call-read-image, call-grep, call-glob,
+    call-ls, call-edit, call-write, call-write-update, call-multiedit, call-notebook-edit, call-bash-masked,
+    call-bash-interrupted, call-bash-exit-code-field, call-bash-long-output, call-bash-secrets, call-commit,
+    call-task, call-agent-async, call-task-result-string, call-webfetch, call-skill, call-skill-forked, call-mcp,
+    call-todo-no-input, call-refused-check, call-refused-edit, assistant-string-content, assistant-empty-content,
+    assistant-unknown-block, assistant-without-role, call-other-with-query, call-other-with-description,
+    call-other-with-command, call-other-with-file_path, call-other-with-pattern, call-other-with-prompt,
+    call-grep-path-only, role-unlike-type, call-check-exit-code-in-text, call-check-without-exit-code,
+    call-check-without-cwd, call-two-reads, call-commit-message-flag, call-without-id-or-name,
+    call-bash-in-subfolder, call-bash-in-other-folder, call-bash-passes, call-edit-after-check,
+    call-read-again-1, call-read-again-2, call-read-again-3
+{"text_chars":19,"thinking_chars":18}
+    reply-several-blocks
+{"text_chars":100,"thinking_chars":0}
+    reply-code-fences
+{"text_chars":25,"thinking_chars":0}
+    synthetic-api-error
+{"text_chars":19,"thinking_chars":0}
+    assistant-long-prompt
+{"text_chars":56,"thinking_chars":0}
+    assistant-error-text
+{"text_chars":31,"thinking_chars":0}
+    assistant-without-id-or-time
+{"text_chars":46,"thinking_chars":0}
+    assistant-bad-time
+{"text_chars":27,"thinking_chars":0}
+    assistant-odd-usage
+{"text_chars":64,"thinking_chars":0}
+    reply-two-texts-second-an-error
+{"text_chars":23,"thinking_chars":0}
+    reply-error-word-enoent, reply-error-word-eacces, synthetic-with-usage
+{"text_chars":29,"thinking_chars":0}
+    reply-error-word-exception
+{"text_chars":42,"thinking_chars":0}
+    reply-other-day-in-utc
+{"text_chars":38,"thinking_chars":0}
+    reply-newest-request
+{"text_chars":40,"thinking_chars":0}
+    sidechain-reply
+{"text_chars":22,"thinking_chars":0}
+    synthetic-no-response
+{"text_chars":28,"thinking_chars":0}
+    reply-zero-usage
