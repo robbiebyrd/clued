@@ -815,7 +815,12 @@ func (a *App) sessionBackfillCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "backfill",
 		Short: "Load the transcripts under the Claude projects directory into the store",
-		Args:  cobra.NoArgs,
+		Long: `Upserts every session under projectsDir with its transcript lines, under
+this machine's account, and prints the counts: sessions, lines and left_out.
+A session the store does not take, because it is excluded (excludePaths) or,
+on a server, stored under another account, is left out whole and counted in
+left_out.`,
+		Args: cobra.NoArgs,
 		RunE: a.sessionAction(func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
 			git := func(ctx context.Context, dir string) (string, string) {
 				return gitinfo.Origin(ctx, dir), gitinfo.Branch(ctx, dir)
@@ -823,7 +828,7 @@ func (a *App) sessionBackfillCmd() *cobra.Command {
 			// Failing files are reported at warning level; the counts are the result.
 			logger := slog.New(slog.NewTextHandler(a.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 			stats, err := backfill.Run(ctx, store, a.sessionConfig().ProjectsDir, svc.AccountID, git, logger)
-			return map[string]int{"sessions": stats.Sessions, "lines": stats.Lines}, err
+			return map[string]int{"sessions": stats.Sessions, "lines": stats.Lines, "left_out": stats.LeftOut}, err
 		}),
 	}
 }

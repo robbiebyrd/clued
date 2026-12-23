@@ -4001,6 +4001,13 @@ session the store did not hold, and it prints `{"sessions", "lines",
 take, because it is excluded or, on a server, stored under another account
 (section 7.3), is left out of the counts and nothing of it is imported.
 
+`session backfill` upserts every transcript under `projectsDir` and prints
+`{"sessions", "lines", "left_out"}`. `left_out` counts the sessions the store
+does not take, for the same reasons as in `session import`; they are not in
+`sessions`, nothing of them is stored, and one warning on stderr names the
+first. A file that fails is reported on stderr and still counted in
+`sessions`. The exit code is 0 in both cases.
+
 Events (`mind-palace events …`, the event protocol's reference client and
 conformance suite; section 7.15):
 
