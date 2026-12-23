@@ -425,7 +425,8 @@ func madeUpRollout(t *testing.T, thread string, requests ...codexRequest) rollou
 func TestCodexCostIsSummedByRequest(t *testing.T) {
 	const sol, luna, unknown = "gpt-6.2-sol", "gpt-6-luna", "gpt-9-nebula"
 	const first, second = "2026-12-22", "2026-12-23"
-	short := codexRequest{model: sol, day: first, used: codexTokens{Input: 100_000, Cached: 80_000, Written: 15_000, Output: 1000}}
+	// Over the size a store splits at first, and not over this model's own.
+	short := codexRequest{model: sol, day: first, used: codexTokens{Input: 120_000, Cached: 100_000, Written: 15_000, Output: 1000}}
 	long := codexRequest{model: sol, day: second, used: codexTokens{Input: 280_000, Cached: 200_000, Written: 30_000, Output: 1000}}
 	files := []rolloutFile{
 		madeUpRollout(t, "thread-short", short, short, short),
@@ -436,7 +437,7 @@ func TestCodexCostIsSummedByRequest(t *testing.T) {
 	}
 	// Per million tokens: $2 fresh, $2.50 written, $0.10 cached and $10 out,
 	// and for a long prompt $4, $5, $0.20 and $15.
-	const shortUSD = (5000*2 + 15_000*2.50 + 80_000*0.10 + 1000*10) / 1e6
+	const shortUSD = (5000*2 + 15_000*2.50 + 100_000*0.10 + 1000*10) / 1e6
 	const longUSD = (50_000*4 + 30_000*5 + 200_000*0.20 + 1000*15) / 1e6
 	const lunaUSD = (2789*0.10 + 9600*0.01 + 5*0.50) / 1e6
 	sessiontest.EachStore(t, func(t *testing.T, st session.Store) {
