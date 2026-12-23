@@ -6,7 +6,7 @@ type: feat
 status: in_progress
 priority: "2"
 created: "2026-12-23T09:51:05.280Z"
-updated: "2026-12-23T09:51:09.385Z"
+updated: "2026-12-23T12:19:02.691Z"
 started: "2026-12-23T09:51:08.814Z"
 tags:
   - agents
@@ -17,15 +17,17 @@ planned_start: ""
 planned_end: ""
 order: 0
 links:
+  web:
+    'Pull request #124': https://github.com/robbiebyrd/clued/pull/124
   plans:
     - ["0041-he5", "included"]
 progress:
   "1":
-    status: in_progress
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
@@ -56,11 +58,17 @@ Decoded events validate against the pinned ATIF v2.0 schema files, and damaged l
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: Every row of the Claude Code mapping in 0041-he5 has a golden record made from a synthetic line
-- [ ] VERIFY: Every event decoded from the fixtures, given ids and times, passes the pinned ATIF v2.0 schemas
-- [ ] VERIFY: A fuzz or damage test shows that Decode never panics and never returns an invalid event
-- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
+- [x] VERIFY: Every row of the Claude Code mapping in 0041-he5 has a golden record made from a synthetic line
+- [x] VERIFY: Every event decoded from the fixtures, given ids and times, passes the pinned ATIF v2.0 schemas
+- [x] VERIFY: A fuzz or damage test shows that Decode never panics and never returns an invalid event
+- [x] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 
 ## Work Log
 
 ### 2026-12-23T09:51:09.385Z - Started (2026-12-23) before the design is approved, because no open question touches it. Its pull request stays open until the approval.
+
+### 2026-12-23T10:40:35.167Z - Built (2026-12-23) and in a draft pull request until the design is approved. Two reviews gave ten findings, all minor: nine fixed, one kept as a known difference (a tool input that is not an object). Whole suite passes with the race detector, without MongoDB; fuzzing gave no panic and no invalid event.
+
+### 2026-12-23T10:40:35.570Z - For the stories that move readers: they must check that native is user or assistant, not only that it is not a copied request; test result_kind and not whether an extension is there; and treat the summary of an injected step as its first part. Departures from the design are listed in the pull request.
+
+### 2026-12-23T12:19:02.691Z - Main merged in on 2026-12-23. Stays in progress until the design is approved and #124 is merged.

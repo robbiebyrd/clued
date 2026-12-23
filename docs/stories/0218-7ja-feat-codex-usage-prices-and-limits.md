@@ -6,7 +6,7 @@ type: feat
 status: in_progress
 priority: "3"
 created: "2026-12-21T14:50:44.594Z"
-updated: "2026-12-23T09:51:14.889Z"
+updated: "2026-12-23T10:43:44.100Z"
 started: "2026-12-23T09:51:14.889Z"
 tags:
   - codex
@@ -60,3 +60,7 @@ Turn deltas on the closing assistant line; `LimitsInput`; OpenAI list prices fet
 ### 2026-12-22T17:51:55.142Z - Blocked (2026-12-22): waits on story 0236-td7, the agent-neutral transcript model, which decides how Codex rollouts are stored instead of translating them into Claude Code's shape (design 0036-how). The recorded rollouts are on main under mind-palace/session/agents/codex/testdata/rollouts/.
 
 ### 2026-12-23T09:51:10.748Z - Partly unblocked (2026-12-23): prices and the mapping of Codex rate limits do not depend on design 0041-he5 and start now. Usage still waits for the approval, the Codex adapter (0217-mo2) and the moved enrichers.
+
+### 2026-12-23T10:40:27.636Z - Prices and limits built (2026-12-23): 12 OpenAI models and the current Claude models from the vendors' pricing pages, and codex.LimitsInput for a token_count record. Review found no defects. For the usage half: store usage per request, not per turn, because a sum over requests could be charged the long-prompt price; and subtract cached and cache-write tokens, because OpenAI's input_tokens includes both.
+
+### 2026-12-23T10:43:44.100Z - Prices and limits merged to main in PR #123. The usage half stays open.
