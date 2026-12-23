@@ -602,7 +602,9 @@ type Store interface {
 	ActivityCounts(ctx context.Context, q CountQuery) ([]HourCount, error)
 	// ErrorCounts counts the account's transcript lines the error-flag
 	// enricher marked as errors, per UTC hour of LineTime and error type,
-	// sorted by hour then type; [] when none.
+	// sorted by hour then type; [] when none. The lines of one action of
+	// another agent than Claude Code (agent set, the same session and
+	// enrichments.error-flag.tool_use_id) count once, at the earliest.
 	ErrorCounts(ctx context.Context, q CountQuery) ([]HourCount, error)
 	// LimitBuckets sums the account's LimitsSampled events per UTC hour of
 	// created_at (see LimitBucket), sorted by hour; [] when none.

@@ -1606,15 +1606,26 @@ func rangeOf(q session.CountQuery) bson.D {
 // hourCounts groups the account's transcript lines matching match by UTC
 // hour of their line time and the kind expression. Lines created before
 // Since minus session.LineTimeSlack are not read (index account_id,
-// created_at).
-func (s *Store) hourCounts(ctx context.Context, q session.CountQuery, match bson.D, kind any) ([]session.HourCount, error) {
+// created_at). Lines with the same value of the expression once count as
+// one, the earliest; a nil once counts every line.
+func (s *Store) hourCounts(ctx context.Context, q session.CountQuery, match bson.D, kind, once any) ([]session.HourCount, error) {
 	match = append(key("account_id", q.AccountID), match...)
 	if !q.Since.IsZero() {
 		match = append(match, bson.E{Key: "created_at", Value: key("$gte", q.Since.Add(-session.LineTimeSlack))})
 	}
+	id := once
+	if id == nil {
+		id = 0
+	}
 	pipeline := bson.A{
 		key("$match", match),
-		key("$project", key("_id", 0, "k", kind, "t", lineTime)),
+		key("$project", key("_id", id, "k", kind, "t", lineTime)),
+	}
+	if once != nil {
+		// A document compares by its fields in order: the time, then the kind.
+		pipeline = append(pipeline,
+			key("$group", key("_id", "$_id", "first", key("$min", key("t", "$t", "k", "$k")))),
+			key("$replaceWith", "$first"))
 	}
 	if r := rangeOf(q); r != nil {
 		pipeline = append(pipeline, key("$match", key("t", r)))
@@ -1623,7 +1634,7 @@ func (s *Store) hourCounts(ctx context.Context, q session.CountQuery, match bson
 		key("$group", key("_id", key("h", key("$dateTrunc", key("date", "$t", "unit", "hour", "timezone", "UTC")), "k", "$k"), "n", key("$sum", 1))),
 		key("$sort", key("_id.h", 1, "_id.k", 1)),
 	)
-	cur, err := s.coll(transcriptLines).Aggregate(ctx, pipeline)
+	cur, err := s.coll(transcriptLines).Aggregate(ctx, pipeline, options.Aggregate().SetAllowDiskUse(true))
 	if err != nil {
 		return nil, err
 	}
@@ -1646,11 +1657,16 @@ func (s *Store) hourCounts(ctx context.Context, q session.CountQuery, match bson
 }
 
 func (s *Store) ActivityCounts(ctx context.Context, q session.CountQuery) ([]session.HourCount, error) {
-	return s.hourCounts(ctx, q, key("enrichments.activity-kind.kind", key("$type", "string")), "$enrichments.activity-kind.kind")
+	return s.hourCounts(ctx, q, key("enrichments.activity-kind.kind", key("$type", "string")), "$enrichments.activity-kind.kind", nil)
 }
 
 func (s *Store) ErrorCounts(ctx context.Context, q session.CountQuery) ([]session.HourCount, error) {
-	return s.hourCounts(ctx, q, key("enrichments.error-flag.is_error", true), key("$ifNull", bson.A{"$enrichments.error-flag.error_type", ""}))
+	const action = "$enrichments.error-flag.tool_use_id"
+	once := key("$cond", bson.A{
+		key("$and", bson.A{key("$gt", bson.A{"$agent", ""}), key("$gt", bson.A{action, ""})}),
+		key("session", "$session_id", "action", action), "$_id",
+	})
+	return s.hourCounts(ctx, q, key("enrichments.error-flag.is_error", true), key("$ifNull", bson.A{"$enrichments.error-flag.error_type", ""}), once)
 }
 
 // numberOrNull keeps a numeric field for $max, which ignores nulls.

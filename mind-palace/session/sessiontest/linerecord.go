@@ -290,3 +290,45 @@ func activitiesNameTheFolderOfTheRecord(t *testing.T, s session.Store) {
 	eq(t, "fields of the record", sortedKeys(bySeq[1].Map("agent_line")), []string{"cwd"})
 	eq(t, "the folder of the record", bySeq[1].Map("agent_line")["cwd"], "/work/codex")
 }
+
+// A failed Codex command shows on up to three lines, each flagged with the
+// id of its action (enrichments.error-flag.tool_use_id).
+func errorsCountedOnceByAction(t *testing.T, s session.Store) {
+	seqs := map[string]int{}
+	flagged := func(sid, agent, id string, at time.Time) {
+		t.Helper()
+		seq := seqs[sid]
+		seqs[sid]++
+		must(t, s.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: sid, Seq: seq, AccountID: "acc", Agent: agent, Cwd: "/work/shop",
+			Line: map[string]any{"type": "response_item", "timestamp": at.Format(time.RFC3339Nano)}}}))
+		flag := session.Doc{"is_error": true, "error_type": "tool_failure"}
+		if id != "" {
+			flag["tool_use_id"] = id
+		}
+		enrichLine(t, s, sid, seq, "error-flag", flag)
+		enrichLine(t, s, sid, seq, "activity-kind", session.Doc{"kind": "result"})
+	}
+	next := hour0.Add(time.Hour)
+	// One action, its earliest line not the first stored.
+	flagged("s1", session.AgentCodex, "c1", next.Add(time.Minute))
+	flagged("s1", session.AgentCodex, "c1", next.Add(-time.Second))
+	flagged("s1", session.AgentCodex, "c1", next.Add(2*time.Minute))
+	counts := func(q session.CountQuery) []string {
+		q.AccountID = "acc"
+		return hourCountKeys(ok(s.ErrorCounts(ctx, q)))
+	}
+	eq(t, "one action", counts(session.CountQuery{}), []string{"10:00/tool_failure=1"})
+	eq(t, "a range that starts after its first line", counts(session.CountQuery{Since: next}), []string{})
+	eq(t, "a range that ends after its first line", counts(session.CountQuery{Until: next}), []string{"10:00/tool_failure=1"})
+
+	flagged("s2", session.AgentCodex, "c1", next) // another session's action
+	flagged("s1", session.AgentCodex, "c2", next) // another action
+	flagged("s1", session.AgentCodex, "", next)   // no action
+	flagged("s1", session.AgentCodex, "", next)
+	eq(t, "several actions", counts(session.CountQuery{}), []string{"10:00/tool_failure=1", "11:00/tool_failure=4"})
+
+	flagged("s3", "", "toolu_1", next) // Claude Code has the id of a refused call
+	flagged("s3", "", "toolu_1", next)
+	eq(t, "Claude Code lines count one by one", counts(session.CountQuery{}), []string{"10:00/tool_failure=1", "11:00/tool_failure=6"})
+	eq(t, "activities count every line", hourCountKeys(ok(s.ActivityCounts(ctx, session.CountQuery{AccountID: "acc"}))), []string{"10:00/result=1", "11:00/result=8"})
+}

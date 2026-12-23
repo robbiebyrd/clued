@@ -1540,14 +1540,27 @@ func storable(v any) any {
 	return out
 }
 
-// hourCounts counts the account's transcript lines that keep returns a
-// kind for, per UTC hour of their LineTime.
-func (s *Store) hourCounts(q session.CountQuery, kindOf func(session.Doc) (string, bool)) []session.HourCount {
+// hourCounts counts the account's transcript lines that kindOf returns a
+// kind for, per UTC hour of their LineTime. Lines for which actionOf returns
+// the same action, not "", count once, at the earliest of them; a nil
+// actionOf counts every line.
+func (s *Store) hourCounts(q session.CountQuery, kindOf func(session.Doc) (string, bool), actionOf func(session.Doc) string) []session.HourCount {
 	type key struct {
 		hour time.Time
 		kind string
 	}
+	type action struct{ session, id string }
+	type line struct {
+		at   time.Time
+		kind string
+	}
 	counts := map[key]int64{}
+	count := func(l line) {
+		if q.InRange(l.at) {
+			counts[key{l.at.Truncate(time.Hour), l.kind}]++
+		}
+	}
+	first := map[action]line{}
 	s.mu.Lock()
 	for _, d := range s.cols[transcriptLines] {
 		if !owned(d, q.AccountID) {
@@ -1557,13 +1570,22 @@ func (s *Store) hourCounts(q session.CountQuery, kindOf func(session.Doc) (strin
 		if !ok {
 			continue
 		}
-		at := session.LineTime(d)
-		if !q.InRange(at) {
-			continue
+		l := line{session.LineTime(d), kind}
+		if actionOf != nil {
+			if id := actionOf(d); id != "" {
+				a := action{strOf(d, "session_id"), id}
+				if was, seen := first[a]; !seen || l.at.Before(was.at) || l.at.Equal(was.at) && l.kind < was.kind {
+					first[a] = l
+				}
+				continue
+			}
 		}
-		counts[key{at.Truncate(time.Hour), kind}]++
+		count(l)
 	}
 	s.mu.Unlock()
+	for _, l := range first {
+		count(l)
+	}
 	out := make([]session.HourCount, 0, len(counts))
 	for k, n := range counts {
 		out = append(out, session.HourCount{Hour: k.hour, Kind: k.kind, Count: n})
@@ -1575,7 +1597,7 @@ func (s *Store) hourCounts(q session.CountQuery, kindOf func(session.Doc) (strin
 func (s *Store) ActivityCounts(_ context.Context, q session.CountQuery) ([]session.HourCount, error) {
 	return s.hourCounts(q, func(d session.Doc) (string, bool) {
 		return d.Map("enrichments").Map("activity-kind").String("kind")
-	}), nil
+	}, nil), nil
 }
 
 func (s *Store) ErrorCounts(_ context.Context, q session.CountQuery) ([]session.HourCount, error) {
@@ -1586,6 +1608,11 @@ func (s *Store) ErrorCounts(_ context.Context, q session.CountQuery) ([]session.
 		}
 		typ, _ := flag.String("error_type")
 		return typ, true
+	}, func(d session.Doc) string {
+		if strOf(d, "agent") == "" {
+			return ""
+		}
+		return strOf(d.Map("enrichments").Map("error-flag"), "tool_use_id")
 	}), nil
 }
 
