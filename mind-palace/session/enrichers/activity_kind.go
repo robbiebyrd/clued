@@ -5,10 +5,14 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
 )
 
 // ActivityKindName is the name of the activity-kind enricher: the key under
@@ -41,6 +45,10 @@ const (
 	ActivityAPIError   = "api_error"
 	ActivityTurn       = "turn"
 	ActivityOther      = "other"
+	// ActivityInjected is the label of an "other" line that holds only what
+	// the harness added to the conversation: instructions, the surroundings,
+	// or a message between agents.
+	ActivityInjected = "injected"
 )
 
 // ActivityKindResult is what the activity-kind enricher stores. Kind is one
@@ -50,8 +58,9 @@ const (
 // reply's text, the command, the file's base name, the search pattern, the
 // sub-agent's description or the commit message's first line, at most 300
 // characters. ToolName and ToolUseID are set for a tool call, ToolUseID and
-// IsError for a tool result. Blocks lists the kinds of the content blocks
-// after the first when a line holds several.
+// IsError for a tool result; a call that holds its result has all three.
+// Blocks lists the kinds of the other content blocks when a line holds
+// several. Author names the agent a message between agents is from.
 type ActivityKindResult struct {
 	Kind      string   `json:"kind" bson:"kind"`
 	Label     string   `json:"label" bson:"label"`
@@ -60,6 +69,7 @@ type ActivityKindResult struct {
 	ToolUseID string   `json:"tool_use_id" bson:"tool_use_id"`
 	IsError   bool     `json:"is_error,omitempty" bson:"is_error,omitempty"`
 	Blocks    []string `json:"blocks,omitempty" bson:"blocks,omitempty"`
+	Author    string   `json:"author,omitempty" bson:"author,omitempty"`
 }
 
 // ActivityKind labels every transcript line with what the agent was doing.
@@ -69,163 +79,283 @@ var ActivityKind = session.Enricher{
 	Enabled:    true,
 	Matches:    func(session.Doc) bool { return true },
 	Enrich: func(_ context.Context, doc session.Doc, _ session.Lookup) (any, error) {
-		return classifyActivity(doc), nil
+		return classifyActivity(agentline.OfDoc(doc)), nil
 	},
 }
 
 func init() { session.Register(ActivityKind) }
 
 // classifyActivity is the activity of one transcript line.
-func classifyActivity(doc session.Doc) ActivityKindResult {
-	line := doc.Line()
-	lineType, _ := line.String("type")
-	role, _ := doc.Message().String("role")
-	if lineType != "user" && lineType != "assistant" || role != "user" && role != "assistant" {
-		return otherActivity(line)
-	}
-	// A prompt typed by the user is a string message.
-	if text, ok := doc.Message().String("content"); ok {
-		if role == "user" {
-			return ActivityKindResult{Kind: ActivityUser, Label: ActivityUser, Detail: activityDetail(text)}
+func classifyActivity(r agentline.Record) ActivityKindResult {
+	if sys, ok := readSystemRecord(r); ok {
+		if a, ok := systemActivity(sys); ok {
+			return a
 		}
-		return ActivityKindResult{Kind: ActivityResponse, Label: ActivityResponse, Detail: activityDetail(text)}
 	}
-	blocks := doc.Content()
-	if len(blocks) == 0 {
-		return otherActivity(line)
+	rows, notes := rowsOf(r)
+	if len(rows) == 0 {
+		return otherActivity(r)
 	}
-	first := blockActivity(blocks[0], role)
-	for _, b := range blocks[1:] {
-		first.Blocks = append(first.Blocks, blockActivity(b, role).Kind)
+	// The first block decides, but what the harness added to a prompt does
+	// not hide the prompt, nor do the pictures another agent than Claude Code
+	// writes before the words, or the notes in the place of such pictures.
+	at := -1
+	if r.Agent != session.AgentClaudeCode {
+		at = promptRow(rows, notes)
+	}
+	if at < 0 {
+		at = max(slices.IndexFunc(rows, func(a ActivityKindResult) bool { return a.Label != ActivityInjected }), 0)
+	}
+	first := rows[at]
+	for i, a := range rows {
+		if i != at {
+			first.Blocks = append(first.Blocks, a.Kind)
+		}
 	}
 	return first
 }
 
-// otherActivity is the activity of a line that is neither a prompt nor a
-// message of the agent: a system record a timeline shows (a compaction, an
-// API error, a turn's duration) has a kind of its own; anything else is
-// "other" with the line's type (or subtype) as its label.
-func otherActivity(line session.Doc) ActivityKindResult {
-	if t, _ := line.String("type"); t == "system" {
-		r := readSystemRecord(line)
-		switch r.Subtype {
-		case "compact_boundary":
-			detail := r.Trigger
-			if r.PreTokens > 0 {
-				detail = strings.TrimSpace(fmt.Sprintf("%s %d tokens", r.Trigger, r.PreTokens))
-			}
-			return ActivityKindResult{Kind: ActivityCompaction, Label: ActivityCompaction, Detail: detail}
-		case "api_error":
-			detail := r.Message
-			if r.Status > 0 {
-				detail = strings.TrimSpace(fmt.Sprintf("%d %s", r.Status, r.Message))
-			}
-			return ActivityKindResult{Kind: ActivityAPIError, Label: ActivityAPIError, Detail: detail}
-		case "turn_duration":
-			return ActivityKindResult{Kind: ActivityTurn, Label: ActivityTurn, Detail: (time.Duration(r.DurationMs) * time.Millisecond).String()}
+// promptRow is the row of the user's that says most about the prompt, -1
+// when there is none: the first with words of the user's own, else a note in
+// the place of a picture, else a blank one.
+func promptRow(rows []ActivityKindResult, notes map[int]bool) int {
+	at, best := -1, 0
+	for i, a := range rows {
+		rank := 3
+		switch {
+		case a.Kind != ActivityUser:
+			continue
+		case a.Detail == "":
+			rank = 1
+		case notes[i]:
+			rank = 2
+		}
+		if rank > best {
+			at, best = i, rank
 		}
 	}
-	label, _ := line.String("type")
-	if sub, ok := line.String("subtype"); ok && sub != "" {
-		label += ":" + sub
-	}
-	if att, ok := line.Map("attachment").String("type"); ok && att != "" {
-		label += ":" + att
-	}
-	if label == "" {
-		label = ActivityOther
-	}
-	return ActivityKindResult{Kind: ActivityOther, Label: label}
+	return at
 }
 
-// blockActivity is the activity of one content block of a message.
-func blockActivity(block session.Doc, role string) ActivityKindResult {
-	blockType, _ := block.String("type")
-	switch blockType {
-	case "text":
-		text, _ := block.String("text")
-		if role == "user" {
-			return ActivityKindResult{Kind: ActivityUser, Label: ActivityUser, Detail: activityDetail(text)}
+// systemActivity is the activity of a system record a timeline shows: a
+// compaction, an API error, a turn's duration.
+func systemActivity(r SystemRecord) (a ActivityKindResult, shown bool) {
+	switch r.Subtype {
+	case subtypeCompaction:
+		a.Kind, a.Detail = ActivityCompaction, r.Trigger
+		if r.PreTokens > 0 {
+			a.Detail = strings.TrimSpace(fmt.Sprintf("%s %d tokens", r.Trigger, r.PreTokens))
 		}
-		return ActivityKindResult{Kind: ActivityResponse, Label: ActivityResponse, Detail: activityDetail(text)}
-	case "thinking", "redacted_thinking":
-		text, _ := block.String("thinking")
-		return ActivityKindResult{Kind: ActivityThinking, Label: ActivityThinking, Detail: activityDetail(text)}
-	case "tool_use":
-		return toolUseActivity(block)
-	case "tool_result":
-		id, _ := block.String("tool_use_id")
-		isErr, _ := block["is_error"].(bool)
-		return ActivityKindResult{Kind: ActivityResult, Label: ActivityResult, Detail: activityDetail(resultText(block["content"])), ToolUseID: id, IsError: isErr}
+	case subtypeAPIError:
+		a.Kind, a.Detail = ActivityAPIError, r.Message
+		if r.Status > 0 {
+			a.Detail = strings.TrimSpace(fmt.Sprintf("%d %s", r.Status, r.Message))
+		}
+	case subtypeTurn:
+		a.Kind, a.Detail = ActivityTurn, (time.Duration(r.DurationMs) * time.Millisecond).String()
+	default:
+		return a, false
 	}
-	if blockType == "" {
-		blockType = ActivityOther
-	}
-	return ActivityKindResult{Kind: ActivityOther, Label: blockType}
+	a.Label = a.Kind
+	return a, true
 }
 
-// toolUseActivity sorts a tool call into the family a timeline tells apart.
-func toolUseActivity(block session.Doc) ActivityKindResult {
-	name, _ := block.String("name")
-	id, _ := block.String("id")
-	input := block.Map("input")
-	r := ActivityKindResult{Kind: ActivityTool, Label: name, ToolName: name, ToolUseID: id}
+// rowsOf are the activities of the line's messages, calls and results in
+// their order, nil when it is no part of the conversation: a copied request,
+// or a message of an unknown role. notes has the rows that are a note in the
+// place of a picture or sound.
+func rowsOf(r agentline.Record) (rows []ActivityKindResult, notes map[int]bool) {
+	if typ, _, _ := strings.Cut(r.Native, ":"); r.Agent == session.AgentClaudeCode && typ != "user" && typ != "assistant" {
+		return nil, nil
+	}
+	notes = map[int]bool{}
+	for _, e := range r.Events {
+		switch {
+		case e.Step != nil:
+			facts := e.Step.Extensions.Facts()
+			switch in := facts.Injected; {
+			case in != nil && len(in.Kinds) > 0:
+				rows = append(rows, injectedActivity(e.Step))
+			case e.Step.ShownRole() == record.SourceSystem:
+				return nil, nil
+			default:
+				for _, i := range facts.MediaNotes { // each part is a row
+					notes[len(rows)+i] = true
+				}
+				rows = append(rows, stepActivities(e.Step)...)
+			}
+		case e.Action == nil:
+		case e.Action.Name != "":
+			rows = append(rows, callActivity(e.Action))
+		case isResult(e.Action):
+			rows = append(rows, ActivityKindResult{Kind: ActivityResult, Label: ActivityResult, Detail: activityDetail(e.Action.OutputText()),
+				ToolUseID: e.Action.NativeID(), IsError: hasFailed(e.Action)})
+		}
+	}
+	return rows, notes
+}
+
+// injectedActivity is the activity of what the harness added. Its text is of
+// interest only when another agent wrote it.
+func injectedActivity(s *record.Step) ActivityKindResult {
+	facts := s.Extensions.Facts()
+	a := ActivityKindResult{Kind: ActivityOther, Label: ActivityInjected, Author: facts.Author}
+	if slices.Contains(facts.Injected.Kinds, record.InjectedAgentMessage) {
+		a.Detail = activityDetail(s.Text())
+	}
+	return a
+}
+
+// stepActivities are the activities of the parts of a message.
+func stepActivities(s *record.Step) []ActivityKindResult {
+	kind := ActivityResponse
+	if s.ShownRole() == record.SourceUser {
+		kind = ActivityUser
+	}
+	if s.Compaction != nil && len(s.Content) == 0 && s.Extensions.Facts().StringContent {
+		return []ActivityKindResult{{Kind: kind, Label: kind, Detail: activityDetail(s.Compaction.Summary)}}
+	}
+	var rows []ActivityKindResult
+	calls := s.Actions // one for each action part, in the same order
+	for _, p := range s.Content {
+		a := ActivityKindResult{Kind: ActivityOther, Label: p.Type}
+		if p.Type == record.PartAction && len(calls) > 0 {
+			a, calls = callActivity(&calls[0]), calls[1:]
+		} else if p.Text != nil {
+			a.Kind, a.Label, a.Detail = kind, kind, activityDetail(*p.Text)
+		} else if p.Reasoning != nil {
+			a.Kind, a.Label, a.Detail = ActivityThinking, ActivityThinking, activityDetail(p.Reasoning.Text)
+		} else if p.Type == record.PartData {
+			if a.Label, _ = p.Data["type"].(string); a.Label == "" {
+				a.Label = ActivityOther
+			}
+		}
+		rows = append(rows, a)
+	}
+	return rows
+}
+
+// otherActivity is the activity of a line of no other kind: its own type,
+// and how many turns it takes back.
+func otherActivity(r agentline.Record) ActivityKindResult {
+	a := ActivityKindResult{Kind: ActivityOther, Label: r.Native}
+	if a.Label == "" {
+		a.Label = ActivityOther
+	}
+	for _, e := range r.Events {
+		if e.Extension != nil && e.Extension.RolledBackTurns > 0 {
+			a.Detail = strconv.Itoa(e.Extension.RolledBackTurns)
+		}
+	}
+	return a
+}
+
+// callActivity sorts a tool call into the family a timeline tells apart.
+func callActivity(a *record.Action) ActivityKindResult {
+	r := ActivityKindResult{Kind: ActivityTool, Label: a.Name, ToolName: a.Name, ToolUseID: a.NativeID(), IsError: hasFailed(a)}
 	if r.Label == "" {
 		r.Label = ActivityTool
 	}
-	switch name {
-	case "Bash":
-		command, _ := input.String("command")
-		command = stripANSI(command)
+	c, input := a.Canonical, session.Doc(a.Arguments)
+	if c == nil {
+		c = &record.Canonical{}
+	}
+	switch c.Type {
+	case record.KindShellCommand:
+		command := stripANSI(c.ShellCommand.Command)
 		if message, ok := commitMessage(command); ok {
 			r.Kind, r.Detail = ActivityCommit, activityDetail(message)
 		} else {
 			r.Kind, r.Detail = ActivityBash, activityDetail(command)
 		}
-	case "Write", "Edit", "MultiEdit", "NotebookEdit":
-		r.Kind, r.Detail = ActivityEdit, baseName(firstString(input, "file_path", "notebook_path"))
-	case "Read":
-		r.Kind, r.Detail = ActivityRead, baseName(firstString(input, "file_path"))
-	case "Glob", "Grep":
-		r.Kind, r.Detail = ActivityRead, activityDetail(firstString(input, "pattern", "path"))
-	case "Task", "Agent":
-		r.Kind, r.Detail = ActivityTask, activityDetail(firstString(input, "description", "prompt"))
+	case record.KindFileWrite, record.KindFileDelete, record.KindFileMove, record.KindMulti:
+		r.Kind = ActivityEdit
+		if files := changedFiles(c); len(files) > 0 {
+			r.Detail = baseName(files[0])
+		}
+	case record.KindFileRead:
+		r.Kind, r.Detail = ActivityRead, baseName(c.FileRead.Path)
+	case record.KindFileList:
+		r.Kind, r.Detail = ActivityRead, activityDetail(firstText(c.FileList.GlobPattern, c.FileList.Directory))
+	case record.KindFileSearch:
+		r.Kind, r.Detail = ActivityRead, activityDetail(firstText(c.FileSearch.Query, c.FileSearch.Directory))
+	case record.KindSubagent:
+		r.Kind, r.Detail = ActivityTask, activityDetail(firstText(c.Reason, firstString(input, "prompt")))
 	default:
-		r.Detail = activityDetail(firstString(input, "url", "query", "pattern", "description", "skill", "command", "file_path", "prompt"))
+		r.Detail = activityDetail(firstText(canonicalDetail(c, input),
+			firstString(input, "url", "query", "pattern", "description", "skill", "command", "file_path", "prompt")))
 	}
 	return r
 }
 
-// resultText is the text of a tool_result's content: a string, or the text
-// blocks of a list joined.
-func resultText(content any) string {
-	switch c := content.(type) {
-	case string:
-		return c
-	case []any:
-		var parts []string
-		for _, item := range c {
-			var b session.Doc
-			switch m := item.(type) {
-			case map[string]any:
-				b = session.Doc(m)
-			case session.Doc:
-				b = m
-			}
-			if text, ok := b.String("text"); ok {
-				parts = append(parts, text)
-			}
-		}
-		return strings.Join(parts, "\n")
+// canonicalDetail is what a call of a plain tool was about, "" when only its
+// arguments may say it.
+func canonicalDetail(c *record.Canonical, input session.Doc) string {
+	switch c.Type {
+	case record.KindScriptExec:
+		return firstString(input, "input")
+	case record.KindShellSendInput:
+		return c.ShellSendInput.Input
+	case record.KindTaskStop:
+		return c.TaskStop.TaskID
+	case record.KindElicitation:
+		return c.Elicitation.Question
+	case record.KindSearch:
+		return c.Search.Query
+	case record.KindWebFetch:
+		return c.WebFetch.URL
+	case record.KindGenerateMedia:
+		return c.GenerateMedia.Prompt
 	}
 	return ""
+}
+
+// changedFiles are the files a call changes, each once and in its order; a
+// file that is moved goes by its new name.
+func changedFiles(c *record.Canonical) []string {
+	var files []string
+	seen := map[string]bool{"": true}
+	for _, one := range eachChange(c) {
+		var file string
+		switch {
+		case one.FileWrite != nil:
+			file = one.FileWrite.Path
+		case one.FileDelete != nil:
+			file = one.FileDelete.Path
+		case one.FileMove != nil:
+			file = one.FileMove.Destination
+		}
+		if !seen[file] {
+			seen[file] = true
+			files = append(files, file)
+		}
+	}
+	return files
+}
+
+// eachChange is what the call does to each file.
+func eachChange(c *record.Canonical) []record.Canonical {
+	if c.Multi != nil {
+		return c.Multi.Actions
+	}
+	return []record.Canonical{*c}
 }
 
 // firstString is the first of the keys present in input as a non-empty
 // string.
 func firstString(input session.Doc, keys ...string) string {
 	for _, k := range keys {
-		if s, ok := input.String(k); ok && strings.TrimSpace(s) != "" {
+		if s, _ := input.String(k); strings.TrimSpace(s) != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// firstText is the first of the texts that is not blank.
+func firstText(texts ...string) string {
+	for _, s := range texts {
+		if strings.TrimSpace(s) != "" {
 			return s
 		}
 	}

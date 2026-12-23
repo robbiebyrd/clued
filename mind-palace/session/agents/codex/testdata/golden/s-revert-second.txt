@@ -1,0 +1,24 @@
+s-revert-second:0
+    {"v":1,"agent":"codex","native":"session_meta","cwd":"/tmp/scratch/s-revert","timestamp":"2026-12-23T14:25:18.862Z","session_id":"01a2a34a-6bdd-7f51-95fc-a58e67e735c2","thread_id":"01a2a34a-6bdd-7f51-95fc-a58e67e735c2","agent_version":"0.179.0","entrypoint":"cli","events":[{"trajectory":{"agent":{"version":"0.179.0"},"environments":[{"name":"main","cwd":"/tmp/scratch/s-revert","vcs":{"system":"git","branch":"main","commit":"639e678c9982eaf8ee99bae03a3d566fa48bdac3"}}]}}]}
+s-revert-second:1
+    {"v":1,"agent":"codex","native":"event_msg:thread_settings_applied","timestamp":"2026-12-23T14:25:18.888Z"}
+s-revert-second:2
+    {"v":1,"agent":"codex","native":"event_msg:thread_settings_applied","timestamp":"2026-12-23T14:25:23.405Z"}
+s-revert-second:3
+    {"v":1,"agent":"codex","native":"event_msg:task_started","timestamp":"2026-12-23T14:25:23.413Z"}
+s-revert-second:4
+    {"v":1,"agent":"codex","native":"turn_context","model":"gpt-6-luna","cwd":"/tmp/scratch/s-revert","timestamp":"2026-12-23T14:25:23.426Z","events":[{"trajectory":{"agent":{"model":{"name":"gpt-6-luna","reasoning_effort":"low"}},"environments":[{"name":"main","cwd":"/tmp/scratch/s-revert","sandbox":{"type":"read-only","approval_mode":"never"}}]}}]}
+s-revert-second:5
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:25:23.432Z","events":[{"step":{"source":"user","content":[{"type":"text","text":"Say three."}]}}]}
+s-revert-second:6
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:UserMessage","timestamp":"2026-12-23T14:25:23.433Z"}
+s-revert-second:7
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:AgentMessage","timestamp":"2026-12-23T14:25:23.988Z"}
+s-revert-second:8
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:25:23.990Z","events":[{"step":{"source":"agent","content":[{"type":"text","text":"three"}]}}]}
+s-revert-second:9
+    {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6-luna","timestamp":"2026-12-23T14:25:23.993Z","session_id":"01a2a34a-6bdd-7f51-95fc-a58e67e735c2","thread_id":"01a2a34a-6bdd-7f51-95fc-a58e67e735c2","events":[{"step":{"source":"agent","metrics":{"input_tokens":6560,"output_tokens":5,"cache_read_tokens":6543,"response_id":"resp_0f7389909d228808016b2bd9d39f7087d1bb2ca8b0c9ca82d1"}}}]}
+s-revert-second:10
+    {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-23T14:25:23.994Z"}
+s-revert-second:11
+    {"v":1,"agent":"codex","native":"event_msg:task_complete","timestamp":"2026-12-23T14:25:24.001Z","events":[{"step":{"source":"agent","stop_reason":"completed"}},{"extension":{"turn_duration_ms":587}}]}

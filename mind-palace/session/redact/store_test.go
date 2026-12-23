@@ -2,6 +2,8 @@ package redact_test
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -10,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/catchup"
@@ -162,19 +165,31 @@ func TestASessionUnderAnExcludedPathIsNeverStored(t *testing.T) {
 // store of many accounts keeps each account's marks apart.
 func TestAnExclusionHoldsForEveryAccountOfOnePersonOnly(t *testing.T) {
 	ctx := context.Background()
-	for _, c := range []struct {
-		name string
-		opts []redact.Option
-		want int
-	}{
-		{"one person", []redact.Option{redact.OnePerson()}, 0},
-		{"many accounts", nil, 2},
-	} {
+	type testCase struct {
+		name    string
+		opts    []redact.Option
+		want    int
+		exclude func(*testing.T, session.Store)
+	}
+	var cases []testCase
+	add := func(how string, exclude func(*testing.T, session.Store)) {
+		cases = append(cases, testCase{"one person, " + how, []redact.Option{redact.OnePerson()}, 0, exclude},
+			testCase{"many accounts, " + how, nil, 2, exclude})
+	}
+	add("by the session", func(t *testing.T, st session.Store) {
+		must(t, st.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: account, Cwd: "/work/secret-repo", LastSeen: time.Now()}))
+	})
+	for name, write := range lineWriters {
+		add("by the folder sent with a line, "+name, func(t *testing.T, st session.Store) {
+			must(t, write(st, codexLine(0, "/work/secret-repo", "compacted", nil)))
+		})
+	}
+	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			inner := memsession.New()
 			store, err := redact.FromConfig(inner, session.Config{ExcludePaths: []string{"/work/secret-*"}}, c.opts...)
 			must(t, err)
-			must(t, store.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: account, Cwd: "/work/secret-repo", LastSeen: time.Now()}))
+			c.exclude(t, store)
 			for _, acc := range []string{"unknown", "another"} {
 				must(t, store.UpsertBlob(ctx, session.Blob{SessionID: "s1", BlobType: "tool-result", Name: acc, Content: "x", Encoding: "utf8", AccountID: acc}))
 			}
@@ -276,5 +291,212 @@ func TestSubagentBatchIsRedactedAndExcludedPerLine(t *testing.T) {
 	must(t, store.UpsertSubagentLines(ctx, []session.SubagentLine{line("hidden", 1, "/repo")}))
 	if hidden, _ = inner.SubagentIDs(ctx, account, "hidden"); len(hidden) != 0 {
 		t.Errorf("a later line of an excluded session was stored: %v", hidden)
+	}
+}
+
+// lineWriters are the three ways to write a line.
+var lineWriters = map[string]func(session.Store, session.SubagentLine) error{
+	"UpsertTranscriptLines": func(s session.Store, l session.SubagentLine) error {
+		return s.UpsertTranscriptLines(context.Background(), []session.TranscriptLine{{SessionID: l.SessionID, Seq: l.Seq, Line: l.Line, AccountID: l.AccountID, Agent: l.Agent, Cwd: l.Cwd}})
+	},
+	"UpsertSubagentLine": func(s session.Store, l session.SubagentLine) error {
+		return s.UpsertSubagentLine(context.Background(), l)
+	},
+	"UpsertSubagentLines": func(s session.Store, l session.SubagentLine) error {
+		return s.UpsertSubagentLines(context.Background(), []session.SubagentLine{l})
+	},
+}
+
+func codexLine(seq int, cwd, typ string, payload map[string]any) session.SubagentLine {
+	return session.SubagentLine{SessionID: "s1", SubagentID: "a", Seq: seq, AccountID: account, Agent: session.AgentCodex, Cwd: cwd,
+		Line: map[string]any{"type": typ, "payload": payload}}
+}
+
+// countLines is how many lines of both kinds the store has.
+func countLines(t *testing.T, st session.Store) int {
+	t.Helper()
+	n := 0
+	for _, collection := range []string{"transcript_lines", "subagent_lines"} {
+		found, err := st.Unenriched(context.Background(), collection, "none", 0)
+		must(t, err)
+		n += len(found)
+	}
+	return n
+}
+
+// No hook event names the folder of these sessions, and a store that starts
+// anew remembers nothing: each line has to be enough.
+func TestExcludedFolderOfACodexLine(t *testing.T) {
+	cfg := session.Config{ExcludePaths: []string{"/work/secret-*"}}
+	message := map[string]any{"type": "message", "role": "assistant"}
+	const secret, open = "/work/secret-repo/sub", "/work/open"
+	other := func(agent string, line map[string]any) session.SubagentLine {
+		return session.SubagentLine{SessionID: "s1", SubagentID: "a", AccountID: account, Agent: agent, Cwd: open, Line: line}
+	}
+	inherited := codexLine(1, open, "turn_context", map[string]any{"cwd": secret})
+	inherited.Line.(map[string]any)["metadata"] = map[string]any{"inherited_user_message": true}
+	for name, write := range lineWriters {
+		t.Run(name, func(t *testing.T) {
+			inner := memsession.New()
+			for instance := range 2 {
+				store, err := redact.FromConfig(inner, cfg)
+				must(t, err)
+				must(t, write(store, codexLine(2*instance, secret, "response_item", message)))
+				must(t, write(store, codexLine(2*instance+1, open, "response_item", message)))
+			}
+			if n := countLines(t, inner); n != 0 {
+				t.Errorf("%d lines stored by the folder sent with the line, want 0", n)
+			}
+
+			// The folder the line itself names counts too, whatever was sent.
+			for i, l := range []session.SubagentLine{
+				codexLine(0, open, "session_meta", map[string]any{"id": "s1", "session_id": "s1", "cwd": secret}),
+				codexLine(1, open, "turn_context", map[string]any{"cwd": secret, "model": "gpt-a"}),
+				// These have a folder that their record leaves out.
+				codexLine(1, open, "session_meta", map[string]any{"id": "s0", "cwd": secret}),
+				inherited,
+				other("gemini", map[string]any{"type": "x", "cwd": secret}),
+				other("Codex", map[string]any{"type": "x", "cwd": secret}),
+				other("", map[string]any{"type": "x", "cwd": secret}),
+				// A folder can be written as an address.
+				codexLine(1, "file://"+secret, "response_item", message),
+				codexLine(1, "file://localhost/work/secret%2Drepo", "response_item", message),
+				codexLine(1, open, "session_meta", map[string]any{"id": "s0", "cwd": "file://" + secret}),
+			} {
+				inner := memsession.New()
+				store, err := redact.FromConfig(inner, cfg)
+				must(t, err)
+				must(t, write(store, l))
+				if n := countLines(t, inner); n != 0 {
+					t.Errorf("line %d: %d lines stored of an excluded folder, want 0", i, n)
+				}
+			}
+
+			store, err := redact.FromConfig(inner, cfg)
+			must(t, err)
+			must(t, write(store, codexLine(0, "file://"+open, "response_item", message)))
+			if n := countLines(t, inner); n != 1 {
+				t.Errorf("%d lines stored of an open folder, want 1", n)
+			}
+		})
+	}
+}
+
+// One excluded line drops the whole batch of its session, also the lines
+// before it.
+func TestABatchWithOneExcludedLineIsDroppedWhole(t *testing.T) {
+	inner := memsession.New()
+	store, err := redact.FromConfig(inner, session.Config{ExcludePaths: []string{"/work/secret-*"}})
+	must(t, err)
+	ctx := context.Background()
+	first, second := codexLine(0, "/work/open", "compacted", nil), codexLine(1, "/work/secret-repo", "compacted", nil)
+	other := codexLine(0, "/work/open", "compacted", nil)
+	other.SessionID = "s2"
+	must(t, store.UpsertSubagentLines(ctx, []session.SubagentLine{first, other, second}))
+	ids, err := inner.SubagentIDs(ctx, account, "s1")
+	must(t, err)
+	if n := countLines(t, inner); n != 1 || len(ids) != 0 {
+		t.Errorf("%d lines stored, subagents of the excluded session %v; want the other session's line alone", n, ids)
+	}
+}
+
+// opaqueAddress is how Codex writes a path that no address can hold
+// (utils/path-uri).
+func opaqueAddress(path []byte) string {
+	return "file:///%00/bad/path/" + base64.RawURLEncoding.EncodeToString(path)
+}
+
+func utf16Bytes(s string) []byte {
+	var out []byte
+	for _, unit := range utf16.Encode([]rune(s)) {
+		out = binary.LittleEndian.AppendUint16(out, unit)
+	}
+	return out
+}
+
+// A folder written as an address is checked as the path it stands for, and
+// one that cannot be decoded counts as excluded: nobody can say it is not.
+func TestExcludedFolderWrittenAsAnAddress(t *testing.T) {
+	globs := session.Config{ExcludePaths: []string{"/work/secret-*", "C:/work/secret-*", "//share/work/secret-*"}}
+	const plain = "/work/open"
+	message := map[string]any{"type": "message", "role": "assistant"}
+	places := map[string]func(address string) session.SubagentLine{
+		"sent": func(a string) session.SubagentLine { return codexLine(1, a, "response_item", message) },
+		"turn_context": func(a string) session.SubagentLine {
+			return codexLine(1, plain, "turn_context", map[string]any{"cwd": a})
+		},
+		"command": func(a string) session.SubagentLine {
+			return codexLine(1, plain, "event_msg", map[string]any{"type": "item_completed", "item": map[string]any{
+				"type": "CommandExecution", "id": "exec-1", "command": []any{"ls"}, "cwd": a}})
+		},
+		"exec_command": func(a string) session.SubagentLine {
+			return codexLine(1, plain, "response_item", map[string]any{"type": "function_call", "name": "exec_command", "call_id": "c",
+				"arguments": `{"cmd":"ls","workdir":"` + a + `"}`})
+		},
+		"local_shell": func(a string) session.SubagentLine {
+			return codexLine(1, plain, "response_item", map[string]any{"type": "local_shell_call", "call_id": "c",
+				"action": map[string]any{"type": "exec", "command": []any{"ls"}, "working_directory": a}})
+		},
+	}
+	for _, tc := range []struct {
+		name, address string
+		stored        bool // with excludePaths; without, a line always is
+	}{
+		{"an open folder", "file:///work/open", true},
+		{"an open folder, upper case", "FILE:///work/open", true},
+		{"an open folder, one slash", "file:/work/open", true},
+		{"an open folder, opaque Unix", opaqueAddress([]byte("/work/open\xff")), true},
+		{"an open folder, opaque Windows", opaqueAddress(utf16Bytes(`C:\work\open`)), true},
+		{"opaque Unix", opaqueAddress([]byte("/work/secret-\xff/sub")), false},
+		{"opaque Windows", opaqueAddress(utf16Bytes(`C:\work\secret-repo\sub`)), false},
+		{"opaque Windows share", opaqueAddress(utf16Bytes(`\\share\work\secret-repo`)), false},
+		{"opaque, upper case", strings.Replace(opaqueAddress([]byte("/work/secret-\xff")), "file", "File", 1), false},
+		{"upper case", "FILE:///work/secret-repo", false},
+		{"upper case host", "file://LOCALHOST/work/secret-repo", false},
+		{"one slash", "file:/work/secret-repo", false},
+		{"one slash, escaped", "file:/work/secret%2Drepo", false},
+		{"malformed, excluded", "file:///work/secret-repo/a%zz", false},
+		{"malformed with localhost, excluded", "file://localhost/work/secret-repo/a%zz", false},
+		// Nothing below names an excluded folder that can be read.
+		{"malformed", "file:///work/open/a%zz", false},
+		{"malformed with localhost", "file://localhost/work/open/a%zz", false},
+		{"opaque, no base64", "file:///%00/bad/path/no base64!", false},
+		{"opaque, of another kind", "file:///%00/worse/path/L3dvcms", false},
+		{"more than a path", "file:///work/open#a", false},
+		{"no slash", "file:work", false},
+		{"no path", "file://", false},
+	} {
+		for place, line := range places {
+			for name, write := range lineWriters {
+				t.Run(tc.name+"/"+place+"/"+name, func(t *testing.T) {
+					for _, cfg := range []session.Config{globs, {}} {
+						inner := memsession.New()
+						store, err := redact.FromConfig(inner, cfg)
+						must(t, err)
+						must(t, write(store, line(tc.address)))
+						want := 0
+						if tc.stored || len(cfg.ExcludePaths) == 0 {
+							want = 1
+						}
+						if n := countLines(t, inner); n != want {
+							t.Errorf("%d lines stored in %q with excludePaths %q, want %d", n, tc.address, cfg.ExcludePaths, want)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+// Without excludePaths no address matters, also to the store that masks or
+// keeps metadata only.
+func TestAnUnreadableAddressWithoutExcludePaths(t *testing.T) {
+	on := true
+	inner := memsession.New()
+	store, err := redact.FromConfig(inner, session.Config{RedactAtCapture: &on})
+	must(t, err)
+	must(t, store.UpsertSubagentLine(context.Background(), codexLine(0, "file:///%00/bad/path/!", "compacted", nil)))
+	if n := countLines(t, inner); n != 1 {
+		t.Errorf("%d lines stored, want 1", n)
 	}
 }

@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/events"
+	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
+	"github.com/robbiebyrd/clued/mind-palace/session/remotesession"
 )
 
 type eventRecorder struct {
@@ -83,11 +85,107 @@ func TestEventsCarryRedactedValues(t *testing.T) {
 
 func TestCapturingWithoutPublisherDoesNotWrap(t *testing.T) {
 	in := memsession.New()
-	// Only the agent_event projection (no lifecycle decorator, no redaction
-	// with an empty config) sits around the store.
+	// Only the agent_event projection and, inside it, the line records (no
+	// lifecycle decorator, no redaction with an empty config) sit around
+	// the store.
 	got := capturing(in, session.Config{}, nil)
 	if got == session.Store(in) || fmt.Sprintf("%T", got) != "*agentstore.store" {
 		t.Errorf("capturing(nil publisher) = %T, want the agent_event decorator alone", got)
+	}
+}
+
+// capturing makes the record of a line from the masked line, so a secret in
+// a field the record keeps (the folder) is in neither.
+func TestCapturingStoresTheRecord(t *testing.T) {
+	on := true
+	in := memsession.New()
+	st := capturing(in, session.Config{RedactAtCapture: &on}, &eventRecorder{})
+	ctx := context.Background()
+	line := map[string]any{"type": "user", "cwd": "/work/" + wiringToken, "message": map[string]any{"role": "user", "content": "use " + wiringToken}}
+	if err := st.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", AccountID: "acc", Line: line}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: "s1", SubagentID: "a", AccountID: "acc", Line: line}); err != nil {
+		t.Fatal(err)
+	}
+	for _, collection := range []string{"transcript_lines", "subagent_lines"} {
+		docs, err := in.Unenriched(ctx, collection, "none", 0)
+		if err != nil || len(docs) != 1 {
+			t.Fatalf("%s: %d documents, %v; want 1", collection, len(docs), err)
+		}
+		if raw, _ := json.Marshal(docs[0]); strings.Contains(string(raw), wiringToken) {
+			t.Errorf("%s: the secret is stored: %s", collection, raw)
+		}
+		rec := docs[0].Map("agent_line")
+		if rec["native"] != "user" || rec["cwd"] != "/work/[REDACTED:github-token]" || len(rec.Docs("events")) != 1 {
+			t.Errorf("%s: agent_line = %v, want the record of the masked line", collection, rec)
+		}
+	}
+}
+
+// The server applies its own excludePaths to the lines of another agent, by
+// the folder sent with them: over the routes, for each way a client writes a
+// line, without a hook event or a session record, and again after a restart.
+func TestServerRunExcludesAFolderSentWithALine(t *testing.T) {
+	clearServerEnv(t)
+	tokens, raw, _ := tokenFile(t, "laptop", "alpha")
+	cfg := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(cfg, []byte(`{"excludePaths": ["/work/secret-*"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	message := map[string]any{"type": "response_item", "payload": map[string]any{"type": "message", "role": "assistant"}}
+	turn := map[string]any{"type": "turn_context", "payload": map[string]any{"cwd": "/work/secret-repo", "model": "gpt-a"}}
+	for name, write := range map[string]func(session.Store, session.SubagentLine) error{
+		"UpsertTranscriptLines": func(st session.Store, l session.SubagentLine) error {
+			return st.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: l.SessionID, Seq: l.Seq, Line: l.Line, Agent: l.Agent, Cwd: l.Cwd}})
+		},
+		"UpsertSubagentLine": func(st session.Store, l session.SubagentLine) error { return st.UpsertSubagentLine(ctx, l) },
+		"UpsertSubagentLines": func(st session.Store, l session.SubagentLine) error {
+			return st.UpsertSubagentLines(ctx, []session.SubagentLine{l})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kept := memsession.New()
+			newMemorySessionStore = func() session.Store { return kept }
+			defer func() { newMemorySessionStore = func() session.Store { return memsession.New() } }()
+			for run := range 2 {
+				r := startServer(t, serverRunOptions{Addr: "127.0.0.1:0", Tokens: tokens, SessionConfig: cfg}, nil)
+				client, err := remote.New(session.Config{ServerURL: "http://" + r.addr, ServerToken: raw})
+				if err != nil {
+					t.Fatal(err)
+				}
+				st := remotesession.New(client)
+				for seq, l := range []session.SubagentLine{
+					{SessionID: "sent", Cwd: "/work/secret-repo/sub", Line: message},
+					{SessionID: "sent", Cwd: "/work/open", Line: message},
+					{SessionID: "address", Cwd: "file:///work/secret-repo", Line: message},
+					{SessionID: "named", Cwd: "/work/open", Line: turn},
+					{SessionID: "open", Cwd: "/work/open", Line: message},
+				} {
+					l.SubagentID, l.Seq, l.Agent = "a", 10*run+seq, session.AgentCodex
+					if err := write(st, l); err != nil {
+						t.Fatalf("run %d, line %d: %v", run, seq, err)
+					}
+				}
+				if err := r.wait(t); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stored := map[any]int{}
+			for _, collection := range []string{"transcript_lines", "subagent_lines"} {
+				docs, err := kept.Unenriched(ctx, collection, "none", 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, d := range docs {
+					stored[d["session_id"]]++
+				}
+			}
+			if len(stored) != 1 || stored["open"] != 2 {
+				t.Errorf("lines stored by session = %v, want the 2 of the open folder alone", stored)
+			}
+		})
 	}
 }
 

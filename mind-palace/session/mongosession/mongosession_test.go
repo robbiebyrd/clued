@@ -17,6 +17,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
 	"github.com/robbiebyrd/clued/mind-palace/session/mongosession"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessiontest"
 )
@@ -550,7 +551,7 @@ func TestHookEventIDsByToolUseIsServedByAnIndex(t *testing.T) {
 
 // TestLastModelBeforeIsServedByAnIndex checks that the lookup's query (the
 // same filter, projection, sort and limit) walks an index in seq order, with
-// no blocking sort, and stops at the newest assistant line, for an account
+// no blocking sort, and stops at the newest line that names a model, for an account
 // and for the lines stored without one or with an empty one.
 func TestLastModelBeforeIsServedByAnIndex(t *testing.T) {
 	uri, dbName, client := testDB(t)
@@ -566,6 +567,9 @@ func TestLastModelBeforeIsServedByAnIndex(t *testing.T) {
 	var docs []any
 	for i := range 400 {
 		d := bson.M{"session_id": fmt.Sprintf("s%d", i%2), "seq": i, "created_at": at, "line": bson.M{"type": "assistant", "message": bson.M{"model": fmt.Sprintf("m%d", i)}}}
+		if i%3 == 0 { // the others are from before there were records
+			d["agent_line"] = bson.M{"model": fmt.Sprintf("m%d", i)}
+		}
 		switch i / 2 % 4 {
 		case 0:
 			d["account_id"] = "acc"
@@ -591,8 +595,11 @@ func TestLastModelBeforeIsServedByAnIndex(t *testing.T) {
 			t.Errorf("%s: model = %q, %v, want %q", c.name, got, err, c.want)
 		}
 		for _, bound := range []bson.D{{}, {{Key: "seq", Value: bson.D{{Key: "$lt", Value: 350}}}}, {{Key: "created_at", Value: bson.D{{Key: "$lte", Value: at}}}}} {
-			filter := append(bson.D{{Key: "account_id", Value: c.filter}, {Key: "session_id", Value: "s0"}, {Key: "line.type", Value: "assistant"},
-				{Key: "line.message.model", Value: bson.D{{Key: "$exists", Value: true}, {Key: "$nin", Value: bson.A{"", session.SyntheticModel}}}}}, bound...)
+			filter := append(bson.D{{Key: "account_id", Value: c.filter}, {Key: "session_id", Value: "s0"}, {Key: "$or", Value: bson.A{
+				bson.D{{Key: "agent_line.model", Value: bson.D{{Key: "$gt", Value: ""}}}, {Key: "line.payload.thread_id", Value: bson.D{{Key: "$in", Value: bson.A{nil, "", "s0"}}}}},
+				bson.D{{Key: "agent_line", Value: bson.D{{Key: "$exists", Value: false}}}, {Key: "agent", Value: bson.D{{Key: "$exists", Value: false}}}, {Key: "line.type", Value: "assistant"},
+					{Key: "line.message.model", Value: bson.D{{Key: "$exists", Value: true}, {Key: "$nin", Value: bson.A{"", session.SyntheticModel}}}}},
+			}}}, bound...)
 			var out struct {
 				QueryPlanner   struct{ WinningPlan bson.M }
 				ExecutionStats struct{ TotalDocsExamined int }
@@ -601,7 +608,7 @@ func TestLastModelBeforeIsServedByAnIndex(t *testing.T) {
 				{Key: "explain", Value: bson.D{
 					{Key: "find", Value: "transcript_lines"},
 					{Key: "filter", Value: filter},
-					{Key: "projection", Value: bson.D{{Key: "_id", Value: 0}, {Key: "line.message.model", Value: 1}}},
+					{Key: "projection", Value: bson.D{{Key: "_id", Value: 0}, {Key: "agent_line.model", Value: 1}, {Key: "line.message.model", Value: 1}}},
 					{Key: "sort", Value: bson.D{{Key: "seq", Value: -1}}},
 					{Key: "limit", Value: 1},
 				}},
@@ -655,6 +662,43 @@ func TestAgentEventIndexesAndNullScan(t *testing.T) {
 	} {
 		if !have[name] {
 			t.Errorf("hook_events index %s missing; have %v", name, have)
+		}
+	}
+}
+
+func TestSessionFullHidesTheRecord(t *testing.T) {
+	uri, dbName, client := testDB(t)
+	ctx := context.Background()
+	s := mongosession.New(session.Config{MongoURL: uri, DBName: dbName})
+	s.Logger = slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+	t.Cleanup(func() { _ = s.Close(ctx) })
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(s.Connect(ctx))
+	rec := &record.Record{V: 1, Agent: "codex", Native: "compacted"}
+	must(s.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "acc", LastSeen: time.Now()}))
+	must(s.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", Line: map[string]any{"type": "compacted"}, AccountID: "acc", Agent: "codex", AgentLine: rec}}))
+	must(s.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: "s1", SubagentID: "a", Line: map[string]any{"type": "compacted"}, AccountID: "acc", Agent: "codex", AgentLine: rec}))
+
+	db := client.Database(dbName)
+	var full bson.M
+	must(db.Collection("session_full").FindOne(ctx, bson.D{{Key: "session_id", Value: "s1"}}).Decode(&full))
+	for _, collection := range []string{"transcript_lines", "subagent_lines"} {
+		if n, err := db.Collection(collection).CountDocuments(ctx, bson.D{{Key: "agent_line.native", Value: "compacted"}}); err != nil || n != 1 {
+			t.Fatalf("%s: %d lines have the record, %v; want 1", collection, n, err)
+		}
+		list, _ := full[collection].(bson.A)
+		if len(list) != 1 {
+			t.Fatalf("%s = %#v, want one line", collection, full[collection])
+		}
+		raw, err := bson.MarshalExtJSON(list[0], false, false)
+		must(err)
+		if text := string(raw); strings.Contains(text, "agent_line") || !strings.Contains(text, `"agent":"codex"`) {
+			t.Errorf("%s through the view = %s, want the agent and no agent_line", collection, text)
 		}
 	}
 }

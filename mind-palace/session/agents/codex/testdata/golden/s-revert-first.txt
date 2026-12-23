@@ -1,0 +1,56 @@
+s-revert-first:0
+    {"v":1,"agent":"codex","native":"session_meta","cwd":"/tmp/scratch/s-revert","timestamp":"2026-12-23T14:24:59.127Z","session_id":"01a2a34a-6bdd-7f51-95fc-a58e67e735c2","thread_id":"01a2a34a-6bdd-7f51-95fc-a58e67e735c2","agent_version":"0.179.0","entrypoint":"cli","events":[{"trajectory":{"agent":{"version":"0.179.0"},"environments":[{"name":"main","cwd":"/tmp/scratch/s-revert","vcs":{"system":"git","branch":"main","commit":"639e678c9982eaf8ee99bae03a3d566fa48bdac3"}}]}}]}
+s-revert-first:1
+    {"v":1,"agent":"codex","native":"event_msg:task_started","timestamp":"2026-12-23T14:24:59.127Z"}
+s-revert-first:2
+    {"v":1,"agent":"codex","native":"response_item:additional_tools","timestamp":"2026-12-23T14:24:59.202Z"}
+s-revert-first:3
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:24:59.203Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"You are a coding agent in a small scratch project. Do exactly what the user asks, with as few tool calls as possible, and answer in one short sentence."}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"developer","kinds":["model.base_instructions"]}}}}}]}
+s-revert-first:4
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:24:59.203Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<permissions instructions>\nFilesystem sandboxing defines which files can be read or written. `sandbox_mode` is `read-only`: The sandbox only permits reading files. Network access is restricted.\nApproval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.\n</permissions instructions>"},{"type":"text","text":"<tools>\nDeferred tool namespaces:\n- mcp__codex_tui\n- message_user: Ask the user questions.\n</tools>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"developer","kinds":["permissions.instructions","tools.deferred_namespaces"]}}}}}]}
+s-revert-first:5
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:24:59.203Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<multi_agent_role>You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.\n\nAt the start of… (2723 bytes, sha256 ebcdf726edd2b73be3448b22b132825a54e6ae8410f1aa9abd6adeefe88f7dca)
+s-revert-first:6
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:24:59.203Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents, delegation, or parallel agent work.</multi_agent_mode>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"developer","kinds":["multi_agent.mode_instructions"]}}}}}]}
+s-revert-first:7
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:24:59.205Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<environment_context>\n  <cwd>/tmp/scratch/s-revert</cwd>\n  <shell>bash</shell>\n  <current_date>2026-12-23</current_date>\n  <timezone>Etc/UTC</timezone>\n  <filesystem><workspace_roots><root>/tmp/scratch/s-revert</root></workspace_roots><permission_profile type=\"managed\"><file_system type=\"restricted\"><entry access=\"read\"><special>:root</special></entry></file_system></permission_profile></filesystem>\n</environment_context>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user","kinds":["environments.environment_context"]}}}}}]}
+s-revert-first:8
+    {"v":1,"agent":"codex","native":"world_state","timestamp":"2026-12-23T14:24:59.212Z"}
+s-revert-first:9
+    {"v":1,"agent":"codex","native":"turn_context","model":"gpt-6-luna","cwd":"/tmp/scratch/s-revert","timestamp":"2026-12-23T14:24:59.214Z","events":[{"trajectory":{"agent":{"model":{"name":"gpt-6-luna","reasoning_effort":"low"}},"environments":[{"name":"main","cwd":"/tmp/scratch/s-revert","sandbox":{"type":"read-only","approval_mode":"never"}}]}}]}
+s-revert-first:10
+    {"v":1,"agent":"codex","native":"event_msg:thread_settings_applied","timestamp":"2026-12-23T14:24:59.214Z"}
+s-revert-first:11
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:24:59.229Z","events":[{"step":{"source":"user","content":[{"type":"text","text":"Say one."}]}}]}
+s-revert-first:12
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:UserMessage","timestamp":"2026-12-23T14:24:59.231Z"}
+s-revert-first:13
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:AgentMessage","timestamp":"2026-12-23T14:24:59.980Z"}
+s-revert-first:14
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:24:59.982Z","events":[{"step":{"source":"agent","content":[{"type":"text","text":"one"}]}}]}
+s-revert-first:15
+    {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6-luna","timestamp":"2026-12-23T14:24:59.984Z","session_id":"01a2a34a-6bdd-7f51-95fc-a58e67e735c2","thread_id":"01a2a34a-6bdd-7f51-95fc-a58e67e735c2","events":[{"step":{"source":"agent","metrics":{"input_tokens":6546,"output_tokens":5,"cache_read_tokens":5504,"response_id":"resp_0e554db917efdee2016b2bd9bb637887d1a2c65587c9b3ae0d"}}}]}
+s-revert-first:16
+    {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-23T14:24:59.986Z"}
+s-revert-first:17
+    {"v":1,"agent":"codex","native":"event_msg:task_complete","timestamp":"2026-12-23T14:24:59.991Z","events":[{"step":{"source":"agent","stop_reason":"completed"}},{"extension":{"turn_duration_ms":865}}]}
+s-revert-first:18
+    {"v":1,"agent":"codex","native":"event_msg:thread_settings_applied","timestamp":"2026-12-23T14:25:07.164Z"}
+s-revert-first:19
+    {"v":1,"agent":"codex","native":"event_msg:task_started","timestamp":"2026-12-23T14:25:07.178Z"}
+s-revert-first:20
+    {"v":1,"agent":"codex","native":"turn_context","model":"gpt-6-luna","cwd":"/tmp/scratch/s-revert","timestamp":"2026-12-23T14:25:07.192Z","events":[{"trajectory":{"agent":{"model":{"name":"gpt-6-luna","reasoning_effort":"low"}},"environments":[{"name":"main","cwd":"/tmp/scratch/s-revert","sandbox":{"type":"read-only","approval_mode":"never"}}]}}]}
+s-revert-first:21
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:25:07.218Z","events":[{"step":{"source":"user","content":[{"type":"text","text":"Say two."}]}}]}
+s-revert-first:22
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:UserMessage","timestamp":"2026-12-23T14:25:07.227Z"}
+s-revert-first:23
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:AgentMessage","timestamp":"2026-12-23T14:25:07.875Z"}
+s-revert-first:24
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:25:07.877Z","events":[{"step":{"source":"agent","content":[{"type":"text","text":"two"}]}}]}
+s-revert-first:25
+    {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6-luna","timestamp":"2026-12-23T14:25:07.879Z","session_id":"01a2a34a-6bdd-7f51-95fc-a58e67e735c2","thread_id":"01a2a34a-6bdd-7f51-95fc-a58e67e735c2","events":[{"step":{"source":"agent","metrics":{"input_tokens":6560,"output_tokens":5,"cache_read_tokens":6543,"response_id":"resp_0e554db917efdee2016b2bd9c36a6487d1ba2ffc95da6a1c2b"}}}]}
+s-revert-first:26
+    {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-23T14:25:07.881Z"}
+s-revert-first:27
+    {"v":1,"agent":"codex","native":"event_msg:task_complete","timestamp":"2026-12-23T14:25:07.889Z","events":[{"step":{"source":"agent","stop_reason":"completed"}},{"extension":{"turn_duration_ms":713}}]}

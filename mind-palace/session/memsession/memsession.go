@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
 )
 
 const (
@@ -298,13 +299,14 @@ func (s *Store) filter(col string, match func(session.Doc) bool) []session.Doc {
 }
 
 // upsert applies set to the document matching key, or inserts a new one made
-// of key, set and onInsert. Unless the store restamps, a document another
-// account holds is left as it is and nothing is inserted under a session
-// whose record is another account's; stored is then false.
-func (s *Store) upsert(col, accountID string, key, set, onInsert session.Doc) (stored bool) {
+// of key, set and onInsert. It returns the stored document. Unless the store
+// restamps, a document another account holds is left as it is and nothing is
+// inserted under a session whose record is another account's; it then returns
+// nil, and the caller must not touch the document either.
+func (s *Store) upsert(col, accountID string, key, set, onInsert session.Doc) session.Doc {
 	d := s.find(col, func(d session.Doc) bool { return hasFields(d, key) })
 	if !s.restamp && (d != nil && !owned(d, accountID) || col != sessions && s.sessionHeld(accountID, strOf(key, "session_id"))) {
-		return false
+		return nil
 	}
 	if d == nil {
 		d = session.Doc{}
@@ -319,7 +321,7 @@ func (s *Store) upsert(col, accountID string, key, set, onInsert session.Doc) (s
 	for k, v := range set {
 		d[k] = deepCopy(v)
 	}
-	return true
+	return d
 }
 
 // sessionHeld reports whether the session has a record, and only of another
@@ -509,7 +511,7 @@ func (s *Store) UpsertSession(_ context.Context, in session.Session) error {
 	if in.Host != nil {
 		set["host"] = hostDoc(in.Host)
 	}
-	if !s.upsert(sessions, in.AccountID, session.Doc{"session_id": in.SessionID}, set, session.Doc{"started_at": in.LastSeen}) {
+	if s.upsert(sessions, in.AccountID, session.Doc{"session_id": in.SessionID}, set, session.Doc{"started_at": in.LastSeen}) == nil {
 		session.LogRefused(slog.Default(), sessions, []session.SessionRef{{AccountID: in.AccountID, SessionID: in.SessionID}})
 	}
 	return nil
@@ -662,11 +664,25 @@ func (s *Store) LastModelBefore(_ context.Context, accountID, sessionID string, 
 		if seq >= 0 && lineSeq >= seq || !at.IsZero() && timeOf(d, "created_at").After(at) || lineSeq <= bestSeq {
 			continue
 		}
-		if model := session.LineModel(d); model != "" {
+		if model := lineModel(d); model != "" {
 			best, bestSeq = model, lineSeq
 		}
 	}
 	return best, nil
+}
+
+// lineModel is the model of a line's record, or of the line itself when it
+// has neither a record nor an agent (stored before there were records). A
+// line that names another thread, such as the usage records a copied fork
+// holds of its parent, gives none; the stored record leaves the thread out.
+func lineModel(d session.Doc) string {
+	if d["agent_line"] == nil && strOf(d, "agent") == "" {
+		return session.LineModel(d)
+	}
+	if thread := strOf(d.Map("line").Map("payload"), "thread_id"); thread != "" && thread != strOf(d, "session_id") {
+		return ""
+	}
+	return strOf(d.Map("agent_line"), "model")
 }
 
 func (s *Store) ownedSession(accountID, sessionID string) session.Doc {
@@ -1156,7 +1172,7 @@ func (s *Store) ErrorLines(_ context.Context, q session.ErrorQuery) ([]session.D
 	})
 	out := []session.Doc{}
 	for _, d := range page(found, 0, q.Limit) {
-		p := project(d, "session_id", "seq", "line", "created_at")
+		p := project(d, "session_id", "seq", "line", "agent", "created_at")
 		p["enrichments"] = session.Doc{"error-flag": deepCopy(d.Map("enrichments")["error-flag"])}
 		out = append(out, p)
 	}
@@ -1199,6 +1215,12 @@ func (s *Store) Activities(_ context.Context, q session.ActivityQuery) ([]sessio
 		if len(line) > 0 {
 			p["line"] = line
 		}
+		if agent := strOf(d, "agent"); agent != "" {
+			p["agent"] = agent
+			if cwd := strOf(d.Map("agent_line"), "cwd"); cwd != "" {
+				p["agent_line"] = session.Doc{"cwd": cwd}
+			}
+		}
 		p["enrichments"] = session.Doc{"activity-kind": deepCopy(d.Map("enrichments")["activity-kind"])}
 		for _, name := range []string{"tool-result-detail", "system-record"} {
 			if detail, ok := d.Map("enrichments")[name]; ok {
@@ -1220,19 +1242,53 @@ func setOf(values []string) map[string]bool {
 
 // --- transcript, subagent lines and blobs ---
 
+// lineUnit names the fields that are one unit with "line", which every write
+// has: a write sets those present and removes those absent.
+var lineUnit = []string{"agent", "agent_line"}
+
+// hiddenLineFields are left out of every read that returns whole lines.
+var hiddenLineFields = []string{"agent_line"}
+
+// lineSet is the unit of a line, the fields that are present.
+func lineSet(line any, agent string, r *record.Record) session.Doc {
+	set := session.Doc{"line": line}
+	present(set, map[string]string{"agent": agent})
+	if r != nil {
+		set["agent_line"] = storable(r)
+	}
+	return set
+}
+
+// upsertLine upserts a line and removes the fields of lineUnit that set does
+// not have. A line that upsert leaves out keeps all of its fields; stored is
+// then false.
+func (s *Store) upsertLine(col, accountID string, key, set session.Doc, now time.Time) (stored bool) {
+	d := s.upsert(col, accountID, key, set, session.Doc{"created_at": now})
+	if d == nil {
+		return false
+	}
+	for _, f := range lineUnit {
+		if _, ok := set[f]; !ok {
+			delete(d, f)
+		}
+	}
+	return true
+}
+
 func (s *Store) UpsertTranscriptLines(_ context.Context, lines []session.TranscriptLine) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
 	var refused []session.SessionRef
 	for _, l := range lines {
-		set := session.Doc{"session_id": l.SessionID, "seq": l.Seq, "line": l.Line}
+		set := lineSet(l.Line, l.Agent, l.AgentLine)
+		set["session_id"], set["seq"] = l.SessionID, l.Seq
 		present(set, map[string]string{"account_id": l.AccountID})
 		if l.Host != nil {
 			set["host"] = hostDoc(l.Host)
 		}
 		withRedacted(set, l.Redacted)
-		if !s.upsert(transcriptLines, l.AccountID, session.Doc{"session_id": l.SessionID, "seq": l.Seq}, set, session.Doc{"created_at": now}) {
+		if !s.upsertLine(transcriptLines, l.AccountID, session.Doc{"session_id": l.SessionID, "seq": l.Seq}, set, now) {
 			refused = append(refused, session.SessionRef{AccountID: l.AccountID, SessionID: l.SessionID})
 		}
 	}
@@ -1260,7 +1316,7 @@ func (s *Store) TranscriptLines(_ context.Context, q session.LineQuery) ([]sessi
 		}
 		return intOf(found[i], "seq") < intOf(found[j], "seq")
 	})
-	return copies(page(found, q.Offset, q.Limit), "_id"), nil
+	return copies(page(found, q.Offset, q.Limit), append([]string{"_id"}, hiddenLineFields...)...), nil
 }
 
 func (s *Store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) error {
@@ -1282,14 +1338,15 @@ func (s *Store) UpsertSubagentLines(_ context.Context, lines []session.SubagentL
 }
 
 func (s *Store) upsertSubagentLine(l session.SubagentLine, now time.Time) (stored bool) {
-	set := session.Doc{"session_id": l.SessionID, "subagent_id": l.SubagentID, "seq": l.Seq, "line": l.Line}
+	set := lineSet(l.Line, l.Agent, l.AgentLine)
+	set["session_id"], set["subagent_id"], set["seq"] = l.SessionID, l.SubagentID, l.Seq
 	present(set, map[string]string{"account_id": l.AccountID})
 	if l.Host != nil {
 		set["host"] = hostDoc(l.Host)
 	}
 	withRedacted(set, l.Redacted)
 	key := session.Doc{"session_id": l.SessionID, "subagent_id": l.SubagentID, "seq": l.Seq}
-	return s.upsert(subagentLines, l.AccountID, key, set, session.Doc{"created_at": now})
+	return s.upsertLine(subagentLines, l.AccountID, key, set, now)
 }
 
 func (s *Store) subagentLines(accountID, sessionID string) []session.Doc {
@@ -1330,7 +1387,7 @@ func (s *Store) SubagentLines(_ context.Context, accountID, sessionID, subagentI
 			found = append(found, d)
 		}
 	}
-	return copies(found, "_id"), nil
+	return copies(found, append([]string{"_id"}, hiddenLineFields...)...), nil
 }
 
 // withRedacted records the redaction rules that fired, as a list of
@@ -1352,7 +1409,7 @@ func (s *Store) UpsertBlob(_ context.Context, b session.Blob) error {
 	present(set, map[string]string{"account_id": b.AccountID})
 	withRedacted(set, b.Redacted)
 	key := session.Doc{"session_id": b.SessionID, "blob_type": b.BlobType, "name": b.Name}
-	if !s.upsert(blobs, b.AccountID, key, set, session.Doc{"created_at": time.Now()}) {
+	if s.upsert(blobs, b.AccountID, key, set, session.Doc{"created_at": time.Now()}) == nil {
 		session.LogRefused(slog.Default(), blobs, []session.SessionRef{{AccountID: b.AccountID, SessionID: b.SessionID}})
 	}
 	return nil
@@ -1403,8 +1460,9 @@ func (s *Store) FullSession(_ context.Context, accountID, sessionID string) (ses
 	sort.SliceStable(events, func(i, j int) bool { return timeOf(events[i], "created_at").Before(timeOf(events[j], "created_at")) })
 
 	full := without(base, "_id")
-	full["transcript_lines"] = copies(lines, "_id", "session_id", "account_id", "host")
-	full["subagent_lines"] = copies(agents, "_id", "session_id", "account_id", "host")
+	stripped := append([]string{"_id", "session_id", "account_id", "host"}, hiddenLineFields...)
+	full["transcript_lines"] = copies(lines, stripped...)
+	full["subagent_lines"] = copies(agents, stripped...)
 	full["blobs"] = copies(s.sortedBlobs(sessionID, func(d session.Doc) bool { return owned(d, accountID) }), "_id", "session_id", "account_id", "content")
 	full["hook_events"] = copies(events, "_id", "session_id", "account_id")
 	return full, nil
@@ -1536,30 +1594,53 @@ func storable(v any) any {
 	return out
 }
 
-// hourCounts counts the account's transcript lines that keep returns a
-// kind for, per UTC hour of their LineTime.
-func (s *Store) hourCounts(q session.CountQuery, kindOf func(session.Doc) (string, bool)) []session.HourCount {
+// hourCounts counts the account's transcript lines that kindOf returns a
+// kind for, per UTC hour of their LineTime. Lines for which actionOf returns
+// the same action, not "", count once, at the earliest of them; a nil
+// actionOf counts every line. Lines created before Since minus
+// session.LineTimeSlack are not read, as in mongosession.
+func (s *Store) hourCounts(q session.CountQuery, kindOf func(session.Doc) (string, bool), actionOf func(session.Doc) string) []session.HourCount {
 	type key struct {
 		hour time.Time
 		kind string
 	}
+	type action struct{ session, id string }
+	type line struct {
+		at   time.Time
+		kind string
+	}
 	counts := map[key]int64{}
+	count := func(l line) {
+		if q.InRange(l.at) {
+			counts[key{l.at.Truncate(time.Hour), l.kind}]++
+		}
+	}
+	first := map[action]line{}
 	s.mu.Lock()
 	for _, d := range s.cols[transcriptLines] {
-		if !owned(d, q.AccountID) {
+		if !owned(d, q.AccountID) || !q.Since.IsZero() && timeOf(d, "created_at").Before(q.Since.Add(-session.LineTimeSlack)) {
 			continue
 		}
 		kind, ok := kindOf(d)
 		if !ok {
 			continue
 		}
-		at := session.LineTime(d)
-		if !q.InRange(at) {
-			continue
+		l := line{session.LineTime(d), kind}
+		if actionOf != nil {
+			if id := actionOf(d); id != "" {
+				a := action{strOf(d, "session_id"), id}
+				if was, seen := first[a]; !seen || l.at.Before(was.at) || l.at.Equal(was.at) && l.kind < was.kind {
+					first[a] = l
+				}
+				continue
+			}
 		}
-		counts[key{at.Truncate(time.Hour), kind}]++
+		count(l)
 	}
 	s.mu.Unlock()
+	for _, l := range first {
+		count(l)
+	}
 	out := make([]session.HourCount, 0, len(counts))
 	for k, n := range counts {
 		out = append(out, session.HourCount{Hour: k.hour, Kind: k.kind, Count: n})
@@ -1571,7 +1652,7 @@ func (s *Store) hourCounts(q session.CountQuery, kindOf func(session.Doc) (strin
 func (s *Store) ActivityCounts(_ context.Context, q session.CountQuery) ([]session.HourCount, error) {
 	return s.hourCounts(q, func(d session.Doc) (string, bool) {
 		return d.Map("enrichments").Map("activity-kind").String("kind")
-	}), nil
+	}, nil), nil
 }
 
 func (s *Store) ErrorCounts(_ context.Context, q session.CountQuery) ([]session.HourCount, error) {
@@ -1582,6 +1663,11 @@ func (s *Store) ErrorCounts(_ context.Context, q session.CountQuery) ([]session.
 		}
 		typ, _ := flag.String("error_type")
 		return typ, true
+	}, func(d session.Doc) string {
+		if strOf(d, "agent") == "" {
+			return ""
+		}
+		return strOf(d.Map("enrichments").Map("error-flag"), "tool_use_id")
 	}), nil
 }
 

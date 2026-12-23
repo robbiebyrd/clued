@@ -338,7 +338,8 @@ func importBundle(ctx context.Context, store session.Store, accountID string, b 
 	}
 	lines := make([]session.TranscriptLine, 0, len(b.TranscriptLines))
 	for _, l := range b.TranscriptLines {
-		lines = append(lines, session.TranscriptLine{SessionID: id, Seq: intOf(l["seq"]), Line: l["line"], AccountID: accountID, Redacted: strs(l["redacted"])})
+		agent, cwd := agentOf(l, s.Cwd)
+		lines = append(lines, session.TranscriptLine{SessionID: id, Seq: intOf(l["seq"]), Line: l["line"], AccountID: accountID, Redacted: strs(l["redacted"]), Agent: agent, Cwd: cwd})
 	}
 	for start := 0; start < len(lines); start += 500 {
 		if err := store.UpsertTranscriptLines(ctx, lines[start:min(start+500, len(lines))]); err != nil {
@@ -346,8 +347,9 @@ func importBundle(ctx context.Context, store session.Store, accountID string, b 
 		}
 	}
 	for _, l := range b.SubagentLines {
-		agent, _ := l.String("subagent_id")
-		if err := store.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: id, SubagentID: agent, Seq: intOf(l["seq"]), Line: l["line"], AccountID: accountID, Redacted: strs(l["redacted"])}); err != nil {
+		subagent, _ := l.String("subagent_id")
+		agent, cwd := agentOf(l, s.Cwd)
+		if err := store.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: id, SubagentID: subagent, Seq: intOf(l["seq"]), Line: l["line"], AccountID: accountID, Redacted: strs(l["redacted"]), Agent: agent, Cwd: cwd}); err != nil {
 			return err
 		}
 	}
@@ -384,6 +386,16 @@ func importBundle(ctx context.Context, store session.Store, accountID string, b 
 	out.Subagents += len(b.SubagentLines)
 	out.Blobs += len(b.Blobs)
 	return nil
+}
+
+// agentOf is the agent a line of a bundle names, "" for Claude Code, and the
+// folder to send with such a line: its session's, as an export holds no
+// folder of a line.
+func agentOf(l session.Doc, sessionCwd string) (agent, cwd string) {
+	if agent, _ = l.String("agent"); agent == "" {
+		return "", ""
+	}
+	return agent, sessionCwd
 }
 
 func timeOf(v any) time.Time {

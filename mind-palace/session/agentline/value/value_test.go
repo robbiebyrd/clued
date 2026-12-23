@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"reflect"
+	"strings"
 	"testing"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -55,18 +56,66 @@ func TestMedia(t *testing.T) {
 	for _, tc := range []struct {
 		source session.Doc
 		kind   string
-		want   *record.Media
+		want   string
 	}{
-		{session.Doc{"data": "aGVsbG8=", "media_type": "image/png"}, record.PartImage, &record.Media{MediaType: "image/png", Digest: sum}},
-		{session.Doc{"data": "hello", "type": "text"}, record.PartDocument, &record.Media{MediaType: "application/octet-stream", Digest: sum}},
-		{session.Doc{"url": address}, record.PartImage, &record.Media{MediaType: "image/*", URI: address}},
-		{session.Doc{"url": address}, record.PartAudio, &record.Media{MediaType: "audio/*", URI: address}},
-		{session.Doc{"url": " DATA:image/png;base64,aGVsbG8="}, record.PartImage, nil},
-		{session.Doc{"data": "no base64!"}, record.PartImage, nil},
-		{session.Doc{}, record.PartImage, nil},
+		{session.Doc{"data": "aGVsbG8=", "media_type": "image/png"}, record.PartImage, `{"media_type":"image/png","digest":"` + sum + `"}`},
+		{session.Doc{"data": "hello", "type": "text"}, record.PartDocument, `{"media_type":"application/octet-stream","digest":"` + sum + `"}`},
+		{session.Doc{"data": "hello"}, record.PartImage, `{"media_type":"image/*","digest":"` + sum + `"}`}, // damaged: no base64
+		{session.Doc{"url": address}, record.PartImage, `{"media_type":"image/*","uri":"` + address + `"}`},
+		{session.Doc{"url": address}, record.PartAudio, `{"media_type":"audio/*","uri":"` + address + `"}`},
+		{session.Doc{"url": " DATA:image/png;base64,aGVsbG8="}, record.PartImage, `null`},
+		{session.Doc{"data": 5.0}, record.PartImage, `null`},
+		{session.Doc{}, record.PartImage, `null`},
 	} {
-		if got := Media(tc.source, tc.kind); !reflect.DeepEqual(got, tc.want) {
-			t.Errorf("Media(%v, %q) = %+v, want %+v", tc.source, tc.kind, got, tc.want)
+		if got, err := json.Marshal(Media(tc.source, tc.kind)); err != nil || string(got) != tc.want {
+			t.Errorf("Media(%v, %q) = %s, %v, want %s", tc.source, tc.kind, got, err, tc.want)
+		}
+	}
+}
+
+// TestMediaIsNotHashed: a picture can be megabytes, every reader of a line
+// decodes it, and hardly one asks for the digest.
+func TestMediaIsNotHashed(t *testing.T) {
+	source := session.Doc{"data": strings.Repeat("aGVs", 1000), "media_type": "image/png"}
+	if n := testing.AllocsPerRun(10, func() { Media(source, record.PartImage) }); n > 2 {
+		t.Errorf("reading a picture allocates %v times: is it decoded?", n)
+	}
+}
+
+// TestPath has the forms of utils/path-uri/src/lib.rs, and what is damaged.
+func TestPath(t *testing.T) {
+	const opaque = "file:///%00/bad/path/"
+	for _, tc := range []struct {
+		address, want string
+		ok            bool
+	}{
+		{"", "", true},
+		{"/work", "/work", true},
+		{"sub/folder", "sub/folder", true},
+		{`C:\work`, `C:\work`, true},
+		{"file:///work/my%20shop", "/work/my shop", true},
+		{"file://localhost/work", "/work", true},
+		{"file:///C:/work", "C:/work", true},
+		{"file://share/work", "//share/work", true},
+		{opaque + "L3RtcC_DvA", "/tmp/ü", true},
+		{opaque + "XABcAC4AXABwAGkAcABlAA", `\\.\pipe`, true},
+		// Only file:// begins an address.
+		{"FILE:///work", "FILE:///work", true},
+		{"file:/work", "file:/work", true},
+		// Of a damaged address, what can be read.
+		{"file:///a%zz", "/a%zz", false},
+		{"file://localhost/a%zz", "/a%zz", false},
+		{"file://localhost.example/a%zz", "localhost.example/a%zz", false},
+		{"file:///work/a#b", "/work/a", false},
+		{"file:///work/a?b", "/work/a", false},
+		{"file://C:/work", "//C:/work", false},
+		{opaque + "XABcAC4AXABwAGkAcABlAAA", `\\.\pipe`, false},
+		{opaque + "no base64!", "", false},
+		{opaque + "L3RtcC9hAGI", "", false},
+		{"file:///a%00b", "", false},
+	} {
+		if got, ok := Path(tc.address); got != tc.want || ok != tc.ok {
+			t.Errorf("Path(%q) = %q, %v, want %q, %v", tc.address, got, ok, tc.want, tc.ok)
 		}
 	}
 }

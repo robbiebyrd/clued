@@ -1,5 +1,12 @@
 # Changelog
 
+## [clued-vscode-v1.2.0](https://github.com/robbiebyrd/clued/compare/clued-vscode-v1.1.2...clued-vscode-v1.2.0) (2026-12-23)
+
+### Features
+
+* sessionIds asks about the repository before a write reads the document (0292-1bu) ([d423cf4](https://github.com/robbiebyrd/clued/commit/d423cf40ed35491f6cbd5d3c55952d62f9e21ab0))
+* sessionIds decides when a plan or story names its session (0292-1bu) ([838ae77](https://github.com/robbiebyrd/clued/commit/838ae77a663e784800155282b73a079ca13d9a71))
+
 ## [clued-vscode-v1.1.2](https://github.com/robbiebyrd/clued/compare/clued-vscode-v1.1.1...clued-vscode-v1.1.2) (2026-12-23)
 
 ## [clued-vscode-v1.1.1](https://github.com/robbiebyrd/clued/compare/clued-vscode-v1.1.0...clued-vscode-v1.1.1) (2026-12-18)

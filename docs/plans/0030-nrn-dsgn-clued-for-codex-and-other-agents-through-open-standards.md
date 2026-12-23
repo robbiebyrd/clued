@@ -2,10 +2,11 @@
 id: 0030-nrn
 title: clued for Codex and other agents through open standards
 type: dsgn
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-21T14:44:18.065Z"
-updated: "2026-12-22T18:28:00.462Z"
+updated: "2026-12-23T15:55:20.670Z"
+completed: "2026-12-23T15:55:20.670Z"
 tags:
   - codex
   - agents
@@ -23,6 +24,7 @@ links:
     local: ~/clued
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
+  - 7d27cf17-fb92-477e-b060-e69bfbeb42bb
 ---
 
 # clued for Codex and other agents through open standards
@@ -33,7 +35,7 @@ sessions:
 
 **Problem:** clued is a Claude Code plugin: its manifest, hooks, slash commands, transcript capture (`~/.claude/projects`), restore and guards all assume Claude Code, so a user of Codex, Cursor, Gemini CLI or Copilot cannot use it, and sessions from those agents never reach the store.
 
-**Approach:** Three layers. Layer 1: the two MCP servers, documented for any MCP agent. Layer 2: skills as Agent Skills and a root `plugin.json` on the `agent-plugins.org` schema with a Codex block. Layer 3, Codex only: hooks registered in `~/.codex/hooks.json` through a stable launcher, and Codex rollout lines and hook events translated at capture into the shape clued already stores, with the original Codex record kept on every stored line.
+**Approach:** Three layers. Layer 1: the two MCP servers, documented for any MCP agent. Layer 2: skills as Agent Skills and a root `plugin.json` on the `agent-plugins.org` schema with a Codex block. Layer 3, Codex only: hooks registered in `~/.codex/hooks.json` through a stable launcher, and Codex rollout lines stored as Codex wrote them, with a neutral record beside each line (design 0041-he5). Hook events get a neutral projection (design 0036-how).
 
 ---
 
@@ -69,21 +71,21 @@ sessions:
 ## Decisions
 
 - **Three layers: MCP (any agent), Agent Skills and the portable plugin manifest (any agent), and session capture plus every other non-standard piece for Codex only.** — Robbie's call: adhere to the open standards so many agents can use clued, and build adapters only for Codex where no standard exists.
-- **Capture approach A: translate each Codex record at capture into the stored Claude Code shape and keep the untouched Codex record on the same stored line.** — Robbie's pick. Every existing reader works unchanged; restore rebuilds the original files; the translator is the one place that knows Codex's format.
+- **Capture: store each Codex line as written, with a neutral record beside it.** — Replaced (2026-12-23) by design 0041-he5, which the owner approved. This plan first chose approach A: translate each Codex record at capture into Claude Code's shape. Now readers decode the original line through one adapter per agent, and restore writes the original text.
 - **Codex surfaces: the Codex CLI on macOS and Linux only.** — Robbie's call. Windows has its own design plan; Codex cloud tasks would need a hook-free remote capture path.
 - **Codex hooks are registered in `~/.codex/hooks.json` through the stable launcher, never by the plugin.** — Codex skips a changed hook until it is re-reviewed, and clued releases on every push to main into a new versioned plugin folder. A command that never changes keeps capture running across releases; registering in one place keeps hooks from running twice. (Proposed; depends on what the trust hash covers, verified first.)
 - **Codex's launcher reads its own pointer, `<data>/plugin-root-codex`, which the `clued` MCP server (started by Codex every session, no hook review) and Codex's `SessionStart` hook keep current. The MCP server also starts the daemon in local mode when Codex capture is on. One daemon per machine; the newest release wins.** — A Codex-only user has no Claude Code session-start to update the pointer or start the daemon, and a skipped hook cannot do it. A separate pointer keeps the two installs from overwriting each other and leaves Claude Code's session-start untouched. (Proposed.)
 - **One config folder and daemon for both agents under `~/.claude/plugins/data/clued/`.** — A machine with both agents shares one daemon, socket, WAL and config; no existing key moves. The folder is created when only Codex is installed. (Proposed.)
 - **Codex capture is opt-in (`codexCapture: true`, set by setup for Codex). Importing existing Codex sessions is offered at setup, not automatic.** — A Claude Code user who also has Codex installed must see no change, and nothing is captured that the user did not turn on. (Proposed.)
-- **Hook events are translated like transcript lines, the original payload kept under `codex`.** — Readers of stored hook events match Claude Code tool names; translating keeps command search, file history, code sync, live state and peers working on Codex without touching them. (Proposed.)
-- **One stored line per rollout record, `seq` = its line number; the key for a session spread over several rollout files is chosen from recorded fixtures before any Codex data is stored.** — Keeps dedup, cursors and restore 1:1 with the file, and prevents silent drops if line numbers collide across files. (Proposed.)
-- **Codex tool calls map to Claude Code tool names where the meaning matches (shell to `Bash` with `command`, `apply_patch` to edits with `file_path`), Codex's own name kept in the block.** — Commands search, file history and activities key on those names. (Proposed; exact table from fixtures.)
+- **Hook events are stored as written, with the projection `agent_event` beside them.** — Replaced by design 0036-how, which is built: readers use the projection, not Claude Code's tool names.
+- **One stored line per rollout record, `seq` = its line number; in a session with several rollout files each file starts where the previous one ended.** — Keeps dedup, cursors and restore 1:1 with the file, and prevents silent drops if line numbers collide across files. The key is settled by "Which Codex file goes where" in design 0041-he5: files are placed by their first line, and the session lists them in `rollout_files`.
+- **The tool calls of both agents map to ATIF's kinds (`shell_command`, `file_write`, `file_read`, …); each tool keeps its own name.** — Replaced by design 0041-he5: readers key on the kind, not on Claude Code's tool names.
 - **`ProjectPath` of a Codex session is derived from its `cwd` in Claude Code's `~/.claude/projects` naming.** — A repository's Claude Code and Codex sessions group together. (Proposed.)
-- **Claude Code sessions keep no `agent` field (read as `claude-code`); Codex sessions carry `agent: codex`. A remote client whose server does not advertise `agent` in its capabilities refuses Codex capture.** — Claude Code documents do not change; an old server, which drops unknown fields, cannot mislabel Codex sessions as Claude Code. (Proposed.)
+- **Claude Code sessions keep no `agent` field (read as `claude-code`); Codex sessions carry `agent: codex`. A remote client whose server does not advertise `agent` in its capabilities refuses Codex capture.** — Claude Code documents do not change; an old server, which drops unknown fields, cannot mislabel Codex sessions as Claude Code. Design 0041-he5 extends this to lines: a Codex line names its agent, and a server must advertise `transcriptLines: 1` before a client sends it one.
 
 ### Rejected alternatives
 
-- **B. Store Codex lines raw and teach each reader both formats.** — All 17 line readers and the hook-event readers change, and each future agent multiplies that work.
+- **B. Store Codex lines raw and teach each reader both formats.** — All 17 line readers and the hook-event readers change, and each future agent multiplies that work. Partly taken up by design 0041-he5: lines are stored raw, but only one adapter per agent knows its format, and the readers change once.
 - **C. Capture Codex through its OpenTelemetry export only.** — No transcripts: no restore, no full-text search, no activities; gives up clued's core value.
 - **Register Codex hooks in the plugin (`extensions.com.openai.hooks`).** — The hooked command would live in a per-release folder, so every release could trip Codex's trust review and silently stop capture.
 
@@ -114,16 +116,19 @@ sessions:
 - The `clued` MCP server writes `plugin-root-codex` from its own plugin root when Codex starts it, and starts the daemon in local mode when `codexCapture` is on (the same start, lock and pid rules as `session-start`). A running daemon from an older release is replaced; a newer one is left.
 - `SessionEnd` (1 s): the relay posts and returns; memory runs detached as today.
 
-### Capture and translation
+### Capture
+
+Design 0041-he5 holds the details; plans 0042-xa0 and 0033-tlp build it.
 
 - With `codexCapture` on, the daemon, `session/catchup` and `session/backfill` accept transcripts under the Codex sessions root (`codexSessionsDir`, default `$CODEX_HOME/sessions`, `CODEX_HOME` defaulting to `~/.codex`) with the same cleaned-prefix rule as `ProjectsDir`.
 - The daemon also watches the Codex sessions root for new and growing rollouts and tails them, so a skipped hook loses no transcript.
-- A translator package (suggested `session/agents/codex`): one rollout record in, one stored line out, `seq` = line number. The line is Claude Code-shaped (`type`, `uuid`, `parentUuid`, `timestamp`, `sessionId`, `cwd`, `gitBranch`, `message` with `role` and `text` / `thinking` / `tool_use` / `tool_result` blocks, `usage`) plus `codex`: the original record. Records with no counterpart (session metadata, turn context, token counts, compaction) are stored under a clued type readers skip, with `codex`. Each line records the translator version so lines can be re-translated from the originals.
-- Hook events: same rule; a Codex payload is stored in Claude Code's hook event shape with the original under `codex`; `tool_name` / `tool_input` mapped as for transcript tool calls (one event per patched file if readers need it: builder's call). Claude Code events are stored exactly as today.
-- Usage: each turn's delta of Codex's cumulative token counts goes on the line closing the turn as `usage` (input, cached input, output, reasoning). OpenAI model prices join the price table; an unknown model counts tokens with no cost.
+- An adapter (`session/agents/codex`): one rollout line in, one neutral record out, with no state between lines. The stored line holds `line` as Codex wrote it, `agent: codex`, its exact text in `original`, and `agent_line`, the short form of the record, which the store computes. `seq` is the line number, counted on over the files of a thread. A record type without a counterpart is a line without events. Nothing stored needs a version to be read again: readers decode the line with the adapter they have.
+- Each rollout file is placed by its first line, not by a hook's session id: a subagent's hooks and file carry the root's id.
+- Hook events: stored as written with `agent_event` (design 0036-how). Claude Code events are stored exactly as today.
+- Usage: from the rollout's `token_usage_record`, one per model request, and only those of the line's own thread. OpenAI model prices join the price table; an unknown model counts tokens with no cost.
 - Limits: rate-limit snapshots in the rollout become `LimitsSampled` events under `session/limits`' rules.
-- Subagents: `SubagentStop`'s `agent_transcript_path` is tailed into `SubagentLine`s through the translator.
-- Redaction applies to the whole stored line, the `codex` original included. Remote mode's `hook relay` and catch-up push the translated lines.
+- Subagents: a subagent's file is stored as `SubagentLine`s of the root session, keyed by its own thread id.
+- Redaction masks `line` and, in the text itself, `original`; the record is made from the masked line. Remote mode's `hook relay` and catch-up push `line`, `agent`, `cwd` and `original`; the server computes its own record.
 
 ### Skipped-hook detection
 
@@ -132,7 +137,7 @@ sessions:
 
 ### Restore
 
-- `restore_session` / `session restore` on a Codex session write the `codex` originals in `seq` order to a rollout file under the Codex sessions root, named as Codex names them (several files if the session had several), and print the `codex resume` command. If `codex resume` needs the state database to list it, restore does what the verification shows is needed, or prints the path to resume from.
+- `restore_session` / `session restore` on a Codex session write the lines' `original` text in `seq` order to the rollout files under the Codex sessions root, under their recorded names: every file of the thread and its subagents, and the missing parents of a fork. They print the `codex resume` command. An existing file is never overwritten. A session whose text was masked is restored with a notice; restore refuses when a line has no original text. `codex resume` needs no change to the state database (Current State).
 
 ### Prime and guards
 
@@ -145,10 +150,10 @@ sessions:
 
 ### Error Handling
 
-- Unknown rollout record types are stored untranslated (clued skip type, `codex` original) and logged once per type per session; never dropped.
-- A translator failure on one record stores it untranslated and continues.
+- A line of an unknown rollout record type is stored as written, without events, and its type is logged once; never dropped.
+- An adapter failure on one line stores the line without events and continues.
 - A transcript path outside both roots is refused and logged, as today.
-- An old server without the `agent` capability: Codex capture is refused with a message naming the server version needed; Claude Code capture is unaffected.
+- An old server without the capability `transcriptLines: 1`: Codex capture is refused with a message naming the server version needed; Claude Code capture is unaffected.
 
 ### Edge Cases
 
@@ -161,17 +166,17 @@ sessions:
 
 ## Considerations
 
-- **Security:** - The `codex` original passes through redaction like the rest of the line; nothing Codex wrote reaches the store unredacted.
+- **Security:** - The `original` text is masked in place and must agree with the masked line, or it is dropped; nothing Codex wrote reaches the store unredacted.
 - The Codex root prefix check uses the same cleaned-prefix rule as `ProjectsDir` (no symlink or `..` escapes); paths from hook payloads are validated inline (`filepath.IsLocal` / `Clean` + prefix) where used.
 - `~/.codex/hooks.json` writes follow `hooks/lib/settings.sh` (mode kept, symlink written through, nothing left on failure) and touch only clued's entries.
 - Capture is opt-in; no Codex session is read before the user turns it on.
 - **Performance:** - The daemon's watch of the Codex root uses the existing poll tailer; only rollouts of the last day are watched for growth after start, older ones only on backfill.
-- Translation is per line, in memory, no extra store round trips.
+- The adapter works per line, in memory, with no extra store round trips.
 
 ## Testing
 
-- Real Codex rollouts recorded with a pinned Codex CLI version (plain session, shell and `apply_patch` calls, a subagent, a compaction, a resume, a fork), redacted, in `testdata/`; translator goldens from them.
-- `sessiontest` and the existing reader tests run over translated Codex lines as well as Claude Code lines; Claude Code fixtures and goldens unchanged.
+- Real Codex rollouts recorded with a pinned Codex CLI version (plain session, shell and `apply_patch` calls, a subagent, a compaction, a resume, a fork), redacted, in `testdata/`; goldens of their neutral records.
+- `sessiontest` and the existing reader tests run over Codex lines read through the adapter as well as Claude Code lines; Claude Code fixtures and goldens unchanged.
 - `go test ./plugin/` runs `event-relay --agent codex`, `session-start --agent codex`, `register-hooks --codex` and the launcher in local and remote mode, checks the Codex hook set and the manifests' versions.
 - `hookguard` tests for `apply_patch` and the Codex shell tool.
 - A manual `scripts/verify-codex.sh` (like `verify-prime.sh`) runs real `codex exec` sessions and checks capture, prime, guards, restore + `codex resume`, and capture surviving a plugin upgrade.
@@ -184,7 +189,7 @@ sessions:
 - Agent Skills for every skill and slash command
 - Root `plugin.json` (agent-plugins.org) with a Codex block, `mcp.json`, `.agents/plugins/marketplace.json`
 - Codex CLI on macOS and Linux: hooks, capture (transcripts, subagents, hook events, usage, limits), restore, prime, guards, setup and uninstall
-- `agent` on sessions, its filter, the server capability
+- `agent` on sessions and on transcript lines, its filter, the server capabilities
 
 **Out of scope:**
 
@@ -193,7 +198,7 @@ sessions:
 - The Codex IDE extension as a promise — expected to work through the same `~/.codex`; one recorded session confirms it
 - Capture for agents other than Claude Code and Codex — no open standard for capture; layers 1 and 2 only
 - Codex OpenTelemetry export into clued's OTLP receiver — the rollout gives usage and limits
-- A Codex-backed memory engine — the default `extract` engine works on translated lines
+- A Codex-backed memory engine — the default `extract` engine works on Codex lines read through the adapter
 - Restoring a session into the other agent — not asked for
 - OpenAI's public plugin directory — plugins with lifecycle hooks are not eligible
 

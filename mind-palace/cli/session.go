@@ -27,6 +27,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/service"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/backfill"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemon"
 	"github.com/robbiebyrd/clued/mind-palace/session/export"
@@ -180,6 +181,11 @@ func (a *App) closeForwarder() {
 // App.sessionPublisher's. opts are the redacting store's: every caller but
 // `server run`, which serves many accounts, passes redact.OnePerson.
 //
+// Between the two, linestore.Wrap stores the neutral record of each
+// transcript line beside it. It MUST stay inside the redacting store: the
+// record is made from the masked line. In remote mode the record is
+// computed and not sent; the server computes its own.
+//
 // The outermost layer is agentstore.Wrap, which fills `agent_event` on every
 // hook event. It MUST stay outside the redacting store: the projection reads
 // tool_input, which metadata-only capture strips, and the redactor then drops
@@ -187,7 +193,7 @@ func (a *App) closeForwarder() {
 // rest of the document. Moved inside, a metadata-only capture would lose the
 // files of a Codex apply_patch, and the shell command would be stored unredacted.
 func capturing(store session.Store, cfg session.Config, pub events.Publisher, opts ...redact.Option) session.Store {
-	wrapped, err := redact.FromConfig(sessionevents.Wrap(store, pub, sessionevents.Options{}), cfg, opts...)
+	wrapped, err := redact.FromConfig(linestore.Wrap(sessionevents.Wrap(store, pub, sessionevents.Options{})), cfg, opts...)
 	if err != nil {
 		log.Printf("clued: %v", err)
 	}
@@ -929,6 +935,9 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 				fmt.Fprintf(a.Stderr, "clued daemon listening on http://%s; OTLP on %s\n", addr, cfg.OTLPEndpoint())
 			}
 			err = d.Run(ctx, addr)
+			if n := linestore.Noted(); len(n) > 0 {
+				logger.Info("transcript lines stored but not fully read, by agent and type", "lines", n)
+			}
 			switch {
 			case errors.Is(err, daemon.ErrAddrInUse):
 				if cfg.SocketPath != "" {

@@ -415,12 +415,14 @@ type Lookup interface {
 	// accountID matches only events stored without an account or with an
 	// empty one, never every account's.
 	HookEventIDsByToolUse(ctx context.Context, accountID, sessionID string, toolUseIDs []string) ([]string, error)
-	// LastModelBefore is the model named by the newest of the account's
-	// assistant lines of the session (its line.message.model, synthetic
-	// lines aside) whose seq is below seq (any seq when seq is negative) and
-	// whose created_at is not after at (any time when at is zero); "" when
-	// there is none. An empty accountID matches only lines stored without an
-	// account or with an empty one, never every account's.
+	// LastModelBefore is the model named by the newest of the account's lines
+	// of the session that names one (its agent_line.model, unless
+	// line.payload.thread_id is another thread's; for a line with neither a
+	// record nor an agent, session.LineModel) whose seq is below seq (any seq
+	// when seq is negative) and whose created_at is not after at (any time
+	// when at is zero); "" when there is none. An empty accountID matches only
+	// lines stored without an account or with an empty one, never every
+	// account's.
 	LastModelBefore(ctx context.Context, accountID, sessionID string, seq int, at time.Time) (string, error)
 }
 
@@ -436,7 +438,8 @@ type Lookup interface {
 // has not written yet stay free. The store stores the rest of the batch, logs
 // what it left out (LogRefused) and returns nil, since trying again would
 // give the same answer. A store of one person's (the adapters' WithRestamp)
-// instead stamps the document with the writer's account.
+// instead stamps the document with the writer's account. A line left out
+// keeps all it has: its agent and agent_line are neither set nor removed.
 type Store interface {
 	Lookup
 	// UpsertSession sets the present fields and sets started_at on insert only.
@@ -510,10 +513,15 @@ type Store interface {
 	// remote store.
 	AgentEventSessions(ctx context.Context, agent string) ([]SessionRef, error)
 	// UpsertTranscriptLines is an unordered bulk upsert on {session_id, seq};
-	// created_at is set on insert only.
+	// created_at is set on insert only. Like the two subagent writes it
+	// writes line, agent and agent_line as one unit: it sets those a line
+	// has and removes those it has not.
 	UpsertTranscriptLines(ctx context.Context, lines []TranscriptLine) error
 	CountTranscriptLines(ctx context.Context, accountID, sessionID string) (int, error)
-	// TranscriptLines returns the lines without _id, ordered by seq.
+	// TranscriptLines returns the lines without _id, ordered by seq. No read
+	// of whole lines (this one, SubagentLines, ErrorLines, FullSession and
+	// the session_full view) returns agent_line; agent is on a line that
+	// has one.
 	TranscriptLines(ctx context.Context, q LineQuery) ([]Doc, error)
 	// UpsertSubagentLine upserts one subagent line on {session_id,
 	// subagent_id, seq}; created_at is set on insert only.
@@ -546,8 +554,9 @@ type Store interface {
 	// file order). A tool.pre read or list row has zero lines and no span,
 	// and so has a tool.post row edit-diff-stats-v2 has not measured.
 	FileEvents(ctx context.Context, q FileQuery) ([]FileRow, error)
-	// ErrorLines projects session_id, seq, line, enrichments.error-flag and
-	// created_at of the lines ErrorQuery selects.
+	// ErrorLines projects session_id, seq, line, agent (when the line has
+	// one), enrichments.error-flag and created_at of the lines ErrorQuery
+	// selects.
 	ErrorLines(ctx context.Context, q ErrorQuery) ([]Doc, error)
 	// SearchTranscripts projects session_id, seq, score (higher is better),
 	// enrichments.search-text and created_at of the lines TextQuery matches.
@@ -588,7 +597,9 @@ type Store interface {
 	// events matching the query, newest first.
 	LimitSamples(ctx context.Context, q LimitQuery) ([]Doc, error)
 	// Activities projects session_id, seq, line.timestamp, line.cwd (the
-	// shell's directory, when the line has one), enrichments.activity-kind, enrichments.tool-result-detail and
+	// shell's directory, when the line has one), on a line that names an
+	// agent also agent and agent_line.cwd (when its record has one),
+	// enrichments.activity-kind, enrichments.tool-result-detail and
 	// enrichments.system-record (when present) and created_at of the
 	// lines ActivityQuery selects, newest first (created_at, then seq,
 	// descending).
@@ -609,7 +620,12 @@ type Store interface {
 	ActivityCounts(ctx context.Context, q CountQuery) ([]HourCount, error)
 	// ErrorCounts counts the account's transcript lines the error-flag
 	// enricher marked as errors, per UTC hour of LineTime and error type,
-	// sorted by hour then type; [] when none.
+	// sorted by hour then type; [] when none. The lines of one action of
+	// another agent than Claude Code (agent set, the same session and
+	// enrichments.error-flag.tool_use_id) count once, at the earliest of
+	// those read: with Since, a line created more than LineTimeSlack before
+	// it is not, so an action with lines on both sides of that limit counts
+	// at its first line after it.
 	ErrorCounts(ctx context.Context, q CountQuery) ([]HourCount, error)
 	// LimitBuckets sums the account's LimitsSampled events per UTC hour of
 	// created_at (see LimitBucket), sorted by hour; [] when none.

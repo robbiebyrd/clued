@@ -49,45 +49,48 @@ Cursor, Gemini CLI and VS Code with Copilot.
    | **Local** | Installs for you in this repo only (writes to `.claude/settings.local.json`) |
 
 3. Reload if prompted: `/reload-plugins`
-4. Configure: `/clued-setup`. The wizard detects your platform and asks
-   where the data goes: a local MongoDB, a clued server in containers on
-   this machine, a clued server someone else runs, or Clued Cloud, the
-   hosted service at https://clued.cloud. In a Claude Code cloud container
-   (Claude Code on the web) it offers only Clued Cloud and a clued server, and
-   links the environment instead of the container: `CLUED_SERVER_URL` and
-   `CLUED_SERVER_KEY`, an environment key each container trades for a
-   token of its own that lives a day by default, in the environment's
-   settings link every new container without a config file or a browser
-   approval
-   ([details](docs/server.md#claude-code-cloud-containers)). For a MongoDB it asks how
-   to run it (local binary, Docker or remote), installs and starts it,
-   installs `mind-palace`, writes `~/.claude/plugins/data/clued/config.json`
-   and starts the daemon. For the server in containers it runs
-   `mind-palace server init` (the server, its MongoDB, a FalkorDB for the
-   code graph and an nginx HTTPS front-end under `~/.clued-server`, with a
-   private CA and a first token,
-   with Docker or, on a Mac without Docker, Apple Containers), first
-   checking that no other stack, clued cloud or daemon holds its ports,
-   starts the stack, offers to trust the CA on this machine
-   (`mind-palace server trust`: the keychain, the system store, Chrome and
-   Firefox) and fills the config from the result, asking before it replaces
-   another server's. A developer can run the server from a source checkout
-   with the same certificates instead. For a server elsewhere it asks for
-   the URL and the token; for Clued Cloud it links the machine with a
-   browser log-in (`mind-palace session login`) instead of a token. In
-   every server mode the config is written at `0600`, the token is checked
-   with `mind-palace session whoami`, the hooks are registered and no
-   daemon starts. Last, it offers to add a short block to your `AGENTS.md` or
-   `CLAUDE.md` that tells agents how to use clued, and writes it only on a yes.
+4. Configure: `/clued-setup`. The wizard detects your platform, asks where
+   the data goes (see [Where the data goes](#where-the-data-goes)) and sets
+   up that choice.
 5. Start a new Claude Code session so the MCP servers connect.
 
-Verify (local mode; in remote mode `scripts/clued session whoami` instead of
+### Where the data goes
+
+`/clued-setup` offers four places. Pick one; the wizard does the rest.
+
+| Choice | What the wizard does |
+|---|---|
+| **A local MongoDB** | Asks how to run it (local binary, Docker or remote), installs and starts it, installs `mind-palace`, writes the config and starts the daemon. |
+| **A clued server in containers on this machine** | Runs `mind-palace server init`, with Docker or, on a Mac without Docker, Apple Containers: the server, its MongoDB, a FalkorDB for the code graph and an nginx HTTPS front-end under `~/.clued-server`, with a private CA and a first token. Checks that nothing else holds the ports, starts the stack, offers to trust the CA and fills the config, asking before it replaces another server's. [Details](docs/server.md#the-container-stack-mind-palace-server-init) |
+| **A clued server someone else runs** | Asks for the URL and the token. |
+| **Clued Cloud** ([clued.cloud](https://clued.cloud)) | Links this machine with a browser log-in (`mind-palace session login`); no token to paste. [Details](docs/server.md#clued-cloud-linking-without-a-token) |
+
+In every server mode the config is written at `0600`, the token is checked
+with `mind-palace session whoami`, the hooks are registered and no daemon
+starts. The config file is `~/.claude/plugins/data/clued/config.json` in
+every mode.
+
+**In a Claude Code cloud container** (Claude Code on the web) the wizard
+offers only Clued Cloud and a clued server, and links the environment rather
+than the container: two environment settings, `CLUED_SERVER_URL` and
+`CLUED_SERVER_KEY`, let every new container trade the key for a token of its
+own (valid a day by default) with no config file and no browser approval.
+[Details](docs/server.md#claude-code-cloud-containers)
+
+The wizard can also add a short block to your `AGENTS.md` or `CLAUDE.md`
+that tells agents how to use clued. It asks first and writes it only on a yes.
+
+### Verify
+
+In local mode (in remote mode run `scripts/clued session whoami` instead of
 the health check):
 
 ```bash
 curl -sf --unix-socket ~/.claude/plugins/data/clued/daemon.sock http://daemon/health && echo "daemon running"
 mind-palace session find --limit 3
 ```
+
+### Uninstall
 
 Remove it again with `/clued-uninstall`, which detects what is present and
 asks before stopping the daemon (local mode only) or the server stack,
@@ -97,6 +100,8 @@ log, the block setup added to your `AGENTS.md` or `CLAUDE.md`, and
 stack, and the data. It does not remove the plugin itself; finish
 with `/plugin uninstall clued@clued` (and `/plugin marketplace remove clued`),
 then `/reload-plugins`.
+
+### Other agents
 
 For an agent other than Claude Code (Codex, Cursor, Gemini CLI, VS Code with
 Copilot) the two MCP servers and the skills install by hand, without session

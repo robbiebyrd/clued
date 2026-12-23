@@ -33,7 +33,7 @@ var (
 		"context_compacted",
 	}
 	quietTurnItems = []string{ // protocol/src/items.rs TurnItem
-		"UserMessage", "FunctionCallOutput", "HookPrompt", "Plan", "WebSearch", "ImageGeneration",
+		"UserMessage", "FunctionCallOutput", "HookPrompt", "Plan", "ImageGeneration",
 		"EnteredReviewMode", "ExitedReviewMode", "ContextCompaction",
 	}
 )

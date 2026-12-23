@@ -1170,7 +1170,10 @@ same rules (`session/ingest`):
   `ip`, `mac`, `username`, `uid`, `platform`, `arch`, `os_release`,
   `os_type`) and `created_at`, then inserted into `hook_events` with a
   ten-second timeout. The session store the daemon, the CLI and `server run`
-  open (`capturing`) fills `agent_event` on the way in (below).
+  open (`capturing`) fills `agent_event` on the way in (below). Its layers,
+  from the outside: `agentstore` (`agent_event`), redaction and exclusion,
+  `linestore` (`agent_line`, section 11.1), the session events (section
+  7.15) and the store.
 - When the insert fails, `created_at` becomes RFC 3339 text and the stamped
   document is appended to the WAL (`events.wal`, one JSON object per line,
   mode 0600). The daemon flushes the WAL after binding and every minute;
@@ -1721,7 +1724,7 @@ malformed one, is an error.
 | `forget_memory` | `ids`, `pattern` (regex over the text); at least one; `dry_run` (default true), `project` (default: the call's repository directory's, 6.4) | `{"dry_run", "project", "records"}`: the records deleted, or that would be |
 | `file_history` | `path` (required regex over the file path), `session_id`, `git_origin`, `project_path`, `include_rejected` (count the calls the harness refused to run, section 6.1.5), `limit` (sessions, default 10, max 500) | per session, most recent first, from the newest 500 file events: `files` (at most 10), `operations` (counts of the neutral ops `read`, `list`, `write`, `edit`, `delete`, `move`), `lines_added` and `lines_removed` (from `edit-diff-stats-v2`; an edit it has not measured yet is counted with 0 lines), `spans` (`<file> L10-12` of each edit whose hook carried the patch, Claude Code's only: a Codex patch carries no line numbers; newest first, at most 20), `first_touch`, `last_touch`, `project_path`, `git_origin` |
 | `find_errors` | `type` (`hook_error`, `api_error`, `tool_failure`, `error_text`), `session_id`, `git_origin`, `project_path`, `limit` (default 20, max 500) | lines `error-flag` marked, newest first: `session_id`, `seq`, `type`, `text` (300 characters), `timestamp`, `project_path`, `git_origin`, `created_at` |
-| `search_transcripts` | `query` (required: words, any of which matches, `"quoted phrases"` that must appear, `-words` to exclude; matching ignores case), `session_id`, `git_origin` (regex), `project_path` (regex), `limit` (default 20, max 500) | transcript lines ranked by relevance (MongoDB text score; term frequency in the in-memory store), best first: `session_id`, `seq`, `score`, `snippet` (240 characters around the first matching word), `project_path`, `git_origin`, `created_at`. It searches the `search-text` enrichment, so a line is found once the enricher has run on it |
+| `search_transcripts` | `query` (required: words, any of which matches, `"quoted phrases"` that must appear, `-words` to exclude; matching ignores case), `session_id`, `git_origin` (regex), `project_path` (regex), `limit` (default 20, max 500) | transcript lines ranked by relevance (MongoDB text score; term frequency in the in-memory store), best first: `session_id`, `seq`, `score`, `snippet` (240 characters around the first matching word), `project_path`, `git_origin`, `created_at`. It searches the `search-text` enrichment, so a line is found once the enricher has run on it: the readable text of the line, of a part Codex added to a message only the first 1,024 characters (a message between agents is whole), with credentials masked, also one that such a cut would split; a call's arguments, cut to 500 bytes, are masked before they are encoded as JSON and cut, keys included. A credential is also recognised right after a written escape such as `\n` |
 | `search_semantic` | `query` (required; at most 1,000 characters are embedded), `session_id`, `git_origin` (regex), `project_path` (regex), `since` (an RFC 3339 time, or a duration back from now such as `720h`; bounds `created_at`), `limit` (default 20, max 100), `max_tokens`, `cursor` | prompts and replies ranked by meaning, best first, in the shape of `search_transcripts` (`session_id`, `seq`, `score`, `snippet` of the line's `search-text`, `project_path`, `git_origin`, `created_at`); `score` is the cosine similarity of the query's embedding (input type `query`) and the line's stored one (section 6.1.6). Offered only when the server is given an embedder (the clued server's `CluedOptions.Semantic`; none is configured by default) |
 | `usage` | `group_by` (`session`, the default, `model` or `day`), `session_id`, `git_origin` (regex), `project_path` (regex), `since` and `until` (inclusive UTC days, `YYYY-MM-DD`), `limit` (groups, default 50, max 500) | `{"group_by", "groups", "total", "unpriced_models"}`. Each group has `key` (the session id, model or day), `messages`, `input_tokens`, `cache_creation_input_tokens`, `cache_creation_1h_tokens`, `cache_read_input_tokens`, `output_tokens`, `peak_context_tokens` (the largest input context of one message), `cost_usd` and, unless grouped by model, `models` (the same counters per model). Every assistant message counts once (the lines of one message repeat its usage). `cost_usd` is an estimate at list prices (cache writes 1.25× the input price unless the table says otherwise, 2× for the one-hour cache; cache reads at the model's cache-read price, 0.1× the input price unless the table says otherwise; a message whose prompt, input plus cache tokens, is over 100,000 tokens, or 272,000 for the OpenAI models, at the model's long-prompt price when it has one, as Claude Haiku 5.5 does) from the built-in table (the models and prices on Anthropic's pricing page, and on OpenAI's for the models Codex 0.179 lists; batch, fast-mode and regional prices are not applied) and the config's `modelPrices`, rounded to 0.0001; it covers the priced models only and is `null` when none is priced; the others are listed in `unpriced_models`. Groups come costliest first, or in day order by day; `total` covers every group |
 | `get_limits` | `session_id`, `git_origin` (regex), `project_path` (regex), `since` (an RFC 3339 time, or a duration back from now such as `24h`), `limit` (default 20, max 500), `max_tokens`, `cursor` | `LimitsSampled` samples newest first: `session_id`, `project_path`, `git_origin`, `cwd`, `model`, `version`, `context_window`, `rate_limits`, `cost`, `live_state` (when stamped), `sampled_at`, `created_at` (section 5.1) |
@@ -1778,6 +1781,26 @@ result. A message with several content blocks takes the kind of its first
 block; the kinds of the rest are listed in `blocks` (absent when there is
 only one). `is_error` and `blocks` are stored only when set.
 
+A line of another agent gets the same kinds. The kind and `detail` of a
+call follow what the call does, not its name; `label` and `tool_name` are
+the agent's own name for the tool. For Codex:
+
+| Line | Row |
+|---|---|
+| a command, `apply_patch`, `view_image`, `spawn_agent` | `bash` or `commit`, `edit` (the first of the changed files; a moved file by its new name), `read`, `task` |
+| a script (`exec`), an MCP tool, `wait`, `write_stdin`, a web search, any other tool | `tool` |
+| a call and its result on one line | the kind of the call, with `is_error` when it failed or was refused |
+| an update: a line that adds to a call of another line | `result` with the call's `tool_use_id` when it holds output or an exit code, else `other` without the id (a sub-agent that started) |
+| only what Codex added to the conversation (instructions, the surroundings) | `other` with the label `injected` and an empty `detail` |
+| a message from one agent to another | the same, with the sender in `author` and the text as `detail` |
+| a prompt behind parts Codex added or behind a picture or sound | `user`; the parts before it are `other` in `blocks` |
+| a prompt with a picture or sound Codex could not use (a note stands in its place) | `user` with the first words that are neither the note nor blank, else the note |
+| the end of a turn, a turn an error ended, a compaction | `turn`, `api_error` (never `turn` as well), `compaction` |
+| turns taken back | `other`, with their number as `detail` |
+
+`author` is stored only for a message between agents, never for a Claude
+Code line.
+
 #### 6.1.2 The `model` and `hook-model` enrichments
 
 Every transcript line and hook event is labelled with the model in use
@@ -1786,8 +1809,8 @@ when it was written, as `{"model": "<id>", "source": "<how>"}` under
 
 | `source` | Meaning |
 |---|---|
-| `line` | an assistant line's own `message.model` (synthetic lines excluded) |
-| `carried` | the model of the nearest preceding assistant line of the session (for a line: by `seq`; for an event: the newest line stored no later than the event's `created_at`) |
+| `line` | the line names it itself: Claude Code's assistant line in `message.model` (synthetic lines excluded), Codex's `turn_context` or `token_usage_record` |
+| `carried` | the model of the nearest preceding line of the same session and account that names one (for a line: by `seq`; for an event: the newest line stored no later than the event's `created_at`) |
 | `event` | the event names it itself (`model.id` of a `LimitsSampled` sample, or a string `model`) |
 | `session` | an event no assistant line preceded in time takes the session's latest assistant line |
 | `unknown` | none found; `model` is `""` |
@@ -1815,6 +1838,23 @@ tool its shape reveals in `tool`, a one-line `summary`, and the
 | `text` | a string (a refusal, an error) | `text` (at most 4 KB); summary its first line |
 | `other` | anything else | `keys` (the result's top-level keys, sorted); summary the keys |
 
+The result of another agent's call has the same fields. For Codex:
+
+- The enricher takes every line that holds a tool's result, also one with
+  the call on it, and an update that holds only an exit code (`tool`
+  `bash`, summary `exit 0`; the output is on another line of the same
+  `tool_use_id`). Any other update has no detail.
+- `status` is `running` when a command or script had not ended when the
+  result was written; the summary of a command then ends in `[running]`.
+  Such a result is no outcome: an `exit_code` on another line of the same
+  `tool_use_id` overrules it.
+- The summary of a command that was refused, and so never ran, is
+  `[declined]`. A newline at the end of an output counts as no further line.
+- A change of several files gives the first file as `file_path`, the diffs
+  one after the other in `diff` and the sums of the line counts, without
+  `hunks` and `span`; summary `a.go and 2 more +5 -1`. The lines of a
+  deleted file are not counted (`old.go +0 -0`).
+
 A text the caps cut ends in `[truncated]`. The `edit-diff-stats-v2`
 enrichment of the `PostToolUse` hook event carries the same `file_path` and
 `span` from the hook's `tool_response.structuredPatch`, which is what
@@ -1825,15 +1865,16 @@ enrichment of the `PostToolUse` hook event carries the same `file_path` and
 A transcript line of type `system` is a record Claude Code writes between
 the messages. The `system-record` enricher stores its `subtype`, its
 `content` as `text` (300 characters) and the payload of the subtypes it
-knows, under `enrichments.system-record`:
+knows, under `enrichments.system-record`. A Codex line about the same gets
+the same `subtype`:
 
-| `subtype` | Fields |
-|---|---|
-| `turn_duration` | `duration_ms` (from `durationMs`) |
-| `api_error` | `status`, `message`, `retry` (from `status`/`error.status`, `message`/`error.message`, `retryAttempt`); the `error-flag` enrichment marks the line `api_error` |
-| `compact_boundary` | `trigger`, `pre_tokens`, `post_tokens` (from `compactMetadata`) |
-| `stop_hook_summary` | `hook_count`, `hook_error` (any entry in `hookErrors`) |
-| `away_summary` and others | `text` only |
+| `subtype` | Fields | Codex line |
+|---|---|---|
+| `turn_duration` | `duration_ms` (from `durationMs`) | the end of a turn that says how long it took (`duration_ms`) |
+| `api_error` | `status`, `message`, `retry` (from `status`/`error.status`, `message`/`error.message`, `retryAttempt`); the `error-flag` enrichment marks the line `api_error` | the end of a turn an error ended: `message`, `status` when Codex names an HTTP status, and `duration_ms` when the line has it; no `retry` |
+| `compact_boundary` | `trigger`, `pre_tokens`, `post_tokens` (from `compactMetadata`) | `compacted`: only the summary, if it has one, as `text` |
+| `stop_hook_summary` | `hook_count`, `hook_error` (any entry in `hookErrors`) | none |
+| `away_summary` and others | `text` only | none |
 
 `get_session_context` sums the `turn_duration` records into `turns`, and
 the activity timeline shows compactions, API errors and turns (section
@@ -1841,12 +1882,12 @@ the activity timeline shows compactions, API errors and turns (section
 
 #### 6.1.5 Rejected tool calls
 
-A tool call Claude Code refused (a denied permission, a hook that blocked
+A tool call the agent refused (a denied permission, a hook that blocked
 it, invalid input) still has a `tool_use` and a `tool_result`, but the
 result's text is the harness's refusal and the call never ran. The
 `error-flag` enricher marks such a result line `tool_failure` with
-`rejected: true`, `rejection` and the `tool_use_id` of the call, by the
-text of the result:
+`rejected: true`, `rejection` and the `tool_use_id` of the call, for Claude
+Code by the text of the result:
 
 | Text | `rejection` |
 |---|---|
@@ -1857,11 +1898,21 @@ text of the result:
 | `This operation was blocked by a hook` | `blocked_by_hook` |
 | `Blocked:` (at the start of the text only) | `other` |
 
-The markers live in `session/enrichers/rejections.go`. The hook events of
-the call (written before the refusal) are not marked; `search_commands`,
-`file_history` and `get_activities` look the rejected `tool_use_id`s of
-their scope up (`POST /rejected-tool-uses`, the newest 500) and leave those
-calls, and their results, out unless `include_rejected` is true.
+These texts live in `session/agents/claudecode/refusals.go`. Codex does not
+say who refused a call, so the `rejection` of one is always `other`; it is
+known by the status `declined` of its item or by the texts in
+`session/agents/codex/refusals.go`.
+
+A call that ran and failed is a `tool_failure` without `rejected`. Codex can
+tell of one failure on several lines, so each such line has the
+`tool_use_id` too, by which a failure can be counted once; a Claude Code line has the
+id only when the call was refused.
+
+The hook events of a refused call (written before the refusal) are not
+marked; `search_commands`, `file_history` and `get_activities` look the
+rejected `tool_use_id`s of their scope up (`POST /rejected-tool-uses`, the
+newest 500) and leave those calls, and their results, out unless
+`include_rejected` is true.
 
 #### 6.1.6 The `embedding` enrichment
 
@@ -1871,11 +1922,12 @@ with `v` the vector quantised to int8 (each component `v[i] * scale`;
 MongoDB keeps `v` as a BSON binary vector of subtype 9, int8). It is not
 registered and is off by default: a server that holds an embedder adds it
 to its enrichers and switches it on per account (it sends the text to the
-embedder's provider). It applies to `user` and `assistant` lines that are
-not `isMeta`, embedding their string content or their `text` blocks
-(tool calls, tool results and thinking are left out) when that is at
-least 24 characters long; the credential patterns of `search-text` are
-masked first and the text is cut to 8 KB. It embeds up to 64 lines per
+embedder's provider). It applies to Claude Code's `user` and `assistant`
+lines that are not `isMeta`, embedding their string content or their
+`text` blocks, and to Codex's messages of the user and the agent, without
+the parts Codex added (tool calls, tool results and thinking are left
+out), when that is at least 24 characters long; the credential patterns of
+`search-text` are masked first and the text is cut to 8 KB. It embeds up to 64 lines per
 pass in one call (`EnrichBatch`), with input type `document`. The meter,
 when given, is called once per account of the batch before anything is
 sent, with that account's number of lines; an error marks those lines
@@ -2360,11 +2412,11 @@ caller's own account events, so it needs no permission.
 | `GET /sessions/{id}/full` | | the session joined with the lines, blobs and events the token's account stored for it; what another account stored under the same session id is left out |
 | `POST /hook-events` | an array of events, each with `session_id`; a string `created_at` is parsed as RFC 3339, and an `_id` is dropped: the store names the event | `{"inserted": n}` (a partial failure is 502 naming how many went in) |
 | `POST /hook-events/by-tool-use` | `{"session_id", "tool_use_ids": […]}` (an empty session id matches every session of the account) | ids of the token's account's events whose `agent_event.tool.call_id` is one of `tool_use_ids`; another account's events are never matched, and an account named in the body is ignored |
-| `POST /transcript-lines/last-model` | `{"session_id", "seq" (omitted or negative for any), "at" (omitted for any time)}` | the model of the newest of the token's account's assistant lines of the session below `seq` and not after `at`, as a string (`""` when none, also for another account's session); an account named in the body is ignored |
-| `PUT /transcript-lines` | up to 500 `TranscriptLine`s (`session_id`, `seq`, `line`) | `{"upserted": n}` |
+| `POST /transcript-lines/last-model` | `{"session_id", "seq" (omitted or negative for any), "at" (omitted for any time)}` | the model of the newest of the token's account's lines of the session that names one (a line of another thread aside) below `seq` and not after `at`, as a string (`""` when none, also for another account's session); an account named in the body is ignored |
+| `PUT /transcript-lines` | up to 500 `TranscriptLine`s (`session_id`, `seq`, `line`, and for another agent than Claude Code `agent` and `cwd`; section 11.1, "Line documents"). A line that names another agent and has no `cwd` is 400 `invalid`, and nothing of the batch is stored | `{"upserted": n}` |
 | `GET /transcript-lines/count?session=` | | an integer |
 | `POST /transcript-lines/query` | `{"sessionId", "offset", "limit", "descending"}` | lines |
-| `PUT /subagent-lines` | an array of up to 500 `SubagentLine`s (`session_id`, `subagent_id`, `seq`, `line`): the server's `MaxLines`, as for `PUT /transcript-lines`, and a longer array is 400 `invalid` as there; or, from older clients, one `SubagentLine` object. Upserted on (`session_id`, `subagent_id`, `seq`), so a batch sent again adds nothing. The array is one unordered store write, so a 502 `store` may leave an unknown number of its lines stored | `{"upserted": n}` |
+| `PUT /subagent-lines` | an array of up to 500 `SubagentLine`s (`session_id`, `subagent_id`, `seq`, `line`, and `agent` and `cwd` as in `PUT /transcript-lines`, with its 400): the server's `MaxLines`, as for `PUT /transcript-lines`, and a longer array is 400 `invalid` as there; or, from older clients, one `SubagentLine` object. Upserted on (`session_id`, `subagent_id`, `seq`), so a batch sent again adds nothing. The array is one unordered store write, so a 502 `store` may leave an unknown number of its lines stored | `{"upserted": n}` |
 | `GET /subagents?session=` | | subagent ids |
 | `POST /subagent-lines/query` | `{"session_id", "subagent_id"}` | lines |
 | `PUT /blobs` | a `Blob` (`session_id`, `blob_type`, `name`, `content`, `encoding`) | `{"upserted": 1}` |
@@ -2373,11 +2425,11 @@ caller's own account events, so it needs no permission.
 | `POST /memory-events` | `{"patternRe", "kinds", "sessionIds", "projects", "since", "until", "ids", "includePrivate", "limit"}` (`since` inclusive and `until` exclusive over `created_at`; zero times are omitted) | `MemorySaved` events, newest first; `private` ones only with `includePrivate` |
 | `POST /memory-delete` | `{"ids", "hashes"}` | `{"deleted": n}`: the token's account's `MemorySaved` events whose `memory.id` or `memory.hash` is listed; the account is the caller's, never the body's |
 | `POST /file-events` | `{"pathRe", "sessionIds", "limit"}` | `[]FileRow` (`session.FileRow`: one row per file touched, a `tool.pre` read or list or a `tool.post` write, edit, delete or move, with the neutral `op`, `lines_added`, `lines_removed` and `span` from the path's entry in `enrichments.edit-diff-stats-v2`; a change is listed whether or not it was measured, and its lines are 0 and its `span` absent until `edit-diff-stats-v2` has measured the event, for instance never for a Codex `apply_patch` stored metadata-only; `span` is Claude Code's only today, from its `structuredPatch`, since a Codex patch's hunks carry no line numbers), newest first |
-| `POST /error-lines` | `{"types", "sessionIds", "limit"}` | transcript lines with `enrichments.error-flag.is_error` |
+| `POST /error-lines` | `{"types", "sessionIds", "limit"}` | transcript lines with `enrichments.error-flag.is_error`, newest first, projected to `session_id`, `seq`, `line`, `agent` (when the line has one), `enrichments.error-flag` and `created_at` |
 | `POST /sessions/delete` | `{"sessionIds", "projectPathRe", "before"}` (at least one, else 400), optional `"limit"` and `"orphans"` | `{"sessions", "documents", "more"}`: the token's account's sessions forgotten (see `forget_session`). `limit` (above 0, with `projectPathRe` or `before`) deletes at most that many sessions, oldest `last_seen` first, and sets `more` when others match. `orphans: true` with `before` and without `projectPathRe` also deletes the account's captures whose session record is gone (of `sessionIds` when given): hook events, transcript and subagent lines and blobs created, and OpenTelemetry events timestamped, before `before`; a document without a session id (a daily digest, an account-level memory) is never one; `limit` bounds the orphaned ids each collection adds and sets `more` too. `orphans` alone is no criterion. Older clients send neither key and get the unbounded delete |
 | `POST /usage-totals` | `{"groupBy", "sessionIds", "since", "until", "longPromptTokens"}` | `[{"key", "model", "messages", "input_tokens", "cache_creation_input_tokens", "cache_creation_1h_tokens", "cache_read_input_tokens", "output_tokens", "peak_context_tokens", "long_prompt"}]`, one per group and model (and, when `longPromptTokens` is positive, per whether a message's context tokens are over it), sorted by key, model and `long_prompt`; a `groupBy` other than `session`, `model`, `day` or empty is 400 |
 | `POST /limit-samples` | `{"sessionIds", "since" (RFC 3339, zero for none), "limit"}` | `LimitsSampled` events, newest first, projected to `session_id`, `cwd`, `model`, `version`, `context_window`, `rate_limits`, `cost`, `live_state`, `sampled_at`, `created_at` |
-| `POST /activities` | `{"sessionIds", "kinds", "since" (RFC 3339, zero for none), "limit"}` | transcript lines with an `enrichments.activity-kind`, of those kinds, newest first (`created_at`, then `seq`), projected to `session_id`, `seq`, `line.timestamp`, `line.cwd` (when the line has one), `enrichments.activity-kind`, `enrichments.tool-result-detail` and `enrichments.system-record` (when present), `created_at` |
+| `POST /activities` | `{"sessionIds", "kinds", "since" (RFC 3339, zero for none), "limit"}` | transcript lines with an `enrichments.activity-kind`, of those kinds, newest first (`created_at`, then `seq`), projected to `session_id`, `seq`, `line.timestamp`, `line.cwd` (when the line has one), `agent` and `agent_line.cwd` (the folder the line's record names, when it names one; both only on a line of another agent than Claude Code), `enrichments.activity-kind`, `enrichments.tool-result-detail` and `enrichments.system-record` (when present), `created_at` |
 | `POST /state-changes` | `{"sessionIds", "since" (RFC 3339, zero for none), "limit"}` (`kinds` is ignored) | `SessionStateChanged` events (section 4.6), newest first, projected to `session_id`, `from`, `to`, `reason`, `at`, `created_at` |
 | `POST /rejected-tool-uses` | `{"sessionIds", "since" (RFC 3339, zero for none), "limit"}` (`kinds` is ignored) | transcript lines with `enrichments.error-flag.rejected` (section 6.1.5), newest first, projected to `session_id`, `seq`, `enrichments.error-flag`, `created_at` |
 | `POST /transcript-search` | `{"query", "sessionIds", "limit"}` | transcript lines whose `enrichments.search-text` matches, best first, with `score`; only `session_id`, `seq`, `score`, `created_at` and `enrichments.search-text` are returned |
@@ -2481,7 +2533,7 @@ first compares its file with that record:
 |---|---|
 | Same hash | Nothing to do |
 | Other hash, same `updated` as the record | A hand edit: it is pushed as `update` would (the file's body on the server's front matter, so a field changed in the file by hand never reaches the server and the fan-out rewrites it; a new `updated`, the session, the schema and `/progress` checks; operation `update`), with `If-Match` on the recorded `updated`, then fanned out, and the operation goes on |
-| No record, or another `updated` | Compared with the server's copy: same `updated` and same rendering is recorded as clean; same `updated` and another rendering is a hand edit (pushed as above, `If-Match` on the server's `updated`); another `updated` is another version (a git checkout), replaced by the next write as before |
+| No record, or another `updated` | Compared with the server's copy: same `updated` and same rendering is recorded as clean; same `updated` and another rendering is a hand edit (pushed as above, `If-Match` on the server's `updated`), and the server's copy is recorded, so it stays a hand edit when another member writes the document before the push; another `updated` is another version (a git checkout), replaced by the next write as before |
 
 A push answered 412 (another member wrote the document since) fails the
 operation with `Conflict` and writes nothing, unless the server's content
@@ -4008,7 +4060,8 @@ a JSONL transcript (the session id from the file name or the lines'
 `sessionId`, the project from their `cwd`, `started_at` and `last_seen`
 from their earliest and latest `timestamp`) or such a zip into the store
 through the capture wrapper (so `redactAtCapture` and `excludePaths`
-apply); lines and blobs are upserted, hook events are inserted only for a
+apply); lines and blobs are upserted, a line that names its `agent` with it
+and with the session's `cwd`, hook events are inserted only for a
 session the store did not hold, and it prints `{"sessions", "lines",
 "subagent_lines", "blobs", "hook_events"}`. A session the store does not
 take, because it is excluded or, on a server, stored under another account
@@ -4296,9 +4349,12 @@ Windows checkout), and with LF otherwise.
   patched.
 - `sessions`: the ids of the Claude Code sessions that wrote the document
   (each `^[A-Za-z0-9-]{8,64}$`, unique), in the order they first wrote it;
-  omitted when empty. Every write by the CLI or the `mind-palace` MCP server
+  omitted when empty. A write by the CLI or the `mind-palace` MCP server
   appends the id in `CLAUDE_CODE_SESSION_ID` once (an id of another shape
-  is not stamped); reads never stamp. `create` ignores the field in its
+  is not stamped) when the repository's `sessionIds` allows it (section
+  11.2); a read stamps only when it sends a hand edit of a shared project's
+  file to the server, and an id already in the list stays whatever
+  `sessionIds` says. `create` ignores the field in its
   input, `patchFrontMatter` rejects it (`ImmutableField`) and `update` keeps
   the stored list. The HTTP and WebSocket server, the clued server's store
   API and the GitHub sync stamp nothing.
@@ -4372,7 +4428,7 @@ the environment:
 | `peerGuard` | `CLUED_PEER_GUARD` | `true` | the `peer-guard` listener of `hook run` warns before an edit to a file another live agent edited (section 2.6); the variable takes a boolean or `on`, `off`, `yes`, `no`, and an unreadable value leaves the file's |
 | `redactAtCapture` | `CLUED_REDACT_AT_CAPTURE` | off (absent); `/clued-setup` writes `true` | Mask secrets before anything captured is written (the local store, or the request to the server): the rules `private-key` (PEM private keys), `api-key` (`sk-…`), `aws-key` (`AKIA…`), `jwt`, `github-token` (`ghp_…`, `github_pat_…`), `slack-token` (`xox?-…`), each match replaced by `[REDACTED:<rule>]`, and `<private>…</private>` spans (an unclosed one to the end of its line) by `[PRIVATE]`. Every string of a hook event, transcript and subagent line and text blob is masked; a masked document records the rules that fired under `redacted`. Code sync masks each file's content the same way before hashing and uploading it. `server run` applies its own config's setting to what clients send |
 | `redactPatterns` | | `[]` | Extra regular expressions masked with `redactAtCapture` (`[REDACTED:pattern-<n>]`); one that does not compile is logged and skipped |
-| `excludePaths` | | `[]` | Globs (`filepath.Match`, `~` for the home directory) over a session's cwd and project path; a session in a matching directory, or below one, is never stored: its session record, hook events, lines and blobs are dropped. A server applies it per account: a session excluded for one account is not excluded for another. Code sync also matches it against each file's absolute path, and skips a worktree whose root matches |
+| `excludePaths` | | `[]` | Globs (`filepath.Match`, `~` for the home directory) over a session's cwd and project path; a session in a matching directory, or below one, is never stored: its session record, hook events, lines and blobs are dropped. A server applies it per account: a session excluded for one account is not excluded for another. A transcript or subagent line counts by the folder it names itself (its record's `cwd`, its own `cwd`, its `payload.cwd` and `payload.item.cwd`, and a command's folder written as an address) and by the `cwd` sent with it, which a Codex line always has (section 11.1): an absolute path, since a relative one matches no absolute glob, or a `file:` address, which is matched as the path it stands for, with `/` between the folders of a Windows path. That includes the address Codex gives a path that has none (`file:///%00/bad/path/<base64>`). An address that cannot be decoded counts as a matching directory, because its folder may be one; without `excludePaths` it changes nothing. So a server applies its own globs to a Codex line without a hook event of its session. One line in a matching directory drops its session's whole batch and, in that process, all that follows of the session from the same account (of one person's store, from any). Code sync also matches it against each file's absolute path, and skips a worktree whose root matches |
 | `captureContent` | `CLUED_CAPTURE_CONTENT` | `true` (absent) | `false` makes capture metadata-only: transcript and subagent lines and artifact files are not written or sent, hook events lose their content (`session.WithoutContent`: `prompt`, `tool_response`, `message`, `last_assistant_message`, `custom_instructions`, `tool_input` except `file_path`, a `MemorySaved` record's `memory.text`, the `privacy-redact-memory` enrichment) and a session's `title` and `title_kind` are not set; sessions, event and tool names, ids, file paths, timestamps, models, OpenTelemetry events and limit samples are still captured. In remote mode it is the server's hint, written by `session config-pull` from `GET /api/v1/me/config` and removed when the server sends no boolean; the server enforces its own policy whatever the client sends. `server run` applies its own config's setting to what clients send and serves it to them |
 | `codeSync` | `CLUED_CODE_SYNC` | off (absent) | `true` turns on code sync (section 4.4.1): in remote mode, `hook run --background` uploads the source of every git repository Claude Code works in (tracked and untracked-but-not-ignored files, after the deny list, `excludePaths`, `codeSyncExclude` and the capture redaction) to the server's code store. It needs remote mode, and `captureContent: false` turns it off; a repository opts out with `codeSync: false` in its `mind-palace.config.yaml` (section 11.2). The variable takes a boolean (`1`, `true`, `0`, `false`); `session config-pull` writes the server's `codeSync`, `codeSyncMaxFileBytes` and `codeSyncExclude` when it sends them |
 | `codeSyncMaxFileBytes` | `CLUED_CODE_SYNC_MAX_FILE_BYTES` | `1048576` | The content cap per file; a larger file is sent as path and size only. The server's `capabilities` limit wins when it is lower. Must be a positive whole number |
@@ -4400,6 +4456,22 @@ created_at}`, `{account_id, agent_event.tool.files.path}` and `{account_id,
 agent_event.tool.kind, created_at desc, _id}` (the `_id` key lets the index
 serve `BashEvents`' sort, newest first, ties by `_id`).
 
+**Line documents.** A document of `transcript_lines` or `subagent_lines`
+holds the line as the agent wrote it (`line`), its keys, `account_id`,
+`host`, `redacted`, `created_at`, `enrichments` and:
+
+| Field | Written by | Read by |
+|---|---|---|
+| `agent` | the client that sends the line: the agent whose format `line` has (`"codex"`). Absent for Claude Code, whose documents are unchanged: a line sent with `"claude-code"` is stored without it | every read of whole lines and `POST /error-lines`, on a line that has it |
+| `agent_line` | the process that stores the line, never a client (it is not in the JSON of a line, and a server computes its own): the short form of the line's neutral record (`session/agentline/record`), its facts without the text `line` holds. `linestore` makes it from the masked line. A line it cannot fully read is stored all the same, with what could be read; its agent and type, each cut at 64 characters, never its content, are logged once per process, for at most 100 types: the lines of all others are counted together. The daemon logs the counts when it stops. A record above 1 MiB of JSON is stored without its `events` and counted the same way | no read of whole lines: `POST /transcript-lines/query`, `POST /subagent-lines/query`, `POST /error-lines`, `GET /sessions/{id}/full` and the `session_full` view leave it out |
+| `cwd` | the client, on a line of another agent than Claude Code: the folder the session was in at that line | the session API, which refuses a line of another agent without it (400, section 7.3), and the `excludePaths` check (above); it is not stored, so no read returns it |
+
+`line`, `agent` and `agent_line` are one unit: every write of a line sets
+those it has and removes those it has not; `created_at` and `enrichments`
+stay. A write that is left out because the line or its session is another
+account's (section 7.3) does neither: the line keeps its `agent` and
+`agent_line`.
+
 Code sync keeps its state in `<config dir>/codesync/` (section 4.4.1); the
 server's code collections are listed in section 7.12.
 
@@ -4416,8 +4488,58 @@ storage:                     # every store writes fan out to; the first is the p
 server:   {addr: 127.0.0.1:8087}                 # the default of `mind-palace serve`
 remote:   {project: github.com__owner__repo}   # overrides the project slug derived from the git origin
 codeSync: false                                # keeps this repository out of code sync (section 4.4.1), whatever config.json says
+sessionIds: auto                               # auto, always or never: when a write adds the session's id to `sessions` (below)
 github:   {branches: active, activeDays: 14, maxBranches: 200}   # the GitHub App's branch policy (below)
 ```
+
+`sessionIds` (case and surrounding space ignored; another value is an
+error) decides whether a write adds its session's id to the document's
+`sessions` (section 10). It never removes an id:
+
+| Value | The id is written |
+|---|---|
+| `auto` (default) | When the files are in no git repository, in one without a remote, or in one whose every remote is known to be private. A remote that is public, internal to an enterprise, or of unknown visibility leaves it out |
+| `always` | Always; no remote is asked about |
+| `never` | Never |
+
+A clued from before this key, client or server, refuses a config file that
+has it as it refuses every unknown key; on a server that is a
+`plan_sync_problem`, and the GitHub App syncs none of the repository's plans
+and stories until the server is updated.
+
+Under `auto` the client (`repovis.Checker`) reads the fetch and push URLs
+of `git remote -v` in the folder the file store keeps the kind's documents
+in, not in the working directory, and the URLs in `branch.*.remote`,
+`branch.*.pushRemote` and `remote.pushDefault` (`git push -u <url>` names no
+remote). That folder decides also when `GIT_DIR`, `GIT_WORK_TREE`,
+`GIT_COMMON_DIR`, `GIT_INDEX_FILE` or `GIT_CONFIG` in the environment (a git
+hook's) names another repository; only a folder in no repository is unknown
+while `GIT_DIR` is set. A github.com remote is asked about with
+`gh repo view github.com/<owner>/<name> --json visibility`, all of them at
+once and at most 2 s for the whole question. Any other host (GitHub
+Enterprise Server and ssh host aliases included), no `gh`, no login, no
+access, no answer in time or a git failure is unknown. Every write by a
+session asks, before it reads the document or allocates a number, so that it
+does not overwrite what is written while it waits. On a shared project it
+first compares the files of the document and of the plans it links with their
+records (section 7.4), so a hand edit is found before the wait and sent after
+it, or refused with `Conflict` when another member wrote the document
+meanwhile. A read asks only when it is the one that sends a hand edit of a
+shared project's file to the server, which is a write. No failure reaches
+the write or a log, but an operation cancelled while it asks ends with a
+`StorageError` of the cancellation and reads and writes nothing more.
+
+The answer is kept in `<config dir>/repo-visibility/<hash>.json`
+(`{"visibility": "private" | "public" | "unknown", "checkedAt": "<RFC
+3339>"}`, 0600, folder 0700; `<hash>` is the first 32 hex digits of the
+SHA-256 of `github.com/<owner>/<name>` in lower case, so neither a
+credential in the URL nor the repository's name is in it) and used for 24
+hours when private, 7 days when public and 15 minutes when unknown.
+
+Every store of the repository gets the same document, so `sessionIds`
+decides for the copy on a clued server too, also when the server is the
+primary store: the client always keeps files next to it, and copies that
+differed would read as edits.
 
 `github:` is read only by the GitHub App sync (`ghsync.ParseRepoConfig`,
 from the file on the repository's default branch); the client validates it

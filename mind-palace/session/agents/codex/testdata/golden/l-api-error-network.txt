@@ -1,0 +1,24 @@
+l-api-error-network:0
+    {"v":1,"agent":"codex","native":"session_meta","cwd":"/tmp/scratch/l-api-refused","timestamp":"2026-12-23T14:21:45.563Z","session_id":"01a2a347-8eae-7e31-8b05-1fe1351e5808","thread_id":"01a2a347-8eae-7e31-8b05-1fe1351e5808","agent_version":"0.179.0","entrypoint":"exec","events":[{"trajectory":{"agent":{"version":"0.179.0"},"environments":[{"name":"main","cwd":"/tmp/scratch/l-api-refused","vcs":{"system":"git","branch":"main","commit":"639e678c9982eaf8ee99bae03a3d566fa48bdac3"}}]}}]}
+l-api-error-network:1
+    {"v":1,"agent":"codex","native":"event_msg:task_started","timestamp":"2026-12-23T14:21:45.564Z"}
+l-api-error-network:2
+    {"v":1,"agent":"codex","native":"response_item:additional_tools","timestamp":"2026-12-23T14:21:45.799Z"}
+l-api-error-network:3
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:21:45.799Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"You are a coding agent in a small scratch project. Do exactly what the user asks, with as few tool calls as possible, and answer in one short sentence."}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"developer","kinds":["model.base_instructions"]}}}}}]}
+l-api-error-network:4
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:21:45.799Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<permissions instructions>\nFilesystem sandboxing defines which files can be read or written. `sandbox_mode` is `read-only`: The sandbox only permits reading files. Network access is restricted.\nApproval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.\n</permissions instructions>"},{"type":"text","text":"<tools>\nDeferred tool namespaces:\n- message_user: Ask the user questions.\n</tools>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"developer","kinds":["permissions.instructions","tools.deferred_namespaces"]}}}}}]}
+l-api-error-network:5
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:21:45.799Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<environment_context>\n  <cwd>/tmp/scratch/l-api-refused</cwd>\n  <shell>bash</shell>\n  <current_date>2026-12-23</current_date>\n  <timezone>Etc/UTC</timezone>\n  <filesystem><workspace_roots><root>/tmp/scratch/l-api-refused</root></workspace_roots><permission_profile type=\"managed\"><file_system type=\"restricted\"><entry access=\"read\"><special>:root</special></entry></file_system></permission_profile></filesystem>\n</environment_context>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user","kinds":["environments.environment_context"]}}}}}]}
+l-api-error-network:6
+    {"v":1,"agent":"codex","native":"world_state","timestamp":"2026-12-23T14:21:45.801Z"}
+l-api-error-network:7
+    {"v":1,"agent":"codex","native":"turn_context","model":"gpt-6-luna","cwd":"/tmp/scratch/l-api-refused","timestamp":"2026-12-23T14:21:45.802Z","events":[{"trajectory":{"agent":{"model":{"name":"gpt-6-luna","reasoning_effort":"low"}},"environments":[{"name":"main","cwd":"/tmp/scratch/l-api-refused","sandbox":{"type":"read-only","approval_mode":"never"}}]}}]}
+l-api-error-network:8
+    {"v":1,"agent":"codex","native":"event_msg:thread_settings_applied","timestamp":"2026-12-23T14:21:45.802Z"}
+l-api-error-network:9
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:21:45.807Z","events":[{"step":{"source":"user","content":[{"type":"text","text":"Say pong."}]}}]}
+l-api-error-network:10
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:UserMessage","timestamp":"2026-12-23T14:21:45.808Z"}
+l-api-error-network:11
+    {"v":1,"agent":"codex","native":"event_msg:task_complete","timestamp":"2026-12-23T14:21:45.837Z","events":[{"step":{"source":"system","error":{"code":"http_connection_failed","message":"Connection failed: error sending request"}}},{"step":{"source":"agent","stop_reason":"errored"}},{"extension":{"turn_duration_ms":274}}]}

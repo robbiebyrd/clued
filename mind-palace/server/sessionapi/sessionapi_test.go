@@ -16,6 +16,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessionevents"
 )
@@ -464,6 +465,74 @@ func TestSubagentLines(t *testing.T) {
 	mustFail(t, h, accountA, "PUT", "/subagent-lines", session.SubagentLine{SessionID: "s1", SubagentID: "../a"}, http.StatusBadRequest, KindInvalid)
 	mustFail(t, h, accountA, "PUT", "/subagent-lines", `[{"session_id": "s1", "subagent_id": "a", "seq": "x"}]`, http.StatusBadRequest, KindInvalid)
 	mustFail(t, h, accountA, "PUT", "/subagent-lines", `42`, http.StatusBadRequest, KindInvalid)
+}
+
+// A line of another agent does not always name the folder it was written
+// in, and an excluded folder can be honoured only when it is known.
+func TestCodexLineNeedsItsFolder(t *testing.T) {
+	h, st := newHandler(t, Options{})
+	stored := func(collection string) int {
+		t.Helper()
+		found, err := st.Unenriched(context.Background(), collection, "none", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(found)
+	}
+	for _, c := range []struct {
+		path, collection string
+		body             func(agent, cwd string) any
+	}{
+		{"/transcript-lines", "transcript_lines", func(agent, cwd string) any {
+			l := line("s1", 1)
+			l.Agent, l.Cwd = agent, cwd
+			return []session.TranscriptLine{line("s1", 0), l}
+		}},
+		{"/subagent-lines", "subagent_lines", func(agent, cwd string) any {
+			lines := subBatch(2)
+			lines[1].Agent, lines[1].Cwd = agent, cwd
+			return lines
+		}},
+	} {
+		for _, none := range []string{"", " "} {
+			status, env := call(t, h, accountA, "PUT", c.path, c.body("codex", none))
+			if status != http.StatusBadRequest || env.Error == nil || env.Error.Kind != KindInvalid ||
+				!strings.Contains(env.Error.Message, "line 1") || !strings.Contains(env.Error.Message, "cwd") {
+				t.Errorf("PUT %s with cwd %q = %d %+v, want 400 invalid naming the line and cwd", c.path, none, status, env.Error)
+			}
+			if n := stored(c.collection); n != 0 {
+				t.Errorf("PUT %s with cwd %q stored %d lines", c.path, none, n)
+			}
+		}
+		for _, agent := range []string{"", "claude-code"} {
+			mustOK(t, h, accountA, "PUT", c.path, c.body(agent, ""), nil)
+		}
+		var ack struct{ Upserted int }
+		mustOK(t, h, accountA, "PUT", c.path, c.body("codex", "/work/shop"), &ack)
+		if n := stored(c.collection); n != 2 || ack.Upserted != 2 {
+			t.Errorf("PUT %s with cwd: %d stored, %d acknowledged; want 2", c.path, n, ack.Upserted)
+		}
+	}
+	mustFail(t, h, accountA, "PUT", "/subagent-lines", session.SubagentLine{SessionID: "s1", SubagentID: "b", Agent: "codex"}, http.StatusBadRequest, KindInvalid)
+}
+
+// A client may name Claude Code; its documents never do, whoever sent them.
+func TestAClaudeCodeLineIsStoredWithoutItsName(t *testing.T) {
+	st := memsession.New()
+	h := Handler(linestore.Wrap(st), Options{Account: headerAccount})
+	l, subs := line("s1", 0), subBatch(1)
+	l.Agent, subs[0].Agent = "claude-code", "claude-code"
+	mustOK(t, h, accountA, "PUT", "/transcript-lines", []session.TranscriptLine{l}, nil)
+	mustOK(t, h, accountA, "PUT", "/subagent-lines", subs, nil)
+	for _, collection := range []string{"transcript_lines", "subagent_lines"} {
+		found, err := st.Unenriched(context.Background(), collection, "none", 0)
+		if err != nil || len(found) != 1 {
+			t.Fatalf("%s: %d stored, %v; want 1", collection, len(found), err)
+		}
+		if agent, has := found[0]["agent"]; has {
+			t.Errorf("%s: stored with agent %v", collection, agent)
+		}
+	}
 }
 
 // subagentCalls counts the store calls behind PUT /subagent-lines and can

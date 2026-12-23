@@ -217,7 +217,7 @@ func (s *Service) Claim(ctx context.Context, identifier, assignee string, force 
 	if a == "" {
 		return nil, newErr(KindBadRequest, "claim needs an assignee (provider:handle, e.g. github:octocat)")
 	}
-	first, err := s.Resolve(ctx, identifier)
+	ctx, first, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}

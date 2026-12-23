@@ -9,14 +9,15 @@ import (
 	"testing"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessiontest"
 )
 
-// ownRoutes serves st with the redacting store over it, as a server does.
+// ownRoutes serves st with the redacting store and the line records over it, as a server does.
 func ownRoutes(t *testing.T, st session.Store) http.Handler {
 	t.Helper()
-	wrapped, err := redact.FromConfig(st, session.Config{ExcludePaths: []string{"/excluded"}})
+	wrapped, err := redact.FromConfig(linestore.Wrap(st), session.Config{ExcludePaths: []string{"/excluded"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,15 +39,20 @@ func TestWritesNeverChangeAnotherAccountsDocuments(t *testing.T) {
 		blob := func(sid, by string) session.Blob {
 			return session.Blob{SessionID: sid, BlobType: "tool-result", Name: "n", Content: by, Encoding: "utf8"}
 		}
+		codex := map[string]any{"type": "turn_context", "payload": map[string]any{"cwd": "/a", "model": "gpt-a"}}
 		putSession(t, h, accountA, session.Session{SessionID: "s1", Cwd: "/a", GitOrigin: "git@github.com:a/a.git", LastSeen: t0})
 		mustOK(t, h, accountA, "POST", "/sessions/s1/meta", map[string]any{"fields": map[string]any{"title": "a title"}}, nil)
-		mustOK(t, h, accountA, "PUT", "/transcript-lines", []session.TranscriptLine{line("s1", 0, "a")}, nil)
-		mustOK(t, h, accountA, "PUT", "/subagent-lines", []session.SubagentLine{sub("s1", 0, "a")}, nil)
+		mustOK(t, h, accountA, "PUT", "/transcript-lines", []session.TranscriptLine{line("s1", 0, "a"),
+			{SessionID: "s1", Seq: 1, Line: codex, Agent: session.AgentCodex, Cwd: "/a"}}, nil)
+		mustOK(t, h, accountA, "PUT", "/subagent-lines", []session.SubagentLine{sub("s1", 0, "a"),
+			{SessionID: "s1", SubagentID: "ag", Seq: 1, Line: codex, Agent: session.AgentCodex, Cwd: "/a"}}, nil)
 		mustOK(t, h, accountA, "PUT", "/blobs", blob("s1", "a"), nil)
 		snapshot := func() string {
 			_, env := call(t, h, accountA, "GET", "/sessions/s1/full", nil)
 			_, blobs := call(t, h, accountA, "POST", "/blobs/query", map[string]any{"session_id": "s1"})
-			return string(env.Result) + string(blobs.Result)
+			// The model is in the line's record, which no route returns.
+			_, model := call(t, h, accountA, "POST", "/transcript-lines/last-model", map[string]any{"session_id": "s1"})
+			return string(env.Result) + string(blobs.Result) + string(model.Result)
 		}
 		before := snapshot()
 
@@ -59,6 +65,12 @@ func TestWritesNeverChangeAnotherAccountsDocuments(t *testing.T) {
 			{"PUT", "/transcript-lines", []session.TranscriptLine{line("s2", 0, "b"), line("s1", 0, "b"), line("s2", 1, "b")}, `{"upserted":3}`},
 			{"PUT", "/subagent-lines", []session.SubagentLine{sub("s2", 0, "b"), sub("s1", 0, "b"), sub("s2", 1, "b")}, `{"upserted":3}`},
 			{"PUT", "/subagent-lines", sub("s1", 0, "b"), `{"upserted":1}`},
+			// Over a line of the other agent, each way.
+			{"PUT", "/transcript-lines", []session.TranscriptLine{line("s1", 1, "b"), {SessionID: "s1", Seq: 0, Line: codex, Agent: session.AgentCodex, Cwd: "/b"}}, `{"upserted":2}`},
+			{"PUT", "/subagent-lines", []session.SubagentLine{sub("s1", 1, "b"), {SessionID: "s1", SubagentID: "ag", Seq: 0, Line: codex, Agent: session.AgentCodex, Cwd: "/b"}}, `{"upserted":2}`},
+			{"POST", "/transcript-lines/last-model", map[string]any{"session_id": "s1"}, `""`},
+			// A folder that is excluded marks the session for the sender alone.
+			{"PUT", "/transcript-lines", []session.TranscriptLine{{SessionID: "s1", Seq: 9, Line: codex, Agent: session.AgentCodex, Cwd: "/excluded"}}, `{"upserted":1}`},
 			{"PUT", "/blobs", blob("s1", "b"), `{"upserted":1}`},
 			{"POST", "/sessions/s1/touch", map[string]any{"at": t0}, `{"session_id":"s1"}`},
 			{"POST", "/sessions/s1/git", map[string]any{"origin": "git@github.com:b/b.git", "branch": "b"}, `{"session_id":"s1"}`},
@@ -83,6 +95,10 @@ func TestWritesNeverChangeAnotherAccountsDocuments(t *testing.T) {
 		}
 		if got := docsOf(t, h, accountB, "POST", "/transcript-lines/query", map[string]any{"sessionId": "s2"}); len(got) != 2 {
 			t.Errorf("the batch's other lines: %d stored, want 2", len(got))
+		}
+		mustOK(t, h, accountA, "PUT", "/transcript-lines", []session.TranscriptLine{line("s1", 9, "a")}, nil)
+		if got := docsOf(t, h, accountA, "POST", "/transcript-lines/query", map[string]any{"sessionId": "s1"}); len(got) != 3 {
+			t.Errorf("the owner has %d lines after another account's excluded one, want 3", len(got))
 		}
 	})
 }

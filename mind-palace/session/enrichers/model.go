@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline"
 )
 
 // The sources of a stored model: the line named it itself, it was carried
@@ -27,16 +28,17 @@ type ModelResult struct {
 	Source string `json:"source" bson:"source"`
 }
 
-// Model records the model in use on every transcript line: an assistant
-// line's own message.model, else the model of the nearest preceding
-// assistant line of the session.
+// Model records the model in use on every transcript line: the one the line
+// itself names (an assistant line of Claude Code, a turn_context or a usage
+// record of Codex), else that of the account's nearest preceding line of the
+// session that names one.
 var Model = session.Enricher{
 	Name:       "model",
 	Collection: "transcript_lines",
 	Enabled:    true,
 	Matches:    func(session.Doc) bool { return true },
 	Enrich: func(ctx context.Context, doc session.Doc, lookup session.Lookup) (any, error) {
-		if model := session.LineModel(doc); model != "" {
+		if model := agentline.OfDoc(doc).Model; model != "" {
 			return ModelResult{Model: model, Source: ModelSourceLine}, nil
 		}
 		sessionID, _ := doc.String("session_id")
@@ -59,9 +61,9 @@ var Model = session.Enricher{
 }
 
 // HookModel records the model in use when a hook event happened: the model
-// the event names itself (a LimitsSampled sample), else that of the latest
-// assistant line of the session stored by then, else the session's latest
-// assistant line at all.
+// the event names itself (a LimitsSampled sample), else that of the account's
+// latest line of the session that names one, stored by then, else the latest
+// such line at all.
 var HookModel = session.Enricher{
 	Name:       "hook-model",
 	Collection: "hook_events",

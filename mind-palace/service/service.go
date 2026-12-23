@@ -13,8 +13,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -44,27 +42,14 @@ type Palace struct {
 	// claimMu serialises claims within the process (see Service.Claim).
 	claimMu  sync.Mutex
 	services map[string]*Service
-	// session is the Claude Code session every write is credited to ("" for none).
-	session string
+	// session is the Claude Code session writes are credited to ("" for
+	// none) and visibility what decides it under sessionIds auto (sessionids.go).
+	session    string
+	visibility func(ctx context.Context, kind string) Visibility
 }
 
 // PalaceOption tunes NewPalace.
 type PalaceOption func(*Palace)
-
-// sessionIDRe is the shape of a session id the schemas accept.
-var sessionIDRe = regexp.MustCompile(`^[A-Za-z0-9-]{8,64}$`)
-
-// WithSession credits every write of the palace to the Claude Code session
-// id: save appends it to the document's `sessions` once. An id that does
-// not look like one (empty, spaces, too short) is ignored, so writes go on
-// uncredited rather than failing.
-func WithSession(id string) PalaceOption {
-	return func(p *Palace) {
-		if sessionIDRe.MatchString(id) {
-			p.session = id
-		}
-	}
-}
 
 // NewPalace builds a service for every registered kind. bus may be nil.
 func NewPalace(cfg *config.Config, st store.Store, bus *events.Bus, opts ...PalaceOption) (*Palace, error) {
@@ -128,9 +113,6 @@ func (p *Palace) Services() []*Service {
 
 // Config returns the effective configuration.
 func (p *Palace) Config() *config.Config { return p.cfg }
-
-// Session returns the session id writes are credited to ("" for none).
-func (p *Palace) Session() string { return p.session }
 
 // Bus returns the event bus.
 func (p *Palace) Bus() *events.Bus { return p.bus }
@@ -252,21 +234,45 @@ func (s *Service) Resolve(ctx context.Context, identifier string) (*model.Docume
 	return s.resolve(ctx, identifier, true)
 }
 
-// resolve is Resolve; push false skips pushLocalEdit, for a caller that
-// replaces the content anyway (Update) or reads only another document's
-// front matter (a dependency's status).
-func (s *Service) resolve(ctx context.Context, identifier string, push bool) (*model.Document, error) {
+// resolveToWrite is Resolve for an operation that saves what it reads: it
+// runs startWrite first and returns its context for the rest of the operation.
+// plans are the plan links the operation checks.
+func (s *Service) resolveToWrite(ctx context.Context, identifier string, plans ...model.Link) (context.Context, *model.Document, error) {
+	id, err := s.documentID(identifier)
+	if err != nil {
+		return ctx, nil, err
+	}
+	if ctx, err = s.startWrite(ctx, id, plans...); err != nil {
+		return ctx, nil, err
+	}
+	d, err := s.Resolve(ctx, id)
+	return ctx, d, err
+}
+
+// documentID is the id that identifier, an id or a file path, names.
+func (s *Service) documentID(identifier string) (string, error) {
 	id := strings.TrimSpace(identifier)
 	if id == "" {
-		return nil, newErr(KindBadRequest, "a %s identifier (id or path) is required", s.kind.Name)
+		return "", newErr(KindBadRequest, "a %s identifier (id or path) is required", s.kind.Name)
 	}
 	id = model.NormalizeID(id)
 	if !model.IDRe.MatchString(id) {
 		fid, _, _, ok := model.ParseFileName(id)
 		if !ok {
-			return nil, newErr(KindNotFound, "%q is neither a %s id nor a %s file name", identifier, s.kind.Name, s.kind.Name)
+			return "", newErr(KindNotFound, "%q is neither a %s id nor a %s file name", identifier, s.kind.Name, s.kind.Name)
 		}
 		id = fid
+	}
+	return id, nil
+}
+
+// resolve is Resolve; push false skips pushLocalEdit, for a caller that
+// replaces the content anyway (Update) or reads only another document's
+// front matter (a dependency's status).
+func (s *Service) resolve(ctx context.Context, identifier string, push bool) (*model.Document, error) {
+	id, err := s.documentID(identifier)
+	if err != nil {
+		return nil, err
 	}
 	if push {
 		if err := s.pushLocalEdit(ctx, id); err != nil {
@@ -379,13 +385,12 @@ func (s *Service) sameKindLinks(fm *model.FrontMatter) []model.Link {
 	return fm.PlanLinks()
 }
 
-// save stamps `updated` and the palace's session, validates and writes the
-// document, then publishes.
+// save stamps `updated` and credits the session, validates and writes the
+// document, then publishes. Nothing in it may wait: the document was read
+// before, and Put replaces whatever was written since.
 func (s *Service) save(ctx context.Context, d *model.Document, op string, action string) (*model.Document, error) {
 	d.Kind = s.kind.Name
-	if id := s.palace.session; id != "" && !slices.Contains(d.FrontMatter.Sessions, id) {
-		d.FrontMatter.Sessions = append(d.FrontMatter.Sessions, id)
-	}
+	s.creditSession(ctx, d)
 	if action == events.ActionCreated {
 		d.FrontMatter.Updated = d.FrontMatter.Created
 	} else {

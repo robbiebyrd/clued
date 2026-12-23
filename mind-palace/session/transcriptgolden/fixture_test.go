@@ -16,6 +16,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/adapters"
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/backfill"
 	"github.com/robbiebyrd/clued/mind-palace/session/enrich"
 	"github.com/robbiebyrd/clued/mind-palace/session/enrichers"
@@ -123,7 +124,7 @@ func seed(t *testing.T, inner session.Store) *seeded {
 			t.Fatal(err)
 		}
 	}
-	st := agentstore.Wrap(&fixedStore{Store: inner}, adapters.Default())
+	st := agentstore.Wrap(linestore.Wrap(&fixedStore{Store: inner}), adapters.Default())
 
 	projects := t.TempDir()
 	folder := filepath.Join(projects, projectDir)
@@ -140,6 +141,20 @@ func seed(t *testing.T, inner session.Store) *seeded {
 	}
 	_, _, err = tail.MirrorArtifacts(ctx, st, accountID, sessionID, fixturePath(), "", host, nil)
 	must(err)
+	// Every line has its neutral record, so a golden that stays the same
+	// shows that no reader returns it.
+	for _, collection := range []string{"transcript_lines", "subagent_lines"} {
+		docs, err := inner.Unenriched(ctx, collection, "none", 0)
+		must(err)
+		if len(docs) == 0 {
+			t.Fatalf("no document in %s", collection)
+		}
+		for _, d := range docs {
+			if d.Map("agent_line")["agent"] != session.AgentClaudeCode {
+				t.Fatalf("%s: line %v has no agent_line", collection, d["seq"])
+			}
+		}
+	}
 
 	// Backfill recorded the temporary path of the copy, and knows neither
 	// the folder nor the host.

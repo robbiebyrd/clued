@@ -91,6 +91,49 @@ func TestLinesRecordsEachChangeOnce(t *testing.T) {
 	}
 }
 
+func codex(seq int, typ, ts string, payload map[string]any) session.TranscriptLine {
+	return session.TranscriptLine{SessionID: "s1", Seq: seq, AccountID: "acc", Agent: session.AgentCodex, Cwd: "/work/shop",
+		Line: map[string]any{"type": typ, "timestamp": ts, "payload": payload}}
+}
+
+func TestModelOfCodexLines(t *testing.T) {
+	ctx := context.Background()
+	st := memsession.New()
+	if err := st.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "acc", Agent: session.AgentCodex, LastSeen: t0}); err != nil {
+		t.Fatal(err)
+	}
+	turn := func(seq int, model, ts string) session.TranscriptLine {
+		return codex(seq, "turn_context", ts, map[string]any{"cwd": "/work/shop", "model": model})
+	}
+	last, err := Lines(ctx, st, "acc", []session.TranscriptLine{
+		codex(0, "session_meta", "2026-10-14T10:00:00Z", map[string]any{"id": "s1", "session_id": "s1", "cwd": "/work/shop"}),
+		turn(1, "gpt-a", "2026-10-14T10:00:01Z"),
+		codex(2, "token_usage_record", "2026-10-14T10:00:02Z", map[string]any{"model": "gpt-a", "thread_id": "s1", "usage": map[string]any{"input_tokens": 1.0}}),
+		turn(3, "gpt-a", "2026-10-14T10:00:03Z"),
+		// A fork made by copying holds its parent's usage records.
+		codex(4, "token_usage_record", "2026-10-14T10:00:03Z", map[string]any{"model": "gpt-parent", "thread_id": "s0", "usage": map[string]any{"input_tokens": 1.0}}),
+		codex(5, "token_usage_record", "2026-10-14T10:00:04Z", map[string]any{"model": "gpt-b", "thread_id": "s1", "usage": map[string]any{"input_tokens": 1.0}}),
+		turn(6, "gpt-b", "2026-10-14T10:00:05Z"),
+		codex(7, "token_usage_record", "2026-10-14T10:00:06Z", map[string]any{"model": "gpt-parent", "thread_id": "s0", "usage": map[string]any{"input_tokens": 1.0}}),
+	}, "")
+	if err != nil || last != "gpt-b" {
+		t.Fatalf("last = %q, err %v; want gpt-b", last, err)
+	}
+	if doc, _ := st.GetSession(ctx, "acc", "s1"); doc["model"] != "gpt-b" {
+		t.Errorf("session model = %v, want gpt-b", doc["model"])
+	}
+	got := changes(t, st, "s1")
+	if len(got) != 2 {
+		t.Fatalf("changes = %v, want 2", got)
+	}
+	if got[0]["to"] != "gpt-a" || got[0]["seq"] != 1 || !got[0]["at"].(time.Time).Equal(t0.Add(time.Second)) {
+		t.Errorf("first change = %v", got[0])
+	}
+	if got[1]["from"] != "gpt-a" || got[1]["to"] != "gpt-b" || got[1]["seq"] != 5 {
+		t.Errorf("second change = %v", got[1])
+	}
+}
+
 func TestLinesWaitsForTheSession(t *testing.T) {
 	ctx := context.Background()
 	st := memsession.New()

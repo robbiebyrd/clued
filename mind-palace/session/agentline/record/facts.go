@@ -41,6 +41,9 @@ type StepFacts struct {
 	// is the task_name in the output of the call that spawned the agent:
 	// nothing else joins what a subagent returned to that call.
 	Author string `json:"author,omitempty" bson:"author,omitempty"`
+	// MediaNotes are the places in Content, in their order, of the texts the
+	// harness put where a picture or sound of the user could not be used.
+	MediaNotes []int `json:"media_notes,omitempty" bson:"media_notes,omitempty"`
 }
 
 // Injected marks what the harness wrote into the conversation: the role it
@@ -49,6 +52,11 @@ type Injected struct {
 	Role  string   `json:"role,omitempty" bson:"role,omitempty"`
 	Kinds []string `json:"kinds,omitempty" bson:"kinds,omitempty"`
 }
+
+// InjectedAgentMessage is the kind of a message between agents, such as what
+// a subagent answered. The user did not write it, but neither did the
+// harness.
+const InjectedAgentMessage = "agent_message"
 
 // MetricsFacts are the facts of Metrics.
 type MetricsFacts struct {

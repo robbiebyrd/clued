@@ -86,6 +86,9 @@ func TestEveryPartOfALineAlone(t *testing.T) {
 				item("CommandExecution", map[string]any{"command": v, "cwd": v, "aggregated_output": v}),
 				item("FileChange", map[string]any{"changes": v}),
 				item("McpToolCall", map[string]any{"server": "s", "tool": "t", "arguments": v, "result": v, "error": v}),
+				item("ImageView", map[string]any{"path": v}),
+				item("Extension", map[string]any{"kind": "web.search", "action": v, "results": v}),
+				item("Extension", map[string]any{"kind": "web.search", "results": []any{v, map[string]any{"title": v, "url": v, "snippet": v}}}),
 			} {
 				checkRecord(t, 0, broken)
 			}

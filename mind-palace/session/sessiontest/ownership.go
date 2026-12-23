@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 )
 
@@ -18,6 +19,7 @@ import (
 var OwnershipCases = []string{
 	caseSessionOwner, caseLineOwner, caseSubagentOwner, caseBlobOwner, caseUnwrittenKeys,
 	caseGitInfo, caseUnownedDocs, caseFirstWriteRace, caseSameAccountRace, caseExclusionOwner,
+	caseRecordOwner, caseModelOwner, caseActionOwner,
 }
 
 const (
@@ -31,6 +33,9 @@ const (
 	caseFirstWriteRace  = "of two accounts writing one session at once a single one owns each document"
 	caseSameAccountRace = "one account's concurrent upserts of the same documents all succeed"
 	caseExclusionOwner  = "one account's excluded session does not exclude another account's"
+	caseRecordOwner     = "a write of another account neither sets, changes nor removes the agent and record of a line"
+	caseModelOwner      = "the model of a line's record is the account's own"
+	caseActionOwner     = "the lines of one action are counted for each account by its own lines"
 )
 
 // lineFrom is a transcript line whose content says who wrote it.
@@ -333,6 +338,20 @@ func exclusionOwner(t *testing.T, s session.Store) {
 	must(t, st.InsertHookEvent(ctx, session.Doc{"session_id": "s1", "account_id": "other", "hook_event_name": "Stop", "cwd": "/excluded/x", "created_at": t0}))
 	must(t, st.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", AccountID: "other", Line: map[string]any{"cwd": "/excluded"}}}))
 	must(t, st.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: "s1", SubagentID: "ag", AccountID: "other", Line: map[string]any{"cwd": "/excluded"}}))
+	// A line of another agent is excluded by the folder sent with it, and by
+	// an address nobody can decode.
+	for i, cwd := range []string{"/excluded", "file:///%00/bad/path/!"} {
+		for _, w := range lineWrites(st) {
+			sid := fmt.Sprintf("codex-%d-%s", i, w.name)
+			must(t, s.UpsertSession(ctx, session.Session{SessionID: sid, AccountID: "acc", LastSeen: t0}))
+			line := codexLine(sid, 0)
+			line.AccountID, line.Cwd = "other", cwd
+			must(t, w.write(line))
+			line.AccountID, line.Cwd = "acc", "/a"
+			must(t, w.write(line))
+			eq(t, w.name+": who has the line after an excluded one in "+cwd, rawLine(t, s, w.collection, sid)["account_id"], "acc")
+		}
+	}
 
 	later := t0.Add(time.Hour)
 	must(t, st.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "acc", TranscriptPath: "/a.jsonl", LastSeen: t0}))
@@ -361,4 +380,82 @@ func exclusionOwner(t *testing.T, s session.Store) {
 	must(t, st.UpsertBlob(ctx, blobFrom("s1", "m", "other", "b")))
 	eq(t, "the excluded account's lines", ok(s.CountTranscriptLines(ctx, "other", "s1")), 0)
 	eq(t, "the excluded account's blobs", len(ok(s.Blobs(ctx, "other", "s1"))), 0)
+}
+
+// recordOwner: a write sets the line, its agent and its record as one unit
+// and removes those it does not have; on another account's line it does
+// neither, whether the session has a record or only the line does.
+func recordOwner(t *testing.T, s session.Store) {
+	for _, recorded := range []bool{false, true} {
+		for _, w := range lineWrites(s) {
+			for _, c := range []struct {
+				name          string
+				theirs, other func(sid string) session.TranscriptLine
+			}{
+				{"a Claude Code line over a Codex one",
+					func(sid string) session.TranscriptLine { return codexLine(sid, 0) },
+					func(sid string) session.TranscriptLine { return lineFrom(sid, 0, "other", "b") }},
+				{"a Codex line over a Claude Code one",
+					func(sid string) session.TranscriptLine { return lineFrom(sid, 0, "acc", "a") },
+					func(sid string) session.TranscriptLine {
+						l := codexLine(sid, 0)
+						l.AccountID = "other"
+						return l
+					}},
+			} {
+				what := fmt.Sprintf("%s: %s, session recorded: %v", w.name, c.name, recorded)
+				if recorded {
+					must(t, s.UpsertSession(ctx, session.Session{SessionID: what, AccountID: "acc", LastSeen: t0}))
+				}
+				must(t, w.write(c.theirs(what)))
+				before := rawLine(t, s, w.collection, what)
+				must(t, w.write(c.other(what)))
+				eq(t, what, rawLine(t, s, w.collection, what), before)
+			}
+		}
+	}
+}
+
+// modelOwner has two accounts' lines in one session, as an id both wrote
+// before either had a record of it.
+func modelOwner(t *testing.T, s session.Store) {
+	if _, remote := s.(recordsStayBehind); remote {
+		return // no record reaches the store, and only a record has a Codex model
+	}
+	recording := linestore.Wrap(s)
+	turn := func(acc string, seq int, model string) {
+		t.Helper()
+		must(t, recording.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", Seq: seq, AccountID: acc, Agent: session.AgentCodex, Cwd: "/a",
+			Line: map[string]any{"type": "turn_context", "payload": map[string]any{"cwd": "/a", "model": model}}}}))
+	}
+	turn("acc", 0, "gpt-acc")
+	turn("", 1, "gpt-none")
+	turn("other", 2, "gpt-other")
+	for _, c := range []struct {
+		account string
+		seq     int
+		want    string
+	}{
+		{"acc", -1, "gpt-acc"}, {"other", -1, "gpt-other"}, {"other", 2, ""}, {"third", -1, ""}, {"", -1, "gpt-none"},
+	} {
+		what := fmt.Sprintf("model for %q below %d", c.account, c.seq)
+		eq(t, what, ok(s.LastModelBefore(ctx, c.account, "s1", c.seq, time.Time{})), c.want)
+		eq(t, what+", with a time", ok(s.LastModelBefore(ctx, c.account, "s1", c.seq, time.Now().Add(time.Minute))), c.want)
+	}
+}
+
+// actionOwner: two accounts' lines name the same action of the same session.
+// Neither hides the other's, nor moves it to another hour.
+func actionOwner(t *testing.T, s session.Store) {
+	for seq, l := range []struct {
+		acc string
+		at  time.Time
+	}{{"other", hour0}, {"acc", hour0.Add(time.Hour)}, {"acc", hour0.Add(2 * time.Hour)}} {
+		must(t, s.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", Seq: seq, AccountID: l.acc, Agent: session.AgentCodex, Cwd: "/a",
+			Line: map[string]any{"type": "response_item", "timestamp": l.at.Format(time.RFC3339Nano)}}}))
+		enrichLine(t, s, "s1", seq, "error-flag", session.Doc{"is_error": true, "error_type": "tool_failure", "tool_use_id": "c1"})
+	}
+	for acc, want := range map[string][]string{"acc": {"11:00/tool_failure=1"}, "other": {"10:00/tool_failure=1"}, "third": {}} {
+		eq(t, "errors of "+acc, hourCountKeys(ok(s.ErrorCounts(ctx, session.CountQuery{AccountID: acc}))), want)
+	}
 }

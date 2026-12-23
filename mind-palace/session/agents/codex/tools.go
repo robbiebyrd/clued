@@ -1,16 +1,12 @@
 package codex
 
 import (
-	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
-	"net/url"
 	"path"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf16"
 
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	hook "github.com/robbiebyrd/clued/mind-palace/agenthook/codex"
@@ -26,6 +22,7 @@ const (
 	toolSpawn   = "spawn_agent"
 	toolWait    = "wait_agent"
 	toolClose   = "close_agent"
+	toolView    = "view_image"
 )
 
 // call reads a call of the model's. Its result is on a later line.
@@ -137,6 +134,11 @@ func (d *decoder) canonicalCall(tool string, args session.Doc) *record.Canonical
 	case toolPatch:
 		ops, _ := hook.ParsePatch(value.Str(args, "input")) // what parsed is kept
 		return several(patched(ops))
+	case toolView:
+		// As the model wrote it, often relative; the item has the full path.
+		if file := d.folder(value.Str(args, "path")); file != "" {
+			return readFile(file)
+		}
 	case toolSpawn:
 		return &record.Canonical{Type: record.KindSubagent, Reason: value.Str(args, "task_name"), Subagent: &record.Subagent{}}
 	case toolWait:
@@ -187,9 +189,10 @@ func elicitation(questions []any) *record.Elicitation {
 
 // webAction is what a web search did: WebSearchAction of
 // protocol/src/models.rs or, for a script's, of ext/items/src/web_search.rs,
-// which writes the types in another case. A page that is known only as a
-// result of an earlier search has no address. Of any other action, nil,
-// Codex does not say what it was.
+// which writes the types in another case. The action has no address for a
+// page that is known only as a result of an earlier search; extension takes
+// it from the item's result. Of any other action, nil, Codex does not say
+// what it was.
 func webAction(do session.Doc) *record.Canonical {
 	switch value.Str(do, "type") {
 	case "search":
@@ -277,56 +280,14 @@ func commandText(argv []string) string {
 // powershellSwitches change nothing about the script and take no value.
 var powershellSwitches = []string{"-noprofile", "-nologo", "-noninteractive"}
 
-// folder is a folder as a plain path, "" when it cannot be read.
+// folder is a folder or a file as a plain path, "" when it cannot be read.
 func (d *decoder) folder(address string) string {
-	p, ok := plainPath(address)
-	if !ok || strings.ContainsRune(p, 0) {
+	p, ok := value.Path(address)
+	if !ok && p == "" || strings.ContainsRune(p, 0) {
 		d.note("a folder cannot be read")
 		return ""
 	}
 	return p
-}
-
-// opaquePath begins the address of a path that has none of its own.
-const opaquePath = "file:///%00/bad/path/"
-
-// plainPath reads a path that Codex may write as a file: address
-// (utils/path-uri), where a Windows drive has a slash before it.
-func plainPath(address string) (string, bool) {
-	if text, ok := strings.CutPrefix(address, opaquePath); ok {
-		return decodedPath(text)
-	}
-	if !strings.HasPrefix(address, "file://") {
-		return address, true
-	}
-	u, err := url.Parse(address)
-	if err != nil {
-		return strings.TrimPrefix(address, "file://"), true
-	}
-	if len(u.Path) > 2 && u.Path[0] == '/' && u.Path[2] == ':' {
-		return u.Path[1:], true
-	}
-	if u.Host != "" && u.Host != "localhost" {
-		return "//" + u.Host + u.Path, true
-	}
-	return u.Path, true
-}
-
-// decodedPath is the path in an opaque address: the bytes of a Unix path, or
-// the UTF-16 of a Windows one, whose second byte is 0.
-func decodedPath(text string) (string, bool) {
-	raw, err := base64.RawURLEncoding.DecodeString(text)
-	if err != nil {
-		return "", false
-	}
-	if len(raw) < 2 || raw[0] == '/' || raw[1] != 0 {
-		return strings.ToValidUTF8(string(raw), "\uFFFD"), true
-	}
-	units := make([]uint16, len(raw)/2)
-	for i := range units {
-		units[i] = binary.LittleEndian.Uint16(raw[2*i:])
-	}
-	return string(utf16.Decode(units)), true
 }
 
 // patched is what each operation of a patch does. The patch has no line
@@ -356,6 +317,10 @@ func patched(ops []agenthook.FileOp) []record.Canonical {
 
 func writeFile(w record.FileWrite) record.Canonical {
 	return record.Canonical{Type: record.KindFileWrite, FileWrite: &w}
+}
+
+func readFile(path string) *record.Canonical {
+	return &record.Canonical{Type: record.KindFileRead, FileRead: &record.FileRead{Path: path}}
 }
 
 func deleteFile(path string) record.Canonical {

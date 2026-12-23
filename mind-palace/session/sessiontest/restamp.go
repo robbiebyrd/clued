@@ -27,7 +27,29 @@ func RunRestamp(t *testing.T, open func(*testing.T) session.Store) {
 	} {
 		t.Run(c.name, func(t *testing.T) { restamped(t, open(t), c.from, c.to) })
 	}
+	t.Run("a line's agent and record follow the writer", func(t *testing.T) { restampedRecord(t, open(t)) })
 	t.Run("git info is written whatever account the session is stored under", func(t *testing.T) { restampedGitInfo(t, open(t)) })
+}
+
+// restampedRecord: in one person's store the later login's write replaces the
+// line, its agent and its record together.
+func restampedRecord(t *testing.T, s session.Store) {
+	for _, w := range lineWrites(s) {
+		sid := "s-" + w.name
+		must(t, w.write(codexLine(sid, 0)))
+		must(t, w.write(lineFrom(sid, 0, "other", "b")))
+		got := rawLine(t, s, w.collection, sid)
+		eq(t, w.name+": account", got["account_id"], "other")
+		if hasKey(got, "agent") || hasKey(got, "agent_line") {
+			t.Errorf("%s: the line keeps the agent %v or record %v of what it was", w.name, got["agent"], got["agent_line"])
+		}
+		again := codexLine(sid, 0)
+		must(t, w.write(again))
+		got = rawLine(t, s, w.collection, sid)
+		eq(t, w.name+": account written again", got["account_id"], "acc")
+		eq(t, w.name+": agent written again", got["agent"], session.AgentCodex)
+		eqRecord(t, s, got)
+	}
 }
 
 // restampedGitInfo is a daemon started before the login: its late git lookup

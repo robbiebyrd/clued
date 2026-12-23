@@ -152,7 +152,7 @@ func readMessage(r *record.Record, seq int, typ string, line, msg session.Doc) (
 	open := func() *record.Step {
 		if step == nil {
 			step = &record.Step{Source: source}
-			if facts != (record.StepFacts{}) {
+			if facts.Injected != nil || facts.StringContent {
 				step.Extensions = record.Extend(facts)
 			}
 			if summary {

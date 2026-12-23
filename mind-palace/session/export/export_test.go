@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/export"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessiontest"
@@ -198,6 +200,73 @@ func TestImportLeavesOutASessionTheStoreHoldsForAnotherAccount(t *testing.T) {
 		must(t, err)
 		if theirs["cwd"] != "/theirs" {
 			t.Errorf("the other account's session changed: %v", theirs)
+		}
+	})
+}
+
+// sentLines keeps the lines a store is given.
+type sentLines struct {
+	session.Store
+	lines    []session.TranscriptLine
+	subagent []session.SubagentLine
+}
+
+func (s *sentLines) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
+	s.lines = append(s.lines, lines...)
+	return s.Store.UpsertTranscriptLines(ctx, lines)
+}
+
+func (s *sentLines) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) error {
+	s.subagent = append(s.subagent, l)
+	return s.Store.UpsertSubagentLine(ctx, l)
+}
+
+// A write of a line removes the agent it does not name, so an import must
+// name it: without it a Codex line becomes one of Claude Code. The folder
+// goes with it, because a server refuses such a line without one.
+func TestImportKeepsTheAgentOfALine(t *testing.T) {
+	sessiontest.EachStore(t, func(t *testing.T, inner session.Store) {
+		st := linestore.Wrap(inner)
+		seed(t, st, "s1", "/work/shop")
+		codex := map[string]any{"type": "response_item", "payload": map[string]any{"type": "message", "role": "assistant",
+			"content": []any{map[string]any{"type": "output_text", "text": "done"}}}}
+		must(t, st.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", Seq: 2, AccountID: account, Line: codex, Agent: session.AgentCodex, Cwd: "/work/shop"}}))
+		must(t, st.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: "s1", SubagentID: "agent-a", Seq: 1, AccountID: account, Line: codex, Agent: session.AgentCodex, Cwd: "/work/shop"}))
+		out := filepath.Join(t.TempDir(), "s1.zip")
+		_, err := export.Run(ctx, st, account, export.Options{SessionIDs: []string{"s1"}, Format: export.Zip, Out: out})
+		must(t, err)
+
+		sent := &sentLines{Store: st}
+		_, err = export.Import(ctx, sent, account, out)
+		must(t, err)
+		if len(sent.lines) != 3 || len(sent.subagent) != 2 {
+			t.Fatalf("the import wrote %d and %d lines, want 3 and 2", len(sent.lines), len(sent.subagent))
+		}
+		check := func(seq int, agent, cwd string, codex bool) {
+			t.Helper()
+			want := [2]string{}
+			if codex {
+				want = [2]string{session.AgentCodex, "/work/shop"}
+			}
+			if got := [2]string{agent, cwd}; got != want {
+				t.Errorf("line %d is sent with agent and cwd %q, want %q", seq, got, want)
+			}
+		}
+		for _, l := range sent.lines {
+			check(l.Seq, l.Agent, l.Cwd, l.Seq == 2)
+		}
+		for _, l := range sent.subagent {
+			check(l.Seq, l.Agent, l.Cwd, l.Seq == 1)
+		}
+		for collection, seq := range map[string]string{"transcript_lines": "2", "subagent_lines": "1"} {
+			docs, err := inner.Unenriched(ctx, collection, "none", 0)
+			must(t, err)
+			for _, d := range docs {
+				isCodex := fmt.Sprint(d["seq"]) == seq
+				if native := d.Map("agent_line")["native"]; (d["agent"] == session.AgentCodex) != isCodex || (native == "response_item:message") != isCodex {
+					t.Errorf("%s %v after the import: agent %v, native type %v", collection, d["seq"], d["agent"], native)
+				}
+			}
 		}
 	})
 }

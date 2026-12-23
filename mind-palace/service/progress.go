@@ -50,7 +50,7 @@ func (s *Service) requireSection(d *model.Document, section string) (string, err
 // completing the last remaining heading while the document is in_progress
 // with every acceptance criterion checked moves it to complete.
 func (s *Service) SetProgress(ctx context.Context, identifier, section, status string) (*model.Document, error) {
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +103,7 @@ func (s *Service) AddProgressStory(ctx context.Context, identifier, section, sto
 	if !s.kind.ProgressStories {
 		return nil, newErr(KindBadRequest, "%s progress entries do not list stories", s.kind.Name)
 	}
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +135,7 @@ func (s *Service) RemoveProgressStory(ctx context.Context, identifier, section, 
 	if !s.kind.ProgressStories {
 		return nil, newErr(KindBadRequest, "%s progress entries do not list stories", s.kind.Name)
 	}
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +160,7 @@ func (s *Service) RemoveProgressStory(ctx context.Context, identifier, section, 
 
 // RemoveProgress deletes a numbered heading's progress entry.
 func (s *Service) RemoveProgress(ctx context.Context, identifier, section string) (*model.Document, error) {
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}

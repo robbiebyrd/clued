@@ -5,6 +5,7 @@ package daemon
 import (
 	"context"
 	"net/http"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -57,8 +58,11 @@ func TestDaemonServesWhileFillerRuns(t *testing.T) {
 	}
 	close(store.release)
 	eventually(t, "the live event gets its projection once released", func() bool {
+		// Only the posted event: its state change is an event of its own,
+		// stored in the background, perhaps after the pass (in production
+		// agentstore.Wrap projects it on insert).
 		left, _ := store.Store.HookEventsWithout(context.Background(), "agent_event", nil, 10)
-		return len(left) == 0
+		return !slices.ContainsFunc(left, func(d session.Doc) bool { return d["hook_event_name"] == "Stop" })
 	})
 }
 

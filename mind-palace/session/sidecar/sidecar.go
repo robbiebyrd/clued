@@ -12,6 +12,7 @@ import (
 	"errors"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline"
 )
 
 // The session fields the records set.
@@ -31,54 +32,39 @@ var Fields = []string{FieldTitle, FieldTitleKind, FieldSlug, FieldPermissionMode
 
 // Meta is what one transcript line says about its session: the fields it
 // sets, none for a line that is not a sidecar record and carries no
-// entrypoint or version. The line is the stored line ({"line": …}) or the
-// line itself.
+// entrypoint or version, and none for a line of another agent than Claude
+// Code, whose fields these are. The line is the stored line ({"line": …},
+// with its agent) or the line itself.
 func Meta(d session.Doc) session.Doc {
 	line := d.Line()
 	if line == nil {
 		line = d
+	} else if agent, _ := d.String("agent"); agent != "" && agent != session.AgentClaudeCode {
+		return nil
 	}
+	r := agentline.Decode(session.AgentClaudeCode, 0, line)
 	out := session.Doc{}
-	set := func(field string, keys ...string) {
-		for _, k := range keys {
-			if v, ok := line.String(k); ok && v != "" {
-				out[field] = v
-				return
-			}
+	set := func(field, value string) {
+		if value != "" {
+			out[field] = value
 		}
 	}
-	switch t, _ := line.String("type"); t {
-	case "custom-title":
-		set(FieldTitle, "title", "customTitle")
-		if out[FieldTitle] != nil {
-			out[FieldTitleKind] = "custom"
+	for _, e := range r.Events {
+		if e.Session == nil {
+			continue
 		}
-	case "ai-title":
-		set(FieldTitle, "title", "aiTitle")
-		if out[FieldTitle] != nil {
-			out[FieldTitleKind] = "ai"
-		}
-	case "slug":
-		set(FieldSlug, "slug")
-	case "permission-mode", "mode":
-		set(FieldPermissionMode, "permissionMode", "permission_mode", "mode")
-	case "pr-link":
-		set(FieldPRLink, "prUrl", "url", "link", "prLink", "pr_link", "href")
-	case "worktree-state":
-		state := session.Doc{}
-		for k, v := range line {
-			switch k {
-			case "type", "sessionId", "uuid", "timestamp":
-				continue
-			}
-			state[k] = v
-		}
-		if len(state) > 0 {
-			out[FieldWorktree] = state
+		facts := e.Session.Extensions.Facts()
+		set(FieldTitle, e.Session.Title)
+		set(FieldTitleKind, facts.TitleKind)
+		set(FieldSlug, facts.Slug)
+		set(FieldPermissionMode, facts.PermissionMode)
+		set(FieldPRLink, facts.PRLink)
+		if len(facts.Worktree) > 0 {
+			out[FieldWorktree] = session.Doc(facts.Worktree)
 		}
 	}
-	set(FieldEntrypoint, "entrypoint")
-	set(FieldClaudeVersion, "version")
+	set(FieldEntrypoint, r.Entrypoint)
+	set(FieldClaudeVersion, r.AgentVersion)
 	if len(out) == 0 {
 		return nil
 	}
@@ -103,7 +89,7 @@ func (t *Tracker) Lines(ctx context.Context, store session.Store, accountID, ses
 	pending := session.Doc{}
 	custom := t.Known[FieldTitleKind] == "custom" || pending[FieldTitleKind] == "custom"
 	for _, l := range lines {
-		meta := Meta(session.Doc{"line": l.Line})
+		meta := Meta(session.Doc{"agent": l.Agent, "line": l.Line})
 		for k, v := range meta {
 			if k == FieldTitle && meta[FieldTitleKind] == "ai" && custom {
 				continue
