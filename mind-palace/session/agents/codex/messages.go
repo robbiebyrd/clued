@@ -113,7 +113,7 @@ func (d *decoder) input(role string, p session.Doc) {
 			continue
 		}
 		person := role == "user" && isPersons(kinds[i], part)
-		if person && isMediaLabel(content, i) {
+		if person && isMediaLabel(content, kinds, i) {
 			continue
 		}
 		if step == nil || person != (step.Source == record.SourceUser) {
@@ -124,6 +124,12 @@ func (d *decoder) input(role string, p session.Doc) {
 				step.Source, step.Extensions = record.SourceSystem, record.Extend(record.StepFacts{Injected: injected})
 			}
 			d.Events = append(d.Events, record.Event{Step: step})
+		}
+		if person && mediaNotes[kinds[i]] != "" {
+			if step.Extensions == nil {
+				step.Extensions = record.Extend(record.StepFacts{})
+			}
+			step.Extensions.Clued.MediaNotes = append(step.Extensions.Clued.MediaNotes, len(step.Content))
 		}
 		step.Content = append(step.Content, part)
 		if person {
@@ -149,9 +155,13 @@ func kindsOf(p session.Doc, n int) []string {
 	return out
 }
 
-// personsMedia are the kinds of the notes Codex puts in the place of a
-// person's picture or sound (core/src/context/contextual_user_message.rs).
-var personsMedia = []string{"images.preparation_error", "images.unsupported", "images.unavailable", "audio.unsupported"}
+// mediaNotes are the kinds of the notes Codex puts in the place of a person's
+// picture or sound (core/src/context/contextual_user_message.rs), each with
+// what the note stands for.
+var mediaNotes = map[string]string{
+	"images.preparation_error": record.PartImage, "images.unsupported": record.PartImage, "images.unavailable": record.PartImage,
+	"audio.unsupported": record.PartAudio,
+}
 
 func unlabelled(kind string) bool { return kind == "" || kind == "unknown" }
 
@@ -165,7 +175,7 @@ func isPersons(kind string, part record.Part) bool {
 	if kind == "user.goal" || strings.HasPrefix(kind, "user.goal.") {
 		return false
 	}
-	return strings.HasPrefix(kind, "user.") || slices.Contains(personsMedia, kind)
+	return strings.HasPrefix(kind, "user.") || mediaNotes[kind] != ""
 }
 
 // injectedKind is the kind of a part Codex added. It is never "": a reader
@@ -223,11 +233,15 @@ func markedKind(text string) string {
 
 // isMediaLabel reports whether part i is a tag Codex puts around a picture
 // or sound of the person's message (protocol/src/models.rs image_open_tag_text).
-func isMediaLabel(content []any, i int) bool {
+// The tags stay when a note takes the place of the picture.
+func isMediaLabel(content []any, kinds []string, i int) bool {
 	text := value.Str(value.Object(content[i]), "text")
 	media := func(i int) string { // the tag for the picture or sound at i
 		if i < 0 || i >= len(content) {
 			return ""
+		}
+		if tag := mediaNotes[kinds[i]]; tag != "" {
+			return tag
 		}
 		return mediaTypes[value.Str(value.Object(content[i]), "type")]
 	}

@@ -50,3 +50,50 @@ func TestSystemRecordEnricher(t *testing.T) {
 		t.Errorf("stored shape = %s", got)
 	}
 }
+
+func systemRecordOf(t *testing.T, doc session.Doc) SystemRecord {
+	t.Helper()
+	return enrichOf(t, SystemRecordEnricher, doc).(SystemRecord)
+}
+
+func TestSystemRecordOfACodexTurn(t *testing.T) {
+	ended := codexLine(t, "event_msg", `{"type":"task_complete","duration_ms":6084,"last_agent_message":"Done."}`)
+	if got, want := systemRecordOf(t, ended), (SystemRecord{Subtype: "turn_duration", DurationMs: 6084}); got != want {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	for _, doc := range []session.Doc{
+		codexLine(t, "event_msg", `{"type":"turn_aborted"}`), // it does not say how long it took
+		codexLine(t, "event_msg", `{"type":"thread_rolled_back","num_turns":2}`),
+		codexLine(t, "response_item", `{"type":"message","role":"developer","content":[{"type":"input_text","text":"Use tabs."}]}`),
+	} {
+		if SystemRecordEnricher.Matches(doc) {
+			t.Errorf("%v is matched", doc["line"])
+		}
+	}
+}
+
+func TestSystemRecordOfAFailedTurn(t *testing.T) {
+	failed := codexLine(t, "event_msg", `{"type":"task_complete","duration_ms":969,"error":{"message":"No such model","codex_error_info":"model_not_found"}}`)
+	if got, want := systemRecordOf(t, failed), (SystemRecord{Subtype: "api_error", Message: "No such model", DurationMs: 969}); got != want {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	status := codexLine(t, "event_msg", `{"type":"task_complete","error":{"message":"Disconnected","codex_error_info":{"response_stream_disconnected":{"http_status_code":502}}}}`)
+	if got, want := systemRecordOf(t, status), (SystemRecord{Subtype: "api_error", Status: 502, Message: "Disconnected"}); got != want {
+		t.Errorf("with a status: got %+v, want %+v", got, want)
+	}
+	bare := codexLine(t, "event_msg", `{"type":"task_complete","error":{"codex_error_info":"usage_limit_exceeded"}}`)
+	if got, want := systemRecordOf(t, bare), (SystemRecord{Subtype: "api_error", Message: "usage_limit_exceeded"}); got != want {
+		t.Errorf("without a message: got %+v, want %+v", got, want)
+	}
+}
+
+func TestSystemRecordOfACompaction(t *testing.T) {
+	compacted := codexLine(t, "compacted", `{"message":"The store is paged."}`)
+	if got, want := systemRecordOf(t, compacted), (SystemRecord{Subtype: "compact_boundary", Text: "The store is paged."}); got != want {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	// Claude Code's summary is a message of its own beside the boundary.
+	if SystemRecordEnricher.Matches(session.Doc{"line": map[string]any{"type": "user", "isCompactSummary": true, "message": map[string]any{"role": "user", "content": "The store is paged."}}}) {
+		t.Error("the summary Claude Code writes as a message is matched")
+	}
+}

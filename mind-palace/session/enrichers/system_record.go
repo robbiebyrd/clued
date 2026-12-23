@@ -2,20 +2,34 @@ package enrichers
 
 import (
 	"context"
+	"strconv"
+	"strings"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
 )
 
 // SystemRecordName is the name of the system-record enricher.
 const SystemRecordName = "system-record"
 
+// The subtypes a timeline and the turn statistics read. They are Claude
+// Code's words; a record of another agent about the same gets them too.
+const (
+	subtypeTurn       = "turn_duration"
+	subtypeAPIError   = "api_error"
+	subtypeCompaction = "compact_boundary"
+)
+
 // SystemRecord is what the system-record enricher stores for a transcript
-// line of type "system": its subtype and the payload that subtype carries.
+// line of Claude Code's type "system", and for a line of another agent about
+// the end of a turn or a compaction: its subtype and the payload that subtype
+// carries.
 type SystemRecord struct {
 	Subtype string `json:"subtype" bson:"subtype"`
 	// Text is the record's content, at most 300 characters.
 	Text string `json:"text,omitempty" bson:"text,omitempty"`
-	// A turn_duration record.
+	// A turn_duration record, or an api_error that ended a turn.
 	DurationMs int64 `json:"duration_ms,omitempty" bson:"duration_ms,omitempty"`
 	// An api_error record.
 	Status  int    `json:"status,omitempty" bson:"status,omitempty"`
@@ -30,73 +44,65 @@ type SystemRecord struct {
 	HookError bool `json:"hook_error,omitempty" bson:"hook_error,omitempty"`
 }
 
-// SystemRecordEnricher reads the system records Claude Code writes between
-// the messages: turn timings, API errors, compaction boundaries, hook
-// summaries and away summaries.
+// SystemRecordEnricher reads the records an agent writes between the
+// messages: turn timings, API errors, compaction boundaries, hook summaries
+// and away summaries.
 var SystemRecordEnricher = session.Enricher{
 	Name:       SystemRecordName,
 	Collection: "transcript_lines",
 	Enabled:    true,
 	Matches: func(doc session.Doc) bool {
-		t, _ := doc.Line().String("type")
-		return t == "system"
+		_, ok := readSystemRecord(agentline.OfDoc(doc))
+		return ok
 	},
 	Enrich: func(_ context.Context, doc session.Doc, _ session.Lookup) (any, error) {
-		return readSystemRecord(doc.Line()), nil
+		r, _ := readSystemRecord(agentline.OfDoc(doc))
+		return r, nil
 	},
 }
 
 func init() { session.Register(SystemRecordEnricher) }
 
-// readSystemRecord reads one system line.
-func readSystemRecord(line session.Doc) SystemRecord {
-	r := SystemRecord{}
-	r.Subtype, _ = line.String("subtype")
-	if content, ok := line.String("content"); ok {
-		r.Text = activityDetail(content)
-	}
-	switch r.Subtype {
-	case "turn_duration":
-		r.DurationMs = count(firstOf(line, "durationMs", "duration_ms", "duration"))
-	case "api_error":
-		errDoc := line.Map("error")
-		r.Status, _ = seqOf(firstOf(line, "status", "statusCode", "status_code"))
-		if r.Status == 0 {
-			r.Status, _ = seqOf(firstOf(errDoc, "status", "statusCode", "status_code"))
+// readSystemRecord reads a system record; ok is false for any other line. An
+// error that ended a turn comes before the turn's duration: the line is both.
+func readSystemRecord(line agentline.Record) (r SystemRecord, ok bool) {
+	typ, sub, _ := strings.Cut(line.Native, ":")
+	for _, e := range line.Events {
+		if s := e.Step; s != nil && s.Source == record.SourceSystem && s.Extensions.Facts().Injected == nil {
+			r.Text = activityDetail(s.Text())
+			if s.Error != nil {
+				r.Subtype = subtypeAPIError
+				readError(&r, s.Error)
+			}
+			if c := s.Compaction; c != nil {
+				r.Subtype = subtypeCompaction
+				r.Trigger, r.PreTokens, r.PostTokens = c.Trigger, c.TokensBefore, c.TokensAfter
+				if r.Trigger == record.TriggerLimit {
+					r.Trigger = "auto"
+				}
+			}
 		}
-		if msg, ok := line.String("message"); ok {
-			r.Message = activityDetail(msg)
-		} else if msg, ok := errDoc.String("message"); ok {
-			r.Message = activityDetail(msg)
-		} else if errText, ok := line.String("error"); ok {
-			r.Message = activityDetail(errText)
-		} else {
-			r.Message = r.Text
-		}
-		r.Retry, _ = seqOf(firstOf(line, "retryAttempt", "retry", "attempt", "retries"))
-	case "compact_boundary":
-		meta := line.Map("compactMetadata")
-		if meta == nil {
-			meta = line
-		}
-		r.Trigger, _ = meta.String("trigger")
-		r.PreTokens = count(firstOf(meta, "preTokens", "pre_tokens"))
-		r.PostTokens = count(firstOf(meta, "postTokens", "post_tokens"))
-	case "stop_hook_summary":
-		r.HookCount, _ = seqOf(line["hookCount"])
-		if errs, ok := line["hookErrors"].([]any); ok && len(errs) > 0 {
-			r.HookError = true
+		if x := e.Extension; x != nil {
+			if x.TurnDurationMs != nil {
+				r.DurationMs = *x.TurnDurationMs
+				if r.Subtype == "" {
+					r.Subtype = subtypeTurn
+				}
+			}
+			r.HookCount, r.HookError = x.HookCount, x.HookError
 		}
 	}
-	return r
+	if typ == "system" {
+		r.Subtype = sub
+	}
+	return r, typ == "system" || r.Subtype != ""
 }
 
-// firstOf is the first of the keys present in d.
-func firstOf(d session.Doc, keys ...string) any {
-	for _, k := range keys {
-		if v, ok := d[k]; ok && v != nil {
-			return v
-		}
+// readError reads an error, whose code is an HTTP status or a word.
+func readError(r *SystemRecord, e *record.ErrorInfo) {
+	r.Message, r.Retry = activityDetail(e.Message), e.Extensions.Facts().Retry
+	var err error
+	if r.Status, err = strconv.Atoi(e.Code); err != nil && r.Message == "" {
+		r.Message = e.Code
 	}
-	return nil
 }
