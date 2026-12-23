@@ -89,7 +89,7 @@ off.
 | `code-language-detector` | `transcript_lines` | Languages of fenced code blocks |
 | `error-flag` | `transcript_lines` | Lines that report an error (failed hook, failed tool, error text); a tool result that is the harness's refusal (denied permission, blocked by a hook, invalid input, declined by the user, symlink) is also `rejected` with its `rejection` and `tool_use_id`, and `search_commands`, `file_history` and `get_activities` leave such calls out unless `include_rejected` |
 | `file-snapshot-extractor` | `transcript_lines` | Files and languages in a file-history snapshot |
-| `hook-linker` | `transcript_lines` | Links a line to the hook events of the tool calls it mentions |
+| `hook-linker` | `transcript_lines` | Links a line to the hook events of the tool calls it mentions, within its own session and account |
 | `intent-classifier` | `transcript_lines` | question, instruction, feedback, correction, approval or slash_command |
 | `line-classifier` | `transcript_lines` | user_prompt, assistant, tool_result, hook_success, hook_error, session_meta or unknown |
 | `message-stats` | `transcript_lines` | Characters, words and content blocks |

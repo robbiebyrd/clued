@@ -900,7 +900,7 @@ func (s *Store) OtelEvents(_ context.Context, q session.OtelQuery) ([]session.Do
 	return out, nil
 }
 
-func (s *Store) HookEventIDsByToolUse(_ context.Context, sessionID string, toolUseIDs []string) ([]string, error) {
+func (s *Store) HookEventIDsByToolUse(_ context.Context, accountID, sessionID string, toolUseIDs []string) ([]string, error) {
 	wanted := map[string]bool{}
 	for _, id := range toolUseIDs {
 		wanted[id] = true
@@ -909,7 +909,7 @@ func (s *Store) HookEventIDsByToolUse(_ context.Context, sessionID string, toolU
 	defer s.mu.Unlock()
 	ids := []string{}
 	for _, d := range s.filter(hookEvents, func(d session.Doc) bool {
-		return (sessionID == "" || d["session_id"] == sessionID) && wanted[strOf(d.Map("agent_event").Map("tool"), "call_id")]
+		return owned(d, accountID) && (sessionID == "" || d["session_id"] == sessionID) && wanted[strOf(d.Map("agent_event").Map("tool"), "call_id")]
 	}) {
 		ids = append(ids, d["_id"].(string))
 	}

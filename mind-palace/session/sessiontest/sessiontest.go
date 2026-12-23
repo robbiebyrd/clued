@@ -125,6 +125,7 @@ func run(t *testing.T, open func(*testing.T) session.Store, only []string) {
 		{"requeue skipped returns only that account's skipped documents to the queue", requeueSkipped},
 		{"hook event ids by tool use are scoped to the session", hookEventIDsByToolUse},
 		{"hook event ids by tool use with an empty session id match across sessions", hookEventIDsAcrossSessions},
+		{"hook event ids by tool use are per account", hookEventIDsPerAccount},
 		{"hook events without agent_event page by _id", hookEventsWithoutPagesByID},
 		{"set hook event field if absent writes once, also concurrently", setHookEventFieldIfAbsentWritesOnce},
 		{"hook event field operations refuse other fields", hookEventFieldOperationsRefuseOtherFields},
@@ -266,6 +267,12 @@ func strList(v any) []string {
 		return out
 	}
 	return nil
+}
+
+// sorted sorts ids in place and returns them.
+func sorted(ids []string) []string {
+	slices.Sort(ids)
+	return ids
 }
 
 func sortedKeys(d session.Doc) []string {
@@ -1364,32 +1371,79 @@ func hookEventIDsByToolUse(t *testing.T, s session.Store) {
 		callEvent("s1", "codex", "call-7"),
 		callEvent("s2", "claude-code", "tu1"),
 		// The raw tool_use_id is not what the lookup reads, and an event without a call id never matches.
-		{"session_id": "s1", "tool_use_id": "tu9"},
-		{"session_id": "s1"},
+		{"session_id": "s1", "account_id": "acc", "tool_use_id": "tu9"},
+		{"session_id": "s1", "account_id": "acc"},
 	} {
 		must(t, s.InsertHookEvent(ctx, ev))
 	}
-	want := map[string]bool{}
-	for _, d := range ok(s.Unenriched(ctx, "hook_events", "probe", 10)) {
-		if id := callID(d); d["session_id"] == "s1" && (id == "tu1" || id == "tu2" || id == "call-7") {
-			want[idString(d["_id"])] = true
-		}
-	}
-
-	got := ok(s.HookEventIDsByToolUse(ctx, "s1", []string{"tu1", "tu2", "call-7", "tu9", "absent"}))
-	gotSet := map[string]bool{}
-	for _, id := range got {
-		gotSet[id] = true
-	}
-	eq(t, "ids of the session's matching events, a Codex one by its call id", gotSet, want)
+	want := storedEventIDs(t, s, func(d session.Doc) bool {
+		id := callID(d)
+		return d["session_id"] == "s1" && (id == "tu1" || id == "tu2" || id == "call-7")
+	})
 	eq(t, "three of them", len(want), 3)
-	eq(t, "no duplicates", len(got), len(want))
-	eq(t, "empty list", len(ok(s.HookEventIDsByToolUse(ctx, "s1", nil))), 0)
+	eq(t, "ids of the session's matching events, a Codex one by its call id",
+		sorted(ok(s.HookEventIDsByToolUse(ctx, "acc", "s1", []string{"tu1", "tu2", "call-7", "tu9", "absent"}))), want)
+	eq(t, "empty list", len(ok(s.HookEventIDsByToolUse(ctx, "acc", "s1", nil))), 0)
 }
 
-// callEvent is a tool.pre hook event of the agent with the given call id.
-func callEvent(sid, agent, id string) session.Doc {
-	return session.Doc{"session_id": sid, "account_id": "acc", "agent_event": agentEvent(agent, "tool.pre", "t", "other", id, nil)}
+// hookEventIDsPerAccount: an account gets no id of another account's event,
+// even for the same session and call ids, and an event stored without an
+// account is found only by the empty account.
+func hookEventIDsPerAccount(t *testing.T, s session.Store) {
+	without := callEvent("s1", "claude-code", "tu1")
+	delete(without, "account_id")
+	for _, ev := range []session.Doc{
+		callEvent("s1", "claude-code", "tu1"),
+		callEventOf("other", "s1", "claude-code", "tu1"),
+		callEventOf("other", "s1", "codex", "call-7"),
+		callEventOf("other", "s2", "claude-code", "tu2"),
+		without,
+	} {
+		must(t, s.InsertHookEvent(ctx, ev))
+	}
+	all := []string{"tu1", "tu2", "call-7"}
+	of := func(account, sid string) []string {
+		return storedEventIDs(t, s, func(d session.Doc) bool {
+			return strOr(d["account_id"]) == account && (sid == "" || d["session_id"] == sid)
+		})
+	}
+	for _, c := range []struct {
+		name, account, sid string
+		count              int
+	}{
+		{"the account's own event in the session", "acc", "s1", 1},
+		{"the account's own event in every session", "acc", "", 1},
+		{"no event in a session only the other account has", "acc", "s2", 0},
+		{"the other account's events in the session", "other", "s1", 2},
+		{"the other account's events in every session", "other", "", 3},
+		{"nothing for an account without events", "third", "", 0},
+		{"the empty account finds only the event without an account", "", "s1", 1},
+		{"the empty account finds only the event without an account, in every session", "", "", 1},
+	} {
+		want := of(c.account, c.sid)
+		eq(t, c.name+": count", len(want), c.count)
+		eq(t, c.name, sorted(ok(s.HookEventIDsByToolUse(ctx, c.account, c.sid, all))), want)
+	}
+}
+
+// storedEventIDs are the sorted ids of the stored hook events match selects.
+func storedEventIDs(t *testing.T, s session.Store, match func(session.Doc) bool) []string {
+	t.Helper()
+	ids := []string{}
+	for _, d := range ok(s.Unenriched(ctx, "hook_events", "probe", 100)) {
+		if match(d) {
+			ids = append(ids, idString(d["_id"]))
+		}
+	}
+	return sorted(ids)
+}
+
+// callEvent is a tool.pre hook event of the agent with the given call id,
+// of the account "acc".
+func callEvent(sid, agent, id string) session.Doc { return callEventOf("acc", sid, agent, id) }
+
+func callEventOf(account, sid, agent, id string) session.Doc {
+	return session.Doc{"session_id": sid, "account_id": account, "agent_event": agentEvent(agent, "tool.pre", "t", "other", id, nil)}
 }
 
 func callID(d session.Doc) string { return strOr(d.Map("agent_event").Map("tool")["call_id"]) }
@@ -1404,19 +1458,9 @@ func hookEventIDsAcrossSessions(t *testing.T, s session.Store) {
 	} {
 		must(t, s.InsertHookEvent(ctx, ev))
 	}
-	want := map[string]bool{}
-	for _, d := range ok(s.Unenriched(ctx, "hook_events", "probe", 10)) {
-		if callID(d) == "tu1" {
-			want[idString(d["_id"])] = true
-		}
-	}
-	got := ok(s.HookEventIDsByToolUse(ctx, "", []string{"tu1"}))
-	gotSet := map[string]bool{}
-	for _, id := range got {
-		gotSet[id] = true
-	}
-	eq(t, "ids of matching events in every session", gotSet, want)
-	eq(t, "count", len(got), 2)
+	want := storedEventIDs(t, s, func(d session.Doc) bool { return callID(d) == "tu1" })
+	eq(t, "count", len(want), 2)
+	eq(t, "ids of matching events in every session", sorted(ok(s.HookEventIDsByToolUse(ctx, "acc", "", []string{"tu1"}))), want)
 }
 
 func returnedDocsAreCopies(t *testing.T, s session.Store) {

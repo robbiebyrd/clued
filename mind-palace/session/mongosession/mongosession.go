@@ -1012,12 +1012,12 @@ func (s *Store) OtelEvents(ctx context.Context, q session.OtelQuery) ([]session.
 	return s.find(ctx, otelEvents, filter, projection, key("timestamp", -1, "sequence", -1), 0, q.Limit)
 }
 
-func (s *Store) HookEventIDsByToolUse(ctx context.Context, sessionID string, toolUseIDs []string) ([]string, error) {
+func (s *Store) HookEventIDsByToolUse(ctx context.Context, accountID, sessionID string, toolUseIDs []string) ([]string, error) {
 	ids := []string{}
 	if len(toolUseIDs) == 0 {
 		return ids, nil
 	}
-	filter := key("agent_event.tool.call_id", key("$in", toolUseIDs))
+	filter := key("account_id", accountValue(accountID), "agent_event.tool.call_id", key("$in", toolUseIDs))
 	if sessionID != "" {
 		filter = append(filter, bson.E{Key: "session_id", Value: sessionID})
 	}

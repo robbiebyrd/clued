@@ -35,7 +35,7 @@ const (
 	// a principal of that account, so one harness can act as any account.
 	tokenPrefix = "token-"
 	// defaultAccount is the account the suite uses whenever a port call
-	// carries none (SetGitInfoIfMissing, HookEventIDsByToolUse, a query with
+	// carries none (SetGitInfoIfMissing, LastModelBefore, a query with
 	// an empty AccountID). A server always acts as one principal, so the
 	// harness acts as this one.
 	defaultAccount = "acc"
@@ -227,8 +227,11 @@ func (h *harness) AgentEventSessions(ctx context.Context, agent string) ([]sessi
 	return h.as("").AgentEventSessions(ctx, agent)
 }
 
-func (h *harness) HookEventIDsByToolUse(ctx context.Context, sessionID string, toolUseIDs []string) ([]string, error) {
-	return h.as("").HookEventIDsByToolUse(ctx, sessionID, toolUseIDs)
+func (h *harness) HookEventIDsByToolUse(ctx context.Context, accountID, sessionID string, toolUseIDs []string) ([]string, error) {
+	if accountID == "" {
+		accountID = unscopedAccount // the events stored without an account
+	}
+	return h.as(accountID).HookEventIDsByToolUse(ctx, accountID, sessionID, toolUseIDs)
 }
 
 // UpsertTranscriptLines sends each account's lines as that account, keeping

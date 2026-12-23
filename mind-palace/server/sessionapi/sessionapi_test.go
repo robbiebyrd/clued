@@ -302,6 +302,17 @@ func TestHookEventIDsByToolUse(t *testing.T) {
 	if ids == nil || len(ids) != 0 {
 		t.Errorf("no match = %#v, want an empty list", ids)
 	}
+	// The token's account scopes the lookup, whatever account the body names.
+	for _, body := range []map[string]any{
+		{"session_id": "s1", "tool_use_ids": []string{"tu-1", "tu-2"}},
+		{"tool_use_ids": []string{"tu-1", "tu-2"}},
+		{"account_id": accountA, "accountID": accountA, "session_id": "s1", "tool_use_ids": []string{"tu-1"}},
+	} {
+		mustOK(t, h, accountB, "POST", "/hook-events/by-tool-use", body, &ids)
+		if ids == nil || len(ids) != 0 {
+			t.Errorf("another account's lookup %v = %#v, want an empty list", body, ids)
+		}
+	}
 	mustFail(t, h, accountA, "POST", "/hook-events/by-tool-use", map[string]any{"session_id": "a/b"}, http.StatusBadRequest, KindInvalid)
 }
 

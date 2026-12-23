@@ -162,11 +162,11 @@ func TestHookEventIDsWithNonObjectIDAndUTCDates(t *testing.T) {
 		t.Fatalf("Connect: %v", err)
 	}
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	if err := s.InsertHookEvent(ctx, session.Doc{"_id": "custom-id", "session_id": "s1", "created_at": at,
+	if err := s.InsertHookEvent(ctx, session.Doc{"_id": "custom-id", "session_id": "s1", "account_id": "acc", "created_at": at,
 		"agent_event": map[string]any{"v": 1, "agent": "claude-code", "kind": "tool.pre", "tool": map[string]any{"name": "Read", "call_id": "tu1"}}}); err != nil {
 		t.Fatalf("insert: %v", err)
 	}
-	ids, err := s.HookEventIDsByToolUse(ctx, "s1", []string{"tu1"})
+	ids, err := s.HookEventIDsByToolUse(ctx, "acc", "s1", []string{"tu1"})
 	if err != nil || len(ids) != 1 || ids[0] != "custom-id" {
 		t.Errorf("ids = %v, err = %v, want [custom-id]", ids, err)
 	}
@@ -432,6 +432,60 @@ func TestBashEventsIsSortedByItsIndex(t *testing.T) {
 	}
 	if !strings.Contains(plan, `"account_id_1_agent_event.tool.kind_1_created_at_-1__id_1"`) || strings.Contains(plan, `"SORT"`) {
 		t.Errorf("winning plan does not sort by the tool.kind index: %s", plan)
+	}
+}
+
+// TestHookEventIDsByToolUseIsServedByAnIndex checks that the lookup's query
+// within a session (the same filter and projection) reads only the account's
+// events of that session through {account_id, session_id, created_at desc},
+// also for the events stored without an account.
+func TestHookEventIDsByToolUseIsServedByAnIndex(t *testing.T) {
+	uri, dbName, client := testDB(t)
+	ctx := context.Background()
+	s := mongosession.New(session.Config{MongoURL: uri, DBName: dbName})
+	s.Logger = slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+	if err := s.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close(ctx) })
+	// Three accounts share the session id, so {session_id} alone reads three
+	// times what the account's index does.
+	for i := range 60 {
+		ev := session.Doc{"session_id": fmt.Sprintf("s%d", i%2), "created_at": time.Now(),
+			"agent_event": map[string]any{"v": 1, "agent": "codex", "kind": "tool.pre", "tool": map[string]any{"name": "t", "call_id": fmt.Sprintf("c%d", i)}}}
+		if account := []string{"acc", "other", ""}[i%3]; account != "" {
+			ev["account_id"] = account
+		}
+		if err := s.InsertHookEvent(ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, account := range map[string]any{"an account": "acc", "no account": nil} {
+		var out struct {
+			QueryPlanner   struct{ WinningPlan bson.M }
+			ExecutionStats struct{ TotalDocsExamined, TotalKeysExamined int }
+		}
+		err := client.Database(dbName).RunCommand(ctx, bson.D{
+			{Key: "explain", Value: bson.D{
+				{Key: "find", Value: "hook_events"},
+				{Key: "filter", Value: bson.D{{Key: "account_id", Value: account}, {Key: "agent_event.tool.call_id", Value: bson.D{{Key: "$in", Value: bson.A{"c0", "c2"}}}}, {Key: "session_id", Value: "s0"}}},
+				{Key: "projection", Value: bson.D{{Key: "_id", Value: 1}}},
+			}},
+			{Key: "verbosity", Value: "executionStats"},
+		}).Decode(&out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := bson.MarshalExtJSON(out.QueryPlanner.WinningPlan, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), `"account_id_1_session_id_1_created_at_-1"`) {
+			t.Errorf("%s: winning plan does not use the account and session index: %s", name, raw)
+		}
+		if out.ExecutionStats.TotalDocsExamined != 10 {
+			t.Errorf("%s: %d documents examined, want the session's 10 of the account", name, out.ExecutionStats.TotalDocsExamined)
+		}
 	}
 }
 
