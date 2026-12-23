@@ -407,8 +407,9 @@ var ErrTooLarge = errors.New("content too large")
 
 // ErrOriginalsNotStored is what a remote store's writes of lines return when
 // the server did not say that it got the original text of each line sent with
-// one, as a server from before them does. The lines are to be sent again
-// later.
+// one. A server from before them never says so, and would also take the lines
+// of another agent for Claude Code's, so the error stands for such lines
+// without an original too. The lines are to be sent again later.
 var ErrOriginalsNotStored = errors.New("the server did not confirm the original text of every line")
 
 // ErrNoAccount is returned by DeleteAccount, DeleteSessions and

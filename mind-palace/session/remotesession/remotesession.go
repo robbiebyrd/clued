@@ -58,13 +58,18 @@ func Capabilities(ctx context.Context, c *remote.Client) (session.Capabilities, 
 	if err == nil {
 		return out, nil
 	}
-	// An older server answers its not_found envelope; anything in front of
-	// it may answer a bare 404.
-	var re *remote.Error
-	if remote.IsNotFound(err) || (errors.As(err, &re) && re.Status == http.StatusNotFound) {
+	if isMissing(err) {
 		return session.Capabilities{}, fmt.Errorf("%w: GET %s%s answered 404", ErrNoAgentSupport, c.BaseURL(), prefix+"/capabilities")
 	}
 	return session.Capabilities{}, err
+}
+
+// isMissing reports whether err is a 404: an older server answers its
+// not_found envelope for a route it lacks, and anything in front of it may
+// answer a bare 404.
+func isMissing(err error) bool {
+	var re *remote.Error
+	return remote.IsNotFound(err) || errors.Is(err, session.ErrNotFound) || (errors.As(err, &re) && re.Status == http.StatusNotFound)
 }
 
 // What a server can lack (ErrServerTooOld.Lacks).
@@ -143,7 +148,8 @@ func (s *Store) tooOld(caps session.Capabilities, feature, lacks string) error {
 
 // requireTranscriptLines refuses a server that does not keep the lines of
 // other agents than Claude Code. Only a yes is remembered: a daemon runs for
-// days, and has to see that its server was upgraded.
+// days, and has to see that its server was upgraded. An answer that only an
+// older server gives takes the yes back (forgetTranscriptLines).
 func (s *Store) requireTranscriptLines(ctx context.Context, feature string) error {
 	s.capsMu.Lock()
 	known := s.caps.TranscriptLines >= session.TranscriptLinesVersion
@@ -162,6 +168,15 @@ func (s *Store) requireTranscriptLines(ctx context.Context, feature string) erro
 	s.caps, s.capsErr, s.capsKnown = caps, nil, true
 	s.capsMu.Unlock()
 	return nil
+}
+
+// forgetTranscriptLines makes the next call that needs the capability ask for
+// it again: an older server has answered, after a rollback or while a deploy
+// is under way.
+func (s *Store) forgetTranscriptLines() {
+	s.capsMu.Lock()
+	s.caps.TranscriptLines = 0
+	s.capsMu.Unlock()
 }
 
 // releaseLike is a short release name: 1, 1.2 or 1.2.3, an optional v, an
@@ -435,7 +450,8 @@ func (s *Store) LimitSamples(ctx context.Context, q session.LimitQuery) ([]sessi
 // order, stopping at the first failure. Lines of another agent than Claude
 // Code go only to a server that keeps them: for one that does not, nothing of
 // the call is sent and the error is an ErrServerTooOld. An answer that does
-// not name the original texts sent is session.ErrOriginalsNotStored.
+// not say that each original text sent with them arrived, also when none was
+// sent, is session.ErrOriginalsNotStored.
 func (s *Store) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
 	return putLines(ctx, s, "/transcript-lines", lines, func(l session.TranscriptLine) sent { return sent{l.Agent, l.Original} })
 }
@@ -448,11 +464,11 @@ func putLines[T session.TranscriptLine | session.SubagentLine](ctx context.Conte
 		}
 	}
 	for batch := range slices.Chunk(lines, MaxLines) {
-		originals := 0
-		for _, l := range batch {
-			originals += of(l).originals()
+		all := make([]sent, len(batch))
+		for i, l := range batch {
+			all[i] = of(l)
 		}
-		if err := s.putBatch(ctx, path, batch, originals); err != nil {
+		if err := s.putBatch(ctx, path, batch, all...); err != nil {
 			return err
 		}
 	}
@@ -462,38 +478,48 @@ func putLines[T session.TranscriptLine | session.SubagentLine](ctx context.Conte
 // sent is what decides how a line is sent.
 type sent struct{ agent, original string }
 
-func (l sent) originals() int {
-	if l.original == "" {
-		return 0
-	}
-	return 1
+// needsServer reports whether a server without transcriptLines would not keep
+// the line whole: it would read another agent's line as Claude Code's, or drop
+// the original text.
+func (l sent) needsServer() bool {
+	return l.original != "" || (l.agent != "" && l.agent != session.AgentClaudeCode)
 }
 
-// requireFor refuses a line that the server would not keep whole: it would
-// read another agent's line as Claude Code's, or drop the original text.
+// requireFor refuses a line that the server would not keep whole.
 func (s *Store) requireFor(ctx context.Context, l sent) error {
-	if l.original == "" && (l.agent == "" || l.agent == session.AgentClaudeCode) {
+	if !l.needsServer() {
 		return nil
 	}
 	return s.requireTranscriptLines(ctx, "storing the transcript lines of another agent")
 }
 
-// putBatch sends one request that holds that many original texts. A server
-// from before them drops them without a word, and one can still answer after
-// the capability was seen, while a deploy is under way: only the number in the
-// answer tells that they arrived.
-func (s *Store) putBatch(ctx context.Context, path string, body any, originals int) error {
-	if originals == 0 {
+// putBatch sends the lines as one request with that body. A server from before
+// the originals drops them and the agent without a word, and one can still
+// answer after the capability was seen, while a deploy is under way: only the
+// number in the answer tells that a newer one got the lines, so it has to be
+// there also when no line has an original.
+func (s *Store) putBatch(ctx context.Context, path string, body any, lines ...sent) error {
+	if !slices.ContainsFunc(lines, sent.needsServer) {
 		return s.do(ctx, "PUT", prefix+path, body, nil)
 	}
 	var ack struct {
-		Originals int `json:"originals"`
+		Originals *int `json:"originals"`
 	}
 	if err := s.do(ctx, "PUT", prefix+path, body, &ack); err != nil {
 		return err
 	}
-	if ack.Originals != originals {
-		return fmt.Errorf("%w: the clued server at %s got %d of %d", session.ErrOriginalsNotStored, s.c.BaseURL(), ack.Originals, originals)
+	if ack.Originals == nil {
+		s.forgetTranscriptLines()
+		return fmt.Errorf("%w: the clued server at %s does not say how many it got, as a version without %s", session.ErrOriginalsNotStored, s.c.BaseURL(), transcriptLines)
+	}
+	originals := 0
+	for _, l := range lines {
+		if l.original != "" {
+			originals++
+		}
+	}
+	if *ack.Originals != originals {
+		return fmt.Errorf("%w: the clued server at %s got %d of %d", session.ErrOriginalsNotStored, s.c.BaseURL(), *ack.Originals, originals)
 	}
 	return nil
 }
@@ -510,12 +536,20 @@ func (s *Store) TranscriptLines(ctx context.Context, q session.LineQuery) ([]ses
 	return s.docs(ctx, "POST", prefix+"/transcript-lines/query", q)
 }
 
+// OriginalLines needs a server that keeps the texts. A 404 is one that lacks
+// the route, never an unknown session, whose answer is empty.
 func (s *Store) OriginalLines(ctx context.Context, q session.OriginalQuery) ([]session.OriginalLine, error) {
-	if err := s.requireTranscriptLines(ctx, "reading the original text of a transcript"); err != nil {
+	const feature = "reading the original text of a transcript"
+	if err := s.requireTranscriptLines(ctx, feature); err != nil {
 		return nil, err
 	}
 	out := []session.OriginalLine{}
-	if err := s.do(ctx, "POST", prefix+"/transcript-lines/originals", q, &out); err != nil {
+	err := s.do(ctx, "POST", prefix+"/transcript-lines/originals", q, &out)
+	if isMissing(err) {
+		s.forgetTranscriptLines()
+		return nil, s.tooOld(session.Capabilities{}, feature, transcriptLines) // of the release that answered nothing is known
+	}
+	if err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -528,7 +562,7 @@ func (s *Store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) 
 	if err := s.requireFor(ctx, line); err != nil {
 		return err
 	}
-	return s.putBatch(ctx, "/subagent-lines", l, line.originals())
+	return s.putBatch(ctx, "/subagent-lines", l, line)
 }
 
 // UpsertSubagentLines sends the lines as an array in batches of at most

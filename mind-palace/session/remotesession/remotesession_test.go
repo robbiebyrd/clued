@@ -1124,27 +1124,40 @@ func TestAgainstAServerWithoutAgentEventsTheSessionContextDegrades(t *testing.T)
 	}
 }
 
-// upgradable is a server from before transcriptLines until upgraded is set.
-// It answers the capabilities route with old: a body, or a 404 when empty.
+// upgradable is a server from before transcriptLines while upgraded is not
+// set. It answers the capabilities route with old, a body, or a 404 when empty;
+// a write of lines without their originals; and, for the route it lacks, a 404
+// of its own or, when old is empty, one of a proxy.
 func upgradable(t *testing.T, old string) (st session.Store, url string, upgraded *atomic.Bool, requests func() []string) {
 	t.Helper()
 	upgraded = &atomic.Bool{}
-	h := auth.Middleware(stubSource{})(sessionapi.Handler(memsession.New(), sessionapi.Options{Account: accountFromContext, TranscriptLines: true}))
+	serve := func(transcriptLines bool) http.Handler {
+		return auth.Middleware(stubSource{})(sessionapi.Handler(memsession.New(), sessionapi.Options{Account: accountFromContext, TranscriptLines: transcriptLines}))
+	}
+	h, before := serve(true), serve(false)
 	var mu sync.Mutex
 	var seen []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		seen = append(seen, r.Method+" "+strings.TrimPrefix(r.URL.Path, sessionapi.Prefix))
 		mu.Unlock()
-		switch {
-		case upgraded.Load() || r.URL.Path != sessionapi.Prefix+"/capabilities":
+		answer := old
+		switch path := strings.TrimPrefix(r.URL.Path, sessionapi.Prefix); {
+		case upgraded.Load():
 			h.ServeHTTP(w, r)
-		case old == "":
-			http.NotFound(w, r)
-		default:
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(old))
+			return
+		case r.Method == "PUT":
+			answer = `{"ok":true,"result":{"upserted":1}}`
+		case path != "/capabilities" && old != "":
+			before.ServeHTTP(w, r)
+			return
 		}
+		if answer == "" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(answer))
 	}))
 	t.Cleanup(srv.Close)
 	c, err := remote.New(session.Config{ServerURL: srv.URL, ServerToken: tokenPrefix + "acc"})
@@ -1190,6 +1203,65 @@ func TestOriginalLinesNeedTheCapability(t *testing.T) {
 				t.Errorf("requests after the upgrade = %s, want the capabilities once", got)
 			}
 		})
+	}
+}
+
+// A rollback, or a deploy under way, can put an old replica behind a
+// capability the client has seen. The first call it answers is refused, and
+// the next one asks again.
+func TestAnOldReplicaIsNoticed(t *testing.T) {
+	codex := []session.TranscriptLine{{SessionID: "s1", Line: map[string]any{}, Agent: session.AgentCodex, Cwd: "/work"}}
+	calls := func(st session.Store) map[string]func() error {
+		all := writes(st, codex)
+		all["OriginalLines"] = func() error {
+			_, err := st.OriginalLines(ctx, session.OriginalQuery{AccountID: "acc", SessionID: "s1"})
+			return err
+		}
+		return all
+	}
+	for name, caps := range map[string]string{
+		"no capabilities route": "",
+		"before the capability": `{"ok":true,"result":{"agent":true,"agentEvents":1,"version":"1.2.3"}}`,
+	} {
+		for _, method := range []string{"OriginalLines", "UpsertTranscriptLines", "UpsertSubagentLines", "UpsertSubagentLine"} {
+			t.Run(name+"/"+method, func(t *testing.T) {
+				st, _, upgraded, requests := upgradable(t, caps)
+				call := calls(st)[method]
+				isTooOld := func(err error) bool {
+					var tooOld *remotesession.ErrServerTooOld
+					return errors.As(err, &tooOld) && !errors.Is(err, session.ErrNotFound)
+				}
+				upgraded.Store(true)
+				if err := call(); err != nil {
+					t.Fatal(err)
+				}
+				requests()
+
+				upgraded.Store(false)
+				err := call()
+				if method == "OriginalLines" {
+					if !isTooOld(err) || !strings.Contains(err.Error(), " runs a version without transcript lines of other agents; reading the original text") {
+						t.Errorf("from the old replica: err = %v, want ErrServerTooOld", err)
+					}
+				} else if !errors.Is(err, session.ErrOriginalsNotStored) {
+					t.Errorf("from the old replica: err = %v, want ErrOriginalsNotStored", err)
+				}
+				if got := requests(); len(got) != 1 || got[0] == "GET /capabilities" {
+					t.Errorf("requests = %v, want the call alone", got)
+				}
+				if err := call(); !isTooOld(err) {
+					t.Errorf("the next call: err = %v, want ErrServerTooOld", err)
+				}
+				if got := strings.Join(requests(), ", "); got != "GET /capabilities" {
+					t.Errorf("requests of the next call = %s, want the capabilities alone", got)
+				}
+
+				upgraded.Store(true)
+				if err := call(); err != nil {
+					t.Errorf("after the deploy: %v", err)
+				}
+			})
+		}
 	}
 }
 
@@ -1281,7 +1353,9 @@ func TestMissingOriginalsAreAnError(t *testing.T) {
 		{"no number", `{"upserted":1}`, []session.TranscriptLine{line(0, "{}")}, false},
 		{"none", `{"upserted":1,"originals":0}`, []session.TranscriptLine{line(0, "{}")}, false},
 		{"all", `{"upserted":1,"originals":1}`, []session.TranscriptLine{line(0, "{}")}, true},
-		{"nothing to name", `{"upserted":1}`, []session.TranscriptLine{line(0, "")}, true},
+		{"no number, none sent", `{"upserted":1}`, []session.TranscriptLine{line(0, "")}, false},
+		{"none, none sent", `{"upserted":1,"originals":0}`, []session.TranscriptLine{line(0, "")}, true},
+		{"no number for Claude Code", `{"upserted":1}`, []session.TranscriptLine{{SessionID: "s1", Line: map[string]any{}}}, true},
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
