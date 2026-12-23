@@ -563,7 +563,8 @@ func TestCommandThatStillRuns(t *testing.T) {
 	if f := result.Extensions.Facts(); f.Status != record.StatusRunning || f.ResultKind != record.ResultBash || result.Errored || result.Canonical != nil {
 		t.Errorf("the result of the running command is %s", jsonText(t, result))
 	}
-	if a := folded(records)["call_1"]; !a.Errored || *shell(t, a).ExitCode != 1 {
+	// The status stays on the joined action; the exit code overrules it.
+	if a := folded(records)["call_1"]; !a.Errored || *shell(t, a).ExitCode != 1 || a.Extensions.Facts().Status != record.StatusRunning {
 		t.Errorf("the command ended as %s", jsonText(t, a))
 	}
 	last := decodeAll("response_item", outputOf("call_2", "Chunk ID: a2\nWall time: 1.0000 seconds\nProcess exited with code 1\nOutput:\nFAIL\n"))

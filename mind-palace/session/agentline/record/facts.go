@@ -74,7 +74,8 @@ const (
 // StatusRunning is the status of a command or script that had not ended when
 // its result was written. Such a result is no outcome, neither a success nor
 // a failure: how a command ended is in a later update of the same action, or
-// in the result of the input that was sent to it.
+// in the result of the input that was sent to it. The later line does not
+// clear this status, so an exit code on any line of the action overrules it.
 const StatusRunning = "running"
 
 // ActionFacts are the facts of a result. Only results have them: ATIF
