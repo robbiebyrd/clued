@@ -1,9 +1,11 @@
 package redact
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 )
@@ -191,6 +193,26 @@ func TestValueKeepsEveryEntry(t *testing.T) {
 	}
 	if len(in) != 5 || in[secret+"a"] != "first" {
 		t.Error("Value changed its input")
+	}
+}
+
+// TestValueNumbersManyKeys: the time grows with the number of keys, not with
+// its square, which for these would be many minutes.
+func TestValueNumbersManyKeys(t *testing.T) {
+	r, _ := New(nil)
+	const n = 30_000
+	in := make(map[string]any, n)
+	for i := range n {
+		in[fmt.Sprintf("<private>%d", i)] = i
+	}
+	start := time.Now()
+	got, _ := r.Value(in)
+	if took := time.Since(start); took > 20*time.Second {
+		t.Errorf("%d keys took %v", n, took)
+	}
+	out := got.(map[string]any)
+	if len(out) != n || out["[PRIVATE]"] != 0 || out[fmt.Sprintf("[PRIVATE] (%d)", n)] != 9999 {
+		t.Errorf("%d entries, the first %v, the last %v", len(out), out["[PRIVATE]"], out[fmt.Sprintf("[PRIVATE] (%d)", n)])
 	}
 }
 

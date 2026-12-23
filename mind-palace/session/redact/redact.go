@@ -185,16 +185,19 @@ func keys(x map[string]any, fired map[string]bool) map[string]string {
 			fired[n] = true
 		}
 	}
-	taken := map[string]bool{}
+	taken, next := map[string]bool{}, map[string]int{}
 	for _, k := range slices.Sorted(maps.Keys(renamed)) {
-		name := renamed[k]
+		masked := renamed[k]
+		name := masked
 		used := func(name string) bool {
 			_, has := x[name]
 			return has || taken[name]
 		}
-		for n := 2; used(name); n++ {
-			name = fmt.Sprintf("%s (%d)", renamed[k], n)
+		n := max(next[masked], 2) // the numbers below are taken
+		for ; used(name); n++ {
+			name = fmt.Sprintf("%s (%d)", masked, n)
 		}
+		next[masked] = n
 		renamed[k], taken[name] = name, true
 	}
 	return renamed
