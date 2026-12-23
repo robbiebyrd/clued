@@ -140,6 +140,9 @@ type harness struct {
 
 var _ session.Store = (*harness)(nil)
 
+// RecordsStayBehind tells the suite that a line's AgentLine is not sent.
+func (h *harness) RecordsStayBehind() {}
+
 func newHarness(t *testing.T, tls bool) *harness {
 	t.Helper()
 	return &harness{t: t, server: newServer(t, tls, sessionapi.Options{}), clients: map[string]session.Store{}}

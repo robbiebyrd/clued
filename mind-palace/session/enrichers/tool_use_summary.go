@@ -12,7 +12,7 @@ var ToolUseSummary = session.Enricher{
 	Name:       "tool-use-summary",
 	Collection: "transcript_lines",
 	Enabled:    true,
-	Matches:    func(session.Doc) bool { return true },
+	Matches:    isClaudeCode,
 	Enrich:     enrichToolUseSummary,
 }
 

@@ -148,14 +148,6 @@ type Reasoning struct {
 	Summarized bool   `json:"summarized,omitempty" bson:"summarized,omitempty"`
 }
 
-// Media names a picture, sound or document by digest or address, never by its
-// bytes.
-type Media struct {
-	MediaType string `json:"media_type" bson:"media_type"`
-	Digest    string `json:"digest,omitempty" bson:"digest,omitempty"`
-	URI       string `json:"uri,omitempty" bson:"uri,omitempty"`
-}
-
 // Action is a tool call, its result, or both. A result on a line of its own
 // has no name and is paired with its call by ActionID; an action that holds
 // a result needs no second line. A result always has an Output, perhaps

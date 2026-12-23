@@ -50,6 +50,11 @@ type Injected struct {
 	Kinds []string `json:"kinds,omitempty" bson:"kinds,omitempty"`
 }
 
+// InjectedAgentMessage is the kind of a message between agents, such as what
+// a subagent answered. The user did not write it, but neither did the
+// harness.
+const InjectedAgentMessage = "agent_message"
+
 // MetricsFacts are the facts of Metrics.
 type MetricsFacts struct {
 	CacheWrite1hTokens int64 `json:"cache_write_1h_tokens,omitempty" bson:"cache_write_1h_tokens,omitempty"`

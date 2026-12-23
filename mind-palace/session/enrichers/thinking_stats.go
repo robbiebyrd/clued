@@ -11,7 +11,7 @@ var ThinkingStats = session.Enricher{
 	Name:       "thinking-stats",
 	Collection: "transcript_lines",
 	Enabled:    true,
-	Matches:    func(doc session.Doc) bool { return doc.Line()["type"] == "assistant" },
+	Matches:    func(doc session.Doc) bool { return isClaudeCode(doc) && doc.Line()["type"] == "assistant" },
 	Enrich:     enrichThinkingStats,
 }
 

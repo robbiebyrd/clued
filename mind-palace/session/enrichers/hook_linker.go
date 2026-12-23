@@ -12,7 +12,7 @@ var HookLinker = session.Enricher{
 	Collection: "transcript_lines",
 	Enabled:    true,
 	BatchLimit: 20,
-	Matches:    func(session.Doc) bool { return true },
+	Matches:    isClaudeCode,
 	Enrich:     enrichHookLinker,
 }
 

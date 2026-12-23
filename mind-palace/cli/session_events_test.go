@@ -81,11 +81,41 @@ func TestEventsCarryRedactedValues(t *testing.T) {
 
 func TestCapturingWithoutPublisherDoesNotWrap(t *testing.T) {
 	in := memsession.New()
-	// Only the agent_event projection (no lifecycle decorator, no redaction
-	// with an empty config) sits around the store.
+	// Only the agent_event projection and, inside it, the line records (no
+	// lifecycle decorator, no redaction with an empty config) sit around
+	// the store.
 	got := capturing(in, session.Config{}, nil)
 	if got == session.Store(in) || fmt.Sprintf("%T", got) != "*agentstore.store" {
 		t.Errorf("capturing(nil publisher) = %T, want the agent_event decorator alone", got)
+	}
+}
+
+// capturing makes the record of a line from the masked line, so a secret in
+// a field the record keeps (the folder) is in neither.
+func TestCapturingStoresTheRecord(t *testing.T) {
+	on := true
+	in := memsession.New()
+	st := capturing(in, session.Config{RedactAtCapture: &on}, &eventRecorder{})
+	ctx := context.Background()
+	line := map[string]any{"type": "user", "cwd": "/work/" + wiringToken, "message": map[string]any{"role": "user", "content": "use " + wiringToken}}
+	if err := st.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", AccountID: "acc", Line: line}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: "s1", SubagentID: "a", AccountID: "acc", Line: line}); err != nil {
+		t.Fatal(err)
+	}
+	for _, collection := range []string{"transcript_lines", "subagent_lines"} {
+		docs, err := in.Unenriched(ctx, collection, "none", 0)
+		if err != nil || len(docs) != 1 {
+			t.Fatalf("%s: %d documents, %v; want 1", collection, len(docs), err)
+		}
+		if raw, _ := json.Marshal(docs[0]); strings.Contains(string(raw), wiringToken) {
+			t.Errorf("%s: the secret is stored: %s", collection, raw)
+		}
+		rec := docs[0].Map("agent_line")
+		if rec["native"] != "user" || rec["cwd"] != "/work/[REDACTED:github-token]" || len(rec.Docs("events")) != 1 {
+			t.Errorf("%s: agent_line = %v, want the record of the masked line", collection, rec)
+		}
 	}
 }
 
