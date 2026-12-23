@@ -61,13 +61,13 @@ func TestValueWalksMapsAndListsAndCopies(t *testing.T) {
 	r, _ := New(nil)
 	in := session.Doc{
 		"tool_input": map[string]any{"command": "export KEY=" + apiKey, "n": 3.0},
-		"list":       []any{"plain", awsKey, map[string]any{apiKey: "keys stay"}},
+		"list":       []any{"plain", awsKey, map[string]any{apiKey: "a key"}},
 		"cwd":        "/repo",
 	}
 	out, fired := r.Value(in)
 	want := session.Doc{
 		"tool_input": map[string]any{"command": "export KEY=[REDACTED:api-key]", "n": 3.0},
-		"list":       []any{"plain", "[REDACTED:aws-key]", map[string]any{apiKey: "keys stay"}},
+		"list":       []any{"plain", "[REDACTED:aws-key]", map[string]any{"[REDACTED:api-key]": "a key"}},
 		"cwd":        "/repo",
 	}
 	if !reflect.DeepEqual(out, want) || !reflect.DeepEqual(fired, []string{"api-key", "aws-key"}) {
@@ -124,6 +124,62 @@ func TestStringMasksBehindAWrittenEscape(t *testing.T) {
 func unchanged(r *Redactor, s string) bool {
 	got, fired := r.String(s)
 	return got == s && fired == nil
+}
+
+func TestValueMasksKeys(t *testing.T) {
+	r, _ := New(nil)
+	for rule, secret := range madeUpSecrets() {
+		mask := "[REDACTED:" + rule + "]"
+		in := map[string]any{"env": map[string]any{secret: "a", "x\n" + secret: 1.0, `{"b":"\n` + secret + `"}`: nil, "/repo/a.go": "kept"}}
+		want := map[string]any{"env": map[string]any{mask: "a", "x\n" + mask: 1.0, `{"b":"\n` + mask + `"}`: nil, "/repo/a.go": "kept"}}
+		if got, fired := r.Value(in); !reflect.DeepEqual(got, want) || !reflect.DeepEqual(fired, []string{rule}) {
+			t.Errorf("got %v, %v; want %v", got, fired, want)
+		}
+	}
+	got, fired := r.Value(session.Doc{"a <private>b</private>": 1})
+	if want := (session.Doc{"a [PRIVATE]": 1}); !reflect.DeepEqual(got, want) || !reflect.DeepEqual(fired, []string{PrivateRule}) {
+		t.Errorf("a private span: %v, %v", got, fired)
+	}
+}
+
+// TestValueKeepsEveryEntry: keys that are the same once masked are numbered,
+// in the order of the originals, so that no entry is lost and a line masked
+// again gives the same document.
+func TestValueKeepsEveryEntry(t *testing.T) {
+	r, _ := New(nil)
+	secret := madeUpSecrets()["api-key"]
+	in := map[string]any{
+		secret + "c": "third", secret + "a": "first", secret + "b": secret,
+		"[REDACTED:api-key]": "there before", "[REDACTED:api-key] (3)": "this too",
+	}
+	want := map[string]any{
+		"[REDACTED:api-key]": "there before", "[REDACTED:api-key] (3)": "this too",
+		"[REDACTED:api-key] (2)": "first", "[REDACTED:api-key] (4)": "[REDACTED:api-key]", "[REDACTED:api-key] (5)": "third",
+	}
+	for range 20 { // whatever the order of the map
+		got, _ := r.Value(in)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+		if again, fired := r.Value(got); fired != nil || !reflect.DeepEqual(again, want) {
+			t.Fatalf("masked again: %v, %v", again, fired)
+		}
+	}
+	if len(in) != 5 || in[secret+"a"] != "first" {
+		t.Error("Value changed its input")
+	}
+}
+
+// TestUserPatternsKeepTheirMeaning: a match is masked whole, groups and
+// all, a boundary is only what the user wrote, and a pattern never renames
+// a key, because it could match the names that readers look for.
+func TestUserPatternsKeepTheirMeaning(t *testing.T) {
+	r, _ := New([]string{`(corp)-[0-9]+`, `\bhost-[0-9]+`, `[a-z]*type`})
+	got, fired := r.Value(map[string]any{"type": `corp-1 \nhost-2 host-3`, "corp-1": "$1"})
+	want := map[string]any{"type": `[REDACTED:pattern-1] \nhost-2 [REDACTED:pattern-2]`, "corp-1": "$1"}
+	if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(fired, []string{"pattern-1", "pattern-2"}) {
+		t.Errorf("got %v, %v; want %v", got, fired, want)
+	}
 }
 
 func TestPathsExcludeADirectoryAndBelow(t *testing.T) {

@@ -8,6 +8,7 @@ package redact
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -86,13 +87,15 @@ func New(extra []string) (r *Redactor, errs []error) {
 
 // String masks s, returning the masked text and the names of the rules that
 // fired (none when nothing matched; the text is then s itself).
-func (r *Redactor) String(s string) (string, []string) {
+func (r *Redactor) String(s string) (string, []string) { return apply(r.rules, s) }
+
+func apply(rules []Rule, s string) (string, []string) {
 	var fired []string
 	if strings.Contains(s, "<private>") {
 		s = privateSpan.ReplaceAllLiteralString(s, "[PRIVATE]")
 		fired = append(fired, PrivateRule)
 	}
-	for _, rule := range r.rules {
+	for _, rule := range rules {
 		masked, matched := rule.mask(s)
 		if matched {
 			s = masked
@@ -102,10 +105,10 @@ func (r *Redactor) String(s string) (string, []string) {
 	return s, fired
 }
 
-// Value masks every string in a JSON-shaped value (maps, slices, strings;
-// map keys are left alone) and returns a copy with the masked strings, and
-// the sorted names of the rules that fired. A value with nothing to mask
-// is returned as it is.
+// Value masks every string in a JSON-shaped value (maps, slices, strings)
+// and returns a copy with the masked strings, and the sorted names of the
+// rules that fired. The keys of a map are masked too (see keys). A value with
+// nothing to mask is returned as it is.
 func (r *Redactor) Value(v any) (any, []string) {
 	fired := map[string]bool{}
 	out := r.walk(v, fired)
@@ -129,11 +132,7 @@ func (r *Redactor) walk(v any, fired map[string]bool) any {
 		}
 		return masked
 	case map[string]any:
-		out := make(map[string]any, len(x))
-		for k, e := range x {
-			out[k] = r.walk(e, fired)
-		}
-		return out
+		return r.object(x, fired)
 	case []any:
 		out := make([]any, len(x))
 		for i, e := range x {
@@ -141,13 +140,57 @@ func (r *Redactor) walk(v any, fired map[string]bool) any {
 		}
 		return out
 	case session.Doc:
-		out := make(session.Doc, len(x))
-		for k, e := range x {
-			out[k] = r.walk(e, fired)
-		}
-		return out
+		return session.Doc(r.object(x, fired))
 	}
 	return v
+}
+
+func (r *Redactor) object(x map[string]any, fired map[string]bool) map[string]any {
+	renamed := keys(x, fired)
+	out := make(map[string]any, len(x))
+	for k, e := range x {
+		if masked, ok := renamed[k]; ok {
+			k = masked
+		}
+		out[k] = r.walk(e, fired)
+	}
+	return out
+}
+
+// keys gives the masked name of each key of x that holds something to mask.
+// Only the built-in rules and <private> spans count: the user's patterns are
+// written for texts, and one that matches a name such as "type" would hide
+// the field from every reader. A name that another key has already gets a
+// number, " (2)" and up, in the order of the original keys, so no entry
+// replaces another.
+func keys(x map[string]any, fired map[string]bool) map[string]string {
+	var renamed map[string]string
+	for k := range x {
+		masked, names := apply(Builtin, k)
+		if len(names) == 0 {
+			continue
+		}
+		if renamed == nil {
+			renamed = map[string]string{}
+		}
+		renamed[k] = masked
+		for _, n := range names {
+			fired[n] = true
+		}
+	}
+	taken := map[string]bool{}
+	for _, k := range slices.Sorted(maps.Keys(renamed)) {
+		name := renamed[k]
+		used := func(name string) bool {
+			_, has := x[name]
+			return has || taken[name]
+		}
+		for n := 2; used(name); n++ {
+			name = fmt.Sprintf("%s (%d)", renamed[k], n)
+		}
+		renamed[k], taken[name] = name, true
+	}
+	return renamed
 }
 
 // Merge adds the names of b to a, sorted and without duplicates.
