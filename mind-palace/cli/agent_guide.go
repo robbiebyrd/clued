@@ -88,15 +88,18 @@ deleted. Prints {"ok": true, "result": {"files": [{"file", "target",
 "action"}], "dryRun"}}: action is removed, deleted, missing (the file is gone)
 or absent (it has no block). A file whose markers do not form one block, or
 that cannot be written, stays as it is and stays recorded; the others are
-still done and the command fails naming it (Conflict, exit 9, or
-StorageError, exit 10).`,
+still done. The command then fails naming it (Conflict, exit 9, or
+StorageError, exit 10) and still prints every file on stdout, with "ok": false
+and, for that one, the action failed and an "error". --dry-run does the same.`,
 		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			files, err := agentguide.Remove(absPath(recordFile), dryRun)
+			if files != nil { // also on a failure: the other files are done
+				a.print(a.Stdout, map[string]any{"ok": err == nil, "result": map[string]any{"files": files, "dryRun": dryRun}})
+			}
 			if err != nil {
 				return a.guideFail(err)
 			}
-			a.print(a.Stdout, map[string]any{"ok": true, "result": map[string]any{"files": files, "dryRun": dryRun}})
 			return nil
 		},
 	}

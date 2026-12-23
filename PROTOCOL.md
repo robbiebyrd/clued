@@ -387,8 +387,10 @@ unless `--keep-config` is given. It also runs `settings-cleanup` (above), runs `
 `codex-hooks.json` exists (section 2.6), runs `agent-guide remove`
 (section 9) when `agent-guide.json` exists, even with `--keep-config`
 (printing `clued: removed clued's block from the AGENTS.md or CLAUDE.md files
-the setup added it to`; when that fails or there is no binary, stderr names
-the files that still have the block), removes the launcher
+the setup added it to:` and the `removed` and `deleted` files, one per line;
+stderr names the `missing` ones, of which a moved copy still has the block,
+and, when the command fails or there is no binary, the files that still have
+it), removes the launcher
 (`bin/clued-hook`, `plugin-root`; under `CLAUDE_PLUGIN_DATA` too) and removes
 `~/mongodb` unless `--keep-mongo-binary` is given; `--keep-server` leaves the
 server stack running. Its last two lines say that the plugin
@@ -4130,7 +4132,9 @@ Each changed file is listed in `--record-file` (default
 `~/.claude/plugins/data/clued/agent-guide.json`): `{"files": [{"path",
 "created", "separator"}]}`, `separator` being what was put between the
 file's text and the block. `agent-guide remove` takes the block and, when no
-text follows it, the separator out of each, deletes a file that `add` created
+text follows it, the separator out of each (whole line ends, LF or CRLF
+whichever is there now, and none when the blank line is no longer there),
+deletes a file that `add` created
 and that holds nothing else (never a symlink), then deletes the record. It
 prints `{"ok": true, "result": {"files": [{"file", "target", "action"}],
 "dryRun"}}`, `action` being `removed`, `deleted`, `missing` (no such file) or
@@ -4141,7 +4145,10 @@ them in the wrong order or not on lines of their own, one in UTF-16, and one
 that is not a regular file (for `add` also a dangling symlink) is left as it
 is: `Conflict`, exit 9. `remove` still does the other files and keeps the
 refused ones, and those it cannot write (`StorageError`, exit 10), in the
-record.
+record. It then prints the error on stderr as usual and, on stdout, every
+file: `{"ok": false, "result": {"files": […], "dryRun"}}`, where a file that
+failed has the `action` `failed` and an `error`. `--dry-run` does the same.
+Only a record that cannot be read gives no list.
 
 Hooks (`mind-palace hook run --agent claude-code|codex [--background]`)
 and the status line command (`mind-palace hook status`) are section 2.6,

@@ -101,3 +101,46 @@ func TestAgentGuideRefusesDamagedMarkers(t *testing.T) {
 		t.Errorf("the file changed: %q", b)
 	}
 }
+
+// One damaged file fails the command, which still says what happened to, or
+// in a dry run would happen to, every file.
+func TestAgentGuideRemoveReportsEveryFileWhenOneFails(t *testing.T) {
+	d := t.TempDir()
+	good, bad, record := filepath.Join(d, "good.md"), filepath.Join(d, "bad.md"), filepath.Join(d, "record.json")
+	os.WriteFile(good, []byte("# Rules\n"), 0o644)
+	for _, f := range []string{good, bad} {
+		guide(t, "add", "--file", f, "--record-file", record)
+	}
+	start, _, _ := strings.Cut(agentguide.Block, "\n")
+	os.WriteFile(bad, []byte(start+"\nmine\n"), 0o644)
+
+	for _, dryRun := range []bool{true, false} {
+		args := []string{"agent-guide", "remove", "--record-file", record}
+		if dryRun {
+			args = append(args, "--dry-run")
+		}
+		r := execStdin(t, "", args...)
+		if r.code != 9 || !strings.Contains(r.stderr, bad) || strings.Contains(r.stderr, good) {
+			t.Errorf("dry run %v: %d %s", dryRun, r.code, r.stderr)
+		}
+		var out guideOut
+		if err := json.Unmarshal([]byte(r.stdout), &out); err != nil {
+			t.Fatalf("dry run %v: stdout %q: %v", dryRun, r.stdout, err)
+		}
+		f := out.Result.Files
+		if out.OK || out.Result.DryRun != dryRun || len(f) != 2 ||
+			f[0].File != good || f[0].Action != agentguide.Removed || f[0].Error != "" ||
+			f[1].File != bad || f[1].Action != agentguide.Failed || !strings.Contains(f[1].Error, "end marker") {
+			t.Errorf("dry run %v: %+v", dryRun, out)
+		}
+	}
+	if b, _ := os.ReadFile(good); string(b) != "# Rules\n" {
+		t.Errorf("the good file: %q", b)
+	}
+
+	// Without a readable record there is no list, only the error.
+	os.WriteFile(record, []byte("{"), 0o600)
+	if r := execStdin(t, "", "agent-guide", "remove", "--record-file", record); r.code != 10 || r.stdout != "" {
+		t.Errorf("a broken record: %+v", r)
+	}
+}

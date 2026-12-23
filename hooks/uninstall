@@ -296,11 +296,29 @@ fi
 # The block that points agents at clued's guide, in the AGENTS.md or CLAUDE.md
 # files the setup added it to (the record names them). What cannot be removed,
 # or all of it without the binary, is named: the record goes with the data dir.
+# guide_files ACTION... prints the files of the command's output (one key per
+# line, "file" before "action") to which one of these actions happened.
+guide_files() {
+  awk -v want=" $* " '
+    /^ *"file": "/   { sub(/^ *"file": "/, ""); sub(/",?$/, ""); file = $0 }
+    /^ *"action": "/ { gsub(/^ *"action": "|",?$/, ""); if (index(want, " " $0 " ")) print "  " file }
+  ' <<<"$guide_out" | sed 's/\\u0026/\&/g; s/\\u003c/</g; s/\\u003e/>/g; s/\\\(["\\]\)/\1/g'
+}
 GUIDE_RECORD="${DATA_DIR}/agent-guide.json"
 if [[ -f "$GUIDE_RECORD" ]]; then
-  if "${PLUGIN_ROOT}/scripts/clued" agent-guide remove --record-file "$GUIDE_RECORD" &>/dev/null; then
-    echo "clued: removed clued's block from the AGENTS.md or CLAUDE.md files the setup added it to"
-  else
+  guide_failed=0
+  guide_out=$("${PLUGIN_ROOT}/scripts/clued" agent-guide remove --record-file "$GUIDE_RECORD" 2>/dev/null) || guide_failed=1
+  guide_done=$(guide_files removed deleted)
+  guide_missing=$(guide_files missing)
+  if [[ -n "$guide_done" ]]; then
+    echo "clued: removed clued's block from the AGENTS.md or CLAUDE.md files the setup added it to:"
+    echo "$guide_done"
+  fi
+  if [[ -n "$guide_missing" ]]; then
+    echo "clued: these files are gone; a copy that was moved still has clued's block, from \`<!-- clued agent guide: start -->\` to \`<!-- clued agent guide: end -->\`:" >&2
+    echo "$guide_missing" >&2
+  fi
+  if (( guide_failed )); then
     echo "clued: could not remove clued's block from these files; delete the lines from \`<!-- clued agent guide: start -->\` to \`<!-- clued agent guide: end -->\` by hand:" >&2
     # One "path" per line, as the record is written.
     sed -n 's/^ *"path": "\(.*\)",$/  \1/p' "$GUIDE_RECORD" >&2

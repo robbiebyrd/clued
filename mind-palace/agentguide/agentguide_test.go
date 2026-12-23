@@ -73,6 +73,7 @@ func TestAddThenRemoveGivesTheFileBack(t *testing.T) {
 		"mixed line ends":       "# Rules\r\nBe\nkind.\r\n",
 		"empty":                 "",
 		"not UTF-8":             "caf\xe9\n",
+		"lone CR at the end":    "# Rules\nBe kind.\r",
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
@@ -149,6 +150,42 @@ func TestRemoveKeepsLaterEdits(t *testing.T) {
 	e.remove(t)
 	if got := read(t, p); got != "top\nabove\n\nbelow\n" {
 		t.Errorf("got %q", got)
+	}
+}
+
+// A checkout or an editor may change the line ends or the blank line above
+// the block after setup: only a whole line end that is still that blank line
+// goes with the block.
+func TestRemoveAfterTheLineEndsChanged(t *testing.T) {
+	toCRLF := func(s string) string { return strings.ReplaceAll(s, "\n", "\r\n") }
+	toLF := func(s string) string { return strings.ReplaceAll(s, "\r\n", "\n") }
+	noBlankLine := func(s string) string {
+		s = strings.Replace(s, "\r\n\r\n"+startMarker, "\r\n"+startMarker, 1)
+		return strings.Replace(s, "\n\n"+startMarker, "\n"+startMarker, 1)
+	}
+	for name, tc := range map[string]struct {
+		content string
+		change  func(string) string
+		want    string
+	}{
+		"LF to CRLF":                      {"# Rules\nBe kind.\n", toCRLF, "# Rules\r\nBe kind.\r\n"},
+		"LF to CRLF, no final newline":    {"# Rules\nBe kind.", toCRLF, "# Rules\r\nBe kind."},
+		"CRLF to LF":                      {"# Rules\r\nBe kind.\r\n", toLF, "# Rules\nBe kind.\n"},
+		"CRLF to LF, no final newline":    {"# Rules\r\nBe kind.", toLF, "# Rules\nBe kind."},
+		"blank line deleted":              {"# Rules\nBe kind.\n", noBlankLine, "# Rules\nBe kind.\n"},
+		"blank line deleted, CRLF":        {"# Rules\r\nBe kind.\r\n", noBlankLine, "# Rules\r\nBe kind.\r\n"},
+		"blank line deleted, none before": {"# Rules\nBe kind.", noBlankLine, "# Rules\nBe kind.\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			p := e.write(t, "AGENTS.md", tc.content)
+			e.add(t, p)
+			e.write(t, "AGENTS.md", tc.change(read(t, p)))
+			e.remove(t)
+			if got := read(t, p); got != tc.want {
+				t.Errorf("after Remove: %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

@@ -203,7 +203,9 @@ func Add(file, recordFile string, dryRun bool) (Change, error) {
 
 // Remove takes the block out of every recorded file and drops the file from
 // the record. A file that is gone or has no block is no error; one that is
-// refused or cannot be written stays recorded, and the others are still done.
+// refused or cannot be written stays recorded, and the others are still done:
+// the changes are returned with the error, nil only when the record cannot be
+// read.
 func Remove(recordFile string, dryRun bool) ([]Change, error) {
 	rec, err := loadRecord(recordFile)
 	if err != nil {
@@ -251,7 +253,7 @@ func removeFrom(e entry, dryRun bool) (string, error) {
 	}
 	// With text after the block, what separated the block now separates that.
 	if after == "" {
-		before = strings.TrimSuffix(before, e.Separator)
+		before = cutSeparator(before, e.Separator)
 	}
 	content = before + after
 	if e.Created && strings.TrimSpace(content) == "" && !isLink(e.Path) {
@@ -337,6 +339,29 @@ func separator(content, eol string) string {
 		return eol
 	}
 	return eol + eol
+}
+
+// cutSeparator takes the separator Add put there off the end of before, the
+// text above the block. The line ends may have been converted since, or the
+// blank line deleted: only whole line ends go, and only when all of the
+// separator is still there, so the text's own last line end stays.
+func cutSeparator(before, sep string) string {
+	rest := before
+	n := strings.Count(sep, "\n")
+	for range n {
+		var ok bool
+		if rest, ok = strings.CutSuffix(rest, "\n"); !ok {
+			return before
+		}
+		rest = strings.TrimSuffix(rest, "\r")
+	}
+	switch {
+	case n == 1 && !strings.HasSuffix(rest, "\n"):
+		return before // the one line end left is the text's own
+	case n == 2 && strings.HasSuffix(before, sep):
+		return strings.TrimSuffix(before, sep) // keeps a text's own final "\r"
+	}
+	return rest
 }
 
 // linkTarget is what a symlink resolves to, "" for anything else and for a

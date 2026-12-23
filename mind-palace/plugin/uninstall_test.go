@@ -410,7 +410,7 @@ func TestUninstallRemovesTheAgentGuideBlock(t *testing.T) {
 		t.Run("removed "+strings.Join(args, ""), func(t *testing.T) {
 			home, file, env := setUp(t)
 			r := runScript(t, hook(t, "uninstall"), "", env, args...)
-			if r.code != 0 || !strings.Contains(r.stdout, "removed clued's block") {
+			if r.code != 0 || !strings.Contains(r.stdout, "removed clued's block") || !strings.Contains(r.stdout, file) {
 				t.Fatalf("got %+v", r)
 			}
 			if got := content(t, file); got != rules {
@@ -446,6 +446,49 @@ func TestUninstallRemovesTheAgentGuideBlock(t *testing.T) {
 		}
 		if content(t, file) != damaged {
 			t.Error("the file changed")
+		}
+	})
+
+	// A repository moved away, or on a disk that is not mounted, still has
+	// the block: the hook claims no removal and names the old path.
+	t.Run("a moved file is named, not claimed", func(t *testing.T) {
+		home, file, env := setUp(t)
+		dir := t.TempDir()
+		other := filepath.Join(dir, "a & b.md")
+		cmd := exec.Command(filepath.Join(binaryDir(t), "mind-palace"), "agent-guide", "add", "--file", other)
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("agent-guide add: %v\n%s", err, out)
+		}
+		moved := filepath.Join(dir, "moved.md")
+		if err := os.Rename(other, moved); err != nil {
+			t.Fatal(err)
+		}
+		before := content(t, moved)
+		r := runScript(t, hook(t, "uninstall"), "", env)
+		if r.code != 0 || !strings.Contains(r.stdout, "uninstall complete") {
+			t.Fatalf("got %+v", r)
+		}
+		if !strings.Contains(r.stdout, file) || strings.Contains(r.stdout, other) {
+			t.Errorf("stdout should name only the cleaned file:\n%s", r.stdout)
+		}
+		if !strings.Contains(r.stderr, "  "+other+"\n") || !strings.Contains(r.stderr, "moved") || strings.Contains(r.stderr, file) {
+			t.Errorf("stderr should name only the missing file:\n%s", r.stderr)
+		}
+		if content(t, moved) != before {
+			t.Error("the moved file changed")
+		}
+		mustNotExist(t, filepath.Join(home, ".claude/plugins/data/clued"), "data dir")
+	})
+
+	t.Run("only a moved file", func(t *testing.T) {
+		_, file, env := setUp(t)
+		if err := os.Rename(file, file+".moved"); err != nil {
+			t.Fatal(err)
+		}
+		r := runScript(t, hook(t, "uninstall"), "", env)
+		if r.code != 0 || strings.Contains(r.stdout, "removed clued's block") || !strings.Contains(r.stderr, file) {
+			t.Errorf("got %+v", r)
 		}
 	})
 }
