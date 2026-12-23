@@ -415,6 +415,53 @@ func TestSubagentLines(t *testing.T) {
 	mustFail(t, h, accountA, "PUT", "/subagent-lines", `42`, http.StatusBadRequest, KindInvalid)
 }
 
+// A line of another agent does not always name the folder it was written
+// in, and an excluded folder can be honoured only when it is known.
+func TestCodexLineNeedsItsFolder(t *testing.T) {
+	h, st := newHandler(t, Options{})
+	stored := func(collection string) int {
+		t.Helper()
+		found, err := st.Unenriched(context.Background(), collection, "none", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(found)
+	}
+	for _, c := range []struct {
+		path, collection string
+		body             func(agent, cwd string) any
+	}{
+		{"/transcript-lines", "transcript_lines", func(agent, cwd string) any {
+			l := line("s1", 1)
+			l.Agent, l.Cwd = agent, cwd
+			return []session.TranscriptLine{line("s1", 0), l}
+		}},
+		{"/subagent-lines", "subagent_lines", func(agent, cwd string) any {
+			lines := subBatch(2)
+			lines[1].Agent, lines[1].Cwd = agent, cwd
+			return lines
+		}},
+	} {
+		status, env := call(t, h, accountA, "PUT", c.path, c.body("codex", ""))
+		if status != http.StatusBadRequest || env.Error == nil || env.Error.Kind != KindInvalid ||
+			!strings.Contains(env.Error.Message, "line 1") || !strings.Contains(env.Error.Message, "cwd") {
+			t.Errorf("PUT %s without cwd = %d %+v, want 400 invalid naming the line and cwd", c.path, status, env.Error)
+		}
+		if n := stored(c.collection); n != 0 {
+			t.Errorf("PUT %s without cwd stored %d lines", c.path, n)
+		}
+		for _, agent := range []string{"", "claude-code"} {
+			mustOK(t, h, accountA, "PUT", c.path, c.body(agent, ""), nil)
+		}
+		var ack struct{ Upserted int }
+		mustOK(t, h, accountA, "PUT", c.path, c.body("codex", "/work/shop"), &ack)
+		if n := stored(c.collection); n != 2 || ack.Upserted != 2 {
+			t.Errorf("PUT %s with cwd: %d stored, %d acknowledged; want 2", c.path, n, ack.Upserted)
+		}
+	}
+	mustFail(t, h, accountA, "PUT", "/subagent-lines", session.SubagentLine{SessionID: "s1", SubagentID: "b", Agent: "codex"}, http.StatusBadRequest, KindInvalid)
+}
+
 // subagentCalls counts the store calls behind PUT /subagent-lines and can
 // fail the batch ones.
 type subagentCalls struct {
