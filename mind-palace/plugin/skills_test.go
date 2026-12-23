@@ -113,7 +113,9 @@ const (
 
 // removesDataDir matches a command that deletes the whole data folder (or its
 // launcher), not one of the folders inside it.
-var removesDataDir = regexp.MustCompile("(?m)rm -r?f +~/\\.claude/plugins/data/clued(/?(\\s|`|$)|/bin)")
+var removesDataDir = regexp.MustCompile(`(?m)\brm\s+(?:-[a-zA-Z]+\s+)+"?(?:~|\$HOME|\$\{HOME\})/\.claude/plugins/data/clued(?:/?"?(?:\s|;|&|\||$)|/bin)`)
+
+var bashBlock = regexp.MustCompile("(?ms)^```bash\n(.*?)^```")
 
 func uninstallSkill(t *testing.T) string {
 	t.Helper()
@@ -155,14 +157,58 @@ func TestUninstallSkillRemovesCodexHooksFirst(t *testing.T) {
 	if at < 0 {
 		t.Fatalf("the skill does not run %s", codexRemoval)
 	}
-	removals := removesDataDir.FindAllStringIndex(skill, -1)
-	if len(removals) == 0 {
+	// Only the commands count: prose that quotes one is not a step.
+	removals := 0
+	for _, block := range bashBlock.FindAllStringSubmatchIndex(skill, -1) {
+		for _, r := range removesDataDir.FindAllStringIndex(skill[block[2]:block[3]], -1) {
+			removals++
+			if block[2]+r[0] < at {
+				t.Errorf("the data folder is removed before the Codex hooks, at byte %d", block[2]+r[0])
+			}
+		}
+	}
+	if removals == 0 {
 		t.Fatal("found no command that removes the data folder: the pattern is out of date")
 	}
-	for _, r := range removals {
-		if r[0] < at {
-			t.Errorf("the data folder is removed before the Codex hooks, at: %q", skill[r[0]:r[1]])
+}
+
+func TestRemovesDataDirPattern(t *testing.T) {
+	for _, c := range []string{
+		"rm -rf ~/.claude/plugins/data/clued\n",
+		"rm -fr ~/.claude/plugins/data/clued/",
+		"rm -r -f ~/.claude/plugins/data/clued;",
+		`rm -rf "$HOME/.claude/plugins/data/clued"`,
+		"rm -f ~/.claude/plugins/data/clued/bin/clued-hook",
+	} {
+		if !removesDataDir.MatchString(c) {
+			t.Errorf("not matched: %q", c)
 		}
+	}
+	if c := "rm -rf ~/.claude/plugins/data/clued/catchup\n"; removesDataDir.MatchString(c) {
+		t.Errorf("matched: %q", c)
+	}
+}
+
+// The skill says what the non-interactive hooks/uninstall leaves behind, so
+// nobody takes it for a full replacement of the steps.
+func TestUninstallSkillSaysWhatTheScriptLeaves(t *testing.T) {
+	skill := uninstallSkill(t)
+	at := strings.Index(skill, "The non-interactive `hooks/uninstall`")
+	if at < 0 {
+		t.Fatal("the skill does not describe hooks/uninstall")
+	}
+	para, _, _ := strings.Cut(skill[at:], "\n\n")
+	_, not, found := strings.Cut(para, "It does not remove ")
+	if !found {
+		t.Fatal(`the paragraph lacks "It does not remove …"`)
+	}
+	for _, want := range []string{"~/data/db", "transcripts-mongo", "volume", "mcpServers.clued"} {
+		if !strings.Contains(not, want) {
+			t.Errorf("what hooks/uninstall does not remove lacks %q", want)
+		}
+	}
+	if strings.Contains(para, "same cleanup") {
+		t.Error("hooks/uninstall is not the same cleanup as the steps")
 	}
 }
 
@@ -177,10 +223,17 @@ func TestUninstallSkillKeepsTheCodexRecordOnFailure(t *testing.T) {
 		"by hand",
 		"warning",
 		"pointing at a missing launcher",
+		"ask again",
+		"When the config folder is about to be removed",
+		"If the record is still there",
+		"`modified`",
 	} {
 		if !strings.Contains(step, want) {
 			t.Errorf("the Codex step lacks %q", want)
 		}
+	}
+	if !strings.Contains(skillSection(t, uninstallSkill(t), "Step 5 "), "finish Step 4b before") {
+		t.Error("Step 5 does not say to finish Step 4b first")
 	}
 	if !strings.Contains(skillSection(t, uninstallSkill(t), "Step 8 "), "Codex hooks") {
 		t.Error("Step 8 does not report the Codex hooks' state")
