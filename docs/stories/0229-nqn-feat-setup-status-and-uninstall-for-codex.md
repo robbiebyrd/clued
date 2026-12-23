@@ -3,10 +3,10 @@ id: 0229-nqn
 title: Setup, status and uninstall for Codex
 purpose: A user turns Codex capture on in one step and is told when Codex hooks stop running.
 type: feat
-status: blocked
+status: pending
 priority: "3"
 created: "2026-12-21T14:50:57.369Z"
-updated: "2026-12-22T17:52:06.793Z"
+updated: "2026-12-23T03:13:04.445Z"
 tags:
   - codex
   - setup
@@ -31,6 +31,7 @@ progress:
     status: pending
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
+  - 59c992dc-7e02-4959-a73e-087c3c15b1de
 ---
 
 # Setup, status and uninstall for Codex
@@ -57,3 +58,5 @@ Opt-in, register, offer import, `/hooks` review.
 ## Work Log
 
 ### 2026-12-22T17:52:05.477Z - Blocked (2026-12-22): overlaps plan 0037-krm, whose Go installer registers Codex hooks through the stable launcher <data>/bin/clued-hook with install, check and uninstall (stories 0249-ud8, 0250-xbu). Rescope what is left once 0037-krm lands.
+
+### 2026-12-23T03:13:04.445Z - Unblocked (2026-12-23): plan 0037-krm is on main (v1.2.49). Rescope what is left against hook install|check|uninstall --agent codex (stories 0249-ud8, 0250-xbu) before starting.

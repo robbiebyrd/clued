@@ -7,7 +7,7 @@ status: pending
 priority: "2"
 effort: S
 created: "2026-12-22T21:58:21.375Z"
-updated: "2026-12-22T21:58:21.375Z"
+updated: "2026-12-23T03:15:21.876Z"
 tags:
   - codex
   - hooks
@@ -61,5 +61,9 @@ Reading the rollout itself (tailing, catch-up deltas, the transcript readers) st
 
 - [ ] VERIFY: `cd mind-palace && go test -race ./cli/ ./session/catchup/ ./session/ingest/`
 - [ ] [MANUAL] A Codex turn with the hooks installed in remote mode: `scripts/clued session find --agent codex --hotness hot` lists the session and `hook.log` gains no line
+- [ ] [MANUAL] With one Codex and one Claude Code session on the cloud, file_history lists both, search_commands finds a command from each and peers names the other (moved from 0262-r8p).
+- [ ] [MANUAL] Once the first Codex events are on Clued Cloud, the agent_event requeue of the Claude-Code-only enrichers (session migrate agent-events --requeue-skipped, run where the store is) was run once, so the events they skipped are enriched (moved from 0262-r8p).
 
 ## Work Log
+
+### 2026-12-23T03:15:21.876Z - Took over two manual checks from 0262-r8p (2026-12-23): the Codex and Claude Code side-by-side readers check and the one-time --requeue-skipped run; both need Codex events on the cloud, which this bug prevents.

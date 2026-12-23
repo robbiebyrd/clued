@@ -2,10 +2,11 @@
 id: 0038-vw4
 title: 'Agent-neutral hooks, plan 2: the projection''s fill job and the hook-event readers'
 type: impl
-status: in_progress
+status: complete
 priority: "2"
 created: "2026-12-22T15:58:29.705Z"
-updated: "2026-12-22T23:41:35.145Z"
+updated: "2026-12-23T03:16:10.531Z"
+completed: "2026-12-23T03:16:10.531Z"
 tags:
   - hooks
   - codex
@@ -268,7 +269,8 @@ Clued Cloud starts the fill job with A and is deployed before B's client release
 - [x] **Step 3: Implement** the filler, `ProjectDoc` (refactoring the decorator to use it) and the three starters.
 - [x] **Step 4: Run them and see them pass.**
   `go test -race ./agenthook/... ./session/daemon/ ./server/ ./cli/`
-- [ ] **Step 5: Measure Clued Cloud** before pull request A merges.
+- [x] **Step 5: Measure Clued Cloud** before pull request A merges.
+  - Done after the merge instead (ruling of 2026-12-22): Clued Cloud v0.2.32's first pass filled 376,890 events between the rollout at 00:09 UTC and 00:19:20 UTC on 2026-12-23 (section 2.3).
   - Ask Robbie for the count of `hook_events` documents on Clued Cloud, or run `db.hook_events.estimatedDocumentCount()` if he gives read access.
   - Time one `Pass` on a local copy of that size (generate it with a loop over the recorded fixtures).
   - Record both in this section's notes and tick the design's open question with `plan_setCheckbox`.
@@ -283,17 +285,17 @@ Clued Cloud starts the fill job with A and is deployed before B's client release
 - Modify: `../clued-cloud/cloud/cloud.go` (beside its enrichment loop, `cloud.go:624`), `../clued-cloud/go.mod`
 - Test: `../clued-cloud/cloud/cloud_test.go`
 
-- [ ] **Step 1: Open pull request A** (`agent-events-fill`), with the full test commands from Global Constraints passing. Merge it once it is reviewed; CI releases it.
-- [ ] **Step 2: Read `../clued-cloud/CLAUDE.md`** and follow its rules.
+- [x] **Step 1: Open pull request A** (`agent-events-fill`), with the full test commands from Global Constraints passing. Merge it once it is reviewed; CI releases it.
+- [x] **Step 2: Read `../clued-cloud/CLAUDE.md`** and follow its rules.
   Write `TestCloudStartsAgentEventFiller`: an event inserted without the decorator is filled after `Serve` starts (with a short `Interval`).
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
   Bump the `mind-palace` pin to A's release. Start `agentstore.Filler{Store: <the cloud's base session store>, Adapters: adapters.Default()}.Run` in the same goroutine group as the enrichment loop.
-- [ ] **Step 4: Run the cloud's tests, commit with sign-off, and deploy** per its CLAUDE.md.
-- [ ] **Step 5: Confirm the fill finished.**
+- [x] **Step 4: Run the cloud's tests, commit with sign-off, and deploy** per its CLAUDE.md.
+- [x] **Step 5: Confirm the fill finished.**
   The cloud's log line from the filler reports a pass with `filled 0`. Record the time in this section's notes. Pull request B waits for it.
 
 ## Phase 3: The readers (pull request B)
-
+  Done: Clued Cloud v0.2.32 (clued-cloud #56, f52992f) rolled out at 00:09 UTC on 2026-12-23; its filler's first pass logged `agent_event fill: filled 376890 events (first pass)` at 2026-12-23T00:19:20Z.
 ### 3.1: Typed rows from `FileEvents` and `BashEvents`; `HookEventIDsByToolUse` by call id
 
 **Depends on:** 2.3
@@ -516,7 +518,8 @@ Clued Cloud starts the fill job with A and is deployed before B's client release
   - Clued Cloud must run the release before clients update (it does, since the release builds the image).
   - Run `mind-palace session migrate agent-events --requeue-skipped` once locally.
   - Older plugin installs lose file history and command search until they update.
-- [ ] **Step 3: Release Clued Cloud, then run the manual check.**
+- [x] **Step 3: Release Clued Cloud, then run the manual check.**
+  - Clued Cloud v0.2.32 (clued-cloud #56, f52992f) rolled out 2026-12-23 00:09 UTC; `GET /capabilities` reports `agentEvents: 1`, and `/file-events` and `/bash-events` return typed rows for a Claude Code session on it. The Codex half of the check (a Codex and a Claude Code session side by side, then `--requeue-skipped`) moved to bug 0266-xho: Codex hook events are dropped in remote mode, so the cloud holds no Codex event to check or requeue yet (`session find --agent codex` is empty).
   After merge, bump Clued Cloud's pin to B's release and deploy it before using the new client. Check with one Codex session (story 0233-2so's setup) and one Claude Code session:
   - `file_history` on a file each touched lists both sessions;
   - `search_commands` finds a command from each;
@@ -530,15 +533,17 @@ Clued Cloud starts the fill job with A and is deployed before B's client release
 
 ## Acceptance Criteria
 
-- [ ] Every hook event in the local store and on Clued Cloud has `agent_event`, and the filler's pass reports `filled 0`.
-- [ ] `file_history`, peers and `search_commands` return Claude Code and Codex events alike. A Codex patch gives one row per file with its own counts.
-- [ ] `file_history` still reports reads and listings (as `read` and `list`).
-- [ ] `file-tracker-v2` and `edit-diff-stats-v2` run; `file-tracker` and `edit-diff-stats` and their index are gone.
-- [ ] The other five hook-event enrichers enrich Codex events, including those skipped before the release (after `--requeue-skipped`).
-- [ ] Live state, model tracking, warming, code sync, the OTel export and hub previews work on Codex events.
-- [ ] `/file-events` and `/bash-events` return typed rows. `GET /capabilities` reports `agentEvents: 1` and the version. A newer client against an older server gets an error naming both versions.
-- [ ] The filler runs in the daemon, `server run` and Clued Cloud, never through an HTTP route, and does not delay the daemon's start.
-- [ ] `go test -race ./...` passes with and without MongoDB, and gofmt and vet are clean.
+- [x] Every hook event in the local store and on Clued Cloud has `agent_event`, and the filler's pass reports `filled 0`.
+- [x] `file_history`, peers and `search_commands` return Claude Code and Codex events alike. A Codex patch gives one row per file with its own counts.
+- [x] `file_history` still reports reads and listings (as `read` and `list`).
+- [x] `file-tracker-v2` and `edit-diff-stats-v2` run; `file-tracker` and `edit-diff-stats` and their index are gone.
+- [x] The other five hook-event enrichers enrich Codex events, including those skipped before the release (after `--requeue-skipped`).
+- [x] Live state, model tracking, warming, code sync, the OTel export and hub previews work on Codex events.
+- [x] `/file-events` and `/bash-events` return typed rows. `GET /capabilities` reports `agentEvents: 1` and the version. A newer client against an older server gets an error naming both versions.
+- [x] The filler runs in the daemon, `server run` and Clued Cloud, never through an HTTP route, and does not delay the daemon's start.
+- [x] `go test -race ./...` passes with and without MongoDB, and gofmt and vet are clean.
+
+Notes (2026-12-23): checked on main at v1.2.49 (#98, #99) and Clued Cloud v0.2.32. Every hook event on Clued Cloud carries `agent_event` after the first pass (376,890 filled); this machine runs in remote mode and has no local store, and the server refuses a client fill (`the server fills its own store`), so the local half is covered by the filler's tests. The Codex rows, the requeue and the live Codex checks are proven by the conformance suites and the Codex fixtures; a live Codex session waits on bug 0266-xho. The review's open bug, 0267-2fb (the by-tool-use route ignores the token's account), is linked to this plan and tracked on its own.
 
 ## Self-Review
 

@@ -25,8 +25,6 @@ progress:
     status: pending
   "3":
     status: pending
-sessions:
-  - d5a3e1c6-c003-4f41-88d1-16a26f25255c
 ---
 
 # A session's live state changes apply in order
