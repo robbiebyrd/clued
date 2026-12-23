@@ -10,6 +10,7 @@ package render
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,13 +47,15 @@ const (
 )
 
 // Entry is one part of a turn: text, a tool call (Name and Summary), or a
-// tool result (Body, Error).
+// tool result (Body, Error). A result with an Author is what that other agent
+// wrote to this one.
 type Entry struct {
 	Kind    Kind
 	Name    string
 	Summary string
 	Body    string
 	Error   bool
+	Author  string
 }
 
 // Turn is the consecutive entries of one role.
@@ -153,6 +156,10 @@ func entriesOf(r record.Record, failed map[string]bool) (role string, entries []
 	}
 	for _, e := range r.Events {
 		switch {
+		case e.Step != nil && ofAnotherAgent(e.Step):
+			if text := strings.TrimSpace(e.Step.Text()); text != "" {
+				entries = append(entries, Entry{Kind: Result, Author: e.Step.Extensions.Facts().Author, Body: clip(text, resultChars)})
+			}
 		case e.Step != nil && isShown(e.Step, claudeCode):
 			if shown := e.Step.ShownRole(); shown != record.SourceSystem {
 				role = shown
@@ -160,6 +167,9 @@ func entriesOf(r record.Record, failed map[string]bool) (role string, entries []
 			entries = append(entries, stepEntries(e.Step, claudeCode)...)
 		case e.Action != nil && e.Action.Extensions.Facts().Injected == nil:
 			a := e.Action
+			if a.Extensions.Facts().ByUser {
+				role = record.SourceUser
+			}
 			if a.Name != "" {
 				entries = append(entries, callEntry(a, claudeCode))
 			}
@@ -170,6 +180,13 @@ func entriesOf(r record.Record, failed map[string]bool) (role string, entries []
 		}
 	}
 	return role, entries
+}
+
+// ofAnotherAgent reports whether the step is a message between agents, such as
+// what a subagent answered.
+func ofAnotherAgent(s *record.Step) bool {
+	in := s.Extensions.Facts().Injected
+	return in != nil && slices.Contains(in.Kinds, record.InjectedAgentMessage)
 }
 
 // isShown reports whether the step is something the user or the agent said:

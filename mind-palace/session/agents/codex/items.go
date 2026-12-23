@@ -87,8 +87,8 @@ func (d *decoder) command(id string, item session.Doc, at times) {
 		c.ShellCommand.ExitCode = &code
 	}
 	// What the user typed is no call of the model's.
-	nested := strings.HasPrefix(id, nestedID) || value.Str(item, "source") == "user_shell"
-	d.done(a, nested, at, record.ActionFacts{ResultKind: record.ResultBash})
+	byUser := value.Str(item, "source") == "user_shell"
+	d.done(a, byUser || strings.HasPrefix(id, nestedID), at, record.ActionFacts{ResultKind: record.ResultBash, ByUser: byUser})
 }
 
 // failed reads the status of an item, which some write in another case.

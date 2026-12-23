@@ -91,6 +91,8 @@ const StatusRunning = "running"
 type ActionFacts struct {
 	// Injected marks a result readers do not show, as it does a step.
 	Injected *Injected `json:"injected,omitempty" bson:"injected,omitempty"`
+	// ByUser marks a command the user typed, which is no call of the model's.
+	ByUser bool `json:"by_user,omitempty" bson:"by_user,omitempty"`
 	// ResultKind is set on a result with structure, which the fields after
 	// it describe.
 	ResultKind string `json:"result_kind,omitempty" bson:"result_kind,omitempty"`
