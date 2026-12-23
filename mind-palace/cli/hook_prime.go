@@ -16,6 +16,11 @@ import (
 // so a test can make a slow template late.
 var primeBudget = 3 * time.Second
 
+// primeTokenWait is the time the report may wait for a token before the
+// budget starts, when the clued server is reached with an environment key
+// and no token is cached.
+const primeTokenWait = 2 * time.Second
+
 // primeFill, when set by a test, replaces the prime report with text of the
 // length the budget allows.
 var primeFill func(budget int) string
@@ -64,12 +69,21 @@ func (a *App) preparePrime(ctx context.Context, ev *agenthook.Event) (any, error
 	if dir == "" {
 		return nil, nil
 	}
-	budget := primeBudget
-	ctx, cancel := context.WithTimeout(ctx, budget)
-	defer cancel()
 	opts := prime.Options{Compact: ev.Session.Source == "compact"}
 	collector, closeAll := a.primeCollector(ctx, dir, opts)
 	defer closeAll()
+	if collector.Server != nil {
+		// The health probe and the store lookups have deadlines shorter than
+		// an exchange may take. The token cache shares it with their clients
+		// and with the status review; without a token each lookup asks again
+		// and says why it has none.
+		tctx, cancel := context.WithTimeout(ctx, primeTokenWait)
+		_ = collector.Server.Authenticate(tctx)
+		cancel()
+	}
+	budget := primeBudget
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
 	// The hook input names the session that is starting.
 	collector.SessionID = currentSession(ev.Session.ID)
 	// Each store lookup gets a third of the budget, so a store that is down

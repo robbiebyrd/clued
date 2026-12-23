@@ -26,7 +26,7 @@ const (
 	peerGuardTimeout     = 1 * time.Second
 	stopGuardTimeout     = 2 * time.Second
 	statusReviewTimeout  = 3 * time.Second
-	primeTimeout         = 4 * time.Second
+	primeTimeout         = 6 * time.Second // primeTokenWait, primeBudget and a second to render
 	captureTimeout       = 10 * time.Second
 	contextWarmTimeout   = 3 * time.Second
 	daemonStartTimeout   = 15 * time.Second
