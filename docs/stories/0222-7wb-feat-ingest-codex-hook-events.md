@@ -3,11 +3,11 @@ id: 0222-7wb
 title: Ingest Codex hook events
 purpose: Codex hook events create Codex sessions and are stored translated.
 type: feat
-status: complete
+status: in_progress
 priority: "3"
 created: "2026-12-21T14:50:51.069Z"
-updated: "2026-12-23T03:12:54.827Z"
-started: "2026-12-23T03:12:54.045Z"
+updated: "2026-12-23T06:04:08.153Z"
+started: "2026-12-23T03:25:00.127Z"
 completed: "2026-12-23T03:12:54.827Z"
 tags:
   - codex
@@ -24,6 +24,8 @@ links:
   specs:
     - docs/plans/0030-nrn-dsgn-clued-for-codex-and-other-agents-through-open-standards.md
     - docs/plans/0032-z7t-impl-implement-clued-for-codex-and-other-agents.md
+  stories:
+    - ["0266-xho", "depends"]
   plans:
     - ["0033-tlp", "included", ["5.2"]]
     - ["0037-krm", "included"]
@@ -58,6 +60,8 @@ Per plan 0032-z7t section 5.2, including a golden that Claude Code events are un
 
 - [x] VERIFY: `cd mind-palace && go test ./session/ingest`
 - [x] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
+- [ ] [MANUAL] The Codex sessions already stored without an agent (on Clued Cloud: 01a29fbc…, 01a29fbe…, 01a29fbf…) are relabelled codex from their agent_event rows, or the story records why not
+- [ ] A Codex hook event through ingest creates a session with agent codex and a project_path in the decoded form backfill stores for Claude Code (the cwd encoded then decoded, as restore expects); a Claude Code session document gains no agent key; session find --agent codex lists it and --agent claude-code does not (test on the memory, Mongo and remote stores)
 
 ## Work Log
 
@@ -68,3 +72,9 @@ Per plan 0032-z7t section 5.2, including a golden that Claude Code events are un
 ### 2026-12-22T22:28:27.987Z - Hook-event half carried out by plan 2 of design 0036-how (0038-vw4): Codex hook events are projected to agent_event at insert and back-filled by the filler; the enrichers and readers work on the projection.
 
 ### 2026-12-23T03:12:46.391Z - Done by plans 0037-krm (#97) and 0038-vw4 (#98, #99), all on main as v1.2.49: Codex hook events are ingested by hook run --agent codex (the capture listener; the relay in remote mode), projected to agent_event at insert and back-filled, and read by the enrichers and readers; go test ./session/ingest and the full suite pass. The remote-mode drop of Codex events through catch-up is bug 0266-xho.
+
+### 2026-12-23T03:25:08.549Z - Reopened (2026-12-23, accepted by Robbie): criterion 'Codex hook events create Codex sessions' is not met. ingest.upsertSession (session/ingest/ingest.go:232) sets neither Agent nor ProjectPath, so hook-captured Codex sessions are stored as Claude Code: on Clued Cloud session find --agent codex is empty and the Codex sessions 01a29fbc/01a29fbe/01a29fbf list as claude-code. The fix is carried by bug 0266-xho; two criteria added.
+
+### 2026-12-23T05:37:11.604Z - Criterion wording changed (2026-12-23, controller ruling after review of 0266-xho): project_path is the decoded form backfill already stores for Claude Code, not the encoded folder name; the encoded form would break restore, which encodes the stored value again.
+
+### 2026-12-23T06:04:08.152Z - Rebuilt on main after the documentation restructure (2026-12-23): branch feat/codex-mcp-repo carries the reviewed code commits of feat/codex-continue, docs moved into the new layout; tests pass (race, MongoDB suites, plugin).

@@ -1,13 +1,14 @@
 ---
 id: 0266-xho
-title: 'Codex hook events are dropped in remote mode: catch-up refuses the rollout path'
+title: Codex sessions are stored as Claude Code sessions
 purpose: Store a Codex session's hook events even before its transcript can be read.
 type: bugs
-status: pending
+status: in_progress
 priority: "2"
 effort: S
 created: "2026-12-22T21:58:21.375Z"
-updated: "2026-12-23T03:15:21.876Z"
+updated: "2026-12-23T06:04:07.907Z"
+started: "2026-12-23T05:09:08.341Z"
 tags:
   - codex
   - hooks
@@ -18,44 +19,43 @@ planned_start: ""
 planned_end: ""
 order: 0
 links:
-  stories:
-    - ["0236-td7", "depends"]
   plans:
     - ["0033-tlp", "included"]
 progress:
   "1":
-    status: pending
+    status: in_progress
   "2":
     status: pending
   "3":
     status: pending
 sessions:
   - 59c992dc-7e02-4959-a73e-087c3c15b1de
+  - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
 
-# Codex hook events are dropped in remote mode: catch-up refuses the rollout path
+# Codex sessions are stored as Claude Code sessions
 
 ## Problem Statement
 
-With the Codex hooks installed (`hook install --agent codex`, branch agent-hooks db456f1) and clued in remote mode, a Codex turn runs every hook, but no event reaches the server: `session find --agent codex` lists nothing.
+With the Codex hooks installed and clued in remote mode, `session find --agent codex` lists nothing after a Codex turn, and `hook.log` gains one line per event: `catch-up: transcript path is outside the projects directory: "…/.codex/sessions/…/rollout-….jsonl"`.
 
-**Issue:** `hook.log` records, once per event: `codex: background listener capture: error: PostToolUse session=01a29fbe-…: catch-up: transcript path is outside the projects directory: "/home/<you>/.codex/sessions/2026/12/22/rollout-….jsonl"`. The capture listener runs the relay's catch-up (`session/catchup`, `ErrOutsideProjects`, `catchup.go:48`) on the event's `transcript_path`; a Codex rollout lives under `~/.codex/sessions`, not under the projects directory, so the catch-up fails and the event is not stored either. The local daemon has the same rule for tailing (`daemon.go:491`, warns and does not tail) but stores the event.
+**Issue (re-diagnosed 2026-12-23):** the events are not dropped. `captureRemote` (`mind-palace/cli/hook_relay.go`) stores the event through `svc.Handle` before `catchup.Run`, and the catch-up refusal only adds a `hook.log` line. The empty result comes from `ingest.upsertSession` (`mind-palace/session/ingest/ingest.go:232`), which sets neither `Agent` nor `ProjectPath` on the session, so `AgentName()` reports every hook-captured Codex session as `claude-code`. Seen on Clued Cloud: the Codex sessions `01a29fbc…`, `01a29fbe…` and `01a29fbf…` are listed with agent `claude-code`, while their `agent_event` rows say `codex`. The local daemon path goes through the same `ingest` code.
 
-**Impact:** Codex sessions leave no hook events in remote mode (Clued Cloud), so nothing of plan 1's Codex work is visible there until the transcript model (0236-td7, plan 0033) lands, and the `hook.log` fills with one line per event.
+**Impact:** every agent filter (`find_sessions agent=codex`, peers' labels, the side-by-side readers check) treats Codex sessions as Claude Code, and `hook.log` fills with one expected refusal per Codex event. The rollout itself (tailing, catch-up deltas, transcript readers) stays with 0236-td7; this bug does not wait on it.
 
 ## Steps
 
-### 1: Store the event before the catch-up
+### 1: Record the agent and project path
 
-In the capture listener (remote mode), store the hook event through `session/ingest` first and treat a catch-up refusal of a transcript outside the projects directory as a skip, not a failure: no `hook.log` line, no retry. The Claude Code path is unchanged.
+`ingest.upsertSession` sets `Agent` from the event's agent (left empty for Claude Code, so its documents do not change) and, for Codex, `ProjectPath` from the cwd in Claude Code's encoding. Check the remote store: a server without the `agent` field must not drop it silently (`remotesession` capabilities). Relabel the Codex sessions already stored without an agent from their `agent_event` rows, or record why not (0222-7wb).
 
-### 2: Test
+### 2: Silence the expected catch-up refusal
 
-A relay test posts the recorded Codex `PostToolUse` fixture with its rollout `transcript_path`: the event is stored (`agent_event.agent` = `codex`), `hook.log` stays empty, and `session find --agent codex` lists the session.
+In the remote capture path, a transcript outside the projects directory for a non-Claude-Code agent is a skip, not a problem: no `hook.log` line. The Claude Code path is unchanged.
 
-### 3: Transcript
+### 3: Tests and the cloud checks
 
-Reading the rollout itself (tailing, catch-up deltas, the transcript readers) stays with 0236-td7 and plan 0033; this story only stops the hook events from being dropped.
+A relay test posts the recorded Codex `PostToolUse` fixture with its rollout `transcript_path`: the session is stored with agent `codex`, `hook.log` stays empty, `session find --agent codex` lists it and `--agent claude-code` does not. Then the manual checks below on Clued Cloud.
 
 ## Acceptance Criteria
 
@@ -67,3 +67,9 @@ Reading the rollout itself (tailing, catch-up deltas, the transcript readers) st
 ## Work Log
 
 ### 2026-12-23T03:15:21.876Z - Took over two manual checks from 0262-r8p (2026-12-23): the Codex and Claude Code side-by-side readers check and the one-time --requeue-skipped run; both need Codex events on the cloud, which this bug prevents.
+
+### 2026-12-23T03:25:34.132Z - Re-diagnosed (2026-12-23, accepted by Robbie): the events are stored (svc.Handle runs before catchup.Run in captureRemote); the session is stored without an agent, so it lists as claude-code. Confirmed on Clued Cloud. No longer depends on 0236-td7; carries 0222-7wb's missing criterion.
+
+### 2026-12-23T05:09:10.840Z - Started on branch feat/codex-continue (implementer subagent), with 0222-7wb's two open criteria.
+
+### 2026-12-23T06:04:07.907Z - Rebuilt on main after the documentation restructure (2026-12-23): branch feat/codex-mcp-repo carries the reviewed code commits of feat/codex-continue, docs moved into the new layout; tests pass (race, MongoDB suites, plugin).
