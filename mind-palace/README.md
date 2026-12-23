@@ -36,7 +36,7 @@ Both kinds share: `id`, `title`, `type`, `status`, `priority`, optional
 below, `links` (`repo`, `specs`, `web`, `stories`, `plans`), `progress` and
 the managed `sessions`: the Claude Code sessions that wrote the document,
 appended once per session from `CLAUDE_CODE_SESSION_ID` by the CLI and the
-MCP server (see PROTOCOL.md).
+MCP server when the `sessionIds` setting allows it (see PROTOCOL.md).
 Plan files written with the earlier top-level `plans` key still parse and
 are rewritten under `links.plans`.
 
@@ -257,7 +257,10 @@ project slug on the clued server, instead of the one derived from the git
 origin), `codeSync` (`false` opts the repository out of code sync whatever
 the machine's `config.json` says; it never turns it on) and `github`
 (`branches`: `active`, `default` or `all`; `activeDays`; `maxBranches`, the
-GitHub App sync's branch policy).
+GitHub App sync's branch policy). `sessionIds` (`auto`, `always` or `never`)
+says when a write records its session's id in the document;
+[Session ids in documents](../docs/plans-and-stories.md#session-ids-in-documents)
+explains it.
 
 ```yaml
 plans:
@@ -529,6 +532,7 @@ the tools use, the port has hourly aggregates for analytics
 | `server/stack` | The container stack `mind-palace server init` generates (nginx front-end, clued server, MongoDB, FalkorDB with its generated password in 0600 `falkordb.password`, `falkordb.env` and `graph.env`) as a Docker Compose file or, for Apple Containers, as start and stop scripts with a launchd agent; its nginx and storage configs, a private name-constrained CA with a server certificate, the first token, and the trust-store plan behind `server trust`; under `~/.clued-server`: `mongo:8`, `--runtime` (`auto` picks compose when docker is installed), `stack.json` |
 | `remote` | The HTTP client the remote adapters share: base URL, bearer token, CA file, the plain-`http://`-off-loopback refusal, envelope decoding into typed errors |
 | `clientcfg` | Opens the plan and story services as the client does: the repository's config plus, in remote mode, the `clued-server` store as a secondary store, or as the primary for a shared project (`Remote.Shared`, from `GET /api/v1/me/workspaces`); resolves the project slug (`remote.project`, git origin, directory name) |
+| `repovis` | Learns whether the repository a folder is in is private, public or unknown from its git remotes (`gh repo view`, 2 s at most) and keeps the answer under `<config dir>/repo-visibility/`; `clientcfg` gives it to `service.WithSession` for `sessionIds: auto` |
 | `session` | The domain of the session capture: the documents stored for Claude Code sessions (hook events, transcript lines, blobs), the `Store` port, the enricher registry and the capture configuration (local and remote mode); standard library only |
 | `session/sessiontest` | The conformance suite every `session.Store` passes |
 | `session/mongosession` | The MongoDB `session.Store`: collections, indexes and the `session_full` view |
@@ -547,7 +551,7 @@ the tools use, the port has hourly aggregates for analytics
 | `session/limits` | Turns the status-line JSON into `LimitsSampled` events (context fill, five-hour and seven-day windows, model, cost) and decides which samples are worth storing; behind `mind-palace hook status`, installed as the status line by `register-hooks` when the config sets `statusLine: true` |
 | `session/agents/codex` | What the OpenAI Codex CLI records about a session: `Decode`, the `agentline` adapter for a rollout's lines, and `LimitsInput`, which turns a rollout's `token_count` record into the input `session/limits` samples; `testdata/` holds recordings of codex-cli 0.179.0 and what they show, invented lines for what no recording shows, and the golden records of both |
 | `session/structpatch` | Reduces the `structuredPatch` of an Edit, Write, MultiEdit or NotebookEdit result to the line span touched, lines added and removed, and the unified diff |
-| `session/gitinfo` | Git facts about a working directory (origin, branch and, for code sync, worktree root, HEAD, status, files, upstream, unpushed paths, default branch), each a bounded `git -C` call with argv, never a shell |
+| `session/gitinfo` | Git facts about a working directory (origin, the URLs of all remotes, branch and, for code sync, worktree root, HEAD, status, files, upstream, unpushed paths, default branch), each a bounded `git -C` call with argv, never a shell |
 | `session/hostinfo` | Describes the machine the process runs on |
 | `session/query` | The read use cases behind the MCP tools and the CLI: finding sessions, searching commands and transcripts, context, full record, transcript lines, activities, files, usage, telemetry, forgetting |
 | `session/restore` | Rebuilds a captured session's transcript, subagent transcripts and blobs in the layout Claude Code reads them from |
@@ -574,7 +578,7 @@ the tools use, the port has hourly aggregates for analytics
 | `collect/envprobe` | Development environment probes: languages, coverage artifacts, frontend markers, the build tool, a listening local port, a command on PATH |
 | `collect/fsprobe` | File system probes under a root: existence, globs, a file's first lines, line counts, find, content search |
 | `collect/gitprobe` | Git probes: cleanliness, commits since the latest tag, default branch, bounded log, diff stat, status, and read-only git commands through an allowlist |
-| `collect/ghprobe` | GitHub probes through the `gh` CLI: a branch's open pull request and other read-only commands, gated by `Allowed` so a probe can never merge, create, delete or log in |
+| `collect/ghprobe` | GitHub probes through the `gh` CLI: a branch's open pull request, a repository's visibility and other read-only commands, gated by `Allowed` so a probe can never merge, create, delete or log in |
 | `collect/jsonprobe` | JSON file probes: the value at a dot path, container sizes, key and value counts, and whether an MCP server appears in any place Claude Code reads MCP configuration from |
 | `collect/prime` | Composes the probes, the session store and the plan and story services into the report that primes a session: behind `context prime`, `context render`, the `prime` listener of `hook run` and the `prime_context` and `render_context` MCP tools |
 | `collect/ctxdata` | The typed values of collected context: what each probe and source returns and what the report templates render, each with a `Meta` saying whether it is fresh |

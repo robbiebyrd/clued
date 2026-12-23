@@ -68,6 +68,9 @@ func (s *Service) Create(ctx context.Context, input json.RawMessage, templateID 
 		return nil, err
 	}
 
+	// Before the lock and the number: another process may take the number
+	// for as long as this one waits.
+	ctx = s.startWrite(ctx)
 	s.palace.mu.Lock()
 	defer s.palace.mu.Unlock()
 
@@ -532,7 +535,7 @@ func hasStory(fm model.FrontMatter, id string) bool {
 // a hand edit of the local copy too (it does not push it first): the
 // content given is the whole new body.
 func (s *Service) Update(ctx context.Context, identifier, content string) (*model.Document, error) {
-	ctx = store.WithLocalOverwrite(ctx)
+	ctx = s.startWrite(store.WithLocalOverwrite(ctx))
 	d, err := s.resolve(ctx, identifier, false)
 	if err != nil {
 		return nil, err

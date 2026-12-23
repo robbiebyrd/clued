@@ -14,7 +14,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +29,104 @@ const gitTimeout = 2 * time.Second
 // or "" when there is none or git fails.
 func Origin(ctx context.Context, dir string) string {
 	return run(ctx, dir, "remote", "get-url", "origin")
+}
+
+// Remotes returns the fetch and push URLs of every remote of the repository
+// at dir and the URLs its branches use without a named remote (`git push -u
+// <url>`), each once, with git's insteadOf rewrites applied. A URL can hold a
+// credential: strip it before showing or storing one. A repository without a
+// remote and a directory outside any repository have none and no error; an
+// error means git failed and nothing is known.
+func Remotes(ctx context.Context, dir string) ([]string, error) {
+	out, err := output(ctx, dir, "remote", "-v")
+	if err != nil {
+		if outsideRepository(dir) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var names, urls []string
+	for _, line := range strings.Split(string(out), "\n") {
+		name, rest, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+		names = append(names, name)
+		// "<url> (fetch)" or "<url> (push)"; a partial clone adds " [<filter>]".
+		end := max(strings.LastIndex(rest, " (fetch)"), strings.LastIndex(rest, " (push)"))
+		if end >= 0 {
+			rest = rest[:end]
+		}
+		if !slices.Contains(urls, rest) {
+			urls = append(urls, rest)
+		}
+	}
+	unnamed, err := unnamedRemotes(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, u := range unnamed {
+		if slices.Contains(names, u) {
+			continue
+		}
+		// Prints the rewritten URL without contacting it.
+		out, err := output(ctx, dir, "ls-remote", "--get-url", "--", u)
+		if err != nil {
+			return nil, err
+		}
+		if u = strings.TrimSpace(string(out)); !slices.Contains(urls, u) {
+			urls = append(urls, u)
+		}
+	}
+	return urls, nil
+}
+
+// unnamedRemotes returns the values of branch.*.remote, branch.*.pushRemote
+// and remote.pushDefault that can be a URL or a path. One without a slash or
+// a colon is "." (this repository) or the name of a remote, which may be gone
+// or, from the user's own git config, never have been here.
+func unnamedRemotes(ctx context.Context, dir string) ([]string, error) {
+	out, err := runZ(ctx, dir, "config", "-z", "--get-regexp", `^(branch\..*\.(remote|pushremote)|remote\.pushdefault)$`)
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 { // no such key
+			return nil, nil
+		}
+		return nil, err
+	}
+	var values []string
+	for _, entry := range out {
+		_, value, _ := strings.Cut(entry, "\n")
+		if strings.ContainsAny(value, `/\:`) && !slices.Contains(values, value) {
+			values = append(values, value)
+		}
+	}
+	return values, nil
+}
+
+// outsideRepository reports that dir is certainly in no repository: neither
+// it nor a parent has a .git, and the environment names none.
+func outsideRepository(dir string) bool {
+	if os.Getenv("GIT_DIR") != "" {
+		return false
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return false
+	}
+	if dir, err = filepath.EvalSymlinks(dir); err != nil {
+		return false
+	}
+	for {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return true
+		}
+		dir = parent
+	}
 }
 
 // Branch returns the checked-out branch of the repository at dir, or ""

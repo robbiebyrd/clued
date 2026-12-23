@@ -4260,9 +4260,12 @@ Windows checkout), and with LF otherwise.
   patched.
 - `sessions`: the ids of the Claude Code sessions that wrote the document
   (each `^[A-Za-z0-9-]{8,64}$`, unique), in the order they first wrote it;
-  omitted when empty. Every write by the CLI or the `mind-palace` MCP server
+  omitted when empty. A write by the CLI or the `mind-palace` MCP server
   appends the id in `CLAUDE_CODE_SESSION_ID` once (an id of another shape
-  is not stamped); reads never stamp. `create` ignores the field in its
+  is not stamped) when the repository's `sessionIds` allows it (section
+  11.2); a read stamps only when it sends a hand edit of a shared project's
+  file to the server, and an id already in the list stays whatever
+  `sessionIds` says. `create` ignores the field in its
   input, `patchFrontMatter` rejects it (`ImmutableField`) and `update` keeps
   the stored list. The HTTP and WebSocket server, the clued server's store
   API and the GitHub sync stamp nothing.
@@ -4394,8 +4397,50 @@ storage:                     # every store writes fan out to; the first is the p
 server:   {addr: 127.0.0.1:8087}                 # the default of `mind-palace serve`
 remote:   {project: github.com__owner__repo}   # overrides the project slug derived from the git origin
 codeSync: false                                # keeps this repository out of code sync (section 4.4.1), whatever config.json says
+sessionIds: auto                               # auto, always or never: when a write adds the session's id to `sessions` (below)
 github:   {branches: active, activeDays: 14, maxBranches: 200}   # the GitHub App's branch policy (below)
 ```
+
+`sessionIds` (case and surrounding space ignored; another value is an
+error) decides whether a write adds its session's id to the document's
+`sessions` (section 10). It never removes an id:
+
+| Value | The id is written |
+|---|---|
+| `auto` (default) | When the files are in no git repository, in one without a remote, or in one whose every remote is known to be private. A remote that is public, internal to an enterprise, or of unknown visibility leaves it out |
+| `always` | Always; no remote is asked about |
+| `never` | Never |
+
+A clued from before this key, client or server, refuses a config file that
+has it as it refuses every unknown key; on a server that is a
+`plan_sync_problem`, and the GitHub App syncs none of the repository's plans
+and stories until the server is updated.
+
+Under `auto` the client (`repovis.Checker`) reads the fetch and push URLs
+of `git remote -v` in the folder the file store keeps the kind's documents
+in, not in the working directory, and the URLs in `branch.*.remote`,
+`branch.*.pushRemote` and `remote.pushDefault` (`git push -u <url>` names no
+remote). A github.com remote is asked about with
+`gh repo view github.com/<owner>/<name> --json visibility`, all of them at
+once and at most 2 s for the whole question. Any other host (GitHub
+Enterprise Server and ssh host aliases included), no `gh`, no login, no
+access, no answer in time or a git failure is unknown. Every write by a
+session asks, before it reads the document or allocates a number, so that it
+does not overwrite what is written while it waits. A read asks only when it is the one that sends
+a hand edit of a shared project's file to the server, which is a write. No
+failure reaches the write or a log.
+
+The answer is kept in `<config dir>/repo-visibility/<hash>.json`
+(`{"visibility": "private" | "public" | "unknown", "checkedAt": "<RFC
+3339>"}`, 0600, folder 0700; `<hash>` is the first 32 hex digits of the
+SHA-256 of `github.com/<owner>/<name>` in lower case, so neither a
+credential in the URL nor the repository's name is in it) and used for 24
+hours when private, 7 days when public and 15 minutes when unknown.
+
+Every store of the repository gets the same document, so `sessionIds`
+decides for the copy on a clued server too, also when the server is the
+primary store: the client always keeps files next to it, and copies that
+differed would read as edits.
 
 `github:` is read only by the GitHub App sync (`ghsync.ParseRepoConfig`,
 from the file on the repository's default branch); the client validates it

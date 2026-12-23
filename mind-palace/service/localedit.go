@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/robbiebyrd/clued/mind-palace/events"
@@ -41,6 +40,15 @@ func (s *Service) pushLocalEdit(ctx context.Context, id string) error {
 	if e == nil {
 		return nil
 	}
+	// This is a write, also inside a read. startWrite may wait, so the edit
+	// is read again after it.
+	ctx = s.startWrite(ctx)
+	if e, err = le.LocalEdit(ctx, s.kind.Name, id); err != nil {
+		return storageErr(err)
+	}
+	if e == nil {
+		return nil
+	}
 	// Only the body travels, as with Update: the front matter is the
 	// primary's, so a status, criterion state or any other field changed
 	// in the file by hand (outside the write-guard) never reaches the
@@ -54,9 +62,7 @@ func (s *Service) pushLocalEdit(ctx context.Context, id string) error {
 	d.Kind = s.kind.Name
 	d.Content = e.Doc.Content
 	d.FrontMatter.NormalizeDates()
-	if sid := s.palace.session; sid != "" && !slices.Contains(d.FrontMatter.Sessions, sid) {
-		d.FrontMatter.Sessions = append(d.FrontMatter.Sessions, sid)
-	}
+	s.creditSession(ctx, d)
 	d.FrontMatter.Updated = s.timestamp()
 	d.Content = markdown.SetH1(d.Content, d.FrontMatter.Title)
 	where := e.Store

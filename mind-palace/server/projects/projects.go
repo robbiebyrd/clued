@@ -69,7 +69,7 @@ func Slug(origin string) string {
 	if origin == "" {
 		return ""
 	}
-	host, path := splitOrigin(origin)
+	host, path := SplitOrigin(origin)
 	host = strings.ToLower(host)
 	if i := strings.LastIndex(host, ":"); i >= 0 && !strings.Contains(host, "]") {
 		host = host[:i] // port
@@ -101,10 +101,10 @@ func Slug(origin string) string {
 	return s
 }
 
-// splitOrigin separates an origin into host and path, handling URLs
+// SplitOrigin separates an origin into host and path, handling URLs
 // (ssh://, https://, git://, file://), scp-like forms (user@host:path) and
-// bare paths.
-func splitOrigin(origin string) (host, path string) {
+// bare paths. User info is dropped; a URL's host keeps its port.
+func SplitOrigin(origin string) (host, path string) {
 	if i := strings.Index(origin, "://"); i > 0 {
 		if u, err := url.Parse(origin); err == nil {
 			return u.Host, u.Path

@@ -103,3 +103,10 @@ server:
 # --to clued-server` brings the server up to date.
 # remote:
 #   project: github.com__owner__repo
+
+# When a write by an agent records the session it came from in the
+# document (the `sessions` front matter field, which the VSCode panel filters
+# by). auto: only when the files are in no repository, in one without a
+# remote, or in one whose every remote is known to be private; always; never.
+# Ids already in a document stay.
+# sessionIds: auto
