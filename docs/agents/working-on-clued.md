@@ -53,7 +53,7 @@ Keep `gofmt` clean and `go vet` silent; CI fails on either.
 
 Tool descriptions, parameter descriptions and server instructions of both
 MCP servers are budgeted for Codex's cap on plugin tools
-(`TestCodexPluginToolBudget`, `plugin/codex_budget_test.go`: 56,000 bytes
+(`TestCodexPluginToolBudget`, `plugin/codex_budget_test.go`: 57,500 bytes
 as Codex counts them at most, 120 bytes of instructions per server): keep
 them short, put a rule on the tool it applies to, never in the
 instructions (Codex repeats those in every tool).

@@ -110,9 +110,9 @@ instructions short: `TestCodexPluginToolBudget`
 (`mind-palace/plugin/codex_budget_test.go`) starts both servers as
 `mcp.json` does inside a plugin cache, counts each tool as Codex does but
 never lower (the longer, environment-qualified namespace; the input schema
-with Codex's additions and every keyword kept) and fails over 56,000 bytes
-for the two servers, which leaves 8,000 for other plugins, or over 120
-bytes of instructions for a server. Today that count is just under 56,000
+with Codex's additions and every keyword kept) and fails over 57,500 bytes
+for the two servers, which leaves 6,500 for other plugins, or over 120
+bytes of instructions for a server. Today that count is about 56,000
 bytes, 82 tools; Codex's own count, with its default namespace, is at least
 1,100 lower.
 

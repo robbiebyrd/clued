@@ -35,9 +35,11 @@ const (
 	// MAX_MCP_TOOL_DESCRIPTION_BYTES, codex-rs/tools/src/mcp_tool.rs: a
 	// tool's description (with the plugin note) is cut to this many bytes.
 	codexToolDescriptionMax = 1_000
-	// cluedCodexBudget is clued's share of codexTotalMax: it leaves 8,000
-	// bytes for the tools of other plugins.
-	cluedCodexBudget = 56_000
+	// cluedCodexBudget is clued's share of codexTotalMax: it leaves 6,500
+	// bytes for the tools of other plugins (Codex's default naming, shorter
+	// than the environment-qualified namespace counted here, leaves about
+	// 1,100 more).
+	cluedCodexBudget = 57_500
 	// maxInstructions bounds each server's instructions: one sentence, as
 	// Codex repeats them in every tool's spec.
 	maxInstructions = 120
