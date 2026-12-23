@@ -185,10 +185,11 @@ func (s *Server) RunStdio(ctx context.Context) error {
 	return s.MCP.Run(ctx, &mcp.StdioTransport{})
 }
 
-const instructions = `Mind Palace: create, read, update and monitor Plans (design and implementation plans) and Stories (issues: bugs, features, improvements, chores, tasks), stored as Markdown with YAML front matter.
-Tools are named <kind>_<operation> (plan_create, story_setStatus); sync and getConfig span both kinds.
-Start with plan_getTemplate / story_getTemplate to learn the content layouts and <kind>_getSchema / getConfig for the creation schemas, types, statuses and workflow.
-Every write is validated; status changes follow the configured workflow (see <kind>_getTransitions). A story cannot be completed while an acceptance criterion is open (story_getCriteria, story_setCriterion). Documents are also resources at plan://<id> and story://<id> (Markdown; append /json for the structured form); subscribe to them or call watch to receive updates.`
+// instructions are the server's instructions. Codex repeats them in the
+// spec of every tool (plugin/codex_budget_test.go), so they hold one
+// sentence; the rules a model must follow are in the descriptions of the
+// tools that apply them (setStatus: the workflow and the open criteria).
+const instructions = `Plans and stories; JSON results.`
 
 // ToolName returns the tool name of an operation of a kind.
 func (s *Server) ToolName(kindName, op string) string {
@@ -224,7 +225,7 @@ func (s *Server) addTools() {
 				// The core tier leaves the inlined document schema out of
 				// the tool list; getSchema serves it.
 				schema, err = op.CompactInputSchema(svc)
-				description += fmt.Sprintf(" The input's JSON Schema is returned by %s.", s.ToolName(k.Name, "getSchema"))
+				description += fmt.Sprintf(" Input schema: %s; content layout: %s.", s.ToolName(k.Name, "getSchema"), s.ToolName(k.Name, "getTemplate"))
 			}
 			if err != nil {
 				continue
@@ -249,8 +250,8 @@ func (s *Server) addTools() {
 	}
 	s.MCP.AddTool(&mcp.Tool{
 		Name:        s.opts.ToolPrefix + "watch",
-		Description: "Block until one of the given documents (or any document when none are given) changes, or the timeout passes. Returns the events seen. Use it to monitor progress when resource subscriptions are not available.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{"kind":{"type":"string","enum":["plan","story"],"description":"Document kind to watch (empty = every kind)"},"ids":{"type":"array","items":{"type":"string"},"description":"Document ids to watch (empty = every document of the kind)"},"plans":{"type":"array","items":{"type":"string"},"description":"Shortcut: plan ids to watch"},"stories":{"type":"array","items":{"type":"string"},"description":"Shortcut: story ids to watch"},"timeoutSeconds":{"type":"number","description":"Seconds to wait (default 30, max 600)"},"topics":{"type":"array","items":{"type":"string"},"description":"Topic mode: event topics to watch (plan, story, template, session, ...; * = all but hook and transcript). Returns CloudEvents and next, a position to pass as since"},"types":{"type":"array","items":{"type":"string"},"description":"Topic mode: narrow by event type (exact, or a prefix ending in *)"},"subjects":{"type":"array","items":{"type":"string"},"description":"Topic mode: narrow by subject"},"scope":{"type":"string","enum":["project","account"],"description":"Topic mode: project (default) or account"},"projects":{"type":"array","items":{"type":"string"},"description":"Topic mode, account scope: project slugs to watch"},"since":{"description":"Topic mode: resume after this position, the next of the last call (\"<epoch>:<seq>\" or {epoch, seq}); absent = from now"}},"additionalProperties":false}`),
+		Description: "Wait until a document changes (those named, else any) or the timeout; returns the events. With topics: CloudEvents and next, narrowed by types, subjects, scope, projects, since. For clients that cannot subscribe to plan://<id>, story://<id>.",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"kind":{"type":"string","enum":["plan","story"]},"ids":{"type":"array","items":{"type":"string"}},"plans":{"type":"array","items":{"type":"string"},"description":"Plan ids (sets kind)"},"stories":{"type":"array","items":{"type":"string"},"description":"Story ids (sets kind)"},"timeoutSeconds":{"type":"number","description":"Default 30, max 600"},"topics":{"type":"array","items":{"type":"string"},"description":"plan, story, session, …; * = all but hook and transcript"},"types":{"type":"array","items":{"type":"string"},"description":"Exact, or a prefix ending in *"},"subjects":{"type":"array","items":{"type":"string"}},"scope":{"type":"string","enum":["project","account"],"description":"Default project"},"projects":{"type":"array","items":{"type":"string"},"description":"Slugs (account scope)"},"since":{"description":"The last call's next; absent = from now"}},"additionalProperties":false}`),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, s.watch)
 }
