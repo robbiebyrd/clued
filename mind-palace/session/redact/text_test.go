@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/robbiebyrd/clued/mind-palace/session"
 )
 
 // madeUpToken has the form of a GitHub token.
@@ -149,7 +151,7 @@ func TestValueOfARepeatedKeyIsMasked(t *testing.T) {
 
 func TestTextThatIsNoJSONIsNotMasked(t *testing.T) {
 	r, _ := New(nil)
-	for _, text := range []string{"", "plain " + madeUpToken, `{"a":"b`, `{"a":"b\`, `{"a":1} "x"`, "{\"a\":\"\xff\"}"} {
+	for _, text := range []string{"", "plain " + madeUpToken, `{"a":"b`, `{"a":"b\`, `{"a":1} "x"`, "{\"a\":\"\xff\"}", "{\"a\":\"\xff" + madeUpToken + "\"}", "{\"a\":\"<private>\xff</private>\"}"} {
 		if got, ok := r.JSONText(text); ok || got != "" {
 			t.Errorf("JSONText(%q) = %q, %v; want no text", text, got, ok)
 		}
@@ -180,5 +182,53 @@ func TestKeysFollowValue(t *testing.T) {
 	}
 	if got, ok := maskStrings(`{"key" : {"in":"v:"}, "l":["x" ,"y"]}`, upper); !ok || got != `{"KEY" : {"IN":"V:"}, "L":["X" ,"Y"]}` {
 		t.Errorf("with masked keys = %s, %v", got, ok)
+	}
+}
+
+// The text of a line is compared with a value that may hold types decoding
+// does not give.
+func TestDecodesTo(t *testing.T) {
+	for _, c := range []struct {
+		text string
+		v    any
+		want bool
+	}{
+		{`null`, nil, true},
+		{`null`, false, false},
+		{`{"a":[1,"x",true,null,{}]}`, map[string]any{"a": []any{1.0, "x", true, nil, map[string]any{}}}, true},
+		{`{"a":1}`, map[string]any{"a": 2.0}, false},
+		{`{"a":1}`, map[string]any{"b": 1.0}, false},
+		{`{"a":null}`, map[string]any{"b": nil}, false},
+		{`{"a":1}`, map[string]any{"a": 1.0, "b": nil}, false},
+		{`{"a":1,"b":null}`, map[string]any{"a": 1.0}, false},
+		{`[1]`, []any{1.0, 2.0}, false},
+		{`[1,2]`, []any{1.0}, false},
+		{`["1"]`, []any{1.0}, false},
+		{`[]`, map[string]any{}, false},
+		{`{}`, map[string]any(nil), false}, // its JSON is null
+		{`null`, map[string]any(nil), true},
+		{`[]`, []any(nil), false},
+		{`{"a":{"n":1},"l":["x"]}`, map[string]any{"a": session.Doc{"n": 1}, "l": []string{"x"}}, true},
+		{`{"a":{"n":1},"l":["x"]}`, map[string]any{"a": session.Doc{"n": 2}, "l": []string{"x"}}, false},
+	} {
+		if got := decodesTo(c.text, c.v); got != c.want {
+			t.Errorf("decodesTo(%s, %#v) = %v, want %v", c.text, c.v, got, c.want)
+		}
+	}
+}
+
+// BenchmarkManySmallValues is a line of 8 MiB with as many small values as
+// fit: a server has to mask it well within the time its client waits.
+func BenchmarkManySmallValues(b *testing.B) {
+	r, _ := New(nil)
+	text := "[" + strings.Repeat(`{"ab":1},`, 8<<20/9) + "1]"
+	var v any
+	if err := json.Unmarshal([]byte(text), &v); err != nil {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		if _, ok := r.lineText(text, v); !ok {
+			b.Fatal("not masked")
+		}
 	}
 }

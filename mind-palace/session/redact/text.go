@@ -3,7 +3,6 @@ package redact
 import (
 	"bytes"
 	"encoding/json"
-	"reflect"
 	"strings"
 	"unicode/utf8"
 )
@@ -25,11 +24,14 @@ func (r *Redactor) JSONText(text string) (masked string, ok bool) {
 // lineText is JSONText for a text whose masked value the caller has: ok is
 // false also when the text is not the one of line.
 func (r *Redactor) lineText(text string, line any) (masked string, ok bool) {
+	if !utf8.ValidString(text) {
+		return "", false
+	}
 	masked, ok = maskStrings(text, func(v any) any {
 		out, _ := r.Value(v)
 		return out
 	})
-	if !ok || !utf8.ValidString(masked) || !decodesTo(masked, line) {
+	if !ok || !decodesTo(masked, line) {
 		return "", false
 	}
 	return masked, true
@@ -53,8 +55,8 @@ func maskStrings(text string, value func(any) any) (masked string, ok bool) {
 		if to < 0 {
 			return "", false
 		}
-		var s string
-		if json.Unmarshal([]byte(rest[from:to]), &s) != nil {
+		s, ok := unquoted(rest[from:to])
+		if !ok {
 			return "", false
 		}
 		after := strings.TrimLeft(rest[to:], " \t\r\n")
@@ -84,6 +86,20 @@ func stringEnd(text string, from int) int {
 		}
 	}
 	return -1
+}
+
+// unquoted is the string that a JSON string of valid UTF-8 stands for. One
+// without an escape or a control character, as most are, is what its quotes
+// hold.
+func unquoted(text string) (s string, ok bool) {
+	s = text[1 : len(text)-1]
+	for i := range len(s) {
+		if s[i] == '\\' || s[i] < ' ' {
+			err := json.Unmarshal([]byte(text), &s)
+			return s, err == nil
+		}
+	}
+	return s, true
 }
 
 func maskString(s string, isKey bool, value func(any) any) (string, bool) {
@@ -117,9 +133,49 @@ func decodesTo(text string, v any) bool {
 	if json.Unmarshal([]byte(text), &got) != nil {
 		return false
 	}
-	if reflect.DeepEqual(got, v) {
+	if sameValue(got, v) {
 		return true
 	}
 	raw, err := json.Marshal(v)
-	return err == nil && json.Unmarshal(raw, &want) == nil && reflect.DeepEqual(got, want)
+	return err == nil && json.Unmarshal(raw, &want) == nil && sameValue(got, want)
+}
+
+// sameValue reports whether two decoded JSON values are equal, and false for
+// any type that decoding does not give. For a line of many small values it
+// takes a fraction of the time of reflect.DeepEqual.
+func sameValue(a, b any) bool {
+	switch x := a.(type) {
+	case map[string]any:
+		y, ok := b.(map[string]any)
+		if !ok || y == nil || len(x) != len(y) {
+			return false
+		}
+		for k, e := range x {
+			if other, ok := y[k]; !ok || !sameValue(e, other) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		y, ok := b.([]any)
+		if !ok || y == nil || len(x) != len(y) {
+			return false
+		}
+		for i, e := range x {
+			if !sameValue(e, y[i]) {
+				return false
+			}
+		}
+		return true
+	case string:
+		y, ok := b.(string)
+		return ok && x == y
+	case float64:
+		y, ok := b.(float64)
+		return ok && x == y
+	case bool:
+		y, ok := b.(bool)
+		return ok && x == y
+	}
+	return a == nil && b == nil
 }
