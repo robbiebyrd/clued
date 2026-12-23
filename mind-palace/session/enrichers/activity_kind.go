@@ -59,8 +59,8 @@ const (
 // sub-agent's description or the commit message's first line, at most 300
 // characters. ToolName and ToolUseID are set for a tool call, ToolUseID and
 // IsError for a tool result; a call that holds its result has all three.
-// Blocks lists the kinds of the content blocks after the first when a line
-// holds several. Author names the agent a message between agents is from.
+// Blocks lists the kinds of the other content blocks when a line holds
+// several. Author names the agent a message between agents is from.
 type ActivityKindResult struct {
 	Kind      string   `json:"kind" bson:"kind"`
 	Label     string   `json:"label" bson:"label"`
@@ -97,8 +97,15 @@ func classifyActivity(r agentline.Record) ActivityKindResult {
 		return otherActivity(r)
 	}
 	// The first block decides, but what the harness added to a prompt does
-	// not hide the prompt.
-	at := max(slices.IndexFunc(rows, func(a ActivityKindResult) bool { return a.Label != ActivityInjected }), 0)
+	// not hide the prompt, nor do the pictures another agent than Claude Code
+	// writes before the words.
+	at := -1
+	if r.Agent != session.AgentClaudeCode {
+		at = slices.IndexFunc(rows, func(a ActivityKindResult) bool { return a.Kind == ActivityUser })
+	}
+	if at < 0 {
+		at = max(slices.IndexFunc(rows, func(a ActivityKindResult) bool { return a.Label != ActivityInjected }), 0)
+	}
 	first := rows[at]
 	for i, a := range rows {
 		if i != at {

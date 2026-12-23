@@ -1782,7 +1782,7 @@ the agent's own name for the tool. For Codex:
 | an update: a line that adds to a call of another line | `result` with the call's `tool_use_id` when it holds output or an exit code, else `other` without the id (a sub-agent that started) |
 | only what Codex added to the conversation (instructions, the surroundings) | `other` with the label `injected` and an empty `detail` |
 | a message from one agent to another | the same, with the sender in `author` and the text as `detail` |
-| a prompt behind parts Codex added | `user`; the added parts are `other` in `blocks` |
+| a prompt behind parts Codex added or behind a picture or sound | `user`; the parts before it are `other` in `blocks` |
 | the end of a turn, a turn an error ended, a compaction | `turn`, `api_error` (never `turn` as well), `compaction` |
 | turns taken back | `other`, with their number as `detail` |
 

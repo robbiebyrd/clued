@@ -275,6 +275,53 @@ func TestActivityOfAnInjectedStep(t *testing.T) {
 	}
 }
 
+// TestActivityOfAPromptWithAPicture: the words are what the line is about,
+// also where the picture stands before them, as Codex writes it.
+func TestActivityOfAPromptWithAPicture(t *testing.T) {
+	const open, picture, end, words = `{"type":"input_text","text":"<image name=[Image #1]>"}`, `{"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgo="}`,
+		`{"type":"input_text","text":"</image>"}`, `{"type":"input_text","text":"What is wrong here?"}`
+	prompt := func(parts ...string) session.Doc {
+		return codexLine(t, "response_item", `{"type":"message","role":"user","content":[`+strings.Join(parts, ",")+`]}`)
+	}
+	asked := ActivityKindResult{Kind: ActivityUser, Label: ActivityUser, Detail: "What is wrong here?", Blocks: []string{ActivityOther}}
+	for _, tc := range []struct {
+		name string
+		doc  session.Doc
+		want ActivityKindResult
+	}{
+		{"before the words", prompt(open, picture, end, words), asked},
+		{"behind the words", prompt(words, open, picture, end), asked},
+		{"alone", prompt(open, picture, end), ActivityKindResult{Kind: ActivityOther, Label: record.PartImage}},
+		// Of Claude Code the first block decides.
+		{"of Claude Code", transcriptLine("user", "user", []any{
+			map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}},
+			map[string]any{"type": "text", "text": "What is wrong here?"}}),
+			ActivityKindResult{Kind: ActivityOther, Label: record.PartImage, Blocks: []string{ActivityUser}}},
+	} {
+		if got := activityOf(t, tc.doc); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: got %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestActivityOfAResultWithoutABlock: the structured result of a Claude Code
+// line without a tool_result belongs to no call, so it is no result.
+func TestActivityOfAResultWithoutABlock(t *testing.T) {
+	for _, tc := range []struct {
+		content any
+		want    ActivityKindResult
+	}{
+		{[]any{}, ActivityKindResult{Kind: ActivityOther, Label: "user"}},
+		{"hi", ActivityKindResult{Kind: ActivityUser, Label: ActivityUser, Detail: "hi"}},
+	} {
+		doc := transcriptLine("user", "user", tc.content)
+		doc.Line()["toolUseResult"] = map[string]any{"stdout": "x", "exitCode": 1.0}
+		if got := activityOf(t, doc); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("content %v: got %+v, want %+v", tc.content, got, tc.want)
+		}
+	}
+}
+
 // TestActivityOfAHugeLine: one goroutine enriches the lines of every account,
 // so the time must grow with the line, not with its square. Quadratic code
 // takes far longer than the limit, linear code a small part of it.
