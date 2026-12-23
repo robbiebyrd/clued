@@ -11,6 +11,8 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
 )
 
 const (
@@ -84,52 +86,94 @@ type capturedLine struct {
 }
 
 // excerptText is the text a transcript line of the agent says, for its
-// excerpt.
-func excerptText(_ string, _ int, line map[string]any) string { return lineText(line) }
-
-func lineText(line map[string]any) string {
+// excerpt: that of its message, copies of one included, with the thoughts,
+// calls and results in it. A line without one says what the raw line has as
+// its own text.
+func excerptText(agent string, seq int, line map[string]any) string {
 	var parts []string
 	add := func(s string) {
 		if s != "" {
 			parts = append(parts, s)
 		}
 	}
-	var blocks func(v any)
-	blocks = func(v any) {
-		switch c := v.(type) {
-		case string:
-			add(c)
-		case []any:
-			for _, b := range c {
-				m, ok := b.(map[string]any)
-				if !ok {
-					continue
-				}
-				for _, k := range []string{"text", "thinking"} {
-					if s, ok := m[k].(string); ok {
-						add(s)
-					}
-				}
-				if name, ok := m["name"].(string); ok {
-					in, _ := json.Marshal(m["input"])
-					add(name + " " + string(in))
-				}
-				if rc, ok := m["content"]; ok {
-					blocks(rc)
-				}
+	r := agentline.Decode(agent, seq, line)
+	if typ, _, _ := strings.Cut(r.Native, ":"); r.Agent != session.AgentClaudeCode || typ != record.SourceSystem {
+		for _, e := range r.Events {
+			if e.Step != nil {
+				addStep(add, e.Step)
+			}
+			if e.Action != nil {
+				addAction(add, e.Action)
 			}
 		}
-	}
-	if msg, ok := line["message"].(map[string]any); ok {
-		blocks(msg["content"])
 	}
 	for _, k := range []string{"content", "text", "summary", "raw"} {
 		if len(parts) > 0 {
 			break
 		}
-		blocks(line[k])
+		addRaw(add, line[k])
 	}
 	return strings.Join(parts, " ")
+}
+
+// addRaw adds the texts of content no record has read: a text, or blocks with
+// a text, a thought, a call or content of their own.
+func addRaw(add func(string), content any) {
+	if text, ok := content.(string); ok {
+		add(text)
+	}
+	blocks, _ := content.([]any)
+	for _, item := range blocks {
+		b, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, k := range []string{"text", "thinking"} {
+			if text, ok := b[k].(string); ok {
+				add(text)
+			}
+		}
+		if name, ok := b["name"].(string); ok {
+			in, _ := json.Marshal(b["input"])
+			add(name + " " + string(in))
+		}
+		addRaw(add, b["content"])
+	}
+}
+
+func addStep(add func(string), s *record.Step) {
+	calls := s.Actions // one for each action part, in the same order
+	for _, p := range s.Content {
+		switch {
+		case p.Type == record.PartAction && len(calls) > 0:
+			addAction(add, &calls[0])
+			calls = calls[1:]
+		case p.Text != nil:
+			add(*p.Text)
+		case p.Reasoning != nil:
+			add(p.Reasoning.Text)
+		case p.Data != nil: // a block of a type no part is for
+			addRaw(add, []any{p.Data})
+		}
+	}
+	if s.Compaction != nil {
+		add(s.Compaction.Summary)
+	}
+}
+
+// addAction adds a call, its result, or both.
+func addAction(add func(string), a *record.Action) {
+	if a.Name != "" {
+		in, _ := json.Marshal(a.Arguments)
+		add(a.Name + " " + string(in))
+	}
+	for _, p := range a.Output {
+		if p.Text != nil {
+			add(*p.Text)
+		} else if p.Data != nil {
+			addRaw(add, []any{p.Data})
+		}
+	}
 }
 
 func lineMap(v any) map[string]any {
