@@ -54,6 +54,10 @@ func TestDecodeFindsTheAdapter(t *testing.T) {
 			t.Errorf("agent %q: %s", agent, jsonOf(t, r))
 		}
 	}
+	rollout := map[string]any{"type": "response_item", "payload": map[string]any{"type": "message", "role": "assistant", "content": "hello"}}
+	if r := Decode(session.AgentCodex, 1, rollout); r.V < 1 || r.Agent != session.AgentCodex || len(r.Events) != 1 {
+		t.Errorf("Codex: %s", jsonOf(t, r))
+	}
 	r := Decode("some-agent", 1, line)
 	if got := jsonOf(t, r); got != `{"v":0,"agent":"some-agent"}` || len(r.Notes) != 1 {
 		t.Errorf("an unknown agent gives %s with the notes %q", got, r.Notes)

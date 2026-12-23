@@ -3,7 +3,8 @@
 Real recordings from the OpenAI Codex CLI, for the Codex agent adapter (plan
 0033-tlp, stories 0208-8fw and 0209-tdt). Nothing here is written by hand
 except `environment/plugin-hook-env.txt` (transcribed from a hook's log, see
-below); `environment/mcp-tools-call.json` was redacted by hand (section 6).
+below) and `synthetic.txt`; `environment/mcp-tools-call.json` was redacted by
+hand (section 6), and `golden/` is computed.
 
 ## Pinned version
 
@@ -27,6 +28,8 @@ account listed). OS: Linux x86_64, `TZ` = UTC.
 | `hooks/<scenario>/NN-<Event>.json` | Every hook payload Codex sent on stdin, in arrival order (pretty-printed by the redaction) |
 | `environment/` | What a hook process and an MCP server process see (env, cwd, argv), the MCP `initialize` params, and one `tools/call` with its `_meta` (`mcp-tools-call.json`, see section 6) |
 | `redact.sh` | The redaction that turned the raw recordings into these files |
+| `synthetic.txt` | Invented rollout lines for what no recording shows, in the shape Codex's source gives them. The comment before a line names it and, for a new shape, the source file under `codex-rs/` |
+| `golden/` | The neutral record (`session/agentline`) of every line of `rollouts/` and `synthetic.txt`, written by `go test ./session/agents/codex -run TestGoldenRecords -update` |
 
 Scenarios (all in a scratch git repository, `/tmp/scratch/codex-scratch`):
 

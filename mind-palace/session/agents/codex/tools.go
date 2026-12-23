@@ -1,0 +1,433 @@
+package codex
+
+import (
+	"encoding/json"
+	"net/url"
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/robbiebyrd/clued/mind-palace/agenthook"
+	hook "github.com/robbiebyrd/clued/mind-palace/agenthook/codex"
+	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/value"
+)
+
+// The names of Codex's own tools that more than one line speaks of.
+const (
+	toolCommand = "exec_command"
+	toolPatch   = "apply_patch"
+	toolSpawn   = "spawn_agent"
+	toolWait    = "wait_agent"
+	toolClose   = "close_agent"
+)
+
+// call reads a call of the model's. Its result is on a later line.
+func (d *decoder) call(typ string, p session.Doc) {
+	a := record.Action{ActionID: d.idOf(value.Str(p, "call_id"))}
+	switch typ {
+	case "local_shell_call":
+		do := value.Object(p["action"])
+		a.Name, a.Arguments = "local_shell", do
+		a.Canonical = shellCommand(do["command"], value.Str(do, "working_directory"))
+	case "tool_search_call":
+		a.Name, a.Arguments = "tool_search", arguments(p["arguments"])
+		a.Canonical = &record.Canonical{Type: record.KindResourceDiscovery,
+			ResourceDiscovery: &record.ResourceDiscovery{Query: value.Str(a.Arguments, "query"), Types: []string{"tool"}}}
+	case "custom_tool_call":
+		a.Name, a.Arguments = value.Str(p, "name"), arguments(p["input"])
+		a.Canonical = canonicalCall(a.Name, a.Arguments)
+	default:
+		a.Name, a.Arguments = value.Str(p, "name"), arguments(p["arguments"])
+		if server, tool, ok := mcpName(value.Str(p, "namespace"), a.Name); ok {
+			a.Name, a.Canonical = mcpTool(server, tool)
+		} else {
+			a.Canonical = canonicalCall(a.Name, a.Arguments)
+		}
+	}
+	if a.Name == "" {
+		d.note("a call has no name")
+		return
+	}
+	d.commandFolder(a.Canonical)
+	d.action(a)
+}
+
+// hosted reads a call that the model's provider ran itself: no other line
+// has its result.
+func (d *decoder) hosted(id, name string, args map[string]any, c *record.Canonical, output []record.Part) {
+	d.action(record.Action{ActionID: d.idOf(id), Name: name, Arguments: args, Canonical: c, Output: output, Extensions: resultOf(record.ResultText)})
+}
+
+func (d *decoder) idOf(id string) string {
+	if id == "" {
+		return record.MadeUpID(d.seq, 0)
+	}
+	return id
+}
+
+// resultOf are the facts of a result with nothing beside its output to say.
+func resultOf(kind string) *record.Extensions[record.ActionFacts] {
+	return record.Extend(record.ActionFacts{ResultKind: kind})
+}
+
+// commandFolder makes the folder of a command the line's own, when it is a
+// whole path.
+func (d *decoder) commandFolder(c *record.Canonical) {
+	if c != nil && c.ShellCommand != nil && path.IsAbs(c.ShellCommand.Cwd) {
+		d.Cwd = c.ShellCommand.Cwd
+	}
+}
+
+// arguments are those of a call: an object, the JSON text of one, or the
+// free text of a custom tool, which is then its "input".
+func arguments(v any) map[string]any {
+	if v == nil || v == "" {
+		return nil
+	}
+	if o := value.Object(v); o != nil {
+		return o
+	}
+	if text, ok := v.(string); ok {
+		var o map[string]any
+		if json.Unmarshal([]byte(text), &o) == nil && o != nil {
+			return o
+		}
+	}
+	return map[string]any{"input": v}
+}
+
+// mcpName takes the server and the tool from the name of an MCP tool, which
+// is in two fields or, from older versions, in one.
+func mcpName(namespace, name string) (server, tool string, ok bool) {
+	if namespace != "" {
+		server, ok = strings.CutPrefix(namespace, "mcp__")
+		server, tool = strings.TrimSuffix(server, "__"), name
+	} else if rest, is := strings.CutPrefix(name, "mcp__"); is {
+		server, tool, ok = strings.Cut(rest, "__")
+	}
+	return server, tool, ok && server != "" && tool != ""
+}
+
+// mcpTool is the name of an MCP server's tool, as hooks report it, and what
+// a call of it does.
+func mcpTool(server, tool string) (string, *record.Canonical) {
+	return "mcp__" + server + "__" + tool, &record.Canonical{Type: record.KindMCPTool, MCP: &record.MCP{ServerName: server, ToolName: tool}}
+}
+
+// canonicalCall is what a call of one of Codex's own tools does, nil for a
+// tool no reader tells apart. The arguments are those of the handlers in
+// core/src/tools/handlers.
+func canonicalCall(tool string, args session.Doc) *record.Canonical {
+	switch tool {
+	case "exec":
+		return &record.Canonical{Type: record.KindScriptExec, ScriptExec: &record.ScriptExec{Language: "javascript"}}
+	case toolCommand, "shell":
+		command := args["cmd"]
+		if command == nil {
+			command = args["command"]
+		}
+		return shellCommand(command, value.Str(args, "workdir"))
+	case toolPatch:
+		ops, _ := hook.ParsePatch(value.Str(args, "input")) // what parsed is kept
+		return several(patched(ops))
+	case toolSpawn:
+		return &record.Canonical{Type: record.KindSubagent, Reason: value.Str(args, "task_name"), Subagent: &record.Subagent{}}
+	case toolWait:
+		return waitForAgents()
+	case toolClose:
+		return stopAgent(value.Str(args, "target"))
+	case "write_stdin":
+		send := &record.ShellSendInput{Input: value.Str(args, "chars")}
+		if id, ok := value.Number(args["session_id"]); ok {
+			send.TaskID = strconv.Itoa(id)
+		}
+		return &record.Canonical{Type: record.KindShellSendInput, ShellSendInput: send}
+	case "request_user_input":
+		return &record.Canonical{Type: record.KindElicitation, Elicitation: elicitation(value.List(args["questions"]))}
+	}
+	return nil
+}
+
+func waitForAgents() *record.Canonical {
+	return &record.Canonical{Type: record.KindMessageRead, MessageRead: &record.MessageRead{Wait: true}}
+}
+
+func stopAgent(id string) *record.Canonical {
+	return &record.Canonical{Type: record.KindTaskStop, TaskStop: &record.TaskStop{TaskID: id}}
+}
+
+// elicitation joins the questions; choices belong to a single one only.
+func elicitation(questions []any) *record.Elicitation {
+	e := &record.Elicitation{}
+	var texts []string
+	for _, q := range questions {
+		question := value.Object(q)
+		if text := value.Str(question, "question"); text != "" {
+			texts = append(texts, text)
+		}
+		if len(questions) != 1 {
+			continue
+		}
+		for _, o := range value.List(question["options"]) {
+			if label := value.Str(value.Object(o), "label"); label != "" {
+				e.Choices = append(e.Choices, label)
+			}
+		}
+	}
+	e.Question = strings.Join(texts, "\n")
+	return e
+}
+
+// webAction is what a hosted web search did (protocol/src/models.rs
+// WebSearchAction).
+func webAction(do session.Doc) *record.Canonical {
+	if address := value.Str(do, "url"); address != "" {
+		return &record.Canonical{Type: record.KindWebFetch, WebFetch: &record.WebFetch{URL: address}}
+	}
+	query := value.Str(do, "query")
+	if query == "" {
+		var queries []string
+		for _, q := range value.List(do["queries"]) {
+			if s, _ := q.(string); s != "" {
+				queries = append(queries, s)
+			}
+		}
+		query = strings.Join(queries, "\n")
+	}
+	return &record.Canonical{Type: record.KindSearch, Search: &record.Search{Query: query, Source: "web"}}
+}
+
+func imageGeneration(p session.Doc) *record.Canonical {
+	return &record.Canonical{Type: record.KindGenerateMedia,
+		GenerateMedia: &record.GenerateMedia{Modality: record.PartImage, Prompt: value.Str(p, "revised_prompt")}}
+}
+
+// images is the picture of an image generation, whose bytes are the result.
+func images(result any) []record.Part {
+	if data, _ := result.(string); data != "" {
+		return []record.Part{mediaPart(record.PartImage, session.Doc{"mimeType": "image/png", "data": data})}
+	}
+	return []record.Part{}
+}
+
+// shellCommand is a command given as its arguments or as one text.
+func shellCommand(command any, cwd string) *record.Canonical {
+	c := &record.ShellCommand{Cwd: folder(cwd)}
+	if text, ok := command.(string); ok {
+		c.Command = text
+	} else {
+		var argv []string
+		for _, a := range value.List(command) {
+			if s, ok := a.(string); ok {
+				argv = append(argv, s)
+			}
+		}
+		c.Command = commandText(argv)
+	}
+	return &record.Canonical{Type: record.KindShellCommand, ShellCommand: c}
+}
+
+// commandText is argv as a person would type it: the script of a shell that
+// runs one, without the shell, or else the arguments, quoted.
+func commandText(argv []string) string {
+	if n := len(argv); n >= 3 {
+		shell := strings.ToLower(argv[0][strings.LastIndexAny(argv[0], `/\`)+1:])
+		switch strings.TrimSuffix(shell, ".exe") + " " + strings.ToLower(argv[n-2]) {
+		case "powershell -command", "pwsh -command", "cmd /c":
+			return argv[n-1]
+		}
+	}
+	return hook.CommandString(argv)
+}
+
+// folder is a folder as a plain path. Codex writes some as a file: address
+// (utils/path-uri), where a Windows drive has a slash before it.
+func folder(address string) string {
+	if !strings.HasPrefix(address, "file://") {
+		return address
+	}
+	u, err := url.Parse(address)
+	if err != nil {
+		return strings.TrimPrefix(address, "file://")
+	}
+	if len(u.Path) > 2 && u.Path[0] == '/' && u.Path[2] == ':' {
+		return u.Path[1:]
+	}
+	if u.Host != "" && u.Host != "localhost" {
+		return "//" + u.Host + u.Path
+	}
+	return u.Path
+}
+
+// patched is what each operation of a patch does. The patch has no line
+// numbers, so there is no diff.
+func patched(ops []agenthook.FileOp) []record.Canonical {
+	var out []record.Canonical
+	for _, op := range ops {
+		switch op.Op {
+		case agenthook.OpWrite:
+			out = append(out, writeFile(record.FileWrite{Path: op.Path, Operation: record.WriteCreate}))
+		case agenthook.OpEdit:
+			out = append(out, writeFile(record.FileWrite{Path: op.Path, Operation: record.WriteEdit}))
+		case agenthook.OpDelete:
+			out = append(out, deleteFile(op.Path))
+		case agenthook.OpMove:
+			out = append(out, moveFile(op.From, op.Path))
+			if len(op.Hunks) > 0 {
+				out = append(out, writeFile(record.FileWrite{Path: op.Path, Operation: record.WriteEdit}))
+			}
+		}
+	}
+	return out
+}
+
+func writeFile(w record.FileWrite) record.Canonical {
+	return record.Canonical{Type: record.KindFileWrite, FileWrite: &w}
+}
+
+func deleteFile(path string) record.Canonical {
+	return record.Canonical{Type: record.KindFileDelete, FileDelete: &record.FileDelete{Path: path}}
+}
+
+func moveFile(from, to string) record.Canonical {
+	return record.Canonical{Type: record.KindFileMove, FileMove: &record.FileMove{Source: from, Destination: to}}
+}
+
+// several is one call that does all of the actions. A patch that cannot be
+// read is a write of an unknown file.
+func several(actions []record.Canonical) *record.Canonical {
+	switch len(actions) {
+	case 0:
+		c := writeFile(record.FileWrite{})
+		return &c
+	case 1:
+		return &actions[0]
+	}
+	return &record.Canonical{Type: record.KindMulti, Multi: &record.Multi{Actions: actions}}
+}
+
+// output reads the result of a call on an earlier line.
+func (d *decoder) output(typ string, p session.Doc) {
+	parts := d.parts(p["output"])
+	if typ == "tool_search_output" {
+		parts = foundTools(p["tools"])
+	}
+	id := value.Str(p, "call_id")
+	if id == "" && typ != "tool_search_output" {
+		// A hook, the token budget or an approved plan writes such an
+		// output for the model (core/src/hook_runtime.rs).
+		if len(parts) > 0 {
+			kind := strings.Trim(value.Str(p, "namespace")+"."+value.Str(p, "name"), ".")
+			d.step(record.Step{Source: record.SourceSystem, Content: parts, Extensions: record.Extend(record.StepFacts{
+				Injected: &record.Injected{Kinds: []string{firstText(kind, typ)}}})})
+		}
+		return
+	}
+	a := record.Action{ActionID: d.idOf(id), Output: parts}
+	facts := record.ActionFacts{ResultKind: record.ResultText}
+	text := a.OutputText()
+	head := readHead(text)
+	a.Errored = head.failed || head.exitCode != nil && *head.exitCode != 0
+	facts.Interrupted = head.interrupted
+	if _, plain := p["output"].(string); plain && isRefusal(text) {
+		a.Errored, a.Error = true, &record.ErrorInfo{Code: declined}
+	}
+	// apply_patch has such a head too, but it is a custom tool.
+	if typ == "function_call_output" && head.command {
+		facts.ResultKind = record.ResultBash
+		if head.body != text {
+			facts.Stdout = &head.body
+		}
+		if head.exitCode != nil {
+			a.Canonical = &record.Canonical{Type: record.KindShellCommand, ShellCommand: &record.ShellCommand{ExitCode: head.exitCode}}
+		}
+	}
+	a.Extensions = record.Extend(facts)
+	d.action(a)
+}
+
+// foundTools names the tools a search found, without their definitions.
+func foundTools(tools any) []record.Part {
+	names := []any{}
+	for _, t := range value.List(tools) {
+		if name := value.Str(value.Object(t), "name"); name != "" {
+			names = append(names, name)
+		}
+	}
+	return []record.Part{{Type: record.PartData, Data: map[string]any{"type": "tools", "names": names}}}
+}
+
+// head is what Codex writes before the output of a tool.
+type head struct {
+	command     bool // it ran a command
+	exitCode    *int
+	failed      bool
+	interrupted bool
+	body        string
+}
+
+// headLine are the lines of a head but the exit code: ExecCommandToolOutput
+// in core/src/tools/context.rs and format_exec_output_for_model in
+// core/src/tools/mod.rs.
+var (
+	headLine = regexp.MustCompile(`^(?:Chunk ID: |Wall time:? |Process running with session ID |Original token count: |Total output lines: |Script (?:completed|failed|terminated|running))`)
+	exitLine = regexp.MustCompile(`^(?:Process exited with code|Exit code:) (-?\d{1,10})$`)
+	aborted  = regexp.MustCompile(`^(?:aborted by user after [\d.]+s|Wall time: [\d.]+ seconds\naborted by user)$`)
+)
+
+func readHead(text string) head {
+	h := head{body: text, failed: isFailure(text)}
+	if aborted.MatchString(strings.TrimSpace(text)) {
+		h.interrupted, h.failed = true, true
+		return h
+	}
+	read, rest := head{body: text}, text
+	for {
+		line, after, found := strings.Cut(rest, "\n")
+		if line == "Output:" {
+			read.body = after
+			return read
+		}
+		if m := exitLine.FindStringSubmatch(line); m != nil {
+			if code, err := strconv.Atoi(m[1]); err == nil {
+				read.exitCode, read.command = &code, true
+			}
+		} else if !headLine.MatchString(line) {
+			return h
+		}
+		switch {
+		case strings.HasPrefix(line, "Chunk ID: "), strings.HasPrefix(line, "Process running"):
+			read.command = true
+		case line == "Script failed":
+			read.failed = true
+		case line == "Script terminated":
+			read.interrupted = true
+		}
+		if !found {
+			return h
+		}
+		rest = after
+	}
+}
+
+// failures are how the output of a call begins that Codex could not run.
+var failures = []string{
+	"unsupported call: ", "unsupported custom tool call: ", "aborted before ", // core/src/tools/registry.rs, parallel.rs
+	"failed to parse function arguments: ", "exec_command failed: ", "write_stdin failed: ", // core/src/tools/handlers
+	"apply_patch verification failed: ", "failed to parse apply_patch: ", "execution error: ", // apply_patch.rs, core/src/tools/events.rs
+}
+
+func isFailure(text string) bool { return hasAnyPrefix(text, failures) }
+
+func hasAnyPrefix(text string, starts []string) bool {
+	text = strings.TrimSpace(text)
+	for _, s := range starts {
+		if strings.HasPrefix(text, s) {
+			return true
+		}
+	}
+	return false
+}

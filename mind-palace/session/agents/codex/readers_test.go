@@ -1,0 +1,467 @@
+package codex_test
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/value"
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
+)
+
+// These tests read whole rollouts as a later reader of the records will.
+
+func recordsOf(t testing.TB, rollout string) []record.Record {
+	t.Helper()
+	var out []record.Record
+	for _, l := range recorded(t, rollout) {
+		out = append(out, codex.Decode(l.seq, l.line))
+	}
+	return out
+}
+
+// steps and actions are the events of the records, in order.
+func steps(records []record.Record) (out []record.Step) {
+	for _, r := range records {
+		for _, e := range r.Events {
+			if e.Step != nil {
+				out = append(out, *e.Step)
+			}
+		}
+	}
+	return out
+}
+
+func actions(records []record.Record) (out []record.Action) {
+	for _, r := range records {
+		for _, e := range r.Events {
+			if e.Action != nil {
+				out = append(out, *e.Action)
+			}
+		}
+	}
+	return out
+}
+
+// folded joins what the records say of each call: a later event adds to an
+// earlier one of the same id, and of a command to what is known of it.
+func folded(records []record.Record) map[string]record.Action {
+	out := map[string]record.Action{}
+	for _, a := range actions(records) {
+		all, known := out[a.ActionID]
+		if !known {
+			out[a.ActionID] = a
+			continue
+		}
+		if a.Name != "" {
+			all.Name, all.Arguments = a.Name, a.Arguments
+		}
+		if a.Output != nil {
+			all.Output, all.Extensions = a.Output, a.Extensions
+		}
+		all.Errored = all.Errored || a.Errored
+		if a.Error != nil {
+			all.Error = a.Error
+		}
+		switch {
+		case all.Canonical == nil:
+			all.Canonical = a.Canonical
+		case a.Canonical != nil && a.Canonical.ShellCommand != nil && all.Canonical.ShellCommand != nil:
+			command := *all.Canonical.ShellCommand
+			if c := a.Canonical.ShellCommand; c.Command != "" {
+				command.Command, command.Cwd = c.Command, c.Cwd
+			}
+			if code := a.Canonical.ShellCommand.ExitCode; code != nil {
+				command.ExitCode = code
+			}
+			all.Canonical = &record.Canonical{Type: record.KindShellCommand, ShellCommand: &command}
+		case a.Canonical != nil && a.Canonical.Subagent != nil && a.Canonical.Subagent.TrajectoryID != "":
+			all.Canonical = a.Canonical
+		}
+		out[a.ActionID] = all
+	}
+	return out
+}
+
+// said are the texts of the steps shown as the role's.
+func said(records []record.Record, role string) []string {
+	var out []string
+	for _, s := range steps(records) {
+		if text := s.Text(); s.ShownRole() == role && text != "" {
+			out = append(out, text)
+		}
+	}
+	return out
+}
+
+// copies are the texts of the items of a rollout that repeat what the user
+// or the agent said, which gives a second opinion on the messages.
+func copies(t testing.TB, rollout, item, part string) []string {
+	t.Helper()
+	var out []string
+	for _, l := range recorded(t, rollout) {
+		it := value.Object(value.Object(value.Object(l.line)["payload"])["item"])
+		if value.Str(it, "type") != item {
+			continue
+		}
+		for _, c := range value.List(it["content"]) {
+			if text := value.Str(value.Object(c), "text"); value.Str(value.Object(c), "type") == part {
+				out = append(out, text)
+			}
+		}
+	}
+	return out
+}
+
+// TestTheConversation compares who said what with Codex's own items: what it
+// added to a message is never shown as the user's.
+func TestTheConversation(t *testing.T) {
+	for name := range rollouts {
+		records := recordsOf(t, name)
+		if got, want := said(records, "user"), copies(t, name, "UserMessage", "text"); !slices.Equal(got, want) {
+			t.Errorf("%s: the user said %q, want %q", name, got, want)
+		}
+		got, want := said(records, record.RoleAssistant), copies(t, name, "AgentMessage", "Text")
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: the agent said %q, want %q", name, got, want)
+		}
+		if len(want) == 0 && name != "h-interrupt" { // stopped before a reply
+			t.Errorf("%s has no reply", name)
+		}
+		for _, s := range steps(records) {
+			if in := s.Extensions.Facts().Injected; in != nil && s.ShownRole() == "user" {
+				t.Errorf("%s: injected text %v is shown as the user's", name, in.Kinds)
+			}
+		}
+	}
+}
+
+// TestNoTextTwice has the one case the design allows: a script prints what a
+// command in it already printed. The files of a subagent and of a fork do
+// not repeat their parent's.
+func TestNoTextTwice(t *testing.T) {
+	for name := range rollouts {
+		records := recordsOf(t, name)
+		seen := map[string]bool{}
+		once := func(text string) {
+			if text != "" && seen[text] {
+				t.Errorf("%s: twice in the records: %.80q", name, text)
+			}
+			seen[text] = true
+		}
+		for _, s := range steps(records) {
+			for _, p := range s.Content {
+				if p.Text != nil {
+					once(*p.Text)
+				}
+				if p.Reasoning != nil {
+					once(p.Reasoning.Text)
+				}
+			}
+			if s.Compaction != nil {
+				once(s.Compaction.Summary)
+			}
+		}
+		scripts := map[string]bool{}
+		for _, a := range actions(records) {
+			if a.Name == "exec" {
+				scripts[a.ActionID] = true
+			}
+			if !scripts[a.ActionID] {
+				once(a.OutputText())
+			}
+		}
+	}
+}
+
+// TestEachResultHasACall holds for every action: it is a call, or adds to
+// one on an earlier line. And no call has two results.
+func TestEachResultHasACall(t *testing.T) {
+	for name := range rollouts {
+		called, answered := map[string]bool{}, map[string]bool{}
+		for _, a := range actions(recordsOf(t, name)) {
+			if a.Name != "" && called[a.ActionID] {
+				t.Errorf("%s: two calls %s", name, a.ActionID)
+			}
+			if a.Name == "" && !called[a.ActionID] {
+				t.Errorf("%s: %s has no call", name, a.ActionID)
+			}
+			called[a.ActionID] = true
+			if a.Output != nil && answered[a.ActionID] {
+				t.Errorf("%s: two results of %s", name, a.ActionID)
+			}
+			answered[a.ActionID] = answered[a.ActionID] || a.Output != nil
+		}
+		for id := range called {
+			if !answered[id] {
+				t.Errorf("%s: %s has no result", name, id)
+			}
+		}
+	}
+}
+
+// TestUsageEqualsCodexsTotal sums the metrics and compares them with the
+// total beside the last ones, which for a fork goes on from its parent's.
+func TestUsageEqualsCodexsTotal(t *testing.T) {
+	total := func(rollout string) (sum, codexs record.Metrics) {
+		var thread string
+		for _, l := range recorded(t, rollout) {
+			r := codex.Decode(l.seq, l.line)
+			if r.Native == "session_meta" && len(r.Events) > 0 {
+				thread = r.ThreadID
+			}
+			if r.Native != "token_usage_record" {
+				continue
+			}
+			if r.ThreadID != thread {
+				t.Errorf("%s: usage of the thread %q in the file of %q", rollout, r.ThreadID, thread)
+			}
+			m := r.Events[0].Step.Metrics
+			sum.InputTokens += m.InputTokens
+			sum.OutputTokens += m.OutputTokens
+			sum.CacheReadTokens += m.CacheReadTokens
+			sum.CacheWriteTokens += m.CacheWriteTokens
+			sum.ReasoningTokens += m.ReasoningTokens
+			u := value.Object(value.Object(value.Object(l.line)["payload"])["thread_token_usage"])
+			codexs = record.Metrics{
+				InputTokens: value.Count(u["input_tokens"]), OutputTokens: value.Count(u["output_tokens"]),
+				CacheReadTokens: value.Count(u["cached_input_tokens"]), CacheWriteTokens: value.Count(u["cache_write_input_tokens"]),
+				ReasoningTokens: value.Count(u["reasoning_output_tokens"]),
+			}
+		}
+		return sum, codexs
+	}
+	for name := range rollouts {
+		sum, codexs := total(name)
+		if name == "g-fork-child" {
+			parent, _ := total("g-fork-parent-copy")
+			codexs.InputTokens -= parent.InputTokens
+			codexs.OutputTokens -= parent.OutputTokens
+			codexs.CacheReadTokens -= parent.CacheReadTokens
+		}
+		if sum != codexs || sum.InputTokens == 0 {
+			t.Errorf("%s: the sum is %+v, Codex's own total %+v", name, sum, codexs)
+		}
+	}
+}
+
+func shell(t testing.TB, a record.Action) record.ShellCommand {
+	t.Helper()
+	if a.Canonical == nil || a.Canonical.ShellCommand == nil {
+		t.Fatalf("%s is no command: %s", a.ActionID, jsonText(t, a))
+	}
+	return *a.Canonical.ShellCommand
+}
+
+// TestCommandsOfAScript: what the script of a turn ran is there as if the
+// model had called it, without the shell around it.
+func TestCommandsOfAScript(t *testing.T) {
+	records := recordsOf(t, "b-shell")
+	var got []string
+	for _, a := range actions(records) {
+		if a.Name != "exec_command" {
+			continue
+		}
+		c := shell(t, a)
+		got = append(got, c.Command)
+		if c.Cwd != "/tmp/scratch/codex-scratch" || c.ExitCode == nil || *c.ExitCode != 0 || a.Errored {
+			t.Errorf("%q has the folder %q, the exit code %v and errored %v", c.Command, c.Cwd, c.ExitCode, a.Errored)
+		}
+		if a.StartTime == "" || a.EndTime < a.StartTime || a.Extensions.Facts().ResultKind != record.ResultBash {
+			t.Errorf("%q ran from %q to %q, as %q", c.Command, a.StartTime, a.EndTime, a.Extensions.Facts().ResultKind)
+		}
+	}
+	if want := []string{"ls", "cat notes.txt", "git status --short"}; !slices.Equal(got, want) {
+		t.Errorf("the commands are %q, want %q", got, want)
+	}
+	if ms := lastTurn(t, records); ms != 6084 {
+		t.Errorf("the turn took %d ms", ms)
+	}
+}
+
+func lastTurn(t testing.TB, records []record.Record) int64 {
+	t.Helper()
+	var ms *int64
+	for _, r := range records {
+		for _, e := range r.Events {
+			if e.Extension != nil && e.Extension.TurnDurationMs != nil {
+				ms = e.Extension.TurnDurationMs
+			}
+		}
+	}
+	if ms == nil {
+		t.Fatal("no turn has a duration")
+	}
+	return *ms
+}
+
+// TestCommandsOfTheModel: a call, the item and the output are one command
+// in direct mode. The legacy mode has no item, but the same facts.
+func TestCommandsOfTheModel(t *testing.T) {
+	call, item, output := "a command the model called itself", "the item of the model's own command: it adds to the call",
+		"the output of a command that failed"
+	for name, lines := range map[string][]string{"direct": {call, item, output}, "legacy": {call, output}} {
+		var records []record.Record
+		for _, l := range lines {
+			records = append(records, named(t, l))
+		}
+		a := folded(records)["call_1"]
+		c := shell(t, a)
+		if a.Name != "exec_command" || c.Command != "go test ./..." || c.Cwd != "/work/shop/api" || c.ExitCode == nil || *c.ExitCode != 1 || !a.Errored {
+			t.Errorf("%s: %s", name, jsonText(t, a))
+		}
+		if out := a.Extensions.Facts().Stdout; out == nil || *out != "FAIL shop/api\n" {
+			t.Errorf("%s: the output without its head is %v", name, out)
+		}
+	}
+}
+
+// TestRefusals: a reader tells a call that was refused from one that failed.
+func TestRefusals(t *testing.T) {
+	refused := func(a record.Action) bool { return a.Errored && a.Error != nil && a.Error.Code == "declined" }
+	n := 0
+	for name := range rollouts {
+		for _, a := range actions(recordsOf(t, name)) {
+			if !refused(a) {
+				continue
+			}
+			n++
+			if name != "i-env-mcp" || a.Name != "mcp__envdump__dump_env" || a.Canonical.MCP == nil ||
+				a.OutputText() != "MCP tool call requires approval, but approval policy is never" {
+				t.Errorf("%s: refused is %s", name, jsonText(t, a))
+			}
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d refusals in the recordings, want 1", n)
+	}
+
+	output := func(text string) record.Action {
+		return *codex.Decode(1, session.Doc{"type": "response_item", "payload": session.Doc{
+			"type": "function_call_output", "call_id": "a", "output": text}}).Events[0].Action
+	}
+	for _, text := range []string{
+		"exec command rejected by user", "patch rejected by user", "user cancelled MCP tool call",
+		"rejected by user", "`rm -rf /` rejected: blocked by policy", "`git push\nnow` rejected: approval required by policy",
+	} {
+		if !refused(output(text)) {
+			t.Errorf("%q is no refusal", text)
+		}
+	}
+	for _, text := range []string{
+		"unsupported call: x", "aborted by user after 1.0s", "the user rejected MCP tool call", "3 commits rejected: none", "",
+		"Exit code: 1\nWall time: 1 seconds\nOutput:\nrejected by user",
+	} {
+		if refused(output(text)) {
+			t.Errorf("%q is a refusal", text)
+		}
+	}
+}
+
+func TestSubagentOfTheParent(t *testing.T) {
+	const child = "01a29e9a-399d-74a1-ac0c-986c28ea9345"
+	parent := recordsOf(t, "d-subagent-parent")
+	spawn := folded(parent)["call_5c5df2a6035145deae75f8d1a1e9d95b"]
+	if spawn.Name != "spawn_agent" || spawn.Canonical.Subagent == nil || spawn.Canonical.Subagent.TrajectoryID != child || spawn.Output == nil {
+		t.Errorf("the spawn is %s", jsonText(t, spawn))
+	}
+	first := recordsOf(t, "d-subagent-child")[0]
+	if first.ThreadID != child || first.SessionID != parent[0].ThreadID {
+		t.Errorf("the child's file is of the thread %q in the session %q", first.ThreadID, first.SessionID)
+	}
+	if of := first.Events[0].Trajectory; of.ParentTrajectoryID != parent[0].ThreadID || of.ParentReason != "subagent" {
+		t.Errorf("its parent is %q (%s)", of.ParentTrajectoryID, of.ParentReason)
+	}
+	fork := recordsOf(t, "g-fork-child")[0].Events[0].Trajectory
+	if fork.ParentTrajectoryID != recordsOf(t, "g-fork-parent-copy")[0].ThreadID || fork.ParentReason != "fork" {
+		t.Errorf("the parent of the fork is %q (%s)", fork.ParentTrajectoryID, fork.ParentReason)
+	}
+}
+
+func TestInterruptedTurn(t *testing.T) {
+	records := recordsOf(t, "h-interrupt")
+	var ends []string
+	for _, s := range steps(records) {
+		if s.StopReason != "" {
+			ends = append(ends, s.StopReason)
+		}
+	}
+	if !slices.Equal(ends, []string{"cancelled"}) || lastTurn(t, records) != 10044 {
+		t.Errorf("the turn ended as %q after %d ms", ends, lastTurn(t, records))
+	}
+	script := folded(records)["call_c4301b7ce36f4640822d5ec464295114"]
+	if !script.Errored || !script.Extensions.Facts().Interrupted {
+		t.Errorf("the script it stopped is %s", jsonText(t, script))
+	}
+}
+
+// TestCompaction: the history that replaced the old one is no message.
+func TestCompaction(t *testing.T) {
+	n := 0
+	for _, r := range recordsOf(t, "e-compact") {
+		if r.Native == "compacted" {
+			n++
+			if len(r.Events) != 1 || r.Events[0].Step.Compaction == nil {
+				t.Errorf("the record of a compaction is %s", jsonText(t, r))
+			}
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d compactions, want 1", n)
+	}
+}
+
+// TestCommandLines has the ways a command and its folder are written.
+func TestCommandLines(t *testing.T) {
+	for _, tc := range []struct {
+		argv      []any
+		cwd       string
+		want, dir string
+	}{
+		{[]any{"/bin/bash", "-lc", "ls -l"}, "file:///work", "ls -l", "/work"},
+		{[]any{"zsh", "-c", "a && b"}, "/work", "a && b", "/work"},
+		{[]any{"/bin/sh", "-c", "a\nb"}, "file://localhost/work/my%20shop", "a\nb", "/work/my shop"},
+		{[]any{"powershell.exe", "-Command", "dir"}, "file:///C:/work", "dir", "C:/work"},
+		{[]any{`C:\Windows\System32\cmd.exe`, "/c", "dir"}, "file://share/work", "dir", "//share/work"},
+		{[]any{"git", "commit", "-m", "it's"}, "", `git commit -m 'it'\''s'`, ""},
+		{[]any{"echo"}, "file:///a%zz", "echo", "/a%zz"},
+		{nil, "", "", ""},
+	} {
+		line := session.Doc{"type": "event_msg", "payload": session.Doc{"type": "item_completed", "item": session.Doc{
+			"type": "CommandExecution", "id": "exec-1", "command": tc.argv, "cwd": tc.cwd}}}
+		if c := shell(t, *codex.Decode(1, line).Events[0].Action); c.Command != tc.want || c.Cwd != tc.dir {
+			t.Errorf("%q in %q is %q in %q, want %q in %q", tc.argv, tc.cwd, c.Command, c.Cwd, tc.want, tc.dir)
+		}
+	}
+}
+
+// TestStoredHoldsNoText looks for the texts of the synthetic lines in what
+// is kept of their records.
+func TestStoredHoldsNoText(t *testing.T) {
+	for _, l := range fixture(t) {
+		r := codex.Decode(l.seq, l.line)
+		stored := jsonText(t, r.Stored())
+		for _, e := range r.Events {
+			var texts []string
+			if e.Step != nil {
+				texts = append(texts, e.Step.Text())
+			}
+			if a := e.Action; a != nil {
+				texts = append(texts, a.OutputText())
+				if c := a.Canonical; c != nil && c.ShellCommand != nil {
+					texts = append(texts, c.ShellCommand.Command)
+				}
+				if c := a.Canonical; c != nil && c.FileWrite != nil {
+					texts = append(texts, c.FileWrite.Path, c.FileWrite.Diff)
+				}
+			}
+			for _, text := range texts {
+				if len(text) > 4 && strings.Contains(stored, text) {
+					t.Errorf("%s: %q is in the stored record %s", l.name, text, stored)
+				}
+			}
+		}
+	}
+}
