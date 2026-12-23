@@ -2,11 +2,13 @@ package query
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline"
 )
 
 const (
@@ -15,6 +17,9 @@ const (
 	fileEventScan           = maxLimit
 	filesPerSession         = 10
 	errorSnippetChars       = 300
+	// errorLinesPerAction is on how many lines another agent than Claude
+	// Code can tell of one failure.
+	errorLinesPerAction = 3
 )
 
 // FileHistoryArgs are the file_history tool parameters. Path is a
@@ -141,7 +146,9 @@ type ErrorHit struct {
 }
 
 // FindErrors returns the error lines of the scope, newest first, optionally
-// of one type (hook_error, tool_failure, error_text).
+// of one type (hook_error, api_error, tool_failure, error_text). An agent
+// other than Claude Code can tell of one failed call on several lines: they
+// are one hit, the newest that has a text.
 func (s *Service) FindErrors(ctx context.Context, args FindErrorsArgs) ([]ErrorHit, error) {
 	sessionIDs, scoped, err := s.scope(ctx, args.SessionID, args.GitOrigin, args.ProjectPath)
 	if err != nil {
@@ -154,13 +161,25 @@ func (s *Service) FindErrors(ctx context.Context, args FindErrorsArgs) ([]ErrorH
 	if args.Type != "" {
 		types = []string{args.Type}
 	}
-	lines, err := s.Store.ErrorLines(ctx, session.ErrorQuery{AccountID: s.AccountID, Types: types, SessionIDs: sessionIDs, Limit: withDefault(args.Limit, defaultErrorLimit)})
+	limit := withDefault(args.Limit, defaultErrorLimit)
+	q := session.ErrorQuery{AccountID: s.AccountID, Types: types, SessionIDs: sessionIDs, Limit: limit}
+	lines, err := s.Store.ErrorLines(ctx, q)
 	if err != nil {
 		return nil, err
 	}
+	if len(lines) == limit && limit < maxLimit && slices.ContainsFunc(lines, func(l session.Doc) bool { return failedAction(l) != "" }) {
+		// Lines about one failure can have used up the limit, or its line with
+		// the text can be past it: read enough for all.
+		q.Limit = min(limit*errorLinesPerAction, maxLimit)
+		if lines, err = s.Store.ErrorLines(ctx, q); err != nil {
+			return nil, err
+		}
+	}
+	failures := oncePerAction(lines)
+	failures = failures[:min(len(failures), limit)]
 	sessions := map[string]session.Doc{}
-	hits := make([]ErrorHit, 0, len(lines))
-	for _, l := range lines {
+	hits := make([]ErrorHit, 0, len(failures))
+	for _, l := range failures {
 		id, _ := l.String("session_id")
 		if _, known := sessions[id]; !known {
 			if sessions[id], err = s.sessionOrNil(ctx, id); err != nil {
@@ -180,9 +199,50 @@ func (s *Service) FindErrors(ctx context.Context, args FindErrorsArgs) ([]ErrorH
 	return hits, nil
 }
 
+// oncePerAction keeps one of the lines (newest first) in which another agent
+// than Claude Code tells of the same failed call: the newest that has a text,
+// since one of them can hold the exit code alone. Every other line stays.
+func oncePerAction(lines []session.Doc) []session.Doc {
+	type action struct{ session, id string }
+	at := map[action]int{}
+	out := make([]session.Doc, 0, len(lines))
+	for _, l := range lines {
+		if id := failedAction(l); id != "" {
+			sessionID, _ := l.String("session_id")
+			a := action{sessionID, id}
+			if i, seen := at[a]; seen {
+				if errorText(out[i]) == "" && errorText(l) != "" {
+					out[i] = l
+				}
+				continue
+			}
+			at[a] = len(out)
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+// failedAction is the failed call an error line of another agent than Claude
+// Code tells of, "" when it names none.
+func failedAction(l session.Doc) string {
+	if !ofOtherAgent(l) {
+		return ""
+	}
+	id, _ := l.Map("enrichments").Map("error-flag").String("tool_use_id")
+	return id
+}
+
+// ofOtherAgent reports whether the document, a session or a line, is of
+// another agent than Claude Code.
+func ofOtherAgent(d session.Doc) bool {
+	agent, _ := d.String("agent")
+	return agent != "" && agent != session.AgentClaudeCode
+}
+
 // errorText is the start of what the line says.
 func errorText(l session.Doc) string {
-	return session.Snippet(session.LineText(l), nil, errorSnippetChars)
+	return session.Snippet(agentline.LineText(agentline.OfDoc(l)), nil, errorSnippetChars)
 }
 
 // toInt reads a stored number whatever its decoded type.

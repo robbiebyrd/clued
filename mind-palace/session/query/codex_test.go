@@ -1,0 +1,129 @@
+package query_test
+
+import (
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
+	"github.com/robbiebyrd/clued/mind-palace/session/enrich"
+	"github.com/robbiebyrd/clued/mind-palace/session/enrichers"
+	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
+	"github.com/robbiebyrd/clued/mind-palace/session/query"
+	"github.com/robbiebyrd/clued/mind-palace/session/tail"
+)
+
+// seedLinesOf stores the lines as the agent wrote them and enriches them.
+func seedLinesOf(t *testing.T, id, agent string, lines ...string) session.Store {
+	t.Helper()
+	st := linestore.Wrap(memsession.New())
+	must(t, st.UpsertSession(ctx, session.Session{SessionID: id, AccountID: account, ProjectPath: "/r", Cwd: "/r", Agent: agent, LastSeen: time.Now()}))
+	var batch []session.TranscriptLine
+	for i, l := range lines {
+		batch = append(batch, session.TranscriptLine{SessionID: id, AccountID: account, Seq: i, Agent: agent, Line: tail.DecodeLine(l)})
+	}
+	must(t, st.UpsertTranscriptLines(ctx, batch))
+	var active []session.Enricher
+	for _, e := range []session.Enricher{enrichers.ActivityKind, enrichers.ErrorFlag, enrichers.ToolResultDetailEnricher, enrichers.SystemRecordEnricher, enrichers.Usage} {
+		e.BatchLimit = 10 * len(lines) // one pass reads every line
+		active = append(active, e)
+	}
+	must(t, enrich.Pass(ctx, st, active, slog.New(slog.DiscardHandler)))
+	return st
+}
+
+// rollout are the lines of a recorded Codex session.
+func rollout(t *testing.T, glob string) []string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join("..", "agents", "codex", "testdata", "rollouts", glob))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("%s names the files %v (%v), want one", glob, files, err)
+	}
+	raw, err := os.ReadFile(files[0])
+	must(t, err)
+	return strings.Split(strings.TrimSpace(string(raw)), "\n")
+}
+
+func TestErrorsOnceByAction(t *testing.T) {
+	flag := func(st session.Store, id string, seq int, toolUseID string) {
+		pending, err := st.Unenriched(ctx, "transcript_lines", "error-flag", 0)
+		must(t, err)
+		for _, d := range pending {
+			if d["session_id"] == id && seqOf(d["seq"]) == seq {
+				must(t, st.SetEnrichment(ctx, "transcript_lines", d["_id"], "error-flag", session.Doc{"is_error": true, "error_type": "tool_failure", "tool_use_id": toolUseID}))
+			}
+		}
+	}
+	st := memsession.New()
+	var seq int
+	add := func(id, agent, toolUseID, text string) {
+		line := map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []any{
+			map[string]any{"type": "tool_result", "tool_use_id": toolUseID, "is_error": true, "content": text}}}}
+		if agent == session.AgentCodex {
+			line = map[string]any{"type": "response_item", "payload": map[string]any{"type": "function_call_output", "call_id": toolUseID, "output": text}}
+		}
+		must(t, st.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: id, AccountID: account, Seq: seq, Agent: agent, Line: line}}))
+		flag(st, id, seq, toolUseID)
+		seq++
+		time.Sleep(2 * time.Millisecond) // created_at orders the lines
+	}
+	for _, id := range []string{"cx", "cx-2", "cc"} {
+		seedSession(t, st, account, id, "/r", "", time.Now())
+	}
+	hitsOf := func(args query.FindErrorsArgs) (texts []string) {
+		t.Helper()
+		svc := &query.Service{Store: st, AccountID: account}
+		hits, err := svc.FindErrors(ctx, args)
+		must(t, err)
+		for _, h := range hits {
+			texts = append(texts, h.SessionID+": "+h.Text)
+		}
+		return texts
+	}
+
+	add("cx", session.AgentCodex, "c-1", "no such file")
+	add("cx", session.AgentCodex, "c-1", "cat: no such file")
+	add("cx", session.AgentCodex, "c-1", "") // the exit code alone
+	add("cx-2", session.AgentCodex, "c-1", "another session")
+	add("cx", session.AgentCodex, "", "no id")
+	add("cx", session.AgentCodex, "", "no id either")
+	if got, want := fmt.Sprint(hitsOf(query.FindErrorsArgs{})), "[cx: no id either cx: no id cx-2: another session cx: cat: no such file]"; got != want {
+		t.Errorf("hits\n %s, want\n %s", got, want)
+	}
+	// The limit counts the actions, not the lines about them.
+	if got, want := fmt.Sprint(hitsOf(query.FindErrorsArgs{SessionID: "cx", Limit: 3})), "[cx: no id either cx: no id cx: cat: no such file]"; got != want {
+		t.Errorf("three hits\n %s, want\n %s", got, want)
+	}
+	for i := range 4 {
+		for range 3 {
+			add("cx-2", session.AgentCodex, fmt.Sprintf("d-%d", i), fmt.Sprintf("failure %d", i))
+		}
+	}
+	if got, want := fmt.Sprint(hitsOf(query.FindErrorsArgs{SessionID: "cx-2", Limit: 3})), "[cx-2: failure 3 cx-2: failure 2 cx-2: failure 1]"; got != want {
+		t.Errorf("three of the hits\n %s, want\n %s", got, want)
+	}
+
+	// Claude Code copies a line when a session is resumed: each is a hit.
+	add("cc", "", "t-1", "exit 1")
+	add("cc", "", "t-1", "exit 1")
+	if got := hitsOf(query.FindErrorsArgs{SessionID: "cc"}); len(got) != 2 {
+		t.Errorf("Claude Code's lines give %v, want two hits", got)
+	}
+}
+
+// TestErrorsOfACodexSession: the failed command of the recording is on two
+// lines, one of which has only the exit code.
+func TestErrorsOfACodexSession(t *testing.T) {
+	st := seedLinesOf(t, "cx", session.AgentCodex, rollout(t, "q-direct/*.jsonl")...)
+	svc := &query.Service{Store: st, AccountID: account}
+	hits, err := svc.FindErrors(ctx, query.FindErrorsArgs{SessionID: "cx"})
+	must(t, err)
+	if len(hits) != 1 || !strings.Contains(hits[0].Text, "cat: missing.txt: No such file or directory") {
+		t.Errorf("hits = %+v, want the failed cat once, with its output", hits)
+	}
+}
