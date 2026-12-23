@@ -618,3 +618,23 @@ func TestMemoryOffEventMarksTheSession(t *testing.T) {
 		t.Errorf("loud session = %v", sd)
 	}
 }
+
+// Codex runs its hooks inside a subagent too, with the root's session id and
+// the subagent's file as transcript_path.
+func TestASubagentsFileIsNotTheTranscriptOfACodexSession(t *testing.T) {
+	f := newFixture(t)
+	for _, tc := range []struct{ id, agent, subagent, want string }{
+		{"root", "codex", "", "/r/root.jsonl"},
+		{"child", "codex", "c1", ""},
+		{"claude", "claude-code", "c1", "/r/claude.jsonl"},
+	} {
+		ev := session.Doc{"hook_event_name": "SubagentStart", "session_id": tc.id, "clued_agent": tc.agent, "transcript_path": "/r/" + tc.id + ".jsonl"}
+		if tc.subagent != "" {
+			ev["agent_id"] = tc.subagent
+		}
+		f.handle(t, ev)
+		if got, _ := sessionDoc(f.store, tc.id).String("transcript_path"); got != tc.want {
+			t.Errorf("%s: transcript_path = %q, want %q", tc.id, got, tc.want)
+		}
+	}
+}

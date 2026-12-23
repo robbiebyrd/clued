@@ -1129,7 +1129,8 @@ needs a ticket).
 
 | Route | Where | Request | Response |
 |---|---|---|---|
-| `GET /health` | socket and TCP | | `200` with body `ok`; `X-Clued-Tcp: listening` or `unavailable` (the TCP port's state) and `X-Clued-Otlp: listening`, `unavailable` or `off` (the OTLP receiver's) once the daemon runs |
+| `GET /health` | socket and TCP | | `200` with body `ok`; `X-Clued-Tcp: listening` or `unavailable` (the TCP port's state) and `X-Clued-Otlp: listening`, `unavailable` or `off` (the OTLP receiver's) once the daemon runs; `X-Clued-Codex-Hooks: missing` while a Codex session is captured without hook events (section 4.3.1), absent otherwise |
+| `GET /status` | socket (TCP on Windows only; elsewhere TCP answers `403` `forbidden`) | | `200` with `{"codex": {"capture": bool, "sessions_dir", "hooks_missing": ["<session_id>"…], "stopped": [{"session_id", "thread_id", "file", "reason"}…]}}` (section 4.3.1); `sessions_dir` only while capture is on, `session_id` and `thread_id` only when they are known |
 | `POST /event` | socket (TCP on Windows only; elsewhere TCP answers `403` `forbidden`) | one JSON object, at most 16 MiB | `200` with body `ok`; `400` for invalid JSON or a non-object; `413` when oversized |
 | `POST /v1/logs`, `POST /v1/metrics` | the OTLP receiver (HTTPS; any other route there is `404`); on TCP `403` `forbidden` naming `https://127.0.0.1:<otlpPort>`, logged at most once an hour, so a stale `http://` setting fails where it can be seen; `404` on the socket | an OTLP/HTTP export from Claude Code | as on the clued server (section 7.10), without authentication: events are stored under the daemon's account |
 | `GET /ws`, `GET /api/v1/events`, `POST /api/v1/events/ticket` | socket and TCP (TCP: loopback clients only) | the open event protocol: the bearer token from `<config dir>/events.token` or an event ticket, on both | see "Daemon event socket (local mode)" in section 7.15 |
@@ -1144,7 +1145,9 @@ the event has then been written to the WAL.
 Every event is a hook JSON object. The daemon and `hook run --background` share the
 same rules (`session/ingest`):
 
-- `session_id`, `transcript_path` and `cwd` identify the session. The first
+- `session_id`, `transcript_path` and `cwd` identify the session (a Codex event
+  with an `agent_id` comes from inside a subagent and names the subagent's file, so
+  its `transcript_path` is not taken for the session's). The first
   event of a session upserts a `Session` record (`session_id`,
   `transcript_path`, `cwd`, `git_origin`, `git_branch`, `account_id`,
   `host`, `last_seen`); later events fill in git information once and touch
@@ -1211,6 +1214,107 @@ Each assistant line that names a model records it as the session's model
 skipped: the daemon logs a warning with the session and the line's number
 (`seq`; for subagent lines the file and `lines`), never its content, and goes
 on with the next line. Enrichers run over new documents every five seconds.
+
+An event of Codex names a rollout file instead. With `codexCapture` off the
+rule above holds for it too: the path is outside `projectsDir`, so it is not
+read.
+
+#### 4.3.1 Codex rollout files
+
+With `codexCapture` on, the daemon stores the lines of the files that Codex
+writes under `codexSessionsDir`
+(`rollout-<local time>-<thread id>[_<rollout id>].jsonl`; compressed
+`.jsonl.zst` files are not read). While it is off, the daemon neither opens nor
+lists anything there. The rules below are those of `session/agents/codex`
+(`Capture.Pull`), for every program that stores rollout files.
+
+**Which files.** The daemon follows the files that changed in the last 24
+hours, those that appear, and those that a Codex hook event names
+(`transcript_path`, and `agent_transcript_path` of a subagent's last event). It
+lists the folder every 30 seconds, which opens no file, and looks at the size and
+time of each followed file at every tick (2 seconds). It reads a file only when
+one of the two changed. A path that leaves the folder, by `..` or by a symlink,
+is refused with a warning, and so is one whose name is no rollout's.
+
+**Where the lines go.** The first line of a file is a `session_meta`. Its `id`
+is the thread. When its `session_id` is another thread, or its `source` names a
+subagent and it has a parent thread, the file is a subagent's: its lines are
+stored as `SubagentLine`s of that session, with the thread as `subagent_id`.
+Every other file holds the transcript of the session with the thread's id. Each
+line is stored with `agent: "codex"`, its exact text as `original`, and as `cwd`
+the folder of the last `turn_context` before it (or of that line itself), else
+the first line's. Line n of a file, from 0, has the `seq` `first_seq + n`. An
+empty line is counted and not stored. A last line without a newline waits for
+its end.
+
+A thread can have several files. The names of one thread sort by time, and a
+file begins at the `seq` after the last line of the file before it, once that
+one is stored to its end.
+
+**The record.** Before any line of a file is stored, the file is in the
+`rollout_files` of its session (section 7.3): `head` is the SHA-256 of the
+first line without its newline, in hex. A session that is not known yet gets
+`started_at`, `cwd`, `project_path`, `git_origin` and `git_branch` from the first
+line. `transcript_path` is the newest file of the session's own thread. The
+first line of a file is written alone, and later lines in batches of at most
+500, each after the one before it.
+
+**After a restart, and after an import.** No position is kept on disk. The
+stored lines say how far a file is. The place of a file comes from the first of
+these that applies:
+
+1. An entry of `rollout_files` with the file's `head`: its `first_seq`.
+2. An entry with the file's name and another `head`: the file was rewritten.
+3. The file's first line among the stored lines of its thread: the `seq` it has
+   there. A stored line may hold the marks of redaction where the file has
+   other text.
+4. No line stored where the file would go: after the file before it, or, when
+   that one is gone, after the last stored line.
+
+Rules 3 and 4 are for a list that `session import` replaced by a shorter one, or
+by one with masked ids, names and hashes. An entry with a masked hash never
+counts as another hash. The file then gets a readable entry again. A process
+that runs reads the session's record before it stores anything new, so it notices
+the replaced list. It then compares the last 500 to 1,000 stored lines with those
+of the file, and writes only what is missing. When other lines are where a file's
+lines would go, nothing is written and the file is reported.
+
+**Files that are not stored further.** Such a file keeps what is stored of it.
+The daemon logs the reason once, without content, and names the file in `GET
+/status` and `session status`. It looks again at a file that changes, at most once
+a minute, and at one that does not every ten minutes.
+
+| `reason` | What it means |
+|---|---|
+| `rewritten` | The first line, or the last stored one, is another line now: Codex wrote the file anew (as when it migrates a history). `session forget` for the session lets the daemon store its files again from their start |
+| `shorter` | The file has fewer lines than are stored. The same applies |
+| `not-a-rollout` | The first line is no `session_meta` with a usable `id` and a `cwd` |
+| `unknown-name` | The name does not give the thread of the first line |
+| `previous-file` | An earlier file of the thread is not stored, so the place of this one is not known |
+| `other-lines` | Other lines are stored where this file's would go: an import from another machine, or a file that grew after the next one of its thread was begun |
+| `copy` | The same file is there under another name or in another folder, and that one is stored |
+| `not-taken` | The store did not keep the file's entry, as a server older than `rollout_files` |
+
+A store that fails is no such reason: the daemon logs the first failure and tries
+again after 2 seconds, doubled up to a minute.
+
+**Excluded folders.** A session that was in a folder under `excludePaths`, by
+the name in the file or by the one its symlinks lead to, stores nothing more, and
+neither do its subagents. A file is looked through for such a folder before
+anything of it is stored. When the folder changes later, what was stored before
+stays, and nothing from the batch with the change on is stored, also after the
+session leaves the folder.
+
+**Forgetting.** `session forget` deletes a session but not Codex's file. The
+daemon stores the session again when the file changes, and after a restart when
+it changed in the last 24 hours. Exclude its folder, or delete the file, to keep
+it out.
+
+**Hooks.** Codex runs clued's hooks only after the user trusts them. A session
+whose file changed while the daemon ran, and of which no hook event came within a
+minute, is in `hooks_missing`, and `/health` has `X-Clued-Codex-Hooks: missing`.
+The next hook event of the session takes it out. A session that has a live state
+from an earlier event is never in it.
 
 ### 4.4 Catch-up (remote mode)
 
@@ -1536,8 +1640,11 @@ ago. A render checks freshness itself, so warming only saves time.
 **What the daemon trusts.** `POST /event` is unauthenticated: any process
 of the user's that can open the socket (on Windows, any process that can
 reach the loopback port) can post one. So the daemon takes no path
-to warm from a Claude Code event (a Codex event's `cwd` is used as it is, since a Codex
-rollout is not under `projectsDir`; the checks below still apply to it). It reads the event's `transcript_path` only when it
+to warm from a Claude Code event. For a Codex event with `codexCapture` on it
+takes the folder of the last `turn_context` in the last 1 MiB of the rollout the
+event names, else the first line's, when that file is under `codexSessionsDir` and
+its first line names the event's session. Otherwise it uses the Codex event's
+`cwd` as it is; the checks below apply to both. For Claude Code it reads the event's `transcript_path` only when it
 is an existing regular file named `<session_id>.jsonl` under `projectsDir`,
 symlinks resolved, and warms the `cwd` of the newest complete line of that
 transcript that has one (only its last 1 MiB is read): a directory Claude
@@ -1646,6 +1753,13 @@ limits` and `POST /api/v1/session/limit-samples`:
  "rate_limits": {"five_hour": {"used_percentage": 12, "resets_at": 1760400000}, "seven_day": {"used_percentage": 40.5, "resets_at": 1760900000}},
  "cost": {"total_cost_usd": 1.25, "total_duration_ms": 5000, …}}
 ```
+
+The daemon posts the same event for a Codex session whose rollout file it reads
+(section 4.3.1), from the newest `token_count` line of what it just read: with
+the folder and the model of the last `turn_context` before it, and without
+`version` and `cost`. It posts none for a line older than 5 minutes or for a
+subagent, and none more often than `hook status` does (section 2.6); the daemon
+keeps the last sample in memory.
 
 The maps are stored as Claude Code sent them; one the input lacks (no
 `rate_limits` on an API-key account) is left out. The daemon stamps
@@ -2462,7 +2576,7 @@ caller's own account events, so it needs no permission.
 | Route | Body | Result |
 |---|---|---|
 | `GET /capabilities` | none | `{"agent": true, "agentEvents": 1, "transcriptLines": 1, "version": "<release>"}`: this server stores the session's `agent` and filters `/sessions/find` by `agents`. Authenticated like every route here (401 without a valid token). A server that predates the route answers 404 (`not_found`, or a bare 404 from a proxy in front of it) and would drop an `agent` it is sent without a word (`remotesession.ErrNoAgentSupport`, only for a 404; any other failure is the remote client's error), so `hook run --background` asks it once per config directory and server for another agent's events and notes an old server once in `hook.log` (`PUT /sessions` below; `remotesession.CheckAgentOnce`). `agentEvents` is the version of the typed rows `/file-events` and `/bash-events` answer (`[]FileRow`, `[]CommandRow`; 1 now); `transcriptLines` is 1 when the server keeps the lines of other agents than Claude Code: it stores their `agent` and `original`, computes their record and serves `/transcript-lines/originals` (0 or absent otherwise; the program that hosts the session API says so with `sessionapi.Options.TranscriptLines` or `server.CluedOptions.TranscriptLines`, as `server run` does, because the API cannot see whether the store has `linestore` in its chain); `version` is the server's release (empty when unstamped). The client asks once per store and, for a server without `agentEvents` (or a 404), `FileEvents` and `BashEvents` return `remotesession.ErrServerTooOld` ("the clued server at <URL> runs <version or "a version without <what it lacks>", here "agent events">; <feature> needs a server from release <client release> or later — upgrade the server"; features "file history and peers" and "command search"; the server's `version` is repeated only when it is a release name of at most 64 bytes, `v?N[.N[.N]]` with an optional `-` or `+` suffix of at most 32 letters, digits, `.`, `+` and `-`, and is otherwise treated as unknown, since the text reaches what a model reads), which `file_history` and `search_commands` report as the tool error. For a server without `transcriptLines` (or a 404), `OriginalLines` returns the same error for the feature "reading the original text of a transcript", and a write that holds a line of another agent, or one with an `original`, for "storing the transcript lines of another agent", before any of its lines is sent; both name "transcript lines of other agents" as what is lacking. Writes of Claude Code's lines ask nothing. The client remembers that capability only once the server has it and otherwise asks again at the next call, so it notices an upgraded server. An answer only an older server gives, as after a rollback or while a deploy is under way, makes it ask again too: a 404 for `/transcript-lines/originals`, which is the same error (never `session.ErrNotFound`: an unknown session is an empty answer), or a write answer without `originals` (`PUT /transcript-lines` below). The error about agent events, and only that one, satisfies `errors.Is(err, session.ErrAgentEventsUnsupported)`, which is how the readers that use the rows only in part degrade instead of failing: `get_session_context` answers with `top_commands` empty and a `notes` line (`top_commands left out: <the error>`), the prime report's SESSION shows `commands: unavailable (<the error>)`, the `peers` template `other agents: unavailable (<the error>)` (both notes escaped by `ctxsource.SafeField` and cut at 400 bytes), and `hook peer-guard` warns nothing (not even from a recent snapshot), writes `peer-guard: no peer warnings: <the error>` to `hook.log` and saves an empty snapshot, so it asks again after 20 s |
-| `PUT /sessions` | a `Session` (`session_id`, `transcript_path`, `cwd`, `project_path`, `git_origin`, `git_branch`, `project_slug`, `host`, `last_seen`, and `agent` when the session is not Claude Code's: `"codex"`; omitted for Claude Code, whose documents are unchanged, and kept when a later upsert has none; and for a Codex session `rollout_files`: `[{"thread_id", "name", "first_seq", "head"}]`, the files that the session's lines come from, those of its subagents among them: the thread whose lines a file holds, its name without a folder, the `seq` of its first line, and a hash of that line. A list replaces the stored one whole; an empty field, or an empty list, never clears a stored one); without `project_slug` the store derives it from `git_origin` (section 7.2's slug). The remote store sends every session as it is, without asking the capabilities. A server older than `rollout_files` drops the list. A server older than the agent field (its `/capabilities` answers 404) drops `agent` and stores the rest, so a Codex session captured against it is recorded and listed as `claude-code` until the server is upgraded and `session migrate session-agents` (section 9) relabels it from its hook events. `hook run --background` says so once: for the first event of another agent than Claude Code it asks `GET /capabilities` and keeps the answer in `<config dir>/agent-capability-<12 hex digits of SHA-256 of the server URL>.json` (`{"server", "agent", "checked_at"}`, mode 0600), so no later hook asks that server again; when the answer is a 404 or `agent: false` that one hook adds `the clued server at <URL> does not record a session's agent, so its Codex sessions are stored as Claude Code's; upgrade the server (release <client release> or later), then run `mind-palace session migrate session-agents` where its store is (noted once)` to `hook.log`. A failed check (transport error, any status but 404) keeps nothing, notes nothing and is asked again by the next such hook; a Claude Code hook never asks | `{"session_id"}` |
+| `PUT /sessions` | a `Session` (`session_id`, `transcript_path`, `cwd`, `project_path`, `git_origin`, `git_branch`, `project_slug`, `host`, `last_seen`, and `agent` when the session is not Claude Code's: `"codex"`; omitted for Claude Code, whose documents are unchanged, and kept when a later upsert has none; and for a Codex session `rollout_files`: `[{"thread_id", "name", "first_seq", "head"}]`, the files that the session's lines come from, those of its subagents among them: the thread whose lines a file holds, its name without a folder, the `seq` of its first line, and the SHA-256 of that line in hex. A list replaces the stored one whole, and section 4.3.1 says how capture goes on after an import replaced it; an empty field, or an empty list, never clears a stored one); without `project_slug` the store derives it from `git_origin` (section 7.2's slug). The remote store sends every session as it is, without asking the capabilities. A server older than `rollout_files` drops the list. A server older than the agent field (its `/capabilities` answers 404) drops `agent` and stores the rest, so a Codex session captured against it is recorded and listed as `claude-code` until the server is upgraded and `session migrate session-agents` (section 9) relabels it from its hook events. `hook run --background` says so once: for the first event of another agent than Claude Code it asks `GET /capabilities` and keeps the answer in `<config dir>/agent-capability-<12 hex digits of SHA-256 of the server URL>.json` (`{"server", "agent", "checked_at"}`, mode 0600), so no later hook asks that server again; when the answer is a 404 or `agent: false` that one hook adds `the clued server at <URL> does not record a session's agent, so its Codex sessions are stored as Claude Code's; upgrade the server (release <client release> or later), then run `mind-palace session migrate session-agents` where its store is (noted once)` to `hook.log`. A failed check (transport error, any status but 404) keeps nothing, notes nothing and is asked again by the next such hook; a Claude Code hook never asks | `{"session_id"}` |
 | `POST /sessions/find` | `{"projectPathRe", "gitOriginRe", "queryRe", "titleRe", "liveStates": […], "projectSlugs": […] (exact), "agents": […] (exact names, e.g. `"codex"`; `"claude-code"` also matches sessions with no `agent`; `""` matches nothing; none for all), "lastSeenFrom", "lastSeenBefore" (RFC 3339; inclusive from, exclusive before, zero for none), "limit"}` | sessions, projected to `session_id`, `project_path`, `git_origin`, `git_branch`, `host.hostname`, `project_slug`, `cwd`, `model`, `live_state`, `live_state_at`, `live_state_reason`, `title`, `title_kind`, `slug`, `permission_mode`, `pr_link`, `worktree`, `entrypoint`, `claude_version`, `agent` (when set), `started_at`, `last_seen` |
 | `POST /sessions/{id}/touch` | `{"at": "<RFC3339>"}` | `{"session_id"}` |
 | `POST /sessions/{id}/git` | `{"origin", "branch"}` (set once, with the `project_slug` derived from `origin`; a session the account does not have is silently ignored) | `{"session_id"}` |
@@ -4032,6 +4146,18 @@ certificate is made); `--remove` takes the CA out of the same store
 (`removed: true`, no `trusted`; nothing to do without a CA file);
 `--dry-run` lists the steps in `pending`.
 
+`session status` asks the running daemon how its capture goes (`GET /status`,
+section 4.1) and opens no store. It prints
+
+```json
+{"ok": true, "result": {"running": true, "codex": {"capture": true, "sessions_dir": "/home/me/.codex/sessions",
+ "hooks_missing": ["<session_id>"], "stopped": [{"session_id": "…", "thread_id": "…", "file": "2026/12/23/rollout-….jsonl", "reason": "rewritten"}]}}}
+```
+
+Section 4.3.1 explains the lists. Without a daemon `running` is `false`, the
+lists are empty and `capture` is what the config says; the exit code is 0. A
+daemon that is older than the route is `StorageError`, exit 10.
+
 `session code-sync` runs the code sync of section 4.4.1 for the worktree
 containing `--path` (the working directory by default) with no time or
 size budget: a first import of a large repository, or a repair. Without
@@ -4147,7 +4273,8 @@ a JSONL transcript of Claude Code (the session id from the file name or the line
 from their earliest and latest `timestamp`) or such a zip into the store
 through the capture wrapper (so `redactAtCapture` and `excludePaths`
 apply). A zip keeps the session's `agent` and `rollout_files` and each line's
-`original` and `original_bytes`; a JSONL names no agent and is read as Claude
+`original` and `original_bytes` (the list replaces the stored one; section 4.3.1
+says how capture goes on after that); a JSONL names no agent and is read as Claude
 Code's, so import a Codex session from a zip. A JSONL with a Codex
 `session_meta` line, or of a session stored for another agent than Claude
 Code, is an error, and nothing is written. So is a `session.json` that is
@@ -4545,8 +4672,8 @@ the environment:
 | `memory.budgetTokens` | `CLUED_MEMORY_BUDGET` | `1500` | the MEMORY bundle's budget (four characters a token) |
 | `memory.exclude` | | `[]` | project path globs (the `excludePaths` syntax) whose sessions get no note |
 | `statusLine` | `CLUED_STATUS_LINE` | `false` | `register-hooks` makes `hook status` the Claude Code status line, keeping the previous command in `statusline.json` to run after each sample, and puts it back when unset |
-| `codexCapture` | `CLUED_CODEX_CAPTURE` | `false` | reserved: read by nothing yet, so setting it has no effect today; meant to opt in to tailing Codex rollouts (Codex hook events are already captured through `hook install --agent codex`, section 2.6) |
-| `codexSessionsDir` | `CLUED_CODEX_SESSIONS_DIR` | `$CODEX_HOME/sessions` (`CODEX_HOME` defaults to `~/.codex`) | reserved: read by nothing yet, so setting it has no effect today; meant as where Codex keeps its rollouts (`~/` expanded); the default only builds the path, it never stats or creates the folder |
+| `codexCapture` | `CLUED_CODEX_CAPTURE` | `false` | `true` has the daemon store the lines of Codex's rollout files (section 4.3.1); local mode only. Off, nothing in `codexSessionsDir` is opened or listed. Codex hook events are captured through `hook install --agent codex` either way (section 2.6). Every daemon that shares the store must know Codex's lines, so upgrade all machines first |
+| `codexSessionsDir` | `CLUED_CODEX_SESSIONS_DIR` | `$CODEX_HOME/sessions` (`CODEX_HOME` defaults to `~/.codex`) | where Codex keeps its rollout files. A leading `~` is expanded, and a relative path (`CODEX_HOME` too) is below the home folder, never the daemon's working folder; the default only builds the path, it never stats or creates the folder |
 | `modelPrices` | | | Prices for the `usage` estimates, by model id prefix, in US dollars per million tokens: `{"<prefix>": {"input": n, "output": n, "cacheRead": n, "cacheWrite": n, "longPromptTokens": n, "longPrompt": {"input": n, "output": n, "cacheRead": n, "cacheWrite": n}}}` (`cacheRead` defaults to 0.1× `input`, `cacheWrite` to 1.25×; one-hour cache writes always cost 2×; `longPrompt` prices messages whose prompt is over `longPromptTokens`, by default 100,000). The longest matching prefix wins and these come before the built-in table, whose entries match only their own model ids and those ids' dated or platform forms (`claude-opus-4-1-20250805`, Bedrock's `anthropic.claude-sonnet-4-5-20250929-v1:0`, `us.`/`global.` inference profiles and ARNs, Vertex's `claude-opus-4-1@20250805` and publisher paths, a `[1m]` tag, OpenAI's `gpt-5.5-2026-04-23`), never a newer model whose id starts with them; a prefix matches the id as reported or its normalized form (`claude-opus-4-1`) |
 | `devRepoPath` | | | read by the shim and `session-start` only: build from this checkout |
 

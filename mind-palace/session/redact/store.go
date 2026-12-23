@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -39,6 +40,24 @@ func NewPaths(patterns []string) (p Paths, errs []error) {
 		p = append(p, filepath.Clean(pat))
 	}
 	return p, errs
+}
+
+// Real is the patterns, and those that a symlink in their fixed part makes
+// another path of. An agent can name a folder by its real path where the user
+// excluded it by the link's.
+func (p Paths) Real() Paths {
+	out := slices.Clone(p)
+	for _, pat := range p {
+		fixed, rest := pat, ""
+		for strings.ContainsAny(fixed, `*?[\`) && filepath.Dir(fixed) != fixed {
+			rest = filepath.Join(filepath.Base(fixed), rest)
+			fixed = filepath.Dir(fixed)
+		}
+		if real, err := filepath.EvalSymlinks(fixed); err == nil && real != filepath.Clean(fixed) {
+			out = append(out, filepath.Join(real, rest))
+		}
+	}
+	return out
 }
 
 // Excludes reports whether path, or a directory above it, matches.

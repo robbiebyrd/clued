@@ -1,0 +1,714 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
+	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
+)
+
+// codexFixture is a daemon with a Codex sessions folder. start begins to
+// watch it, so that a test can put files there before.
+type codexFixture struct {
+	*fixture
+	root string
+	stop func()
+}
+
+func newCodexFixture(t *testing.T, store session.Store, change func(*Options)) *codexFixture {
+	t.Helper()
+	if store == nil {
+		store = linestore.Wrap(storeUnderTest)
+	}
+	logs := &syncBuffer{}
+	opts, tmp := newOptions(t, store, logs)
+	opts.Config.CodexCapture = true
+	opts.Config.CodexSessionsDir = filepath.Join(tmp, "codex", "sessions")
+	if change != nil {
+		change(&opts)
+	}
+	d := New(opts)
+	if d.codex != nil {
+		d.codex.sweep, d.codex.retry, d.codex.recheck = 20*time.Millisecond, 20*time.Millisecond, 20*time.Millisecond
+	}
+	srv := httptest.NewServer(d.Handler())
+	f := &codexFixture{fixture: &fixture{d: d, store: store, srv: srv, logs: logs, tmp: tmp}, root: opts.Config.CodexSessionsDir}
+	t.Cleanup(func() {
+		srv.Close()
+		if f.stop != nil {
+			f.stop()
+		}
+		d.shutdown()
+		if out := logs.String(); out != "" {
+			t.Errorf("unexpected daemon log output:\n%s", out)
+		}
+	})
+	return f
+}
+
+func (f *codexFixture) start() *codexFixture {
+	f.stop = f.d.watchCodexRoot()
+	return f
+}
+
+// again is a new daemon over the same store and folder, after the end of the
+// first.
+func (f *codexFixture) again(t *testing.T) *codexFixture {
+	t.Helper()
+	f.stop()
+	f.d.shutdown()
+	return newCodexFixture(t, f.store, func(o *Options) {
+		o.Config = f.d.opts.Config
+	})
+}
+
+const (
+	codexThread = "01a2b000-0000-7000-8000-000000000001"
+	codexChild  = "01a2b000-0000-7000-8000-000000000002"
+)
+
+func rolloutName(at, id string) string { return "rollout-2026-12-23T" + at + "-" + id + ".jsonl" }
+
+func (f *codexFixture) write(t *testing.T, name, text string) string {
+	t.Helper()
+	path := filepath.Join(f.root, "2026", "12", "23", name)
+	if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, []byte(text), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// recorded puts a recorded rollout into the folder.
+func (f *codexFixture) recorded(t *testing.T, path string) (name, text string) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "agents", "codex", "testdata", "rollouts", path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write(t, filepath.Base(path), string(raw))
+	return filepath.Base(path), string(raw)
+}
+
+func appendText(t *testing.T, path, text string) {
+	t.Helper()
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = file.WriteString(text)
+	if err := errors.Join(err, file.Close()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func rolloutText(thread, root, created, cwd string, n int) string {
+	return fmt.Sprintf(`{"timestamp":%q,"type":"session_meta","payload":{"id":%q,"session_id":%q,"timestamp":%q,"cwd":%q}}`+"\n", created, thread, root, created, cwd) +
+		rolloutLines(created, n)
+}
+
+func rolloutLines(tag string, n int) string {
+	var b strings.Builder
+	for i := range n {
+		fmt.Fprintf(&b, `{"timestamp":"2026-12-23T10:00:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"%s %d"}]}}`+"\n", tag, i)
+	}
+	return b.String()
+}
+
+func turnLine(cwd, model string) string {
+	return fmt.Sprintf(`{"timestamp":"2026-12-23T10:00:00Z","type":"turn_context","payload":{"cwd":%q,"model":%q}}`+"\n", cwd, model)
+}
+
+func countLine(at time.Time, used int) string {
+	return fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","info":{"model_context_window":1000,"last_token_usage":{"total_tokens":%d},"total_token_usage":{"total_tokens":1,"input_tokens":1}}}}`+"\n", at.UTC().Format(time.RFC3339Nano), used)
+}
+
+func originals(t *testing.T, st session.Store, id, subagent string) []string {
+	t.Helper()
+	var out []string
+	for {
+		page, err := st.OriginalLines(context.Background(), session.OriginalQuery{AccountID: testAccount, SessionID: id, SubagentID: subagent, FromSeq: len(out)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page) == 0 {
+			return out
+		}
+		for _, l := range page {
+			if l.Seq != len(out) {
+				t.Fatalf("line %d comes after %d", l.Seq, len(out)-1)
+			}
+			out = append(out, l.Original)
+		}
+	}
+}
+
+// holds waits until the store has these texts, and no others.
+func (f *codexFixture) holds(t *testing.T, id, subagent string, texts ...string) {
+	t.Helper()
+	want := strings.Split(strings.TrimSuffix(strings.Join(texts, ""), "\n"), "\n")
+	eventually(t, "the lines of "+id+" "+subagent, func() bool { return len(originals(t, f.store, id, subagent)) >= len(want) })
+	if got := originals(t, f.store, id, subagent); !slices.Equal(got, want) {
+		t.Errorf("%s %s: %d lines are stored, want %d, as written", id, subagent, len(got), len(want))
+	}
+}
+
+func codexHook(kind, sessionID, path string) map[string]any {
+	return map[string]any{"hook_event_name": kind, "session_id": sessionID, "transcript_path": path, "cwd": "/work", "clued_agent": "codex"}
+}
+
+func (f *codexFixture) stopped(reason string) *daemonsock.CodexStopped {
+	for _, s := range f.d.codexReport().Stopped {
+		if s.Reason == reason {
+			return &s
+		}
+	}
+	return nil
+}
+
+func TestCodexCaptureOffOpensNothing(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		f := newCodexFixture(t, nil, func(o *Options) {
+			o.Config.CodexCapture = false
+			o.Warm = func(context.Context, string) {}
+		})
+		path := f.write(t, rolloutName("10-00-00", codexThread), rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 2))
+		opened := watchOpens(t, f.root)
+		if err := os.Chmod(f.root, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(f.root, 0o700) })
+		f.start()
+		f.sendDoc(t, codexHook("UserPromptSubmit", codexThread, path))
+		f.expectWarn(t, "transcript_path is outside the projects directory")
+		eventually(t, "the session", func() bool { return sessionDoc(f.store, codexThread) != nil })
+		time.Sleep(100 * time.Millisecond)
+		f.settle()
+		if got := opened(); len(got) != 0 {
+			t.Errorf("opened %v", got)
+		}
+		if n := f.trackedCount(); n != 1 {
+			t.Errorf("%d sessions are tracked, want 1", n)
+		}
+		if n, _ := f.store.CountTranscriptLines(context.Background(), testAccount, codexThread); n != 0 {
+			t.Errorf("%d lines are stored", n)
+		}
+		if r := f.d.codexReport(); r.Capture || len(r.HooksMissing)+len(r.Stopped) != 0 {
+			t.Errorf("report = %+v", r)
+		}
+	})
+}
+
+func TestCodexRolloutsAreStoredAsWritten(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		f := newCodexFixture(t, nil, nil)
+		_, one := f.recorded(t, "s-revert/rollout-2026-12-23T14-24-53-01a2a34a-6bdd-7f51-95fc-a58e67e735c2.jsonl")
+		second, two := f.recorded(t, "s-revert/rollout-2026-12-23T14-25-18-01a2a34a-6bdd-7f51-95fc-a58e67e735c2_01a2a34a-d004-7671-92bd-3f0a6a886275.jsonl")
+		const id = "01a2a34a-6bdd-7f51-95fc-a58e67e735c2"
+		f.start()
+		// The hook names the second file; the first goes before it.
+		f.sendDoc(t, codexHook("UserPromptSubmit", id, filepath.Join(f.root, "2026", "12", "23", second)))
+		f.holds(t, id, "", one, two)
+		doc := sessionDoc(f.store, id)
+		if doc["agent"] != "codex" || len(doc.Docs("rollout_files")) != 2 || doc.Docs("rollout_files")[1].Int("first_seq") != strings.Count(one, "\n") {
+			t.Errorf("session = %v", doc)
+		}
+		eventually(t, "the model", func() bool { return sessionDoc(f.store, id)["model"] == "gpt-6-luna" })
+		lines, err := f.store.TranscriptLines(context.Background(), session.LineQuery{AccountID: testAccount, SessionID: id, Limit: 1})
+		if err != nil || len(lines) != 1 || lines[0]["agent"] != "codex" {
+			t.Errorf("lines = %v, %v", lines, err)
+		}
+	})
+}
+
+func TestCodexFilesAreFollowed(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		f := newCodexFixture(t, nil, nil).start()
+		text := rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 2)
+		path := f.write(t, rolloutName("10-00-00", codexThread), text[:50])
+		time.Sleep(60 * time.Millisecond)
+		if sessionDoc(f.store, codexThread) != nil {
+			t.Fatal("a session with an unfinished first line is stored")
+		}
+		appendText(t, path, text[50:])
+		f.holds(t, codexThread, "", text)
+		appendText(t, path, turnLine("/work", "gpt-a"))
+		f.holds(t, codexThread, "", text, turnLine("/work", "gpt-a"))
+		eventually(t, "the model", func() bool { return sessionDoc(f.store, codexThread)["model"] == "gpt-a" })
+	})
+}
+
+// A daemon that ends and starts again goes on where the first was.
+func TestCodexCaptureGoesOnAfterARestart(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		f := newCodexFixture(t, nil, nil).start()
+		text := rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 30)
+		path := f.write(t, rolloutName("10-00-00", codexThread), text)
+		f.holds(t, codexThread, "", text)
+		g := f.again(t)
+		appendText(t, path, rolloutLines("while it was down", 3))
+		later := rolloutText(codexThread, codexThread, "2026-12-23T11:00:00Z", "/work", 4)
+		g.write(t, rolloutName("11-00-00", codexThread), later)
+		g.start()
+		g.holds(t, codexThread, "", text, rolloutLines("while it was down", 3), later)
+	})
+}
+
+func TestCodexSessionWithoutHooksIsReported(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		f := newCodexFixture(t, nil, nil)
+		if f.d.codex != nil {
+			if f.d.codex.grace != time.Minute {
+				t.Errorf("the grace period is %v", f.d.codex.grace)
+			}
+			f.d.codex.grace = 50 * time.Millisecond
+		}
+		f.start()
+		path := f.write(t, rolloutName("10-00-00", codexThread), rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 2))
+		eventually(t, "the session without hooks", func() bool {
+			return slices.Equal(f.d.codexReport().HooksMissing, []string{codexThread})
+		})
+		header := func() string {
+			res, err := http.Get(f.srv.URL + "/health")
+			if err != nil {
+				t.Fatal(err)
+			}
+			res.Body.Close()
+			return res.Header.Get("X-Clued-Codex-Hooks")
+		}
+		if got := header(); got != "missing" {
+			t.Errorf("X-Clued-Codex-Hooks = %q", got)
+		}
+		f.sendDoc(t, codexHook("UserPromptSubmit", codexThread, path))
+		if got := header(); got != "" || len(f.d.codexReport().HooksMissing) != 0 {
+			t.Errorf("after a hook event: %q", got)
+		}
+		appendText(t, path, rolloutLines("more", 1))
+		time.Sleep(150 * time.Millisecond)
+		if got := header(); got != "" {
+			t.Errorf("later: %q", got)
+		}
+		f.settle()
+
+		// A daemon that starts in the middle of the session knows of the hook.
+		g := f.again(t)
+		g.d.codex.grace = 50 * time.Millisecond
+		g.start()
+		time.Sleep(30 * time.Millisecond)
+		appendText(t, path, rolloutLines("again", 1))
+		time.Sleep(200 * time.Millisecond)
+		if got := g.d.codexReport().HooksMissing; len(got) != 0 {
+			t.Errorf("after a restart: %v", got)
+		}
+	})
+}
+
+// A file that was not written since the daemon started says nothing about the
+// hooks.
+func TestAnOldCodexSessionIsNotMissingHooks(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		f := newCodexFixture(t, nil, nil)
+		text := rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 2)
+		path := f.write(t, rolloutName("10-00-00", codexThread), text)
+		hourAgo := time.Now().Add(-time.Hour)
+		if err := os.Chtimes(path, hourAgo, hourAgo); err != nil {
+			t.Fatal(err)
+		}
+		f.d.codex.grace = 10 * time.Millisecond
+		f.start()
+		f.holds(t, codexThread, "", text)
+		time.Sleep(100 * time.Millisecond)
+		if got := f.d.codexReport().HooksMissing; len(got) != 0 {
+			t.Errorf("missing = %v", got)
+		}
+	})
+}
+
+func TestCodexTranscriptPathOutsideTheRootIsRefused(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		f := newCodexFixture(t, nil, nil)
+		name := rolloutName("10-00-00", codexThread)
+		f.write(t, rolloutName("09-00-00", codexChild), rolloutText(codexChild, codexChild, "2026-12-23T09:00:00Z", "/work", 1))
+		outside := filepath.Join(f.tmp, "codex", "sessions-evil", name)
+		link := filepath.Join(f.root, "2026", name)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(outside), 0o700),
+			os.WriteFile(outside, []byte(rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 2)), 0o600),
+			os.Symlink(outside, link)); err != nil {
+			t.Fatal(err)
+		}
+		f.start()
+		for _, path := range []string{f.root + "/../sessions-evil/" + name, outside, link, "relative/" + name} {
+			f.sendDoc(t, codexHook("UserPromptSubmit", codexThread, path))
+			eventually(t, "the warning", func() bool { return f.logs.String() != "" })
+			f.expectWarn(t, "is not a rollout file in the Codex sessions folder")
+		}
+		// Only once for each path.
+		f.sendDoc(t, codexHook("Stop", codexThread, outside))
+		time.Sleep(100 * time.Millisecond)
+		if n := len(originals(t, f.store, codexThread, "")); n != 0 {
+			t.Errorf("%d lines are stored", n)
+		}
+	})
+}
+
+// lineSpy keeps the lines written to the store as they were sent.
+type lineSpy struct {
+	session.Store
+	sent chan session.TranscriptLine
+}
+
+func (s lineSpy) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
+	for _, l := range lines {
+		s.sent <- l
+	}
+	return s.Store.UpsertTranscriptLines(ctx, lines)
+}
+
+func TestClaudeCodeLinesStayAsTheyAreBesideCodex(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		spy := lineSpy{storeUnderTest, make(chan session.TranscriptLine, 9)}
+		f := newCodexFixture(t, linestore.Wrap(spy), nil).start()
+		path := filepath.Join(f.tmp, "projects", "-work", "s-claude.jsonl")
+		text := `{"type":"user","uuid":"u1","sessionId":"s-claude","cwd":"/work","timestamp":"2026-12-23T10:00:00Z","message":{"role":"user","content":"hello"}}`
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, []byte(text+"\n"), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		f.sendDoc(t, map[string]any{"hook_event_name": "UserPromptSubmit", "session_id": "s-claude", "cwd": "/work", "transcript_path": path, "clued_agent": "claude-code"})
+		select {
+		case l := <-spy.sent:
+			var want any
+			if err := json.Unmarshal([]byte(text), &want); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(l.Line, want) || l.Agent != "" || l.Original != "" || l.Cwd != "" || l.AgentLine == nil {
+				t.Errorf("line = %+v", l)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("no line")
+		}
+	})
+}
+
+// The recorded subagent, with a daemon that is there from the start, from the
+// subagent's first hook on, and from its last hook on.
+func TestACodexSubagentGoesUnderItsRoot(t *testing.T) {
+	const parent, child = "01a29e9a-2fda-7690-8e3c-979d499c38ee", "01a29e9a-399d-74a1-ac0c-986c28ea9345"
+	eachStore(t, func(t *testing.T) {
+		hooks, err := filepath.Glob(filepath.Join("..", "agents", "codex", "testdata", "hooks", "d-subagent", "*.json"))
+		if err != nil || len(hooks) != 22 {
+			t.Fatalf("%d hooks, %v", len(hooks), err)
+		}
+		f := newCodexFixture(t, nil, nil)
+		parentName, parentText := f.recorded(t, "d-subagent/rollout-2026-12-22T16-33-54-"+parent+".jsonl")
+		_, childText := f.recorded(t, "d-subagent/rollout-2026-12-22T16-33-57-"+child+".jsonl")
+		for i, from := range []int{0, 7, 16} {
+			if i > 0 {
+				if _, err := f.store.DeleteSessions(context.Background(), session.ForgetQuery{AccountID: testAccount, SessionIDs: []string{parent}}); err != nil {
+					t.Fatal(err)
+				}
+				f = newCodexFixture(t, f.store, func(o *Options) { o.Config = f.d.opts.Config })
+			}
+			// The hooks alone lead to the files: nothing is swept yet.
+			f.d.codex.sweep = time.Hour
+			f.start()
+			for _, hook := range hooks[from:] {
+				raw, err := os.ReadFile(hook)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var doc map[string]any
+				if err := json.Unmarshal([]byte(strings.ReplaceAll(string(raw), "/home/user/.codex/sessions/2026/12/22", filepath.Join(f.root, "2026", "12", "23"))), &doc); err != nil {
+					t.Fatal(err)
+				}
+				doc["clued_agent"] = "codex"
+				f.sendDoc(t, doc)
+			}
+			f.holds(t, parent, "", parentText)
+			f.holds(t, parent, child, childText)
+			f.settle()
+			if doc := sessionDoc(f.store, parent); filepath.Base(fmt.Sprint(doc["transcript_path"])) != parentName {
+				t.Errorf("from hook %d: transcript_path = %v", from+1, doc["transcript_path"])
+			}
+			if sessionDoc(f.store, child) != nil {
+				t.Error("the subagent is a session")
+			}
+			f.stop()
+			f.d.shutdown()
+		}
+	})
+}
+
+func TestARewrittenCodexFileIsReported(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		text := rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 5)
+		for reason, change := range map[string]string{
+			"rewritten": strings.Replace(text, `"payload":{`, `"payload":{"history_mode":"paginated",`, 1) + rolloutLines("new", 3),
+			"shorter":   rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 2),
+		} {
+			f := newCodexFixture(t, nil, nil).start()
+			path := f.write(t, rolloutName("10-00-00", codexThread), text)
+			f.holds(t, codexThread, "", text)
+			if err := os.WriteFile(path, []byte(change), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "the report of "+reason, func() bool { return f.stopped(reason) != nil })
+			time.Sleep(80 * time.Millisecond) // it is tried again, and logged once
+			if n := strings.Count(f.logs.String(), "level=WARN"); n != 1 {
+				t.Errorf("%d warnings:\n%s", n, f.logs)
+			}
+			f.expectWarn(t, "reason="+reason)
+			if s := f.stopped(reason); s == nil || s.SessionID != codexThread || s.ThreadID != codexThread || s.File != filepath.Join("2026", "12", "23", filepath.Base(path)) {
+				t.Errorf("report = %+v", s)
+			}
+			f.holds(t, codexThread, "", text)
+
+			// To forget the session is the way to have the file taken anew.
+			if _, err := f.store.DeleteSessions(context.Background(), session.ForgetQuery{AccountID: testAccount, SessionIDs: []string{codexThread}}); err != nil {
+				t.Fatal(err)
+			}
+			f.holds(t, codexThread, "", change)
+			eventually(t, "the end of the report", func() bool { return f.stopped(reason) == nil })
+			f.stop()
+			if _, err := f.store.DeleteSessions(context.Background(), session.ForgetQuery{AccountID: testAccount, SessionIDs: []string{codexThread}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}
+
+func TestExcludedCodexSessionsAreNotStored(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		real := t.TempDir()
+		link := filepath.Join(t.TempDir(), "link")
+		if err := os.Symlink(real, link); err != nil {
+			t.Fatal(err)
+		}
+		const linked = "01a2b000-0000-7000-8000-000000000003"
+		f := newCodexFixture(t, nil, func(o *Options) { o.Config.ExcludePaths = []string{"/secret", link} }).start()
+		text := rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 2)
+		moving := f.write(t, rolloutName("10-00-00", codexThread), text)
+		f.holds(t, codexThread, "", text)
+		f.write(t, rolloutName("10-00-01", codexChild), rolloutText(codexChild, codexChild, "2026-12-23T10:00:00Z", "/secret/x", 2))
+		f.write(t, rolloutName("10-00-02", linked), rolloutText(linked, linked, "2026-12-23T10:00:00Z", filepath.Join(real, "x"), 2))
+		appendText(t, moving, turnLine("/secret", "m")+rolloutLines("hidden", 2)+turnLine("/work", "m")+rolloutLines("back", 2))
+		time.Sleep(200 * time.Millisecond)
+		f.holds(t, codexThread, "", text)
+		if sessionDoc(f.store, codexChild) != nil || sessionDoc(f.store, linked) != nil {
+			t.Error("an excluded session is stored")
+		}
+		if r := f.d.codexReport(); len(r.Stopped)+len(r.HooksMissing) != 0 {
+			t.Errorf("report = %+v", r)
+		}
+	})
+}
+
+func TestAFileThatIsNoRolloutIsReported(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		f := newCodexFixture(t, nil, nil).start()
+		f.write(t, rolloutName("10-00-00", codexThread), `{"type":"response_item","payload":{"text":"private words"}}`+"\n")
+		f.write(t, "rollout-of-my-own.jsonl", `{"type":"response_item"}`+"\n")
+		eventually(t, "the reports", func() bool { return f.stopped("not-a-rollout") != nil && f.stopped("unknown-name") != nil })
+		if strings.Contains(f.logs.String(), "private words") {
+			t.Error("content is logged")
+		}
+		f.expectWarn(t, "reason=not-a-rollout")
+		if found, err := f.store.FindSessions(context.Background(), session.SessionQuery{AccountID: testAccount, Limit: 5}); err != nil || len(found) != 0 {
+			t.Errorf("sessions = %v, %v", found, err)
+		}
+	})
+}
+
+func limitEvents(t *testing.T, st session.Store, id string) []session.Doc {
+	t.Helper()
+	docs, err := st.LimitSamples(context.Background(), session.LimitQuery{AccountID: testAccount, SessionIDs: []string{id}, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return docs
+}
+
+func TestATokenCountGivesALimitsSample(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		now := time.Now()
+		f := newCodexFixture(t, nil, nil)
+		old := rolloutText(codexChild, codexChild, "2026-12-23T10:00:00Z", "/work", 0) + countLine(now.Add(-6*time.Minute), 100)
+		f.write(t, rolloutName("09-00-00", codexChild), old)
+		text := rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 0) + turnLine("/work", "gpt-a") +
+			countLine(now.Add(-2*time.Minute), 100) + countLine(now.Add(-time.Second), 200)
+		path := f.write(t, rolloutName("10-00-00", codexThread), text)
+		f.start()
+		eventually(t, "the sample", func() bool { return len(limitEvents(t, f.store, codexThread)) == 1 })
+		ev := limitEvents(t, f.store, codexThread)[0]
+		if ev.Map("context_window")["used_percentage"] != 20.0 || ev["cwd"] != "/work" || ev.Map("model")["id"] != "gpt-a" {
+			t.Errorf("sample = %v", ev)
+		}
+		// Another so soon is not due.
+		appendText(t, path, countLine(time.Now(), 900))
+		f.holds(t, codexThread, "", readText(t, path))
+		f.holds(t, codexChild, "", old)
+		time.Sleep(50 * time.Millisecond)
+		f.settle()
+		if n, m := len(limitEvents(t, f.store, codexThread)), len(limitEvents(t, f.store, codexChild)); n != 1 || m != 0 {
+			t.Errorf("%d and %d samples, want 1 and none", n, m)
+		}
+	})
+}
+
+func readText(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// flaky fails the writes of lines while down is set.
+type flaky struct {
+	session.Store
+	down atomic.Bool
+}
+
+func (s *flaky) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
+	if s.down.Load() {
+		return errors.New("store down")
+	}
+	return s.Store.UpsertTranscriptLines(ctx, lines)
+}
+
+func TestAStoreThatIsDownIsTriedAgain(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		st := &flaky{Store: linestore.Wrap(storeUnderTest)}
+		st.down.Store(true)
+		f := newCodexFixture(t, st, nil).start()
+		text := rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 3)
+		f.write(t, rolloutName("10-00-00", codexThread), text)
+		eventually(t, "the failure", func() bool { return f.logs.String() != "" })
+		time.Sleep(150 * time.Millisecond)
+		if n := strings.Count(f.logs.String(), "\n"); n != 1 {
+			t.Errorf("%d log lines:\n%s", n, f.logs)
+		}
+		st.down.Store(false)
+		f.holds(t, codexThread, "", text)
+		f.logs.mu.Lock()
+		f.logs.buf.Reset()
+		f.logs.mu.Unlock()
+	})
+}
+
+func TestIdleCodexFilesAreNotOpened(t *testing.T) {
+	f := newCodexFixture(t, linestore.Wrap(memsession.New()), nil)
+	old := time.Now().Add(-48 * time.Hour)
+	for i := range 2000 {
+		id := fmt.Sprintf("01a2b000-0000-7000-8000-%012d", 100+i)
+		path := f.write(t, rolloutName("10-00-00", id), rolloutText(id, id, "2026-12-21T10:00:00Z", "/work", 1))
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	text := rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 1)
+	f.write(t, rolloutName("11-00-00", codexThread), text)
+	opened := watchOpens(t, f.root)
+	f.start()
+	f.holds(t, codexThread, "", text)
+	time.Sleep(100 * time.Millisecond)
+	for name := range opened() {
+		if !strings.Contains(name, codexThread) && strings.HasSuffix(name, ".jsonl") {
+			t.Fatalf("%s was opened", name)
+		}
+	}
+	time.Sleep(200 * time.Millisecond) // many ticks and sweeps with no change
+	for name := range opened() {
+		if strings.HasSuffix(name, ".jsonl") {
+			t.Errorf("%s was opened again", name)
+		}
+	}
+	// An old session that goes on is taken up, and so is an old file that
+	// comes to the folder.
+	const resumed = "01a2b000-0000-7000-8000-000000000107"
+	path := filepath.Join(f.root, "2026", "12", "23", rolloutName("10-00-00", resumed))
+	appendText(t, path, rolloutLines("resumed", 1))
+	f.holds(t, resumed, "", readText(t, path))
+	tmp := filepath.Join(f.tmp, "copied.jsonl")
+	const copied = "01a2b000-0000-7000-8000-00000000ffff"
+	if err := errors.Join(os.WriteFile(tmp, []byte(rolloutText(copied, copied, "2026-12-21T10:00:00Z", "/work", 1)), 0o600), os.Chtimes(tmp, old, old),
+		os.Rename(tmp, filepath.Join(filepath.Dir(path), rolloutName("10-00-00", copied)))); err != nil {
+		t.Fatal(err)
+	}
+	f.holds(t, copied, "", rolloutText(copied, copied, "2026-12-21T10:00:00Z", "/work", 1))
+}
+
+func TestStatusRoute(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		f := newCodexFixture(t, nil, nil)
+		var got daemonsock.Report
+		code, body := f.get(t, daemonsock.PathStatus)
+		if err := json.Unmarshal([]byte(body), &got); code != http.StatusOK || err != nil {
+			t.Fatalf("%d %s, %v", code, body, err)
+		}
+		if !got.Codex.Capture || got.Codex.SessionsDir != f.root || got.Codex.HooksMissing == nil || got.Codex.Stopped == nil {
+			t.Errorf("report = %s", body)
+		}
+		// With a socket the route is there and not on the port.
+		opts := f.d.opts
+		opts.Socket = "/nowhere/daemon.sock"
+		d := New(opts)
+		defer d.shutdown()
+		for socket, want := range map[bool]int{true: http.StatusOK, false: http.StatusForbidden} {
+			rec := httptest.NewRecorder()
+			d.handler(socket).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, daemonsock.PathStatus, nil))
+			if rec.Code != want {
+				t.Errorf("socket %v: %d, want %d", socket, rec.Code, want)
+			}
+		}
+	})
+}
+
+func TestRunWatchesTheCodexRoot(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		f := newCodexFixture(t, nil, nil)
+		text := rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 2)
+		f.write(t, rolloutName("10-00-00", codexThread), text)
+		addr := freeAddr(t)
+		stop, done := startRun(t, f.d, addr)
+		waitHealthy(t, addr)
+		f.holds(t, codexThread, "", text)
+		stop()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+func TestWarmReadsTheFolderOfARollout(t *testing.T) {
+	r := newWarmRecorder(false)
+	f := newCodexFixture(t, linestore.Wrap(memsession.New()), func(o *Options) { o.Warm = r.warm })
+	old, new, named := t.TempDir(), t.TempDir(), t.TempDir()
+	path := f.write(t, rolloutName("10-00-00", codexThread), rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", old, 1)+turnLine(old, "m")+turnLine(new, "m")+rolloutLines("x", 2))
+	ev := codexHook("UserPromptSubmit", codexThread, path)
+	ev["cwd"] = named
+	f.sendDoc(t, ev)
+	eventually(t, "the warm", func() bool { return r.count(new) == 1 })
+	// A rollout of another session says nothing about this one.
+	ev = codexHook("UserPromptSubmit", codexChild, path)
+	ev["cwd"] = named
+	f.sendDoc(t, ev)
+	eventually(t, "the warm of the event's folder", func() bool { return r.count(named) == 1 })
+	if r.count(old) != 0 {
+		t.Error("the first folder was warmed")
+	}
+}

@@ -115,7 +115,12 @@ func (s *Service) Handle(ctx context.Context, event session.Doc) (Tracked, error
 		tr.Event = decoded
 	}
 	if sessionID != "" {
-		tr.FirstSeen = s.track(ctx, sessionSeen{id: sessionID, transcriptPath: transcriptPath, cwd: cwd, agent: agentOf(event)})
+		agent := agentOf(event)
+		if inside, _ := event.String("agent_id"); inside != "" && agent == session.AgentCodex {
+			// Codex names the subagent's file here, not the session's.
+			transcriptPath = ""
+		}
+		tr.FirstSeen = s.track(ctx, sessionSeen{id: sessionID, transcriptPath: transcriptPath, cwd: cwd, agent: agent})
 		s.run(ctx, func(ctx context.Context) { s.touch(ctx, sessionID, time.Now()) })
 	}
 	ev := make(session.Doc)

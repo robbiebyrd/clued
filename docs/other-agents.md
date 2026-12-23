@@ -211,7 +211,9 @@ prime report and the capture of the session.
   always exits 0, so a failing listener never blocks Codex.
 
 Registering the MCP servers (above) and installing the hooks are independent.
-Without the hooks, Codex sessions are not captured.
+Without the hooks, no Codex event is captured. The transcripts of Codex sessions
+are captured apart from the hooks, by the local daemon, when `codexCapture` is on
+([Codex sessions](session-capture.md#codex-sessions)).
 
 ### Cursor
 
@@ -365,8 +367,9 @@ With the MCP servers registered and no hooks:
 What does not work: **nothing records the other agent's own sessions**. There
 are no hooks, no transcript tailing and no usage or limits for Cursor, Gemini
 CLI or Copilot, so they never show up as sessions of their own. Codex has
-opt-in hooks ([Codex hooks](#codex-hooks-opt-in)), which record its hook events
-but do not tail its transcripts.
+opt-in hooks ([Codex hooks](#codex-hooks-opt-in)), which record its hook events,
+and the local daemon stores its transcripts when `codexCapture` is on
+([Codex sessions](session-capture.md#codex-sessions)).
 
 ## Pointing the servers at a store
 

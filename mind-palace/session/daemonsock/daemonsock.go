@@ -8,8 +8,10 @@ package daemonsock
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -47,6 +49,43 @@ const OTLPHeader = "X-Clued-Otlp"
 
 // OTLPOff is the OTLPHeader value of a receiver that is not served.
 const OTLPOff = "off"
+
+// CodexHooksHeader is the header of GET /health that is CodexHooksMissing
+// while a Codex session is captured of which no hook event comes: Codex runs
+// clued's hooks only after the user trusts them. It is absent otherwise.
+const CodexHooksHeader = "X-Clued-Codex-Hooks"
+
+// CodexHooksMissing is the value of CodexHooksHeader.
+const CodexHooksMissing = "missing"
+
+// PathStatus is the daemon's route that says how capture goes, as a Report.
+// It names sessions, so it is served where capture data is taken.
+const PathStatus = "/status"
+
+// Report is the answer of GET PathStatus.
+type Report struct {
+	Codex CodexReport `json:"codex"`
+}
+
+// CodexReport is how the capture of Codex's rollout files goes.
+type CodexReport struct {
+	// Capture is whether it is on (codexCapture).
+	Capture     bool   `json:"capture"`
+	SessionsDir string `json:"sessions_dir,omitempty"`
+	// HooksMissing are the captured sessions of which no hook event comes.
+	HooksMissing []string `json:"hooks_missing"`
+	// Stopped are the files of which nothing more is stored.
+	Stopped []CodexStopped `json:"stopped"`
+}
+
+// CodexStopped is a rollout file that is not stored further, and why
+// (codex.Stopped). The ids are missing when the file does not say them.
+type CodexStopped struct {
+	SessionID string `json:"session_id,omitempty"`
+	ThreadID  string `json:"thread_id,omitempty"`
+	File      string `json:"file"`
+	Reason    string `json:"reason"`
+}
 
 // ErrDown means the daemon is not running: its socket file is missing (or
 // nothing answers on it).
@@ -190,4 +229,33 @@ func (e Endpoint) Status(ctx context.Context) Status {
 	}
 	_ = resp.Body.Close()
 	return Status{OK: resp.StatusCode == http.StatusOK, TCP: resp.Header.Get(TCPHeader), OTLP: resp.Header.Get(OTLPHeader)}
+}
+
+// maxReport bounds the answer of GET PathStatus.
+const maxReport = 1 << 20
+
+// Report asks the daemon's GET PathStatus. ErrDown means that no daemon
+// answers; a daemon that is too old for the route is an error that says so.
+func (e Endpoint) Report(ctx context.Context) (Report, error) {
+	client, base, err := e.Client(healthTimeout)
+	if err != nil {
+		return Report{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+PathStatus, nil)
+	if err != nil {
+		return Report{}, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return Report{}, fmt.Errorf("%w: %w", ErrDown, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return Report{}, fmt.Errorf("the daemon answered %d to GET %s: it is probably older than this command; restart it", resp.StatusCode, PathStatus)
+	}
+	var out Report
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxReport)).Decode(&out); err != nil {
+		return Report{}, fmt.Errorf("the daemon's status: %w", err)
+	}
+	return out, nil
 }
