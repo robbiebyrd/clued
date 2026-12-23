@@ -1299,7 +1299,7 @@ func (a *App) mcpCmd() *cobra.Command {
 			if err != nil {
 				return a.fail(err)
 			}
-			palaces := newCallPalaces(a, startDir)
+			palaces := newCallPalaces(cmd.Context(), a, startDir, unbound != nil)
 			defer palaces.Close()
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()

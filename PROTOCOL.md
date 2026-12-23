@@ -1895,8 +1895,12 @@ directory (6.4): the one the server opened at startup when that is its own
 working directory, else one opened for the directory as the CLI opens it
 (configuration discovered from it, `--config` and `--plans-dir` applied, in
 remote mode the clued server under that directory's project) and kept until
-the server exits, one per configuration root (the folder of the discovered
-`mind-palace.config.yaml`, else the directory). Resources, subscriptions,
+the server exits. Palaces are told apart by the configuration file, the
+resolved plans and stories directories, the directory's git root and, in
+remote mode, the clued server project computed for the directory, so two
+repositories under one ancestor `mind-palace.config.yaml` get one each; the
+startup palace serves a call only when all of these match its own, and
+never on a server started inside a Codex plugin cache. Resources, subscriptions,
 their notifications and `watch` stay on the startup palace. A server started
 inside a Codex plugin cache lists no resources, accepts no subscription,
 forwards no notification and answers `watch` with the refusal of 6.4; its

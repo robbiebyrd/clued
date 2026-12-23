@@ -272,3 +272,59 @@ func TestMCPRemoteProjectComesFromTheMetaDirectory(t *testing.T) {
 		t.Errorf("B's plans = %v, want the created one", got)
 	}
 }
+
+// Two repositories under one ancestor mind-palace.config.yaml (discovery
+// walks up to it from both) share the config but not the clued server
+// project: a call through _meta to B must not reuse A's palace, the bound
+// one of a server started in A, nor one opened for A.
+func TestMCPSharedAncestorConfigKeepsProjectsApart(t *testing.T) {
+	clearServerEnv(t)
+	clearClientEnv(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	tokens, raw, _ := tokenFile(t, "laptop", "*")
+	srv := startServer(t, serverRunOptions{Addr: "127.0.0.1:0", Tokens: tokens, Version: "e2e"}, nil)
+	clientConfig(t, home, srv.url(""), raw)
+	noMongo(t)
+
+	work := filepath.Join(home, "work")
+	a, b, c := filepath.Join(work, "alpha"), filepath.Join(work, "beta"), filepath.Join(work, "gamma")
+	for _, d := range []string{a, b, c} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(work, "mind-palace.config.yaml"), []byte("plans:\n  dir: docs/plans\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitOrigin(t, a, "git@github.com:acme/alpha.git")
+	gitOrigin(t, b, "git@github.com:acme/beta.git")
+	gitOrigin(t, c, "git@github.com:acme/gamma.git")
+	startIn(t, a)
+	rc, cs, ctx := startStdioCommand(t, "mcp", "--no-session-tools")
+
+	var input map[string]any
+	_ = json.Unmarshal([]byte(inlinePlan), &input)
+	create := func(meta map[string]any, what string) {
+		t.Helper()
+		if text, isErr := callText(t, ctx, cs, "plan_create", meta, map[string]any{"input": input}); isErr || strings.Contains(text, `"warning"`) {
+			t.Fatalf("plan_create %s: %s", what, text)
+		}
+	}
+	create(nil, "without _meta (A)")
+	create(codexMeta(t, b), "through _meta to B")
+	create(codexMeta(t, c), "through _meta to C")
+	create(codexMeta(t, b), "through _meta to B again")
+	if code := rc.stop(t); code != 0 {
+		t.Errorf("exit code = %d", code)
+	}
+	for project, want := range map[string]int{"github.com__acme__alpha": 1, "github.com__acme__beta": 2, "github.com__acme__gamma": 1} {
+		if ids := serverPlanIDs(t, srv, raw, project); len(ids) != want {
+			t.Errorf("plans on the server under %s = %v, want %d", project, ids, want)
+		}
+	}
+	// The shared config names one plans folder, next to it, for all three.
+	if got := planFiles(t, filepath.Join(work, "docs", "plans")); len(got) != 4 {
+		t.Errorf("plans in the shared config's folder = %v, want 4", got)
+	}
+}
