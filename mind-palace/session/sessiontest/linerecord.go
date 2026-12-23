@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
@@ -201,4 +202,172 @@ func lineRecordHasNoSecret(t *testing.T, s session.Store) {
 			eq(t, w.name+": the folder in the record", d.Map("agent_line")["cwd"], "/work/[REDACTED:github-token]")
 		}
 	}
+}
+
+// Lines stored before there were records have none, and their model is read
+// from the line; the model of any other line is in its record.
+func lastModelWithAndWithoutRecords(t *testing.T, s session.Store) {
+	_, remote := s.(recordsStayBehind)
+	recording := linestore.Wrap(s)
+	seq := 0
+	write := func(to session.Store, agent string, line map[string]any) {
+		t.Helper()
+		must(t, to.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", Seq: seq, AccountID: "acc", Agent: agent, Cwd: "/work/shop", Line: line}}))
+		seq++
+	}
+	last := func(what, want string) {
+		t.Helper()
+		eq(t, what, ok(s.LastModelBefore(ctx, "s1", -1, time.Time{})), want)
+	}
+	message := func(typ, model string) map[string]any {
+		return map[string]any{"type": typ, "message": map[string]any{"role": "assistant", "model": model, "content": "hi"}}
+	}
+	turn := func(model string) map[string]any {
+		return map[string]any{"type": "turn_context", "payload": map[string]any{"cwd": "/work/shop", "model": model}}
+	}
+
+	write(s, "", message("assistant", "claude-a"))
+	last("a line without a record", "claude-a")
+	write(recording, "", message("assistant", "claude-b"))
+	last("a line with a record", "claude-b")
+	for _, to := range []session.Store{s, recording} {
+		write(to, "", message("api-request-blob", "claude-copied"))
+		write(to, "", message("assistant", session.SyntheticModel))
+	}
+	last("copied requests and made-up answers name none", "claude-b")
+	write(s, "", message("assistant", "claude-c"))
+	last("without a record, after one with", "claude-c")
+	// A line that names its agent is never read as Claude Code's.
+	write(s, session.AgentCodex, message("assistant", "claude-d"))
+	last("another agent's line without a record", "claude-c")
+	if remote {
+		return // no record reaches the store, and only a record has a Codex model
+	}
+	write(recording, session.AgentCodex, turn("gpt-a"))
+	last("a Codex line", "gpt-a")
+	usage := func(thread, model string) map[string]any {
+		return map[string]any{"type": "token_usage_record", "payload": map[string]any{"thread_id": thread, "model": model, "usage": map[string]any{"input_tokens": 1.0}}}
+	}
+	write(recording, session.AgentCodex, usage("s0", "gpt-parent"))
+	last("a usage record of another thread", "gpt-a")
+	write(recording, session.AgentCodex, usage("s1", "gpt-b"))
+	last("a usage record of the session's own thread", "gpt-b")
+	eq(t, "below the Codex lines", ok(s.LastModelBefore(ctx, "s1", seq-3, time.Time{})), "claude-c")
+	eq(t, "not after a time", ok(s.LastModelBefore(ctx, "s1", -1, t0)), "")
+}
+
+// A store reads only the lines created at or after Since minus
+// session.LineTimeSlack, whatever time a line names itself: every store has
+// to leave out the same ones.
+func hourlyCountsReadRecentLinesOnly(t *testing.T, s session.Store) {
+	now := time.Now().UTC()
+	at := now.Add(session.LineTimeSlack + 3*time.Hour)
+	for seq, agent := range []string{"", session.AgentCodex} {
+		must(t, s.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", Seq: seq, AccountID: "acc", Agent: agent, Cwd: "/work/shop",
+			Line: map[string]any{"type": "response_item", "timestamp": at.Format(time.RFC3339Nano)}}}))
+		enrichLine(t, s, "s1", seq, "activity-kind", session.Doc{"kind": "result"})
+		enrichLine(t, s, "s1", seq, "error-flag", session.Doc{"is_error": true, "error_type": "tool_failure", "tool_use_id": "c1"})
+	}
+	total := func(counts []session.HourCount) (n int64) {
+		for _, c := range counts {
+			n += c.Count
+		}
+		return n
+	}
+	for _, c := range []struct {
+		what  string
+		since time.Time
+		want  int64
+	}{
+		{"created within the slack", now.Add(session.LineTimeSlack - time.Hour), 2},
+		{"created before the slack", now.Add(session.LineTimeSlack + time.Hour), 0},
+	} {
+		q := session.CountQuery{AccountID: "acc", Since: c.since}
+		eq(t, "errors of lines "+c.what, total(ok(s.ErrorCounts(ctx, q))), c.want)
+		eq(t, "activities of lines "+c.what, total(ok(s.ActivityCounts(ctx, q))), c.want)
+	}
+}
+
+// enrichLine sets an enrichment on the one line of the session at seq.
+func enrichLine(t *testing.T, s session.Store, sid string, seq int, enricher string, result session.Doc) {
+	t.Helper()
+	for _, d := range ok(s.Unenriched(ctx, "transcript_lines", enricher, 0)) {
+		if d["session_id"] == sid && num(d["seq"]) == seq {
+			must(t, s.SetEnrichment(ctx, "transcript_lines", d["_id"], enricher, result))
+			return
+		}
+	}
+	t.Fatalf("no line %s/%d without %s", sid, seq, enricher)
+}
+
+func activitiesNameTheFolderOfTheRecord(t *testing.T, s session.Store) {
+	_, remote := s.(recordsStayBehind)
+	recording := linestore.Wrap(s)
+	for seq, l := range []session.TranscriptLine{
+		{Line: map[string]any{"type": "user", "cwd": "/work/claude", "message": map[string]any{"role": "user", "content": "hi"}}},
+		{Agent: session.AgentCodex, Line: map[string]any{"type": "turn_context", "payload": map[string]any{"cwd": "/work/codex", "model": "gpt-a"}}},
+		{Agent: session.AgentCodex, Line: map[string]any{"type": "response_item", "payload": map[string]any{"type": "message", "role": "assistant"}}},
+	} {
+		l.SessionID, l.Seq, l.AccountID, l.Cwd = "s1", seq, "acc", "/work/sent"
+		must(t, recording.UpsertTranscriptLines(ctx, []session.TranscriptLine{l}))
+		enrichLine(t, s, "s1", seq, "activity-kind", session.Doc{"kind": "other"})
+	}
+	bySeq := map[int]session.Doc{}
+	for _, d := range ok(s.Activities(ctx, session.ActivityQuery{AccountID: "acc"})) {
+		bySeq[num(d["seq"])] = d
+	}
+	eq(t, "rows", len(bySeq), 3)
+	eq(t, "fields of a Claude Code line", sortedKeys(bySeq[0]), []string{"created_at", "enrichments", "line", "seq", "session_id"})
+	eq(t, "agent", bySeq[1]["agent"], session.AgentCodex)
+	eq(t, "agent of a line without a folder", bySeq[2]["agent"], session.AgentCodex)
+	if hasKey(bySeq[2], "agent_line") {
+		t.Errorf("a record without a folder gives agent_line %#v", bySeq[2]["agent_line"])
+	}
+	if remote {
+		return
+	}
+	eq(t, "fields of the record", sortedKeys(bySeq[1].Map("agent_line")), []string{"cwd"})
+	eq(t, "the folder of the record", bySeq[1].Map("agent_line")["cwd"], "/work/codex")
+}
+
+// A failed Codex command shows on up to three lines, each flagged with the
+// id of its action (enrichments.error-flag.tool_use_id).
+func errorsCountedOnceByAction(t *testing.T, s session.Store) {
+	seqs := map[string]int{}
+	flagged := func(sid, agent, id string, at time.Time) {
+		t.Helper()
+		seq := seqs[sid]
+		seqs[sid]++
+		must(t, s.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: sid, Seq: seq, AccountID: "acc", Agent: agent, Cwd: "/work/shop",
+			Line: map[string]any{"type": "response_item", "timestamp": at.Format(time.RFC3339Nano)}}}))
+		flag := session.Doc{"is_error": true, "error_type": "tool_failure"}
+		if id != "" {
+			flag["tool_use_id"] = id
+		}
+		enrichLine(t, s, sid, seq, "error-flag", flag)
+		enrichLine(t, s, sid, seq, "activity-kind", session.Doc{"kind": "result"})
+	}
+	next := hour0.Add(time.Hour)
+	// One action, its earliest line not the first stored.
+	flagged("s1", session.AgentCodex, "c1", next.Add(time.Minute))
+	flagged("s1", session.AgentCodex, "c1", next.Add(-time.Second))
+	flagged("s1", session.AgentCodex, "c1", next.Add(2*time.Minute))
+	counts := func(q session.CountQuery) []string {
+		q.AccountID = "acc"
+		return hourCountKeys(ok(s.ErrorCounts(ctx, q)))
+	}
+	eq(t, "one action", counts(session.CountQuery{}), []string{"10:00/tool_failure=1"})
+	eq(t, "a range that starts after its first line", counts(session.CountQuery{Since: next}), []string{})
+	eq(t, "a range that ends after its first line", counts(session.CountQuery{Until: next}), []string{"10:00/tool_failure=1"})
+
+	flagged("s2", session.AgentCodex, "c1", next) // another session's action
+	flagged("s1", session.AgentCodex, "c2", next) // another action
+	flagged("s1", session.AgentCodex, "", next)   // no action
+	flagged("s1", session.AgentCodex, "", next)
+	eq(t, "several actions", counts(session.CountQuery{}), []string{"10:00/tool_failure=1", "11:00/tool_failure=4"})
+
+	flagged("s3", "", "toolu_1", next) // Claude Code has the id of a refused call
+	flagged("s3", "", "toolu_1", next)
+	eq(t, "Claude Code lines count one by one", counts(session.CountQuery{}), []string{"10:00/tool_failure=1", "11:00/tool_failure=6"})
+	eq(t, "activities count every line", hourCountKeys(ok(s.ActivityCounts(ctx, session.CountQuery{AccountID: "acc"}))), []string{"10:00/result=1", "11:00/result=8"})
 }

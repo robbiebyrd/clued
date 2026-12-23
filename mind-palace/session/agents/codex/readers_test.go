@@ -1193,6 +1193,9 @@ func TestCommandLines(t *testing.T) {
 		{[]any{`C:\Windows\System32\cmd.exe`, "/c", "dir"}, "file://share/work", "dir", "//share/work"},
 		{[]any{"git", "commit", "-m", "it's"}, "", `git commit -m 'it'\''s'`, ""},
 		{[]any{"echo"}, "file:///a%zz", "echo", "/a%zz"},
+		{[]any{"echo"}, "file://localhost/a%zz", "echo", "/a%zz"},
+		{[]any{"echo"}, "FILE:///work", "echo", "FILE:///work"},
+		{[]any{"echo"}, "file:///work/a#b", "echo", "/work/a"},
 		// Only what Codex puts around a script is taken off.
 		{[]any{"pwsh", "-NoLogo", "-NonInteractive", "-Command", "dir"}, "", "dir", ""},
 		{[]any{"cmd", "/c", "rm", "-rf", "/c", "ok"}, "", "cmd /c rm -rf /c ok", ""},

@@ -763,17 +763,26 @@ func (s *Store) RejectedToolUses(ctx context.Context, q session.ActivityQuery) (
 }
 
 func (s *Store) LastModelBefore(ctx context.Context, sessionID string, seq int, at time.Time) (string, error) {
-	filter := key("session_id", sessionID, "line.type", "assistant",
-		"line.message.model", key("$exists", true, "$nin", bson.A{"", session.SyntheticModel}))
+	filter := key("session_id", sessionID, "$or", bson.A{
+		// A copied fork holds usage records of its parent, which name that
+		// thread; the stored record leaves the thread out.
+		key("agent_line.model", key("$gt", ""), "line.payload.thread_id", key("$in", bson.A{nil, "", sessionID})),
+		// A line stored before there were records names its model itself.
+		key("agent_line", key("$exists", false), "agent", key("$exists", false), "line.type", "assistant",
+			"line.message.model", key("$exists", true, "$nin", bson.A{"", session.SyntheticModel})),
+	})
 	if seq >= 0 {
 		filter = append(filter, bson.E{Key: "seq", Value: key("$lt", seq)})
 	}
 	if !at.IsZero() {
 		filter = append(filter, bson.E{Key: "created_at", Value: key("$lte", at)})
 	}
-	docs, err := s.find(ctx, transcriptLines, filter, key("_id", 0, "line.message.model", 1), key("seq", -1), 0, 1)
+	docs, err := s.find(ctx, transcriptLines, filter, key("_id", 0, "agent_line.model", 1, "line.message.model", 1), key("seq", -1), 0, 1)
 	if err != nil || len(docs) == 0 {
 		return "", err
+	}
+	if model, ok := docs[0].Map("agent_line").String("model"); ok {
+		return model, nil
 	}
 	model, _ := docs[0].Message().String("model")
 	return model, nil
@@ -1379,7 +1388,13 @@ func (s *Store) Activities(ctx context.Context, q session.ActivityQuery) ([]sess
 	if !q.Since.IsZero() {
 		filter = append(filter, bson.E{Key: "created_at", Value: key("$gte", q.Since)})
 	}
-	projection := key("_id", 0, "session_id", 1, "seq", 1, "line.timestamp", 1, "line.cwd", 1, "enrichments.activity-kind", 1, "enrichments.tool-result-detail", 1, "enrichments.system-record", 1, "created_at", 1)
+	// The folder of the record is for a line that names its agent: a Claude
+	// Code line has it in line.cwd.
+	recordCwd := key("$cond", bson.A{
+		key("$and", bson.A{key("$gt", bson.A{"$agent", ""}), key("$gt", bson.A{"$agent_line.cwd", ""})}),
+		key("cwd", "$agent_line.cwd"), "$$REMOVE",
+	})
+	projection := key("_id", 0, "session_id", 1, "seq", 1, "line.timestamp", 1, "line.cwd", 1, "agent", 1, "agent_line", recordCwd, "enrichments.activity-kind", 1, "enrichments.tool-result-detail", 1, "enrichments.system-record", 1, "created_at", 1)
 	return s.find(ctx, transcriptLines, filter, projection, key("created_at", -1, "seq", -1), 0, q.Limit)
 }
 
@@ -1593,15 +1608,26 @@ func rangeOf(q session.CountQuery) bson.D {
 // hourCounts groups the account's transcript lines matching match by UTC
 // hour of their line time and the kind expression. Lines created before
 // Since minus session.LineTimeSlack are not read (index account_id,
-// created_at).
-func (s *Store) hourCounts(ctx context.Context, q session.CountQuery, match bson.D, kind any) ([]session.HourCount, error) {
+// created_at). Lines with the same value of the expression once count as
+// one, the earliest; a nil once counts every line.
+func (s *Store) hourCounts(ctx context.Context, q session.CountQuery, match bson.D, kind, once any) ([]session.HourCount, error) {
 	match = append(key("account_id", q.AccountID), match...)
 	if !q.Since.IsZero() {
 		match = append(match, bson.E{Key: "created_at", Value: key("$gte", q.Since.Add(-session.LineTimeSlack))})
 	}
+	id := once
+	if id == nil {
+		id = 0
+	}
 	pipeline := bson.A{
 		key("$match", match),
-		key("$project", key("_id", 0, "k", kind, "t", lineTime)),
+		key("$project", key("_id", id, "k", kind, "t", lineTime)),
+	}
+	if once != nil {
+		// A document compares by its fields in order: the time, then the kind.
+		pipeline = append(pipeline,
+			key("$group", key("_id", "$_id", "first", key("$min", key("t", "$t", "k", "$k")))),
+			key("$replaceWith", "$first"))
 	}
 	if r := rangeOf(q); r != nil {
 		pipeline = append(pipeline, key("$match", key("t", r)))
@@ -1610,7 +1636,7 @@ func (s *Store) hourCounts(ctx context.Context, q session.CountQuery, match bson
 		key("$group", key("_id", key("h", key("$dateTrunc", key("date", "$t", "unit", "hour", "timezone", "UTC")), "k", "$k"), "n", key("$sum", 1))),
 		key("$sort", key("_id.h", 1, "_id.k", 1)),
 	)
-	cur, err := s.coll(transcriptLines).Aggregate(ctx, pipeline)
+	cur, err := s.coll(transcriptLines).Aggregate(ctx, pipeline, options.Aggregate().SetAllowDiskUse(true))
 	if err != nil {
 		return nil, err
 	}
@@ -1633,11 +1659,16 @@ func (s *Store) hourCounts(ctx context.Context, q session.CountQuery, match bson
 }
 
 func (s *Store) ActivityCounts(ctx context.Context, q session.CountQuery) ([]session.HourCount, error) {
-	return s.hourCounts(ctx, q, key("enrichments.activity-kind.kind", key("$type", "string")), "$enrichments.activity-kind.kind")
+	return s.hourCounts(ctx, q, key("enrichments.activity-kind.kind", key("$type", "string")), "$enrichments.activity-kind.kind", nil)
 }
 
 func (s *Store) ErrorCounts(ctx context.Context, q session.CountQuery) ([]session.HourCount, error) {
-	return s.hourCounts(ctx, q, key("enrichments.error-flag.is_error", true), key("$ifNull", bson.A{"$enrichments.error-flag.error_type", ""}))
+	const action = "$enrichments.error-flag.tool_use_id"
+	once := key("$cond", bson.A{
+		key("$and", bson.A{key("$gt", bson.A{"$agent", ""}), key("$gt", bson.A{action, ""})}),
+		key("session", "$session_id", "action", action), "$_id",
+	})
+	return s.hourCounts(ctx, q, key("enrichments.error-flag.is_error", true), key("$ifNull", bson.A{"$enrichments.error-flag.error_type", ""}), once)
 }
 
 // numberOrNull keeps a numeric field for $max, which ignores nulls.

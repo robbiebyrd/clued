@@ -49,6 +49,38 @@ func TestMetaReadsTheRecords(t *testing.T) {
 	}
 }
 
+// claude_version and the others are Claude Code's: a value read from another
+// agent's line would name the wrong program.
+func TestCodexLinesSetNoSessionFields(t *testing.T) {
+	ctx := context.Background()
+	st := memsession.New()
+	if err := st.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "acc", Agent: session.AgentCodex, LastSeen: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	var lines []session.TranscriptLine
+	for i, l := range []map[string]any{
+		{"type": "session_meta", "version": "0.153.0", "entrypoint": "cli", "payload": map[string]any{"id": "s1", "cli_version": "0.153.0", "source": "cli"}},
+		{"type": "ai-title", "title": "Not a title"},
+		{"type": "worktree-state", "path": "/w"},
+	} {
+		if got := Meta(session.Doc{"agent": session.AgentCodex, "seq": i, "line": l}); got != nil {
+			t.Errorf("Meta of a Codex %v line = %v, want none", l["type"], got)
+		}
+		one := line("s1", i, l)
+		one.Agent = session.AgentCodex
+		lines = append(lines, one)
+	}
+	counting := &countingStore{Store: st}
+	tr := &Tracker{}
+	if err := tr.Lines(ctx, counting, "acc", "s1", lines); err != nil || counting.writes != 0 || len(tr.Known) != 0 {
+		t.Errorf("tracker: err %v, writes %d, known %v; want nothing written", err, counting.writes, tr.Known)
+	}
+	// Claude Code's name on a line changes nothing.
+	if got := Meta(session.Doc{"agent": session.AgentClaudeCode, "line": map[string]any{"type": "user", "version": "2.1.0"}}); got[FieldClaudeVersion] != "2.1.0" {
+		t.Errorf("Meta of a named Claude Code line = %v", got)
+	}
+}
+
 func TestTrackerWritesEachChangeOnceAndKeepsACustomTitle(t *testing.T) {
 	ctx := context.Background()
 	st := memsession.New()

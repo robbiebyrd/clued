@@ -631,11 +631,25 @@ func (s *Store) LastModelBefore(_ context.Context, sessionID string, seq int, at
 		if seq >= 0 && lineSeq >= seq || !at.IsZero() && timeOf(d, "created_at").After(at) || lineSeq <= bestSeq {
 			continue
 		}
-		if model := session.LineModel(d); model != "" {
+		if model := lineModel(d); model != "" {
 			best, bestSeq = model, lineSeq
 		}
 	}
 	return best, nil
+}
+
+// lineModel is the model of a line's record, or of the line itself when it
+// has neither a record nor an agent (stored before there were records). A
+// line that names another thread, such as the usage records a copied fork
+// holds of its parent, gives none; the stored record leaves the thread out.
+func lineModel(d session.Doc) string {
+	if d["agent_line"] == nil && strOf(d, "agent") == "" {
+		return session.LineModel(d)
+	}
+	if thread := strOf(d.Map("line").Map("payload"), "thread_id"); thread != "" && thread != strOf(d, "session_id") {
+		return ""
+	}
+	return strOf(d.Map("agent_line"), "model")
 }
 
 func (s *Store) ownedSession(accountID, sessionID string) session.Doc {
@@ -1168,6 +1182,12 @@ func (s *Store) Activities(_ context.Context, q session.ActivityQuery) ([]sessio
 		if len(line) > 0 {
 			p["line"] = line
 		}
+		if agent := strOf(d, "agent"); agent != "" {
+			p["agent"] = agent
+			if cwd := strOf(d.Map("agent_line"), "cwd"); cwd != "" {
+				p["agent_line"] = session.Doc{"cwd": cwd}
+			}
+		}
 		p["enrichments"] = session.Doc{"activity-kind": deepCopy(d.Map("enrichments")["activity-kind"])}
 		for _, name := range []string{"tool-result-detail", "system-record"} {
 			if detail, ok := d.Map("enrichments")[name]; ok {
@@ -1525,30 +1545,53 @@ func storable(v any) any {
 	return out
 }
 
-// hourCounts counts the account's transcript lines that keep returns a
-// kind for, per UTC hour of their LineTime.
-func (s *Store) hourCounts(q session.CountQuery, kindOf func(session.Doc) (string, bool)) []session.HourCount {
+// hourCounts counts the account's transcript lines that kindOf returns a
+// kind for, per UTC hour of their LineTime. Lines for which actionOf returns
+// the same action, not "", count once, at the earliest of them; a nil
+// actionOf counts every line. Lines created before Since minus
+// session.LineTimeSlack are not read, as in mongosession.
+func (s *Store) hourCounts(q session.CountQuery, kindOf func(session.Doc) (string, bool), actionOf func(session.Doc) string) []session.HourCount {
 	type key struct {
 		hour time.Time
 		kind string
 	}
+	type action struct{ session, id string }
+	type line struct {
+		at   time.Time
+		kind string
+	}
 	counts := map[key]int64{}
+	count := func(l line) {
+		if q.InRange(l.at) {
+			counts[key{l.at.Truncate(time.Hour), l.kind}]++
+		}
+	}
+	first := map[action]line{}
 	s.mu.Lock()
 	for _, d := range s.cols[transcriptLines] {
-		if !owned(d, q.AccountID) {
+		if !owned(d, q.AccountID) || !q.Since.IsZero() && timeOf(d, "created_at").Before(q.Since.Add(-session.LineTimeSlack)) {
 			continue
 		}
 		kind, ok := kindOf(d)
 		if !ok {
 			continue
 		}
-		at := session.LineTime(d)
-		if !q.InRange(at) {
-			continue
+		l := line{session.LineTime(d), kind}
+		if actionOf != nil {
+			if id := actionOf(d); id != "" {
+				a := action{strOf(d, "session_id"), id}
+				if was, seen := first[a]; !seen || l.at.Before(was.at) || l.at.Equal(was.at) && l.kind < was.kind {
+					first[a] = l
+				}
+				continue
+			}
 		}
-		counts[key{at.Truncate(time.Hour), kind}]++
+		count(l)
 	}
 	s.mu.Unlock()
+	for _, l := range first {
+		count(l)
+	}
 	out := make([]session.HourCount, 0, len(counts))
 	for k, n := range counts {
 		out = append(out, session.HourCount{Hour: k.hour, Kind: k.kind, Count: n})
@@ -1560,7 +1603,7 @@ func (s *Store) hourCounts(q session.CountQuery, kindOf func(session.Doc) (strin
 func (s *Store) ActivityCounts(_ context.Context, q session.CountQuery) ([]session.HourCount, error) {
 	return s.hourCounts(q, func(d session.Doc) (string, bool) {
 		return d.Map("enrichments").Map("activity-kind").String("kind")
-	}), nil
+	}, nil), nil
 }
 
 func (s *Store) ErrorCounts(_ context.Context, q session.CountQuery) ([]session.HourCount, error) {
@@ -1571,6 +1614,11 @@ func (s *Store) ErrorCounts(_ context.Context, q session.CountQuery) ([]session.
 		}
 		typ, _ := flag.String("error_type")
 		return typ, true
+	}, func(d session.Doc) string {
+		if strOf(d, "agent") == "" {
+			return ""
+		}
+		return strOf(d.Map("enrichments").Map("error-flag"), "tool_use_id")
 	}), nil
 }
 
