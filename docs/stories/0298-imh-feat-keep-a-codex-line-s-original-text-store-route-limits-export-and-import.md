@@ -3,10 +3,11 @@ id: 0298-imh
 title: 'Keep a Codex line''s original text: store, route, limits, export and import'
 purpose: A Codex transcript can be given back byte for byte, with secrets masked.
 type: feat
-status: blocked
+status: in_progress
 priority: "2"
 created: "2026-12-23T14:28:29.102Z"
-updated: "2026-12-23T14:45:21.801Z"
+updated: "2026-12-23T17:13:42.684Z"
+started: "2026-12-23T17:13:40.970Z"
 tags:
   - agents
   - transcripts
@@ -27,7 +28,7 @@ links:
     - ["0041-he5", "included"]
 progress:
   "1":
-    status: pending
+    status: in_progress
   "2":
     status: pending
   "3":
@@ -68,3 +69,7 @@ Section 5.3: a zip round trip keeps every byte, exports mask the original, impor
 ## Work Log
 
 ### 2026-12-23T14:28:29.574Z - Blocked (2026-12-23): needs the story that stores the record. It also follows the store-query story, because both change the same files. Three pull requests, one per section.
+
+### 2026-12-23T15:59:54.668Z - 2026-12-23: 0293-ana is merged; waits only on 0297-0bo, which is being built.
+
+### 2026-12-23T17:13:42.684Z - Unblocked and started 2026-12-23: 0293-ana (PR #130) and 0297-0bo (PR #134) are merged. Beside 0296-3qi; they share no file but PROTOCOL.md, in different sections.

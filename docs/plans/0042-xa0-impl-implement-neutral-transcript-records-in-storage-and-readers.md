@@ -5,7 +5,7 @@ type: impl
 status: in_progress
 priority: "2"
 created: "2026-12-23T14:26:09.224Z"
-updated: "2026-12-23T14:47:06.958Z"
+updated: "2026-12-23T17:13:48.380Z"
 tags:
   - agents
   - transcripts
@@ -23,36 +23,36 @@ links:
     - ["0041-he5", "parent"]
 progress:
   "1":
-    status: in_progress
+    status: complete
     stories:
       - 0293-ana
   "1.1":
-    status: in_progress
+    status: complete
     stories:
       - 0293-ana
   "1.2":
-    status: ready
+    status: complete
     stories:
       - 0293-ana
   "2":
-    status: in_progress
+    status: complete
     stories:
       - 0294-a8a
       - 0295-ww8
   "2.1":
-    status: in_progress
+    status: complete
     stories:
       - 0294-a8a
   "2.2":
-    status: blocked
+    status: complete
     stories:
       - 0295-ww8
   "3":
-    status: blocked
+    status: in_progress
     stories:
       - 0296-3qi
   "3.1":
-    status: blocked
+    status: in_progress
     stories:
       - 0296-3qi
   "3.2":
@@ -60,19 +60,19 @@ progress:
     stories:
       - 0296-3qi
   "4":
-    status: blocked
+    status: complete
     stories:
       - 0297-0bo
   "4.1":
-    status: blocked
+    status: complete
     stories:
       - 0297-0bo
   "5":
-    status: blocked
+    status: in_progress
     stories:
       - 0298-imh
   "5.1":
-    status: blocked
+    status: in_progress
     stories:
       - 0298-imh
   "5.2":

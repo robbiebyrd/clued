@@ -3,10 +3,11 @@ id: 0296-3qi
 title: Queries, pages and memory notes read the neutral record
 purpose: Errors, checks, budget, export pages, event excerpts, memory notes and the digest work for any agent.
 type: feat
-status: blocked
+status: in_progress
 priority: "2"
 created: "2026-12-23T14:28:23.322Z"
-updated: "2026-12-23T14:45:26.751Z"
+updated: "2026-12-23T17:13:41.551Z"
+started: "2026-12-23T17:13:39.833Z"
 tags:
   - agents
   - transcripts
@@ -27,7 +28,7 @@ links:
     - ["0041-he5", "included"]
 progress:
   "1":
-    status: pending
+    status: in_progress
   "2":
     status: pending
 ---
@@ -61,3 +62,7 @@ Section 3.2: `render.Build`, event excerpts, the memory extractor and the digest
 ### 2026-12-23T14:28:24.403Z - Blocked (2026-12-23): waits only on the second enricher story, because these readers use what it stores.
 
 ### 2026-12-23T14:45:26.751Z - Also waits on 0293-ana (2026-12-23): it adds the field agent to a line and to the result of ErrorLines, which these readers need to compile and to pick the adapter.
+
+### 2026-12-23T15:59:53.475Z - 2026-12-23: 0293-ana is merged; waits only on 0295-ww8, which is being built.
+
+### 2026-12-23T17:13:41.551Z - Unblocked and started 2026-12-23: 0293-ana (PR #130) and 0295-ww8 (PR #133) are merged.

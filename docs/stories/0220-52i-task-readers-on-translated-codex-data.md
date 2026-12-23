@@ -6,7 +6,7 @@ type: task
 status: blocked
 priority: "3"
 created: "2026-12-21T14:50:48.237Z"
-updated: "2026-12-23T14:45:22.256Z"
+updated: "2026-12-23T17:13:43.121Z"
 tags:
   - codex
   - capture
@@ -77,3 +77,9 @@ In the reader or in the Codex adapter, whichever is wrong. A fix in a reader kee
 ### 2026-12-22T22:28:28.782Z - Hook-event half carried out by plan 2 of design 0036-how (0038-vw4): file_history, peers and search_commands read agent_event rows for Codex as for Claude Code. The transcript half waits on 0236-td7 (agent-neutral transcript model).
 
 ### 2026-12-23T14:30:46.934Z - Rewritten (2026-12-23) as approved design 0041-he5 says: raw rollout lines through every reader instead of translated ones, and a failure is fixed in the reader or the adapter. Blocked: it waits only on other stories, 0217-mo2 for more recordings and 0294-a8a, 0295-ww8, 0296-3qi and 0297-0bo for the moved readers.
+
+### 2026-12-23T15:23:20.027Z - From the recordings of 0217-mo2: a reader that lists files must join view_image by action id and take the later path; a reverted thread has two files whose ordinals overlap; a script that prints an MCP picture leaves its base64 text in a text part, which must not fill the search text.
+
+### 2026-12-23T15:59:56.366Z - 2026-12-23: 0217-mo2 and 0294-a8a are merged; still waits on 0295-ww8, 0296-3qi and 0297-0bo.
+
+### 2026-12-23T17:13:43.121Z - 2026-12-23: 0295-ww8 and 0297-0bo are merged; waits only on 0296-3qi, which is being built.
