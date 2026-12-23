@@ -3,12 +3,13 @@ id: 0252-cr2
 title: 'Hook library: documentation, manual checks and plan 0033''s stories'
 purpose: Leave the docs, the protocol reference and plan 0033's stories describing the hooks as they now are.
 type: chor
-status: in_progress
+status: complete
 priority: "2"
 effort: M
 created: "2026-12-22T16:27:43.683Z"
-updated: "2026-12-23T03:17:15.859Z"
+updated: "2026-12-23T03:22:49.765Z"
 started: "2026-12-22T19:17:17.102Z"
+completed: "2026-12-23T03:22:49.765Z"
 tags:
   - hooks
   - agenthook
@@ -32,7 +33,7 @@ progress:
   "1":
     status: complete
   "2":
-    status: in_progress
+    status: complete
   "3":
     status: complete
   "4":
@@ -72,7 +73,7 @@ With and without MongoDB.
 - [x] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
 - [x] VERIFY: `cd mind-palace && MIND_PALACE_TEST_MONGODB_URI=mongodb://127.0.0.1:27017 go test -race ./...`
 - [x] [MANUAL] `scripts/verify-prime.sh` passes
-- [ ] [MANUAL] In a real Claude Code session a `Write` to `docs/plans/x.md` is denied and the session's `SessionStart` is stored once
+- [x] [MANUAL] In a real Claude Code session a `Write` to `docs/plans/x.md` is denied and the session's `SessionStart` is stored once
 
 ## Work Log
 
@@ -83,3 +84,5 @@ With and without MongoDB.
 ### 2026-12-23T03:13:10.374Z - Criterion 2 checked: the MongoDB-backed suite passed on a private mongo:7 at 27018 (the project reserves 27017), as the entry above records; criteria 3 and 4 stay open until the manual checks run.
 
 ### 2026-12-23T03:17:15.859Z - Criterion 3 checked (2026-12-23): scripts/verify-prime.sh passed against main at v1.2.49 with Claude Code 2.1.357; every configuration ran the hook once, the model saw the report, one copy: A plugin 1/yes/1, B settings 1/yes/1, C upgrade 1/yes/1, D resume 1/yes/1. Open: criterion 4, a live session with the v1.2.49 plugin installed (this machine still runs 1.2.45).
+
+### 2026-12-23T03:22:48.240Z - Criterion 4 checked (2026-12-23): with plugin 1.2.49 installed, a fresh Claude Code 2.1.357 session (haiku, scratch repository) had its Write of a new plan file x.md under the managed plans folder denied by the write guard (the message names plan_create), and the session on Clued Cloud (1aa10e1b) holds exactly one SessionStart among 11 hook events, all carrying agent_event.
