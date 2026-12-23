@@ -57,16 +57,17 @@ type privacyRedactMemoryResult struct {
 // The patterns are applied in order. RE2's \b is ASCII-only like JavaScript's
 // non-Unicode \b. The email TLD spells out [A-Za-z] instead of using the i
 // flag: RE2 folds U+212A (Kelvin sign) and U+017F to K and S under (?i),
-// JavaScript's i flag does not.
+// JavaScript's i flag does not. Every match holds the text of has, which is
+// much faster to look for than the pattern.
 var redactionPatterns = []struct {
-	label string
-	re    *regexp.Regexp
+	label, has string
+	re         *regexp.Regexp
 }{
 	// Hyphens and underscores are part of real keys (sk-ant-api03-…, sk-proj-…).
-	{"api-key", regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}`)},
-	{"email", regexp.MustCompile(`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`)},
-	{"aws-key", regexp.MustCompile(`\b(AKIA[0-9A-Z]{16})\b`)},
-	{"jwt", regexp.MustCompile(`\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b`)},
+	{"api-key", "sk-", regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}`)},
+	{"email", "@", regexp.MustCompile(`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`)},
+	{"aws-key", "AKIA", regexp.MustCompile(`\b(AKIA[0-9A-Z]{16})\b`)},
+	{"jwt", "eyJ", regexp.MustCompile(`\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b`)},
 }
 
 func enrichPrivacyRedact(_ context.Context, doc session.Doc, _ session.Lookup) (any, error) {
@@ -85,6 +86,9 @@ func enrichPrivacyRedactMemory(_ context.Context, doc session.Doc, _ session.Loo
 // redact applies the redaction patterns in order.
 func redact(text string) string {
 	for _, p := range redactionPatterns {
+		if !strings.Contains(text, p.has) {
+			continue
+		}
 		text = p.re.ReplaceAllLiteralString(text, "[REDACTED:"+p.label+"]")
 	}
 	return text

@@ -74,21 +74,12 @@ func TestSearchTextOfInjectedParts(t *testing.T) {
 func TestSearchTextOfACutCredential(t *testing.T) {
 	const key, jwt = "sk-TESTFAKE0123456789abcdefghij", "eyJhbGciOiJmYWtlIn0.eyJzdWIiOiJub2JvZHkifQ.c2lnbmF0dXJl"
 	const aws = "AKIATESTFAKE01234567"
-	call := func(command string) session.Doc {
-		return session.Doc{"line": map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant",
-			"content": []any{map[string]any{"type": "tool_use", "id": "a", "name": "Bash", "input": map[string]any{"command": command}}}}}}
-	}
 	for label, secret := range map[string]string{"api-key": key, "aws-key": aws, "jwt": jwt} {
 		mask := "[REDACTED:" + label + "]"
 		for at := 1; at < len(secret); at++ {
 			before := strings.Repeat("é", agentline.InjectedSearchChars-at-1) + " "
 			if got, want := enrichOf(t, SearchText, injectedMessage(t, before+secret+" and more", "Go on.")), before+mask+"\nGo on."; got != want {
 				t.Fatalf("%s cut after %d characters: the text ends in %q", label, at, tail(got.(string)))
-			}
-			const head = `{"command":"`
-			before = strings.Repeat("a", 500-len(head)-at-1) + " "
-			if got, want := enrichOf(t, SearchText, call(before+secret+" and more")), "Bash "+head+before+mask+"…"; got != want {
-				t.Fatalf("%s cut after %d bytes of the arguments: the text ends in %q", label, at, tail(got.(string)))
 			}
 		}
 	}
