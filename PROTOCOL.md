@@ -4143,7 +4143,10 @@ Code's, so import a Codex session from a zip. A JSONL with a Codex
 Code, is an error, and nothing is written. So is a `session.json` that is
 above 4 GiB or has a line whose `seq` is not a whole number from 0 to
 2147483647; the sessions before it in the zip, by name, stay imported, and the
-ones after it are not read. Lines and blobs are upserted, a
+ones after it are not read. A clued from before `original` reads a zip with Codex sessions
+and reports success, but keeps only the decoded lines: it stores no
+`original`, no `original_bytes`, and no `agent` or `rollout_files` of the
+session. Upgrade before such an import. Lines and blobs are upserted, a
 line that names its `agent` with it
 and with the session's `cwd`, hook events are inserted only for a
 session the store did not hold, and it prints `{"sessions", "lines",
