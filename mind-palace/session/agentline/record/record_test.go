@@ -10,11 +10,14 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
-// full is a record with every field of every type set, its texts "secret".
+// full is a record with every field of every type set, its texts "secret",
+// and an event for each payload.
 func full(t *testing.T) Record {
 	t.Helper()
 	var r Record
 	fill(reflect.ValueOf(&r).Elem())
+	e := r.Events[0]
+	r.Events = []Event{{Session: e.Session}, {Trajectory: e.Trajectory}, {Step: e.Step}, {Action: e.Action}, {Extension: e.Extension}}
 	return r
 }
 
@@ -72,8 +75,6 @@ func jsonOf(t *testing.T, v any) string {
 // payload to an event. A field that is not on the list must stay out.
 func TestStoredKeepsTheDesignsFields(t *testing.T) {
 	all := full(t)
-	e := all.Events[0]
-	all.Events = []Event{{Session: e.Session}, {Trajectory: e.Trajectory}, {Step: e.Step}, {Action: e.Action}, {Extension: e.Extension}}
 	var doc any
 	if err := json.Unmarshal([]byte(jsonOf(t, all.Stored())), &doc); err != nil {
 		t.Fatal(err)
@@ -135,6 +136,9 @@ func TestNamesInJSONAndBSON(t *testing.T) {
 	check(reflect.TypeFor[Record]())
 
 	want := full(t).Stored()
+	if e := want.Events; e[2].Step == nil || e[2].Step.Metrics == nil || e[3].Action == nil || e[3].Action.Canonical == nil {
+		t.Fatalf("the record to store lacks a step or an action: %s", jsonOf(t, want))
+	}
 	raw, err := bson.Marshal(want)
 	if err != nil {
 		t.Fatal(err)
