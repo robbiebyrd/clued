@@ -1,0 +1,1320 @@
+package codex
+
+import (
+	"bufio"
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/limits"
+	"github.com/robbiebyrd/clued/mind-palace/session/linebatch"
+)
+
+// Root is the folder Codex keeps its rollout files in (config key
+// codexSessionsDir). Nothing outside it is ever opened.
+type Root string
+
+// File is a rollout file of a Root: its path below the root, and what the
+// file system says of it.
+type File struct {
+	Rel     string
+	Size    int64
+	ModTime time.Time
+}
+
+// rolloutName is the name of a rollout: the local time it was begun, the id
+// of its thread, and for a later file of the same thread an id of its own.
+// The names of one thread sort by time.
+var rolloutName = regexp.MustCompile(`^rollout-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-([0-9A-Za-z-]+)(_[0-9A-Za-z-]+)?\.jsonl$`)
+
+// ThreadOf is the thread that a rollout's name says it belongs to.
+func ThreadOf(name string) (thread string, ok bool) {
+	m := rolloutName.FindStringSubmatch(name)
+	if m == nil {
+		return "", false
+	}
+	return m[1], true
+}
+
+// resolve is path without symlinks. What does not exist yet is kept as it is
+// below the deepest folder that does.
+func resolve(path string) (string, error) {
+	real, err := filepath.EvalSymlinks(path)
+	if err == nil || !errors.Is(err, fs.ErrNotExist) {
+		return real, err
+	}
+	parent := filepath.Dir(path)
+	if parent == path {
+		return path, nil
+	}
+	// A link to nothing is no path that may come to exist.
+	if _, err := os.Lstat(path); err == nil {
+		return "", fmt.Errorf("a link to a file that does not exist: %w", fs.ErrNotExist)
+	}
+	if parent, err = resolve(parent); err != nil {
+		return "", err
+	}
+	return filepath.Join(parent, filepath.Base(path)), nil
+}
+
+// Rel is the path of a file below the root. A path that is not absolute, or
+// that leaves the root by ".." or by a symlink, is refused.
+func (r Root) Rel(path string) (string, error) {
+	if !filepath.IsAbs(path) {
+		return "", errors.New("the path is not absolute")
+	}
+	root, err := resolve(filepath.Clean(string(r)))
+	if err != nil {
+		return "", err
+	}
+	real, err := resolve(filepath.Clean(path))
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(root, real)
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
+		return "", errors.New("the path is outside the Codex sessions folder")
+	}
+	return rel, nil
+}
+
+// Open opens the regular file at rel. A symlink cannot lead out of the root,
+// also not one that is put there after Rel.
+func (r Root) Open(rel string) (*os.File, error) {
+	if !filepath.IsLocal(rel) {
+		return nil, errors.New("the path is outside the Codex sessions folder")
+	}
+	root, err := os.OpenRoot(string(r))
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	info, err := root.Lstat(rel)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() { // opening a pipe would wait for its writer
+		return nil, errors.New("not a regular file")
+	}
+	return root.Open(rel)
+}
+
+// List is every rollout file of the root, by path. It reads folders only and
+// opens no file. A root that does not exist has none.
+func (r Root) List() ([]File, error) {
+	root, err := filepath.EvalSymlinks(string(r))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []File
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if path == root {
+				return err
+			}
+			return nil // a folder that went away, or that may not be read
+		}
+		if name := d.Name(); !d.Type().IsRegular() || !strings.HasPrefix(name, "rollout-") || filepath.Ext(name) != ".jsonl" {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		out = append(out, File{Rel: rel, Size: info.Size(), ModTime: info.ModTime()})
+		return nil
+	})
+	return out, err
+}
+
+// OfThread is the paths of a thread's files, oldest first.
+func OfThread(files []File, thread string) []string {
+	var out []string
+	for _, f := range files {
+		if id, ok := ThreadOf(filepath.Base(f.Rel)); ok && id == thread {
+			out = append(out, f.Rel)
+		}
+	}
+	slices.SortFunc(out, func(a, b string) int {
+		return cmp.Or(cmp.Compare(filepath.Base(a), filepath.Base(b)), cmp.Compare(a, b))
+	})
+	return out
+}
+
+// Meta is what a rollout's first line says about it.
+type Meta struct {
+	// SessionID is the session the lines are stored under: the thread itself,
+	// or for a subagent the thread at its root.
+	SessionID string `json:"session_id"`
+	ThreadID  string `json:"thread_id"`
+	Subagent  bool   `json:"subagent,omitempty"`
+	// Created is when the file was begun. It differs between two files of one
+	// thread.
+	Created string `json:"created,omitempty"`
+	Cwd     string `json:"first_cwd"`
+
+	gitOrigin, gitBranch string
+}
+
+// metaOf reads a session_meta line. ok is false for any other line, and for
+// one without a folder or with an id that is no plain name.
+func metaOf(line session.Doc) (m Meta, ok bool) {
+	p := line.Map("payload")
+	if line["type"] != "session_meta" || p == nil {
+		return Meta{}, false
+	}
+	m.ThreadID, _ = p.String("id")
+	m.SessionID, _ = p.String("session_id")
+	m.Created, _ = p.String("timestamp")
+	m.Cwd, _ = p.String("cwd")
+	origin, _ := p.Map("git").String("repository_url")
+	m.gitOrigin = withoutPassword(origin)
+	m.gitBranch, _ = p.Map("git").String("branch")
+	if m.SessionID == "" {
+		m.SessionID = m.ThreadID
+	}
+	if source := p.Map("source"); m.SessionID == m.ThreadID && source["subagent"] != nil {
+		// A subagent that does not name its root goes under its parent.
+		parent, _ := p.String("parent_thread_id")
+		if parent == "" {
+			parent, _ = source.Map("subagent").Map("thread_spawn").String("parent_thread_id")
+		}
+		if parent != "" {
+			m.SessionID = parent
+		}
+	}
+	m.Subagent = m.SessionID != m.ThreadID
+	return m, plainName(m.ThreadID) && plainName(m.SessionID) && m.Cwd != ""
+}
+
+// withoutPassword is a repository's address without the user and password that
+// one over HTTP can hold.
+func withoutPassword(origin string) string {
+	u, err := url.Parse(origin)
+	if err != nil || u.User == nil || u.Scheme != "http" && u.Scheme != "https" {
+		return origin
+	}
+	u.User = nil
+	return u.String()
+}
+
+// plainName reports whether an id is safe as one element of a path.
+func plainName(id string) bool {
+	return id != "" && id != "." && filepath.IsLocal(id) && !strings.ContainsAny(id, `/\`)
+}
+
+// Cursor is how far a file is stored.
+type Cursor struct {
+	// Offset is the byte after the last line, and Lines how many lines are
+	// before it, empty ones included.
+	Offset int64 `json:"offset"`
+	Lines  int   `json:"lines"`
+	// Cwd and Model are what the last turn_context named. Before the first
+	// one, Cwd is the first line's.
+	Cwd   string `json:"cwd,omitempty"`
+	Model string `json:"model,omitempty"`
+	// LastStart and LastHash are the first byte and the hash of the last
+	// line. A file whose line there is another one was written anew.
+	LastStart int64  `json:"last_start"`
+	LastHash  string `json:"last_hash,omitempty"`
+}
+
+// Rollout is one file and how far it is stored. The zero value with a path is
+// a file nothing is known about yet: its place then comes from the store.
+type Rollout struct {
+	Rel string `json:"rel"`
+	Meta
+	// Head is the hash of the first line, "" until the file has its place.
+	Head string `json:"head,omitempty"`
+	// FirstSeq is the seq of the file's first line: line n, from 0, has the
+	// seq FirstSeq + n.
+	FirstSeq int `json:"first_seq"`
+	Cursor
+	// Next is the seq of the next file's first line, 0 when there is none.
+	Next int `json:"next,omitempty"`
+}
+
+// NewRollout is the file at rel, which Pull gives its place.
+func NewRollout(rel string) *Rollout { return &Rollout{Rel: rel} }
+
+// Placed reports whether the seqs of the file's lines are known.
+func (r *Rollout) Placed() bool { return r.Head != "" }
+
+// entry is the file as rollout_files names it.
+func (r *Rollout) entry() session.RolloutFile {
+	return session.RolloutFile{ThreadID: r.ThreadID, Name: filepath.Base(r.Rel), FirstSeq: r.FirstSeq, Head: r.Head}
+}
+
+// Line is one line of a rollout: its number in the file, its exact text, what
+// it decodes to, and the folder and model it was written with.
+type Line struct {
+	N     int
+	Text  string
+	Value any
+	Cwd   string
+	Model string
+}
+
+// Batch is what was just stored: the lines, the same as transcript lines
+// (none for a subagent), and the seqs of those too large for the store.
+type Batch struct {
+	Lines      []Line
+	Transcript []session.TranscriptLine
+	TooLarge   []int
+}
+
+// Others is what Pull needs to know of the other files.
+type Others interface {
+	// OfThread is the paths of a thread's files, oldest first.
+	OfThread(thread string) ([]string, error)
+	// End stores the file at rel to its end and is the seq after its last
+	// line.
+	End(ctx context.Context, rel string) (int, error)
+}
+
+// Stopped says why nothing more of a file is stored. It holds no content.
+type Stopped struct{ Reason string }
+
+func (s *Stopped) Error() string { return "the rollout file is not stored further: " + s.Reason }
+
+// The reasons of Stopped. PROTOCOL.md, "Codex rollout files", explains them.
+const (
+	NotARollout  = "not-a-rollout" // the first line is no session_meta that can be used
+	UnknownName  = "unknown-name"  // the name does not give the thread of the first line
+	Rewritten    = "rewritten"     // a stored line is another one now
+	Shorter      = "shorter"       // the file has fewer lines than are stored
+	OtherLines   = "other-lines"   // other lines are stored where these would go
+	Copied       = "copy"          // the same file is there under another name or folder
+	PreviousFile = "previous-file" // the file before it in the thread is not stored
+	NotTaken     = "not-taken"     // the store did not keep the file's entry
+)
+
+var (
+	// ErrUnfinished means that the first line has no end yet.
+	ErrUnfinished = errors.New("the first line is unfinished")
+	// ErrExcluded means that the session was in an excluded folder. Nothing
+	// more of it is stored.
+	ErrExcluded = errors.New("the session is in an excluded folder")
+	// ErrWait means that the file changed while it was looked at.
+	ErrWait = errors.New("the file is changing")
+)
+
+// Capture stores rollout files. It holds what the live capture of the daemon,
+// the relay's catch-up and the backfill share. One goroutine uses it.
+type Capture struct {
+	Store     session.Store
+	AccountID string
+	Host      *session.HostInfo
+	Root      Root
+	// Excluded reports whether a folder is excluded from capture; nil means
+	// that none is.
+	Excluded func(folder string) bool
+	// Git is a folder's repository and branch, for a session whose first line
+	// names none; nil leaves them out.
+	Git func(ctx context.Context, dir string) (origin, branch string)
+	// Stored is called after each batch; nil is allowed.
+	Stored func(r *Rollout, b Batch)
+
+	excluded map[string]bool   // sessions seen in an excluded folder
+	checked  map[string]Cursor // how far rootExcluded read each file
+}
+
+// chunkBytes is about how much of a file is held at once.
+const chunkBytes = 2 << 20
+
+// Pull stores the complete lines that the file has and the store lacks. A
+// file without a place gets one first. The error is one of the package's own,
+// or one of the file system or the store, after which Pull can be called
+// again with the same Rollout.
+func (c *Capture) Pull(ctx context.Context, r *Rollout, others Others) error {
+	f, err := c.Root.Open(r.Rel)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	size := info.Size()
+
+	var doc session.Doc
+	if r.Placed() {
+		if c.excluded[r.SessionID] {
+			return ErrExcluded
+		}
+		if doc, err = c.session(ctx, r.SessionID); err != nil {
+			return err
+		}
+		// Without the entry an import put another list there, or the session
+		// was forgotten.
+		known := slices.Contains(RecordedFiles(doc), r.entry())
+		if known {
+			if err := r.unchanged(f, size); err != nil {
+				return err
+			}
+			if size > r.Offset {
+				if known, err = c.free(ctx, r); err != nil {
+					return err
+				}
+			}
+		}
+		if !known {
+			*r = Rollout{Rel: r.Rel}
+		}
+	}
+	if !r.Placed() {
+		placed, d, err := c.place(ctx, r.Rel, f, size, others)
+		if err != nil {
+			r.Meta = placed.Meta // so that a report can name the session
+			return err
+		}
+		*r, doc = *placed, d
+	}
+	r.Next = nextFile(RecordedFiles(doc), r, r.Next)
+	if err := c.store(ctx, r, f, size); err != nil {
+		return err
+	}
+	if seen, _ := doc["last_seen"].(time.Time); info.ModTime().After(seen) {
+		return c.Store.TouchSession(ctx, c.AccountID, r.SessionID, info.ModTime())
+	}
+	return nil
+}
+
+// free looks at what is stored after the file's last line. The first line of
+// the thread's next file, which the list can lack after an import, is where
+// this file has to end. ok is false when it is anything else: another process
+// stored it, and the file gets its place anew.
+func (c *Capture) free(ctx context.Context, r *Rollout) (ok bool, err error) {
+	past, more, err := c.lines(r).from(ctx, r.FirstSeq+r.Lines)
+	if err != nil || !more || r.Next > 0 && past.Seq >= r.Next {
+		return err == nil, err
+	}
+	line, _ := decodeLine(past.Original).(map[string]any)
+	if m, is := metaOf(line); !is || m.ThreadID != r.ThreadID || m.Created == r.Created {
+		return false, nil
+	}
+	r.Next = past.Seq
+	return true, nil
+}
+
+// session is the session's record, nil when there is none.
+func (c *Capture) session(ctx context.Context, id string) (session.Doc, error) {
+	d, err := c.Store.GetSession(ctx, c.AccountID, id)
+	if errors.Is(err, session.ErrNotFound) {
+		return nil, nil
+	}
+	return d, err
+}
+
+// RecordedFiles is the rollout_files of a session's record.
+func RecordedFiles(d session.Doc) []session.RolloutFile {
+	var out []session.RolloutFile
+	for _, e := range d.Docs("rollout_files") {
+		f := session.RolloutFile{FirstSeq: e.Int("first_seq")}
+		f.ThreadID, _ = e.String("thread_id")
+		f.Name, _ = e.String("name")
+		f.Head, _ = e.String("head")
+		out = append(out, f)
+	}
+	return out
+}
+
+// nextFile is the lowest seq at which a later file of r's thread begins, or
+// known when the list has none.
+func nextFile(files []session.RolloutFile, r *Rollout, known int) int {
+	for _, e := range files {
+		if e.ThreadID == r.ThreadID && e.FirstSeq > r.FirstSeq && (known == 0 || e.FirstSeq < known) {
+			known = e.FirstSeq
+		}
+	}
+	return known
+}
+
+// unchanged checks that the part of the file that is stored is still there:
+// its first line, its length and its last line.
+func (r *Rollout) unchanged(f *os.File, size int64) error {
+	if size < r.Offset {
+		return &Stopped{Shorter}
+	}
+	first, err := firstLine(f, size)
+	if err != nil {
+		return err
+	}
+	if hash(first) != r.Head {
+		return &Stopped{Rewritten}
+	}
+	if r.LastHash == "" {
+		return nil
+	}
+	last := ""
+	err = eachLine(f, r.LastStart, r.Offset, func(l rawLine) error {
+		if l.end == r.Offset {
+			last = l.hash()
+		}
+		return nil
+	})
+	if err == nil && last != r.LastHash {
+		err = &Stopped{Rewritten}
+	}
+	return err
+}
+
+// place finds the seq of the file's first line and how much of the file is
+// stored, and records the file with its session. Only then may a line of it
+// be stored: a file that is in no list has no lines in the store, unless the
+// list was replaced. With an error, r says of the file what is known.
+func (c *Capture) place(ctx context.Context, rel string, f *os.File, size int64, others Others) (r *Rollout, doc session.Doc, err error) {
+	r = &Rollout{Rel: rel}
+	thread, ok := ThreadOf(filepath.Base(rel))
+	if !ok {
+		return r, nil, &Stopped{UnknownName}
+	}
+	first, err := firstLine(f, size)
+	if err != nil {
+		return r, nil, err
+	}
+	r.Head = hash(first)
+	line, _ := decodeLine(string(first)).(map[string]any)
+	m, ok := metaOf(line)
+	if !ok {
+		return r, nil, &Stopped{NotARollout}
+	}
+	r.Meta = m
+	if r.ThreadID != thread {
+		return r, nil, &Stopped{UnknownName}
+	}
+	r.Cursor.Cwd = r.Meta.Cwd
+
+	marks, err := c.index(r, f, size)
+	if err == nil && r.Subagent {
+		err = c.rootExcluded(r.SessionID, others)
+	}
+	if err != nil {
+		return r, nil, err
+	}
+	if doc, err = c.session(ctx, r.SessionID); err != nil {
+		return r, nil, err
+	}
+	lines := c.lines(r)
+	if r.FirstSeq, err = c.firstSeq(ctx, r, string(first), doc, lines, others); err != nil {
+		return r, nil, err
+	}
+	r.Next = nextFile(RecordedFiles(doc), r, 0)
+	if err := r.resume(ctx, f, size, marks, lines); err != nil {
+		return r, nil, err
+	}
+	if doc, err = c.record(ctx, r, doc, f); err != nil {
+		return r, nil, err
+	}
+	return r, doc, nil
+}
+
+// index reads the whole file once. It gives the cursor before every
+// linebatch.MaxLines-th line and the one at the end, and refuses a file that
+// was ever in an excluded folder, before anything of it is stored.
+func (c *Capture) index(r *Rollout, f *os.File, size int64) (marks []Cursor, err error) {
+	if err := c.mayStore(r.SessionID, r.Meta.Cwd); err != nil {
+		return nil, err
+	}
+	at := r.Cursor
+	err = eachLine(f, 0, size, func(l rawLine) error {
+		if at.Lines%linebatch.MaxLines == 0 {
+			marks = append(marks, at)
+		}
+		return c.mayStore(r.SessionID, at.take(l, nil)...)
+	})
+	return append(marks, at), err
+}
+
+// mayStore is ErrExcluded for a session that was in one of the folders, or in
+// any other excluded one before, and remembers it.
+func (c *Capture) mayStore(sessionID string, folders ...string) error {
+	for _, dir := range folders {
+		if c.Excluded != nil && c.Excluded(dir) {
+			if c.excluded == nil {
+				c.excluded = map[string]bool{}
+			}
+			c.excluded[sessionID] = true
+		}
+	}
+	if c.excluded[sessionID] {
+		return ErrExcluded
+	}
+	return nil
+}
+
+// rootExcluded looks for an excluded folder in the files of a subagent's
+// root, which may not have been read yet.
+func (c *Capture) rootExcluded(root string, others Others) error {
+	if c.Excluded == nil {
+		return nil
+	}
+	rels, err := others.OfThread(root)
+	if err != nil {
+		return err
+	}
+	for _, rel := range rels {
+		f, err := c.Root.Open(rel)
+		if err != nil {
+			continue // it went away, and its own Pull reports the rest
+		}
+		at, info, err := c.checked[rel], os.FileInfo(nil), error(nil)
+		if info, err = f.Stat(); err == nil {
+			if info.Size() < at.Offset {
+				at = Cursor{}
+			}
+			err = eachLine(f, at.Offset, info.Size(), func(l rawLine) error { return c.mayStore(root, at.take(l, nil)...) })
+		}
+		f.Close()
+		if err != nil {
+			return err
+		}
+		if c.checked == nil {
+			c.checked = map[string]Cursor{}
+		}
+		c.checked[rel] = at
+	}
+	return nil
+}
+
+// firstSeq is the seq of the file's first line.
+//
+// The list in the session's record decides when it has the file's head. An
+// import can have replaced the list by a shorter one or by one with masked
+// names and heads, so a file that is not in it can have its lines stored all
+// the same. The stored lines then decide: the file is where its first line
+// is. A file that has no line stored goes after the thread's file before it,
+// and nowhere when other lines are there.
+func (c *Capture) firstSeq(ctx context.Context, r *Rollout, first string, doc session.Doc, lines *storedLines, others Others) (int, error) {
+	name := filepath.Base(r.Rel)
+	rels, err := others.OfThread(r.ThreadID)
+	if err != nil {
+		return 0, err
+	}
+	onDisk := map[string]bool{}
+	var before []string
+	for _, rel := range rels {
+		base := filepath.Base(rel)
+		if base == name && rel < r.Rel {
+			return 0, &Stopped{Copied}
+		}
+		onDisk[base] = true
+		if base < name {
+			before = append(before, rel)
+		}
+	}
+	files := RecordedFiles(doc)
+	for _, e := range files {
+		if e.Head == r.Head {
+			if e.Name != name && onDisk[e.Name] {
+				return 0, &Stopped{Copied}
+			}
+			return e.FirstSeq, nil
+		}
+	}
+	for _, e := range files {
+		if e.Name == name && isHash(e.Head) {
+			return 0, &Stopped{Rewritten}
+		}
+	}
+
+	start, follows := 0, false
+	for i := len(before) - 1; i >= 0 && !follows; i-- {
+		end, err := others.End(ctx, before[i])
+		var stopped *Stopped
+		switch {
+		case err == nil:
+			start, follows = end, true
+		case errors.Is(err, ErrUnfinished), errors.Is(err, fs.ErrNotExist), errors.As(err, &stopped) && stopped.Reason == Copied:
+			// It has no lines of its own; the one before it counts.
+		case errors.As(err, &stopped):
+			return 0, &Stopped{PreviousFile}
+		default:
+			return 0, err
+		}
+	}
+	if doc == nil {
+		return start, nil
+	}
+	if _, taken, err := lines.from(ctx, start); err != nil {
+		return 0, err
+	} else if taken {
+		found, err := lines.find(ctx, r.Meta, first)
+		if err != nil || found.at >= 0 {
+			return max(found.at, 0), err
+		}
+		later := slices.ContainsFunc(files, func(e session.RolloutFile) bool {
+			id, ok := ThreadOf(e.Name)
+			return ok && id == r.ThreadID && e.Name >= name
+		})
+		if follows || later || found.later {
+			return 0, &Stopped{OtherLines}
+		}
+		start = found.end
+	}
+	if !follows {
+		for _, e := range files { // an older file that is gone, with no line stored
+			if e.ThreadID == r.ThreadID && e.Name < name {
+				start = max(start, e.FirstSeq+1)
+			}
+		}
+	}
+	return start, nil
+}
+
+// storedLines reads what the store has of one transcript.
+type storedLines struct {
+	c                     *Capture
+	sessionID, subagentID string
+}
+
+// lines is the transcript that the file belongs to.
+func (c *Capture) lines(r *Rollout) *storedLines {
+	s := &storedLines{c: c, sessionID: r.SessionID}
+	if r.Subagent {
+		s.subagentID = r.ThreadID
+	}
+	return s
+}
+
+func (s *storedLines) page(ctx context.Context, from, limit int) ([]session.OriginalLine, error) {
+	return s.c.Store.OriginalLines(ctx, session.OriginalQuery{
+		AccountID: s.c.AccountID, SessionID: s.sessionID, SubagentID: s.subagentID, FromSeq: from, Limit: limit})
+}
+
+// from is the first stored line at or after seq.
+func (s *storedLines) from(ctx context.Context, seq int) (l session.OriginalLine, ok bool, err error) {
+	page, err := s.page(ctx, seq, 1)
+	if err != nil || len(page) == 0 {
+		return l, false, err
+	}
+	return page[0], true, nil
+}
+
+// each visits the stored lines from seq on, index being the number of lines
+// before it from there.
+func (s *storedLines) each(ctx context.Context, seq int, visit func(index int, l session.OriginalLine) error) error {
+	for index := 0; ; {
+		page, err := s.page(ctx, seq, 0)
+		if err != nil || len(page) == 0 {
+			return err
+		}
+		for _, l := range page {
+			if err := visit(index, l); err != nil {
+				return err
+			}
+			index, seq = index+1, l.Seq+1
+		}
+	}
+}
+
+// line is the stored line at index, for one whose text is not stored.
+func (s *storedLines) line(ctx context.Context, index int) (session.Doc, error) {
+	var docs []session.Doc
+	var err error
+	if s.subagentID != "" {
+		if docs, err = s.c.Store.SubagentLines(ctx, s.c.AccountID, s.sessionID, s.subagentID); err == nil {
+			docs = docs[min(index, len(docs)):]
+		}
+	} else {
+		docs, err = s.c.Store.TranscriptLines(ctx, session.LineQuery{AccountID: s.c.AccountID, SessionID: s.sessionID, Offset: index, Limit: 1})
+	}
+	if err != nil || len(docs) == 0 {
+		return nil, err
+	}
+	return docs[0].Line(), nil
+}
+
+// foundLine is where a file's first line is stored: at is -1 when it is not.
+// end is the seq after the last stored line, and later says that a file of
+// the thread that was begun after this one is stored.
+type foundLine struct {
+	at, end int
+	later   bool
+}
+
+// find looks for a file's first line among all stored lines. A line of the
+// same file that says something else means that the file was written anew.
+func (s *storedLines) find(ctx context.Context, m Meta, first string) (foundLine, error) {
+	out, masked := foundLine{at: -1}, []int{}
+	want := decodeLine(first)
+	err := s.each(ctx, 0, func(index int, l session.OriginalLine) error {
+		out.end = l.Seq + 1
+		if out.at >= 0 || l.Original != "" && !strings.Contains(l.Original, "session_meta") {
+			return nil
+		}
+		if l.Original == first {
+			out.at = l.Seq
+			return nil
+		}
+		var line session.Doc
+		if l.Original != "" {
+			line, _ = decodeLine(l.Original).(map[string]any)
+		} else {
+			var err error
+			if line, err = s.line(ctx, index); err != nil {
+				return err
+			}
+		}
+		if line["type"] != "session_meta" {
+			return nil
+		}
+		if sameValue(plain(line), want) {
+			masked = append(masked, l.Seq)
+			return nil
+		}
+		p := line.Map("payload")
+		id, _ := p.String("id")
+		created, _ := p.String("timestamp")
+		if id == m.ThreadID && created == m.Created {
+			return &Stopped{Rewritten}
+		}
+		out.later = out.later || id == m.ThreadID && created > m.Created
+		return nil
+	})
+	if err != nil || out.at >= 0 {
+		return out, err
+	}
+	switch len(masked) {
+	case 0:
+		return out, nil
+	case 1:
+		out.at = masked[0]
+		return out, nil
+	}
+	return out, &Stopped{OtherLines} // masks hide which one it is
+}
+
+// resume sets the cursor behind the last line that needs no writing, after a
+// check that the stored lines are those of the file.
+func (r *Rollout) resume(ctx context.Context, f *os.File, size int64, marks []Cursor, lines *storedLines) error {
+	total := marks[len(marks)-1].Lines
+	past, more, err := lines.from(ctx, r.FirstSeq+total)
+	if err != nil {
+		return err
+	}
+	if more && (r.Next == 0 || past.Seq < r.Next) {
+		if !strings.Contains(past.Original, `"session_meta"`) {
+			if info, err := f.Stat(); err != nil || info.Size() != size {
+				return cmp.Or(err, ErrWait) // another process stored what came since
+			}
+			return &Stopped{Shorter}
+		}
+		r.Next = past.Seq // a file that the list does not name
+	}
+	end := r.FirstSeq + total
+	if r.Next > 0 {
+		end = min(end, r.Next)
+	}
+	// The highest stored seq below end, by halving: low is stored or before
+	// the file, and nothing is stored from high on.
+	low, high := r.FirstSeq-1, end
+	for low+1 < high {
+		l, found, err := lines.from(ctx, low+1+(high-low-1)/2)
+		if err != nil {
+			return err
+		}
+		if found && l.Seq < high {
+			low = l.Seq
+		} else {
+			high = low + 1 + (high-low-1)/2
+		}
+	}
+	if low < r.FirstSeq {
+		return nil
+	}
+
+	// A write that was cut off can have left holes in its last batch.
+	stored := low - r.FirstSeq + 1
+	r.Cursor = marks[max(0, stored-linebatch.MaxLines)/linebatch.MaxLines]
+	texts := map[int]string{}
+	errDone := errors.New("done")
+	err = lines.each(ctx, r.FirstSeq+r.Lines, func(_ int, l session.OriginalLine) error {
+		if l.Seq > low {
+			return errDone
+		}
+		texts[l.Seq] = l.Original
+		return nil
+	})
+	if err != nil && err != errDone {
+		return err
+	}
+	at, hole := r.Cursor, false
+	err = eachLine(f, at.Offset, size, func(l rawLine) error {
+		if at.Lines == stored {
+			return errDone
+		}
+		text, has := texts[r.FirstSeq+at.Lines]
+		if has && text != "" && !sameLine(text, string(l.text)) {
+			return &Stopped{Rewritten}
+		}
+		at.take(l, nil)
+		if hole = hole || !has && !l.blank(); !hole {
+			r.Cursor = at
+		}
+		return nil
+	})
+	if err == errDone {
+		err = nil
+	}
+	return err
+}
+
+// record puts the file into the session's record and fills in what the record
+// lacks. It returns the record as the store has it then.
+func (c *Capture) record(ctx context.Context, r *Rollout, doc session.Doc, f *os.File) (session.Doc, error) {
+	files, own := RecordedFiles(doc), r.entry()
+	in := session.Session{SessionID: r.SessionID, AccountID: c.AccountID, Agent: session.AgentCodex}
+	if !r.Subagent {
+		path, _ := doc.String("transcript_path")
+		name := filepath.Base(path)
+		if thread, _ := ThreadOf(name); path == "" || thread == r.ThreadID && name < own.Name {
+			in.TranscriptPath = filepath.Join(string(c.Root), r.Rel)
+		}
+	}
+	if slices.Contains(files, own) && in.TranscriptPath == "" {
+		return doc, nil
+	}
+	in.RolloutFiles = withFile(files, own)
+	if doc == nil {
+		in.LastSeen, _ = time.Parse(time.RFC3339, r.Created) // becomes started_at
+		in.Host = c.Host
+	} else {
+		in.LastSeen, _ = doc["last_seen"].(time.Time)
+	}
+	if in.LastSeen.IsZero() {
+		info, err := f.Stat()
+		if err != nil {
+			return nil, err
+		}
+		in.LastSeen = info.ModTime()
+	}
+	if cwd, _ := doc.String("cwd"); cwd == "" {
+		in.Cwd, in.ProjectPath = r.Meta.Cwd, session.AgentProjectPath(r.Meta.Cwd)
+	}
+	if origin, _ := doc.String("git_origin"); origin == "" && in.Cwd != "" {
+		in.GitOrigin, in.GitBranch = r.gitOrigin, r.gitBranch
+		if in.GitOrigin == "" && c.Git != nil {
+			in.GitOrigin, in.GitBranch = c.Git(ctx, r.Meta.Cwd)
+		}
+	}
+	if err := c.Store.UpsertSession(ctx, in); err != nil {
+		return nil, err
+	}
+	doc, err := c.session(ctx, r.SessionID)
+	if err == nil && !slices.Contains(RecordedFiles(doc), own) {
+		err = &Stopped{NotTaken}
+	}
+	return doc, err
+}
+
+// withFile is files with own in the place of the entries for the same file:
+// those with its head, its name, or its thread and first seq. When there is
+// none, an entry whose thread is masked and that begins at the same seq is
+// taken for it.
+func withFile(files []session.RolloutFile, own session.RolloutFile) []session.RolloutFile {
+	out, at := []session.RolloutFile{}, -1
+	for _, e := range files {
+		if e.Head != own.Head && e.Name != own.Name && (e.ThreadID != own.ThreadID || e.FirstSeq != own.FirstSeq) {
+			out = append(out, e)
+		} else if at < 0 {
+			at = len(out)
+			out = append(out, own)
+		}
+	}
+	if at < 0 {
+		at = slices.IndexFunc(out, func(e session.RolloutFile) bool {
+			return e.FirstSeq == own.FirstSeq && mask.MatchString(e.ThreadID) && !isHash(e.Head)
+		})
+		if at < 0 {
+			return append(out, own)
+		}
+		out[at] = own
+	}
+	return out
+}
+
+// store writes the file's lines from the cursor on, batch by batch. The
+// cursor moves only behind lines that are stored. The first line goes alone: a
+// write that is cut off can leave holes, and it is by its first line that a
+// file is found again when the list of files was replaced.
+func (c *Capture) store(ctx context.Context, r *Rollout, f *os.File, size int64) error {
+	errFull := errors.New("full")
+	for {
+		at, lines, blocked := r.Cursor, []Line{}, false
+		most := linebatch.MaxLines
+		if at.Lines == 0 {
+			most = 1
+		}
+		var tooLarge []int
+		err := eachLine(f, at.Offset, size, func(l rawLine) error {
+			if at.Lines-r.Lines == most || at.Offset-r.Offset >= chunkBytes {
+				return errFull
+			}
+			seq := r.FirstSeq + at.Lines
+			if blocked = r.Next > 0 && seq >= r.Next; blocked {
+				return errFull
+			}
+			var line Line
+			if err := c.mayStore(r.SessionID, at.take(l, &line)...); err != nil {
+				return err
+			}
+			switch {
+			case l.long:
+				tooLarge = append(tooLarge, seq)
+			case !l.blank():
+				lines = append(lines, line)
+			}
+			return nil
+		})
+		if err != nil && err != errFull {
+			return err
+		}
+		if at.Offset > r.Offset {
+			b, err := c.write(ctx, r, lines)
+			if err != nil {
+				return err
+			}
+			b.TooLarge = append(tooLarge, b.TooLarge...)
+			r.Cursor = at
+			if c.Stored != nil {
+				c.Stored(r, b)
+			}
+		}
+		if blocked {
+			return &Stopped{OtherLines}
+		}
+		if err == nil {
+			return nil
+		}
+	}
+}
+
+// write stores lines of the file.
+func (c *Capture) write(ctx context.Context, r *Rollout, lines []Line) (Batch, error) {
+	b := Batch{Lines: lines}
+	if r.Subagent {
+		out := make([]session.SubagentLine, len(lines))
+		for i, l := range lines {
+			out[i] = session.SubagentLine{SessionID: r.SessionID, SubagentID: r.ThreadID, Seq: r.FirstSeq + l.N, Line: l.Value,
+				AccountID: c.AccountID, Host: c.Host, Agent: session.AgentCodex, Cwd: l.Cwd, Original: original(l.Text)}
+		}
+		var err error
+		b.TooLarge, err = writeBatches(out, func(l session.SubagentLine) int { return l.Seq },
+			func(part []session.SubagentLine) error { return c.Store.UpsertSubagentLines(ctx, part) })
+		return b, err
+	}
+	out := make([]session.TranscriptLine, len(lines))
+	for i, l := range lines {
+		out[i] = session.TranscriptLine{SessionID: r.SessionID, Seq: r.FirstSeq + l.N, Line: l.Value,
+			AccountID: c.AccountID, Host: c.Host, Agent: session.AgentCodex, Cwd: l.Cwd, Original: original(l.Text)}
+	}
+	var err error
+	b.Transcript = out
+	b.TooLarge, err = writeBatches(out, func(l session.TranscriptLine) int { return l.Seq },
+		func(part []session.TranscriptLine) error { return c.Store.UpsertTranscriptLines(ctx, part) })
+	return b, err
+}
+
+// writeBatches writes lines in the batches a store takes and names those that
+// are too large for it.
+func writeBatches[T session.TranscriptLine | session.SubagentLine](lines []T, seq func(T) int, put func([]T) error) (tooLarge []int, err error) {
+	var fit []T
+	for _, l := range lines {
+		if l = linebatch.Trim(l); linebatch.TooLong(l) {
+			tooLarge = append(tooLarge, seq(l))
+		} else {
+			fit = append(fit, l)
+		}
+	}
+	for _, part := range linebatch.Split(fit) {
+		refused, err := linebatch.Refused(put(part))
+		if err != nil {
+			return nil, err
+		}
+		tooLarge = append(tooLarge, refused...)
+	}
+	return tooLarge, nil
+}
+
+// original is the text to keep beside a line: none when a JSON string could
+// not carry it unchanged.
+func original(text string) string {
+	if !utf8.ValidString(text) {
+		return ""
+	}
+	return text
+}
+
+// maxFolderTail bounds what Folder reads of the end of a file.
+const maxFolderTail = 1 << 20
+
+// Folder is the folder a session is in now: the one that the last
+// turn_context near the end of its file names, or else the first line's. ok is
+// false for a file that does not say it belongs to the session.
+func (r Root) Folder(rel, sessionID string) (dir string, ok bool) {
+	if _, ok := ThreadOf(filepath.Base(rel)); !ok {
+		return "", false
+	}
+	f, err := r.Open(rel)
+	if err != nil {
+		return "", false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return "", false
+	}
+	first, err := firstLine(f, info.Size())
+	if err != nil {
+		return "", false
+	}
+	line, _ := decodeLine(string(first)).(map[string]any)
+	m, ok := metaOf(line)
+	if !ok || m.SessionID != sessionID {
+		return "", false
+	}
+	at := Cursor{Cwd: m.Cwd}
+	// The first line of a part that begins in the middle does not decode.
+	err = eachLine(f, max(0, info.Size()-maxFolderTail), info.Size(), func(l rawLine) error {
+		at.take(l, nil)
+		return nil
+	})
+	return at.Cwd, err == nil
+}
+
+// LimitsSample is the newest token_count of the lines just read, with the
+// session, the folder and the model it belongs to. ok is false when there is
+// none, when it is older than limits.Heartbeat, and for a subagent, whose
+// window is not the session's.
+func LimitsSample(r *Rollout, lines []Line, now time.Time) (in limits.Input, ok bool) {
+	if r.Subagent {
+		return limits.Input{}, false
+	}
+	for _, l := range slices.Backward(lines) {
+		value, _ := l.Value.(map[string]any)
+		in, ok := LimitsInput(value)
+		if !ok {
+			continue
+		}
+		at := session.LineTime(session.Doc{"line": value})
+		if at.IsZero() || now.Sub(at) > limits.Heartbeat {
+			return limits.Input{}, false
+		}
+		in.SessionID, in.Cwd = r.SessionID, l.Cwd
+		if l.Model != "" {
+			in.Model = map[string]any{"id": l.Model}
+		}
+		return in, true
+	}
+	return limits.Input{}, false
+}
+
+// rawLine is a complete line of a file without its newline, from start to
+// end. text is only valid during the visit, and nil for a line that is too
+// long for any store.
+type rawLine struct {
+	text       []byte
+	long       bool
+	start, end int64
+}
+
+func (l rawLine) blank() bool { return !l.long && len(bytes.TrimSpace(l.text)) == 0 }
+
+func (l rawLine) hash() string {
+	if l.long {
+		return "long"
+	}
+	return hash(l.text)
+}
+
+// eachLine visits the complete lines of f between two offsets. A last line
+// without a newline is left for later.
+func eachLine(f io.ReaderAt, from, to int64, visit func(rawLine) error) error {
+	in := bufio.NewReaderSize(io.NewSectionReader(f, from, to-from), 64<<10)
+	l := rawLine{start: from, end: from}
+	var parts []byte
+	for {
+		part, err := in.ReadSlice('\n')
+		l.end += int64(len(part))
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil && err != bufio.ErrBufferFull {
+			return err
+		}
+		if l.long = l.long || len(parts)+len(part) > linebatch.MaxRequest; l.long {
+			parts = nil
+		} else if err != nil || len(parts) > 0 {
+			parts = append(parts, part...)
+			part = parts
+		}
+		if err != nil {
+			continue
+		}
+		if !l.long {
+			l.text = part[:len(part)-1]
+		}
+		if err := visit(l); err != nil {
+			return err
+		}
+		l, parts = rawLine{start: l.end, end: l.end}, parts[:0]
+	}
+}
+
+// firstLine is the file's first line.
+func firstLine(f io.ReaderAt, size int64) ([]byte, error) {
+	var first []byte
+	errDone := errors.New("done")
+	err := eachLine(f, 0, size, func(l rawLine) error {
+		first = append([]byte{}, l.text...)
+		return errDone
+	})
+	if err == nil {
+		return nil, ErrUnfinished
+	}
+	if err != errDone {
+		return nil, err
+	}
+	return first, nil
+}
+
+// take moves the cursor behind a line and returns the folders that the line
+// names. out, when it is not nil, becomes the line.
+func (c *Cursor) take(l rawLine, out *Line) (folders []string) {
+	var value any
+	if !l.long && (out != nil || bytes.Contains(l.text, []byte("turn_context")) || bytes.Contains(l.text, []byte("session_meta"))) {
+		value = decodeLine(string(l.text))
+	}
+	line, _ := value.(map[string]any)
+	payload := session.Doc(line).Map("payload")
+	if kind := line["type"]; kind == "turn_context" || kind == "session_meta" {
+		if cwd, _ := payload.String("cwd"); cwd != "" {
+			folders = append(folders, cwd)
+			if kind == "turn_context" {
+				c.Cwd = cwd
+			}
+		}
+		if model, _ := payload.String("model"); model != "" && kind == "turn_context" {
+			c.Model = model
+		}
+	}
+	if out != nil {
+		*out = Line{N: c.Lines, Text: string(l.text), Value: value, Cwd: c.Cwd, Model: c.Model}
+	}
+	c.LastStart, c.LastHash = l.start, l.hash()
+	c.Offset = l.end
+	c.Lines++
+	return folders
+}
+
+// decodeLine is what a line decodes to, as capture stores it: one that is not
+// JSON is kept as {"raw": line}. It is tail.DecodeLine, which this package
+// cannot import.
+func decodeLine(text string) any {
+	var line any
+	if json.Unmarshal([]byte(text), &line) != nil {
+		return map[string]any{"raw": text}
+	}
+	return line
+}
+
+func hash(line []byte) string {
+	sum := sha256.Sum256(line)
+	return hex.EncodeToString(sum[:])
+}
+
+// isHash reports whether a head can be compared; a masked one cannot.
+func isHash(head string) bool {
+	raw, err := hex.DecodeString(head)
+	return err == nil && len(raw) == sha256.Size
+}
+
+// mask is what package redact leaves in the place of masked text.
+var mask = regexp.MustCompile(`\[REDACTED:[^\]]*\]|\[PRIVATE\]`)
+
+// sameLine reports whether a stored text is the written one, but for what
+// was masked in it.
+func sameLine(stored, written string) bool {
+	if stored == written {
+		return true
+	}
+	if !mask.MatchString(stored) {
+		return false
+	}
+	return sameValue(decodeLine(stored), decodeLine(written))
+}
+
+func sameValue(stored, written any) bool {
+	switch s := stored.(type) {
+	case string:
+		w, ok := written.(string)
+		return ok && sameText(s, w)
+	case []any:
+		w, ok := written.([]any)
+		return ok && slices.EqualFunc(s, w, sameValue)
+	case map[string]any:
+		w, ok := written.(map[string]any)
+		if !ok || len(s) != len(w) {
+			return false
+		}
+		for k, v := range s {
+			if other, has := w[k]; has && !sameValue(v, other) || !has && !mask.MatchString(k) {
+				return false
+			}
+		}
+		return true
+	}
+	return stored == written
+}
+
+// sameText reports whether written has the text around the masks of stored,
+// in order.
+func sameText(stored, written string) bool {
+	parts := mask.Split(stored, -1)
+	if len(parts) == 1 {
+		return stored == written
+	}
+	rest, ok := strings.CutPrefix(written, parts[0])
+	for _, part := range parts[1 : len(parts)-1] {
+		if !ok {
+			return false
+		}
+		_, rest, ok = strings.Cut(rest, part)
+	}
+	return ok && strings.HasSuffix(rest, parts[len(parts)-1])
+}
+
+// plain is a stored document with the types that JSON decodes to, so that it
+// compares with a decoded line.
+func plain(d session.Doc) any {
+	raw, err := json.Marshal(d)
+	if err != nil {
+		return nil
+	}
+	return decodeLine(string(raw))
+}
