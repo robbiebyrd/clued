@@ -67,6 +67,9 @@ func TestHookRelayStoresACodexSessionAsCodexAndLogsNothing(t *testing.T) {
 	if lines := fileLines(t, filepath.Join(filepath.Dir(configPath), "hook.log")); lines != nil {
 		t.Errorf("hook.log = %q, want nothing: the refusal of a Codex rollout is expected", lines)
 	}
+	if n := srv.count("GET", sessionapi.Prefix+"/capabilities"); n != 1 {
+		t.Errorf("capabilities asked %d times over two hooks, want once (kept under the config dir)", n)
+	}
 
 	find := func(agent string) []string {
 		return sessionIDs(t, sessionResult(t, runSessionConfig(t, configPath, "find", "--agent", agent)))
@@ -97,16 +100,29 @@ func TestHookRelayStillLogsAClaudeCodeTranscriptOutsideTheProjectsDirectory(t *t
 	if sd, _ := backing.GetSession(context.Background(), testAccount, "sid-out"); sd["agent"] != nil {
 		t.Errorf("a Claude Code session got agent %v", sd["agent"])
 	}
+	if n := srv.count("GET", sessionapi.Prefix+"/capabilities"); n != 0 {
+		t.Errorf("a Claude Code hook asked the capabilities %d times", n)
+	}
 }
 
-// A server from before the agent field (no capabilities route) would store
-// the session as Claude Code's: the relay records no session there, stores
-// the event and says why in hook.log.
-func TestHookRelayRecordsNoCodexSessionOnAServerWithoutTheAgent(t *testing.T) {
+// droppingAgent is a store as a server from before the agent field keeps
+// sessions: the agent is not decoded, the rest is stored.
+type droppingAgent struct{ session.Store }
+
+func (d droppingAgent) UpsertSession(ctx context.Context, in session.Session) error {
+	in.Agent = ""
+	return d.Store.UpsertSession(ctx, in)
+}
+
+// A server from before the agent field (no capabilities route) keeps a
+// Codex session without its agent, as it always did; the relay still
+// records it there and says so in hook.log once, not once per event.
+func TestHookRelayNotesOnceThatAnOldServerDropsTheAgent(t *testing.T) {
 	backing := memsession.New()
-	srv := newRelayServer(t, backing)
+	srv := newRelayServer(t, droppingAgent{backing})
 	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == sessionapi.Prefix+"/capabilities" {
+			srv.srv.Config.Handler.ServeHTTP(httptest.NewRecorder(), r) // counted
 			http.NotFound(w, r)
 			return
 		}
@@ -114,26 +130,29 @@ func TestHookRelayRecordsNoCodexSessionOnAServerWithoutTheAgent(t *testing.T) {
 	}))
 	t.Cleanup(old.Close)
 	configPath, _ := relayConfig(t, old.URL, relayToken)
-	raw, err := os.ReadFile(codexRelayFixture)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r := execStdin(t, string(raw), "hook", "run", "--agent", "codex", "--background", "--config", configPath); r.code != 0 || r.stdout != "" {
-		t.Fatalf("relay must exit 0 and print nothing: %+v", r)
+	const sid = "01a29e97-d3eb-7fe2-9e26-6f17e92bd2ae"
+	for _, name := range []string{"02-UserPromptSubmit", "06-PostToolUse", "10-PostToolUse", "17-Stop"} {
+		raw, err := os.ReadFile("../session/agents/codex/testdata/hooks/b-shell/" + name + ".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := execStdin(t, string(raw), "hook", "run", "--agent", "codex", "--background", "--config", configPath); r.code != 0 || r.stdout != "" {
+			t.Fatalf("%s: relay must exit 0 and print nothing: %+v", name, r)
+		}
 	}
 
-	const sid = "01a29e97-d3eb-7fe2-9e26-6f17e92bd2ae"
-	if _, err := backing.GetSession(context.Background(), testAccount, sid); err == nil {
-		t.Error("a Codex session was recorded on a server that drops its agent")
+	sd, err := backing.GetSession(context.Background(), testAccount, sid)
+	if err != nil {
+		t.Fatalf("the Codex session is not recorded on the old server: %v", err)
 	}
-	if n := srv.count("PUT", sessionapi.Prefix+"/sessions"); n != 0 {
-		t.Errorf("session upserts = %d, want none", n)
+	if _, has := sd["agent"]; has || sd["cwd"] != "/tmp/scratch/codex-scratch" || sd["project_path"] != "/tmp/scratch/codex/scratch" {
+		t.Errorf("session = %v, want the old server's record: no agent, the rest kept", sd)
 	}
-	if n := srv.count("POST", sessionapi.Prefix+"/hook-events"); n == 0 {
-		t.Error("the event itself was not stored")
+	if n := srv.count("GET", sessionapi.Prefix+"/capabilities"); n != 1 {
+		t.Errorf("capabilities asked %d times over four hooks, want once", n)
 	}
 	lines := fileLines(t, filepath.Join(filepath.Dir(configPath), "hook.log"))
-	if len(lines) != 1 || !strings.Contains(lines[0], "upsert session failed") || !strings.Contains(lines[0], "recording a codex session") || !strings.Contains(lines[0], "upgrade the server") {
-		t.Errorf("hook.log = %q, want one line naming the old server", lines)
+	if len(lines) != 1 || !strings.Contains(lines[0], "does not record a session's agent") || !strings.Contains(lines[0], "session migrate session-agents") {
+		t.Errorf("hook.log = %q, want one note for the four events", lines)
 	}
 }

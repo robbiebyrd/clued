@@ -958,7 +958,7 @@ func (s *Store) AgentEventSessions(_ context.Context, agent string) ([]session.S
 	seen := map[session.SessionRef]bool{}
 	out := []session.SessionRef{}
 	for _, d := range s.filter(hookEvents, func(d session.Doc) bool {
-		return strOf(d.Map("agent_event"), "agent") == agent && strOf(d, "session_id") != ""
+		return (strOf(d.Map("agent_event"), "agent") == agent || strOf(d, "clued_agent") == agent) && strOf(d, "session_id") != ""
 	}) {
 		ref := session.SessionRef{AccountID: strOf(d, "account_id"), SessionID: strOf(d, "session_id")}
 		if !seen[ref] {

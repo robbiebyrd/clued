@@ -1064,9 +1064,10 @@ func (s *Store) SetHookEventFieldIfAbsent(ctx context.Context, id any, field str
 }
 
 func (s *Store) AgentEventSessions(ctx context.Context, agent string) ([]session.SessionRef, error) {
-	// No index serves agent_event.agent alone: a one-off migration scans.
+	// No index serves agent_event.agent or clued_agent: a one-off
+	// migration scans.
 	pipeline := bson.A{
-		key("$match", key("agent_event.agent", agent, "session_id", key("$nin", bson.A{nil, ""}))),
+		key("$match", key("$or", bson.A{key("agent_event.agent", agent), key("clued_agent", agent)}, "session_id", key("$nin", bson.A{nil, ""}))),
 		key("$group", key("_id", key("account_id", "$account_id", "session_id", "$session_id"))),
 		key("$sort", key("_id.account_id", 1, "_id.session_id", 1)),
 	}

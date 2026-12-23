@@ -22,7 +22,8 @@ type RelabelReport struct {
 
 // Relabel gives the sessions stored before ingest recorded the agent
 // their agent: every session whose hook events say agent
-// (agent_event.agent, AgentEventSessions) and whose record names none is
+// (agent_event.agent or clued_agent, AgentEventSessions) and whose record
+// names none is
 // set to agent, and, when it has no project_path but a cwd, to the
 // project_path ingest gives such a session (session.AgentProjectPath). A
 // session whose record names an agent (any, Claude Code's included) is

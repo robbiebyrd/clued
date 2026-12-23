@@ -42,8 +42,10 @@ func (a *App) sessionMigrateSessionAgentsCmd() *cobra.Command {
 		Short: "Give the sessions stored without their agent (Codex) the agent their hook events name",
 		Long: `Before clued recorded a session's agent from its hook events, a Codex
 session captured through its hooks was stored without one and listed as
-Claude Code's. For every session whose hook events' agent_event.agent is
-codex and whose record names no agent, this sets agent to codex and, when
+Claude Code's. For every session whose hook events say codex
+(agent_event.agent, or the clued_agent the hook stored, so it does not wait
+for the agent_event fill) and whose record names no agent, this sets agent
+to codex and, when
 the record has no project_path, the project_path its cwd gives (what
 capture now stores). Sessions whose record names an agent, Claude Code's
 sessions and stored project paths are left as they are, so a second run
@@ -54,7 +56,9 @@ The result lists, per agent, the sessions relabelled ("relabelled", account
 and session id), how many also got a project_path, how many already named
 an agent and how many have events but no session record ("missing").
 Local mode only: run it where the store is (the clued server's store, with
-the store's config).`,
+the store's config). It scans the hook events without an index, so run the
+--dry-run first, off-peak on a large store: it also shows how long a run
+takes.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if a.sessionConfig().Remote() {

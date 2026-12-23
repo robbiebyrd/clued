@@ -455,7 +455,9 @@ type Store interface {
 	// transcript's sidecar records carry: title, title_kind, slug,
 	// permission_mode, pr_link, worktree, entrypoint, claude_version) on
 	// the session; empty fields write nothing; a session the account does
-	// not have is ErrNotFound.
+	// not have is ErrNotFound. Where the store is local it also takes
+	// agent and project_path, which session migrate session-agents
+	// (ingest.Relabel) writes; the server's transport does not.
 	SetSessionMeta(ctx context.Context, accountID, sessionID string, fields Doc) error
 	// FindSessions projects session_id, project_path, git_origin,
 	// git_branch, host.hostname (only the host name of host), cwd, model,
@@ -479,11 +481,13 @@ type Store interface {
 	// exactly one writes. ErrUnsupported on a remote store.
 	SetHookEventFieldIfAbsent(ctx context.Context, id any, field string, value any) (bool, error)
 	// AgentEventSessions returns the sessions of the hook events whose
-	// agent_event.agent is agent, across accounts: each account and
-	// session id once, sorted by account then session id; an event without
-	// a session id is left out. It serves the one-off migrations run where
-	// the store is (session migrate session-agents) and may scan the
-	// collection. ErrUnsupported on a remote store.
+	// agent_event.agent or clued_agent (the agent the hook named, so an
+	// event the agent_event fill has not reached yet counts) is agent,
+	// across accounts: each account and session id once, sorted by account
+	// then session id; an event without a session id is left out. It
+	// serves the one-off migrations run where the store is (session migrate
+	// session-agents) and may scan the collection. ErrUnsupported on a
+	// remote store.
 	AgentEventSessions(ctx context.Context, agent string) ([]SessionRef, error)
 	// UpsertTranscriptLines is an unordered bulk upsert on {session_id, seq};
 	// created_at is set on insert only.

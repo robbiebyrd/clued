@@ -2707,13 +2707,14 @@ func agentEventSessions(t *testing.T, s session.Store) {
 		{"session_id": "s2", "account_id": "acc", "agent_event": codex}, // the same session again
 		{"session_id": "s2", "account_id": "other", "agent_event": codex},
 		{"session_id": "cc", "account_id": "acc", "agent_event": claude},
-		{"session_id": "s3", "account_id": "acc"},   // no projection yet
-		{"account_id": "acc", "agent_event": codex}, // no session
+		{"session_id": "s3", "account_id": "acc"},                         // no projection and no agent named
+		{"session_id": "s4", "account_id": "acc", "clued_agent": "codex"}, // named by the hook, not filled yet
+		{"account_id": "acc", "agent_event": codex},                       // no session
 	} {
 		must(t, s.InsertHookEvent(ctx, ev))
 	}
 	eq(t, "codex sessions", ok(s.AgentEventSessions(ctx, "codex")), []session.SessionRef{
-		{AccountID: "acc", SessionID: "s1"}, {AccountID: "acc", SessionID: "s2"}, {AccountID: "other", SessionID: "s2"},
+		{AccountID: "acc", SessionID: "s1"}, {AccountID: "acc", SessionID: "s2"}, {AccountID: "acc", SessionID: "s4"}, {AccountID: "other", SessionID: "s2"},
 	})
 	eq(t, "claude-code sessions", ok(s.AgentEventSessions(ctx, "claude-code")), []session.SessionRef{{AccountID: "acc", SessionID: "cc"}})
 	eq(t, "an agent without events", ok(s.AgentEventSessions(ctx, "cursor")), []session.SessionRef{})
