@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -126,6 +127,59 @@ func TestErrorsOfACodexSession(t *testing.T) {
 	must(t, err)
 	if len(hits) != 1 || !strings.Contains(hits[0].Text, "cat: missing.txt: No such file or directory") {
 		t.Errorf("hits = %+v, want the failed cat once, with its output", hits)
+	}
+}
+
+// TestErrorsSayWhatFailed: some failures are only on a line that has no text
+// of its own, a turn's and that of an MCP tool the model called itself.
+func TestErrorsSayWhatFailed(t *testing.T) {
+	const weigh = "tool_failure mcp__abacus__weigh: pebbles are never weighed"
+	const declined = `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","id":"c-1","server":"abacus","tool":"weigh","status":"failed"}}}`
+	const noText = `{"type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":"server_overloaded"}}}`
+	for name, c := range map[string]struct {
+		lines []string
+		want  string
+	}{
+		"a direct call":     {rollout(t, "p-policy/*-01a2a348-*.jsonl"), weigh},
+		"the legacy mode":   {rollout(t, "t-legacy/*-01a2a34c-*.jsonl"), weigh},
+		"no such model":     {rollout(t, "l-api-error/*-01a2a344-*.jsonl"), "api_error model_not_found: The 'no-such-model' model is not supported when using Codex with a ChatGPT account."},
+		"no connection":     {rollout(t, "l-api-error/*-01a2a347-*.jsonl"), "api_error http_connection_failed: Connection failed: error sending request"},
+		"a call, no reason": {[]string{declined}, "tool_failure mcp__abacus__weigh"},
+		"a turn, no reason": {[]string{noText}, "api_error server_overloaded"},
+	} {
+		svc := &query.Service{Store: seedLinesOf(t, "cx", session.AgentCodex, c.lines...), AccountID: account}
+		hits, err := svc.FindErrors(ctx, query.FindErrorsArgs{SessionID: "cx"})
+		must(t, err)
+		var got []string
+		for _, h := range hits {
+			got = append(got, h.Type+" "+h.Text)
+			if h.Text == "" {
+				t.Errorf("%s: the hit of line %d has no text", name, h.Seq)
+			}
+		}
+		if !slices.Contains(got, c.want) {
+			t.Errorf("%s: hits\n %s\nwant one\n %s", name, strings.Join(got, "\n "), c.want)
+		}
+	}
+}
+
+// TestTimelineShowsAFailedMCPCall: the output of such a call does not say that
+// it failed, but another line of the same call does.
+func TestTimelineShowsAFailedMCPCall(t *testing.T) {
+	svc := &query.Service{Store: seedLinesOf(t, "cx", session.AgentCodex, rollout(t, "p-policy/*-01a2a348-*.jsonl")...), AccountID: account}
+	acts, err := svc.Activities(ctx, query.ActivitiesArgs{SessionID: "cx"})
+	must(t, err)
+	var id string
+	var failures []string
+	for _, a := range slices.Backward(acts) {
+		if a.Label == "mcp__abacus__weigh" {
+			id = a.ToolUseID
+		} else if id != "" && a.ToolUseID == id && a.Kind == "result" && a.IsError {
+			failures = append(failures, a.Detail)
+		}
+	}
+	if !slices.Equal(failures, []string{"pebbles are never weighed"}) {
+		t.Errorf("the failures of the call are %q", failures)
 	}
 }
 

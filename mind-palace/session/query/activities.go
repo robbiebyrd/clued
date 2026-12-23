@@ -59,6 +59,9 @@ type Activity struct {
 	ProjectPath *string     `json:"project_path"`
 	GitOrigin   *string     `json:"git_origin"`
 	CreatedAt   time.Time   `json:"created_at"`
+	// OtherAgent says that the line is of another agent than Claude Code,
+	// which can tell of one call on several lines.
+	OtherAgent bool `json:"-"`
 }
 
 // collapsibleKinds are the activities a timeline folds when they repeat
@@ -174,7 +177,7 @@ func activityOf(l session.Doc) Activity {
 	a := Activity{
 		SessionID: id, Seq: toInt(l["seq"]), Kind: kind, Label: label, Detail: detail,
 		ToolName: toolName, ToolUseID: toolUseID, IsError: isErr, Blocks: stringList(e["blocks"]), Author: author,
-		Count: 1, Timestamp: ts, CreatedAt: createdAt,
+		Count: 1, Timestamp: ts, CreatedAt: createdAt, OtherAgent: ofOtherAgent(l),
 	}
 	if result := l.Map("enrichments").Map("tool-result-detail"); result != nil {
 		a.Result = session.Doc{}

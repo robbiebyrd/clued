@@ -148,6 +148,11 @@ func TestDigestJoinsASubagentByItsAuthor(t *testing.T) {
 		"no answer yet":           {codexSpawn("c-1", `{"task_name":"/root/review"}`), ""},
 		"another author":          {codexSpawn("c-1", `{"task_name":"/root/tests"}`, "One nit."), ""},
 		"it did not start":        {codexSpawn("c-1", "agent limit reached", "One nit."), "agent limit reached"},
+		"a line without a text says it failed": {append(codexSpawn("c-1", "agent limit reached"),
+			`{"type":"event_msg","timestamp":"2026-01-15T10:00:00Z","payload":{"type":"item_completed","item":{"type":"CollabAgentToolCall","id":"c-1","tool":"spawn_agent","status":"failed"}}}`), "agent limit reached"},
+		"such a line comes first": {append([]string{
+			`{"type":"event_msg","timestamp":"2026-01-15T10:00:00Z","payload":{"type":"item_completed","item":{"type":"CollabAgentToolCall","id":"c-1","tool":"spawn_agent","status":"failed"}}}`},
+			codexSpawn("c-1", "agent limit reached")...), "agent limit reached"},
 	} {
 		st := seedLines(t, "2026-01-15", session.AgentCodex, c.lines)
 		if tasks := tasksOf(reportOf(t, st, "2026-01-15", Options{})); len(tasks) != 1 || tasks[0].Returned != c.want {

@@ -15,9 +15,15 @@ func isClaudeCode(doc session.Doc) bool {
 }
 
 // isResult reports whether an action without a name is a result: it has
-// output, or it says how a command ended. Without either it adds to a call
-// something known before the result.
-func isResult(a *record.Action) bool { return a.Output != nil || endsCommand(a) }
+// output, or it says how a command ended or that the call failed. Without any
+// of these it adds to a call something known before the result.
+func isResult(a *record.Action) bool { return a.Output != nil || endsCommand(a) || endsInFailure(a) }
+
+// endsInFailure reports whether the action only says that a call failed whose
+// output, if any, is on another line. That line need not say so.
+func endsInFailure(a *record.Action) bool {
+	return a.Name == "" && a.Output == nil && hasFailed(a) && a.NativeID() != ""
+}
 
 // endsCommand reports whether the action only adds the exit code to a call
 // whose output is on another line.

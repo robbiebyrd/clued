@@ -240,9 +240,37 @@ func ofOtherAgent(d session.Doc) bool {
 	return agent != "" && agent != session.AgentClaudeCode
 }
 
-// errorText is the start of what the line says.
+// errorText is the start of what the line says or, on a line of another agent
+// that has no text, of the error in it.
 func errorText(l session.Doc) string {
-	return session.Snippet(agentline.LineText(agentline.OfDoc(l)), nil, errorSnippetChars)
+	r := agentline.OfDoc(l)
+	text := agentline.LineText(r)
+	if text == "" && ofOtherAgent(l) {
+		text = errorIn(r)
+	}
+	return session.Snippet(text, nil, errorSnippetChars)
+}
+
+// errorIn is the first error the record names: that of a turn, with its code,
+// or that of a failed call of an MCP server's tool, with the tool.
+func errorIn(r agentline.Record) string {
+	for _, e := range r.Events {
+		var what, why string
+		if e.Step != nil && e.Step.Error != nil {
+			what, why = e.Step.Error.Code, e.Step.Error.Message
+		} else if a := e.Action; a != nil && a.Canonical != nil && a.Canonical.MCP != nil {
+			what = "mcp__" + a.Canonical.MCP.ServerName + "__" + a.Canonical.MCP.ToolName
+			if a.Error != nil {
+				why = a.Error.Message
+			}
+		}
+		if what != "" && why != "" {
+			return what + ": " + why
+		} else if what+why != "" {
+			return what + why
+		}
+	}
+	return ""
 }
 
 // toInt reads a stored number whatever its decoded type.

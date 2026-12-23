@@ -188,7 +188,11 @@ func rowsOf(r agentline.Record) (rows []ActivityKindResult, notes map[int]bool) 
 		case e.Action.Name != "":
 			rows = append(rows, callActivity(e.Action))
 		case isResult(e.Action):
-			rows = append(rows, ActivityKindResult{Kind: ActivityResult, Label: ActivityResult, Detail: activityDetail(e.Action.OutputText()),
+			text := e.Action.OutputText()
+			if endsInFailure(e.Action) && e.Action.Error != nil {
+				text = e.Action.Error.Message
+			}
+			rows = append(rows, ActivityKindResult{Kind: ActivityResult, Label: ActivityResult, Detail: activityDetail(text),
 				ToolUseID: e.Action.NativeID(), IsError: hasFailed(e.Action)})
 		}
 	}

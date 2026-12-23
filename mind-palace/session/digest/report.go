@@ -230,6 +230,9 @@ func sessionReport(s session.Doc, acts []query.Activity, answers map[string]stri
 	returned := map[string]string{}
 	for _, a := range acts {
 		if a.Kind == "result" && a.ToolUseID != "" {
+			if a.OtherAgent && a.Detail == "" && returned[a.ToolUseID] != "" {
+				continue // it only says that the call failed
+			}
 			returned[a.ToolUseID] = a.Detail
 		}
 	}

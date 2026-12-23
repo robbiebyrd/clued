@@ -227,6 +227,12 @@ func TestActivityOfAnActionUpdate(t *testing.T) {
 			ActivityKindResult{Kind: ActivityResult, Label: ActivityResult, ToolUseID: "call_1"}},
 		{"exit code", commandItem(t, "call_1", "go test ./...", `"status":"failed","exit_code":1,"aggregated_output":"FAIL shop"`),
 			ActivityKindResult{Kind: ActivityResult, Label: ActivityResult, ToolUseID: "call_1", IsError: true}},
+		{"a failure", codexLine(t, "event_msg", `{"type":"item_completed","item":{"type":"McpToolCall","id":"call_1","server":"abacus","tool":"weigh","status":"failed","result":{"content":[{"type":"text","text":"never\nweighed"}],"isError":true}}}`),
+			ActivityKindResult{Kind: ActivityResult, Label: ActivityResult, Detail: "never weighed", ToolUseID: "call_1", IsError: true}},
+		{"a failure without a text", codexLine(t, "event_msg", `{"type":"item_completed","item":{"type":"McpToolCall","id":"call_1","server":"abacus","tool":"weigh","status":"failed"}}`),
+			ActivityKindResult{Kind: ActivityResult, Label: ActivityResult, ToolUseID: "call_1", IsError: true}},
+		{"no failure", codexLine(t, "event_msg", `{"type":"item_completed","item":{"type":"McpToolCall","id":"call_1","server":"abacus","tool":"add","status":"completed"}}`),
+			ActivityKindResult{Kind: ActivityOther, Label: "event_msg:item_completed:McpToolCall"}},
 		{"subagent started", codexLine(t, "event_msg", `{"type":"item_completed","item":{"type":"SubAgentActivity","id":"call_1","kind":"started","agent_thread_id":"t-2"}}`),
 			ActivityKindResult{Kind: ActivityOther, Label: "event_msg:item_completed:SubAgentActivity"}},
 	} {

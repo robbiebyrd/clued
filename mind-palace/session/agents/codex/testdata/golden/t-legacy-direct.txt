@@ -71,7 +71,7 @@ t-legacy-direct:34
 t-legacy-direct:35
     {"v":1,"agent":"codex","native":"response_item:function_call","timestamp":"2026-12-23T14:26:52.823Z","events":[{"action":{"action_id":"call_bbf97b39e24148d58e5cead2096a6a3c","name":"mcp__abacus__weigh","arguments":{},"canonical":{"type":"mcp_tool","mcp":{"server_name":"abacus","tool_name":"weigh"}}}}]}
 t-legacy-direct:36
-    {"v":1,"agent":"codex","native":"event_msg:mcp_tool_call_end","timestamp":"2026-12-23T14:26:52.831Z","events":[{"action":{"action_id":"call_bbf97b39e24148d58e5cead2096a6a3c","errored":true,"canonical":{"type":"mcp_tool","mcp":{"server_name":"abacus","tool_name":"weigh"}}}}]}
+    {"v":1,"agent":"codex","native":"event_msg:mcp_tool_call_end","timestamp":"2026-12-23T14:26:52.831Z","events":[{"action":{"action_id":"call_bbf97b39e24148d58e5cead2096a6a3c","errored":true,"error":{"message":"pebbles are never weighed"},"canonical":{"type":"mcp_tool","mcp":{"server_name":"abacus","tool_name":"weigh"}}}}]}
 t-legacy-direct:37
     {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6-luna","timestamp":"2026-12-23T14:26:52.842Z","session_id":"01a2a34c-1cc9-7043-951a-dfff9240f9fd","thread_id":"01a2a34c-1cc9-7043-951a-dfff9240f9fd","events":[{"step":{"source":"agent","metrics":{"input_tokens":6036,"output_tokens":30,"cache_read_tokens":5576,"reasoning_tokens":11,"response_id":"resp_00b7cb67196364ee016b2bda2be2a887d2a715dabffa423a98"}}}]}
 t-legacy-direct:38

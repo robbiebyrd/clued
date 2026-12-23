@@ -211,7 +211,16 @@ func (d *decoder) mcpCall(id string, item session.Doc, at times) {
 			a.Error = &record.ErrorInfo{Code: declined}
 		}
 	}
-	d.done(a, strings.HasPrefix(id, nestedID), at, record.ActionFacts{ResultKind: record.ResultText})
+	nested := strings.HasPrefix(id, nestedID)
+	// The output of the model's own call is on another line, which does not
+	// say that it is an error's.
+	if text := a.OutputText(); a.Errored && !nested && id != "" && text != "" {
+		if a.Error == nil {
+			a.Error = &record.ErrorInfo{}
+		}
+		a.Error.Message = text
+	}
+	d.done(a, nested, at, record.ActionFacts{ResultKind: record.ResultText})
 }
 
 // mcpCallEnd reads the legacy mode's record of an MCP call, whose result is
