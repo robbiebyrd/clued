@@ -2229,6 +2229,8 @@ older server reads the new keys the same way. No query carries an account.
 The enrichment methods of the port (`Unenriched`, `SetEnrichment*`),
 the `agent_event` fill's `HookEventsWithout` and `SetHookEventFieldIfAbsent`
 (local stores only; each accepts the field `agent_event` and no other),
+`AgentEventSessions` (the account and session ids of the hook events of one
+agent, across accounts, for `session migrate session-agents`),
 `SearchVectors` (semantic search runs on the server, as its `/mcp`
 `search_semantic` tool), the hourly aggregates `ActivityCounts`,
 `ErrorCounts` and `LimitBuckets` (for the server's own analytics: counts
@@ -3715,7 +3717,7 @@ report [--day YYYY-MM-DD | --from d --to d] [--include kinds] [--format markdown
 digest [--day YYYY-MM-DD | --from d --to d] [--engine claude|none] [--model m] [--force] [--show] [--include kinds] [--project-path re] [--git-origin re] [--template-dir d]
 context <session>                         full <session>                         transcript <session> [--offset n] [--limit n]
 restore <session> [--project-path p] [--projects-dir d]                          backfill
-migrate agent-events [--requeue-skipped]
+migrate agent-events [--requeue-skipped]                                        migrate session-agents [--dry-run]
 memory-ingest …                            (retired: a hidden no-op that exits 0)
 login --server URL [--name NAME] [--ca-file PEM] [--insecure] [--wait 15m]      logout [--keep-config]      config-pull [--quiet]
 code-sync [--full] [--dry-run] [--path DIR]                                      code-sync status [--path DIR]
@@ -3796,6 +3798,26 @@ for `bash-binaries`, `bash-outcome`, `tool-classifier` and `prompt-features`
 (the Codex events they skipped before they decoded through the adapters) and
 adds `"requeued":{name:count}`. In remote mode it exits 2 (`BadRequest`) with
 `the server fills its own store`; a store error is exit 10 (`StorageError`).
+
+`session migrate session-agents [--dry-run]` relabels the sessions hook
+capture stored without their agent (Codex sessions captured before ingest
+recorded it, which list as `claude-code`), over every account of the store:
+for each agent a session record carries (`codex`), `AgentEventSessions`
+lists the account and session ids of the hook events whose
+`agent_event.agent` is that agent, and each such session whose record has
+no `agent` gets it through `SetSessionMeta`, with the `project_path` its
+`cwd` gives (section 4.2) when the record has none. A record that names an
+agent, a Claude Code session and a stored `project_path` are left as they
+are, so a second run relabels nothing. `--dry-run` writes nothing and
+reports what a run would. It answers
+`{"ok":true,"result":{"dry_run":false,"agents":[{"agent":"codex","relabelled":[{"account_id","session_id"}…],"project_paths":N,"already_labelled":N,"missing":N}]}}`
+(`project_paths`: the relabelled sessions that also got a `project_path`;
+`missing`: sessions with such events and no record). The scan of
+`hook_events` has no index (a one-off migration), and the agent_event fill
+must have run first (`session migrate agent-events`), since events without
+`agent_event` are not seen. Like `agent-events` it runs where the store is:
+in remote mode it exits 2 (`BadRequest`) with `run it where the server's
+store is: …`; a store error is exit 10 (`StorageError`).
 `session code-sync status` reads only the state files (it asks the server
 nothing) and prints `{"enabled", "remote", "state_dir", "worktrees": [{"worktree",
 "root", "project", "ref", "head", "upstream", "ahead", "default_branch",

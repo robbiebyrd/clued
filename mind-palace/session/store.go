@@ -400,6 +400,12 @@ func CheckHookEventFillField(field string) error {
 	return nil
 }
 
+// SessionRef names one session of one account.
+type SessionRef struct {
+	AccountID string `json:"account_id"`
+	SessionID string `json:"session_id"`
+}
+
 // Lookup is the read access an enricher gets to the store.
 type Lookup interface {
 	// HookEventIDsByToolUse returns the ids of the events whose
@@ -472,6 +478,13 @@ type Store interface {
 	// Only "agent_event" is accepted. Of concurrent calls on one event
 	// exactly one writes. ErrUnsupported on a remote store.
 	SetHookEventFieldIfAbsent(ctx context.Context, id any, field string, value any) (bool, error)
+	// AgentEventSessions returns the sessions of the hook events whose
+	// agent_event.agent is agent, across accounts: each account and
+	// session id once, sorted by account then session id; an event without
+	// a session id is left out. It serves the one-off migrations run where
+	// the store is (session migrate session-agents) and may scan the
+	// collection. ErrUnsupported on a remote store.
+	AgentEventSessions(ctx context.Context, agent string) ([]SessionRef, error)
 	// UpsertTranscriptLines is an unordered bulk upsert on {session_id, seq};
 	// created_at is set on insert only.
 	UpsertTranscriptLines(ctx context.Context, lines []TranscriptLine) error

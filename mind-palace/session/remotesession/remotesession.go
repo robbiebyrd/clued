@@ -327,6 +327,12 @@ func (s *Store) SetHookEventFieldIfAbsent(context.Context, any, string, any) (bo
 	return false, session.ErrUnsupported
 }
 
+// AgentEventSessions has no route either: session migrate session-agents
+// runs where the store is.
+func (s *Store) AgentEventSessions(context.Context, string) ([]session.SessionRef, error) {
+	return nil, session.ErrUnsupported
+}
+
 func (s *Store) BashEvents(ctx context.Context, q session.CommandQuery) ([]session.CommandRow, error) {
 	if err := s.requireAgentEvents(ctx, "command search"); err != nil {
 		return nil, err

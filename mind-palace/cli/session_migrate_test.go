@@ -2,9 +2,11 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -100,5 +102,100 @@ func TestRequeueSkippedCodexEventIsEnrichedByOnePass(t *testing.T) {
 	got := read().Map("enrichments")
 	if got["bash-outcome"] == nil || got["bash-outcome_skipped"] != nil {
 		t.Errorf("enrichments after requeue and one pass: %v", got)
+	}
+}
+
+func TestMigrateSessionAgentsRefusesRemote(t *testing.T) {
+	sessionEnv(t, memsession.New())
+	t.Setenv("CLUED_SERVER_URL", "https://clued.example.com")
+	r := runSession(t, "migrate", "session-agents")
+	if r.code == 0 || !strings.Contains(r.stdout+r.stderr, "run it where the server's store is") {
+		t.Errorf("code %d, out %q, err %q", r.code, r.stdout, r.stderr)
+	}
+}
+
+// The Codex sessions hook capture stored without an agent (on Clued Cloud
+// before the fix) get it from their agent_event rows; Claude Code's and
+// labelled sessions stay as they are, and a second run changes nothing.
+func TestMigrateSessionAgentsRelabelsAgentlessCodexSessions(t *testing.T) {
+	st := memsession.New()
+	sessionEnv(t, st)
+	ctx := context.Background()
+	for _, s := range []session.Session{
+		{SessionID: "cx", Cwd: "/work/codex-app", LastSeen: sessionT0},
+		{SessionID: "cx-done", Cwd: "/work/x", Agent: session.AgentCodex, LastSeen: sessionT0},
+		{SessionID: "cc", Cwd: "/work/alpha", LastSeen: sessionT0},
+	} {
+		s.AccountID = testAccount
+		if err := st.UpsertSession(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for sid, agent := range map[string]string{"cx": "codex", "cx-done": "codex", "cc": "claude-code"} {
+		ev := session.Doc{"session_id": sid, "account_id": testAccount, "hook_event_name": "Stop",
+			"agent_event": session.Doc{"v": 1, "agent": agent, "kind": "agent.stop"}}
+		if err := st.InsertHookEvent(ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	agentOf := func(sid string) any {
+		d, err := st.GetSession(ctx, testAccount, sid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d["agent"]
+	}
+	type report struct {
+		DryRun bool `json:"dry_run"`
+		Agents []struct {
+			Agent        string               `json:"agent"`
+			Relabelled   []session.SessionRef `json:"relabelled"`
+			ProjectPaths int                  `json:"project_paths"`
+			Labelled     int                  `json:"already_labelled"`
+			Missing      int                  `json:"missing"`
+		} `json:"agents"`
+	}
+	migrate := func(args ...string) report {
+		t.Helper()
+		raw, err := json.Marshal(sessionResult(t, runSession(t, append([]string{"migrate", "session-agents"}, args...)...)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rep report
+		if err := json.Unmarshal(raw, &rep); err != nil || len(rep.Agents) != 1 || rep.Agents[0].Agent != "codex" {
+			t.Fatalf("result %s (%v)", raw, err)
+		}
+		return rep
+	}
+	cx := []session.SessionRef{{AccountID: testAccount, SessionID: "cx"}}
+
+	dry := migrate("--dry-run")
+	if !dry.DryRun || !reflect.DeepEqual(dry.Agents[0].Relabelled, cx) || dry.Agents[0].ProjectPaths != 1 || dry.Agents[0].Labelled != 1 {
+		t.Errorf("dry run = %+v", dry)
+	}
+	if a := agentOf("cx"); a != nil {
+		t.Fatalf("the dry run wrote agent %v", a)
+	}
+
+	run := migrate()
+	if run.DryRun || !reflect.DeepEqual(run.Agents[0].Relabelled, cx) {
+		t.Errorf("run = %+v", run)
+	}
+	if a := agentOf("cx"); a != "codex" {
+		t.Errorf("cx agent = %v, want codex", a)
+	}
+	if a := agentOf("cc"); a != nil {
+		t.Errorf("the Claude Code session got agent %v", a)
+	}
+	if got := sessionIDs(t, sessionResult(t, runSession(t, "find", "--agent", "codex"))); !reflect.DeepEqual(got, []string{"cx", "cx-done"}) && !reflect.DeepEqual(got, []string{"cx-done", "cx"}) {
+		t.Errorf("find --agent codex = %v", got)
+	}
+	if got := sessionIDs(t, sessionResult(t, runSession(t, "find", "--agent", "claude-code"))); !reflect.DeepEqual(got, []string{"cc"}) {
+		t.Errorf("find --agent claude-code = %v", got)
+	}
+
+	again := migrate()
+	if len(again.Agents[0].Relabelled) != 0 || again.Agents[0].Labelled != 2 {
+		t.Errorf("second run = %+v, want nothing relabelled", again)
 	}
 }

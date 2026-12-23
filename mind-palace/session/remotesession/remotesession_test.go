@@ -223,6 +223,10 @@ func (h *harness) SetHookEventFieldIfAbsent(ctx context.Context, id any, field s
 	return h.as("").SetHookEventFieldIfAbsent(ctx, id, field, value)
 }
 
+func (h *harness) AgentEventSessions(ctx context.Context, agent string) ([]session.SessionRef, error) {
+	return h.as("").AgentEventSessions(ctx, agent)
+}
+
 func (h *harness) HookEventIDsByToolUse(ctx context.Context, sessionID string, toolUseIDs []string) ([]string, error) {
 	return h.as("").HookEventIDsByToolUse(ctx, sessionID, toolUseIDs)
 }
@@ -923,6 +927,9 @@ func TestHookEventFillOperationsAreUnsupported(t *testing.T) {
 	}
 	if w, err := st.SetHookEventFieldIfAbsent(ctx, "1", "agent_event", session.Doc{}); !errors.Is(err, session.ErrUnsupported) || w {
 		t.Errorf("SetHookEventFieldIfAbsent = %v, %v, want false, ErrUnsupported", w, err)
+	}
+	if refs, err := st.AgentEventSessions(ctx, "codex"); !errors.Is(err, session.ErrUnsupported) || refs != nil {
+		t.Errorf("AgentEventSessions = %v, %v, want nil, ErrUnsupported", refs, err)
 	}
 }
 
