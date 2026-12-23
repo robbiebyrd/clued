@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -76,11 +75,12 @@ func (p Paths) Match(path string) (pattern string, ok bool) {
 // A session is known to be excluded from the cwd or project path of its
 // session record, its hook events or its transcript lines (the folder a line
 // names and the one sent with it); a batch of lines with one excluded line is
-// dropped whole for that session. Reads pass
-// through. With MetadataOnly, content is never written either: transcript
-// and subagent lines and blobs are dropped (with a nil error, so a caller
-// moves on rather than retrying) and hook events are stored as
-// session.WithoutContent of them, and a session's title is not set.
+// dropped whole for that session. A folder written as an address that cannot
+// be decoded counts as excluded. Reads pass through. With MetadataOnly,
+// content is never written either: transcript and subagent lines and blobs
+// are dropped (with a nil error, so a caller moves on rather than retrying)
+// and hook events are stored as session.WithoutContent of them, and a
+// session's title is not set.
 type Store struct {
 	session.Store
 	R            *Redactor
@@ -137,10 +137,14 @@ func (s *Store) isExcluded(sessionID string) bool {
 }
 
 // excludes marks and reports a session whose path is excluded, or reports
-// one already marked. A path may be a file:// address.
+// one already marked. A path may be a file: address; one that cannot be
+// decoded counts as excluded, because its folder may be.
 func (s *Store) excludes(sessionID string, paths ...string) bool {
+	if len(s.Exclude) == 0 {
+		return s.isExcluded(sessionID)
+	}
 	for _, p := range paths {
-		if s.Exclude.Excludes(plainPath(p)) {
+		if folder, ok := folderOf(p); !ok || s.Exclude.Excludes(folder) {
 			s.mark(sessionID)
 			return true
 		}
@@ -148,40 +152,67 @@ func (s *Store) excludes(sessionID string, paths ...string) bool {
 	return s.isExcluded(sessionID)
 }
 
-// plainPath is path, or the path of a file:// address, as which Codex writes
-// some folders: a Windows drive has a slash before it there, and a share its
-// host.
-func plainPath(path string) string {
-	rest, ok := strings.CutPrefix(path, "file://")
-	if !ok {
-		return path
+const scheme = "file:"
+
+// folderOf is the folder that path names, false when it is an address that
+// cannot be decoded. It reads the ways to write an address that Codex does
+// not use as well (another case, one slash), and gives the path of an address
+// with slashes, as the globs have them.
+func folderOf(path string) (string, bool) {
+	if !isAddress(path) {
+		return path, true
 	}
-	u, err := url.Parse(path)
+	rest := path[len(scheme):]
 	switch {
-	case err != nil:
-		return rest
-	case len(u.Path) > 2 && u.Path[2] == ':':
-		return u.Path[1:]
-	case u.Host != "" && u.Host != "localhost":
-		return "//" + u.Host + u.Path
+	case !strings.HasPrefix(rest, "/"): // no whole path
+		return "", false
+	case !strings.HasPrefix(rest, "//"):
+		rest = "//" + rest
 	}
-	return u.Path
+	const local = "//localhost/"
+	if len(rest) >= len(local) && strings.EqualFold(rest[:len(local)], local) {
+		rest = "//" + rest[len(local)-1:]
+	}
+	folder, ok := value.Path(scheme + rest)
+	if strings.HasPrefix(folder, `\\`) || len(folder) > 1 && folder[1] == ':' {
+		folder = strings.ReplaceAll(folder, `\`, "/")
+	}
+	return folder, ok && folder != ""
+}
+
+// isAddress reports whether path is a file: address.
+func isAddress(path string) bool {
+	return len(path) >= len(scheme) && strings.EqualFold(path[:len(scheme)], scheme)
 }
 
 // excludesLine is excludes for a transcript line: by the folder sent with it
 // and those the line itself names. A line of another agent than Claude Code
 // need not name one, so the folder sent with it is what a store that has seen
 // nothing else of the session, such as a server just started, goes by. The
-// line's own cwd and its payload's count beside its record's, which has none
-// for an agent without an adapter, a line the adapter panicked on and the
-// history a Codex file copies from its parent.
+// folders the line has in its own fields count beside its record's, which has
+// none for an agent without an adapter, a line the adapter panicked on, the
+// history a Codex file copies from its parent and an address that cannot be
+// decoded.
 func (s *Store) excludesLine(sessionID, agent, cwd string, seq int, line any) bool {
 	if len(s.Exclude) == 0 || s.isExcluded(sessionID) {
 		return s.isExcluded(sessionID)
 	}
 	l := value.Object(line)
-	return s.excludes(sessionID, cwd, agentline.Decode(agent, seq, line).Cwd,
-		value.Str(l, "cwd"), value.Str(value.Object(l["payload"]), "cwd"))
+	payload, r := value.Object(l["payload"]), agentline.Decode(agent, seq, line)
+	folders := []string{cwd, r.Cwd, value.Str(l, "cwd"), value.Str(payload, "cwd"),
+		value.Str(value.Object(payload["item"]), "cwd")}
+	for _, e := range r.Events {
+		if e.Action == nil || e.Action.Canonical == nil || e.Action.Canonical.ShellCommand == nil {
+			continue
+		}
+		// A plain path is the record's when it is a whole one.
+		for _, key := range []string{"workdir", "working_directory"} {
+			if dir := value.Str(e.Action.Arguments, key); isAddress(dir) {
+				folders = append(folders, dir)
+			}
+		}
+	}
+	return s.excludes(sessionID, folders...)
 }
 
 func (s *Store) UpsertSession(ctx context.Context, in session.Session) error {

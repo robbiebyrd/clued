@@ -2,6 +2,8 @@ package redact_test
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -9,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/catchup"
@@ -346,5 +349,106 @@ func TestABatchWithOneExcludedLineIsDroppedWhole(t *testing.T) {
 	must(t, err)
 	if n := countLines(t, inner); n != 1 || len(ids) != 0 {
 		t.Errorf("%d lines stored, subagents of the excluded session %v; want the other session's line alone", n, ids)
+	}
+}
+
+// opaqueAddress is how Codex writes a path that no address can hold
+// (utils/path-uri).
+func opaqueAddress(path []byte) string {
+	return "file:///%00/bad/path/" + base64.RawURLEncoding.EncodeToString(path)
+}
+
+func utf16Bytes(s string) []byte {
+	var out []byte
+	for _, unit := range utf16.Encode([]rune(s)) {
+		out = binary.LittleEndian.AppendUint16(out, unit)
+	}
+	return out
+}
+
+// A folder written as an address is checked as the path it stands for, and
+// one that cannot be decoded counts as excluded: nobody can say it is not.
+func TestExcludedFolderWrittenAsAnAddress(t *testing.T) {
+	globs := session.Config{ExcludePaths: []string{"/work/secret-*", "C:/work/secret-*", "//share/work/secret-*"}}
+	const plain = "/work/open"
+	message := map[string]any{"type": "message", "role": "assistant"}
+	places := map[string]func(address string) session.SubagentLine{
+		"sent": func(a string) session.SubagentLine { return codexLine(1, a, "response_item", message) },
+		"turn_context": func(a string) session.SubagentLine {
+			return codexLine(1, plain, "turn_context", map[string]any{"cwd": a})
+		},
+		"command": func(a string) session.SubagentLine {
+			return codexLine(1, plain, "event_msg", map[string]any{"type": "item_completed", "item": map[string]any{
+				"type": "CommandExecution", "id": "exec-1", "command": []any{"ls"}, "cwd": a}})
+		},
+		"exec_command": func(a string) session.SubagentLine {
+			return codexLine(1, plain, "response_item", map[string]any{"type": "function_call", "name": "exec_command", "call_id": "c",
+				"arguments": `{"cmd":"ls","workdir":"` + a + `"}`})
+		},
+		"local_shell": func(a string) session.SubagentLine {
+			return codexLine(1, plain, "response_item", map[string]any{"type": "local_shell_call", "call_id": "c",
+				"action": map[string]any{"type": "exec", "command": []any{"ls"}, "working_directory": a}})
+		},
+	}
+	for _, tc := range []struct {
+		name, address string
+		stored        bool // with excludePaths; without, a line always is
+	}{
+		{"an open folder", "file:///work/open", true},
+		{"an open folder, upper case", "FILE:///work/open", true},
+		{"an open folder, one slash", "file:/work/open", true},
+		{"an open folder, opaque Unix", opaqueAddress([]byte("/work/open\xff")), true},
+		{"an open folder, opaque Windows", opaqueAddress(utf16Bytes(`C:\work\open`)), true},
+		{"opaque Unix", opaqueAddress([]byte("/work/secret-\xff/sub")), false},
+		{"opaque Windows", opaqueAddress(utf16Bytes(`C:\work\secret-repo\sub`)), false},
+		{"opaque Windows share", opaqueAddress(utf16Bytes(`\\share\work\secret-repo`)), false},
+		{"opaque, upper case", strings.Replace(opaqueAddress([]byte("/work/secret-\xff")), "file", "File", 1), false},
+		{"upper case", "FILE:///work/secret-repo", false},
+		{"upper case host", "file://LOCALHOST/work/secret-repo", false},
+		{"one slash", "file:/work/secret-repo", false},
+		{"one slash, escaped", "file:/work/secret%2Drepo", false},
+		{"malformed, excluded", "file:///work/secret-repo/a%zz", false},
+		{"malformed with localhost, excluded", "file://localhost/work/secret-repo/a%zz", false},
+		// Nothing below names an excluded folder that can be read.
+		{"malformed", "file:///work/open/a%zz", false},
+		{"malformed with localhost", "file://localhost/work/open/a%zz", false},
+		{"opaque, no base64", "file:///%00/bad/path/no base64!", false},
+		{"opaque, of another kind", "file:///%00/worse/path/L3dvcms", false},
+		{"more than a path", "file:///work/open#a", false},
+		{"no slash", "file:work", false},
+		{"no path", "file://", false},
+	} {
+		for place, line := range places {
+			for name, write := range lineWriters {
+				t.Run(tc.name+"/"+place+"/"+name, func(t *testing.T) {
+					for _, cfg := range []session.Config{globs, {}} {
+						inner := memsession.New()
+						store, err := redact.FromConfig(inner, cfg)
+						must(t, err)
+						must(t, write(store, line(tc.address)))
+						want := 0
+						if tc.stored || len(cfg.ExcludePaths) == 0 {
+							want = 1
+						}
+						if n := countLines(t, inner); n != want {
+							t.Errorf("%d lines stored in %q with excludePaths %q, want %d", n, tc.address, cfg.ExcludePaths, want)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+// Without excludePaths no address matters, also to the store that masks or
+// keeps metadata only.
+func TestAnUnreadableAddressWithoutExcludePaths(t *testing.T) {
+	on := true
+	inner := memsession.New()
+	store, err := redact.FromConfig(inner, session.Config{RedactAtCapture: &on})
+	must(t, err)
+	must(t, store.UpsertSubagentLine(context.Background(), codexLine(0, "file:///%00/bad/path/!", "compacted", nil)))
+	if n := countLines(t, inner); n != 1 {
+		t.Errorf("%d lines stored, want 1", n)
 	}
 }

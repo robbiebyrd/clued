@@ -81,3 +81,41 @@ func TestMediaIsNotHashed(t *testing.T) {
 		t.Errorf("reading a picture allocates %v times: is it decoded?", n)
 	}
 }
+
+// TestPath has the forms of utils/path-uri/src/lib.rs, and what is damaged.
+func TestPath(t *testing.T) {
+	const opaque = "file:///%00/bad/path/"
+	for _, tc := range []struct {
+		address, want string
+		ok            bool
+	}{
+		{"", "", true},
+		{"/work", "/work", true},
+		{"sub/folder", "sub/folder", true},
+		{`C:\work`, `C:\work`, true},
+		{"file:///work/my%20shop", "/work/my shop", true},
+		{"file://localhost/work", "/work", true},
+		{"file:///C:/work", "C:/work", true},
+		{"file://share/work", "//share/work", true},
+		{opaque + "L3RtcC_DvA", "/tmp/ü", true},
+		{opaque + "XABcAC4AXABwAGkAcABlAA", `\\.\pipe`, true},
+		// Only file:// begins an address.
+		{"FILE:///work", "FILE:///work", true},
+		{"file:/work", "file:/work", true},
+		// Of a damaged address, what can be read.
+		{"file:///a%zz", "/a%zz", false},
+		{"file://localhost/a%zz", "/a%zz", false},
+		{"file://localhost.example/a%zz", "localhost.example/a%zz", false},
+		{"file:///work/a#b", "/work/a", false},
+		{"file:///work/a?b", "/work/a", false},
+		{"file://C:/work", "//C:/work", false},
+		{opaque + "XABcAC4AXABwAGkAcABlAAA", `\\.\pipe`, false},
+		{opaque + "no base64!", "", false},
+		{opaque + "L3RtcC9hAGI", "", false},
+		{"file:///a%00b", "", false},
+	} {
+		if got, ok := Path(tc.address); got != tc.want || ok != tc.ok {
+			t.Errorf("Path(%q) = %q, %v, want %q, %v", tc.address, got, ok, tc.want, tc.ok)
+		}
+	}
+}
