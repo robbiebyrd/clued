@@ -105,9 +105,9 @@ func (s *slowUpsert) SetLiveState(ctx context.Context, accountID, sessionID, sta
 	return s.Store.SetLiveState(ctx, accountID, sessionID, state, reason, at)
 }
 
-func (s *slowUpsert) SetGitInfoIfMissing(ctx context.Context, sessionID, origin, branch string) error {
+func (s *slowUpsert) SetGitInfoIfMissing(ctx context.Context, accountID, sessionID, origin, branch string) error {
 	s.once.Do(func() { close(s.tried) })
-	return s.Store.SetGitInfoIfMissing(ctx, sessionID, origin, branch)
+	return s.Store.SetGitInfoIfMissing(ctx, accountID, sessionID, origin, branch)
 }
 
 // The daemon detaches the first-sight upsert and the live-state write of

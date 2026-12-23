@@ -61,9 +61,19 @@ var openSessionStore = func(ctx context.Context, cfg session.Config) (session.St
 	return openMongoSessionStore(ctx, cfg)
 }
 
-// openMongoSessionStore connects the local MongoDB store; the remote-mode
-// test replaces it to prove it is never reached.
+// openMongoSessionStore connects the local MongoDB store, one person's:
+// their documents follow them from "unknown" to a login and between logins
+// (mongosession.WithRestamp). The remote-mode test replaces it to prove it
+// is never reached.
 var openMongoSessionStore = func(ctx context.Context, cfg session.Config) (session.Store, error) {
+	s := mongosession.New(cfg, mongosession.WithRestamp())
+	return s, s.Connect(ctx)
+}
+
+// openServerSessionStore connects the MongoDB store `server run` serves to
+// many accounts, where no write changes another account's documents. Tests
+// replace it with an in-memory store.
+var openServerSessionStore = func(ctx context.Context, cfg session.Config) (session.Store, error) {
 	s := mongosession.New(cfg)
 	return s, s.Connect(ctx)
 }
@@ -107,7 +117,7 @@ func (a *App) sessionStore(ctx context.Context) (session.Store, error) {
 		if err != nil {
 			return nil, err
 		}
-		a.sess.store = capturing(store, a.sessionConfig(), a.sessionPublisher(a.sessionConfig()))
+		a.sess.store = capturing(store, a.sessionConfig(), a.sessionPublisher(a.sessionConfig()), redact.OnePerson())
 	}
 	return a.sess.store, nil
 }
@@ -168,7 +178,8 @@ func (a *App) closeForwarder() {
 // lifecycle decorator, inside the redaction, so the events carry the
 // redacted values; a nil publisher (remote mode) skips it. The daemon and
 // `server run` pass their event hub, the other commands
-// App.sessionPublisher's.
+// App.sessionPublisher's. opts are the redacting store's: every caller but
+// `server run`, which serves many accounts, passes redact.OnePerson.
 //
 // Between the two, linestore.Wrap stores the neutral record of each
 // transcript line beside it. It MUST stay inside the redacting store: the
@@ -181,8 +192,8 @@ func (a *App) closeForwarder() {
 // (metadata-only) or masks (secrets) agent_event.tool.command along with the
 // rest of the document. Moved inside, a metadata-only capture would lose the
 // files of a Codex apply_patch, and the shell command would be stored unredacted.
-func capturing(store session.Store, cfg session.Config, pub events.Publisher) session.Store {
-	wrapped, err := redact.FromConfig(linestore.Wrap(sessionevents.Wrap(store, pub, sessionevents.Options{})), cfg)
+func capturing(store session.Store, cfg session.Config, pub events.Publisher, opts ...redact.Option) session.Store {
+	wrapped, err := redact.FromConfig(linestore.Wrap(sessionevents.Wrap(store, pub, sessionevents.Options{})), cfg, opts...)
 	if err != nil {
 		log.Printf("clued: %v", err)
 	}
@@ -198,7 +209,7 @@ func (a *App) sessionTools() *sessionmcp.Tools {
 		if err != nil {
 			return nil, err
 		}
-		return capturing(store, cfg, a.sessionPublisher(cfg)), nil
+		return capturing(store, cfg, a.sessionPublisher(cfg), redact.OnePerson()), nil
 	}
 	tools := sessionmcp.New(cfg, connect, session.AccountIDFor(cfg))
 	if a.sess.configPath != "" {
@@ -613,7 +624,9 @@ its lines, the project from their cwd) or a zip written by session export
 into the store, under this machine's account. Lines and blobs are upserted,
 so importing twice changes nothing; hook events are imported only for a
 session the store did not hold. What is imported is redacted and excluded
-as capture is (redactAtCapture, excludePaths).`,
+as capture is (redactAtCapture, excludePaths). A session the store does not
+take, because it is excluded or stored under another account, is left out
+of the result.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.sessionAction(func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
@@ -808,7 +821,12 @@ func (a *App) sessionBackfillCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "backfill",
 		Short: "Load the transcripts under the Claude projects directory into the store",
-		Args:  cobra.NoArgs,
+		Long: `Upserts every session under projectsDir with its transcript lines, under
+this machine's account, and prints the counts: sessions, lines and left_out.
+A session the store does not take, because it is excluded (excludePaths) or,
+on a server, stored under another account, is left out whole and counted in
+left_out.`,
+		Args: cobra.NoArgs,
 		RunE: a.sessionAction(func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
 			git := func(ctx context.Context, dir string) (string, string) {
 				return gitinfo.Origin(ctx, dir), gitinfo.Branch(ctx, dir)
@@ -816,7 +834,7 @@ func (a *App) sessionBackfillCmd() *cobra.Command {
 			// Failing files are reported at warning level; the counts are the result.
 			logger := slog.New(slog.NewTextHandler(a.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 			stats, err := backfill.Run(ctx, store, a.sessionConfig().ProjectsDir, svc.AccountID, git, logger)
-			return map[string]int{"sessions": stats.Sessions, "lines": stats.Lines}, err
+			return map[string]int{"sessions": stats.Sessions, "lines": stats.Lines, "left_out": stats.LeftOut}, err
 		}),
 	}
 }

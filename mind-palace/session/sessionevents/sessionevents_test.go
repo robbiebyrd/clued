@@ -301,7 +301,7 @@ func TestNoEventOnInnerError(t *testing.T) {
 func TestNoAccountNoEvent(t *testing.T) {
 	r := newRig(t)
 	r.upsert(t, "")
-	if err := r.s.SetGitInfoIfMissing(ctx, sid, orig, "main"); err != nil {
+	if err := r.s.SetGitInfoIfMissing(ctx, acct, sid, orig, "main"); err != nil {
 		t.Fatal(err)
 	}
 	r.hook(t, stateEv("", "", "working", t0))
@@ -346,7 +346,7 @@ func TestGitInfoWakesLookupsOnly(t *testing.T) {
 	if n := r.spy.gets.Load(); n != 1 {
 		t.Fatalf("lookups %d, want 1", n)
 	}
-	if err := r.s.SetGitInfoIfMissing(ctx, sid, orig, "main"); err != nil {
+	if err := r.s.SetGitInfoIfMissing(ctx, acct, sid, orig, "main"); err != nil {
 		t.Fatal(err)
 	}
 	r.st.lookups.Wait()
@@ -366,7 +366,7 @@ func TestGitInfoNeverLabelsAnotherAccount(t *testing.T) {
 	r.hook(t, stateEv("other", "", "working", t0))
 	r.hook(t, stateEv(acct, "", "working", t0))
 	r.st.lookups.Wait()
-	if err := r.s.SetGitInfoIfMissing(ctx, sid, orig, "main"); err != nil {
+	if err := r.s.SetGitInfoIfMissing(ctx, acct, sid, orig, "main"); err != nil {
 		t.Fatal(err)
 	}
 	r.st.lookups.Wait()

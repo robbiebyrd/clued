@@ -675,9 +675,9 @@ type slowStore struct {
 	release chan struct{}
 }
 
-func (s slowStore) SetGitInfoIfMissing(ctx context.Context, id, o, b string) error {
+func (s slowStore) SetGitInfoIfMissing(ctx context.Context, acc, id, o, b string) error {
 	<-s.release
-	return s.Store.SetGitInfoIfMissing(ctx, id, o, b)
+	return s.Store.SetGitInfoIfMissing(ctx, acc, id, o, b)
 }
 
 func (s slowStore) TouchSession(ctx context.Context, a, id string, at time.Time) error {

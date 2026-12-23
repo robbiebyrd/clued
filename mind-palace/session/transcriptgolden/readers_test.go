@@ -213,7 +213,7 @@ func lastModelBefore(t *testing.T, s *seeded) string {
 	var b strings.Builder
 	last := "-"
 	for seq := 0; seq <= len(s.names); seq++ {
-		model, err := s.store.LastModelBefore(t.Context(), sessionID, seq, time.Time{})
+		model, err := s.store.LastModelBefore(t.Context(), accountID, sessionID, seq, time.Time{})
 		check(t, err)
 		if model != last {
 			fmt.Fprintf(&b, "before %s: %q\n", s.name(seq), model)
@@ -224,7 +224,7 @@ func lastModelBefore(t *testing.T, s *seeded) string {
 		name string
 		time time.Time
 	}{{"stored by an hour from now", time.Now().Add(time.Hour)}, {"stored by 2026-01-01", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}} {
-		model, err := s.store.LastModelBefore(t.Context(), sessionID, -1, at.time)
+		model, err := s.store.LastModelBefore(t.Context(), accountID, sessionID, -1, at.time)
 		check(t, err)
 		fmt.Fprintf(&b, "%s: %q\n", at.name, model)
 	}
