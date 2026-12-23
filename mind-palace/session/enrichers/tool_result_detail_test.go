@@ -51,6 +51,13 @@ func TestToolResultDetailEditsAndWrites(t *testing.T) {
 	if write.Tool != "write" || write.Summary != "new.go L1-2 +2 -0" || write.LinesAdded != 2 {
 		t.Errorf("write = %+v", write)
 	}
+	// Numbers below zero, which only a damaged line has, are kept.
+	damaged := detailOf(t, resultLine("t-damaged", map[string]any{"filePath": "/repo/c.txt", "structuredPatch": []any{
+		map[string]any{"oldStart": -5, "oldLines": -1, "newStart": -5, "newLines": 2, "lines": []any{"-x"}},
+		map[string]any{"oldStart": 1, "oldLines": 1, "newStart": 3, "newLines": -2, "lines": []any{" y"}}}}))
+	if want := []structpatch.Hunk{{OldStart: -5, OldLines: -1, NewStart: -5, NewLines: 2}, {OldStart: 1, OldLines: 1, NewStart: 3, NewLines: -2}}; !reflect.DeepEqual(damaged.Hunks, want) || damaged.Summary != "c.txt L-5-3 +0 -1" {
+		t.Errorf("damaged = %+v", damaged)
+	}
 	// A huge diff is capped.
 	var lines []any
 	for i := 0; i < 2000; i++ {
@@ -66,6 +73,11 @@ func TestToolResultDetailCommandsReadsTasksAndOthers(t *testing.T) {
 	bash := detailOf(t, resultLine("t-bash", map[string]any{"stdout": "\x1b[32mok\x1b[0m\nline 2", "stderr": "", "interrupted": false, "isImage": false}))
 	if bash.Tool != "bash" || bash.Stdout != "ok\nline 2" || bash.Stderr != "" || bash.Interrupted || bash.ExitCode != nil || bash.Summary != "2 lines" {
 		t.Errorf("bash = %+v", bash)
+	}
+	// Claude Code writes no newline at the end; the count of one stays as it was.
+	ended := detailOf(t, resultLine("t-ended", map[string]any{"stdout": "ok\n"}))
+	if ended.Summary != "2 lines" {
+		t.Errorf("an output with a newline at its end: %q", ended.Summary)
 	}
 	killed := detailOf(t, resultLine("t-kill", map[string]any{"stdout": "", "stderr": "boom", "interrupted": true, "exitCode": 130.0}))
 	if !killed.Interrupted || killed.Stderr != "boom" || killed.ExitCode == nil || *killed.ExitCode != 130 || killed.Summary != "exit 130, 0 lines, stderr, [interrupted]" {
@@ -106,7 +118,7 @@ func TestToolResultDetailCommandsReadsTasksAndOthers(t *testing.T) {
 func TestResultDetailOfACodexCommand(t *testing.T) {
 	output := codexLine(t, "response_item", `{"type":"function_call_output","call_id":"call_1","output":"Chunk ID: 1a2b3c\nWall time: 0.1 seconds\nProcess exited with code 2\nOriginal token count: 5\nOutput:\nboom\nbang\n"}`)
 	got := detailOf(t, output)
-	if got.Tool != ResultBash || got.ToolUseID != "call_1" || got.ExitCode == nil || *got.ExitCode != 2 || got.Stdout != "boom\nbang\n" || got.Status != "" || got.Summary != "exit 2, 3 lines" {
+	if got.Tool != ResultBash || got.ToolUseID != "call_1" || got.ExitCode == nil || *got.ExitCode != 2 || got.Stdout != "boom\nbang\n" || got.Status != "" || got.Summary != "exit 2, 2 lines" {
 		t.Errorf("a finished command: %+v", got)
 	}
 	// The readers take no outcome from a command that had not ended.
@@ -117,6 +129,15 @@ func TestResultDetailOfACodexCommand(t *testing.T) {
 	script := codexLine(t, "response_item", `{"type":"custom_tool_call_output","call_id":"call_1","output":"Script running with cell ID 3\nWall time 10.0 seconds\nOutput:\n"}`)
 	if got := detailOf(t, script); got.Tool != ResultText || got.Status != record.StatusRunning {
 		t.Errorf("a running script: %+v", got)
+	}
+	for output, want := range map[string]string{``: "exit 0, 0 lines", `\n`: "exit 0, 1 lines", `a`: "exit 0, 1 lines", `a\n`: "exit 0, 1 lines", `a\n\n`: "exit 0, 2 lines"} {
+		if got := detailOf(t, commandItem(t, "exec-1", "ls", `"status":"completed","exit_code":0,"aggregated_output":"`+output+`"`)); got.Summary != want {
+			t.Errorf("the output %q: %q, want %q", output, got.Summary, want)
+		}
+	}
+	refused := detailOf(t, commandItem(t, "exec-1", "rm a.go", `"status":"declined","exit_code":-1,"aggregated_output":""`))
+	if want := (ToolResultDetail{Tool: ResultBash, ToolUseID: "exec-1", Summary: "[declined]"}); !reflect.DeepEqual(refused, want) {
+		t.Errorf("a refused command: got %+v, want %+v", refused, want)
 	}
 }
 
@@ -135,6 +156,19 @@ func TestResultDetailOfSeveralFiles(t *testing.T) {
 		Diff: "@@ -10 +10,3 @@ func total()\n-a\n+b\n+c\n+d\n@@ -0,0 +1,2 @@\n+x\n+y\n"}
 	if !reflect.DeepEqual(several, want) {
 		t.Errorf("several files:\n got  %+v\n want %+v", several, want)
+	}
+	two := detailOf(t, item(update+`,"/work/shop/c.go":{"type":"delete","content":"z\n"}`))
+	if two.FilePath != "/work/shop/a.go" || two.Summary != "a.go and 1 more +3 -1" || two.Hunks != nil || two.Span != "" {
+		t.Errorf("two files: %+v", two)
+	}
+	// A deleted or only moved file has no diff, and its lines are not counted.
+	for change, want := range map[string]string{
+		`"/work/shop/c.go":{"type":"delete","content":"z\n"}`:                                 "c.go +0 -0",
+		`"/work/shop/a.go":{"type":"update","move_path":"/work/shop/z.go","unified_diff":""}`: "z.go +0 -0",
+	} {
+		if got := detailOf(t, item(change)); got.Summary != want {
+			t.Errorf("%s: %q, want %q", change, got.Summary, want)
+		}
 	}
 	moved := detailOf(t, item(`"/work/shop/a.go":{"type":"update","move_path":"/work/shop/z.go","unified_diff":"@@ -1 +1 @@\n-a\n+b\n"}`))
 	if moved.FilePath != "/work/shop/z.go" || moved.Summary != "z.go L1 +1 -1" {

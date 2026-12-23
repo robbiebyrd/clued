@@ -85,7 +85,7 @@ var ToolResultDetailEnricher = session.Enricher{
 	Enabled:    true,
 	Matches:    func(doc session.Doc) bool { return resultOf(agentline.OfDoc(doc)) != nil },
 	Enrich: func(_ context.Context, doc session.Doc, _ session.Lookup) (any, error) {
-		return summarizeResult(resultOf(agentline.OfDoc(doc))), nil
+		return summarizeResult(resultOf(agentline.OfDoc(doc)), isClaudeCode(doc)), nil
 	},
 }
 
@@ -102,8 +102,10 @@ func resultOf(r agentline.Record) *record.Action {
 	return nil
 }
 
-// summarizeResult reads the result of the action.
-func summarizeResult(a *record.Action) ToolResultDetail {
+// summarizeResult reads the result of the action. The summaries of Claude
+// Code's results stay as they always were: a newline at the end of an output
+// counts as one more line, and an edit without a span leaves two spaces.
+func summarizeResult(a *record.Action, claudeCode bool) ToolResultDetail {
 	facts := a.Extensions.Facts()
 	d := ToolResultDetail{Tool: facts.ResultKind, ToolUseID: a.NativeID(), Interrupted: facts.Interrupted, Status: facts.Status}
 	orOutput := func(s *string) string {
@@ -122,12 +124,20 @@ func summarizeResult(a *record.Action) ToolResultDetail {
 		d.Text = capText(stripANSI(text), outputCap)
 		d.Summary = activityDetail(firstLine(text))
 	case ResultEdit, ResultWrite:
-		readChanges(&d, c)
+		readChanges(&d, c, claudeCode)
 	case ResultBash:
 		stdout := orOutput(facts.Stdout)
 		d.Stdout, d.Stderr = capText(stripANSI(stdout), outputCap), capText(stripANSI(facts.Stderr), outputCap)
 		d.ExitCode = exitCode(a)
-		d.Summary = commandSummary(d, fmt.Sprintf("%d lines", countTextLines(stdout)), facts.Stderr != "")
+		lines := countTextLines(stdout)
+		if !claudeCode && strings.HasSuffix(stdout, "\n") {
+			lines--
+		}
+		printed := fmt.Sprintf("%d lines", lines)
+		if a.Error != nil && a.Error.Code == declinedCode {
+			printed = "[declined]" // it never ran
+		}
+		d.Summary = commandSummary(d, printed, facts.Stderr != "")
 	case ResultRead:
 		if f := c.FileRead; f != nil {
 			d.FilePath, d.StartLine, d.NumLines, d.TotalLines = f.Path, f.LineStart, facts.NumLines, facts.TotalLines
@@ -183,7 +193,7 @@ func commandSummary(d ToolResultDetail, printed string, stderr bool) string {
 }
 
 // readChanges reads what an edit did to its files.
-func readChanges(d *ToolResultDetail, c *record.Canonical) {
+func readChanges(d *ToolResultDetail, c *record.Canonical, claudeCode bool) {
 	var diffs []string
 	for _, one := range eachChange(c) {
 		if w := one.FileWrite; w != nil {
@@ -209,11 +219,16 @@ func readChanges(d *ToolResultDetail, c *record.Canonical) {
 		where = d.Span
 	}
 	d.Diff = capText(strings.Join(diffs, ""), diffCap)
-	d.Summary = strings.TrimSpace(fmt.Sprintf("%s %s +%d -%d", baseName(d.FilePath), where, d.LinesAdded, d.LinesRemoved))
+	name := baseName(d.FilePath)
+	if where != "" || claudeCode {
+		name += " " + where
+	}
+	d.Summary = strings.TrimSpace(fmt.Sprintf("%s +%d -%d", name, d.LinesAdded, d.LinesRemoved))
 }
 
 // hunkHeader begins a hunk of a unified diff; a length that is left out is 1.
-var hunkHeader = regexp.MustCompile(`(?m)^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
+// A damaged structuredPatch can have numbers below zero.
+var hunkHeader = regexp.MustCompile(`(?m)^@@ -(-?\d+)(?:,(-?\d+))? \+(-?\d+)(?:,(-?\d+))? @@`)
 
 // hunksOf are the hunks of one file's unified diff and the lines they span.
 func hunksOf(diff string) ([]structpatch.Hunk, string) {

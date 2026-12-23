@@ -1833,9 +1833,12 @@ The result of another agent's call has the same fields. For Codex:
   result was written; the summary of a command then ends in `[running]`.
   Such a result is no outcome: an `exit_code` on another line of the same
   `tool_use_id` overrules it.
+- The summary of a command that was refused, and so never ran, is
+  `[declined]`. A newline at the end of an output counts as no further line.
 - A change of several files gives the first file as `file_path`, the diffs
   one after the other in `diff` and the sums of the line counts, without
-  `hunks` and `span`; summary `a.go and 2 more +5 -1`.
+  `hunks` and `span`; summary `a.go and 2 more +5 -1`. The lines of a
+  deleted file are not counted (`old.go +0 -0`).
 - Codex can tell of one failure on several lines. The `error-flag`
   enrichment of each is `tool_failure` with the `tool_use_id` of the call,
   so that it is counted once (a Claude Code line has the id only when the
