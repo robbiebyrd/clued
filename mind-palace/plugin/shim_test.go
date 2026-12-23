@@ -460,11 +460,15 @@ func TestShimPrunesReleasesUnusedForTwoDaysAtTheNextDownload(t *testing.T) {
 	e.runCheckout(t, one, "1.0.1")
 	e.installRelease(t, "0.0.1") // an older shim's, never marked
 	e.installRelease(t, "0.0.2")
-	e.ageRelease(t, "1.0.1", 49*time.Hour)
-	e.ageRelease(t, "0.0.1", 49*time.Hour)
+	e.installRelease(t, "0.0.3")
+	e.ageRelease(t, "1.0.1", 50*time.Hour)
+	e.ageRelease(t, "0.0.1", 50*time.Hour)
 	e.ageRelease(t, "0.0.2", 47*time.Hour)
+	// A use does not refresh a marker younger than an hour, so the last use
+	// of this one may be less than 48 hours ago.
+	e.ageRelease(t, "0.0.3", 48*time.Hour+30*time.Minute)
 	e.runCheckout(t, two, "1.0.2")
-	for version, want := range map[string]bool{"0.0.1": false, "0.0.2": true, "1.0.1": false, "1.0.2": true} {
+	for version, want := range map[string]bool{"0.0.1": false, "0.0.2": true, "0.0.3": true, "1.0.1": false, "1.0.2": true} {
 		if got := e.hasRelease(version); got != want {
 			t.Errorf("release %s kept = %v, want %v", version, got, want)
 		}
@@ -487,7 +491,7 @@ func TestShimPrunesOnlyAfterASuccessfulDownload(t *testing.T) {
 func TestShimUseRefreshesTheMarkerOfARelease(t *testing.T) {
 	e, _, one, two := twoCheckouts(t)
 	e.runCheckout(t, one, "1.0.1")
-	e.ageRelease(t, "1.0.1", 49*time.Hour)
+	e.ageRelease(t, "1.0.1", 50*time.Hour)
 	e.runCheckout(t, one, "1.0.1")
 	e.runCheckout(t, two, "1.0.2")
 	if !e.hasRelease("1.0.1") {
