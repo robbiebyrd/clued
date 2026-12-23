@@ -1485,7 +1485,7 @@ func (s *Store) TranscriptLines(ctx context.Context, q session.LineQuery) ([]ses
 // OriginalLines reads line by line, so that it can stop at the size of an
 // answer instead of fetching a whole page of long lines.
 func (s *Store) OriginalLines(ctx context.Context, q session.OriginalQuery) ([]session.OriginalLine, error) {
-	col, filter := transcriptLines, key("account_id", q.AccountID, "session_id", q.SessionID, "seq", key("$gte", q.FromSeq))
+	col, filter := transcriptLines, key("account_id", accountValue(q.AccountID), "session_id", q.SessionID, "seq", key("$gte", q.FromSeq))
 	if q.SubagentID != "" {
 		col, filter = subagentLines, append(filter, bson.E{Key: "subagent_id", Value: q.SubagentID})
 	}

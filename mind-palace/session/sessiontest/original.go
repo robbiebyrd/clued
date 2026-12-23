@@ -53,6 +53,19 @@ func originalsInOrder(t *testing.T, s session.Store) {
 		c.q.AccountID = "acc"
 		eq(t, name, ok(s.OriginalLines(ctx, c.q)), c.want)
 	}
+
+	write("", "s4", "", 0)
+	write("", "s4", "a", 1)
+	for name, c := range map[string]struct {
+		q    session.OriginalQuery
+		want []session.OriginalLine
+	}{
+		"without an account":             {session.OriginalQuery{SessionID: "s4"}, []session.OriginalLine{{Original: `{"of":"/s4//0"}`}}},
+		"a subagent without an account":  {session.OriginalQuery{SessionID: "s4", SubagentID: "a"}, []session.OriginalLine{{Seq: 1, Original: `{"of":"/s4/a/1"}`, OriginalBytes: 1}}},
+		"an account's, asked without it": {session.OriginalQuery{SessionID: "s3"}, []session.OriginalLine{}},
+	} {
+		eq(t, name, ok(s.OriginalLines(ctx, c.q)), c.want)
+	}
 }
 
 func originalsAreLimited(t *testing.T, s session.Store) {
