@@ -2427,9 +2427,9 @@ lines with an `original`: this answer needs no `originals`. The client counts
 these lines and goes on, since sending them again would give the same answer.
 A 413 without `problems` is about the body as a whole (above 16 MiB, here or
 at a proxy), and nothing of it is stored; the client then sends the lines in
-two halves, each by the same rule. A line refused alone is sent once more
-without its `original`. One that has none, or no longer, is too large: the
-request would be the same again.
+two parts of about the same number of bytes, each by the same rule. A line
+refused alone is sent once more without its `original`. One that has none, or
+no longer, is too large: the request would be the same again.
 
 Whether a line is too large depends on the line, and is decided before the
 store looks whose session it is. So the 413 and its numbers are the same for a

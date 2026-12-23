@@ -146,3 +146,27 @@ func TestTooLong(t *testing.T) {
 		t.Error("a line that is no JSON is too long")
 	}
 }
+
+func TestHalve(t *testing.T) {
+	same := []session.TranscriptLine{text(0, 9), text(1, 9), text(2, 9), text(3, 9), text(4, 9)}
+	long := text(9, 1000)
+	none := session.TranscriptLine{Line: func() {}}
+	for _, c := range []struct {
+		name  string
+		lines []session.TranscriptLine
+		first int
+	}{
+		{"two lines", same[:2], 1},
+		{"an even number of the same size", same[:4], 2},
+		{"an odd number of the same size", same, 2},
+		{"a long line first", []session.TranscriptLine{long, same[0], same[1]}, 1},
+		{"a long line in the middle", []session.TranscriptLine{same[0], same[1], long, same[2]}, 2},
+		{"a long line last", []session.TranscriptLine{same[0], same[1], same[2], long}, 3},
+		{"lines that are no JSON", []session.TranscriptLine{none, none, none}, 2},
+	} {
+		first, second := Halve(c.lines)
+		if len(first) != c.first || !reflect.DeepEqual(sizes([][]session.TranscriptLine{first, second}), []int{c.first, len(c.lines) - c.first}) {
+			t.Errorf("%s: parts of %d and %d lines, want %d in the first", c.name, len(first), len(second), c.first)
+		}
+	}
+}

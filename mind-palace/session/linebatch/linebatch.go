@@ -46,6 +46,24 @@ func Split[T session.TranscriptLine | session.SubagentLine](lines []T) [][]T {
 	return out
 }
 
+// Halve cuts lines, at least two, into two parts of about the same number of
+// bytes as the JSON of a request, in order. A part has at least one line, so
+// one that is longer than all others together stands alone after two cuts.
+func Halve[T session.TranscriptLine | session.SubagentLine](lines []T) (first, second []T) {
+	sizes, total := make([]int, len(lines)), 0
+	for i, l := range lines {
+		raw, _ := json.Marshal(l) // one that has no JSON counts as empty
+		sizes[i] = len(raw)
+		total += len(raw)
+	}
+	cut, size := 1, sizes[0]
+	for cut < len(lines)-1 && 2*(size+sizes[cut]) <= total {
+		size += sizes[cut]
+		cut++
+	}
+	return lines[:cut:cut], lines[cut:]
+}
+
 // Trim is line without its original text when the request for it alone would
 // pass MaxOriginalRequest.
 func Trim[T session.TranscriptLine | session.SubagentLine](line T) T {
