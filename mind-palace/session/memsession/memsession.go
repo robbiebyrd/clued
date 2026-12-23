@@ -512,6 +512,13 @@ func (s *Store) UpsertSession(_ context.Context, in session.Session) error {
 	if in.Host != nil {
 		set["host"] = hostDoc(in.Host)
 	}
+	if len(in.RolloutFiles) > 0 {
+		files := make([]any, len(in.RolloutFiles))
+		for i, f := range in.RolloutFiles {
+			files[i] = map[string]any{"thread_id": f.ThreadID, "name": f.Name, "first_seq": f.FirstSeq, "head": f.Head}
+		}
+		set["rollout_files"] = files
+	}
 	if s.upsert(sessions, in.AccountID, session.Doc{"session_id": in.SessionID}, set, session.Doc{"started_at": in.LastSeen}) == nil {
 		session.LogRefused(slog.Default(), sessions, []session.SessionRef{{AccountID: in.AccountID, SessionID: in.SessionID}})
 	}

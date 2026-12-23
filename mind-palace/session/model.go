@@ -34,6 +34,10 @@ type Session struct {
 	// Empty means Claude Code, whose documents never carry the key; only
 	// AgentName turns an empty value into AgentClaudeCode.
 	Agent string `json:"agent,omitempty" bson:"agent,omitempty"`
+	// RolloutFiles are the Codex files that the session's lines come from,
+	// its subagents' among them. An empty list means none is given: a store
+	// then keeps the one it has.
+	RolloutFiles []RolloutFile `json:"rollout_files,omitempty" bson:"rollout_files,omitempty"`
 	// ProjectSlug is the clued server's project slug of the session's
 	// repository (projects.Slug of GitOrigin, github.com__owner__repo). The
 	// session stores derive it from GitOrigin when it is empty and index it
@@ -43,6 +47,19 @@ type Session struct {
 	AccountID   string    `json:"account_id,omitempty" bson:"account_id,omitempty"`
 	Host        *HostInfo `json:"host,omitempty" bson:"host,omitempty"`
 	LastSeen    time.Time `json:"last_seen" bson:"last_seen"`
+}
+
+// RolloutFile is one file in which Codex keeps a thread; a thread can have
+// several. The line number n of the file, from 0, has the seq FirstSeq + n.
+type RolloutFile struct {
+	// ThreadID is the session, or the subagent, that the lines belong to.
+	ThreadID string `json:"thread_id" bson:"thread_id"`
+	// Name is the file's name without its folder.
+	Name     string `json:"name" bson:"name"`
+	FirstSeq int    `json:"first_seq" bson:"first_seq"`
+	// Head is a hash of the file's first line, which changes when Codex
+	// writes the file anew.
+	Head string `json:"head" bson:"head"`
 }
 
 // TranscriptLine is one line of a session transcript, keyed by session and

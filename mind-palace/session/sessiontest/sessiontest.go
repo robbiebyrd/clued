@@ -65,6 +65,7 @@ func run(t *testing.T, open func(*testing.T) session.Store, only []string) {
 		{"find sessions filters by account and regexes", findSessionsFilters},
 		{"project_slug is derived from git_origin and filters find sessions", projectSlug},
 		{"agent is stored only when set and filters find sessions", sessionAgent},
+		{"rollout files are kept", rolloutFilesAreKept},
 		{"find sessions projects, orders by last_seen and limits", findSessionsOrdering},
 		{"find sessions rejects an invalid regex", findSessionsInvalidRegex},
 		{"hook event insert stamps nothing extra and copies the input", hookEventInsert},
