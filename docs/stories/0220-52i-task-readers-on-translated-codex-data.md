@@ -3,11 +3,12 @@ id: 0220-52i
 title: Readers on Codex data
 purpose: Every transcript reader gives right output on real Codex rollout lines.
 type: task
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-21T14:50:48.237Z"
-updated: "2026-12-23T19:40:03.263Z"
+updated: "2026-12-23T22:12:47.757Z"
 started: "2026-12-23T19:40:02.782Z"
+completed: "2026-12-23T22:12:47.757Z"
 tags:
   - codex
   - capture
@@ -23,6 +24,8 @@ links:
   specs:
     - docs/plans/0030-nrn-dsgn-clued-for-codex-and-other-agents-through-open-standards.md
     - docs/plans/0032-z7t-impl-implement-clued-for-codex-and-other-agents.md
+  web:
+    PR 147: https://github.com/robbiebyrd/clued/pull/147
   stories:
     - ["0217-mo2", "depends"]
     - ["0294-a8a", "depends"]
@@ -35,9 +38,9 @@ links:
     - ["0041-he5", "included"]
 progress:
   "1":
-    status: in_progress
+    status: complete
   "2":
-    status: pending
+    status: complete
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
   - 59c992dc-7e02-4959-a73e-087c3c15b1de
@@ -63,11 +66,11 @@ In the reader or in the Codex adapter, whichever is wrong. A fix in a reader kee
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test -race ./session/...`: a `go test` is found as a check with its folder and exit code, also when it ran in another folder; the rollout b-shell gives 1 turn of 6,084 ms; the refused MCP call of i-env-mcp counts as rejected; the digest shows what the subagent of d-subagent returned
-- [ ] VERIFY: `cd mind-palace && go test -race ./session/...`: no injected text is shown as the person's, no text of the conversation appears twice, and no session is flagged with an error because of its instructions
-- [ ] VERIFY: `cd mind-palace && MIND_PALACE_TEST_MONGODB_URI=mongodb://127.0.0.1:27017 go test -race ./session/...`: the same on MongoDB
-- [ ] VERIFY: `cd mind-palace && go test ./session/transcriptgolden/ && git diff --exit-code $(git merge-base origin/main HEAD) -- session/transcriptgolden/testdata/golden && test -z "$(git status --porcelain -- session/transcriptgolden/testdata/golden)"`: Claude Code output is unchanged (the Codex goldens are in `testdata/codex`)
-- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
+- [x] VERIFY: `cd mind-palace && go test -race ./session/...`: a `go test` is found as a check with its folder and exit code, also when it ran in another folder; the rollout b-shell gives 1 turn of 6,084 ms; the refused MCP call of i-env-mcp counts as rejected; the digest shows what the subagent of d-subagent returned
+- [x] VERIFY: `cd mind-palace && go test -race ./session/...`: no injected text is shown as the person's, no text of the conversation appears twice, and no session is flagged with an error because of its instructions
+- [x] VERIFY: `cd mind-palace && MIND_PALACE_TEST_MONGODB_URI=mongodb://127.0.0.1:27017 go test -race ./session/...`: the same on MongoDB
+- [x] VERIFY: `cd mind-palace && go test ./session/transcriptgolden/ && git diff --exit-code $(git merge-base origin/main HEAD) -- session/transcriptgolden/testdata/golden && test -z "$(git status --porcelain -- session/transcriptgolden/testdata/golden)"`: Claude Code output is unchanged (the Codex goldens are in `testdata/codex`)
+- [x] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 
 ## Work Log
 
@@ -86,3 +89,5 @@ In the reader or in the Codex adapter, whichever is wrong. A fix in a reader kee
 ### 2026-12-23T17:13:43.121Z - 2026-12-23: 0295-ww8 and 0297-0bo are merged; waits only on 0296-3qi, which is being built.
 
 ### 2026-12-23T19:39:59.921Z - Unblocked and started 2026-12-23: 0296-3qi is merged (PR 144), the last story it waited for.
+
+### 2026-12-23T22:12:45.360Z - Merged 2026-12-23 (PR 147). 28 whole sessions run through every enricher and reader on both stores; the goldens led to eight corrections in the readers and the Codex adapter. The full suite passed with MongoDB on the branch merged with main.
