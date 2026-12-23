@@ -443,13 +443,15 @@ func TestCodexLineNeedsItsFolder(t *testing.T) {
 			return lines
 		}},
 	} {
-		status, env := call(t, h, accountA, "PUT", c.path, c.body("codex", ""))
-		if status != http.StatusBadRequest || env.Error == nil || env.Error.Kind != KindInvalid ||
-			!strings.Contains(env.Error.Message, "line 1") || !strings.Contains(env.Error.Message, "cwd") {
-			t.Errorf("PUT %s without cwd = %d %+v, want 400 invalid naming the line and cwd", c.path, status, env.Error)
-		}
-		if n := stored(c.collection); n != 0 {
-			t.Errorf("PUT %s without cwd stored %d lines", c.path, n)
+		for _, none := range []string{"", " "} {
+			status, env := call(t, h, accountA, "PUT", c.path, c.body("codex", none))
+			if status != http.StatusBadRequest || env.Error == nil || env.Error.Kind != KindInvalid ||
+				!strings.Contains(env.Error.Message, "line 1") || !strings.Contains(env.Error.Message, "cwd") {
+				t.Errorf("PUT %s with cwd %q = %d %+v, want 400 invalid naming the line and cwd", c.path, none, status, env.Error)
+			}
+			if n := stored(c.collection); n != 0 {
+				t.Errorf("PUT %s with cwd %q stored %d lines", c.path, none, n)
+			}
 		}
 		for _, agent := range []string{"", "claude-code"} {
 			mustOK(t, h, accountA, "PUT", c.path, c.body(agent, ""), nil)

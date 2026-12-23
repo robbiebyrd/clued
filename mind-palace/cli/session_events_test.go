@@ -159,6 +159,7 @@ func TestServerRunExcludesAFolderSentWithALine(t *testing.T) {
 				for seq, l := range []session.SubagentLine{
 					{SessionID: "sent", Cwd: "/work/secret-repo/sub", Line: message},
 					{SessionID: "sent", Cwd: "/work/open", Line: message},
+					{SessionID: "address", Cwd: "file:///work/secret-repo", Line: message},
 					{SessionID: "named", Cwd: "/work/open", Line: turn},
 					{SessionID: "open", Cwd: "/work/open", Line: message},
 				} {

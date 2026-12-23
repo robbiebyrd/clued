@@ -864,7 +864,7 @@ func (a *api) deleteSessions(w http.ResponseWriter, r *http.Request, account str
 // that comes without its folder: such a line need not name one, and without
 // it excludePaths could not be applied.
 func folderOrInvalid(w http.ResponseWriter, i int, agent, cwd string) bool {
-	if agent == "" || agent == session.AgentClaudeCode || cwd != "" {
+	if agent == "" || agent == session.AgentClaudeCode || strings.TrimSpace(cwd) != "" {
 		return true
 	}
 	invalid(w, fmt.Sprintf("line %d of agent %q has no cwd: send the folder the session was in", i, agent))

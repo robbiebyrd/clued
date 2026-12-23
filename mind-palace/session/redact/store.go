@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/value"
 )
 
 // Paths are the excludePaths globs (filepath.Match syntax, a leading ~
@@ -135,10 +137,10 @@ func (s *Store) isExcluded(sessionID string) bool {
 }
 
 // excludes marks and reports a session whose path is excluded, or reports
-// one already marked.
+// one already marked. A path may be a file:// address.
 func (s *Store) excludes(sessionID string, paths ...string) bool {
 	for _, p := range paths {
-		if s.Exclude.Excludes(p) {
+		if s.Exclude.Excludes(plainPath(p)) {
 			s.mark(sessionID)
 			return true
 		}
@@ -146,15 +148,40 @@ func (s *Store) excludes(sessionID string, paths ...string) bool {
 	return s.isExcluded(sessionID)
 }
 
+// plainPath is path, or the path of a file:// address, as which Codex writes
+// some folders: a Windows drive has a slash before it there, and a share its
+// host.
+func plainPath(path string) string {
+	rest, ok := strings.CutPrefix(path, "file://")
+	if !ok {
+		return path
+	}
+	u, err := url.Parse(path)
+	switch {
+	case err != nil:
+		return rest
+	case len(u.Path) > 2 && u.Path[2] == ':':
+		return u.Path[1:]
+	case u.Host != "" && u.Host != "localhost":
+		return "//" + u.Host + u.Path
+	}
+	return u.Path
+}
+
 // excludesLine is excludes for a transcript line: by the folder sent with it
-// and the one the line itself names. A line of another agent than Claude Code
+// and those the line itself names. A line of another agent than Claude Code
 // need not name one, so the folder sent with it is what a store that has seen
-// nothing else of the session, such as a server just started, goes by.
+// nothing else of the session, such as a server just started, goes by. The
+// line's own cwd and its payload's count beside its record's, which has none
+// for an agent without an adapter, a line the adapter panicked on and the
+// history a Codex file copies from its parent.
 func (s *Store) excludesLine(sessionID, agent, cwd string, seq int, line any) bool {
 	if len(s.Exclude) == 0 || s.isExcluded(sessionID) {
 		return s.isExcluded(sessionID)
 	}
-	return s.excludes(sessionID, cwd, agentline.Decode(agent, seq, line).Cwd)
+	l := value.Object(line)
+	return s.excludes(sessionID, cwd, agentline.Decode(agent, seq, line).Cwd,
+		value.Str(l, "cwd"), value.Str(value.Object(l["payload"]), "cwd"))
 }
 
 func (s *Store) UpsertSession(ctx context.Context, in session.Session) error {

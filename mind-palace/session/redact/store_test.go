@@ -279,6 +279,11 @@ func TestExcludedFolderOfACodexLine(t *testing.T) {
 	cfg := session.Config{ExcludePaths: []string{"/work/secret-*"}}
 	message := map[string]any{"type": "message", "role": "assistant"}
 	const secret, open = "/work/secret-repo/sub", "/work/open"
+	other := func(agent string, line map[string]any) session.SubagentLine {
+		return session.SubagentLine{SessionID: "s1", SubagentID: "a", AccountID: account, Agent: agent, Cwd: open, Line: line}
+	}
+	inherited := codexLine(1, open, "turn_context", map[string]any{"cwd": secret})
+	inherited.Line.(map[string]any)["metadata"] = map[string]any{"inherited_user_message": true}
 	for name, write := range lineWriters {
 		t.Run(name, func(t *testing.T) {
 			inner := memsession.New()
@@ -293,21 +298,32 @@ func TestExcludedFolderOfACodexLine(t *testing.T) {
 			}
 
 			// The folder the line itself names counts too, whatever was sent.
-			for seq, l := range []session.SubagentLine{
+			for i, l := range []session.SubagentLine{
 				codexLine(0, open, "session_meta", map[string]any{"id": "s1", "session_id": "s1", "cwd": secret}),
 				codexLine(1, open, "turn_context", map[string]any{"cwd": secret, "model": "gpt-a"}),
+				// These have a folder that their record leaves out.
+				codexLine(1, open, "session_meta", map[string]any{"id": "s0", "cwd": secret}),
+				inherited,
+				other("gemini", map[string]any{"type": "x", "cwd": secret}),
+				other("Codex", map[string]any{"type": "x", "cwd": secret}),
+				other("", map[string]any{"type": "x", "cwd": secret}),
+				// A folder can be written as an address.
+				codexLine(1, "file://"+secret, "response_item", message),
+				codexLine(1, "file://localhost/work/secret%2Drepo", "response_item", message),
+				codexLine(1, open, "session_meta", map[string]any{"id": "s0", "cwd": "file://" + secret}),
 			} {
+				inner := memsession.New()
 				store, err := redact.FromConfig(inner, cfg)
 				must(t, err)
 				must(t, write(store, l))
 				if n := countLines(t, inner); n != 0 {
-					t.Errorf("line %d: %d lines stored by the folder the line names, want 0", seq, n)
+					t.Errorf("line %d: %d lines stored of an excluded folder, want 0", i, n)
 				}
 			}
 
 			store, err := redact.FromConfig(inner, cfg)
 			must(t, err)
-			must(t, write(store, codexLine(0, open, "response_item", message)))
+			must(t, write(store, codexLine(0, "file://"+open, "response_item", message)))
 			if n := countLines(t, inner); n != 1 {
 				t.Errorf("%d lines stored of an open folder, want 1", n)
 			}
