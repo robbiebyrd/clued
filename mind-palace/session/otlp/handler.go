@@ -119,8 +119,7 @@ func Handler(opts Options) http.Handler {
 		if opts.Account != nil {
 			var ok bool
 			if account, ok = opts.Account(r); !ok {
-				w.Header().Set("WWW-Authenticate", "Bearer")
-				writeStatus(w, format, http.StatusUnauthorized, "authentication required")
+				Unauthorized(w, r, "authentication required")
 				return
 			}
 		}
@@ -162,6 +161,18 @@ func Handler(opts Options) http.Handler {
 		opts.Logger.Debug("clued: otlp logs", "records", Records(req), "kept", len(events), "stored", inserted, "other", skipped, "unknown_session", unknown)
 		writeMessage(w, format, http.StatusOK, &collogs.ExportLogsServiceResponse{})
 	})
+}
+
+// Unauthorized answers r with 401, the Bearer challenge and a
+// google.rpc.Status in r's encoding (JSON for a missing or unknown content
+// type). A server that authenticates in front of Handler refuses with it.
+func Unauthorized(w http.ResponseWriter, r *http.Request, message string) {
+	format, err := FormatOf(r.Header.Get("Content-Type"))
+	if err != nil {
+		format = FormatJSON
+	}
+	w.Header().Set("WWW-Authenticate", "Bearer")
+	writeStatus(w, format, http.StatusUnauthorized, message)
 }
 
 func writeStatus(w http.ResponseWriter, f Format, code int, message string) {
