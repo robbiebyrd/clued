@@ -56,25 +56,28 @@ Cursor, Gemini CLI and VS Code with Copilot.
    (Claude Code on the web) it offers only Clued Cloud and a clued server, and
    links the environment instead of the container: `CLUED_SERVER_URL` and
    `CLUED_SERVER_KEY`, an environment key each container trades for a
-   token of its own that expires within a day, in the environment's
+   token of its own that lives a day by default, in the environment's
    settings link every new container without a config file or a browser
    approval
    ([details](docs/server.md#claude-code-cloud-containers)). For a MongoDB it asks how
    to run it (local binary, Docker or remote), installs and starts it,
    installs `mind-palace`, writes `~/.claude/plugins/data/clued/config.json`
    and starts the daemon. For the server in containers it runs
-   `mind-palace server init` (the server, its MongoDB and an nginx HTTPS
-   front-end under `~/.clued-server`, with a private CA and a first token,
+   `mind-palace server init` (the server, its MongoDB, a FalkorDB for the
+   code graph and an nginx HTTPS front-end under `~/.clued-server`, with a
+   private CA and a first token,
    with Docker or, on a Mac without Docker, Apple Containers), first
    checking that no other stack, clued cloud or daemon holds its ports,
    starts the stack, offers to trust the CA on this machine
    (`mind-palace server trust`: the keychain, the system store, Chrome and
    Firefox) and fills the config from the result, asking before it replaces
    another server's. A developer can run the server from a source checkout
-   with the same certificates instead. For a server
-   elsewhere it asks for the URL and the token. In both server modes the
-   config is written at `0600`, the token is checked with `mind-palace
-   session whoami`, the hooks are registered and no daemon starts.
+   with the same certificates instead. For a server elsewhere it asks for
+   the URL and the token; for Clued Cloud it links the machine with a
+   browser log-in (`mind-palace session login`) instead of a token. In
+   every server mode the config is written at `0600`, the token is checked
+   with `mind-palace session whoami`, the hooks are registered and no
+   daemon starts.
 5. Start a new Claude Code session so the MCP servers connect.
 
 Verify (local mode; in remote mode `scripts/clued session whoami` instead of
@@ -100,9 +103,9 @@ server for several machines, see [docs/server.md](docs/server.md).
 
 ## A short tour
 
-**Session start.** The plugin's `SessionStart` hook starts the local daemon
-(local mode) and injects the prime report: the environment, the clued
-config in use, the first lines of README.md and AGENTS.md, the branch and
+**Session start.** The plugin's `SessionStart` hooks start the local daemon
+(local mode) and inject the prime report: the environment, the clued
+config in use, the first lines of README.md, AGENTS.md and CLAUDE.md, the branch and
 its divergence from the base branch, the last commits, the diff stat, the
 open stories and plans, the last captured session and the project's memory
 bundle, then the build tool it detected. Ask for it again with
@@ -116,8 +119,9 @@ we decide about X" goes through `search_transcripts` and `search_memory`.
 
 **Memory.** Before it stops, the agent writes a handoff with `remember`
 (`/clued-remember` asks for one); the next session starts with it. Notes
-and a pinned note work the same way, and clued writes daily, weekly and
-monthly roll-ups on its own ([docs/memory.md](docs/memory.md)).
+and a pinned note work the same way, and clued rolls them up on its own: a
+note per day, one for the last 7 days and an archive per month
+([docs/memory.md](docs/memory.md)).
 
 **Plans and stories.** "Write a plan for X" ends in `plan_create`, not a
 loose file: the plan lands under `docs/plans/` with YAML front matter, a
@@ -130,7 +134,8 @@ documents ([docs/plans-and-stories.md](docs/plans-and-stories.md)).
 the daemon on a Unix socket in the same directory. Remote mode: on the clued
 server, under the token's account. Plans and stories are always files in the
 repository. `mind-palace session find --limit 3` lists what was captured;
-`mind-palace session export <id> --format html` writes one session as a page.
+`mind-palace session export --session <id> --format html` writes one session
+as a page.
 
 ## Remote mode
 
