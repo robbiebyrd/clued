@@ -1211,17 +1211,24 @@ func setOf(values []string) map[string]bool {
 
 // lineUnit names the fields that are one unit with "line", which every write
 // has: a write sets those present and removes those absent.
-var lineUnit = []string{"agent", "agent_line"}
+var lineUnit = []string{"agent", "agent_line", "original", "original_bytes"}
+
+// originalFields are the exact text of a line, which only OriginalLines
+// returns: not even the enrichment reads have it.
+var originalFields = []string{"original", "original_bytes"}
 
 // hiddenLineFields are left out of every read that returns whole lines.
-var hiddenLineFields = []string{"agent_line"}
+var hiddenLineFields = append([]string{"agent_line"}, originalFields...)
 
 // lineSet is the unit of a line, the fields that are present.
-func lineSet(line any, agent string, r *record.Record) session.Doc {
+func lineSet(line any, agent string, r *record.Record, original string, originalBytes int) session.Doc {
 	set := session.Doc{"line": line}
-	present(set, map[string]string{"agent": agent})
+	present(set, map[string]string{"agent": agent, "original": original})
 	if r != nil {
 		set["agent_line"] = storable(r)
+	}
+	if originalBytes != 0 {
+		set["original_bytes"] = originalBytes
 	}
 	return set
 }
@@ -1242,7 +1249,7 @@ func (s *Store) UpsertTranscriptLines(_ context.Context, lines []session.Transcr
 	defer s.mu.Unlock()
 	now := time.Now()
 	for _, l := range lines {
-		set := lineSet(l.Line, l.Agent, l.AgentLine)
+		set := lineSet(l.Line, l.Agent, l.AgentLine, l.Original, l.OriginalBytes)
 		set["session_id"], set["seq"] = l.SessionID, l.Seq
 		present(set, map[string]string{"account_id": l.AccountID})
 		if l.Host != nil {
@@ -1277,6 +1284,28 @@ func (s *Store) TranscriptLines(_ context.Context, q session.LineQuery) ([]sessi
 	return copies(page(found, q.Offset, q.Limit), append([]string{"_id"}, hiddenLineFields...)...), nil
 }
 
+func (s *Store) OriginalLines(_ context.Context, q session.OriginalQuery) ([]session.OriginalLine, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	col := transcriptLines
+	if q.SubagentID != "" {
+		col = subagentLines
+	}
+	found := s.filter(col, func(d session.Doc) bool {
+		return d["session_id"] == q.SessionID && strOf(d, "subagent_id") == q.SubagentID && owned(d, q.AccountID) && intOf(d, "seq") >= q.FromSeq
+	})
+	sort.SliceStable(found, func(i, j int) bool { return intOf(found[i], "seq") < intOf(found[j], "seq") })
+	out, size := []session.OriginalLine{}, 0
+	for _, d := range page(found, 0, q.Lines()) {
+		l := session.OriginalLine{Seq: intOf(d, "seq"), Original: strOf(d, "original"), OriginalBytes: intOf(d, "original_bytes")}
+		if size += len(l.Original); len(out) > 0 && size > session.MaxOriginalBytes {
+			break
+		}
+		out = append(out, l)
+	}
+	return out, nil
+}
+
 func (s *Store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) error {
 	return s.UpsertSubagentLines(ctx, []session.SubagentLine{l})
 }
@@ -1292,7 +1321,7 @@ func (s *Store) UpsertSubagentLines(_ context.Context, lines []session.SubagentL
 }
 
 func (s *Store) upsertSubagentLine(l session.SubagentLine, now time.Time) {
-	set := lineSet(l.Line, l.Agent, l.AgentLine)
+	set := lineSet(l.Line, l.Agent, l.AgentLine, l.Original, l.OriginalBytes)
 	set["session_id"], set["subagent_id"], set["seq"] = l.SessionID, l.SubagentID, l.Seq
 	present(set, map[string]string{"account_id": l.AccountID})
 	if l.Host != nil {
@@ -1425,6 +1454,14 @@ func (s *Store) Unenriched(ctx context.Context, collection, enricher string, lim
 	return s.UnenrichedSince(ctx, collection, enricher, time.Time{}, limit)
 }
 
+// notEnriched are the fields the enrichment reads leave out.
+func notEnriched(collection string) []string {
+	if collection == transcriptLines || collection == subagentLines {
+		return originalFields
+	}
+	return nil
+}
+
 // UnenrichedSince returns the pending documents inserted at or after since.
 func (s *Store) UnenrichedSince(_ context.Context, collection, enricher string, since time.Time, limit int) ([]session.Doc, error) {
 	s.mu.Lock()
@@ -1436,7 +1473,7 @@ func (s *Store) UnenrichedSince(_ context.Context, collection, enricher string, 
 		e := d.Map("enrichments")
 		return e[enricher] == nil && e[enricher+"_failed"] == nil && e[enricher+"_skipped"] == nil
 	})
-	return copies(page(pending, 0, limit)), nil
+	return copies(page(pending, 0, limit), notEnriched(collection)...), nil
 }
 
 // UnenrichedAfter orders documents by the number in their _id, which
@@ -1456,7 +1493,7 @@ func (s *Store) UnenrichedAfter(_ context.Context, collection, enricher string, 
 		return e[enricher] == nil && e[enricher+"_failed"] == nil && e[enricher+"_skipped"] == nil
 	})
 	sort.SliceStable(pending, func(i, j int) bool { return idNumber(pending[i]["_id"]) < idNumber(pending[j]["_id"]) })
-	return copies(page(pending, 0, limit)), nil
+	return copies(page(pending, 0, limit), notEnriched(collection)...), nil
 }
 
 // idNumber is the count insert put in an _id; -1 for any other _id.

@@ -49,6 +49,41 @@ type LineQuery struct {
 	Descending bool   `json:"descending"`
 }
 
+// OriginalQuery selects the original text of the lines of a session's
+// transcript or, with a SubagentID, of one subagent's, whose seq is FromSeq
+// or above. An empty AccountID matches only lines stored without an account.
+// Limit is capped at MaxOriginalLines; 0 or less means the cap.
+type OriginalQuery struct {
+	AccountID  string `json:"-"`
+	SessionID  string `json:"sessionId"`
+	SubagentID string `json:"subagentId,omitempty"`
+	FromSeq    int    `json:"fromSeq"`
+	Limit      int    `json:"limit"`
+}
+
+// MaxOriginalLines and MaxOriginalBytes end one answer of OriginalLines: the
+// lines it names and the bytes of their texts together.
+const (
+	MaxOriginalLines = 500
+	MaxOriginalBytes = 4 << 20
+)
+
+// Lines is the most lines an answer to q names.
+func (q OriginalQuery) Lines() int {
+	if q.Limit <= 0 {
+		return MaxOriginalLines
+	}
+	return min(q.Limit, MaxOriginalLines)
+}
+
+// OriginalLine is the original text of one line, "" when the line has none
+// (see TranscriptLine.Original).
+type OriginalLine struct {
+	Seq           int    `json:"seq" bson:"seq"`
+	Original      string `json:"original" bson:"original"`
+	OriginalBytes int    `json:"original_bytes,omitempty" bson:"original_bytes"`
+}
+
 // CommandQuery selects the shell tool events (agent_event.tool.kind
 // "shell", whichever the agent) whose agent_event.tool.command matches
 // PatternRe, case-insensitively, newest first. An empty PatternRe matches
@@ -370,6 +405,12 @@ var ErrNotFound = errors.New("session not found")
 // for a 413. Callers record such a refusal instead of retrying it.
 var ErrTooLarge = errors.New("content too large")
 
+// ErrOriginalsNotStored is what a remote store's writes of lines return when
+// the server did not say that it got the original text of each line sent with
+// one, as a server from before them does. The lines are to be sent again
+// later.
+var ErrOriginalsNotStored = errors.New("the server did not confirm the original text of every line")
+
 // ErrNoAccount is returned by DeleteAccount, DeleteSessions and
 // DeleteMemory for an empty account id.
 var ErrNoAccount = errors.New("account id is required")
@@ -497,15 +538,22 @@ type Store interface {
 	AgentEventSessions(ctx context.Context, agent string) ([]SessionRef, error)
 	// UpsertTranscriptLines is an unordered bulk upsert on {session_id, seq};
 	// created_at is set on insert only. Like the two subagent writes it
-	// writes line, agent and agent_line as one unit: it sets those a line
-	// has and removes those it has not.
+	// writes line, agent, agent_line, original and original_bytes as one
+	// unit: it sets those a line has and removes those it has not.
 	UpsertTranscriptLines(ctx context.Context, lines []TranscriptLine) error
 	CountTranscriptLines(ctx context.Context, accountID, sessionID string) (int, error)
 	// TranscriptLines returns the lines without _id, ordered by seq. No read
 	// of whole lines (this one, SubagentLines, ErrorLines, FullSession and
-	// the session_full view) returns agent_line; agent is on a line that
-	// has one.
+	// the session_full view) returns agent_line, original or original_bytes;
+	// agent is on a line that has one.
 	TranscriptLines(ctx context.Context, q LineQuery) ([]Doc, error)
+	// OriginalLines returns the original text of the lines OriginalQuery
+	// selects, by seq; a line without one is in the answer with an empty
+	// text. An answer ends at MaxOriginalLines lines or before the line that
+	// would take its texts over MaxOriginalBytes, but has at least one line
+	// when any is left: the next one starts at the last seq plus one, and an
+	// empty answer is the end.
+	OriginalLines(ctx context.Context, q OriginalQuery) ([]OriginalLine, error)
 	// UpsertSubagentLine upserts one subagent line on {session_id,
 	// subagent_id, seq}; created_at is set on insert only.
 	UpsertSubagentLine(ctx context.Context, l SubagentLine) error
@@ -617,7 +665,8 @@ type Store interface {
 	FullSession(ctx context.Context, accountID, sessionID string) (Doc, error)
 	// Unenriched returns documents (including _id) that have none of
 	// enrichments.<enricher>, enrichments.<enricher>_failed and
-	// enrichments.<enricher>_skipped.
+	// enrichments.<enricher>_skipped. Like the two reads below it leaves the
+	// original and original_bytes of a line out.
 	Unenriched(ctx context.Context, collection, enricher string, limit int) ([]Doc, error)
 	// UnenrichedSince is Unenriched restricted to documents stored at or
 	// after since, in no particular order; a zero since is Unenriched. It must never

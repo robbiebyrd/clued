@@ -145,7 +145,7 @@ func (h *harness) RecordsStayBehind() {}
 
 func newHarness(t *testing.T, tls bool) *harness {
 	t.Helper()
-	return &harness{t: t, server: newServer(t, tls, sessionapi.Options{}), clients: map[string]session.Store{}}
+	return &harness{t: t, server: newServer(t, tls, sessionapi.Options{TranscriptLines: true}), clients: map[string]session.Store{}}
 }
 
 // as returns the adapter acting as account, or as the default account when
@@ -262,6 +262,10 @@ func (h *harness) CountTranscriptLines(ctx context.Context, accountID, sessionID
 
 func (h *harness) TranscriptLines(ctx context.Context, q session.LineQuery) ([]session.Doc, error) {
 	return h.as(q.AccountID).TranscriptLines(ctx, q)
+}
+
+func (h *harness) OriginalLines(ctx context.Context, q session.OriginalQuery) ([]session.OriginalLine, error) {
+	return h.as(q.AccountID).OriginalLines(ctx, q)
 }
 
 func (h *harness) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) error {
@@ -1116,6 +1120,75 @@ func TestAgainstAServerWithoutAgentEventsTheSessionContextDegrades(t *testing.T)
 	}
 	if _, err := svc.FileHistory(ctx, query.FileHistoryArgs{Path: "x"}); !errors.As(err, &tooOld) {
 		t.Errorf("FileHistory err = %v, want ErrServerTooOld", err)
+	}
+}
+
+// upgradable is a server from before transcriptLines until upgraded is set.
+// It answers the capabilities route with old: a body, or a 404 when empty.
+func upgradable(t *testing.T, old string) (st session.Store, url string, upgraded *atomic.Bool, requests func() []string) {
+	t.Helper()
+	upgraded = &atomic.Bool{}
+	h := auth.Middleware(stubSource{})(sessionapi.Handler(memsession.New(), sessionapi.Options{Account: accountFromContext, TranscriptLines: true}))
+	var mu sync.Mutex
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Method+" "+strings.TrimPrefix(r.URL.Path, sessionapi.Prefix))
+		mu.Unlock()
+		switch {
+		case upgraded.Load() || r.URL.Path != sessionapi.Prefix+"/capabilities":
+			h.ServeHTTP(w, r)
+		case old == "":
+			http.NotFound(w, r)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(old))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c, err := remote.New(session.Config{ServerURL: srv.URL, ServerToken: tokenPrefix + "acc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return remotesession.New(c), srv.URL, upgraded, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		out := seen
+		seen = nil
+		return out
+	}
+}
+
+func TestOriginalLinesNeedTheCapability(t *testing.T) {
+	for name, c := range map[string]struct{ caps, runs string }{
+		"no capabilities route": {"", "a version without transcript lines of other agents"},
+		"before the capability": {`{"ok":true,"result":{"agent":true,"agentEvents":1,"version":"1.2.3"}}`, "1.2.3"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st, url, upgraded, requests := upgradable(t, c.caps)
+			q := session.OriginalQuery{AccountID: "acc", SessionID: "s1"}
+			_, err := st.OriginalLines(ctx, q)
+			var tooOld *remotesession.ErrServerTooOld
+			want := "the clued server at " + url + " runs " + c.runs + "; reading the original text of a transcript needs a server from release " + remote.Version + " or later — upgrade the server"
+			if !errors.As(err, &tooOld) || err.Error() != want {
+				t.Errorf("err = %v, want %s", err, want)
+			}
+			if errors.Is(err, session.ErrAgentEventsUnsupported) {
+				t.Error("the error speaks of agent events")
+			}
+			if got := requests(); len(got) != 1 || got[0] != "GET /capabilities" {
+				t.Errorf("requests = %v, want the capabilities alone", got)
+			}
+			upgraded.Store(true)
+			for range 2 {
+				if _, err := st.OriginalLines(ctx, q); err != nil {
+					t.Fatalf("after the upgrade: %v", err)
+				}
+			}
+			if got := strings.Join(requests(), ", "); got != "GET /capabilities, POST /transcript-lines/originals, POST /transcript-lines/originals" {
+				t.Errorf("requests after the upgrade = %s, want the capabilities once", got)
+			}
+		})
 	}
 }
 

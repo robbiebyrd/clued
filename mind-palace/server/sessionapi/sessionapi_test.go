@@ -927,3 +927,77 @@ func TestCapabilitiesAdvertiseAgentEventsAndVersion(t *testing.T) {
 		t.Fatalf("capabilities = %+v, want %+v", got, want)
 	}
 }
+
+func TestCapabilityFollowsTheOption(t *testing.T) {
+	for on, want := range map[bool]int{true: session.TranscriptLinesVersion, false: 0} {
+		h, _ := newHandler(t, Options{TranscriptLines: on})
+		var got map[string]any
+		mustOK(t, h, accountA, "GET", "/capabilities", nil, &got)
+		if got["transcriptLines"] != float64(want) {
+			t.Errorf("with the option %v transcriptLines = %v, want %d", on, got["transcriptLines"], want)
+		}
+	}
+}
+
+func TestOriginalsRoute(t *testing.T) {
+	const path = "/transcript-lines/originals"
+	h, _ := newHandler(t, Options{TranscriptLines: true})
+	codex := func(seq int, text string) session.TranscriptLine {
+		l := line("s1", seq)
+		l.Agent, l.Cwd, l.Original = "codex", "/work/shop", text
+		return l
+	}
+	masked := codex(1, `{ "b":1, "a":"<é>" }`)
+	masked.OriginalBytes = 99
+	mustOK(t, h, accountA, "PUT", "/transcript-lines", []session.TranscriptLine{codex(0, `{"seq":0}`), masked, line("s1", 2)}, nil)
+	sub := subBatch(1)
+	sub[0].Original = `{"sub":0}`
+	mustOK(t, h, accountA, "PUT", "/subagent-lines", sub, nil)
+
+	read := func(account string, body any) (out []session.OriginalLine) {
+		t.Helper()
+		mustOK(t, h, account, "POST", path, body, &out)
+		if out == nil {
+			t.Errorf("%v: null, want a list", body)
+		}
+		return out
+	}
+	want := []session.OriginalLine{{Seq: 0, Original: `{"seq":0}`}, {Seq: 1, Original: `{ "b":1, "a":"<é>" }`, OriginalBytes: 99}, {Seq: 2}}
+	if got := read(accountA, map[string]any{"sessionId": "s1"}); !reflect.DeepEqual(got, want) {
+		t.Errorf("originals = %+v, want %+v", got, want)
+	}
+	if got := read(accountA, map[string]any{"sessionId": "s1", "fromSeq": 1, "limit": 1}); !reflect.DeepEqual(got, want[1:2]) {
+		t.Errorf("one line from 1 = %+v, want %+v", got, want[1:2])
+	}
+	if got := read(accountA, map[string]any{"sessionId": "s1", "subagentId": sub[0].SubagentID}); len(got) != 1 || got[0].Original != `{"sub":0}` {
+		t.Errorf("originals of the subagent = %+v", got)
+	}
+	// Another account's token reads nothing, whatever account it names.
+	if got := read(accountB, map[string]any{"sessionId": "s1", "accountId": accountA, "AccountID": accountA}); len(got) != 0 {
+		t.Errorf("another account reads %+v", got)
+	}
+
+	var raw []map[string]any
+	mustOK(t, h, accountA, "POST", path, map[string]any{"sessionId": "s1", "fromSeq": 2}, &raw)
+	if want := []map[string]any{{"seq": 2.0, "original": ""}}; !reflect.DeepEqual(raw, want) {
+		t.Errorf("a line without an original = %v, want %v", raw, want)
+	}
+
+	// An answer ends at 4 MiB, but has a line.
+	for seq, size := range []int{5 << 20, 3 << 20, 1 << 20, 1} {
+		l := codex(seq, strings.Repeat("x", size))
+		l.SessionID = "big"
+		mustOK(t, h, accountA, "PUT", "/transcript-lines", []session.TranscriptLine{l}, nil)
+	}
+	for from, want := range map[int]int{0: 1, 1: 2, 3: 1} {
+		if got := read(accountA, map[string]any{"sessionId": "big", "fromSeq": from}); len(got) != want {
+			t.Errorf("%d lines from %d, want %d", len(got), from, want)
+		}
+	}
+
+	mustFail(t, h, accountA, "POST", path, map[string]any{"sessionId": "../s1"}, http.StatusBadRequest, KindInvalid)
+	mustFail(t, h, accountA, "POST", path, map[string]any{"sessionId": "s1", "subagentId": "a/b"}, http.StatusBadRequest, KindInvalid)
+	mustFail(t, h, "", "POST", path, map[string]any{"sessionId": "s1"}, http.StatusUnauthorized, KindUnauthorized)
+	without, _ := newHandler(t, Options{})
+	mustFail(t, without, accountA, "POST", path, map[string]any{"sessionId": "s1"}, http.StatusNotFound, KindNotFound)
+}

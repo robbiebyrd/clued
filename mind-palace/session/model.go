@@ -46,9 +46,9 @@ type Session struct {
 }
 
 // TranscriptLine is one line of a session transcript, keyed by session and
-// sequence number. Line, Agent and AgentLine are one unit: a write sets those
-// present and removes those absent, so a line written again never keeps part
-// of what it was.
+// sequence number. Line, Agent, AgentLine, Original and OriginalBytes are one
+// unit: a write sets those present and removes those absent, so a line written
+// again never keeps part of what it was.
 type TranscriptLine struct {
 	SessionID string    `json:"session_id" bson:"session_id"`
 	Seq       int       `json:"seq" bson:"seq"`
@@ -67,6 +67,13 @@ type TranscriptLine struct {
 	// (record.Record.Stored). The store that keeps the line has it computed;
 	// it never travels, and no read of whole lines returns it.
 	AgentLine *record.Record `json:"-" bson:"agent_line,omitempty"`
+	// Original is the exact text of the line, for an agent that needs its
+	// bytes back (Codex): Line does not keep the order of its keys. It is
+	// masked in place, and only Store.OriginalLines returns it.
+	Original string `json:"original,omitempty" bson:"original,omitempty"`
+	// OriginalBytes is the length of Original before it was first masked,
+	// 0 when masking did not change it.
+	OriginalBytes int `json:"original_bytes,omitempty" bson:"original_bytes,omitempty"`
 }
 
 // SubagentLine is one line of a subagent transcript. Its fields are
@@ -79,10 +86,12 @@ type SubagentLine struct {
 	AccountID  string    `json:"account_id,omitempty" bson:"account_id,omitempty"`
 	Host       *HostInfo `json:"host,omitempty" bson:"host,omitempty"`
 	// Redacted names the redaction rules that masked part of Line.
-	Redacted  []string       `json:"redacted,omitempty" bson:"redacted,omitempty"`
-	Agent     string         `json:"agent,omitempty" bson:"agent,omitempty"`
-	Cwd       string         `json:"cwd,omitempty" bson:"-"`
-	AgentLine *record.Record `json:"-" bson:"agent_line,omitempty"`
+	Redacted      []string       `json:"redacted,omitempty" bson:"redacted,omitempty"`
+	Agent         string         `json:"agent,omitempty" bson:"agent,omitempty"`
+	Cwd           string         `json:"cwd,omitempty" bson:"-"`
+	AgentLine     *record.Record `json:"-" bson:"agent_line,omitempty"`
+	Original      string         `json:"original,omitempty" bson:"original,omitempty"`
+	OriginalBytes int            `json:"original_bytes,omitempty" bson:"original_bytes,omitempty"`
 }
 
 // Blob is a stored side file of a session. BlobType is subagent-meta,
@@ -206,12 +215,21 @@ type Capabilities struct {
 	// 1 means /file-events answers []FileRow and /bash-events []CommandRow.
 	// Zero (absent) is a server from before them.
 	AgentEvents int `json:"agentEvents"`
+	// TranscriptLines is the version of the transcript lines the server
+	// keeps: 1 means it stores a line's agent and original text, computes its
+	// record and serves the text (OriginalLines). Zero (absent) is a server
+	// that would read another agent's lines as Claude Code's.
+	TranscriptLines int `json:"transcriptLines"`
 	// Version is the server's release version ("" when it was not stamped).
 	Version string `json:"version"`
 }
 
 // AgentEventsVersion is the AgentEvents value this build serves and needs.
 const AgentEventsVersion = 1
+
+// TranscriptLinesVersion is the TranscriptLines value this build serves and
+// needs.
+const TranscriptLinesVersion = 1
 
 // FileRow is one file touch of a hook event, read from its agent_event and
 // its v2 enrichments: a tool.pre read or list, or a tool.post write, edit,

@@ -452,3 +452,50 @@ func TestAnUnreadableAddressWithoutExcludePaths(t *testing.T) {
 		t.Errorf("%d lines stored, want 1", n)
 	}
 }
+
+// originals are the texts the store kept of the lines of one write.
+func originals(t *testing.T, st session.Store, subagent string) (out []session.OriginalLine) {
+	t.Helper()
+	out, err := st.OriginalLines(context.Background(), session.OriginalQuery{AccountID: account, SessionID: "s1", SubagentID: subagent})
+	must(t, err)
+	return out
+}
+
+func TestOriginalIsDroppedWhenItDiffers(t *testing.T) {
+	line := map[string]any{"type": "response_item", "n": 1, "payload": session.Doc{"text": "the key is " + secrets[2]}}
+	masked := `{ "n":1.0, "payload":{"text":"the key is [REDACTED:github-token]"}, "type":"response_item" }`
+	text := strings.Replace(masked, "[REDACTED:github-token]", secrets[2], 1)
+	for name, c := range map[string]struct {
+		text, want string
+	}{
+		"the text of the line":     {text, masked},
+		"another value":            {strings.Replace(text, "1.0", "2", 1), ""},
+		"another secret":           {strings.Replace(text, secrets[2], secrets[1], 1), ""},
+		"a value less":             {strings.Replace(text, `"n":1.0, `, "", 1), ""},
+		"no JSON":                  {"the key is " + secrets[2], ""},
+		"a shadowed value, masked": {strings.Replace(text, `"n":1.0`, `"n":"`+secrets[0]+`", "n":1.0`, 1), strings.Replace(masked, `"n":1.0`, `"n":"[REDACTED:api-key]", "n":1.0`, 1)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			inner := memsession.New()
+			on := true
+			st, err := redact.FromConfig(inner, session.Config{RedactAtCapture: &on})
+			must(t, err)
+			want := session.OriginalLine{Original: c.want, OriginalBytes: len(c.text)}
+			if c.want == "" {
+				want = session.OriginalLine{}
+			}
+			sub := session.SubagentLine{SessionID: "s1", SubagentID: "one", AccountID: account, Agent: session.AgentCodex, Cwd: "/w", Line: line, Original: c.text}
+			must(t, st.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", AccountID: account, Agent: session.AgentCodex, Cwd: "/w", Line: line, Original: c.text}}))
+			must(t, st.UpsertSubagentLine(ctx, sub))
+			sub.SubagentID = "many"
+			must(t, st.UpsertSubagentLines(ctx, []session.SubagentLine{sub}))
+			for _, subagent := range []string{"", "one", "many"} {
+				got := originals(t, inner, subagent)
+				if len(got) != 1 || got[0] != want {
+					t.Errorf("lines of %q = %+v, want one with %+v", subagent, got, want)
+				}
+			}
+		})
+	}
+}

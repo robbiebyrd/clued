@@ -810,10 +810,7 @@ func (s *Store) FullSession(ctx context.Context, accountID, sessionID string) (s
 		{blobs, key("blob_type", 1, "name", 1), []string{"content"}},
 		{hookEvents, key("created_at", 1), nil},
 	} {
-		projection := key("_id", 0, "session_id", 0, "account_id", 0)
-		for _, field := range part.stripped {
-			projection = append(projection, bson.E{Key: field, Value: 0})
-		}
+		projection := leaveOut(key("_id", 0, "session_id", 0, "account_id", 0), part.stripped)
 		docs, err := s.find(ctx, part.collection, key("session_id", sessionID), projection, part.sort, 0, 0)
 		if err != nil {
 			return nil, err
@@ -1402,26 +1399,35 @@ func (s *Store) Activities(ctx context.Context, q session.ActivityQuery) ([]sess
 
 // lineUnit names the fields that are one unit with "line", which every write
 // has: a write sets those present and removes those absent.
-var lineUnit = []string{"agent", "agent_line"}
+var lineUnit = []string{"agent", "agent_line", "original", "original_bytes"}
+
+// originalFields are the exact text of a line, which only OriginalLines
+// returns: not even the enrichment reads have it.
+var originalFields = []string{"original", "original_bytes"}
 
 // hiddenLineFields are left out of every read that returns whole lines.
-var hiddenLineFields = []string{"agent_line"}
+var hiddenLineFields = append([]string{"agent_line"}, originalFields...)
 
-// wholeLine is the projection of the reads that return whole lines.
-func wholeLine() bson.D {
-	projection := key("_id", 0)
-	for _, name := range hiddenLineFields {
+// leaveOut adds fields to a projection of what a read leaves out.
+func leaveOut(projection bson.D, fields []string) bson.D {
+	for _, name := range fields {
 		projection = append(projection, bson.E{Key: name, Value: 0})
 	}
 	return projection
 }
 
+// wholeLine is the projection of the reads that return whole lines.
+func wholeLine() bson.D { return leaveOut(key("_id", 0), hiddenLineFields) }
+
 // lineUpdate is the update that upserts a line: set holds its fields but
-// those of lineUnit, which come from agent and r.
-func lineUpdate(set bson.D, agent string, r *record.Record, now time.Time) bson.D {
-	unit := setPresent(nil, "agent", agent)
+// those of lineUnit, which come from the other arguments.
+func lineUpdate(set bson.D, agent string, r *record.Record, original string, originalBytes int, now time.Time) bson.D {
+	unit := setPresent(setPresent(nil, "agent", agent), "original", original)
 	if r != nil {
 		unit = append(unit, bson.E{Key: "agent_line", Value: r})
+	}
+	if originalBytes != 0 {
+		unit = append(unit, bson.E{Key: "original_bytes", Value: originalBytes})
 	}
 	update := key("$set", append(set, unit...), "$setOnInsert", key("created_at", now))
 	var absent bson.D
@@ -1439,7 +1445,7 @@ func lineUpdate(set bson.D, agent string, r *record.Record, now time.Time) bson.
 // subagentUpsert is the filter and the update that upsert one subagent line.
 func subagentUpsert(l session.SubagentLine, now time.Time) (filter, update bson.D) {
 	set := withRedacted(setPresent(key("session_id", l.SessionID, "subagent_id", l.SubagentID, "seq", l.Seq, "line", l.Line), "account_id", l.AccountID), l.Redacted)
-	return key("session_id", l.SessionID, "subagent_id", l.SubagentID, "seq", l.Seq), lineUpdate(withHost(set, l.Host), l.Agent, l.AgentLine, now)
+	return key("session_id", l.SessionID, "subagent_id", l.SubagentID, "seq", l.Seq), lineUpdate(withHost(set, l.Host), l.Agent, l.AgentLine, l.Original, l.OriginalBytes, now)
 }
 
 func (s *Store) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
@@ -1452,7 +1458,7 @@ func (s *Store) UpsertTranscriptLines(ctx context.Context, lines []session.Trans
 		set := withRedacted(setPresent(key("session_id", l.SessionID, "seq", l.Seq, "line", l.Line), "account_id", l.AccountID), l.Redacted)
 		models[i] = mongo.NewUpdateOneModel().
 			SetFilter(key("session_id", l.SessionID, "seq", l.Seq)).
-			SetUpdate(lineUpdate(withHost(set, l.Host), l.Agent, l.AgentLine, now)).
+			SetUpdate(lineUpdate(withHost(set, l.Host), l.Agent, l.AgentLine, l.Original, l.OriginalBytes, now)).
 			SetUpsert(true)
 	}
 	_, err := s.coll(transcriptLines).BulkWrite(ctx, models, options.BulkWrite().SetOrdered(false))
@@ -1474,6 +1480,33 @@ func (s *Store) TranscriptLines(ctx context.Context, q session.LineQuery) ([]ses
 		order = -1
 	}
 	return s.find(ctx, transcriptLines, filter, wholeLine(), key("seq", order), q.Offset, q.Limit)
+}
+
+// OriginalLines reads line by line, so that it can stop at the size of an
+// answer instead of fetching a whole page of long lines.
+func (s *Store) OriginalLines(ctx context.Context, q session.OriginalQuery) ([]session.OriginalLine, error) {
+	col, filter := transcriptLines, key("account_id", q.AccountID, "session_id", q.SessionID, "seq", key("$gte", q.FromSeq))
+	if q.SubagentID != "" {
+		col, filter = subagentLines, append(filter, bson.E{Key: "subagent_id", Value: q.SubagentID})
+	}
+	cur, err := s.coll(col).Find(ctx, filter, options.Find().SetSort(key("seq", 1)).SetLimit(int64(q.Lines())).
+		SetProjection(key("_id", 0, "seq", 1, "original", 1, "original_bytes", 1)))
+	if err != nil {
+		return nil, err
+	}
+	defer cur.Close(ctx)
+	out, size := []session.OriginalLine{}, 0
+	for cur.Next(ctx) {
+		var l session.OriginalLine
+		if err := cur.Decode(&l); err != nil {
+			return nil, err
+		}
+		if size += len(l.Original); len(out) > 0 && size > session.MaxOriginalBytes {
+			break
+		}
+		out = append(out, l)
+	}
+	return out, cur.Err()
 }
 
 func (s *Store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) error {
@@ -1530,7 +1563,7 @@ func (s *Store) BlobsOfType(ctx context.Context, accountID, sessionID, blobType 
 // --- enrichment ---
 
 func (s *Store) Unenriched(ctx context.Context, collection, enricher string, limit int) ([]session.Doc, error) {
-	return s.find(ctx, collection, pendingFilter(enricher), nil, nil, 0, limit)
+	return s.find(ctx, collection, pendingFilter(enricher), notEnriched(collection), nil, 0, limit)
 }
 
 // UnenrichedSince bounds _id from below by the ObjectID of since, so the
@@ -1546,7 +1579,7 @@ func (s *Store) UnenrichedSince(ctx context.Context, collection, enricher string
 		return s.Unenriched(ctx, collection, enricher, limit)
 	}
 	filter := append(key("_id", key("$gte", bson.NewObjectIDFromTimestamp(since))), pendingFilter(enricher)...)
-	return s.find(ctx, collection, filter, nil, key("_id", 1), 0, limit)
+	return s.find(ctx, collection, filter, notEnriched(collection), key("_id", 1), 0, limit)
 }
 
 // UnenrichedAfter walks the _id index from after up to the ObjectID of
@@ -1567,7 +1600,16 @@ func (s *Store) UnenrichedAfter(ctx context.Context, collection, enricher string
 	if bounds != nil {
 		filter = append(key("_id", bounds), filter...)
 	}
-	return s.find(ctx, collection, filter, nil, key("_id", 1), 0, limit)
+	return s.find(ctx, collection, filter, notEnriched(collection), key("_id", 1), 0, limit)
+}
+
+// notEnriched is the projection of the enrichment reads: a line without its
+// original text, any other document whole.
+func notEnriched(collection string) bson.D {
+	if collection == transcriptLines || collection == subagentLines {
+		return leaveOut(nil, originalFields)
+	}
+	return nil
 }
 
 // pendingFilter selects the documents enricher has neither enriched,

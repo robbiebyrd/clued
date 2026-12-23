@@ -22,6 +22,7 @@
 //	PUT  /transcript-lines               UpsertTranscriptLines  body: [session.TranscriptLine, …] (≤ MaxLines)
 //	GET  /transcript-lines/count?session=  CountTranscriptLines
 //	POST /transcript-lines/query         TranscriptLines        body: session.LineQuery
+//	POST /transcript-lines/originals     OriginalLines          body: session.OriginalQuery → [session.OriginalLine, …] (Options.TranscriptLines)
 //	PUT  /subagent-lines                 UpsertSubagentLines    body: [session.SubagentLine, …] (≤ MaxLines) or session.SubagentLine
 //	GET  /subagents?session=             SubagentIDs
 //	POST /subagent-lines/query           SubagentLines          body: {"session_id", "subagent_id"}
@@ -120,6 +121,13 @@ type Options struct {
 	MaxLines int
 	// Version is the server's release version, advertised by /capabilities.
 	Version string
+	// TranscriptLines says that the store keeps the lines of other agents
+	// than Claude Code as session.TranscriptLinesVersion has it: it stores
+	// their agent and original text and has linestore in its chain, inside
+	// the redacting store. /capabilities then advertises it and
+	// /transcript-lines/originals is served. The handler cannot see how its
+	// host built the store, so the host says it.
+	TranscriptLines bool
 }
 
 // Handler serves store under Prefix with the given options.
@@ -151,6 +159,9 @@ func Handler(store session.Store, opts Options) http.Handler {
 	route("PUT", "/transcript-lines", a.upsertTranscriptLines)
 	route("GET", "/transcript-lines/count", a.countTranscriptLines)
 	route("POST", "/transcript-lines/query", a.transcriptLines)
+	if opts.TranscriptLines {
+		route("POST", "/transcript-lines/originals", a.originalLines)
+	}
 	route("PUT", "/subagent-lines", a.upsertSubagentLines)
 	route("GET", "/subagents", a.subagentIDs)
 	route("POST", "/subagent-lines/query", a.subagentLines)
@@ -367,9 +378,14 @@ func (a *api) setGitInfo(w http.ResponseWriter, r *http.Request, account string)
 }
 
 // capabilities advertises what this server stores: it keeps and filters on
-// the session's agent. A server without the route answers 404.
+// the session's agent and, when its host says so, keeps the lines of other
+// agents. A server without the route answers 404.
 func (a *api) capabilities(w http.ResponseWriter, _ *http.Request, _ string) {
-	ok(w, Capabilities{Agent: true, AgentEvents: session.AgentEventsVersion, Version: a.opts.Version})
+	c := Capabilities{Agent: true, AgentEvents: session.AgentEventsVersion, Version: a.opts.Version}
+	if a.opts.TranscriptLines {
+		c.TranscriptLines = session.TranscriptLinesVersion
+	}
+	ok(w, c)
 }
 
 func (a *api) getSession(w http.ResponseWriter, r *http.Request, account string) {
@@ -921,6 +937,28 @@ func (a *api) transcriptLines(w http.ResponseWriter, r *http.Request, account st
 		return
 	}
 	ok(w, docs(found))
+}
+
+// originalLines answers the original text of the lines of a transcript or of
+// one subagent, as the store has it: masked.
+func (a *api) originalLines(w http.ResponseWriter, r *http.Request, account string) {
+	var q session.OriginalQuery
+	if !a.decode(w, r, &q) || !idOrInvalid(w, "sessionId", q.SessionID) {
+		return
+	}
+	if q.SubagentID != "" && !idOrInvalid(w, "subagentId", q.SubagentID) {
+		return
+	}
+	q.AccountID = account
+	found, err := a.store.OriginalLines(r.Context(), q)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	if found == nil {
+		found = []session.OriginalLine{}
+	}
+	ok(w, found)
 }
 
 // --- subagent lines ---

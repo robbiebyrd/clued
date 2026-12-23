@@ -66,25 +66,35 @@ func Capabilities(ctx context.Context, c *remote.Client) (session.Capabilities, 
 	return session.Capabilities{}, err
 }
 
-// ErrServerTooOld is what FileEvents and BashEvents return when the server
-// does not serve typed agent-event rows (its capabilities carry no
-// agentEvents): Feature names what needs them, ClientVersion is this
-// client's release.
+// What a server can lack (ErrServerTooOld.Lacks).
+const (
+	agentEvents     = "agent events"
+	transcriptLines = "transcript lines of other agents"
+)
+
+// ErrServerTooOld is what a call returns when the capabilities of the server
+// do not carry what it needs: FileEvents and BashEvents need typed
+// agent-event rows (agentEvents); a write of another agent's lines and
+// OriginalLines need a server that keeps such lines (transcriptLines).
+// Feature names what was asked for, Lacks what the server is without, and
+// ClientVersion is this client's release.
 type ErrServerTooOld struct {
-	URL, ServerVersion, ClientVersion, Feature string
+	URL, ServerVersion, ClientVersion, Feature, Lacks string
 }
 
 func (e *ErrServerTooOld) Error() string {
 	v := e.ServerVersion
 	if v == "" {
-		v = "a version without agent events"
+		v = "a version without " + e.Lacks
 	}
 	return fmt.Sprintf("the clued server at %s runs %s; %s needs a server from release %s or later — upgrade the server", e.URL, v, e.Feature, e.ClientVersion)
 }
 
-// Is makes errors.Is(err, session.ErrAgentEventsUnsupported) true, so
-// callers outside this package recognise an older server.
-func (e *ErrServerTooOld) Is(target error) bool { return target == session.ErrAgentEventsUnsupported }
+// Is makes errors.Is(err, session.ErrAgentEventsUnsupported) true for a
+// server without agent events, so callers outside this package recognise it.
+func (e *ErrServerTooOld) Is(target error) bool {
+	return target == session.ErrAgentEventsUnsupported && e.Lacks == agentEvents
+}
 
 // Store is the remote adapter; build it with New.
 type Store struct {
@@ -121,8 +131,35 @@ func (s *Store) requireAgentEvents(ctx context.Context, feature string) error {
 	caps, err := s.caps, s.capsErr
 	s.capsMu.Unlock()
 	if err != nil || caps.AgentEvents < session.AgentEventsVersion {
-		return &ErrServerTooOld{URL: s.c.BaseURL(), ServerVersion: releaseName(caps.Version), ClientVersion: remote.Version, Feature: feature}
+		return s.tooOld(caps, feature, agentEvents)
 	}
+	return nil
+}
+
+func (s *Store) tooOld(caps session.Capabilities, feature, lacks string) error {
+	return &ErrServerTooOld{URL: s.c.BaseURL(), ServerVersion: releaseName(caps.Version), ClientVersion: remote.Version, Feature: feature, Lacks: lacks}
+}
+
+// requireTranscriptLines refuses a server that does not keep the lines of
+// other agents than Claude Code. Only a yes is remembered: a daemon runs for
+// days, and has to see that its server was upgraded.
+func (s *Store) requireTranscriptLines(ctx context.Context, feature string) error {
+	s.capsMu.Lock()
+	known := s.caps.TranscriptLines >= session.TranscriptLinesVersion
+	s.capsMu.Unlock()
+	if known {
+		return nil
+	}
+	caps, err := Capabilities(ctx, s.c)
+	if err != nil && !errors.Is(err, ErrNoAgentSupport) {
+		return err
+	}
+	if caps.TranscriptLines < session.TranscriptLinesVersion {
+		return s.tooOld(caps, feature, transcriptLines)
+	}
+	s.capsMu.Lock()
+	s.caps, s.capsErr, s.capsKnown = caps, nil, true
+	s.capsMu.Unlock()
 	return nil
 }
 
@@ -416,6 +453,17 @@ func (s *Store) CountTranscriptLines(ctx context.Context, _ string, sessionID st
 
 func (s *Store) TranscriptLines(ctx context.Context, q session.LineQuery) ([]session.Doc, error) {
 	return s.docs(ctx, "POST", prefix+"/transcript-lines/query", q)
+}
+
+func (s *Store) OriginalLines(ctx context.Context, q session.OriginalQuery) ([]session.OriginalLine, error) {
+	if err := s.requireTranscriptLines(ctx, "reading the original text of a transcript"); err != nil {
+		return nil, err
+	}
+	out := []session.OriginalLine{}
+	if err := s.do(ctx, "POST", prefix+"/transcript-lines/originals", q, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (s *Store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) error {

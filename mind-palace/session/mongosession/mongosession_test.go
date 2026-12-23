@@ -538,15 +538,15 @@ func TestSessionFullHidesTheRecord(t *testing.T) {
 	must(s.Connect(ctx))
 	rec := &record.Record{V: 1, Agent: "codex", Native: "compacted"}
 	must(s.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "acc", LastSeen: time.Now()}))
-	must(s.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", Line: map[string]any{"type": "compacted"}, AccountID: "acc", Agent: "codex", AgentLine: rec}}))
-	must(s.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: "s1", SubagentID: "a", Line: map[string]any{"type": "compacted"}, AccountID: "acc", Agent: "codex", AgentLine: rec}))
+	must(s.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", Line: map[string]any{"type": "compacted"}, AccountID: "acc", Agent: "codex", AgentLine: rec, Original: "{}", OriginalBytes: 9}}))
+	must(s.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: "s1", SubagentID: "a", Line: map[string]any{"type": "compacted"}, AccountID: "acc", Agent: "codex", AgentLine: rec, Original: "{}", OriginalBytes: 9}))
 
 	db := client.Database(dbName)
 	var full bson.M
 	must(db.Collection("session_full").FindOne(ctx, bson.D{{Key: "session_id", Value: "s1"}}).Decode(&full))
 	for _, collection := range []string{"transcript_lines", "subagent_lines"} {
-		if n, err := db.Collection(collection).CountDocuments(ctx, bson.D{{Key: "agent_line.native", Value: "compacted"}}); err != nil || n != 1 {
-			t.Fatalf("%s: %d lines have the record, %v; want 1", collection, n, err)
+		if n, err := db.Collection(collection).CountDocuments(ctx, bson.D{{Key: "agent_line.native", Value: "compacted"}, {Key: "original", Value: "{}"}, {Key: "original_bytes", Value: 9}}); err != nil || n != 1 {
+			t.Fatalf("%s: %d lines have the record and the original, %v; want 1", collection, n, err)
 		}
 		list, _ := full[collection].(bson.A)
 		if len(list) != 1 {
@@ -554,8 +554,8 @@ func TestSessionFullHidesTheRecord(t *testing.T) {
 		}
 		raw, err := bson.MarshalExtJSON(list[0], false, false)
 		must(err)
-		if text := string(raw); strings.Contains(text, "agent_line") || !strings.Contains(text, `"agent":"codex"`) {
-			t.Errorf("%s through the view = %s, want the agent and no agent_line", collection, text)
+		if text := string(raw); strings.Contains(text, "agent_line") || strings.Contains(text, "original") || !strings.Contains(text, `"agent":"codex"`) {
+			t.Errorf("%s through the view = %s, want the agent, no agent_line and no original", collection, text)
 		}
 	}
 }
