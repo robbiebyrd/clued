@@ -705,6 +705,21 @@ func TestInterruptedTurn(t *testing.T) {
 	}
 }
 
+// TestTurnThatFailed: the error is a system step, by which a reader knows
+// one of the API, before what else the line says.
+func TestTurnThatFailed(t *testing.T) {
+	for line, want := range map[string]record.ErrorInfo{
+		"a turn that ended in an error of the API": {Code: "502", Message: "stream disconnected before completion"},
+		"a turn that ended at the usage limit":     {Code: "usage_limit_exceeded", Message: "You've hit your usage limit."},
+	} {
+		s := steps([]record.Record{named(t, line)})
+		if len(s) != 2 || s[0].Source != record.SourceSystem || s[0].Error == nil || *s[0].Error != want ||
+			s[1].Source != record.SourceAgent || s[1].StopReason != "errored" || s[1].Error != nil {
+			t.Errorf("%s: %s", line, jsonText(t, s))
+		}
+	}
+}
+
 // TestCompaction: the history that replaced the old one is no message.
 func TestCompaction(t *testing.T) {
 	n := 0

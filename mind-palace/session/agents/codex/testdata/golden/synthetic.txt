@@ -199,9 +199,9 @@ legacy mode, a picture a script made
 legacy mode, the copy of a web search: none
     {"v":1,"agent":"codex","native":"event_msg:web_search_end","timestamp":"2026-01-15T10:00:22.670Z"}
 a turn that ended in an error of the API
-    {"v":1,"agent":"codex","native":"event_msg:task_complete","timestamp":"2026-01-15T10:00:23.000Z","events":[{"step":{"source":"agent","error":{"code":"502","message":"stream disconnected before completion"},"stop_reason":"errored"}},{"extension":{"turn_duration_ms":0}}]}
+    {"v":1,"agent":"codex","native":"event_msg:task_complete","timestamp":"2026-01-15T10:00:23.000Z","events":[{"step":{"source":"system","error":{"code":"502","message":"stream disconnected before completion"}}},{"step":{"source":"agent","stop_reason":"errored"}},{"extension":{"turn_duration_ms":0}}]}
 a turn that ended at the usage limit
-    {"v":1,"agent":"codex","native":"event_msg:task_complete","timestamp":"2026-01-15T10:00:23.100Z","events":[{"step":{"source":"agent","error":{"code":"usage_limit_exceeded","message":"You've hit your usage limit."},"stop_reason":"errored"}}]}
+    {"v":1,"agent":"codex","native":"event_msg:task_complete","timestamp":"2026-01-15T10:00:23.100Z","events":[{"step":{"source":"system","error":{"code":"usage_limit_exceeded","message":"You've hit your usage limit."}}},{"step":{"source":"agent","stop_reason":"errored"}}]}
 a turn that another one replaced
     {"v":1,"agent":"codex","native":"event_msg:turn_aborted","timestamp":"2026-01-15T10:00:23.200Z","events":[{"step":{"source":"agent","stop_reason":"cancelled"}},{"extension":{"turn_duration_ms":120}}]}
 turns that were taken back

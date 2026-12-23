@@ -240,12 +240,15 @@ func (d *decoder) event(p session.Doc) {
 	}
 }
 
-// turnEnd reads the end of a turn. Its last message is a copy.
+// turnEnd reads the end of a turn. Its last message is a copy. No other line
+// tells of an error that ended it (rollout/src/policy.rs), so the error is a
+// step of the system's, as Claude Code's API errors are, and comes first.
 func (d *decoder) turnEnd(typ string, p session.Doc) {
 	s := record.Step{Source: record.SourceAgent, StopReason: "completed"}
 	if e := value.Object(p["error"]); e != nil {
 		s.StopReason = "errored"
-		s.Error = &record.ErrorInfo{Code: errorCode(e["codex_error_info"]), Message: value.Str(e, "message")}
+		d.step(record.Step{Source: record.SourceSystem,
+			Error: &record.ErrorInfo{Code: errorCode(e["codex_error_info"]), Message: value.Str(e, "message")}})
 	}
 	if typ == "turn_aborted" {
 		s.StopReason = "cancelled"
