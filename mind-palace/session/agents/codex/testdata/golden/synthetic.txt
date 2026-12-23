@@ -79,11 +79,15 @@ a call Codex could not run
 a command the user declined, the item
     {"v":1,"agent":"codex","native":"event_msg:item_completed:CommandExecution","cwd":"/work/shop","timestamp":"2026-01-15T10:00:15.000Z","events":[{"action":{"action_id":"call_7","errored":true,"error":{"code":"declined"},"canonical":{"type":"shell_command","shell_command":{"command":"rm -r build","cwd":"/work/shop"}}}}]}
 a command the user declined, the output
-    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:15.100Z","events":[{"action":{"action_id":"call_7","output":[{"type":"text","text":"exec command rejected by user"}],"errored":true,"error":{"code":"declined"},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
-a command the policy forbids
-    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:15.200Z","events":[{"action":{"action_id":"call_8","output":[{"type":"text","text":"`git push` rejected: blocked by policy"}],"errored":true,"error":{"code":"declined"},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:15.100Z","events":[{"action":{"action_id":"call_7","output":[{"type":"text","text":"exec_command failed: CreateProcess { message: \"Rejected(\\\"rejected by user\\\")\" }"}],"errored":true,"error":{"code":"declined"},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+a command the policy forbids, which has no item
+    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:15.200Z","events":[{"action":{"action_id":"call_8","output":[{"type":"text","text":"exec_command failed: CreateProcess { message: \"Rejected(\\\"`git push` rejected: blocked by policy\\\")\" }"}],"errored":true,"error":{"code":"declined"},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+a command that did not start
+    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:15.210Z","events":[{"action":{"action_id":"call_31","output":[{"type":"text","text":"exec_command failed: CreateProcess { message: \"Rejected(\\\"No such file or directory (os error 2)\\\")\" }"}],"errored":true,"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+a command a hook blocked
+    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:15.220Z","events":[{"action":{"action_id":"call_32","output":[{"type":"text","text":"Command blocked by PreToolUse hook: use the test script"}],"errored":true,"error":{"code":"declined"},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
 a nested command that was declined
-    {"v":1,"agent":"codex","native":"event_msg:item_completed:CommandExecution","cwd":"/work/my shop","timestamp":"2026-01-15T10:00:15.300Z","events":[{"action":{"action_id":"exec-00000000-0000-4000-8000-000000000002","name":"exec_command","output":[{"type":"text","text":"rejected by configuration"}],"errored":true,"error":{"code":"declined"},"canonical":{"type":"shell_command","shell_command":{"command":"git push origin 'my branch'","cwd":"/work/my shop"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"bash"}}}}]}
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:CommandExecution","cwd":"/work/my shop","timestamp":"2026-01-15T10:00:15.300Z","events":[{"action":{"action_id":"exec-00000000-0000-4000-8000-000000000002","name":"exec_command","output":[],"errored":true,"error":{"code":"declined"},"canonical":{"type":"shell_command","shell_command":{"command":"git push origin 'my branch'","cwd":"/work/my shop"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"bash"}}}}]}
 a command on Windows
     {"v":1,"agent":"codex","native":"event_msg:item_completed:CommandExecution","cwd":"C:/work/shop","timestamp":"2026-01-15T10:00:15.400Z","events":[{"action":{"action_id":"exec-00000000-0000-4000-8000-000000000003","name":"exec_command","output":[],"canonical":{"type":"shell_command","shell_command":{"command":"Get-ChildItem","cwd":"C:/work/shop","exit_code":0}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"bash"}}}}]}
 a patch the model called itself
@@ -118,6 +122,8 @@ a nested MCP call that failed at the server
     {"v":1,"agent":"codex","native":"event_msg:item_completed:McpToolCall","timestamp":"2026-01-15T10:00:18.300Z","events":[{"action":{"action_id":"exec-00000000-0000-4000-8000-000000000005","name":"mcp__tracker__find_issue","output":[{"type":"text","text":"no such issue"}],"errored":true,"canonical":{"type":"mcp_tool","mcp":{"server_name":"tracker","tool_name":"find_issue"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
 an MCP call of the model's that the user rejected
     {"v":1,"agent":"codex","native":"event_msg:item_completed:McpToolCall","timestamp":"2026-01-15T10:00:18.400Z","events":[{"action":{"action_id":"call_14","errored":true,"error":{"code":"declined"},"canonical":{"type":"mcp_tool","mcp":{"server_name":"tracker","tool_name":"find_issue"}}}}]}
+its output
+    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:18.410Z","events":[{"action":{"action_id":"call_14","output":[{"type":"text","text":"Wall time: 0.0000 seconds\nOutput:"},{"type":"text","text":"user rejected MCP tool call"}],"errored":true,"error":{"code":"declined"},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
 legacy mode, an MCP call that worked
     {"v":1,"agent":"codex","native":"event_msg:mcp_tool_call_end","timestamp":"2026-01-15T10:00:18.500Z","events":[{"action":{"action_id":"exec-00000000-0000-4000-8000-000000000006","name":"mcp__tracker__find_issue","arguments":{"id":8},"output":[{"type":"text","text":"Issue 8 is closed"}],"canonical":{"type":"mcp_tool","mcp":{"server_name":"tracker","tool_name":"find_issue"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
 legacy mode, an MCP call that was refused
@@ -137,7 +143,7 @@ a web search
 the copy of a web search
     {"v":1,"agent":"codex","native":"event_msg:item_completed:WebSearch","timestamp":"2026-01-15T10:00:20.150Z"}
 a web page that was opened
-    {"v":1,"agent":"codex","native":"response_item:web_search_call","timestamp":"2026-01-15T10:00:20.200Z","events":[{"action":{"action_id":"seq:69#0","name":"web_search","arguments":{"type":"open_page","url":"https://go.example/fuzz"},"output":[],"canonical":{"type":"web_fetch","web_fetch":{"url":"https://go.example/fuzz"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+    {"v":1,"agent":"codex","native":"response_item:web_search_call","timestamp":"2026-01-15T10:00:20.200Z","events":[{"action":{"action_id":"seq:72#0","name":"web_search","arguments":{"type":"open_page","url":"https://go.example/fuzz"},"output":[],"canonical":{"type":"web_fetch","web_fetch":{"url":"https://go.example/fuzz"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
 a web page that was searched
     {"v":1,"agent":"codex","native":"response_item:web_search_call","timestamp":"2026-01-15T10:00:20.300Z","events":[{"action":{"action_id":"ws_3","name":"web_search","arguments":{"pattern":"seed","type":"find_in_page","url":"https://go.example/fuzz"},"output":[],"canonical":{"type":"web_fetch","web_fetch":{"url":"https://go.example/fuzz"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
 a picture the model made

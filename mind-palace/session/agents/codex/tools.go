@@ -393,7 +393,7 @@ func (d *decoder) output(typ string, p session.Doc) {
 	if head.running {
 		facts.Status = record.StatusRunning
 	}
-	if _, plain := p["output"].(string); plain && isRefusal(text) {
+	if _, plain := p["output"].(string); isRefusedOutput(text, plain) {
 		a.Errored, a.Error = true, &record.ErrorInfo{Code: declined}
 	}
 	// apply_patch has such a head too, but it is a custom tool.

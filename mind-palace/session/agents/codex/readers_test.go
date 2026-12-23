@@ -1,6 +1,7 @@
 package codex_test
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -403,24 +404,95 @@ func TestRefusals(t *testing.T) {
 		t.Errorf("%d refusals in the recordings, want 1", n)
 	}
 
-	output := func(text string) record.Action {
-		return *codex.Decode(1, session.Doc{"type": "response_item", "payload": session.Doc{
-			"type": "function_call_output", "call_id": "a", "output": text}}).Events[0].Action
+	const launch = `exec_command failed: CreateProcess { message: "Rejected(\"%s\")" }`
+	mcp := func(text string) []any {
+		return []any{session.Doc{"type": "input_text", "text": "Wall time: 0.0012 seconds\nOutput:"}, session.Doc{"type": "input_text", "text": text}}
 	}
-	for _, text := range []string{
-		"exec command rejected by user", "patch rejected by user", "user cancelled MCP tool call",
-		"rejected by user", "`rm -rf /` rejected: blocked by policy", "`git push\nnow` rejected: approval required by policy",
-	} {
-		if !refused(output(text)) {
-			t.Errorf("%q is no refusal", text)
+	decoded := func(output any) record.Action {
+		return *decodeAll("response_item", outputOf("a", output))[0].Events[0].Action
+	}
+	// Each reason is a text of Codex's source, in full but for what varies.
+	reasons := []string{
+		"MCP tool call requires approval, but approval policy is never",
+		"user rejected MCP tool call",
+		"user cancelled MCP tool call",
+		"MCP tool call cancelled before approval",
+		"MCP tool call cancelled: interactive approval is unavailable in exec mode",
+		"MCP tool call blocked by app configuration",
+		"MCP tool approval via request_user_input requires the root thread. Ask the parent agent to handle this request.",
+		"rejected by user",
+		"rejected by configuration",
+		"Managed command policy requires human approval, but this session requires automatic review.",
+		"Managed command policy requires a one-time human approval.",
+		"approval required by policy, but AskForApproval is set to Never",
+		"approval required by policy rule, but AskForApproval::Granular.rules is false",
+		"approval request failed",
+		"exec command rejected by user",
+		"patch rejected by user",
+		"patch rejected: writing outside of the project",
+		"write_stdin rejected: rejected by user",
+		"automatic approval review denied the action",
+		"Automatic approval review failed: no answer",
+		"The automatic permission approval review did not finish before its deadline. Do not assume the action is unsafe.",
+		"This action was rejected due to unacceptable risk.\nReason: it deletes the build",
+		"`rm -rf /` rejected: blocked by policy",
+		"`git push\nnow` rejected: approval required by policy",
+		"approval policy is Never; reject command — you cannot ask for escalated permissions if the approval policy is Never",
+		"Command blocked by PreToolUse hook: no",
+		"Tool call blocked by PreToolUse hook: no. Tool: find_issue",
+	}
+	for _, reason := range reasons {
+		item := codex.Decode(1, session.Doc{"type": "event_msg", "payload": session.Doc{"type": "item_completed", "item": session.Doc{
+			"type": "McpToolCall", "id": "exec-1", "server": "s", "tool": "t", "status": "failed", "error": session.Doc{"message": reason}}}})
+		escaped := strings.ReplaceAll(reason, "\n", `\\n`)
+		for where, a := range map[string]record.Action{
+			"an output": decoded(reason), "a launch": decoded(fmt.Sprintf(launch, escaped)), "the output of an MCP tool": decoded(mcp(reason)),
+			"an item": *item.Events[0].Action,
+		} {
+			if !refused(a) {
+				t.Errorf("%q is no refusal as %s", reason, where)
+			}
 		}
 	}
-	for _, text := range []string{
+	// Versions that gave a refused command an exit code made it up.
+	old := codex.Decode(1, session.Doc{"type": "event_msg", "payload": session.Doc{"type": "item_completed", "item": session.Doc{
+		"type": "CommandExecution", "id": "exec-1", "command": []any{"ls"}, "status": "declined", "exit_code": -1.0}}}).Events[0].Action
+	if !refused(*old) || shell(t, *old).ExitCode != nil {
+		t.Errorf("a refused command with an exit code is %s", jsonText(t, old))
+	}
+	long := decoded(`exec_command failed: CreateProcess { message: "Rejected(\"` + "`rm -rf a b c…120 chars truncated…y z`" + `\")" }`)
+	if !refused(long) {
+		t.Error("a refusal that was cut is none")
+	}
+	for _, output := range []any{
 		"unsupported call: x", "aborted by user after 1.0s", "the user rejected MCP tool call", "3 commits rejected: none", "",
 		"Exit code: 1\nWall time: 1 seconds\nOutput:\nrejected by user",
+		fmt.Sprintf(launch, "No such file or directory (os error 2)"),
+		`exec_command failed: ProcessFailed { message: "rejected by user" }`,
+		mcp("Issue 7 was rejected by user 12"),
+		[]any{session.Doc{"type": "input_text", "text": "rejected by user"}},
 	} {
-		if refused(output(text)) {
-			t.Errorf("%q is a refusal", text)
+		if refused(decoded(output)) {
+			t.Errorf("%q is a refusal", output)
+		}
+	}
+}
+
+// TestFailures has a text for each way Codex says it could not run a call.
+func TestFailures(t *testing.T) {
+	for _, text := range []string{
+		"unsupported call: fetch_all",
+		"unsupported custom tool call: fetch_all",
+		"aborted before dispatch",
+		"failed to parse function arguments: missing field `cmd` at line 1 column 2",
+		`exec_command failed: ProcessFailed { message: "gone" }`,
+		"write_stdin failed: Unknown process id 7",
+		"apply_patch verification failed: invalid patch",
+		"failed to parse apply_patch: no hunks",
+		"execution error: Io(NotFound)",
+	} {
+		if a := decodeAll("response_item", outputOf("a", text))[0].Events[0].Action; !a.Errored || a.Error != nil {
+			t.Errorf("%q is %s", text, jsonText(t, a))
 		}
 	}
 }

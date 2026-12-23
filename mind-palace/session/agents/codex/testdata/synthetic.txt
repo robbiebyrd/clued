@@ -76,14 +76,18 @@
 {"timestamp":"2026-01-15T10:00:14.100Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_5","output":"Wall time: 3.4 seconds\naborted by user"}}
 # a call Codex could not run: core/src/tools/registry.rs
 {"timestamp":"2026-01-15T10:00:14.200Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_6","output":"unsupported call: fetch_all"}}
-# a command the user declined, the item: core/src/tools/events.rs
-{"timestamp":"2026-01-15T10:00:15.000Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"call_7","command":["/bin/bash","-lc","rm -r build"],"cwd":"file:///work/shop","parsed_cmd":[],"source":"unified_exec_startup","status":"declined","aggregated_output":"exec command rejected by user","exit_code":-1,"duration":{"secs":0,"nanos":0}}}}
-# a command the user declined, the output
-{"timestamp":"2026-01-15T10:00:15.100Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_7","output":"exec command rejected by user"}}
-# a command the policy forbids: core/src/exec_policy.rs
-{"timestamp":"2026-01-15T10:00:15.200Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_8","output":"`git push` rejected: blocked by policy"}}
+# a command the user declined, the item: core/src/session/command_approval.rs
+{"timestamp":"2026-01-15T10:00:15.000Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"call_7","command":["/bin/bash","-lc","rm -r build"],"cwd":"file:///work/shop","parsed_cmd":[],"source":"agent","status":"declined"}}}
+# a command the user declined, the output: core/src/tools/handlers/unified_exec/exec_command.rs
+{"timestamp":"2026-01-15T10:00:15.100Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_7","output":"exec_command failed: CreateProcess { message: \"Rejected(\\\"rejected by user\\\")\" }"}}
+# a command the policy forbids, which has no item: core/src/exec_policy.rs
+{"timestamp":"2026-01-15T10:00:15.200Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_8","output":"exec_command failed: CreateProcess { message: \"Rejected(\\\"`git push` rejected: blocked by policy\\\")\" }"}}
+# a command that did not start: core/src/tools/runtimes/unified_exec/launch.rs
+{"timestamp":"2026-01-15T10:00:15.210Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_31","output":"exec_command failed: CreateProcess { message: \"Rejected(\\\"No such file or directory (os error 2)\\\")\" }"}}
+# a command a hook blocked: core/src/hook_runtime.rs
+{"timestamp":"2026-01-15T10:00:15.220Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_32","output":"Command blocked by PreToolUse hook: use the test script"}}
 # a nested command that was declined
-{"timestamp":"2026-01-15T10:00:15.300Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"exec-00000000-0000-4000-8000-000000000002","command":["git","push","origin","my branch"],"cwd":"file:///work/my%20shop","parsed_cmd":[],"source":"unified_exec_startup","status":"declined","aggregated_output":"rejected by configuration","exit_code":-1,"duration":{"secs":0,"nanos":0}}}}
+{"timestamp":"2026-01-15T10:00:15.300Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"exec-00000000-0000-4000-8000-000000000002","command":["git","push","origin","my branch"],"cwd":"file:///work/my%20shop","parsed_cmd":[],"source":"agent","status":"declined"}}}
 # a command on Windows
 {"timestamp":"2026-01-15T10:00:15.400Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"exec-00000000-0000-4000-8000-000000000003","command":["C:\\Program Files\\PowerShell\\7\\pwsh.exe","-NoProfile","-Command","Get-ChildItem"],"cwd":"file:///C:/work/shop","parsed_cmd":[],"source":"unified_exec_startup","status":"completed","aggregated_output":"","exit_code":0,"duration":{"secs":0,"nanos":0}}}}
 # a patch the model called itself
@@ -118,6 +122,8 @@
 {"timestamp":"2026-01-15T10:00:18.300Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","id":"exec-00000000-0000-4000-8000-000000000005","server":"tracker","tool":"find_issue","arguments":null,"status":"failed","result":{"content":[{"type":"text","text":"no such issue"}],"isError":true}}}}
 # an MCP call of the model's that the user rejected: core/src/mcp_tool_call.rs
 {"timestamp":"2026-01-15T10:00:18.400Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","id":"call_14","server":"tracker","tool":"find_issue","arguments":{"id":7},"status":"failed","error":{"message":"user rejected MCP tool call"}}}}
+# its output: core/src/tools/context.rs McpToolOutput
+{"timestamp":"2026-01-15T10:00:18.410Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_14","output":[{"type":"input_text","text":"Wall time: 0.0000 seconds\nOutput:"},{"type":"input_text","text":"user rejected MCP tool call"}]}}
 # legacy mode, an MCP call that worked: protocol/src/protocol.rs McpToolCallEndEvent
 {"timestamp":"2026-01-15T10:00:18.500Z","type":"event_msg","payload":{"type":"mcp_tool_call_end","call_id":"exec-00000000-0000-4000-8000-000000000006","invocation":{"server":"tracker","tool":"find_issue","arguments":{"id":8}},"duration":{"secs":0,"nanos":5},"result":{"Ok":{"content":[{"type":"text","text":"Issue 8 is closed"}]}}}}
 # legacy mode, an MCP call that was refused
