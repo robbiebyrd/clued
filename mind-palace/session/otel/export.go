@@ -126,7 +126,7 @@ func (e *Exporter) ExportSession(ctx context.Context, store session.Store, accou
 	if len(spans) == 0 {
 		return out, nil
 	}
-	resource := map[string]any{"service.name": "claude-code", "telemetry.sdk.name": "clued"}
+	resource := map[string]any{"service.name": tr.Spans[0].Attrs["gen_ai.agent.name"], "telemetry.sdk.name": "clued"}
 	for k, v := range e.Resource {
 		resource[k] = v
 	}

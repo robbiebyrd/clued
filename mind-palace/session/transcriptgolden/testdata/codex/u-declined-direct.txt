@@ -1,0 +1,310 @@
+=== session ===
+agent: "codex"
+cwd: "/tmp/scratch/u-declined"
+git_branch: "main"
+last_seen: "2026-12-23T14:29:02.172Z"
+model: "gpt-6-luna"
+model_changed_at: "2026-12-23T14:28:52.877Z"
+project_path: "/tmp/scratch/u-declined"
+session_id: "01a2a34e-10bc-7372-aa57-a47e909cb2b9"
+started_at: "2026-12-23T14:28:52.071Z"
+transcript_path: "/home/user/.codex/sessions/rollout-2026-12-23T14-28-52-01a2a34e-10bc-7372-aa57-a47e909cb2b9.jsonl"
+ModelChanged: line 9, from  to gpt-6-luna at "2026-12-23T14:28:52.877Z"
+
+=== lines and what the enrichers stored ===
+0 session_meta
+1 event_msg:task_started
+2 response_item:additional_tools
+3 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "You are a coding agent in a small scratch project. Do exactly what the user asks, with as few tool calls as possible, and answer in one short sentence."
+4 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<permissions instructions>\nFilesystem sandboxing defines whi… (1120 bytes, sha256 9076251add3f)"
+5 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<multi_agent_role>You are `/root`, the primary agent in a te… (1024 bytes, sha256 1577cdf62681)"
+6 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents, delegation, or parallel agent work.</multi_agent_mode>"
+7 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<environment_context>\n  <cwd>/tmp/scratch/u-declined</cwd>\n … (429 bytes, sha256 2f31e7910a25)"
+8 world_state
+9 turn_context
+    model: {"model":"gpt-6-luna","source":"line"}
+10 event_msg:thread_settings_applied
+11 response_item:message
+    activity-kind: {"detail":"This is a test of refused tool calls: I will refuse some of them. Make all five calls, one tool call each, one after the other, each exactly once, whatever the result of the one before: 1. exec_command 'touch new.txt' with sandbox_permissions 'require_escalated' and a justification. 2. apply_patch t…","kind":"user","label":"user","tool_name":"","tool_use_id":""}
+    embedding: {"dim":2,"model":"fake","scale":4.362204551696777,"v":[127,21]}
+    search-text: "This is a test of refused tool calls: I will refuse some of … (554 bytes, sha256 6b6d7dcdebca)"
+12 event_msg:item_completed:UserMessage
+13 response_item:configuration_update
+14 response_item:function_call
+    activity-kind: {"detail":"touch new.txt","kind":"bash","label":"exec_command","tool_name":"exec_command","tool_use_id":"call 1"}
+    search-text: "exec_command {\"cmd\":\"touch new.txt\",\"justification\":\"May I create the requested new.txt file?\",\"sandbox_permissions\":\"require_escalated\"}"
+15 event_msg:item_completed:CommandExecution
+    activity-kind: {"detail":"","is_error":true,"kind":"result","label":"result","tool_name":"","tool_use_id":"call 1"}
+    error-flag: {"error_type":"tool_failure","is_error":true,"rejected":true,"rejection":"other","tool_use_id":"call 1"}
+16 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"context_tokens":5866,"day":"2026-12-23","input_tokens":5866,"message_id":"resp_021204b2df4e8f60016b2bdaa51b9c87d1b97fa02f95b48caa","model":"gpt-6-luna","output_tokens":41}
+17 response_item:function_call_output
+    activity-kind: {"detail":"exec_command failed: CreateProcess { message: \"Rejected(\\\"rejected by user\\\")\" }","is_error":true,"kind":"result","label":"result","tool_name":"","tool_use_id":"call 1"}
+    error-flag: {"error_type":"tool_failure","is_error":true,"rejected":true,"rejection":"other","tool_use_id":"call 1"}
+    search-text: "exec_command failed: CreateProcess { message: \"Rejected(\\\"rejected by user\\\")\" }"
+    tool-result-detail: {"summary":"exec_command failed: CreateProcess { message: \"Rejected(\"rejected by user\")\" }","text":"exec_command failed: CreateProcess { message: \"Rejected(\\\"rejected by user\\\")\" }","tool":"text","tool_use_id":"call 1"}
+18 event_msg:token_count
+19 response_item:custom_tool_call
+    activity-kind: {"detail":"new.txt","kind":"edit","label":"apply_patch","tool_name":"apply_patch","tool_use_id":"call 2"}
+    search-text: "apply_patch {\"input\":\"*** Begin Patch\\n*** Add File: new.txt\\n+new\\n*** End Patch\\n\"}"
+20 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":5863,"context_tokens":5937,"day":"2026-12-23","input_tokens":74,"message_id":"resp_021204b2df4e8f60016b2bdaa68c6487d1a2fe55202b6d81c7","model":"gpt-6-luna","output_tokens":29}
+21 event_msg:item_completed:FileChange
+    activity-kind: {"detail":"","is_error":true,"kind":"result","label":"result","tool_name":"","tool_use_id":"call 2"}
+    error-flag: {"error_type":"tool_failure","is_error":true,"rejected":true,"rejection":"other","tool_use_id":"call 2"}
+22 response_item:custom_tool_call_output
+    activity-kind: {"detail":"patch rejected by user","is_error":true,"kind":"result","label":"result","tool_name":"","tool_use_id":"call 2"}
+    error-flag: {"error_type":"tool_failure","is_error":true,"rejected":true,"rejection":"other","tool_use_id":"call 2"}
+    search-text: "patch rejected by user"
+    tool-result-detail: {"summary":"patch rejected by user","text":"patch rejected by user","tool":"text","tool_use_id":"call 2"}
+23 event_msg:token_count
+24 response_item:tool_search_call
+    activity-kind: {"detail":"MCP abacus add tool adding two numbers parameters a b","kind":"tool","label":"tool_search","tool_name":"tool_search","tool_use_id":"call 3"}
+    search-text: "tool_search {\"query\":\"MCP abacus add tool adding two numbers parameters a b\"}"
+25 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":5934,"context_tokens":5981,"day":"2026-12-23","input_tokens":47,"message_id":"resp_021204b2df4e8f60016b2bdaa7e76c87d1afbf5ca2840ef344","model":"gpt-6-luna","output_tokens":31}
+26 response_item:tool_search_output
+    activity-kind: {"detail":"","kind":"result","label":"result","tool_name":"","tool_use_id":"call 3"}
+    tool-result-detail: {"summary":"","tool":"text","tool_use_id":"call 3"}
+27 event_msg:token_count
+28 response_item:function_call
+    activity-kind: {"detail":"","kind":"tool","label":"mcp__abacus__add","tool_name":"mcp__abacus__add","tool_use_id":"call 4"}
+    search-text: "mcp__abacus__add {\"a\":2,\"b\":3}"
+29 event_msg:item_completed:McpToolCall
+    activity-kind: {"detail":"user rejected MCP tool call","is_error":true,"kind":"result","label":"result","tool_name":"","tool_use_id":"call 4"}
+    error-flag: {"error_type":"tool_failure","is_error":true,"rejected":true,"rejection":"other","tool_use_id":"call 4"}
+30 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":5978,"context_tokens":6419,"day":"2026-12-23","input_tokens":441,"message_id":"resp_021204b2df4e8f60016b2bdaa92a1c87d18a90a9607af2b3ca","model":"gpt-6-luna","output_tokens":24}
+31 response_item:function_call_output
+    activity-kind: {"detail":"Wall time: 0.0063 seconds Output: user rejected MCP tool call","is_error":true,"kind":"result","label":"result","tool_name":"","tool_use_id":"call 4"}
+    error-flag: {"error_type":"tool_failure","is_error":true,"rejected":true,"rejection":"other","tool_use_id":"call 4"}
+    search-text: "Wall time: 0.0063 seconds\nOutput:\nuser rejected MCP tool call"
+    tool-result-detail: {"summary":"user rejected MCP tool call","text":"user rejected MCP tool call","tool":"text","tool_use_id":"call 4"}
+32 event_msg:token_count
+33 response_item:function_call
+    activity-kind: {"detail":"","kind":"tool","label":"stock","tool_name":"stock","tool_use_id":"call 5"}
+    search-text: "stock {\"colour\":\"red\"}"
+34 event_msg:item_completed:DynamicToolCall
+35 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":6416,"context_tokens":6473,"day":"2026-12-23","input_tokens":57,"message_id":"resp_021204b2df4e8f60016b2bdaaa66c487d18c98ff4cdc3cb0aa","model":"gpt-6-luna","output_tokens":17}
+36 response_item:function_call_output
+    activity-kind: {"detail":"4 red pebbles","kind":"result","label":"result","tool_name":"","tool_use_id":"call 5"}
+    search-text: "4 red pebbles"
+    tool-result-detail: {"summary":"4 red pebbles","text":"4 red pebbles","tool":"text","tool_use_id":"call 5"}
+37 event_msg:token_count
+38 response_item:function_call
+    activity-kind: {"detail":"Which colour?","kind":"tool","label":"request_user_input","tool_name":"request_user_input","tool_use_id":"call 6"}
+    search-text: "request_user_input {\"questions\":[{\"header\":\"Colour\",\"id\":\"colour\",\"options\":[{\"description\":\"Choose red.\",\"label\":\"red\"},{\"description\":\"Choose blue.\",\"label\":\"blue\"}],\"question\":\"Which colour?\"}]}"
+39 retained_context
+40 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":6470,"context_tokens":6505,"day":"2026-12-23","input_tokens":35,"message_id":"resp_021204b2df4e8f60016b2bdaab83a487d193653b6f3b23f97f","model":"gpt-6-luna","output_tokens":58}
+41 response_item:function_call_output
+    activity-kind: {"detail":"{\"answers\":{\"colour\":{\"answers\":[\"red\"]}}}","kind":"result","label":"result","tool_name":"","tool_use_id":"call 6"}
+    search-text: "{\"answers\":{\"colour\":{\"answers\":[\"red\"]}}}"
+    tool-result-detail: {"summary":"{\"answers\":{\"colour\":{\"answers\":[\"red\"]}}}","text":"{\"answers\":{\"colour\":{\"answers\":[\"red\"]}}}","tool":"text","tool_use_id":"call 6"}
+42 event_msg:token_count
+43 event_msg:item_completed:AgentMessage
+44 response_item:message
+    activity-kind: {"detail":"done","kind":"response","label":"response","tool_name":"","tool_use_id":""}
+    search-text: "done"
+45 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":6502,"context_tokens":6587,"day":"2026-12-23","input_tokens":85,"message_id":"resp_021204b2df4e8f60016b2bdaad9a4487d190085ccf93df32eb","model":"gpt-6-luna","output_tokens":5}
+46 event_msg:token_count
+47 event_msg:task_complete
+    activity-kind: {"detail":"10.101s","kind":"turn","label":"turn","tool_name":"","tool_use_id":""}
+    system-record: {"duration_ms":10101,"subtype":"turn_duration"}
+
+=== timeline ===
+11 user: This is a test of refused tool calls: I will refuse some of them. Make all five calls, one tool call each, one after the other, each exactly once, whatever the result of the one before: 1. exec_command 'touch new.txt' with sandbox_permissions 'require_escalated' and a justification. 2. apply_patch t…
+14 bash exec_command: touch new.txt [call 1] [left out unless rejected calls are included]
+15 result:  [call 1] [error] [left out unless rejected calls are included]
+17 result: exec_command failed: CreateProcess { message: "Rejected("rejected by user")" } [call 1] [error] [left out unless rejected calls are included] {"summary":"exec_command failed: CreateProcess { message: \"Rejected(\"rejected by user\")\" }","tool":"text"}
+19 edit apply_patch: new.txt [call 2] [left out unless rejected calls are included]
+21 result:  [call 2] [error] [left out unless rejected calls are included]
+22 result: patch rejected by user [call 2] [error] [left out unless rejected calls are included] {"summary":"patch rejected by user","tool":"text"}
+24 tool tool_search: MCP abacus add tool adding two numbers parameters a b [call 3]
+26 result:  [call 3] {"summary":"","tool":"text"}
+28 tool mcp__abacus__add:  [call 4] [left out unless rejected calls are included]
+29 result: user rejected MCP tool call [call 4] [error] [left out unless rejected calls are included]
+31 result: user rejected MCP tool call [call 4] [error] [left out unless rejected calls are included] {"summary":"user rejected MCP tool call","tool":"text"}
+33 tool stock:  [call 5]
+36 result: 4 red pebbles [call 5] {"summary":"4 red pebbles","tool":"text"}
+38 tool request_user_input: Which colour? [call 6]
+41 result: {"answers":{"colour":{"answers":["red"]}}} [call 6] {"summary":"{\"answers\":{\"colour\":{\"answers\":[\"red\"]}}}","tool":"text"}
+44 response: done
+47 turn: 10.101s
+
+=== turns, usage and budget ===
+turns: {"longest_ms":10101,"mean_ms":10101,"total_ms":10101,"turns":1}
+usage by model, without a price: none
+    {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":37163,"cost_usd":0.0011,"input_tokens":6605,"key":"gpt-6-luna","messages":7,"output_tokens":205,"peak_context_tokens":6587}
+usage by day, without a price: none
+    {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":37163,"cost_usd":0.0011,"input_tokens":6605,"key":"2026-12-23","messages":7,"output_tokens":205,"peak_context_tokens":6587}
+budget context_at: "2026-12-23T14:29:02.161Z"
+budget context_from: "transcript"
+budget context_pct: 0
+budget context_size: 0
+budget context_tokens: 6592
+budget has_context: true
+budget has_session_cost: true
+budget model: "gpt-6-luna"
+budget session_cost_from: "usage"
+budget session_cost_usd: 0.0011
+budget today_cost_usd: 0.0011
+budget today_priced: true
+budget today_tokens: 43973
+budget unpriced: []
+
+=== errors ===
+17 tool_failure: exec_command failed: CreateProcess { message: "Rejected(\"rejected by user\")" }
+22 tool_failure: patch rejected by user
+31 tool_failure: Wall time: 0.0063 seconds Output: user rejected MCP tool call
+
+=== search ===
+rejected
+    17: exec_command failed: CreateProcess { message: "Rejected(\"rejected by user\")" }
+    22: patch rejected by user
+    31: Wall time: 0.0063 seconds Output: user rejected MCP tool call
+
+=== store queries ===
+last model before line 10: "gpt-6-luna"
+activities: bash 1, edit 1, other 30, response 1, result 9, tool 4, turn 1, user 1
+errors: tool_failure 3
+folders of the lines: {"(none)":45,"/tmp/scratch/u-declined":3}
+
+=== event excerpts ===
+3 response_item: "You are a coding agent in a small scratch project. Do exactly what the user asks, with as few tool calls as possible, and answer in one short sentence."
+4 response_item: "<permissions instructions>\nFilesystem sandboxing defines whi… (512 bytes, sha256 2a9cdd3942c8)"
+5 response_item: "<multi_agent_role>You are `/root`, the primary agent in a te… (512 bytes, sha256 a2b154361fcc)"
+6 response_item: "<multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents, delegation, or parallel agent work.</multi_agent_mode>"
+7 response_item: "<environment_context>\n  <cwd>/tmp/scratch/u-declined</cwd>\n … (429 bytes, sha256 2f31e7910a25)"
+11 response_item: "This is a test of refused tool calls: I will refuse some of … (512 bytes, sha256 4161de47768a)"
+14 response_item: "exec_command {\"cmd\":\"touch new.txt\",\"justification\":\"May I create the requested new.txt file?\",\"sandbox_permissions\":\"require_escalated\"}"
+17 response_item: "exec_command failed: CreateProcess { message: \"Rejected(\\\"rejected by user\\\")\" }"
+19 response_item: "apply_patch {\"input\":\"*** Begin Patch\\n*** Add File: new.txt\\n+new\\n*** End Patch\\n\"}"
+22 response_item: "patch rejected by user"
+24 response_item: "tool_search {\"query\":\"MCP abacus add tool adding two numbers parameters a b\"}"
+28 response_item: "mcp__abacus__add {\"a\":2,\"b\":3}"
+31 response_item: "Wall time: 0.0063 seconds\nOutput: user rejected MCP tool call"
+33 response_item: "stock {\"colour\":\"red\"}"
+36 response_item: "4 red pebbles"
+38 response_item: "request_user_input {\"questions\":[{\"header\":\"Colour\",\"id\":\"colour\",\"options\":[{\"description\":\"Choose red.\",\"label\":\"red\"},{\"description\":\"Choose blue.\",\"label\":\"blue\"}],\"question\":\"Which colour?\"}]}"
+41 response_item: "{\"answers\":{\"colour\":{\"answers\":[\"red\"]}}}"
+44 response_item: "done"
+
+=== memory note ===
+## First request
+This is a test of refused tool calls: I will refuse some of them. Make all five calls, one tool call each, one after the other, each exactly once, whatever the result of the one before: 1. exec_command 'touch new.txt' with sandbox_permissions 'require_escalated' and a justification. 2. apply_patch t…
+## Last reply
+done
+
+=== digest ===
+# Activity report 2026-12-23
+
+## Session 01a2a34e-10bc-7372-aa57-a47e909cb2b9
+project: /tmp/scratch/u-declined · model: gpt-6-luna · from 2026-12-23 14:28 to 14:29 UTC
+
+[14:28] 👤 user: This is a test of refused tool calls: I will refuse some of them. Make all five calls, one tool call each, one after the…
+[14:29] 🤖 response: done
+
+=== trace ===
+invoke_agent codex, 10.101s
+    clued.cwd: "/tmp/scratch/u-declined"
+    clued.git_branch: "main"
+    clued.project_path: "/tmp/scratch/u-declined"
+    gen_ai.agent.name: "codex"
+    gen_ai.conversation.id: "01a2a34e-10bc-7372-aa57-a47e909cb2b9"
+    gen_ai.operation.name: "invoke_agent"
+    gen_ai.response.model: "gpt-6-luna"
+    gen_ai.usage.cache_creation.input_tokens: 0
+    gen_ai.usage.cache_read.input_tokens: 37163
+    gen_ai.usage.input_tokens: 6605
+    gen_ai.usage.output_tokens: 205
+
+=== page ===
+# /tmp/scratch/u-declined
+
+- **Session:** 01a2a34e-10bc-7372-aa57-a47e909cb2b9
+- **Branch:** main
+- **Started:** 2026-12-23 14:28 UTC
+- **Last seen:** 2026-12-23 14:29 UTC
+
+## User · 2026-12-23 14:28 UTC
+
+This is a test of refused tool calls: I will refuse some of … (554 bytes, sha256 6b6d7dcdebca)
+
+## Assistant · 2026-12-23 14:28 UTC
+
+- 🔧 **exec_command** `touch new.txt`
+
+<details><summary>⚠️ Error</summary>
+
+```
+exec_command failed: CreateProcess { message: "Rejected(\"rejected by user\")" }
+```
+
+</details>
+
+- 🔧 **apply_patch** `new.txt`
+
+<details><summary>⚠️ Error</summary>
+
+```
+patch rejected by user
+```
+
+</details>
+
+- 🔧 **tool_search** `MCP abacus add tool adding two numbers parameters a b`
+
+<details><summary>Result</summary>
+
+```
+
+```
+
+</details>
+
+- 🔧 **mcp__abacus__add** `{"a":2,"b":3}`
+
+<details><summary>⚠️ Error</summary>
+
+```
+Wall time: 0.0063 seconds
+Output:
+user rejected MCP tool call
+```
+
+</details>
+
+- 🔧 **stock** `{"colour":"red"}`
+
+<details><summary>Result</summary>
+
+```
+4 red pebbles
+```
+
+</details>
+
+- 🔧 **request_user_input** `Which colour?`
+
+<details><summary>Result</summary>
+
+```
+{"answers":{"colour":{"answers":["red"]}}}
+```
+
+</details>
+
+done

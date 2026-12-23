@@ -332,3 +332,30 @@ func TestACodexSessionBuildsItsTrace(t *testing.T) {
 		}
 	}
 }
+
+// A session without hook events says which agent it is of.
+func TestTraceNamesTheAgentOfTheSession(t *testing.T) {
+	at := time.Date(2026, 12, 23, 14, 0, 0, 0, time.UTC)
+	for agent, want := range map[string]string{"": "claude-code", session.AgentClaudeCode: "claude-code", session.AgentCodex: "codex"} {
+		full := session.Doc{"session_id": "s1", "started_at": at, "last_seen": at.Add(time.Second)}
+		if agent != "" {
+			full["agent"] = agent
+		}
+		root := otel.Build(account, full).Spans[0]
+		if root.Name != "invoke_agent "+want || root.Attrs["gen_ai.agent.name"] != want {
+			t.Errorf("agent %q: the root is %q of %v, want %q", agent, root.Name, root.Attrs["gen_ai.agent.name"], want)
+		}
+	}
+}
+
+func TestTheServiceIsTheAgent(t *testing.T) {
+	c, srv := newCollector(t)
+	st := memsession.New()
+	must(t, st.UpsertSession(ctx, session.Session{SessionID: "c1", AccountID: account, Agent: session.AgentCodex, LastSeen: t0}))
+	_, err := (&otel.Exporter{Endpoint: srv.URL + "/v1/traces", StateDir: t.TempDir()}).ExportSession(ctx, st, account, "c1")
+	must(t, err)
+	resource := c.requests[0]["resourceSpans"].([]any)[0].(map[string]any)["resource"].(map[string]any)
+	if got := attr(resource, "service.name"); got != "codex" {
+		t.Errorf("service.name = %v, want codex", got)
+	}
+}

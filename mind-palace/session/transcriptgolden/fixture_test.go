@@ -124,7 +124,7 @@ func seed(t *testing.T, inner session.Store) *seeded {
 			t.Fatal(err)
 		}
 	}
-	st := agentstore.Wrap(linestore.Wrap(&fixedStore{Store: inner}), adapters.Default())
+	st := agentstore.Wrap(linestore.Wrap(&fixedStore{Store: inner, at: storedAt}), adapters.Default())
 
 	projects := t.TempDir()
 	folder := filepath.Join(projects, projectDir)
@@ -219,64 +219,67 @@ func (fakeEmbedder) Embed(_ context.Context, texts []string, _ session.InputKind
 }
 
 // fixedStore hides what a store takes from its clock and its counters: the
-// created_at of lines and blobs reads as storedAt, a ModelChanged event is
-// stored at the time it names (storedAt when its line had none, so it is
-// the test's), and a hook event's id is the tool call it belongs to.
-type fixedStore struct{ session.Store }
+// created_at of lines and blobs reads as at, a ModelChanged event is stored
+// at the time it names (at when its line had none, so it is the test's), and
+// a hook event's id is the tool call it belongs to.
+type fixedStore struct {
+	session.Store
+	at time.Time
+}
 
-func fixed(docs []session.Doc, err error) ([]session.Doc, error) {
+func (s *fixedStore) fixed(docs []session.Doc, err error) ([]session.Doc, error) {
 	for _, d := range docs {
 		if _, ok := d["created_at"]; ok {
-			d["created_at"] = storedAt
+			d["created_at"] = s.at
 		}
 	}
 	return docs, err
 }
 
 func (s *fixedStore) TranscriptLines(ctx context.Context, q session.LineQuery) ([]session.Doc, error) {
-	return fixed(s.Store.TranscriptLines(ctx, q))
+	return s.fixed(s.Store.TranscriptLines(ctx, q))
 }
 
 func (s *fixedStore) SubagentLines(ctx context.Context, accountID, sessionID, subagentID string) ([]session.Doc, error) {
-	return fixed(s.Store.SubagentLines(ctx, accountID, sessionID, subagentID))
+	return s.fixed(s.Store.SubagentLines(ctx, accountID, sessionID, subagentID))
 }
 
 func (s *fixedStore) Blobs(ctx context.Context, accountID, sessionID string) ([]session.Doc, error) {
-	return fixed(s.Store.Blobs(ctx, accountID, sessionID))
+	return s.fixed(s.Store.Blobs(ctx, accountID, sessionID))
 }
 
 func (s *fixedStore) Activities(ctx context.Context, q session.ActivityQuery) ([]session.Doc, error) {
-	return fixed(s.Store.Activities(ctx, q))
+	return s.fixed(s.Store.Activities(ctx, q))
 }
 
 func (s *fixedStore) ErrorLines(ctx context.Context, q session.ErrorQuery) ([]session.Doc, error) {
-	return fixed(s.Store.ErrorLines(ctx, q))
+	return s.fixed(s.Store.ErrorLines(ctx, q))
 }
 
 func (s *fixedStore) RejectedToolUses(ctx context.Context, q session.ActivityQuery) ([]session.Doc, error) {
-	return fixed(s.Store.RejectedToolUses(ctx, q))
+	return s.fixed(s.Store.RejectedToolUses(ctx, q))
 }
 
 func (s *fixedStore) SearchTranscripts(ctx context.Context, q session.TextQuery) ([]session.Doc, error) {
-	return fixed(s.Store.SearchTranscripts(ctx, q))
+	return s.fixed(s.Store.SearchTranscripts(ctx, q))
 }
 
 func (s *fixedStore) UnenrichedSince(ctx context.Context, collection, enricher string, since time.Time, limit int) ([]session.Doc, error) {
-	return fixed(s.Store.UnenrichedSince(ctx, collection, enricher, since, limit))
+	return s.fixed(s.Store.UnenrichedSince(ctx, collection, enricher, since, limit))
 }
 
 func (s *fixedStore) FullSession(ctx context.Context, accountID, sessionID string) (session.Doc, error) {
 	full, err := s.Store.FullSession(ctx, accountID, sessionID)
 	for _, part := range []string{"transcript_lines", "subagent_lines", "blobs"} {
-		_, _ = fixed(full.Docs(part), nil)
+		_, _ = s.fixed(full.Docs(part), nil)
 	}
 	return full, err
 }
 
 func (s *fixedStore) InsertHookEvent(ctx context.Context, ev session.Doc) error {
 	if ev["hook_event_name"] == session.ModelChangedEventName {
-		if at, _ := ev["at"].(time.Time); at.After(now) {
-			ev["at"] = storedAt
+		if at, _ := ev["at"].(time.Time); at.After(s.at) {
+			ev["at"] = s.at
 		}
 		ev["created_at"] = ev["at"]
 	}

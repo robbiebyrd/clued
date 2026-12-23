@@ -122,6 +122,9 @@ func summarizeResult(a *record.Action, claudeCode bool) ToolResultDetail {
 	case ResultText:
 		text := orOutput(facts.Text)
 		d.Text = capText(stripANSI(text), outputCap)
+		if a.Error != nil && a.Error.Message != "" {
+			text = a.Error.Message // what came out before the error is not why it failed
+		}
 		d.Summary = activityDetail(firstLine(text))
 	case ResultEdit, ResultWrite:
 		readChanges(&d, c, claudeCode)

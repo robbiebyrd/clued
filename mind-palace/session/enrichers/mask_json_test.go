@@ -66,9 +66,14 @@ func TestSearchTextMasksCredentialsInArguments(t *testing.T) {
 		mask := "[REDACTED:" + label + "]"
 		for _, beside := range besides {
 			for place, input := range inArguments(t, "x"+beside+" "+beside+secret+beside+" y") {
-				want, _ := json.Marshal(inArguments(t, "x"+beside+" "+beside+mask+beside+" y")[place])
+				masked := inArguments(t, "x"+beside+" "+beside+mask+beside+" y")[place]
 				for agent, doc := range callLines(t, input) {
-					if got := enrichOf(t, SearchText, doc); got != "T "+string(want) {
+					want := jsonText(t, masked)
+					if agent == session.AgentClaudeCode {
+						escaped, _ := json.Marshal(masked)
+						want = string(escaped)
+					}
+					if got := enrichOf(t, SearchText, doc); got != "T "+want {
 						t.Errorf("%s, %s after %q in %s:\n got %s\nwant T %s", agent, label, beside, place, got, want)
 					}
 				}
@@ -84,7 +89,7 @@ func TestSearchTextOfACutCredentialInArguments(t *testing.T) {
 	more := strings.Repeat(" more", 20)
 	for label, secret := range madeUpSecrets() {
 		mask := "[REDACTED:" + label + "]"
-		for beside, escaped := range map[string]string{" ": " ", "\n": `\n`, "<": fmt.Sprintf(`\u%04x`, '<')} {
+		for beside, escaped := range map[string]string{" ": " ", "\n": `\n`, "\x01": `\u0001`} {
 			for at := 1; at < len(secret); at++ { // so much of it is before the cut
 				before := strings.Repeat("a", 500-len(head)-at-len(escaped))
 				// The mask is whole, and followed by what still fits.

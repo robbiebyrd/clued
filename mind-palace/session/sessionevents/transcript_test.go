@@ -324,3 +324,17 @@ func TestExcerptOfAnInputThatIsNoObject(t *testing.T) {
 		}
 	}
 }
+
+// TestExcerptIsForAReader: arguments read as the model wrote them, and the
+// base64 of a picture is left out.
+func TestExcerptIsForAReader(t *testing.T) {
+	picture := strings.Repeat("iVBORw0KGgo1", 60)
+	for payload, want := range map[string]string{
+		`{"type":"custom_tool_call","call_id":"c","name":"exec","input":"a => b && c"}`:                                             `exec {"input":"a => b && c"}`,
+		`{"type":"custom_tool_call_output","call_id":"c","output":"{\"type\":\"image\",\"data\":\"` + picture + `\"} two pebbles"}`: `{"type":"image","data":"…"} two pebbles`,
+	} {
+		if got := excerptText(session.AgentCodex, 0, lineMap(tail.DecodeLine(`{"type":"response_item","payload":`+payload+`}`))); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}

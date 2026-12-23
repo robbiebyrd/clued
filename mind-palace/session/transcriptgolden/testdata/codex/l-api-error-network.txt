@@ -1,0 +1,108 @@
+=== session ===
+agent: "codex"
+cwd: "/tmp/scratch/l-api-refused"
+git_branch: "main"
+last_seen: "2026-12-23T14:21:45.837Z"
+model: "gpt-6-luna"
+model_changed_at: "2026-12-23T14:21:45.802Z"
+project_path: "/tmp/scratch/l-api-refused"
+session_id: "01a2a347-8eae-7e31-8b05-1fe1351e5808"
+started_at: "2026-12-23T14:21:45.563Z"
+transcript_path: "/home/user/.codex/sessions/rollout-2026-12-23T14-21-45-01a2a347-8eae-7e31-8b05-1fe1351e5808.jsonl"
+ModelChanged: line 7, from  to gpt-6-luna at "2026-12-23T14:21:45.802Z"
+
+=== lines and what the enrichers stored ===
+0 session_meta
+1 event_msg:task_started
+2 response_item:additional_tools
+3 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "You are a coding agent in a small scratch project. Do exactly what the user asks, with as few tool calls as possible, and answer in one short sentence."
+4 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<permissions instructions>\nFilesystem sandboxing defines whi… (424 bytes, sha256 6bcc7520bcd4)"
+5 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<environment_context>\n  <cwd>/tmp/scratch/l-api-refused</cwd… (435 bytes, sha256 e025dcae06bf)"
+6 world_state
+7 turn_context
+    model: {"model":"gpt-6-luna","source":"line"}
+8 event_msg:thread_settings_applied
+9 response_item:message
+    activity-kind: {"detail":"Say pong.","kind":"user","label":"user","tool_name":"","tool_use_id":""}
+    search-text: "Say pong."
+10 event_msg:item_completed:UserMessage
+11 event_msg:task_complete
+    activity-kind: {"detail":"Connection failed: error sending request","kind":"api_error","label":"api_error","tool_name":"","tool_use_id":""}
+    error-flag: {"error_type":"api_error","is_error":true}
+    system-record: {"duration_ms":274,"message":"Connection failed: error sending request","subtype":"api_error"}
+
+=== timeline ===
+9 user: Say pong.
+11 api_error: Connection failed: error sending request
+
+=== turns, usage and budget ===
+turns: {"longest_ms":274,"mean_ms":274,"total_ms":274,"turns":1}
+usage by model, without a price: none
+usage by day, without a price: none
+budget context_pct: 0
+budget context_size: 0
+budget context_tokens: 0
+budget has_context: false
+budget has_session_cost: false
+budget session_cost_usd: 0
+budget today_cost_usd: 0
+budget today_priced: true
+budget today_tokens: 0
+budget unpriced: []
+
+=== errors ===
+11 api_error: http_connection_failed: Connection failed: error sending request
+
+=== search ===
+connection
+
+=== store queries ===
+last model before line 8: "gpt-6-luna"
+activities: api_error 1, other 10, user 1
+errors: api_error 1
+folders of the lines: {"(none)":10,"/tmp/scratch/l-api-refused":2}
+
+=== event excerpts ===
+3 response_item: "You are a coding agent in a small scratch project. Do exactly what the user asks, with as few tool calls as possible, and answer in one short sentence."
+4 response_item: "<permissions instructions>\nFilesystem sandboxing defines whi… (424 bytes, sha256 27ee4b61cec3)"
+5 response_item: "<environment_context>\n  <cwd>/tmp/scratch/l-api-refused</cwd… (435 bytes, sha256 e025dcae06bf)"
+9 response_item: "Say pong."
+
+=== memory note ===
+## First request
+Say pong.
+
+=== digest ===
+# Activity report 2026-12-23
+
+## Session 01a2a347-8eae-7e31-8b05-1fe1351e5808
+project: /tmp/scratch/l-api-refused · model: gpt-6-luna · from 2026-12-23 14:21 to 14:21 UTC
+
+[14:21] 👤 user: Say pong.
+
+=== trace ===
+invoke_agent codex, 274ms
+    clued.cwd: "/tmp/scratch/l-api-refused"
+    clued.git_branch: "main"
+    clued.project_path: "/tmp/scratch/l-api-refused"
+    gen_ai.agent.name: "codex"
+    gen_ai.conversation.id: "01a2a347-8eae-7e31-8b05-1fe1351e5808"
+    gen_ai.operation.name: "invoke_agent"
+
+=== page ===
+# /tmp/scratch/l-api-refused
+
+- **Session:** 01a2a347-8eae-7e31-8b05-1fe1351e5808
+- **Branch:** main
+- **Started:** 2026-12-23 14:21 UTC
+- **Last seen:** 2026-12-23 14:21 UTC
+
+## User · 2026-12-23 14:21 UTC
+
+Say pong.

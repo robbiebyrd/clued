@@ -1,0 +1,181 @@
+=== session ===
+agent: "codex"
+cwd: "/tmp/scratch/k-image"
+git_branch: "main"
+last_seen: "2026-12-23T14:18:46.571Z"
+model: "gpt-6-luna"
+model_changed_at: "2026-12-23T14:18:43.946Z"
+project_path: "/tmp/scratch/k-image"
+session_id: "01a2a344-c68c-7ce0-be7f-96b47cbc767d"
+started_at: "2026-12-23T14:18:43.682Z"
+transcript_path: "/home/user/.codex/sessions/rollout-2026-12-23T14-18-43-01a2a344-c68c-7ce0-be7f-96b47cbc767d.jsonl"
+ModelChanged: line 6, from  to gpt-6-luna at "2026-12-23T14:18:43.946Z"
+
+=== lines and what the enrichers stored ===
+0 session_meta
+1 event_msg:task_started
+2 response_item:additional_tools
+3 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "You are a coding agent in a small scratch project. Do exactly what the user asks, with as few tool calls as possible, and answer in one short sentence."
+4 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "<permissions instructions>\nFilesystem sandboxing defines whi… (424 bytes, sha256 6bcc7520bcd4)"
+5 world_state
+6 turn_context
+    model: {"model":"gpt-6-luna","source":"line"}
+7 event_msg:thread_settings_applied
+8 response_item:message
+    activity-kind: {"detail":"","kind":"other","label":"injected","tool_name":"","tool_use_id":""}
+    search-text: "# AGENTS.md instructions for /tmp/scratch/k-image\n\n<INSTRUCT… (562 bytes, sha256 247ac2f4789a)"
+9 world_state
+10 response_item:message
+    activity-kind: {"blocks":["other"],"detail":"Which two colours does this picture have? Then look at pebble.png with your view_image tool and say whether it is the same picture.","kind":"user","label":"user","tool_name":"","tool_use_id":""}
+    embedding: {"dim":2,"model":"fake","scale":1.0314960479736328,"v":[127,22]}
+    search-text: "Which two colours does this picture have? Then look at pebble.png with your view_image tool and say whether it is the same picture."
+11 event_msg:item_completed:UserMessage
+12 response_item:configuration_update
+13 response_item:custom_tool_call
+    activity-kind: {"detail":"const r = await tools.view_image({path:\"/tmp/scratch/k-image/pebble.png\"}); image(r.image_url);","kind":"tool","label":"exec","tool_name":"exec","tool_use_id":"call 1"}
+    search-text: "exec {\"input\":\"const r = await tools.view_image({path:\\\"/tmp/scratch/k-image/pebble.png\\\"}); image(r.image_url);\\n\"}"
+14 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":4736,"context_tokens":5225,"day":"2026-12-23","input_tokens":489,"message_id":"resp_0164caa6876c1b16016b2bd84424fc87d19c5413b2493929b3","model":"gpt-6-luna","output_tokens":55}
+15 event_msg:item_completed:ImageView
+    activity-kind: {"detail":"pebble.png","kind":"read","label":"view_image","tool_name":"view_image","tool_use_id":"call 2"}
+    search-text: "view_image {\"path\":\"/tmp/scratch/k-image/pebble.png\"}"
+    tool-result-detail: {"file_path":"/tmp/scratch/k-image/pebble.png","summary":"pebble.png","tool":"read","tool_use_id":"call 2"}
+16 response_item:custom_tool_call_output
+    activity-kind: {"detail":"Script completed Wall time 0.0 seconds Output:","kind":"result","label":"result","tool_name":"","tool_use_id":"call 1"}
+    search-text: "Script completed\nWall time 0.0 seconds\nOutput:"
+    tool-result-detail: {"summary":"Script completed","text":"Script completed\nWall time 0.0 seconds\nOutput:\n","tool":"text","tool_use_id":"call 1"}
+17 event_msg:token_count
+18 event_msg:item_completed:AgentMessage
+19 response_item:message
+    activity-kind: {"detail":"The picture has red and blue; `pebble.png` is the same picture.","kind":"response","label":"response","tool_name":"","tool_use_id":""}
+    embedding: {"dim":2,"model":"fake","scale":0.4960629940032959,"v":[127,22]}
+    search-text: "The picture has red and blue; `pebble.png` is the same picture."
+20 token_usage_record
+    usage: {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":5222,"context_tokens":5305,"day":"2026-12-23","input_tokens":83,"message_id":"resp_0164caa6876c1b16016b2bd845be0c87d192bab79f4ba2243d","model":"gpt-6-luna","output_tokens":22}
+21 event_msg:token_count
+22 event_msg:task_complete
+    activity-kind: {"detail":"2.889s","kind":"turn","label":"turn","tool_name":"","tool_use_id":""}
+    system-record: {"duration_ms":2889,"subtype":"turn_duration"}
+
+=== timeline ===
+10 user: Which two colours does this picture have? Then look at pebble.png with your view_image tool and say whether it is the same picture. [with other]
+13 tool exec: const r = await tools.view_image({path:"/tmp/scratch/k-image/pebble.png"}); image(r.image_url); [call 1]
+15 read view_image: pebble.png [call 2] {"file_path":"/tmp/scratch/k-image/pebble.png","summary":"pebble.png","tool":"read"}
+16 result: Script completed [call 1] {"summary":"Script completed","tool":"text"}
+19 response: The picture has red and blue; `pebble.png` is the same picture.
+22 turn: 2.889s
+
+=== turns, usage and budget ===
+turns: {"longest_ms":2889,"mean_ms":2889,"total_ms":2889,"turns":1}
+usage by model, without a price: none
+    {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":9958,"cost_usd":0.0002,"input_tokens":572,"key":"gpt-6-luna","messages":2,"output_tokens":77,"peak_context_tokens":5305}
+usage by day, without a price: none
+    {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":9958,"cost_usd":0.0002,"input_tokens":572,"key":"2026-12-23","messages":2,"output_tokens":77,"peak_context_tokens":5305}
+budget context_at: "2026-12-23T14:18:46.552Z"
+budget context_from: "transcript"
+budget context_pct: 0
+budget context_size: 0
+budget context_tokens: 5327
+budget has_context: true
+budget has_session_cost: true
+budget model: "gpt-6-luna"
+budget session_cost_from: "usage"
+budget session_cost_usd: 0.0002
+budget today_cost_usd: 0.0002
+budget today_priced: true
+budget today_tokens: 10607
+budget unpriced: []
+
+=== search ===
+pebble.png
+    10: Which two colours does this picture have? Then look at pebble.png with your view_image tool and say whether it is the same picture.
+    13: exec {"input":"const r = await tools.view_image({path:\"/tmp/scratch/k-image/pebble.png\"}); image(r.image_url);\n"}
+    15: view_image {"path":"/tmp/scratch/k-image/pebble.png"}
+    19: The picture has red and blue; `pebble.png` is the same picture.
+
+=== store queries ===
+last model before line 7: "gpt-6-luna"
+activities: other 17, read 1, response 1, result 1, tool 1, turn 1, user 1
+errors: none
+folders of the lines: {"(none)":21,"/tmp/scratch/k-image":2}
+
+=== event excerpts ===
+3 response_item: "You are a coding agent in a small scratch project. Do exactly what the user asks, with as few tool calls as possible, and answer in one short sentence."
+4 response_item: "<permissions instructions>\nFilesystem sandboxing defines whi… (424 bytes, sha256 27ee4b61cec3)"
+8 response_item: "# AGENTS.md instructions for /tmp/scratch/k-image\n\n<INSTRUCT… (512 bytes, sha256 efb4913fdc58)"
+10 response_item: "Which two colours does this picture have? Then look at pebble.png with your view_image tool and say whether it is the same picture."
+13 response_item: "exec {\"input\":\"const r = await tools.view_image({path:\\\"/tmp/scratch/k-image/pebble.png\\\"}); image(r.image_url);\\n\"}"
+15 event_msg: "view_image {\"path\":\"/tmp/scratch/k-image/pebble.png\"}"
+16 response_item: "Script completed\nWall time 0.0 seconds\nOutput:\n"
+19 response_item: "The picture has red and blue; `pebble.png` is the same picture."
+
+=== memory note ===
+## First request
+Which two colours does this picture have? Then look at pebble.png with your view_image tool and say whether it is the same picture.
+## Last reply
+The picture has red and blue; `pebble.png` is the same picture.
+
+=== digest ===
+# Activity report 2026-12-23
+
+## Session 01a2a344-c68c-7ce0-be7f-96b47cbc767d
+project: /tmp/scratch/k-image · model: gpt-6-luna · from 2026-12-23 14:18 to 14:18 UTC
+
+[14:18] 👤 user: Which two colours does this picture have? Then look at pebble.png with your view_image tool and say whether it is the sa…
+[14:18] 🤖 response: The picture has red and blue; `pebble.png` is the same picture.
+
+=== trace ===
+invoke_agent codex, 2.889s
+    clued.cwd: "/tmp/scratch/k-image"
+    clued.git_branch: "main"
+    clued.project_path: "/tmp/scratch/k-image"
+    gen_ai.agent.name: "codex"
+    gen_ai.conversation.id: "01a2a344-c68c-7ce0-be7f-96b47cbc767d"
+    gen_ai.operation.name: "invoke_agent"
+    gen_ai.response.model: "gpt-6-luna"
+    gen_ai.usage.cache_creation.input_tokens: 0
+    gen_ai.usage.cache_read.input_tokens: 9958
+    gen_ai.usage.input_tokens: 572
+    gen_ai.usage.output_tokens: 77
+
+=== page ===
+# /tmp/scratch/k-image
+
+- **Session:** 01a2a344-c68c-7ce0-be7f-96b47cbc767d
+- **Branch:** main
+- **Started:** 2026-12-23 14:18 UTC
+- **Last seen:** 2026-12-23 14:18 UTC
+
+## User · 2026-12-23 14:18 UTC
+
+Which two colours does this picture have? Then look at pebble.png with your view_image tool and say whether it is the same picture.
+
+## Assistant · 2026-12-23 14:18 UTC
+
+- 🔧 **exec** `const r = await tools.view_image({path:"/tmp/scratch/k-image/pebble.png"}); image(r.image_url);`
+
+- 🔧 **view_image** `/tmp/scratch/k-image/pebble.png`
+
+<details><summary>Result</summary>
+
+```
+
+```
+
+</details>
+
+<details><summary>Result</summary>
+
+```
+Script completed
+Wall time 0.0 seconds
+Output:
+```
+
+</details>
+
+The picture has red and blue; `pebble.png` is the same picture.
