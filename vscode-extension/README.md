@@ -27,22 +27,25 @@ Each section remembers its own choices per workspace.
 which statuses the workflow allows next for that document, shows them in a
 dropdown, and applies the one you pick. The service can still refuse a move,
 for example completing a story with an open acceptance criterion. Its
-message is shown, and nothing changes. The extension writes nothing else.
+message is shown, and nothing changes. Apart from the preview's checkboxes,
+the extension writes nothing else.
 
 ## Sessions
 
-The **Sessions** section lists the Claude Code sessions clued captured for
-this repository: every worktree's, and Claude Code cloud sessions with the
-same git origin. **All sessions** comes first, then the sessions with the
-most recent first. Each row shows the session's title (or the start of its
+The **Sessions** section lists the sessions clued captured for this
+repository (Claude Code's and Codex's): every worktree's, and Claude Code
+cloud sessions with the same git origin; a repository without an `origin`
+remote is matched by its top folder's path instead. The newest 100 are
+listed, and a session with no events and no title is left out. **All
+sessions** comes first, then the sessions with the most recent first. Each row shows the session's title (or the start of its
 id), its live state and when it was last seen (`working · now`,
 `waiting · 8m`, `ended · 2d`), how many of the listed plans and stories it
 changed, and the folder it ran in when that is not this one. Hover a row for
 the id, start time, model, folder and pull request.
 
 Click a session to narrow Plans and Stories to the documents it created or
-changed, Archived included; the session's title then shows beside each
-section's name. **All sessions** shows everything again. The choice is kept
+changed (the **Archived** group too, when it is shown); the session's title
+then shows beside each section's name. **All sessions** shows everything again. The choice is kept
 per workspace, and goes back to All sessions when the session is no longer
 listed. The list refreshes with the rest of the panel, with its own Refresh
 button, and every minute while the section is open.
@@ -121,24 +124,34 @@ yet.
 Every read and every status change runs the `mind-palace` CLI (`plan list`,
 `story list`, `config`, `get`, `transitions`, `set-status`, `set-checkbox`,
 `session find`)
-in the workspace folder, so the repository's `mind-palace.config.yaml`
-applies; the other reads are the preview's first look at a document's own
-file and `git remote get-url origin` and `git rev-parse --git-common-dir`,
-which say whose sessions to list. The CLI runs without
+in the workspace folder, so the repository's `mind-palace.config.yaml` (or
+`.json`) applies; the other reads are the preview's first look at a
+document's own file and `git remote get-url origin` and
+`git rev-parse --path-format=absolute --git-common-dir`, which say whose
+sessions to list and get ten seconds each. The workspace folder is the first
+one that holds `mind-palace.config.yaml`, `mind-palace.config.json`,
+`docs/plans` or `docs/stories`; in a multi-root workspace its name shows
+beside each section's name. The CLI runs without
 `CLAUDE_CODE_SESSION_ID` in its environment, so nothing VSCode writes is
 credited to a session. The binary is
 the first of these that exists:
 
-1. The `clued.binaryPath` setting. It must be an absolute path, and it can
-   only be set in user (machine) settings, never by a workspace.
-2. The workspace's own `scripts/clued` shim, in trusted workspaces only.
+1. The `clued.binaryPath` setting. It must be the absolute path of an
+   existing file, and it can only be set in user (machine) settings, never
+   by a workspace.
+2. The workspace's own `scripts/clued` shim, in trusted workspaces only, and
+   never on Windows (it is a bash script).
 3. `mind-palace` on `PATH`.
 4. `$CLAUDE_PLUGIN_DATA/bin/mind-palace`, else
    `~/.claude/plugins/data/clued/bin/mind-palace`, where the clued plugin
    keeps it.
 
-The sections refresh by themselves when a file under the plans or stories
-directory, or the mind-palace config, changes. In
+On Windows the binary is `mind-palace.exe`. When none is found the sections
+say so and ask for `clued.binaryPath`.
+
+The sections refresh by themselves when a `.md` file under the plans or
+stories directory, or `mind-palace.config.yaml` or `.json`, is created,
+changed or deleted. In
 [remote mode](../README.md#remote-mode) changes other people make on the
 server show up after you press Refresh.
 
@@ -156,20 +169,24 @@ while. The timeout is two minutes.
 
 In an untrusted workspace the sections still load, but the extension never
 runs the workspace's `scripts/clued`, Advance Status is hidden and
-refused, and the preview's checkboxes cannot be clicked.
+refused, the preview's checkboxes cannot be clicked, and the sessions are
+looked up by the folder's path, not its git origin (git would read the
+repository's own config).
 
 ## Install
 
 Install **Clued: Plans and Stories** (`robbiebyrd.clued-vscode`) from the
 Visual Studio Marketplace, or run
-`code --install-extension robbiebyrd.clued-vscode`. Each release's `.vsix`
+`code --install-extension robbiebyrd.clued-vscode`. It needs VSCode 1.90 or
+later. Each release's `.vsix`
 is also attached to its GitHub release, `clued-vscode-v<version>`, for
 **Install from VSIX…**.
 
 ## Build and install from source
 
-You need Node 22 or later (the release tooling needs it; `mise.toml` at the
-repository root pins it).
+You need Node 22 or later (`@vscode/vsce` needs 22 and semantic-release
+22.14; `mise.toml` at the repository root pins 22, and `package.json`'s
+`engines.node` lets the build and tests run on 20).
 
 ```bash
 cd vscode-extension
@@ -180,15 +197,18 @@ code --install-extension clued-vscode-*.vsix
 ```
 
 `npm run build` bundles `src/` into `dist/extension.js` with esbuild. To try
-a change without installing, open `vscode-extension/` in VSCode and start
-**Run Extension** (F5) with an `extensionHost` launch configuration.
+a change without installing, open `vscode-extension/` in VSCode and start it
+(F5) with an `extensionHost` launch configuration; the folder ships none, so
+add one to `.vscode/launch.json` first.
 
 ## Releases
 
-Every push to main that touches `vscode-extension/` runs
-`.github/workflows/vscode-extension.yml`: the `check` job type-checks,
+Every push to main that touches `vscode-extension/` or the workflow itself
+runs `.github/workflows/vscode-extension.yml`: the `check` job type-checks,
 tests and packages the extension (it also runs on pull requests), and the
-`release` job runs semantic-release (`release.config.mjs`). semantic-release
+`release` job runs semantic-release (`release.config.mjs`). A manual run
+(`workflow_dispatch`) repeats the checks and, on main, releases whatever is
+pending. semantic-release
 reads the commits that touched this directory since the last
 `clued-vscode-v*` tag (`semantic-release-monorepo` filters out the rest)
 and picks the next version from their
@@ -200,8 +220,8 @@ and picks the next version from their
 | `feat(vscode): …` | minor |
 | `fix(vscode): …`, or any other message | patch |
 
-A pull request is squash-merged under its title, so the title is the commit
-message to get right. Commits that do not touch `vscode-extension/` never
+A squash-merged pull request lands under its title, so the title is the
+commit message to get right. Commits that do not touch `vscode-extension/` never
 release it.
 
 The release then, in order (`release/vsce.mjs`):
@@ -229,7 +249,7 @@ completed by the next one. The plugin's own release
 | `src/model/` | Parsing the CLI's JSON, sorting, grouping, the text of each row and of each session (`sessions.ts`); no VSCode imports |
 | `src/cli/` | Finding the binary, running it without a shell, and the `DataSource` over its commands |
 | `src/view/` | Per-section state, the debounced refresh, file paths and the tree providers (`provider.ts` for plans and stories, `sessions.ts` for sessions) |
-| `src/preview/` | The preview: the header model and link rules (`header.ts`, `links.ts`), the page HTML (`page.ts`) and the webview panel (`panel.ts`) |
+| `src/preview/` | The preview: the header model and link rules (`header.ts`, `links.ts`), the checkbox scan (`checkboxes.ts`), the front matter strip (`source.ts`), the page HTML (`page.ts`) and the webview panel (`panel.ts`) |
 | `media/preview.css`, `media/preview.js` | The page's stylesheet, from theme variables only, and its one script, which posts clicks to the extension |
 | `src/commands/advanceStatus.ts` | The Advance Status flow |
 | `src/extension.ts` | Activation, commands and file watchers |
