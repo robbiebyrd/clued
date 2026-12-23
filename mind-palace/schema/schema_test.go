@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/robbiebyrd/clued/mind-palace/config"
+	"github.com/robbiebyrd/clued/mind-palace/kind"
 )
 
 func load(t *testing.T, path string) map[string]any {
@@ -237,6 +239,31 @@ func TestSessionsField(t *testing.T) {
 			if p := v.ValidateFrontMatter(fm(bad)); len(p) == 0 {
 				t.Errorf("%s: sessions %q should be rejected", k, bad)
 			}
+		}
+	}
+}
+
+// The schemas compile at the first validation, for every kind and with types
+// a configuration made up, and side by side validations share one compile.
+func TestSchemasCompileOnFirstUse(t *testing.T) {
+	for _, k := range kind.Names() {
+		cfg := config.Default().Kind(k)
+		cfg.Types = append(cfg.Types, cfg.Types[0]) // a duplicate is still a valid enumeration
+		v, err := New(k, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v.create != nil {
+			t.Errorf("%s: compiled before any validation", k)
+		}
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() { v.ValidateBody(map[string]any{}) })
+			wg.Go(func() { v.JSON() })
+		}
+		wg.Wait()
+		if err := v.compile(); err != nil || v.create == nil || v.stored == nil || v.fm == nil || v.body == nil {
+			t.Errorf("%s: compile: %v", k, err)
 		}
 	}
 }
