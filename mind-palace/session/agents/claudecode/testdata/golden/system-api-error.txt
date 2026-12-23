@@ -1,11 +1,11 @@
 api-error-nested
-    {"v":1,"agent":"claude-code","native":"system:api_error","timestamp":"2026-01-15T10:06:25.000Z","session_id":"golden-session","events":[{"step":{"source":"system","content":[{"type":"text","text":"API error"}],"error":{"code":"529","message":"Overloaded","extensions":{"com.robbiebyrd.clued":{"retry":2}}}}}]}
+    {"v":1,"agent":"claude-code","native":"system:api_error","timestamp":"2026-01-15T10:06:25.000Z","session_id":"golden-session","events":[{"step":{"source":"system","content":[{"type":"text","text":"API error"}],"error":{"code":"529","message":"Overloaded","extensions":{"com.robbiebyrd.clued":{"retry":2}}},"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}}]}
 api-error-flat
     {"v":1,"agent":"claude-code","native":"system:api_error","timestamp":"2026-01-15T10:06:30.000Z","session_id":"golden-session","events":[{"step":{"source":"system","error":{"code":"500","message":"boom","extensions":{"com.robbiebyrd.clued":{"retry":1}}}}}]}
 api-error-string
     {"v":1,"agent":"claude-code","native":"system:api_error","timestamp":"2026-01-15T10:06:35.000Z","session_id":"golden-session","events":[{"step":{"source":"system","error":{"message":"socket closed"}}}]}
 api-error-content-only
-    {"v":1,"agent":"claude-code","native":"system:api_error","timestamp":"2026-01-15T10:06:40.000Z","session_id":"golden-session","events":[{"step":{"source":"system","content":[{"type":"text","text":"Connection error."}],"error":{"message":"Connection error."}}}]}
+    {"v":1,"agent":"claude-code","native":"system:api_error","timestamp":"2026-01-15T10:06:40.000Z","session_id":"golden-session","events":[{"step":{"source":"system","content":[{"type":"text","text":"Connection error."}],"error":{"message":"Connection error."},"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}}]}
 api-error-status
     {"v":1,"agent":"claude-code","native":"system:api_error","timestamp":"2026-01-15T10:10:10.000Z","session_id":"golden-session","events":[{"step":{"source":"system","error":{"code":"501","extensions":{"com.robbiebyrd.clued":{"retry":3}}}}}]}
 api-error-status_code
@@ -15,4 +15,4 @@ api-error-nested-statusCode
 api-error-nested-status_code
     {"v":1,"agent":"claude-code","native":"system:api_error","timestamp":"2026-01-15T10:10:25.000Z","session_id":"golden-session","events":[{"step":{"source":"system","error":{"code":"504"}}}]}
 api-error-empty-message
-    {"v":1,"agent":"claude-code","native":"system:api_error","events":[{"step":{"source":"system","content":[{"type":"text","text":"Not the message."}],"error":{}}}]}
+    {"v":1,"agent":"claude-code","native":"system:api_error","events":[{"step":{"source":"system","content":[{"type":"text","text":"Not the message."}],"error":{},"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}}]}

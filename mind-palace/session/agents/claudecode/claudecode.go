@@ -202,6 +202,7 @@ func readSystem(r *record.Record, line session.Doc) {
 	content := str(line, "content")
 	if content != "" {
 		step.Content = []record.Part{record.TextPart(content)}
+		step.Extensions = record.Extend(record.StepFacts{StringContent: true})
 	}
 	var facts *record.LineFacts
 	switch str(line, "subtype") {

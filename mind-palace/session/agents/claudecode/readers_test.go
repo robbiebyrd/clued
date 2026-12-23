@@ -626,6 +626,58 @@ func TestActivityOfACanonicalCall(t *testing.T) {
 	}
 }
 
+// TestErrorFlagOfARecord reads the error flag from the record by the rule of
+// the design: a refused or failed result, else a text part that looks like an
+// error in a message that was no plain string.
+func TestErrorFlagOfARecord(t *testing.T) {
+	flag := enriched(enrichers.ErrorFlag)
+	looksLikeAnError := func(text string) bool {
+		line := map[string]any{"message": map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}}}
+		return flag(t, stored(0, line)).(enrichers.ErrorFlagResult).IsError
+	}
+	ofRecord := func(r record.Record) string {
+		switch r.Native {
+		case "attachment:hook_error":
+			return "hook_error"
+		case "system:api_error":
+			return "api_error"
+		}
+		for _, e := range r.Events {
+			if a := e.Action; a != nil && a.Output != nil && (a.Approval != nil || a.Errored) {
+				return "tool_failure"
+			}
+		}
+		for _, e := range r.Events {
+			if e.Step == nil || e.Step.Extensions.Facts().StringContent {
+				continue
+			}
+			for _, p := range e.Step.Content {
+				if p.Text != nil && looksLikeAnError(*p.Text) {
+					return "error_text"
+				}
+			}
+		}
+		return ""
+	}
+	seen := map[string]bool{}
+	for _, l := range fixture(t) {
+		if _, ok := l.line.(map[string]any); !ok {
+			continue
+		}
+		var want string
+		if f := flag(t, stored(l.seq, l.line)).(enrichers.ErrorFlagResult); f.ErrorType != nil {
+			want = *f.ErrorType
+		}
+		seen[want] = true
+		if got := ofRecord(agentline.Decode("", l.seq, l.line)); got != want {
+			t.Errorf("%s: %q from the record, want %q", l.name, got, want)
+		}
+	}
+	if len(seen) != 5 {
+		t.Errorf("the fixture has the errors %v only", seen)
+	}
+}
+
 // TestRefusals keeps the adapter's list of refusals like the error-flag
 // enricher's.
 func TestRefusals(t *testing.T) {

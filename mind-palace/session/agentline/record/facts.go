@@ -34,7 +34,8 @@ type SessionFacts struct {
 // StepFacts are the facts of a Step.
 type StepFacts struct {
 	Injected *Injected `json:"injected,omitempty" bson:"injected,omitempty"`
-	// StringContent marks a message that was a plain string, not blocks.
+	// StringContent marks a text that was a plain string, not blocks: a
+	// prompt, or the content of a system record. error-flag skips it.
 	StringContent bool `json:"string_content,omitempty" bson:"string_content,omitempty"`
 }
 

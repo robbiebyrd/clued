@@ -9,8 +9,8 @@ turn-duration-as-duration_ms
 turn-duration-as-duration
     {"v":1,"agent":"claude-code","native":"system:turn_duration","timestamp":"2026-01-15T10:10:00.000Z","session_id":"golden-session","events":[{"extension":{"turn_duration_ms":1000}}]}
 turn-duration-with-content
-    {"v":1,"agent":"claude-code","native":"system:turn_duration","events":[{"step":{"source":"system","content":[{"type":"text","text":"Worked for a moment"}]}},{"extension":{"turn_duration_ms":1500}}]}
+    {"v":1,"agent":"claude-code","native":"system:turn_duration","events":[{"step":{"source":"system","content":[{"type":"text","text":"Worked for a moment"}],"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}},{"extension":{"turn_duration_ms":1500}}]}
 turn-duration-missing
     {"v":1,"agent":"claude-code","native":"system:turn_duration","events":[{"extension":{"turn_duration_ms":0}}]}
 stop-hook-summary-with-content
-    {"v":1,"agent":"claude-code","native":"system:stop_hook_summary","events":[{"step":{"source":"system","content":[{"type":"text","text":"1 hook ran"}]}},{"extension":{"hook_count":1}}]}
+    {"v":1,"agent":"claude-code","native":"system:stop_hook_summary","events":[{"step":{"source":"system","content":[{"type":"text","text":"1 hook ran"}],"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}},{"extension":{"hook_count":1}}]}
