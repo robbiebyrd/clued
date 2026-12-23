@@ -624,8 +624,9 @@ func (a *App) sessionImportCmd() *cobra.Command {
 		Long: `Reads a Claude Code JSONL transcript (the session id from the file name or
 its lines, the project from their cwd) or a zip written by session export
 into the store, under this machine's account. A Codex session is read only
-from a zip. Lines and blobs are upserted, so importing twice changes
-nothing; hook events are imported only for a session the store did not hold.
+from a zip: its JSONL is refused, and nothing is written. Lines and blobs are
+upserted, so importing twice changes nothing; hook events are imported only
+for a session the store did not hold.
 What is imported is redacted and excluded as capture is (redactAtCapture,
 excludePaths). A session the store does not take, because it is excluded or
 stored under another account, is left out of the result. A line too large to

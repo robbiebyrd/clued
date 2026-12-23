@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -114,7 +115,11 @@ func addOriginals(ctx context.Context, store session.Store, accountID, sessionID
 					setOriginal(l, o.Original, o.OriginalBytes)
 				}
 			}
-			q.FromSeq = page[len(page)-1].Seq + 1
+			next := page[len(page)-1].Seq + 1
+			if next <= q.FromSeq { // past the largest int, or a server that ignores FromSeq
+				break
+			}
+			q.FromSeq = next
 		}
 	}
 	return nil
@@ -250,9 +255,22 @@ func (b Bundle) WriteJSONL(w io.Writer) error {
 	return nil
 }
 
+// maxBundle is the largest session.json that import reads, in bytes, so that a
+// damaged zip cannot fill the memory. It holds a Codex line twice, decoded and
+// as it was written. Tests lower it.
+var maxBundle uint64 = 4 << 30
+
+func checkSize(n uint64) error {
+	if n > maxBundle {
+		return fmt.Errorf("session.json is too large: %d bytes, and session import reads at most %d", n, maxBundle)
+	}
+	return nil
+}
+
 // WriteZip writes the bundles into one zip: <id>/session.json (the bundle,
 // what import reads), <id>/<id>.jsonl and <id>/<id>.md. models gives the
-// rendered Markdown of each bundle, by id.
+// rendered Markdown of each bundle, by id. A bundle that import would not read
+// back is an error.
 func WriteZip(w io.Writer, bundles []Bundle, models map[string]render.Model) error {
 	zw := zip.NewWriter(w)
 	for _, b := range bundles {
@@ -263,6 +281,9 @@ func WriteZip(w io.Writer, bundles []Bundle, models map[string]render.Model) err
 		raw, err := json.MarshalIndent(session.JSONTimes(b), "", "  ")
 		if err != nil {
 			return err
+		}
+		if err := checkSize(uint64(len(raw))); err != nil {
+			return fmt.Errorf("session %s: %w", id, err)
 		}
 		var jsonl bytes.Buffer
 		if err := b.WriteJSONL(&jsonl); err != nil {
@@ -302,7 +323,8 @@ type Imported struct {
 // store under accountID. Lines and blobs are upserted, so importing twice
 // changes nothing; hook events are inserted only for a session the store
 // did not hold yet. A line the store names as too large is counted and left
-// out.
+// out. A JSONL is read as Claude Code's, so one that is a Codex rollout, or
+// that names a session stored for another agent, is an error.
 func Import(ctx context.Context, store session.Store, accountID, path string) (Imported, error) {
 	out := Imported{Sessions: []string{}}
 	if strings.EqualFold(filepath.Ext(path), ".zip") {
@@ -328,7 +350,7 @@ func Import(ctx context.Context, store session.Store, accountID, path string) (I
 			if err != nil {
 				return out, fmt.Errorf("%s: %w", name, err)
 			}
-			if err := importBundle(ctx, store, accountID, b, &out); err != nil {
+			if err := importBundle(ctx, store, accountID, b, false, &out); err != nil {
 				return out, fmt.Errorf("%s: %w", name, err)
 			}
 		}
@@ -338,17 +360,22 @@ func Import(ctx context.Context, store session.Store, accountID, path string) (I
 	if err != nil {
 		return out, err
 	}
-	return out, importBundle(ctx, store, accountID, b, &out)
+	return out, importBundle(ctx, store, accountID, b, true, &out)
 }
 
+// readBundle reads one session.json. Its size is checked in the header: the zip
+// reader ends with an error at content that is longer than that.
 func readBundle(f *zip.File) (Bundle, error) {
+	if err := checkSize(f.UncompressedSize64); err != nil {
+		return Bundle{}, err
+	}
 	rc, err := f.Open()
 	if err != nil {
 		return Bundle{}, err
 	}
 	defer rc.Close()
 	var b Bundle
-	if err := json.NewDecoder(io.LimitReader(rc, 1<<30)).Decode(&b); err != nil {
+	if err := json.NewDecoder(rc).Decode(&b); err != nil {
 		return Bundle{}, err
 	}
 	if b.Format != Format {
@@ -357,7 +384,14 @@ func readBundle(f *zip.File) (Bundle, error) {
 	return b, nil
 }
 
-// bundleFromJSONL reads a Claude Code transcript file.
+// errRollout refuses the JSONL of a Codex session. Its lines would be stored
+// as Claude Code's, over those that have their agent and exact text.
+var errRollout = errors.New("this is a Codex rollout; import a Codex session from a zip export")
+
+// bundleFromJSONL reads a Claude Code transcript file. A session_meta, with
+// which Codex begins a rollout, is looked for in every line: an export lacks a
+// line that was too large to store, and a session of several rollouts has more
+// than one.
 func bundleFromJSONL(path string) (Bundle, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -380,6 +414,9 @@ func bundleFromJSONL(path string) (Bundle, error) {
 			line = string(raw)
 		}
 		if m, ok := line.(map[string]any); ok {
+			if _, ok := m["payload"].(map[string]any); ok && m["type"] == "session_meta" {
+				return Bundle{}, errRollout
+			}
 			if s, _ := m["sessionId"].(string); s != "" && b.Session["session_id"] == nil {
 				b.Session["session_id"] = s
 			}
@@ -412,15 +449,27 @@ func bundleFromJSONL(path string) (Bundle, error) {
 	return b, nil
 }
 
-func importBundle(ctx context.Context, store session.Store, accountID string, b Bundle, out *Imported) error {
+// importBundle writes one session. jsonl is set for a JSONL transcript, which
+// names no agent.
+func importBundle(ctx context.Context, store session.Store, accountID string, b Bundle, jsonl bool, out *Imported) error {
 	id := b.ID()
 	if id == "" || !filepath.IsLocal(id) || strings.ContainsAny(id, `/\`) {
 		return fmt.Errorf("session id %q is not a single path element", id)
 	}
-	_, err := store.GetSession(ctx, accountID, id)
+	for _, list := range [][]session.Doc{b.TranscriptLines, b.SubagentLines} {
+		for _, l := range list {
+			if !validSeq(l["seq"]) {
+				return fmt.Errorf("session %s: a line has the seq %v, which is not a whole number from 0 to %d", id, l["seq"], maxSeq)
+			}
+		}
+	}
+	stored, err := store.GetSession(ctx, accountID, id)
 	existed := err == nil
 	if err != nil && !errors.Is(err, session.ErrNotFound) {
 		return err
+	}
+	if agent, _ := stored.String("agent"); jsonl && agent != "" && agent != session.AgentClaudeCode {
+		return fmt.Errorf("session %s is stored for the agent %s, and a JSONL is read as Claude Code's; import it from a zip export", id, agent)
 	}
 	s := session.Session{SessionID: id, AccountID: accountID}
 	s.ProjectPath, _ = b.Session.String("project_path")
@@ -549,6 +598,21 @@ func timeOf(v any) time.Time {
 		return at
 	}
 	return time.Time{}
+}
+
+// maxSeq is the largest number of a line that import takes: far above any
+// transcript's, and an int on every platform.
+const maxSeq = math.MaxInt32
+
+// validSeq reports whether v, as JSON or this package gives it, numbers a line.
+func validSeq(v any) bool {
+	switch n := v.(type) {
+	case int:
+		return n >= 0 && n <= maxSeq
+	case float64:
+		return n >= 0 && n <= maxSeq && n == math.Trunc(n)
+	}
+	return false
 }
 
 func intOf(v any) int {

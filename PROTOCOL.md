@@ -4128,7 +4128,9 @@ masked as the rest, because they have no `original`, or one that is not UTF-8
 or does not decode to the line. `md` and `html` hold no line as it was written
 and count none. A Codex session on a server without the capability
 `transcriptLines` (section 7.3) is not exported: the error says that the
-server is too old.
+server is too old. A `session.json` above 4 GiB, the most that
+`session import` reads, is an error that names the session, and no zip is
+written.
 `session import` reads
 a JSONL transcript of Claude Code (the session id from the file name or the lines'
 `sessionId`, the project from their `cwd`, `started_at` and `last_seen`
@@ -4136,7 +4138,12 @@ from their earliest and latest `timestamp`) or such a zip into the store
 through the capture wrapper (so `redactAtCapture` and `excludePaths`
 apply). A zip keeps the session's `agent` and `rollout_files` and each line's
 `original` and `original_bytes`; a JSONL names no agent and is read as Claude
-Code's, so import a Codex session from a zip. Lines and blobs are upserted, a
+Code's, so import a Codex session from a zip. A JSONL with a Codex
+`session_meta` line, or of a session stored for another agent than Claude
+Code, is an error, and nothing is written. So is a `session.json` that is
+above 4 GiB or has a line whose `seq` is not a whole number from 0 to
+2147483647; the sessions before it in the zip, by name, stay imported, and the
+ones after it are not read. Lines and blobs are upserted, a
 line that names its `agent` with it
 and with the session's `cwd`, hook events are inserted only for a
 session the store did not hold, and it prints `{"sessions", "lines",
