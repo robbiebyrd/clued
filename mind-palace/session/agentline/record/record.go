@@ -125,6 +125,7 @@ const (
 	PartAction    = "action"
 	PartData      = "data"
 	PartImage     = "image"
+	PartAudio     = "audio"
 	PartDocument  = "document"
 )
 
@@ -147,7 +148,8 @@ type Reasoning struct {
 	Summarized bool   `json:"summarized,omitempty" bson:"summarized,omitempty"`
 }
 
-// Media names a picture or document by digest or address, never by its bytes.
+// Media names a picture, sound or document by digest or address, never by its
+// bytes.
 type Media struct {
 	MediaType string `json:"media_type" bson:"media_type"`
 	Digest    string `json:"digest,omitempty" bson:"digest,omitempty"`
@@ -158,7 +160,8 @@ type Media struct {
 // has no name and is paired with its call by ActionID; an action that holds
 // a result needs no second line. A result always has an Output, perhaps
 // empty, and a call never has one. With neither a name nor an Output it is no
-// row of its own: it holds the structured result of a line without a result.
+// row of its own: it holds the structured result of a line without a result,
+// or adds to a call something known before its result.
 type Action struct {
 	ActionID string `json:"action_id" bson:"action_id"`
 	Name     string `json:"name,omitempty" bson:"name,omitempty"`
@@ -190,27 +193,56 @@ type Approval struct {
 
 // The kinds of a canonical action.
 const (
-	KindShellCommand = "shell_command"
-	KindFileWrite    = "file_write"
-	KindFileRead     = "file_read"
-	KindFileSearch   = "file_search"
-	KindFileList     = "file_list"
-	KindSubagent     = "subagent"
-	KindMCPTool      = "mcp_tool"
+	KindShellCommand      = "shell_command"
+	KindShellSendInput    = "shell_send_input"
+	KindScriptExec        = "script_exec"
+	KindFileWrite         = "file_write"
+	KindFileDelete        = "file_delete"
+	KindFileMove          = "file_move"
+	KindFileRead          = "file_read"
+	KindFileSearch        = "file_search"
+	KindFileList          = "file_list"
+	KindSubagent          = "subagent"
+	KindMessageRead       = "message_read"
+	KindTaskStop          = "task_stop"
+	KindElicitation       = "elicitation"
+	KindSearch            = "search"
+	KindWebFetch          = "web_fetch"
+	KindGenerateMedia     = "generate_media"
+	KindResourceDiscovery = "resource_discovery"
+	KindMCPTool           = "mcp_tool"
+	KindMulti             = "multi"
 )
 
 // Canonical says what an action does whatever its tool is called: Type
 // names the one kind that is set.
 type Canonical struct {
-	Type         string        `json:"type" bson:"type"`
-	Reason       string        `json:"reason,omitempty" bson:"reason,omitempty"`
-	ShellCommand *ShellCommand `json:"shell_command,omitempty" bson:"shell_command,omitempty"`
-	FileWrite    *FileWrite    `json:"file_write,omitempty" bson:"file_write,omitempty"`
-	FileRead     *FileRead     `json:"file_read,omitempty" bson:"file_read,omitempty"`
-	FileSearch   *FileSearch   `json:"file_search,omitempty" bson:"file_search,omitempty"`
-	FileList     *FileList     `json:"file_list,omitempty" bson:"file_list,omitempty"`
-	Subagent     *Subagent     `json:"subagent,omitempty" bson:"subagent,omitempty"`
-	MCP          *MCP          `json:"mcp,omitempty" bson:"mcp,omitempty"`
+	Type              string             `json:"type" bson:"type"`
+	Reason            string             `json:"reason,omitempty" bson:"reason,omitempty"`
+	ShellCommand      *ShellCommand      `json:"shell_command,omitempty" bson:"shell_command,omitempty"`
+	ShellSendInput    *ShellSendInput    `json:"shell_send_input,omitempty" bson:"shell_send_input,omitempty"`
+	ScriptExec        *ScriptExec        `json:"script_exec,omitempty" bson:"script_exec,omitempty"`
+	FileWrite         *FileWrite         `json:"file_write,omitempty" bson:"file_write,omitempty"`
+	FileDelete        *FileDelete        `json:"file_delete,omitempty" bson:"file_delete,omitempty"`
+	FileMove          *FileMove          `json:"file_move,omitempty" bson:"file_move,omitempty"`
+	FileRead          *FileRead          `json:"file_read,omitempty" bson:"file_read,omitempty"`
+	FileSearch        *FileSearch        `json:"file_search,omitempty" bson:"file_search,omitempty"`
+	FileList          *FileList          `json:"file_list,omitempty" bson:"file_list,omitempty"`
+	Subagent          *Subagent          `json:"subagent,omitempty" bson:"subagent,omitempty"`
+	MessageRead       *MessageRead       `json:"message_read,omitempty" bson:"message_read,omitempty"`
+	TaskStop          *TaskStop          `json:"task_stop,omitempty" bson:"task_stop,omitempty"`
+	Elicitation       *Elicitation       `json:"elicitation,omitempty" bson:"elicitation,omitempty"`
+	Search            *Search            `json:"search,omitempty" bson:"search,omitempty"`
+	WebFetch          *WebFetch          `json:"web_fetch,omitempty" bson:"web_fetch,omitempty"`
+	GenerateMedia     *GenerateMedia     `json:"generate_media,omitempty" bson:"generate_media,omitempty"`
+	ResourceDiscovery *ResourceDiscovery `json:"resource_discovery,omitempty" bson:"resource_discovery,omitempty"`
+	MCP               *MCP               `json:"mcp,omitempty" bson:"mcp,omitempty"`
+	Multi             *Multi             `json:"multi,omitempty" bson:"multi,omitempty"`
+}
+
+// Multi is one call that does several things, such as a patch of many files.
+type Multi struct {
+	Actions []Canonical `json:"actions" bson:"actions"`
 }
 
 // ShellCommand is a command run in a shell.
@@ -218,6 +250,19 @@ type ShellCommand struct {
 	Command  string `json:"command,omitempty" bson:"command,omitempty"`
 	Cwd      string `json:"cwd,omitempty" bson:"cwd,omitempty"`
 	ExitCode *int   `json:"exit_code,omitempty" bson:"exit_code,omitempty"`
+}
+
+// ShellSendInput is input for a command that is still running, which TaskID
+// names.
+type ShellSendInput struct {
+	TaskID string `json:"task_id,omitempty" bson:"task_id,omitempty"`
+	Input  string `json:"input,omitempty" bson:"input,omitempty"`
+}
+
+// ScriptExec is a script run in an interpreter. Its text is in the action's
+// arguments.
+type ScriptExec struct {
+	Language string `json:"language,omitempty" bson:"language,omitempty"`
 }
 
 // The operations of a FileWrite.
@@ -234,6 +279,17 @@ type FileWrite struct {
 	Diff         string `json:"diff,omitempty" bson:"diff,omitempty"`
 	LinesAdded   int    `json:"lines_added,omitempty" bson:"lines_added,omitempty"`
 	LinesDeleted int    `json:"lines_deleted,omitempty" bson:"lines_deleted,omitempty"`
+}
+
+// FileDelete is the removal of a file.
+type FileDelete struct {
+	Path string `json:"path,omitempty" bson:"path,omitempty"`
+}
+
+// FileMove is a new name for a file.
+type FileMove struct {
+	Source      string `json:"source,omitempty" bson:"source,omitempty"`
+	Destination string `json:"destination,omitempty" bson:"destination,omitempty"`
 }
 
 // FileRead is the reading of a file; its lines count from 1.
@@ -258,6 +314,46 @@ type FileList struct {
 // Subagent is work given to another agent, whose thread TrajectoryID names.
 type Subagent struct {
 	TrajectoryID string `json:"trajectory_id,omitempty" bson:"trajectory_id,omitempty"`
+}
+
+// MessageRead is a look at what other agents sent; with Wait, until something
+// arrives.
+type MessageRead struct {
+	Wait bool `json:"wait,omitempty" bson:"wait,omitempty"`
+}
+
+// TaskStop ends work that was given away.
+type TaskStop struct {
+	TaskID string `json:"task_id,omitempty" bson:"task_id,omitempty"`
+}
+
+// Elicitation is a question to the user.
+type Elicitation struct {
+	Question string   `json:"question,omitempty" bson:"question,omitempty"`
+	Choices  []string `json:"choices,omitempty" bson:"choices,omitempty"`
+}
+
+// Search is a search outside the files; Source says where, such as "web".
+type Search struct {
+	Query  string `json:"query,omitempty" bson:"query,omitempty"`
+	Source string `json:"source,omitempty" bson:"source,omitempty"`
+}
+
+// WebFetch is the reading of a web page.
+type WebFetch struct {
+	URL string `json:"url,omitempty" bson:"url,omitempty"`
+}
+
+// GenerateMedia is the making of a picture or the like.
+type GenerateMedia struct {
+	Modality string `json:"modality,omitempty" bson:"modality,omitempty"`
+	Prompt   string `json:"prompt,omitempty" bson:"prompt,omitempty"`
+}
+
+// ResourceDiscovery is a search for tools the agent could use.
+type ResourceDiscovery struct {
+	Query string   `json:"query,omitempty" bson:"query,omitempty"`
+	Types []string `json:"types,omitempty" bson:"types,omitempty"`
 }
 
 // MCP is a call of an MCP server's tool.
