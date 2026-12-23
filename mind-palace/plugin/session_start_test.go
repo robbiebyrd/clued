@@ -3,6 +3,7 @@ package plugin_test
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -74,8 +75,9 @@ func waitForReleaseDownloads(t *testing.T, home string) {
 // case: `session daemon` serves the daemon's socket (CLUED_SOCKET_PATH),
 // answers /health and appends the body of every POST /event to
 // $CLUED_FAKE_EVENTS as one line; `hook run` is the real binary; every other
-// subcommand (the backfill, the config pull) exits 0. It returns the PATH
-// to use and the events file.
+// subcommand (the backfill, the config pull) exits 0. The hook detaches the
+// stand-in, so the test's cleanup kills it by the pid it records. It returns
+// the PATH to use and the events file.
 func recordingDaemon(t *testing.T) (path, events string) {
 	t.Helper()
 	if _, err := os.Stat("/usr/bin/python3"); err != nil {
@@ -83,8 +85,12 @@ func recordingDaemon(t *testing.T) (path, events string) {
 	}
 	bin := t.TempDir()
 	events = filepath.Join(t.TempDir(), "events.jsonl")
+	pidFile := filepath.Join(bin, "fake-daemon.pid")
+	t.Cleanup(func() { killRecorded(t, pidFile) })
 	writeExecutable(t, bin, "fake-daemon.py", `#!/usr/bin/env python3
 import http.server, os, socketserver
+with open("`+pidFile+`", "w") as f:
+    f.write(str(os.getpid()))
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
@@ -108,6 +114,29 @@ cat >/dev/null
 exit 0
 `)
 	return bin + ":/usr/bin:/bin", events
+}
+
+// killRecorded kills the process whose pid pidFile holds, and fails the test
+// when there is none: a detached stand-in would outlive the test run.
+func killRecorded(t *testing.T, pidFile string) {
+	t.Helper()
+	b, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Errorf("the stand-in daemon recorded no pid: %v", err)
+		return
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid <= 1 {
+		t.Errorf("the stand-in daemon recorded the pid %q", b)
+		return
+	}
+	p, err := os.FindProcess(pid)
+	if err == nil {
+		err = p.Kill()
+	}
+	if err != nil {
+		t.Errorf("kill the stand-in daemon (pid %d): %v", pid, err)
+	}
 }
 
 // waitForLines returns the lines of path once it holds n of them, or what
