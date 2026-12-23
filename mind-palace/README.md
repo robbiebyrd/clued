@@ -545,6 +545,7 @@ the tools use, the port has hourly aggregates for analytics
 | `session/modeltrack` | Keeps a session's model current from assistant lines and status-line samples; a change records a `ModelChanged` event |
 | `session/livestate` | Derives a session's live state (working, waiting, ended) from its hook events and records `SessionStateChanged`; hotness is computed from `last_seen` when asked |
 | `session/limits` | Turns the status-line JSON into `LimitsSampled` events (context fill, five-hour and seven-day windows, model, cost) and decides which samples are worth storing; behind `mind-palace hook status`, installed as the status line by `register-hooks` when the config sets `statusLine: true` |
+| `session/agents/codex` | What the OpenAI Codex CLI records about a session: `LimitsInput` turns a rollout's `token_count` record into the input `session/limits` samples; `testdata/` holds recordings of codex-cli 0.179.0 and what they show |
 | `session/structpatch` | Reduces the `structuredPatch` of an Edit, Write, MultiEdit or NotebookEdit result to the line span touched, lines added and removed, and the unified diff |
 | `session/gitinfo` | Git facts about a working directory (origin, branch and, for code sync, worktree root, HEAD, status, files, upstream, unpushed paths, default branch), each a bounded `git -C` call with argv, never a shell |
 | `session/hostinfo` | Describes the machine the process runs on |

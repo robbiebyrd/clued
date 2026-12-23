@@ -2,6 +2,7 @@ package query_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
@@ -177,6 +178,59 @@ func TestUsagePricesLongPromptsAtTheirOwnRate(t *testing.T) {
 	if got := cost(r.Total.CostUSD); got != math.Round(want*1e4)/1e4 {
 		t.Errorf("cost = %v, want %v", got, want)
 	}
+}
+
+// Models split at different sizes in one report: OpenAI's prompts are long
+// over 272,000 tokens, Claude Haiku 5.5's over 100,000.
+func TestUsageSplitsEachModelAtItsOwnPromptSize(t *testing.T) {
+	st := memsession.New()
+	seedSession(t, st, account, "s1", "/repo/a", "", t0)
+	seedSession(t, st, account, "s2", "/repo/a", "", t0)
+	line := func(id string, seq int, model string, input float64) session.TranscriptLine {
+		return session.TranscriptLine{SessionID: id, Seq: seq, AccountID: account, Line: assistant(fmt.Sprint("m", seq), model, "2026-12-22T10:00:00Z", input, 1000)}
+	}
+	must(t, st.UpsertTranscriptLines(ctx, []session.TranscriptLine{
+		line("s1", 0, "gpt-6.2-sol", 1000),
+		line("s1", 1, "gpt-6.2-sol", 271_000), // with 1000 cached, exactly the size
+		line("s1", 2, "claude-haiku-5-5", 200_000),
+	}))
+	enrichUsage := func() {
+		must(t, enrich.Pass(ctx, st, []session.Enricher{enrichers.Usage}, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	}
+	enrichUsage()
+	cs := &countingStore{Store: st}
+	check := func(svc *query.Service, group string, messages int64, want float64) {
+		t.Helper()
+		r := usage(t, svc, query.UsageArgs{GroupBy: group})
+		if c := r.Total.CostUSD; c == nil || math.Abs(*c-want) > 1e-4 || r.Total.Messages != messages {
+			t.Errorf("by %s: %v messages cost %v, want %v and %v", group, r.Total.Messages, cost(c), messages, want)
+		}
+		for _, g := range r.Groups {
+			seen := map[string]bool{}
+			for _, m := range g.Models {
+				if seen[m.Model] {
+					t.Errorf("by %s: %s is twice in %s", group, m.Model, g.Key)
+				}
+				seen[m.Model] = true
+			}
+		}
+	}
+	haiku := (200_000*0.50 + 1000*0.05 + 1000*2.50) / 1e6
+	want := (272_000*2+2*1000*0.10+2*1000*10)/1e6 + haiku
+	check(&query.Service{Store: cs, AccountID: account}, "session", 3, want)
+	if len(cs.calls) != 1 {
+		t.Errorf("no prompt is over the model's size, yet the store was asked %v", cs.calls)
+	}
+
+	must(t, st.UpsertTranscriptLines(ctx, []session.TranscriptLine{line("s2", 3, "gpt-6.2-sol", 272_000)}))
+	enrichUsage()
+	want += (272_000*4 + 1000*0.20 + 1000*15) / 1e6
+	for _, group := range []string{"session", "model", "day"} {
+		check(&query.Service{Store: st, AccountID: account}, group, 4, want)
+	}
+	// A size of the config's below the common one.
+	prices := map[string]session.ModelPrice{"gpt-6.2-sol": {Input: 1, LongPromptTokens: 1500, LongPrompt: &session.ModelPrice{Input: 10}}}
+	check(&query.Service{Store: st, AccountID: account, Prices: prices}, "session", 4, haiku+(544_000*10+3*1000*1)/1e6)
 }
 
 func TestUsageOfSelectedSessionIDs(t *testing.T) {
