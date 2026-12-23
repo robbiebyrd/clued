@@ -106,7 +106,9 @@ never runs them and a plain `go test` skips them.
 - `CLUED_BENCH_HOOKS=1 go test ./plugin/ -run Benchmark` prints medians of 20
   runs: `TestHookRunBenchmark`, the old per-hook process pairs
   (`CLUED_BENCH_OLD_BIN`, a build from before `hook run`) against one `hook
-  run --agent claude-code` process (`CLUED_BENCH_NEW_BIN`, built when unset);
+  run --agent claude-code` process (`CLUED_BENCH_NEW_BIN`, built when unset),
+  and that process against the one of an earlier build, run in turn
+  (`CLUED_BENCH_BASE_BIN`);
   `TestEventRelayBackgroundBenchmark`, `hooks/event-relay` from
   `CLUED_BENCH_OLD_PLUGIN` (a checkout of main) against `hook run --background`.
 

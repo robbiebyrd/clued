@@ -98,7 +98,11 @@ func (a *App) primeCollector(ctx context.Context, root string, opts prime.Option
 	}
 	var closers []func()
 	if !opts.NoStore {
-		src := sessionsource.New(func(ctx context.Context) (session.Store, error) { return openSessionStore(ctx, cfg) }, accountID)
+		// Every lookup has a deadline: a MongoDB that is not running must
+		// not cost the whole of it.
+		storeCfg := cfg
+		storeCfg.MongoFailFast = true
+		src := sessionsource.New(func(ctx context.Context) (session.Store, error) { return openSessionStore(ctx, storeCfg) }, accountID)
 		c.Sessions = src
 		c.Memory = src
 		c.Touches = src
@@ -108,10 +112,9 @@ func (a *App) primeCollector(ctx context.Context, root string, opts prime.Option
 		closers = append(closers, func() { _ = src.Close(context.Background()) })
 	}
 	if !opts.NoDocs {
-		if docs, err := docsource.Open(ctx, root); err == nil && docs != nil {
-			c.Docs = docs
-			closers = append(closers, func() { _ = docs.Close() })
-		}
+		docs := docsource.OpenLazy(root)
+		c.Docs = docs
+		closers = append(closers, func() { _ = docs.Close() })
 	}
 	return c, func() {
 		for _, f := range closers {

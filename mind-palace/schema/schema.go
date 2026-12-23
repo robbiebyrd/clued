@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"golang.org/x/text/language"
@@ -39,17 +40,22 @@ func Raw(k string) []byte {
 
 func schemaURL(k string) string { return "https://clued.dev/schemas/" + k + ".schema.json" }
 
-// Validator holds the compiled schemas for one kind and configuration.
+// Validator holds the schemas for one kind and configuration, compiled at
+// the first validation: a palace that is only read, as at a session's start,
+// does not pay for them.
 type Validator struct {
-	kind   string
-	doc    map[string]any
+	kind string
+	doc  map[string]any
+
+	once   sync.Once
+	err    error // compiling failed: a mistake in the embedded schema
 	create *jsonschema.Schema
 	stored *jsonschema.Schema
 	fm     *jsonschema.Schema
 	body   *jsonschema.Schema
 }
 
-// New compiles a kind's schema with the configuration's enumerations applied.
+// New prepares a kind's schema with the configuration's enumerations applied.
 func New(k string, cfg *config.KindConfig) (*Validator, error) {
 	var doc map[string]any
 	dec := json.NewDecoder(bytes.NewReader(Raw(k)))
@@ -70,27 +76,47 @@ func New(k string, cfg *config.KindConfig) (*Validator, error) {
 		// those types are still configured.
 		filterTypeConditions(doc, cfg.TypeNames())
 	}
-	c := jsonschema.NewCompiler()
-	c.AssertFormat()
-	url := schemaURL(k)
-	if err := c.AddResource(url, doc); err != nil {
-		return nil, err
+	return &Validator{kind: k, doc: doc}, nil
+}
+
+// Compile compiles the schemas once; later calls return the same error. A
+// caller that validates checks it first, so that a schema that does not
+// compile is not reported as a fault of the document. An error is a mistake
+// in the embedded schema: what New changes in it for a configuration (the
+// enumerations of strings, the conditions on a type) leaves it a schema.
+func (v *Validator) Compile() error {
+	v.once.Do(func() {
+		c := jsonschema.NewCompiler()
+		c.AssertFormat()
+		url := schemaURL(v.kind)
+		if v.err = c.AddResource(url, v.doc); v.err != nil {
+			return
+		}
+		for _, s := range []struct {
+			to         **jsonschema.Schema
+			name, frag string
+		}{
+			{&v.create, "create", ""},
+			{&v.stored, "stored front matter", "#/$defs/storedFrontMatter"},
+			{&v.fm, "front matter", "#/$defs/frontMatter"},
+			{&v.body, "body", "#/$defs/body"},
+		} {
+			var err error
+			if *s.to, err = c.Compile(url + s.frag); err != nil {
+				v.err = fmt.Errorf("compile %s %s schema: %w", v.kind, s.name, err)
+				return
+			}
+		}
+	})
+	return v.err
+}
+
+// validate checks instance against the schema s points at.
+func (v *Validator) validate(s **jsonschema.Schema, instance any) []string {
+	if err := v.Compile(); err != nil {
+		return []string{err.Error()}
 	}
-	v := &Validator{kind: k, doc: doc}
-	var err error
-	if v.create, err = c.Compile(url); err != nil {
-		return nil, fmt.Errorf("compile %s create schema: %w", k, err)
-	}
-	if v.stored, err = c.Compile(url + "#/$defs/storedFrontMatter"); err != nil {
-		return nil, fmt.Errorf("compile %s stored front matter schema: %w", k, err)
-	}
-	if v.fm, err = c.Compile(url + "#/$defs/frontMatter"); err != nil {
-		return nil, fmt.Errorf("compile %s front matter schema: %w", k, err)
-	}
-	if v.body, err = c.Compile(url + "#/$defs/body"); err != nil {
-		return nil, fmt.Errorf("compile %s body schema: %w", k, err)
-	}
-	return v, nil
+	return problems((*s).Validate(toInstance(instance)))
 }
 
 // Kind returns the kind this validator checks.
@@ -104,22 +130,22 @@ func (v *Validator) JSON() []byte {
 
 // ValidateCreate checks a create input (slug, frontMatter, body).
 func (v *Validator) ValidateCreate(instance any) []string {
-	return problems(v.create.Validate(toInstance(instance)))
+	return v.validate(&v.create, instance)
 }
 
 // ValidateStoredFrontMatter checks the front matter of a written document.
 func (v *Validator) ValidateStoredFrontMatter(instance any) []string {
-	return problems(v.stored.Validate(toInstance(instance)))
+	return v.validate(&v.stored, instance)
 }
 
 // ValidateFrontMatter checks front matter without requiring managed fields.
 func (v *Validator) ValidateFrontMatter(instance any) []string {
-	return problems(v.fm.Validate(toInstance(instance)))
+	return v.validate(&v.fm, instance)
 }
 
 // ValidateBody checks a body.
 func (v *Validator) ValidateBody(instance any) []string {
-	return problems(v.body.Validate(toInstance(instance)))
+	return v.validate(&v.body, instance)
 }
 
 // toInstance converts any Go value into the generic JSON form the validator
@@ -210,6 +236,10 @@ func filterTypeConditions(doc map[string]any, types []string) {
 		if typ == "" || known[typ] {
 			kept = append(kept, cond)
 		}
+	}
+	if len(kept) == 0 {
+		delete(doc, "allOf") // an allOf must not be empty
+		return
 	}
 	doc["allOf"] = kept
 }

@@ -372,3 +372,79 @@ func TestDetachFollowsTheAdapterNotTheName(t *testing.T) {
 		t.Fatal("no detach")
 	}
 }
+
+// A listener's Prepare starts with the first listener, not at its own turn;
+// its Handle still runs in priority order with the budget left to it.
+func TestPreparedListenerWorksBesideTheEarlierOnes(t *testing.T) {
+	started := make(chan struct{})
+	var seen []int
+	d, _ := newDisp(t, "x", 100,
+		Listener{Name: "first", Priority: 1, Timeout: 5 * time.Second, Handle: func(ctx context.Context, _ *Event) (Response, error) {
+			select {
+			case <-started:
+				return Response{Context: "aa"}, nil
+			case <-ctx.Done():
+				return Response{}, ctx.Err()
+			}
+		}},
+		Listener{Name: "second", Priority: 2, Timeout: 5 * time.Second,
+			Prepare: func(context.Context, *Event) (any, error) { close(started); return "bb", nil },
+			Handle: func(ctx context.Context, _ *Event) (Response, error) {
+				seen = append(seen, ContextBudget(ctx))
+				v, err, ok := Prepared(ctx)
+				if err != nil || !ok {
+					t.Errorf("Prepared = %v %v %v", v, err, ok)
+				}
+				return Response{Context: v.(string)}, nil
+			}})
+	var r Response
+	if err := json.Unmarshal([]byte(run(d, "x", false, prePayload)), &r); err != nil || r.Context != "aa\n\nbb" {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if len(seen) != 1 || seen[0] != 96 {
+		t.Fatalf("budgets %v, want 96", seen)
+	}
+}
+
+func TestPrepareFailuresAreNamedLikeHandleFailures(t *testing.T) {
+	handle := func(ctx context.Context, _ *Event) (Response, error) {
+		_, err, _ := Prepared(ctx)
+		return Response{}, err
+	}
+	for want, l := range map[string]Listener{
+		"p did not answer (panic)":   {Prepare: func(context.Context, *Event) (any, error) { panic("PLAN BODY") }},
+		"p did not answer (error)":   {Prepare: func(context.Context, *Event) (any, error) { return nil, errors.New("nope") }},
+		"p did not answer (timeout)": {Timeout: 30 * time.Millisecond, Prepare: func(context.Context, *Event) (any, error) { time.Sleep(300 * time.Millisecond); return nil, nil }},
+	} {
+		l.Name, l.Handle = "p", handle
+		d, logs := newDisp(t, "x", 100, l)
+		var r Response
+		if err := json.Unmarshal([]byte(run(d, "x", false, prePayload)), &r); err != nil || !strings.Contains(r.UserMessage, want) {
+			t.Errorf("%+v %v, want %q", r, err, want)
+		}
+		if s := strings.Join(*logs, "\n"); s == "" || strings.Contains(s, "PLAN BODY") {
+			t.Errorf("log %q", s)
+		}
+	}
+}
+
+// Outside a dispatcher that prepared it, a Handle does the work itself.
+func TestPreparedWithoutADispatcher(t *testing.T) {
+	if _, _, ok := Prepared(context.Background()); ok {
+		t.Fatal("nothing was prepared")
+	}
+}
+
+func TestPrepareRunsOnlyForSelectedListeners(t *testing.T) {
+	var ran atomic.Int32
+	d, _ := newDisp(t, "x", 100, Listener{Name: "p", SkipNoCapture: true,
+		Prepare: func(context.Context, *Event) (any, error) { ran.Add(1); return nil, nil },
+		Handle:  func(context.Context, *Event) (Response, error) { return Response{}, nil }})
+	d.NoCapture = true
+	run(d, "x", false, prePayload)
+	d.NoCapture = false
+	run(d, "x", true, prePayload)
+	if ran.Load() != 0 {
+		t.Fatalf("prepared %d times", ran.Load())
+	}
+}

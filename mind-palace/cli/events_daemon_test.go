@@ -128,7 +128,6 @@ func TestTailDaemon(t *testing.T) {
 		return events.CloudEvent{}
 	}
 
-	// The tail subscribes before the first event is published.
 	eventually := func(cond func() bool) {
 		deadline := time.Now().Add(5 * time.Second)
 		for !cond() {
@@ -138,33 +137,35 @@ func TestTailDaemon(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 	}
-	eventually(func() bool { return hub.Stats().Streams > 0 })
-	publish(1)
-	publish(2)
 	var seqs []int64
-	for range 2 {
-		e := next()
-		if e.Type != "cloud.clued.session.updated" || e.SpecVersion != "1.0" {
-			t.Errorf("line: %+v", e)
+	readTo := func(last uint64) {
+		t.Helper()
+		for len(seqs) == 0 || seqs[len(seqs)-1] < int64(last) {
+			e := next()
+			if e.Type == events.TypeStreamResumed || e.Type == events.TypeStreamGap {
+				continue
+			}
+			if e.Type != "cloud.clued.session.updated" || e.SpecVersion != "1.0" {
+				t.Errorf("line: %+v", e)
+			}
+			seqs = append(seqs, e.Seq)
 		}
-		seqs = append(seqs, e.Seq)
 	}
+	// A stream is counted before its subscription is attached, and what is
+	// published in between is not for it: publish until one is delivered.
+	eventually(func() bool { publish(0); return hub.Stats().Delivered > 0 })
+	publish(1)
+	readTo(hub.Stats().Published)
 
 	// The connection drops; what is published meanwhile is replayed once.
 	tracker.dropAll()
 	eventually(func() bool { return hub.Stats().Streams == 0 })
+	publish(2)
 	publish(3)
-	publish(4)
-	for len(seqs) < 4 {
-		e := next()
-		if e.Type == events.TypeStreamResumed || e.Type == events.TypeStreamGap {
-			continue
-		}
-		seqs = append(seqs, e.Seq)
-	}
-	for i, s := range seqs {
-		if s != int64(i+1) {
-			t.Fatalf("seqs %v: want 1..4, each once", seqs)
+	readTo(hub.Stats().Published)
+	for i, n := range seqs {
+		if n != seqs[0]+int64(i) {
+			t.Fatalf("seqs %v: want consecutive, each once", seqs)
 		}
 	}
 
@@ -280,27 +281,26 @@ func TestEventsTailDaemonCommand(t *testing.T) {
 			done := make(chan error, 1)
 			go func() { done <- root.ExecuteContext(ctx) }()
 
+			// The subscription is attached some time after the command starts:
+			// publish both events until a line arrives.
 			deadline := time.Now().Add(5 * time.Second)
-			for hub.Stats().Streams == 0 {
+			for !strings.Contains(out.String(), "\n") {
 				if time.Now().After(deadline) {
-					t.Fatalf("no stream opened; stderr %s", errb.String())
+					t.Fatalf("no line from the tail; stderr %s", errb.String())
+				}
+				for _, typ := range []string{"cloud.clued.hook.stop", "cloud.clued.session.updated"} {
+					e, err := events.Build(events.Spec{Type: typ, Subject: "s1", At: time.Now(),
+						Route: events.Route{Account: account, Project: "github.com__a__b", Session: "s1"},
+						Data:  map[string]any{"fields": map[string]any{}}})
+					if err != nil {
+						t.Fatal(err)
+					}
+					hub.Publish(e)
 				}
 				time.Sleep(10 * time.Millisecond)
 			}
-			for _, typ := range []string{"cloud.clued.hook.stop", "cloud.clued.session.updated"} {
-				e, err := events.Build(events.Spec{Type: typ, Subject: "s1", At: time.Now(),
-					Route: events.Route{Account: account, Project: "github.com__a__b", Session: "s1"},
-					Data:  map[string]any{"fields": map[string]any{}}})
-				if err != nil {
-					t.Fatal(err)
-				}
-				hub.Publish(e)
-			}
-			for !strings.Contains(out.String(), "\n") && time.Now().Before(deadline) {
-				time.Sleep(10 * time.Millisecond)
-			}
-			// Both events were published before the first line arrived: a
-			// second line would be there by now if the selector let it in.
+			// A line of the other type would be there by now if the selector
+			// let it in.
 			time.Sleep(100 * time.Millisecond)
 			cancel()
 			select {
@@ -312,12 +312,11 @@ func TestEventsTailDaemonCommand(t *testing.T) {
 				t.Fatal("tail did not stop")
 			}
 			lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-			if len(lines) != 1 {
-				t.Fatalf("lines = %q (stderr %s)", lines, errb.String())
-			}
-			var e events.CloudEvent
-			if err := json.Unmarshal([]byte(lines[0]), &e); err != nil || e.Type != tc.want {
-				t.Errorf("line %s: type %q, want %s (%v)", lines[0], e.Type, tc.want, err)
+			for _, l := range lines {
+				var e events.CloudEvent
+				if err := json.Unmarshal([]byte(l), &e); err != nil || e.Type != tc.want {
+					t.Errorf("line %s: type %q, want %s (%v)", l, e.Type, tc.want, err)
+				}
 			}
 		})
 	}

@@ -314,15 +314,19 @@ func (s *Service) pathFor(d *model.Document, slug string) string {
 }
 
 // check validates a document before it is written and returns the problems.
-// Timestamps and ids are normalised to their canonical forms first.
-func (s *Service) check(d *model.Document) []string {
+// Timestamps and ids are normalised to their canonical forms first. The
+// error is a schema that does not compile, which says nothing of d.
+func (s *Service) check(d *model.Document) ([]string, error) {
+	if err := s.validator.Compile(); err != nil {
+		return nil, storageErr(err)
+	}
 	d.FrontMatter.NormalizeTimestamps()
 	d.FrontMatter.NormalizeDates()
 	d.FrontMatter.NormalizeIDs()
 	problems := s.validator.ValidateStoredFrontMatter(d.FrontMatter)
 	problems = append(problems, s.invariants(d)...)
 	sort.Strings(problems)
-	return problems
+	return problems, nil
 }
 
 // invariants are the rules beyond the schema.
@@ -388,10 +392,14 @@ func (s *Service) save(ctx context.Context, d *model.Document, op string, action
 		d.FrontMatter.Updated = s.timestamp()
 	}
 	d.Content = markdown.SetH1(d.Content, d.FrontMatter.Title)
-	if problems := s.check(d); len(problems) > 0 {
+	problems, err := s.check(d)
+	if err != nil {
+		return nil, err
+	}
+	if len(problems) > 0 {
 		return nil, &Error{Kind: KindValidation, Message: fmt.Sprintf("%s: %s %s failed validation", op, s.kind.Name, d.ID()), Problems: problems}
 	}
-	err := s.palace.store.Put(store.WithOperation(ctx, op), d)
+	err = s.palace.store.Put(store.WithOperation(ctx, op), d)
 	var fe *store.FanoutError
 	if errors.As(err, &fe) {
 		s.publish(action, d, op)
