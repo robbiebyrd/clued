@@ -1,9 +1,10 @@
 // Package modeltrack keeps a session's model up to date from what the
 // capture sees: the model a transcript line names (an answer of Claude Code,
-// a turn_context of Codex) and the one a status-line sample (LimitsSampled) carries. A change sets the session's
-// model and records a ModelChanged hook event, so a session's model
-// switches are a queryable sequence. The daemon, the catch-up of the relay,
-// the backfill and the hook ingest all go through it.
+// a turn_context or a usage record of Codex) and the one a status-line
+// sample (LimitsSampled) carries. A change sets the session's model and
+// records a ModelChanged hook event, so a session's model switches are a
+// queryable sequence. The daemon, the catch-up of the relay, the backfill
+// and the hook ingest all go through it.
 package modeltrack
 
 import (
@@ -57,12 +58,15 @@ func Observe(ctx context.Context, store session.Store, accountID, sessionID, mod
 // Lines observes the models the transcript lines name, in order, calling
 // Observe only when a line names a model other than last (the model last
 // seen for the session, "" at the start). It returns the model last seen,
-// for the caller to pass next time. A session the store does not have yet
-// leaves last unchanged, so the next line tries again.
+// for the caller to pass next time. A line that names another thread is
+// skipped: a fork made by copying holds its parent's usage records. A
+// session the store does not have yet leaves last unchanged, so the next
+// line tries again.
 func Lines(ctx context.Context, store session.Store, accountID string, lines []session.TranscriptLine, last string) (string, error) {
 	for _, l := range lines {
-		model := agentline.Decode(l.Agent, l.Seq, l.Line).Model
-		if model == "" || model == last {
+		r := agentline.Decode(l.Agent, l.Seq, l.Line)
+		model := r.Model
+		if model == "" || model == last || r.ThreadID != "" && r.ThreadID != l.SessionID {
 			continue
 		}
 		at := LineTime(session.Doc{"line": l.Line})

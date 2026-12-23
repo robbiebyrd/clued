@@ -110,7 +110,11 @@ func TestModelOfCodexLines(t *testing.T) {
 		turn(1, "gpt-a", "2026-10-14T10:00:01Z"),
 		codex(2, "token_usage_record", "2026-10-14T10:00:02Z", map[string]any{"model": "gpt-a", "thread_id": "s1", "usage": map[string]any{"input_tokens": 1.0}}),
 		turn(3, "gpt-a", "2026-10-14T10:00:03Z"),
-		turn(4, "gpt-b", "2026-10-14T10:00:04Z"),
+		// A fork made by copying holds its parent's usage records.
+		codex(4, "token_usage_record", "2026-10-14T10:00:03Z", map[string]any{"model": "gpt-parent", "thread_id": "s0", "usage": map[string]any{"input_tokens": 1.0}}),
+		codex(5, "token_usage_record", "2026-10-14T10:00:04Z", map[string]any{"model": "gpt-b", "thread_id": "s1", "usage": map[string]any{"input_tokens": 1.0}}),
+		turn(6, "gpt-b", "2026-10-14T10:00:05Z"),
+		codex(7, "token_usage_record", "2026-10-14T10:00:06Z", map[string]any{"model": "gpt-parent", "thread_id": "s0", "usage": map[string]any{"input_tokens": 1.0}}),
 	}, "")
 	if err != nil || last != "gpt-b" {
 		t.Fatalf("last = %q, err %v; want gpt-b", last, err)
@@ -125,7 +129,7 @@ func TestModelOfCodexLines(t *testing.T) {
 	if got[0]["to"] != "gpt-a" || got[0]["seq"] != 1 || !got[0]["at"].(time.Time).Equal(t0.Add(time.Second)) {
 		t.Errorf("first change = %v", got[0])
 	}
-	if got[1]["from"] != "gpt-a" || got[1]["to"] != "gpt-b" || got[1]["seq"] != 4 {
+	if got[1]["from"] != "gpt-a" || got[1]["to"] != "gpt-b" || got[1]["seq"] != 5 {
 		t.Errorf("second change = %v", got[1])
 	}
 }
