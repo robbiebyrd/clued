@@ -1,0 +1,207 @@
+# Working on clued
+
+`clued` is a Claude Code plugin (bash hooks, a shim and the skills at
+the repository root) plus one Go module, `mind-palace/`, that holds all the
+logic: the session-capture daemon, the session MCP tools, and the plan and
+story service. `scripts/clued` runs the `mind-palace` binary. The only Node
+code is `vscode-extension/`, a VSCode side panel over the `mind-palace` CLI,
+released on its own. This page is the long form of the root `AGENTS.md`: the
+repository-level layout, every convention in full, and the checklists for
+adding things. The packages of `mind-palace/` are mapped once, in
+[`mind-palace/README.md#layout`](../../mind-palace/README.md#layout).
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `hooks/hooks.json`, `hooks/` | The plugin's hook registrations, generated from the listener registry by `mind-palace hook generate --agent claude-code` (`go generate ./cli`; a test fails when the file is stale) (the only ones: Claude Code loads `hooks/hooks.json`, never a root `hooks.json`) and the bash hooks (`event-relay`, `session-start`, `check-setup`, `register-hooks`, `otlp-settings`, `remove-remember-listener`, `uninstall`; `lib/settings.sh`, the settings.json write they share) |
+| `scripts/eval-codesearch.sh` | Manual, paid run of the code graph evaluation (`eval/codesearch`) in headless `claude -p` sessions per arm; `--verify-only` checks the ground truth without sessions |
+| `scripts/verify-prime.sh` | Manual check, on each release, that the prime report reaches the model once with the plugin's hooks, the settings mirror, an upgrade and a resume (real `claude -p` sessions; `plugin/verify_prime_test.go` runs it only with `CLUED_VERIFY_PRIME=1`) |
+| `scripts/clued` | Shim that locates `mind-palace` (dev checkout via `devRepoPath`, then the release pinned by `.claude-plugin/plugin.json`'s `version`, downloaded once into `~/.claude/plugins/data/clued/bin/releases/v<version>/`, then PATH, then `~/.claude/plugins/data/clued/bin/mind-palace`); `--locate` prints the choice |
+| `CONTRIBUTING.md`, `SECURITY.md`, `TRADEMARKS.md` | Contributor terms (DCO 1.1 sign-off, `## Sign-off`), private security reports to `security@clued.cloud`, the trademark note; `scripts/check-dco.sh` and `.github/workflows/dco.yml` enforce the sign-off on pull requests |
+| `LICENSE`, `NOTICE` | Apache-2.0 (verbatim) and the NOTICE (`Copyright 2026 Space Hippo, LC`), with byte-identical copies in `mind-palace/` so the Go module zip carries them; `plugin/license_test.go` checks both pairs |
+| `AGENTS.md`, `.claude/CLAUDE.md` | The agents' entry file (what every agent reads; under 150 lines, the rules first) and Claude Code's file, which imports it with `@../AGENTS.md` and adds Claude Code-only notes; it lives under `.claude/` because a `CLAUDE.md` at the plugin root fails `claude plugin validate . --strict` (`plugin/license_test.go` runs it when `claude` is installed); `plugin/docs_test.go` keeps the line caps, the import line and the split (no session tool usage in `AGENTS.md`) |
+| `.claude-plugin/plugin.json` | The plugin manifest; its `version` names the GitHub release (`v<version>`) whose binaries the shim downloads |
+| `scripts/build-binaries.sh` | Reproducible cross-compile of `mind-palace` for 7 platforms plus `SHA256SUMS` into a directory (`dist/` by default, git-ignored); `--target os/arch` builds one (CI's per-target matrix), `--sums DIR` writes the checksums over collected binaries (the release job), `--licenses DIR` saves every linked module's licence with `go-licenses` as `THIRD_PARTY_LICENSES/` and `THIRD_PARTY_LICENSES.tar.gz` (a release asset, and `/usr/share/licenses/clued-server/` in the image; CI's `go-licenses check` refuses forbidden, restricted and unknown licences); never committed |
+| `plugin.json`, `.agents/plugins/marketplace.json` | The Codex plugin, skills only (codex-cli 0.179.0; facts in `mind-palace/session/agents/codex/testdata/README.md`): `plugin.json` is the portable manifest (agent-plugins.org 1.0.0 schema, Codex options under `extensions.com.openai`) and must exist (without it Codex reads `.claude-plugin/plugin.json` as a legacy plugin and loads `hooks/hooks.json`); its `extensions.com.openai.hooks` is `[]`, so Codex loads no hooks from the plugin (Codex hooks go into `~/.codex/hooks.json`, plan 0037-krm); there is deliberately no root `mcp.json`: Codex starts plugin MCP servers in the plugin cache with no session working directory, so the plan, story, prime and code tools would act on the plugin's copy (it returns with story 0263-xg5; Codex users register the servers in `~/.codex/config.toml`, `docs/agents.md`); `.agents/plugins/marketplace.json` is the marketplace `clued` with the plugin `clued` at `./` and no version; `plugin.json` carries the version of `.claude-plugin/plugin.json` and the release job bumps three (`.claude-plugin/plugin.json`, the root `plugin.json` and `.claude-plugin/marketplace.json`; a version later added to the Codex marketplace is bumped and checked too); `plugin/manifest_test.go` validates `plugin.json` against `plugin/testdata/agent-plugins-plugin.schema.json` and checks all of the above |
+| `.mcp.json` | The two stdio MCP servers the plugin registers: `clued` (session tools) and `mind-palace` (plan and story tools) |
+| `skills/` | Agent Skills (`skills/<name>/SKILL.md`; front matter `name`, `description`, optionally `argument-hint` and `disable-model-invocation`): `clued-setup`, `clued-uninstall` (also `agents/openai.yaml`, no implicit invocation), `clued-prime`, `clued-remember`, `clued-context` and `plan-storage`; a skill is also the slash command `/clued:<name>`, so no `commands/` folder; `plugin/skills_test.go` |
+| `mind-palace/` | The Go module (`github.com/robbiebyrd/clued/mind-palace`); see its README for the package map |
+| `docs/events/asyncapi.yaml` | The AsyncAPI 3 description of the event stream (`/ws`, subprotocol `clued.events.v1`, one message per type); kept in step with the catalogue by a test |
+| `Dockerfile.server` | The clued server image (`ghcr.io/robbiebyrd/clued-server`, published by the release workflow); it compiles nothing and copies `mind-palace_linux_<arch>` from `BINARIES` (`dist/` by default) |
+| `PROTOCOL.md` | The protocol reference: every entrypoint (hooks, shim, daemon, MCP servers, the server's HTTP API, CLI) with its exact JSON, routes, parameters and exit codes; update it when an entrypoint changes |
+| `docs/agents.md` | Using clued from agents other than Claude Code: the MCP servers in each agent's config, skills locations, what works without capture |
+| `docs/server.md` | Running the clued server (binary, or the container stack from `server init`: Docker Compose, or Apple Containers), tokens, TLS, nginx and other front-ends, the HTTPS `/mcp` endpoint |
+| `docs/code-graph.md` | The code graph: layers and views, what the `code_*` tools return, privacy, the languages per plan 0012 and their state, rebuild and checks, FalkorDB in the stack |
+| `docs/github-app.md` | The clued GitHub App: permissions, events, claims, branch policy, code, plans and stories sync and conflicts, the activity log, what is stored, uninstall and deletion |
+| `vscode-extension/` | VSCode side panel for plans and stories (TypeScript, esbuild, vitest): Plans and Stories trees that group, sort, show archived documents apart and advance a status, and a webview preview of one document whose checkboxes save with `set-checkbox` (`src/preview/`, `media/`), a Sessions section that filters both trees by the `sessions` front matter field, all through the `mind-palace` CLI (`list`, `config`, `get`, `transitions`, `set-status`, `set-checkbox`, `session find`); checked by `.github/workflows/vscode-extension.yml` and released from main by semantic-release (`release.config.mjs`, `release/vsce.mjs`) to the Visual Studio Marketplace; see its README |
+| `docs/assets/` | The clued icon in light and dark (`clued-icon-light.svg`, `clued-icon-dark.svg`), shown above the README's title; the extension's `media/icon.png` (Marketplace), `media/tab-*.png` (preview tab) and `media/clued.svg` (activity bar line art) are drawn from them |
+| `docs/plans/`, `docs/stories/` | This repository's own plans and stories, managed by `mind-palace` |
+| `docs/superpowers/specs/` | Historical design documents, from before designs were `dsgn` plans; still linked from older plans' `links.specs`. The write guard denies a new file here: a design is created with `plan_create` as type `dsgn` |
+| `docs/superpowers/plans/` | Historical plans from the retired TypeScript implementation; writes here are blocked by the write guard |
+
+## Conventions
+
+### Code style
+
+Keep `gofmt` clean and `go vet` silent; CI fails on either.
+
+### Where rules live
+
+Business rules live in `service/` (plans and stories), `session/`
+(capture, with `session/ingest` and `session/catchup` for the relay) and
+`hookguard/` (hook decisions); entrypoints (`cli/`, `server/`,
+`sessionmcp`) only translate. Hooks the binary serves are one command,
+`mind-palace hook run --agent <agent> [--background]`, registered in
+`hooks/hooks.json` as `"${CLAUDE_PLUGIN_ROOT}/scripts/clued" hook run
+--agent claude-code`: it decodes the payload with the agent's adapter
+(`agenthook/claudecode`, `agenthook/codex`), runs the listeners of
+`App.hookRegistry` in `cli/hook_listeners.go` (sync: `write-guard`,
+`peer-guard`, `stop-guard`, `status-review`, `prime`; background:
+`capture`, `context-warm`, which `hooks/event-relay` and
+`hooks/session-start` run with `--background`) and prints the agent's
+encoded reply, bare hook JSON, not the `{"ok": …}` envelope. It always
+exits 0 and logs problems to `<config dir>/hook.log` (it replaces the `relay.log` of older versions). The synchronous listeners of one Codex event must add up to
+at most `codex.EntryTimeout` (10 s): `TestCodexSyncDeadlinesFitTheEntryTimeout`
+fails the build otherwise. `hook generate|install|check|uninstall` write `hooks/hooks.json` and clued's Codex entries; `hook status` is the status line.
+
+The clued server (`server/auth`, `server/sessionapi`, `server/storeapi`,
+`server/projects`, wired in `server/clued.go`) is the bare transport: it
+authenticates, stamps the token's account, namespaces by project and
+persists; it holds no plan or story rules. Clients open their services
+through `clientcfg.Open` so no write misses the server in remote mode.
+
+### Document kinds
+
+Document kinds (plan, story) are described in `kind/`; a behaviour that
+differs between kinds belongs there as a flag, not as a type switch
+elsewhere.
+
+### Store plugins
+
+Store plugins persist what they are given and must pass `store/storetest`;
+session stores pass `session/sessiontest`. The remote adapters
+(`store/remotestore`, `session/remotesession`) run those suites over
+`httptest` against `server/storeapi` and `server/sessionapi`.
+
+### Configuration and secrets
+
+The config file read by the plugin (`~/.claude/plugins/data/clued/config.json`,
+`CLUED_*` env overrides) is per machine and must keep its existing keys;
+`serverUrl` and `serverToken` (plus `serverCaFile`, `serverInsecure`) put
+it in remote mode, so `/clued-setup` writes it with mode `0600` and nothing
+may log the token. `mind-palace.config.yaml` is per repository (its
+`remote.project` key overrides the project slug on the server). The hooks
+detect the mode the same way: `serverUrl` from the file, overridden by
+`CLUED_SERVER_URL`. In local mode the hooks and every local command that
+posts capture data to the daemon (`/event`, `/publish`) do it over its
+Unix socket (`socketPath`, default `<config dir>/daemon.sock`, through
+`session.Config.DaemonEndpoint`), never over its TCP port, which another
+local user could bind while the daemon is down; only Windows uses TCP.
+
+### Hooks
+
+Each hook is registered exactly once, in `hooks/hooks.json`
+(`plugin/hooks_layout_test.go`). `hooks/register-hooks` writes no hook
+into `settings.json` by default and removes an older clued's mirror (a
+hook registered in both places runs twice); `--settings` mirrors
+`hooks/hooks.json` through the launcher
+`${CLAUDE_PLUGIN_DATA:-~/.claude/plugins/data/clued}/bin/clued-hook`
+(which reads `plugin-root`, so a moved plugin root does not strand it),
+for setups where the plugin's hooks are not loaded. Otherwise settings
+keep two kinds of clued entries: the status line, and the `env` keys
+`hooks/otlp-settings` writes for Claude Code's telemetry to the daemon
+(an HTTPS endpoint and clued's CA; what `--on` changed is recorded in
+`<config dir>/otlp-settings.json` so `--off` puts it back, and a key the
+user set is never overwritten). Every settings write goes through
+`hooks/lib/settings.sh` (mode kept, symlink written through, nothing
+left on a jq failure). See README "Where the hooks are registered" and
+anthropics/claude-code#16538.
+
+### Paths from hook requests
+
+Paths that come from hook requests are validated inline with
+`filepath.IsLocal` / `filepath.Clean` + prefix checks (CodeQL needs to see
+the guard at the point of use).
+
+### Plans and stories
+
+Do not write under `docs/superpowers/plans/`, do not create files under
+`docs/superpowers/specs/`, and do not write or edit the files under
+`docs/plans/` and `docs/stories/` by hand: the `write-guard` hook denies
+it. A design (a brainstorm's output) is a `dsgn` plan, and the `impl`
+plan that executes it links it as `["<id>", "parent"]` in `links.plans`.
+Plans for work in this repo are created with the `plan_*`
+MCP tools (or `mind-palace plan create`), stories with `story_*`, and both
+change through the setters (`plan_setStatus`, `story_setCriterion`, …) or
+`plan_update` / `story_update` for the content.
+
+### Sign-off
+
+Every commit is signed off under the DCO (`git commit -s`;
+CONTRIBUTING.md#sign-off): the `DCO` workflow (`scripts/check-dco.sh`)
+fails a pull request with a commit whose author has no matching
+`Signed-off-by:`. An agent committing as Robbie Byrd adds
+`Signed-off-by: Robbie Byrd <me@robbiebyrd.com>` alongside the
+`Co-Authored-By:` trailer; an agent committing under its own identity
+signs off as that identity (what `git commit -s` writes). Security
+reports go to `security@clued.cloud` (SECURITY.md), licensing to
+`legal@clued.cloud`; the code is Apache-2.0 (LICENSE, NOTICE), the
+names and logo are Space Hippo, LC's (TRADEMARKS.md).
+
+### Releases
+
+Releases are automatic; never push a `v*` tag or edit the version for a
+patch by hand. `scripts/release-plan.sh` decides what a run releases: a
+version in `.claude-plugin/plugin.json` with no release yet (a minor or
+major bumped by hand) as it is; on a push to main whose version is
+already released, the next patch version; a release with missing assets
+is completed. The `version` job runs it first so the `binaries` matrix
+stamps that version into the binaries as `remote.Version`. The `release`
+job of `.github/workflows/mind-palace.yml` runs on every push to main
+after `lint`, `test`, `binaries` and `image` passed, on the latest main: it skips
+when main's code moved past the pushed commit (the later push's run
+releases it), otherwise bumps the
+patch version in `.claude-plugin/plugin.json`, the root `plugin.json` and `marketplace.json` (all must agree;
+`go test ./plugin/` checks it) and commits that to main as
+`Release v<next> [skip ci]`, collects the matrix's binaries
+(`scripts/build-binaries.sh --sums`), or rebuilds them in the job when
+the plan changed since the builds (a release finished in between took
+the version they carry), assembles and pushes
+`ghcr.io/robbiebyrd/clued-server:v<version>` (and `:latest`) from the
+Linux ones and creates the release `v<version>`, tag included, with the
+`mind-palace_<os>_<arch>` assets and `SHA256SUMS` that `scripts/clued`
+downloads on first use, plus `THIRD_PARTY_LICENSES.tar.gz`. A manual run of the workflow completes a release
+with missing assets but bumps nothing. The job pushes to main with the
+workflow's token, so a branch rule that blocks it fails the release.
+
+### Protocol reference
+
+`PROTOCOL.md` is the protocol reference: every entrypoint (hooks, shim, daemon, MCP servers, the server's HTTP API, CLI) with its exact JSON, routes, parameters and exit codes. Update it in the same commit as any entrypoint change; `docs/events/asyncapi.yaml` describes the event stream and a test keeps it in step with the catalogue.
+
+## Adding things
+
+A language for the code graph (`mind-palace/codeparse/`):
+
+1. `codeparse/queries/<lang>/profile.yaml` and `tags.scm` drive the tree-sitter engine for the language; `codeparse/grammars/<lang>.go` registers the grammar (gotreesitter, pure Go).
+2. Goldens in `codeparse/testdata/<lang>/` pin the facts the parser emits; `codeparse/queries/README.md` lists the capture names.
+3. A rule set for the resolver, when the language family has none yet: `codeindex/resolvers/<family>.go`.
+4. `docs/code-graph.md` names the language and its state.
+
+A storage plugin (plans and stories, or sessions):
+
+1. A `store.Store` implementation under `mind-palace/store/<name>store/`, registered as a plugin; it must pass `store/storetest` (the conformance suite).
+2. A `session.Store` implementation under `mind-palace/session/<name>session/` must pass `session/sessiontest`.
+3. The conformance suite runs against a real server only when its `MIND_PALACE_TEST_*` DSN is set; the in-memory run is unconditional.
+
+An event type (`mind-palace/events/`), all in one commit:
+
+1. A catalogue row (`catalog*.go`), a JSON Schema under `events/schemas/v1/` (`$id` = `dataschema`), a golden under `events/testdata/golden/`.
+2. An AsyncAPI message in `docs/events/asyncapi.yaml` (a test keeps it in step with the catalogue).
+3. A row in PROTOCOL.md section 7.15.
+
+A hook behaviour: a listener in `mind-palace/cli/hook_listeners.go` (sync or background, priority, timeout), with its rules in `hookguard/`; then `go generate ./cli` (`mind-palace hook generate --agent claude-code`) rewrites `hooks/hooks.json`. The synchronous listeners of one Codex event must fit `codex.EntryTimeout` (10 s); `TestCodexSyncDeadlinesFitTheEntryTimeout` fails the build otherwise.
+
+## Build, test, CI and release
+
+The commands are in `AGENTS.md`; CI, the shards, the extension's release and the plugin release job are described for people in the README's [Development](../../README.md#development) and [Release binaries](../../README.md#release-binaries) sections.

@@ -232,3 +232,49 @@ func TestDocsLinksResolve(t *testing.T) {
 		}
 	}
 }
+
+// TestDocsAgentsFile keeps the agents' entry file what the design makes it:
+// short, about working on this repository only, imported by Claude Code's
+// own file rather than duplicated by a root CLAUDE.md (which strict plugin
+// validation refuses).
+func TestDocsAgentsFile(t *testing.T) {
+	root := repoRoot(t)
+	b, err := os.ReadFile(filepath.Join(root, "AGENTS.md"))
+	if err != nil {
+		t.Fatalf("AGENTS.md: %v", err)
+	}
+	agents := string(b)
+	if n := strings.Count(strings.TrimRight(agents, "\n"), "\n") + 1; n > 150 {
+		t.Errorf("AGENTS.md has %d lines; the cap is 150 (it is loaded into every session)", n)
+	}
+	for _, name := range sessionToolNames(t, root) {
+		if strings.Contains(agents, "`"+name+"`") {
+			t.Errorf("AGENTS.md names the session tool %q: tool usage belongs in docs/agents/using-clued.md", name)
+		}
+	}
+	if !strings.Contains(agents, "docs/agents/using-clued.md") {
+		t.Error("AGENTS.md does not point at docs/agents/using-clued.md")
+	}
+
+	cb, err := os.ReadFile(filepath.Join(root, ".claude", "CLAUDE.md"))
+	if err != nil {
+		t.Fatalf(".claude/CLAUDE.md: %v", err)
+	}
+	claude := string(cb)
+	first := ""
+	for _, line := range strings.Split(claude, "\n") {
+		if strings.TrimSpace(line) != "" {
+			first = line
+			break
+		}
+	}
+	if first != "@../AGENTS.md" {
+		t.Errorf(".claude/CLAUDE.md: first non-blank line is %q, want %q (imports resolve relative to the importing file)", first, "@../AGENTS.md")
+	}
+	if n := strings.Count(strings.TrimRight(claude, "\n"), "\n") + 1; n > 30 {
+		t.Errorf(".claude/CLAUDE.md has %d lines; the cap is 30 (AGENTS.md carries the content)", n)
+	}
+	if _, err := os.Stat(filepath.Join(root, "CLAUDE.md")); err == nil {
+		t.Error("a root CLAUDE.md exists: `claude plugin validate . --strict` fails on it, and it would shadow AGENTS.md")
+	}
+}
