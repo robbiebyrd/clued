@@ -27,6 +27,12 @@ RELEASE_URL="${CLUED_RELEASE_URL:-https://github.com/robbiebyrd/clued/releases/d
 # A failed download is not retried for this many minutes, so an offline
 # machine does not pay for a download attempt on every hook.
 RETRY_AFTER_MINUTES=10
+# Checkouts that pin different versions share $BIN_DIR/releases, so a release
+# stays while it was used in the last 48 hours. Each release folder holds the
+# time of its last use, refreshed at most once an hour. That time can be up to
+# an hour behind the real last use, so the prune waits an hour longer.
+MARK_USED_SECONDS=3600
+KEEP_UNUSED_MINUTES=$(( 48 * 60 + MARK_USED_SECONDS / 60 ))
 
 MODE=run
 case "${1:-}" in
@@ -130,12 +136,40 @@ download_release() {
   chmod +x "$tmp" && mv -f "$tmp" "$exe" || { rm -f "$tmp"; return 1; }
 }
 
+# mark_used DIR records that the release in DIR is in use. It runs on every
+# hook, so it starts no process (bash before 4.2, macOS's, needs one `date`),
+# and a folder that cannot be written is left as it is.
+mark_used() {
+  local marker="$1/.last-used" now last=""
+  printf -v now '%(%s)T' -1 2>/dev/null || now="$(date +%s)"
+  { read -r last <"$marker"; } 2>/dev/null
+  case "$last" in
+    ''|*[!0-9]*) ;;
+    *) (( 10#$last <= now && now - 10#$last < MARK_USED_SECONDS )) && return 0 ;;
+  esac
+  { printf '%s\n' "$now" >"$marker"; } 2>/dev/null
+  return 0
+}
+
+# prune_releases KEEP removes the releases other than the folder KEEP in which
+# nothing changed for KEEP_UNUSED_MINUTES: neither the marker of the last use
+# nor the lock or the partial file of a download in progress. A running daemon
+# keeps its own copy open; on Windows the removal of an in-use file fails
+# harmlessly.
+prune_releases() {
+  local old recent
+  for old in "${BIN_DIR}"/releases/*/; do
+    [[ "${old%/}" == "$1" ]] && continue
+    recent="$(find "$old" -mmin "-${KEEP_UNUSED_MINUTES}" 2>/dev/null)" || continue
+    [[ -n "$recent" ]] || rm -rf "$old" 2>/dev/null
+  done
+}
+
 # Prints the path of the binary of the release the plugin pins, downloading
-# it on first use. Copies of other releases are removed once the new one is
-# in place (a running daemon keeps its own copy open; on Windows the removal
-# of an in-use file fails harmlessly).
+# it on first use. Releases no longer used are removed once the new one is in
+# place.
 release_binary() {
-  local version name exename dir exe failed lock old i
+  local version name exename dir exe failed lock i
   [[ "$RELEASE_URL" != off ]] || return 1
   version="$(plugin_version)"
   [[ -n "$version" ]] || return 1
@@ -186,9 +220,7 @@ release_binary() {
     return 1
   fi
   rm -f "$failed" "$lock"
-  for old in "${BIN_DIR}"/releases/*/; do
-    [[ "${old%/}" == "$dir" ]] || rm -rf "$old" 2>/dev/null
-  done
+  prune_releases "$dir"
   echo "$exe"
 }
 
@@ -209,6 +241,7 @@ resolve() {
   fi
   local release
   if release="$(release_binary)"; then
+    mark_used "${release%/*}"
     echo "$release"
     return 0
   fi

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -375,4 +376,119 @@ func TestUninstallRemovesTheSettingsMirror(t *testing.T) {
 		t.Errorf("settings hooks after uninstall = %v, want only the other plugin's", got)
 	}
 	mustNotExist(t, filepath.Join(data, "bin", "clued-hook"), "launcher")
+}
+
+// The block the setup skill put into an instruction file goes by the record
+// in the data folder, which is read before the folder is removed.
+func TestUninstallRemovesTheAgentGuideBlock(t *testing.T) {
+	const rules = "# Rules\r\n\r\nBe kind."
+	setUp := func(t *testing.T) (home, file string, env []string) {
+		t.Helper()
+		home = remoteHome(t, "", "")
+		file = filepath.Join(t.TempDir(), "AGENTS.md")
+		if err := os.WriteFile(file, []byte(rules), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		env = remoteEnv(t, home, closedPort(t))
+		cmd := exec.Command(filepath.Join(binaryDir(t), "mind-palace"), "agent-guide", "add", "--file", file)
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("agent-guide add: %v\n%s", err, out)
+		}
+		return home, file, env
+	}
+	content := func(t *testing.T, file string) string {
+		t.Helper()
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+
+	for _, args := range [][]string{nil, {"--keep-config"}} {
+		t.Run("removed "+strings.Join(args, ""), func(t *testing.T) {
+			home, file, env := setUp(t)
+			r := runScript(t, hook(t, "uninstall"), "", env, args...)
+			if r.code != 0 || !strings.Contains(r.stdout, "removed clued's block") || !strings.Contains(r.stdout, file) {
+				t.Fatalf("got %+v", r)
+			}
+			if got := content(t, file); got != rules {
+				t.Errorf("file = %q, want %q", got, rules)
+			}
+			mustNotExist(t, dataPath(home, "agent-guide.json"), "record")
+		})
+	}
+
+	t.Run("without the binary it names the file and finishes", func(t *testing.T) {
+		home, file, _ := setUp(t)
+		before := content(t, file)
+		env := append(uninstallEnv(home, closedPort(t)), "CLUED_RELEASE_URL=off")
+		r := runScript(t, hook(t, "uninstall"), "", env)
+		if r.code != 0 || !strings.Contains(r.stdout, "uninstall complete") || !strings.Contains(r.stderr, file) || !strings.Contains(r.stderr, "by hand") {
+			t.Fatalf("got %+v", r)
+		}
+		if content(t, file) != before {
+			t.Error("the file changed")
+		}
+		mustNotExist(t, filepath.Join(home, ".claude/plugins/data/clued"), "data dir")
+	})
+
+	t.Run("a damaged block is left and named", func(t *testing.T) {
+		_, file, env := setUp(t)
+		damaged, _, _ := strings.Cut(content(t, file), "<!-- clued agent guide: end -->")
+		if err := os.WriteFile(file, []byte(damaged), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		r := runScript(t, hook(t, "uninstall"), "", env)
+		if r.code != 0 || !strings.Contains(r.stdout, "uninstall complete") || !strings.Contains(r.stderr, file) {
+			t.Fatalf("got %+v", r)
+		}
+		if content(t, file) != damaged {
+			t.Error("the file changed")
+		}
+	})
+
+	// A repository moved away, or on a disk that is not mounted, still has
+	// the block: the hook claims no removal and names the old path.
+	t.Run("a moved file is named, not claimed", func(t *testing.T) {
+		home, file, env := setUp(t)
+		dir := t.TempDir()
+		other := filepath.Join(dir, "a & b.md")
+		cmd := exec.Command(filepath.Join(binaryDir(t), "mind-palace"), "agent-guide", "add", "--file", other)
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("agent-guide add: %v\n%s", err, out)
+		}
+		moved := filepath.Join(dir, "moved.md")
+		if err := os.Rename(other, moved); err != nil {
+			t.Fatal(err)
+		}
+		before := content(t, moved)
+		r := runScript(t, hook(t, "uninstall"), "", env)
+		if r.code != 0 || !strings.Contains(r.stdout, "uninstall complete") {
+			t.Fatalf("got %+v", r)
+		}
+		if !strings.Contains(r.stdout, file) || strings.Contains(r.stdout, other) {
+			t.Errorf("stdout should name only the cleaned file:\n%s", r.stdout)
+		}
+		if !strings.Contains(r.stderr, "  "+other+"\n") || !strings.Contains(r.stderr, "moved") || strings.Contains(r.stderr, file) {
+			t.Errorf("stderr should name only the missing file:\n%s", r.stderr)
+		}
+		if content(t, moved) != before {
+			t.Error("the moved file changed")
+		}
+		mustNotExist(t, filepath.Join(home, ".claude/plugins/data/clued"), "data dir")
+	})
+
+	t.Run("only a moved file", func(t *testing.T) {
+		_, file, env := setUp(t)
+		if err := os.Rename(file, file+".moved"); err != nil {
+			t.Fatal(err)
+		}
+		r := runScript(t, hook(t, "uninstall"), "", env)
+		if r.code != 0 || strings.Contains(r.stdout, "removed clued's block") || !strings.Contains(r.stderr, file) {
+			t.Errorf("got %+v", r)
+		}
+	})
 }

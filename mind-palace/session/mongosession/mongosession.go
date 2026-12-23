@@ -1012,12 +1012,18 @@ func (s *Store) OtelEvents(ctx context.Context, q session.OtelQuery) ([]session.
 	return s.find(ctx, otelEvents, filter, projection, key("timestamp", -1, "sequence", -1), 0, q.Limit)
 }
 
-func (s *Store) HookEventIDsByToolUse(ctx context.Context, sessionID string, toolUseIDs []string) ([]string, error) {
+func (s *Store) HookEventIDsByToolUse(ctx context.Context, accountID, sessionID string, toolUseIDs []string) ([]string, error) {
 	ids := []string{}
 	if len(toolUseIDs) == 0 {
 		return ids, nil
 	}
-	filter := key("agent_event.tool.call_id", key("$in", toolUseIDs))
+	// Without a local account id the events carry an empty account_id while
+	// the lines, and so the caller's accountID, have none: match both forms.
+	var account any = accountID
+	if accountID == "" {
+		account = key("$in", bson.A{nil, ""})
+	}
+	filter := key("account_id", account, "agent_event.tool.call_id", key("$in", toolUseIDs))
 	if sessionID != "" {
 		filter = append(filter, bson.E{Key: "session_id", Value: sessionID})
 	}

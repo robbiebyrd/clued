@@ -2,9 +2,10 @@
 
 This page is for an AI coding agent working in a repository where the clued
 plugin is installed: it says what clued remembers for you, which tool answers
-which question, what the skills do and what to leave alone. A user may
-`@`-import it into their own `AGENTS.md` or `CLAUDE.md`, or copy the parts
-they want. Nothing here is about clued's own source code; for that, read the
+which question, what the skills do and what to leave alone. `/clued-setup`
+offers to add a short block that links this page to the user's `AGENTS.md`
+or `CLAUDE.md`, and `/clued-uninstall` removes it; leave the lines between
+the `clued agent guide` markers to them. Nothing here is about clued's own source code; for that, read the
 repository's `AGENTS.md`.
 
 ## What clued gives you
@@ -96,8 +97,8 @@ are CLI subcommands (`mind-palace plan|story set-due-date|add-tag|…`).
 | `clued-context` | Answers a question about the working tree, git state, open pull requests, project config files, toolchain or what clued captured, through the context collector rather than ad-hoc shell commands | you |
 | `clued-remember` | Writes the handoff note for the next session on this project: what was done, what is half-done, what to do next | you or the user |
 | `plan-storage` | Routes a design (a plan of type `dsgn`) or an implementation plan through the `mind-palace` tools instead of files under `docs/superpowers/` | you, whenever you write or read a plan |
-| `clued-setup` | Configures the plugin: local MongoDB, a clued server or Clued Cloud, writes the config, registers the hooks, starts the daemon (local mode only) | the user only |
-| `clued-uninstall` | Stops the daemon (local mode) or the server stack this machine hosts, removes the MongoDB launchd plist, cleans config, catch-up state and logs, and says how to uninstall the plugin itself | the user only |
+| `clued-setup` | Configures the plugin: local MongoDB, a clued server or Clued Cloud, writes the config, registers the hooks, starts the daemon (local mode only), offers the block in `AGENTS.md` or `CLAUDE.md` | the user only |
+| `clued-uninstall` | Stops the daemon (local mode) or the server stack this machine hosts, removes the MongoDB launchd plist, takes the block out of `AGENTS.md` or `CLAUDE.md`, cleans config, catch-up state and logs, and says how to uninstall the plugin itself | the user only |
 
 In Claude Code the skills are the slash commands `/clued:<name>`.
 

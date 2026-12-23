@@ -276,7 +276,7 @@ func (s *Store) InsertHookEvent(ctx context.Context, ev session.Doc) error {
 	return s.do(ctx, "POST", prefix+"/hook-events", []session.Doc{ev}, nil)
 }
 
-func (s *Store) HookEventIDsByToolUse(ctx context.Context, sessionID string, toolUseIDs []string) ([]string, error) {
+func (s *Store) HookEventIDsByToolUse(ctx context.Context, _, sessionID string, toolUseIDs []string) ([]string, error) {
 	if toolUseIDs == nil {
 		toolUseIDs = []string{}
 	}

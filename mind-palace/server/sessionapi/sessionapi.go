@@ -584,7 +584,7 @@ func (a *api) lastModelBefore(w http.ResponseWriter, r *http.Request, _ string) 
 	ok(w, model)
 }
 
-func (a *api) hookEventIDsByToolUse(w http.ResponseWriter, r *http.Request, _ string) {
+func (a *api) hookEventIDsByToolUse(w http.ResponseWriter, r *http.Request, account string) {
 	var body struct {
 		SessionID  string   `json:"session_id"`
 		ToolUseIDs []string `json:"tool_use_ids"`
@@ -596,7 +596,7 @@ func (a *api) hookEventIDsByToolUse(w http.ResponseWriter, r *http.Request, _ st
 	if body.SessionID != "" && !idOrInvalid(w, "session_id", body.SessionID) {
 		return
 	}
-	ids, err := a.store.HookEventIDsByToolUse(r.Context(), body.SessionID, body.ToolUseIDs)
+	ids, err := a.store.HookEventIDsByToolUse(r.Context(), account, body.SessionID, body.ToolUseIDs)
 	if err != nil {
 		storeError(w, err)
 		return
