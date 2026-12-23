@@ -1,10 +1,14 @@
 package sessiontest
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
+	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 )
 
 // lineRecord is a stored record with each kind of value one holds: words, a
@@ -173,6 +177,28 @@ func lineCwdIsNotStored(t *testing.T, s session.Store) {
 			if hasKey(d, "cwd") {
 				t.Errorf("%s: a line has the cwd %#v it was sent with", name, d["cwd"])
 			}
+		}
+	}
+}
+
+// The record is computed from the masked line. The folder of the line is in
+// both, so a record made before the masking would keep the secret.
+func lineRecordHasNoSecret(t *testing.T, s session.Store) {
+	on := true
+	masked, err := redact.FromConfig(linestore.Wrap(s), session.Config{RedactAtCapture: &on})
+	must(t, err)
+	for _, w := range lineWrites(masked) {
+		sid := "s-" + w.name
+		must(t, w.write(session.TranscriptLine{SessionID: sid, AccountID: "acc", Line: map[string]any{
+			"type": "user", "cwd": "/work/" + ghToken, "message": map[string]any{"role": "user", "content": "the token is " + ghToken}}}))
+		d := rawLine(t, s, w.collection, sid)
+		raw, err := json.Marshal(d)
+		must(t, err)
+		if strings.Contains(string(raw), ghToken) {
+			t.Errorf("%s: the secret is stored: %s", w.name, raw)
+		}
+		if _, remote := s.(recordsStayBehind); !remote {
+			eq(t, w.name+": the folder in the record", d.Map("agent_line")["cwd"], "/work/[REDACTED:github-token]")
 		}
 	}
 }

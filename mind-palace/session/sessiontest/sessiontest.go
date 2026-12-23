@@ -75,6 +75,7 @@ func run(t *testing.T, open func(*testing.T) session.Store, only []string) {
 		{"line fields are one unit", lineFieldsAreOneUnit},
 		{"line record is hidden", lineRecordIsHidden},
 		{"cwd is not stored", lineCwdIsNotStored},
+		{"a secret of a line is neither in the line nor in its record", lineRecordHasNoSecret},
 		{"blob upsert replaces content and preserves created_at", blobUpsert},
 		{"blobs are ordered by type and name and account scoped", blobsOrdering},
 		{"blobs of one type are that type's only, ordered by name and account scoped", blobsOfType},
