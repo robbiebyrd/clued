@@ -1,6 +1,7 @@
 package enrichers
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -194,6 +195,29 @@ func TestNoDetailWithoutAResultKind(t *testing.T) {
 	}
 	if got := detailOf(t, ended); got.Tool != ResultBash || got.ToolUseID != "call_1" || got.ExitCode == nil || *got.ExitCode != 1 || got.Summary != "exit 1" {
 		t.Errorf("an update with an exit code: %+v", got)
+	}
+}
+
+// TestResultDetailOfAScript: the head that Codex writes before an output, how
+// the script ended and how long it took, is no summary of what came out.
+func TestResultDetailOfAScript(t *testing.T) {
+	for name, tc := range map[string]struct{ output, text, summary, status string }{
+		"a success":       {"Script completed\nWall time 0.7 seconds\nOutput:\n\n4 red pebbles\nand more\n", "4 red pebbles\nand more\n", "4 red pebbles", ""},
+		"a failure":       {"Script failed\nWall time 0.0 seconds\nOutput:\n\nScript error:\nError: no pebbles\n    at x.mjs:1:7", "Error: no pebbles\n    at x.mjs:1:7", "Error: no pebbles", ""},
+		"after an output": {"Script failed\nWall time 0.0 seconds\nOutput:\n\nred\n\nScript error:\nno pebbles", "red\n\nScript error:\nno pebbles", "red", ""},
+		"no output":       {"Script completed\nWall time 0.7 seconds\nOutput:\n", "Script completed\nWall time 0.7 seconds\nOutput:\n", "Script completed", ""},
+		"still running":   {"Script running with cell ID 4\nWall time 1.0 seconds\nOutput:\n", "Script running with cell ID 4\nWall time 1.0 seconds\nOutput:\n", "Script running with cell ID 4", "running"},
+		"an MCP tool":     {"Wall time: 0.0027 seconds\nOutput:\n{\"sum\":5}", `{"sum":5}`, `{"sum":5}`, ""},
+		"no head":         {"4 red pebbles", "4 red pebbles", "4 red pebbles", ""},
+	} {
+		payload, err := json.Marshal(map[string]any{"type": "custom_tool_call_output", "call_id": "c", "output": tc.output})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := ToolResultDetail{Tool: ResultText, ToolUseID: "c", Text: tc.text, Summary: tc.summary, Status: tc.status}
+		if got := detailOf(t, codexLine(t, "response_item", string(payload))); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: got %+v, want %+v", name, got, want)
+		}
 	}
 }
 

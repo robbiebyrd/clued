@@ -356,3 +356,41 @@ func TestMaterialMasksBeforeItCuts(t *testing.T) {
 		}
 	}
 }
+
+// TestFilesOfPatches: a patch counts for each of its files, and one that
+// failed or was refused for none.
+func TestFilesOfPatches(t *testing.T) {
+	patch := func(id, first string, isError bool, files ...string) query.Activity {
+		return query.Activity{Kind: "edit", Label: "apply_patch", Detail: first, Files: files, ToolName: "apply_patch", ToolUseID: id, IsError: isError, OtherAgent: true, Count: 1}
+	}
+	twice := patch("c-2", "a.go", false, "a.go", "b.go")
+	twice.Count, twice.Repeats = 2, []query.Activity{patch("c-1", "a.go", false, "a.go", "b.go")}
+	acts := []query.Activity{ // newest first
+		patch("exec-1", "e.go", true),
+		resultOf("c-4", true, said), patch("c-4", "d.go", false),
+		patch("c-3", "c.go", false),
+		resultOf("c-1", true, said),
+		twice,
+	}
+	_, rest, _ := strings.Cut(Material("s1", acts), sectionFiles+"\n")
+	got, _, _ := strings.Cut(rest, "\n## ")
+	if want := "- a.go (1)\n- b.go (1)\n- c.go (1)"; got != want {
+		t.Errorf("files:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// TestFailureInAnotherFolderStands: a command that passes in one folder says
+// nothing of the same command in another.
+func TestFailureInAnotherFolderStands(t *testing.T) {
+	in := func(folder string, a query.Activity) query.Activity { a.Cwd = folder; return a }
+	const want = "- bash exec_command go test ./...: exit 1, 3 lines"
+	if got := errorsIn(t, command("c-1", "go test ./...", false, nil), in("/r/tools", resultOf("c-1", true, exit1)),
+		in("/r", command("exec-2", "go test ./...", false, exit0))); got != want {
+		t.Errorf("errors = %q, want %q", got, want)
+	}
+	// A line of either call names the folder.
+	if got := errorsIn(t, command("c-1", "go test ./...", false, nil), in("/r/tools", resultOf("c-1", true, exit1)),
+		in("/r/tools", command("exec-2", "go test ./...", false, exit0))); got != "" {
+		t.Errorf("errors = %q, want none", got)
+	}
+}

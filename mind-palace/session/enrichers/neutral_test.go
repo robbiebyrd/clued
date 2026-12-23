@@ -2,6 +2,7 @@ package enrichers
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -175,5 +176,52 @@ func TestUnusedEnrichersSkipOtherAgents(t *testing.T) {
 	}
 	if ThinkingStats.Matches(session.Doc{"line": attachment}) || AttachmentExtractor.Matches(session.Doc{"line": assistant}) {
 		t.Error("a type of line is matched that was not before")
+	}
+}
+
+// TestSearchTextLeavesOutPictures: a script can print a picture of an MCP
+// tool as JSON, and its base64 would leave no room for the words after it.
+func TestSearchTextLeavesOutPictures(t *testing.T) {
+	bytes := make([]byte, 60<<10)
+	for i := range bytes {
+		bytes[i] = byte(i * i >> 3)
+	}
+	data := base64.StdEncoding.EncodeToString(bytes)
+	small := base64.StdEncoding.EncodeToString(bytes[:60])
+	output := func(text string) session.Doc {
+		payload, err := json.Marshal(map[string]any{"type": "custom_tool_call_output", "call_id": "c", "output": text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return codexLine(t, "response_item", string(payload))
+	}
+	for name, tc := range map[string][2]string{
+		"an MCP picture":      {`[{"type":"image","data":"` + data + `"},{"text":"two pebbles"}]`, `[{"type":"image","data":"…"},{"text":"two pebbles"}]`},
+		"a small MCP picture": {`{"data":"` + small + `","mimeType":"image/png"}`, `{"data":"…","mimeType":"image/png"}`},
+		"JSON in a text":      {`"{\"data\":\"` + small + `\"} two pebbles"`, `"{\"data\":\"…\"} two pebbles"`},
+		"an address":          {`<img src="data:image/png;base64,` + small + `"> two pebbles`, `<img src="data:image/png;base64,…"> two pebbles`},
+		"the data alone":      {data + "\ntwo pebbles", "…\ntwo pebbles"},
+		// These are words.
+		"a short text": {`{"data":"iVBORw0KGgo"} two pebbles`, `{"data":"iVBORw0KGgo"} two pebbles`},
+		"a hash":       {"sha512 " + strings.Repeat("0123456789abcdef", 32) + " two pebbles", "sha512 " + strings.Repeat("0123456789abcdef", 32) + " two pebbles"},
+		"a rule":       {strings.Repeat("=", 400) + " two pebbles", strings.Repeat("=", 400) + " two pebbles"},
+	} {
+		if got := enrichOf(t, SearchText, output(tc[0])); got != tc[1] {
+			t.Errorf("%s: %d bytes are searched, %.200q, want %q", name, len(got.(string)), got, tc[1])
+		}
+	}
+	// A credential is masked before a part of it can be left out.
+	jwt := "eyJhbGciOiJmYWtlIn0." + strings.TrimRight(base64.RawURLEncoding.EncodeToString(bytes[:600]), "=") + ".c2lnbmF0dXJl"
+	if got, want := enrichOf(t, SearchText, output("token "+jwt+" two pebbles")), "token [REDACTED:jwt] two pebbles"; got != want {
+		t.Errorf("a long token: got %.200q, want %q", got, want)
+	}
+}
+
+// TestSearchTextOfACodexCallAsWritten: the arguments of a call are JSON, but
+// a person searches and reads what the model wrote.
+func TestSearchTextOfACodexCallAsWritten(t *testing.T) {
+	doc := codexLine(t, "response_item", `{"type":"custom_tool_call","call_id":"c","name":"exec","input":"if (a < b && b > c) text(\"é\")"}`)
+	if got, want := enrichOf(t, SearchText, doc), `exec {"input":"if (a < b && b > c) text(\"é\")"}`; got != want {
+		t.Errorf("got %s, want %s", got, want)
 	}
 }

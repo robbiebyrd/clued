@@ -2,6 +2,7 @@ package agentline
 
 import (
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -94,8 +95,51 @@ func CallInput(agent string, a *record.Action) string {
 	} else if input == nil && agent != session.AgentClaudeCode {
 		return strings.Join(a.Canonical.ChangedFiles(), ", ")
 	}
-	text, _ := json.Marshal(input)
-	return string(text)
+	return EncodeInput(input, agent == session.AgentClaudeCode)
+}
+
+// EncodeInput is the input of a call as JSON. That of Claude Code has <, >
+// and & escaped (html), as it always was; of another agent it reads as the
+// model wrote it.
+func EncodeInput(input any, html bool) string {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(html)
+	_ = enc.Encode(input) // leaves b empty, as json.Marshal does
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// pictureData finds base64: long texts in the places where a picture's is,
+// and elsewhere what is too long and too mixed to be a word (see isData).
+var (
+	pictureData = regexp.MustCompile(`((?:;base64,|\\*"data\\*":\s*\\*"))[A-Za-z0-9+/_-]{64,}={0,2}`)
+	longData    = regexp.MustCompile(`[A-Za-z0-9+/_-]{256,}={0,2}`)
+)
+
+// WithoutPictures is text with each picture written into it as base64
+// replaced by "…": a script of Codex's can print the picture of an MCP tool.
+// Mask the credentials in the text first, for half of one is not recognised.
+func WithoutPictures(text string) string {
+	text = pictureData.ReplaceAllString(text, "$1…")
+	return longData.ReplaceAllStringFunc(text, func(run string) string {
+		if !isData(run) {
+			return run
+		}
+		return "…"
+	})
+}
+
+// isData tells base64 from a long number, hash, rule or path: it has capital
+// and small letters and digits everywhere.
+func isData(run string) bool {
+	const part = 128
+	for ; len(run) >= part; run = run[part:] {
+		if !strings.ContainsAny(run[:part], "ABCDEFGHIJKLMNOPQRSTUVWXYZ") || !strings.ContainsAny(run[:part], "abcdefghijklmnopqrstuvwxyz") ||
+			!strings.ContainsAny(run[:part], "0123456789") {
+			return false
+		}
+	}
+	return true
 }
 
 func callText(agent string, a *record.Action, end func(string, int) int, arguments func(string) string) string {

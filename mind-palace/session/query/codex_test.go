@@ -343,3 +343,67 @@ func TestNewestRequestOfACodexThread(t *testing.T) {
 		t.Errorf("context = %+v, want the 2050 tokens of 14:02", b)
 	}
 }
+
+// patchCall is a patch the model applied itself, and its output.
+func patchCall(id, at, body, output string) []string {
+	return []string{
+		fmt.Sprintf(`{"timestamp":"%s","type":"response_item","payload":{"type":"custom_tool_call","call_id":%q,"name":"apply_patch","input":"*** Begin Patch\n%s*** End Patch\n"}}`, at, id, body),
+		fmt.Sprintf(`{"timestamp":"%s","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":%q,"output":%q}}`, at, id, output),
+	}
+}
+
+// TestVerificationKnowsEveryFileOfAPatch: a check is out of date for each
+// file changed since, but not for a patch that changed nothing.
+func TestVerificationKnowsEveryFileOfAPatch(t *testing.T) {
+	const ok = "Exit code: 0\nOutput:\nSuccess."
+	lines := []string{
+		`{"timestamp":"2026-12-23T10:00:00Z","type":"response_item","payload":{"type":"function_call","call_id":"c-1","name":"exec_command","arguments":"{\"cmd\":\"go test ./...\"}"}}`,
+		`{"timestamp":"2026-12-23T10:00:05Z","type":"response_item","payload":{"type":"function_call_output","call_id":"c-1","output":"Chunk ID: 1\nWall time: 1 seconds\nProcess exited with code 0\nOutput:\nok\n"}}`,
+	}
+	lines = append(lines, patchCall("c-2", "2026-12-23T10:01:00Z", `*** Update File: a.go\n@@\n-a\n+b\n*** Add File: b.go\n+b\n`, ok)...)
+	lines = append(lines, patchCall("c-3", "2026-12-23T10:02:00Z", `*** Update File: c.go\n@@\n-a\n+b\n`, "apply_patch verification failed: no such lines")...)
+	svc := &query.Service{Store: seedLinesOf(t, "s1", session.AgentCodex, lines...), AccountID: account}
+	v, err := svc.Verification(ctx, query.VerificationArgs{Dirs: []string{"/r"}})
+	must(t, err)
+	var files []string
+	for _, e := range v.Edits {
+		files = append(files, e.File)
+	}
+	if len(v.Runs) != 1 || v.Runs[0].Status != query.CheckPassed || !slices.Equal(files, []string{"a.go", "b.go"}) {
+		t.Errorf("runs %+v, edited %q, want one that passed, then a.go and b.go", v.Runs, files)
+	}
+}
+
+// TestPatchesOfOtherFilesAreNoRepeat: two patches that begin with the same
+// file are the same activity only when all of their files are.
+func TestPatchesOfOtherFilesAreNoRepeat(t *testing.T) {
+	const a, b, c = `*** Add File: a.go\n+b\n`, `*** Add File: b.go\n+b\n`, `*** Add File: c.go\n+b\n`
+	var lines []string
+	for i, body := range []string{a + b, a + b, a + c, a} {
+		lines = append(lines, patchCall(fmt.Sprintf("c-%d", i), "2026-12-23T10:01:00Z", body, "")[0])
+	}
+	svc := &query.Service{Store: seedLinesOf(t, "s1", session.AgentCodex, lines...), AccountID: account}
+	acts, err := svc.Activities(ctx, query.ActivitiesArgs{SessionID: "s1", Kinds: []string{"edit"}})
+	must(t, err)
+	var got []string
+	for _, a := range acts {
+		got = append(got, fmt.Sprintf("%s %q ×%d", a.Detail, a.Files, a.Count))
+	}
+	if want := []string{`a.go [] ×1`, `a.go ["a.go" "c.go"] ×1`, `a.go ["a.go" "b.go"] ×2`}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestOneCommandInTwoFoldersIsNoRepeat(t *testing.T) {
+	const item = `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"exec-%d","command":["bash","-lc","make"],"cwd":"file://%s","status":"completed","exit_code":0,"aggregated_output":""}}}`
+	var lines []string
+	for i, folder := range []string{"/r", "/r", "/r/tools"} {
+		lines = append(lines, fmt.Sprintf(item, i, folder))
+	}
+	svc := &query.Service{Store: seedLinesOf(t, "s1", session.AgentCodex, lines...), AccountID: account}
+	acts, err := svc.Activities(ctx, query.ActivitiesArgs{SessionID: "s1", Kinds: []string{"bash"}})
+	must(t, err)
+	if len(acts) != 2 || acts[0].Count != 1 || acts[0].Cwd != "/r/tools" || acts[1].Count != 2 || acts[1].Cwd != "/r" {
+		t.Errorf("got %+v, want one in /r/tools and two in /r", acts)
+	}
+}

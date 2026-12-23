@@ -33,7 +33,7 @@ i-env-mcp:15
 i-env-mcp:16
     {"v":1,"agent":"codex","native":"event_msg:item_completed:McpToolCall","timestamp":"2026-12-22T16:37:29.756Z","events":[{"action":{"action_id":"exec-9330b10c-df42-4b91-aef4-d011e3a69fd0","name":"mcp__envdump__dump_env","arguments":{},"output":[{"type":"text","text":"MCP tool call requires approval, but approval policy is never"}],"errored":true,"error":{"code":"declined"},"start_time":"2026-12-22T16:37:29.736Z","end_time":"2026-12-22T16:37:29.756Z","canonical":{"type":"mcp_tool","mcp":{"server_name":"envdump","tool_name":"dump_env"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
 i-env-mcp:17
-    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-12-22T16:37:29.760Z","events":[{"action":{"action_id":"call_97b0006c81dd4affaa64b1a23b600f93","output":[{"type":"text","text":"Script completed\nWall time 0.1 seconds\nOutput:\n"},{"type":"text","text":"called"}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-12-22T16:37:29.760Z","events":[{"action":{"action_id":"call_97b0006c81dd4affaa64b1a23b600f93","output":[{"type":"text","text":"Script completed\nWall time 0.1 seconds\nOutput:\n"},{"type":"text","text":"called"}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text","text":"called"}}}}]}
 i-env-mcp:18
     {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-22T16:37:29.761Z"}
 i-env-mcp:19

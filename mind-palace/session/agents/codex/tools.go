@@ -373,9 +373,13 @@ func (d *decoder) output(typ string, p session.Doc) {
 	if _, plain := p["output"].(string); isRefusedOutput(text, plain) {
 		a.Errored, a.Error = true, &record.ErrorInfo{Code: declined}
 	}
-	// apply_patch has such a head too, but it is a custom tool.
+	// apply_patch has a command's head too, but it is a custom tool.
+	if body := resultText(head.body); body != text && strings.TrimSpace(body) != "" {
+		facts.Text = &body
+	}
 	if typ == "function_call_output" && head.command {
 		facts.ResultKind = record.ResultBash
+		facts.Text = nil
 		if head.body != text {
 			facts.Stdout = &head.body
 		}
@@ -406,6 +410,13 @@ type head struct {
 	interrupted bool
 	running     bool // it had not ended
 	body        string
+}
+
+// resultText is the output of a tool without the head and, of a script that
+// failed before it printed anything, without the title above its error.
+func resultText(body string) string {
+	body = strings.TrimPrefix(body, "\n") // ends the head of a script
+	return strings.TrimPrefix(body, "Script error:\n")
 }
 
 // headLine are the lines of a head but the exit code: ExecCommandToolOutput

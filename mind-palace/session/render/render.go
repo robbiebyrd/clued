@@ -8,7 +8,6 @@
 package render
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -174,12 +173,36 @@ func entriesOf(r record.Record, failed map[string]bool) (role string, entries []
 				entries = append(entries, callEntry(a, claudeCode))
 			}
 			if a.Output != nil {
-				body := strings.TrimRight(a.OutputText(), "\n")
-				entries = append(entries, Entry{Kind: Result, Body: clip(body, resultChars), Error: a.Errored || a.Error != nil || failed[a.NativeID()]})
+				entry := Entry{Kind: Result, Body: strings.TrimRight(a.OutputText(), "\n"), Error: a.Errored || a.Error != nil || failed[a.NativeID()]}
+				if entry.Error && entry.Body == "" && !claudeCode {
+					entry.Body = failureOf(a)
+				}
+				entry.Body = clip(entry.Body, resultChars)
+				entries = append(entries, entry)
 			}
 		}
 	}
 	return role, entries
+}
+
+// stoppedExit is the exit code Codex gives a command that had none of its own.
+const stoppedExit = -1
+
+// failureOf says how a call without an output failed, "" when it is unknown.
+func failureOf(a *record.Action) string {
+	if a.Error != nil {
+		if a.Error.Message != "" {
+			return a.Error.Message
+		}
+		return a.Error.Code
+	}
+	if c := a.Canonical; c != nil && c.ShellCommand != nil && c.ShellCommand.ExitCode != nil {
+		if code := *c.ShellCommand.ExitCode; code != stoppedExit {
+			return fmt.Sprintf("exit %d", code)
+		}
+		return "stopped"
+	}
+	return ""
 }
 
 // ofAnotherAgent reports whether the step is a message between agents, such as
@@ -230,7 +253,7 @@ func callEntry(a *record.Action, claudeCode bool) Entry {
 		e.Summary = summaryOf(a)
 	}
 	if e.Summary == "" {
-		e.Summary = toolSummary(a)
+		e.Summary = toolSummary(a, claudeCode)
 	}
 	return e
 }
@@ -258,7 +281,7 @@ func summaryOf(a *record.Action) string {
 
 // toolSummary is the one argument that says what a tool call did, else its
 // input cut short.
-func toolSummary(a *record.Action) string {
+func toolSummary(a *record.Action, claudeCode bool) string {
 	for _, k := range []string{"command", "file_path", "path", "pattern", "url", "query", "description", "prompt"} {
 		if v := strings.TrimSpace(str(a.Arguments, k)); v != "" {
 			return clip(firstLine(v), 200)
@@ -271,8 +294,7 @@ func toolSummary(a *record.Action) string {
 	if input == nil {
 		return ""
 	}
-	raw, _ := json.Marshal(input)
-	return clip(string(raw), 200)
+	return clip(agentline.EncodeInput(input, claudeCode), 200)
 }
 
 func firstLine(s string) string {

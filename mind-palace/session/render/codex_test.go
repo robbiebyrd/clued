@@ -163,3 +163,25 @@ func TestPageOfAUsersCommand(t *testing.T) {
 		t.Errorf("the prompt is not the end of the user's turn:\n%s", strings.Join(got, "\n"))
 	}
 }
+
+// TestPageOfAFailureWithoutOutput: a block that says "Error" says which.
+func TestPageOfAFailureWithoutOutput(t *testing.T) {
+	const item = `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"%s","command":["bash","-lc","ls"],"cwd":"/r","status":"%s","aggregated_output":"","exit_code":%s}}}`
+	requirePage(t, codexLines(
+		fmt.Sprintf(item, "exec-1", "declined", "null"),
+		fmt.Sprintf(item, "exec-2", "failed", "3"),
+		fmt.Sprintf(item, "exec-3", "failed", "-1"),
+		fmt.Sprintf(item, "exec-4", "completed", "0"),
+	), "assistant",
+		"tool exec_command: ls", "result: declined (error)",
+		"tool exec_command: ls", "result: exit 3 (error)",
+		"tool exec_command: ls", "result: stopped (error)",
+		"tool exec_command: ls", "result: ")
+}
+
+// TestPageShowsArgumentsAsWritten: with no word that says what a call did,
+// its arguments are shown, not their escapes.
+func TestPageShowsArgumentsAsWritten(t *testing.T) {
+	requirePage(t, codexLines(`{"type":"response_item","payload":{"type":"function_call","name":"stock","call_id":"c","arguments":"{\"when\":\"a < b && c\"}"}}`),
+		"assistant", `tool stock: {"when":"a < b && c"}`)
+}
