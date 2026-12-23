@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -143,6 +144,32 @@ func zipRoundTrip(t *testing.T, st session.Store) {
 	if again.HookEvents != 0 || len(events) != 2 {
 		t.Errorf("a second import added hook events: %d imported, %d stored", again.HookEvents, len(events))
 	}
+}
+
+// A session whose account id changed during capture ("unknown" until the
+// login) is exported with the current account's part only.
+func TestAnExportHoldsOnlyTheCurrentAccountsPart(t *testing.T) {
+	sessiontest.EachStore(t, func(t *testing.T, st session.Store) {
+		for i, id := range []string{"unknown", account} {
+			must(t, st.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: id, LastSeen: time.Date(2026, 10, 14, 9, i, 0, 0, time.UTC)}))
+			must(t, st.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", Seq: i, AccountID: id, Line: map[string]any{"type": "user"}}}))
+			must(t, st.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: "s1", SubagentID: "agent-" + id, AccountID: id, Line: map[string]any{"type": "user"}}))
+			must(t, st.UpsertBlob(ctx, session.Blob{SessionID: "s1", BlobType: "tool-result", Name: id, Content: "x", Encoding: "utf8", AccountID: id}))
+			must(t, st.InsertHookEvent(ctx, session.Doc{"session_id": "s1", "account_id": id, "hook_event_name": id, "created_at": time.Now()}))
+		}
+		b, err := export.Load(ctx, st, account, "s1")
+		must(t, err)
+		if len(b.TranscriptLines) != 1 || len(b.SubagentLines) != 1 || len(b.Blobs) != 1 || len(b.HookEvents) != 1 {
+			t.Fatalf("bundle holds %d lines, %d subagent lines, %d blobs, %d hook events, want 1 of each",
+				len(b.TranscriptLines), len(b.SubagentLines), len(b.Blobs), len(b.HookEvents))
+		}
+		if b.SubagentLines[0]["subagent_id"] != "agent-"+account || b.Blobs[0]["name"] != account || b.HookEvents[0]["hook_event_name"] != account {
+			t.Errorf("the bundle holds another account's part: %v", b)
+		}
+		if _, err := export.Load(ctx, st, "unknown", "s1"); !errors.Is(err, session.ErrNotFound) {
+			t.Errorf("Load for the earlier account: err = %v, want ErrNotFound", err)
+		}
+	})
 }
 
 func TestAJSONLRoundTripsThroughImport(t *testing.T) {

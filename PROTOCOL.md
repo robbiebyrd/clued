@@ -1106,7 +1106,14 @@ same rules (`session/ingest`):
   session's `live_state` when one is known.
 
 The account id is `lastKnownAccountUuid` from the Claude app's config file
-(`claudeAppConfigPath`), or `unknown`.
+(`claudeAppConfigPath`), or `unknown`. A daemon stamps the session record
+with its id when it first sees the session, replacing an earlier one, while
+lines, subagent lines, blobs and hook events keep the id they were stored
+with. So a session captured in part under `unknown`, or under an earlier
+account, is read in part: what reads it for the current account
+(`get_full_session`, `get_lines`, `restore`, `export`, `otel-export`) leaves
+the earlier part out and does not say so. That part stays in the store, also
+after a `forget` for the current account.
 
 ### 4.3 Transcript tailing
 
@@ -1626,7 +1633,7 @@ malformed one, is an error.
 |---|---|---|
 | `find_sessions` | `project_path` (regex), `git_origin` (regex), `query` (regex against project path or cwd), `title` (regex), `live_state` (`working`, `waiting`, `ended`), `hotness` (`hot`, `warm`, `cool`, `cold`), `agent` (`claude-code` or `codex`; another value is a tool error naming both; omitted, every agent; `claude-code` also matches a session with no stored agent), `limit` (default 10, max 500) | sessions, newest first: `session_id`, `agent` (`claude-code` or `codex`; always present, `claude-code` for a session stored without one), `project_path`, `git_origin`, `git_branch` (the branch it started on), `host.hostname`, `project_slug` (the server project slug of `git_origin`), `cwd`, `model` (when known, section 4.5), `live_state`, `live_state_at`, `live_state_reason` (when known, section 4.6), `hotness`, `title`, `title_kind`, `slug`, `permission_mode`, `pr_link`, `worktree`, `entrypoint`, `claude_version` (when set, section 4.7), `started_at`, `last_seen`, `event_count` |
 | `get_session_context` | `session_id` (required) | metadata (`session` with `agent` (as in `find_sessions`), `model` and `model_changed_at` once known, `live_state`, `live_state_at` and `live_state_reason` once known, `hotness`, and the section 4.7 fields once set), `turns` (`turns`, `total_ms`, `mean_ms`, `longest_ms` from the `turn_duration` records; `null` without any), `telemetry` (the session's OpenTelemetry events of section 7.10 summed: `events`, `prompts`, `api_requests`, `api_errors`, `cost_usd`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens`, `api_ms`, `models`, `tools` (`name`, `calls`, `failures`, `total_ms`, most calls first, at most 10), `last_error` (`model`, `status_code`, `error`, `timestamp`) and `truncated` past 10 000 events; `null` without any, or against a server that has no telemetry), the most recent distinct Bash commands, first and last transcript lines, the latest memory records, and `usage` (the session's group of the `usage` tool, with its per-model breakdown; `null` when no usage is recorded); `notes` (one line per part left out, absent when none: against a server without `agentEvents`, section 7.3, `top_commands` is empty and the note says why) |
-| `get_full_session` | `session_id` (required), `sections` (`transcript`, `subagents`, `blobs`, `hook_events`; default all), `max_tokens`, `cursor` | metadata and the sections asked for: transcript and subagent lines, blob metadata without content, hook events |
+| `get_full_session` | `session_id` (required), `sections` (`transcript`, `subagents`, `blobs`, `hook_events`; default all), `max_tokens`, `cursor` | metadata and the sections asked for: transcript and subagent lines, blob metadata without content, hook events; only those stored under the current account id (section 4.2) |
 | `search_commands` | `pattern` (required regex), `session_id`, `git_origin` (regex), `include_rejected` (keep the commands the harness refused to run, section 6.1.5), `limit` (default 20, max 500) | shell commands (Claude Code's Bash, Codex's shell), newest first |
 | `search_memory` | `pattern` (regex), `kind` (`session-summary`, `memory-checkpoint`, `memory-day`, `memory-recent`, `memory-archive`, `memory-note`, `memory-handoff`, `memory-pinned`, `digest`, and the legacy `entry`, `day`, `recent`, `archive`, `handoff`, `identity`), `project` (a project key: native records only), `include_private` (default false), `session_id`, `git_origin`, `project_path`, `limit` (default 20, max 500) | `MemorySaved` records across the account, newest first |
 | `remember` | `text` (required), `kind` (`note`, the default, `handoff` or `pinned`), `private`, `project` (default: the project key of the call's repository directory, 6.4; required on the server's `/mcp`) | the stored record: `id`, `kind`, `project`, `text`, `private`, `edited`, `created_at`; an unknown kind or an empty note is an error |
@@ -3890,6 +3897,9 @@ one stored line per row as `restore` writes it), or any number of sessions
 as a `zip` holding, per session, `<id>/session.json` (format
 `clued-session/1`: the session record, its transcript and subagent lines,
 blobs with content and hook events), `<id>/<id>.jsonl` and `<id>/<id>.md`.
+Every format holds only what was stored under the current account id: the
+part of a session captured under `unknown` or an earlier account is left out
+(section 4.2).
 It is redacted with the capture rules and `redactPatterns` unless `--raw`,
 written with mode `0600`, and never replaces a file unless `--force`; it
 prints `{"path", "format", "sessions", "redacted"}`. `session import` reads
