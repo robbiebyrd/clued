@@ -138,11 +138,11 @@ func (s *Service) checkStoryLink(ctx context.Context, selfID string, l model.Lin
 // sections, for kinds that support them, lists the plan sections this
 // document implements; each must be in the plan's progress map.
 func (s *Service) AddPlanLink(ctx context.Context, identifier, target, relation string, sections []string) (*model.Document, error) {
-	d, err := s.Resolve(ctx, identifier)
+	l := model.Link{ID: model.NormalizeID(target), Relation: relation, Sections: cleanSections(sections)}
+	ctx, d, err := s.resolveToWrite(ctx, identifier, l)
 	if err != nil {
 		return nil, err
 	}
-	l := model.Link{ID: model.NormalizeID(target), Relation: relation, Sections: cleanSections(sections)}
 	if err := s.checkPlanLink(ctx, d.ID(), l); err != nil {
 		return nil, err
 	}
@@ -167,12 +167,16 @@ func (s *Service) SetPlanSections(ctx context.Context, identifier, target string
 	if !s.kind.PlanLinkSections {
 		return nil, newErr(KindBadRequest, "plan links from a %s cannot carry sections", s.kind.Name)
 	}
-	d, err := s.Resolve(ctx, identifier)
+	target = model.NormalizeID(target)
+	sections = cleanSections(sections)
+	var read []model.Link
+	if len(sections) > 0 { // else the plan is not looked at
+		read = append(read, model.Link{ID: target})
+	}
+	ctx, d, err := s.resolveToWrite(ctx, identifier, read...)
 	if err != nil {
 		return nil, err
 	}
-	target = model.NormalizeID(target)
-	sections = cleanSections(sections)
 	links := d.FrontMatter.PlanLinks()
 	found := false
 	for i := range links {
@@ -226,7 +230,7 @@ func equalStrings(a, b []string) bool {
 
 // RemovePlanLink removes a plan link (every relation when relation is "").
 func (s *Service) RemovePlanLink(ctx context.Context, identifier, target, relation string) (*model.Document, error) {
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -274,7 +278,7 @@ func (s *Service) tidyLinks(d *model.Document) {
 
 // AddStoryLink adds [storyId, relation] to links.stories (duplicates ignored).
 func (s *Service) AddStoryLink(ctx context.Context, identifier, target, relation string) (*model.Document, error) {
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -293,7 +297,7 @@ func (s *Service) AddStoryLink(ctx context.Context, identifier, target, relation
 
 // RemoveStoryLink removes a story link (every relation when relation is "").
 func (s *Service) RemoveStoryLink(ctx context.Context, identifier, target, relation string) (*model.Document, error) {
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -308,7 +312,7 @@ func (s *Service) RemoveStoryLink(ctx context.Context, identifier, target, relat
 
 // AddSpec adds a spec path to links.specs.
 func (s *Service) AddSpec(ctx context.Context, identifier, spec string) (*model.Document, error) {
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -326,7 +330,7 @@ func (s *Service) AddSpec(ctx context.Context, identifier, spec string) (*model.
 
 // RemoveSpec removes a spec from links.specs.
 func (s *Service) RemoveSpec(ctx context.Context, identifier, spec string) (*model.Document, error) {
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -346,7 +350,7 @@ func (s *Service) RemoveSpec(ctx context.Context, identifier, spec string) (*mod
 
 // SetWebLink adds or replaces a named web link.
 func (s *Service) SetWebLink(ctx context.Context, identifier, label, url string) (*model.Document, error) {
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -364,7 +368,7 @@ func (s *Service) SetWebLink(ctx context.Context, identifier, label, url string)
 
 // RemoveWebLink removes a named web link.
 func (s *Service) RemoveWebLink(ctx context.Context, identifier, label string) (*model.Document, error) {
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -381,7 +385,7 @@ func (s *Service) RemoveWebLink(ctx context.Context, identifier, label string) (
 
 // SetRepo sets links.repo.remote, links.repo.local and/or links.repo.pull_request.
 func (s *Service) SetRepo(ctx context.Context, identifier, remote, local, pullRequest string) (*model.Document, error) {
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -410,7 +414,7 @@ func (s *Service) SetRepo(ctx context.Context, identifier, remote, local, pullRe
 
 // ClearRepo removes links.repo (files included).
 func (s *Service) ClearRepo(ctx context.Context, identifier string) (*model.Document, error) {
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -427,7 +431,7 @@ func (s *Service) AddFile(ctx context.Context, identifier, path string) (*model.
 	if !s.kind.RepoFiles {
 		return nil, newErr(KindBadRequest, "%ss have no links.repo.files", s.kind.Name)
 	}
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -451,7 +455,7 @@ func (s *Service) RemoveFile(ctx context.Context, identifier, path string) (*mod
 	if !s.kind.RepoFiles {
 		return nil, newErr(KindBadRequest, "%ss have no links.repo.files", s.kind.Name)
 	}
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}

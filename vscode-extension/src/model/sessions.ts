@@ -109,7 +109,7 @@ export interface SessionRow {
 /**
  * How a session reads in the Sessions view. `root` is the folder the window
  * has open, `top` the repository's top folder, `docs` how many of the loaded
- * documents the session changed.
+ * documents name the session.
  */
 export function sessionRow(
   s: Session,

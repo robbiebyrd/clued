@@ -452,6 +452,7 @@ func TestSyncDocsRepoConfig(t *testing.T) {
 		"github:",
 		"  branches: default",
 		"codeSync: false",
+		"sessionIds: always",
 		"",
 	}, "\n")
 	ignored, ic := planFile("0009-ign", "Ignored plan", "2026-10-02T10:00:00Z")

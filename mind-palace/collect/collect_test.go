@@ -86,6 +86,22 @@ func TestExecRunnerHonoursTimeout(t *testing.T) {
 	}
 }
 
+// A child that keeps the output open does not hold Run past WaitDelay.
+func TestExecRunnerWaitDelay(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no sleep on windows")
+	}
+	requireTool(t, "sleep")
+	start := time.Now()
+	r := ExecRunner{Timeout: 100 * time.Millisecond, WaitDelay: 100 * time.Millisecond}
+	if _, err := r.Run(context.Background(), "", "sh", "-c", "sleep 5; echo x"); err == nil {
+		t.Fatal("expected a timeout error")
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("took %v", elapsed)
+	}
+}
+
 func TestExecRunnerHonoursParentContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
