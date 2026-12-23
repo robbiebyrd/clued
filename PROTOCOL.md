@@ -2333,10 +2333,10 @@ caller's own account events, so it needs no permission.
 | `POST /hook-events` | an array of events, each with `session_id`; a string `created_at` is parsed as RFC 3339 | `{"inserted": n}` (a partial failure is 502 naming how many went in) |
 | `POST /hook-events/by-tool-use` | `{"session_id", "tool_use_ids": […]}` (an empty session id matches every session of the account) | ids of the token's account's events whose `agent_event.tool.call_id` is one of `tool_use_ids`; another account's events are never matched, and an account named in the body is ignored |
 | `POST /transcript-lines/last-model` | `{"session_id", "seq" (omitted or negative for any), "at" (omitted for any time)}` | the model of the newest assistant line of the session below `seq` and not after `at`, as a string (`""` when none) |
-| `PUT /transcript-lines` | up to 500 `TranscriptLine`s (`session_id`, `seq`, `line`) | `{"upserted": n}` |
+| `PUT /transcript-lines` | up to 500 `TranscriptLine`s (`session_id`, `seq`, `line`, and for another agent than Claude Code `agent` and `cwd`; section 11.1, "Line documents") | `{"upserted": n}` |
 | `GET /transcript-lines/count?session=` | | an integer |
 | `POST /transcript-lines/query` | `{"sessionId", "offset", "limit", "descending"}` | lines |
-| `PUT /subagent-lines` | an array of up to 500 `SubagentLine`s (`session_id`, `subagent_id`, `seq`, `line`): the server's `MaxLines`, as for `PUT /transcript-lines`, and a longer array is 400 `invalid` as there; or, from older clients, one `SubagentLine` object. Upserted on (`session_id`, `subagent_id`, `seq`), so a batch sent again adds nothing. The array is one unordered store write, so a 502 `store` may leave an unknown number of its lines stored | `{"upserted": n}` |
+| `PUT /subagent-lines` | an array of up to 500 `SubagentLine`s (`session_id`, `subagent_id`, `seq`, `line`, and `agent` and `cwd` as in `PUT /transcript-lines`): the server's `MaxLines`, as for `PUT /transcript-lines`, and a longer array is 400 `invalid` as there; or, from older clients, one `SubagentLine` object. Upserted on (`session_id`, `subagent_id`, `seq`), so a batch sent again adds nothing. The array is one unordered store write, so a 502 `store` may leave an unknown number of its lines stored | `{"upserted": n}` |
 | `GET /subagents?session=` | | subagent ids |
 | `POST /subagent-lines/query` | `{"session_id", "subagent_id"}` | lines |
 | `PUT /blobs` | a `Blob` (`session_id`, `blob_type`, `name`, `content`, `encoding`) | `{"upserted": 1}` |
@@ -2345,7 +2345,7 @@ caller's own account events, so it needs no permission.
 | `POST /memory-events` | `{"patternRe", "kinds", "sessionIds", "projects", "since", "until", "ids", "includePrivate", "limit"}` (`since` inclusive and `until` exclusive over `created_at`; zero times are omitted) | `MemorySaved` events, newest first; `private` ones only with `includePrivate` |
 | `POST /memory-delete` | `{"ids", "hashes"}` | `{"deleted": n}`: the token's account's `MemorySaved` events whose `memory.id` or `memory.hash` is listed; the account is the caller's, never the body's |
 | `POST /file-events` | `{"pathRe", "sessionIds", "limit"}` | `[]FileRow` (`session.FileRow`: one row per file touched, a `tool.pre` read or list or a `tool.post` write, edit, delete or move, with the neutral `op`, `lines_added`, `lines_removed` and `span` from the path's entry in `enrichments.edit-diff-stats-v2`; a change is listed whether or not it was measured, and its lines are 0 and its `span` absent until `edit-diff-stats-v2` has measured the event, for instance never for a Codex `apply_patch` stored metadata-only; `span` is Claude Code's only today, from its `structuredPatch`, since a Codex patch's hunks carry no line numbers), newest first |
-| `POST /error-lines` | `{"types", "sessionIds", "limit"}` | transcript lines with `enrichments.error-flag.is_error` |
+| `POST /error-lines` | `{"types", "sessionIds", "limit"}` | transcript lines with `enrichments.error-flag.is_error`, newest first, projected to `session_id`, `seq`, `line`, `agent` (when the line has one), `enrichments.error-flag` and `created_at` |
 | `POST /sessions/delete` | `{"sessionIds", "projectPathRe", "before"}` (at least one, else 400), optional `"limit"` and `"orphans"` | `{"sessions", "documents", "more"}`: the token's account's sessions forgotten (see `forget_session`). `limit` (above 0, with `projectPathRe` or `before`) deletes at most that many sessions, oldest `last_seen` first, and sets `more` when others match. `orphans: true` with `before` and without `projectPathRe` also deletes the account's captures whose session record is gone (of `sessionIds` when given): hook events, transcript and subagent lines and blobs created, and OpenTelemetry events timestamped, before `before`; a document without a session id (a daily digest, an account-level memory) is never one; `limit` bounds the orphaned ids each collection adds and sets `more` too. `orphans` alone is no criterion. Older clients send neither key and get the unbounded delete |
 | `POST /usage-totals` | `{"groupBy", "sessionIds", "since", "until", "longPromptTokens"}` | `[{"key", "model", "messages", "input_tokens", "cache_creation_input_tokens", "cache_creation_1h_tokens", "cache_read_input_tokens", "output_tokens", "peak_context_tokens", "long_prompt"}]`, one per group and model (and, when `longPromptTokens` is positive, per whether a message's context tokens are over it), sorted by key, model and `long_prompt`; a `groupBy` other than `session`, `model`, `day` or empty is 400 |
 | `POST /limit-samples` | `{"sessionIds", "since" (RFC 3339, zero for none), "limit"}` | `LimitsSampled` events, newest first, projected to `session_id`, `cwd`, `model`, `version`, `context_window`, `rate_limits`, `cost`, `live_state`, `sampled_at`, `created_at` |
@@ -4358,6 +4358,20 @@ null equality that finds a missing field), `{account_id, agent_event.kind,
 created_at}`, `{account_id, agent_event.tool.files.path}` and `{account_id,
 agent_event.tool.kind, created_at desc, _id}` (the `_id` key lets the index
 serve `BashEvents`' sort, newest first, ties by `_id`).
+
+**Line documents.** A document of `transcript_lines` or `subagent_lines`
+holds the line as the agent wrote it (`line`), its keys, `account_id`,
+`host`, `redacted`, `created_at`, `enrichments` and:
+
+| Field | Written by | Read by |
+|---|---|---|
+| `agent` | the client that sends the line: the agent whose format `line` has (`"codex"`). Absent for Claude Code, whose documents are unchanged | every read of whole lines and `POST /error-lines`, on a line that has it |
+| `agent_line` | the process that stores the line, never a client (it is not in the JSON of a line): the short form of the line's neutral record (`session/agentline/record`), its facts without the text `line` holds | no read of whole lines: `POST /transcript-lines/query`, `POST /subagent-lines/query`, `POST /error-lines`, `GET /sessions/{id}/full` and the `session_full` view leave it out |
+| `cwd` | the client, on a line of another agent than Claude Code: the folder the session was in at that line | nothing: it is sent with the line and not stored |
+
+`line`, `agent` and `agent_line` are one unit: every write of a line sets
+those it has and removes those it has not; `created_at` and `enrichments`
+stay.
 
 Code sync keeps its state in `<config dir>/codesync/` (section 4.4.1); the
 server's code collections are listed in section 7.12.

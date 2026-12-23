@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/server/projects"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
 )
 
 // HostInfo describes the machine a session ran on. IP and MAC are null when unknown.
@@ -44,7 +45,10 @@ type Session struct {
 	LastSeen    time.Time `json:"last_seen" bson:"last_seen"`
 }
 
-// TranscriptLine is one line of a session transcript, keyed by session and sequence number.
+// TranscriptLine is one line of a session transcript, keyed by session and
+// sequence number. Line, Agent and AgentLine are one unit: a write sets those
+// present and removes those absent, so a line written again never keeps part
+// of what it was.
 type TranscriptLine struct {
 	SessionID string    `json:"session_id" bson:"session_id"`
 	Seq       int       `json:"seq" bson:"seq"`
@@ -53,9 +57,20 @@ type TranscriptLine struct {
 	Host      *HostInfo `json:"host,omitempty" bson:"host,omitempty"`
 	// Redacted names the redaction rules that masked part of Line.
 	Redacted []string `json:"redacted,omitempty" bson:"redacted,omitempty"`
+	// Agent names the coding agent that wrote the line, and so its format.
+	// Empty means Claude Code, as in Session.
+	Agent string `json:"agent,omitempty" bson:"agent,omitempty"`
+	// Cwd is the folder the session was in at this line, sent with the line
+	// of an agent whose lines do not name it themselves. It is not stored.
+	Cwd string `json:"cwd,omitempty" bson:"-"`
+	// AgentLine is the stored form of the line's neutral record
+	// (record.Record.Stored). The store that keeps the line has it computed;
+	// it never travels, and no read of whole lines returns it.
+	AgentLine *record.Record `json:"-" bson:"agent_line,omitempty"`
 }
 
-// SubagentLine is one line of a subagent transcript.
+// SubagentLine is one line of a subagent transcript. Its fields are
+// TranscriptLine's, and the unit of its line is the same.
 type SubagentLine struct {
 	SessionID  string    `json:"session_id" bson:"session_id"`
 	SubagentID string    `json:"subagent_id" bson:"subagent_id"`
@@ -64,7 +79,10 @@ type SubagentLine struct {
 	AccountID  string    `json:"account_id,omitempty" bson:"account_id,omitempty"`
 	Host       *HostInfo `json:"host,omitempty" bson:"host,omitempty"`
 	// Redacted names the redaction rules that masked part of Line.
-	Redacted []string `json:"redacted,omitempty" bson:"redacted,omitempty"`
+	Redacted  []string       `json:"redacted,omitempty" bson:"redacted,omitempty"`
+	Agent     string         `json:"agent,omitempty" bson:"agent,omitempty"`
+	Cwd       string         `json:"cwd,omitempty" bson:"-"`
+	AgentLine *record.Record `json:"-" bson:"agent_line,omitempty"`
 }
 
 // Blob is a stored side file of a session. BlobType is subagent-meta,

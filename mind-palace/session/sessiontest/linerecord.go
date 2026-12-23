@@ -1,0 +1,178 @@
+package sessiontest
+
+import (
+	"testing"
+
+	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
+)
+
+// lineRecord is a stored record with each kind of value one holds: words, a
+// number, and clued's facts under their key with dots.
+func lineRecord() *record.Record {
+	exit := 1
+	return &record.Record{V: 1, Agent: "codex", Native: "response_item:message", Model: "gpt-6", Cwd: "/work/shop", Events: []record.Event{
+		{Step: &record.Step{Source: record.SourceUser, Content: []record.Part{{Type: record.PartText}},
+			Metrics:    &record.Metrics{InputTokens: 12},
+			Extensions: record.Extend(record.StepFacts{Injected: &record.Injected{Role: "user"}})}},
+		{Action: &record.Action{ActionID: "c1", Canonical: &record.Canonical{Type: record.KindShellCommand, ShellCommand: &record.ShellCommand{ExitCode: &exit}}}},
+	}}
+}
+
+// recordsStayBehind marks a store that sends lines to another one: a record
+// does not travel, so it has none to keep.
+type recordsStayBehind interface{ RecordsStayBehind() }
+
+// eqRecord checks that the raw document of a line has lineRecord's record,
+// or none in a store that does not get it.
+func eqRecord(t *testing.T, s session.Store, d session.Doc) {
+	t.Helper()
+	if _, remote := s.(recordsStayBehind); remote {
+		eq(t, "agent_line of a store that is not sent it", hasKey(d, "agent_line"), false)
+		return
+	}
+	r := d.Map("agent_line")
+	eq(t, "agent_line.v", num(r["v"]), 1)
+	eq(t, "agent_line.native", r["native"], "response_item:message")
+	eq(t, "agent_line.model", r["model"], "gpt-6")
+	eq(t, "agent_line.cwd", r["cwd"], "/work/shop")
+	events := r.Docs("events")
+	if len(events) != 2 {
+		t.Fatalf("agent_line.events = %#v, want 2", r["events"])
+	}
+	step := events[0].Map("step")
+	eq(t, "the step's input tokens", num(step.Map("metrics")["input_tokens"]), 12)
+	eq(t, "the step's injected role", step.Map("extensions").Map(record.Namespace).Map("injected")["role"], "user")
+	eq(t, "the action's exit code", num(events[1].Map("action").Map("canonical").Map("shell_command")["exit_code"]), 1)
+}
+
+// lineWrites are the three ways to write a line, each to a line of its own.
+func lineWrites(s session.Store) []struct {
+	name, collection string
+	write            func(l session.TranscriptLine) error
+} {
+	asSubagent := func(l session.TranscriptLine, id string) session.SubagentLine {
+		return session.SubagentLine{SessionID: l.SessionID, SubagentID: id, Seq: l.Seq, Line: l.Line, AccountID: l.AccountID,
+			Agent: l.Agent, Cwd: l.Cwd, AgentLine: l.AgentLine}
+	}
+	return []struct {
+		name, collection string
+		write            func(l session.TranscriptLine) error
+	}{
+		{"UpsertTranscriptLines", "transcript_lines", func(l session.TranscriptLine) error {
+			return s.UpsertTranscriptLines(ctx, []session.TranscriptLine{l})
+		}},
+		{"UpsertSubagentLine", "subagent_lines", func(l session.TranscriptLine) error {
+			return s.UpsertSubagentLine(ctx, asSubagent(l, "one"))
+		}},
+		{"UpsertSubagentLines", "subagent_lines", func(l session.TranscriptLine) error {
+			return s.UpsertSubagentLines(ctx, []session.SubagentLine{asSubagent(l, "many")})
+		}},
+	}
+}
+
+// codexLine is a line of another agent with everything that is sent or
+// computed for it.
+func codexLine(sid string, seq int) session.TranscriptLine {
+	return session.TranscriptLine{SessionID: sid, Seq: seq, AccountID: "acc", Line: map[string]any{"type": "response_item"},
+		Agent: session.AgentCodex, Cwd: "/work/sent", AgentLine: lineRecord()}
+}
+
+// rawLine is the one line of the session in the collection as it is stored.
+func rawLine(t *testing.T, s session.Store, collection, sid string) session.Doc {
+	t.Helper()
+	var found []session.Doc
+	for _, d := range ok(s.Unenriched(ctx, collection, "none", 0)) {
+		if d["session_id"] == sid {
+			found = append(found, d)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("%d documents of %s in %s, want 1", len(found), sid, collection)
+	}
+	return found[0]
+}
+
+func lineFieldsAreOneUnit(t *testing.T, s session.Store) {
+	for _, w := range lineWrites(s) {
+		t.Run(w.name, func(t *testing.T) {
+			sid := "s-" + w.name
+			must(t, w.write(codexLine(sid, 0)))
+			before := rawLine(t, s, w.collection, sid)
+			eq(t, "agent", before["agent"], session.AgentCodex)
+			eqRecord(t, s, before)
+			must(t, s.SetEnrichment(ctx, w.collection, before["_id"], "kept", session.Doc{"k": "v"}))
+
+			must(t, w.write(tl(sid, 0, "user", "acc")))
+			after := rawLine(t, s, w.collection, sid)
+			eq(t, "the line", after.Line()["type"], "user")
+			for _, k := range []string{"agent", "agent_line"} {
+				if hasKey(after, k) {
+					t.Errorf("a line written again without %s keeps %#v", k, after[k])
+				}
+			}
+			eq(t, "created_at", timeOf(t, after, "created_at"), timeOf(t, before, "created_at"))
+			eq(t, "the enrichment", after.Map("enrichments").Map("kept")["k"], "v")
+
+			must(t, w.write(codexLine(sid, 0)))
+			again := rawLine(t, s, w.collection, sid)
+			eq(t, "agent written again", again["agent"], session.AgentCodex)
+			eqRecord(t, s, again)
+		})
+	}
+}
+
+// lineReads are the reads that return whole lines, each with the two lines
+// of session s1: seq 0 with an agent, seq 1 without one.
+func lineReads(t *testing.T, s session.Store) map[string][]session.Doc {
+	t.Helper()
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "acc", LastSeen: t0}))
+	claude := tl("s1", 1, "user", "acc")
+	claude.Cwd, claude.AgentLine = "/work/sent", lineRecord()
+	for _, w := range lineWrites(s)[:2] {
+		must(t, w.write(codexLine("s1", 0)))
+		must(t, w.write(claude))
+	}
+	for _, d := range ok(s.Unenriched(ctx, "transcript_lines", "error-flag", 0)) {
+		eqRecord(t, s, d)
+		must(t, s.SetEnrichment(ctx, "transcript_lines", d["_id"], "error-flag", session.Doc{"is_error": true, "error_type": "error_text"}))
+	}
+	full := ok(s.FullSession(ctx, "acc", "s1"))
+	return map[string][]session.Doc{
+		"TranscriptLines":              ok(s.TranscriptLines(ctx, session.LineQuery{AccountID: "acc", SessionID: "s1"})),
+		"SubagentLines":                ok(s.SubagentLines(ctx, "acc", "s1", "one")),
+		"FullSession transcript_lines": docList(t, full, "transcript_lines"),
+		"FullSession subagent_lines":   docList(t, full, "subagent_lines"),
+		"ErrorLines":                   ok(s.ErrorLines(ctx, session.ErrorQuery{AccountID: "acc"})),
+	}
+}
+
+func lineRecordIsHidden(t *testing.T, s session.Store) {
+	for name, docs := range lineReads(t, s) {
+		eq(t, name+": lines", len(docs), 2)
+		for _, d := range docs {
+			if hasKey(d, "agent_line") {
+				t.Errorf("%s returns agent_line", name)
+			}
+			if num(d["seq"]) == 0 {
+				eq(t, name+": agent", d["agent"], session.AgentCodex)
+			} else if hasKey(d, "agent") {
+				t.Errorf("%s returns agent %#v for a line that has none", name, d["agent"])
+			}
+		}
+	}
+}
+
+func lineCwdIsNotStored(t *testing.T, s session.Store) {
+	reads := lineReads(t, s)
+	reads["the stored transcript lines"] = ok(s.Unenriched(ctx, "transcript_lines", "none", 0))
+	reads["the stored subagent lines"] = ok(s.Unenriched(ctx, "subagent_lines", "none", 0))
+	for name, docs := range reads {
+		eq(t, name+": lines", len(docs), 2)
+		for _, d := range docs {
+			if hasKey(d, "cwd") {
+				t.Errorf("%s: a line has the cwd %#v it was sent with", name, d["cwd"])
+			}
+		}
+	}
+}

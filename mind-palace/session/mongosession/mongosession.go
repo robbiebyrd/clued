@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
 )
 
 const (
@@ -171,12 +173,15 @@ func joinLookup(from string, sort bson.D, unset ...string) bson.D {
 	))
 }
 
+var strippedLineFields = append([]string{"_id", "session_id", "account_id", "host"}, hiddenLineFields...)
+
 // Joins every sub-collection of a session into one document. Blob content is
 // excluded to avoid multi-MB payloads; session_id / account_id / host are
-// stripped from the sub-arrays because the parent already carries them.
+// stripped from the sub-arrays because the parent already carries them, and
+// the hidden fields of a line as in every read of whole lines.
 var sessionFullPipeline = bson.A{
-	joinLookup(transcriptLines, key("seq", 1), "_id", "session_id", "account_id", "host"),
-	joinLookup(subagentLines, key("subagent_id", 1, "seq", 1), "_id", "session_id", "account_id", "host"),
+	joinLookup(transcriptLines, key("seq", 1), strippedLineFields...),
+	joinLookup(subagentLines, key("subagent_id", 1, "seq", 1), strippedLineFields...),
 	joinLookup(blobs, key("blob_type", 1, "name", 1), "_id", "session_id", "account_id", "content"),
 	joinLookup(hookEvents, key("created_at", 1), "_id", "session_id", "account_id"),
 }
@@ -791,8 +796,8 @@ func (s *Store) FullSession(ctx context.Context, accountID, sessionID string) (s
 		sort       bson.D
 		stripped   []string
 	}{
-		{transcriptLines, key("seq", 1), []string{"host"}},
-		{subagentLines, key("subagent_id", 1, "seq", 1), []string{"host"}},
+		{transcriptLines, key("seq", 1), append([]string{"host"}, hiddenLineFields...)},
+		{subagentLines, key("subagent_id", 1, "seq", 1), append([]string{"host"}, hiddenLineFields...)},
 		{blobs, key("blob_type", 1, "name", 1), []string{"content"}},
 		{hookEvents, key("created_at", 1), nil},
 	} {
@@ -1359,7 +1364,7 @@ func (s *Store) ErrorLines(ctx context.Context, q session.ErrorQuery) ([]session
 	if len(q.SessionIDs) > 0 {
 		filter = append(filter, bson.E{Key: "session_id", Value: key("$in", q.SessionIDs)})
 	}
-	projection := key("_id", 0, "session_id", 1, "seq", 1, "line", 1, "enrichments.error-flag", 1, "created_at", 1)
+	projection := key("_id", 0, "session_id", 1, "seq", 1, "line", 1, "agent", 1, "enrichments.error-flag", 1, "created_at", 1)
 	return s.find(ctx, transcriptLines, filter, projection, key("created_at", -1, "seq", -1), 0, q.Limit)
 }
 
@@ -1380,6 +1385,48 @@ func (s *Store) Activities(ctx context.Context, q session.ActivityQuery) ([]sess
 
 // --- transcript, subagent lines and blobs ---
 
+// lineUnit names the fields that are one unit with "line", which every write
+// has: a write sets those present and removes those absent.
+var lineUnit = []string{"agent", "agent_line"}
+
+// hiddenLineFields are left out of every read that returns whole lines.
+var hiddenLineFields = []string{"agent_line"}
+
+// wholeLine is the projection of the reads that return whole lines.
+func wholeLine() bson.D {
+	projection := key("_id", 0)
+	for _, name := range hiddenLineFields {
+		projection = append(projection, bson.E{Key: name, Value: 0})
+	}
+	return projection
+}
+
+// lineUpdate is the update that upserts a line: set holds its fields but
+// those of lineUnit, which come from agent and r.
+func lineUpdate(set bson.D, agent string, r *record.Record, now time.Time) bson.D {
+	unit := setPresent(nil, "agent", agent)
+	if r != nil {
+		unit = append(unit, bson.E{Key: "agent_line", Value: r})
+	}
+	update := key("$set", append(set, unit...), "$setOnInsert", key("created_at", now))
+	var absent bson.D
+	for _, name := range lineUnit {
+		if !slices.ContainsFunc(unit, func(e bson.E) bool { return e.Key == name }) {
+			absent = append(absent, bson.E{Key: name, Value: ""})
+		}
+	}
+	if len(absent) > 0 {
+		update = append(update, bson.E{Key: "$unset", Value: absent})
+	}
+	return update
+}
+
+// subagentUpsert is the filter and the update that upsert one subagent line.
+func subagentUpsert(l session.SubagentLine, now time.Time) (filter, update bson.D) {
+	set := withRedacted(setPresent(key("session_id", l.SessionID, "subagent_id", l.SubagentID, "seq", l.Seq, "line", l.Line), "account_id", l.AccountID), l.Redacted)
+	return key("session_id", l.SessionID, "subagent_id", l.SubagentID, "seq", l.Seq), lineUpdate(withHost(set, l.Host), l.Agent, l.AgentLine, now)
+}
+
 func (s *Store) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
 	if len(lines) == 0 {
 		return nil
@@ -1390,7 +1437,7 @@ func (s *Store) UpsertTranscriptLines(ctx context.Context, lines []session.Trans
 		set := withRedacted(setPresent(key("session_id", l.SessionID, "seq", l.Seq, "line", l.Line), "account_id", l.AccountID), l.Redacted)
 		models[i] = mongo.NewUpdateOneModel().
 			SetFilter(key("session_id", l.SessionID, "seq", l.Seq)).
-			SetUpdate(key("$set", withHost(set, l.Host), "$setOnInsert", key("created_at", now))).
+			SetUpdate(lineUpdate(withHost(set, l.Host), l.Agent, l.AgentLine, now)).
 			SetUpsert(true)
 	}
 	_, err := s.coll(transcriptLines).BulkWrite(ctx, models, options.BulkWrite().SetOrdered(false))
@@ -1411,13 +1458,13 @@ func (s *Store) TranscriptLines(ctx context.Context, q session.LineQuery) ([]ses
 	if q.Descending {
 		order = -1
 	}
-	return s.find(ctx, transcriptLines, filter, key("_id", 0), key("seq", order), q.Offset, q.Limit)
+	return s.find(ctx, transcriptLines, filter, wholeLine(), key("seq", order), q.Offset, q.Limit)
 }
 
 func (s *Store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) error {
-	set := withRedacted(setPresent(key("session_id", l.SessionID, "subagent_id", l.SubagentID, "seq", l.Seq, "line", l.Line), "account_id", l.AccountID), l.Redacted)
-	filter := key("session_id", l.SessionID, "subagent_id", l.SubagentID, "seq", l.Seq)
-	return s.upsert(ctx, subagentLines, filter, withHost(set, l.Host), key("created_at", time.Now()))
+	filter, update := subagentUpsert(l, time.Now())
+	_, err := s.coll(subagentLines).UpdateOne(ctx, filter, update, options.UpdateOne().SetUpsert(true))
+	return err
 }
 
 // UpsertSubagentLines is one unordered BulkWrite of upserts, as
@@ -1429,11 +1476,8 @@ func (s *Store) UpsertSubagentLines(ctx context.Context, lines []session.Subagen
 	now := time.Now()
 	models := make([]mongo.WriteModel, len(lines))
 	for i, l := range lines {
-		set := withRedacted(setPresent(key("session_id", l.SessionID, "subagent_id", l.SubagentID, "seq", l.Seq, "line", l.Line), "account_id", l.AccountID), l.Redacted)
-		models[i] = mongo.NewUpdateOneModel().
-			SetFilter(key("session_id", l.SessionID, "subagent_id", l.SubagentID, "seq", l.Seq)).
-			SetUpdate(key("$set", withHost(set, l.Host), "$setOnInsert", key("created_at", now))).
-			SetUpsert(true)
+		filter, update := subagentUpsert(l, now)
+		models[i] = mongo.NewUpdateOneModel().SetFilter(filter).SetUpdate(update).SetUpsert(true)
 	}
 	_, err := s.coll(subagentLines).BulkWrite(ctx, models, options.BulkWrite().SetOrdered(false))
 	return err
@@ -1448,7 +1492,7 @@ func (s *Store) SubagentIDs(ctx context.Context, accountID, sessionID string) ([
 
 func (s *Store) SubagentLines(ctx context.Context, accountID, sessionID, subagentID string) ([]session.Doc, error) {
 	filter := key("session_id", sessionID, "subagent_id", subagentID, "account_id", accountID)
-	return s.find(ctx, subagentLines, filter, key("_id", 0), key("seq", 1), 0, 0)
+	return s.find(ctx, subagentLines, filter, wholeLine(), key("seq", 1), 0, 0)
 }
 
 func (s *Store) UpsertBlob(ctx context.Context, b session.Blob) error {
