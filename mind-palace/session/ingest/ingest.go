@@ -284,7 +284,7 @@ func (s *Service) fillGitInfo(ctx context.Context, sessionID, cwd string, state 
 	}
 	sctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
-	if err := s.Store.SetGitInfoIfMissing(sctx, sessionID, origin, branch); err != nil && ctx.Err() == nil {
+	if err := s.Store.SetGitInfoIfMissing(sctx, s.AccountID, sessionID, origin, branch); err != nil && ctx.Err() == nil {
 		s.logger().Error("set git info failed", "session_id", sessionID, "err", err)
 	}
 }

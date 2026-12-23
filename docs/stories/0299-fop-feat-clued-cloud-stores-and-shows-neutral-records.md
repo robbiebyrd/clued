@@ -6,7 +6,7 @@ type: feat
 status: blocked
 priority: "2"
 created: "2026-12-23T14:28:33.992Z"
-updated: "2026-12-23T14:28:35.180Z"
+updated: "2026-12-23T15:59:55.918Z"
 tags:
   - agents
   - transcripts
@@ -58,3 +58,5 @@ Section 6.2: the page reads the record, the account export writes the originals,
 ## Work Log
 
 ### 2026-12-23T14:28:35.180Z - Blocked (2026-12-23): waits on the stories that store the record, move the output readers and keep the original text, and on a module release that holds them. Changes the private repository clued-cloud and needs the owner to deploy it.
+
+### 2026-12-23T15:59:55.918Z - 2026-12-23: 0293-ana is merged; still waits on 0296-3qi and 0298-imh.

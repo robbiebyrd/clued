@@ -40,6 +40,19 @@ every machine in that state shares that id, so on a database shared between
 people make sure `claudeAppConfigPath` is readable on each of them (or give
 them separate databases).
 
+When a daemon first sees a session it stamps the session record with its
+current account id, but lines, blobs and hook events already stored keep the
+id they were stored with. If the id changes during a session (capture began
+as `unknown` and you then logged in to the desktop app, or you switched
+accounts), `get_full_session`, `session export`, `session otel-export` and
+restore return only the part stored under the current id, without a warning.
+The earlier part stays in the database, and `session forget` under the
+current id does not delete it.
+
+This is how a local store works, where every writer is the same person. A
+clued server never moves a document from one account to another: see
+"Account" in [server.md](server.md).
+
 ## Data model
 
 Collections in `dbName` (default `claude_sessions`): `sessions`,
@@ -93,8 +106,8 @@ off.
 | `intent-classifier` | `transcript_lines` | question, instruction, feedback, correction, approval or slash_command |
 | `line-classifier` | `transcript_lines` | user_prompt, assistant, tool_result, hook_success, hook_error, session_meta or unknown |
 | `message-stats` | `transcript_lines` | Characters, words and content blocks |
-| `model` | `transcript_lines` | The model in use when the line was written: the one the line names itself (an assistant line of Claude Code, a `turn_context` or `token_usage_record` of Codex), else carried from the nearest preceding assistant line (`source`: `line`, `carried` or `unknown`) |
-| `hook-model` | `hook_events` | The model in use when the event happened: the event's own (`event`), the newest assistant line stored by then (`carried`), else the session's latest (`session`) |
+| `model` | `transcript_lines` | The model in use when the line was written: the one the line names itself (an assistant line of Claude Code, a `turn_context` or `token_usage_record` of Codex), else carried from the nearest preceding line of the same session and account that names one (`source`: `line`, `carried` or `unknown`) |
+| `hook-model` | `hook_events` | The model in use when the event happened: the event's own (`event`), the newest line of the same session and account that names one, stored by then (`carried`), else the session's latest (`session`) |
 | `system-record` | `transcript_lines` | The subtype and payload of a `system` record of Claude Code, or of a Codex line about the end of a turn or a compaction: a turn's duration, an API error's status and message, a compaction's trigger and tokens, a stop-hook summary |
 | `skill-detector` | `transcript_lines` | Skill tool invocations of an assistant line |
 | `thinking-stats` | `transcript_lines` | Size of the thinking and text of an assistant line |
@@ -112,7 +125,7 @@ off.
 |---|---|
 | `find_sessions` | Find previous sessions, newest first; regex filters on project path, cwd and git origin, or one `live_state` (`working`, `waiting`, `ended`) or `hotness` (`hot`: active in the last 30 minutes, `warm`: the last hour, `cool`: earlier today, `cold`: before); or a `title` regex, or an `agent` (`claude-code`, `codex`); each session carries its `agent`, current `model`, `live_state` and `hotness` once known, and the title, slug, permission mode, pull request link, worktree, entrypoint and Claude Code version its transcript's records set |
 | `get_session_context` | Metadata, the most recent distinct Bash commands, the first and last transcript lines, the session's latest memory records, and its token usage and estimated cost; with the session's model, state, title and pull request link once known, and its turns (count, total, mean and longest duration) |
-| `get_full_session` | The record: metadata, transcript, subagent lines, blob metadata and hook events, or only the `sections` asked for |
+| `get_full_session` | The record: metadata, transcript, subagent lines, blob metadata and hook events, or only the `sections` asked for; only what was stored under the current account id |
 | `search_commands` | Search the shell commands run in previous sessions (Claude Code's Bash, Codex's shell tool: events whose `agent_event.tool.kind` is `shell`); rejected calls left out unless `include_rejected` |
 | `search_memory` | Search clued's memory across every session and machine of the account (session notes, day, recent and archive roll-ups, notes, handoffs, pinned notes, checkpoints, digests, and the claude-remember records captured before native memory): regex over the text, optional `kind`, `project` (a project key), `include_private`, `session_id`, `git_origin` or `project_path` scope (see [Native memory](#native-memory)) |
 | `remember` | Write a note, a `handoff` for the next sessions or the project's `pinned` note; `private` keeps it out of every bundle and export; `project` defaults to the server's working directory's |
@@ -156,7 +169,7 @@ prints JSON.
 | `session find [--project-path re] [--git-origin re] [--query re] [--title re] [--live-state s] [--hotness h] [--agent a] [--limit n]` | Find sessions, newest first |
 | `session search-commands <pattern> [--session id] [--git-origin re] [--include-rejected] [--limit n]` | Search the Bash commands run in sessions |
 | `session search <words…> [--session id] [--git-origin re] [--project re] [--limit n]` | Ranked search over the text of transcript lines (what `search_transcripts` does) |
-| `session export [--session id]... [--project re] [--since day] [--format md\|html\|jsonl\|zip] [--out path] [--force] [--raw]` | Write sessions to Markdown, a self-contained HTML page, Claude Code's JSONL, or a zip of many (which `session import` reads back); redacted unless `--raw` |
+| `session export [--session id]... [--project re] [--since day] [--format md\|html\|jsonl\|zip] [--out path] [--force] [--raw]` | Write sessions to Markdown, a self-contained HTML page, Claude Code's JSONL, or a zip of many (which `session import` reads back); redacted unless `--raw`; only what was stored under the current account id |
 | `session otel-export [--session id]... [--project re] [--since day]` | Send sessions to `otelEndpoint` as traces (older sessions, or after an outage; spans sent before are skipped) |
 | `session import <file.jsonl\|export.zip>` | Read a JSONL transcript or a zip export back into the store |
 | `session forget [--session id]... [--project re] [--before day] [--limit n]` | Delete captured sessions from the store (local MongoDB or the server) with everything stored for them; at least one criterion; `--limit` deletes the oldest n and reports `more` when others match |
@@ -177,7 +190,7 @@ prints JSON.
 | `session full <session>` | The session joined with its transcript, subagents, blobs and hook events |
 | `session transcript <session> [--offset n] [--limit n]` | Read transcript lines |
 | `session restore <session> [--project-path p] [--projects-dir d]` | Rebuild the session's files for Claude Code; writes only under the projects and file-history directories |
-| `session backfill` | Load every transcript under `projectsDir` into the store (idempotent) |
+| `session backfill` | Load every transcript under `projectsDir` into the store (idempotent); a session that is excluded or that a server holds for another account is left out and counted as `left_out` |
 | `session migrate agent-events [--requeue-skipped]` | One pass of the fill job: give the stored hook events their `agent_event` projection now; `--requeue-skipped` also requeues the events the Claude Code-only enrichers skipped |
 | `session daemon [--addr host:port]` | Run the capture daemon |
 | `session mcp [--mcp-tool-prefix p]` | Serve only the session tools over stdio |
@@ -230,8 +243,8 @@ clued keeps a memory of the project: notes, handoffs, a pinned note and the day,
 | `serverKey` | | `CLUED_SERVER_KEY` | An environment key (`server token create --environment`, or the cloud's Linked clients page): with no `serverToken`, each client trades it for a short-lived token of its own, cached in `server-token.json` next to this file; meant for a Claude Code cloud environment's settings |
 | `serverCaFile` | | `CLUED_SERVER_CA_FILE` | PEM bundle trusted in addition to the system roots (a private CA) |
 | `serverInsecure` | `false` | `CLUED_SERVER_INSECURE` | Allow a plain `http://` server URL off loopback; never set it outside a network you trust |
-| `redactAtCapture` | off; `/clued-setup` writes `true` | `CLUED_REDACT_AT_CAPTURE` | Mask API keys, AWS access key ids, JWTs, GitHub and Slack tokens, PEM private keys and `<private>…</private>` spans in everything captured before it is written or sent to the server |
-| `redactPatterns` | `[]` | | More regular expressions to mask with `redactAtCapture` (e-mail addresses, internal host names) |
+| `redactAtCapture` | off; `/clued-setup` writes `true` | `CLUED_REDACT_AT_CAPTURE` | Mask API keys, AWS access key ids, JWTs, GitHub and Slack tokens, PEM private keys and `<private>…</private>` spans in everything captured before it is written or sent to the server, also right after a written escape such as `\n` and in the keys of an object |
+| `redactPatterns` | `[]` | | More regular expressions to mask with `redactAtCapture` (e-mail addresses, internal host names), in texts, not in the keys of an object |
 | `excludePaths` | `[]` | | Globs over the session's directory (`["~/work/client-*"]`): sessions in or below a match are never stored |
 | `captureContent` | `true` | `CLUED_CAPTURE_CONTENT` | `false` captures metadata only: no transcript lines or artifact files, hook events without prompts, tool inputs (file paths aside) or responses, no session titles. In remote mode the server sets it (`session config-pull`) when it keeps metadata only for the account |
 | `codeSync` | off | `CLUED_CODE_SYNC` | Remote mode only: `true` uploads the source of every git repository Claude Code works in to the server's code store; see [Code sync](code-sync.md) |

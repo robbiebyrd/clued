@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	redaction "github.com/robbiebyrd/clued/mind-palace/session/redact"
 )
 
 // PrivacyRedact masks secrets and email addresses in the raw line. It is
@@ -54,11 +55,6 @@ type privacyRedactMemoryResult struct {
 	RedactedText string `json:"redacted_text" bson:"redacted_text"`
 }
 
-// wordStart matches where a word starts, also right after an escape such as
-// \n in JSON, a program or a shell command, whose last letter would hide the
-// start from \b. The escape is its group.
-const wordStart = `(\\(?:[abefnrtv]|[0-7]{1,3}|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4})|\b)`
-
 type redactionPattern struct {
 	label, has string
 	re         *regexp.Regexp // its group 1 is not part of what is masked
@@ -76,13 +72,13 @@ func (p redactionPattern) mask(text string) string {
 // flag: RE2 folds U+212A (Kelvin sign) and U+017F to K and S under (?i),
 // JavaScript's i flag does not. Every match holds the text of has, which is
 // much faster to look for than the pattern. A credential also starts after an
-// escape (wordStart), which stays in front of the mask.
+// escape (WordStart, KeyStart), which stays in front of the mask.
 var redactionPatterns = []redactionPattern{
 	// Hyphens and underscores are part of real keys (sk-ant-api03-…, sk-proj-…).
-	{"api-key", "sk-", regexp.MustCompile(wordStart + `sk-[A-Za-z0-9_-]{20,}`)},
+	{"api-key", "sk-", regexp.MustCompile(redaction.KeyStart + `sk-[A-Za-z0-9_-]{20,}`)},
 	{"email", "@", regexp.MustCompile(`()\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`)},
-	{"aws-key", "AKIA", regexp.MustCompile(wordStart + `AKIA[0-9A-Z]{16}\b`)},
-	{"jwt", "eyJ", regexp.MustCompile(wordStart + `eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b`)},
+	{"aws-key", "AKIA", regexp.MustCompile(redaction.WordStart + `AKIA[0-9A-Z]{16}\b`)},
+	{"jwt", "eyJ", regexp.MustCompile(redaction.WordStart + `eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b`)},
 }
 
 func enrichPrivacyRedact(_ context.Context, doc session.Doc, _ session.Lookup) (any, error) {

@@ -50,7 +50,10 @@
 // still decode, since keys match case-insensitively. Their AccountID is
 // never read. Writes answer with a small acknowledgement
 // ({"session_id"}, {"inserted"}, {"upserted"}, for lines also "originals", how
-// many came with their original text); reads answer with exactly
+// many came with their original text), the same one when a session, line or
+// blob was left out because another account holds it (session.Store), so a
+// client neither resends it nor loses the rest of its batch; reads answer with
+// exactly
 // what the port returns, times encoded as RFC3339Nano strings and empty lists
 // as []. A hook event's created_at may be sent as an RFC3339Nano string and is
 // stored as a time, as the daemon's WAL does.
@@ -345,10 +348,8 @@ func (a *api) touchSession(w http.ResponseWriter, r *http.Request, account strin
 	ok(w, map[string]any{"session_id": id})
 }
 
-// setGitInfo writes the git info of a session the account owns. The port
-// takes no account, so ownership is checked first; a session that is missing
-// or belongs to another account is left alone, as the port leaves a missing
-// session alone.
+// setGitInfo writes the git info of a session the account owns; a session
+// that is missing or belongs to another account is left alone.
 func (a *api) setGitInfo(w http.ResponseWriter, r *http.Request, account string) {
 	id := r.PathValue("id")
 	var body struct {
@@ -362,16 +363,7 @@ func (a *api) setGitInfo(w http.ResponseWriter, r *http.Request, account string)
 		invalid(w, `"origin" is required`)
 		return
 	}
-	ctx := writeCtx(r)
-	if _, err := a.store.GetSession(ctx, account, id); err != nil {
-		if errors.Is(err, session.ErrNotFound) {
-			ok(w, map[string]any{"session_id": id})
-			return
-		}
-		storeError(w, err)
-		return
-	}
-	if err := a.store.SetGitInfoIfMissing(ctx, id, body.Origin, body.Branch); err != nil {
+	if err := a.store.SetGitInfoIfMissing(writeCtx(r), account, id, body.Origin, body.Branch); err != nil {
 		storeError(w, err)
 		return
 	}
@@ -449,6 +441,9 @@ func (a *api) insertHookEvents(w http.ResponseWriter, r *http.Request, account s
 			return
 		}
 		ev["account_id"] = account
+		// The store names the event: a caller's _id could spell another
+		// account's, which the enrichment loop would then write to.
+		delete(ev, "_id")
 		// A created_at sent as text becomes a time, as the daemon's WAL does.
 		if s, isText := ev["created_at"].(string); isText {
 			if at, err := time.Parse(time.RFC3339Nano, s); err == nil {
@@ -581,7 +576,7 @@ func (a *api) rejectedToolUses(w http.ResponseWriter, r *http.Request, account s
 	ok(w, docs(found))
 }
 
-func (a *api) lastModelBefore(w http.ResponseWriter, r *http.Request, _ string) {
+func (a *api) lastModelBefore(w http.ResponseWriter, r *http.Request, account string) {
 	var body struct {
 		SessionID string    `json:"session_id"`
 		Seq       *int      `json:"seq"`
@@ -594,7 +589,7 @@ func (a *api) lastModelBefore(w http.ResponseWriter, r *http.Request, _ string) 
 	if body.Seq != nil {
 		seq = *body.Seq
 	}
-	model, err := a.store.LastModelBefore(r.Context(), body.SessionID, seq, body.At)
+	model, err := a.store.LastModelBefore(r.Context(), account, body.SessionID, seq, body.At)
 	if err != nil {
 		storeError(w, err)
 		return

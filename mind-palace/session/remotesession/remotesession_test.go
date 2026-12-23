@@ -2,6 +2,7 @@ package remotesession_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"encoding/pem"
@@ -36,12 +37,11 @@ const (
 	// a principal of that account, so one harness can act as any account.
 	tokenPrefix = "token-"
 	// defaultAccount is the account the suite uses whenever a port call
-	// carries none (SetGitInfoIfMissing, LastModelBefore, a query with
-	// an empty AccountID). A server always acts as one principal, so the
+	// carries none (a query with an empty AccountID). A server always acts as one principal, so the
 	// harness acts as this one.
 	defaultAccount = "acc"
-	// unscopedAccount is the principal a hook event without account_id is
-	// written as; the server stamps every write, and the harness strips this
+	// unscopedAccount is the principal a hook event or transcript line
+	// without account_id is written as; the server stamps every write, and the harness strips this
 	// stamp again where the suite reads the raw document (Unenriched).
 	unscopedAccount = "unscoped"
 )
@@ -166,15 +166,18 @@ func (h *harness) as(account string) session.Store {
 }
 
 func (h *harness) UpsertSession(ctx context.Context, s session.Session) error {
-	return h.as(s.AccountID).UpsertSession(ctx, s)
+	return h.as(cmp.Or(s.AccountID, unscopedAccount)).UpsertSession(ctx, s)
 }
 
 func (h *harness) TouchSession(ctx context.Context, accountID, sessionID string, at time.Time) error {
 	return h.as(accountID).TouchSession(ctx, accountID, sessionID, at)
 }
 
-func (h *harness) SetGitInfoIfMissing(ctx context.Context, sessionID, origin, branch string) error {
-	return h.as("").SetGitInfoIfMissing(ctx, sessionID, origin, branch)
+func (h *harness) SetGitInfoIfMissing(ctx context.Context, accountID, sessionID, origin, branch string) error {
+	if accountID == "" {
+		accountID = unscopedAccount
+	}
+	return h.as(accountID).SetGitInfoIfMissing(ctx, accountID, sessionID, origin, branch)
 }
 
 func (h *harness) SetModel(ctx context.Context, accountID, sessionID, model string, at time.Time) (string, bool, error) {
@@ -197,8 +200,11 @@ func (h *harness) RejectedToolUses(ctx context.Context, q session.ActivityQuery)
 	return h.as(q.AccountID).RejectedToolUses(ctx, q)
 }
 
-func (h *harness) LastModelBefore(ctx context.Context, sessionID string, seq int, at time.Time) (string, error) {
-	return h.as("").LastModelBefore(ctx, sessionID, seq, at)
+func (h *harness) LastModelBefore(ctx context.Context, accountID, sessionID string, seq int, at time.Time) (string, error) {
+	if accountID == "" {
+		accountID = unscopedAccount // the lines stored without an account
+	}
+	return h.as(accountID).LastModelBefore(ctx, accountID, sessionID, seq, at)
 }
 
 func (h *harness) GetSession(ctx context.Context, accountID, sessionID string) (session.Doc, error) {
@@ -238,8 +244,8 @@ func (h *harness) HookEventIDsByToolUse(ctx context.Context, accountID, sessionI
 	return h.as(accountID).HookEventIDsByToolUse(ctx, accountID, sessionID, toolUseIDs)
 }
 
-// UpsertTranscriptLines sends each account's lines as that account, keeping
-// the order within an account.
+// UpsertTranscriptLines sends each account's lines as that account, and
+// those without one as unscopedAccount, keeping the order within an account.
 func (h *harness) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
 	var order []string
 	byAccount := map[string][]session.TranscriptLine{}
@@ -250,7 +256,11 @@ func (h *harness) UpsertTranscriptLines(ctx context.Context, lines []session.Tra
 		byAccount[l.AccountID] = append(byAccount[l.AccountID], l)
 	}
 	for _, account := range order {
-		if err := h.as(account).UpsertTranscriptLines(ctx, byAccount[account]); err != nil {
+		as := account
+		if as == "" {
+			as = unscopedAccount
+		}
+		if err := h.as(as).UpsertTranscriptLines(ctx, byAccount[account]); err != nil {
 			return err
 		}
 	}
@@ -266,15 +276,18 @@ func (h *harness) TranscriptLines(ctx context.Context, q session.LineQuery) ([]s
 }
 
 func (h *harness) OriginalLines(ctx context.Context, q session.OriginalQuery) ([]session.OriginalLine, error) {
+	if q.AccountID == "" {
+		q.AccountID = unscopedAccount // the lines stored without an account
+	}
 	return h.as(q.AccountID).OriginalLines(ctx, q)
 }
 
 func (h *harness) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) error {
-	return h.as(l.AccountID).UpsertSubagentLine(ctx, l)
+	return h.as(cmp.Or(l.AccountID, unscopedAccount)).UpsertSubagentLine(ctx, l)
 }
 
-// UpsertSubagentLines sends each account's lines as that account, keeping
-// the order within an account.
+// UpsertSubagentLines sends each account's lines as that account, and those
+// without one as unscopedAccount, keeping the order within an account.
 func (h *harness) UpsertSubagentLines(ctx context.Context, lines []session.SubagentLine) error {
 	var order []string
 	byAccount := map[string][]session.SubagentLine{}
@@ -285,7 +298,7 @@ func (h *harness) UpsertSubagentLines(ctx context.Context, lines []session.Subag
 		byAccount[l.AccountID] = append(byAccount[l.AccountID], l)
 	}
 	for _, account := range order {
-		if err := h.as(account).UpsertSubagentLines(ctx, byAccount[account]); err != nil {
+		if err := h.as(cmp.Or(account, unscopedAccount)).UpsertSubagentLines(ctx, byAccount[account]); err != nil {
 			return err
 		}
 	}
@@ -813,7 +826,7 @@ func TestResultsAreTypedLikeTheLocalStores(t *testing.T) {
 func TestEmptyGitOriginSendsNothing(t *testing.T) {
 	s := newServer(t, false, sessionapi.Options{})
 	st := s.client(t, "acc")
-	if err := st.SetGitInfoIfMissing(ctx, "s1", "", "main"); err != nil {
+	if err := st.SetGitInfoIfMissing(ctx, defaultAccount, "s1", "", "main"); err != nil {
 		t.Fatalf("SetGitInfoIfMissing with an empty origin: %v", err)
 	}
 	if got := s.count("POST", "/sessions/s1/git"); got != 0 {

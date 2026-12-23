@@ -667,12 +667,12 @@ func TestServerRunStoresSessionsItselfEvenWhenItsConfigNamesAServer(t *testing.T
 		t.Fatal(err)
 	}
 	var opened session.Config
-	saved := openSessionStore
-	openSessionStore = func(_ context.Context, cfg session.Config) (session.Store, error) {
+	saved := openServerSessionStore
+	openServerSessionStore = func(_ context.Context, cfg session.Config) (session.Store, error) {
 		opened = cfg
 		return memsession.New(), nil
 	}
-	defer func() { openSessionStore = saved }()
+	defer func() { openServerSessionStore = saved }()
 	r := startServer(t, serverRunOptions{Addr: "127.0.0.1:0", Tokens: tokens, Store: "mongo", CodeStore: "off", SessionConfig: cfgPath}, nil)
 	if err := r.wait(t); err != nil {
 		t.Fatal(err)
@@ -827,9 +827,9 @@ func TestServerRunCodeStoreMongoUsesTheSessionMongo(t *testing.T) {
 	if err := os.WriteFile(cfgPath, []byte(`{"mongoUrl":"mongodb://127.0.0.1:1","dbName":"code_db"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	savedSessions, savedMongo := openSessionStore, connectCodeMongo
-	defer func() { openSessionStore, connectCodeMongo = savedSessions, savedMongo }()
-	openSessionStore = func(context.Context, session.Config) (session.Store, error) { return memsession.New(), nil }
+	savedSessions, savedMongo := openServerSessionStore, connectCodeMongo
+	defer func() { openServerSessionStore, connectCodeMongo = savedSessions, savedMongo }()
+	openServerSessionStore = func(context.Context, session.Config) (session.Store, error) { return memsession.New(), nil }
 	var url string
 	connectCodeMongo = func(_ context.Context, u string) (*mongo.Client, error) {
 		url = u
@@ -868,9 +868,9 @@ func TestServerRunCodeStoreMongo(t *testing.T) {
 	if err := os.WriteFile(cfgPath, cfgJSON, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	saved := openSessionStore
-	defer func() { openSessionStore = saved }()
-	openSessionStore = func(context.Context, session.Config) (session.Store, error) { return memsession.New(), nil }
+	saved := openServerSessionStore
+	defer func() { openServerSessionStore = saved }()
+	openServerSessionStore = func(context.Context, session.Config) (session.Store, error) { return memsession.New(), nil }
 
 	client, err := mongo.Connect(options.Client().ApplyURI(uri))
 	if err != nil {
@@ -899,5 +899,47 @@ func TestServerRunCodeStoreMongo(t *testing.T) {
 	n, err := client.Database(dbName).Collection("github.com__o__r_code_blobs").CountDocuments(context.Background(), bson.M{"_id": sha})
 	if err != nil || n != 1 {
 		t.Errorf("blob in github.com__o__r_code_blobs: %d, %v", n, err)
+	}
+}
+
+// Runs only with MIND_PALACE_TEST_MONGODB_URI. The store `server run` opens
+// is many accounts'; the one the local commands and the daemon open is one
+// person's.
+func TestOnlyTheLocalStoreRestampsDocuments(t *testing.T) {
+	uri := os.Getenv("MIND_PALACE_TEST_MONGODB_URI")
+	if uri == "" {
+		t.Skip("set MIND_PALACE_TEST_MONGODB_URI to run the MongoDB store test")
+	}
+	ctx := context.Background()
+	client, err := mongo.Connect(options.Client().ApplyURI(uri))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Disconnect(ctx) })
+	for i, c := range []struct {
+		name  string
+		open  func(context.Context, session.Config) (session.Store, error)
+		owner string
+	}{
+		{"server run", openServerSessionStore, "unknown"},
+		{"local", openSessionStoreReal, "acc"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dbName := fmt.Sprintf("mp_cli_owner_%d_%d", time.Now().UnixNano(), i)
+			t.Cleanup(func() { _ = client.Database(dbName).Drop(ctx) })
+			st, err := c.open(ctx, session.Config{MongoURL: uri, DBName: dbName})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = st.Close(ctx) })
+			for _, acc := range []string{"unknown", "acc"} {
+				if err := st.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: acc, LastSeen: time.Now()}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := st.GetSession(ctx, c.owner, "s1"); err != nil {
+				t.Errorf("the session is not %s's: %v", c.owner, err)
+			}
+		})
 	}
 }

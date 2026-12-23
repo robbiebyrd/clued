@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"strings"
@@ -49,16 +50,74 @@ func testDB(t *testing.T) (uri, dbName string, client *mongo.Client) {
 }
 
 func TestConformance(t *testing.T) {
-	sessiontest.Run(t, func(t *testing.T) session.Store {
-		uri, dbName, _ := testDB(t)
-		s := mongosession.New(session.Config{MongoURL: uri, DBName: dbName})
-		s.Logger = slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
-		if err := s.Connect(context.Background()); err != nil {
-			t.Fatalf("Connect: %v", err)
-		}
-		t.Cleanup(func() { _ = s.Close(context.Background()) })
-		return s
+	sessiontest.Run(t, func(t *testing.T) session.Store { return connected(t, &bytes.Buffer{}) })
+}
+
+func TestRestampConformance(t *testing.T) {
+	sessiontest.RunRestamp(t, func(t *testing.T) session.Store {
+		return connected(t, &bytes.Buffer{}, mongosession.WithRestamp())
 	})
+}
+
+// connected is a store on a database of its own, logging to logs.
+func connected(t *testing.T, logs io.Writer, opts ...mongosession.Option) *mongosession.Store {
+	t.Helper()
+	uri, dbName, _ := testDB(t)
+	s := mongosession.New(session.Config{MongoURL: uri, DBName: dbName}, opts...)
+	s.Logger = slog.New(slog.NewTextHandler(logs, nil))
+	if err := s.Connect(context.Background()); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close(context.Background()) })
+	return s
+}
+
+// What is left out is logged once per write, with neither its content nor
+// the account that holds it; what else fails in the same write still does.
+func TestAWriteLeftOutIsLogged(t *testing.T) {
+	ctx := context.Background()
+	var logs bytes.Buffer
+	s := connected(t, &logs)
+	line := func(acc, sid string, seq int, content any) session.TranscriptLine {
+		return session.TranscriptLine{SessionID: sid, Seq: seq, AccountID: acc, Line: map[string]any{"text": content}}
+	}
+	if err := s.UpsertTranscriptLines(ctx, []session.TranscriptLine{line("holder", "s1", 0, "x"), line("holder", "s1", 1, "x")}); err != nil {
+		t.Fatal(err)
+	}
+	logs.Reset()
+	if err := s.UpsertTranscriptLines(ctx, []session.TranscriptLine{
+		line("writer", "s1", 0, "some words"), line("writer", "s1", 1, "some words"), line("writer", "s2", 0, "some words"),
+	}); err != nil {
+		t.Fatalf("a line left out failed the write: %v", err)
+	}
+	out := logs.String()
+	for _, want := range []string{"level=WARN", "collection=transcript_lines", "account_id=writer", "session_id=s1", "documents=2", "sessions=1"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the log lacks %s: %q", want, out)
+		}
+	}
+	if strings.Count(out, "\n") != 1 || strings.Contains(out, "holder") || strings.Contains(out, "some words") {
+		t.Errorf("log = %q, want one line without the holder or the content", out)
+	}
+
+	// Lines left out for their session's record and lines left out for the
+	// key itself are one line of the log.
+	if err := s.UpsertSession(ctx, session.Session{SessionID: "s4", AccountID: "holder", LastSeen: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	logs.Reset()
+	if err := s.UpsertTranscriptLines(ctx, []session.TranscriptLine{line("writer", "s1", 0, "x"), line("writer", "s4", 0, "x"), line("writer", "s4", 1, "x")}); err != nil {
+		t.Fatal(err)
+	}
+	if out := logs.String(); strings.Count(out, "\n") != 1 || !strings.Contains(out, "documents=3") || !strings.Contains(out, "sessions=2") {
+		t.Errorf("log = %q, want one line for the 3 documents of 2 sessions", out)
+	}
+
+	// A document over MongoDB's 16 MiB is an error beside the one left out.
+	err := s.UpsertTranscriptLines(ctx, []session.TranscriptLine{line("writer", "s1", 0, "x"), line("writer", "s3", 0, strings.Repeat("x", 17<<20))})
+	if err == nil {
+		t.Error("a line that could not be stored was reported as stored")
+	}
 }
 
 func TestConnectTwiceLeavesOneViewWithPipeline(t *testing.T) {
@@ -486,6 +545,90 @@ func TestHookEventIDsByToolUseIsServedByAnIndex(t *testing.T) {
 		}
 		if out.ExecutionStats.TotalDocsExamined != 10 {
 			t.Errorf("%s: %d documents examined, want the session's 10 of the account", name, out.ExecutionStats.TotalDocsExamined)
+		}
+	}
+}
+
+// TestLastModelBeforeIsServedByAnIndex checks that the lookup's query (the
+// same filter, projection, sort and limit) walks an index in seq order, with
+// no blocking sort, and stops at the newest line that names a model, for an account
+// and for the lines stored without one or with an empty one.
+func TestLastModelBeforeIsServedByAnIndex(t *testing.T) {
+	uri, dbName, client := testDB(t)
+	ctx := context.Background()
+	s := mongosession.New(session.Config{MongoURL: uri, DBName: dbName})
+	s.Logger = slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+	if err := s.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close(ctx) })
+	coll := client.Database(dbName).Collection("transcript_lines")
+	at := time.Now()
+	var docs []any
+	for i := range 400 {
+		d := bson.M{"session_id": fmt.Sprintf("s%d", i%2), "seq": i, "created_at": at, "line": bson.M{"type": "assistant", "message": bson.M{"model": fmt.Sprintf("m%d", i)}}}
+		if i%3 == 0 { // the others are from before there were records
+			d["agent_line"] = bson.M{"model": fmt.Sprintf("m%d", i)}
+		}
+		switch i / 2 % 4 {
+		case 0:
+			d["account_id"] = "acc"
+		case 1:
+			d["account_id"] = "other"
+		case 2:
+			d["account_id"] = "" // stored as is; a store write leaves it out
+		}
+		docs = append(docs, d)
+	}
+	if _, err := coll.InsertMany(ctx, docs); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, account string
+		filter        any
+		want          string
+	}{
+		{"an account", "acc", "acc", "m392"},
+		{"no account or an empty one", "", bson.D{{Key: "$in", Value: bson.A{nil, ""}}}, "m398"},
+	} {
+		if got, err := s.LastModelBefore(ctx, c.account, "s0", -1, time.Time{}); err != nil || got != c.want {
+			t.Errorf("%s: model = %q, %v, want %q", c.name, got, err, c.want)
+		}
+		for _, bound := range []bson.D{{}, {{Key: "seq", Value: bson.D{{Key: "$lt", Value: 350}}}}, {{Key: "created_at", Value: bson.D{{Key: "$lte", Value: at}}}}} {
+			filter := append(bson.D{{Key: "account_id", Value: c.filter}, {Key: "session_id", Value: "s0"}, {Key: "$or", Value: bson.A{
+				bson.D{{Key: "agent_line.model", Value: bson.D{{Key: "$gt", Value: ""}}}, {Key: "line.payload.thread_id", Value: bson.D{{Key: "$in", Value: bson.A{nil, "", "s0"}}}}},
+				bson.D{{Key: "agent_line", Value: bson.D{{Key: "$exists", Value: false}}}, {Key: "agent", Value: bson.D{{Key: "$exists", Value: false}}}, {Key: "line.type", Value: "assistant"},
+					{Key: "line.message.model", Value: bson.D{{Key: "$exists", Value: true}, {Key: "$nin", Value: bson.A{"", session.SyntheticModel}}}}},
+			}}}, bound...)
+			var out struct {
+				QueryPlanner   struct{ WinningPlan bson.M }
+				ExecutionStats struct{ TotalDocsExamined int }
+			}
+			err := client.Database(dbName).RunCommand(ctx, bson.D{
+				{Key: "explain", Value: bson.D{
+					{Key: "find", Value: "transcript_lines"},
+					{Key: "filter", Value: filter},
+					{Key: "projection", Value: bson.D{{Key: "_id", Value: 0}, {Key: "agent_line.model", Value: 1}, {Key: "line.message.model", Value: 1}}},
+					{Key: "sort", Value: bson.D{{Key: "seq", Value: -1}}},
+					{Key: "limit", Value: 1},
+				}},
+				{Key: "verbosity", Value: "executionStats"},
+			}).Decode(&out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := bson.MarshalExtJSON(out.QueryPlanner.WinningPlan, false, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan := string(raw)
+			if strings.Contains(plan, `"COLLSCAN"`) || strings.Contains(plan, `"stage":"SORT"`) || !strings.Contains(plan, `session_id_1_seq_1"`) {
+				t.Errorf("%s, %v: not walked in seq order through an index: %s", c.name, bound, plan)
+			}
+			// At most the session's few newest lines, not its 200.
+			if out.ExecutionStats.TotalDocsExamined > 8 {
+				t.Errorf("%s, %v: %d documents examined", c.name, bound, out.ExecutionStats.TotalDocsExamined)
+			}
 		}
 	}
 }

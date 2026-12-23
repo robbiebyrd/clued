@@ -8,6 +8,7 @@ package redact
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -15,10 +16,41 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 )
 
+// WordStart is the part of a credential pattern that matches where a word
+// starts, also right after an escape such as \n in JSON, a program or a shell
+// command or %0A in an address, whose last letter would hide the start from
+// \b. The escape is its group, which a caller writes back in front of the mask.
+// KeyStart is the same for a pattern that begins with sk-, without \a: that is
+// far more often a folder or a branch, C:\src\ask-first, than a bell. A percent
+// code counts when it holds a digit: the others stand for no ASCII character
+// and would match a word, as in 100%cask-strength.
+const (
+	WordStart = `(\\(?:a|` + escapes
+	KeyStart  = `(\\(?:` + escapes
+
+	escapes = `[befnrtv]|0?[0-7]{1,3}|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})|%(?:25)*(?:[0-9][0-9A-Fa-f]|[A-Fa-f][0-9])|\b)`
+)
+
 // Rule is a named pattern whose matches are replaced by [REDACTED:<name>].
 type Rule struct {
 	Name string
 	Re   *regexp.Regexp
+	// has is set for a built-in rule: a text that every match holds, which
+	// is much faster to look for than the pattern. Group 1 of such a rule's
+	// pattern is no part of the credential and stays.
+	has string
+}
+
+// mask is s with the matches of the rule masked, and whether there were any.
+func (rule Rule) mask(s string) (string, bool) {
+	if !strings.Contains(s, rule.has) || !rule.Re.MatchString(s) {
+		return s, false
+	}
+	mask := "[REDACTED:" + rule.Name + "]"
+	if rule.has != "" {
+		return rule.Re.ReplaceAllString(s, "${1}"+mask), true
+	}
+	return rule.Re.ReplaceAllLiteralString(s, mask), true
 }
 
 // Builtin are the credential rules applied at capture: the privacy-redact
@@ -26,20 +58,16 @@ type Rule struct {
 // and PEM private keys. E-mail addresses are not secrets and stay; a
 // redactPatterns entry masks them too when wanted.
 var Builtin = []Rule{
-	{"private-key", regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`)},
-	{"api-key", regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}`)},
-	{"aws-key", regexp.MustCompile(`\b(AKIA[0-9A-Z]{16})\b`)},
-	{"jwt", regexp.MustCompile(`\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b`)},
-	{"github-token", regexp.MustCompile(`\b(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b`)},
-	{"slack-token", regexp.MustCompile(`\bxox[abposr]-[A-Za-z0-9-]{10,}`)},
+	{"private-key", regexp.MustCompile(`()-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`), "-----BEGIN "},
+	{"api-key", regexp.MustCompile(KeyStart + `sk-[A-Za-z0-9_-]{20,}`), "sk-"},
+	{"aws-key", regexp.MustCompile(WordStart + `AKIA[0-9A-Z]{16}\b`), "AKIA"},
+	{"jwt", regexp.MustCompile(WordStart + `eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b`), "eyJ"},
+	{"github-token", regexp.MustCompile(WordStart + `(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b`), "_"},
+	{"slack-token", regexp.MustCompile(WordStart + `xox[abposr]-[A-Za-z0-9-]{10,}`), "xox"},
 }
 
 // PrivateRule is the name recorded for a <private> span.
 const PrivateRule = "private"
-
-// privateSpan is a <private>…</private> span; an unclosed one runs to the
-// end of its line.
-var privateSpan = regexp.MustCompile(`<private>(?s:.*?)</private>|<private>[^\n]*`)
 
 // Redactor applies the rules; build it with New.
 type Redactor struct {
@@ -64,25 +92,55 @@ func New(extra []string) (r *Redactor, errs []error) {
 
 // String masks s, returning the masked text and the names of the rules that
 // fired (none when nothing matched; the text is then s itself).
-func (r *Redactor) String(s string) (string, []string) {
+func (r *Redactor) String(s string) (string, []string) { return apply(r.rules, s) }
+
+func apply(rules []Rule, s string) (string, []string) {
 	var fired []string
-	if strings.Contains(s, "<private>") {
-		s = privateSpan.ReplaceAllLiteralString(s, "[PRIVATE]")
+	if strings.Contains(s, openPrivate) {
+		s = maskPrivate(s)
 		fired = append(fired, PrivateRule)
 	}
-	for _, rule := range r.rules {
-		if rule.Re.MatchString(s) {
-			s = rule.Re.ReplaceAllLiteralString(s, "[REDACTED:"+rule.Name+"]")
+	for _, rule := range rules {
+		masked, matched := rule.mask(s)
+		if matched {
+			s = masked
 			fired = append(fired, rule.Name)
 		}
 	}
 	return s, fired
 }
 
-// Value masks every string in a JSON-shaped value (maps, slices, strings;
-// map keys are left alone) and returns a copy with the masked strings, and
-// the sorted names of the rules that fired. A value with nothing to mask
-// is returned as it is.
+// maskPrivate replaces each <private>…</private> span of s with [PRIVATE]; an
+// unclosed one runs to the end of its line. It reads s once: a regular
+// expression looks for the closing tag up to the end of the text again at
+// every unclosed one.
+func maskPrivate(s string) string {
+	var b strings.Builder
+	closed := true // a closing tag may follow
+	for {
+		before, rest, found := strings.Cut(s, openPrivate)
+		b.WriteString(before)
+		if !found {
+			return b.String()
+		}
+		b.WriteString("[PRIVATE]")
+		if closed {
+			if _, s, closed = strings.Cut(rest, closePrivate); closed {
+				continue
+			}
+		}
+		line := strings.IndexByte(rest, '\n')
+		if line < 0 {
+			return b.String()
+		}
+		s = rest[line:]
+	}
+}
+
+// Value masks every string in a JSON-shaped value (maps, slices, strings)
+// and returns a copy with the masked strings, and the sorted names of the
+// rules that fired. The keys of a map are masked too (see keys). A value with
+// nothing to mask is returned as it is.
 func (r *Redactor) Value(v any) (any, []string) {
 	fired := map[string]bool{}
 	out := r.walk(v, fired)
@@ -106,11 +164,7 @@ func (r *Redactor) walk(v any, fired map[string]bool) any {
 		}
 		return masked
 	case map[string]any:
-		out := make(map[string]any, len(x))
-		for k, e := range x {
-			out[k] = r.walk(e, fired)
-		}
-		return out
+		return r.object(x, fired)
 	case []any:
 		out := make([]any, len(x))
 		for i, e := range x {
@@ -118,13 +172,60 @@ func (r *Redactor) walk(v any, fired map[string]bool) any {
 		}
 		return out
 	case session.Doc:
-		out := make(session.Doc, len(x))
-		for k, e := range x {
-			out[k] = r.walk(e, fired)
-		}
-		return out
+		return session.Doc(r.object(x, fired))
 	}
 	return v
+}
+
+func (r *Redactor) object(x map[string]any, fired map[string]bool) map[string]any {
+	renamed := keys(x, fired)
+	out := make(map[string]any, len(x))
+	for k, e := range x {
+		if masked, ok := renamed[k]; ok {
+			k = masked
+		}
+		out[k] = r.walk(e, fired)
+	}
+	return out
+}
+
+// keys gives the masked name of each key of x that holds something to mask.
+// Only the built-in rules and <private> spans count: the user's patterns are
+// written for texts, and one that matches a name such as "type" would hide
+// the field from every reader. A name that another key has already gets a
+// number, " (2)" and up, in the order of the original keys, so no entry
+// replaces another.
+func keys(x map[string]any, fired map[string]bool) map[string]string {
+	var renamed map[string]string
+	for k := range x {
+		masked, names := apply(Builtin, k)
+		if len(names) == 0 {
+			continue
+		}
+		if renamed == nil {
+			renamed = map[string]string{}
+		}
+		renamed[k] = masked
+		for _, n := range names {
+			fired[n] = true
+		}
+	}
+	taken, next := map[string]bool{}, map[string]int{}
+	for _, k := range slices.Sorted(maps.Keys(renamed)) {
+		masked := renamed[k]
+		name := masked
+		used := func(name string) bool {
+			_, has := x[name]
+			return has || taken[name]
+		}
+		n := max(next[masked], 2) // the numbers below are taken
+		for ; used(name); n++ {
+			name = fmt.Sprintf("%s (%d)", masked, n)
+		}
+		next[masked] = n
+		renamed[k], taken[name] = name, true
+	}
+	return renamed
 }
 
 // Merge adds the names of b to a, sorted and without duplicates.
