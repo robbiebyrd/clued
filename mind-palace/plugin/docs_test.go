@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"unicode"
+
+	"github.com/robbiebyrd/clued/mind-palace/agentguide"
 )
 
 // The repository's documentation is two trees (design 0039-u8z): README.md
@@ -330,6 +332,30 @@ func TestDocsReadmeGuidesLinksEveryPage(t *testing.T) {
 			if !strings.Contains(readme, "]("+page+")") {
 				t.Errorf("README.md does not link %s", page)
 			}
+		}
+	}
+}
+
+// TestDocsAgentGuideBlock checks the block `mind-palace agent-guide add`
+// puts into a user's file against this repository: the page it links is
+// here and the session tools it names exist.
+func TestDocsAgentGuideBlock(t *testing.T) {
+	root := repoRoot(t)
+	_, link, ok := strings.Cut(agentguide.Block, "https://github.com/robbiebyrd/clued/blob/main/")
+	if !ok {
+		t.Fatal("the block links no page of this repository")
+	}
+	page, _, _ := strings.Cut(link, "\n")
+	if _, err := os.Stat(filepath.Join(root, page)); err != nil {
+		t.Errorf("the block links %s: %v", page, err)
+	}
+	known := map[string]bool{"handoff": true} // a kind of `remember`
+	for _, name := range sessionToolNames(t, root) {
+		known[name] = true
+	}
+	for _, m := range regexp.MustCompile("`([a-z_]+)`").FindAllStringSubmatch(agentguide.Block, -1) {
+		if !known[m[1]] {
+			t.Errorf("the block names %q, which is no session tool", m[1])
 		}
 	}
 }
