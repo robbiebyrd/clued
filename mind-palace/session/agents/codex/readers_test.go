@@ -3,6 +3,7 @@ package codex_test
 import (
 	"fmt"
 	"math"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -1271,6 +1272,24 @@ func TestPatchWithoutPaths(t *testing.T) {
 		c := codex.Decode(1, line).Events[0].Action.Canonical
 		if c.FileWrite == nil || c.FileWrite.Path != want {
 			t.Errorf("%q writes %s, want the file %q", body, jsonText(t, c), want)
+		}
+	}
+}
+
+// TestFailedMCPCallSaysWhy: only the item says that the model's own call of an
+// MCP tool failed, so it says why too. A script's call holds its output.
+func TestFailedMCPCallSaysWhy(t *testing.T) {
+	for item, want := range map[string]*record.ErrorInfo{
+		`"id":"call_1","status":"failed","result":{"content":[{"type":"text","text":"never weighed"}],"isError":true}`: {Message: "never weighed"},
+		`"id":"call_1","status":"failed","error":{"message":"gone"}`:                                                   {Message: "gone"},
+		`"id":"call_1","status":"failed","error":{"message":"user rejected MCP tool call"}`:                            {Code: "declined", Message: "user rejected MCP tool call"},
+		`"id":"call_1","status":"failed"`:                                                                              nil,
+		`"id":"call_1","status":"completed","result":{"content":[{"type":"text","text":"5"}],"isError":false}`:         nil,
+		`"id":"exec-1","status":"failed","result":{"content":[{"type":"text","text":"never weighed"}]}`:                nil,
+	} {
+		line := tail.DecodeLine(`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","server":"s","tool":"t",` + item + `}}}`)
+		if a := codex.Decode(1, line).Events[0].Action; !reflect.DeepEqual(a.Error, want) {
+			t.Errorf("%s has the error %s, want %s", item, jsonText(t, a.Error), jsonText(t, want))
 		}
 	}
 }

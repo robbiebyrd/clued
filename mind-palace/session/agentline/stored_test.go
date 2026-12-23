@@ -51,6 +51,7 @@ func TestLineTextOfClaudeCode(t *testing.T) {
 		"a string":            {`{"type":"user","message":{"role":"user","content":"  Fix it. \n"}}`, "Fix it."},
 		"blocks in order":     {`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"One."},{"type":"thinking","thinking":"hidden"},{"type":"tool_use","id":"a","name":"Bash","input":{"command":"ls"}},{"type":"text","text":" "},{"type":"text","text":"Two."},{"type":"tool_use","id":"a","name":"LS"}]}}`, "One.\nBash {\"command\":\"ls\"}\nTwo.\nLS null"},
 		"a call without name": {`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"a","input":{}}]}}`, "{}"},
+		"no object as input":  {`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"a","name":"Bash","input":"{\"command\": \"ls"},{"type":"tool_use","id":"b","name":"LS","input":[1]}]}}`, `Bash "{\"command\": \"ls"` + "\nLS [1]"},
 		"a long input":        {`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"a","name":"T","input":{"p":"` + long + `"}}]}}`, `T {"p":"` + long[:494] + "…"},
 		"results":             {`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"one\n"},{"type":"tool_result","content":[{"type":"text","text":"two"},{"type":"text","text":"three"}]}]}}`, "one\ntwo\nthree"},
 		"a meta line":         {`{"type":"user","isMeta":true,"message":{"role":"user","content":"` + long + long + long + long + `"}}`, long + long + long + long},
@@ -69,11 +70,14 @@ func TestLineTextOfCodex(t *testing.T) {
 	for name, tc := range map[string]struct{ line, want string }{
 		"a call with its result": {`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"exec-1","command":["/bin/bash","-lc","ls"],"cwd":"/work","status":"completed","exit_code":0,"aggregated_output":"a.go\n"}}}`,
 			"exec_command {\"cmd\":\"ls\",\"workdir\":\"/work\"}\na.go"},
-		"a call":        {`{"type":"response_item","payload":{"type":"function_call","call_id":"call_1","name":"exec_command","arguments":"{\"cmd\":\"ls\"}"}}`, `exec_command {"cmd":"ls"}`},
-		"its result":    {`{"type":"response_item","payload":{"type":"function_call_output","call_id":"call_1","output":"a.go"}}`, "a.go"},
-		"an exit code":  {`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"call_1","command":["ls"],"cwd":"/work","status":"completed","exit_code":0,"aggregated_output":"a.go\n"}}}`, ""},
-		"a compaction":  {`{"type":"compacted","payload":{"message":"What was done."}}`, "What was done."},
-		"a harness row": {`{"type":"world_state","payload":{"text":"hidden"}}`, ""},
+		"a call":       {`{"type":"response_item","payload":{"type":"function_call","call_id":"call_1","name":"exec_command","arguments":"{\"cmd\":\"ls\"}"}}`, `exec_command {"cmd":"ls"}`},
+		"its result":   {`{"type":"response_item","payload":{"type":"function_call_output","call_id":"call_1","output":"a.go"}}`, "a.go"},
+		"an exit code": {`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"call_1","command":["ls"],"cwd":"/work","status":"completed","exit_code":0,"aggregated_output":"a.go\n"}}}`, ""},
+		"a patch without arguments": {`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"exec-1","status":"declined","changes":{"/r/b.go":{"type":"delete"},"/r/a.go":{"type":"add","content":"x"}},"stderr":"patch rejected by user"}}}`,
+			"apply_patch /r/a.go, /r/b.go\npatch rejected by user"},
+		"a call without arguments": {`{"type":"response_item","payload":{"type":"function_call","call_id":"call_1","name":"list_agents","arguments":""}}`, "list_agents"},
+		"a compaction":             {`{"type":"compacted","payload":{"message":"What was done."}}`, "What was done."},
+		"a harness row":            {`{"type":"world_state","payload":{"text":"hidden"}}`, ""},
 	} {
 		if got := textOf(t, session.AgentCodex, tc.line); got != tc.want {
 			t.Errorf("%s: %q, want %q", name, got, tc.want)

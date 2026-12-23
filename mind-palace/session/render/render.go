@@ -10,10 +10,13 @@ package render
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
 )
 
 // Usage is the usage summary the header shows.
@@ -44,13 +47,15 @@ const (
 )
 
 // Entry is one part of a turn: text, a tool call (Name and Summary), or a
-// tool result (Body, Error).
+// tool result (Body, Error). A result with an Author is what that other agent
+// wrote to this one.
 type Entry struct {
 	Kind    Kind
 	Name    string
 	Summary string
 	Body    string
 	Error   bool
+	Author  string
 }
 
 // Turn is the consecutive entries of one role.
@@ -95,24 +100,34 @@ func Build(in Input) Model {
 		}
 		fact("Usage", usage)
 	}
-	for _, doc := range in.Lines {
+	records := make([]record.Record, len(in.Lines))
+	failed := map[string]bool{} // the calls a line without their output says failed
+	for i, doc := range in.Lines {
+		records[i] = agentline.OfDoc(doc)
+		for _, e := range records[i].Events {
+			if a := e.Action; a != nil && a.Output == nil && a.Errored && a.NativeID() != "" {
+				failed[a.NativeID()] = true
+			}
+		}
+	}
+	for i, doc := range in.Lines {
 		if _, ok := doc["redacted"]; ok {
 			m.Redacted = true
 		}
-		role, entries, at := entriesOf(doc)
+		role, entries := entriesOf(records[i], failed)
 		if len(entries) == 0 {
 			continue
 		}
 		// A user line made only of tool results belongs to the assistant's
 		// turn that called the tools.
-		if role == "user" && allResults(entries) && len(m.Turns) > 0 && m.Turns[len(m.Turns)-1].Role == "assistant" {
-			role = "assistant"
+		if role == record.SourceUser && allResults(entries) && len(m.Turns) > 0 && m.Turns[len(m.Turns)-1].Role == record.RoleAssistant {
+			role = record.RoleAssistant
 		}
 		if n := len(m.Turns); n > 0 && m.Turns[n-1].Role == role {
 			m.Turns[n-1].Entries = append(m.Turns[n-1].Entries, entries...)
 			continue
 		}
-		m.Turns = append(m.Turns, Turn{Role: role, Time: at, Entries: entries})
+		m.Turns = append(m.Turns, Turn{Role: role, Time: when(records[i].Timestamp), Entries: entries})
 	}
 	return m
 }
@@ -126,59 +141,137 @@ func allResults(entries []Entry) bool {
 	return true
 }
 
-// entriesOf reads one transcript line.
-func entriesOf(doc session.Doc) (role string, entries []Entry, at string) {
-	line := doc.Line()
-	typ := str(line, "type")
-	if typ != "user" && typ != "assistant" {
-		return "", nil, ""
-	}
-	if meta, _ := line["isMeta"].(bool); meta {
-		return "", nil, ""
-	}
-	role = str(doc.Message(), "role")
-	if role == "" {
-		role = typ
-	}
-	at = when(line["timestamp"])
-	if c, ok := doc.Message()["content"].(string); ok && strings.TrimSpace(c) != "" {
-		entries = append(entries, Entry{Kind: Text, Body: strings.TrimSpace(c)})
-	}
-	for _, b := range doc.Content() {
-		switch str(b, "type") {
-		case "text":
-			if t := strings.TrimSpace(str(b, "text")); t != "" {
-				entries = append(entries, Entry{Kind: Text, Body: t})
-			}
-		case "tool_use":
-			entries = append(entries, Entry{Kind: Tool, Name: str(b, "name"), Summary: toolSummary(b["input"])})
-		case "tool_result":
-			isErr, _ := b["is_error"].(bool)
-			body := strings.TrimRight(session.ResultText(b["content"]), "\n")
-			entries = append(entries, Entry{Kind: Result, Body: clip(body, resultChars), Error: isErr})
+// entriesOf reads what one line shows and whose turn it is: no entries when
+// the line is no part of the conversation. failed are the calls another line
+// says failed.
+func entriesOf(r record.Record, failed map[string]bool) (role string, entries []Entry) {
+	claudeCode := r.Agent == session.AgentClaudeCode
+	role = record.RoleAssistant // who calls the tools
+	if claudeCode {
+		// The type of the line, which is also the role of a message that
+		// names none.
+		if role, _, _ = strings.Cut(r.Native, ":"); role != record.SourceUser && role != record.RoleAssistant {
+			return "", nil // a system record, or the copy of a request
 		}
 	}
-	return role, entries, at
+	for _, e := range r.Events {
+		switch {
+		case e.Step != nil && ofAnotherAgent(e.Step):
+			if text := strings.TrimSpace(e.Step.Text()); text != "" {
+				entries = append(entries, Entry{Kind: Result, Author: e.Step.Extensions.Facts().Author, Body: clip(text, resultChars)})
+			}
+		case e.Step != nil && isShown(e.Step, claudeCode):
+			if shown := e.Step.ShownRole(); shown != record.SourceSystem {
+				role = shown
+			}
+			entries = append(entries, stepEntries(e.Step, claudeCode)...)
+		case e.Action != nil && e.Action.Extensions.Facts().Injected == nil:
+			a := e.Action
+			if a.Extensions.Facts().ByUser {
+				role = record.SourceUser
+			}
+			if a.Name != "" {
+				entries = append(entries, callEntry(a, claudeCode))
+			}
+			if a.Output != nil {
+				body := strings.TrimRight(a.OutputText(), "\n")
+				entries = append(entries, Entry{Kind: Result, Body: clip(body, resultChars), Error: a.Errored || a.Error != nil || failed[a.NativeID()]})
+			}
+		}
+	}
+	return role, entries
+}
+
+// ofAnotherAgent reports whether the step is a message between agents, such as
+// what a subagent answered.
+func ofAnotherAgent(s *record.Step) bool {
+	in := s.Extensions.Facts().Injected
+	return in != nil && slices.Contains(in.Kinds, record.InjectedAgentMessage)
+}
+
+// isShown reports whether the step is something the user or the agent said:
+// neither the harness's own words nor what it added to a prompt. Claude Code
+// writes the summary of a compaction as a prompt of the user's, which is
+// shown, and so is a message of it that names no role.
+func isShown(s *record.Step, claudeCode bool) bool {
+	if s.Extensions.Facts().Injected != nil {
+		return claudeCode && s.Compaction != nil
+	}
+	return claudeCode || s.Source != record.SourceSystem
+}
+
+// stepEntries are the texts and the calls of a step, without its thoughts.
+func stepEntries(s *record.Step, claudeCode bool) []Entry {
+	var entries []Entry
+	add := func(text string) {
+		if text = strings.TrimSpace(text); text != "" {
+			entries = append(entries, Entry{Kind: Text, Body: text})
+		}
+	}
+	calls := s.Actions // one for each action part, in the same order
+	for _, p := range s.Content {
+		switch {
+		case p.Type == record.PartAction && len(calls) > 0:
+			entries = append(entries, callEntry(&calls[0], claudeCode))
+			calls = calls[1:]
+		case p.Text != nil:
+			add(*p.Text)
+		}
+	}
+	if s.Compaction != nil {
+		add(s.Compaction.Summary)
+	}
+	return entries
+}
+
+func callEntry(a *record.Action, claudeCode bool) Entry {
+	e := Entry{Kind: Tool, Name: a.Name}
+	if !claudeCode {
+		e.Summary = summaryOf(a)
+	}
+	if e.Summary == "" {
+		e.Summary = toolSummary(a)
+	}
+	return e
+}
+
+// summaryOf says what a call of another agent than Claude Code did, whose
+// arguments have names of its own; "" when only they can say it.
+func summaryOf(a *record.Action) string {
+	text := str(a.Arguments, "input") // the text of a tool that takes no object
+	if c := a.Canonical; c != nil {
+		switch {
+		case c.ShellCommand != nil:
+			text = c.ShellCommand.Command
+		case c.Subagent != nil:
+			text = c.Reason
+		case c.Elicitation != nil:
+			text = c.Elicitation.Question
+		default:
+			if files := c.ChangedFiles(); len(files) > 0 {
+				text = strings.Join(files, ", ")
+			}
+		}
+	}
+	return clip(firstLine(strings.TrimSpace(text)), 200)
 }
 
 // toolSummary is the one argument that says what a tool call did, else its
 // input cut short.
-func toolSummary(input any) string {
-	in := session.Doc{}
-	if m, ok := input.(map[string]any); ok {
-		in = m
-	} else if d, ok := input.(session.Doc); ok {
-		in = d
-	}
+func toolSummary(a *record.Action) string {
 	for _, k := range []string{"command", "file_path", "path", "pattern", "url", "query", "description", "prompt"} {
-		if v := strings.TrimSpace(str(in, k)); v != "" {
+		if v := strings.TrimSpace(str(a.Arguments, k)); v != "" {
 			return clip(firstLine(v), 200)
 		}
 	}
-	raw, _ := json.Marshal(input)
-	if string(raw) == "null" || string(raw) == "{}" {
+	input := a.RawArguments
+	if len(a.Arguments) > 0 {
+		input = a.Arguments
+	}
+	if input == nil {
 		return ""
 	}
+	raw, _ := json.Marshal(input)
 	return clip(string(raw), 200)
 }
 

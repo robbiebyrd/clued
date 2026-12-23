@@ -65,7 +65,7 @@ p-policy-direct:31
 p-policy-direct:32
     {"v":1,"agent":"codex","native":"response_item:function_call","timestamp":"2026-12-23T14:23:14.613Z","events":[{"action":{"action_id":"call_9f6b1f8052624baaa25045bca2cbf0de","name":"mcp__abacus__weigh","arguments":{},"canonical":{"type":"mcp_tool","mcp":{"server_name":"abacus","tool_name":"weigh"}}}}]}
 p-policy-direct:33
-    {"v":1,"agent":"codex","native":"event_msg:item_completed:McpToolCall","timestamp":"2026-12-23T14:23:14.619Z","events":[{"action":{"action_id":"call_9f6b1f8052624baaa25045bca2cbf0de","errored":true,"start_time":"2026-12-23T14:23:14.618Z","end_time":"2026-12-23T14:23:14.619Z","canonical":{"type":"mcp_tool","mcp":{"server_name":"abacus","tool_name":"weigh"}}}}]}
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:McpToolCall","timestamp":"2026-12-23T14:23:14.619Z","events":[{"action":{"action_id":"call_9f6b1f8052624baaa25045bca2cbf0de","errored":true,"error":{"message":"pebbles are never weighed"},"start_time":"2026-12-23T14:23:14.618Z","end_time":"2026-12-23T14:23:14.619Z","canonical":{"type":"mcp_tool","mcp":{"server_name":"abacus","tool_name":"weigh"}}}}]}
 p-policy-direct:34
     {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6-luna","timestamp":"2026-12-23T14:23:14.626Z","session_id":"01a2a348-ca75-7313-ba62-f797f7565c89","thread_id":"01a2a348-ca75-7313-ba62-f797f7565c89","events":[{"step":{"source":"agent","metrics":{"input_tokens":4420,"output_tokens":17,"cache_read_tokens":3985,"response_id":"resp_05c5b8658eae481d016b2bd951f66487d18366cbb7497aa1b6"}}}]}
 p-policy-direct:35

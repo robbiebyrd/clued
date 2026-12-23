@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -681,15 +682,15 @@ func TestSessionFullHidesTheRecord(t *testing.T) {
 	must(s.Connect(ctx))
 	rec := &record.Record{V: 1, Agent: "codex", Native: "compacted"}
 	must(s.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "acc", LastSeen: time.Now()}))
-	must(s.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", Line: map[string]any{"type": "compacted"}, AccountID: "acc", Agent: "codex", AgentLine: rec}}))
-	must(s.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: "s1", SubagentID: "a", Line: map[string]any{"type": "compacted"}, AccountID: "acc", Agent: "codex", AgentLine: rec}))
+	must(s.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", Line: map[string]any{"type": "compacted"}, AccountID: "acc", Agent: "codex", AgentLine: rec, Original: "{}", OriginalBytes: 9}}))
+	must(s.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: "s1", SubagentID: "a", Line: map[string]any{"type": "compacted"}, AccountID: "acc", Agent: "codex", AgentLine: rec, Original: "{}", OriginalBytes: 9}))
 
 	db := client.Database(dbName)
 	var full bson.M
 	must(db.Collection("session_full").FindOne(ctx, bson.D{{Key: "session_id", Value: "s1"}}).Decode(&full))
 	for _, collection := range []string{"transcript_lines", "subagent_lines"} {
-		if n, err := db.Collection(collection).CountDocuments(ctx, bson.D{{Key: "agent_line.native", Value: "compacted"}}); err != nil || n != 1 {
-			t.Fatalf("%s: %d lines have the record, %v; want 1", collection, n, err)
+		if n, err := db.Collection(collection).CountDocuments(ctx, bson.D{{Key: "agent_line.native", Value: "compacted"}, {Key: "original", Value: "{}"}, {Key: "original_bytes", Value: 9}}); err != nil || n != 1 {
+			t.Fatalf("%s: %d lines have the record and the original, %v; want 1", collection, n, err)
 		}
 		list, _ := full[collection].(bson.A)
 		if len(list) != 1 {
@@ -697,8 +698,89 @@ func TestSessionFullHidesTheRecord(t *testing.T) {
 		}
 		raw, err := bson.MarshalExtJSON(list[0], false, false)
 		must(err)
-		if text := string(raw); strings.Contains(text, "agent_line") || !strings.Contains(text, `"agent":"codex"`) {
-			t.Errorf("%s through the view = %s, want the agent and no agent_line", collection, text)
+		if text := string(raw); strings.Contains(text, "agent_line") || strings.Contains(text, "original") || !strings.Contains(text, `"agent":"codex"`) {
+			t.Errorf("%s through the view = %s, want the agent, no agent_line and no original", collection, text)
+		}
+	}
+}
+
+// Lines without an account have no account_id, or an empty one that an
+// earlier version stored. Both are the empty account's, and nobody else's.
+func TestOriginalsOfAnEmptyAccount(t *testing.T) {
+	ctx := context.Background()
+	uri, dbName, client := testDB(t)
+	s := mongosession.New(session.Config{MongoURL: uri, DBName: dbName})
+	if err := s.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close(ctx) }()
+	line := bson.D{{Key: "type", Value: "compacted"}}
+	for _, collection := range []string{"transcript_lines", "subagent_lines"} {
+		docs := []any{
+			bson.D{{Key: "session_id", Value: "s1"}, {Key: "subagent_id", Value: "a"}, {Key: "seq", Value: 0}, {Key: "line", Value: line}, {Key: "original", Value: "none"}},
+			bson.D{{Key: "session_id", Value: "s1"}, {Key: "subagent_id", Value: "a"}, {Key: "seq", Value: 1}, {Key: "line", Value: line}, {Key: "original", Value: "empty"}, {Key: "account_id", Value: ""}},
+			bson.D{{Key: "session_id", Value: "s1"}, {Key: "subagent_id", Value: "a"}, {Key: "seq", Value: 2}, {Key: "line", Value: line}, {Key: "original", Value: "acc"}, {Key: "account_id", Value: "acc"}},
+		}
+		if _, err := client.Database(dbName).Collection(collection).InsertMany(ctx, docs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, subagent := range []string{"", "a"} {
+		for account, want := range map[string][]session.OriginalLine{
+			"":      {{Original: "none"}, {Seq: 1, Original: "empty"}},
+			"acc":   {{Seq: 2, Original: "acc"}},
+			"other": {},
+		} {
+			got, err := s.OriginalLines(ctx, session.OriginalQuery{AccountID: account, SessionID: "s1", SubagentID: subagent})
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("originals of account %q, subagent %q = %+v, %v; want %+v", account, subagent, got, err, want)
+			}
+		}
+	}
+}
+
+// A server from before the original text writes a line again without touching
+// it, so after a rollback the text of the earlier line is still there. The
+// same line sent again through this version replaces or removes it, as
+// PROTOCOL.md says (section 11.1, "Line documents").
+func TestALineSentAgainAfterARollback(t *testing.T) {
+	ctx := context.Background()
+	uri, dbName, client := testDB(t)
+	s := mongosession.New(session.Config{MongoURL: uri, DBName: dbName})
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(s.Connect(ctx))
+	defer func() { _ = s.Close(ctx) }()
+	masked := map[string]any{"a": "[MASKED]"}
+	for collection, write := range map[string]func(line any, original string, originalBytes int) error{
+		"transcript_lines": func(line any, original string, originalBytes int) error {
+			return s.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", AccountID: "acc", Agent: "codex", Line: line, Original: original, OriginalBytes: originalBytes}})
+		},
+		"subagent_lines": func(line any, original string, originalBytes int) error {
+			return s.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: "s1", SubagentID: "a", AccountID: "acc", Agent: "codex", Line: line, Original: original, OriginalBytes: originalBytes})
+		},
+	} {
+		q := session.OriginalQuery{AccountID: "acc", SessionID: "s1"}
+		if collection == "subagent_lines" {
+			q.SubagentID = "a"
+		}
+		for _, again := range []session.OriginalLine{{Original: `{ "a":"[MASKED]" }`, OriginalBytes: 16}, {}} {
+			must(write(map[string]any{"a": "secret"}, `{ "a":"secret" }`, 0))
+			// What the older version's update does to the line.
+			res, err := client.Database(dbName).Collection(collection).UpdateOne(ctx, bson.D{{Key: "session_id", Value: "s1"}}, bson.D{{Key: "$set", Value: bson.D{{Key: "line", Value: masked}, {Key: "agent", Value: "codex"}}}, {Key: "$unset", Value: bson.D{{Key: "agent_line", Value: ""}}}})
+			must(err)
+			if res.ModifiedCount != 1 {
+				t.Fatalf("%s: the older version changed %d lines, want 1", collection, res.ModifiedCount)
+			}
+			must(write(masked, again.Original, again.OriginalBytes))
+			got, err := s.OriginalLines(ctx, q)
+			if want := []session.OriginalLine{again}; err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("%s: the original of the line sent again = %+v, %v; want %+v", collection, got, err, want)
+			}
 		}
 	}
 }
