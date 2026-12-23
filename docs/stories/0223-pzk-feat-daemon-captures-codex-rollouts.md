@@ -6,7 +6,7 @@ type: feat
 status: blocked
 priority: "3"
 created: "2026-12-21T14:50:51.636Z"
-updated: "2026-12-23T17:15:09.322Z"
+updated: "2026-12-23T22:12:49.317Z"
 tags:
   - codex
   - capture
@@ -72,3 +72,5 @@ Shared code that places a rollout by its first line, as "Which Codex file goes w
 ### 2026-12-22T17:51:55.866Z - Blocked (2026-12-22): waits on story 0236-td7, the agent-neutral transcript model, which decides how Codex rollouts are stored instead of translating them into Claude Code's shape (design 0036-how). The recorded rollouts are on main under mind-palace/session/agents/codex/testdata/rollouts/.
 
 ### 2026-12-23T14:30:56.212Z - Rewritten in part (2026-12-23) as approved design 0041-he5 says: no transform of lines; each file is placed by its first line; the warm folder learns Codex; rate limits are sampled here (from 0218-7ja). The skipped-hook watch stays. Blocked: it waits only on 0220-52i (every reader proven on Codex data) and 0298-imh (the original text, which cannot be added to a line later).
+
+### 2026-12-23T22:12:49.317Z - 2026-12-23: 0220-52i is merged (PR 147); waits only on 0298-imh, whose last two parts are built and in review.
