@@ -83,7 +83,10 @@ type capturedLine struct {
 	lineExcerpt
 }
 
-// lineText is the text a transcript line says, for its excerpt.
+// excerptText is the text a transcript line of the agent says, for its
+// excerpt.
+func excerptText(_ string, _ int, line map[string]any) string { return lineText(line) }
+
 func lineText(line map[string]any) string {
 	var parts []string
 	add := func(s string) {
@@ -161,7 +164,7 @@ func captureLines(lines []session.TranscriptLine) []capturedLine {
 			account: l.AccountID, session: l.SessionID,
 			lineExcerpt: lineExcerpt{
 				Seq: l.Seq, Type: capRunes(typ, maxNameRunes),
-				Excerpt: capRunes(lineText(m), maxLineExcerpt),
+				Excerpt: capRunes(excerptText(l.Agent, l.Seq, m), maxLineExcerpt),
 			},
 		})
 	}
