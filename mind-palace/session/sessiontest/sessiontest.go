@@ -1388,7 +1388,7 @@ func hookEventIDsByToolUse(t *testing.T, s session.Store) {
 
 // hookEventIDsPerAccount: an account gets no id of another account's event,
 // even for the same session and call ids, and an event stored without an
-// account is found only by the empty account.
+// account, or with an empty one, is found only by the empty account.
 func hookEventIDsPerAccount(t *testing.T, s session.Store) {
 	without := callEvent("s1", "claude-code", "tu1")
 	delete(without, "account_id")
@@ -1398,6 +1398,7 @@ func hookEventIDsPerAccount(t *testing.T, s session.Store) {
 		callEventOf("other", "s1", "codex", "call-7"),
 		callEventOf("other", "s2", "claude-code", "tu2"),
 		without,
+		callEventOf("", "s1", "claude-code", "tu1"),
 	} {
 		must(t, s.InsertHookEvent(ctx, ev))
 	}
@@ -1417,8 +1418,8 @@ func hookEventIDsPerAccount(t *testing.T, s session.Store) {
 		{"the other account's events in the session", "other", "s1", 2},
 		{"the other account's events in every session", "other", "", 3},
 		{"nothing for an account without events", "third", "", 0},
-		{"the empty account finds only the event without an account", "", "s1", 1},
-		{"the empty account finds only the event without an account, in every session", "", "", 1},
+		{"the empty account finds only the events without an account or with an empty one", "", "s1", 2},
+		{"the empty account finds only the events without an account or with an empty one, in every session", "", "", 2},
 	} {
 		want := of(c.account, c.sid)
 		eq(t, c.name+": count", len(want), c.count)

@@ -460,7 +460,7 @@ func TestHookEventIDsByToolUseIsServedByAnIndex(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for name, account := range map[string]any{"an account": "acc", "no account": nil} {
+	for name, account := range map[string]any{"an account": "acc", "no account": bson.D{{Key: "$in", Value: bson.A{nil, ""}}}} {
 		var out struct {
 			QueryPlanner   struct{ WinningPlan bson.M }
 			ExecutionStats struct{ TotalDocsExamined, TotalKeysExamined int }

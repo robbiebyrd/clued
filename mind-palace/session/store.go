@@ -412,8 +412,8 @@ type Lookup interface {
 	// agent_event.tool.call_id is one of toolUseIDs (the tool_use_id of a
 	// Claude Code transcript line, the call id of a Codex one), in the
 	// session or, with an empty sessionID, in any of the account's. An empty
-	// accountID matches only events stored without an account, never every
-	// account's.
+	// accountID matches only events stored without an account or with an
+	// empty one, never every account's.
 	HookEventIDsByToolUse(ctx context.Context, accountID, sessionID string, toolUseIDs []string) ([]string, error)
 	// LastModelBefore is the model named by the newest assistant line of the
 	// session (its line.message.model, synthetic lines aside) whose seq is
