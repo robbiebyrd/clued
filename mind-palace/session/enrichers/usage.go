@@ -6,21 +6,25 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
 )
 
-// Usage records the token usage of an assistant line (its message.usage) with
-// the model, the message id and the day, for the usage totals. Claude Code
-// repeats a message's usage on every line of the message, so the totals count
-// each message id once. A line without a message id stands for itself
-// (message id "seq:<seq>"). Synthetic lines Claude Code writes itself (model
-// "<synthetic>") are skipped.
+// Usage records the token usage of one request with its model, its message id
+// (the provider's id of the response) and its day, for the usage totals.
+// Claude Code repeats a message's usage on every line of the message, so the
+// totals count each message id once; Codex writes a line for each request. A
+// line without a message id stands for itself (message id "seq:<seq>").
+// Lines Claude Code makes up itself (model "<synthetic>") have no usage, and
+// one that names another thread is skipped: a copied fork holds its parent's.
 var Usage = session.Enricher{
 	Name:       "usage",
 	Collection: "transcript_lines",
 	Enabled:    true,
 	Matches: func(doc session.Doc) bool {
-		model, _ := doc.Message().String("model")
-		return doc.Line()["type"] == "assistant" && doc.Message().Map("usage") != nil && model != "<synthetic>"
+		r := agentline.OfDoc(doc)
+		own, _ := doc.String("session_id")
+		return requestMetrics(r) != nil && (r.ThreadID == "" || r.ThreadID == own)
 	},
 	Enrich: enrichUsage,
 }
@@ -40,32 +44,42 @@ type UsageResult struct {
 	ContextTokens            int64  `json:"context_tokens" bson:"context_tokens"`
 }
 
-func enrichUsage(_ context.Context, doc session.Doc, _ session.Lookup) (any, error) {
-	msg := doc.Message()
-	usage := msg.Map("usage")
-	r := UsageResult{
-		InputTokens:              count(usage["input_tokens"]),
-		CacheCreationInputTokens: count(usage["cache_creation_input_tokens"]),
-		CacheCreation1hTokens:    count(usage.Map("cache_creation")["ephemeral_1h_input_tokens"]),
-		CacheReadInputTokens:     count(usage["cache_read_input_tokens"]),
-		OutputTokens:             count(usage["output_tokens"]),
+// requestMetrics is the usage the line reports, nil when it reports none.
+func requestMetrics(r agentline.Record) *record.Metrics {
+	for _, e := range r.Events {
+		if e.Step != nil && e.Step.Metrics != nil {
+			return e.Step.Metrics
+		}
 	}
-	r.ContextTokens = r.InputTokens + r.CacheCreationInputTokens + r.CacheReadInputTokens
-	r.Model, _ = msg.String("model")
-	if r.MessageID, _ = msg.String("id"); r.MessageID == "" {
+	return nil
+}
+
+func enrichUsage(_ context.Context, doc session.Doc, _ session.Lookup) (any, error) {
+	line := agentline.OfDoc(doc)
+	m := requestMetrics(line)
+	r := UsageResult{
+		Model:     line.Model,
+		MessageID: m.ResponseID,
+		Day:       usageDay(line.Timestamp, doc),
+		// The input of the metrics includes the cached tokens.
+		InputTokens:              m.InputTokens - m.CacheReadTokens - m.CacheWriteTokens,
+		CacheCreationInputTokens: m.CacheWriteTokens,
+		CacheCreation1hTokens:    m.Extensions.Facts().CacheWrite1hTokens,
+		CacheReadInputTokens:     m.CacheReadTokens,
+		OutputTokens:             m.OutputTokens,
+		ContextTokens:            m.InputTokens,
+	}
+	if r.MessageID == "" {
 		r.MessageID = fmt.Sprintf("seq:%v", doc["seq"])
 	}
-	r.Day = usageDay(doc)
 	return r, nil
 }
 
-// usageDay is the UTC day of the line's timestamp, else of when it was
+// usageDay is the UTC day of the line's timestamp, else of when the line was
 // stored.
-func usageDay(doc session.Doc) string {
-	if s, ok := doc.Line().String("timestamp"); ok {
-		if at, err := time.Parse(time.RFC3339Nano, s); err == nil {
-			return at.UTC().Format(time.DateOnly)
-		}
+func usageDay(timestamp string, doc session.Doc) string {
+	if at, err := time.Parse(time.RFC3339Nano, timestamp); err == nil {
+		return at.UTC().Format(time.DateOnly)
 	}
 	if at, ok := doc["created_at"].(time.Time); ok {
 		return at.UTC().Format(time.DateOnly)

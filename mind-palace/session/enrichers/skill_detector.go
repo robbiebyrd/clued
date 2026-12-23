@@ -11,7 +11,7 @@ var SkillDetector = session.Enricher{
 	Name:       "skill-detector",
 	Collection: "transcript_lines",
 	Enabled:    true,
-	Matches:    func(session.Doc) bool { return true },
+	Matches:    isClaudeCode,
 	Enrich:     enrichSkillDetector,
 }
 
