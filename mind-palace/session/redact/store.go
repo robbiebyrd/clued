@@ -236,8 +236,8 @@ func (s *Store) SetGitInfoIfMissing(ctx context.Context, sessionID, origin, bran
 	return s.Store.SetGitInfoIfMissing(ctx, sessionID, origin, branch)
 }
 
-// SetSessionMeta drops session.SessionContentFields (the title) under
-// MetadataOnly; the other fields pass through.
+// SetSessionMeta redacts every string of the fields, the title among them,
+// and drops session.SessionContentFields (the title) under MetadataOnly.
 func (s *Store) SetSessionMeta(ctx context.Context, accountID, sessionID string, fields session.Doc) error {
 	if s.isExcluded(sessionID) {
 		return nil
@@ -254,6 +254,10 @@ func (s *Store) SetSessionMeta(ctx context.Context, accountID, sessionID string,
 			return nil
 		}
 		fields = kept
+	}
+	if s.R != nil {
+		masked, _ := s.R.Value(fields)
+		fields = masked.(session.Doc)
 	}
 	return s.Store.SetSessionMeta(ctx, accountID, sessionID, fields)
 }
