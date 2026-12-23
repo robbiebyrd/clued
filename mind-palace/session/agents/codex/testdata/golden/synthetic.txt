@@ -59,13 +59,19 @@ the item of the model's own command: it adds to the call
 the output of a command that failed
     {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:12.100Z","events":[{"action":{"action_id":"call_1","output":[{"type":"text","text":"Chunk ID: a1b2c3\nWall time: 2.0012 seconds\nProcess exited with code 1\nOriginal token count: 5\nOutput:\nFAIL shop/api\n"}],"errored":true,"canonical":{"type":"shell_command","shell_command":{"exit_code":1}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"bash","stdout":"FAIL shop/api\n"}}}}]}
 the output of a command that still runs
-    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:12.200Z","events":[{"action":{"action_id":"call_2","output":[{"type":"text","text":"Chunk ID: a1b2c4\nWall time: 10.0000 seconds\nProcess running with session ID 4711\nOutput:\nlistening\n"}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"bash","stdout":"listening\n"}}}}]}
+    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:12.200Z","events":[{"action":{"action_id":"call_2","output":[{"type":"text","text":"Chunk ID: a1b2c4\nWall time: 10.0000 seconds\nProcess running with session ID 4711\nOutput:\nlistening\n"}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"bash","stdout":"listening\n","status":"running"}}}}]}
 input for it
     {"v":1,"agent":"codex","native":"response_item:function_call","timestamp":"2026-01-15T10:00:12.300Z","events":[{"action":{"action_id":"call_3","name":"write_stdin","arguments":{"chars":"q\n","session_id":4711},"canonical":{"type":"shell_send_input","shell_send_input":{"task_id":"4711","input":"q\n"}}}}]}
 a shell call of an older version
     {"v":1,"agent":"codex","native":"response_item:function_call","cwd":"/work/shop","timestamp":"2026-01-15T10:00:13.000Z","events":[{"action":{"action_id":"call_4","name":"shell","arguments":{"command":["bash","-lc","npm test"],"workdir":"/work/shop"},"canonical":{"type":"shell_command","shell_command":{"command":"npm test","cwd":"/work/shop"}}}}]}
-its output
-    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:14.000Z","events":[{"action":{"action_id":"call_4","output":[{"type":"text","text":"Exit code: 0\nWall time: 1.2 seconds\nOutput:\n3 passing\n"}],"canonical":{"type":"shell_command","shell_command":{"exit_code":0}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"bash","stdout":"3 passing\n"}}}}]}
+its output, which is JSON
+    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:14.000Z","events":[{"action":{"action_id":"call_4","output":[{"type":"text","text":"{\"output\":\"1 failing\\n\",\"metadata\":{\"exit_code\":1,\"duration_seconds\":1.2}}"}],"errored":true,"canonical":{"type":"shell_command","shell_command":{"exit_code":1}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"bash","stdout":"1 failing\n"}}}}]}
+the command tool of 0.80 to 0.130
+    {"v":1,"agent":"codex","native":"response_item:function_call","cwd":"/work/shop","timestamp":"2026-01-15T10:00:14.010Z","events":[{"action":{"action_id":"call_28","name":"shell_command","arguments":{"command":"npm test","workdir":"/work/shop"},"canonical":{"type":"shell_command","shell_command":{"command":"npm test","cwd":"/work/shop"}}}}]}
+its output, which has a head
+    {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:14.020Z","events":[{"action":{"action_id":"call_28","output":[{"type":"text","text":"Exit code: 0\nWall time: 1.2 seconds\nTotal output lines: 900\nOutput:\n3 passing\n"}],"canonical":{"type":"shell_command","shell_command":{"exit_code":0}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"bash","stdout":"3 passing\n"}}}}]}
+the output of a patch of an older version
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-01-15T10:00:14.030Z","events":[{"action":{"action_id":"call_29","output":[{"type":"text","text":"{\"output\":\"Failed to find expected lines\",\"metadata\":{\"exit_code\":1,\"duration_seconds\":0.0}}"}],"errored":true,"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
 a command stopped by the user
     {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:14.100Z","events":[{"action":{"action_id":"call_5","output":[{"type":"text","text":"Wall time: 3.4 seconds\naborted by user"}],"errored":true,"extensions":{"com.robbiebyrd.clued":{"result_kind":"text","interrupted":true}}}}]}
 a call Codex could not run
@@ -98,6 +104,8 @@ a script that failed
     {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-01-15T10:00:16.500Z","events":[{"action":{"action_id":"call_12","output":[{"type":"text","text":"Script failed\nWall time 0.1 seconds\nOutput:\n"},{"type":"text","text":"Script error:\nTypeError: r is undefined"}],"errored":true,"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
 a script that was stopped, with a picture
     {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:16.600Z","events":[{"action":{"action_id":"call_13","output":[{"type":"text","text":"Script terminated\nWall time 5.0 seconds\nOutput:\n"},{"type":"image","source":{"media_type":"image/png","digest":"urn:sha256:4c4b6a3be1314ab86138bef4314dde022e600960d8689a2c8f8631802d20dab6"}},{"type":"data","data":{"type":"encrypted_content"}}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text","interrupted":true}}}}]}
+a script that still runs
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-01-15T10:00:16.700Z","events":[{"action":{"action_id":"call_30","output":[{"type":"text","text":"Script running with cell ID 3\nWall time 10.0 seconds\nOutput:\n"}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text","status":"running"}}}}]}
 an output without a call
     {"v":1,"agent":"codex","native":"response_item:function_call_output","timestamp":"2026-01-15T10:00:17.000Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"Agent name: /root"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"kinds":["agent.thread_hint"]}}}}}]}
 an MCP call the model made itself
@@ -129,7 +137,7 @@ a web search
 the copy of a web search
     {"v":1,"agent":"codex","native":"event_msg:item_completed:WebSearch","timestamp":"2026-01-15T10:00:20.150Z"}
 a web page that was opened
-    {"v":1,"agent":"codex","native":"response_item:web_search_call","timestamp":"2026-01-15T10:00:20.200Z","events":[{"action":{"action_id":"seq:65#0","name":"web_search","arguments":{"type":"open_page","url":"https://go.example/fuzz"},"output":[],"canonical":{"type":"web_fetch","web_fetch":{"url":"https://go.example/fuzz"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+    {"v":1,"agent":"codex","native":"response_item:web_search_call","timestamp":"2026-01-15T10:00:20.200Z","events":[{"action":{"action_id":"seq:69#0","name":"web_search","arguments":{"type":"open_page","url":"https://go.example/fuzz"},"output":[],"canonical":{"type":"web_fetch","web_fetch":{"url":"https://go.example/fuzz"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
 a web page that was searched
     {"v":1,"agent":"codex","native":"response_item:web_search_call","timestamp":"2026-01-15T10:00:20.300Z","events":[{"action":{"action_id":"ws_3","name":"web_search","arguments":{"pattern":"seed","type":"find_in_page","url":"https://go.example/fuzz"},"output":[],"canonical":{"type":"web_fetch","web_fetch":{"url":"https://go.example/fuzz"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
 a picture the model made

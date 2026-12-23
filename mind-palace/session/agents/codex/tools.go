@@ -128,7 +128,7 @@ func (d *decoder) canonicalCall(tool string, args session.Doc) *record.Canonical
 	switch tool {
 	case "exec":
 		return &record.Canonical{Type: record.KindScriptExec, ScriptExec: &record.ScriptExec{Language: "javascript"}}
-	case toolCommand, "shell":
+	case toolCommand, "shell", "shell_command", "container.exec": // all but the first of older versions
 		command := args["cmd"]
 		if command == nil {
 			command = args["command"]
@@ -390,6 +390,9 @@ func (d *decoder) output(typ string, p session.Doc) {
 	head := readHead(text)
 	a.Errored = head.failed || head.exitCode != nil && *head.exitCode != 0
 	facts.Interrupted = head.interrupted
+	if head.running {
+		facts.Status = record.StatusRunning
+	}
 	if _, plain := p["output"].(string); plain && isRefusal(text) {
 		a.Errored, a.Error = true, &record.ErrorInfo{Code: declined}
 	}
@@ -424,6 +427,7 @@ type head struct {
 	exitCode    *int
 	failed      bool
 	interrupted bool
+	running     bool // it had not ended
 	body        string
 }
 
@@ -442,6 +446,9 @@ func readHead(text string) head {
 		h.interrupted, h.failed = true, true
 		return h
 	}
+	if code, output, ok := structured(text); ok {
+		return head{command: true, exitCode: &code, body: output}
+	}
 	read, rest := head{body: text}, text
 	for {
 		line, after, found := strings.Cut(rest, "\n")
@@ -457,8 +464,12 @@ func readHead(text string) head {
 			return h
 		}
 		switch {
-		case strings.HasPrefix(line, "Chunk ID: "), strings.HasPrefix(line, "Process running"):
+		case strings.HasPrefix(line, "Chunk ID: "):
 			read.command = true
+		case strings.HasPrefix(line, "Process running"):
+			read.command, read.running = true, true
+		case strings.HasPrefix(line, "Script running"):
+			read.running = true
 		case line == "Script failed":
 			read.failed = true
 		case line == "Script terminated":
@@ -469,6 +480,25 @@ func readHead(text string) head {
 		}
 		rest = after
 	}
+}
+
+// structured reads the output that shell and apply_patch have in older
+// versions: format_exec_output_for_model_structured in core/src/tools/mod.rs
+// at 0.100.0.
+func structured(text string) (exitCode int, output string, ok bool) {
+	if !strings.HasPrefix(text, `{"output":`) {
+		return 0, "", false
+	}
+	var result struct {
+		Output   *string `json:"output"`
+		Metadata struct {
+			ExitCode *int32 `json:"exit_code"`
+		} `json:"metadata"`
+	}
+	if json.Unmarshal([]byte(text), &result) != nil || result.Output == nil || result.Metadata.ExitCode == nil {
+		return 0, "", false
+	}
+	return int(*result.Metadata.ExitCode), *result.Output, true
 }
 
 // failures are how the output of a call begins that Codex could not run.

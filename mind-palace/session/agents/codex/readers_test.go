@@ -318,6 +318,71 @@ func TestCommandsOfTheModel(t *testing.T) {
 	}
 }
 
+// decodeAll decodes payloads as the lines of one thread.
+func decodeAll(typ string, payloads ...session.Doc) []record.Record {
+	var out []record.Record
+	for i, p := range payloads {
+		out = append(out, codex.Decode(i, session.Doc{"type": typ, "payload": p}))
+	}
+	return out
+}
+
+func outputOf(id string, output any) session.Doc {
+	return session.Doc{"type": "function_call_output", "call_id": id, "output": output}
+}
+
+// TestCommandThatStillRuns: a call that returned before its command ended is
+// no success. The later item of the same call says how it ended.
+func TestCommandThatStillRuns(t *testing.T) {
+	first := codex.Decode(1, session.Doc{"type": "response_item", "payload": outputOf("call_1",
+		"Chunk ID: a1\nWall time: 10.0000 seconds\nProcess running with session ID 4711\nOutput:\nok shop/a\n")})
+	records := []record.Record{named(t, "a command the model called itself"), first,
+		named(t, "the item of the model's own command: it adds to the call")}
+	result := first.Events[0].Action
+	if f := result.Extensions.Facts(); f.Status != record.StatusRunning || f.ResultKind != record.ResultBash || result.Errored || result.Canonical != nil {
+		t.Errorf("the result of the running command is %s", jsonText(t, result))
+	}
+	if a := folded(records)["call_1"]; !a.Errored || *shell(t, a).ExitCode != 1 {
+		t.Errorf("the command ended as %s", jsonText(t, a))
+	}
+	last := decodeAll("response_item", outputOf("call_2", "Chunk ID: a2\nWall time: 1.0000 seconds\nProcess exited with code 1\nOutput:\nFAIL\n"))
+	if a := last[0].Events[0].Action; a.Extensions.Facts().Status != "" {
+		t.Errorf("a command that ended is %s", jsonText(t, a))
+	}
+	if a := named(t, "a script that still runs").Events[0].Action; a.Extensions.Facts().Status != record.StatusRunning || a.Errored {
+		t.Errorf("a script that still runs is %s", jsonText(t, a))
+	}
+}
+
+// TestCommandsOfOlderVersions: they have no items, so the call and its
+// output say all.
+func TestCommandsOfOlderVersions(t *testing.T) {
+	for _, tc := range []struct {
+		call, output, id string
+		code             int
+		stdout           string
+	}{
+		{"a shell call of an older version", "its output, which is JSON", "call_4", 1, "1 failing\n"},
+		{"the command tool of 0.80 to 0.130", "its output, which has a head", "call_28", 0, "3 passing\n"},
+	} {
+		a := folded([]record.Record{named(t, tc.call), named(t, tc.output)})[tc.id]
+		c, f := shell(t, a), a.Extensions.Facts()
+		if c.Command != "npm test" || c.Cwd != "/work/shop" || c.ExitCode == nil || *c.ExitCode != tc.code || a.Errored != (tc.code != 0) ||
+			f.ResultKind != record.ResultBash || f.Stdout == nil || *f.Stdout != tc.stdout {
+			t.Errorf("%s: %s", tc.call, jsonText(t, a))
+		}
+	}
+	if a := named(t, "the output of a patch of an older version").Events[0].Action; !a.Errored || a.Canonical != nil {
+		t.Errorf("a patch that failed is %s", jsonText(t, a))
+	}
+	// Only the whole text as Codex writes it is read so.
+	for _, text := range []string{`{"output":"x"}`, `{"output":"x","metadata":{}}`, `{"output":"x","metadata":{"exit_code":1}} and more`, `{"output":`} {
+		if a := decodeAll("response_item", outputOf("a", text))[0].Events[0].Action; a.Errored || a.Extensions.Facts().ResultKind != record.ResultText {
+			t.Errorf("%s is %s", text, jsonText(t, a))
+		}
+	}
+}
+
 // TestRefusals: a reader tells a call that was refused from one that failed.
 func TestRefusals(t *testing.T) {
 	refused := func(a record.Action) bool { return a.Errored && a.Error != nil && a.Error.Code == "declined" }

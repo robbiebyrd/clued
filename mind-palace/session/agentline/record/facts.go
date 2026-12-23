@@ -67,6 +67,12 @@ const (
 	ResultOther = "other"
 )
 
+// StatusRunning is the status of a command or script that had not ended when
+// its result was written. Such a result is no outcome, neither a success nor
+// a failure: how a command ended is in a later update of the same action, or
+// in the result of the input that was sent to it.
+const StatusRunning = "running"
+
 // ActionFacts are the facts of a result. Only results have them: ATIF
 // replaces a whole namespace, so a call's would be lost to its result's.
 type ActionFacts struct {
@@ -82,7 +88,8 @@ type ActionFacts struct {
 	Stderr      string  `json:"stderr,omitempty" bson:"stderr,omitempty"`
 	Interrupted bool    `json:"interrupted,omitempty" bson:"interrupted,omitempty"`
 	Description string  `json:"description,omitempty" bson:"description,omitempty"`
-	Status      string  `json:"status,omitempty" bson:"status,omitempty"`
+	// Status is the agent's own word, or StatusRunning.
+	Status string `json:"status,omitempty" bson:"status,omitempty"`
 	// NumLines is how many lines were read, set only when the range of the
 	// FileRead does not say it.
 	NumLines   int      `json:"num_lines,omitempty" bson:"num_lines,omitempty"`

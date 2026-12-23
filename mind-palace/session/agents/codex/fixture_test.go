@@ -54,7 +54,7 @@ func recorded(t testing.TB, name string) []fixtureLine {
 }
 
 // sourceFile is the end of a comment: the file of Codex that gives the shape.
-var sourceFile = regexp.MustCompile(`: [\w-]+/\S+( \S+)?$`)
+var sourceFile = regexp.MustCompile(`: [\w-]+/\S+( .*)?$`)
 
 // synthetic are the lines of testdata/synthetic.txt, for what no recording
 // shows: each has the shape Codex's source gives it, and before it a comment
