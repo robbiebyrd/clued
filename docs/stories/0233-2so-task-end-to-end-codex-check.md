@@ -6,7 +6,7 @@ type: task
 status: blocked
 priority: "3"
 created: "2026-12-21T14:51:01.790Z"
-updated: "2026-12-22T17:52:11.206Z"
+updated: "2026-12-23T14:45:23.902Z"
 tags:
   - codex
   - verify
@@ -45,7 +45,7 @@ Unit tests cannot show that Codex really runs the hooks, keeps trusting them acr
 
 ### 1: Write `scripts/verify-codex.sh`
 
-Gated by `CLUED_VERIFY_CODEX=1`, per plan 0032-z7t section 8.1.
+Gated by `CLUED_VERIFY_CODEX=1`, per section 8.1 of plan 0033-tlp. It also checks that the stored usage equals Codex's own totals and that no line of the run is of an unknown type.
 
 ### 2: Run once
 

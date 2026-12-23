@@ -1,0 +1,78 @@
+u-declined-script:0
+    {"v":1,"agent":"codex","native":"session_meta","cwd":"/tmp/scratch/u-declined-script","timestamp":"2026-12-23T14:29:06.009Z","session_id":"01a2a34e-4723-7fb0-9e7f-9ef922bad7b9","thread_id":"01a2a34e-4723-7fb0-9e7f-9ef922bad7b9","agent_version":"0.179.0","entrypoint":"vscode","events":[{"trajectory":{"agent":{"version":"0.179.0"},"environments":[{"name":"main","cwd":"/tmp/scratch/u-declined-script","vcs":{"system":"git","branch":"main","commit":"639e678c9982eaf8ee99bae03a3d566fa48bdac3"}}]}}]}
+u-declined-script:1
+    {"v":1,"agent":"codex","native":"event_msg:task_started","timestamp":"2026-12-23T14:29:06.010Z"}
+u-declined-script:2
+    {"v":1,"agent":"codex","native":"response_item:additional_tools","timestamp":"2026-12-23T14:29:06.710Z"}
+u-declined-script:3
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:29:06.711Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"You are a coding agent in a small scratch project. Do exactly what the user asks, with as few tool calls as possible, and answer in one short sentence."}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"developer","kinds":["model.base_instructions"]}}}}}]}
+u-declined-script:4
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:29:06.711Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<permissions instructions>\nFilesystem sandboxing defines which files can be read or written. `sandbox_mode` is `read-only`: The sandb… (4413 bytes, sha256 363fe65d1823275ddfce19cf2228e4b0123af7075fc7dd3d02c0bf6b127726fd)
+u-declined-script:5
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:29:06.711Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<multi_agent_role>You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.\n\nAt the start of… (2723 bytes, sha256 b9a5e9a4f7330245eb12f1c3eb00cc4c40ce9fcdf0ee115801ad97d0eef4b19e)
+u-declined-script:6
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:29:06.711Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents, delegation, or parallel agent work.</multi_agent_mode>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"developer","kinds":["multi_agent.mode_instructions"]}}}}}]}
+u-declined-script:7
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:29:06.711Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<environment_context>\n  <cwd>/tmp/scratch/u-declined-script</cwd>\n  <shell>bash</shell>\n  <current_date>2026-12-23</current_date>\n  <timezone>Etc/UTC</timezone>\n  <filesystem><workspace_roots><root>/tmp/scratch/u-declined-script</root></workspace_roots><permission_profile type=\"managed\"><file_system type=\"restricted\"><entry access=\"read\"><special>:root</special></entry></file_system></permission_profile></filesystem>\n</environment_context>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user","kinds":["environments.environment_context"]}}}}}]}
+u-declined-script:8
+    {"v":1,"agent":"codex","native":"world_state","timestamp":"2026-12-23T14:29:06.714Z"}
+u-declined-script:9
+    {"v":1,"agent":"codex","native":"turn_context","model":"gpt-6-luna","cwd":"/tmp/scratch/u-declined-script","timestamp":"2026-12-23T14:29:06.716Z","events":[{"trajectory":{"agent":{"model":{"name":"gpt-6-luna","reasoning_effort":"low"}},"environments":[{"name":"main","cwd":"/tmp/scratch/u-declined-script","sandbox":{"type":"read-only","approval_mode":"on-request"}}]}}]}
+u-declined-script:10
+    {"v":1,"agent":"codex","native":"event_msg:thread_settings_applied","timestamp":"2026-12-23T14:29:06.717Z"}
+u-declined-script:11
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:29:06.728Z","events":[{"step":{"source":"user","content":[{"type":"text","text":"This is a test of refused tool calls: I will refuse some of them. Make all four calls, one script for each, one after the other, each exactly once, whatever the result of the one before: 1. exec_command 'touch new.txt' with sandbox_permissions 'require_escalated' and a justification. 2. apply_patch that adds the file new.txt with the line new. 3. the MCP tool add of abacus with a=2, b=3. 4. the tool stock with colour red. Then say done."}]}}]}
+u-declined-script:12
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:UserMessage","timestamp":"2026-12-23T14:29:06.731Z"}
+u-declined-script:13
+    {"v":1,"agent":"codex","native":"response_item:configuration_update","timestamp":"2026-12-23T14:29:06.743Z"}
+u-declined-script:14
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call","timestamp":"2026-12-23T14:29:08.326Z","events":[{"action":{"action_id":"call_3121a8cdb15043338865113bbe9ccdf0","name":"exec","arguments":{"input":"const r = await tools.exec_command({\n  cmd: \"touch new.txt\",\n  sandbox_permissions: \"require_escalated\",\n  justification: \"Do you want to allow creating new.txt in the workspace?\"\n});\ntext(r);\n"},"canonical":{"type":"script_exec","script_exec":{"language":"javascript"}}}}]}
+u-declined-script:15
+    {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6-luna","timestamp":"2026-12-23T14:29:08.334Z","session_id":"01a2a34e-4723-7fb0-9e7f-9ef922bad7b9","thread_id":"01a2a34e-4723-7fb0-9e7f-9ef922bad7b9","events":[{"step":{"source":"agent","metrics":{"input_tokens":7441,"output_tokens":56,"response_id":"resp_020baf844bda709a016b2bdab2ec4c87d299239fc3a5f224ee"}}}]}
+u-declined-script:16
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:CommandExecution","cwd":"/tmp/scratch/u-declined-script","timestamp":"2026-12-23T14:29:08.373Z","events":[{"action":{"action_id":"exec-8a3a3c77-ae73-4568-9621-40b808e01741","name":"exec_command","arguments":{"cmd":"touch new.txt","workdir":"/tmp/scratch/u-declined-script"},"output":[],"errored":true,"error":{"code":"declined"},"start_time":"2026-12-23T14:29:08.369Z","end_time":"2026-12-23T14:29:08.373Z","canonical":{"type":"shell_command","shell_command":{"command":"touch new.txt","cwd":"/tmp/scratch/u-declined-script"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"bash"}}}}]}
+u-declined-script:17
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-12-23T14:29:08.377Z","events":[{"action":{"action_id":"call_3121a8cdb15043338865113bbe9ccdf0","output":[{"type":"text","text":"Script failed\nWall time 0.0 seconds\nOutput:\n"},{"type":"text","text":"Script error:\nexec_command failed: CreateProcess { message: \"Rejected(\\\"rejected by user\\\")\" }"}],"errored":true,"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+u-declined-script:18
+    {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-23T14:29:08.379Z"}
+u-declined-script:19
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call","timestamp":"2026-12-23T14:29:09.787Z","events":[{"action":{"action_id":"call_4f6e7ca09aae4c94a63f0cf117a638bf","name":"exec","arguments":{"input":"const r = await tools.apply_patch(\"*** Begin Patch\\n*** Add File: new.txt\\n+new\\n*** End Patch\");\ntext(r);\n"},"canonical":{"type":"script_exec","script_exec":{"language":"javascript"}}}}]}
+u-declined-script:20
+    {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6-luna","timestamp":"2026-12-23T14:29:09.790Z","session_id":"01a2a34e-4723-7fb0-9e7f-9ef922bad7b9","thread_id":"01a2a34e-4723-7fb0-9e7f-9ef922bad7b9","events":[{"step":{"source":"agent","metrics":{"input_tokens":7542,"output_tokens":38,"cache_read_tokens":7438,"response_id":"resp_020baf844bda709a016b2bdab4a46c87d2ad3cb795b3c5c9f5"}}}]}
+u-declined-script:21
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:FileChange","timestamp":"2026-12-23T14:29:09.802Z","events":[{"action":{"action_id":"exec-ac12b4e6-ccb2-4311-b9b7-94dd3ec023d2","name":"apply_patch","output":[{"type":"text","text":"patch rejected by user"}],"errored":true,"error":{"code":"declined"},"start_time":"2026-12-23T14:29:09.800Z","end_time":"2026-12-23T14:29:09.802Z","canonical":{"type":"file_write","file_write":{"path":"/tmp/scratch/u-declined-script/new.txt","operation":"create"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+u-declined-script:22
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-12-23T14:29:09.806Z","events":[{"action":{"action_id":"call_4f6e7ca09aae4c94a63f0cf117a638bf","output":[{"type":"text","text":"Script failed\nWall time 0.0 seconds\nOutput:\n"},{"type":"text","text":"Script error:\npatch rejected by user"}],"errored":true,"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+u-declined-script:23
+    {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-23T14:29:09.809Z"}
+u-declined-script:24
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call","timestamp":"2026-12-23T14:29:11.542Z","events":[{"action":{"action_id":"call_b7a881d8c09d4325827c75ea42d6b724","name":"exec","arguments":{"input":"const t = ALL_TOOLS.find(x => x.name.includes(\"abacus\") && x.name.endsWith(\"__add\"));\nif (!t) { text(\"unavailable\"); exit(); }\ntext(await tools[t.name]({a:2,b:3}));\n"},"canonical":{"type":"script_exec","script_exec":{"language":"javascript"}}}}]}
+u-declined-script:25
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:McpToolCall","timestamp":"2026-12-23T14:29:11.563Z","events":[{"action":{"action_id":"exec-690a8cf2-c039-4801-8ffb-2c8f88cf18f6","name":"mcp__abacus__add","arguments":{"a":2,"b":3},"output":[{"type":"text","text":"user rejected MCP tool call"}],"errored":true,"error":{"code":"declined"},"start_time":"2026-12-23T14:29:11.558Z","end_time":"2026-12-23T14:29:11.563Z","canonical":{"type":"mcp_tool","mcp":{"server_name":"abacus","tool_name":"add"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+u-declined-script:26
+    {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6-luna","timestamp":"2026-12-23T14:29:11.567Z","session_id":"01a2a34e-4723-7fb0-9e7f-9ef922bad7b9","thread_id":"01a2a34e-4723-7fb0-9e7f-9ef922bad7b9","events":[{"step":{"source":"agent","metrics":{"input_tokens":7610,"output_tokens":61,"cache_read_tokens":7539,"response_id":"resp_020baf844bda709a016b2bdab5faec87d2aefe407673a09bf4"}}}]}
+u-declined-script:27
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-12-23T14:29:11.574Z","events":[{"action":{"action_id":"call_b7a881d8c09d4325827c75ea42d6b724","output":[{"type":"text","text":"Script completed\nWall time 0.0 seconds\nOutput:\n"},{"type":"text","text":"{\"content\":[{\"type\":\"text\",\"text\":\"user rejected MCP tool call\"}],\"isError\":true}"}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+u-declined-script:28
+    {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-23T14:29:11.576Z"}
+u-declined-script:29
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call","timestamp":"2026-12-23T14:29:12.647Z","events":[{"action":{"action_id":"call_b0f1609cafeb43c4b3a45c60c369b382","name":"exec","arguments":{"input":"text(await tools.stock({colour:\"red\"}));\n"},"canonical":{"type":"script_exec","script_exec":{"language":"javascript"}}}}]}
+u-declined-script:30
+    {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6-luna","timestamp":"2026-12-23T14:29:12.658Z","session_id":"01a2a34e-4723-7fb0-9e7f-9ef922bad7b9","thread_id":"01a2a34e-4723-7fb0-9e7f-9ef922bad7b9","events":[{"step":{"source":"agent","metrics":{"input_tokens":7716,"output_tokens":20,"cache_read_tokens":7607,"response_id":"resp_020baf844bda709a016b2bdab7dec487d29c704c81f3a83c37"}}}]}
+u-declined-script:31
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:DynamicToolCall","timestamp":"2026-12-23T14:29:12.661Z","events":[{"action":{"action_id":"exec-79576379-c282-4e33-8329-2c82a2674eb1","name":"stock","arguments":{"colour":"red"},"output":[{"type":"text","text":"4 red pebbles"}],"start_time":"2026-12-23T14:29:12.659Z","end_time":"2026-12-23T14:29:12.661Z","extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+u-declined-script:32
+    {"v":1,"agent":"codex","native":"response_item:custom_tool_call_output","timestamp":"2026-12-23T14:29:12.665Z","events":[{"action":{"action_id":"call_b0f1609cafeb43c4b3a45c60c369b382","output":[{"type":"text","text":"Script completed\nWall time 0.0 seconds\nOutput:\n"},{"type":"text","text":"4 red pebbles"}],"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+u-declined-script:33
+    {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-23T14:29:12.666Z"}
+u-declined-script:34
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:AgentMessage","timestamp":"2026-12-23T14:29:13.377Z"}
+u-declined-script:35
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:29:13.379Z","events":[{"step":{"source":"agent","content":[{"type":"text","text":"Done."}]}}]}
+u-declined-script:36
+    {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6-luna","timestamp":"2026-12-23T14:29:13.381Z","session_id":"01a2a34e-4723-7fb0-9e7f-9ef922bad7b9","thread_id":"01a2a34e-4723-7fb0-9e7f-9ef922bad7b9","events":[{"step":{"source":"agent","metrics":{"input_tokens":7764,"output_tokens":6,"cache_read_tokens":7713,"response_id":"resp_020baf844bda709a016b2bdab8db6487d29efce3a076b399bb"}}}]}
+u-declined-script:37
+    {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-23T14:29:13.382Z"}
+u-declined-script:38
+    {"v":1,"agent":"codex","native":"event_msg:task_complete","timestamp":"2026-12-23T14:29:13.387Z","events":[{"step":{"source":"agent","stop_reason":"completed"}},{"extension":{"turn_duration_ms":7378}}]}

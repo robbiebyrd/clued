@@ -3,11 +3,12 @@ id: 0291-y6w
 title: Neutral transcript types and the Claude Code adapter
 purpose: One function turns a Claude Code transcript line into the neutral record of design 0041-he5.
 type: feat
-status: in_progress
+status: complete
 priority: "2"
 created: "2026-12-23T09:51:05.280Z"
-updated: "2026-12-23T12:19:02.691Z"
+updated: "2026-12-23T14:46:58.236Z"
 started: "2026-12-23T09:51:08.814Z"
+completed: "2026-12-23T14:46:58.236Z"
 tags:
   - agents
   - transcripts
@@ -72,3 +73,5 @@ Decoded events validate against the pinned ATIF v2.0 schema files, and damaged l
 ### 2026-12-23T10:40:35.570Z - For the stories that move readers: they must check that native is user or assistant, not only that it is not a copied request; test result_kind and not whether an extension is there; and treat the summary of an injected step as its first part. Departures from the design are listed in the pull request.
 
 ### 2026-12-23T12:19:02.691Z - Main merged in on 2026-12-23. Stays in progress until the design is approved and #124 is merged.
+
+### 2026-12-23T14:46:57.586Z - Design approved and PR #124 merged on 2026-12-23. The notes for later readers are in plan 0042-xa0.

@@ -1,0 +1,34 @@
+r-web-search-hosted:0
+    {"v":1,"agent":"codex","native":"session_meta","cwd":"/tmp/scratch/r-web-hosted","timestamp":"2026-12-23T14:22:55.238Z","session_id":"01a2a348-9d7c-77d1-8745-fa08e8736052","thread_id":"01a2a348-9d7c-77d1-8745-fa08e8736052","agent_version":"0.179.0","entrypoint":"exec","events":[{"trajectory":{"agent":{"version":"0.179.0"},"environments":[{"name":"main","cwd":"/tmp/scratch/r-web-hosted","vcs":{"system":"git","branch":"main","commit":"639e678c9982eaf8ee99bae03a3d566fa48bdac3"}}]}}]}
+r-web-search-hosted:1
+    {"v":1,"agent":"codex","native":"event_msg:task_started","timestamp":"2026-12-23T14:22:55.238Z"}
+r-web-search-hosted:2
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:22:55.584Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<permissions instructions>\nFilesystem sandboxing defines which files can be read or written. `sandbox_mode` is `read-only`: The sandbox only permits reading files. Network access is restricted.\nApproval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.\n</permissions instructions>"},{"type":"text","text":"<tools>\nDeferred tool namespaces:\n- message_user: Ask the user questions.\n</tools>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"developer","kinds":["permissions.instructions","tools.deferred_namespaces"]}}}}}]}
+r-web-search-hosted:3
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:22:55.584Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<environment_context>\n  <cwd>/tmp/scratch/r-web-hosted</cwd>\n  <shell>bash</shell>\n  <current_date>2026-12-23</current_date>\n  <timezone>Etc/UTC</timezone>\n  <filesystem><workspace_roots><root>/tmp/scratch/r-web-hosted</root></workspace_roots><permission_profile type=\"managed\"><file_system type=\"restricted\"><entry access=\"read\"><special>:root</special></entry></file_system></permission_profile></filesystem>\n</environment_context>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user","kinds":["environments.environment_context"]}}}}}]}
+r-web-search-hosted:4
+    {"v":1,"agent":"codex","native":"world_state","timestamp":"2026-12-23T14:22:55.586Z"}
+r-web-search-hosted:5
+    {"v":1,"agent":"codex","native":"turn_context","model":"gpt-6-luna","cwd":"/tmp/scratch/r-web-hosted","timestamp":"2026-12-23T14:22:55.587Z","events":[{"trajectory":{"agent":{"model":{"name":"gpt-6-luna","reasoning_effort":"low"}},"environments":[{"name":"main","cwd":"/tmp/scratch/r-web-hosted","sandbox":{"type":"read-only","approval_mode":"never"}}]}}]}
+r-web-search-hosted:6
+    {"v":1,"agent":"codex","native":"event_msg:thread_settings_applied","timestamp":"2026-12-23T14:22:55.587Z"}
+r-web-search-hosted:7
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:22:55.595Z","events":[{"step":{"source":"user","content":[{"type":"text","text":"Search the web once for 'IANA example domains' limited to iana.org, then open https://example.com/ . Then answer in one short sentence what example.com is for."}]}}]}
+r-web-search-hosted:8
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:UserMessage","timestamp":"2026-12-23T14:22:55.596Z"}
+r-web-search-hosted:9
+    {"v":1,"agent":"codex","native":"response_item:configuration_update","timestamp":"2026-12-23T14:22:55.604Z"}
+r-web-search-hosted:10
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:WebSearch","timestamp":"2026-12-23T14:22:58.695Z"}
+r-web-search-hosted:11
+    {"v":1,"agent":"codex","native":"response_item:web_search_call","timestamp":"2026-12-23T14:22:58.697Z","events":[{"action":{"action_id":"ws_0796298f2cb12cbb016b2bd940884487d28d34ddcdeda28dc9","name":"web_search","arguments":{"queries":["IANA example domains"],"query":"IANA example domains","type":"search"},"output":[],"canonical":{"type":"search","search":{"query":"IANA example domains","source":"web"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
+r-web-search-hosted:12
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:AgentMessage","timestamp":"2026-12-23T14:22:59.501Z"}
+r-web-search-hosted:13
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-23T14:22:59.503Z","events":[{"step":{"source":"agent","content":[{"type":"text","text":"example.com is a reserved domain for documentation examples, not a production service or testing endpoint. ([example.com](https://example.com/))"}]}}]}
+r-web-search-hosted:14
+    {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6-luna","timestamp":"2026-12-23T14:23:00.006Z","session_id":"01a2a348-9d7c-77d1-8745-fa08e8736052","thread_id":"01a2a348-9d7c-77d1-8745-fa08e8736052","events":[{"step":{"source":"agent","metrics":{"input_tokens":10153,"output_tokens":91,"cache_read_tokens":3712,"reasoning_tokens":46,"response_id":"resp_0796298f2cb12cbb016b2bd93fcf4087d2bf46881b91f1239f"}}}]}
+r-web-search-hosted:15
+    {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-23T14:23:00.007Z"}
+r-web-search-hosted:16
+    {"v":1,"agent":"codex","native":"event_msg:task_complete","timestamp":"2026-12-23T14:23:00.015Z","events":[{"step":{"source":"agent","stop_reason":"completed"}},{"extension":{"turn_duration_ms":4777}}]}

@@ -2,10 +2,10 @@
 id: 0041-he5
 title: 'Agent-neutral transcripts: ATIF records beside the original line'
 type: dsgn
-status: pending
+status: in_progress
 priority: "2"
 created: "2026-12-23T07:30:33.860Z"
-updated: "2026-12-23T07:30:44.583Z"
+updated: "2026-12-23T14:12:28.647Z"
 tags:
   - agents
   - codex
@@ -624,11 +624,11 @@ One new `impl` plan with this design as parent carries stories A to H. 0033 depe
 
 ## Open Questions
 
-- [ ] **1. May the stored record leave out text the line already holds?** Recommended: **yes**. Readers get the full ATIF record by decoding the line. If you want the text stored too, only `events` grows (+7.7% instead of +3.3% compressed), and each mapping fix rewrites more. — owner
-- [ ] **2. May lines stored before this release stay without a stored record for now?** Recommended: **yes**. Every feature still reads them, because readers decode the line. Filling them rewrites the whole collection and can follow when a query needs it. — owner
-- [ ] **3. After the readers have moved, may three known Claude Code miscounts be corrected?** Recommended: **yes, each as its own small change with its own golden diff**, never inside this work.
+- [x] **1. May the stored record leave out text the line already holds?** Recommended: **yes**. Readers get the full ATIF record by decoding the line. If you want the text stored too, only `events` grows (+7.7% instead of +3.3% compressed), and each mapping fix rewrites more. — owner
+- [x] **2. May lines stored before this release stay without a stored record for now?** Recommended: **yes**. Every feature still reads them, because readers decode the line. Filling them rewrites the whole collection and can follow when a query needs it. — owner
+- [x] **3. After the readers have moved, may three known Claude Code miscounts be corrected?** Recommended: **yes, each as its own small change with its own golden diff**, never inside this work.
   - Copied requests (`api-request-blob`) are searched and counted twice: 899 of 1,293 lines flagged as errors in the local files are such copies **[M]**.
   - Prompts stored as plain strings are not checked for error text, and count as 0 characters.
   - Refusals are found by text, although Claude Code now writes `permissionDecision`: 53 were missed and 11 wrongly marked in the local files **[M]**. — owner
-- [ ] **4. May a Codex session whose text was masked be restored?** Recommended: **yes, with a notice**, and a clear refusal when another file refers to a file whose length changed. Whether `codex resume` accepts a masked file is not tested. — owner
-- [ ] **5. May we record more Codex sessions with a logged-in CLI?** Recommended: **yes, before 0217 is closed**: visible reasoning, an image, an API error, a long-running script, a successful MCP call, a reverted thread and, if Codex can still write one, a legacy-mode session. — owner
+- [x] **4. May a Codex session whose text was masked be restored?** Recommended: **yes, with a notice**, and a clear refusal when another file refers to a file whose length changed. Whether `codex resume` accepts a masked file is not tested. — owner
+- [x] **5. May we record more Codex sessions with a logged-in CLI?** Recommended: **yes, before 0217 is closed**: visible reasoning, an image, an API error, a long-running script, a successful MCP call, a reverted thread and, if Codex can still write one, a legacy-mode session. — owner
