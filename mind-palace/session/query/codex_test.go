@@ -127,3 +127,21 @@ func TestErrorsOfACodexSession(t *testing.T) {
 		t.Errorf("hits = %+v, want the failed cat once, with its output", hits)
 	}
 }
+
+func TestNewestRequestOfACodexThread(t *testing.T) {
+	usage := func(thread, model string, minute, input int) string {
+		return fmt.Sprintf(`{"type":"token_usage_record","timestamp":"2026-12-19T14:%02d:00Z","payload":{"thread_id":%q,"response_id":"r%d","model":%q,`+
+			`"usage":{"input_tokens":%d,"cached_input_tokens":600,"cache_write_input_tokens":100,"output_tokens":50,"reasoning_output_tokens":20}}}`, minute, thread, minute, model, input)
+	}
+	st := seedLinesOf(t, "cx", session.AgentCodex,
+		usage("cx", "gpt-6", 1, 1000),
+		usage("cx", "gpt-6", 2, 2000),
+		`{"type":"event_msg","timestamp":"2026-12-19T14:03:00Z","payload":{"type":"token_count"}}`,
+		usage("parent", "gpt-6", 4, 9000)) // a copy of another thread's
+	svc := &query.Service{Store: st, AccountID: account, Now: func() time.Time { return budgetNow }}
+	b, err := svc.Budget(ctx, query.BudgetArgs{SessionID: "cx"})
+	must(t, err)
+	if !b.HasContext || b.ContextTokens != 2050 || b.Model != "gpt-6" || !b.ContextAt.Equal(time.Date(2026, 12, 19, 14, 2, 0, 0, time.UTC)) {
+		t.Errorf("context = %+v, want the 2050 tokens of 14:02", b)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline"
 )
 
 const (
@@ -221,37 +222,37 @@ type request struct {
 }
 
 // newestRequest finds, in stored transcript lines newest first, the newest
-// assistant line of the main thread (not a sidechain, not synthetic) with
-// message.usage; its context is input_tokens + cache_read_input_tokens +
-// cache_creation_input_tokens + output_tokens. ok is false when none has.
+// request of the session's own main thread that reports its tokens: not one
+// of a side thread, nor one of another thread, whose records a copied thread
+// holds. Its context is what went in, cached or not, and what came out. ok is
+// false when none has.
 func newestRequest(lines []session.Doc) (request, bool) {
 	for _, d := range lines {
-		line := d.Line()
-		if side, _ := line["isSidechain"].(bool); side {
+		r := agentline.OfDoc(d)
+		own, _ := d.String("session_id")
+		if r.SideThread || r.Model == "" || r.ThreadID != "" && r.ThreadID != own {
 			continue
 		}
-		model := session.LineModel(d) // "" unless a real assistant line
-		usage := line.Map("message").Map("usage")
-		if model == "" || usage == nil {
-			continue
+		var total int64
+		for _, e := range r.Events {
+			if e.Step != nil && e.Step.Metrics != nil {
+				total = e.Step.Metrics.InputTokens + e.Step.Metrics.OutputTokens
+				break
+			}
 		}
-		total := usageTokens(usage)
 		if total == 0 {
 			continue
 		}
-		at := time.Time{}
-		if ts, _ := line.String("timestamp"); ts != "" {
-			at, _ = time.Parse(time.RFC3339Nano, ts)
-		}
+		at, _ := time.Parse(time.RFC3339Nano, r.Timestamp)
 		if at.IsZero() {
 			at, _ = d["created_at"].(time.Time)
 		}
-		return request{tokens: total, model: model, at: at}, true
+		return request{tokens: int(total), model: r.Model, at: at}, true
 	}
 	return request{}, false
 }
 
-// usageTokens sums a usage object's input_tokens, cache_read_input_tokens,
+// usageTokens sums a status-line sample's usage object: its input_tokens, cache_read_input_tokens,
 // cache_creation_input_tokens and output_tokens: the context a request
 // held with its reply.
 func usageTokens(usage session.Doc) int {
@@ -281,8 +282,8 @@ func modelID(ev session.Doc) string {
 }
 
 // sessionSample fills the model, context fill and cost of the session's
-// newest sample. Its tokens are context_window.current_usage summed as
-// newestRequest sums a transcript's usage, else the share of the size.
+// newest sample. Its tokens are the sum of context_window.current_usage,
+// else the share of the size.
 func sessionSample(b *BudgetReport, ev session.Doc) {
 	model := ev.Map("model")
 	if id, _ := model.String("id"); id != "" {
