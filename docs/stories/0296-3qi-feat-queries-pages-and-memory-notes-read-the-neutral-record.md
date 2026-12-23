@@ -3,11 +3,12 @@ id: 0296-3qi
 title: Queries, pages and memory notes read the neutral record
 purpose: Errors, checks, budget, export pages, event excerpts, memory notes and the digest work for any agent.
 type: feat
-status: in_progress
+status: complete
 priority: "2"
 created: "2026-12-23T14:28:23.322Z"
-updated: "2026-12-23T17:13:41.551Z"
+updated: "2026-12-23T19:39:55.289Z"
 started: "2026-12-23T17:13:39.833Z"
+completed: "2026-12-23T19:39:55.289Z"
 tags:
   - agents
   - transcripts
@@ -20,6 +21,8 @@ links:
   repo:
     remote: https://github.com/robbiebyrd/clued
     local: ~/clued
+  web:
+    PR 144: https://github.com/robbiebyrd/clued/pull/144
   stories:
     - ["0295-ww8", "depends"]
     - ["0293-ana", "depends"]
@@ -28,9 +31,9 @@ links:
     - ["0041-he5", "included"]
 progress:
   "1":
-    status: in_progress
+    status: complete
   "2":
-    status: pending
+    status: complete
 ---
 
 # Queries, pages and memory notes read the neutral record
@@ -53,9 +56,9 @@ Section 3.2: `render.Build`, event excerpts, the memory extractor and the digest
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test -race ./session/query ./session/render ./session/sessionevents ./session/summary ./session/digest`: the readers on Claude Code and Codex lines; a Claude Code session of more than 500 rows keeps its digest and turn statistics
-- [ ] VERIFY: `cd mind-palace && go test ./session/transcriptgolden/ && git diff --exit-code $(git merge-base origin/main HEAD) -- session/transcriptgolden/testdata && test -z "$(git status --porcelain -- session/transcriptgolden/testdata)"`: Claude Code output is unchanged on every reader
-- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
+- [x] VERIFY: `cd mind-palace && go test -race ./session/query ./session/render ./session/sessionevents ./session/summary ./session/digest`: the readers on Claude Code and Codex lines; a Claude Code session of more than 500 rows keeps its digest and turn statistics
+- [x] VERIFY: `cd mind-palace && go test ./session/transcriptgolden/ && git diff --exit-code $(git merge-base origin/main HEAD) -- session/transcriptgolden/testdata && test -z "$(git status --porcelain -- session/transcriptgolden/testdata)"`: Claude Code output is unchanged on every reader
+- [x] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
 
 ## Work Log
 
@@ -66,3 +69,5 @@ Section 3.2: `render.Build`, event excerpts, the memory extractor and the digest
 ### 2026-12-23T15:59:53.475Z - 2026-12-23: 0293-ana is merged; waits only on 0295-ww8, which is being built.
 
 ### 2026-12-23T17:13:41.551Z - Unblocked and started 2026-12-23: 0293-ana (PR #130) and 0295-ww8 (PR #133) are merged.
+
+### 2026-12-23T19:39:53.292Z - Merged in PR 144. Queries, pages, excerpts, notes and digests read the neutral record; Claude Code output is unchanged. Known limit: when two identical Codex commands run at once and the older one ends last with a failure, the note lists it until the command succeeds again.
