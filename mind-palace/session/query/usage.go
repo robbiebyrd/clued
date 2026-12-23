@@ -133,6 +133,15 @@ func (s *Service) Usage(ctx context.Context, args UsageArgs) (UsageReport, error
 		allCost.add(cost, priced)
 	}
 	report.Total = counts(all, allCost.value())
+	// Rounded only now, so that a group's cost is that of its messages and
+	// not of rounded parts.
+	roundCost(report.Total.CostUSD)
+	for _, g := range report.Groups {
+		roundCost(g.CostUSD)
+		for _, m := range g.Models {
+			roundCost(m.CostUSD)
+		}
+	}
 	for m := range unpriced {
 		report.UnpricedModels = append(report.UnpricedModels, m)
 	}
@@ -264,8 +273,14 @@ func (c costSum) value() *float64 {
 	if !c.priced {
 		return nil
 	}
-	v := math.Round(c.usd*1e4) / 1e4
-	return &v
+	return &c.usd
+}
+
+// roundCost rounds a report's cost to a hundredth of a cent.
+func roundCost(c *float64) {
+	if c != nil {
+		*c = math.Round(*c*1e4) / 1e4
+	}
 }
 
 func costOrZero(c *float64) float64 {

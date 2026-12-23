@@ -12,7 +12,7 @@ by model
     total {"cache_creation_1h_tokens":800,"cache_creation_input_tokens":2500,"cache_read_input_tokens":187212,"cost_usd":0.2088,"input_tokens":1219,"messages":15,"output_tokens":448,"peak_context_tokens":120100}
     unpriced claude-nova-9
 by day
-    {"cache_creation_1h_tokens":300,"cache_creation_input_tokens":500,"cache_read_input_tokens":127203,"cost_usd":0.0447,"input_tokens":201,"key":"2026-01-15","messages":10,"output_tokens":228,"peak_context_tokens":120100}
+    {"cache_creation_1h_tokens":300,"cache_creation_input_tokens":500,"cache_read_input_tokens":127203,"cost_usd":0.0448,"input_tokens":201,"key":"2026-01-15","messages":10,"output_tokens":228,"peak_context_tokens":120100}
         {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":120000,"cost_usd":0.0061,"input_tokens":101,"messages":2,"model":"claude-haiku-5-5","output_tokens":32,"peak_context_tokens":120100}
         {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"cost_usd":null,"input_tokens":50,"messages":1,"model":"claude-nova-9","output_tokens":5,"peak_context_tokens":50}
         {"cache_creation_1h_tokens":300,"cache_creation_input_tokens":500,"cache_read_input_tokens":7203,"cost_usd":0.0386,"input_tokens":50,"messages":7,"model":"claude-opus-4-1-20250805","output_tokens":191,"peak_context_tokens":1706}
