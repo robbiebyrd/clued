@@ -37,6 +37,10 @@ type StepFacts struct {
 	// StringContent marks a text that was a plain string, not blocks: a
 	// prompt, or the content of a system record. error-flag skips it.
 	StringContent bool `json:"string_content,omitempty" bson:"string_content,omitempty"`
+	// Author names the agent a message between agents is from. For Codex it
+	// is the task_name in the output of the call that spawned the agent:
+	// nothing else joins what a subagent returned to that call.
+	Author string `json:"author,omitempty" bson:"author,omitempty"`
 }
 
 // Injected marks what the harness wrote into the conversation: the role it
@@ -67,6 +71,13 @@ const (
 	ResultOther = "other"
 )
 
+// StatusRunning is the status of a command or script that had not ended when
+// its result was written. Such a result is no outcome, neither a success nor
+// a failure: how a command ended is in a later update of the same action, or
+// in the result of the input that was sent to it. The later line does not
+// clear this status, so an exit code on any line of the action overrules it.
+const StatusRunning = "running"
+
 // ActionFacts are the facts of a result. Only results have them: ATIF
 // replaces a whole namespace, so a call's would be lost to its result's.
 type ActionFacts struct {
@@ -82,7 +93,8 @@ type ActionFacts struct {
 	Stderr      string  `json:"stderr,omitempty" bson:"stderr,omitempty"`
 	Interrupted bool    `json:"interrupted,omitempty" bson:"interrupted,omitempty"`
 	Description string  `json:"description,omitempty" bson:"description,omitempty"`
-	Status      string  `json:"status,omitempty" bson:"status,omitempty"`
+	// Status is the agent's own word, or StatusRunning.
+	Status string `json:"status,omitempty" bson:"status,omitempty"`
 	// NumLines is how many lines were read, set only when the range of the
 	// FileRead does not say it.
 	NumLines   int      `json:"num_lines,omitempty" bson:"num_lines,omitempty"`

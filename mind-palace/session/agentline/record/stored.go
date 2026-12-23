@@ -48,10 +48,23 @@ func (s *Step) stored() *Step {
 
 func (a *Action) stored() Action {
 	out := Action{ActionID: a.ActionID, Name: a.Name, Errored: a.Errored}
-	if c := a.Canonical; c != nil {
-		out.Canonical = &Canonical{Type: c.Type}
-		if c.ShellCommand != nil && c.ShellCommand.ExitCode != nil {
-			out.Canonical.ShellCommand = &ShellCommand{ExitCode: c.ShellCommand.ExitCode}
+	if a.Canonical != nil {
+		c := a.Canonical.stored()
+		out.Canonical = &c
+	}
+	return out
+}
+
+// stored keeps the kind, of a multi the kinds in it, and the exit code.
+func (c Canonical) stored() Canonical {
+	out := Canonical{Type: c.Type}
+	if c.ShellCommand != nil && c.ShellCommand.ExitCode != nil {
+		out.ShellCommand = &ShellCommand{ExitCode: c.ShellCommand.ExitCode}
+	}
+	if c.Multi != nil {
+		out.Multi = &Multi{Actions: make([]Canonical, len(c.Multi.Actions))}
+		for i, one := range c.Multi.Actions {
+			out.Multi.Actions[i] = one.stored()
 		}
 	}
 	return out

@@ -1,0 +1,74 @@
+e-compact:0
+    {"v":1,"agent":"codex","native":"session_meta","cwd":"/tmp/scratch/codex-scratch","timestamp":"2026-12-22T16:35:03.939Z","session_id":"01a29e9b-15d2-7462-84c3-3ec21e74dc41","thread_id":"01a29e9b-15d2-7462-84c3-3ec21e74dc41","agent_version":"0.179.0","entrypoint":"cli","events":[{"trajectory":{"agent":{"version":"0.179.0"},"environments":[{"name":"main","cwd":"/tmp/scratch/codex-scratch","vcs":{"system":"git","branch":"master","commit":"c8f1a059296ff0d417b065f01702af779356624d"}}]}}]}
+e-compact:1
+    {"v":1,"agent":"codex","native":"event_msg:task_started","timestamp":"2026-12-22T16:35:03.940Z"}
+e-compact:2
+    {"v":1,"agent":"codex","native":"response_item:additional_tools","timestamp":"2026-12-22T16:35:03.988Z"}
+e-compact:3
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-22T16:35:03.988Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"You are Codex, an agent based on GPT-6. You and the user share one workspace, and your job is to collaborate with them until their int… (18704 bytes, sha256 da51ea36caf692a3973b871421778a4e2a8173ca15c0190067a14ddeb4bb9af3)
+e-compact:4
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-22T16:35:03.988Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<skills_instructions>\n## Skills\nA skill is a set of local instructions to follow that is stored in a `SKILL.md` file. Below is the l… (8464 bytes, sha256 78340feb386aa46698e85d937a5f830def6ab0c78023b05acfd861341a5fc741)
+e-compact:5
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-22T16:35:03.989Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<multi_agent_role>You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.\n\nAt the start of… (2723 bytes, sha256 e0f6132ade40e7739fe603d6e32309c7bdfd3422896d4e4445ecf7bdd1278943)
+e-compact:6
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-22T16:35:03.989Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents, delegation, or parallel agent work.</multi_agent_mode>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"developer","kinds":["multi_agent.mode_instructions"]}}}}}]}
+e-compact:7
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-22T16:35:03.989Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<environment_context>\n  <cwd>/tmp/scratch/codex-scratch</cwd>\n  <shell>bash</shell>\n  <current_date>2026-12-22</current_date>\n  <timezone>Etc/UTC</timezone>\n  <filesystem><workspace_roots><root>/tmp/scratch/codex-scratch</root></workspace_roots><permission_profile type=\"managed\"><file_system type=\"restricted\"><entry access=\"read\"><special>:root</special></entry><entry access=\"write\"><path>/tmp/scratch/codex-scratch</path></entry><entry access=\"write\"><special>:slash_tmp</special></entry><entry access=\"write\"><special>:tmpdir</special></entry><entry access=\"read\"><path>/tmp/scratch/codex-scratch/.git</path></entry><entry access=\"read\"><path>/tmp/scratch/codex-scratch/.agents</path></entry><entry access=\"read\"><path>/tmp/scratch/codex-scratch/.codex</path></entry><entry access=\"read\"><path>/tmp/scratch/codex-scratch/.aws</path></entry></file_system></permission_profile></filesystem>\n</environment_context>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user","kinds":["environments.environment_context"]}}}}}]}
+e-compact:8
+    {"v":1,"agent":"codex","native":"world_state","timestamp":"2026-12-22T16:35:03.991Z"}
+e-compact:9
+    {"v":1,"agent":"codex","native":"turn_context","model":"gpt-6-luna","cwd":"/tmp/scratch/codex-scratch","timestamp":"2026-12-22T16:35:03.993Z","events":[{"trajectory":{"agent":{"model":{"name":"gpt-6-luna","reasoning_effort":"low"}},"environments":[{"name":"main","cwd":"/tmp/scratch/codex-scratch","sandbox":{"type":"workspace-write","approval_mode":"on-request"}}]}}]}
+e-compact:10
+    {"v":1,"agent":"codex","native":"event_msg:thread_settings_applied","timestamp":"2026-12-22T16:35:03.994Z"}
+e-compact:11
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-22T16:35:04.041Z","events":[{"step":{"source":"user","content":[{"type":"text","text":"Reply with the single word: before"}]}}]}
+e-compact:12
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:UserMessage","timestamp":"2026-12-22T16:35:04.043Z"}
+e-compact:13
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:AgentMessage","timestamp":"2026-12-22T16:35:04.748Z"}
+e-compact:14
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-22T16:35:04.751Z","events":[{"step":{"source":"agent","content":[{"type":"text","text":"before"}]}}]}
+e-compact:15
+    {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6-luna","timestamp":"2026-12-22T16:35:04.767Z","session_id":"01a29e9b-15d2-7462-84c3-3ec21e74dc41","thread_id":"01a29e9b-15d2-7462-84c3-3ec21e74dc41","events":[{"step":{"source":"agent","metrics":{"input_tokens":12992,"output_tokens":5,"cache_read_tokens":9856,"response_id":"resp_08c2b6857172847c016b2aa6b83eb087d1b9b5ea7cd70f6ccb"}}}]}
+e-compact:16
+    {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-22T16:35:04.769Z"}
+e-compact:17
+    {"v":1,"agent":"codex","native":"event_msg:task_complete","timestamp":"2026-12-22T16:35:04.794Z","events":[{"step":{"source":"agent","stop_reason":"completed"}},{"extension":{"turn_duration_ms":855}}]}
+e-compact:18
+    {"v":1,"agent":"codex","native":"event_msg:task_started","timestamp":"2026-12-22T16:35:19.929Z"}
+e-compact:19
+    {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6-luna","timestamp":"2026-12-22T16:35:21.743Z","session_id":"01a29e9b-15d2-7462-84c3-3ec21e74dc41","thread_id":"01a29e9b-15d2-7462-84c3-3ec21e74dc41","events":[{"step":{"source":"agent","metrics":{"input_tokens":13017,"output_tokens":41,"cache_read_tokens":12989,"response_id":"resp_08c2b6857172847c016b2aa6c81e7087d183ff2e779e072d83"}}}]}
+e-compact:20
+    {"v":1,"agent":"codex","native":"compacted","timestamp":"2026-12-22T16:35:21.748Z","events":[{"step":{"source":"system","compaction":{}}}]}
+e-compact:21
+    {"v":1,"agent":"codex","native":"world_state","timestamp":"2026-12-22T16:35:21.749Z"}
+e-compact:22
+    {"v":1,"agent":"codex","native":"turn_context","model":"gpt-6-luna","cwd":"/tmp/scratch/codex-scratch","timestamp":"2026-12-22T16:35:21.749Z","events":[{"trajectory":{"agent":{"model":{"name":"gpt-6-luna","reasoning_effort":"low"}},"environments":[{"name":"main","cwd":"/tmp/scratch/codex-scratch","sandbox":{"type":"workspace-write","approval_mode":"on-request"}}]}}]}
+e-compact:23
+    {"v":1,"agent":"codex","native":"event_msg:thread_settings_applied","timestamp":"2026-12-22T16:35:21.749Z"}
+e-compact:24
+    {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-22T16:35:21.760Z"}
+e-compact:25
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:ContextCompaction","timestamp":"2026-12-22T16:35:21.765Z"}
+e-compact:26
+    {"v":1,"agent":"codex","native":"event_msg:task_complete","timestamp":"2026-12-22T16:35:21.796Z","events":[{"step":{"source":"agent","stop_reason":"completed"}},{"extension":{"turn_duration_ms":1866}}]}
+e-compact:27
+    {"v":1,"agent":"codex","native":"event_msg:thread_settings_applied","timestamp":"2026-12-22T16:35:44.793Z"}
+e-compact:28
+    {"v":1,"agent":"codex","native":"event_msg:task_started","timestamp":"2026-12-22T16:35:44.804Z"}
+e-compact:29
+    {"v":1,"agent":"codex","native":"turn_context","model":"gpt-6-luna","cwd":"/tmp/scratch/codex-scratch","timestamp":"2026-12-22T16:35:44.821Z","events":[{"trajectory":{"agent":{"model":{"name":"gpt-6-luna","reasoning_effort":"low"}},"environments":[{"name":"main","cwd":"/tmp/scratch/codex-scratch","sandbox":{"type":"workspace-write","approval_mode":"on-request"}}]}}]}
+e-compact:30
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-22T16:35:44.874Z","events":[{"step":{"source":"user","content":[{"type":"text","text":"Reply with the single word: after"}]}}]}
+e-compact:31
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:UserMessage","timestamp":"2026-12-22T16:35:44.876Z"}
+e-compact:32
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:AgentMessage","timestamp":"2026-12-22T16:35:45.691Z"}
+e-compact:33
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-22T16:35:45.695Z","events":[{"step":{"source":"agent","content":[{"type":"text","text":"after"}]}}]}
+e-compact:34
+    {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6-luna","timestamp":"2026-12-22T16:35:45.731Z","session_id":"01a29e9b-15d2-7462-84c3-3ec21e74dc41","thread_id":"01a29e9b-15d2-7462-84c3-3ec21e74dc41","events":[{"step":{"source":"agent","metrics":{"input_tokens":13046,"output_tokens":5,"cache_read_tokens":12989,"response_id":"resp_08c2b6857172847c016b2aa6e11b3487d19c7cc1d8152fcd6c"}}}]}
+e-compact:35
+    {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-22T16:35:45.733Z"}
+e-compact:36
+    {"v":1,"agent":"codex","native":"event_msg:task_complete","timestamp":"2026-12-22T16:35:45.774Z","events":[{"step":{"source":"agent","stop_reason":"completed"}},{"extension":{"turn_duration_ms":970}}]}

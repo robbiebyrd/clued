@@ -1,0 +1,32 @@
+g-fork-child:0
+    {"v":1,"agent":"codex","native":"session_meta","cwd":"/tmp/scratch/codex-scratch","timestamp":"2026-12-22T16:34:26.523Z","session_id":"01a29e9a-ac38-7c41-9e06-cf02024ccf8a","thread_id":"01a29e9a-ac38-7c41-9e06-cf02024ccf8a","agent_version":"0.179.0","entrypoint":"exec","events":[{"trajectory":{"agent":{"version":"0.179.0"},"environments":[{"name":"main","cwd":"/tmp/scratch/codex-scratch","vcs":{"system":"git","branch":"master","commit":"c8f1a059296ff0d417b065f01702af779356624d"}}],"parent_trajectory_id":"01a29e97-d3eb-7fe2-9e26-6f17e92bd2ae","parent_reason":"fork"}}]}
+g-fork-child:1
+    {"v":1,"agent":"codex","native":"event_msg:thread_settings_applied","timestamp":"2026-12-22T16:34:26.523Z"}
+g-fork-child:2
+    {"v":1,"agent":"codex","native":"event_msg:thread_settings_applied","timestamp":"2026-12-22T16:34:27.158Z"}
+g-fork-child:3
+    {"v":1,"agent":"codex","native":"event_msg:task_started","timestamp":"2026-12-22T16:34:27.168Z"}
+g-fork-child:4
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-22T16:34:27.450Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<skills_instructions>\n## Skills\nA skill is a set of local instructions to follow that is stored in a `SKILL.md` file. Below is the list of skills that can be used. Each entry includes a name and a short path that can be expanded into an absolute path using the skill roots table.\n### Skill roots\n- `r0` = `/home/user/.agents/skills`\n- `r1` = `/home/user/.codex/skills/.system`\n### Available skills\n- imagegen: (file: r1/imagegen/SKILL.md)\n- openai-docs: (file: r1/openai-docs/SKILL.md)\n- skill-creator: (file: r1/skill-creator/SKILL.md)\n- skill-installer: (file: r1/skill-installer/SKILL.md)\n- find-skills: (file: r0/find-skills/SKILL.md)\n</skills_instructions>"},{"type":"text","text":"<permissions instructions>\nFilesystem sandboxing defines which files can be read or written. `sandbox_mode` is `read-only`: The sandbox only permits reading files. Network access is restricted.\nApproval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.\n</permissions instructions>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"developer","kinds":["host_skills.instructions","permissions.instructions"]}}}}}]}
+g-fork-child:5
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-22T16:34:27.450Z","events":[{"step":{"source":"system","content":[{"type":"text","text":"<environment_context>\n  <current_date>2026-12-22</current_date>\n  <timezone>Etc/UTC</timezone>\n  <filesystem><workspace_roots><root>/tmp/scratch/codex-scratch</root></workspace_roots><permission_profile type=\"managed\"><file_system type=\"restricted\"><entry access=\"read\"><special>:root</special></entry></file_system></permission_profile></filesystem>\n</environment_context>"}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user","kinds":["environments.environment_context"]}}}}}]}
+g-fork-child:6
+    {"v":1,"agent":"codex","native":"world_state","timestamp":"2026-12-22T16:34:27.453Z"}
+g-fork-child:7
+    {"v":1,"agent":"codex","native":"turn_context","model":"gpt-6-luna","cwd":"/tmp/scratch/codex-scratch","timestamp":"2026-12-22T16:34:27.454Z","events":[{"trajectory":{"agent":{"model":{"name":"gpt-6-luna","reasoning_effort":"low"}},"environments":[{"name":"main","cwd":"/tmp/scratch/codex-scratch","sandbox":{"type":"read-only","approval_mode":"never"}}]}}]}
+g-fork-child:8
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-22T16:34:27.523Z","events":[{"step":{"source":"user","content":[{"type":"text","text":"Reply with the single word: forked"}]}}]}
+g-fork-child:9
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:UserMessage","timestamp":"2026-12-22T16:34:27.526Z"}
+g-fork-child:10
+    {"v":1,"agent":"codex","native":"response_item:configuration_update","timestamp":"2026-12-22T16:34:27.535Z"}
+g-fork-child:11
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:AgentMessage","timestamp":"2026-12-22T16:34:28.190Z"}
+g-fork-child:12
+    {"v":1,"agent":"codex","native":"response_item:message","timestamp":"2026-12-22T16:34:28.194Z","events":[{"step":{"source":"agent","content":[{"type":"text","text":"forked"}]}}]}
+g-fork-child:13
+    {"v":1,"agent":"codex","native":"token_usage_record","model":"gpt-6-luna","timestamp":"2026-12-22T16:34:28.221Z","session_id":"01a29e9a-ac38-7c41-9e06-cf02024ccf8a","thread_id":"01a29e9a-ac38-7c41-9e06-cf02024ccf8a","events":[{"step":{"source":"agent","metrics":{"input_tokens":12508,"output_tokens":6,"cache_read_tokens":9600,"response_id":"resp_0f9a4836baff74fe016b2aa693c8e087d1a131809d3e3c8967"}}}]}
+g-fork-child:14
+    {"v":1,"agent":"codex","native":"event_msg:token_count","timestamp":"2026-12-22T16:34:28.223Z"}
+g-fork-child:15
+    {"v":1,"agent":"codex","native":"event_msg:task_complete","timestamp":"2026-12-22T16:34:28.249Z","events":[{"step":{"source":"agent","stop_reason":"completed"}},{"extension":{"turn_duration_ms":1083}}]}

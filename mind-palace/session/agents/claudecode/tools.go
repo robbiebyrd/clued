@@ -9,13 +9,14 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/value"
 	"github.com/robbiebyrd/clued/mind-palace/session/structpatch"
 )
 
 // call reads a tool_use block.
 func call(seq, block int, b session.Doc) record.Action {
-	input := object(b["input"])
-	a := record.Action{ActionID: str(b, "id"), Name: str(b, "name"), Arguments: input}
+	input := value.Object(b["input"])
+	a := record.Action{ActionID: value.Str(b, "id"), Name: value.Str(b, "name"), Arguments: input}
 	if a.ActionID == "" {
 		a.ActionID = record.MadeUpID(seq, block)
 	}
@@ -28,29 +29,29 @@ func call(seq, block int, b session.Doc) record.Action {
 func canonicalCall(tool string, input session.Doc) *record.Canonical {
 	switch tool {
 	case "Bash":
-		return &record.Canonical{Type: record.KindShellCommand, ShellCommand: &record.ShellCommand{Command: str(input, "command")}}
+		return &record.Canonical{Type: record.KindShellCommand, ShellCommand: &record.ShellCommand{Command: value.Str(input, "command")}}
 	case "Write":
 		// Only the result says whether the file was new.
 		return &record.Canonical{Type: record.KindFileWrite, FileWrite: &record.FileWrite{Path: writePath(input)}}
 	case "Edit", "MultiEdit", "NotebookEdit":
 		return &record.Canonical{Type: record.KindFileWrite, FileWrite: &record.FileWrite{Path: writePath(input), Operation: record.WriteEdit}}
 	case "Read":
-		return &record.Canonical{Type: record.KindFileRead, FileRead: &record.FileRead{Path: str(input, "file_path")}}
+		return &record.Canonical{Type: record.KindFileRead, FileRead: &record.FileRead{Path: value.Str(input, "file_path")}}
 	case "Grep":
-		return &record.Canonical{Type: record.KindFileSearch, FileSearch: &record.FileSearch{Query: str(input, "pattern"), Directory: str(input, "path")}}
+		return &record.Canonical{Type: record.KindFileSearch, FileSearch: &record.FileSearch{Query: value.Str(input, "pattern"), Directory: value.Str(input, "path")}}
 	case "Glob":
-		return &record.Canonical{Type: record.KindFileList, FileList: &record.FileList{GlobPattern: str(input, "pattern"), Directory: str(input, "path")}}
+		return &record.Canonical{Type: record.KindFileList, FileList: &record.FileList{GlobPattern: value.Str(input, "pattern"), Directory: value.Str(input, "path")}}
 	case "Task", "Agent":
-		return &record.Canonical{Type: record.KindSubagent, Reason: str(input, "description"), Subagent: &record.Subagent{}}
+		return &record.Canonical{Type: record.KindSubagent, Reason: value.Str(input, "description"), Subagent: &record.Subagent{}}
 	}
 	return nil
 }
 
 func writePath(input session.Doc) string {
-	if path := str(input, "file_path"); strings.TrimSpace(path) != "" {
+	if path := value.Str(input, "file_path"); strings.TrimSpace(path) != "" {
 		return path
 	}
-	return str(input, "notebook_path")
+	return value.Str(input, "notebook_path")
 }
 
 // exitCodeText is how a failed command's result begins.
@@ -59,7 +60,7 @@ var exitCodeText = regexp.MustCompile(`^(?:Error: )?Exit code (\d+)\b`)
 // result reads a tool_result block with the line's toolUseResult, nil when
 // that is absent or another block's.
 func result(seq, block int, b session.Doc, structured any) record.Action {
-	a := record.Action{ActionID: str(b, "tool_use_id"), Output: outputParts(b["content"]), Errored: b["is_error"] == true}
+	a := record.Action{ActionID: value.Str(b, "tool_use_id"), Output: outputParts(b["content"]), Errored: b["is_error"] == true}
 	if a.ActionID == "" {
 		a.ActionID = record.MadeUpID(seq, block)
 	}
@@ -96,8 +97,8 @@ func outputParts(content any) []record.Part {
 		}
 		return out
 	}
-	for _, item := range list(content) {
-		b := object(item)
+	for _, item := range value.List(content) {
+		b := value.Object(item)
 		if b == nil {
 			continue
 		}
@@ -105,7 +106,7 @@ func outputParts(content any) []record.Part {
 			out = append(out, record.TextPart(text))
 			continue
 		}
-		out = append(out, otherPart(b, str(b, "type")))
+		out = append(out, otherPart(b, value.Str(b, "type")))
 	}
 	return out
 }
@@ -127,50 +128,50 @@ func readStructured(a *record.Action, raw any, output string) {
 		facts.ResultKind, facts.Text = record.ResultText, unlessOutput(s)
 		return
 	}
-	r := object(raw)
-	file := object(r["file"])
+	r := value.Object(raw)
+	file := value.Object(r["file"])
 	switch {
 	case r["structuredPatch"] != nil:
 		facts.ResultKind = record.ResultEdit
-		w := &record.FileWrite{Path: str(r, "filePath"), Operation: record.WriteEdit}
-		if str(r, "type") == "create" {
+		w := &record.FileWrite{Path: value.Str(r, "filePath"), Operation: record.WriteEdit}
+		if value.Str(r, "type") == "create" {
 			facts.ResultKind, w.Operation = record.ResultWrite, record.WriteCreate
 		}
 		if s, ok := structpatch.Parse(plain(r["structuredPatch"])); ok {
 			w.Diff, w.LinesAdded, w.LinesDeleted = s.Diff, s.LinesAdded, s.LinesRemoved
 		}
 		a.Canonical = &record.Canonical{Type: record.KindFileWrite, FileWrite: w}
-	case has(r, "stdout") || has(r, "stderr") || has(r, "interrupted"):
+	case value.Has(r, "stdout") || value.Has(r, "stderr") || value.Has(r, "interrupted"):
 		facts.ResultKind = record.ResultBash
-		facts.Stdout, facts.Stderr = unlessOutput(str(r, "stdout")), str(r, "stderr")
+		facts.Stdout, facts.Stderr = unlessOutput(value.Str(r, "stdout")), value.Str(r, "stderr")
 		facts.Interrupted = r["interrupted"] == true
 		c := &record.ShellCommand{}
 		if code, ok := firstNumber(r, "exitCode", "exit_code", "code"); ok {
 			c.ExitCode = &code
 		}
 		a.Canonical = &record.Canonical{Type: record.KindShellCommand, ShellCommand: c}
-	case has(file, "startLine") || has(file, "numLines"):
+	case value.Has(file, "startLine") || value.Has(file, "numLines"):
 		facts.ResultKind = record.ResultRead
-		start, _ := number(file["startLine"])
-		n, _ := number(file["numLines"])
-		read := &record.FileRead{Path: str(file, "filePath"), LineStart: max(start, 0)}
+		start, _ := value.Number(file["startLine"])
+		n, _ := value.Number(file["numLines"])
+		read := &record.FileRead{Path: value.Str(file, "filePath"), LineStart: max(start, 0)}
 		if n > 0 {
 			read.LineEnd = max(start+n-1, 0)
 		}
 		if read.LineEnd == 0 && n != 0 || read.LineEnd > 0 && read.LineEnd-read.LineStart+1 != n {
 			facts.NumLines = n
 		}
-		facts.TotalLines, _ = number(file["totalLines"])
+		facts.TotalLines, _ = value.Number(file["totalLines"])
 		a.Canonical = &record.Canonical{Type: record.KindFileRead, FileRead: read}
-	case has(r, "agentId") || has(r, "description") && has(r, "prompt"):
+	case value.Has(r, "agentId") || value.Has(r, "description") && value.Has(r, "prompt"):
 		facts.ResultKind = record.ResultTask
-		facts.Description, facts.Status = str(r, "description"), str(r, "status")
-		text := str(r, "result")
+		facts.Description, facts.Status = value.Str(r, "description"), value.Str(r, "status")
+		text := value.Str(r, "result")
 		if text == "" {
 			text = (&record.Action{Output: outputParts(r["content"])}).OutputText()
 		}
 		facts.Text = unlessOutput(text)
-		a.Canonical = &record.Canonical{Type: record.KindSubagent, Subagent: &record.Subagent{TrajectoryID: str(r, "agentId")}}
+		a.Canonical = &record.Canonical{Type: record.KindSubagent, Subagent: &record.Subagent{TrajectoryID: value.Str(r, "agentId")}}
 	default:
 		facts.ResultKind, facts.Keys = record.ResultOther, slices.Sorted(maps.Keys(r))
 	}

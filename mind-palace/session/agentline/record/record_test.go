@@ -11,17 +11,18 @@ import (
 )
 
 // full is a record with every field of every type set, its texts "secret",
-// and an event for each payload.
+// and an event for each payload. A canonical inside a multi has no multi of
+// its own, or there would be no end to it.
 func full(t *testing.T) Record {
 	t.Helper()
 	var r Record
-	fill(reflect.ValueOf(&r).Elem())
+	fill(reflect.ValueOf(&r).Elem(), nil)
 	e := r.Events[0]
 	r.Events = []Event{{Session: e.Session}, {Trajectory: e.Trajectory}, {Step: e.Step}, {Action: e.Action}, {Extension: e.Extension}}
 	return r
 }
 
-func fill(v reflect.Value) {
+func fill(v reflect.Value, within []reflect.Type) {
 	switch v.Kind() {
 	case reflect.String:
 		v.SetString("secret")
@@ -30,16 +31,20 @@ func fill(v reflect.Value) {
 	case reflect.Bool:
 		v.SetBool(true)
 	case reflect.Pointer:
+		if slices.Contains(within, v.Type().Elem()) {
+			return
+		}
 		v.Set(reflect.New(v.Type().Elem()))
-		fill(v.Elem())
+		fill(v.Elem(), within)
 	case reflect.Slice:
 		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
-		fill(v.Index(0))
+		fill(v.Index(0), within)
 	case reflect.Map:
 		v.Set(reflect.ValueOf(map[string]any{"any": "secret"}))
 	case reflect.Struct:
+		within = append(slices.Clone(within), v.Type())
 		for i := range v.NumField() {
-			fill(v.Field(i))
+			fill(v.Field(i), within)
 		}
 	default:
 		panic("the test does not know how to fill a " + v.Type().String())
@@ -84,7 +89,8 @@ func TestStoredKeepsTheDesignsFields(t *testing.T) {
 	slices.Sort(got)
 
 	want := []string{"v", "agent", "native", "model", "cwd"}
-	action := []string{"action_id", "name", "errored", "canonical/type", "canonical/shell_command/exit_code"}
+	action := []string{"action_id", "name", "errored", "canonical/type", "canonical/shell_command/exit_code",
+		"canonical/multi/actions[]/type", "canonical/multi/actions[]/shell_command/exit_code"}
 	for _, f := range []string{
 		"source", "stop_reason", "content[]/type", "content[]/action_id",
 		"metrics/input_tokens", "metrics/output_tokens", "metrics/cache_read_tokens", "metrics/cache_write_tokens",
@@ -171,6 +177,23 @@ func TestShownRole(t *testing.T) {
 			s.Extensions = Extend(StepFacts{Injected: tc.injected})
 		}
 		if got := s.ShownRole(); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+func TestCheckedTexts(t *testing.T) {
+	for name, tc := range map[string]struct {
+		facts StepFacts
+		want  []string
+	}{
+		"blocks":              {StepFacts{}, []string{"one", "two"}},
+		"a plain string":      {StepFacts{StringContent: true}, nil},
+		"injected by Claude":  {StepFacts{Injected: &Injected{Role: "user"}}, []string{"one", "two"}},
+		"injected with kinds": {StepFacts{Injected: &Injected{Role: "user", Kinds: []string{"environment"}}}, nil},
+	} {
+		s := &Step{Content: []Part{TextPart("one"), {Type: PartImage}, TextPart("two")}, Extensions: Extend(tc.facts)}
+		if got := s.CheckedTexts(); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: %q, want %q", name, got, tc.want)
 		}
 	}
