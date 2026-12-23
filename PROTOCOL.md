@@ -1860,7 +1860,7 @@ the same `subtype`:
 | `subtype` | Fields | Codex line |
 |---|---|---|
 | `turn_duration` | `duration_ms` (from `durationMs`) | the end of a turn that says how long it took (`duration_ms`) |
-| `api_error` | `status`, `message`, `retry` (from `status`/`error.status`, `message`/`error.message`, `retryAttempt`); the `error-flag` enrichment marks the line `api_error` | the end of a turn an error ended: `status` or `message`, and `duration_ms` when the line has it; no `retry` |
+| `api_error` | `status`, `message`, `retry` (from `status`/`error.status`, `message`/`error.message`, `retryAttempt`); the `error-flag` enrichment marks the line `api_error` | the end of a turn an error ended: `message`, `status` when Codex names an HTTP status, and `duration_ms` when the line has it; no `retry` |
 | `compact_boundary` | `trigger`, `pre_tokens`, `post_tokens` (from `compactMetadata`) | `compacted`: only the summary, if it has one, as `text` |
 | `stop_hook_summary` | `hook_count`, `hook_error` (any entry in `hookErrors`) | none |
 | `away_summary` and others | `text` only | none |
@@ -1894,7 +1894,7 @@ known by the status `declined` of its item or by the texts in
 
 A call that ran and failed is a `tool_failure` without `rejected`. Codex can
 tell of one failure on several lines, so each such line has the
-`tool_use_id` too and the failure is counted once; a Claude Code line has the
+`tool_use_id` too, by which a failure can be counted once; a Claude Code line has the
 id only when the call was refused.
 
 The hook events of a refused call (written before the refusal) are not
