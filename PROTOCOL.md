@@ -1170,7 +1170,10 @@ same rules (`session/ingest`):
   `ip`, `mac`, `username`, `uid`, `platform`, `arch`, `os_release`,
   `os_type`) and `created_at`, then inserted into `hook_events` with a
   ten-second timeout. The session store the daemon, the CLI and `server run`
-  open (`capturing`) fills `agent_event` on the way in (below).
+  open (`capturing`) fills `agent_event` on the way in (below). Its layers,
+  from the outside: `agentstore` (`agent_event`), redaction and exclusion,
+  `linestore` (`agent_line`, section 11.1), the session events (section
+  7.15) and the store.
 - When the insert fails, `created_at` becomes RFC 3339 text and the stamped
   document is appended to the WAL (`events.wal`, one JSON object per line,
   mode 0600). The daemon flushes the WAL after binding and every minute;
@@ -4366,7 +4369,7 @@ holds the line as the agent wrote it (`line`), its keys, `account_id`,
 | Field | Written by | Read by |
 |---|---|---|
 | `agent` | the client that sends the line: the agent whose format `line` has (`"codex"`). Absent for Claude Code, whose documents are unchanged | every read of whole lines and `POST /error-lines`, on a line that has it |
-| `agent_line` | the process that stores the line, never a client (it is not in the JSON of a line): the short form of the line's neutral record (`session/agentline/record`), its facts without the text `line` holds | no read of whole lines: `POST /transcript-lines/query`, `POST /subagent-lines/query`, `POST /error-lines`, `GET /sessions/{id}/full` and the `session_full` view leave it out |
+| `agent_line` | the process that stores the line, never a client (it is not in the JSON of a line, and a server computes its own): the short form of the line's neutral record (`session/agentline/record`), its facts without the text `line` holds. `linestore` makes it from the masked line. A line it cannot fully read is stored all the same, with what could be read; its agent and type, never its content, are logged once per process, and the daemon logs the counts when it stops | no read of whole lines: `POST /transcript-lines/query`, `POST /subagent-lines/query`, `POST /error-lines`, `GET /sessions/{id}/full` and the `session_full` view leave it out |
 | `cwd` | the client, on a line of another agent than Claude Code: the folder the session was in at that line | nothing: it is sent with the line and not stored |
 
 `line`, `agent` and `agent_line` are one unit: every write of a line sets

@@ -527,6 +527,28 @@ func TestSessionDaemonServesHealthAndStopsOnCancel(t *testing.T) {
 	}
 }
 
+// The daemon says at its end which types of lines it could not fully read.
+func TestSessionDaemonLogsNotedLinesAtItsEnd(t *testing.T) {
+	sessionEnv(t, memsession.New())
+	st := capturing(memsession.New(), session.Config{}, nil)
+	if err := st.UpsertTranscriptLines(context.Background(), []session.TranscriptLine{
+		{SessionID: "s1", Line: map[string]any{"type": "daemon-end-test", "text": "private words"}}}); err != nil {
+		t.Fatal(err)
+	}
+	addr := freeAddr(t)
+	rc := startCommand(t, "session", "--config", filepath.Join(privateDir(t), "none.json"), "daemon", "--addr", addr)
+	waitFor(t, "daemon health", func() bool { return healthy(addr) })
+	if strings.Contains(rc.stderr.String(), "daemon-end-test") {
+		t.Errorf("logged before the end: %s", rc.stderr.String())
+	}
+	if code := rc.stop(t); code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	if got := rc.stderr.String(); !strings.Contains(got, "daemon-end-test") || strings.Contains(got, "private") {
+		t.Errorf("stderr = %q, want the type and nothing of the line", got)
+	}
+}
+
 // A second daemon of the same config exits 0 with an already-running note:
 // the first holds the lock next to the socket.
 func TestSessionDaemonExitsZeroWhenAlreadyRunning(t *testing.T) {
