@@ -5,31 +5,18 @@
   </picture>
 </p>
 
+
 # clued
 
-A Claude Code plugin that gives an agent a memory of its own work (its MCP
-servers and skills also run in other agents), backed by one
-Go binary, `mind-palace`:
-
-- **Session capture.** Every hook event Claude Code emits (all but
-  `SessionStart`, which starts the daemon instead of being relayed), every
-  transcript line, subagent transcript, tool-result blob and file-history
-  backup is mirrored into MongoDB in real time by a local daemon, enriched with
-  structured metadata, and searchable from any machine that shares the
-  database. A session can be restored to disk elsewhere and resumed. In
-  [remote mode](#remote-mode) the same data goes to a clued server over
-  HTTPS instead, and the machine needs neither MongoDB nor a daemon.
-- **Plans and stories.** Design/implementation plans and issue-tracker
-  stories are stored as Markdown with YAML front matter under `docs/plans`
-  and `docs/stories`, validated against JSON Schemas, moved through a status
-  workflow and linked to each other, with the same operations over a CLI,
-  HTTP, WebSockets and MCP.
-
-Both are exposed as MCP tools (to Claude Code the plugin registers them itself;
-any MCP client can use them, see [Other agents](#other-agents)). The
-plugin is bash hooks, a shim (`scripts/clued`) and the skills; everything
-else is the `mind-palace` binary. See [`mind-palace/README.md`](mind-palace/README.md)
-for the plan and story service in depth.
+clued is a Claude Code plugin that gives an agent a memory of its own work.
+Every session is captured as it happens (hook events, transcript, commands,
+edits, errors, token usage) and can be searched, summarised, restored and
+exported; the agent keeps notes and handoffs between sessions; plans and
+stories live in the repository as Markdown and change through MCP tools;
+and each session starts with a report of where the project stands. One Go
+binary, `mind-palace`, does all of it, locally against MongoDB or against
+a clued server you host. Its MCP servers and skills also run in Codex,
+Cursor, Gemini CLI and VS Code with Copilot.
 
 ## Prerequisites
 
@@ -106,15 +93,78 @@ the server stack, and the data. It does not remove the plugin itself; finish
 with `/plugin uninstall clued@clued` (and `/plugin marketplace remove clued`),
 then `/reload-plugins`.
 
-## Other agents
+For an agent other than Claude Code (Codex, Cursor, Gemini CLI, VS Code with
+Copilot) the two MCP servers and the skills install by hand, without session
+capture: see [docs/other-agents.md](docs/other-agents.md). To host a clued
+server for several machines, see [docs/server.md](docs/server.md).
 
-The two MCP servers and the skills also run in Codex, Cursor, Gemini CLI and
-VS Code with Copilot, without session capture: see
-[`docs/other-agents.md`](docs/other-agents.md) for the binary install and each agent's
-config. Codex can also install the skills as a plugin from this repository's Codex
-marketplace (`codex plugin marketplace add robbiebyrd/clued`, then
-`codex plugin add clued@clued`); its MCP servers still go in
-`~/.codex/config.toml`.
+## A short tour
+
+**Session start.** The plugin's `SessionStart` hook starts the local daemon
+(local mode) and injects the prime report: the environment, the clued
+config in use, the first lines of README.md and AGENTS.md, the branch and
+its divergence from the base branch, the last commits, the diff stat, the
+open stories and plans, the last captured session and the project's memory
+bundle, then the build tool it detected. Ask for it again with
+`/clued-prime`; `/clued-context` answers one question from the same
+collector instead of running ad-hoc shell commands.
+
+**Yesterday.** Ask the agent what it did last time on this project. It
+calls `find_sessions`, then `get_session_context` or `get_activities`, and
+answers from the capture, not from memory of the conversation. "What did
+we decide about X" goes through `search_transcripts` and `search_memory`.
+
+**Memory.** Before it stops, the agent writes a handoff with `remember`
+(`/clued-remember` asks for one); the next session starts with it. Notes
+and a pinned note work the same way, and clued writes daily, weekly and
+monthly roll-ups on its own ([docs/memory.md](docs/memory.md)).
+
+**Plans and stories.** "Write a plan for X" ends in `plan_create`, not a
+loose file: the plan lands under `docs/plans/` with YAML front matter, a
+status workflow and links to the stories that implement it; a hook denies
+hand edits and names the tool to use. The VSCode side panel shows the same
+documents ([docs/plans-and-stories.md](docs/plans-and-stories.md)).
+
+**Where the data lives.** Local mode: sessions in the MongoDB that
+`mongoUrl` names, the config at `~/.claude/plugins/data/clued/config.json`,
+the daemon on a Unix socket in the same directory. Remote mode: on the clued
+server, under the token's account. Plans and stories are always files in the
+repository. `mind-palace session find --limit 3` lists what was captured;
+`mind-palace session export <id> --format html` writes one session as a page.
+
+## Remote mode
+
+Remote mode replaces the MongoDB and the daemon on each machine with one
+clued server that several machines (or a cloud container that can only make
+HTTPS requests) share. The server stores sessions under each token's
+account, namespaces plans and stories per project (a slug derived from the
+repository's git origin) and runs the enrichers itself; `mind-palace server
+init` generates a container stack for it and `mind-palace server token
+create` mints the tokens. Running a server is [docs/server.md](docs/server.md);
+pointing a client at one is [Client setup](docs/server.md#client-setup), and
+[What runs on the client](docs/server.md#what-runs-on-the-client) is the
+mode-by-mode table.
+
+A client is in remote mode as soon as `config.json` has `serverUrl` set (or
+`CLUED_SERVER_URL` is in the environment); `serverToken` carries the token,
+and `/clued-setup` writes the file with mode `0600` for that reason. The URL
+must be `https://`; a plain `http://` URL is accepted only for a loopback
+host, or with `serverInsecure`. `mongoUrl`, `dbName` and `port` stay in the
+file but are not used.
+
+The session MCP tools (`find_sessions`, `restore_session`, …) and `mind-palace
+session …` work the same in both modes, against a server from this client's
+release or later. An older server, whose `/capabilities` has no
+`agentEvents`, cannot answer the typed file and shell-command rows: there
+`file_history` and `search_commands` fail with an error that asks to upgrade
+the server, while what uses them only in part goes on without them, with a
+note saying why: `get_session_context` (no `top_commands`, a `notes` line),
+the prime report's SESSION (`commands: unavailable (…)`), the `peers`
+template (`other agents: unavailable (…)`) and the peer guard (no warning,
+a line in `hook.log`). `mind-palace session whoami` is the
+connectivity probe: it prints the token's name, account and projects, exits
+2 when no server is configured and 10 when the server is unreachable or
+rejects the token.
 
 ## Free and paid
 
@@ -135,60 +185,37 @@ shared workspaces, SSO and compliance features. Plans, limits and prices are
 on https://clued.cloud/pricing, which is the source of truth when this
 summary and the page differ.
 
-## Remote mode
+## Guides
 
-Remote mode replaces the MongoDB and the daemon on each machine with one
-clued server that several machines (or one cloud container that can only
-make HTTPS requests) share: `mind-palace server run` serves the session
-transport, the per-project plan and story transport and `/api/v1/whoami`
-over HTTPS, every route behind bearer tokens that the operator mints with
-`mind-palace server token create --name <name> --project <slug>` and can
-revoke or extend (`token revoke`, `token grant`) without a restart. Sessions
-are stored under the token's account in the server's MongoDB; plans and
-stories are namespaced per project, a slug derived from the repository's git
-origin (`github.com__owner__repo`), and the token lists the projects it may
-use (`*` for all). Enrichment runs on the server. The server is hosted on a
-machine of your own with the Compose stack `mind-palace server init`
-generates (the server, `mongo:8` and an nginx front-end that terminates
-TLS with a generated CA, name-constrained to the stack's hosts, that
-`mind-palace server trust` installs in this machine's trust stores, or
-`--proxy none` for a terminator of your own) or from the binary; running it
-either way, from a source checkout, next to a local clued cloud, TLS and reverse-proxy setups, token
-management and the HTTPS `/mcp` endpoint are described in
-[`docs/server.md`](docs/server.md).
+| Page | What it covers |
+|---|---|
+| **Using clued** | |
+| [docs/session-capture.md](docs/session-capture.md) | What is captured, the daemon, the data model, enrichers, the session MCP tools and commands, configuration, live events |
+| [docs/memory.md](docs/memory.md) | Notes, handoffs, the pinned note, roll-ups, the engines and `session memory` |
+| [docs/plans-and-stories.md](docs/plans-and-stories.md) | Plans and stories: the files, the tools, the workflow, the VSCode side panel |
+| [docs/context.md](docs/context.md) | The context collector and the prime report |
+| [docs/context-templates.md](docs/context-templates.md) | Writing a context template of your own |
+| [docs/code-graph.md](docs/code-graph.md) | The code graph a clued server builds from collected code, and its six tools |
+| [docs/other-agents.md](docs/other-agents.md) | Codex, Cursor, Gemini CLI and VS Code with Copilot |
+| [docs/agents/using-clued.md](docs/agents/using-clued.md) | Give this to your agent: every tool, skill and rule, in its terms |
+| **Running clued** | |
+| [docs/plugin.md](docs/plugin.md) | What the plugin installs, where the hooks are registered, the shim, the hooks the binary serves |
+| [docs/server.md](docs/server.md) | Hosting a clued server: the stack, TLS, tokens, device login, client setup, cloud containers |
+| [docs/code-sync.md](docs/code-sync.md) | Mirroring a worktree's code to the server (opt-in, remote mode) |
+| [docs/github-app.md](docs/github-app.md) | The GitHub App that keeps a server in step with a repository |
+| **Developing clued** | |
+| [docs/development.md](docs/development.md) | Build, test, CI, the release job and the release binaries |
+| [PROTOCOL.md](PROTOCOL.md) | Every entrypoint: hooks, shim, daemon, MCP tools, server routes, CLI, config |
+| [AGENTS.md](AGENTS.md) | The rules and map an agent working on this repository reads |
+| [mind-palace/README.md](mind-palace/README.md) | The Go module: the plan and story service, storage plugins, the package map |
+| [vscode-extension/README.md](vscode-extension/README.md) | The VSCode side panel |
 
-A client is in remote mode as soon as `config.json` has `serverUrl` set (or
-`CLUED_SERVER_URL` is in the environment); `serverToken` carries the token,
-and `/clued-setup` writes the file with mode `0600` for that reason. The URL
-must be `https://`; a plain `http://` URL is accepted only for a loopback
-host, or with `serverInsecure`. `mongoUrl`, `dbName` and `port` stay in the
-file but are not used.
+## Contributing
 
-What runs on the client:
-
-| | Local mode (`serverUrl` empty) | Remote mode (`serverUrl` set) |
-|---|---|---|
-| Storage | MongoDB at `mongoUrl` | The server, over `remotesession` (sessions) and the `clued-server` store (plans and stories) |
-| Resident process | `mind-palace session daemon` on its socket and `127.0.0.1:<port>`, started by `session-start` | None |
-| Per hook event | `event-relay` POSTs to the daemon's socket, WAL when the socket is missing or the post fails | `event-relay` runs `scripts/clued hook run --agent claude-code --background`: stores the event, pushes the transcript delta and changed artifact files (catch-up state under `~/.claude/plugins/data/clued/catchup/`), replays the WAL and, with `codeSync` on, syncs the worktree's code ([Code sync](docs/code-sync.md)); failures go to `~/.claude/plugins/data/clued/hook.log`; 5 s budget, never fails the hook |
-| Session start | Starts or restarts the daemon, then `session backfill` | Relays the SessionStart event, then `session backfill` against the server |
-| `check-setup` | Config file and binary present | Also `session whoami`: warns once per session when the server is unreachable, the token is rejected, or the token does not cover this repository's project (with the `server token grant` command to run) |
-| Plans and stories | Files in the repository, plus the stores of `mind-palace.config.yaml` | Files stay primary; every write also goes to the server, and `mind-palace sync --from file --to clued-server` reconciles after an outage. A project a Clued Cloud workspace shares is server-primary: the files are copies, and a hand edit of a body is sent to the server by the next `mind-palace` command on that document (see below) |
-| Enrichers | In the daemon, from `enabledEnrichers`/`disabledEnrichers` | On the server, from the server's config |
-
-The session MCP tools (`find_sessions`, `restore_session`, …) and `mind-palace
-session …` work the same in both modes, against a server from this client's
-release or later. An older server, whose `/capabilities` has no
-`agentEvents`, cannot answer the typed file and shell-command rows: there
-`file_history` and `search_commands` fail with an error that asks to upgrade
-the server, while what uses them only in part goes on without them, with a
-note saying why: `get_session_context` (no `top_commands`, a `notes` line),
-the prime report's SESSION (`commands: unavailable (…)`), the `peers`
-template (`other agents: unavailable (…)`) and the peer guard (no warning,
-a line in `hook.log`). `mind-palace session whoami` is the
-connectivity probe: it prints the token's name, account and projects, exits
-2 when no server is configured and 10 when the server is unreachable or
-rejects the token.
+Issues and pull requests are welcome; [CONTRIBUTING.md](CONTRIBUTING.md)
+has the build, the tests and the sign-off rule (every commit carries a
+Developer Certificate of Origin sign-off). Report security issues privately
+as [SECURITY.md](SECURITY.md) says, never in a public issue.
 
 ## License
 
