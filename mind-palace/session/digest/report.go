@@ -180,8 +180,8 @@ func Build(ctx context.Context, svc *query.Service, p Period, opts Options) (Rep
 	return rep, nil
 }
 
-// subagentAnswers are the last messages of the sub-agents of a session that is
-// not Claude Code's, by their author; nil when the report needs none. They
+// subagentAnswers are the last messages before the period's end of the
+// sub-agents of a session that is not Claude Code's, by their author; nil when the report needs none. They
 // are of kind "other", as most lines are, so they are read apart, with a
 // limit of their own: they take no row of the report's.
 func subagentAnswers(ctx context.Context, svc *query.Service, s session.Doc, acts []query.Activity, p Period, wanted map[string]bool) (map[string]string, error) {
@@ -198,7 +198,7 @@ func subagentAnswers(ctx context.Context, svc *query.Service, s session.Doc, act
 	}
 	answers := map[string]string{}
 	for _, a := range others { // newest first
-		if _, seen := answers[a.Author]; !seen && a.Author != "" {
+		if _, seen := answers[a.Author]; !seen && a.Author != "" && activityTime(a).Before(p.To) {
 			answers[a.Author] = a.Detail
 		}
 	}

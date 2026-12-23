@@ -195,3 +195,20 @@ func TestDigestOfALongSession(t *testing.T) {
 		}
 	}
 }
+
+// TestDigestTakesTheAnswerOfItsDay: what the subagent said on a later day is
+// no answer in the report of the day before.
+func TestDigestTakesTheAnswerOfItsDay(t *testing.T) {
+	message := func(day, text string) string {
+		return fmt.Sprintf(`{"type":"response_item","timestamp":"%sT10:00:00Z","payload":{"type":"agent_message","author":"/root/review","content":[{"type":"input_text","text":%q}]}}`, day, text)
+	}
+	lines := append(codexSpawn("c-1", `{"task_name":"/root/review"}`, "Two nits found."), message("2026-01-16", "Release notes drafted."))
+	st := seedLines(t, "2026-01-15", session.AgentCodex, lines)
+	if tasks := tasksOf(reportOf(t, st, "2026-01-15", Options{})); len(tasks) != 1 || tasks[0].Returned != "Two nits found." {
+		t.Errorf("tasks = %+v, want the answer of the day", tasks)
+	}
+	st = seedLines(t, "2026-01-15", session.AgentCodex, append(codexSpawn("c-1", `{"task_name":"/root/review"}`), message("2026-01-16", "Two nits found.")))
+	if tasks := tasksOf(reportOf(t, st, "2026-01-15", Options{})); len(tasks) != 1 || tasks[0].Returned != "" {
+		t.Errorf("tasks = %+v, want no answer yet", tasks)
+	}
+}
