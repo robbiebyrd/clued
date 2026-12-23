@@ -101,6 +101,16 @@ func TestSearchTextOfACutCredential(t *testing.T) {
 
 func tail(s string) string { return s[max(0, len(s)-80):] }
 
+// TestSearchTextOfAMessageBetweenAgents: what a subagent answered is no
+// instruction of the harness, and only this line has it.
+func TestSearchTextOfAMessageBetweenAgents(t *testing.T) {
+	answer := strings.Repeat("I read the ledger. ", 100) + "The race is in checkoutLedger."
+	doc := codexLine(t, "response_item", `{"type":"agent_message","author":"/root/a","content":[{"type":"input_text","text":"`+answer+`"}]}`)
+	if got := enrichOf(t, SearchText, doc); got != answer {
+		t.Errorf("%d bytes of the answer are searched, want all %d", len(got.(string)), len(answer))
+	}
+}
+
 func TestEmbeddingSkipsInjectedText(t *testing.T) {
 	const added, written = "Use tabs in this repository, never spaces.", "Please page the session store."
 	if got, ok := EmbedText(injectedMessage(t, added, written)); !ok || got != written {

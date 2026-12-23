@@ -2,6 +2,7 @@ package agentline
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -18,7 +19,7 @@ func OfDoc(d session.Doc) Record {
 
 // InjectedSearchChars is how many characters of a part the harness added,
 // one with kinds, LineText takes: such instructions would otherwise crowd
-// the search.
+// the search. A message between agents is none and is taken whole.
 const InjectedSearchChars = 1024
 
 // inputBytes is where LineText cuts the arguments of a call.
@@ -58,7 +59,7 @@ func LineTextCut(r Record, end func(text string, at int) int) string {
 
 func addStep(add func(string), s *record.Step, end func(string, int) int) {
 	in := s.Extensions.Facts().Injected
-	cutParts := in != nil && len(in.Kinds) > 0
+	cutParts := in != nil && len(in.Kinds) > 0 && !slices.Contains(in.Kinds, record.InjectedAgentMessage)
 	calls := s.Actions // one for each action part, in the same order
 	for _, p := range s.Content {
 		switch {
