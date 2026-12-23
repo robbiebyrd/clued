@@ -1,0 +1,87 @@
+{"block_count":0,"char_count":0,"token_estimate":0,"word_count":0}
+    permission-mode-plan, mode-accept-edits, slug, ai-title, snapshot-with-files, snapshot-empty, last-prompt,
+    prompt-string, meta-string, compact-summary, compact-boundary, compact-boundary-flat, api-error-nested,
+    api-error-flat, api-error-string, api-error-content-only, turn-duration, stop-hook-summary-clean,
+    stop-hook-summary-errors, away-summary, system-without-subtype, queue-enqueue, queue-dequeue, summary,
+    summary-and-content, top-level-text, top-level-list-content, custom-title-short-key, custom-title,
+    ai-title-after-custom, pr-link-href, pr-link-pr_link, pr-link-prLink, pr-link-link, pr-link-url, pr-link,
+    worktree-state, permission-mode-snake-key, permission-mode-default, unknown-type, raw-not-json,
+    bare-json-string, attachment-hook-success, attachment-hook-error, attachment-file, attachment-queued-command,
+    attachment-without-type, copy-user, copy-system, assistant-string-content, assistant-empty-content,
+    user-without-message, turn-duration-as-duration_ms, turn-duration-as-duration, compact-boundary-snake-keys,
+    api-error-status, api-error-status_code, api-error-nested-statusCode, api-error-nested-status_code,
+    prompt-with-offset-time, prompt-next-day, sidechain-prompt, trailing-record-without-cwd
+{"block_count":1,"char_count":39,"token_estimate":10,"word_count":7}
+    reply-text, role-unlike-type
+{"block_count":1,"char_count":36,"token_estimate":9,"word_count":7}
+    thinking
+{"block_count":1,"char_count":0,"token_estimate":0,"word_count":0}
+    thinking-empty, thinking-redacted, call-bash-exit-1, result-bash-exit-1, call-read, result-read,
+    call-read-image, result-read-image, call-grep, result-grep, call-glob, result-glob, call-ls, result-ls,
+    call-edit, result-edit, call-write, result-write, call-write-update, result-write-update, call-multiedit,
+    result-multiedit, call-notebook-edit, result-notebook-edit, call-bash-masked, result-bash-masked,
+    call-bash-interrupted, result-bash-interrupted, call-bash-exit-code-field, result-bash-exit-code-field,
+    call-bash-long-output, result-bash-long-output, call-bash-secrets, result-bash-secrets, call-commit,
+    result-commit, call-task, result-task, call-agent-async, result-agent-async, call-task-result-string,
+    result-task-result-string, call-webfetch, result-webfetch, call-skill, result-skill, call-skill-forked,
+    result-skill-forked, call-mcp, result-mcp, call-todo-no-input, result-todo-no-input, result-without-call,
+    call-refused-check, refused-permission, call-refused-edit, refused-hook-list, refused-validation,
+    refused-declined, refused-rejected, refused-symlink, refused-blocked, not-refused-blocked-inside,
+    call-other-with-query, call-other-with-description, call-other-with-command, call-other-with-file_path,
+    call-other-with-pattern, call-other-with-prompt, call-grep-path-only, result-only-stdout, result-only-stderr,
+    result-only-interrupted, result-read-only-start, result-read-only-count, call-bash-in-subfolder,
+    result-bash-in-subfolder, call-bash-in-other-folder, result-bash-in-other-folder, call-bash-passes,
+    result-bash-passes, call-edit-after-check, result-edit-after-check, call-read-again-1, result-read-again-1,
+    call-read-again-2, call-read-again-3
+{"block_count":3,"char_count":20,"token_estimate":5,"word_count":4}
+    prompt-blocks
+{"block_count":4,"char_count":37,"token_estimate":10,"word_count":6}
+    reply-several-blocks
+{"block_count":2,"char_count":0,"token_estimate":0,"word_count":0}
+    result-two-blocks
+{"block_count":1,"char_count":100,"token_estimate":25,"word_count":21}
+    reply-code-fences
+{"block_count":2,"char_count":42,"token_estimate":11,"word_count":7}
+    result-and-text
+{"block_count":1,"char_count":79,"token_estimate":20,"word_count":12}
+    meta-blocks
+{"block_count":1,"char_count":25,"token_estimate":7,"word_count":4}
+    synthetic-api-error
+{"block_count":0,"char_count":11,"token_estimate":3,"word_count":2}
+    history-slash
+{"block_count":0,"char_count":20,"token_estimate":5,"word_count":4}
+    history-question
+{"block_count":0,"char_count":18,"token_estimate":5,"word_count":4}
+    history-instruction
+{"block_count":0,"char_count":4,"token_estimate":1,"word_count":1}
+    history-approval
+{"block_count":0,"char_count":14,"token_estimate":4,"word_count":3}
+    history-correction, history-feedback
+{"block_count":0,"char_count":2,"token_estimate":1,"word_count":0}
+    history-blank
+{"block_count":2,"char_count":34,"token_estimate":9,"word_count":6}
+    copy-user-blocks
+{"block_count":3,"char_count":52,"token_estimate":13,"word_count":8}
+    copy-assistant
+{"block_count":1,"char_count":19,"token_estimate":5,"word_count":4}
+    assistant-long-prompt
+{"block_count":3,"char_count":0,"token_estimate":0,"word_count":0}
+    assistant-unknown-block
+{"block_count":1,"char_count":56,"token_estimate":14,"word_count":11}
+    assistant-error-text
+{"block_count":1,"char_count":43,"token_estimate":11,"word_count":8}
+    assistant-without-role
+{"block_count":1,"char_count":31,"token_estimate":8,"word_count":6}
+    assistant-without-id-or-time
+{"block_count":1,"char_count":46,"token_estimate":12,"word_count":8}
+    assistant-bad-time
+{"block_count":1,"char_count":27,"token_estimate":7,"word_count":5}
+    assistant-odd-usage
+{"block_count":1,"char_count":38,"token_estimate":10,"word_count":7}
+    reply-newest-request
+{"block_count":1,"char_count":40,"token_estimate":10,"word_count":8}
+    sidechain-reply
+{"block_count":1,"char_count":22,"token_estimate":6,"word_count":3}
+    synthetic-no-response
+{"block_count":1,"char_count":28,"token_estimate":7,"word_count":5}
+    reply-zero-usage

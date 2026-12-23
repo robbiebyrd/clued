@@ -1,0 +1,113 @@
+{"hook_event_ids":[],"tool_use_ids":[]}
+    permission-mode-plan, mode-accept-edits, slug, ai-title, snapshot-with-files, snapshot-empty, last-prompt,
+    prompt-string, reply-text, thinking, thinking-empty, thinking-redacted, prompt-blocks, result-two-blocks,
+    reply-code-fences, result-bash-exit-1, result-read, result-read-image, result-grep, result-glob, result-ls,
+    result-edit, result-write, result-write-update, result-multiedit, result-notebook-edit, result-bash-masked,
+    result-bash-interrupted, result-bash-exit-code-field, result-bash-long-output, result-bash-secrets,
+    result-commit, result-task, result-agent-async, result-task-result-string, result-webfetch, result-skill,
+    result-skill-forked, result-mcp, result-todo-no-input, result-without-call, result-and-text,
+    refused-permission, refused-hook-list, refused-validation, refused-declined, refused-rejected,
+    refused-symlink, refused-blocked, not-refused-blocked-inside, meta-string, meta-blocks, compact-summary,
+    compact-boundary, compact-boundary-flat, api-error-nested, api-error-flat, api-error-string,
+    api-error-content-only, turn-duration, stop-hook-summary-clean, stop-hook-summary-errors, away-summary,
+    system-without-subtype, synthetic-api-error, queue-enqueue, queue-dequeue, summary, summary-and-content,
+    top-level-text, top-level-list-content, custom-title-short-key, custom-title, ai-title-after-custom,
+    pr-link-href, pr-link-pr_link, pr-link-prLink, pr-link-link, pr-link-url, pr-link, worktree-state,
+    permission-mode-snake-key, permission-mode-default, unknown-type, raw-not-json, bare-json-string,
+    attachment-file, attachment-queued-command, attachment-without-type, history-slash, history-question,
+    history-instruction, history-approval, history-correction, history-feedback, history-blank, copy-user,
+    copy-user-blocks, copy-system, assistant-string-content, assistant-long-prompt, assistant-empty-content,
+    assistant-unknown-block, assistant-error-text, assistant-without-role, user-without-message,
+    assistant-without-id-or-time, assistant-bad-time, assistant-odd-usage, result-only-stdout,
+    result-only-stderr, result-only-interrupted, result-read-only-start, result-read-only-count,
+    turn-duration-as-duration_ms, turn-duration-as-duration, compact-boundary-snake-keys, api-error-status,
+    api-error-status_code, api-error-nested-statusCode, api-error-nested-status_code, role-unlike-type,
+    prompt-with-offset-time, result-bash-in-subfolder, result-bash-in-other-folder, result-bash-passes,
+    result-edit-after-check, result-read-again-1, prompt-next-day, reply-newest-request, sidechain-reply,
+    sidechain-prompt, synthetic-no-response, reply-zero-usage, trailing-record-without-cwd
+{"hook_event_ids":[],"tool_use_ids":["toolu_two_a","toolu_two_b"]}
+    reply-several-blocks
+{"hook_event_ids":["hook event 1 of toolu_bash_fail","hook event 2 of toolu_bash_fail"],"tool_use_ids":["toolu_bash_fail"]}
+    call-bash-exit-1
+{"hook_event_ids":[],"tool_use_ids":["toolu_read"]}
+    call-read
+{"hook_event_ids":[],"tool_use_ids":["toolu_read_image"]}
+    call-read-image
+{"hook_event_ids":[],"tool_use_ids":["toolu_grep"]}
+    call-grep
+{"hook_event_ids":[],"tool_use_ids":["toolu_glob"]}
+    call-glob
+{"hook_event_ids":[],"tool_use_ids":["toolu_ls"]}
+    call-ls
+{"hook_event_ids":["hook event 1 of toolu_edit","hook event 2 of toolu_edit"],"tool_use_ids":["toolu_edit"]}
+    call-edit, attachment-hook-success
+{"hook_event_ids":[],"tool_use_ids":["toolu_write"]}
+    call-write
+{"hook_event_ids":[],"tool_use_ids":["toolu_write_update"]}
+    call-write-update
+{"hook_event_ids":[],"tool_use_ids":["toolu_multiedit"]}
+    call-multiedit
+{"hook_event_ids":[],"tool_use_ids":["toolu_notebook"]}
+    call-notebook-edit
+{"hook_event_ids":[],"tool_use_ids":["toolu_bash_masked"]}
+    call-bash-masked
+{"hook_event_ids":[],"tool_use_ids":["toolu_bash_interrupted"]}
+    call-bash-interrupted
+{"hook_event_ids":[],"tool_use_ids":["toolu_bash_code"]}
+    call-bash-exit-code-field
+{"hook_event_ids":[],"tool_use_ids":["toolu_bash_long"]}
+    call-bash-long-output
+{"hook_event_ids":[],"tool_use_ids":["toolu_bash_secrets"]}
+    call-bash-secrets
+{"hook_event_ids":[],"tool_use_ids":["toolu_commit"]}
+    call-commit
+{"hook_event_ids":[],"tool_use_ids":["toolu_task"]}
+    call-task
+{"hook_event_ids":[],"tool_use_ids":["toolu_agent"]}
+    call-agent-async
+{"hook_event_ids":[],"tool_use_ids":["toolu_task_string"]}
+    call-task-result-string
+{"hook_event_ids":[],"tool_use_ids":["toolu_webfetch"]}
+    call-webfetch
+{"hook_event_ids":[],"tool_use_ids":["toolu_skill"]}
+    call-skill, copy-assistant
+{"hook_event_ids":[],"tool_use_ids":["toolu_skill_forked"]}
+    call-skill-forked
+{"hook_event_ids":[],"tool_use_ids":["toolu_mcp"]}
+    call-mcp
+{"hook_event_ids":[],"tool_use_ids":["toolu_todo"]}
+    call-todo-no-input
+{"hook_event_ids":[],"tool_use_ids":["toolu_refused_check"]}
+    call-refused-check
+{"hook_event_ids":[],"tool_use_ids":["toolu_refused_edit"]}
+    call-refused-edit
+{"hook_event_ids":[],"tool_use_ids":["toolu_unknown"]}
+    attachment-hook-error
+{"hook_event_ids":[],"tool_use_ids":["toolu_other_query"]}
+    call-other-with-query
+{"hook_event_ids":[],"tool_use_ids":["toolu_other_description"]}
+    call-other-with-description
+{"hook_event_ids":[],"tool_use_ids":["toolu_other_command"]}
+    call-other-with-command
+{"hook_event_ids":[],"tool_use_ids":["toolu_other_file_path"]}
+    call-other-with-file_path
+{"hook_event_ids":[],"tool_use_ids":["toolu_other_pattern"]}
+    call-other-with-pattern
+{"hook_event_ids":[],"tool_use_ids":["toolu_other_prompt"]}
+    call-other-with-prompt
+{"hook_event_ids":[],"tool_use_ids":["toolu_grep_path"]}
+    call-grep-path-only
+{"hook_event_ids":["hook event 1 of toolu_bash_sub"],"tool_use_ids":["toolu_bash_sub"]}
+    call-bash-in-subfolder
+{"hook_event_ids":[],"tool_use_ids":["toolu_bash_other"]}
+    call-bash-in-other-folder
+{"hook_event_ids":[],"tool_use_ids":["toolu_bash_pass"]}
+    call-bash-passes
+{"hook_event_ids":[],"tool_use_ids":["toolu_edit_late"]}
+    call-edit-after-check
+{"hook_event_ids":[],"tool_use_ids":["toolu_again_1"]}
+    call-read-again-1
+{"hook_event_ids":[],"tool_use_ids":["toolu_again_2"]}
+    call-read-again-2
+{"hook_event_ids":[],"tool_use_ids":["toolu_again_3"]}
+    call-read-again-3

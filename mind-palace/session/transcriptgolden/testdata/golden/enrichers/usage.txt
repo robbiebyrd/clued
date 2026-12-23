@@ -1,0 +1,67 @@
+(skipped)
+    permission-mode-plan, mode-accept-edits, slug, ai-title, snapshot-with-files, snapshot-empty, last-prompt,
+    prompt-string, prompt-blocks, result-two-blocks, call-bash-exit-1, result-bash-exit-1, call-read,
+    result-read, call-read-image, result-read-image, call-grep, result-grep, call-glob, result-glob, call-ls,
+    result-ls, call-edit, result-edit, call-write, result-write, call-write-update, result-write-update,
+    call-multiedit, result-multiedit, call-notebook-edit, result-notebook-edit, call-bash-masked,
+    result-bash-masked, call-bash-interrupted, result-bash-interrupted, call-bash-exit-code-field,
+    result-bash-exit-code-field, call-bash-long-output, result-bash-long-output, call-bash-secrets,
+    result-bash-secrets, call-commit, result-commit, call-task, result-task, call-agent-async,
+    result-agent-async, call-task-result-string, result-task-result-string, call-webfetch, result-webfetch,
+    call-skill, result-skill, call-skill-forked, result-skill-forked, call-mcp, result-mcp, call-todo-no-input,
+    result-todo-no-input, result-without-call, result-and-text, refused-permission, call-refused-edit,
+    refused-hook-list, refused-validation, refused-declined, refused-rejected, refused-symlink, refused-blocked,
+    not-refused-blocked-inside, meta-string, meta-blocks, compact-summary, compact-boundary,
+    compact-boundary-flat, api-error-nested, api-error-flat, api-error-string, api-error-content-only,
+    turn-duration, stop-hook-summary-clean, stop-hook-summary-errors, away-summary, system-without-subtype,
+    synthetic-api-error, queue-enqueue, queue-dequeue, summary, summary-and-content, top-level-text,
+    top-level-list-content, custom-title-short-key, custom-title, ai-title-after-custom, pr-link-href,
+    pr-link-pr_link, pr-link-prLink, pr-link-link, pr-link-url, pr-link, worktree-state,
+    permission-mode-snake-key, permission-mode-default, unknown-type, raw-not-json, bare-json-string,
+    attachment-hook-success, attachment-hook-error, attachment-file, attachment-queued-command,
+    attachment-without-type, history-slash, history-question, history-instruction, history-approval,
+    history-correction, history-feedback, history-blank, copy-user, copy-user-blocks, copy-assistant,
+    copy-system, assistant-without-role, user-without-message, call-other-with-query,
+    call-other-with-description, call-other-with-command, call-other-with-file_path, call-other-with-pattern,
+    call-other-with-prompt, call-grep-path-only, result-only-stdout, result-only-stderr, result-only-interrupted,
+    result-read-only-start, result-read-only-count, turn-duration-as-duration_ms, turn-duration-as-duration,
+    compact-boundary-snake-keys, api-error-status, api-error-status_code, api-error-nested-statusCode,
+    api-error-nested-status_code, role-unlike-type, prompt-with-offset-time, call-bash-in-subfolder,
+    result-bash-in-subfolder, call-bash-in-other-folder, result-bash-in-other-folder, call-bash-passes,
+    result-bash-passes, call-edit-after-check, result-edit-after-check, call-read-again-1, result-read-again-1,
+    call-read-again-2, call-read-again-3, prompt-next-day, sidechain-prompt, synthetic-no-response,
+    trailing-record-without-cwd
+{"cache_creation_1h_tokens":300,"cache_creation_input_tokens":400,"cache_read_input_tokens":1000,"context_tokens":1412,"day":"2026-01-15","input_tokens":12,"message_id":"msg_01","model":"claude-opus-4-1-20250805","output_tokens":5}
+    reply-text
+{"cache_creation_1h_tokens":300,"cache_creation_input_tokens":400,"cache_read_input_tokens":1000,"context_tokens":1412,"day":"2026-01-15","input_tokens":12,"message_id":"msg_01","model":"claude-opus-4-1-20250805","output_tokens":45}
+    thinking
+{"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":1400,"context_tokens":1403,"day":"2026-01-15","input_tokens":3,"message_id":"msg_02","model":"claude-opus-4-1-20250805","output_tokens":7}
+    thinking-empty, thinking-redacted
+{"cache_creation_1h_tokens":0,"cache_creation_input_tokens":100,"cache_read_input_tokens":1500,"context_tokens":1604,"day":"2026-01-15","input_tokens":4,"message_id":"msg_03","model":"claude-opus-4-1-20250805","output_tokens":60}
+    reply-several-blocks
+{"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":1600,"context_tokens":1605,"day":"2026-01-15","input_tokens":5,"message_id":"msg_04","model":"claude-opus-4-1-20250805","output_tokens":40}
+    reply-code-fences
+{"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":1700,"context_tokens":1706,"day":"2026-01-15","input_tokens":6,"message_id":"msg_05","model":"claude-opus-4-1-20250805","output_tokens":9}
+    call-refused-check
+{"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":120000,"context_tokens":120100,"day":"2026-01-15","input_tokens":100,"message_id":"msg_06","model":"claude-haiku-5-5","output_tokens":10}
+    assistant-string-content
+{"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":120000,"context_tokens":120100,"day":"2026-01-15","input_tokens":100,"message_id":"msg_06","model":"claude-haiku-5-5","output_tokens":30}
+    assistant-long-prompt
+{"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"context_tokens":1,"day":"2026-01-15","input_tokens":1,"message_id":"msg_07","model":"claude-haiku-5-5","output_tokens":1}
+    assistant-empty-content
+{"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"context_tokens":1,"day":"2026-01-15","input_tokens":1,"message_id":"msg_07","model":"claude-haiku-5-5","output_tokens":2}
+    assistant-unknown-block
+{"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"context_tokens":50,"day":"2026-01-15","input_tokens":50,"message_id":"msg_08","model":"claude-nova-9","output_tokens":5}
+    assistant-error-text
+{"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"context_tokens":7,"day":"2026-01-16","input_tokens":7,"message_id":"seq:137","model":"claude-opus-4-1-20250805","output_tokens":8}
+    assistant-without-id-or-time
+{"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"context_tokens":2,"day":"2026-01-16","input_tokens":2,"message_id":"msg_09","model":"claude-opus-4-1-20250805","output_tokens":3}
+    assistant-bad-time
+{"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":3,"context_tokens":3,"day":"2026-01-15","input_tokens":0,"message_id":"msg_10","model":"claude-opus-4-1-20250805","output_tokens":0}
+    assistant-odd-usage
+{"cache_creation_1h_tokens":500,"cache_creation_input_tokens":2000,"cache_read_input_tokens":60000,"context_tokens":63000,"day":"2026-01-16","input_tokens":1000,"message_id":"msg_11","model":"claude-opus-4-1-20250805","output_tokens":200}
+    reply-newest-request
+{"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":9,"context_tokens":18,"day":"2026-01-16","input_tokens":9,"message_id":"msg_12","model":"claude-haiku-5-5","output_tokens":9}
+    sidechain-reply
+{"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"context_tokens":0,"day":"2026-01-16","input_tokens":0,"message_id":"msg_13","model":"claude-opus-4-1-20250805","output_tokens":0}
+    reply-zero-usage

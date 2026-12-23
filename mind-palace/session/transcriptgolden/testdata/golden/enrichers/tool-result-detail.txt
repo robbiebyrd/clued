@@ -1,0 +1,97 @@
+(skipped)
+    permission-mode-plan, mode-accept-edits, slug, ai-title, snapshot-with-files, snapshot-empty, last-prompt,
+    prompt-string, reply-text, thinking, thinking-empty, thinking-redacted, prompt-blocks, reply-several-blocks,
+    result-two-blocks, reply-code-fences, call-bash-exit-1, call-read, call-read-image, call-grep, call-glob,
+    call-ls, result-ls, call-edit, call-write, call-write-update, call-multiedit, call-notebook-edit,
+    call-bash-masked, call-bash-interrupted, call-bash-exit-code-field, call-bash-long-output, call-bash-secrets,
+    call-commit, call-task, call-agent-async, call-task-result-string, call-webfetch, call-skill,
+    call-skill-forked, call-mcp, call-todo-no-input, result-without-call, result-and-text, call-refused-check,
+    call-refused-edit, refused-hook-list, refused-validation, refused-declined, refused-rejected,
+    refused-symlink, refused-blocked, not-refused-blocked-inside, meta-string, meta-blocks, compact-summary,
+    compact-boundary, compact-boundary-flat, api-error-nested, api-error-flat, api-error-string,
+    api-error-content-only, turn-duration, stop-hook-summary-clean, stop-hook-summary-errors, away-summary,
+    system-without-subtype, synthetic-api-error, queue-enqueue, queue-dequeue, summary, summary-and-content,
+    top-level-text, top-level-list-content, custom-title-short-key, custom-title, ai-title-after-custom,
+    pr-link-href, pr-link-pr_link, pr-link-prLink, pr-link-link, pr-link-url, pr-link, worktree-state,
+    permission-mode-snake-key, permission-mode-default, unknown-type, raw-not-json, bare-json-string,
+    attachment-hook-success, attachment-hook-error, attachment-file, attachment-queued-command,
+    attachment-without-type, history-slash, history-question, history-instruction, history-approval,
+    history-correction, history-feedback, history-blank, copy-user, copy-user-blocks, copy-assistant,
+    copy-system, assistant-string-content, assistant-long-prompt, assistant-empty-content,
+    assistant-unknown-block, assistant-error-text, assistant-without-role, user-without-message,
+    assistant-without-id-or-time, assistant-bad-time, assistant-odd-usage, call-other-with-query,
+    call-other-with-description, call-other-with-command, call-other-with-file_path, call-other-with-pattern,
+    call-other-with-prompt, call-grep-path-only, turn-duration-as-duration_ms, turn-duration-as-duration,
+    compact-boundary-snake-keys, api-error-status, api-error-status_code, api-error-nested-statusCode,
+    api-error-nested-status_code, role-unlike-type, prompt-with-offset-time, call-bash-in-subfolder,
+    call-bash-in-other-folder, call-bash-passes, call-edit-after-check, call-read-again-1, result-read-again-1,
+    call-read-again-2, call-read-again-3, prompt-next-day, reply-newest-request, sidechain-reply,
+    sidechain-prompt, synthetic-no-response, reply-zero-usage, trailing-record-without-cwd
+{"summary":"Error: Exit code 1","text":"Error: Exit code 1\n--- FAIL: TestTotal\nwant 10, got 12","tool":"text","tool_use_id":"toolu_bash_fail"}
+    result-bash-exit-1
+{"file_path":"/home/dev/shop/checkout/total.go","num_lines":2,"span":"L10-11","start_line":10,"summary":"total.go L10-11","tool":"read","tool_use_id":"toolu_read","total_lines":40}
+    result-read
+{"keys":["file","type"],"summary":"file, type","tool":"other","tool_use_id":"toolu_read_image"}
+    result-read-image
+{"keys":["filenames","mode","numFiles"],"summary":"filenames, mode, numFiles","tool":"other","tool_use_id":"toolu_grep"}
+    result-grep
+{"keys":["filenames","numFiles"],"summary":"filenames, numFiles","tool":"other","tool_use_id":"toolu_glob"}
+    result-glob
+{"diff":"@@ -10,2 +10,3 @@\n func total() int {\n-\treturn 12\n+\t// before tax\n+\treturn 10\n","file_path":"/home/dev/shop/checkout/total.go","hunks":[{"new_lines":3,"new_start":10,"old_lines":2,"old_start":10}],"lines_added":2,"lines_removed":1,"span":"L10-12","summary":"total.go L10-12 +2 -1","tool":"edit","tool_use_id":"toolu_edit"}
+    result-edit
+{"diff":"@@ -0,0 +1,1 @@\n+package checkout\n","file_path":"/home/dev/shop/checkout/coupon.go","hunks":[{"new_lines":1,"new_start":1,"old_lines":0,"old_start":0}],"lines_added":1,"span":"L1","summary":"coupon.go L1 +1 -0","tool":"write","tool_use_id":"toolu_write"}
+    result-write
+{"file_path":"/home/dev/shop/README.md","summary":"README.md  +0 -0","tool":"edit","tool_use_id":"toolu_write_update"}
+    result-write-update
+{"diff":"@@ -3,1 +3,1 @@\n-a\n+b\n@@ -20,1 +20,0 @@\n-c\n","file_path":"/home/dev/shop/checkout/tax.go","hunks":[{"new_lines":1,"new_start":3,"old_lines":1,"old_start":3},{"new_lines":0,"new_start":20,"old_lines":1,"old_start":20}],"lines_added":1,"lines_removed":2,"span":"L3-20","summary":"tax.go L3-20 +1 -2","tool":"edit","tool_use_id":"toolu_multiedit"}
+    result-multiedit
+{"keys":["cell_id","new_source"],"summary":"cell_id, new_source","tool":"other","tool_use_id":"toolu_notebook"}
+    result-notebook-edit
+{"stdout":"ok\nline 2","summary":"2 lines","tool":"bash","tool_use_id":"toolu_bash_masked"}
+    result-bash-masked
+{"interrupted":true,"stderr":"make: interrupted","summary":"0 lines, stderr, [interrupted]","tool":"bash","tool_use_id":"toolu_bash_interrupted"}
+    result-bash-interrupted
+{"exit_code":2,"stdout":"2 problems","summary":"exit 2, 1 lines","tool":"bash","tool_use_id":"toolu_bash_code"}
+    result-bash-exit-code-field
+{"stdout":"word-0000 word-0001 word-0002 word-0003 word-0004 word-0005 … (4108 bytes, sha256 ff212f34b872)","summary":"1 lines","tool":"bash","tool_use_id":"toolu_bash_long"}
+    result-bash-long-output
+{"stdout":"KEY=sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123","summary":"1 lines","tool":"bash","tool_use_id":"toolu_bash_secrets"}
+    result-bash-secrets
+{"stdout":"[main 1a2b3c4] fix: apply the coupon before tax","summary":"1 lines","tool":"bash","tool_use_id":"toolu_commit"}
+    result-commit
+{"agent_id":"agent-review","result":"Looks right.","status":"completed","summary":"(completed)","tool":"task","tool_use_id":"toolu_task"}
+    result-task
+{"agent_id":"agent-callers","description":"Find the callers","status":"async_launched","summary":"Find the callers (async_launched)","tool":"task","tool_use_id":"toolu_agent"}
+    result-agent-async
+{"description":"Count the tests","result":"12 tests","summary":"Count the tests","tool":"task","tool_use_id":"toolu_task_string"}
+    result-task-result-string
+{"keys":["bytes","code","result","url"],"summary":"bytes, code, result, url","tool":"other","tool_use_id":"toolu_webfetch"}
+    result-webfetch
+{"keys":["commandName","success"],"summary":"commandName, success","tool":"other","tool_use_id":"toolu_skill"}
+    result-skill
+{"agent_id":"agent-audit","result":"Audit done","status":"forked","summary":"(forked)","tool":"task","tool_use_id":"toolu_skill_forked"}
+    result-skill-forked
+{"summary":"","tool":"other","tool_use_id":"toolu_mcp"}
+    result-mcp
+{"keys":["newTodos","oldTodos"],"summary":"newTodos, oldTodos","tool":"other","tool_use_id":"toolu_todo"}
+    result-todo-no-input
+{"summary":"Error: Permission for this action was denied by the user's settings.","text":"Error: Permission for this action was denied by the user's settings.","tool":"text","tool_use_id":"toolu_refused_check"}
+    refused-permission
+{"exit_code":3,"stdout":"a","summary":"exit 3, 1 lines","tool":"bash","tool_use_id":"toolu_only_stdout"}
+    result-only-stdout
+{"exit_code":4,"stderr":"b","summary":"exit 4, 0 lines, stderr","tool":"bash","tool_use_id":"toolu_only_stderr"}
+    result-only-stderr
+{"interrupted":true,"summary":"0 lines, [interrupted]","tool":"bash","tool_use_id":"toolu_only_interrupted"}
+    result-only-interrupted
+{"file_path":"/home/dev/shop/a.txt","start_line":5,"summary":"a.txt","tool":"read","tool_use_id":"toolu_only_start"}
+    result-read-only-start
+{"file_path":"/home/dev/shop/b.txt","num_lines":6,"span":"L0-5","summary":"b.txt L0-5","tool":"read","tool_use_id":"toolu_only_count"}
+    result-read-only-count
+{"stdout":"ok  \tshop/checkout\t0.1s","summary":"1 lines","tool":"bash","tool_use_id":"toolu_bash_sub"}
+    result-bash-in-subfolder
+{"stdout":"ok","summary":"1 lines","tool":"bash","tool_use_id":"toolu_bash_other"}
+    result-bash-in-other-folder
+{"stdout":"ok  \tshop/checkout\t0.2s","summary":"1 lines","tool":"bash","tool_use_id":"toolu_bash_pass"}
+    result-bash-passes
+{"diff":"@@ -1,1 +1,1 @@\n-a\n+b\n","file_path":"/home/dev/shop/checkout/total.go","hunks":[{"new_lines":1,"new_start":1,"old_lines":1,"old_start":1}],"lines_added":1,"lines_removed":1,"span":"L1","summary":"total.go L1 +1 -1","tool":"edit","tool_use_id":"toolu_edit_late"}
+    result-edit-after-check

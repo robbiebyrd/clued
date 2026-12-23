@@ -1,0 +1,52 @@
+trace 60ad7fd30c1d53586378fa9712d4b650
+2026-01-15T10:00:01Z to 2026-01-15T11:41:00Z invoke_agent claude-code, span 1163c09e6cd2ccf8 in none
+    clued.cwd: "/home/dev/shop"
+    clued.git_branch: "fix/coupon"
+    clued.git_origin: "git@github.com:example/shop.git"
+    clued.project_path: "/home/dev/shop"
+    gen_ai.agent.name: "claude-code"
+    gen_ai.conversation.id: "golden-session"
+    gen_ai.operation.name: "invoke_agent"
+    gen_ai.response.model: "one of claude-haiku-5-5, claude-nova-9, claude-opus-4-1-20250805"
+    gen_ai.usage.cache_creation.input_tokens: 2500
+    gen_ai.usage.cache_read.input_tokens: 187212
+    gen_ai.usage.input_tokens: 1199
+    gen_ai.usage.output_tokens: 418
+2026-01-15T10:00:04Z to 2026-01-15T11:30:00Z turn, span d02a2f8547023d24 in 1163c09e6cd2ccf8
+    clued.prompt.chars: 27
+    clued.turn.index: 0
+    gen_ai.conversation.id: "golden-session"
+    gen_ai.response.model: "one of claude-haiku-5-5, claude-nova-9, claude-opus-4-1-20250805"
+    gen_ai.usage.cache_creation.input_tokens: 500
+    gen_ai.usage.cache_read.input_tokens: 127203
+    gen_ai.usage.input_tokens: 181
+    gen_ai.usage.output_tokens: 198
+2026-01-15T10:00:50Z to 2026-01-15T10:00:55Z execute_tool Bash, span c819e13a2fbccfc5 in d02a2f8547023d24
+    error: Exit code 1
+    error.type: "tool_error"
+    gen_ai.operation.name: "execute_tool"
+    gen_ai.tool.call.id: "toolu_bash_fail"
+    gen_ai.tool.name: "Bash"
+2026-01-15T10:01:50Z to 2026-01-15T10:01:55Z execute_tool Edit, span 6398cc5d1ff3e332 in d02a2f8547023d24
+    gen_ai.operation.name: "execute_tool"
+    gen_ai.tool.call.id: "toolu_edit"
+    gen_ai.tool.name: "Edit"
+2026-01-15T10:05:00Z to 2026-01-15T10:05:40Z invoke_agent reviewer, span d99a963831ace41f in d02a2f8547023d24
+    gen_ai.agent.name: "reviewer"
+    gen_ai.conversation.id: "golden-session"
+    gen_ai.operation.name: "invoke_agent"
+2026-01-15T11:30:00Z to 2026-01-15T11:41:00Z turn, span a5b17564e0b357e1 in 1163c09e6cd2ccf8
+    clued.prompt.chars: 20
+    clued.turn.index: 1
+    gen_ai.conversation.id: "golden-session"
+    gen_ai.response.model: "one of claude-haiku-5-5, claude-opus-4-1-20250805"
+    gen_ai.usage.cache_creation.input_tokens: 2000
+    gen_ai.usage.cache_read.input_tokens: 60009
+    gen_ai.usage.input_tokens: 1018
+    gen_ai.usage.output_tokens: 220
+2026-01-15T11:40:05Z to 2026-01-15T11:40:05Z execute_tool Bash, span fad1d6ac3794b941 in a5b17564e0b357e1
+    error: no result
+    error.type: "no_result"
+    gen_ai.operation.name: "execute_tool"
+    gen_ai.tool.call.id: "toolu_bash_sub"
+    gen_ai.tool.name: "Bash"

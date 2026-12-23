@@ -1,0 +1,66 @@
+(skipped)
+    permission-mode-plan, mode-accept-edits, slug, ai-title, snapshot-with-files, snapshot-empty, last-prompt,
+    thinking, thinking-empty, thinking-redacted, prompt-blocks, reply-several-blocks, result-two-blocks,
+    call-bash-exit-1, result-bash-exit-1, call-read, result-read, call-read-image, result-read-image, call-grep,
+    result-grep, call-glob, result-glob, call-ls, result-ls, call-edit, result-edit, call-write, result-write,
+    call-write-update, result-write-update, call-multiedit, result-multiedit, call-notebook-edit,
+    result-notebook-edit, call-bash-masked, result-bash-masked, call-bash-interrupted, result-bash-interrupted,
+    call-bash-exit-code-field, result-bash-exit-code-field, call-bash-long-output, result-bash-long-output,
+    call-bash-secrets, result-bash-secrets, call-commit, result-commit, call-task, result-task, call-agent-async,
+    result-agent-async, call-task-result-string, result-task-result-string, call-webfetch, result-webfetch,
+    call-skill, result-skill, call-skill-forked, result-skill-forked, call-mcp, result-mcp, call-todo-no-input,
+    result-todo-no-input, result-without-call, call-refused-check, refused-permission, call-refused-edit,
+    refused-hook-list, refused-validation, refused-declined, refused-rejected, refused-symlink, refused-blocked,
+    not-refused-blocked-inside, meta-string, meta-blocks, compact-boundary, compact-boundary-flat,
+    api-error-nested, api-error-flat, api-error-string, api-error-content-only, turn-duration,
+    stop-hook-summary-clean, stop-hook-summary-errors, away-summary, system-without-subtype, queue-enqueue,
+    queue-dequeue, summary, summary-and-content, top-level-text, top-level-list-content, custom-title-short-key,
+    custom-title, ai-title-after-custom, pr-link-href, pr-link-pr_link, pr-link-prLink, pr-link-link,
+    pr-link-url, pr-link, worktree-state, permission-mode-snake-key, permission-mode-default, unknown-type,
+    raw-not-json, bare-json-string, attachment-hook-success, attachment-hook-error, attachment-file,
+    attachment-queued-command, attachment-without-type, history-slash, history-question, history-instruction,
+    history-approval, history-correction, history-feedback, history-blank, copy-user, copy-user-blocks,
+    copy-assistant, copy-system, assistant-long-prompt, assistant-empty-content, assistant-unknown-block,
+    assistant-without-role, user-without-message, call-other-with-query, call-other-with-description,
+    call-other-with-command, call-other-with-file_path, call-other-with-pattern, call-other-with-prompt,
+    call-grep-path-only, result-only-stdout, result-only-stderr, result-only-interrupted, result-read-only-start,
+    result-read-only-count, turn-duration-as-duration_ms, turn-duration-as-duration, compact-boundary-snake-keys,
+    api-error-status, api-error-status_code, api-error-nested-statusCode, api-error-nested-status_code,
+    role-unlike-type, call-bash-in-subfolder, result-bash-in-subfolder, call-bash-in-other-folder,
+    result-bash-in-other-folder, call-bash-passes, result-bash-passes, call-edit-after-check,
+    result-edit-after-check, call-read-again-1, result-read-again-1, call-read-again-2, call-read-again-3,
+    synthetic-no-response, trailing-record-without-cwd
+{"dim":2,"model":"fake","scale":0.7007874250411987,"v":[127,24]}
+    prompt-string
+{"dim":2,"model":"fake","scale":0.30708661675453186,"v":[127,23]}
+    reply-text
+{"dim":2,"model":"fake","scale":0.787401556968689,"v":[127,27]}
+    reply-code-fences
+{"dim":2,"model":"fake","scale":0.33070865273475647,"v":[127,21]}
+    result-and-text
+{"dim":2,"model":"fake","scale":0.5984252095222473,"v":[127,22]}
+    compact-summary
+{"dim":2,"model":"fake","scale":0.19685038924217224,"v":[127,20]}
+    synthetic-api-error
+{"dim":2,"model":"fake","scale":0.25984251499176025,"v":[127,27]}
+    assistant-string-content
+{"dim":2,"model":"fake","scale":0.4409448802471161,"v":[127,25]}
+    assistant-error-text
+{"dim":2,"model":"fake","scale":0.24409449100494385,"v":[127,25]}
+    assistant-without-id-or-time
+{"dim":2,"model":"fake","scale":0.36220473051071167,"v":[127,22]}
+    assistant-bad-time
+{"dim":2,"model":"fake","scale":0.21259842813014984,"v":[127,24]}
+    assistant-odd-usage
+{"dim":2,"model":"fake","scale":0.29133859276771545,"v":[127,21]}
+    prompt-with-offset-time
+{"dim":2,"model":"fake","scale":0.25984251499176025,"v":[127,23]}
+    prompt-next-day
+{"dim":2,"model":"fake","scale":0.29921260476112366,"v":[127,23]}
+    reply-newest-request
+{"dim":2,"model":"fake","scale":0.31496062874794006,"v":[127,25]}
+    sidechain-reply
+{"dim":2,"model":"fake","scale":0.33070865273475647,"v":[127,24]}
+    sidechain-prompt
+{"dim":2,"model":"fake","scale":0.22047244012355804,"v":[127,23]}
+    reply-zero-usage

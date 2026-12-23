@@ -1,0 +1,12 @@
+=== golden-session/golden-session.jsonl ===
+180 lines of 180, 1 changed
+    raw-not-json: {"raw":"this line is not JSON {"}
+=== golden-session/golden-session.md ===
+the Markdown export
+=== golden-session/session.json ===
+blobs: 2 with account_id, blob_type, content, created_at, encoding, name, session_id
+format: "clued-session/1"
+hook_events: 20 with agent_event, agent_id, agent_type, at, context_window, created_at, cwd, error, from, hook_event_name, model, prompt, rate_limits, reason, sampled_at, seq, source, stop_hook_active, to, tool_input, tool_name, tool_response, tool_use_id
+session: account_id, claude_version, cwd, entrypoint, git_branch, git_origin, host, last_seen, model, model_changed_at, permission_mode, pr_link, project_path, project_slug, session_id, slug, started_at, title, title_kind, transcript_path, worktree
+subagent_lines: 6 with created_at, line, seq, subagent_id
+transcript_lines: 180 with created_at, enrichments, line, seq

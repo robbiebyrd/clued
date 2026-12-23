@@ -1,0 +1,247 @@
+""
+    permission-mode-plan, mode-accept-edits, slug, ai-title, snapshot-with-files, snapshot-empty, last-prompt,
+    thinking, thinking-empty, thinking-redacted, result-read-image, compact-boundary-flat, api-error-flat,
+    api-error-string, turn-duration, stop-hook-summary-clean, stop-hook-summary-errors, queue-dequeue,
+    top-level-text, top-level-list-content, custom-title-short-key, custom-title, ai-title-after-custom,
+    pr-link-href, pr-link-pr_link, pr-link-prLink, pr-link-link, pr-link-url, pr-link, worktree-state,
+    permission-mode-snake-key, permission-mode-default, unknown-type, raw-not-json, bare-json-string,
+    attachment-hook-success, attachment-hook-error, attachment-file, attachment-queued-command,
+    attachment-without-type, history-slash, history-question, history-instruction, history-approval,
+    history-correction, history-feedback, history-blank, assistant-empty-content, assistant-unknown-block,
+    user-without-message, turn-duration-as-duration_ms, turn-duration-as-duration, compact-boundary-snake-keys,
+    api-error-status, api-error-status_code, api-error-nested-statusCode, api-error-nested-status_code,
+    trailing-record-without-cwd
+"The checkout total is <b>wrong</b> when a coupon & tax apply.\nWhy? Error: want 10, got 12"
+    prompt-string
+"I'll look at the **coupon** code first."
+    reply-text
+"Here is the receipt."
+    prompt-blocks
+"Reading both files.\nRead {\"file_path\":\"/home/dev/shop/checkout/tax.go\"}\nGrep {\"path\":\"/home/dev/shop\",\"pattern\":\"applyCoupon\"}"
+    reply-several-blocks
+"package checkout\ncheckout/total.go:12"
+    result-two-blocks
+"Try this:\n```go\nfunc total() int { return 10 }\n```\nand\n```JSON\n{\"total\": 10}\n```\n```go\nvar x int\n```"
+    reply-code-fences
+"Bash {\"command\":\"go test ./checkout/...\",\"description\":\"Run the checkout tests\"}"
+    call-bash-exit-1
+"Exit code 1\n--- FAIL: TestTotal\nwant 10, got 12"
+    result-bash-exit-1
+"Read {\"file_path\":\"/home/dev/shop/checkout/total.go\"}"
+    call-read
+"10\tfunc total() int {\n11\t\treturn 12"
+    result-read
+"Read {\"file_path\":\"/home/dev/shop/docs/receipt.png\"}"
+    call-read-image
+"Grep {\"output_mode\":\"content\",\"pattern\":\"applyCoupon\\\\(\"}"
+    call-grep
+"checkout/total.go:12: applyCoupon(t)\ncheckout/tax.go:3: applyCoupon(t)"
+    result-grep
+"Glob {\"pattern\":\"**/*_test.go\"}"
+    call-glob
+"checkout/total_test.go"
+    result-glob
+"LS {\"path\":\"/home/dev/shop/checkout\"}"
+    call-ls
+"- total.go\n- tax.go"
+    result-ls
+"Edit {\"file_path\":\"/home/dev/shop/checkout/total.go\",\"new_string\":\"return 10\",\"old_string\":\"return 12\"}"
+    call-edit
+"The file /home/dev/shop/checkout/total.go has been updated."
+    result-edit
+"Write {\"content\":\"package checkout\\n// a long file\\n// a lon… (509 bytes, sha256 d883bfcac146)"
+    call-write
+"File created successfully at: /home/dev/shop/checkout/coupon.go"
+    result-write
+"Write {\"content\":\"# Shop\\n\",\"file_path\":\"/home/dev/shop/README.md\"}"
+    call-write-update
+"File updated."
+    result-write-update
+"MultiEdit {\"edits\":[{\"new_string\":\"b\",\"old_string\":\"a\"}],\"file_path\":\"/home/dev/shop/checkout/tax.go\"}"
+    call-multiedit
+"Applied 2 edits to /home/dev/shop/checkout/tax.go"
+    result-multiedit
+"NotebookEdit {\"new_source\":\"1+1\",\"notebook_path\":\"/home/dev/shop/sales.ipynb\"}"
+    call-notebook-edit
+"Updated cell 0"
+    result-notebook-edit
+"Bash {\"command\":\"cd checkout \\u0026\\u0026 go vet ./... | tail -5\"}"
+    call-bash-masked
+"ok"
+    result-bash-masked, result-bash-in-subfolder, result-bash-in-other-folder, result-bash-passes
+"Bash {\"command\":\"make test\"}"
+    call-bash-interrupted
+"[Request interrupted by user]"
+    result-bash-interrupted
+"Bash {\"command\":\"\\u001b[1mnpm\\u001b[0m run lint\"}"
+    call-bash-exit-code-field
+"2 problems"
+    result-bash-exit-code-field
+"Bash {\"command\":\"cat words.txt\"}"
+    call-bash-long-output
+"word-0000 word-0001 word-0002 word-0003 word-0004 word-0005 … (4499 bytes, sha256 e034a39611a4)"
+    result-bash-long-output
+"Bash {\"command\":\"cat .env\"}"
+    call-bash-secrets
+"KEY=[REDACTED:api-key]\nAWS=[REDACTED:aws-key]\n<private>my diary</private> dev@example.com"
+    result-bash-secrets
+"Bash {\"command\":\"git add -A \\u0026\\u0026 git commit -s -F - \\u003c\\u003c'EOF'\\nfix: apply the coupon before tax\\n\\nCloses 7\\nEOF\"}"
+    call-commit
+"[main 1a2b3c4] fix: apply the coupon before tax"
+    result-commit
+"Task {\"description\":\"Review the diff\",\"prompt\":\"Review the coupon change\",\"subagent_type\":\"reviewer\"}"
+    call-task
+"Looks right.\nagentId: agent-review"
+    result-task
+"Agent {\"prompt\":\"Find every caller of applyCoupon\"}"
+    call-agent-async
+"Async agent launched"
+    result-agent-async
+"Task {\"description\":\"Count the tests\",\"prompt\":\"Count\"}"
+    call-task-result-string
+"12 tests"
+    result-task-result-string
+"WebFetch {\"prompt\":\"What is the rate?\",\"url\":\"https://example.com/tax\"}"
+    call-webfetch
+"The rate is 8%."
+    result-webfetch
+"Skill {\"args\":\"--patch\",\"skill\":\"changelog\"}"
+    call-skill
+"Launching skill: changelog"
+    result-skill
+"Skill {\"skill\":\"audit\"}"
+    call-skill-forked
+"Audit done"
+    result-skill-forked
+"mcp__tracker__get_issue {\"id\":7}"
+    call-mcp
+"Issue 7: coupon total"
+    result-mcp
+"TodoWrite {}"
+    call-todo-no-input
+"Todos updated"
+    result-todo-no-input
+"exit status 1"
+    result-without-call
+"partial\n[Request interrupted by user for tool use]"
+    result-and-text
+"Bash {\"command\":\"go build ./...\"}"
+    call-refused-check
+"Permission for this action was denied by the user's settings."
+    refused-permission
+"Edit {\"file_path\":\"/home/dev/shop/docs/plan.md\"}"
+    call-refused-edit
+"This operation was blocked by a hook: not here"
+    refused-hook-list
+"InputValidationError: file_path is required"
+    refused-validation
+"The user doesn't want to proceed with this tool use."
+    refused-declined
+"Tool use was rejected"
+    refused-rejected
+"Refusing to write through symlink /home/dev/shop/link"
+    refused-symlink
+"Blocked: path outside the project"
+    refused-blocked
+"grep found: Blocked: 3 matches"
+    not-refused-blocked-inside
+"<command-name>/clear</command-name>"
+    meta-string
+"Caveat: the messages below were generated by the user's shell, coupon included."
+    meta-blocks
+"This session continues an earlier one. The coupon is applied before tax now."
+    compact-summary
+"Conversation compacted"
+    compact-boundary
+"API error"
+    api-error-nested
+"Connection error."
+    api-error-content-only
+"You were away: the coupon tests passed."
+    away-summary
+"A note of the harness."
+    system-without-subtype
+"API Error: 529 Overloaded"
+    synthetic-api-error
+"also update the changelog"
+    queue-enqueue
+"Coupon total fixed"
+    summary
+"the content part\nthe summary part"
+    summary-and-content
+"Copied coupon prompt. Error: copied"
+    copy-user
+"Copied reminder. Error: in a block\nExit code 1\n--- FAIL: TestTotal\nwant 10, got 12"
+    copy-user-blocks
+"Copied reply with\n```sql\nselect 1\n```\nSkill {\"skill\":\"changelog\"}"
+    copy-assistant
+"Copied system prompt."
+    copy-system
+"A reply stored as a plain string."
+    assistant-string-content
+"The coupon is long."
+    assistant-long-prompt
+"The command ended with exit code 2, see the stack trace."
+    assistant-error-text
+"A message without a role, about the coupon."
+    assistant-without-role
+"No message id and no timestamp."
+    assistant-without-id-or-time
+"The timestamp does not parse, says the coupon."
+    assistant-bad-time
+"Counters of the wrong type."
+    assistant-odd-usage
+"Other {\"query\":\"the query\"}"
+    call-other-with-query
+"Other {\"description\":\"the description\"}"
+    call-other-with-description
+"Other {\"command\":\"the command\"}"
+    call-other-with-command
+"Other {\"file_path\":\"the file_path\"}"
+    call-other-with-file_path
+"Other {\"pattern\":\"the pattern\"}"
+    call-other-with-pattern
+"Other {\"prompt\":\"the prompt\"}"
+    call-other-with-prompt
+"Grep {\"path\":\"/home/dev/shop/docs\"}"
+    call-grep-path-only
+"a"
+    result-only-stdout
+"b"
+    result-only-stderr
+"c"
+    result-only-interrupted
+"d"
+    result-read-only-start
+"e"
+    result-read-only-count
+"The type says assistant, the role user."
+    role-unlike-type
+"Thanks! Run the checks again, please."
+    prompt-with-offset-time
+"Bash {\"command\":\"go test ./...\"}"
+    call-bash-in-subfolder
+"Bash {\"command\":\"go test ./other/...\"}"
+    call-bash-in-other-folder
+"Bash {\"command\":\"go test ./checkout/...\"}"
+    call-bash-passes
+"Edit {\"file_path\":\"/home/dev/shop/checkout/total.go\",\"new_string\":\"b\",\"old_string\":\"a\"}"
+    call-edit-after-check
+"Updated."
+    result-edit-after-check
+"Read {\"file_path\":\"/home/dev/shop/README.md\"}"
+    call-read-again-1, call-read-again-2, call-read-again-3
+"# Shop"
+    result-read-again-1
+"Good morning. Is the coupon done?"
+    prompt-next-day
+"Yes, the coupon is applied before tax."
+    reply-newest-request
+"A subagent's line kept in the main file."
+    sidechain-reply
+"A subagent's prompt kept in the main file."
+    sidechain-prompt
+"No response requested."
+    synthetic-no-response
+"A reply with empty counters."
+    reply-zero-usage

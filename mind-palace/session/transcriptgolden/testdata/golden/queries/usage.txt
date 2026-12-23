@@ -1,0 +1,23 @@
+by session
+    {"cache_creation_1h_tokens":800,"cache_creation_input_tokens":2500,"cache_read_input_tokens":187212,"cost_usd":0.2063,"input_tokens":1199,"key":"golden-session","messages":14,"output_tokens":418,"peak_context_tokens":120100}
+        {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":120009,"cost_usd":0.0061,"input_tokens":110,"messages":3,"model":"claude-haiku-5-5","output_tokens":41,"peak_context_tokens":120100}
+        {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"cost_usd":null,"input_tokens":50,"messages":1,"model":"claude-nova-9","output_tokens":5,"peak_context_tokens":50}
+        {"cache_creation_1h_tokens":800,"cache_creation_input_tokens":2500,"cache_read_input_tokens":67203,"cost_usd":0.2002,"input_tokens":1039,"messages":10,"model":"claude-opus-4-1-20250805","output_tokens":372,"peak_context_tokens":63000}
+    total {"cache_creation_1h_tokens":800,"cache_creation_input_tokens":2500,"cache_read_input_tokens":187212,"cost_usd":0.2063,"input_tokens":1199,"messages":14,"output_tokens":418,"peak_context_tokens":120100}
+    unpriced claude-nova-9
+by model
+    {"cache_creation_1h_tokens":800,"cache_creation_input_tokens":2500,"cache_read_input_tokens":67203,"cost_usd":0.2002,"input_tokens":1039,"key":"claude-opus-4-1-20250805","messages":10,"output_tokens":372,"peak_context_tokens":63000}
+    {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":120009,"cost_usd":0.0061,"input_tokens":110,"key":"claude-haiku-5-5","messages":3,"output_tokens":41,"peak_context_tokens":120100}
+    {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"cost_usd":null,"input_tokens":50,"key":"claude-nova-9","messages":1,"output_tokens":5,"peak_context_tokens":50}
+    total {"cache_creation_1h_tokens":800,"cache_creation_input_tokens":2500,"cache_read_input_tokens":187212,"cost_usd":0.2063,"input_tokens":1199,"messages":14,"output_tokens":418,"peak_context_tokens":120100}
+    unpriced claude-nova-9
+by day
+    {"cache_creation_1h_tokens":300,"cache_creation_input_tokens":500,"cache_read_input_tokens":127203,"cost_usd":0.0422,"input_tokens":181,"key":"2026-01-15","messages":9,"output_tokens":198,"peak_context_tokens":120100}
+        {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":120000,"cost_usd":0.0061,"input_tokens":101,"messages":2,"model":"claude-haiku-5-5","output_tokens":32,"peak_context_tokens":120100}
+        {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"cost_usd":null,"input_tokens":50,"messages":1,"model":"claude-nova-9","output_tokens":5,"peak_context_tokens":50}
+        {"cache_creation_1h_tokens":300,"cache_creation_input_tokens":500,"cache_read_input_tokens":7203,"cost_usd":0.0361,"input_tokens":30,"messages":6,"model":"claude-opus-4-1-20250805","output_tokens":161,"peak_context_tokens":1706}
+    {"cache_creation_1h_tokens":500,"cache_creation_input_tokens":2000,"cache_read_input_tokens":60009,"cost_usd":0.1641,"input_tokens":1018,"key":"2026-01-16","messages":5,"output_tokens":220,"peak_context_tokens":63000}
+        {"cache_creation_1h_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":9,"cost_usd":0,"input_tokens":9,"messages":1,"model":"claude-haiku-5-5","output_tokens":9,"peak_context_tokens":18}
+        {"cache_creation_1h_tokens":500,"cache_creation_input_tokens":2000,"cache_read_input_tokens":60000,"cost_usd":0.1641,"input_tokens":1009,"messages":4,"model":"claude-opus-4-1-20250805","output_tokens":211,"peak_context_tokens":63000}
+    total {"cache_creation_1h_tokens":800,"cache_creation_input_tokens":2500,"cache_read_input_tokens":187212,"cost_usd":0.2063,"input_tokens":1199,"messages":14,"output_tokens":418,"peak_context_tokens":120100}
+    unpriced claude-nova-9

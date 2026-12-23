@@ -1,0 +1,22 @@
+api-error-nested-status_code {"text":"","timestamp":"2026-01-15T10:10:25.000Z","type":"api_error"}
+api-error-nested-statusCode {"text":"","timestamp":"2026-01-15T10:10:20.000Z","type":"api_error"}
+api-error-status_code {"text":"","timestamp":"2026-01-15T10:10:15.000Z","type":"api_error"}
+api-error-status {"text":"","timestamp":"2026-01-15T10:10:10.000Z","type":"api_error"}
+assistant-error-text {"text":"The command ended with exit code 2, see the stack trace.","timestamp":"2026-01-15T10:08:35.000Z","type":"error_text"}
+copy-user-blocks {"text":"Copied reminder. Error: in a block Exit code 1 --- FAIL: TestTotal want 10, got 12","timestamp":"2026-01-15T10:08:00.000Z","type":"tool_failure"}
+attachment-hook-error {"text":"","timestamp":"2026-01-15T10:07:35.000Z","type":"hook_error"}
+synthetic-api-error {"text":"API Error: 529 Overloaded","timestamp":"2026-01-15T10:07:10.000Z","type":"error_text"}
+api-error-content-only {"text":"Connection error.","timestamp":"2026-01-15T10:06:40.000Z","type":"api_error"}
+api-error-string {"text":"","timestamp":"2026-01-15T10:06:35.000Z","type":"api_error"}
+api-error-flat {"text":"","timestamp":"2026-01-15T10:06:30.000Z","type":"api_error"}
+api-error-nested {"text":"API error","timestamp":"2026-01-15T10:06:25.000Z","type":"api_error"}
+not-refused-blocked-inside {"text":"grep found: Blocked: 3 matches","timestamp":"2026-01-15T10:05:55.000Z","type":"tool_failure"}
+refused-blocked {"text":"Blocked: path outside the project","timestamp":"2026-01-15T10:05:50.000Z","type":"tool_failure"}
+refused-symlink {"text":"Refusing to write through symlink /home/dev/shop/link","timestamp":"2026-01-15T10:05:45.000Z","type":"tool_failure"}
+refused-rejected {"text":"Tool use was rejected","timestamp":"2026-01-15T10:05:40.000Z","type":"tool_failure"}
+refused-declined {"text":"The user doesn't want to proceed with this tool use.","timestamp":"2026-01-15T10:05:35.000Z","type":"tool_failure"}
+refused-validation {"text":"InputValidationError: file_path is required","timestamp":"2026-01-15T10:05:30.000Z","type":"tool_failure"}
+refused-hook-list {"text":"This operation was blocked by a hook: not here","timestamp":"2026-01-15T10:05:25.000Z","type":"tool_failure"}
+refused-permission {"text":"Permission for this action was denied by the user's settings.","timestamp":"2026-01-15T10:05:15.000Z","type":"tool_failure"}
+result-without-call {"text":"exit status 1","timestamp":"2026-01-15T10:05:00.000Z","type":"tool_failure"}
+result-bash-exit-1 {"text":"Exit code 1 --- FAIL: TestTotal want 10, got 12","timestamp":"2026-01-15T10:00:55.000Z","type":"tool_failure"}
