@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"reflect"
+	"strings"
 	"testing"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -55,18 +56,28 @@ func TestMedia(t *testing.T) {
 	for _, tc := range []struct {
 		source session.Doc
 		kind   string
-		want   *record.Media
+		want   string
 	}{
-		{session.Doc{"data": "aGVsbG8=", "media_type": "image/png"}, record.PartImage, &record.Media{MediaType: "image/png", Digest: sum}},
-		{session.Doc{"data": "hello", "type": "text"}, record.PartDocument, &record.Media{MediaType: "application/octet-stream", Digest: sum}},
-		{session.Doc{"url": address}, record.PartImage, &record.Media{MediaType: "image/*", URI: address}},
-		{session.Doc{"url": address}, record.PartAudio, &record.Media{MediaType: "audio/*", URI: address}},
-		{session.Doc{"url": " DATA:image/png;base64,aGVsbG8="}, record.PartImage, nil},
-		{session.Doc{"data": "no base64!"}, record.PartImage, nil},
-		{session.Doc{}, record.PartImage, nil},
+		{session.Doc{"data": "aGVsbG8=", "media_type": "image/png"}, record.PartImage, `{"media_type":"image/png","digest":"` + sum + `"}`},
+		{session.Doc{"data": "hello", "type": "text"}, record.PartDocument, `{"media_type":"application/octet-stream","digest":"` + sum + `"}`},
+		{session.Doc{"data": "hello"}, record.PartImage, `{"media_type":"image/*","digest":"` + sum + `"}`}, // damaged: no base64
+		{session.Doc{"url": address}, record.PartImage, `{"media_type":"image/*","uri":"` + address + `"}`},
+		{session.Doc{"url": address}, record.PartAudio, `{"media_type":"audio/*","uri":"` + address + `"}`},
+		{session.Doc{"url": " DATA:image/png;base64,aGVsbG8="}, record.PartImage, `null`},
+		{session.Doc{"data": 5.0}, record.PartImage, `null`},
+		{session.Doc{}, record.PartImage, `null`},
 	} {
-		if got := Media(tc.source, tc.kind); !reflect.DeepEqual(got, tc.want) {
-			t.Errorf("Media(%v, %q) = %+v, want %+v", tc.source, tc.kind, got, tc.want)
+		if got, err := json.Marshal(Media(tc.source, tc.kind)); err != nil || string(got) != tc.want {
+			t.Errorf("Media(%v, %q) = %s, %v, want %s", tc.source, tc.kind, got, err, tc.want)
 		}
+	}
+}
+
+// TestMediaIsNotHashed: a picture can be megabytes, every reader of a line
+// decodes it, and hardly one asks for the digest.
+func TestMediaIsNotHashed(t *testing.T) {
+	source := session.Doc{"data": strings.Repeat("aGVs", 1000), "media_type": "image/png"}
+	if n := testing.AllocsPerRun(10, func() { Media(source, record.PartImage) }); n > 2 {
+		t.Errorf("reading a picture allocates %v times: is it decoded?", n)
 	}
 }
