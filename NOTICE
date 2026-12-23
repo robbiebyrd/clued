@@ -8,3 +8,8 @@ The adapter folders mind-palace/agenthook/claudecode and
 mind-palace/agenthook/codex contain code adapted from agenthooks v0.7.7
 (https://github.com/speakeasy-api/agenthooks), Copyright (c) 2026 Speakeasy,
 licensed under the MIT licence (LICENSE.agenthooks in each folder).
+
+The folder mind-palace/session/agentline/agentlinetest/testdata/atif-v2.0
+contains the JSON Schemas of ATIF v2.0, unchanged
+(https://github.com/harbor-framework/atif), licensed under the Apache
+License 2.0 (LICENSE in the folder); only tests use them.

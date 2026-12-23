@@ -1,0 +1,8 @@
+queue-enqueue
+    {"v":1,"agent":"claude-code","native":"queue-operation","timestamp":"2026-01-15T10:07:15.000Z","session_id":"golden-session","events":[{"extension":{"text":"also update the changelog"}}]}
+summary
+    {"v":1,"agent":"claude-code","native":"summary","session_id":"golden-session","events":[{"extension":{"text":"Coupon total fixed"}}]}
+summary-and-content
+    {"v":1,"agent":"claude-code","native":"note","session_id":"golden-session","events":[{"extension":{"text":"the content part\nthe summary part"}}]}
+prompt-without-message
+    {"v":1,"agent":"claude-code","native":"user","events":[{"extension":{"text":"text beside the message field"}}]}

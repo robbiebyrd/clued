@@ -1,0 +1,49 @@
+snapshot-with-files
+    {"v":1,"agent":"claude-code","native":"file-history-snapshot","session_id":"golden-session"}
+snapshot-empty
+    {"v":1,"agent":"claude-code","native":"file-history-snapshot","session_id":"golden-session"}
+last-prompt
+    {"v":1,"agent":"claude-code","native":"last-prompt","session_id":"golden-session"}
+queue-dequeue
+    {"v":1,"agent":"claude-code","native":"queue-operation","timestamp":"2026-01-15T10:07:20.000Z","session_id":"golden-session"}
+top-level-text
+    {"v":1,"agent":"claude-code","native":"note","session_id":"golden-session"}
+top-level-list-content
+    {"v":1,"agent":"claude-code","native":"note","session_id":"golden-session"}
+unknown-type
+    {"v":1,"agent":"claude-code","native":"frobnicate","session_id":"golden-session"}
+not JSON: this line is not JSON {
+    {"v":1,"agent":"claude-code","native":"other"}
+a bare JSON string
+    {"v":1,"agent":"claude-code","native":"other"}
+    note: the line is not an object
+attachment-hook-success
+    {"v":1,"agent":"claude-code","native":"attachment:hook_success","timestamp":"2026-01-15T10:07:30.000Z","session_id":"golden-session"}
+attachment-hook-error
+    {"v":1,"agent":"claude-code","native":"attachment:hook_error","timestamp":"2026-01-15T10:07:35.000Z","session_id":"golden-session"}
+attachment-file
+    {"v":1,"agent":"claude-code","native":"attachment:file","timestamp":"2026-01-15T10:07:40.000Z","session_id":"golden-session"}
+attachment-queued-command
+    {"v":1,"agent":"claude-code","native":"attachment:queued_command","timestamp":"2026-01-15T10:07:45.000Z","session_id":"golden-session"}
+attachment-without-type
+    {"v":1,"agent":"claude-code","native":"attachment","timestamp":"2026-01-15T10:07:50.000Z","session_id":"golden-session"}
+history-slash
+    {"v":1,"agent":"claude-code","native":"other","session_id":"golden-session"}
+history-question
+    {"v":1,"agent":"claude-code","native":"other","session_id":"golden-session"}
+history-instruction
+    {"v":1,"agent":"claude-code","native":"other","session_id":"golden-session"}
+history-approval
+    {"v":1,"agent":"claude-code","native":"other","session_id":"golden-session"}
+history-correction
+    {"v":1,"agent":"claude-code","native":"other","session_id":"golden-session"}
+history-feedback
+    {"v":1,"agent":"claude-code","native":"other","session_id":"golden-session"}
+history-blank
+    {"v":1,"agent":"claude-code","native":"other","session_id":"golden-session"}
+user-without-message
+    {"v":1,"agent":"claude-code","native":"user","cwd":"/home/dev/shop","timestamp":"2026-01-15T10:08:45.000Z","session_id":"golden-session","agent_version":"2.1.300","entrypoint":"cli"}
+trailing-record-without-cwd
+    {"v":1,"agent":"claude-code","native":"last-prompt","session_id":"golden-session"}
+not JSON: a broken line of the subagent {
+    {"v":1,"agent":"claude-code","native":"other"}

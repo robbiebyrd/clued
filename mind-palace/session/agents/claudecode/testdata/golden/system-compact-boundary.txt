@@ -1,0 +1,6 @@
+compact-boundary
+    {"v":1,"agent":"claude-code","native":"system:compact_boundary","timestamp":"2026-01-15T10:06:15.000Z","session_id":"golden-session","events":[{"step":{"source":"system","content":[{"type":"text","text":"Conversation compacted"}],"compaction":{"trigger":"limit","tokens_before":150000,"tokens_after":9000}}}]}
+compact-boundary-flat
+    {"v":1,"agent":"claude-code","native":"system:compact_boundary","timestamp":"2026-01-15T10:06:20.000Z","session_id":"golden-session","events":[{"step":{"source":"system","compaction":{"trigger":"manual"}}}]}
+compact-boundary-snake-keys
+    {"v":1,"agent":"claude-code","native":"system:compact_boundary","timestamp":"2026-01-15T10:10:05.000Z","session_id":"golden-session","events":[{"step":{"source":"system","compaction":{"trigger":"limit","tokens_before":800,"tokens_after":90}}}]}

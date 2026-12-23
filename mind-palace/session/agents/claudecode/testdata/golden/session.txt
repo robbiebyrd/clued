@@ -1,0 +1,36 @@
+permission-mode-plan
+    {"v":1,"agent":"claude-code","native":"permission-mode","session_id":"golden-session","events":[{"session":{"extensions":{"com.robbiebyrd.clued":{"permission_mode":"plan"}}}}]}
+mode-accept-edits
+    {"v":1,"agent":"claude-code","native":"mode","session_id":"golden-session","events":[{"session":{"extensions":{"com.robbiebyrd.clued":{"permission_mode":"acceptEdits"}}}}]}
+slug
+    {"v":1,"agent":"claude-code","native":"slug","session_id":"golden-session","events":[{"session":{"extensions":{"com.robbiebyrd.clued":{"slug":"brave-green-coupon"}}}}]}
+ai-title
+    {"v":1,"agent":"claude-code","native":"ai-title","session_id":"golden-session","events":[{"session":{"title":"Fix the coupon total","extensions":{"com.robbiebyrd.clued":{"title_kind":"ai"}}}}]}
+custom-title-short-key
+    {"v":1,"agent":"claude-code","native":"custom-title","session_id":"golden-session","events":[{"session":{"title":"An earlier title","extensions":{"com.robbiebyrd.clued":{"title_kind":"custom"}}}}]}
+custom-title
+    {"v":1,"agent":"claude-code","native":"custom-title","session_id":"golden-session","events":[{"session":{"title":"Coupon work","extensions":{"com.robbiebyrd.clued":{"title_kind":"custom"}}}}]}
+ai-title-after-custom
+    {"v":1,"agent":"claude-code","native":"ai-title","session_id":"golden-session","events":[{"session":{"title":"A generated title that must not win","extensions":{"com.robbiebyrd.clued":{"title_kind":"ai"}}}}]}
+pr-link-href
+    {"v":1,"agent":"claude-code","native":"pr-link","session_id":"golden-session","events":[{"session":{"extensions":{"com.robbiebyrd.clued":{"pr_link":"https://github.com/example/shop/pull/href"}}}}]}
+pr-link-pr_link
+    {"v":1,"agent":"claude-code","native":"pr-link","session_id":"golden-session","events":[{"session":{"extensions":{"com.robbiebyrd.clued":{"pr_link":"https://github.com/example/shop/pull/pr_link"}}}}]}
+pr-link-prLink
+    {"v":1,"agent":"claude-code","native":"pr-link","session_id":"golden-session","events":[{"session":{"extensions":{"com.robbiebyrd.clued":{"pr_link":"https://github.com/example/shop/pull/prLink"}}}}]}
+pr-link-link
+    {"v":1,"agent":"claude-code","native":"pr-link","session_id":"golden-session","events":[{"session":{"extensions":{"com.robbiebyrd.clued":{"pr_link":"https://github.com/example/shop/pull/link"}}}}]}
+pr-link-url
+    {"v":1,"agent":"claude-code","native":"pr-link","session_id":"golden-session","events":[{"session":{"extensions":{"com.robbiebyrd.clued":{"pr_link":"https://github.com/example/shop/pull/url"}}}}]}
+pr-link
+    {"v":1,"agent":"claude-code","native":"pr-link","session_id":"golden-session","events":[{"session":{"extensions":{"com.robbiebyrd.clued":{"pr_link":"https://github.com/example/shop/pull/7"}}}}]}
+worktree-state
+    {"v":1,"agent":"claude-code","native":"worktree-state","timestamp":"2026-01-15T10:07:25.000Z","session_id":"golden-session","events":[{"session":{"extensions":{"com.robbiebyrd.clued":{"worktree":{"branch":"fix/coupon","path":"/home/dev/shop-wt"}}}}}]}
+permission-mode-snake-key
+    {"v":1,"agent":"claude-code","native":"permission-mode","session_id":"golden-session","events":[{"session":{"extensions":{"com.robbiebyrd.clued":{"permission_mode":"plan"}}}}]}
+permission-mode-default
+    {"v":1,"agent":"claude-code","native":"permission-mode","session_id":"golden-session","events":[{"session":{"extensions":{"com.robbiebyrd.clued":{"permission_mode":"default"}}}}]}
+title-with-summary
+    {"v":1,"agent":"claude-code","native":"custom-title","events":[{"session":{"title":"Coupons","extensions":{"com.robbiebyrd.clued":{"title_kind":"custom"}}}},{"extension":{"text":"What the title sums up"}}]}
+title-of-the-wrong-type
+    {"v":1,"agent":"claude-code","native":"ai-title"}

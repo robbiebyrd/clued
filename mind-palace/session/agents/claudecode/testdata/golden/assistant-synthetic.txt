@@ -1,0 +1,6 @@
+synthetic-api-error
+    {"v":1,"agent":"claude-code","native":"assistant","cwd":"/home/dev/shop","timestamp":"2026-01-15T10:07:10.000Z","session_id":"golden-session","agent_version":"2.1.300","entrypoint":"cli","events":[{"step":{"source":"agent","content":[{"type":"text","text":"API Error: 529 Overloaded"}]}}]}
+synthetic-no-response
+    {"v":1,"agent":"claude-code","native":"assistant","cwd":"/home/dev/shop/web","timestamp":"2026-01-16T09:00:25.000Z","session_id":"golden-session","agent_version":"2.1.300","entrypoint":"cli","events":[{"step":{"source":"agent","content":[{"type":"text","text":"No response requested."}]}}]}
+synthetic-with-usage
+    {"v":1,"agent":"claude-code","native":"assistant","cwd":"/home/dev/shop/web","timestamp":"2026-01-16T09:00:35.000Z","session_id":"golden-session","agent_version":"2.1.300","entrypoint":"cli","events":[{"step":{"source":"agent","content":[{"type":"text","text":"A notice with counters."}]}}]}
