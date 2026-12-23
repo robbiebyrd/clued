@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
@@ -159,6 +160,34 @@ func TestErrorsSayWhatFailed(t *testing.T) {
 		}
 		if !slices.Contains(got, c.want) {
 			t.Errorf("%s: hits\n %s\nwant one\n %s", name, strings.Join(got, "\n "), c.want)
+		}
+	}
+}
+
+// TestErrorNamesTheCommand: the output of a command that was still running
+// when its call returned is on the line that says so. The line that tells how
+// it ended has only the exit code.
+func TestErrorNamesTheCommand(t *testing.T) {
+	ran := func(id, command, status string, exit int) []string {
+		return []string{
+			fmt.Sprintf(`{"type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{}","call_id":%q}}`, id),
+			fmt.Sprintf(`{"type":"response_item","payload":{"type":"function_call_output","call_id":%q,"output":"Chunk ID: a1\nWall time: 1.0 seconds\nProcess running with session ID 7\nOutput:\n"}}`, id),
+			fmt.Sprintf(`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":%q,"command":["/bin/bash","-lc",%q],"status":%q,"exit_code":%d}}}`, id, command, status, exit),
+		}
+	}
+	long := "./slow.sh " + strings.Repeat("é", 400)
+	for command, check := range map[string]func(string) bool{
+		"./slow.sh": func(got string) bool { return got == "./slow.sh: exit 1" },
+		// The exit code outlives the cut, which splits no character.
+		long: func(got string) bool {
+			return strings.HasPrefix(got, "./slow.sh é") && strings.HasSuffix(got, "é…: exit 1") && len(got) <= 300+len("…") && utf8.ValidString(got)
+		},
+	} {
+		svc := &query.Service{Store: seedLinesOf(t, "cx", session.AgentCodex, ran("c-1", command, "failed", 1)...), AccountID: account}
+		hits, err := svc.FindErrors(ctx, query.FindErrorsArgs{SessionID: "cx"})
+		must(t, err)
+		if len(hits) != 1 || !check(hits[0].Text) {
+			t.Errorf("hits = %+v, want the command and exit 1", hits)
 		}
 	}
 }

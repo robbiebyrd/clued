@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -200,8 +201,10 @@ func (s *Service) FindErrors(ctx context.Context, args FindErrorsArgs) ([]ErrorH
 }
 
 // oncePerAction keeps one of the lines (newest first) in which another agent
-// than Claude Code tells of the same failed call: the newest that has a text,
-// since one of them can hold the exit code alone. Every other line stays.
+// than Claude Code tells of the same failed call: the newest that has a text
+// of its own, such as the output of a command, since one of them can hold the
+// exit code alone, or else the newest that names the error. Every other line
+// stays.
 func oncePerAction(lines []session.Doc) []session.Doc {
 	type action struct{ session, id string }
 	at := map[action]int{}
@@ -211,7 +214,7 @@ func oncePerAction(lines []session.Doc) []session.Doc {
 			sessionID, _ := l.String("session_id")
 			a := action{sessionID, id}
 			if i, seen := at[a]; seen {
-				if errorText(out[i]) == "" && errorText(l) != "" {
+				if better(l, out[i]) {
 					out[i] = l
 				}
 				continue
@@ -221,6 +224,15 @@ func oncePerAction(lines []session.Doc) []session.Doc {
 		out = append(out, l)
 	}
 	return out
+}
+
+// better reports whether the older of two lines about one failure says more
+// of it than the newer one.
+func better(older, newer session.Doc) bool {
+	if agentline.LineText(agentline.OfDoc(newer)) != "" {
+		return false
+	}
+	return agentline.LineText(agentline.OfDoc(older)) != "" || errorText(newer) == "" && errorText(older) != ""
 }
 
 // failedAction is the failed call an error line of another agent than Claude
@@ -252,7 +264,8 @@ func errorText(l session.Doc) string {
 }
 
 // errorIn is the first error the record names: that of a turn, with its code,
-// or that of a failed call of an MCP server's tool, with the tool.
+// that of a failed call of an MCP server's tool, with the tool, or the exit
+// code of a command, with the command.
 func errorIn(r agentline.Record) string {
 	for _, e := range r.Events {
 		var what, why string
@@ -263,6 +276,13 @@ func errorIn(r agentline.Record) string {
 			if a.Error != nil {
 				why = a.Error.Message
 			}
+		} else if a != nil && a.Canonical != nil && a.Canonical.ShellCommand != nil {
+			c := a.Canonical.ShellCommand
+			if c.ExitCode != nil {
+				why = fmt.Sprintf("exit %d", *c.ExitCode)
+			}
+			// A long command is cut here, so that its exit code stays.
+			what = session.Snippet(c.Command, nil, errorSnippetChars-len("…: ")-len(why))
 		}
 		if what != "" && why != "" {
 			return what + ": " + why
