@@ -96,6 +96,7 @@ func run(t *testing.T, open func(*testing.T) session.Store, only []string) {
 		{"activity and error counts bucket lines by the hour they were written", hourlyCountsBoundaries},
 		{"hourly aggregates are per account and Until is exclusive", hourlyAggregatesScoping},
 		{"errors counted once by action", errorsCountedOnceByAction},
+		{"hourly counts leave out lines created before the slack", hourlyCountsReadRecentLinesOnly},
 		{"limit buckets keep each hour's maxima and -1 for unknown", limitBuckets},
 		{"hourly aggregates of nothing are empty lists", hourlyAggregatesEmpty},
 		{"delete sessions forgets the selected sessions and what was captured for them", deleteSessions},

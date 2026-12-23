@@ -605,7 +605,10 @@ type Store interface {
 	// enricher marked as errors, per UTC hour of LineTime and error type,
 	// sorted by hour then type; [] when none. The lines of one action of
 	// another agent than Claude Code (agent set, the same session and
-	// enrichments.error-flag.tool_use_id) count once, at the earliest.
+	// enrichments.error-flag.tool_use_id) count once, at the earliest of
+	// those read: with Since, a line created more than LineTimeSlack before
+	// it is not, so an action with lines on both sides of that limit counts
+	// at its first line after it.
 	ErrorCounts(ctx context.Context, q CountQuery) ([]HourCount, error)
 	// LimitBuckets sums the account's LimitsSampled events per UTC hour of
 	// created_at (see LimitBucket), sorted by hour; [] when none.

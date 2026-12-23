@@ -256,6 +256,38 @@ func lastModelWithAndWithoutRecords(t *testing.T, s session.Store) {
 	eq(t, "not after a time", ok(s.LastModelBefore(ctx, "s1", -1, t0)), "")
 }
 
+// A store reads only the lines created at or after Since minus
+// session.LineTimeSlack, whatever time a line names itself: every store has
+// to leave out the same ones.
+func hourlyCountsReadRecentLinesOnly(t *testing.T, s session.Store) {
+	now := time.Now().UTC()
+	at := now.Add(session.LineTimeSlack + 3*time.Hour)
+	for seq, agent := range []string{"", session.AgentCodex} {
+		must(t, s.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", Seq: seq, AccountID: "acc", Agent: agent, Cwd: "/work/shop",
+			Line: map[string]any{"type": "response_item", "timestamp": at.Format(time.RFC3339Nano)}}}))
+		enrichLine(t, s, "s1", seq, "activity-kind", session.Doc{"kind": "result"})
+		enrichLine(t, s, "s1", seq, "error-flag", session.Doc{"is_error": true, "error_type": "tool_failure", "tool_use_id": "c1"})
+	}
+	total := func(counts []session.HourCount) (n int64) {
+		for _, c := range counts {
+			n += c.Count
+		}
+		return n
+	}
+	for _, c := range []struct {
+		what  string
+		since time.Time
+		want  int64
+	}{
+		{"created within the slack", now.Add(session.LineTimeSlack - time.Hour), 2},
+		{"created before the slack", now.Add(session.LineTimeSlack + time.Hour), 0},
+	} {
+		q := session.CountQuery{AccountID: "acc", Since: c.since}
+		eq(t, "errors of lines "+c.what, total(ok(s.ErrorCounts(ctx, q))), c.want)
+		eq(t, "activities of lines "+c.what, total(ok(s.ActivityCounts(ctx, q))), c.want)
+	}
+}
+
 // enrichLine sets an enrichment on the one line of the session at seq.
 func enrichLine(t *testing.T, s session.Store, sid string, seq int, enricher string, result session.Doc) {
 	t.Helper()

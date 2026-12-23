@@ -1548,7 +1548,8 @@ func storable(v any) any {
 // hourCounts counts the account's transcript lines that kindOf returns a
 // kind for, per UTC hour of their LineTime. Lines for which actionOf returns
 // the same action, not "", count once, at the earliest of them; a nil
-// actionOf counts every line.
+// actionOf counts every line. Lines created before Since minus
+// session.LineTimeSlack are not read, as in mongosession.
 func (s *Store) hourCounts(q session.CountQuery, kindOf func(session.Doc) (string, bool), actionOf func(session.Doc) string) []session.HourCount {
 	type key struct {
 		hour time.Time
@@ -1568,7 +1569,7 @@ func (s *Store) hourCounts(q session.CountQuery, kindOf func(session.Doc) (strin
 	first := map[action]line{}
 	s.mu.Lock()
 	for _, d := range s.cols[transcriptLines] {
-		if !owned(d, q.AccountID) {
+		if !owned(d, q.AccountID) || !q.Since.IsZero() && timeOf(d, "created_at").Before(q.Since.Add(-session.LineTimeSlack)) {
 			continue
 		}
 		kind, ok := kindOf(d)
