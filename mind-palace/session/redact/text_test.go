@@ -2,11 +2,14 @@ package redact
 
 import (
 	"encoding/json"
+	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 )
@@ -158,30 +161,142 @@ func TestTextThatIsNoJSONIsNotMasked(t *testing.T) {
 	}
 }
 
-// Whatever Value does with a key, the text of the key follows it.
-func TestKeysFollowValue(t *testing.T) {
-	r, _ := New(nil)
-	text := `{"` + madeUpToken + `" : {"k":"v"}}`
+// sameAsValue masks a JSON text and checks that the result decodes to Value of
+// what the text decodes to.
+func sameAsValue(t *testing.T, r *Redactor, text string) string {
+	t.Helper()
 	got, ok := r.JSONText(text)
-	if want, _ := r.Value(decoded(t, text)); !ok || !reflect.DeepEqual(decoded(t, got), want) {
-		t.Errorf("masked = %s, %v; want what Value gives: %v", got, ok, want)
+	if !ok {
+		t.Fatalf("not masked: %.300s", text)
 	}
+	if want, _ := r.Value(decoded(t, text)); !reflect.DeepEqual(decoded(t, got), want) {
+		t.Fatalf("%.300s\nbecame %.300s\nwhich is not %.300v", text, got, want)
+	}
+	return got
+}
 
-	upper := func(v any) any { // masks keys and strings
-		switch x := v.(type) {
-		case string:
-			return strings.ToUpper(x)
-		case map[string]any:
-			out := map[string]any{}
-			for k, e := range x {
-				out[strings.ToUpper(k)] = e
+// The name of a masked key depends on the other keys of its object, also on
+// those that come later in the text.
+func TestKeysFollowValue(t *testing.T) {
+	r, _ := New([]string{`type|kept`}) // a pattern of the user's renames no key
+	key := func(end string) string { return "sk-" + strings.Repeat("0a", 12) + end }
+	for name, c := range map[string]struct{ text, want string }{
+		"one key":                  {`{"C" : {"k":"v"}}`, `{"[REDACTED:api-key]" : {"k":"v"}}`},
+		"three that become one":    {`{"C":1, "A":2 ,"B":3}`, `{"[REDACTED:api-key] (3)":1, "[REDACTED:api-key]":2 ,"[REDACTED:api-key] (2)":3}`},
+		"a name taken later":       {`{"A":1,"[REDACTED:api-key]":2,"B":3,"[REDACTED:api-key] (3)":4}`, `{"[REDACTED:api-key] (2)":1,"[REDACTED:api-key]":2,"[REDACTED:api-key] (4)":3,"[REDACTED:api-key] (3)":4}`},
+		"a key written twice":      {`{"A":1,"B":2,"A":"A"}`, `{"[REDACTED:api-key]":1,"[REDACTED:api-key] (2)":2,"[REDACTED:api-key]":"[REDACTED:api-key]"}`},
+		"objects in objects":       {`{"B":{"B":[{"A":1},{"C":2,"B":3}]},"A":{}}`, `{"[REDACTED:api-key] (2)":{"[REDACTED:api-key]":[{"[REDACTED:api-key]":1},{"[REDACTED:api-key] (2)":2,"[REDACTED:api-key]":3}]},"[REDACTED:api-key]":{}}`},
+		"an object that is hidden": {`{"a":{"B":1,"A":2},"a":0}`, `{"a":{"[REDACTED:api-key] (2)":1,"[REDACTED:api-key]":2},"a":0}`},
+		"private spans":            {`{"<private>1</private>":1,"<private>0":2}`, `{"[PRIVATE] (2)":1,"[PRIVATE]":2}`},
+		"behind an escape":         {`{"x\\nA":1,"x\nA":2,"{\"b\":\"\\nA\"}":3}`, `{"x\\n[REDACTED:api-key]":1,"x\n[REDACTED:api-key]":2,"{\"b\":\"\\n[REDACTED:api-key]\"}":3}`},
+		"a key with escapes":       {`{"\u0058 A":1,"\u0058":"\/"}`, `{"X [REDACTED:api-key]":1,"\u0058":"\/"}`},
+		"braces in strings":        {`{"}{":"{[","A":["}"],"B":"]"}`, `{"}{":"{[","[REDACTED:api-key]":["}"],"[REDACTED:api-key] (2)":"]"}`},
+		"the user's pattern":       {`{"type":"type","kept":1}`, `{"type":"[REDACTED:pattern-1]","kept":1}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// A, B and C stand for a credential each, but not in the masks.
+			fill := strings.NewReplacer("REDACTED", "REDACTED", "PRIVATE", "PRIVATE", "A", key("a"), "B", key("b"), "C", key("c"))
+			if got := sameAsValue(t, r, fill.Replace(c.text)); got != fill.Replace(c.want) {
+				t.Errorf("masked = %s\nwant     %s", got, fill.Replace(c.want))
 			}
-			return out
-		}
-		return v
+		})
 	}
-	if got, ok := maskStrings(`{"key" : {"in":"v:"}, "l":["x" ,"y"]}`, upper); !ok || got != `{"KEY" : {"IN":"V:"}, "L":["X" ,"Y"]}` {
-		t.Errorf("with masked keys = %s, %v", got, ok)
+}
+
+// Texts put together at random from what masking has to tell apart: the
+// result is always that of Value, and has nothing left to mask.
+func TestTextIsMaskedAsValueIs(t *testing.T) {
+	r, _ := New([]string{`pw=\S+`})
+	rnd := rand.New(rand.NewPCG(1, 2))
+	secrets := []string{"sk-" + strings.Repeat("0a", 12), "sk-" + strings.Repeat("0b", 12), madeUpToken, "pw=hunter2"}
+	// Parts of a string as JSON writes them.
+	parts := []string{`\n`, `\\n`, `\\u000a`, `%0A`, `\"`, `\\`, `\/`, `\u003c`, `\ud83d\ude00`, `\ud800`, "\ufffd", "\u2028", "é", "<private>", "</private>", "{", "}", "[", "]", ":", ",", " ", "[PRIVATE]", "[REDACTED:api-key]", " (2)"}
+	str := func() string {
+		var b strings.Builder
+		b.WriteByte('"')
+		for range rnd.IntN(4) {
+			if rnd.IntN(3) == 0 {
+				b.WriteString(secrets[rnd.IntN(len(secrets))])
+			} else {
+				b.WriteString(parts[rnd.IntN(len(parts))])
+			}
+		}
+		b.WriteByte('"')
+		return b.String()
+	}
+	space := func() string { return []string{"", "", " ", "\n\t"}[rnd.IntN(4)] }
+	var value func(depth int) string
+	value = func(depth int) string {
+		var items []string
+		switch n := rnd.IntN(6); {
+		case n < 2 && depth > 0:
+			for range rnd.IntN(6) {
+				items = append(items, space()+str()+space()+":"+space()+value(depth-1))
+			}
+			return "{" + strings.Join(items, ",") + space() + "}"
+		case n == 2 && depth > 0:
+			for range rnd.IntN(4) {
+				items = append(items, space()+value(depth-1))
+			}
+			return "[" + strings.Join(items, ",") + space() + "]"
+		case n == 3:
+			return []string{"1.0", "-0", "1e3", "true", "null"}[rnd.IntN(5)]
+		}
+		return str()
+	}
+	keysMasked := 0
+	for range 3_000 {
+		text := "{" + str() + ":" + value(4) + "," + str() + ":" + value(4) + "," + str() + ":" + value(4) + "}"
+		got := sameAsValue(t, r, text)
+		if strings.Contains(got, " (2)\":") {
+			keysMasked++
+		}
+		if again := sameAsValue(t, r, got); again != got {
+			t.Fatalf("masked again, %s became %s", got, again)
+		}
+	}
+	if keysMasked < 20 {
+		t.Errorf("only %d texts had keys to number", keysMasked)
+	}
+}
+
+// Every byte of a long text is read a fixed number of times, whatever it is
+// made of. With time that grows with the square these would take minutes.
+func TestLongTextsAreMaskedInLinearTime(t *testing.T) {
+	r, _ := New(nil)
+	const n = 100_000
+	many := func(item func(i int) string) string {
+		var b strings.Builder
+		for i := range n {
+			b.WriteString(item(i))
+		}
+		return b.String()
+	}
+	for name, text := range map[string]string{
+		"keys that become one":      "{" + many(func(i int) string { return fmt.Sprintf(`"<private>%d":1,`, i) }) + `"":0}`,
+		"objects with such a key":   "[" + many(func(int) string { return `{"<private>":1},` }) + "0]",
+		"unclosed spans":            `{"a":"` + many(func(int) string { return `<private>a\n` }) + `"}`,
+		"escapes":                   `{"a":"` + many(func(int) string { return `\\n\"` }) + madeUpToken + `"}`,
+		"spaces after strings":      "[" + many(func(int) string { return `"a"      ,` }) + "0]",
+		"objects that do not end":   many(func(int) string { return `{"a":` }),
+		"objects that do not begin": many(func(int) string { return `}` }),
+	} {
+		start := time.Now()
+		invalid := strings.HasPrefix(name, "objects that")
+		mask := r.JSONText
+		if invalid { // past the decoder, which refuses it first
+			mask = func(text string) (string, bool) { return r.lineText(text, nil) }
+		}
+		got, ok := mask(text)
+		if took := time.Since(start); took > 20*time.Second {
+			t.Errorf("%s: %d bytes took %v", name, len(text), took)
+		}
+		if ok == invalid {
+			t.Errorf("%s: ok = %v", name, ok)
+		}
+		if len(got) > 3*len(text) {
+			t.Errorf("%s: %d bytes became %d", name, len(text), len(got))
+		}
 	}
 }
 

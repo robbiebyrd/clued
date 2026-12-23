@@ -10,8 +10,7 @@ import (
 // JSONText masks the strings of a JSON text in place: each one that Value
 // changes is written anew, and every other byte stays as it is. The result
 // decodes to Value of the decoded text. ok is false, and masked empty, for a
-// text of which that cannot be said: one that is not JSON, or not UTF-8, and
-// one where two keys of an object become the same.
+// text of which that cannot be said: one that is not JSON, or not UTF-8.
 func (r *Redactor) JSONText(text string) (masked string, ok bool) {
 	var v any
 	if json.Unmarshal([]byte(text), &v) != nil {
@@ -27,51 +26,115 @@ func (r *Redactor) lineText(text string, line any) (masked string, ok bool) {
 	if !utf8.ValidString(text) {
 		return "", false
 	}
-	masked, ok = maskStrings(text, func(v any) any {
-		out, _ := r.Value(v)
-		return out
-	})
+	masked, ok = r.maskStrings(text)
 	if !ok || !decodesTo(masked, line) {
 		return "", false
 	}
 	return masked, true
 }
 
-// maskStrings writes each string of a JSON text that value changes as value
-// has it, a key as value has the key of an object. In JSON a quote outside a
-// string begins one, and only a key has a colon after it, so the text needs
-// no parser that could lose its place. What it makes of a text that is not
-// JSON is not JSON either, or ok is false.
-func maskStrings(text string, value func(any) any) (masked string, ok bool) {
-	var out strings.Builder
-	rest := text
-	for {
-		from := strings.IndexByte(rest, '"')
-		if from < 0 {
-			out.WriteString(rest)
-			return out.String(), true
-		}
-		to := stringEnd(rest, from)
-		if to < 0 {
-			return "", false
-		}
-		s, ok := unquoted(rest[from:to])
-		if !ok {
-			return "", false
-		}
-		after := strings.TrimLeft(rest[to:], " \t\r\n")
-		m, ok := maskString(s, strings.HasPrefix(after, ":"), value)
-		if !ok {
-			return "", false
-		}
-		out.WriteString(rest[:from])
-		if m == s {
-			out.WriteString(rest[from:to])
-		} else {
-			out.WriteString(quoted(m))
-		}
-		rest = rest[to:]
+// maskStrings writes each string of a JSON text that masking changes as Value
+// has it: a key as it is named among the keys of its object. What it makes of
+// a text that is not JSON is not JSON either, or ok is false.
+func (r *Redactor) maskStrings(text string) (masked string, ok bool) {
+	renamed, ok := maskedKeys(text)
+	if !ok {
+		return "", false
 	}
+	var out strings.Builder
+	written := 0
+	ok = eachString(text, func(t jsonString) {
+		m := t.s
+		if !t.isKey {
+			m, _ = r.String(t.s)
+		} else if name, has := renamed[t.object][t.s]; has {
+			m = name
+		}
+		if m != t.s {
+			out.WriteString(text[written:t.from])
+			out.WriteString(quoted(m))
+			written = t.to
+		}
+	})
+	if !ok {
+		return "", false
+	}
+	out.WriteString(text[written:])
+	return out.String(), true
+}
+
+// maskedKeys gives the new names of the keys that Value renames, for each
+// object of a JSON text that has one, by the number of the object. A name
+// depends on all keys of its object, also on those that follow it, so the
+// text is read before anything of it is written.
+func maskedKeys(text string) (renamed map[int]map[string]string, ok bool) {
+	objects := map[int]map[string]any{}
+	ok = eachString(text, func(t jsonString) {
+		if !t.isKey {
+			return
+		}
+		if _, fired := apply(Builtin, t.s); len(fired) > 0 {
+			objects[t.object] = map[string]any{}
+		}
+	})
+	if !ok || len(objects) == 0 {
+		return nil, ok
+	}
+	eachString(text, func(t jsonString) {
+		if x, has := objects[t.object]; has && t.isKey {
+			x[t.s] = nil
+		}
+	})
+	renamed = make(map[int]map[string]string, len(objects))
+	for n, x := range objects {
+		renamed[n] = keys(x, map[string]bool{})
+	}
+	return renamed, true
+}
+
+// jsonString is a string of a JSON text: s is what text[from:to] stands for,
+// and object the number of the innermost object around it, in the order in
+// which the objects begin.
+type jsonString struct {
+	s                string
+	from, to, object int
+	isKey            bool
+}
+
+// eachString calls visit with the strings of a JSON text, in order. Outside a
+// string a quote begins one, a brace begins or ends an object, and only a key
+// has a colon after it, so the text needs no parser that could lose its
+// place. ok is false for a text that this shows not to be JSON.
+func eachString(text string, visit func(jsonString)) (ok bool) {
+	var open []int // the objects around i
+	objects := 0
+	for i := 0; i < len(text); i++ {
+		switch text[i] {
+		case '{':
+			objects++
+			open = append(open, objects)
+		case '}':
+			if len(open) == 0 {
+				return false
+			}
+			open = open[:len(open)-1]
+		case '"':
+			t := jsonString{from: i, to: stringEnd(text, i)}
+			if t.to < 0 {
+				return false
+			}
+			if t.s, ok = unquoted(text[t.from:t.to]); !ok {
+				return false
+			}
+			t.isKey = strings.HasPrefix(strings.TrimLeft(text[t.to:], " \t\r\n"), ":")
+			if len(open) > 0 {
+				t.object = open[len(open)-1]
+			}
+			visit(t)
+			i = t.to - 1
+		}
+	}
+	return len(open) == 0
 }
 
 // stringEnd is the index after the string that begins at from, -1 when the
@@ -98,21 +161,6 @@ func unquoted(text string) (s string, ok bool) {
 			err := json.Unmarshal([]byte(text), &s)
 			return s, err == nil
 		}
-	}
-	return s, true
-}
-
-func maskString(s string, isKey bool, value func(any) any) (string, bool) {
-	if !isKey {
-		m, ok := value(s).(string)
-		return m, ok
-	}
-	object, ok := value(map[string]any{s: nil}).(map[string]any)
-	if !ok || len(object) != 1 {
-		return "", false
-	}
-	for k := range object {
-		s = k
 	}
 	return s, true
 }
