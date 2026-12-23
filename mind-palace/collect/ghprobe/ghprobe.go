@@ -1,11 +1,12 @@
 // Package ghprobe answers questions about the GitHub side of a repository
-// through the gh CLI: the open pull request of a branch, and any read-only
-// gh command a context collector wants to quote.
+// through the gh CLI: the open pull request of a branch, the visibility of a
+// repository, and any read-only gh command a context collector wants to quote.
 //
 // Allowed is the gate: only nouns and verbs that read state pass, so a probe
 // can never merge, create, delete, log in or open a browser. Everything that
 // goes wrong (gh missing, not authenticated, offline, a disallowed command)
-// maps to a sentinel from package collect; only BranchPR returns an error.
+// maps to a sentinel from package collect; only BranchPR and RepoVisibility
+// return an error.
 package ghprobe
 
 import (

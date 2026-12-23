@@ -109,9 +109,10 @@ When an agent writes a plan or a story, mind-palace can record which
 session it was, in the document's `sessions` front matter field. The VSCode
 panel uses it to show what a session wrote. The file is then committed, and
 the id is of use only to the person whose sessions clued captured, so by
-default it stays out of documents that others may read. The key
-`sessionIds` in the repository's `mind-palace.config.yaml` decides, for
-everybody who works in the repository:
+default it stays out of the documents of a repository that is not known to
+be private. The key `sessionIds` in the repository's
+`mind-palace.config.yaml` decides, for everybody who works in the
+repository:
 
 ```yaml
 sessionIds: auto    # auto (the default), always or never
@@ -142,8 +143,10 @@ There is always a file next to that copy, and both hold the same document.
 The sessions the server captured are not affected: they are stored in full,
 only the link from the document to them is missing.
 
-A clued from before this key refuses a config file that has it, so update
-clued for everybody before you commit `sessionIds`.
+A clued from before this key refuses a config file that has it. Before you
+commit `sessionIds`, update clued for everybody, and also the clued server
+if its GitHub App syncs the repository: an older server stops syncing the
+repository's plans and stories until it is updated.
 
 ## VSCode side panel
 

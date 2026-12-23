@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -23,6 +24,33 @@ func TestRemotes(t *testing.T) {
 	want := []string{"https://example.com/a.git", "git@example.com:b.git", "https://example.com/c"}
 	if got, err := Remotes(ctx, dir); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("Remotes = %q, %v; want %q", got, err, want)
+	}
+}
+
+// `git push -u <url>` publishes a repository without naming a remote.
+func TestRemotesHasTheURLsBranchesUse(t *testing.T) {
+	ctx := context.Background()
+	dir := newRepo(t)
+	runGit(t, dir, "config", "branch.main.remote", "https://example.com/a.git")
+	runGit(t, dir, "config", "branch.a.b.pushRemote", "short:b")
+	runGit(t, dir, "config", "branch.local.remote", ".")
+	runGit(t, dir, "config", "branch.old.remote", "gone") // the name of a remote that is not there
+	runGit(t, dir, "config", "remote.pushDefault", "git@example.com:c.git")
+	runGit(t, dir, "config", "url.https://example.com/.insteadOf", "short:")
+	want := []string{"https://example.com/a.git", "https://example.com/b", "git@example.com:c.git"}
+	got, err := Remotes(ctx, dir)
+	slices.Sort(got)
+	slices.Sort(want)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("Remotes = %q, %v; want %q", got, err, want)
+	}
+	// The name of a remote is no URL, also when it has a slash.
+	runGit(t, dir, "remote", "add", "team/fork", "https://example.com/a.git")
+	runGit(t, dir, "config", "branch.fork.remote", "team/fork")
+	got, err = Remotes(ctx, dir)
+	slices.Sort(got)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("with a remote: %q, %v; want %q", got, err, want)
 	}
 }
 

@@ -18,8 +18,8 @@ import { groupFields, loadSession, loadState, saveSession, saveState } from './v
 const VIEW: Record<Kind, string> = { plan: 'plans', story: 'stories' };
 const KINDS: Kind[] = ['plan', 'story'];
 const EMPTY: Record<Kind, string> = {
-  plan: 'No plans changed in this session.',
-  story: 'No stories changed in this session.',
+  plan: 'No plans name this session.',
+  story: 'No stories name this session.',
 };
 /** How often the Sessions view lists the sessions again while it is visible (live states change). */
 export const SESSIONS_REFRESH_MS = 60_000;

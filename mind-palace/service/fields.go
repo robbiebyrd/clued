@@ -15,7 +15,7 @@ import (
 
 // SetTitle changes the title and H1; the file keeps its slug unless renameFile.
 func (s *Service) SetTitle(ctx context.Context, identifier, title string, renameFile bool) (*model.Document, error) {
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -37,7 +37,7 @@ func (s *Service) SetPurpose(ctx context.Context, identifier, purpose string) (*
 	if !s.kind.HasPurpose {
 		return nil, newErr(KindBadRequest, "%ss have no purpose field", s.kind.Name)
 	}
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +51,7 @@ func (s *Service) SetPurpose(ctx context.Context, identifier, purpose string) (*
 
 // SetType changes the type and renames the file's type part.
 func (s *Service) SetType(ctx context.Context, identifier, typ string) (*model.Document, error) {
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +77,7 @@ func forced(ctx context.Context, force bool) context.Context {
 // SetStatus moves the document through the workflow.
 func (s *Service) SetStatus(ctx context.Context, identifier, status string, force bool) (*model.Document, error) {
 	ctx = forced(ctx, force)
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +176,7 @@ func (s *Service) GetTransitions(ctx context.Context, identifier string) (*Trans
 
 // SetPriority sets the priority from a number or label.
 func (s *Service) SetPriority(ctx context.Context, identifier string, priority any) (*model.Document, error) {
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +190,7 @@ func (s *Service) SetPriority(ctx context.Context, identifier string, priority a
 
 // SetEffort sets the effort from a size, label or points.
 func (s *Service) SetEffort(ctx context.Context, identifier string, effort any) (*model.Document, error) {
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +204,7 @@ func (s *Service) SetEffort(ctx context.Context, identifier string, effort any) 
 
 // ClearEffort removes the effort.
 func (s *Service) ClearEffort(ctx context.Context, identifier string) (*model.Document, error) {
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +215,7 @@ func (s *Service) ClearEffort(ctx context.Context, identifier string) (*model.Do
 // PatchFrontMatter applies several field changes in one write.
 func (s *Service) PatchFrontMatter(ctx context.Context, identifier string, patch map[string]any, force bool) (*model.Document, error) {
 	ctx = forced(ctx, force)
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}

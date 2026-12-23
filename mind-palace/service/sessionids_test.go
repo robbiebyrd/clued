@@ -70,13 +70,11 @@ func TestIDsInADocumentStay(t *testing.T) {
 	if got := sessionsOf(t, b, p.ID()); !equal(got, []string{sessionA}) {
 		t.Errorf("sessions = %v", got)
 	}
-	// Reads, and writes of a session the document lists, need no answer.
-	asked = 0
-	a := plansWith(t, st, WithSession(sessionA, public))
-	if _, err := a.SetPriority(ctx, p.ID(), "2"); err != nil {
+	asked = 0 // reads need no answer
+	if _, err := b.Get(ctx, p.ID()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.List(ctx, ListFilter{}); err != nil {
+	if _, err := b.List(ctx, ListFilter{}); err != nil {
 		t.Fatal(err)
 	}
 	if asked != 0 {

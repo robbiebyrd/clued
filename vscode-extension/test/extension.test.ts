@@ -649,13 +649,13 @@ describe('extension', () => {
       ctx.subscriptions.forEach((s) => s.dispose());
     });
 
-    it("an empty filtered tree says 'No plans changed in this session.' (and stories)", async () => {
+    it("an empty filtered tree says 'No plans name this session.' (and stories)", async () => {
       const ctx = await start();
       await select(S2);
-      expect(stub.views.get('clued.plans')!.message).toBe('No plans changed in this session.');
+      expect(stub.views.get('clued.plans')!.message).toBe('No plans name this session.');
       expect(stub.views.get('clued.stories')!.message).toBeUndefined();
       await select('77777777-old');
-      expect(stub.views.get('clued.stories')!.message).toBe('No stories changed in this session.');
+      expect(stub.views.get('clued.stories')!.message).toBe('No stories name this session.');
       ctx.subscriptions.forEach((s) => s.dispose());
     });
 

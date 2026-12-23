@@ -234,6 +234,14 @@ func (s *Service) Resolve(ctx context.Context, identifier string) (*model.Docume
 	return s.resolve(ctx, identifier, true)
 }
 
+// resolveToWrite is Resolve for an operation that saves what it reads: it
+// runs startWrite first and returns its context for the rest of the operation.
+func (s *Service) resolveToWrite(ctx context.Context, identifier string) (context.Context, *model.Document, error) {
+	ctx = s.startWrite(ctx)
+	d, err := s.Resolve(ctx, identifier)
+	return ctx, d, err
+}
+
 // resolve is Resolve; push false skips pushLocalEdit, for a caller that
 // replaces the content anyway (Update) or reads only another document's
 // front matter (a dependency's status).
@@ -362,7 +370,8 @@ func (s *Service) sameKindLinks(fm *model.FrontMatter) []model.Link {
 }
 
 // save stamps `updated` and credits the session, validates and writes the
-// document, then publishes.
+// document, then publishes. Nothing in it may wait: the document was read
+// before, and Put replaces whatever was written since.
 func (s *Service) save(ctx context.Context, d *model.Document, op string, action string) (*model.Document, error) {
 	d.Kind = s.kind.Name
 	s.creditSession(ctx, d)

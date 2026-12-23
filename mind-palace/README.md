@@ -551,7 +551,7 @@ the tools use, the port has hourly aggregates for analytics
 | `session/limits` | Turns the status-line JSON into `LimitsSampled` events (context fill, five-hour and seven-day windows, model, cost) and decides which samples are worth storing; behind `mind-palace hook status`, installed as the status line by `register-hooks` when the config sets `statusLine: true` |
 | `session/agents/codex` | What the OpenAI Codex CLI records about a session: `Decode`, the `agentline` adapter for a rollout's lines, and `LimitsInput`, which turns a rollout's `token_count` record into the input `session/limits` samples; `testdata/` holds recordings of codex-cli 0.179.0 and what they show, invented lines for what no recording shows, and the golden records of both |
 | `session/structpatch` | Reduces the `structuredPatch` of an Edit, Write, MultiEdit or NotebookEdit result to the line span touched, lines added and removed, and the unified diff |
-| `session/gitinfo` | Git facts about a working directory (origin, branch and, for code sync, worktree root, HEAD, status, files, upstream, unpushed paths, default branch), each a bounded `git -C` call with argv, never a shell |
+| `session/gitinfo` | Git facts about a working directory (origin, the URLs of all remotes, branch and, for code sync, worktree root, HEAD, status, files, upstream, unpushed paths, default branch), each a bounded `git -C` call with argv, never a shell |
 | `session/hostinfo` | Describes the machine the process runs on |
 | `session/query` | The read use cases behind the MCP tools and the CLI: finding sessions, searching commands and transcripts, context, full record, transcript lines, activities, files, usage, telemetry, forgetting |
 | `session/restore` | Rebuilds a captured session's transcript, subagent transcripts and blobs in the layout Claude Code reads them from |
@@ -577,7 +577,7 @@ the tools use, the port has hourly aggregates for analytics
 | `collect/envprobe` | Development environment probes: languages, coverage artifacts, frontend markers, the build tool, a listening local port, a command on PATH |
 | `collect/fsprobe` | File system probes under a root: existence, globs, a file's first lines, line counts, find, content search |
 | `collect/gitprobe` | Git probes: cleanliness, commits since the latest tag, default branch, bounded log, diff stat, status, and read-only git commands through an allowlist |
-| `collect/ghprobe` | GitHub probes through the `gh` CLI: a branch's open pull request and other read-only commands, gated by `Allowed` so a probe can never merge, create, delete or log in |
+| `collect/ghprobe` | GitHub probes through the `gh` CLI: a branch's open pull request, a repository's visibility and other read-only commands, gated by `Allowed` so a probe can never merge, create, delete or log in |
 | `collect/jsonprobe` | JSON file probes: the value at a dot path, container sizes, key and value counts, and whether an MCP server appears in any place Claude Code reads MCP configuration from |
 | `collect/prime` | Composes the probes, the session store and the plan and story services into the report that primes a session: behind `context prime`, `context render`, the `prime` listener of `hook run` and the `prime_context` and `render_context` MCP tools |
 | `collect/ctxdata` | The typed values of collected context: what each probe and source returns and what the report templates render, each with a `Meta` saying whether it is fresh |

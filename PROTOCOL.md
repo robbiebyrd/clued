@@ -4258,7 +4258,8 @@ Windows checkout), and with LF otherwise.
   omitted when empty. A write by the CLI or the `mind-palace` MCP server
   appends the id in `CLAUDE_CODE_SESSION_ID` once (an id of another shape
   is not stamped) when the repository's `sessionIds` allows it (section
-  11.2); reads never stamp, and an id already in the list stays whatever
+  11.2); a read stamps only when it sends a hand edit of a shared project's
+  file to the server, and an id already in the list stays whatever
   `sessionIds` says. `create` ignores the field in its
   input, `patchFrontMatter` rejects it (`ImmutableField`) and `update` keeps
   the stored list. The HTTP and WebSocket server, the clued server's store
@@ -4391,15 +4392,24 @@ error) decides whether a write adds its session's id to the document's
 | `always` | Always; no remote is asked about |
 | `never` | Never |
 
+A clued from before this key, client or server, refuses a config file that
+has it as it refuses every unknown key; on a server that is a
+`plan_sync_problem`, and the GitHub App syncs none of the repository's plans
+and stories until the server is updated.
+
 Under `auto` the client (`repovis.Checker`) reads the fetch and push URLs
 of `git remote -v` in the folder the file store keeps the kind's documents
-in, not in the working directory. A github.com remote is asked about with
+in, not in the working directory, and the URLs in `branch.*.remote`,
+`branch.*.pushRemote` and `remote.pushDefault` (`git push -u <url>` names no
+remote). A github.com remote is asked about with
 `gh repo view github.com/<owner>/<name> --json visibility`, all of them at
 once and at most 2 s for the whole question. Any other host (GitHub
 Enterprise Server and ssh host aliases included), no `gh`, no login, no
-access, no answer in time or a git failure is unknown. Only a write by a
-session the document does not list yet asks; reads never do, and no failure
-reaches the write or a log.
+access, no answer in time or a git failure is unknown. Every write by a
+session asks, before it reads the document or allocates a number, so that it
+does not overwrite what is written while it waits. A read asks only when it is the one that sends
+a hand edit of a shared project's file to the server, which is a write. No
+failure reaches the write or a log.
 
 The answer is kept in `<config dir>/repo-visibility/<hash>.json`
 (`{"visibility": "private" | "public" | "unknown", "checkedAt": "<RFC
