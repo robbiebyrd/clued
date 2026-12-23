@@ -3980,7 +3980,8 @@ a JSONL transcript (the session id from the file name or the lines'
 `sessionId`, the project from their `cwd`, `started_at` and `last_seen`
 from their earliest and latest `timestamp`) or such a zip into the store
 through the capture wrapper (so `redactAtCapture` and `excludePaths`
-apply); lines and blobs are upserted, hook events are inserted only for a
+apply); lines and blobs are upserted, a line that names its `agent` with it
+and with the session's `cwd`, hook events are inserted only for a
 session the store did not hold, and it prints `{"sessions", "lines",
 "subagent_lines", "blobs", "hook_events"}`.
 
