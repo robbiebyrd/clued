@@ -144,6 +144,11 @@ func readMessage(r *record.Record, seq int, typ string, line, msg session.Doc) {
 			step = nil
 			a := result(seq, i, block, structured)
 			structured = nil // it belongs to the first result
+			if meta {
+				of := a.Extensions.Facts()
+				of.Injected = facts.Injected
+				a.Extensions = record.Extend(of)
+			}
 			r.Events = append(r.Events, record.Event{Action: &a})
 		case "tool_use":
 			a := call(seq, i, block)

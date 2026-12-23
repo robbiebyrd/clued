@@ -116,3 +116,5 @@ result-without-content
     {"v":1,"agent":"claude-code","native":"user","events":[{"action":{"action_id":"toolu_x8","output":[],"extensions":{"com.robbiebyrd.clued":{"result_kind":"other"}}}}]}
 result-patch-not-a-list
     {"v":1,"agent":"claude-code","native":"user","events":[{"action":{"action_id":"toolu_x9","output":[{"type":"text","text":"Updated."}],"canonical":{"type":"file_write","file_write":{"path":"/home/dev/shop/a.txt","operation":"edit"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"edit"}}}}]}
+meta-result
+    {"v":1,"agent":"claude-code","native":"user","events":[{"action":{"action_id":"toolu_x13","output":[{"type":"text","text":"A result nobody is shown."}],"extensions":{"com.robbiebyrd.clued":{"injected":{"role":"user"}}}}}]}

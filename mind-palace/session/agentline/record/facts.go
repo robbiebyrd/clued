@@ -38,8 +38,8 @@ type StepFacts struct {
 	StringContent bool `json:"string_content,omitempty" bson:"string_content,omitempty"`
 }
 
-// Injected marks a text the harness wrote into the conversation: the role
-// it was written with and, for Codex, the kinds of its parts.
+// Injected marks what the harness wrote into the conversation: the role it
+// was written with and, for Codex, the kinds of its parts.
 type Injected struct {
 	Role  string   `json:"role,omitempty" bson:"role,omitempty"`
 	Kinds []string `json:"kinds,omitempty" bson:"kinds,omitempty"`
@@ -66,10 +66,13 @@ const (
 	ResultOther = "other"
 )
 
-// ActionFacts are the facts of a result with structure, which ResultKind
-// marks. Only results have facts: ATIF replaces a whole namespace, so a
-// call's would be lost to its result's.
+// ActionFacts are the facts of a result. Only results have them: ATIF
+// replaces a whole namespace, so a call's would be lost to its result's.
 type ActionFacts struct {
+	// Injected marks a result readers do not show, as it does a step.
+	Injected *Injected `json:"injected,omitempty" bson:"injected,omitempty"`
+	// ResultKind is set on a result with structure, which the fields after
+	// it describe.
 	ResultKind string `json:"result_kind,omitempty" bson:"result_kind,omitempty"`
 	// Stdout and Text are the command's output and the text of the result;
 	// nil when the same as the action's OutputText.

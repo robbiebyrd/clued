@@ -88,7 +88,10 @@ func rebuilt(t testing.TB, r record.Record) map[string]any {
 			block := map[string]any{"type": "tool_result", "content": resultContent(e.Action.Output), "is_error": e.Action.Errored}
 			set(block, "tool_use_id", e.Action.NativeID())
 			blocks = append(blocks, block)
-			if e.Action.Extensions != nil {
+			if e.Action.Extensions.Facts().Injected != nil {
+				line["isMeta"] = true
+			}
+			if e.Action.Extensions.Facts().ResultKind != "" {
 				if line["toolUseResult"] != nil {
 					t.Fatal("two results have the structure of one")
 				}
