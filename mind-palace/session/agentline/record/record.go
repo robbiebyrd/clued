@@ -151,14 +151,19 @@ type Reasoning struct {
 // Action is a tool call, its result, or both. A result on a line of its own
 // has no name and is paired with its call by ActionID; an action that holds
 // a result needs no second line. A result always has an Output, perhaps
-// empty, and a call never has one. With neither a name nor an Output it is no
-// row of its own: it holds the structured result of a line without a result,
-// or adds to a call something known before its result.
+// empty, and a call never has one. With neither a name nor an Output it says
+// how a call ended whose output is on another line (an exit code, a failure),
+// or it is no row of its own: it holds the structured result of a line without
+// a result, or adds to a call something known before its result.
 type Action struct {
 	ActionID string `json:"action_id" bson:"action_id"`
 	Name     string `json:"name,omitempty" bson:"name,omitempty"`
 	// Arguments is nil when the call had none, unlike an empty object.
-	Arguments  map[string]any           `json:"arguments,omitzero" bson:"arguments,omitempty"`
+	Arguments map[string]any `json:"arguments,omitzero" bson:"arguments,omitempty"`
+	// RawArguments is what a call has in their place that is no object, as a
+	// damaged input is, nil otherwise. ATIF has no field for it.
+	RawArguments any `json:"-" bson:"-"`
+
 	Output     []Part                   `json:"output,omitzero" bson:"output,omitempty"`
 	Errored    bool                     `json:"errored,omitempty" bson:"errored,omitempty"`
 	Error      *ErrorInfo               `json:"error,omitempty" bson:"error,omitempty"`

@@ -8,7 +8,9 @@ package digest
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -160,7 +162,11 @@ func Build(ctx context.Context, svc *query.Service, p Period, opts Options) (Rep
 		if err != nil {
 			return Report{}, err
 		}
-		sr := sessionReport(s, acts, p, wanted)
+		answers, err := subagentAnswers(ctx, svc, s, acts, p, wanted)
+		if err != nil {
+			return Report{}, err
+		}
+		sr := sessionReport(s, acts, answers, p, wanted)
 		if len(sr.Rows) == 0 {
 			continue
 		}
@@ -174,10 +180,48 @@ func Build(ctx context.Context, svc *query.Service, p Period, opts Options) (Rep
 	return rep, nil
 }
 
+// subagentAnswers are the last messages before the period's end of the
+// sub-agents of a session that is not Claude Code's, by their author; nil when the report needs none. They
+// are of kind "other", as most lines are, so they are read apart, with a
+// limit of their own: they take no row of the report's.
+func subagentAnswers(ctx context.Context, svc *query.Service, s session.Doc, acts []query.Activity, p Period, wanted map[string]bool) (map[string]string, error) {
+	if agent, _ := s.String("agent"); agent == "" || agent == session.AgentClaudeCode {
+		return nil, nil
+	}
+	if !wanted["task"] || !slices.ContainsFunc(acts, func(a query.Activity) bool { return a.Kind == "task" }) {
+		return nil, nil
+	}
+	id, _ := s.String("session_id")
+	others, err := svc.Activities(ctx, query.ActivitiesArgs{SessionID: id, Kinds: []string{"other"}, Since: p.From.Format(time.RFC3339), Limit: sessionScan})
+	if err != nil {
+		return nil, err
+	}
+	answers := map[string]string{}
+	for _, a := range others { // newest first
+		if _, seen := answers[a.Author]; !seen && a.Author != "" && activityTime(a).Before(p.To) {
+			answers[a.Author] = a.Detail
+		}
+	}
+	return answers, nil
+}
+
+// spawned is the name of the sub-agent a call started, by which its messages
+// are signed, "" when the result of the call names none.
+func spawned(result string) string {
+	var out struct {
+		TaskName string `json:"task_name"`
+	}
+	if json.Unmarshal([]byte(result), &out) != nil {
+		return ""
+	}
+	return out.TaskName
+}
+
 // sessionReport turns one session's activities (newest first) into rows
-// (oldest first) within the period, attaching each sub-agent's result to
-// its task.
-func sessionReport(s session.Doc, acts []query.Activity, p Period, wanted map[string]bool) SessionReport {
+// (oldest first) within the period, attaching to each task what its sub-agent
+// returned: the result of the call or, when that only names the sub-agent,
+// its answer. answers is nil for Claude Code, whose calls return the answer.
+func sessionReport(s session.Doc, acts []query.Activity, answers map[string]string, p Period, wanted map[string]bool) SessionReport {
 	sr := SessionReport{SessionID: s["session_id"].(string), Rows: []Row{}}
 	sr.ProjectPath, _ = s.String("project_path")
 	sr.GitOrigin, _ = s.String("git_origin")
@@ -186,6 +230,9 @@ func sessionReport(s session.Doc, acts []query.Activity, p Period, wanted map[st
 	returned := map[string]string{}
 	for _, a := range acts {
 		if a.Kind == "result" && a.ToolUseID != "" {
+			if a.OtherAgent && a.Detail == "" && returned[a.ToolUseID] != "" {
+				continue // it only says that the call failed
+			}
 			returned[a.ToolUseID] = a.Detail
 		}
 	}
@@ -201,6 +248,9 @@ func sessionReport(s session.Doc, acts []query.Activity, p Period, wanted map[st
 		row := Row{At: at, Kind: a.Kind, Label: a.Label, Detail: a.Detail, Count: a.Count}
 		if a.Kind == "task" {
 			row.Returned = returned[a.ToolUseID]
+			if name := spawned(row.Returned); answers != nil && name != "" {
+				row.Returned = answers[name]
+			}
 		}
 		if sr.Start.IsZero() || at.Before(sr.Start) {
 			sr.Start = at

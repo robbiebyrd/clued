@@ -315,7 +315,7 @@ var lineReaders = map[string]func(testing.TB, session.Doc) any{
 	"tool-result-detail": enriched(enrichers.ToolResultDetailEnricher),
 	"usage":              enriched(enrichers.Usage),
 	"model":              enriched(enrichers.Model),
-	"line text":          func(_ testing.TB, d session.Doc) any { return session.LineText(d) },
+	"line text":          func(_ testing.TB, d session.Doc) any { return agentline.LineText(agentline.OfDoc(d)) },
 	"line model":         func(_ testing.TB, d session.Doc) any { return session.LineModel(d) },
 	"embedded text": func(_ testing.TB, d session.Doc) any {
 		text, ok := enrichers.EmbedText(d)
@@ -515,7 +515,7 @@ func TestFactsOfALine(t *testing.T) {
 			}
 		}
 		if noCalls(r) {
-			if got, want := strings.Join(texts, "\n"), session.LineText(stored(0, line)); got != want {
+			if got, want := strings.Join(texts, "\n"), agentline.LineText(r); got != want {
 				t.Errorf("%s: text %q, want %q", l.name, got, want)
 			}
 		}

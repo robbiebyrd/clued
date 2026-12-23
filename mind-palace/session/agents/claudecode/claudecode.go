@@ -210,6 +210,7 @@ func readMessage(r *record.Record, seq int, typ string, line, msg session.Doc) (
 		case "tool_use":
 			a := call(seq, i, block)
 			if a.Arguments == nil && block["input"] != nil {
+				a.RawArguments = block["input"]
 				r.Notes = append(r.Notes, "the input of a tool_use is not an object")
 			}
 			if calls[a.ActionID] {

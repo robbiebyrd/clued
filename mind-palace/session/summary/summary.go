@@ -268,7 +268,7 @@ func (s *Service) eligible(ctx context.Context, sessionID string) (material, err
 	if prompts < s.minPrompts() {
 		return m, fmt.Errorf("%w: %d prompts, fewer than the %d a note needs", ErrSkipped, prompts, s.minPrompts())
 	}
-	m.Material = s.clean(Material(sessionID, acts))
+	m.Material = s.clean(materialOf(sessionID, acts, s.clean))
 	return m, nil
 }
 

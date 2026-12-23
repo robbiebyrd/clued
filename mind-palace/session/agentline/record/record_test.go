@@ -41,6 +41,8 @@ func fill(v reflect.Value, within []reflect.Type) {
 		fill(v.Index(0), within)
 	case reflect.Map:
 		v.Set(reflect.ValueOf(map[string]any{"any": "secret"}))
+	case reflect.Interface:
+		v.Set(reflect.ValueOf("secret"))
 	case reflect.Struct:
 		within = append(slices.Clone(within), v.Type())
 		for i := range v.NumField() {

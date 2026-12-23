@@ -4,6 +4,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -90,6 +91,37 @@ func TestModelGroupsTurnsAndLeavesOutBookkeeping(t *testing.T) {
 	html := string(render.HTML(m))
 	if strings.Contains(html, "<wrong>") || !strings.Contains(html, "&lt;wrong&gt;") || strings.Contains(html, "<script") {
 		t.Error("the HTML does not escape the conversation or holds a script")
+	}
+}
+
+// TestResultsOfMetaLinesAreNotShown: neither a text nor a result on a line
+// the harness wrote for itself is part of the page.
+func TestResultsOfMetaLinesAreNotShown(t *testing.T) {
+	meta := func(blocks ...any) session.Doc {
+		return line(0, map[string]any{"type": "user", "isMeta": true, "message": map[string]any{"role": "user", "content": blocks}})
+	}
+	result := map[string]any{"type": "tool_result", "tool_use_id": "t1", "content": "A result nobody is shown."}
+	text := map[string]any{"type": "text", "text": "Not shown either."}
+	if turns := render.Build(render.Input{Session: session.Doc{}, Lines: []session.Doc{meta(result), meta(text, result)}}).Turns; len(turns) != 0 {
+		t.Errorf("turns = %+v, want none", turns)
+	}
+}
+
+// TestInputThatIsNoObject: Claude Code keeps an input it could not read as the
+// text it was, and a page shows it.
+func TestInputThatIsNoObject(t *testing.T) {
+	var blocks []any
+	for _, input := range []any{`{"command": "go test ./...`, []any{"a", 1.0}, []any{}, "", nil, map[string]any{}} {
+		blocks = append(blocks, map[string]any{"type": "tool_use", "id": "t1", "name": "Bash", "input": input})
+	}
+	m := render.Build(render.Input{Session: session.Doc{}, Lines: []session.Doc{
+		line(0, map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": blocks}})}})
+	var got []string
+	for _, e := range m.Turns[0].Entries {
+		got = append(got, e.Summary)
+	}
+	if want := []string{`"{\"command\": \"go test ./..."`, `["a",1]`, `[]`, `""`, "", ""}; !slices.Equal(got, want) {
+		t.Errorf("the calls read %q, want %q", got, want)
 	}
 }
 

@@ -40,6 +40,9 @@ func Markdown(m Model) []byte {
 				if e.Error {
 					label = "⚠️ Error"
 				}
+				if e.Author != "" {
+					label += " from " + template.HTMLEscapeString(oneLine(e.Author))
+				}
 				fence := fenceFor(e.Body)
 				fmt.Fprintf(&b, "\n<details><summary>%s</summary>\n\n%s\n%s\n%s\n\n</details>\n", label, fence, e.Body, fence)
 			}
@@ -107,7 +110,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.5 ui-monosp
 <h2>{{.Role}}{{if .Time}} · {{.Time}}{{end}}</h2>
 {{range .Entries}}{{if eq .Kind "text"}}<div class="text">{{.Body}}</div>
 {{else if eq .Kind "tool"}}<div class="tool">🔧 <strong>{{.Name}}</strong>{{if .Summary}} {{.Summary}}{{end}}</div>
-{{else}}<details{{if .Error}} class="error"{{end}}><summary>{{if .Error}}⚠ Error{{else}}Result{{end}}</summary><pre>{{.Body}}</pre></details>
+{{else}}<details{{if .Error}} class="error"{{end}}><summary>{{if .Error}}⚠ Error{{else}}Result{{end}}{{if .Author}} from {{.Author}}{{end}}</summary><pre>{{.Body}}</pre></details>
 {{end}}{{end}}</section>
 {{end}}</main>
 </body>
