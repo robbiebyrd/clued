@@ -131,6 +131,70 @@ func TestAnotherToolClearsNoFailure(t *testing.T) {
 	}
 }
 
+// TestResultsAfterTheWholeResponse: Codex writes the outputs of a response's
+// calls after all of them ended, and that of an MCP call does not say that it
+// failed. Such a late output clears no failure of its own or a newer call.
+func TestResultsAfterTheWholeResponse(t *testing.T) {
+	const name = "mcp__abacus__weigh"
+	call := func(id string) query.Activity { return tool(id, name, false, nil) }
+	fails := func(id, why string) query.Activity {
+		return resultOf(id, true, session.Doc{"tool": "text", "summary": why})
+	}
+	ok := func(id string) query.Activity {
+		return resultOf(id, false, session.Doc{"tool": "text", "summary": "7 grams"})
+	}
+	const first, second = "- tool " + name + " : first", "- tool " + name + " : second"
+	for name, c := range map[string]struct {
+		acts []query.Activity
+		want string
+	}{
+		"both failed":                   {[]query.Activity{call("c1"), fails("c1", "first"), call("c2"), fails("c2", "second"), ok("c1"), ok("c2")}, second},
+		"both failed, side by side":     {[]query.Activity{call("c1"), call("c2"), fails("c1", "first"), fails("c2", "second"), ok("c1"), ok("c2")}, second},
+		"the newer one failed first":    {[]query.Activity{call("c1"), call("c2"), fails("c2", "second"), fails("c1", "first"), ok("c1"), ok("c2")}, second},
+		"a success, then a failure":     {[]query.Activity{call("c1"), ok("c1"), call("c2"), fails("c2", "second"), ok("c1"), ok("c2")}, second},
+		"a failure, then a success":     {[]query.Activity{call("c1"), fails("c1", "first"), call("c2"), ok("c2"), ok("c1"), ok("c2")}, ""},
+		"the newer one succeeded first": {[]query.Activity{call("c1"), call("c2"), ok("c2"), fails("c1", "first"), ok("c1"), ok("c2")}, ""},
+		"only the older call failed":    {[]query.Activity{call("c1"), fails("c1", "first"), ok("c1")}, first},
+		"a success of the next request": {[]query.Activity{call("c1"), fails("c1", "first"), call("c2"), fails("c2", "second"), ok("c1"), ok("c2"), call("c3"), ok("c3")}, ""},
+	} {
+		for i := range c.acts {
+			c.acts[i].Seq = i
+		}
+		if got := errorsIn(t, c.acts...); got != c.want {
+			t.Errorf("%s: errors = %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// TestLateOutputsOfACodexSession is the same through capture and the
+// enrichers, with the lines Codex writes.
+func TestLateOutputsOfACodexSession(t *testing.T) {
+	call := func(id string) string {
+		return `{"type":"response_item","payload":{"type":"function_call","name":"weigh","namespace":"mcp__abacus","arguments":"{}","call_id":"` + id + `"}}`
+	}
+	item := func(id, status, text string) string {
+		return `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","id":"` + id + `","server":"abacus","tool":"weigh","arguments":{},"status":"` + status +
+			`","result":{"content":[{"type":"text","text":"` + text + `"}]}}}}`
+	}
+	output := func(id, text string) string {
+		return `{"type":"response_item","payload":{"type":"function_call_output","call_id":"` + id + `","output":[{"type":"input_text","text":"Wall time: 0.1 seconds\nOutput:"},{"type":"input_text","text":"` + text + `"}]}}`
+	}
+	for name, lines := range map[string][]string{
+		"both failed":               {call("c1"), item("c1", "failed", "first"), call("c2"), item("c2", "failed", "second"), output("c1", "first"), output("c2", "second")},
+		"a success, then a failure": {call("c1"), item("c1", "completed", "7 grams"), call("c2"), item("c2", "failed", "second"), output("c1", "7 grams"), output("c2", "second")},
+	} {
+		svc := &query.Service{Store: seedLines(t, lines), AccountID: account}
+		acts, err := svc.Activities(ctx, query.ActivitiesArgs{SessionID: "cx"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Reverse(acts)
+		if got, want := errorsIn(t, acts...), "- tool mcp__abacus__weigh : second"; got != want {
+			t.Errorf("%s: errors = %q, want %q", name, got, want)
+		}
+	}
+}
+
 // TestErrorsOfClaudeCode: what a note says of Claude Code's lines does not
 // change with the rules for agents that tell of one call on several lines.
 func TestErrorsOfClaudeCode(t *testing.T) {

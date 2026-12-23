@@ -152,9 +152,17 @@ func topFiles(edits map[string]int) []string {
 // Another agent than Claude Code can have the result on the line of the call,
 // or tell of one call on several lines, of which only one need say that it
 // failed. Its commands that still ran or were stopped have no outcome.
+// Codex writes the outputs of a response's calls after all of them ended, and
+// the output of a failed MCP call reads like a success. So a call that failed
+// clears nothing, and of calls that do the same, such as two of one MCP tool,
+// the outcome of the newest call stands: at most one error is listed for them.
 func unresolved(ordered []query.Activity, calls map[string]query.Activity, cut func(string, int) string) []string {
-	type failure struct{ call, what, why string } // no what once it is fixed
+	type failure struct {
+		call, what, why string // no what once it is fixed
+		seq             int    // of the line of the call
+	}
 	var order []string
+	failed := map[string]bool{} // the ids of the calls that failed
 	last := map[string]failure{}
 	for _, a := range ordered {
 		why := a.Detail
@@ -175,10 +183,16 @@ func unresolved(ordered []query.Activity, calls map[string]query.Activity, cut f
 		before, seen := last[key]
 		again := a.OtherAgent && a.ToolUseID != "" && before.call == a.ToolUseID // one more line about the failed call
 		if !a.IsError {
-			if seen && !again {
-				last[key] = failure{}
+			if seen && !(a.OtherAgent && (failed[a.ToolUseID] || call.Seq < before.seq)) {
+				last[key] = failure{seq: call.Seq}
 			}
 			continue
+		}
+		if a.OtherAgent && a.ToolUseID != "" {
+			failed[a.ToolUseID] = true
+			if call.Seq < before.seq {
+				continue // a newer call has an outcome
+			}
 		}
 		if a.OtherAgent && why == "" {
 			why = "failed"
@@ -193,7 +207,7 @@ func unresolved(ordered []query.Activity, calls map[string]query.Activity, cut f
 		if !seen {
 			order = append(order, key)
 		}
-		last[key] = failure{a.ToolUseID, what, why}
+		last[key] = failure{a.ToolUseID, what, why, call.Seq}
 	}
 	var out []string
 	for _, k := range order {
