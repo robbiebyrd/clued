@@ -4008,7 +4008,8 @@ take, because it is excluded or, on a server, stored under another account
 `{"sessions", "lines", "left_out"}`. `left_out` counts the sessions the store
 does not take, for the same reasons as in `session import`; they are not in
 `sessions`, nothing of them is stored, and one warning on stderr names the
-first. A file that fails is reported on stderr and still counted in
+first. `lines` counts the lines sent; a line number the server holds for
+another account is left out there and only logged on the server. A file that fails is reported on stderr and still counted in
 `sessions`. The exit code is 0 in both cases.
 
 Events (`mind-palace events …`, the event protocol's reference client and

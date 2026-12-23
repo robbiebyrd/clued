@@ -680,8 +680,9 @@ func (s *Store) bulkUpsert(ctx context.Context, col string, refs []session.Sessi
 // heldSessions returns the refs whose session has a record, and only of
 // another account (or of none, for a writer with one). It is read before the
 // write, not with it: a session's record never changes its account, so once
-// the owner has one, every later write of another account finds it. Only what
-// was written before the owner's first session upsert can hold a key.
+// the owner has one, every write of another account that begins later finds
+// it. Only writes that began before the owner's first session upsert was
+// stored can hold a key.
 func (s *Store) heldSessions(ctx context.Context, refs []session.SessionRef) (map[session.SessionRef]bool, error) {
 	distinct := map[session.SessionRef]bool{}
 	var ids []string
