@@ -278,3 +278,31 @@ func TestDocsAgentsFile(t *testing.T) {
 		t.Error("a root CLAUDE.md exists: `claude plugin validate . --strict` fails on it, and it would shadow AGENTS.md")
 	}
 }
+
+// TestDocsUsingCluedCoversToolsAndSkills keeps the agents' tool guide whole:
+// every session MCP tool the binary serves and every skill the plugin ships
+// is named in it, so a tool added without a line in the guide fails here.
+func TestDocsUsingCluedCoversToolsAndSkills(t *testing.T) {
+	root := repoRoot(t)
+	page := filepath.Join("docs", "agents", "using-clued.md")
+	b, err := os.ReadFile(filepath.Join(root, page))
+	if err != nil {
+		t.Fatalf("%s: %v", page, err)
+	}
+	guide := string(b)
+	names := sessionToolNames(t, root)
+	entries, err := os.ReadDir(filepath.Join(root, "skills"))
+	if err != nil {
+		t.Fatalf("skills: %v", err)
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			names = append(names, e.Name())
+		}
+	}
+	for _, name := range names {
+		if !strings.Contains(guide, "`"+name+"`") {
+			t.Errorf("%s does not mention %q", page, name)
+		}
+	}
+}

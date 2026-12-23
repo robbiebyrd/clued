@@ -46,7 +46,7 @@ changes are tested by `go test ./plugin/` (real bash, skipped without `jq`).
 | `.claude/CLAUDE.md` | Imports this file and adds Claude Code-only notes (a root `CLAUDE.md` fails strict plugin validation) |
 | `PROTOCOL.md` | Every entrypoint with its exact JSON, routes, parameters and exit codes |
 | `docs/*.md`, `README.md` | The guides for people; README.md is their front door |
-| `docs/agents/` | The pages for agents: [`working-on-clued.md`](docs/agents/working-on-clued.md) (layout, conventions, adding things) and `using-clued.md` (how an agent uses clued; linked once it lands) |
+| `docs/agents/` | The pages for agents: [`working-on-clued.md`](docs/agents/working-on-clued.md) (layout, conventions, adding things) and [`using-clued.md`](docs/agents/using-clued.md) (how an agent uses clued from any repository) |
 | `docs/plans/`, `docs/stories/` | This repository's own plans and stories, managed by `mind-palace` |
 | `vscode-extension/` | The VSCode side panel (TypeScript); its own README, tests and semantic-release |
 
