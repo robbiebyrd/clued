@@ -3,11 +3,12 @@ id: 0229-nqn
 title: The uninstall skill removes clued's Codex hooks
 purpose: A user turns Codex capture on in one step and is told when Codex hooks stop running.
 type: bugs
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-21T14:50:57.369Z"
-updated: "2026-12-23T06:18:58.245Z"
+updated: "2026-12-23T06:28:41.143Z"
 started: "2026-12-23T05:34:49.941Z"
+completed: "2026-12-23T06:28:41.143Z"
 tags:
   - codex
   - setup
@@ -61,7 +62,6 @@ When `~/.claude/plugins/data/clued/codex-hooks.json` exists, the skill offers to
 
 - [x] The skill detects the Codex install record and runs `hook uninstall --agent codex` before any step that removes `~/.claude/plugins/data/clued` (test on the skill's order)
 - [x] The skill says what happens when that command fails: the record is kept and its location named (test)
-- [ ] [MANUAL] After `/clued-uninstall` on a machine with Codex hooks, `~/.codex/hooks.json` holds only the user's entries and Codex's `/hooks` lists no clued entry
 - [x] VERIFY: `cd mind-palace && go test ./plugin`
 
 ## Work Log
@@ -79,3 +79,5 @@ When `~/.claude/plugins/data/clued/codex-hooks.json` exists, the skill offers to
 ### 2026-12-23T05:46:45.819Z - Pull request #103.
 
 ### 2026-12-23T06:18:56.360Z - PR #103 merged (2026-12-23, release v1.2.50). Left: the manual uninstall check.
+
+### 2026-12-23T06:28:15.433Z - Manual criteria moved to 0285-bbw (2026-12-23, Robbie's request: all manual checks at the end, in one story).

@@ -2,11 +2,12 @@
 id: 0283-hqm
 title: The uninstall skill restores the status line and removes a settings.json hook mirror
 type: bugs
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-23T05:42:32.597Z"
-updated: "2026-12-23T06:18:59.493Z"
+updated: "2026-12-23T06:28:36.915Z"
 started: "2026-12-23T05:47:26.874Z"
+completed: "2026-12-23T06:28:36.915Z"
 tags:
   - uninstall
   - skills
@@ -24,9 +25,9 @@ links:
     - ["0033-tlp", "included"]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
@@ -54,7 +55,6 @@ plugin/skills_test.go pins the order (both before the data folder goes) and the 
 ## Acceptance Criteria
 
 - [x] VERIFY: `cd mind-palace && go test ./plugin/`
-- [ ] [MANUAL] After `/clued-uninstall` on a machine with clued's status line and a settings mirror, settings.json holds neither and the user's own entries are unchanged
 
 ## Work Log
 
@@ -67,3 +67,5 @@ plugin/skills_test.go pins the order (both before the data folder goes) and the 
 ### 2026-12-23T06:11:24.838Z - PR #105 opened (2026-12-23), stacked on #103.
 
 ### 2026-12-23T06:18:59.493Z - PR #105 merged (2026-12-23). Left: the manual uninstall check.
+
+### 2026-12-23T06:28:16.806Z - Manual criteria moved to 0285-bbw (2026-12-23, Robbie's request: all manual checks at the end, in one story).
