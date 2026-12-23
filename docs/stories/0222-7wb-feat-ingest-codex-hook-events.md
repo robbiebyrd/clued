@@ -6,7 +6,7 @@ type: feat
 status: in_progress
 priority: "3"
 created: "2026-12-21T14:50:51.069Z"
-updated: "2026-12-23T06:04:53.393Z"
+updated: "2026-12-23T06:21:02.882Z"
 started: "2026-12-23T03:25:00.127Z"
 completed: "2026-12-23T03:12:54.827Z"
 tags:
@@ -63,7 +63,7 @@ Per plan 0032-z7t section 5.2, including a golden that Claude Code events are un
 - [x] VERIFY: `cd mind-palace && go test ./session/ingest`
 - [x] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 - [ ] [MANUAL] The Codex sessions already stored without an agent (on Clued Cloud: 01a29fbc…, 01a29fbe…, 01a29fbf…) are relabelled codex from their agent_event rows, or the story records why not
-- [ ] A Codex hook event through ingest creates a session with agent codex and a project_path in the decoded form backfill stores for Claude Code (the cwd encoded then decoded, as restore expects); a Claude Code session document gains no agent key; session find --agent codex lists it and --agent claude-code does not (test on the memory, Mongo and remote stores)
+- [x] A Codex hook event through ingest creates a session with agent codex and a project_path in the decoded form backfill stores for Claude Code (the cwd encoded then decoded, as restore expects); a Claude Code session document gains no agent key; session find --agent codex lists it and --agent claude-code does not (test on the memory, Mongo and remote stores)
 
 ## Work Log
 
@@ -82,3 +82,7 @@ Per plan 0032-z7t section 5.2, including a golden that Claude Code events are un
 ### 2026-12-23T06:04:08.152Z - Rebuilt on main after the documentation restructure (2026-12-23): branch feat/codex-mcp-repo carries the reviewed code commits of feat/codex-continue, docs moved into the new layout; tests pass (race, MongoDB suites, plugin).
 
 ### 2026-12-23T06:04:53.393Z - PR #104 opened (2026-12-23): https://github.com/robbiebyrd/clued/pull/104
+
+### 2026-12-23T06:19:02.573Z - PR #104 merged (2026-12-23).
+
+### 2026-12-23T06:21:02.882Z - Criterion 4 checked (2026-12-23): session/ingest TestACodexEventStoresTheSessionWithItsAgentAndProjectPath and TestAClaudeCodeEventStoresNoAgentKey, session/query's agent filter test, cli TestMigrateSessionAgents* (find --agent codex), remotesession tests; all pass on main after #104.

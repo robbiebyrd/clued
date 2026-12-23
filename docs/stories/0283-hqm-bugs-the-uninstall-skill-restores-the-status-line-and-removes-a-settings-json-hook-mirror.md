@@ -5,7 +5,7 @@ type: bugs
 status: in_progress
 priority: "3"
 created: "2026-12-23T05:42:32.597Z"
-updated: "2026-12-23T06:11:24.838Z"
+updated: "2026-12-23T06:18:59.493Z"
 started: "2026-12-23T05:47:26.874Z"
 tags:
   - uninstall
@@ -65,3 +65,5 @@ plugin/skills_test.go pins the order (both before the data folder goes) and the 
 ### 2026-12-23T06:10:55.469Z - Review approved (no Critical/Important); fix round 1 (2709472): a failed settings.json write keeps statusline.json, a file with no clued hook is left as is, the test looks bash up. go test ./plugin/ and -race pass. Manual uninstall check left.
 
 ### 2026-12-23T06:11:24.838Z - PR #105 opened (2026-12-23), stacked on #103.
+
+### 2026-12-23T06:18:59.493Z - PR #105 merged (2026-12-23). Left: the manual uninstall check.
