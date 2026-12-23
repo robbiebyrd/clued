@@ -16,6 +16,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessionevents"
 )
@@ -460,6 +461,25 @@ func TestCodexLineNeedsItsFolder(t *testing.T) {
 		}
 	}
 	mustFail(t, h, accountA, "PUT", "/subagent-lines", session.SubagentLine{SessionID: "s1", SubagentID: "b", Agent: "codex"}, http.StatusBadRequest, KindInvalid)
+}
+
+// A client may name Claude Code; its documents never do, whoever sent them.
+func TestAClaudeCodeLineIsStoredWithoutItsName(t *testing.T) {
+	st := memsession.New()
+	h := Handler(linestore.Wrap(st), Options{Account: headerAccount})
+	l, subs := line("s1", 0), subBatch(1)
+	l.Agent, subs[0].Agent = "claude-code", "claude-code"
+	mustOK(t, h, accountA, "PUT", "/transcript-lines", []session.TranscriptLine{l}, nil)
+	mustOK(t, h, accountA, "PUT", "/subagent-lines", subs, nil)
+	for _, collection := range []string{"transcript_lines", "subagent_lines"} {
+		found, err := st.Unenriched(context.Background(), collection, "none", 0)
+		if err != nil || len(found) != 1 {
+			t.Fatalf("%s: %d stored, %v; want 1", collection, len(found), err)
+		}
+		if agent, has := found[0]["agent"]; has {
+			t.Errorf("%s: stored with agent %v", collection, agent)
+		}
+	}
 }
 
 // subagentCalls counts the store calls behind PUT /subagent-lines and can

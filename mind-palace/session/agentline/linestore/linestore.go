@@ -5,6 +5,7 @@ package linestore
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"maps"
@@ -28,7 +29,8 @@ type store struct {
 // Wrap returns inner with the three writes of lines filling AgentLine from
 // the line itself, whatever the caller put there; everything else passes
 // through. A line is always passed on: one that cannot be read has a record
-// with less in it, and Noted counts it.
+// with less in it, and Noted counts it. A line sent with Claude Code's name
+// is stored without one, as every line of Claude Code.
 //
 // Wrap must sit INSIDE the redacting store, so that the record is made from
 // the masked line: it keeps the line's folder, model and tool names, any of
@@ -40,30 +42,36 @@ func Wrap(inner session.Store) session.Store {
 func (s *store) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
 	lines = slices.Clone(lines)
 	for i, l := range lines {
-		lines[i].AgentLine = s.stored(l.Agent, l.Seq, l.Line)
+		lines[i].Agent, lines[i].AgentLine = s.stored(l.Agent, l.Seq, l.Line)
 	}
 	return s.Store.UpsertTranscriptLines(ctx, lines)
 }
 
 func (s *store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) error {
-	l.AgentLine = s.stored(l.Agent, l.Seq, l.Line)
+	l.Agent, l.AgentLine = s.stored(l.Agent, l.Seq, l.Line)
 	return s.Store.UpsertSubagentLine(ctx, l)
 }
 
 func (s *store) UpsertSubagentLines(ctx context.Context, lines []session.SubagentLine) error {
 	lines = slices.Clone(lines)
 	for i, l := range lines {
-		lines[i].AgentLine = s.stored(l.Agent, l.Seq, l.Line)
+		lines[i].Agent, lines[i].AgentLine = s.stored(l.Agent, l.Seq, l.Line)
 	}
 	return s.Store.UpsertSubagentLines(ctx, lines)
 }
 
-// stored is the part of the line's record that is kept. A panic gives the
-// header alone.
-func (s *store) stored(agent string, seq int, line any) (out *record.Record) {
-	if agent == "" {
-		agent = session.AgentClaudeCode
+// stored is the agent a line is stored with, "" for Claude Code, and the
+// part of its record that is kept.
+func (s *store) stored(agent string, seq int, line any) (string, *record.Record) {
+	if agent == "" || agent == session.AgentClaudeCode {
+		return "", s.record(session.AgentClaudeCode, seq, line)
 	}
+	return agent, s.record(agent, seq, line)
+}
+
+// record is the part of the line's record that is kept. A panic, or a
+// record above maxRecord, gives the header alone.
+func (s *store) record(agent string, seq int, line any) (out *record.Record) {
 	defer func() {
 		if recover() != nil {
 			out = &record.Record{Agent: agent}
@@ -71,16 +79,24 @@ func (s *store) stored(agent string, seq int, line any) (out *record.Record) {
 		}
 	}()
 	r := s.decode(agent, seq, line)
-	kept := r.Stored()
-	if len(r.Notes) > 0 {
+	kept, notes := r.Stored(), r.Notes
+	if raw, _ := json.Marshal(kept); len(raw) > maxRecord {
+		kept.Events = nil
+		notes = append(slices.Clone(notes), "its record is too large to keep")
+	}
+	if len(notes) > 0 {
 		native := r.Native
 		if native == "" {
 			native = lineType(line)
 		}
-		noted.add(agent, native, r.Notes)
+		noted.add(agent, native, notes)
 	}
 	return &kept
 }
+
+// maxRecord is the largest record that is kept with its events, in bytes of
+// JSON. MongoDB refuses a document above 16 MiB, line and record together.
+const maxRecord = 1 << 20
 
 // lineType is the type the line itself names, for a record that has none:
 // the adapter panicked, or there is no adapter.

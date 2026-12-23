@@ -149,6 +149,52 @@ func TestARecordOfTheCallerIsReplaced(t *testing.T) {
 	eq(t, "a batch of subagent lines", inner.subagent[1].AgentLine, &want)
 }
 
+// Claude Code's documents never carry its name.
+func TestClaudeCodeIsNotNamed(t *testing.T) {
+	fresh(t)
+	ctx := context.Background()
+	inner := &spy{}
+	st := Wrap(inner)
+	lines := []session.TranscriptLine{{Line: claudeLine(), Agent: session.AgentClaudeCode}}
+	subs := []session.SubagentLine{{Line: claudeLine(), Agent: session.AgentClaudeCode}}
+	want := agentline.Decode("", 0, claudeLine()).Stored()
+	must(t, st.UpsertTranscriptLines(ctx, lines))
+	must(t, st.UpsertSubagentLine(ctx, subs[0]))
+	must(t, st.UpsertSubagentLines(ctx, subs))
+	eq(t, "transcript line", inner.lines[0], session.TranscriptLine{Line: claudeLine(), AgentLine: &want})
+	for i, what := range []string{"one subagent line", "a batch of subagent lines"} {
+		eq(t, what, inner.subagent[i], session.SubagentLine{Line: claudeLine(), AgentLine: &want})
+	}
+	if lines[0].Agent == "" || subs[0].Agent == "" {
+		t.Error("the caller's lines were changed")
+	}
+}
+
+// A line of very many parts has a record of about its own size, and the two
+// together can pass the largest document of a store.
+func TestALargeRecordIsStoredWithoutEvents(t *testing.T) {
+	logged := fresh(t)
+	line := func(blocks int) map[string]any {
+		content := make([]any, blocks)
+		for i := range content {
+			content[i] = map[string]any{"type": "text", "text": "private words"}
+		}
+		return map[string]any{"type": "user", "cwd": "/work/shop", "message": map[string]any{"role": "user", "content": content}}
+	}
+	inner := &spy{}
+	must(t, Wrap(inner).UpsertTranscriptLines(context.Background(), []session.TranscriptLine{
+		{Seq: 0, Line: line(1000)}, {Seq: 1, Line: line(maxRecord / 10)}}))
+	if r := inner.lines[0].AgentLine; len(r.Events) != 1 || len(r.Events[0].Step.Content) != 1000 {
+		t.Errorf("a line of 1000 parts does not have them all: %d events", len(r.Events))
+	}
+	eq(t, "the record of a line of too many parts", inner.lines[1].AgentLine,
+		&record.Record{V: 1, Agent: session.AgentClaudeCode, Native: "user", Cwd: "/work/shop"})
+	eq(t, "Noted", Noted(), map[string]int{`"claude-code" "user"`: 1})
+	if out := logged.String(); !strings.Contains(out, "too large") || strings.Contains(out, "private") {
+		t.Errorf("logged %q, want the reason and nothing of the line", out)
+	}
+}
+
 func TestUnknownAgent(t *testing.T) {
 	logged := fresh(t)
 	inner := &spy{}
