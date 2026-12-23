@@ -1836,6 +1836,11 @@ The result of another agent's call has the same fields. For Codex:
 - A change of several files gives the first file as `file_path`, the diffs
   one after the other in `diff` and the sums of the line counts, without
   `hunks` and `span`; summary `a.go and 2 more +5 -1`.
+- Codex can tell of one failure on several lines. The `error-flag`
+  enrichment of each is `tool_failure` with the `tool_use_id` of the call,
+  so that it is counted once (a Claude Code line has the id only when the
+  call was refused); a call Codex refused also has `rejected`, with the
+  `rejection` `other`.
 
 A text the caps cut ends in `[truncated]`. The `edit-diff-stats-v2`
 enrichment of the `PostToolUse` hook event carries the same `file_path` and
