@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1189,6 +1190,121 @@ func TestOriginalLinesNeedTheCapability(t *testing.T) {
 				t.Errorf("requests after the upgrade = %s, want the capabilities once", got)
 			}
 		})
+	}
+}
+
+// writes are the three ways to write lines, each writing all of them.
+func writes(st session.Store, lines []session.TranscriptLine) map[string]func() error {
+	subs := make([]session.SubagentLine, len(lines))
+	for i, l := range lines {
+		subs[i] = session.SubagentLine{SessionID: l.SessionID, SubagentID: "a", Seq: l.Seq, Line: l.Line, Agent: l.Agent, Cwd: l.Cwd, Original: l.Original}
+	}
+	return map[string]func() error{
+		"UpsertTranscriptLines": func() error { return st.UpsertTranscriptLines(ctx, lines) },
+		"UpsertSubagentLines":   func() error { return st.UpsertSubagentLines(ctx, subs) },
+		"UpsertSubagentLine": func() error {
+			for _, l := range subs {
+				if err := st.UpsertSubagentLine(ctx, l); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	}
+}
+
+func TestCodexNeedsTheCapability(t *testing.T) {
+	codex := session.TranscriptLine{SessionID: "s1", Seq: 1, Line: map[string]any{}, Agent: session.AgentCodex, Cwd: "/work"}
+	claude := session.TranscriptLine{SessionID: "s1", Line: map[string]any{}}
+	named := claude
+	named.Agent = session.AgentClaudeCode
+	withText := claude
+	withText.Original = "{}"
+	for name, caps := range map[string]string{
+		"no capabilities route": "",
+		"before the capability": `{"ok":true,"result":{"agent":true,"agentEvents":1,"version":"1.2.3"}}`,
+	} {
+		for _, write := range []string{"UpsertTranscriptLines", "UpsertSubagentLines", "UpsertSubagentLine"} {
+			t.Run(name+"/"+write, func(t *testing.T) {
+				st, _, upgraded, requests := upgradable(t, caps)
+				if err := writes(st, []session.TranscriptLine{claude, named})[write](); err != nil {
+					t.Errorf("Claude Code lines: %v", err)
+				}
+				if got := strings.Join(requests(), ", "); got == "" || strings.Contains(got, "capabilities") {
+					t.Errorf("requests for Claude Code lines = %q, want the writes alone", got)
+				}
+
+				// More Claude Code lines than a batch holds stand before it.
+				batch := append(slices.Repeat([]session.TranscriptLine{claude}, remotesession.MaxLines), codex)
+				if write == "UpsertSubagentLine" {
+					batch = batch[remotesession.MaxLines:]
+				}
+				for what, lines := range map[string][]session.TranscriptLine{"a batch with a Codex line": batch, "a line with an original": {withText}} {
+					err := writes(st, lines)[write]()
+					var tooOld *remotesession.ErrServerTooOld
+					if !errors.As(err, &tooOld) || !strings.Contains(err.Error(), "; storing the transcript lines of another agent needs a server from release ") {
+						t.Errorf("%s: err = %v, want ErrServerTooOld naming what was asked", what, err)
+					}
+					if errors.Is(err, session.ErrAgentEventsUnsupported) {
+						t.Errorf("%s: the error speaks of agent events", what)
+					}
+					if got := strings.Join(requests(), ", "); got != "GET /capabilities" {
+						t.Errorf("%s: requests = %q, want the capabilities alone", what, got)
+					}
+				}
+
+				upgraded.Store(true)
+				for range 2 {
+					if err := writes(st, batch)[write](); err != nil {
+						t.Fatalf("after the upgrade: %v", err)
+					}
+				}
+				if got := requests(); got[0] != "GET /capabilities" || strings.Contains(strings.Join(got[1:], ", "), "capabilities") {
+					t.Errorf("requests after the upgrade = %v, want the capabilities once", got)
+				}
+			})
+		}
+	}
+}
+
+// During a deploy the capabilities can come from a new replica and the
+// answer to a write from an old one, which drops what it does not know.
+func TestMissingOriginalsAreAnError(t *testing.T) {
+	line := func(seq int, text string) session.TranscriptLine {
+		return session.TranscriptLine{SessionID: "s1", Seq: seq, Line: map[string]any{}, Agent: session.AgentCodex, Cwd: "/work", Original: text}
+	}
+	for _, c := range []struct {
+		name, answer string
+		lines        []session.TranscriptLine
+		stored       bool
+	}{
+		{"no number", `{"upserted":1}`, []session.TranscriptLine{line(0, "{}")}, false},
+		{"none", `{"upserted":1,"originals":0}`, []session.TranscriptLine{line(0, "{}")}, false},
+		{"all", `{"upserted":1,"originals":1}`, []session.TranscriptLine{line(0, "{}")}, true},
+		{"nothing to name", `{"upserted":1}`, []session.TranscriptLine{line(0, "")}, true},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			result := c.answer
+			if strings.HasSuffix(r.URL.Path, "/capabilities") {
+				result = `{"agent":true,"transcriptLines":1}`
+			}
+			_, _ = w.Write([]byte(`{"ok":true,"result":` + result + `}`))
+		}))
+		t.Cleanup(srv.Close)
+		client, err := remote.New(session.Config{ServerURL: srv.URL, ServerToken: tokenPrefix + "acc"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, write := range writes(remotesession.New(client), c.lines) {
+			if err := write(); errors.Is(err, session.ErrOriginalsNotStored) == c.stored || c.stored && err != nil {
+				t.Errorf("%s, %s: err = %v", c.name, name, err)
+			}
+		}
+		two := []session.TranscriptLine{line(0, "{}"), line(1, "{}")}
+		if err := writes(remotesession.New(client), two)["UpsertTranscriptLines"](); !errors.Is(err, session.ErrOriginalsNotStored) {
+			t.Errorf("%s: two originals: err = %v, want ErrOriginalsNotStored", c.name, err)
+		}
 	}
 }
 

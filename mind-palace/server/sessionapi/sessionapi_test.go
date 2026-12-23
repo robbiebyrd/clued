@@ -18,6 +18,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
+	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessionevents"
 )
 
@@ -1000,4 +1001,41 @@ func TestOriginalsRoute(t *testing.T) {
 	mustFail(t, h, "", "POST", path, map[string]any{"sessionId": "s1"}, http.StatusUnauthorized, KindUnauthorized)
 	without, _ := newHandler(t, Options{})
 	mustFail(t, without, accountA, "POST", path, map[string]any{"sessionId": "s1"}, http.StatusNotFound, KindNotFound)
+}
+
+// The client compares the number with what it sent, so a line that a policy
+// of the server drops counts as well: it would be sent again for good.
+func TestWriteAnswerNamesTheOriginals(t *testing.T) {
+	inner := memsession.New()
+	exclude, _ := redact.NewPaths([]string{"/private"})
+	h := Handler(redact.Wrap(inner, nil, exclude), Options{Account: headerAccount, TranscriptLines: true})
+	codex := func(sid string, seq int, cwd, text string) session.TranscriptLine {
+		l := line(sid, seq)
+		l.Agent, l.Cwd, l.Original = "codex", cwd, text
+		return l
+	}
+	lines := []session.TranscriptLine{codex("s1", 0, "/work", "{}"), codex("s1", 1, "/work", ""), line("s1", 2), codex("s2", 0, "/private/shop", "{}")}
+	subs := make([]session.SubagentLine, len(lines))
+	for i, l := range lines {
+		subs[i] = session.SubagentLine{SessionID: l.SessionID, SubagentID: "a", Seq: l.Seq, Line: l.Line, Agent: l.Agent, Cwd: l.Cwd, Original: l.Original}
+	}
+	for _, c := range []struct {
+		path string
+		body any
+		want map[string]any
+	}{
+		{"/transcript-lines", lines, map[string]any{"upserted": 4.0, "originals": 2.0}},
+		{"/transcript-lines", lines[2:3], map[string]any{"upserted": 1.0, "originals": 0.0}},
+		{"/subagent-lines", subs, map[string]any{"upserted": 4.0, "originals": 2.0}},
+		{"/subagent-lines", subs[0], map[string]any{"upserted": 1.0, "originals": 1.0}},
+	} {
+		var got map[string]any
+		mustOK(t, h, accountA, "PUT", c.path, c.body, &got)
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("PUT %s = %v, want %v", c.path, got, c.want)
+		}
+	}
+	if n, err := inner.CountTranscriptLines(context.Background(), accountA, "s2"); err != nil || n != 0 {
+		t.Errorf("%d lines of the excluded folder are stored, %v", n, err)
+	}
 }

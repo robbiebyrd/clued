@@ -49,7 +49,8 @@
 // …); the Go field names older clients sent ("ProjectPathRe", "SessionID")
 // still decode, since keys match case-insensitively. Their AccountID is
 // never read. Writes answer with a small acknowledgement
-// ({"session_id"}, {"inserted"}, {"upserted"}); reads answer with exactly
+// ({"session_id"}, {"inserted"}, {"upserted"}, for lines also "originals", how
+// many came with their original text); reads answer with exactly
 // what the port returns, times encoded as RFC3339Nano strings and empty lists
 // as []. A hook event's created_at may be sent as an RFC3339Nano string and is
 // stored as a time, as the daemon's WAL does.
@@ -896,6 +897,7 @@ func (a *api) upsertTranscriptLines(w http.ResponseWriter, r *http.Request, acco
 		invalid(w, fmt.Sprintf("transcript batch holds %d lines; the limit is %d", len(lines), a.opts.MaxLines))
 		return
 	}
+	originals := 0
 	for i := range lines {
 		if !idOrInvalid(w, fmt.Sprintf("line %d session_id", i), lines[i].SessionID) {
 			return
@@ -903,13 +905,23 @@ func (a *api) upsertTranscriptLines(w http.ResponseWriter, r *http.Request, acco
 		if !folderOrInvalid(w, i, lines[i].Agent, lines[i].Cwd) {
 			return
 		}
+		if lines[i].Original != "" {
+			originals++
+		}
 		lines[i].AccountID = account
 	}
 	if err := a.store.UpsertTranscriptLines(writeCtx(r), lines); err != nil {
 		storeError(w, err)
 		return
 	}
-	ok(w, map[string]any{"upserted": len(lines)})
+	linesStored(w, len(lines), originals)
+}
+
+// linesStored acknowledges a write of lines. originals is how many of them came
+// with their original text, also those a policy then dropped: the client only
+// has to learn whether this server knows the field.
+func linesStored(w http.ResponseWriter, upserted, originals int) {
+	ok(w, map[string]any{"upserted": upserted, "originals": originals})
 }
 
 func (a *api) countTranscriptLines(w http.ResponseWriter, r *http.Request, account string) {
@@ -991,6 +1003,7 @@ func (a *api) upsertSubagentLines(w http.ResponseWriter, r *http.Request, accoun
 		invalid(w, fmt.Sprintf("subagent batch holds %d lines; the limit is %d", len(lines), a.opts.MaxLines))
 		return
 	}
+	originals := 0
 	for i := range lines {
 		if !idOrInvalid(w, fmt.Sprintf("line %d session_id", i), lines[i].SessionID) ||
 			!idOrInvalid(w, fmt.Sprintf("line %d subagent_id", i), lines[i].SubagentID) {
@@ -999,13 +1012,16 @@ func (a *api) upsertSubagentLines(w http.ResponseWriter, r *http.Request, accoun
 		if !folderOrInvalid(w, i, lines[i].Agent, lines[i].Cwd) {
 			return
 		}
+		if lines[i].Original != "" {
+			originals++
+		}
 		lines[i].AccountID = account
 	}
 	if err := a.store.UpsertSubagentLines(writeCtx(r), lines); err != nil {
 		httpapi.WriteError(w, http.StatusBadGateway, KindStore, fmt.Sprintf("store: %v (an unknown number of %d subagent lines were stored)", err, len(lines)))
 		return
 	}
-	ok(w, map[string]any{"upserted": len(lines)})
+	linesStored(w, len(lines), originals)
 }
 
 func (a *api) subagentIDs(w http.ResponseWriter, r *http.Request, account string) {

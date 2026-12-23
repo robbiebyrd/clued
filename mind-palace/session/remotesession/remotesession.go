@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sync"
 	"time"
 
@@ -431,14 +432,68 @@ func (s *Store) LimitSamples(ctx context.Context, q session.LimitQuery) ([]sessi
 // --- transcript, subagent lines and blobs ---
 
 // UpsertTranscriptLines sends the lines in batches of at most MaxLines, in
-// order, stopping at the first failure.
+// order, stopping at the first failure. Lines of another agent than Claude
+// Code go only to a server that keeps them: for one that does not, nothing of
+// the call is sent and the error is an ErrServerTooOld. An answer that does
+// not name the original texts sent is session.ErrOriginalsNotStored.
 func (s *Store) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
-	for len(lines) > 0 {
-		n := min(len(lines), MaxLines)
-		if err := s.do(ctx, "PUT", prefix+"/transcript-lines", lines[:n], nil); err != nil {
+	return putLines(ctx, s, "/transcript-lines", lines, func(l session.TranscriptLine) sent { return sent{l.Agent, l.Original} })
+}
+
+// putLines sends lines in batches.
+func putLines[T session.TranscriptLine | session.SubagentLine](ctx context.Context, s *Store, path string, lines []T, of func(T) sent) error {
+	for _, l := range lines {
+		if err := s.requireFor(ctx, of(l)); err != nil {
 			return err
 		}
-		lines = lines[n:]
+	}
+	for batch := range slices.Chunk(lines, MaxLines) {
+		originals := 0
+		for _, l := range batch {
+			originals += of(l).originals()
+		}
+		if err := s.putBatch(ctx, path, batch, originals); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sent is what decides how a line is sent.
+type sent struct{ agent, original string }
+
+func (l sent) originals() int {
+	if l.original == "" {
+		return 0
+	}
+	return 1
+}
+
+// requireFor refuses a line that the server would not keep whole: it would
+// read another agent's line as Claude Code's, or drop the original text.
+func (s *Store) requireFor(ctx context.Context, l sent) error {
+	if l.original == "" && (l.agent == "" || l.agent == session.AgentClaudeCode) {
+		return nil
+	}
+	return s.requireTranscriptLines(ctx, "storing the transcript lines of another agent")
+}
+
+// putBatch sends one request that holds that many original texts. A server
+// from before them drops them without a word, and one can still answer after
+// the capability was seen, while a deploy is under way: only the number in the
+// answer tells that they arrived.
+func (s *Store) putBatch(ctx context.Context, path string, body any, originals int) error {
+	if originals == 0 {
+		return s.do(ctx, "PUT", prefix+path, body, nil)
+	}
+	var ack struct {
+		Originals int `json:"originals"`
+	}
+	if err := s.do(ctx, "PUT", prefix+path, body, &ack); err != nil {
+		return err
+	}
+	if ack.Originals != originals {
+		return fmt.Errorf("%w: the clued server at %s got %d of %d", session.ErrOriginalsNotStored, s.c.BaseURL(), ack.Originals, originals)
 	}
 	return nil
 }
@@ -466,22 +521,21 @@ func (s *Store) OriginalLines(ctx context.Context, q session.OriginalQuery) ([]s
 	return out, nil
 }
 
+// UpsertSubagentLine sends the line alone, not in an array, so that a server
+// from before the batches takes it.
 func (s *Store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) error {
-	return s.do(ctx, "PUT", prefix+"/subagent-lines", l, nil)
+	line := sent{l.Agent, l.Original}
+	if err := s.requireFor(ctx, line); err != nil {
+		return err
+	}
+	return s.putBatch(ctx, "/subagent-lines", l, line.originals())
 }
 
 // UpsertSubagentLines sends the lines as an array in batches of at most
-// MaxLines, in order, stopping at the first failure; an empty batch sends
+// MaxLines, by the rules of UpsertTranscriptLines; an empty batch sends
 // nothing.
 func (s *Store) UpsertSubagentLines(ctx context.Context, lines []session.SubagentLine) error {
-	for len(lines) > 0 {
-		n := min(len(lines), MaxLines)
-		if err := s.do(ctx, "PUT", prefix+"/subagent-lines", lines[:n], nil); err != nil {
-			return err
-		}
-		lines = lines[n:]
-	}
-	return nil
+	return putLines(ctx, s, "/subagent-lines", lines, func(l session.SubagentLine) sent { return sent{l.Agent, l.Original} })
 }
 
 func (s *Store) SubagentIDs(ctx context.Context, _ string, sessionID string) ([]string, error) {
