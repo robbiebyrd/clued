@@ -1,5 +1,7 @@
 # Changelog
 
+## [clued-vscode-v1.1.2](https://github.com/robbiebyrd/clued/compare/clued-vscode-v1.1.1...clued-vscode-v1.1.2) (2026-12-23)
+
 ## [clued-vscode-v1.1.1](https://github.com/robbiebyrd/clued/compare/clued-vscode-v1.1.0...clued-vscode-v1.1.1) (2026-12-18)
 
 ### Bug Fixes
