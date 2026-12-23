@@ -27,8 +27,6 @@ progress:
     status: pending
   "4":
     status: pending
-sessions:
-  - d5a3e1c6-c003-4f41-88d1-16a26f25255c
 ---
 
 # Local clients reach the daemon over a Unix socket in the owner-only config folder

@@ -68,8 +68,6 @@ progress:
     status: complete
   "4.4":
     status: complete
-sessions:
-  - d5a3e1c6-c003-4f41-88d1-16a26f25255c
 ---
 
 # Open event protocol: CloudEvents over WebSocket, SSE and MCP

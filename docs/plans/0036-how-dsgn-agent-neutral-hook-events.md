@@ -2,10 +2,11 @@
 id: 0036-how
 title: 'Agent-neutral hook events: one dispatcher, in-process listeners, an adapter per agent'
 type: dsgn
-status: ready
+status: complete
 priority: "2"
 created: "2026-12-22T15:07:55.602Z"
-updated: "2026-12-22T21:10:42.600Z"
+updated: "2026-12-23T00:03:58.607Z"
+completed: "2026-12-23T00:03:58.607Z"
 tags:
   - agents
   - codex

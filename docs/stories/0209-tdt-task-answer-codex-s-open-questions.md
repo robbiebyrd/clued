@@ -6,7 +6,7 @@ type: task
 status: complete
 priority: "3"
 created: "2026-12-21T14:50:32.187Z"
-updated: "2026-12-22T17:20:00.167Z"
+updated: "2026-12-22T17:32:23.783Z"
 started: "2026-12-22T16:26:10.081Z"
 completed: "2026-12-22T17:20:00.167Z"
 tags:
@@ -85,3 +85,5 @@ Tick 0030-nrn's open questions and add the answers to its Current State with `pl
 ### 2026-12-22T17:14:56.322Z - Review (controller) of 6d65750: the packaging works as built (0 hooks; clued 28 tools and mind-palace 54 tools connected), but Codex starts plugin MCP servers with cwd = the plugin cache copy and no session working directory or MCP roots, so plan_*, story_*, prime_context, render_context and the code tools act on the cached copy of clued instead of the user's repository (a plan write lands in the cache and, in remote mode, on the server under the cache's project). Criterion 3 waits on Robbie's decision on whether mcp.json ships.
 
 ### 2026-12-22T17:19:38.770Z - Section 1.3 decided (Robbie, 2026-12-22): the Codex plugin ships skills only. Commits 6d65750 and 1c4c728: plugin.json sets extensions.com.openai.hooks to [], .agents/plugins/marketplace.json returns (clued@clued), and no root mcp.json until story 0263-xg5 lets the servers work from the plugin folder. The manifest test requires the empty hooks value, the root plugin.json (so Codex never treats .claude-plugin as a legacy manifest that loads hooks/hooks.json) and the absence of mcp.json. Real install from the worktree with codex-cli 0.179.0: /hooks showed 0 hooks for every event.
+
+### 2026-12-22T17:32:23.783Z - Delivered in pull request https://github.com/robbiebyrd/clued/pull/94.

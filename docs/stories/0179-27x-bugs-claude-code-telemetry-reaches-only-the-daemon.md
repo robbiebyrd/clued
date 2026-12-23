@@ -27,8 +27,6 @@ progress:
     status: pending
   "2":
     status: pending
-sessions:
-  - d5a3e1c6-c003-4f41-88d1-16a26f25255c
 ---
 
 # Claude Code's telemetry reaches only the user's own daemon

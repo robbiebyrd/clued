@@ -3,10 +3,10 @@ id: 0226-8wq
 title: Codex launcher and data folder
 purpose: Codex hooks run the current clued release from a stable command and never write into Codex's own plugin folder.
 type: feat
-status: blocked
+status: pending
 priority: "3"
 created: "2026-12-21T14:50:54.602Z"
-updated: "2026-12-22T17:52:04.315Z"
+updated: "2026-12-23T03:12:58.641Z"
 tags:
   - codex
   - hooks
@@ -31,6 +31,7 @@ progress:
     status: pending
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
+  - 59c992dc-7e02-4959-a73e-087c3c15b1de
 ---
 
 # Codex launcher and data folder
@@ -57,3 +58,5 @@ Per plan 0032-z7t section 6.1.
 ## Work Log
 
 ### 2026-12-22T17:52:03.224Z - Blocked (2026-12-22): overlaps plan 0037-krm, whose Go installer registers Codex hooks through the stable launcher <data>/bin/clued-hook with install, check and uninstall (stories 0249-ud8, 0250-xbu). Rescope what is left once 0037-krm lands.
+
+### 2026-12-23T03:12:58.641Z - Unblocked (2026-12-23): plan 0037-krm is on main (v1.2.49). Rescope what is left against hook install|check|uninstall --agent codex (stories 0249-ud8, 0250-xbu) before starting.

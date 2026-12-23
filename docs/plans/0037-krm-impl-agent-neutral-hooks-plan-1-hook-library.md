@@ -5,7 +5,7 @@ type: impl
 status: in_progress
 priority: "2"
 created: "2026-12-22T15:52:10.735Z"
-updated: "2026-12-22T19:32:11.850Z"
+updated: "2026-12-23T03:17:17.561Z"
 tags:
   - hooks
   - codex
@@ -191,20 +191,20 @@ sessions:
   - `(*App).guardDirs(cwd string) hookguard.Dirs` no longer changes directory.
   - Later tasks rely on this: nothing on the hook path calls `os.Chdir`.
 
-- [ ] **Step 1: Write failing tests.**
+- [x] **Step 1: Write failing tests.**
   - `TestLoadInFindsConfigAboveDirWithoutChdir`: a temp home holding `a/mind-palace.config.yaml` (with `plans: {dir: p}`) and `a/b/`. `LoadIn("<home>/a/b", "")` returns `Plans.Dir == "<home>/a/p"`, and `os.Getwd()` is unchanged.
   - `TestLoadInAnchorsDefaultsToDir`: no config. `LoadIn(d, "")` gives `Plans.Dir == d+"/docs/plans"`.
   - In `cli/hook_test.go`, `TestGuardDirsDoesNotChdir` and `TestStatusReviewDoesNotChdir`: run with the process in `t.TempDir()` and a payload `cwd` naming another repo. Assert the reported dirs are under the payload's cwd and `os.Getwd()` is unchanged afterwards.
-- [ ] **Step 2: Run them and see them fail.**
+- [x] **Step 2: Run them and see them fail.**
   `cd mind-palace && go test ./config/ ./cli/ -run 'LoadIn|DoesNotChdir'`
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
   - `findDefaultConfig` takes the start dir.
   - `resolvePaths(dir)` also runs when no file was found.
   - `initIn` passes `dir` to `openPalace`.
   - In `guardDirs` and status-review, `config.LoadIn(cwd, a.configPath)` and `initIn(ctx, dir)` replace the `os.Chdir` blocks.
-- [ ] **Step 4: Run all `config` and `cli` tests and see them pass.**
+- [x] **Step 4: Run all `config` and `cli` tests and see them pass.**
   `go test ./config/ ./cli/`
-- [ ] **Step 5: Commit** `config, cli: load from a directory; no os.Chdir on the hook path`.
+- [x] **Step 5: Commit** `config, cli: load from a directory; no os.Chdir on the hook path`.
 
 **Validation:** `go test ./config/ ./cli/ && ! grep -n "os.Chdir" cli/hook.go`
 
@@ -250,7 +250,7 @@ sessions:
     - `type Registry struct` with `func (r *Registry) Add(l Listener) error`, `func (r *Registry) Select(ev *Event, mode Mode, noCapture bool) []Listener` and `func (r *Registry) All() []Listener`.
   - **The adapter interface:** `type Adapter interface{ Agent() string; Decode(payload []byte, now time.Time) (*Event, error); Encode(ev *Event, r Response) ([]byte, error); NoOpinion(ev *Event) []byte; Capabilities() Capabilities; ContextLimit() int; NativeEvents() []string; KindOf(native string) Kind; ToolNames(k ToolKind) []string }`.
 
-- [ ] **Step 1: Write failing tests.**
+- [x] **Step 1: Write failing tests.**
   - **`TestMergeStrictestPermissionWins`:** answers allow, deny("a"), ask, deny("b") give deny with reason "a".
   - **`TestMergeContextInOrder`:** context "x" then "y" gives "x\n\ny".
   - **`TestMergeHaltIsSticky`.**
@@ -262,18 +262,18 @@ sessions:
   - **Registry:**
     - `Add` rejects a duplicate name, a `Sync` listener without `Handle`, a `Background` one without `Observe`, and `Timeout <= 0`.
     - `Select` filters by kind, tool kind or native tool name (for the event's agent), and agent. It skips `SkipNoCapture` listeners when `noCapture` is set, and orders by `Priority`, then add order.
-- [ ] **Step 2: Run them and see them fail.**
+- [x] **Step 2: Run them and see them fail.**
   `go test ./agenthook/`
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
   - `Merge`:
     - permission is the maximum; reason is taken from the first answer holding that maximum;
     - contexts are joined with a blank line;
     - `KeepGoing` and `Halt` are ORed, each reason taken from the first;
     - `UserMessage`s are joined with a newline.
   - `Cut` cuts at the last rune boundary that leaves room for the marker.
-- [ ] **Step 4: Run them and see them pass.**
+- [x] **Step 4: Run them and see them pass.**
   `go test ./agenthook/`
-- [ ] **Step 5: Commit** `agenthook: neutral event, response, merge, budget, registry`.
+- [x] **Step 5: Commit** `agenthook: neutral event, response, merge, budget, registry`.
 
 ### 2.2: Conformance suite and the Claude Code adapter (copied)
 
@@ -300,12 +300,12 @@ sessions:
     - `claudecode.NativeEvents()` returns the 29 event names `hooks/hooks.json` registers today, in its current order.
     - `KindOf` maps per upstream `codec_claudecode.go`, plus `CwdChanged`→`cwd.changed`, `WorktreeCreate`→`worktree.create`, `WorktreeRemove`→`worktree.remove`, `StopFailure`→`agent.stop_failure`, `PermissionDenied`→`permission.denied`, `FileChanged`→`file.edited`; everything else is `other`.
 
-- [ ] **Step 1: Verify Claude Code's hook `additionalContext` cap.**
+- [x] **Step 1: Verify Claude Code's hook `additionalContext` cap.**
   - Ask the claude-code-guide agent: "What is the maximum length of `additionalContext` (and hook output added to context) that Claude Code accepts from a hook, and what happens above it?"
   - If it is not 10 000 characters, set `claudecode.ContextLimit` to the answer.
   - Record the answer and its source with `scripts/clued plan update` in this section's notes, and tick the design's open question with `plan_setCheckbox`.
   - **Answer (2026-12-22):** 10 000 characters, so `claudecode.ContextLimit` stays 10000. Source: https://code.claude.com/docs/en/hooks.md, "JSON output": "A hook's `additionalContext`, `systemMessage`, and `initialUserMessage` strings, and its plain stdout, are capped at 10,000 characters." Each string is measured on its own; over the cap (PreCompact stdout excepted) Claude Code saves the output to a file in the session directory and shows its path with a preview of the first 2,000 characters. Read through a summarising fetch, so confirm against the page itself in the final pass.
-- [ ] **Step 2: Copy the fixtures and write the failing test.**
+- [x] **Step 2: Copy the fixtures and write the failing test.**
   - Copy upstream `agenthookstest/fixtures/claude/*.json` (12 files) to `testdata/payloads/`.
   - Add recorded payloads for `PostToolUse` of `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Read`, `Glob` and `LS`, and for `CwdChanged`, `FileChanged` and `StopFailure`, taken from a local capture (`mind-palace session` store or `~/.claude/projects` hook logs), with paths replaced by `/repo/...`.
   - `TestClaudeCodeConformance` calls `agenthooktest.Check(t, Suite{Adapter: claudecode.New(), Dir: "testdata"})`.
@@ -326,26 +326,26 @@ sessions:
     - `Glob`/`LS` → op list on `path`, or `file_path` when present.
   - Fill `Command` from `tool_input.command`.
   - When `tool_use_id` is absent, `CallID` comes from `SynthesizeToolID`.
-- [ ] **Step 3: Run it and see it fail.**
+- [x] **Step 3: Run it and see it fail.**
   `go test ./agenthook/claudecode/`
-- [ ] **Step 4: Adapt the upstream code.**
+- [x] **Step 4: Adapt the upstream code.**
   - Sources: `codec.go`, `codec_claudecode.go`, `CanonicalToolFor`, `ParseMCPName` and `SynthesizeToolID` from `event.go`, the Claude Code row of `capability.go`, and `matcher.go`'s compiler.
   - Produce `agenthook` types instead of upstream's, with the attribution header in each file.
   - Turn quirk entries #1 (cowork drops async Stop) and the others that apply to Claude Code into comments beside the code.
   - `ToolNames(file.edit)` returns `Edit, MultiEdit, NotebookEdit`.
   - Write `LICENSE.agenthooks` (upstream `LICENSE`, verbatim).
   - Write `UPSTREAM.md`: version, files taken, and what changed.
-- [ ] **Step 5: Run it, then refresh the goldens once and read them.**
+- [x] **Step 5: Run it, then refresh the goldens once and read them.**
   `go test ./agenthook/claudecode/ -update`
   Read every golden by eye, then run again without `-update` and see it pass.
-- [ ] **Step 6: Licence checks.**
+- [x] **Step 6: Licence checks.**
   - Add to both NOTICE files (kept byte-identical) a paragraph naming agenthooks v0.7.7 (MIT, Copyright (c) 2026 Speakeasy) and the two adapter folders.
   - Add `TestCopiedCodeAttribution` to `plugin/license_test.go`. It asserts:
     - every `.go` file under `agenthook/claudecode/` and `agenthook/codex/` that `UPSTREAM.md` lists starts with the header;
     - each folder holds `LICENSE.agenthooks` equal to upstream's MIT text and an `UPSTREAM.md`;
     - both NOTICE files name agenthooks.
   Run `go test ./plugin/ -run 'License|Notice|Copied'`.
-- [ ] **Step 7: Commit** `agenthook: conformance suite and the Claude Code adapter (from agenthooks v0.7.7, MIT)`.
+- [x] **Step 7: Commit** `agenthook: conformance suite and the Claude Code adapter (from agenthooks v0.7.7, MIT)`.
 
 ### 2.3: The Codex adapter: patches, argv, extra events, trust hash
 
@@ -369,7 +369,7 @@ sessions:
     - `codex.EventLabel(event string) string`, adding `interrupt`, `pre_model_request` and `post_model_request`.
   - **Capabilities:** Codex has no `CapAsk`, so `Lower` turns ask into deny. Its no-opinion reply is empty stdout.
 
-- [ ] **Step 1: Write failing tests.**
+- [x] **Step 1: Write failing tests.**
   - **Conformance:** `TestCodexConformance` runs `agenthooktest.Check` over upstream `agenthookstest/fixtures/codex/*.json` (5 files), plus the fixtures from story 0208-8fw when recorded.
   - **Interim fixtures:** until 0208-8fw records them, hand-written `Interrupt`, `PreModelRequest` and `PostModelRequest` payloads, each marked `"_fixture": "assumed"` and listed in `UPSTREAM.md` as unverified.
   - **Reply cases:**
@@ -393,17 +393,17 @@ sessions:
     - `["sh"]` → `sh`.
   - **`TestDefinitionHashUpstreamVectors`:** copy upstream `install/trust_test.go`'s vectors (if absent, compute three with upstream's function as the oracle at test-writing time and paste the strings).
   - **`TestEventLabelCoversAllNativeEvents`:** every `NativeEvents()` entry has a label.
-- [ ] **Step 2: Run them and see them fail.**
+- [x] **Step 2: Run them and see them fail.**
   `go test ./agenthook/codex/`
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
   - Adapt `codec_codex.go`, Codex's `capability.go` row and `install/trust.go`, with headers.
   - `apply_patch` calls (`tool_name` `apply_patch`, or `shell` whose command is an `apply_patch` heredoc, as upstream detects) fill `Files` from `ParsePatch`.
   - Shell tools fill `Command` from `CommandString`.
   - Map `Interrupt` → `agent.interrupt`, `PreModelRequest` → `model.request`, `PostModelRequest` → `model.response` (with `Usage` from the payload's usage object).
   - Write `LICENSE.agenthooks` and `UPSTREAM.md`.
-- [ ] **Step 4: Run them and see them pass.**
+- [x] **Step 4: Run them and see them pass.**
   `go test ./agenthook/codex/ -update`, read the goldens, then run `go test ./agenthook/... ./plugin/ -run 'Codex|Copied'`.
-- [ ] **Step 5: Commit** `agenthook: Codex adapter with patch parser, argv rule, trust hash (from agenthooks v0.7.7, MIT)`.
+- [x] **Step 5: Commit** `agenthook: Codex adapter with patch parser, argv rule, trust hash (from agenthooks v0.7.7, MIT)`.
 
 ### 2.4: The dispatcher
 
@@ -434,7 +434,7 @@ sessions:
      - Then `Merge`, `Lower`, `Encode`, and one write to stdout.
   4. **Codex detach:** if the agent is `codex` and any `Background` listener selects the event, call `Detach("codex", payload)` after the write. The child runs `hook run --agent codex --background`.
 
-- [ ] **Step 1: Write failing tests,** using a fake adapter whose `Encode` returns the merged response as JSON.
+- [x] **Step 1: Write failing tests,** using a fake adapter whose `Encode` returns the merged response as JSON.
   - **Ordering and budget:**
     - `TestRunsSyncListenersInPriorityOrderWithBudget`: two listeners record the budget they saw. The second sees the limit minus the first's context length.
     - `TestBudgetCutsContextAtLimit`.
@@ -450,12 +450,12 @@ sessions:
     - `TestUndecodableAndUnknownAgentGiveNoOpinion`.
     - `TestAcceptsSixteenMiBPayload`: a decodable payload of exactly `MaxPayload` bytes reaches its listener.
   - **`TestNoListenerChangesWorkingDirectory`:** a listener that calls `os.Getwd` sees the process's directory before and after, and the dispatcher never calls `os.Chdir`. This is a static check: `go vet`-style grep in the test over `agenthook/*.go` for `os.Chdir`.
-- [ ] **Step 2: Run them and see them fail.**
+- [x] **Step 2: Run them and see them fail.**
   `go test -race ./agenthook/`
-- [ ] **Step 3: Implement** `dispatch.go`, the detach files and `adapters.Default()`.
-- [ ] **Step 4: Run them and see them pass.**
+- [x] **Step 3: Implement** `dispatch.go`, the detach files and `adapters.Default()`.
+- [x] **Step 4: Run them and see them pass.**
   `go test -race ./agenthook/...`
-- [ ] **Step 5: Commit** `agenthook: dispatcher with ordered listeners, budget, contained failures, self-detach`.
+- [x] **Step 5: Commit** `agenthook: dispatcher with ordered listeners, budget, contained failures, self-detach`.
 
 ## Phase 3: Guard logic on neutral input
 
@@ -482,10 +482,10 @@ sessions:
   - `PlanMode` adds today's plan-mode context.
   - `Command` goes through `checkBash`.
 
-- [ ] **Step 1: Convert the existing tests.**
+- [x] **Step 1: Convert the existing tests.**
   - Every `hookguard/write_test.go` case that built a `WriteInput` now decodes the same Claude Code payload with `claudecode.New().Decode`, maps it with the helper `writeCallFor(ev)` (copied into the test file from 3.2's listener mapping), and asserts the **same** deny or allow and the same reason text.
   - No expected string changes. That is the proof that Claude Code behaviour is unchanged.
-- [ ] **Step 2: Write failing Codex tests** in `write_codex_test.go`, using a temp `docs/plans/0001-abc-impl-x.md` with front matter, H1 and a body:
+- [x] **Step 2: Write failing Codex tests** in `write_codex_test.go`, using a temp `docs/plans/0001-abc-impl-x.md` with front matter, H1 and a body:
   - an `apply_patch` adding a new plan file → deny;
   - an update whose hunk context (`Before`) includes the H1 line but whose `Removed`/`Added` touch only body lines → allowed;
   - an update whose `Removed` line is the H1 → deny;
@@ -494,13 +494,13 @@ sessions:
   - a move of the plan → deny;
   - a patch touching `README.md` and the plan's body → allowed;
   - a shell argv `["bash","-lc","rm docs/plans/0001-abc-impl-x.md"]` → deny.
-- [ ] **Step 3: Run them and see them fail.**
+- [x] **Step 3: Run them and see them fail.**
   `go test ./hookguard/ -run Write`
-- [ ] **Step 4: Implement `CheckWrite` over `WriteCall`.**
+- [x] **Step 4: Implement `CheckWrite` over `WriteCall`.**
   Hunk location: search the file's lines for the first index where `Before` (then `Removed`, then `After`) match in sequence. A hunk that cannot be located is denied with the reason `patch does not match <path>; edit it with plan_update`, since a non-matching patch cannot be proven safe.
-- [ ] **Step 5: Run them and see them pass.**
+- [x] **Step 5: Run them and see them pass.**
   `go test ./hookguard/`
-- [ ] **Step 6: Commit** `hookguard: write-guard on neutral file operations; Codex patch hunks checked by changed span`.
+- [x] **Step 6: Commit** `hookguard: write-guard on neutral file operations; Codex patch hunks checked by changed span`.
 
 ### 3.2: peer-guard and stop-guard on neutral input
 
@@ -517,11 +517,11 @@ sessions:
   - `type StopCall struct{ Active bool; LastMessage, TranscriptPath, Cwd string }` (fields as `StopInput` has them today, renamed).
   - `func CheckStop(c StopCall) *StopVerdict`, with `type StopVerdict struct{ Reason string }`.
   - `PeerInput`, `StopInput`, `CheckStopJSON` and the Claude-shaped `Decision` are deleted.
-- [ ] **Step 1: Convert the existing tests** to build `PeerCall` and `StopCall`, with the same expected context and reason strings.
+- [x] **Step 1: Convert the existing tests** to build `PeerCall` and `StopCall`, with the same expected context and reason strings.
   Add `TestPeerGuardWarnsForEveryFileOfACodexPatch`: two paths, one edited by a peer, gives a warning naming that one.
-- [ ] **Step 2: Run them, implement, and run again.**
+- [x] **Step 2: Run them, implement, and run again.**
   `go test ./hookguard/`
-- [ ] **Step 3: Commit** `hookguard: peer-guard and stop-guard on neutral input`.
+- [x] **Step 3: Commit** `hookguard: peer-guard and stop-guard on neutral input`.
 
 ## Phase 4: Storage and protocol
 
@@ -548,7 +548,7 @@ sessions:
     - A decode failure sets kind `other` with the native name.
     - It always calls the inner insert.
 
-- [ ] **Step 1: Write failing tests.**
+- [x] **Step 1: Write failing tests.**
   - **`TestProjectionHoldsNoContent`:**
     - A Claude `PostToolUse` `Edit`, a `UserPromptSubmit` with a prompt and a `Notification` are projected, and the JSON of each projection does not contain the prompt, `old_string`, `new_string`, the notification text or `transcript_path`.
     - `TestProjectionTypesAreWalkable` walks every value and asserts its type is one of the allowed set.
@@ -562,12 +562,12 @@ sessions:
       - metadata-only capture of a shell call stores no `agent_event.tool.command`;
       - `PurgeContent` removes it from a stored event;
       - a secret (`ghp_` token) in a command inside `agent_event` is masked by the redactor.
-- [ ] **Step 2: Run them and see them fail.**
+- [x] **Step 2: Run them and see them fail.**
   `go test ./agenthook/... ./session/...`
-- [ ] **Step 3: Implement** `Projection`, `agentstore.Wrap`, `CluedRecordNames`, and the `WithoutContent` and `PurgeContent` changes in both stores.
-- [ ] **Step 4: Run them and see them pass,** with MongoDB too.
+- [x] **Step 3: Implement** `Projection`, `agentstore.Wrap`, `CluedRecordNames`, and the `WithoutContent` and `PurgeContent` changes in both stores.
+- [x] **Step 4: Run them and see them pass,** with MongoDB too.
   `go test ./agenthook/... ./session/... && MIND_PALACE_TEST_MONGODB_URI=mongodb://127.0.0.1:27017 go test ./session/mongosession/`
-- [ ] **Step 5: Commit** `agenthook: agent_event projection and the store decorator; metadata-only drops the command`.
+- [x] **Step 5: Commit** `agenthook: agent_event projection and the store decorator; metadata-only drops the command`.
 
 ### 4.2: The event protocol's `agent_event`, and the decorator wired into `capturing()`
 
@@ -592,21 +592,21 @@ sessions:
   - `agent-event.json`: the projection as a JSON Schema object with `"additionalProperties": false` at each level. Its `description` table maps fields to OTel GenAI names (`session.id`→`gen_ai.conversation.id`, `subagent.id`→`gen_ai.agent.id`, `tool.name`→`gen_ai.tool.name`, `tool.call_id`→`gen_ai.tool.call.id`, `session.model`→`gen_ai.request.model`).
   - Each `hook.*.json` gets `properties.agent_event` equal to it, written by `//go:generate go run ./internal/genagentevent` in `events/schemas.go`.
   - `capturing()` returns `agentstore.Wrap(redact(sessionevents(store)), adapters.Default())`.
-- [ ] **Step 1: Write failing tests.**
+- [x] **Step 1: Write failing tests.**
   - `TestHookSchemasCarryAgentEvent`: every `hook.*.json` has `properties.agent_event` deep-equal to `agent-event.json`.
   - `TestProjectionValidatesAgainstSchema`: 4.1's projections of every 2.2/2.3 fixture validate.
   - `TestCapturingProjects`: an insert through `capturing(memsession.New(), cfg, nil)` stores `agent_event`.
-- [ ] **Step 2: Run them and see them fail.**
+- [x] **Step 2: Run them and see them fail.**
   `go test ./events/ ./cli/ -run 'AgentEvent|Projects'`
-- [ ] **Step 3: Implement, generate and refresh the goldens.**
+- [x] **Step 3: Implement, generate and refresh the goldens.**
   - Write the schema and the generator.
   - Run `go generate ./events/`.
   - Refresh the hook goldens with the package's update flag, and check that the diffs only add `agent_event`.
   - Add `agent_event` to every hook message payload in `asyncapi.yaml`, and the row to PROTOCOL.md.
   - Wire `capturing()`.
-- [ ] **Step 4: Run them and see them pass.**
+- [x] **Step 4: Run them and see them pass.**
   `go test ./events/... ./cli/`
-- [ ] **Step 5: Commit** `events: agent_event in every hook schema; capturing() projects on insert`.
+- [x] **Step 5: Commit** `events: agent_event in every hook schema; capturing() projects on insert`.
 
 ## Phase 5: Listeners and `hook run`
 
@@ -646,31 +646,31 @@ sessions:
     - **context-warm** is `relayWarm`.
   - **The command:** `mind-palace hook run --agent <a> [--background] [--config <file>]`. It wires a `Dispatcher` whose `Log` writes `<config dir>/hook.log` and whose `Detach` calls `agenthook.DetachSelf([]string{"hook","run","--agent",a,"--background"}, payload)`.
   - **What `hook` keeps:** `run`, `status`, and 5.3's `generate` and 5.4's `install|check|uninstall`.
-- [ ] **Step 1: Record the baseline before removing anything.**
+- [x] **Step 1: Record the baseline before removing anything.**
   - Write `plugin/hook_bench_test.go` (runs only with `CLUED_BENCH_HOOKS=1`). For a `PreToolUse` `Edit` payload and a `SessionStart` payload, it times 20 runs each of:
     - **old:** `$CLUED_BENCH_OLD_BIN hook write-guard` and `hook peer-guard` started together, wall time of the slower; and `status-review` with `prime` the same way;
     - **new:** `hook run --agent claude-code`.
   - It reports medians.
   - Build the old binary from `main` into the scratchpad (`git -C .. worktree add <tmp> main && cd <tmp>/mind-palace && go build -o <tmp>/mp-old ./cmd/mind-palace`), and record its medians now in this section's notes.
-- [ ] **Step 2: Move the existing tests to `hook run`.**
+- [x] **Step 2: Move the existing tests to `hook run`.**
   - Every test in `cli/hook_test.go`, `hook_peer_guard_test.go`, `hook_prime_session_test.go` and `hook_relay_test.go` now runs `hook run --agent claude-code` (or `--background` for relay cases) with the same stdin.
   - Expected stdout is the same, or the merged equivalent where two hooks now answer one event (for example SessionStart: status review's context, a blank line, then prime's).
   - Add `TestHookRunCodex`: an `apply_patch` creating a plan through `hook run --agent codex` prints a deny in Codex's shape; a SessionStart prints prime's context.
-- [ ] **Step 3: Run them and see them fail.**
+- [x] **Step 3: Run them and see them fail.**
   `go test ./cli/ -run Hook`
-- [ ] **Step 4: Implement `hook_listeners.go` and `hook_run.go`.**
+- [x] **Step 4: Implement `hook_listeners.go` and `hook_run.go`.**
   - Move the bodies of the old `RunE`s into listener functions.
   - Delete `hookWriteGuardCmd`, `hookStopGuardCmd`, `hookStatusReviewCmd`, `hookRelayCmd`, `hookPrimeCmd`, `hookPeerGuardCmd`, `noCaptureSkips` and `skipInEngineRuns`; `SkipNoCapture` replaces the last two.
   - Rename `relay.log` to `hook.log` in code and in docs (`grep -rn relay.log`).
-- [ ] **Step 5: Run them and see them pass.**
+- [x] **Step 5: Run them and see them pass.**
   `go test -race ./cli/ ./hookguard/ ./agenthook/...`
-- [ ] **Step 6: Measure.**
+- [x] **Step 6: Measure.**
   - Run the benchmark with `CLUED_BENCH_OLD_BIN` set. Record both medians in this section's notes.
   - If `hook run`'s median for an event exceeds the old one by more than 10 ms, add `Parallel bool` to `Listener` for listeners that return no context (stop-guard). If `PreToolUse` is still slower, stop and bring the numbers to Robbie before going on: the design leaves no further fallback for two context-adding guards.
   - **Medians (2026-12-22, 20 runs, repeated 3 times; old binary built from main at `ecaf38d`):**
     - PreToolUse `Edit`: old process pair about 40.6 ms, `hook run` about 42 ms (+0.7 to +2.2 ms, inside the 10 ms threshold).
     - SessionStart: old pair about 1.085 s, `hook run` about 1.10 s (+18 to +27 ms; status-review now runs before prime instead of beside it). Both return context, so `Parallel` does not apply. Ruling by the controller, pending Robbie's confirmation: accept (about 2%).
-- [ ] **Step 7: Commit** `cli: hook run with the listener registry; old hook subcommands removed`.
+- [x] **Step 7: Commit** `cli: hook run with the listener registry; old hook subcommands removed`.
 
 ### 5.2: The `event-relay` wrapper, SessionStart delivery, and the background benchmark
 
@@ -691,22 +691,22 @@ sessions:
   - `hooks/session-start`:
     - remote mode pipes the payload to `hook run --agent claude-code --background` (detached, as today) instead of `hook relay`;
     - local mode pipes it the same way after `daemon_ok` succeeds, or after the existing wait bound expires (the capture listener's WAL fallback then keeps it).
-- [ ] **Step 1: Write failing plugin tests.**
+- [x] **Step 1: Write failing plugin tests.**
   - `TestEventRelayWrapperPostsThroughHookRun`, in local mode with a socket daemon from `socktest`: the event reaches the daemon with `clued_agent: "claude-code"`.
   - `TestEventRelayWrapperFallsBackToWALWithoutBinary`: shim locate fails, so the WAL holds the body.
   - `TestSessionStartStoredOnceLocal`: two cases, daemon already up and daemon started by the hook. Exactly one `SessionStart` reaches the daemon.
   - `TestSessionStartStoredOnceRemote`: against the in-test clued server.
-- [ ] **Step 2: Run them and see them fail.**
+- [x] **Step 2: Run them and see them fail.**
   `go test ./plugin/ -run 'EventRelay|SessionStart'`
-- [ ] **Step 3: Edit the two scripts.**
-- [ ] **Step 4: Run them and see them pass.**
+- [x] **Step 3: Edit the two scripts.**
+- [x] **Step 4: Run them and see them pass.**
   `go test ./plugin/`
-- [ ] **Step 5: Benchmark the background path.**
+- [x] **Step 5: Benchmark the background path.**
   - Add the background case to `hook_bench_test.go`: today's `event-relay` from `main` against the wrapper, on a `PostToolUse` payload, 20 runs, medians.
   - Record both numbers in this section's notes.
   - If the wrapper's median exceeds today's by more than 50 ms: in local mode the wrapper keeps the curl post to the daemon and calls `hook run --background` only for `SessionEnd` and `PreCompact` (the memory engine) and for events where `hook generate --list-background local` names a listener other than `capture`. Write a test for that branch.
   - **Medians (2026-12-22, PostToolUse, 20 runs, three repeats; baseline is local `main` at 708b701, whose `event-relay` is still the curl version):** old 182.0, 179.4, 181.2 ms; wrapper 182.6, 165.7, 169.7 ms. The wrapper is never more than about 1 ms slower, so the 50 ms fallback was not needed.
-- [ ] **Step 6: Commit** `hooks: event-relay wraps hook run --background; SessionStart captured in both modes`.
+- [x] **Step 6: Commit** `hooks: event-relay wraps hook run --background; SessionStart captured in both modes`.
 
 ### 5.3: Generated `hooks/hooks.json`
 
@@ -729,19 +729,19 @@ sessions:
   - `mind-palace hook generate --agent claude-code [--out file]` prints it.
   - `//go:generate go run ../cmd/mind-palace hook generate --agent claude-code --out ../../hooks/hooks.json` in `cli/hook_run.go`.
   - Statics: `SessionStart` `check-setup` (sync), and `SessionStart` `session-start` (async).
-- [ ] **Step 1: Write failing tests.**
+- [x] **Step 1: Write failing tests.**
   - `TestHooksJSONIsGenerated` compares `hook generate` with the checked-in `../../hooks/hooks.json`. Its failure message says to run `go generate ./cli`.
   - `TestClaudeMatcherIsUnionOfToolKinds`: `PreToolUse`'s matcher is `Write|Edit|MultiEdit|NotebookEdit|Bash|EnterPlanMode|ExitPlanMode`.
   - Update `hooks_json_test.go`'s four tests to expect `hook run --agent claude-code` where they expected the old subcommands. Keep their intent: write-guard blocking on PreToolUse, stop-guard synchronous on Stop, status review on SessionStart and prompts.
   - `hooks_layout_test.go`'s `TestNoDuplicateRegistration` and `TestHooksJSONRunsPeerGuardOnceBeforeFileEdits` assert one sync entry per event.
   - In `register_hooks_test.go` and `uninstall_test.go`, the settings mirror and its removal recognise the `hook run` command. The jq pattern in `register-hooks` already matches `/(bin|scripts)/clued"? (hook |…)`.
-- [ ] **Step 2: Run them and see them fail.**
+- [x] **Step 2: Run them and see them fail.**
   `go test ./cli/ ./plugin/ -run 'HooksJSON|Generate|Layout|Duplicate|RegisterHooks|Uninstall'`
-- [ ] **Step 3: Implement and generate.**
+- [x] **Step 3: Implement and generate.**
   Implement, then run `go generate ./cli`, and read the `hooks/hooks.json` diff: only the four synchronous commands change and `timeout`s appear.
-- [ ] **Step 4: Run them and see them pass.**
+- [x] **Step 4: Run them and see them pass.**
   `go test ./cli/ ./plugin/`
-- [ ] **Step 5: Commit** `hooks: hooks.json generated from the listener registry`.
+- [x] **Step 5: Commit** `hooks: hooks.json generated from the listener registry`.
 
 ### 5.4: Codex install, check and uninstall (`hooks.json`)
 
@@ -771,7 +771,7 @@ sessions:
   - CLI: `mind-palace hook install|check|uninstall --agent codex`.
   - `register-hooks --codex` runs `"$CLUED" hook install --agent codex` and prints that the hooks were registered as trusted.
   - `hooks/uninstall` runs `hook uninstall --agent codex` when the record exists.
-- [ ] **Step 1: Write failing tests,** each in a temp `CODEX_HOME`.
+- [x] **Step 1: Write failing tests,** each in a temp `CODEX_HOME`.
   - **Idempotence and ownership:**
     - `TestCodexInstallIdempotent`: the second run gives byte-identical files.
     - `TestCodexInstallKeepsUserEntriesFirst`: a user `PreToolUse` entry stays first, and clued's group follows.
@@ -782,13 +782,13 @@ sessions:
   - **Stable commands (Review Focus 3):** `TestCodexCommandsStableAcrossPluginRoots`. Two installs with different plugin roots write the same commands. A launcher path containing a space and a `'` runs (`sh -c` of the command executes a stub launcher), and gives the same hash twice.
   - **The timeout (Review Focus 2):** `TestCodexEntryTimeoutCoversDeadlines` asserts that for each Codex event the sum of its sync listeners' `Timeout`s from `cli`'s real registry is at most `CodexEntryTimeout - 1` s. It lives in `cli`, since it needs `hookRegistry()`.
   - **Uninstall:** `TestCodexUninstallRemovesOnlyOurs`.
-- [ ] **Step 2: Run them and see them fail.**
+- [x] **Step 2: Run them and see them fail.**
   `go test ./agenthook/register/ ./cli/ -run Codex`
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
   Do not write the trust table yet; 5.5 adds it. `check` reports `untrusted` for every entry until then.
-- [ ] **Step 4: Run them and see them pass.**
+- [x] **Step 4: Run them and see them pass.**
   `go test ./agenthook/register/ ./cli/ ./plugin/`
-- [ ] **Step 5: Commit** `register: Codex hooks install, check and uninstall in Go`.
+- [x] **Step 5: Commit** `register: Codex hooks install, check and uninstall in Go`.
 
 ### 5.5: Codex's trust table in `config.toml`, and where the check is reported
 
@@ -816,7 +816,7 @@ sessions:
   - `CodexCheck` reads the table back: a hash differing from `DefinitionHash` is `untrusted` with next step `/hooks`; an entry at a new position is `untrusted` with next step `register-hooks --codex`.
   - `check-setup` prints `hook check --agent codex`'s non-ok lines when Codex is installed (`command -v codex`).
   - The prime report's `CLUED` section adds `codex hooks: <state> (<next step>)`.
-- [ ] **Step 1: Write failing tests.**
+- [x] **Step 1: Write failing tests.**
   - `TestSetTrustKeepsRestByteIdentical`: the input has comments, other tables, a user `[hooks.state."/x:stop:0:0"]` and CRLF line endings. Every byte outside clued's tables is unchanged.
   - `TestSetTrustReplacesExistingTableInPlace`: the input already holds clued's key with another hash. The output holds the header exactly once, with the new hash, at the same place (Review Focus 5).
   - `TestSetTrustLeavesUnparsableUntouched`.
@@ -824,13 +824,13 @@ sessions:
   - `TestTrustRewrittenAfterPositionChange`: a user entry inserted before clued's group gives `untrusted`; a reinstall writes the new keys and removes the stale ones.
   - `TestUninstallRemovesTrustTables`.
   - `TestTrustHashesMatchVectors`.
-- [ ] **Step 2: Run them and see them fail.**
+- [x] **Step 2: Run them and see them fail.**
   `go test ./agenthook/register/ -run Trust`
-- [ ] **Step 3: Implement,** then add the dependency (`go get github.com/BurntSushi/toml@latest && go mod tidy`) and check licences: `go run github.com/google/go-licenses@latest check ./...` passes.
-- [ ] **Step 4: Run them and see them pass.**
+- [x] **Step 3: Implement,** then add the dependency (`go get github.com/BurntSushi/toml@latest && go mod tidy`) and check licences: `go run github.com/google/go-licenses@latest check ./...` passes.
+- [x] **Step 4: Run them and see them pass.**
   `go test ./agenthook/register/ ./collect/... ./plugin/ -run 'Trust|CheckSetup|Codex'`
-- [ ] **Step 5: Update `/clued-setup`'s Codex steps** to say the hooks are registered as trusted and how to review them (`/hooks` in Codex).
-- [ ] **Step 6: Commit** `register: write Codex's trust table for clued's own entries; report hook state`.
+- [x] **Step 5: Update `/clued-setup`'s Codex steps** to say the hooks are registered as trusted and how to review them (`/hooks` in Codex).
+- [x] **Step 6: Commit** `register: write Codex's trust table for clued's own entries; report hook state`.
 
 ## Phase 6: Clued Cloud, documentation and the 0033 stories
 
@@ -844,12 +844,12 @@ sessions:
 
 **Interfaces:**
 - **Consumes:** `agentstore.Wrap`, `adapters.Default()`, from the clued release that ships this plan.
-- [ ] **Step 1: Read `../clued-cloud/CLAUDE.md`** and follow its branch, test and release rules for the steps below.
-- [ ] **Step 2: Write a failing test.** In `TestCloudStoreProjectsHookEvents`, an insert through the cloud's wrapped store stores `agent_event`.
-- [ ] **Step 3: Change the chain.**
+- [x] **Step 1: Read `../clued-cloud/CLAUDE.md`** and follow its branch, test and release rules for the steps below.
+- [x] **Step 2: Write a failing test.** In `TestCloudStoreProjectsHookEvents`, an insert through the cloud's wrapped store stores `agent_event`.
+- [x] **Step 3: Change the chain.**
   Make it `agentstore.Wrap(redact(capture(sessionevents(base))), adapters.Default())`, outermost as in `capturing()`.
   Bump the `mind-palace` pin to the release commit (`go get github.com/robbiebyrd/clued/mind-palace@<release tag>`).
-- [ ] **Step 4: Run the cloud's tests and see them pass.**
+- [x] **Step 4: Run the cloud's tests and see them pass.**
   Commit with sign-off.
 
 ### 6.2: Documentation, the manual checks, and plan 0033's stories
@@ -864,32 +864,36 @@ sessions:
   - `mind-palace/README.md` (package map: `agenthook`)
   - `.claude/CLAUDE.md` (layout rows for `agenthook/`; Conventions: hooks the binary serves are listeners behind `hook run`, `hooks.json` is generated)
   - `docs/context-templates.md`, `docs/server.md`, `skills/plan-storage/SKILL.md`, `scripts/verify-prime.sh` (references to `hook write-guard` or `hook prime`)
-- [ ] **Step 1: Update every reference.**
+- [x] **Step 1: Update every reference.**
   `grep -rn "hook write-guard\|hook peer-guard\|hook stop-guard\|hook status-review\|hook prime\|hook relay\|relay.log" --include=*.md --include=*.sh --include=*.json . | grep -v "docs/plans\|docs/stories\|docs/superpowers"` prints nothing afterwards.
 - [ ] **Step 2: Run the manual checks and record them in this section's notes.**
+  - `scripts/verify-prime.sh` passed on 2026-12-23 against main at v1.2.49 (Claude Code 2.1.357): A plugin, B settings, C upgrade and D resume each ran the hook once, the model saw the report, one copy (recorded on 0252-cr2).
+  - Open: a live Claude Code session with the v1.2.49 plugin installed, where a `Write` to `docs/plans/x.md` is denied and the session's `SessionStart` is stored once (0252-cr2 criterion 4). This machine still runs the 1.2.45 plugin.
   - Run `scripts/verify-prime.sh`: the prime report reaches the model once.
   - Run one real Claude Code session in this repository with the dev checkout. A `Write` to `docs/plans/x.md` is denied, and the session's `SessionStart` is stored once (`mind-palace session find`).
-- [ ] **Step 3: Update plan 0033's stories.**
+- [x] **Step 3: Update plan 0033's stories.**
   - Add a link to this plan to 0219-dul, 0222-7wb (capture half), 0227-zy3, 0230-5y5 and 0231-9nr, with `story_addPlanLink` (relation `included`).
   - Append a work-log line to each with `story_appendWorkLog`: "Carried out by plan 1 of design 0036-how (<this plan's id>)".
   - Do the same for 0220-52i, pointing at plan 2 when it exists.
-- [ ] **Step 4: Run the full suite** with and without MongoDB, then open the pull request.
+- [x] **Step 4: Run the full suite** with and without MongoDB, then open the pull request.
   `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./... && MIND_PALACE_TEST_MONGODB_URI=mongodb://127.0.0.1:27017 go test -race ./...`
 
 ## Acceptance Criteria
 
-- [ ] `mind-palace hook run --agent claude-code` serves write-guard, peer-guard, stop-guard, status review and prime with today's outputs. `--background` captures in both modes.
-- [ ] `mind-palace hook run --agent codex` denies a patch that creates, deletes or moves a managed document or changes its front matter or H1. It allows a body edit whose context lines touch them, and adds prime's context on SessionStart.
-- [ ] The old `hook write-guard|peer-guard|stop-guard|status-review|prime|relay` subcommands are gone. `hook status` remains.
-- [ ] `hooks/hooks.json` is generated, and `go test ./cli` fails when it is stale.
-- [ ] `hook install --agent codex` registers trusted, matcher-less entries with a 10 s timeout, keeps the user's entries and `config.toml` bytes, and `check` and `uninstall` behave as designed.
-- [ ] Every stored hook event carries `clued_agent` (hook-run captures) and `agent_event`. Metadata-only capture stores no `agent_event.tool.command`.
-- [ ] Every hook schema carries `agent_event`, and the goldens, asyncapi and PROTOCOL.md agree.
-- [ ] Copied code carries its MIT notice, `LICENSE.agenthooks` and `UPSTREAM.md`, and NOTICE names it. `plugin/license_test.go` checks all of it.
+- [x] `mind-palace hook run --agent claude-code` serves write-guard, peer-guard, stop-guard, status review and prime with today's outputs. `--background` captures in both modes.
+- [x] `mind-palace hook run --agent codex` denies a patch that creates, deletes or moves a managed document or changes its front matter or H1. It allows a body edit whose context lines touch them, and adds prime's context on SessionStart.
+- [x] The old `hook write-guard|peer-guard|stop-guard|status-review|prime|relay` subcommands are gone. `hook status` remains.
+- [x] `hooks/hooks.json` is generated, and `go test ./cli` fails when it is stale.
+- [x] `hook install --agent codex` registers trusted, matcher-less entries with a 10 s timeout, keeps the user's entries and `config.toml` bytes, and `check` and `uninstall` behave as designed.
+- [x] Every stored hook event carries `clued_agent` (hook-run captures) and `agent_event`. Metadata-only capture stores no `agent_event.tool.command`.
+- [x] Every hook schema carries `agent_event`, and the goldens, asyncapi and PROTOCOL.md agree.
+- [x] Copied code carries its MIT notice, `LICENSE.agenthooks` and `UPSTREAM.md`, and NOTICE names it. `plugin/license_test.go` checks all of it.
 - [ ] Benchmarks recorded. No synchronous event is more than 10 ms slower than before, or Robbie accepted the numbers.
-- [ ] `SessionStart` is stored once per session in local and remote mode.
-- [ ] Clued Cloud's store projects hook events.
-- [ ] `go test -race ./...` passes with and without MongoDB, and gofmt and vet are clean.
+- [x] `SessionStart` is stored once per session in local and remote mode.
+- [x] Clued Cloud's store projects hook events. (clued-cloud #56, v0.2.32, 2026-12-23: capabilities agentEvents 1; typed rows for events sent after the rollout.)
+- [x] `go test -race ./...` passes with and without MongoDB, and gofmt and vet are clean.
+
+Notes (2026-12-23): checked by the suites on main at v1.2.49 (#97; CI at a08ffee, 0d3117d and 821c298) and on Clued Cloud v0.2.32 (every stored hook event carries `agent_event`). `SessionStart` stored once is proven by the plugin tests in both modes (0247-omx); the live-session check is 0252-cr2's. The benchmark criterion waits on Robbie's acceptance of SessionStart's +18 to +27 ms (section 5.1 Step 6) or on story 0264-a8r, which trims the prime report.
 
 ## Self-Review
 

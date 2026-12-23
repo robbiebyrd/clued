@@ -3,10 +3,12 @@ id: 0222-7wb
 title: Ingest Codex hook events
 purpose: Codex hook events create Codex sessions and are stored translated.
 type: feat
-status: blocked
+status: complete
 priority: "3"
 created: "2026-12-21T14:50:51.069Z"
-updated: "2026-12-22T22:28:27.987Z"
+updated: "2026-12-23T03:12:54.827Z"
+started: "2026-12-23T03:12:54.045Z"
+completed: "2026-12-23T03:12:54.827Z"
 tags:
   - codex
   - capture
@@ -28,9 +30,9 @@ links:
     - ["0038-vw4", "included"]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
   - 59c992dc-7e02-4959-a73e-087c3c15b1de
@@ -54,8 +56,8 @@ Per plan 0032-z7t section 5.2, including a golden that Claude Code events are un
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test ./session/ingest`
-- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
+- [x] VERIFY: `cd mind-palace && go test ./session/ingest`
+- [x] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 
 ## Work Log
 
@@ -64,3 +66,5 @@ Per plan 0032-z7t section 5.2, including a golden that Claude Code events are un
 ### 2026-12-22T19:21:14.018Z - Carried out by plan 1 of design 0036-how (0037-krm)
 
 ### 2026-12-22T22:28:27.987Z - Hook-event half carried out by plan 2 of design 0036-how (0038-vw4): Codex hook events are projected to agent_event at insert and back-filled by the filler; the enrichers and readers work on the projection.
+
+### 2026-12-23T03:12:46.391Z - Done by plans 0037-krm (#97) and 0038-vw4 (#98, #99), all on main as v1.2.49: Codex hook events are ingested by hook run --agent codex (the capture listener; the relay in remote mode), projected to agent_event at insert and back-filled, and read by the enrichers and readers; go test ./session/ingest and the full suite pass. The remote-mode drop of Codex events through catch-up is bug 0266-xho.
