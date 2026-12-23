@@ -4477,6 +4477,14 @@ stay. A write that is left out because the line or its session is another
 account's (section 7.3) does neither: the line keeps its `agent`,
 `agent_line`, `original` and `original_bytes`.
 
+A server from before one of these fields does not know it, and leaves it as
+it was when it writes the line again. So after a rollback, a line that the
+older server wrote again can have the `original` of its earlier content
+beside it, and the newer server returns that text. It can hold what is
+masked in `line` since then. Send every line written during the rollback
+again through the newer server, also one that has no `original`: that write
+sets or removes the whole unit.
+
 Code sync keeps its state in `<config dir>/codesync/` (section 4.4.1); the
 server's code collections are listed in section 7.12.
 

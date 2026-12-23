@@ -738,3 +738,49 @@ func TestOriginalsOfAnEmptyAccount(t *testing.T) {
 		}
 	}
 }
+
+// A server from before the original text writes a line again without touching
+// it, so after a rollback the text of the earlier line is still there. The
+// same line sent again through this version replaces or removes it, as
+// PROTOCOL.md says (section 11.1, "Line documents").
+func TestALineSentAgainAfterARollback(t *testing.T) {
+	ctx := context.Background()
+	uri, dbName, client := testDB(t)
+	s := mongosession.New(session.Config{MongoURL: uri, DBName: dbName})
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(s.Connect(ctx))
+	defer func() { _ = s.Close(ctx) }()
+	masked := map[string]any{"a": "[MASKED]"}
+	for collection, write := range map[string]func(line any, original string, originalBytes int) error{
+		"transcript_lines": func(line any, original string, originalBytes int) error {
+			return s.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", AccountID: "acc", Agent: "codex", Line: line, Original: original, OriginalBytes: originalBytes}})
+		},
+		"subagent_lines": func(line any, original string, originalBytes int) error {
+			return s.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: "s1", SubagentID: "a", AccountID: "acc", Agent: "codex", Line: line, Original: original, OriginalBytes: originalBytes})
+		},
+	} {
+		q := session.OriginalQuery{AccountID: "acc", SessionID: "s1"}
+		if collection == "subagent_lines" {
+			q.SubagentID = "a"
+		}
+		for _, again := range []session.OriginalLine{{Original: `{ "a":"[MASKED]" }`, OriginalBytes: 16}, {}} {
+			must(write(map[string]any{"a": "secret"}, `{ "a":"secret" }`, 0))
+			// What the older version's update does to the line.
+			res, err := client.Database(dbName).Collection(collection).UpdateOne(ctx, bson.D{{Key: "session_id", Value: "s1"}}, bson.D{{Key: "$set", Value: bson.D{{Key: "line", Value: masked}, {Key: "agent", Value: "codex"}}}, {Key: "$unset", Value: bson.D{{Key: "agent_line", Value: ""}}}})
+			must(err)
+			if res.ModifiedCount != 1 {
+				t.Fatalf("%s: the older version changed %d lines, want 1", collection, res.ModifiedCount)
+			}
+			must(write(masked, again.Original, again.OriginalBytes))
+			got, err := s.OriginalLines(ctx, q)
+			if want := []session.OriginalLine{again}; err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("%s: the original of the line sent again = %+v, %v; want %+v", collection, got, err, want)
+			}
+		}
+	}
+}
