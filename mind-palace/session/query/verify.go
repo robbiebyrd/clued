@@ -310,9 +310,15 @@ func checkStatus(res Activity, masked bool) (*int, string) {
 		}
 	}
 	interrupted, _ := res.Result["interrupted"].(bool)
+	stopped := res.Stopped()
+	if stopped {
+		exit = nil // the code is not the command's
+	}
 	switch {
 	case masked:
 		return exit, CheckMasked
+	case stopped:
+		return exit, CheckInterrupted
 	case res.IsError || exit != nil && *exit != 0:
 		return exit, CheckFailed
 	case interrupted:

@@ -64,6 +64,23 @@ type Activity struct {
 	OtherAgent bool `json:"-"`
 }
 
+// stoppedExit is the exit code Codex gives a command that had none of its own.
+const stoppedExit = -1
+
+// Stopped reports whether another agent than Claude Code ended the command
+// itself, because the user or the end of the session stopped it. Such a line
+// has is_error, but the command neither failed nor succeeded.
+func (a Activity) Stopped() bool {
+	if !a.OtherAgent {
+		return false
+	}
+	if code := a.Result["exit_code"]; code != nil {
+		return toInt(code) == stoppedExit
+	}
+	interrupted, _ := a.Result["interrupted"].(bool)
+	return interrupted
+}
+
 // collapsibleKinds are the activities a timeline folds when they repeat
 // back to back (the same command run again, a file read three times).
 var collapsibleKinds = map[string]bool{"bash": true, "commit": true, "edit": true, "read": true, "task": true, "tool": true}

@@ -591,6 +591,37 @@ func TestCheckThatStillRan(t *testing.T) {
 	requireRun(t, runs, "go test ./silent", query.CheckUnknown, nil)
 }
 
+// TestCheckThatWasStopped: Codex gives a command it ended itself, because the
+// user or the session stopped it, the exit code -1. The check has no verdict.
+func TestCheckThatWasStopped(t *testing.T) {
+	exit := session.Doc{"tool": "bash", "summary": "exit -1, 0 lines", "exit_code": -1}
+	aborted := session.Doc{"tool": "text", "summary": "aborted by user after 7.6s", "interrupted": true}
+	runs := codexRuns(t,
+		withResult(bashCall("cx", "10:00", "exec-1", "go test ./script"), true, exit),
+		bashCall("cx", "10:10", "c-1", "go test ./direct"),
+		toolResult("cx", "10:11", "c-1", true, exit),
+		toolResult("cx", "10:12", "c-1", true, aborted),
+		bashCall("cx", "10:20", "c-2", "go test ./aborted"),
+		toolResult("cx", "10:21", "c-2", true, aborted),
+		withResult(bashCall("cx", "10:30", "exec-2", "go test ./piped | tail -5"), true, exit),
+	)
+	requireRun(t, runs, "go test ./script", query.CheckInterrupted, nil)
+	requireRun(t, runs, "go test ./direct", query.CheckInterrupted, nil)
+	requireRun(t, runs, "go test ./aborted", query.CheckInterrupted, nil)
+	requireRun(t, runs, "go test ./piped", query.CheckMasked, nil)
+
+	// Of Claude Code such a code is the command's own, as it always was.
+	st := memsession.New()
+	seedSessionIn(t, st, account, "cc", "/r", "/r")
+	seedVerify(t, st, account, []verifyLine{
+		bashCall("cc", "10:00", "t-1", "go test ./script"), toolResult("cc", "10:01", "t-1", true, exit),
+		bashCall("cc", "10:10", "t-2", "go test ./aborted"), toolResult("cc", "10:11", "t-2", true, aborted),
+	})
+	runs = runByLabel(verification(t, st, "/r"))
+	requireRun(t, runs, "go test ./script", query.CheckFailed, -1)
+	requireRun(t, runs, "go test ./aborted", query.CheckFailed, nil)
+}
+
 // TestCheckInAnotherFolder: a command of Codex names its folder in the
 // line's record, or, called directly, in that of its result.
 func TestCheckInAnotherFolder(t *testing.T) {
