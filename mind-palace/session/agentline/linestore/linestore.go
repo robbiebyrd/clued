@@ -6,6 +6,7 @@ package linestore
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"maps"
@@ -17,6 +18,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/value"
+	"github.com/robbiebyrd/clued/mind-palace/session/linebatch"
 )
 
 // store is a session.Store that gives each line it writes its record.
@@ -32,6 +34,10 @@ type store struct {
 // with less in it, and Noted counts it. A line sent with Claude Code's name
 // is stored without one, as every line of Claude Code.
 //
+// A line that is too large for inner with its original text and its record is
+// stored without the two. One that is still too large is left out and named in
+// the session.LinesTooLarge that the write returns.
+//
 // Wrap must sit INSIDE the redacting store, so that the record is made from
 // the masked line: it keeps the line's folder, model and tool names, any of
 // which can hold a secret.
@@ -44,12 +50,19 @@ func (s *store) UpsertTranscriptLines(ctx context.Context, lines []session.Trans
 	for i, l := range lines {
 		lines[i].Agent, lines[i].AgentLine = s.stored(l.Agent, l.Seq, l.Line)
 	}
-	return s.Store.UpsertTranscriptLines(ctx, lines)
+	return write(lines, func(lines []session.TranscriptLine) error {
+		return s.Store.UpsertTranscriptLines(ctx, lines)
+	}, func(l *session.TranscriptLine) int {
+		l.Original, l.OriginalBytes, l.AgentLine = "", 0, nil
+		return l.Seq
+	})
 }
 
 func (s *store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) error {
 	l.Agent, l.AgentLine = s.stored(l.Agent, l.Seq, l.Line)
-	return s.Store.UpsertSubagentLine(ctx, l)
+	return write([]session.SubagentLine{l}, func(lines []session.SubagentLine) error {
+		return s.Store.UpsertSubagentLine(ctx, lines[0])
+	}, bareSubagentLine)
 }
 
 func (s *store) UpsertSubagentLines(ctx context.Context, lines []session.SubagentLine) error {
@@ -57,7 +70,58 @@ func (s *store) UpsertSubagentLines(ctx context.Context, lines []session.Subagen
 	for i, l := range lines {
 		lines[i].Agent, lines[i].AgentLine = s.stored(l.Agent, l.Seq, l.Line)
 	}
-	return s.Store.UpsertSubagentLines(ctx, lines)
+	return write(lines, func(lines []session.SubagentLine) error {
+		return s.Store.UpsertSubagentLines(ctx, lines)
+	}, bareSubagentLine)
+}
+
+func bareSubagentLine(l *session.SubagentLine) int {
+	l.Original, l.OriginalBytes, l.AgentLine = "", 0, nil
+	return l.Seq
+}
+
+// write passes lines to put. The lines that are too large in any form are named
+// in a session.LinesTooLarge, and all others are stored. Any other error ends
+// the write. bare leaves a line without its original text and its record, and
+// is its number.
+func write[T session.TranscriptLine | session.SubagentLine](lines []T, put func([]T) error, bare func(*T) int) error {
+	refused, err := writeParts(lines, put, bare)
+	if err == nil && len(refused) > 0 {
+		return session.LinesTooLarge{Seqs: refused}
+	}
+	return err
+}
+
+// writeParts is write that returns the numbers of the refused lines. A refusal
+// as too large that names no line can be about one of them or about all of them
+// together, as a proxy's limit on a request is. So the lines are written in two
+// halves, each by the same rule: with a limit that takes half of them that is
+// two more writes, where one by one would be hundreds. The halves are equal in
+// bytes, not in lines, so that one long line is not sent again with fewer and
+// fewer short ones. A line refused on its
+// own is written once more as bare leaves it. Lines that a refusal names are
+// not tried again: who names them has done that.
+func writeParts[T session.TranscriptLine | session.SubagentLine](lines []T, put func([]T) error, bare func(*T) int) (refused []int, err error) {
+	refused, err = linebatch.Refused(put(lines))
+	if !errors.Is(err, session.ErrTooLarge) {
+		return refused, err
+	}
+	if len(lines) > 1 {
+		first, second := linebatch.Halve(lines)
+		refused, err := writeParts(first, put, bare)
+		if err != nil {
+			return nil, err
+		}
+		more, err := writeParts(second, put, bare)
+		return append(refused, more...), err
+	}
+	one := slices.Clone(lines)
+	seq := bare(&one[0])
+	refused, err = linebatch.Refused(put(one))
+	if errors.Is(err, session.ErrTooLarge) {
+		return []int{seq}, nil
+	}
+	return refused, err
 }
 
 // stored is the agent a line is stored with, "" for Claude Code, and the

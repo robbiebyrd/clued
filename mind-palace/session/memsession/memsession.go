@@ -18,6 +18,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/value"
 )
 
 const (
@@ -1339,7 +1340,7 @@ func (s *Store) OriginalLines(_ context.Context, q session.OriginalQuery) ([]ses
 	sort.SliceStable(found, func(i, j int) bool { return intOf(found[i], "seq") < intOf(found[j], "seq") })
 	out, size := []session.OriginalLine{}, 0
 	for _, d := range page(found, 0, q.Lines()) {
-		l := session.OriginalLine{Seq: intOf(d, "seq"), Original: strOf(d, "original"), OriginalBytes: intOf(d, "original_bytes")}
+		l := value.OwnOriginal(session.OriginalLine{Seq: intOf(d, "seq"), Original: strOf(d, "original"), OriginalBytes: intOf(d, "original_bytes")}, d["line"])
 		if size += len(l.Original); len(out) > 0 && size > session.MaxOriginalBytes {
 			break
 		}

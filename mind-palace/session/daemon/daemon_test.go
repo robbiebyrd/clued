@@ -25,6 +25,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/otel"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessiontest"
@@ -298,6 +299,49 @@ func TestSessionCreatedAndTranscriptTailed(t *testing.T) {
 			t.Fatalf("parsed line: %v", lines[0])
 		}
 	})
+}
+
+// A line too large to store is named in the log, without its content, and the
+// tailing goes on: also what the line says of the session is kept.
+func TestALineTooLargeToStoreIsLoggedAndPassed(t *testing.T) {
+	inner, logs := memsession.New(), &syncBuffer{}
+	opts, tmp := newOptions(t, linestore.Wrap(sessiontest.WithLineLimit(inner, 4096)), logs)
+	d := New(opts)
+	srv := httptest.NewServer(d.Handler())
+	t.Cleanup(func() { srv.Close(); d.shutdown() })
+	f := &fixture{d: d, store: inner, srv: srv, logs: logs, tmp: tmp}
+	transcript := filepath.Join(tmp, "projects", "sess-big.jsonl")
+	if err := os.MkdirAll(filepath.Dir(transcript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const small = `{"type":"user","message":{"role":"user","content":"hello"}}` + "\n"
+	big := fmt.Sprintf(`{"type":"custom-title","customTitle":"the title","text":%q}`, strings.Repeat("secret words ", 500)) + "\n"
+	if err := os.WriteFile(transcript, []byte(small+big+small), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := f.post(t, fmt.Sprintf(`{"session_id":"sess-big","transcript_path":%q,"cwd":"/tmp"}`, transcript)); code != 200 {
+		t.Fatalf("status %d", code)
+	}
+	eventually(t, "the other lines", func() bool {
+		n, _ := inner.CountTranscriptLines(context.Background(), testAccount, "sess-big")
+		return n == 2
+	})
+	lines, err := inner.TranscriptLines(context.Background(), session.LineQuery{AccountID: testAccount, SessionID: "sess-big"})
+	if err != nil || len(lines) != 2 || fmt.Sprint(lines[0]["seq"], lines[1]["seq"]) != "0 2" {
+		t.Errorf("stored: %v, %v; want the lines 0 and 2", lines, err)
+	}
+	if got := sessionDoc(inner, "sess-big")["title"]; got != "the title" {
+		t.Errorf("title = %v, want the one the large line gives", got)
+	}
+	out := logs.String()
+	for _, want := range []string{"level=WARN", "too large", "session_id=sess-big", "seq=1"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the log lacks %s: %q", want, out)
+		}
+	}
+	if strings.Count(out, "\n") != 1 || strings.Contains(out, "secret") || strings.Contains(out, "the title") {
+		t.Errorf("log = %q, want one line without the content", out)
+	}
 }
 
 func TestArtifactDirsAreWatched(t *testing.T) {

@@ -1207,7 +1207,10 @@ The daemon tails `transcript_path` when it is absolute and under
 and `<fileHistoryDir>/<session_id>/` for subagent lines and artifact blobs.
 Each assistant line that names a model records it as the session's model
 (section 4.5), and the sidecar records set the session's metadata (section
-4.7). Enrichers run over new documents every five seconds.
+4.7). A line that is too large to store (section 7.3, "Large lines") is
+skipped: the daemon logs a warning with the session and the line's number
+(`seq`; for subagent lines the file and `lines`), never its content, and goes
+on with the next line. Enrichers run over new documents every five seconds.
 
 ### 4.4 Catch-up (remote mode)
 
@@ -1221,16 +1224,21 @@ exclusively, stale after a minute; a held lock skips the run) and
 {"offset": 0, "seq": 0, "artifacts": {"<key>": {"size": 0, "mtime": "…", "offset": 0, "seq": 0}}, "refused": {"<key>": true}}
 ```
 
-Transcript lines after `offset` go up in batches of 500 (a shrunken file
-resets the state), then changed artifact files and subagent lines under the
-two watched directories. A subagent transcript's new lines go up as
-`PUT /subagent-lines` arrays of at most 500 lines and about 4 MiB of JSON
-(a longer line goes alone), and its entry in `artifacts` advances after each
-one. When a batch fails (a timeout, a server error), the entry keeps the
+Transcript lines after `offset` go up in batches of at most 500 lines and 4
+MiB of JSON (a longer line goes alone; a shrunken file resets the state),
+then changed artifact files and subagent lines under the two watched
+directories. A subagent transcript's new lines go up as
+`PUT /subagent-lines` arrays with the same limits, and its entry in
+`artifacts` advances after each one. A line that is too large to store
+(section 7.3, "Large lines") is counted and passed: `offset` and `seq` move
+past it, the other lines of its batch are stored, and it is not sent again.
+The relay adds one problem with their number to its `hook.log` line, and
+nothing of their content: `catch-up: 1 line too large to store, skipped`, or
+`catch-up: 3 lines too large to store, skipped`.
+When a batch fails (a timeout, a server error), the entry keeps the
 `offset` and `seq` of the batches already stored with a `size` of `-1`, which
-no file has, so the next run sends only the lines not yet stored. A blob, or
-a subagent batch, the server refuses as too large is recorded under
-`refused` and not retried until its file changes; a blob that fails
+no file has, so the next run sends only the lines not yet stored. A blob the
+server refuses as too large is recorded under `refused` and not retried until its file changes; a blob that fails
 otherwise is left out of `artifacts` and sent again by the next run. The
 daemon's artifact watcher (section 4.3) batches subagent lines the same way. The state's `model` is the model the pushed
 lines last named, so each change is recorded once (section 4.5).
@@ -2400,10 +2408,47 @@ the one of a write that stored them all: `upserted` and `originals` count what
 was sent, whoever has the session. So the answer tells nothing about another
 account's session, and sending the write again would change nothing: a client
 goes on as after any stored write. The server logs one line per
-collection and request, with the collection, the token's account, the first
+collection and store write (a request is one, or several when a line of it is
+too large: it is then stored in parts), with the collection, the token's account, the first
 session id and the counts. The writes under `/sessions/{id}/…` find no such
 session, as below. Which account holds a session or a key is decided by the
 store in the write itself: the first one to write it.
+
+**Large lines.** A server takes at most 500 lines in a request, and a body of
+16 MiB. A client cuts its lines into batches of at most 500 lines and 4 MiB
+of JSON; a longer line goes alone (`session/linebatch`, which catch-up,
+`session backfill`, `session import`, the artifact watcher and
+`remotesession` use). A line of which the request alone would be above 12
+MiB is sent without its `original`. When it would then still be above 16 MiB
+the line is not sent, and `remotesession` reports it as too large itself.
+MongoDB stores no document above 16 MiB: a line that is too large for that
+with its `original` and `agent_line` is stored without the two. One that is
+too large without them is left out. Then
+`PUT /transcript-lines` and `PUT /subagent-lines` store the other lines of
+the batch and answer 413 `too_large` with the numbers (`seq`) of the lines
+left out in `error.problems`, as strings and in the order of the batch:
+
+```json
+{"ok": false, "error": {"kind": "too_large", "message": "lines too large to store: 1, named by number; the others are stored", "problems": ["17"]}}
+```
+
+`remotesession` makes a `session.LinesTooLarge` of it, also when it sent
+lines with an `original`: this answer needs no `originals`. The client counts
+these lines and goes on, since sending them again would give the same answer.
+A 413 without `problems` is about the body as a whole (above 16 MiB, here or
+at a proxy), and nothing of it is stored; the client then sends the lines in
+two parts of about the same number of bytes, each by the same rule. A line
+refused alone is sent once more without its `original`. One that has none, or
+no longer, is too large: the request would be the same again.
+
+Whether a line is too large depends on the line, and is decided before the
+store looks whose session it is. So the 413 and its numbers are the same for a
+session of the token's account, one that nobody has and one of another
+account, and a line left out as another account's is never named in it. Only
+what an enricher added to the account's own document of a line can make a
+line too large that would fit otherwise. Every other failure of the store
+stays 502 `store`; a server from before this rule answers a line too large to
+store with that too.
 
 A write may carry `X-Clued-Replay: 1`: it replays history (`session
 backfill`, which makes every write under `session.WithReplay`;
@@ -2429,11 +2474,11 @@ caller's own account events, so it needs no permission.
 | `POST /hook-events` | an array of events, each with `session_id`; a string `created_at` is parsed as RFC 3339, and an `_id` is dropped: the store names the event | `{"inserted": n}` (a partial failure is 502 naming how many went in) |
 | `POST /hook-events/by-tool-use` | `{"session_id", "tool_use_ids": […]}` (an empty session id matches every session of the account) | ids of the token's account's events whose `agent_event.tool.call_id` is one of `tool_use_ids`; another account's events are never matched, and an account named in the body is ignored |
 | `POST /transcript-lines/last-model` | `{"session_id", "seq" (omitted or negative for any), "at" (omitted for any time)}` | the model of the newest of the token's account's lines of the session that names one (a line of another thread aside) below `seq` and not after `at`, as a string (`""` when none, also for another account's session); an account named in the body is ignored |
-| `PUT /transcript-lines` | up to 500 `TranscriptLine`s (`session_id`, `seq`, `line`, and for another agent than Claude Code `agent`, `cwd`, `original` and `original_bytes`; section 11.1, "Line documents"). A line that names another agent and has no `cwd` is 400 `invalid`, and nothing of the batch is stored | `{"upserted": n, "originals": m}`: `m` of the lines came with an `original`, as the server received them: also those it then drops by a policy or leaves out as another account's (above). So `m` says that the server knows the field, not that it stored each text, and is the same for every session. A server from before the field drops it, and `agent` with it, and gives no `originals`. For a batch that holds a line of another agent, or one with an `original`, `remotesession` therefore fails with `session.ErrOriginalsNotStored` when `originals` is absent, also when it sent none, or is not the number it sent, and the lines are to be sent again later. For Claude Code's lines alone it does not look |
+| `PUT /transcript-lines` | up to 500 `TranscriptLine`s (`session_id`, `seq`, `line`, and for another agent than Claude Code `agent`, `cwd`, `original` and `original_bytes`; section 11.1, "Line documents"). A line that names another agent and has no `cwd` is 400 `invalid`, and nothing of the batch is stored. Lines too large to store are 413 `too_large` with their numbers, and the others are stored ("Large lines", above) | `{"upserted": n, "originals": m}`: `m` of the lines came with an `original`, as the server received them: also those it then drops by a policy or leaves out as another account's (above). So `m` says that the server knows the field, not that it stored each text, and is the same for every session. A server from before the field drops it, and `agent` with it, and gives no `originals`. For a batch that holds a line of another agent, or one with an `original`, `remotesession` therefore fails with `session.ErrOriginalsNotStored` when `originals` is absent, also when it sent none, or is not the number it sent, and the lines are to be sent again later. For Claude Code's lines alone it does not look |
 | `GET /transcript-lines/count?session=` | | an integer |
 | `POST /transcript-lines/query` | `{"sessionId", "offset", "limit", "descending"}` | lines |
-| `POST /transcript-lines/originals` | `{"sessionId", "subagentId" (omitted for the transcript itself), "fromSeq", "limit" (at most 500; 0 or less for 500)}` | `[{"seq", "original", "original_bytes"}]`: the exact text of the lines that the token's account stored, from `fromSeq` on, by `seq`, as it is stored, that is masked (section 11.1, "Line documents"). A line without one is named with an empty `original`; `original_bytes` is left out when 0. An answer ends at 500 lines or before the line that would take its texts over 4 MiB, but has at least one line while any is left: go on from the last `seq` plus one until an answer is empty. For another account's session the answer is empty, as for an unknown one, and an account named in the body is ignored. 404 `not_found` on a server without the capability `transcriptLines` |
-| `PUT /subagent-lines` | an array of up to 500 `SubagentLine`s (`session_id`, `subagent_id`, `seq`, `line`, and `agent`, `cwd`, `original` and `original_bytes` as in `PUT /transcript-lines`, with its 400): the server's `MaxLines`, as for `PUT /transcript-lines`, and a longer array is 400 `invalid` as there; or, from older clients, one `SubagentLine` object. Upserted on (`session_id`, `subagent_id`, `seq`), so a batch sent again adds nothing. The array is one unordered store write, so a 502 `store` may leave an unknown number of its lines stored | `{"upserted": n, "originals": m}` as for `PUT /transcript-lines` |
+| `POST /transcript-lines/originals` | `{"sessionId", "subagentId" (omitted for the transcript itself), "fromSeq", "limit" (at most 500; 0 or less for 500)}` | `[{"seq", "original", "original_bytes"}]`: the exact text of the lines that the token's account stored, from `fromSeq` on, by `seq`, as it is stored, that is masked (section 11.1, "Line documents"). A line without one is named with an empty `original`, and so is one beside which an older server left the text of its earlier content; `original_bytes` is left out when 0. An answer ends at 500 lines or before the line that would take its texts over 4 MiB, but has at least one line while any is left: go on from the last `seq` plus one until an answer is empty. For another account's session the answer is empty, as for an unknown one, and an account named in the body is ignored. 404 `not_found` on a server without the capability `transcriptLines` |
+| `PUT /subagent-lines` | an array of up to 500 `SubagentLine`s (`session_id`, `subagent_id`, `seq`, `line`, and `agent`, `cwd`, `original` and `original_bytes` as in `PUT /transcript-lines`, with its 400): the server's `MaxLines`, as for `PUT /transcript-lines`, and a longer array is 400 `invalid` as there; or, from older clients, one `SubagentLine` object. Upserted on (`session_id`, `subagent_id`, `seq`), so a batch sent again adds nothing. The array is one unordered store write, so a 502 `store` may leave an unknown number of its lines stored; a 413 `too_large` with numbers is as for `PUT /transcript-lines` | `{"upserted": n, "originals": m}` as for `PUT /transcript-lines` |
 | `GET /subagents?session=` | | subagent ids |
 | `POST /subagent-lines/query` | `{"session_id", "subagent_id"}` | lines |
 | `PUT /blobs` | a `Blob` (`session_id`, `blob_type`, `name`, `content`, `encoding`) | `{"upserted": 1}` |
@@ -3839,10 +3884,12 @@ Plans and stories in local mode come from
   only allowed for localhost or with serverInsecure"). `serverCaFile` adds
   a PEM certificate to the system pool. TLS 1.2 or newer.
 - Decodes the envelope into typed errors: 401 `ErrUnauthorized`, 403
-  `ErrForbidden`, 413 `ErrTooLarge`, kind `not_found`/`NotFound`
+  `ErrForbidden`, 413 `ErrTooLarge` together with the `*Error` (its
+  `Problems` name the lines of section 7.3), kind `not_found`/`NotFound`
   `ErrNotFound`, any other failure an `*Error{Status, Kind, Message,
   Problems}`. The session adapter maps these to `session.ErrNotFound` and
-  `session.ErrTooLarge`; the store adapter to `store.ErrNotFound`.
+  `session.ErrTooLarge` or, when lines are named, `session.LinesTooLarge`;
+  the store adapter to `store.ErrNotFound`.
 - The storage plugin `clued` takes the options `url`, `token`, `project`,
   `caFile` and `insecure` (and `key` with `tokenCache` for an environment
   key, section 7.11); `clientcfg.Open` appends it as a secondary store
@@ -4080,15 +4127,20 @@ through the capture wrapper (so `redactAtCapture` and `excludePaths`
 apply); lines and blobs are upserted, a line that names its `agent` with it
 and with the session's `cwd`, hook events are inserted only for a
 session the store did not hold, and it prints `{"sessions", "lines",
-"subagent_lines", "blobs", "hook_events"}`. A session the store does not
+"subagent_lines", "blobs", "hook_events"}`, and `too_large` when it is not
+zero: the transcript and subagent lines skipped because they are too large to
+store (section 7.3, "Large lines"), which the other counts leave out. A
+session the store does not
 take, because it is excluded or, on a server, stored under another account
 (section 7.3), is left out of the counts and nothing of it is imported.
 
 `session backfill` upserts every transcript under `projectsDir` and prints
-`{"sessions", "lines", "left_out"}`. `left_out` counts the sessions the store
+`{"sessions", "lines", "left_out"}`, and `too_large` as `session import`
+does. `left_out` counts the sessions the store
 does not take, for the same reasons as in `session import`; they are not in
 `sessions`, nothing of them is stored, and one warning on stderr names the
-first. `lines` counts the lines sent; a line number the server holds for
+first. `lines` counts the lines sent, without the too large ones; a line
+number the server holds for
 another account is left out there and only logged on the server. A file that fails is reported on stderr and still counted in
 `sessions`. The exit code is 0 in both cases.
 
@@ -4487,17 +4539,22 @@ holds the line as the agent wrote it (`line`), its keys, `account_id`,
 
 `line`, `agent`, `agent_line`, `original` and `original_bytes` are one unit: every write of a line sets
 those it has and removes those it has not; `created_at` and `enrichments`
-stay. A write that is left out because the line or its session is another
+stay. A line that is too large to store with `original` and `agent_line` is
+written without them and `original_bytes` (section 7.3, "Large lines"). A
+write that is left out because the line or its session is another
 account's (section 7.3) does neither: the line keeps its `agent`,
 `agent_line`, `original` and `original_bytes`.
 
 A server from before one of these fields does not know it, and leaves it as
 it was when it writes the line again. So after a rollback, a line that the
 older server wrote again can have the `original` of its earlier content
-beside it, and the newer server returns that text. It can hold what is
-masked in `line` since then. Send every line written during the rollback
-again through the newer server, also one that has no `original`: that write
-sets or removes the whole unit.
+beside it, and that text can hold what is masked in `line` since then. The
+newer server does not return it: it compares each `original` with the stored
+`line` when it is read, and answers one that does not decode to it (nor does
+a text that is not JSON) as empty, without `original_bytes`, as for a line
+without one. The old text is still stored, and the line has lost its own. So
+send every line written during the rollback again through the newer server,
+also one that has no `original`: that write sets or removes the whole unit.
 
 Code sync keeps its state in `<config dir>/codesync/` (section 4.4.1); the
 server's code collections are listed in section 7.12.

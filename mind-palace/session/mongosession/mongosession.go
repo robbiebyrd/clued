@@ -20,6 +20,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/value"
 )
 
 const (
@@ -37,6 +38,14 @@ const (
 	namespaceExists = 48
 	// unauthorized is the server error code for a command the user has no right to.
 	unauthorized = 13
+	// objectTooLarge and updateTooLarge are the server error codes for a
+	// document above maxDocument; the second is for an update that would make
+	// one only just above it.
+	objectTooLarge = 10334
+	updateTooLarge = 17419
+
+	// maxDocument is the largest document MongoDB stores, in bytes.
+	maxDocument = 16 << 20
 )
 
 // Store is a MongoDB-backed session.Store. Connect must be called before use.
@@ -659,7 +668,7 @@ func (s *Store) upsert(ctx context.Context, col string, ref session.SessionRef, 
 	return s.bulkUpsert(ctx, col, []session.SessionRef{ref}, []mongo.WriteModel{upsertModel(s.mine(filter, ref.AccountID), key("$set", set, "$setOnInsert", onInsert))})
 }
 
-func upsertModel(filter, update bson.D) mongo.WriteModel {
+func upsertModel(filter, update any) mongo.WriteModel {
 	return mongo.NewUpdateOneModel().SetFilter(filter).SetUpdate(update).SetUpsert(true)
 }
 
@@ -1632,18 +1641,62 @@ func subagentUpsert(l session.SubagentLine, now time.Time) (filter, update bson.
 	return key("session_id", l.SessionID, "subagent_id", l.SubagentID, "seq", l.Seq), lineUpdate(withHost(set, l.Host), l.Agent, l.AgentLine, l.Original, l.OriginalBytes, now)
 }
 
+// lineModel is upsertModel for a line, or session.ErrTooLarge for one whose
+// document could not be stored. That is judged here, by the line alone and
+// before anything of the write is looked up, so that an account gets the same
+// answer whoever holds the session it names. Filter and update together are
+// always longer than the document they insert.
+func lineModel(filter, update bson.D) (mongo.WriteModel, error) {
+	f, err := bson.Marshal(filter)
+	if err != nil {
+		return nil, err
+	}
+	u, err := bson.Marshal(update)
+	if err != nil {
+		return nil, err
+	}
+	if len(f)+len(u) > maxDocument {
+		return nil, session.ErrTooLarge
+	}
+	return upsertModel(bson.Raw(f), bson.Raw(u)), nil
+}
+
+// upsertLines is bulkUpsert for lines. A line can still be too large for the
+// server when its document has more in it than the line, from an enricher;
+// that is the writer's own document, since no other one matches its filter.
+func (s *Store) upsertLines(ctx context.Context, col string, refs []session.SessionRef, models []mongo.WriteModel) error {
+	err := s.bulkUpsert(ctx, col, refs, models)
+	if tooLarge(err) {
+		return fmt.Errorf("%w: %w", session.ErrTooLarge, err)
+	}
+	return err
+}
+
+// tooLarge reports whether the server refused a document for its size.
+func tooLarge(err error) bool {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		return slices.ContainsFunc(joined.Unwrap(), tooLarge)
+	}
+	var refused mongo.ServerError
+	return errors.As(err, &refused) && (refused.HasErrorCode(objectTooLarge) || refused.HasErrorCode(updateTooLarge))
+}
+
 func (s *Store) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
 	if len(lines) == 0 {
 		return nil
 	}
 	now := time.Now()
+	var err error
 	models, refs := make([]mongo.WriteModel, len(lines)), make([]session.SessionRef, len(lines))
 	for i, l := range lines {
 		set := withRedacted(setPresent(key("session_id", l.SessionID, "seq", l.Seq, "line", l.Line), "account_id", l.AccountID), l.Redacted)
 		refs[i] = session.SessionRef{AccountID: l.AccountID, SessionID: l.SessionID}
-		models[i] = upsertModel(s.mine(key("session_id", l.SessionID, "seq", l.Seq), l.AccountID), lineUpdate(withHost(set, l.Host), l.Agent, l.AgentLine, l.Original, l.OriginalBytes, now))
+		models[i], err = lineModel(s.mine(key("session_id", l.SessionID, "seq", l.Seq), l.AccountID), lineUpdate(withHost(set, l.Host), l.Agent, l.AgentLine, l.Original, l.OriginalBytes, now))
+		if err != nil {
+			return err
+		}
 	}
-	return s.bulkUpsert(ctx, transcriptLines, refs, models)
+	return s.upsertLines(ctx, transcriptLines, refs, models)
 }
 
 func (s *Store) CountTranscriptLines(ctx context.Context, accountID, sessionID string) (int, error) {
@@ -1664,23 +1717,37 @@ func (s *Store) TranscriptLines(ctx context.Context, q session.LineQuery) ([]ses
 }
 
 // OriginalLines reads line by line, so that it can stop at the size of an
-// answer instead of fetching a whole page of long lines.
+// answer instead of fetching a whole page of long lines. It reads the line
+// beside the text, to leave out one that is not the line's (value.OwnOriginal).
 func (s *Store) OriginalLines(ctx context.Context, q session.OriginalQuery) ([]session.OriginalLine, error) {
 	col, filter := transcriptLines, key("account_id", accountOrNone(q.AccountID), "session_id", q.SessionID, "seq", key("$gte", q.FromSeq))
 	if q.SubagentID != "" {
 		col, filter = subagentLines, append(filter, bson.E{Key: "subagent_id", Value: q.SubagentID})
 	}
 	cur, err := s.coll(col).Find(ctx, filter, options.Find().SetSort(key("seq", 1)).SetLimit(int64(q.Lines())).
-		SetProjection(key("_id", 0, "seq", 1, "original", 1, "original_bytes", 1)))
+		SetProjection(key("_id", 0, "seq", 1, "line", 1, "original", 1, "original_bytes", 1)))
 	if err != nil {
 		return nil, err
 	}
 	defer cur.Close(ctx)
 	out, size := []session.OriginalLine{}, 0
 	for cur.Next(ctx) {
-		var l session.OriginalLine
-		if err := cur.Decode(&l); err != nil {
+		var d struct {
+			session.OriginalLine `bson:",inline"`
+			Line                 bson.RawValue `bson:"line"`
+		}
+		if err := cur.Decode(&d); err != nil {
 			return nil, err
+		}
+		l := d.OriginalLine
+		if l.Original != "" { // the line is decoded only to compare it
+			var line any
+			if !d.Line.IsZero() {
+				if err := d.Line.Unmarshal(&line); err != nil {
+					return nil, err
+				}
+			}
+			l = value.OwnOriginal(l, normalize(line))
 		}
 		if size += len(l.Original); len(out) > 0 && size > session.MaxOriginalBytes {
 			break
@@ -1701,13 +1768,16 @@ func (s *Store) UpsertSubagentLines(ctx context.Context, lines []session.Subagen
 		return nil
 	}
 	now := time.Now()
+	var err error
 	models, refs := make([]mongo.WriteModel, len(lines)), make([]session.SessionRef, len(lines))
 	for i, l := range lines {
 		refs[i] = session.SessionRef{AccountID: l.AccountID, SessionID: l.SessionID}
 		filter, update := subagentUpsert(l, now)
-		models[i] = upsertModel(s.mine(filter, l.AccountID), update)
+		if models[i], err = lineModel(s.mine(filter, l.AccountID), update); err != nil {
+			return err
+		}
 	}
-	return s.bulkUpsert(ctx, subagentLines, refs, models)
+	return s.upsertLines(ctx, subagentLines, refs, models)
 }
 
 func (s *Store) SubagentIDs(ctx context.Context, accountID, sessionID string) ([]string, error) {

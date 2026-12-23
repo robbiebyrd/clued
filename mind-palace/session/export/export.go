@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/linebatch"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/render"
 )
@@ -179,13 +180,17 @@ type Imported struct {
 	Subagents  int      `json:"subagent_lines"`
 	Blobs      int      `json:"blobs"`
 	HookEvents int      `json:"hook_events"`
+	// TooLarge counts the transcript and subagent lines skipped because they
+	// are too large to store.
+	TooLarge int `json:"too_large,omitempty"`
 }
 
 // Import reads a JSONL transcript (a session id from its file name or its
 // lines' sessionId, the project from their cwd) or a zip export into the
 // store under accountID. Lines and blobs are upserted, so importing twice
 // changes nothing; hook events are inserted only for a session the store
-// did not hold yet.
+// did not hold yet. A line the store names as too large is counted and left
+// out.
 func Import(ctx context.Context, store session.Store, accountID, path string) (Imported, error) {
 	out := Imported{Sessions: []string{}}
 	if strings.EqualFold(filepath.Ext(path), ".zip") {
@@ -341,17 +346,22 @@ func importBundle(ctx context.Context, store session.Store, accountID string, b 
 		agent, cwd := agentOf(l, s.Cwd)
 		lines = append(lines, session.TranscriptLine{SessionID: id, Seq: intOf(l["seq"]), Line: l["line"], AccountID: accountID, Redacted: strs(l["redacted"]), Agent: agent, Cwd: cwd})
 	}
-	for start := 0; start < len(lines); start += 500 {
-		if err := store.UpsertTranscriptLines(ctx, lines[start:min(start+500, len(lines))]); err != nil {
+	tooLarge, subagentTooLarge := 0, 0
+	for _, batch := range linebatch.Split(lines) {
+		refused, err := linebatch.Refused(store.UpsertTranscriptLines(ctx, batch))
+		if err != nil {
 			return err
 		}
+		tooLarge += len(refused)
 	}
 	for _, l := range b.SubagentLines {
 		subagent, _ := l.String("subagent_id")
 		agent, cwd := agentOf(l, s.Cwd)
-		if err := store.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: id, SubagentID: subagent, Seq: intOf(l["seq"]), Line: l["line"], AccountID: accountID, Redacted: strs(l["redacted"]), Agent: agent, Cwd: cwd}); err != nil {
+		refused, err := linebatch.Refused(store.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: id, SubagentID: subagent, Seq: intOf(l["seq"]), Line: l["line"], AccountID: accountID, Redacted: strs(l["redacted"]), Agent: agent, Cwd: cwd}))
+		if err != nil {
 			return err
 		}
+		subagentTooLarge += len(refused)
 	}
 	for _, d := range b.Blobs {
 		blob := session.Blob{SessionID: id, AccountID: accountID, Redacted: strs(d["redacted"])}
@@ -382,8 +392,9 @@ func importBundle(ctx context.Context, store session.Store, accountID string, b 
 		}
 	}
 	out.Sessions = append(out.Sessions, id)
-	out.Lines += len(lines)
-	out.Subagents += len(b.SubagentLines)
+	out.Lines += len(lines) - tooLarge
+	out.Subagents += len(b.SubagentLines) - subagentTooLarge
+	out.TooLarge += tooLarge + subagentTooLarge
 	out.Blobs += len(b.Blobs)
 	return nil
 }

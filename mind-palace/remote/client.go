@@ -43,7 +43,9 @@ var (
 	ErrUnauthorized = errors.New("remote: unauthorized")
 	// ErrForbidden is HTTP 403: the token may not use this project.
 	ErrForbidden = errors.New("remote: forbidden")
-	// ErrTooLarge is HTTP 413: the request body exceeds the server's limit.
+	// ErrTooLarge is HTTP 413: the request body exceeds the server's limit, or
+	// the server could not store something in it. The error also holds an
+	// *Error, whose Problems name what that was.
 	ErrTooLarge = errors.New("remote: request body too large")
 	// ErrNotFound is an envelope error of kind not_found.
 	ErrNotFound = errors.New("remote: not found")
@@ -245,8 +247,8 @@ type envelopeError struct {
 // the result is null). Requests carry Authorization: Bearer <token>,
 // User-Agent: clued/<Version> and a per-call timeout of c.Timeout.
 //
-// Errors: 401 wraps ErrUnauthorized, 403 ErrForbidden, 413 ErrTooLarge, an
-// envelope error of kind not_found wraps ErrNotFound, any other failure is a
+// Errors: 401 wraps ErrUnauthorized, 403 ErrForbidden, 413 ErrTooLarge and a
+// *Error, an envelope error of kind not_found ErrNotFound, any other failure is a
 // *Error, and a transport failure wraps the *url.Error so errors.As works.
 //
 // A client built with an environment key and no token gets its bearer from
@@ -398,7 +400,14 @@ func (c *Client) send(ctx context.Context, method, path string, header http.Head
 	case http.StatusForbidden:
 		return wrap(ErrForbidden, method, path, message)
 	case http.StatusRequestEntityTooLarge:
-		return wrap(ErrTooLarge, method, path, message)
+		kind := resp.Kind
+		if !hasEnvelope {
+			kind = "http"
+		}
+		return &tooLargeError{
+			error:  wrap(ErrTooLarge, method, path, message),
+			detail: &Error{Status: resp.Status, Kind: kind, Message: message, Problems: resp.Problems},
+		}
 	case http.StatusPreconditionFailed:
 		return wrap(ErrPrecondition, method, path, message)
 	}
@@ -429,6 +438,15 @@ func (c *Client) send(ctx context.Context, method, path string, header http.Head
 	}
 	return nil
 }
+
+// tooLargeError is a 413: the text and sentinel of its error, and the server's
+// detail beside them.
+type tooLargeError struct {
+	error
+	detail *Error
+}
+
+func (e *tooLargeError) Unwrap() []error { return []error{e.error, e.detail} }
 
 func wrap(sentinel error, method, path, message string) error {
 	if message == "" {

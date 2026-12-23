@@ -17,6 +17,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/export"
+	"github.com/robbiebyrd/clued/mind-palace/session/linebatch"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessiontest"
 )
@@ -270,6 +271,64 @@ func TestImportKeepsTheAgentOfALine(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A line too large for the store it goes to is counted and left out, and the
+// rest of the session is imported.
+func TestSessionGoesOn(t *testing.T) {
+	st := memsession.New()
+	seed(t, st, "s1", "/repo/a")
+	big := map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": strings.Repeat("x", 5000)}}
+	must(t, st.UpsertTranscriptLines(ctx, []session.TranscriptLine{
+		{SessionID: "s1", Seq: 2, AccountID: account, Line: big},
+		{SessionID: "s1", Seq: 3, AccountID: account, Line: map[string]any{"type": "user", "n": 3.0}}}))
+	must(t, st.UpsertSubagentLines(ctx, []session.SubagentLine{
+		{SessionID: "s1", SubagentID: "agent-a", Seq: 1, AccountID: account, Line: big},
+		{SessionID: "s1", SubagentID: "agent-b", Seq: 1, AccountID: account, Line: map[string]any{"type": "user", "n": 2.0}}}))
+	out := filepath.Join(t.TempDir(), "s1.zip")
+	_, err := export.Run(ctx, st, account, export.Options{SessionIDs: []string{"s1"}, Format: export.Zip, Out: out})
+	must(t, err)
+
+	fresh := memsession.New()
+	got, err := export.Import(ctx, linestore.Wrap(sessiontest.WithLineLimit(fresh, 4096)), account, out)
+	must(t, err)
+	want := export.Imported{Sessions: []string{"s1"}, Lines: 3, Subagents: 2, Blobs: 1, HookEvents: 1, TooLarge: 2}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("imported = %+v, want %+v", got, want)
+	}
+	if n := len(lines(t, fresh, "s1")); n != 3 {
+		t.Errorf("%d lines are stored, want 3", n)
+	}
+	for tooLarge, want := range map[int]bool{2: true, 0: false} {
+		raw, err := json.Marshal(export.Imported{TooLarge: tooLarge})
+		must(t, err)
+		if strings.Contains(string(raw), `"too_large":2`) != want || strings.Contains(string(raw), "too_large") != want {
+			t.Errorf("%d too large = %s", tooLarge, raw)
+		}
+	}
+}
+
+// writeSizes are the lines of each transcript write.
+type writeSizes struct {
+	session.Store
+	sizes []int
+}
+
+func (s *writeSizes) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
+	s.sizes = append(s.sizes, len(lines))
+	return s.Store.UpsertTranscriptLines(ctx, lines)
+}
+
+func TestImportCutsBatches(t *testing.T) {
+	part := fmt.Sprintf(`{"text":%q}`, strings.Repeat("x", linebatch.MaxBytes*2/5)) + "\n"
+	path := filepath.Join(t.TempDir(), "s1.jsonl")
+	must(t, os.WriteFile(path, []byte(strings.Repeat("{}\n", linebatch.MaxLines+1)+part+part+part), 0o600))
+	st := &writeSizes{Store: memsession.New()}
+	got, err := export.Import(ctx, st, account, path)
+	must(t, err)
+	if got.Lines != linebatch.MaxLines+4 || !reflect.DeepEqual(st.sizes, []int{500, 3, 1}) {
+		t.Errorf("imported %d lines in batches of %v, want 504 in 500, 3 and 1", got.Lines, st.sizes)
+	}
 }
 
 func TestAJSONLRoundTripsThroughImport(t *testing.T) {

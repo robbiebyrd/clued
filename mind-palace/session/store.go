@@ -78,7 +78,7 @@ func (q OriginalQuery) Lines() int {
 }
 
 // OriginalLine is the original text of one line, "" when the line has none
-// (see TranscriptLine.Original).
+// or the store holds one that is not its own (see TranscriptLine.Original).
 type OriginalLine struct {
 	Seq           int    `json:"seq" bson:"seq"`
 	Original      string `json:"original" bson:"original"`
@@ -406,6 +406,22 @@ var ErrNotFound = errors.New("session not found")
 // for a 413. Callers record such a refusal instead of retrying it.
 var ErrTooLarge = errors.New("content too large")
 
+// LinesTooLarge is what a write of lines returns when some of them are too
+// large to store, also without their original text and record: Seqs names
+// them, and every other line of the write is stored. errors.Is recognises it
+// as ErrTooLarge. The caller counts such a line and goes on, since sending it
+// again would give the same answer. A line left out as another account's is
+// not named, and a store judges the size before it looks who has the session:
+// what is named must be the same whoever that is.
+type LinesTooLarge struct{ Seqs []int }
+
+func (e LinesTooLarge) Error() string {
+	return fmt.Sprintf("%v: %d transcript lines, by number: %v", ErrTooLarge, len(e.Seqs), e.Seqs)
+}
+
+// Is makes errors.Is(err, ErrTooLarge) true.
+func (e LinesTooLarge) Is(target error) bool { return target == ErrTooLarge }
+
 // ErrOriginalsNotStored is what a remote store's writes of lines return when
 // the server did not say that it got the original text of each line sent with
 // one. A server from before them never says so, and would also take the lines
@@ -569,7 +585,8 @@ type Store interface {
 	TranscriptLines(ctx context.Context, q LineQuery) ([]Doc, error)
 	// OriginalLines returns the original text of the lines OriginalQuery
 	// selects, by seq; a line without one is in the answer with an empty
-	// text. An answer ends at MaxOriginalLines lines or before the line that
+	// text, and so is a line whose stored text does not decode to it: a store
+	// from before the texts wrote it again. An answer ends at MaxOriginalLines lines or before the line that
 	// would take its texts over MaxOriginalBytes, but has at least one line
 	// when any is left: the next one starts at the last seq plus one, and an
 	// empty answer is the end.

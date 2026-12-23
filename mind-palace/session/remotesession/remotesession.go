@@ -8,8 +8,9 @@
 // AccountID fields of the queries are sent but have no effect there. The
 // enrichment methods are not served (enrichment runs on the server) and
 // return session.ErrUnsupported; Close is a no-op. A not_found answer is
-// session.ErrNotFound and a 413 wraps session.ErrTooLarge; every other
-// failure is the remote package's error.
+// session.ErrNotFound and a 413 wraps session.ErrTooLarge, or is a
+// session.LinesTooLarge when it is known which lines are too large to store;
+// every other failure is the remote package's error.
 //
 // Results come back as JSON, so the adapter restores what the local stores
 // return natively: the time fields created_at, last_seen, started_at, model_changed_at, at and
@@ -26,16 +27,19 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/linebatch"
 )
 
 // MaxLines is the largest transcript or subagent line batch one request
-// carries; the server's sessionapi.DefaultMaxLines. Larger batches are split.
-const MaxLines = 500
+// carries; the server's sessionapi.DefaultMaxLines. Larger batches are split,
+// and so are those above linebatch.MaxBytes.
+const MaxLines = linebatch.MaxLines
 
 // prefix is sessionapi.Prefix, the root every route is under.
 const prefix = "/api/v1/session"
@@ -208,7 +212,7 @@ func (s *Store) do(ctx context.Context, method, path string, in, out any) error 
 	case remote.IsNotFound(err):
 		return session.ErrNotFound
 	case errors.Is(err, remote.ErrTooLarge):
-		return fmt.Errorf("%w: %v", session.ErrTooLarge, err)
+		return fmt.Errorf("%w: %w", session.ErrTooLarge, err)
 	}
 	return err
 }
@@ -446,14 +450,19 @@ func (s *Store) LimitSamples(ctx context.Context, q session.LimitQuery) ([]sessi
 
 // --- transcript, subagent lines and blobs ---
 
-// UpsertTranscriptLines sends the lines in batches of at most MaxLines, in
-// order, stopping at the first failure. Lines of another agent than Claude
-// Code go only to a server that keeps them: for one that does not, nothing of
-// the call is sent and the error is an ErrServerTooOld. An answer that does
-// not say that each original text sent with them arrived, also when none was
-// sent, is session.ErrOriginalsNotStored.
+// UpsertTranscriptLines sends the lines in the batches of linebatch.Split, in
+// order, stopping at the first failure. Lines that are too large to store do
+// not stop it: the other batches are sent too, and the session.LinesTooLarge
+// at the end names the lines of all of them. Those are the lines the server
+// names, a line refused on its own without an original text, and a line that
+// no server takes (linebatch.TooLong), which is not sent. A line whose request
+// would be too long goes without its original text (linebatch.Trim). Lines of another agent than Claude Code go only to a
+// server that keeps them: for one that does not, nothing of the call is sent
+// and the error is an ErrServerTooOld. An answer that does not say that each
+// original text sent with them arrived, also when none was sent, is
+// session.ErrOriginalsNotStored.
 func (s *Store) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
-	return putLines(ctx, s, "/transcript-lines", lines, func(l session.TranscriptLine) sent { return sent{l.Agent, l.Original} })
+	return putLines(ctx, s, "/transcript-lines", lines, func(l session.TranscriptLine) sent { return sent{l.Seq, l.Agent, l.Original} })
 }
 
 // putLines sends lines in batches.
@@ -463,20 +472,37 @@ func putLines[T session.TranscriptLine | session.SubagentLine](ctx context.Conte
 			return err
 		}
 	}
-	for batch := range slices.Chunk(lines, MaxLines) {
+	lines = slices.Clone(lines)
+	for i, l := range lines {
+		lines[i] = linebatch.Trim(l)
+	}
+	var tooLarge []int
+	for _, batch := range linebatch.Split(lines) {
+		if len(batch) == 1 && linebatch.TooLong(batch[0]) {
+			tooLarge = append(tooLarge, of(batch[0]).seq)
+			continue
+		}
 		all := make([]sent, len(batch))
 		for i, l := range batch {
 			all[i] = of(l)
 		}
-		if err := s.putBatch(ctx, path, batch, all...); err != nil {
+		refused, err := linebatch.Refused(s.putBatch(ctx, path, batch, all...))
+		if err != nil {
 			return err
 		}
+		tooLarge = append(tooLarge, refused...)
+	}
+	if len(tooLarge) > 0 {
+		return session.LinesTooLarge{Seqs: tooLarge}
 	}
 	return nil
 }
 
-// sent is what decides how a line is sent.
-type sent struct{ agent, original string }
+// sent is what decides how a line is sent, and its number.
+type sent struct {
+	seq             int
+	agent, original string
+}
 
 // needsServer reports whether a server without transcriptLines would not keep
 // the line whole: it would read another agent's line as Claude Code's, or drop
@@ -497,16 +523,17 @@ func (s *Store) requireFor(ctx context.Context, l sent) error {
 // the originals drops them and the agent without a word, and one can still
 // answer after the capability was seen, while a deploy is under way: only the
 // number in the answer tells that a newer one got the lines, so it has to be
-// there also when no line has an original.
+// there also when no line has an original. An answer that names lines as too
+// large comes from a newer one still, and needs no number.
 func (s *Store) putBatch(ctx context.Context, path string, body any, lines ...sent) error {
 	if !slices.ContainsFunc(lines, sent.needsServer) {
-		return s.do(ctx, "PUT", prefix+path, body, nil)
+		return named(s.do(ctx, "PUT", prefix+path, body, nil), lines)
 	}
 	var ack struct {
 		Originals *int `json:"originals"`
 	}
 	if err := s.do(ctx, "PUT", prefix+path, body, &ack); err != nil {
-		return err
+		return named(err, lines)
 	}
 	if ack.Originals == nil {
 		s.forgetTranscriptLines()
@@ -522,6 +549,42 @@ func (s *Store) putBatch(ctx context.Context, path string, body any, lines ...se
 		return fmt.Errorf("%w: the clued server at %s got %d of %d", session.ErrOriginalsNotStored, s.c.BaseURL(), *ack.Originals, originals)
 	}
 	return nil
+}
+
+// named is err, or the session.LinesTooLarge it stands for: a 413 whose
+// problems are the numbers of lines that were sent. Any other 413 is about the
+// request as a whole. That tells which line it was only for one sent alone, and
+// is the last word on it when it had no original text: without one, the same
+// request would be sent again.
+func named(err error, lines []sent) error {
+	if !errors.Is(err, session.ErrTooLarge) {
+		return err
+	}
+	if seqs := refusedSeqs(err, lines); len(seqs) > 0 {
+		return session.LinesTooLarge{Seqs: seqs}
+	}
+	if len(lines) == 1 && lines[0].original == "" {
+		return session.LinesTooLarge{Seqs: []int{lines[0].seq}}
+	}
+	return err
+}
+
+// refusedSeqs is the lines the answer names, or none unless all it names are
+// numbers of lines that were sent.
+func refusedSeqs(err error, lines []sent) []int {
+	var detail *remote.Error
+	if !errors.As(err, &detail) {
+		return nil
+	}
+	seqs := make([]int, len(detail.Problems))
+	for i, p := range detail.Problems {
+		seq, err := strconv.Atoi(p)
+		if err != nil || !slices.ContainsFunc(lines, func(l sent) bool { return l.seq == seq }) {
+			return nil
+		}
+		seqs[i] = seq
+	}
+	return seqs
 }
 
 func (s *Store) CountTranscriptLines(ctx context.Context, _ string, sessionID string) (int, error) {
@@ -558,18 +621,19 @@ func (s *Store) OriginalLines(ctx context.Context, q session.OriginalQuery) ([]s
 // UpsertSubagentLine sends the line alone, not in an array, so that a server
 // from before the batches takes it.
 func (s *Store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) error {
-	line := sent{l.Agent, l.Original}
-	if err := s.requireFor(ctx, line); err != nil {
+	if err := s.requireFor(ctx, sent{l.Seq, l.Agent, l.Original}); err != nil {
 		return err
 	}
-	return s.putBatch(ctx, "/subagent-lines", l, line)
+	if l = linebatch.Trim(l); linebatch.TooLong(l) {
+		return session.LinesTooLarge{Seqs: []int{l.Seq}}
+	}
+	return s.putBatch(ctx, "/subagent-lines", l, sent{l.Seq, l.Agent, l.Original})
 }
 
-// UpsertSubagentLines sends the lines as an array in batches of at most
-// MaxLines, by the rules of UpsertTranscriptLines; an empty batch sends
-// nothing.
+// UpsertSubagentLines sends the lines as arrays, by the rules of
+// UpsertTranscriptLines; an empty batch sends nothing.
 func (s *Store) UpsertSubagentLines(ctx context.Context, lines []session.SubagentLine) error {
-	return putLines(ctx, s, "/subagent-lines", lines, func(l session.SubagentLine) sent { return sent{l.Agent, l.Original} })
+	return putLines(ctx, s, "/subagent-lines", lines, func(l session.SubagentLine) sent { return sent{l.Seq, l.Agent, l.Original} })
 }
 
 func (s *Store) SubagentIDs(ctx context.Context, _ string, sessionID string) ([]string, error) {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -27,6 +28,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
+	"github.com/robbiebyrd/clued/mind-palace/session/sessiontest"
 )
 
 const testAccount = "acct-1"
@@ -313,11 +315,33 @@ func TestSessionBackfill(t *testing.T) {
 	}
 
 	res := sessionResult(t, runSession(t, "backfill")).(map[string]any)
-	if res["sessions"] != float64(2) || res["lines"] != float64(3) {
-		t.Errorf("result = %v, want 2 sessions and 3 lines", res)
+	if want := map[string]any{"sessions": 2.0, "lines": 3.0, "left_out": 0.0}; !reflect.DeepEqual(res, want) {
+		t.Errorf("result = %v, want %v", res, want)
 	}
 	if n, err := st.CountTranscriptLines(context.Background(), testAccount, "b1"); err != nil || n != 2 {
 		t.Errorf("stored lines for b1 = %d, %v", n, err)
+	}
+}
+
+// A line too large for the store is counted, and the command does not fail.
+func TestSessionBackfillCountsALargeLine(t *testing.T) {
+	st := memsession.New()
+	projectsDir, _ := sessionEnv(t, sessiontest.WithLineLimit(st, 4096))
+	proj := filepath.Join(projectsDir, "-nonexistent-gamma")
+	if err := os.MkdirAll(proj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf("{\"a\":1}\n{\"a\":%q}\n{\"a\":2}\n", strings.Repeat("x", 5000))
+	if err := os.WriteFile(filepath.Join(proj, "b1.jsonl"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res := sessionResult(t, runSession(t, "backfill"))
+	if want := (map[string]any{"sessions": 1.0, "lines": 2.0, "left_out": 0.0, "too_large": 1.0}); !reflect.DeepEqual(res, any(want)) {
+		t.Errorf("result = %v, want %v", res, want)
+	}
+	if n, err := st.CountTranscriptLines(context.Background(), testAccount, "b1"); err != nil || n != 2 {
+		t.Errorf("stored lines = %d, %v; want 2", n, err)
 	}
 }
 

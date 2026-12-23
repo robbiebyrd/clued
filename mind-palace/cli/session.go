@@ -626,7 +626,8 @@ so importing twice changes nothing; hook events are imported only for a
 session the store did not hold. What is imported is redacted and excluded
 as capture is (redactAtCapture, excludePaths). A session the store does not
 take, because it is excluded or stored under another account, is left out
-of the result.`,
+of the result. A line too large to store is skipped and counted in too_large,
+which is there only then.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.sessionAction(func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
@@ -825,7 +826,8 @@ func (a *App) sessionBackfillCmd() *cobra.Command {
 this machine's account, and prints the counts: sessions, lines and left_out.
 A session the store does not take, because it is excluded (excludePaths) or,
 on a server, stored under another account, is left out whole and counted in
-left_out.`,
+left_out. A line too large to store is skipped and counted in too_large,
+which is there only then.`,
 		Args: cobra.NoArgs,
 		RunE: a.sessionAction(func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
 			git := func(ctx context.Context, dir string) (string, string) {
@@ -834,7 +836,11 @@ left_out.`,
 			// Failing files are reported at warning level; the counts are the result.
 			logger := slog.New(slog.NewTextHandler(a.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 			stats, err := backfill.Run(ctx, store, a.sessionConfig().ProjectsDir, svc.AccountID, git, logger)
-			return map[string]int{"sessions": stats.Sessions, "lines": stats.Lines, "left_out": stats.LeftOut}, err
+			counts := map[string]int{"sessions": stats.Sessions, "lines": stats.Lines, "left_out": stats.LeftOut}
+			if stats.TooLarge > 0 {
+				counts["too_large"] = stats.TooLarge
+			}
+			return counts, err
 		}),
 	}
 }

@@ -31,6 +31,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 	"github.com/robbiebyrd/clued/mind-palace/session/enrich"
 	"github.com/robbiebyrd/clued/mind-palace/session/ingest"
+	"github.com/robbiebyrd/clued/mind-palace/session/linebatch"
 	"github.com/robbiebyrd/clued/mind-palace/session/modeltrack"
 	"github.com/robbiebyrd/clued/mind-palace/session/otel"
 	"github.com/robbiebyrd/clued/mind-palace/session/otlp"
@@ -547,7 +548,10 @@ func (d *Daemon) tailTranscript(sessionID, path string) (stop func()) {
 		lines := []session.TranscriptLine{{
 			SessionID: sessionID, Seq: seq, Line: line, AccountID: d.opts.AccountID, Host: &d.opts.Host,
 		}}
-		err := d.opts.Store.UpsertTranscriptLines(d.ctx, lines)
+		tooLarge, err := linebatch.Refused(d.opts.Store.UpsertTranscriptLines(d.ctx, lines))
+		if len(tooLarge) > 0 {
+			d.log.Warn("transcript line too large to store, skipped", "session_id", sessionID, "seq", seq)
+		}
 		seq++
 		if err != nil && d.ctx.Err() == nil {
 			d.log.Error("store transcript line failed", "session_id", sessionID, "err", err)

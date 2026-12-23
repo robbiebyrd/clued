@@ -54,12 +54,12 @@ const catchupDirName = "catchup"
 // subagent.stop, cwd.changed, worktree.create, worktree.remove), last and with
 // what is left of the budget, at most 3 s. Everything shares a 5 s budget.
 // A problem is returned as one error (a failed insert is buffered in the
-// WAL, a failed catch-up resumes from the same place next time) and so is
-// one line in hook.log; the event doc already carries clued_agent, which
-// ingest records as the session's agent (relayAgentNote notes, once, a
-// server that drops it). The catch-up's refusal of another
-// agent's transcript outside the projects directory is no problem
-// (expectedCatchupRefusal).
+// WAL, a failed catch-up resumes from the same place next time, lines too
+// large to store are counted and passed) and so is one line in hook.log; the
+// event doc already carries clued_agent, which ingest records as the session's
+// agent (relayAgentNote notes, once, a server that drops it). The catch-up's
+// refusal of another agent's transcript outside the projects directory is no
+// problem (expectedCatchupRefusal).
 func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agenthook.Event, event session.Doc) error {
 	ctx, cancel := context.WithTimeout(parent, relayBudget)
 	defer cancel()
@@ -102,7 +102,15 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 			SessionID: tr.SessionID, AccountID: accountID, Transcript: tr.TranscriptPath,
 			ProjectsDir: cfg.ProjectsDir, FileHistoryDir: cfg.FileHistoryDir, Host: &host,
 		}
-		if _, err := catchup.Run(ctx, store, paths, filepath.Join(configDir, catchupDirName)); err != nil && !expectedCatchupRefusal(ev, err) {
+		rep, err := catchup.Run(ctx, store, paths, filepath.Join(configDir, catchupDirName))
+		// Such a line is passed for good, so this is the only word on it.
+		switch {
+		case rep.TooLarge == 1:
+			problems.add("catch-up: 1 line too large to store, skipped")
+		case rep.TooLarge > 1:
+			problems.add(fmt.Sprintf("catch-up: %d lines too large to store, skipped", rep.TooLarge))
+		}
+		if err != nil && !expectedCatchupRefusal(ev, err) {
 			problems.add("catch-up: " + err.Error())
 		}
 	}

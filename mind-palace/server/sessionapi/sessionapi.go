@@ -63,7 +63,10 @@
 // line batch above MaxLines or a line of another agent than Claude Code
 // without its cwd, 404 not_found for session.ErrNotFound or an unknown route, 413
 // too_large for a body above MaxBody and 502 store when the store fails (so a
-// client's write-ahead log keeps the event).
+// client's write-ahead log keeps the event). A write of lines of which the
+// store finds some too large (session.LinesTooLarge) stores the others and
+// is 413 too_large too, with the numbers (seq) of the refused ones in the
+// error's problems, as strings.
 package sessionapi
 
 import (
@@ -75,6 +78,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp/syntax"
+	"strconv"
 	"strings"
 	"time"
 
@@ -906,7 +910,9 @@ func (a *api) upsertTranscriptLines(w http.ResponseWriter, r *http.Request, acco
 		lines[i].AccountID = account
 	}
 	if err := a.store.UpsertTranscriptLines(writeCtx(r), lines); err != nil {
-		storeError(w, err)
+		if !linesTooLarge(w, err) {
+			storeError(w, err)
+		}
 		return
 	}
 	linesStored(w, len(lines), originals)
@@ -919,6 +925,25 @@ func (a *api) upsertTranscriptLines(w http.ResponseWriter, r *http.Request, acco
 // tell it that the session is somebody else's.
 func linesStored(w http.ResponseWriter, upserted, originals int) {
 	ok(w, map[string]any{"upserted": upserted, "originals": originals})
+}
+
+// linesTooLarge answers a write of which some lines were too large to store
+// with their numbers, and reports whether err is that. Strings, because every
+// client reads the problems of an error as such. A line is refused for its
+// size before the store looks whose session it is, so the numbers are the
+// same for a session of the account, a free one and somebody else's.
+func linesTooLarge(w http.ResponseWriter, err error) bool {
+	var refused session.LinesTooLarge
+	if !errors.As(err, &refused) {
+		return false
+	}
+	numbers := make([]any, len(refused.Seqs))
+	for i, seq := range refused.Seqs {
+		numbers[i] = strconv.Itoa(seq)
+	}
+	httpapi.WriteError(w, http.StatusRequestEntityTooLarge, KindTooLarge,
+		fmt.Sprintf("lines too large to store: %d, named by number; the others are stored", len(numbers)), numbers...)
+	return true
 }
 
 func (a *api) countTranscriptLines(w http.ResponseWriter, r *http.Request, account string) {
@@ -1015,6 +1040,9 @@ func (a *api) upsertSubagentLines(w http.ResponseWriter, r *http.Request, accoun
 		lines[i].AccountID = account
 	}
 	if err := a.store.UpsertSubagentLines(writeCtx(r), lines); err != nil {
+		if linesTooLarge(w, err) {
+			return
+		}
 		httpapi.WriteError(w, http.StatusBadGateway, KindStore, fmt.Sprintf("store: %v (an unknown number of %d subagent lines were stored)", err, len(lines)))
 		return
 	}

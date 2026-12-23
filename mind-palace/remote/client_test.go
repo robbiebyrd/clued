@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -361,6 +362,34 @@ func TestDoErrorMapping(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A 413 keeps the server's detail beside the sentinel: a write of lines names
+// there which of them were refused.
+func TestTooLargeCarriesTheDetail(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		want       Error
+		msg        string
+	}{
+		{"envelope", `{"ok": false, "error": {"kind": "too_large", "message": "2 lines", "problems": ["3", "7"]}}`,
+			Error{Status: 413, Kind: "too_large", Message: "2 lines", Problems: []string{"3", "7"}}, "remote: request body too large: PUT /api/v1/x: 2 lines"},
+		{"no envelope", `request entity too large`,
+			Error{Status: 413, Kind: "http", Message: "request entity too large"}, "remote: request body too large: PUT /api/v1/x: request entity too large"},
+	} {
+		srv, _ := envelopeServer(t, 413, tc.body)
+		err := client(t, srv, session.Config{}).Do(context.Background(), http.MethodPut, "/api/v1/x", nil, nil)
+		var e *Error
+		if !errors.Is(err, ErrTooLarge) || !errors.As(err, &e) {
+			t.Fatalf("%s: err = %v, want ErrTooLarge with an *Error", tc.name, err)
+		}
+		if !reflect.DeepEqual(*e, tc.want) {
+			t.Errorf("%s: detail = %+v, want %+v", tc.name, *e, tc.want)
+		}
+		if err.Error() != tc.msg {
+			t.Errorf("%s: %q, want %q", tc.name, err, tc.msg)
+		}
 	}
 }
 
