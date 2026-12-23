@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
@@ -189,12 +190,13 @@ func TestOnlyAnUnnamedLineIsTriedAgain(t *testing.T) {
 // names in one of them are reported with the others.
 func TestARefusedBatchIsHalved(t *testing.T) {
 	const count = 500
+	const first = 1000 // all numbers have four digits, so all lines one size
 	// 500 lines are cut nine times, in two parts each, to have one line alone,
 	// and that is written once more without its original.
 	const perLine = 2*9 + 1
 	batch := make([]session.SubagentLine, count)
 	for i := range batch {
-		batch[i] = withOriginal(i)
+		batch[i] = withOriginal(first + i)
 	}
 	for _, method := range []string{"lines", "subagent"} {
 		for _, c := range []struct {
@@ -204,8 +206,8 @@ func TestARefusedBatchIsHalved(t *testing.T) {
 		}{
 			{name: "half a batch fits", limit: count / 2, writes: 3},
 			{name: "a quarter fits", limit: count / 4, writes: 7},
-			{name: "two lines never do", limit: count, always: []int{3, 400}, writes: 1 + 2*perLine},
-			{name: "one of them is named", limit: count / 2, always: []int{3}, named: []int{400}, writes: 1 + perLine},
+			{name: "two lines never do", limit: count, always: []int{first + 3, first + 400}, writes: 1 + 2*perLine},
+			{name: "one of them is named", limit: count / 2, always: []int{first + 3}, named: []int{first + 400}, writes: 1 + perLine},
 		} {
 			fresh(t)
 			inner := &parts{limit: c.limit, always: c.always, named: c.named}
@@ -224,6 +226,33 @@ func TestARefusedBatchIsHalved(t *testing.T) {
 			if inner.writes > c.writes {
 				t.Errorf("%s, %s: %d writes, want at most %d", method, c.name, inner.writes, c.writes)
 			}
+		}
+	}
+}
+
+// One long line among many short ones is alone after a few writes: behind a
+// proxy that reads a whole request before it refuses it, each write that still
+// holds the line costs a hook the time to send it again.
+func TestALongLineIsSoonAlone(t *testing.T) {
+	const long = 137
+	batch := make([]session.SubagentLine, 500)
+	for i := range batch {
+		batch[i] = withOriginal(i)
+	}
+	batch[long].Original, batch[long].OriginalBytes = "", 0
+	batch[long].Line = map[string]any{"text": strings.Repeat("x", 1<<20)}
+	for _, method := range []string{"lines", "subagent"} {
+		fresh(t)
+		inner := &parts{limit: len(batch), always: []int{long}}
+		err := tooLargeWrites(Wrap(inner))[method](batch...)
+		var named session.LinesTooLarge
+		if !errors.As(err, &named) || !slices.Equal(named.Seqs, []int{long}) {
+			t.Errorf("%s: err = %v, want line %d", method, err, long)
+		}
+		// All, the lines before it, it with those after it, it alone, it
+		// without its record, and those after it.
+		if inner.writes != 6 || len(inner.stored) != len(batch)-1 {
+			t.Errorf("%s: %d writes stored %d lines, want 6 and %d", method, inner.writes, len(inner.stored), len(batch)-1)
 		}
 	}
 }

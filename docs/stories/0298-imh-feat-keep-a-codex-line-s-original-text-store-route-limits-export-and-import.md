@@ -6,7 +6,7 @@ type: feat
 status: in_progress
 priority: "2"
 created: "2026-12-23T14:28:29.102Z"
-updated: "2026-12-23T17:13:42.684Z"
+updated: "2026-12-23T19:43:32.467Z"
 started: "2026-12-23T17:13:40.970Z"
 tags:
   - agents
@@ -20,6 +20,8 @@ links:
   repo:
     remote: https://github.com/robbiebyrd/clued
     local: ~/clued
+  web:
+    PR 145: https://github.com/robbiebyrd/clued/pull/145
   stories:
     - ["0293-ana", "depends"]
     - ["0297-0bo", "depends"]
@@ -28,9 +30,9 @@ links:
     - ["0041-he5", "included"]
 progress:
   "1":
-    status: in_progress
+    status: complete
   "2":
-    status: pending
+    status: in_progress
   "3":
     status: pending
 ---
@@ -59,7 +61,7 @@ Section 5.3: a zip round trip keeps every byte, exports mask the original, impor
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test -race ./session/redact ./session/remotesession ./server/sessionapi`: masking changes only matching strings, an older server is refused before anything is sent, missing originals are an error
+- [x] VERIFY: `cd mind-palace && go test -race ./session/redact ./session/remotesession ./server/sessionapi`: masking changes only matching strings, an older server is refused before anything is sent, missing originals are an error
 - [ ] VERIFY: `cd mind-palace && go test -race ./session/linebatch ./session/agentline/linestore ./session/catchup ./session/backfill ./session/remotesession ./server/sessionapi ./remote`: the limits, and a session goes on after a line that is too large, also when the server's store refuses it
 - [ ] VERIFY: `cd mind-palace && go test -race ./session/export`: every recorded rollout keeps its bytes through export and import, and a default export holds no secret
 - [ ] VERIFY: `cd mind-palace && MIND_PALACE_TEST_MONGODB_URI=mongodb://127.0.0.1:27017 go test -race ./session/...`: originals are hidden, removed on a rewrite without one and read back in order
@@ -73,3 +75,7 @@ Section 5.3: a zip round trip keeps every byte, exports mask the original, impor
 ### 2026-12-23T15:59:54.668Z - 2026-12-23: 0293-ana is merged; waits only on 0297-0bo, which is being built.
 
 ### 2026-12-23T17:13:42.684Z - Unblocked and started 2026-12-23: 0293-ana (PR #130) and 0297-0bo (PR #134) are merged. Beside 0296-3qi; they share no file but PROTOCOL.md, in different sections.
+
+### 2026-12-23T19:39:58.520Z - Step 1 is in PR 145. Independent checks found one narrow case: after going back to an older server, a rewritten line can keep a stale original; PROTOCOL.md says to send such lines again, and step 2 adds a guard on reading.
+
+### 2026-12-23T19:43:32.467Z - Step 1 is merged (PR 145). Step 2 (size limits) is being built, with a guard so that a stale original is never read as the line's own text.

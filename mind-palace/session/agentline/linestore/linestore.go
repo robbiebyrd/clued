@@ -84,7 +84,7 @@ func bareSubagentLine(l *session.SubagentLine) int {
 // in a session.LinesTooLarge, and all others are stored. Any other error ends
 // the write. bare leaves a line without its original text and its record, and
 // is its number.
-func write[T any](lines []T, put func([]T) error, bare func(*T) int) error {
+func write[T session.TranscriptLine | session.SubagentLine](lines []T, put func([]T) error, bare func(*T) int) error {
 	refused, err := writeParts(lines, put, bare)
 	if err == nil && len(refused) > 0 {
 		return session.LinesTooLarge{Seqs: refused}
@@ -96,21 +96,24 @@ func write[T any](lines []T, put func([]T) error, bare func(*T) int) error {
 // as too large that names no line can be about one of them or about all of them
 // together, as a proxy's limit on a request is. So the lines are written in two
 // halves, each by the same rule: with a limit that takes half of them that is
-// two more writes, where one by one would be hundreds. A line refused on its
+// two more writes, where one by one would be hundreds. The halves are equal in
+// bytes, not in lines, so that one long line is not sent again with fewer and
+// fewer short ones. A line refused on its
 // own is written once more as bare leaves it. Lines that a refusal names are
 // not tried again: who names them has done that.
-func writeParts[T any](lines []T, put func([]T) error, bare func(*T) int) (refused []int, err error) {
+func writeParts[T session.TranscriptLine | session.SubagentLine](lines []T, put func([]T) error, bare func(*T) int) (refused []int, err error) {
 	refused, err = linebatch.Refused(put(lines))
 	if !errors.Is(err, session.ErrTooLarge) {
 		return refused, err
 	}
-	if half := len(lines) / 2; half > 0 {
-		first, err := writeParts(lines[:half:half], put, bare)
+	if len(lines) > 1 {
+		first, second := linebatch.Halve(lines)
+		refused, err := writeParts(first, put, bare)
 		if err != nil {
 			return nil, err
 		}
-		second, err := writeParts(lines[half:], put, bare)
-		return append(first, second...), err
+		more, err := writeParts(second, put, bare)
+		return append(refused, more...), err
 	}
 	one := slices.Clone(lines)
 	seq := bare(&one[0])
