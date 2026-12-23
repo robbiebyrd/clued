@@ -3,10 +3,11 @@ id: 0220-52i
 title: Readers on Codex data
 purpose: Every transcript reader gives right output on real Codex rollout lines.
 type: task
-status: blocked
+status: in_progress
 priority: "3"
 created: "2026-12-21T14:50:48.237Z"
-updated: "2026-12-23T17:13:43.121Z"
+updated: "2026-12-23T19:40:03.263Z"
+started: "2026-12-23T19:40:02.782Z"
 tags:
   - codex
   - capture
@@ -34,7 +35,7 @@ links:
     - ["0041-he5", "included"]
 progress:
   "1":
-    status: pending
+    status: in_progress
   "2":
     status: pending
 sessions:
@@ -83,3 +84,5 @@ In the reader or in the Codex adapter, whichever is wrong. A fix in a reader kee
 ### 2026-12-23T15:59:56.366Z - 2026-12-23: 0217-mo2 and 0294-a8a are merged; still waits on 0295-ww8, 0296-3qi and 0297-0bo.
 
 ### 2026-12-23T17:13:43.121Z - 2026-12-23: 0295-ww8 and 0297-0bo are merged; waits only on 0296-3qi, which is being built.
+
+### 2026-12-23T19:39:59.921Z - Unblocked and started 2026-12-23: 0296-3qi is merged (PR 144), the last story it waited for.
