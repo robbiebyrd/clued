@@ -70,7 +70,8 @@ Requires Go 1.26 (the toolchain is downloaded automatically by `go`). The
 from the repository root, so they need `bash`, `jq` and `curl`. Release
 binaries for darwin, linux and windows are built by the `binaries` matrix and
 published by the `release` job of the `Mind palace` workflow on every push to
-main: CI bumps the patch version in the manifests itself, a minor or major
+main that touches the paths it watches (Markdown-only pushes release
+nothing): CI bumps the patch version in the manifests itself, a minor or major
 bumped by hand in `.claude-plugin/plugin.json` is released as it is, and no
 tag is pushed by hand.
 

@@ -147,8 +147,8 @@ repository's git origin) and runs the enrichers itself; `mind-palace server
 init` generates a container stack for it and `mind-palace server token
 create` mints the tokens. Running a server is [docs/server.md](docs/server.md);
 pointing a client at one is [Client setup](docs/server.md#client-setup), and
-[What runs on the client](docs/server.md#what-runs-on-the-client) is the
-mode-by-mode table.
+[What runs on the client](docs/server.md#what-runs-on-the-client) compares
+the two modes side by side.
 
 A client is in remote mode as soon as `config.json` has `serverUrl` set (or
 `CLUED_SERVER_URL` is in the environment); `serverToken` carries the token,
@@ -212,6 +212,7 @@ summary and the page differ.
 | [docs/development.md](docs/development.md) | Build, test, CI, the release job and the release binaries |
 | [PROTOCOL.md](PROTOCOL.md) | Every entrypoint: hooks, shim, daemon, MCP tools, server routes, CLI, config |
 | [AGENTS.md](AGENTS.md) | The rules and map an agent working on this repository reads |
+| [docs/agents/working-on-clued.md](docs/agents/working-on-clued.md) | The layout, the conventions behind those rules and how to add a language, a store plugin or an event type |
 | [mind-palace/README.md](mind-palace/README.md) | The Go module: the plan and story service, storage plugins, the package map |
 | [vscode-extension/README.md](vscode-extension/README.md) | The VSCode side panel |
 

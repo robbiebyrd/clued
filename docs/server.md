@@ -23,8 +23,9 @@ How it fits together:
 - **Code** (opt-in on each client, `codeSync`) is mirrored into the server's
   code store: in remote mode the relay uploads the source of the
   repositories Claude Code works in, content-addressed, per worktree and
-  branch, through a write-only API that serves none of it back. See
-  [Collected code](#collected-code). Clued Cloud can also take a
+  branch, through a write-only API: none of the code transport's routes serves
+  code back, and only the code graph (`server run --graph`) reads it, for
+  the caller's own account. See [Collected code](#collected-code). Clued Cloud can also take a
   repository's pushed code, plans and stories straight from GitHub through
   the clued GitHub App ([github-app.md](github-app.md)); a self-hosted
   server does not run the app.
@@ -747,6 +748,18 @@ the cloud (the host name by default); `--wait` bounds the wait (15 minutes).
   server the route does not exist and the command is a no-op.
 
 ### What runs on the client
+
+Mode by mode:
+
+| | Local mode (`serverUrl` empty) | Remote mode (`serverUrl` set) |
+|---|---|---|
+| Storage | MongoDB at `mongoUrl` | The server, over `remotesession` (sessions) and the `clued-server` store (plans and stories) |
+| Resident process | `mind-palace session daemon` on its socket and `127.0.0.1:<port>`, started by `session-start` | None |
+| Per hook event | `event-relay` POSTs to the daemon's socket, WAL when the socket is missing or the post fails | `event-relay` runs `scripts/clued hook run --agent claude-code --background`: stores the event, pushes the transcript delta and changed artifact files (catch-up state under `~/.claude/plugins/data/clued/catchup/`), replays the WAL and, with `codeSync` on, syncs the worktree's code ([code-sync.md](code-sync.md)); failures go to `~/.claude/plugins/data/clued/hook.log`; 5 s budget, never fails the hook |
+| Session start | Starts or restarts the daemon, then `session backfill` | Relays the SessionStart event, then `session backfill` against the server |
+| `check-setup` | Config file and binary present | Also `session whoami`: warns once per session when the server is unreachable, the token is rejected, or the token does not cover this repository's project (with the `server token grant` command to run) |
+| Plans and stories | Files in the repository, plus the stores of `mind-palace.config.yaml` | Files stay primary; every write also goes to the server, and `mind-palace sync --from file --to clued-server` reconciles after an outage. A project a Clued Cloud workspace shares is server-primary: the files are copies, and a hand edit of a body is sent to the server by the next `mind-palace` command on that document ([Plans and stories from a repository](#plans-and-stories-from-a-repository)) |
+| Enrichers | In the daemon, from `enabledEnrichers`/`disabledEnrichers` | On the server, from the server's config |
 
 Nothing stays resident. In remote mode:
 

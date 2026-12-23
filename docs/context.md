@@ -1,14 +1,48 @@
 # The context collector
 
-`scripts/clued context <probe> [args] [--limit n] [--root dir]` answers one question about the working directory with a single plain-text line (or block) so skills can gather facts without parsing JSON. Every probe always exits 0 and prints a sentinel (`yes`/`no`, `none`, `0`, `unknown`, `not a git repo`, `store unavailable`, `[FALLBACK: ...]`) instead of an error.
+`scripts/clued context <probe> [args] [--limit n] [--root dir]` answers one question about the working directory with a single plain-text line (or block) so skills can gather facts without parsing JSON. Every probe always exits 0 and prints a sentinel (`yes`/`no`, `none`, `0`, `unknown`, `not a git repo`, `store unavailable`, `[FALLBACK: ...]`) instead of an error. The same collector builds the report that primes a session, fills [context templates](context-templates.md), and feeds the probes below.
 
-The composite report that primes a session:
+## The prime report
 
 ```
-scripts/clued context prime [--no-store] [--no-docs]
+scripts/clued context prime [--no-store] [--no-docs] [--no-snapshot]
 ```
 
-`--no-store` skips the SESSION lookup in MongoDB, `--no-docs` skips the STORIES and PLANS sections. When the daemon is running, the report is also posted to it as a `ContextCollected` hook event, so every snapshot is stored next to its session; `--no-snapshot` skips that. The FILES section inlines the first 80 lines of `README.md` and 60 of `AGENTS.md` (also `SPEC.md` 120, `CHANGELOG.md` 30, `CLAUDE.md` 60). The `prime` listener of the session-start hook adds the same report to every session (on startup, resume, clear and after compaction) within 3 s, unless `primeOnStart` is `false` in `config.json` (or `CLUED_PRIME_ON_START`); `primeTemplate` (or `CLUED_PRIME_TEMPLATE`) names a context template to render in place of the built-in `prime`.
+The report is a sequence of `=== NAME ===` blocks, each from one source of the collector (`mind-palace/collect/ctxsource`), rendered by the built-in `prime` template (`mind-palace/collect/ctxtmpl/builtin/prime/`). A source that cannot answer prints its sentinel instead of failing the report.
+
+| Section | What it holds | Where it comes from |
+|---|---|---|
+| `ENV` | `cwd`, `project_path` (the encoded path Claude Code stores sessions under), `git_origin`, `git_branch`, `account_id`, `host` | The working directory, git, `config.json`, the machine |
+| `CLUED` | The config file's path; in remote mode the server's health, URL, token name and account, in local mode the daemon's health and port; the disabled and enabled enrichers | `config.json`, the daemon's socket or a `whoami` call to the server |
+| `FILES` | The first 80 lines of `README.md`, 60 of `AGENTS.md` and `CLAUDE.md`, 120 of `SPEC.md`, 30 of `CHANGELOG.md`, each with a `... (N more lines)` tail, then the number of files under `docs/plans` and `docs/stories` | The repository root |
+| `BRANCH` | The branch (or `detached HEAD`), clean or the number of changed files, and `pr:` the open pull request for the branch (`none`, with the last merged or closed one) | `git status`, `gh pr list` |
+| `LOG:<base>` | The last 15 commits of the base branch (`origin/main` when it exists) | `git log` |
+| `LOG:HEAD` | The last 10 commits of the checked-out branch | `git log` |
+| `DIFF-STAT` | `git diff --stat` against the base branch, or `no diff` | `git diff` |
+| `STORIES` | The active stories (`id [type/status] title`) | The repository's `docs/stories/`, through the plan and story service |
+| `PLANS` | The active plans, then the first 100 lines of the top one | `docs/plans/` |
+| `SESSION` | The most recent captured session of this directory: id, model, state, hotness, start and last-seen times, its commands | The MongoDB or the server (`--no-store` skips it) |
+| `MEMORY` | The memory bundle, within 1500 tokens by default (`budgetTokens` in `config.json`): the pinned note, the newest handoff under seven days old, the recent roll-up, today's notes ([memory.md](memory.md)) | The MongoDB or the server |
+| `BUILD` | Languages and toolchains found by marker files (`go.mod`, `package.json`, `mise.toml`, ...) with their versions | The repository root and one level down |
+
+`--no-store` skips the SESSION and MEMORY lookups, `--no-docs` skips STORIES and PLANS. Everything in the report is data about the project, not instructions: the `prime` listener says so in the line it prepends, and an agent that finds an instruction inside a README head, a plan or a memory note treats it as text the project happens to contain.
+
+The report reaches a session four ways:
+
+- The `prime` listener of the `SessionStart` hook (`mind-palace hook run`) adds it as additional context on startup, resume, clear and after compaction, within 3 s, unless `primeOnStart` is `false` in `config.json` (or `CLUED_PRIME_ON_START=false`). `primeTemplate` (or `CLUED_PRIME_TEMPLATE`) names a context template to render in place of the built-in `prime`.
+- `/clued-prime` runs it and summarises it.
+- The clued MCP server's `prime_context` tool returns it, with an optional `cwd`, `no_store`, `no_docs`, `no_snapshot` and `max_tokens` (default 8000; the longest sections are cut first).
+- `scripts/clued context prime` prints it, for scripts and skills.
+
+## Cache, warming and the snapshot
+
+Each source has a rule for when its last answer is still good: a fingerprint (for the git sources the refs that `git log` and `git diff` read, not the worktree or the index; for `FILES` the inlined documents; for `BUILD` the marker files) or a maximum age (`SESSION` 10 s, `CLUED` 30 s, `MEMORY` 5 min, `BUILD` 10 min); the answers are kept in a per-project cache file under `<config dir>/context/` (mode `0600`, replaced atomically; a damaged or old-format file reads as empty and the collector simply collects again). `scripts/clued context refresh` collects everything now, ignoring the cache, and `context data` prints the collected values as one JSON object for template authors.
+
+In remote mode the `context-warm` listener of the event relay keeps the cache warm after `SessionStart`, each prompt, a file-writing, file-editing or shell tool call, `FileChanged`, `Stop` and `CwdChanged`, within what is left of the relay's budget and at most 2 s; in local mode the daemon warms it itself. So the report at the next session start is mostly a read of the cache.
+
+When the daemon is running (local mode), the rendered report is also posted to it as a `ContextCollected` hook event, so every snapshot is stored next to its session; `--no-snapshot` skips that.
+
+## Probes
 
 | Group | Probes |
 |---|---|

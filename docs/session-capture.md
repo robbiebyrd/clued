@@ -193,7 +193,7 @@ store (see [below](#running-the-daemon-by-hand)).
 
 ## Native memory
 
-clued keeps a memory of the project: notes, handoffs, a pinned note and the daily, weekly and monthly roll-ups it writes itself. [memory.md](memory.md) describes the records, the engines and the `session memory` commands.
+clued keeps a memory of the project: notes, handoffs, a pinned note and the day, recent (a rolling seven days) and archive (monthly) roll-ups it writes itself. [memory.md](memory.md) describes the records, the engines and the `session memory` commands.
 
 ## Configuration
 

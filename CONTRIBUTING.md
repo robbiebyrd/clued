@@ -25,8 +25,9 @@ go test -race ./...
 Hook and shim changes are covered by `go test ./plugin/` (it runs the
 real bash scripts; install `jq`). Update [PROTOCOL.md](PROTOCOL.md) when an
 entrypoint changes. Never bump a version or push a `v*` tag by hand: every
-push to main is a release, and CI bumps the patch version itself; a new
-minor or major is the only hand bump (see
+push to main on the paths the `Mind palace` workflow watches is a release,
+and CI bumps the patch version itself; a new minor or major is the only
+hand bump (see
 [docs/development.md#release-binaries](docs/development.md#release-binaries)).
 
 ## Sign-off

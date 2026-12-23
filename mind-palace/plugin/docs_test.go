@@ -306,3 +306,30 @@ func TestDocsUsingCluedCoversToolsAndSkills(t *testing.T) {
 		}
 	}
 }
+
+// TestDocsReadmeGuidesLinksEveryPage checks that README.md, the front door
+// for people, links every page under docs/ and docs/agents/: a page nothing
+// in README reaches is a page a person never finds.
+func TestDocsReadmeGuidesLinksEveryPage(t *testing.T) {
+	root := repoRoot(t)
+	b, err := os.ReadFile(filepath.Join(root, "README.md"))
+	if err != nil {
+		t.Fatalf("README.md: %v", err)
+	}
+	readme := string(b)
+	for _, dir := range []string{"docs", filepath.Join("docs", "agents")} {
+		entries, err := os.ReadDir(filepath.Join(root, dir))
+		if err != nil {
+			t.Fatalf("%s: %v", dir, err)
+		}
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
+				continue
+			}
+			page := filepath.ToSlash(filepath.Join(dir, e.Name()))
+			if !strings.Contains(readme, "]("+page+")") {
+				t.Errorf("README.md does not link %s", page)
+			}
+		}
+	}
+}

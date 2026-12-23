@@ -43,8 +43,9 @@ Older clued versions also mirrored the core hooks into
 ([anthropics/claude-code#16538](https://github.com/anthropics/claude-code/issues/16538),
 closed without a fix and not reproducible on 2.1.300); a hook registered in
 both places runs twice, so `register-hooks` now removes that mirror on the
-next session start. The status line is the only clued entry `settings.json`
-keeps (plugins cannot set one).
+next session start. The clued entries `settings.json` keeps are the status line
+(plugins cannot set one) and the OTLP `env` keys that `otlp-settings`
+writes.
 
 `register-hooks --settings` writes the mirror back, every registration of
 `hooks/hooks.json` with its command run through the launcher

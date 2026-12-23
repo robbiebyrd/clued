@@ -30,6 +30,9 @@ adding things. The packages of `mind-palace/` are mapped once, in
 | `docs/events/asyncapi.yaml` | The AsyncAPI 3 description of the event stream (`/ws`, subprotocol `clued.events.v1`, one message per type); kept in step with the catalogue by a test |
 | `Dockerfile.server` | The clued server image (`ghcr.io/robbiebyrd/clued-server`, published by the release workflow); it compiles nothing and copies `mind-palace_linux_<arch>` from `BINARIES` (`dist/` by default) |
 | `PROTOCOL.md` | The protocol reference: every entrypoint (hooks, shim, daemon, MCP servers, the server's HTTP API, CLI) with its exact JSON, routes, parameters and exit codes; update it when an entrypoint changes |
+| `README.md`, `docs/*.md` | The pages for people; README.md is the front door and its Guides table links every page: `docs/plugin.md` (what the plugin installs, hook registration, the shim, the hooks the binary serves), `docs/session-capture.md` (daemon, data model, enrichers, session tools and commands, configuration, live events), `docs/memory.md`, `docs/plans-and-stories.md`, `docs/context.md` and `docs/context-templates.md` (the prime report and the templates), `docs/code-sync.md`, `docs/development.md` (build, test, CI, releases) |
+| `docs/agents/` | The pages for agents: `working-on-clued.md` (this page) and `using-clued.md` (how an agent uses clued from any repository; self-contained, importable) |
+| `.github/workflows/` | `mind-palace.yml` (lint, tests, binaries, image, release; runs only on its `paths`), `docs.yml` (the docs tests on Markdown-only changes), `vscode-extension.yml` (the extension's semantic-release), `dco.yml`, CodeQL |
 | `docs/other-agents.md` | Using clued from agents other than Claude Code: the MCP servers in each agent's config, skills locations, what works without capture |
 | `docs/server.md` | Running the clued server (binary, or the container stack from `server init`: Docker Compose, or Apple Containers), tokens, TLS, nginx and other front-ends, the HTTPS `/mcp` endpoint |
 | `docs/code-graph.md` | The code graph: layers and views, what the `code_*` tools return, privacy, the languages per plan 0012 and their state, rebuild and checks, FalkorDB in the stack |
@@ -204,4 +207,4 @@ A hook behaviour: a listener in `mind-palace/cli/hook_listeners.go` (sync or bac
 
 ## Build, test, CI and release
 
-The commands are in `AGENTS.md`; CI, the shards, the extension's release and the plugin release job are described for people in the README's [Development](../development.md) and [Release binaries](../development.md#release-binaries) sections.
+The commands are in `AGENTS.md`; CI, the shards, the extension's release and the plugin release job are described for people in [development.md](../development.md) and its [Release binaries](../development.md#release-binaries) section.
