@@ -14,6 +14,7 @@ const (
 	jwt      = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl"
 	ghToken  = "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB"
 	slackTok = "xoxb-1234567890-abcdefghij"
+	patToken = "github_pat_" + "TESTFAKE" + "0a0a0a0a0a0a0a0a"
 	pemKey   = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----"
 )
 
@@ -27,6 +28,7 @@ func TestStringMasksEachRule(t *testing.T) {
 		{"aws " + awsKey, "aws [REDACTED:aws-key]", "aws-key"},
 		{"token " + jwt, "token [REDACTED:jwt]", "jwt"},
 		{"gh " + ghToken, "gh [REDACTED:github-token]", "github-token"},
+		{"gh " + patToken, "gh [REDACTED:github-token]", "github-token"},
 		{"slack " + slackTok, "slack [REDACTED:slack-token]", "slack-token"},
 		{"pem " + pemKey + " after", "pem [REDACTED:private-key] after", "private-key"},
 		{"host internal-1234", "host [REDACTED:pattern-1]", "pattern-1"},
@@ -78,6 +80,50 @@ func TestValueWalksMapsAndListsAndCopies(t *testing.T) {
 	if got, fired := r.Value(clean); fired != nil || !reflect.DeepEqual(got, clean) {
 		t.Errorf("clean value = %v, %v", got, fired)
 	}
+}
+
+// madeUpSecrets are credentials of each rule that needs the start of a word,
+// by the rule's name. They are put together here so that no scanner takes
+// them for real ones.
+func madeUpSecrets() map[string]string {
+	return map[string]string{
+		"api-key":      "sk-" + "TESTFAKE" + strings.Repeat("0a", 10),
+		"aws-key":      "AKIA" + "TESTFAKE" + "01234567",
+		"jwt":          "eyJ" + "TESTFAKE" + ".fake-body.fake_sum",
+		"github-token": "ghp_" + "TESTFAKE" + strings.Repeat("0a", 14),
+		"slack-token":  "xoxb-" + "TESTFAKE" + "-0a0a0a",
+	}
+}
+
+// TestStringMasksBehindAWrittenEscape: the last letter of an escape in JSON,
+// a program or a shell command does not hide where a credential starts.
+func TestStringMasksBehindAWrittenEscape(t *testing.T) {
+	r, _ := New(nil)
+	for rule, secret := range madeUpSecrets() {
+		mask := "[REDACTED:" + rule + "]"
+		for _, escape := range []string{`\n`, `\r`, `\t`, `\b`, `\f`, `\a`, `\e`, `\v`, `\0`, `\012`, `\x0A`, `\u000a`, `\u003c`, `\\n`, `\"`, `\\`, "\n"} {
+			in := "printf 'a" + escape + secret + escape + secret + `\nEND'`
+			want := "printf 'a" + escape + mask + escape + mask + `\nEND'`
+			if got, fired := r.String(in); got != want || !reflect.DeepEqual(fired, []string{rule}) {
+				t.Errorf("got %s, %v; want %s", got, fired, want)
+			}
+		}
+		for _, no := range []string{"n", `\q`, `\nx`, `\x0`, `\u00`} { // no word starts there
+			if in := "a" + no + secret; !unchanged(r, in) {
+				t.Errorf("%s was changed", in)
+			}
+		}
+	}
+	for _, in := range []string{`{"a":"one\ntwo\u003cthree\\n"}`, `C:\new\bin\tools`, `\nsk-short`, `\n[REDACTED:api-key]`, `a\neyJ.b`} {
+		if !unchanged(r, in) {
+			t.Errorf("%s was changed", in)
+		}
+	}
+}
+
+func unchanged(r *Redactor, s string) bool {
+	got, fired := r.String(s)
+	return got == s && fired == nil
 }
 
 func TestPathsExcludeADirectoryAndBelow(t *testing.T) {

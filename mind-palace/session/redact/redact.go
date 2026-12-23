@@ -15,10 +15,32 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 )
 
+// WordStart is the part of a credential pattern that matches where a word
+// starts, also right after an escape such as \n in JSON, a program or a shell
+// command, whose last letter would hide the start from \b. The escape is its
+// group, which a caller writes back in front of the mask.
+const WordStart = `(\\(?:[abefnrtv]|[0-7]{1,3}|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4})|\b)`
+
 // Rule is a named pattern whose matches are replaced by [REDACTED:<name>].
 type Rule struct {
 	Name string
 	Re   *regexp.Regexp
+	// has is set for a built-in rule: a text that every match holds, which
+	// is much faster to look for than the pattern. Group 1 of such a rule's
+	// pattern is no part of the credential and stays.
+	has string
+}
+
+// mask is s with the matches of the rule masked, and whether there were any.
+func (rule Rule) mask(s string) (string, bool) {
+	if !strings.Contains(s, rule.has) || !rule.Re.MatchString(s) {
+		return s, false
+	}
+	mask := "[REDACTED:" + rule.Name + "]"
+	if rule.has != "" {
+		return rule.Re.ReplaceAllString(s, "${1}"+mask), true
+	}
+	return rule.Re.ReplaceAllLiteralString(s, mask), true
 }
 
 // Builtin are the credential rules applied at capture: the privacy-redact
@@ -26,12 +48,12 @@ type Rule struct {
 // and PEM private keys. E-mail addresses are not secrets and stay; a
 // redactPatterns entry masks them too when wanted.
 var Builtin = []Rule{
-	{"private-key", regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`)},
-	{"api-key", regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}`)},
-	{"aws-key", regexp.MustCompile(`\b(AKIA[0-9A-Z]{16})\b`)},
-	{"jwt", regexp.MustCompile(`\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b`)},
-	{"github-token", regexp.MustCompile(`\b(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b`)},
-	{"slack-token", regexp.MustCompile(`\bxox[abposr]-[A-Za-z0-9-]{10,}`)},
+	{"private-key", regexp.MustCompile(`()-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`), "-----BEGIN "},
+	{"api-key", regexp.MustCompile(WordStart + `sk-[A-Za-z0-9_-]{20,}`), "sk-"},
+	{"aws-key", regexp.MustCompile(WordStart + `AKIA[0-9A-Z]{16}\b`), "AKIA"},
+	{"jwt", regexp.MustCompile(WordStart + `eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b`), "eyJ"},
+	{"github-token", regexp.MustCompile(WordStart + `(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b`), "_"},
+	{"slack-token", regexp.MustCompile(WordStart + `xox[abposr]-[A-Za-z0-9-]{10,}`), "xox"},
 }
 
 // PrivateRule is the name recorded for a <private> span.
@@ -71,8 +93,9 @@ func (r *Redactor) String(s string) (string, []string) {
 		fired = append(fired, PrivateRule)
 	}
 	for _, rule := range r.rules {
-		if rule.Re.MatchString(s) {
-			s = rule.Re.ReplaceAllLiteralString(s, "[REDACTED:"+rule.Name+"]")
+		masked, matched := rule.mask(s)
+		if matched {
+			s = masked
 			fired = append(fired, rule.Name)
 		}
 	}
