@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -336,5 +337,18 @@ func TestSessionConfigPullAppliesAndClearsTheCaptureHint(t *testing.T) {
 	}
 	if doc := readConfigDoc(t, configPath); doc["captureContent"] != nil || doc["serverUrl"] != nil {
 		t.Errorf("config after logout = %v", doc)
+	}
+}
+
+// The help names exactly the keys a pull writes, in the same order.
+func TestConfigPullHelpNamesThePulledKeys(t *testing.T) {
+	r := execStdin(t, "", "session", "config-pull", "--help")
+	_, rest, found := strings.Cut(r.stdout, "keys it carries (")
+	list, _, closed := strings.Cut(rest, ")")
+	if r.code != 0 || !found || !closed {
+		t.Fatalf("no key list in the help: %+v", r)
+	}
+	if got := strings.Fields(strings.ReplaceAll(list, ",", " ")); !slices.Equal(got, pulledConfigKeys) {
+		t.Errorf("help names %q, pulledConfigKeys holds %q", got, pulledConfigKeys)
 	}
 }

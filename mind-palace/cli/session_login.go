@@ -309,8 +309,9 @@ func (a *App) sessionConfigPullCmd() *cobra.Command {
 		Short: "Apply the client settings managed in the clued cloud to config.json",
 		Long: `Fetches GET /api/v1/me/config from the configured server and writes the
 keys it carries (enabledEnrichers, disabledEnrichers, projectsDir,
-fileHistoryDir, redactAtCapture, redactPatterns, excludePaths, captureContent)
-into the config file, keeping every other key. Keys the server does not set
+fileHistoryDir, redactAtCapture, redactPatterns, excludePaths, captureContent,
+codeSync, codeSyncMaxFileBytes, codeSyncExclude) into the config file, keeping
+every other key. Keys the server does not set
 are left as they are, except captureContent, the server's capture hint,
 which is removed when the server sends no boolean for it. Keys the server
 lists as managed (a workspace policy enforces them) replace a local value
