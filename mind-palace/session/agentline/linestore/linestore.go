@@ -6,6 +6,7 @@ package linestore
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"maps"
@@ -32,6 +33,10 @@ type store struct {
 // with less in it, and Noted counts it. A line sent with Claude Code's name
 // is stored without one, as every line of Claude Code.
 //
+// A line that is too large for inner with its original text and its record is
+// stored without the two. One that is still too large is left out and named in
+// the session.LinesTooLarge that the write returns.
+//
 // Wrap must sit INSIDE the redacting store, so that the record is made from
 // the masked line: it keeps the line's folder, model and tool names, any of
 // which can hold a secret.
@@ -44,12 +49,19 @@ func (s *store) UpsertTranscriptLines(ctx context.Context, lines []session.Trans
 	for i, l := range lines {
 		lines[i].Agent, lines[i].AgentLine = s.stored(l.Agent, l.Seq, l.Line)
 	}
-	return s.Store.UpsertTranscriptLines(ctx, lines)
+	return write(lines, func(lines []session.TranscriptLine) error {
+		return s.Store.UpsertTranscriptLines(ctx, lines)
+	}, func(l *session.TranscriptLine) int {
+		l.Original, l.OriginalBytes, l.AgentLine = "", 0, nil
+		return l.Seq
+	})
 }
 
 func (s *store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) error {
 	l.Agent, l.AgentLine = s.stored(l.Agent, l.Seq, l.Line)
-	return s.Store.UpsertSubagentLine(ctx, l)
+	return write([]session.SubagentLine{l}, func(lines []session.SubagentLine) error {
+		return s.Store.UpsertSubagentLine(ctx, lines[0])
+	}, bareSubagentLine)
 }
 
 func (s *store) UpsertSubagentLines(ctx context.Context, lines []session.SubagentLine) error {
@@ -57,7 +69,54 @@ func (s *store) UpsertSubagentLines(ctx context.Context, lines []session.Subagen
 	for i, l := range lines {
 		lines[i].Agent, lines[i].AgentLine = s.stored(l.Agent, l.Seq, l.Line)
 	}
-	return s.Store.UpsertSubagentLines(ctx, lines)
+	return write(lines, func(lines []session.SubagentLine) error {
+		return s.Store.UpsertSubagentLines(ctx, lines)
+	}, bareSubagentLine)
+}
+
+func bareSubagentLine(l *session.SubagentLine) int {
+	l.Original, l.OriginalBytes, l.AgentLine = "", 0, nil
+	return l.Seq
+}
+
+// write passes lines to put. A refusal as too large that does not say which
+// line it is about makes it write them one by one, and a line refused on its
+// own once more as bare leaves it: without its original text and its record.
+// The lines refused then too are named in a session.LinesTooLarge; all others
+// are stored. Any other error ends the write. bare is also the line's number.
+func write[T any](lines []T, put func([]T) error, bare func(*T) int) error {
+	err := put(lines)
+	if !unnamed(err) {
+		return err
+	}
+	var refused []int
+	for _, l := range lines {
+		one := []T{l}
+		if len(lines) > 1 {
+			err = put(one)
+		}
+		seq := bare(&one[0])
+		if unnamed(err) {
+			err = put(one)
+		}
+		switch {
+		case errors.Is(err, session.ErrTooLarge):
+			refused = append(refused, seq)
+		case err != nil:
+			return err
+		}
+	}
+	if len(refused) > 0 {
+		return session.LinesTooLarge{Seqs: refused}
+	}
+	return nil
+}
+
+// unnamed reports whether err is a refusal as too large that names no line.
+// A server that names them has tried them again itself.
+func unnamed(err error) bool {
+	var named session.LinesTooLarge
+	return errors.Is(err, session.ErrTooLarge) && !errors.As(err, &named)
 }
 
 // stored is the agent a line is stored with, "" for Claude Code, and the

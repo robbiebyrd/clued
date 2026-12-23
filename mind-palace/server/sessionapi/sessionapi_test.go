@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessionevents"
+	"github.com/robbiebyrd/clued/mind-palace/session/sessiontest"
 )
 
 const (
@@ -36,8 +38,9 @@ type envelope struct {
 	OK     bool            `json:"ok"`
 	Result json.RawMessage `json:"result"`
 	Error  *struct {
-		Kind    string `json:"kind"`
-		Message string `json:"message"`
+		Kind     string   `json:"kind"`
+		Message  string   `json:"message"`
+		Problems []string `json:"problems"`
 	} `json:"error"`
 }
 
@@ -534,6 +537,65 @@ func TestAClaudeCodeLineIsStoredWithoutItsName(t *testing.T) {
 			t.Errorf("%s: stored with agent %v", collection, agent)
 		}
 	}
+}
+
+// The route names the lines the store refuses, stores the others, and keeps
+// answering 502 for every other failure of the store.
+func TestRefusedLineOnTheRoute(t *testing.T) {
+	big := map[string]any{"text": strings.Repeat("x", 5000)}
+	for _, path := range []string{"/transcript-lines", "/subagent-lines"} {
+		st := memsession.New()
+		h := Handler(linestore.Wrap(sessiontest.WithLineLimit(st, 4096)), Options{Account: headerAccount, TranscriptLines: true})
+		lines := subBatch(5) // a transcript line has all of its fields but subagent_id
+		lines[1].Line, lines[3].Line = big, big
+		for range 2 {
+			status, env := call(t, h, accountA, "PUT", path, lines)
+			if status != http.StatusRequestEntityTooLarge || env.OK || env.Error == nil || env.Error.Kind != KindTooLarge || !slices.Equal(env.Error.Problems, []string{"1", "3"}) {
+				t.Fatalf("PUT %s = %d %+v, want 413 too_large naming 1 and 3", path, status, env.Error)
+			}
+		}
+		query, body := "/transcript-lines/query", map[string]any{"sessionId": "s1"}
+		if path == "/subagent-lines" {
+			query, body = "/subagent-lines/query", map[string]any{"session_id": "s1", "subagent_id": lines[0].SubagentID}
+		}
+		var stored []any
+		for _, d := range docsOf(t, h, accountA, "POST", query, body) {
+			stored = append(stored, d["seq"])
+		}
+		if fmt.Sprint(stored) != "[0 2 4]" {
+			t.Errorf("PUT %s stored the lines %v, want 0, 2 and 4", path, stored)
+		}
+		if path == "/subagent-lines" {
+			status, env := call(t, h, accountA, "PUT", path, lines[3]) // alone, as older clients send it
+			if status != http.StatusRequestEntityTooLarge || env.Error == nil || !slices.Equal(env.Error.Problems, []string{"3"}) {
+				t.Errorf("PUT %s of one line = %d %+v, want 413 naming 3", path, status, env.Error)
+			}
+		}
+
+		for name, failure := range map[string]error{
+			"another failure":          errors.New("store down"),
+			"a refusal without a name": fmt.Errorf("%w: the document", session.ErrTooLarge),
+		} {
+			h := Handler(failingLines{memsession.New(), failure}, Options{Account: headerAccount})
+			if status, env := call(t, h, accountA, "PUT", path, lines); status != http.StatusBadGateway || env.Error == nil || env.Error.Kind != KindStore || len(env.Error.Problems) != 0 {
+				t.Errorf("PUT %s, %s = %d %+v, want 502 store", path, name, status, env.Error)
+			}
+		}
+	}
+}
+
+// failingLines fails every write of lines.
+type failingLines struct {
+	session.Store
+	err error
+}
+
+func (s failingLines) UpsertTranscriptLines(context.Context, []session.TranscriptLine) error {
+	return s.err
+}
+
+func (s failingLines) UpsertSubagentLines(context.Context, []session.SubagentLine) error {
+	return s.err
 }
 
 // subagentCalls counts the store calls behind PUT /subagent-lines and can

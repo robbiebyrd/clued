@@ -11,6 +11,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
+	"github.com/robbiebyrd/clued/mind-palace/session/mongosession"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessiontest"
 )
@@ -205,6 +206,50 @@ func TestTheAnswerTellsNothingOfAnotherAccountsSession(t *testing.T) {
 			for sid, got := range answers {
 				if got != want {
 					t.Errorf("PUT %s, session %s = %s, want %s", path, sid, got, want)
+				}
+			}
+		}
+	})
+}
+
+// A line that is too large is one by its content alone, so the answer that
+// names it does not tell either whose session it was, and a line that is left
+// out as another account's is not in it.
+func TestARefusalTellsNothingOfAnotherAccountsSession(t *testing.T) {
+	// 1.2 million numbers take 2.4 MB of a request and more than MongoDB's
+	// 16 MiB as a document.
+	numbers := make([]int, 1_200_000)
+	sessiontest.EachStore(t, func(t *testing.T, st session.Store) {
+		h := ownRoutes(t, sessiontest.WithLineLimit(st, 2<<20))
+		if _, mongo := st.(*mongosession.Store); mongo {
+			h = ownRoutes(t, st)
+		}
+		putSession(t, h, accountA, session.Session{SessionID: "theirs", LastSeen: t0})
+		putSession(t, h, accountA, session.Session{SessionID: "theirs, with lines", LastSeen: t0})
+		putSession(t, h, accountB, session.Session{SessionID: "own", LastSeen: t0})
+		small := map[string]any{"type": "user"}
+		for _, path := range []string{"/transcript-lines", "/subagent-lines"} {
+			batch := func(sid string, line any) []session.SubagentLine {
+				var lines []session.SubagentLine
+				for seq := range 3 {
+					lines = append(lines, session.SubagentLine{SessionID: sid, SubagentID: "ag", Seq: seq, Line: small})
+				}
+				lines[1].Line = line
+				return lines
+			}
+			mustOK(t, h, accountA, "PUT", path, batch("theirs, with lines", small), nil)
+			for _, sid := range []string{"free", "own", "theirs", "theirs, with lines"} {
+				status, env := call(t, h, accountB, "PUT", path, batch(sid, numbers))
+				if status != http.StatusRequestEntityTooLarge || env.Error == nil {
+					t.Fatalf("PUT %s, session %s = %d %+v, want 413", path, sid, status, env.Error)
+				}
+				const want = "{Kind:too_large Message:lines too large to store: 1, named by number; the others are stored Problems:[1]}"
+				if got := fmt.Sprintf("%+v", *env.Error); got != want {
+					t.Errorf("PUT %s, session %s = %s, want %s", path, sid, got, want)
+				}
+				status, env = call(t, h, accountB, "PUT", path, batch(sid, small))
+				if status != http.StatusOK {
+					t.Errorf("PUT %s, session %s, small lines = %d %+v, want 200", path, sid, status, env.Error)
 				}
 			}
 		}

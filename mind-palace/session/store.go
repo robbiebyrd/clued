@@ -406,6 +406,22 @@ var ErrNotFound = errors.New("session not found")
 // for a 413. Callers record such a refusal instead of retrying it.
 var ErrTooLarge = errors.New("content too large")
 
+// LinesTooLarge is what a write of lines returns when some of them are too
+// large to store, also without their original text and record: Seqs names
+// them, and every other line of the write is stored. errors.Is recognises it
+// as ErrTooLarge. The caller counts such a line and goes on, since sending it
+// again would give the same answer. A line left out as another account's is
+// not named, and a store judges the size before it looks who has the session:
+// what is named must be the same whoever that is.
+type LinesTooLarge struct{ Seqs []int }
+
+func (e LinesTooLarge) Error() string {
+	return fmt.Sprintf("%v: %d transcript lines, by number: %v", ErrTooLarge, len(e.Seqs), e.Seqs)
+}
+
+// Is makes errors.Is(err, ErrTooLarge) true.
+func (e LinesTooLarge) Is(target error) bool { return target == ErrTooLarge }
+
 // ErrOriginalsNotStored is what a remote store's writes of lines return when
 // the server did not say that it got the original text of each line sent with
 // one. A server from before them never says so, and would also take the lines

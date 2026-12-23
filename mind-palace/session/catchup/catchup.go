@@ -11,9 +11,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/linebatch"
 	"github.com/robbiebyrd/clued/mind-palace/session/modeltrack"
 	"github.com/robbiebyrd/clued/mind-palace/session/sidecar"
 	"github.com/robbiebyrd/clued/mind-palace/session/tail"
@@ -40,6 +42,7 @@ type Report struct {
 	Subagents int  // subagent lines upserted
 	Blobs     int  // blobs upserted
 	Refused   int  // blobs the store refused as too large, now recorded in the state
+	TooLarge  int  // transcript and subagent lines too large to store, skipped
 	Reset     bool // the transcript shrank below the saved offset, so it was re-read from the start
 }
 
@@ -51,9 +54,6 @@ var ErrOutsideProjects = errors.New("transcript path is outside the projects dir
 // element; it names the state and lock files.
 var ErrBadSessionID = errors.New("session id is not a single path element")
 
-// batchSize is how many transcript lines go in one upsert.
-const batchSize = 500
-
 // Run pushes the session's delta to the store and records how far it got in
 // <stateDir>/<SessionID>.json. A run that finds <SessionID>.lock held by
 // another run (younger than a minute) returns Report{Skipped: true} and nil;
@@ -61,7 +61,9 @@ const batchSize = 500
 // nothing. When a store call fails, the state saved covers what succeeded, so
 // the next run resumes from there, and the error is returned with the
 // report. Blobs refused with session.ErrTooLarge are not an error: they are
-// recorded in the state and retried only when their file changes.
+// recorded in the state and retried only when their file changes. Nor are
+// lines the store names as too large (session.LinesTooLarge): they are
+// counted and passed, and not sent again.
 func Run(ctx context.Context, store session.Store, p Paths, stateDir string) (Report, error) {
 	var rep Report
 	sid := p.SessionID
@@ -139,28 +141,32 @@ func pushTranscript(ctx context.Context, store session.Store, p Paths, transcrip
 	if err != nil {
 		return err
 	}
-	for i := 0; i < len(lines); i += batchSize {
-		j := min(i+batchSize, len(lines))
-		batch := make([]session.TranscriptLine, 0, j-i)
-		for k, l := range lines[i:j] {
-			batch = append(batch, session.TranscriptLine{
-				SessionID: p.SessionID, Seq: st.Seq + k, Line: tail.DecodeLine(l.Text), AccountID: p.AccountID, Host: p.Host,
-			})
+	// Decoded part by part: a transcript can be long.
+	for part := range slices.Chunk(lines, linebatch.MaxLines) {
+		decoded := make([]session.TranscriptLine, len(part))
+		for i, l := range part {
+			decoded[i] = session.TranscriptLine{
+				SessionID: p.SessionID, Seq: st.Seq + i, Line: tail.DecodeLine(l.Text), AccountID: p.AccountID, Host: p.Host,
+			}
 		}
-		if err := store.UpsertTranscriptLines(ctx, batch); err != nil {
-			return err
+		for _, batch := range linebatch.Split(decoded) {
+			tooLarge, err := linebatch.Refused(store.UpsertTranscriptLines(ctx, batch))
+			if err != nil {
+				return err
+			}
+			st.Seq += len(batch)
+			st.Offset, part = part[len(batch)-1].End, part[len(batch):]
+			rep.Lines += len(batch) - len(tooLarge)
+			rep.TooLarge += len(tooLarge)
+			if st.Model, err = modeltrack.Lines(ctx, store, p.AccountID, batch, st.Model); err != nil {
+				return err
+			}
+			meta := &sidecar.Tracker{Known: st.Meta}
+			if err := meta.Lines(ctx, store, p.AccountID, p.SessionID, batch); err != nil {
+				return err
+			}
+			st.Meta = meta.Known
 		}
-		st.Seq += len(batch)
-		st.Offset = lines[j-1].End
-		rep.Lines += len(batch)
-		if st.Model, err = modeltrack.Lines(ctx, store, p.AccountID, batch, st.Model); err != nil {
-			return err
-		}
-		meta := &sidecar.Tracker{Known: st.Meta}
-		if err := meta.Lines(ctx, store, p.AccountID, p.SessionID, batch); err != nil {
-			return err
-		}
-		st.Meta = meta.Known
 	}
 	if end > st.Offset {
 		st.Offset = end // trailing blank lines
@@ -177,6 +183,7 @@ func pushArtifacts(ctx context.Context, store session.Store, p Paths, sessionDir
 	before := st.Artifacts
 	seen, counts, merr := tail.MirrorArtifacts(ctx, store, p.AccountID, p.SessionID, sessionDir, fileHistory, p.Host, before)
 	rep.Subagents += counts.Subagents
+	rep.TooLarge += counts.TooLarge
 	rep.Blobs += counts.Blobs
 	var errs []error
 	failed := map[string]bool{}

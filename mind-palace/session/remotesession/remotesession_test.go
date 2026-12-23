@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -24,6 +25,8 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
 	"github.com/robbiebyrd/clued/mind-palace/server/sessionapi"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
+	"github.com/robbiebyrd/clued/mind-palace/session/catchup"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/query"
 	"github.com/robbiebyrd/clued/mind-palace/session/remotesession"
@@ -75,9 +78,15 @@ type server struct {
 
 func newServer(t *testing.T, tls bool, opts sessionapi.Options) *server {
 	t.Helper()
+	return newServerOver(t, tls, opts, func(b session.Store) session.Store { return b })
+}
+
+// newServerOver is newServer with over around the backing store.
+func newServerOver(t *testing.T, tls bool, opts sessionapi.Options, over func(session.Store) session.Store) *server {
+	t.Helper()
 	s := &server{backing: memsession.New(), requests: map[string]int{}}
 	opts.Account = accountFromContext
-	h := auth.Middleware(stubSource{})(sessionapi.Handler(s.backing, opts))
+	h := auth.Middleware(stubSource{})(sessionapi.Handler(over(s.backing), opts))
 	counted := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.requests[r.Method+" "+r.URL.Path]++
@@ -748,6 +757,181 @@ func TestTooLargeIsMapped(t *testing.T) {
 	err := st.UpsertBlob(ctx, session.Blob{SessionID: "s1", BlobType: "tool-result", Name: "big", Content: strings.Repeat("x", 1024), Encoding: "utf8"})
 	if !errors.Is(err, session.ErrTooLarge) {
 		t.Fatalf("err = %v, want ErrTooLarge", err)
+	}
+}
+
+// overLimited is a server whose store refuses a line above limit bytes, and a
+// client of it as a capturing process has one: with the line records.
+func overLimited(t *testing.T, limit int) (s *server, st session.Store) {
+	t.Helper()
+	s = newServerOver(t, false, sessionapi.Options{TranscriptLines: true}, func(b session.Store) session.Store {
+		return linestore.Wrap(sessiontest.WithLineLimit(b, limit))
+	})
+	return s, linestore.Wrap(s.client(t, "acc"))
+}
+
+// The line that a server names is counted and passed, for the transcript and
+// for a subagent file, and is not sent again.
+func TestSessionGoesOnOverTheWire(t *testing.T) {
+	s, st := overLimited(t, 4096)
+	root := t.TempDir()
+	project := filepath.Join(root, "projects", "-repo")
+	subagents := filepath.Join(project, "s1", "subagents")
+	if err := os.MkdirAll(subagents, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	big := fmt.Sprintf(`{"type":"user","text":%q}`, strings.Repeat("x", 5000)) + "\n"
+	small := `{"type":"user","text":"hi"}` + "\n"
+	transcript := filepath.Join(project, "s1.jsonl")
+	for path, content := range map[string]string{transcript: small + big + small, filepath.Join(subagents, "agent-a.jsonl"): big + small + big + small} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func() catchup.Report {
+		t.Helper()
+		rep, err := catchup.Run(ctx, st, catchup.Paths{SessionID: "s1", AccountID: "acc", Transcript: transcript, ProjectsDir: filepath.Join(root, "projects")}, filepath.Join(root, "state"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}
+	if rep, want := run(), (catchup.Report{Lines: 2, Subagents: 2, TooLarge: 3}); rep != want {
+		t.Errorf("report = %+v, want %+v", rep, want)
+	}
+	seqs := func(docs []session.Doc, err error) (out []any) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range docs {
+			out = append(out, d["seq"])
+		}
+		return out
+	}
+	if got := seqs(s.backing.TranscriptLines(ctx, session.LineQuery{AccountID: "acc", SessionID: "s1"})); fmt.Sprint(got) != "[0 2]" {
+		t.Errorf("stored lines %v, want 0 and 2", got)
+	}
+	if got := seqs(s.backing.SubagentLines(ctx, "acc", "s1", "agent-a")); fmt.Sprint(got) != "[1 3]" {
+		t.Errorf("stored subagent lines %v, want 1 and 3", got)
+	}
+	// The server names the lines, so nothing is written line by line.
+	for _, path := range []string{"/transcript-lines", "/subagent-lines"} {
+		if n := s.count("PUT", path); n != 1 {
+			t.Errorf("PUT %s was sent %d times, want 1", path, n)
+		}
+	}
+
+	if rep := run(); rep != (catchup.Report{}) {
+		t.Errorf("a second run reports %+v, want nothing", rep)
+	}
+	for _, path := range []string{"/transcript-lines", "/subagent-lines"} {
+		if n := s.count("PUT", path); n != 1 {
+			t.Errorf("PUT %s was sent again by the second run", path)
+		}
+	}
+}
+
+// Every batch is sent, and the numbers of all of them come back. The answer
+// that names lines needs no count of the originals.
+func TestNamedLinesOfEveryBatch(t *testing.T) {
+	s := newServerOver(t, false, sessionapi.Options{TranscriptLines: true}, func(b session.Store) session.Store {
+		return linestore.Wrap(sessiontest.WithLineLimit(b, 4096))
+	})
+	st := s.client(t, "acc")
+	big := map[string]any{"text": strings.Repeat("x", 5000)}
+	for _, agent := range []string{"", session.AgentCodex} {
+		var lines []session.TranscriptLine
+		for seq := range remotesession.MaxLines + 3 {
+			lines = append(lines, session.TranscriptLine{SessionID: "s1", Seq: seq, Line: map[string]any{}, Agent: agent, Cwd: "/work"})
+		}
+		lines[1].Line, lines[remotesession.MaxLines+1].Line = big, big
+		if agent != "" {
+			lines[2].Original = "{}"
+		}
+		for name, write := range writes(st, lines) {
+			want := session.LinesTooLarge{Seqs: []int{1, remotesession.MaxLines + 1}}
+			if name == "UpsertSubagentLine" { // stops at the first
+				want.Seqs = want.Seqs[:1]
+			}
+			if err := write(); !reflect.DeepEqual(err, error(want)) {
+				t.Errorf("agent %q, %s: err = %v, want %v", agent, name, err, want)
+			}
+		}
+	}
+	if n, err := s.backing.CountTranscriptLines(ctx, "acc", "s1"); err != nil || n != remotesession.MaxLines+1 {
+		t.Errorf("%d lines are stored, %v; want all but two", n, err)
+	}
+}
+
+// Only an answer that names lines of the batch is one about lines. Any other
+// 413, from a body limit or from something in front of the server, does not
+// say which line it was.
+func TestA413WithoutLines(t *testing.T) {
+	line := session.TranscriptLine{SessionID: "s1", Seq: 4, Line: map[string]any{}}
+	for name, body := range map[string]string{
+		"no problems":       `{"ok":false,"error":{"kind":"too_large","message":"request body exceeds 10 bytes"}}`,
+		"no number":         `{"ok":false,"error":{"kind":"too_large","message":"m","problems":["4","all"]}}`,
+		"another line":      `{"ok":false,"error":{"kind":"too_large","message":"m","problems":["4","5"]}}`,
+		"no envelope":       `<html>413</html>`,
+		"an empty envelope": `{}`,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			_, _ = io.WriteString(w, body)
+		}))
+		t.Cleanup(srv.Close)
+		c, err := remote.New(session.Config{ServerURL: srv.URL, ServerToken: "t"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for method, write := range writes(remotesession.New(c), []session.TranscriptLine{line}) {
+			err := write()
+			var named session.LinesTooLarge
+			if !errors.Is(err, session.ErrTooLarge) || errors.As(err, &named) {
+				t.Errorf("%s, %s: err = %v, want a plain ErrTooLarge", name, method, err)
+			}
+		}
+	}
+}
+
+// A request stays below what a server takes: batches are cut by bytes too,
+// and a line that would pass the limit with its original is sent without it.
+func TestRequestsStayBelowTheServersLimit(t *testing.T) {
+	s := newServer(t, false, sessionapi.Options{TranscriptLines: true})
+	st := s.client(t, "acc")
+	line := func(seq, size int) session.TranscriptLine {
+		text := strings.Repeat("x", size)
+		return session.TranscriptLine{SessionID: "s1", Seq: seq, Line: text, Agent: session.AgentCodex, Cwd: "/work", Original: fmt.Sprintf(" %q", text)}
+	}
+	lines := []session.TranscriptLine{line(0, 1), line(1, 9<<20), line(2, 1<<20), line(3, 1<<20)}
+	for name, write := range writes(st, lines) {
+		if err := write(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// 0 alone since 1 is above a batch, then 1, 2 and 3.
+	if n := s.count("PUT", "/transcript-lines"); n != 4 {
+		t.Errorf("PUT /transcript-lines was sent %d times, want 4", n)
+	}
+	for _, sub := range []string{"", "a"} {
+		var got []int
+		for from := 0; from < len(lines); {
+			page, err := st.OriginalLines(ctx, session.OriginalQuery{AccountID: "acc", SessionID: "s1", SubagentID: sub, FromSeq: from})
+			if err != nil || len(page) == 0 {
+				t.Fatalf("originals from %d: %d, %v", from, len(page), err)
+			}
+			for _, l := range page {
+				got = append(got, len(l.Original))
+				from = l.Seq + 1
+			}
+		}
+		if want := []int{4, 0, 1<<20 + 3, 1<<20 + 3}; !slices.Equal(got, want) {
+			t.Errorf("subagent %q: originals of %v bytes, want %v", sub, got, want)
+		}
+	}
+	if lines[1].Original == "" {
+		t.Error("the caller's line was changed")
 	}
 }
 

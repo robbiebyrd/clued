@@ -18,7 +18,10 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
+	"github.com/robbiebyrd/clued/mind-palace/session/linebatch"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
+	"github.com/robbiebyrd/clued/mind-palace/session/sessiontest"
 )
 
 const account = "acc-watcher"
@@ -607,9 +610,9 @@ func TestMirrorArtifactsSendsALineOverTheByteLimitAlone(t *testing.T) {
 	sessionDir := filepath.Join(t.TempDir(), "s")
 	agent := filepath.Join(sessionDir, "subagents", "agent-h.jsonl")
 	mkdir(t, filepath.Dir(agent))
-	huge := `{"text":"` + strings.Repeat("x", subagentBatchBytes) + `"}` + "\n"
+	huge := `{"text":"` + strings.Repeat("x", linebatch.MaxBytes) + `"}` + "\n"
 	// Two lines of 40% of the limit share a batch; a third does not fit.
-	part := `{"text":"` + strings.Repeat("y", subagentBatchBytes*2/5) + `"}` + "\n"
+	part := `{"text":"` + strings.Repeat("y", linebatch.MaxBytes*2/5) + `"}` + "\n"
 	write(t, agent, jsonLines(2, 0)+huge+jsonLines(1, 3)+part+part+part)
 	_, counts, err := MirrorArtifacts(context.Background(), st, account, "sess-huge", sessionDir, "", host, nil)
 	if err != nil || counts.Subagents != 7 {
@@ -620,5 +623,60 @@ func TestMirrorArtifactsSendsALineOverTheByteLimitAlone(t *testing.T) {
 	}
 	if got := st.seqs(); !reflect.DeepEqual(got, seqRange(0, 7)) {
 		t.Fatalf("seqs %v", got)
+	}
+}
+
+// A subagent line too large to store is counted and passed, and the file is
+// stamped as read: it is not sent again.
+func TestMirrorArtifactsPassesALineTooLargeToStore(t *testing.T) {
+	inner := memsession.New()
+	st := linestore.Wrap(sessiontest.WithLineLimit(inner, 4096))
+	sessionDir := filepath.Join(t.TempDir(), "s")
+	agent := filepath.Join(sessionDir, "subagents", "agent-b.jsonl")
+	mkdir(t, filepath.Dir(agent))
+	big := `{"text":"` + strings.Repeat("x", 5000) + `"}` + "\n"
+	content := jsonLines(1, 0) + big + jsonLines(1, 2)
+	write(t, agent, content)
+	seen, counts, err := MirrorArtifacts(context.Background(), st, account, "sess-big", sessionDir, "", host, nil)
+	if want := (Counts{Subagents: 2, TooLarge: 1, Dirs: 1}); err != nil || counts != want {
+		t.Fatalf("pass: %+v %v, want %+v", counts, err, want)
+	}
+	if s := seen["subagents/agent-b.jsonl"]; s.Seq != 3 || s.Offset != int64(len(content)) || s.Size != int64(len(content)) {
+		t.Errorf("stamp = %+v, want the end of the file as line 3", s)
+	}
+	if _, counts, err = MirrorArtifacts(context.Background(), st, account, "sess-big", sessionDir, "", host, seen); err != nil || counts != (Counts{Dirs: 1}) {
+		t.Errorf("a second pass: %+v %v, want nothing", counts, err)
+	}
+	docs, err := inner.SubagentLines(context.Background(), account, "sess-big", "agent-b")
+	if err != nil || len(docs) != 2 || docs[0]["seq"] != 0 || docs[1]["seq"] != 2 {
+		t.Errorf("stored: %v, %v; want the lines 0 and 2", docs, err)
+	}
+}
+
+func TestWatchArtifactsNamesALineTooLargeToStore(t *testing.T) {
+	inner := memsession.New()
+	root := t.TempDir()
+	sessionDir := filepath.Join(root, "s")
+	agent := filepath.Join(sessionDir, "subagents", "agent-b.jsonl")
+	mkdir(t, filepath.Dir(agent))
+	write(t, agent, jsonLines(1, 0)+`{"text":"`+strings.Repeat("secret words ", 500)+`"}`+"\n"+jsonLines(1, 2))
+	logs := &lockedBuffer{}
+	opts := fast
+	opts.Logger = slog.New(slog.NewTextHandler(logs, nil))
+	stop := WatchArtifacts("sess-big", sessionDir, "", account, host, linestore.Wrap(sessiontest.WithLineLimit(inner, 4096)), opts)
+	defer stop()
+	eventually(t, "the other lines", func() bool {
+		docs, _ := inner.SubagentLines(context.Background(), account, "sess-big", "agent-b")
+		return len(docs) == 2
+	})
+	eventually(t, "the log", func() bool { return logs.String() != "" })
+	out := logs.String()
+	for _, want := range []string{"level=WARN", "too large", "session_id=sess-big", "artifact=subagents/agent-b.jsonl", "lines=[1]"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the log lacks %s: %q", want, out)
+		}
+	}
+	if strings.Count(out, "\n") != 1 || strings.Contains(out, "secret") {
+		t.Errorf("log = %q, want one line without the content", out)
 	}
 }

@@ -3,15 +3,16 @@ package tail
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/linebatch"
 )
 
 // WatchDir calls onChange(name, fullPath) for every regular file in path that
@@ -64,6 +65,7 @@ type FileStamp struct {
 type Counts struct {
 	Subagents int // subagent transcript lines upserted
 	Blobs     int // subagent meta, tool result and file-history blobs upserted
+	TooLarge  int // subagent transcript lines too large to store, skipped
 	Dirs      int // how many of the three artifact directories exist
 }
 
@@ -137,16 +139,22 @@ const (
 // file mirrored so far (seen is not modified) and is what the next pass
 // receives. A subagent transcript that shrank is read again from the start
 // with seq 0, as a resumed session rewrites it. Its new lines are stored in
-// batches of at most subagentBatchLines lines and about subagentBatchBytes
-// of JSON (a longer line goes alone), and its stamp advances after each
-// batch. Missing or empty directory paths are skipped. Files that could not
+// the batches of linebatch.Split, and its stamp advances after each batch. A
+// line that is too large to store (session.LinesTooLarge) is counted and
+// passed. Missing or empty directory paths are skipped. Files that could not
 // be read or stored are reported together as FileErrors (see FileErrors);
 // the others are still processed. A failed blob is left unstamped. A failed
 // subagent transcript is stamped with the offset and seq of the lines stored
 // before the failure and a Size of -1, so the next pass retries it from the
 // first line not stored. A cancelled ctx ends the pass with its error.
 func MirrorArtifacts(ctx context.Context, store session.Store, accountID, sessionID, sessionDir, fileHistoryDir string, host *session.HostInfo, seen map[string]FileStamp) (map[string]FileStamp, Counts, error) {
-	m := &mirror{ctx: ctx, store: store, accountID: accountID, sessionID: sessionID, host: host, prev: seen, next: map[string]FileStamp{}}
+	return mirrorArtifacts(ctx, store, accountID, sessionID, sessionDir, fileHistoryDir, host, seen, func(string, []int) {})
+}
+
+// mirrorArtifacts is MirrorArtifacts that tells tooLarge the file and the
+// numbers of the lines it passes.
+func mirrorArtifacts(ctx context.Context, store session.Store, accountID, sessionID, sessionDir, fileHistoryDir string, host *session.HostInfo, seen map[string]FileStamp, tooLarge func(key string, seqs []int)) (map[string]FileStamp, Counts, error) {
+	m := &mirror{ctx: ctx, store: store, accountID: accountID, sessionID: sessionID, host: host, prev: seen, next: map[string]FileStamp{}, tooLarge: tooLarge}
 	if seen == nil {
 		m.prev = map[string]FileStamp{}
 	}
@@ -191,6 +199,7 @@ type mirror struct {
 	counts     Counts
 	errs       []error
 	keep       []string // "<dir>/" prefixes whose previous stamps are carried over as they were
+	tooLarge   func(key string, seqs []int)
 }
 
 // result is next plus the previous stamps of directories that were not
@@ -289,13 +298,6 @@ func (m *mirror) subagentFile(key, path string, st FileStamp) error {
 	return nil
 }
 
-// The limits on one subagent line batch: at most subagentBatchLines lines
-// and, unless it holds a single line, at most subagentBatchBytes of JSON.
-const (
-	subagentBatchLines = 500
-	subagentBatchBytes = 4 << 20
-)
-
 // unmatched is the Size of a stamp no file has, so the file is read again.
 const unmatched = -1
 
@@ -318,48 +320,29 @@ func (m *mirror) subagentLines(id, key, path string, st FileStamp) error {
 	if err != nil {
 		return fail(OpRead, err)
 	}
-	var batch []session.SubagentLine
-	var size int
-	flush := func(offset int64) error {
-		if len(batch) == 0 {
-			return nil
+	// Decoded part by part: a file can be long.
+	for part := range slices.Chunk(lines, linebatch.MaxLines) {
+		decoded := make([]session.SubagentLine, len(part))
+		for i, l := range part {
+			decoded[i] = session.SubagentLine{SessionID: m.sessionID, SubagentID: id, Seq: st.Seq + i, Line: DecodeLine(l.Text), AccountID: m.accountID, Host: m.host}
 		}
-		if err := m.store.UpsertSubagentLines(m.ctx, batch); err != nil {
-			return err
-		}
-		m.counts.Subagents += len(batch)
-		st.Seq += len(batch)
-		st.Offset = offset
-		batch, size = nil, 0
-		return nil
-	}
-	for i, l := range lines {
-		line := session.SubagentLine{SessionID: m.sessionID, SubagentID: id, Seq: st.Seq + len(batch), Line: DecodeLine(l.Text), AccountID: m.accountID, Host: m.host}
-		n := encodedSize(line, l.Text)
-		if len(batch) == subagentBatchLines || (len(batch) > 0 && size+n > subagentBatchBytes) {
-			if err := flush(lines[i-1].End); err != nil {
+		for _, batch := range linebatch.Split(decoded) {
+			tooLarge, err := linebatch.Refused(m.store.UpsertSubagentLines(m.ctx, batch))
+			if err != nil {
 				return fail(OpStore, err)
 			}
+			if len(tooLarge) > 0 {
+				m.tooLarge(key, tooLarge)
+			}
+			m.counts.TooLarge += len(tooLarge)
+			m.counts.Subagents += len(batch) - len(tooLarge)
+			st.Seq += len(batch)
+			st.Offset, part = part[len(batch)-1].End, part[len(batch):]
 		}
-		batch = append(batch, line)
-		size += n
-	}
-	if err := flush(end); err != nil {
-		return fail(OpStore, err)
 	}
 	st.Offset = end // trailing blank lines, or none read
 	m.next[key] = st
 	return nil
-}
-
-// encodedSize is the bytes l takes in a JSON array of lines, as a remote
-// store sends it; text's length stands in if l cannot be encoded.
-func encodedSize(l session.SubagentLine, text string) int {
-	raw, err := json.Marshal(l)
-	if err != nil {
-		return len(text) + 1
-	}
-	return len(raw) + 1 // the comma
 }
 
 // WatchArtifacts mirrors a session's side artifacts into the store as they
@@ -368,16 +351,19 @@ func encodedSize(l session.SubagentLine, text string) int {
 // tool results are stored as utf8 blobs, and file-history files as base64
 // blobs. A file that could not be read is retried on the next poll; store
 // errors are logged, never fatal, and the file is not retried until it
-// changes again. The poll runs at the wait interval until all three
-// directories exist.
+// changes again; a subagent line too large to store is logged by its number.
+// The poll runs at the wait interval until all three directories exist.
 func WatchArtifacts(sessionID, sessionDir, fileHistoryPath, accountID string, host *session.HostInfo, store session.Store, opts Options) (stop func()) {
 	opts = opts.withDefaults()
 	ctx := context.Background()
 	seen := map[string]FileStamp{}
+	tooLarge := func(key string, seqs []int) {
+		opts.Logger.Warn("subagent transcript lines too large to store, skipped", "session_id", sessionID, "artifact", key, "lines", seqs)
+	}
 	return poll(opts, func() bool {
 		var counts Counts
 		var err error
-		seen, counts, err = MirrorArtifacts(ctx, store, accountID, sessionID, sessionDir, fileHistoryPath, host, seen)
+		seen, counts, err = mirrorArtifacts(ctx, store, accountID, sessionID, sessionDir, fileHistoryPath, host, seen, tooLarge)
 		for _, fe := range FileErrors(err) {
 			if fe.Op == OpStore {
 				opts.Logger.Error("store artifact failed", "session_id", sessionID, "artifact", fe.Key, "err", fe.Err)

@@ -3,6 +3,7 @@ package mongosession_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -18,6 +19,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
 	"github.com/robbiebyrd/clued/mind-palace/session/mongosession"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessiontest"
@@ -118,6 +120,97 @@ func TestAWriteLeftOutIsLogged(t *testing.T) {
 	err := s.UpsertTranscriptLines(ctx, []session.TranscriptLine{line("writer", "s1", 0, "x"), line("writer", "s3", 0, strings.Repeat("x", 17<<20))})
 	if err == nil {
 		t.Error("a line that could not be stored was reported as stored")
+	}
+}
+
+// A line above MongoDB's 16 MiB for a document is session.ErrTooLarge, whoever
+// holds its session: the answer tells an account nothing of another one's.
+func TestMongoRefusesALargeLine(t *testing.T) {
+	ctx := context.Background()
+	s := connected(t, &bytes.Buffer{})
+	for sid, account := range map[string]string{"own": "acc", "theirs": "other"} {
+		if err := s.UpsertSession(ctx, session.Session{SessionID: sid, AccountID: account, LastSeen: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writes := map[string]func(l session.SubagentLine) error{
+		"UpsertTranscriptLines": func(l session.SubagentLine) error {
+			return s.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: l.SessionID, Seq: l.Seq, AccountID: l.AccountID, Line: l.Line, Original: l.Original}})
+		},
+		"UpsertSubagentLine":  func(l session.SubagentLine) error { return s.UpsertSubagentLine(ctx, l) },
+		"UpsertSubagentLines": func(l session.SubagentLine) error { return s.UpsertSubagentLines(ctx, []session.SubagentLine{l}) },
+	}
+	half := strings.Repeat("x", 9<<20)
+	for name, write := range writes {
+		for _, sid := range []string{"free", "own", "theirs"} {
+			l := session.SubagentLine{SessionID: sid, SubagentID: name, AccountID: "acc", Line: map[string]any{"text": half}}
+			whole := l
+			whole.Original = half
+			err := write(whole)
+			if err == nil || err.Error() != session.ErrTooLarge.Error() || !errors.Is(err, session.ErrTooLarge) {
+				t.Errorf("%s, session %s: err = %.300v, want ErrTooLarge", name, sid, err)
+			}
+			if err := write(l); err != nil {
+				t.Errorf("%s, session %s, without the original: %.300v", name, sid, err)
+			}
+		}
+	}
+
+	// What an enricher added to the document counts as well. Only the account
+	// of the document can meet that.
+	for name, col := range map[string]string{"UpsertTranscriptLines": "transcript_lines", "UpsertSubagentLines": "subagent_lines"} {
+		l := session.SubagentLine{SessionID: "own", SubagentID: "grown", AccountID: "acc", Seq: 1, Line: map[string]any{"text": "small"}}
+		if err := writes[name](l); err != nil {
+			t.Fatal(err)
+		}
+		docs, err := s.Unenriched(ctx, col, "none", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range docs {
+			if fmt.Sprint(d["seq"]) == "1" {
+				if err := s.SetEnrichment(ctx, col, d["_id"], "none", half); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		// MongoDB has another code for a document just above the limit.
+		for _, size := range []int{7<<20 + 8<<10, 9 << 20} {
+			l.Line = map[string]any{"text": half[:size]}
+			if err := writes[name](l); !errors.Is(err, session.ErrTooLarge) {
+				t.Errorf("%s of %d bytes over a document that has grown: err = %.300v, want ErrTooLarge", name, size, err)
+			}
+		}
+		other := l
+		other.AccountID = "other"
+		if err := writes[name](other); err != nil {
+			t.Errorf("%s of another account over it: %.300v", name, err)
+		}
+	}
+}
+
+// Behind the line records a line that fits only without its original text is
+// stored so, and the batch around it whole.
+func TestMongoKeepsALargeLineWithoutItsOriginal(t *testing.T) {
+	ctx := context.Background()
+	st := linestore.Wrap(connected(t, &bytes.Buffer{}))
+	line := func(seq, size int) session.TranscriptLine {
+		text := strings.Repeat("x", size)
+		return session.TranscriptLine{SessionID: "s1", Seq: seq, AccountID: "acc", Agent: session.AgentCodex, Cwd: "/work",
+			Line: map[string]any{"text": text}, Original: fmt.Sprintf(`{ "text": %q}`, text)}
+	}
+	err := st.UpsertTranscriptLines(ctx, []session.TranscriptLine{line(0, 1), line(1, 9<<20), line(2, 17<<20), line(3, 1)})
+	var refused session.LinesTooLarge
+	if !errors.As(err, &refused) || !reflect.DeepEqual(refused.Seqs, []int{2}) {
+		t.Fatalf("err = %.300v, want line 2 named", err)
+	}
+	got, err := st.OriginalLines(ctx, session.OriginalQuery{AccountID: "acc", SessionID: "s1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const small = `{ "text": "x"}`
+	if want := []session.OriginalLine{{Seq: 0, Original: small}, {Seq: 1}, {Seq: 3, Original: small}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the originals = %.300v, want %v", got, want)
 	}
 }
 
