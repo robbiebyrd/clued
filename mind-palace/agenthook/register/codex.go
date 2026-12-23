@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -465,16 +466,114 @@ func launcherProblem(launcher string) string {
 	if fi, err := os.Stat(launcher); err != nil || fi.IsDir() {
 		return "the launcher " + launcher + " is missing"
 	}
-	pr := filepath.Join(filepath.Dir(filepath.Dir(launcher)), "plugin-root")
+	pr := pluginRootFile(launcher)
 	b, err := os.ReadFile(pr)
 	if err != nil {
 		return "the launcher's " + pr + " is missing"
 	}
-	root := strings.TrimSpace(string(b))
-	if fi, err := os.Stat(filepath.Join(root, "scripts", "clued")); root == "" || err != nil || fi.IsDir() {
+	if root := launcherRoot(b); !holdsClued(root) {
 		return "the launcher's plugin-root names " + root + ", which holds no clued plugin (an update removed it?)"
 	}
 	return ""
+}
+
+// pluginRootFile is the plugin-root file a launcher reads: next to its bin
+// folder.
+func pluginRootFile(launcher string) string {
+	return filepath.Join(filepath.Dir(filepath.Dir(launcher)), "plugin-root")
+}
+
+// launcherRoot is the folder the launcher reads from a plugin-root file
+// holding b: its $(cat) strips the trailing newlines and nothing else.
+func launcherRoot(b []byte) string { return strings.TrimRight(string(b), "\n") }
+
+// holdsClued reports whether root is a plugin folder of clued's: an absolute
+// path (a relative one would be taken from the directory of whoever reads it)
+// to a folder holding the scripts/clued the launcher runs.
+func holdsClued(root string) bool {
+	root = nativePath(runtime.GOOS, root)
+	if !filepath.IsAbs(root) {
+		return false
+	}
+	fi, err := os.Stat(filepath.Join(root, "scripts", "clued"))
+	return err == nil && !fi.IsDir()
+}
+
+// nativePath is p as the OS names it. On Windows register-hooks runs in Git
+// Bash and writes /c/Users/…, which is c:/Users/….
+func nativePath(goos, p string) string {
+	if goos != "windows" || len(p) < 2 || p[0] != '/' || !isLetter(p[1]) || (len(p) > 2 && p[2] != '/') {
+		return p
+	}
+	if len(p) == 2 {
+		return p[1:] + ":/"
+	}
+	return p[1:2] + ":" + p[2:]
+}
+
+func isLetter(c byte) bool { return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' }
+
+// stalePluginRoot reports whether the plugin-root file at path is missing or
+// names no clued plugin.
+func stalePluginRoot(path string) (bool, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return !holdsClued(launcherRoot(b)), nil
+}
+
+// errRootRepaired stops a repair whose plugin-root became valid meanwhile.
+var errRootRepaired = errors.New("plugin-root already names a clued plugin")
+
+// RepairPluginRoot points the Codex launcher's plugin-root at pluginRoot, and
+// reports whether it did. A Codex plugin update removes the old version's
+// folder, and otherwise only hooks/register-hooks (a Claude Code session, or
+// a run of it) writes plugin-root, so without this a Codex-only user's hooks
+// stay silent no-ops. It writes only when pluginRoot holds clued, the install
+// record exists and the current value is missing, empty or names no clued
+// plugin; a value naming one is left byte-identical, whoever wrote it (Claude
+// Code shares the file). A root holding a line break is refused: the file is
+// one line.
+//
+// The value is read again just before the rename. register-hooks takes no
+// lock, so a value it renames in between that read and the rename is still
+// overwritten, with another clued root; the next Claude Code session start
+// writes its own again.
+func RepairPluginRoot(opts CodexOptions, pluginRoot string) (bool, error) {
+	if !holdsClued(pluginRoot) {
+		return false, nil
+	}
+	if strings.ContainsAny(pluginRoot, "\r\n") {
+		return false, fmt.Errorf("the plugin folder %q holds a line break", pluginRoot)
+	}
+	o, err := opts.Resolve()
+	if err != nil {
+		return false, err
+	}
+	if _, err := os.Stat(o.RecordFile); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	pr := pluginRootFile(o.Launcher)
+	if stale, err := stalePluginRoot(pr); err != nil || !stale {
+		return false, err
+	}
+	err = writeFileChecked(pr, []byte(pluginRoot+"\n"), 0o644, func() error {
+		stale, err := stalePluginRoot(pr)
+		if err == nil && !stale {
+			return errRootRepaired
+		}
+		return err
+	})
+	if errors.Is(err, errRootRepaired) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // CodexCheck reports the state of each entry: one result per event clued
@@ -534,7 +633,7 @@ func CodexCheck(reg *agenthook.Registry, opts CodexOptions) ([]CheckResult, erro
 		key := stateKey(o.HooksFile, ev, idx, 0)
 		switch got, has := trusted[key]; {
 		case unreachable != "":
-			out = append(out, CheckResult{ev, CheckUnreachable, unreachable + ", so Codex runs the entry as a no-op", "start a Claude Code session (it rewrites plugin-root), or run `register-hooks --codex`"})
+			out = append(out, CheckResult{ev, CheckUnreachable, unreachable + ", so Codex runs the entry as a no-op", "start a Claude Code session (it rewrites the launcher and plugin-root) or a Codex session with the clued plugin (its MCP servers repair a stale plugin-root), or run `register-hooks --codex`"})
 		case terr != nil:
 			out = append(out, CheckResult{ev, CheckUntrusted, "Codex's config.toml does not parse, so trust cannot be read", "fix " + o.ConfigToml + ", then run `register-hooks --codex`"})
 		case !has:

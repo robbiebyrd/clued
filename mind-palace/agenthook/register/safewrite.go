@@ -18,6 +18,13 @@ func WriteFileSafely(path string, data []byte) error {
 
 // writeFileMode is WriteFileSafely with the mode of a file that does not exist yet.
 func writeFileMode(path string, data []byte, newMode os.FileMode) error {
+	return writeFileChecked(path, data, newMode, nil)
+}
+
+// writeFileChecked is writeFileMode that calls check, when given, once the new
+// data is on disk and just before the rename; its error leaves path as it is
+// and is returned as it is.
+func writeFileChecked(path string, data []byte, newMode os.FileMode, check func() error) error {
 	target := path
 	if p, err := filepath.EvalSymlinks(path); err == nil {
 		target = p
@@ -52,6 +59,12 @@ func writeFileMode(path string, data []byte, newMode os.FileMode) error {
 	if err := f.Close(); err != nil {
 		os.Remove(tmp)
 		return fmt.Errorf("write %s: %w", path, err)
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			os.Remove(tmp)
+			return err
+		}
 	}
 	if err := os.Rename(tmp, target); err != nil {
 		os.Remove(tmp)

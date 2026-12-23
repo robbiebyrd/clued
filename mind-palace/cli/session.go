@@ -20,6 +20,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/adapters"
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/register"
 	"github.com/robbiebyrd/clued/mind-palace/collect/prime"
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/mcprepo"
@@ -207,6 +208,21 @@ func (a *App) sessionTools() *sessionmcp.Tools {
 // (mcprepo): the call's _meta, else this process's working directory.
 func (a *App) repoResolver() *mcprepo.Resolver {
 	return &mcprepo.Resolver{Getwd: processDir}
+}
+
+// repairPluginRoot points the Codex hook launcher at the plugin folder Codex
+// started this MCP server from, when the one it names is gone (a Codex plugin
+// update removes the old version's folder). Both stdio servers call it at
+// start, since either may be disabled; it is idempotent. Best-effort: a
+// problem is a note on stderr, where the agent logs its MCP servers.
+func (a *App) repairPluginRoot(repo *mcprepo.Resolver) {
+	root := repo.CodexPluginRoot()
+	if root == "" {
+		return
+	}
+	if _, err := register.RepairPluginRoot(register.CodexOptions{}, root); err != nil {
+		fmt.Fprintf(a.Stderr, "clued: could not repair the Codex hooks' plugin-root: %v\n", err)
+	}
 }
 
 // closeSessionStore disconnects the store if one was opened.
@@ -981,7 +997,9 @@ func (a *App) sessionMCPCmd() *cobra.Command {
 			// _meta names (Codex, which sends codex/sandbox-state to a
 			// server that advertises it), else this working directory.
 			srv := mcp.NewServer(&mcp.Implementation{Name: "clued", Version: sessionmcp.Version}, &mcp.ServerOptions{Instructions: sessionmcp.Instructions, Capabilities: mcprepo.Capabilities()})
-			a.repoResolver().Install(srv)
+			repo := a.repoResolver()
+			a.repairPluginRoot(repo)
+			repo.Install(srv)
 			a.sessionTools().AddTools(srv, prefix)
 			if err := srv.Run(ctx, stdioTransport()); err != nil && !errors.Is(err, context.Canceled) {
 				return a.sessionFail(err)
