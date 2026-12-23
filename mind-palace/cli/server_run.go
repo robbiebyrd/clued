@@ -397,6 +397,8 @@ func (a *App) runCluedServer(ctx context.Context, o serverRunOptions) error {
 		Events:       hub,
 		// Off unless asked: the counters sum every account's traffic.
 		HealthEventStats: o.EventsHealthStats,
+		// capturing has put linestore into the chain of sessions.
+		TranscriptLines: true,
 	})
 	var indexing sync.WaitGroup
 	indexCtx, stopIndexing := context.WithCancel(ctx)

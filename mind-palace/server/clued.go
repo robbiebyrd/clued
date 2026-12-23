@@ -85,6 +85,11 @@ type CluedOptions struct {
 	Tokens auth.Source
 	// Sessions is the session store served by sessionapi. Required.
 	Sessions session.Store
+	// TranscriptLines is sessionapi.Options.TranscriptLines: Sessions keeps
+	// the lines of other agents than Claude Code, that is, it has
+	// linestore.Wrap in its chain, inside what masks. Clients send such lines
+	// only to a server that says so.
+	TranscriptLines bool
 	// Open returns a project's document store, served by storeapi and, as
 	// a palace, by the service API, the WebSocket and the MCP endpoint.
 	// Required. It receives the key Namespace derives for the request's
@@ -352,7 +357,8 @@ func NewClued(opts CluedOptions) *Clued {
 			p, ok := auth.FromContext(r.Context())
 			return p.AccountID, ok
 		},
-		Version: opts.Version,
+		Version:         opts.Version,
+		TranscriptLines: opts.TranscriptLines,
 	}))
 	ingest := otlp.Handler(otlp.Options{
 		Store:  opts.Sessions,

@@ -244,3 +244,42 @@ func TestServerRunSessionEventsReachTheServerHub(t *testing.T) {
 		t.Fatal("the sentinel never arrived")
 	}
 }
+
+// server run keeps the lines of another agent: it computes their record,
+// masks both copies of the line and gives the original text back.
+func TestServerRunKeepsOriginals(t *testing.T) {
+	clearServerEnv(t)
+	tokens, raw, _ := tokenFile(t, "laptop", "alpha")
+	cfg := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(cfg, []byte(`{"redactAtCapture": true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	kept := memsession.New()
+	newMemorySessionStore = func() session.Store { return kept }
+	defer func() { newMemorySessionStore = func() session.Store { return memsession.New() } }()
+	r := startServer(t, serverRunOptions{Addr: "127.0.0.1:0", Tokens: tokens, SessionConfig: cfg}, nil)
+	client, err := remote.New(session.Config{ServerURL: "http://" + r.addr, ServerToken: raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	st := remotesession.New(client)
+	secret := "ghp_" + strings.Repeat("a1B2", 9)
+	text := `{ "type":"turn_context", "payload":{ "model":"gpt-a", "cwd":"/work/` + secret + `" } }`
+	var line any
+	if err := json.Unmarshal([]byte(text), &line); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", Line: line, Agent: session.AgentCodex, Cwd: "/work", Original: text}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.OriginalLines(ctx, session.OriginalQuery{SessionID: "s1"})
+	want := session.OriginalLine{Original: strings.Replace(text, secret, "[REDACTED:github-token]", 1), OriginalBytes: len(text)}
+	if err != nil || len(got) != 1 || got[0] != want {
+		t.Errorf("originals = %+v, %v; want %+v", got, err, want)
+	}
+	docs, err := kept.Unenriched(ctx, "transcript_lines", "none", 0)
+	if err != nil || len(docs) != 1 || docs[0].Map("agent_line")["cwd"] != "/work/[REDACTED:github-token]" {
+		t.Errorf("stored = %v, %v; want the line with the record of its masked text", docs, err)
+	}
+}
