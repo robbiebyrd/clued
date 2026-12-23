@@ -103,6 +103,10 @@ func TestFollowEndsWhenTheTokenIsGone(t *testing.T) {
 	res.step(t, round{ns: "k1"})
 	wantOpen(t, ended)
 	res.gone.Store(true)
+	select {
+	case res.rounds <- round{ns: "k1"}: // a round that began before the token went
+	case <-ended:
+	}
 	wantEnded(t, ended)
 }
 
