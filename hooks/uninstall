@@ -13,7 +13,8 @@
 #          (<data dir>/catchup/, <data dir>/codesync/) and its logs (<data dir>/hook.log, and relay.log of an older clued),
 #          the context cache (<data dir>/context/), the peer guard's state
 #          (<data dir>/peers/), clued's entries in settings.json
-#          (a settings mirror) and the hook launcher (bin/clued-hook,
+#          (the status line and a settings mirror, hooks/settings-cleanup)
+#          and the hook launcher (bin/clued-hook,
 #          plugin-root), Claude Code's telemetry settings that point at the
 #          daemon and the OTLP receiver's certificate (<data dir>/otlp-tls),
 #          the listener older clued versions installed into
@@ -55,8 +56,6 @@ done
 
 DATA_DIR="${HOME}/.claude/plugins/data/clued"
 PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# shellcheck source=lib/settings.sh
-. "${PLUGIN_ROOT}/hooks/lib/settings.sh"
 CONFIG_FILE="${DATA_DIR}/config.json"
 DEFAULT_PORT=8085
 
@@ -248,32 +247,8 @@ if [[ -d "${DATA_DIR}/peers" ]]; then
   echo "clued: removed peer-guard state"
 fi
 
-# --- The status line: put back the command clued's replaced (register-hooks kept it) ---
-SETTINGS="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}/settings.json"
-if command -v jq &>/dev/null && [[ -f "$SETTINGS" ]]; then
-  current=$(jq -r '.statusLine.command // empty' "$SETTINGS" 2>/dev/null)
-  if [[ "$current" == *"/scripts/clued hook status"* || "$current" == *"/bin/clued-hook"*" hook status"* ]]; then
-    then=$(jq -r '.then // empty' "${DATA_DIR}/statusline.json" 2>/dev/null)
-    if [[ -n "$then" ]]; then
-      settings_write "$SETTINGS" --arg cmd "$then" '.statusLine.command = $cmd'
-    else
-      settings_write "$SETTINGS" 'del(.statusLine)'
-    fi
-    rm -f "${DATA_DIR}/statusline.json"
-    echo "clued: status line restored"
-  fi
-fi
-
-# --- Settings hooks: a mirror (`register-hooks --settings`, or an older clued's) would dangle ---
-if command -v jq &>/dev/null && [[ -f "$SETTINGS" ]]; then
-  settings_write "$SETTINGS" '
-    def is_clued:
-      [.hooks[]?.command // empty] | any(test("/hooks/(event-relay|session-start|check-setup|guard-superpowers-plans)\"?$|/(bin|scripts)/clued\"? (hook |session memory-ingest)|/bin/clued-hook\"?( |$)"));
-    if .hooks then
-      (.hooks | with_entries(.value |= map(select(is_clued | not))) | with_entries(select(.value | length > 0))) as $h
-      | if $h == {} then del(.hooks) else .hooks = $h end
-    else . end' && echo "clued: removed clued hooks from $SETTINGS"
-fi
+# --- The status line and a settings hook mirror (the skill runs this too) ---
+"${PLUGIN_ROOT}/hooks/settings-cleanup" || true
 # --- Claude Code's telemetry: its settings pointing at the daemon, and the receiver's certificate ---
 # The env otlp-settings --on wrote (the HTTPS endpoint, the CA variables
 # naming clued's CA, or an old endpoint at the daemon's plain port) goes,
