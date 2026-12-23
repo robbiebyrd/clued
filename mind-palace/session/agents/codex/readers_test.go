@@ -539,13 +539,14 @@ func outputOf(id string, output any) session.Doc {
 // TestToolsOfAScript: a call no other line speaks of is whole, and what it
 // did is in its arguments too, where search looks.
 func TestToolsOfAScript(t *testing.T) {
-	withOutput := regexp.MustCompile(`picture a script made|web search|a page`)
+	withOutput := regexp.MustCompile(`picture a script made|web search|a search|a page`)
 	for line, want := range map[string]string{
 		"a web search a script made":              `web_search {"queries":null,"query":"atif schema","type":"search"} {"type":"search","search":{"query":"atif schema","source":"web"}}`,
 		"a picture a script made":                 `image_generation null {"type":"generate_media","generate_media":{"modality":"image","prompt":"a blue door"}}`,
 		"a picture a script made, kept as a file": `image_generation null {"type":"generate_media","generate_media":{"modality":"image","prompt":"a green door"}}`,
 		"a pause of a script":                     `sleep {"duration_ms":500} null`,
 		"legacy mode, a page a script opened":     `web_search {"type":"open_page","url":"https://atif.example"} {"type":"web_fetch","web_fetch":{"url":"https://atif.example"}}`,
+		"legacy migrated, a search of a script":   `web_search {"query":"atif steps","type":"search"} {"type":"search","search":{"query":"atif steps","source":"web"}}`,
 		"legacy mode, a picture a script made":    `image_generation null {"type":"generate_media","generate_media":{"modality":"image","prompt":"a white door"}}`,
 		"a picture a script looked at":            `view_image {"path":"/work/shot.png"} {"type":"file_read","file_read":{"path":"/work/shot.png"}}`,
 		"a command on Windows":                    `exec_command {"cmd":"Get-ChildItem","workdir":"C:/work/shop"} {"type":"shell_command","shell_command":{"command":"Get-ChildItem","cwd":"C:/work/shop","exit_code":0}}`,
@@ -649,6 +650,7 @@ func TestAddressOfAPage(t *testing.T) {
 		for _, raw := range []string{
 			`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"Extension","kind":"web.search","id":"exec-a",` + fields + `}}}`,
 			`{"type":"event_msg","payload":{"type":"web_search_end","call_id":"exec-a",` + fields + `}}`,
+			`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"WebSearch","id":"exec-a",` + fields + `}}}`,
 		} {
 			line := tail.DecodeLine(raw)
 			checkRecord(t, 1, line)
@@ -678,6 +680,7 @@ func TestHitsOfAWebSearch(t *testing.T) {
 		for _, raw := range []string{
 			`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"Extension","kind":"web.search","id":"exec-a","action":{"type":"search","query":"go"},"results":` + results + `}}}`,
 			`{"type":"event_msg","payload":{"type":"web_search_end","call_id":"exec-a","action":{"type":"search","query":"go"},"results":` + results + `}}`,
+			`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"WebSearch","id":"exec-a","action":{"type":"search","query":"go"},"results":` + results + `}}}`,
 		} {
 			line := tail.DecodeLine(raw)
 			checkRecord(t, 1, line)

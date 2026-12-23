@@ -214,3 +214,5 @@
 {"timestamp":"2026-01-15T10:00:24.200Z","type":"retained_context","payload":{"type":"verified_answer","call_id":"call_18","questions":[{"question":"Which store?\nMongoDB: kept","answer":"MongoDB"}],"acceptance_order":1}}
 # a record of a new type
 {"timestamp":"2026-01-15T10:00:25.000Z","type":"brand_new","payload":{"text":"secret"}}
+# legacy migrated, a search of a script: thread-store/src/local/rollout_migration/legacy_event.rs
+{"timestamp":"2026-01-15T10:00:26.000Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"WebSearch","id":"exec-00000000-0000-4000-8000-000000000014","query":"atif steps","action":{"type":"search","query":"atif steps"},"results":[{"type":"text_result","domain":"atif.example","ref_id":"turn0search0","snippet":"The steps of a transcript","title":"ATIF steps","url":"https://atif.example/steps"}]},"completed_at_ms":1768471226000}}

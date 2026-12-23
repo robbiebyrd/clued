@@ -453,7 +453,11 @@ Observed, unless it says otherwise:
   `openPage`, `findInPage`) and `results` (title, address, snippet); the
   legacy event writes `open_page`. The hosted search gives no results. For a
   page known from an earlier search (`findInPage` with a `ref_id`) the
-  action's `url` is null and only `results[0].url` has the address.
+  action's `url` is null and only `results[0].url` has the address. When
+  Codex migrates a legacy rollout, `web_search_end` becomes a `WebSearch` item
+  with the same id, action and results, not an `Extension` item (from source,
+  `legacy_event.rs`; the feature is off by default in 0.179.0). A script's
+  search is told from the copy of a hosted one by its id, `exec-…`.
 - Taking turns back (`thread/revert`) starts a second file with the same
   thread id, `rollout-<time>-<thread id>_<rollout id>.jsonl`. Its first line
   is a `session_meta` whose `history_base` names the thread itself; ordinals
@@ -513,7 +517,8 @@ Still from source only:
   pause, picture generation in every form, `close_agent` and the older agent
   tools, an output without a call, a hosted page or find in page;
 - the legacy mode: raw reasoning, a refused MCP call, a declined patch, a
-  subagent's start, a generated picture, the copy of a hosted search;
+  subagent's start, a generated picture, the copy of a hosted search, a
+  script's search in a rollout migrated from it;
 - turns and settings: the usage limit, an HTTP status in an error, a turn
   another one replaced, `thread_rolled_back`, granular approvals, cache
   writes;

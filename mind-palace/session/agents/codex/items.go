@@ -49,6 +49,10 @@ func (d *decoder) turnItem(item session.Doc, at times) {
 		d.imageView(id, item, at)
 	case "Extension":
 		d.extension(id, value.Str(item, "kind"), item, at)
+	case "WebSearch":
+		// A copy of what the provider ran or, in a rollout migrated from the
+		// legacy mode, a script's own search, which its id tells apart.
+		d.extension(id, extensionSearch, item, at)
 	default:
 		if !slices.Contains(quietTurnItems, typ) {
 			d.note("the type of the item is unknown")
@@ -283,16 +287,17 @@ func (d *decoder) imageView(id string, item session.Doc, at times) {
 }
 
 // The kinds of an Extension item (ext/items/src/lib.rs), by which the web
-// search, the picture and the pause of a script are told apart. The item
-// types WebSearch and ImageGeneration are copies of what the provider ran.
+// search, the picture and the pause of a script are told apart. An item of
+// type ImageGeneration is always a copy of what the provider ran.
 const (
 	extensionSearch = "web.search"
 	extensionImage  = "image_gen.generation"
 	extensionSleep  = "clock.sleep"
 )
 
-// extension reads an Extension item or, in the legacy mode, the event of the
-// same call. The model's own call has lines of its own.
+// extension reads an Extension item, the event of the same call in the
+// legacy mode, or the WebSearch item that Codex's migration makes of that
+// event. The model's own call has lines of its own.
 func (d *decoder) extension(id, kind string, item session.Doc, at times) {
 	a := record.Action{ActionID: id, Output: []record.Part{}}
 	switch kind {

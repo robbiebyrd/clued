@@ -215,3 +215,5 @@ a record of the harness: none
 a record of a new type
     {"v":1,"agent":"codex","native":"brand_new","timestamp":"2026-01-15T10:00:25.000Z"}
     note: the type of the line is unknown
+legacy migrated, a search of a script
+    {"v":1,"agent":"codex","native":"event_msg:item_completed:WebSearch","timestamp":"2026-01-15T10:00:26.000Z","events":[{"action":{"action_id":"exec-00000000-0000-4000-8000-000000000014","name":"web_search","arguments":{"query":"atif steps","type":"search"},"output":[{"type":"text","text":"ATIF steps (https://atif.example/steps)\nThe steps of a transcript"}],"end_time":"2026-01-15T10:00:26.000Z","canonical":{"type":"search","search":{"query":"atif steps","source":"web"}},"extensions":{"com.robbiebyrd.clued":{"result_kind":"text"}}}}]}
