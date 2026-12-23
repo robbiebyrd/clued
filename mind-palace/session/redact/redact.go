@@ -18,9 +18,16 @@ import (
 
 // WordStart is the part of a credential pattern that matches where a word
 // starts, also right after an escape such as \n in JSON, a program or a shell
-// command, whose last letter would hide the start from \b. The escape is its
-// group, which a caller writes back in front of the mask.
-const WordStart = `(\\(?:[abefnrtv]|[0-7]{1,3}|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4})|\b)`
+// command or %0A in an address, whose last letter would hide the start from
+// \b. The escape is its group, which a caller writes back in front of the mask.
+// KeyStart is the same for a pattern that begins with sk-, without \a: that is
+// far more often a folder or a branch, C:\src\ask-first, than a bell.
+const (
+	WordStart = `(\\(?:a|` + escapes
+	KeyStart  = `(\\(?:` + escapes
+
+	escapes = `[befnrtv]|0?[0-7]{1,3}|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})|%(?:25)*[0-9A-Fa-f]{2}|\b)`
+)
 
 // Rule is a named pattern whose matches are replaced by [REDACTED:<name>].
 type Rule struct {
@@ -50,7 +57,7 @@ func (rule Rule) mask(s string) (string, bool) {
 // redactPatterns entry masks them too when wanted.
 var Builtin = []Rule{
 	{"private-key", regexp.MustCompile(`()-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`), "-----BEGIN "},
-	{"api-key", regexp.MustCompile(WordStart + `sk-[A-Za-z0-9_-]{20,}`), "sk-"},
+	{"api-key", regexp.MustCompile(KeyStart + `sk-[A-Za-z0-9_-]{20,}`), "sk-"},
 	{"aws-key", regexp.MustCompile(WordStart + `AKIA[0-9A-Z]{16}\b`), "AKIA"},
 	{"jwt", regexp.MustCompile(WordStart + `eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b`), "eyJ"},
 	{"github-token", regexp.MustCompile(WordStart + `(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b`), "_"},

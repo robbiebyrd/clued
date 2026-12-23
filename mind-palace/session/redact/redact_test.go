@@ -101,14 +101,17 @@ func TestStringMasksBehindAWrittenEscape(t *testing.T) {
 	r, _ := New(nil)
 	for rule, secret := range madeUpSecrets() {
 		mask := "[REDACTED:" + rule + "]"
-		for _, escape := range []string{`\n`, `\r`, `\t`, `\b`, `\f`, `\a`, `\e`, `\v`, `\0`, `\012`, `\x0A`, `\u000a`, `\u003c`, `\\n`, `\"`, `\\`, "\n"} {
+		for _, escape := range []string{`\n`, `\r`, `\t`, `\b`, `\f`, `\a`, `\e`, `\v`, `\0`, `\012`, `\0012`, `\x0A`, `\u000a`, `\u003c`, `\U0000000a`, `%0A`, `%3d`, `%250A`, `\\n`, `\"`, `\\`, "\n"} {
+			if escape == `\a` && rule == "api-key" {
+				continue // see TestStringLeavesFolderNames
+			}
 			in := "printf 'a" + escape + secret + escape + secret + `\nEND'`
 			want := "printf 'a" + escape + mask + escape + mask + `\nEND'`
 			if got, fired := r.String(in); got != want || !reflect.DeepEqual(fired, []string{rule}) {
 				t.Errorf("got %s, %v; want %s", got, fired, want)
 			}
 		}
-		for _, no := range []string{"n", `\q`, `\nx`, `\x0`, `\u00`} { // no word starts there
+		for _, no := range []string{"n", `\q`, `\nx`, `\x0`, `\u00`, `\U0000000`, `%0`, `%n`} { // no word starts there
 			if in := "a" + no + secret; !unchanged(r, in) {
 				t.Errorf("%s was changed", in)
 			}
@@ -118,6 +121,27 @@ func TestStringMasksBehindAWrittenEscape(t *testing.T) {
 		if !unchanged(r, in) {
 			t.Errorf("%s was changed", in)
 		}
+	}
+}
+
+// TestStringLeavesFolderNames: \a in front of sk- is a folder or branch named
+// ask-…, not a bell.
+func TestStringLeavesFolderNames(t *testing.T) {
+	r, _ := New(nil)
+	for _, in := range []string{
+		`C:\src\ask-question-dialog-component\index.ts`,
+		`{"path":"C:\\src\\ask-question-dialog-component\\index.ts"}`,
+		`git checkout feat\ask-user-question-tool-support`,
+		`/feat%2Fask-user-question-tool-support`,
+	} {
+		if !unchanged(r, in) {
+			got, _ := r.String(in)
+			t.Errorf("%s became %s", in, got)
+		}
+	}
+	paths := map[string]any{`C:\work\ask-question-service-backend\main.go`: `C:\work\ask-question-service-backend`}
+	if got, fired := r.Value(paths); !reflect.DeepEqual(got, any(paths)) || fired != nil {
+		t.Errorf("got %v, %v", got, fired)
 	}
 }
 

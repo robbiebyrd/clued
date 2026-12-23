@@ -72,10 +72,10 @@ func (p redactionPattern) mask(text string) string {
 // flag: RE2 folds U+212A (Kelvin sign) and U+017F to K and S under (?i),
 // JavaScript's i flag does not. Every match holds the text of has, which is
 // much faster to look for than the pattern. A credential also starts after an
-// escape (WordStart), which stays in front of the mask.
+// escape (WordStart, KeyStart), which stays in front of the mask.
 var redactionPatterns = []redactionPattern{
 	// Hyphens and underscores are part of real keys (sk-ant-api03-…, sk-proj-…).
-	{"api-key", "sk-", regexp.MustCompile(redaction.WordStart + `sk-[A-Za-z0-9_-]{20,}`)},
+	{"api-key", "sk-", regexp.MustCompile(redaction.KeyStart + `sk-[A-Za-z0-9_-]{20,}`)},
 	{"email", "@", regexp.MustCompile(`()\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`)},
 	{"aws-key", "AKIA", regexp.MustCompile(redaction.WordStart + `AKIA[0-9A-Z]{16}\b`)},
 	{"jwt", "eyJ", regexp.MustCompile(redaction.WordStart + `eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b`)},
