@@ -100,3 +100,89 @@ func TestSkillsAreAgentSkills(t *testing.T) {
 		}
 	}
 }
+
+// Codex's hooks run the launcher in clued's data folder and are removed by
+// the record in that folder, so the uninstall skill removes them before
+// anything deletes the folder.
+
+const (
+	codexRecord     = "~/.claude/plugins/data/clued/codex-hooks.json"
+	codexRecordCopy = "~/.clued-uninstall/codex-hooks.json"
+	codexRemoval    = `"${CLAUDE_PLUGIN_ROOT}/scripts/clued" hook uninstall --agent codex --record-file ` + codexRecord
+)
+
+// removesDataDir matches a command that deletes the whole data folder (or its
+// launcher), not one of the folders inside it.
+var removesDataDir = regexp.MustCompile("(?m)rm -r?f +~/\\.claude/plugins/data/clued(/?(\\s|`|$)|/bin)")
+
+func uninstallSkill(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(repoRoot(t), "skills", "clued-uninstall", "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// skillSection returns the "## <prefix>…" section of a skill, heading included.
+func skillSection(t *testing.T, skill, prefix string) string {
+	t.Helper()
+	start := strings.Index(skill, "\n## "+prefix)
+	if start < 0 {
+		t.Fatalf("no section %q", prefix)
+	}
+	rest := skill[start+1:]
+	if end := strings.Index(rest, "\n## "); end >= 0 {
+		return rest[:end]
+	}
+	return rest
+}
+
+func TestUninstallSkillDetectsCodexHooks(t *testing.T) {
+	skill := uninstallSkill(t)
+	want := "!`test -f " + codexRecord + ` && echo "codex hooks: installed" || echo "codex hooks: absent"` + "`"
+	if !strings.Contains(skillSection(t, skill, "Step 1 "), want) {
+		t.Errorf("Step 1 lacks the detection line %s", want)
+	}
+	if s := skillSection(t, skill, "Step 2 "); !strings.Contains(s, "remove clued's Codex hooks") || !strings.Contains(s, "codex hooks: installed") {
+		t.Error("Step 2 does not offer to remove clued's Codex hooks when the record is present")
+	}
+}
+
+func TestUninstallSkillRemovesCodexHooksFirst(t *testing.T) {
+	skill := uninstallSkill(t)
+	at := strings.Index(skill, codexRemoval)
+	if at < 0 {
+		t.Fatalf("the skill does not run %s", codexRemoval)
+	}
+	removals := removesDataDir.FindAllStringIndex(skill, -1)
+	if len(removals) == 0 {
+		t.Fatal("found no command that removes the data folder: the pattern is out of date")
+	}
+	for _, r := range removals {
+		if r[0] < at {
+			t.Errorf("the data folder is removed before the Codex hooks, at: %q", skill[r[0]:r[1]])
+		}
+	}
+}
+
+func TestUninstallSkillKeepsTheCodexRecordOnFailure(t *testing.T) {
+	step := skillSection(t, uninstallSkill(t), "Step 4b ")
+	for _, want := range []string{
+		"If the command fails",
+		"umask 077",
+		"cp " + codexRecord + " " + codexRecordCopy,
+		"chmod 600 " + codexRecordCopy,
+		"clued-hook hook run --agent codex",
+		"by hand",
+		"warning",
+		"pointing at a missing launcher",
+	} {
+		if !strings.Contains(step, want) {
+			t.Errorf("the Codex step lacks %q", want)
+		}
+	}
+	if !strings.Contains(skillSection(t, uninstallSkill(t), "Step 8 "), "Codex hooks") {
+		t.Error("Step 8 does not report the Codex hooks' state")
+	}
+}

@@ -26,6 +26,7 @@ Run these checks to discover what exists on this machine:
 !`test -d ~/.claude/plugins/data/clued/bin && echo "binary dir: present" || echo "binary dir: absent"`
 !`test -d ~/.claude/plugins/data/clued/catchup && echo "catch-up state: present" || echo "catch-up state: absent"`
 !`test -d ~/.claude/plugins/data/clued/codesync && echo "code sync state: present" || echo "code sync state: absent"`
+!`test -f ~/.claude/plugins/data/clued/codex-hooks.json && echo "codex hooks: installed" || echo "codex hooks: absent"`
 !`test -f ~/.claude/plugins/data/clued/hook.log -o -f ~/.claude/plugins/data/clued/relay.log && echo "hook log: present" || echo "hook log: absent"`
 !`test -d ~/mongodb && echo "mongodb tarball: present at ~/mongodb" || echo "mongodb tarball: absent"`
 !`docker ps -a --filter name=transcripts-mongo --format '{{.Names}} {{.Status}}' 2>/dev/null | grep -q . && echo "docker mongodb: container present" || echo "docker mongodb: absent"`
@@ -40,6 +41,7 @@ Use AskUserQuestion to confirm scope before touching anything. Example options:
 
 - **Services** (only if the daemon is running; in clued server mode nothing runs on this machine): stop the daemon (its socket `~/.claude/plugins/data/clued/daemon.sock` and port 8085); the MCP server is started by Claude Code and ends with the session
 - **launchd plist** (macOS, only if plist is present): unload and remove `~/Library/LaunchAgents/org.mongodb.mongod.plist`
+- **Codex hooks** (only if Step 1 said `codex hooks: installed`): remove clued's Codex hooks (the entries clued wrote to Codex's `hooks.json`, and their trust rows in `config.toml`). They run the launcher `bin/clued-hook` in the config folder and are removed by the record `codex-hooks.json` there, so recommend this whenever the config folder goes
 - **Config** (only if present): remove `~/.claude/plugins/data/clued/` (includes `bin/`, which holds the downloaded release binary, and in server mode the token in `config.json`, the WAL of events the server has not received yet, the catch-up state and the hook log) and remove any legacy `mcpServers.clued` entry from `~/.claude/settings.json`
 - **Context cache** (when the user keeps the config, only if present): remove `~/.claude/plugins/data/clued/context/` (the collected context of each project: memory notes, recent commands, git state); the next render collects again. `context-templates/` holds the user's own templates and stays
 - **Relay state** (clued server mode, when the user keeps the config): remove `~/.claude/plugins/data/clued/catchup/` (per-session transcript offsets and lock files), `~/.claude/plugins/data/clued/codesync/` (per-worktree code sync state: paths and hashes, never content) and `~/.claude/plugins/data/clued/hook.log` (and the remote-mode log older clued versions wrote); the next hook resumes from the start of each transcript, which the server deduplicates
@@ -102,7 +104,27 @@ rm ~/Library/LaunchAgents/org.mongodb.mongod.plist
 echo "launchd plist removed"
 ```
 
+## Step 4b — Remove clued's Codex hooks (if the record is present)
+
+Skip this step when Step 1 said `codex hooks: absent`. Do it before Step 5: removing `~/.claude/plugins/data/clued` takes away both the launcher the Codex hooks run and the record of what clued wrote.
+
+If the user chose to remove the config folder but not the Codex hooks, warn them that Codex will be left with hooks pointing at a missing launcher and that the record needed to remove them will be gone, and ask again. If they still want the hooks left in place, do not run the command below; keep a copy of the record (the second block) before Step 5 and tell them where it is.
+
+If they chose to remove the hooks:
+```bash
+"${CLAUDE_PLUGIN_ROOT}/scripts/clued" hook uninstall --agent codex --record-file ~/.claude/plugins/data/clued/codex-hooks.json
+```
+It prints JSON. If `result.warning` is there (Codex's `config.toml` does not parse, so clued's trust rows were left in it), show the user the warning; the hooks and the record are removed.
+
+If the command fails (a non-zero exit or `"ok": false`), show the user the error. When they keep the config folder, the record stays at `~/.claude/plugins/data/clued/codex-hooks.json`; tell them so. When the config folder is about to be removed, keep a copy of the record first:
+```bash
+(umask 077; mkdir -p ~/.clued-uninstall && cp ~/.claude/plugins/data/clued/codex-hooks.json ~/.clued-uninstall/codex-hooks.json) && chmod 600 ~/.clued-uninstall/codex-hooks.json && echo "record kept at ~/.clued-uninstall/codex-hooks.json"
+```
+Either way, tell the user where the record is and that they must remove the entries that run `clued-hook hook run --agent codex` from Codex's `hooks.json` (in `$CODEX_HOME`, else `~/.codex`) by hand. If the copy fails too, say so and ask before Step 5 removes the only record.
+
 ## Step 5 — Remove config and unregister MCP (if confirmed)
+
+If Step 1 said `codex hooks: installed`, finish Step 4b before anything here.
 
 The stdio MCP server is declared by the plugin's `.mcp.json` and goes away with the plugin. Older setups may have left a `"clued"` key under `mcpServers` in `~/.claude/settings.json`; if present, remove it with the Edit tool. If `mcpServers` becomes empty, remove it entirely.
 
@@ -127,7 +149,7 @@ rm -f ~/.claude/plugins/data/clued/hook.log ~/.claude/plugins/data/clued/relay.l
 echo "catch-up state and hook log removed"
 ```
 
-The non-interactive `hooks/uninstall` does the same: it stops the daemon only in local mode and only when one answers (on its socket, or an older one on its port), removes a socket a dead daemon left (a socket of the user's, never a symlink), stops the server stack when `~/.clued-server/docker-compose.yml` or `down.sh` exists (unless `--keep-server`; `--purge-server` also removes its volume and directory, after `server trust --remove`, printing the commands that still need root and keeping the CA as `~/clued-server-ca.pem` for them), removes the plist only when present, always removes `catchup/`, `codesync/`, the remote-mode log of older versions, the context cache `context/`, the telemetry settings (`otlp-settings --off`) and the OTLP certificate folder `otlp-tls/`, and removes the config directory unless `--keep-config` is given.
+The non-interactive `hooks/uninstall` covers the same cleanup without asking: it stops the daemon only in local mode and only when one answers (on its socket, or an older one on its port), removes a socket a dead daemon left (a socket of the user's, never a symlink), stops the server stack when `~/.clued-server/docker-compose.yml` or `down.sh` exists (unless `--keep-server`; `--purge-server` also removes its volume and directory, after `server trust --remove`, printing the commands that still need root and keeping the CA as `~/clued-server-ca.pem` for them), removes the plist only when present, always removes `catchup/`, `codesync/`, the remote-mode log of older versions, the context cache `context/`, the telemetry settings (`otlp-settings --off`) and the OTLP certificate folder `otlp-tls/`, removes clued's Codex hooks when the record `codex-hooks.json` is there (keeping a copy of the record in `~/.clued-uninstall/` if that fails and the config directory is about to go), and removes the config directory unless `--keep-config` is given. It also does what the steps here do not: it puts back the status line clued replaced, removes a `settings.json` hook mirror and the hook launcher, and removes the peer guard's state, the memory run state and what older versions left (the claude-remember listener and its ingest state).
 
 ## Step 6 — Remove MongoDB binaries (if confirmed)
 
@@ -185,7 +207,7 @@ Plans and stories keep their Markdown files in each repository either way.
 
 ## Step 8 — Confirm to user
 
-Summarise what was removed and what was kept (in clued server mode: that the data on the server is untouched and the token is still valid until the operator revokes it).
+Summarise what was removed and what was kept (in clued server mode: that the data on the server is untouched and the token is still valid until the operator revokes it). When Step 1 said `codex hooks: installed`, say what state the Codex hooks are in: removed (with any warning), left in place because the user chose so, or not removed because the command failed; in the last two cases name where the record is and that the entries running `clued-hook hook run --agent codex` must be removed by hand.
 
 ## Step 9 — Tell the user to uninstall the Claude Code plugin
 
