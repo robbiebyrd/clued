@@ -69,7 +69,8 @@ func (p Paths) Match(path string) (pattern string, ok bool) {
 	}
 }
 
-// Store is a session.Store whose writes are redacted (when R is set) and
+// Store is a session.Store whose writes are redacted (when R is set; a
+// line's original text in place, and dropped when it is not the line's) and
 // whose sessions under an excluded path are never written: their session
 // record, hook events, transcript and subagent lines and blobs are dropped.
 // A session is known to be excluded from the cwd or project path of its
@@ -309,6 +310,26 @@ func (s *Store) InsertHookEvent(ctx context.Context, ev session.Doc) error {
 	return s.Store.InsertHookEvent(ctx, ev)
 }
 
+// line masks the fields of a transcript line: the line, and its original text
+// in place. An original that is not the text of the line is dropped, because
+// what it holds could then not be told to be masked. originalBytes becomes
+// the length before the first masking that changed it.
+func (r *Redactor) line(line *any, redacted *[]string, original *string, originalBytes *int) {
+	masked, fired := r.Value(*line)
+	*line, *redacted = masked, Merge(*redacted, fired)
+	if *original == "" {
+		return
+	}
+	text, ok := r.lineText(*original, masked)
+	switch {
+	case !ok:
+		*originalBytes = 0
+	case *originalBytes == 0 && len(text) != len(*original):
+		*originalBytes = len(*original)
+	}
+	*original = text
+}
+
 func (s *Store) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
 	for _, l := range lines {
 		s.excludesLine(l.AccountID, l.SessionID, l.Agent, l.Cwd, l.Seq, l.Line)
@@ -322,8 +343,7 @@ func (s *Store) UpsertTranscriptLines(ctx context.Context, lines []session.Trans
 			continue
 		}
 		if s.R != nil {
-			masked, fired := s.R.Value(l.Line)
-			l.Line, l.Redacted = masked, Merge(l.Redacted, fired)
+			s.R.line(&l.Line, &l.Redacted, &l.Original, &l.OriginalBytes)
 		}
 		kept = append(kept, l)
 	}
@@ -338,8 +358,7 @@ func (s *Store) UpsertSubagentLine(ctx context.Context, l session.SubagentLine) 
 		return nil
 	}
 	if s.R != nil {
-		masked, fired := s.R.Value(l.Line)
-		l.Line, l.Redacted = masked, Merge(l.Redacted, fired)
+		s.R.line(&l.Line, &l.Redacted, &l.Original, &l.OriginalBytes)
 	}
 	return s.Store.UpsertSubagentLine(ctx, l)
 }
@@ -359,8 +378,7 @@ func (s *Store) UpsertSubagentLines(ctx context.Context, lines []session.Subagen
 			continue
 		}
 		if s.R != nil {
-			masked, fired := s.R.Value(l.Line)
-			l.Line, l.Redacted = masked, Merge(l.Redacted, fired)
+			s.R.line(&l.Line, &l.Redacted, &l.Original, &l.OriginalBytes)
 		}
 		kept = append(kept, l)
 	}

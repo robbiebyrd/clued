@@ -21,6 +21,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/server/httpapi"
 	"github.com/robbiebyrd/clued/mind-palace/server/projects"
 	"github.com/robbiebyrd/clued/mind-palace/service"
+	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/store"
 	"github.com/robbiebyrd/clued/mind-palace/store/memstore"
@@ -341,5 +342,20 @@ func TestCluedPublishesStoreAPIWrites(t *testing.T) {
 	ws.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
 	if _, data, err := ws.ReadMessage(); err == nil {
 		t.Errorf("a second legacy frame arrived: %s", data)
+	}
+}
+
+// The host of the routes says whether its store keeps other agents' lines.
+func TestTranscriptLinesOption(t *testing.T) {
+	for on, want := range map[bool]struct{ version, status int }{true: {session.TranscriptLinesVersion, http.StatusOK}, false: {0, http.StatusNotFound}} {
+		ts, _, _, _ := newCluedServerWith(t, func(o *CluedOptions) { o.TranscriptLines = on })
+		_, env := call(t, ts, "GET", "/api/v1/session/capabilities", "", tokenAB, "")
+		var caps session.Capabilities
+		if err := json.Unmarshal(env.Result, &caps); err != nil || caps.TranscriptLines != want.version {
+			t.Errorf("with the option %v: capabilities %s, %v; want transcriptLines %d", on, env.Result, err, want.version)
+		}
+		if status, _ := call(t, ts, "POST", "/api/v1/session/transcript-lines/originals", `{"sessionId":"s1"}`, tokenAB, ""); status != want.status {
+			t.Errorf("with the option %v: originals = %d, want %d", on, status, want.status)
+		}
 	}
 }

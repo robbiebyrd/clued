@@ -19,7 +19,7 @@ import (
 var OwnershipCases = []string{
 	caseSessionOwner, caseLineOwner, caseSubagentOwner, caseBlobOwner, caseUnwrittenKeys,
 	caseGitInfo, caseUnownedDocs, caseFirstWriteRace, caseSameAccountRace, caseExclusionOwner,
-	caseRecordOwner, caseModelOwner, caseActionOwner,
+	caseRecordOwner, caseModelOwner, caseActionOwner, caseOriginalOwner, caseOriginalUnwritten, caseOriginalDelete,
 }
 
 const (
@@ -36,6 +36,10 @@ const (
 	caseRecordOwner     = "a write of another account neither sets, changes nor removes the agent and record of a line"
 	caseModelOwner      = "the model of a line's record is the account's own"
 	caseActionOwner     = "the lines of one action are counted for each account by its own lines"
+
+	caseOriginalOwner     = "no account reads, sets, changes or removes the original text of another account's line"
+	caseOriginalUnwritten = "the original text of a line left out takes no key of the session's owner"
+	caseOriginalDelete    = "no account deletes the original texts of another account's lines"
 )
 
 // lineFrom is a transcript line whose content says who wrote it.
@@ -244,8 +248,9 @@ func firstWriteRace(t *testing.T, s session.Store) {
 			var lines []session.TranscriptLine
 			var subs []session.SubagentLine
 			for seq := range seqs {
-				lines = append(lines, lineFrom(sid, seq, acc, acc))
-				subs = append(subs, subLineFrom(sid, seq, acc, acc))
+				l, sub := lineFrom(sid, seq, acc, acc), subLineFrom(sid, seq, acc, acc)
+				l.Original, sub.Original = acc, acc
+				lines, subs = append(lines, l), append(subs, sub)
 			}
 			fns = append(fns,
 				func() error {
@@ -261,6 +266,11 @@ func firstWriteRace(t *testing.T, s session.Store) {
 		var owners, seen []string
 		subs, blobs := 0, 0
 		for _, acc := range accounts {
+			for _, subagent := range []string{"", "ag"} {
+				for _, l := range ok(s.OriginalLines(ctx, session.OriginalQuery{AccountID: acc, SessionID: sid, SubagentID: subagent})) {
+					eq(t, "the writer of the original", l.Original, acc)
+				}
+			}
 			if d, err := s.GetSession(ctx, acc, sid); err == nil {
 				owners = append(owners, acc)
 				eq(t, "the owner's cwd", d["cwd"], "/"+acc)
@@ -350,6 +360,7 @@ func exclusionOwner(t *testing.T, s session.Store) {
 			line.AccountID, line.Cwd = "acc", "/a"
 			must(t, w.write(line))
 			eq(t, w.name+": who has the line after an excluded one in "+cwd, rawLine(t, s, w.collection, sid)["account_id"], "acc")
+			eq(t, w.name+": its original", originalsOf(s, "acc", w.name, sid), []session.OriginalLine{{Original: codexText, OriginalBytes: 40}})
 		}
 	}
 
@@ -457,5 +468,108 @@ func actionOwner(t *testing.T, s session.Store) {
 	}
 	for acc, want := range map[string][]string{"acc": {"11:00/tool_failure=1"}, "other": {"10:00/tool_failure=1"}, "third": {}} {
 		eq(t, "errors of "+acc, hourCountKeys(ok(s.ErrorCounts(ctx, session.CountQuery{AccountID: acc}))), want)
+	}
+}
+
+// originalsOf are the original texts the account reads of the lines that the
+// write w of lineWrites stored.
+func originalsOf(s session.Store, account, w, sid string) []session.OriginalLine {
+	return ok(s.OriginalLines(ctx, session.OriginalQuery{AccountID: account, SessionID: sid, SubagentID: writtenAs[w]}))
+}
+
+// originalOwner: the original text goes with its line. A write of another
+// account over it is no error, and every reader finds what it found before,
+// whether the session has a record or only the line does.
+func originalOwner(t *testing.T, s session.Store) {
+	for _, owner := range []string{"acc", "unknown", ""} {
+		for _, recorded := range []bool{false, true} {
+			for _, w := range lineWrites(s) {
+				for _, c := range []struct{ name, theirs, others string }{
+					{"over an original", codexText, `{"by":"other"}`},
+					{"without one, over an original", codexText, ""},
+					{"over a line without one", "", `{"by":"other"}`},
+				} {
+					sid := fmt.Sprintf("%s of %q, %s, session recorded: %v", w.name, owner, c.name, recorded)
+					line := func(account, text string) session.TranscriptLine {
+						l := codexLine(sid, 0)
+						l.AccountID, l.Original, l.OriginalBytes = account, text, 2*len(text)
+						return l
+					}
+					if recorded {
+						must(t, s.UpsertSession(ctx, session.Session{SessionID: sid, AccountID: owner, LastSeen: t0}))
+					}
+					must(t, w.write(line(owner, c.theirs)))
+					must(t, w.write(line("other", c.others)))
+
+					eq(t, sid+": the owner reads", originalsOf(s, owner, w.name, sid), []session.OriginalLine{{Original: c.theirs, OriginalBytes: 2 * len(c.theirs)}})
+					for _, account := range []string{"other", "third", "acc", "unknown", ""} {
+						if account != owner {
+							eq(t, fmt.Sprintf("%s: %q reads", sid, account), originalsOf(s, account, w.name, sid), []session.OriginalLine{})
+						}
+					}
+					must(t, w.write(line(owner, `{"later":1}`)))
+					eq(t, sid+": the owner's later write", originalsOf(s, owner, w.name, sid), []session.OriginalLine{{Original: `{"later":1}`, OriginalBytes: 22}})
+				}
+			}
+		}
+	}
+}
+
+// originalUnwritten: of a batch, the lines for a session that another account
+// has a record of are left out with their texts, and the others keep theirs.
+func originalUnwritten(t *testing.T, s session.Store) {
+	const theirs, own = "theirs", "own"
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: theirs, AccountID: "acc", LastSeen: t0}))
+	batch := func(account, text string, sids ...string) {
+		t.Helper()
+		var lines []session.TranscriptLine
+		var subs []session.SubagentLine
+		for seq := range 2 {
+			for _, sid := range sids {
+				l, sub := lineFrom(sid, seq, account, account), subLineFrom(sid, seq, account, account)
+				l.Original, sub.Original = text, text
+				lines, subs = append(lines, l), append(subs, sub)
+			}
+		}
+		must(t, s.UpsertTranscriptLines(ctx, lines))
+		must(t, s.UpsertSubagentLines(ctx, subs))
+	}
+	check := func(what, account, sid string, want ...session.OriginalLine) {
+		t.Helper()
+		for _, subagent := range []string{"", "ag"} {
+			got := ok(s.OriginalLines(ctx, session.OriginalQuery{AccountID: account, SessionID: sid, SubagentID: subagent}))
+			eq(t, what+", subagent "+subagent, got, append([]session.OriginalLine{}, want...))
+		}
+	}
+	batch("other", "b", theirs, own)
+	check("the other account of the owner's session", "other", theirs)
+	check("the owner before a write", "acc", theirs)
+	check("the batch's other lines", "other", own, session.OriginalLine{Original: "b"}, session.OriginalLine{Seq: 1, Original: "b"})
+	batch("acc", "a", theirs)
+	check("the owner after its write", "acc", theirs, session.OriginalLine{Original: "a"}, session.OriginalLine{Seq: 1, Original: "a"})
+}
+
+// originalDelete has three writers' lines in one session, as an id they all
+// wrote before anyone had a record of it.
+func originalDelete(t *testing.T, s session.Store) {
+	for name, del := range map[string]func(account, sid string){
+		"DeleteSessions": func(account, sid string) {
+			ok(s.DeleteSessions(ctx, session.ForgetQuery{AccountID: account, SessionIDs: []string{sid}}))
+		},
+		"PurgeContent":  func(account, sid string) { ok(s.PurgeContent(ctx, account, []string{sid})) },
+		"DeleteAccount": func(account, _ string) { ok(s.DeleteAccount(ctx, account)) },
+	} {
+		for _, w := range lineWrites(s) {
+			sid := name + " " + w.name
+			for seq, account := range []string{"acc", "other", ""} {
+				l := codexLine(sid, seq)
+				l.AccountID = account
+				must(t, w.write(l))
+			}
+			del("other", sid)
+			eq(t, sid+": who deleted its own", originalsOf(s, "other", w.name, sid), []session.OriginalLine{})
+			eq(t, sid+": the other account", originalsOf(s, "acc", w.name, sid), []session.OriginalLine{{Original: codexText, OriginalBytes: 40}})
+			eq(t, sid+": no account", originalsOf(s, "", w.name, sid), []session.OriginalLine{{Seq: 2, Original: codexText, OriginalBytes: 40}})
+		}
 	}
 }
