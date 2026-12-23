@@ -764,7 +764,9 @@ func (s *Store) RejectedToolUses(ctx context.Context, q session.ActivityQuery) (
 
 func (s *Store) LastModelBefore(ctx context.Context, sessionID string, seq int, at time.Time) (string, error) {
 	filter := key("session_id", sessionID, "$or", bson.A{
-		key("agent_line.model", key("$gt", "")),
+		// A copied fork holds usage records of its parent, which name that
+		// thread; the stored record leaves the thread out.
+		key("agent_line.model", key("$gt", ""), "line.payload.thread_id", key("$in", bson.A{nil, "", sessionID})),
 		// A line stored before there were records names its model itself.
 		key("agent_line", key("$exists", false), "agent", key("$exists", false), "line.type", "assistant",
 			"line.message.model", key("$exists", true, "$nin", bson.A{"", session.SyntheticModel})),

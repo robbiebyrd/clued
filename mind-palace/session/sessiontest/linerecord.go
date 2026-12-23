@@ -245,7 +245,14 @@ func lastModelWithAndWithoutRecords(t *testing.T, s session.Store) {
 	}
 	write(recording, session.AgentCodex, turn("gpt-a"))
 	last("a Codex line", "gpt-a")
-	eq(t, "below the Codex line", ok(s.LastModelBefore(ctx, "s1", seq-1, time.Time{})), "claude-c")
+	usage := func(thread, model string) map[string]any {
+		return map[string]any{"type": "token_usage_record", "payload": map[string]any{"thread_id": thread, "model": model, "usage": map[string]any{"input_tokens": 1.0}}}
+	}
+	write(recording, session.AgentCodex, usage("s0", "gpt-parent"))
+	last("a usage record of another thread", "gpt-a")
+	write(recording, session.AgentCodex, usage("s1", "gpt-b"))
+	last("a usage record of the session's own thread", "gpt-b")
+	eq(t, "below the Codex lines", ok(s.LastModelBefore(ctx, "s1", seq-3, time.Time{})), "claude-c")
 	eq(t, "not after a time", ok(s.LastModelBefore(ctx, "s1", -1, t0)), "")
 }
 

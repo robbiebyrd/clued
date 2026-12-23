@@ -639,10 +639,15 @@ func (s *Store) LastModelBefore(_ context.Context, sessionID string, seq int, at
 }
 
 // lineModel is the model of a line's record, or of the line itself when it
-// has neither a record nor an agent (stored before there were records).
+// has neither a record nor an agent (stored before there were records). A
+// line that names another thread, such as the usage records a copied fork
+// holds of its parent, gives none; the stored record leaves the thread out.
 func lineModel(d session.Doc) string {
 	if d["agent_line"] == nil && strOf(d, "agent") == "" {
 		return session.LineModel(d)
+	}
+	if thread := strOf(d.Map("line").Map("payload"), "thread_id"); thread != "" && thread != strOf(d, "session_id") {
+		return ""
 	}
 	return strOf(d.Map("agent_line"), "model")
 }

@@ -416,10 +416,11 @@ type Lookup interface {
 	// empty one, never every account's.
 	HookEventIDsByToolUse(ctx context.Context, accountID, sessionID string, toolUseIDs []string) ([]string, error)
 	// LastModelBefore is the model named by the newest line of the session
-	// that names one (its agent_line.model; for a line with neither a record
-	// nor an agent, session.LineModel) whose seq is
-	// below seq (any seq when seq is negative) and whose created_at is not
-	// after at (any time when at is zero); "" when there is none.
+	// that names one (its agent_line.model, unless line.payload.thread_id is
+	// another thread's; for a line with neither a record nor an agent,
+	// session.LineModel) whose seq is below seq (any seq when seq is
+	// negative) and whose created_at is not after at (any time when at is
+	// zero); "" when there is none.
 	LastModelBefore(ctx context.Context, sessionID string, seq int, at time.Time) (string, error)
 }
 
