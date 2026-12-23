@@ -1,11 +1,12 @@
 // Package ghprobe answers questions about the GitHub side of a repository
-// through the gh CLI: the open pull request of a branch, and any read-only
-// gh command a context collector wants to quote.
+// through the gh CLI: the open pull request of a branch, the visibility of a
+// repository, and any read-only gh command a context collector wants to quote.
 //
 // Allowed is the gate: only nouns and verbs that read state pass, so a probe
 // can never merge, create, delete, log in or open a browser. Everything that
 // goes wrong (gh missing, not authenticated, offline, a disallowed command)
-// maps to a sentinel from package collect; only BranchPR returns an error.
+// maps to a sentinel from package collect; only BranchPR and RepoVisibility
+// return an error.
 package ghprobe
 
 import (
@@ -181,6 +182,23 @@ func (p Probe) PRForBranch(ctx context.Context, branch string) string {
 		return collect.None
 	}
 	return "#" + strconv.Itoa(prs[0].Number) + ": " + prs[0].Title
+}
+
+// RepoVisibility asks GitHub for the visibility of the github.com repository
+// repo ("owner/name"): "PUBLIC", "PRIVATE" or "INTERNAL". The host is part of
+// the question, so GH_HOST never sends it elsewhere.
+func (p Probe) RepoVisibility(ctx context.Context, repo string) (string, error) {
+	out, err := p.runner().Run(ctx, p.Root, "gh", "repo", "view", "github.com/"+repo, "--json", "visibility")
+	if err != nil {
+		return "", err
+	}
+	var v struct {
+		Visibility string `json:"visibility"`
+	}
+	if err := json.Unmarshal([]byte(out), &v); err != nil {
+		return "", fmt.Errorf("gh repo view: %w", err)
+	}
+	return v.Visibility, nil
 }
 
 // ErrNotSetUp is returned by BranchPR when gh cannot answer here: gh is not

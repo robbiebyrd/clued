@@ -2,10 +2,11 @@
 id: 0030-nrn
 title: clued for Codex and other agents through open standards
 type: dsgn
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-21T14:44:18.065Z"
-updated: "2026-12-23T14:33:15.202Z"
+updated: "2026-12-23T15:55:20.670Z"
+completed: "2026-12-23T15:55:20.670Z"
 tags:
   - codex
   - agents
@@ -23,6 +24,7 @@ links:
     local: ~/clued
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
+  - 7d27cf17-fb92-477e-b060-e69bfbeb42bb
 ---
 
 # clued for Codex and other agents through open standards

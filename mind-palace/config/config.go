@@ -36,6 +36,17 @@ const (
 	LegacyEnvConfig = "PLAN_CONFIG"
 )
 
+// Values of sessionIds.
+const (
+	// SessionIDsAuto adds the id unless the documents are in a repository
+	// with a remote that is public or whose visibility is not known.
+	SessionIDsAuto = "auto"
+	// SessionIDsAlways adds it whatever the remotes are.
+	SessionIDsAlways = "always"
+	// SessionIDsNever adds none.
+	SessionIDsNever = "never"
+)
+
 // DefaultConfigFiles are looked up in the working directory, in order.
 var DefaultConfigFiles = []string{
 	"mind-palace.config.yaml", "mind-palace.config.yml", "mind-palace.config.json",
@@ -155,6 +166,10 @@ type Config struct {
 	// (session/codesync) whatever the machine's config.json says; unset or
 	// true leaves the decision to the machine (see CodeSyncAllowed).
 	CodeSync *bool `yaml:"codeSync" json:"codeSync,omitempty"`
+	// SessionIDs says when a write adds the session's id to a document's
+	// `sessions` field: SessionIDsAuto (also when empty), SessionIDsAlways
+	// or SessionIDsNever. Read it through SessionIDsMode.
+	SessionIDs string `yaml:"sessionIds" json:"sessionIds,omitempty"`
 	// GitHub is the github: section the GitHub App sync reads (plan 0011,
 	// ghsync.ParseRepoConfig): which branches of the repository sync. The
 	// client only accepts and validates it.
@@ -241,10 +256,11 @@ func DefaultStories() KindConfig {
 // Default returns the built-in configuration.
 func Default() *Config {
 	return &Config{
-		Plans:   DefaultPlans(),
-		Stories: DefaultStories(),
-		Storage: []StorageDef{{Name: "file", Kind: "file"}},
-		Server:  ServerConfig{Addr: "127.0.0.1:8087"},
+		Plans:      DefaultPlans(),
+		Stories:    DefaultStories(),
+		Storage:    []StorageDef{{Name: "file", Kind: "file"}},
+		Server:     ServerConfig{Addr: "127.0.0.1:8087"},
+		SessionIDs: SessionIDsAuto,
 	}
 }
 
@@ -286,13 +302,14 @@ func (fc *fileKindConfig) apply(c *KindConfig) {
 // only part of the defaults. The legacy top-level plan keys (plansDir, types,
 // statuses, workflow, priorities, efforts) still apply to plans.
 type fileConfig struct {
-	Plans    *fileKindConfig `yaml:"plans" json:"plans"`
-	Stories  *fileKindConfig `yaml:"stories" json:"stories"`
-	Storage  []StorageDef    `yaml:"storage" json:"storage"`
-	Server   *ServerConfig   `yaml:"server" json:"server"`
-	Remote   *RemoteConfig   `yaml:"remote" json:"remote"`
-	CodeSync *bool           `yaml:"codeSync" json:"codeSync"`
-	GitHub   *GitHubConfig   `yaml:"github" json:"github"`
+	Plans      *fileKindConfig `yaml:"plans" json:"plans"`
+	Stories    *fileKindConfig `yaml:"stories" json:"stories"`
+	Storage    []StorageDef    `yaml:"storage" json:"storage"`
+	Server     *ServerConfig   `yaml:"server" json:"server"`
+	Remote     *RemoteConfig   `yaml:"remote" json:"remote"`
+	CodeSync   *bool           `yaml:"codeSync" json:"codeSync"`
+	SessionIDs *string         `yaml:"sessionIds" json:"sessionIds"`
+	GitHub     *GitHubConfig   `yaml:"github" json:"github"`
 
 	PlansDir   *string             `yaml:"plansDir" json:"plansDir"`
 	Types      []TypeDef           `yaml:"types" json:"types"`
@@ -460,6 +477,9 @@ func (c *Config) Overlay(data []byte, ext string) error {
 	if fc.CodeSync != nil {
 		c.CodeSync = fc.CodeSync
 	}
+	if fc.SessionIDs != nil {
+		c.SessionIDs = *fc.SessionIDs
+	}
 	if g := fc.GitHub; g != nil {
 		if g.Branches != "" {
 			c.GitHub.Branches = g.Branches
@@ -478,6 +498,15 @@ func (c *Config) Overlay(data []byte, ext string) error {
 // an explicit `codeSync: false` forbids it. It never turns code sync on;
 // the machine's config.json does (session.Config.CodeSyncEnabled).
 func (c *Config) CodeSyncAllowed() bool { return c.CodeSync == nil || *c.CodeSync }
+
+// SessionIDsMode is the sessionIds setting with case and surrounding space
+// ignored; an empty one is SessionIDsAuto.
+func (c *Config) SessionIDsMode() string {
+	if m := norm(c.SessionIDs); m != "" {
+		return m
+	}
+	return SessionIDsAuto
+}
 
 // Kind returns the configuration for a kind name ("plan"/"story").
 func (c *Config) Kind(name string) *KindConfig {
@@ -522,6 +551,11 @@ func (c *Config) Validate(opts ...ValidateOption) error {
 		errs = append(errs, c.Kind(k.Name).validate(k.Plural)...)
 	}
 	errs = append(errs, c.GitHub.validate()...)
+	switch c.SessionIDsMode() {
+	case SessionIDsAuto, SessionIDsAlways, SessionIDsNever:
+	default:
+		errs = append(errs, fmt.Errorf("sessionIds must be auto, always or never, not %q", c.SessionIDs))
+	}
 	fileEnabled := false
 	for _, s := range c.Storage {
 		if s.Name == "" || s.Kind == "" {

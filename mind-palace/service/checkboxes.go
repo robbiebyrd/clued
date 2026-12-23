@@ -16,7 +16,7 @@ import (
 // than ticking a different item. Every kind has checkboxes: a plan's steps
 // as much as a story's criteria.
 func (s *Service) SetCheckbox(ctx context.Context, identifier string, index int, state string, guard markdown.Guard) (*model.Document, error) {
-	first, err := s.Resolve(ctx, identifier)
+	ctx, first, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}

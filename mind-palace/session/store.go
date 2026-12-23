@@ -494,10 +494,15 @@ type Store interface {
 	// remote store.
 	AgentEventSessions(ctx context.Context, agent string) ([]SessionRef, error)
 	// UpsertTranscriptLines is an unordered bulk upsert on {session_id, seq};
-	// created_at is set on insert only.
+	// created_at is set on insert only. Like the two subagent writes it
+	// writes line, agent and agent_line as one unit: it sets those a line
+	// has and removes those it has not.
 	UpsertTranscriptLines(ctx context.Context, lines []TranscriptLine) error
 	CountTranscriptLines(ctx context.Context, accountID, sessionID string) (int, error)
-	// TranscriptLines returns the lines without _id, ordered by seq.
+	// TranscriptLines returns the lines without _id, ordered by seq. No read
+	// of whole lines (this one, SubagentLines, ErrorLines, FullSession and
+	// the session_full view) returns agent_line; agent is on a line that
+	// has one.
 	TranscriptLines(ctx context.Context, q LineQuery) ([]Doc, error)
 	// UpsertSubagentLine upserts one subagent line on {session_id,
 	// subagent_id, seq}; created_at is set on insert only.
@@ -530,8 +535,9 @@ type Store interface {
 	// file order). A tool.pre read or list row has zero lines and no span,
 	// and so has a tool.post row edit-diff-stats-v2 has not measured.
 	FileEvents(ctx context.Context, q FileQuery) ([]FileRow, error)
-	// ErrorLines projects session_id, seq, line, enrichments.error-flag and
-	// created_at of the lines ErrorQuery selects.
+	// ErrorLines projects session_id, seq, line, agent (when the line has
+	// one), enrichments.error-flag and created_at of the lines ErrorQuery
+	// selects.
 	ErrorLines(ctx context.Context, q ErrorQuery) ([]Doc, error)
 	// SearchTranscripts projects session_id, seq, score (higher is better),
 	// enrichments.search-text and created_at of the lines TextQuery matches.

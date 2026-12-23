@@ -159,7 +159,7 @@ func (a *App) guardDirs(cwd string) hookguard.Dirs {
 	// Whether the project is shared comes from the marker the last
 	// mind-palace command left (clientcfg.Open), never from the server.
 	for k, dir := range map[string]string{kind.Plan: dirs.Plans, kind.Story: dirs.Stories} {
-		if info, ok := store.SharedRoot(a.localEditsDir(), dir); ok {
+		if info, ok := store.SharedRoot(a.besideConfig("local-edits"), dir); ok {
 			if dirs.Shared == nil {
 				dirs.Shared = map[string]string{}
 			}

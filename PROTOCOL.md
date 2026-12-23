@@ -1170,7 +1170,10 @@ same rules (`session/ingest`):
   `ip`, `mac`, `username`, `uid`, `platform`, `arch`, `os_release`,
   `os_type`) and `created_at`, then inserted into `hook_events` with a
   ten-second timeout. The session store the daemon, the CLI and `server run`
-  open (`capturing`) fills `agent_event` on the way in (below).
+  open (`capturing`) fills `agent_event` on the way in (below). Its layers,
+  from the outside: `agentstore` (`agent_event`), redaction and exclusion,
+  `linestore` (`agent_line`, section 11.1), the session events (section
+  7.15) and the store.
 - When the insert fails, `created_at` becomes RFC 3339 text and the stamped
   document is appended to the WAL (`events.wal`, one JSON object per line,
   mode 0600). The daemon flushes the WAL after binding and every minute;
@@ -2375,10 +2378,10 @@ caller's own account events, so it needs no permission.
 | `POST /hook-events` | an array of events, each with `session_id`; a string `created_at` is parsed as RFC 3339 | `{"inserted": n}` (a partial failure is 502 naming how many went in) |
 | `POST /hook-events/by-tool-use` | `{"session_id", "tool_use_ids": […]}` (an empty session id matches every session of the account) | ids of the token's account's events whose `agent_event.tool.call_id` is one of `tool_use_ids`; another account's events are never matched, and an account named in the body is ignored |
 | `POST /transcript-lines/last-model` | `{"session_id", "seq" (omitted or negative for any), "at" (omitted for any time)}` | the model of the newest assistant line of the session below `seq` and not after `at`, as a string (`""` when none) |
-| `PUT /transcript-lines` | up to 500 `TranscriptLine`s (`session_id`, `seq`, `line`) | `{"upserted": n}` |
+| `PUT /transcript-lines` | up to 500 `TranscriptLine`s (`session_id`, `seq`, `line`, and for another agent than Claude Code `agent` and `cwd`; section 11.1, "Line documents"). A line that names another agent and has no `cwd` is 400 `invalid`, and nothing of the batch is stored | `{"upserted": n}` |
 | `GET /transcript-lines/count?session=` | | an integer |
 | `POST /transcript-lines/query` | `{"sessionId", "offset", "limit", "descending"}` | lines |
-| `PUT /subagent-lines` | an array of up to 500 `SubagentLine`s (`session_id`, `subagent_id`, `seq`, `line`): the server's `MaxLines`, as for `PUT /transcript-lines`, and a longer array is 400 `invalid` as there; or, from older clients, one `SubagentLine` object. Upserted on (`session_id`, `subagent_id`, `seq`), so a batch sent again adds nothing. The array is one unordered store write, so a 502 `store` may leave an unknown number of its lines stored | `{"upserted": n}` |
+| `PUT /subagent-lines` | an array of up to 500 `SubagentLine`s (`session_id`, `subagent_id`, `seq`, `line`, and `agent` and `cwd` as in `PUT /transcript-lines`, with its 400): the server's `MaxLines`, as for `PUT /transcript-lines`, and a longer array is 400 `invalid` as there; or, from older clients, one `SubagentLine` object. Upserted on (`session_id`, `subagent_id`, `seq`), so a batch sent again adds nothing. The array is one unordered store write, so a 502 `store` may leave an unknown number of its lines stored | `{"upserted": n}` |
 | `GET /subagents?session=` | | subagent ids |
 | `POST /subagent-lines/query` | `{"session_id", "subagent_id"}` | lines |
 | `PUT /blobs` | a `Blob` (`session_id`, `blob_type`, `name`, `content`, `encoding`) | `{"upserted": 1}` |
@@ -2387,7 +2390,7 @@ caller's own account events, so it needs no permission.
 | `POST /memory-events` | `{"patternRe", "kinds", "sessionIds", "projects", "since", "until", "ids", "includePrivate", "limit"}` (`since` inclusive and `until` exclusive over `created_at`; zero times are omitted) | `MemorySaved` events, newest first; `private` ones only with `includePrivate` |
 | `POST /memory-delete` | `{"ids", "hashes"}` | `{"deleted": n}`: the token's account's `MemorySaved` events whose `memory.id` or `memory.hash` is listed; the account is the caller's, never the body's |
 | `POST /file-events` | `{"pathRe", "sessionIds", "limit"}` | `[]FileRow` (`session.FileRow`: one row per file touched, a `tool.pre` read or list or a `tool.post` write, edit, delete or move, with the neutral `op`, `lines_added`, `lines_removed` and `span` from the path's entry in `enrichments.edit-diff-stats-v2`; a change is listed whether or not it was measured, and its lines are 0 and its `span` absent until `edit-diff-stats-v2` has measured the event, for instance never for a Codex `apply_patch` stored metadata-only; `span` is Claude Code's only today, from its `structuredPatch`, since a Codex patch's hunks carry no line numbers), newest first |
-| `POST /error-lines` | `{"types", "sessionIds", "limit"}` | transcript lines with `enrichments.error-flag.is_error` |
+| `POST /error-lines` | `{"types", "sessionIds", "limit"}` | transcript lines with `enrichments.error-flag.is_error`, newest first, projected to `session_id`, `seq`, `line`, `agent` (when the line has one), `enrichments.error-flag` and `created_at` |
 | `POST /sessions/delete` | `{"sessionIds", "projectPathRe", "before"}` (at least one, else 400), optional `"limit"` and `"orphans"` | `{"sessions", "documents", "more"}`: the token's account's sessions forgotten (see `forget_session`). `limit` (above 0, with `projectPathRe` or `before`) deletes at most that many sessions, oldest `last_seen` first, and sets `more` when others match. `orphans: true` with `before` and without `projectPathRe` also deletes the account's captures whose session record is gone (of `sessionIds` when given): hook events, transcript and subagent lines and blobs created, and OpenTelemetry events timestamped, before `before`; a document without a session id (a daily digest, an account-level memory) is never one; `limit` bounds the orphaned ids each collection adds and sets `more` too. `orphans` alone is no criterion. Older clients send neither key and get the unbounded delete |
 | `POST /usage-totals` | `{"groupBy", "sessionIds", "since", "until", "longPromptTokens"}` | `[{"key", "model", "messages", "input_tokens", "cache_creation_input_tokens", "cache_creation_1h_tokens", "cache_read_input_tokens", "output_tokens", "peak_context_tokens", "long_prompt"}]`, one per group and model (and, when `longPromptTokens` is positive, per whether a message's context tokens are over it), sorted by key, model and `long_prompt`; a `groupBy` other than `session`, `model`, `day` or empty is 400 |
 | `POST /limit-samples` | `{"sessionIds", "since" (RFC 3339, zero for none), "limit"}` | `LimitsSampled` events, newest first, projected to `session_id`, `cwd`, `model`, `version`, `context_window`, `rate_limits`, `cost`, `live_state`, `sampled_at`, `created_at` |
@@ -2495,7 +2498,7 @@ first compares its file with that record:
 |---|---|
 | Same hash | Nothing to do |
 | Other hash, same `updated` as the record | A hand edit: it is pushed as `update` would (the file's body on the server's front matter, so a field changed in the file by hand never reaches the server and the fan-out rewrites it; a new `updated`, the session, the schema and `/progress` checks; operation `update`), with `If-Match` on the recorded `updated`, then fanned out, and the operation goes on |
-| No record, or another `updated` | Compared with the server's copy: same `updated` and same rendering is recorded as clean; same `updated` and another rendering is a hand edit (pushed as above, `If-Match` on the server's `updated`); another `updated` is another version (a git checkout), replaced by the next write as before |
+| No record, or another `updated` | Compared with the server's copy: same `updated` and same rendering is recorded as clean; same `updated` and another rendering is a hand edit (pushed as above, `If-Match` on the server's `updated`), and the server's copy is recorded, so it stays a hand edit when another member writes the document before the push; another `updated` is another version (a git checkout), replaced by the next write as before |
 
 A push answered 412 (another member wrote the document since) fails the
 operation with `Conflict` and writes nothing, unless the server's content
@@ -4019,7 +4022,8 @@ a JSONL transcript (the session id from the file name or the lines'
 `sessionId`, the project from their `cwd`, `started_at` and `last_seen`
 from their earliest and latest `timestamp`) or such a zip into the store
 through the capture wrapper (so `redactAtCapture` and `excludePaths`
-apply); lines and blobs are upserted, hook events are inserted only for a
+apply); lines and blobs are upserted, a line that names its `agent` with it
+and with the session's `cwd`, hook events are inserted only for a
 session the store did not hold, and it prints `{"sessions", "lines",
 "subagent_lines", "blobs", "hook_events"}`.
 
@@ -4297,9 +4301,12 @@ Windows checkout), and with LF otherwise.
   patched.
 - `sessions`: the ids of the Claude Code sessions that wrote the document
   (each `^[A-Za-z0-9-]{8,64}$`, unique), in the order they first wrote it;
-  omitted when empty. Every write by the CLI or the `mind-palace` MCP server
+  omitted when empty. A write by the CLI or the `mind-palace` MCP server
   appends the id in `CLAUDE_CODE_SESSION_ID` once (an id of another shape
-  is not stamped); reads never stamp. `create` ignores the field in its
+  is not stamped) when the repository's `sessionIds` allows it (section
+  11.2); a read stamps only when it sends a hand edit of a shared project's
+  file to the server, and an id already in the list stays whatever
+  `sessionIds` says. `create` ignores the field in its
   input, `patchFrontMatter` rejects it (`ImmutableField`) and `update` keeps
   the stored list. The HTTP and WebSocket server, the clued server's store
   API and the GitHub sync stamp nothing.
@@ -4401,6 +4408,20 @@ created_at}`, `{account_id, agent_event.tool.files.path}` and `{account_id,
 agent_event.tool.kind, created_at desc, _id}` (the `_id` key lets the index
 serve `BashEvents`' sort, newest first, ties by `_id`).
 
+**Line documents.** A document of `transcript_lines` or `subagent_lines`
+holds the line as the agent wrote it (`line`), its keys, `account_id`,
+`host`, `redacted`, `created_at`, `enrichments` and:
+
+| Field | Written by | Read by |
+|---|---|---|
+| `agent` | the client that sends the line: the agent whose format `line` has (`"codex"`). Absent for Claude Code, whose documents are unchanged: a line sent with `"claude-code"` is stored without it | every read of whole lines and `POST /error-lines`, on a line that has it |
+| `agent_line` | the process that stores the line, never a client (it is not in the JSON of a line, and a server computes its own): the short form of the line's neutral record (`session/agentline/record`), its facts without the text `line` holds. `linestore` makes it from the masked line. A line it cannot fully read is stored all the same, with what could be read; its agent and type, each cut at 64 characters, never its content, are logged once per process, for at most 100 types: the lines of all others are counted together. The daemon logs the counts when it stops. A record above 1 MiB of JSON is stored without its `events` and counted the same way | no read of whole lines: `POST /transcript-lines/query`, `POST /subagent-lines/query`, `POST /error-lines`, `GET /sessions/{id}/full` and the `session_full` view leave it out |
+| `cwd` | the client, on a line of another agent than Claude Code: the folder the session was in at that line | the session API, which refuses a line of another agent without it (400, section 7.3); it is not stored, so no read returns it |
+
+`line`, `agent` and `agent_line` are one unit: every write of a line sets
+those it has and removes those it has not; `created_at` and `enrichments`
+stay.
+
 Code sync keeps its state in `<config dir>/codesync/` (section 4.4.1); the
 server's code collections are listed in section 7.12.
 
@@ -4417,8 +4438,58 @@ storage:                     # every store writes fan out to; the first is the p
 server:   {addr: 127.0.0.1:8087}                 # the default of `mind-palace serve`
 remote:   {project: github.com__owner__repo}   # overrides the project slug derived from the git origin
 codeSync: false                                # keeps this repository out of code sync (section 4.4.1), whatever config.json says
+sessionIds: auto                               # auto, always or never: when a write adds the session's id to `sessions` (below)
 github:   {branches: active, activeDays: 14, maxBranches: 200}   # the GitHub App's branch policy (below)
 ```
+
+`sessionIds` (case and surrounding space ignored; another value is an
+error) decides whether a write adds its session's id to the document's
+`sessions` (section 10). It never removes an id:
+
+| Value | The id is written |
+|---|---|
+| `auto` (default) | When the files are in no git repository, in one without a remote, or in one whose every remote is known to be private. A remote that is public, internal to an enterprise, or of unknown visibility leaves it out |
+| `always` | Always; no remote is asked about |
+| `never` | Never |
+
+A clued from before this key, client or server, refuses a config file that
+has it as it refuses every unknown key; on a server that is a
+`plan_sync_problem`, and the GitHub App syncs none of the repository's plans
+and stories until the server is updated.
+
+Under `auto` the client (`repovis.Checker`) reads the fetch and push URLs
+of `git remote -v` in the folder the file store keeps the kind's documents
+in, not in the working directory, and the URLs in `branch.*.remote`,
+`branch.*.pushRemote` and `remote.pushDefault` (`git push -u <url>` names no
+remote). That folder decides also when `GIT_DIR`, `GIT_WORK_TREE`,
+`GIT_COMMON_DIR`, `GIT_INDEX_FILE` or `GIT_CONFIG` in the environment (a git
+hook's) names another repository; only a folder in no repository is unknown
+while `GIT_DIR` is set. A github.com remote is asked about with
+`gh repo view github.com/<owner>/<name> --json visibility`, all of them at
+once and at most 2 s for the whole question. Any other host (GitHub
+Enterprise Server and ssh host aliases included), no `gh`, no login, no
+access, no answer in time or a git failure is unknown. Every write by a
+session asks, before it reads the document or allocates a number, so that it
+does not overwrite what is written while it waits. On a shared project it
+first compares the files of the document and of the plans it links with their
+records (section 7.4), so a hand edit is found before the wait and sent after
+it, or refused with `Conflict` when another member wrote the document
+meanwhile. A read asks only when it is the one that sends a hand edit of a
+shared project's file to the server, which is a write. No failure reaches
+the write or a log, but an operation cancelled while it asks ends with a
+`StorageError` of the cancellation and reads and writes nothing more.
+
+The answer is kept in `<config dir>/repo-visibility/<hash>.json`
+(`{"visibility": "private" | "public" | "unknown", "checkedAt": "<RFC
+3339>"}`, 0600, folder 0700; `<hash>` is the first 32 hex digits of the
+SHA-256 of `github.com/<owner>/<name>` in lower case, so neither a
+credential in the URL nor the repository's name is in it) and used for 24
+hours when private, 7 days when public and 15 minutes when unknown.
+
+Every store of the repository gets the same document, so `sessionIds`
+decides for the copy on a clued server too, also when the server is the
+primary store: the client always keeps files next to it, and copies that
+differed would read as edits.
 
 `github:` is read only by the GitHub App sync (`ghsync.ParseRepoConfig`,
 from the file on the repository's default branch); the client validates it

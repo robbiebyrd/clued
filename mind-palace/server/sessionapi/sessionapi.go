@@ -54,8 +54,9 @@
 // stored as a time, as the daemon's WAL does.
 //
 // Errors: 401 unauthorized when no account is resolved, 400 invalid for
-// malformed JSON, bad ids, an invalid regex or a transcript or subagent
-// line batch above MaxLines, 404 not_found for session.ErrNotFound or an unknown route, 413
+// malformed JSON, bad ids, an invalid regex, a transcript or subagent
+// line batch above MaxLines or a line of another agent than Claude Code
+// without its cwd, 404 not_found for session.ErrNotFound or an unknown route, 413
 // too_large for a body above MaxBody and 502 store when the store fails (so a
 // client's write-ahead log keeps the event).
 package sessionapi
@@ -859,6 +860,17 @@ func (a *api) deleteSessions(w http.ResponseWriter, r *http.Request, account str
 
 // --- transcript lines ---
 
+// folderOrInvalid answers 400 for a line of another agent than Claude Code
+// that comes without its folder: such a line need not name one, and without
+// it excludePaths could not be applied.
+func folderOrInvalid(w http.ResponseWriter, i int, agent, cwd string) bool {
+	if agent == "" || agent == session.AgentClaudeCode || cwd != "" {
+		return true
+	}
+	invalid(w, fmt.Sprintf("line %d of agent %q has no cwd: send the folder the session was in", i, agent))
+	return false
+}
+
 func (a *api) upsertTranscriptLines(w http.ResponseWriter, r *http.Request, account string) {
 	var lines []session.TranscriptLine
 	if !a.decode(w, r, &lines) {
@@ -870,6 +882,9 @@ func (a *api) upsertTranscriptLines(w http.ResponseWriter, r *http.Request, acco
 	}
 	for i := range lines {
 		if !idOrInvalid(w, fmt.Sprintf("line %d session_id", i), lines[i].SessionID) {
+			return
+		}
+		if !folderOrInvalid(w, i, lines[i].Agent, lines[i].Cwd) {
 			return
 		}
 		lines[i].AccountID = account
@@ -941,6 +956,9 @@ func (a *api) upsertSubagentLines(w http.ResponseWriter, r *http.Request, accoun
 	for i := range lines {
 		if !idOrInvalid(w, fmt.Sprintf("line %d session_id", i), lines[i].SessionID) ||
 			!idOrInvalid(w, fmt.Sprintf("line %d subagent_id", i), lines[i].SubagentID) {
+			return
+		}
+		if !folderOrInvalid(w, i, lines[i].Agent, lines[i].Cwd) {
 			return
 		}
 		lines[i].AccountID = account

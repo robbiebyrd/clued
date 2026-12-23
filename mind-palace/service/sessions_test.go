@@ -47,7 +47,7 @@ func equal(a, b []string) bool {
 }
 
 func TestCreateStampsSession(t *testing.T) {
-	s := plansWith(t, memstore.New("mem"), WithSession(sessionA))
+	s := plansWith(t, memstore.New("mem"), WithSession(sessionA, ownRepository))
 	p := create(t, s, "create-impl.json")
 	if got := sessionsOf(t, s, p.ID()); !equal(got, []string{sessionA}) {
 		t.Errorf("sessions = %v", got)
@@ -58,7 +58,7 @@ func TestCreateStampsSession(t *testing.T) {
 }
 
 func TestEveryWriteStampsOnce(t *testing.T) {
-	s := plansWith(t, memstore.New("mem"), WithSession(sessionA))
+	s := plansWith(t, memstore.New("mem"), WithSession(sessionA, ownRepository))
 	p := create(t, s, "create-impl.json")
 	if _, err := s.SetPriority(ctx, p.ID(), "1"); err != nil {
 		t.Fatal(err)
@@ -76,9 +76,9 @@ func TestEveryWriteStampsOnce(t *testing.T) {
 
 func TestSecondSessionAppends(t *testing.T) {
 	st := memstore.New("mem")
-	a := plansWith(t, st, WithSession(sessionA))
+	a := plansWith(t, st, WithSession(sessionA, ownRepository))
 	p := create(t, a, "create-impl.json")
-	b := plansWith(t, st, WithSession(sessionB))
+	b := plansWith(t, st, WithSession(sessionB, ownRepository))
 	if _, err := b.SetPriority(ctx, p.ID(), "1"); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestSecondSessionAppends(t *testing.T) {
 func TestReadsNeverStamp(t *testing.T) {
 	st := memstore.New("mem")
 	p := create(t, plansWith(t, st), "create-impl.json")
-	s := plansWith(t, st, WithSession(sessionA))
+	s := plansWith(t, st, WithSession(sessionA, ownRepository))
 	if _, err := s.List(ctx, ListFilter{}); err != nil {
 		t.Fatal(err)
 	}
@@ -112,9 +112,9 @@ func TestReadsNeverStamp(t *testing.T) {
 func TestNoSessionNoStamp(t *testing.T) {
 	for name, opts := range map[string][]PalaceOption{
 		"none":   nil,
-		"empty":  {WithSession("")},
-		"spaces": {WithSession("bad id!")},
-		"short":  {WithSession("abc")},
+		"empty":  {WithSession("", ownRepository)},
+		"spaces": {WithSession("bad id!", ownRepository)},
+		"short":  {WithSession("abc", ownRepository)},
 	} {
 		s := plansWith(t, memstore.New("mem"), opts...)
 		p := create(t, s, "create-impl.json")
@@ -139,7 +139,7 @@ func TestCreateInputCannotSetSessions(t *testing.T) {
 	if got := sessionsOf(t, s, p.ID()); got != nil {
 		t.Errorf("without a session: %v", got)
 	}
-	s = plansWith(t, memstore.New("mem"), WithSession(sessionA))
+	s = plansWith(t, memstore.New("mem"), WithSession(sessionA, ownRepository))
 	p, err = s.Create(ctx, in, "")
 	if err != nil {
 		t.Fatal(err)
@@ -150,7 +150,7 @@ func TestCreateInputCannotSetSessions(t *testing.T) {
 }
 
 func TestPatchCannotChangeSessions(t *testing.T) {
-	s := plansWith(t, memstore.New("mem"), WithSession(sessionA))
+	s := plansWith(t, memstore.New("mem"), WithSession(sessionA, ownRepository))
 	p := create(t, s, "create-impl.json")
 	_, err := s.PatchFrontMatter(ctx, p.ID(), map[string]any{"sessions": []any{}}, false)
 	if AsError(err).Kind != KindImmutableField {
@@ -169,7 +169,7 @@ func TestPatchCannotChangeSessions(t *testing.T) {
 }
 
 func TestUpdateKeepsSessions(t *testing.T) {
-	s := plansWith(t, memstore.New("mem"), WithSession(sessionA))
+	s := plansWith(t, memstore.New("mem"), WithSession(sessionA, ownRepository))
 	p := create(t, s, "create-impl.json")
 	doc := "---\nid: " + p.ID() + "\ntitle: T\nsessions:\n  - cccccccc-1\n---\n# T\n\nBody.\n"
 	if _, err := s.Update(ctx, p.ID(), doc); err != nil {

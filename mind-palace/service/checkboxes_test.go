@@ -115,7 +115,7 @@ func TestSetCheckboxErrors(t *testing.T) {
 func TestSetCheckboxStampsSession(t *testing.T) {
 	s := plansWith(t, memstore.New("mem"))
 	p := create(t, s, "create-impl.json")
-	stamped := plansWith(t, s.Palace().Store(), WithSession(sessionA))
+	stamped := plansWith(t, s.Palace().Store(), WithSession(sessionA, ownRepository))
 	if _, err := stamped.SetCheckbox(ctx, p.ID(), 1, "done", markdown.Guard{}); err != nil {
 		t.Fatal(err)
 	}

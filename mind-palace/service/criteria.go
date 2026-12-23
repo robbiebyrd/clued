@@ -64,7 +64,7 @@ func (s *Service) SetCriterion(ctx context.Context, identifier string, position 
 	if err := s.requireCriteria(); err != nil {
 		return nil, err
 	}
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +85,7 @@ func (s *Service) AddCriterion(ctx context.Context, identifier, text, kindName s
 	if err := s.requireCriteria(); err != nil {
 		return nil, err
 	}
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +112,7 @@ func (s *Service) RemoveCriterion(ctx context.Context, identifier string, positi
 	if err := s.requireCriteria(); err != nil {
 		return nil, err
 	}
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +129,7 @@ func (s *Service) AppendWorkLog(ctx context.Context, identifier, entry string) (
 	if !s.kind.WorkLog {
 		return nil, newErr(KindBadRequest, "%ss have no work log", s.kind.Name)
 	}
-	d, err := s.Resolve(ctx, identifier)
+	ctx, d, err := s.resolveToWrite(ctx, identifier)
 	if err != nil {
 		return nil, err
 	}

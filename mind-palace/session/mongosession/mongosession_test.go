@@ -16,6 +16,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
 	"github.com/robbiebyrd/clued/mind-palace/session/mongosession"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessiontest"
 )
@@ -518,6 +519,43 @@ func TestAgentEventIndexesAndNullScan(t *testing.T) {
 	} {
 		if !have[name] {
 			t.Errorf("hook_events index %s missing; have %v", name, have)
+		}
+	}
+}
+
+func TestSessionFullHidesTheRecord(t *testing.T) {
+	uri, dbName, client := testDB(t)
+	ctx := context.Background()
+	s := mongosession.New(session.Config{MongoURL: uri, DBName: dbName})
+	s.Logger = slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+	t.Cleanup(func() { _ = s.Close(ctx) })
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(s.Connect(ctx))
+	rec := &record.Record{V: 1, Agent: "codex", Native: "compacted"}
+	must(s.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "acc", LastSeen: time.Now()}))
+	must(s.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", Line: map[string]any{"type": "compacted"}, AccountID: "acc", Agent: "codex", AgentLine: rec}}))
+	must(s.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: "s1", SubagentID: "a", Line: map[string]any{"type": "compacted"}, AccountID: "acc", Agent: "codex", AgentLine: rec}))
+
+	db := client.Database(dbName)
+	var full bson.M
+	must(db.Collection("session_full").FindOne(ctx, bson.D{{Key: "session_id", Value: "s1"}}).Decode(&full))
+	for _, collection := range []string{"transcript_lines", "subagent_lines"} {
+		if n, err := db.Collection(collection).CountDocuments(ctx, bson.D{{Key: "agent_line.native", Value: "compacted"}}); err != nil || n != 1 {
+			t.Fatalf("%s: %d lines have the record, %v; want 1", collection, n, err)
+		}
+		list, _ := full[collection].(bson.A)
+		if len(list) != 1 {
+			t.Fatalf("%s = %#v, want one line", collection, full[collection])
+		}
+		raw, err := bson.MarshalExtJSON(list[0], false, false)
+		must(err)
+		if text := string(raw); strings.Contains(text, "agent_line") || !strings.Contains(text, `"agent":"codex"`) {
+			t.Errorf("%s through the view = %s, want the agent and no agent_line", collection, text)
 		}
 	}
 }
