@@ -631,11 +631,20 @@ func (s *Store) LastModelBefore(_ context.Context, sessionID string, seq int, at
 		if seq >= 0 && lineSeq >= seq || !at.IsZero() && timeOf(d, "created_at").After(at) || lineSeq <= bestSeq {
 			continue
 		}
-		if model := session.LineModel(d); model != "" {
+		if model := lineModel(d); model != "" {
 			best, bestSeq = model, lineSeq
 		}
 	}
 	return best, nil
+}
+
+// lineModel is the model of a line's record, or of the line itself when it
+// has neither a record nor an agent (stored before there were records).
+func lineModel(d session.Doc) string {
+	if d["agent_line"] == nil && strOf(d, "agent") == "" {
+		return session.LineModel(d)
+	}
+	return strOf(d.Map("agent_line"), "model")
 }
 
 func (s *Store) ownedSession(accountID, sessionID string) session.Doc {

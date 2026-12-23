@@ -60,6 +60,7 @@ func run(t *testing.T, open func(*testing.T) session.Store, only []string) {
 		{"state changes select SessionStateChanged events by session and time, newest first", stateChanges},
 		{"find sessions filters by live state and last-seen bounds", findSessionsByStateAndTime},
 		{"last model before finds the newest assistant line's model under a seq or time", lastModelBefore},
+		{"last model with and without records", lastModelWithAndWithoutRecords},
 		{"find sessions filters by account and regexes", findSessionsFilters},
 		{"project_slug is derived from git_origin and filters find sessions", projectSlug},
 		{"agent is stored only when set and filters find sessions", sessionAgent},

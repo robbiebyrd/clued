@@ -763,17 +763,24 @@ func (s *Store) RejectedToolUses(ctx context.Context, q session.ActivityQuery) (
 }
 
 func (s *Store) LastModelBefore(ctx context.Context, sessionID string, seq int, at time.Time) (string, error) {
-	filter := key("session_id", sessionID, "line.type", "assistant",
-		"line.message.model", key("$exists", true, "$nin", bson.A{"", session.SyntheticModel}))
+	filter := key("session_id", sessionID, "$or", bson.A{
+		key("agent_line.model", key("$gt", "")),
+		// A line stored before there were records names its model itself.
+		key("agent_line", key("$exists", false), "agent", key("$exists", false), "line.type", "assistant",
+			"line.message.model", key("$exists", true, "$nin", bson.A{"", session.SyntheticModel})),
+	})
 	if seq >= 0 {
 		filter = append(filter, bson.E{Key: "seq", Value: key("$lt", seq)})
 	}
 	if !at.IsZero() {
 		filter = append(filter, bson.E{Key: "created_at", Value: key("$lte", at)})
 	}
-	docs, err := s.find(ctx, transcriptLines, filter, key("_id", 0, "line.message.model", 1), key("seq", -1), 0, 1)
+	docs, err := s.find(ctx, transcriptLines, filter, key("_id", 0, "agent_line.model", 1, "line.message.model", 1), key("seq", -1), 0, 1)
 	if err != nil || len(docs) == 0 {
 		return "", err
+	}
+	if model, ok := docs[0].Map("agent_line").String("model"); ok {
+		return model, nil
 	}
 	model, _ := docs[0].Message().String("model")
 	return model, nil

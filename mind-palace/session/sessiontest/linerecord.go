@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
@@ -201,4 +202,49 @@ func lineRecordHasNoSecret(t *testing.T, s session.Store) {
 			eq(t, w.name+": the folder in the record", d.Map("agent_line")["cwd"], "/work/[REDACTED:github-token]")
 		}
 	}
+}
+
+// Lines stored before there were records have none, and their model is read
+// from the line; the model of any other line is in its record.
+func lastModelWithAndWithoutRecords(t *testing.T, s session.Store) {
+	_, remote := s.(recordsStayBehind)
+	recording := linestore.Wrap(s)
+	seq := 0
+	write := func(to session.Store, agent string, line map[string]any) {
+		t.Helper()
+		must(t, to.UpsertTranscriptLines(ctx, []session.TranscriptLine{{SessionID: "s1", Seq: seq, AccountID: "acc", Agent: agent, Cwd: "/work/shop", Line: line}}))
+		seq++
+	}
+	last := func(what, want string) {
+		t.Helper()
+		eq(t, what, ok(s.LastModelBefore(ctx, "s1", -1, time.Time{})), want)
+	}
+	message := func(typ, model string) map[string]any {
+		return map[string]any{"type": typ, "message": map[string]any{"role": "assistant", "model": model, "content": "hi"}}
+	}
+	turn := func(model string) map[string]any {
+		return map[string]any{"type": "turn_context", "payload": map[string]any{"cwd": "/work/shop", "model": model}}
+	}
+
+	write(s, "", message("assistant", "claude-a"))
+	last("a line without a record", "claude-a")
+	write(recording, "", message("assistant", "claude-b"))
+	last("a line with a record", "claude-b")
+	for _, to := range []session.Store{s, recording} {
+		write(to, "", message("api-request-blob", "claude-copied"))
+		write(to, "", message("assistant", session.SyntheticModel))
+	}
+	last("copied requests and made-up answers name none", "claude-b")
+	write(s, "", message("assistant", "claude-c"))
+	last("without a record, after one with", "claude-c")
+	// A line that names its agent is never read as Claude Code's.
+	write(s, session.AgentCodex, message("assistant", "claude-d"))
+	last("another agent's line without a record", "claude-c")
+	if remote {
+		return // no record reaches the store, and only a record has a Codex model
+	}
+	write(recording, session.AgentCodex, turn("gpt-a"))
+	last("a Codex line", "gpt-a")
+	eq(t, "below the Codex line", ok(s.LastModelBefore(ctx, "s1", seq-1, time.Time{})), "claude-c")
+	eq(t, "not after a time", ok(s.LastModelBefore(ctx, "s1", -1, t0)), "")
 }

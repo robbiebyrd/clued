@@ -415,8 +415,9 @@ type Lookup interface {
 	// accountID matches only events stored without an account or with an
 	// empty one, never every account's.
 	HookEventIDsByToolUse(ctx context.Context, accountID, sessionID string, toolUseIDs []string) ([]string, error)
-	// LastModelBefore is the model named by the newest assistant line of the
-	// session (its line.message.model, synthetic lines aside) whose seq is
+	// LastModelBefore is the model named by the newest line of the session
+	// that names one (its agent_line.model; for a line with neither a record
+	// nor an agent, session.LineModel) whose seq is
 	// below seq (any seq when seq is negative) and whose created_at is not
 	// after at (any time when at is zero); "" when there is none.
 	LastModelBefore(ctx context.Context, sessionID string, seq int, at time.Time) (string, error)
