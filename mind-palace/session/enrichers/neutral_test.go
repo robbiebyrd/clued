@@ -81,6 +81,11 @@ func TestSearchTextOfACutCredential(t *testing.T) {
 			if got, want := enrichOf(t, SearchText, injectedMessage(t, before+secret+" and more", "Go on.")), before+mask+"\nGo on."; got != want {
 				t.Fatalf("%s cut after %d characters: the text ends in %q", label, at, tail(got.(string)))
 			}
+			const written = `\n` // in a part that is JSON or program text
+			before = strings.Repeat("é", 1024-at-len(written)) + written
+			if got, want := enrichOf(t, SearchText, injectedMessage(t, before+secret+" and more", "Go on.")), before+mask+"\nGo on."; got != want {
+				t.Fatalf("%s behind an escape, cut after %d characters: the text ends in %q", label, at, tail(got.(string)))
+			}
 		}
 	}
 	// What holds no credential is cut where it always was.

@@ -3,6 +3,7 @@ package enrichers
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -145,5 +146,79 @@ func TestMaskStringsKeepsWhatItDoesNotMask(t *testing.T) {
 	}
 	if got, want := maskStrings(`["\nkey"]`, true, mask), `["\n`+fmt.Sprintf(`\u%04x`, '<')+`masked`+fmt.Sprintf(`\u%04x`, '>')+`"]`; got != want {
 		t.Errorf("escaped for HTML: %s, want %s", got, want)
+	}
+}
+
+// secretPlaces are lines that hold the text outside the arguments of a call
+// that are a JSON object, mostly as JSON or program text with escapes of its
+// own.
+func secretPlaces(t *testing.T, text string) map[string]session.Doc {
+	t.Helper()
+	object := jsonText(t, map[string]any{"b": text})
+	claude := func(typ string, content any) session.Doc {
+		return session.Doc{"line": map[string]any{"type": typ, "message": map[string]any{"role": typ, "content": content}}}
+	}
+	codex := func(payload map[string]any) session.Doc { return codexLine(t, "response_item", jsonText(t, payload)) }
+	shell := func(command string) session.Doc {
+		return claude("assistant", []any{map[string]any{"type": "tool_use", "id": "a", "name": "Bash", "input": map[string]any{"command": command}}})
+	}
+	return map[string]session.Doc{
+		"a prompt":                 claude("user", text),
+		"a JSON prompt":            claude("user", object),
+		"a result":                 claude("user", []any{map[string]any{"type": "tool_result", "tool_use_id": "a", "content": text}}),
+		"a JSON result":            claude("user", []any{map[string]any{"type": "tool_result", "tool_use_id": "a", "content": object}}),
+		"a JSON result of Codex":   codex(map[string]any{"type": "function_call_output", "call_id": "a", "output": []any{map[string]any{"type": "input_text", "text": object}}}),
+		"an older result of Codex": codex(map[string]any{"type": "function_call_output", "call_id": "a", "output": jsonText(t, map[string]any{"output": text, "metadata": map[string]any{"exit_code": 0}})}),
+		"a JSON part Codex added":  injectedMessage(t, object, "Go on."),
+		"an exec script":           codex(map[string]any{"type": "custom_tool_call", "call_id": "a", "name": "exec", "input": "await tools.exec_command({cmd: " + jsonText(t, text) + "})"}),
+		"damaged arguments":        codex(map[string]any{"type": "function_call", "call_id": "a", "name": "T", "arguments": strings.TrimSuffix(object, "}")}),
+		"JSON in a command":        shell("curl -d '" + object + "' localhost"),
+		"JSON lines":               shell(object + "\n" + object),
+		"JSON after a mark":        shell("\ufeff" + object),
+		"a JSON string":            shell(jsonText(t, text)),
+		"JSON as Python writes it": shell(`print("` + strings.ReplaceAll(jsonText(t, text), "é", `\u00e9`) + `")`),
+	}
+}
+
+// replacement is how JSON in JSON writes what is not UTF-8.
+var replacement = regexp.MustCompile(`\\+ufffd`)
+
+func TestCredentialsAreMaskedBehindAnyEscape(t *testing.T) {
+	for label, secret := range madeUpSecrets() {
+		mask := "[REDACTED:" + label + "]"
+		for _, beside := range append([]string{"\x00", "\x1f", "\u2029", "\xff"}, besides...) {
+			masked := secretPlaces(t, "PATH=/bin"+beside+mask+beside+"END")
+			for place, doc := range secretPlaces(t, "PATH=/bin"+beside+secret+beside+"END") {
+				if beside == "" {
+					continue // no word starts there
+				}
+				for _, e := range []session.Enricher{SearchText, PrivacyRedact} {
+					got, want := fmt.Sprint(enrichOf(t, e, doc)), fmt.Sprint(enrichOf(t, e, masked[place]))
+					if beside == "\xff" { // a masked text has the character itself
+						got, want = replacement.ReplaceAllString(got, "\ufffd"), replacement.ReplaceAllString(want, "\ufffd")
+					}
+					if got != want {
+						t.Errorf("%s, %s after %q in %s:\n got %s\nwant %s", e.Name, label, beside, place, got, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestCredentialsBehindAWrittenEscape: in program text a line break, a
+// colour or a NUL is written in more ways than JSON has.
+func TestCredentialsBehindAWrittenEscape(t *testing.T) {
+	for label, secret := range madeUpSecrets() {
+		for _, escape := range []string{`\n`, `\a`, `\e`, `\v`, `\0`, `\012`, `\x0A`, `\u000a`, `\\n`} {
+			if got, want := redactSecrets("printf 'a"+escape+secret+"'"), "printf 'a"+escape+"[REDACTED:"+label+"]'"; got != want {
+				t.Errorf("got %s, want %s", got, want)
+			}
+		}
+		for _, no := range []string{"n", `\q`, `\nx`, `\x0`, `\u00`} { // the credential is not the start of a word
+			if text := "a" + no + secret; redactSecrets(text) != text {
+				t.Errorf("%s gives %s", text, redactSecrets(text))
+			}
+		}
 	}
 }

@@ -3,7 +3,6 @@ package enrichers
 import (
 	"context"
 	"regexp"
-	"strings"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline"
@@ -108,10 +107,9 @@ func isSecretByte(b byte) bool {
 // the e-mail one).
 func redactSecrets(text string) string {
 	for _, p := range redactionPatterns {
-		if p.label == "email" || !strings.Contains(text, p.has) {
-			continue
+		if p.label != "email" {
+			text = p.mask(text)
 		}
-		text = p.re.ReplaceAllLiteralString(text, "[REDACTED:"+p.label+"]")
 	}
 	return text
 }
