@@ -69,7 +69,11 @@ func rebuilt(t testing.TB, r record.Record) map[string]any {
 	for _, e := range r.Events {
 		switch {
 		case e.Extension != nil:
-			set(line, "content", e.Extension.Text)
+			if typ == "system" { // its content is a step
+				set(line, "summary", e.Extension.Text)
+			} else {
+				set(line, "content", e.Extension.Text)
+			}
 			if ms := e.Extension.TurnDurationMs; ms != nil {
 				line["durationMs"] = *ms
 			}

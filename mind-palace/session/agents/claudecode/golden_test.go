@@ -21,7 +21,7 @@ var mappingRows = []string{
 	"assistant", "assistant-synthetic",
 	"user", "user-meta", "user-compact-summary", "user-tool-result", "user-mixed",
 	"system-compact-boundary", "system-api-error", "system-turn-and-hooks", "system-other",
-	"session", "text", "api-request-blob", "none",
+	"session", "text", "api-request-blob", "other-message", "none",
 }
 
 // rowOf is the row a line belongs to, read from the line itself.
@@ -71,6 +71,9 @@ func rowOf(line any) string {
 			return "user-compact-summary"
 		}
 		return typ
+	}
+	if msg != nil { // no row of the design: a type it does not know
+		return "other-message"
 	}
 	_, content := l["content"].(string)
 	_, summary := l["summary"].(string)

@@ -97,6 +97,7 @@ type LineFacts struct {
 	HookCount       int    `json:"hook_count,omitempty" bson:"hook_count,omitempty"`
 	HookError       bool   `json:"hook_error,omitempty" bson:"hook_error,omitempty"`
 	RolledBackTurns int    `json:"rolled_back_turns,omitempty" bson:"rolled_back_turns,omitempty"`
-	// Text is the readable text of a line that is not a message.
+	// Text is the readable text of a line whose message has none, or that
+	// has no message.
 	Text string `json:"text,omitempty" bson:"text,omitempty"`
 }

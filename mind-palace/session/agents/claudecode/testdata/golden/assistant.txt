@@ -157,3 +157,5 @@ assistant-meta
 two-calls-with-one-id
     {"v":1,"agent":"claude-code","native":"assistant","events":[{"step":{"source":"agent","content":[{"type":"action","action_id":"toolu_x12"},{"type":"text","text":"And the rates."},{"type":"action","action_id":"toolu_x12"}],"actions":[{"action_id":"toolu_x12","name":"Bash","arguments":{"command":"go vet ./..."},"canonical":{"type":"shell_command","shell_command":{"command":"go vet ./..."}}},{"action_id":"toolu_x12","name":"Read","arguments":{"file_path":"/home/dev/shop/rates.csv"},"canonical":{"type":"file_read","file_read":{"path":"/home/dev/shop/rates.csv"}}}]}}]}
     note: two calls have the same id
+thought-beside-content
+    {"v":1,"agent":"claude-code","native":"assistant","events":[{"step":{"source":"agent","content":[{"type":"reasoning","reasoning":{"text":"Which rate?"}}]}},{"extension":{"text":"text beside the message"}}]}

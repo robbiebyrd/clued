@@ -18,3 +18,5 @@ text-blocks-without-text
     {"v":1,"agent":"claude-code","native":"user","events":[{"step":{"source":"user","content":[{"type":"text","text":""},{"type":"text","text":""},{"type":"text","text":""}]}}]}
 empty-string-prompt
     {"v":1,"agent":"claude-code","native":"user","events":[{"step":{"source":"user","content":[{"type":"text","text":""}],"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}}]}
+empty-message-beside-summary
+    {"v":1,"agent":"claude-code","native":"user","events":[{"step":{"source":"user","content":[{"type":"text","text":""}],"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}},{"extension":{"text":"text beside an empty message"}}]}

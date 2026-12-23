@@ -28,3 +28,10 @@
 {"uuid": "two-calls-with-one-id", "type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_x12", "name": "Bash", "input": {"command": "go vet ./..."}}, {"type": "text", "text": "And the rates."}, {"type": "tool_use", "id": "toolu_x12", "name": "Read", "input": {"file_path": "/home/dev/shop/rates.csv"}}]}}
 {"uuid": "meta-result", "type": "user", "isMeta": true, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_x13", "content": "A result nobody is shown."}]}}
 {"uuid": "meta-text-and-result", "type": "user", "isMeta": true, "message": {"role": "user", "content": [{"type": "text", "text": "Not shown either."}, {"type": "tool_result", "tool_use_id": "toolu_x14", "content": "one"}]}, "toolUseResult": {"stdout": "one", "stderr": ""}}
+{"uuid": "system-content-and-summary", "type": "system", "subtype": "away_summary", "content": "You were away.", "summary": "The coupon tests passed."}
+{"uuid": "system-summary-alone", "type": "system", "subtype": "away_summary", "summary": "The rates were updated."}
+{"uuid": "turn-duration-with-summary", "type": "system", "subtype": "turn_duration", "durationMs": 900, "summary": "A short turn"}
+{"uuid": "unknown-type-with-message", "type": "frobnicate", "message": {"role": "user", "content": [{"type": "text", "text": "Error: said by a type no one knows"}, {"type": "tool_result", "tool_use_id": "toolu_x15", "is_error": true, "content": "no"}]}}
+{"uuid": "no-type-with-message", "message": {"role": "assistant", "content": "A reply without a type."}}
+{"uuid": "thought-beside-content", "type": "assistant", "message": {"role": "assistant", "content": [{"type": "thinking", "thinking": "Which rate?"}]}, "content": "text beside the message"}
+{"uuid": "empty-message-beside-summary", "type": "user", "message": {"role": "user", "content": ""}, "summary": "text beside an empty message"}

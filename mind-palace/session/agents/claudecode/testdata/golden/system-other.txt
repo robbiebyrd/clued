@@ -8,3 +8,7 @@ notice-with-earliest-time
     {"v":1,"agent":"claude-code","native":"system:informational","timestamp":"2026-01-15T09:59:00.000Z","session_id":"golden-session","events":[{"step":{"source":"system","content":[{"type":"text","text":"Stored late, written before everything else."}],"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}}]}
 notice-with-latest-time
     {"v":1,"agent":"claude-code","native":"system:informational","timestamp":"2026-01-16T09:01:00.000Z","session_id":"golden-session","events":[{"step":{"source":"system","content":[{"type":"text","text":"Written after everything else, stored before it."}],"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}}]}
+system-content-and-summary
+    {"v":1,"agent":"claude-code","native":"system:away_summary","events":[{"step":{"source":"system","content":[{"type":"text","text":"You were away."}],"extensions":{"com.robbiebyrd.clued":{"string_content":true}}}},{"extension":{"text":"The coupon tests passed."}}]}
+system-summary-alone
+    {"v":1,"agent":"claude-code","native":"system:away_summary","events":[{"extension":{"text":"The rates were updated."}}]}

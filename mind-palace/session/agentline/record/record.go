@@ -16,6 +16,8 @@ type Record struct {
 	Agent string `json:"agent" bson:"agent"`
 	// Native is the line's own type, its parts joined by ":". For Claude
 	// Code it is the label activity-kind prints for a line of no other kind.
+	// It alone tells the steps of the conversation (types user and
+	// assistant) from those of a copied request or an unknown type.
 	Native string `json:"native,omitempty" bson:"native,omitempty"`
 	// Model is set only when the line names a real model.
 	Model string `json:"model,omitempty" bson:"model,omitempty"`

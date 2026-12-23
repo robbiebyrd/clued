@@ -34,23 +34,34 @@ func Decode(seq int, line any) record.Record {
 	r.AgentVersion, r.Entrypoint = str(l, "version"), str(l, "entrypoint")
 	r.SideThread = l["isSidechain"] == true
 
-	msg := object(l["message"])
-	switch typ {
-	case "user", "assistant", copiedRequest:
-		if msg != nil {
-			readMessage(&r, seq, typ, l, msg)
-		}
-	case "system":
+	if typ == "system" {
 		readSystem(&r, l)
-	default:
-		readSession(&r, typ, l)
+		return r
 	}
-	if msg == nil && typ != "system" {
-		if text := lineText(l); text != "" {
-			r.Events = append(r.Events, record.Event{Extension: &record.LineFacts{Text: text}})
-		}
+	readSession(&r, typ, l)
+	// Search, error-flag and the event excerpts read a message on a line of
+	// any type, so it is kept like a copied request's. Native tells the
+	// other readers that the line is no part of the conversation.
+	if msg := object(l["message"]); msg != nil {
+		readMessage(&r, seq, typ, l, msg)
+	}
+	if text := lineText(l); text != "" && !hasText(r.Events) {
+		r.Events = append(r.Events, record.Event{Extension: &record.LineFacts{Text: text}})
 	}
 	return r
+}
+
+// hasText reports whether a reader of text finds any in the events.
+func hasText(events []record.Event) bool {
+	for _, e := range events {
+		if s := e.Step; s != nil && (s.Text() != "" || len(s.Actions) > 0) {
+			return true
+		}
+		if a := e.Action; a != nil && strings.TrimSpace(a.OutputText()) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // nativeType is the line's type with its subtype and the type of its
@@ -68,8 +79,8 @@ func nativeType(line session.Doc, typ string) string {
 	return native
 }
 
-// lineText is the text of a line without a message: its content and its
-// summary.
+// lineText is the text a line has beside its message, for a line whose
+// message has none: its content and its summary.
 func lineText(line session.Doc) string {
 	var texts []string
 	for _, k := range []string{"content", "summary"} {
@@ -196,7 +207,7 @@ func metrics(msg session.Doc) *record.Metrics {
 }
 
 // readSystem reads a system record. Its content is a step's text whatever
-// the record is about.
+// the record is about; its summary is apart, since only search reads that.
 func readSystem(r *record.Record, line session.Doc) {
 	step := &record.Step{Source: record.SourceSystem}
 	content := str(line, "content")
@@ -216,6 +227,12 @@ func readSystem(r *record.Record, line session.Doc) {
 	case "stop_hook_summary":
 		n, _ := number(line["hookCount"])
 		facts = &record.LineFacts{HookCount: n, HookError: len(list(line["hookErrors"])) > 0}
+	}
+	if summary := str(line, "summary"); strings.TrimSpace(summary) != "" {
+		if facts == nil {
+			facts = &record.LineFacts{}
+		}
+		facts.Text = summary
 	}
 	if step.Content != nil || step.Compaction != nil || step.Error != nil {
 		r.Events = append(r.Events, record.Event{Step: step})
