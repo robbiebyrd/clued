@@ -33,27 +33,74 @@ func Origin(ctx context.Context, dir string) string {
 }
 
 // WithoutLogin is a repository's address without the user name and password
-// that one with a scheme can have. The user name of an ssh address stays, as
-// the one of git@host:path does: it is a part of the address. The text is
-// taken apart as it is, so an address that url.Parse refuses loses its login
-// too.
+// that one with a scheme can have, and a web address without its query and
+// fragment. An address behind another one, or behind the name of a remote
+// helper (codecommit::https://…), loses its login too. The user name of an ssh
+// address stays, as the one of git@host:path does: it is a part of the address.
+// The text is taken apart as it is, so an address that url.Parse refuses loses
+// its login too.
+//
+// A file: address stays as it is, and so does ext::<command>: what that command
+// line holds is not looked at, also when it is a password.
 func WithoutLogin(origin string) string {
-	scheme, rest, ok := strings.Cut(origin, "://")
-	host, _, _ := strings.Cut(rest, "/")
-	at := strings.LastIndexByte(host, '@')
-	_, port, colon := strings.Cut(host, ":")
-	if at < 0 && colon && (port == "" || strings.Trim(port, "0123456789") != "") &&
-		!strings.HasPrefix(host, "[") && net.ParseIP(host) == nil && !strings.EqualFold(scheme, "file") {
-		// That is no port, so it is a password with a "/" in it.
-		at = strings.LastIndexByte(rest, '@')
-	}
-	if !ok || at < 0 {
+	const file = "file"
+	if strings.HasPrefix(origin, "ext::") || len(origin) > len(file) && strings.EqualFold(origin[:len(file)+1], file+":") {
 		return origin
 	}
-	if user, _, _ := strings.Cut(rest[:at], ":"); strings.Contains(strings.ToLower(scheme), "ssh") {
-		return scheme + "://" + user + rest[at:]
+	var out strings.Builder
+	web := false
+	lastAt := strings.LastIndexByte(origin, '@')
+	for rest := origin; ; {
+		before, after, found := strings.Cut(rest, "://")
+		if end := strings.IndexAny(before, "?#"); web && end >= 0 {
+			out.WriteString(before[:end])
+			return out.String()
+		}
+		out.WriteString(before)
+		if !found {
+			return out.String()
+		}
+		out.WriteString("://")
+		rest = after
+		scheme := strings.ToLower(before[strings.LastIndexFunc(before, notInScheme)+1:])
+		if scheme == file {
+			if !web { // the rest is a path
+				out.WriteString(rest)
+				return out.String()
+			}
+			continue
+		}
+		web = web || strings.HasSuffix(scheme, "http") || strings.HasSuffix(scheme, "https")
+
+		host := after
+		if end := strings.IndexAny(after, "/?#"); end >= 0 {
+			host = after[:end]
+		}
+		at := strings.LastIndexByte(host, '@')
+		if at < 0 && !endsInPort(host) {
+			// So the colon has a password with a "/", "?" or "#" behind it.
+			at = lastAt - (len(origin) - len(after))
+		}
+		if at < 0 {
+			continue
+		}
+		if strings.Contains(scheme, "ssh") {
+			user, _, _ := strings.Cut(after[:at], ":")
+			out.WriteString(user + "@")
+		}
+		rest = after[at+1:]
 	}
-	return scheme + "://" + rest[at+1:]
+}
+
+func notInScheme(r rune) bool {
+	return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("+-.", r)
+}
+
+// endsInPort reports whether what follows the first colon of a host can be a
+// port, which may be empty. A host without a colon and an IPv6 address count.
+func endsInPort(host string) bool {
+	_, port, _ := strings.Cut(host, ":")
+	return strings.Trim(port, "0123456789") == "" || strings.HasPrefix(host, "[") || net.ParseIP(host) != nil
 }
 
 // Remotes returns the fetch and push URLs of every remote of the repository
