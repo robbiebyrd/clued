@@ -1226,7 +1226,8 @@ writes under `codexSessionsDir`
 (`rollout-<local time>-<thread id>[_<rollout id>].jsonl`; compressed
 `.jsonl.zst` files are not read). While it is off, the daemon neither opens nor
 lists anything there. The rules below are those of `session/agents/codex`
-(`Capture.Pull`), for every program that stores rollout files.
+(`Capture.Pull`), for every program that stores rollout files: the daemon and
+`session backfill --codex` ("Backfill" below).
 
 **Which files.** The daemon follows the files that changed in the last 24
 hours, those that appear, and those that a Codex hook event names
@@ -1322,8 +1323,42 @@ the folder.
 
 **Forgetting.** `session forget` deletes a session but not Codex's file. The
 daemon stores the session again when the file changes, and after a restart when
-it changed in the last 24 hours. Exclude its folder, or delete the file, to keep
-it out.
+it changed in the last 24 hours, and `session backfill --codex` stores it whenever
+it runs. Exclude its folder, or delete the file, to keep it out.
+
+**Backfill.** `session backfill --codex` stores every rollout file of the folder,
+however old, also with `codexCapture` off and in remote mode. It takes the files
+in the order of the times in their names, by the rules above. It lists the folder
+once, so it leaves a file that appears later to the next run. It differs from the
+daemon in this:
+
+- It sends every write as a replay (section 7.3), so nothing is published. It
+  sets no live state and records no limits samples.
+- `last_seen` becomes the time of the last line when that is later than the stored
+  one, not the time of the file, which can be a copy made today.
+- It records each model that the lines name for a session without a model. For
+  one that has a model it only sets the one that the file ends with: that of
+  the last `turn_context` or `token_usage_record` of the session's own thread that
+  names one. It does so when a line that names this model is later than
+  `model_changed_at` (section 4.5), which becomes the time of that line.
+- A `.jsonl.zst` file is counted, not read. A later file of its thread is placed
+  as if the compressed one was gone.
+- A folder or a file that cannot be looked at when the folder is listed is
+  reported as `unreadable`. The files in such a folder are not known, so a later
+  file of a thread is placed as if they were gone, and a folder under
+  `excludePaths` that only they name is not seen.
+- It reports a file at once, without the daemon's 3 minutes: `store-error` and
+  `unreadable` after one failure, and `changing` when another process changed the
+  file at each of three tries. The next run tries such a file again.
+- After five store errors with no file stored in between, it asks the store for a
+  session that does not exist. When that fails too, the store does not answer:
+  the run ends, and the files that are left are counted, not tried. When the store
+  answers, the run goes on.
+
+It may run beside the daemon, more than once, and after a run that was cut off: a
+line that is stored is not written again, but for the last 1,000 of a file at most,
+from the first of them that is missing or was too large. Every machine that shares
+the store must know Codex's lines first, as for `codexCapture`.
 
 **Hooks.** Codex runs clued's hooks only after the user trusts them. A session
 is in `hooks_missing`, and `/health` has `X-Clued-Codex-Hooks: missing`, when
@@ -1533,7 +1568,8 @@ a source names a model other than the stored one:
 
 - an assistant transcript line's `message.model` (the daemon's tailer, the
   relay's catch-up and `session backfill`, which tracks it only for a
-  session whose model is not known yet, since it replays the whole file);
+  session whose model is not known yet, since it replays the whole file;
+  section 4.3.1 has the rule of `session backfill --codex`);
   the synthetic lines Claude Code writes itself (`<synthetic>`) name none;
 - a `LimitsSampled` sample's `model.id` (the daemon and `hook run --background`).
 
@@ -4139,7 +4175,7 @@ activities [--session id] [--git-origin re] [--project-path re] [--kind k]… [-
 report [--day YYYY-MM-DD | --from d --to d] [--include kinds] [--format markdown|json] [--project-path re] [--git-origin re]
 digest [--day YYYY-MM-DD | --from d --to d] [--engine claude|none] [--model m] [--force] [--show] [--include kinds] [--project-path re] [--git-origin re] [--template-dir d]
 context <session>                         full <session>                         transcript <session> [--offset n] [--limit n]
-restore <session> [--project-path p] [--projects-dir d]                          backfill
+restore <session> [--project-path p] [--projects-dir d]                          backfill [--codex]
 migrate agent-events [--requeue-skipped]                                        migrate session-agents [--dry-run]
 memory-ingest …                            (retired: a hidden no-op that exits 0)
 login --server URL [--name NAME] [--ca-file PEM] [--insecure] [--wait 15m]      logout [--keep-config]      config-pull [--quiet]
@@ -4331,6 +4367,34 @@ first. `lines` counts the lines sent, without the too large ones; a line
 number the server holds for
 another account is left out there and only logged on the server. A file that fails is reported on stderr and still counted in
 `sessions`. The exit code is 0 in both cases.
+
+`session backfill --codex` stores Codex's rollout files under
+`codexSessionsDir` instead, by the rules of section 4.3.1, and reads nothing
+under `projectsDir`; without the flag nothing under `codexSessionsDir` is opened
+or listed. The two are separate commands because every session start runs the
+first one, and only the second depends on what a server can store. It prints
+
+```json
+{"ok": true, "result": {"sessions_dir": "/home/me/.codex/sessions", "files": 120, "sessions": 95, "lines": 48210, "subagent_lines": 3120,
+ "left_out": 2, "compressed": 14, "stopped": [{"session_id": "…", "thread_id": "…", "file": "2026/12/23/rollout-….jsonl", "reason": "rewritten"}]}}
+```
+
+`files` are the `.jsonl` rollouts found, `sessions` the sessions they belong to
+without those left out and those of files not tried, `lines` and `subagent_lines` what this run wrote (a second
+run writes little or nothing), and `compressed` the `.jsonl.zst` files, which are
+skipped. `left_out` counts the sessions in an excluded folder and those of
+another account, with one warning as above. `stopped` names each file that is not
+stored, or not to its end, with the `reason` of section 4.3.1; its session
+still counts in `sessions`. A folder that cannot be read is there too, with its path
+in `file` and the reason `unreadable`, and is not in `files`. `too_large` is as
+above, `unfinished` counts the files whose first line has no end yet, and
+`not_tried` those that were left when the store did not answer; the three are
+there only when they are not zero. An error of the file system or the store is on
+stderr too. The exit code is 0 in all these cases.
+
+In remote mode the command asks `GET /capabilities` first. A server without
+`transcriptLines: 1` is `StorageError`, exit 10, and nothing is sent to it. So is a
+folder that cannot be listed; one that does not exist holds no files.
 
 Events (`mind-palace events …`, the event protocol's reference client and
 conformance suite; section 7.15):
@@ -4700,7 +4764,7 @@ the environment:
 | `memory.budgetTokens` | `CLUED_MEMORY_BUDGET` | `1500` | the MEMORY bundle's budget (four characters a token) |
 | `memory.exclude` | | `[]` | project path globs (the `excludePaths` syntax) whose sessions get no note |
 | `statusLine` | `CLUED_STATUS_LINE` | `false` | `register-hooks` makes `hook status` the Claude Code status line, keeping the previous command in `statusline.json` to run after each sample, and puts it back when unset |
-| `codexCapture` | `CLUED_CODEX_CAPTURE` | `false` | `true` has the daemon store the lines of Codex's rollout files (section 4.3.1); local mode only. Off, nothing in `codexSessionsDir` is opened or listed. Codex hook events are captured through `hook install --agent codex` either way (section 2.6). Every daemon that shares the store must know Codex's lines, so upgrade all machines first |
+| `codexCapture` | `CLUED_CODEX_CAPTURE` | `false` | `true` has the daemon store the lines of Codex's rollout files (section 4.3.1); local mode only. Off, nothing in `codexSessionsDir` is opened or listed, but by `session backfill --codex`. Codex hook events are captured through `hook install --agent codex` either way (section 2.6). Every daemon that shares the store must know Codex's lines, so upgrade all machines first |
 | `codexSessionsDir` | `CLUED_CODEX_SESSIONS_DIR` | `$CODEX_HOME/sessions` (`CODEX_HOME` defaults to `~/.codex`) | where Codex keeps its rollout files. A leading `~` is expanded, and a relative path (`CODEX_HOME` too) is below the home folder, never the daemon's working folder; the default only builds the path, it never stats or creates the folder |
 | `modelPrices` | | | Prices for the `usage` estimates, by model id prefix, in US dollars per million tokens: `{"<prefix>": {"input": n, "output": n, "cacheRead": n, "cacheWrite": n, "longPromptTokens": n, "longPrompt": {"input": n, "output": n, "cacheRead": n, "cacheWrite": n}}}` (`cacheRead` defaults to 0.1× `input`, `cacheWrite` to 1.25×; one-hour cache writes always cost 2×; `longPrompt` prices messages whose prompt is over `longPromptTokens`, by default 100,000). The longest matching prefix wins and these come before the built-in table, whose entries match only their own model ids and those ids' dated or platform forms (`claude-opus-4-1-20250805`, Bedrock's `anthropic.claude-sonnet-4-5-20250929-v1:0`, `us.`/`global.` inference profiles and ARNs, Vertex's `claude-opus-4-1@20250805` and publisher paths, a `[1m]` tag, OpenAI's `gpt-5.5-2026-04-23`), never a newer model whose id starts with them; a prefix matches the id as reported or its normalized form (`claude-opus-4-1`) |
 | `devRepoPath` | | | read by the shim and `session-start` only: build from this checkout |

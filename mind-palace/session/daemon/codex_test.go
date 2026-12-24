@@ -18,6 +18,8 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
+	"github.com/robbiebyrd/clued/mind-palace/session/backfill"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 	"github.com/robbiebyrd/clued/mind-palace/session/limits"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
@@ -839,6 +841,55 @@ func TestAFileThatCannotBeReadIsReported(t *testing.T) {
 			f.logs.buf.Reset()
 		})
 	}
+}
+
+// A backfill of the same folder, as another process, beside the daemon that
+// follows files that grow: each line is stored once, and neither of the two
+// reports a file.
+func TestABackfillBesideTheDaemon(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		const threads = 4
+		id := func(n int) string { return fmt.Sprintf("01a2b000-0000-7000-8000-1000000000%02d", n) }
+		f := newCodexFixture(t, nil, nil)
+		paths, texts := map[string]string{}, map[string]string{}
+		for n := range threads {
+			at := fmt.Sprintf("10-00-%02d", n)
+			texts[id(n)] = rolloutText(id(n), id(n), "2026-12-23T10:00:00Z", "/work", 520)
+			paths[id(n)] = f.write(t, rolloutName(at, id(n)), texts[id(n)])
+			sub := id(n + 50)
+			texts[sub] = rolloutText(sub, id(n), "2026-12-23T10:00:00Z", "/work", 3)
+			paths[sub] = f.write(t, rolloutName(at, sub), texts[sub])
+		}
+		// The daemon does not follow this one, which is older than a day.
+		old := f.write(t, rolloutName("09-00-00", codexThread), rolloutText(codexThread, codexThread, "2026-12-20T10:00:00Z", "/work", 3))
+		if past := time.Now().Add(-48 * time.Hour); os.Chtimes(old, past, past) != nil {
+			t.Fatal("Chtimes failed")
+		}
+		f.start()
+		for n := range threads {
+			f.holds(t, id(n), "", texts[id(n)])
+			f.holds(t, id(n), id(n+50), texts[id(n+50)])
+		}
+		for round := range 6 {
+			for key, path := range paths {
+				more := rolloutLinesNow(fmt.Sprint(key, round), 1+round%3)
+				texts[key] += more
+				appendText(t, path, more)
+			}
+			stats, err := backfill.RunCodex(context.Background(), &codex.Capture{Store: f.store, AccountID: testAccount, Root: codex.Root(f.root)}, nil)
+			if err != nil || len(stats.Stopped) != 0 || stats.LeftOut != 0 || stats.Files != 2*threads+1 {
+				t.Fatalf("round %d: %+v, %v", round, stats, err)
+			}
+		}
+		for n := range threads {
+			f.holds(t, id(n), "", texts[id(n)])
+			f.holds(t, id(n), id(n+50), texts[id(n+50)])
+		}
+		f.holds(t, codexThread, "", readText(t, old))
+		if s := f.d.codexReport().Stopped; len(s) != 0 {
+			t.Errorf("the daemon stopped %+v", s)
+		}
+	})
 }
 
 // A folder can give way to a file of its name. What was in it is gone.
