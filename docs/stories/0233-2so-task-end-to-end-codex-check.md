@@ -6,7 +6,7 @@ type: task
 status: blocked
 priority: "3"
 created: "2026-12-21T14:51:01.790Z"
-updated: "2026-12-24T01:51:48.360Z"
+updated: "2026-12-24T02:38:20.839Z"
 tags:
   - codex
   - verify
@@ -66,3 +66,5 @@ Capture one IDE session; record the result in `docs/codex.md`.
 ### 2026-12-22T17:52:10.048Z - Blocked (2026-12-22): runs last, after plan 0037-krm, plan 0038-vw4 and the transcript stories behind 0236-td7.
 
 ### 2026-12-24T01:51:48.360Z - 2026-12-24: waits only for 0232-cau, whose restore the script checks. Its other dependencies are merged.
+
+### 2026-12-24T02:38:20.839Z - 2026-12-24: the script is being built on the branch of 0232-cau. It runs the real Codex against a stand-in for the model on the same machine, so it needs no login.
