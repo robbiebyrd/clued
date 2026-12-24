@@ -6,7 +6,7 @@ type: feat
 status: blocked
 priority: "3"
 created: "2026-12-21T14:50:59.808Z"
-updated: "2026-12-23T14:31:16.867Z"
+updated: "2026-12-24T01:35:09.058Z"
 tags:
   - codex
   - restore
@@ -64,3 +64,5 @@ Writes `original` line by line to `<codexSessionsDir>/YYYY/MM/DD/<recorded name>
 ### 2026-12-22T17:52:01.614Z - Blocked (2026-12-22): waits on story 0236-td7, the agent-neutral transcript model, which decides how Codex rollouts are stored instead of translating them into Claude Code's shape (design 0036-how). The recorded rollouts are on main under mind-palace/session/agents/codex/testdata/rollouts/.
 
 ### 2026-12-23T14:31:16.867Z - Rewritten in part (2026-12-23) as approved design 0041-he5 says: restore from the original text, missing ancestors of a fork, existing files never overwritten, a masked session restored with a notice (approved by the owner). Blocked: it waits only on 0225-17h. Whether codex resume accepts a masked file is a check by a person and belongs to 0285-bbw.
+
+### 2026-12-24T01:35:09.058Z - 2026-12-24: the build is started on a branch that already holds the import of 0225-17h. The story stays blocked until that import is merged.

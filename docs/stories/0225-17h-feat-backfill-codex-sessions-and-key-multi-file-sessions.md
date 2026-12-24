@@ -6,7 +6,7 @@ type: feat
 status: in_progress
 priority: "3"
 created: "2026-12-21T14:50:53.581Z"
-updated: "2026-12-24T01:29:10.042Z"
+updated: "2026-12-24T01:51:47.935Z"
 started: "2026-12-24T01:15:25.167Z"
 tags:
   - codex
@@ -68,3 +68,5 @@ Section 5.5 of plan 0033-tlp: every rollout under the Codex root, subagent files
 ### 2026-12-24T01:15:23.145Z - Unblocked and started 2026-12-24: 0223-pzk is merged (PR 152).
 
 ### 2026-12-24T01:29:10.042Z - 2026-12-24: the import is built on a branch (one commit) and in review.
+
+### 2026-12-24T01:51:47.935Z - 2026-12-24: still in review on its branch.
