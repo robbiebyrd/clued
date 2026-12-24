@@ -15,22 +15,90 @@ import (
 // too.
 //
 // An address is also read as JSON, a program or a shell writes it with escapes
-// (https:\/\/), and as percent codes in another address (https%3A%2F%2F). A
-// login ends where an address in a text does: before a space, a quote, a "<" or
-// ">", a "/", "?" or "#". A password with one of these has it as a percent code.
+// (https:\/\/, https\u003a\u002f\u002f, https\://), and as percent codes in
+// another address (https%3A%2F%2F). An encoder may write only a part of "://"
+// so: https%3A// and https:%2F%2F.
+//
+// A login ends where an address in a text does. A password with one of these has
+// it as a percent code, or it is not recognised:
+//   - a space, a control or invisible character, a quote ("), "<", ">", "/", "?"
+//     and "#";
+//   - a backslash, unless it begins an escape; a "%" before the number of a
+//     control character; "&quot;", "&lt;" and "&gt;";
+//   - "'", "`", "[", "]" and punctuation that is not ASCII, unless an ASCII letter
+//     or digit or one of @!$%*^~_- follows;
+//   - after up to five digits, which can be a port: any of , ; | ( ) [ ] { } ' `
+//     and what is not ASCII, in an address with percent codes also & and +.
+//
+// A user name, or a token alone, has only letters, digits and -._~!$&*+=^%{}, a
+// token alone only those of ASCII.
 const LoginRule = "url-login"
 
-// loginStarts find the "://" of an address, by how many times it is written as
-// percent codes: not at all, once (%3A), twice (%253A) and so on.
-var loginStarts = []*regexp.Regexp{
-	regexp.MustCompile(`:(?:\\*/|\\+(?:u002|x2)[Ff]){2}`),
-	regexp.MustCompile(`%3[Aa](?:%2[Ff]){2}`),
-	regexp.MustCompile(`%253[Aa](?:%252[Ff]){2}`),
-	regexp.MustCompile(`%25253[Aa](?:%25252[Ff]){2}`),
+// address is an address in a text whose "://" is text[from:to].
+type address struct {
+	from, to int
+	// level is how many levels of percent codes the part of "://" with the most
+	// has, 0 for none. The rest of the address can have codes of the lower levels
+	// too: https%253A%2F%2Fme%253Apw%2540host is https%3A//me%3Apw%40host as a
+	// value of a query.
+	level int
+	// plain: the ":" is no percent code. A path can hold it, "&" and "+" as they
+	// are, and in a query they are codes all three.
+	plain bool
 }
 
-// percents begin the percent codes of an address, by the same number.
-var percents = []string{"%", "%", "%25", "%2525"}
+// addresses finds the "://" of each address. Every part of one is written as
+// itself, as an escape or as a percent code. The text is read by hand: a regular
+// expression for this takes as long as all other rules together.
+func addresses(text string) (out []address) {
+	for i := 0; i < len(text); {
+		n, level := sign(text[i:], ':')
+		if n == 0 {
+			if text[i] == '\\' {
+				i = len(text) - len(strings.TrimLeft(text[i:], `\`))
+			} else {
+				i++
+			}
+			continue
+		}
+		a := address{from: i, to: i + n, level: level, plain: level == 0}
+		i += n
+		for slashes := 1; slashes <= 2; slashes++ {
+			n, level = sign(text[a.to:], '/')
+			if n == 0 {
+				break
+			}
+			a.to, a.level = a.to+n, max(a.level, level)
+			if slashes == 2 {
+				out = append(out, a)
+				i = a.to
+			}
+		}
+	}
+	return out
+}
+
+// sign reports how s begins with c: in n bytes, 0 when it does not, and with
+// level levels of percent codes.
+func sign(s string, c byte) (n, level int) {
+	switch {
+	case s == "":
+	case s[0] == c:
+		return 1, 0
+	case s[0] == '%':
+		if value, n, ok := percentCode(s, maxLevel); ok && value == c {
+			return n, (n - 1) / 2
+		}
+	case s[0] == '\\':
+		if value, n := escaped(s); value == rune(c) {
+			return n, 0
+		}
+	}
+	return 0, 0
+}
+
+// maxLevel is how many levels of percent codes are read: %3A, %253A, %25253A.
+const maxLevel = 3
 
 // mayHoldLogin is a fast check that is false for most texts: the "@" of an
 // address is written so, or with its number.
@@ -39,27 +107,29 @@ func mayHoldLogin(s string) bool {
 }
 
 // MaskLogins is s with the logins of its addresses masked. The addresses with
-// the most percent codes come first: masking one can then not make a login of
-// what is around it.
+// the most levels of percent codes come first: masking one can then not make a
+// login of what is around it.
 func MaskLogins(s string) string {
 	if !mayHoldLogin(s) {
 		return s
 	}
-	for coded := len(loginStarts) - 1; coded >= 0; coded-- {
+	found := addresses(s)
+	for level := maxLevel; level >= 0; level-- {
 		var b strings.Builder
 		written := 0
-		for _, start := range loginStarts[coded].FindAllStringIndex(s, -1) {
-			if start[0] < written {
-				continue // in a login
+		for _, a := range found {
+			if a.level != level || a.from < written { // or in a login
+				continue
 			}
-			if at, _ := login(s, start, coded); at >= 0 {
-				b.WriteString(s[written:start[1]])
+			if at, _ := login(s, a); at >= 0 {
+				b.WriteString(s[written:a.to])
 				b.WriteString("[REDACTED:" + LoginRule + "]")
 				written = at
 			}
 		}
 		if written > 0 {
 			s = b.String() + s[written:]
+			found = addresses(s)
 		}
 	}
 	return s
@@ -72,24 +142,28 @@ func LoginEnd(text string, cut int) int {
 	if !mayHoldLogin(text) {
 		return cut
 	}
-	for coded, re := range loginStarts {
-		// Only the last address can go on behind the cut: a login has no "/".
-		starts := re.FindAllStringIndex(text[:cut], -1)
-		if len(starts) == 0 {
+	// Only the last address of a level can go on behind the cut: a login has no
+	// "/" of its level or a lower one.
+	var last [maxLevel + 1]address
+	for _, a := range addresses(text[:cut]) {
+		last[a.level] = a
+	}
+	for _, a := range last {
+		if a.to == 0 {
 			continue
 		}
-		if _, end := login(text, starts[len(starts)-1], coded); end > cut {
+		if _, end := login(text, a); end > cut {
 			cut = end
 		}
 	}
 	return cut
 }
 
-// login looks for the login of the address whose "://" is s[start[0]:start[1]]:
-// it ends at at, where its "@" is, and end is behind that. at is -1 for none. As
-// in a browser the last "@" counts, because a password can hold one.
-func login(s string, start []int, coded int) (at, end int) {
-	scheme := s[:start[0]]
+// login looks for the login of an address in s: it ends at at, where its "@" is,
+// and end is behind that. at is -1 for none. As in a browser the last "@"
+// counts, because a password can hold one.
+func login(s string, a address) (at, end int) {
+	scheme := s[:a.from]
 	web := hasSuffixFold(scheme, "http") || hasSuffixFold(scheme, "https")
 	at, end = -1, -1
 	var (
@@ -99,7 +173,7 @@ func login(s string, start []int, coded int) (at, end int) {
 		wide   = false // there is one that is not ASCII
 		brace  = false // there is a "{", as of ${USER}, that a "}" can close
 	)
-	for i := start[1]; i < len(s); {
+	for i := a.to; i < len(s); {
 		if n := markLen(s[i:]); n > 0 {
 			i += n
 			if colon >= 0 {
@@ -107,9 +181,11 @@ func login(s string, start []int, coded int) (at, end int) {
 			}
 			continue
 		}
-		c, n := character(s[i:], coded)
+		c, n := character(s[i:], a)
 		next := i + n
 		switch {
+		case a.level > 0 && n == 1 && (c == '&' || c == '+') && !(a.plain && colon >= 0 && digits <= 0):
+			return at, end // of the value that the address is
 		case c == '@' && (web || !isDigest(s[next:])):
 			if colon >= 0 && i > colon || web && own && !wide {
 				at, end = i, next
@@ -140,7 +216,8 @@ func inLogin(c rune, n int, rest string, password, port bool) bool {
 	password = password && !port
 	switch {
 	case c >= utf8.RuneSelf:
-		return !port && (unicode.IsLetter(c) || unicode.IsNumber(c) || unicode.IsMark(c) || password && unicode.IsSymbol(c))
+		return !port && (unicode.IsLetter(c) || unicode.IsNumber(c) || unicode.IsMark(c) ||
+			password && (unicode.IsSymbol(c) || unicode.IsPunct(c) && wordGoesOn(rest)))
 	case isAlnum(c), strings.ContainsRune("-._~!$*+=^%@:", c):
 		return true
 	case c == '&': // HTML writes a quote and the signs around a tag so
@@ -151,54 +228,81 @@ func inLogin(c rune, n int, rest string, password, port bool) bool {
 		return password && n > 1 // as a code
 	case strings.ContainsRune(",;|()", c):
 		return password
-	case strings.ContainsRune("'[]", c): // a quote, a list or a link ends here, unless the word goes on
-		return password && rest != "" && (isAlnum(rune(rest[0])) || strings.IndexByte("@!$%*^~_-", rest[0]) >= 0)
+	case strings.ContainsRune("'`[]", c): // a quote, a list or a link ends here, unless the word goes on
+		return password && wordGoesOn(rest)
 	}
 	return false
 }
 
-// character reads the first character of s, which is n bytes long: written as
-// itself, as an escape or, in an address with percent codes (coded), as one of
-// these. In another address a percent code is a part of the login and only its
-// "%" is read. c is -1 for what no login holds.
-func character(s string, coded int) (c rune, n int) {
+func wordGoesOn(rest string) bool {
+	return rest != "" && (isAlnum(rune(rest[0])) || strings.IndexByte("@!$%*^~_-", rest[0]) >= 0)
+}
+
+// character reads the first character of s, which is n bytes long and a part of
+// the address a: written as itself, as an escape or, in an address with percent
+// codes, as one of these. In another address a percent code is a part of the
+// login and only its "%" is read. c is -1 for what no login holds.
+func character(s string, a address) (c rune, n int) {
 	switch {
 	case s[0] == '%':
-		prefix := percents[coded]
-		value, ok := hexByte(s, len(prefix))
-		if ok = ok && strings.HasPrefix(s, prefix); coded > 0 && !ok || ok && (value < ' ' || value == 0x7f) {
+		value, n, ok := percentCode(s, max(a.level, 1))
+		if a.level > 0 && !ok || ok && (value < ' ' || value == 0x7f) {
 			return -1, 0
 		}
-		if coded == 0 && !(ok && value == ' ') {
+		if a.level == 0 && !(ok && value == ' ') {
 			return '%', 1
 		}
 		if value >= utf8.RuneSelf {
-			return 'é', len(prefix) + 2 // a part of some letter
+			return 'é', n // a part of some letter
 		}
-		return rune(value), len(prefix) + 2
-	case coded > 0 && strings.IndexByte(`&+\`, s[0]) >= 0: // the end of the value that the address is
+		return rune(value), n
+	case s[0] == '\\' && a.level > 0 && !a.plain: // the end of the text that the address is in
 		return -1, 0
 	case s[0] == '\\':
-		n = len(s) - len(strings.TrimLeft(s, `\`))
-		if n == len(s) {
-			return -1, 0
-		}
-		length := map[byte]int{'u': 4, 'x': 2}[s[n]]
-		if length > 0 && n+1+length <= len(s) {
-			if value, err := strconv.ParseUint(s[n+1:n+1+length], 16, 32); err == nil {
-				return rune(value), n + 1 + length
-			}
-		}
-		if c = rune(s[n]); c <= ' ' || c >= 0x7f || isAlnum(c) {
-			return -1, 0
-		}
-		return c, n + 1
+		return escaped(s)
 	}
 	c, n = utf8.DecodeRuneInString(s)
 	if c == utf8.RuneError && n == 1 {
 		return -1, 0
 	}
 	return c, n
+}
+
+// escaped reads the escape that s begins with, behind one or more backslashes: a
+// number (\u0040, \x40) or a sign that stands for itself (\/). c is -1 for
+// another one.
+func escaped(s string) (c rune, n int) {
+	n = len(s) - len(strings.TrimLeft(s, `\`))
+	if n == len(s) {
+		return -1, 0
+	}
+	length := map[byte]int{'u': 4, 'x': 2}[s[n]]
+	if length > 0 && n+1+length <= len(s) {
+		if value, err := strconv.ParseUint(s[n+1:n+1+length], 16, 32); err == nil {
+			return rune(value), n + 1 + length
+		}
+	}
+	if c = rune(s[n]); c <= ' ' || c >= 0x7f || isAlnum(c) {
+		return -1, 0
+	}
+	return c, n + 1
+}
+
+// percentCode reads the percent code that s begins with, of level or a lower
+// one: %40, %2540, %252540. The longest one counts.
+func percentCode(s string, level int) (value byte, n int, ok bool) {
+	for from := 1; level > 0; level-- {
+		v, is := hexByte(s, from)
+		if !is {
+			break
+		}
+		value, n, ok = v, from+2, true
+		if v != '%' {
+			break
+		}
+		from += 2
+	}
+	return value, n, ok
 }
 
 func hexByte(s string, from int) (byte, bool) {
