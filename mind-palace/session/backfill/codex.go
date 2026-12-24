@@ -1,6 +1,7 @@
 package backfill
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -15,12 +16,13 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 	"github.com/robbiebyrd/clued/mind-palace/session/modeltrack"
+	"github.com/robbiebyrd/clued/mind-palace/session/tail"
 )
 
 // CodexStats is the report of RunCodex.
 type CodexStats struct {
 	// Files is the rollout files found, and Sessions the sessions they belong
-	// to, without those left out.
+	// to, without those left out and those of files that were not tried.
 	Files    int `json:"files"`
 	Sessions int `json:"sessions"`
 	// Lines and SubagentLines are what this run wrote, without the lines too
@@ -35,7 +37,10 @@ type CodexStats struct {
 	Unfinished int `json:"unfinished,omitempty"`
 	// Compressed is the .jsonl.zst files, which are not read.
 	Compressed int `json:"compressed"`
-	// Stopped is the files that are not stored, or not to their end, and why.
+	// NotTried is the files that were left when the store did not answer.
+	NotTried int `json:"not_tried,omitempty"`
+	// Stopped is the files that are not stored, or not to their end, and why,
+	// and the folders that cannot be read.
 	Stopped []daemonsock.CodexStopped `json:"stopped"`
 }
 
@@ -47,12 +52,20 @@ const Changing = "changing"
 // same moment.
 const codexTries = 3
 
+// storeErrors is after how many store errors in a row RunCodex asks whether the
+// store still answers.
+const storeErrors = 5
+
+// noSession is an id that no session has.
+const noSession = "00000000-0000-0000-0000-000000000000"
+
 // RunCodex stores every rollout file under c.Root, in the order of the times
 // in their names, with the rules of package codex. c has all but Stored and
 // Past, which RunCodex sets. A nil logger uses slog.Default().
 //
 // A file that cannot be stored is named in Stopped and the others go on; a
-// failure of the file system or the store is logged too. RunCodex returns an
+// failure of the file system or the store is logged too. When the store does
+// not answer at all, the files that are left are not tried. RunCodex returns an
 // error only when the folder cannot be listed or ctx is cancelled. Lines that
 // are stored already are not written again, so a run beside the daemon, or
 // after one that was cut off, adds what is missing.
@@ -70,21 +83,30 @@ func RunCodex(ctx context.Context, c *codex.Capture, logger *slog.Logger) (Codex
 	c.Past = true
 	c.Stored = func(f *codex.Rollout, b codex.Batch) { r.stored(ctx, f, b) }
 
-	var err error
-	if r.files, err = c.Root.List(); err == nil {
-		r.stats.Compressed, err = c.Root.Compressed()
-	}
+	all, err := c.Root.ListAll()
 	if err != nil {
 		return r.stats, fmt.Errorf("the Codex sessions folder cannot be read: %w", err)
+	}
+	r.files, r.stats.Compressed = all.Files, len(all.Compressed)
+	for _, u := range all.Unread {
+		r.failed(codex.NewRollout(u.Rel), codex.Unreadable, u.Err)
 	}
 	slices.SortFunc(r.files, func(a, b codex.File) int {
 		return cmp.Or(cmp.Compare(filepath.Base(a.Rel), filepath.Base(b.Rel)), cmp.Compare(a.Rel, b.Rel))
 	})
-	for _, f := range r.files {
+	for i, f := range r.files {
 		if ctx.Err() != nil {
 			break
 		}
 		_, _ = r.End(ctx, f.Rel) // counted there
+		if r.storeErrors < storeErrors {
+			continue
+		}
+		r.storeErrors = 0
+		if err := r.answers(ctx); err != nil {
+			r.notTried(ctx, r.files[i+1:], err)
+			break
+		}
 	}
 	for _, kept := range r.sessions {
 		if kept {
@@ -112,6 +134,8 @@ type codexRun struct {
 	// models is the model last seen of each session that had none, and nil
 	// for one that had.
 	models map[string]*string
+	// storeErrors is the store errors since a file was stored.
+	storeErrors int
 }
 
 // codexEnd is what End returned for a file.
@@ -171,26 +195,61 @@ func (r *codexRun) count(f *codex.Rollout, err error) {
 	if _, known := r.sessions[f.SessionID]; !known && f.SessionID != "" {
 		r.sessions[f.SessionID] = true
 	}
-	reason := ""
 	var stopped *codex.Stopped
 	switch {
 	case err == nil:
-		return
+		r.storeErrors = 0
 	case errors.Is(err, codex.ErrUnfinished):
 		r.stats.Unfinished++
-		return
 	case errors.Is(err, codex.ErrExcluded), errors.Is(err, errNotTaken):
 		r.sessions[f.SessionID] = false
 		r.firstOut = cmp.Or(r.firstOut, f.SessionID)
-		return
 	case errors.As(err, &stopped):
-		reason = stopped.Reason
+		r.stop(f, stopped.Reason)
 	case errors.Is(err, codex.ErrWait):
-		reason = Changing
+		r.stop(f, Changing)
 	default:
-		reason = codex.Failure(err)
-		r.log.Error("backfill error", "file", f.Rel, "error", err)
+		reason := codex.Failure(err)
+		if reason == codex.StoreError {
+			r.storeErrors++
+		}
+		r.failed(f, reason, err)
 	}
+}
+
+// answers asks the store for a session that it does not have. A store can
+// refuse some files and take the others, and those must not end each run at the
+// same place. One that does not answer lets every file wait for its timeout.
+func (r *codexRun) answers(ctx context.Context) error {
+	_, err := r.Store.GetSession(ctx, r.AccountID, noSession)
+	if errors.Is(err, session.ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
+// notTried counts the files that are left when the store does not answer.
+func (r *codexRun) notTried(ctx context.Context, left []codex.File, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+	for _, f := range left {
+		if _, tried := r.ends[f.Rel]; !tried {
+			r.stats.NotTried++
+		}
+	}
+	r.stats.Files += r.stats.NotTried
+	r.log.Error("the store does not answer; run the backfill again for the files that are left", "not_tried", r.stats.NotTried, "error", err)
+}
+
+// failed adds a file or a folder to Stopped, and logs the error.
+func (r *codexRun) failed(f *codex.Rollout, reason string, err error) {
+	r.log.Error("backfill error", "file", f.Rel, "error", err)
+	r.stop(f, reason)
+}
+
+// stop adds a file to Stopped.
+func (r *codexRun) stop(f *codex.Rollout, reason string) {
 	thread := f.ThreadID
 	if thread == "" {
 		thread, _ = codex.ThreadOf(filepath.Base(f.Rel))
@@ -238,7 +297,7 @@ func (r *codexRun) stored(ctx context.Context, f *codex.Rollout, b codex.Batch) 
 // it and no newer one is known: the session had one, or a run was cut off
 // between the lines and their model.
 func (r *codexRun) keepModel(ctx context.Context, f *codex.Rollout) {
-	if last := r.models[f.SessionID]; f.Subagent || f.Model == "" || last != nil && *last != "" {
+	if last := r.models[f.SessionID]; f.Subagent || last != nil && *last != "" {
 		return
 	}
 	d, err := r.Store.GetSession(ctx, r.AccountID, f.SessionID)
@@ -246,12 +305,38 @@ func (r *codexRun) keepModel(ctx context.Context, f *codex.Rollout) {
 		r.modelFailed(ctx, f, err)
 		return
 	}
-	model, _ := d.String("model")
-	if set, _ := d["model_changed_at"].(time.Time); model == f.Model || model != "" && !f.LastAt.After(set) {
-		return
+	known, _ := d.String("model")
+	set, _ := d["model_changed_at"].(time.Time)
+	model, at, err := r.lastModel(f, set)
+	if err == nil && known == "" {
+		at = cmp.Or(at, f.LastAt) // for lines without a time
 	}
-	_, err = modeltrack.Observe(ctx, r.Store, r.AccountID, f.SessionID, f.Model, -1, f.LastAt, modeltrack.SourceTranscript)
+	if err == nil && model != known && !at.IsZero() {
+		_, err = modeltrack.Observe(ctx, r.Store, r.AccountID, f.SessionID, model, -1, at, modeltrack.SourceTranscript)
+	}
 	r.modelFailed(ctx, f, err)
+}
+
+// lastModel is the model that the file ends with, by the rule of
+// modeltrack.Lines. at is the time of the first line later than since that
+// names it, with no other model after that line; zero when there is none.
+func (r *codexRun) lastModel(f *codex.Rollout, since time.Time) (model string, at time.Time, err error) {
+	err = r.Root.EachLine(f.Rel, f.Offset, func(n int, text []byte) {
+		if !bytes.Contains(text, []byte(`"model"`)) { // to decode only a few
+			return
+		}
+		named, when := modeltrack.Named(session.TranscriptLine{SessionID: f.SessionID, Agent: session.AgentCodex, Seq: f.FirstSeq + n, Line: tail.DecodeLine(string(text))})
+		if named == "" {
+			return
+		}
+		if named != model {
+			model, at = named, time.Time{}
+		}
+		if at.IsZero() && when.After(since) {
+			at = when
+		}
+	})
+	return model, at, err
 }
 
 // modelFailed logs that a session's model could not be recorded. Its lines are

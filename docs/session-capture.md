@@ -101,6 +101,10 @@ mind-palace session backfill --codex
   When Codex wrote a file anew (`rewritten`), what was stored of it stays as it is.
   To store the new file, run `session forget <session>` and then the import again.
   That also deletes the session's hook events.
+- `stopped` also names each folder that could not be read (`unreadable`). Its files
+  are not imported. Make it readable and run the import again.
+- When the server or the database does not answer, the import ends early.
+  `not_tried` then counts the files that are left. Run it again for them.
 - Codex can compress old files (`.jsonl.zst`). These are not read. `compressed`
   counts them.
 

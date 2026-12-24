@@ -160,14 +160,12 @@ func count(n int, what string) string {
 // list reads which files are below the sessions folder.
 func (r *restorer) list() error {
 	r.disk = map[string][]codex.File{}
-	for _, list := range []func() ([]codex.File, error){r.root.List, r.root.ListCompressed} {
-		files, err := list()
-		if err != nil {
-			return fmt.Errorf("the Codex sessions folder cannot be read: %w", err)
-		}
-		for _, f := range files {
-			r.disk[f.Thread] = append(r.disk[f.Thread], f)
-		}
+	all, err := r.root.ListAll()
+	if err != nil {
+		return fmt.Errorf("the Codex sessions folder cannot be read: %w", err)
+	}
+	for _, f := range slices.Concat(all.Files, all.Compressed) {
+		r.disk[f.Thread] = append(r.disk[f.Thread], f)
 	}
 	return nil
 }

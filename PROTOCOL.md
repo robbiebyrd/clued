@@ -1354,13 +1354,23 @@ daemon in this:
 - `last_seen` becomes the time of the last line when that is later than the stored
   one, not the time of the file, which can be a copy made today.
 - It records each model that the lines name for a session without a model. For
-  one that has a model it only sets the one that the file ends with, when the file's
-  last line is later than `model_changed_at` (section 4.5).
+  one that has a model it only sets the one that the file ends with: that of
+  the last `turn_context` or `token_usage_record` of the session's own thread that
+  names one. It does so when a line that names this model is later than
+  `model_changed_at` (section 4.5), which becomes the time of that line.
 - A `.jsonl.zst` file is counted, not read. A later file of its thread is placed
   as if the compressed one was gone.
+- A folder or a file that cannot be looked at when the folder is listed is
+  reported as `unreadable`. The files in such a folder are not known, so a later
+  file of a thread is placed as if they were gone, and a folder under
+  `excludePaths` that only they name is not seen.
 - It reports a file at once, without the daemon's 3 minutes: `store-error` and
   `unreadable` after one failure, and `changing` when another process changed the
   file at each of three tries. The next run tries such a file again.
+- After five store errors with no file stored in between, it asks the store for a
+  session that does not exist. When that fails too, the store does not answer:
+  the run ends, and the files that are left are counted, not tried. When the store
+  answers, the run goes on.
 
 It may run beside the daemon, more than once, and after a run that was cut off: a
 line that is stored is not written again, but for the last 1,000 of a file at most,
@@ -4464,15 +4474,17 @@ first one, and only the second depends on what a server can store. It prints
 ```
 
 `files` are the `.jsonl` rollouts found, `sessions` the sessions they belong to
-without those left out, `lines` and `subagent_lines` what this run wrote (a second
+without those left out and those of files not tried, `lines` and `subagent_lines` what this run wrote (a second
 run writes little or nothing), and `compressed` the `.jsonl.zst` files, which are
 skipped. `left_out` counts the sessions in an excluded folder and those of
 another account, with one warning as above. `stopped` names each file that is not
 stored, or not to its end, with the `reason` of section 4.3.1; its session
-still counts in `sessions`. `too_large` is as above, and `unfinished` counts the
-files whose first line has no end yet; both are there only when they are not zero.
-An error of the file system or the store is on stderr too. The exit code is 0 in
-all these cases.
+still counts in `sessions`. A folder that cannot be read is there too, with its path
+in `file` and the reason `unreadable`, and is not in `files`. `too_large` is as
+above, `unfinished` counts the files whose first line has no end yet, and
+`not_tried` those that were left when the store did not answer; the three are
+there only when they are not zero. An error of the file system or the store is on
+stderr too. The exit code is 0 in all these cases.
 
 In remote mode the command asks `GET /capabilities` first. A server without
 `transcriptLines: 1` is `StorageError`, exit 10, and nothing is sent to it. So is a
