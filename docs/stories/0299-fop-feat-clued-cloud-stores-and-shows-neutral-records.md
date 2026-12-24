@@ -3,10 +3,11 @@ id: 0299-fop
 title: Clued Cloud stores and shows neutral records
 purpose: Clued Cloud keeps, shows and exports Codex transcripts, so clients may send them.
 type: feat
-status: blocked
+status: in_progress
 priority: "2"
 created: "2026-12-23T14:28:33.992Z"
-updated: "2026-12-23T15:59:55.918Z"
+updated: "2026-12-23T22:24:47.380Z"
+started: "2026-12-23T22:24:47.038Z"
 tags:
   - agents
   - transcripts
@@ -25,7 +26,7 @@ links:
     - ["0041-he5", "included"]
 progress:
   "1":
-    status: pending
+    status: in_progress
   "2":
     status: pending
 ---
@@ -60,3 +61,5 @@ Section 6.2: the page reads the record, the account export writes the originals,
 ### 2026-12-23T14:28:35.180Z - Blocked (2026-12-23): waits on the stories that store the record, move the output readers and keep the original text, and on a module release that holds them. Changes the private repository clued-cloud and needs the owner to deploy it.
 
 ### 2026-12-23T15:59:55.918Z - 2026-12-23: 0293-ana is merged; still waits on 0296-3qi and 0298-imh.
+
+### 2026-12-23T22:24:45.234Z - Unblocked and started 2026-12-23: 0293-ana, 0296-3qi and 0298-imh are merged. The change is built and rehearsed on a branch; its release goes live by itself, so it waits for the owner's word.
