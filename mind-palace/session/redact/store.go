@@ -225,6 +225,26 @@ func Folder(path string) (string, bool) {
 	return folder, ok && folder != ""
 }
 
+// ExcludedFolder reports whether excludePaths covers a folder, as it is named
+// or as the folder that its symlinks lead to. As in the store, a folder can be
+// a file: address, and one that cannot be decoded counts as covered. Bad
+// patterns are reported where the store is opened. It is nil when none is given.
+func ExcludedFolder(patterns []string) func(string) bool {
+	paths, _ := NewPaths(patterns)
+	if len(paths) == 0 {
+		return nil
+	}
+	paths = paths.Real()
+	return func(dir string) bool {
+		dir, ok := Folder(dir)
+		if !ok || paths.Excludes(filepath.Clean(dir)) {
+			return true
+		}
+		real, err := filepath.EvalSymlinks(dir)
+		return err == nil && paths.Excludes(real)
+	}
+}
+
 // isAddress reports whether path is a file: address.
 func isAddress(path string) bool {
 	return len(path) >= len(scheme) && strings.EqualFold(path[:len(scheme)], scheme)

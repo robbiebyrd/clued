@@ -1236,3 +1236,74 @@ func TestTwoCapturesOfOneFile(t *testing.T) {
 	must(t, errors.Join(a.pull(rel), b.pull(rel)))
 	same(t, "the thread", st, thread, "", texts...)
 }
+
+// asked counts the reads of stored lines. With lost set, a write of lines is
+// stored and its answer does not come.
+type asked struct {
+	session.Store
+	reads   int
+	batches []int
+	lost    bool
+}
+
+func (a *asked) OriginalLines(ctx context.Context, q session.OriginalQuery) ([]session.OriginalLine, error) {
+	a.reads++
+	return a.Store.OriginalLines(ctx, q)
+}
+
+func (a *asked) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
+	a.batches = append(a.batches, len(lines))
+	if err := a.Store.UpsertTranscriptLines(ctx, lines); err != nil || !a.lost {
+		return err
+	}
+	return errDown
+}
+
+// The lines after the cursor are the file's own when an answer got lost. They
+// are written again, without a search for the file's place.
+func TestAnAnswerThatIsLostCostsNoNewPlace(t *testing.T) {
+	root, st := t.TempDir(), &asked{Store: linestore.Wrap(memsession.New())}
+	text := madeUp(thread, "2026-12-23T10:00:00Z", "/w", 2000)
+	rel := write(t, root, nameOf("10-00-00", thread), text)
+	f := follow(st, root)
+	must(t, f.pull(rel))
+	if st.reads > 4 {
+		t.Errorf("a new file took %d reads", st.reads)
+	}
+	more := messages("more", 0, 3)
+	appendTo(t, root, rel, more)
+	st.lost = true
+	if err := f.pull(rel); !errors.Is(err, errDown) {
+		t.Fatal(err)
+	}
+	st.lost, st.reads, st.batches = false, 0, nil
+	must(t, f.pull(rel))
+	if st.reads != 1 || !slices.Equal(st.batches, []int{3}) {
+		t.Errorf("%d reads and batches of %v, want one of each", st.reads, st.batches)
+	}
+	same(t, "the thread", st, thread, "", text, more)
+
+	// Any other line there is not the file's.
+	appendTo(t, root, rel, messages("own", 0, 1))
+	must(t, st.UpsertTranscriptLines(bg, []session.TranscriptLine{{SessionID: thread, AccountID: account, Seq: 2005, Agent: "codex", Cwd: "/w", Line: map[string]any{"a": "b"}, Original: `{"a":"b"}`}}))
+	if err := f.pull(rel); reason(err) != codex.Rewritten {
+		t.Errorf("err = %v, want %s", err, codex.Rewritten)
+	}
+}
+
+func TestChunkBoundsABatch(t *testing.T) {
+	root, st := t.TempDir(), &asked{Store: linestore.Wrap(memsession.New())}
+	text := madeUp(thread, "2026-12-23T10:00:00Z", "/w", 10)
+	f := follow(st, root)
+	f.Chunk = 1
+	f.Stored = func(r *codex.Rollout, _ codex.Batch) {
+		if r.Lines == 3 {
+			f.Chunk = 0
+		}
+	}
+	must(t, f.pull(write(t, root, nameOf("10-00-00", thread), text)))
+	if !slices.Equal(st.batches, []int{1, 1, 1, 9}) {
+		t.Errorf("batches = %v", st.batches)
+	}
+	same(t, "the thread", st, thread, "", text)
+}

@@ -18,6 +18,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
 	"github.com/robbiebyrd/clued/mind-palace/server/projects"
 	"github.com/robbiebyrd/clued/mind-palace/server/sessionapi"
+	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 )
 
@@ -110,7 +111,7 @@ func newRemoteServer(t *testing.T, tokenProjects ...string) *remoteServer {
 	mux.Handle(sessionapi.Prefix+"/", sessionapi.Handler(s.store, sessionapi.Options{Account: func(r *http.Request) (string, bool) {
 		p, ok := auth.FromContext(r.Context())
 		return p.AccountID, ok
-	}}))
+	}, TranscriptLines: true}))
 	h := auth.Middleware(stubTokens{token: remoteToken, account: remoteAccount, projects: tokenProjects})(mux)
 	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
@@ -246,6 +247,74 @@ func TestEventRelayRoutesToTheServerInRemoteMode(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The hook of Codex sends the lines of its rollout files: the thread's first
+// file, the second one after it, and a limits sample. Without codexCapture it
+// sends the event alone.
+func TestCodexHookSendsRolloutLinesInRemoteMode(t *testing.T) {
+	const thread = "01a2b000-0000-7000-8000-000000000001"
+	srv := newRemoteServer(t, "*")
+	home := remoteHome(t, srv.URL(), remoteToken)
+	dir := filepath.Join(home, ".codex/sessions/2026/12/23")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	text := func(at, says string) string {
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		return fmt.Sprintf(`{"timestamp":%[1]q,"type":"session_meta","payload":{"id":%[2]q,"session_id":%[2]q,"timestamp":%[1]q,"cwd":"/work/alpha"}}
+{"timestamp":%[1]q,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":%[3]q}]}}
+{"timestamp":%[4]q,"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":100},"model_context_window":1000}}}
+`, at, thread, says, now)
+	}
+	run := func(path string, extra ...string) {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{"session_id": thread, "hook_event_name": "PostToolUse", "cwd": "/work/alpha",
+			"transcript_path": path, "tool_name": "Bash", "tool_input": map[string]any{"command": "ls"}})
+		env := remoteEnv(t, home, closedPort(t), append(extra, "CLUED_WAL_PATH="+filepath.Join(home, "events.wal"))...)
+		cmd := exec.Command(filepath.Join(repoRoot(t), "scripts/clued"), "hook", "run", "--agent", "codex", "--background")
+		cmd.Stdin, cmd.Env = strings.NewReader(string(body)), env
+		if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
+			t.Fatalf("the hook gave %v and %q, want exit 0 and no output", err, out)
+		}
+	}
+	stored := func() (out string) {
+		t.Helper()
+		lines, err := srv.store.OriginalLines(context.Background(), session.OriginalQuery{AccountID: remoteAccount, SessionID: thread})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range lines {
+			out += l.Original + "\n"
+		}
+		return out
+	}
+	one, two := text("2026-12-23T10:00:00Z", "one"), text("2026-12-23T11:00:00Z", "two")
+	first := filepath.Join(dir, "rollout-2026-12-23T10-00-00-"+thread+".jsonl")
+	if err := os.WriteFile(first, []byte(one), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run(first)
+	if got := stored(); got != "" || !srv.tracked(thread) {
+		t.Fatalf("with codexCapture off %q is stored, and the event's session is known: %v", got, srv.tracked(thread))
+	}
+	run(first, "CLUED_CODEX_CAPTURE=true")
+	if got := stored(); got != one {
+		t.Fatalf("stored = %q, want %q", got, one)
+	}
+	second := filepath.Join(dir, "rollout-2026-12-23T11-00-00-"+thread+"_01a2b000-0000-7000-8000-000000000009.jsonl")
+	if err := os.WriteFile(second, []byte(two), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run(second, "CLUED_CODEX_CAPTURE=true")
+	if got := stored(); got != one+two {
+		t.Errorf("stored = %q, want both files", got)
+	}
+	samples, err := srv.store.LimitSamples(context.Background(), session.LimitQuery{AccountID: remoteAccount, SessionIDs: []string{thread}})
+	if err != nil || len(samples) != 1 {
+		t.Errorf("%d limits samples, %v; want one", len(samples), err)
+	}
+	mustNotExist(t, dataPath(home, "hook.log"), "a log of problems")
 }
 
 func TestEventRelayKeepsTheLoopbackPathWithoutAServer(t *testing.T) {

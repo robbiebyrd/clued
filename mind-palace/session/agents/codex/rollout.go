@@ -209,6 +209,30 @@ func metaOf(line session.Doc) (m Meta, ok bool) {
 	return m, plainName(m.ThreadID) && plainName(m.SessionID) && m.Cwd != ""
 }
 
+// Meta is what the first line of the file at rel says. A file whose first line
+// is no session_meta that can be used is Stopped with NotARollout.
+func (r Root) Meta(rel string) (Meta, error) {
+	f, err := r.Open(rel)
+	if err != nil {
+		return Meta{}, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return Meta{}, err
+	}
+	first, err := firstLine(f, info.Size())
+	if err != nil {
+		return Meta{}, err
+	}
+	line, _ := decodeLine(string(first)).(map[string]any)
+	m, ok := metaOf(line)
+	if !ok {
+		return m, &Stopped{NotARollout}
+	}
+	return m, nil
+}
+
 // withoutPassword is a repository's address without the password that one with
 // a scheme can hold, and without the user, which can be a token, unless it is
 // for SSH, where the user is a part of the address. It cuts the text, because
@@ -353,6 +377,9 @@ type Capture struct {
 	Git func(ctx context.Context, dir string) (origin, branch string)
 	// Stored is called after each batch; nil is allowed.
 	Stored func(r *Rollout, b Batch)
+	// Chunk is about how many bytes of a file make a batch, chunkBytes when it
+	// is 0. Stored may change it for the next one.
+	Chunk int64
 
 	excluded map[string]bool   // sessions seen in an excluded folder
 	checked  map[string]Cursor // how far sessionExcluded read each file
@@ -394,7 +421,7 @@ func (c *Capture) Pull(ctx context.Context, r *Rollout, others Others) error {
 				return err
 			}
 			if size > r.Offset {
-				if known, err = c.free(ctx, r); err != nil {
+				if known, err = c.free(ctx, r, f, size); err != nil {
 					return err
 				}
 			}
@@ -423,19 +450,41 @@ func (c *Capture) Pull(ctx context.Context, r *Rollout, others Others) error {
 
 // free looks at what is stored after the file's last line. The first line of
 // the thread's next file, which the list can lack after an import, is where
-// this file has to end. ok is false when it is anything else: another process
-// stored it, and the file gets its place anew.
-func (c *Capture) free(ctx context.Context, r *Rollout) (ok bool, err error) {
+// this file has to end. The file's own line there is one of a write whose
+// answer did not come, or of another process, and is written again. ok is
+// false when it is anything else, and the file gets its place anew.
+func (c *Capture) free(ctx context.Context, r *Rollout, f *os.File, size int64) (ok bool, err error) {
 	past, more, err := c.lines(r).from(ctx, r.FirstSeq+r.Lines)
 	if err != nil || !more || r.Next > 0 && past.Seq >= r.Next {
 		return err == nil, err
 	}
 	line, _ := decodeLine(past.Original).(map[string]any)
 	if m, is := metaOf(line); !is || m.ThreadID != r.ThreadID || m.Created == r.Created {
-		return false, nil
+		return r.holds(f, size, past)
 	}
 	r.Next = past.Seq
 	return true, nil
+}
+
+// holds reports whether a line stored after the cursor is the file's line of
+// that number. It looks no further than one batch can reach.
+func (r *Rollout) holds(f *os.File, size int64, stored session.OriginalLine) (ok bool, err error) {
+	n, errDone := r.FirstSeq+r.Lines, errors.New("done")
+	if stored.Original == "" || stored.Seq >= n+linebatch.MaxLines {
+		return false, nil
+	}
+	err = eachLine(f, r.Offset, size, func(l rawLine) error {
+		if n == stored.Seq {
+			ok = sameLine(stored.Original, string(l.text))
+			return errDone
+		}
+		n++
+		return nil
+	})
+	if err == errDone {
+		err = nil
+	}
+	return ok, err
 }
 
 // session is the session's record, nil when there is none.
@@ -622,21 +671,11 @@ func (c *Capture) metaOfFile(rel string) Meta {
 	if known {
 		return m
 	}
-	f, err := c.Root.Open(rel)
-	if err != nil {
+	m, err := c.Root.Meta(rel)
+	var stopped *Stopped
+	if err != nil && !errors.As(err, &stopped) {
 		return m
 	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return m
-	}
-	first, err := firstLine(f, info.Size())
-	if err != nil {
-		return m
-	}
-	line, _ := decodeLine(string(first)).(map[string]any)
-	m, _ = metaOf(line)
 	if c.metas == nil {
 		c.metas = map[string]Meta{}
 	}
@@ -900,6 +939,10 @@ func (r *Rollout) resume(ctx context.Context, f *os.File, size int64, marks []Cu
 	if r.Next > 0 {
 		end = min(end, r.Next)
 	}
+	// Mostly nothing of the file is stored.
+	if l, found, err := lines.from(ctx, r.FirstSeq); err != nil || !found || l.Seq >= end {
+		return err
+	}
 	// The highest stored seq below end, by halving: low is stored or before
 	// the file, and nothing is stored from high on.
 	low, high := r.FirstSeq-1, end
@@ -1043,7 +1086,7 @@ func (c *Capture) store(ctx context.Context, r *Rollout, f *os.File, size int64)
 		}
 		var tooLarge []int
 		err := eachLine(f, at.Offset, size, func(l rawLine) error {
-			if at.Lines-r.Lines == most || at.Offset-r.Offset >= chunkBytes {
+			if at.Lines-r.Lines == most || at.Offset-r.Offset >= cmp.Or(c.Chunk, chunkBytes) {
 				return errFull
 			}
 			seq := r.FirstSeq + at.Lines

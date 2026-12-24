@@ -103,29 +103,9 @@ func (d *Daemon) newCodexWatch() *codexWatch {
 	}
 	w.capture = &codex.Capture{
 		Store: d.opts.Store, AccountID: d.opts.AccountID, Host: &d.opts.Host, Root: w.root,
-		Git: d.opts.Git, Stored: w.stored, Excluded: excludedFolder(d.opts.Config.ExcludePaths),
+		Git: d.opts.Git, Stored: w.stored, Excluded: redact.ExcludedFolder(d.opts.Config.ExcludePaths),
 	}
 	return w
-}
-
-// excludedFolder reports whether excludePaths covers a folder, as it is named
-// or as the folder that its symlinks lead to. As in the store, a folder can be
-// a file: address, and one that cannot be decoded counts as covered. Bad
-// patterns are reported where the store is opened.
-func excludedFolder(patterns []string) func(string) bool {
-	paths, _ := redact.NewPaths(patterns)
-	if len(paths) == 0 {
-		return nil
-	}
-	paths = paths.Real()
-	return func(dir string) bool {
-		dir, ok := redact.Folder(dir)
-		if !ok || paths.Excludes(filepath.Clean(dir)) {
-			return true
-		}
-		real, err := filepath.EvalSymlinks(dir)
-		return err == nil && paths.Excludes(real)
-	}
 }
 
 // watchCodexRoot stores the lines of the rollouts that were modified in the
@@ -454,7 +434,7 @@ func (w *codexWatch) sample(ctx context.Context, now time.Time) {
 		last, known := w.sampled[id]
 		if !known {
 			var err error
-			if last, err = w.lastSample(ctx, id); err != nil {
+			if last, err = limits.LastStored(ctx, w.d.opts.Store, w.d.opts.AccountID, id); err != nil {
 				continue // the next token_count gives one
 			}
 			w.sampled[id] = last
@@ -468,18 +448,6 @@ func (w *codexWatch) sample(ctx context.Context, now time.Time) {
 			_, _ = w.d.ingest.Handle(ctx, in.Event(now))
 		}
 	}
-}
-
-// lastSample is the newest sample that the store has of a session, from an
-// earlier daemon, nil when it has none.
-func (w *codexWatch) lastSample(ctx context.Context, id string) (*limits.Sample, error) {
-	docs, err := w.d.opts.Store.LimitSamples(ctx, session.LimitQuery{AccountID: w.d.opts.AccountID, SessionIDs: []string{id}, Limit: 1})
-	if err != nil || len(docs) == 0 {
-		return nil, err
-	}
-	at, _ := docs[0]["created_at"].(time.Time)
-	s := limits.Input{ContextWindow: docs[0].Map("context_window"), RateLimits: docs[0].Map("rate_limits")}.Sample(at)
-	return &s, nil
 }
 
 // sawActivity notes that a session goes on while this daemon runs.

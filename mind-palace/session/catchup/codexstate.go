@@ -1,0 +1,227 @@
+package catchup
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
+)
+
+// The state of the Codex catch-up lies beside that of Claude Code's sessions:
+// codex.json for the whole folder, and codex-<hash of the id>.json for each
+// session. It holds paths, ids, numbers, hashes and times, and nothing of what
+// a line says. What the server has is what counts: a state that is lost,
+// damaged or of another version costs time and no line.
+const (
+	codexStateVersion = 1
+	// maxCodexFiles bounds the files that a session's state names. The ones
+	// that changed last are kept.
+	maxCodexFiles = 500
+	// maxCodexEntry bounds one of them, in bytes of JSON. The strings of a
+	// first line can have any length.
+	maxCodexEntry = 16 << 10
+	// maxCodexState is the largest state that is read.
+	maxCodexState = maxCodexFiles*maxCodexEntry + 1<<20
+	// maxCodexNoted bounds the paths that were noted.
+	maxCodexNoted = 32
+	// codexKeep is how long a session's state is kept after its last change.
+	codexKeep = 30 * 24 * time.Hour
+	// codexLocks is how many lock files the sessions share. They are never
+	// removed, because a run could still wait for one.
+	codexLocks = 64
+)
+
+// codexState is what the catch-up knows of the whole folder.
+type codexState struct {
+	Version int `json:"version"`
+	// Since is the time up to which the files are looked after: one that did
+	// not change later needs nothing.
+	Since time.Time `json:"since"`
+	// Refused is the server that does not take the lines of Codex.
+	Refused *codexRefusal `json:"refused,omitempty"`
+	// Noted is the hashes of the paths that were reported as no rollout files.
+	Noted  []string  `json:"noted,omitempty"`
+	Pruned time.Time `json:"pruned,omitzero"`
+}
+
+type codexRefusal struct {
+	Server string    `json:"server"`
+	At     time.Time `json:"at"`
+}
+
+// codexSessionState is what the catch-up knows of one session.
+type codexSessionState struct {
+	Version int `json:"version"`
+	// Rules is the hash of the excludePaths that the rest holds for.
+	Rules string `json:"rules"`
+	// Excluded is set once the session was in an excluded folder.
+	Excluded bool `json:"excluded,omitempty"`
+	// Chunk is codex.Capture's, as large as the way to the server allows.
+	Chunk int64                 `json:"chunk,omitempty"`
+	Files map[string]*codexFile `json:"files,omitempty"` // by the path below the root
+}
+
+// codexFile is one file and how far it is on the server.
+type codexFile struct {
+	codex.Rollout
+	// Size and ModTime are those of the file at the last look, and Done says
+	// that nothing of it was left to send then.
+	Size    int64     `json:"size"`
+	ModTime time.Time `json:"mtime"`
+	Done    bool      `json:"done,omitempty"`
+	// Stopped is the reason why nothing more of it is sent.
+	Stopped  string    `json:"stopped,omitempty"`
+	Tried    time.Time `json:"tried"`
+	Failures int       `json:"failures,omitempty"`
+	// SessionModel is the model that its lines last named.
+	SessionModel string `json:"session_model,omitempty"`
+}
+
+// sound reports whether the numbers can be those of a file.
+func (f *codexFile) sound() bool {
+	return f != nil && f.Offset >= 0 && f.Lines >= 0 && f.FirstSeq >= 0 && f.Next >= 0 &&
+		f.LastStart >= 0 && f.LastStart <= f.Offset && (f.Offset == 0) == (f.Lines == 0) && (f.LastHash == "") == (f.Lines == 0)
+}
+
+func shortHash(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:8])
+}
+
+func (r *codexRun) sessionPath(id string) string {
+	return filepath.Join(r.StateDir, "codex-"+shortHash(id)+".json")
+}
+
+func (r *codexRun) lockPath(id string) string {
+	sum := sha256.Sum256([]byte(id))
+	return filepath.Join(r.StateDir, fmt.Sprintf("codex-%02d.lock", sum[0]%codexLocks))
+}
+
+// readState reads a state into out and reports whether it could.
+func readState(path string, out any) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxCodexState+1))
+	return err == nil && len(raw) <= maxCodexState && json.Unmarshal(raw, out) == nil
+}
+
+// loadFolder is the state of the folder. known is false for a new one.
+func (r *codexRun) loadFolder() (st codexState, known bool) {
+	if !readState(filepath.Join(r.StateDir, "codex.json"), &st) || st.Version != codexStateVersion {
+		st = codexState{Version: codexStateVersion}
+	}
+	known = !st.Since.IsZero() && !st.Since.After(time.Now())
+	if !known {
+		st.Since = time.Now().Add(-codexFirst).UTC()
+	}
+	return st, known
+}
+
+// updateFolder changes the state of the folder. The lock is held only for
+// that, so that two runs do not undo each other's change.
+func (r *codexRun) updateFolder(change func(*codexState)) {
+	release, held, err := waitLock(context.Background(), filepath.Join(r.StateDir, "codex.lock"), time.Now().Add(time.Second))
+	if err == nil && !held {
+		defer release()
+		st, _ := r.loadFolder()
+		change(&st)
+		var raw []byte
+		if raw, err = json.Marshal(st); err == nil {
+			err = writeFile(filepath.Join(r.StateDir, "codex.json"), raw)
+		}
+	}
+	if err != nil {
+		r.note("the state cannot be saved: %v", err)
+	}
+}
+
+// loadSession is the state of a session. One for other excludePaths is of no
+// use: a file gets its place, and the session is looked through, by the new
+// ones.
+func (r *codexRun) loadSession(id string) codexSessionState {
+	var st codexSessionState
+	if !readState(r.sessionPath(id), &st) || st.Version != codexStateVersion || st.Rules != r.rules {
+		st = codexSessionState{Version: codexStateVersion, Rules: r.rules}
+	}
+	if st.Files == nil {
+		st.Files = map[string]*codexFile{}
+	}
+	for rel, f := range st.Files {
+		if !f.sound() {
+			delete(st.Files, rel)
+			continue
+		}
+		f.Rel = rel
+	}
+	return st
+}
+
+func (r *codexRun) saveSession(id string, st codexSessionState) {
+	files := map[string]*codexFile{}
+	for rel, f := range st.Files {
+		if raw, err := json.Marshal(f); err == nil && len(rel)+len(raw) <= maxCodexEntry {
+			files[rel] = f
+		}
+	}
+	if len(files) > maxCodexFiles {
+		byTime := make([]*codexFile, 0, len(files))
+		for _, f := range files {
+			byTime = append(byTime, f)
+		}
+		slices.SortFunc(byTime, func(a, b *codexFile) int { return a.ModTime.Compare(b.ModTime) })
+		for _, f := range byTime[:len(files)-maxCodexFiles] {
+			delete(files, f.Rel)
+		}
+	}
+	st.Files = files
+	raw, err := json.Marshal(st)
+	if err == nil {
+		err = writeFile(r.sessionPath(id), raw)
+	}
+	if err != nil {
+		r.note("the state cannot be saved: %v", err)
+	}
+}
+
+// prune removes the states of sessions that ended long ago, and what a killed
+// run left of a state it was writing.
+func (r *codexRun) prune() {
+	entries, _ := os.ReadDir(r.StateDir)
+	for _, e := range entries {
+		name := e.Name()
+		info, err := e.Info()
+		if err != nil || !strings.HasPrefix(name, "codex") || !e.Type().IsRegular() {
+			continue
+		}
+		age := time.Since(info.ModTime())
+		if strings.HasPrefix(name, "codex-") && strings.HasSuffix(name, ".json") && age > codexKeep || strings.HasSuffix(name, ".tmp") && age > time.Hour {
+			os.Remove(filepath.Join(r.StateDir, name))
+		}
+	}
+}
+
+// waitLock takes the lock at path, waiting for it until the time given.
+func waitLock(ctx context.Context, path string, until time.Time) (release func(), held bool, err error) {
+	for {
+		release, held, err = tryLock(path)
+		if err != nil || !held || !time.Now().Before(until) || ctx.Err() != nil {
+			return release, held, err
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}

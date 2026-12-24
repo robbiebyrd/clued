@@ -60,6 +60,10 @@ sessions, from the files Codex keeps under `~/.codex/sessions`
 (`codexSessionsDir`). It is off by default, and while it is off the daemon opens
 nothing there. Restart the daemon after you change it.
 
+In [remote mode](../README.md#remote-mode) no daemon runs. There Codex's hooks send
+the transcripts to the server, so they must be installed and trusted
+([Codex hooks](other-agents.md#codex-hooks-opt-in)).
+
 - Every line is stored as Codex wrote it, with redaction and `excludePaths`
   applied. A session that enters an excluded folder, itself or by a subagent,
   stores nothing more.
@@ -78,7 +82,20 @@ nothing there. Restart the daemon after you change it.
 - Machines that share one MongoDB must all run a clued that knows Codex's lines
   before one of them turns this on.
 
-PROTOCOL.md, section 4.3.1, has the exact rules.
+In remote mode some things differ:
+
+- Each hook event sends what is new for at most 3 seconds, first of its own
+  session, then of other files that changed since the last event (on the first
+  event, in the last 24 hours). A large transcript takes several events.
+- Lines that Codex writes after the last hook event are sent with the next
+  event of any session.
+- A server that is too old for Codex's lines gets none of them. That is noted once in
+  `~/.claude/plugins/data/clued/hook.log`. After an upgrade of the server the
+  next events send what was left.
+- Files that are not stored further are noted once in `hook.log`, not in
+  `session status`.
+
+PROTOCOL.md, sections 4.3.1 and 4.4.2, has the exact rules.
 
 ## Data model
 
@@ -273,7 +290,7 @@ clued keeps a memory of the project: notes, handoffs, a pinned note and the day,
 | `serverInsecure` | `false` | `CLUED_SERVER_INSECURE` | Allow a plain `http://` server URL off loopback; never set it outside a network you trust |
 | `redactAtCapture` | off; `/clued-setup` writes `true` | `CLUED_REDACT_AT_CAPTURE` | Mask API keys, AWS access key ids, JWTs, GitHub and Slack tokens, PEM private keys and `<private>…</private>` spans in everything captured before it is written or sent to the server, also right after a written escape such as `\n` and in the keys of an object |
 | `redactPatterns` | `[]` | | More regular expressions to mask with `redactAtCapture` (e-mail addresses, internal host names), in texts, not in the keys of an object |
-| `codexCapture` | `false` | `CLUED_CODEX_CAPTURE` | `true` has the local daemon store the transcripts of Codex sessions too (see [Codex sessions](#codex-sessions)) |
+| `codexCapture` | `false` | `CLUED_CODEX_CAPTURE` | `true` stores the transcripts of Codex sessions too: the daemon in local mode, Codex's hooks in remote mode (see [Codex sessions](#codex-sessions)) |
 | `codexSessionsDir` | `~/.codex/sessions` | `CLUED_CODEX_SESSIONS_DIR` | Where Codex keeps its session files (`$CODEX_HOME/sessions` when `CODEX_HOME` is set) |
 | `excludePaths` | `[]` | | Globs over the session's directory (`["~/work/client-*"]`): sessions in or below a match are never stored |
 | `captureContent` | `true` | `CLUED_CAPTURE_CONTENT` | `false` captures metadata only: no transcript lines or artifact files, hook events without prompts, tool inputs (file paths aside) or responses, no session titles. In remote mode the server sets it (`session config-pull`) when it keeps metadata only for the account |

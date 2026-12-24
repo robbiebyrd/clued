@@ -825,6 +825,12 @@ Nothing stays resident. In remote mode:
   (byte offset, line sequence, per-artifact size and mtime), with a
   `<session>.lock` that serializes concurrent hooks of one session; a relay
   that finds the lock held leaves the work to the next hook.
+- With `codexCapture` on, the hooks of Codex (`hook run --agent codex
+  --background`) send the new lines of Codex's rollout files the same way, with
+  their state in the same folder (`codex.json`, `codex-<hash>.json`). The server
+  must keep such lines (the capability `transcriptLines`, which `server run`
+  has); an older one gets none, and `hook.log` says so once. See
+  [Codex sessions](session-capture.md#codex-sessions).
 - A failed relay appends one timestamped line to
   `~/.claude/plugins/data/clued/hook.log` (mode 0600). A failed event insert
   is buffered in the write-ahead log, `events.wal` next to `config.json`

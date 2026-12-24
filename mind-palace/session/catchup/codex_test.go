@@ -1,0 +1,931 @@
+package catchup
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
+	"github.com/robbiebyrd/clued/mind-palace/session/limits"
+	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
+	"github.com/robbiebyrd/clued/mind-palace/session/remotesession"
+)
+
+const (
+	codexThread = "01a2b000-0000-7000-8000-000000000001"
+	codexChild  = "01a2b000-0000-7000-8000-000000000002"
+	codexOther  = "01a2b000-0000-7000-8000-000000000003"
+)
+
+// codexServer is a store that behaves as a server at the other end of a line.
+type codexServer struct {
+	session.Store
+	mu     sync.Mutex
+	tooOld bool
+	// put is called with the size of each write of lines before it is stored,
+	// and lost makes the answer to a write get lost after it.
+	put   func(ctx context.Context, bytes int) error
+	lost  func() error
+	calls map[string]int
+	seqs  []int // of all transcript lines sent
+}
+
+func newCodexServer() *codexServer {
+	return &codexServer{Store: linestore.Wrap(memsession.New()), calls: map[string]int{}}
+}
+
+func (s *codexServer) count(name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls[name]++
+	if s.tooOld && name != "session" {
+		return &remotesession.ErrServerTooOld{URL: "https://clued.test"}
+	}
+	return nil
+}
+
+func (s *codexServer) write(ctx context.Context, bytes int, store func() error) error {
+	if err := s.count("put"); err != nil {
+		return err
+	}
+	if s.put != nil {
+		if err := s.put(ctx, bytes); err != nil {
+			return err
+		}
+	}
+	if err := store(); err != nil || s.lost == nil {
+		return err
+	}
+	return s.lost()
+}
+
+func (s *codexServer) GetSession(ctx context.Context, account, id string) (session.Doc, error) {
+	_ = s.count("session")
+	return s.Store.GetSession(ctx, account, id)
+}
+
+func (s *codexServer) UpsertSession(ctx context.Context, in session.Session) error {
+	if err := s.count("record"); err != nil {
+		return err
+	}
+	return s.Store.UpsertSession(ctx, in)
+}
+
+func (s *codexServer) OriginalLines(ctx context.Context, q session.OriginalQuery) ([]session.OriginalLine, error) {
+	if err := s.count("originals"); err != nil {
+		return nil, err
+	}
+	return s.Store.OriginalLines(ctx, q)
+}
+
+func (s *codexServer) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
+	size := 0
+	s.mu.Lock()
+	for _, l := range lines {
+		s.seqs = append(s.seqs, l.Seq)
+		size += len(l.Original)
+	}
+	s.mu.Unlock()
+	return s.write(ctx, size, func() error { return s.Store.UpsertTranscriptLines(ctx, lines) })
+}
+
+func (s *codexServer) UpsertSubagentLines(ctx context.Context, lines []session.SubagentLine) error {
+	return s.write(ctx, 0, func() error { return s.Store.UpsertSubagentLines(ctx, lines) })
+}
+
+// originals is the texts that the server has of a thread, by seq.
+func (s *codexServer) originals(t *testing.T, id, subagent string) string {
+	t.Helper()
+	var b strings.Builder
+	for from := 0; ; {
+		page, err := s.Store.OriginalLines(context.Background(), session.OriginalQuery{AccountID: account, SessionID: id, SubagentID: subagent, FromSeq: from})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page) == 0 {
+			return b.String()
+		}
+		for _, l := range page {
+			if l.Seq != from {
+				t.Fatalf("line %d of %s is not stored, the next one is %d", from, id, l.Seq)
+			}
+			b.WriteString(l.Original + "\n")
+			from++
+		}
+	}
+}
+
+// codexFixture is a Codex sessions folder and what a relay keeps.
+type codexFixture struct {
+	t        *testing.T
+	st       *codexServer
+	root     string
+	stateDir string
+	c        Codex
+	samples  []limits.Input
+}
+
+func newCodexFixture(t *testing.T) *codexFixture {
+	dir := t.TempDir()
+	f := &codexFixture{t: t, st: newCodexServer(), root: filepath.Join(dir, "sessions"), stateDir: filepath.Join(dir, "state", "catchup")}
+	mkdir(t, f.root)
+	f.c = Codex{
+		Store: f.st, AccountID: account, Host: &session.HostInfo{Hostname: "h"}, Root: codex.Root(f.root),
+		Server: "https://clued.test", StateDir: f.stateDir, Budget: 20 * time.Second,
+		Sample: func(_ context.Context, in limits.Input, _ time.Time) { f.samples = append(f.samples, in) },
+	}
+	return f
+}
+
+// relay is a run for an event that names the paths, as a new process.
+func (f *codexFixture) relay(paths ...string) CodexReport {
+	c := f.c
+	c.Paths = paths
+	return c.Run(context.Background())
+}
+
+// clean is relay with nothing to note.
+func (f *codexFixture) clean(paths ...string) CodexReport {
+	f.t.Helper()
+	rep := f.relay(paths...)
+	if len(rep.Notes) > 0 {
+		f.t.Errorf("notes = %q", rep.Notes)
+	}
+	return rep
+}
+
+func codexName(at, id string) string { return "rollout-2026-12-23T" + at + "-" + id + ".jsonl" }
+
+func (f *codexFixture) write(name, text string) string {
+	f.t.Helper()
+	path := filepath.Join(f.root, "2026", "12", "23", name)
+	write(f.t, path, text)
+	return path
+}
+
+func (f *codexFixture) same(id, subagent string, texts ...string) {
+	f.t.Helper()
+	if got, want := f.st.originals(f.t, id, subagent), strings.Join(texts, ""); got != want {
+		f.t.Fatalf("%s %s: %d bytes are stored, want %d; they begin with %.200q", id, subagent, len(got), len(want), got)
+	}
+}
+
+// aged sets the time of a file's last change.
+func (f *codexFixture) aged(path string, ago time.Duration) {
+	f.t.Helper()
+	at := time.Now().Add(-ago)
+	if err := os.Chtimes(path, at, at); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// forgetTries lets the time pass that a file is left alone.
+func (f *codexFixture) forgetTries(id string) {
+	r := &codexRun{Codex: f.c, rules: shortHash(strings.Join(f.c.ExcludePaths, "\n"))}
+	st := r.loadSession(id)
+	for _, file := range st.Files {
+		file.Tried = file.Tried.Add(-time.Hour)
+	}
+	r.saveSession(id, st)
+}
+
+func rollout(thread, root, created, cwd string, n int) string {
+	return fmt.Sprintf(`{"timestamp":%q,"type":"session_meta","payload":{"id":%q,"session_id":%q,"timestamp":%q,"cwd":%q}}`+"\n", created, thread, root, created, cwd) +
+		codexLines(thread, n)
+}
+
+func codexLines(tag string, n int) string { return codexLong(tag, n, 0) }
+
+// codexLong is n lines of about size bytes.
+func codexLong(tag string, n, size int) string {
+	var b strings.Builder
+	for i := range n {
+		fmt.Fprintf(&b, `{"timestamp":"2026-12-23T10:00:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"%s %d %s"}]}}`+"\n", tag, i, strings.Repeat("x", size))
+	}
+	return b.String()
+}
+
+func codexTurn(cwd, model string) string {
+	return fmt.Sprintf(`{"timestamp":"2026-12-23T10:00:00Z","type":"turn_context","payload":{"cwd":%q,"model":%q}}`+"\n", cwd, model)
+}
+
+func tokenCount(at time.Time, used int) string {
+	return fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":%d},"model_context_window":1000}}}`+"\n", at.UTC().Format(time.RFC3339Nano), used)
+}
+
+const created = "2026-12-23T10:00:00Z"
+
+func TestCodexLinesAreSentAsWrittenAndOnce(t *testing.T) {
+	f := newCodexFixture(t)
+	text := rollout(codexThread, codexThread, created, "/one", 2)
+	path := f.write(codexName("10-00-00", codexThread), text+`{"half":`)
+	if rep := f.clean(path); rep.Lines != 3 || rep.TooLarge != 0 {
+		t.Errorf("report = %+v, want 3 lines", rep)
+	}
+	f.same(codexThread, "", text)
+
+	// Nothing new: nothing is asked, and nothing sent.
+	f.st.calls = map[string]int{}
+	if f.clean(path); len(f.st.calls) != 0 {
+		t.Errorf("a relay with nothing to send asked the server %v", f.st.calls)
+	}
+
+	more := ` 1}` + "\n" + codexTurn("/two", "gpt-a") + codexLines("later", 1)
+	appendTo(t, path, more)
+	f.clean(path)
+	f.same(codexThread, "", text, `{"half":`+more)
+	if !slices.Equal(f.st.seqs, []int{0, 1, 2, 3, 4, 5}) {
+		t.Errorf("the lines sent are %v, want each once", f.st.seqs)
+	}
+	lines, err := f.st.TranscriptLines(context.Background(), session.LineQuery{AccountID: account, SessionID: codexThread})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, l := range lines {
+		cwd := "/one"
+		if i >= 4 {
+			cwd = "/two"
+		}
+		if l["agent"] != session.AgentCodex || l["cwd"] != nil && l["cwd"] != cwd || l["host"] == nil {
+			t.Errorf("line %d = agent %v, cwd %v, host %v", i, l["agent"], l["cwd"], l["host"])
+		}
+	}
+	d, err := f.st.GetSession(context.Background(), account, codexThread)
+	if err != nil || d["model"] != "gpt-a" || d["agent"] != session.AgentCodex || len(codex.RecordedFiles(d)) != 1 {
+		t.Errorf("session = %v, %v", d, err)
+	}
+}
+
+// Every file has a place and an offset of its own: a subagent's under its
+// session, and the second file of a thread after the first, which is sent to
+// its end before it.
+func TestCodexFilesOfOneSession(t *testing.T) {
+	f := newCodexFixture(t)
+	one := rollout(codexThread, codexThread, created, "/w", 3)
+	two := rollout(codexThread, codexThread, "2026-12-23T11:00:00Z", "/w", 2)
+	sub := rollout(codexChild, codexThread, "2026-12-23T10:00:05Z", "/w", 2)
+	first := f.write(codexName("10-00-00", codexThread), one)
+	second := f.write(codexName("11-00-00", codexThread+"_"+codexOther), two)
+	child := f.write(codexName("10-00-05", codexChild), sub)
+	for _, p := range []string{first, second, child} {
+		f.aged(p, 48*time.Hour) // only the event brings them
+	}
+	f.clean(second)
+	f.same(codexThread, "", one, two)
+	f.clean(second, child) // as a SubagentStop names them
+	f.same(codexThread, codexChild, sub)
+
+	appendTo(t, child, codexLines("later", 1))
+	appendTo(t, second, codexLines("later", 2))
+	f.clean(child, second)
+	f.same(codexThread, "", one, two, codexLines("later", 2))
+	f.same(codexThread, codexChild, sub, codexLines("later", 1))
+	st, _ := (&codexRun{Codex: f.c, rules: shortHash("")}).loadFolder()
+	if st.Since.IsZero() {
+		t.Error("no time is kept")
+	}
+	files := (&codexRun{Codex: f.c, rules: shortHash("")}).loadSession(codexThread).Files
+	for path, text := range map[string]string{first: one, second: two + codexLines("later", 2), child: sub + codexLines("later", 1)} {
+		rel, _ := filepath.Rel(f.root, path)
+		if files[rel] == nil || files[rel].Offset != int64(len(text)) {
+			t.Errorf("%s: state = %+v, want the offset %d", rel, files[rel], len(text))
+		}
+	}
+}
+
+// What the server did not confirm is sent again, from the same offset.
+func TestCodexOffsetStaysWithoutTheServersWord(t *testing.T) {
+	f := newCodexFixture(t)
+	text := rollout(codexThread, codexThread, created, "/w", 3)
+	path := f.write(codexName("10-00-00", codexThread), text)
+	f.clean(path)
+	appendTo(t, path, codexLines("later", 2))
+	f.st.lost = func() error { return fmt.Errorf("%w: 1 of 2", session.ErrOriginalsNotStored) }
+	for range 2 {
+		if rep := f.relay(path); len(rep.Notes) != 1 || rep.Lines != 0 || !strings.Contains(rep.Notes[0], "1 of 2") {
+			t.Fatalf("report = %+v, want one note", rep)
+		}
+		rel, _ := filepath.Rel(f.root, path)
+		if at := (&codexRun{Codex: f.c, rules: shortHash("")}).loadSession(codexThread).Files[rel]; at.Offset != int64(len(text)) || at.Done {
+			t.Fatalf("offset = %d (done %v), want %d", at.Offset, at.Done, len(text))
+		}
+	}
+	f.st.lost, f.st.seqs = nil, nil
+	f.clean(path)
+	f.same(codexThread, "", text, codexLines("later", 2))
+	if !slices.Equal(f.st.seqs, []int{4, 5}) {
+		t.Errorf("sent again: %v, want the two lines", f.st.seqs)
+	}
+}
+
+// An old server gets nothing at all. That is noted once, each run asks again,
+// and an upgraded server gets all that changed since the first run.
+func TestCodexAnOldServerGetsNothing(t *testing.T) {
+	f := newCodexFixture(t)
+	f.st.tooOld = true
+	named, other := rollout(codexThread, codexThread, created, "/w", 2), rollout(codexOther, codexOther, created, "/w", 2)
+	path := f.write(codexName("10-00-00", codexThread), named)
+	aside := f.write(codexName("10-00-01", codexOther), other)
+	f.aged(aside, 23*time.Hour)
+	rep := f.relay(path)
+	if len(rep.Notes) != 1 || !strings.Contains(rep.Notes[0], "transcriptLines") || !strings.Contains(rep.Notes[0], "https://clued.test") || rep.Lines != 0 {
+		t.Fatalf("report = %+v, want one note", rep)
+	}
+	for range 2 {
+		f.st.calls = map[string]int{}
+		f.clean(path)
+		if f.st.calls["originals"] != 1 || len(f.st.calls) != 1 {
+			t.Errorf("a later run asked %v, want once and nothing else", f.st.calls)
+		}
+	}
+	if len(f.st.seqs) != 0 || f.st.calls["put"] != 0 || f.st.calls["record"] != 0 {
+		t.Errorf("the old server was sent %v, %v", f.st.seqs, f.st.calls)
+	}
+	if _, err := f.st.GetSession(context.Background(), account, codexThread); !errors.Is(err, session.ErrNotFound) {
+		t.Errorf("it has a session: %v", err)
+	}
+	// The first run was some days ago.
+	r := &codexRun{Codex: f.c}
+	r.updateFolder(func(st *codexState) { st.Since = st.Since.Add(-72 * time.Hour) })
+	f.aged(aside, 90*time.Hour)
+
+	f.st.tooOld = false
+	f.clean()
+	f.same(codexThread, "", named)
+	f.same(codexOther, "", other)
+
+	// After a rollback it is noted again.
+	f.st.tooOld = true
+	appendTo(t, path, codexLines("later", 1))
+	if rep := f.relay(path); len(rep.Notes) != 1 {
+		t.Errorf("notes after a rollback = %q", rep.Notes)
+	}
+}
+
+// Files that no event names are sent when they changed since the last run.
+func TestCodexFilesNewerThanTheLastRunAreSent(t *testing.T) {
+	f := newCodexFixture(t)
+	old, recent := rollout(codexThread, codexThread, created, "/w", 1), rollout(codexOther, codexOther, created, "/w", 1)
+	tooOld := f.write(codexName("10-00-00", codexThread), old)
+	f.aged(tooOld, 25*time.Hour)
+	path := f.write(codexName("10-00-01", codexOther), recent)
+	f.aged(path, 23*time.Hour)
+	f.clean()
+	f.same(codexThread, "", "")
+	f.same(codexOther, "", recent)
+
+	// The last run is long ago, and what changed since is older than a day.
+	r := &codexRun{Codex: f.c}
+	r.updateFolder(func(st *codexState) { st.Since = st.Since.Add(-72 * time.Hour) })
+	f.clean()
+	f.same(codexThread, "", old)
+
+	st, _ := r.loadFolder()
+	if ago := time.Since(st.Since); ago > time.Minute {
+		t.Errorf("the state is of %v ago, want this run", ago)
+	}
+	appendTo(t, path, codexLines("later", 1))
+	f.clean()
+	f.same(codexOther, "", recent, codexLines("later", 1))
+}
+
+// slowPut is a line that takes the bytes at a rate per second.
+func slowPut(rate int) func(context.Context, int) error {
+	return func(ctx context.Context, bytes int) error {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(bytes) * time.Second / time.Duration(rate)):
+			return nil
+		}
+	}
+}
+
+// A large old rollout takes many runs. The session of the event comes first in
+// each, every run gets further, and none goes on much longer than it may.
+func TestCodexALargeRolloutIsSentInSteps(t *testing.T) {
+	f := newCodexFixture(t)
+	f.c.Budget = 300 * time.Millisecond
+	f.st.put = slowPut(1 << 20)
+	large := rollout(codexOther, codexOther, created, "/w", 0) + codexLong("old", 300, 5000)
+	f.write(codexName("09-00-00", codexOther), large)
+	text := rollout(codexThread, codexThread, created, "/w", 1)
+	path := f.write(codexName("10-00-00", codexThread), text)
+	runs := 0
+	for ; ; runs++ {
+		if runs == 60 {
+			t.Fatalf("%d runs were not enough", runs)
+		}
+		more := codexLines(fmt.Sprint("now ", runs), 1)
+		text += more
+		appendTo(t, path, more)
+		began := time.Now()
+		f.relay(path)
+		if took := time.Since(began); took > 2*time.Second {
+			t.Fatalf("run %d took %v", runs, took)
+		}
+		f.same(codexThread, "", text)
+		if len(f.st.originals(t, codexOther, "")) == len(large) {
+			break
+		}
+	}
+	f.same(codexOther, "", large)
+	if runs < 3 {
+		t.Errorf("%d runs sent all: the test does not test steps", runs)
+	}
+}
+
+// Two large old files take turns.
+func TestCodexLargeRolloutsTakeTurns(t *testing.T) {
+	f := newCodexFixture(t)
+	f.c.Budget = 200 * time.Millisecond
+	f.st.put = slowPut(1 << 20)
+	for i, id := range []string{codexThread, codexOther} {
+		f.aged(f.write(codexName("09-00-00", id), rollout(id, id, created, "/w", 0)+codexLong("old", 400, 5000)), time.Duration(5-i)*time.Hour)
+	}
+	for range 6 {
+		f.relay()
+	}
+	for _, id := range []string{codexThread, codexOther} {
+		if n := len(f.st.originals(t, id, "")); n < 5000 {
+			t.Errorf("%d bytes of %s are stored", n, id)
+		}
+	}
+}
+
+// On a line so slow that the first batch does not get through in one run, the
+// batches become smaller until one does.
+func TestCodexABatchThatIsTooLargeForTheTimeBecomesSmaller(t *testing.T) {
+	f := newCodexFixture(t)
+	f.c.Budget = 1200 * time.Millisecond
+	f.st.put = slowPut(200 << 10)
+	text := rollout(codexThread, codexThread, created, "/w", 0) + codexLong("a", 120, 5000)
+	path := f.write(codexName("10-00-00", codexThread), text)
+	for range 12 {
+		f.relay(path)
+		if len(f.st.originals(t, codexThread, "")) == len(text) {
+			return
+		}
+	}
+	t.Errorf("%d of %d bytes are stored after 12 runs", len(f.st.originals(t, codexThread, "")), len(text))
+}
+
+// A run can be ended after the server stored a batch and before it is known.
+// The next one goes on from there without a search for the file's place.
+func TestCodexAnAnswerThatIsLostCostsNoLine(t *testing.T) {
+	f := newCodexFixture(t)
+	text := rollout(codexThread, codexThread, created, "/w", 1500)
+	path := f.write(codexName("10-00-00", codexThread), text)
+	f.c.Sample = nil
+	n := 0
+	f.st.lost = func() error {
+		if n++; n%2 == 0 {
+			return context.DeadlineExceeded
+		}
+		return nil
+	}
+	for i := range 12 {
+		f.st.calls = map[string]int{}
+		f.relay(path)
+		if i > 0 && f.st.calls["originals"] > 1 {
+			t.Errorf("run %d asked for stored lines %d times", i, f.st.calls["originals"])
+		}
+	}
+	f.same(codexThread, "", text)
+	d, _ := f.st.GetSession(context.Background(), account, codexThread)
+	if got, _ := f.st.CountTranscriptLines(context.Background(), account, codexThread); got != 1501 || len(codex.RecordedFiles(d)) != 1 {
+		t.Errorf("%d lines and %d files are stored", got, len(codex.RecordedFiles(d)))
+	}
+}
+
+// The wait after a failure begins when the try ends, so that a slow one is not
+// made again by the same run.
+func TestCodexASlowFailureIsNotTriedAgainAtOnce(t *testing.T) {
+	f := newCodexFixture(t)
+	path := f.write(codexName("10-00-00", codexThread), rollout(codexThread, codexThread, created, "/w", 5))
+	f.c.Budget = time.Minute
+	f.st.put = func(context.Context, int) error {
+		time.Sleep(2100 * time.Millisecond)
+		return errors.New("the server failed")
+	}
+	f.relay(path)
+	if n := f.st.calls["put"]; n != 1 {
+		t.Errorf("one run sent the lines %d times", n)
+	}
+}
+
+// Relays of several events run at once, while Codex writes.
+func TestCodexRelaysAtOnceLoseAndDoubleNothing(t *testing.T) {
+	f := newCodexFixture(t)
+	var mu sync.Mutex
+	var sampled []time.Time
+	f.c.Sample = func(_ context.Context, _ limits.Input, at time.Time) {
+		mu.Lock()
+		defer mu.Unlock()
+		sampled = append(sampled, at)
+	}
+	texts := map[string]string{}
+	paths := map[string]string{}
+	for i, id := range []string{codexThread, codexChild, codexOther} {
+		root := id
+		if id == codexChild {
+			root = codexThread
+		}
+		texts[id] = rollout(id, root, created, "/w", 1)
+		paths[id] = f.write(codexName(fmt.Sprintf("10-00-0%d", i), id), texts[id])
+	}
+	var wg sync.WaitGroup
+	for i := range 40 {
+		for _, id := range []string{codexThread, codexChild, codexOther} {
+			more := codexLines(fmt.Sprint(i), 3) + tokenCount(time.Now(), i+1)
+			texts[id] += more
+			appendTo(t, paths[id], more)
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if rep := f.relay(paths[id]); len(rep.Notes) > 0 {
+					t.Errorf("notes = %q", rep.Notes)
+				}
+			}()
+		}
+	}
+	wg.Wait()
+	f.clean(paths[codexThread], paths[codexChild], paths[codexOther])
+	f.same(codexThread, "", texts[codexThread])
+	f.same(codexThread, codexChild, texts[codexChild])
+	f.same(codexOther, "", texts[codexOther])
+	seen := map[int]int{}
+	for _, seq := range f.st.seqs {
+		seen[seq]++
+	}
+	for seq, n := range seen { // two threads have each seq
+		if n > 2 {
+			t.Errorf("line %d was sent %d times", seq, n)
+		}
+	}
+	slices.SortFunc(sampled, time.Time.Compare)
+	if n := len(slices.CompactFunc(slices.Clone(sampled), time.Time.Equal)); n != len(sampled) || n == 0 {
+		t.Errorf("%d samples are of %d lines", len(sampled), n)
+	}
+}
+
+// One run holds a session. Another waits for it, and gives up in time.
+func TestCodexASessionThatIsHeld(t *testing.T) {
+	f := newCodexFixture(t)
+	text := rollout(codexThread, codexThread, created, "/w", 1)
+	path := f.write(codexName("10-00-00", codexThread), text)
+	other := rollout(codexOther, codexOther, created, "/w", 1)
+	f.write(codexName("10-00-01", codexOther), other)
+	mkdir(t, f.stateDir)
+	r := &codexRun{Codex: f.c}
+	release, held, err := tryLock(r.lockPath(codexThread))
+	if err != nil || held {
+		t.Fatal(held, err)
+	}
+	f.c.Budget = 100 * time.Millisecond
+	began := time.Now()
+	f.clean(path)
+	if took := time.Since(began); took > time.Second {
+		t.Errorf("the run waited %v", took)
+	}
+	f.same(codexThread, "", "")
+	f.c.Budget = 10 * time.Second
+	f.clean() // the sweep does not wait, and leaves the session for later
+	f.same(codexOther, "", other)
+	go func() { time.Sleep(100 * time.Millisecond); release() }()
+	f.clean(path)
+	f.same(codexThread, "", text)
+}
+
+// An excluded folder ends the session for good, also in another process and
+// for the session's other files, and nothing of the batch with it is sent.
+func TestCodexExcludedFolders(t *testing.T) {
+	f := newCodexFixture(t)
+	f.c.ExcludePaths = []string{"/secret"}
+	f.c.Excluded = func(dir string) bool { return dir == "/secret" }
+	text := rollout(codexThread, codexThread, created, "/w", 1)
+	path := f.write(codexName("10-00-00", codexThread), text)
+	f.clean(path)
+	child := f.write(codexName("10-00-05", codexChild), rollout(codexChild, codexThread, "2026-12-23T10:00:05Z", "/w", 1)+codexTurn("/secret", "m"))
+	f.clean(child)
+	for range 2 {
+		appendTo(t, path, codexTurn("/w", "m")+codexLines("the helper's answer", 1))
+		f.clean(path, child)
+	}
+	f.same(codexThread, "", text)
+	f.same(codexThread, codexChild, "")
+	alone := f.write(codexName("10-00-06", codexOther), rollout(codexOther, codexOther, created, "/secret", 1))
+	f.clean(alone)
+	if _, err := f.st.GetSession(context.Background(), account, codexOther); !errors.Is(err, session.ErrNotFound) {
+		t.Errorf("a session of an excluded folder is stored: %v", err)
+	}
+	for name, raw := range f.states() {
+		if strings.Contains(raw, "secret") {
+			t.Errorf("%s names the excluded folder: %s", name, raw)
+		}
+	}
+
+	// A folder that is excluded later counts for what is stored in part.
+	g := newCodexFixture(t)
+	path = g.write(codexName("10-00-00", codexThread), text)
+	g.clean(path)
+	g.c.ExcludePaths, g.c.Excluded = []string{"/w"}, func(dir string) bool { return dir == "/w" }
+	appendTo(t, path, codexTurn("/elsewhere", "m"))
+	g.clean(path)
+	g.same(codexThread, "", text)
+}
+
+// states is the content of the state files, by name.
+func (f *codexFixture) states() map[string]string {
+	f.t.Helper()
+	out := map[string]string{}
+	entries, err := os.ReadDir(f.stateDir)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for _, e := range entries {
+		raw, err := os.ReadFile(filepath.Join(f.stateDir, e.Name()))
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		out[e.Name()] = string(raw)
+	}
+	return out
+}
+
+func TestCodexStateFiles(t *testing.T) {
+	f := newCodexFixture(t)
+	text := rollout(codexThread, codexThread, created, "/w", 3)
+	path := f.write(codexName("10-00-00", codexThread), text)
+	f.clean(path)
+	names := f.states()
+	if len(names) < 3 {
+		t.Errorf("states = %v", names)
+	}
+	for name, raw := range names {
+		info, err := os.Stat(filepath.Join(f.stateDir, name))
+		if err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("%s has mode %v, %v", name, info.Mode(), err)
+		}
+		if strings.Contains(raw, "input_text") || strings.Contains(raw, codexThread+" 1") {
+			t.Errorf("%s holds what a line says: %s", name, raw)
+		}
+	}
+	if info, err := os.Stat(f.stateDir); err != nil || info.Mode().Perm() != 0o700 {
+		t.Errorf("the folder has mode %v, %v", info.Mode(), err)
+	}
+
+	// Whatever is in the files, the next run goes on with the same lines.
+	for name, damage := range map[string]func(string) string{
+		"cut off":           func(raw string) string { return raw[:len(raw)/2] },
+		"empty":             func(string) string { return "" },
+		"another kind":      func(string) string { return `[1,"a"]` },
+		"another version":   func(raw string) string { return strings.Replace(raw, `"version":1`, `"version":0`, 1) },
+		"negative numbers":  func(raw string) string { return strings.Replace(raw, `"offset":`, `"offset":-`, 1) },
+		"an offset too far": func(raw string) string { return strings.Replace(raw, `"offset":`, `"offset":9`, 1) },
+		"no hash":           func(raw string) string { return strings.Replace(raw, `"last_hash"`, `"x"`, 1) },
+		"a file that is no object": func(raw string) string {
+			i := strings.Index(raw, `"files":{`)
+			if i < 0 {
+				return raw
+			}
+			return raw[:i] + `"files":{"a":null}}`
+		},
+		"far in the future": func(raw string) string { return strings.Replace(raw, `"since":"2`, `"since":"9`, 1) },
+		"gone":              nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			for file, raw := range f.states() {
+				p := filepath.Join(f.stateDir, file)
+				if damage == nil {
+					os.Remove(p)
+				} else if strings.HasSuffix(file, ".json") {
+					write(t, p, damage(raw))
+				}
+			}
+			more := codexLines(name, 2)
+			text += more
+			appendTo(t, path, more)
+			f.t = t
+			f.relay(path)
+			f.forgetTries(codexThread) // a wrong offset can stop the file at first
+			f.clean(path)
+			f.same(codexThread, "", text)
+		})
+	}
+}
+
+// The states do not grow without end, and those of old sessions go.
+func TestCodexStateIsBounded(t *testing.T) {
+	f := newCodexFixture(t)
+	mkdir(t, f.stateDir)
+	r := &codexRun{Codex: f.c, rules: shortHash("")}
+	st := r.loadSession(codexThread)
+	now := time.Now()
+	for i := range maxCodexFiles + 50 {
+		rel := fmt.Sprintf("2026/12/23/%04d.jsonl", i)
+		st.Files[rel] = &codexFile{Rollout: *codex.NewRollout(rel), ModTime: now.Add(time.Duration(i) * time.Second)}
+	}
+	long := &codexFile{Rollout: *codex.NewRollout("long"), ModTime: now.Add(24 * time.Hour)}
+	long.Meta.Cwd = strings.Repeat("d", maxCodexEntry)
+	st.Files["long"] = long
+	r.saveSession(codexThread, st)
+	got := r.loadSession(codexThread).Files
+	if len(got) != maxCodexFiles || got["long"] != nil || got["2026/12/23/0549.jsonl"] == nil || got["2026/12/23/0010.jsonl"] != nil {
+		t.Errorf("%d files are kept, want the newest %d", len(got), maxCodexFiles)
+	}
+	for i := range 3 * maxCodexNoted {
+		f.relay(filepath.Join(t.TempDir(), fmt.Sprint(i)))
+	}
+	if folder, _ := r.loadFolder(); len(folder.Noted) != maxCodexNoted {
+		t.Errorf("%d noted paths are kept", len(folder.Noted))
+	}
+
+	ago := func(name string, d time.Duration) string {
+		p := filepath.Join(f.stateDir, name)
+		write(t, p, "{}")
+		f.aged(p, d)
+		return p
+	}
+	gone := []string{ago("codex-0123456789abcdef.json", 31*24*time.Hour), ago("codex-0123456789abcdef.json.1.tmp", 2*time.Hour)}
+	kept := []string{ago("codex-1123456789abcdef.json", 29*24*time.Hour), ago("sess-1.json", 99*24*time.Hour), ago("codex-00.lock", 99*24*time.Hour), ago("codex.json.2.tmp", time.Minute)}
+	r.updateFolder(func(st *codexState) { st.Pruned = time.Now().Add(-25 * time.Hour) })
+	f.relay()
+	for _, p := range gone {
+		if _, err := os.Stat(p); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s is still there: %v", p, err)
+		}
+	}
+	for _, p := range kept {
+		if _, err := os.Stat(p); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// Only regular files of the root are read, whatever a hook event names.
+func TestCodexPathsOutsideTheRootAreNotRead(t *testing.T) {
+	f := newCodexFixture(t)
+	text := rollout(codexThread, codexThread, created, "/w", 1)
+	outside := filepath.Join(t.TempDir(), codexName("10-00-00", codexThread))
+	write(t, outside, text)
+	link := filepath.Join(f.root, codexName("10-00-01", codexThread))
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skip(err)
+	}
+	for _, path := range []string{
+		outside, link, filepath.Join(f.root, "..", filepath.Base(outside)), "sessions/" + filepath.Base(outside),
+		f.write("notes.jsonl", text), f.root,
+	} {
+		rep := f.relay(path)
+		if len(rep.Notes) != 1 || !strings.Contains(rep.Notes[0], "not a rollout file in the Codex sessions folder") {
+			t.Errorf("%s: notes = %q, want one", path, rep.Notes)
+		}
+		f.clean(path) // noted once
+	}
+	dir := filepath.Join(f.root, codexName("10-00-02", codexThread))
+	mkdir(t, dir)
+	f.relay(dir)
+	f.clean(filepath.Join(f.root, codexName("10-00-03", codexThread))) // it may come later
+	if f.st.calls["put"] != 0 {
+		t.Error("something was sent")
+	}
+}
+
+func TestCodexStoppedFilesAreNotedOnce(t *testing.T) {
+	f := newCodexFixture(t)
+	path := f.write(codexName("10-00-00", codexThread), `{"type":"other"}`+"\n")
+	rep := f.relay(path)
+	if len(rep.Notes) != 1 || !strings.Contains(rep.Notes[0], codex.NotARollout) {
+		t.Fatalf("notes = %q", rep.Notes)
+	}
+	f.clean(path)
+	f.forgetTries(codexThread)
+	f.clean(path)
+
+	// A file that was written anew keeps what is stored of it.
+	good := f.write(codexName("10-00-00", codexOther), rollout(codexOther, codexOther, created, "/w", 2))
+	f.clean(good)
+	write(t, good, rollout(codexOther, codexOther, "2026-12-23T12:00:00Z", "/w", 3))
+	if rep := f.relay(good); len(rep.Notes) != 1 || !strings.Contains(rep.Notes[0], codex.Rewritten) {
+		t.Errorf("notes = %q", rep.Notes)
+	}
+	f.same(codexOther, "", rollout(codexOther, codexOther, created, "/w", 2))
+
+	// Once it can be stored, it is.
+	text := rollout(codexThread, codexThread, created, "/w", 1)
+	write(t, path, text)
+	f.forgetTries(codexThread)
+	f.clean(path)
+	f.same(codexThread, "", text)
+}
+
+// One file that the server does not take does not hold the others.
+func TestCodexAFailureHoldsOnlyItsFile(t *testing.T) {
+	f := newCodexFixture(t)
+	bad, good := rollout(codexThread, codexThread, created, "/w", 1), rollout(codexOther, codexOther, created, "/w", 1)
+	f.aged(f.write(codexName("10-00-00", codexThread), bad), time.Hour)
+	f.write(codexName("10-00-01", codexOther), good)
+	f.st.put = func(context.Context, int) error {
+		if f.st.seqs != nil && len(f.st.originals(t, codexOther, "")) == 0 && f.st.calls["put"] == 1 {
+			return errors.New("the server says no")
+		}
+		return nil
+	}
+	if rep := f.relay(); len(rep.Notes) != 1 || !strings.Contains(rep.Notes[0], "the server says no") {
+		t.Errorf("notes = %q", rep.Notes)
+	}
+	f.same(codexOther, "", good)
+	st, _ := (&codexRun{Codex: f.c}).loadFolder()
+	if time.Since(st.Since) < 50*time.Minute {
+		t.Errorf("the failed file is left behind: since = %v", st.Since)
+	}
+	f.forgetTries(codexThread)
+	f.clean()
+	f.same(codexThread, "", bad)
+}
+
+func TestCodexLimitsSample(t *testing.T) {
+	f := newCodexFixture(t)
+	now := time.Now()
+	path := f.write(codexName("10-00-00", codexThread), rollout(codexThread, codexThread, created, "/w", 1)+
+		codexTurn("/w", "gpt-a")+tokenCount(now.Add(-time.Minute), 100)+tokenCount(now, 200)+codexLines("x", 1))
+	f.clean(path)
+	if len(f.samples) != 1 || f.samples[0].SessionID != codexThread || f.samples[0].Cwd != "/w" || f.samples[0].Model["id"] != "gpt-a" || f.samples[0].ContextWindow["used_percentage"] != 20.0 {
+		t.Fatalf("samples = %+v, want one of the newest token_count", f.samples)
+	}
+	appendTo(t, path, codexLines("y", 1))
+	f.clean(path)
+	appendTo(t, path, tokenCount(now.Add(-limits.Heartbeat-time.Minute), 300))
+	f.clean(path)
+	f.clean(f.write(codexName("10-00-05", codexChild), rollout(codexChild, codexThread, created, "/w", 1)+tokenCount(now, 400)))
+	if len(f.samples) != 1 {
+		t.Errorf("samples = %+v, want none of an old line, of no line and of a subagent", f.samples[1:])
+	}
+}
+
+func TestCodexLinesTooLargeAreCounted(t *testing.T) {
+	f := newCodexFixture(t)
+	deep := `{"type":"event_msg","payload":` + strings.Repeat("[", 300) + strings.Repeat("]", 300) + "}\n"
+	path := f.write(codexName("10-00-00", codexThread), rollout(codexThread, codexThread, created, "/w", 1)+deep+codexLines("after", 1))
+	refusing := &refusesDeep{f.st}
+	f.c.Store = refusing
+	if rep := f.clean(path); rep.TooLarge != 1 {
+		t.Errorf("report = %+v, want one line too large", rep)
+	}
+	if rep := f.clean(path); rep.TooLarge != 0 {
+		t.Errorf("it is counted again: %+v", rep)
+	}
+	if n, _ := f.st.CountTranscriptLines(context.Background(), account, codexThread); n != 3 {
+		t.Errorf("%d lines are stored, want the other 3", n)
+	}
+}
+
+type refusesDeep struct{ *codexServer }
+
+func (r *refusesDeep) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
+	var seqs []int
+	lines = slices.DeleteFunc(slices.Clone(lines), func(l session.TranscriptLine) bool {
+		deep := strings.Contains(l.Original, "[[[[")
+		if deep {
+			seqs = append(seqs, l.Seq)
+		}
+		return deep
+	})
+	if err := r.codexServer.UpsertTranscriptLines(ctx, lines); err != nil || seqs == nil {
+		return err
+	}
+	return session.LinesTooLarge{Seqs: seqs}
+}
+
+// The state of the design: JSON whose keys other programs could read.
+func TestCodexStateIsReadable(t *testing.T) {
+	f := newCodexFixture(t)
+	f.clean(f.write(codexName("10-00-00", codexThread), rollout(codexThread, codexThread, created, "/w", 1)))
+	var st struct {
+		Version int
+		Files   map[string]struct {
+			Offset   int64
+			Lines    int
+			FirstSeq int `json:"first_seq"`
+			Done     bool
+		}
+	}
+	if err := json.Unmarshal([]byte(f.states()["codex-"+shortHash(codexThread)+".json"]), &st); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.Files[filepath.Join("2026", "12", "23", codexName("10-00-00", codexThread))]; st.Version != 1 || got.Lines != 2 || got.Offset == 0 || !got.Done {
+		t.Errorf("state = %+v", st)
+	}
+}

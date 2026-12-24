@@ -1,0 +1,501 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/server/auth"
+	"github.com/robbiebyrd/clued/mind-palace/server/sessionapi"
+	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
+	"github.com/robbiebyrd/clued/mind-palace/session/ingest"
+	"github.com/robbiebyrd/clued/mind-palace/session/limits"
+	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
+)
+
+const (
+	linesPath     = sessionapi.Prefix + "/transcript-lines"
+	codexSession  = "01a29e9a-2fda-7690-8e3c-979d499c38ee"
+	codexSubagent = "01a29e9a-399d-74a1-ac0c-986c28ea9345"
+)
+
+// codexRelay is a machine in remote mode with codexCapture on, and its server.
+type codexRelay struct {
+	t                  *testing.T
+	backing            session.Store
+	configPath, root   string
+	mu                 sync.Mutex
+	old                bool // the server is one from before transcriptLines
+	bodies             []string
+	requests           []string
+	answer             func(w http.ResponseWriter, r *http.Request) bool // takes a request before the server
+	configDir, logPath string
+}
+
+func newCodexRelay(t *testing.T, more map[string]any) *codexRelay {
+	t.Helper()
+	c := &codexRelay{t: t, backing: linestore.Wrap(memsession.New())}
+	account := func(r *http.Request) (string, bool) {
+		p, ok := auth.FromContext(r.Context())
+		return p.AccountID, ok
+	}
+	current := sessionapi.Handler(c.backing, sessionapi.Options{Account: account, TranscriptLines: true})
+	old := sessionapi.Handler(c.backing, sessionapi.Options{Account: account})
+	h := auth.Middleware(stubTokenSource{token: relayToken, account: testAccount})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		c.mu.Lock()
+		c.requests = append(c.requests, r.Method+" "+r.URL.Path)
+		c.bodies = append(c.bodies, string(body))
+		isOld, answer := c.old, c.answer
+		c.mu.Unlock()
+		if answer != nil && answer(w, r) {
+			return
+		}
+		if isOld {
+			old.ServeHTTP(w, r)
+			return
+		}
+		current.ServeHTTP(w, r)
+	}))
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	c.configPath, _ = relayConfig(t, srv.URL, relayToken)
+	c.configDir = filepath.Dir(c.configPath)
+	c.logPath = filepath.Join(c.configDir, "hook.log")
+	c.root = filepath.Join(t.TempDir(), "sessions")
+	raw, err := os.ReadFile(c.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := map[string]any{}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg["codexCapture"], cfg["codexSessionsDir"] = true, c.root
+	for k, v := range more {
+		cfg[k] = v
+	}
+	raw, _ = json.Marshal(cfg)
+	if err := os.WriteFile(c.configPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// write puts a rollout into the folder, and returns its path.
+func (c *codexRelay) write(name, text string) string {
+	c.t.Helper()
+	path := filepath.Join(c.root, "2026", "12", "22", name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		c.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		c.t.Fatal(err)
+	}
+	return path
+}
+
+// hook runs the hook of an event, and forgets the requests of the ones before.
+func (c *codexRelay) hook(event string) {
+	c.t.Helper()
+	c.mu.Lock()
+	c.requests, c.bodies = nil, nil
+	c.mu.Unlock()
+	if r := execStdin(c.t, event, "hook", "run", "--agent", "codex", "--background", "--config", c.configPath); r.code != 0 || r.stdout != "" {
+		c.t.Fatalf("the hook must exit 0 and print nothing: %+v", r)
+	}
+}
+
+// answers sets what takes a request before the server, and old which one it is.
+func (c *codexRelay) answers(answer func(w http.ResponseWriter, r *http.Request) bool, old bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.answer, c.old = answer, old
+}
+
+func (c *codexRelay) count(request string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := 0
+	for _, r := range c.requests {
+		if r == request {
+			n++
+		}
+	}
+	return n
+}
+
+func (c *codexRelay) stored(id, subagent string) string {
+	c.t.Helper()
+	lines, err := c.backing.OriginalLines(context.Background(), session.OriginalQuery{AccountID: testAccount, SessionID: id, SubagentID: subagent})
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	var b strings.Builder
+	for i, l := range lines {
+		if l.Seq != i {
+			c.t.Fatalf("line %d has the seq %d", i, l.Seq)
+		}
+		b.WriteString(l.Original + "\n")
+	}
+	return b.String()
+}
+
+func (c *codexRelay) samples(id string) []session.Doc {
+	c.t.Helper()
+	docs, err := c.backing.LimitSamples(context.Background(), session.LimitQuery{AccountID: testAccount, SessionIDs: []string{id}, Limit: 10})
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return docs
+}
+
+func codexEvent(id, path string) string {
+	raw, _ := json.Marshal(map[string]any{"hook_event_name": "PostToolUse", "session_id": id, "transcript_path": path, "cwd": "/work",
+		"tool_name": "Bash", "tool_input": map[string]any{"command": "ls"}})
+	return string(raw)
+}
+
+func rolloutMeta(id string) string {
+	return fmt.Sprintf(`{"timestamp":"2026-12-22T10:00:00Z","type":"session_meta","payload":{"id":%q,"session_id":%q,"timestamp":"2026-12-22T10:00:00Z","cwd":"/work"}}`+"\n", id, id)
+}
+
+func codexSays(text string) string {
+	return fmt.Sprintf(`{"timestamp":"2026-12-22T10:00:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":%q}]}}`+"\n", text)
+}
+
+func codexTokens(at time.Time, used int) string {
+	return fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":%d},"model_context_window":1000}}}`+"\n", at.UTC().Format(time.RFC3339Nano), used)
+}
+
+const codexFile = "rollout-2026-12-22T10-00-00-" + codexSession + ".jsonl"
+
+// The recorded events of a session with a subagent bring both files to the
+// server, line by line as Codex wrote them.
+func TestHookRelaySendsTheRolloutsOfCodex(t *testing.T) {
+	c := newCodexRelay(t, nil)
+	const recordings = "../session/agents/codex/testdata/"
+	texts := map[string]string{}
+	rollouts, err := filepath.Glob(recordings + "rollouts/d-subagent/*.jsonl")
+	if err != nil || len(rollouts) != 2 {
+		t.Fatal(rollouts, err)
+	}
+	for _, path := range rollouts {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.write(filepath.Base(path), string(raw))
+		id := codexSession
+		if strings.Contains(filepath.Base(path), codexSubagent) {
+			id = codexSubagent
+		}
+		texts[id] = string(raw)
+	}
+	events, err := filepath.Glob(recordings + "hooks/d-subagent/*.json")
+	if err != nil || len(events) < 20 {
+		t.Fatal(events, err)
+	}
+	pushed := 0
+	for _, path := range events {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.hook(strings.ReplaceAll(string(raw), "/home/user/.codex/sessions", c.root))
+		if c.count("POST "+sessionapi.Prefix+"/hook-events") == 0 {
+			t.Errorf("%s: the event is not stored", filepath.Base(path))
+		}
+		for i, r := range c.requests {
+			if r != "PUT "+linesPath && r != "PUT "+sessionapi.Prefix+"/subagent-lines" {
+				continue
+			}
+			pushed++
+			var lines []struct {
+				Agent, Cwd, Original string
+				Line                 any
+			}
+			if err := json.Unmarshal([]byte(c.bodies[i]), &lines); err != nil {
+				t.Fatal(err)
+			}
+			for _, l := range lines {
+				if l.Agent != "codex" || l.Cwd != "/tmp/scratch/codex-scratch" || l.Original == "" || l.Line == nil {
+					t.Errorf("a line was sent with agent %q, cwd %q, %d bytes of original and the line %T", l.Agent, l.Cwd, len(l.Original), l.Line)
+				}
+			}
+		}
+	}
+	if got := c.stored(codexSession, ""); got != texts[codexSession] {
+		t.Errorf("the thread: %d bytes are stored, want %d", len(got), len(texts[codexSession]))
+	}
+	if got := c.stored(codexSession, codexSubagent); got != texts[codexSubagent] {
+		t.Errorf("the subagent: %d bytes are stored, want %d", len(got), len(texts[codexSubagent]))
+	}
+	if pushed > 6 {
+		t.Errorf("%d writes of lines over %d events: lines are sent more than once", pushed, len(events))
+	}
+	if n := len(c.samples(codexSession)); n != 0 {
+		t.Errorf("%d samples of old lines", n)
+	}
+	if lines := fileLines(t, c.logPath); lines != nil {
+		t.Errorf("hook.log = %q, want nothing", lines)
+	}
+}
+
+func TestHookRelaySamplesTheLimitsOfCodex(t *testing.T) {
+	c := newCodexRelay(t, nil)
+	path := c.write(codexFile, rolloutMeta(codexSession)+codexTokens(time.Now(), 100))
+	event := codexEvent(codexSession, path)
+	stateDir := filepath.Join(c.configDir, "limits")
+	want := func(what string, n int) {
+		t.Helper()
+		if got := c.samples(codexSession); len(got) != n {
+			t.Fatalf("%s: %d samples, want %d: %v", what, len(got), n, got)
+		}
+	}
+	// ago moves the last sample back, as if time had passed.
+	ago := func(d time.Duration) {
+		t.Helper()
+		s := limits.LoadState(stateDir, codexSession)
+		if s == nil {
+			t.Fatal("hook status would find no state")
+		}
+		s.At = s.At.Add(-d)
+		if err := limits.SaveState(stateDir, codexSession, *s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.hook(event)
+	want("the first", 1)
+	if s := c.samples(codexSession)[0]; s.Map("context_window")["used_percentage"] != 10.0 || s["cwd"] != "/work" {
+		t.Errorf("sample = %v", s)
+	}
+	appendLine(t, path, strings.TrimSpace(codexTokens(time.Now(), 200)))
+	c.hook(event)
+	want("seconds later", 1)
+	ago(20 * time.Second)
+	appendLine(t, path, strings.TrimSpace(codexTokens(time.Now(), 300)))
+	c.hook(event)
+	want("after 20 seconds", 2)
+
+	// The same lines read again give none, also when nothing here knows that.
+	for _, lost := range []string{"catchup", "limits"} {
+		if err := os.RemoveAll(filepath.Join(c.configDir, lost)); err != nil {
+			t.Fatal(err)
+		}
+		appendLine(t, path, strings.TrimSpace(codexSays("no numbers")))
+		c.hook(event)
+		if c.count("PUT "+linesPath) == 0 {
+			t.Fatal("no line was sent")
+		}
+		want("without the folder "+lost, 2)
+	}
+	if lines := fileLines(t, c.logPath); lines != nil {
+		t.Errorf("hook.log = %q, want nothing", lines)
+	}
+}
+
+// A line that is older than the last sample gives none, whatever it says and
+// wherever that sample is known from.
+func TestRelaySampleIsNeverOlderThanTheLast(t *testing.T) {
+	ctx, now := context.Background(), time.Now()
+	in := func(used float64) limits.Input {
+		return limits.Input{SessionID: "s-1", ContextWindow: map[string]any{"used_percentage": used, "context_window_size": 1000.0}}
+	}
+	for name, known := range map[string]func(st session.Store, dir string) error{
+		"from the state file": func(_ session.Store, dir string) error {
+			return limits.SaveState(dir, "s-1", in(30).Sample(now.Add(-20*time.Second)))
+		},
+		"from the server": func(st session.Store, _ string) error {
+			ev := in(30).Event(now)
+			ev["account_id"], ev["created_at"] = testAccount, now.Add(-20*time.Second)
+			return st.InsertHookEvent(ctx, ev)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st, dir := memsession.New(), t.TempDir()
+			if err := known(st, dir); err != nil {
+				t.Fatal(err)
+			}
+			svc := &ingest.Service{Store: st, AccountID: testAccount, WALPath: filepath.Join(dir, "wal")}
+			got := func() int {
+				docs, err := st.LimitSamples(ctx, session.LimitQuery{AccountID: testAccount, SessionIDs: []string{"s-1"}, Limit: 10})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return len(docs)
+			}
+			before := got()
+			if err := relaySample(ctx, svc, dir, in(10), now.Add(-time.Minute)); err != nil || got() != before {
+				t.Errorf("a stale line gave a sample: %d, %v", got()-before, err)
+			}
+			late, cancel := context.WithTimeout(ctx, sampleReserve/2)
+			defer cancel()
+			if err := relaySample(late, svc, dir, in(40), now); err != nil || got() != before {
+				t.Errorf("a sample was sent without the time for it: %d, %v", got()-before, err)
+			}
+			if err := relaySample(ctx, svc, dir, in(40), now); err != nil || got() != before+1 {
+				t.Errorf("a new line gave %d samples, %v", got()-before, err)
+			}
+		})
+	}
+}
+
+func TestHookRelaySendsNoCodexLineToAnOldServer(t *testing.T) {
+	c := newCodexRelay(t, nil)
+	c.answers(nil, true)
+	text := rolloutMeta(codexSession) + codexSays("hello")
+	event := codexEvent(codexSession, c.write(codexFile, text))
+	for range 3 {
+		c.hook(event)
+		if c.count("PUT "+linesPath) != 0 || c.count("POST "+sessionapi.Prefix+"/hook-events") == 0 {
+			t.Errorf("requests = %v, want the event and no lines", c.requests)
+		}
+		if c.count("GET "+sessionapi.Prefix+"/capabilities") == 0 {
+			t.Error("the server is not asked again")
+		}
+	}
+	lines := fileLines(t, c.logPath)
+	if len(lines) != 1 || !strings.Contains(lines[0], "capability transcriptLines") || strings.Contains(lines[0], relayToken) {
+		t.Errorf("hook.log = %q, want one note", lines)
+	}
+	raw, err := os.ReadFile(filepath.Join(c.configDir, catchupDirName, "codex.json"))
+	if err != nil || !strings.Contains(string(raw), `"refused"`) {
+		t.Errorf("the catch-up state is %s, %v", raw, err)
+	}
+	c.answers(nil, false)
+	c.hook(event)
+	if got := c.stored(codexSession, ""); got != text {
+		t.Errorf("after the upgrade %q is stored", got)
+	}
+}
+
+// An answer that does not name the originals is one of an old replica.
+func TestHookRelayKeepsTheOffsetOfCodexWithoutTheServersCount(t *testing.T) {
+	c := newCodexRelay(t, nil)
+	text := rolloutMeta(codexSession)
+	path := c.write(codexFile, text)
+	event := codexEvent(codexSession, path)
+	c.hook(event)
+	appendLine(t, path, strings.TrimSpace(codexSays("one")))
+	appendLine(t, path, strings.TrimSpace(codexSays("two")))
+	for i, answer := range []string{`{"ok":true,"result":{"upserted":2}}`, `{"ok":true,"result":{"upserted":2,"originals":1}}`} {
+		c.answers(func(w http.ResponseWriter, r *http.Request) bool {
+			if r.Method+r.URL.Path != "PUT"+linesPath {
+				return false
+			}
+			_, _ = io.WriteString(w, answer)
+			return true
+		}, false)
+		c.hook(event)
+		if lines := fileLines(t, c.logPath); len(lines) != i+1 || strings.Contains(lines[i], "one") {
+			t.Fatalf("hook.log = %q", lines)
+		}
+	}
+	c.answers(nil, false)
+	c.hook(event)
+	if got, want := c.stored(codexSession, ""), text+codexSays("one")+codexSays("two"); got != want {
+		t.Errorf("stored = %q, want %q", got, want)
+	}
+}
+
+// What is masked or excluded never leaves the machine.
+func TestHookRelayMasksAndExcludesTheLinesOfCodex(t *testing.T) {
+	c := newCodexRelay(t, map[string]any{"excludePaths": []string{"/private"}, "redactPatterns": []string{"hush[0-9]+"}, "redactAtCapture": true})
+	key := "sk-" + strings.Repeat("a1B2", 8)
+	path := c.write(codexFile, rolloutMeta(codexSession)+codexSays("the key is "+key+" and hush42"))
+	c.hook(codexEvent(codexSession, path))
+	sent := strings.Join(c.bodies, "\n")
+	if strings.Contains(sent, key) || strings.Contains(sent, "hush42") || !strings.Contains(sent, "REDACTED") {
+		t.Error("a secret was sent")
+	}
+	const other = "01a29e9a-2fda-7690-8e3c-979d499c38ef"
+	hidden := strings.ReplaceAll(rolloutMeta(other), "/work", "/private/project") + codexSays("unseen words")
+	path = c.write("rollout-2026-12-22T10-00-01-"+other+".jsonl", hidden)
+	c.hook(codexEvent(other, path))
+	if n := c.count("PUT " + linesPath); n != 0 || strings.Contains(strings.Join(c.bodies, ""), "unseen") {
+		t.Errorf("%d writes of an excluded session", n)
+	}
+	for _, name := range []string{"codex.json", "../hook.log"} {
+		raw, _ := os.ReadFile(filepath.Join(c.configDir, catchupDirName, name))
+		if strings.Contains(string(raw), "unseen") || strings.Contains(string(raw), key) || strings.Contains(string(raw), relayToken) {
+			t.Errorf("%s = %s", name, raw)
+		}
+	}
+}
+
+// A server that does not get the lines in time still gets the event, and the
+// events that waited.
+func TestHookRelayLeavesTimeBesideTheRollouts(t *testing.T) {
+	c := newCodexRelay(t, nil)
+	path := c.write(codexFile, rolloutMeta(codexSession))
+	event := codexEvent(codexSession, path)
+	c.hook(event)
+	walPath := filepath.Join(c.configDir, "events.wal")
+	buffered := `{"hook_event_name":"PreToolUse","session_id":"` + codexSession + `","created_at":"2026-01-02T03:04:05Z"}` + "\n"
+	if err := os.WriteFile(walPath, []byte(buffered), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c.answers(func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.Method+r.URL.Path != "PUT"+linesPath {
+			return false
+		}
+		select {
+		case <-r.Context().Done():
+		case <-time.After(10 * time.Second):
+		}
+		return true
+	}, false)
+	appendLine(t, path, strings.TrimSpace(codexSays("hello")))
+	began := time.Now()
+	c.hook(event)
+	if took := time.Since(began); took > relayBudget {
+		t.Errorf("the hook took %v", took)
+	}
+	if left := fileLines(t, walPath); len(left) != 0 {
+		t.Errorf("events.wal still holds %d events", len(left))
+	}
+	if n := c.count("POST " + sessionapi.Prefix + "/hook-events"); n < 2 {
+		t.Errorf("%d events were sent, want the hook's and the one that waited", n)
+	}
+	if lines := fileLines(t, c.logPath); len(lines) != 1 || !strings.Contains(lines[0], "the time was over") {
+		t.Errorf("hook.log = %q, want a note", lines)
+	}
+	c.answers(nil, false)
+	c.hook(event)
+	if got, want := c.stored(codexSession, ""), rolloutMeta(codexSession)+codexSays("hello"); got != want {
+		t.Errorf("stored = %q", got)
+	}
+}
+
+// With codexCapture off nothing under the folder is looked at.
+func TestHookRelayWithoutCodexCapture(t *testing.T) {
+	c := newCodexRelay(t, map[string]any{"codexCapture": false})
+	path := c.write(codexFile, rolloutMeta(codexSession))
+	if err := os.Chmod(c.root, 0); err != nil { // a look at it would be noted
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(c.root, 0o700) })
+	c.hook(codexEvent(codexSession, path))
+	if c.count("PUT "+linesPath) != 0 || c.count("POST "+sessionapi.Prefix+"/hook-events") == 0 {
+		t.Errorf("requests = %v", c.requests)
+	}
+	if lines := fileLines(t, c.logPath); lines != nil {
+		t.Errorf("hook.log = %q, want nothing", lines)
+	}
+	if _, err := os.Stat(filepath.Join(c.configDir, catchupDirName)); err == nil {
+		t.Error("there is a catch-up state")
+	}
+}
