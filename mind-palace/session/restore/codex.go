@@ -41,9 +41,21 @@ type ref struct {
 	from string // the name of the file that refers
 	base codex.Base
 	// met says that a line of a file ends there, and masked names a file of the
-	// thread that is of no use because masking changed its length.
+	// thread that does not have the place and whose length masking changed.
 	met    bool
 	masked string
+}
+
+// own reports whether the file goes on from an earlier one of its own thread.
+func (ref *ref) own() bool {
+	thread, _ := codex.ThreadOf(ref.from)
+	return thread == ref.base.ThreadID
+}
+
+// among reports whether name, of a file of the thread, can be the one that ref
+// means: in its own thread, a file goes on from one before it.
+func (ref *ref) among(name string) bool {
+	return name != ref.from && (!ref.own() || name < ref.from)
 }
 
 // restorer puts the rollout files of a session back. It reads the lines of a
@@ -341,7 +353,10 @@ func (r *restorer) check(ctx context.Context, f *rollout) error {
 			f.marked++
 		}
 		for i, ref := range f.refs {
-			met[i] = met[i] || ref.base.EndsBase(f.size, last)
+			// Without an ordinal, a line can end there by chance once masking
+			// has moved the lines.
+			ends, sure := ref.base.EndsBase(f.size, last)
+			met[i] = met[i] || ends && (sure || !f.changed)
 		}
 		return nil
 	})
@@ -351,10 +366,10 @@ func (r *restorer) check(ctx context.Context, f *rollout) error {
 	f.end, f.last = end, codex.LineTime(last)
 	sum.Sum(f.sum[:0])
 	for i, ref := range f.refs {
-		if f.changed {
-			ref.masked = f.Name
-		} else if met[i] || ref.base.EndByte == 0 {
+		if met[i] || ref.base.EndByte == 0 {
 			ref.met = true
+		} else if f.changed && ref.among(f.Name) {
+			ref.masked = f.Name
 		}
 	}
 	return nil
@@ -391,12 +406,13 @@ func (r *restorer) ancestors(ctx context.Context, from string, base *codex.Base)
 			from, base = file, next
 			continue
 		}
+		// The files of a thread are planned together: the store has no other.
+		if slices.ContainsFunc(r.files, func(f *rollout) bool { return f.ThreadID == base.ThreadID }) {
+			return r.unmet(ref)
+		}
 		stored, err := r.store.GetSession(ctx, r.account, base.ThreadID)
 		if errors.Is(err, session.ErrNotFound) {
-			if len(r.disk[base.ThreadID]) > 0 {
-				return ref.unmet()
-			}
-			return fmt.Errorf("%s goes on from the thread %s, which was never captured as a session of this account and is not in %s", from, base.ThreadID, r.root)
+			return r.unmet(ref)
 		}
 		if err != nil {
 			return err
@@ -406,6 +422,9 @@ func (r *restorer) ancestors(ctx context.Context, from string, base *codex.Base)
 			return fmt.Errorf("the thread %s, from which %s goes on: %w", base.ThreadID, from, err)
 		}
 		if !planned() {
+			if ref.own() {
+				return r.unmet(ref)
+			}
 			return fmt.Errorf("%s goes on from the thread %s, of which no rollout file was ever captured", from, base.ThreadID)
 		}
 		return nil // plan goes on with the files that were added
@@ -422,14 +441,26 @@ func (r *restorer) resolved(ref *ref) error {
 		}
 	}
 	if !ref.met {
-		return ref.unmet()
+		return r.unmet(ref)
 	}
 	return nil
 }
 
-func (ref *ref) unmet() error {
+// unmet is why the place that ref names was not found.
+func (r *restorer) unmet(ref *ref) error {
 	if ref.masked != "" {
 		return fmt.Errorf("masking changed the length of %s, and %s goes on from byte %d of that file", ref.masked, ref.from, ref.base.EndByte)
+	}
+	there := slices.ContainsFunc(r.files, func(f *rollout) bool { return f.ThreadID == ref.base.ThreadID && ref.among(f.Name) }) ||
+		slices.ContainsFunc(r.disk[ref.base.ThreadID], func(f codex.File) bool {
+			return ref.among(strings.TrimSuffix(filepath.Base(f.Rel), ".zst"))
+		})
+	switch {
+	case !there && ref.own():
+		return fmt.Errorf("%s goes on from an earlier file of its own thread, which was never captured and is not in %s", ref.from, r.root)
+	case !there:
+		return fmt.Errorf("%s goes on from the thread %s, which is not in %s and is no session of its own in the store of this account: "+
+			"it was never captured, or it is a subagent of another session; if so, restore that session first", ref.from, ref.base.ThreadID, r.root)
 	}
 	return fmt.Errorf("%s goes on from byte %d of the thread %s, and no line of its files ends there", ref.from, ref.base.EndByte, ref.base.ThreadID)
 }

@@ -46,14 +46,18 @@ func FirstLine(text string) (m Meta, base *Base, err error) {
 }
 
 // EndsBase reports whether the line that ends at the byte end of a file is the
-// last one that a file with this base goes on from.
-func (b *Base) EndsBase(end int64, text string) bool {
+// last one that a file with this base goes on from. sure is false when no
+// ordinal confirms it.
+func (b *Base) EndsBase(end int64, text string) (ends, sure bool) {
 	if end != b.EndByte {
-		return false
+		return false, false
 	}
 	line, _ := decodeLine(text).(map[string]any)
 	n, has := whole(line["ordinal"])
-	return !has || b.EndOrdinal < 0 || n == b.EndOrdinal-1
+	if !has || b.EndOrdinal < 0 {
+		return true, false
+	}
+	return n == b.EndOrdinal-1, true
 }
 
 // whole is a whole number of decoded JSON, from 0.

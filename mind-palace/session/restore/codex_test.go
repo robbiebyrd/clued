@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -825,6 +826,147 @@ func TestCodexRefusesAMaskedAncestor(t *testing.T) {
 		relOf(nameOf("10-00-00", thread)): strings.Replace(parent, same, mark, 1),
 		relOf(nameOf("11-00-00", fork)):   strings.ReplaceAll(child, secret, "[REDACTED:api-key]"),
 	})
+}
+
+// Codex counts in the file that is there. After a restore that is the masked one,
+// and what goes on from it fits what is stored.
+func TestCodexGoesOnFromARestoredMaskedFile(t *testing.T) {
+	sessiontest.EachStore(t, func(t *testing.T, inner session.Store) {
+		r, errs := redact.New(nil)
+		if len(errs) > 0 {
+			t.Fatal(errs)
+		}
+		first, second, forked := nameOf("10-00-00", thread), nameOf("11-00-00", thread+"_"+child), nameOf("12-00-00", fork)
+		st := files{relOf(first): meta(thread, thread, "10-00-00", "/w", "null") + unescaped(messages(1, 10, secret))}.into(t, redact.Wrap(linestore.Wrap(inner), r, nil))
+		root := t.TempDir()
+		_, err := restoreCodex(st, thread, root)
+		must(t, err)
+		masked := tree(t, root)[relOf(first)]
+		if strings.Contains(masked, secret) {
+			t.Fatal("nothing was masked")
+		}
+
+		// Turns are taken back from its middle, and it is forked at its end.
+		kept := strings.Join(strings.SplitAfter(masked, "\n")[:6], "")
+		added := files{
+			relOf(second): meta(thread, thread, "11-00-00", "/w", baseOf(thread, kept)) + messages(7, 9, "after"),
+			relOf(forked): meta(fork, fork, "12-00-00", "/w", baseOf(thread, masked)) + messages(11, 13, "fork"),
+		}
+		added.write(t, root)
+		stats, err := backfill.RunCodex(ctx, &codex.Capture{Store: st, AccountID: account, Root: codex.Root(root)}, nil)
+		must(t, err)
+		if len(stats.Stopped) != 0 || stats.Files != 3 {
+			t.Fatalf("backfill = %+v", stats)
+		}
+		for _, id := range []string{thread, fork} {
+			before := tree(t, root)
+			res, err := restoreCodex(st, id, root)
+			must(t, err)
+			if res.FilesWritten != 0 {
+				t.Errorf("%s where its files are: %+v", id, res)
+			}
+			wantTree(t, root, before)
+		}
+		empty := t.TempDir()
+		_, err = restoreCodex(st, thread, empty)
+		must(t, err)
+		wantTree(t, empty, files{relOf(first): masked, relOf(second): added[relOf(second)]})
+		empty = t.TempDir()
+		_, err = restoreCodex(st, fork, empty)
+		must(t, err)
+		wantTree(t, empty, tree(t, root))
+	})
+}
+
+// A line that ends at the offset is the right one when its ordinal says so.
+// Without an ordinal it is only that when masking moved nothing before it.
+func TestCodexPlaceInAMaskedFile(t *testing.T) {
+	first, forked := nameOf("10-00-00", thread), nameOf("11-00-00", fork)
+	parent := simple(thread, "10-00-00", 3) + unescaped(messages(3, 4, secret)) + messages(4, 6, "plain")
+	masked := strings.Replace(parent, secret, "[REDACTED:api-key]", 1)
+	lines := func(text string, n int) string { return strings.Join(strings.SplitAfter(text, "\n")[:n], "") }
+	bare := regexp.MustCompile(`"ordinal":\d+,`)
+	at := func(ordinal, offset int) string {
+		return fmt.Sprintf(`{"thread_id":%q,"end_ordinal_exclusive":%d,"end_byte_offset":%d}`, thread, ordinal, offset)
+	}
+	for _, c := range []struct {
+		name, parent, base string
+		ok                 bool
+	}{
+		{"before the masked line", parent, at(3, len(lines(parent, 3))), true},
+		{"after it, in the masked file", parent, at(5, len(lines(masked, 5))), true},
+		{"after it, in the file before masking", parent, at(5, len(lines(parent, 5))), false},
+		{"after it, with another ordinal", parent, at(4, len(lines(masked, 5))), false},
+		{"nothing of it", parent, at(0, 0), true},
+		{"before it, without ordinals", bare.ReplaceAllString(parent, ""), at(3, len(bare.ReplaceAllString(lines(parent, 3), ""))), true},
+		{"after it, without ordinals", bare.ReplaceAllString(parent, ""), at(5, len(bare.ReplaceAllString(lines(masked, 5), ""))), false},
+		{"after it, without an ordinal in the base", parent, fmt.Sprintf(`{"thread_id":%q,"end_byte_offset":%d}`, thread, len(lines(masked, 5))), false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			st := files{relOf(first): c.parent, relOf(forked): meta(fork, fork, "11-00-00", "/w", c.base)}.into(t, masking(t))
+			root := filepath.Join(t.TempDir(), "sessions")
+			if !c.ok {
+				refused(t, st, fork, root, "masking changed the length of "+first, forked)
+				return
+			}
+			_, err := restoreCodex(st, fork, root)
+			must(t, err)
+		})
+	}
+}
+
+// The store has only the later files of a thread, as when the first one was
+// compressed before the backfill.
+func TestCodexEarlierFileNeverCaptured(t *testing.T) {
+	first, second, third := nameOf("10-00-00", thread), nameOf("11-00-00", thread+"_"+child), nameOf("12-00-00", thread+"_"+fork)
+	one := simple(thread, "10-00-00", 5)
+	two := meta(thread, thread, "11-00-00", "/w", baseOf(thread, one)) + messages(6, 8, "two")
+	end := strings.Replace(baseOf(thread, two), `"end_ordinal_exclusive":3`, `"end_ordinal_exclusive":8`, 1)
+	three := meta(thread, thread, "12-00-00", "/w", end) + unescaped(messages(9, 11, secret))
+	four := meta(fork, fork, "13-00-00", "/w", end)
+	causes := []string{second, "an earlier file of its own thread", "never captured"}
+	own := files{relOf(second): two}
+	forked := files{relOf(second): two, relOf(nameOf("13-00-00", fork)): four}
+
+	refused(t, own.store(t), thread, filepath.Join(t.TempDir(), "sessions"), causes...)
+	refused(t, forked.store(t), fork, filepath.Join(t.TempDir(), "sessions"), causes...)
+	// A later file is none that it can go on from, masked or not.
+	refused(t, files{relOf(second): two, relOf(third): three}.into(t, masking(t)), thread, filepath.Join(t.TempDir(), "sessions"), causes...)
+	// The second file is on disk, and in the store or not.
+	root := t.TempDir()
+	own.write(t, root)
+	refused(t, forked.store(t), fork, root, causes...)
+	refused(t, files{relOf(nameOf("13-00-00", fork)): four}.store(t), fork, root, causes...)
+
+	// With the first one on disk, all is there; when it is too short, that is said.
+	root = t.TempDir()
+	disk := files{relOf(first) + ".zst": compressed(t, one)}
+	disk.write(t, root)
+	_, err := restoreCodex(own.store(t), thread, root)
+	must(t, err)
+	disk[relOf(second)] = two
+	wantTree(t, root, disk)
+	root = t.TempDir()
+	files{relOf(first): simple(thread, "10-00-00", 4)}.write(t, root)
+	refused(t, own.store(t), thread, root, second, "ends there")
+}
+
+// A subagent's thread is stored under its session. A fork of it needs that one.
+func TestCodexForkOfASubagent(t *testing.T) {
+	sub := meta(child, thread, "10-30-00", "/w", "null") + messages(1, 3, "sub")
+	all := files{
+		relOf(nameOf("10-00-00", thread)): simple(thread, "10-00-00", 3),
+		relOf(nameOf("10-30-00", child)):  sub,
+		relOf(nameOf("11-00-00", fork)):   meta(fork, fork, "11-00-00", "/w", baseOf(child, sub)) + messages(4, 6, "fork"),
+	}
+	st := all.store(t)
+	root := t.TempDir()
+	refused(t, st, fork, root, nameOf("11-00-00", fork), child, "a subagent of another session", "restore that session first")
+	for _, id := range []string{thread, fork} {
+		_, err := restoreCodex(st, id, root)
+		must(t, err)
+	}
+	wantTree(t, root, all)
 }
 
 func TestCodexSessionsOfAnotherAccount(t *testing.T) {

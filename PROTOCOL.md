@@ -4363,10 +4363,18 @@ Nothing is written, and the error (`StorageError`, exit 10) names the cause, whe
 - a line is stored without its `original`, or is missing between the others: it was
   too large for the store, or empty;
 - no rollout file of the session is stored, or its list does not fit its lines;
-- a fork goes on from a thread that is neither captured under this account nor
-  below the sessions folder, or from a byte where no line of that thread's files ends;
-- masking changed the length of a line in a file that another file goes on from:
-  `history_base` counts bytes;
+- a fork goes on from a thread that is neither a session of its own under this
+  account nor below the sessions folder, or from a byte where no line of that
+  thread's files ends. A subagent's thread is stored under its session: restore
+  that session first, and the subagent's file is there for the fork;
+- a file goes on from an earlier file of its own thread that was never captured, as
+  one that was there only as `.jsonl.zst`, and is not below the sessions folder;
+- masking moved the place in a file from which another file goes on: `history_base`
+  counts bytes. The place is there when a line ends at that byte and has the
+  ordinal that `history_base` says. When one of the two gives no ordinal, no line up
+  to there may have changed its length. So a file that goes on from the restored,
+  masked file is restored, and so is one that goes on from before the first line that
+  changed its length;
 - a file of that name is there with other content;
 - a name in the list is no rollout's, has no day, was masked, or names another
   thread than its entry;

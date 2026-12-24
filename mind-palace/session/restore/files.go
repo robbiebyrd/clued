@@ -69,7 +69,8 @@ func (r *restorer) goesOn(rel string, base *codex.Base) (own *codex.Base, met bo
 			}
 		}
 		end += int64(len(text)) + 1
-		met = base.EndByte == 0 || base.EndsBase(end, text)
+		ends, _ := base.EndsBase(end, text)
+		met = ends || base.EndByte == 0
 	}
 	return own, met, nil
 }

@@ -120,6 +120,12 @@ them and the command that opens the session, `codex resume <id>`.
   `[REDACTED:<rule>]`. The result has a `notice` that says so.
 - A file that is there already is never replaced. With other content, the command
   stops and names it.
+- When you restore a masked session, go on with it in Codex, and fork it or take
+  turns back, the result can be restored too. A fork that Codex made of the file
+  before it was masked cannot, when masking moved the place where it begins and
+  that file is no longer on this machine.
+- A fork of a subagent needs the subagent's file: restore the session of the
+  subagent first.
 - It is all or nothing. When a part is missing, such as a line that was too large
   to store, nothing is written and the error names the part.
 - `--codex-sessions-dir` writes to another folder. Give it when you only want to
