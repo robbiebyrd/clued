@@ -89,6 +89,11 @@ Collections in `dbName` (default `claude_sessions`): `sessions`,
 hold tool results and subagent meta files as UTF-8 and file-history backups
 as base64.
 
+A session's repository address is stored without the user name and password
+that it can have (`https://me:secret@host/a.git` is `https://host/a.git`).
+Each time the daemon starts, it does the same in the background to the
+sessions that an earlier version stored; `server run` does it for a server's.
+
 With `redactAtCapture` on, every write is masked first (see
 [Configuration](#configuration)): the store, the server and every backup
 hold `[REDACTED:<rule>]` where the secret was, and the document lists the

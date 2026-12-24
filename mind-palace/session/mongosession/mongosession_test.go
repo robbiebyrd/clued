@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -820,20 +821,17 @@ func TestSessionFullHidesTheRecord(t *testing.T) {
 }
 
 // Earlier versions stored the address as git gave it.
-func TestConnectTakesLoginsOutOfStoredOrigins(t *testing.T) {
+// originStore is a store on a database of its own whose sessions, one for each
+// document, have a session_id of "1", "2" and so on. Connect left them alone.
+func originStore(t *testing.T, docs ...bson.D) (*mongosession.Store, *mongo.Collection, *bytes.Buffer) {
+	t.Helper()
 	uri, dbName, client := testDB(t)
 	ctx := context.Background()
 	sessions := client.Database(dbName).Collection("sessions")
-	docs := []any{
-		bson.D{{Key: "session_id", Value: "1"}, {Key: "account_id", Value: "a"}, {Key: "git_origin", Value: "https://me:secret@example.com/a/b.git"}, {Key: "project_slug", Value: "example.com__a__b"}},
-		bson.D{{Key: "session_id", Value: "2"}, {Key: "account_id", Value: "b"}, {Key: "git_origin", Value: "https://me:secret@example.com/a/b.git"}, {Key: "project_slug", Value: "own__name"}},
-		bson.D{{Key: "session_id", Value: "3"}, {Key: "git_origin", Value: "https://me:se%cret@example.com/a/b.git"}, {Key: "project_slug", Value: "me-se-cret-example.com__a__b"}},
-		bson.D{{Key: "session_id", Value: "4"}, {Key: "git_origin", Value: "ssh://git@example.com/a/b.git"}},
-		bson.D{{Key: "session_id", Value: "5"}, {Key: "git_origin", Value: "https://example.com/a@b.git"}},
-		bson.D{{Key: "session_id", Value: "6"}},
-	}
-	if _, err := sessions.InsertMany(ctx, docs); err != nil {
-		t.Fatal(err)
+	for i, d := range docs {
+		if _, err := sessions.InsertOne(ctx, append(bson.D{{Key: "session_id", Value: strconv.Itoa(i + 1)}}, d...)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	logs := &bytes.Buffer{}
 	s := mongosession.New(session.Config{MongoURL: uri, DBName: dbName})
@@ -842,24 +840,130 @@ func TestConnectTakesLoginsOutOfStoredOrigins(t *testing.T) {
 	if err := s.Connect(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for id, want := range map[string][2]any{
-		"1": {"https://example.com/a/b.git", "example.com__a__b"},
-		"2": {"https://example.com/a/b.git", "own__name"},
-		"3": {"https://example.com/a/b.git", "example.com__a__b"},
-		"4": {"ssh://git@example.com/a/b.git", nil},
-		"5": {"https://example.com/a@b.git", nil},
-		"6": {nil, nil},
-	} {
-		var d bson.M
-		if err := sessions.FindOne(ctx, bson.D{{Key: "session_id", Value: id}}).Decode(&d); err != nil {
-			t.Fatal(err)
-		}
-		if got := [2]any{d["git_origin"], d["project_slug"]}; got != want {
-			t.Errorf("session %s: %v, want %v", id, got, want)
+	for i, d := range docs {
+		got := originOf(t, sessions, strconv.Itoa(i+1))
+		for _, e := range d {
+			if !reflect.DeepEqual(got[e.Key], e.Value) {
+				t.Errorf("Connect changed session %d: %s is %v, was %v", i+1, e.Key, got[e.Key], e.Value)
+			}
 		}
 	}
-	if strings.Contains(logs.String(), "cret") {
-		t.Errorf("the log names a login: %s", logs)
+	return s, sessions, logs
+}
+
+func originOf(t *testing.T, sessions *mongo.Collection, id string) bson.M {
+	t.Helper()
+	var d bson.M
+	if err := sessions.FindOne(context.Background(), bson.D{{Key: "session_id", Value: id}}).Decode(&d); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func origin(address any, more ...bson.E) bson.D {
+	return append(bson.D{{Key: "git_origin", Value: address}}, more...)
+}
+
+func slug(s any) bson.E { return bson.E{Key: "project_slug", Value: s} }
+
+func TestCleanOriginsTakesLoginsOutOfStoredOrigins(t *testing.T) {
+	cases := []struct {
+		stored       bson.D
+		origin, slug any
+	}{
+		{origin("https://me:secret@example.com/a/b.git", slug("example.com__a__b")), "https://example.com/a/b.git", "example.com__a__b"},
+		{origin("https://me:secret@example.com/a/b.git", slug("own__name")), "https://example.com/a/b.git", "own__name"},
+		{origin("https://me:secret@example.com/a/b.git"), "https://example.com/a/b.git", nil},
+		// What an earlier version made of an address that url.Parse refuses,
+		// and of one behind another.
+		{origin("https://me:se%cret@example.com/a/b.git", slug("me-se-cret-example.com__a__b")), "https://example.com/a/b.git", "example.com__a__b"},
+		{origin("https://me:se%cret@example.com/a/b.git", slug("own__name")), "https://example.com/a/b.git", "own__name"},
+		{origin("https://proxy.example/https://me:secret@example.com/a", slug("proxy.example__https-__me-secret-example.com__a")),
+			"https://proxy.example/https://example.com/a", "proxy.example__https-__example.com__a"},
+		{origin("https://example.com/a/b.git?token=secret", slug("example.com__a__b")), "https://example.com/a/b.git", "example.com__a__b"},
+		{origin("ssh://me:secret@example.com/a"), "ssh://me@example.com/a", nil},
+		{origin("ssh://git@example.com/a/b.git", slug("s")), "ssh://git@example.com/a/b.git", "s"},
+		{origin("git@example.com:a/b.git"), "git@example.com:a/b.git", nil},
+		{origin("https://example.com/a@b.git"), "https://example.com/a@b.git", nil},
+		// Not a string: nothing clued wrote.
+		{origin(int32(7)), int32(7), nil},
+		{origin(bson.A{"https://me:secret@example.com/a/b.git"}), bson.A{"https://me:secret@example.com/a/b.git"}, nil},
+		{origin("https://$me:secret@example.com/$a"), "https://example.com/$a", nil},
+		{bson.D{}, nil, nil},
+	}
+	var docs []bson.D
+	for _, c := range cases {
+		docs = append(docs, c.stored)
+	}
+	s, sessions, logs := originStore(t, docs...)
+	for range 2 { // the second time there is nothing left to do
+		if err := s.CleanOrigins(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		for i, c := range cases {
+			d := originOf(t, sessions, strconv.Itoa(i+1))
+			if !reflect.DeepEqual(d["git_origin"], c.origin) || d["project_slug"] != c.slug {
+				t.Errorf("%v became %v, %v, want %v, %v", c.stored, d["git_origin"], d["project_slug"], c.origin, c.slug)
+			}
+			if _, has := d["project_slug"]; has != (c.slug != nil) {
+				t.Errorf("%v: project_slug present: %v", c.stored, has)
+			}
+		}
+	}
+	if logs.Len() > 0 {
+		t.Errorf("it logged: %s", logs)
+	}
+}
+
+// More addresses than one batch of the cursor holds.
+func TestCleanOriginsReadsEveryAddress(t *testing.T) {
+	var docs []bson.D
+	for i := range 250 {
+		docs = append(docs, origin(fmt.Sprintf("https://me:secret%d@example.com/a/%d", i, i%200)))
+	}
+	s, sessions, _ := originStore(t, docs...)
+	if err := s.CleanOrigins(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	n, err := sessions.CountDocuments(context.Background(), bson.D{{Key: "git_origin", Value: bson.D{{Key: "$regex", Value: "@"}}}})
+	if err != nil || n != 0 {
+		t.Errorf("%d addresses still have a login (%v)", n, err)
+	}
+}
+
+// The collection refuses a write to one record. The others are cleaned, also
+// the ones with the same address, and the error does not name the login.
+func TestCleanOriginsGoesOnAfterARecordThatFails(t *testing.T) {
+	const address = "https://me:secret@example.com/a"
+	s, sessions, logs := originStore(t, origin(address), origin(address), origin(address), origin("https://me:secret@example.com/z"))
+	ctx := context.Background()
+	if err := sessions.Database().RunCommand(ctx, bson.D{{Key: "collMod", Value: "sessions"},
+		{Key: "validator", Value: bson.D{{Key: "session_id", Value: bson.D{{Key: "$ne", Value: "2"}}}}}}).Err(); err != nil {
+		t.Fatal(err)
+	}
+	err := s.CleanOrigins(ctx)
+	if err == nil || !strings.Contains(err.Error(), "1 ") || !strings.Contains(err.Error(), "121") {
+		t.Errorf("the error is %v, want one that counts the record and has MongoDB's code 121", err)
+	}
+	if text := fmt.Sprint(err, logs); strings.Contains(text, "secret") {
+		t.Errorf("it names the login: %s", text)
+	}
+	for id, want := range map[string]string{"1": "https://example.com/a", "2": address, "3": "https://example.com/a", "4": "https://example.com/z"} {
+		if got := originOf(t, sessions, id)["git_origin"]; got != want {
+			t.Errorf("session %s: %v, want %s", id, got, want)
+		}
+	}
+}
+
+func TestCleanOriginsStopsWithItsContext(t *testing.T) {
+	s, sessions, _ := originStore(t, origin("https://me:secret@example.com/a"))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := s.CleanOrigins(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("the error is %v", err)
+	}
+	if got := originOf(t, sessions, "1")["git_origin"]; got != "https://me:secret@example.com/a" {
+		t.Errorf("it wrote %v", got)
 	}
 }
 

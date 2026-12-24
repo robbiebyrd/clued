@@ -302,3 +302,17 @@ func TestOpenerProjectsAreIndependent(t *testing.T) {
 		}
 	}
 }
+
+func TestSlugWithLogin(t *testing.T) {
+	for origin, want := range map[string]string{
+		"https://me:s%cret@github.com/owner/repo.git":          "me-s-cret-github.com__owner__repo",
+		"https://proxy.example/https://me:secret@github.com/a": "proxy.example__https-__me-secret-github.com__a",
+		"https://me:secret@github.com/owner/repo.git":          "github.com__owner__repo",
+		"git@github.com:owner/repo":                            "github.com__owner__repo",
+		"":                                                     "",
+	} {
+		if got := SlugWithLogin(origin); got != want {
+			t.Errorf("SlugWithLogin(%q) = %q, want %q", origin, got, want)
+		}
+	}
+}

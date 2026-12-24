@@ -486,6 +486,51 @@ func waitHealthy(t *testing.T, addr string) {
 	})
 }
 
+func TestRunCleansStoredOriginsInTheBackground(t *testing.T) {
+	run := func(clean func(context.Context) error) (addr string, stop func() string) {
+		logs := &syncBuffer{}
+		opts, _ := newOptions(t, memsession.New(), logs)
+		opts.CleanOrigins = clean
+		addr = freeAddr(t)
+		cancel, done := startRun(t, New(opts), addr)
+		waitHealthy(t, addr)
+		return addr, func() string {
+			cancel()
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
+			return logs.String()
+		}
+	}
+
+	// The daemon serves while the job goes on, and the job ends with it.
+	started, ended := make(chan struct{}), false
+	_, stop := run(func(ctx context.Context) error {
+		close(started)
+		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond)
+		ended = true
+		return ctx.Err()
+	})
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the job did not start")
+	}
+	if out := stop(); !ended || strings.Contains(out, "addresses") {
+		t.Errorf("the job ended: %v; the log: %s", ended, out)
+	}
+
+	// A failure is logged and does not end the daemon.
+	failed := make(chan struct{})
+	addr, stop := run(func(context.Context) error { defer close(failed); return errors.New("no luck") })
+	<-failed
+	waitHealthy(t, addr)
+	if out := stop(); !strings.Contains(out, "level=WARN") || !strings.Contains(out, "no luck") {
+		t.Errorf("the failure is not in the log: %s", out)
+	}
+}
+
 func TestRunFlushesWALIntoStoreOnStart(t *testing.T) {
 	eachStore(t, func(t *testing.T) {
 		logs := &syncBuffer{}
