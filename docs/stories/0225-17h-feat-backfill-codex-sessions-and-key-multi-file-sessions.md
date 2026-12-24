@@ -3,10 +3,11 @@ id: 0225-17h
 title: Backfill Codex sessions and key multi-file sessions
 purpose: Past Codex sessions can be imported with their subagents, and no line is lost when one session spans several rollout files.
 type: feat
-status: blocked
+status: in_progress
 priority: "3"
 created: "2026-12-21T14:50:53.581Z"
-updated: "2026-12-23T14:31:10.877Z"
+updated: "2026-12-24T01:29:10.042Z"
+started: "2026-12-24T01:15:25.167Z"
 tags:
   - codex
   - capture
@@ -29,7 +30,7 @@ links:
     - ["0041-he5", "included"]
 progress:
   "1":
-    status: pending
+    status: in_progress
   "2":
     status: pending
 sessions:
@@ -63,3 +64,7 @@ Section 5.5 of plan 0033-tlp: every rollout under the Codex root, subagent files
 ### 2026-12-22T17:52:00.817Z - Blocked (2026-12-22): waits on story 0236-td7, the agent-neutral transcript model, which decides how Codex rollouts are stored instead of translating them into Claude Code's shape (design 0036-how). The recorded rollouts are on main under mind-palace/session/agents/codex/testdata/rollouts/.
 
 ### 2026-12-23T14:31:10.877Z - Rewritten in part (2026-12-23) as approved design 0041-he5 says: the key for several files per thread is settled there, and subagent, rewritten and compressed files are added. Blocked: it waits only on 0223-pzk, whose placing code it uses.
+
+### 2026-12-24T01:15:23.145Z - Unblocked and started 2026-12-24: 0223-pzk is merged (PR 152).
+
+### 2026-12-24T01:29:10.042Z - 2026-12-24: the import is built on a branch (one commit) and in review.
