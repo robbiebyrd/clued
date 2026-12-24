@@ -214,6 +214,7 @@ summary and the page differ.
 | [docs/context.md](docs/context.md) | The context collector and the prime report |
 | [docs/context-templates.md](docs/context-templates.md) | Writing a context template of your own |
 | [docs/code-graph.md](docs/code-graph.md) | The code graph a clued server builds from collected code, and its six tools |
+| [docs/codex.md](docs/codex.md) | clued in Codex: the plugin, the hooks, recording Codex sessions, what differs and what does not work yet |
 | [docs/other-agents.md](docs/other-agents.md) | Codex, Cursor, Gemini CLI and VS Code with Copilot |
 | [docs/agents/using-clued.md](docs/agents/using-clued.md) | Give this to your agent: every tool, skill and rule, in its terms |
 | **Running clued** | |

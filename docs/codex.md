@@ -1,0 +1,300 @@
+# clued in Codex
+
+This guide is for people who use Codex, with or without Claude Code beside
+it. clued gives Codex:
+
+- **Tools** to search past sessions, keep notes, and work with plans and
+  stories.
+- **A report** at the start of each session: the branch, open plans, the last
+  session, and the project's notes.
+- **Guards** that keep plan and story files valid, warn when another agent
+  has just edited the same file, and make the agent go on when it stops early.
+- **A record** of your Codex sessions that both Codex and Claude Code can
+  search. This part is off until you turn it on.
+
+It was checked with codex-cli 0.179.0 on Linux. It is built for macOS too. On
+Windows the hooks of step 3 do not work.
+
+## Before you start
+
+You need Codex, `curl`, and a MongoDB that this machine can reach. MongoDB is the
+database that holds the sessions and notes. Plans and stories work without it.
+
+A clued server can take the place of MongoDB. The record of a session is then
+less complete: see [What does not work yet](#what-does-not-work-yet).
+
+If you use Claude Code too, run `/clued-setup` there first. It writes the
+config file and offers to install the Codex hooks, which are steps 2 and 3
+below.
+
+## 1. Install the plugin
+
+```bash
+codex plugin marketplace add robbiebyrd/clued
+codex plugin add clued@clued
+```
+
+The plugin brings clued's skills and two MCP servers. An MCP server is a small
+program that gives an agent tools: `clued` has the tools for sessions and
+notes, `mind-palace` those for plans and stories. The program itself is downloaded
+the first time it is needed.
+
+Start Codex in a repository and type `/mcp`. Both servers must be listed as
+connected.
+
+You can also install the program yourself and name the servers in Codex's
+`config.toml`: see [Codex](other-agents.md#codex) in the page on other agents.
+Use one way or the other, not both. The hooks in step 3 need the plugin, or a
+checkout of the clued repository.
+
+## 2. Write the config file
+
+Skip this step if `/clued-setup` has written the file. clued reads the same file
+for Codex and for Claude Code, so it is in Claude Code's folder even when you
+do not use Claude Code.
+
+```bash
+mkdir -p ~/.claude/plugins/data/clued
+cat > ~/.claude/plugins/data/clued/config.json <<'JSON'
+{
+  "mongoUrl": "mongodb://localhost:27017",
+  "redactAtCapture": true
+}
+JSON
+chmod 600 ~/.claude/plugins/data/clued/config.json
+```
+
+Put the address of your MongoDB in `mongoUrl`. `redactAtCapture` masks API keys
+and tokens before anything is stored, and it is off unless you write it. The
+other settings are in [Configuration](session-capture.md#configuration).
+
+## 3. Install the hooks
+
+A hook is a command that Codex runs when something happens, such as the start of a
+session or the use of a tool. The report, the guards and part of the record
+need clued's hooks. The plugin does not install them, so do it once:
+
+```bash
+bash ~/.codex/plugins/cache/clued/clued/<version>/hooks/register-hooks --codex
+```
+
+`<version>` is the folder you find there. This adds 14 entries to
+`~/.codex/hooks.json`, after your own, and marks them as trusted in
+`~/.codex/config.toml`. When `CODEX_HOME` is set, both files, and the plugin's
+folder, are there.
+
+Your own hooks keep working, but `hooks.json` is written with new indentation
+and order.
+
+### Look once in `/hooks`
+
+Codex runs a hook only when it trusts it. Restart Codex, type `/hooks` and look at
+the entries that run `clued-hook`. Each must be active, with no review
+asked for. If Codex asks for a review, read the entries and approve them there.
+
+This look is the only proof. clued works out the trust mark the way Codex does,
+so it cannot tell when Codex has begun to do it another way. Codex then skips
+the hooks, and `codex exec` says nothing about it.
+
+You need to look again, and may have to approve the entries, when:
+
+- you changed one of clued's entries by hand;
+- you put a hook of your own before clued's (run the command above again; that is
+  usually enough);
+- you installed the hooks again after a clued update changed them;
+- you updated Codex.
+
+An update of the plugin alone needs nothing. The entries run a small script,
+`~/.claude/plugins/data/clued/bin/clued-hook`, that finds the current plugin.
+
+## 4. Turn the record on
+
+Add `codexCapture` to the config file of step 2, with a comma after the line
+before it:
+
+```json
+{
+  "mongoUrl": "mongodb://localhost:27017",
+  "redactAtCapture": true,
+  "codexCapture": true
+}
+```
+
+A background program, the daemon, reads the setting when it starts. Stop it if it
+runs:
+
+```bash
+kill "$(head -n1 ~/.claude/plugins/data/clued/daemon.pid)"
+```
+
+The next session you start in Codex or Claude Code starts it again.
+
+clued reads Codex's session files from `~/.codex/sessions`, or
+`$CODEX_HOME/sessions`. Set `codexSessionsDir` in the config file if yours are
+somewhere else. While `codexCapture` is off, clued opens nothing in that folder.
+
+## 5. Check that it works
+
+The commands in this guide start with `mind-palace`. If you have only the plugin,
+write `~/.claude/plugins/data/clued/bin/clued-hook` in its place.
+
+Send Codex a prompt, wait a minute, then run:
+
+```bash
+mind-palace session find --agent codex
+mind-palace session status
+mind-palace hook check --agent codex
+```
+
+The first lists your session. The second shows `"running": true`, and both of
+its lists (`hooks_missing` and `stopped`) are empty. The third shows 14 entries
+with the state `ok`.
+
+## What is recorded
+
+The record has two sources, and you can have either without the other.
+
+| Source | What it gives |
+|---|---|
+| Codex's session files (`codexCapture`) | Prompts, replies, tool calls and their results, errors, subagents, tokens and cost, usage limits, search over all of that |
+| The hooks | The commands and file changes for `search_commands` and `file_history`, whether the session is working, waiting or ended, and the start of the automatic notes |
+
+An automatic note, a summary of the session, needs both, and a session with at
+least two prompts.
+
+- Each line is kept as Codex wrote it, except for what `redactAtCapture` masks.
+- A subagent's lines are stored with the session that started it.
+- The daemon follows files that changed in the last 24 hours. An older session is
+  stored, from its start, once you go on with it in Codex.
+
+Not recorded:
+
+- sessions in a folder that `excludePaths` names. A session that enters such a
+  folder, itself or through a subagent, is not stored any further;
+- files that Codex has compressed (`.jsonl.zst`);
+- titles: a Codex session has none in clued.
+
+`mind-palace session forget --session <id>` deletes a session from clued but not
+Codex's own file. The session comes back when that file changes. To keep it out,
+exclude its folder or delete the file.
+
+## Usage and limits
+
+`usage` adds up tokens by session, model or day, for Codex and Claude Code
+together. It does not count the tokens of subagents. The cost is an estimate
+at OpenAI's list prices, not your bill. A model that clued has no price for is
+listed as unpriced; add it with
+[`modelPrices`](session-capture.md#configuration).
+
+`get_limits` shows how full the context window is and how much of the five-hour
+and seven-day limits is used. clued takes these numbers from the session files
+while the daemon runs, so there are none for times when it did not. The
+context figure is a little higher than Codex's own, because Codex first leaves
+out 12,000 tokens. A separate limit that belongs to one model is not
+kept.
+
+## What differs from Claude Code
+
+- The skills are not slash commands. Ask for one by name, such as `clued-prime`.
+  `clued-setup` and `clued-uninstall` are written for Claude Code.
+- A plan or story that you change from Codex does not note which session changed
+  it.
+- `file_history` counts lines but does not say which ones.
+- Tool calls that were refused are marked, but not with who or what refused them.
+- There is no status line and no telemetry from Codex.
+
+[Using clued from an agent](agents/using-clued.md#in-codex) says it for each tool
+and skill.
+
+## Several machines, one MongoDB
+
+Every clued that shares the database must know Codex's lines, so do it in this
+order:
+
+1. Update clued on every machine.
+2. Start a new session on each, so that its daemon is replaced.
+3. Only then set `codexCapture` on the first machine.
+
+An older clued takes Codex's lines for Claude Code's, so what it works out from them
+is wrong or missing. If you use a clued server, update the server before the
+machines.
+
+## What does not work yet
+
+- **Past sessions.** There is no import of old Codex sessions. `session backfill`
+  reads only Claude Code's files. Going on with an old session in Codex is the only
+  way to store it.
+- **The full record with a clued server.** When the config file has a
+  `serverUrl`, only the hooks' part is stored. The server gets no
+  transcript, tokens or limits, and writes no automatic notes for Codex
+  sessions. `codexCapture` then has no effect.
+- **Restoring a session for `codex resume`.** `session restore` and
+  `restore_session` write a Codex session as a Claude Code file, where Codex does
+  not find it. Do not use them on a Codex session. If you did, delete the files
+  it wrote under `~/.claude/projects` before you start Claude Code again.
+  Otherwise clued reads them back as a Claude Code session and damages the
+  stored one.
+
+The Codex extension for editors has not been tried. We do not know whether its
+sessions are recorded.
+
+## When something is wrong
+
+**Start with these two.** `mind-palace hook check --agent codex` gives the state of
+each hook and what to do next. Problems of a hook are lines in
+`~/.claude/plugins/data/clued/hook.log`; a hook of clued never stops Codex. The
+daemon writes to `daemon.log` in the same folder.
+
+| `hook check` says | What to do |
+|---|---|
+| `missing`, `outdated` or `untrusted` | Run the command of step 3 again. If `untrusted` stays, look in `/hooks` |
+| `unreachable` | The script or the plugin it runs is gone. Run the command of step 3 again, from the plugin's current folder |
+| `modified` | You changed the entry. Put it back, or remove it and run the command of step 3 |
+| `foreign` | The entry runs clued, but clued has no record of it. Remove it, then run the command of step 3 |
+
+**`session status` lists a session under `hooks_missing`.** The session goes on, but
+clued has heard nothing from its hooks. Codex most likely does not trust them:
+look in `/hooks`. A session that you started before you installed the hooks is
+listed too; restart it.
+
+**`session status` lists a file under `stopped`.** clued stores nothing more of
+that file and keeps what it has. The `reason` says why:
+
+- `rewritten` or `shorter`: Codex wrote the file anew. Run
+  `mind-palace session forget --session <id>`; clued then stores the whole file again
+  within about ten minutes.
+- `store-error` or `unreadable`: MongoDB or the file cannot be reached. clued
+  keeps trying.
+- The other reasons are in
+  [PROTOCOL.md](../PROTOCOL.md#431-codex-rollout-files).
+
+**A session is not in the list.** Check that `session status` shows
+`"capture": true` and `"running": true`, that you restarted the daemon after you
+changed the setting, and that `excludePaths` does not name the folder.
+
+**The report says `daemon: not running` at the first start.** The report is written
+while the daemon starts. Ask `session status` a few seconds later.
+
+**The plan tools say that no repository is known.** A plugin's servers do not
+start in your repository, so Codex names it with each call. A Codex that does not do
+this needs the servers in [`config.toml`](other-agents.md#codex) instead.
+
+**Some of clued's tools are missing in Codex.** Codex hides tools without a word when all
+plugins together have too many. Turn off a plugin that you do not need.
+
+## Remove it
+
+Remove the hooks first, while clued is still there:
+
+```bash
+mind-palace hook uninstall --agent codex
+codex plugin remove clued@clued
+codex plugin marketplace remove clued
+```
+
+An entry that you changed by hand stays in `hooks.json`; delete it yourself.
+
+The daemon, the config file and the stored sessions stay. If you use Claude Code,
+`/clued-uninstall` removes them. If not, stop the daemon as in step 4 and delete
+the folder `~/.claude/plugins/data/clued`. The sessions are in the MongoDB
+database `claude_sessions`.

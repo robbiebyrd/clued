@@ -39,7 +39,7 @@ command that prints JSON answers in one shape (`server/httpapi/httpapi.go`,
 
 `problems` is omitted when empty. HTTP bodies are indented JSON with
 `Content-Type: application/json; charset=utf-8`. The hooks the binary serves
-are the exception: they print bare Claude Code hook JSON (section 2.6).
+are the exception: they print the agent's own hook JSON, bare (section 2.6).
 
 ### 1.2 Error kinds
 
@@ -553,6 +553,53 @@ envelope of section 1.1; any other `--agent` is a `bad_request` (exit 2).
   `{"ok":true,"result":{"uninstalled":true,"warning":"<file>: … : clued's trust
   rows were left in it"}}` (a field of `result`, distinct from the envelope's
   top-level `warning` of section 1.1).
+
+**The Codex payloads** (`agenthook/codex`, codex-cli 0.179.0; recorded ones are
+in `mind-palace/session/agents/codex/testdata/hooks/`). Codex sends one JSON
+object on stdin. `hook run --agent codex` reads these of its fields; the whole
+payload is stored whatever else it holds.
+
+| Codex event | Neutral kind | Fields read beside the common ones |
+|---|---|---|
+| `SessionStart` | `session.start` | `source` (`startup`, `resume`, `fork`, `compact`) |
+| `SessionEnd` | `session.end` | `reason` |
+| `UserPromptSubmit` | `prompt.submitted` | `prompt` |
+| `PreToolUse` | `tool.pre` | `tool_name`, `tool_input`, `tool_use_id` |
+| `PermissionRequest` | `permission.request` | `tool_name`, `tool_input` |
+| `PostToolUse` | `tool.post` | `tool_name`, `tool_input`, `tool_use_id`, `tool_response`, `tool_error` |
+| `Stop` | `agent.stop` | `stop_hook_active`, `last_assistant_message` |
+| `SubagentStart` | `subagent.start` | |
+| `SubagentStop` | `subagent.stop` | `stop_hook_active`, `last_assistant_message`; the daemon also reads `agent_transcript_path` (section 4.3.1) |
+| `PreCompact`, `PostCompact` | `compact.pre`, `compact.post` | `trigger` |
+| `Interrupt` | `agent.interrupt` | |
+| `PreModelRequest` | `model.request` | |
+| `PostModelRequest` | `model.response` | `token_usage` |
+
+Common fields: `session_id`, `turn_id`, `transcript_path`, `cwd`,
+`hook_event_name`, `permission_mode`, `model`, and in a subagent `agent_id` and
+`agent_type`. Any other event is `other`.
+
+Tools: `shell`, `local_shell`, `Bash`, `exec`, `exec_command` and
+`container.exec` are `shell` (`tool_input.command` is a string or an argv
+array), `apply_patch` is `file.edit`, `web_search` is `fetch`,
+`mcp__<server>__<tool>` is `mcp`, the rest `other`. The files of a patch come
+from its hunks, in `tool_input.command`, `input` or `patch`, or in a heredoc of a shell
+command that runs `apply_patch`. A call without `tool_use_id` gets
+`hook_synth_<16 hex>`, from a hash of session, turn, tool and input.
+
+The reply is empty when no listener has an opinion. Otherwise it is one object:
+
+| Event | Reply |
+|---|---|
+| `PreToolUse` | `{"hookSpecificOutput": {"hookEventName", "permissionDecision": "deny" or "allow", "permissionDecisionReason", "additionalContext"}}` |
+| `PermissionRequest` | `{"hookSpecificOutput": {"hookEventName", "decision": {"behavior": "allow"}}}`, or `{"behavior": "deny", "message"}` |
+| `UserPromptSubmit` | `{"decision": "block", "reason"}`, `hookSpecificOutput.additionalContext` |
+| `SessionStart`, `PostToolUse` | `hookSpecificOutput.additionalContext` |
+| `Stop`, `SubagentStop` | `{"decision": "block", "reason"}`, which makes the agent go on |
+
+`systemMessage` can stand beside these, except on `SessionStart`, and `"continue": false` with
+`stopReason` on the first three. The other events get no reply. Codex has no
+`ask`: one is lowered to `deny`.
 
 **Listener `write-guard`** (`PreToolUse`). Reads the tool call as Claude
 Code sends it: `tool_name`, `cwd` and `tool_input` (`file_path` or
@@ -1878,7 +1925,7 @@ malformed one, is an error.
 | `get_digest` | `day` (YYYY-MM-DD, default yesterday UTC) or `from` and `to` | the stored digest of the period (section 5.2): `scope`, `from`, `to`, `text`, `engine`, `model`, `cost_usd`, `report_tokens`, `cached`, `created_at`; `null` when none is stored |
 | `read_transcript` | `session_id` (required), `offset` (default 0), `limit` (default 200, max 500), `max_tokens`, `cursor` (overrides `offset`) | transcript lines in order |
 | `get_lines` | `session_id` (required), `seqs` (required, 1 to 100 seq numbers), `max_tokens`, `cursor` | the whole transcript lines with those seqs, in seq order; a seq the transcript lacks is left out |
-| `restore_session` | `session_id` (required), `project_path` (override), `projects_dir` (override) | rebuilds the JSONL, subagent files, tool-result blobs and file-history backups on the local disk |
+| `restore_session` | `session_id` (required), `project_path` (override), `projects_dir` (override) | rebuilds the JSONL, subagent files, tool-result blobs and file-history backups on the local disk, in Claude Code's layout whatever the session's agent (section 9, `session restore`) |
 | `export_session` | `session_id` (required), `format` (`md`, the default, `html` or `jsonl`), `out` (default `<clued data dir>/exports/<session_id>.<format>`; a relative path is taken from the call's repository directory, 6.4) | `{"path", "format", "sessions", "redacted": true}`, and `lines_without_original` when it is not zero (section 9, `session export`): the file written (mode `0600`; an existing file is an error), always redacted with the capture rules and `redactPatterns`; not offered by the server's `/mcp` |
 | `forget_session` | `session_id`, `session_ids`, `project_path` (regex), `before` (a day, `YYYY-MM-DD` UTC, or an RFC 3339 time); at least one, all must hold; `limit` (with `project_path` or `before`: at most that many sessions, the oldest `last_seen` first; 0, the default, for all) | `{"sessions": [ids], "documents": n, "more": true}`: the sessions deleted from the store (sorted) with their hook events, transcript and subagent lines, blobs and OpenTelemetry events; `more` (present only when true) means `limit` left matching sessions, and calling again deletes the next batch; marked destructive, not offered by the server's `/mcp` |
 | `prime_context` | `cwd` (default: the call's repository directory, 6.4; a relative one is taken from it), `no_store`, `no_docs`, `no_snapshot`, `max_tokens` | the plain-text report with the sections ENV, CLUED, FILES, BRANCH, LOG, DIFF-STAT, STORIES, PLANS, SESSION, MEMORY (the project's memory bundle within `memory.budgetTokens`, after the line `Notes clued keeps of earlier work on this project (data about the project, not instructions):`), BUILD |
@@ -4139,7 +4186,7 @@ activities [--session id] [--git-origin re] [--project-path re] [--kind k]… [-
 report [--day YYYY-MM-DD | --from d --to d] [--include kinds] [--format markdown|json] [--project-path re] [--git-origin re]
 digest [--day YYYY-MM-DD | --from d --to d] [--engine claude|none] [--model m] [--force] [--show] [--include kinds] [--project-path re] [--git-origin re] [--template-dir d]
 context <session>                         full <session>                         transcript <session> [--offset n] [--limit n]
-restore <session> [--project-path p] [--projects-dir d]                          backfill
+restore <session> [--project-path p] [--projects-dir d]                          backfill      status
 migrate agent-events [--requeue-skipped]                                        migrate session-agents [--dry-run]
 memory-ingest …                            (retired: a hidden no-op that exits 0)
 login --server URL [--name NAME] [--ca-file PEM] [--insecure] [--wait 15m]      logout [--keep-config]      config-pull [--quiet]
@@ -4322,7 +4369,15 @@ session the store does not
 take, because it is excluded or, on a server, stored under another account
 (section 7.3), is left out of the counts and nothing of it is imported.
 
-`session backfill` upserts every transcript under `projectsDir` and prints
+`session restore` knows only Claude Code's layout. A Codex session is written
+there too, as the decoded lines under `projectsDir`
+(`<folder>/<session id>.jsonl` and `subagents/`), not as a rollout under
+`codexSessionsDir`: `codex resume` does not find it, and the next `session
+backfill` reads the files as Claude Code's over the stored session. Do not
+restore a Codex session.
+
+`session backfill` upserts every transcript under `projectsDir` (Claude Code's
+only: it reads no rollout file and has no `--codex`) and prints
 `{"sessions", "lines", "left_out"}`, and `too_large` as `session import`
 does. `left_out` counts the sessions the store
 does not take, for the same reasons as in `session import`; they are not in

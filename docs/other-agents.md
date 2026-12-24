@@ -4,7 +4,8 @@ clued is built as a Claude Code plugin, but its two MCP servers and its
 skills are plain open standards, so any agent that speaks MCP over stdio can
 use them. This page shows how, one agent at a time. It covers the MCP servers
 and the skills only: **it does not set up session capture** for the other
-agent (see [What works without capture](#what-works-without-capture)).
+agent (see [What works without capture](#what-works-without-capture)). Codex
+has a guide of its own, with capture: [clued in Codex](codex.md).
 
 Configuration formats below were checked against each vendor's current
 documentation on **2026-12-21**. Vendors change these often; if a snippet no
@@ -70,77 +71,18 @@ Register either or both. Replace the placeholder path with yours.
 
 ### Codex
 
-Two ways: the clued plugin from the repository's Codex marketplace, or the
-servers in `~/.codex/config.toml`. Checked with codex-cli 0.179.0
-(2026-12-22).
+[clued in Codex](codex.md) is the guide: the plugin, which brings these two
+servers and the skills, the hooks, and the record of Codex sessions. This
+section is the other way to name the servers, without the plugin.
 
-**Plugin.** Add the marketplace and install the plugin:
-
-```bash
-codex plugin marketplace add robbiebyrd/clued   # or the path of a checkout
-codex plugin add clued@clued
-```
-
-(`codex plugin remove clued@clued` and `codex plugin marketplace remove
-clued` undo it.) Codex copies the plugin to
-`~/.codex/plugins/cache/clued/clued/<version>` and reads three files of it:
-
-- `.agents/plugins/marketplace.json`: the marketplace `clued`, one plugin
-  `clued` at the repository root.
-- `plugin.json`: the Agent Plugins manifest. Its
-  `extensions.com.openai.hooks` is `[]`, so Codex loads **no hooks** from the
-  plugin (`/hooks` shows 0 for every event). Claude Code's `hooks/hooks.json`
-  is never offered to Codex; Codex's hooks are installed separately, below.
-- `mcp.json`: the same two servers as `.mcp.json`, started as
-  `./scripts/clued`. Codex resolves a `./` command against the installed
-  plugin folder, never the session's working directory, so a repository you
-  open cannot put its own `scripts/clued` in its place. The shim downloads
-  the release binary the plugin's version pins, as in Claude Code (into
-  `~/.claude/plugins/data/clued/bin/`), so no binary install is needed.
-
-`/mcp` then lists `clued` and `mind-palace` as connected. Codex also reads
-the plugin's `skills/` folder.
-
-**Codex's cap on plugin tools.** Codex 0.179.0 hides a plugin's MCP tool
-whose spec (name, description, input schema and the server's instructions,
-which it repeats in every tool's spec) is over 8,000 bytes, and every tool
-past 64,000 bytes for all installed plugins together, without a word. So
-clued keeps its tool descriptions, parameter descriptions and server
-instructions short: `TestCodexPluginToolBudget`
-(`mind-palace/plugin/codex_budget_test.go`) starts both servers as
-`mcp.json` does inside a plugin cache, counts each tool as Codex does but
-never lower (the longer, environment-qualified namespace; the input schema
-with Codex's additions and every keyword kept) and fails over 57,500 bytes
-for the two servers, which leaves 6,500 for other plugins, or over 120
-bytes of instructions for a server. Today that count is about 56,000
-bytes, 82 tools; Codex's own count, with its default namespace, is at least
-1,100 lower.
-
-**Which repository the plugin's servers act on.** Codex starts a plugin's
-MCP servers in the plugin's cache folder, not in your repository, and says
-nothing about the session when it starts them. It names the session's
-directory on every tool call instead, in the call's `_meta`, so clued's
-servers choose the repository per call: they advertise the experimental
-capability `codex/sandbox-state` and take the directory Codex then sends
-(`codex/sandbox-state` `sandboxCwd`), else the single workspace of the turn
-(`x-codex-turn-metadata` `workspaces`), else their own working directory
-([PROTOCOL.md](../PROTOCOL.md#64-the-repository-of-a-tool-call)). The plan,
-story, prime, context and code tools therefore work on the repository you
-have open. A server that finds no directory while it runs in the plugin
-cache (a Codex that sends none of this) refuses those tools with an error
-that says to register the servers in `config.toml` (below) instead; the
-tools over the store (`find_sessions`, `search_transcripts`,
-`search_memory`, …) work either way. Resources (`plan://…`) and `watch` are
-not offered from the plugin cache: they would show the plugin's copy.
-
-**config.toml.** Add to `~/.codex/config.toml` (user level), one table per
-server ([config source](https://github.com/openai/codex/blob/main/codex-rs/config/src/mcp_types.rs);
-format read 2026-12-21). `codex mcp add clued -- /path/to/mind-palace session mcp`
-writes the same entry for you. A server registered here starts in the
-session's working directory, so every tool, resources and `watch`
-included, works on the repository you have open without any metadata. Use
-these with the binary from [Install the binary](#1-install-the-binary), not
-together with the plugin's servers of the same names.
+Add to `~/.codex/config.toml` (user level), one table per server
+([config source](https://github.com/openai/codex/blob/main/codex-rs/config/src/mcp_types.rs);
+format read 2026-12-21, checked with codex-cli 0.179.0). `codex mcp add
+clued -- /path/to/mind-palace session mcp` writes the same entry for you. A
+server registered here starts in the session's working directory, so every
+tool, resources and `watch` included, works on the repository you have open.
+Use these with the binary from [Install the binary](#1-install-the-binary),
+not together with the plugin's servers of the same names.
 
 ```toml
 [mcp_servers.clued]
@@ -153,67 +95,6 @@ args = ["mcp", "--no-session-tools", "--tools", "core"]
 ```
 
 On Windows write the path as a TOML literal string, `'C:\Users\you\bin\mind-palace.exe'`.
-
-#### Codex hooks (opt-in)
-
-`hooks/register-hooks --codex` (it runs `mind-palace hook install --agent
-codex`) writes one entry per event clued listens to (14) into
-`~/.codex/hooks.json` (`$CODEX_HOME`), each running the launcher's
-`hook run --agent codex` with a 10 s timeout (3 s on `SessionEnd` and
-`Interrupt`, the most Codex allows them), after your own entries. Their
-content is kept, but the file is rewritten with its formatting normalised
-(two-space indent, top-level keys and event names sorted). Every entry runs
-the launcher `~/.claude/plugins/data/clued/bin/clued-hook`, which reads the
-plugin root from `plugin-root` next to it; every Claude Code session start
-rewrites that file, so a plugin update needs no Codex change. If you use only
-Codex, with clued installed as a Codex plugin, its MCP servers repair the file
-when they start and the folder it names is gone (an update removed it). Hooks
-that run before the servers have started still do nothing, and so do the hooks
-of a session during which an update removes the folder, until the next session
-starts the servers.
-
-The same listeners as in Claude Code answer: the write guard (it checks Codex's
-`apply_patch` hunks too), the peer and stop guards, the status review, the
-prime report and the capture of the session.
-
-- **Daemon.** In local mode a Codex session start starts the capture daemon
-  when none answers, as a Claude Code session start does, so Codex works
-  without Claude Code running: the binary comes from the launcher, the
-  daemon's output goes to `~/.claude/plugins/data/clued/daemon.log`, and a
-  daemon left from an older release or an older dev build is replaced. It is
-  not started in remote mode, with `CLUED_NO_CAPTURE=1`, on Windows, or before
-  the hooks are installed (no `codex-hooks.json`). Until a daemon answers, events wait in `events.wal`.
-
-- **Trust.** Codex runs a hook only once its definition hash is trusted, so the
-  install also writes a `[hooks.state."<key>"]` table with `trusted_hash` per
-  entry into `~/.codex/config.toml` (every other byte stays). The command prints
-  `notTrusted`, the number of entries left `untrusted` or `modified` afterwards
-  (`0` is fine; an `unreachable` launcher is `hook check`'s to report); an
-  entry you edited gets no trust row, so Codex asks for its review in `/hooks`.
-  The hash is clued's reimplementation of Codex's: `hook check` compares the
-  table with that same hash, so it catches a missing, stale or edited row but
-  cannot see a Codex that hashes differently (Codex then skips the entry
-  silently). The proof is `/hooks` in Codex listing every clued entry as
-  Active with no review asked for; check it once after installing.
-- **Check.** `mind-palace hook check --agent codex` reports each event as `ok`,
-  `missing`, `outdated`, `unreachable` (the launcher's `plugin-root` names no
-  clued plugin any more), `untrusted`, `modified` or `foreign` with the next step;
-  it exits 0 whatever the states are. `hooks/check-setup` runs it at a Claude
-  Code session start when the record `codex-hooks.json` exists and `codex` and
-  `jq` are installed, and prints the entries that are not `ok`; the prime
-  report's `CLUED` section ends with a `codex hooks:` line (`context prime` and
-  the prime listener print it; the `prime_context` MCP tool omits it).
-- **Uninstall.** `mind-palace hook uninstall --agent codex` (and
-  `hooks/uninstall` and the `clued-uninstall` skill) removes the entries that
-  are still as clued wrote them and their trust rows. The record of what was written is
-  `<config dir>/codex-hooks.json`.
-- Problems of any hook are one line each in `<config dir>/hook.log`; `hook run`
-  always exits 0, so a failing listener never blocks Codex.
-
-Registering the MCP servers (above) and installing the hooks are independent.
-Without the hooks, no Codex event is captured. The transcripts of Codex sessions
-are captured apart from the hooks, by the local daemon, when `codexCapture` is on
-([Codex sessions](session-capture.md#codex-sessions)).
 
 ### Cursor
 
@@ -322,7 +203,7 @@ Skill locations, read 2026-12-21:
 
 | Agent | Skill folders it reads |
 |---|---|
-| Codex | `~/.agents/skills` (user) and `~/.codex/skills`; Codex also reads `.agents/skills` in a repository |
+| Codex | The plugin's own ([clued in Codex](codex.md)); without the plugin `~/.agents/skills` (user) and `~/.codex/skills`; Codex also reads `.agents/skills` in a repository |
 | Gemini CLI | `~/.gemini/skills` or `~/.agents/skills` (user); `gemini skills link <dir>` links a skill folder |
 | VS Code with Copilot | `~/.agents/skills`, `~/.copilot/skills`, `~/.claude/skills` in your home; more through the `chat.agentSkillsLocations` setting |
 
@@ -356,8 +237,8 @@ With the MCP servers registered and no hooks:
   (the one Claude Code registers too), on the repository the agent is working
   in, exactly as in Claude Code
   ([Plans and stories](plans-and-stories.md)): the server's working
-  directory or, for the Codex plugin, the directory each call's `_meta`
-  names ([Codex](#codex)).
+  directory or, for the Codex plugin, the directory Codex names in each call
+  ([PROTOCOL.md](../PROTOCOL.md#64-the-repository-of-a-tool-call)).
 - **Reading sessions Claude Code captured**: the session tools (`find_sessions`,
   `search_transcripts`, `search_memory`, `get_session_context`, `usage`,
   `prime_context` and the rest) read whatever store the machine's config
@@ -366,10 +247,9 @@ With the MCP servers registered and no hooks:
 
 What does not work: **nothing records the other agent's own sessions**. There
 are no hooks, no transcript tailing and no usage or limits for Cursor, Gemini
-CLI or Copilot, so they never show up as sessions of their own. Codex has
-opt-in hooks ([Codex hooks](#codex-hooks-opt-in)), which record its hook events,
-and the local daemon stores its transcripts when `codexCapture` is on
-([Codex sessions](session-capture.md#codex-sessions)).
+CLI or Copilot, so they never show up as sessions of their own. Codex is the
+exception: its sessions are recorded once you turn that on
+([clued in Codex](codex.md#4-turn-the-record-on)).
 
 ## Pointing the servers at a store
 

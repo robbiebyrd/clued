@@ -56,29 +56,11 @@ clued server never moves a document from one account to another: see
 ### Codex sessions
 
 With `codexCapture` on, the local daemon also stores the transcripts of Codex
-sessions, from the files Codex keeps under `~/.codex/sessions`
-(`codexSessionsDir`). It is off by default, and while it is off the daemon opens
-nothing there. Restart the daemon after you change it.
-
-- Every line is stored as Codex wrote it, with redaction and `excludePaths`
-  applied. A session that enters an excluded folder, itself or by a subagent,
-  stores nothing more.
-- A subagent's lines go under the session that started it.
-- Hook events come from Codex's own hooks
-  ([Codex hooks](other-agents.md#codex-hooks-opt-in)), which run only after you
-  trust them in Codex.
-- `mind-palace session status` lists the sessions of which no hook event comes,
-  and the files that are not stored further, with the reason. When Codex wrote a
-  file anew (`rewritten`), `session forget <session>` lets the daemon store it again.
-  `store-error` means that the store has failed for some minutes; the daemon keeps
-  trying.
-- After `session forget`, a session comes back when Codex's file for it changes or
-  the daemon starts within a day of the last change. Exclude the folder or delete
-  the file to keep it out.
-- Machines that share one MongoDB must all run a clued that knows Codex's lines
-  before one of them turns this on.
-
-PROTOCOL.md, section 4.3.1, has the exact rules.
+sessions, from the files Codex keeps under `codexSessionsDir`, as Codex wrote
+them. It is off by default. [clued in Codex](codex.md) says how to turn it on,
+what is recorded, what does not work yet and what to do when a session or a
+hook is missing; [PROTOCOL.md](../PROTOCOL.md#431-codex-rollout-files) has the
+exact rules.
 
 ## Data model
 
@@ -115,6 +97,11 @@ any of them with `disabledEnrichers` in the config; switch on the ones that
 ship disabled (`privacy-redact`, which also switches on its sibling
 `privacy-redact-memory`) with `enabledEnrichers`. A name in both lists stays
 off.
+
+These read only Claude Code's lines and skip or find nothing in Codex's:
+`attachment-extractor`, `code-language-detector`, `file-snapshot-extractor`,
+`hook-linker`, `intent-classifier`, `line-classifier`, `message-stats`,
+`skill-detector`, `thinking-stats` and `tool-use-summary`.
 
 | Enricher | Collection | Records |
 |---|---|---|
@@ -157,7 +144,7 @@ off.
 | `search_memory` | Search clued's memory across every session and machine of the account (session notes, day, recent and archive roll-ups, notes, handoffs, pinned notes, checkpoints, digests, and the claude-remember records captured before native memory): regex over the text, optional `kind`, `project` (a project key), `include_private`, `session_id`, `git_origin` or `project_path` scope (see [Native memory](#native-memory)) |
 | `remember` | Write a note, a `handoff` for the next sessions or the project's `pinned` note; `private` keeps it out of every bundle and export; `project` defaults to the server's working directory's |
 | `forget_memory` | Delete memory records by `ids` or a `pattern`; a dry run unless `dry_run` is false; not offered by the server's `/mcp` |
-| `get_limits` | The context-window and usage-limit samples the status line captured (`LimitsSampled` events): used percentage and window size, the five-hour and seven-day limits with their reset times, model and cost, newest first; scoped by `session_id`, `git_origin`, `project_path` or `since` |
+| `get_limits` | The context-window and usage-limit samples of Claude Code's status line and of Codex's session files (`LimitsSampled` events): used percentage and window size, the five-hour and seven-day limits with their reset times, model and cost, newest first; scoped by `session_id`, `git_origin`, `project_path` or `since` |
 | `get_activities` | The timeline of what the agent did, newest first: each line's activity kind, label and detail, the session's state changes (`state` entries: working, waiting, ended), consecutive repeats of one tool activity collapsed into an entry with a count; scoped by `session_id`, `git_origin`, `project_path`, `kinds` or `since`; built from the `activity-kind` enrichment and the `SessionStateChanged` events |
 | `file_history` | Which sessions touched a file (regex over the path): per session the files, how often it read, edited or wrote them, the lines its edits added and removed, the spans they touched, first and last touch; built from the `file-tracker-v2` and `edit-diff-stats-v2` enrichments, with the neutral operations `read`, `list`, `write`, `edit`, `delete` and `move` (a Codex `apply_patch` counts each file it names; an edit counts with 0 lines until `edit-diff-stats-v2` has measured it; a server older than the client reports that it needs an upgrade) |
 | `find_errors` | Transcript lines that reported an error (failed hook, API error record, failed tool result, error text), newest first, optionally of one type and scoped to a session, repository or project; built from the `error-flag` enrichment |
@@ -167,7 +154,7 @@ off.
 | `get_digest` | The stored retro digest of a day or a range (what `session digest` wrote), with its engine, model and cost; null when none |
 | `read_transcript` | Transcript lines in order, paginated by offset and limit (default 200, max 500) |
 | `get_lines` | Whole transcript lines by their seq numbers: search first (`search_transcripts`, `find_errors`), then fetch only the lines needed |
-| `restore_session` | Rebuild the main JSONL, subagent files, tool-result blobs and file-history backups on this machine |
+| `restore_session` | Rebuild the main JSONL, subagent files, tool-result blobs and file-history backups on this machine, in Claude Code's layout; [not for a Codex session yet](codex.md#what-does-not-work-yet) |
 | `export_session` | Write one session to a redacted Markdown, HTML or JSONL file and return its path; not offered by the server's `/mcp` |
 | `forget_session` | Delete captured sessions (by id, project path or last seen before a day) with everything stored for them; not offered by the server's `/mcp` |
 | `prime_context` | The context collector's `prime` report for a `cwd` (see [Context collector](context.md)); `no_store`, `no_docs` and `no_snapshot` mirror the CLI flags; not offered by the server's `/mcp` |
@@ -201,7 +188,7 @@ prints JSON.
 | `session import <file.jsonl\|export.zip>` | Read a Claude Code JSONL transcript or a zip export back into the store (a Codex session only from a zip: its JSONL is refused); a line too large to store is skipped and counted as `too_large`. Upgrade clued before you import a zip with Codex sessions: a release that does not know their exact text reports success, but loses that text and which agent the session is from |
 | `session forget [--session id]... [--project re] [--before day] [--limit n]` | Delete captured sessions from the store (local MongoDB or the server) with everything stored for them; at least one criterion; `--limit` deletes the oldest n and reports `more` when others match |
 | `session usage [--by session\|model\|day] [--session id] [--git-origin re] [--project re] [--since day] [--until day] [--limit n]` | Token usage and estimated cost (what `usage` does) |
-| `session limits [--session id] [--git-origin re] [--project-path re] [--since t] [--limit n]` | The status line's context and usage-limit samples (what `get_limits` does) |
+| `session limits [--session id] [--git-origin re] [--project-path re] [--since t] [--limit n]` | The context and usage-limit samples (what `get_limits` does) |
 | `session activities [--session id] [--git-origin re] [--project-path re] [--kind k]... [--since t] [--include-rejected] [--limit n]` | What the agent did, newest first, repeats collapsed (what `get_activities` does) |
 | `session report [--day d \| --from d --to d] [--include kinds] [--format markdown\|json] [--project-path re] [--git-origin re]` | The activity report of a day or a range: one section per session, one `[HH:MM] <icon> <label>: <detail>` row per activity, sub-agents with what they returned, the size in tokens |
 | `session digest [--day d \| --from d --to d] [--engine claude\|none] [--model m] [--force] [--show]` | The first-person retro of a day or a range, written by `claude -p` from the report and kept as a memory record of kind `digest` (`get_digest`, `search_memory`, the prime report's MEMORY section); `--engine none` prints the report and the prompt |
@@ -216,8 +203,8 @@ prints JSON.
 | `session context <session>` | Metadata, recent commands, first and last transcript lines |
 | `session full <session>` | The session joined with its transcript, subagents, blobs and hook events |
 | `session transcript <session> [--offset n] [--limit n]` | Read transcript lines |
-| `session restore <session> [--project-path p] [--projects-dir d]` | Rebuild the session's files for Claude Code; writes only under the projects and file-history directories |
-| `session backfill` | Load every transcript under `projectsDir` into the store (idempotent); a session that is excluded or that a server holds for another account is left out and counted as `left_out`, and a line too large to store is skipped and counted as `too_large` |
+| `session restore <session> [--project-path p] [--projects-dir d]` | Rebuild the session's files for Claude Code; writes only under the projects and file-history directories; [not for a Codex session yet](codex.md#what-does-not-work-yet) |
+| `session backfill` | Load every Claude Code transcript under `projectsDir` into the store (idempotent); a session that is excluded or that a server holds for another account is left out and counted as `left_out`, and a line too large to store is skipped and counted as `too_large` |
 | `session migrate agent-events [--requeue-skipped]` | One pass of the fill job: give the stored hook events their `agent_event` projection now; `--requeue-skipped` also requeues the events the Claude Code-only enrichers skipped |
 | `session daemon [--addr host:port]` | Run the capture daemon |
 | `session status` | How the daemon's capture of Codex sessions goes: sessions without hook events, and files that are not stored further with the reason |
@@ -273,7 +260,7 @@ clued keeps a memory of the project: notes, handoffs, a pinned note and the day,
 | `serverInsecure` | `false` | `CLUED_SERVER_INSECURE` | Allow a plain `http://` server URL off loopback; never set it outside a network you trust |
 | `redactAtCapture` | off; `/clued-setup` writes `true` | `CLUED_REDACT_AT_CAPTURE` | Mask API keys, AWS access key ids, JWTs, GitHub and Slack tokens, PEM private keys and `<private>…</private>` spans in everything captured before it is written or sent to the server, also right after a written escape such as `\n` and in the keys of an object |
 | `redactPatterns` | `[]` | | More regular expressions to mask with `redactAtCapture` (e-mail addresses, internal host names), in texts, not in the keys of an object |
-| `codexCapture` | `false` | `CLUED_CODEX_CAPTURE` | `true` has the local daemon store the transcripts of Codex sessions too (see [Codex sessions](#codex-sessions)) |
+| `codexCapture` | `false` | `CLUED_CODEX_CAPTURE` | `true` has the local daemon store the transcripts of Codex sessions too (see [clued in Codex](codex.md)); local mode only; restart the daemon after you change it |
 | `codexSessionsDir` | `~/.codex/sessions` | `CLUED_CODEX_SESSIONS_DIR` | Where Codex keeps its session files (`$CODEX_HOME/sessions` when `CODEX_HOME` is set) |
 | `excludePaths` | `[]` | | Globs over the session's directory (`["~/work/client-*"]`): sessions in or below a match are never stored |
 | `captureContent` | `true` | `CLUED_CAPTURE_CONTENT` | `false` captures metadata only: no transcript lines or artifact files, hook events without prompts, tool inputs (file paths aside) or responses, no session titles. In remote mode the server sets it (`session config-pull`) when it keeps metadata only for the account |

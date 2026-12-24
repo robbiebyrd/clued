@@ -1,7 +1,7 @@
 # Using clued from an agent
 
 This page is for an AI coding agent working in a repository where the clued
-plugin is installed: it says what clued remembers for you, which tool answers
+plugin is installed, in Claude Code or in Codex: it says what clued remembers for you, which tool answers
 which question, what the skills do and what to leave alone. `/clued-setup`
 offers to add a short block that links this page to the user's `AGENTS.md`
 or `CLAUDE.md`, and `/clued-uninstall` removes it; leave the lines between
@@ -51,18 +51,18 @@ is) and absent when it refuses the project.
 | Whole lines by `seq` after a search | `get_lines` | any |
 | Where a topic was discussed (ranked word search over prompts, replies, tool calls) | `search_transcripts` | any |
 | The same search by meaning, over prompts and replies only | `search_semantic` | needs an embedder |
-| Which Bash commands were run before, and when | `search_commands` | any |
+| Which shell commands were run before, and when | `search_commands` | any |
 | Which sessions touched a file, how often, which lines | `file_history` | any |
 | What failed: hooks, API errors, failed tool results | `find_errors` | any |
 | A timeline of what the agent did (prompts, replies, edits, commands, commits, tasks) | `get_activities` | any |
 | The stored retro of a day or a range | `get_digest` | any |
 | Token usage and cost by session, model or day | `usage` | any |
-| The context-window fill and usage limits the status line sampled | `get_limits` | any |
+| The context-window fill and usage limits, sampled from Claude Code's status line and Codex's session files | `get_limits` | any |
 | What is known about this project across sessions and machines: notes, handoffs, the pinned note, roll-ups | `search_memory` | any |
 | Write a note, the handoff for the next session or the project's pinned note | `remember` | any |
 | Delete memory records (dry run by default) | `forget_memory` | local |
 | Delete captured sessions | `forget_session` | local |
-| Put a captured session back on disk so Claude Code can resume it | `restore_session` | local |
+| Put a captured Claude Code session back on disk so Claude Code can resume it | `restore_session` | local |
 | Write a session to a Markdown, HTML or JSONL file people can read | `export_session` | local |
 | The prime report, on demand | `prime_context` | local |
 | A context template filled with fresh context (`prime`, `git-brief`, `review-brief`, `verify`, `work`, `peers`, `budget`, `impact`, the user's and the repository's own) | `render_context` | local |
@@ -100,7 +100,41 @@ are CLI subcommands (`mind-palace plan|story set-due-date|add-tag|…`).
 | `clued-setup` | Configures the plugin: local MongoDB, a clued server or Clued Cloud, writes the config, registers the hooks, starts the daemon (local mode only), offers the block in `AGENTS.md` or `CLAUDE.md` | the user only |
 | `clued-uninstall` | Stops the daemon (local mode) or the server stack this machine hosts, removes the MongoDB launchd plist, takes the block out of `AGENTS.md` or `CLAUDE.md`, cleans config, catch-up state and logs, and says how to uninstall the plugin itself | the user only |
 
-In Claude Code the skills are the slash commands `/clued:<name>`.
+In Claude Code the skills are the slash commands `/clued:<name>`. In Codex
+they are skills you use by name.
+
+## In Codex
+
+Both agents read and write the same store, so from Codex you see Claude
+Code's sessions, notes, plans and stories, and the other way round. The
+tools behave the same unless this table says otherwise.
+
+| Tool | In Codex |
+|---|---|
+| `find_sessions` | Works; `agent: "codex"` keeps only Codex's sessions. They have no title |
+| `get_session_context`, `get_full_session`, `read_transcript`, `get_lines` | Work. A Codex line is Codex's own JSON, not Claude Code's; `agent_line` beside it has the same shape for both |
+| `search_transcripts`, `search_semantic`, `find_errors`, `get_activities`, `get_digest`, `usage` | Work. They find Codex sessions only when the user has turned `codexCapture` on |
+| `search_commands`, `file_history` | Work. They find Codex sessions only when clued's Codex hooks are installed; `file_history` gives no line spans for a Codex edit |
+| `get_limits` | Works. Codex samples come from its session files (`codexCapture`), without cost or version |
+| `search_memory`, `remember`, `forget_memory` | Work. Automatic notes of a Codex session need the hooks and `codexCapture` |
+| `restore_session` | **Not for a Codex session**: it writes Claude Code's layout, which `codex resume` does not read and clued later takes for a Claude Code session. Claude Code's sessions restore as usual |
+| `forget_session`, `export_session` | Work. A Codex session comes back after `forget_session` when Codex changes its file |
+| `prime_context`, `render_context`, `list_context_templates` | Work on the repository of the call. "The current session" is the newest captured one of the directory, since Codex does not say which session calls |
+| `code_search`, `code_symbol`, `code_neighbors`, `code_outline`, `code_context`, `code_impact` | Work as in Claude Code: remote mode, project indexed |
+| `plan_*`, `story_*`, `getConfig`, `sync` | Work. A change made from Codex names no session in the document |
+| `watch`, and the resources `plan://…` and `story://…` | Not from the Codex plugin; they work when the servers are named in `config.toml` |
+
+| Skill | In Codex |
+|---|---|
+| `plan-storage` | Works; it uses only the tools |
+| `clued-remember` | Works through `remember` |
+| `clued-prime`, `clued-context` | Work once you set `CLAUDE_PLUGIN_ROOT` in each command to the plugin's folder (`~/.codex/plugins/cache/clued/clued/<version>`); without that use `prime_context` and `render_context` |
+| `clued-setup`, `clued-uninstall` | Written for Claude Code; Codex uses them only when the user asks. The user's guide for Codex is [clued in Codex](../codex.md) |
+
+With clued's Codex hooks installed you also get the prime report at session
+start, the write guard on `docs/plans` and `docs/stories` (for `apply_patch`
+and shell commands), the peer guard and the check of `closes <story-id>`.
+Without them nothing stops a wrong write, so keep the rules below yourself.
 
 ## Plans and stories
 
