@@ -727,6 +727,56 @@ func TestOddLinesKeepTheNumbers(t *testing.T) {
 	}
 }
 
+// nested is a value with n objects or arrays in one another.
+func nested(n int) string { return strings.Repeat("[", n) + strings.Repeat("]", n) }
+
+// A line that no document can hold, for another reason than its size, is left
+// out and named. All others are stored, also those of the thread's next file.
+func TestALineTheStoreCannotHoldIsPassed(t *testing.T) {
+	eachStore(t, func(t *testing.T, st session.Store) {
+		root := t.TempDir()
+		tree := strings.Repeat(`{"children":[`, 95) + strings.Repeat(`]}`, 95)
+		odd := []string{
+			`{"type":"event_msg","payload":{"type":"x","a\u0000b":1}}`,
+			`{"type":"event_msg","payload":{"type":"x","deep":` + nested(200) + `}}`,
+			`{"timestamp":"2026-12-23T10:00:01Z","type":"event_msg","payload":{"type":"item_completed","item":{"id":"i1","type":"McpToolCall","server":"s","tool":"t","arguments":{},"result":{"content":[],"structured_content":` + tree + `},"status":"completed"}}}`,
+			`{"type":"event_msg","payload":{"type":"x","deeper":` + nested(5000) + `}}`,
+		}
+		one := madeUp(thread, "2026-12-23T10:00:00Z", "/w", 3) + odd[0] + "\n" + messages("a", 0, 40) + odd[1] + "\n" + odd[2] + "\n" + messages("b", 0, 800) + odd[3] + "\n" + messages("c", 0, 2)
+		two := madeUp(thread, "2026-12-23T11:00:00Z", "/w", 3)
+		sub := fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"session_id":%q,"cwd":"/w"}}`+"\n", child, thread) + messages("sub", 0, 2) + odd[1] + "\n" + messages("sub", 2, 4)
+		write(t, root, nameOf("10-00-00", thread), one)
+		write(t, root, nameOf("10-30-00", child), sub)
+		write(t, root, nameOf("11-00-00", thread), two)
+		named := map[string][]int{}
+		f := follow(st, root)
+		f.Stored = func(r *codex.Rollout, b codex.Batch) { named[r.ThreadID] = append(named[r.ThreadID], b.TooLarge...) }
+		f.pullAll(t)
+
+		want := map[string][]int{}
+		if strings.Contains(t.Name(), "mongosession") { // the store in memory takes them
+			want = map[string][]int{thread: {5, 46, 47, 848}, child: {3}}
+		}
+		for id, part := range map[string]struct{ subagent, text string }{thread: {"", one + two}, child: {child, sub}} {
+			if fmt.Sprint(named[id]) != fmt.Sprint(want[id]) {
+				t.Errorf("%s: the lines %v were left out, want %v", id, named[id], want[id])
+			}
+			lines, got := strings.Split(strings.TrimSuffix(part.text, "\n"), "\n"), stored(t, st, thread, part.subagent)
+			for seq, text := range lines {
+				if has := got[seq] == text; has == slices.Contains(want[id], seq) {
+					t.Fatalf("%s: line %d is stored: %v", id, seq, has)
+				}
+			}
+			if len(got) != len(lines)-len(want[id]) {
+				t.Errorf("%s: %d lines are stored of %d", id, len(got), len(lines))
+			}
+		}
+		if n := len(files(t, st, thread)); n != 3 {
+			t.Errorf("%d files are in the record, want 3", n)
+		}
+	})
+}
+
 // A subagent that names no session of its root goes under its parent; without
 // one it is a thread of its own.
 func TestASubagentIsPlacedByItsFirstLine(t *testing.T) {

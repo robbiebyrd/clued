@@ -1210,8 +1210,8 @@ The daemon tails `transcript_path` when it is absolute and under
 and `<fileHistoryDir>/<session_id>/` for subagent lines and artifact blobs.
 Each assistant line that names a model records it as the session's model
 (section 4.5), and the sidecar records set the session's metadata (section
-4.7). A line that is too large to store (section 7.3, "Large lines") is
-skipped: the daemon logs a warning with the session and the line's number
+4.7). A line that is too large to store, or that no document can hold for
+another reason (section 7.3, "Large lines"), is skipped: the daemon logs a warning with the session and the line's number
 (`seq`; for subagent lines the file and `lines`), never its content, and goes
 on with the next line. Enrichers run over new documents every five seconds.
 
@@ -2537,7 +2537,11 @@ MiB is sent without its `original`. When it would then still be above 16 MiB
 the line is not sent, and `remotesession` reports it as too large itself.
 MongoDB stores no document above 16 MiB: a line that is too large for that
 with its `original` and `agent_line` is stored without the two. One that is
-too large without them is left out. Then
+too large without them is left out. The same goes for a line that no document
+can hold for another reason: it has a key with a NUL character, its `line` is
+nested deeper than 179 levels (a document has 180), or, on MongoDB before 5.0, it
+has a key such as `$ref`. Everywhere such a line is reported and counted as one
+that is too large. Then
 `PUT /transcript-lines` and `PUT /subagent-lines` store the other lines of
 the batch and answer 413 `too_large` with the numbers (`seq`) of the lines
 left out in `error.problems`, as strings and in the order of the batch:
@@ -2560,7 +2564,8 @@ store looks whose session it is. So the 413 and its numbers are the same for a
 session of the token's account, one that nobody has and one of another
 account, and a line left out as another account's is never named in it. Only
 what an enricher added to the account's own document of a line can make a
-line too large that would fit otherwise. Every other failure of the store
+line too large that would fit otherwise. The keys that MongoDB before 5.0 does not take are the exception: only the
+server itself refuses them. Every other failure of the store
 stays 502 `store`; a server from before this rule answers a line too large to
 store with that too.
 

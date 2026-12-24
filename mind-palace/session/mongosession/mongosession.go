@@ -44,8 +44,17 @@ const (
 	objectTooLarge = 10334
 	updateTooLarge = 17419
 
-	// maxDocument is the largest document MongoDB stores, in bytes.
+	// The codes for a document that is nested too deep, and, before MongoDB
+	// 5.0, for one with a key such as "$ref" or "$schema".
+	nestedTooDeep = 15
+	dollarKey     = 52
+	invalidDBRef  = 55
+
+	// maxDocument is the largest document MongoDB stores, in bytes, and
+	// maxDepth how many documents and arrays it can have in one another, the
+	// document itself included.
 	maxDocument = 16 << 20
+	maxDepth    = 180
 )
 
 // Store is a MongoDB-backed session.Store. Connect must be called before use.
@@ -1644,11 +1653,12 @@ func subagentUpsert(l session.SubagentLine, now time.Time) (filter, update bson.
 	return key("session_id", l.SessionID, "subagent_id", l.SubagentID, "seq", l.Seq), lineUpdate(withHost(set, l.Host), l.Agent, l.AgentLine, l.Original, l.OriginalBytes, now)
 }
 
-// lineModel is upsertModel for a line, or session.ErrTooLarge for one whose
-// document could not be stored. That is judged here, by the line alone and
-// before anything of the write is looked up, so that an account gets the same
-// answer whoever holds the session it names. Filter and update together are
-// always longer than the document they insert.
+// lineModel is upsertModel for a line, or a session.ErrTooLarge for one that no
+// document can hold: it is too long, nested too deep, or has a key with a NUL.
+// That is judged here, by the line alone and before anything of the write is
+// looked up, so that an account gets the same answer whoever holds the session
+// it names. Filter and update together are always longer than the document
+// they insert.
 func lineModel(filter, update bson.D) (mongo.WriteModel, error) {
 	f, err := bson.Marshal(filter)
 	if err != nil {
@@ -1656,32 +1666,53 @@ func lineModel(filter, update bson.D) (mongo.WriteModel, error) {
 	}
 	u, err := bson.Marshal(update)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", session.ErrTooLarge, err)
 	}
 	if len(f)+len(u) > maxDocument {
 		return nil, session.ErrTooLarge
 	}
+	if deeper(u, maxDepth+1) { // the update has the document in its $set
+		return nil, fmt.Errorf("%w: nested deeper than %d levels", session.ErrTooLarge, maxDepth)
+	}
 	return upsertModel(bson.Raw(f), bson.Raw(u)), nil
 }
 
-// upsertLines is bulkUpsert for lines. A line can still be too large for the
-// server when its document has more in it than the line, from an enricher;
-// that is the writer's own document, since no other one matches its filter.
+// deeper reports whether doc, a document or an array, has more than most of
+// them in one another, itself included.
+func deeper(doc bson.Raw, most int) bool {
+	if most == 0 {
+		return true
+	}
+	if len(doc) < 7*most { // a level takes a type, a key, a length and an end
+		return false
+	}
+	elements, _ := doc.Elements() // bson.Marshal wrote it, so there is no error
+	return slices.ContainsFunc(elements, func(e bson.RawElement) bool {
+		v := e.Value()
+		return (v.Type == bson.TypeEmbeddedDocument || v.Type == bson.TypeArray) && deeper(v.Value, most-1)
+	})
+}
+
+// upsertLines is bulkUpsert for lines. The server can still refuse a line: its
+// document has more in it than the line, from an enricher, or the server is of
+// a version that takes fewer keys. That is the writer's own document, since no
+// other one matches its filter.
 func (s *Store) upsertLines(ctx context.Context, col string, refs []session.SessionRef, models []mongo.WriteModel) error {
 	err := s.bulkUpsert(ctx, col, refs, models)
-	if tooLarge(err) {
+	if refusesDocument(err) {
 		return fmt.Errorf("%w: %w", session.ErrTooLarge, err)
 	}
 	return err
 }
 
-// tooLarge reports whether the server refused a document for its size.
-func tooLarge(err error) bool {
+// refusesDocument reports whether the server refused a document for what is in
+// it, so that it would do so again. A server that cannot write now is not that.
+func refusesDocument(err error) bool {
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
-		return slices.ContainsFunc(joined.Unwrap(), tooLarge)
+		return slices.ContainsFunc(joined.Unwrap(), refusesDocument)
 	}
 	var refused mongo.ServerError
-	return errors.As(err, &refused) && (refused.HasErrorCode(objectTooLarge) || refused.HasErrorCode(updateTooLarge))
+	return errors.As(err, &refused) && slices.ContainsFunc([]int{objectTooLarge, updateTooLarge, nestedTooDeep, dollarKey, invalidDBRef}, refused.HasErrorCode)
 }
 
 func (s *Store) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {

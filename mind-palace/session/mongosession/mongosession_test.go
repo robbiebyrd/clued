@@ -156,6 +156,28 @@ func TestMongoRefusesALargeLine(t *testing.T) {
 		}
 	}
 
+	// A line that no document can hold is refused in the same way: one with a
+	// NUL in a key, and one with more than the 180 levels of a document.
+	deep := func(n int) (v any) {
+		for range n {
+			v = []any{v}
+		}
+		return v
+	}
+	for name, write := range writes {
+		for _, sid := range []string{"free", "own", "theirs"} {
+			for what, line := range map[string]any{"a key with a NUL": map[string]any{"x": []any{map[string]any{"a\x00b": 1}}}, "180 levels": deep(180), "9000 levels": deep(9000)} {
+				l := session.SubagentLine{SessionID: sid, SubagentID: name, AccountID: "acc", Seq: 2, Line: line}
+				if err := write(l); !errors.Is(err, session.ErrTooLarge) {
+					t.Errorf("%s, session %s, %s: err = %.300v, want ErrTooLarge", name, sid, what, err)
+				}
+			}
+			if err := write(session.SubagentLine{SessionID: sid, SubagentID: name, AccountID: "acc", Seq: 2, Line: deep(179)}); err != nil {
+				t.Errorf("%s, session %s, 179 levels: %.300v", name, sid, err)
+			}
+		}
+	}
+
 	// What an enricher added to the document counts as well. Only the account
 	// of the document can meet that.
 	for name, col := range map[string]string{"UpsertTranscriptLines": "transcript_lines", "UpsertSubagentLines": "subagent_lines"} {

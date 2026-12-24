@@ -562,7 +562,7 @@ func (d *Daemon) tailTranscript(sessionID, path string) (stop func()) {
 		}}
 		tooLarge, err := linebatch.Refused(d.opts.Store.UpsertTranscriptLines(d.ctx, lines))
 		if len(tooLarge) > 0 {
-			d.log.Warn("transcript line too large to store, skipped", "session_id", sessionID, "seq", seq)
+			d.log.Warn("transcript line too large to store, nested too deep or with a key the store does not take; skipped", "session_id", sessionID, "seq", seq)
 		}
 		seq++
 		if err != nil && d.ctx.Err() == nil {

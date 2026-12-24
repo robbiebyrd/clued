@@ -358,7 +358,7 @@ func WatchArtifacts(sessionID, sessionDir, fileHistoryPath, accountID string, ho
 	ctx := context.Background()
 	seen := map[string]FileStamp{}
 	tooLarge := func(key string, seqs []int) {
-		opts.Logger.Warn("subagent transcript lines too large to store, skipped", "session_id", sessionID, "artifact", key, "lines", seqs)
+		opts.Logger.Warn("subagent transcript lines too large to store, nested too deep or with a key the store does not take; skipped", "session_id", sessionID, "artifact", key, "lines", seqs)
 	}
 	return poll(opts, func() bool {
 		var counts Counts
