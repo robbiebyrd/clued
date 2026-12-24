@@ -40,11 +40,12 @@ func Origin(ctx context.Context, dir string) string {
 // The text is taken apart as it is, so an address that url.Parse refuses loses
 // its login too.
 //
-// A file: address stays as it is, and so does ext::<command>: what that command
-// line holds is not looked at, also when it is a password.
+// The path of a file: address stays as it is. In ext::<command> only the
+// addresses that the command line holds are looked at: a password that is an
+// argument of its own stays.
 func WithoutLogin(origin string) string {
 	const file = "file"
-	if strings.HasPrefix(origin, "ext::") || len(origin) > len(file) && strings.EqualFold(origin[:len(file)+1], file+":") {
+	if scheme, path, found := strings.Cut(origin, ":"); found && strings.EqualFold(scheme, file) && !strings.HasPrefix(path, "//") {
 		return origin
 	}
 	var out strings.Builder
@@ -64,7 +65,12 @@ func WithoutLogin(origin string) string {
 		rest = after
 		scheme := strings.ToLower(before[strings.LastIndexFunc(before, notInScheme)+1:])
 		if scheme == file {
-			if !web { // the rest is a path
+			if !web { // the rest is a path, behind a host that is mostly empty
+				host := rest
+				if end := strings.IndexAny(rest, `/\`); end >= 0 {
+					host = rest[:end]
+				}
+				rest = rest[strings.LastIndexByte(host, '@')+1:]
 				out.WriteString(rest)
 				return out.String()
 			}
@@ -80,6 +86,12 @@ func WithoutLogin(origin string) string {
 		if at < 0 && !endsInPort(host) {
 			// So the colon has a password with a "/", "?" or "#" behind it.
 			at = lastAt - (len(origin) - len(after))
+		} else if at < 0 && len(host) < len(after) && after[len(host)] != '/' {
+			// No repository's address has a "?" or "#" before its path, so a host
+			// and a path behind an "@" show that this is a login.
+			if path := strings.IndexByte(after, '/'); path >= 0 {
+				at = strings.LastIndexByte(after[:path], '@')
+			}
 		}
 		if at < 0 {
 			continue

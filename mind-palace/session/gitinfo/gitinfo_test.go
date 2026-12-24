@@ -78,9 +78,16 @@ func TestWithoutLogin(t *testing.T) {
 		"https://example.com:/o/a@b.git":        "https://example.com:/o/a@b.git",
 		"":                                      "",
 		// The host ends at a "?" or a "#" too, and a web address has no query.
-		"https://example.com?u=me@example.org":              "https://example.com",
-		"https://example.com:8080#me@example.org":           "https://example.com:8080",
-		"https://me:se?cr#et@example.com/a.git":             "https://example.com/a.git",
+		"https://example.com?u=me@example.org":    "https://example.com",
+		"https://example.com:8080#me@example.org": "https://example.com:8080",
+		"https://me:se?cr#et@example.com/a.git":   "https://example.com/a.git",
+		// No repository's address has a "?" or a "#" before its path, so what is
+		// before the "@" is a login, also when it looks like a port.
+		"https://me:123?se@example.com/a.git":               "https://example.com/a.git",
+		"https://me:?se@example.com/a@b.git":                "https://example.com/a@b.git",
+		"https://me:#se@example.com/a.git":                  "https://example.com/a.git",
+		"https://tok#en@example.com/a.git":                  "https://example.com/a.git",
+		"ssh://me:12?se@example.com/a.git":                  "ssh://me@example.com/a.git",
 		"https://example.com/a.git?token=secret":            "https://example.com/a.git",
 		"https://me:secret@example.com/a.git#secret":        "https://example.com/a.git",
 		"git+https://token@example.com/a.git?token=secret":  "git+https://example.com/a.git",
@@ -98,12 +105,15 @@ func TestWithoutLogin(t *testing.T) {
 		"codecommit::us-east-1://profile@repo":                   "codecommit::us-east-1://repo",
 		"a::ssh://me:secret@host/a":                              "a::ssh://me@host/a",
 		"codecommit::https://host/a@b":                           "codecommit::https://host/a@b",
-		"ext::ssh -l me host %S https://me:secret@host/a.git?b#": "ext::ssh -l me host %S https://me:secret@host/a.git?b#",
+		"ext::ssh -l me host %S https://me:secret@host/a.git?b#": "ext::ssh -l me host %S https://host/a.git",
+		"ext::ssh -l me host %S /srv/a@b.git":                    "ext::ssh -l me host %S /srv/a@b.git",
 		// A path can hold anything.
 		"file:///srv/https://me:secret@host/a.git?b": "file:///srv/https://me:secret@host/a.git?b",
-		"FILE://me@host/srv/a.git":                   "FILE://me@host/srv/a.git",
+		"FILE://me@host/srv/a.git":                   "FILE://host/srv/a.git",
+		"file://me:secret@host/srv/a@b.git":          "file://host/srv/a@b.git",
+		`file://C:\srv\a@b.git`:                      `file://C:\srv\a@b.git`,
 		"file:/srv/https://me:secret@host/a.git":     "file:/srv/https://me:secret@host/a.git",
-		"a::file://me@host/a":                        "a::file://me@host/a",
+		"a::file://me@host/a":                        "a::file://host/a",
 	} {
 		if got := WithoutLogin(origin); got != want {
 			t.Errorf("WithoutLogin(%q) = %q, want %q", origin, got, want)
