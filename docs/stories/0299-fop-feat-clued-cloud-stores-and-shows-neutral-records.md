@@ -6,7 +6,7 @@ type: feat
 status: in_progress
 priority: "2"
 created: "2026-12-23T14:28:33.992Z"
-updated: "2026-12-23T22:24:47.380Z"
+updated: "2026-12-24T01:15:31.142Z"
 started: "2026-12-23T22:24:47.038Z"
 tags:
   - agents
@@ -26,9 +26,9 @@ links:
     - ["0041-he5", "included"]
 progress:
   "1":
-    status: in_progress
+    status: complete
   "2":
-    status: pending
+    status: in_progress
 ---
 
 # Clued Cloud stores and shows neutral records
@@ -53,7 +53,7 @@ Section 6.2: the page reads the record, the account export writes the originals,
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: In the checkout of clued-cloud: `go test ./...` passes, with the goldens of the page and of the account export unchanged for Claude Code
+- [x] VERIFY: In the checkout of clued-cloud: `go test ./...` passes, with the goldens of the page and of the account export unchanged for Claude Code
 - [ ] VERIFY: `curl -fsS -H "Authorization: Bearer $TOKEN" https://clued.cloud/api/v1/session/capabilities | jq -e '.transcriptLines == 1'` after the owner's deployment
 
 ## Work Log
@@ -63,3 +63,5 @@ Section 6.2: the page reads the record, the account export writes the originals,
 ### 2026-12-23T15:59:55.918Z - 2026-12-23: 0293-ana is merged; still waits on 0296-3qi and 0298-imh.
 
 ### 2026-12-23T22:24:45.234Z - Unblocked and started 2026-12-23: 0293-ana, 0296-3qi and 0298-imh are merged. The change is built and rehearsed on a branch; its release goes live by itself, so it waits for the owner's word.
+
+### 2026-12-24T01:15:31.142Z - 2026-12-24: store, page and account export are built and reviewed without findings, and the new build started on a restored copy of the backup with the live user's rights. Only the deployment is left; it waits for the owner's word.

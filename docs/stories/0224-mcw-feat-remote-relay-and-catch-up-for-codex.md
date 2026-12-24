@@ -6,7 +6,7 @@ type: feat
 status: blocked
 priority: "3"
 created: "2026-12-21T14:50:52.384Z"
-updated: "2026-12-23T14:45:22.781Z"
+updated: "2026-12-24T01:15:28.202Z"
 tags:
   - codex
   - remote
@@ -64,3 +64,5 @@ Catch-up accepts the Codex root, places files with the code of 0223-pzk and keep
 ### 2026-12-22T17:51:58.341Z - Blocked (2026-12-22): waits on story 0236-td7, the agent-neutral transcript model, which decides how Codex rollouts are stored instead of translating them into Claude Code's shape (design 0036-how). The recorded rollouts are on main under mind-palace/session/agents/codex/testdata/rollouts/.
 
 ### 2026-12-23T14:31:03.991Z - Rewritten in part (2026-12-23) as approved design 0041-he5 says: lines as written with their original text, an offset per file, refused below the capability transcriptLines 1. Blocked: it waits only on 0223-pzk, whose placing code it shares, and on 0299-fop, because Clued Cloud must be deployed with the capability before this ships.
+
+### 2026-12-24T01:15:28.202Z - 2026-12-24: 0223-pzk is merged (PR 152) and the relay is being built on a branch. Still blocked for its merge: Clued Cloud must be deployed with the capability first (0299-fop).
