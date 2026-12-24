@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -110,7 +109,7 @@ func (r Root) Open(rel string) (*os.File, error) {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() { // opening a pipe would wait for its writer
-		return nil, errors.New("not a regular file")
+		return nil, &fs.PathError{Op: "open", Path: rel, Err: errors.New("not a regular file")}
 	}
 	return root.Open(rel)
 }
@@ -210,15 +209,21 @@ func metaOf(line session.Doc) (m Meta, ok bool) {
 	return m, plainName(m.ThreadID) && plainName(m.SessionID) && m.Cwd != ""
 }
 
-// withoutPassword is a repository's address without the user and password that
-// one over HTTP can hold.
+// withoutPassword is a repository's address without the password that one with
+// a scheme can hold, and without the user, which can be a token, unless it is
+// for SSH, where the user is a part of the address. It cuts the text, because
+// url.Parse refuses some addresses that git takes.
 func withoutPassword(origin string) string {
-	u, err := url.Parse(origin)
-	if err != nil || u.User == nil || u.Scheme != "http" && u.Scheme != "https" {
+	scheme, rest, ok := strings.Cut(origin, "://")
+	host, _, _ := strings.Cut(rest, "/")
+	at := strings.LastIndexByte(host, '@')
+	if !ok || at < 0 {
 		return origin
 	}
-	u.User = nil
-	return u.String()
+	if user, _, _ := strings.Cut(host[:at], ":"); strings.Contains(strings.ToLower(scheme), "ssh") {
+		return scheme + "://" + user + rest[at:]
+	}
+	return scheme + "://" + rest[at+1:]
 }
 
 // plainName reports whether an id is safe as one element of a path.
@@ -278,6 +283,9 @@ type Line struct {
 	Model string
 }
 
+// Time is when Codex wrote the line, zero when it does not say so.
+func (l Line) Time() time.Time { return session.LineTime(session.Doc{"line": l.Value}) }
+
 // Batch is what was just stored: the lines, the same as transcript lines
 // (none for a subagent), and the seqs of those too large for the store.
 type Batch struct {
@@ -288,8 +296,8 @@ type Batch struct {
 
 // Others is what Pull needs to know of the other files.
 type Others interface {
-	// OfThread is the paths of a thread's files, oldest first.
-	OfThread(thread string) ([]string, error)
+	// Files is every file of the root, as Root.List has them.
+	Files() ([]File, error)
 	// End stores the file at rel to its end and is the seq after its last
 	// line.
 	End(ctx context.Context, rel string) (int, error)
@@ -301,6 +309,8 @@ type Stopped struct{ Reason string }
 func (s *Stopped) Error() string { return "the rollout file is not stored further: " + s.Reason }
 
 // The reasons of Stopped. PROTOCOL.md, "Codex rollout files", explains them.
+// Pull gives all but the last two: they are for a caller to report that Pull
+// has returned another error for some time.
 const (
 	NotARollout  = "not-a-rollout" // the first line is no session_meta that can be used
 	UnknownName  = "unknown-name"  // the name does not give the thread of the first line
@@ -310,6 +320,8 @@ const (
 	Copied       = "copy"          // the same file is there under another name or folder
 	PreviousFile = "previous-file" // the file before it in the thread is not stored
 	NotTaken     = "not-taken"     // the store did not keep the file's entry
+	Unreadable   = "unreadable"    // the file or its folder cannot be read; it is tried again
+	StoreError   = "store-error"   // the store fails; it is tried again
 )
 
 var (
@@ -339,7 +351,8 @@ type Capture struct {
 	Stored func(r *Rollout, b Batch)
 
 	excluded map[string]bool   // sessions seen in an excluded folder
-	checked  map[string]Cursor // how far rootExcluded read each file
+	checked  map[string]Cursor // how far sessionExcluded read each file
+	metas    map[string]Meta   // the first lines sessionExcluded read, by file
 }
 
 // chunkBytes is about how much of a file is held at once.
@@ -510,8 +523,8 @@ func (c *Capture) place(ctx context.Context, rel string, f *os.File, size int64,
 	r.Cursor.Cwd = r.Meta.Cwd
 
 	marks, err := c.index(r, f, size)
-	if err == nil && r.Subagent {
-		err = c.rootExcluded(r.SessionID, others)
+	if err == nil {
+		err = c.sessionExcluded(r, others)
 	}
 	if err != nil {
 		return r, nil, err
@@ -567,37 +580,87 @@ func (c *Capture) mayStore(sessionID string, folders ...string) error {
 	return nil
 }
 
-// rootExcluded looks for an excluded folder in the files of a subagent's
-// root, which may not have been read yet.
-func (c *Capture) rootExcluded(root string, others Others) error {
+// sessionExcluded looks for an excluded folder in the other files of r's
+// session, those of its own thread and those of its subagents. One is enough,
+// and it may not have been read yet, or not in this process.
+func (c *Capture) sessionExcluded(r *Rollout, others Others) error {
 	if c.Excluded == nil {
 		return nil
 	}
-	rels, err := others.OfThread(root)
+	files, err := others.Files()
 	if err != nil {
 		return err
 	}
-	for _, rel := range rels {
-		f, err := c.Root.Open(rel)
-		if err != nil {
-			continue // it went away, and its own Pull reports the rest
+	// A subagent's file is not older than its session, which spares the first
+	// lines of most files. The minute is for a file system's coarse times.
+	var began time.Time
+	if own := OfThread(files, r.SessionID); len(own) > 0 {
+		began, _ = time.Parse(time.RFC3339, c.metaOfFile(own[0]).Created)
+		began = began.Add(-time.Minute)
+	}
+	for _, f := range files {
+		if f.Rel == r.Rel || f.ModTime.Before(began) || c.metaOfFile(f.Rel).SessionID != r.SessionID {
+			continue
 		}
-		at, info, err := c.checked[rel], os.FileInfo(nil), error(nil)
-		if info, err = f.Stat(); err == nil {
-			if info.Size() < at.Offset {
-				at = Cursor{}
-			}
-			err = eachLine(f, at.Offset, info.Size(), func(l rawLine) error { return c.mayStore(root, at.take(l, nil)...) })
-		}
-		f.Close()
-		if err != nil {
+		if err := c.fileExcluded(r.SessionID, f.Rel); err != nil {
 			return err
 		}
-		if c.checked == nil {
-			c.checked = map[string]Cursor{}
-		}
-		c.checked[rel] = at
 	}
+	return nil
+}
+
+// metaOfFile is what the first line of the file at rel says, nothing for a
+// file without one. It is read once.
+func (c *Capture) metaOfFile(rel string) Meta {
+	m, known := c.metas[rel]
+	if known {
+		return m
+	}
+	f, err := c.Root.Open(rel)
+	if err != nil {
+		return m
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return m
+	}
+	first, err := firstLine(f, info.Size())
+	if err != nil {
+		return m
+	}
+	line, _ := decodeLine(string(first)).(map[string]any)
+	m, _ = metaOf(line)
+	if c.metas == nil {
+		c.metas = map[string]Meta{}
+	}
+	c.metas[rel] = m
+	return m
+}
+
+// fileExcluded looks for an excluded folder in what the file at rel has more
+// than at the last look.
+func (c *Capture) fileExcluded(sessionID, rel string) error {
+	f, err := c.Root.Open(rel)
+	if err != nil {
+		return nil // it went away, and its own Pull reports the rest
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	at := c.checked[rel]
+	if info.Size() < at.Offset {
+		at = Cursor{}
+	}
+	if err := eachLine(f, at.Offset, info.Size(), func(l rawLine) error { return c.mayStore(sessionID, at.take(l, nil)...) }); err != nil {
+		return err
+	}
+	if c.checked == nil {
+		c.checked = map[string]Cursor{}
+	}
+	c.checked[rel] = at
 	return nil
 }
 
@@ -611,10 +674,11 @@ func (c *Capture) rootExcluded(root string, others Others) error {
 // and nowhere when other lines are there.
 func (c *Capture) firstSeq(ctx context.Context, r *Rollout, first string, doc session.Doc, lines *storedLines, others Others) (int, error) {
 	name := filepath.Base(r.Rel)
-	rels, err := others.OfThread(r.ThreadID)
+	all, err := others.Files()
 	if err != nil {
 		return 0, err
 	}
+	rels := OfThread(all, r.ThreadID)
 	onDisk := map[string]bool{}
 	var before []string
 	for _, rel := range rels {
@@ -920,6 +984,7 @@ func (c *Capture) record(ctx context.Context, r *Rollout, doc session.Doc, f *os
 		in.GitOrigin, in.GitBranch = r.gitOrigin, r.gitBranch
 		if in.GitOrigin == "" && c.Git != nil {
 			in.GitOrigin, in.GitBranch = c.Git(ctx, r.Meta.Cwd)
+			in.GitOrigin = withoutPassword(in.GitOrigin)
 		}
 	}
 	if err := c.Store.UpsertSession(ctx, in); err != nil {
@@ -1108,12 +1173,13 @@ func (r Root) Folder(rel, sessionID string) (dir string, ok bool) {
 }
 
 // LimitsSample is the newest token_count of the lines just read, with the
-// session, the folder and the model it belongs to. ok is false when there is
-// none, when it is older than limits.Heartbeat, and for a subagent, whose
-// window is not the session's.
-func LimitsSample(r *Rollout, lines []Line, now time.Time) (in limits.Input, ok bool) {
+// session, the folder and the model it belongs to, and the time it was written
+// at. ok is false when there is none, when it is older than limits.Heartbeat,
+// and for a subagent, whose window is not the session's. A line can be read
+// again, so a caller leaves out one that is not newer than its last sample.
+func LimitsSample(r *Rollout, lines []Line, now time.Time) (in limits.Input, at time.Time, ok bool) {
 	if r.Subagent {
-		return limits.Input{}, false
+		return limits.Input{}, at, false
 	}
 	for _, l := range slices.Backward(lines) {
 		value, _ := l.Value.(map[string]any)
@@ -1121,17 +1187,17 @@ func LimitsSample(r *Rollout, lines []Line, now time.Time) (in limits.Input, ok 
 		if !ok {
 			continue
 		}
-		at := session.LineTime(session.Doc{"line": value})
+		at = l.Time()
 		if at.IsZero() || now.Sub(at) > limits.Heartbeat {
-			return limits.Input{}, false
+			return limits.Input{}, at, false
 		}
 		in.SessionID, in.Cwd = r.SessionID, l.Cwd
 		if l.Model != "" {
 			in.Model = map[string]any{"id": l.Model}
 		}
-		return in, true
+		return in, at, true
 	}
-	return limits.Input{}, false
+	return limits.Input{}, at, false
 }
 
 // rawLine is a complete line of a file without its newline, from start to

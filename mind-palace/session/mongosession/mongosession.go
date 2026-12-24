@@ -1295,6 +1295,12 @@ func (s *Store) SetHookEventFieldIfAbsent(ctx context.Context, id any, field str
 	return res.ModifiedCount > 0, nil
 }
 
+func (s *Store) HasHookEvent(ctx context.Context, accountID, sessionID, agent string) (bool, error) {
+	filter := key("session_id", sessionID, "clued_agent", agent, "account_id", key("$in", bson.A{accountID, nil, ""}))
+	found, err := s.find(ctx, hookEvents, filter, key("_id", 1), nil, 0, 1)
+	return len(found) > 0, err
+}
+
 func (s *Store) AgentEventSessions(ctx context.Context, agent string) ([]session.SessionRef, error) {
 	// No index serves agent_event.agent or clued_agent: a one-off
 	// migration scans.

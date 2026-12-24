@@ -1255,7 +1255,9 @@ one is stored to its end.
 `rollout_files` of its session (section 7.3): `head` is the SHA-256 of the
 first line without its newline, in hex. A session that is not known yet gets
 `started_at`, `cwd`, `project_path`, `git_origin` and `git_branch` from the first
-line. `transcript_path` is the newest file of the session's own thread. The
+line, or the last two from the repository in its `cwd` when the line names none.
+Capture stores such an address without its password, and without the user too
+unless it is for SSH. `transcript_path` is the newest file of the session's own thread. The
 first line of a file is written alone, and later lines in batches of at most
 500, each after the one before it.
 
@@ -1294,16 +1296,29 @@ a minute, and at one that does not every ten minutes.
 | `other-lines` | Other lines are stored where this file's would go: an import from another machine, or a file that grew after the next one of its thread was begun |
 | `copy` | The same file is there under another name or in another folder, and that one is stored |
 | `not-taken` | The store did not keep the file's entry, as a server older than `rollout_files` |
+| `store-error` | The store has failed for this file for 3 minutes |
+| `unreadable` | The file, or its folder, could not be read for 3 minutes |
 
-A store that fails is no such reason: the daemon logs the first failure and tries
-again after 2 seconds, doubled up to a minute.
+The last two pass by themselves. The daemon logs the first failure and tries
+again after 2 seconds, doubled up to a minute, and it takes the file off the list
+once it is stored.
+
+A single line that the store cannot take (section 7.3, "Large lines") stops
+nothing: the daemon logs a warning with the file and the line's `seq`, and stores
+the lines after it. Each start of the daemon reads such a file again from that
+line on.
 
 **Excluded folders.** A session that was in a folder under `excludePaths`, by
-the name in the file or by the one its symlinks lead to, stores nothing more, and
-neither do its subagents. A file is looked through for such a folder before
-anything of it is stored. When the folder changes later, what was stored before
-stays, and nothing from the batch with the change on is stored, also after the
-session leaves the folder.
+the name in the file or by the one its symlinks lead to, stores nothing more. It
+is one session with its subagents: a single file with such a folder, of the
+session's own thread or of a subagent, stops all of them. The folder can be a
+`file:` address; one that cannot be decoded counts as excluded. Before anything of
+a file is stored, that file and the others of its session are looked through for
+such a folder, however old they are, so a restart comes to the same answer. With
+`excludePaths` set, that reads the first line of the files that changed since the
+session began. When the folder changes later, what was stored before stays, and
+nothing from the batch with the change on is stored, also after the session leaves
+the folder.
 
 **Forgetting.** `session forget` deletes a session but not Codex's file. The
 daemon stores the session again when the file changes, and after a restart when
@@ -1311,10 +1326,15 @@ it changed in the last 24 hours. Exclude its folder, or delete the file, to keep
 it out.
 
 **Hooks.** Codex runs clued's hooks only after the user trusts them. A session
-whose file changed while the daemon ran, and of which no hook event came within a
-minute, is in `hooks_missing`, and `/health` has `X-Clued-Codex-Hooks: missing`.
-The next hook event of the session takes it out. A session that has a live state
-from an earlier event is never in it.
+is in `hooks_missing`, and `/health` has `X-Clued-Codex-Hooks: missing`, when
+Codex wrote a line of it while the daemon ran, by the line's own `timestamp`, and
+a minute later no hook event of it is known. A file that is only touched, or copied
+into the folder, does not count. The next hook event of the session takes it out.
+A session with a live state or a hook event in the store (`clued_agent: "codex"`)
+does not count either, also when an earlier daemon stored the event or when it came
+by the write-ahead log. The daemon asks the store again, at most once a minute, while
+a reported session goes on. What clued writes itself, such as a `LimitsSampled`
+sample, is no hook event.
 
 ### 4.4 Catch-up (remote mode)
 
@@ -1758,8 +1778,10 @@ The daemon posts the same event for a Codex session whose rollout file it reads
 (section 4.3.1), from the newest `token_count` line of what it just read: with
 the folder and the model of the last `turn_context` before it, and without
 `version` and `cost`. It posts none for a line older than 5 minutes or for a
-subagent, and none more often than `hook status` does (section 2.6); the daemon
-keeps the last sample in memory.
+subagent, and none more often than `hook status` does (section 2.6). The daemon
+keeps the last sample in memory and takes the first one from the store, so that
+this holds across a restart. A line that is not newer than that sample gives none:
+a new daemon can read it again.
 
 The maps are stored as Claude Code sent them; one the input lacks (no
 `rate_limits` on an API-key account) is left out. The daemon stamps
@@ -2627,7 +2649,8 @@ the `agent_event` fill's `HookEventsWithout` and `SetHookEventFieldIfAbsent`
 (local stores only; each accepts the field `agent_event` and no other),
 `AgentEventSessions` (the account and session ids of the hook events of one
 agent, by `agent_event.agent` or `clued_agent`, across accounts, for
-`session migrate session-agents`),
+`session migrate session-agents`), `HasHookEvent` (whether an agent's hook sent
+an event of a session, for the local daemon, section 4.3.1),
 `SearchVectors` (semantic search runs on the server, as its `/mcp`
 `search_semantic` tool), the hourly aggregates `ActivityCounts`,
 `ErrorCounts` and `LimitBuckets` (for the server's own analytics: counts

@@ -47,10 +47,7 @@ func follow(st session.Store, root string) *follower {
 		Store: st, AccountID: account, Host: &session.HostInfo{Hostname: "h"}, Root: codex.Root(root)}}
 }
 
-func (f *follower) OfThread(id string) ([]string, error) {
-	files, err := f.Root.List()
-	return codex.OfThread(files, id), err
-}
+func (f *follower) Files() ([]codex.File, error) { return f.Root.List() }
 
 func (f *follower) End(ctx context.Context, rel string) (int, error) {
 	if err := f.pull(rel); err != nil {
@@ -321,16 +318,28 @@ func (r *recorder) UpsertTranscriptLines(ctx context.Context, lines []session.Tr
 
 func TestTheRepositoryIsStoredWithoutAPassword(t *testing.T) {
 	for origin, want := range map[string]string{
-		"https://me:secret@example.com/a.git": "https://example.com/a.git",
-		"git@example.com:a/b.git":             "git@example.com:a/b.git",
+		"https://me:secret@example.com/a.git":    "https://example.com/a.git",
+		"HTTPS://token@example.com/a.git":        "HTTPS://example.com/a.git",
+		"https://me:se%cret@example.com/a/b.git": "https://example.com/a/b.git", // no address that url.Parse takes
+		"https://me:se@cret@example.com/a@b.git": "https://example.com/a@b.git",
+		"ssh://me:secret@example.com:22/a.git":   "ssh://me@example.com:22/a.git",
+		"ssh://git@example.com/a.git":            "ssh://git@example.com/a.git",
+		"https://example.com/a@b.git":            "https://example.com/a@b.git",
+		"git@example.com:a/b.git":                "git@example.com:a/b.git",
+		"/srv/a:b@c.git":                         "/srv/a:b@c.git",
 	} {
-		root, st := t.TempDir(), linestore.Wrap(memsession.New())
-		text := fmt.Sprintf(`{"type":"session_meta","payload":{"id":"c","cwd":"/w","git":{"repository_url":%q,"branch":"b"}}}`+"\n", origin)
-		must(t, follow(st, root).pull(write(t, root, nameOf("10-00-00", "c"), text)))
-		d, err := st.GetSession(bg, account, "c")
-		must(t, err)
-		if d["git_origin"] != want || d["git_branch"] != "b" {
-			t.Errorf("session = %v", d)
+		// From the first line, and from the folder when that names none.
+		for from, git := range map[string]string{"first line": fmt.Sprintf(`,"git":{"repository_url":%q,"branch":"b"}`, origin), "folder": ""} {
+			root, st := t.TempDir(), linestore.Wrap(memsession.New())
+			text := `{"type":"session_meta","payload":{"id":"c","cwd":"/w"` + git + "}}\n"
+			f := follow(st, root)
+			f.Git = func(context.Context, string) (string, string) { return origin, "b" }
+			must(t, f.pull(write(t, root, nameOf("10-00-00", "c"), text)))
+			d, err := st.GetSession(bg, account, "c")
+			must(t, err)
+			if d["git_origin"] != want || d["git_branch"] != "b" {
+				t.Errorf("%s from the %s: git_origin = %v, want %s", origin, from, d["git_origin"], want)
+			}
 		}
 	}
 }
@@ -924,9 +933,10 @@ func TestLimitsSamplePicksTheNewestTokenCount(t *testing.T) {
 	empty := codex.Line{Value: map[string]any{"type": "event_msg", "timestamp": "2026-12-23T10:03:00Z", "payload": map[string]any{"type": "token_count"}}}
 	r := &codex.Rollout{Meta: codex.Meta{SessionID: "s", ThreadID: "s"}}
 	now := time.Date(2026, 12, 23, 10, 5, 0, 0, time.UTC)
-	in, ok := codex.LimitsSample(r, []codex.Line{count("2026-12-23T10:01:00Z", 100), count("2026-12-23T10:02:00Z", 200), empty}, now)
-	if !ok || in.SessionID != "s" || in.Cwd != "/w200" || in.Model["id"] != "gpt-x" || in.ContextWindow["used_percentage"] != 20.0 {
-		t.Errorf("sample = %+v, %v", in, ok)
+	in, at, ok := codex.LimitsSample(r, []codex.Line{count("2026-12-23T10:01:00Z", 100), count("2026-12-23T10:02:00Z", 200), empty}, now)
+	if !ok || in.SessionID != "s" || in.Cwd != "/w200" || in.Model["id"] != "gpt-x" || in.ContextWindow["used_percentage"] != 20.0 ||
+		!at.Equal(time.Date(2026, 12, 23, 10, 2, 0, 0, time.UTC)) {
+		t.Errorf("sample = %+v, %v, %v", in, at, ok)
 	}
 	for name, tc := range map[string]struct {
 		r     *codex.Rollout
@@ -938,7 +948,7 @@ func TestLimitsSamplePicksTheNewestTokenCount(t *testing.T) {
 		"nothing":                {r, nil},
 		"a subagent's":           {&codex.Rollout{Meta: codex.Meta{SessionID: "s", ThreadID: "c", Subagent: true}}, []codex.Line{count("2026-12-23T10:02:00Z", 1)}},
 	} {
-		if in, ok := codex.LimitsSample(tc.r, tc.lines, now); ok {
+		if in, _, ok := codex.LimitsSample(tc.r, tc.lines, now); ok {
 			t.Errorf("%s: %+v", name, in)
 		}
 	}
@@ -1134,6 +1144,55 @@ func TestASubagentOfAnExcludedSessionIsNotStoredBeforeIt(t *testing.T) {
 	}
 	if len(stored(t, st, thread, other)) != 0 {
 		t.Error("it is stored")
+	}
+}
+
+// One file in an excluded folder ends the whole session, its own thread's or a
+// subagent's, whichever is read first and in every process.
+func TestASubagentInAnExcludedFolderEndsTheSession(t *testing.T) {
+	const sibling = "01a2b000-0000-7000-8000-000000000003"
+	excluded := func(dir string) bool { return dir == "/secret" }
+	sub := func(id, cwd string) string {
+		return fmt.Sprintf(`{"timestamp":"2026-12-23T10:00:05Z","type":"session_meta","payload":{"id":%q,"session_id":%q,"timestamp":"2026-12-23T10:00:05Z","cwd":%q}}`+"\n", id, thread, cwd) + messages(id, 0, 2)
+	}
+	for name, hidden := range map[string]string{
+		"from its first line": sub(child, "/secret"),
+		"later":               sub(child, "/work") + turn("/secret", "m"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, st := t.TempDir(), linestore.Wrap(memsession.New())
+			start := func() *follower {
+				f := follow(st, root)
+				f.Excluded = excluded
+				return f
+			}
+			text := madeUp(thread, "2026-12-23T10:00:00Z", "/work", 2)
+			rel := write(t, root, nameOf("10-00-00", thread), text)
+			f := start()
+			must(t, f.pull(rel))
+			sub1 := write(t, root, nameOf("10-00-05", child), hidden)
+			sub2 := write(t, root, nameOf("10-00-06", sibling), sub(sibling, "/work"))
+			if err := f.pull(sub1); !errors.Is(err, codex.ErrExcluded) {
+				t.Fatal(err)
+			}
+			appendTo(t, root, rel, messages("the helper's answer", 0, 1))
+			for i, f := range []*follower{f, start(), start()} {
+				for _, r := range [][]string{{rel, sub2}, {rel, sub2}, {sub2, rel}}[i] {
+					if err := f.pull(r); !errors.Is(err, codex.ErrExcluded) {
+						t.Errorf("process %d, %s: %v", i+1, r, err)
+					}
+				}
+			}
+			same(t, "the thread", st, thread, "", text)
+			for _, id := range []string{child, sibling} {
+				if n := len(stored(t, st, thread, id)); n != 0 {
+					t.Errorf("%d lines of %s are stored", n, id)
+				}
+			}
+			// Another session of that time is not touched.
+			const other = "01a2b000-0000-7000-8000-000000000004"
+			must(t, start().pull(write(t, root, nameOf("10-00-01", other), madeUp(other, "2026-12-23T10:00:01Z", "/work", 1))))
+		})
 	}
 }
 

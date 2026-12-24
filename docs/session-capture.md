@@ -61,7 +61,8 @@ sessions, from the files Codex keeps under `~/.codex/sessions`
 nothing there. Restart the daemon after you change it.
 
 - Every line is stored as Codex wrote it, with redaction and `excludePaths`
-  applied. A session that enters an excluded folder stores nothing more.
+  applied. A session that enters an excluded folder, itself or by a subagent,
+  stores nothing more.
 - A subagent's lines go under the session that started it.
 - Hook events come from Codex's own hooks
   ([Codex hooks](other-agents.md#codex-hooks-opt-in)), which run only after you
@@ -69,6 +70,8 @@ nothing there. Restart the daemon after you change it.
 - `mind-palace session status` lists the sessions of which no hook event comes,
   and the files that are not stored further, with the reason. When Codex wrote a
   file anew (`rewritten`), `session forget <session>` lets the daemon store it again.
+  `store-error` means that the store has failed for some minutes; the daemon keeps
+  trying.
 - After `session forget`, a session comes back when Codex's file for it changes or
   the daemon starts within a day of the last change. Exclude the folder or delete
   the file to keep it out.

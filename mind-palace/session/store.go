@@ -575,6 +575,12 @@ type Store interface {
 	// session-agents) and may scan the collection. ErrUnsupported on a
 	// remote store.
 	AgentEventSessions(ctx context.Context, agent string) ([]SessionRef, error)
+	// HasHookEvent reports whether a hook of agent sent an event of the
+	// session: one that names the agent in clued_agent, which the records
+	// clued writes itself do not. It counts the account's events and those
+	// without an account, as an event that a hook left in the write-ahead
+	// log is stored. ErrUnsupported on a remote store.
+	HasHookEvent(ctx context.Context, accountID, sessionID, agent string) (bool, error)
 	// UpsertTranscriptLines is an unordered bulk upsert on {session_id, seq};
 	// created_at is set on insert only. Like the two subagent writes it
 	// writes line, agent, agent_line, original and original_bytes as one

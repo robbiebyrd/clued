@@ -19,7 +19,10 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
+	"github.com/robbiebyrd/clued/mind-palace/session/limits"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
+	"github.com/robbiebyrd/clued/mind-palace/session/redact"
+	"github.com/robbiebyrd/clued/mind-palace/session/sessiontest"
 )
 
 // codexFixture is a daemon with a Codex sessions folder. start begins to
@@ -127,6 +130,11 @@ func rolloutLines(tag string, n int) string {
 		fmt.Fprintf(&b, `{"timestamp":"2026-12-23T10:00:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"%s %d"}]}}`+"\n", tag, i)
 	}
 	return b.String()
+}
+
+// rolloutLinesNow is rolloutLines of this moment.
+func rolloutLinesNow(tag string, n int) string {
+	return strings.ReplaceAll(rolloutLines(tag, n), "2026-12-23T10:00:01Z", time.Now().UTC().Format(time.RFC3339Nano))
 }
 
 func turnLine(cwd, model string) string {
@@ -278,7 +286,7 @@ func TestCodexSessionWithoutHooksIsReported(t *testing.T) {
 			f.d.codex.grace = 50 * time.Millisecond
 		}
 		f.start()
-		path := f.write(t, rolloutName("10-00-00", codexThread), rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 2))
+		path := f.write(t, rolloutName("10-00-00", codexThread), rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 2)+rolloutLinesNow("now", 1))
 		eventually(t, "the session without hooks", func() bool {
 			return slices.Equal(f.d.codexReport().HooksMissing, []string{codexThread})
 		})
@@ -297,7 +305,7 @@ func TestCodexSessionWithoutHooksIsReported(t *testing.T) {
 		if got := header(); got != "" || len(f.d.codexReport().HooksMissing) != 0 {
 			t.Errorf("after a hook event: %q", got)
 		}
-		appendText(t, path, rolloutLines("more", 1))
+		appendText(t, path, rolloutLinesNow("more", 1))
 		time.Sleep(150 * time.Millisecond)
 		if got := header(); got != "" {
 			t.Errorf("later: %q", got)
@@ -309,7 +317,7 @@ func TestCodexSessionWithoutHooksIsReported(t *testing.T) {
 		g.d.codex.grace = 50 * time.Millisecond
 		g.start()
 		time.Sleep(30 * time.Millisecond)
-		appendText(t, path, rolloutLines("again", 1))
+		appendText(t, path, rolloutLinesNow("again", 1))
 		time.Sleep(200 * time.Millisecond)
 		if got := g.d.codexReport().HooksMissing; len(got) != 0 {
 			t.Errorf("after a restart: %v", got)
@@ -332,6 +340,79 @@ func TestAnOldCodexSessionIsNotMissingHooks(t *testing.T) {
 		f.start()
 		f.holds(t, codexThread, "", text)
 		time.Sleep(100 * time.Millisecond)
+		if got := f.d.codexReport().HooksMissing; len(got) != 0 {
+			t.Errorf("missing = %v", got)
+		}
+	})
+}
+
+// A hook that found no daemon leaves its events in the write-ahead log. They
+// are hook events all the same, for this daemon and for the next one.
+func TestHooksInTheWriteAheadLogAreNotMissing(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		f := newCodexFixture(t, nil, nil)
+		path := f.write(t, rolloutName("10-00-00", codexThread), rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 1))
+		ev := codexHook("UserPromptSubmit", codexThread, path)
+		ev["account_id"], ev["created_at"] = testAccount, time.Now().UTC().Format(time.RFC3339Nano)
+		if err := f.d.appendWAL(ev); err != nil {
+			t.Fatal(err)
+		}
+		f.d.flushWAL(context.Background())
+		for i := range 2 {
+			f.d.codex.grace = 30 * time.Millisecond
+			f.start()
+			time.Sleep(30 * time.Millisecond)
+			appendText(t, path, rolloutLinesNow("now", 1)+countLine(time.Now(), 100))
+			f.holds(t, codexThread, "", readText(t, path))
+			time.Sleep(150 * time.Millisecond)
+			if got := f.d.codexReport().HooksMissing; len(got) != 0 {
+				t.Errorf("daemon %d: missing = %v", i+1, got)
+			}
+			f.settle()
+			f = f.again(t)
+		}
+
+		// What clued writes itself is no hook event.
+		other := f.write(t, rolloutName("11-00-00", codexChild), rolloutText(codexChild, codexChild, "2026-12-23T11:00:00Z", "/work", 1))
+		f.d.codex.grace = 30 * time.Millisecond
+		f.start()
+		appendText(t, other, turnLine("/work", "gpt-a")+countLine(time.Now(), 100))
+		eventually(t, "the session without hooks", func() bool { return slices.Equal(f.d.codexReport().HooksMissing, []string{codexChild}) })
+		if n := len(limitEvents(t, f.store, codexChild)); n != 1 {
+			t.Errorf("%d samples, want 1", n)
+		}
+
+		// An event that comes by the log later counts as well.
+		if err := f.d.appendWAL(codexHook("UserPromptSubmit", codexChild, other)); err != nil {
+			t.Fatal(err)
+		}
+		f.d.flushWAL(context.Background())
+		appendText(t, other, rolloutLinesNow("on", 1))
+		eventually(t, "the end of the report", func() bool { return len(f.d.codexReport().HooksMissing) == 0 })
+	})
+}
+
+// Only a line that Codex wrote since the daemon started says that a session
+// goes on. A file that was touched, or copied here, has none.
+func TestATouchedCodexFileIsNoActivity(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		f := newCodexFixture(t, nil, nil)
+		text := rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 2)
+		path := f.write(t, rolloutName("10-00-00", codexThread), text)
+		hourAgo := time.Now().Add(-time.Hour)
+		if err := os.Chtimes(path, hourAgo, hourAgo); err != nil {
+			t.Fatal(err)
+		}
+		f.d.codex.grace = 10 * time.Millisecond
+		f.start()
+		f.holds(t, codexThread, "", text)
+		if err := os.Chtimes(path, time.Now(), time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		copied := strings.ReplaceAll(text, codexThread, codexChild)
+		f.write(t, rolloutName("10-00-00", codexChild), copied)
+		f.holds(t, codexChild, "", copied)
+		time.Sleep(150 * time.Millisecond)
 		if got := f.d.codexReport().HooksMissing; len(got) != 0 {
 			t.Errorf("missing = %v", got)
 		}
@@ -497,18 +578,22 @@ func TestExcludedCodexSessionsAreNotStored(t *testing.T) {
 		if err := os.Symlink(real, link); err != nil {
 			t.Fatal(err)
 		}
-		const linked = "01a2b000-0000-7000-8000-000000000003"
+		const linked, address, undecodable = "01a2b000-0000-7000-8000-000000000003", "01a2b000-0000-7000-8000-000000000004", "01a2b000-0000-7000-8000-000000000005"
 		f := newCodexFixture(t, nil, func(o *Options) { o.Config.ExcludePaths = []string{"/secret", link} }).start()
 		text := rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 2)
 		moving := f.write(t, rolloutName("10-00-00", codexThread), text)
 		f.holds(t, codexThread, "", text)
 		f.write(t, rolloutName("10-00-01", codexChild), rolloutText(codexChild, codexChild, "2026-12-23T10:00:00Z", "/secret/x", 2))
 		f.write(t, rolloutName("10-00-02", linked), rolloutText(linked, linked, "2026-12-23T10:00:00Z", filepath.Join(real, "x"), 2))
+		f.write(t, rolloutName("10-00-03", address), rolloutText(address, address, "2026-12-23T10:00:00Z", "file://"+real+"/x", 2))
+		f.write(t, rolloutName("10-00-04", undecodable), rolloutText(undecodable, undecodable, "2026-12-23T10:00:00Z", "file:///work/%zz", 2))
 		appendText(t, moving, turnLine("/secret", "m")+rolloutLines("hidden", 2)+turnLine("/work", "m")+rolloutLines("back", 2))
 		time.Sleep(200 * time.Millisecond)
 		f.holds(t, codexThread, "", text)
-		if sessionDoc(f.store, codexChild) != nil || sessionDoc(f.store, linked) != nil {
-			t.Error("an excluded session is stored")
+		for _, id := range []string{codexChild, linked, address, undecodable} {
+			if sessionDoc(f.store, id) != nil {
+				t.Errorf("the excluded session %s is stored", id)
+			}
 		}
 		if r := f.d.codexReport(); len(r.Stopped)+len(r.HooksMissing) != 0 {
 			t.Errorf("report = %+v", r)
@@ -568,6 +653,66 @@ func TestATokenCountGivesALimitsSample(t *testing.T) {
 	})
 }
 
+// A line that is not in the store is read again by each new daemon: behind one
+// that is too large, and every one without content. It gives no second sample,
+// and the shortest gap between two samples holds across a restart.
+func TestARestartGivesNoSecondLimitsSample(t *testing.T) {
+	for name, wrap := range map[string]func(session.Store) session.Store{
+		"behind a line that is too large": func(st session.Store) session.Store { return linestore.Wrap(sessiontest.WithLineLimit(st, 4096)) },
+		"without content": func(st session.Store) session.Store {
+			no := false
+			st, err := redact.FromConfig(linestore.Wrap(st), session.Config{CaptureContent: &no})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return st
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachStore(t, func(t *testing.T) {
+				f := newCodexFixture(t, wrap(storeUnderTest), nil)
+				large := strings.Replace(rolloutLines("x", 1), `"x 0"`, `"`+strings.Repeat("x", 5000)+`"`, 1)
+				path := f.write(t, rolloutName("10-00-00", codexThread), rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 0)+
+					large+turnLine("/work", "gpt-a")+countLine(time.Now(), 400))
+				for i := range 4 {
+					f.start()
+					eventually(t, "the sample", func() bool { return len(limitEvents(t, f.store, codexThread)) > 0 })
+					time.Sleep(60 * time.Millisecond)
+					if i == 2 {
+						appendText(t, path, countLine(time.Now(), 900))
+						time.Sleep(60 * time.Millisecond)
+					}
+					f.settle()
+					if got := limitEvents(t, f.store, codexThread); len(got) != 1 || got[0].Map("context_window")["used_percentage"] != 40.0 {
+						t.Fatalf("daemon %d: samples = %v, want the first alone", i+1, got)
+					}
+					f.logs.mu.Lock()
+					f.logs.buf.Reset() // the line that is too large is named
+					f.logs.mu.Unlock()
+					f = f.again(t)
+				}
+
+				// The first token_count after the gap gives the next one.
+				w := f.d.codex
+				old := limits.Input{SessionID: codexThread, ContextWindow: map[string]any{"used_percentage": 70.0}}
+				for _, tc := range []struct {
+					at, now time.Duration
+					want    int
+				}{{-time.Hour, time.Minute, 1}, {time.Second, 10 * time.Second, 1}, {time.Second, 20 * time.Second, 2}} {
+					clear(w.sampled)
+					first := limitEvents(t, f.store, codexThread)[0]["created_at"].(time.Time)
+					w.samples[codexThread] = codexSample{old, first.Add(tc.at)}
+					w.sample(context.Background(), first.Add(tc.now))
+					f.settle()
+					if n := len(limitEvents(t, f.store, codexThread)); n != tc.want {
+						t.Errorf("a count of %v after the sample, seen %v after it: %d samples, want %d", tc.at, tc.now, n, tc.want)
+					}
+				}
+			})
+		})
+	}
+}
+
 func readText(t *testing.T, path string) string {
 	t.Helper()
 	raw, err := os.ReadFile(path)
@@ -608,6 +753,66 @@ func TestAStoreThatIsDownIsTriedAgain(t *testing.T) {
 		f.logs.buf.Reset()
 		f.logs.mu.Unlock()
 	})
+}
+
+// A failure that lasts is said in the report, until the file is stored.
+func TestAFileThatKeepsFailingIsReported(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		st := &flaky{Store: linestore.Wrap(storeUnderTest)}
+		st.down.Store(true)
+		f := newCodexFixture(t, st, nil)
+		if f.d.codex.patience != codexPatience {
+			t.Errorf("patience = %v", f.d.codex.patience)
+		}
+		f.d.codex.patience = 150 * time.Millisecond
+		f.start()
+		one, two := rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 3), rolloutText(codexThread, codexThread, "2026-12-23T11:00:00Z", "/work", 2)
+		first := f.write(t, rolloutName("10-00-00", codexThread), one)
+		f.write(t, rolloutName("11-00-00", codexThread), two)
+		eventually(t, "the failure", func() bool { return f.logs.String() != "" })
+		if s := f.stopped("store-error"); s != nil {
+			t.Errorf("reported at once: %+v", s)
+		}
+		eventually(t, "the reports", func() bool { return len(f.d.codexReport().Stopped) == 2 })
+		if s := f.stopped("store-error"); s == nil || s.SessionID != codexThread || s.File != filepath.Join("2026", "12", "23", filepath.Base(first)) {
+			t.Errorf("report = %+v", s)
+		}
+		time.Sleep(100 * time.Millisecond)
+		if n := strings.Count(f.logs.String(), "\n"); n != 4 { // for each file the first failure and the report
+			t.Errorf("%d log lines:\n%s", n, f.logs)
+		}
+		st.down.Store(false)
+		f.holds(t, codexThread, "", one, two)
+		eventually(t, "the end of the reports", func() bool { return len(f.d.codexReport().Stopped) == 0 })
+		f.logs.mu.Lock()
+		f.logs.buf.Reset()
+		f.logs.mu.Unlock()
+	})
+}
+
+func TestAFileThatCannotBeReadIsReported(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	f := newCodexFixture(t, linestore.Wrap(memsession.New()), nil)
+	f.d.codex.patience = 0
+	path := f.write(t, rolloutName("10-00-00", codexThread), rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 1))
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	f.start()
+	eventually(t, "the report", func() bool { return f.stopped("unreadable") != nil })
+	if s := f.stopped("unreadable"); s.ThreadID != codexThread || s.SessionID != "" {
+		t.Errorf("report = %+v", s)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.holds(t, codexThread, "", readText(t, path))
+	eventually(t, "the end of the report", func() bool { return len(f.d.codexReport().Stopped) == 0 })
+	f.logs.mu.Lock()
+	f.logs.buf.Reset()
+	f.logs.mu.Unlock()
 }
 
 func TestIdleCodexFilesAreNotOpened(t *testing.T) {

@@ -189,7 +189,7 @@ func (s *Store) excludes(accountID, sessionID string, paths ...string) bool {
 		return s.isExcluded(accountID, sessionID)
 	}
 	for _, p := range paths {
-		if folder, ok := folderOf(p); !ok || s.Exclude.Excludes(folder) {
+		if folder, ok := Folder(p); !ok || s.Exclude.Excludes(folder) {
 			s.mark(accountID, sessionID)
 			return true
 		}
@@ -199,11 +199,11 @@ func (s *Store) excludes(accountID, sessionID string, paths ...string) bool {
 
 const scheme = "file:"
 
-// folderOf is the folder that path names, false when it is an address that
+// Folder is the folder that path names, false when it is an address that
 // cannot be decoded. It reads the ways to write an address that Codex does
 // not use as well (another case, one slash), and gives the path of an address
 // with slashes, as the globs have them.
-func folderOf(path string) (string, bool) {
+func Folder(path string) (string, bool) {
 	if !isAddress(path) {
 		return path, true
 	}

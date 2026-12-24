@@ -357,6 +357,11 @@ func (s *Store) AgentEventSessions(context.Context, string) ([]session.SessionRe
 	return nil, session.ErrUnsupported
 }
 
+// HasHookEvent has no route: the daemon asks, where the store is local.
+func (s *Store) HasHookEvent(context.Context, string, string, string) (bool, error) {
+	return false, session.ErrUnsupported
+}
+
 func (s *Store) BashEvents(ctx context.Context, q session.CommandQuery) ([]session.CommandRow, error) {
 	if err := s.requireAgentEvents(ctx, "command search"); err != nil {
 		return nil, err

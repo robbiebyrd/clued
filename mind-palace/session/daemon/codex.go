@@ -28,6 +28,8 @@ const (
 	// codexGrace is how long a session may be captured without a hook event
 	// before it is reported.
 	codexGrace = time.Minute
+	// codexPatience is how long a file may fail before it is reported.
+	codexPatience = 3 * time.Minute
 	// codexRetry is the first wait after a failure, doubled up to
 	// codexMaxRetry.
 	codexRetry    = 2 * time.Second
@@ -50,7 +52,7 @@ type codexWatch struct {
 	wake    chan struct{}
 	started time.Time
 
-	sweep, grace, retry, recheck time.Duration // tests shorten them
+	sweep, grace, patience, retry, recheck time.Duration // tests shorten them
 
 	// Only the goroutine uses these.
 	files     map[string]*codexFile
@@ -61,7 +63,7 @@ type codexWatch struct {
 	tick      time.Time
 	refused   map[string]bool
 	active    map[string]time.Time // sessions not known to have hooks, by first activity
-	samples   map[string]limits.Input
+	samples   map[string]codexSample
 	sampled   map[string]*limits.Sample
 
 	mu      sync.Mutex
@@ -69,6 +71,12 @@ type codexWatch struct {
 	hooked  map[string]bool      // sessions with a hook event
 	missing map[string]bool
 	stopped map[string]daemonsock.CodexStopped
+}
+
+// codexSample is a sample to record, and when Codex wrote it.
+type codexSample struct {
+	limits.Input
+	at time.Time
 }
 
 // codexFile is one file that is followed.
@@ -81,14 +89,15 @@ type codexFile struct {
 	// when that is set, without a change.
 	notBefore, again time.Time
 	delay            time.Duration
+	failing          time.Time // since when it cannot be read or stored
 }
 
 func (d *Daemon) newCodexWatch() *codexWatch {
 	w := &codexWatch{
 		d: d, root: codex.Root(d.opts.Config.CodexSessionsDir), wake: make(chan struct{}, 1),
-		sweep: codexSweep, grace: codexGrace, retry: codexRetry, recheck: codexRecheck,
+		sweep: codexSweep, grace: codexGrace, patience: codexPatience, retry: codexRetry, recheck: codexRecheck,
 		files: map[string]*codexFile{}, refused: map[string]bool{}, active: map[string]time.Time{},
-		samples: map[string]limits.Input{}, sampled: map[string]*limits.Sample{},
+		samples: map[string]codexSample{}, sampled: map[string]*limits.Sample{},
 		hints: map[string]time.Time{}, hooked: map[string]bool{}, missing: map[string]bool{},
 		stopped: map[string]daemonsock.CodexStopped{},
 	}
@@ -100,8 +109,9 @@ func (d *Daemon) newCodexWatch() *codexWatch {
 }
 
 // excludedFolder reports whether excludePaths covers a folder, as it is named
-// or as the folder that its symlinks lead to. Bad patterns are reported where
-// the store is opened.
+// or as the folder that its symlinks lead to. As in the store, a folder can be
+// a file: address, and one that cannot be decoded counts as covered. Bad
+// patterns are reported where the store is opened.
 func excludedFolder(patterns []string) func(string) bool {
 	paths, _ := redact.NewPaths(patterns)
 	if len(paths) == 0 {
@@ -109,7 +119,8 @@ func excludedFolder(patterns []string) func(string) bool {
 	}
 	paths = paths.Real()
 	return func(dir string) bool {
-		if paths.Excludes(filepath.Clean(dir)) {
+		dir, ok := redact.Folder(dir)
+		if !ok || paths.Excludes(filepath.Clean(dir)) {
 			return true
 		}
 		real, err := filepath.EvalSymlinks(dir)
@@ -296,7 +307,7 @@ func (w *codexWatch) takeHints() {
 // look lists the folder and follows the files that changed lately and those
 // that were not there before.
 func (w *codexWatch) look() {
-	files, err := w.list()
+	files, err := w.Files()
 	if err != nil {
 		if !w.refused[""] {
 			w.refused[""] = true
@@ -315,8 +326,8 @@ func (w *codexWatch) look() {
 	w.known = known
 }
 
-// list is the files of the root, listed at most once in a step.
-func (w *codexWatch) list() ([]codex.File, error) {
+// Files is a part of codex.Others. The root is listed at most once in a step.
+func (w *codexWatch) Files() ([]codex.File, error) {
 	if w.listedAt.Before(w.tick) {
 		files, err := w.root.List()
 		if err != nil {
@@ -325,12 +336,6 @@ func (w *codexWatch) list() ([]codex.File, error) {
 		w.listed, w.listedAt = files, w.tick
 	}
 	return w.listed, nil
-}
-
-// OfThread is a part of codex.Others.
-func (w *codexWatch) OfThread(thread string) ([]string, error) {
-	files, err := w.list()
-	return codex.OfThread(files, thread), err
 }
 
 // End is a part of codex.Others.
@@ -352,7 +357,7 @@ func (w *codexWatch) End(ctx context.Context, rel string) (int, error) {
 func (w *codexWatch) pull(ctx context.Context, f *codexFile, info os.FileInfo) error {
 	f.size, f.mtime = info.Size(), info.ModTime()
 	err := w.capture.Pull(ctx, f.Rollout, w)
-	w.sample(ctx)
+	w.sample(ctx, time.Now())
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -361,25 +366,35 @@ func (w *codexWatch) pull(ctx context.Context, f *codexFile, info os.FileInfo) e
 	var stopped *codex.Stopped
 	switch {
 	case err == nil:
-		if !info.ModTime().Before(w.started) {
-			w.sawActivity(f.SessionID, now)
-		}
 	case errors.As(err, &stopped):
 		f.notBefore, f.again = now.Add(w.recheck), now.Add(codexRecheckIdle*w.recheck)
 	case errors.Is(err, codex.ErrWait):
 		f.again = now
 	case errors.Is(err, codex.ErrUnfinished), errors.Is(err, codex.ErrExcluded), errors.Is(err, fs.ErrNotExist):
 	default:
-		if f.delay == 0 {
+		if f.failing.IsZero() {
+			f.failing = now
 			w.d.log.Error("a Codex rollout could not be stored; it is tried again", "file", f.Rel, "err", err)
 		}
 		f.delay = min(max(2*f.delay, w.retry), codexMaxRetry)
 		f.notBefore, f.again = now.Add(f.delay), now.Add(f.delay)
-		return err // what was reported of it before still holds
+		if now.Sub(f.failing) >= w.patience {
+			w.report(f, &codex.Stopped{Reason: failure(err)})
+		}
+		return err // until then what was reported of it before still holds
 	}
-	f.delay = 0
+	f.delay, f.failing = 0, time.Time{}
 	w.report(f, stopped)
 	return err
+}
+
+// failure is the reason to report for an error that lasts.
+func failure(err error) string {
+	var file *fs.PathError
+	if errors.As(err, &file) {
+		return codex.Unreadable
+	}
+	return codex.StoreError
 }
 
 // report keeps what is said of the file, and logs a new reason once.
@@ -403,10 +418,15 @@ func (w *codexWatch) report(f *codexFile, stopped *codex.Stopped) {
 // stored is called with each batch that is in the store.
 func (w *codexWatch) stored(r *codex.Rollout, b codex.Batch) {
 	if len(b.TooLarge) > 0 {
-		w.d.log.Warn("transcript lines too large to store, skipped", "session_id", r.SessionID, "file", r.Rel, "seqs", b.TooLarge)
+		w.d.log.Warn("transcript lines too large to store, nested too deep or with a key the store does not take; skipped", "session_id", r.SessionID, "file", r.Rel, "seqs", b.TooLarge)
 	}
-	if in, ok := codex.LimitsSample(r, b.Lines, time.Now()); ok {
-		w.samples[r.SessionID] = in
+	now := time.Now()
+	if in, at, ok := codex.LimitsSample(r, b.Lines, now); ok {
+		w.samples[r.SessionID] = codexSample{in, at}
+	}
+	// A file that was only touched, or copied here, has no such line.
+	if slices.ContainsFunc(b.Lines, func(l codex.Line) bool { return !l.Time().Before(w.started) }) {
+		w.sawActivity(r.SessionID, now)
 	}
 	f := w.follow(r.Rel)
 	model, err := modeltrack.Lines(w.d.ctx, w.d.opts.Store, w.d.opts.AccountID, b.Transcript, f.model)
@@ -418,30 +438,52 @@ func (w *codexWatch) stored(r *codex.Rollout, b codex.Batch) {
 
 // sample records the samples of what was just read that are due, as the
 // status line of Claude Code does.
-func (w *codexWatch) sample(ctx context.Context) {
+func (w *codexWatch) sample(ctx context.Context, now time.Time) {
+	defer clear(w.samples)
 	for id, in := range w.samples {
-		now := time.Now()
-		if s := in.Sample(now); limits.Due(w.sampled[id], s) {
+		last, known := w.sampled[id]
+		if !known {
+			var err error
+			if last, err = w.lastSample(ctx, id); err != nil {
+				continue // the next token_count gives one
+			}
+			w.sampled[id] = last
+		}
+		if last != nil && !in.at.After(last.At) {
+			continue // that sample was made of this line or of a later one
+		}
+		if s := in.Sample(now); limits.Due(last, s) {
 			w.sampled[id] = &s
 			// A failed insert is in the write-ahead log and logged.
 			_, _ = w.d.ingest.Handle(ctx, in.Event(now))
 		}
 	}
-	clear(w.samples)
+}
+
+// lastSample is the newest sample that the store has of a session, from an
+// earlier daemon, nil when it has none.
+func (w *codexWatch) lastSample(ctx context.Context, id string) (*limits.Sample, error) {
+	docs, err := w.d.opts.Store.LimitSamples(ctx, session.LimitQuery{AccountID: w.d.opts.AccountID, SessionIDs: []string{id}, Limit: 1})
+	if err != nil || len(docs) == 0 {
+		return nil, err
+	}
+	at, _ := docs[0]["created_at"].(time.Time)
+	s := limits.Input{ContextWindow: docs[0].Map("context_window"), RateLimits: docs[0].Map("rate_limits")}.Sample(at)
+	return &s, nil
 }
 
 // sawActivity notes that a session goes on while this daemon runs.
 func (w *codexWatch) sawActivity(id string, now time.Time) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if _, waits := w.active[id]; !waits && !w.hooked[id] && !w.missing[id] {
+	if _, waits := w.active[id]; !waits && !w.hooked[id] {
 		w.active[id] = now
 	}
 }
 
 // checkHooks reports the sessions that were captured for the grace period
-// without any hook event, now or in the time of an earlier daemon: only a hook
-// event gives a session a live state.
+// without any hook event. The store has those of an earlier daemon and those
+// that waited in the write-ahead log, also after the session was reported.
 func (w *codexWatch) checkHooks(ctx context.Context) {
 	for id, since := range w.active {
 		w.mu.Lock()
@@ -451,22 +493,34 @@ func (w *codexWatch) checkHooks(ctx context.Context) {
 			continue
 		}
 		if !hooked {
-			doc, err := w.d.opts.Store.GetSession(ctx, w.d.opts.AccountID, id)
-			if err != nil && !errors.Is(err, session.ErrNotFound) {
+			var err error
+			if hooked, err = w.hadHooks(ctx, id); err != nil {
 				w.active[id] = time.Now() // asked again after another period
 				continue
 			}
-			hooked = doc["live_state"] != nil
 		}
 		delete(w.active, id)
 		w.mu.Lock()
 		if hooked {
 			w.hooked[id] = true
+			delete(w.missing, id)
 		} else if !w.hooked[id] { // an event can have come since
 			w.missing[id] = true
 		}
 		w.mu.Unlock()
 	}
+}
+
+// hadHooks reports whether the store knows of a hook event of the session.
+// Only one gives a session a live state, but the daemon sets none for an event
+// from the write-ahead log.
+func (w *codexWatch) hadHooks(ctx context.Context, id string) (bool, error) {
+	st, account := w.d.opts.Store, w.d.opts.AccountID
+	doc, err := st.GetSession(ctx, account, id)
+	if err != nil && !errors.Is(err, session.ErrNotFound) || doc["live_state"] != nil {
+		return err == nil, err
+	}
+	return st.HasHookEvent(ctx, account, id, session.AgentCodex)
 }
 
 // codexFolder is the folder a Codex session is in, from the rollout file that
