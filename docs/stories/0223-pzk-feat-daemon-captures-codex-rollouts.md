@@ -3,11 +3,12 @@ id: 0223-pzk
 title: Daemon captures Codex rollouts
 purpose: The local daemon stores each Codex rollout where it belongs, keeps transcripts even if hooks are skipped, and reports skipped hooks.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-21T14:50:51.636Z"
-updated: "2026-12-23T22:24:43.802Z"
+updated: "2026-12-24T01:15:21.286Z"
 started: "2026-12-23T22:24:42.750Z"
+completed: "2026-12-24T01:15:21.286Z"
 tags:
   - codex
   - capture
@@ -23,6 +24,8 @@ links:
   specs:
     - docs/plans/0030-nrn-dsgn-clued-for-codex-and-other-agents-through-open-standards.md
     - docs/plans/0032-z7t-impl-implement-clued-for-codex-and-other-agents.md
+  web:
+    PR 152: https://github.com/robbiebyrd/clued/pull/152
   stories:
     - ["0220-52i", "depends"]
     - ["0298-imh", "depends"]
@@ -32,11 +35,11 @@ links:
     - ["0041-he5", "included"]
 progress:
   "1":
-    status: in_progress
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
@@ -63,10 +66,10 @@ Shared code that places a rollout by its first line, as "Which Codex file goes w
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test -race ./session/daemon ./session/agents/codex`: a daemon started between two hooks of the recorded subagent keeps both files apart; two files of one thread are both stored; a changed first line stops capture and is reported; a file whose first line is no `session_meta` stores nothing
-- [ ] VERIFY: `cd mind-palace && go test -race ./session/daemon`: an excluded folder stores nothing, also without a hook event; with `codexCapture` off nothing under the Codex root is opened
-- [ ] VERIFY: `cd mind-palace && go test ./session/transcriptgolden/ && git diff --exit-code $(git merge-base origin/main HEAD) -- session/transcriptgolden/testdata && test -z "$(git status --porcelain -- session/transcriptgolden/testdata)"`: Claude Code output is unchanged
-- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
+- [x] VERIFY: `cd mind-palace && go test -race ./session/daemon ./session/agents/codex`: a daemon started between two hooks of the recorded subagent keeps both files apart; two files of one thread are both stored; a changed first line stops capture and is reported; a file whose first line is no `session_meta` stores nothing
+- [x] VERIFY: `cd mind-palace && go test -race ./session/daemon`: an excluded folder stores nothing, also without a hook event; with `codexCapture` off nothing under the Codex root is opened
+- [x] VERIFY: `cd mind-palace && go test ./session/transcriptgolden/ && git diff --exit-code $(git merge-base origin/main HEAD) -- session/transcriptgolden/testdata && test -z "$(git status --porcelain -- session/transcriptgolden/testdata)"`: Claude Code output is unchanged
+- [x] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 
 ## Work Log
 
@@ -77,3 +80,5 @@ Shared code that places a rollout by its first line, as "Which Codex file goes w
 ### 2026-12-23T22:12:49.317Z - 2026-12-23: 0220-52i is merged (PR 147); waits only on 0298-imh, whose last two parts are built and in review.
 
 ### 2026-12-23T22:24:41.113Z - Unblocked and started 2026-12-23: 0220-52i (PR 147) and 0298-imh (PR 150) are merged.
+
+### 2026-12-24T01:15:20.317Z - Merged 2026-12-24 (PR 152). The full suite passed with MongoDB; the findings of four reviews are corrected. Not yet run with a live Codex: that is in 0285-bbw.

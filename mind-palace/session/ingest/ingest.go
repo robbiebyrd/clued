@@ -278,7 +278,7 @@ func (s *Service) upsertSession(ctx context.Context, seen sessionSeen, state *se
 // marked found, the info would never be set. gitLookup stays set while it
 // waits, so later events start no second lookup.
 func (s *Service) fillGitInfo(ctx context.Context, sessionID, cwd string, state *sessionState) {
-	s.awaitStored(ctx, sessionID)
+	s.AwaitStored(ctx, sessionID)
 	origin, branch := s.lookupGit(ctx, cwd)
 	s.mu.Lock()
 	state.gitLookup = false
@@ -304,7 +304,7 @@ const MemoryOffField = "clued_memory"
 // upsert failed and logged it) is not logged again: the mark is dropped, and
 // the service does not retry the upsert.
 func (s *Service) markMemoryOff(ctx context.Context, sessionID string) {
-	s.awaitStored(ctx, sessionID)
+	s.AwaitStored(ctx, sessionID)
 	sctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
 	if err := s.Store.SetSessionMeta(sctx, s.AccountID, sessionID, session.Doc{"memory": "off"}); err != nil && !errors.Is(err, session.ErrNotFound) && ctx.Err() == nil {
@@ -317,7 +317,7 @@ func (s *Service) markMemoryOff(ctx context.Context, sessionID string) {
 // store does not have (that upsert failed and logged it) is not logged
 // again: the model is dropped, and the service does not retry the upsert.
 func (s *Service) observeModel(ctx context.Context, sessionID, model string) {
-	s.awaitStored(ctx, sessionID)
+	s.AwaitStored(ctx, sessionID)
 	sctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
 	if _, err := modeltrack.Observe(sctx, s.Store, s.AccountID, sessionID, model, -1, time.Now(), modeltrack.SourceLimits); err != nil && !errors.Is(err, session.ErrNotFound) && ctx.Err() == nil {
@@ -356,7 +356,7 @@ func (s *Service) queueState(ctx context.Context, sessionID string, w stateWrite
 // write queued after a newer one was made (its event was stored first but
 // queued later) is stale and the store ignores it.
 func (s *Service) writeNextState(ctx context.Context, sessionID string, st *sessionState) {
-	s.awaitStored(ctx, sessionID)
+	s.AwaitStored(ctx, sessionID)
 	st.writing.Lock()
 	defer st.writing.Unlock()
 	s.mu.Lock()
@@ -392,9 +392,9 @@ func (s *Service) observeState(ctx context.Context, sessionID string, w stateWri
 	s.mu.Unlock()
 }
 
-// awaitStored returns once the session's first-sight upsert has returned,
+// AwaitStored returns once the session's first-sight upsert has returned,
 // or ctx has ended; at once for a session this service does not track.
-func (s *Service) awaitStored(ctx context.Context, sessionID string) {
+func (s *Service) AwaitStored(ctx context.Context, sessionID string) {
 	s.mu.Lock()
 	st := s.seen[sessionID]
 	s.mu.Unlock()

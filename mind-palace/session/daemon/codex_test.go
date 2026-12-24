@@ -892,6 +892,26 @@ func TestABackfillBesideTheDaemon(t *testing.T) {
 	})
 }
 
+// A folder can give way to a file of its name. What was in it is gone.
+func TestAFileWhoseFolderIsGoneIsNotReported(t *testing.T) {
+	f := newCodexFixture(t, linestore.Wrap(memsession.New()), nil)
+	f.d.codex.patience = 0
+	path := f.write(t, rolloutName("10-00-00", codexThread), rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 1))
+	f.d.codex.step(t.Context())
+	if len(f.d.codex.files) != 1 {
+		t.Fatalf("%d files are followed, want 1", len(f.d.codex.files))
+	}
+	day := filepath.Dir(path)
+	if err := errors.Join(os.Rename(day, day+"-old"), os.WriteFile(day, nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	f.d.codex.nextSweep = time.Now().Add(time.Hour)
+	f.d.codex.step(t.Context())
+	if s := f.d.codexReport().Stopped; len(s) != 0 || len(f.d.codex.files) != 0 {
+		t.Errorf("reported %+v, %d files are followed; want none", s, len(f.d.codex.files))
+	}
+}
+
 func TestIdleCodexFilesAreNotOpened(t *testing.T) {
 	f := newCodexFixture(t, linestore.Wrap(memsession.New()), nil)
 	old := time.Now().Add(-48 * time.Hour)
