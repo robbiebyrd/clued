@@ -550,6 +550,125 @@ func TestCodexRecordsTheModel(t *testing.T) {
 	}
 }
 
+// usage is a usage record of a thread, which names the model that answered.
+func usage(at, id, model string) string {
+	return fmt.Sprintf(`{"timestamp":%q,"type":"token_usage_record","payload":{"thread_id":%q,"model":%q,"usage":{"input_tokens":1}}}`+"\n", at, id, model)
+}
+
+// A usage record names the model too, and it can be another one than that of
+// the turn_context. A second run comes to the same model as the first one.
+func TestCodexFindsTheSameModelInASecondRun(t *testing.T) {
+	const start = "2026-12-20T10:00:0"
+	head := rollout(thread, thread, "10-00-00", "/w", "gpt-6", 0)
+	for name, text := range map[string]string{
+		"another model answers": head + usage(start+"1Z", thread, "gpt-6") + usage(start+"2Z", thread, "gpt-6-mini") +
+			usage(start+"3Z", thread, "gpt-6-mini") + messages(start+"4Z", "end", 1),
+		"the usage of the parent of a fork": head + turn(start+"2Z", "/w", "gpt-6-mini") + usage(start+"3Z", other, "gpt-5") +
+			messages(start+"4Z", "end", 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			sessiontest.EachStore(t, func(t *testing.T, inner session.Store) {
+				root, st := t.TempDir(), linestore.Wrap(inner)
+				write(t, root, rolloutName("10-00-00", thread), text)
+				for run := 1; run <= 3; run++ {
+					runCodex(t, st, root)
+					d := getSession(t, st, thread)
+					model, _ := d.String("model")
+					at, _ := d["model_changed_at"].(time.Time)
+					if events := hookEvents(t, st, thread); model != "gpt-6-mini" || len(events) != 2 || !at.Equal(time.Date(2026, 12, 20, 10, 0, 2, 0, time.UTC)) {
+						t.Errorf("run %d: model %q since %v with the events %v, want gpt-6-mini since 10:00:02 with 2", run, model, at, events)
+					}
+				}
+			})
+		})
+	}
+}
+
+// After a run that was cut off, the model has the time of the line that first
+// names it, as after a whole run, and not that of the last line.
+func TestCodexDatesTheModelByItsLineAfterAnInterruptedRun(t *testing.T) {
+	const start = "2026-12-20T10:00:0"
+	root := t.TempDir()
+	write(t, root, rolloutName("10-00-00", thread), rollout(thread, thread, "10-00-00", "/w", "m-a", 1)+
+		turn(start+"3Z", "/w", "m-b")+usage(start+"5Z", thread, "m-b")+messages(start+"9Z", "end", 1))
+	for n := 0; ; n++ {
+		st := linestore.Wrap(memsession.New())
+		first := &writes{Store: st, limited: true, left: n}
+		runCodex(t, first, root)
+		runCodex(t, st, root)
+		d := getSession(t, st, thread)
+		model, _ := d.String("model")
+		if at, _ := d["model_changed_at"].(time.Time); model != "m-b" || !at.Equal(time.Date(2026, 12, 20, 10, 0, 3, 0, time.UTC)) {
+			t.Errorf("after write %d the model is %q since %v, want m-b since 10:00:03", n, model, at)
+		}
+		if first.n <= n {
+			return
+		}
+	}
+}
+
+// silent is a store that answers nothing after some reads of a session, each
+// of which begins a file.
+type silent struct {
+	session.Store
+	reads, left int
+}
+
+func (s *silent) GetSession(ctx context.Context, account, id string) (session.Doc, error) {
+	if s.reads++; s.reads > s.left {
+		return nil, errDown
+	}
+	return s.Store.GetSession(ctx, account, id)
+}
+
+// manyFiles is a folder with the files of n sessions.
+func manyFiles(t *testing.T, n int) (root string, ids []string) {
+	t.Helper()
+	root = t.TempDir()
+	for i := range n {
+		id := fmt.Sprintf("01a2b000-0000-7000-8000-0000000001%02d", i)
+		at := fmt.Sprintf("10-00-%02d", i)
+		write(t, root, rolloutName(at, id), rollout(id, id, at, "/w", "m", 1))
+		ids = append(ids, id)
+	}
+	return root, ids
+}
+
+// Each request to a store that does not answer takes its whole timeout, so the
+// run does not go through all files. It says how many are left, and the next
+// run stores them.
+func TestCodexStopsWhenTheStoreDoesNotAnswer(t *testing.T) {
+	root, _ := manyFiles(t, 40)
+	st := linestore.Wrap(memsession.New())
+	down := &silent{Store: st, left: 10}
+	stats, logs := runCodex(t, down, root)
+	if tried := len(stats.Stopped); stats.Files != 40 || tried != 5 || stats.NotTried == 0 || stats.Lines == 0 || stats.Lines != 3*(40-tried-stats.NotTried) {
+		t.Errorf("stats = %+v", stats)
+	}
+	if n := down.reads - down.left; n != 6 {
+		t.Errorf("%d requests were sent to a store that does not answer, want one for each of 5 files and one to ask", n)
+	}
+	if strings.Count(logs, "\n") != 6 || strings.Count(logs, "does not answer") != 1 {
+		t.Errorf("logs = %s", logs)
+	}
+	if next, logs := runCodex(t, st, root); next.Files != 40 || next.NotTried != 0 || next.Lines != 3*40-stats.Lines || logs != "" {
+		t.Errorf("the next run: %+v, logs %q", next, logs)
+	}
+}
+
+// Files that a store refuses, though it answers, do not keep the others out,
+// however many come after each other: the next run would stop there as well.
+func TestCodexGoesOnWhenTheStoreRefusesManyFiles(t *testing.T) {
+	root, ids := manyFiles(t, 14)
+	var st session.Store = linestore.Wrap(memsession.New())
+	for _, id := range ids[:12] {
+		st = refusing{st, id}
+	}
+	if stats, _ := runCodex(t, st, root); stats.Files != 14 || len(stats.Stopped) != 12 || stats.NotTried != 0 || stats.Lines != 6 {
+		t.Errorf("stats = %+v", stats)
+	}
+}
+
 // racing calls a function before one of its writes or reads, once.
 type racing struct {
 	session.Store

@@ -117,47 +117,88 @@ func (r Root) Open(rel string) (*os.File, error) {
 
 // List is every rollout file of the root, by path. It reads folders only and
 // opens no file. A root that does not exist has none.
-func (r Root) List() ([]File, error) { return r.list(".jsonl") }
-
-// Compressed is the number of rollout files that Codex has compressed, which
-// are not read.
-func (r Root) Compressed() (int, error) {
-	files, err := r.list(".jsonl.zst")
-	return len(files), err
+func (r Root) List() ([]File, error) {
+	all, err := r.ListAll()
+	return all.Files, err
 }
 
-func (r Root) list(suffix string) ([]File, error) {
+// Listing is what a root holds.
+type Listing struct {
+	Files []File
+	// Compressed is the number of rollout files that Codex has compressed,
+	// which are not read.
+	Compressed int
+	// Unread is the folders and files below the root that could not be looked
+	// at.
+	Unread []Unread
+}
+
+// Unread is a folder or a file, by its path below the root, and why it could
+// not be looked at.
+type Unread struct {
+	Rel string
+	Err error
+}
+
+// ListAll is List with what List leaves out.
+func (r Root) ListAll() (all Listing, err error) {
 	root, err := filepath.EvalSymlinks(string(r))
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return all, nil
 	}
 	if err != nil {
-		return nil, err
+		return all, err
 	}
-	var out []File
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if path == root {
-				return err
-			}
-			return nil // a folder that went away, or that may not be read
-		}
-		if name := d.Name(); !d.Type().IsRegular() || !strings.HasPrefix(name, "rollout-") || !strings.HasSuffix(name, suffix) {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil {
-			return nil
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
+		if err != nil && path == root {
 			return err
 		}
+		rel, relErr := filepath.Rel(root, path)
+		if relErr != nil {
+			return relErr
+		}
+		var info fs.FileInfo
+		if err == nil {
+			name := d.Name()
+			if !d.Type().IsRegular() || !strings.HasPrefix(name, "rollout-") {
+				return nil
+			}
+			if strings.HasSuffix(name, ".jsonl.zst") {
+				all.Compressed++
+			}
+			if !strings.HasSuffix(name, ".jsonl") {
+				return nil
+			}
+			info, err = d.Info()
+		}
+		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) { // else it went away
+				all.Unread = append(all.Unread, Unread{rel, err})
+			}
+			return nil
+		}
 		thread, _ := ThreadOf(d.Name())
-		out = append(out, File{Rel: rel, Thread: thread, Size: info.Size(), ModTime: info.ModTime()})
+		all.Files = append(all.Files, File{Rel: rel, Thread: thread, Size: info.Size(), ModTime: info.ModTime()})
 		return nil
 	})
-	return out, err
+	return all, err
+}
+
+// EachLine visits the complete lines of the file at rel that are before an
+// offset, with their numbers. text is only valid during the visit, and nil for
+// a line that is too long for any store.
+func (r Root) EachLine(rel string, to int64, visit func(n int, text []byte)) error {
+	f, err := r.Open(rel)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	n := 0
+	return eachLine(f, 0, to, func(l rawLine) error {
+		visit(n, l.text)
+		n++
+		return nil
+	})
 }
 
 // OfThread is the paths of a thread's files, oldest first.

@@ -841,9 +841,10 @@ codexCapture off, and beside a daemon that captures the same folder. Lines
 that are stored already are not written again. It prints the folder
 (sessions_dir), the files found, the sessions, lines and subagent_lines it
 wrote, left_out, compressed (.jsonl.zst files, which are not read), and
-stopped, which names each file that is not stored, or not to its end, with
-the reason. too_large and unfinished (files without a whole first line) are
-there only when they are not zero. A server that does not keep Codex's lines
+stopped, which names each file that is not stored, or not to its end, and
+each folder that cannot be read, with the reason. too_large, unfinished
+(files without a whole first line) and not_tried (files that were left when
+the store did not answer) are there only when they are not zero. A server that does not keep Codex's lines
 is refused before anything is sent.`,
 		Args: cobra.NoArgs,
 		RunE: a.sessionAction(func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
