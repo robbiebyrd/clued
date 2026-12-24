@@ -213,7 +213,8 @@ prime report and the capture of the session.
 Registering the MCP servers (above) and installing the hooks are independent.
 Without the hooks, no Codex event is captured. The transcripts of Codex sessions
 are captured apart from the hooks, by the local daemon, when `codexCapture` is on
-([Codex sessions](session-capture.md#codex-sessions)).
+([Codex sessions](session-capture.md#codex-sessions)). `mind-palace session backfill
+--codex` imports past ones.
 
 ### Cursor
 

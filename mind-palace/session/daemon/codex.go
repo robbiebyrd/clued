@@ -103,29 +103,9 @@ func (d *Daemon) newCodexWatch() *codexWatch {
 	}
 	w.capture = &codex.Capture{
 		Store: d.opts.Store, AccountID: d.opts.AccountID, Host: &d.opts.Host, Root: w.root,
-		Git: d.opts.Git, Stored: w.stored, Excluded: excludedFolder(d.opts.Config.ExcludePaths),
+		Git: d.opts.Git, Stored: w.stored, Excluded: redact.ExcludedFolder(d.opts.Config.ExcludePaths),
 	}
 	return w
-}
-
-// excludedFolder reports whether excludePaths covers a folder, as it is named
-// or as the folder that its symlinks lead to. As in the store, a folder can be
-// a file: address, and one that cannot be decoded counts as covered. Bad
-// patterns are reported where the store is opened.
-func excludedFolder(patterns []string) func(string) bool {
-	paths, _ := redact.NewPaths(patterns)
-	if len(paths) == 0 {
-		return nil
-	}
-	paths = paths.Real()
-	return func(dir string) bool {
-		dir, ok := redact.Folder(dir)
-		if !ok || paths.Excludes(filepath.Clean(dir)) {
-			return true
-		}
-		real, err := filepath.EvalSymlinks(dir)
-		return err == nil && paths.Excludes(real)
-	}
 }
 
 // watchCodexRoot stores the lines of the rollouts that were modified in the
@@ -394,17 +374,8 @@ func (w *codexWatch) fail(f *codexFile, now time.Time, err error) {
 	f.delay = min(max(2*f.delay, w.retry), codexMaxRetry)
 	f.notBefore, f.again = now.Add(f.delay), now.Add(f.delay)
 	if now.Sub(f.failing) >= w.patience {
-		w.report(f, &codex.Stopped{Reason: failure(err)})
+		w.report(f, &codex.Stopped{Reason: codex.Failure(err)})
 	}
-}
-
-// failure is the reason to report for an error that lasts.
-func failure(err error) string {
-	var file *fs.PathError
-	if errors.As(err, &file) {
-		return codex.Unreadable
-	}
-	return codex.StoreError
 }
 
 // report keeps what is said of the file, and logs a new reason once.

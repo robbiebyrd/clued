@@ -1,6 +1,24 @@
 // Package codex reads what the OpenAI Codex CLI records about a session (its
 // rollout files) into clued's own shapes. The facts come from the recordings
 // in testdata and from Codex's source at tag rust-v0.179.0.
+//
+// It also stores the files (Capture.Pull). The daemon and the backfill share
+// that one rule, which PROTOCOL.md, section 4.3.1, has in full:
+//
+//   - A file belongs to the thread that its first line, a session_meta, names.
+//     The file of a subagent goes under the session at its root, as the lines
+//     of that subagent; every other file is the transcript of its thread.
+//   - A thread can have several files: going back in a conversation begins a
+//     new one and keeps the thread. They are taken in the order of the times
+//     in their names. The record of the session lists each in rollout_files,
+//     with the seq of its first line (first_seq) and that line's hash (head).
+//     A line has the seq first_seq plus its number in the file, from 0.
+//   - A new file begins at the seq after the last line of the file before it,
+//     which is therefore stored to its end first. When that file cannot be
+//     stored, neither is the new one.
+//   - A file whose first line changed, or that is shorter than what is stored
+//     of it, was written anew by Codex. Nothing more of it is stored, and what
+//     is stored stays.
 package codex
 
 import (
