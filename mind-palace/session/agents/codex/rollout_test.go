@@ -889,6 +889,71 @@ func TestMaskedLinesAreKnownAgain(t *testing.T) {
 	}
 }
 
+// A first line that names the repository with a login is stored without it. The
+// next start, and capture into a store that has an import of the session, know
+// the file again, also when an earlier version stored the line as it is.
+func TestAFirstLineWithALoginIsKnownAgain(t *testing.T) {
+	const address, clean, mark = "https://me:hunter2@example.com/a.git", "https://example.com/a.git", "https://[REDACTED:url-login]@example.com/a.git"
+	text := strings.Replace(madeUp(thread, "2026-12-23T10:00:00Z", "/work", 2), `"cwd":"/work"`,
+		`"cwd":"/work","git":{"repository_url":"`+address+`","branch":"b"}`, 1) + messages("push to "+address, 0, 1)
+	masked := strings.ReplaceAll(text, address, mark)
+	r, _ := redact.New(nil)
+	masking := func(st session.Store) session.Store { return redact.Wrap(linestore.Wrap(st), r, nil) }
+	other := []session.RolloutFile{{ThreadID: child, Name: "x", Head: "y"}}
+	for name, first := range map[string]func(session.Store) session.Store{
+		"masked": masking, "as written": linestore.Wrap,
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, inner := t.TempDir(), memsession.New()
+			rel := write(t, root, nameOf("10-00-00", thread), text)
+			must(t, follow(first(inner), root).pull(rel))
+			want := masked
+			if name == "as written" {
+				want = text
+			}
+			same(t, "at first", inner, thread, "", want)
+			if d, _ := inner.GetSession(bg, account, thread); d["git_origin"] != clean {
+				t.Errorf("git_origin = %v", d["git_origin"])
+			}
+
+			// A restart, with the list of files and without.
+			st := masking(inner)
+			more := []string{messages("more", 0, 1), messages("and more", 0, 1), messages("still more", 0, 1)}
+			appendTo(t, root, rel, more[0])
+			must(t, follow(st, root).pull(rel))
+			must(t, st.UpsertSession(bg, session.Session{SessionID: thread, AccountID: account, RolloutFiles: other}))
+			appendTo(t, root, rel, more[1])
+			must(t, follow(st, root).pull(rel))
+			same(t, "after a restart", inner, thread, "", want, more[0], more[1])
+
+			// An export, its import elsewhere, and capture that goes on there.
+			for _, format := range []string{export.Markdown, export.HTML, export.JSONL, export.Zip} {
+				res, err := export.Run(bg, st, account, export.Options{SessionIDs: []string{thread}, Format: format, Out: filepath.Join(t.TempDir(), "s."+format)})
+				must(t, err)
+				raw, err := os.ReadFile(res.Path)
+				must(t, err)
+				if strings.Contains(string(raw), "hunter2") {
+					t.Errorf("the %s export holds the password", format)
+				}
+				if format != export.Zip {
+					continue
+				}
+				for _, files := range [][]session.RolloutFile{nil, other} {
+					there := memsession.New()
+					_, err = export.Import(bg, masking(there), account, res.Path)
+					must(t, err)
+					same(t, "the import", there, thread, "", masked, more[0], more[1])
+					must(t, there.UpsertSession(bg, session.Session{SessionID: thread, AccountID: account, RolloutFiles: files}))
+					copied := t.TempDir()
+					write(t, copied, nameOf("10-00-00", thread), readFile(t, root, rel)+more[2])
+					must(t, follow(masking(there), copied).pull(rel))
+					same(t, "after the import", there, thread, "", masked, more[0], more[1], more[2])
+				}
+			}
+		})
+	}
+}
+
 func TestACopyOfAFileIsNotStoredTwice(t *testing.T) {
 	text := madeUp(thread, "2026-12-23T10:00:00Z", "/w", 2)
 	for name, copyRel := range map[string]string{
