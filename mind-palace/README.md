@@ -392,7 +392,8 @@ mind-palace session context <session>
 mind-palace session full <session>
 mind-palace session transcript <session> [--offset n] [--limit n]
 mind-palace session restore <session> [--project-path p] [--projects-dir d]
-mind-palace session backfill
+mind-palace session backfill                    # Claude Code's transcripts under projectsDir
+mind-palace session backfill --codex            # Codex's rollout files under codexSessionsDir instead
 mind-palace session daemon [--addr host:port]   # capture (POST /event, /publish) on <config dir>/daemon.sock; live events on 127.0.0.1:8085; Claude Code's OTLP export over TLS on 127.0.0.1:8087
 mind-palace session status                      # what the daemon says of its Codex capture: sessions without hooks, files not stored further
 mind-palace session mcp                         # session tools only, over stdio
@@ -543,7 +544,7 @@ the tools use, the port has hourly aggregates for analytics
 | `session/daemonstart` | Starts the daemon from a hook when none answers (the `daemon-start` listener of a Codex session start; `ForCodex` says when): the binary through the launcher `bin/clued-hook --locate`, `daemon.binary`, the stop of a daemon started from another binary or before the binary was last built, by its pid rules (`daemon.pid`, else the `lsof` listener holding no `daemon.lock`, checked with `ps -ww` to be the user's `mind-palace session daemon`), the detached `session daemon` with its output added to `daemon.log`, and `daemon.start.lock` so starts that run at once launch one |
 | `session/tail` | Polling line tailer, directory change watcher and the session artifact watchers built on them (polling only: fsnotify misses new files on macOS) |
 | `session/wal` | The write-ahead log that holds session documents until a store accepts them |
-| `session/backfill` | Loads existing transcripts from Claude Code's projects directory into a session store |
+| `session/backfill` | Loads existing transcripts from Claude Code's projects directory, or Codex's rollout files (`codex.go`), into a session store |
 | `session/enrich` | The enrichment loop: runs the registered enrichers over stored documents |
 | `session/enrichers` | The enrichers themselves (tool, line and intent classifiers, error flag, Bash outcome, edit diff stats, usage, thinking and message stats, skill detection, hook linking, search text, embedding, privacy redaction, …) |
 | `session/sidecar` | Reads the records Claude Code writes beside a transcript's messages (titles, slug, permission mode, pull request link, worktree state) and the per-line fields (entrypoint, Claude Code version) into session fields |

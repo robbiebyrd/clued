@@ -78,6 +78,36 @@ nothing there. Restart the daemon after you change it.
 - Machines that share one MongoDB must all run a clued that knows Codex's lines
   before one of them turns this on.
 
+#### Import past Codex sessions
+
+The daemon stores the files that changed in the last day and those that come. For
+all older sessions run:
+
+```bash
+mind-palace session backfill --codex
+```
+
+- It imports every file under `codexSessionsDir`, with the subagents under the
+  sessions that started them. It works with `codexCapture` off, beside a running
+  daemon, and against a clued server. A server that does not keep Codex's lines is
+  refused before anything is sent: upgrade it first.
+- It imports Codex's sessions only. `session backfill` without the flag imports
+  Claude Code's only.
+- You can run it again at any time, also after you stopped it. Lines that are
+  stored are not stored twice.
+- Old sessions keep their dates, and no live events, usage limits or hook events
+  come of them.
+- `stopped` in the result names each file that is not stored, with the reason.
+  When Codex wrote a file anew (`rewritten`), what was stored of it stays as it is.
+  To store the new file, run `session forget <session>` and then the import again.
+  That also deletes the session's hook events.
+- `stopped` also names each folder that could not be read (`unreadable`). Its files
+  are not imported. Make it readable and run the import again.
+- When the server or the database does not answer, the import ends early.
+  `not_tried` then counts the files that are left. Run it again for them.
+- Codex can compress old files (`.jsonl.zst`). These are not read. `compressed`
+  counts them.
+
 PROTOCOL.md, section 4.3.1, has the exact rules.
 
 ## Data model
@@ -223,6 +253,7 @@ prints JSON.
 | `session transcript <session> [--offset n] [--limit n]` | Read transcript lines |
 | `session restore <session> [--project-path p] [--projects-dir d]` | Rebuild the session's files for Claude Code; writes only under the projects and file-history directories |
 | `session backfill` | Load every transcript under `projectsDir` into the store (idempotent); a session that is excluded or that a server holds for another account is left out and counted as `left_out`, and a line too large to store is skipped and counted as `too_large` |
+| `session backfill --codex` | Load every Codex session under `codexSessionsDir` instead ([Import past Codex sessions](#import-past-codex-sessions)) |
 | `session migrate agent-events [--requeue-skipped]` | One pass of the fill job: give the stored hook events their `agent_event` projection now; `--requeue-skipped` also requeues the events the Claude Code-only enrichers skipped |
 | `session daemon [--addr host:port]` | Run the capture daemon |
 | `session status` | How the daemon's capture of Codex sessions goes: sessions without hook events, and files that are not stored further with the reason |

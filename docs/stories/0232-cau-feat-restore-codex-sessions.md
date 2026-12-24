@@ -3,10 +3,11 @@ id: 0232-cau
 title: Restore Codex sessions
 purpose: A captured Codex session can be written back byte for byte and resumed with `codex resume`.
 type: feat
-status: blocked
+status: in_progress
 priority: "3"
 created: "2026-12-21T14:50:59.808Z"
-updated: "2026-12-23T14:31:16.867Z"
+updated: "2026-12-24T02:45:40.721Z"
+started: "2026-12-24T02:45:38.586Z"
 tags:
   - codex
   - restore
@@ -29,9 +30,9 @@ links:
     - ["0041-he5", "included"]
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
@@ -64,3 +65,9 @@ Writes `original` line by line to `<codexSessionsDir>/YYYY/MM/DD/<recorded name>
 ### 2026-12-22T17:52:01.614Z - Blocked (2026-12-22): waits on story 0236-td7, the agent-neutral transcript model, which decides how Codex rollouts are stored instead of translating them into Claude Code's shape (design 0036-how). The recorded rollouts are on main under mind-palace/session/agents/codex/testdata/rollouts/.
 
 ### 2026-12-23T14:31:16.867Z - Rewritten in part (2026-12-23) as approved design 0041-he5 says: restore from the original text, missing ancestors of a fork, existing files never overwritten, a masked session restored with a notice (approved by the owner). Blocked: it waits only on 0225-17h. Whether codex resume accepts a masked file is a check by a person and belongs to 0285-bbw.
+
+### 2026-12-24T01:35:09.058Z - 2026-12-24: the build is started on a branch that already holds the import of 0225-17h. The story stays blocked until that import is merged.
+
+### 2026-12-24T02:38:20.072Z - 2026-12-24: built, reviewed and corrected on a branch, together with the import. It also ends a defect in the released version: restoring a Codex session wrote it in Claude Code's layout.
+
+### 2026-12-24T02:45:36.995Z - Unblocked 2026-12-24: 0225-17h is merged (PR 157). The restore is built, reviewed and corrected; the whole test suite runs before its pull request.

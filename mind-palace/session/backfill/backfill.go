@@ -1,5 +1,6 @@
-// Package backfill loads existing Claude Code transcripts from the projects
-// directory into a session store.
+// Package backfill loads existing transcripts into a session store: Claude
+// Code's from the projects directory (Run), and Codex's rollout files
+// (RunCodex).
 package backfill
 
 import (

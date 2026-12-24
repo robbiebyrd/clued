@@ -563,6 +563,10 @@ func (d *Daemon) tailTranscript(sessionID, path string) (stop func()) {
 	model := "" // the model the lines last named, so each change is recorded once
 	meta := &sidecar.Tracker{}
 	return tail.TailFile(path, func(raw string) {
+		if seq == 0 {
+			// A title is written once, and only a stored session takes it.
+			d.ingest.AwaitStored(d.ctx, sessionID)
+		}
 		var line any
 		if err := json.Unmarshal([]byte(raw), &line); err != nil {
 			line = map[string]any{"raw": raw}

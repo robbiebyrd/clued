@@ -174,6 +174,13 @@ func (s *Store) requireTranscriptLines(ctx context.Context, feature string) erro
 	return nil
 }
 
+// RequireTranscriptLines is ErrServerTooOld when the server does not keep the
+// lines of other agents than Claude Code, for a command to stop before it
+// sends anything. feature names what needs them.
+func RequireTranscriptLines(ctx context.Context, c *remote.Client, feature string) error {
+	return (&Store{c: c}).requireTranscriptLines(ctx, feature)
+}
+
 // forgetTranscriptLines makes the next call that needs the capability ask for
 // it again: an older server has answered, after a rollback or while a deploy
 // is under way.

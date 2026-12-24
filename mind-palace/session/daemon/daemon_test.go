@@ -301,6 +301,42 @@ func TestSessionCreatedAndTranscriptTailed(t *testing.T) {
 	})
 }
 
+// slowSessions takes a while to store a session, as after a slow look for its
+// repository.
+type slowSessions struct{ session.Store }
+
+func (s slowSessions) UpsertSession(ctx context.Context, in session.Session) error {
+	time.Sleep(100 * time.Millisecond)
+	return s.Store.UpsertSession(ctx, in)
+}
+
+// A title is written once, often before the daemon knows the session. The
+// session must be there to take it.
+func TestATitleReadBeforeItsSessionIsStoredIsKept(t *testing.T) {
+	inner, logs := memsession.New(), &syncBuffer{}
+	opts, tmp := newOptions(t, linestore.Wrap(slowSessions{inner}), logs)
+	d := New(opts)
+	srv := httptest.NewServer(d.Handler())
+	t.Cleanup(func() { srv.Close(); d.shutdown() })
+	f := &fixture{d: d, store: inner, srv: srv, logs: logs, tmp: tmp}
+	transcript := filepath.Join(tmp, "projects", "sess-title.jsonl")
+	text := `{"type":"custom-title","customTitle":"the title"}` + "\n" + `{"type":"user","message":{"role":"user","content":"hello"}}` + "\n"
+	if err := errors.Join(os.MkdirAll(filepath.Dir(transcript), 0o755), os.WriteFile(transcript, []byte(text), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := f.post(t, fmt.Sprintf(`{"session_id":"sess-title","transcript_path":%q,"cwd":"/tmp"}`, transcript)); code != 200 {
+		t.Fatalf("status %d", code)
+	}
+	eventually(t, "the title", func() bool { return sessionDoc(inner, "sess-title")["title"] == "the title" })
+	eventually(t, "both lines", func() bool {
+		n, _ := inner.CountTranscriptLines(context.Background(), testAccount, "sess-title")
+		return n == 2
+	})
+	if out := logs.String(); out != "" {
+		t.Errorf("log = %q, want none", out)
+	}
+}
+
 // A line too large to store is named in the log, without its content, and the
 // tailing goes on: also what the line says of the session is kept.
 func TestALineTooLargeToStoreIsLoggedAndPassed(t *testing.T) {
