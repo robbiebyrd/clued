@@ -24,6 +24,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/limits"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
+	"github.com/robbiebyrd/clued/mind-palace/session/restore"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessiontest"
 )
 
@@ -1044,4 +1045,63 @@ func TestWarmReadsTheFolderOfARollout(t *testing.T) {
 	if r.count(old) != 0 {
 		t.Error("the first folder was warmed")
 	}
+}
+
+// session restore writes below a daemon that watches. The files come with their
+// bytes, or with the marks of redaction, for a file that is gone since long or
+// that the daemon still follows: nothing is stored twice or reported, the
+// session stays as old as it is, and what Codex adds is stored.
+func TestARestoredCodexFileIsNoNews(t *testing.T) {
+	const secret = "sk-abcdefghijklmnopqrstuvwx"
+	eachStore(t, func(t *testing.T) {
+		for name, folder := range map[string]string{"as written": "/work", "masked": "/work/" + secret} {
+			for _, followed := range []bool{false, true} {
+				t.Run(fmt.Sprint(name, ", followed ", followed), func(t *testing.T) {
+					masks, _ := redact.New(nil)
+					store := redact.Wrap(linestore.Wrap(storeUnderTest), masks, nil)
+					f := newCodexFixture(t, store, nil).start()
+					text := rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", folder, 5)
+					stored := strings.ReplaceAll(text, secret, "[REDACTED:api-key]")
+					path := f.write(t, rolloutName("10-00-00", codexThread), text)
+					f.holds(t, codexThread, "", stored)
+					if !followed {
+						f = f.again(t).start()
+						time.Sleep(50 * time.Millisecond) // it has listed the folder
+					}
+					before := sessionDoc(f.store, codexThread)
+					if err := os.Remove(path); err != nil {
+						t.Fatal(err)
+					}
+					if !followed {
+						time.Sleep(50 * time.Millisecond)
+					}
+					res, err := restore.Session(context.Background(), f.store, testAccount, restore.Args{SessionID: codexThread, CodexSessionsDir: f.root}, "")
+					if err != nil || res.FilesWritten != 1 {
+						t.Fatalf("%+v, %v", res, err)
+					}
+					time.Sleep(150 * time.Millisecond)
+					if r := f.d.codexReport(); len(r.Stopped)+len(r.HooksMissing) != 0 {
+						t.Errorf("report = %+v", r)
+					}
+					f.holds(t, codexThread, "", stored)
+					after := sessionDoc(f.store, codexThread)
+					for _, key := range []string{"last_seen", "rollout_files", "transcript_path", "cwd"} {
+						if !reflect.DeepEqual(before[key], after[key]) {
+							t.Errorf("%s = %v, was %v", key, after[key], before[key])
+						}
+					}
+					more := rolloutLinesNow("resumed", 2)
+					appendText(t, path, more)
+					f.holds(t, codexThread, "", stored, more)
+					if r := f.d.codexReport(); len(r.Stopped) != 0 {
+						t.Errorf("report = %+v", r)
+					}
+					f.stop()
+					if _, err := f.store.DeleteSessions(context.Background(), session.ForgetQuery{AccountID: testAccount, SessionIDs: []string{codexThread}}); err != nil {
+						t.Fatal(err)
+					}
+				})
+			}
+		}
+	})
 }

@@ -391,7 +391,7 @@ mind-palace session usage [--by session|model|day] [--session id] [--git-origin 
 mind-palace session context <session>
 mind-palace session full <session>
 mind-palace session transcript <session> [--offset n] [--limit n]
-mind-palace session restore <session> [--project-path p] [--projects-dir d]
+mind-palace session restore <session> [--project-path p] [--projects-dir d] [--codex-sessions-dir d]
 mind-palace session backfill                    # Claude Code's transcripts under projectsDir
 mind-palace session backfill --codex            # Codex's rollout files under codexSessionsDir instead
 mind-palace session daemon [--addr host:port]   # capture (POST /event, /publish) on <config dir>/daemon.sock; live events on 127.0.0.1:8085; Claude Code's OTLP export over TLS on 127.0.0.1:8087
@@ -551,12 +551,12 @@ the tools use, the port has hourly aggregates for analytics
 | `session/modeltrack` | Keeps a session's model current from assistant lines and status-line samples; a change records a `ModelChanged` event |
 | `session/livestate` | Derives a session's live state (working, waiting, ended) from its hook events and records `SessionStateChanged`; hotness is computed from `last_seen` when asked |
 | `session/limits` | Turns the status-line JSON into `LimitsSampled` events (context fill, five-hour and seven-day windows, model, cost) and decides which samples are worth storing; behind `mind-palace hook status`, installed as the status line by `register-hooks` when the config sets `statusLine: true` |
-| `session/agents/codex` | What the OpenAI Codex CLI records about a session: `Decode`, the `agentline` adapter for a rollout's lines, and `LimitsInput`, which turns a rollout's `token_count` record into the input `session/limits` samples; `rollout.go` stores rollout files for the daemon (`Root`, `Capture.Pull`: which session, subagent and `seq` a file's lines go to, and when a file was rewritten); `testdata/` holds recordings of codex-cli 0.179.0 and what they show, invented lines for what no recording shows, and the golden records of both |
+| `session/agents/codex` | What the OpenAI Codex CLI records about a session: `Decode`, the `agentline` adapter for a rollout's lines, and `LimitsInput`, which turns a rollout's `token_count` record into the input `session/limits` samples; `rollout.go` stores rollout files for the daemon (`Root`, `Capture.Pull`: which session, subagent and `seq` a file's lines go to, and when a file was rewritten); `restore.go` reads what `session/restore` needs of a stored line; `testdata/` holds recordings of codex-cli 0.179.0 and what they show, invented lines for what no recording shows, and the golden records of both |
 | `session/structpatch` | Reduces the `structuredPatch` of an Edit, Write, MultiEdit or NotebookEdit result to the line span touched, lines added and removed, and the unified diff |
 | `session/gitinfo` | Git facts about a working directory (origin, the URLs of all remotes, branch and, for code sync, worktree root, HEAD, status, files, upstream, unpushed paths, default branch), each a bounded `git -C` call with argv, never a shell |
 | `session/hostinfo` | Describes the machine the process runs on |
 | `session/query` | The read use cases behind the MCP tools and the CLI: finding sessions, searching commands and transcripts, context, full record, transcript lines, activities, files, usage, telemetry, forgetting |
-| `session/restore` | Rebuilds a captured session's transcript, subagent transcripts and blobs in the layout Claude Code reads them from |
+| `session/restore` | Rebuilds a captured session's transcript, subagent transcripts and blobs in the layout Claude Code reads them from, or a Codex session's rollout files as Codex wrote them (`codex.go`, `files.go`) |
 | `session/sessionmcp` | The `clued` MCP tools (session queries, restore, memory, code graph, the prime report), as a standalone server and as a tool provider on the shared mind-palace server |
 | `session/digest` | The story of a day or a range: renders the activity timelines as a report and has a model write a short retro, kept as a memory record of kind `digest` |
 | `session/summary` | The memory note of one session (`session-summary/<session_id>`, the API Clued Cloud's hosted runner reuses): `Pending`, `Summarize`, `Cached`, `Checkpoint`, the free deterministic `ExtractEngine`, private spans dropped and secrets masked before any engine |

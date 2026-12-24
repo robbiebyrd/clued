@@ -123,9 +123,12 @@ func (r Root) List() ([]File, error) { return r.list(".jsonl") }
 // Compressed is the number of rollout files that Codex has compressed, which
 // are not read.
 func (r Root) Compressed() (int, error) {
-	files, err := r.list(".jsonl.zst")
+	files, err := r.ListCompressed()
 	return len(files), err
 }
+
+// ListCompressed is List for the files that Codex has compressed.
+func (r Root) ListCompressed() ([]File, error) { return r.list(".jsonl.zst") }
 
 func (r Root) list(suffix string) ([]File, error) {
 	root, err := filepath.EvalSymlinks(string(r))
@@ -154,7 +157,7 @@ func (r Root) list(suffix string) ([]File, error) {
 		if err != nil {
 			return err
 		}
-		thread, _ := ThreadOf(d.Name())
+		thread, _ := ThreadOf(strings.TrimSuffix(d.Name(), ".zst"))
 		out = append(out, File{Rel: rel, Thread: thread, Size: info.Size(), ModTime: info.ModTime()})
 		return nil
 	})
@@ -272,6 +275,9 @@ type Rollout struct {
 	Meta
 	// Head is the hash of the first line, "" until the file has its place.
 	Head string `json:"head,omitempty"`
+	// ListHead is the head that the list of files has instead: that of the file
+	// Codex wrote, when this one was restored with marks in its first line.
+	ListHead string `json:"list_head,omitempty"`
 	// FirstSeq is the seq of the file's first line: line n, from 0, has the
 	// seq FirstSeq + n.
 	FirstSeq int `json:"first_seq"`
@@ -290,7 +296,7 @@ func (r *Rollout) Placed() bool { return r.Head != "" }
 
 // entry is the file as rollout_files names it.
 func (r *Rollout) entry() session.RolloutFile {
-	return session.RolloutFile{ThreadID: r.ThreadID, Name: filepath.Base(r.Rel), FirstSeq: r.FirstSeq, Head: r.Head}
+	return session.RolloutFile{ThreadID: r.ThreadID, Name: filepath.Base(r.Rel), FirstSeq: r.FirstSeq, Head: cmp.Or(r.ListHead, r.Head)}
 }
 
 // Line is one line of a rollout: its number in the file, its exact text, what
@@ -418,7 +424,15 @@ func (c *Capture) Pull(ctx context.Context, r *Rollout, others Others) error {
 		// was forgotten.
 		known := slices.Contains(RecordedFiles(doc), r.entry())
 		if known {
-			if err := r.unchanged(f, size); err != nil {
+			err := r.unchanged(f, size)
+			var stopped *Stopped
+			if errors.As(err, &stopped) {
+				restored, d, ok := c.restored(ctx, r, f, size, others)
+				if !ok {
+					return err
+				}
+				*r, doc = *restored, d
+			} else if err != nil {
 				return err
 			}
 			if size > r.Offset {
@@ -452,6 +466,19 @@ func (c *Capture) Pull(ctx context.Context, r *Rollout, others Others) error {
 		return c.Store.TouchSession(ctx, c.AccountID, r.SessionID, at)
 	}
 	return nil
+}
+
+// restored gives a file its place again that changed since it was read, when
+// it is now the copy that session restore wrote, with marks of redaction where
+// Codex had other text. Any other first line without marks is a file that Codex
+// wrote anew, which is told without reading more of it.
+func (c *Capture) restored(ctx context.Context, r *Rollout, f *os.File, size int64, others Others) (*Rollout, session.Doc, bool) {
+	first, err := firstLine(f, size)
+	if err != nil || hash(first) != r.Head && !mask.Match(first) {
+		return nil, nil, false
+	}
+	placed, doc, err := c.place(ctx, r.Rel, f, size, others)
+	return placed, doc, err == nil
 }
 
 // lastTime is when Codex wrote the last line that is stored, or for one that
@@ -770,6 +797,14 @@ func (c *Capture) firstSeq(ctx context.Context, r *Rollout, first string, doc se
 	}
 	for _, e := range files {
 		if e.Name == name && isHash(e.Head) {
+			// The first line as it is stored, marks and all, is that of a restored
+			// file. The list keeps the head of the file that Codex wrote.
+			if l, _, err := lines.from(ctx, e.FirstSeq); err != nil {
+				return 0, err
+			} else if l.Seq == e.FirstSeq && l.Original == first && mask.MatchString(first) {
+				r.ListHead = e.Head
+				return e.FirstSeq, nil
+			}
 			return 0, &Stopped{Rewritten}
 		}
 	}

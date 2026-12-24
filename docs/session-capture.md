@@ -106,6 +106,29 @@ mind-palace session backfill --codex
 
 PROTOCOL.md, section 4.3.1, has the exact rules.
 
+#### Restore a Codex session
+
+`mind-palace session restore <session>`, or the tool `restore_session`, writes the
+files of a captured Codex session back under `codexSessionsDir`. The result names
+them and the command that opens the session, `codex resume <id>`.
+
+- It writes the files of the session, of its subagents, and of the sessions it was
+  forked from when they are not on this machine. `codexCapture` need not be on. It
+  works on another machine too, from the same store.
+- The files are what Codex wrote, byte for byte, as far as it was captured.
+- Text that was masked at capture stays masked: Codex then reads
+  `[REDACTED:<rule>]`. The result has a `notice` that says so.
+- A file that is there already is never replaced. With other content, the command
+  stops and names it.
+- It is all or nothing. When a part is missing, such as a line that was too large
+  to store, nothing is written and the error names the part.
+- `--codex-sessions-dir` writes to another folder. Give it when you only want to
+  look at the files.
+- With `codexCapture` on, the daemon stores nothing twice when it meets a restored
+  file, and it stores what you add to the session after `codex resume`.
+
+PROTOCOL.md, section 9, has the exact rules.
+
 ## Data model
 
 Collections in `dbName` (default `claude_sessions`): `sessions`,
@@ -193,7 +216,7 @@ off.
 | `get_digest` | The stored retro digest of a day or a range (what `session digest` wrote), with its engine, model and cost; null when none |
 | `read_transcript` | Transcript lines in order, paginated by offset and limit (default 200, max 500) |
 | `get_lines` | Whole transcript lines by their seq numbers: search first (`search_transcripts`, `find_errors`), then fetch only the lines needed |
-| `restore_session` | Rebuild the main JSONL, subagent files, tool-result blobs and file-history backups on this machine |
+| `restore_session` | Rebuild the main JSONL, subagent files, tool-result blobs and file-history backups on this machine; for a Codex session its rollout files ([Restore a Codex session](#restore-a-codex-session)) |
 | `export_session` | Write one session to a redacted Markdown, HTML or JSONL file and return its path; not offered by the server's `/mcp` |
 | `forget_session` | Delete captured sessions (by id, project path or last seen before a day) with everything stored for them; not offered by the server's `/mcp` |
 | `prime_context` | The context collector's `prime` report for a `cwd` (see [Context collector](context.md)); `no_store`, `no_docs` and `no_snapshot` mirror the CLI flags; not offered by the server's `/mcp` |
@@ -242,7 +265,7 @@ prints JSON.
 | `session context <session>` | Metadata, recent commands, first and last transcript lines |
 | `session full <session>` | The session joined with its transcript, subagents, blobs and hook events |
 | `session transcript <session> [--offset n] [--limit n]` | Read transcript lines |
-| `session restore <session> [--project-path p] [--projects-dir d]` | Rebuild the session's files for Claude Code; writes only under the projects and file-history directories |
+| `session restore <session> [--project-path p] [--projects-dir d] [--codex-sessions-dir d]` | Rebuild the session's files for Claude Code; writes only under the projects and file-history directories. For a Codex session: its rollout files, only under `codexSessionsDir` ([Restore a Codex session](#restore-a-codex-session)) |
 | `session backfill` | Load every transcript under `projectsDir` into the store (idempotent); a session that is excluded or that a server holds for another account is left out and counted as `left_out`, and a line too large to store is skipped and counted as `too_large` |
 | `session backfill --codex` | Load every Codex session under `codexSessionsDir` instead ([Import past Codex sessions](#import-past-codex-sessions)) |
 | `session migrate agent-events [--requeue-skipped]` | One pass of the fill job: give the stored hook events their `agent_event` projection now; `--requeue-skipped` also requeues the events the Claude Code-only enrichers skipped |
