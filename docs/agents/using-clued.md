@@ -62,7 +62,7 @@ is) and absent when it refuses the project.
 | Write a note, the handoff for the next session or the project's pinned note | `remember` | any |
 | Delete memory records (dry run by default) | `forget_memory` | local |
 | Delete captured sessions | `forget_session` | local |
-| Put a captured Claude Code session back on disk so Claude Code can resume it | `restore_session` | local |
+| Put a captured session back on disk so Claude Code, or Codex for its own sessions, can resume it | `restore_session` | local |
 | Write a session to a Markdown, HTML or JSONL file people can read | `export_session` | local |
 | The prime report, on demand | `prime_context` | local |
 | A context template filled with fresh context (`prime`, `git-brief`, `review-brief`, `verify`, `work`, `peers`, `budget`, `impact`, the user's and the repository's own) | `render_context` | local |

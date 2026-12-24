@@ -58,18 +58,15 @@ func Observe(ctx context.Context, store session.Store, accountID, sessionID, mod
 // Lines observes the models the transcript lines name, in order, calling
 // Observe only when a line names a model other than last (the model last
 // seen for the session, "" at the start). It returns the model last seen,
-// for the caller to pass next time. A line that names another thread is
-// skipped: a fork made by copying holds its parent's usage records. A
+// for the caller to pass next time. Named says which lines name one. A
 // session the store does not have yet leaves last unchanged, so the next
 // line tries again.
 func Lines(ctx context.Context, store session.Store, accountID string, lines []session.TranscriptLine, last string) (string, error) {
 	for _, l := range lines {
-		r := agentline.Decode(l.Agent, l.Seq, l.Line)
-		model := r.Model
-		if model == "" || model == last || r.ThreadID != "" && r.ThreadID != l.SessionID {
+		model, at := Named(l)
+		if model == "" || model == last {
 			continue
 		}
-		at := LineTime(session.Doc{"line": l.Line})
 		if _, err := Observe(ctx, store, accountID, l.SessionID, model, l.Seq, at, SourceTranscript); err != nil {
 			if errors.Is(err, session.ErrNotFound) {
 				continue
@@ -79,6 +76,17 @@ func Lines(ctx context.Context, store session.Store, accountID string, lines []s
 		last = model
 	}
 	return last, nil
+}
+
+// Named is the model that a transcript line names for its session, and the
+// line's time; "" when it names none. A line that names another thread does
+// not count: a fork made by copying holds its parent's usage records.
+func Named(l session.TranscriptLine) (model string, at time.Time) {
+	r := agentline.Decode(l.Agent, l.Seq, l.Line)
+	if r.Model == "" || r.ThreadID != "" && r.ThreadID != l.SessionID {
+		return "", time.Time{}
+	}
+	return r.Model, LineTime(session.Doc{"line": l.Line})
 }
 
 // EventModel is the model a decoded hook event names (the adapter reads it

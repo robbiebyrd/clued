@@ -391,8 +391,9 @@ mind-palace session usage [--by session|model|day] [--session id] [--git-origin 
 mind-palace session context <session>
 mind-palace session full <session>
 mind-palace session transcript <session> [--offset n] [--limit n]
-mind-palace session restore <session> [--project-path p] [--projects-dir d]
-mind-palace session backfill
+mind-palace session restore <session> [--project-path p] [--projects-dir d] [--codex-sessions-dir d]
+mind-palace session backfill                    # Claude Code's transcripts under projectsDir
+mind-palace session backfill --codex            # Codex's rollout files under codexSessionsDir instead
 mind-palace session daemon [--addr host:port]   # capture (POST /event, /publish) on <config dir>/daemon.sock; live events on 127.0.0.1:8085; Claude Code's OTLP export over TLS on 127.0.0.1:8087
 mind-palace session status                      # what the daemon says of its Codex capture: sessions without hooks, files not stored further
 mind-palace session mcp                         # session tools only, over stdio
@@ -543,19 +544,19 @@ the tools use, the port has hourly aggregates for analytics
 | `session/daemonstart` | Starts the daemon from a hook when none answers (the `daemon-start` listener of a Codex session start; `ForCodex` says when): the binary through the launcher `bin/clued-hook --locate`, `daemon.binary`, the stop of a daemon started from another binary or before the binary was last built, by its pid rules (`daemon.pid`, else the `lsof` listener holding no `daemon.lock`, checked with `ps -ww` to be the user's `mind-palace session daemon`), the detached `session daemon` with its output added to `daemon.log`, and `daemon.start.lock` so starts that run at once launch one |
 | `session/tail` | Polling line tailer, directory change watcher and the session artifact watchers built on them (polling only: fsnotify misses new files on macOS) |
 | `session/wal` | The write-ahead log that holds session documents until a store accepts them |
-| `session/backfill` | Loads existing transcripts from Claude Code's projects directory into a session store |
+| `session/backfill` | Loads existing transcripts from Claude Code's projects directory, or Codex's rollout files (`codex.go`), into a session store |
 | `session/enrich` | The enrichment loop: runs the registered enrichers over stored documents |
 | `session/enrichers` | The enrichers themselves (tool, line and intent classifiers, error flag, Bash outcome, edit diff stats, usage, thinking and message stats, skill detection, hook linking, search text, embedding, privacy redaction, …) |
 | `session/sidecar` | Reads the records Claude Code writes beside a transcript's messages (titles, slug, permission mode, pull request link, worktree state) and the per-line fields (entrypoint, Claude Code version) into session fields |
 | `session/modeltrack` | Keeps a session's model current from assistant lines and status-line samples; a change records a `ModelChanged` event |
 | `session/livestate` | Derives a session's live state (working, waiting, ended) from its hook events and records `SessionStateChanged`; hotness is computed from `last_seen` when asked |
 | `session/limits` | Turns the status-line JSON into `LimitsSampled` events (context fill, five-hour and seven-day windows, model, cost) and decides which samples are worth storing; behind `mind-palace hook status`, installed as the status line by `register-hooks` when the config sets `statusLine: true` |
-| `session/agents/codex` | What the OpenAI Codex CLI records about a session: `Decode`, the `agentline` adapter for a rollout's lines, and `LimitsInput`, which turns a rollout's `token_count` record into the input `session/limits` samples; `rollout.go` stores rollout files for the daemon (`Root`, `Capture.Pull`: which session, subagent and `seq` a file's lines go to, and when a file was rewritten); `testdata/` holds recordings of codex-cli 0.179.0 and what they show, invented lines for what no recording shows, and the golden records of both |
+| `session/agents/codex` | What the OpenAI Codex CLI records about a session: `Decode`, the `agentline` adapter for a rollout's lines, and `LimitsInput`, which turns a rollout's `token_count` record into the input `session/limits` samples; `rollout.go` stores rollout files for the daemon (`Root`, `Capture.Pull`: which session, subagent and `seq` a file's lines go to, and when a file was rewritten); `restore.go` reads what `session/restore` needs of a stored line; `testdata/` holds recordings of codex-cli 0.179.0 and what they show, invented lines for what no recording shows, and the golden records of both |
 | `session/structpatch` | Reduces the `structuredPatch` of an Edit, Write, MultiEdit or NotebookEdit result to the line span touched, lines added and removed, and the unified diff |
 | `session/gitinfo` | Git facts about a working directory (origin, the URLs of all remotes, branch and, for code sync, worktree root, HEAD, status, files, upstream, unpushed paths, default branch), each a bounded `git -C` call with argv, never a shell |
 | `session/hostinfo` | Describes the machine the process runs on |
 | `session/query` | The read use cases behind the MCP tools and the CLI: finding sessions, searching commands and transcripts, context, full record, transcript lines, activities, files, usage, telemetry, forgetting |
-| `session/restore` | Rebuilds a captured session's transcript, subagent transcripts and blobs in the layout Claude Code reads them from |
+| `session/restore` | Rebuilds a captured session's transcript, subagent transcripts and blobs in the layout Claude Code reads them from, or a Codex session's rollout files as Codex wrote them (`codex.go`, `files.go`) |
 | `session/sessionmcp` | The `clued` MCP tools (session queries, restore, memory, code graph, the prime report), as a standalone server and as a tool provider on the shared mind-palace server |
 | `session/digest` | The story of a day or a range: renders the activity timelines as a report and has a model write a short retro, kept as a memory record of kind `digest` |
 | `session/summary` | The memory note of one session (`session-summary/<session_id>`, the API Clued Cloud's hosted runner reuses): `Pending`, `Summarize`, `Cached`, `Checkpoint`, the free deterministic `ExtractEngine`, private spans dropped and secrets masked before any engine |

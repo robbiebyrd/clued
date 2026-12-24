@@ -1,0 +1,53 @@
+---
+id: 0306-1w7
+title: A waiting hook event that can never be stored is dropped with a note
+purpose: Such an event stays in events.wal and is sent again at every replay.
+type: bugs
+status: ready
+priority: "3"
+created: "2026-12-24T01:55:34.882Z"
+updated: "2026-12-24T01:55:38.562Z"
+tags:
+  - capture
+  - hooks
+milestone: ""
+due_date: ""
+planned_start: ""
+planned_end: ""
+order: 0
+progress:
+  "1":
+    status: pending
+  "2":
+    status: pending
+  "3":
+    status: pending
+---
+
+# A waiting hook event that can never be stored is dropped with a note
+
+## Problem Statement
+
+`wal.Flush` keeps every event whose insert fails, whatever the reason. One that no MongoDB document can hold (a key with a NUL, nested too deep, too large) fails every time. Seen with MongoDB: after three replays a file with one such event of each of the first two kinds and one good event still holds the two. The daemon tries them every 60 seconds, and in remote mode every hook does, within its 5 second budget. Transcript lines of this kind are already passed with a note (`session.ErrTooLarge`).
+
+## Steps
+
+### 1: Test first
+
+A file with an event with a NUL in a key, one nested too deep, one too large and a good one: after one replay the good one is stored and the file is empty.
+
+### 2: Refuse such an event by kind
+
+`InsertHookEvent` returns `session.ErrTooLarge` for it in the MongoDB store, as `lineModel` does for a line, and the session API answers it so that a client can tell it from a store that is down. An older server's answer keeps the event waiting, as today.
+
+### 3: Drop it with a note
+
+The replay, and the first insert, drop it and log one line with the session and the event's name, without content. PROTOCOL.md says so.
+
+## Acceptance Criteria
+
+- [ ] VERIFY: `cd mind-palace && MIND_PALACE_TEST_MONGODB_URI=… go test -race ./session/ingest ./session/mongosession ./session/remotesession ./server/sessionapi`: an event that no document can hold is dropped with one log line and leaves nothing in the file, locally and through a server
+- [ ] VERIFY: The same tests: an event that fails because the store is down still waits
+- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
+
+## Work Log

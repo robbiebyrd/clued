@@ -6,7 +6,7 @@ type: feat
 status: in_progress
 priority: "3"
 created: "2026-12-21T14:50:52.384Z"
-updated: "2026-12-24T01:29:09.432Z"
+updated: "2026-12-24T01:35:10.440Z"
 started: "2026-12-24T01:29:09.136Z"
 tags:
   - codex
@@ -69,3 +69,5 @@ Catch-up accepts the Codex root, places files with the code of 0223-pzk and keep
 ### 2026-12-24T01:15:28.202Z - 2026-12-24: 0223-pzk is merged (PR 152) and the relay is being built on a branch. Still blocked for its merge: Clued Cloud must be deployed with the capability first (0299-fop).
 
 ### 2026-12-24T01:29:07.442Z - Unblocked and started 2026-12-24: 0223-pzk is merged (PR 152) and Clued Cloud is live with the capability (0299-fop).
+
+### 2026-12-24T01:35:10.440Z - 2026-12-24: the first version is built on a branch. Before its pull request: check a session's new files against the excluded folders before new lines of its other files are sent.

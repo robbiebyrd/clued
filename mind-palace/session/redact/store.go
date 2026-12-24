@@ -88,6 +88,27 @@ func (p Paths) Match(path string) (pattern string, ok bool) {
 	}
 }
 
+// ExcludedFolder reports whether excludePaths covers a folder, as it is named
+// or as the folder that its symlinks lead to; nil when there are no patterns.
+// As in the store, a folder can be a file: address, and one that cannot be
+// decoded counts as covered. Bad patterns are reported where the store is
+// opened.
+func ExcludedFolder(patterns []string) func(string) bool {
+	paths, _ := NewPaths(patterns)
+	if len(paths) == 0 {
+		return nil
+	}
+	paths = paths.Real()
+	return func(dir string) bool {
+		dir, ok := Folder(dir)
+		if !ok || paths.Excludes(filepath.Clean(dir)) {
+			return true
+		}
+		real, err := filepath.EvalSymlinks(dir)
+		return err == nil && paths.Excludes(real)
+	}
+}
+
 // Store is a session.Store whose writes are redacted (when R is set; a
 // line's original text in place, and dropped when it is not the line's) and
 // whose sessions under an excluded path are never written: their session

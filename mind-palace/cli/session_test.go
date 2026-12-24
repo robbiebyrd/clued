@@ -26,6 +26,9 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
 	"github.com/robbiebyrd/clued/mind-palace/server/sessionapi"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
+	"github.com/robbiebyrd/clued/mind-palace/session/backfill"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessiontest"
@@ -342,6 +345,201 @@ func TestSessionBackfillCountsALargeLine(t *testing.T) {
 	}
 	if n, err := st.CountTranscriptLines(context.Background(), testAccount, "b1"); err != nil || n != 2 {
 		t.Errorf("stored lines = %d, %v; want 2", n, err)
+	}
+}
+
+// codexFolder is a Codex sessions folder with one session of three lines and a
+// compressed file, and CLUED_CODEX_SESSIONS_DIR naming it.
+func codexFolder(t *testing.T) (dir, id string) {
+	t.Helper()
+	dir, id = filepath.Join(t.TempDir(), "sessions"), "01a2b000-0000-7000-8000-000000000001"
+	t.Setenv("CLUED_CODEX_SESSIONS_DIR", dir)
+	day := filepath.Join(dir, "2026", "12", "20")
+	if err := os.MkdirAll(day, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	line := `{"timestamp":"2026-12-20T10:00:00Z","type":"response_item","payload":{}}` + "\n"
+	for name, body := range map[string]string{
+		"rollout-2026-12-20T10-00-00-" + id + ".jsonl":     fmt.Sprintf(`{"timestamp":"2026-12-20T10:00:00Z","type":"session_meta","payload":{"id":%q,"timestamp":"2026-12-20T10:00:00Z","cwd":"/nonexistent/gamma"}}`, id) + "\n" + line + line,
+		"rollout-2026-12-20T09-00-00-" + id + ".jsonl.zst": "x",
+	} {
+		if err := os.WriteFile(filepath.Join(day, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir, id
+}
+
+// --codex imports the Codex folder alone, whatever codexCapture says; without
+// it nothing of Codex is looked at.
+func TestSessionBackfillCodex(t *testing.T) {
+	st := memsession.New()
+	projectsDir, _ := sessionEnv(t, st)
+	dir, id := codexFolder(t)
+	proj := filepath.Join(projectsDir, "-nonexistent-gamma")
+	if err := os.MkdirAll(proj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(proj, "b1.jsonl"), []byte("{\"a\":1}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, lines := range []float64{3, 0} {
+		res := sessionResult(t, runSession(t, "backfill", "--codex"))
+		if want := map[string]any{"sessions_dir": dir, "files": 1.0, "sessions": 1.0, "lines": lines, "subagent_lines": 0.0, "left_out": 0.0, "compressed": 1.0, "stopped": []any{}}; !reflect.DeepEqual(res, any(want)) {
+			t.Errorf("result = %v, want %v", res, want)
+		}
+	}
+	for session, want := range map[string]int{id: 3, "b1": 0} {
+		if n, err := st.CountTranscriptLines(context.Background(), testAccount, session); err != nil || n != want {
+			t.Errorf("stored lines of %s = %d, %v; want %d", session, n, err, want)
+		}
+	}
+
+	config := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(config, []byte(`{"excludePaths":["/nonexistent/gamma"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := runSessionConfig(t, config, "backfill", "--codex")
+	if r.code != 0 || !strings.Contains(r.stdout, `"left_out": 1`) || !strings.Contains(r.stderr, "left out") {
+		t.Errorf("with the folder excluded: %+v", r)
+	}
+
+	// A folder that cannot be listed shows whether the command looks at it.
+	t.Setenv("CLUED_CODEX_SESSIONS_DIR", filepath.Join(proj, "b1.jsonl", "sessions"))
+	if r := runSession(t, "backfill", "--codex"); r.code == 0 || !strings.Contains(r.stderr, "Codex sessions folder cannot be read") {
+		t.Errorf("a folder that cannot be read: %+v", r)
+	}
+	res := sessionResult(t, runSession(t, "backfill"))
+	if want := map[string]any{"sessions": 1.0, "lines": 1.0, "left_out": 0.0}; !reflect.DeepEqual(res, any(want)) {
+		t.Errorf("without the flag = %v, want %v", res, want)
+	}
+}
+
+// A server that does not keep Codex's lines is asked for its capabilities and
+// then sent nothing.
+func TestSessionBackfillCodexNeedsTheCapability(t *testing.T) {
+	open := openSessionStore
+	for _, keeps := range []bool{false, true} {
+		sessionEnv(t, nil)
+		openSessionStore = open
+		_, id := codexFolder(t)
+		st := memsession.New()
+		var mu sync.Mutex
+		var seen []string
+		api := auth.Middleware(stubTokenSource{token: relayToken, account: testAccount})(sessionapi.Handler(linestore.Wrap(st), sessionapi.Options{
+			TranscriptLines: keeps, Version: "1.2.3",
+			Account: func(r *http.Request) (string, bool) {
+				p, ok := auth.FromContext(r.Context())
+				return p.AccountID, ok
+			}}))
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			seen = append(seen, r.Method+" "+strings.TrimPrefix(r.URL.Path, sessionapi.Prefix))
+			mu.Unlock()
+			api.ServeHTTP(w, r)
+		}))
+		defer srv.Close()
+		t.Setenv("CLUED_SERVER_URL", srv.URL)
+		t.Setenv("CLUED_SERVER_TOKEN", relayToken)
+
+		r := runSession(t, "backfill", "--codex")
+		n, err := st.CountTranscriptLines(context.Background(), testAccount, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if keeps {
+			if sessionResult(t, r); n != 3 {
+				t.Errorf("%d lines are stored, want 3", n)
+			}
+			continue
+		}
+		if r.code == 0 || r.stdout != "" || !strings.Contains(r.stderr, "importing Codex sessions needs a server from release") || strings.Contains(r.stderr, relayToken) {
+			t.Errorf("an older server: %+v", r)
+		}
+		if n != 0 || !reflect.DeepEqual(seen, []string{"GET /capabilities"}) {
+			t.Errorf("%d lines are stored after the requests %v", n, seen)
+		}
+	}
+}
+
+// restore writes a Codex session into codexSessionsDir, or the folder it is
+// given, whatever codexCapture says.
+func TestSessionRestoreCodex(t *testing.T) {
+	projectsDir, _ := sessionEnv(t, linestore.Wrap(memsession.New()))
+	dir, id := codexFolder(t)
+	name := filepath.Join("2026", "12", "20", "rollout-2026-12-20T10-00-00-"+id+".jsonl")
+	want, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionResult(t, runSession(t, "backfill", "--codex"))
+	if err := os.Remove(filepath.Join(dir, name)); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(t.TempDir(), "sessions")
+	for _, c := range []struct {
+		dir  string
+		args []string
+	}{{dir, nil}, {other, []string{"--codex-sessions-dir", other}}} {
+		res := sessionResult(t, runSession(t, append([]string{"restore", id}, c.args...)...)).(map[string]any)
+		path := filepath.Join(c.dir, name)
+		if res["resume_command"] != "codex resume "+id || !reflect.DeepEqual(res["files"], []any{map[string]any{"path": path, "thread_id": id}}) {
+			t.Errorf("result = %v", res)
+		}
+		if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {
+			t.Errorf("restored %q, %v", got, err)
+		}
+	}
+	for _, args := range [][]string{{"--projects-dir", other}, {"--project-path", "/x"}} {
+		if r := runSession(t, append([]string{"restore", id}, args...)...); r.code == 0 || !strings.Contains(r.stderr, "Claude Code") {
+			t.Errorf("%v: %+v", args, r)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := runSession(t, "restore", id); r.code != 10 || !strings.Contains(r.stderr, "is there already with other content") {
+		t.Errorf("over another file: %+v", r)
+	}
+	if _, err := os.Stat(projectsDir); !os.IsNotExist(err) {
+		t.Errorf("it wrote below the projects folder: %v", err)
+	}
+}
+
+// A server that does not keep Codex's lines is named as the reason.
+func TestSessionRestoreCodexNeedsTheCapability(t *testing.T) {
+	open := openSessionStore
+	for _, keeps := range []bool{false, true} {
+		sessionEnv(t, nil)
+		openSessionStore = open
+		dir, id := codexFolder(t)
+		st := linestore.Wrap(memsession.New())
+		if _, err := backfill.RunCodex(context.Background(), &codex.Capture{Store: st, AccountID: testAccount, Root: codex.Root(dir)}, nil); err != nil {
+			t.Fatal(err)
+		}
+		srv := httptest.NewServer(auth.Middleware(stubTokenSource{token: relayToken, account: testAccount})(sessionapi.Handler(st, sessionapi.Options{
+			TranscriptLines: keeps, Version: "1.2.3",
+			Account: func(r *http.Request) (string, bool) {
+				p, ok := auth.FromContext(r.Context())
+				return p.AccountID, ok
+			}})))
+		defer srv.Close()
+		t.Setenv("CLUED_SERVER_URL", srv.URL)
+		t.Setenv("CLUED_SERVER_TOKEN", relayToken)
+		to := filepath.Join(t.TempDir(), "sessions")
+		r := runSession(t, "restore", id, "--codex-sessions-dir", to)
+		if keeps {
+			if res := sessionResult(t, r).(map[string]any); res["files_written"] != 1.0 {
+				t.Errorf("result = %v", res)
+			}
+			continue
+		}
+		if r.code != 10 || !strings.Contains(r.stderr, "1.2.3") || !strings.Contains(r.stderr, "upgrade the server") || strings.Contains(r.stderr, relayToken) {
+			t.Errorf("an older server: %+v", r)
+		}
+		if _, err := os.Stat(to); !os.IsNotExist(err) {
+			t.Errorf("the folder was made: %v", err)
+		}
 	}
 }
 

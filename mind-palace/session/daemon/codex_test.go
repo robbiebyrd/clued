@@ -18,10 +18,13 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
+	"github.com/robbiebyrd/clued/mind-palace/session/backfill"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 	"github.com/robbiebyrd/clued/mind-palace/session/limits"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
+	"github.com/robbiebyrd/clued/mind-palace/session/restore"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessiontest"
 )
 
@@ -841,6 +844,55 @@ func TestAFileThatCannotBeReadIsReported(t *testing.T) {
 	}
 }
 
+// A backfill of the same folder, as another process, beside the daemon that
+// follows files that grow: each line is stored once, and neither of the two
+// reports a file.
+func TestABackfillBesideTheDaemon(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		const threads = 4
+		id := func(n int) string { return fmt.Sprintf("01a2b000-0000-7000-8000-1000000000%02d", n) }
+		f := newCodexFixture(t, nil, nil)
+		paths, texts := map[string]string{}, map[string]string{}
+		for n := range threads {
+			at := fmt.Sprintf("10-00-%02d", n)
+			texts[id(n)] = rolloutText(id(n), id(n), "2026-12-23T10:00:00Z", "/work", 520)
+			paths[id(n)] = f.write(t, rolloutName(at, id(n)), texts[id(n)])
+			sub := id(n + 50)
+			texts[sub] = rolloutText(sub, id(n), "2026-12-23T10:00:00Z", "/work", 3)
+			paths[sub] = f.write(t, rolloutName(at, sub), texts[sub])
+		}
+		// The daemon does not follow this one, which is older than a day.
+		old := f.write(t, rolloutName("09-00-00", codexThread), rolloutText(codexThread, codexThread, "2026-12-20T10:00:00Z", "/work", 3))
+		if past := time.Now().Add(-48 * time.Hour); os.Chtimes(old, past, past) != nil {
+			t.Fatal("Chtimes failed")
+		}
+		f.start()
+		for n := range threads {
+			f.holds(t, id(n), "", texts[id(n)])
+			f.holds(t, id(n), id(n+50), texts[id(n+50)])
+		}
+		for round := range 6 {
+			for key, path := range paths {
+				more := rolloutLinesNow(fmt.Sprint(key, round), 1+round%3)
+				texts[key] += more
+				appendText(t, path, more)
+			}
+			stats, err := backfill.RunCodex(context.Background(), &codex.Capture{Store: f.store, AccountID: testAccount, Root: codex.Root(f.root)}, nil)
+			if err != nil || len(stats.Stopped) != 0 || stats.LeftOut != 0 || stats.Files != 2*threads+1 {
+				t.Fatalf("round %d: %+v, %v", round, stats, err)
+			}
+		}
+		for n := range threads {
+			f.holds(t, id(n), "", texts[id(n)])
+			f.holds(t, id(n), id(n+50), texts[id(n+50)])
+		}
+		f.holds(t, codexThread, "", readText(t, old))
+		if s := f.d.codexReport().Stopped; len(s) != 0 {
+			t.Errorf("the daemon stopped %+v", s)
+		}
+	})
+}
+
 // A folder can give way to a file of its name. What was in it is gone.
 func TestAFileWhoseFolderIsGoneIsNotReported(t *testing.T) {
 	f := newCodexFixture(t, linestore.Wrap(memsession.New()), nil)
@@ -993,4 +1045,63 @@ func TestWarmReadsTheFolderOfARollout(t *testing.T) {
 	if r.count(old) != 0 {
 		t.Error("the first folder was warmed")
 	}
+}
+
+// session restore writes below a daemon that watches. The files come with their
+// bytes, or with the marks of redaction, for a file that is gone since long or
+// that the daemon still follows: nothing is stored twice or reported, the
+// session stays as old as it is, and what Codex adds is stored.
+func TestARestoredCodexFileIsNoNews(t *testing.T) {
+	const secret = "sk-abcdefghijklmnopqrstuvwx"
+	eachStore(t, func(t *testing.T) {
+		for name, folder := range map[string]string{"as written": "/work", "masked": "/work/" + secret} {
+			for _, followed := range []bool{false, true} {
+				t.Run(fmt.Sprint(name, ", followed ", followed), func(t *testing.T) {
+					masks, _ := redact.New(nil)
+					store := redact.Wrap(linestore.Wrap(storeUnderTest), masks, nil)
+					f := newCodexFixture(t, store, nil).start()
+					text := rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", folder, 5)
+					stored := strings.ReplaceAll(text, secret, "[REDACTED:api-key]")
+					path := f.write(t, rolloutName("10-00-00", codexThread), text)
+					f.holds(t, codexThread, "", stored)
+					if !followed {
+						f = f.again(t).start()
+						time.Sleep(50 * time.Millisecond) // it has listed the folder
+					}
+					before := sessionDoc(f.store, codexThread)
+					if err := os.Remove(path); err != nil {
+						t.Fatal(err)
+					}
+					if !followed {
+						time.Sleep(50 * time.Millisecond)
+					}
+					res, err := restore.Session(context.Background(), f.store, testAccount, restore.Args{SessionID: codexThread, CodexSessionsDir: f.root}, "")
+					if err != nil || res.FilesWritten != 1 {
+						t.Fatalf("%+v, %v", res, err)
+					}
+					time.Sleep(150 * time.Millisecond)
+					if r := f.d.codexReport(); len(r.Stopped)+len(r.HooksMissing) != 0 {
+						t.Errorf("report = %+v", r)
+					}
+					f.holds(t, codexThread, "", stored)
+					after := sessionDoc(f.store, codexThread)
+					for _, key := range []string{"last_seen", "rollout_files", "transcript_path", "cwd"} {
+						if !reflect.DeepEqual(before[key], after[key]) {
+							t.Errorf("%s = %v, was %v", key, after[key], before[key])
+						}
+					}
+					more := rolloutLinesNow("resumed", 2)
+					appendText(t, path, more)
+					f.holds(t, codexThread, "", stored, more)
+					if r := f.d.codexReport(); len(r.Stopped) != 0 {
+						t.Errorf("report = %+v", r)
+					}
+					f.stop()
+					if _, err := f.store.DeleteSessions(context.Background(), session.ForgetQuery{AccountID: testAccount, SessionIDs: []string{codexThread}}); err != nil {
+						t.Fatal(err)
+					}
+				})
+			}
+		}
+	})
 }

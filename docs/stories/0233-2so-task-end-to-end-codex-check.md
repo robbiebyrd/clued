@@ -6,7 +6,7 @@ type: task
 status: blocked
 priority: "3"
 created: "2026-12-21T14:51:01.790Z"
-updated: "2026-12-23T14:45:23.902Z"
+updated: "2026-12-24T01:51:48.360Z"
 tags:
   - codex
   - verify
@@ -64,3 +64,5 @@ Capture one IDE session; record the result in `docs/codex.md`.
 ## Work Log
 
 ### 2026-12-22T17:52:10.048Z - Blocked (2026-12-22): runs last, after plan 0037-krm, plan 0038-vw4 and the transcript stories behind 0236-td7.
+
+### 2026-12-24T01:51:48.360Z - 2026-12-24: waits only for 0232-cau, whose restore the script checks. Its other dependencies are merged.

@@ -1035,9 +1035,36 @@ func TestNamesSayTheThread(t *testing.T) {
 		}
 	}
 	a, b := relOf("s-revert-first"), relOf("s-revert-second")
-	list := []codex.File{{Rel: b}, {Rel: relOf("a-plain")}, {Rel: a}}
+	list, err := codex.Root(rootWith(t, "s-revert-second", "a-plain", "s-revert-first")).List()
+	must(t, err)
 	if got := codex.OfThread(list, "01a2a34a-6bdd-7f51-95fc-a58e67e735c2"); !reflect.DeepEqual(got, []string{a, b}) {
 		t.Errorf("OfThread = %v", got)
+	}
+}
+
+// With Past a session was last seen at its last dated line. Otherwise the time
+// of the file says it, as it always did for the daemon.
+func TestPastFilesAreDatedByTheirLines(t *testing.T) {
+	at := time.Date(2026, 12, 23, 10, 0, 1, 0, time.UTC)
+	for text, want := range map[string]time.Time{
+		madeUp(thread, "2026-12-23T09:00:00Z", "/w", 1):                                               at,
+		madeUp(thread, "2026-12-23T09:00:00Z", "/w", 1) + "{}\nno JSON\n\n":                           at,
+		madeUp(thread, "2026-12-23T09:00:00Z", "/w", 1) + `{"timestamp":"2026-12-23T11:00:00Z","half`: at,
+	} {
+		for _, past := range []bool{true, false} {
+			root, st := t.TempDir(), linestore.Wrap(memsession.New())
+			rel := write(t, root, nameOf("09-00-00", thread), text)
+			f := follow(st, root)
+			f.Past = past
+			must(t, f.pull(rel))
+			d, err := st.GetSession(bg, account, thread)
+			must(t, err)
+			info, err := os.Stat(filepath.Join(root, rel))
+			must(t, err)
+			if want := map[bool]time.Time{true: want, false: info.ModTime()}[past]; !d["last_seen"].(time.Time).Equal(want) {
+				t.Errorf("past %v: last seen %v, want %v, after %q", past, d["last_seen"], want, text[len(text)-20:])
+			}
+		}
 	}
 }
 
