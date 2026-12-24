@@ -6,7 +6,7 @@ type: feat
 status: in_progress
 priority: "3"
 created: "2026-12-21T14:50:53.581Z"
-updated: "2026-12-24T01:15:26.372Z"
+updated: "2026-12-24T01:29:10.042Z"
 started: "2026-12-24T01:15:25.167Z"
 tags:
   - codex
@@ -66,3 +66,5 @@ Section 5.5 of plan 0033-tlp: every rollout under the Codex root, subagent files
 ### 2026-12-23T14:31:10.877Z - Rewritten in part (2026-12-23) as approved design 0041-he5 says: the key for several files per thread is settled there, and subagent, rewritten and compressed files are added. Blocked: it waits only on 0223-pzk, whose placing code it uses.
 
 ### 2026-12-24T01:15:23.145Z - Unblocked and started 2026-12-24: 0223-pzk is merged (PR 152).
+
+### 2026-12-24T01:29:10.042Z - 2026-12-24: the import is built on a branch (one commit) and in review.

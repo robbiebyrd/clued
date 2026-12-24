@@ -5,7 +5,7 @@ type: impl
 status: in_progress
 priority: "3"
 created: "2026-12-21T16:19:16.974Z"
-updated: "2026-12-24T01:15:26.958Z"
+updated: "2026-12-24T01:29:59.673Z"
 tags:
   - codex
   - capture
@@ -35,7 +35,7 @@ progress:
   "1.3":
     status: complete
   "4":
-    status: in_progress
+    status: complete
   "4.1":
     status: complete
   "4.2":
@@ -45,13 +45,13 @@ progress:
   "4.4":
     status: complete
   "5":
-    status: blocked
+    status: in_progress
   "5.2":
     status: complete
   "5.3":
     status: complete
   "5.4":
-    status: blocked
+    status: in_progress
   "5.5":
     status: in_progress
   "6":
