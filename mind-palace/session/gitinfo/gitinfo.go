@@ -26,9 +26,31 @@ import (
 const gitTimeout = 2 * time.Second
 
 // Origin returns the URL of the "origin" remote of the repository at dir,
-// or "" when there is none or git fails.
+// WithoutLogin, or "" when there is none or git fails.
 func Origin(ctx context.Context, dir string) string {
-	return run(ctx, dir, "remote", "get-url", "origin")
+	return WithoutLogin(run(ctx, dir, "remote", "get-url", "origin"))
+}
+
+// WithoutLogin is a repository's address without the user name and password
+// that one with a scheme can have. The user name of an ssh address stays, as
+// the one of git@host:path does: it is a part of the address. The text is
+// taken apart as it is, so an address that url.Parse refuses loses its login
+// too.
+func WithoutLogin(origin string) string {
+	scheme, rest, ok := strings.Cut(origin, "://")
+	host, _, _ := strings.Cut(rest, "/")
+	at := strings.LastIndexByte(host, '@')
+	if _, port, _ := strings.Cut(host, ":"); at < 0 && !strings.HasPrefix(host, "[") && strings.Trim(port, "0123456789") != "" {
+		// That is no port, so it is a password with a "/" in it.
+		at = strings.LastIndexByte(rest, '@')
+	}
+	if !ok || at < 0 {
+		return origin
+	}
+	if user, _, _ := strings.Cut(rest[:at], ":"); strings.Contains(strings.ToLower(scheme), "ssh") {
+		return scheme + "://" + user + rest[at:]
+	}
+	return scheme + "://" + rest[at+1:]
 }
 
 // Remotes returns the fetch and push URLs of every remote of the repository

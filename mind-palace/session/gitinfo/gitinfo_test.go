@@ -46,6 +46,41 @@ func TestOriginReturnsRemoteURL(t *testing.T) {
 	}
 }
 
+func TestOriginIsWithoutALogin(t *testing.T) {
+	dir := newRepo(t)
+	runGit(t, dir, "remote", "add", "origin", "https://me:secret@example.com/clued.git")
+	if got := Origin(context.Background(), dir); got != "https://example.com/clued.git" {
+		t.Fatalf("Origin = %q", got)
+	}
+}
+
+func TestWithoutLogin(t *testing.T) {
+	for origin, want := range map[string]string{
+		"https://me:secret@example.com/a.git":    "https://example.com/a.git",
+		"HTTPS://token@example.com/a.git":        "HTTPS://example.com/a.git",
+		"https://me:se%cret@example.com/a/b.git": "https://example.com/a/b.git", // no address that url.Parse takes
+		"https://me:se@cret@example.com/a@b.git": "https://example.com/a@b.git",
+		"ssh://me:secret@example.com:22/a.git":   "ssh://me@example.com:22/a.git",
+		"ssh://git@example.com/a.git":            "ssh://git@example.com/a.git",
+		"https://example.com/a@b.git":            "https://example.com/a@b.git",
+		"git@example.com:a/b.git":                "git@example.com:a/b.git",
+		"/srv/a:b@c.git":                         "/srv/a:b@c.git",
+		"":                                       "",
+		// A "/" in the password, which should have been written as %2F.
+		"https://me:se/cr/et@example.com/a.git": "https://example.com/a.git",
+		"ssh://me:se/cret@example.com/a.git":    "ssh://me@example.com/a.git",
+		"https://example.com:8080/a@b.git":      "https://example.com:8080/a@b.git",
+		"https://[::1]/a@b.git":                 "https://[::1]/a@b.git",
+	} {
+		if got := WithoutLogin(origin); got != want {
+			t.Errorf("WithoutLogin(%q) = %q, want %q", origin, got, want)
+		}
+		if got := WithoutLogin(want); got != want {
+			t.Errorf("WithoutLogin(%q) = %q, want it unchanged", want, got)
+		}
+	}
+}
+
 func TestOriginEmptyWithoutRemote(t *testing.T) {
 	dir := newRepo(t)
 	if got := Origin(context.Background(), dir); got != "" {

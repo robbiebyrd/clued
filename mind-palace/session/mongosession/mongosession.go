@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"regexp"
 	"slices"
 	"sort"
@@ -21,6 +22,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/value"
+	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
 )
 
 const (
@@ -278,6 +280,9 @@ func (s *Store) Connect(ctx context.Context) error {
 	}
 
 	s.applyRetention(ctx)
+	if err := s.cleanOrigins(ctx); err != nil {
+		s.logger().Warn("clued: logins in stored repository addresses were not taken out", "error", err)
+	}
 
 	err := s.db.CreateView(ctx, sessionFull, sessions, sessionFullPipeline)
 	if hasCode(err, namespaceExists) {
@@ -286,6 +291,30 @@ func (s *Store) Connect(ctx context.Context) error {
 		})
 	}
 	return err
+}
+
+// cleanOrigins takes the login out of each git_origin that an earlier version
+// stored with one. An address that url.Parse refuses had it in the derived
+// project_slug too.
+func (s *Store) cleanOrigins(ctx context.Context) error {
+	var found []string
+	if err := s.db.Collection(sessions).Distinct(ctx, "git_origin", key("git_origin", key("$regex", "://.*@"))).Decode(&found); err != nil {
+		return err
+	}
+	for _, origin := range found {
+		clean := gitinfo.WithoutLogin(origin)
+		if clean == origin {
+			continue
+		}
+		set := key("git_origin", clean)
+		if _, err := url.Parse(origin); err != nil {
+			set = append(set, bson.E{Key: "project_slug", Value: session.ProjectSlugOf(session.Session{GitOrigin: clean})})
+		}
+		if _, err := s.db.Collection(sessions).UpdateMany(ctx, key("git_origin", origin), key("$set", set)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // updateView gives an existing session_full view this version's pipeline.
@@ -830,6 +859,7 @@ func withHost(d bson.D, h *session.HostInfo) bson.D {
 // --- sessions ---
 
 func (s *Store) UpsertSession(ctx context.Context, in session.Session) error {
+	in.GitOrigin = gitinfo.WithoutLogin(in.GitOrigin)
 	set := setPresent(key("session_id", in.SessionID, "last_seen", in.LastSeen),
 		"transcript_path", in.TranscriptPath, "cwd", in.Cwd, "project_path", in.ProjectPath,
 		"git_origin", in.GitOrigin, "git_branch", in.GitBranch, "agent", in.Agent, "project_slug", session.ProjectSlugOf(in), "account_id", in.AccountID)
@@ -845,6 +875,7 @@ func (s *Store) TouchSession(ctx context.Context, accountID, sessionID string, a
 }
 
 func (s *Store) SetGitInfoIfMissing(ctx context.Context, accountID, sessionID, origin, branch string) error {
+	origin = gitinfo.WithoutLogin(origin)
 	set := setPresent(key("git_origin", origin), "git_branch", branch, "project_slug", session.ProjectSlugOf(session.Session{GitOrigin: origin}))
 	return s.update(ctx, sessions, s.mine(key("session_id", sessionID, "git_origin", key("$exists", false)), accountID), set)
 }

@@ -24,6 +24,7 @@ func TestSlug(t *testing.T) {
 		"ssh://git@github.com/owner/repo":                       "github.com__owner__repo",
 		"ssh://git@GitHub.com:22/Owner/Repo/":                   "github.com__owner__repo",
 		"https://user:pw@gitlab.example.org/group/sub/repo.git": "gitlab.example.org__group__sub__repo",
+		"https://user:p%w@github.com/owner/repo.git":            "github.com__owner__repo", // no address that url.Parse takes
 		"git@github.com:owner/repo":                             "github.com__owner__repo",
 		"/home/me/Projects/scratch":                             "home__me__projects__scratch",
 		"scratch":                                               "scratch",

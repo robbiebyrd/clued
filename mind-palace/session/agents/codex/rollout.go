@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
 	"github.com/robbiebyrd/clued/mind-palace/session/limits"
 	"github.com/robbiebyrd/clued/mind-palace/session/linebatch"
 )
@@ -190,7 +191,7 @@ func metaOf(line session.Doc) (m Meta, ok bool) {
 	m.Created, _ = p.String("timestamp")
 	m.Cwd, _ = p.String("cwd")
 	origin, _ := p.Map("git").String("repository_url")
-	m.gitOrigin = withoutPassword(origin)
+	m.gitOrigin = gitinfo.WithoutLogin(origin)
 	m.gitBranch, _ = p.Map("git").String("branch")
 	if m.SessionID == "" {
 		m.SessionID = m.ThreadID
@@ -207,27 +208,6 @@ func metaOf(line session.Doc) (m Meta, ok bool) {
 	}
 	m.Subagent = m.SessionID != m.ThreadID
 	return m, plainName(m.ThreadID) && plainName(m.SessionID) && m.Cwd != ""
-}
-
-// withoutPassword is a repository's address without the password that one with
-// a scheme can hold, and without the user, which can be a token, unless it is
-// for SSH, where the user is a part of the address. It cuts the text, because
-// url.Parse refuses some addresses that git takes.
-func withoutPassword(origin string) string {
-	scheme, rest, ok := strings.Cut(origin, "://")
-	host, _, _ := strings.Cut(rest, "/")
-	at := strings.LastIndexByte(host, '@')
-	if _, port, _ := strings.Cut(host, ":"); at < 0 && !strings.HasPrefix(host, "[") && strings.Trim(port, "0123456789") != "" {
-		// That is no port, so it is a password with a "/" in it.
-		at = strings.LastIndexByte(rest, '@')
-	}
-	if !ok || at < 0 {
-		return origin
-	}
-	if user, _, _ := strings.Cut(rest[:at], ":"); strings.Contains(strings.ToLower(scheme), "ssh") {
-		return scheme + "://" + user + rest[at:]
-	}
-	return scheme + "://" + rest[at+1:]
 }
 
 // plainName reports whether an id is safe as one element of a path.
@@ -990,7 +970,7 @@ func (c *Capture) record(ctx context.Context, r *Rollout, doc session.Doc, f *os
 		in.GitOrigin, in.GitBranch = r.gitOrigin, r.gitBranch
 		if in.GitOrigin == "" && c.Git != nil {
 			in.GitOrigin, in.GitBranch = c.Git(ctx, r.Meta.Cwd)
-			in.GitOrigin = withoutPassword(in.GitOrigin)
+			in.GitOrigin = gitinfo.WithoutLogin(in.GitOrigin)
 		}
 	}
 	if err := c.Store.UpsertSession(ctx, in); err != nil {

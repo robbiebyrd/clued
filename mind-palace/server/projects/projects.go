@@ -19,6 +19,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/config"
 	"github.com/robbiebyrd/clued/mind-palace/kind"
+	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
 	"github.com/robbiebyrd/clued/mind-palace/store"
 )
 
@@ -105,6 +106,7 @@ func Slug(origin string) string {
 // (ssh://, https://, git://, file://), scp-like forms (user@host:path) and
 // bare paths. User info is dropped; a URL's host keeps its port.
 func SplitOrigin(origin string) (host, path string) {
+	origin = gitinfo.WithoutLogin(origin)
 	if i := strings.Index(origin, "://"); i > 0 {
 		if u, err := url.Parse(origin); err == nil {
 			return u.Host, u.Path

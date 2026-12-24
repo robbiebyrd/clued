@@ -819,6 +819,50 @@ func TestSessionFullHidesTheRecord(t *testing.T) {
 	}
 }
 
+// Earlier versions stored the address as git gave it.
+func TestConnectTakesLoginsOutOfStoredOrigins(t *testing.T) {
+	uri, dbName, client := testDB(t)
+	ctx := context.Background()
+	sessions := client.Database(dbName).Collection("sessions")
+	docs := []any{
+		bson.D{{Key: "session_id", Value: "1"}, {Key: "account_id", Value: "a"}, {Key: "git_origin", Value: "https://me:secret@example.com/a/b.git"}, {Key: "project_slug", Value: "example.com__a__b"}},
+		bson.D{{Key: "session_id", Value: "2"}, {Key: "account_id", Value: "b"}, {Key: "git_origin", Value: "https://me:secret@example.com/a/b.git"}, {Key: "project_slug", Value: "own__name"}},
+		bson.D{{Key: "session_id", Value: "3"}, {Key: "git_origin", Value: "https://me:se%cret@example.com/a/b.git"}, {Key: "project_slug", Value: "me-se-cret-example.com__a__b"}},
+		bson.D{{Key: "session_id", Value: "4"}, {Key: "git_origin", Value: "ssh://git@example.com/a/b.git"}},
+		bson.D{{Key: "session_id", Value: "5"}, {Key: "git_origin", Value: "https://example.com/a@b.git"}},
+		bson.D{{Key: "session_id", Value: "6"}},
+	}
+	if _, err := sessions.InsertMany(ctx, docs); err != nil {
+		t.Fatal(err)
+	}
+	logs := &bytes.Buffer{}
+	s := mongosession.New(session.Config{MongoURL: uri, DBName: dbName})
+	s.Logger = slog.New(slog.NewTextHandler(logs, nil))
+	t.Cleanup(func() { _ = s.Close(ctx) })
+	if err := s.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string][2]any{
+		"1": {"https://example.com/a/b.git", "example.com__a__b"},
+		"2": {"https://example.com/a/b.git", "own__name"},
+		"3": {"https://example.com/a/b.git", "example.com__a__b"},
+		"4": {"ssh://git@example.com/a/b.git", nil},
+		"5": {"https://example.com/a@b.git", nil},
+		"6": {nil, nil},
+	} {
+		var d bson.M
+		if err := sessions.FindOne(ctx, bson.D{{Key: "session_id", Value: id}}).Decode(&d); err != nil {
+			t.Fatal(err)
+		}
+		if got := [2]any{d["git_origin"], d["project_slug"]}; got != want {
+			t.Errorf("session %s: %v, want %v", id, got, want)
+		}
+	}
+	if strings.Contains(logs.String(), "cret") {
+		t.Errorf("the log names a login: %s", logs)
+	}
+}
+
 // Lines without an account have no account_id, or an empty one that an
 // earlier version stored. Both are the empty account's, and nobody else's.
 func TestOriginalsOfAnEmptyAccount(t *testing.T) {
