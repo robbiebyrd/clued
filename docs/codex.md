@@ -19,9 +19,19 @@ Windows the hooks of step 3 do not work.
 
 You need Codex, `curl`, and a MongoDB that this machine can reach. MongoDB is the
 database that holds the sessions and notes. Plans and stories work without it.
+It must be version 4.4 or later. If you have none and use Docker, this starts one
+that only this machine can reach:
 
-A clued server can take the place of MongoDB. The record of a session is then
-less complete: see [What does not work yet](#what-does-not-work-yet).
+```bash
+docker run -d --name clued-mongodb --restart unless-stopped \
+  -p 127.0.0.1:27017:27017 -v clued-mongodb:/data/db mongo:7
+```
+
+A clued server can take the place of MongoDB. In step 2 write
+[`serverUrl` and `serverToken`](other-agents.md#pointing-the-servers-at-a-store)
+in place of `mongoUrl`, and leave out step 4. No daemon runs then, so in step 5
+`session status` always shows `"running": false`. The record of a session is less
+complete: see [What does not work yet](#what-does-not-work-yet).
 
 If you use Claude Code too, run `/clued-setup` there first. It writes the
 config file and offers to install the Codex hooks, which are steps 2 and 3
@@ -40,7 +50,7 @@ notes, `mind-palace` those for plans and stories. The program itself is download
 the first time it is needed.
 
 Start Codex in a repository and type `/mcp`. Both servers must be listed as
-connected.
+connected. If one is not, see [When something is wrong](#when-something-is-wrong).
 
 You can also install the program yourself and name the servers in Codex's
 `config.toml`: see [Codex](other-agents.md#codex) in the page on other agents.
@@ -83,6 +93,11 @@ bash ~/.codex/plugins/cache/clued/clued/<version>/hooks/register-hooks --codex
 `~/.codex/config.toml`. When `CODEX_HOME` is set, both files, and the plugin's
 folder, are there.
 
+It worked when the first line says `registered the Codex hooks as trusted`. The
+line after it is about Claude Code's settings. Ignore it, also when it says
+`jq not found, skipping hook registration`. The command may create an empty
+`~/.claude/settings.json`.
+
 Your own hooks keep working, but `hooks.json` is written with new indentation
 and order.
 
@@ -105,7 +120,8 @@ You need to look again, and may have to approve the entries, when:
 - you updated Codex.
 
 An update of the plugin alone needs nothing. The entries run a small script,
-`~/.claude/plugins/data/clued/bin/clued-hook`, that finds the current plugin.
+`~/.claude/plugins/data/clued/bin/clued-hook`, that finds the current plugin. In
+the first session after an update they may still do nothing.
 
 ## 4. Turn the record on
 
@@ -120,8 +136,8 @@ before it:
 }
 ```
 
-A background program, the daemon, reads the setting when it starts. Stop it if it
-runs:
+A background program, the daemon, reads the config file only when it starts. Stop
+it if it runs, now and after each later change of the file:
 
 ```bash
 kill "$(head -n1 ~/.claude/plugins/data/clued/daemon.pid)"
@@ -136,9 +152,12 @@ somewhere else. While `codexCapture` is off, clued opens nothing in that folder.
 ## 5. Check that it works
 
 The commands in this guide start with `mind-palace`. If you have only the plugin,
-write `~/.claude/plugins/data/clued/bin/clued-hook` in its place.
+write `~/.claude/plugins/data/clued/bin/clued-hook` in its place. If that prints
+nothing, the plugin folder it points to is gone: run the command of step 3 again,
+from the current folder.
 
-Send Codex a prompt, wait a minute, then run:
+Start a new Codex session, since an open one does not start the daemon. Send a
+prompt, wait a minute, then run:
 
 ```bash
 mind-palace session find --agent codex
@@ -175,8 +194,10 @@ Not recorded:
 - titles: a Codex session has none in clued.
 
 `mind-palace session forget --session <id>` deletes a session from clued but not
-Codex's own file. The session comes back when that file changes. To keep it out,
-exclude its folder or delete the file.
+Codex's own file. The session comes back when that file changes, and also when the
+daemon starts again within 24 hours of the last change. To keep it out, delete
+the file, or do this in order: add its folder to `excludePaths`, stop the daemon as
+in step 4, then run `session forget`.
 
 ## Usage and limits
 
@@ -212,7 +233,8 @@ Every clued that shares the database must know Codex's lines, so do it in this
 order:
 
 1. Update clued on every machine.
-2. Start a new session on each, so that its daemon is replaced.
+2. Start a new session on each, so that its daemon is replaced. With only Codex on
+   a machine, start a second one after it: the hooks of the first may do nothing.
 3. Only then set `codexCapture` on the first machine.
 
 An older clued takes Codex's lines for Claude Code's, so what it works out from them
@@ -240,15 +262,26 @@ sessions are recorded.
 
 ## When something is wrong
 
-**Start with these two.** `mind-palace hook check --agent codex` gives the state of
-each hook and what to do next. Problems of a hook are lines in
+**`/mcp` does not show both servers as connected.** The program may not have been
+downloaded. Run this, with the version folder you find there:
+
+```bash
+~/.codex/plugins/cache/clued/clued/<version>/scripts/clued --locate
+```
+
+It downloads the program if needed and prints its path, or says what went wrong.
+After a failed download it waits ten minutes before it tries again. Once it prints
+a path, restart Codex.
+
+**For everything else, start with these two.** `mind-palace hook check --agent codex`
+gives the state of each hook and what to do next. Problems of a hook are lines in
 `~/.claude/plugins/data/clued/hook.log`; a hook of clued never stops Codex. The
 daemon writes to `daemon.log` in the same folder.
 
 | `hook check` says | What to do |
 |---|---|
 | `missing`, `outdated` or `untrusted` | Run the command of step 3 again. If `untrusted` stays, look in `/hooks` |
-| `unreachable` | The script or the plugin it runs is gone. Run the command of step 3 again, from the plugin's current folder |
+| `unreachable` | The script or the plugin it runs is gone. Run the command of step 3 again, from the plugin's current folder. With only the plugin you see no output at all instead of this word |
 | `modified` | You changed the entry. Put it back, or remove it and run the command of step 3 |
 | `foreign` | The entry runs clued, but clued has no record of it. Remove it, then run the command of step 3 |
 
@@ -267,6 +300,12 @@ that file and keeps what it has. The `reason` says why:
   keeps trying.
 - The other reasons are in
   [PROTOCOL.md](../PROTOCOL.md#431-codex-rollout-files).
+
+**`session status` still shows `"running": false` a minute after you started a
+session.** The daemon could not start, most often because it cannot reach MongoDB.
+`session find` then waits 30 seconds and ends with `server selection error`. Read
+the end of `daemon.log`, check that MongoDB runs and that `mongoUrl` is right, then
+start a new Codex session.
 
 **A session is not in the list.** Check that `session status` shows
 `"capture": true` and `"running": true`, that you restarted the daemon after you
@@ -292,7 +331,9 @@ codex plugin remove clued@clued
 codex plugin marketplace remove clued
 ```
 
-An entry that you changed by hand stays in `hooks.json`; delete it yourself.
+The first command must print `"uninstalled": true` before you go on. If it prints
+nothing, see [step 5](#5-check-that-it-works). An entry that you changed by hand
+stays in `hooks.json`; delete it yourself.
 
 The daemon, the config file and the stored sessions stay. If you use Claude Code,
 `/clued-uninstall` removes them. If not, stop the daemon as in step 4 and delete

@@ -1369,8 +1369,9 @@ the folder.
 
 **Forgetting.** `session forget` deletes a session but not Codex's file. The
 daemon stores the session again when the file changes, and after a restart when
-it changed in the last 24 hours. Exclude its folder, or delete the file, to keep
-it out.
+it changed in the last 24 hours. To keep it out, delete the file, or exclude its
+folder and stop the daemon, which reads `excludePaths` only when it starts,
+before the `session forget`.
 
 **Hooks.** Codex runs clued's hooks only after the user trusts them. A session
 is in `hooks_missing`, and `/health` has `X-Clued-Codex-Hooks: missing`, when
@@ -2260,7 +2261,7 @@ session tools' instructions when it carries them; the workflow and
 acceptance criteria rules are in the descriptions of `<kind>_setStatus`.
 Tool descriptions and server instructions are kept short because Codex
 caps a plugin's tools by their bytes (`mind-palace/plugin/codex_budget_test.go`,
-[docs/other-agents.md](docs/other-agents.md#codex)).
+[docs/agents/working-on-clued.md](docs/agents/working-on-clued.md#mcp-tool-text)).
 
 One more tool, `watch`, blocks until a document changes or a timeout
 passes and returns the events seen:
