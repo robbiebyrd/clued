@@ -1,0 +1,59 @@
+---
+id: 0307-fj0
+title: A hook event stored late gets its account and its session
+purpose: Events that hooks/event-relay put into events.wal are stored without account_id, and their session may have no record.
+type: bugs
+status: ready
+priority: "3"
+created: "2026-12-24T01:55:38.887Z"
+updated: "2026-12-24T01:55:41.316Z"
+tags:
+  - capture
+  - hooks
+milestone: ""
+due_date: ""
+planned_start: ""
+planned_end: ""
+order: 0
+progress:
+  "1":
+    status: pending
+  "2":
+    status: pending
+  "3":
+    status: pending
+  "4":
+    status: pending
+---
+
+# A hook event stored late gets its account and its session
+
+## Problem Statement
+
+`ingest.Service.Handle` stamps an event with the account, the host and the time, and stores the session. When the daemon cannot be reached, `hooks/event-relay` writes the event to `events.wal` as it came. `FlushWAL` adds only a time, and that is the time of the replay. Seen with MongoDB: the replayed event has no `account_id`, and `GetSession` for its session answers not found. Queries limited to an account do not see such an event. A clued server adds the account itself, so this concerns local mode.
+
+## Steps
+
+### 1: Test first
+
+An event as `hooks/event-relay` writes it, replayed into an empty store: it has the account and the host, and its session exists.
+
+### 2: Replay an event as if it had just come
+
+What an event lacks is added at the replay as `Handle` does. An event that `Handle` stamped before it was buffered keeps its values. An old event must not set the session's live state over a newer one.
+
+### 3: The time of the event
+
+`hooks/event-relay` writes no time. Let it add one, if that can be done without a new process per event; otherwise say in PROTOCOL.md that the time is that of the replay.
+
+### 4: Events already stored
+
+Decide whether events without an account are given one by an existing migration, and write down which.
+
+## Acceptance Criteria
+
+- [ ] VERIFY: `cd mind-palace && go test -race ./session/ingest`: a replayed event has the account and the host, its session exists, and a newer live state stays
+- [ ] VERIFY: `cd mind-palace && go test ./plugin/`: an event that `hooks/event-relay` buffered while the daemon was down is found by a query for the account once the daemon runs
+- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
+
+## Work Log
