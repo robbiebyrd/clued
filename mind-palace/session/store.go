@@ -403,14 +403,16 @@ var ErrNotFound = errors.New("session not found")
 
 // ErrTooLarge is returned (possibly wrapped) when a store refuses a document
 // because its content exceeds the store's size limit, as a remote store does
-// for a 413. Callers record such a refusal instead of retrying it.
+// for a 413, or because no document of the store can have that content for
+// another reason: it is nested too deep, or has a key the store does not take.
+// Callers record such a refusal instead of retrying it.
 var ErrTooLarge = errors.New("content too large")
 
 // LinesTooLarge is what a write of lines returns when some of them are too
-// large to store, also without their original text and record: Seqs names
-// them, and every other line of the write is stored. errors.Is recognises it
-// as ErrTooLarge. The caller counts such a line and goes on, since sending it
-// again would give the same answer. A line left out as another account's is
+// large to store (ErrTooLarge, with all that it stands for), also without
+// their original text and record: Seqs names them, and every other line of the
+// write is stored. errors.Is recognises it as ErrTooLarge. The caller counts
+// such a line and goes on, since sending it again would give the same answer. A line left out as another account's is
 // not named, and a store judges the size before it looks who has the session:
 // what is named must be the same whoever that is.
 type LinesTooLarge struct{ Seqs []int }
@@ -573,6 +575,12 @@ type Store interface {
 	// session-agents) and may scan the collection. ErrUnsupported on a
 	// remote store.
 	AgentEventSessions(ctx context.Context, agent string) ([]SessionRef, error)
+	// HasHookEvent reports whether a hook of agent sent an event of the
+	// session: one that names the agent in clued_agent, which the records
+	// clued writes itself do not. It counts the account's events and those
+	// without an account, as an event that a hook left in the write-ahead
+	// log is stored. ErrUnsupported on a remote store.
+	HasHookEvent(ctx context.Context, accountID, sessionID, agent string) (bool, error)
 	// UpsertTranscriptLines is an unordered bulk upsert on {session_id, seq};
 	// created_at is set on insert only. Like the two subagent writes it
 	// writes line, agent, agent_line, original and original_bytes as one

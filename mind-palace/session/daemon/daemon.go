@@ -185,6 +185,7 @@ type Daemon struct {
 	// plainOTLPWarned is when a plain-HTTP OTLP export was last logged
 	// (Unix nanoseconds).
 	plainOTLPWarned atomic.Int64
+	codex           *codexWatch // nil without Config.CodexCapture
 }
 
 // New builds a Daemon. With Options.Events it makes the event token file
@@ -236,6 +237,9 @@ func New(opts Options) *Daemon {
 		// for the writes in flight.
 		Detach: func(run func(ctx context.Context)) { d.background(func() { run(d.ctx) }) },
 	}
+	if opts.Config.CodexCapture && opts.Config.CodexSessionsDir != "" {
+		d.codex = d.newCodexWatch()
+	}
 	return d
 }
 
@@ -249,11 +253,12 @@ func New(opts Options) *Daemon {
 // carrying an Origin. POST /event and POST PathPublish (with
 // Options.Events), the capture routes, are served here only without
 // Options.Socket (Windows); with it they answer 403 and are served on the
-// socket alone (SocketHandler).
+// socket alone (SocketHandler). So is GET daemonsock.PathStatus, which has no
+// token and so answers only a loopback client that asks for a loopback host.
 func (d *Daemon) Handler() http.Handler { return d.handler(false) }
 
 // SocketHandler serves the daemon's Unix socket (Options.Socket): GET
-// /health, POST /event and, with Options.Events, POST PathPublish and the
+// /health, GET daemonsock.PathStatus, POST /event and, with Options.Events, POST PathPublish and the
 // event routes (PathWS, PathEvents, PathTicket), so the daemon's own
 // clients never send a token to the TCP port. Only this user can open the
 // socket, so the tokens it still requires are defence in depth. OTLP and
@@ -315,7 +320,7 @@ func (d *Daemon) handler(socket bool) http.Handler {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		capture := r.URL.Path == "/event" || (r.URL.Path == PathPublish && d.events != nil)
+		capture := r.URL.Path == "/event" || r.URL.Path == daemonsock.PathStatus || (r.URL.Path == PathPublish && d.events != nil)
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/health":
 			if state, _ := d.tcpState.Load().(string); state != "" {
@@ -324,12 +329,22 @@ func (d *Daemon) handler(socket bool) http.Handler {
 			if state, _ := d.otlpState.Load().(string); state != "" {
 				w.Header().Set(daemonsock.OTLPHeader, state)
 			}
+			if len(d.codexReport().HooksMissing) > 0 {
+				w.Header().Set(daemonsock.CodexHooksHeader, daemonsock.CodexHooksMissing)
+			}
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte("ok"))
 		case capture && !socket && d.opts.Socket != "":
 			httpapi.WriteError(w, http.StatusForbidden, "forbidden", "the daemon takes capture data on its Unix socket only")
 		case r.Method == http.MethodPost && r.URL.Path == "/event":
 			d.handleEvent(w, r)
+		case r.Method == http.MethodGet && r.URL.Path == daemonsock.PathStatus && !socket && !(loopback(r) && loopbackHost(r.Host)):
+			// A browser sends no Origin with a GET to the page's own name,
+			// and that name can lead here.
+			httpapi.WriteError(w, http.StatusForbidden, "forbidden", "the daemon's status route answers this machine only, at a loopback address")
+		case r.Method == http.MethodGet && r.URL.Path == daemonsock.PathStatus:
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(daemonsock.Report{Codex: d.codexReport()})
 		case r.URL.Path == PathPublish && d.events != nil:
 			d.handlePublish(w, r, socket)
 		case !socket && isOTLPPath(r.URL.Path) && d.opts.OTLPAddr != "":
@@ -363,7 +378,9 @@ func (d *Daemon) handleEvent(w http.ResponseWriter, r *http.Request) {
 	// (and logged) by the time Handle returns, so the hook is answered ok.
 	tr, _ := d.ingest.Handle(context.WithoutCancel(r.Context()), body)
 	if tr.SessionID != "" {
-		d.trackSession(tr.SessionID, tr.TranscriptPath)
+		if !d.codexEvent(body, tr.SessionID) {
+			d.trackSession(tr.SessionID, tr.TranscriptPath)
+		}
 		if tr.Event != nil && tr.Event.Kind == agenthook.KindSessionEnd && d.opts.OTel != nil {
 			d.exportTrace(tr.SessionID)
 		}
@@ -541,6 +558,10 @@ func (d *Daemon) tailTranscript(sessionID, path string) (stop func()) {
 	model := "" // the model the lines last named, so each change is recorded once
 	meta := &sidecar.Tracker{}
 	return tail.TailFile(path, func(raw string) {
+		if seq == 0 {
+			// A title is written once, and only a stored session takes it.
+			d.ingest.AwaitStored(d.ctx, sessionID)
+		}
 		var line any
 		if err := json.Unmarshal([]byte(raw), &line); err != nil {
 			line = map[string]any{"raw": raw}
@@ -550,7 +571,7 @@ func (d *Daemon) tailTranscript(sessionID, path string) (stop func()) {
 		}}
 		tooLarge, err := linebatch.Refused(d.opts.Store.UpsertTranscriptLines(d.ctx, lines))
 		if len(tooLarge) > 0 {
-			d.log.Warn("transcript line too large to store, skipped", "session_id", sessionID, "seq", seq)
+			d.log.Warn("transcript line too large to store, nested too deep or with a key the store does not take; skipped", "session_id", sessionID, "seq", seq)
 		}
 		seq++
 		if err != nil && d.ctx.Err() == nil {
@@ -688,6 +709,11 @@ func (d *Daemon) Run(ctx context.Context, addr string) error {
 	// Listening first (the lock, or the port without a socket) means a
 	// second daemon never replays the WAL the first owns.
 	d.flushWAL(ctx)
+
+	stopCodex := d.watchCodexRoot()
+	d.mu.Lock()
+	d.stops = append(d.stops, stopCodex)
+	d.mu.Unlock()
 
 	var loops sync.WaitGroup
 	if d.opts.Warm != nil {

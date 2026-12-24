@@ -30,6 +30,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/backfill"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemon"
+	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 	"github.com/robbiebyrd/clued/mind-palace/session/export"
 	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
 	"github.com/robbiebyrd/clued/mind-palace/session/hostinfo"
@@ -267,7 +268,7 @@ func (a *App) sessionCmd() *cobra.Command {
 	c.AddCommand(
 		a.sessionFindCmd(), a.sessionSearchCommandsCmd(), a.sessionSearchCmd(), a.sessionUsageCmd(), a.sessionForgetCmd(), a.sessionExportCmd(), a.sessionImportCmd(), a.sessionOTelExportCmd(), a.sessionContextCmd(), a.sessionFullCmd(),
 		a.sessionTranscriptCmd(), a.sessionRestoreCmd(), a.sessionBackfillCmd(),
-		a.sessionDaemonCmd(), a.sessionMCPCmd(), a.sessionWhoamiCmd(), a.sessionOTLPEnvCmd(), a.sessionOTLPTrustCmd(),
+		a.sessionDaemonCmd(), a.sessionStatusCmd(), a.sessionMCPCmd(), a.sessionWhoamiCmd(), a.sessionOTLPEnvCmd(), a.sessionOTLPTrustCmd(),
 		a.sessionSearchMemoryCmd(), a.sessionLimitsCmd(), a.sessionActivitiesCmd(), a.sessionReportCmd(), a.sessionDigestCmd(), a.sessionMemoryCmd(), a.sessionMemoryIngestCmd(),
 		a.sessionMigrateCmd(), a.sessionLoginCmd(), a.sessionLogoutCmd(), a.sessionConfigPullCmd(), a.sessionCodeSyncCmd(),
 	)
@@ -964,6 +965,36 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 	}
 	c.Flags().StringVar(&addr, "addr", "", "listen address (default 127.0.0.1:<port from the clued config>)")
 	return c
+}
+
+// sessionStatusCmd is `session status`: what the running daemon says of its
+// capture. It opens no store.
+func (a *App) sessionStatusCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "status",
+		Short: "Show how the daemon's capture of Codex sessions goes: sessions without hook events and files not stored further",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cfg := a.sessionConfig()
+			report, err := cfg.DaemonEndpoint().Report(cmd.Context())
+			down := errors.Is(err, daemonsock.ErrDown)
+			if err != nil && !down {
+				return a.sessionFail(err)
+			}
+			if down { // what a daemon started now would do
+				report.Codex = daemonsock.CodexReport{Capture: cfg.CodexCapture, HooksMissing: []string{}, Stopped: []daemonsock.CodexStopped{}}
+				if cfg.CodexCapture {
+					report.Codex.SessionsDir = cfg.CodexSessionsDir
+				}
+			}
+			result := struct {
+				Running bool                   `json:"running"`
+				Codex   daemonsock.CodexReport `json:"codex"`
+			}{!down, report.Codex}
+			a.print(a.Stdout, map[string]any{"ok": true, "result": session.JSONTimes(result)})
+			return nil
+		},
+	}
 }
 
 func (a *App) sessionOTLPEnvCmd() *cobra.Command {

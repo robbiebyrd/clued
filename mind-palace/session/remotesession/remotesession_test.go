@@ -247,6 +247,10 @@ func (h *harness) AgentEventSessions(ctx context.Context, agent string) ([]sessi
 	return h.as("").AgentEventSessions(ctx, agent)
 }
 
+func (h *harness) HasHookEvent(ctx context.Context, accountID, sessionID, agent string) (bool, error) {
+	return h.as("").HasHookEvent(ctx, accountID, sessionID, agent)
+}
+
 func (h *harness) HookEventIDsByToolUse(ctx context.Context, accountID, sessionID string, toolUseIDs []string) ([]string, error) {
 	if accountID == "" {
 		accountID = unscopedAccount // the events stored without an account

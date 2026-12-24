@@ -737,6 +737,25 @@ func TestLoadConfigCodexHomeHonoured(t *testing.T) {
 	}
 }
 
+// The daemon runs in another folder than the shell that set the variable, so a
+// relative path is taken from the home folder, never from the working one.
+func TestLoadConfigCodexFoldersAreNeverRelative(t *testing.T) {
+	cleanEnv(t)
+	for value, want := range map[string]string{"~": "", "codex": "codex", "./codex/": "codex", "~/codex": "codex", "a/../codex": "codex"} {
+		t.Setenv("CODEX_HOME", value)
+		cfg := LoadConfig(filepath.Join(t.TempDir(), "nonexistent.json"))
+		if want := filepath.Join(home(t), want, "sessions"); cfg.CodexSessionsDir != want {
+			t.Errorf("CODEX_HOME=%s: CodexSessionsDir = %q, want %q", value, cfg.CodexSessionsDir, want)
+		}
+		t.Setenv("CLUED_CODEX_SESSIONS_DIR", value)
+		cfg = LoadConfig(filepath.Join(t.TempDir(), "nonexistent.json"))
+		if want := filepath.Join(home(t), want); cfg.CodexSessionsDir != want {
+			t.Errorf("CLUED_CODEX_SESSIONS_DIR=%s: CodexSessionsDir = %q, want %q", value, cfg.CodexSessionsDir, want)
+		}
+		t.Setenv("CLUED_CODEX_SESSIONS_DIR", "")
+	}
+}
+
 func TestLoadConfigCodexFromFileAndEnv(t *testing.T) {
 	cleanEnv(t)
 	p := writeConfig(t, t.TempDir(), "config.json", `{"codexCapture": true, "codexSessionsDir": "~/rollouts"}`)

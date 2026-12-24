@@ -63,14 +63,14 @@ type Config struct {
 	// which posts LimitsSampled events (CLUED_STATUS_LINE).
 	StatusLine bool `json:"statusLine"`
 
-	// CodexCapture (codexCapture, CLUED_CODEX_CAPTURE; off by default) is
-	// reserved for the Codex rollout tailer of story 0223-pzk, which it will
-	// turn on. Nothing reads it, or CodexSessionsDir, today: Codex hook events
-	// are captured through `hook install --agent codex` whatever it says, and
-	// nothing reads the rollouts. CodexSessionsDir is where
-	// Codex keeps its rollouts (codexSessionsDir, CLUED_CODEX_SESSIONS_DIR;
-	// $CODEX_HOME/sessions, CODEX_HOME defaulting to ~/.codex, ~/ expanded).
-	// Resolving it only builds the path; it never stats or creates it.
+	// CodexCapture (codexCapture, CLUED_CODEX_CAPTURE; off by default) has
+	// the daemon store the lines of Codex's rollout files. Codex's hook events
+	// are captured through `hook install --agent codex` whatever it says.
+	// While it is off nothing in CodexSessionsDir is opened or listed.
+	// CodexSessionsDir is where Codex keeps its rollouts (codexSessionsDir,
+	// CLUED_CODEX_SESSIONS_DIR; $CODEX_HOME/sessions, CODEX_HOME defaulting to
+	// ~/.codex). A leading ~ is expanded, and a relative path is below the home
+	// folder. Resolving it only builds the path; it never stats or creates it.
 	CodexCapture     bool   `json:"codexCapture"`
 	CodexSessionsDir string `json:"codexSessionsDir"`
 
@@ -293,9 +293,21 @@ func defaultConfig() Config {
 // It only builds the path.
 func codexHome() string {
 	if v := os.Getenv("CODEX_HOME"); v != "" {
-		return expandHome(v)
+		return inHome(v)
 	}
 	return filepath.Join(userHome(), ".codex")
+}
+
+// inHome is path with a leading ~ expanded, and a relative one below the home
+// folder: the daemon works in another folder than the shell the path is from.
+func inHome(path string) string {
+	if path == "~" {
+		return userHome()
+	}
+	if path = expandHome(path); path != "" && !filepath.IsAbs(path) {
+		return filepath.Join(userHome(), path)
+	}
+	return path
 }
 
 func expandHome(val string) string {
@@ -421,7 +433,7 @@ func LoadConfig(path string) Config {
 
 	cfg.ProjectsDir = expandHome(cfg.ProjectsDir)
 	cfg.FileHistoryDir = expandHome(cfg.FileHistoryDir)
-	cfg.CodexSessionsDir = expandHome(cfg.CodexSessionsDir)
+	cfg.CodexSessionsDir = inHome(cfg.CodexSessionsDir)
 	cfg.MongoURL = expandHome(cfg.MongoURL)
 	cfg.ClaudeAppConfigPath = expandHome(cfg.ClaudeAppConfigPath)
 	cfg.ServerCAFile = expandHome(cfg.ServerCAFile)

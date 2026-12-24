@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -39,6 +40,24 @@ func NewPaths(patterns []string) (p Paths, errs []error) {
 		p = append(p, filepath.Clean(pat))
 	}
 	return p, errs
+}
+
+// Real is the patterns, and those that a symlink in their fixed part makes
+// another path of. An agent can name a folder by its real path where the user
+// excluded it by the link's.
+func (p Paths) Real() Paths {
+	out := slices.Clone(p)
+	for _, pat := range p {
+		fixed, rest := pat, ""
+		for strings.ContainsAny(fixed, `*?[\`) && filepath.Dir(fixed) != fixed {
+			rest = filepath.Join(filepath.Base(fixed), rest)
+			fixed = filepath.Dir(fixed)
+		}
+		if real, err := filepath.EvalSymlinks(fixed); err == nil && real != filepath.Clean(fixed) {
+			out = append(out, filepath.Join(real, rest))
+		}
+	}
+	return out
 }
 
 // Excludes reports whether path, or a directory above it, matches.
@@ -170,7 +189,7 @@ func (s *Store) excludes(accountID, sessionID string, paths ...string) bool {
 		return s.isExcluded(accountID, sessionID)
 	}
 	for _, p := range paths {
-		if folder, ok := folderOf(p); !ok || s.Exclude.Excludes(folder) {
+		if folder, ok := Folder(p); !ok || s.Exclude.Excludes(folder) {
 			s.mark(accountID, sessionID)
 			return true
 		}
@@ -180,11 +199,11 @@ func (s *Store) excludes(accountID, sessionID string, paths ...string) bool {
 
 const scheme = "file:"
 
-// folderOf is the folder that path names, false when it is an address that
+// Folder is the folder that path names, false when it is an address that
 // cannot be decoded. It reads the ways to write an address that Codex does
 // not use as well (another case, one slash), and gives the path of an address
 // with slashes, as the globs have them.
-func folderOf(path string) (string, bool) {
+func Folder(path string) (string, bool) {
 	if !isAddress(path) {
 		return path, true
 	}

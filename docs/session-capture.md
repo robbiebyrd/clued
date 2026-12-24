@@ -53,6 +53,33 @@ This is how a local store works, where every writer is the same person. A
 clued server never moves a document from one account to another: see
 "Account" in [server.md](server.md).
 
+### Codex sessions
+
+With `codexCapture` on, the local daemon also stores the transcripts of Codex
+sessions, from the files Codex keeps under `~/.codex/sessions`
+(`codexSessionsDir`). It is off by default, and while it is off the daemon opens
+nothing there. Restart the daemon after you change it.
+
+- Every line is stored as Codex wrote it, with redaction and `excludePaths`
+  applied. A session that enters an excluded folder, itself or by a subagent,
+  stores nothing more.
+- A subagent's lines go under the session that started it.
+- Hook events come from Codex's own hooks
+  ([Codex hooks](other-agents.md#codex-hooks-opt-in)), which run only after you
+  trust them in Codex.
+- `mind-palace session status` lists the sessions of which no hook event comes,
+  and the files that are not stored further, with the reason. When Codex wrote a
+  file anew (`rewritten`), `session forget <session>` lets the daemon store it again.
+  `store-error` means that the store has failed for some minutes; the daemon keeps
+  trying.
+- After `session forget`, a session comes back when Codex's file for it changes or
+  the daemon starts within a day of the last change. Exclude the folder or delete
+  the file to keep it out.
+- Machines that share one MongoDB must all run a clued that knows Codex's lines
+  before one of them turns this on.
+
+PROTOCOL.md, section 4.3.1, has the exact rules.
+
 ## Data model
 
 Collections in `dbName` (default `claude_sessions`): `sessions`,
@@ -193,6 +220,7 @@ prints JSON.
 | `session backfill` | Load every transcript under `projectsDir` into the store (idempotent); a session that is excluded or that a server holds for another account is left out and counted as `left_out`, and a line too large to store is skipped and counted as `too_large` |
 | `session migrate agent-events [--requeue-skipped]` | One pass of the fill job: give the stored hook events their `agent_event` projection now; `--requeue-skipped` also requeues the events the Claude Code-only enrichers skipped |
 | `session daemon [--addr host:port]` | Run the capture daemon |
+| `session status` | How the daemon's capture of Codex sessions goes: sessions without hook events, and files that are not stored further with the reason |
 | `session mcp [--mcp-tool-prefix p]` | Serve only the session tools over stdio |
 | `session whoami` | Remote mode: ask the server who the token is (name, account, projects, server version); exit 2 when no server is configured, 10 when it is unreachable or rejects the token |
 
@@ -245,6 +273,8 @@ clued keeps a memory of the project: notes, handoffs, a pinned note and the day,
 | `serverInsecure` | `false` | `CLUED_SERVER_INSECURE` | Allow a plain `http://` server URL off loopback; never set it outside a network you trust |
 | `redactAtCapture` | off; `/clued-setup` writes `true` | `CLUED_REDACT_AT_CAPTURE` | Mask API keys, AWS access key ids, JWTs, GitHub and Slack tokens, PEM private keys and `<private>…</private>` spans in everything captured before it is written or sent to the server, also right after a written escape such as `\n` and in the keys of an object |
 | `redactPatterns` | `[]` | | More regular expressions to mask with `redactAtCapture` (e-mail addresses, internal host names), in texts, not in the keys of an object |
+| `codexCapture` | `false` | `CLUED_CODEX_CAPTURE` | `true` has the local daemon store the transcripts of Codex sessions too (see [Codex sessions](#codex-sessions)) |
+| `codexSessionsDir` | `~/.codex/sessions` | `CLUED_CODEX_SESSIONS_DIR` | Where Codex keeps its session files (`$CODEX_HOME/sessions` when `CODEX_HOME` is set) |
 | `excludePaths` | `[]` | | Globs over the session's directory (`["~/work/client-*"]`): sessions in or below a match are never stored |
 | `captureContent` | `true` | `CLUED_CAPTURE_CONTENT` | `false` captures metadata only: no transcript lines or artifact files, hook events without prompts, tool inputs (file paths aside) or responses, no session titles. In remote mode the server sets it (`session config-pull`) when it keeps metadata only for the account |
 | `codeSync` | off | `CLUED_CODE_SYNC` | Remote mode only: `true` uploads the source of every git repository Claude Code works in to the server's code store; see [Code sync](code-sync.md) |

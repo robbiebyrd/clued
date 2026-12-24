@@ -149,6 +149,7 @@ func run(t *testing.T, open func(*testing.T) session.Store, only []string) {
 		{"hook event field operations refuse other fields", hookEventFieldOperationsRefuseOtherFields},
 		{"a malformed agent_event is scanned and repaired", malformedAgentEventIsRepaired},
 		{"agent event sessions lists each account's sessions of one agent once", agentEventSessions},
+		{"has hook event finds one of the agent's hooks", hasHookEvent},
 		{"find sessions caps the limit at 500 and treats a limit of 0 or less as the cap", findSessionsLimitCap},
 		{"a limit of 0 or less means no limit on lines, bash events and unenriched", nonPositiveLimitIsUnlimited},
 		{"delete account removes only that account's documents", deleteAccount},
@@ -2857,6 +2858,22 @@ func agentEventSessions(t *testing.T, s session.Store) {
 	})
 	eq(t, "claude-code sessions", ok(s.AgentEventSessions(ctx, "claude-code")), []session.SessionRef{{AccountID: "acc", SessionID: "cc"}})
 	eq(t, "an agent without events", ok(s.AgentEventSessions(ctx, "cursor")), []session.SessionRef{})
+}
+
+func hasHookEvent(t *testing.T, s session.Store) {
+	fillStore(t, s)
+	for _, ev := range []session.Doc{
+		{"session_id": "s1", "account_id": "acc", "clued_agent": "codex"},
+		{"session_id": "s2", "clued_agent": "codex"}, // from the write-ahead log of a hook
+		{"session_id": "s3", "account_id": "other", "clued_agent": "codex"},
+		{"session_id": "s4", "account_id": "acc", "hook_event_name": session.LimitsEventName}, // clued's own
+		{"session_id": "s5", "account_id": "acc", "clued_agent": "claude-code"},
+	} {
+		must(t, s.InsertHookEvent(ctx, ev))
+	}
+	for id, want := range map[string]bool{"s1": true, "s2": true, "s3": false, "s4": false, "s5": false, "s6": false} {
+		eq(t, "a hook event of "+id, ok(s.HasHookEvent(ctx, "acc", id, "codex")), want)
+	}
 }
 
 func hookEventsWithoutPagesByID(t *testing.T, s session.Store) {

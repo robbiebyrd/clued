@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
+	"github.com/robbiebyrd/clued/mind-palace/session"
 )
 
 const (
@@ -39,9 +40,10 @@ const (
 type warmEvent struct {
 	session, transcript string
 	// cwd is the event's own directory, kept only for an agent whose
-	// transcript the lookup cannot read (not Claude Code); it is checked
+	// transcript the lookup may not read (not Claude Code); it is checked
 	// like a transcript's (usableRoot) before anything is warmed.
 	cwd       string
+	codex     bool // the transcript is a rollout of Codex
 	at        time.Time
 	overtaken bool
 }
@@ -67,7 +69,9 @@ func warmsOn(kind agenthook.Kind) bool {
 // The directory is the cwd the session's transcript names last, never a path
 // from the event: /event is unauthenticated, so an event can only point at a
 // transcript Claude Code wrote, and the directory warmed is one the user
-// worked in. The transcript can name the new directory of a CwdChanged a
+// worked in. A Codex event names a rollout file under the Codex sessions
+// folder, read only with codexCapture on; without a folder from it the event's
+// own is used. The transcript can name the new directory of a CwdChanged a
 // little later than the event comes.
 func (d *Daemon) noteEvent(event *agenthook.Event) {
 	if d.opts.Warm == nil || event == nil {
@@ -94,6 +98,7 @@ func (d *Daemon) noteEvent(event *agenthook.Event) {
 	e.transcript = event.Session.TranscriptPath
 	if event.Agent != "claude-code" {
 		e.cwd = event.Session.CWD
+		e.codex = event.Agent == session.AgentCodex
 	}
 	// One event per session waits: the latest replaces an older one.
 	if _, waiting := d.pendingChecks[sessionID]; !waiting {
@@ -120,8 +125,11 @@ func (d *Daemon) noteEvent(event *agenthook.Event) {
 func (d *Daemon) runChecks() {
 	for e := d.nextCheck(); e != nil; e = d.nextCheck() {
 		root, ok := d.transcriptCwd(e.session, e.transcript)
+		if !ok && e.codex {
+			root, ok = d.codexFolder(e.session, e.transcript)
+		}
 		if !ok && filepath.IsAbs(e.cwd) {
-			root, ok = filepath.Clean(e.cwd), true // Codex: its rollout is not under projects
+			root, ok = filepath.Clean(e.cwd), true // Codex, with its rollout not read
 		}
 		usable := ok && d.usableRoot(root)
 		if d.track(e, root, usable) {

@@ -1027,6 +1027,14 @@ func (s *Store) AgentEventSessions(_ context.Context, agent string) ([]session.S
 	return out, nil
 }
 
+func (s *Store) HasHookEvent(_ context.Context, accountID, sessionID, agent string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.filter(hookEvents, func(d session.Doc) bool {
+		return strOf(d, "session_id") == sessionID && strOf(d, "clued_agent") == agent && (owned(d, accountID) || owned(d, ""))
+	})) > 0, nil
+}
+
 // sortRefs orders refs by account, then session id.
 func sortRefs(refs []session.SessionRef) {
 	sort.Slice(refs, func(i, j int) bool {
