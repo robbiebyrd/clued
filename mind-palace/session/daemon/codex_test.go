@@ -794,25 +794,51 @@ func TestAFileThatCannotBeReadIsReported(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads every file")
 	}
-	f := newCodexFixture(t, linestore.Wrap(memsession.New()), nil)
-	f.d.codex.patience = 0
-	path := f.write(t, rolloutName("10-00-00", codexThread), rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 1))
-	if err := os.Chmod(path, 0); err != nil {
-		t.Fatal(err)
+	for name, of := range map[string]func(string) string{
+		"the file":   func(path string) string { return path },
+		"its folder": filepath.Dir,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCodexFixture(t, linestore.Wrap(memsession.New()), nil)
+			f.d.codex.patience = 0
+			path := f.write(t, rolloutName("10-00-00", codexThread), rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 1))
+			f.start()
+			f.holds(t, codexThread, "", readText(t, path))
+			closed := of(path)
+			info, err := os.Stat(closed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(closed, info.Mode()) })
+			appendText(t, path, rolloutLines("more", 1))
+			text := readText(t, path)
+			if err := os.Chmod(closed, 0); err != nil {
+				t.Fatal(err)
+			}
+			// The watch can have read the line before the file was closed.
+			later := time.Now().Add(time.Second)
+			if name == "the file" {
+				if err := os.Chtimes(path, later, later); err != nil {
+					t.Fatal(err)
+				}
+			}
+			eventually(t, "the report", func() bool { return f.stopped("unreadable") != nil })
+			if s := f.stopped("unreadable"); s.ThreadID != codexThread {
+				t.Errorf("report = %+v", s)
+			}
+			if err := os.Chmod(closed, info.Mode()); err != nil {
+				t.Fatal(err)
+			}
+			f.holds(t, codexThread, "", text)
+			eventually(t, "the end of the report", func() bool { return len(f.d.codexReport().Stopped) == 0 })
+			f.logs.mu.Lock()
+			defer f.logs.mu.Unlock()
+			if n := strings.Count(f.logs.buf.String(), "could not be stored"); n != 1 {
+				t.Errorf("the failure was logged %d times", n)
+			}
+			f.logs.buf.Reset()
+		})
 	}
-	f.start()
-	eventually(t, "the report", func() bool { return f.stopped("unreadable") != nil })
-	if s := f.stopped("unreadable"); s.ThreadID != codexThread || s.SessionID != "" {
-		t.Errorf("report = %+v", s)
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	f.holds(t, codexThread, "", readText(t, path))
-	eventually(t, "the end of the report", func() bool { return len(f.d.codexReport().Stopped) == 0 })
-	f.logs.mu.Lock()
-	f.logs.buf.Reset()
-	f.logs.mu.Unlock()
 }
 
 func TestIdleCodexFilesAreNotOpened(t *testing.T) {
@@ -881,6 +907,37 @@ func TestStatusRoute(t *testing.T) {
 			}
 		}
 	})
+}
+
+// Without a socket (Windows) the port answers, but not to a web page whose name
+// leads to this machine, nor to another machine.
+func TestStatusOnThePortIsForThisMachine(t *testing.T) {
+	f := newCodexFixture(t, linestore.Wrap(memsession.New()), nil)
+	for _, c := range []struct {
+		remote, host string
+		want         int
+	}{
+		{"127.0.0.1:5000", "127.0.0.1:7685", http.StatusOK},
+		{"127.0.0.1:5000", "LocalHost:7685", http.StatusOK},
+		{"[::1]:5000", "[::1]:7685", http.StatusOK},
+		{"[::1]:5000", "[::1]", http.StatusOK},
+		{"127.0.0.1:5000", "127.0.0.1", http.StatusOK},
+		{"127.0.0.1:5000", "pages.example:7685", http.StatusForbidden},
+		{"127.0.0.1:5000", "127.0.0.1.pages.example:7685", http.StatusForbidden},
+		{"127.0.0.1:5000", "", http.StatusForbidden},
+		{"192.0.2.7:5000", "127.0.0.1:7685", http.StatusForbidden},
+	} {
+		req := httptest.NewRequest(http.MethodGet, daemonsock.PathStatus, nil)
+		req.RemoteAddr, req.Host = c.remote, c.host
+		rec := httptest.NewRecorder()
+		f.d.Handler().ServeHTTP(rec, req)
+		if rec.Code != c.want {
+			t.Errorf("from %s for host %q: %d, want %d", c.remote, c.host, rec.Code, c.want)
+		}
+		if c.want != http.StatusOK && strings.Contains(rec.Body.String(), "sessions_dir") {
+			t.Errorf("from %s for host %q: %s", c.remote, c.host, rec.Body)
+		}
+	}
 }
 
 func TestRunWatchesTheCodexRoot(t *testing.T) {

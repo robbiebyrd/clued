@@ -217,10 +217,14 @@ func withoutPassword(origin string) string {
 	scheme, rest, ok := strings.Cut(origin, "://")
 	host, _, _ := strings.Cut(rest, "/")
 	at := strings.LastIndexByte(host, '@')
+	if _, port, _ := strings.Cut(host, ":"); at < 0 && !strings.HasPrefix(host, "[") && strings.Trim(port, "0123456789") != "" {
+		// That is no port, so it is a password with a "/" in it.
+		at = strings.LastIndexByte(rest, '@')
+	}
 	if !ok || at < 0 {
 		return origin
 	}
-	if user, _, _ := strings.Cut(host[:at], ":"); strings.Contains(strings.ToLower(scheme), "ssh") {
+	if user, _, _ := strings.Cut(rest[:at], ":"); strings.Contains(strings.ToLower(scheme), "ssh") {
 		return scheme + "://" + user + rest[at:]
 	}
 	return scheme + "://" + rest[at+1:]
@@ -592,9 +596,11 @@ func (c *Capture) sessionExcluded(r *Rollout, others Others) error {
 		return err
 	}
 	// A subagent's file is not older than its session, which spares the first
-	// lines of most files. The minute is for a file system's coarse times.
+	// lines of most files. The minute is for a file system's coarse times. Only
+	// the first file of the thread, the one without an id of its own, says when
+	// the session began.
 	var began time.Time
-	if own := OfThread(files, r.SessionID); len(own) > 0 {
+	if own := OfThread(files, r.SessionID); len(own) > 0 && rolloutName.FindStringSubmatch(filepath.Base(own[0]))[2] == "" {
 		began, _ = time.Parse(time.RFC3339, c.metaOfFile(own[0]).Created)
 		began = began.Add(-time.Minute)
 	}

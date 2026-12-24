@@ -327,6 +327,11 @@ func TestTheRepositoryIsStoredWithoutAPassword(t *testing.T) {
 		"https://example.com/a@b.git":            "https://example.com/a@b.git",
 		"git@example.com:a/b.git":                "git@example.com:a/b.git",
 		"/srv/a:b@c.git":                         "/srv/a:b@c.git",
+		// A "/" in the password, which should have been written as %2F.
+		"https://me:se/cr/et@example.com/a.git": "https://example.com/a.git",
+		"ssh://me:se/cret@example.com/a.git":    "ssh://me@example.com/a.git",
+		"https://example.com:8080/a@b.git":      "https://example.com:8080/a@b.git",
+		"https://[::1]/a@b.git":                 "https://[::1]/a@b.git",
 	} {
 		// From the first line, and from the folder when that names none.
 		for from, git := range map[string]string{"first line": fmt.Sprintf(`,"git":{"repository_url":%q,"branch":"b"}`, origin), "folder": ""} {
@@ -1193,6 +1198,25 @@ func TestASubagentInAnExcludedFolderEndsTheSession(t *testing.T) {
 			const other = "01a2b000-0000-7000-8000-000000000004"
 			must(t, start().pull(write(t, root, nameOf("10-00-01", other), madeUp(other, "2026-12-23T10:00:01Z", "/work", 1))))
 		})
+	}
+}
+
+// The start of a thread is known only from its first file: without that one, a
+// subagent's file can be older than all that is left of the thread.
+func TestAnExcludedSubagentIsFoundWithoutTheFirstFile(t *testing.T) {
+	root, st := t.TempDir(), linestore.Wrap(memsession.New())
+	secret := fmt.Sprintf(`{"timestamp":"2026-12-20T10:00:05Z","type":"session_meta","payload":{"id":%q,"session_id":%q,"timestamp":"2026-12-20T10:00:05Z","cwd":"/secret"}}`+"\n", child, thread)
+	old := filepath.Join(root, write(t, root, nameOf("10-00-05", child), secret))
+	at := time.Date(2026, 12, 20, 10, 0, 5, 0, time.UTC)
+	must(t, os.Chtimes(old, at, at))
+	later := write(t, root, nameOf("11-00-00", thread+"_01a2b000-0000-7000-8000-000000000009"), madeUp(thread, "2026-12-23T11:00:00Z", "/work", 2))
+	f := follow(st, root)
+	f.Excluded = func(dir string) bool { return dir == "/secret" }
+	if err := f.pull(later); !errors.Is(err, codex.ErrExcluded) {
+		t.Errorf("err = %v, want ErrExcluded", err)
+	}
+	if n := len(stored(t, st, thread, "")); n != 0 {
+		t.Errorf("%d lines are stored", n)
 	}
 }
 

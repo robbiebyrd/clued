@@ -229,7 +229,11 @@ func (w *codexWatch) step(ctx context.Context) {
 			continue
 		}
 		now := time.Now()
-		if err != nil || now.Before(f.notBefore) {
+		if now.Before(f.notBefore) {
+			continue
+		}
+		if err != nil {
+			w.fail(f, now, err)
 			continue
 		}
 		changed := info.Size() != f.size || !info.ModTime().Equal(f.mtime)
@@ -372,20 +376,26 @@ func (w *codexWatch) pull(ctx context.Context, f *codexFile, info os.FileInfo) e
 		f.again = now
 	case errors.Is(err, codex.ErrUnfinished), errors.Is(err, codex.ErrExcluded), errors.Is(err, fs.ErrNotExist):
 	default:
-		if f.failing.IsZero() {
-			f.failing = now
-			w.d.log.Error("a Codex rollout could not be stored; it is tried again", "file", f.Rel, "err", err)
-		}
-		f.delay = min(max(2*f.delay, w.retry), codexMaxRetry)
-		f.notBefore, f.again = now.Add(f.delay), now.Add(f.delay)
-		if now.Sub(f.failing) >= w.patience {
-			w.report(f, &codex.Stopped{Reason: failure(err)})
-		}
-		return err // until then what was reported of it before still holds
+		w.fail(f, now, err)
+		return err
 	}
 	f.delay, f.failing = 0, time.Time{}
 	w.report(f, stopped)
 	return err
+}
+
+// fail has a file that could not be read or stored tried again later, and
+// reports it when that lasts. Until then what was reported of it before holds.
+func (w *codexWatch) fail(f *codexFile, now time.Time, err error) {
+	if f.failing.IsZero() {
+		f.failing = now
+		w.d.log.Error("a Codex rollout could not be stored; it is tried again", "file", f.Rel, "err", err)
+	}
+	f.delay = min(max(2*f.delay, w.retry), codexMaxRetry)
+	f.notBefore, f.again = now.Add(f.delay), now.Add(f.delay)
+	if now.Sub(f.failing) >= w.patience {
+		w.report(f, &codex.Stopped{Reason: failure(err)})
+	}
 }
 
 // failure is the reason to report for an error that lasts.

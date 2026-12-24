@@ -253,7 +253,8 @@ func New(opts Options) *Daemon {
 // carrying an Origin. POST /event and POST PathPublish (with
 // Options.Events), the capture routes, are served here only without
 // Options.Socket (Windows); with it they answer 403 and are served on the
-// socket alone (SocketHandler). So is GET daemonsock.PathStatus.
+// socket alone (SocketHandler). So is GET daemonsock.PathStatus, which has no
+// token and so answers only a loopback client that asks for a loopback host.
 func (d *Daemon) Handler() http.Handler { return d.handler(false) }
 
 // SocketHandler serves the daemon's Unix socket (Options.Socket): GET
@@ -337,6 +338,10 @@ func (d *Daemon) handler(socket bool) http.Handler {
 			httpapi.WriteError(w, http.StatusForbidden, "forbidden", "the daemon takes capture data on its Unix socket only")
 		case r.Method == http.MethodPost && r.URL.Path == "/event":
 			d.handleEvent(w, r)
+		case r.Method == http.MethodGet && r.URL.Path == daemonsock.PathStatus && !socket && !(loopback(r) && loopbackHost(r.Host)):
+			// A browser sends no Origin with a GET to the page's own name,
+			// and that name can lead here.
+			httpapi.WriteError(w, http.StatusForbidden, "forbidden", "the daemon's status route answers this machine only, at a loopback address")
 		case r.Method == http.MethodGet && r.URL.Path == daemonsock.PathStatus:
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(daemonsock.Report{Codex: d.codexReport()})
