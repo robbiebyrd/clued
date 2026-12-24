@@ -3,11 +3,12 @@ id: 0225-17h
 title: Backfill Codex sessions and key multi-file sessions
 purpose: Past Codex sessions can be imported with their subagents, and no line is lost when one session spans several rollout files.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-21T14:50:53.581Z"
-updated: "2026-12-24T01:51:47.935Z"
+updated: "2026-12-24T02:45:36.289Z"
 started: "2026-12-24T01:15:25.167Z"
+completed: "2026-12-24T02:45:36.289Z"
 tags:
   - codex
   - capture
@@ -23,6 +24,8 @@ links:
   specs:
     - docs/plans/0030-nrn-dsgn-clued-for-codex-and-other-agents-through-open-standards.md
     - docs/plans/0032-z7t-impl-implement-clued-for-codex-and-other-agents.md
+  web:
+    PR 157: https://github.com/robbiebyrd/clued/pull/157
   stories:
     - ["0223-pzk", "depends"]
   plans:
@@ -30,9 +33,9 @@ links:
     - ["0041-he5", "included"]
 progress:
   "1":
-    status: in_progress
+    status: complete
   "2":
-    status: pending
+    status: complete
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
@@ -55,9 +58,9 @@ Section 5.5 of plan 0033-tlp: every rollout under the Codex root, subagent files
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test ./session/backfill ./session/daemon`: a backfill of the recorded rollouts stores every line once, a second run adds nothing, and the subagent's lines are under their root session
-- [ ] VERIFY: `cd mind-palace && go test ./session/backfill`: two files of one thread are both stored; a file whose first line changed is reported and not stored; a `.jsonl.zst` file is reported as skipped
-- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
+- [x] VERIFY: `cd mind-palace && go test ./session/backfill ./session/daemon`: a backfill of the recorded rollouts stores every line once, a second run adds nothing, and the subagent's lines are under their root session
+- [x] VERIFY: `cd mind-palace && go test ./session/backfill`: two files of one thread are both stored; a file whose first line changed is reported and not stored; a `.jsonl.zst` file is reported as skipped
+- [x] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 
 ## Work Log
 
@@ -70,3 +73,7 @@ Section 5.5 of plan 0033-tlp: every rollout under the Codex root, subagent files
 ### 2026-12-24T01:29:10.042Z - 2026-12-24: the import is built on a branch (one commit) and in review.
 
 ### 2026-12-24T01:51:47.935Z - 2026-12-24: still in review on its branch.
+
+### 2026-12-24T02:38:18.858Z - 2026-12-24: the review's three findings are corrected; the whole test suite runs before the pull request.
+
+### 2026-12-24T02:45:34.556Z - 2026-12-24: merged (PR 157). The whole race suite passed with MongoDB on the merged tree (121 packages), and the checks of the pull request.

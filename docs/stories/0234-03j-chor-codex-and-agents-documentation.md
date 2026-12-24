@@ -6,7 +6,7 @@ type: chor
 status: in_progress
 priority: "3"
 created: "2026-12-21T14:51:03.706Z"
-updated: "2026-12-24T01:51:45.023Z"
+updated: "2026-12-24T02:38:20.510Z"
 started: "2026-12-24T01:51:44.590Z"
 tags:
   - docs
@@ -69,3 +69,5 @@ Every new flag, key, route and package of plans 0032-z7t, 0033-tlp, 0037-krm and
 ### 2026-12-23 - Re-scoped to the two-tree documentation structure of design 0039-u8z: `docs/codex.md` in the human tree, Codex facts in `AGENTS.md` and `docs/agents/`, nothing in README.md or `.claude/CLAUDE.md`; also depends on the implementation plan of 0039-u8z.
 
 ### 2026-12-24T01:51:43.622Z - Unblocked and started 2026-12-24: what it depends on is finished (sections 1.3 and 6.4 of plan 0033-tlp, plan 0040-q5c, plan 0042-xa0). What import, remote mode and restore add to the pages follows when 0225-17h, 0224-mcw and 0232-cau are merged.
+
+### 2026-12-24T02:38:20.510Z - 2026-12-24: the guide docs/codex.md and the agent pages are written and checked; import and restore are being added to them.
