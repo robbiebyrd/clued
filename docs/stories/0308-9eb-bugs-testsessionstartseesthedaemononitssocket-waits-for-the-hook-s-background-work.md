@@ -1,0 +1,46 @@
+---
+id: 0308-9eb
+title: TestSessionStartSeesTheDaemonOnItsSocket waits for the hook's background work
+purpose: The test sometimes fails because its temporary folder is still written to when it is removed.
+type: bugs
+status: ready
+priority: "4"
+created: "2026-12-24T01:55:41.842Z"
+updated: "2026-12-24T01:55:45.292Z"
+tags:
+  - tests
+  - hooks
+milestone: ""
+due_date: ""
+planned_start: ""
+planned_end: ""
+order: 0
+progress:
+  "1":
+    status: pending
+  "2":
+    status: pending
+---
+
+# TestSessionStartSeesTheDaemonOnItsSocket waits for the hook's background work
+
+## Problem Statement
+
+`hooks/session-start` starts `hooks/register-hooks --quiet` in the background, which writes below `$HOME`. The test in `mind-palace/plugin/socket_test.go` gives it a `t.TempDir()` as `$HOME` and ends when the hook does. When the background process still writes, removing the folder fails with "directory not empty", and so does the test. Other tests that run `session-start` with a `t.TempDir()` can fail the same way.
+
+## Steps
+
+### 1: Make it fail each time
+
+Slow `register-hooks` down through the test's `PATH`, so that the removal always meets it.
+
+### 2: Wait for the background work
+
+A helper for the tests that run `session-start`: it waits until the processes that the hook started are gone before the folder is removed. The hook itself stays as it is.
+
+## Acceptance Criteria
+
+- [ ] VERIFY: `cd mind-palace && go test -race -count=30 -run 'TestSessionStart' ./plugin/` passes
+- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
+
+## Work Log
