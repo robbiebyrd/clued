@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,7 +41,9 @@ func WithoutLogin(origin string) string {
 	scheme, rest, ok := strings.Cut(origin, "://")
 	host, _, _ := strings.Cut(rest, "/")
 	at := strings.LastIndexByte(host, '@')
-	if _, port, _ := strings.Cut(host, ":"); at < 0 && !strings.HasPrefix(host, "[") && strings.Trim(port, "0123456789") != "" {
+	_, port, colon := strings.Cut(host, ":")
+	if at < 0 && colon && (port == "" || strings.Trim(port, "0123456789") != "") &&
+		!strings.HasPrefix(host, "[") && net.ParseIP(host) == nil && !strings.EqualFold(scheme, "file") {
 		// That is no port, so it is a password with a "/" in it.
 		at = strings.LastIndexByte(rest, '@')
 	}

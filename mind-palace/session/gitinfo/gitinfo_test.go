@@ -65,12 +65,17 @@ func TestWithoutLogin(t *testing.T) {
 		"https://example.com/a@b.git":            "https://example.com/a@b.git",
 		"git@example.com:a/b.git":                "git@example.com:a/b.git",
 		"/srv/a:b@c.git":                         "/srv/a:b@c.git",
-		"":                                       "",
-		// A "/" in the password, which should have been written as %2F.
+		"ssh://::1/srv/a@b.git":                  "ssh://::1/srv/a@b.git",
+		"file://C:/srv/a@b.git":                  "file://C:/srv/a@b.git",
+		"file:///srv/a@b.git":                    "file:///srv/a@b.git",
+		// A "/" in the password, which should have been written as %2F. One
+		// that has only digits before it cannot be told from a port.
+		"https://me:/cret@example.com/a.git":    "https://example.com/a.git",
 		"https://me:se/cr/et@example.com/a.git": "https://example.com/a.git",
 		"ssh://me:se/cret@example.com/a.git":    "ssh://me@example.com/a.git",
 		"https://example.com:8080/a@b.git":      "https://example.com:8080/a@b.git",
 		"https://[::1]/a@b.git":                 "https://[::1]/a@b.git",
+		"":                                      "",
 	} {
 		if got := WithoutLogin(origin); got != want {
 			t.Errorf("WithoutLogin(%q) = %q, want %q", origin, got, want)

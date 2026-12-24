@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
@@ -224,7 +225,7 @@ func (w *codexWatch) step(ctx context.Context) {
 		}
 		f := w.files[rel]
 		info, err := os.Lstat(filepath.Join(string(w.root), rel))
-		if errors.Is(err, fs.ErrNotExist) {
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			w.drop(rel)
 			continue
 		}
