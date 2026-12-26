@@ -56,7 +56,7 @@ func (b Bundle) ID() string {
 
 // Load reads one of the account's sessions from the store.
 func Load(ctx context.Context, store session.Store, accountID, sessionID string) (Bundle, error) {
-	full, err := store.FullSession(ctx, accountID, sessionID)
+	full, err := store.FullSession(ctx, accountID, sessionID, session.ListTranscript, session.ListSubagents, session.ListHookEvents)
 	if err != nil {
 		return Bundle{}, fmt.Errorf("session %s: %w", sessionID, err)
 	}

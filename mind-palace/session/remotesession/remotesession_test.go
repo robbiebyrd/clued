@@ -437,8 +437,12 @@ func (h *harness) OtelEvents(ctx context.Context, q session.OtelQuery) ([]sessio
 	return h.as(q.AccountID).OtelEvents(ctx, q)
 }
 
-func (h *harness) FullSession(ctx context.Context, accountID, sessionID string) (session.Doc, error) {
-	return h.as(accountID).FullSession(ctx, accountID, sessionID)
+func (h *harness) FullSession(ctx context.Context, accountID, sessionID string, lists ...string) (session.Doc, error) {
+	return h.as(accountID).FullSession(ctx, accountID, sessionID, lists...)
+}
+
+func (h *harness) HookEvents(ctx context.Context, q session.HookEventQuery) (session.HookEventPage, error) {
+	return h.as(q.AccountID).HookEvents(ctx, q)
 }
 
 // Unenriched reads the backing store; the account_id the server stamped on

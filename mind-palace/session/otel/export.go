@@ -110,7 +110,7 @@ func (e *Exporter) ExportSession(ctx context.Context, store session.Store, accou
 	if !filepath.IsLocal(sessionID) || filepath.Base(sessionID) != sessionID {
 		return out, fmt.Errorf("session id %q is not a single path element", sessionID)
 	}
-	full, err := store.FullSession(ctx, accountID, sessionID)
+	full, err := store.FullSession(ctx, accountID, sessionID, session.ListTranscript, session.ListHookEvents)
 	if err != nil {
 		return out, fmt.Errorf("session %s: %w", sessionID, err)
 	}
