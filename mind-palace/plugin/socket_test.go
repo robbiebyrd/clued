@@ -62,7 +62,7 @@ func TestEventRelayNeverPostsToTheTCPPort(t *testing.T) {
 	if n := atomic.LoadInt32(hits); n != 0 {
 		t.Errorf("the process on the daemon's port received %d requests", n)
 	}
-	if data, _ := os.ReadFile(walPath); !strings.Contains(string(data), "s-down") {
+	if data := buffered(t, walPath); !strings.Contains(data, "s-down") {
 		t.Errorf("WAL = %q, want the event", data)
 	}
 }
@@ -88,9 +88,7 @@ func TestEventRelayPostsOverTheSocket(t *testing.T) {
 	if n := atomic.LoadInt32(hits); n != 0 {
 		t.Errorf("the process on the daemon's port received %d requests", n)
 	}
-	if _, err := os.Stat(walPath); !os.IsNotExist(err) {
-		t.Errorf("the WAL was written: %v", err)
-	}
+	mustNotBuffer(t, walPath)
 }
 
 // The socket's path from config.json (socketPath, ~/ expanded) is used too.
@@ -130,7 +128,7 @@ func TestEventRelayRefusesASymlinkedSocket(t *testing.T) {
 	if got := stored(t, st); len(got) != 0 {
 		t.Errorf("the event went through the symlink: %v", got)
 	}
-	if data, _ := os.ReadFile(walPath); !strings.Contains(string(data), "s-link") {
+	if data := buffered(t, walPath); !strings.Contains(data, "s-link") {
 		t.Errorf("WAL = %q", data)
 	}
 }
@@ -254,9 +252,7 @@ func TestEventRelayReachesADaemonWhosePortIsSquatted(t *testing.T) {
 	if n := atomic.LoadInt32(hits); n != 0 {
 		t.Errorf("the process on the daemon's port received %d requests", n)
 	}
-	if _, err := os.Stat(walPath); !os.IsNotExist(err) {
-		t.Errorf("the WAL was written: %v", err)
-	}
+	mustNotBuffer(t, walPath)
 }
 
 // A relative socketPath is ignored, as the binary ignores it: the hook
@@ -320,7 +316,7 @@ func TestEventRelayBoundsAHungDaemon(t *testing.T) {
 	if took := time.Since(start); took > 4*time.Second {
 		t.Errorf("the hook waited %v for a hung daemon", took)
 	}
-	if data, _ := os.ReadFile(walPath); !strings.Contains(string(data), "s-hung") {
+	if data := buffered(t, walPath); !strings.Contains(data, "s-hung") {
 		t.Errorf("WAL = %q, want the event", data)
 	}
 }

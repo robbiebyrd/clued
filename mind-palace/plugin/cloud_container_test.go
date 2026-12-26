@@ -87,7 +87,7 @@ func TestEventRelayWritesNoWALInACloudContainerWithoutAServer(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("code = %d", r.code)
 	}
-	if _, err := os.Stat(walPath); err == nil {
+	if buffered(t, walPath) != "" {
 		t.Error("a WAL was written in a cloud container")
 	}
 }

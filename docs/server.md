@@ -858,7 +858,7 @@ Nothing stays resident. In remote mode:
   MCP server's tools and `prime_context` work unchanged, reading through the
   server. `/clued-uninstall` removes the config directory with the catch-up
   state, `hook.log` and the WAL (one kept elsewhere through `walPath` or
-  `CLUED_WAL_PATH` stays).
+  `CLUED_WAL_PATH` stays, with the `.event` and `.lock` files beside it).
 
 ## Plans and stories from a repository
 

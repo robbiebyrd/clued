@@ -60,8 +60,21 @@ fi
 # memory run, detached. It owns every decision the old script made here, so
 # this script only keeps the event if it cannot run: no binary yet (the shim
 # fails), or a run that fails. The hook is async and never fails the session.
+#
+# The event goes to a new file of its own, <log>.<pid>-<random>.event, which
+# the replay of the log takes too. bash has no lock on every system, and it
+# writes a long event in several parts, so that two hooks appending to the log
+# itself could mix their lines, or write to one that a replay just replaced.
+# noclobber (set -C) makes the file only when there is none of the name.
 if ! printf '%s' "$BODY" | "${PLUGIN_ROOT}/scripts/clued" hook run --agent claude-code --background >/dev/null 2>&1; then
   mkdir -p "$(dirname "$WAL_FILE")"
-  printf '%s\n' "$BODY" >> "$WAL_FILE"
+  set -C
+  for _ in 1 2 3; do
+    EVENT_FILE="${WAL_FILE}.$$-${RANDOM}${RANDOM}.event"
+    if { : > "$EVENT_FILE"; } 2>/dev/null; then
+      printf '%s\n' "$BODY" >> "$EVENT_FILE"
+      break
+    fi
+  done
 fi
 exit 0

@@ -54,8 +54,6 @@ type Service struct {
 
 	mu   sync.Mutex
 	seen map[string]*sessionState
-
-	walMu sync.Mutex // serialises WAL Append and Flush
 }
 
 // sessionState is what the service remembers about a session it has seen.
@@ -163,19 +161,17 @@ func (s *Service) Handle(ctx context.Context, event session.Doc) (Tracked, error
 	return tr, fmt.Errorf("%w: %w", ErrBuffered, err)
 }
 
-// AppendWAL buffers one event in the WAL, serialised against FlushWAL.
+// AppendWAL buffers one event in the WAL. It does not wait for a FlushWAL,
+// of this process or another one (package wal).
 func (s *Service) AppendWAL(ev session.Doc) error {
-	s.walMu.Lock()
-	defer s.walMu.Unlock()
 	return wal.Append(s.WALPath, ev)
 }
 
 // FlushWAL replays the buffered events into the store in order and removes
 // the ones that were stored. A timed-out insert means the store is down, so
-// the replay stops there rather than waiting out a timeout per line.
+// the replay stops there rather than waiting out a timeout per line. While
+// another process replays the WAL it does nothing.
 func (s *Service) FlushWAL(ctx context.Context) error {
-	s.walMu.Lock()
-	defer s.walMu.Unlock()
 	return wal.Flush(ctx, s.WALPath, func(ctx context.Context, ev session.Doc) error {
 		// Entries written by the fallback carry created_at as text.
 		if text, ok := ev["created_at"].(string); ok {

@@ -29,7 +29,9 @@ Guards: session ids must be a single path element, transcripts are tailed
 only under `projectsDir`, requests with a browser `Origin` are refused, and
 bodies are capped at 16 MiB. Events that reach the write-ahead log (daemon
 down or MongoDB unreachable) are replayed on start and every 60 seconds; the
-log and its directory are private (`0600`/`0700`).
+log and its directory are private (`0600`/`0700`). An event can also wait in
+a file of its own beside the log (`events.wal.*.event`), and the log has two
+small lock files there.
 
 Each session document records the Claude account (`lastKnownAccountUuid`
 from the Claude desktop app's config), the host (hostname, user, platform,

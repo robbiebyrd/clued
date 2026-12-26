@@ -1,0 +1,299 @@
+package wal_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/wal"
+)
+
+// The test binary runs again as another process of the log: with WAL_ROLE
+// "writer" it appends and replays, with "crash" it ends in the middle of a
+// replay. What it stores it adds to WAL_STORE, one id a line.
+func TestMain(m *testing.M) {
+	log, store := os.Getenv("WAL_LOG"), os.Getenv("WAL_STORE")
+	var err error
+	switch os.Getenv("WAL_ROLE") {
+	case "":
+		os.Exit(m.Run())
+	case "writer":
+		n, _ := strconv.Atoi(os.Getenv("WAL_EVENTS"))
+		for i := range n {
+			err = errors.Join(err, wal.Append(log, event(fmt.Sprintf("%s-%d", os.Getenv("WAL_NAME"), i))))
+			if i%5 == 0 {
+				err = errors.Join(err, wal.Flush(context.Background(), log, storeIn(store)))
+			}
+		}
+	case "crash":
+		put, left := storeIn(store), 2
+		err = wal.Flush(context.Background(), log, func(ctx context.Context, ev session.Doc) error {
+			if left--; left < 0 {
+				os.Exit(0)
+			}
+			return put(ctx, ev)
+		})
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func event(id string) session.Doc {
+	return session.Doc{"id": id, "text": strings.Repeat("x", 3000)}
+}
+
+// storeIn is an insert that adds the event's id to the file.
+func storeIn(path string) func(context.Context, session.Doc) error {
+	return func(_ context.Context, ev session.Doc) error {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(f, ev["id"])
+		return errors.Join(err, f.Close())
+	}
+}
+
+func process(t *testing.T, env ...string) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = append(os.Environ(), env...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("%v: %v\n%s", env, err, out)
+	}
+}
+
+func read(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func write(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// replay flushes the log and returns the ids it stored, in order.
+func replay(t *testing.T, log string) string {
+	t.Helper()
+	var ids []string
+	if err := wal.Flush(context.Background(), log, func(_ context.Context, ev session.Doc) error {
+		ids = append(ids, fmt.Sprint(ev["id"]))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return strings.Join(ids, " ")
+}
+
+// Processes that append to one log and replay it at once store every event
+// once.
+func TestProcessesShareALog(t *testing.T) {
+	dir := t.TempDir()
+	log, store := filepath.Join(dir, "events.wal"), filepath.Join(dir, "store")
+	const processes, events = 6, 30
+	var wg sync.WaitGroup
+	for i := range processes {
+		wg.Go(func() {
+			process(t, "WAL_ROLE=writer", "WAL_LOG="+log, "WAL_STORE="+store, "WAL_EVENTS="+strconv.Itoa(events), fmt.Sprintf("WAL_NAME=p%d", i))
+		})
+	}
+	wg.Wait()
+	if err := wal.Flush(context.Background(), log, storeIn(store)); err != nil {
+		t.Fatal(err)
+	}
+	times := map[string]int{}
+	for id := range strings.Lines(read(t, store)) {
+		times[id]++
+	}
+	if len(times) != processes*events {
+		t.Errorf("%d of %d events are stored", len(times), processes*events)
+	}
+	for id, n := range times {
+		if n != 1 {
+			t.Errorf("%q is stored %d times", id, n)
+		}
+	}
+	if left := read(t, log); left != "" {
+		t.Errorf("%d bytes are left in the log", len(left))
+	}
+}
+
+// A process that ends in a replay leaves its locks free, what it had not
+// stored in the log, and what it had stored out of the next replay.
+func TestAReplayThatEndsHalfway(t *testing.T) {
+	dir := t.TempDir()
+	log, store := filepath.Join(dir, "events.wal"), filepath.Join(dir, "store")
+	for _, id := range []string{"a", "b", "c", "d"} {
+		if err := wal.Append(log, event(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	process(t, "WAL_ROLE=crash", "WAL_LOG="+log, "WAL_STORE="+store)
+	if got := read(t, store); got != "a\nb\n" {
+		t.Fatalf("the process stored %q, want a and b", got)
+	}
+	if err := wal.Append(log, event("e")); err != nil {
+		t.Fatal(err)
+	}
+	if got := replay(t, log); got != "c d e" {
+		t.Errorf("the next replay stored %q, want c d e", got)
+	}
+	if left := read(t, log); left != "" {
+		t.Errorf("the log holds %q", left)
+	}
+}
+
+// What a process that ended in a write left behind costs no other event.
+func TestLeftoversOfAWriteThatEnded(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "events.wal")
+	write(t, log, "{\"id\":\"a\"}\n{\"id\":\"to")
+	write(t, log+".new", "{\"id\":\"never renamed\"}\n")
+	if got := replay(t, log); got != "a" {
+		t.Errorf("stored %q, want a", got)
+	}
+	if err := wal.Append(log, session.Doc{"id": "b"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := replay(t, log); got != "b" {
+		t.Errorf("stored %q, want b", got)
+	}
+	if left := read(t, log); left != "" {
+		t.Errorf("the log holds %q", left)
+	}
+
+	// A last line that only lacks its newline is an event.
+	write(t, log, "{\"id\":\"c\"}")
+	if got := replay(t, log); got != "c" || read(t, log) != "" {
+		t.Errorf("stored %q and left %q, want c and nothing", got, read(t, log))
+	}
+}
+
+// An event added during a replay waits neither for it nor for its store, and
+// the kept lines stay before it, as they were.
+func TestAppendDuringAReplay(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "events.wal")
+	write(t, log, "{\"id\":\"a\"}\n{ \"id\": \"b\" }\n")
+	err := wal.Flush(context.Background(), log, func(_ context.Context, ev session.Doc) error {
+		if ev["id"] == "b" {
+			return errors.New("refused")
+		}
+		return wal.Append(log, session.Doc{"id": "late"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := read(t, log), "{ \"id\": \"b\" }\n{\"id\":\"late\"}\n"; got != want {
+		t.Errorf("the log holds %q, want %q", got, want)
+	}
+}
+
+// A replay that stores nothing leaves the log untouched.
+func TestAReplayThatStoresNothingWritesNothing(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "events.wal")
+	write(t, log, "{\"id\":\"a\"}\n")
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(log, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := wal.Flush(context.Background(), log, func(context.Context, session.Doc) error { return errors.New("down") }); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(log); err != nil || !info.ModTime().Equal(old) {
+		t.Errorf("the log was written: %v, %v", info.ModTime(), err)
+	}
+}
+
+// Event files are replayed oldest first, after the log; one that is not taken
+// stays, and one that holds no whole event is left to its writer for a day.
+func TestEventFiles(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "events.wal")
+	put := func(name, content string, age time.Duration) string {
+		p := filepath.Join(dir, name)
+		write(t, p, content)
+		at := time.Now().Add(-age)
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	put("events.wal.1-1.event", "{\"id\":\"newer\"}\n", time.Second)
+	put("events.wal.9-9.event", "{\n \"id\":\"older\"\n}\n", time.Minute)
+	refused := put("events.wal.2-2.event", "{\"id\":\"refused\"}\n", time.Hour)
+	writing := []string{put("events.wal.3-3.event", "", time.Minute), put("events.wal.4-4.event", "{\"id\":\"half", time.Minute)}
+	ended := []string{put("events.wal.5-5.event", "", 25*time.Hour), put("events.wal.6-6.event", "{\"id\":\"half", 25*time.Hour)}
+	foreign := put("other.wal.7-7.event", "{\"id\":\"foreign\"}\n", time.Minute)
+
+	flush := func() string {
+		var ids []string
+		if err := wal.Flush(context.Background(), log, func(_ context.Context, ev session.Doc) error {
+			if ev["id"] == "refused" {
+				return errors.New("refused")
+			}
+			ids = append(ids, fmt.Sprint(ev["id"]))
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(ids, " ")
+	}
+	if got := flush(); got != "older newer" { // with no log at all
+		t.Errorf("stored %q, want older newer", got)
+	}
+	if got := flush(); got != "" {
+		t.Errorf("stored %q again", got)
+	}
+	for _, p := range append(writing, refused, foreign) {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s is gone: %v", filepath.Base(p), err)
+		}
+	}
+	for _, p := range ended {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s is still there: %v", filepath.Base(p), err)
+		}
+	}
+	// A store that is away ends the replay at the first of them.
+	put("events.wal.8-8.event", "{\"id\":\"next\"}\n", 0)
+	tried := 0
+	if err := wal.Flush(context.Background(), log, func(context.Context, session.Doc) error { tried++; return context.DeadlineExceeded }); err != nil || tried != 1 {
+		t.Errorf("tried %d events, %v; want one", tried, err)
+	}
+	if got := flush(); got != "next" {
+		t.Errorf("stored %q, want next", got)
+	}
+}
+
+// A log that is a symlink stays one.
+func TestASymlinkedLog(t *testing.T) {
+	dir := t.TempDir()
+	real, link := filepath.Join(dir, "real.wal"), filepath.Join(dir, "events.wal")
+	write(t, real, "{\"id\":\"a\"}\n")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip(err)
+	}
+	if got := replay(t, link); got != "a" || read(t, real) != "" {
+		t.Errorf("stored %q and left %q", got, read(t, real))
+	}
+	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the link is %v, %v", info.Mode(), err)
+	}
+}

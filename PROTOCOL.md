@@ -261,7 +261,8 @@ at once.
   WAL replay; at `SessionEnd` and `PreCompact` the detached memory run
   (`SessionEnd`: `scripts/clued session memory run --session <session_id> --quiet --delay 10s`; `PreCompact`: the same with `--checkpoint`; none when `memory.engine` or `CLUED_MEMORY_ENGINE` is `off` or the session has `CLUED_MEMORY=off`).
 - If the shim cannot run (no binary yet) or `hook run` exits non-zero, the
-  body is appended as one line to the write-ahead log and the hook exits 0.
+  body is written to a new event file beside the write-ahead log,
+  `<log>.<pid>-<random>.event`, and the hook exits 0 (section 4.2.1).
   The log is the one the binary uses (`walPath`, section 11.1):
   `CLUED_WAL_PATH`, else `walPath` from the config file (read with `jq`;
   without it, only the variable moves this fallback), else
@@ -1179,7 +1180,7 @@ same rules (`session/ingest`):
   7.15) and the store.
 - When the insert fails, `created_at` becomes RFC 3339 text and the stamped
   document is appended to the WAL (`events.wal`, one JSON object per line,
-  mode 0600). The daemon flushes the WAL after binding and every minute;
+  mode 0600; section 4.2.1). The daemon flushes the WAL after binding and every minute;
   malformed lines are dropped, failed ones kept.
 - A `session_id` that is not a single path element is stored but the
   session is not tracked.
@@ -1201,6 +1202,47 @@ in part: what reads it for the current account
 (`get_full_session`, `get_lines`, `restore`, `export`, `otel-export`) leaves
 the earlier part out and does not say so. That part stays in the store, also
 after a `forget` for the current account.
+
+#### 4.2.1 The write-ahead log
+
+Several processes write the log at once: the daemon, every `hook run
+--background`, `hook status`, the commands that record an event, and
+`hooks/event-relay`. The rules (`session/wal`) lose no event of any of them,
+also when a process ends at any point. All names below are beside the log (after a
+symlink is followed, but for the event files), each mode 0600.
+
+| File | What it is |
+|---|---|
+| `events.wal` | One JSON object per line, in the order of writing. A line that starts with `#` is done with |
+| `events.wal.lock` | Held to append a line, to read the log and to shorten it: for milliseconds, never while an event is stored |
+| `events.wal.replay.lock` | Held for a whole replay |
+| `events.wal.<anything>.event` | One event in a file of its own: one JSON object that ends in a newline |
+| `events.wal.new` | The log while it is shortened |
+
+- **Append** (the binary): takes `events.wal.lock`, ends a last line that has
+  no newline, and adds its own. A writer that does not get the lock within a
+  second writes an event file instead, so a hook never waits for a replay.
+- **`hooks/event-relay`** has no lock on every system, so it never writes the
+  log: each event is a new event file (`<pid>-<random>`), created only when the
+  name is free.
+- **Replay**: one process at a time. One that does not get
+  `events.wal.replay.lock` at once leaves the events to its holder and goes on. The
+  replay stores the lines of the log in order, then the event files, oldest
+  first. The first byte of a line that is stored is replaced by `#` at once, and an
+  event file is removed. At the end what is left of the log, with the lines added
+  meanwhile, is written to `events.wal.new` and renamed over the log. A replay
+  that stored nothing writes nothing. A process that ends between storing an
+  event and marking it leaves that one event to be stored twice.
+- An event file without a whole JSON object is still being written, and is
+  removed only when it is older than a day.
+
+The locks are an exclusive `flock`, on Windows a file opened with no sharing; the
+system frees both when the process ends, and the lock files stay. Where the
+file system has no `flock`, the lock is a file `<lock>.held` that exists, taken
+over when it is older than five minutes. A program that writes events for
+clued to replay should write event files, which need no lock. Hooks and daemons
+of a version before these rules append to the log and rewrite it without a lock:
+end the sessions that still run them after an update.
 
 ### 4.3 Transcript tailing
 
