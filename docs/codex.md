@@ -95,8 +95,9 @@ bash ~/.codex/plugins/cache/clued/clued/<version>/hooks/register-hooks --codex
 `~/.codex/config.toml`. When `CODEX_HOME` is set, both files, and the plugin's
 folder, are there.
 
-It worked when the first line says `registered the Codex hooks as trusted`. The
-line after it is about Claude Code's settings. Ignore it, also when it says
+It worked when a line says `registered the Codex hooks as trusted in` and names the
+file. A line before it can say that the program is downloaded. The line after it is
+about Claude Code's settings. Ignore it, also when it says
 `jq not found, skipping hook registration`. The command may create an empty
 `~/.claude/settings.json`.
 
