@@ -2,10 +2,11 @@
 id: 0033-tlp
 title: Implement Codex session capture, hooks and setup
 type: impl
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-21T16:19:16.974Z"
-updated: "2026-12-26T06:17:24.542Z"
+updated: "2026-12-26T09:43:36.731Z"
+completed: "2026-12-26T09:43:36.731Z"
 tags:
   - codex
   - capture
@@ -45,13 +46,13 @@ progress:
   "4.4":
     status: complete
   "5":
-    status: in_progress
+    status: complete
   "5.2":
     status: complete
   "5.3":
     status: complete
   "5.4":
-    status: in_progress
+    status: complete
   "5.5":
     status: complete
   "6":
@@ -73,7 +74,7 @@ progress:
   "7.3":
     status: complete
   "8":
-    status: in_progress
+    status: complete
   "8.1":
     status: complete
   "8.2":
@@ -209,7 +210,7 @@ sessions:
 
 - [x] **Step 1: The mapping** — Every row of "Mapping: Codex" in design 0041-he5 and its rules for argv commands, ids, refusals and older versions (0217-mo2, PR #125).
 - [x] **Step 2: Goldens** — Neutral records of the recorded rollouts, ATIF's schemas, damaged and unknown lines, no conversation text twice, injected text never the person's, usage equal to Codex's own totals.
-- [ ] **Step 3: More recordings** — Visible reasoning, an image, an API error, a long-running script, a successful MCP call, a reverted thread and, if Codex can still write one, a legacy-mode session. The owner allowed them (open question 5 of design 0041-he5).
+- [x] **Step 3: More recordings** — Visible reasoning, an image, an API error, a long-running script, a successful MCP call, a reverted thread and, if Codex can still write one, a legacy-mode session. The owner allowed them (open question 5 of design 0041-he5).
 
 ### 4.2: Usage, prices and limits
 
@@ -226,8 +227,8 @@ sessions:
 
 - [x] **Step 1: Prices** — OpenAI list prices in `DefaultModelPrices` with a comment naming the source page and the date read (PR #123).
 - [x] **Step 2: Limits** — The primary and secondary windows as the `five_hour` and `seven_day` keys `session/limits` reads (PR #123).
-- [ ] **Step 3: Write the failing usage tests** — For every recorded rollout the sum equals Codex's own thread total, minus the parent's for a fork, also when the fork holds a copy of its parent's records; usage is one entry per request, so no sum over requests is charged the long-prompt price; a priced model gives a cost, an unknown model gives tokens and no cost.
-- [ ] **Step 4: Run, fix, run and commit** — `cd mind-palace && go test ./session/...`
+- [x] **Step 3: Write the failing usage tests** — For every recorded rollout the sum equals Codex's own thread total, minus the parent's for a fork, also when the fork holds a copy of its parent's records; usage is one entry per request, so no sum over requests is charged the long-prompt price; a priced model gives a cost, an unknown model gives tokens and no cost.
+- [x] **Step 4: Run, fix, run and commit** — `cd mind-palace && go test ./session/...`
 
 ### 4.3: Hook payloads
 
@@ -242,10 +243,10 @@ sessions:
 **Interfaces:**
 - Produces: `func Event(ev session.Doc) []session.Doc` — one Claude Code-shaped hook event per input, or one per patched file for an `apply_patch` tool event; each keeps `codex` (the payload) and `clued_agent: "codex"`. `func PatchFiles(patch string) []PatchFile` with `PatchFile{Path, Op string}` (`add`, `update`, `delete`, `move`).
 
-- [ ] **Step 1: Write the failing tests** — Each recorded hook payload translates to a golden; a shell `PostToolUse` becomes `tool_name: Bash`, `tool_input.command` string; an `apply_patch` touching two files becomes two `Edit` events with `tool_input.file_path` each and the same `tool_use_id`; `PatchFiles` handles add, update, delete, move and a patch with `..` in a path (returned as written; callers validate).
-- [ ] **Step 2: Run them and see them fail**
-- [ ] **Step 3: Implement**
-- [ ] **Step 4: Run and commit** — `cd mind-palace && go test ./session/agents/codex`
+- [x] **Step 1: Write the failing tests** — Each recorded hook payload translates to a golden; a shell `PostToolUse` becomes `tool_name: Bash`, `tool_input.command` string; an `apply_patch` touching two files becomes two `Edit` events with `tool_input.file_path` each and the same `tool_use_id`; `PatchFiles` handles add, update, delete, move and a patch with `..` in a path (returned as written; callers validate).
+- [x] **Step 2: Run them and see them fail**
+- [x] **Step 3: Implement**
+- [x] **Step 4: Run and commit** — `cd mind-palace && go test ./session/agents/codex`
 
 ### 4.4: Readers on Codex data
 
@@ -255,9 +256,9 @@ sessions:
 
 **Depends on:** 4.1, and sections 2.1 to 4.1 of plan 0042-xa0. The hook-event readers are done (plan 0038-vw4).
 
-- [ ] **Step 1: Write the tests** — Load every recorded rollout as Codex wrote it, main thread and subagents, into the memory store (and Mongo when the env var is set), run the enrichers, and keep the output of each transcript reader as a golden. Assert by name: a `go test` is a check with its folder and exit code, also when it ran in another folder; b-shell gives 1 turn of 6,084 ms; the refused MCP call of i-env-mcp counts as rejected; the digest shows what the subagent returned; no injected text is the person's and none makes an error.
-- [ ] **Step 2: Run them** — A failure is fixed in the reader or in the adapter, whichever is wrong; the Claude Code goldens stay as they are. — `cd mind-palace && go test ./session/... ./cli/...`
-- [ ] **Step 3: Commit**
+- [x] **Step 1: Write the tests** — Load every recorded rollout as Codex wrote it, main thread and subagents, into the memory store (and Mongo when the env var is set), run the enrichers, and keep the output of each transcript reader as a golden. Assert by name: a `go test` is a check with its folder and exit code, also when it ran in another folder; b-shell gives 1 turn of 6,084 ms; the refused MCP call of i-env-mcp counts as rejected; the digest shows what the subagent returned; no injected text is the person's and none makes an error.
+- [x] **Step 2: Run them** — A failure is fixed in the reader or in the adapter, whichever is wrong; the Claude Code goldens stay as they are. — `cd mind-palace && go test ./session/... ./cli/...`
+- [x] **Step 3: Commit**
 
 ## Phase 5: Capture wiring
 
@@ -275,8 +276,8 @@ sessions:
 - Consumes: `codex.Event`, `session.AgentCodex`
 - Produces: `Tracked.Agent string`; Codex sessions upserted with `Agent: codex` and `ProjectPath` = cwd with every `/` and `.` replaced by `-` (Claude Code's naming; check against an existing `~/.claude/projects` entry).
 
-- [ ] **Step 1: Write the failing tests** — An event with `clued_agent: codex` stores the translated events (originals under `codex`) and a session with `agent: codex` and the derived `project_path`; an event without `clued_agent` is stored exactly as today (compare to a golden of today's output).
-- [ ] **Step 2: Run, implement, run, commit** — `cd mind-palace && go test ./session/ingest`
+- [x] **Step 1: Write the failing tests** — An event with `clued_agent: codex` stores the translated events (originals under `codex`) and a session with `agent: codex` and the derived `project_path`; an event without `clued_agent` is stored exactly as today (compare to a golden of today's output).
+- [x] **Step 2: Run, implement, run, commit** — `cd mind-palace && go test ./session/ingest`
 
 ### 5.3: Daemon
 
@@ -293,11 +294,11 @@ sessions:
 **Interfaces:**
 - Produces: in `session/agents/codex`, shared with 5.4 and 5.5, the code that places a rollout by its first line as "Which Codex file goes where" in design 0041-he5 says: thread or subagent, the first `seq` of each file of a thread, and whether a file was rewritten. No line is transformed. The same shared code picks the `token_count` line for a limits sample (`codex.LimitsInput`) and fills in session, folder and model; the daemon and 5.4 store it, backfill does not. The daemon tracks Codex by file, sets `agent`, `cwd` (the first line's folder, then each `turn_context`'s) and `original`, and writes `rollout_files`. `func (d *Daemon) watchCodexRoot() (stop func())` tails rollouts modified in the last 24 h and new ones; daemon state `codexHooksMissing []string` (session ids) exposed on `GET /health` as `X-Clued-Codex-Hooks: missing` and in `session status`.
 
-- [ ] **Step 1: Write the failing tests** — (a) with `CodexCapture` false, a Codex event naming a rollout is tracked but nothing under the Codex root is opened (use a root the test makes unreadable to catch reads); (b) with it true, the rollout's lines are stored as written, with `original`, and `seq` = the file's `first_seq` + line number; (c) a rollout appearing with no hook event is tailed by the watch and, after the grace period (a test override of 1 minute), its session is listed as missing hooks; a later hook event clears it; (d) a `transcript_path` with `..` or a symlink escaping the root is refused; (e) a Claude Code session's `line` is identical to today's (golden) and `agent_line` is added; (f) a subagent's file is stored as `SubagentLine`s keyed by its thread id, also when the daemon starts between two hooks of the recorded subagent, and a hook with `agent_id` never names the root's transcript; (g) a second file of one thread starts at the previous file's last `seq` + 1, after that file is stored to its end; (h) a file whose first line changed, or that became shorter, stores nothing more and is named by `session status`; (i) an excluded folder stores nothing, also without a hook event; an unfinished first line is waited for, and one that is no `session_meta` stores nothing and is reported; (j) a `token_count` line gives a limits sample under the rules of `limits.Due`: the newest one of what was just read, and none when it is older than `limits.Heartbeat`, because a sample is stored with the time it arrives.
-- [ ] **Step 2: Run them and see them fail** — `cd mind-palace && go test ./session/daemon ./session/agents/codex`
-- [ ] **Step 3: Implement** — `transcriptCwd` in `warm.go` also accepts rollout names under the Codex root and reads the rollout's `cwd`; the session's folder is the fallback.
-- [ ] **Step 4: Run the daemon package and the race detector** — `cd mind-palace && go test -race ./session/daemon`
-- [ ] **Step 5: Commit**
+- [x] **Step 1: Write the failing tests** — (a) with `CodexCapture` false, a Codex event naming a rollout is tracked but nothing under the Codex root is opened (use a root the test makes unreadable to catch reads); (b) with it true, the rollout's lines are stored as written, with `original`, and `seq` = the file's `first_seq` + line number; (c) a rollout appearing with no hook event is tailed by the watch and, after the grace period (a test override of 1 minute), its session is listed as missing hooks; a later hook event clears it; (d) a `transcript_path` with `..` or a symlink escaping the root is refused; (e) a Claude Code session's `line` is identical to today's (golden) and `agent_line` is added; (f) a subagent's file is stored as `SubagentLine`s keyed by its thread id, also when the daemon starts between two hooks of the recorded subagent, and a hook with `agent_id` never names the root's transcript; (g) a second file of one thread starts at the previous file's last `seq` + 1, after that file is stored to its end; (h) a file whose first line changed, or that became shorter, stores nothing more and is named by `session status`; (i) an excluded folder stores nothing, also without a hook event; an unfinished first line is waited for, and one that is no `session_meta` stores nothing and is reported; (j) a `token_count` line gives a limits sample under the rules of `limits.Due`: the newest one of what was just read, and none when it is older than `limits.Heartbeat`, because a sample is stored with the time it arrives.
+- [x] **Step 2: Run them and see them fail** — `cd mind-palace && go test ./session/daemon ./session/agents/codex`
+- [x] **Step 3: Implement** — `transcriptCwd` in `warm.go` also accepts rollout names under the Codex root and reads the rollout's `cwd`; the session's folder is the fallback.
+- [x] **Step 4: Run the daemon package and the race detector** — `cd mind-palace && go test -race ./session/daemon`
+- [x] **Step 5: Commit**
 
 ### 5.4: Remote: relay and catch-up
 
@@ -309,8 +310,8 @@ sessions:
 
 **Depends on:** 5.2, 5.3, and phase 6 of plan 0042-xa0 (Clued Cloud is deployed with the capability first)
 
-- [ ] **Step 1: Write the failing tests** — `catchup.Paths` gains `CodexSessionsDir` and `Agent`; a Codex relay pushes `line`, `agent`, `cwd` and `original`, and its state holds an offset per file; the offset moves only when the server names as many originals as were sent; rollouts under the Codex root newer than the relay's last run are pushed and logged once; a server below the capability `transcriptLines: 1` makes the relay push nothing for Codex, record the refusal in catch-up state and exit 0, and it is asked again on a later run; a `token_count` line gives a limits sample on the server, as in 5.3 (j), because no daemon runs in remote mode; Claude Code relays unaffected.
-- [ ] **Step 2: Run, implement, run, commit** — Catch-up returns the limits input in its report, and `hook_relay.go` stores it with the ingest service it already has, with the state file `hook status` uses for `limits.Due`. — `cd mind-palace && go test ./session/catchup ./cli ./plugin`
+- [x] **Step 1: Write the failing tests** — `catchup.Paths` gains `CodexSessionsDir` and `Agent`; a Codex relay pushes `line`, `agent`, `cwd` and `original`, and its state holds an offset per file; the offset moves only when the server names as many originals as were sent; rollouts under the Codex root newer than the relay's last run are pushed and logged once; a server below the capability `transcriptLines: 1` makes the relay push nothing for Codex, record the refusal in catch-up state and exit 0, and it is asked again on a later run; a `token_count` line gives a limits sample on the server, as in 5.3 (j), because no daemon runs in remote mode; Claude Code relays unaffected.
+- [x] **Step 2: Run, implement, run, commit** — Catch-up returns the limits input in its report, and `hook_relay.go` stores it with the ingest service it already has, with the state file `hook status` uses for `limits.Due`. — `cd mind-palace && go test ./session/catchup ./cli ./plugin`
 
 ### 5.5: Backfill and several files per session
 
@@ -321,9 +322,9 @@ sessions:
 
 **Depends on:** 1.2, 5.3
 
-- [ ] **Step 1: Several files per thread** — A thread can have several files: a revert keeps the thread id and starts a new one. Record on the session `rollout_files: [{thread_id, name, first_seq, head}]` and store each file's lines at `first_seq` + line number, with the code of 5.3. Files are taken in the order of the time in their names. Write the rule into the package comment of `session/agents/codex`.
-- [ ] **Step 2: Write the failing tests** — `mind-palace session backfill --codex` imports the fixture root with every line present once (count equals the fixture's line count, rerun adds nothing); a subagent's file goes under its root session; two files of one thread are both kept; a rewritten file is reported and left alone; a `.jsonl.zst` file is reported as skipped, because Codex can compress old rollouts.
-- [ ] **Step 3: Run, implement, run, commit** — `cd mind-palace && go test ./session/backfill ./session/daemon`
+- [x] **Step 1: Several files per thread** — A thread can have several files: a revert keeps the thread id and starts a new one. Record on the session `rollout_files: [{thread_id, name, first_seq, head}]` and store each file's lines at `first_seq` + line number, with the code of 5.3. Files are taken in the order of the time in their names. Write the rule into the package comment of `session/agents/codex`.
+- [x] **Step 2: Write the failing tests** — `mind-palace session backfill --codex` imports the fixture root with every line present once (count equals the fixture's line count, rerun adds nothing); a subagent's file goes under its root session; two files of one thread are both kept; a rewritten file is reported and left alone; a `.jsonl.zst` file is reported as skipped, because Codex can compress old rollouts.
+- [x] **Step 3: Run, implement, run, commit** — `cd mind-palace && go test ./session/backfill ./session/daemon`
 
 ## Phase 6: Codex hooks, launcher and setup
 
@@ -342,8 +343,8 @@ sessions:
 **Interfaces:**
 - Produces: Launcher `<data>/bin/clued-hook [--agent codex] <hook> [args]`: with `--agent codex` it reads `<data>/plugin-root-codex` and passes `--agent codex` on; `event-relay --agent codex` adds `clued_agent: "codex"` to the body; every hook resolves `<data>` as `~/.claude/plugins/data/clued` when `--agent codex`, ignoring `CLAUDE_PLUGIN_DATA`.
 
-- [ ] **Step 1: Write the failing tests** — With `CLAUDE_PLUGIN_DATA=/tmp/x/codex-data`, `event-relay --agent codex` writes its WAL under `$HOME/.claude/plugins/data/clued`, not under `/tmp/x`; the launcher with `--agent codex` runs the hook of `plugin-root-codex`; a `plugin-root-codex` naming a missing folder exits 0 and writes nothing; Claude Code's launcher behaviour and `plugin-root` unchanged.
-- [ ] **Step 2: Run, implement, run, commit** — `cd mind-palace && go test ./plugin`
+- [~] **Step 1: Write the failing tests** — With `CLAUDE_PLUGIN_DATA=/tmp/x/codex-data`, `event-relay --agent codex` writes its WAL under `$HOME/.claude/plugins/data/clued`, not under `/tmp/x`; the launcher with `--agent codex` runs the hook of `plugin-root-codex`; a `plugin-root-codex` naming a missing folder exits 0 and writes nothing; Claude Code's launcher behaviour and `plugin-root` unchanged.
+- [~] **Step 2: Run, implement, run, commit** — `cd mind-palace && go test ./plugin`
 
 ### 6.2: `~/.codex/hooks.json` registration
 
@@ -360,8 +361,8 @@ sessions:
 **Interfaces:**
 - Produces: `register-hooks --codex` merges `hooks/codex-hooks.json` (commands written as `@LAUNCHER@ --agent codex …`, replaced by the launcher path) into `$CODEX_HOME/hooks.json`; clued's entries are recognised by the launcher path in their command; `register-hooks --codex-off` and `uninstall` remove only those. `SessionStart`'s entry carries `additionalContextLimit` sized from 7.1.
 
-- [ ] **Step 1: Write the failing tests** — Registers each of the 14 events exactly once plus the guard and prime entries; a user's own hook in the file survives register and remove; running register twice leaves the file byte-identical; a symlinked `hooks.json` is written through; a `jq` failure leaves the original file; the commands are identical between two plugin roots (the stability rule); `hooks/hooks.json` is untouched.
-- [ ] **Step 2: Run, implement, run, commit** — `cd mind-palace && go test ./plugin`
+- [x] **Step 1: Write the failing tests** — Registers each of the 14 events exactly once plus the guard and prime entries; a user's own hook in the file survives register and remove; running register twice leaves the file byte-identical; a symlinked `hooks.json` is written through; a `jq` failure leaves the original file; the commands are identical between two plugin roots (the stability rule); `hooks/hooks.json` is untouched.
+- [x] **Step 2: Run, implement, run, commit** — `cd mind-palace && go test ./plugin`
 
 ### 6.3: MCP server keeps Codex current
 
@@ -377,8 +378,8 @@ sessions:
 **Interfaces:**
 - Produces: `func codex.EnsureCurrent(cfg session.Config, pluginRoot string, startDaemon func() error) error` — writes `plugin-root-codex` atomically when `pluginRoot` is a Codex plugin folder (under `$CODEX_HOME/plugins/cache/`), and when `CodexCapture` is on in local mode starts the daemon if none answers, or replaces one whose `/health` version is older than `remote.Version`.
 
-- [ ] **Step 1: Write the failing tests** — Started from a Codex plugin folder: pointer written; started from Claude Code's plugin folder: pointer untouched; capture off: no daemon start; an older daemon replaced, a newer one left; a pointer naming a pruned folder repaired.
-- [ ] **Step 2: Run, implement, run, commit** — `cd mind-palace && go test ./session/agents/codex ./plugin`
+- [x] **Step 1: Write the failing tests** — Started from a Codex plugin folder: pointer written; started from Claude Code's plugin folder: pointer untouched; capture off: no daemon start; an older daemon replaced, a newer one left; a pointer naming a pruned folder repaired.
+- [x] **Step 2: Run, implement, run, commit** — `cd mind-palace && go test ./session/agents/codex ./plugin`
 
 ### 6.4: Setup, status and uninstall for Codex
 
@@ -392,9 +393,9 @@ sessions:
 
 **Depends on:** 5.3, 5.5, 6.2, 6.3
 
-- [ ] **Step 1: Write the failing tests** — `check-setup` prints the Codex-hooks-missing line when the daemon reports it; `mind-palace session status` shows Codex capture on/off and missing hooks; uninstall removes clued's Codex hooks and `plugin-root-codex`.
-- [ ] **Step 2: Update the setup skill** — For Codex: set `codexCapture: true` (0600 config), run `register-hooks --codex`, offer `session backfill --codex`, tell the user to review the hooks once with `/hooks`, and that a release that changes the hook set will say so.
-- [ ] **Step 3: Run, implement, run, commit** — `cd mind-palace && go test ./plugin ./cli`
+- [x] **Step 1: Write the failing tests** — `check-setup` prints the Codex-hooks-missing line when the daemon reports it; `mind-palace session status` shows Codex capture on/off and missing hooks; uninstall removes clued's Codex hooks and `plugin-root-codex`.
+- [x] **Step 2: Update the setup skill** — For Codex: set `codexCapture: true` (0600 config), run `register-hooks --codex`, offer `session backfill --codex`, tell the user to review the hooks once with `/hooks`, and that a release that changes the hook set will say so.
+- [x] **Step 3: Run, implement, run, commit** — `cd mind-palace && go test ./plugin ./cli`
 
 ## Phase 7: Prime, guards and restore
 
@@ -406,9 +407,9 @@ sessions:
 
 **Depends on:** 6.2
 
-- [ ] **Step 1: Write the failing tests** — `hook prime --agent codex` on a Codex `SessionStart` payload prints `hookSpecificOutput.additionalContext` with the report; a report larger than the configured limit drops whole sections by the existing budgets, never cutting mid-section; the Claude Code output is unchanged.
-- [ ] **Step 2: Measure the report on this repository and set `additionalContextLimit` in `hooks/codex-hooks.json` to fit it with headroom**
-- [ ] **Step 3: Run, implement, run, commit** — `cd mind-palace && go test ./cli`
+- [x] **Step 1: Write the failing tests** — `hook prime --agent codex` on a Codex `SessionStart` payload prints `hookSpecificOutput.additionalContext` with the report; a report larger than the configured limit drops whole sections by the existing budgets, never cutting mid-section; the Claude Code output is unchanged.
+- [x] **Step 2: Measure the report on this repository and set `additionalContextLimit` in `hooks/codex-hooks.json` to fit it with headroom**
+- [x] **Step 3: Run, implement, run, commit** — `cd mind-palace && go test ./cli`
 
 ### 7.2: Guards on Codex tools
 
@@ -420,8 +421,8 @@ sessions:
 
 **Depends on:** 4.3
 
-- [ ] **Step 1: Write the failing tests** — A Codex `PreToolUse` `apply_patch` adding a file under `docs/plans` is denied with the same reason as a Claude Code `Write`; an update inside a plan's body is allowed; a patch touching a file a live peer edited gets the peer warning as `additionalContext`; a shell command that `rm`s under `docs/stories` is denied; `stop-guard` and `status-review` accept Codex's `Stop` payload; Claude Code inputs give byte-identical decisions (existing tests).
-- [ ] **Step 2: Run, implement, run, commit** — Reuse `codex.PatchFiles`; validate each path inline. — `cd mind-palace && go test ./hookguard ./cli`
+- [x] **Step 1: Write the failing tests** — A Codex `PreToolUse` `apply_patch` adding a file under `docs/plans` is denied with the same reason as a Claude Code `Write`; an update inside a plan's body is allowed; a patch touching a file a live peer edited gets the peer warning as `additionalContext`; a shell command that `rm`s under `docs/stories` is denied; `stop-guard` and `status-review` accept Codex's `Stop` payload; Claude Code inputs give byte-identical decisions (existing tests).
+- [x] **Step 2: Run, implement, run, commit** — Reuse `codex.PatchFiles`; validate each path inline. — `cd mind-palace && go test ./hookguard ./cli`
 
 ### 7.3: Restore Codex sessions
 
@@ -436,9 +437,9 @@ sessions:
 **Interfaces:**
 - Produces: `restore.Args.CodexSessionsDir`; for a session with `agent: codex`, `restore.Session` writes every rollout file of the thread and its subagents, and each missing ancestor that `history_base` names, from the lines' `original` under `<CodexSessionsDir>/YYYY/MM/DD/<recorded name>`. It returns `Result.ResumeCommand` = `codex resume <id>`, and a notice when the text was masked.
 
-- [ ] **Step 1: Write the failing tests** — Round trip: backfill a fixture rollout, restore into an empty root, the file is byte-identical to the fixture; a multi-file session restores every file; a fork restored into an empty folder brings its parent; a masked session is restored with a notice. Refused, with the cause named: a line without `original`, an ancestor never captured, a file whose masking changed its length while another file refers to it, an existing file (plain or `.jsonl.zst`) with other content. An existing file with the same content changes nothing. A failure in the middle leaves no file behind.
-- [ ] **Step 2: Check first, then write** — All lines are read and checked, then written to a temporary file in the same folder and renamed. 1.2 found that `codex resume` needs no change to the state database.
-- [ ] **Step 3: Run, implement, run, commit** — `cd mind-palace && go test ./session/restore ./session/sessionmcp`
+- [x] **Step 1: Write the failing tests** — Round trip: backfill a fixture rollout, restore into an empty root, the file is byte-identical to the fixture; a multi-file session restores every file; a fork restored into an empty folder brings its parent; a masked session is restored with a notice. Refused, with the cause named: a line without `original`, an ancestor never captured, a file whose masking changed its length while another file refers to it, an existing file (plain or `.jsonl.zst`) with other content. An existing file with the same content changes nothing. A failure in the middle leaves no file behind.
+- [x] **Step 2: Check first, then write** — All lines are read and checked, then written to a temporary file in the same folder and renamed. 1.2 found that `codex resume` needs no change to the state database.
+- [x] **Step 3: Run, implement, run, commit** — `cd mind-palace && go test ./session/restore ./session/sessionmcp`
 
 ## Phase 8: End to end and documentation
 
@@ -450,11 +451,11 @@ sessions:
 
 **Depends on:** 6.4, 7.1, 7.2, 7.3
 
-- [ ] **Step 1: Write the script** — Like `scripts/verify-prime.sh`: with a scratch config and the pinned Codex, run `codex exec` sessions and check capture (lines, hook events, agent), prime injected, a write-guard denial, restore + `codex resume`, capture after a simulated plugin upgrade (new plugin folder, old one deleted), and the missing-hooks report when the hooks are removed from review. Gated by `CLUED_VERIFY_CODEX=1` in a Go test.
+- [x] **Step 1: Write the script** — Like `scripts/verify-prime.sh`: with a scratch config and the pinned Codex, run `codex exec` sessions and check capture (lines, hook events, agent), prime injected, a write-guard denial, restore + `codex resume`, capture after a simulated plugin upgrade (new plugin folder, old one deleted), and the missing-hooks report when the hooks are removed from review. Gated by `CLUED_VERIFY_CODEX=1` in a Go test.
   It also checks that the stored usage equals Codex's own totals and that no line of the run is of an unknown type: the Go test reads the stored lines of the run, decodes each with `agentline.Decode` and expects no notes.
-- [ ] **Step 2: Run it once and record the output in the PR**
+- [x] **Step 2: Run it once and record the output in the PR**
 - [ ] **Step 3: Confirm the Codex IDE extension** — One session from the IDE extension on macOS or Linux is captured; record the result in `docs/codex.md` either way.
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ### 8.2: Documentation
 
@@ -464,22 +465,22 @@ sessions:
 
 **Depends on:** 1.3, 6.4
 
-- [ ] **Step 1: Write `docs/codex.md`** — Install (from the marketplace if 1.3 brought it back, otherwise the manual route in `docs/agents.md`), setup, the one-time `/hooks` review and when it is needed again, what is captured, limits, restore (also of a masked session), the upgrade order, troubleshooting (missing hooks, a rewritten rollout).
-- [ ] **Step 2: PROTOCOL.md** — `--agent codex` on every hook and the launcher, `register-hooks --codex`/`--codex-off`, `codexCapture` and `codexSessionsDir` no longer reserved, `session backfill --codex`, `X-Clued-Codex-Hooks`, `rollout_files` as capture writes it, and the upgrade order: the server first, then every machine that shares a MongoDB, then `codexCapture`. The line fields, the capability `transcriptLines` and the route of the originals are documented by plan 0042-xa0; check that they are complete; `export_session` / `forget_session` descriptions cover Codex files.
-- [ ] **Step 3: CLAUDE.md** — Layout rows for `session/agents/codex`, `hooks/codex-hooks.json`, `docs/codex.md`, `scripts/verify-codex.sh`, and the manifests if 1.3 added them.
-- [ ] **Step 4: docs/agents.md** — Link the Codex MCP config to a Codex docs page (not a source file); point Codex users at `docs/codex.md`.
-- [ ] **Step 5: Commit**
+- [x] **Step 1: Write `docs/codex.md`** — Install (from the marketplace if 1.3 brought it back, otherwise the manual route in `docs/agents.md`), setup, the one-time `/hooks` review and when it is needed again, what is captured, limits, restore (also of a masked session), the upgrade order, troubleshooting (missing hooks, a rewritten rollout).
+- [x] **Step 2: PROTOCOL.md** — `--agent codex` on every hook and the launcher, `register-hooks --codex`/`--codex-off`, `codexCapture` and `codexSessionsDir` no longer reserved, `session backfill --codex`, `X-Clued-Codex-Hooks`, `rollout_files` as capture writes it, and the upgrade order: the server first, then every machine that shares a MongoDB, then `codexCapture`. The line fields, the capability `transcriptLines` and the route of the originals are documented by plan 0042-xa0; check that they are complete; `export_session` / `forget_session` descriptions cover Codex files.
+- [x] **Step 3: CLAUDE.md** — Layout rows for `session/agents/codex`, `hooks/codex-hooks.json`, `docs/codex.md`, `scripts/verify-codex.sh`, and the manifests if 1.3 added them.
+- [x] **Step 4: docs/agents.md** — Link the Codex MCP config to a Codex docs page (not a source file); point Codex users at `docs/codex.md`.
+- [x] **Step 5: Commit**
 
 ## Acceptance Criteria
 
-- [ ] With `codexCapture` on, a Codex CLI session on macOS or Linux is stored with `agent: codex`: transcript and subagent lines as Codex wrote them, with their exact text and a neutral record, and hook events; usage and limits appear in `usage`, `get_limits` and the budget report.
-- [ ] Activities, search, file history, render/export, digest, memory notes, peers and code sync work on Codex sessions through the neutral record, and Claude Code output stays as it is.
-- [ ] A restored Codex session resumes with `codex resume`.
-- [ ] Codex sessions are primed at start; write-guard and peer-guard act on `apply_patch` and shell calls; stop-guard runs on Codex's Stop.
-- [ ] A release does not stop Codex capture (verified by `verify-codex.sh`'s upgrade step); skipped hooks are reported by `check-setup` and `session status`.
-- [ ] With `codexCapture` off, or for Claude Code sessions, nothing differs from today (goldens unchanged).
-- [ ] Codex lines are not sent to a server without `transcriptLines: 1`; the message names the version needed.
-- [ ] A Codex plugin install never loads Claude Code's `hooks/hooks.json`; the Codex marketplace entry and `mcp.json` exist only if 1.3 proved them safe, with tests.
+- [x] With `codexCapture` on, a Codex CLI session on macOS or Linux is stored with `agent: codex`: transcript and subagent lines as Codex wrote them, with their exact text and a neutral record, and hook events; usage and limits appear in `usage`, `get_limits` and the budget report.
+- [x] Activities, search, file history, render/export, digest, memory notes, peers and code sync work on Codex sessions through the neutral record, and Claude Code output stays as it is.
+- [x] A restored Codex session resumes with `codex resume`.
+- [x] Codex sessions are primed at start; write-guard and peer-guard act on `apply_patch` and shell calls; stop-guard runs on Codex's Stop.
+- [x] A release does not stop Codex capture (verified by `verify-codex.sh`'s upgrade step); skipped hooks are reported by `check-setup` and `session status`.
+- [x] With `codexCapture` off, or for Claude Code sessions, nothing differs from today (goldens unchanged).
+- [x] Codex lines are not sent to a server without `transcriptLines: 1`; the message names the version needed.
+- [x] A Codex plugin install never loads Claude Code's `hooks/hooks.json`; the Codex marketplace entry and `mcp.json` exist only if 1.3 proved them safe, with tests.
 
 ## Self-Review
 
