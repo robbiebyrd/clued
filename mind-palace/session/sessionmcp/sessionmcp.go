@@ -358,7 +358,7 @@ func (t *Tools) specs() []toolSpec {
 		},
 		{
 			name:        "get_limits",
-			description: "Context-window and usage-limit samples from Claude Code's status line, newest first, account-wide unless scoped: context use, five-hour and seven-day limits with resets, model, cost.",
+			description: "Context-window and usage-limit samples from Claude Code's status line and Codex's session files, newest first, account-wide unless scoped: context use, five-hour and seven-day limits with resets, model, cost.",
 			schema:      `{"type":"object","properties":{"session_id":{"type":"string"},"git_origin":{"type":"string","description":"Regex"},"project_path":{"type":"string","description":"Regex"},"since":{"type":"string","description":"RFC 3339 time, or a duration back from now (24h)"},"limit":{"type":"number","description":"Default 20, max 500"}}}`,
 			readOnly:    true,
 			budget:      query.DefaultSearchTokens,
