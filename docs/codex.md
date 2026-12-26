@@ -221,8 +221,11 @@ least two prompts.
 Not recorded:
 
 - sessions in a folder that `excludePaths` names. A session that enters such a
-  folder, itself, through a subagent or with a command that runs there, is not stored
-  any further;
+  folder, itself, through a subagent or with a command that is started there, is not
+  stored any further. Not noticed is a folder that only
+  - a file that Codex has compressed names, or a single line above 16 MB;
+  - the text of a command or script names: `cd /private/x && cat notes` in another
+    folder is recorded;
 - files that Codex has compressed (`.jsonl.zst`);
 - titles: a Codex session has none in clued.
 

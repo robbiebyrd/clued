@@ -2,7 +2,9 @@ package codex
 
 import (
 	"bytes"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -22,13 +24,14 @@ import (
 //
 // A folder that is no whole path is below base, the folder that the session is
 // in at that line: Codex joins the workdir of a command to the turn's cwd, by
-// the names alone, and gives "~" no meaning (core/src/tools/handlers/
-// unified_exec.rs, utils/path-uri). base is the folder that is sent with the
-// line, so both callers have the same one: Capture's is Cursor.Cwd, the store's
-// is the line's Cwd. known is false when a folder is named that cannot be told,
-// because base is not known or no whole path either, or because the command ran
-// in another environment than the turn's own. It can be an excluded one, and a
-// caller has to take it for that.
+// the names alone (core/src/tools/handlers/unified_exec.rs, utils/path-uri).
+// Versions before that took "~" for the home folder, so it stands for both. base
+// is the folder that is sent with the line, so both callers have the same one:
+// Capture's is Cursor.Cwd, the store's is the line's Cwd. known is false when a
+// folder is meant that cannot be told, because base is not known or no whole path
+// either, or because a command names its environment and no whole path: an
+// environment has a folder of its own, which only a world_state line before this
+// one says. It can be an excluded one, and a caller has to take it for that.
 func LineFolders(line any, r record.Record, base string) (folders []string, known bool) {
 	known = true
 	add := func(dir, base string) {
@@ -45,20 +48,25 @@ func LineFolders(line any, r record.Record, base string) (folders []string, know
 	}
 	l := value.Object(line)
 	payload := value.Object(l["payload"])
-	for _, dir := range []string{r.Cwd, value.Str(l, "cwd"), value.Str(payload, "cwd"), value.Str(value.Object(payload["item"]), "cwd")} {
+	for _, dir := range []string{r.Cwd, value.Str(l, "cwd"), value.Str(payload, "cwd"),
+		value.Str(value.Object(payload["item"]), "cwd"), value.Str(value.Object(payload["thread_settings"]), "cwd")} {
 		add(dir, base)
+	}
+	for _, e := range value.Object(value.Object(value.Object(payload["state"])["environments"])["environments"]) {
+		add(value.Str(value.Object(e), "cwd"), base)
 	}
 	for _, e := range r.Events {
 		if e.Action == nil || e.Action.Canonical == nil || e.Action.Canonical.ShellCommand == nil {
 			continue
 		}
 		from := base
+		workdir, directory := value.Str(e.Action.Arguments, "workdir"), value.Str(e.Action.Arguments, "working_directory")
 		if value.Str(e.Action.Arguments, "environment_id") != "" {
-			from = "" // it has a folder of its own, which no line has to say
+			from = ""
+			known = known && workdir+directory != ""
 		}
-		for _, key := range []string{"workdir", "working_directory"} {
-			add(value.Str(e.Action.Arguments, key), from)
-		}
+		add(workdir, from)
+		add(directory, from)
 	}
 	return folders, known
 }
@@ -86,12 +94,18 @@ func wholePaths(base, dir string) []string {
 	if strings.HasPrefix(base, "//") { // a share
 		joined = "/" + joined
 	}
-	if !slices.Contains(strings.Split(dir, "/"), "..") {
-		return []string{joined}
+	out := []string{joined}
+	if slices.Contains(strings.Split(dir, "/"), "..") {
+		// Codex takes ".." from the names. Where the system does it, it leads out
+		// of the folder that a symlink stands for.
+		out = append(out, base+"/"+dir)
 	}
-	// Codex takes ".." from the names. Where the system does it, it leads out of
-	// the folder that a symlink stands for.
-	return []string{joined, base + "/" + dir}
+	if below, is := strings.CutPrefix(dir+"/", "~/"); is {
+		if home, err := os.UserHomeDir(); err == nil {
+			out = append(out, path.Join(filepath.ToSlash(home), below))
+		}
+	}
+	return out
 }
 
 // onWindows reports whether p is a whole path of Windows.
@@ -99,11 +113,11 @@ func onWindows(p string) bool {
 	return strings.HasPrefix(p, `\\`) || len(p) > 2 && p[1] == ':' && (p[2] == '\\' || p[2] == '/')
 }
 
-// folderKeys are the names under which LineFolders finds a folder, and how the
-// escape of a character of theirs begins (a small letter or "_", from 5f to 7a):
-// a name with one is no text to search for. The common escapes, those of
-// controls and of <, > and &, begin otherwise.
-var folderKeys = [][]byte{[]byte("cwd"), []byte("workdir"), []byte("working_directory"),
+// folderKeys are the names by which LineFolders finds a folder, or that one is
+// meant, and how the escape of a character of theirs begins (a small letter or
+// "_", from 5f to 7a): a name with one is no text to search for. The common
+// escapes, those of controls and of <, > and &, begin otherwise.
+var folderKeys = [][]byte{[]byte("cwd"), []byte("workdir"), []byte("working_directory"), []byte("environment_id"),
 	[]byte(`\u005`), []byte(`\u006`), []byte(`\u007`)}
 
 // namesFolder reports whether LineFolders can find a folder in the line, to

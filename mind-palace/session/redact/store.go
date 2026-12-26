@@ -54,11 +54,25 @@ func (p Paths) Real() Paths {
 			rest = filepath.Join(filepath.Base(fixed), rest)
 			fixed = filepath.Dir(fixed)
 		}
-		if real, err := filepath.EvalSymlinks(fixed); err == nil && real != filepath.Clean(fixed) {
+		if real := realFolder(fixed); real != filepath.Clean(fixed) {
 			out = append(out, filepath.Join(real, rest))
 		}
 	}
 	return out
+}
+
+// realFolder is dir without symlinks: the deepest folder of it that is still
+// there, and the rest of the name.
+func realFolder(dir string) string {
+	real, err := filepath.EvalSymlinks(dir)
+	if err == nil {
+		return real
+	}
+	at := strings.LastIndexByte(filepath.ToSlash(dir), '/') // not filepath.Dir, which takes ".." from the name
+	if at < 1 {
+		return filepath.Clean(dir)
+	}
+	return filepath.Join(realFolder(dir[:at]), dir[at+1:])
 }
 
 // Excludes reports whether path, or a directory above it, matches.
@@ -108,7 +122,7 @@ func ExcludedFolder(patterns []string) func(string) bool {
 		// A ".." after a symlink leads elsewhere when the system resolves it
 		// than when it is taken from the name.
 		for _, dir := range []string{dir, filepath.Clean(dir)} {
-			if real, err := filepath.EvalSymlinks(dir); err == nil && paths.Excludes(real) {
+			if paths.Excludes(realFolder(dir)) {
 				return true
 			}
 		}

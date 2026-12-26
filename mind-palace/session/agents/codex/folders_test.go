@@ -11,6 +11,8 @@ import (
 // A folder that is no whole path is below the one the session is in, as Codex
 // joins them. Where that cannot be said, LineFolders says so.
 func TestLineFolders(t *testing.T) {
+	t.Setenv("HOME", "/home/me")
+	t.Setenv("USERPROFILE", "/home/me") // on Windows
 	for _, c := range []struct {
 		base, dir string
 		want      []string
@@ -22,7 +24,9 @@ func TestLineFolders(t *testing.T) {
 		{"/work", ".", []string{"/work"}},
 		{"/work/a", "../secret", []string{"/work/secret", "/work/a/../secret"}},
 		{"/", "../../secret", []string{"/secret", "//../../secret"}},
-		{"/work", "~/secret", []string{"/work/~/secret"}}, // Codex does not expand it
+		{"/work", "~/secret", []string{"/work/~/secret", "/home/me/secret"}}, // an older Codex expands it
+		{"/work", "~", []string{"/work/~", "/home/me"}},
+		{"/work", "~other/secret", []string{"/work/~other/secret"}},
 		{"/work", "..secret", []string{"/work/..secret"}},
 		{"/work", "50%25", []string{"/work/50%25"}}, // no address
 		{"file:///a%20b/c", "secret", []string{"/a b/c/secret"}},

@@ -450,6 +450,10 @@ func TestExcludedFolderAfterASymlink(t *testing.T) {
 		"/work/link/../secret": "/far/secret",
 		"/work/link/../alias":  "/real",
 		"/work/alias":          "/real",
+		// The folder itself, or that of the pattern, is gone.
+		"/work/alias/gone/sub":      "/real",
+		"/work/link/../secret/gone": "/far/secret",
+		"/real/gone":                "/work/alias/gone",
 	} {
 		if !redact.ExcludedFolder([]string{dir + pattern})(dir + path) {
 			t.Errorf("%s is not covered by %s", path, pattern)
