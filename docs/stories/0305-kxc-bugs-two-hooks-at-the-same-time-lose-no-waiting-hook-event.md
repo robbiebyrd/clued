@@ -6,7 +6,7 @@ type: bugs
 status: in_progress
 priority: "2"
 created: "2026-12-24T01:55:30.938Z"
-updated: "2026-12-26T06:08:41.659Z"
+updated: "2026-12-26T06:56:22.882Z"
 started: "2026-12-26T05:20:51.464Z"
 tags:
   - capture
@@ -59,3 +59,5 @@ Say who may write the file, and how.
 ### 2026-12-26T05:58:09.412Z - 2026-12-26: finished on the shared branch; the whole test suite and an independent review run before the pull request.
 
 ### 2026-12-26T06:08:41.659Z - 2026-12-26: the whole test suite passed, and a test with over 2,000 killed processes lost no confirmed event. The independent review found defects in the replay around that; they are being corrected on the branch before the pull request.
+
+### 2026-12-26T06:56:22.882Z - 2026-12-26: a second independent review of the corrections confirmed smaller findings on the branch, none of which loses a stored event. They are being corrected, each with a test, before the pull request.
