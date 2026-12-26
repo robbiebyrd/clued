@@ -237,6 +237,7 @@ func New(opts Options) *Daemon {
 		Logger:    opts.Logger,
 		WALPath:   opts.Config.WalPath,
 		Timeout:   opts.StoreTimeout,
+		Remote:    opts.Config.Remote(),
 		// Session bookkeeping runs on tracked goroutines under the daemon's
 		// own context, so a slow store never stalls a hook and shutdown waits
 		// for the writes in flight.
@@ -711,10 +712,6 @@ func (d *Daemon) Run(ctx context.Context, addr string) error {
 	if d.opts.OTLPAddr != "" {
 		otlpSrc, otlpLn = d.openOTLP()
 	}
-	// Listening first (the lock, or the port without a socket) means a
-	// second daemon never replays the WAL the first owns.
-	d.flushWAL(ctx)
-
 	stopCodex := d.watchCodexRoot()
 	d.mu.Lock()
 	d.stops = append(d.stops, stopCodex)
@@ -748,6 +745,12 @@ func (d *Daemon) Run(ctx context.Context, addr string) error {
 	loops.Add(2)
 	go func() {
 		defer loops.Done()
+		// The first replay runs beside the servers, for as long as it takes:
+		// a hook that is not answered in two seconds buffers its event, which
+		// is then stored twice. It comes after the listening (the lock, or the
+		// port without a socket), so that a second daemon that will not run
+		// replays nothing.
+		d.flushWAL(ctx)
 		ticker := time.NewTicker(d.opts.WALFlushInterval)
 		defer ticker.Stop()
 		for {

@@ -743,3 +743,43 @@ func TestHookRelaySurvivesAPanic(t *testing.T) {
 		t.Fatalf("hook.log = %v, want one content-free line", lines)
 	}
 }
+
+// A waiting event that the server refuses for its session id leaves the log
+// with one line in hook.log, as such an event does that has just come.
+func TestHookRelayDropsAWaitingEventWithAnUnsafeSessionID(t *testing.T) {
+	backing := memsession.New()
+	srv := newRelayServer(t, backing)
+	configPath, projectsDir := relayConfig(t, srv.srv.URL, relayToken)
+	tp := transcript(t, projectsDir, "sid-4", `{"n":1}`)
+	dir := filepath.Dir(configPath)
+	walPath := filepath.Join(dir, "events.wal")
+	if err := os.WriteFile(walPath, []byte(`{"hook_event_name":"Stop","session_id":"../x"}`+"\n"+`{"hook_event_name":"Stop"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runRelay(t, configPath, hookEvent("PostToolUse", "sid-4", tp))
+	runRelay(t, configPath, hookEvent("PostToolUse", "sid-4", tp))
+	if left := fileLines(t, walPath); len(left) != 0 {
+		t.Errorf("events.wal still holds %q", left)
+	}
+	log := strings.Join(fileLines(t, filepath.Join(dir, "hook.log")), "\n")
+	for _, want := range []string{`Stop: session_id "../x" is not a single safe path element; event not stored`, `Stop: session_id "" is not a single safe path element; event not stored`} {
+		if n := strings.Count(log, want); n != 1 {
+			t.Errorf("%d lines %q in hook.log, want 1:\n%s", n, want, log)
+		}
+	}
+}
+
+// The relay drops an event by the server's own rule for session ids, so that
+// none is buffered that the server refuses at every replay.
+func TestHookRelayHasTheServersRuleForSessionIDs(t *testing.T) {
+	srv := newRelayServer(t, memsession.New())
+	configPath, projectsDir := relayConfig(t, srv.srv.URL, relayToken)
+	tp := transcript(t, projectsDir, "sid-5", `{"n":1}`)
+	for _, id := range []string{".", `a\b`} {
+		runRelay(t, configPath, hookEvent("Stop", id, tp))
+	}
+	log := strings.Join(fileLines(t, filepath.Join(filepath.Dir(configPath), "hook.log")), "\n")
+	if n := strings.Count(log, "is not a single safe path element; event not stored"); n != 2 || strings.Contains(log, "HTTP 400") {
+		t.Errorf("hook.log = %s; want each event dropped before it is sent", log)
+	}
+}

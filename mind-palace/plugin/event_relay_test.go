@@ -25,17 +25,14 @@ func TestEventRelayFallsBackToAPrivateWALWhenNothingListens(t *testing.T) {
 		t.Fatalf("code = %d, stderr %q", r.code, r.stderr)
 	}
 
-	data, err := os.ReadFile(walPath)
-	if err != nil {
-		t.Fatalf("WAL not written: %v", err)
-	}
-	if string(data) != body+"\n" {
+	if data := buffered(t, walPath); data != body+"\n" {
 		t.Errorf("WAL = %q, want the body as one line", data)
 	}
-	if got := strings.Count(string(data), "\n"); got != 1 {
-		t.Errorf("WAL has %d lines, want 1", got)
+	files, err := filepath.Glob(walPath + ".*.event")
+	if err != nil || len(files) != 1 {
+		t.Fatalf("event files %v, %v; want one", files, err)
 	}
-	for path, want := range map[string]os.FileMode{walPath: 0o600, walDir: 0o700} {
+	for path, want := range map[string]os.FileMode{files[0]: 0o600, walDir: 0o700} {
 		info, err := os.Stat(path)
 		if err != nil {
 			t.Fatal(err)
@@ -80,7 +77,7 @@ func TestEventRelayBuffersToTheConfiguredWAL(t *testing.T) {
 					t.Fatal(err)
 				}
 				want := c.want(home)
-				os.Remove(want)
+				clearBuffered(t, want)
 				env := []string{"HOME=" + home, "PATH=" + dirs, "CLUED_PORT=" + closedPort(t), "CLUED_SOCKET_PATH=" + filepath.Join(home, "none.sock"), "CLUED_RELEASE_URL=off"}
 				if c.env != "" {
 					env = append(env, "CLUED_WAL_PATH="+c.env)
@@ -89,8 +86,8 @@ func TestEventRelayBuffersToTheConfiguredWAL(t *testing.T) {
 				if r.code != 0 {
 					t.Fatalf("got %+v", r)
 				}
-				if data, err := os.ReadFile(want); err != nil || strings.Count(string(data), "s-wal") != 1 {
-					t.Errorf("WAL %s = %q, %v; want the event", want, data, err)
+				if data := buffered(t, want); strings.Count(data, "s-wal") != 1 {
+					t.Errorf("WAL %s = %q, want the event", want, data)
 				}
 			})
 		}
@@ -129,14 +126,14 @@ func TestEventRelayWALPathOnWindows(t *testing.T) {
 					t.Fatal(err)
 				}
 				want := c.want(home)
-				os.Remove(want)
+				clearBuffered(t, want)
 				env := []string{"HOME=" + home, "PATH=" + filepath.Dir(jq) + ":/usr/bin:/bin", "OSTYPE=" + ostype, "CLUED_PORT=" + closedPort(t), "CLUED_RELEASE_URL=off"}
 				r := runScript(t, hook(t, "event-relay"), `{"session_id":"s-win","hook_event_name":"PreToolUse","tool_name":"Bash"}`, env)
 				if r.code != 0 {
 					t.Fatalf("got %+v", r)
 				}
-				if data, err := os.ReadFile(want); err != nil || strings.Count(string(data), "s-win") != 1 {
-					t.Errorf("WAL %s = %q, %v; want the event", want, data, err)
+				if data := buffered(t, want); strings.Count(data, "s-win") != 1 {
+					t.Errorf("WAL %s = %q, want the event", want, data)
 				}
 			})
 		}
@@ -152,7 +149,7 @@ func TestEventRelayNoCaptureExitsSilently(t *testing.T) {
 	if r.code != 0 || r.stdout != "" || r.stderr != "" {
 		t.Fatalf("got %+v", r)
 	}
-	if _, err := os.Stat(walPath); !os.IsNotExist(err) {
+	if buffered(t, walPath) != "" {
 		t.Error("an engine run's event reached the WAL")
 	}
 	if *hits != 0 {
@@ -178,8 +175,8 @@ func TestEventRelayMarksMemoryOff(t *testing.T) {
 	if r := runScript(t, filepath.Join(repoRoot(t), "hooks/event-relay"), `{"session_id":"s1","tool_name":"Bash"}`, env); r.code != 0 {
 		t.Fatalf("got %+v", r)
 	}
-	data, _ := os.ReadFile(walPath)
-	if strings.TrimSpace(string(data)) != `{"session_id":"s1","tool_name":"Bash","clued_memory":"off"}` {
+	data := buffered(t, walPath)
+	if strings.TrimSpace(data) != `{"session_id":"s1","tool_name":"Bash","clued_memory":"off"}` {
 		t.Errorf("WAL = %q", data)
 	}
 }
@@ -260,7 +257,7 @@ func TestEventRelayWritesTheWALWhenHookRunFails(t *testing.T) {
 	if r := runScript(t, filepath.Join(repoRoot(t), "hooks/event-relay"), body, env); r.code != 0 || r.stdout != "" {
 		t.Fatalf("got %+v", r)
 	}
-	if data, _ := os.ReadFile(walPath); string(data) != body+"\n" {
+	if data := buffered(t, walPath); data != body+"\n" {
 		t.Errorf("WAL = %q, want the body as one line", data)
 	}
 }
@@ -299,7 +296,7 @@ func TestEventRelayWrapperPostsThroughHookRun(t *testing.T) {
 	if got := storedAgents(t, st, "PostToolUse"); len(got) != 1 || got[0] != "claude-code" {
 		t.Errorf("clued_agent = %v, want [claude-code]", got)
 	}
-	mustNotExist(t, walPath, "WAL")
+	mustNotBuffer(t, walPath)
 }
 
 // With no binary the shim cannot run, and the body is appended to the WAL
@@ -312,7 +309,7 @@ func TestEventRelayWrapperFallsBackToWALWithoutBinary(t *testing.T) {
 	if r := runScript(t, hook(t, "event-relay"), body, env); r.code != 0 || r.stdout != "" {
 		t.Fatalf("got %+v", r)
 	}
-	if data, _ := os.ReadFile(walPath); string(data) != body+"\n" {
+	if data := buffered(t, walPath); data != body+"\n" {
 		t.Errorf("WAL = %q, want the body as one line", data)
 	}
 	if got := storedAgents(t, st, "PostToolUse"); len(got) != 0 {

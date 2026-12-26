@@ -521,6 +521,14 @@ func (s *Store) UpsertSession(_ context.Context, in session.Session) error {
 		}
 		set["rollout_files"] = files
 	}
+	if in.IfMissing {
+		if d := s.find(sessions, func(d session.Doc) bool { return d["session_id"] == in.SessionID }); d != nil && (s.restamp || owned(d, in.AccountID)) {
+			if !in.KeepAccount {
+				present(d, map[string]string{"account_id": in.AccountID})
+			}
+			return nil
+		}
+	}
 	if s.upsert(sessions, in.AccountID, session.Doc{"session_id": in.SessionID}, set, session.Doc{"started_at": in.LastSeen}) == nil {
 		session.LogRefused(slog.Default(), sessions, []session.SessionRef{{AccountID: in.AccountID, SessionID: in.SessionID}})
 	}
@@ -531,9 +539,17 @@ func (s *Store) TouchSession(_ context.Context, accountID, sessionID string, at 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if d := s.ownedSession(accountID, sessionID); d != nil {
-		d["last_seen"] = at
+		if !after(d, "last_seen", at) {
+			d["last_seen"] = at
+		}
 	}
 	return nil
+}
+
+// after reports whether the record has a time under key that is after at.
+func after(d session.Doc, key string, at time.Time) bool {
+	t, _ := d[key].(time.Time)
+	return t.After(at)
 }
 
 func (s *Store) SetGitInfoIfMissing(_ context.Context, accountID, sessionID, origin, branch string) error {
@@ -557,6 +573,14 @@ func (s *Store) SetGitInfoIfMissing(_ context.Context, accountID, sessionID, ori
 }
 
 func (s *Store) SetModel(_ context.Context, accountID, sessionID, model string, at time.Time) (string, bool, error) {
+	return s.setModel(accountID, sessionID, model, at, false)
+}
+
+func (s *Store) SetModelIfNewest(_ context.Context, accountID, sessionID, model string, at time.Time) (string, bool, error) {
+	return s.setModel(accountID, sessionID, model, at, true)
+}
+
+func (s *Store) setModel(accountID, sessionID, model string, at time.Time, ifNewest bool) (string, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if model == "" {
@@ -567,6 +591,18 @@ func (s *Store) SetModel(_ context.Context, accountID, sessionID, model string, 
 		return "", false, session.ErrNotFound
 	}
 	previous := strOf(d, "model")
+	_, late := d["model_late_at"]
+	if ifNewest && previous != "" && (after(d, "model_late_at", at) || after(d, "model_changed_at", at) || !late && after(d, "last_seen", at)) {
+		return previous, false, nil
+	}
+	if ifNewest && previous == model && !late {
+		return previous, false, nil // it stays a live one
+	}
+	if ifNewest {
+		d["model_late_at"] = at
+	} else {
+		delete(d, "model_late_at")
+	}
 	if previous == model {
 		return previous, false, nil
 	}

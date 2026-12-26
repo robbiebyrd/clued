@@ -584,6 +584,39 @@ func TestRefusedLineOnTheRoute(t *testing.T) {
 	}
 }
 
+// The route names the events that no document can hold by their place in the
+// request, stores the others, and answers 502 for every other failure.
+func TestRefusedEventOnTheRoute(t *testing.T) {
+	st := memsession.New()
+	h := Handler(refusingEvents{st}, Options{Account: headerAccount})
+	event := func(sid string) session.Doc { return session.Doc{"session_id": sid, "hook_event_name": "Stop"} }
+	status, env := call(t, h, accountA, "POST", "/hook-events", []session.Doc{event("never"), event("s1"), event("never"), event("s2")})
+	if status != http.StatusRequestEntityTooLarge || env.OK || env.Error == nil || env.Error.Kind != KindTooLarge || !slices.Equal(env.Error.Problems, []string{"0", "2"}) || strings.Contains(env.Error.Message, "secret") {
+		t.Errorf("POST /hook-events = %d %+v, want 413 too_large naming 0 and 2", status, env.Error)
+	}
+	evs, err := st.Unenriched(context.Background(), "hook_events", "none", 0)
+	if err != nil || len(evs) != 2 {
+		t.Errorf("%d events are stored, %v; want the other 2", len(evs), err)
+	}
+	status, env = call(t, h, accountA, "POST", "/hook-events", []session.Doc{event("never"), event("down")})
+	if status != http.StatusBadGateway || env.Error == nil || env.Error.Kind != KindStore || len(env.Error.Problems) != 0 {
+		t.Errorf("a store that is down = %d %+v, want 502 store", status, env.Error)
+	}
+}
+
+// refusingEvents can hold no event of the session never, and is down for down.
+type refusingEvents struct{ session.Store }
+
+func (s refusingEvents) InsertHookEvent(ctx context.Context, ev session.Doc) error {
+	switch ev["session_id"] {
+	case "never":
+		return fmt.Errorf("%w: the key secret", session.ErrTooLarge)
+	case "down":
+		return errors.New("store down")
+	}
+	return s.Store.InsertHookEvent(ctx, ev)
+}
+
 // failingLines fails every write of lines.
 type failingLines struct {
 	session.Store

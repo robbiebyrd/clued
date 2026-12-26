@@ -359,6 +359,34 @@ func TestGitInfoWakesLookupsOnly(t *testing.T) {
 	}
 }
 
+// An upsert that stores only a missing session caches no project: the store can
+// have kept another record. It wakes the lookup, as git info does.
+func TestUpsertIfMissingCachesNoProject(t *testing.T) {
+	r := newRig(t)
+	late := session.Session{SessionID: sid, AccountID: acct, GitOrigin: "https://github.com/other/repo", LastSeen: t0, IfMissing: true}
+	r.upsert(t, orig)
+	if err := r.s.UpsertSession(ctx, late); err != nil {
+		t.Fatal(err)
+	}
+	r.hook(t, stateEv(acct, "a", "b", t0))
+	r.st.lookups.Wait()
+	if got := r.rec.all(); len(got) != 1 || got[0].Project != slug {
+		t.Fatalf("got %v, want one event in the stored project", got)
+	}
+
+	r = newRig(t)
+	r.hook(t, stateEv(acct, "a", "b", t0)) // no record yet: held
+	r.st.lookups.Wait()
+	late.GitOrigin = orig
+	if err := r.s.UpsertSession(ctx, late); err != nil {
+		t.Fatal(err)
+	}
+	r.st.lookups.Wait()
+	if got := r.rec.all(); len(got) != 1 || got[0].Project != slug {
+		t.Fatalf("got %v, want the held event in the project", got)
+	}
+}
+
 // Two accounts on one session id: A's git origin never labels B's events.
 func TestGitInfoNeverLabelsAnotherAccount(t *testing.T) {
 	r := newRig(t)

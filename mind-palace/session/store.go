@@ -505,8 +505,14 @@ type Lookup interface {
 type Store interface {
 	Lookup
 	// UpsertSession sets the present fields and sets started_at on insert only.
+	// With IfMissing it changes nothing of a session that has a record, but
+	// that a store of one person's stamps it with the account, unless
+	// KeepAccount is set.
 	// A list of rollout files replaces the stored one whole.
 	UpsertSession(ctx context.Context, s Session) error
+	// TouchSession moves the session's last_seen forward to at; an older at
+	// changes nothing. A session the account does not have is left alone.
+	// (UpsertSession sets last_seen whatever it was.)
 	TouchSession(ctx context.Context, accountID, sessionID string, at time.Time) error
 	// SetGitInfoIfMissing writes the git info of the account's session only
 	// when git_origin is absent; a session the account does not have is left
@@ -518,6 +524,15 @@ type Store interface {
 	// the same nothing is written and changed is false. An empty model is
 	// ignored; a session the account does not have is ErrNotFound.
 	SetModel(ctx context.Context, accountID, sessionID, model string, at time.Time) (previous string, changed bool, err error)
+	// SetModelIfNewest is SetModel for an event that is stored late. A
+	// session without a model takes any. A model that SetModel set, or named
+	// again, stays when the session's last_seen or its model_changed_at is
+	// after at; one that came late itself stays only when it was named after
+	// at (model_late_at, which SetModel removes). One that SetModel set does
+	// not become late when at names it again. The stored model is then
+	// reported with changed false. Telling that and writing are one atomic
+	// step.
+	SetModelIfNewest(ctx context.Context, accountID, sessionID, model string, at time.Time) (previous string, changed bool, err error)
 	// GetSession returns ErrNotFound when the session does not exist.
 	GetSession(ctx context.Context, accountID, sessionID string) (Doc, error)
 	// SetLiveState records the session's live state (working, waiting,
@@ -552,7 +567,9 @@ type Store interface {
 	// started_at and last_seen, sorted by last_seen descending.
 	FindSessions(ctx context.Context, q SessionQuery) ([]Doc, error)
 	// InsertHookEvent stores one event as given. A MemorySaved event whose
-	// memory.hash the account already holds is dropped without error.
+	// memory.hash the account already holds is dropped without error. An
+	// event that the store can never hold is ErrTooLarge, and no other
+	// failure is: the caller drops the event on it.
 	InsertHookEvent(ctx context.Context, ev Doc) error
 	// HookEventsWithout returns hook events, with their _id, whose field
 	// holds no value yet (for "agent_event": no agent_event.v), in _id order

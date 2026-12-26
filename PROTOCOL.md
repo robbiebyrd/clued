@@ -261,7 +261,8 @@ at once.
   WAL replay; at `SessionEnd` and `PreCompact` the detached memory run
   (`SessionEnd`: `scripts/clued session memory run --session <session_id> --quiet --delay 10s`; `PreCompact`: the same with `--checkpoint`; none when `memory.engine` or `CLUED_MEMORY_ENGINE` is `off` or the session has `CLUED_MEMORY=off`).
 - If the shim cannot run (no binary yet) or `hook run` exits non-zero, the
-  body is appended as one line to the write-ahead log and the hook exits 0.
+  body is written to a new event file beside the write-ahead log,
+  `<log>.<pid>-<random>.event`, and the hook exits 0 (section 4.2.1).
   The log is the one the binary uses (`walPath`, section 11.1):
   `CLUED_WAL_PATH`, else `walPath` from the config file (read with `jq`;
   without it, only the variable moves this fallback), else
@@ -1187,7 +1188,8 @@ needs a ticket).
 | anything else | | | `404` |
 
 `POST /event` answers 200 even when the store rejected the write, because
-the event has then been written to the WAL.
+the event has then been written to the WAL. An event that can never be stored is
+dropped with a line in the log instead (section 4.2), and is answered 200 too.
 
 ### 4.2 Event handling
 
@@ -1228,8 +1230,16 @@ same rules (`session/ingest`):
   7.15) and the store.
 - When the insert fails, `created_at` becomes RFC 3339 text and the stamped
   document is appended to the WAL (`events.wal`, one JSON object per line,
-  mode 0600). The daemon flushes the WAL after binding and every minute;
+  mode 0600; section 4.2.1). The daemon flushes the WAL after binding, while it
+  already serves, and then every minute;
   malformed lines are dropped, failed ones kept.
+- An event that no document can hold is dropped, by the first insert and by
+  the replay: a key with a NUL, more than 180 levels, more than 16 MiB, or in
+  remote mode a request of more than 16 MiB, which is not sent. One error line of
+  the log (`hook.log` in remote mode) has its session and its
+  `hook_event_name`, never its content. The server has to say so of that event
+  (section 7.3, `POST /hook-events`): every other failure keeps it, also
+  a 413 of a proxy and the 502 with which a server from before this rule answers.
 - A `session_id` that is not a single path element is stored but the
   session is not tracked.
 - An event that names a model (`model.id` of a `LimitsSampled` sample,
@@ -1249,7 +1259,117 @@ captured in part under `unknown`, an empty id or an earlier account is read
 in part: what reads it for the current account
 (`get_full_session`, `get_lines`, `restore`, `export`, `otel-export`) leaves
 the earlier part out and does not say so. That part stays in the store, also
-after a `forget` for the current account.
+after a `forget` for the current account. This holds for the hook events that a
+version before section 4.2.1 replayed without an account, too: neither `session migrate
+agent-events` nor `session migrate session-agents` gives them one, and no other
+migration does, because an event does not say whose it was and a store can
+have had more than one account.
+
+#### 4.2.1 The write-ahead log
+
+Several processes write the log at once: the daemon, every `hook run
+--background`, `hook status`, the commands that record an event, and
+`hooks/event-relay`. The rules (`session/wal`) lose no event of any of them,
+also when a process ends at any point. All names below are beside the log (after a
+symlink is followed, also one to a file that is not there yet; but for the event
+files), each mode 0600: also the empty lock files, since whoever can open one can hold
+it. A file that the binary makes as root (a lock, the log, an event file) gets the owner
+and group of the folder, and a log that is written anew those of the old one, so that a
+run as root locks no user out of a folder that is the user's. A group that cannot be given
+is left out. A folder that root makes, and an event file of `hooks/event-relay` run by
+root, stay root's: `chown` gives them back (below). Without a path there is no log: an
+append is an error and a replay does nothing.
+
+| File | What it is |
+|---|---|
+| `events.wal` | One JSON object per line, in the order of writing. A line that starts with `#` is done with |
+| `events.wal.lock` | Held to append a line, to read the log and to shorten it: for milliseconds, never while an event is stored |
+| `events.wal.replay.lock` | Held for a whole replay |
+| `events.wal.<anything>.event` | One event in a file of its own: one JSON object; the final newline is optional |
+| `events.wal.new` | The log while it is shortened |
+
+- **Append** (the binary): takes `events.wal.lock`, ends a last line that has
+  no newline, and adds its own. A writer that does not get the lock within a
+  second, or cannot open the lock or the log, writes an event file
+  instead, so a hook never waits for a replay. An event file whose write fails (a full
+  disk) is removed, here and by `hooks/event-relay`.
+- **`hooks/event-relay`** has no lock on every system, so it never writes the
+  log: each event is a new event file (`<pid>-<random>`), created only when the
+  name is free.
+- **Replay**: one process at a time. One that does not get
+  `events.wal.replay.lock` at once leaves the events to its holder and goes on. The
+  replay stores the lines of the log in order, then the event files, oldest
+  first, and at last the events of 256 KiB or more from both, smallest first: one
+  that never gets through in the 5 seconds of a hook holds back no other, and stays. The
+  first byte of a line that is stored is replaced by `#` at once, and an
+  event file is removed. At the end what is left of the log, with the lines added
+  meanwhile, is written to `events.wal.new` and renamed over the log; when nothing is
+  left, the log is emptied in place, so that a log that cannot be renamed over (a file
+  mounted by itself) is shortened too. A replay that stored nothing keeps the log and
+  its time. A log or an event file that cannot be read,
+  marked, shortened or removed is reported at the end and holds back no other; the event
+  files that cannot be read are one error, with their number and the first cause.
+  Before the first event the replay writes the first byte of the log again as it is.
+  When that fails (a full disk whose file system copies on write), or a mark does later, the
+  replay leaves the log alone and says so once: its events could not be marked, and every
+  replay would store them again.
+  When `events.wal.replay.lock` itself cannot be opened, the replay says so once,
+  leaves the log as it is and takes only the event files, under
+  `events.wal.replay.lock.held` (below). The log then waits until its files are the
+  user's again: `chown <user> events.wal*` as root, in the folder of the log. An event is stored twice when the replay does not
+  learn that the store took it, or cannot mark it any more: the process ends or the
+  connection breaks in between, or the answer does not come in time. So it is when the
+  first insert of a hook or of the daemon gets no answer in time: the event is then
+  written to the log although the store has it. During a replay the end of a hook's
+  5 seconds and a normal stop of the daemon let an insert that is under way finish for up
+  to a second.
+- **What a replayed event gets**: it is taken as section 4.2 takes an event
+  that has just come, but at its own time. `account_id` and `host` are added
+  when it has none; an event stamped before it was buffered keeps its values, and
+  everything below happens in the session of its own `account_id`. In remote mode
+  that is the account of the token, whatever the event says.
+  Its session gets a record when the store has none, with the time of
+  the event as `last_seen`; a stored record keeps its `cwd` and the rest, also one that a
+  hook stores at the same moment (`if_missing`, section 7.3). In a local store an event of
+  the present account, or without one, also gives that account to a record of another one
+  (section 4.2). When the
+  session cannot be read or stored (the store is away, an error that is not known), the
+  event waits, with one error line per replay; only a session that the store can
+  never hold (too large, or `invalid` for a clued server) costs the event its session. The event sets
+  the live state (section 4.6), the memory flag and the model, and moves
+  `last_seen` forward, but what a newer event said stays: a live state or
+  `last_seen` that is newer, and a model when the session was seen after the event or
+  its model changed after it. A session without a model takes the newest of the waiting
+  ones, also when it was seen after them (section 4.5). The store judges this in the same step as it writes, so that a
+  hook that runs during the replay keeps its say too. A clued server from
+  before this rule judges only the live state so (section 7.3): there the replay's
+  own look at the session, once per replay, has to do, and a session that a hook stored at
+  the same moment gets back its time but not its `cwd`. The state, model, memory
+  flag and `last_seen` of an event that is stored are still written, for up to a
+  second, when the time of the replay ends right after it. `last_seen` is written when the
+  replay goes on to an event of another session, for one session at most once a second, and at
+  the end: a process that is killed loses that of the last session, and what is newer than a
+  second of those whose events alternated with it.
+- **A bad session id**: in remote mode a waiting event whose `session_id` is missing or
+  not a single safe path element is dropped with the line that such a new event gets
+  (section 2.6), as the server refuses it every time; a `MemorySaved` record without a
+  session goes through. In local mode it is stored without a session.
+- **Its time** (`created_at`) is the one it carries: the daemon, `hook run`
+  and `hook status` write it into the line. `hooks/event-relay` adds none,
+  since bash 3.2 has no clock without another process; the time of its event
+  file is the time of the event. A line without `created_at`, as the relay of an older version
+  wrote it, gets the time of the last write to the log.
+- An event file that does not parse as one JSON object is taken as still being
+  written. When it is older than a day its writer has ended, and the replay removes
+  it without storing anything. A whole object is stored, however old the file is.
+
+The locks are an exclusive `flock`, on Windows a file opened with no sharing; the
+system frees both when the process ends, and the lock files stay. Where the
+file system has no `flock`, the lock is a file `<lock>.held` that exists, taken
+over when it is older than five minutes. A program that writes events for
+clued to replay should write event files, which need no lock. Hooks and daemons
+of a version before these rules append to the log and rewrite it without a lock:
+end the sessions that still run them after an update.
 
 ### 4.3 Transcript tailing
 
@@ -1650,7 +1770,16 @@ event, so a session's model switches are a queryable sequence:
 
 `from` is `""` for the first model; `seq` is the transcript line that named
 the model and is absent when a sample did (`source: "limits"`); `at` is the
-line's own timestamp (or the time of the sample). The `model` and
+line's own timestamp (or the time of the sample).
+
+A model that a replayed event sets (section 4.2.1) also sets `model_late_at`, the time of
+the newest such event that named it. It says that the model came late: a newer
+waiting event may then replace it, however late the session was seen. An event that
+names a model which is stored without the field writes nothing. The next write of a model
+that is named live, the same or another, removes the field; a transcript line that repeats
+the last model its reader saw writes none.
+
+The `model` and
 `hook-model` enrichments (section 6.1.2) put the model on every stored
 line and event.
 
@@ -2721,16 +2850,16 @@ caller's own account events, so it needs no permission.
 | Route | Body | Result |
 |---|---|---|
 | `GET /capabilities` | none | `{"agent": true, "agentEvents": 1, "transcriptLines": 1, "version": "<release>"}`: this server stores the session's `agent` and filters `/sessions/find` by `agents`. Authenticated like every route here (401 without a valid token). A server that predates the route answers 404 (`not_found`, or a bare 404 from a proxy in front of it) and would drop an `agent` it is sent without a word (`remotesession.ErrNoAgentSupport`, only for a 404; any other failure is the remote client's error), so `hook run --background` asks it once per config directory and server for another agent's events and notes an old server once in `hook.log` (`PUT /sessions` below; `remotesession.CheckAgentOnce`). `agentEvents` is the version of the typed rows `/file-events` and `/bash-events` answer (`[]FileRow`, `[]CommandRow`; 1 now); `transcriptLines` is 1 when the server keeps the lines of other agents than Claude Code: it stores their `agent` and `original`, computes their record and serves `/transcript-lines/originals` (0 or absent otherwise; the program that hosts the session API says so with `sessionapi.Options.TranscriptLines` or `server.CluedOptions.TranscriptLines`, as `server run` does, because the API cannot see whether the store has `linestore` in its chain); `version` is the server's release (empty when unstamped). The client asks once per store and, for a server without `agentEvents` (or a 404), `FileEvents` and `BashEvents` return `remotesession.ErrServerTooOld` ("the clued server at <URL> runs <version or "a version without <what it lacks>", here "agent events">; <feature> needs a server from release <client release> or later — upgrade the server"; features "file history and peers" and "command search"; the server's `version` is repeated only when it is a release name of at most 64 bytes, `v?N[.N[.N]]` with an optional `-` or `+` suffix of at most 32 letters, digits, `.`, `+` and `-`, and is otherwise treated as unknown, since the text reaches what a model reads), which `file_history` and `search_commands` report as the tool error. For a server without `transcriptLines` (or a 404), `OriginalLines` returns the same error for the feature "reading the original text of a transcript", and a write that holds a line of another agent, or one with an `original`, for "storing the transcript lines of another agent", before any of its lines is sent; both name "transcript lines of other agents" as what is lacking. Writes of Claude Code's lines ask nothing. The client remembers that capability only once the server has it and otherwise asks again at the next call, so it notices an upgraded server. An answer only an older server gives, as after a rollback or while a deploy is under way, makes it ask again too: a 404 for `/transcript-lines/originals`, which is the same error (never `session.ErrNotFound`: an unknown session is an empty answer), or a write answer without `originals` (`PUT /transcript-lines` below). The error about agent events, and only that one, satisfies `errors.Is(err, session.ErrAgentEventsUnsupported)`, which is how the readers that use the rows only in part degrade instead of failing: `get_session_context` answers with `top_commands` empty and a `notes` line (`top_commands left out: <the error>`), the prime report's SESSION shows `commands: unavailable (<the error>)`, the `peers` template `other agents: unavailable (<the error>)` (both notes escaped by `ctxsource.SafeField` and cut at 400 bytes), and `hook peer-guard` warns nothing (not even from a recent snapshot), writes `peer-guard: no peer warnings: <the error>` to `hook.log` and saves an empty snapshot, so it asks again after 20 s |
-| `PUT /sessions` | a `Session` (`session_id`, `transcript_path`, `cwd`, `project_path`, `git_origin`, `git_branch`, `project_slug`, `host`, `last_seen`, and `agent` when the session is not Claude Code's: `"codex"`; omitted for Claude Code, whose documents are unchanged, and kept when a later upsert has none; and for a Codex session `rollout_files`: `[{"thread_id", "name", "first_seq", "head"}]`, the files that the session's lines come from, those of its subagents among them: the thread whose lines a file holds, its name without a folder, the `seq` of its first line, and the SHA-256 of that line in hex. A list replaces the stored one whole, and section 4.3.1 says how capture goes on after an import replaced it; an empty field, or an empty list, never clears a stored one); the store keeps `git_origin` without the user name and password that an address with a scheme can have (`https://me:secret@host/a.git` is `https://host/a.git`; the user name of an ssh address stays), whoever sends it. An address behind another one (`https://proxy/https://me:secret@host/a`) or behind the name of a remote helper (`codecommit::https://…`) loses its login too, and an http or https address its query and fragment. The path of a `file:` address stays as it is, and in an `ext::` command line only the addresses in it lose their login. The daemon, on a local MongoDB, and `server run` do the same to the records of earlier versions, in the background each time they start; a failure is logged and tried again at the next start; without `project_slug` the store derives it from `git_origin` (section 7.2's slug). The remote store sends every session as it is, without asking the capabilities. A server older than `rollout_files` drops the list. A server older than the agent field (its `/capabilities` answers 404) drops `agent` and stores the rest, so a Codex session captured against it is recorded and listed as `claude-code` until the server is upgraded and `session migrate session-agents` (section 9) relabels it from its hook events. `hook run --background` says so once: for the first event of another agent than Claude Code it asks `GET /capabilities` and keeps the answer in `<config dir>/agent-capability-<12 hex digits of SHA-256 of the server URL>.json` (`{"server", "agent", "checked_at"}`, mode 0600), so no later hook asks that server again; when the answer is a 404 or `agent: false` that one hook adds `the clued server at <URL> does not record a session's agent, so its Codex sessions are stored as Claude Code's; upgrade the server (release <client release> or later), then run `mind-palace session migrate session-agents` where its store is (noted once)` to `hook.log`. A failed check (transport error, any status but 404) keeps nothing, notes nothing and is asked again by the next such hook; a Claude Code hook never asks | `{"session_id"}` |
+| `PUT /sessions` | a `Session` (`session_id`, `transcript_path`, `cwd`, `project_path`, `git_origin`, `git_branch`, `project_slug`, `host`, `last_seen`, and `agent` when the session is not Claude Code's: `"codex"`; omitted for Claude Code, whose documents are unchanged, and kept when a later upsert has none; and for a Codex session `rollout_files`: `[{"thread_id", "name", "first_seq", "head"}]`, the files that the session's lines come from, those of its subagents among them: the thread whose lines a file holds, its name without a folder, the `seq` of its first line, and the SHA-256 of that line in hex. A list replaces the stored one whole, and section 4.3.1 says how capture goes on after an import replaced it; an empty field, or an empty list, never clears a stored one); the store keeps `git_origin` without the user name and password that an address with a scheme can have (`https://me:secret@host/a.git` is `https://host/a.git`; the user name of an ssh address stays), whoever sends it. An address behind another one (`https://proxy/https://me:secret@host/a`) or behind the name of a remote helper (`codecommit::https://…`) loses its login too, and an http or https address its query and fragment. The path of a `file:` address stays as it is, and in an `ext::` command line only the addresses in it lose their login. The daemon, on a local MongoDB, and `server run` do the same to the records of earlier versions, in the background each time they start; a failure is logged and tried again at the next start; without `project_slug` the store derives it from `git_origin` (section 7.2's slug). The remote store sends every session as it is, without asking the capabilities. With `"if_missing": true` the session is stored only when it has no record, in one step, and a stored one stays as it is; a server from before this key stores the session as without it. A server older than `rollout_files` drops the list. A server older than the agent field (its `/capabilities` answers 404) drops `agent` and stores the rest, so a Codex session captured against it is recorded and listed as `claude-code` until the server is upgraded and `session migrate session-agents` (section 9) relabels it from its hook events. `hook run --background` says so once: for the first event of another agent than Claude Code it asks `GET /capabilities` and keeps the answer in `<config dir>/agent-capability-<12 hex digits of SHA-256 of the server URL>.json` (`{"server", "agent", "checked_at"}`, mode 0600), so no later hook asks that server again; when the answer is a 404 or `agent: false` that one hook adds `the clued server at <URL> does not record a session's agent, so its Codex sessions are stored as Claude Code's; upgrade the server (release <client release> or later), then run `mind-palace session migrate session-agents` where its store is (noted once)` to `hook.log`. A failed check (transport error, any status but 404) keeps nothing, notes nothing and is asked again by the next such hook; a Claude Code hook never asks | `{"session_id"}` |
 | `POST /sessions/find` | `{"projectPathRe", "gitOriginRe", "queryRe", "titleRe", "liveStates": […], "projectSlugs": […] (exact), "agents": […] (exact names, e.g. `"codex"`; `"claude-code"` also matches sessions with no `agent`; `""` matches nothing; none for all), "lastSeenFrom", "lastSeenBefore" (RFC 3339; inclusive from, exclusive before, zero for none), "limit"}` | sessions, projected to `session_id`, `project_path`, `git_origin`, `git_branch`, `host.hostname`, `project_slug`, `cwd`, `model`, `live_state`, `live_state_at`, `live_state_reason`, `title`, `title_kind`, `slug`, `permission_mode`, `pr_link`, `worktree`, `entrypoint`, `claude_version`, `agent` (when set), `started_at`, `last_seen` |
-| `POST /sessions/{id}/touch` | `{"at": "<RFC3339>"}` | `{"session_id"}` |
+| `POST /sessions/{id}/touch` | `{"at": "<RFC3339>"}` | `{"session_id"}`; `last_seen` moves forward only, so an older `at` changes nothing (a server from before this rule writes any `at`) |
 | `POST /sessions/{id}/git` | `{"origin", "branch"}` (set once, with the `project_slug` derived from `origin`; a session the account does not have is silently ignored) | `{"session_id"}` |
-| `POST /sessions/{id}/model` | `{"model", "at"}` (`at` defaults to now) | `{"previous", "changed"}`: the stored model (`""` when none) and whether `model` and `model_changed_at` were written (section 4.5); 404 when the account has no such session |
+| `POST /sessions/{id}/model` | `{"model", "at", "if_newest"}` (`at` defaults to now; `if_newest`, for an event that is stored late: a session that has a model keeps it when its `model_changed_at` or `model_late_at` is after `at`, or, without a `model_late_at`, its `last_seen`; `model_late_at` then becomes `at`, but nothing is written when the model is the stored one without a `model_late_at`; a server from before this key ignores it and writes the model) | `{"previous", "changed"}`: the stored model (`""` when none) and whether `model` and `model_changed_at` were written (section 4.5); 404 when the account has no such session |
 | `POST /sessions/{id}/meta` | `{"fields": {…}}` (only `title`, `title_kind`, `slug`, `permission_mode`, `pr_link`, `worktree`, `entrypoint`, `claude_version` and `memory`, the `"off"` mark the ingest sets when memory is off; another key is 400) | `{"session_id"}`; sets the fields (section 4.7); 404 when the account has no such session |
 | `POST /sessions/{id}/state` | `{"state", "reason", "at"}` (`at` defaults to now) | `{"previous", "changed"}`: the stored live state before the write (`""` when none) and whether `live_state`, `live_state_at` and `live_state_reason` were written; a write older than the latest one the server took is stale and answers `changed: false` with the stored state (section 4.6); 404 when the account has no such session |
 | `GET /sessions/{id}` | | the session, with `agent` and `rollout_files` when it has them |
 | `GET /sessions/{id}/full` | | the session joined with the lines, blobs and events the token's account stored for it; what another account stored under the same session id is left out |
-| `POST /hook-events` | an array of events, each with `session_id`; a string `created_at` is parsed as RFC 3339, and an `_id` is dropped: the store names the event | `{"inserted": n}` (a partial failure is 502 naming how many went in) |
+| `POST /hook-events` | an array of events, each with `session_id`; a string `created_at` is parsed as RFC 3339, and an `_id` is dropped: the store names the event | `{"inserted": n}` (a partial failure is 502 naming how many went in). Events that no document can hold are left out and the others stored: 413 `too_large`, with the places of the refused ones in the array, from 0, as strings in `problems` (`["0"]`). A 413 without `problems` is about the request, not an event |
 | `POST /hook-events/by-tool-use` | `{"session_id", "tool_use_ids": […]}` (an empty session id matches every session of the account) | ids of the token's account's events whose `agent_event.tool.call_id` is one of `tool_use_ids`; another account's events are never matched, and an account named in the body is ignored |
 | `POST /transcript-lines/last-model` | `{"session_id", "seq" (omitted or negative for any), "at" (omitted for any time)}` | the model of the newest of the token's account's lines of the session that names one (a line of another thread aside) below `seq` and not after `at`, as a string (`""` when none, also for another account's session); an account named in the body is ignored |
 | `PUT /transcript-lines` | up to 500 `TranscriptLine`s (`session_id`, `seq`, `line`, and for another agent than Claude Code `agent`, `cwd`, `original` and `original_bytes`; section 11.1, "Line documents"). A line that names another agent and has no `cwd` is 400 `invalid`, and nothing of the batch is stored. Lines too large to store are 413 `too_large` with their numbers, and the others are stored ("Large lines", above) | `{"upserted": n, "originals": m}`: `m` of the lines came with an `original`, as the server received them: also those it then drops by a policy or leaves out as another account's (above). So `m` says that the server knows the field, not that it stored each text, and is the same for every session. A server from before the field drops it, and `agent` with it, and gives no `originals`. For a batch that holds a line of another agent, or one with an `original`, `remotesession` therefore fails with `session.ErrOriginalsNotStored` when `originals` is absent, also when it sent none, or is not the number it sent, and the lines are to be sent again later. For Claude Code's lines alone it does not look |
@@ -4932,7 +5061,7 @@ the environment:
 | `fileHistoryDir` | `CLUED_FILE_HISTORY_DIR` | `~/.claude/file-history` | file-history backups |
 | `enabledEnrichers`, `disabledEnrichers` | | `[]` | enricher names or groups to switch on or off |
 | `claudeAppConfigPath` | `CLUED_CLAUDE_APP_CONFIG_PATH` | `~/Library/Application Support/Claude/config.json` | where the account id is read |
-| `walPath` | `CLUED_WAL_PATH` | `<config dir>/events.wal` | the write-ahead log, where hooks buffer events the daemon or the server did not take: an absolute path or `~/…`. A relative key is ignored with a warning, for the default; a relative variable is refused by the daemon (section 4.1). On Windows an absolute path starts with a drive (`C:/…`) or a share (`//server/share/…`); Git Bash's `/c/…` counts as relative. Its folder must be the user's and not writable by everyone. Only the log moves: the other state stays in `<config dir>`. Restart the daemon after a change; events still in the old file are not moved |
+| `walPath` | `CLUED_WAL_PATH` | `<config dir>/events.wal` | the write-ahead log, where hooks buffer events the daemon or the server did not take: an absolute path or `~/…`. A relative key is ignored with a warning, for the default; a relative variable is refused by the daemon (section 4.1). On Windows an absolute path starts with a drive (`C:/…`) or a share (`//server/share/…`); Git Bash's `/c/…` counts as relative. Its folder must be the user's, writable for the user and not writable by everyone: beside the log clued makes its lock files and event files, and without them no event can wait. Only the log moves: the other state stays in `<config dir>`. Restart the daemon after a change; events still in the old file are not moved |
 | `serverUrl` | `CLUED_SERVER_URL` | | remote mode when set |
 | `serverToken` | `CLUED_SERVER_TOKEN` | | the bearer token |
 | `serverKey` | `CLUED_SERVER_KEY` | | an environment key: with no `serverToken`, the client exchanges it for a short-lived token (section 7.11), cached in `<config dir>/server-token.json` |
