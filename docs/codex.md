@@ -221,7 +221,8 @@ least two prompts.
 Not recorded:
 
 - sessions in a folder that `excludePaths` names. A session that enters such a
-  folder, itself or through a subagent, is not stored any further;
+  folder, itself, through a subagent or with a command that runs there, is not stored
+  any further;
 - files that Codex has compressed (`.jsonl.zst`);
 - titles: a Codex session has none in clued.
 
