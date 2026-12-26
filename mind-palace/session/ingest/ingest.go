@@ -15,6 +15,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session/backfill"
 	"github.com/robbiebyrd/clued/mind-palace/session/livestate"
 	"github.com/robbiebyrd/clued/mind-palace/session/modeltrack"
@@ -43,8 +44,8 @@ type Service struct {
 
 	// MayStore, when set, is asked before anything of an event is stored or
 	// buffered, and before one of the WAL is replayed. codex.ErrExcluded drops
-	// the event. With any other error Handle returns it, with nothing stored,
-	// and FlushWAL keeps the event.
+	// the event. Any other error says that it is not known yet: Handle puts the
+	// event into the WAL, with nothing stored, and FlushWAL asks again.
 	MayStore func(ctx context.Context, event session.Doc) error
 
 	// Remote says that Store is a clued server: it gives every event the
@@ -114,8 +115,10 @@ type Tracked struct {
 // returned: the event itself is what must not be lost.
 func (s *Service) Handle(ctx context.Context, event session.Doc) (Tracked, error) {
 	if s.MayStore != nil {
-		if err := s.MayStore(ctx, event); err != nil {
+		if err := s.MayStore(ctx, event); errors.Is(err, codex.ErrExcluded) {
 			return Tracked{}, err
+		} else if err != nil {
+			return Tracked{}, s.buffer(s.stamped(event), err)
 		}
 	}
 	sessionID, _ := event.String("session_id")
@@ -132,13 +135,7 @@ func (s *Service) Handle(ctx context.Context, event session.Doc) (Tracked, error
 		tr.FirstSeen = s.track(ctx, sessionOf(event))
 		s.run(ctx, func(ctx context.Context) { s.touch(ctx, s.AccountID, sessionID, time.Now()) })
 	}
-	ev := make(session.Doc)
-	for k, v := range event {
-		ev[k] = v
-	}
-	ev["account_id"] = s.AccountID
-	ev["host"] = s.Host
-	ev["created_at"] = time.Now()
+	ev := s.stamped(event)
 	ictx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
 	if name, _ := ev.String("hook_event_name"); name == session.LimitsEventName && sessionID != "" {
@@ -164,12 +161,29 @@ func (s *Service) Handle(ctx context.Context, event session.Doc) (Tracked, error
 		return tr, nil
 	}
 	s.logger().Warn("hook event insert failed; appending to WAL", "err", err)
+	return tr, s.buffer(ev, err)
+}
+
+// stamped is a copy of the event with the fields that the store adds.
+func (s *Service) stamped(event session.Doc) session.Doc {
+	ev := make(session.Doc)
+	for k, v := range event {
+		ev[k] = v
+	}
+	ev["account_id"] = s.AccountID
+	ev["host"] = s.Host
+	ev["created_at"] = time.Now()
+	return ev
+}
+
+// buffer puts a stamped event that is not stored because of err into the WAL.
+func (s *Service) buffer(ev session.Doc, err error) error {
 	ev["created_at"] = ev["created_at"].(time.Time).UTC().Format(time.RFC3339Nano)
 	if werr := s.AppendWAL(ev); werr != nil {
 		s.logger().Error("WAL append failed", "err", werr)
-		return tr, fmt.Errorf("hook event insert failed: %w; WAL append failed: %w", err, werr)
+		return fmt.Errorf("hook event not stored: %w; WAL append failed: %w", err, werr)
 	}
-	return tr, fmt.Errorf("%w: %w", ErrBuffered, err)
+	return fmt.Errorf("%w: %w", ErrBuffered, err)
 }
 
 // modelOf is the model an event names, "" when it names none.

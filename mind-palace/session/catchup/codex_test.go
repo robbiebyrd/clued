@@ -939,7 +939,7 @@ func TestCodexACommandInAnExcludedFolderEndsTheSession(t *testing.T) {
 // sends its lines. That one ends after the batch that is on its way.
 func TestCodexARunEndsWhenAnotherOneFindsAnExcludedFolder(t *testing.T) {
 	f, path, _ := secretFixture(t)
-	appendTo(t, path, codexLong("more", 400, 4096))
+	appendTo(t, path, tokenCount(time.Now(), 100)+codexLong("more", 400, 4096))
 	f.st.put = func(context.Context, int) error {
 		if f.st.calls["put"] > 2 { // the first two are the fixture's
 			event := session.Doc{"session_id": codexThread, "clued_agent": "codex", "cwd": "/secret"}
@@ -954,9 +954,90 @@ func TestCodexARunEndsWhenAnotherOneFindsAnExcludedFolder(t *testing.T) {
 	if n := strings.Count(stored, "more"); n == 0 || n > 200 {
 		t.Errorf("%d of 400 lines are sent, want those of one batch", n)
 	}
+	if len(f.samples) != 0 {
+		t.Errorf("samples = %+v", f.samples)
+	}
+	f.onlyExcluded(codexThread)
 	f.st.put = nil
 	f.clean(path)
 	f.same(codexThread, "", stored)
+}
+
+// onlyExcluded says that the state has nothing of the session but that it was
+// in an excluded folder.
+func (f *codexFixture) onlyExcluded(id string) {
+	f.t.Helper()
+	var names []string
+	for name := range f.states() {
+		if strings.HasPrefix(name, "codex-"+shortHash(id)) {
+			names = append(names, name)
+		}
+	}
+	if want := []string{"codex-" + shortHash(id) + "-excluded.json"}; !slices.Equal(names, want) {
+		f.t.Errorf("the state has %q, want %q", names, want)
+	}
+}
+
+// An event says that the session was in an excluded folder. The next run removes
+// what the state had of it, whether its event names a file or not.
+func TestCodexTheStateOfAnExcludedSessionGoes(t *testing.T) {
+	for _, named := range []bool{true, false} {
+		f, path, _ := secretFixture(t)
+		event := session.Doc{"session_id": codexThread, "clued_agent": "codex", "cwd": "/secret"}
+		if _, err := f.c.MayStore(context.Background(), event); !errors.Is(err, codex.ErrExcluded) {
+			t.Fatalf("MayStore = %v", err)
+		}
+		appendTo(t, path, codexLines("more", 1))
+		if named {
+			f.clean(path)
+		} else {
+			f.clean()
+		}
+		f.onlyExcluded(codexThread)
+	}
+}
+
+// A look that ends with its time goes on there at the next event, also when no
+// run follows it.
+func TestCodexALookThatIsCutOffGoesOn(t *testing.T) {
+	f, path, _ := secretFixture(t)
+	f.c.Excluded = func(dir string) bool { time.Sleep(5 * time.Millisecond); return dir == "/secret" }
+	appendTo(t, path, strings.Repeat(codexTurn("/w", "m"), 60))
+	event := session.Doc{"session_id": codexThread, "clued_agent": "codex", "cwd": "/w", "transcript_path": path}
+	n := 0
+	for ; n < 40; n++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		_, err := f.c.MayStore(ctx, event)
+		cancel()
+		if err == nil {
+			break
+		}
+	}
+	if n == 0 || n == 40 {
+		t.Errorf("told after %d looks that were cut off", n)
+	}
+}
+
+// The folder goes away while a run sends. What it had not come to is sent when
+// the folder is back.
+func TestCodexAFolderThatGoesAwayDuringASweep(t *testing.T) {
+	f := newCodexFixture(t)
+	f.clean()
+	one, two := rollout(codexThread, codexThread, created, "/w", 1), rollout(codexOther, codexOther, created, "/w", 1)
+	f.aged(f.write(codexName("10-00-00", codexThread), one), 2*time.Hour)
+	f.aged(f.write(codexName("10-00-01", codexOther), two), time.Hour)
+	f.st.lines = func(context.Context, []session.TranscriptLine) error {
+		f.st.lines = nil
+		return os.Rename(f.root, f.root+".away")
+	}
+	f.relay()
+	f.same(codexOther, "", "")
+	if err := os.Rename(f.root+".away", f.root); err != nil {
+		t.Fatal(err)
+	}
+	f.clean()
+	f.same(codexThread, "", one)
+	f.same(codexOther, "", two)
 }
 
 // What waits to be sent takes several hooks. The one that comes first looks
@@ -1464,8 +1545,9 @@ func TestCodexABatchThatFailsBecomesSmaller(t *testing.T) {
 	f.same(codexThread, "", text)
 }
 
-// A server that hangs says nothing of a small file. The next hook tries again.
-func TestCodexASmallBatchIsNotSlow(t *testing.T) {
+// A server that hangs says little of a small file. The next hook tries again, and
+// only a file that is cut off each time gets a long try.
+func TestCodexASmallBatchThatIsCutOff(t *testing.T) {
 	hang := func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
 	for name, hangs := range map[string]func(st *codexServer, on bool){
 		"the lines": func(st *codexServer, on bool) {
@@ -1479,31 +1561,39 @@ func TestCodexASmallBatchIsNotSlow(t *testing.T) {
 			}
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			f := newCodexFixture(t)
-			text := rollout(codexThread, codexThread, created, "/w", 1)
-			path := f.write(codexName("10-00-00", codexThread), text)
-			hangs(f.st, true)
-			for i := range codexCuts + 1 {
-				ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-				if i == 0 {
-					ctx, cancel = context.WithTimeout(context.Background(), codexSlow+200*time.Millisecond)
+		for _, cuts := range []int{codexCuts - 1, codexCuts} {
+			t.Run(fmt.Sprintf("%s, %d times", name, cuts), func(t *testing.T) {
+				f := newCodexFixture(t)
+				text := rollout(codexThread, codexThread, created, "/w", 1)
+				path := f.write(codexName("10-00-00", codexThread), text)
+				hangs(f.st, true)
+				for i := range cuts {
+					ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+					if i == 0 {
+						ctx, cancel = context.WithTimeout(context.Background(), codexSlow+200*time.Millisecond)
+					}
+					c := f.c
+					c.Paths = []string{path}
+					rep := c.Run(ctx)
+					cancel()
+					if want := map[bool]int{true: 1}[i == 0]; len(rep.Notes) != want {
+						t.Errorf("notes = %q, want %d", rep.Notes, want)
+					}
 				}
-				c := f.c
-				c.Paths = []string{path}
-				rep := c.Run(ctx)
-				cancel()
-				if want := map[bool]int{true: 1}[i == 0]; len(rep.Notes) != want {
-					t.Errorf("notes = %q, want %d", rep.Notes, want)
+				if slow := f.folder().Slow; (len(slow) == 1) != (cuts == codexCuts) {
+					t.Errorf("slow = %v", slow)
 				}
-			}
-			if slow := f.folder().Slow; len(slow) != 0 {
-				t.Errorf("slow = %v", slow)
-			}
-			hangs(f.st, false)
-			f.clean(path)
-			f.same(codexThread, "", text)
-		})
+				hangs(f.st, false)
+				if cuts == codexCuts {
+					f.long(20 * time.Second)
+				}
+				f.clean(path)
+				f.same(codexThread, "", text)
+				if slow := f.folder().Slow; len(slow) != 0 {
+					t.Errorf("slow = %v", slow)
+				}
+			})
+		}
 	}
 }
 

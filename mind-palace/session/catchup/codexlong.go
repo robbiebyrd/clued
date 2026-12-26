@@ -21,8 +21,8 @@ const (
 	// session, and codexAfterLong how long it goes on once it got further.
 	codexLongWait  = 10 * time.Second
 	codexAfterLong = 3 * time.Second
-	// codexCuts is after how many hooks that had only a little time for a line
-	// it counts as one that needs longer.
+	// codexCuts is after how many hooks in a row a line that they cut off counts as
+	// one that needs longer, when they had only a little time or it is small.
 	codexCuts = 3
 	// maxCodexSlow bounds the files that wait for a long try. Any other is cut
 	// off again until there is room.

@@ -43,6 +43,8 @@ const (
 // Input is the status line JSON, reduced to what the sample keeps. The
 // maps are stored as Claude Code sent them.
 type Input struct {
+	// Agent is the agent whose sample it is, "" for Claude Code.
+	Agent          string         `json:"-"`
 	SessionID      string         `json:"session_id"`
 	Cwd            string         `json:"cwd"`
 	TranscriptPath string         `json:"transcript_path"`
@@ -74,6 +76,9 @@ func (in Input) Event(at time.Time) session.Doc {
 		"session_id":      in.SessionID,
 		"cwd":             in.Cwd,
 		"sampled_at":      at.UTC().Format(time.RFC3339Nano),
+	}
+	if in.Agent != "" {
+		d["clued_agent"] = in.Agent
 	}
 	if in.Version != "" {
 		d["version"] = in.Version

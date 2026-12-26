@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/collect/prime"
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
 	"github.com/robbiebyrd/clued/mind-palace/server/sessionapi"
 	"github.com/robbiebyrd/clued/mind-palace/session"
@@ -547,8 +548,9 @@ func TestHookRelaySendsNoEventOfAnExcludedSession(t *testing.T) {
 	}
 }
 
-// An event of which it cannot be told in time where its session was is not sent.
-func TestHookRelaySendsNoEventThatItCannotTell(t *testing.T) {
+// An event of which it cannot be told in time where its session was waits in the
+// write-ahead log.
+func TestHookRelayKeepsAnEventThatItCannotTell(t *testing.T) {
 	r := newCodexRelay(t, map[string]any{"excludePaths": []string{"/private"}})
 	path := r.write(codexFile, rolloutMeta(codexSession))
 	old := codexLookBudget
@@ -561,16 +563,73 @@ func TestHookRelaySendsNoEventThatItCannotTell(t *testing.T) {
 	if got := r.stored(codexSession, ""); got != rolloutMeta(codexSession) {
 		t.Errorf("stored = %q", got)
 	}
-	if lines := fileLines(t, r.logPath); len(lines) != 1 || !strings.Contains(lines[0], "the hook event is not stored: it cannot be told whether") {
+	if lines := fileLines(t, r.logPath); len(lines) != 1 || !strings.Contains(lines[0], "hook event buffered in WAL: it cannot be told whether") {
 		t.Errorf("hook.log = %q, want one line", lines)
 	}
-	if left := fileLines(t, filepath.Join(r.configDir, "events.wal")); len(left) != 0 {
+	walPath := filepath.Join(r.configDir, "events.wal")
+	if left := fileLines(t, walPath); len(left) != 1 || !strings.Contains(left[0], "PRINTED") {
 		t.Errorf("events.wal = %q", left)
 	}
 	codexLookBudget = old
 	r.hook(command(codexSession, path, "/work", "next", nil))
-	if r.count("POST "+hookEventsPath) == 0 {
-		t.Error("the next event is not sent")
+	if sent := strings.Join(r.bodies, ""); strings.Count(sent, `"next"`) != 1 || strings.Count(sent, `"PRINTED"`) != 1 {
+		t.Errorf("sent = %q, want the next event and the one that waited", sent)
+	}
+	if left := fileLines(t, walPath); len(left) != 0 {
+		t.Errorf("events.wal = %q", left)
+	}
+
+	codexLookBudget = 0
+	r.hook(command(codexSession, path, "/work", "WAITS", nil))
+	codexLookBudget = old
+	r.hook(command(codexSession, path, "/private", "next", nil))
+	if left := fileLines(t, walPath); len(left) != 0 || len(r.writes()) != 0 {
+		t.Errorf("events.wal = %q, requests = %q; want the event dropped", left, r.writes())
+	}
+}
+
+// The report of `context prime` and a limits sample go by the same rule as the
+// hook events.
+func TestNothingThatCluedWritesOfAnExcludedSessionIsSent(t *testing.T) {
+	r := newCodexRelay(t, map[string]any{"excludePaths": []string{"/private"}})
+	r.hook(command(codexSession, "", "/private", "PRINTED", nil))
+	r.answers(func(w http.ResponseWriter, req *http.Request) bool {
+		if req.URL.Path != "/api/v1/whoami" {
+			return false
+		}
+		auth.WhoamiHandler("test").ServeHTTP(w, req)
+		return true
+	}, false)
+	app := New()
+	defer app.close()
+	app.sess.configPath = r.configPath
+	report := func(id string) (writes []string) {
+		t.Helper()
+		r.mu.Lock()
+		r.requests = nil
+		r.mu.Unlock()
+		if err := app.postSnapshot(context.Background(), "/work", prime.Result{SessionID: id}); err != nil {
+			t.Error(err)
+		}
+		return r.writes()
+	}
+	t.Setenv("CLAUDE_SESSION_ID", "")
+	if got := report("another"); len(got) == 0 {
+		t.Error("the report of another session is not sent")
+	}
+	if got := report(codexSession); len(got) != 0 {
+		t.Errorf("writes = %q", got)
+	}
+
+	cfg := app.sessionConfig()
+	st, notes := memsession.New(), &problems{}
+	svc := relayService(cfg, r.configDir, st, notes)
+	in := limits.Input{SessionID: codexSession, Cwd: "/work", ContextWindow: map[string]any{"used_percentage": 10.0}}
+	if err := relaySample(context.Background(), svc, t.TempDir(), in, time.Now()); err != nil || notes.String() != "" {
+		t.Errorf("sample: %v, notes %q", err, notes)
+	}
+	if evs, _ := st.Unenriched(context.Background(), "hook_events", "none", 10); len(evs) != 0 {
+		t.Errorf("stored = %v", evs)
 	}
 }
 

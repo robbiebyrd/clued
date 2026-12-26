@@ -83,9 +83,8 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 	}
 
 	problems := &problems{}
-	svc := relayService(cfg, store, problems)
+	svc := relayService(cfg, configDir, store, problems)
 	host, accountID := svc.Host, svc.AccountID
-	svc.MayStore = relayMayStore(cfg, configDir, svc, problems)
 	tr, err := svc.Handle(ctx, event)
 	if err != nil && !errors.Is(err, codex.ErrExcluded) { // that is noted once
 		problems.add(err.Error()) // ErrBuffered included: the event is safe, the outage is worth a line
@@ -128,7 +127,7 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 
 // relayService stores events on the clued server, or else in the write-ahead
 // log.
-func relayService(cfg session.Config, store session.Store, problems *problems) *ingest.Service {
+func relayService(cfg session.Config, configDir string, store session.Store, problems *problems) *ingest.Service {
 	return &ingest.Service{
 		Store:     store,
 		AccountID: session.AccountIDFor(cfg),
@@ -140,6 +139,8 @@ func relayService(cfg session.Config, store session.Store, problems *problems) *
 		WALPath: cfg.WalPath,
 		Timeout: relayBudget,
 		Remote:  true,
+
+		MayStore: relayMayStore(cfg, configDir, problems),
 	}
 }
 
@@ -154,10 +155,10 @@ var codexLookBudget = time.Second
 
 // relayMayStore is the ingest.Service.MayStore of a relay with excludePaths: no
 // hook event of a Codex session goes out once the session was in such a folder
-// (catchup.Codex.MayStore), nor one of which that cannot be told in time. With
-// codexCapture off no rollout file is read for it.
-func relayMayStore(cfg session.Config, configDir string, svc *ingest.Service, problems *problems) func(context.Context, session.Doc) error {
-	c := relayCatchup(cfg, configDir, svc, problems)
+// (catchup.Codex.MayStore). One of which that cannot be told in time waits in the
+// write-ahead log. With codexCapture off no rollout file is read for it.
+func relayMayStore(cfg session.Config, configDir string, problems *problems) func(context.Context, session.Doc) error {
+	c := relayCatchup(cfg, configDir, &ingest.Service{}, problems)
 	if c.Excluded == nil {
 		return nil
 	}
@@ -169,9 +170,6 @@ func relayMayStore(cfg session.Config, configDir string, svc *ingest.Service, pr
 		defer cancel()
 		rep, err := c.MayStore(ctx, event)
 		problems.codex(rep)
-		if err != nil && !errors.Is(err, codex.ErrExcluded) {
-			err = fmt.Errorf("the hook event is not stored: %w", err)
-		}
 		return err
 	}
 }
@@ -212,7 +210,7 @@ func (a *App) relayCodexLong(ctx context.Context, cfg session.Config, configDir 
 		problems.add("open remote store: " + err.Error())
 		return
 	}
-	c := relayCatchup(cfg, configDir, relayService(cfg, store, problems), problems)
+	c := relayCatchup(cfg, configDir, relayService(cfg, configDir, store, problems), problems)
 	c.Budget = codexLongBudget
 	problems.codex(c.RunLong(remote.WithTimeout(ctx, codexLongBudget)))
 }
@@ -259,7 +257,9 @@ func relaySample(ctx context.Context, svc *ingest.Service, stateDir string, in l
 	if !limits.Due(last, sample) {
 		return nil
 	}
-	if _, err := svc.Handle(ctx, in.Event(now)); err != nil && !errors.Is(err, ingest.ErrBuffered) {
+	if _, err := svc.Handle(ctx, in.Event(now)); errors.Is(err, codex.ErrExcluded) {
+		return nil
+	} else if err != nil && !errors.Is(err, ingest.ErrBuffered) {
 		return err
 	}
 	return limits.SaveState(stateDir, in.SessionID, sample)

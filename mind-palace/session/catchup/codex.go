@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -150,13 +151,30 @@ func (c Codex) MayStore(ctx context.Context, event session.Doc) (CodexReport, er
 	if agent, _ := event.String("clued_agent"); agent != session.AgentCodex {
 		return r.rep, nil
 	}
-	look := &codex.Capture{Root: r.Root, Excluded: r.Excluded, Looked: r.loadLooked(id), Left: r.exclude}
+	looked := r.loadLooked(id)
+	look := &codex.Capture{Root: r.Root, Excluded: r.Excluded, Looked: maps.Clone(looked), Left: r.exclude}
 	err := look.MayStoreEvent(ctx, event, nil)
 	if err != nil && !errors.Is(err, codex.ErrExcluded) {
+		r.goOnFrom(id, looked, look.Looked)
 		// Not wrapped: a store that does not answer looks the same.
 		err = fmt.Errorf("it cannot be told whether the session was in an excluded folder: %v", err)
 	}
 	return r.rep, err
+}
+
+// goOnFrom keeps what a look that was cut off read, beside what another run kept
+// meanwhile.
+func (r *codexRun) goOnFrom(id string, before, after map[string]codex.Looked) {
+	maps.DeleteFunc(after, func(rel string, l codex.Looked) bool { return l == before[rel] })
+	if len(after) == 0 || r.isExcluded(id) {
+		return
+	}
+	all := r.loadLooked(id)
+	if all == nil {
+		all = after
+	}
+	maps.Copy(all, after)
+	r.saveLooked(id, all)
 }
 
 func (r *codexRun) goesOn(ctx context.Context) bool {
@@ -338,8 +356,11 @@ func (r *codexRun) sweep(ctx context.Context) {
 			continue
 		}
 		id, ready := r.sessionOf(f.Rel)
-		if !ready {
-			continue // its first line comes, and is a change
+		if !ready { // its first line comes, and is a change
+			if r.gone(f.Rel) {
+				pending(f)
+			}
+			continue
 		}
 		st, known := states[id]
 		if !known {
@@ -426,6 +447,13 @@ func (r *codexRun) sessionOf(rel string) (id string, ready bool) {
 	return m.SessionID, true
 }
 
+// gone reports whether a file that was listed is not there any more. The whole
+// folder can be away for now.
+func (r *codexRun) gone(rel string) bool {
+	_, err := os.Lstat(filepath.Join(string(r.Root), rel))
+	return errors.Is(err, fs.ErrNotExist)
+}
+
 // skip reports whether the file needs no look now, and whether it is done as
 // it is. named is for a file of the event.
 func (st *codexSessionState) skip(file codex.File, named bool) (skip, done bool) {
@@ -454,11 +482,11 @@ func (st *codexSessionState) skip(file codex.File, named bool) (skip, done bool)
 func (r *codexRun) file(ctx context.Context, rel string, named bool) (done bool) {
 	info, err := os.Lstat(filepath.Join(string(r.Root), rel))
 	if err != nil {
-		return errors.Is(err, fs.ErrNotExist)
+		return false
 	}
 	id, ready := r.sessionOf(rel)
 	if !ready {
-		return true
+		return !r.gone(rel)
 	}
 	until, lock := time.Time{}, r.lockPath(id)
 	if named {
@@ -500,10 +528,11 @@ func (r *codexRun) send(ctx context.Context, rel, id string, info fs.FileInfo, n
 		Looked:  r.loadLooked(id),
 		Left:    r.exclude,
 	}
-	_, _ = s.pull(pullCtx, rel)
+	_, err := s.pull(pullCtx, rel)
 	if s.timer != nil {
 		s.timer.Stop()
 	}
+	s.state.Excluded = s.state.Excluded || r.isExcluded(id) // stored ended it then
 	s.save()
 	if s.state.Excluded {
 		return true
@@ -513,7 +542,7 @@ func (r *codexRun) send(ctx context.Context, rel, id string, info fs.FileInfo, n
 		r.Sample(ctx, s.sample.Input, s.sample.at)
 	}
 	f := s.state.Files[rel]
-	return f == nil || f.Done
+	return f == nil && !errors.Is(err, fs.ErrNotExist) || f != nil && f.Done
 }
 
 // codexSession is a session that this run has the lock of.
@@ -649,29 +678,27 @@ func (s *codexSession) smaller() {
 // cutOff reports whether the time was too short for a batch that cannot be
 // smaller, or to find the file's place, for which all of it is read, so that
 // each hook would be cut off there. One that had only a little time left is
-// given a few more. With a small batch or file it is the server that hangs, and
-// that is a failure like others. sent says that the time went to lines, those of
+// given a few more, and so is a small batch or file: then it can be the server
+// that hangs. sent says that the time went to lines, those of
 // the file or of the one before it.
 func (s *codexSession) cutOff(f *codexFile, sent bool) bool {
-	switch {
-	case s.run.long, !f.Placed() && sent:
-		return false
-	case f.Placed() && (s.sending == 0 || s.sending > 1 && s.capture.Chunk > codexMinChunk):
-		return false
-	}
 	size := f.Size
 	if f.Placed() {
 		size = s.size
 	}
-	if size < codexMinChunk {
-		if time.Since(s.began) >= codexSlow {
+	small := size < codexMinChunk
+	switch {
+	case s.run.long, !f.Placed() && sent:
+		return false
+	case f.Placed() && (s.sending == 0 || s.sending > 1 && !small && s.capture.Chunk > codexMinChunk):
+		return false
+	}
+	slow := time.Since(s.began) >= codexSlow
+	if f.Cuts++; f.Cuts < codexCuts && (small || !slow) {
+		if slow {
 			f.Failures++
 			f.Tried = time.Now()
 		}
-		return false
-	}
-	f.Cuts++
-	if time.Since(s.began) < codexSlow && f.Cuts < codexCuts {
 		return false
 	}
 	f.Cuts = 0

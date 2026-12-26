@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -803,6 +804,7 @@ func TestNoEventOfAnExcludedCodexSessionIsStored(t *testing.T) {
 		if post(f, id(5), path5, "/work", open) || post(f, id(1), path, "/work", open) {
 			t.Error("an event is stored of which it is not known where its session was")
 		}
+		f.waiting(t, id(5), id(1))
 		f.d.codexGate.budget = time.Minute
 		before = len(hookEvents(t, inner))
 		f.d.flushWAL(context.Background())
@@ -818,6 +820,139 @@ func TestNoEventOfAnExcludedCodexSessionIsStored(t *testing.T) {
 		}
 		f.settle()
 		f.left(t, id(6))
+	})
+}
+
+// One event looks through a large file for as long as it may, and another one
+// waits behind it: each has its own second, and no more.
+func TestAnEventWaitsNoLongerThanItsTime(t *testing.T) {
+	f := newCodexFixture(t, linestore.Wrap(memsession.New()), func(o *Options) { o.Config.ExcludePaths = []string{"/secret"} })
+	gate := f.d.codexGate
+	gate.budget = 50 * time.Millisecond
+	begun, goOn := make(chan bool), make(chan bool)
+	once := sync.OnceFunc(func() { close(begun) })
+	gate.look.Excluded = func(string) bool { once(); <-goOn; return false }
+	event := func(id string) session.Doc {
+		return session.Doc{"session_id": id, "clued_agent": "codex", "cwd": "/work"}
+	}
+	first, second := make(chan error, 1), make(chan error, 1)
+	go func() { first <- gate.mayStore(context.Background(), event(codexThread)) }()
+	<-begun
+	go func() { second <- gate.mayStore(context.Background(), event(codexChild)) }()
+	select {
+	case err := <-second:
+		if !errors.Is(err, errCodexUntold) {
+			t.Errorf("err = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("the second event waits for the first")
+	}
+	close(goOn)
+	<-first
+	f.waiting(t, codexChild)
+}
+
+// waiting takes from the log that events of these sessions wait, each session
+// once.
+func (f *codexFixture) waiting(t *testing.T, ids ...string) {
+	t.Helper()
+	f.logs.mu.Lock()
+	defer f.logs.mu.Unlock()
+	var kept []string
+	n := map[string]int{}
+	for _, line := range strings.SplitAfter(f.logs.buf.String(), "\n") {
+		if _, rest, is := strings.Cut(line, "wait in the write-ahead log"); is {
+			_, id, _ := strings.Cut(rest, "session_id=")
+			n[strings.Fields(id)[0]]++
+		} else {
+			kept = append(kept, line)
+		}
+	}
+	f.logs.buf.Reset()
+	f.logs.buf.WriteString(strings.Join(kept, ""))
+	want := map[string]int{}
+	for _, id := range ids {
+		want[id] = 1
+	}
+	if !maps.Equal(n, want) {
+		t.Errorf("logged as waiting: %v, want each once of %q", n, ids)
+	}
+}
+
+// What the store knows as excluded goes for an event that names no agent too.
+func TestAnEventOfAnyAgentOfAnExcludedSessionIsNotStored(t *testing.T) {
+	cfg := session.Config{ExcludePaths: []string{"/secret"}}
+	st, err := redact.FromConfig(linestore.Wrap(memsession.New()), cfg, redact.OnePerson())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newCodexFixture(t, st, func(o *Options) { o.Config.ExcludePaths = cfg.ExcludePaths })
+	event := session.Doc{"session_id": codexThread, "hook_event_name": "ContextCollected", "cwd": "/work"}
+	if err := f.d.codexGate.mayStore(context.Background(), event); err != nil {
+		t.Errorf("before: %v", err)
+	}
+	session.ExcluderOf(st).ExcludeSession(testAccount, codexThread)
+	if err := f.d.codexGate.mayStore(context.Background(), event); !errors.Is(err, codex.ErrExcluded) {
+		t.Errorf("after: %v", err)
+	}
+}
+
+// A folder that cannot be read holds only the events of a session that has a
+// file, or whose event names one.
+func TestAnUnreadableFolderAndASessionWithoutAFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every folder")
+	}
+	eachStore(t, func(t *testing.T) {
+		inner := storeUnderTest
+		f := newCodexFixture(t, linestore.Wrap(inner), func(o *Options) { o.Config.ExcludePaths = []string{"/secret"} })
+		own := f.write(t, rolloutName("10-00-00", codexThread), rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 1))
+		const third = "01a2b000-0000-7000-8000-000000000003"
+		f.write(t, rolloutName("10-00-03", codexChild), rolloutText(codexChild, third, "2026-12-23T10:00:00Z", "/secret", 1))
+		closed := filepath.Join(f.root, "2025")
+		if err := os.Mkdir(closed, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
+		stops := func() (n int) { // clued's own events come beside them
+			for _, ev := range hookEvents(t, inner) {
+				if ev["hook_event_name"] == "Stop" {
+					n++
+				}
+			}
+			return n
+		}
+		stored := func(id, path string) bool {
+			before := stops()
+			ev := codexHook("Stop", id, path)
+			ev["cwd"] = "/work"
+			f.sendDoc(t, ev)
+			return stops() > before
+		}
+		const without = "01a2b000-0000-7000-8000-000000000004"
+		if !stored(without, "") {
+			t.Error("the event of a session without a file waits")
+		}
+		if stored(third, "") {
+			t.Error("an event is stored though a readable file names an excluded folder")
+		}
+		for range 2 {
+			if stored(codexThread, own) || stored(codexThread, "") {
+				t.Error("an event of a session with a file is stored though another one may not be readable")
+			}
+		}
+		f.settle()
+		f.waiting(t, codexThread)
+		f.left(t, third)
+		if err := os.Chmod(closed, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		before := stops()
+		f.d.flushWAL(context.Background())
+		if n := stops() - before; n != 4 {
+			t.Errorf("%d events are stored later, want 4", n)
+		}
+		f.settle()
 	})
 }
 

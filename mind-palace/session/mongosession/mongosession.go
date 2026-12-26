@@ -1473,7 +1473,8 @@ func (s *Store) SetHookEventFieldIfAbsent(ctx context.Context, id any, field str
 }
 
 func (s *Store) HasHookEvent(ctx context.Context, accountID, sessionID, agent string) (bool, error) {
-	filter := key("session_id", sessionID, "clued_agent", agent, "account_id", key("$in", bson.A{accountID, nil, ""}))
+	filter := key("session_id", sessionID, "clued_agent", agent, "account_id", key("$in", bson.A{accountID, nil, ""}),
+		"hook_event_name", key("$nin", session.CluedRecordNames))
 	found, err := s.find(ctx, hookEvents, filter, key("_id", 1), nil, 0, 1)
 	return len(found) > 0, err
 }

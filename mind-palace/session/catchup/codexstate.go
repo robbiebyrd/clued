@@ -194,7 +194,9 @@ func (r *codexRun) loadSession(id string) codexSessionState {
 	if !readState(r.sessionPath(id), &st) || st.Version != codexStateVersion || st.Rules != r.rules {
 		st = codexSessionState{Version: codexStateVersion, Rules: r.rules}
 	}
-	st.Excluded = r.isExcluded(id)
+	if st.Excluded = r.isExcluded(id); st.Excluded {
+		r.saveSession(id, st) // an event can have said it
+	}
 	if st.Files == nil {
 		st.Files = map[string]*codexFile{}
 	}

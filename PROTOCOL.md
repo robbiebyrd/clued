@@ -1528,9 +1528,15 @@ dropped at the replay. An event says it itself when its `cwd` is such a folder, 
 that counts with `codexCapture` off too. Before the daemon stores an event it looks
 through what is new in the files that the event names, and for the first event of a
 session since its start through all files of the session. When that takes more than a
-second, or a file cannot be read, the event waits in the write-ahead log and the next
-replay asks again. The relay's rule is in section 4.4.2. `daemon.log` or `hook.log`
-names each such session once (the daemon: once after each start), without the folder.
+second, the wait for the look of another event included, or a file cannot be read, the
+event waits in the write-ahead log and the next replay asks again; `daemon.log` says so
+once for each session after each start. A folder that cannot be read holds no event
+that names no rollout, of a session without a file of its own: the event itself and the
+files that can be read decide. What clued writes itself (the report of `context prime`
+and of `prime_context`, limits samples, the model and the live state) is not stored
+either once the session is known as excluded. The relay's rule is in section 4.4.2.
+`daemon.log` or `hook.log` names each excluded session once (the daemon: once after
+each start), without the folder.
 
 What this does not see:
 
@@ -1821,9 +1827,10 @@ by the event itself, and by what is new in the rollout files that it names, whic
 read for at most a second. The server is asked nothing for that. When an excluded
 folder is found, the event is dropped, the state keeps that for the session, and one
 line in `hook.log` names it. When it cannot be told in that time, or a file cannot be
-read, the event is not sent, `hook.log` says so, and it is not kept. With
-`codexCapture` off only the event itself and the state count. The rest of the run goes
-on for the other sessions.
+read, the event waits in the write-ahead log, `hook.log` says so, and each replay asks
+again. What was read until then is kept in the state, so the next look goes on there.
+With `codexCapture` off only the event itself and the state count. The rest of the run
+goes on for the other sessions.
 
 **In steps.** The hook event is stored before any line. Then the run sends batches for
 at most 3 of the relay's 5 seconds; only the search for the place of a file that is
@@ -1842,9 +1849,9 @@ It is not passed. When the time was too short for a batch that cannot be smaller
 line, or 32 KiB), or to find the file's place, which reads all of it, the file is put
 into `slow` and the runs leave it alone. That is so after 1.5 seconds, or at the third
 run in a row that had less. A batch, or a file without a place, of less than 32 KiB is
-never the reason: then it is the server that hangs, and the next run tries again. For
-a larger one the two cannot be told apart, so it can wait 10 minutes for a server that
-only hung. The last listener of a Codex hook, `codex-long-try`, then gives the file up
+put there only at the third run in a row that cuts it off, whatever time it had: until
+then it can be a server that only hangs, and the next run tries again. For a larger one
+the two cannot be told apart, so it can wait 10 minutes for such a server. The last listener of a Codex hook, `codex-long-try`, then gives the file up
 to 60 seconds, for each request too. By then the hook has done its other work, and
 Codex waits for none of it. One such try runs at a time, for one file.
 After the first batch that gets through it goes on for 3 seconds, and the file is the
@@ -1894,7 +1901,8 @@ status` keeps under `limits/`, or else the server's newest one.
 
 - `codex.<first 16 hex digits of the SHA-256 of the path of codexSessionsDir>.json`, for
   that folder. `since` is the time up to which changed files are sent, or need not be.
-  It does not move while the folder is missing or holds no rollout file. `next` is the
+  It does not move while the folder is missing or holds no rollout file, nor past a file
+  that was listed and is gone when its turn comes. `next` is the
   changed file that the next run looks at first, when the last one did not get to all:
 
   ```json
@@ -1917,7 +1925,7 @@ status` keeps under `limits/`, or else the server's newest one.
   ```
 
 - `codex-<the same>-excluded.json`, `{"version": 1, "rules": "<hash of excludePaths>"}`:
-  the session was in an excluded folder. It then has none of the other two files. This
+  the session was in an excluded folder. The next run removes the other two files. This
   one stays, because an event can have said it, which no file does.
 
 - `codex-<the same>-looked.json`, only with `excludePaths`: how far the files that can
@@ -2195,7 +2203,7 @@ context fill and usage limits is queryable with `get_limits`, `session
 limits` and `POST /api/v1/session/limit-samples`:
 
 ```json
-{"hook_event_name": "LimitsSampled", "session_id": "<id>", "cwd": "<cwd>", "sampled_at": "<RFC3339Nano UTC>", "version": "<Claude Code version>",
+{"hook_event_name": "LimitsSampled", "clued_agent": "codex", "session_id": "<id>", "cwd": "<cwd>", "sampled_at": "<RFC3339Nano UTC>", "version": "<Claude Code version>",
  "model": {"id": "claude-fable-5-1", "display_name": "Fable 5.1"},
  "context_window": {"used_percentage": 7.4, "remaining_percentage": 92.6, "context_window_size": 1000000, "total_input_tokens": 74454, "total_output_tokens": 281, "current_usage": {…}},
  "rate_limits": {"five_hour": {"used_percentage": 12, "resets_at": 1760400000}, "seven_day": {"used_percentage": 40.5, "resets_at": 1760900000}},
@@ -2204,8 +2212,8 @@ limits` and `POST /api/v1/session/limit-samples`:
 
 The daemon posts the same event for a Codex session whose rollout file it reads
 (section 4.3.1), from the newest `token_count` line of what it just read: with
-the folder and the model of the last `turn_context` before it, and without
-`version` and `cost`. It posts none for a line older than 5 minutes or for a
+the folder and the model of the last `turn_context` before it, with `clued_agent`,
+which a sample of Claude Code lacks, and without `version` and `cost`. It posts none for a line older than 5 minutes or for a
 subagent, and none more often than `hook status` does (section 2.6). The daemon
 keeps the last sample in memory and takes the first one from the store, so that
 this holds across a restart. A line that is not newer than that sample gives none:

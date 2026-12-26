@@ -427,8 +427,8 @@ more of that file and keeps what it has. With a clued server the same is one lin
   after the session has ended: once the file can be read again, the next hook of any
   session sends what is missing. An import does not: run it again. With
   `excludePaths` set, one file or folder that cannot be read also stops the sessions
-  that it may belong to, since it could be in an excluded folder. `daemon.log` or
-  `hook.log` names it.
+  that it may belong to, since it could be in an excluded folder. Their hook events
+  wait in `events.wal` until it can be read. `daemon.log` or `hook.log` names it.
 - `changing`: the file changed while it was imported. Run the import again.
 - The other reasons are in
   [PROTOCOL.md](../PROTOCOL.md#431-codex-rollout-files).

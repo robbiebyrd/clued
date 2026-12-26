@@ -192,6 +192,7 @@ type Daemon struct {
 	plainOTLPWarned atomic.Int64
 	codex           *codexWatch // nil without Config.CodexCapture
 	codexGone       sync.Map    // the sessions that codexLeft logged
+	codexHeld       sync.Map    // the sessions that codexWaits logged
 	codexGate       *codexGate  // nil without Config.ExcludePaths
 }
 
@@ -387,10 +388,7 @@ func (d *Daemon) handleEvent(w http.ResponseWriter, r *http.Request) {
 	// Store calls outlive the request: a client that hangs up must not turn a
 	// committed write into a WAL duplicate. A rejected insert is in the WAL
 	// (and logged) by the time Handle returns, so the hook is answered ok.
-	tr, err := d.ingest.Handle(context.WithoutCancel(r.Context()), body)
-	if errors.Is(err, errCodexUntold) {
-		d.codexLater(body)
-	}
+	tr, _ := d.ingest.Handle(context.WithoutCancel(r.Context()), body)
 	if tr.SessionID != "" {
 		if !d.codexEvent(body, tr.SessionID) {
 			d.trackSession(tr.SessionID, tr.TranscriptPath)

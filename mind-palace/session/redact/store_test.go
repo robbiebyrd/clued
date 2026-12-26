@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -713,4 +714,38 @@ func TestCaptureMasksBehindAnEscapeAndInKeys(t *testing.T) {
 		t.Fatalf("%d OpenTelemetry events stored", len(otel))
 	}
 	same("attributes", otel[0]["attributes"], map[string]any{"error": `{"message":"bad key\n` + mask + `"}`, mask: "v"})
+}
+
+// The model and the live state of an excluded session are not written either.
+func TestAnExcludedSessionKeepsItsModelAndState(t *testing.T) {
+	ctx, at := context.Background(), time.Now()
+	inner := memsession.New()
+	must(t, inner.UpsertSession(ctx, session.Session{AccountID: account, SessionID: "s", Cwd: "/work", LastSeen: at}))
+	st := &redact.Store{Store: inner, Exclude: redact.Paths{"/secret"}}
+	set := func(id, value string) {
+		t.Helper()
+		if _, _, err := st.SetModel(ctx, account, "s", value, at); err != nil {
+			t.Error(err)
+		}
+		if _, _, err := st.SetModelIfNewest(ctx, account, "s", value+"-late", at.Add(time.Minute)); err != nil {
+			t.Error(err)
+		}
+		if _, _, err := st.SetLiveState(ctx, account, "s", id, "", at.Add(time.Minute)); err != nil {
+			t.Error(err)
+		}
+	}
+	set("working", "one")
+	before, err := inner.GetSession(ctx, account, "s")
+	must(t, err)
+	if before["model"] == nil || before["live_state"] == nil {
+		t.Fatalf("before: %v", before)
+	}
+	st.ExcludeSession(account, "s")
+	at = at.Add(time.Hour)
+	set("waiting", "two")
+	after, err := inner.GetSession(ctx, account, "s")
+	must(t, err)
+	if !reflect.DeepEqual(before, after) {
+		t.Errorf("after = %v, want %v", after, before)
+	}
 }

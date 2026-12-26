@@ -982,6 +982,36 @@ func TestACopyOfAFileIsNotStoredTwice(t *testing.T) {
 	same(t, "the thread", st, thread, "", text, messages("more", 0, 1))
 }
 
+// A folder that goes away during the walk is like one that is not there: a part
+// of its files would look like all of them.
+func TestListAllOfAFolderThatGoesAway(t *testing.T) {
+	const days = 400
+	root := filepath.Join(t.TempDir(), "sessions")
+	for i := range days {
+		dir := filepath.Join(root, fmt.Sprint(i))
+		must(t, os.MkdirAll(dir, 0o700))
+		must(t, os.WriteFile(filepath.Join(dir, "rollout-2026-12-23T10-00-00-01a2b000-0000-7000-8000-000000000001.jsonl"), nil, 0o600))
+	}
+	began := time.Now()
+	if all, err := codex.Root(root).ListAll(); err != nil || len(all.Files) != days {
+		t.Fatalf("%d files, %v", len(all.Files), err)
+	}
+	took := time.Since(began)
+	for i := range 40 {
+		away := make(chan error)
+		go func() {
+			time.Sleep(took * time.Duration(i) / 40)
+			away <- os.Rename(root, root+".away")
+		}()
+		all, err := codex.Root(root).ListAll()
+		must(t, <-away)
+		if n := len(all.Files); err != nil || n != 0 && n != days {
+			t.Fatalf("%d of %d files, %v", n, days, err)
+		}
+		must(t, os.Rename(root+".away", root))
+	}
+}
+
 func TestLimitsSamplePicksTheNewestTokenCount(t *testing.T) {
 	count := func(at string, used int) codex.Line {
 		var v any
@@ -995,6 +1025,9 @@ func TestLimitsSamplePicksTheNewestTokenCount(t *testing.T) {
 	if !ok || in.SessionID != "s" || in.Cwd != "/w200" || in.Model["id"] != "gpt-x" || in.ContextWindow["used_percentage"] != 20.0 ||
 		!at.Equal(time.Date(2026, 12, 23, 10, 2, 0, 0, time.UTC)) {
 		t.Errorf("sample = %+v, %v, %v", in, at, ok)
+	}
+	if agent := in.Event(now)["clued_agent"]; agent != session.AgentCodex {
+		t.Errorf("clued_agent = %v", agent)
 	}
 	for name, tc := range map[string]struct {
 		r     *codex.Rollout

@@ -184,6 +184,9 @@ func (r Root) ListAll() (all Listing, err error) {
 		*into = append(*into, File{Rel: rel, Thread: thread, Size: info.Size(), ModTime: info.ModTime()})
 		return nil
 	})
+	if _, gone := os.Lstat(root); errors.Is(gone, fs.ErrNotExist) {
+		return Listing{}, nil // during the walk, which then missed files
+	}
 	return all, err
 }
 
@@ -800,8 +803,9 @@ func (c *Capture) exclude(sessionID string) {
 
 // MayStoreEvent is ErrExcluded for a hook event of Codex whose session was in an
 // excluded folder, as far as the event says it, or the files of the session that
-// the event names. With others it asks the session's other files too. It reads
-// only. Any other error means that a file could not be looked through.
+// the event names. With others it asks the session's other files too. A folder
+// that cannot be read then counts only for a session that is known to have a file.
+// It reads only. Any other error means that a file could not be looked through.
 func (c *Capture) MayStoreEvent(ctx context.Context, event session.Doc, others Others) error {
 	if c.Excluded == nil {
 		return nil
@@ -814,6 +818,7 @@ func (c *Capture) MayStoreEvent(ctx context.Context, event session.Doc, others O
 	if err := c.mayStore(id, folders...); err != nil || c.Root == "" {
 		return err
 	}
+	named := false
 	for _, key := range []string{"transcript_path", "agent_transcript_path"} {
 		path, _ := event.String(key)
 		rel, err := c.Root.Rel(path)
@@ -821,6 +826,7 @@ func (c *Capture) MayStoreEvent(ctx context.Context, event session.Doc, others O
 		if err != nil || !ok {
 			continue
 		}
+		named = true
 		// A first line that is still being written says nothing yet.
 		if err := c.fileExcluded(ctx, id, File{Rel: rel, Thread: thread}); err != nil && !errors.Is(err, ErrWait) {
 			return err
@@ -829,10 +835,28 @@ func (c *Capture) MayStoreEvent(ctx context.Context, event session.Doc, others O
 	if others == nil {
 		return nil
 	}
+	if !named {
+		others = readable{others, id}
+	}
 	if err := c.sessionExcluded(ctx, &Rollout{Meta: Meta{SessionID: id}}, time.Time{}, others); !errors.Is(err, ErrWait) {
 		return err
 	}
 	return nil
+}
+
+// readable is Others without the folders that cannot be read when the session has
+// no file of its own.
+type readable struct {
+	Others
+	sessionID string
+}
+
+func (r readable) Files(changed time.Time) (Listing, error) {
+	all, err := r.Others.Files(changed)
+	if len(OfThread(all.Files, r.sessionID)) == 0 {
+		all.Unread = nil
+	}
+	return all, err
 }
 
 // mayStoreLine moves the cursor behind a line of the session and is mayStore for
@@ -1604,7 +1628,7 @@ func LimitsSample(r *Rollout, lines []Line, now time.Time) (in limits.Input, at 
 		if at.IsZero() || now.Sub(at) > limits.Heartbeat {
 			return limits.Input{}, at, false
 		}
-		in.SessionID, in.Cwd = r.SessionID, l.Cwd
+		in.Agent, in.SessionID, in.Cwd = session.AgentCodex, r.SessionID, l.Cwd
 		if l.Model != "" {
 			in.Model = map[string]any{"id": l.Model}
 		}

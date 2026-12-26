@@ -287,6 +287,27 @@ func (s *Store) TouchSession(ctx context.Context, accountID, sessionID string, a
 	return s.Store.TouchSession(ctx, accountID, sessionID, at)
 }
 
+func (s *Store) SetModel(ctx context.Context, accountID, sessionID, model string, at time.Time) (previous string, changed bool, err error) {
+	if s.isExcluded(accountID, sessionID) {
+		return "", false, nil
+	}
+	return s.Store.SetModel(ctx, accountID, sessionID, model, at)
+}
+
+func (s *Store) SetModelIfNewest(ctx context.Context, accountID, sessionID, model string, at time.Time) (previous string, changed bool, err error) {
+	if s.isExcluded(accountID, sessionID) {
+		return "", false, nil
+	}
+	return s.Store.SetModelIfNewest(ctx, accountID, sessionID, model, at)
+}
+
+func (s *Store) SetLiveState(ctx context.Context, accountID, sessionID, state, reason string, at time.Time) (previous string, changed bool, err error) {
+	if s.isExcluded(accountID, sessionID) {
+		return "", false, nil
+	}
+	return s.Store.SetLiveState(ctx, accountID, sessionID, state, reason, at)
+}
+
 func (s *Store) SetGitInfoIfMissing(ctx context.Context, accountID, sessionID, origin, branch string) error {
 	if s.isExcluded(accountID, sessionID) {
 		return nil
