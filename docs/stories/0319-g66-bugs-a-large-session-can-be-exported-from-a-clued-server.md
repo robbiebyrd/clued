@@ -3,11 +3,12 @@ id: 0319-g66
 title: A large session can be exported from a clued server
 purpose: An export asks for the whole session in one request, which has 10 seconds in all.
 type: bugs
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-26T16:57:00.343Z"
-updated: "2026-12-26T16:57:14.322Z"
+updated: "2026-12-26T18:59:36.581Z"
 started: "2026-12-26T16:57:13.235Z"
+completed: "2026-12-26T18:59:36.581Z"
 tags:
   - remote
   - export
@@ -16,13 +17,16 @@ due_date: ""
 planned_start: ""
 planned_end: ""
 order: 0
+links:
+  web:
+    PR 189: https://github.com/robbiebyrd/clued/pull/189
 progress:
   "1":
-    status: in_progress
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
 ---
 
 # A large session can be exported from a clued server
@@ -49,8 +53,14 @@ PROTOCOL.md, where it names the requests of an export.
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test -race ./session/export ./session/remotesession`: a large session is exported although one request for all of it would take longer than the time limit, and the bundle is the same as before
-- [ ] VERIFY: `cd mind-palace && go test -race ./session/sessionmcp ./session/otel`: a page of `get_full_session` and a trace export do not ask for the whole session, with the same results
-- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
+- [x] VERIFY: `cd mind-palace && go test -race ./session/export ./session/remotesession`: a large session is exported although one request for all of it would take longer than the time limit, and the bundle is the same as before
+- [x] VERIFY: `cd mind-palace && go test -race ./session/sessionmcp ./session/otel`: a page of `get_full_session` and a trace export do not ask for the whole session, with the same results
+- [x] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
 
 ## Work Log
+
+### 2026-12-26T17:59:25.741Z - 2026-12-26: written and in review. A synthetic session of 70,000 lines, 20 subagents and 40,000 hook events failed at 10 s; now it is exported in 35 s with 244 requests, the largest of 10 MB in place of 453 MB, and the first page of get_full_session takes 0.24 s. The hook events have no route on released servers: there one request for the whole session stays, with 5 minutes. A new route gives them in pages.
+
+### 2026-12-26T18:55:52.982Z - 2026-12-26: a review found that two long lines beside each other still ran out of time, and six smaller points; all corrected. The whole race suite with MongoDB passed (123 packages).
+
+### 2026-12-26T18:59:35.693Z - 2026-12-26: merged (PR 189).

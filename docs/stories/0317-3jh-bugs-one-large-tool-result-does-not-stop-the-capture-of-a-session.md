@@ -6,7 +6,7 @@ type: bugs
 status: complete
 priority: "2"
 created: "2026-12-26T16:02:49.540Z"
-updated: "2026-12-26T17:10:13.416Z"
+updated: "2026-12-26T18:55:54.082Z"
 started: "2026-12-26T16:02:59.396Z"
 completed: "2026-12-26T17:10:13.415Z"
 tags:
@@ -77,3 +77,5 @@ PROTOCOL.md, where it says how the catch-up goes on and what is refused.
 ### 2026-12-26T16:37:45.241Z - 2026-12-26: the change is written and in review. The capture test with a 64 MiB result takes 0.6 s in place of 14 s and stores the other 21 files. The built-in rules take 0.1 to 0.2 s on 16 MiB of code, JSON or base64, before 3 to 5 s, with the same result on a million generated texts.
 
 ### 2026-12-26T17:10:11.797Z - 2026-12-26: merged (PR 186). A review found that a result too large for the time would have held up subagent transcripts for ever; these go first now. The whole race suite with MongoDB passed (123 packages).
+
+### 2026-12-26T18:55:54.082Z - 2026-12-26: checked on a real session with release 1.2.81: the state moves again, the main transcript and the subagents are complete on the server, and the backlog goes on with each hook.
