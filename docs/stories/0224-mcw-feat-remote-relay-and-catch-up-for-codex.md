@@ -6,7 +6,7 @@ type: feat
 status: in_progress
 priority: "3"
 created: "2026-12-21T14:50:52.384Z"
-updated: "2026-12-24T01:35:10.440Z"
+updated: "2026-12-26T05:29:45.907Z"
 started: "2026-12-24T01:29:09.136Z"
 tags:
   - codex
@@ -59,6 +59,7 @@ Catch-up accepts the Codex root, places files with the code of 0223-pzk and keep
 - [ ] VERIFY: `cd mind-palace && go test ./session/catchup ./cli ./plugin`: a relay stores a rollout line by line with its exact text, the second file of a thread follows the first, a `token_count` line gives a limits sample, and Claude Code relays are unchanged
 - [ ] VERIFY: `cd mind-palace && go test ./session/catchup`: a server without the capability gets no Codex line; an answer that names fewer originals leaves the offset where it was
 - [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
+- [ ] VERIFY: `cd mind-palace && go test ./plugin/ -run TestDocs`: docs/codex.md, docs/session-capture.md, docs/server.md and the agent pages describe the record of Codex sessions with a clued server, and no page says any more that it is missing
 
 ## Work Log
 
@@ -71,3 +72,7 @@ Catch-up accepts the Codex root, places files with the code of 0223-pzk and keep
 ### 2026-12-24T01:29:07.442Z - Unblocked and started 2026-12-24: 0223-pzk is merged (PR 152) and Clued Cloud is live with the capability (0299-fop).
 
 ### 2026-12-24T01:35:10.440Z - 2026-12-24: the first version is built on a branch. Before its pull request: check a session's new files against the excluded folders before new lines of its other files are sent.
+
+### 2026-12-26T05:12:57.564Z - 2026-12-26: the review's two findings and the check of excluded folders are being corrected, then the branch takes over what 0225-17h and 0232-cau changed.
+
+### 2026-12-26T05:29:45.907Z - 2026-12-26: the guide docs/codex.md is on main (PR 164). The changes that remote mode needs in the pages are now part of this story.

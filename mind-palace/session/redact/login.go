@@ -278,7 +278,7 @@ func escaped(s string) (c rune, n int) {
 	}
 	length := map[byte]int{'u': 4, 'x': 2}[s[n]]
 	if length > 0 && n+1+length <= len(s) {
-		if value, err := strconv.ParseUint(s[n+1:n+1+length], 16, 32); err == nil {
+		if value, err := strconv.ParseUint(s[n+1:n+1+length], 16, 16); err == nil {
 			return rune(value), n + 1 + length
 		}
 	}

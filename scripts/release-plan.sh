@@ -7,6 +7,10 @@
 #                                    dispatch (a manual run on main) or
 #                                    other (anything else: nothing is
 #                                    released)
+#   scripts/release-plan.sh --later COMMIT
+#                                    prints yes when main has a change after
+#                                    COMMIT whose push starts a release run
+#                                    of its own, else no
 #
 # Prints key=value lines for $GITHUB_OUTPUT:
 #   version  the version to stamp and release
@@ -20,10 +24,36 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# A push starts a run only for the paths that the workflow names, so they are
+# read from there. The files that a release bumps do not count: the bump
+# starts no run.
+if [[ "${1:-}" == --later && -n "${2:-}" ]]; then
+  paths=()
+  while IFS= read -r path; do paths+=(":(top,glob)${path}"); done < <(
+    awk '/^  push:/ {push = 1} push && /^    paths:/ {list = 1; next}
+         list && !/^      - / {exit}
+         list {gsub(/^      - .|.$/, ""); print}' "${ROOT}/.github/workflows/mind-palace.yml")
+  if (( ${#paths[@]} == 0 )); then
+    echo "release-plan: no push paths in .github/workflows/mind-palace.yml" >&2
+    exit 1
+  fi
+  code=0
+  git -C "$ROOT" diff --quiet "$2" HEAD -- "${paths[@]}" \
+    ':(top,exclude).claude-plugin/plugin.json' ':(top,exclude).claude-plugin/marketplace.json' \
+    ':(top,exclude)plugin.json' ':(top,exclude).agents/plugins/marketplace.json' || code=$?
+  case "$code" in
+    0) echo no ;;
+    1) echo yes ;;
+    *) exit "$code" ;;
+  esac
+  exit 0
+fi
+
 event="${1:-}"
 case "$event" in
   push|dispatch|other) ;;
-  *) echo "usage: $0 push|dispatch|other" >&2; exit 2 ;;
+  *) echo "usage: $0 push|dispatch|other|--later COMMIT" >&2; exit 2 ;;
 esac
 
 version=$(jq -r '.version // empty' "${ROOT}/.claude-plugin/plugin.json")

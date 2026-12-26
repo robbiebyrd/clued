@@ -306,8 +306,8 @@ jobs:
     # The binaries were built by the matrix from the pushed commit, stamped
     # with the version the version job chose, so this job publishes them as
     # they are when that still holds on the latest main: main's code
-    # (everything outside .claude-plugin/) is the pushed commit's, and the
-    # plan gives the same version. When main's code moved past the pushed
+    # (the paths at the top of this file, without the version in the
+    # manifests) is the pushed commit's, and the plan gives the same version. When main's code moved past the pushed
     # commit, a later push's run releases the newer code and this run
     # publishes nothing. When only the plan changed (a release that was
     # still running when the version job looked finished in between, so
@@ -345,9 +345,10 @@ jobs:
         run: |
           set -euo pipefail
           publish=false
-          # The extension's own release commits (vscode-extension.yml)
-          # touch only vscode-extension/, which no binary carries.
-          if ! git diff --quiet "$GITHUB_SHA" HEAD -- . ':(exclude).claude-plugin' ':(exclude)vscode-extension'; then
+          # Only a push that starts a run of its own is a reason to leave the
+          # release to it: one of documents or stories starts none.
+          later=$(scripts/release-plan.sh --later "$GITHUB_SHA")
+          if [ "$later" = yes ]; then
             echo "::notice::main's code moved past $GITHUB_SHA; the later push's run releases it"
             plan="version=${{ needs.version.outputs.version }}"$'\n'"action=none"$'\n'"exists=false"
           else
