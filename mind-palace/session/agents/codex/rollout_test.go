@@ -1336,6 +1336,22 @@ func TestALookForAnotherSessionIsNoLook(t *testing.T) {
 	same(t, "the thread", st, thread, "", text)
 }
 
+// The whole part of a file that is not stored is looked through before any of
+// it is stored, not each batch before it goes.
+func TestABacklogBeforeAnExcludedFolderIsNotStored(t *testing.T) {
+	root, st := t.TempDir(), linestore.Wrap(memsession.New())
+	text := madeUp(thread, "2026-12-23T10:00:00Z", "/work", 1)
+	rel := write(t, root, nameOf("10-00-00", thread), text)
+	f := follow(st, root)
+	f.Excluded, f.Chunk = func(dir string) bool { return dir == "/secret" }, 1000
+	must(t, f.pull(rel))
+	appendTo(t, root, rel, messages("backlog", 0, 50)+turn("/secret", "m"))
+	if err := f.pull(rel); !errors.Is(err, codex.ErrExcluded) {
+		t.Errorf("err = %v, want ErrExcluded", err)
+	}
+	same(t, "the thread", st, thread, "", text)
+}
+
 // A look that runs out of time sends nothing, and the next one goes on where
 // it ended.
 func TestALookThatIsCutOffGoesOn(t *testing.T) {

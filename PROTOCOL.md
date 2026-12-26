@@ -1381,8 +1381,10 @@ changed since the session began, because each can be one of the session. When on
 them, or a folder below `codexSessionsDir` that changed since then, cannot be read,
 nothing is stored until it can (`unreadable`). A file whose first
 line has no end yet is waited for until a minute after its last change. When the
-folder changes later, what was stored before stays, and nothing from the batch with
-the change on is stored, also after the session leaves the folder.
+folder changes later, what was stored before stays, and nothing more is stored, also
+after the session leaves the folder. All that the file has and the store lacks is
+looked through before the first line of it is stored, so what was written before the
+change and still waits to be stored is not stored either.
 
 **Forgetting.** `session forget` deletes a session but not Codex's file. The
 daemon stores the session again when the file changes, and after a restart when

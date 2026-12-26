@@ -906,6 +906,47 @@ func TestCodexACommandInAnExcludedFolderEndsTheSession(t *testing.T) {
 	}
 }
 
+// What waits to be sent takes several hooks. The one that comes first looks
+// through all of it, and what it looked at is not read again by the next one.
+func TestCodexABacklogIsLookedThroughBeforeItIsSent(t *testing.T) {
+	for _, secret := range []bool{true, false} {
+		t.Run(fmt.Sprintf("secret %v", secret), func(t *testing.T) {
+			f, path, text := secretFixture(t)
+			f.c.Budget = 300 * time.Millisecond
+			f.st.put = slowPut(2 << 20)
+			var asked []string
+			f.c.Excluded = func(dir string) bool { asked = append(asked, dir); return dir == "/secret" }
+			more := codexLong("backlog", 400, 4096) + codexTurn("/a", "m")
+			if secret {
+				more += codexTurn("/secret", "m")
+			}
+			appendTo(t, path, more)
+			f.relay(path)
+			if secret {
+				f.relay(path)
+				f.same(codexThread, "", text)
+				return
+			}
+			sent := func() int { return strings.Count(f.st.originals(t, codexThread, ""), "backlog") }
+			for i := 0; i < 20 && sent() == 0; i++ { // a busy machine
+				f.relay(path)
+			}
+			if n := sent(); n == 0 || n == 400 {
+				t.Fatalf("%d lines are sent, want a part", n)
+			}
+			f.c.Budget = 100 * time.Millisecond
+			asked = nil
+			f.relay(path)
+			if slices.Contains(asked, "/a") {
+				t.Errorf("the folders asked about = %q: the backlog is read again", asked)
+			}
+			f.c.Budget, f.st.put = 20*time.Second, nil
+			f.clean(path)
+			f.same(codexThread, "", text, more)
+		})
+	}
+}
+
 // What cannot be looked at may be of the session and in an excluded folder.
 func TestCodexNothingIsSentWhileAFileCannotBeChecked(t *testing.T) {
 	if os.Getuid() == 0 {

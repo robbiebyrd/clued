@@ -503,6 +503,9 @@ func (c *Capture) Pull(ctx context.Context, r *Rollout, others Others) error {
 				if known, err = c.free(ctx, r, f, size); err != nil {
 					return err
 				}
+				if err := c.unsentExcluded(ctx, r, f, size); err != nil {
+					return err
+				}
 				if err := c.sessionExcluded(ctx, r, others); err != nil {
 					return err
 				}
@@ -876,22 +879,52 @@ func (c *Capture) fileExcluded(ctx context.Context, sessionID string, file File)
 		c.lookedThrough(file.Rel, last.SessionID, at, info, false)
 		return nil
 	}
-	err = eachLine(f, at.Offset, info.Size(), func(l rawLine) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		return c.mayStoreLine(sessionID, &at, l, nil)
-	})
-	switch {
-	case errors.Is(err, ErrExcluded):
+	err = c.lookOn(ctx, file.Rel, sessionID, f, &at, info.Size())
+	if errors.Is(err, ErrExcluded) || err != nil && ctx.Err() != nil {
 		return err
-	case err != nil && ctx.Err() != nil:
-		c.lookedThrough(file.Rel, sessionID, at, nil, false) // the next look goes on there
-		return ctx.Err()
-	case err != nil:
+	} else if err != nil {
 		return unchecked(err)
 	}
 	c.lookedThrough(file.Rel, sessionID, at, info, true)
+	return nil
+}
+
+// lookOn looks for an excluded folder in the lines of a session's file from the
+// cursor to the offset to. A look that is cut off goes on there the next time.
+func (c *Capture) lookOn(ctx context.Context, rel, sessionID string, f *os.File, at *Cursor, to int64) error {
+	err := eachLine(f, at.Offset, to, func(l rawLine) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return c.mayStoreLine(sessionID, at, l, nil)
+	})
+	if err != nil && !errors.Is(err, ErrExcluded) && ctx.Err() != nil {
+		c.lookedThrough(rel, sessionID, *at, nil, false)
+		return ctx.Err()
+	}
+	return err
+}
+
+// unsentExcluded looks for an excluded folder in all that r's file has and the
+// store lacks, before any of it is stored. That can be more than is stored in
+// one run, so a part that was looked at by an earlier one is passed.
+func (c *Capture) unsentExcluded(ctx context.Context, r *Rollout, f *os.File, size int64) error {
+	if c.Excluded == nil {
+		return nil
+	}
+	at := r.Cursor
+	if last := c.Looked[r.Rel]; last.SessionID == r.SessionID && last.Offset > at.Offset && last.Offset <= size {
+		done := Cursor{Offset: last.Offset, LastStart: last.LastStart, LastHash: last.LastHash}
+		if same, err := done.lastLine(f); err != nil {
+			return err
+		} else if same {
+			at = done
+		}
+	}
+	if err := c.lookOn(ctx, r.Rel, r.SessionID, f, &at, size); err != nil {
+		return err
+	}
+	c.lookedThrough(r.Rel, r.SessionID, at, nil, false) // whole once it is stored
 	return nil
 }
 
