@@ -1663,9 +1663,11 @@ state and leaves the lock.
 Transcript lines after `offset` go up in batches of at most 500 lines and 4
 MiB of JSON (a longer line goes alone; a shrunken file resets the state),
 then changed artifact files and subagent lines under the two watched
-directories, those with the fewest new bytes first: a file that takes all the
-time a hook has holds up no smaller one. When the time is over, no further file
-is begun. A subagent transcript's new lines go up as
+directories: first the subagent transcripts, those with the fewest new bytes
+ahead, then the blobs, the smallest ahead. A transcript gets further with each
+batch, and a blob that takes all the time a hook has holds up only larger blobs.
+When the time is over, no further file is begun. A file that is removed before
+its turn is passed without an error. A subagent transcript's new lines go up as
 `PUT /subagent-lines` arrays with the same limits, and its entry in
 `artifacts` advances after each one. A line that is too large to store
 (section 7.3, "Large lines") is counted and passed: `offset` and `seq` move

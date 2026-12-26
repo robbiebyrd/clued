@@ -710,12 +710,14 @@ func TestWatchArtifactsRefusesALargeFileByItsSize(t *testing.T) {
 func TestTheLargestFileThatIsRead(t *testing.T) {
 	root := t.TempDir()
 	sessionDir, history := filepath.Join(root, "s"), filepath.Join(root, "fh")
-	want := []string{"file-history/fits", "tool-results/fits"}
+	want := []string{"file-history/fits", "subagents/fits.meta.json", "tool-results/fits"}
 	for path, size := range map[string]int64{
-		filepath.Join(sessionDir, "tool-results", "fits"):  session.MaxDocument - 1,
-		filepath.Join(sessionDir, "tool-results", "large"): session.MaxDocument,
-		filepath.Join(history, "fits"):                     session.MaxDocument/4*3 - 3,
-		filepath.Join(history, "large"):                    session.MaxDocument/4*3 - 2,
+		filepath.Join(sessionDir, "tool-results", "fits"):         session.MaxDocument - 1,
+		filepath.Join(sessionDir, "tool-results", "large"):        session.MaxDocument,
+		filepath.Join(sessionDir, "subagents", "fits.meta.json"):  session.MaxDocument - 1,
+		filepath.Join(sessionDir, "subagents", "large.meta.json"): session.MaxDocument,
+		filepath.Join(history, "fits"):                            session.MaxDocument/4*3 - 3,
+		filepath.Join(history, "large"):                           session.MaxDocument/4*3 - 2,
 	} {
 		mkdir(t, filepath.Dir(path))
 		write(t, path, "")
@@ -729,16 +731,126 @@ func TestTheLargestFileThatIsRead(t *testing.T) {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	if counts.Blobs != 2 || !reflect.DeepEqual(keys, want) {
+	if counts.Blobs != 3 || !reflect.DeepEqual(keys, want) {
 		t.Errorf("stored %v, want %v", keys, want)
 	}
 	refused := FileErrors(err)
-	if len(refused) != 2 {
+	if len(refused) != 3 {
 		t.Fatalf("errors: %v", err)
 	}
 	for _, fe := range refused {
-		if fe.Op != OpStore || !errors.Is(fe, session.ErrTooLarge) || filepath.Base(fe.Key) != "large" {
+		if fe.Op != OpStore || !errors.Is(fe, session.ErrTooLarge) || !strings.Contains(fe.Key, "/large") {
 			t.Errorf("error: %v", fe)
 		}
+	}
+}
+
+// hooked is a store that calls before ahead of each write, with the subagent
+// or the blob's name.
+type hooked struct {
+	*memsession.Store
+	names  []string
+	before func(name string)
+}
+
+func (h *hooked) UpsertSubagentLines(ctx context.Context, lines []session.SubagentLine) error {
+	h.names = append(h.names, lines[0].SubagentID)
+	h.before(lines[0].SubagentID)
+	return h.Store.UpsertSubagentLines(ctx, lines)
+}
+
+func (h *hooked) UpsertBlob(ctx context.Context, b session.Blob) error {
+	h.names = append(h.names, b.Name)
+	h.before(b.Name)
+	return h.Store.UpsertBlob(ctx, b)
+}
+
+// Subagent transcripts go first, those with the fewest new bytes ahead, however
+// long the part is that was stored before; then the blobs, the smallest ahead.
+// A pass that ends before a transcript's turn keeps where that one was.
+func TestMirrorArtifactsOrderAndWhatItKeeps(t *testing.T) {
+	root := t.TempDir()
+	sessionDir, history := filepath.Join(root, "s"), filepath.Join(root, "fh")
+	long, short := filepath.Join(sessionDir, "subagents", "a-long.jsonl"), filepath.Join(sessionDir, "subagents", "b-short.jsonl")
+	for _, path := range []string{long, history + "/x", sessionDir + "/tool-results/x"} {
+		mkdir(t, filepath.Dir(path))
+	}
+	write(t, long, jsonLines(100, 0))
+	ctx, end := context.WithCancel(context.Background())
+	defer end()
+	st := &hooked{Store: memsession.New(), before: func(string) {}}
+	seen, _, err := MirrorArtifacts(ctx, st, account, "sess-order", sessionDir, history, host, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	was := seen["subagents/a-long.jsonl"]
+
+	appendTo(t, long, jsonLines(5, 100))
+	write(t, short, jsonLines(2, 0))
+	write(t, filepath.Join(sessionDir, "subagents", "c.meta.json"), "{ }")
+	write(t, filepath.Join(sessionDir, "tool-results", "four"), "4444")
+	write(t, filepath.Join(history, "one"), "1")
+	st.names, st.before = nil, func(string) { end() }
+	seen, _, err = MirrorArtifacts(ctx, st, account, "sess-order", sessionDir, history, host, seen)
+	if !errors.Is(err, context.Canceled) || !reflect.DeepEqual(st.names, []string{"b-short"}) {
+		t.Fatalf("the pass that was ended stored %v, %v; want b-short alone", st.names, err)
+	}
+	if got := seen["subagents/a-long.jsonl"]; got != was {
+		t.Errorf("the transcript that was not begun is at %+v, want %+v", got, was)
+	}
+
+	appendTo(t, short, jsonLines(50, 2)) // still the shorter file, now with more new bytes
+	st.names, st.before = nil, func(string) {}
+	_, counts, err := MirrorArtifacts(context.Background(), st, account, "sess-order", sessionDir, history, host, seen)
+	if want := []string{"a-long", "b-short", "one", "c.meta.json", "four"}; err != nil || !reflect.DeepEqual(st.names, want) {
+		t.Errorf("stored %v, %v; want %v", st.names, err, want)
+	}
+	if counts.Subagents != 55 {
+		t.Errorf("%d subagent lines, want the 55 new ones", counts.Subagents)
+	}
+}
+
+// Files that are removed after their folder was listed are as those that were
+// gone before: no error, no stamp and, in the daemon, no message.
+func TestFilesThatAreGoneAtTheirTurn(t *testing.T) {
+	root := t.TempDir()
+	sessionDir := filepath.Join(root, "s")
+	transcript, blob, huge := filepath.Join(sessionDir, "subagents", "b.jsonl"), filepath.Join(sessionDir, "tool-results", "b"), filepath.Join(sessionDir, "tool-results", "huge")
+	mkdir(t, filepath.Dir(transcript))
+	mkdir(t, filepath.Dir(blob))
+	fill := func() {
+		write(t, filepath.Join(sessionDir, "subagents", "a.jsonl"), jsonLines(1, 0))
+		write(t, transcript, jsonLines(3, 0))
+		write(t, blob, "b")
+		write(t, huge, "")
+		if err := os.Truncate(huge, session.MaxDocument); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remove := func(string) {
+		for _, path := range []string{transcript, blob, huge} {
+			_ = os.Remove(path)
+		}
+	}
+	fill()
+	prev := map[string]FileStamp{"subagents/b.jsonl": {Size: 8, Offset: 8, Seq: 1}}
+	seen, _, err := MirrorArtifacts(context.Background(), &hooked{Store: memsession.New(), before: remove}, account, "sess-gone", sessionDir, "", host, prev)
+	if _, kept := seen["subagents/a.jsonl"]; err != nil || len(seen) != 1 || !kept {
+		t.Errorf("stamps %v, error %v; want a.jsonl alone", seen, err)
+	}
+
+	fill()
+	logs := &lockedBuffer{}
+	opts := fast
+	opts.Logger = slog.New(slog.NewTextHandler(logs, nil))
+	st := memsession.New()
+	stop := WatchArtifacts("sess-gone", sessionDir, "", account, host, &hooked{Store: st, before: remove}, opts)
+	eventually(t, "the file that is there", func() bool {
+		docs, _ := st.SubagentLines(context.Background(), account, "sess-gone", "a")
+		return len(docs) == 1
+	})
+	stop()
+	if out := logs.String(); out != "" {
+		t.Errorf("log = %q, want none", out)
 	}
 }

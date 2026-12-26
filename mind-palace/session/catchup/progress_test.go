@@ -218,8 +218,8 @@ func TestAKilledRunKeepsARefusal(t *testing.T) {
 }
 
 // A run whose time is over takes no further file, and the next one goes on
-// after the last that was stored. The smallest go first, whatever the folder,
-// so one that never fits into the time holds up none that does.
+// after the last that was stored. The smallest blobs go first, whatever the
+// folder, so one that never fits into the time holds up none that does.
 func TestARunEndsWithItsTime(t *testing.T) {
 	f := newFixture(t)
 	st := &watched{countingStore: newStore()}
@@ -252,6 +252,82 @@ func TestARunEndsWithItsTime(t *testing.T) {
 	write(t, f.tool("d.txt"), strings.Repeat("d", 2000))
 	if rep, err := run(); !errors.Is(err, context.Canceled) || rep != (Report{}) || !reflect.DeepEqual(st.names, []string{"a-large.txt"}) {
 		t.Errorf("second run: %+v, %v, %v", rep, err, st.names)
+	}
+}
+
+// A blob that never fits into the time holds up no subagent transcript, however
+// long that is: of a transcript each batch that is stored counts.
+func TestALargeBlobHoldsUpNoSubagent(t *testing.T) {
+	f := newFixture(t)
+	st := &watched{countingStore: newStore()}
+	write(t, f.tool("large.txt"), strings.Repeat("x", 1000))
+	write(t, filepath.Join(f.sessionDir, "subagents", "agent-a.meta.json"), "{}")
+	write(t, filepath.Join(f.sessionDir, "subagents", "agent-a.jsonl"), lines(3000, 0))
+	ctx, end := context.WithCancel(context.Background())
+	defer end()
+	st.before = func(name string) error {
+		if name == "large.txt" {
+			end()
+			return context.Canceled
+		}
+		return nil
+	}
+	rep, err := Run(ctx, st, f.paths(), f.stateDir)
+	if !errors.Is(err, context.Canceled) || rep != (Report{Subagents: 3000, Blobs: 1}) {
+		t.Errorf("report = %+v, %v; want 3000 subagent lines and the meta file", rep, err)
+	}
+}
+
+// The end of the time is reported beside a refusal, which is no error, and once
+// when a write that failed says it already.
+func TestTheEndOfTheTimeIsReported(t *testing.T) {
+	for name, failed := range map[string]error{"with a refusal alone": nil, "with a write that it ended": fmt.Errorf("PUT blobs: %w", context.Canceled)} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			st := &watched{countingStore: newStore()}
+			write(t, f.tool("a.txt"), "a")
+			write(t, f.tool("bb.txt"), "bb")
+			write(t, f.tool("ccc.txt"), "ccc")
+			ctx, end := context.WithCancel(context.Background())
+			defer end()
+			st.before = func(name string) error {
+				if name == "a.txt" {
+					return session.ErrTooLarge
+				}
+				end()
+				return failed
+			}
+			rep, err := Run(ctx, st, f.paths(), f.stateDir)
+			if !errors.Is(err, context.Canceled) || strings.Count(err.Error(), context.Canceled.Error()) != 1 {
+				t.Errorf("err = %v, want the end of the context once", err)
+			}
+			if rep.Refused != 1 || !f.state().Refused["tool-results/a.txt"] {
+				t.Errorf("report = %+v, state %+v", rep, f.state())
+			}
+		})
+	}
+}
+
+// A file that is removed after the folder was listed is no error, and leaves
+// nothing in the state, also when it was refused before.
+func TestAFileThatIsGoneAtItsTurn(t *testing.T) {
+	f := newFixture(t)
+	st := &watched{countingStore: newStore()}
+	gone := f.tool("gone.txt")
+	write(t, gone, strings.Repeat("x", 100))
+	st.before = func(string) error { return session.ErrTooLarge }
+	if f.mustRun(st); !f.state().Refused["tool-results/gone.txt"] {
+		t.Fatalf("not refused: %+v", f.state())
+	}
+	write(t, gone, strings.Repeat("y", 200))
+	bumpMtime(t, gone)
+	write(t, f.tool("b.txt"), "b")
+	st.before = func(string) error { return os.Remove(gone) }
+	if rep := f.mustRun(st); rep != (Report{Blobs: 1}) {
+		t.Errorf("report = %+v", rep)
+	}
+	if saved := f.state(); len(saved.Artifacts) != 1 || len(saved.Refused) != 0 {
+		t.Errorf("state = %+v, want b.txt alone", saved)
 	}
 }
 

@@ -139,21 +139,24 @@ const (
 // subagents/workflows/<run>, are mirrored as those in subagents, under the ids
 // of session.WorkflowAgentID; one whose names make no such id is left out.
 // Symlinks in these directories are not followed. Only files that are new or
-// whose size or mtime differ from their entry in seen are read, those with the fewest new bytes first, so that
-// one that takes long holds up as few as can be; the returned map holds the
-// stamps of every file mirrored so far (seen is not modified) and is what the
-// next pass receives. A subagent transcript that shrank is read again from the start
+// whose size or mtime differ from their entry in seen are read: first the
+// subagent transcripts, those with the fewest new bytes ahead, then the blobs,
+// the smallest ahead, so that a blob that takes long holds up only larger ones.
+// The returned map holds the stamps of every file mirrored so far (seen is not
+// modified) and is what the next pass receives. A subagent transcript that
+// shrank is read again from the start
 // with seq 0, as a resumed session rewrites it. Its new lines are stored in
 // the batches of linebatch.Split, and its stamp advances after each batch. A
 // line that is too large to store (session.LinesTooLarge) is counted and
-// passed. Missing or empty directory paths are skipped. Files that could not
-// be read or stored are reported together as FileErrors (see FileErrors);
-// the others are still processed. A file whose content no store takes
-// (session.MaxDocument) is not read: it fails with session.ErrTooLarge. A
-// failed blob is left unstamped. A failed subagent transcript is stamped with the offset and seq of the lines stored
-// before the failure and a Size of -1, so the next pass retries it from the
-// first line not stored. A cancelled ctx ends the pass before the next file,
-// with its error.
+// passed. Missing or empty directory paths are skipped, and so is a file that
+// is removed before its turn. Files that could not be read or stored are
+// reported together as FileErrors (see FileErrors); the others are still
+// processed. A file whose content no store takes (session.MaxDocument) is not
+// read: it fails with session.ErrTooLarge. A failed blob is left unstamped. A
+// failed subagent transcript is stamped with the offset and seq of the lines
+// stored before the failure and a Size of -1, so the next pass retries it from
+// the first line not stored. A cancelled ctx ends the pass before the next
+// file, with its error.
 func MirrorArtifacts(ctx context.Context, store session.Store, accountID, sessionID, sessionDir, fileHistoryDir string, host *session.HostInfo, seen map[string]FileStamp) (map[string]FileStamp, Counts, error) {
 	return MirrorArtifactsWithProgress(ctx, store, accountID, sessionID, sessionDir, fileHistoryDir, host, seen, func(string, FileStamp, bool) {})
 }
@@ -198,7 +201,9 @@ func mirrorArtifacts(ctx context.Context, store session.Store, accountID, sessio
 			m.scanWorkflows(d.path, entries)
 		}
 	}
-	slices.SortStableFunc(m.changed, func(a, b changedFile) int { return cmp.Compare(a.st.Size-a.st.Offset, b.st.Size-b.st.Offset) })
+	slices.SortStableFunc(m.changed, func(a, b changedFile) int {
+		return cmp.Or(cmp.Compare(a.turn(), b.turn()), cmp.Compare(a.st.Size-a.st.Offset, b.st.Size-b.st.Offset))
+	})
 	for _, f := range m.changed {
 		if ctx.Err() != nil {
 			m.keep = append(m.keep, subagentsDir+"/", toolResultsDir+"/", fileHistoryKey+"/")
@@ -246,6 +251,16 @@ type changedFile struct {
 	key, path string
 	st        FileStamp
 	handle    handler
+}
+
+// turn is 0 for a subagent transcript, which gets further with each batch, and
+// 1 for a blob, which is stored as a whole or not at all: one that takes longer
+// than a pass has would hold up for ever what comes after it.
+func (f changedFile) turn() int {
+	if strings.HasPrefix(f.key, subagentsDir+"/") && strings.HasSuffix(f.key, ".jsonl") {
+		return 0
+	}
+	return 1
 }
 
 // result is next plus the previous stamps of directories that were not
@@ -328,6 +343,10 @@ func (m *mirror) mirrorFile(f changedFile) {
 	if !errors.As(err, &fe) {
 		fe = &FileError{Op: OpRead, Err: err}
 	}
+	if fe.Op == OpRead && errors.Is(fe, os.ErrNotExist) {
+		delete(m.next, f.key) // gone since the listing: as if it had not been in it
+		return
+	}
 	fe.Key = f.key
 	if fe.Stamp == (FileStamp{}) {
 		fe.Stamp = f.st
@@ -339,11 +358,15 @@ func (m *mirror) mirrorFile(f changedFile) {
 }
 
 // blob mirrors one file as a blob of the given type and name, that of the file
-// when name is empty, and stamps it. A file of more than most bytes is not read: encoded, it is too large for every store, and
-// masking it alone can take longer than a hook has.
+// when name is empty, and stamps it. A file of more than most bytes is not
+// read: encoded, it is too large for every store, and masking it alone can take
+// longer than a hook has.
 func (m *mirror) blob(blobType, name, encoding string, most int64, encode func([]byte) string) handler {
 	return func(key, path string, st FileStamp) error {
 		if st.Size > most {
+			if _, err := os.Lstat(path); err != nil {
+				return err
+			}
 			return &FileError{Op: OpStore, Err: fmt.Errorf("%w: a file of %d bytes", session.ErrTooLarge, st.Size)}
 		}
 		data, err := os.ReadFile(path)

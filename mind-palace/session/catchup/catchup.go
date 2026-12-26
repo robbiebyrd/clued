@@ -213,8 +213,9 @@ func pushArtifacts(ctx context.Context, store session.Store, p Paths, sessionDir
 		}
 		errs = append(errs, fe)
 	}
-	if merr != nil && len(tail.FileErrors(merr)) == 0 {
-		errs = append(errs, merr) // not a file failure: the context ended
+	// The end of the context, unless a write that it ended says so already.
+	if end := ctx.Err(); end != nil && errors.Is(merr, end) && !errors.Is(errors.Join(errs...), end) {
+		errs = append(errs, end)
 	}
 	for key := range st.Refused {
 		if _, present := seen[key]; !present {
