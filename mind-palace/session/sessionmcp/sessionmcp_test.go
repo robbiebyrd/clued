@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -22,8 +23,12 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxcache"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
+	"github.com/robbiebyrd/clued/mind-palace/session/backfill"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock/socktest"
 	"github.com/robbiebyrd/clued/mind-palace/session/enrichers"
+	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessionmcp"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessiontest"
 )
@@ -756,7 +761,7 @@ const toolSchemas = `{
     }
   },
   "restore_session": {
-    "description": "Restore a captured session to the local disk: JSONL, subagent files, tool-result blobs, file-history backups.",
+    "description": "Restore a captured session to the local disk: Claude Code's JSONL, subagent files, tool-result blobs and file-history backups, or Codex's rollout files, which codex resume opens. An existing rollout is never replaced.",
     "inputSchema": {
       "properties": {
         "project_path": {
@@ -1286,6 +1291,38 @@ func TestRestoreSessionDefaultsToTheConfiguredProjectsDir(t *testing.T) {
 		okJSON[obj](t, call(t, cs, "restore_session", obj{"session_id": "sess-1", "project_path": "/elsewhere"}))
 		if _, err := os.Stat(filepath.Join(projects, session.EncodeProjectPath("/elsewhere"), "sess-1.jsonl")); err != nil {
 			t.Fatalf("transcript not restored into cfg.ProjectsDir: %v", err)
+		}
+	})
+}
+
+// A session of Codex goes into its own folder, with codexCapture off, and the
+// result says how to open it. The folders of the tool are Claude Code's.
+func TestRestoreSessionOfCodex(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		const id, key = "01a2b000-0000-7000-8000-000000000001", "sk-abcdefghijklmnopqrstuvwx"
+		from, to := t.TempDir(), filepath.Join(t.TempDir(), "sessions")
+		rel := filepath.Join("2026", "12", "20", "rollout-2026-12-20T10-00-00-"+id+".jsonl")
+		content := fmt.Sprintf(`{"timestamp":"2026-12-20T10:00:00Z","type":"session_meta","payload":{"id":%q,"cwd":"/w"}}`+"\n"+`{"type":"x","payload":{"text":%q}}`+"\n", id, key)
+		must(t, os.MkdirAll(filepath.Join(from, filepath.Dir(rel)), 0o700))
+		must(t, os.WriteFile(filepath.Join(from, rel), []byte(content), 0o600))
+		masks, _ := redact.New(nil)
+		st := redact.Wrap(linestore.Wrap(storeUnderTest), masks, nil)
+		_, err := backfill.RunCodex(context.Background(), &codex.Capture{Store: st, AccountID: account, Root: codex.Root(from)}, nil)
+		must(t, err)
+		cs := connectClient(t, newTools(st, session.Config{ProjectsDir: t.TempDir(), CodexSessionsDir: to}).Server(), nil)
+
+		wantError(t, call(t, cs, "restore_session", obj{"session_id": id, "projects_dir": t.TempDir()}), "Codex session "+id+" is not restored: a project folder can only be given for a session of Claude Code; Codex finds a session by its id, in codexSessionsDir")
+		res := okJSON[obj](t, call(t, cs, "restore_session", obj{"session_id": id}))
+		notice, _ := res["notice"].(string)
+		if res["resume_command"] != "codex resume "+id || res["files_written"] != 1.0 || !strings.Contains(notice, "1 line in 1 file") {
+			t.Errorf("result = %v", res)
+		}
+		if want := []any{map[string]any{"path": filepath.Join(to, rel), "thread_id": id}}; !reflect.DeepEqual(res["files"], want) {
+			t.Errorf("files = %v, want %v", res["files"], want)
+		}
+		raw, err := os.ReadFile(filepath.Join(to, rel))
+		if err != nil || string(raw) != strings.ReplaceAll(content, key, "[REDACTED:api-key]") {
+			t.Errorf("restored %q, %v", raw, err)
 		}
 	})
 }

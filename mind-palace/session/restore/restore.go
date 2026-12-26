@@ -1,5 +1,6 @@
-// Package restore rebuilds a captured session's files (transcript, subagent
-// transcripts and the stored blobs) in the layout Claude Code reads them from.
+// Package restore puts a captured session's files back on disk: for Claude Code
+// the transcript, the subagent transcripts and the stored blobs, in the layout
+// it reads them from, and for Codex the rollout files (codex.go).
 package restore
 
 import (
@@ -22,18 +23,35 @@ const (
 
 // Args select the session to restore. ProjectPath overrides the project
 // directory derived from the stored session; ProjectsDir is the root the
-// project directory is created in.
+// project directory is created in, DefaultProjectsDir when it is empty. Both
+// are for a session of Claude Code: with either, one of Codex is refused.
+// CodexSessionsDir is the folder a session of Codex is written to.
 type Args struct {
-	SessionID   string `json:"session_id"`
-	ProjectPath string `json:"project_path,omitempty"`
-	ProjectsDir string `json:"projects_dir,omitempty"`
+	SessionID          string `json:"session_id"`
+	ProjectPath        string `json:"project_path,omitempty"`
+	ProjectsDir        string `json:"projects_dir,omitempty"`
+	DefaultProjectsDir string `json:"-"`
+	CodexSessionsDir   string `json:"-"`
 }
 
-// Result counts what was written and names what the store did not have.
+// Result counts what was written and names what the store did not have. The
+// last three are for a session of Codex: its files, the command that opens it,
+// and what to know of it.
 type Result struct {
-	FilesWritten int      `json:"files_written"`
-	BytesWritten int      `json:"bytes_written"`
-	Missing      []string `json:"missing"`
+	FilesWritten  int      `json:"files_written"`
+	BytesWritten  int      `json:"bytes_written"`
+	Missing       []string `json:"missing"`
+	Files         []File   `json:"files,omitempty"`
+	ResumeCommand string   `json:"resume_command,omitempty"`
+	Notice        string   `json:"notice,omitempty"`
+}
+
+// File is a rollout file of a restored Codex session. Unchanged says that it
+// was there already, with the same content.
+type File struct {
+	Path      string `json:"path"`
+	ThreadID  string `json:"thread_id"`
+	Unchanged bool   `json:"unchanged,omitempty"`
 }
 
 // blobTypes are the stored blob types, in the order missing ones are reported.
@@ -80,7 +98,8 @@ func (w *writer) write(path string, content []byte) error {
 	})
 }
 
-// Session writes the session's files under args.ProjectsDir (transcript,
+// Session puts the files of a session back: by the rules of codexSession for
+// one that Codex recorded, and otherwise under args.ProjectsDir (transcript,
 // subagents, subagent meta and tool results) and fileHistoryDir (file history).
 //
 // Writes are confined to those two directories: a session id or derived project
@@ -94,6 +113,12 @@ func Session(ctx context.Context, store session.Store, accountID string, args Ar
 	stored, err := store.GetSession(ctx, accountID, args.SessionID)
 	if err != nil {
 		return Result{}, fmt.Errorf("session %s: %w", args.SessionID, err)
+	}
+	if agent, _ := stored.String("agent"); agent == session.AgentCodex {
+		return codexSession(ctx, store, accountID, stored, args)
+	}
+	if args.ProjectsDir == "" {
+		args.ProjectsDir = args.DefaultProjectsDir
 	}
 	projDirName, err := projectDirName(stored, args)
 	if err != nil {

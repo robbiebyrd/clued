@@ -87,7 +87,7 @@ func RunCodex(ctx context.Context, c *codex.Capture, logger *slog.Logger) (Codex
 	if err != nil {
 		return r.stats, fmt.Errorf("the Codex sessions folder cannot be read: %w", err)
 	}
-	r.files, r.stats.Compressed = all.Files, all.Compressed
+	r.files, r.stats.Compressed = all.Files, len(all.Compressed)
 	for _, u := range all.Unread {
 		r.failed(codex.NewRollout(u.Rel), codex.Unreadable, u.Err)
 	}

@@ -815,25 +815,49 @@ func (a *App) sessionTranscriptCmd() *cobra.Command {
 
 func (a *App) sessionRestoreCmd() *cobra.Command {
 	var args restore.Args
+	var codexDir string
 	c := &cobra.Command{
-		Use:   "restore <session> [--project-path p] [--projects-dir d]",
-		Short: "Rebuild a session's transcript, subagent and blob files for Claude Code",
-		Args:  cobra.ExactArgs(1),
+		Use:   "restore <session> [--project-path p] [--projects-dir d] [--codex-sessions-dir d]",
+		Short: "Rebuild a session's files for Claude Code, or a Codex session's rollout files",
+		Long: `Write a captured session back to this machine. The session's agent decides
+which files these are.
+
+For a Claude Code session: the transcript, the subagents' transcripts, the
+tool-result blobs and the file-history backups.
+
+For a Codex session: every rollout file of it and of its subagents, line by
+line as Codex wrote it, and each file it was forked from that is not on this
+machine. They go to codexSessionsDir, or the folder of --codex-sessions-dir;
+codexCapture need not be on. The result names the files and the command that
+opens the session, "codex resume <id>". An existing file is never replaced,
+and when one file cannot be restored as it was, none is written. Text that was
+masked at capture stays masked, and the result has a notice.`,
+		Args: cobra.ExactArgs(1),
 	}
 	run := a.sessionAction(func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
 		cfg := a.sessionConfig()
-		if args.ProjectsDir == "" {
-			args.ProjectsDir = cfg.ProjectsDir
+		args.DefaultProjectsDir, args.CodexSessionsDir = cfg.ProjectsDir, cfg.CodexSessionsDir
+		if codexDir != "" {
+			dir, err := filepath.Abs(codexDir)
+			if err != nil {
+				return nil, err
+			}
+			args.CodexSessionsDir = dir
 		}
 		return restore.Session(ctx, store, svc.AccountID, args, cfg.FileHistoryDir)
 	})
 	c.RunE = func(cmd *cobra.Command, positional []string) error {
+		// An interrupted restore of a Codex session takes back what it wrote.
+		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		cmd.SetContext(ctx)
 		args.SessionID = positional[0]
 		return run(cmd, positional)
 	}
 	f := c.Flags()
-	f.StringVar(&args.ProjectPath, "project-path", "", "project directory to restore into (default: the session's own)")
-	f.StringVar(&args.ProjectsDir, "projects-dir", "", "Claude projects directory (default from the config)")
+	f.StringVar(&args.ProjectPath, "project-path", "", "for a Claude Code session: the project directory to restore into (default: the session's own)")
+	f.StringVar(&args.ProjectsDir, "projects-dir", "", "for a Claude Code session: the projects directory (default from the config)")
+	f.StringVar(&codexDir, "codex-sessions-dir", "", "for a Codex session: the sessions folder (default codexSessionsDir from the config)")
 	return c
 }
 
