@@ -99,7 +99,7 @@ S(os.environ["CLUED_SOCKET_PATH"], H).serve_forever()
 	writeExecutable(t, bin, "mind-palace", `#!/bin/sh
 if [ "$1 $2" = "session daemon" ]; then
   echo launch >> "`+launches+`"
-  CLUED_FAKE_PIDS="`+pids+`" exec python3 "`+filepath.Join(bin, "fake-daemon.py")+`"
+  CLUED_FAKE_PIDS="`+pids+`" exec python3 "`+filepath.Join(bin, "fake-daemon.py")+`" 3>&-
 fi
 exec "`+filepath.Join(binaryDir(t), "mind-palace")+`" "$@"
 `)
@@ -156,6 +156,7 @@ func main() {
 		panic(syscall.Exec(os.Getenv("CLUED_REAL_BINARY"), os.Args, os.Environ()))
 	}
 	add(os.Getenv("CLUED_FAKE_PIDS"), fmt.Sprint(os.Getpid()))
+	syscall.Close(3) // see trackBackground
 	sock := os.Getenv("CLUED_SOCKET_PATH")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
@@ -270,12 +271,12 @@ func TestCodexSessionStartStartsTheDaemon(t *testing.T) {
 
 	// The entry Codex runs: the synchronous run, which detaches the
 	// background run with the payload.
-	if r := runScript(t, launcher, body, env, "hook", "run", "--agent", "codex"); r.code != 0 {
+	r, wait := runScriptBackground(t, "", launcher, body, env, "hook", "run", "--agent", "codex")
+	if r.code != 0 {
 		t.Fatalf("hook run: %+v", r)
 	}
+	wait()
 	lines := waitForLines(t, events, 1)
-	time.Sleep(500 * time.Millisecond) // a second copy or launch would show by now
-	lines = waitForLines(t, events, 1)
 	if len(lines) != 1 || !strings.Contains(lines[0], `"session_id":"cx-daemon"`) || !strings.Contains(lines[0], `"clued_agent":"codex"`) {
 		t.Errorf("the daemon received %q, want the one SessionStart from codex", lines)
 	}
@@ -352,15 +353,15 @@ func TestCodexSessionStartStartsNoDaemon(t *testing.T) {
 			path, events, launches := launchingDaemon(t)
 			env, launcher := codexDaemonHome(t, path, "CLUED_FAKE_EVENTS="+events)
 			env = change(t, env, launcher)
-			// The background run itself, waited for: whatever it starts, it
-			// starts before it exits.
+			// The background run itself, waited for with whatever it starts.
 			cmd := exec.Command(filepath.Join(binaryDir(t), "mind-palace"), "hook", "run", "--agent", "codex", "--background")
 			cmd.Env = env
 			cmd.Stdin = strings.NewReader(body)
+			wait := trackBackground(t, cmd)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("hook run: %v %s", err, out)
 			}
-			time.Sleep(300 * time.Millisecond)
+			wait()
 			if n := countLines(launches); n != 0 {
 				t.Errorf("%d daemon launches, want none", n)
 			}
@@ -391,7 +392,7 @@ func TestCodexSessionStartStartsTheRealDaemon(t *testing.T) {
 	// one that never gets as far as daemon.pid is stopped too.
 	bin, pids := t.TempDir(), filepath.Join(t.TempDir(), "pids")
 	writeExecutable(t, bin, "mind-palace", `#!/bin/sh
-[ "$1 $2" = "session daemon" ] && echo $$ >> "`+pids+`"
+if [ "$1 $2" = "session daemon" ]; then echo $$ >> "`+pids+`"; exec 3>&-; fi
 exec "`+filepath.Join(binaryDir(t), "mind-palace")+`" "$@"
 `)
 	stopRecorded(t, pids)
