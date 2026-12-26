@@ -56,9 +56,6 @@ const codexTries = 3
 // store still answers.
 const storeErrors = 5
 
-// noSession is an id that no session has.
-const noSession = "00000000-0000-0000-0000-000000000000"
-
 // RunCodex stores every rollout file under c.Root, in the order of the times
 // in their names, with the rules of package codex. c has all but Stored and
 // Past, which RunCodex sets. A nil logger uses slog.Default().
@@ -103,7 +100,7 @@ func RunCodex(ctx context.Context, c *codex.Capture, logger *slog.Logger) (Codex
 			continue
 		}
 		r.storeErrors = 0
-		if err := r.answers(ctx); err != nil {
+		if err := session.Answers(ctx, r.Store, r.AccountID); err != nil {
 			r.notTried(ctx, r.files[i+1:], err)
 			break
 		}
@@ -215,17 +212,6 @@ func (r *codexRun) count(f *codex.Rollout, err error) {
 		}
 		r.failed(f, reason, err)
 	}
-}
-
-// answers asks the store for a session that it does not have. A store can
-// refuse some files and take the others, and those must not end each run at the
-// same place. One that does not answer lets every file wait for its timeout.
-func (r *codexRun) answers(ctx context.Context) error {
-	_, err := r.Store.GetSession(ctx, r.AccountID, noSession)
-	if errors.Is(err, session.ErrNotFound) {
-		return nil
-	}
-	return err
 }
 
 // notTried counts the files that are left when the store does not answer.
