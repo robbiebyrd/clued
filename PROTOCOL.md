@@ -1694,7 +1694,11 @@ run.
 no event names it, it is tried again after 2 seconds, doubled up to 10 minutes. A file
 that is not stored further is noted once for each `reason` of section 4.3.1 (only
 `store-error` is never given), and looked at again as the daemon does, when an event
-names it or it changes. `session status` does not know of these: it asks the daemon.
+names it or it changes. With `unreadable`, `not-taken` and `previous-file`, which can
+pass while the file stays the same, it is tried again every 10 minutes by the hook of
+any session, until 30 days after its last change. `since` waits for it that long. It
+waits as well for a folder that cannot be read, which is noted once. `session status`
+does not know of these: it asks the daemon.
 
 **Limits.** The newest `token_count` line of what was just sent gives a
 `LimitsSampled` event, by the rules of section 5.1. The last sample is the one `hook

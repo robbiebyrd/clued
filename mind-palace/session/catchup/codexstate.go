@@ -19,9 +19,10 @@ import (
 
 // The state of the Codex catch-up lies beside that of Claude Code's sessions:
 // codex.json for the whole folder, and codex-<hash of the id>.json for each
-// session, with codex-<hash>-looked.json when folders are excluded. It holds paths, ids, numbers, hashes and times, and nothing of what
-// a line says. What the server has is what counts: a state that is lost,
-// damaged or of another version costs time and no line.
+// session, with codex-<hash>-looked.json when folders are excluded. It
+// holds paths, ids, numbers, hashes and times, and nothing of what a line says.
+// What the server has is what counts: a state that is lost, damaged or of
+// another version costs time and no line.
 const (
 	codexStateVersion = 1
 	// maxCodexFiles bounds the files that a session's state names. The ones
@@ -52,7 +53,8 @@ type codexState struct {
 	Since time.Time `json:"since"`
 	// Refused is the server that does not take the lines of Codex.
 	Refused *codexRefusal `json:"refused,omitempty"`
-	// Noted is the hashes of the paths that were reported as no rollout files.
+	// Noted is the hashes of the paths that were reported: no rollout files, or
+	// not to be read.
 	Noted  []string  `json:"noted,omitempty"`
 	Pruned time.Time `json:"pruned,omitzero"`
 }
@@ -94,6 +96,17 @@ type codexFile struct {
 func (f *codexFile) sound() bool {
 	return f != nil && f.Offset >= 0 && f.Lines >= 0 && f.FirstSeq >= 0 && f.Next >= 0 &&
 		f.LastStart >= 0 && f.LastStart <= f.Offset && (f.Offset == 0) == (f.Lines == 0) && (f.LastHash == "") == (f.Lines == 0)
+}
+
+// canPass reports whether the file is stopped for a reason that can go away
+// without a change of the file. Then it is tried again, until it is older than
+// anybody waits for.
+func (f *codexFile) canPass() bool {
+	switch f.Stopped {
+	case codex.Unreadable, codex.NotTaken, codex.PreviousFile:
+		return time.Since(f.ModTime) < codexPatience
+	}
+	return false
 }
 
 func shortHash(s string) string {

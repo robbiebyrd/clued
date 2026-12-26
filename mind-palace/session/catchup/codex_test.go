@@ -1199,6 +1199,117 @@ func TestCodexStoppedFilesAreNotedOnce(t *testing.T) {
 	f.same(codexThread, "", text)
 }
 
+// forgetful is a server that loses the list of a session's files while drops
+// is set.
+type forgetful struct {
+	*codexServer
+	drops bool
+}
+
+func (s *forgetful) UpsertSession(ctx context.Context, in session.Session) error {
+	if s.drops {
+		in.RolloutFiles = nil
+	}
+	return s.codexServer.UpsertSession(ctx, in)
+}
+
+// A reason that can pass is no end: the file is tried again now and then, also
+// when its session has ended and only the events of others come.
+func TestCodexAStoppedFileIsTriedAgainOnceItsReasonPassed(t *testing.T) {
+	last := codexLines("the last words", 2)
+	one := rollout(codexThread, codexThread, created, "/w", 1)
+	hide := func(t *testing.T, path string) func() {
+		if err := os.Chmod(path, 0); err != nil || os.Getuid() == 0 {
+			t.Skip("every file can be read", err)
+		}
+		return func() {
+			if err := os.Chmod(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for reason, c := range map[string]struct {
+		breaks func(t *testing.T, f *codexFixture) (repair func())
+		want   string
+	}{
+		codex.Unreadable: {func(t *testing.T, f *codexFixture) func() {
+			path := f.write(codexName("10-00-00", codexThread), one)
+			f.clean(path)
+			appendTo(t, path, last)
+			return hide(t, path)
+		}, one + last},
+		codex.PreviousFile: {func(t *testing.T, f *codexFixture) func() {
+			path := f.write(codexName("10-00-00", codexThread), `{"type":"other"}`+"\n")
+			f.write(codexName("11-00-00", codexThread+"_"+codexChild), rollout(codexThread, codexThread, "2026-12-23T11:00:00Z", "/w", 0)+last)
+			return func() { write(t, path, one) }
+		}, one + rollout(codexThread, codexThread, "2026-12-23T11:00:00Z", "/w", 0) + last},
+		codex.NotTaken: {func(t *testing.T, f *codexFixture) func() {
+			f.write(codexName("10-00-00", codexThread), one+last)
+			st := &forgetful{f.st, true}
+			f.c.Store = st
+			return func() { st.drops = false }
+		}, one + last},
+	} {
+		t.Run(reason, func(t *testing.T) {
+			f := newCodexFixture(t)
+			repair := c.breaks(t, f)
+			all, err := f.c.Root.ListAll()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, file := range all.Files {
+				f.aged(filepath.Join(f.root, file.Rel), time.Hour)
+			}
+			r := &codexRun{Codex: f.c}
+			r.updateFolder(func(st *codexState) { st.Since = time.Now().Add(-2 * time.Hour) })
+			if rep := f.relay(); !strings.Contains(strings.Join(rep.Notes, "\n"), reason) {
+				t.Fatalf("notes = %q, want the reason", rep.Notes)
+			}
+			f.clean() // noted once
+			repair()
+			f.clean()
+			f.forgetTries(codexThread)
+			f.clean()
+			f.same(codexThread, "", c.want)
+			f.clean()
+			if st, _ := r.loadFolder(); time.Since(st.Since) > time.Minute {
+				t.Errorf("since = %v: it stays behind", st.Since)
+			}
+		})
+	}
+
+	t.Run("a folder", func(t *testing.T) {
+		f := newCodexFixture(t)
+		path := f.write(codexName("10-00-00", codexThread), one)
+		f.clean(path)
+		appendTo(t, path, last)
+		f.aged(path, time.Hour)
+		(&codexRun{Codex: f.c}).updateFolder(func(st *codexState) { st.Since = time.Now().Add(-2 * time.Hour) })
+		repair := hide(t, filepath.Dir(path))
+		if rep := f.relay(); len(rep.Notes) != 1 || !strings.Contains(rep.Notes[0], filepath.Join("12", "23")) {
+			t.Errorf("notes = %q, want one that names the folder", rep.Notes)
+		}
+		f.clean() // noted once
+		repair()
+		f.clean()
+		f.same(codexThread, "", one, last)
+	})
+
+	t.Run("not for ever", func(t *testing.T) {
+		f := newCodexFixture(t)
+		path := f.write(codexName("10-00-00", codexThread), one)
+		f.clean()
+		defer hide(t, path)()
+		f.aged(path, codexKeep+time.Hour)
+		r := &codexRun{Codex: f.c}
+		r.updateFolder(func(st *codexState) { st.Since = time.Now().Add(-codexKeep - 2*time.Hour) })
+		f.relay()
+		if st, _ := r.loadFolder(); time.Since(st.Since) > time.Minute {
+			t.Errorf("since = %v: a file as old as that holds it", st.Since)
+		}
+	})
+}
+
 // One file that the server does not take does not hold the others.
 func TestCodexAFailureHoldsOnlyItsFile(t *testing.T) {
 	f := newCodexFixture(t)

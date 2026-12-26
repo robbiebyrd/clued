@@ -28,6 +28,9 @@ const (
 	// when it changes, and codexRecheckIdle when it does not.
 	codexRecheck     = time.Minute
 	codexRecheckIdle = 10 * time.Minute
+	// codexPatience is how long after its last change a file is tried again
+	// whose reason can pass.
+	codexPatience = codexKeep
 	// codexMaxRetry is the longest wait after failures of a file that the
 	// event does not name.
 	codexMaxRetry = 10 * time.Minute
@@ -189,21 +192,26 @@ func (r *codexRun) named() []string {
 			}
 			continue
 		}
-		st, _ := r.loadFolder()
-		key := shortHash(path)
-		known := slices.Contains(st.Noted, key)
-		if !known {
-			r.updateFolder(func(st *codexState) {
-				if known = slices.Contains(st.Noted, key); !known {
-					st.Noted = append(st.Noted[max(0, len(st.Noted)-maxCodexNoted+1):], key)
-				}
-			})
-		}
-		if !known {
-			r.note("the transcript path of a hook event is not a rollout file in the Codex sessions folder; not read: %q: %v (noted once)", path, err)
-		}
+		r.noteOnce(path, "the transcript path of a hook event is not a rollout file in the Codex sessions folder; not read: %q: %v (noted once)", path, err)
 	}
 	return out
+}
+
+// noteOnce is note, unless an earlier run noted something of that path.
+func (r *codexRun) noteOnce(path, format string, args ...any) {
+	key := shortHash(path)
+	st, _ := r.loadFolder()
+	known := slices.Contains(st.Noted, key)
+	if !known {
+		r.updateFolder(func(st *codexState) {
+			if known = slices.Contains(st.Noted, key); !known {
+				st.Noted = append(st.Noted[max(0, len(st.Noted)-maxCodexNoted+1):], key)
+			}
+		})
+	}
+	if !known {
+		r.note(format, args...)
+	}
 }
 
 // Files is a part of codex.Others. The root is listed once in a run, and again
@@ -239,6 +247,9 @@ func (r *codexRun) sweep(ctx context.Context) {
 		return
 	}
 	folder, _ := r.loadFolder()
+	for _, u := range all.Unread {
+		r.noteOnce(u.Rel, "a folder or file below the Codex sessions folder cannot be read; it is tried again: %v (noted once)", u.Err)
+	}
 	type candidate struct {
 		codex.File
 		tried   time.Time
@@ -251,6 +262,9 @@ func (r *codexRun) sweep(ctx context.Context) {
 		if f.ModTime.Before(since) {
 			since = f.ModTime
 		}
+	}
+	if oldest := time.Now().Add(-codexPatience); len(all.Unread) > 0 { // what changed there is not known
+		pending(codex.File{ModTime: later(folder.Since, oldest)})
 	}
 	// A state names all files of its session, so it is read once, not for each.
 	states := map[string]codexSessionState{}
@@ -321,6 +335,13 @@ func (r *codexRun) sweep(ctx context.Context) {
 	})
 }
 
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
 // sessionOf is the session that a file's first line names, or else the thread
 // in its name. ready is false while there is no first line, or no file.
 func (r *codexRun) sessionOf(rel string) (id string, ready bool) {
@@ -346,8 +367,8 @@ func (st *codexSessionState) skip(file codex.File, named bool) (skip, done bool)
 	case f.Stopped != "" && !same:
 		return ago < codexRecheck, false
 	case f.Stopped != "":
-		skip = !named || ago < codexRecheckIdle
-		return skip, skip
+		done = !f.canPass()
+		return ago < codexRecheckIdle || done && !named, done
 	case f.Done && same:
 		return true, true
 	case f.Failures > 0 && !named:
@@ -499,7 +520,8 @@ func (s *codexSession) pull(ctx context.Context, rel string) (*codexFile, error)
 			}
 			s.run.note("the Codex rollout file %s is not stored further: %s", rel, why)
 		}
-		f.Done, f.Stopped, f.Failures = true, stopped.Reason, 0
+		f.Stopped, f.Failures = stopped.Reason, 0
+		f.Done = !f.canPass()
 	case errors.Is(err, codex.ErrWait):
 	case isTooOld(err):
 		s.run.tooOld = true
