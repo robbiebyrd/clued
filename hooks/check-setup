@@ -50,10 +50,13 @@ fi
 # directory, derived from its git origin the way the server's projects.Slug
 # does: host and path lower-cased, user info, port, the leading "/" and a
 # trailing ".git" removed, "/" encoded as "__", other characters replaced by
-# "-". It prints nothing (and fails) when there is no origin.
+# "-". It prints nothing (and fails) when there is no origin. The repository
+# is the folder's, whatever GIT_DIR and its like name: the variables unset are
+# those of gitinfo.FolderEnv.
 project_slug() {
   local origin host path rest part parts slug
-  origin=$(git remote get-url origin 2>/dev/null) || return 1
+  origin=$(unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG
+    git remote get-url origin 2>/dev/null) || return 1
   origin=$(printf '%s' "$origin" | tr '[:upper:]' '[:lower:]' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')
   [[ -n "$origin" ]] || return 1
   if [[ "$origin" == *://* ]]; then
