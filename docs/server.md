@@ -825,7 +825,11 @@ Nothing stays resident. In remote mode:
 - Catch-up state lives under `~/.claude/plugins/data/clued/catchup/<session>.json`
   (byte offset, line sequence, per-artifact size and mtime), with a
   `<session>.lock` that serializes concurrent hooks of one session; a relay
-  that finds the lock held leaves the work to the next hook.
+  that finds the lock held leaves the work to the next hook. The state is also
+  saved while a relay works, so one that is cut off is not repeated.
+- A tool result of 16 MiB or more, or a file-history file of more than 12 MiB,
+  is too large for every store. It is left out by its size, without being read,
+  and the other files go on (PROTOCOL.md §4.3).
 - With `codexCapture` on, the hooks of Codex (`hook run --agent codex
   --background`) send the new lines of Codex's rollout files the same way, with
   their state in the same folder (`codex.<hash>.json`, `codex-<hash>.json`). The server
@@ -837,8 +841,8 @@ Nothing stays resident. In remote mode:
   is buffered in the write-ahead log, `events.wal` next to `config.json`
   (or `walPath`), and replayed in order by the first relay that reaches the server; transcript
   lines are not buffered, they are re-read from the file by offset. A failed
-  catch-up leaves the offset unchanged, so the next hook retries from the
-  same place. A single line too large to store is skipped, with a note in
+  catch-up keeps the offset of the last batch stored, so the next hook goes on
+  from there. A single line too large to store is skipped, with a note in
   `hook.log`, and the rest of the session goes on (PROTOCOL.md §7.3, "Large
   lines"). An event that can never be stored is dropped with such a note
   too, instead of being sent again by every hook (PROTOCOL.md §4.2).

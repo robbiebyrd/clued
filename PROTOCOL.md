@@ -1393,6 +1393,14 @@ another reason (section 7.3, "Large lines"), is skipped: the daemon logs a warni
 (`seq`; for subagent lines the file and `lines`), never its content, and goes
 on with the next line. Enrichers run over new documents every five seconds.
 
+A file whose content no store takes is not read, in the daemon and in the
+catch-up (section 4.4): a tool result or a subagent's meta file of 16 MiB or
+more, and a file-history file of more than 12,582,909 bytes, which is 16 MiB as
+base64. The size on the disk counts. A tool result that only `redactAtCapture`
+would have made small enough is therefore not stored either. The daemon logs one
+error line with the session and the file (`artifact`), and looks at the file
+again when it changes.
+
 An event of Codex names a rollout file instead. With `codexCapture` off the
 rule above holds for it too: the path is outside `projectsDir`, so it is not
 read.
@@ -1628,17 +1636,22 @@ Instead of a resident tailer, `hook run --background` pushes one session's delta
 every event (`session/catchup`). For Codex, section 4.4.2 takes the place of this
 one. State lives under
 `~/.claude/plugins/data/clued/catchup/`: `<session_id>.lock` (created
-exclusively, stale after a minute; a held lock skips the run) and
-`<session_id>.json`:
+exclusively, with the process id and the time of its run as its content; stale
+after a minute; a held lock skips the run) and `<session_id>.json`:
 
 ```json
 {"offset": 0, "seq": 0, "artifacts": {"<key>": {"size": 0, "mtime": "…", "offset": 0, "seq": 0}}, "refused": {"<key>": true}}
 ```
 
+A run whose lock has another content, because a later run took it over, writes no
+state and leaves the lock.
+
 Transcript lines after `offset` go up in batches of at most 500 lines and 4
 MiB of JSON (a longer line goes alone; a shrunken file resets the state),
 then changed artifact files and subagent lines under the two watched
-directories. A subagent transcript's new lines go up as
+directories, those with the fewest new bytes first: a file that takes all the
+time a hook has holds up no smaller one. When the time is over, no further file
+is begun. A subagent transcript's new lines go up as
 `PUT /subagent-lines` arrays with the same limits, and its entry in
 `artifacts` advances after each one. A line that is too large to store
 (section 7.3, "Large lines") is counted and passed: `offset` and `seq` move
@@ -1649,8 +1662,16 @@ nothing of their content: `catch-up: 1 line too large to store, skipped`, or
 When a batch fails (a timeout, a server error), the entry keeps the
 `offset` and `seq` of the batches already stored with a `size` of `-1`, which
 no file has, so the next run sends only the lines not yet stored. A blob the
-server refuses as too large is recorded under `refused` and not retried until its file changes; a blob that fails
-otherwise is left out of `artifacts` and sent again by the next run. The
+server refuses as too large is recorded under `refused` and not retried until its file changes, and so is a file
+that no store takes, which is neither read nor masked (section 4.3); a blob that fails
+otherwise is left out of `artifacts` and sent again by the next run.
+
+The state is written at the end of a run, also of one that failed or whose time
+is over, and on the way: once the new transcript lines are stored, and after a
+batch or a file when the last write is 250 ms ago. Each write replaces the file
+as a whole, and names nothing that is not stored. So a run that is killed leaves
+at most the work of its last 250 ms, and of the write it was in, to be sent
+again. The
 daemon's artifact watcher (section 4.3) batches subagent lines the same way. The state's `model` is the model the pushed
 lines last named, so each change is recorded once (section 4.5).
 

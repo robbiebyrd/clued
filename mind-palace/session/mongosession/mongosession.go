@@ -55,7 +55,7 @@ const (
 	// maxDocument is the largest document MongoDB stores, in bytes, and
 	// maxDepth how many documents and arrays it can have in one another, the
 	// document itself included.
-	maxDocument = 16 << 20
+	maxDocument = session.MaxDocument
 	maxDepth    = 180
 )
 

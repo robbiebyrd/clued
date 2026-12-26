@@ -680,3 +680,65 @@ func TestWatchArtifactsNamesALineTooLargeToStore(t *testing.T) {
 		t.Errorf("log = %q, want one line without the content", out)
 	}
 }
+
+// The daemon neither reads nor stores a file above the limit, and logs it once.
+func TestWatchArtifactsRefusesALargeFileByItsSize(t *testing.T) {
+	st := memsession.New()
+	sessionDir := filepath.Join(t.TempDir(), "s")
+	huge := filepath.Join(sessionDir, "tool-results", "a-huge.txt")
+	mkdir(t, filepath.Dir(huge))
+	write(t, huge, "")
+	if err := errors.Join(os.Truncate(huge, 64<<20), os.Chmod(huge, 0)); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(sessionDir, "tool-results", "b.txt"), "b")
+	logs := &lockedBuffer{}
+	opts := fast
+	opts.Logger = slog.New(slog.NewTextHandler(logs, nil))
+	stop := WatchArtifacts("sess-huge", sessionDir, "", account, host, st, opts)
+	defer stop()
+	eventually(t, "the other file", func() bool { return len(blobs(t, st, "sess-huge")) == 1 })
+	write(t, filepath.Join(sessionDir, "tool-results", "c.txt"), "c")
+	eventually(t, "a later file", func() bool { return len(blobs(t, st, "sess-huge")) == 2 })
+	if out := logs.String(); strings.Count(out, "\n") != 1 || !strings.Contains(out, "artifact=tool-results/a-huge.txt") || !strings.Contains(out, "too large") {
+		t.Errorf("log = %q, want one line that names the file", out)
+	}
+}
+
+// The limit is that of the content as it is stored: file history grows by a
+// third as base64.
+func TestTheLargestFileThatIsRead(t *testing.T) {
+	root := t.TempDir()
+	sessionDir, history := filepath.Join(root, "s"), filepath.Join(root, "fh")
+	want := []string{"file-history/fits", "tool-results/fits"}
+	for path, size := range map[string]int64{
+		filepath.Join(sessionDir, "tool-results", "fits"):  session.MaxDocument - 1,
+		filepath.Join(sessionDir, "tool-results", "large"): session.MaxDocument,
+		filepath.Join(history, "fits"):                     session.MaxDocument/4*3 - 3,
+		filepath.Join(history, "large"):                    session.MaxDocument/4*3 - 2,
+	} {
+		mkdir(t, filepath.Dir(path))
+		write(t, path, "")
+		if err := os.Truncate(path, size); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seen, counts, err := MirrorArtifacts(context.Background(), memsession.New(), account, "sess-limit", sessionDir, history, host, nil)
+	var keys []string
+	for key := range seen {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	if counts.Blobs != 2 || !reflect.DeepEqual(keys, want) {
+		t.Errorf("stored %v, want %v", keys, want)
+	}
+	refused := FileErrors(err)
+	if len(refused) != 2 {
+		t.Fatalf("errors: %v", err)
+	}
+	for _, fe := range refused {
+		if fe.Op != OpStore || !errors.Is(fe, session.ErrTooLarge) || filepath.Base(fe.Key) != "large" {
+			t.Errorf("error: %v", fe)
+		}
+	}
+}
