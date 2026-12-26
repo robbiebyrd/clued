@@ -2,7 +2,8 @@
 // session, once: the transcript lines written since the previous run and the
 // subagent lines and blobs whose files changed. It is what a short-lived hook
 // relay runs in place of a resident tailer, with its progress kept in a state
-// file and concurrent runs for the same session serialized by a lock file.
+// file and concurrent runs for the same session serialized by a lock file. Codex
+// does it for the rollout files of Codex (codex.go).
 package catchup
 
 import (

@@ -23,6 +23,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/collect/sources/sessionsource"
 	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 	"github.com/robbiebyrd/clued/mind-palace/session/hostinfo"
 	"github.com/robbiebyrd/clued/mind-palace/session/ingest"
@@ -503,10 +504,11 @@ func (a *App) postSnapshot(ctx context.Context, root string, result prime.Result
 	if err != nil {
 		return err
 	}
-	svc := &ingest.Service{Store: store, AccountID: session.AccountIDFor(cfg), Host: hostinfo.Read(), WALPath: cfg.WalPath}
+	svc := &ingest.Service{Store: store, AccountID: session.AccountIDFor(cfg), Host: hostinfo.Read(), WALPath: cfg.WalPath,
+		MayStore: relayMayStore(cfg, filepath.Dir(absPath(a.sess.configPath)), &problems{})}
 	err = snapshot.Insert(ctx, svc, snapshotEvent(root, result))
-	if errors.Is(err, snapshot.ErrNoSession) {
-		return nil // no session to attach the report to: nothing to store
+	if errors.Is(err, snapshot.ErrNoSession) || errors.Is(err, codex.ErrExcluded) {
+		return nil // no session to attach the report to, or an excluded one: nothing to store
 	}
 	return err
 }

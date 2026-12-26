@@ -593,8 +593,8 @@ type Store interface {
 	// remote store.
 	AgentEventSessions(ctx context.Context, agent string) ([]SessionRef, error)
 	// HasHookEvent reports whether a hook of agent sent an event of the
-	// session: one that names the agent in clued_agent, which the records
-	// clued writes itself do not. It counts the account's events and those
+	// session: one that names the agent in clued_agent and is no record that
+	// clued writes itself (CluedRecordNames). It counts the account's events and those
 	// without an account, as an event that a hook left in the write-ahead
 	// log is stored. ErrUnsupported on a remote store.
 	HasHookEvent(ctx context.Context, accountID, sessionID, agent string) (bool, error)

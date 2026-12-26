@@ -12,6 +12,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
 	"github.com/robbiebyrd/clued/mind-palace/server/sessionapi"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/remotesession"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessionmcp"
@@ -50,6 +51,28 @@ func remoteTools(t *testing.T, backing *memsession.Store) (*sessionmcp.Tools, *h
 		return remotesession.New(c), nil
 	}
 	return sessionmcp.New(cfg, connect, account), srv
+}
+
+func TestPrimeContextStoresNoSnapshotThatMayNotBeStored(t *testing.T) {
+	backing := memsession.New()
+	root := t.TempDir()
+	seedSession(t, backing, account, "sess-remote", filepath.ToSlash(root), "")
+	tools, _ := remoteTools(t, backing)
+	asked := ""
+	tools.MayStore = func(_ context.Context, event session.Doc) error {
+		asked, _ = event.String("session_id")
+		return codex.ErrExcluded
+	}
+	if res := call(t, connectClient(t, tools.Server(), nil), "prime_context", obj{"cwd": root}); res.IsError {
+		t.Fatalf("tool error: %s", text(t, res))
+	}
+	full, err := backing.FullSession(context.Background(), account, "sess-remote")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if events, _ := full["hook_events"].([]session.Doc); len(events) != 0 || asked != "sess-remote" {
+		t.Errorf("hook_events = %v, asked for %q", events, asked)
+	}
 }
 
 func TestPrimeContextInsertsASnapshotThroughTheRemoteStore(t *testing.T) {

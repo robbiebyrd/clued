@@ -191,6 +191,9 @@ type Daemon struct {
 	// (Unix nanoseconds).
 	plainOTLPWarned atomic.Int64
 	codex           *codexWatch // nil without Config.CodexCapture
+	codexGone       sync.Map    // the sessions that codexLeft logged
+	codexHeld       sync.Map    // the sessions that codexWaits logged
+	codexGate       *codexGate  // nil without Config.ExcludePaths
 }
 
 // New builds a Daemon. With Options.Events it makes the event token file
@@ -245,6 +248,9 @@ func New(opts Options) *Daemon {
 	}
 	if opts.Config.CodexCapture && opts.Config.CodexSessionsDir != "" {
 		d.codex = d.newCodexWatch()
+	}
+	if d.codexGate = d.newCodexGate(); d.codexGate != nil {
+		d.ingest.MayStore = d.codexGate.mayStore
 	}
 	return d
 }
@@ -470,6 +476,9 @@ func (d *Daemon) exportTrace(sessionID string) {
 		select {
 		case <-time.After(delay):
 		case <-d.ctx.Done():
+			return
+		}
+		if d.hasLeft(sessionID) { // its end waited, and was told meanwhile
 			return
 		}
 		ctx, cancel := context.WithTimeout(d.ctx, 30*time.Second)

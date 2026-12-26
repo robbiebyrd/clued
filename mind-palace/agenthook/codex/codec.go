@@ -89,6 +89,9 @@ var canonicalNames = map[string]agenthook.ToolKind{
 	"web_search":  agenthook.ToolFetch,
 }
 
+// RunsCommand reports whether the native tool runs a shell command.
+func RunsCommand(name string) bool { return toolKindFor(name) == agenthook.ToolShell }
+
 // toolKindFor classifies a native tool name; MCP names classify as ToolMCP.
 func toolKindFor(name string) agenthook.ToolKind {
 	if parseMCPName(name) != nil {

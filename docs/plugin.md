@@ -187,3 +187,6 @@ order they answer one event:
   SessionEnd the session's trace, and last the code sync with what is left,
   at most 3 seconds). The warming keeps the context cache of the event's
   project warm in remote mode (in local mode the daemon warms its own).
+- **`codex-long-try`** (background, Codex only, after the others): in remote mode it
+  gives a transcript line that the capture had no time for up to 60 seconds. Codex
+  does not wait for it.

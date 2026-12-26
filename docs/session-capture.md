@@ -57,13 +57,15 @@ clued server never moves a document from one account to another: see
 
 ### Codex sessions
 
-With `codexCapture` on, the local daemon also stores the transcripts of Codex
-sessions, from the files Codex keeps under `codexSessionsDir`, as Codex wrote
-them. It is off by default. `session backfill --codex` imports old sessions, and
+With `codexCapture` on, the transcripts of Codex sessions are stored too, from the
+files Codex keeps under `codexSessionsDir`, as Codex wrote them. The local daemon
+does it, and in [remote mode](../README.md#remote-mode), where no daemon runs,
+Codex's hooks send them to the server. It is off by default. `session backfill --codex` imports old sessions, and
 `session restore` writes a session back for `codex resume`.
 [clued in Codex](codex.md) says how to do all three, what is recorded, what does
 not work yet and what to do when a session or a hook is missing;
-[PROTOCOL.md](../PROTOCOL.md#431-codex-rollout-files) has the exact rules.
+[PROTOCOL.md](../PROTOCOL.md#431-codex-rollout-files) has the exact rules, with
+[those of remote mode](../PROTOCOL.md#442-codex-rollout-files-remote-mode).
 
 ## Data model
 
@@ -269,7 +271,7 @@ clued keeps a memory of the project: notes, handoffs, a pinned note and the day,
 | `serverInsecure` | `false` | `CLUED_SERVER_INSECURE` | Allow a plain `http://` server URL off loopback; never set it outside a network you trust |
 | `redactAtCapture` | off; `/clued-setup` writes `true` | `CLUED_REDACT_AT_CAPTURE` | Mask API keys, AWS access key ids, JWTs, GitHub and Slack tokens, PEM private keys, the login in an address and `<private>…</private>` spans in everything captured before it is written or sent to the server, also right after a written escape such as `\n` and in the keys of an object. Of an address only the login is masked: `https://me:secret@host/a.git` becomes `https://[REDACTED:url-login]@host/a.git`. The user name of `ssh://git@host` stays. Write the special characters of a password as percent codes (`%5C` for a backslash): with some of them as they are, the login is not recognised ([which ones](../PROTOCOL.md#111-the-plugin-config-claudepluginsdatacluedconfigjson)) |
 | `redactPatterns` | `[]` | | More regular expressions to mask with `redactAtCapture` (e-mail addresses, internal host names), in texts, not in the keys of an object |
-| `codexCapture` | `false` | `CLUED_CODEX_CAPTURE` | `true` has the local daemon store the transcripts of Codex sessions too (see [clued in Codex](codex.md)); local mode only; restart the daemon after you change it |
+| `codexCapture` | `false` | `CLUED_CODEX_CAPTURE` | `true` stores the transcripts of Codex sessions too: the daemon in local mode (restart it after you change this), Codex's hooks in remote mode (see [clued in Codex](codex.md)) |
 | `codexSessionsDir` | `~/.codex/sessions` | `CLUED_CODEX_SESSIONS_DIR` | Where Codex keeps its session files (`$CODEX_HOME/sessions` when `CODEX_HOME` is set) |
 | `excludePaths` | `[]` | | Globs over the session's directory (`["~/work/client-*"]`): sessions in or below a match are never stored; restart the daemon after you change it |
 | `captureContent` | `true` | `CLUED_CAPTURE_CONTENT` | `false` captures metadata only: no transcript lines or artifact files, hook events without prompts, tool inputs (file paths aside) or responses, no session titles. In remote mode the server sets it (`session config-pull`) when it keeps metadata only for the account |

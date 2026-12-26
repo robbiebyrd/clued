@@ -102,6 +102,9 @@ type Tools struct {
 	// again, the code tools being added once it is (DefaultCodeRecheck
 	// when zero, never when negative).
 	CodeRecheck time.Duration
+	// MayStore is the ingest.Service.MayStore of a snapshot that goes to a
+	// clued server; nil stores each.
+	MayStore func(ctx context.Context, event session.Doc) error
 
 	cfg       session.Config
 	accountID string
@@ -552,7 +555,7 @@ func (t *Tools) snapshot(ctx context.Context, root string, result prime.Result) 
 	if err != nil {
 		return
 	}
-	_ = snapshot.Insert(ctx, &ingest.Service{Store: store, AccountID: t.accountID, Host: hostinfo.Read(), WALPath: t.cfg.WalPath}, ev)
+	_ = snapshot.Insert(ctx, &ingest.Service{Store: store, AccountID: t.accountID, Host: hostinfo.Read(), WALPath: t.cfg.WalPath, MayStore: t.MayStore}, ev)
 }
 
 // collector wires the prime collector for root over the tools' shared store.

@@ -245,7 +245,7 @@ type envelopeError struct {
 // Do sends method path to the server with in as the JSON body (none when
 // nil) and decodes the envelope's result into out (ignored when nil or when
 // the result is null). Requests carry Authorization: Bearer <token>,
-// User-Agent: clued/<Version> and a per-call timeout of c.Timeout.
+// User-Agent: clued/<Version> and a per-call timeout of c.Timeout, or WithTimeout's.
 //
 // Errors: 401 wraps ErrUnauthorized, 403 ErrForbidden, 413 ErrTooLarge and a
 // *Error, an envelope error of kind not_found ErrNotFound, any other failure is a
@@ -327,6 +327,14 @@ func (c *Client) Send(ctx context.Context, method, path string, header http.Head
 	return resp, err
 }
 
+type timeoutKey struct{}
+
+// WithTimeout is a context whose requests may take that long each, in the place
+// of the client's Timeout, for one that is known to need it.
+func WithTimeout(ctx context.Context, d time.Duration) context.Context {
+	return context.WithValue(ctx, timeoutKey{}, d)
+}
+
 // roundTrip performs one request with token as the bearer ("" sends none)
 // and reads the response; payload is sent with contentType when not nil.
 func (c *Client) roundTrip(ctx context.Context, method, path string, header http.Header, contentType string, payload []byte, token string) (*Response, error) {
@@ -335,6 +343,9 @@ func (c *Client) roundTrip(ctx context.Context, method, path string, header http
 		body = bytes.NewReader(payload)
 	}
 	timeout := c.Timeout
+	if d, ok := ctx.Value(timeoutKey{}).(time.Duration); ok {
+		timeout = d
+	}
 	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}

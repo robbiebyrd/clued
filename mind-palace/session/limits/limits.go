@@ -10,6 +10,7 @@
 package limits
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -42,6 +43,8 @@ const (
 // Input is the status line JSON, reduced to what the sample keeps. The
 // maps are stored as Claude Code sent them.
 type Input struct {
+	// Agent is the agent whose sample it is, "" for Claude Code.
+	Agent          string         `json:"-"`
 	SessionID      string         `json:"session_id"`
 	Cwd            string         `json:"cwd"`
 	TranscriptPath string         `json:"transcript_path"`
@@ -73,6 +76,9 @@ func (in Input) Event(at time.Time) session.Doc {
 		"session_id":      in.SessionID,
 		"cwd":             in.Cwd,
 		"sampled_at":      at.UTC().Format(time.RFC3339Nano),
+	}
+	if in.Agent != "" {
+		d["clued_agent"] = in.Agent
 	}
 	if in.Version != "" {
 		d["version"] = in.Version
@@ -130,6 +136,18 @@ func Due(prev *Sample, s Sample) bool {
 		return true
 	}
 	return false
+}
+
+// LastStored is the newest sample that the store has of a session, nil when it
+// has none.
+func LastStored(ctx context.Context, store session.Store, accountID, sessionID string) (*Sample, error) {
+	docs, err := store.LimitSamples(ctx, session.LimitQuery{AccountID: accountID, SessionIDs: []string{sessionID}, Limit: 1})
+	if err != nil || len(docs) == 0 {
+		return nil, err
+	}
+	at, _ := docs[0]["created_at"].(time.Time)
+	s := Input{ContextWindow: docs[0].Map("context_window"), RateLimits: docs[0].Map("rate_limits")}.Sample(at)
+	return &s, nil
 }
 
 // Line renders the default status line: the context's fill and window,
