@@ -282,6 +282,27 @@ func TestASessionStoredRightBeforeTheReplayStoresIt(t *testing.T) {
 	}
 }
 
+// A session that was recorded before the login becomes the account's with the
+// first waiting event, as with one that comes live, and gets what the event
+// says. An event of an earlier account does not move it back.
+func TestAReplayTakesOverASessionFromBeforeTheLogin(t *testing.T) {
+	f := newFixture(t)
+	f.store = memsession.New(memsession.WithRestamp())
+	f.svc.Store = f.store
+	at := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	if err := f.store.UpsertSession(context.Background(), session.Session{SessionID: "s1", AccountID: "unknown", Cwd: "/first", LastSeen: at}); err != nil {
+		t.Fatal(err)
+	}
+	relayed(t, f.svc, "1", `{"session_id":"s1","hook_event_name":"`+session.LimitsEventName+`","model":{"id":"m1"},"cwd":"/late"}`, at.Add(time.Second))
+	relayed(t, f.svc, "2", `{"session_id":"s1","hook_event_name":"SessionEnd","cwd":"/late","clued_memory":"off"}`, at.Add(time.Minute))
+	relayed(t, f.svc, "3", `{"account_id":"unknown","session_id":"s1","hook_event_name":"UserPromptSubmit"}`, at.Add(2*time.Minute))
+	f.flush(t)
+	d := sessionDoc(f.store, "s1")
+	if d["live_state"] != "ended" || d["model"] != "m1" || d["memory"] != "off" || d["cwd"] != "/first" || !timeIn(d, "last_seen").Equal(at.Add(time.Minute)) {
+		t.Errorf("session = %v, want it of the present account, with what its events said", d)
+	}
+}
+
 // Of two waiting models of a session that has none, the newer one wins, also
 // when the session was seen after both.
 func TestTheNewestWaitingModelWins(t *testing.T) {
@@ -580,4 +601,43 @@ func TestAHookDuringTheReplayKeepsItsState(t *testing.T) {
 	if n := stored(t, f.store)["s1"]; n < 3 {
 		t.Errorf("%d events are stored, want the old one too", n)
 	}
+}
+
+// The last_seen of another session, written first, can take the time that was
+// left: no insert begins after that.
+func TestNoInsertBeginsAfterTheEnd(t *testing.T) {
+	f := newFixture(t)
+	for i, id := range []string{"s1", "s2"} {
+		if err := f.svc.AppendWAL(session.Doc{"session_id": id, "hook_event_name": "PreToolUse", "created_at": time.Now().Add(time.Duration(i-10) * time.Minute).Format(time.RFC3339Nano)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.UpsertSession(context.Background(), session.Session{SessionID: id, AccountID: testAccount, LastSeen: time.Now().Add(-time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.svc.Store = endingTouch{f.store, cancel}
+	if err := f.svc.FlushWAL(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := stored(t, f.store); got["s1"] != 1 || got["s2"] != 0 {
+		t.Errorf("stored %v, want only the event before the end", got)
+	}
+	f.svc.Store = f.store
+	f.flush(t)
+	if got := stored(t, f.store); got["s1"] != 1 || got["s2"] != 1 {
+		t.Errorf("stored %v after the next replay, want each once", got)
+	}
+}
+
+// endingTouch is a store whose first touch lasts until the time is over.
+type endingTouch struct {
+	session.Store
+	end func()
+}
+
+func (s endingTouch) TouchSession(ctx context.Context, account, id string, at time.Time) error {
+	s.end()
+	return s.Store.TouchSession(ctx, account, id, at)
 }

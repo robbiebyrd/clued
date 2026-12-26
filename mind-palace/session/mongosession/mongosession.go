@@ -943,16 +943,21 @@ func (s *Store) UpsertSession(ctx context.Context, in session.Session) error {
 	in.GitOrigin = gitinfo.WithoutLogin(in.GitOrigin)
 	set := setPresent(key("session_id", in.SessionID, "last_seen", in.LastSeen),
 		"transcript_path", in.TranscriptPath, "cwd", in.Cwd, "project_path", in.ProjectPath,
-		"git_origin", in.GitOrigin, "git_branch", in.GitBranch, "agent", in.Agent, "project_slug", session.ProjectSlugOf(in), "account_id", in.AccountID)
+		"git_origin", in.GitOrigin, "git_branch", in.GitBranch, "agent", in.Agent, "project_slug", session.ProjectSlugOf(in))
+	account := setPresent(bson.D{}, "account_id", in.AccountID)
 	if len(in.RolloutFiles) > 0 {
 		set = append(set, bson.E{Key: "rollout_files", Value: in.RolloutFiles})
 	}
 	ref := session.SessionRef{AccountID: in.AccountID, SessionID: in.SessionID}
 	set, onInsert := withHost(set, in.Host), key("started_at", in.LastSeen)
-	if in.IfMissing {
-		return s.bulkUpsert(ctx, sessions, []session.SessionRef{ref}, []mongo.WriteModel{upsertModel(s.mine(key("session_id", in.SessionID), in.AccountID), key("$setOnInsert", append(set, onInsert...)))})
+	if !in.IfMissing {
+		return s.upsert(ctx, sessions, ref, key("session_id", in.SessionID), append(set, account...), onInsert)
 	}
-	return s.upsert(ctx, sessions, ref, key("session_id", in.SessionID), set, onInsert)
+	onInsert = append(set, onInsert...)
+	if in.KeepAccount || len(account) == 0 { // MongoDB 4 takes no empty $set
+		return s.bulkUpsert(ctx, sessions, []session.SessionRef{ref}, []mongo.WriteModel{upsertModel(s.mine(key("session_id", in.SessionID), in.AccountID), key("$setOnInsert", append(onInsert, account...)))})
+	}
+	return s.upsert(ctx, sessions, ref, key("session_id", in.SessionID), account, onInsert)
 }
 
 func (s *Store) TouchSession(ctx context.Context, accountID, sessionID string, at time.Time) error {
@@ -978,7 +983,8 @@ func (s *Store) SetModelIfNewest(ctx context.Context, accountID, sessionID, mode
 	notAfter := key("$not", key("$gt", at)) // a missing time is not after at
 	return s.setModel(ctx, accountID, sessionID, model, at, bson.A{
 		key("model", key("$in", bson.A{nil, ""})), // nil matches a missing model
-		key("model_changed_at", notAfter, "last_seen", notAfter, "model_late_at", notAfter),
+		// A live model that the event names too stays a live one.
+		key("model", key("$ne", model), "model_changed_at", notAfter, "last_seen", notAfter, "model_late_at", key("$exists", false)),
 		key("model_changed_at", notAfter, "model_late_at", key("$lte", at)),
 	}, key("$set", key("model_late_at", key("$literal", at))))
 }

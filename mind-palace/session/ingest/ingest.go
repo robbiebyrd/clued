@@ -278,14 +278,17 @@ func (s *Service) upsertSession(ctx context.Context, seen sessionSeen, state *se
 // and with the project_path its cwd gives (session.AgentProjectPath); a
 // Claude Code session gets neither, so its document is what it always was
 // (its project_path comes from its transcript's directory, in backfill). With
-// ifMissing a record that is there stays as it is.
+// ifMissing a record that is there stays as it is, but that a local store gives
+// it the present account.
 func (s *Service) storeSession(ctx context.Context, account string, seen sessionSeen, origin, branch string, at time.Time, ifMissing bool) error {
 	ctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
 	rec := session.Session{
 		SessionID: seen.id, TranscriptPath: seen.transcriptPath, Cwd: seen.cwd,
 		GitOrigin: origin, GitBranch: branch,
-		AccountID: account, Host: &s.Host, LastSeen: at, IfMissing: ifMissing,
+		AccountID: account, Host: &s.Host, LastSeen: at,
+		// An event of an earlier account does not move the record back to it.
+		IfMissing: ifMissing, KeepAccount: account != s.AccountID,
 	}
 	if seen.agent != "" {
 		rec.Agent, rec.ProjectPath = seen.agent, session.AgentProjectPath(seen.cwd)

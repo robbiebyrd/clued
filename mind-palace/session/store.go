@@ -505,7 +505,9 @@ type Lookup interface {
 type Store interface {
 	Lookup
 	// UpsertSession sets the present fields and sets started_at on insert only.
-	// With IfMissing it changes nothing of a session that has a record.
+	// With IfMissing it changes nothing of a session that has a record, but
+	// that a store of one person's stamps it with the account, unless
+	// KeepAccount is set.
 	// A list of rollout files replaces the stored one whole.
 	UpsertSession(ctx context.Context, s Session) error
 	// TouchSession moves the session's last_seen forward to at; an older at
@@ -526,7 +528,8 @@ type Store interface {
 	// session without a model takes any. A model that SetModel set, or named
 	// again, stays when the session's last_seen or its model_changed_at is
 	// after at; one that came late itself stays only when it was named after
-	// at (model_late_at, which SetModel removes). The stored model is then
+	// at (model_late_at, which SetModel removes). One that SetModel set does
+	// not become late when at names it again. The stored model is then
 	// reported with changed false. Telling that and writing are one atomic
 	// step.
 	SetModelIfNewest(ctx context.Context, accountID, sessionID, model string, at time.Time) (previous string, changed bool, err error)

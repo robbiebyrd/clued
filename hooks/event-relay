@@ -69,19 +69,31 @@ fi
 # no time without another process.
 # noclobber (set -C) makes the file only when there is none of the name.
 if ! printf '%s' "$BODY" | "${PLUGIN_ROOT}/scripts/clued" hook run --agent claude-code --background >/dev/null 2>&1; then
-  mkdir -p "$(dirname "$WAL_FILE")"
+  # What root makes, folders too, goes to the owner of the nearest folder that
+  # was there (-L: of the folder, not of a link to it): the user could not open
+  # it. Not every group can be given.
+  FOLDER=$(dirname "$WAL_FILE")
+  MADE=()
+  THERE="$FOLDER"
+  while [[ "$EUID" == 0 && ! -d "$THERE" ]]; do
+    MADE+=("$THERE")
+    THERE=$(dirname "$THERE")
+  done
+  give() {
+    local uid gid
+    read -r _ _ uid gid _ < <(ls -ldnL "$THERE")
+    chown -h "$uid:$gid" "$@" || chown -h "$uid" "$@"
+  } 2>/dev/null
+  mkdir -p "$FOLDER" && [[ ${#MADE[@]} -gt 0 ]] && give "${MADE[@]}"
   set -C
   for _ in 1 2 3; do
     EVENT_FILE="${WAL_FILE}.$$-${RANDOM}${RANDOM}.event"
     if { : > "$EVENT_FILE"; } 2>/dev/null; then
-      # A full disk leaves an empty file, which would wait for a day. And a
-      # file that root made could be opened by no user: it goes to the owner of
-      # the folder.
+      # A full disk leaves an empty file, which would wait for a day.
       if ! printf '%s\n' "$BODY" 2>/dev/null >> "$EVENT_FILE"; then
         rm -f "$EVENT_FILE"
       elif [[ "$EUID" == 0 ]]; then
-        read -r _ _ FOLDER_UID FOLDER_GID _ < <(ls -ldn "$(dirname "$WAL_FILE")")
-        chown -h "$FOLDER_UID:$FOLDER_GID" "$EVENT_FILE" 2>/dev/null
+        give "$EVENT_FILE"
       fi
       break
     fi

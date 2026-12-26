@@ -473,6 +473,14 @@ func setModelIfNewest(t *testing.T, s session.Store) {
 	late("one from before the session was last seen", "claude-b", 9, "claude-a", false)
 	late("one as new as the session", "claude-b", 10, "claude-a", true)
 
+	// A live model that a late event names stays a live one.
+	seen("s4")
+	live("a live model", "claude-a", 2, "", true)
+	late("the same model late", "claude-a", 11, "claude-a", false)
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: id, AccountID: "acc", LastSeen: at(20)}))
+	late("one from before the session was last seen", "claude-b", 12, "claude-a", false)
+	model("claude-a", 2)
+
 	for _, k := range [][2]string{{"other", "s1"}, {"acc", "missing"}} {
 		if _, _, err := s.SetModelIfNewest(ctx, k[0], k[1], "claude-c", at(40)); !errors.Is(err, session.ErrNotFound) {
 			t.Errorf("session %s of %s: err = %v, want ErrNotFound", k[1], k[0], err)

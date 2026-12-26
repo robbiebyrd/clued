@@ -75,7 +75,7 @@ func Append(path string, event session.Doc) error {
 	if path == "" {
 		return errNoPath
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err := makeFolder(filepath.Dir(path)); err != nil {
 		return fmt.Errorf("mkdir: %w", err)
 	}
 
@@ -391,6 +391,8 @@ func shorten(log string) error {
 			kept = append(kept, line...)
 		}
 	}
+	next := log + newLog
+	err = os.Remove(next) // of a process that ended here
 	if len(kept) == 0 {
 		if err := os.Truncate(log, 0); err != nil {
 			return fmt.Errorf("empty: %w", err)
@@ -398,9 +400,7 @@ func shorten(log string) error {
 		_ = os.Chmod(log, 0600) // an earlier version can have made it with another mode
 		return nil
 	}
-
-	next := log + newLog
-	if err := os.Remove(next); err != nil && !os.IsNotExist(err) { // of a process that ended here
+	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("remove: %w", err)
 	}
 	f, err := os.OpenFile(next, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)

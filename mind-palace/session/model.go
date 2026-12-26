@@ -52,6 +52,10 @@ type Session struct {
 	// session only when there is no record of it, in one step: one that is
 	// there stays as it is.
 	IfMissing bool `json:"if_missing,omitempty" bson:"-"`
+	// KeepAccount goes with IfMissing: a store of one person's (the adapters'
+	// WithRestamp) then leaves the account of a stored record too, instead of
+	// stamping it with the writer's.
+	KeepAccount bool `json:"-" bson:"-"`
 }
 
 // SafeID reports whether id is a single safe path element, on every system:

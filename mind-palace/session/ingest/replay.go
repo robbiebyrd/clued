@@ -143,6 +143,9 @@ func (r *replay) event(ctx context.Context, ev session.Doc) error {
 			ev["live_state"] = state
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return err // nor after what was written and read since
+	}
 	err = s.Store.InsertHookEvent(ictx, ev)
 	if errors.Is(err, session.ErrTooLarge) {
 		s.logDropped(ev)

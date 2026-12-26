@@ -1274,8 +1274,9 @@ also when a process ends at any point. All names below are beside the log (after
 symlink is followed, also one to a file that is not there yet; but for the event
 files), each mode 0600: also the empty lock files, since whoever can open one can hold
 it. A file that a process makes as root (a lock, the log, an event file) gets the owner
-and group of the folder, and a log that is written anew those of the old one, so that a
-run as root locks no user out. Without a path there is no log: an append is an error and a replay does nothing.
+and group of the folder, a folder that it makes for them those of the nearest folder that
+was there, and a log that is written anew those of the old one, so that a run as root
+locks no user out. A group that cannot be given is left out. Without a path there is no log: an append is an error and a replay does nothing.
 
 | File | What it is |
 |---|---|
@@ -1315,7 +1316,9 @@ run as root locks no user out. Without a path there is no log: an append is an e
   `events.wal.replay.lock.held` (below). The log then waits until its files are the
   user's again: `chown <user> events.wal*` as root, in the folder of the log. An event is stored twice when the replay does not
   learn that the store took it, or cannot mark it any more: the process ends or the
-  connection breaks in between, or the answer does not come in time. The end of a hook's
+  connection breaks in between, or the answer does not come in time. So it is when the
+  first insert of a hook or of the daemon gets no answer in time: the event is then
+  written to the log although the store has it. During a replay the end of a hook's
   5 seconds and a normal stop of the daemon let an insert that is under way finish for up
   to a second.
 - **What a replayed event gets**: it is taken as section 4.2 takes an event
@@ -1325,7 +1328,9 @@ run as root locks no user out. Without a path there is no log: an append is an e
   that is the account of the token, whatever the event says.
   Its session gets a record when the store has none, with the time of
   the event as `last_seen`; a stored record keeps its `cwd` and the rest, also one that a
-  hook stores at the same moment (`if_missing`, section 7.3). When the
+  hook stores at the same moment (`if_missing`, section 7.3). In a local store an event of
+  the present account, or without one, also gives that account to a record of another one
+  (section 4.2). When the
   session cannot be read or stored (the store is away, an error that is not known), the
   event waits, with one error line per replay; only a session that the store can
   never hold (too large, or `invalid` for a clued server) costs the event its session. The event sets
@@ -1766,9 +1771,11 @@ the model and is absent when a sample did (`source: "limits"`); `at` is the
 line's own timestamp (or the time of the sample).
 
 A model that a replayed event sets (section 4.2.1) also sets `model_late_at`, the time of
-the newest such event that named it. It says that no source has named the model live: a newer
-waiting event may then replace it, however late the session was seen. The next
-source that names a model live, the same or another, removes the field.
+the newest such event that named it. It says that the model came late: a newer
+waiting event may then replace it, however late the session was seen. An event that
+names a model which is stored without the field writes nothing. The next write of a model
+that is named live, the same or another, removes the field; a transcript line that repeats
+the last model its reader saw writes none.
 
 The `model` and
 `hook-model` enrichments (section 6.1.2) put the model on every stored
@@ -2845,7 +2852,7 @@ caller's own account events, so it needs no permission.
 | `POST /sessions/find` | `{"projectPathRe", "gitOriginRe", "queryRe", "titleRe", "liveStates": […], "projectSlugs": […] (exact), "agents": […] (exact names, e.g. `"codex"`; `"claude-code"` also matches sessions with no `agent`; `""` matches nothing; none for all), "lastSeenFrom", "lastSeenBefore" (RFC 3339; inclusive from, exclusive before, zero for none), "limit"}` | sessions, projected to `session_id`, `project_path`, `git_origin`, `git_branch`, `host.hostname`, `project_slug`, `cwd`, `model`, `live_state`, `live_state_at`, `live_state_reason`, `title`, `title_kind`, `slug`, `permission_mode`, `pr_link`, `worktree`, `entrypoint`, `claude_version`, `agent` (when set), `started_at`, `last_seen` |
 | `POST /sessions/{id}/touch` | `{"at": "<RFC3339>"}` | `{"session_id"}`; `last_seen` moves forward only, so an older `at` changes nothing (a server from before this rule writes any `at`) |
 | `POST /sessions/{id}/git` | `{"origin", "branch"}` (set once, with the `project_slug` derived from `origin`; a session the account does not have is silently ignored) | `{"session_id"}` |
-| `POST /sessions/{id}/model` | `{"model", "at", "if_newest"}` (`at` defaults to now; `if_newest`, for an event that is stored late: a session that has a model keeps it when its `model_changed_at` or `model_late_at` is after `at`, or, without a `model_late_at`, its `last_seen`; `model_late_at` then becomes `at`; a server from before this key ignores it and writes the model) | `{"previous", "changed"}`: the stored model (`""` when none) and whether `model` and `model_changed_at` were written (section 4.5); 404 when the account has no such session |
+| `POST /sessions/{id}/model` | `{"model", "at", "if_newest"}` (`at` defaults to now; `if_newest`, for an event that is stored late: a session that has a model keeps it when its `model_changed_at` or `model_late_at` is after `at`, or, without a `model_late_at`, its `last_seen`; `model_late_at` then becomes `at`, but nothing is written when the model is the stored one without a `model_late_at`; a server from before this key ignores it and writes the model) | `{"previous", "changed"}`: the stored model (`""` when none) and whether `model` and `model_changed_at` were written (section 4.5); 404 when the account has no such session |
 | `POST /sessions/{id}/meta` | `{"fields": {…}}` (only `title`, `title_kind`, `slug`, `permission_mode`, `pr_link`, `worktree`, `entrypoint`, `claude_version` and `memory`, the `"off"` mark the ingest sets when memory is off; another key is 400) | `{"session_id"}`; sets the fields (section 4.7); 404 when the account has no such session |
 | `POST /sessions/{id}/state` | `{"state", "reason", "at"}` (`at` defaults to now) | `{"previous", "changed"}`: the stored live state before the write (`""` when none) and whether `live_state`, `live_state_at` and `live_state_reason` were written; a write older than the latest one the server took is stale and answers `changed: false` with the stored state (section 4.6); 404 when the account has no such session |
 | `GET /sessions/{id}` | | the session, with `agent` and `rollout_files` when it has them |

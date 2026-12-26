@@ -523,6 +523,9 @@ func (s *Store) UpsertSession(_ context.Context, in session.Session) error {
 	}
 	if in.IfMissing {
 		if d := s.find(sessions, func(d session.Doc) bool { return d["session_id"] == in.SessionID }); d != nil && (s.restamp || owned(d, in.AccountID)) {
+			if !in.KeepAccount {
+				present(d, map[string]string{"account_id": in.AccountID})
+			}
 			return nil
 		}
 	}
@@ -591,6 +594,9 @@ func (s *Store) setModel(accountID, sessionID, model string, at time.Time, ifNew
 	_, late := d["model_late_at"]
 	if ifNewest && previous != "" && (after(d, "model_late_at", at) || after(d, "model_changed_at", at) || !late && after(d, "last_seen", at)) {
 		return previous, false, nil
+	}
+	if ifNewest && previous == model && !late {
+		return previous, false, nil // it stays a live one
 	}
 	if ifNewest {
 		d["model_late_at"] = at

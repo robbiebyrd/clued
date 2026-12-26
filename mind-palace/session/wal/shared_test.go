@@ -428,6 +428,20 @@ func TestALogThatCannotBeShortened(t *testing.T) {
 	}
 }
 
+// The new log that a killed process left goes also when nothing is kept: it
+// holds events.
+func TestALeftOverNewLogIsRemoved(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "events.wal")
+	write(t, log, "{\"id\":\"a\"}\n")
+	write(t, log+".new", "{\"id\":\"a\"}\n")
+	if got := replay(t, log); got != "a" {
+		t.Errorf("stored %q, want a", got)
+	}
+	if _, err := os.Stat(log + ".new"); !os.IsNotExist(err) {
+		t.Errorf("the new log of a killed process is left: %v", err)
+	}
+}
+
 // Event files that cannot be read are one error, however many they are.
 func TestEventFilesThatCannotBeRead(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "events.wal")

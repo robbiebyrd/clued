@@ -176,10 +176,50 @@ func TestFilesThatRootMakes(t *testing.T) {
 	replay()
 	check("a user's replay", map[string]owner{"events.wal.new": file})
 
-	// A log that root cannot give back is left as it is.
+	// The folders that root makes go to the owner of the nearest one that was
+	// there, and what is in them too.
 	root = true
+	top := t.TempDir()
+	ownerOf = func(info os.FileInfo) (int, int, bool) {
+		o := given[info.Name()] // root's without an entry
+		if info.Name() == filepath.Base(top) {
+			o = folder
+		}
+		return o.uid, o.gid, true
+	}
+	if err := Append(filepath.Join(top, "a", "b", "events.wal"), session.Doc{"id": "a"}); err != nil {
+		t.Fatal(err)
+	}
+	check("new folders", map[string]owner{"a": folder, "b": folder, "events.wal": folder, "events.wal.lock": folder})
+
+	// The group alone can be one that root cannot give (a user namespace).
+	ownerOf = func(info os.FileInfo) (int, int, bool) {
+		if strings.HasSuffix(info.Name(), newLog) {
+			return 0, 0, true
+		}
+		return file.uid, file.gid, true
+	}
+	chown = func(f *os.File, uid, gid int) error {
+		if gid != -1 {
+			return errors.New("no such group here")
+		}
+		given[filepath.Base(f.Name())] = owner{uid, gid}
+		return nil
+	}
 	add("d")
+	replay()
+	check("a group that cannot be given", map[string]owner{"events.wal.new": {file.uid, -1}})
+
+	// Where nothing can be given, a log that has its owner already is no error.
 	chown = func(*os.File, int, int) error { return errors.New("not here") }
+	same := ownerOf
+	ownerOf = func(os.FileInfo) (int, int, bool) { return file.uid, file.gid, true }
+	add("e")
+	replay()
+	ownerOf = same
+
+	// A log that root cannot give back is left as it is.
+	add("f")
 	if err := Flush(context.Background(), log, func(_ context.Context, ev session.Doc) error {
 		if ev["id"] == "kept" {
 			return errors.New("refused")
