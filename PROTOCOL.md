@@ -1369,32 +1369,31 @@ nothing: the daemon logs a warning with the file and the line's `seq`, and store
 the lines after it. Each start of the daemon reads such a file again from that
 line on.
 
-**Excluded folders.** A session that was in a folder under `excludePaths`, by
-the name in the file or by the one its symlinks lead to, stores nothing more. It
-is one session with its subagents: a single file with such a folder, of the
-session's own thread or of a subagent, stops all of them. Every folder that a line
-names counts: that of the session and of the turn (`payload.cwd`), and the one a
-command ran in (`payload.cwd`, `payload.item.cwd`, or `workdir` and
-`working_directory` in its call). One that is no whole path is below the `cwd` that
-is sent with the line, as Codex joins it to the turn's; `..` counts both by the names
-and through symlinks, and `~` is a name like any other. When it cannot be told, since
-that `cwd` is no whole path or the call has an `environment_id`, it counts as
-excluded. It is the rule of `excludePaths` (section 11.1),
-which the store applies too. The folder can be a
-`file:` address; one that cannot be decoded counts as excluded. Before anything of
-a file is stored, that file and the others of its session are looked through for
-such a folder, however old they are, so a restart comes to the same answer. Before
-later lines of it are stored, the others are looked through again, as far as they are
-new or changed at that moment; for a file that changed since the folder was listed,
-the folder is listed again. With `excludePaths` set, that reads the first line of the files that
-changed since the session began, because each can be one of the session. When one of
-them, or a folder below `codexSessionsDir` that changed since then, cannot be read,
-nothing is stored until it can (`unreadable`). A file whose first
-line has no end yet is waited for until a minute after its last change. When the
-folder changes later, what was stored before stays, and nothing more is stored, also
-after the session leaves the folder. All that the file has and the store lacks is
-looked through before the first line of it is stored, so what was written before the
-change and still waits to be stored is not stored either.
+**Excluded folders.** A session that was in a folder under `excludePaths`, by the name
+in the file or by the one its symlinks lead to, stores nothing more. It is one session
+with its subagents: a single file with such a folder, of the session's own thread or
+of a subagent, stops all of them. Every folder that a line names counts: that of the
+session and of the turn (`payload.cwd`), and the one a command ran in (`payload.cwd`,
+`payload.item.cwd`, or `workdir` and `working_directory` in its call). One that is no
+whole path is below the `cwd` that is sent with the line, as Codex joins it to the
+turn's; `..` counts both by the names and through symlinks, and `~` is a name like any
+other. When it cannot be told, since that `cwd` is no whole path or the call has an
+`environment_id`, it counts as excluded. It is the rule of `excludePaths` (section
+11.1), which the store applies too. The folder can be a `file:` address; one that
+cannot be decoded counts as excluded. Before anything of a file is stored, that file
+and the others of its session are looked through for such a folder, however old they
+are, so a restart comes to the same answer. Before later lines of it are stored, the
+others are looked through again, as far as they are new or changed at that moment; for
+a file that changed since the folder was listed, the folder is listed again. With
+`excludePaths` set, that reads the first line of the files that changed since the
+session began, because each can be one of the session. When one of them, or a folder
+below `codexSessionsDir` that changed since then, cannot be read, nothing is stored
+until it can (`unreadable`). A file whose first line has no end yet is waited for
+until a minute after its last change. When the folder changes later, what was stored
+before stays, and nothing more is stored, also after the session leaves the folder.
+All that the file has and the store lacks is looked through before the first line of
+it is stored, so what was written before the change and still waits to be stored is
+not stored either.
 
 **Forgetting.** `session forget` deletes a session but not Codex's file. The
 daemon stores the session again when the file changes, and after a restart when
@@ -1683,15 +1682,15 @@ names was tried.
 **Long tries.** A line can need longer than that, and then every run would cut it off.
 It is not passed. When the time was too short for a batch that cannot be smaller (one
 line, or 32 KiB), or to find the file's place, which reads all of it, the file is put
-into `slow` and the runs leave it alone. That is so
-after 1.5 seconds, or at the third run in a row that had less. The last
-listener of a Codex hook, `codex-long-try`, then gives the file up to 60 seconds, for
-each request too. By then the hook has done its other work, and Codex waits for none
-of it. One such try runs at a time, for one file. After the first batch that gets
-through it goes on for 3 seconds, and the file is the runs' again. When it fails,
-`hook.log` names the file and the line, if it has come to one, once, and the next one comes after 10 minutes.
-While it goes on it has the session's lock, and `long` in the state says so: a run
-that needs the lock then does not wait, and the lines come with a later one.
+into `slow` and the runs leave it alone. That is so after 1.5 seconds, or at the third
+run in a row that had less. The last listener of a Codex hook, `codex-long-try`, then
+gives the file up to 60 seconds, for each request too. By then the hook has done its
+other work, and Codex waits for none of it. One such try runs at a time, for one file.
+After the first batch that gets through it goes on for 3 seconds, and the file is the
+runs' again. When it fails, `hook.log` names the file and the line, if it has come to
+one, once, and the next one comes after 10 minutes. While it goes on it has the
+session's lock, and `long` in the state says so: a run that needs the lock then does
+not wait, and the lines come with a later one.
 
 **Runs at once.** A session is worked on by one run at a time. A run whose event names
 a file of a session that another run has waits for it, within its 3 seconds. The other
