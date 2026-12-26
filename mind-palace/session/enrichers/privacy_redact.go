@@ -57,10 +57,13 @@ type privacyRedactMemoryResult struct {
 
 type redactionPattern struct {
 	label, has string
-	re         *regexp.Regexp // its group 1 is not part of what is masked
+	re         *regexp.Regexp // its group 1 is not part of what is masked; nil for logins
 }
 
 func (p redactionPattern) mask(text string) string {
+	if p.re == nil {
+		return redaction.MaskLogins(text)
+	}
 	if !strings.Contains(text, p.has) {
 		return text
 	}
@@ -76,9 +79,12 @@ func (p redactionPattern) mask(text string) string {
 var redactionPatterns = []redactionPattern{
 	// Hyphens and underscores are part of real keys (sk-ant-api03-…, sk-proj-…).
 	{"api-key", "sk-", regexp.MustCompile(redaction.KeyStart + `sk-[A-Za-z0-9_-]{20,}`)},
-	{"email", "@", regexp.MustCompile(`()\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`)},
 	{"aws-key", "AKIA", regexp.MustCompile(redaction.WordStart + `AKIA[0-9A-Z]{16}\b`)},
 	{"jwt", "eyJ", regexp.MustCompile(redaction.WordStart + `eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b`)},
+	// After the ones above, as at capture, and before the e-mail addresses: the
+	// end of a password and the host look like one.
+	{label: redaction.LoginRule},
+	{"email", "@", regexp.MustCompile(`()\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`)},
 }
 
 func enrichPrivacyRedact(_ context.Context, doc session.Doc, _ session.Lookup) (any, error) {

@@ -72,6 +72,11 @@ Collections in `dbName` (default `claude_sessions`): `sessions`,
 hold tool results and subagent meta files as UTF-8 and file-history backups
 as base64.
 
+A session's repository address is stored without the user name and password
+that it can have (`https://me:secret@host/a.git` is `https://host/a.git`).
+Each time the daemon starts, it does the same in the background to the
+sessions that an earlier version stored; `server run` does it for a server's.
+
 With `redactAtCapture` on, every write is masked first (see
 [Configuration](#configuration)): the store, the server and every backup
 hold `[REDACTED:<rule>]` where the secret was, and the document lists the
@@ -129,8 +134,8 @@ These read only Claude Code's lines and skip or find nothing in Codex's:
 | `tool-result-detail` | `transcript_lines` | The facts of a tool's result (Claude Code's `toolUseResult`, or a Codex line that holds a result or an exit code): an edit's file, hunks, span (`L10-12`), lines added and removed and unified diff (16 KB); a command's stdout and stderr (4 KB each), exit code and interruption; a read's range; a sub-agent's description, status and result; with a one-line summary |
 | `tool-use-summary` | `transcript_lines` | The tools an assistant line calls and whether it thinks |
 | `usage` | `transcript_lines` | The token usage of an assistant line of Claude Code or a `token_usage_record` of Codex, unless that names another thread (input, cache writes, one-hour cache writes, cache reads, output, input context) with its model, message id and UTC day, for the `usage` tool |
-| `search-text` | `transcript_lines` | The readable text of the line (message text, tool calls and results, no thinking; of a part Codex added to a message, such as `AGENTS.md`, the first 1,024 characters, but a message between agents whole), at most 16 KB, with the credential patterns of `privacy-redact` (not e-mail addresses) masked; MongoDB keeps a text index on it for `search_transcripts` |
-| `privacy-redact` | `transcript_lines` | A copy of the raw line with four patterns masked (`sk-…` API keys, e-mail addresses, `AKIA…` AWS access key ids and JWTs) in its texts and keys, also in those of JSON inside a text; a key or JWT also right after a written escape such as `\n`; stored under `enrichments.privacy-redact.redacted_line`; the raw line itself is kept unchanged. **Off by default**: add it to `enabledEnrichers` to run it |
+| `search-text` | `transcript_lines` | The readable text of the line (message text, tool calls and results, no thinking; of a part Codex added to a message, such as `AGENTS.md`, the first 1,024 characters, but a message between agents whole), at most 16 KB, with the patterns of `privacy-redact` except the e-mail addresses masked; MongoDB keeps a text index on it for `search_transcripts` |
+| `privacy-redact` | `transcript_lines` | A copy of the raw line with five patterns masked (`sk-…` API keys, `AKIA…` AWS access key ids, JWTs, the login in an address such as `https://user:password@host`, and e-mail addresses) in its texts and keys, also in those of JSON inside a text; a key or JWT also right after a written escape such as `\n`; stored under `enrichments.privacy-redact.redacted_line`; the raw line itself is kept unchanged. **Off by default**: add it to `enabledEnrichers` to run it |
 | `embedding` | `transcript_lines` | Not registered: a server holding an embedder (`enrichers.Embedding`, e.g. over `session/embed/voyage`) adds it. The int8 vector of a prompt or reply of at least 24 characters (no tool calls or results, no text Codex added), credentials masked, for `search_semantic` |
 | `privacy-redact-memory` | `hook_events` | The same masked copy of the text of each memory record (`MemorySaved` event: native records, already redacted before they are stored, digests, and claude-remember records captured before native memory); switched on and off together with `privacy-redact` |
 
@@ -260,7 +265,7 @@ clued keeps a memory of the project: notes, handoffs, a pinned note and the day,
 | `serverKey` | | `CLUED_SERVER_KEY` | An environment key (`server token create --environment`, or the cloud's Linked clients page): with no `serverToken`, each client trades it for a short-lived token of its own, cached in `server-token.json` next to this file; meant for a Claude Code cloud environment's settings |
 | `serverCaFile` | | `CLUED_SERVER_CA_FILE` | PEM bundle trusted in addition to the system roots (a private CA) |
 | `serverInsecure` | `false` | `CLUED_SERVER_INSECURE` | Allow a plain `http://` server URL off loopback; never set it outside a network you trust |
-| `redactAtCapture` | off; `/clued-setup` writes `true` | `CLUED_REDACT_AT_CAPTURE` | Mask API keys, AWS access key ids, JWTs, GitHub and Slack tokens, PEM private keys and `<private>…</private>` spans in everything captured before it is written or sent to the server, also right after a written escape such as `\n` and in the keys of an object |
+| `redactAtCapture` | off; `/clued-setup` writes `true` | `CLUED_REDACT_AT_CAPTURE` | Mask API keys, AWS access key ids, JWTs, GitHub and Slack tokens, PEM private keys, the login in an address and `<private>…</private>` spans in everything captured before it is written or sent to the server, also right after a written escape such as `\n` and in the keys of an object. Of an address only the login is masked: `https://me:secret@host/a.git` becomes `https://[REDACTED:url-login]@host/a.git`. The user name of `ssh://git@host` stays. Write the special characters of a password as percent codes (`%5C` for a backslash): with some of them as they are, the login is not recognised ([which ones](../PROTOCOL.md#111-the-plugin-config-claudepluginsdatacluedconfigjson)) |
 | `redactPatterns` | `[]` | | More regular expressions to mask with `redactAtCapture` (e-mail addresses, internal host names), in texts, not in the keys of an object |
 | `codexCapture` | `false` | `CLUED_CODEX_CAPTURE` | `true` has the local daemon store the transcripts of Codex sessions too (see [clued in Codex](codex.md)); local mode only; restart the daemon after you change it |
 | `codexSessionsDir` | `~/.codex/sessions` | `CLUED_CODEX_SESSIONS_DIR` | Where Codex keeps its session files (`$CODEX_HOME/sessions` when `CODEX_HOME` is set) |

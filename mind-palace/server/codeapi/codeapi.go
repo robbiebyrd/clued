@@ -79,6 +79,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
 	"github.com/robbiebyrd/clued/mind-palace/server/httpapi"
 	"github.com/robbiebyrd/clued/mind-palace/server/projects"
+	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
 )
 
 // Prefix is the root of the project-scoped routes (storeapi.Prefix); the
@@ -715,7 +716,7 @@ func (a *api) putWorktree(w http.ResponseWriter, r *http.Request, req *request) 
 		Owner:         req.account,
 		Root:          in.Root,
 		Host:          in.Host,
-		Origin:        in.Origin,
+		Origin:        gitinfo.WithoutLogin(in.Origin), // an older client sends it as git has it
 		DefaultBranch: in.DefaultBranch,
 	}
 	if in.Ref != "" {
