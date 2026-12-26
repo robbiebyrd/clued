@@ -110,7 +110,9 @@ type TranscriptLine struct {
 }
 
 // SubagentLine is one line of a subagent transcript. Its fields are
-// TranscriptLine's, and the unit of its line is the same.
+// TranscriptLine's, and the unit of its line is the same. SubagentID is the
+// name of the file it is from without the extension, for an agent that a
+// workflow of Claude Code started WorkflowAgentID, and for Codex the thread.
 type SubagentLine struct {
 	SessionID  string    `json:"session_id" bson:"session_id"`
 	SubagentID string    `json:"subagent_id" bson:"subagent_id"`

@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 )
@@ -105,7 +106,9 @@ func (w *writer) write(path string, content []byte) error {
 // Writes are confined to those two directories: a session id or derived project
 // directory name that is not a single local path element is an error before
 // anything is created, and a blob name or subagent id that is not one is
-// skipped and reported in Result.Missing as "unsafe-name:<type>/<name>".
+// skipped and reported in Result.Missing as "unsafe-name:<type>/<name>". The
+// files of an agent that a workflow started (session.WorkflowAgentID) go into
+// the folder of its run.
 func Session(ctx context.Context, store session.Store, accountID string, args Args, fileHistoryDir string) (Result, error) {
 	if !isSafeName(args.SessionID) {
 		return Result{}, fmt.Errorf("unsafe session id %q", args.SessionID)
@@ -213,6 +216,17 @@ func restoreTranscript(ctx context.Context, store session.Store, accountID, sess
 	})
 }
 
+// subagentPath is the file with the extension ext of the subagent id, a safe
+// name. It creates the folder of a workflow's run.
+func subagentPath(subagentsDir, id, ext string) (string, error) {
+	run, agent, ok := session.SplitWorkflowAgentID(id)
+	if !ok {
+		return filepath.Join(subagentsDir, id+ext), nil
+	}
+	dir := filepath.Join(subagentsDir, session.WorkflowsDir, run)
+	return filepath.Join(dir, agent+ext), os.MkdirAll(dir, dirMode)
+}
+
 func restoreSubagents(ctx context.Context, store session.Store, accountID, sessionID, subagentsDir string, w *writer) error {
 	ids, err := store.SubagentIDs(ctx, accountID, sessionID)
 	if err != nil {
@@ -227,7 +241,11 @@ func restoreSubagents(ctx context.Context, store session.Store, accountID, sessi
 		if err != nil {
 			return err
 		}
-		err = w.create(filepath.Join(subagentsDir, id+".jsonl"), func(out io.Writer) error {
+		path, err := subagentPath(subagentsDir, id, ".jsonl")
+		if err != nil {
+			return err
+		}
+		err = w.create(path, func(out io.Writer) error {
 			for _, doc := range lines {
 				if err := jsonlRow(out, doc["line"]); err != nil {
 					return err
@@ -267,7 +285,13 @@ func restoreBlobs(ctx context.Context, store session.Store, accountID, sessionID
 				return fmt.Errorf("blob %s/%s: %w", blobType, name, err)
 			}
 		}
-		if err := w.write(filepath.Join(dir, name), data); err != nil {
+		path := filepath.Join(dir, name)
+		if id, ok := strings.CutSuffix(name, session.SubagentMetaExt); ok && blobType == "subagent-meta" {
+			if path, err = subagentPath(dir, id, session.SubagentMetaExt); err != nil {
+				return err
+			}
+		}
+		if err := w.write(path, data); err != nil {
 			return err
 		}
 	}
