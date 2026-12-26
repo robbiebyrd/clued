@@ -43,6 +43,8 @@ type codexServer struct {
 	lost func() error
 	// lines sees each write of a session's lines before it is stored.
 	lines func(ctx context.Context, lines []session.TranscriptLine) error
+	// model is called before a session's model is set.
+	model func(ctx context.Context) error
 	// record sees each session record that is sent.
 	record func(session.Session)
 	calls  map[string]int
@@ -91,6 +93,15 @@ func (s *codexServer) UpsertSession(ctx context.Context, in session.Session) err
 		s.record(in)
 	}
 	return s.Store.UpsertSession(ctx, in)
+}
+
+func (s *codexServer) SetModel(ctx context.Context, account, id, model string, at time.Time) (string, bool, error) {
+	if s.model != nil {
+		if err := s.model(ctx); err != nil {
+			return "", false, err
+		}
+	}
+	return s.Store.SetModel(ctx, account, id, model, at)
 }
 
 func (s *codexServer) OriginalLines(ctx context.Context, q session.OriginalQuery) ([]session.OriginalLine, error) {
@@ -1523,6 +1534,60 @@ func TestCodexNoHookWaitsForALongTry(t *testing.T) {
 	f.clean(path, child)
 	f.same(codexThread, "", text, more)
 	f.same(codexThread, codexChild, sub)
+}
+
+// The lines are sent, but the time is over, or the server fails, before the
+// model that they name is set. The next hook sets it, of whatever session, also
+// when the file does not change any more.
+func TestCodexTheModelOfTheLastLinesIsNotLost(t *testing.T) {
+	turnAt := func(at, model string) string {
+		return strings.Replace(codexTurn("/w", model), "2026-12-23T10:00:00Z", at, 1)
+	}
+	for name, fails := range map[string]func(ctx context.Context) error{
+		"cut off": func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() },
+		"refused": func(context.Context) error { return errors.New("the server says no") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCodexFixture(t)
+			text := rollout(codexThread, codexThread, created, "/w", 1)
+			path := f.write(codexName("10-00-00", codexThread), text)
+			f.clean(path)
+			appendTo(t, path, turnAt("2026-12-23T10:00:05Z", "gpt-a")+turnAt("2026-12-23T10:00:06Z", "gpt-b"))
+			f.aged(path, time.Hour)
+			(&codexRun{Codex: f.c}).updateFolder(func(st *codexState) { st.Since = time.Now().Add(-2 * time.Hour) })
+			f.st.model = fails
+			f.c.Budget = 300 * time.Millisecond
+			f.relay(path)
+			f.same(codexThread, "", text, turnAt("2026-12-23T10:00:05Z", "gpt-a"), turnAt("2026-12-23T10:00:06Z", "gpt-b"))
+			f.relay()
+			f.st.model, f.st.seqs, f.c.Budget = nil, nil, 20*time.Second
+			f.forgetTries(codexThread)
+			f.clean()
+			f.clean(path)
+			d, err := f.st.GetSession(context.Background(), account, codexThread)
+			if at, _ := d["model_changed_at"].(time.Time); err != nil || d["model"] != "gpt-b" || at.Format(time.RFC3339) != "2026-12-23T10:00:06Z" {
+				t.Errorf("model = %v since %v, %v; want gpt-b since its line", d["model"], d["model_changed_at"], err)
+			}
+			if len(f.st.seqs) != 0 {
+				t.Errorf("the lines %v are sent again", f.st.seqs)
+			}
+		})
+	}
+	t.Run("a newer one is known", func(t *testing.T) {
+		f := newCodexFixture(t)
+		path := f.write(codexName("10-00-00", codexThread), rollout(codexThread, codexThread, created, "/w", 1)+codexTurn("/w", "gpt-a"))
+		f.st.model = func(context.Context) error { return errors.New("the server says no") }
+		f.relay(path)
+		f.st.model = nil
+		if _, _, err := f.st.SetModel(context.Background(), account, codexThread, "gpt-c", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		f.forgetTries(codexThread)
+		f.clean(path)
+		if d, err := f.st.GetSession(context.Background(), account, codexThread); err != nil || d["model"] != "gpt-c" {
+			t.Errorf("model = %v, %v", d["model"], err)
+		}
+	})
 }
 
 func TestCodexLimitsSample(t *testing.T) {

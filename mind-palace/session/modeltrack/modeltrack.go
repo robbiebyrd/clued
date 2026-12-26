@@ -78,6 +78,26 @@ func Lines(ctx context.Context, store session.Store, accountID string, lines []s
 	return last, nil
 }
 
+// Change is a model that a transcript line named, another than the one before.
+type Change struct {
+	Model string    `json:"model"`
+	Seq   int       `json:"seq"`
+	At    time.Time `json:"at"`
+}
+
+// Changes is what Lines would observe, for a caller that keeps it until Observe
+// was able to record it.
+func Changes(lines []session.TranscriptLine, last string) []Change {
+	var out []Change
+	for _, l := range lines {
+		if model, at := Named(l); model != "" && model != last {
+			out = append(out, Change{Model: model, Seq: l.Seq, At: at})
+			last = model
+		}
+	}
+	return out
+}
+
 // Named is the model that a transcript line names for its session, and the
 // line's time; "" when it names none. A line that names another thread does
 // not count: a fork made by copying holds its parent's usage records.

@@ -1718,6 +1718,11 @@ any session, until 30 days after its last change. `since` waits for it that long
 waits as well for a folder that cannot be read, which is noted once. `session status`
 does not know of these: it asks the daemon.
 
+**The model.** The models that a file's lines name are set once the lines are on the
+server (section 4.5). When the time is over before that, or the server fails, they stay
+in the state as `models`, and the next run sets them, unless the session has a newer
+one by then. The file is not done until then.
+
 **Limits.** The newest `token_count` line of what was just sent gives a
 `LimitsSampled` event, by the rules of section 5.1. The last sample is the one `hook
 status` keeps under `limits/`, or else the server's newest one.
@@ -1743,7 +1748,7 @@ status` keeps under `limits/`, or else the server's newest one.
   {"version": 1, "rules": "<hash of excludePaths>", "excluded": false, "chunk": 524288,
    "files": {"2026/12/23/rollout-….jsonl": {"rel": "…", "session_id": "…", "thread_id": "…", "subagent": true, "created": "…", "first_cwd": "…",
      "head": "<SHA-256 of the first line>", "list_head": "<the head in rollout_files, for a masked file that was restored>", "first_seq": 0, "offset": 0, "lines": 0, "cwd": "…", "model": "…", "last_start": 0, "last_hash": "…", "next": 0,
-     "size": 0, "mtime": "…", "done": true, "stopped": "<reason>", "tried": "…", "failures": 0, "cuts": 0, "session_model": "…"}}}
+     "size": 0, "mtime": "…", "done": true, "stopped": "<reason>", "tried": "…", "failures": 0, "cuts": 0, "session_model": "…", "models": [{"model": "…", "seq": 7, "at": "…"}]}}}
   ```
 
 - `codex-<the same>-looked.json`, only with `excludePaths`: how far the files that can

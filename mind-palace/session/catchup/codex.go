@@ -446,7 +446,7 @@ func (r *codexRun) send(ctx context.Context, rel, id string, info fs.FileInfo, n
 		Stored:  func(f *codex.Rollout, b codex.Batch) { s.stored(pullCtx, f, b) },
 		Looked:  r.loadLooked(id),
 	}
-	_, err := s.pull(pullCtx, rel)
+	_, _ = s.pull(pullCtx, rel)
 	if s.timer != nil {
 		s.timer.Stop()
 	}
@@ -454,9 +454,6 @@ func (r *codexRun) send(ctx context.Context, rel, id string, info fs.FileInfo, n
 	r.saveLooked(id, s.capture.Looked, s.state.Excluded)
 	if s.sample != nil && r.Sample != nil {
 		r.Sample(ctx, s.sample.Input, s.sample.at)
-	}
-	if err == nil {
-		return true
 	}
 	f := s.state.Files[rel]
 	return f == nil || f.Done
@@ -522,8 +519,12 @@ func (s *codexSession) pull(ctx context.Context, rel string) (*codexFile, error)
 		f = &codexFile{Rollout: *codex.NewRollout(rel)}
 		s.state.Files[rel] = f
 	}
+	failures := f.Failures
 	f.Size, f.ModTime, f.Done, f.Tried = info.Size(), info.ModTime(), false, time.Now()
 	s.began, s.sending = f.Tried, 0
+	if len(f.Models) > 0 {
+		s.setLateModels(ctx, f)
+	}
 	placed, sent := f.Placed(), s.run.rep.Lines+s.run.rep.TooLarge
 	err = s.capture.Pull(ctx, &f.Rollout, s)
 	var stopped *codex.Stopped
@@ -543,6 +544,9 @@ func (s *codexSession) pull(ctx context.Context, rel string) (*codexFile, error)
 		s.state.Excluded = true
 	case err == nil, errors.Is(err, codex.ErrUnfinished):
 		f.Done, f.Stopped, f.Failures = true, "", 0
+		if len(f.Models) > 0 {
+			f.Done, f.Failures = false, failures+1 // it is tried again, but not at once
+		}
 	case stopped != nil || errors.As(err, &stopped):
 		if f.Stopped != stopped.Reason {
 			why := stopped.Reason
@@ -621,13 +625,54 @@ func (s *codexSession) stored(ctx context.Context, r *codex.Rollout, b codex.Bat
 	if in, at, ok := codex.LimitsSample(r, b.Lines, now); ok {
 		s.sample = &codexSample{in, at}
 	}
-	f, err := s.state.Files[r.Rel], error(nil)
+	f := s.state.Files[r.Rel]
 	f.Failures, f.Cuts = 0, 0
-	f.SessionModel, err = modeltrack.Lines(ctx, s.run.Store, s.run.AccountID, b.Transcript, f.SessionModel)
-	if err != nil && ctx.Err() == nil {
-		s.run.note("record the session's model: %v", err)
+	// A run that ends before this sends the batch again. One that ends after it
+	// leaves the models of its lines to the next.
+	if changes := modeltrack.Changes(b.Transcript, f.SessionModel); len(changes) > 0 {
+		f.SessionModel = changes[len(changes)-1].Model
+		f.Models = append(f.Models, changes...)
+		f.Models = f.Models[max(0, len(f.Models)-maxCodexModels):]
 	}
-	// After the model: a run that ends here sends the batch again.
 	s.save()
+	if len(f.Models) > 0 {
+		s.setModels(ctx, f)
+		s.save()
+	}
 	s.began, s.sending = time.Now(), 0
+}
+
+// setModels tells the server of the models that the file's lines named. What it
+// does not take is left for the next run.
+func (s *codexSession) setModels(ctx context.Context, f *codexFile) {
+	for len(f.Models) > 0 {
+		m := f.Models[0]
+		_, err := modeltrack.Observe(ctx, s.run.Store, s.run.AccountID, s.id, m.Model, m.Seq, m.At, modeltrack.SourceTranscript)
+		if errors.Is(err, session.ErrNotFound) {
+			f.SessionModel, f.Models = "", nil // the next line that names one tries again
+			return
+		}
+		if err != nil {
+			if ctx.Err() == nil {
+				s.run.note("record the session's model: %v", err)
+			}
+			return
+		}
+		f.Models = f.Models[1:]
+	}
+}
+
+// setLateModels is setModels for models that an earlier run left. One that is
+// older than the model the server has is of no use: a hook event named that one.
+func (s *codexSession) setLateModels(ctx context.Context, f *codexFile) {
+	d, err := s.run.Store.GetSession(ctx, s.run.AccountID, s.id)
+	if err != nil && !errors.Is(err, session.ErrNotFound) {
+		if ctx.Err() == nil {
+			s.run.note("record the session's model: %v", err)
+		}
+		return
+	}
+	since, _ := d["model_changed_at"].(time.Time)
+	f.Models = slices.DeleteFunc(f.Models, func(m modeltrack.Change) bool { return !m.At.IsZero() && m.At.Before(since) })
+	s.setModels(ctx, f)
 }

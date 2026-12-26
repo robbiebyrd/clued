@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
+	"github.com/robbiebyrd/clued/mind-palace/session/modeltrack"
 )
 
 // The state of the Codex catch-up lies beside that of Claude Code's sessions:
@@ -36,6 +37,9 @@ const (
 	// maxCodexLooked bounds the files of which is kept how far they were
 	// looked through. The ones that changed last are kept.
 	maxCodexLooked = 10000
+	// maxCodexModels bounds the models of a file that the server is still to
+	// know of. The newest are kept.
+	maxCodexModels = 16
 	// maxCodexNoted bounds the paths that were noted.
 	maxCodexNoted = 32
 	// codexKeep is how long a session's state is kept after its last change.
@@ -95,8 +99,10 @@ type codexFile struct {
 	Failures int       `json:"failures,omitempty"`
 	// Cuts is how often in a row the time was over in the same smallest batch.
 	Cuts int `json:"cuts,omitempty"`
-	// SessionModel is the model that its lines last named.
-	SessionModel string `json:"session_model,omitempty"`
+	// SessionModel is the model that its lines last named, and Models those of
+	// them that the server does not know of yet, the oldest first.
+	SessionModel string              `json:"session_model,omitempty"`
+	Models       []modeltrack.Change `json:"models,omitempty"`
 }
 
 // sound reports whether the numbers can be those of a file.
