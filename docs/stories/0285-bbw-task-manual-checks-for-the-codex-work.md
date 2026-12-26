@@ -6,7 +6,7 @@ type: task
 status: pending
 priority: "3"
 created: "2026-12-23T06:27:54.757Z"
-updated: "2026-12-26T06:17:24.170Z"
+updated: "2026-12-26T15:44:29.683Z"
 tags:
   - codex
   - manual
@@ -80,9 +80,12 @@ Last, on a machine with clued's status line, a settings.json hook mirror and the
 - [ ] [MANUAL] Every machine that shares a MongoDB is upgraded before `codexCapture` is turned on (upgrade order: plan 0033-tlp, section 8.2)
 - [ ] [MANUAL] (clued PR 140) On clued.cloud, two accounts keep their own sessions: with an access token of each of two accounts, `~/clued-backup/check-fix.sh` (on the machine that runs Clued Cloud) ends with `RESULT: OK, the fix works.`; both tokens are revoked afterwards
 - [ ] [MANUAL] (0233-2so) One session in the Codex extension of an editor, with `codexCapture` on: `docs/codex.md` says whether it is recorded
+- [ ] [MANUAL] (0180-sxn) On macOS, a `claude -p` started with only the settings `otlp-settings --on` wrote reaches the daemon over HTTPS with the CA in the login keychain, and fails the handshake without it
 
 ## Work Log
 
 ### 2026-12-23T18:34:13.135Z - Added on request: the two-account check of PR 140 on clued.cloud. The script asks for the tokens, stores neither, and deletes its one test session.
 
 ### 2026-12-26T06:17:24.170Z - 2026-12-26: the masked session is checked: scripts/verify-codex.sh (0233-2so) restores one and continues it with the real Codex. New here: the check of the Codex extension of an editor.
+
+### 2026-12-26T15:44:29.683Z - 2026-12-26: the macOS check of 0180-sxn moved here.
