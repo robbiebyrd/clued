@@ -3,10 +3,11 @@ id: 0309-06s
 title: The project of a folder does not depend on GIT_DIR
 purpose: With GIT_DIR in the environment, plans and stories of one repository go to another one's project.
 type: bugs
-status: ready
+status: in_progress
 priority: "3"
 created: "2026-12-24T01:55:45.796Z"
-updated: "2026-12-24T01:55:48.459Z"
+updated: "2026-12-26T05:56:11.565Z"
+started: "2026-12-26T05:20:54.943Z"
 tags:
   - plans
   - stories
@@ -18,7 +19,7 @@ planned_end: ""
 order: 0
 progress:
   "1":
-    status: pending
+    status: in_progress
   "2":
     status: pending
 ---
@@ -45,3 +46,7 @@ Read the origin with the environment that `gitinfo.Remotes` uses (`folderEnv`). 
 - [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
 
 ## Work Log
+
+### 2026-12-26T05:20:56.294Z - 2026-12-26: started, on a branch of its own.
+
+### 2026-12-26T05:56:11.565Z - 2026-12-26: finished and reviewed; the lookup of the pull request and the setup check are corrected too. The pull request follows.

@@ -584,9 +584,9 @@ enabled.
 Sessions, transcript lines, subagent lines, blobs and hook events go to the
 MongoDB named by `CLUED_MONGO_URL` and `CLUED_DB_NAME` (or by `mongoUrl` and
 `dbName` in the `--session-config` file). It can be the same instance as the
-document store, in another database. It must be MongoDB 4.2 or later: a
-session's live state is written with one conditional update (an `$expr`
-filter and an aggregation-pipeline update) so stale writes lose (PROTOCOL.md
+document store, in another database. It must be MongoDB 4.4 or later, the
+oldest that the Go driver accepts. A session's live state is written with one
+conditional update (an `$expr` filter and an aggregation-pipeline update) so stale writes lose (PROTOCOL.md
 section 4.6); the stack runs `mongo:8` and CI tests `mongo:7`. The enrichers run on the server with
 the `enabledEnrichers` and `disabledEnrichers` of the session config file;
 with the generated compose file, mount a `config.json` holding them into
@@ -854,7 +854,7 @@ Nothing stays resident. In remote mode:
   backfill` on the next session start, which walks `projectsDir` and upserts
   them through the server, exactly as it does for MongoDB. Codex's sessions
   are loaded by `session backfill --codex`, which you run yourself
-  ([Import past Codex sessions](session-capture.md#import-past-codex-sessions)).
+  ([Import old sessions](codex.md#import-old-sessions)).
 - `session find|context|full|search-commands|transcript|restore`, the `clued`
   MCP server's tools and `prime_context` work unchanged, reading through the
   server. `/clued-uninstall` removes the config directory with the catch-up

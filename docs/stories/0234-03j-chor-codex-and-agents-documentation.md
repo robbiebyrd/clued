@@ -3,11 +3,12 @@ id: 0234-03j
 title: Codex and agents documentation
 purpose: Users and contributors can find how Codex support works and what changed in the protocol.
 type: chor
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-21T14:51:03.706Z"
-updated: "2026-12-26T05:12:58.817Z"
+updated: "2026-12-26T05:29:40.603Z"
 started: "2026-12-24T01:51:44.590Z"
+completed: "2026-12-26T05:29:39.853Z"
 tags:
   - docs
   - codex
@@ -23,14 +24,18 @@ links:
   specs:
     - docs/plans/0030-nrn-dsgn-clued-for-codex-and-other-agents-through-open-standards.md
     - docs/plans/0032-z7t-impl-implement-clued-for-codex-and-other-agents.md
+  web:
+    PR 164: https://github.com/robbiebyrd/clued/pull/164
   plans:
     - ["0033-tlp", "included", ["8.2"]]
     - ["0040-q5c", "depends"]
 progress:
   "1":
-    status: in_progress
+    status: complete
   "2":
-    status: pending
+    status: complete
+  "3":
+    status: complete
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
   - 7d27cf17-fb92-477e-b060-e69bfbeb42bb
@@ -58,9 +63,9 @@ Every new flag, key, route and package of plans 0032-z7t, 0033-tlp, 0037-krm and
 
 ## Acceptance Criteria
 
-- [ ] [MANUAL] `docs/codex.md` exists, README's Guides table and `docs/other-agents.md#codex` link it, and `go test ./plugin/ -run TestDocs` passes
-- [ ] [MANUAL] PROTOCOL.md names every new entrypoint, flag, key and route of plans 0032-z7t, 0033-tlp, 0037-krm and 0042-xa0, with the new line fields and the capability `transcriptLines`
-- [ ] [MANUAL] `AGENTS.md` and `docs/agents/working-on-clued.md` name the Codex adapter, its hook commands and its test rule; `docs/agents/using-clued.md` says what works in Codex
+- [x] [MANUAL] `docs/codex.md` exists, README's Guides table and `docs/other-agents.md#codex` link it, and `go test ./plugin/ -run TestDocs` passes
+- [x] [MANUAL] PROTOCOL.md names every new entrypoint, flag, key and route of plans 0032-z7t, 0033-tlp, 0037-krm and 0042-xa0, with the new line fields and the capability `transcriptLines`
+- [x] [MANUAL] `AGENTS.md` and `docs/agents/working-on-clued.md` name the Codex adapter, its hook commands and its test rule; `docs/agents/using-clued.md` says what works in Codex
 
 ## Work Log
 
@@ -73,3 +78,5 @@ Every new flag, key, route and package of plans 0032-z7t, 0033-tlp, 0037-krm and
 ### 2026-12-24T02:38:20.510Z - 2026-12-24: the guide docs/codex.md and the agent pages are written and checked; import and restore are being added to them.
 
 ### 2026-12-26T05:12:58.817Z - 2026-12-26: import and restore are being added to the guide; remote mode follows with 0224-mcw.
+
+### 2026-12-26T05:29:40.603Z - 2026-12-26: merged (PR 164). The document tests passed, the commands of the guide were run against a MongoDB of their own, and the pages were compared with the criteria. What remote mode changes in the pages belongs to 0224-mcw.

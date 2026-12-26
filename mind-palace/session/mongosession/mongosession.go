@@ -18,9 +18,11 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
+	"github.com/robbiebyrd/clued/mind-palace/server/projects"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/value"
+	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
 )
 
 const (
@@ -284,6 +286,114 @@ func (s *Store) Connect(ctx context.Context) error {
 		err = s.updateView(ctx, func() error {
 			return s.db.RunCommand(ctx, key("collMod", sessionFull, "viewOn", sessions, "pipeline", sessionFullPipeline)).Err()
 		})
+	}
+	return err
+}
+
+// originWithLogin selects the sessions whose git_origin gitinfo.WithoutLogin
+// may change: strings (an array that holds one is not) with an address in them,
+// but not an ssh address with only a user name.
+var originWithLogin = key("git_origin", key(
+	"$regex", `://.*[@?#]`,
+	"$not", key("$type", "array"),
+	"$nin", bson.A{bson.Regex{Pattern: `^[a-z0-9+.-]*ssh[a-z0-9+.-]*://[^:/?#@]*@[^?#@]*$`, Options: "i"}},
+))
+
+// CleanOrigins takes the login out of each git_origin that an earlier version
+// stored with one, and out of the project_slug where that is what the earlier
+// version made of the address. It is for a start: the daemon and `server run`
+// call it in the background. A record that MongoDB refuses to change is passed
+// over and counted in the error, which never holds an address.
+func (s *Store) CleanOrigins(ctx context.Context) error {
+	col := s.db.Collection(sessions)
+	groups, err := col.Aggregate(ctx, bson.A{
+		key("$match", originWithLogin),
+		key("$group", key("_id", "$git_origin")),
+	}, options.Aggregate().SetAllowDiskUse(true))
+	if err != nil {
+		return withoutValues(err)
+	}
+	defer groups.Close(ctx)
+	kept, why := 0, error(nil)
+	for groups.Next(ctx) {
+		origin, ok := groups.Current.Lookup("_id").StringValueOK()
+		clean := gitinfo.WithoutLogin(origin)
+		if !ok || clean == origin {
+			continue
+		}
+		of, change := key("git_origin", key("$eq", origin, "$not", key("$type", "array"))), cleanOrigin(origin, clean)
+		_, err := col.UpdateMany(ctx, of, change)
+		if refused(err) {
+			// It stopped at that record: the rest one by one.
+			var n int
+			n, err = updateEach(ctx, col, of, change)
+			if kept += n; refused(err) {
+				why, err = err, nil
+			}
+		}
+		if err != nil {
+			return withoutValues(err)
+		}
+	}
+	if err := groups.Err(); err != nil {
+		return withoutValues(err)
+	}
+	if kept > 0 {
+		return fmt.Errorf("%d records not changed: %w", kept, withoutValues(why))
+	}
+	return nil
+}
+
+// cleanOrigin is the update that puts clean in the place of origin.
+func cleanOrigin(origin, clean string) mongo.Pipeline {
+	set := key("git_origin", key("$literal", clean))
+	before, now := projects.SlugWithLogin(origin), projects.Slug(clean)
+	if before != "" && before != now {
+		var slug any = "$$REMOVE"
+		if now != "" {
+			slug = key("$literal", now)
+		}
+		set = append(set, bson.E{Key: "project_slug", Value: key("$cond", bson.A{
+			key("$eq", bson.A{"$project_slug", key("$literal", before)}), slug, "$project_slug"})})
+	}
+	return mongo.Pipeline{key("$set", set)}
+}
+
+// updateEach makes change to each document that filter selects. It passes over
+// one that MongoDB refuses to change and returns how many those are, with the
+// error of the last; any other error ends it.
+func updateEach(ctx context.Context, col *mongo.Collection, filter bson.D, change mongo.Pipeline) (kept int, why error) {
+	docs, err := col.Find(ctx, filter, options.Find().SetProjection(key("_id", 1)))
+	if err != nil {
+		return 0, err
+	}
+	defer docs.Close(ctx)
+	for docs.Next(ctx) {
+		_, err := col.UpdateOne(ctx, append(key("_id", docs.Current.Lookup("_id")), filter...), change)
+		switch {
+		case refused(err):
+			kept, why = kept+1, err
+		case err != nil:
+			return kept, err
+		}
+	}
+	if err := docs.Err(); err != nil {
+		return kept, err
+	}
+	return kept, why
+}
+
+// refused reports that MongoDB took the command and would not change one of
+// its documents.
+func refused(err error) bool {
+	var we mongo.WriteException
+	return errors.As(err, &we) && len(we.WriteErrors) > 0
+}
+
+// withoutValues is err without MongoDB's message, which can quote a document.
+func withoutValues(err error) error {
+	if codes := mongo.ErrorCodes(err); len(codes) > 0 {
+		return fmt.Errorf("MongoDB error %v", codes)
 	}
 	return err
 }
@@ -830,6 +940,7 @@ func withHost(d bson.D, h *session.HostInfo) bson.D {
 // --- sessions ---
 
 func (s *Store) UpsertSession(ctx context.Context, in session.Session) error {
+	in.GitOrigin = gitinfo.WithoutLogin(in.GitOrigin)
 	set := setPresent(key("session_id", in.SessionID, "last_seen", in.LastSeen),
 		"transcript_path", in.TranscriptPath, "cwd", in.Cwd, "project_path", in.ProjectPath,
 		"git_origin", in.GitOrigin, "git_branch", in.GitBranch, "agent", in.Agent, "project_slug", session.ProjectSlugOf(in), "account_id", in.AccountID)
@@ -845,6 +956,7 @@ func (s *Store) TouchSession(ctx context.Context, accountID, sessionID string, a
 }
 
 func (s *Store) SetGitInfoIfMissing(ctx context.Context, accountID, sessionID, origin, branch string) error {
+	origin = gitinfo.WithoutLogin(origin)
 	set := setPresent(key("git_origin", origin), "git_branch", branch, "project_slug", session.ProjectSlugOf(session.Session{GitOrigin: origin}))
 	return s.update(ctx, sessions, s.mine(key("session_id", sessionID, "git_origin", key("$exists", false)), accountID), set)
 }

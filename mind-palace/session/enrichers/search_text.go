@@ -6,6 +6,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline"
+	redaction "github.com/robbiebyrd/clued/mind-palace/session/redact"
 )
 
 // searchTextLimit caps the text indexed for one transcript line.
@@ -13,11 +14,12 @@ const searchTextLimit = 16 << 10
 
 // SearchText stores the readable text of each transcript line (its message
 // text, tool calls and tool results, without thinking, and only the start of
-// a text Codex added, and without a picture it wrote as text) for the transcript search: the Mongo store keeps a
-// text index on it. Credentials the
-// privacy-redact patterns recognise (API keys, AWS keys, JWTs) are masked
-// whether or not that enricher runs, so the index is never the easiest
-// place to find a secret; e-mail addresses stay searchable.
+// a text Codex added, and without a picture it wrote as text) for the
+// transcript search: the Mongo store keeps a text index on it. Credentials
+// that the privacy-redact patterns recognise (API keys, AWS keys, JWTs, the
+// login in an address) are masked whether or not that enricher runs, so the
+// index is never the easiest place to find a secret; e-mail addresses stay
+// searchable.
 var SearchText = session.Enricher{
 	Name:       "search-text",
 	Collection: "transcript_lines",
@@ -82,6 +84,7 @@ func pastMask(text string, at int) int {
 // starts before at and ends after it. Its first half alone would not be
 // recognised, and so not be masked.
 func pastSecret(text string, at int) int {
+	at = redaction.LoginEnd(text, at)
 	run := at // the end of the word a credential around at is in
 	for run < len(text) && isSecretByte(text[run]) {
 		run++
@@ -90,7 +93,7 @@ func pastSecret(text string, at int) int {
 		return at
 	}
 	for _, p := range redactionPatterns {
-		if p.label == "email" {
+		if p.label == "email" || p.re == nil {
 			continue
 		}
 		for _, loc := range p.re.FindAllStringIndex(text[:run], -1) {

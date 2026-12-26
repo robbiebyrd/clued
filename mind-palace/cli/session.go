@@ -90,6 +90,8 @@ type sessionState struct {
 	configPath string
 	cfg        *session.Config
 	store      session.Store
+	// cleanOrigins is the opened store's, when it has one (originCleaner).
+	cleanOrigins func(context.Context) error
 	// pub, when set before the store is opened, receives the session
 	// lifecycle events of what the store captures (the daemon's hub).
 	pub events.Publisher
@@ -119,9 +121,21 @@ func (a *App) sessionStore(ctx context.Context) (session.Store, error) {
 		if err != nil {
 			return nil, err
 		}
+		a.sess.cleanOrigins = originCleaner(store)
 		a.sess.store = capturing(store, a.sessionConfig(), a.sessionPublisher(a.sessionConfig()), redact.OnePerson())
 	}
 	return a.sess.store, nil
+}
+
+// originCleaner is the job of a start that takes the logins out of the
+// repository addresses an earlier version stored: the MongoDB store's, asked
+// for before capturing wraps it. A server cleans its own records, so the remote
+// store has none and the answer is nil.
+func originCleaner(store session.Store) func(context.Context) error {
+	if c, ok := store.(interface{ CleanOrigins(context.Context) error }); ok {
+		return c.CleanOrigins
+	}
+	return nil
 }
 
 // sessionPublisher is the publisher capturing gives a store the command
@@ -632,7 +646,12 @@ for a session the store did not hold.
 What is imported is redacted and excluded as capture is (redactAtCapture,
 excludePaths). A session the store does not take, because it is excluded or
 stored under another account, is left out of the result. A line too large to
-store is skipped and counted in too_large, which is there only then.`,
+store is skipped and counted in too_large, which is there only then.
+A session of a zip that cannot be imported is named in failed, with its file
+in the zip and the reason, and the others are still imported. When every
+session would fail (the store does not answer, or refuses the login), the
+import stops, and not_tried counts the sessions that are left. In both cases
+the result has "ok": false, and the exit code is 10.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.sessionAction(func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
@@ -650,7 +669,11 @@ store is skipped and counted in too_large, which is there only then.`,
 						a.memoryChanged(deleted)
 					}
 				}()
-				return export.Import(ctx, watched, svc.AccountID, args[0])
+				got, err := export.Import(ctx, watched, svc.AccountID, args[0])
+				if len(got.Failed) > 0 || got.NotTried > 0 {
+					a.print(a.Stdout, map[string]any{"ok": false, "result": got})
+				}
+				return got, err
 			})(cmd, args)
 		},
 	}
@@ -987,6 +1010,7 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 				Logger:          logger,
 				OTel:            otel.New(cfg),
 				Warm:            a.daemonWarm(logger),
+				CleanOrigins:    a.sess.cleanOrigins,
 				Events:          hub,
 				EventsTokenPath: eventsTokenPath(cfg),
 				Socket:          cfg.SocketPath,

@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -33,6 +34,8 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/server/auth"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
+	"github.com/robbiebyrd/clued/mind-palace/session/mongosession"
+	"github.com/robbiebyrd/clued/mind-palace/session/remotesession"
 )
 
 // clearServerEnv blanks every CLUED_SERVER_* variable `server run` reads so
@@ -941,5 +944,103 @@ func TestOnlyTheLocalStoreRestampsDocuments(t *testing.T) {
 				t.Errorf("the session is not %s's: %v", c.owner, err)
 			}
 		})
+	}
+}
+
+// cleaningStore is a store with the job that server run and the daemon start.
+type cleaningStore struct {
+	session.Store
+	clean  func(context.Context) error
+	closed atomic.Bool
+}
+
+func (c *cleaningStore) CleanOrigins(ctx context.Context) error { return c.clean(ctx) }
+
+func (c *cleaningStore) Close(ctx context.Context) error {
+	c.closed.Store(true)
+	return c.Store.Close(ctx)
+}
+
+func TestServerRunCleansStoredOriginsInTheBackground(t *testing.T) {
+	clearServerEnv(t)
+	tokens, _, _ := tokenFile(t, "t")
+	store := &cleaningStore{Store: memsession.New()}
+	saved := openServerSessionStore
+	openServerSessionStore = func(context.Context, session.Config) (session.Store, error) { return store, nil }
+	defer func() { openServerSessionStore = saved }()
+	run := func() *running {
+		return startServer(t, serverRunOptions{Addr: "127.0.0.1:0", Tokens: tokens, Store: "mongo", CodeStore: "off",
+			SessionConfig: filepath.Join(t.TempDir(), "none.json")}, nil)
+	}
+
+	// The server answers while the job goes on, and ends it before it closes
+	// the store.
+	started, closedFirst := make(chan struct{}), true
+	store.clean = func(ctx context.Context) error {
+		close(started)
+		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond)
+		closedFirst = store.closed.Load()
+		return ctx.Err()
+	}
+	r := run()
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the job did not start")
+	}
+	if code, _ := r.call(t, "GET", "/health", "", nil); code != 200 {
+		t.Errorf("/health answers %d during the job", code)
+	}
+	if err := r.wait(t); err != nil {
+		t.Fatal(err)
+	}
+	if closedFirst {
+		t.Error("the store was closed under the job")
+	}
+	if strings.Contains(r.stderr.String(), "addresses") {
+		t.Errorf("a job that ends with the server was logged: %s", r.stderr)
+	}
+
+	// A failure is logged and does not end the server.
+	failed := make(chan struct{})
+	store.clean = func(context.Context) error { defer close(failed); return errors.New("no luck") }
+	r = run()
+	<-failed
+	if code, _ := r.call(t, "GET", "/health", "", nil); code != 200 {
+		t.Errorf("/health answers %d after the failure", code)
+	}
+	if err := r.wait(t); err != nil {
+		t.Fatal(err)
+	}
+	if out := r.stderr.String(); !strings.Contains(out, "level=WARN") || !strings.Contains(out, "no luck") {
+		t.Errorf("the failure is not in the log: %s", out)
+	}
+}
+
+// `session daemon` hands the opened store's job to the daemon.
+func TestSessionDaemonCleansStoredOrigins(t *testing.T) {
+	started := make(chan struct{})
+	sessionEnv(t, &cleaningStore{Store: memsession.New(), clean: func(ctx context.Context) error {
+		close(started)
+		<-ctx.Done()
+		return ctx.Err()
+	}})
+	rc := startCommand(t, "session", "--config", filepath.Join(privateDir(t), "config.json"), "daemon", "--addr", freeAddr(t))
+	defer rc.stop(t)
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the job did not start")
+	}
+}
+
+// Only the MongoDB store has the job: a server cleans its own records.
+func TestOriginCleaner(t *testing.T) {
+	if originCleaner(mongosession.New(session.Config{})) == nil {
+		t.Error("the MongoDB store has no job")
+	}
+	if originCleaner(remotesession.New(nil)) != nil || originCleaner(memsession.New()) != nil {
+		t.Error("another store has one")
 	}
 }
