@@ -23,6 +23,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/value"
 	"github.com/robbiebyrd/clued/mind-palace/session/linebatch"
@@ -316,6 +317,21 @@ type Imported struct {
 	// TooLarge counts the transcript and subagent lines skipped because they
 	// are too large to store.
 	TooLarge int `json:"too_large,omitempty"`
+	// Failed names each session of a zip that is not imported, or not to its
+	// end, in the order they were read. The counts above leave it out.
+	Failed []Failed `json:"failed,omitempty"`
+	// NotTried counts the sessions of a zip that were left when the import
+	// stopped.
+	NotTried int `json:"not_tried,omitempty"`
+}
+
+// Failed is a session of a zip that Import could not take.
+type Failed struct {
+	// File is its session.json in the zip.
+	File string `json:"file"`
+	// SessionID is empty when the file could not be read.
+	SessionID string `json:"session_id,omitempty"`
+	Reason    string `json:"reason"`
 }
 
 // Import reads a JSONL transcript (a session id from its file name or its
@@ -325,6 +341,10 @@ type Imported struct {
 // did not hold yet. A line the store names as too large is counted and left
 // out. A JSONL is read as Claude Code's, so one that is a Codex rollout, or
 // that names a session stored for another agent, is an error.
+//
+// A session of a zip that cannot be taken is named in Failed and the others go
+// on. A failure that every session would meet (everySession) ends the import
+// at once. The error is not nil in both cases, beside what was imported.
 func Import(ctx context.Context, store session.Store, accountID, path string) (Imported, error) {
 	out := Imported{Sessions: []string{}}
 	if strings.EqualFold(filepath.Ext(path), ".zip") {
@@ -345,14 +365,29 @@ func Import(ctx context.Context, store session.Store, accountID, path string) (I
 		if len(names) == 0 {
 			return out, errors.New("the zip holds no session.json")
 		}
-		for _, name := range names {
+		for i, name := range names {
+			if err := ctx.Err(); err != nil {
+				out.NotTried = len(names) - i
+				return out, fmt.Errorf("the import stopped before %s: %w", name, err)
+			}
 			b, err := readBundle(files[name])
+			var stop error
+			if err == nil {
+				if err = importBundle(ctx, store, accountID, b, false, &out); err != nil {
+					stop = everySession(ctx, store, accountID, err)
+				}
+			}
 			if err != nil {
-				return out, fmt.Errorf("%s: %w", name, err)
+				out.Failed = append(out.Failed, Failed{File: name, SessionID: b.ID(), Reason: err.Error()})
 			}
-			if err := importBundle(ctx, store, accountID, b, false, &out); err != nil {
-				return out, fmt.Errorf("%s: %w", name, err)
+			if stop != nil {
+				out.NotTried = len(names) - i - 1
+				return out, fmt.Errorf("the import stopped at %s: %w", name, stop)
 			}
+		}
+		if len(out.Failed) > 0 {
+			first := out.Failed[0]
+			return out, fmt.Errorf("%d of %d sessions are not imported, or not to their end; the first is %s: %s", len(out.Failed), len(names), first.File, first.Reason)
 		}
 		return out, nil
 	}
@@ -361,6 +396,29 @@ func Import(ctx context.Context, store session.Store, accountID, path string) (I
 		return out, err
 	}
 	return out, importBundle(ctx, store, accountID, b, true, &out)
+}
+
+// The codes with which MongoDB refuses a user: Unauthorized and
+// AuthenticationFailed.
+const (
+	mongoUnauthorized = 13
+	mongoAuthFailed   = 18
+)
+
+// everySession is the error to stop with when err, from the import of one
+// session, is a failure that the next ones would meet too: a cancelled ctx, a
+// refused login, or a store that does not answer. It is nil when only this
+// session cannot be taken.
+func everySession(ctx context.Context, store session.Store, accountID string, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	var coded interface{ HasErrorCode(int) bool } // an error of the MongoDB driver
+	refused := errors.As(err, &coded) && (coded.HasErrorCode(mongoUnauthorized) || coded.HasErrorCode(mongoAuthFailed))
+	if refused || errors.Is(err, remote.ErrUnauthorized) || errors.Is(err, remote.ErrForbidden) {
+		return err
+	}
+	return session.Answers(ctx, store, accountID)
 }
 
 // readBundle reads one session.json. Its size is checked in the header: the zip
@@ -540,6 +598,7 @@ func importBundle(ctx context.Context, store session.Store, accountID string, b 
 			return err
 		}
 	}
+	hookEvents := 0
 	if !existed {
 		for _, ev := range b.HookEvents {
 			doc := session.Doc{}
@@ -555,7 +614,7 @@ func importBundle(ctx context.Context, store session.Store, accountID string, b 
 			if err := store.InsertHookEvent(ctx, doc); err != nil {
 				return err
 			}
-			out.HookEvents++
+			hookEvents++
 		}
 	}
 	out.Sessions = append(out.Sessions, id)
@@ -563,6 +622,7 @@ func importBundle(ctx context.Context, store session.Store, accountID string, b 
 	out.Subagents += len(b.SubagentLines) - subagentTooLarge
 	out.TooLarge += tooLarge + subagentTooLarge
 	out.Blobs += len(b.Blobs)
+	out.HookEvents += hookEvents
 	return nil
 }
 

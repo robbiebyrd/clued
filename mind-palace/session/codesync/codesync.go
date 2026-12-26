@@ -370,7 +370,7 @@ func resolve(ctx context.Context, req Request, rep *Report) (target, string, err
 	if t.origin == "" {
 		t.origin = gitinfo.Origin(ctx, t.root)
 	}
-	t.origin = withoutUserinfo(t.origin)
+	t.origin = withoutUserinfo(gitinfo.WithoutLogin(t.origin))
 
 	t.head = gitinfo.Head(ctx, t.root)
 	t.ref = gitinfo.Branch(ctx, t.root)
@@ -423,8 +423,8 @@ func loadRepoConfig(root string) (*config.Config, error) {
 	return config.Default(), nil
 }
 
-// withoutUserinfo drops credentials from an origin URL
-// (https://user:token@host/…); other forms are kept as they are.
+// withoutUserinfo drops what gitinfo.WithoutLogin leaves in an origin URL: the
+// user name of an ssh address. Other forms are kept as they are.
 func withoutUserinfo(origin string) string {
 	u, err := url.Parse(origin)
 	if err != nil || u.User == nil || u.Host == "" {

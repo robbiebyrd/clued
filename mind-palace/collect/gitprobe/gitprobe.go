@@ -33,8 +33,10 @@ const DefaultTimeout = 2 * time.Second
 
 // Probe runs git against one repository.
 type Probe struct {
-	Root   string         // repository directory; "" means the working directory
-	Runner collect.Runner // nil means collect.ExecRunner{Timeout: DefaultTimeout}
+	Root string // repository directory; "" means the working directory
+	// Runner runs git; nil means collect.ExecRunner with DefaultTimeout and
+	// gitinfo.FolderEnv, so the repository is Root's whatever GIT_DIR names.
+	Runner collect.Runner
 }
 
 func (p Probe) root() string {
@@ -46,7 +48,7 @@ func (p Probe) root() string {
 
 func (p Probe) runner() collect.Runner {
 	if p.Runner == nil {
-		return collect.ExecRunner{Timeout: DefaultTimeout}
+		return collect.ExecRunner{Timeout: DefaultTimeout, Env: gitinfo.FolderEnv()}
 	}
 	return p.Runner
 }
@@ -121,7 +123,7 @@ func (p Probe) DefaultBranch(ctx context.Context) string {
 }
 
 // OriginURL is the URL of the "origin" remote (`remote get-url origin`,
-// with url.*.insteadOf applied), and "" with no error when there is no such
+// with url.*.insteadOf applied, gitinfo.WithoutLogin), and "" with no error when there is no such
 // remote. Every other failure, a timeout included, is an error: it says
 // nothing about the remote.
 //
@@ -135,7 +137,7 @@ func (p Probe) OriginURL(ctx context.Context) (string, error) {
 	out, err := p.run(ctx, "remote", "get-url", "origin")
 	switch {
 	case err == nil:
-		return strings.TrimSpace(out), nil
+		return gitinfo.WithoutLogin(strings.TrimSpace(out)), nil
 	case exitedWith(err, 2): // "No such remote"
 		return "", nil
 	case !exited(err): // a timeout, or git did not run
@@ -155,7 +157,7 @@ func (p Probe) OriginURL(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", p.typedErr(ctx, err)
 	}
-	return strings.TrimSpace(out), nil
+	return gitinfo.WithoutLogin(strings.TrimSpace(out)), nil
 }
 
 // CurrentBranch is the checked-out branch (`symbolic-ref --quiet HEAD`

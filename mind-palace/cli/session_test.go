@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -30,6 +31,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session/backfill"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
+	"github.com/robbiebyrd/clued/mind-palace/session/export"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessiontest"
 )
@@ -1150,5 +1152,153 @@ func TestSessionDaemonWarmsTheContextCache(t *testing.T) {
 	}
 	if got := rc.stderr.String(); strings.Contains(got, "context warm") {
 		t.Errorf("stderr = %q", got)
+	}
+}
+
+// brokenFor is a store that refuses the lines of one session, or, when it is
+// down, answers nothing.
+type brokenFor struct {
+	session.Store
+	id    string
+	down  bool
+	calls atomic.Int32
+}
+
+func (s *brokenFor) GetSession(ctx context.Context, accountID, id string) (session.Doc, error) {
+	s.calls.Add(1)
+	if s.down {
+		return nil, errors.New("no reachable servers")
+	}
+	return s.Store.GetSession(ctx, accountID, id)
+}
+
+func (s *brokenFor) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
+	if lines[0].SessionID == s.id {
+		return errors.New("the store refuses it")
+	}
+	return s.Store.UpsertTranscriptLines(ctx, lines)
+}
+
+// importZip writes a zip with the sessions a to e, of which b is not JSON.
+func importZip(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "export.zip")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	for _, id := range []string{"a", "b", "c", "d", "e"} {
+		w, err := zw.Create(id + "/session.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		content := `{"format":"clued-session/1","session":{"session_id":"` + id + `","project_path":"/repo","cwd":"/repo"},"transcript_lines":[{"seq":0,"line":{"type":"user"}}]}`
+		if id == "b" {
+			content = "{not json"
+		}
+		if _, err := w.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(zw.Close(), f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// importOutcome is what the command printed: the result on stdout and the
+// error on stderr, each with "ok": false.
+func importOutcome(t *testing.T, r run) (result export.Imported, message string) {
+	t.Helper()
+	out := struct {
+		OK     bool
+		Result *export.Imported
+	}{OK: true}
+	fail := struct {
+		OK    bool
+		Error struct{ Kind, Message string }
+	}{OK: true}
+	if err := errors.Join(json.Unmarshal([]byte(r.stdout), &out), json.Unmarshal([]byte(r.stderr), &fail)); err != nil || out.Result == nil {
+		t.Fatalf("not a result on stdout and an error on stderr: %+v (%v)", r, err)
+	}
+	if r.code != 10 || out.OK || fail.OK || fail.Error.Kind != "StorageError" {
+		t.Errorf("code %d, stdout ok %v, stderr %+v; want 10 and StorageError", r.code, out.OK, fail)
+	}
+	return *out.Result, fail.Error.Message
+}
+
+func TestSessionImportGoesOnAfterABadSession(t *testing.T) {
+	for mode, env := range map[string]func(*testing.T, session.Store){
+		"local":  func(t *testing.T, st session.Store) { sessionEnv(t, st) },
+		"remote": func(t *testing.T, st session.Store) { remoteEnv(t, st) },
+	} {
+		t.Run(mode, func(t *testing.T) {
+			st := &brokenFor{Store: memsession.New(), id: "d"}
+			env(t, st)
+			got, message := importOutcome(t, runSession(t, "import", importZip(t)))
+			if !reflect.DeepEqual(got.Sessions, []string{"a", "c", "e"}) || got.Lines != 3 || got.NotTried != 0 {
+				t.Errorf("result = %+v", got)
+			}
+			if len(got.Failed) != 2 || got.Failed[0].File != "b/session.json" || !strings.Contains(got.Failed[0].Reason, "invalid character") ||
+				got.Failed[1].SessionID != "d" || !strings.Contains(got.Failed[1].Reason, "refuses it") {
+				t.Errorf("failed = %+v", got.Failed)
+			}
+			if !strings.Contains(message, "2 of 5 sessions") {
+				t.Errorf("message = %q", message)
+			}
+			for _, id := range got.Sessions {
+				if lines, err := st.TranscriptLines(context.Background(), session.LineQuery{AccountID: testAccount, SessionID: id}); err != nil || len(lines) != 1 {
+					t.Errorf("%s: %d lines are stored, %v", id, len(lines), err)
+				}
+			}
+		})
+	}
+}
+
+func TestSessionImportStopsWhenEverySessionWouldFail(t *testing.T) {
+	check := func(t *testing.T, reason string) {
+		t.Helper()
+		got, message := importOutcome(t, runSession(t, "import", importZip(t)))
+		if len(got.Sessions) != 0 || got.NotTried != 4 || len(got.Failed) != 1 || got.Failed[0].File != "a/session.json" || !strings.Contains(message, reason) {
+			t.Errorf("result = %+v, %q", got, message)
+		}
+	}
+	t.Run("local", func(t *testing.T) {
+		st := &brokenFor{Store: memsession.New(), down: true}
+		sessionEnv(t, st)
+		check(t, "no reachable servers")
+		if n := st.calls.Load(); n > 2 { // the session, and whether the store answers
+			t.Errorf("the store was asked %d times", n)
+		}
+	})
+	t.Run("the server's store", func(t *testing.T) {
+		remoteEnv(t, &brokenFor{Store: memsession.New(), down: true})
+		check(t, "no reachable servers")
+	})
+	t.Run("no server", func(t *testing.T) {
+		remoteEnv(t, memsession.New())
+		t.Setenv("CLUED_SERVER_URL", "http://"+freeAddr(t))
+		check(t, "refused")
+	})
+	t.Run("a refused token", func(t *testing.T) {
+		requests := remoteEnv(t, memsession.New())
+		t.Setenv("CLUED_SERVER_TOKEN", "revoked")
+		check(t, "unauthorized")
+		if n := requests(); n != 1 {
+			t.Errorf("the server got %d requests, want 1", n)
+		}
+	})
+}
+
+// A file that holds no sessions to go on with is an error alone.
+func TestSessionImportOfAnUnreadableFilePrintsOnlyTheError(t *testing.T) {
+	sessionEnv(t, memsession.New())
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	if err := os.WriteFile(path, []byte(`{"type":"session_meta","payload":{"id":"t1"}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := runSession(t, "import", path); r.code != 10 || r.stdout != "" || !strings.Contains(r.stderr, "Codex rollout") {
+		t.Errorf("import = %+v", r)
 	}
 }

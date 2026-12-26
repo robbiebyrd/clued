@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -266,5 +267,26 @@ func TestMemoryChanged(t *testing.T) {
 	}
 	if StampSum(dir, "session") == "" || len(Load(p).Entries) != 0 {
 		t.Errorf("a delete: session stamp %q, entries %v", StampSum(dir, "session"), Load(p).Entries)
+	}
+}
+
+// A report that an earlier version cached can hold the address of the
+// repository with a login in it.
+func TestAReportOfAnEarlierVersionIsNotServed(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "p.json")
+	for _, schema := range []int{1, 2} {
+		raw := fmt.Sprintf(`{"schema":%d,"root":"/r","entries":{"git":{"fingerprint":"x","data":{"origin":"https://me:secret@example.com/a.git"}}}}`, schema)
+		if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if f := Load(path); len(f.Entries) != 0 {
+			t.Errorf("schema %d: %v", schema, f.Entries)
+		}
+		if err := Update(path, func(*File) {}); err != nil {
+			t.Fatal(err)
+		}
+		if raw, err := os.ReadFile(path); err != nil || strings.Contains(string(raw), "secret") {
+			t.Errorf("schema %d: the file still has it: %s, %v", schema, raw, err)
+		}
 	}
 }

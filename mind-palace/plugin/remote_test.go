@@ -386,6 +386,34 @@ func TestCheckSetupWarnsWhenTheTokenDoesNotCoverThisProject(t *testing.T) {
 	}
 }
 
+// Git sets GIT_DIR for its hooks, and some tools export it: the project the
+// warning names is the folder's own, the one clientcfg.ResolveProject finds.
+func TestCheckSetupIgnoresTheRepositoryInTheEnvironment(t *testing.T) {
+	requireJq(t)
+	srv := newRemoteServer(t, "github.com__other__repo")
+	home := remoteHome(t, srv.URL(), remoteToken)
+	repo := gitRepoWithOrigin(t, "git@github.com:Owner/Repo.git")
+	other := gitRepoWithOrigin(t, "git@github.com:Other/Repo.git")
+	gitDir := filepath.Join(other, ".git")
+	for name, env := range map[string][]string{
+		"GIT_DIR":        {"GIT_DIR=" + gitDir},
+		"GIT_COMMON_DIR": {"GIT_COMMON_DIR=" + gitDir},
+		"all of a hook":  {"GIT_DIR=" + gitDir, "GIT_WORK_TREE=" + other, "GIT_INDEX_FILE=" + filepath.Join(gitDir, "index")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := runScriptIn(t, repo, hook(t, "check-setup"), "", remoteEnv(t, home, closedPort(t), env...))
+			if !strings.Contains(r.stdout, "does not cover this project (github.com__owner__repo)") {
+				t.Errorf("want a warning about the folder's project, got %+v", r)
+			}
+		})
+	}
+	// The other way round: the token covers the folder's project.
+	r := runScriptIn(t, other, hook(t, "check-setup"), "", remoteEnv(t, home, closedPort(t), "GIT_DIR="+filepath.Join(repo, ".git")))
+	if r.stdout != "" {
+		t.Errorf("the token covers the folder's project, yet: %s", r.stdout)
+	}
+}
+
 // TestCheckSetupDerivesTheProjectLikeTheServer pins the bash slug to
 // projects.Slug: a token listing exactly the server's slug for the origin
 // keeps check-setup silent.

@@ -39,10 +39,16 @@ type Rule struct {
 	// is much faster to look for than the pattern. Group 1 of such a rule's
 	// pattern is no part of the credential and stays.
 	has string
+	// masked, when set, does the masking in the place of Re, which is then nil.
+	masked func(string) string
 }
 
 // mask is s with the matches of the rule masked, and whether there were any.
 func (rule Rule) mask(s string) (string, bool) {
+	if rule.masked != nil {
+		masked := rule.masked(s)
+		return masked, masked != s
+	}
 	if !strings.Contains(s, rule.has) || !rule.Re.MatchString(s) {
 		return s, false
 	}
@@ -54,16 +60,18 @@ func (rule Rule) mask(s string) (string, bool) {
 }
 
 // Builtin are the credential rules applied at capture: the privacy-redact
-// enricher's API-key, AWS-key and JWT patterns plus GitHub and Slack tokens
-// and PEM private keys. E-mail addresses are not secrets and stay; a
-// redactPatterns entry masks them too when wanted.
+// enricher's API-key, AWS-key and JWT patterns plus GitHub and Slack tokens,
+// PEM private keys and the login in an address (LoginRule), which comes last
+// because a password can hold the mark of another rule. E-mail addresses are
+// not secrets and stay; a redactPatterns entry masks them too when wanted.
 var Builtin = []Rule{
-	{"private-key", regexp.MustCompile(`()-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`), "-----BEGIN "},
-	{"api-key", regexp.MustCompile(KeyStart + `sk-[A-Za-z0-9_-]{20,}`), "sk-"},
-	{"aws-key", regexp.MustCompile(WordStart + `AKIA[0-9A-Z]{16}\b`), "AKIA"},
-	{"jwt", regexp.MustCompile(WordStart + `eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b`), "eyJ"},
-	{"github-token", regexp.MustCompile(WordStart + `(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b`), "_"},
-	{"slack-token", regexp.MustCompile(WordStart + `xox[abposr]-[A-Za-z0-9-]{10,}`), "xox"},
+	{Name: "private-key", Re: regexp.MustCompile(`()-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`), has: "-----BEGIN "},
+	{Name: "api-key", Re: regexp.MustCompile(KeyStart + `sk-[A-Za-z0-9_-]{20,}`), has: "sk-"},
+	{Name: "aws-key", Re: regexp.MustCompile(WordStart + `AKIA[0-9A-Z]{16}\b`), has: "AKIA"},
+	{Name: "jwt", Re: regexp.MustCompile(WordStart + `eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b`), has: "eyJ"},
+	{Name: "github-token", Re: regexp.MustCompile(WordStart + `(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b`), has: "_"},
+	{Name: "slack-token", Re: regexp.MustCompile(WordStart + `xox[abposr]-[A-Za-z0-9-]{10,}`), has: "xox"},
+	{Name: LoginRule, masked: MaskLogins},
 }
 
 // PrivateRule is the name recorded for a <private> span.

@@ -273,6 +273,28 @@ func TestGitDisallowedReturnsFallbackWithoutRunning(t *testing.T) {
 	}
 }
 
+// The Probe's own git calls and those gitinfo makes for it are about Root,
+// whatever repository the environment names.
+func TestProbeIgnoresTheRepositoryInTheEnvironment(t *testing.T) {
+	ctx := context.Background()
+	dir, other := newRepoOn(t, "mine"), newRepoOn(t, "other")
+	runGit(t, dir, "remote", "add", "origin", "https://example.com/mine.git")
+	runGit(t, other, "remote", "add", "origin", "https://example.com/other.git")
+	writeFile(t, other, "new.txt", "new")
+	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+	t.Setenv("GIT_WORK_TREE", other)
+	p := Probe{Root: dir}
+	if got, err := p.OriginURL(ctx); err != nil || got != "https://example.com/mine.git" || got != p.Origin(ctx) {
+		t.Errorf("OriginURL = %q, %v; Origin = %q", got, err, p.Origin(ctx))
+	}
+	if got, err := p.CurrentBranch(ctx); err != nil || got != "mine" || got != p.Branch(ctx) {
+		t.Errorf("CurrentBranch = %q, %v; Branch = %q", got, err, p.Branch(ctx))
+	}
+	if got := p.IsClean(ctx); got != collect.Yes {
+		t.Errorf("IsClean = %q", got)
+	}
+}
+
 func TestGitOutsideRepoReturnsSentinel(t *testing.T) {
 	requireGit(t)
 	got := Probe{Root: t.TempDir()}.Git(context.Background(), []string{"log", "--oneline"}, 0)
@@ -808,6 +830,14 @@ func TestOriginURLOnOlderGit(t *testing.T) {
 				t.Errorf("exit 129 with origin = %q, %v", got, err)
 			}
 		}
+	}
+}
+
+func TestOriginURLIsWithoutALogin(t *testing.T) {
+	dir := newRepo(t)
+	runGit(t, dir, "remote", "add", "origin", "https://me:secret@example.com/x.git")
+	if got, err := (Probe{Root: dir}).OriginURL(context.Background()); err != nil || got != "https://example.com/x.git" {
+		t.Fatalf("OriginURL = %q, %v", got, err)
 	}
 }
 
