@@ -6,7 +6,7 @@ type: bugs
 status: in_progress
 priority: "3"
 created: "2026-12-24T01:55:45.796Z"
-updated: "2026-12-26T05:20:56.294Z"
+updated: "2026-12-26T05:56:11.565Z"
 started: "2026-12-26T05:20:54.943Z"
 tags:
   - plans
@@ -48,3 +48,5 @@ Read the origin with the environment that `gitinfo.Remotes` uses (`folderEnv`). 
 ## Work Log
 
 ### 2026-12-26T05:20:56.294Z - 2026-12-26: started, on a branch of its own.
+
+### 2026-12-26T05:56:11.565Z - 2026-12-26: finished and reviewed; the lookup of the pull request and the setup check are corrected too. The pull request follows.
