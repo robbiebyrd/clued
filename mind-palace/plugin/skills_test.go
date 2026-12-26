@@ -1,8 +1,10 @@
 package plugin_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -302,6 +304,106 @@ func TestSkillsManageTheAgentGuideBlock(t *testing.T) {
 				t.Errorf("the data folder is removed before the agent guide block, at byte %d", block[2]+r[0])
 			}
 		}
+	}
+}
+
+// Codex's hooks alone store no transcript, so setup asks about codexCapture,
+// in a section of its own that every store leads to, and writes the key only
+// after a yes. TestSkillsSetupWritesCodexCapture and
+// TestSkillsSetupRestartsTheDaemonForCodex run its commands.
+func TestSkillsSetupAsksAboutCodexTranscripts(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(repoRoot(t), "skills", "clued-setup", "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	skill := string(b)
+	step := skillSection(t, skill, "Step 8a ")
+	at := -1
+	for _, want := range []string{
+		"command -v codex",
+		"AskUserQuestion",
+		"'.codexCapture = true'",
+		"daemon.pid",
+		`bash "${CLAUDE_PLUGIN_ROOT}/hooks/session-start"`,
+		`bash "${CLAUDE_PLUGIN_ROOT}/hooks/register-hooks" --codex`,
+		`"${CLAUDE_PLUGIN_ROOT}/scripts/clued" session backfill --codex`,
+	} {
+		i := strings.Index(step, want)
+		if i <= at {
+			t.Errorf("Step 8a: %q is at %d, want it there and after what comes before it (%d)", want, i, at)
+		}
+		at = max(at, i)
+	}
+	ask, _, _ := strings.Cut(step, "'.codexCapture = true'")
+	for _, want := range []string{"off by default", "local MongoDB", "clued server", "update", "**No**", "write nothing"} {
+		if !strings.Contains(ask, want) {
+			t.Errorf("Step 8a does not say %q before it writes", want)
+		}
+	}
+	if !strings.Contains(step, `chmod 600 "$TMP"`) {
+		t.Error("Step 8a does not keep the mode of the config file")
+	}
+	rest := strings.Replace(skill, step, "", 1)
+	for _, only := range []string{"codexCapture = true", "register-hooks\" --codex"} {
+		if strings.Contains(rest, only) {
+			t.Errorf("%q is outside Step 8a too", only)
+		}
+	}
+	if !strings.Contains(skillSection(t, skill, "Step 9 "), "Codex") {
+		t.Error("Step 9 does not report Codex")
+	}
+}
+
+// codexSetupBlock is the bash block of the clued-setup skill's Step 8a that
+// holds text, as a script with the plugin root filled in.
+func codexSetupBlock(t *testing.T, text string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(repoRoot(t), "skills", "clued-setup", "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range bashBlock.FindAllStringSubmatch(skillSection(t, string(b), "Step 8a "), -1) {
+		if strings.Contains(m[1], text) {
+			path := filepath.Join(t.TempDir(), "step8a.sh")
+			if err := os.WriteFile(path, []byte(strings.ReplaceAll(m[1], "${CLAUDE_PLUGIN_ROOT}", repoRoot(t))), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return path
+		}
+	}
+	t.Fatalf("no bash block with %q in Step 8a", text)
+	return ""
+}
+
+// The command that turns the transcripts on keeps the other keys and leaves
+// the file readable by its owner only.
+func TestSkillsSetupWritesCodexCapture(t *testing.T) {
+	requireJq(t)
+	home := t.TempDir()
+	cfg := filepath.Join(home, ".claude", "plugins", "data", "clued", "config.json")
+	if err := os.MkdirAll(filepath.Dir(cfg), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, []byte(`{"mongoUrl":"mongodb://127.0.0.1:1","redactAtCapture":true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if r := runScript(t, codexSetupBlock(t, "codexCapture = true"), "", []string{"HOME=" + home, "PATH=/usr/bin:/bin"}); r.code != 0 {
+		t.Fatalf("got %+v", r)
+	}
+	b, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"mongoUrl": "mongodb://127.0.0.1:1", "redactAtCapture": true, "codexCapture": true}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("config = %v, want %v", got, want)
+	}
+	if fi, err := os.Stat(cfg); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode = %v (%v), want 0600", fi.Mode().Perm(), err)
 	}
 }
 

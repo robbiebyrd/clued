@@ -612,14 +612,6 @@ the hook launcher and removes any clued hook an older version mirrored into
 bash "${CLAUDE_PLUGIN_ROOT}/hooks/register-hooks"
 ```
 
-If Codex (`codex`) is installed and the user wants clued to capture its sessions, also register clued's hooks there:
-
-```bash
-bash "${CLAUDE_PLUGIN_ROOT}/hooks/register-hooks" --codex
-```
-
-It writes the entries into Codex's `hooks.json` (`$CODEX_HOME` or `~/.codex`) and registers them as trusted in Codex's `config.toml`, so Codex runs them without a review. Tell the user to restart Codex, that `/hooks` in Codex lists them and is where an entry that was changed by hand is reviewed, and that `scripts/clued hook check --agent codex` reports each entry as `ok`, `untrusted`, `unreachable`, `modified` and so on. Say plainly that `ok` means the trust rows are the ones clued computes, not that Codex accepted them: clued's hash is a reimplementation of Codex's, and the only proof is `/hooks` in Codex listing every clued entry as Active with no review asked for. Ask the user to look once; if Codex asks to review them, they approve them there and tell us (it means Codex hashes the entries differently). If it says `config.toml` is not valid TOML, nothing was written: the user fixes the file first.
-
 Then offer the status line, once:
 
 > "Should clued also run Claude Code's status line? It prints your current status line unchanged (or `ctx 37% of 1M · 5h 12% · 7d 40%` when there is none) and records the context window's fill and, on a Pro or Max plan, the five-hour and seven-day usage limits as `LimitsSampled` events you can query with `get_limits`. (yes/no)"
@@ -634,6 +626,75 @@ bash "${CLAUDE_PLUGIN_ROOT}/hooks/register-hooks"
 
 The status line takes effect on the next Claude Code start. Setting `statusLine`
 back to `false` and registering again puts the previous command back.
+
+## Step 8a — Codex (ask, only when it is installed)
+
+For a local MongoDB, a clued server and Clued Cloud alike. Skip this step in a cloud container. See whether Codex is there, and what is set already:
+
+```bash
+command -v codex >/dev/null && echo "codex: installed" || echo "codex: absent"
+jq '{codexCapture, redactAtCapture, linked: (.serverUrl != null)}' ~/.claude/plugins/data/clued/config.json
+```
+
+On `codex: absent` skip the rest of this step and ask nothing.
+
+clued takes two things from Codex, and the hooks alone do not record the sessions:
+
+- **The hooks** give Codex the prime report and the guards for plans, stories and edits, and record events: the commands it ran, the files it changed, the state of the session.
+- **The transcripts** (`codexCapture`, off by default) are what Codex writes under `~/.codex/sessions` (`$CODEX_HOME/sessions`): prompts, replies, tool calls and their results, errors, tokens. Without them `search_transcripts`, `find_errors`, `usage` and the automatic notes have nothing of Codex.
+
+Ask with AskUserQuestion, and say plainly what is stored and where it goes. Say the sentence about masking only when `redactAtCapture` is `true`; otherwise say that keys and tokens are stored as they are, and that `redactAtCapture` would mask them:
+
+> "Codex is installed here. Should clued work with it too? With the transcripts, **your prompts, Codex's replies and the output of its tools, in every folder, are stored in <the MongoDB URL without its login, the server URL or Clued Cloud>**: the sessions of the last day and all that follow. `redactAtCapture` masks keys and tokens first, and folders in `excludePaths` stay out. This is off by default. If other machines use the same store, update clued on all of them first, and the clued server before them: an older clued takes Codex's lines for Claude Code's, and an older server does not take them.
+>
+> 1. **Hooks and transcripts** — everything above
+> 2. **Hooks only** — the report, the guards and the events (commands, changed files); no transcripts
+> 3. **No** (default) — nothing is changed in Codex or in clued's config"
+
+On **No** (or no answer) write nothing and go on with Step 8b. On **Hooks only** skip part 1 and do not touch the config file. When `codexCapture` was `true` already, say so before you ask; if the user then does not choose the transcripts, leave the file as it is and tell them that transcripts are stored until they take `codexCapture` out of it (and, with a local MongoDB, restart the daemon as in part 2).
+
+**1. Turn the transcripts on** (only for **Hooks and transcripts**; when other machines or a server share the store, only once the user says that they are up to date), keeping every other key and the mode `0600`:
+
+```bash
+CFG=~/.claude/plugins/data/clued/config.json
+TMP=$(mktemp) && jq '.codexCapture = true' "$CFG" > "$TMP" && chmod 600 "$TMP" && mv "$TMP" "$CFG"
+```
+
+With no config file, because the environment links this machine, the switch is the environment variable `CLUED_CODEX_CAPTURE=true` next to `CLUED_SERVER_URL`: the user sets it.
+
+**2. Restart the daemon** (local MongoDB only, after part 1): it reads the config file only when it starts. This stops the daemon that `daemon.pid` names, after checking that it is one, and starts it again:
+
+```bash
+D=~/.claude/plugins/data/clued
+S="${CLUED_SOCKET_PATH:-$(jq -r '.socketPath // empty' "$D/config.json")}"
+S="${S:-$D/daemon.sock}"
+[[ "$S" == "~/"* ]] && S="$HOME/${S#\~/}"
+P=$(head -n 1 "${S%/*}/daemon.pid" 2>/dev/null)
+is_daemon() { [[ "$P" =~ ^[1-9][0-9]*$ && "$(ps -ww -o args= -p "$P" 2>/dev/null)" == *"mind-palace session daemon" ]]; }
+if is_daemon; then
+  kill "$P"
+  for _ in $(seq 1 50); do is_daemon || break; sleep 0.1; done
+fi
+bash "${CLAUDE_PLUGIN_ROOT}/hooks/session-start"
+```
+
+Then `"${CLAUDE_PLUGIN_ROOT}/scripts/clued" session status` shows `"running": true` and, under `codex`, `"capture": true`. In server mode there is nothing to restart, and the command always shows `"running": false`: the hooks read the file each time and send the transcripts to the server themselves, so they are needed for the transcripts too. The server must be able to keep them (the capability `transcriptLines`); one that is too old gets none, and `~/.claude/plugins/data/clued/hook.log` says so once.
+
+**3. Register the hooks** (both yes answers):
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/hooks/register-hooks" --codex
+```
+
+It writes the entries into Codex's `hooks.json` (`$CODEX_HOME` or `~/.codex`) and registers them as trusted in Codex's `config.toml`, so Codex runs them without a review. Tell the user to restart Codex, that `/hooks` in Codex lists them and is where an entry that was changed by hand is reviewed, and that `scripts/clued hook check --agent codex` reports each entry as `ok`, `untrusted`, `unreachable`, `modified` and so on. Say plainly that `ok` means the trust rows are the ones clued computes, not that Codex accepted them: clued's hash is a reimplementation of Codex's, and the only proof is `/hooks` in Codex listing every clued entry as Active with no review asked for. Ask the user to look once; if Codex asks to review them, they approve them there and tell us (it means Codex hashes the entries differently). If it says `config.toml` is not valid TOML, nothing was written: the user fixes the file first.
+
+**4. Offer the older sessions** (only with the transcripts). Ask with AskUserQuestion: "Import the Codex sessions from before today too? Every session that Codex still has on this machine is stored in the same place." Options: **Yes** / **No**. On yes:
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/scripts/clued" session backfill --codex
+```
+
+It can take a while, and it may be run again at any time: nothing is stored twice. Report the `sessions` and `lines` it stored, and what it names under `stopped`. When it says that the server is too old to keep Codex's transcripts, nothing was sent: the server has to be updated first. `docs/codex.md` in the plugin repository explains the rest.
 
 ## Step 8b — Offer to point the user's agents at the guide (ask)
 
@@ -674,6 +735,7 @@ If it is refused (exit 9), a start or end marker of clued's in that file has los
 - macOS tarball: launchd plist at `~/Library/LaunchAgents/org.mongodb.mongod.plist` auto-restarts mongod at login
 - Hooks registered once, by the plugin's `hooks/hooks.json` (Claude Code loads it from the installed plugin; `scripts/verify-prime.sh` checks the prime report arrives) — no settings edit needed: `register-hooks` keeps only the status line in `~/.claude/settings.json` and removes the mirror older clued versions wrote there, since a hook registered in both places runs twice ([anthropics/claude-code#16538](https://github.com/anthropics/claude-code/issues/16538) was why the mirror existed). `register-hooks --settings` mirrors them into settings through the launcher `~/.claude/plugins/data/clued/bin/clued-hook` only where the plugin's hooks are not loaded. One command serves the synchronous ones: `scripts/clued hook run --agent claude-code` on PreToolUse (the write guard: plans and stories change only through mind-palace; and for file edits the peer guard, a warning when another live agent edited the same file in the last 30 minutes), on Stop (the stop guard), on SessionStart (the status review and the prime report) and on UserPromptSubmit (the status review, at most every 30 minutes); in server mode `hooks/event-relay` runs `scripts/clued hook run --agent claude-code --background` for every other event
 - Native memory with the chosen engine (`memory.engine`): a note of each session at SessionEnd, a checkpoint at PreCompact, day, recent and monthly archive roll-ups, injected as the prime report's MEMORY section; the clued-remember skill writes a handoff for the next session, `search_memory` searches it all (with the records claude-remember wrote before, which stay searchable). If an older clued installed a listener into claude-remember, `session-start` removed it once; clued writes nothing into claude-remember
+- Codex, when it is installed: the hooks registered or not, the transcripts (`codexCapture`) on or off as chosen, and what was imported. With the hooks, remind the user to restart Codex and look once in `/hooks`. When the transcripts are off, say that prompts and replies of Codex sessions are not recorded, and that running the clued-setup skill again turns them on
 - The agent guide block: the file it was added to, or that it was not added; the clued-uninstall skill takes it out again
 - Code sync (server modes): on or off as chosen. When on, say again that the source of every git repository Claude works in on this machine is uploaded to the server (minus the deny list of secret files, `excludePaths` and `codeSyncExclude`, redacted, binaries and large files as name and size only), that `codeSync: false` in a repository's `mind-palace.config.yaml` keeps that repository out, that `scripts/clued session code-sync status` shows what was synced, and that removing `codeSync` from `config.json` (or `CLUED_CODE_SYNC`) turns it off
 - Capture-time redaction is on (`"redactAtCapture": true`): API keys, AWS access key ids, JWTs, GitHub and Slack tokens, PEM private keys, the login in an address (`https://user:password@host`) and `<private>…</private>` spans are masked before anything is written to MongoDB or sent to the server. Add regular expressions to `redactPatterns` to mask more (e-mail addresses, internal host names), and globs to `excludePaths` (`["~/work/client-*"]`) to keep whole directories out; `mind-palace session forget --session <id>` (or `--project <re>`, `--before <day>`) deletes what was captured, and `retentionDays` lets MongoDB expire it.

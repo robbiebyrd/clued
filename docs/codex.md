@@ -35,9 +35,10 @@ in place of `mongoUrl`. No daemon runs then. The hooks of step 3 send everything
 Codex's transcripts too, so without them no session is recorded as you work. Where a
 step is different with a server, it says so.
 
-If you use Claude Code too, run `/clued-setup` there first. It writes the
-config file and offers to install the Codex hooks, which are steps 2 and 3
-below.
+If you use Claude Code too, run `/clued-setup` there first. It writes the config
+file (step 2). When it finds Codex, it asks whether to install the hooks (step 3),
+to turn the record on (step 4) and to import old sessions. What is left for you
+is step 1, the [look in `/hooks`](#look-once-in-hooks) and step 5.
 
 ## 1. Install the plugin
 
@@ -127,6 +128,8 @@ An update of the plugin alone needs nothing. The entries run a small script,
 the first session after an update they may still do nothing.
 
 ## 4. Turn the record on
+
+Skip this step if you chose the transcripts in `/clued-setup`.
 
 Add `codexCapture` to the config file of step 2, with a comma after the line
 before it:

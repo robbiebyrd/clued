@@ -361,6 +361,37 @@ func TestUninstallCommandStopsTheDaemonNextToACustomSocket(t *testing.T) {
 	}
 }
 
+// /clued-setup Step 8a restarts the daemon after it changed the config: the
+// one the pid file next to the configured socket names, and no other.
+func TestSkillsSetupRestartsTheDaemonForCodex(t *testing.T) {
+	requireJq(t)
+	home, data, bin := fakeHome(t)
+	old := startFake(t, bin, home)
+	other := decoy(t)
+	dir := filepath.Join(home, "sock")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(data, "config.json"), []byte(`{"socketPath":"~/sock/d.sock"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writePid(t, dir, old.pid(), filepath.Join(dir, "d.sock"))
+	env := []string{"HOME=" + home, "PATH=/usr/bin:/bin", "COLUMNS=80", "CLUED_PORT=" + closedPort(t), "CLUED_RELEASE_URL=off"}
+	if r := runScript(t, codexSetupBlock(t, "daemon.pid"), "", env); r.code != 0 {
+		t.Fatalf("got %+v", r)
+	}
+	if !old.stopped(6 * time.Second) {
+		t.Error("the old daemon still runs after the restart")
+	}
+	pids, err := os.ReadFile(filepath.Join(home, "fake-daemons"))
+	if err != nil || len(strings.Fields(string(pids))) != 2 {
+		t.Errorf("daemons started = %q (%v), want the old one and a new one", pids, err)
+	}
+	if other.stopped(0) {
+		t.Error("Step 8a stopped a daemon of another HOME")
+	}
+}
+
 // Step 3 stops an older daemon (no pid file) found on the port, and not a
 // daemon of another config that holds its own lock there.
 func TestUninstallCommandStopsAnOlderDaemonOnThePortOnly(t *testing.T) {
