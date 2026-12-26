@@ -524,7 +524,7 @@ func (s *codexSession) pull(ctx context.Context, rel string) (*codexFile, error)
 	}
 	f.Size, f.ModTime, f.Done, f.Tried = info.Size(), info.ModTime(), false, time.Now()
 	s.began, s.sending = f.Tried, 0
-	placed := f.Placed()
+	placed, sent := f.Placed(), s.run.rep.Lines+s.run.rep.TooLarge
 	err = s.capture.Pull(ctx, &f.Rollout, s)
 	var stopped *codex.Stopped
 	if errors.As(err, &stopped) && placed {
@@ -535,6 +535,7 @@ func (s *codexSession) pull(ctx context.Context, rel string) (*codexFile, error)
 	if errors.Is(err, fs.ErrPermission) {
 		stopped = &codex.Stopped{Reason: codex.Unreadable}
 	}
+	s.run.further = s.run.further || !placed && f.Placed()
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		delete(s.state.Files, rel)
@@ -557,8 +558,11 @@ func (s *codexSession) pull(ctx context.Context, rel string) (*codexFile, error)
 		s.run.tooOld = true
 	case ctx.Err() != nil:
 		s.run.stuck = ctx.Err()
-		if s.cutOff(f) {
-			s.run.markSlow(rel, f.Lines+1, info.ModTime())
+		if line := f.Lines + 1; s.cutOff(f, s.run.rep.Lines+s.run.rep.TooLarge > sent) {
+			if !f.Placed() {
+				line = 0
+			}
+			s.run.markSlow(rel, line, info.ModTime())
 			break
 		}
 		s.run.late = s.run.late || time.Since(f.Tried) > codexSlow
@@ -575,10 +579,15 @@ func (s *codexSession) pull(ctx context.Context, rel string) (*codexFile, error)
 }
 
 // cutOff reports whether the time was too short for a batch that cannot be
-// smaller, so that it would be cut off by each hook. One that had only a little
-// time left is given a few more.
-func (s *codexSession) cutOff(f *codexFile) bool {
-	if s.run.long || s.sending == 0 || s.sending > 1 && s.capture.Chunk > codexMinChunk {
+// smaller, or to find the file's place, for which all of it is read, so that
+// each hook would be cut off there. One that had only a little time left is
+// given a few more. sent says that the time went to lines, those of the file or
+// of the one before it.
+func (s *codexSession) cutOff(f *codexFile, sent bool) bool {
+	switch {
+	case s.run.long, !f.Placed() && sent:
+		return false
+	case f.Placed() && (s.sending == 0 || s.sending > 1 && s.capture.Chunk > codexMinChunk):
 		return false
 	}
 	f.Cuts++

@@ -713,7 +713,7 @@ func (c *Capture) place(ctx context.Context, rel string, f *os.File, info fs.Fil
 	}
 	r.Cursor.Cwd = r.Meta.Cwd
 
-	marks, err := c.index(r, f, size)
+	marks, err := c.index(ctx, r, f, size)
 	if err == nil {
 		err = c.sessionExcluded(ctx, r, info.ModTime(), others)
 	}
@@ -740,12 +740,15 @@ func (c *Capture) place(ctx context.Context, rel string, f *os.File, info fs.Fil
 // index reads the whole file once. It gives the cursor before every
 // linebatch.MaxLines-th line and the one at the end, and refuses a file that
 // was ever in an excluded folder, before anything of it is stored.
-func (c *Capture) index(r *Rollout, f *os.File, size int64) (marks []Cursor, err error) {
+func (c *Capture) index(ctx context.Context, r *Rollout, f *os.File, size int64) (marks []Cursor, err error) {
 	if err := c.mayStore(r.SessionID, r.Meta.Cwd); err != nil {
 		return nil, err
 	}
 	at := r.Cursor
 	err = eachLine(f, 0, size, func(l rawLine) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if at.Lines%linebatch.MaxLines == 0 {
 			marks = append(marks, at)
 		}

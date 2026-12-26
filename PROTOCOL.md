@@ -1682,13 +1682,14 @@ names was tried.
 
 **Long tries.** A line can need longer than that, and then every run would cut it off.
 It is not passed. When the time was too short for a batch that cannot be smaller (one
-line, or 32 KiB), the file is put into `slow` and the runs leave it alone. That is so
-after 1.5 seconds for the batch, or at the third run in a row that had less. The last
+line, or 32 KiB), or to find the file's place, which reads all of it, the file is put
+into `slow` and the runs leave it alone. That is so
+after 1.5 seconds, or at the third run in a row that had less. The last
 listener of a Codex hook, `codex-long-try`, then gives the file up to 60 seconds, for
 each request too. By then the hook has done its other work, and Codex waits for none
 of it. One such try runs at a time, for one file. After the first batch that gets
 through it goes on for 3 seconds, and the file is the runs' again. When it fails,
-`hook.log` names the file and the line, once, and the next one comes after 10 minutes.
+`hook.log` names the file and the line, if it has come to one, once, and the next one comes after 10 minutes.
 While it goes on it has the session's lock, and `long` in the state says so: a run
 that needs the lock then does not wait, and the lines come with a later one.
 
@@ -1732,7 +1733,7 @@ status` keeps under `limits/`, or else the server's newest one.
   ```
 
   `slow` is the files that wait for a long try, at most 32, with the line that was cut
-  off, from 1, and the last long try. `since` does not wait for them; it goes back to
+  off, from 1, or 0 for a file without a place, and the last long try. `since` does not wait for them; it goes back to
   the `mtime` when the runs get the file again.
 
 - `codex-<first 16 hex digits of the SHA-256 of the session id>.json`, for a session

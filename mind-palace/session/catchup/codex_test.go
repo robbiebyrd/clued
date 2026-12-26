@@ -1446,6 +1446,50 @@ func TestCodexALongTryThatFails(t *testing.T) {
 	f.same(codexThread, "", text, more)
 }
 
+// The first look at a file reads all of it. It ends with the time of the hook as
+// well, and one that would never have enough gets a long try.
+func TestCodexAFileThatIsTooLongToFindItsPlace(t *testing.T) {
+	f := newCodexFixture(t)
+	f.c.ExcludePaths = []string{"/secret"}
+	f.c.Excluded = func(dir string) bool { time.Sleep(10 * time.Millisecond); return dir == "/secret" }
+	text := rollout(codexThread, codexThread, created, "/w", 1) + strings.Repeat(codexTurn("/w", "m"), 100)
+	path := f.write(codexName("10-00-00", codexThread), text)
+	hook := func() CodexReport {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		c, from := f.c, time.Now()
+		c.Paths = []string{path}
+		rep := c.Run(ctx)
+		if took := time.Since(from); took > 700*time.Millisecond {
+			t.Errorf("a hook with 200ms took %v", took)
+		}
+		return rep
+	}
+	for range codexCuts + 1 {
+		hook()
+	}
+	f.same(codexThread, "", "")
+	if rep := f.long(300 * time.Millisecond); len(rep.Notes) != 1 || !strings.Contains(rep.Notes[0], filepath.Base(path)+" could not be read through") {
+		t.Errorf("notes = %q, want one that names the file", rep.Notes)
+	}
+	(&codexRun{Codex: f.c}).updateFolder(func(st *codexState) { st.Slow[mustRel(t, f, path)].Tried = time.Time{} })
+	if rep := f.long(20 * time.Second); len(rep.Notes) != 0 {
+		t.Errorf("notes = %q", rep.Notes)
+	}
+	f.clean(path)
+	f.same(codexThread, "", text)
+}
+
+func mustRel(t *testing.T, f *codexFixture, path string) string {
+	t.Helper()
+	rel, err := f.c.Root.Rel(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rel
+}
+
 // While a long try has the session, no hook waits for it, and those of other
 // sessions send as always.
 func TestCodexNoHookWaitsForALongTry(t *testing.T) {

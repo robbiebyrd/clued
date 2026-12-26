@@ -30,7 +30,8 @@ const (
 
 // codexSlowFile is a file that waits for a long try.
 type codexSlowFile struct {
-	// Line is the number of the line that was cut off, from 1.
+	// Line is the number of the line that was cut off, from 1, or 0 when the file
+	// has no place yet.
 	Line int `json:"line"`
 	// ModTime is that of the file when it was cut off.
 	ModTime time.Time `json:"mtime"`
@@ -130,7 +131,7 @@ func (c Codex) RunLong(ctx context.Context) CodexReport {
 	return r.rep
 }
 
-// slow has a file wait for a long try. The line is the one that was cut off.
+// markSlow has a file wait for a long try.
 func (r *codexRun) markSlow(rel string, line int, at time.Time) {
 	r.updateFolder(func(st *codexState) {
 		if st.Slow[rel] == nil && len(st.Slow) < maxCodexSlow {
@@ -163,12 +164,16 @@ func (r *codexRun) stillSlow(rel string) {
 			known.Noted = true
 		}
 	})
-	if f.Line == 0 || f.Noted {
+	if f.ModTime.IsZero() || f.Noted {
 		return
 	}
 	why := ""
 	if !errors.Is(r.stuck, context.Canceled) && !errors.Is(r.stuck, context.DeadlineExceeded) {
 		why = ": " + r.stuck.Error()
+	}
+	if f.Line == 0 {
+		r.note("the Codex rollout file %s could not be read through within %v%s; it is tried again every %v (noted once)", rel, r.Budget, why, codexLongEvery)
+		return
 	}
 	r.note("line %d of the Codex rollout file %s could not be sent within %v%s; it is tried again every %v, and what comes after it waits (noted once)", f.Line, rel, r.Budget, why, codexLongEvery)
 }
