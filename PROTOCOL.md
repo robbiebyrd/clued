@@ -130,7 +130,9 @@ entries alone:
   of clued's own data folder (`$HOME/.claude/plugins/data/clued/bin/clued-hook`,
   `…/codex-hooks.json`), whatever `CLAUDE_PLUGIN_DATA` is, and reads its
   result with `jq` (with `sed` when `jq` is missing, where a path holding a
-  quote or a backslash comes out escaped).
+  quote or a backslash comes out escaped). Only its standard output is read;
+  its standard error, the shim's note of a download included, is passed on, or
+  dropped with `--quiet`.
 - No flag: a mirror written through the launcher is refreshed; any other
   clued entry (an older clued's mirror with absolute paths) is removed, and
   an empty `hooks` key is dropped.

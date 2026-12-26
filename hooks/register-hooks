@@ -99,7 +99,10 @@ command -v jq &>/dev/null && HAVE_JQ=1
 # hooks.json, running the launcher of clued's own folder (refreshed by every
 # session start above), so a moved plugin root changes no command.
 if (( CODEX )); then
-  if out=$("${PLUGIN_ROOT}/scripts/clued" hook install --agent codex --launcher "$CODEX_LAUNCHER" --record-file "${CLUED_DIR}/codex-hooks.json" 2>&1); then
+  # Only the JSON on stdout is parsed. Stderr, where the shim says that it
+  # downloads the binary and where an error comes, goes to the user.
+  if out=$( (( QUIET )) && exec 2>/dev/null
+            "${PLUGIN_ROOT}/scripts/clued" hook install --agent codex --launcher "$CODEX_LAUNCHER" --record-file "${CLUED_DIR}/codex-hooks.json"); then
     if (( HAVE_JQ )); then
       codex_file=$(jq -r '.result.hooksFile // empty' <<<"$out" 2>/dev/null)
       codex_bad=$(jq -r '.result.notTrusted // empty' <<<"$out" 2>/dev/null)
@@ -114,7 +117,7 @@ if (( CODEX )); then
       say "clued: registered the Codex hooks as trusted in ${codex_file}"
     fi
   else
-    (( QUIET )) || echo "clued register-hooks: could not install the Codex hooks: $out" >&2
+    (( QUIET )) || echo "clued register-hooks: could not install the Codex hooks" >&2
   fi
 fi
 
