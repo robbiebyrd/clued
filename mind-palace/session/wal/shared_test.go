@@ -297,3 +297,171 @@ func TestASymlinkedLog(t *testing.T) {
 		t.Errorf("the link is %v, %v", info.Mode(), err)
 	}
 }
+
+// lockedOut makes a file unreadable, as one that root made is.
+func lockedOut(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := os.Open(path); err == nil {
+		f.Close()
+		t.Skip("this user can open every file")
+	}
+}
+
+// A log that cannot be opened (root made it) costs no new event, and holds
+// back no event file.
+func TestALogThatCannotBeOpened(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "events.wal")
+	write(t, log, "{\"id\":\"locked\"}\n")
+	lockedOut(t, log)
+	if err := wal.Append(log, session.Doc{"id": "new"}); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	var ids []string
+	insert := func(_ context.Context, ev session.Doc) error { ids = append(ids, fmt.Sprint(ev["id"])); return nil }
+	if err := wal.Flush(context.Background(), log, insert); !errors.Is(err, os.ErrPermission) {
+		t.Errorf("Flush = %v, want the log's error", err)
+	}
+	if got := strings.Join(ids, " "); got != "new" {
+		t.Errorf("stored %q, want new", got)
+	}
+	if err := os.Chmod(log, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := replay(t, log); got != "locked" {
+		t.Errorf("stored %q later, want locked", got)
+	}
+}
+
+// The locks that root made in one run are still locks for the user.
+func TestLockFilesThatCannotBeWritten(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "events.wal")
+	for _, name := range []string{".lock", ".replay.lock"} {
+		write(t, log+name, "")
+		if err := os.Chmod(log+name, 0o444); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := wal.Append(log, session.Doc{"id": "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, log); got != "{\"id\":\"a\"}\n" {
+		t.Errorf("the log holds %q, want the event", got)
+	}
+	if got := replay(t, log); got != "a" {
+		t.Errorf("stored %q, want a", got)
+	}
+}
+
+// A log that cannot be shortened, as on a full disk, holds back no event file.
+func TestALogThatCannotBeShortened(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "events.wal")
+	write(t, log, "{\"id\":\"a\"}\n")
+	write(t, log+".1-1.event", "{\"id\":\"b\"}\n")
+	if err := os.MkdirAll(filepath.Join(log+".new", "in the way"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	insert := func(_ context.Context, ev session.Doc) error { ids = append(ids, fmt.Sprint(ev["id"])); return nil }
+	for range 2 { // the second time nothing is new
+		if err := wal.Flush(context.Background(), log, insert); err == nil {
+			t.Error("Flush did not say that the log could not be shortened")
+		}
+	}
+	if got := strings.Join(ids, " "); got != "a b" {
+		t.Errorf("stored %q, want a b", got)
+	}
+}
+
+// An event file that only lacks its newline holds a whole event, however old
+// it is.
+func TestAnEventFileWithoutItsNewline(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "events.wal")
+	for i, age := range []time.Duration{0, 48 * time.Hour} {
+		p := fmt.Sprintf("%s.%d.event", log, i)
+		write(t, p, fmt.Sprintf("{\"id\":\"e%d\"}", i))
+		at := time.Now().Add(-age)
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := replay(t, log); got != "e1 e0" {
+		t.Errorf("stored %q, want e1 e0", got)
+	}
+	if got := replay(t, log); got != "" {
+		t.Errorf("stored %q again", got)
+	}
+}
+
+// Without a path there is no log: nothing is made in the working directory.
+func TestNoLogPath(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := wal.Append("", session.Doc{"id": "a"}); err == nil {
+		t.Error("Append said that it kept the event")
+	}
+	write(t, filepath.Join(dir, "..1.event"), "{\"id\":\"foreign\"}\n")
+	if got := replay(t, ""); got != "" {
+		t.Errorf("stored %q", got)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Errorf("the working directory holds %v, %v", entries, err)
+	}
+}
+
+// Before the file that a symlinked log names exists, its locks have their
+// later names already.
+func TestASymlinkToALogThatIsNotThereYet(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "real"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link, middle := filepath.Join(dir, "events.wal"), filepath.Join(dir, "middle.wal")
+	if err := errors.Join(os.Symlink("middle.wal", link), os.Symlink(filepath.Join("real", "log.wal"), middle)); err != nil {
+		t.Skip(err)
+	}
+	if err := wal.Append(link, session.Doc{"id": "a"}); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{"events.wal.lock": false, "middle.wal.lock": false, filepath.Join("real", "log.wal.lock"): true} {
+		if _, err := os.Stat(filepath.Join(dir, name)); (err == nil) != want {
+			t.Errorf("%s: %v, want it there: %v", name, err, want)
+		}
+	}
+	if got := replay(t, link); got != "a" {
+		t.Errorf("stored %q, want a", got)
+	}
+}
+
+// An event so large that it never gets through in the time a hook has is tried
+// last, so that it holds back no other; it stays.
+func TestALargeEventIsTriedLast(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "events.wal")
+	large := func(id string, size int) string {
+		return fmt.Sprintf("{\"id\":%q,\"text\":%q}\n", id, strings.Repeat("x", size))
+	}
+	write(t, log, large("huge", 3<<20)+"{\"id\":\"a\"}\n"+large("big", 1<<20)+"{\"id\":\"b\"}\n")
+	write(t, log+".1.event", large("bigger", 2<<20))
+	write(t, log+".2.event", "{\"id\":\"c\"}\n")
+	for range 2 {
+		var ids []string
+		if err := wal.Flush(context.Background(), log, func(_ context.Context, ev session.Doc) error {
+			ids = append(ids, fmt.Sprint(ev["id"]))
+			if ev["id"] == "huge" {
+				return context.DeadlineExceeded
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(ids, " "); got != "a b c big bigger huge" && got != "huge" {
+			t.Errorf("tried %q, want a b c big bigger huge, then huge", got)
+		}
+	}
+	if got := read(t, log); got != large("huge", 3<<20) {
+		t.Errorf("the log holds %d bytes, want the event that did not get through", len(got))
+	}
+}

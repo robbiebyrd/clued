@@ -7,8 +7,8 @@
 //
 //   - Append adds a whole line to the log under a lock (<log>.lock) that is
 //     held for that write only. A writer that does not get it in lockWait, or
-//     that has no lock at all (hooks/event-relay), writes the event to a new
-//     file of its own, <log>.<anything>.event.
+//     cannot write the log, or that has no lock at all (hooks/event-relay),
+//     writes the event to a new file of its own, <log>.<anything>.event.
 //   - One process replays at a time (<log>.replay.lock). It holds the first
 //     lock only to read the log and to shorten it, never while it stores an
 //     event, so no writer waits for a store.
@@ -56,14 +56,23 @@ const (
 	// is one whose writer ended, not one that is being written. It is long
 	// because a machine can sleep in the middle of a write.
 	tornAfter = 24 * time.Hour
+
+	// largeSize is the size from which an event waits for the end of the
+	// replay: over a slow line it can need more than the seconds that a hook
+	// has, at every try, and would hold back all events after it.
+	largeSize = 256 << 10
 )
 
+var errNoPath = errors.New("no path for the write-ahead log")
+
 // Append creates the parent directory and appends one JSON line to the log,
-// or writes it to an event file of its own when the log's lock is not to be
-// had. It never waits for a replay's store.
+// or writes it to an event file of its own when the log or its lock is not to
+// be had. It never waits for a replay's store. Without a path it is an error.
 func Append(path string, event session.Doc) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if path == "" {
+		return errNoPath
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return fmt.Errorf("mkdir: %w", err)
 	}
 
@@ -73,10 +82,19 @@ func Append(path string, event session.Doc) error {
 	}
 	data = append(data, '\n')
 
-	log := resolve(path)
+	if err := appendLine(resolve(path), data); err != nil {
+		if ferr := writeEventFile(path, data); ferr != nil {
+			return errors.Join(err, ferr)
+		}
+	}
+	return nil
+}
+
+// appendLine adds a line to the log.
+func appendLine(log string, line []byte) error {
 	l, err := waitLock(log+writeLock, lockWait)
 	if err != nil {
-		return writeEventFile(path, data)
+		return fmt.Errorf("lock: %w", err)
 	}
 	defer l.release()
 
@@ -90,18 +108,15 @@ func Append(path string, event session.Doc) error {
 	if info, err := f.Stat(); err == nil && info.Size() > 0 {
 		last := make([]byte, 1)
 		if _, err := f.ReadAt(last, info.Size()-1); err == nil && last[0] != '\n' {
-			data = append([]byte{'\n'}, data...)
+			line = append([]byte{'\n'}, line...)
 		}
 	}
-	if _, err := f.Write(data); err != nil {
+	if _, err := f.Write(line); err != nil {
 		return fmt.Errorf("write: %w", err)
 	}
-
-	// Ensure file is 0600 in case it was previously created with different mode
-	if err := os.Chmod(log, 0600); err != nil {
-		return fmt.Errorf("chmod: %w", err)
-	}
-
+	// An earlier version can have made the log with another mode. The event is
+	// kept by now, so that a failure here is none of the append.
+	_ = os.Chmod(log, 0600)
 	return nil
 }
 
@@ -119,24 +134,29 @@ func writeEventFile(path string, data []byte) error {
 }
 
 // Flush passes every waiting event to insert, those of the log first and then
-// the event files, oldest first, and removes the ones insert took. The log is
-// left empty when none remains; a line that is kept is kept as it was. When
-// another process is replaying, Flush leaves the events to it and returns nil.
+// the event files, oldest first, and removes the ones insert took. The large
+// ones come after all others, the smallest first. The log is left empty when
+// none remains; a line that is kept is kept as it was. When another process is
+// replaying, Flush leaves the events to it and returns nil.
 //
 // An insert error that is context.DeadlineExceeded or context.Canceled means
 // the store is unreachable: Flush stops there and keeps that event and every
 // one it has not tried, rather than waiting out a timeout per event. Any other
 // insert error keeps only the failed event and moves on to the next. Malformed
-// lines are dropped. If nothing waits, it is a no-op.
+// lines are dropped. If nothing waits, or without a path, it is a no-op.
+//
+// A log or an event file that cannot be read or changed holds back no other:
+// the errors are joined.
 //
 // An event without created_at gets one, as text: the time its event file was
 // written, or for a line, which only an older version's relay left so, the
 // time of the last write to the log.
 func Flush(ctx context.Context, path string, insert func(context.Context, session.Doc) error) error {
+	if path == "" {
+		return nil
+	}
 	log := resolve(path)
-	if info, err := os.Stat(log); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("stat: %w", err)
-	} else if err != nil || info.Size() == 0 {
+	if info, err := os.Stat(log); os.IsNotExist(err) || err == nil && info.Size() == 0 {
 		if files, err := eventFiles(path); err != nil || len(files) == 0 {
 			return err
 		}
@@ -151,62 +171,107 @@ func Flush(ctx context.Context, path string, insert func(context.Context, sessio
 	}
 	defer l.release()
 
-	stopped, err := flushLog(ctx, log, l, insert)
-	if stopped || err != nil {
-		return err
+	r := &replay{ctx: ctx, lock: l, insert: insert}
+	r.failed(r.log(log))
+	r.failed(r.eventFiles(path))
+	slices.SortStableFunc(r.large, func(a, b largeEvent) int { return cmp.Compare(a.size, b.size) })
+	for _, e := range r.large {
+		if r.stopped {
+			break
+		}
+		r.failed(e.store())
 	}
-	return flushEventFiles(ctx, path, l, insert)
+	if r.file != nil {
+		r.file.Close() // Windows renames over no open file
+	}
+	if r.marked {
+		r.failed(shorten(log))
+	}
+	return errors.Join(r.errs...)
 }
 
-// unreachable reports whether an insert error ends the replay.
-func unreachable(err error) bool {
-	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+// replay is one Flush.
+type replay struct {
+	ctx     context.Context
+	lock    *lock
+	insert  func(context.Context, session.Doc) error
+	file    *os.File // the log, open for the marks
+	marked  bool     // the log has lines that are done with
+	stopped bool     // the store is unreachable
+	large   []largeEvent
+	errs    []error
 }
 
-// flushLog replays the lines of the log; stopped says that the store is
-// unreachable.
-func flushLog(ctx context.Context, log string, l *lock, insert func(context.Context, session.Doc) error) (stopped bool, err error) {
+// largeEvent is an event that waits for the end of the replay.
+type largeEvent struct {
+	size  int64
+	store func() error
+}
+
+func (r *replay) failed(err error) {
+	if err != nil {
+		r.errs = append(r.errs, err)
+	}
+}
+
+// take passes an event to insert and reports whether it took it.
+func (r *replay) take(doc session.Doc, at time.Time) bool {
+	r.lock.refresh()
+	err := r.insert(r.ctx, dated(doc, at))
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		r.stopped = true
+	}
+	return err == nil
+}
+
+// log replays the lines of the log but for the large ones.
+func (r *replay) log(log string) error {
 	data, written, err := readLog(log)
 	if err != nil || len(data) == 0 {
-		return false, err
+		return err
 	}
 	// Opened before anything is stored: what cannot be marked would be stored
 	// again by every replay.
-	f, err := os.OpenFile(log, os.O_RDWR, 0)
-	if err != nil {
-		return false, fmt.Errorf("open: %w", err)
+	if r.file, err = os.OpenFile(log, os.O_RDWR, 0); err != nil {
+		r.file = nil
+		return fmt.Errorf("open: %w", err)
 	}
-	defer f.Close()
-
-	marked := false
-	for offset := 0; offset < len(data) && !stopped; {
+	for offset := 0; offset < len(data) && !r.stopped; {
 		line, _, whole := bytes.Cut(data[offset:], []byte{'\n'})
-		at := offset
+		at := int64(offset)
 		offset += len(line) + 1
-		l.refresh()
 		if dropped(line) {
-			marked = true
+			r.marked = true
 			continue
 		}
-		var doc session.Doc
-		if json.Unmarshal(line, &doc) != nil || doc == nil {
-			if !whole {
-				break // perhaps being written, by an older version's relay
-			}
-		} else if err := insert(ctx, dated(doc, written)); err != nil {
-			stopped = unreachable(err)
+		if len(line) >= largeSize {
+			r.large = append(r.large, largeEvent{int64(len(line)), func() error { return r.line(line, at, whole, written) }})
 			continue
 		}
-		if err := markLine(f, int64(at), line); err != nil {
-			return false, err
+		if err := r.line(line, at, whole, written); err != nil {
+			r.large = nil // the lines are not where they were
+			return err
 		}
-		marked = true
 	}
-	if !marked {
-		return stopped, nil
+	return nil
+}
+
+// line replays the line of the log at offset, and marks it when it is done
+// with. whole says that it ends in a newline.
+func (r *replay) line(line []byte, offset int64, whole bool, written time.Time) error {
+	var doc session.Doc
+	if json.Unmarshal(line, &doc) != nil || doc == nil {
+		if !whole {
+			return nil // perhaps being written, by an older version's relay
+		}
+	} else if !r.take(doc, written) {
+		return nil
 	}
-	f.Close() // Windows renames over no open file
-	return stopped, shorten(log)
+	if err := markLine(r.file, offset, line); err != nil {
+		return err
+	}
+	r.marked = true
+	return nil
 }
 
 // dated is doc with a created_at.
@@ -302,6 +367,7 @@ func shorten(log string) error {
 type eventFile struct {
 	path string
 	at   time.Time // when it was written
+	size int64
 }
 
 // eventFiles lists the event files beside the log, oldest first.
@@ -316,7 +382,7 @@ func eventFiles(path string) ([]eventFile, error) {
 			continue
 		}
 		if info, err := e.Info(); err == nil {
-			files = append(files, eventFile{filepath.Join(filepath.Dir(path), e.Name()), info.ModTime()})
+			files = append(files, eventFile{filepath.Join(filepath.Dir(path), e.Name()), info.ModTime(), info.Size()})
 		}
 	}
 	slices.SortStableFunc(files, func(a, b eventFile) int {
@@ -325,47 +391,65 @@ func eventFiles(path string) ([]eventFile, error) {
 	return files, nil
 }
 
-// flushEventFiles replays the event files. One that holds no whole event is
-// still being written, until it is older than tornAfter.
-func flushEventFiles(ctx context.Context, path string, l *lock, insert func(context.Context, session.Doc) error) error {
+// eventFiles replays the event files but for the large ones.
+func (r *replay) eventFiles(path string) error {
 	files, err := eventFiles(path)
-	if err != nil {
-		return err
-	}
-	var failed []error
 	for _, file := range files {
-		l.refresh()
-		data, err := os.ReadFile(file.path)
-		if err != nil {
-			failed = append(failed, fmt.Errorf("event file: %w", err))
+		if r.stopped {
+			break
+		}
+		if file.size >= largeSize {
+			r.large = append(r.large, largeEvent{file.size, func() error { return r.eventFile(file) }})
 			continue
 		}
-		var doc session.Doc
-		if !bytes.HasSuffix(data, []byte{'\n'}) || json.Unmarshal(data, &doc) != nil || doc == nil {
-			if time.Since(file.at) < tornAfter {
-				continue
-			}
-		} else if err := insert(ctx, dated(doc, file.at)); err != nil {
-			if unreachable(err) {
-				break
-			}
-			continue
-		}
-		if err := os.Remove(file.path); err != nil {
-			// Windows removes no file that is open, but it can be emptied.
-			if os.Truncate(file.path, 0) != nil {
-				failed = append(failed, fmt.Errorf("event file: %w", err))
-			}
-		}
+		r.failed(r.eventFile(file))
 	}
-	return errors.Join(failed...)
+	return err
+}
+
+// eventFile replays one event file. One that holds no whole event is still
+// being written, until it is older than tornAfter. An object that parses is
+// whole: no part of one does.
+func (r *replay) eventFile(file eventFile) error {
+	data, err := os.ReadFile(file.path)
+	if err != nil {
+		return fmt.Errorf("event file: %w", err)
+	}
+	var doc session.Doc
+	if json.Unmarshal(data, &doc) != nil || doc == nil {
+		if time.Since(file.at) < tornAfter {
+			return nil
+		}
+	} else if !r.take(doc, file.at) {
+		return nil
+	}
+	// Windows removes no file that is open, but it can be emptied.
+	if err := os.Remove(file.path); err != nil && os.Truncate(file.path, 0) != nil {
+		return fmt.Errorf("event file: %w", err)
+	}
+	return nil
 }
 
 // resolve follows a log that is a symlink, so that the rename replaces the
-// file and not the link, and every process locks the same names.
+// file and not the link, and every process locks the same names, also before
+// the file is there.
 func resolve(path string) string {
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		return real
+	for range 40 { // links, as many as Linux follows
+		if real, err := filepath.EvalSymlinks(path); err == nil {
+			return real
+		}
+		target, err := os.Readlink(path)
+		if err != nil {
+			break
+		}
+		if !filepath.IsAbs(target) {
+			dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+			if err != nil {
+				break
+			}
+			target = filepath.Join(dir, target)
+		}
+		path = target
 	}
 	return path
 }

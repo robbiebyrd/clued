@@ -1267,29 +1267,36 @@ Several processes write the log at once: the daemon, every `hook run
 --background`, `hook status`, the commands that record an event, and
 `hooks/event-relay`. The rules (`session/wal`) lose no event of any of them,
 also when a process ends at any point. All names below are beside the log (after a
-symlink is followed, but for the event files), each mode 0600.
+symlink is followed, also one to a file that is not there yet; but for the event
+files), each mode 0600. The two lock files are empty and 0644, so that a lock made by one run
+as root is still one for the user. Without a path there is no log: an append is
+an error and a replay does nothing.
 
 | File | What it is |
 |---|---|
 | `events.wal` | One JSON object per line, in the order of writing. A line that starts with `#` is done with |
 | `events.wal.lock` | Held to append a line, to read the log and to shorten it: for milliseconds, never while an event is stored |
 | `events.wal.replay.lock` | Held for a whole replay |
-| `events.wal.<anything>.event` | One event in a file of its own: one JSON object that ends in a newline |
+| `events.wal.<anything>.event` | One event in a file of its own: one JSON object; the final newline is optional |
 | `events.wal.new` | The log while it is shortened |
 
 - **Append** (the binary): takes `events.wal.lock`, ends a last line that has
   no newline, and adds its own. A writer that does not get the lock within a
-  second writes an event file instead, so a hook never waits for a replay.
+  second, or cannot open or write the log (root made it, say), writes an event file
+  instead, so a hook never waits for a replay.
 - **`hooks/event-relay`** has no lock on every system, so it never writes the
   log: each event is a new event file (`<pid>-<random>`), created only when the
   name is free.
 - **Replay**: one process at a time. One that does not get
   `events.wal.replay.lock` at once leaves the events to its holder and goes on. The
   replay stores the lines of the log in order, then the event files, oldest
-  first. The first byte of a line that is stored is replaced by `#` at once, and an
+  first, and at last the events of 256 KiB or more from both, smallest first: one
+  that never gets through in the 5 seconds of a hook holds back no other, and stays. The
+  first byte of a line that is stored is replaced by `#` at once, and an
   event file is removed. At the end what is left of the log, with the lines added
   meanwhile, is written to `events.wal.new` and renamed over the log. A replay
-  that stored nothing writes nothing. A process that ends between storing an
+  that stored nothing writes nothing. A log or an event file that cannot be read,
+  marked, shortened or removed is reported at the end and holds back no other. A process that ends between storing an
   event and marking it leaves that one event to be stored twice.
 - **What a replayed event gets**: it is taken as section 4.2 takes an event
   that has just come, but at its own time. `account_id` and `host` are added
@@ -1304,8 +1311,9 @@ symlink is followed, but for the event files), each mode 0600.
   since bash 3.2 has no clock without another process; the time of its event
   file is the time of the event. A line without `created_at`, as the relay of an older version
   wrote it, gets the time of the last write to the log.
-- An event file without a whole JSON object is still being written, and is
-  removed only when it is older than a day.
+- An event file that does not parse as one JSON object is taken as still being
+  written. When it is older than a day its writer has ended, and the replay removes
+  it without storing anything. A whole object is stored, however old the file is.
 
 The locks are an exclusive `flock`, on Windows a file opened with no sharing; the
 system frees both when the process ends, and the lock files stay. Where the

@@ -66,8 +66,10 @@ func existsLock(path string) (*lock, error) {
 		return nil, err
 	}
 	f.Close()
-	return &lock{
+	l := &lock{
 		release: func() { os.Remove(path) },
 		refresh: func() { now := time.Now(); _ = os.Chtimes(path, now, now) },
-	}, nil
+	}
+	l.refresh() // the time a network server gave it is of another clock
+	return l, nil
 }
