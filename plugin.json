@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "clued",
-  "version": "1.2.74",
+  "version": "1.2.75",
   "description": "Plans, stories and session memory over MCP: mind-palace keeps plans and stories as validated Markdown with MCP tools for both, and a Go daemon captures Claude Code sessions",
   "author": {
     "name": "Robbie Byrd",

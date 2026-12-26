@@ -335,9 +335,11 @@ environment key, or `CLUED_SERVER_TOKEN`) in the environment's settings
 file while the environment names no server (`run /clued-setup`); the binary
 cannot be located, and in remote mode the result of `scripts/clued --compact session
 whoami`: a rejected token, an unreachable server (events keep buffering in
-the WAL) or a token whose `projects` list covers neither `*` nor this
-repository's project slug (section 7.2), with the `server token grant`
-command to fix it. In local mode, when `settings.json` sends Claude Code's
+the WAL) or a token whose `projects` list covers neither `*` nor the
+`project` of the same answer, the one the plan and story tools use in this
+folder (section 7.2), with the `server token grant` command to fix it. An
+answer without `project` (an older binary, a repository configuration that
+does not load, or a git that does not answer in time) gives no such warning. In local mode, when `settings.json` sends Claude Code's
 telemetry to the daemon (a certificate variable names clued's CA),
 `CLUED_OTLP_TRUST` is not `off`, `scripts/clued session otlp-trust --check`
 reports `"trusted": false` and no `NODE_EXTRA_CA_CERTS` file in the
@@ -2596,7 +2598,13 @@ GET /api/v1/whoami   → 200 {"ok": true, "result": {"name": "laptop", "account_
 claims plans and stories as (a clued cloud: `github:<login>` with a linked
 GitHub identity, else `clued:<user id>`), so agents and the server's own
 pages agree; the self-hosted server has none and leaves the field out.
-`session whoami` prints it.
+`session whoami` prints the result with two fields of its own: `server`, the
+URL it asked, and `project`, the slug the plan and story tools use in the
+working directory (section 7.2), which `hooks/check-setup` compares with
+`projects`. When the repository's configuration does not load, or
+`remote.project` is not set and git does not answer within 2 s, `project` is
+left out and a line on stderr says why; the exit code stays 0. Binaries from
+before the field leave it out too.
 
 ### 7.2 Projects
 
@@ -2620,7 +2628,8 @@ directory's base name is used. The repository is the one the folder is in:
 ignored, here and wherever a client asks git about a folder: a session's
 `git_origin` and `git_branch`, the project key of a memory, code sync, the
 context collector (`gh`, which looks up its pull request, included; its own
-`GH_REPO` still counts) and `hooks/check-setup`. On the server the slug prefixes each
+`GH_REPO` still counts) and the `project` of `session whoami`, which
+`hooks/check-setup` reads. On the server the slug prefixes each
 storage plugin's namespace (a directory for file storage, a table or
 collection prefix otherwise); a multi-tenant deployment may also namespace
 by account. An embedding server maps the principal and slug to the store

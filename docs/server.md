@@ -755,7 +755,8 @@ check is:
 "${CLAUDE_PLUGIN_ROOT}/scripts/clued" session whoami
 ```
 
-which prints the token's name, account, projects and the server version, or
+which prints the token's name, account, projects and the server version, with
+the `project` the plan and story tools use in the current folder, or
 fails with exit 10 and an error naming the cause (unreachable, TLS,
 `unauthorized`). `check-setup` runs the same probe on every session start
 and reports an unreachable server, a rejected token, or a token whose project
@@ -925,8 +926,9 @@ remote:
   project: acme__widgets
 ```
 
-`check-setup` warns at session start when the token does not cover the
-repository's slug and prints the `server token grant` command that fixes it.
+`session whoami` prints the slug in use as `project`. `check-setup` warns at
+session start when the token does not cover it and prints the `server token
+grant` command that fixes it.
 
 ## Claude Code telemetry
 
