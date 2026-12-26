@@ -101,6 +101,11 @@ type Options struct {
 	// ends.
 	Warm         func(ctx context.Context, root string)
 	WarmInterval time.Duration
+	// CleanOrigins, when set, is called once when Run starts, in the
+	// background: it takes the logins out of the repository addresses that an
+	// earlier version stored. A failure is logged. It must return when ctx
+	// ends.
+	CleanOrigins func(ctx context.Context) error
 	// Socket, when set, is the Unix socket local clients use
 	// (<config dir>/daemon.sock, daemonsock): Run listens on it first
 	// (openSocket) and serves there the capture routes (GET /health, POST
@@ -716,6 +721,15 @@ func (d *Daemon) Run(ctx context.Context, addr string) error {
 	d.mu.Unlock()
 
 	var loops sync.WaitGroup
+	if d.opts.CleanOrigins != nil {
+		loops.Add(1)
+		go func() {
+			defer loops.Done()
+			if err := d.opts.CleanOrigins(ctx); err != nil && ctx.Err() == nil {
+				d.log.Warn("logins in stored repository addresses were not all taken out; the next start tries again", "err", err)
+			}
+		}()
+	}
 	if d.opts.Warm != nil {
 		loops.Add(1)
 		go func() {

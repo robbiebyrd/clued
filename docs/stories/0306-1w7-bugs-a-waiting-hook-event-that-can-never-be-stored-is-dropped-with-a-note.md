@@ -3,10 +3,11 @@ id: 0306-1w7
 title: A waiting hook event that can never be stored is dropped with a note
 purpose: Such an event stays in events.wal and is sent again at every replay.
 type: bugs
-status: ready
+status: in_progress
 priority: "3"
 created: "2026-12-24T01:55:34.882Z"
-updated: "2026-12-24T01:55:38.562Z"
+updated: "2026-12-26T05:58:10.664Z"
+started: "2026-12-26T05:58:07.812Z"
 tags:
   - capture
   - hooks
@@ -51,3 +52,7 @@ The replay, and the first insert, drop it and log one line with the session and 
 - [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
 
 ## Work Log
+
+### 2026-12-26T05:20:59.210Z - 2026-12-26: next on the branch of 0305-kxc, since both change the same code.
+
+### 2026-12-26T05:58:10.664Z - 2026-12-26: finished on the shared branch; the whole test suite and an independent review run before the pull request.

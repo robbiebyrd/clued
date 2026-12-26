@@ -64,6 +64,7 @@ func run(t *testing.T, open func(*testing.T) session.Store, only []string) {
 		{"last model with and without records", lastModelWithAndWithoutRecords},
 		{"find sessions filters by account and regexes", findSessionsFilters},
 		{"project_slug is derived from git_origin and filters find sessions", projectSlug},
+		{"git_origin is stored without a login", originWithoutLogin},
 		{"agent is stored only when set and filters find sessions", sessionAgent},
 		{"rollout files are kept", rolloutFilesAreKept},
 		{"find sessions projects, orders by last_seen and limits", findSessionsOrdering},
@@ -782,6 +783,26 @@ func findSessionsOrdering(t *testing.T, s session.Store) {
 
 	all := ok(s.FindSessions(ctx, session.SessionQuery{AccountID: "acc", Limit: 10}))
 	eq(t, "projection omits absent fields and transcript_path", keys(all[1]), []string{"cwd", "last_seen", "project_path", "session_id", "started_at"})
+}
+
+// The address can come from an older client or an import, which send it as git
+// gave it.
+func originWithoutLogin(t *testing.T, s session.Store) {
+	for id, c := range map[string]struct{ origin, want string }{
+		"o1": {"https://me:secret@github.com/me/alpha.git", "https://github.com/me/alpha.git"},
+		"o2": {"https://me:se%cret@github.com/me/alpha", "https://github.com/me/alpha"},
+		"o3": {"git@github.com:me/alpha.git", "git@github.com:me/alpha.git"},
+	} {
+		later := id + "-later"
+		must(t, s.UpsertSession(ctx, session.Session{SessionID: id, AccountID: "acc", GitOrigin: c.origin, LastSeen: t0}))
+		must(t, s.UpsertSession(ctx, session.Session{SessionID: later, AccountID: "acc", LastSeen: t0}))
+		must(t, s.SetGitInfoIfMissing(ctx, "acc", later, c.origin, "main"))
+		for _, id := range []string{id, later} {
+			d := ok(s.GetSession(ctx, "acc", id))
+			eq(t, "git_origin", d["git_origin"], c.want)
+			eq(t, "project_slug", d["project_slug"], "github.com__me__alpha")
+		}
+	}
 }
 
 func projectSlug(t *testing.T, s session.Store) {

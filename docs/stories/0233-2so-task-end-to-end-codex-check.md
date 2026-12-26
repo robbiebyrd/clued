@@ -3,10 +3,11 @@ id: 0233-2so
 title: End-to-end Codex check
 purpose: One script proves capture, prime, guards, restore and upgrade survival with a real Codex CLI.
 type: task
-status: blocked
+status: in_progress
 priority: "3"
 created: "2026-12-21T14:51:01.790Z"
-updated: "2026-12-24T02:38:20.839Z"
+updated: "2026-12-26T05:12:56.788Z"
+started: "2026-12-26T05:12:56.272Z"
 tags:
   - codex
   - verify
@@ -26,7 +27,7 @@ links:
     - ["0033-tlp", "included", ["8.1"]]
 progress:
   "1":
-    status: pending
+    status: in_progress
   "2":
     status: pending
   "3":
@@ -68,3 +69,5 @@ Capture one IDE session; record the result in `docs/codex.md`.
 ### 2026-12-24T01:51:48.360Z - 2026-12-24: waits only for 0232-cau, whose restore the script checks. Its other dependencies are merged.
 
 ### 2026-12-24T02:38:20.839Z - 2026-12-24: the script is being built on the branch of 0232-cau. It runs the real Codex against a stand-in for the model on the same machine, so it needs no login.
+
+### 2026-12-26T05:12:54.429Z - Unblocked and started 2026-12-26: 0232-cau is merged (PR 159). The script is being built on a branch.

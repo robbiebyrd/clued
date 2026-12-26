@@ -19,6 +19,7 @@ adding things. The packages of `mind-palace/` are mapped once, in
 | `scripts/verify-prime.sh` | Manual check, on each release, that the prime report reaches the model once with the plugin's hooks, the settings mirror, an upgrade and a resume (real `claude -p` sessions; `plugin/verify_prime_test.go` runs it only with `CLUED_VERIFY_PRIME=1`) |
 | `scripts/verify-codex.sh` | Manual check of clued with the real Codex and a stand-in for the model (`mind-palace/plugin/verifycodex`): hooks and trust, capture, prime, write guard, usage, restore, plugin upgrade. Run it when Codex or clued's Codex code changes; `plugin/verify_codex_test.go` runs it only with `CLUED_VERIFY_CODEX=1` |
 | `scripts/clued` | Shim that locates `mind-palace` (dev checkout via `devRepoPath`, then the release pinned by `.claude-plugin/plugin.json`'s `version`, downloaded once into `~/.claude/plugins/data/clued/bin/releases/v<version>/`, then PATH, then `~/.claude/plugins/data/clued/bin/mind-palace`); `--locate` prints the choice |
+| `mind-palace/session/agents/codex/`, `mind-palace/agenthook/codex/` | The Codex adapter: its session files and its hooks (`## Conventions`, [The Codex adapter](#the-codex-adapter)) |
 | `CONTRIBUTING.md`, `SECURITY.md`, `TRADEMARKS.md` | Contributor terms (DCO 1.1 sign-off, `## Sign-off`), private security reports to `security@clued.cloud`, the trademark note; `scripts/check-dco.sh` and `.github/workflows/dco.yml` enforce the sign-off on pull requests |
 | `LICENSE`, `NOTICE` | Apache-2.0 (verbatim) and the NOTICE (`Copyright 2026 Space Hippo, LC`), with byte-identical copies in `mind-palace/` so the Go module zip carries them; `plugin/license_test.go` checks both pairs |
 | `AGENTS.md`, `.claude/CLAUDE.md` | The agents' entry file (what every agent reads; under 150 lines, the rules first) and Claude Code's file (under 30 lines), which imports it with `@../AGENTS.md` and adds Claude Code-only notes; it lives under `.claude/` because a `CLAUDE.md` at the plugin root fails `claude plugin validate . --strict` (`plugin/license_test.go` runs it when `claude` is installed); `plugin/docs_test.go` keeps the line caps, the import line and the split (no session tool usage in `AGENTS.md`) |
@@ -31,10 +32,10 @@ adding things. The packages of `mind-palace/` are mapped once, in
 | `docs/events/asyncapi.yaml` | The AsyncAPI 3 description of the event stream (`/ws`, subprotocol `clued.events.v1`, one message per type); kept in step with the catalogue by a test |
 | `Dockerfile.server` | The clued server image (`ghcr.io/robbiebyrd/clued-server`, published by the release workflow); it compiles nothing and copies `mind-palace_linux_<arch>` from `BINARIES` (`dist/` by default) |
 | `PROTOCOL.md` | The protocol reference: every entrypoint (hooks, shim, daemon, MCP servers, the server's HTTP API, CLI) with its exact JSON, routes, parameters and exit codes; update it when an entrypoint changes |
-| `README.md`, `docs/*.md` | The pages for people; README.md is the front door and its Guides table links every page: `docs/plugin.md` (what the plugin installs, hook registration, the shim, the hooks the binary serves), `docs/session-capture.md` (daemon, data model, enrichers, session tools and commands, configuration, live events), `docs/memory.md`, `docs/plans-and-stories.md`, `docs/context.md` and `docs/context-templates.md` (the prime report and the templates), `docs/code-sync.md`, `docs/development.md` (build, test, CI, releases) |
+| `README.md`, `docs/*.md` | The pages for people; README.md is the front door and its Guides table links every page: `docs/plugin.md` (what the plugin installs, hook registration, the shim, the hooks the binary serves), `docs/session-capture.md` (daemon, data model, enrichers, session tools and commands, configuration, live events), `docs/codex.md` (clued for people who use Codex: setup, what is recorded, import and restore, differences, what does not work yet; the one home of these facts), `docs/memory.md`, `docs/plans-and-stories.md`, `docs/context.md` and `docs/context-templates.md` (the prime report and the templates), `docs/code-sync.md`, `docs/development.md` (build, test, CI, releases) |
 | `docs/agents/` | The pages for agents: `working-on-clued.md` (this page) and `using-clued.md` (how an agent uses clued from any repository; self-contained, importable) |
 | `.github/workflows/` | `mind-palace.yml` (lint, tests, binaries, image, release; runs only on its `paths`), `docs.yml` (the docs tests on Markdown-only changes), `vscode-extension.yml` (the extension's semantic-release), `dco.yml`, CodeQL |
-| `docs/other-agents.md` | Using clued from agents other than Claude Code: the MCP servers in each agent's config, skills locations, what works without capture |
+| `docs/other-agents.md` | Using clued from agents other than Claude Code: the MCP servers in each agent's config (Codex's `config.toml` snippet too; the rest about Codex is in `docs/codex.md`), skills locations, what works without capture |
 | `docs/server.md` | Running the clued server (binary, or the container stack from `server init`: Docker Compose, or Apple Containers), tokens, TLS, nginx and other front-ends, the HTTPS `/mcp` endpoint |
 | `docs/code-graph.md` | The code graph: layers and views, what the `code_*` tools return, privacy, the languages per plan 0012 and their state, rebuild and checks, FalkorDB in the stack |
 | `docs/github-app.md` | The clued GitHub App: permissions, events, claims, branch policy, code, plans and stories sync and conflicts, the activity log, what is stored, uninstall and deletion |
@@ -57,7 +58,12 @@ MCP servers are budgeted for Codex's cap on plugin tools
 (`TestCodexPluginToolBudget`, `plugin/codex_budget_test.go`: 57,500 bytes
 as Codex counts them at most, 120 bytes of instructions per server): keep
 them short, put a rule on the tool it applies to, never in the
-instructions (Codex repeats those in every tool).
+instructions (Codex repeats those in every tool). Codex 0.179.0 hides,
+without a word, a plugin tool whose spec (name, description, input schema,
+server instructions) is over 8,000 bytes and every tool past 64,000 bytes
+for all installed plugins together, so the budget leaves 6,500 for other
+plugins. The test starts both servers as `mcp.json` does inside a plugin
+cache and counts each tool as Codex does but never lower.
 
 ### Where rules live
 
@@ -75,15 +81,56 @@ Business rules live in `service/` (plans and stories), `session/`
 `session/daemonstart`), `capture`, `context-warm`, which `hooks/event-relay`
 and `hooks/session-start` run with `--background`) and prints the agent's
 encoded reply, bare hook JSON, not the `{"ok": …}` envelope. It always
-exits 0 and logs problems to `<config dir>/hook.log` (it replaces the `relay.log` of older versions). The synchronous listeners of one Codex event must add up to
-at most `codex.EntryTimeout` (10 s): `TestCodexSyncDeadlinesFitTheEntryTimeout`
-fails the build otherwise. `hook generate` writes `hooks/hooks.json`; `hook install|check|uninstall` install, report and remove clued's entries in Codex's `~/.codex/hooks.json`; `hook status` is the status line.
+exits 0 and logs problems to `<config dir>/hook.log` (it replaces the `relay.log` of older versions). `hook generate` writes `hooks/hooks.json`; `hook install|check|uninstall` install, report and remove clued's entries in Codex's `~/.codex/hooks.json`; `hook status` is the status line.
 
 The clued server (`server/auth`, `server/sessionapi`, `server/storeapi`,
 `server/projects`, wired in `server/clued.go`) is the bare transport: it
 authenticates, stamps the token's account, namespaces by project and
 persists; it holds no plan or story rules. Clients open their services
 through `clientcfg.Open` so no write misses the server in remote mode.
+
+### The Codex adapter
+
+What Codex writes and sends is known only from recordings of one pinned
+version. The facts, with how each was found, are in
+[`mind-palace/session/agents/codex/testdata/README.md`](../../mind-palace/session/agents/codex/testdata/README.md);
+read it before you change the adapter, and add what you learn there.
+
+| Part | What it does |
+|---|---|
+| `mind-palace/session/agents/codex` | Reads a rollout, Codex's session file: `codex.go`, `items.go`, `messages.go`, `tools.go` and `refusals.go` give each line its neutral record (`agent_line`; the line itself is stored as Codex wrote it), `limits.go` picks the usage-limits sample, `rollout.go` decides which session and `seq` a file's lines go to and when a file is not stored further. `Capture.Pull` there is the one implementation of PROTOCOL.md 4.3.1, for the daemon and the import; `restore.go` reads what a restore needs of a stored line |
+| `mind-palace/agenthook/codex` | Reads and answers a hook call: `codec.go` (payload to neutral event and back), `capability.go` (what Codex honours per event), `patch.go` (the files of an `apply_patch`), `entry.go` (`EntryTimeout`), `trust.go` (`DefinitionHash`, the hash by which Codex trusts an entry) |
+| `mind-palace/agenthook/register` | `hook generate` for Claude Code; for Codex the entries in `hooks.json`, their trust rows in `config.toml`, and `hook install\|check\|uninstall` over both |
+| `mind-palace/session/daemon/codex.go`, `mind-palace/session/daemonstart` | The daemon's watch over `codexSessionsDir`; the daemon's start from a Codex session start |
+| `mind-palace/session/backfill/codex.go` | `session backfill --codex`: every rollout under `codexSessionsDir`, as a replay |
+| `mind-palace/session/restore/codex.go`, `files.go` | `session restore` and `restore_session` for a Codex session: checks every line and file first, then writes all or nothing and never replaces a file (PROTOCOL.md section 9) |
+
+- **Hooks.** Codex reads its hooks from `~/.codex/hooks.json`, never from the
+  plugin. `hooks/register-hooks --codex` writes the launcher and runs
+  `mind-palace hook install --agent codex`; `hook check --agent codex` reports
+  each entry and `hook uninstall --agent codex` takes them out. `hook install`
+  alone writes no launcher, so its entries stay `unreachable` until
+  `register-hooks` has run once.
+- **Entry timeout.** Codex runs every hook synchronously and kills it after the
+  entry's timeout. The synchronous listeners of one Codex event must add up to
+  at most `codex.EntryTimeout` (10 s), or
+  `TestCodexSyncDeadlinesFitTheEntryTimeout` (`cli/hook_run_test.go`) fails.
+  `session.start` uses 9 s (`status-review` 3 s, `prime` 6 s). The launcher, the
+  shim, the decoding and the detached background run need the rest, so leave
+  room. Put slow work in a background listener.
+- **A change of an entry** (command, timeout, `async`) changes its trust hash. The
+  next `register-hooks --codex` writes the new entry and its trust row; a row
+  that does not fit its entry makes Codex skip the hook until a review. Keep
+  the command stable: anything that moves goes behind the launcher.
+- **Fixtures.** `testdata/rollouts/` and `testdata/hooks/` are recordings
+  that `testdata/redact.sh` has cleared of user, host, account and paths;
+  `testdata/synthetic.txt` holds invented lines for what no recording showed.
+  The golden records are rewritten with `go test ./session/agents/codex -run
+  TestGoldenRecords -update`; read the diff before you commit it. Record
+  again, and check the trust hash in `/hooks`, when the pinned Codex version
+  moves.
+- **Unknown lines** are stored all the same, and their record notes that the type
+  is unknown. A new Codex must never cost a line.
 
 ### Document kinds
 
@@ -174,8 +221,9 @@ is completed. The `version` job runs it first so the `binaries` matrix
 stamps that version into the binaries as `remote.Version`. The `release`
 job of `.github/workflows/mind-palace.yml` runs on every push to main
 after `lint`, `test`, `binaries` and `image` passed, on the latest main: it skips
-when main's code moved past the pushed commit (the later push's run
-releases it), otherwise bumps the
+when a path that `mind-palace.yml` watches changed on main after the pushed
+commit (the later push's run releases it; a later push of documents or stories
+does not count, `scripts/release-plan.sh --later`), otherwise bumps the
 patch version in `.claude-plugin/plugin.json`, the root `plugin.json` and `marketplace.json` (all must agree;
 `go test ./plugin/` checks it) and commits that to main as
 `Release v<next> [skip ci]`, collects the matrix's binaries
@@ -214,7 +262,7 @@ An event type (`mind-palace/events/`), all in one commit:
 2. An AsyncAPI message in `docs/events/asyncapi.yaml` (a test keeps it in step with the catalogue).
 3. A row in PROTOCOL.md section 7.15.
 
-A hook behaviour: a listener in `mind-palace/cli/hook_listeners.go` (sync or background, priority, timeout), with its rules in `hookguard/`; then `go generate ./cli` (`mind-palace hook generate --agent claude-code`) rewrites `hooks/hooks.json`. The synchronous listeners of one Codex event must fit `codex.EntryTimeout` (10 s); `TestCodexSyncDeadlinesFitTheEntryTimeout` fails the build otherwise.
+A hook behaviour: a listener in `mind-palace/cli/hook_listeners.go` (sync or background, priority, timeout), with its rules in `hookguard/`; then `go generate ./cli` (`mind-palace hook generate --agent claude-code`) rewrites `hooks/hooks.json`. The synchronous listeners of one Codex event must fit Codex's [entry timeout](#the-codex-adapter).
 
 ## Build, test, CI and release
 

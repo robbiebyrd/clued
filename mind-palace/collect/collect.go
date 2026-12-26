@@ -60,6 +60,8 @@ type ExecRunner struct {
 	// stopped at its timeout, for a child of it that still holds the output
 	// open; zero waits until the child closes it.
 	WaitDelay time.Duration
+	// Env is the command's environment; nil is this process's.
+	Env []string
 }
 
 // Run implements Runner.
@@ -73,6 +75,7 @@ func (r ExecRunner) Run(ctx context.Context, dir, name string, args ...string) (
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
 	cmd.WaitDelay = r.WaitDelay
+	cmd.Env = r.Env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()

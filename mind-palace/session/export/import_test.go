@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/robbiebyrd/clued/mind-palace/remote"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/export"
@@ -207,5 +208,184 @@ func TestImportRefusesABadSeq(t *testing.T) {
 				t.Errorf("%s, seq %s: something is stored: %v", list, seq, err)
 			}
 		}
+	}
+}
+
+// zipOf is a zip with one session.json for each name and content.
+func zipOf(t *testing.T, sessions ...[2]string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "in.zip")
+	f, err := os.Create(path)
+	must(t, err)
+	zw := zip.NewWriter(f)
+	for _, s := range sessions {
+		w, err := zw.Create(s[0] + "/session.json")
+		must(t, err)
+		_, err = w.Write([]byte(s[1]))
+		must(t, err)
+	}
+	must(t, errors.Join(zw.Close(), f.Close()))
+	return path
+}
+
+// oneOf is a session with one line, one subagent line, one blob and one hook event.
+func oneOf(id string) [2]string {
+	return [2]string{id, `{"format":"clued-session/1","session":{"session_id":"` + id + `","project_path":"/repo","cwd":"/repo"},` +
+		`"transcript_lines":[{"seq":0,"line":{"type":"user"}}],"subagent_lines":[{"seq":0,"subagent_id":"a","line":{"type":"user"}}],` +
+		`"blobs":[{"blob_type":"tool-result","name":"r","content":"x","encoding":"utf8"}],"hook_events":[{"hook_event_name":"Stop"},{"hook_event_name":"Stop"}]}`}
+}
+
+// failing is a store of which fail gives the error of a call for a session. It
+// notes the sessions it was asked to write.
+type failing struct {
+	session.Store
+	fail    func(call, id string) error
+	written []string
+}
+
+func (s *failing) GetSession(ctx context.Context, accountID, id string) (session.Doc, error) {
+	if err := s.fail("get", id); err != nil {
+		return nil, err
+	}
+	return s.Store.GetSession(ctx, accountID, id)
+}
+
+func (s *failing) UpsertSession(ctx context.Context, in session.Session) error {
+	s.written = append(s.written, in.SessionID)
+	if err := s.fail("session", in.SessionID); err != nil {
+		return err
+	}
+	return s.Store.UpsertSession(ctx, in)
+}
+
+func (s *failing) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
+	if err := s.fail("lines", lines[0].SessionID); err != nil {
+		return err
+	}
+	return s.Store.UpsertTranscriptLines(ctx, lines)
+}
+
+func (s *failing) InsertHookEvent(ctx context.Context, doc session.Doc) error {
+	id, _ := doc.String("session_id")
+	if err := s.fail("event", id); err != nil {
+		return err
+	}
+	return s.Store.InsertHookEvent(ctx, doc)
+}
+
+func TestImportGoesOnAfterASessionItCannotTake(t *testing.T) {
+	sessiontest.EachStore(t, func(t *testing.T, inner session.Store) {
+		events := 0
+		st := &failing{Store: inner, fail: func(call, id string) error {
+			if call == "event" && id == "f" {
+				events++
+			}
+			if call == "lines" && id == "e" || call == "event" && id == "f" && events == 2 {
+				return errors.New("the store refuses it")
+			}
+			return nil
+		}}
+		path := zipOf(t, oneOf("a"), [2]string{"b", "{not json"}, [2]string{"c", `{"format":"other/1","session":{"session_id":"c"}}`},
+			[2]string{"d", `{"format":"clued-session/1","session":{"session_id":"d"},"transcript_lines":[{"seq":-1}]}`}, oneOf("e"), oneOf("f"), oneOf("g"))
+		got, err := export.Import(ctx, st, account, path)
+		if err == nil || !strings.Contains(err.Error(), "5 of 7 sessions") || !strings.Contains(err.Error(), "b/session.json") {
+			t.Errorf("err = %v, want one that counts the sessions and names the first", err)
+		}
+		// Only what was taken whole is counted.
+		if !reflect.DeepEqual(got.Sessions, []string{"a", "g"}) || got.Lines != 2 || got.Subagents != 2 || got.Blobs != 2 || got.HookEvents != 4 || got.NotTried != 0 {
+			t.Errorf("imported = %+v", got)
+		}
+		want := [][3]string{{"b", "", "invalid character"}, {"c", "", "other/1"}, {"d", "d", "seq"}, {"e", "e", "refuses it"}, {"f", "f", "refuses it"}}
+		if len(got.Failed) != len(want) {
+			t.Fatalf("failed = %+v", got.Failed)
+		}
+		for i, w := range want {
+			if f := got.Failed[i]; f.File != w[0]+"/session.json" || f.SessionID != w[1] || !strings.Contains(f.Reason, w[2]) {
+				t.Errorf("failed[%d] = %+v, want %v", i, f, w)
+			}
+		}
+		for _, id := range []string{"a", "g"} {
+			if n := len(lines(t, inner, id)); n != 1 {
+				t.Errorf("%s: %d lines are stored", id, n)
+			}
+		}
+	})
+}
+
+// notAuthorized is what the MongoDB driver returns for a user without the
+// right to write.
+type notAuthorized struct{}
+
+func (notAuthorized) Error() string           { return "not authorized on clued" }
+func (notAuthorized) HasErrorCode(c int) bool { return c == 13 }
+
+func TestImportStopsAtAFailureEverySessionMeets(t *testing.T) {
+	lost := errors.New("no reachable servers")
+	cancelled, cancel := context.WithCancel(ctx)
+	always := func(string, string) error { return lost }
+	for name, c := range map[string]struct {
+		ctx   context.Context
+		fail  func(call, id string) error
+		taken []string
+		at    int // the sessions tried, the failed one with them
+		err   error
+	}{
+		"the store cannot be reached": {ctx, always, nil, 1, lost},
+		"the store is lost": {ctx, func() func(string, string) error {
+			down := false
+			return func(call, id string) error {
+				if down = down || call == "lines" && id == "b"; down {
+					return lost
+				}
+				return nil
+			}
+		}(), []string{"a"}, 2, lost},
+		"the command is cancelled": {cancelled, func(call, id string) error {
+			if call == "lines" && id == "b" {
+				cancel()
+				return cancelled.Err()
+			}
+			return nil
+		}, []string{"a"}, 2, context.Canceled},
+		// The store answers a read, so only the error says it.
+		"the token is refused":      {ctx, onWrite(fmt.Errorf("%w: PUT", remote.ErrUnauthorized)), nil, 1, remote.ErrUnauthorized},
+		"the token may not write":   {ctx, onWrite(fmt.Errorf("%w: PUT", remote.ErrForbidden)), nil, 1, remote.ErrForbidden},
+		"the db user may not write": {ctx, onWrite(fmt.Errorf("upsert: %w", notAuthorized{})), nil, 1, notAuthorized{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := &failing{Store: memsession.New(), fail: c.fail}
+			got, err := export.Import(c.ctx, st, account, zipOf(t, oneOf("a"), oneOf("b"), oneOf("c"), oneOf("d")))
+			if !errors.Is(err, c.err) || !strings.Contains(err.Error(), "stopped") {
+				t.Errorf("err = %v, want %v", err, c.err)
+			}
+			if len(got.Sessions) != len(c.taken) || got.NotTried != 4-c.at || len(got.Failed) != 1 || got.Failed[0].Reason == "" {
+				t.Errorf("imported = %+v, want %v taken and %d not tried", got, c.taken, 4-c.at)
+			}
+			for _, id := range st.written {
+				if id > string(rune('a'+c.at-1)) {
+					t.Errorf("%s is tried after the import stopped", id)
+				}
+			}
+		})
+	}
+}
+
+func onWrite(err error) func(call, id string) error {
+	return func(call, _ string) error {
+		if call == "session" {
+			return err
+		}
+		return nil
+	}
+}
+
+// A cancelled import reads no more sessions, also when none of them reaches
+// the store.
+func TestImportThatIsCancelledReadsNothing(t *testing.T) {
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	got, err := export.Import(cancelled, memsession.New(), account, zipOf(t, [2]string{"a", "{"}, oneOf("b")))
+	if !errors.Is(err, context.Canceled) || got.NotTried != 2 || len(got.Failed) != 0 {
+		t.Errorf("imported = %+v, %v", got, err)
 	}
 }
