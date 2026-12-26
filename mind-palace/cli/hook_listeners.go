@@ -30,6 +30,7 @@ const (
 	captureTimeout       = 10 * time.Second
 	contextWarmTimeout   = 3 * time.Second
 	daemonStartTimeout   = 15 * time.Second
+	codexLongTimeout     = 80 * time.Second // codexLongBudget, and the wait for the session's lock before it
 	statusReviewInterval = 30 * time.Minute
 )
 
@@ -90,6 +91,12 @@ func (a *App) hookRegistry() *agenthook.Registry {
 				agenthook.KindFileEdited, agenthook.KindAgentStop, agenthook.KindCwdChanged,
 			},
 			Observe: a.listenContextWarm,
+		},
+		{
+			// After all others: it can take a minute.
+			Name: "codex-long-try", Mode: agenthook.Background, Priority: 20, Timeout: codexLongTimeout, SkipNoCapture: true,
+			Agents:  []string{"codex"},
+			Observe: a.listenCodexLongTry,
 		},
 	} {
 		if err := r.Add(l); err != nil {
@@ -223,6 +230,21 @@ func (a *App) listenDaemonStart(ctx context.Context, ev *agenthook.Event) error 
 	}
 	if _, err := ensureDaemon(ctx, o); err != nil {
 		return fmt.Errorf("%s session=%s: %w", ev.NativeName, ev.Session.ID, err)
+	}
+	return nil
+}
+
+// listenCodexLongTry gives a line of a Codex rollout that the capture had no time
+// for a longer try, in remote mode (catchup.Codex.RunLong).
+func (a *App) listenCodexLongTry(ctx context.Context, ev *agenthook.Event) error {
+	cfg := a.sessionConfig()
+	if !cfg.Remote() || !cfg.CodexCapture || cfg.CodexSessionsDir == "" {
+		return nil
+	}
+	p := &problems{}
+	a.relayCodexLong(ctx, cfg, filepath.Dir(absPath(a.sess.configPath)), p)
+	if msg := p.String(); msg != "" {
+		return fmt.Errorf("%s session=%s: %s", ev.NativeName, ev.Session.ID, msg)
 	}
 	return nil
 }

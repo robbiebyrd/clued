@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -411,6 +412,13 @@ func TestHookRelayKeepsTheOffsetOfCodexWithoutTheServersCount(t *testing.T) {
 	}
 }
 
+// quickLongTry shortens the long try of a line.
+func quickLongTry(t *testing.T) {
+	old := codexLongBudget
+	codexLongBudget = 500 * time.Millisecond
+	t.Cleanup(func() { codexLongBudget = old })
+}
+
 // What is masked or excluded never leaves the machine.
 func TestHookRelayMasksAndExcludesTheLinesOfCodex(t *testing.T) {
 	c := newCodexRelay(t, map[string]any{"excludePaths": []string{"/private"}, "redactPatterns": []string{"hush[0-9]+"}, "redactAtCapture": true})
@@ -439,6 +447,7 @@ func TestHookRelayMasksAndExcludesTheLinesOfCodex(t *testing.T) {
 // A server that does not get the lines in time still gets the event, and the
 // events that waited.
 func TestHookRelayLeavesTimeBesideTheRollouts(t *testing.T) {
+	quickLongTry(t)
 	c := newCodexRelay(t, nil)
 	path := c.write(codexFile, rolloutMeta(codexSession))
 	event := codexEvent(codexSession, path)
@@ -461,7 +470,7 @@ func TestHookRelayLeavesTimeBesideTheRollouts(t *testing.T) {
 	appendLine(t, path, strings.TrimSpace(codexSays("hello")))
 	began := time.Now()
 	c.hook(event)
-	if took := time.Since(began); took > relayBudget {
+	if took := time.Since(began); took > relayBudget+codexLongBudget {
 		t.Errorf("the hook took %v", took)
 	}
 	if left := fileLines(t, walPath); len(left) != 0 {
@@ -470,13 +479,71 @@ func TestHookRelayLeavesTimeBesideTheRollouts(t *testing.T) {
 	if n := c.count("POST " + sessionapi.Prefix + "/hook-events"); n < 2 {
 		t.Errorf("%d events were sent, want the hook's and the one that waited", n)
 	}
-	if lines := fileLines(t, c.logPath); len(lines) != 1 || !strings.Contains(lines[0], "the time was over") {
+	if lines := fileLines(t, c.logPath); len(lines) != 1 || !strings.Contains(lines[0], "line 2 of the Codex rollout file") {
 		t.Errorf("hook.log = %q, want a note", lines)
 	}
 	c.answers(nil, false)
+	c.hook(event) // the next long try is not due
+	if got, want := c.stored(codexSession, ""), rolloutMeta(codexSession); got != want {
+		t.Errorf("stored = %q", got)
+	}
+	state := filepath.Join(c.configDir, catchupDirName, "codex.json")
+	raw, err := os.ReadFile(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = regexp.MustCompile(`"tried":"[^"]*",`).ReplaceAll(raw, nil) // as if ten minutes had passed
+	if err := os.WriteFile(state, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	c.hook(event)
 	if got, want := c.stored(codexSession, ""), rolloutMeta(codexSession)+codexSays("hello"); got != want {
 		t.Errorf("stored = %q", got)
+	}
+}
+
+// A line that needs longer than a hook has for the lines is sent all the same,
+// and what comes after it too. The hook does its other work first.
+func TestHookRelaySendsALineOfCodexThatNeedsLonger(t *testing.T) {
+	c := newCodexRelay(t, nil)
+	path := c.write(codexFile, rolloutMeta(codexSession))
+	event := codexEvent(codexSession, path)
+	c.hook(event)
+	walPath := filepath.Join(c.configDir, "events.wal")
+	buffered := `{"hook_event_name":"PreToolUse","session_id":"` + codexSession + `","created_at":"2026-01-02T03:04:05Z"}` + "\n"
+	if err := os.WriteFile(walPath, []byte(buffered), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var early []string // the events that waited when the line got through
+	c.answers(func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.Method+r.URL.Path != "PUT"+linesPath {
+			return false
+		}
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if bytes.Contains(body, []byte("HUGE")) {
+			select {
+			case <-r.Context().Done():
+				return true
+			case <-time.After(11 * time.Second): // longer than any other request may take
+			}
+			early = fileLines(t, walPath)
+		}
+		return false
+	}, false)
+	more := codexSays("HUGE"+strings.Repeat("x", 600<<10)) + codexSays("after it")
+	appendLine(t, path, strings.TrimSpace(more))
+	for range 3 {
+		c.hook(event)
+	}
+	if got, want := c.stored(codexSession, ""), rolloutMeta(codexSession)+more; got != want {
+		t.Errorf("%d bytes are stored, want %d", len(got), len(want))
+	}
+	if len(early) != 0 {
+		t.Errorf("events.wal still held %d events", len(early))
+	}
+	if lines := fileLines(t, c.logPath); lines != nil {
+		t.Errorf("hook.log = %q, want nothing", lines)
 	}
 }
 

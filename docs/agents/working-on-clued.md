@@ -77,7 +77,7 @@ Business rules live in `service/` (plans and stories), `session/`
 `App.hookRegistry` in `cli/hook_listeners.go` (sync: `write-guard`,
 `peer-guard`, `stop-guard`, `status-review`, `prime`; background:
 `daemon-start` (Codex's session start only; the start rules are in
-`session/daemonstart`), `capture`, `context-warm`, which `hooks/event-relay`
+`session/daemonstart`), `capture`, `context-warm`, `codex-long-try` (Codex only), which `hooks/event-relay`
 and `hooks/session-start` run with `--background`) and prints the agent's
 encoded reply, bare hook JSON, not the `{"ok": …}` envelope. It always
 exits 0 and logs problems to `<config dir>/hook.log` (it replaces the `relay.log` of older versions). `hook generate` writes `hooks/hooks.json`; `hook install|check|uninstall` install, report and remove clued's entries in Codex's `~/.codex/hooks.json`; `hook status` is the status line.

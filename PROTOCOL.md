@@ -436,6 +436,7 @@ answers first) and timeout:
 | `daemon-start` | background | `session.start` of Codex only | -10 | 15 s |
 | `capture` | background | every event | 0 | 10 s |
 | `context-warm` | background | `session.start`, `prompt.submitted`, `tool.post` (after a tool that writes, edits or runs a shell command), `file.edited`, `agent.stop`, `cwd.changed` | 10 | 3 s |
+| `codex-long-try` | background | every event of Codex | 20 | 80 s |
 
 Without `--background` the synchronous listeners run one after the other in
 priority order, each under its timeout (`prime` collects its report from the
@@ -955,6 +956,10 @@ running`, touching neither the socket nor the WAL.
 **Listener `context-warm`** (remote mode only; it returns at once in local
 mode). For the events of section 4.8 it warms the context cache with 2 s at
 most; its problems are lines of `hook.log` like the capture's.
+
+**Listener `codex-long-try`** (Codex only, after all others; remote mode with
+`codexCapture` on, else it returns at once). When a line of a rollout waits for a
+long try, it gives it one, for up to 60 seconds (section 4.4.2, "Long tries").
 
 **`hook status [--then <command>] [--state-dir d] [--quiet]`** (the status
 line, not a hook event). Claude Code runs the `statusLine` command of
@@ -1675,11 +1680,23 @@ stored twice. When the time ended before a single line was sent, `hook.log` says
 also says so when the time ended before the first of the changed files that no event
 names was tried.
 
+**Long tries.** A line can need longer than that, and then every run would cut it off.
+It is not passed. When the time was too short for a batch that cannot be smaller (one
+line, or 32 KiB), the file is put into `slow` and the runs leave it alone. That is so
+after 1.5 seconds for the batch, or at the third run in a row that had less. The last
+listener of a Codex hook, `codex-long-try`, then gives the file up to 60 seconds, for
+each request too. By then the hook has done its other work, and Codex waits for none
+of it. One such try runs at a time, for one file. After the first batch that gets
+through it goes on for 3 seconds, and the file is the runs' again. When it fails,
+`hook.log` names the file and the line, once, and the next one comes after 10 minutes.
+While it goes on it has the session's lock, and `long` in the state says so: a run
+that needs the lock then does not wait, and the lines come with a later one.
+
 **Runs at once.** A session is worked on by one run at a time. A run whose event names
 a file of a session that another run has waits for it, within its 3 seconds. The other
 changed files are looked at by one run at a time, which passes a session that is held.
 The locks are `flock`s, which end with the process (on Windows, files that are stale
-after a minute).
+after a minute; a long try renews its own).
 
 **The server's word.** The offset of a file moves only after an answer that names as
 many `originals` as were sent, or the lines that are too large (section 7.3). Any
@@ -1710,8 +1727,13 @@ status` keeps under `limits/`, or else the server's newest one.
   sent, or need not be:
 
   ```json
-  {"version": 1, "since": "<RFC3339>", "refused": {"server": "<URL>", "at": "<RFC3339>"}, "noted": ["<hash of a path>"], "pruned": "<RFC3339>"}
+  {"version": 1, "since": "<RFC3339>", "refused": {"server": "<URL>", "at": "<RFC3339>"}, "noted": ["<hash of a path>"], "pruned": "<RFC3339>",
+   "slow": {"2026/12/23/rollout-….jsonl": {"line": 3, "mtime": "…", "tried": "…", "noted": true}}, "long": {"lock": "codex-17.lock", "until": "<RFC3339>"}}
   ```
+
+  `slow` is the files that wait for a long try, at most 32, with the line that was cut
+  off, from 1, and the last long try. `since` does not wait for them; it goes back to
+  the `mtime` when the runs get the file again.
 
 - `codex-<first 16 hex digits of the SHA-256 of the session id>.json`, for a session
   with its subagents, at most 500 files with at most 16 KiB each:
@@ -1720,7 +1742,7 @@ status` keeps under `limits/`, or else the server's newest one.
   {"version": 1, "rules": "<hash of excludePaths>", "excluded": false, "chunk": 524288,
    "files": {"2026/12/23/rollout-….jsonl": {"rel": "…", "session_id": "…", "thread_id": "…", "subagent": true, "created": "…", "first_cwd": "…",
      "head": "<SHA-256 of the first line>", "list_head": "<the head in rollout_files, for a masked file that was restored>", "first_seq": 0, "offset": 0, "lines": 0, "cwd": "…", "model": "…", "last_start": 0, "last_hash": "…", "next": 0,
-     "size": 0, "mtime": "…", "done": true, "stopped": "<reason>", "tried": "…", "failures": 0, "session_model": "…"}}}
+     "size": 0, "mtime": "…", "done": true, "stopped": "<reason>", "tried": "…", "failures": 0, "cuts": 0, "session_model": "…"}}}
   ```
 
 - `codex-<the same>-looked.json`, only with `excludePaths`: how far the files that can
@@ -1734,7 +1756,7 @@ status` keeps under `limits/`, or else the server's newest one.
    "files": {"2026/12/23/rollout-….jsonl": {"session_id": "…", "size": 0, "mtime": "…", "partial": false, "offset": 0, "cwd": "…", "last_start": 0, "last_hash": "…"}}}
   ```
 
-- `codex.lock`, `codex-sweep.lock` and `codex-00.lock` to `codex-63.lock`, which the
+- `codex.lock`, `codex-sweep.lock`, `codex-long.lock` and `codex-00.lock` to `codex-63.lock`, which the
   sessions share. They stay.
 
 The state holds no content. A state that is missing, damaged or of another version,

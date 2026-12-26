@@ -57,6 +57,11 @@ type codexState struct {
 	// not to be read.
 	Noted  []string  `json:"noted,omitempty"`
 	Pruned time.Time `json:"pruned,omitzero"`
+	// Slow is the files that wait for a long try, by the path below the root.
+	// Since does not wait for them.
+	Slow map[string]*codexSlowFile `json:"slow,omitempty"`
+	// Long is the long try that goes on.
+	Long *codexLongTry `json:"long,omitempty"`
 }
 
 type codexRefusal struct {
@@ -88,6 +93,8 @@ type codexFile struct {
 	Stopped  string    `json:"stopped,omitempty"`
 	Tried    time.Time `json:"tried"`
 	Failures int       `json:"failures,omitempty"`
+	// Cuts is how often in a row the time was over in the same smallest batch.
+	Cuts int `json:"cuts,omitempty"`
 	// SessionModel is the model that its lines last named.
 	SessionModel string `json:"session_model,omitempty"`
 }
@@ -139,6 +146,7 @@ func (r *codexRun) loadFolder() (st codexState, known bool) {
 	if !readState(filepath.Join(r.StateDir, "codex.json"), &st) || st.Version != codexStateVersion {
 		st = codexState{Version: codexStateVersion}
 	}
+	maps.DeleteFunc(st.Slow, func(_ string, f *codexSlowFile) bool { return f == nil })
 	known = !st.Since.IsZero() && !st.Since.After(time.Now())
 	if !known {
 		st.Since = time.Now().Add(-codexFirst).UTC()
@@ -149,7 +157,7 @@ func (r *codexRun) loadFolder() (st codexState, known bool) {
 // updateFolder changes the state of the folder. The lock is held only for
 // that, so that two runs do not undo each other's change.
 func (r *codexRun) updateFolder(change func(*codexState)) {
-	release, held, err := waitLock(context.Background(), filepath.Join(r.StateDir, "codex.lock"), time.Now().Add(time.Second))
+	release, held, err := waitLock(context.Background(), filepath.Join(r.StateDir, "codex.lock"), time.Now().Add(time.Second), nil)
 	if err == nil && !held {
 		defer release()
 		st, _ := r.loadFolder()
@@ -300,11 +308,12 @@ func (r *codexRun) prune() {
 	}
 }
 
-// waitLock takes the lock at path, waiting for it until the time given.
-func waitLock(ctx context.Context, path string, until time.Time) (release func(), held bool, err error) {
+// waitLock takes the lock at path, waiting for it until the time given, or
+// until leave, which can be nil, says so.
+func waitLock(ctx context.Context, path string, until time.Time, leave func() bool) (release func(), held bool, err error) {
 	for {
 		release, held, err = tryLock(path)
-		if err != nil || !held || !time.Now().Before(until) || ctx.Err() != nil {
+		if err != nil || !held || !time.Now().Before(until) || ctx.Err() != nil || leave != nil && leave() {
 			return release, held, err
 		}
 		select {

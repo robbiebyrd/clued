@@ -83,19 +83,8 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 	}
 
 	problems := &problems{}
-	host := hostinfo.Read()
-	accountID := session.AccountIDFor(cfg)
-	svc := &ingest.Service{
-		Store:     store,
-		AccountID: accountID,
-		Host:      host,
-		Git: func(ctx context.Context, dir string) (string, string) {
-			return gitinfo.Origin(ctx, dir), gitinfo.Branch(ctx, dir)
-		},
-		Logger:  slog.New(problems),
-		WALPath: cfg.WalPath,
-		Timeout: relayBudget,
-	}
+	svc := relayService(cfg, store, problems)
+	host, accountID := svc.Host, svc.AccountID
 	tr, err := svc.Handle(ctx, event)
 	if err != nil {
 		problems.add(err.Error()) // ErrBuffered included: the event is safe, the outage is worth a line
@@ -136,6 +125,22 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 	return nil
 }
 
+// relayService stores events on the clued server, or else in the write-ahead
+// log.
+func relayService(cfg session.Config, store session.Store, problems *problems) *ingest.Service {
+	return &ingest.Service{
+		Store:     store,
+		AccountID: session.AccountIDFor(cfg),
+		Host:      hostinfo.Read(),
+		Git: func(ctx context.Context, dir string) (string, string) {
+			return gitinfo.Origin(ctx, dir), gitinfo.Branch(ctx, dir)
+		},
+		Logger:  slog.New(problems),
+		WALPath: cfg.WalPath,
+		Timeout: relayBudget,
+	}
+}
+
 // codexBudget is the part of relayBudget that the catch-up of Codex may take,
 // so that the WAL flush, the trace and the code sync have some left while a
 // large rollout is sent.
@@ -156,20 +161,44 @@ func relayCodex(ctx context.Context, cfg session.Config, configDir string, svc *
 			paths = append(paths, path)
 		}
 	}
-	rep := catchup.Codex{
+	c := relayCatchup(cfg, configDir, svc, problems)
+	c.Paths, c.Budget = paths, codexBudget
+	problems.codex(c.Run(ctx))
+}
+
+// codexLongBudget is how long the long try of a line may take. Tests shorten it.
+var codexLongBudget = time.Minute
+
+// relayCodexLong gives a rollout line that relayCodex had no time for its long
+// try, when one is due. It comes last, in the background, so no agent and no
+// other work of the hook waits for it.
+func (a *App) relayCodexLong(ctx context.Context, cfg session.Config, configDir string, problems *problems) {
+	if !relayCatchup(cfg, configDir, &ingest.Service{}, problems).LongDue() {
+		return
+	}
+	defer a.closeSessionStore()
+	store, err := a.sessionStore(ctx)
+	if err != nil {
+		problems.add("open remote store: " + err.Error())
+		return
+	}
+	c := relayCatchup(cfg, configDir, relayService(cfg, store, problems), problems)
+	c.Budget = codexLongBudget
+	problems.codex(c.RunLong(remote.WithTimeout(ctx, codexLongBudget)))
+}
+
+// relayCatchup is the catch-up of Codex, without the files and the time.
+func relayCatchup(cfg session.Config, configDir string, svc *ingest.Service, problems *problems) catchup.Codex {
+	return catchup.Codex{
 		Store: svc.Store, AccountID: svc.AccountID, Host: &svc.Host, Git: svc.Git,
-		Root: codex.Root(cfg.CodexSessionsDir), Paths: paths,
+		Root:         codex.Root(cfg.CodexSessionsDir),
 		ExcludePaths: cfg.ExcludePaths, Excluded: redact.ExcludedFolder(cfg.ExcludePaths),
 		Sample: func(ctx context.Context, in limits.Input, at time.Time) {
 			if err := relaySample(ctx, svc, statusStateDir(cfg), in, at); err != nil {
 				problems.add("limits sample: " + err.Error())
 			}
 		},
-		Server: cfg.ServerURL, StateDir: filepath.Join(configDir, catchupDirName), Budget: codexBudget,
-	}.Run(ctx)
-	problems.tooLarge(rep.TooLarge)
-	for _, note := range rep.Notes {
-		problems.add("catch-up: " + note)
+		Server: cfg.ServerURL, StateDir: filepath.Join(configDir, catchupDirName),
 	}
 }
 
@@ -408,6 +437,14 @@ func (p *problems) add(note string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.notes = append(p.notes, note)
+}
+
+// codex notes what a catch-up of Codex reports.
+func (p *problems) codex(rep catchup.CodexReport) {
+	p.tooLarge(rep.TooLarge)
+	for _, note := range rep.Notes {
+		p.add("catch-up: " + note)
+	}
 }
 
 // tooLarge notes the lines that were passed for good.

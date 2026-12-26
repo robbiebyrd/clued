@@ -105,6 +105,7 @@ func TestHookRegistryHoldsTheDesignedListeners(t *testing.T) {
 		"daemon-start":  {agenthook.Background, []agenthook.Kind{"session.start"}, nil, -10, 15 * time.Second, true},
 		"context-warm": {agenthook.Background, []agenthook.Kind{"session.start", "prompt.submitted", "tool.post", "file.edited", "agent.stop", "cwd.changed"},
 			nil, 10, 3 * time.Second, true},
+		"codex-long-try": {agenthook.Background, nil, nil, 20, 80 * time.Second, true},
 	}
 	got := New().hookRegistry().All()
 	if len(got) != len(want) {
@@ -126,7 +127,7 @@ func TestHookRegistryHoldsTheDesignedListeners(t *testing.T) {
 		}
 		// Claude Code's session start has its own script that starts the daemon.
 		var agents []string
-		if l.Name == "daemon-start" {
+		if l.Name == "daemon-start" || l.Name == "codex-long-try" {
 			agents = []string{"codex"}
 		}
 		if !slices.Equal(l.Agents, agents) {

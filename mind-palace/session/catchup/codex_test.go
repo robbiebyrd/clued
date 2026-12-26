@@ -41,6 +41,8 @@ type codexServer struct {
 	// and lost makes the answer to a write get lost after it.
 	put  func(ctx context.Context, bytes int) error
 	lost func() error
+	// lines sees each write of a session's lines before it is stored.
+	lines func(ctx context.Context, lines []session.TranscriptLine) error
 	// record sees each session record that is sent.
 	record func(session.Session)
 	calls  map[string]int
@@ -106,6 +108,11 @@ func (s *codexServer) UpsertTranscriptLines(ctx context.Context, lines []session
 		size += len(l.Original)
 	}
 	s.mu.Unlock()
+	if s.lines != nil {
+		if err := s.lines(ctx, lines); err != nil {
+			return err
+		}
+	}
 	return s.write(ctx, size, func() error { return s.Store.UpsertTranscriptLines(ctx, lines) })
 }
 
@@ -1333,6 +1340,145 @@ func TestCodexAFailureHoldsOnlyItsFile(t *testing.T) {
 	f.forgetTries(codexThread)
 	f.clean()
 	f.same(codexThread, "", bad)
+}
+
+// tooSlow makes a write that has the text, or any when it is empty, take the
+// time given.
+func (f *codexFixture) tooSlow(text string, takes time.Duration) {
+	f.st.lines = func(ctx context.Context, lines []session.TranscriptLine) error {
+		if !slices.ContainsFunc(lines, func(l session.TranscriptLine) bool { return strings.Contains(l.Original, text) }) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(takes):
+			return nil
+		}
+	}
+}
+
+// long is a long try, as a new process.
+func (f *codexFixture) long(budget time.Duration) CodexReport {
+	c := f.c
+	c.Budget = budget
+	return c.RunLong(context.Background())
+}
+
+func (f *codexFixture) folder() codexState {
+	st, _ := (&codexRun{Codex: f.c}).loadFolder()
+	return st
+}
+
+// blocked is a session whose next line needs a second, which is more than a
+// hook has, with another line after it.
+func blocked(t *testing.T) (f *codexFixture, path, text, more string) {
+	f = newCodexFixture(t)
+	text = rollout(codexThread, codexThread, created, "/w", 1)
+	path = f.write(codexName("10-00-00", codexThread), text)
+	f.clean(path)
+	f.tooSlow("HUGE", time.Second)
+	more = codexLines("HUGE", 1) + codexLines("after it", 1)
+	appendTo(t, path, more)
+	f.c.Budget = 200 * time.Millisecond
+	for i := 0; i < 20 && len(f.folder().Slow) == 0; i++ {
+		f.relay(path)
+	}
+	if len(f.folder().Slow) != 1 {
+		t.Fatal("the line is cut off at every hook")
+	}
+	f.same(codexThread, "", text)
+	return f, path, text, more
+}
+
+// A line that a hook has no time for is not passed and does not hold the file
+// for ever: it gets a try of its own.
+func TestCodexALineThatNeedsLongerGetsALongTry(t *testing.T) {
+	f, path, text, more := blocked(t)
+	f.st.seqs = nil
+	f.clean(path) // it is left to the long try
+	if len(f.st.seqs) != 0 {
+		t.Errorf("the hook sent the lines %v", f.st.seqs)
+	}
+	f.aged(path, time.Hour) // the session has ended
+	f.clean()
+	if rep := f.long(20 * time.Second); len(rep.Notes) != 0 || rep.Lines == 0 {
+		t.Errorf("report = %+v", rep)
+	}
+	f.clean()
+	f.same(codexThread, "", text, more)
+	if st := f.folder(); len(st.Slow) != 0 || st.Long != nil {
+		t.Errorf("state = %+v", st)
+	}
+	if rep := f.long(time.Second); !reflect.DeepEqual(rep, CodexReport{}) {
+		t.Errorf("a long try without a line for it: %+v", rep)
+	}
+}
+
+// When the long try fails too, that is noted once, with the file and the line,
+// and the next one comes after ten minutes.
+func TestCodexALongTryThatFails(t *testing.T) {
+	f, path, text, more := blocked(t)
+	rep := f.long(300 * time.Millisecond)
+	if len(rep.Notes) != 1 || !strings.Contains(rep.Notes[0], "line 3 of") || !strings.Contains(rep.Notes[0], filepath.Base(path)) || strings.Contains(rep.Notes[0], "HUGE") {
+		t.Errorf("notes = %q, want one that names the file and the line", rep.Notes)
+	}
+	later := func() {
+		(&codexRun{Codex: f.c}).updateFolder(func(st *codexState) {
+			for _, l := range st.Slow {
+				l.Tried = l.Tried.Add(-codexLongEvery)
+			}
+		})
+	}
+	f.st.seqs = nil
+	f.clean(path)
+	if rep := f.long(20 * time.Second); !reflect.DeepEqual(rep, CodexReport{}) || len(f.st.seqs) != 0 {
+		t.Errorf("it is tried again at once: %+v, %v", rep, f.st.seqs)
+	}
+	later()
+	if rep := f.long(300 * time.Millisecond); len(rep.Notes) != 0 || len(f.st.seqs) == 0 {
+		t.Errorf("the second long try: %+v, sent %v, want nothing noted", rep, f.st.seqs)
+	}
+	f.tooSlow("HUGE", 0)
+	later()
+	f.long(20 * time.Second)
+	f.clean(path)
+	f.same(codexThread, "", text, more)
+}
+
+// While a long try has the session, no hook waits for it, and those of other
+// sessions send as always.
+func TestCodexNoHookWaitsForALongTry(t *testing.T) {
+	f, path, text, more := blocked(t)
+	begun := make(chan bool)
+	once := sync.OnceFunc(func() { close(begun) })
+	f.tooSlow("HUGE", 3*time.Second)
+	slow := f.st.lines
+	f.st.lines = func(ctx context.Context, lines []session.TranscriptLine) error {
+		if strings.Contains(lines[0].Original, "HUGE") {
+			once()
+		}
+		return slow(ctx, lines)
+	}
+	done := make(chan CodexReport)
+	go func() { done <- f.long(20 * time.Second) }()
+	<-begun
+	f.c.Budget = 20 * time.Second
+	sub := rollout(codexChild, codexThread, "2026-12-23T10:00:05Z", "/w", 1)
+	child := f.write(codexName("10-00-05", codexChild), sub)
+	other := rollout(codexOther, codexOther, created, "/w", 1)
+	from := time.Now()
+	f.clean(path, child, f.write(codexName("10-00-01", codexOther), other))
+	f.long(20 * time.Second) // nor for the turn of another long try
+	if took := time.Since(from); took > 2*time.Second {
+		t.Errorf("a hook waited %v", took)
+	}
+	f.same(codexOther, "", other)
+	f.same(codexThread, "", text)
+	<-done
+	f.clean(path, child)
+	f.same(codexThread, "", text, more)
+	f.same(codexThread, codexChild, sub)
 }
 
 func TestCodexLimitsSample(t *testing.T) {

@@ -214,6 +214,8 @@ least two prompts.
 - With a clued server, each hook sends for at most 3 seconds: first what is new in
   its own session, then in the other files that changed since the last hook, or in
   the last 24 hours for the first one. A long session, or many, takes several hooks.
+  A single line that needs longer, such as a large picture on a slow connection, gets
+  up to a minute in the background, after everything else.
   What Codex writes after its last hook is sent with the next one, of any session.
 
 Not recorded:
@@ -426,8 +428,8 @@ more of that file and keeps what it has. With a clued server the same is one lin
   [PROTOCOL.md](../PROTOCOL.md#431-codex-rollout-files).
 
 **`session status` still shows `"running": false` a minute after you started a
-session.** With a clued server that is always so. Without one, the daemon could not start, most often because it cannot reach MongoDB.
-`session find` then waits 30 seconds and ends with `server selection error`. Read
+session.** With a clued server that is always so. Without one, the daemon could not
+start, most often because it cannot reach MongoDB. `session find` then waits 30 seconds and ends with `server selection error`. Read
 the end of `daemon.log`, check that MongoDB runs and that `mongoUrl` is right, then
 start a new Codex session.
 
@@ -436,7 +438,9 @@ start a new Codex session.
 changed the setting, and that `excludePaths` does not name the folder. With a clued
 server, check instead that `hook check` shows the hooks as `ok`, and read the end of
 `hook.log`. It says once that a server is too old to keep Codex's transcripts:
-update the server, and the next hooks send what was left. If older
+update the server, and the next hooks send what was left. `line … of the Codex rollout
+file … could not be sent within 1m0s` means that the connection is too slow for one
+long line. clued tries again every ten minutes, and what comes after that line waits. If older
 sessions are gone too, the [account](#several-machines-one-mongodb) may have
 changed, as when you begin to use the Claude desktop app.
 

@@ -90,12 +90,24 @@ type codexRun struct {
 	listed   time.Time
 	tooOld   bool // the server does not take lines of Codex
 	late     bool // the time was over in a file
+
+	// slow is the files that wait for a long try, as they were at the start.
+	slow map[string]*codexSlowFile
+	// long is set for a long try, stuck is the error that ended it, and further
+	// says that something was stored.
+	long    bool
+	stuck   error
+	further bool
+}
+
+func (c Codex) run() *codexRun {
+	return &codexRun{Codex: c, rules: shortHash(strings.Join(c.ExcludePaths, "\n")), deadline: time.Now().Add(c.Budget)}
 }
 
 // Run sends what is new of the files the event names, and then of those that
 // changed since the last run.
 func (c Codex) Run(ctx context.Context) CodexReport {
-	r := &codexRun{Codex: c, rules: shortHash(strings.Join(c.ExcludePaths, "\n")), deadline: time.Now().Add(c.Budget)}
+	r := c.run()
 	if err := os.MkdirAll(c.StateDir, 0o700); err != nil {
 		r.note("%v", err)
 		return r.rep
@@ -104,7 +116,7 @@ func (c Codex) Run(ctx context.Context) CodexReport {
 		return r.rep
 	}
 	for _, rel := range r.named() {
-		if r.goesOn(ctx) {
+		if r.goesOn(ctx) && r.slow[rel] == nil {
 			r.file(ctx, rel, true)
 		}
 	}
@@ -138,6 +150,7 @@ func isTooOld(err error) bool {
 // file is opened.
 func (r *codexRun) accepted(ctx context.Context) bool {
 	st, known := r.loadFolder()
+	r.slow = st.Slow
 	if !known { // the first run says since when files are looked after
 		r.updateFolder(func(*codexState) {})
 	}
@@ -273,7 +286,7 @@ func (r *codexRun) sweep(ctx context.Context) {
 		if f.ModTime.Before(folder.Since) {
 			continue
 		}
-		if f.Thread == "" {
+		if f.Thread == "" || r.slow[f.Rel] != nil {
 			continue
 		}
 		if !r.goesOn(ctx) {
@@ -328,6 +341,11 @@ func (r *codexRun) sweep(ctx context.Context) {
 		// Another run can be further already.
 		if since.After(st.Since) {
 			st.Since = since.UTC()
+		}
+		for rel, f := range r.slow {
+			if st.Slow[rel] == nil { // a long try gave it back meanwhile
+				st.lookBackTo(f.ModTime)
+			}
 		}
 		if prune {
 			st.Pruned = time.Now().UTC()
@@ -389,11 +407,11 @@ func (r *codexRun) file(ctx context.Context, rel string, named bool) (done bool)
 	if !ready {
 		return true
 	}
-	until := time.Time{}
+	until, lock := time.Time{}, r.lockPath(id)
 	if named {
 		until = r.deadline
 	}
-	release, held, err := waitLock(ctx, r.lockPath(id), until)
+	release, held, err := waitLock(ctx, lock, until, func() bool { return r.heldForLong(lock) })
 	if err != nil {
 		r.note("%v", err)
 	}
@@ -401,23 +419,34 @@ func (r *codexRun) file(ctx context.Context, rel string, named bool) (done bool)
 		return false
 	}
 	defer release()
+	return r.send(ctx, rel, id, info, named)
+}
+
+// send is file for a session that the run has the lock of.
+func (r *codexRun) send(ctx context.Context, rel, id string, info fs.FileInfo, named bool) (done bool) {
 	s := &codexSession{run: r, id: id, state: r.loadSession(id)}
-	if skip, done := s.state.skip(codex.File{Rel: rel, Size: info.Size(), ModTime: info.ModTime()}, named); skip {
+	if r.long {
+		if s.state.Excluded {
+			return true
+		}
+		s.state.Chunk = codexMinChunk // the line alone, if it is that large
+	} else if skip, done := s.state.skip(codex.File{Rel: rel, Size: info.Size(), ModTime: info.ModTime()}, named); skip {
 		return done
 	}
 	pullCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	s.cancel = cancel
-	if f := s.state.Files[rel]; f != nil && f.Placed() {
+	if f := s.state.Files[rel]; r.long || f != nil && f.Placed() {
 		s.limit()
 	}
 	s.capture = &codex.Capture{
 		Store: r.Store, AccountID: r.AccountID, Host: r.Host, Root: r.Root, Excluded: r.Excluded, Git: r.Git,
-		Chunk:  min(max(cmp.Or(s.state.Chunk, codexFirstChunk), codexMinChunk), codexMaxChunk),
-		Stored: func(f *codex.Rollout, b codex.Batch) { s.stored(pullCtx, f, b) },
-		Looked: r.loadLooked(id),
+		Chunk:   min(max(cmp.Or(s.state.Chunk, codexFirstChunk), codexMinChunk), codexMaxChunk),
+		Sending: func(_ *codex.Rollout, lines int) { s.sending = lines },
+		Stored:  func(f *codex.Rollout, b codex.Batch) { s.stored(pullCtx, f, b) },
+		Looked:  r.loadLooked(id),
 	}
-	_, err = s.pull(pullCtx, rel)
+	_, err := s.pull(pullCtx, rel)
 	if s.timer != nil {
 		s.timer.Stop()
 	}
@@ -442,6 +471,7 @@ type codexSession struct {
 	cancel  context.CancelFunc
 	timer   *time.Timer
 	began   time.Time // when the batch that is on its way was begun
+	sending int       // how many lines it has, 0 before it is sent
 	sample  *codexSample
 }
 
@@ -493,7 +523,7 @@ func (s *codexSession) pull(ctx context.Context, rel string) (*codexFile, error)
 		s.state.Files[rel] = f
 	}
 	f.Size, f.ModTime, f.Done, f.Tried = info.Size(), info.ModTime(), false, time.Now()
-	s.began = f.Tried
+	s.began, s.sending = f.Tried, 0
 	placed := f.Placed()
 	err = s.capture.Pull(ctx, &f.Rollout, s)
 	var stopped *codex.Stopped
@@ -526,21 +556,47 @@ func (s *codexSession) pull(ctx context.Context, rel string) (*codexFile, error)
 	case isTooOld(err):
 		s.run.tooOld = true
 	case ctx.Err() != nil:
+		s.run.stuck = ctx.Err()
+		if s.cutOff(f) {
+			s.run.markSlow(rel, f.Lines+1, info.ModTime())
+			break
+		}
 		s.run.late = s.run.late || time.Since(f.Tried) > codexSlow
 		// The batch may have been too large for the time. It soon grows again.
 		s.capture.Chunk = max(s.capture.Chunk/4, codexMinChunk)
 	default:
 		f.Failures++
 		f.Tried = time.Now() // the wait begins now
-		s.run.note("%v", err)
+		if s.run.stuck = err; !s.run.long {
+			s.run.note("%v", err)
+		}
 	}
 	return f, err
+}
+
+// cutOff reports whether the time was too short for a batch that cannot be
+// smaller, so that it would be cut off by each hook. One that had only a little
+// time left is given a few more.
+func (s *codexSession) cutOff(f *codexFile) bool {
+	if s.run.long || s.sending == 0 || s.sending > 1 && s.capture.Chunk > codexMinChunk {
+		return false
+	}
+	f.Cuts++
+	if time.Since(s.began) < codexSlow && f.Cuts < codexCuts {
+		return false
+	}
+	f.Cuts = 0
+	return true
 }
 
 // stored is called with each batch that is on the server.
 func (s *codexSession) stored(ctx context.Context, r *codex.Rollout, b codex.Batch) {
 	now := time.Now()
 	s.limit()
+	if s.run.further = true; s.run.long && s.run.deadline.After(now.Add(codexAfterLong)) {
+		s.run.deadline = now.Add(codexAfterLong) // the hooks can go on
+		s.timer.Reset(codexAfterLong)
+	}
 	size := int64(0)
 	for _, l := range b.Lines {
 		size += int64(len(l.Text))
@@ -557,12 +613,12 @@ func (s *codexSession) stored(ctx context.Context, r *codex.Rollout, b codex.Bat
 		s.sample = &codexSample{in, at}
 	}
 	f, err := s.state.Files[r.Rel], error(nil)
-	f.Failures = 0
+	f.Failures, f.Cuts = 0, 0
 	f.SessionModel, err = modeltrack.Lines(ctx, s.run.Store, s.run.AccountID, b.Transcript, f.SessionModel)
 	if err != nil && ctx.Err() == nil {
 		s.run.note("record the session's model: %v", err)
 	}
 	// After the model: a run that ends here sends the batch again.
 	s.save()
-	s.began = time.Now()
+	s.began, s.sending = time.Now(), 0
 }
