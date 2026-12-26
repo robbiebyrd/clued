@@ -587,11 +587,13 @@ If it fails, the message in the `error` envelope on stderr says why; do not retr
 - exit 10 with `plain http://`: see Step 6, the URL must be `https://`
 
 Then check that the token covers the repository you are in. Plans and stories live
-under a project on the server, whose slug the server derives from the git origin:
-host and path lower-cased, `/` written as `__`, a trailing `.git` dropped
-(`git@github.com:Owner/Repo.git` → `github.com__owner__repo`; a repository without an
-origin uses its directory name). `check-setup` does this comparison and prints the
-exact warning, with the command that fixes it, or nothing when all is well:
+under a project on the server, the `project` that `session whoami` just printed:
+`remote.project` of the repository's `mind-palace.config.yaml` when it is set, else the
+git origin with host and path lower-cased, `/` written as `__` and a trailing `.git`
+dropped (`git@github.com:Owner/Repo.git` → `github.com__owner__repo`), else the
+directory name. `check-setup` compares that `project` with `projects` and prints the
+exact warning, with the command that fixes it, or nothing when all is well (an answer
+without `project` is not compared; whoami's line on stderr says why):
 
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/hooks/check-setup"

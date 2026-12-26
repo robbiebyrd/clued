@@ -10,6 +10,7 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -408,6 +409,56 @@ func TestSessionWhoamiNamesTheProjectOfTheWorkingDirectory(t *testing.T) {
 	}
 	if !strings.Contains(r.stderr, "mind-palace.config.yaml") || strings.Contains(r.stderr, relayToken) {
 		t.Errorf("stderr = %q, want the file that does not load", r.stderr)
+	}
+}
+
+// A git that does not answer in time leaves the origin unknown, and the tools,
+// started later, may well get it: the name of the folder would be a guess. A
+// git that answers with a failure gives the tools the name of the folder too.
+func TestSessionWhoamiNamesNoProjectWhenGitDoesNotAnswer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the git of this test is a shell script")
+	}
+	srv := newRelayServer(t, memsession.New())
+	configPath, _ := relayConfig(t, srv.srv.URL, relayToken)
+	dir := filepath.Join(t.TempDir(), "Scratch Pad")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	startIn(t, dir)
+	t.Setenv("MIND_PALACE_CONFIG", "")
+	t.Setenv("PLAN_CONFIG", "")
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	git := func(script string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	git("exec sleep 30")
+	r := runWhoami(t, configPath)
+	if r.code != 0 || !strings.Contains(r.stdout, `"name": "test"`) || strings.Contains(r.stdout, `"project":`) {
+		t.Errorf("whoami = %+v, want the principal and no project", r)
+	}
+	if !strings.Contains(r.stderr, "whoami names no project: git remote") {
+		t.Errorf("stderr = %q, want the git command that did not answer", r.stderr)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "mind-palace.config.yaml"), []byte("remote:\n  project: Team/Thing\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if res := sessionResult(t, runWhoami(t, configPath)).(map[string]any); res["project"] != "team__thing" {
+		t.Errorf("project = %v, want remote.project, which needs no git", res["project"])
+	}
+	if err := os.Remove(filepath.Join(dir, "mind-palace.config.yaml")); err != nil {
+		t.Fatal(err)
+	}
+
+	git("echo 'fatal: detected dubious ownership' >&2; exit 128")
+	if res := sessionResult(t, runWhoami(t, configPath)).(map[string]any); res["project"] != "scratch-pad" {
+		t.Errorf("project = %v, want the name of the folder, as the tools use it", res["project"])
 	}
 }
 

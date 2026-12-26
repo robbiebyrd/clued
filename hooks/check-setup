@@ -77,7 +77,8 @@ if [[ -n "$SERVER_URL" && "$have_binary" -eq 1 ]] && command -v jq &>/dev/null; 
     # live under the project, which the token must list ("*" covers all).
     # whoami names the project the tools use in this folder. An older binary
     # names none, and neither does one whose repository configuration does not
-    # load: then there is nothing to compare and no warning.
+    # load or whose git does not answer in time: then there is nothing to
+    # compare and no warning.
     slug=$(jq -r '.result | (.project // empty) as $p
       | select((.projects // []) | any(. == "*" or . == $p) | not) | $p' "$WHOAMI_OUT" 2>/dev/null)
     if [[ -n "$slug" ]]; then

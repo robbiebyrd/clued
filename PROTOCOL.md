@@ -338,8 +338,8 @@ whoami`: a rejected token, an unreachable server (events keep buffering in
 the WAL) or a token whose `projects` list covers neither `*` nor the
 `project` of the same answer, the one the plan and story tools use in this
 folder (section 7.2), with the `server token grant` command to fix it. An
-answer without `project` (an older binary, or a repository configuration that
-does not load) gives no such warning. In local mode, when `settings.json` sends Claude Code's
+answer without `project` (an older binary, a repository configuration that
+does not load, or a git that does not answer in time) gives no such warning. In local mode, when `settings.json` sends Claude Code's
 telemetry to the daemon (a certificate variable names clued's CA),
 `CLUED_OTLP_TRUST` is not `off`, `scripts/clued session otlp-trust --check`
 reports `"trusted": false` and no `NODE_EXTRA_CA_CERTS` file in the
@@ -2601,7 +2601,8 @@ pages agree; the self-hosted server has none and leaves the field out.
 `session whoami` prints the result with two fields of its own: `server`, the
 URL it asked, and `project`, the slug the plan and story tools use in the
 working directory (section 7.2), which `hooks/check-setup` compares with
-`projects`. When the repository's configuration does not load, `project` is
+`projects`. When the repository's configuration does not load, or
+`remote.project` is not set and git does not answer within 2 s, `project` is
 left out and a line on stderr says why; the exit code stays 0. Binaries from
 before the field leave it out too.
 

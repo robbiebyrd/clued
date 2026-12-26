@@ -944,10 +944,10 @@ the assignee (provider:handle) the server suggests for claims when it has
 one (a clued cloud). project is the one the plan and story tools use in
 the working directory: remote.project of mind-palace.config.yaml, else the
 git origin, else the name of the folder. It is left out, with a note on
-stderr, when that configuration does not load. The
-command fails when no server is configured (BadRequest), when the token is
-rejected or the server cannot be reached (StorageError), which is what
-check-setup and /clued-setup use as the connectivity probe.`,
+stderr, when that configuration does not load or git does not answer in
+time. The command fails when no server is configured (BadRequest), when the
+token is rejected or the server cannot be reached (StorageError), which is
+what check-setup and /clued-setup use as the connectivity probe.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg := a.sessionConfig()
@@ -969,10 +969,16 @@ check-setup and /clued-setup use as the connectivity probe.`,
 				res["assignee"] = p.Assignee
 			}
 			dir := workingDir()
-			if repo, err := a.loadConfigIn(dir); err != nil {
+			var project clientcfg.Project
+			repo, err := a.loadConfigIn(dir)
+			if err == nil {
+				project = clientcfg.ResolveProject(cmd.Context(), dir, repo.Remote.Project)
+				err = project.OriginErr
+			}
+			if err != nil {
 				fmt.Fprintf(a.Stderr, "mind-palace: whoami names no project: %v\n", err)
 			} else {
-				res["project"] = clientcfg.ResolveProject(cmd.Context(), dir, repo.Remote.Project).Slug
+				res["project"] = project.Slug
 			}
 			a.print(a.Stdout, map[string]any{"ok": true, "result": res})
 			return nil

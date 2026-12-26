@@ -304,3 +304,22 @@ func TestSkillsManageTheAgentGuideBlock(t *testing.T) {
 		}
 	}
 }
+
+// The slug in check-setup's warning is the project field of whoami, which
+// remote.project can set: the setup skill explains it by that field.
+func TestSetupSkillExplainsTheProjectOfTheCheck(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(repoRoot(t), "skills", "clued-setup", "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, text, found := strings.Cut(string(b), "Then check that the token covers the repository you are in.")
+	text, _, ended := strings.Cut(text, "```bash")
+	if !found || !ended {
+		t.Fatal("the setup skill does not check that the token covers the repository")
+	}
+	for _, want := range []string{"`project`", "`remote.project`", "`mind-palace.config.yaml`", "git origin", "directory name"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the project of the check is explained without %s", want)
+		}
+	}
+}

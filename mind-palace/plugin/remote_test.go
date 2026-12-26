@@ -527,8 +527,8 @@ func TestCheckSetupFallsBackToTheNameOfTheFolder(t *testing.T) {
 }
 
 // A binary from before `session whoami` named the project, or one that cannot
-// tell it because the configuration does not load, gives no warning: the check
-// has no second opinion of its own.
+// tell it because the configuration does not load or git does not answer, gives
+// no warning: the check has no second opinion of its own.
 func TestCheckSetupIsSilentWhenTheBinaryNamesNoProject(t *testing.T) {
 	requireJq(t)
 	srv := newRemoteServer(t, "github.com__other__repo")
@@ -544,6 +544,14 @@ case "$*" in
 esac
 `)
 		env := append(remoteEnv(t, home, closedPort(t)), "PATH="+bin+":/usr/bin:/bin")
+		if r := runScriptIn(t, repo, hook(t, "check-setup"), "", env); r.stdout != "" || r.code != 0 {
+			t.Errorf("got %+v, want silence", r)
+		}
+	})
+	t.Run("git does not answer in time", func(t *testing.T) {
+		bin := t.TempDir()
+		writeExecutable(t, bin, "git", "#!/bin/sh\nexec sleep 30\n")
+		env := append(remoteEnv(t, home, closedPort(t)), "PATH="+bin+":"+binaryDir(t)+":/usr/bin:/bin")
 		if r := runScriptIn(t, repo, hook(t, "check-setup"), "", env); r.stdout != "" || r.code != 0 {
 			t.Errorf("got %+v, want silence", r)
 		}
