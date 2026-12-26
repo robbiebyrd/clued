@@ -217,6 +217,14 @@ func (s *Store) mark(accountID, sessionID string) {
 	s.excluded[s.markKey(accountID, sessionID)] = true
 }
 
+// ExcludeSession and SessionExcluded make the Store a session.Excluder: what
+// reads a session's files can know more of it than its writes say.
+func (s *Store) ExcludeSession(accountID, sessionID string) { s.mark(accountID, sessionID) }
+
+func (s *Store) SessionExcluded(accountID, sessionID string) bool {
+	return s.isExcluded(accountID, sessionID)
+}
+
 func (s *Store) isExcluded(accountID, sessionID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -439,6 +439,9 @@ type Capture struct {
 	// its path. A caller that keeps it for the next process, which has to have
 	// the same Excluded, spares that one the reads.
 	Looked map[string]Looked
+	// Left is called when a session is found to be in an excluded folder, once by
+	// each Capture; nil is allowed.
+	Left func(sessionID string)
 
 	excluded map[string]bool      // sessions seen in an excluded folder
 	began    map[string]time.Time // when sessions began, for sessionExcluded
@@ -488,8 +491,8 @@ func (c *Capture) Pull(ctx context.Context, r *Rollout, others Others) error {
 
 	var doc session.Doc
 	if r.Placed() {
-		if c.excluded[r.SessionID] {
-			return ErrExcluded
+		if err := c.mayStore(r.SessionID); err != nil {
+			return err
 		}
 		if doc, err = c.session(ctx, r.SessionID); err != nil {
 			return err
@@ -761,12 +764,15 @@ func (c *Capture) index(ctx context.Context, r *Rollout, f *os.File, size int64)
 }
 
 // mayStore is ErrExcluded for a session that was in one of the folders, or in
-// any other excluded one before, and remembers it.
+// any other excluded one before, and remembers it. The store can know that of an
+// event, and what it keeps nothing of does not count as stored.
 func (c *Capture) mayStore(sessionID string, folders ...string) error {
-	for _, dir := range folders {
-		if c.Excluded != nil && c.Excluded(dir) {
-			c.exclude(sessionID)
-		}
+	if c.Excluded == nil {
+		return nil
+	}
+	st := session.ExcluderOf(c.Store)
+	if slices.ContainsFunc(folders, c.Excluded) || st != nil && st.SessionExcluded(c.AccountID, sessionID) {
+		c.exclude(sessionID)
 	}
 	if c.excluded[sessionID] {
 		return ErrExcluded
@@ -774,12 +780,59 @@ func (c *Capture) mayStore(sessionID string, folders ...string) error {
 	return nil
 }
 
-// exclude remembers that nothing more of a session may be stored.
+// exclude remembers that nothing more of a session may be stored, and tells the
+// store, which then drops what comes of it in another way.
 func (c *Capture) exclude(sessionID string) {
+	if c.excluded[sessionID] {
+		return
+	}
 	if c.excluded == nil {
 		c.excluded = map[string]bool{}
 	}
 	c.excluded[sessionID] = true
+	if st := session.ExcluderOf(c.Store); st != nil {
+		st.ExcludeSession(c.AccountID, sessionID)
+	}
+	if c.Left != nil {
+		c.Left(sessionID)
+	}
+}
+
+// MayStoreEvent is ErrExcluded for a hook event of Codex whose session was in an
+// excluded folder, as far as the event says it, or the files of the session that
+// the event names. With others it asks the session's other files too. It reads
+// only. Any other error means that a file could not be looked through.
+func (c *Capture) MayStoreEvent(ctx context.Context, event session.Doc, others Others) error {
+	if c.Excluded == nil {
+		return nil
+	}
+	id, _ := event.String("session_id")
+	folders, known := EventFolders(event)
+	if !known {
+		c.exclude(id)
+	}
+	if err := c.mayStore(id, folders...); err != nil || c.Root == "" {
+		return err
+	}
+	for _, key := range []string{"transcript_path", "agent_transcript_path"} {
+		path, _ := event.String(key)
+		rel, err := c.Root.Rel(path)
+		thread, ok := ThreadOf(filepath.Base(rel))
+		if err != nil || !ok {
+			continue
+		}
+		// A first line that is still being written says nothing yet.
+		if err := c.fileExcluded(ctx, id, File{Rel: rel, Thread: thread}); err != nil && !errors.Is(err, ErrWait) {
+			return err
+		}
+	}
+	if others == nil {
+		return nil
+	}
+	if err := c.sessionExcluded(ctx, &Rollout{Meta: Meta{SessionID: id}}, time.Time{}, others); !errors.Is(err, ErrWait) {
+		return err
+	}
+	return nil
 }
 
 // mayStoreLine moves the cursor behind a line of the session and is mayStore for
@@ -812,6 +865,7 @@ func (c *Capture) sessionExcluded(ctx context.Context, r *Rollout, changed time.
 	if err != nil {
 		return err
 	}
+	var wait error
 	began := c.beginning(r.SessionID, all.Files)
 	for _, u := range all.Unread {
 		// Codex puts a file into the folder of its day, so no file of the
@@ -826,11 +880,13 @@ func (c *Capture) sessionExcluded(ctx context.Context, r *Rollout, changed time.
 		if f.Rel == r.Rel || f.ModTime.Before(began) {
 			continue
 		}
-		if err := c.fileExcluded(ctx, r.SessionID, f); err != nil {
+		if err := c.fileExcluded(ctx, r.SessionID, f); errors.Is(err, ErrWait) {
+			wait = err
+		} else if err != nil {
 			return err
 		}
 	}
-	return nil
+	return wait
 }
 
 // beginning is when the session began, zero when that is not known. A
@@ -1378,6 +1434,9 @@ func withFile(files []session.RolloutFile, own session.RolloutFile) []session.Ro
 func (c *Capture) store(ctx context.Context, r *Rollout, f *os.File, size int64) error {
 	errFull := errors.New("full")
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		at, lines, blocked := r.Cursor, []Line{}, false
 		most := linebatch.MaxLines
 		if at.Lines == 0 {
@@ -1414,6 +1473,9 @@ func (c *Capture) store(ctx context.Context, r *Rollout, f *os.File, size int64)
 			b, err := c.write(ctx, r, lines)
 			if err != nil {
 				return err
+			}
+			if err := c.mayStore(r.SessionID); err != nil {
+				return err // the store may have left them out
 			}
 			b.TooLarge = append(tooLarge, b.TooLarge...)
 			r.Cursor = at

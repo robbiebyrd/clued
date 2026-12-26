@@ -16,6 +16,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/agenthook"
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session/backfill"
 	"github.com/robbiebyrd/clued/mind-palace/session/livestate"
 	"github.com/robbiebyrd/clued/mind-palace/session/modeltrack"
@@ -41,6 +42,12 @@ type Service struct {
 	Logger    *slog.Logger     // nil selects slog.Default
 	WALPath   string           // where rejected events are buffered
 	Timeout   time.Duration    // per store call; zero selects DefaultTimeout
+
+	// MayStore, when set, is asked before anything of an event is stored or
+	// buffered, and before one of the WAL is replayed. codex.ErrExcluded drops
+	// the event. With any other error Handle returns it, with nothing stored,
+	// and FlushWAL keeps the event.
+	MayStore func(ctx context.Context, event session.Doc) error
 
 	// Detach, when set, runs the session bookkeeping that need not finish
 	// before the event is stored (the first-sight upsert, a late git fill and
@@ -104,6 +111,11 @@ type Tracked struct {
 // in ErrBuffered. Failures of the session bookkeeping are logged, not
 // returned: the event itself is what must not be lost.
 func (s *Service) Handle(ctx context.Context, event session.Doc) (Tracked, error) {
+	if s.MayStore != nil {
+		if err := s.MayStore(ctx, event); err != nil {
+			return Tracked{}, err
+		}
+	}
 	sessionID, _ := event.String("session_id")
 	transcriptPath, _ := event.String("transcript_path")
 	cwd, _ := event.String("cwd")
@@ -177,6 +189,13 @@ func (s *Service) FlushWAL(ctx context.Context) error {
 	s.walMu.Lock()
 	defer s.walMu.Unlock()
 	return wal.Flush(ctx, s.WALPath, func(ctx context.Context, ev session.Doc) error {
+		if s.MayStore != nil {
+			if err := s.MayStore(ctx, ev); errors.Is(err, codex.ErrExcluded) {
+				return nil
+			} else if err != nil {
+				return err
+			}
+		}
 		// Entries written by the fallback carry created_at as text.
 		if text, ok := ev["created_at"].(string); ok {
 			if at, err := time.Parse(time.RFC3339Nano, text); err == nil {

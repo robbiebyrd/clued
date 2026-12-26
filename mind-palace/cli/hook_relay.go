@@ -85,8 +85,9 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 	problems := &problems{}
 	svc := relayService(cfg, store, problems)
 	host, accountID := svc.Host, svc.AccountID
+	svc.MayStore = relayMayStore(cfg, configDir, svc, problems)
 	tr, err := svc.Handle(ctx, event)
-	if err != nil {
+	if err != nil && !errors.Is(err, codex.ErrExcluded) { // that is noted once
 		problems.add(err.Error()) // ErrBuffered included: the event is safe, the outage is worth a line
 	}
 	a.relayAgentNote(ctx, cfg, configDir, ev, problems)
@@ -145,6 +146,34 @@ func relayService(cfg session.Config, store session.Store, problems *problems) *
 // so that the WAL flush, the trace and the code sync have some left while a
 // large rollout is sent.
 const codexBudget = 3 * time.Second
+
+// codexLookBudget is the part of relayBudget in which it has to be told whether
+// an event's session was in an excluded folder.
+var codexLookBudget = time.Second
+
+// relayMayStore is the ingest.Service.MayStore of a relay with excludePaths: no
+// hook event of a Codex session goes out once the session was in such a folder
+// (catchup.Codex.MayStore), nor one of which that cannot be told in time. With
+// codexCapture off no rollout file is read for it.
+func relayMayStore(cfg session.Config, configDir string, svc *ingest.Service, problems *problems) func(context.Context, session.Doc) error {
+	c := relayCatchup(cfg, configDir, svc, problems)
+	if c.Excluded == nil {
+		return nil
+	}
+	if !cfg.CodexCapture {
+		c.Root = ""
+	}
+	return func(ctx context.Context, event session.Doc) error {
+		ctx, cancel := context.WithTimeout(ctx, codexLookBudget)
+		defer cancel()
+		rep, err := c.MayStore(ctx, event)
+		problems.codex(rep)
+		if err != nil && !errors.Is(err, codex.ErrExcluded) {
+			err = fmt.Errorf("the hook event is not stored: %w", err)
+		}
+		return err
+	}
+}
 
 // sampleReserve is the time that a limits sample needs at least.
 const sampleReserve = time.Second

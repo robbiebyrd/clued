@@ -39,6 +39,9 @@ func Wrap(inner session.Store, adapters map[string]agenthook.Adapter) session.St
 	return &store{Store: inner, adapters: adapters}
 }
 
+// Unwrap is for session.ExcluderOf.
+func (s *store) Unwrap() session.Store { return s.Store }
+
 func (s *store) InsertHookEvent(ctx context.Context, ev session.Doc) error {
 	if _, has := ev["agent_event"]; !has {
 		out := maps.Clone(ev)

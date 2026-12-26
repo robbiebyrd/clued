@@ -222,7 +222,8 @@ Not recorded:
 
 - sessions in a folder that `excludePaths` names. A session that enters such a
   folder, itself, through a subagent or with a command that is started there, is not
-  stored any further. Not noticed is a folder that only
+  stored any further, its hook events included. One line in `daemon.log`, or with a
+  clued server in `hook.log`, names the session. Not noticed is a folder that only
   - a file that Codex has compressed names, or a single line above 16 MB;
   - the text of a command or script names: `cd /private/x && cat notes` in another
     folder is recorded;

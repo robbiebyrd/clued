@@ -20,7 +20,8 @@ import (
 
 // The state of the Codex catch-up lies beside that of Claude Code's sessions:
 // codex.json for the whole folder, and codex-<hash of the id>.json for each
-// session, with codex-<hash>-looked.json when folders are excluded. It
+// session, with codex-<hash>-looked.json when folders are excluded, or only
+// codex-<hash>-excluded.json for a session that was in one. It
 // holds paths, ids, numbers, hashes and times, and nothing of what a line says.
 // What the server has is what counts: a state that is lost, damaged or of
 // another version costs time and no line.
@@ -78,8 +79,9 @@ type codexSessionState struct {
 	Version int `json:"version"`
 	// Rules is the hash of the excludePaths that the rest holds for.
 	Rules string `json:"rules"`
-	// Excluded is set once the session was in an excluded folder.
-	Excluded bool `json:"excluded,omitempty"`
+	// Excluded is set once the session was in an excluded folder. A file of its
+	// own says it, so that it can be kept without the session's lock.
+	Excluded bool `json:"-"`
 	// Chunk is codex.Capture's, as large as the way to the server allows.
 	Chunk int64                 `json:"chunk,omitempty"`
 	Files map[string]*codexFile `json:"files,omitempty"` // by the path below the root
@@ -186,6 +188,7 @@ func (r *codexRun) loadSession(id string) codexSessionState {
 	if !readState(r.sessionPath(id), &st) || st.Version != codexStateVersion || st.Rules != r.rules {
 		st = codexSessionState{Version: codexStateVersion, Rules: r.rules}
 	}
+	st.Excluded = r.isExcluded(id)
 	if st.Files == nil {
 		st.Files = map[string]*codexFile{}
 	}
@@ -199,7 +202,14 @@ func (r *codexRun) loadSession(id string) codexSessionState {
 	return st
 }
 
+// saveSession keeps the state of a session. An excluded one needs no more than
+// that it is one.
 func (r *codexRun) saveSession(id string, st codexSessionState) {
+	if st.Excluded {
+		os.Remove(r.sessionPath(id))
+		os.Remove(r.lookedPath(id))
+		return
+	}
 	files := map[string]*codexFile{}
 	for rel, f := range st.Files {
 		if raw, err := json.Marshal(f); err == nil && len(rel)+len(raw) <= maxCodexEntry {
@@ -224,6 +234,41 @@ func (r *codexRun) saveSession(id string, st codexSessionState) {
 	if err != nil {
 		r.note("the state cannot be saved: %v", err)
 	}
+}
+
+// codexExcluded says that a session was in an excluded folder.
+type codexExcluded struct {
+	Version int    `json:"version"`
+	Rules   string `json:"rules"`
+}
+
+func (r *codexRun) excludedPath(id string) string {
+	return filepath.Join(r.StateDir, "codex-"+shortHash(id)+"-excluded.json")
+}
+
+// isExcluded reports whether a run found the session in a folder that is still
+// excluded.
+func (r *codexRun) isExcluded(id string) bool {
+	var st codexExcluded
+	return r.Excluded != nil && readState(r.excludedPath(id), &st) && st == codexExcluded{codexStateVersion, r.rules}
+}
+
+// exclude keeps that the session was in an excluded folder, and notes it once.
+func (r *codexRun) exclude(id string) {
+	if r.isExcluded(id) {
+		return
+	}
+	raw, err := json.Marshal(codexExcluded{codexStateVersion, r.rules})
+	if err == nil {
+		err = os.MkdirAll(r.StateDir, 0o700)
+	}
+	if err == nil {
+		err = writeFile(r.excludedPath(id), raw)
+	}
+	if err != nil {
+		r.note("the state cannot be saved: %v", err)
+	}
+	r.note("the Codex session %s is not stored further, its hook events included: it was in an excluded folder (noted once)", id)
 }
 
 // codexLooked is how far the files that can be of a session were looked
@@ -251,13 +296,8 @@ func (r *codexRun) loadLooked(id string) map[string]codex.Looked {
 	return st.Files
 }
 
-// saveLooked keeps what was looked through. An excluded session needs no look
-// any more.
-func (r *codexRun) saveLooked(id string, files map[string]codex.Looked, excluded bool) {
-	if excluded {
-		os.Remove(r.lookedPath(id))
-		return
-	}
+// saveLooked keeps what was looked through.
+func (r *codexRun) saveLooked(id string, files map[string]codex.Looked) {
 	if r.Excluded == nil || len(files) == 0 {
 		return
 	}
@@ -298,7 +338,8 @@ func (st *codexSessionState) dropped(file codex.File) bool {
 }
 
 // prune removes the states of sessions that ended long ago, and what a killed
-// run left of a state it was writing.
+// run left of a state it was writing. That a session was in an excluded folder
+// stays: an event can have said it, which nothing else keeps.
 func (r *codexRun) prune() {
 	entries, _ := os.ReadDir(r.StateDir)
 	for _, e := range entries {
@@ -308,7 +349,7 @@ func (r *codexRun) prune() {
 			continue
 		}
 		age := time.Since(info.ModTime())
-		if strings.HasPrefix(name, "codex-") && strings.HasSuffix(name, ".json") && age > codexKeep || strings.HasSuffix(name, ".tmp") && age > time.Hour {
+		if strings.HasPrefix(name, "codex-") && strings.HasSuffix(name, ".json") && !strings.HasSuffix(name, "-excluded.json") && age > codexKeep || strings.HasSuffix(name, ".tmp") && age > time.Hour {
 			os.Remove(filepath.Join(r.StateDir, name))
 		}
 	}

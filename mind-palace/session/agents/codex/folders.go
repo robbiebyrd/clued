@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	agenthook "github.com/robbiebyrd/clued/mind-palace/agenthook/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/value"
@@ -69,6 +70,17 @@ func LineFolders(line any, r record.Record, base string) (folders []string, know
 		add(directory, from)
 	}
 	return folders, known
+}
+
+// EventFolders is LineFolders for a hook event of Codex: the folder it came from,
+// and the one that its command was started in.
+func EventFolders(event session.Doc) (folders []string, known bool) {
+	r := record.Record{Cwd: value.Str(event, "cwd")}
+	if agenthook.RunsCommand(value.Str(event, "tool_name")) {
+		r.Events = []record.Event{{Action: &record.Action{Arguments: value.Object(event["tool_input"]),
+			Canonical: &record.Canonical{ShellCommand: &record.ShellCommand{}}}}}
+	}
+	return LineFolders(nil, r, r.Cwd)
 }
 
 // wholePaths is the whole paths that dir can stand for in the folder base, none

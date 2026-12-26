@@ -107,6 +107,7 @@ func (d *Daemon) newCodexWatch() *codexWatch {
 	w.capture = &codex.Capture{
 		Store: d.opts.Store, AccountID: d.opts.AccountID, Host: &d.opts.Host, Root: w.root,
 		Git: d.opts.Git, Stored: w.stored, Excluded: redact.ExcludedFolder(d.opts.Config.ExcludePaths),
+		Left: d.codexLeft,
 	}
 	return w
 }

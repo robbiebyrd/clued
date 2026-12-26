@@ -20,6 +20,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/server/sessionapi"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex/codextest"
 	"github.com/robbiebyrd/clued/mind-palace/session/ingest"
 	"github.com/robbiebyrd/clued/mind-palace/session/limits"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
@@ -136,6 +137,18 @@ func (c *codexRelay) count(request string) int {
 		}
 	}
 	return n
+}
+
+// writes is the requests that write something.
+func (c *codexRelay) writes() (out []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, r := range c.requests {
+		if !strings.HasPrefix(r, "GET ") && !strings.HasSuffix(r, "/originals") {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 func (c *codexRelay) stored(id, subagent string) string {
@@ -441,6 +454,123 @@ func TestHookRelayMasksAndExcludesTheLinesOfCodex(t *testing.T) {
 		if strings.Contains(string(raw), "unseen") || strings.Contains(string(raw), key) || strings.Contains(string(raw), relayToken) {
 			t.Errorf("%s = %s", name, raw)
 		}
+	}
+}
+
+const hookEventsPath = sessionapi.Prefix + "/hook-events"
+
+// command is the event of a command that printed the output.
+func command(id, path, cwd, output string, input map[string]any) string {
+	raw, _ := json.Marshal(map[string]any{"hook_event_name": "PostToolUse", "session_id": id, "transcript_path": path, "cwd": cwd,
+		"tool_name": "Bash", "tool_input": input, "tool_response": output})
+	return string(raw)
+}
+
+// Nothing of a session goes out any more once something says that it was in an
+// excluded folder, its hook events included. Each hook is a new process.
+func TestHookRelaySendsNoEventOfAnExcludedSession(t *testing.T) {
+	const at = "/private/notes"
+	open := map[string]any{"command": "ls"}
+	for name, c := range map[string]struct {
+		capture     bool
+		lines       string // that Codex writes before the event
+		cwd         string
+		input       map[string]any
+		walEvent    bool // another event of the session waits
+		serverFails bool
+	}{
+		"its file says it":          {capture: true, lines: strings.ReplaceAll(codextest.SecretLines["workdir"], "/secret", at), cwd: "/work", input: open},
+		"while the server is down":  {capture: true, lines: strings.ReplaceAll(codextest.SecretLines["workdir"], "/secret", at), cwd: "/work", input: open, serverFails: true},
+		"an event waits":            {capture: true, lines: strings.ReplaceAll(codextest.SecretLines["workdir"], "/secret", at), cwd: "/work", input: open, walEvent: true},
+		"the command says it":       {capture: true, cwd: "/work", input: map[string]any{"command": "cat x", "workdir": at}},
+		"in its environment":        {capture: true, cwd: "/work", input: map[string]any{"command": "cat x", "environment_id": "other"}},
+		"with codexCapture off":     {cwd: "/work", input: map[string]any{"command": "cat x", "workdir": "../private/notes"}},
+		"the event was there":       {capture: true, cwd: at, input: open},
+		"was there, no transcripts": {cwd: at, input: open},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newCodexRelay(t, map[string]any{"excludePaths": []string{"/private"}, "codexCapture": c.capture})
+			before := rolloutMeta(codexSession) + codexSays("before")
+			path := r.write(codexFile, before)
+			r.hook(command(codexSession, path, "/work", "before", open))
+			if r.count("POST "+hookEventsPath) == 0 {
+				t.Fatalf("the event before is not sent: %q", r.requests)
+			}
+			walPath := filepath.Join(r.configDir, "events.wal")
+			if c.walEvent {
+				if err := os.WriteFile(walPath, []byte(command(codexSession, path, "/work", "waited", open)+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.serverFails {
+				r.answers(func(w http.ResponseWriter, _ *http.Request) bool { w.WriteHeader(http.StatusBadGateway); return true }, false)
+			}
+			appendText(t, path, codexSays("between")+c.lines)
+			seen := ""
+			for i, ev := range []string{command(codexSession, path, c.cwd, "PRINTED", c.input), command(codexSession, path, "/work", "PRINTED again", open)} {
+				r.hook(ev)
+				seen += strings.Join(r.bodies, "\n")
+				if writes := r.writes(); len(writes) != 0 {
+					t.Errorf("hook %d writes %q", i+1, writes)
+				}
+				if left := fileLines(t, walPath); !c.serverFails && len(left) != 0 || strings.Contains(strings.Join(left, ""), "PRINTED") {
+					t.Errorf("hook %d: events.wal = %q", i+1, left)
+				}
+				appendText(t, path, codexSays("QUOTED"))
+			}
+			r.answers(nil, false)
+			r.hook(command(codexSession, path, "/work", "PRINTED at last", open))
+			seen += strings.Join(r.bodies, "\n")
+			for _, word := range []string{"PRINTED", "QUOTED", "between", "waited"} {
+				if strings.Contains(seen, word) {
+					t.Errorf("%q was sent", word)
+				}
+			}
+			if !c.capture {
+				before = ""
+			}
+			if got := r.stored(codexSession, ""); got != before {
+				t.Errorf("stored = %q", got)
+			}
+			notes := strings.Join(fileLines(t, r.logPath), "\n")
+			if n := strings.Count(notes, "not stored further"); n != 1 || !strings.Contains(notes, codexSession) || strings.Contains(notes, "private") {
+				t.Errorf("hook.log = %q, want one line that names the session and no folder", notes)
+			}
+
+			// It is that session alone.
+			const other = "01a29e9a-2fda-7690-8e3c-979d499c38ef"
+			r.hook(command(other, r.write("rollout-2026-12-22T10-00-01-"+other+".jsonl", rolloutMeta(other)), "/work", "ls", open))
+			if r.count("POST "+hookEventsPath) == 0 {
+				t.Error("the event of another session is not sent")
+			}
+		})
+	}
+}
+
+// An event of which it cannot be told in time where its session was is not sent.
+func TestHookRelaySendsNoEventThatItCannotTell(t *testing.T) {
+	r := newCodexRelay(t, map[string]any{"excludePaths": []string{"/private"}})
+	path := r.write(codexFile, rolloutMeta(codexSession))
+	old := codexLookBudget
+	codexLookBudget = 0
+	t.Cleanup(func() { codexLookBudget = old })
+	r.hook(command(codexSession, path, "/work", "PRINTED", nil))
+	if n := r.count("POST " + hookEventsPath); n != 0 {
+		t.Errorf("%d events are sent", n)
+	}
+	if got := r.stored(codexSession, ""); got != rolloutMeta(codexSession) {
+		t.Errorf("stored = %q", got)
+	}
+	if lines := fileLines(t, r.logPath); len(lines) != 1 || !strings.Contains(lines[0], "the hook event is not stored: it cannot be told whether") {
+		t.Errorf("hook.log = %q, want one line", lines)
+	}
+	if left := fileLines(t, filepath.Join(r.configDir, "events.wal")); len(left) != 0 {
+		t.Errorf("events.wal = %q", left)
+	}
+	codexLookBudget = old
+	r.hook(command(codexSession, path, "/work", "next", nil))
+	if r.count("POST "+hookEventsPath) == 0 {
+		t.Error("the next event is not sent")
 	}
 }
 

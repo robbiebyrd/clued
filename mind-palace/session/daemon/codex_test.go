@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/adapters"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
@@ -602,6 +605,7 @@ func TestExcludedCodexSessionsAreNotStored(t *testing.T) {
 		if r := f.d.codexReport(); len(r.Stopped)+len(r.HooksMissing) != 0 {
 			t.Errorf("report = %+v", r)
 		}
+		f.left(t, codexThread, codexChild, linked, address, undecodable)
 	})
 }
 
@@ -628,6 +632,155 @@ func TestEachWayToNameAnExcludedFolderEndsACodexSession(t *testing.T) {
 		for id, text := range texts {
 			f.holds(t, id, "", text)
 		}
+		f.left(t, slices.Collect(maps.Keys(texts))...)
+	})
+}
+
+// left takes from the log that these sessions are not stored further, each once
+// and without the folder.
+func (f *codexFixture) left(t *testing.T, ids ...string) {
+	t.Helper()
+	f.logs.mu.Lock()
+	defer f.logs.mu.Unlock()
+	lines := strings.Split(strings.TrimSpace(f.logs.buf.String()), "\n")
+	f.logs.buf.Reset()
+	slices.Sort(lines)
+	n := 0
+	for _, line := range lines {
+		for _, id := range ids {
+			if strings.Contains(line, "not stored further") && strings.Contains(line, "session_id="+id) && !strings.Contains(line, "secret") {
+				n++
+			}
+		}
+	}
+	if len(lines) != len(ids) || n != len(ids) {
+		t.Errorf("log = %q, want one line for each of %q", lines, ids)
+	}
+}
+
+// Nothing of a session is stored any more once something says that it was in an
+// excluded folder, its hook events included, also by a daemon that was just
+// started and has read none of its files yet.
+func TestNoEventOfAnExcludedCodexSessionIsStored(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		inner := storeUnderTest
+		daemon := func(root string, capture bool) *codexFixture {
+			cfg := session.Config{ExcludePaths: []string{"/secret"}}
+			st, err := redact.FromConfig(linestore.Wrap(inner), cfg, redact.OnePerson())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return newCodexFixture(t, agentstore.Wrap(st, adapters.Default()), func(o *Options) {
+				o.Config.ExcludePaths, o.Config.CodexCapture = cfg.ExcludePaths, capture
+				if root != "" {
+					o.Config.CodexSessionsDir = root
+				}
+			})
+		}
+		post := func(f *codexFixture, id, path, cwd string, input map[string]any) (stored bool) {
+			t.Helper()
+			before := len(hookEvents(t, inner))
+			ev := codexHook("PostToolUse", id, path)
+			ev["cwd"], ev["tool_name"], ev["tool_input"], ev["tool_response"] = cwd, "Bash", input, "printed"
+			f.sendDoc(t, ev)
+			return len(hookEvents(t, inner)) > before
+		}
+		open := map[string]any{"command": "ls"}
+		id := func(n int) string { return fmt.Sprintf("01a2b000-0000-7000-8000-%012d", 100+n) }
+		file := func(f *codexFixture, n int, thread string) (path, text string) {
+			text = rolloutText(thread, id(n), "2026-12-23T10:00:00Z", "/work", 1)
+			return f.write(t, rolloutName("10-00-00", thread), text), text
+		}
+		workdir := codextest.SecretLines["workdir"]
+
+		f := daemon("", true).start()
+		root := f.root
+		path, text := file(f, 1, id(1))
+		if !post(f, id(1), path, "/work", open) {
+			t.Error("the event before is not stored")
+		}
+		f.holds(t, id(1), "", text)
+		appendText(t, path, workdir)
+		for range 2 {
+			if post(f, id(1), path, "/work", open) {
+				t.Error("an event after its file said it is stored")
+			}
+		}
+		path2, text2 := file(f, 2, id(2))
+		f.holds(t, id(2), "", text2)
+		if post(f, id(2), path2, "/work", map[string]any{"command": "cat x", "workdir": "../secret"}) || post(f, id(2), path2, "/work", open) {
+			t.Error("the event of the command, or one after it, is stored")
+		}
+		path3, text3 := file(f, 3, id(3))
+		f.holds(t, id(3), "", text3)
+		if post(f, id(3), path3, "/secret", open) || post(f, id(3), path3, "/work", open) {
+			t.Error("the event from the folder, or one after it, is stored")
+		}
+		for _, p := range []string{path, path2, path3} {
+			appendText(t, p, rolloutLines("the answer", 1))
+		}
+		time.Sleep(200 * time.Millisecond)
+		f.holds(t, id(1), "", text)
+		f.holds(t, id(2), "", text2)
+		f.holds(t, id(3), "", text3)
+		f.settle()
+		f.left(t, id(1), id(2), id(3))
+		f.stop()
+		f.stop = nil
+
+		// Another one, before it has looked at a file.
+		sub := f.write(t, rolloutName("10-00-04", codexChild), rolloutText(codexChild, id(4), "2026-12-23T10:00:00Z", "/work", 1)+workdir)
+		f = daemon(root, true)
+		path4, _ := file(f, 4, id(4))
+		path5, _ := file(f, 5, id(5))
+		waiting := codexHook("PostToolUse", id(1), path)
+		waiting["created_at"] = "2026-12-23T10:00:00Z"
+		if err := f.d.appendWAL(waiting); err != nil {
+			t.Fatal(err)
+		}
+		before := len(hookEvents(t, inner))
+		f.d.flushWAL(context.Background())
+		if n := len(hookEvents(t, inner)); n != before {
+			t.Error("an event that waited is stored")
+		}
+		if raw := readText(t, f.d.opts.Config.WalPath); raw != "" {
+			t.Errorf("the write-ahead log keeps %q", raw)
+		}
+		if post(f, id(1), path, "/work", open) || post(f, id(4), path4, "/work", open) || post(f, id(4), sub, "/work", open) {
+			t.Error("an event of an excluded session is stored after a restart")
+		}
+		if !post(f, id(5), path5, "/work", open) {
+			t.Error("the event of another session is not stored")
+		}
+		f.settle()
+		for _, n := range []int{4} {
+			if sessionDoc(inner, id(n)) != nil {
+				t.Errorf("the session %s is stored", id(n))
+			}
+		}
+		f.left(t, id(1), id(4))
+
+		// What cannot be told in time waits in the write-ahead log.
+		f = daemon(root, true)
+		f.d.codexGate.budget = 0
+		if post(f, id(5), path5, "/work", open) || post(f, id(1), path, "/work", open) {
+			t.Error("an event is stored of which it is not known where its session was")
+		}
+		f.d.codexGate.budget = time.Minute
+		before = len(hookEvents(t, inner))
+		f.d.flushWAL(context.Background())
+		if evs := hookEvents(t, inner); len(evs) != before+1 || evs[len(evs)-1]["session_id"] != id(5) || evs[len(evs)-1]["account_id"] != testAccount {
+			t.Errorf("%d events are stored later, want that of the open session", len(evs)-before)
+		}
+		f.settle()
+		f.left(t, id(1))
+
+		f = daemon(root, false)
+		if post(f, id(6), "", "/work", map[string]any{"command": "cat x", "workdir": "/secret"}) || post(f, id(6), "", "/work", open) {
+			t.Error("with codexCapture off the event of the command, or one after it, is stored")
+		}
+		f.settle()
+		f.left(t, id(6))
 	})
 }
 

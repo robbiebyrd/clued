@@ -161,6 +161,7 @@ type codexFixture struct {
 	stateDir string
 	c        Codex
 	samples  []limits.Input
+	left     []string // the sessions that clean noted as excluded
 }
 
 func newCodexFixture(t *testing.T) *codexFixture {
@@ -182,10 +183,18 @@ func (f *codexFixture) relay(paths ...string) CodexReport {
 	return c.Run(context.Background())
 }
 
-// clean is relay with nothing to note.
+// clean is relay with nothing to note, but that a session was in an excluded
+// folder.
 func (f *codexFixture) clean(paths ...string) CodexReport {
 	f.t.Helper()
 	rep := f.relay(paths...)
+	rep.Notes = slices.DeleteFunc(rep.Notes, func(note string) bool {
+		id, is := strings.CutPrefix(note, "the Codex session ")
+		if is {
+			f.left = append(f.left, strings.Fields(id)[0])
+		}
+		return is
+	})
 	if len(rep.Notes) > 0 {
 		f.t.Errorf("notes = %q", rep.Notes)
 	}
@@ -895,8 +904,11 @@ func TestCodexACommandInAnExcludedFolderEndsTheSession(t *testing.T) {
 				run(in)
 				appendTo(t, in, codexLines("the answer quotes the file", 1))
 				run(in)
-				if !strings.Contains(f.states()["codex-"+shortHash(codexThread)+".json"], `"excluded":true`) {
+				if f.states()["codex-"+shortHash(codexThread)+"-excluded.json"] == "" {
 					t.Error("the state does not say that the session is excluded")
+				}
+				if !slices.Equal(f.left, []string{codexThread}) {
+					t.Errorf("noted as excluded: %q, want the session once", f.left)
 				}
 				if err := os.RemoveAll(f.stateDir); err != nil {
 					t.Fatal(err)
@@ -909,6 +921,30 @@ func TestCodexACommandInAnExcludedFolderEndsTheSession(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A hook can find that the session was in an excluded folder while another one
+// sends its lines. That one ends after the batch that is on its way.
+func TestCodexARunEndsWhenAnotherOneFindsAnExcludedFolder(t *testing.T) {
+	f, path, _ := secretFixture(t)
+	appendTo(t, path, codexLong("more", 400, 4096))
+	f.st.put = func(context.Context, int) error {
+		if f.st.calls["put"] > 2 { // the first two are the fixture's
+			event := session.Doc{"session_id": codexThread, "clued_agent": "codex", "cwd": "/secret"}
+			if _, err := f.c.MayStore(context.Background(), event); !errors.Is(err, codex.ErrExcluded) {
+				t.Errorf("MayStore = %v", err)
+			}
+		}
+		return nil
+	}
+	f.relay(path)
+	stored := f.st.originals(t, codexThread, "")
+	if n := strings.Count(stored, "more"); n == 0 || n > 200 {
+		t.Errorf("%d of 400 lines are sent, want those of one batch", n)
+	}
+	f.st.put = nil
+	f.clean(path)
+	f.same(codexThread, "", stored)
 }
 
 // What waits to be sent takes several hooks. The one that comes first looks

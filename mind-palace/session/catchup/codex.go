@@ -131,6 +131,32 @@ func (c Codex) Run(ctx context.Context) CodexReport {
 	return r.rep
 }
 
+// MayStore is codex.ErrExcluded for a hook event of a session that was in an
+// excluded folder: the state says it, or the event, or what is new in the files of
+// the session that it names, when there is a Root. It asks the server nothing,
+// waits for no other run, and keeps what it found. Any other error means that it
+// could not be told before ctx ended.
+func (c Codex) MayStore(ctx context.Context, event session.Doc) (CodexReport, error) {
+	id, _ := event.String("session_id")
+	if c.Excluded == nil || id == "" {
+		return CodexReport{}, nil
+	}
+	r := c.run()
+	if r.isExcluded(id) {
+		return r.rep, codex.ErrExcluded
+	}
+	if agent, _ := event.String("clued_agent"); agent != session.AgentCodex {
+		return r.rep, nil
+	}
+	look := &codex.Capture{Root: r.Root, Excluded: r.Excluded, Looked: r.loadLooked(id), Left: r.exclude}
+	err := look.MayStoreEvent(ctx, event, nil)
+	if err != nil && !errors.Is(err, codex.ErrExcluded) {
+		// Not wrapped: a store that does not answer looks the same.
+		err = fmt.Errorf("it cannot be told whether the session was in an excluded folder: %v", err)
+	}
+	return r.rep, err
+}
+
 func (r *codexRun) goesOn(ctx context.Context) bool {
 	return !r.tooOld && ctx.Err() == nil && time.Now().Before(r.deadline)
 }
@@ -445,13 +471,17 @@ func (r *codexRun) send(ctx context.Context, rel, id string, info fs.FileInfo, n
 		Sending: func(_ *codex.Rollout, lines int) { s.sending = lines },
 		Stored:  func(f *codex.Rollout, b codex.Batch) { s.stored(pullCtx, f, b) },
 		Looked:  r.loadLooked(id),
+		Left:    r.exclude,
 	}
 	_, _ = s.pull(pullCtx, rel)
 	if s.timer != nil {
 		s.timer.Stop()
 	}
 	s.save()
-	r.saveLooked(id, s.capture.Looked, s.state.Excluded)
+	if s.state.Excluded {
+		return true
+	}
+	r.saveLooked(id, s.capture.Looked)
 	if s.sample != nil && r.Sample != nil {
 		r.Sample(ctx, s.sample.Input, s.sample.at)
 	}
@@ -486,9 +516,6 @@ func (s *codexSession) limit() {
 
 func (s *codexSession) save() {
 	s.state.Chunk = s.capture.Chunk
-	if s.state.Excluded {
-		s.state.Files = nil
-	}
 	s.run.saveSession(s.id, s.state)
 }
 
@@ -605,6 +632,9 @@ func (s *codexSession) cutOff(f *codexFile, sent bool) bool {
 // stored is called with each batch that is on the server.
 func (s *codexSession) stored(ctx context.Context, r *codex.Rollout, b codex.Batch) {
 	now := time.Now()
+	if s.run.isExcluded(s.id) { // another hook found it meanwhile
+		s.cancel()
+	}
 	s.limit()
 	if s.run.further = true; s.run.long && s.run.deadline.After(now.Add(codexAfterLong)) {
 		s.run.deadline = now.Add(codexAfterLong) // the hooks can go on
