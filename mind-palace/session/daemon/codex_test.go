@@ -19,6 +19,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex/codextest"
 	"github.com/robbiebyrd/clued/mind-palace/session/backfill"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 	"github.com/robbiebyrd/clued/mind-palace/session/limits"
@@ -600,6 +601,32 @@ func TestExcludedCodexSessionsAreNotStored(t *testing.T) {
 		}
 		if r := f.d.codexReport(); len(r.Stopped)+len(r.HooksMissing) != 0 {
 			t.Errorf("report = %+v", r)
+		}
+	})
+}
+
+func TestEachWayToNameAnExcludedFolderEndsACodexSession(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		f := newCodexFixture(t, nil, func(o *Options) { o.Config.ExcludePaths = []string{"/secret"} }).start()
+		texts, paths := map[string]string{}, map[string]string{}
+		for name := range codextest.SecretLines {
+			id := fmt.Sprintf("01a2b000-0000-7000-8000-%012d", 100+len(texts))
+			texts[id] = rolloutText(id, id, "2026-12-23T10:00:00Z", "/w", 1)
+			paths[name] = f.write(t, rolloutName("10-00-00", id), texts[id])
+		}
+		for id, text := range texts {
+			f.holds(t, id, "", text)
+		}
+		for name, secret := range codextest.SecretLines {
+			appendText(t, paths[name], rolloutLines("before", 1)+secret)
+		}
+		time.Sleep(300 * time.Millisecond)
+		for _, path := range paths {
+			appendText(t, path, rolloutLines("the answer", 1))
+		}
+		time.Sleep(300 * time.Millisecond)
+		for id, text := range texts {
+			f.holds(t, id, "", text)
 		}
 	})
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex/codextest"
 	"github.com/robbiebyrd/clued/mind-palace/session/limits"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/redact"
@@ -844,25 +845,11 @@ func TestCodexAnExcludedFileIsFoundBeforeNewLinesAreSent(t *testing.T) {
 	})
 }
 
-// secretLines are lines that name the folder /secret in each way that Codex
-// has for it.
-var secretLines = map[string]string{
-	"turn_context":        codexTurn("/secret", "m"),
-	"session_meta":        `{"type":"session_meta","payload":{"id":"x","cwd":"/secret"}}` + "\n",
-	"command end":         `{"type":"event_msg","payload":{"type":"exec_command_end","call_id":"c","command":["cat","x"],"cwd":"/secret","exit_code":0}}` + "\n",
-	"item":                `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"c","command":["cat","x"],"cwd":"/secret","status":"completed"}}}` + "\n",
-	"item, address":       `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"c","command":["cat","x"],"cwd":"file:///secret","status":"completed"}}}` + "\n",
-	"workdir":             `{"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"c","arguments":"{\"cmd\":\"cat x\",\"workdir\":\"/secret\"}"}}` + "\n",
-	"workdir, address":    `{"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"c","arguments":"{\"cmd\":\"cat x\",\"workdir\":\"file:///secret\"}"}}` + "\n",
-	"local shell":         `{"type":"response_item","payload":{"type":"local_shell_call","call_id":"c","status":"completed","action":{"type":"exec","command":["cat","x"],"working_directory":"/secret"}}}` + "\n",
-	"undecodable address": `{"type":"event_msg","payload":{"type":"exec_command_end","call_id":"c","command":["cat","x"],"cwd":"file://%zz"}}` + "\n",
-}
-
 // A command that ran in an excluded folder ends the session, as a turn there
 // does: each hook is a new process, so the state has to say it, and when the
 // state is lost the look through the file finds it again.
 func TestCodexACommandInAnExcludedFolderEndsTheSession(t *testing.T) {
-	for name, secret := range secretLines {
+	for name, secret := range codextest.SecretLines {
 		for _, sub := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, subagent %v", name, sub), func(t *testing.T) {
 				f := newCodexFixture(t)
@@ -1009,7 +996,7 @@ func TestCodexCheckedFilesAreNotReadAgain(t *testing.T) {
 	}
 	f, path, text := secretFixture(t)
 	child := f.write(codexName("10-00-05", codexChild), rollout(codexChild, codexThread, "2026-12-23T10:00:05Z", "/w", 1))
-	other := f.write(codexName("10-00-06", codexOther), rollout(codexOther, codexOther, created, "/w", 1))
+	other := f.write(codexName("10-00-06", codexOther), rollout(codexOther, codexOther, created, "/elsewhere", 1))
 	f.aged(child, time.Hour) // the sweep passes them
 	f.aged(other, time.Hour)
 	f.clean(path, child, other)
@@ -1023,10 +1010,8 @@ func TestCodexCheckedFilesAreNotReadAgain(t *testing.T) {
 	appendTo(t, path, codexLines("two", 1))
 	f.clean(path)
 	f.same(codexThread, "", text, codexLines("one", 1), codexLines("two", 1))
-	for name, raw := range f.states() {
-		if strings.Contains(name, "looked") && strings.Contains(raw, `"/w"`) {
-			t.Errorf("%s names a folder: %s", name, raw)
-		}
+	if raw := f.states()["codex-"+shortHash(codexThread)+"-looked.json"]; raw == "" || strings.Contains(raw, "/elsewhere") {
+		t.Errorf("the state names the folder of another session: %s", raw)
 	}
 }
 

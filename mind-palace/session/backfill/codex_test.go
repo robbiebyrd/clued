@@ -19,6 +19,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex/codextest"
 	"github.com/robbiebyrd/clued/mind-palace/session/backfill"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 	"github.com/robbiebyrd/clued/mind-palace/session/livestate"
@@ -398,6 +399,19 @@ func TestCodexLeavesSessionsOut(t *testing.T) {
 			check(t, st, stats, logs)
 		})
 	})
+}
+
+func TestCodexLeavesOutEachWayToNameAnExcludedFolder(t *testing.T) {
+	for name, secret := range codextest.SecretLines {
+		root, st := t.TempDir(), linestore.Wrap(memsession.New())
+		write(t, root, rolloutName("10-00-00", thread), rollout(thread, thread, "10-00-00", "/w", "m", 1))
+		write(t, root, rolloutName("10-00-01", child), rollout(child, thread, "10-00-01", "/w", "m", 1)+secret)
+		if stats, _ := runCodex(t, st, root, excluding("/secret")); stats.LeftOut != 1 || stats.Lines+stats.SubagentLines != 0 {
+			t.Errorf("%s: stats = %+v", name, stats)
+		}
+		holds(t, st, thread, "")
+		holds(t, st, thread, child)
+	}
 }
 
 // What is stored under "unknown" follows the login, as with Claude Code.

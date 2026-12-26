@@ -453,9 +453,15 @@ type Looked struct {
 	// the look was for another session, or was cut off.
 	Partial bool  `json:"partial,omitempty"`
 	Offset  int64 `json:"offset,omitempty"`
-	// LastStart and LastHash are as in Cursor.
+	// Cwd, LastStart and LastHash are as in Cursor.
+	Cwd       string `json:"cwd,omitempty"`
 	LastStart int64  `json:"last_start,omitempty"`
 	LastHash  string `json:"last_hash,omitempty"`
+}
+
+// cursor is where the look ended. The lines before it are not counted.
+func (l Looked) cursor() Cursor {
+	return Cursor{Offset: l.Offset, Cwd: l.Cwd, LastStart: l.LastStart, LastHash: l.LastHash}
 }
 
 // chunkBytes is about how much of a file is held at once.
@@ -753,10 +759,7 @@ func (c *Capture) index(r *Rollout, f *os.File, size int64) (marks []Cursor, err
 func (c *Capture) mayStore(sessionID string, folders ...string) error {
 	for _, dir := range folders {
 		if c.Excluded != nil && c.Excluded(dir) {
-			if c.excluded == nil {
-				c.excluded = map[string]bool{}
-			}
-			c.excluded[sessionID] = true
+			c.exclude(sessionID)
 		}
 	}
 	if c.excluded[sessionID] {
@@ -765,15 +768,28 @@ func (c *Capture) mayStore(sessionID string, folders ...string) error {
 	return nil
 }
 
+// exclude remembers that nothing more of a session may be stored.
+func (c *Capture) exclude(sessionID string) {
+	if c.excluded == nil {
+		c.excluded = map[string]bool{}
+	}
+	c.excluded[sessionID] = true
+}
+
 // mayStoreLine moves the cursor behind a line of the session and is mayStore for
-// the folders that the line names. out, when it is not nil, becomes the line.
+// the folders that the line names, below the one that would be sent with it. A
+// folder that cannot be told counts as an excluded one. out, when it is not nil, becomes the line.
 func (c *Capture) mayStoreLine(sessionID string, at *Cursor, l rawLine, out *Line) error {
 	seq := at.Lines
 	line := at.take(l, out, c.Excluded != nil)
 	if c.Excluded == nil || line == nil {
 		return nil
 	}
-	return c.mayStore(sessionID, foldersOf(seq, line)...)
+	folders, known := foldersOf(seq, line, at.Cwd)
+	if !known {
+		c.exclude(sessionID)
+	}
+	return c.mayStore(sessionID, folders...)
 }
 
 // sessionExcluded looks for an excluded folder in the other files of r's
@@ -871,7 +887,7 @@ func (c *Capture) fileExcluded(ctx context.Context, sessionID string, file File)
 	if err != nil {
 		return unchecked(err)
 	}
-	at := Cursor{Offset: last.Offset, LastStart: last.LastStart, LastHash: last.LastHash}
+	at := last.cursor()
 	same := at.Offset > 0 && at.Offset <= info.Size()
 	if same {
 		if same, err = at.lastLine(f); err != nil {
@@ -894,6 +910,7 @@ func (c *Capture) fileExcluded(ctx context.Context, sessionID string, file File)
 			return unchecked(err)
 		}
 		last.SessionID = cmp.Or(m.SessionID, file.Thread)
+		at.Cwd = m.Cwd
 	}
 	if last.SessionID != sessionID {
 		c.lookedThrough(file.Rel, last.SessionID, at, info, false)
@@ -934,7 +951,7 @@ func (c *Capture) unsentExcluded(ctx context.Context, r *Rollout, f *os.File, si
 	}
 	at := r.Cursor
 	if last := c.Looked[r.Rel]; last.SessionID == r.SessionID && last.Offset > at.Offset && last.Offset <= size {
-		done := Cursor{Offset: last.Offset, LastStart: last.LastStart, LastHash: last.LastHash}
+		done := last.cursor()
 		if same, err := done.lastLine(f); err != nil {
 			return err
 		} else if same {
@@ -965,6 +982,9 @@ func (c *Capture) lookedThrough(rel, sessionID string, at Cursor, info fs.FileIn
 		return
 	}
 	l := Looked{SessionID: sessionID, Size: -1, Partial: !whole, Offset: at.Offset, LastStart: at.LastStart, LastHash: at.LastHash}
+	if at.Offset > 0 { // else its first line says it, and it can be an excluded one
+		l.Cwd = at.Cwd
+	}
 	if info != nil {
 		l.Size, l.ModTime = info.Size(), info.ModTime()
 	}
