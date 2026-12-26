@@ -33,8 +33,10 @@ const DefaultTimeout = 2 * time.Second
 
 // Probe runs git against one repository.
 type Probe struct {
-	Root   string         // repository directory; "" means the working directory
-	Runner collect.Runner // nil means collect.ExecRunner{Timeout: DefaultTimeout}
+	Root string // repository directory; "" means the working directory
+	// Runner runs git; nil means collect.ExecRunner with DefaultTimeout and
+	// gitinfo.FolderEnv, so the repository is Root's whatever GIT_DIR names.
+	Runner collect.Runner
 }
 
 func (p Probe) root() string {
@@ -46,7 +48,7 @@ func (p Probe) root() string {
 
 func (p Probe) runner() collect.Runner {
 	if p.Runner == nil {
-		return collect.ExecRunner{Timeout: DefaultTimeout}
+		return collect.ExecRunner{Timeout: DefaultTimeout, Env: gitinfo.FolderEnv()}
 	}
 	return p.Runner
 }

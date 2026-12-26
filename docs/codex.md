@@ -294,8 +294,9 @@ To only look at the files, write them to another folder with
 `--codex-sessions-dir <folder>`.
 
 We have seen `codex resume` open a session whose file was gone and put back
-unchanged. We have not tried it yet with a masked session, or on a machine that
-never had the session.
+unchanged. `scripts/verify-codex.sh` checks with the real Codex that
+`codex exec resume` goes on with a restored session in a Codex folder that never
+had it, also when the session is masked.
 
 ### A masked session
 

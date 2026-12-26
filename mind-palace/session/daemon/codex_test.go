@@ -1091,6 +1091,11 @@ func TestARestoredCodexFileIsNoNews(t *testing.T) {
 					stored := strings.ReplaceAll(text, secret, "[REDACTED:api-key]")
 					path := f.write(t, rolloutName("10-00-00", codexThread), text)
 					f.holds(t, codexThread, "", stored)
+					// The daemon stores the lines, and then when the session was last seen.
+					eventually(t, "last_seen of the file", func() bool {
+						d := sessionDoc(f.store, codexThread)
+						return !reflect.DeepEqual(d["last_seen"], d["started_at"])
+					})
 					if !followed {
 						f = f.again(t).start()
 						time.Sleep(50 * time.Millisecond) // it has listed the folder

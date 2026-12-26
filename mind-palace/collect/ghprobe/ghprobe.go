@@ -22,6 +22,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/collect"
 	"github.com/robbiebyrd/clued/mind-palace/collect/ctxdata"
+	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
 )
 
 // DefaultTimeout bounds one gh call when the Probe has no Runner: gh talks to
@@ -30,15 +31,18 @@ const DefaultTimeout = 15 * time.Second
 
 // Probe runs gh in a repository.
 type Probe struct {
-	Root   string         // repository directory; "" means the working directory
-	Runner collect.Runner // nil means collect.ExecRunner{Timeout: DefaultTimeout}
+	Root string // repository directory; "" means the working directory
+	// Runner runs gh; nil means collect.ExecRunner with DefaultTimeout and
+	// gitinfo.FolderEnv, so the repository is Root's whatever GIT_DIR names.
+	// GH_REPO still chooses another one.
+	Runner collect.Runner
 }
 
 func (p Probe) runner() collect.Runner {
 	if p.Runner != nil {
 		return p.Runner
 	}
-	return collect.ExecRunner{Timeout: DefaultTimeout}
+	return collect.ExecRunner{Timeout: DefaultTimeout, Env: gitinfo.FolderEnv()}
 }
 
 // readVerbs are the verbs that only read state, for the nouns in readNouns.
