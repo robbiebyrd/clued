@@ -400,6 +400,28 @@ func TestArtifactDirsAreWatched(t *testing.T) {
 	})
 }
 
+func TestTheAgentsOfWorkflowsAreWatched(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		f := newFixture(t)
+		projDir := filepath.Join(f.tmp, "projects")
+		if err := os.MkdirAll(filepath.Join(projDir, "sess-wf", "subagents"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f.post(t, fmt.Sprintf(`{"session_id":"sess-wf","transcript_path":%q}`, filepath.Join(projDir, "sess-wf.jsonl")))
+		for _, run := range []string{"wf_1", "wf_2"} {
+			dir := filepath.Join(projDir, "sess-wf", "subagents", "workflows", run)
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			appendLines(t, filepath.Join(dir, "agent-a.jsonl"), map[string]any{"type": "user", "run": run})
+			eventually(t, "the agent of "+run, func() bool {
+				docs, _ := f.store.SubagentLines(context.Background(), testAccount, "sess-wf", run+".agent-a")
+				return len(docs) == 1 && docs[0]["line"].(map[string]any)["run"] == run
+			})
+		}
+	})
+}
+
 func TestGitOriginSetAtCreation(t *testing.T) {
 	eachStore(t, func(t *testing.T) {
 		f := newFixture(t)

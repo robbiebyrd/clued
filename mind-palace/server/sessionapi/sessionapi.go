@@ -94,7 +94,7 @@ const Prefix = "/api/v1/session"
 const (
 	// DefaultMaxBody is the request body limit when Options.MaxBody is zero:
 	// the daemon's limit, which blobs already respect.
-	DefaultMaxBody int64 = 16 << 20
+	DefaultMaxBody int64 = session.MaxDocument
 	// DefaultMaxLines is the transcript batch cap when Options.MaxLines is zero.
 	DefaultMaxLines = 500
 )

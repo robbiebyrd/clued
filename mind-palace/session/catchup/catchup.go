@@ -10,10 +10,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/linebatch"
@@ -59,9 +61,11 @@ var ErrBadSessionID = errors.New("session id is not a single path element")
 // <stateDir>/<SessionID>.json. A run that finds <SessionID>.lock held by
 // another run (younger than a minute) returns Report{Skipped: true} and nil;
 // the next hook catches up. A transcript that does not exist yet contributes
-// nothing. When a store call fails, the state saved covers what succeeded, so
-// the next run resumes from there, and the error is returned with the
-// report. Blobs refused with session.ErrTooLarge are not an error: they are
+// nothing. When a store call fails or ctx ends, the state saved covers what
+// succeeded, so the next run resumes from there, and the error is returned with
+// the report. The state is also saved on the way: once the transcript is
+// through, and as batches and files are stored, at most once per saveEvery.
+// Blobs refused with session.ErrTooLarge are not an error: they are
 // recorded in the state and retried only when their file changes. Nor are
 // lines the store names as too large (session.LinesTooLarge): they are
 // counted and passed, and not sent again.
@@ -88,11 +92,11 @@ func Run(ctx context.Context, store session.Store, p Paths, stateDir string) (Re
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		return rep, err
 	}
-	release, held, err := acquireLock(filepath.Join(stateDir, sid+".lock"))
+	lock, held, err := acquireLock(filepath.Join(stateDir, sid+".lock"))
 	if err != nil {
 		return rep, err
 	}
-	defer release()
+	defer lock.release()
 	if held {
 		rep.Skipped = true
 		return rep, nil
@@ -110,23 +114,25 @@ func Run(ctx context.Context, store session.Store, p Paths, stateDir string) (Re
 		st.Refused = map[string]bool{}
 	}
 
-	if err := pushTranscript(ctx, store, p, transcript, &st, &rep); err != nil {
-		if serr := saveState(statePath, st); serr != nil {
-			err = errors.Join(err, serr)
+	s := &saver{lock: lock, path: statePath, st: &st, last: time.Now()}
+	from := st.Offset
+	if err := pushTranscript(ctx, store, p, transcript, s, &rep); err != nil {
+		return rep, errors.Join(err, s.save())
+	}
+	if st.Offset != from {
+		if err := s.save(); err != nil {
+			return rep, err
 		}
-		return rep, err
 	}
-	err = pushArtifacts(ctx, store, p, sessionDir, fileHistory, &st, &rep)
-	if serr := saveState(statePath, st); serr != nil {
-		err = errors.Join(err, serr)
-	}
-	return rep, err
+	err = pushArtifacts(ctx, store, p, sessionDir, fileHistory, s, &rep)
+	return rep, errors.Join(err, s.save())
 }
 
 // pushTranscript upserts the complete lines after the saved offset in
 // batches, advancing the offset and seq after each batch so a failure keeps
 // what was stored.
-func pushTranscript(ctx context.Context, store session.Store, p Paths, transcript string, st *state, rep *Report) error {
+func pushTranscript(ctx context.Context, store session.Store, p Paths, transcript string, s *saver, rep *Report) error {
+	st := s.st
 	info, err := os.Stat(transcript)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -167,6 +173,7 @@ func pushTranscript(ctx context.Context, store session.Store, p Paths, transcrip
 				return err
 			}
 			st.Meta = meta.Known
+			s.saveDue()
 		}
 	}
 	if end > st.Offset {
@@ -179,34 +186,40 @@ func pushTranscript(ctx context.Context, store session.Store, p Paths, transcrip
 // as too large is stamped and listed in Refused. Any other failure is
 // returned and retried by the next run: a blob is left unstamped, and a
 // subagent transcript keeps the stamp tail.MirrorArtifacts gave it at the
-// last batch stored, so the next run sends only the lines not yet stored.
-func pushArtifacts(ctx context.Context, store session.Store, p Paths, sessionDir, fileHistory string, st *state, rep *Report) error {
-	before := st.Artifacts
-	seen, counts, merr := tail.MirrorArtifacts(ctx, store, p.AccountID, p.SessionID, sessionDir, fileHistory, p.Host, before)
+// last batch stored, so the next run sends only the lines not yet stored. What
+// is done with a file goes into the state at once, for a run that ends before
+// this returns.
+func pushArtifacts(ctx context.Context, store session.Store, p Paths, sessionDir, fileHistory string, s *saver, rep *Report) error {
+	st, before := s.st, s.st.Artifacts
+	st.Artifacts = maps.Clone(before)
+	seen, counts, merr := tail.MirrorArtifactsWithProgress(ctx, store, p.AccountID, p.SessionID, sessionDir, fileHistory, p.Host, before, func(key string, stamp tail.FileStamp, refused bool) {
+		st.Artifacts[key] = stamp
+		if !refused {
+			delete(st.Refused, key)
+		} else if !st.Refused[key] {
+			st.Refused[key] = true
+			rep.Refused++
+		}
+		s.saveDue()
+	})
 	rep.Subagents += counts.Subagents
 	rep.TooLarge += counts.TooLarge
 	rep.Blobs += counts.Blobs
 	var errs []error
-	failed := map[string]bool{}
 	for _, fe := range tail.FileErrors(merr) {
-		failed[fe.Key] = true
 		if errors.Is(fe.Err, session.ErrTooLarge) {
 			seen[fe.Key] = fe.Stamp
-			if !st.Refused[fe.Key] {
-				rep.Refused++
-			}
-			st.Refused[fe.Key] = true
 			continue
 		}
 		errs = append(errs, fe)
 	}
-	if merr != nil && len(tail.FileErrors(merr)) == 0 {
-		errs = append(errs, merr) // not a file failure: the context ended
+	// The end of the context, unless a write that it ended says so already.
+	if end := ctx.Err(); end != nil && errors.Is(merr, end) && !errors.Is(errors.Join(errs...), end) {
+		errs = append(errs, end)
 	}
 	for key := range st.Refused {
-		cur, present := seen[key]
-		if !present || (cur != before[key] && !failed[key]) {
-			delete(st.Refused, key) // gone, or changed and accepted this time
+		if _, present := seen[key]; !present {
+			delete(st.Refused, key) // gone, or changed and not stored yet
 		}
 	}
 	st.Artifacts = seen

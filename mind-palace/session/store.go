@@ -459,6 +459,12 @@ type ContentPurged struct {
 // ErrNotFound is returned when a session does not exist.
 var ErrNotFound = errors.New("session not found")
 
+// MaxDocument is the size, in bytes, of the largest document that MongoDB
+// stores and of the largest request that a clued server takes. The content of a
+// document is always smaller: no store shortens it, and a request writes it with
+// at least as many bytes.
+const MaxDocument = 16 << 20
+
 // ErrTooLarge is returned (possibly wrapped) when a store refuses a document
 // because its content exceeds the store's size limit, as a remote store does
 // for a 413, or because no document of the store can have that content for
