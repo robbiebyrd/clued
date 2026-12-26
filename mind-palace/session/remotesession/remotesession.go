@@ -13,7 +13,7 @@
 // every other failure is the remote package's error.
 //
 // Results come back as JSON, so the adapter restores what the local stores
-// return natively: the time fields created_at, last_seen, started_at, model_changed_at, at and
+// return natively: the time fields created_at, last_seen, started_at, model_changed_at, model_late_at, at and
 // enrichments.<name>_failed.at become time.Time, seq and host.uid become int,
 // and the joined lists of a full session become []session.Doc. Transcript
 // content (line, tool_input) is left exactly as stored.
@@ -21,6 +21,7 @@ package remotesession
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -260,6 +261,16 @@ func (s *Store) SetGitInfoIfMissing(ctx context.Context, _, sessionID, origin, b
 }
 
 func (s *Store) SetModel(ctx context.Context, _ string, sessionID, model string, at time.Time) (string, bool, error) {
+	return s.setModel(ctx, sessionID, model, map[string]any{"model": model, "at": at})
+}
+
+// SetModelIfNewest sends if_newest, which a server from before it ignores:
+// there it is SetModel, so that a caller has to judge the time itself too.
+func (s *Store) SetModelIfNewest(ctx context.Context, _ string, sessionID, model string, at time.Time) (string, bool, error) {
+	return s.setModel(ctx, sessionID, model, map[string]any{"model": model, "at": at, "if_newest": true})
+}
+
+func (s *Store) setModel(ctx context.Context, sessionID, model string, body map[string]any) (string, bool, error) {
 	if model == "" {
 		return "", false, nil
 	}
@@ -267,7 +278,7 @@ func (s *Store) SetModel(ctx context.Context, _ string, sessionID, model string,
 		Previous string `json:"previous"`
 		Changed  bool   `json:"changed"`
 	}
-	if err := s.do(ctx, "POST", sessionPath(sessionID, "/model"), map[string]any{"model": model, "at": at}, &out); err != nil {
+	if err := s.do(ctx, "POST", sessionPath(sessionID, "/model"), body, &out); err != nil {
 		return "", false, err
 	}
 	return out.Previous, out.Changed, nil
@@ -336,8 +347,22 @@ func (s *Store) FullSession(ctx context.Context, _ string, sessionID string) (se
 
 // --- hook events ---
 
+// InsertHookEvent is a session.ErrTooLarge only for an event that is refused
+// for good: the server names it, or the request for it would pass what any
+// server takes, and is then not sent. Any other 413 (a proxy's, a server's own
+// lower limit) says nothing of the event itself, so it is a plain error and
+// the event waits.
 func (s *Store) InsertHookEvent(ctx context.Context, ev session.Doc) error {
-	return s.do(ctx, "POST", prefix+"/hook-events", []session.Doc{ev}, nil)
+	body := []session.Doc{ev}
+	if raw, err := json.Marshal(body); err == nil && len(raw) > linebatch.MaxRequest {
+		return fmt.Errorf("%w: a hook event of %d bytes", session.ErrTooLarge, len(raw))
+	}
+	err := s.do(ctx, "POST", prefix+"/hook-events", body, nil)
+	var detail *remote.Error
+	if errors.Is(err, session.ErrTooLarge) && errors.As(err, &detail) && !slices.Equal(detail.Problems, []string{"0"}) {
+		return fmt.Errorf("%w: %w", remote.ErrTooLarge, detail)
+	}
+	return err
 }
 
 func (s *Store) HookEventIDsByToolUse(ctx context.Context, _, sessionID string, toolUseIDs []string) ([]string, error) {
@@ -812,7 +837,7 @@ func (s *Store) strList(ctx context.Context, method, path string, in any) ([]str
 }
 
 // timeKeys are the document fields the stores hold as times.
-var timeKeys = []string{"created_at", "last_seen", "started_at", "model_changed_at", "live_state_at", "live_state_seen_at", "at"}
+var timeKeys = []string{"created_at", "last_seen", "started_at", "model_changed_at", "model_late_at", "live_state_at", "live_state_seen_at", "at"}
 
 // joinedLists are the sub-collections a full session carries.
 var joinedLists = []string{"transcript_lines", "subagent_lines", "blobs", "hook_events"}

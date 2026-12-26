@@ -834,7 +834,8 @@ Nothing stays resident. In remote mode:
   catch-up leaves the offset unchanged, so the next hook retries from the
   same place. A single line too large to store is skipped, with a note in
   `hook.log`, and the rest of the session goes on (PROTOCOL.md §7.3, "Large
-  lines").
+  lines"). An event that can never be stored is dropped with such a note
+  too, instead of being sent again by every hook (PROTOCOL.md §4.2).
 - With `codeSync` on, the relay then syncs the worktree the event changed
   (an edit, a Bash command, `Stop`, `SessionStart`, …) to the code store,
   last and with what is left of the budget, at most 3 s and 8 MiB of
@@ -859,7 +860,7 @@ Nothing stays resident. In remote mode:
   MCP server's tools and `prime_context` work unchanged, reading through the
   server. `/clued-uninstall` removes the config directory with the catch-up
   state, `hook.log` and the WAL (one kept elsewhere through `walPath` or
-  `CLUED_WAL_PATH` stays).
+  `CLUED_WAL_PATH` stays, with the `.event` and `.lock` files beside it).
 
 ## Plans and stories from a repository
 

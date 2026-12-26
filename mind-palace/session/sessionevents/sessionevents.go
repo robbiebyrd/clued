@@ -218,12 +218,18 @@ func stopTimers(f *fifo) {
 
 // UpsertSession publishes nothing; a session with a project records it in
 // the cache (over a negative entry) and releases what the session held. A
-// replayed upsert does the same: the slug is a fact, not an event.
+// replayed upsert does the same: the slug is a fact, not an event. With
+// IfMissing the store can have kept another record, so nothing is cached and
+// the session is looked up again.
 func (s *store) UpsertSession(ctx context.Context, sess session.Session) error {
 	if err := s.Store.UpsertSession(ctx, sess); err != nil {
 		return err
 	}
 	if slug := session.ProjectSlugOf(sess); slug != "" && sess.AccountID != "" {
+		if sess.IfMissing {
+			s.lookAgain(sess.AccountID, sess.SessionID)
+			return nil
+		}
 		s.resolved(sess.AccountID, sess.SessionID, slug)
 	}
 	return nil
@@ -237,9 +243,15 @@ func (s *store) SetGitInfoIfMissing(ctx context.Context, accountID, sessionID, o
 	if err := s.Store.SetGitInfoIfMissing(ctx, accountID, sessionID, origin, branch); err != nil {
 		return err
 	}
-	if sessionID == "" || projects.Slug(origin) == "" {
-		return nil
+	if sessionID != "" && projects.Slug(origin) != "" {
+		s.lookAgain(accountID, sessionID)
 	}
+	return nil
+}
+
+// lookAgain clears the negative entry of the account's session and re-runs the
+// lookup of the FIFO that waits on it.
+func (s *store) lookAgain(accountID, sessionID string) {
 	s.mu.Lock()
 	s.cache.clearMiss(accountID, sessionID)
 	f := s.fifos[fifoKey{accountID, sessionID}]
@@ -254,7 +266,6 @@ func (s *store) SetGitInfoIfMissing(ctx context.Context, accountID, sessionID, o
 	if f != nil {
 		s.startLookup(f)
 	}
-	return nil
 }
 
 func (s *store) SetSessionMeta(ctx context.Context, accountID, sessionID string, fields session.Doc) error {

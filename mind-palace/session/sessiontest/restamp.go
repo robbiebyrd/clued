@@ -28,6 +28,7 @@ func RunRestamp(t *testing.T, open func(*testing.T) session.Store) {
 		t.Run(c.name, func(t *testing.T) { restamped(t, open(t), c.from, c.to) })
 	}
 	t.Run("a line's agent, record and original text follow the writer", func(t *testing.T) { restampedRecord(t, open(t)) })
+	t.Run("a session stored if missing follows the writer and keeps the rest", func(t *testing.T) { restampedIfMissing(t, open(t)) })
 	t.Run("git info is written whatever account the session is stored under", func(t *testing.T) { restampedGitInfo(t, open(t)) })
 }
 
@@ -53,6 +54,26 @@ func restampedRecord(t *testing.T, s session.Store) {
 		eqRecord(t, s, got)
 		eq(t, w.name+": original written again", originalsOf(s, "acc", w.name, sid), []session.OriginalLine{{Original: codexText, OriginalBytes: 40}})
 	}
+}
+
+// restampedIfMissing is a replayed event of a session that was recorded before
+// the login: the record gets the account and nothing else, unless the event is
+// of an earlier account itself.
+func restampedIfMissing(t *testing.T, s session.Store) {
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "unknown", Cwd: "/a", LastSeen: t0}))
+	want := ok(s.GetSession(ctx, "unknown", "s1"))
+	want["account_id"] = "acc"
+	late := session.Session{SessionID: "s1", AccountID: "acc", Cwd: "/b", TranscriptPath: "/t", LastSeen: t0.Add(-time.Hour), IfMissing: true}
+	must(t, s.UpsertSession(ctx, late))
+	eq(t, "the record after the login", ok(s.GetSession(ctx, "acc", "s1")), want)
+
+	late.AccountID, late.KeepAccount = "earlier", true
+	must(t, s.UpsertSession(ctx, late))
+	eq(t, "the record after an event of an earlier account", ok(s.GetSession(ctx, "acc", "s1")), want)
+
+	late.SessionID = "s2"
+	must(t, s.UpsertSession(ctx, late))
+	eq(t, "cwd of a session without a record", ok(s.GetSession(ctx, "earlier", "s2"))["cwd"], "/b")
 }
 
 // restampedGitInfo is a daemon started before the login: its late git lookup
