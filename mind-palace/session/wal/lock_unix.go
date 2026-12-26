@@ -8,19 +8,12 @@ import (
 	"syscall"
 )
 
-// lockFile takes an exclusive flock on the file at path (never through a
-// symlink) without waiting. The empty file is readable by everyone, which is
-// all that flock needs: the lock that root made in one run is still one for the
-// user. Who reaches it at all is up to its folder.
+// lockFile takes an exclusive flock on the file at path (created 0600, never
+// through a symlink) without waiting. It is private because flock asks only for
+// a file open for reading: who can open it can hold it, and the folder may let
+// others in. A file that is there keeps its mode.
 func lockFile(path string) (release func(), err error) {
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0644)
-	if errors.Is(err, os.ErrPermission) {
-		f, err = os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
-	} else if err == nil {
-		if info, serr := f.Stat(); serr == nil && info.Mode()&0444 != 0444 {
-			_ = f.Chmod(0644) // made under a umask
-		}
-	}
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return nil, err
 	}
@@ -37,7 +30,7 @@ func lockFile(path string) (release func(), err error) {
 	switch {
 	case errors.Is(err, syscall.EWOULDBLOCK):
 		return nil, errHeld
-	case errors.Is(err, errors.ErrUnsupported), errors.Is(err, syscall.ENOLCK), errors.Is(err, syscall.EBADF): // NFS locks no file open for reading only
+	case errors.Is(err, errors.ErrUnsupported), errors.Is(err, syscall.ENOLCK):
 		return nil, errNoLocks
 	}
 	return nil, err

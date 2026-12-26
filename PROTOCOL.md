@@ -1268,9 +1268,8 @@ Several processes write the log at once: the daemon, every `hook run
 `hooks/event-relay`. The rules (`session/wal`) lose no event of any of them,
 also when a process ends at any point. All names below are beside the log (after a
 symlink is followed, also one to a file that is not there yet; but for the event
-files), each mode 0600. The two lock files are empty and 0644, so that a lock made by one run
-as root is still one for the user. Without a path there is no log: an append is
-an error and a replay does nothing.
+files), each mode 0600: also the empty lock files, since whoever can open one can hold
+it. Without a path there is no log: an append is an error and a replay does nothing.
 
 | File | What it is |
 |---|---|
@@ -1282,7 +1281,7 @@ an error and a replay does nothing.
 
 - **Append** (the binary): takes `events.wal.lock`, ends a last line that has
   no newline, and adds its own. A writer that does not get the lock within a
-  second, or cannot open or write the log (root made it, say), writes an event file
+  second, or cannot open the lock or the log (one run as root made it, say), writes an event file
   instead, so a hook never waits for a replay.
 - **`hooks/event-relay`** has no lock on every system, so it never writes the
   log: each event is a new event file (`<pid>-<random>`), created only when the
@@ -1296,7 +1295,11 @@ an error and a replay does nothing.
   event file is removed. At the end what is left of the log, with the lines added
   meanwhile, is written to `events.wal.new` and renamed over the log. A replay
   that stored nothing writes nothing. A log or an event file that cannot be read,
-  marked, shortened or removed is reported at the end and holds back no other. A process that ends between storing an
+  marked, shortened or removed is reported at the end and holds back no other.
+  When `events.wal.replay.lock` itself cannot be opened, the replay says so once,
+  leaves the log as it is and takes only the event files, under
+  `events.wal.replay.lock.held` (below); the log waits until that lock file is
+  the user's again or is removed. A process that ends between storing an
   event and marking it leaves that one event to be stored twice.
 - **What a replayed event gets**: it is taken as section 4.2 takes an event
   that has just come, but at its own time. `account_id` and `host` are added

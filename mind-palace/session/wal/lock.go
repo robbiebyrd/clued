@@ -32,7 +32,7 @@ var systemLock = lockFile
 func tryLock(path string) (*lock, error) {
 	release, err := systemLock(path)
 	if errors.Is(err, errNoLocks) {
-		return existsLock(path + ".held")
+		return existsLock(path + heldLock)
 	}
 	if err != nil {
 		return nil, err

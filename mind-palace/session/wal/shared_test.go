@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -335,23 +336,46 @@ func TestALogThatCannotBeOpened(t *testing.T) {
 	}
 }
 
-// The locks that root made in one run are still locks for the user.
-func TestLockFilesThatCannotBeWritten(t *testing.T) {
+// Locks that cannot be opened (root made them) are as a log that cannot be:
+// the new event goes to a file of its own, and the replay takes the event files
+// and names the cause once. The log itself waits.
+func TestLocksThatCannotBeOpened(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "events.wal")
+	write(t, log, "{\"id\":\"waits\"}\n")
 	for _, name := range []string{".lock", ".replay.lock"} {
 		write(t, log+name, "")
-		if err := os.Chmod(log+name, 0o444); err != nil {
+		lockedOut(t, log+name)
+	}
+	for _, id := range []string{"a", "b"} {
+		if err := wal.Append(log, session.Doc{"id": id}); err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		err := wal.Flush(context.Background(), log, func(ctx context.Context, ev session.Doc) error {
+			ids = append(ids, fmt.Sprint(ev["id"]))
+			// Another replay leaves the events to this one.
+			if err := wal.Flush(ctx, log, func(context.Context, session.Doc) error { t.Error("two replays at once"); return nil }); err != nil {
+				t.Errorf("the other replay: %v", err)
+			}
+			return nil
+		})
+		if got := strings.Join(ids, " "); got != id {
+			t.Errorf("stored %q, want %q", got, id)
+		}
+		if !errors.Is(err, os.ErrPermission) || strings.Count(err.Error(), "permission denied") != 1 || !strings.Contains(err.Error(), "events.wal.replay.lock") {
+			t.Errorf("Flush = %v, want the cause once", err)
+		}
+	}
+	if got := read(t, log); got != "{\"id\":\"waits\"}\n" {
+		t.Errorf("the log holds %q, want it as it was", got)
+	}
+	for _, name := range []string{".lock", ".replay.lock"} {
+		if err := os.Chmod(log+name, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := wal.Append(log, session.Doc{"id": "a"}); err != nil {
-		t.Fatal(err)
-	}
-	if got := read(t, log); got != "{\"id\":\"a\"}\n" {
-		t.Errorf("the log holds %q, want the event", got)
-	}
-	if got := replay(t, log); got != "a" {
-		t.Errorf("stored %q, want a", got)
+	if got := replay(t, log); got != "waits" {
+		t.Errorf("stored %q later, want waits", got)
 	}
 }
 
@@ -463,5 +487,34 @@ func TestALargeEventIsTriedLast(t *testing.T) {
 	}
 	if got := read(t, log); got != large("huge", 3<<20) {
 		t.Errorf("the log holds %d bytes, want the event that did not get through", len(got))
+	}
+}
+
+// Making a lock changes the mode of no file that is there already: it can be a
+// hard link to another one of the user's. A lock is private too, since whoever
+// can open it can hold it, and the folder can be open to others.
+func TestLocksArePrivateAndChangeNoOtherFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	log, other := filepath.Join(dir, "events.wal"), filepath.Join(dir, "private")
+	write(t, other, "text")
+	if err := os.Link(other, log+".lock"); err != nil {
+		t.Skip(err)
+	}
+	if err := wal.Append(log, session.Doc{"id": "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := replay(t, log); got != "a" {
+		t.Errorf("stored %q, want a", got)
+	}
+	if got := read(t, other); got != "text" {
+		t.Errorf("the other file holds %q", got)
+	}
+	for _, p := range []string{other, log + ".replay.lock"} {
+		if info, err := os.Stat(p); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+			t.Errorf("%s: %v, %v; want the mode 0600", filepath.Base(p), info.Mode(), err)
+		}
 	}
 }

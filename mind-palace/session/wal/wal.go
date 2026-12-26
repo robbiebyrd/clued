@@ -41,6 +41,7 @@ const (
 	// The names beside the log, each after the log's own.
 	writeLock   = ".lock"
 	replayLock  = ".replay.lock"
+	heldLock    = ".held" // after a lock's name: a lock without the kernel
 	newLog      = ".new"
 	eventSuffix = ".event"
 
@@ -146,7 +147,8 @@ func writeEventFile(path string, data []byte) error {
 // lines are dropped. If nothing waits, or without a path, it is a no-op.
 //
 // A log or an event file that cannot be read or changed holds back no other:
-// the errors are joined.
+// the errors are joined. When the replay's lock cannot be opened, the log waits
+// and only the event files are replayed.
 //
 // An event without created_at gets one, as text: the time its event file was
 // written, or for a line, which only an older version's relay left so, the
@@ -162,17 +164,27 @@ func Flush(ctx context.Context, path string, insert func(context.Context, sessio
 		}
 	}
 
+	r := &replay{ctx: ctx, insert: insert}
 	l, err := tryLock(log + replayLock)
+	lockedOut := errors.Is(err, os.ErrPermission)
+	if lockedOut {
+		// Root made the lock, in one run as root. The user's own replays keep
+		// each other away with another one, and leave the log to root's.
+		r.failed(fmt.Errorf("replay lock: %w; the log waits until the user can open that file, or it is removed", err))
+		l, err = existsLock(log + replayLock + heldLock)
+	}
 	if errors.Is(err, errHeld) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("replay lock: %w", err)
+		return errors.Join(append(r.errs, fmt.Errorf("replay lock: %w", err))...)
 	}
 	defer l.release()
+	r.lock = l
 
-	r := &replay{ctx: ctx, lock: l, insert: insert}
-	r.failed(r.log(log))
+	if !lockedOut {
+		r.failed(r.log(log))
+	}
 	r.failed(r.eventFiles(path))
 	slices.SortStableFunc(r.large, func(a, b largeEvent) int { return cmp.Compare(a.size, b.size) })
 	for _, e := range r.large {
