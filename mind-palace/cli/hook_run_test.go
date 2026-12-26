@@ -396,6 +396,13 @@ func TestHookRunBackgroundBuffersInTheWALWhenNoDaemonListens(t *testing.T) {
 	if len(wal) != 1 || !strings.Contains(wal[0], `"session_id":"sid-l3"`) || !strings.Contains(wal[0], `"clued_agent":"claude-code"`) {
 		t.Errorf("events.wal = %q", wal)
 	}
+	// The replay may be much later, so the line has the time of the event.
+	var doc struct {
+		At time.Time `json:"created_at"`
+	}
+	if err := json.Unmarshal([]byte(wal[0]), &doc); err != nil || time.Since(doc.At) > time.Minute || time.Since(doc.At) < 0 {
+		t.Errorf("created_at = %v, %v; want the time of the event", doc.At, err)
+	}
 	if lines := fileLines(t, filepath.Join(filepath.Dir(configPath), hookLogName)); lines != nil {
 		t.Errorf("hook.log = %q, want nothing: the WAL took the event", lines)
 	}

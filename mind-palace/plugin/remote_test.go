@@ -228,8 +228,8 @@ func TestEventRelayRoutesToTheServerInRemoteMode(t *testing.T) {
 			// The bash fallback would have appended the body to the WAL after
 			// the loopback POST failed; the Go relay writes it only when the
 			// server refused the event, which it also notes in hook.log.
-			mustNotExist(t, walPath, "WAL")
-			mustNotExist(t, dataPath(home, "events.wal"), "default WAL")
+			mustNotBuffer(t, walPath)
+			mustNotBuffer(t, dataPath(home, "events.wal"))
 			if log, err := os.ReadFile(dataPath(home, "hook.log")); err == nil {
 				t.Errorf("hook.log reports a failure:\n%s", log)
 			}
@@ -483,9 +483,147 @@ func TestCheckSetupIgnoresTheRepositoryInTheEnvironment(t *testing.T) {
 	}
 }
 
-// TestCheckSetupDerivesTheProjectLikeTheServer pins the bash slug to
-// projects.Slug: a token listing exactly the server's slug for the origin
-// keeps check-setup silent.
+// writeRepoConfig sets remote.project in the mind-palace.config.yaml of dir.
+func writeRepoConfig(t *testing.T, dir, project string) {
+	t.Helper()
+	body := fmt.Sprintf("remote:\n  project: %q\n", project)
+	if err := os.WriteFile(filepath.Join(dir, "mind-palace.config.yaml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// gitIn runs git in dir with a home folder of its own.
+func gitIn(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "HOME="+t.TempDir(), "GIT_CONFIG_NOSYSTEM=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+// With remote.project set, the check follows it, as the tools do, whatever
+// the origin says: in the repository, a folder below it and a linked worktree.
+func TestCheckSetupFollowsTheProjectOfTheConfiguration(t *testing.T) {
+	requireJq(t)
+	const fromOrigin = "github.com__owner__repo"
+	set := `Team/"Wid'gets" $(id) & \ Co`
+	fromConfig := projects.Slug(set)
+
+	// The repository is in the home folder: outside it a configuration is
+	// not looked for in the parent folders.
+	folders := func(t *testing.T, home string) map[string]string {
+		repo, linked := filepath.Join(home, "repo"), filepath.Join(home, "linked")
+		sub := filepath.Join(repo, "a", "b")
+		if err := os.MkdirAll(sub, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeRepoConfig(t, repo, set)
+		gitIn(t, repo, "init", "-q")
+		gitIn(t, repo, "remote", "add", "origin", "git@github.com:Owner/Repo.git")
+		gitIn(t, repo, "add", "mind-palace.config.yaml")
+		gitIn(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "config")
+		gitIn(t, repo, "worktree", "add", "-q", linked)
+		return map[string]string{"repository": repo, "subfolder": sub, "linked worktree": linked}
+	}
+
+	t.Run("token covers the project of the origin", func(t *testing.T) {
+		home := remoteHome(t, newRemoteServer(t, fromOrigin).URL(), remoteToken)
+		for name, dir := range folders(t, home) {
+			r := runCheckSetupIn(t, dir, home)
+			if !strings.Contains(r.stdout, "does not cover this project ("+fromConfig+"); it covers: "+fromOrigin) {
+				t.Errorf("%s: want a warning about %s, got %+v", name, fromConfig, r)
+			}
+			if strings.Contains(r.stdout+r.stderr, remoteToken) {
+				t.Errorf("%s: the token is printed: %+v", name, r)
+			}
+		}
+	})
+	t.Run("token covers the project set", func(t *testing.T) {
+		home := remoteHome(t, newRemoteServer(t, fromConfig).URL(), remoteToken)
+		for name, dir := range folders(t, home) {
+			if r := runCheckSetupIn(t, dir, home); r.stdout != "" || r.code != 0 {
+				t.Errorf("%s: got %+v, want silence", name, r)
+			}
+		}
+	})
+	t.Run("local mode", func(t *testing.T) {
+		home := remoteHome(t, "", "")
+		if r := runCheckSetupIn(t, folders(t, home)["repository"], home); r.stdout != "" {
+			t.Errorf("no server, yet: %s", r.stdout)
+		}
+	})
+}
+
+// Without an origin the tools use the name of the folder, in a repository or
+// not, so the check does too.
+func TestCheckSetupFallsBackToTheNameOfTheFolder(t *testing.T) {
+	requireJq(t)
+	other := remoteHome(t, newRemoteServer(t, "github.com__other__repo").URL(), remoteToken)
+	covering := remoteHome(t, newRemoteServer(t, "scratch-pad").URL(), remoteToken)
+	for name, repository := range map[string]bool{"repository without an origin": true, "no repository": false} {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "Scratch Pad")
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if repository {
+				gitIn(t, dir, "init", "-q")
+			}
+			if r := runCheckSetupIn(t, dir, other); !strings.Contains(r.stdout, "does not cover this project (scratch-pad)") {
+				t.Errorf("want a warning about scratch-pad, got %+v", r)
+			}
+			if r := runCheckSetupIn(t, dir, covering); r.stdout != "" {
+				t.Errorf("the token covers scratch-pad, yet: %s", r.stdout)
+			}
+		})
+	}
+}
+
+// A binary from before `session whoami` named the project, or one that cannot
+// tell it because the configuration does not load or git does not answer, gives
+// no warning: the check has no second opinion of its own.
+func TestCheckSetupIsSilentWhenTheBinaryNamesNoProject(t *testing.T) {
+	requireJq(t)
+	srv := newRemoteServer(t, "github.com__other__repo")
+	home := remoteHome(t, srv.URL(), remoteToken)
+	repo := gitRepoWithOrigin(t, "git@github.com:Owner/Repo.git")
+
+	t.Run("older binary", func(t *testing.T) {
+		bin := t.TempDir()
+		writeExecutable(t, bin, "mind-palace", `#!/bin/sh
+case "$*" in
+  *"session whoami"*) echo '{"ok":true,"result":{"name":"laptop","account_id":"a","projects":["github.com__other__repo"],"version":"1.2.0","server":"http://127.0.0.1:1"}}' ;;
+  *) echo "unknown command" >&2; exit 2 ;;
+esac
+`)
+		env := append(remoteEnv(t, home, closedPort(t)), "PATH="+bin+":/usr/bin:/bin")
+		if r := runScriptIn(t, repo, hook(t, "check-setup"), "", env); r.stdout != "" || r.code != 0 {
+			t.Errorf("got %+v, want silence", r)
+		}
+	})
+	t.Run("git does not answer in time", func(t *testing.T) {
+		bin := t.TempDir()
+		writeExecutable(t, bin, "git", "#!/bin/sh\nexec sleep 30\n")
+		env := append(remoteEnv(t, home, closedPort(t)), "PATH="+bin+":"+binaryDir(t)+":/usr/bin:/bin")
+		if r := runScriptIn(t, repo, hook(t, "check-setup"), "", env); r.stdout != "" || r.code != 0 {
+			t.Errorf("got %+v, want silence", r)
+		}
+	})
+	t.Run("broken configuration", func(t *testing.T) {
+		if err := os.WriteFile(filepath.Join(repo, "mind-palace.config.yaml"), []byte("remote: ["), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if r := runCheckSetupIn(t, repo, home); r.stdout != "" || r.code != 0 {
+			t.Errorf("got %+v, want silence", r)
+		}
+	})
+}
+
+// TestCheckSetupDerivesTheProjectLikeTheServer holds the project the check
+// names to projects.Slug: a token listing exactly the server's slug for the
+// origin keeps check-setup silent.
 func TestCheckSetupDerivesTheProjectLikeTheServer(t *testing.T) {
 	requireJq(t)
 	origins := []string{
@@ -495,7 +633,7 @@ func TestCheckSetupDerivesTheProjectLikeTheServer(t *testing.T) {
 		"git://example.org/some.dir/sub-repo.git",
 		"/srv/git/My Repo.git",
 		"file:///tmp/x.git",
-		// Runs of dots collapse to one; BSD sed once skipped this step.
+		// Runs of dots collapse to one.
 		"https://example.org/team/a...b..c.git",
 	}
 	for _, origin := range origins {
@@ -507,9 +645,6 @@ func TestCheckSetupDerivesTheProjectLikeTheServer(t *testing.T) {
 			r := runCheckSetupIn(t, repo, home)
 			if r.stdout != "" {
 				t.Errorf("token covers %q, yet: %s", slug, r.stdout)
-			}
-			if strings.Contains(r.stderr, "sed:") {
-				t.Errorf("sed failed while deriving the slug: %s", r.stderr)
 			}
 			other := newRemoteServer(t, "github.com__someone__else")
 			msg := systemMessage(t, runCheckSetupIn(t, repo, remoteHome(t, other.URL(), remoteToken)))

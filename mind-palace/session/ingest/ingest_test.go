@@ -405,8 +405,8 @@ func TestFlushWALReplaysInOrderAndDrainsTheFile(t *testing.T) {
 	if at, ok := byID["wal-flush-3"]["created_at"].(time.Time); !ok || !at.Equal(time.Date(2026, 1, 2, 3, 4, 6, 123456789, time.UTC)) {
 		t.Fatalf("nanosecond created_at: %v", byID["wal-flush-3"]["created_at"])
 	}
-	if at, ok := byID["wal-flush-2"]["created_at"].(time.Time); !ok || at.Before(before) {
-		t.Fatalf("missing created_at should be stamped now: %v", byID["wal-flush-2"]["created_at"])
+	if at, ok := byID["wal-flush-2"]["created_at"].(time.Time); !ok || at.Before(before.Add(-time.Second)) {
+		t.Fatalf("missing created_at should be the time of the file: %v", byID["wal-flush-2"]["created_at"])
 	}
 	if data, _ := os.ReadFile(svc.WALPath); strings.TrimSpace(string(data)) != "" {
 		t.Fatalf("WAL not drained: %q", data)

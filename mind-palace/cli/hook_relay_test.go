@@ -10,6 +10,7 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -377,6 +378,95 @@ func TestSessionWhoamiPrintsThePrincipal(t *testing.T) {
 	}
 }
 
+// The project is the one the plan and story tools use in the working
+// directory; hooks/check-setup compares the token's projects with it.
+func TestSessionWhoamiNamesTheProjectOfTheWorkingDirectory(t *testing.T) {
+	srv := newRelayServer(t, memsession.New())
+	configPath, _ := relayConfig(t, srv.srv.URL, relayToken)
+	dir := filepath.Join(t.TempDir(), "Scratch Pad")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	startIn(t, dir)
+	t.Setenv("MIND_PALACE_CONFIG", "")
+	t.Setenv("PLAN_CONFIG", "")
+
+	if res := sessionResult(t, runWhoami(t, configPath)).(map[string]any); res["project"] != "scratch-pad" {
+		t.Errorf("project = %v, want the name of the folder", res["project"])
+	}
+
+	file := filepath.Join(dir, "mind-palace.config.yaml")
+	if err := os.WriteFile(file, []byte("remote:\n  project: Team/Thing\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if res := sessionResult(t, runWhoami(t, configPath)).(map[string]any); res["project"] != "team__thing" {
+		t.Errorf("project = %v, want remote.project", res["project"])
+	}
+
+	// The tools open no project with a configuration that does not load, so
+	// whoami names none; the token's answer still comes.
+	if err := os.WriteFile(file, []byte("remote: ["), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := runWhoami(t, configPath)
+	if r.code != 0 || !strings.Contains(r.stdout, `"name": "test"`) || strings.Contains(r.stdout, `"project":`) {
+		t.Errorf("whoami = %+v, want the principal and no project", r)
+	}
+	if !strings.Contains(r.stderr, "mind-palace.config.yaml") || strings.Contains(r.stderr, relayToken) {
+		t.Errorf("stderr = %q, want the file that does not load", r.stderr)
+	}
+}
+
+// A git that does not answer in time leaves the origin unknown, and the tools,
+// started later, may well get it: the name of the folder would be a guess. A
+// git that answers with a failure gives the tools the name of the folder too.
+func TestSessionWhoamiNamesNoProjectWhenGitDoesNotAnswer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the git of this test is a shell script")
+	}
+	srv := newRelayServer(t, memsession.New())
+	configPath, _ := relayConfig(t, srv.srv.URL, relayToken)
+	dir := filepath.Join(t.TempDir(), "Scratch Pad")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	startIn(t, dir)
+	t.Setenv("MIND_PALACE_CONFIG", "")
+	t.Setenv("PLAN_CONFIG", "")
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	git := func(script string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	git("exec sleep 30")
+	r := runWhoami(t, configPath)
+	if r.code != 0 || !strings.Contains(r.stdout, `"name": "test"`) || strings.Contains(r.stdout, `"project":`) {
+		t.Errorf("whoami = %+v, want the principal and no project", r)
+	}
+	if !strings.Contains(r.stderr, "whoami names no project: git remote") {
+		t.Errorf("stderr = %q, want the git command that did not answer", r.stderr)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "mind-palace.config.yaml"), []byte("remote:\n  project: Team/Thing\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if res := sessionResult(t, runWhoami(t, configPath)).(map[string]any); res["project"] != "team__thing" {
+		t.Errorf("project = %v, want remote.project, which needs no git", res["project"])
+	}
+	if err := os.Remove(filepath.Join(dir, "mind-palace.config.yaml")); err != nil {
+		t.Fatal(err)
+	}
+
+	git("echo 'fatal: detected dubious ownership' >&2; exit 128")
+	if res := sessionResult(t, runWhoami(t, configPath)).(map[string]any); res["project"] != "scratch-pad" {
+		t.Errorf("project = %v, want the name of the folder, as the tools use it", res["project"])
+	}
+}
+
 func TestSessionWhoamiFailsOnARejectedToken(t *testing.T) {
 	srv := newRelayServer(t, memsession.New())
 	configPath, _ := relayConfig(t, srv.srv.URL, "wrong-token")
@@ -656,5 +746,45 @@ func TestHookRelaySurvivesAPanic(t *testing.T) {
 	lines := fileLines(t, filepath.Join(filepath.Dir(configPath), "hook.log"))
 	if len(lines) != 1 || !strings.HasSuffix(lines[0], " claude-code: panic in dispatcher") || strings.Contains(lines[0], "PLAN BODY") {
 		t.Fatalf("hook.log = %v, want one content-free line", lines)
+	}
+}
+
+// A waiting event that the server refuses for its session id leaves the log
+// with one line in hook.log, as such an event does that has just come.
+func TestHookRelayDropsAWaitingEventWithAnUnsafeSessionID(t *testing.T) {
+	backing := memsession.New()
+	srv := newRelayServer(t, backing)
+	configPath, projectsDir := relayConfig(t, srv.srv.URL, relayToken)
+	tp := transcript(t, projectsDir, "sid-4", `{"n":1}`)
+	dir := filepath.Dir(configPath)
+	walPath := filepath.Join(dir, "events.wal")
+	if err := os.WriteFile(walPath, []byte(`{"hook_event_name":"Stop","session_id":"../x"}`+"\n"+`{"hook_event_name":"Stop"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runRelay(t, configPath, hookEvent("PostToolUse", "sid-4", tp))
+	runRelay(t, configPath, hookEvent("PostToolUse", "sid-4", tp))
+	if left := fileLines(t, walPath); len(left) != 0 {
+		t.Errorf("events.wal still holds %q", left)
+	}
+	log := strings.Join(fileLines(t, filepath.Join(dir, "hook.log")), "\n")
+	for _, want := range []string{`Stop: session_id "../x" is not a single safe path element; event not stored`, `Stop: session_id "" is not a single safe path element; event not stored`} {
+		if n := strings.Count(log, want); n != 1 {
+			t.Errorf("%d lines %q in hook.log, want 1:\n%s", n, want, log)
+		}
+	}
+}
+
+// The relay drops an event by the server's own rule for session ids, so that
+// none is buffered that the server refuses at every replay.
+func TestHookRelayHasTheServersRuleForSessionIDs(t *testing.T) {
+	srv := newRelayServer(t, memsession.New())
+	configPath, projectsDir := relayConfig(t, srv.srv.URL, relayToken)
+	tp := transcript(t, projectsDir, "sid-5", `{"n":1}`)
+	for _, id := range []string{".", `a\b`} {
+		runRelay(t, configPath, hookEvent("Stop", id, tp))
+	}
+	log := strings.Join(fileLines(t, filepath.Join(filepath.Dir(configPath), "hook.log")), "\n")
+	if n := strings.Count(log, "is not a single safe path element; event not stored"); n != 2 || strings.Contains(log, "HTTP 400") {
+		t.Errorf("hook.log = %s; want each event dropped before it is sent", log)
 	}
 }

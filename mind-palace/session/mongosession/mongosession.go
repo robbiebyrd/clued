@@ -943,16 +943,26 @@ func (s *Store) UpsertSession(ctx context.Context, in session.Session) error {
 	in.GitOrigin = gitinfo.WithoutLogin(in.GitOrigin)
 	set := setPresent(key("session_id", in.SessionID, "last_seen", in.LastSeen),
 		"transcript_path", in.TranscriptPath, "cwd", in.Cwd, "project_path", in.ProjectPath,
-		"git_origin", in.GitOrigin, "git_branch", in.GitBranch, "agent", in.Agent, "project_slug", session.ProjectSlugOf(in), "account_id", in.AccountID)
+		"git_origin", in.GitOrigin, "git_branch", in.GitBranch, "agent", in.Agent, "project_slug", session.ProjectSlugOf(in))
+	account := setPresent(bson.D{}, "account_id", in.AccountID)
 	if len(in.RolloutFiles) > 0 {
 		set = append(set, bson.E{Key: "rollout_files", Value: in.RolloutFiles})
 	}
 	ref := session.SessionRef{AccountID: in.AccountID, SessionID: in.SessionID}
-	return s.upsert(ctx, sessions, ref, key("session_id", in.SessionID), withHost(set, in.Host), key("started_at", in.LastSeen))
+	set, onInsert := withHost(set, in.Host), key("started_at", in.LastSeen)
+	if !in.IfMissing {
+		return s.upsert(ctx, sessions, ref, key("session_id", in.SessionID), append(set, account...), onInsert)
+	}
+	onInsert = append(set, onInsert...)
+	if in.KeepAccount || len(account) == 0 { // MongoDB 4 takes no empty $set
+		return s.bulkUpsert(ctx, sessions, []session.SessionRef{ref}, []mongo.WriteModel{upsertModel(s.mine(key("session_id", in.SessionID), in.AccountID), key("$setOnInsert", append(onInsert, account...)))})
+	}
+	return s.upsert(ctx, sessions, ref, key("session_id", in.SessionID), account, onInsert)
 }
 
 func (s *Store) TouchSession(ctx context.Context, accountID, sessionID string, at time.Time) error {
-	return s.update(ctx, sessions, key("session_id", sessionID, "account_id", accountID), key("last_seen", at))
+	_, err := s.coll(sessions).UpdateOne(ctx, key("session_id", sessionID, "account_id", accountID), key("$max", key("last_seen", at)))
+	return err
 }
 
 func (s *Store) SetGitInfoIfMissing(ctx context.Context, accountID, sessionID, origin, branch string) error {
@@ -962,25 +972,53 @@ func (s *Store) SetGitInfoIfMissing(ctx context.Context, accountID, sessionID, o
 }
 
 func (s *Store) SetModel(ctx context.Context, accountID, sessionID, model string, at time.Time) (string, bool, error) {
+	// The same model is written only to say that it did not come late.
+	return s.setModel(ctx, accountID, sessionID, model, at, bson.A{
+		key("model", key("$ne", model)),
+		key("model_late_at", key("$exists", true)),
+	}, key("$unset", "model_late_at"))
+}
+
+func (s *Store) SetModelIfNewest(ctx context.Context, accountID, sessionID, model string, at time.Time) (string, bool, error) {
+	notAfter := key("$not", key("$gt", at)) // a missing time is not after at
+	return s.setModel(ctx, accountID, sessionID, model, at, bson.A{
+		key("model", key("$in", bson.A{nil, ""})), // nil matches a missing model
+		// A live model that the event names too stays a live one.
+		key("model", key("$ne", model), "model_changed_at", notAfter, "last_seen", notAfter, "model_late_at", key("$exists", false)),
+		key("model_changed_at", notAfter, "model_late_at", key("$lte", at)),
+	}, key("$set", key("model_late_at", key("$literal", at))))
+}
+
+// setModel sets the model of a session that meets one of the conditions, and
+// then runs the last stage on it. The first stage reads the record as it was:
+// the same model keeps its time. The values are $literal so that a model is
+// never a field path. Pipeline updates need MongoDB 4.2+.
+func (s *Store) setModel(ctx context.Context, accountID, sessionID, model string, at time.Time, conditions bson.A, last bson.D) (string, bool, error) {
 	if model == "" {
 		return "", false, nil
 	}
-	filter := key("session_id", sessionID, "account_id", accountID, "model", key("$ne", model))
-	update := key("$set", key("model", model, "model_changed_at", at))
+	filter := key("session_id", sessionID, "account_id", accountID, "$or", conditions)
+	same := key("$eq", bson.A{"$model", key("$literal", model)})
+	update := bson.A{key("$set", key(
+		"model", key("$literal", model),
+		"model_changed_at", key("$cond", bson.A{same, "$model_changed_at", key("$literal", at)}),
+	)), last}
 	var before bson.D
 	err := s.coll(sessions).FindOneAndUpdate(ctx, filter, update, options.FindOneAndUpdate().SetProjection(key("_id", 0, "model", 1))).Decode(&before)
 	if errors.Is(err, mongo.ErrNoDocuments) {
-		// Either the session already runs on this model or it does not exist.
-		if _, gerr := s.GetSession(ctx, accountID, sessionID); gerr != nil {
+		// No such session, or the stored model stays.
+		doc, gerr := s.GetSession(ctx, accountID, sessionID)
+		if gerr != nil {
 			return "", false, gerr
 		}
-		return model, false, nil
+		stored, _ := doc.String("model")
+		return stored, false, nil
 	}
 	if err != nil {
 		return "", false, err
 	}
 	previous, _ := session.Doc(normalizeDoc(before)).String("model")
-	return previous, true, nil
+	return previous, previous != model, nil
 }
 
 func (s *Store) SetSessionMeta(ctx context.Context, accountID, sessionID string, fields session.Doc) error {
@@ -1207,11 +1245,38 @@ func (s *Store) FindSessions(ctx context.Context, q session.SessionQuery) ([]ses
 // --- hook events ---
 
 func (s *Store) InsertHookEvent(ctx context.Context, ev session.Doc) error {
-	_, err := s.coll(hookEvents).InsertOne(ctx, ev)
+	doc, err := eventDocument(ev)
+	if err != nil {
+		return err
+	}
+	_, err = s.coll(hookEvents).InsertOne(ctx, doc)
 	if err != nil && mongo.IsDuplicateKeyError(err) && isMemoryEvent(ev) {
 		return nil
 	}
+	if refusesDocument(err) {
+		return fmt.Errorf("%w: %w", session.ErrTooLarge, err)
+	}
 	return err
+}
+
+// eventDocument is ev as its document, or a session.ErrTooLarge when no
+// document can hold it, as lineModel has it for a line.
+func eventDocument(ev session.Doc) (bson.Raw, error) {
+	doc, err := bson.Marshal(ev)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", session.ErrTooLarge, err)
+	}
+	size := len(doc)
+	if _, has := ev["_id"]; !has {
+		size += len("\x07_id\x00") + len(bson.ObjectID{}) // the driver adds it
+	}
+	if size > maxDocument {
+		return nil, session.ErrTooLarge
+	}
+	if deeper(doc, maxDepth) {
+		return nil, fmt.Errorf("%w: nested deeper than %d levels", session.ErrTooLarge, maxDepth)
+	}
+	return doc, nil
 }
 
 // isMemoryEvent reports whether ev is a MemorySaved event with a record hash.

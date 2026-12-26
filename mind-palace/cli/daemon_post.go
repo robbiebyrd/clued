@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"time"
 
@@ -19,8 +20,10 @@ const daemonPostTimeout = 2 * time.Second
 // postToDaemon delivers one event document to the local daemon's /event
 // over its Unix socket (its TCP port on Windows only), falling back to the
 // write-ahead log the daemon replays when it is not reachable (the path
-// the hooks use). It returns an error only when neither accepted it.
+// the hooks use), with the time it came, as the replay can be much later. It
+// returns an error only when neither accepted it.
 func postToDaemon(ctx context.Context, ep daemonsock.Endpoint, walPath string, doc session.Doc) error {
+	came := time.Now()
 	err := sendToDaemon(ctx, ep, doc)
 	if err == nil {
 		return nil
@@ -28,7 +31,9 @@ func postToDaemon(ctx context.Context, ep daemonsock.Endpoint, walPath string, d
 	if walPath == "" {
 		return err
 	}
-	if werr := wal.Append(walPath, doc); werr != nil {
+	waiting := maps.Clone(doc)
+	waiting["created_at"] = came.UTC().Format(time.RFC3339Nano)
+	if werr := wal.Append(walPath, waiting); werr != nil {
 		return fmt.Errorf("daemon: %v; wal: %w", err, werr)
 	}
 	return nil

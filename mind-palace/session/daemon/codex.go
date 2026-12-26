@@ -487,8 +487,9 @@ func (w *codexWatch) checkHooks(ctx context.Context) {
 }
 
 // hadHooks reports whether the store knows of a hook event of the session.
-// Only one gives a session a live state, but the daemon sets none for an event
-// from the write-ahead log.
+// Only one gives a session a live state, but not every one does. One that the
+// replay of the write-ahead log has yet to store is found when the daemon asks
+// again.
 func (w *codexWatch) hadHooks(ctx context.Context, id string) (bool, error) {
 	st, account := w.d.opts.Store, w.d.opts.AccountID
 	doc, err := st.GetSession(ctx, account, id)

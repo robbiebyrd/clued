@@ -35,7 +35,21 @@ const gitTimeout = 2 * time.Second
 // after it, so it is the folder's own: GIT_DIR in the environment does not
 // change it, and a folder in no repository has none.
 func Origin(ctx context.Context, dir string) string {
-	return WithoutLogin(run(ctx, dir, "remote", "get-url", "origin"))
+	origin, _ := LookupOrigin(ctx, dir)
+	return origin
+}
+
+// LookupOrigin is Origin with an error when git did not answer in time, or
+// ctx ended first: there may be an origin, and a later call may return it.
+func LookupOrigin(ctx context.Context, dir string) (string, error) {
+	out, err := output(ctx, dir, "remote", "get-url", "origin")
+	switch {
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return "", err
+	case err != nil:
+		return "", nil
+	}
+	return WithoutLogin(strings.TrimSpace(string(out))), nil
 }
 
 // WithoutLogin is a repository's address without the user name and password

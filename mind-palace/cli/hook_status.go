@@ -145,6 +145,7 @@ func (a *App) postSample(ctx context.Context, cfg session.Config, doc session.Do
 		Host:      hostinfo.Read(),
 		Logger:    slog.New(slog.NewTextHandler(a.Stderr, &slog.HandlerOptions{Level: slog.LevelError})),
 		WALPath:   cfg.WalPath,
+		Remote:    true,
 	}
 	if _, err := svc.Handle(ctx, doc); err != nil && !errors.Is(err, ingest.ErrBuffered) {
 		return err

@@ -3,11 +3,12 @@ id: 0307-fj0
 title: A hook event stored late gets its account and its session
 purpose: Events that hooks/event-relay put into events.wal are stored without account_id, and their session may have no record.
 type: bugs
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-24T01:55:38.887Z"
-updated: "2026-12-26T06:08:44.333Z"
+updated: "2026-12-26T08:00:16.218Z"
 started: "2026-12-26T05:58:08.156Z"
+completed: "2026-12-26T08:00:14.555Z"
 tags:
   - capture
   - hooks
@@ -16,15 +17,18 @@ due_date: ""
 planned_start: ""
 planned_end: ""
 order: 0
+links:
+  web:
+    PR 178: https://github.com/robbiebyrd/clued/pull/178
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
   "4":
-    status: pending
+    status: complete
 ---
 
 # A hook event stored late gets its account and its session
@@ -53,9 +57,9 @@ Decide whether events without an account are given one by an existing migration,
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test -race ./session/ingest`: a replayed event has the account and the host, its session exists, and a newer live state stays
-- [ ] VERIFY: `cd mind-palace && go test ./plugin/`: an event that `hooks/event-relay` buffered while the daemon was down is found by a query for the account once the daemon runs
-- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
+- [x] VERIFY: `cd mind-palace && go test -race ./session/ingest`: a replayed event has the account and the host, its session exists, and a newer live state stays
+- [x] VERIFY: `cd mind-palace && go test ./plugin/`: an event that `hooks/event-relay` buffered while the daemon was down is found by a query for the account once the daemon runs
+- [x] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
 
 ## Work Log
 
@@ -64,3 +68,9 @@ Decide whether events without an account are given one by an existing migration,
 ### 2026-12-26T05:58:11.146Z - 2026-12-26: finished on the shared branch; the whole test suite and an independent review run before the pull request.
 
 ### 2026-12-26T06:08:44.333Z - 2026-12-26: the whole test suite passed, and a test with over 2,000 killed processes lost no confirmed event. The independent review found defects in the replay around that; they are being corrected on the branch before the pull request.
+
+### 2026-12-26T06:56:24.941Z - 2026-12-26: second review: for a session without a model the newest waiting model is to win, and last_seen is to be written during the replay instead of at its end. Being corrected.
+
+### 2026-12-26T07:17:10.934Z - 2026-12-26: the newest waiting model wins, the replay's first record of a session never replaces one that is there, and last_seen is written during the replay. The last check is running.
+
+### 2026-12-26T08:00:16.218Z - 2026-12-26: merged (PR 178). Events stored earlier without an account stay as they are, because nothing says whose they were.

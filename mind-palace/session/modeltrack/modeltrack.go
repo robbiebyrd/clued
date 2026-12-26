@@ -29,13 +29,23 @@ const (
 // ModelChanged event; a session the store does not have is ErrNotFound and
 // nothing is recorded. It reports whether the model changed.
 func Observe(ctx context.Context, store session.Store, accountID, sessionID, model string, seq int, at time.Time, source string) (bool, error) {
+	return observe(ctx, store, store.SetModel, accountID, sessionID, model, seq, at, source)
+}
+
+// ObserveLate is Observe for a hook event that is stored later than it came:
+// what a newer event said of the session stays (session.Store.SetModelIfNewest).
+func ObserveLate(ctx context.Context, store session.Store, accountID, sessionID, model string, at time.Time, source string) (bool, error) {
+	return observe(ctx, store, store.SetModelIfNewest, accountID, sessionID, model, -1, at, source)
+}
+
+func observe(ctx context.Context, store session.Store, set func(ctx context.Context, accountID, sessionID, model string, at time.Time) (string, bool, error), accountID, sessionID, model string, seq int, at time.Time, source string) (bool, error) {
 	if model == "" || sessionID == "" {
 		return false, nil
 	}
 	if at.IsZero() {
 		at = time.Now()
 	}
-	previous, changed, err := store.SetModel(ctx, accountID, sessionID, model, at)
+	previous, changed, err := set(ctx, accountID, sessionID, model, at)
 	if err != nil || !changed {
 		return false, err
 	}

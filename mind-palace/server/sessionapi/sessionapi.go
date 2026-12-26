@@ -11,7 +11,7 @@
 //	PUT  /sessions                       UpsertSession          body: session.Session
 //	POST /sessions/{id}/touch            TouchSession           body: {"at": RFC3339}
 //	POST /sessions/{id}/git              SetGitInfoIfMissing    body: {"origin", "branch"}
-//	POST /sessions/{id}/model            SetModel               body: {"model", "at"} → {"previous", "changed"}
+//	POST /sessions/{id}/model            SetModel, SetModelIfNewest  body: {"model", "at", "if_newest"} → {"previous", "changed"}
 //	POST /sessions/{id}/state            SetLiveState           body: {"state", "reason", "at"} → {"previous", "changed"}
 //	POST /sessions/{id}/meta             SetSessionMeta         body: {"fields": {…}}
 //	GET  /sessions/{id}                  GetSession
@@ -66,7 +66,8 @@
 // client's write-ahead log keeps the event). A write of lines of which the
 // store finds some too large (session.LinesTooLarge) stores the others and
 // is 413 too_large too, with the numbers (seq) of the refused ones in the
-// error's problems, as strings.
+// error's problems, as strings. So are hook events that the store can never
+// hold (session.ErrTooLarge), with their places in the request, from 0.
 package sessionapi
 
 import (
@@ -76,7 +77,6 @@ import (
 	"fmt"
 	"net/http"
 	"path"
-	"path/filepath"
 	"regexp/syntax"
 	"strconv"
 	"strings"
@@ -295,12 +295,11 @@ func strs(s []string) []string {
 // must not turn a committed write into a retry (the daemon's rule).
 func writeCtx(r *http.Request) context.Context { return context.WithoutCancel(r.Context()) }
 
-// validID reports whether id is a single safe path element: non-empty, local
-// and without separators. Session, subagent and blob ids are used as file
+// validID is session.SafeID. Session, subagent and blob ids are used as file
 // names by the restore and catch-up code, so they are checked here before
 // they reach the store.
 func validID(id string) bool {
-	return id != "" && id != "." && filepath.IsLocal(id) && filepath.Base(id) == id && !strings.ContainsAny(id, `/\`)
+	return session.SafeID(id)
 }
 
 // idOrInvalid validates the named id, answering 400 when it is unsafe.
@@ -456,11 +455,22 @@ func (a *api) insertHookEvents(w http.ResponseWriter, r *http.Request, account s
 		}
 	}
 	ctx := writeCtx(r)
+	var refused []any // the places of the events that can never be stored, as strings
 	for i, ev := range events {
-		if err := a.store.InsertHookEvent(ctx, ev); err != nil {
-			httpapi.WriteError(w, http.StatusBadGateway, KindStore, fmt.Sprintf("store: %v (inserted %d of %d hook events)", err, i, len(events)))
+		err := a.store.InsertHookEvent(ctx, ev)
+		if errors.Is(err, session.ErrTooLarge) {
+			refused = append(refused, strconv.Itoa(i))
+			continue
+		}
+		if err != nil {
+			httpapi.WriteError(w, http.StatusBadGateway, KindStore, fmt.Sprintf("store: %v (inserted %d of %d hook events)", err, i-len(refused), len(events)))
 			return
 		}
+	}
+	if len(refused) > 0 {
+		httpapi.WriteError(w, http.StatusRequestEntityTooLarge, KindTooLarge,
+			fmt.Sprintf("hook events no document can hold: %d, named by their place in the request; the others are stored", len(refused)), refused...)
+		return
 	}
 	ok(w, map[string]any{"inserted": len(events)})
 }
@@ -469,8 +479,9 @@ func (a *api) insertHookEvents(w http.ResponseWriter, r *http.Request, account s
 func (a *api) setModel(w http.ResponseWriter, r *http.Request, account string) {
 	id := r.PathValue("id")
 	var body struct {
-		Model string    `json:"model"`
-		At    time.Time `json:"at"`
+		Model    string    `json:"model"`
+		At       time.Time `json:"at"`
+		IfNewest bool      `json:"if_newest"`
 	}
 	if !idOrInvalid(w, "session id", id) || !a.decode(w, r, &body) {
 		return
@@ -482,7 +493,11 @@ func (a *api) setModel(w http.ResponseWriter, r *http.Request, account string) {
 	if body.At.IsZero() {
 		body.At = time.Now()
 	}
-	previous, changed, err := a.store.SetModel(writeCtx(r), account, id, body.Model, body.At)
+	set := a.store.SetModel
+	if body.IfNewest {
+		set = a.store.SetModelIfNewest
+	}
+	previous, changed, err := set(writeCtx(r), account, id, body.Model, body.At)
 	if err != nil {
 		storeError(w, err)
 		return

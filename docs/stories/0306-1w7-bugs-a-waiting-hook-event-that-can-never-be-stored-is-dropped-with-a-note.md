@@ -3,11 +3,12 @@ id: 0306-1w7
 title: A waiting hook event that can never be stored is dropped with a note
 purpose: Such an event stays in events.wal and is sent again at every replay.
 type: bugs
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-24T01:55:34.882Z"
-updated: "2026-12-26T06:08:43.791Z"
+updated: "2026-12-26T08:00:15.863Z"
 started: "2026-12-26T05:58:07.812Z"
+completed: "2026-12-26T08:00:07.815Z"
 tags:
   - capture
   - hooks
@@ -16,13 +17,16 @@ due_date: ""
 planned_start: ""
 planned_end: ""
 order: 0
+links:
+  web:
+    PR 178: https://github.com/robbiebyrd/clued/pull/178
 progress:
   "1":
-    status: pending
+    status: complete
   "2":
-    status: pending
+    status: complete
   "3":
-    status: pending
+    status: complete
 ---
 
 # A waiting hook event that can never be stored is dropped with a note
@@ -47,9 +51,9 @@ The replay, and the first insert, drop it and log one line with the session and 
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && MIND_PALACE_TEST_MONGODB_URI=… go test -race ./session/ingest ./session/mongosession ./session/remotesession ./server/sessionapi`: an event that no document can hold is dropped with one log line and leaves nothing in the file, locally and through a server
-- [ ] VERIFY: The same tests: an event that fails because the store is down still waits
-- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
+- [x] VERIFY: `cd mind-palace && MIND_PALACE_TEST_MONGODB_URI=… go test -race ./session/ingest ./session/mongosession ./session/remotesession ./server/sessionapi`: an event that no document can hold is dropped with one log line and leaves nothing in the file, locally and through a server
+- [x] VERIFY: The same tests: an event that fails because the store is down still waits
+- [x] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
 
 ## Work Log
 
@@ -58,3 +62,9 @@ The replay, and the first insert, drop it and log one line with the session and 
 ### 2026-12-26T05:58:10.664Z - 2026-12-26: finished on the shared branch; the whole test suite and an independent review run before the pull request.
 
 ### 2026-12-26T06:08:43.791Z - 2026-12-26: the whole test suite passed, and a test with over 2,000 killed processes lost no confirmed event. The independent review found defects in the replay around that; they are being corrected on the branch before the pull request.
+
+### 2026-12-26T06:56:24.385Z - 2026-12-26: second review: one rule for session ids is to be shared by the server and the replay, and PROTOCOL.md is to say in both places that an event that can never be stored is dropped.
+
+### 2026-12-26T07:17:10.310Z - 2026-12-26: the server, the replay and the hooks now share one rule for session ids, and PROTOCOL.md says in both places that an event that can never be stored is dropped. The last check is running.
+
+### 2026-12-26T08:00:15.863Z - 2026-12-26: merged (PR 178). A server must have this version to answer 413 for an event that can never be stored; with an older one such an event waits as before.

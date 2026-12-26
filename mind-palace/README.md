@@ -369,7 +369,8 @@ when `MIND_PALACE_TEST_MONGODB_URI` points at a MongoDB.
 disabled, such as `privacy-redact`), `claudeAppConfigPath` (the Claude app
 config the account id is read from) and `devRepoPath` (read by the
 plugin's `scripts/clued` shim, not by the binary). `walPath` is the write-ahead
-log (default `events.wal` next to the config file; an absolute path or
+log (default `events.wal` next to the config file; in a folder that you can
+write to, for the files beside it; an absolute path or
 `~/…`, a relative one is ignored). Environment variables override the file:
 `CLUED_MONGO_URL`, `CLUED_DB_NAME`, `CLUED_PORT`, `CLUED_PROJECTS_DIR`,
 `CLUED_FILE_HISTORY_DIR`, `CLUED_CLAUDE_APP_CONFIG_PATH`, `CLUED_WAL_PATH`.
@@ -397,7 +398,7 @@ mind-palace session backfill --codex            # Codex's rollout files under co
 mind-palace session daemon [--addr host:port]   # capture (POST /event, /publish) on <config dir>/daemon.sock; live events on 127.0.0.1:8085; Claude Code's OTLP export over TLS on 127.0.0.1:8087
 mind-palace session status                      # what the daemon says of its Codex capture: sessions without hooks, files not stored further
 mind-palace session mcp                         # session tools only, over stdio
-mind-palace session whoami                      # remote mode: the token's name, account and projects
+mind-palace session whoami                      # remote mode: the token's name, account and projects, and this folder's project
 mind-palace hook run --agent claude-code --background   # run by the async hooks: capture one event (local: the daemon; remote: the server, the transcript delta, the code sync) and warm the context cache
 mind-palace session code-sync [--full] [--dry-run] [--path DIR]   # remote mode: sync a worktree's code now, no budget
 mind-palace session code-sync status [--path DIR]                 # the local code sync state per worktree
@@ -543,7 +544,7 @@ the tools use, the port has hourly aggregates for analytics
 | `session/daemonsock` | How local clients reach the daemon: the Unix socket `<config dir>/daemon.sock` (`socketPath`, `CLUED_SOCKET_PATH`; absolute or `~/…`) everywhere but Windows, the dialer that checks the socket file (a socket of the user's, never a symlink) before each dial, the health probe with the TCP port's state (`X-Clued-Tcp`) and the OTLP receiver's (`X-Clued-Otlp`); capture data (`/event`, `/publish`) and `events tail --daemon` never go to the TCP port there, which the daemon answers `403` for the capture routes. The daemon side is `session/daemon/socket.go` (folder rules: only the default config folder is ever tightened; the `daemon.lock` flocks next to the socket and the WAL (folders resolved, so one folder is locked once; an absolute WAL in a folder not writable by everyone), each with a `daemon.pid` (pid and socket) that the hooks stop the daemon by, never by name, waited for while an old daemon stops; umask-077 bind before any goroutine starts; TCP optional when a socket is used, retried every 30 s); `socktest` serves a handler on a socket in tests |
 | `session/daemonstart` | Starts the daemon from a hook when none answers (the `daemon-start` listener of a Codex session start; `ForCodex` says when): the binary through the launcher `bin/clued-hook --locate`, `daemon.binary`, the stop of a daemon started from another binary or before the binary was last built, by its pid rules (`daemon.pid`, else the `lsof` listener holding no `daemon.lock`, checked with `ps -ww` to be the user's `mind-palace session daemon`), the detached `session daemon` with its output added to `daemon.log`, and `daemon.start.lock` so starts that run at once launch one |
 | `session/tail` | Polling line tailer, directory change watcher and the session artifact watchers built on them (polling only: fsnotify misses new files on macOS) |
-| `session/wal` | The write-ahead log that holds session documents until a store accepts them |
+| `session/wal` | The write-ahead log that holds session documents until a store accepts them, shared by several processes: file locks, one replay at a time, event files for writers without a lock (PROTOCOL.md §4.2.1) |
 | `session/backfill` | Loads existing transcripts from Claude Code's projects directory, or Codex's rollout files (`codex.go`), into a session store |
 | `session/enrich` | The enrichment loop: runs the registered enrichers over stored documents |
 | `session/enrichers` | The enrichers themselves (tool, line and intent classifiers, error flag, Bash outcome, edit diff stats, usage, thinking and message stats, skill detection, hook linking, search text, embedding, privacy redaction, …) |

@@ -6,7 +6,7 @@ type: feat
 status: in_progress
 priority: "3"
 created: "2026-12-21T14:50:52.384Z"
-updated: "2026-12-26T06:06:00.851Z"
+updated: "2026-12-26T07:30:06.405Z"
 started: "2026-12-24T01:29:09.136Z"
 tags:
   - codex
@@ -80,3 +80,7 @@ Catch-up accepts the Codex root, places files with the code of 0223-pzk and keep
 ### 2026-12-26T05:56:12.698Z - 2026-12-26: finished on its branch, with the guide's pages; an independent review is running before the pull request.
 
 ### 2026-12-26T06:05:22.276Z - 2026-12-26: the independent review found seven defects on the unmerged branch. They are being corrected, each with a test, before the pull request.
+
+### 2026-12-26T06:53:20.597Z - 2026-12-26: all seven findings of the review are corrected on the branch, with tests, and main is merged into it. A second independent review of the corrections is running before the pull request.
+
+### 2026-12-26T07:30:06.404Z - 2026-12-26: the second independent review confirmed further findings on the unmerged branch, about sessions in excluded folders and about sending after a failed request. They are being corrected, each with a test, before the pull request. The whole test suite passed on the state before.
