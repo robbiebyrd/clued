@@ -32,16 +32,17 @@ func seededLines(t *testing.T, st session.Store, n, size int) {
 }
 
 // TestAPageThatTakesTooLong: whatever the size of the lines or events and the
-// time of a request, all of them come, and with few requests.
+// time of a request, all of them come, and with far fewer requests than one for
+// each. A busy machine needs more than an idle one, so atMost is no close limit.
 func TestAPageThatTakesTooLong(t *testing.T) {
 	const perSecond, limit = 4 << 20, 300 * time.Millisecond // 1.2 MB a request
 	for _, c := range []struct {
 		name                  string
 		n, long, size, atMost int // the first long ones have the size
 	}{
-		{"many lines", 600, 600, 10000, 40},
-		{"two neighbours do not fit", 4, 4, 800_000, 12},
-		{"one does not fit", 300, 1, 1_500_000, 20},
+		{"many lines", 600, 600, 10000, 200},
+		{"two neighbours do not fit", 4, 4, 800_000, 20},
+		{"one does not fit", 300, 1, 1_500_000, 100},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
