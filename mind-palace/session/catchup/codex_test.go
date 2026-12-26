@@ -6,12 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -43,6 +46,8 @@ type codexServer struct {
 	lost func() error
 	// lines sees each write of a session's lines before it is stored.
 	lines func(ctx context.Context, lines []session.TranscriptLine) error
+	// session is called before a session is read.
+	session func(ctx context.Context) error
 	// model is called before a session's model is set.
 	model func(ctx context.Context) error
 	// record sees each session record that is sent.
@@ -82,6 +87,11 @@ func (s *codexServer) write(ctx context.Context, bytes int, store func() error) 
 
 func (s *codexServer) GetSession(ctx context.Context, account, id string) (session.Doc, error) {
 	_ = s.count("session")
+	if s.session != nil {
+		if err := s.session(ctx); err != nil {
+			return nil, err
+		}
+	}
 	return s.Store.GetSession(ctx, account, id)
 }
 
@@ -470,7 +480,9 @@ func TestCodexASessionOfManyFilesDoesNotHoldTheSweep(t *testing.T) {
 	f.backlog(400, 12<<10, 2*time.Hour)
 	text := rollout(codexOther, codexOther, created, "/w", 1)
 	f.write(codexName("11-00-00", codexOther), text)
-	f.c.Budget = 3 * time.Second
+	from := time.Now()
+	(&codexRun{Codex: f.c, rules: shortHash("")}).loadSession(codexThread)
+	f.c.Budget = 100 * time.Since(from) // a read for each file would take 400 times as long
 	f.clean()
 	f.same(codexOther, "", text)
 }
@@ -482,7 +494,7 @@ func TestCodexASweepWithoutTimeIsNoted(t *testing.T) {
 	mkdir(t, f.stateDir)
 	path := f.write(codexName("10-00-00", codexThread), `{"no end`)
 	f.aged(path, 2*time.Hour)
-	r := &codexRun{Codex: f.c, rules: shortHash(""), deadline: time.Now()}
+	r := &codexRun{Codex: f.c, rules: shortHash(""), now: time.Now, deadline: time.Now()}
 	r.sweep(context.Background())
 	if len(r.rep.Notes) != 1 || !strings.Contains(r.rep.Notes[0], "before a changed file was tried") {
 		t.Errorf("notes = %q", r.rep.Notes)
@@ -491,7 +503,7 @@ func TestCodexASweepWithoutTimeIsNoted(t *testing.T) {
 		t.Errorf("since = %v passes a file that was not looked at", st.Since)
 	}
 	f.clean()
-	r = &codexRun{Codex: f.c, rules: shortHash(""), deadline: time.Now()}
+	r = &codexRun{Codex: f.c, rules: shortHash(""), now: time.Now, deadline: time.Now()}
 	r.sweep(context.Background())
 	if len(r.rep.Notes) != 0 {
 		t.Errorf("notes = %q with nothing left to do", r.rep.Notes)
@@ -1389,6 +1401,201 @@ func TestCodexAFailureHoldsOnlyItsFile(t *testing.T) {
 	f.same(codexThread, "", bad)
 }
 
+// The state says for each sessions folder up to when its files are sent, and
+// nothing for one that is not there.
+func TestCodexEachSessionsFolderHasItsOwnState(t *testing.T) {
+	for name, between := range map[string]func(t *testing.T, f *codexFixture){
+		"another folder": func(t *testing.T, f *codexFixture) {
+			a := f.c.Root
+			f.c.Root = codex.Root(t.TempDir())
+			f.clean()
+			f.long(time.Second)
+			f.c.Root = a
+		},
+		"the folder is away": func(t *testing.T, f *codexFixture) {
+			if err := os.Rename(f.root, f.root+".away"); err != nil {
+				t.Fatal(err)
+			}
+			f.clean()
+			f.long(time.Second)
+			if err := os.Rename(f.root+".away", f.root); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCodexFixture(t)
+			text, more := rollout(codexThread, codexThread, created, "/w", 1), codexLines("the last words", 1)
+			path := f.write(codexName("10-00-00", codexThread), text)
+			f.aged(path, time.Hour)
+			f.clean()
+			appendTo(t, path, more)
+			f.aged(path, time.Minute)
+			(&codexRun{Codex: f.c}).updateFolder(func(st *codexState) { st.Since = time.Now().Add(-10 * time.Minute) })
+			between(t, f)
+			f.clean()
+			f.same(codexThread, "", text, more)
+		})
+		t.Run(name+", a slow file", func(t *testing.T) {
+			f, _, text, more := blocked(t)
+			between(t, f)
+			f.long(20 * time.Second)
+			f.clean()
+			f.same(codexThread, "", text, more)
+		})
+	}
+}
+
+// A way to the server that ends large requests, with whatever error, gets
+// smaller ones.
+func TestCodexABatchThatFailsBecomesSmaller(t *testing.T) {
+	f := newCodexFixture(t)
+	text := rollout(codexThread, codexThread, created, "/w", 1) + codexLong("one", 400, 4096)
+	path := f.write(codexName("10-00-00", codexThread), text)
+	f.st.put = func(_ context.Context, bytes int) error {
+		if bytes > 200<<10 {
+			return errors.New("504 Gateway Timeout")
+		}
+		return nil
+	}
+	for range 20 {
+		f.relay(path)
+	}
+	f.same(codexThread, "", text)
+}
+
+// A server that hangs says nothing of a small file. The next hook tries again.
+func TestCodexASmallBatchIsNotSlow(t *testing.T) {
+	hang := func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+	for name, hangs := range map[string]func(st *codexServer, on bool){
+		"the lines": func(st *codexServer, on bool) {
+			if st.put = nil; on {
+				st.put = func(ctx context.Context, _ int) error { return hang(ctx) }
+			}
+		},
+		"the session": func(st *codexServer, on bool) {
+			if st.session = nil; on {
+				st.session = hang
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCodexFixture(t)
+			text := rollout(codexThread, codexThread, created, "/w", 1)
+			path := f.write(codexName("10-00-00", codexThread), text)
+			hangs(f.st, true)
+			for i := range codexCuts + 1 {
+				ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+				if i == 0 {
+					ctx, cancel = context.WithTimeout(context.Background(), codexSlow+200*time.Millisecond)
+				}
+				c := f.c
+				c.Paths = []string{path}
+				rep := c.Run(ctx)
+				cancel()
+				if want := map[bool]int{true: 1}[i == 0]; len(rep.Notes) != want {
+					t.Errorf("notes = %q, want %d", rep.Notes, want)
+				}
+			}
+			if slow := f.folder().Slow; len(slow) != 0 {
+				t.Errorf("slow = %v", slow)
+			}
+			hangs(f.st, false)
+			f.clean(path)
+			f.same(codexThread, "", text)
+		})
+	}
+}
+
+// The files that changed can be so many that a run cannot look at the first line
+// of each. Each run then gets further, also when since cannot move.
+func TestCodexASweepGoesOnWhereTheLastOneEnded(t *testing.T) {
+	f := newCodexFixture(t)
+	f.backlog(100, 0, 2*time.Hour)
+	bad := f.write(codexName("09-00-00", codexOther), rollout(codexOther, codexOther, created, "/w", 1))
+	f.aged(bad, 3*time.Hour)
+	refuse := errors.New("the server says no")
+	f.st.lines = func(_ context.Context, lines []session.TranscriptLine) error {
+		if lines[0].SessionID == codexOther {
+			return refuse
+		}
+		return nil
+	}
+	(&codexRun{Codex: f.c, now: time.Now}).updateFolder(func(st *codexState) { st.Since = time.Now().Add(-4 * time.Hour) })
+	const last = "01a2b000-0000-7000-8000-000000000009"
+	text := rollout(last, last, created, "/w", 1)
+	f.write(codexName("11-00-00", last), text)
+	for range 20 {
+		r := f.c.run()
+		at := time.Now()
+		r.now = func() time.Time { at = at.Add(f.c.Budget / 30); return at } // 30 looks at the time make a run
+		r.sweep(context.Background())
+	}
+	f.same(last, "", text)
+}
+
+// Only an error of the file system is one of the file.
+func TestCodexARefusedConnectionIsNoUnreadableFile(t *testing.T) {
+	f := newCodexFixture(t)
+	text := rollout(codexThread, codexThread, created, "/w", 1)
+	path := f.write(codexName("10-00-00", codexThread), text)
+	f.st.put = func(context.Context, int) error {
+		return fmt.Errorf("remote: %w", &url.Error{Op: "Put", URL: "https://clued.test", Err: &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.EPERM)}})
+	}
+	if rep := f.relay(path); len(rep.Notes) != 1 || strings.Contains(rep.Notes[0], codex.Unreadable) {
+		t.Errorf("notes = %q", rep.Notes)
+	}
+	f.st.put = nil
+	f.clean(path)
+	f.same(codexThread, "", text)
+}
+
+func TestCodexUnreadableFoldersAreOneNote(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads every folder")
+	}
+	f := newCodexFixture(t)
+	for i := range maxCodexNoted + 8 {
+		dir := filepath.Join(f.root, "2026", "11", fmt.Sprint(i))
+		mkdir(t, dir)
+		if err := os.Chmod(dir, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	}
+	if rep := f.relay(); len(rep.Notes) != 1 || !strings.Contains(rep.Notes[0], fmt.Sprint(maxCodexNoted+8)) {
+		t.Errorf("notes = %q, want one with the count", rep.Notes)
+	}
+	f.clean()
+}
+
+// A time in the future is one of a clock that was ahead.
+func TestCodexATryInTheFutureDoesNotCount(t *testing.T) {
+	ahead := time.Now().Add(24 * time.Hour)
+	f, _, text, more := blocked(t)
+	(&codexRun{Codex: f.c}).updateFolder(func(st *codexState) {
+		for _, l := range st.Slow {
+			l.Tried = ahead
+		}
+	})
+	f.long(20 * time.Second)
+	f.clean()
+	f.same(codexThread, "", text, more)
+
+	f = newCodexFixture(t)
+	path := f.write(codexName("10-00-00", codexThread), `{"type":"other"}`+"\n")
+	f.relay(path)
+	r := f.c.run()
+	st := r.loadSession(codexThread)
+	for _, file := range st.Files {
+		file.Tried = ahead
+	}
+	r.saveSession(codexThread, st)
+	write(t, path, text)
+	f.clean(path)
+	f.same(codexThread, "", text)
+}
+
 // tooSlow makes a write that has the text, or any when it is empty, take the
 // time given.
 func (f *codexFixture) tooSlow(text string, takes time.Duration) {
@@ -1425,7 +1632,7 @@ func blocked(t *testing.T) (f *codexFixture, path, text, more string) {
 	path = f.write(codexName("10-00-00", codexThread), text)
 	f.clean(path)
 	f.tooSlow("HUGE", time.Second)
-	more = codexLines("HUGE", 1) + codexLines("after it", 1)
+	more = codexLong("HUGE", 1, codexMinChunk) + codexLines("after it", 1)
 	appendTo(t, path, more)
 	f.c.Budget = 200 * time.Millisecond
 	for i := 0; i < 20 && len(f.folder().Slow) == 0; i++ {
@@ -1454,8 +1661,11 @@ func TestCodexALineThatNeedsLongerGetsALongTry(t *testing.T) {
 	}
 	f.clean()
 	f.same(codexThread, "", text, more)
-	if st := f.folder(); len(st.Slow) != 0 || st.Long != nil {
+	if st := f.folder(); len(st.Slow) != 0 {
 		t.Errorf("state = %+v", st)
+	}
+	if _, err := os.Stat((&codexRun{Codex: f.c}).longPath()); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the state still names the long try: %v", err)
 	}
 	if rep := f.long(time.Second); !reflect.DeepEqual(rep, CodexReport{}) {
 		t.Errorf("a long try without a line for it: %+v", rep)
@@ -1499,7 +1709,7 @@ func TestCodexAFileThatIsTooLongToFindItsPlace(t *testing.T) {
 	f := newCodexFixture(t)
 	f.c.ExcludePaths = []string{"/secret"}
 	f.c.Excluded = func(dir string) bool { time.Sleep(10 * time.Millisecond); return dir == "/secret" }
-	text := rollout(codexThread, codexThread, created, "/w", 1) + strings.Repeat(codexTurn("/w", "m"), 100)
+	text := rollout(codexThread, codexThread, created, "/w", 1) + strings.Repeat(codexTurn("/w", "m"), 100) + codexLong("long", 1, codexMinChunk)
 	path := f.write(codexName("10-00-00", codexThread), text)
 	hook := func() CodexReport {
 		t.Helper()

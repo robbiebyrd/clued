@@ -195,8 +195,8 @@ func relayCodex(ctx context.Context, cfg session.Config, configDir string, svc *
 	problems.codex(c.Run(ctx))
 }
 
-// codexLongBudget is how long the long try of a line may take. Tests shorten it.
-var codexLongBudget = time.Minute
+// codexLongBudget is how long the long try of a line may take.
+const codexLongBudget = time.Minute
 
 // relayCodexLong gives a rollout line that relayCodex had no time for its long
 // try, when one is due. It comes last, in the background, so no agent and no

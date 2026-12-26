@@ -827,7 +827,7 @@ Nothing stays resident. In remote mode:
   that finds the lock held leaves the work to the next hook.
 - With `codexCapture` on, the hooks of Codex (`hook run --agent codex
   --background`) send the new lines of Codex's rollout files the same way, with
-  their state in the same folder (`codex.json`, `codex-<hash>.json`). The server
+  their state in the same folder (`codex.<hash>.json`, `codex-<hash>.json`). The server
   must keep such lines (the capability `transcriptLines`, which `server run`
   has); an older one gets none, and `hook.log` says so once. See
   [clued in Codex](codex.md#what-is-recorded).

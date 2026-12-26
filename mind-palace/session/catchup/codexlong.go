@@ -2,6 +2,7 @@ package catchup
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -40,7 +41,8 @@ type codexSlowFile struct {
 	Noted bool      `json:"noted,omitempty"`
 }
 
-// codexLongTry says which session's lock is held for longer than a hook does.
+// codexLongTry says which session's lock is held for longer than a hook does,
+// whichever sessions folder the session is in.
 type codexLongTry struct {
 	Lock  string    `json:"lock"`
 	Until time.Time `json:"until"`
@@ -49,7 +51,7 @@ type codexLongTry struct {
 // slowest is the file whose long try is due, the one tried longest ago first.
 func (st codexState) slowest() (rel string) {
 	for name, f := range st.Slow {
-		if time.Since(f.Tried) < codexLongEvery {
+		if ago(f.Tried) < codexLongEvery {
 			continue
 		}
 		if best := st.Slow[rel]; best == nil || f.Tried.Before(best.Tried) || f.Tried.Equal(best.Tried) && name < rel {
@@ -89,6 +91,9 @@ func (c Codex) RunLong(ctx context.Context) CodexReport {
 	if rel == "" || !r.accepted(ctx) {
 		return r.rep
 	}
+	if _, err := os.Stat(string(r.Root)); err != nil {
+		return r.rep // the folder can be away for now
+	}
 	info, err := os.Lstat(filepath.Join(string(r.Root), rel))
 	id, ready := "", false
 	if err == nil {
@@ -99,10 +104,14 @@ func (c Codex) RunLong(ctx context.Context) CodexReport {
 		return r.rep
 	}
 	lock := r.lockPath(id)
-	r.updateFolder(func(st *codexState) {
-		st.Long = &codexLongTry{Lock: filepath.Base(lock), Until: time.Now().Add(codexLongWait + r.Budget + codexAfterLong).UTC()}
-	})
-	defer r.updateFolder(func(st *codexState) { st.Long = nil })
+	raw, err := json.Marshal(codexLongTry{Lock: filepath.Base(lock), Until: time.Now().Add(codexLongWait + r.Budget + codexAfterLong).UTC()})
+	if err == nil {
+		err = writeFile(r.longPath(), raw)
+	}
+	if err != nil {
+		r.note("the state cannot be saved: %v", err)
+	}
+	defer os.Remove(r.longPath())
 	release, held, err = waitLock(ctx, lock, time.Now().Add(codexLongWait), nil)
 	if err != nil {
 		r.note("%v", err)
@@ -184,10 +193,12 @@ func (st *codexState) lookBackTo(at time.Time) {
 	}
 }
 
+func (r *codexRun) longPath() string { return filepath.Join(r.StateDir, "codex-long.json") }
+
 // heldForLong reports whether a long try has the lock, for which no hook waits.
 func (r *codexRun) heldForLong(lock string) bool {
-	st, _ := r.loadFolder()
-	return st.Long != nil && st.Long.Lock == filepath.Base(lock) && time.Now().Before(st.Long.Until)
+	var try codexLongTry
+	return readState(r.longPath(), &try) && try.Lock == filepath.Base(lock) && time.Now().Before(try.Until)
 }
 
 // keepFresh keeps a lock that is held for longer than staleAfter from being

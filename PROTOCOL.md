@@ -1687,7 +1687,9 @@ not stored further, excluded folders and lines that are too large are as in sect
 `agent_transcript_path`), whatever their age. Then those that changed since the last
 run, on the first run those of the last 24 hours, found by listing the folder. Of
 these the ones that were tried longest ago come first. Files that a session's full state
-(500 files, below) may have dropped come last. A path that leaves the folder,
+(500 files, below) may have dropped come last. When there are more changed files than a
+run has the time to look at, it sends of those it has seen, and the next one goes on
+with the others (`next` in the state). A path that leaves the folder,
 that is no regular file or whose name is no rollout's is not read, and noted once in
 `hook.log`.
 
@@ -1705,24 +1707,28 @@ on for the other sessions.
 at most 3 of the relay's 5 seconds; only the search for the place of a file that is
 new to it may take until the relay's end. What is left is for the next run, of any
 session's event. A batch is at most 500 lines and about 512 KiB of the file at first. That
-becomes up to 2 MiB while the server is fast, and as little as 32 KiB after a batch that
-the time was too short for. After each batch the state is saved. A run that is killed
+becomes up to 2 MiB while the server is fast, and as little as 32 KiB after batches that
+the time was too short for or that failed. After each batch the state is saved. A run that is killed
 before that sends the batch again, under the same numbers, so no line is lost or
-stored twice. When the time ended before a single line was sent, `hook.log` says so. It
-also says so when the time ended before the first of the changed files that no event
-names was tried.
+stored twice. When the time ended before a single line was sent, `hook.log` says so,
+but not when the run had less than 1.5 seconds for the file, nor when the file was put
+into `slow` (below), of which only a long try that failed is noted. It also says so
+when the time ended before the first of the changed files that no event names was tried.
 
 **Long tries.** A line can need longer than that, and then every run would cut it off.
 It is not passed. When the time was too short for a batch that cannot be smaller (one
 line, or 32 KiB), or to find the file's place, which reads all of it, the file is put
 into `slow` and the runs leave it alone. That is so after 1.5 seconds, or at the third
-run in a row that had less. The last listener of a Codex hook, `codex-long-try`, then
+run in a row that had less. A batch, or a file without a place, of less than 32 KiB is
+never the reason: then it is the server that hangs, and the next run tries again. For
+a larger one the two cannot be told apart, so it can wait 10 minutes for a server that
+only hung. The last listener of a Codex hook, `codex-long-try`, then
 gives the file up to 60 seconds, for each request too. By then the hook has done its
 other work, and Codex waits for none of it. One such try runs at a time, for one file.
 After the first batch that gets through it goes on for 3 seconds, and the file is the
 runs' again. When it fails, `hook.log` names the file and the line, if it has come to
 one, once, and the next one comes after 10 minutes. While it goes on it has the
-session's lock, and `long` in the state says so: a run that needs the lock then does
+session's lock, and `codex-long.json` says so: a run that needs the lock then does
 not wait, and the lines come with a later one.
 
 **Runs at once.** A session is worked on by one run at a time. A run whose event names
@@ -1747,7 +1753,10 @@ that is not stored further is noted once for each `reason` of section 4.3.1 (onl
 names it or it changes. With `unreadable`, `not-taken` and `previous-file`, which can
 pass while the file stays the same, it is tried again every 10 minutes by the hook of
 any session, until 30 days after its last change. `since` waits for it that long. It
-waits as well for a folder that cannot be read, which is noted once. `session status`
+waits as well for folders that cannot be read, which are one note with their number,
+again only when they are others. Only an error of the file system is `unreadable`; a
+connection that the system refuses is a failure of the server. A last try that lies in
+the future, by a clock that was ahead, counts as none. `session status`
 does not know of these: it asks the daemon.
 
 **The model.** The models that a file's lines name are set once the lines are on the
@@ -1761,12 +1770,14 @@ status` keeps under `limits/`, or else the server's newest one.
 
 **State**, in `~/.claude/plugins/data/clued/catchup/`, files with mode `0600`:
 
-- `codex.json`, for the whole folder. `since` is the time up to which changed files are
-  sent, or need not be:
+- `codex.<first 16 hex digits of the SHA-256 of the path of codexSessionsDir>.json`, for
+  that folder. `since` is the time up to which changed files are sent, or need not be.
+  It does not move while the folder is missing or holds no rollout file. `next` is the
+  changed file that the next run looks at first, when the last one did not get to all:
 
   ```json
-  {"version": 1, "since": "<RFC3339>", "refused": {"server": "<URL>", "at": "<RFC3339>"}, "noted": ["<hash of a path>"], "pruned": "<RFC3339>",
-   "slow": {"2026/12/23/rollout-….jsonl": {"line": 3, "mtime": "…", "tried": "…", "noted": true}}, "long": {"lock": "codex-17.lock", "until": "<RFC3339>"}}
+  {"version": 1, "since": "<RFC3339>", "refused": {"server": "<URL>", "at": "<RFC3339>"}, "noted": ["<hash of a path>"], "pruned": "<RFC3339>", "next": "2026/12/23/rollout-….jsonl",
+   "slow": {"2026/12/23/rollout-….jsonl": {"line": 3, "mtime": "…", "tried": "…", "noted": true}}}
   ```
 
   `slow` is the files that wait for a long try, at most 32, with the line that was cut
@@ -1798,12 +1809,15 @@ status` keeps under `limits/`, or else the server's newest one.
    "files": {"2026/12/23/rollout-….jsonl": {"session_id": "…", "size": 0, "mtime": "…", "partial": false, "offset": 0, "cwd": "…", "last_start": 0, "last_hash": "…"}}}
   ```
 
+- `codex-long.json`, `{"lock": "codex-17.lock", "until": "<RFC3339>"}`, while a long try
+  goes on, of whichever folder.
+
 - `codex.lock`, `codex-sweep.lock`, `codex-long.lock` and `codex-00.lock` to `codex-63.lock`, which the
   sessions share. They stay.
 
 The state holds no content. A state that is missing, damaged or of another version,
 or one made with other `excludePaths`, is made anew from what the server has, by the
-rules of section 4.3.1. Without `codex.json` the run looks back 24 hours again. A
+rules of section 4.3.1. Without the state of the folder the run looks back 24 hours again. A
 session's state goes 30 days after its last change. The state of Claude Code's
 sessions, above, is not touched.
 

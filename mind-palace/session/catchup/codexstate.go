@@ -19,7 +19,8 @@ import (
 )
 
 // The state of the Codex catch-up lies beside that of Claude Code's sessions:
-// codex.json for the whole folder, and codex-<hash of the id>.json for each
+// codex.<hash of its path>.json for a sessions folder, codex-long.json while a
+// long try goes on, and codex-<hash of the id>.json for each
 // session, with codex-<hash>-looked.json when folders are excluded, or only
 // codex-<hash>-excluded.json for a session that was in one. It
 // holds paths, ids, numbers, hashes and times, and nothing of what a line says.
@@ -50,12 +51,15 @@ const (
 	codexLocks = 64
 )
 
-// codexState is what the catch-up knows of the whole folder.
+// codexState is what the catch-up knows of a sessions folder.
 type codexState struct {
 	Version int `json:"version"`
 	// Since is the time up to which the files are looked after: one that did
 	// not change later needs nothing.
 	Since time.Time `json:"since"`
+	// Next is the file, by its path below the root, that the next run looks at
+	// first, when the last one did not get to all that changed after Since.
+	Next string `json:"next,omitempty"`
 	// Refused is the server that does not take the lines of Codex.
 	Refused *codexRefusal `json:"refused,omitempty"`
 	// Noted is the hashes of the paths that were reported: no rollout files, or
@@ -65,8 +69,6 @@ type codexState struct {
 	// Slow is the files that wait for a long try, by the path below the root.
 	// Since does not wait for them.
 	Slow map[string]*codexSlowFile `json:"slow,omitempty"`
-	// Long is the long try that goes on.
-	Long *codexLongTry `json:"long,omitempty"`
 }
 
 type codexRefusal struct {
@@ -149,9 +151,13 @@ func readState(path string, out any) bool {
 	return err == nil && len(raw) <= maxCodexState && json.Unmarshal(raw, out) == nil
 }
 
+func (r *codexRun) folderPath() string {
+	return filepath.Join(r.StateDir, "codex."+shortHash(filepath.Clean(string(r.Root)))+".json")
+}
+
 // loadFolder is the state of the folder. known is false for a new one.
 func (r *codexRun) loadFolder() (st codexState, known bool) {
-	if !readState(filepath.Join(r.StateDir, "codex.json"), &st) || st.Version != codexStateVersion {
+	if !readState(r.folderPath(), &st) || st.Version != codexStateVersion {
 		st = codexState{Version: codexStateVersion}
 	}
 	maps.DeleteFunc(st.Slow, func(_ string, f *codexSlowFile) bool { return f == nil })
@@ -172,7 +178,7 @@ func (r *codexRun) updateFolder(change func(*codexState)) {
 		change(&st)
 		var raw []byte
 		if raw, err = json.Marshal(st); err == nil {
-			err = writeFile(filepath.Join(r.StateDir, "codex.json"), raw)
+			err = writeFile(r.folderPath(), raw)
 		}
 	}
 	if err != nil {

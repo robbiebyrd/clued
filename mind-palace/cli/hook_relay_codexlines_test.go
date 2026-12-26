@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,7 +12,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -385,7 +386,7 @@ func TestHookRelaySendsNoCodexLineToAnOldServer(t *testing.T) {
 	if len(lines) != 1 || !strings.Contains(lines[0], "capability transcriptLines") || strings.Contains(lines[0], relayToken) {
 		t.Errorf("hook.log = %q, want one note", lines)
 	}
-	raw, err := os.ReadFile(filepath.Join(c.configDir, catchupDirName, "codex.json"))
+	raw, err := os.ReadFile(c.folderState())
 	if err != nil || !strings.Contains(string(raw), `"refused"`) {
 		t.Errorf("the catch-up state is %s, %v", raw, err)
 	}
@@ -425,11 +426,10 @@ func TestHookRelayKeepsTheOffsetOfCodexWithoutTheServersCount(t *testing.T) {
 	}
 }
 
-// quickLongTry shortens the long try of a line.
-func quickLongTry(t *testing.T) {
-	old := codexLongBudget
-	codexLongBudget = 500 * time.Millisecond
-	t.Cleanup(func() { codexLongBudget = old })
+// folderState is the path of what the catch-up knows of the sessions folder.
+func (c *codexRelay) folderState() string {
+	sum := sha256.Sum256([]byte(c.root))
+	return filepath.Join(c.configDir, catchupDirName, "codex."+hex.EncodeToString(sum[:8])+".json")
 }
 
 // What is masked or excluded never leaves the machine.
@@ -449,8 +449,8 @@ func TestHookRelayMasksAndExcludesTheLinesOfCodex(t *testing.T) {
 	if n := c.count("PUT " + linesPath); n != 0 || strings.Contains(strings.Join(c.bodies, ""), "unseen") {
 		t.Errorf("%d writes of an excluded session", n)
 	}
-	for _, name := range []string{"codex.json", "../hook.log"} {
-		raw, _ := os.ReadFile(filepath.Join(c.configDir, catchupDirName, name))
+	for _, name := range []string{c.folderState(), c.logPath} {
+		raw, _ := os.ReadFile(name)
 		if strings.Contains(string(raw), "unseen") || strings.Contains(string(raw), key) || strings.Contains(string(raw), relayToken) {
 			t.Errorf("%s = %s", name, raw)
 		}
@@ -577,7 +577,6 @@ func TestHookRelaySendsNoEventThatItCannotTell(t *testing.T) {
 // A server that does not get the lines in time still gets the event, and the
 // events that waited.
 func TestHookRelayLeavesTimeBesideTheRollouts(t *testing.T) {
-	quickLongTry(t)
 	c := newCodexRelay(t, nil)
 	path := c.write(codexFile, rolloutMeta(codexSession))
 	event := codexEvent(codexSession, path)
@@ -600,7 +599,7 @@ func TestHookRelayLeavesTimeBesideTheRollouts(t *testing.T) {
 	appendLine(t, path, strings.TrimSpace(codexSays("hello")))
 	began := time.Now()
 	c.hook(event)
-	if took := time.Since(began); took > relayBudget+codexLongBudget {
+	if took := time.Since(began); took > relayBudget+500*time.Millisecond {
 		t.Errorf("the hook took %v", took)
 	}
 	if left := fileLines(t, walPath); len(left) != 0 {
@@ -609,23 +608,10 @@ func TestHookRelayLeavesTimeBesideTheRollouts(t *testing.T) {
 	if n := c.count("POST " + sessionapi.Prefix + "/hook-events"); n < 2 {
 		t.Errorf("%d events were sent, want the hook's and the one that waited", n)
 	}
-	if lines := fileLines(t, c.logPath); len(lines) != 1 || !strings.Contains(lines[0], "line 2 of the Codex rollout file") {
+	if lines := fileLines(t, c.logPath); len(lines) != 1 || !strings.Contains(lines[0], "the time was over before a line was sent") {
 		t.Errorf("hook.log = %q, want a note", lines)
 	}
 	c.answers(nil, false)
-	c.hook(event) // the next long try is not due
-	if got, want := c.stored(codexSession, ""), rolloutMeta(codexSession); got != want {
-		t.Errorf("stored = %q", got)
-	}
-	state := filepath.Join(c.configDir, catchupDirName, "codex.json")
-	raw, err := os.ReadFile(state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw = regexp.MustCompile(`"tried":"[^"]*",`).ReplaceAll(raw, nil) // as if ten minutes had passed
-	if err := os.WriteFile(state, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	c.hook(event)
 	if got, want := c.stored(codexSession, ""), rolloutMeta(codexSession)+codexSays("hello"); got != want {
 		t.Errorf("stored = %q", got)

@@ -427,9 +427,9 @@ type Capture struct {
 	// Past says that the files are history: a session was last seen at the
 	// time of its last line, not at that of its file, which can be a copy.
 	Past bool
-	// Sending is called before each batch, with how many lines of the file it
-	// has; nil is allowed.
-	Sending func(r *Rollout, lines int)
+	// Sending is called before each batch, with how many lines and bytes of the
+	// file it has; nil is allowed.
+	Sending func(r *Rollout, lines int, size int64)
 	// Stored is called after each batch; nil is allowed.
 	Stored func(r *Rollout, b Batch)
 	// Chunk is about how many bytes of a file make a batch, chunkBytes when it
@@ -1468,7 +1468,7 @@ func (c *Capture) store(ctx context.Context, r *Rollout, f *os.File, size int64)
 		}
 		if at.Offset > r.Offset {
 			if c.Sending != nil {
-				c.Sending(r, at.Lines-r.Lines)
+				c.Sending(r, at.Lines-r.Lines, at.Offset-r.Offset)
 			}
 			b, err := c.write(ctx, r, lines)
 			if err != nil {

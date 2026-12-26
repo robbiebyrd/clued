@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -86,6 +87,7 @@ type codexRun struct {
 	rep      CodexReport
 	rules    string
 	deadline time.Time
+	now      func() time.Time // of goesOn; tests replace it
 	all      codex.Listing
 	listed   time.Time
 	tooOld   bool // the server does not take lines of Codex
@@ -101,7 +103,7 @@ type codexRun struct {
 }
 
 func (c Codex) run() *codexRun {
-	return &codexRun{Codex: c, rules: shortHash(strings.Join(c.ExcludePaths, "\n")), deadline: time.Now().Add(c.Budget)}
+	return &codexRun{Codex: c, rules: shortHash(strings.Join(c.ExcludePaths, "\n")), deadline: time.Now().Add(c.Budget), now: time.Now}
 }
 
 // Run sends what is new of the files the event names, and then of those that
@@ -158,7 +160,7 @@ func (c Codex) MayStore(ctx context.Context, event session.Doc) (CodexReport, er
 }
 
 func (r *codexRun) goesOn(ctx context.Context) bool {
-	return !r.tooOld && ctx.Err() == nil && time.Now().Before(r.deadline)
+	return !r.tooOld && ctx.Err() == nil && r.now().Before(r.deadline)
 }
 
 func (r *codexRun) note(format string, args ...any) {
@@ -270,7 +272,8 @@ func (r *codexRun) Files(changed time.Time) (codex.Listing, error) {
 // sweep sends what is new of the files that changed since the last run. One
 // run at a time does that. Those that were tried longest ago come first, so
 // that a large one does not hold the others, and last those that a full state
-// may have dropped: most are stored, and it cannot say so.
+// may have dropped: most are stored, and it cannot say so. There can be more
+// files than it has the time to look at, so it begins where the last one ended.
 func (r *codexRun) sweep(ctx context.Context) {
 	release, held, err := tryLock(filepath.Join(r.StateDir, "codex-sweep.lock"))
 	if err != nil {
@@ -286,8 +289,12 @@ func (r *codexRun) sweep(ctx context.Context) {
 		return
 	}
 	folder, _ := r.loadFolder()
-	for _, u := range all.Unread {
-		r.noteOnce(u.Rel, "a folder or file below the Codex sessions folder cannot be read; it is tried again: %v (noted once)", u.Err)
+	if n := len(all.Unread); n > 0 {
+		rels := make([]string, n)
+		for i, u := range all.Unread {
+			rels[i] = u.Rel
+		}
+		r.noteOnce(strings.Join(rels, "\n"), "folders or files below the Codex sessions folder that cannot be read: %d; they are tried again: %v (noted once)", n, all.Unread[0].Err)
 	}
 	type candidate struct {
 		codex.File
@@ -297,6 +304,9 @@ func (r *codexRun) sweep(ctx context.Context) {
 	var todo []candidate
 	// Every file that changed before since is done, or need not be.
 	since := r.listed.Add(-codexSlack)
+	if len(all.Files) == 0 {
+		since = folder.Since // the folder can be away for now
+	}
 	pending := func(f codex.File) {
 		if f.ModTime.Before(since) {
 			since = f.ModTime
@@ -307,16 +317,23 @@ func (r *codexRun) sweep(ctx context.Context) {
 	}
 	// A state names all files of its session, so it is read once, not for each.
 	states := map[string]codexSessionState{}
-	left, tried := false, false
-	for _, f := range all.Files {
+	left, tried, next := false, false, ""
+	files := slices.SortedFunc(slices.Values(all.Files), func(a, b codex.File) int {
+		return cmp.Or(a.ModTime.Compare(b.ModTime), strings.Compare(a.Rel, b.Rel))
+	})
+	begin := max(0, slices.IndexFunc(files, func(f codex.File) bool { return f.Rel == folder.Next }))
+	now := r.now()
+	half := now.Add(r.deadline.Sub(now) / 2) // the rest is for those that were found
+	for _, f := range slices.Concat(files[begin:], files[:begin]) {
 		if f.ModTime.Before(folder.Since) {
 			continue
 		}
 		if f.Thread == "" || r.slow[f.Rel] != nil {
 			continue
 		}
-		if !r.goesOn(ctx) {
+		if next != "" || !r.goesOn(ctx) || len(todo) > 0 && r.now().After(half) {
 			left = true
+			next = cmp.Or(next, f.Rel)
 			pending(f)
 			continue
 		}
@@ -359,7 +376,7 @@ func (r *codexRun) sweep(ctx context.Context) {
 	if left && !tried && !r.tooOld {
 		r.note("the time was over before a changed file was tried; the next hook goes on")
 	}
-	prune := time.Since(folder.Pruned) > codexFirst
+	prune := ago(folder.Pruned) > codexFirst
 	if prune {
 		r.prune()
 	}
@@ -368,6 +385,7 @@ func (r *codexRun) sweep(ctx context.Context) {
 		if since.After(st.Since) {
 			st.Since = since.UTC()
 		}
+		st.Next = next
 		for rel, f := range r.slow {
 			if st.Slow[rel] == nil { // a long try gave it back meanwhile
 				st.lookBackTo(f.ModTime)
@@ -377,6 +395,15 @@ func (r *codexRun) sweep(ctx context.Context) {
 			st.Pruned = time.Now().UTC()
 		}
 	})
+}
+
+// ago is how long ago at was. One in the future, of a clock that was ahead, is
+// as good as none.
+func ago(at time.Time) time.Duration {
+	if d := time.Since(at); d >= 0 {
+		return d
+	}
+	return math.MaxInt64
 }
 
 func later(a, b time.Time) time.Time {
@@ -406,18 +433,18 @@ func (st *codexSessionState) skip(file codex.File, named bool) (skip, done bool)
 	if st.Excluded || f == nil {
 		return st.Excluded, st.Excluded
 	}
-	same, ago := f.Size == file.Size && f.ModTime.Equal(file.ModTime), time.Since(f.Tried)
+	same, tried := f.Size == file.Size && f.ModTime.Equal(file.ModTime), ago(f.Tried)
 	switch {
 	case f.Stopped != "" && !same:
-		return ago < codexRecheck, false
+		return tried < codexRecheck, false
 	case f.Stopped != "":
 		done = !f.canPass()
-		return ago < codexRecheckIdle || done && !named, done
+		return tried < codexRecheckIdle || done && !named, done
 	case f.Done && same:
 		return true, true
 	case f.Failures > 0 && !named:
 		wait := min(time.Second<<min(f.Failures, 10), codexMaxRetry)
-		return ago < wait, false
+		return tried < wait, false
 	}
 	return false, false
 }
@@ -468,7 +495,7 @@ func (r *codexRun) send(ctx context.Context, rel, id string, info fs.FileInfo, n
 	s.capture = &codex.Capture{
 		Store: r.Store, AccountID: r.AccountID, Host: r.Host, Root: r.Root, Excluded: r.Excluded, Git: r.Git,
 		Chunk:   min(max(cmp.Or(s.state.Chunk, codexFirstChunk), codexMinChunk), codexMaxChunk),
-		Sending: func(_ *codex.Rollout, lines int) { s.sending = lines },
+		Sending: func(_ *codex.Rollout, lines int, size int64) { s.sending, s.size = lines, size },
 		Stored:  func(f *codex.Rollout, b codex.Batch) { s.stored(pullCtx, f, b) },
 		Looked:  r.loadLooked(id),
 		Left:    r.exclude,
@@ -499,6 +526,7 @@ type codexSession struct {
 	timer   *time.Timer
 	began   time.Time // when the batch that is on its way was begun
 	sending int       // how many lines it has, 0 before it is sent
+	size    int64     // how many bytes
 	sample  *codexSample
 }
 
@@ -560,7 +588,7 @@ func (s *codexSession) pull(ctx context.Context, rel string) (*codexFile, error)
 		f.Rollout = *codex.NewRollout(rel)
 		stopped, err = nil, s.capture.Pull(ctx, &f.Rollout, s)
 	}
-	if errors.Is(err, fs.ErrPermission) {
+	if errors.Is(err, fs.ErrPermission) && codex.Failure(err) == codex.Unreadable { // a connection can be refused so too
 		stopped = &codex.Stopped{Reason: codex.Unreadable}
 	}
 	s.run.further = s.run.further || !placed && f.Placed()
@@ -589,6 +617,7 @@ func (s *codexSession) pull(ctx context.Context, rel string) (*codexFile, error)
 		s.run.tooOld = true
 	case ctx.Err() != nil:
 		s.run.stuck = ctx.Err()
+		slow := time.Since(f.Tried) > codexSlow
 		if line := f.Lines + 1; s.cutOff(f, s.run.rep.Lines+s.run.rep.TooLarge > sent) {
 			if !f.Placed() {
 				line = 0
@@ -596,10 +625,12 @@ func (s *codexSession) pull(ctx context.Context, rel string) (*codexFile, error)
 			s.run.markSlow(rel, line, info.ModTime())
 			break
 		}
-		s.run.late = s.run.late || time.Since(f.Tried) > codexSlow
-		// The batch may have been too large for the time. It soon grows again.
-		s.capture.Chunk = max(s.capture.Chunk/4, codexMinChunk)
+		s.run.late = s.run.late || slow
+		s.smaller()
 	default:
+		if s.sending > 1 {
+			s.smaller()
+		}
 		f.Failures++
 		f.Tried = time.Now() // the wait begins now
 		if s.run.stuck = err; !s.run.long {
@@ -609,16 +640,34 @@ func (s *codexSession) pull(ctx context.Context, rel string) (*codexFile, error)
 	return f, err
 }
 
+// smaller is for a batch that failed. It may have been too large for the time,
+// or for what is before the server. It soon grows again.
+func (s *codexSession) smaller() {
+	s.capture.Chunk = max(s.capture.Chunk/4, codexMinChunk)
+}
+
 // cutOff reports whether the time was too short for a batch that cannot be
 // smaller, or to find the file's place, for which all of it is read, so that
 // each hook would be cut off there. One that had only a little time left is
-// given a few more. sent says that the time went to lines, those of the file or
-// of the one before it.
+// given a few more. With a small batch or file it is the server that hangs, and
+// that is a failure like others. sent says that the time went to lines, those of
+// the file or of the one before it.
 func (s *codexSession) cutOff(f *codexFile, sent bool) bool {
 	switch {
 	case s.run.long, !f.Placed() && sent:
 		return false
 	case f.Placed() && (s.sending == 0 || s.sending > 1 && s.capture.Chunk > codexMinChunk):
+		return false
+	}
+	size := f.Size
+	if f.Placed() {
+		size = s.size
+	}
+	if size < codexMinChunk {
+		if time.Since(s.began) >= codexSlow {
+			f.Failures++
+			f.Tried = time.Now()
+		}
 		return false
 	}
 	f.Cuts++
