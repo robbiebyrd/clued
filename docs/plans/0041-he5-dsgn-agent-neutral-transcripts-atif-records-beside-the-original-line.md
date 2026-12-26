@@ -2,10 +2,11 @@
 id: 0041-he5
 title: 'Agent-neutral transcripts: ATIF records beside the original line'
 type: dsgn
-status: in_progress
+status: complete
 priority: "2"
 created: "2026-12-23T07:30:33.860Z"
-updated: "2026-12-23T14:12:28.647Z"
+updated: "2026-12-26T09:43:39.067Z"
+completed: "2026-12-26T09:43:39.067Z"
 tags:
   - agents
   - codex

@@ -3,11 +3,12 @@ id: 0224-mcw
 title: Remote relay and catch-up for Codex
 purpose: Codex sessions reach a clued server in remote mode with their exact text, and an old server is refused.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-21T14:50:52.384Z"
-updated: "2026-12-26T07:30:06.405Z"
+updated: "2026-12-26T09:42:36.201Z"
 started: "2026-12-24T01:29:09.136Z"
+completed: "2026-12-26T09:42:35.792Z"
 tags:
   - codex
   - remote
@@ -23,6 +24,8 @@ links:
   specs:
     - docs/plans/0030-nrn-dsgn-clued-for-codex-and-other-agents-through-open-standards.md
     - docs/plans/0032-z7t-impl-implement-clued-for-codex-and-other-agents.md
+  web:
+    PR 180: https://github.com/robbiebyrd/clued/pull/180
   stories:
     - ["0223-pzk", "depends"]
     - ["0299-fop", "depends"]
@@ -31,9 +34,9 @@ links:
     - ["0041-he5", "included"]
 progress:
   "1":
-    status: in_progress
+    status: complete
   "2":
-    status: pending
+    status: complete
 sessions:
   - 7c25eee7-c342-4b6e-a22a-120c4b07846d
 ---
@@ -56,10 +59,10 @@ Catch-up accepts the Codex root, places files with the code of 0223-pzk and keep
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test ./session/catchup ./cli ./plugin`: a relay stores a rollout line by line with its exact text, the second file of a thread follows the first, a `token_count` line gives a limits sample, and Claude Code relays are unchanged
-- [ ] VERIFY: `cd mind-palace && go test ./session/catchup`: a server without the capability gets no Codex line; an answer that names fewer originals leaves the offset where it was
-- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
-- [ ] VERIFY: `cd mind-palace && go test ./plugin/ -run TestDocs`: docs/codex.md, docs/session-capture.md, docs/server.md and the agent pages describe the record of Codex sessions with a clued server, and no page says any more that it is missing
+- [x] VERIFY: `cd mind-palace && go test ./session/catchup ./cli ./plugin`: a relay stores a rollout line by line with its exact text, the second file of a thread follows the first, a `token_count` line gives a limits sample, and Claude Code relays are unchanged
+- [x] VERIFY: `cd mind-palace && go test ./session/catchup`: a server without the capability gets no Codex line; an answer that names fewer originals leaves the offset where it was
+- [x] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
+- [x] VERIFY: `cd mind-palace && go test ./plugin/ -run TestDocs`: docs/codex.md, docs/session-capture.md, docs/server.md and the agent pages describe the record of Codex sessions with a clued server, and no page says any more that it is missing
 
 ## Work Log
 
@@ -84,3 +87,11 @@ Catch-up accepts the Codex root, places files with the code of 0223-pzk and keep
 ### 2026-12-26T06:53:20.597Z - 2026-12-26: all seven findings of the review are corrected on the branch, with tests, and main is merged into it. A second independent review of the corrections is running before the pull request.
 
 ### 2026-12-26T07:30:06.404Z - 2026-12-26: the second independent review confirmed further findings on the unmerged branch, about sessions in excluded folders and about sending after a failed request. They are being corrected, each with a test, before the pull request. The whole test suite passed on the state before.
+
+### 2026-12-26T08:16:15.108Z - 2026-12-26: the findings of the second review are corrected on the branch, with tests, and main with 0305 to 0307 is merged into it. A check of only these corrections and the whole test suite are running.
+
+### 2026-12-26T08:39:00.360Z - 2026-12-26: the whole test suite passed (122 packages). The check of the last corrections confirmed nine narrow findings; they are being corrected in a last round before the pull request.
+
+### 2026-12-26T09:10:29.474Z - 2026-12-26: the nine findings are corrected (5dce8f5f) and the whole test suite passed again (122 packages). One more independent check confirmed eleven narrow findings; they are being corrected before the pull request.
+
+### 2026-12-26T09:42:36.201Z - 2026-12-26: merged (PR 180), after two reviews and two checks of the corrections; all that they confirmed is corrected with a test or named as a limit in PROTOCOL.md. The whole race suite with MongoDB passed (122 packages), and the stress runs lost no event and no line. The run with a real Codex against Clued Cloud is in 0285-bbw.
