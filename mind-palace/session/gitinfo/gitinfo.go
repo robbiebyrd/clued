@@ -3,6 +3,10 @@
 // HEAD, the status, the file list, HEAD's tree, the upstream commit, the
 // unpushed paths and the default branch.
 //
+// The repository is the one dir is in, whatever GIT_DIR and its like name in
+// the environment (FolderEnv): git sets them for its hooks, and some tools
+// export them.
+//
 // Every call runs `git -C <dir> …` as argv, never through a shell, bounded
 // by a 2 s timeout. Lists are read with -z and split on NUL, so paths with
 // spaces, quotes or newlines come back verbatim; they are slash-separated
@@ -27,7 +31,9 @@ import (
 const gitTimeout = 2 * time.Second
 
 // Origin returns the URL of the "origin" remote of the repository at dir,
-// WithoutLogin, or "" when there is none or git fails.
+// WithoutLogin, or "" when there is none or git fails. A project is named
+// after it, so it is the folder's own: GIT_DIR in the environment does not
+// change it, and a folder in no repository has none.
 func Origin(ctx context.Context, dir string) string {
 	return WithoutLogin(run(ctx, dir, "remote", "get-url", "origin"))
 }
@@ -121,12 +127,8 @@ func endsInPort(host string) bool {
 // credential: strip it before showing or storing one. A repository without a
 // remote and a directory outside any repository have none and no error; an
 // error means git failed and nothing is known.
-//
-// The repository is the one dir is in, whatever GIT_DIR and its like name in
-// the environment (a git hook has them); the other functions follow those, as
-// git does.
 func Remotes(ctx context.Context, dir string) ([]string, error) {
-	out, err := outputEnv(ctx, folderEnv(), dir, "remote", "-v")
+	out, err := output(ctx, dir, "remote", "-v")
 	if err != nil {
 		if outsideRepository(dir) {
 			return nil, nil
@@ -158,7 +160,7 @@ func Remotes(ctx context.Context, dir string) ([]string, error) {
 			continue
 		}
 		// Prints the rewritten URL without contacting it.
-		out, err := outputEnv(ctx, folderEnv(), dir, "ls-remote", "--get-url", "--", u)
+		out, err := output(ctx, dir, "ls-remote", "--get-url", "--", u)
 		if err != nil {
 			return nil, err
 		}
@@ -174,7 +176,7 @@ func Remotes(ctx context.Context, dir string) ([]string, error) {
 // a colon is "." (this repository) or the name of a remote, which may be gone
 // or, from the user's own git config, never have been here.
 func unnamedRemotes(ctx context.Context, dir string) ([]string, error) {
-	out, err := outputEnv(ctx, folderEnv(), dir, "config", "-z", "--get-regexp", `^(branch\..*\.(remote|pushremote)|remote\.pushdefault)$`)
+	out, err := output(ctx, dir, "config", "-z", "--get-regexp", `^(branch\..*\.(remote|pushremote)|remote\.pushdefault)$`)
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 1 { // no such key
@@ -439,9 +441,11 @@ func splitZ(command string, out []byte) ([]string, error) {
 	return list, nil
 }
 
-// folderEnv is the environment without the variables that point git at a
+// FolderEnv is the environment without the variables that point git at a
 // repository, or a config file, other than those of the folder it runs in.
-func folderEnv() []string {
+// The others stay, GIT_CONFIG_GLOBAL and GIT_CONFIG_COUNT among them: they
+// add configuration and name no repository.
+func FolderEnv() []string {
 	return slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
 		switch name {
@@ -453,15 +457,10 @@ func folderEnv() []string {
 }
 
 func output(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	return outputEnv(ctx, nil, dir, args...)
-}
-
-// outputEnv is output in the environment env; nil is this process's.
-func outputEnv(ctx context.Context, env []string, dir string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = env
+	cmd.Env = FolderEnv()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

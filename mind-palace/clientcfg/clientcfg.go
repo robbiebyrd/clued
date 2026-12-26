@@ -75,7 +75,8 @@ func (p Project) Note() string {
 
 // ResolveProject chooses the project slug for the repository at dir: the
 // override (remote.project) when set, else the git origin of dir, else the
-// base name of dir; each is normalized with projects.Slug.
+// base name of dir; each is normalized with projects.Slug. GIT_DIR and its
+// like in the environment (a git hook's) do not change it.
 func ResolveProject(ctx context.Context, dir, override string) Project {
 	if slug := projects.Slug(override); slug != "" {
 		return Project{Slug: slug, Source: ProjectFromConfig}

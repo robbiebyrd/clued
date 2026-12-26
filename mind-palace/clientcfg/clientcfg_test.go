@@ -55,6 +55,28 @@ func TestResolveProjectFromOrigin(t *testing.T) {
 	}
 }
 
+// Git sets GIT_DIR for its hooks, and some tools export it: a folder keeps
+// its own project, with an origin and without one.
+func TestResolveProjectIgnoresTheRepositoryInTheEnvironment(t *testing.T) {
+	first, second := gitRepo(t, "git@github.com:o/first.git"), gitRepo(t, "git@github.com:o/second.git")
+	alone := filepath.Join(t.TempDir(), "alone")
+	if err := os.Mkdir(alone, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_DIR", filepath.Join(second, ".git"))
+	for _, workTree := range []string{"", second} {
+		if workTree != "" {
+			t.Setenv("GIT_WORK_TREE", workTree)
+		}
+		if p := ResolveProject(ctx, first, ""); p.Slug != "github.com__o__first" || p.Source != ProjectFromOrigin {
+			t.Errorf("GIT_WORK_TREE %q: project = %+v", workTree, p)
+		}
+		if p := ResolveProject(ctx, alone, ""); p.Slug != "alone" || p.Source != ProjectFromDirectory {
+			t.Errorf("GIT_WORK_TREE %q: project outside a repository = %+v", workTree, p)
+		}
+	}
+}
+
 func TestResolveProjectOverrideWins(t *testing.T) {
 	dir := gitRepo(t, "git@github.com:o/r.git")
 	p := ResolveProject(ctx, dir, "Team/Thing")
