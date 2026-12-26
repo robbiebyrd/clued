@@ -1273,10 +1273,12 @@ Several processes write the log at once: the daemon, every `hook run
 also when a process ends at any point. All names below are beside the log (after a
 symlink is followed, also one to a file that is not there yet; but for the event
 files), each mode 0600: also the empty lock files, since whoever can open one can hold
-it. A file that a process makes as root (a lock, the log, an event file) gets the owner
-and group of the folder, a folder that it makes for them those of the nearest folder that
-was there, and a log that is written anew those of the old one, so that a run as root
-locks no user out. A group that cannot be given is left out. Without a path there is no log: an append is an error and a replay does nothing.
+it. A file that the binary makes as root (a lock, the log, an event file) gets the owner
+and group of the folder, and a log that is written anew those of the old one, so that a
+run as root locks no user out of a folder that is the user's. A group that cannot be given
+is left out. A folder that root makes, and an event file of `hooks/event-relay` run by
+root, stay root's: `chown` gives them back (below). Without a path there is no log: an
+append is an error and a replay does nothing.
 
 | File | What it is |
 |---|---|

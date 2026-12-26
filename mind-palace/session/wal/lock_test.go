@@ -176,22 +176,7 @@ func TestFilesThatRootMakes(t *testing.T) {
 	replay()
 	check("a user's replay", map[string]owner{"events.wal.new": file})
 
-	// The folders that root makes go to the owner of the nearest one that was
-	// there, and what is in them too.
 	root = true
-	top := t.TempDir()
-	ownerOf = func(info os.FileInfo) (int, int, bool) {
-		o := given[info.Name()] // root's without an entry
-		if info.Name() == filepath.Base(top) {
-			o = folder
-		}
-		return o.uid, o.gid, true
-	}
-	if err := Append(filepath.Join(top, "a", "b", "events.wal"), session.Doc{"id": "a"}); err != nil {
-		t.Fatal(err)
-	}
-	check("new folders", map[string]owner{"a": folder, "b": folder, "events.wal": folder, "events.wal.lock": folder})
-
 	// The group alone can be one that root cannot give (a user namespace).
 	ownerOf = func(info os.FileInfo) (int, int, bool) {
 		if strings.HasSuffix(info.Name(), newLog) {

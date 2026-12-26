@@ -75,7 +75,7 @@ func Append(path string, event session.Doc) error {
 	if path == "" {
 		return errNoPath
 	}
-	if err := makeFolder(filepath.Dir(path)); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return fmt.Errorf("mkdir: %w", err)
 	}
 

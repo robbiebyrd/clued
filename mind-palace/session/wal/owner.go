@@ -7,9 +7,11 @@ import (
 )
 
 // A process that runs as root in the user's folder must leave no file there
-// that the user cannot open: the files and folders it makes go to the owner of
-// the folder they are in, and the log that it writes anew to the owner of the
-// old one.
+// that the user cannot open: the files it makes go to the owner of the folder,
+// and the log that it writes anew to the owner of the old one. That is done only
+// through the open file that this process has just made. By a path the user
+// could put another file in its place meanwhile, so a folder that root makes
+// stays root's, and so does what hooks/event-relay makes.
 
 // Tests replace these: only root can give a file away.
 var (
@@ -61,30 +63,4 @@ func openOrMake(path string, flag int) (*os.File, error) {
 		giveToFolder(f)
 	}
 	return f, err
-}
-
-// makeFolder is os.MkdirAll with the mode 0700. Each folder that root makes
-// goes to the owner of the one it is in, so all of them to the owner of the
-// nearest that was there.
-func makeFolder(dir string) error {
-	if _, err := os.Stat(dir); !asRoot() || !os.IsNotExist(err) {
-		return os.MkdirAll(dir, 0700)
-	}
-	if err := makeFolder(filepath.Dir(dir)); err != nil {
-		return err
-	}
-	parent, err := os.OpenRoot(filepath.Dir(dir)) // no link leads out of it
-	if err != nil {
-		return err
-	}
-	defer parent.Close()
-	name := filepath.Base(dir)
-	if err := parent.Mkdir(name, 0700); err != nil {
-		return os.MkdirAll(dir, 0700) // no error when another process was first
-	}
-	if f, err := parent.Open(name); err == nil {
-		giveToFolder(f)
-		f.Close()
-	}
-	return nil
 }
