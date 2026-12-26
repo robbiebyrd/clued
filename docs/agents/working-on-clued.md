@@ -49,7 +49,9 @@ adding things. The packages of `mind-palace/` are mapped once, in
 
 ### Code style
 
-Keep `gofmt` clean and `go vet` silent; CI fails on either.
+Keep `gofmt` clean and `go vet` silent, for Windows too
+(`GOOS=windows go vet ./...`); CI fails on any of them. A test file that
+uses Unix-only calls (`syscall.Kill`) starts with `//go:build unix`.
 
 ### MCP tool text
 

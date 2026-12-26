@@ -483,9 +483,9 @@ func testInstructionsAreAgentNeutral(t *testing.T) {
 			t.Errorf("find_sessions' agent parameter names %q, want claude-code and codex: %s", got, raw)
 		}
 	}
-	// Where the data comes from Claude Code only, the description says so.
+	// The description names the agents its data comes from.
 	for name, want := range map[string]string{
-		"get_limits":          "Claude Code's status line",
+		"get_limits":          "Claude Code's status line and Codex's session files",
 		"get_session_context": "when Claude Code exported OpenTelemetry events",
 	} {
 		if !strings.Contains(descriptions[name], want) {
