@@ -1,5 +1,11 @@
 # Changelog
 
+## [clued-vscode-v1.2.1](https://github.com/robbiebyrd/clued/compare/clued-vscode-v1.2.0...clued-vscode-v1.2.1) (2026-12-26)
+
+### Bug Fixes
+
+* list the sessions of the open folder whatever GIT_DIR names ([feb4df7](https://github.com/robbiebyrd/clued/commit/feb4df7eb1e578f5eeea449b0d606feb2a2859bf))
+
 ## [clued-vscode-v1.2.0](https://github.com/robbiebyrd/clued/compare/clued-vscode-v1.1.2...clued-vscode-v1.2.0) (2026-12-23)
 
 ### Features
