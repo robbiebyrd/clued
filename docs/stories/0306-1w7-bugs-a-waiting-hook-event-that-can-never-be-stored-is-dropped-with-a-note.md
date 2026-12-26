@@ -6,7 +6,7 @@ type: bugs
 status: ready
 priority: "3"
 created: "2026-12-24T01:55:34.882Z"
-updated: "2026-12-24T01:55:38.562Z"
+updated: "2026-12-26T05:20:59.210Z"
 tags:
   - capture
   - hooks
@@ -51,3 +51,5 @@ The replay, and the first insert, drop it and log one line with the session and 
 - [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
 
 ## Work Log
+
+### 2026-12-26T05:20:59.210Z - 2026-12-26: next on the branch of 0305-kxc, since both change the same code.

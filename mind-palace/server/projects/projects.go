@@ -19,6 +19,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/config"
 	"github.com/robbiebyrd/clued/mind-palace/kind"
+	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
 	"github.com/robbiebyrd/clued/mind-palace/store"
 )
 
@@ -69,7 +70,16 @@ func Slug(origin string) string {
 	if origin == "" {
 		return ""
 	}
-	host, path := SplitOrigin(origin)
+	return join(SplitOrigin(origin))
+}
+
+// SlugWithLogin is what Slug made of an origin before SplitOrigin took the
+// login out of it: one that url.Parse refuses, or one behind another address,
+// left it in the slug. It is for finding such slugs, never for making one.
+func SlugWithLogin(origin string) string { return join(split(strings.TrimSpace(origin))) }
+
+// join is the slug of a host and a path.
+func join(host, path string) string {
 	host = strings.ToLower(host)
 	if i := strings.LastIndex(host, ":"); i >= 0 && !strings.Contains(host, "]") {
 		host = host[:i] // port
@@ -105,6 +115,10 @@ func Slug(origin string) string {
 // (ssh://, https://, git://, file://), scp-like forms (user@host:path) and
 // bare paths. User info is dropped; a URL's host keeps its port.
 func SplitOrigin(origin string) (host, path string) {
+	return split(gitinfo.WithoutLogin(origin))
+}
+
+func split(origin string) (host, path string) {
 	if i := strings.Index(origin, "://"); i > 0 {
 		if u, err := url.Parse(origin); err == nil {
 			return u.Host, u.Path

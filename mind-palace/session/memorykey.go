@@ -4,6 +4,8 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+
+	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
 )
 
 // MemoryProjectKey is the key memory records are filed under
@@ -47,6 +49,7 @@ func MemoryProjectKey(gitOrigin, projectPath string) string {
 // https://, git://, file://), the scp-like [user@]host:path form and bare
 // paths.
 func splitOrigin(origin string) (host, path string) {
+	origin = gitinfo.WithoutLogin(origin)
 	if i := strings.Index(origin, "://"); i > 0 {
 		if u, err := url.Parse(origin); err == nil {
 			return u.Host, u.Path
