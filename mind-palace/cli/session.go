@@ -646,7 +646,12 @@ for a session the store did not hold.
 What is imported is redacted and excluded as capture is (redactAtCapture,
 excludePaths). A session the store does not take, because it is excluded or
 stored under another account, is left out of the result. A line too large to
-store is skipped and counted in too_large, which is there only then.`,
+store is skipped and counted in too_large, which is there only then.
+A session of a zip that cannot be imported is named in failed, with its file
+in the zip and the reason, and the others are still imported. When every
+session would fail (the store does not answer, or refuses the login), the
+import stops, and not_tried counts the sessions that are left. In both cases
+the result has "ok": false, and the exit code is 10.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.sessionAction(func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
@@ -664,7 +669,11 @@ store is skipped and counted in too_large, which is there only then.`,
 						a.memoryChanged(deleted)
 					}
 				}()
-				return export.Import(ctx, watched, svc.AccountID, args[0])
+				got, err := export.Import(ctx, watched, svc.AccountID, args[0])
+				if len(got.Failed) > 0 || got.NotTried > 0 {
+					a.print(a.Stdout, map[string]any{"ok": false, "result": got})
+				}
+				return got, err
 			})(cmd, args)
 		},
 	}

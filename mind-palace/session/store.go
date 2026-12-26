@@ -753,3 +753,18 @@ type Store interface {
 	DeleteAccount(ctx context.Context, accountID string) (int64, error)
 	Close(ctx context.Context) error
 }
+
+// noSession is an id that no session has.
+const noSession = "00000000-0000-0000-0000-000000000000"
+
+// Answers asks the store for a session that it does not have, and returns the
+// error when it does not answer. A store can refuse one session or file and
+// take the others: after an error, this tells a command that writes many
+// whether to go on.
+func Answers(ctx context.Context, store Store, accountID string) error {
+	_, err := store.GetSession(ctx, accountID, noSession)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	return err
+}
