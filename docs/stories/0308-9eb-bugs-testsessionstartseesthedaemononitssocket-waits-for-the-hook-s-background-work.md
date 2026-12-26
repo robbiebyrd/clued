@@ -6,7 +6,7 @@ type: bugs
 status: in_progress
 priority: "4"
 created: "2026-12-24T01:55:41.842Z"
-updated: "2026-12-26T05:20:54.638Z"
+updated: "2026-12-26T06:16:59.464Z"
 started: "2026-12-26T05:20:53.977Z"
 tags:
   - tests
@@ -47,3 +47,5 @@ A helper for the tests that run `session-start`: it waits until the processes th
 ## Work Log
 
 ### 2026-12-26T05:20:54.638Z - 2026-12-26: started, on a branch of its own.
+
+### 2026-12-26T06:16:59.464Z - 2026-12-26: finished on its branch. The cause is proven: register-hooks, which session-start leaves running, still writes while the test removes its home folder. The whole test suite runs before the pull request.
