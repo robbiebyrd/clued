@@ -3,10 +3,11 @@ id: 0305-kxc
 title: Two hooks at the same time lose no waiting hook event
 purpose: An event that one process adds to events.wal while another replays the file is deleted without being stored.
 type: bugs
-status: ready
+status: in_progress
 priority: "2"
 created: "2026-12-24T01:55:30.938Z"
-updated: "2026-12-24T01:55:33.594Z"
+updated: "2026-12-26T05:20:52.846Z"
+started: "2026-12-26T05:20:51.464Z"
 tags:
   - capture
   - hooks
@@ -18,7 +19,7 @@ planned_end: ""
 order: 0
 progress:
   "1":
-    status: pending
+    status: in_progress
   "2":
     status: pending
   "3":
@@ -52,3 +53,5 @@ Say who may write the file, and how.
 - [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
 
 ## Work Log
+
+### 2026-12-26T05:20:52.846Z - 2026-12-26: started, on a branch of its own.
