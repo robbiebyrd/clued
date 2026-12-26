@@ -730,6 +730,33 @@ func TestCodexTriesAgainWhenTheDaemonWasFaster(t *testing.T) {
 	})
 }
 
+// The folder is listed once, but a session's other files are looked at as they
+// are when a file of it is stored.
+func TestCodexSeesAFolderThatIsNamedDuringTheRun(t *testing.T) {
+	second := rolloutName("11-00-00", thread+"_"+other)
+	one, two := rollout(thread, thread, "10-00-00", "/w", "m", 2), rollout(thread, thread, "11-00-00", "/w", "m", 2)
+	sub := rollout(child, thread, "12-00-00", "/w", "m", 1)
+	for name, change := range map[string]func(t *testing.T, root string){
+		"in a file that was there": func(t *testing.T, root string) {
+			write(t, root, rolloutName("12-00-00", child), sub+turn("2026-12-20T12:00:03Z", "/secret", "m"))
+		},
+		"in a new file, with later lines": func(t *testing.T, root string) {
+			write(t, root, rolloutName("12-00-01", other), rollout(other, thread, "12-00-01", "/secret", "m", 1))
+			write(t, root, second, two+messages("2026-12-20T12:00:09Z", "more", 1))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, st := t.TempDir(), linestore.Wrap(memsession.New())
+			write(t, root, rolloutName("10-00-00", thread), one)
+			write(t, root, second, two)
+			write(t, root, rolloutName("12-00-00", child), sub)
+			runCodex(t, &racing{Store: st, afterUpsert: func() { change(t, root) }}, root, excluding("/secret"))
+			holds(t, st, thread, "", one)
+			holds(t, st, thread, child)
+		})
+	}
+}
+
 func TestCodexWithoutAFolder(t *testing.T) {
 	stats, logs := runCodex(t, memsession.New(), filepath.Join(t.TempDir(), "none"))
 	if !reflect.DeepEqual(stats, backfill.CodexStats{Stopped: []daemonsock.CodexStopped{}}) || logs != "" {

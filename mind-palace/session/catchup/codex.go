@@ -207,9 +207,9 @@ func (r *codexRun) named() []string {
 }
 
 // Files is a part of codex.Others. The root is listed once in a run, and again
-// for a file that changed since when folders are excluded.
-func (r *codexRun) Files() (codex.Listing, error) {
-	if r.listed.IsZero() {
+// for one that changed since.
+func (r *codexRun) Files(changed time.Time) (codex.Listing, error) {
+	if r.listed.IsZero() || !changed.Before(r.listed.Add(-codexSlack)) {
 		at := time.Now()
 		all, err := r.Root.ListAll()
 		if err != nil {
@@ -233,7 +233,7 @@ func (r *codexRun) sweep(ctx context.Context) {
 		return
 	}
 	defer release()
-	all, err := r.Files()
+	all, err := r.Files(time.Time{})
 	if err != nil {
 		r.note("the Codex sessions folder cannot be read: %v", err)
 		return
@@ -445,7 +445,9 @@ func (s *codexSession) save() {
 }
 
 // Files is a part of codex.Others.
-func (s *codexSession) Files() (codex.Listing, error) { return s.run.Files() }
+func (s *codexSession) Files(changed time.Time) (codex.Listing, error) {
+	return s.run.Files(changed)
+}
 
 // End is a part of codex.Others.
 func (s *codexSession) End(ctx context.Context, rel string) (int, error) {
@@ -468,11 +470,6 @@ func (s *codexSession) pull(ctx context.Context, rel string) (*codexFile, error)
 	if f == nil {
 		f = &codexFile{Rollout: *codex.NewRollout(rel)}
 		s.state.Files[rel] = f
-	}
-	if s.run.Excluded != nil && !info.ModTime().Before(s.run.listed.Add(-codexSlack)) {
-		// Its new lines can be younger than the list, and so can a file that
-		// says that the session is in an excluded folder.
-		s.run.listed = time.Time{}
 	}
 	f.Size, f.ModTime, f.Done, f.Tried = info.Size(), info.ModTime(), false, time.Now()
 	s.began = f.Tried

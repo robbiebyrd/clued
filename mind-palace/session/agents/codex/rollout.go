@@ -363,8 +363,9 @@ type Batch struct {
 
 // Others is what Pull needs to know of the other files.
 type Others interface {
-	// Files is what the root holds, as Root.ListAll has it.
-	Files() (Listing, error)
+	// Files is what the root holds, as Root.ListAll has it. A caller can keep it,
+	// but not from before the time changed.
+	Files(changed time.Time) (Listing, error)
 	// End stores the file at rel to its end and is the seq after its last
 	// line.
 	End(ctx context.Context, rel string) (int, error)
@@ -491,7 +492,7 @@ func (c *Capture) Pull(ctx context.Context, r *Rollout, others Others) error {
 			err := r.unchanged(f, size)
 			var stopped *Stopped
 			if errors.As(err, &stopped) {
-				restored, d, ok := c.restored(ctx, r, f, size, others)
+				restored, d, ok := c.restored(ctx, r, f, info, others)
 				if !ok {
 					return err
 				}
@@ -506,7 +507,7 @@ func (c *Capture) Pull(ctx context.Context, r *Rollout, others Others) error {
 				if err := c.unsentExcluded(ctx, r, f, size); err != nil {
 					return err
 				}
-				if err := c.sessionExcluded(ctx, r, others); err != nil {
+				if err := c.sessionExcluded(ctx, r, info.ModTime(), others); err != nil {
 					return err
 				}
 			}
@@ -516,7 +517,7 @@ func (c *Capture) Pull(ctx context.Context, r *Rollout, others Others) error {
 		}
 	}
 	if !r.Placed() {
-		placed, d, err := c.place(ctx, r.Rel, f, size, others)
+		placed, d, err := c.place(ctx, r.Rel, f, info, others)
 		if err != nil {
 			r.Meta = placed.Meta // so that a report can name the session
 			return err
@@ -543,12 +544,12 @@ func (c *Capture) Pull(ctx context.Context, r *Rollout, others Others) error {
 // it is now the copy that session restore wrote, with marks of redaction where
 // Codex had other text. Any other first line without marks is a file that Codex
 // wrote anew, which is told without reading more of it.
-func (c *Capture) restored(ctx context.Context, r *Rollout, f *os.File, size int64, others Others) (*Rollout, session.Doc, bool) {
-	first, err := firstLine(f, size)
+func (c *Capture) restored(ctx context.Context, r *Rollout, f *os.File, info fs.FileInfo, others Others) (*Rollout, session.Doc, bool) {
+	first, err := firstLine(f, info.Size())
 	if err != nil || hash(first) != r.Head && !mask.Match(first) {
 		return nil, nil, false
 	}
-	placed, doc, err := c.place(ctx, r.Rel, f, size, others)
+	placed, doc, err := c.place(ctx, r.Rel, f, info, others)
 	return placed, doc, err == nil
 }
 
@@ -680,8 +681,9 @@ func (c *Cursor) lastLine(f io.ReaderAt) (same bool, err error) {
 // stored, and records the file with its session. Only then may a line of it
 // be stored: a file that is in no list has no lines in the store, unless the
 // list was replaced. With an error, r says of the file what is known.
-func (c *Capture) place(ctx context.Context, rel string, f *os.File, size int64, others Others) (r *Rollout, doc session.Doc, err error) {
+func (c *Capture) place(ctx context.Context, rel string, f *os.File, info fs.FileInfo, others Others) (r *Rollout, doc session.Doc, err error) {
 	r = &Rollout{Rel: rel}
+	size := info.Size()
 	thread, ok := ThreadOf(filepath.Base(rel))
 	if !ok {
 		return r, nil, &Stopped{UnknownName}
@@ -704,7 +706,7 @@ func (c *Capture) place(ctx context.Context, rel string, f *os.File, size int64,
 
 	marks, err := c.index(r, f, size)
 	if err == nil {
-		err = c.sessionExcluded(ctx, r, others)
+		err = c.sessionExcluded(ctx, r, info.ModTime(), others)
 	}
 	if err != nil {
 		return r, nil, err
@@ -778,12 +780,13 @@ func (c *Capture) mayStoreLine(sessionID string, at *Cursor, l rawLine, out *Lin
 // session, those of its own thread and those of its subagents. One is enough,
 // and it may not have been read yet, or not in this process. An error means
 // that a file could not be looked at. Nothing may be stored then, because it
-// can be the one.
-func (c *Capture) sessionExcluded(ctx context.Context, r *Rollout, others Others) error {
+// can be the one. changed is when r's file did, as it was opened: what it says
+// then can come from any file that was there.
+func (c *Capture) sessionExcluded(ctx context.Context, r *Rollout, changed time.Time, others Others) error {
 	if c.Excluded == nil {
 		return nil
 	}
-	all, err := others.Files()
+	all, err := others.Files(changed)
 	if err != nil {
 		return err
 	}
@@ -836,8 +839,25 @@ func (c *Capture) fileExcluded(ctx context.Context, sessionID string, file File)
 		return err
 	}
 	last := c.Looked[file.Rel]
-	if last.Size == file.Size && last.ModTime.Equal(file.ModTime) && last.SessionID != "" && (last.SessionID != sessionID || !last.Partial) {
-		return nil
+	known := func(size int64, at time.Time) bool { return last.Size == size && last.ModTime.Equal(at) }
+	switch last.SessionID {
+	case "":
+	case sessionID:
+		// The list can be older than the file.
+		info, err := os.Lstat(filepath.Join(string(c.Root), file.Rel))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return unchecked(err)
+		}
+		if !last.Partial && known(info.Size(), info.ModTime()) {
+			return nil
+		}
+	default: // a file does not go over to another session unless it is written anew
+		if known(file.Size, file.ModTime) {
+			return nil
+		}
 	}
 	f, err := c.Root.Open(file.Rel)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -964,7 +984,7 @@ func (c *Capture) lookedThrough(rel, sessionID string, at Cursor, info fs.FileIn
 // and nowhere when other lines are there.
 func (c *Capture) firstSeq(ctx context.Context, r *Rollout, first string, doc session.Doc, lines *storedLines, others Others) (int, error) {
 	name := filepath.Base(r.Rel)
-	all, err := others.Files()
+	all, err := others.Files(time.Time{})
 	if err != nil {
 		return 0, err
 	}

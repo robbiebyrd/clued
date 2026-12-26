@@ -39,6 +39,8 @@ const (
 	// alone when it changes, and codexRecheckIdle times that when it does not.
 	codexRecheck     = time.Minute
 	codexRecheckIdle = 10
+	// codexSlack is for a file's time, which can be a little before the write.
+	codexSlack = 100 * time.Millisecond
 	// maxCodexHints bounds the paths of hook events that wait, and the
 	// refused ones that are remembered.
 	maxCodexHints = 256
@@ -292,7 +294,7 @@ func (w *codexWatch) takeHints() {
 // look lists the folder and follows the files that changed lately and those
 // that were not there before.
 func (w *codexWatch) look() {
-	all, err := w.Files()
+	all, err := w.Files(time.Time{})
 	if err != nil {
 		if !w.refused[""] {
 			w.refused[""] = true
@@ -311,14 +313,16 @@ func (w *codexWatch) look() {
 	w.known = known
 }
 
-// Files is a part of codex.Others. The root is listed at most once in a step.
-func (w *codexWatch) Files() (codex.Listing, error) {
-	if w.listedAt.Before(w.tick) {
+// Files is a part of codex.Others. The root is listed once in a step, and again
+// for a file that changed since.
+func (w *codexWatch) Files(changed time.Time) (codex.Listing, error) {
+	if w.listedAt.Before(w.tick) || !changed.Before(w.listedAt.Add(-codexSlack)) {
+		at := time.Now()
 		all, err := w.root.ListAll()
 		if err != nil {
 			return all, err
 		}
-		w.listed, w.listedAt = all, w.tick
+		w.listed, w.listedAt = all, at
 	}
 	return w.listed, nil
 }

@@ -47,7 +47,7 @@ func follow(st session.Store, root string) *follower {
 		Store: st, AccountID: account, Host: &session.HostInfo{Hostname: "h"}, Root: codex.Root(root)}}
 }
 
-func (f *follower) Files() (codex.Listing, error) { return f.Root.ListAll() }
+func (f *follower) Files(time.Time) (codex.Listing, error) { return f.Root.ListAll() }
 
 func (f *follower) End(ctx context.Context, rel string) (int, error) {
 	if err := f.pull(rel); err != nil {

@@ -1376,7 +1376,8 @@ which the store applies too. The folder can be a
 a file is stored, that file and the others of its session are looked through for
 such a folder, however old they are, so a restart comes to the same answer. Before
 later lines of it are stored, the others are looked through again, as far as they are
-new or changed. With `excludePaths` set, that reads the first line of the files that
+new or changed at that moment; for a file that changed since the folder was listed,
+the folder is listed again. With `excludePaths` set, that reads the first line of the files that
 changed since the session began, because each can be one of the session. When one of
 them, or a folder below `codexSessionsDir` that changed since then, cannot be read,
 nothing is stored until it can (`unreadable`). A file whose first

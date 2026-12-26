@@ -52,6 +52,9 @@ const Changing = "changing"
 // same moment.
 const codexTries = 3
 
+// codexSlack is for a file's time, which can be a little before the write.
+const codexSlack = 100 * time.Millisecond
+
 // storeErrors is after how many store errors in a row RunCodex asks whether the
 // store still answers.
 const storeErrors = 5
@@ -80,11 +83,12 @@ func RunCodex(ctx context.Context, c *codex.Capture, logger *slog.Logger) (Codex
 	c.Past = true
 	c.Stored = func(f *codex.Rollout, b codex.Batch) { r.stored(ctx, f, b) }
 
+	listed := time.Now()
 	all, err := c.Root.ListAll()
 	if err != nil {
 		return r.stats, fmt.Errorf("the Codex sessions folder cannot be read: %w", err)
 	}
-	r.all, r.stats.Compressed = all, len(all.Compressed)
+	r.all, r.now, r.listed, r.stats.Compressed = all, all, listed, len(all.Compressed)
 	for _, u := range all.Unread {
 		r.failed(codex.NewRollout(u.Rel), codex.Unreadable, u.Err)
 	}
@@ -123,8 +127,11 @@ type codexRun struct {
 	*codex.Capture
 	log   *slog.Logger
 	stats CodexStats
-	all   codex.Listing       // the root, its files by name
-	ends  map[string]codexEnd // the files that were stored, or tried
+	all   codex.Listing // the root at the start, its files by name
+	// now is the root as it was listed last, at the time listed.
+	now    codex.Listing
+	listed time.Time
+	ends   map[string]codexEnd // the files that were stored, or tried
 	// sessions is false for one that is left out.
 	sessions map[string]bool
 	firstOut string
@@ -141,8 +148,19 @@ type codexEnd struct {
 	err error
 }
 
-// Files is a part of codex.Others: the files are listed once in a run.
-func (r *codexRun) Files() (codex.Listing, error) { return r.all, nil }
+// Files is a part of codex.Others. The files are listed once in a run, and again
+// for one that changed since.
+func (r *codexRun) Files(changed time.Time) (codex.Listing, error) {
+	if !changed.Before(r.listed.Add(-codexSlack)) {
+		at := time.Now()
+		all, err := r.Root.ListAll()
+		if err != nil {
+			return all, err
+		}
+		r.now, r.listed = all, at
+	}
+	return r.now, nil
+}
 
 // End is a part of codex.Others. It stores each file once.
 func (r *codexRun) End(ctx context.Context, rel string) (int, error) {
