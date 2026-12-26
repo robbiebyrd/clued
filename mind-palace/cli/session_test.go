@@ -27,6 +27,8 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/server/sessionapi"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
+	"github.com/robbiebyrd/clued/mind-palace/session/backfill"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/sessiontest"
@@ -456,6 +458,87 @@ func TestSessionBackfillCodexNeedsTheCapability(t *testing.T) {
 		}
 		if n != 0 || !reflect.DeepEqual(seen, []string{"GET /capabilities"}) {
 			t.Errorf("%d lines are stored after the requests %v", n, seen)
+		}
+	}
+}
+
+// restore writes a Codex session into codexSessionsDir, or the folder it is
+// given, whatever codexCapture says.
+func TestSessionRestoreCodex(t *testing.T) {
+	projectsDir, _ := sessionEnv(t, linestore.Wrap(memsession.New()))
+	dir, id := codexFolder(t)
+	name := filepath.Join("2026", "12", "20", "rollout-2026-12-20T10-00-00-"+id+".jsonl")
+	want, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionResult(t, runSession(t, "backfill", "--codex"))
+	if err := os.Remove(filepath.Join(dir, name)); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(t.TempDir(), "sessions")
+	for _, c := range []struct {
+		dir  string
+		args []string
+	}{{dir, nil}, {other, []string{"--codex-sessions-dir", other}}} {
+		res := sessionResult(t, runSession(t, append([]string{"restore", id}, c.args...)...)).(map[string]any)
+		path := filepath.Join(c.dir, name)
+		if res["resume_command"] != "codex resume "+id || !reflect.DeepEqual(res["files"], []any{map[string]any{"path": path, "thread_id": id}}) {
+			t.Errorf("result = %v", res)
+		}
+		if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {
+			t.Errorf("restored %q, %v", got, err)
+		}
+	}
+	for _, args := range [][]string{{"--projects-dir", other}, {"--project-path", "/x"}} {
+		if r := runSession(t, append([]string{"restore", id}, args...)...); r.code == 0 || !strings.Contains(r.stderr, "Claude Code") {
+			t.Errorf("%v: %+v", args, r)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := runSession(t, "restore", id); r.code != 10 || !strings.Contains(r.stderr, "is there already with other content") {
+		t.Errorf("over another file: %+v", r)
+	}
+	if _, err := os.Stat(projectsDir); !os.IsNotExist(err) {
+		t.Errorf("it wrote below the projects folder: %v", err)
+	}
+}
+
+// A server that does not keep Codex's lines is named as the reason.
+func TestSessionRestoreCodexNeedsTheCapability(t *testing.T) {
+	open := openSessionStore
+	for _, keeps := range []bool{false, true} {
+		sessionEnv(t, nil)
+		openSessionStore = open
+		dir, id := codexFolder(t)
+		st := linestore.Wrap(memsession.New())
+		if _, err := backfill.RunCodex(context.Background(), &codex.Capture{Store: st, AccountID: testAccount, Root: codex.Root(dir)}, nil); err != nil {
+			t.Fatal(err)
+		}
+		srv := httptest.NewServer(auth.Middleware(stubTokenSource{token: relayToken, account: testAccount})(sessionapi.Handler(st, sessionapi.Options{
+			TranscriptLines: keeps, Version: "1.2.3",
+			Account: func(r *http.Request) (string, bool) {
+				p, ok := auth.FromContext(r.Context())
+				return p.AccountID, ok
+			}})))
+		defer srv.Close()
+		t.Setenv("CLUED_SERVER_URL", srv.URL)
+		t.Setenv("CLUED_SERVER_TOKEN", relayToken)
+		to := filepath.Join(t.TempDir(), "sessions")
+		r := runSession(t, "restore", id, "--codex-sessions-dir", to)
+		if keeps {
+			if res := sessionResult(t, r).(map[string]any); res["files_written"] != 1.0 {
+				t.Errorf("result = %v", res)
+			}
+			continue
+		}
+		if r.code != 10 || !strings.Contains(r.stderr, "1.2.3") || !strings.Contains(r.stderr, "upgrade the server") || strings.Contains(r.stderr, relayToken) {
+			t.Errorf("an older server: %+v", r)
+		}
+		if _, err := os.Stat(to); !os.IsNotExist(err) {
+			t.Errorf("the folder was made: %v", err)
 		}
 	}
 }

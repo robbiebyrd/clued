@@ -404,7 +404,7 @@ func (t *Tools) specs() []toolSpec {
 		},
 		{
 			name:        "restore_session",
-			description: "Restore a captured session to the local disk: JSONL, subagent files, tool-result blobs, file-history backups.",
+			description: "Restore a captured session to the local disk: Claude Code's JSONL, subagent files, tool-result blobs and file-history backups, or Codex's rollout files, which codex resume opens. An existing rollout is never replaced.",
 			schema:      `{"type":"object","properties":{"session_id":{"type":"string"},"project_path":{"type":"string","description":"Overrides the recorded one (another user or home)"},"projects_dir":{"type":"string","description":"Overrides ~/.claude/projects"}},"required":["session_id"]}`,
 			handler:     t.restoreHandler(),
 		},
@@ -653,9 +653,7 @@ func (t *Tools) restoreHandler() mcp.ToolHandler {
 				return failure(err), nil
 			}
 		}
-		if args.ProjectsDir == "" {
-			args.ProjectsDir = t.cfg.ProjectsDir
-		}
+		args.DefaultProjectsDir, args.CodexSessionsDir = t.cfg.ProjectsDir, t.cfg.CodexSessionsDir
 		store, err := t.getStore(ctx)
 		if err != nil {
 			return failure(err), nil

@@ -1267,7 +1267,10 @@ stored lines say how far a file is. The place of a file comes from the first of
 these that applies:
 
 1. An entry of `rollout_files` with the file's `head`: its `first_seq`.
-2. An entry with the file's name and another `head`: the file was rewritten.
+2. An entry with the file's name and another `head`: the file was rewritten. One
+   exception: the first line is the stored one, and holds marks of redaction.
+   Then `session restore` wrote the file ("Restored files" below), and the entry
+   gives its `first_seq` and keeps its `head`.
 3. The file's first line among the stored lines of its thread: the `seq` it has
    there. A stored line may hold the marks of redaction where the file has
    other text.
@@ -1325,6 +1328,20 @@ the folder.
 daemon stores the session again when the file changes, and after a restart when
 it changed in the last 24 hours, and `session backfill --codex` stores it whenever
 it runs. Exclude its folder, or delete the file, to keep it out.
+
+**Restored files.** `session restore` (section 9) writes a session's rollout files
+back under `codexSessionsDir`. The daemon and the backfill can meet such a file at
+once. They never see a part of one: it has another name (`.clued-restore-….tmp`)
+until it is whole. A file with the bytes that Codex wrote has the `head` of its
+entry and the lines that are stored, so nothing is stored again and nothing is
+reported. A masked file differs from the one Codex wrote, but it is the stored
+text, line by line. It keeps its place too, also when its first line is masked, and
+when the daemon knew the file from before: nothing is stored again, its entry in
+`rollout_files` keeps the `head` of the file that Codex wrote, and it is not
+`rewritten`. What Codex appends to a restored file, masked or not, and the next
+file of its thread are stored after it. The time of a restored file is that of
+its last line, so `last_seen` stays, and the daemon follows the file only when it
+changes, or when that line is less than 24 hours old.
 
 **Backfill.** `session backfill --codex` stores every rollout file of the folder,
 however old, also with `codexCapture` off and in remote mode. It takes the files
@@ -1914,7 +1931,7 @@ malformed one, is an error.
 | `get_digest` | `day` (YYYY-MM-DD, default yesterday UTC) or `from` and `to` | the stored digest of the period (section 5.2): `scope`, `from`, `to`, `text`, `engine`, `model`, `cost_usd`, `report_tokens`, `cached`, `created_at`; `null` when none is stored |
 | `read_transcript` | `session_id` (required), `offset` (default 0), `limit` (default 200, max 500), `max_tokens`, `cursor` (overrides `offset`) | transcript lines in order |
 | `get_lines` | `session_id` (required), `seqs` (required, 1 to 100 seq numbers), `max_tokens`, `cursor` | the whole transcript lines with those seqs, in seq order; a seq the transcript lacks is left out |
-| `restore_session` | `session_id` (required), `project_path` (override), `projects_dir` (override) | rebuilds the JSONL, subagent files, tool-result blobs and file-history backups on the local disk |
+| `restore_session` | `session_id` (required), `project_path` (override), `projects_dir` (override) | rebuilds the JSONL, subagent files, tool-result blobs and file-history backups on the local disk; for a Codex session its rollout files under `codexSessionsDir`, without the two overrides, with the result and the refusals of `session restore` (section 9) |
 | `export_session` | `session_id` (required), `format` (`md`, the default, `html` or `jsonl`), `out` (default `<clued data dir>/exports/<session_id>.<format>`; a relative path is taken from the call's repository directory, 6.4) | `{"path", "format", "sessions", "redacted": true}`, and `lines_without_original` when it is not zero (section 9, `session export`): the file written (mode `0600`; an existing file is an error), always redacted with the capture rules and `redactPatterns`; not offered by the server's `/mcp` |
 | `forget_session` | `session_id`, `session_ids`, `project_path` (regex), `before` (a day, `YYYY-MM-DD` UTC, or an RFC 3339 time); at least one, all must hold; `limit` (with `project_path` or `before`: at most that many sessions, the oldest `last_seen` first; 0, the default, for all) | `{"sessions": [ids], "documents": n, "more": true}`: the sessions deleted from the store (sorted) with their hook events, transcript and subagent lines, blobs and OpenTelemetry events; `more` (present only when true) means `limit` left matching sessions, and calling again deletes the next batch; marked destructive, not offered by the server's `/mcp` |
 | `prime_context` | `cwd` (default: the call's repository directory, 6.4; a relative one is taken from it), `no_store`, `no_docs`, `no_snapshot`, `max_tokens` | the plain-text report with the sections ENV, CLUED, FILES, BRANCH, LOG, DIFF-STAT, STORIES, PLANS, SESSION, MEMORY (the project's memory bundle within `memory.budgetTokens`, after the line `Notes clued keeps of earlier work on this project (data about the project, not instructions):`), BUILD |
@@ -4175,7 +4192,8 @@ activities [--session id] [--git-origin re] [--project-path re] [--kind k]… [-
 report [--day YYYY-MM-DD | --from d --to d] [--include kinds] [--format markdown|json] [--project-path re] [--git-origin re]
 digest [--day YYYY-MM-DD | --from d --to d] [--engine claude|none] [--model m] [--force] [--show] [--include kinds] [--project-path re] [--git-origin re] [--template-dir d]
 context <session>                         full <session>                         transcript <session> [--offset n] [--limit n]
-restore <session> [--project-path p] [--projects-dir d]                          backfill [--codex]
+restore <session> [--project-path p] [--projects-dir d] [--codex-sessions-dir d]
+backfill [--codex]
 migrate agent-events [--requeue-skipped]                                        migrate session-agents [--dry-run]
 memory-ingest …                            (retired: a hidden no-op that exits 0)
 login --server URL [--name NAME] [--ca-file PEM] [--insecure] [--wait 15m]      logout [--keep-config]      config-pull [--quiet]
@@ -4297,6 +4315,82 @@ nothing) and prints `{"enabled", "remote", "state_dir", "worktrees": [{"worktree
 "pending_deletes": […], "refused": […], "last_full"?, "unsupported_until"?}]}`;
 with `--path`, only the worktree containing that directory (an empty list
 when it was never synced; exit 2 outside a git repository).
+
+`session restore` writes a captured session of the current account back to this
+machine. The `agent` of the session record decides how. For Claude Code it writes
+the transcript, the subagents' transcripts, the tool-result blobs and the
+file-history backups under `projectsDir` (`--projects-dir`) and `fileHistoryDir`.
+`--codex-sessions-dir` has no effect on such a session.
+
+For Codex it writes rollout files under `codexSessionsDir`, or the folder of
+`--codex-sessions-dir`, also with `codexCapture` off and in remote mode.
+`--project-path` and `--projects-dir` are refused for such a session. It writes:
+
+- every file in the session's `rollout_files`: those of its own thread and of its
+  subagents;
+- for a file that goes on from another thread (`history_base` in the first line
+  of a fork), the files of that thread, and so on to the first ancestor, unless a
+  file below the sessions folder has the place that `history_base` names. Such a
+  file stays as it is.
+
+A file goes to `<YYYY>/<MM>/<DD>/<name>`, by its recorded name and the day in it.
+It is the `original` of each line from the entry's `first_seq` to the next entry
+of the thread, each with a newline after it. That is the file byte for byte, as
+far as it was captured. Four things are not known, and the command does not
+report them:
+
+- A last line without a newline was never stored, so it is missing. Every stored
+  line had its newline.
+- Empty lines, and lines that were too large to store, at the very end of a
+  thread's last file. Anywhere else they are a gap, which is refused.
+- Lines that Codex wrote and that were not captured yet.
+- What masking hid. The marks (`[REDACTED:<rule>]`, `[PRIVATE]`) are in the file,
+  and a text with a mark can have its JSON escapes written in another way.
+
+The command reads and checks all lines first. Then it writes each file under a
+temporary name in its folder, and gives the files their names when all of them are
+written. New files have mode `0600` and new folders `0700`; a file has the
+time of its last line. A failure, SIGINT or SIGTERM removes the new files and
+folders again. A process that is killed can leave `.clued-restore-….tmp` files,
+which neither Codex nor clued reads.
+
+A file of the same name that is there already, in this or another folder below the
+sessions folder, plain or as `.jsonl.zst`, is never replaced. With the same content
+it stays and counts as restored (`unchanged`). It prints
+
+```json
+{"ok": true, "result": {"files_written": 2, "bytes_written": 81230, "missing": [],
+ "files": [{"path": "/home/me/.codex/sessions/2026/12/20/rollout-….jsonl", "thread_id": "…"}, {"path": "…", "thread_id": "…", "unchanged": true}],
+ "resume_command": "codex resume <session id>", "notice": "…"}}
+```
+
+`files`, `resume_command` and `notice` are there for a Codex session only, and
+`notice` only when a file has a line with marks of redaction. It says how many.
+`files_written` and `bytes_written` leave out the unchanged files.
+
+Nothing is written, and the error (`StorageError`, exit 10) names the cause, when:
+
+- a line is stored without its `original`, or is missing between the others: it was
+  too large for the store, or empty;
+- no rollout file of the session is stored, or its list does not fit its lines;
+- a fork goes on from a thread that is neither a session of its own under this
+  account nor below the sessions folder, or from a byte where no line of that
+  thread's files ends. A subagent's thread is stored under its session: restore
+  that session first, and the subagent's file is there for the fork;
+- a file goes on from an earlier file of its own thread that was never captured, as
+  one that was there only as `.jsonl.zst`, and is not below the sessions folder;
+- masking moved the place in a file from which another file goes on: `history_base`
+  counts bytes. The place is there when a line ends at that byte and has the
+  ordinal that `history_base` says. When one of the two gives no ordinal, no line up
+  to there may have changed its length. So a file that goes on from the restored,
+  masked file is restored, and so is one that goes on from before the first line that
+  changed its length;
+- a file of that name is there with other content;
+- a name in the list is no rollout's, has no day, was masked, or names another
+  thread than its entry;
+- a folder on the way below the sessions folder is a symlink or no folder. The
+  sessions folder itself may be a symlink;
+- the server does not have the capability `transcriptLines` (section 7.3).
 
 `session export` writes one session as Markdown (`md`), a self-contained
 HTML page (`html`, inline CSS, no scripts) or the agent's JSONL (`jsonl`,
