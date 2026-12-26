@@ -3,11 +3,12 @@ id: 0232-cau
 title: Restore Codex sessions
 purpose: A captured Codex session can be written back byte for byte and resumed with `codex resume`.
 type: feat
-status: in_progress
+status: complete
 priority: "3"
 created: "2026-12-21T14:50:59.808Z"
-updated: "2026-12-24T02:45:40.721Z"
+updated: "2026-12-26T05:12:49.811Z"
 started: "2026-12-24T02:45:38.586Z"
+completed: "2026-12-26T05:12:49.811Z"
 tags:
   - codex
   - restore
@@ -23,6 +24,8 @@ links:
   specs:
     - docs/plans/0030-nrn-dsgn-clued-for-codex-and-other-agents-through-open-standards.md
     - docs/plans/0032-z7t-impl-implement-clued-for-codex-and-other-agents.md
+  web:
+    PR 159: https://github.com/robbiebyrd/clued/pull/159
   stories:
     - ["0225-17h", "depends"]
   plans:
@@ -55,10 +58,10 @@ Writes `original` line by line to `<codexSessionsDir>/YYYY/MM/DD/<recorded name>
 
 ## Acceptance Criteria
 
-- [ ] VERIFY: `cd mind-palace && go test ./session/restore`: every recorded rollout comes back byte for byte, and a fork restored into an empty folder brings its parent
-- [ ] VERIFY: `cd mind-palace && go test ./session/restore`: a line without its original, an ancestor never captured or changed in length, and an existing file with other content are each refused by name; a failure in the middle leaves no file behind and changes none
-- [ ] VERIFY: `cd mind-palace && go test ./session/restore ./session/sessionmcp`: a masked session is restored with a notice, and the result names `codex resume <id>`
-- [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
+- [x] VERIFY: `cd mind-palace && go test ./session/restore`: every recorded rollout comes back byte for byte, and a fork restored into an empty folder brings its parent
+- [x] VERIFY: `cd mind-palace && go test ./session/restore`: a line without its original, an ancestor never captured or changed in length, and an existing file with other content are each refused by name; a failure in the middle leaves no file behind and changes none
+- [x] VERIFY: `cd mind-palace && go test ./session/restore ./session/sessionmcp`: a masked session is restored with a notice, and the result names `codex resume <id>`
+- [x] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...`
 
 ## Work Log
 
@@ -71,3 +74,5 @@ Writes `original` line by line to `<codexSessionsDir>/YYYY/MM/DD/<recorded name>
 ### 2026-12-24T02:38:20.072Z - 2026-12-24: built, reviewed and corrected on a branch, together with the import. It also ends a defect in the released version: restoring a Codex session wrote it in Claude Code's layout.
 
 ### 2026-12-24T02:45:36.995Z - Unblocked 2026-12-24: 0225-17h is merged (PR 157). The restore is built, reviewed and corrected; the whole test suite runs before its pull request.
+
+### 2026-12-26T05:12:47.762Z - 2026-12-26: merged (PR 159). The whole race suite passed with MongoDB (121 packages), and the checks of the pull request. That codex resume opens a restored file is checked by 0233-2so.
