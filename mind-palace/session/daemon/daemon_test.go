@@ -611,6 +611,57 @@ func TestRunFlushesWALIntoStoreOnStart(t *testing.T) {
 	})
 }
 
+// waitingInserts is a store that holds back the event of the session
+// "waiting" until it is released.
+type waitingInserts struct {
+	session.Store
+	begun, release chan struct{}
+}
+
+func (w waitingInserts) InsertHookEvent(ctx context.Context, ev session.Doc) error {
+	if ev["session_id"] == "waiting" {
+		close(w.begun)
+		<-w.release
+	}
+	return w.Store.InsertHookEvent(ctx, ev)
+}
+
+// The daemon takes hooks while its first replay runs: a hook gives up after
+// two seconds, and what it then buffers is stored twice.
+func TestRunServesDuringTheFirstReplay(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		store := waitingInserts{storeUnderTest, make(chan struct{}), make(chan struct{})}
+		opts, _ := newOptions(t, store, &syncBuffer{})
+		opts.WALFlushInterval = time.Hour
+		d := New(opts)
+		if err := d.appendWAL(session.Doc{"session_id": "waiting"}); err != nil {
+			t.Fatal(err)
+		}
+		addr := freeAddr(t)
+		cancel, done := startRun(t, d, addr)
+		released := sync.OnceFunc(func() { close(store.release) })
+		defer func() {
+			released()
+			cancel()
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
+		}()
+		<-store.begun
+		client := &http.Client{Timeout: 2 * time.Second}
+		res, err := client.Post("http://"+addr+"/event", "application/json", strings.NewReader(`{"session_id":"live"}`))
+		if err != nil {
+			t.Fatalf("a hook during the first replay: %v", err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK || len(hookEvents(t, store)) != 1 {
+			t.Errorf("status %d, %d events stored; want the hook's", res.StatusCode, len(hookEvents(t, store)))
+		}
+		released()
+		eventually(t, "the waiting event", func() bool { return len(hookEvents(t, store)) == 2 })
+	})
+}
+
 func TestRunFlushesWALPeriodically(t *testing.T) {
 	eachStore(t, func(t *testing.T) {
 		logs := &syncBuffer{}

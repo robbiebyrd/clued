@@ -1227,7 +1227,8 @@ same rules (`session/ingest`):
   7.15) and the store.
 - When the insert fails, `created_at` becomes RFC 3339 text and the stamped
   document is appended to the WAL (`events.wal`, one JSON object per line,
-  mode 0600; section 4.2.1). The daemon flushes the WAL after binding and every minute;
+  mode 0600; section 4.2.1). The daemon flushes the WAL after binding, while it
+  already serves, and then every minute;
   malformed lines are dropped, failed ones kept.
 - An event that no document can hold is dropped, by the first insert and by
   the replay: a key with a NUL, more than 180 levels, more than 16 MiB, or in
