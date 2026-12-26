@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { activate } from '../src/extension';
+import { childEnv } from '../src/cli/run';
 import { stub } from './vscode-stub';
 
 // A workspace with docs/ and a fake mind-palace that answers from the fixtures.
@@ -728,7 +729,7 @@ describe('extension', () => {
     });
 
     it('git is asked for the origin only in a trusted workspace', async () => {
-      const git = (...a: string[]) => execFileSync('git', ['-C', root, ...a], { stdio: 'ignore' });
+      const git = (...a: string[]) => execFileSync('git', ['-C', root, ...a], { stdio: 'ignore', env: childEnv(process.env) });
       git('init', '-q');
       git('remote', 'add', 'origin', 'https://example.com/o/r.git');
       try {
