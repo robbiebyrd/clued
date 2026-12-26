@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -227,7 +226,7 @@ func (s *Service) track(ctx context.Context, seen sessionSeen) bool {
 }
 
 // trackable reports whether id is a single local path element.
-func trackable(id string) bool { return filepath.IsLocal(id) && filepath.Base(id) == id }
+func trackable(id string) bool { return session.SafeID(id) }
 
 // sessionSeen is what an event says about its session.
 type sessionSeen struct {
@@ -268,7 +267,7 @@ func (s *Service) upsertSession(ctx context.Context, seen sessionSeen, state *se
 		state.gitOriginFound = true
 		s.mu.Unlock()
 	}
-	err := s.storeSession(ctx, s.AccountID, seen, origin, branch, time.Now())
+	err := s.storeSession(ctx, s.AccountID, seen, origin, branch, time.Now(), false)
 	if err != nil && ctx.Err() == nil {
 		s.logger().Error("upsert session failed", "session_id", seen.id, "err", err)
 	}
@@ -278,14 +277,15 @@ func (s *Service) upsertSession(ctx context.Context, seen sessionSeen, state *se
 // of another agent than Claude Code (seen.agent set) is stored with its agent
 // and with the project_path its cwd gives (session.AgentProjectPath); a
 // Claude Code session gets neither, so its document is what it always was
-// (its project_path comes from its transcript's directory, in backfill).
-func (s *Service) storeSession(ctx context.Context, account string, seen sessionSeen, origin, branch string, at time.Time) error {
+// (its project_path comes from its transcript's directory, in backfill). With
+// ifMissing a record that is there stays as it is.
+func (s *Service) storeSession(ctx context.Context, account string, seen sessionSeen, origin, branch string, at time.Time, ifMissing bool) error {
 	ctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
 	rec := session.Session{
 		SessionID: seen.id, TranscriptPath: seen.transcriptPath, Cwd: seen.cwd,
 		GitOrigin: origin, GitBranch: branch,
-		AccountID: account, Host: &s.Host, LastSeen: at,
+		AccountID: account, Host: &s.Host, LastSeen: at, IfMissing: ifMissing,
 	}
 	if seen.agent != "" {
 		rec.Agent, rec.ProjectPath = seen.agent, session.AgentProjectPath(seen.cwd)

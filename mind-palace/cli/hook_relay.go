@@ -69,7 +69,7 @@ func (a *App) captureRemote(parent context.Context, cfg session.Config, ev *agen
 	// single path element (it names files on both sides). One that is not
 	// would be refused for good, and buffering it would replay that refusal
 	// on every hook, so it is dropped here with a line in the log.
-	if !filepath.IsLocal(sid) || filepath.Base(sid) != sid {
+	if !session.SafeID(sid) {
 		return fmt.Errorf("%s: session_id %q is not a single safe path element; event not stored", name, sid)
 	}
 	defer a.closeSessionStore()

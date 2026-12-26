@@ -13,7 +13,7 @@
 // every other failure is the remote package's error.
 //
 // Results come back as JSON, so the adapter restores what the local stores
-// return natively: the time fields created_at, last_seen, started_at, model_changed_at, at and
+// return natively: the time fields created_at, last_seen, started_at, model_changed_at, model_late_at, at and
 // enrichments.<name>_failed.at become time.Time, seq and host.uid become int,
 // and the joined lists of a full session become []session.Doc. Transcript
 // content (line, tool_input) is left exactly as stored.
@@ -837,7 +837,7 @@ func (s *Store) strList(ctx context.Context, method, path string, in any) ([]str
 }
 
 // timeKeys are the document fields the stores hold as times.
-var timeKeys = []string{"created_at", "last_seen", "started_at", "model_changed_at", "live_state_at", "live_state_seen_at", "at"}
+var timeKeys = []string{"created_at", "last_seen", "started_at", "model_changed_at", "model_late_at", "live_state_at", "live_state_seen_at", "at"}
 
 // joinedLists are the sub-collections a full session carries.
 var joinedLists = []string{"transcript_lines", "subagent_lines", "blobs", "hook_events"}

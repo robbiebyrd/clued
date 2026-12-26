@@ -77,7 +77,6 @@ import (
 	"fmt"
 	"net/http"
 	"path"
-	"path/filepath"
 	"regexp/syntax"
 	"strconv"
 	"strings"
@@ -296,12 +295,11 @@ func strs(s []string) []string {
 // must not turn a committed write into a retry (the daemon's rule).
 func writeCtx(r *http.Request) context.Context { return context.WithoutCancel(r.Context()) }
 
-// validID reports whether id is a single safe path element: non-empty, local
-// and without separators. Session, subagent and blob ids are used as file
+// validID is session.SafeID. Session, subagent and blob ids are used as file
 // names by the restore and catch-up code, so they are checked here before
 // they reach the store.
 func validID(id string) bool {
-	return id != "" && id != "." && filepath.IsLocal(id) && filepath.Base(id) == id && !strings.ContainsAny(id, `/\`)
+	return session.SafeID(id)
 }
 
 // idOrInvalid validates the named id, answering 400 when it is unsafe.

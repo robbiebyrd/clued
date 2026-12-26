@@ -678,3 +678,18 @@ func TestHookRelayDropsAWaitingEventWithAnUnsafeSessionID(t *testing.T) {
 		}
 	}
 }
+
+// The relay drops an event by the server's own rule for session ids, so that
+// none is buffered that the server refuses at every replay.
+func TestHookRelayHasTheServersRuleForSessionIDs(t *testing.T) {
+	srv := newRelayServer(t, memsession.New())
+	configPath, projectsDir := relayConfig(t, srv.srv.URL, relayToken)
+	tp := transcript(t, projectsDir, "sid-5", `{"n":1}`)
+	for _, id := range []string{".", `a\b`} {
+		runRelay(t, configPath, hookEvent("Stop", id, tp))
+	}
+	log := strings.Join(fileLines(t, filepath.Join(filepath.Dir(configPath), "hook.log")), "\n")
+	if n := strings.Count(log, "is not a single safe path element; event not stored"); n != 2 || strings.Contains(log, "HTTP 400") {
+		t.Errorf("hook.log = %s; want each event dropped before it is sent", log)
+	}
+}

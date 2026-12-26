@@ -521,6 +521,11 @@ func (s *Store) UpsertSession(_ context.Context, in session.Session) error {
 		}
 		set["rollout_files"] = files
 	}
+	if in.IfMissing {
+		if d := s.find(sessions, func(d session.Doc) bool { return d["session_id"] == in.SessionID }); d != nil && (s.restamp || owned(d, in.AccountID)) {
+			return nil
+		}
+	}
 	if s.upsert(sessions, in.AccountID, session.Doc{"session_id": in.SessionID}, set, session.Doc{"started_at": in.LastSeen}) == nil {
 		session.LogRefused(slog.Default(), sessions, []session.SessionRef{{AccountID: in.AccountID, SessionID: in.SessionID}})
 	}
@@ -583,7 +588,16 @@ func (s *Store) setModel(accountID, sessionID, model string, at time.Time, ifNew
 		return "", false, session.ErrNotFound
 	}
 	previous := strOf(d, "model")
-	if previous == model || ifNewest && previous != "" && (after(d, "last_seen", at) || after(d, "model_changed_at", at)) {
+	_, late := d["model_late_at"]
+	if ifNewest && previous != "" && (after(d, "model_late_at", at) || after(d, "model_changed_at", at) || !late && after(d, "last_seen", at)) {
+		return previous, false, nil
+	}
+	if ifNewest {
+		d["model_late_at"] = at
+	} else {
+		delete(d, "model_late_at")
+	}
+	if previous == model {
 		return previous, false, nil
 	}
 	d["model"], d["model_changed_at"] = model, at

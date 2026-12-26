@@ -3,6 +3,7 @@ package ingest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -137,6 +138,8 @@ func TestARemoteReplayDropsAnUnsafeSessionID(t *testing.T) {
 	relayed(t, f.svc, "1", `{"session_id":"../s2","hook_event_name":"Stop"}`, time.Now())
 	relayed(t, f.svc, "2", `{"hook_event_name":"Stop"}`, time.Now())
 	relayed(t, f.svc, "3", `{"hook_event_name":"`+session.MemoryEventName+`"}`, time.Now())
+	relayed(t, f.svc, "4", `{"session_id":".","hook_event_name":"Stop"}`, time.Now())
+	relayed(t, f.svc, "5", `{"session_id":"a\\b","hook_event_name":"Stop"}`, time.Now())
 	f.flush(t)
 	f.flush(t)
 	if evs := hookEvents(t, f.store); len(evs) != 1 || sent != 1 || evs[0]["hook_event_name"] != session.MemoryEventName {
@@ -144,7 +147,7 @@ func TestARemoteReplayDropsAnUnsafeSessionID(t *testing.T) {
 	}
 	out := f.logs.String()
 	f.logs.Reset()
-	for _, id := range []string{"../s2", ""} {
+	for _, id := range []string{"../s2", "", ".", `a\\\\b`} {
 		if n := strings.Count(out, `Stop: session_id \"`+id+`\" is not a single safe path element; event not stored`); n != 1 {
 			t.Errorf("%d log lines for %q, want 1: %s", n, id, out)
 		}
@@ -237,6 +240,189 @@ func TestASessionStoredDuringTheGitLookup(t *testing.T) {
 	f.flush(t)
 	if d := sessionDoc(f.store, "s1"); d["cwd"] != "/new" || d["live_state"] != "waiting" || time.Since(timeIn(d, "last_seen")) > time.Minute {
 		t.Errorf("session = %v, want what the hook said", d)
+	}
+}
+
+// duringUpsert is a store in which something happens right before a session is
+// stored. old is a server from before Session.IfMissing.
+type duringUpsert struct {
+	session.Store
+	do  func()
+	old bool
+}
+
+func (d duringUpsert) UpsertSession(ctx context.Context, s session.Session) error {
+	d.do()
+	if d.old {
+		s.IfMissing = false
+	}
+	return d.Store.UpsertSession(ctx, s)
+}
+
+// A hook that stores the session right before the replay does has the newer
+// record. An older server overwrites it, but its time comes back.
+func TestASessionStoredRightBeforeTheReplayStoresIt(t *testing.T) {
+	for _, old := range []bool{false, true} {
+		f := newFixture(t)
+		hook := otherProcess(f.svc, f.store)
+		f.svc.Store = duringUpsert{f.store, func() {
+			if _, err := hook.Handle(context.Background(), session.Doc{"session_id": "s1", "hook_event_name": "SessionEnd", "cwd": "/new"}); err != nil {
+				t.Error(err)
+			}
+		}, old}
+		relayed(t, f.svc, "1", `{"session_id":"s1","hook_event_name":"UserPromptSubmit","cwd":"/old"}`, time.Now().Add(-time.Hour))
+		f.flush(t)
+		d := sessionDoc(f.store, "s1")
+		if time.Since(timeIn(d, "last_seen")) > time.Minute || d["live_state"] != "ended" {
+			t.Errorf("older server %v: session = %v, want the time and state of the hook", old, d)
+		}
+		if !old && d["cwd"] != "/new" {
+			t.Errorf("cwd = %v, want the hook's", d["cwd"])
+		}
+	}
+}
+
+// Of two waiting models of a session that has none, the newer one wins, also
+// when the session was seen after both.
+func TestTheNewestWaitingModelWins(t *testing.T) {
+	f := newFixture(t)
+	f.handle(t, session.Doc{"session_id": "s1", "hook_event_name": "Stop"})
+	old := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	sample := func(name, model string, at time.Time) {
+		relayed(t, f.svc, name, `{"session_id":"s1","hook_event_name":"`+session.LimitsEventName+`","model":{"id":"`+model+`"}}`, at)
+	}
+	sample("1", "model-a", old)
+	sample("2", "model-b", old.Add(time.Minute))
+	f.flush(t)
+	if d := sessionDoc(f.store, "s1"); d["model"] != "model-b" || !timeIn(d, "model_changed_at").Equal(old.Add(time.Minute)) {
+		t.Errorf("model %v since %v, want model-b since %v", d["model"], d["model_changed_at"], old.Add(time.Minute))
+	}
+	sample("3", "model-c", old.Add(2*time.Minute)) // of the next replay, as after a hook's 5 seconds
+	f.flush(t)
+	if d := sessionDoc(f.store, "s1"); d["model"] != "model-c" {
+		t.Errorf("model %v after a second replay, want model-c", d["model"])
+	}
+	changes := 0
+	for _, ev := range hookEvents(t, f.store) {
+		if ev["hook_event_name"] == session.ModelChangedEventName {
+			changes++
+		}
+	}
+	if changes != 3 {
+		t.Errorf("%d changes of the model are recorded, want 3", changes)
+	}
+}
+
+// touches is a store that counts the touches.
+type touches struct {
+	duringInsert
+	n    *int
+	wait time.Duration
+}
+
+func (s touches) TouchSession(ctx context.Context, account, id string, at time.Time) error {
+	*s.n++
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(s.wait):
+	}
+	return s.duringInsert.TouchSession(ctx, account, id, at)
+}
+
+// The replay writes last_seen when it goes on to another session, so that a
+// process that is killed, or a hook whose time ends, costs that of the last
+// session at most. Sessions that alternate cost no request per event.
+func TestLastSeenDoesNotWaitForTheEndOfTheReplay(t *testing.T) {
+	f := newFixture(t)
+	at := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	add := func(id string, i int) {
+		if err := f.svc.AppendWAL(session.Doc{"session_id": id, "hook_event_name": "PreToolUse", "created_at": at.Add(time.Duration(i) * time.Second).Format(time.RFC3339Nano)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const sessions = 40
+	for i := range sessions {
+		add(fmt.Sprintf("s%d", i), 0)
+		add(fmt.Sprintf("s%d", i), 1)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	n := 0
+	f.svc.Store = touches{duringInsert{f.store, func(ev session.Doc) {
+		if ev["session_id"] == fmt.Sprintf("s%d", sessions-1) && ev["hook_event_name"] == "PreToolUse" && timeIn(ev, "created_at").After(at) {
+			for i := range sessions - 1 { // what a kill would leave now
+				if d := sessionDoc(f.store, fmt.Sprintf("s%d", i)); !timeIn(d, "last_seen").Equal(at.Add(time.Second)) {
+					t.Errorf("s%d: last_seen = %v during the replay, want %v", i, d["last_seen"], at.Add(time.Second))
+				}
+			}
+			cancel()
+		}
+	}}, &n, 30 * time.Millisecond}
+	if err := f.svc.FlushWAL(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if d := sessionDoc(f.store, fmt.Sprintf("s%d", sessions-1)); !timeIn(d, "last_seen").Equal(at.Add(time.Second)) {
+		t.Errorf("the last session: last_seen = %v", d["last_seen"])
+	}
+
+	n = 0
+	f.svc.Store = touches{duringInsert{f.store, func(session.Doc) {}}, &n, 0}
+	for i := range 200 {
+		add([]string{"a", "b"}[i%2], i)
+	}
+	f.flush(t)
+	if n > 20 {
+		t.Errorf("%d touches for 200 events of two sessions that alternate", n)
+	}
+	for id, last := range map[string]int{"a": 198, "b": 199} {
+		if d := sessionDoc(f.store, id); !timeIn(d, "last_seen").Equal(at.Add(time.Duration(last) * time.Second)) {
+			t.Errorf("%s: last_seen = %v", id, d["last_seen"])
+		}
+	}
+}
+
+// slowInserts is a store behind a network: it has an event at once, and its
+// answer comes later, or never to a context that has ended.
+type slowInserts struct {
+	session.Store
+	begun func()
+}
+
+func (s slowInserts) InsertHookEvent(ctx context.Context, ev session.Doc) error {
+	if err := errors.Join(ctx.Err(), s.Store.InsertHookEvent(context.WithoutCancel(ctx), ev)); err != nil {
+		return err
+	}
+	s.begun()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(50 * time.Millisecond):
+		return nil
+	}
+}
+
+// An insert that is under way when the time of a hook ends may finish: else
+// its event would be stored twice.
+func TestAnInsertUnderWayFinishes(t *testing.T) {
+	f := newFixture(t)
+	for _, id := range []string{"s1", "s2"} {
+		if err := f.svc.AppendWAL(session.Doc{"session_id": id, "hook_event_name": "PreToolUse"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	f.svc.Store = slowInserts{f.store, cancel}
+	if err := f.svc.FlushWAL(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := stored(t, f.store); got["s1"] != 1 || got["s2"] != 0 {
+		t.Errorf("stored %v, want only the event that was under way", got)
+	}
+	f.svc.Store = f.store
+	f.flush(t)
+	if got := stored(t, f.store); got["s1"] != 1 || got["s2"] != 1 {
+		t.Errorf("stored %v, want each once", got)
 	}
 }
 

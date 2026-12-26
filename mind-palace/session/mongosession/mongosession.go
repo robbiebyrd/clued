@@ -948,7 +948,11 @@ func (s *Store) UpsertSession(ctx context.Context, in session.Session) error {
 		set = append(set, bson.E{Key: "rollout_files", Value: in.RolloutFiles})
 	}
 	ref := session.SessionRef{AccountID: in.AccountID, SessionID: in.SessionID}
-	return s.upsert(ctx, sessions, ref, key("session_id", in.SessionID), withHost(set, in.Host), key("started_at", in.LastSeen))
+	set, onInsert := withHost(set, in.Host), key("started_at", in.LastSeen)
+	if in.IfMissing {
+		return s.bulkUpsert(ctx, sessions, []session.SessionRef{ref}, []mongo.WriteModel{upsertModel(s.mine(key("session_id", in.SessionID), in.AccountID), key("$setOnInsert", append(set, onInsert...)))})
+	}
+	return s.upsert(ctx, sessions, ref, key("session_id", in.SessionID), set, onInsert)
 }
 
 func (s *Store) TouchSession(ctx context.Context, accountID, sessionID string, at time.Time) error {
@@ -963,43 +967,52 @@ func (s *Store) SetGitInfoIfMissing(ctx context.Context, accountID, sessionID, o
 }
 
 func (s *Store) SetModel(ctx context.Context, accountID, sessionID, model string, at time.Time) (string, bool, error) {
-	return s.setModel(ctx, accountID, sessionID, model, at, nil)
+	// The same model is written only to say that it did not come late.
+	return s.setModel(ctx, accountID, sessionID, model, at, bson.A{
+		key("model", key("$ne", model)),
+		key("model_late_at", key("$exists", true)),
+	}, key("$unset", "model_late_at"))
 }
 
 func (s *Store) SetModelIfNewest(ctx context.Context, accountID, sessionID, model string, at time.Time) (string, bool, error) {
 	notAfter := key("$not", key("$gt", at)) // a missing time is not after at
-	return s.setModel(ctx, accountID, sessionID, model, at, bson.D{{Key: "$or", Value: bson.A{
+	return s.setModel(ctx, accountID, sessionID, model, at, bson.A{
 		key("model", key("$in", bson.A{nil, ""})), // nil matches a missing model
-		key("last_seen", notAfter, "model_changed_at", notAfter),
-	}}})
+		key("model_changed_at", notAfter, "last_seen", notAfter, "model_late_at", notAfter),
+		key("model_changed_at", notAfter, "model_late_at", key("$lte", at)),
+	}, key("$set", key("model_late_at", key("$literal", at))))
 }
 
-// setModel is SetModel for a session that also meets the condition.
-func (s *Store) setModel(ctx context.Context, accountID, sessionID, model string, at time.Time, condition bson.D) (string, bool, error) {
+// setModel sets the model of a session that meets one of the conditions, and
+// then runs the last stage on it. The first stage reads the record as it was:
+// the same model keeps its time. The values are $literal so that a model is
+// never a field path. Pipeline updates need MongoDB 4.2+.
+func (s *Store) setModel(ctx context.Context, accountID, sessionID, model string, at time.Time, conditions bson.A, last bson.D) (string, bool, error) {
 	if model == "" {
 		return "", false, nil
 	}
-	filter := append(key("session_id", sessionID, "account_id", accountID, "model", key("$ne", model)), condition...)
-	update := key("$set", key("model", model, "model_changed_at", at))
+	filter := key("session_id", sessionID, "account_id", accountID, "$or", conditions)
+	same := key("$eq", bson.A{"$model", key("$literal", model)})
+	update := bson.A{key("$set", key(
+		"model", key("$literal", model),
+		"model_changed_at", key("$cond", bson.A{same, "$model_changed_at", key("$literal", at)}),
+	)), last}
 	var before bson.D
 	err := s.coll(sessions).FindOneAndUpdate(ctx, filter, update, options.FindOneAndUpdate().SetProjection(key("_id", 0, "model", 1))).Decode(&before)
 	if errors.Is(err, mongo.ErrNoDocuments) {
-		// The session already runs on this model, does not meet the
-		// condition or does not exist.
+		// No such session, or the stored model stays.
 		doc, gerr := s.GetSession(ctx, accountID, sessionID)
 		if gerr != nil {
 			return "", false, gerr
 		}
-		if condition != nil {
-			model, _ = doc.String("model")
-		}
-		return model, false, nil
+		stored, _ := doc.String("model")
+		return stored, false, nil
 	}
 	if err != nil {
 		return "", false, err
 	}
 	previous, _ := session.Doc(normalizeDoc(before)).String("model")
-	return previous, true, nil
+	return previous, previous != model, nil
 }
 
 func (s *Store) SetSessionMeta(ctx context.Context, accountID, sessionID string, fields session.Doc) error {

@@ -3,6 +3,7 @@ package session
 import (
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/server/projects"
@@ -47,6 +48,17 @@ type Session struct {
 	AccountID   string    `json:"account_id,omitempty" bson:"account_id,omitempty"`
 	Host        *HostInfo `json:"host,omitempty" bson:"host,omitempty"`
 	LastSeen    time.Time `json:"last_seen" bson:"last_seen"`
+	// IfMissing is no part of the record. It makes UpsertSession store the
+	// session only when there is no record of it, in one step: one that is
+	// there stays as it is.
+	IfMissing bool `json:"if_missing,omitempty" bson:"-"`
+}
+
+// SafeID reports whether id is a single safe path element, on every system:
+// not empty, not ".", local and without / and \. Session ids name files on both
+// sides, so the server refuses any other, and its clients do not send one.
+func SafeID(id string) bool {
+	return id != "." && filepath.IsLocal(id) && filepath.Base(id) == id && !strings.ContainsAny(id, `/\`)
 }
 
 // RolloutFile is one file in which Codex keeps a thread; a thread can have

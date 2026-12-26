@@ -14,11 +14,13 @@
 //     event, so no writer waits for a store.
 //   - An event that is stored is marked at once, by one byte in place. The
 //     marked lines go when the replay is over: what is kept, with what was
-//     added meanwhile, is written to a new file that is renamed over the log.
+//     added meanwhile, is written to a new file that is renamed over the log,
+//     or the log is emptied in place when nothing is.
 //
 // The locks are the kernel's, so those of a process that ends are free again.
-// A process that ends between storing an event and marking it leaves that one
-// event to be stored a second time.
+// An event is stored a second time when the process ends after the store took
+// it and before it is marked, or when insert fails though the store took it: a
+// connection that breaks, an answer that does not come in time.
 package wal
 
 import (
