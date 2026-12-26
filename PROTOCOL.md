@@ -1708,9 +1708,9 @@ at most 3 of the relay's 5 seconds; only the search for the place of a file that
 new to it may take until the relay's end. What is left is for the next run, of any
 session's event. A batch is at most 500 lines and about 512 KiB of the file at first. That
 becomes up to 2 MiB while the server is fast, and as little as 32 KiB after batches that
-the time was too short for or that failed. After each batch the state is saved. A run that is killed
-before that sends the batch again, under the same numbers, so no line is lost or
-stored twice. When the time ended before a single line was sent, `hook.log` says so,
+the time was too short for or that failed. After each batch the state is saved. A run
+that is killed before that sends the batch again, under the same numbers, so no line is
+lost or stored twice. When the time ended before a single line was sent, `hook.log` says so,
 but not when the run had less than 1.5 seconds for the file, nor when the file was put
 into `slow` (below), of which only a long try that failed is noted. It also says so
 when the time ended before the first of the changed files that no event names was tried.
@@ -1722,9 +1722,9 @@ into `slow` and the runs leave it alone. That is so after 1.5 seconds, or at the
 run in a row that had less. A batch, or a file without a place, of less than 32 KiB is
 never the reason: then it is the server that hangs, and the next run tries again. For
 a larger one the two cannot be told apart, so it can wait 10 minutes for a server that
-only hung. The last listener of a Codex hook, `codex-long-try`, then
-gives the file up to 60 seconds, for each request too. By then the hook has done its
-other work, and Codex waits for none of it. One such try runs at a time, for one file.
+only hung. The last listener of a Codex hook, `codex-long-try`, then gives the file up
+to 60 seconds, for each request too. By then the hook has done its other work, and
+Codex waits for none of it. One such try runs at a time, for one file.
 After the first batch that gets through it goes on for 3 seconds, and the file is the
 runs' again. When it fails, `hook.log` names the file and the line, if it has come to
 one, once, and the next one comes after 10 minutes. While it goes on it has the
@@ -1753,8 +1753,8 @@ that is not stored further is noted once for each `reason` of section 4.3.1 (onl
 names it or it changes. With `unreadable`, `not-taken` and `previous-file`, which can
 pass while the file stays the same, it is tried again every 10 minutes by the hook of
 any session, until 30 days after its last change. `since` waits for it that long. It
-waits as well for folders that cannot be read, which are one note with their number,
-again only when they are others. Only an error of the file system is `unreadable`; a
+waits as well for folders that cannot be read. They are one note with their number, and
+another one when the folders are not the same any more. Only an error of the file system is `unreadable`; a
 connection that the system refuses is a failure of the server. A last try that lies in
 the future, by a clock that was ahead, counts as none. `session status`
 does not know of these: it asks the daemon.
@@ -1817,8 +1817,8 @@ status` keeps under `limits/`, or else the server's newest one.
 
 The state holds no content. A state that is missing, damaged or of another version,
 or one made with other `excludePaths`, is made anew from what the server has, by the
-rules of section 4.3.1. Without the state of the folder the run looks back 24 hours again. A
-session's state goes 30 days after its last change. The state of Claude Code's
+rules of section 4.3.1. Without the state of the folder the run looks back 24 hours
+again. A session's state goes 30 days after its last change. The state of Claude Code's
 sessions, above, is not touched.
 
 ### 4.5 The session's model
