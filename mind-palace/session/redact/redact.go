@@ -35,10 +35,14 @@ const (
 type Rule struct {
 	Name string
 	Re   *regexp.Regexp
-	// has is set for a built-in rule: a text that every match holds, which
-	// is much faster to look for than the pattern. Group 1 of such a rule's
-	// pattern is no part of the credential and stays.
-	has string
+	// has is set for a built-in rule: texts of which every match holds one,
+	// which are much faster to look for than the pattern. Group 1 of such a
+	// rule's pattern is no part of the credential and stays.
+	has []string
+	// near is set when the pattern begins with WordStart or KeyStart, goes on
+	// with a text of has, and matches only what inRun allows. It then runs only
+	// on the parts of a text that maskNear finds.
+	near bool
 	// masked, when set, does the masking in the place of Re, which is then nil.
 	masked func(string) string
 }
@@ -49,15 +53,88 @@ func (rule Rule) mask(s string) (string, bool) {
 		masked := rule.masked(s)
 		return masked, masked != s
 	}
-	if !strings.Contains(s, rule.has) || !rule.Re.MatchString(s) {
+	if rule.has != nil && !containsOne(s, rule.has) {
 		return s, false
 	}
 	mask := "[REDACTED:" + rule.Name + "]"
-	if rule.has != "" {
+	switch {
+	case rule.near:
+		return rule.maskNear(s, "${1}"+mask)
+	case !rule.Re.MatchString(s):
+		return s, false
+	case rule.has != nil:
 		return rule.Re.ReplaceAllString(s, "${1}"+mask), true
 	}
 	return rule.Re.ReplaceAllLiteralString(s, mask), true
 }
+
+func containsOne(s string, texts []string) bool {
+	for _, text := range texts {
+		if strings.Contains(s, text) {
+			return true
+		}
+	}
+	return false
+}
+
+// maskNear is Re.ReplaceAllString(s, mask), and whether there was a match, for
+// a rule with near. A match lies within one run of the bytes that inRun allows.
+// What is around a run is no part of a word, so \b holds at its ends as at those
+// of a text, and each run can be masked alone. A run without a text of has is
+// passed, and so is such a text in the middle of a word, unless an escape can be
+// before it: no match starts there. Every byte is read a fixed number of times.
+func (rule Rule) maskNear(s, mask string) (string, bool) {
+	var b strings.Builder
+	written := 0
+	next := make([]int, len(rule.has)) // where each text of has comes next
+	for i := range next {
+		next[i] = -1
+	}
+	for pos := 0; ; {
+		at := len(s)
+		for i, text := range rule.has {
+			if next[i] < pos {
+				if next[i] = strings.Index(s[pos:], text); next[i] < 0 {
+					next[i] = len(s)
+				} else {
+					next[i] += pos
+				}
+			}
+			at = min(at, next[i])
+		}
+		if at == len(s) {
+			break
+		}
+		from, to, escape := at, at, false
+		for from > pos && inRun(s[from-1]) {
+			from--
+			escape = escape || s[from] == '\\' || s[from] == '%'
+		}
+		if at > 0 && inWord(s[at-1]) && !escape {
+			pos = at + 1
+			continue
+		}
+		for to < len(s) && inRun(s[to]) {
+			to++
+		}
+		if masked := rule.Re.ReplaceAllString(s[from:to], mask); masked != s[from:to] {
+			b.WriteString(s[written:from])
+			b.WriteString(masked)
+			written = to
+		}
+		pos = to
+	}
+	if written == 0 {
+		return s, false
+	}
+	b.WriteString(s[written:])
+	return b.String(), true
+}
+
+// inWord reports whether \b takes c for a part of a word, and inRun whether a
+// rule with near can match c, the escape before a credential included.
+func inWord(c byte) bool { return isAlnum(rune(c)) || c == '_' }
+func inRun(c byte) bool  { return inWord(c) || c == '-' || c == '.' || c == '\\' || c == '%' }
 
 // Builtin are the credential rules applied at capture: the privacy-redact
 // enricher's API-key, AWS-key and JWT patterns plus GitHub and Slack tokens,
@@ -65,12 +142,12 @@ func (rule Rule) mask(s string) (string, bool) {
 // because a password can hold the mark of another rule. E-mail addresses are
 // not secrets and stay; a redactPatterns entry masks them too when wanted.
 var Builtin = []Rule{
-	{Name: "private-key", Re: regexp.MustCompile(`()-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`), has: "-----BEGIN "},
-	{Name: "api-key", Re: regexp.MustCompile(KeyStart + `sk-[A-Za-z0-9_-]{20,}`), has: "sk-"},
-	{Name: "aws-key", Re: regexp.MustCompile(WordStart + `AKIA[0-9A-Z]{16}\b`), has: "AKIA"},
-	{Name: "jwt", Re: regexp.MustCompile(WordStart + `eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b`), has: "eyJ"},
-	{Name: "github-token", Re: regexp.MustCompile(WordStart + `(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b`), has: "_"},
-	{Name: "slack-token", Re: regexp.MustCompile(WordStart + `xox[abposr]-[A-Za-z0-9-]{10,}`), has: "xox"},
+	{Name: "private-key", Re: regexp.MustCompile(`()-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`), has: []string{"-----BEGIN "}},
+	{Name: "api-key", Re: regexp.MustCompile(KeyStart + `sk-[A-Za-z0-9_-]{20,}`), has: []string{"sk-"}, near: true},
+	{Name: "aws-key", Re: regexp.MustCompile(WordStart + `AKIA[0-9A-Z]{16}\b`), has: []string{"AKIA"}, near: true},
+	{Name: "jwt", Re: regexp.MustCompile(WordStart + `eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b`), has: []string{"eyJ"}, near: true},
+	{Name: "github-token", Re: regexp.MustCompile(WordStart + `(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b`), has: []string{"ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"}, near: true},
+	{Name: "slack-token", Re: regexp.MustCompile(WordStart + `xox[abposr]-[A-Za-z0-9-]{10,}`), has: []string{"xox"}, near: true},
 	{Name: LoginRule, masked: MaskLogins},
 }
 
