@@ -84,7 +84,7 @@ The prompts are clued's own; put a `summary.md`, `day.md`, `recent.md` or
 - `<private>…</private>` spans are dropped from everything before it reaches
   an engine or the store (an unclosed tag drops the rest of the text).
 - The built-in redaction rules (API keys, AWS keys, JWTs, GitHub and Slack
-  tokens, private keys) and your `redactPatterns` always apply to memory,
+  tokens, private keys, the login in an address) and your `redactPatterns` always apply to memory,
   to the prompt and to the note, whether or not `redactAtCapture` is on.
 - `CLUED_MEMORY=off` in the environment a session starts with keeps that
   session out of memory (the capture records `memory: off` on it).

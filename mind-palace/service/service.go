@@ -24,6 +24,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/markdown"
 	"github.com/robbiebyrd/clued/mind-palace/model"
 	"github.com/robbiebyrd/clued/mind-palace/schema"
+	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
 	"github.com/robbiebyrd/clued/mind-palace/store"
 )
 
@@ -320,8 +321,9 @@ func (s *Service) pathFor(d *model.Document, slug string) string {
 }
 
 // check validates a document before it is written and returns the problems.
-// Timestamps and ids are normalised to their canonical forms first. The
-// error is a schema that does not compile, which says nothing of d.
+// Timestamps and ids are normalised to their canonical forms first, and the
+// address of the repository loses its login (gitinfo.WithoutLogin). The error
+// is a schema that does not compile, which says nothing of d.
 func (s *Service) check(d *model.Document) ([]string, error) {
 	if err := s.validator.Compile(); err != nil {
 		return nil, storageErr(err)
@@ -329,6 +331,9 @@ func (s *Service) check(d *model.Document) ([]string, error) {
 	d.FrontMatter.NormalizeTimestamps()
 	d.FrontMatter.NormalizeDates()
 	d.FrontMatter.NormalizeIDs()
+	if links := d.FrontMatter.Links; links != nil && links.Repo != nil {
+		links.Repo.Remote = gitinfo.WithoutLogin(links.Repo.Remote)
+	}
 	problems := s.validator.ValidateStoredFrontMatter(d.FrontMatter)
 	problems = append(problems, s.invariants(d)...)
 	sort.Strings(problems)

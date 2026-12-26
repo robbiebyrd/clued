@@ -195,6 +195,25 @@ func worktreeBody() map[string]any {
 	return map[string]any{"root": "/home/dev/repo", "host": "devbox", "origin": "git@github.com:org/repo.git", "default_branch": "main", "ref": "main", "head": oid1}
 }
 
+// An older client can send the address of the repository as git has it.
+func TestTheOriginIsStoredWithoutALogin(t *testing.T) {
+	st := newStores()
+	ts := newServer(t, st, codeapi.Options{})
+	for sent, want := range map[string]string{
+		"https://me:hunter2@example.com/a.git": "https://example.com/a.git",
+		"ssh://git@example.com/a.git":          "ssh://git@example.com/a.git",
+		"":                                     "",
+	} {
+		body := worktreeBody()
+		body["origin"] = sent
+		status, env := call(t, ts.URL, tokenAlice, "PUT", codePath("worktrees/"+wt1), body)
+		expect(t, "put worktree", status, env, 200, "")
+		if ws, _ := st.get(project).Worktrees(t.Context()); len(ws) != 1 || ws[0].Origin != want {
+			t.Errorf("%q is stored as %#v", sent, ws)
+		}
+	}
+}
+
 // TestRoundTrip covers each write route and its stamping.
 func TestRoundTrip(t *testing.T) {
 	st := newStores()

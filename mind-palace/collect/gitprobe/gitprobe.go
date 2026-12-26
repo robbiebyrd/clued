@@ -121,7 +121,7 @@ func (p Probe) DefaultBranch(ctx context.Context) string {
 }
 
 // OriginURL is the URL of the "origin" remote (`remote get-url origin`,
-// with url.*.insteadOf applied), and "" with no error when there is no such
+// with url.*.insteadOf applied, gitinfo.WithoutLogin), and "" with no error when there is no such
 // remote. Every other failure, a timeout included, is an error: it says
 // nothing about the remote.
 //
@@ -135,7 +135,7 @@ func (p Probe) OriginURL(ctx context.Context) (string, error) {
 	out, err := p.run(ctx, "remote", "get-url", "origin")
 	switch {
 	case err == nil:
-		return strings.TrimSpace(out), nil
+		return gitinfo.WithoutLogin(strings.TrimSpace(out)), nil
 	case exitedWith(err, 2): // "No such remote"
 		return "", nil
 	case !exited(err): // a timeout, or git did not run
@@ -155,7 +155,7 @@ func (p Probe) OriginURL(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", p.typedErr(ctx, err)
 	}
-	return strings.TrimSpace(out), nil
+	return gitinfo.WithoutLogin(strings.TrimSpace(out)), nil
 }
 
 // CurrentBranch is the checked-out branch (`symbolic-ref --quiet HEAD`

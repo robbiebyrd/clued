@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 func requireGit(t *testing.T) {
@@ -43,6 +44,95 @@ func TestOriginReturnsRemoteURL(t *testing.T) {
 	runGit(t, dir, "remote", "add", "origin", "https://example.com/clued.git")
 	if got := Origin(context.Background(), dir); got != "https://example.com/clued.git" {
 		t.Fatalf("Origin = %q", got)
+	}
+}
+
+func TestOriginIsWithoutALogin(t *testing.T) {
+	dir := newRepo(t)
+	runGit(t, dir, "remote", "add", "origin", "https://me:secret@example.com/clued.git")
+	if got := Origin(context.Background(), dir); got != "https://example.com/clued.git" {
+		t.Fatalf("Origin = %q", got)
+	}
+}
+
+func TestWithoutLogin(t *testing.T) {
+	for origin, want := range map[string]string{
+		"https://me:secret@example.com/a.git":    "https://example.com/a.git",
+		"HTTPS://token@example.com/a.git":        "HTTPS://example.com/a.git",
+		"https://me:se%cret@example.com/a/b.git": "https://example.com/a/b.git", // no address that url.Parse takes
+		"https://me:se@cret@example.com/a@b.git": "https://example.com/a@b.git",
+		"ssh://me:secret@example.com:22/a.git":   "ssh://me@example.com:22/a.git",
+		"ssh://git@example.com/a.git":            "ssh://git@example.com/a.git",
+		"https://example.com/a@b.git":            "https://example.com/a@b.git",
+		"git@example.com:a/b.git":                "git@example.com:a/b.git",
+		"/srv/a:b@c.git":                         "/srv/a:b@c.git",
+		"ssh://::1/srv/a@b.git":                  "ssh://::1/srv/a@b.git",
+		"file://C:/srv/a@b.git":                  "file://C:/srv/a@b.git",
+		"file:///srv/a@b.git":                    "file:///srv/a@b.git",
+		// A "/" in the password, which should have been written as %2F. One
+		// that has only digits before it cannot be told from a port.
+		"https://me:se/cr/et@example.com/a.git": "https://example.com/a.git",
+		"ssh://me:se/cret@example.com/a.git":    "ssh://me@example.com/a.git",
+		"https://example.com:8080/a@b.git":      "https://example.com:8080/a@b.git",
+		"https://[::1]/a@b.git":                 "https://[::1]/a@b.git",
+		"https://example.com:/o/a@b.git":        "https://example.com:/o/a@b.git",
+		"":                                      "",
+		// The host ends at a "?" or a "#" too, and a web address has no query.
+		"https://example.com?u=me@example.org":    "https://example.com",
+		"https://example.com:8080#me@example.org": "https://example.com:8080",
+		"https://me:se?cr#et@example.com/a.git":   "https://example.com/a.git",
+		// No repository's address has a "?" or a "#" before its path, so what is
+		// before the "@" is a login, also when it looks like a port.
+		"https://me:123?se@example.com/a.git":               "https://example.com/a.git",
+		"https://me:?se@example.com/a@b.git":                "https://example.com/a@b.git",
+		"https://me:#se@example.com/a.git":                  "https://example.com/a.git",
+		"https://tok#en@example.com/a.git":                  "https://example.com/a.git",
+		"ssh://me:12?se@example.com/a.git":                  "ssh://me@example.com/a.git",
+		"https://example.com/a.git?token=secret":            "https://example.com/a.git",
+		"https://me:secret@example.com/a.git#secret":        "https://example.com/a.git",
+		"git+https://token@example.com/a.git?token=secret":  "git+https://example.com/a.git",
+		"ssh://git@example.com/a?b#c":                       "ssh://git@example.com/a?b#c",
+		"ssh://git@example.com?a@b":                         "ssh://git@example.com?a@b",
+		"https://proxy.example/https://me:se?t@host/a.git":  "https://proxy.example/https://host/a.git",
+		"https://proxy.example/?u=https://me:secret@host/a": "https://proxy.example/",
+		// An address behind another one, or behind a remote helper's name.
+		"https://proxy.example/https://me:secret@host/a.git":     "https://proxy.example/https://host/a.git",
+		"https://you:pw@proxy.example/ssh://me:secret@host/a":    "https://proxy.example/ssh://me@host/a",
+		"https://proxy.example/a@b/https://token@host/a@b.git":   "https://proxy.example/a@b/https://host/a@b.git",
+		"https://proxy.example/file:///srv/https://me:s@host/a":  "https://proxy.example/file:///srv/https://host/a",
+		"/srv/mirror/https://me:secret@host/a.git":               "/srv/mirror/https://host/a.git",
+		"codecommit::https://me:secret@host/a":                   "codecommit::https://host/a",
+		"codecommit::us-east-1://profile@repo":                   "codecommit::us-east-1://repo",
+		"a::ssh://me:secret@host/a":                              "a::ssh://me@host/a",
+		"codecommit::https://host/a@b":                           "codecommit::https://host/a@b",
+		"ext::ssh -l me host %S https://me:secret@host/a.git?b#": "ext::ssh -l me host %S https://host/a.git",
+		"ext::ssh -l me host %S /srv/a@b.git":                    "ext::ssh -l me host %S /srv/a@b.git",
+		// A path can hold anything.
+		"file:///srv/https://me:secret@host/a.git?b": "file:///srv/https://me:secret@host/a.git?b",
+		"FILE://me@host/srv/a.git":                   "FILE://host/srv/a.git",
+		"file://me:secret@host/srv/a@b.git":          "file://host/srv/a@b.git",
+		`file://C:\srv\a@b.git`:                      `file://C:\srv\a@b.git`,
+		"file:/srv/https://me:secret@host/a.git":     "file:/srv/https://me:secret@host/a.git",
+		"a::file://me@host/a":                        "a::file://host/a",
+	} {
+		if got := WithoutLogin(origin); got != want {
+			t.Errorf("WithoutLogin(%q) = %q, want %q", origin, got, want)
+		}
+		if got := WithoutLogin(want); got != want {
+			t.Errorf("WithoutLogin(%q) = %q, want it unchanged", want, got)
+		}
+	}
+}
+
+// A server takes the address from a client, so its time must not grow with the
+// square of its length.
+func TestWithoutLoginOfAVeryLongAddress(t *testing.T) {
+	for _, part := range []string{"a://b:c/", "https://b:c@d/", "https://b:c?", "a://", "@", ":"} {
+		start := time.Now()
+		WithoutLogin(strings.Repeat(part, 1_000_000))
+		if took := time.Since(start); took > 20*time.Second {
+			t.Errorf("%q many times took %v", part, took)
+		}
 	}
 }
 

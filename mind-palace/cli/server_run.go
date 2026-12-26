@@ -335,6 +335,7 @@ func (a *App) runCluedServer(ctx context.Context, o serverRunOptions) error {
 	if hub == nil {
 		hub = newEventsHub(o.HubOptions)
 	}
+	clean := originCleaner(sessions)
 	// What clients send is redacted and excluded as the server's own config
 	// says too, for clients that do not redact themselves; the session
 	// events are published inside that, so they carry the redacted values.
@@ -360,6 +361,18 @@ func (a *App) runCluedServer(ctx context.Context, o serverRunOptions) error {
 			logger.Warn("closing the project stores", "error", err)
 		}
 	}()
+	if clean != nil {
+		// Ended and waited for before the stores are closed above.
+		cleanCtx, stop := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			if err := clean(cleanCtx); err != nil && cleanCtx.Err() == nil {
+				logger.Warn("logins in stored repository addresses were not all taken out; the next start tries again", "error", err)
+			}
+		}()
+		defer func() { stop(); <-done }()
+	}
 
 	var (
 		graphOpts *codeapi.GraphOptions
