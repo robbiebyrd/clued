@@ -16,7 +16,8 @@ the socket. Windows has no socket and uses the port for everything.
 - `POST /event` (socket) stores a hook event. The first event for a session starts a
   tailer on its transcript (`transcript_path`) and watchers on its subagent
   JSONL files, subagent meta files, tool-result blobs and file-history
-  backups, so those land in the database as they are written.
+  backups, so those land in the database as they are written. The agents that a
+  workflow started are among them (see [Data model](#data-model)).
 - `GET /health` (socket and port) is what the hooks and the setup wizard
   probe; the hooks take only the socket's answer for a running daemon.
 - `POST /publish` (socket) takes the live events a local writer (the stdio
@@ -75,6 +76,16 @@ Collections in `dbName` (default `claude_sessions`): `sessions`,
 `{session_id, seq}` so restarts and backfills never duplicate them. Blobs
 hold tool results and subagent meta files as UTF-8 and file-history backups
 as base64.
+
+A subagent is stored under the name of its file, `agent-<id>`. Claude Code keeps
+the agents that a workflow started in a folder for each run,
+`subagents/workflows/<run>/`; they are stored as `<run>.agent-<id>` (for example
+`wf_1a2b.agent-c3d4`), and `session restore` puts them back into that folder.
+The `journal.jsonl` of a run is not stored. These transcripts take space: a
+session that uses many workflows can store several times as many subagent lines
+as one that does not. `session forget` and `retentionDays` remove them with the
+rest of the session. `session backfill` loads no subagents of Claude Code, of
+either kind.
 
 A session's repository address is stored without the user name and password
 that it can have (`https://me:secret@host/a.git` is `https://host/a.git`).

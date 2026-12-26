@@ -1386,6 +1386,20 @@ The daemon tails `transcript_path` when it is absolute and under
 `projectsDir`, storing each line as a `TranscriptLine` (`session_id`, `seq`,
 `line`, `account_id`, `host`), and watches `<transcript dir>/<session_id>/`
 and `<fileHistoryDir>/<session_id>/` for subagent lines and artifact blobs.
+The `subagent_id` of a line is the name of its file in `subagents/` without
+`.jsonl` (`agent-<id>`), and `agent-<id>.meta.json` is a blob of that name.
+
+An agent that a workflow started has its files in
+`subagents/workflows/<run>/`. They are read by the same rules, in the daemon and
+in the catch-up (section 4.4). The `subagent_id` is `<run>.agent-<id>`, for
+example `wf_1a2b.agent-c3d4`, and the blob is `<run>.agent-<id>.meta.json`, so
+that a restore finds the folder of the run (section 9). `<run>` is `wf_` and
+then, like `<id>`, one or more ASCII letters, digits, `-` and `_`, and the whole
+`subagent_id` has at most 245 bytes. A file whose names do not fit is not stored;
+neither is one in `subagents/` itself that is named like the agent of a run, as
+a clued from before this rule restores it. The `journal.jsonl` of a run is not
+stored. Symlinks in `subagents/` and below it are not followed.
+
 Each assistant line that names a model records it as the session's model
 (section 4.5), and the sidecar records set the session's metadata (section
 4.7). A line that is too large to store, or that no document can hold for
@@ -1667,6 +1681,10 @@ no file has, so the next run sends only the lines not yet stored. A blob the
 server refuses as too large is recorded under `refused` and not retried until its file changes, and so is a file
 that no store takes, which is neither read nor masked (section 4.3); a blob that fails
 otherwise is left out of `artifacts` and sent again by the next run.
+
+A key of `artifacts` and `refused` is `subagents/`, `tool-results/` or
+`file-history/` and the name of the file, or `subagents/workflows/<run>/` and
+the name (section 4.3).
 
 The state is written at the end of a run, also of one that failed or whose time
 is over, and on the way: once the new transcript lines are stored, and after a
@@ -3109,7 +3127,7 @@ caller's own account events, so it needs no permission.
 | `POST /transcript-lines/query` | `{"sessionId", "offset", "limit", "descending"}` | lines |
 | `POST /transcript-lines/originals` | `{"sessionId", "subagentId" (omitted for the transcript itself), "fromSeq", "limit" (at most 500; 0 or less for 500)}` | `[{"seq", "original", "original_bytes"}]`: the exact text of the lines that the token's account stored, from `fromSeq` on, by `seq`, as it is stored, that is masked (section 11.1, "Line documents"). A line without one is named with an empty `original`, and so is one beside which an older server left the text of its earlier content; `original_bytes` is left out when 0. An answer ends at 500 lines or before the line that would take its texts over 4 MiB, but has at least one line while any is left: go on from the last `seq` plus one until an answer is empty. For another account's session the answer is empty, as for an unknown one, and an account named in the body is ignored. 404 `not_found` on a server without the capability `transcriptLines` |
 | `PUT /subagent-lines` | an array of up to 500 `SubagentLine`s (`session_id`, `subagent_id`, `seq`, `line`, and `agent`, `cwd`, `original` and `original_bytes` as in `PUT /transcript-lines`, with its 400): the server's `MaxLines`, as for `PUT /transcript-lines`, and a longer array is 400 `invalid` as there; or, from older clients, one `SubagentLine` object. Upserted on (`session_id`, `subagent_id`, `seq`), so a batch sent again adds nothing. The array is one unordered store write, so a 502 `store` may leave an unknown number of its lines stored; a 413 `too_large` with numbers is as for `PUT /transcript-lines` | `{"upserted": n, "originals": m}` as for `PUT /transcript-lines` |
-| `GET /subagents?session=` | | subagent ids |
+| `GET /subagents?session=` | | subagent ids, those of agents that a workflow started among them (`<run>.agent-<id>`, section 4.3) |
 | `POST /subagent-lines/query` | `{"session_id", "subagent_id"}` | lines |
 | `PUT /blobs` | a `Blob` (`session_id`, `blob_type`, `name`, `content`, `encoding`) | `{"upserted": 1}` |
 | `POST /blobs/query` | `{"session_id", "blob_type"}`; `blob_type` is optional (`subagent-meta`, `tool-result`, `file-history`; a value that is not a single path element is 400 `invalid`) | the session's blobs ordered by `blob_type` and `name`, or with `blob_type` only that type's, ordered by `name` (an unknown type has none). A server from before `blob_type` ignores it and answers every blob, so `remotesession` filters the answer too |
@@ -4756,6 +4774,11 @@ when it was never synced; exit 2 outside a git repository).
 machine. The `agent` of the session record decides how. For Claude Code it writes
 the transcript, the subagents' transcripts, the tool-result blobs and the
 file-history backups under `projectsDir` (`--projects-dir`) and `fileHistoryDir`.
+The files of a subagent whose id is `<run>.agent-<id>` (section 4.3) go to
+`subagents/workflows/<run>/agent-<id>.jsonl` and `.meta.json`, all others to
+`subagents/`. A clued from before this rule writes them to `subagents/` under
+the whole id. An id or name that is not a single path element is not written,
+and is named in `missing`.
 `--codex-sessions-dir` has no effect on such a session.
 
 For Codex it writes rollout files under `codexSessionsDir`, or the folder of
