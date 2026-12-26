@@ -952,7 +952,8 @@ func (s *Store) UpsertSession(ctx context.Context, in session.Session) error {
 }
 
 func (s *Store) TouchSession(ctx context.Context, accountID, sessionID string, at time.Time) error {
-	return s.update(ctx, sessions, key("session_id", sessionID, "account_id", accountID), key("last_seen", at))
+	_, err := s.coll(sessions).UpdateOne(ctx, key("session_id", sessionID, "account_id", accountID), key("$max", key("last_seen", at)))
+	return err
 }
 
 func (s *Store) SetGitInfoIfMissing(ctx context.Context, accountID, sessionID, origin, branch string) error {
@@ -962,17 +963,35 @@ func (s *Store) SetGitInfoIfMissing(ctx context.Context, accountID, sessionID, o
 }
 
 func (s *Store) SetModel(ctx context.Context, accountID, sessionID, model string, at time.Time) (string, bool, error) {
+	return s.setModel(ctx, accountID, sessionID, model, at, nil)
+}
+
+func (s *Store) SetModelIfNewest(ctx context.Context, accountID, sessionID, model string, at time.Time) (string, bool, error) {
+	notAfter := key("$not", key("$gt", at)) // a missing time is not after at
+	return s.setModel(ctx, accountID, sessionID, model, at, bson.D{{Key: "$or", Value: bson.A{
+		key("model", key("$in", bson.A{nil, ""})), // nil matches a missing model
+		key("last_seen", notAfter, "model_changed_at", notAfter),
+	}}})
+}
+
+// setModel is SetModel for a session that also meets the condition.
+func (s *Store) setModel(ctx context.Context, accountID, sessionID, model string, at time.Time, condition bson.D) (string, bool, error) {
 	if model == "" {
 		return "", false, nil
 	}
-	filter := key("session_id", sessionID, "account_id", accountID, "model", key("$ne", model))
+	filter := append(key("session_id", sessionID, "account_id", accountID, "model", key("$ne", model)), condition...)
 	update := key("$set", key("model", model, "model_changed_at", at))
 	var before bson.D
 	err := s.coll(sessions).FindOneAndUpdate(ctx, filter, update, options.FindOneAndUpdate().SetProjection(key("_id", 0, "model", 1))).Decode(&before)
 	if errors.Is(err, mongo.ErrNoDocuments) {
-		// Either the session already runs on this model or it does not exist.
-		if _, gerr := s.GetSession(ctx, accountID, sessionID); gerr != nil {
+		// The session already runs on this model, does not meet the
+		// condition or does not exist.
+		doc, gerr := s.GetSession(ctx, accountID, sessionID)
+		if gerr != nil {
 			return "", false, gerr
+		}
+		if condition != nil {
+			model, _ = doc.String("model")
 		}
 		return model, false, nil
 	}

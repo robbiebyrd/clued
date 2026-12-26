@@ -7,6 +7,7 @@ import (
 
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/modeltrack"
 	"github.com/robbiebyrd/clued/mind-palace/session/wal"
 )
 
@@ -93,9 +94,13 @@ func (r *replay) event(ctx context.Context, ev session.Doc) error {
 	if at.After(known.lastSeen) {
 		known.lastSeen, known.touched = at, true
 	}
-	// The store orders the live states by time, but not the models.
+	// The store judges the time of the model again, since a hook can have run
+	// in between; a server from before SetModelIfNewest does not.
 	if model := modelOf(decoded, ev); model != "" && (newest || !known.hasModel) {
-		s.observeModel(ctx, seen.id, model, at)
+		sctx, cancel := context.WithTimeout(ctx, s.timeout())
+		_, err := modeltrack.ObserveLate(sctx, s.Store, s.AccountID, seen.id, model, at, modeltrack.SourceLimits)
+		cancel()
+		s.modelFailed(ctx, seen.id, err)
 		known.hasModel = true
 	}
 	if w, ok := stateOf(decoded, at); ok {

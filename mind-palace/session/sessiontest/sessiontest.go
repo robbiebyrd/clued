@@ -52,6 +52,7 @@ func run(t *testing.T, open func(*testing.T) session.Store, only []string) {
 		{caseGitInfo, gitInfoIfMissing},
 		{"get session is scoped to the account", getSessionScoping},
 		{"set model writes the model on a change and reports the previous one", setModel},
+		{"set model if newest keeps what a newer event said", setModelIfNewest},
 		{"set live state writes the state on a change and reports the previous one", setLiveState},
 		{"set live state ignores a write older than the latest one it took", setLiveStateOrder},
 		{"set live state written concurrently ends in the latest write's state", setLiveStateConcurrent},
@@ -400,6 +401,43 @@ func touchSession(t *testing.T, s session.Store) {
 	}
 	if !timeOf(t, got, "started_at").Equal(t0) {
 		t.Errorf("touch changed started_at: %v", got["started_at"])
+	}
+
+	// An event that comes late never moves the time back.
+	must(t, s.TouchSession(ctx, "acc", "s1", t0.Add(time.Minute)))
+	if got = ok(s.GetSession(ctx, "acc", "s1")); !timeOf(t, got, "last_seen").Equal(later) {
+		t.Errorf("last_seen = %v after an older touch, want %v", got["last_seen"], later)
+	}
+}
+
+// setModelIfNewest is the write of an event that comes late.
+func setModelIfNewest(t *testing.T, s session.Store) {
+	at := func(minutes int) time.Time { return t0.Add(time.Duration(minutes) * time.Minute) }
+	set := func(what, model string, minutes int, previous string, changed bool) {
+		t.Helper()
+		p, c, err := s.SetModelIfNewest(ctx, "acc", "s1", model, at(minutes))
+		must(t, err)
+		eq(t, what, []any{p, c}, []any{previous, changed})
+	}
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "acc", LastSeen: at(10)}))
+	set("the first model, however old", "claude-a", 1, "", true)
+	set("a model from before the session was last seen", "claude-b", 9, "claude-a", false)
+	set("a model as new as the session", "claude-b", 10, "claude-a", true)
+	set("the same model", "claude-b", 11, "claude-b", false)
+	_, _, err := s.SetModel(ctx, "acc", "s1", "claude-c", at(20))
+	must(t, err)
+	set("a model from before the last change", "claude-b", 15, "claude-c", false)
+	set("a model after it", "claude-d", 21, "claude-c", true)
+	set("no model", "", 30, "", false)
+	got := ok(s.GetSession(ctx, "acc", "s1"))
+	eq(t, "model", got["model"], "claude-d")
+	if !timeOf(t, got, "model_changed_at").Equal(at(21)) {
+		t.Errorf("model_changed_at = %v, want %v", got["model_changed_at"], at(21))
+	}
+	for _, k := range [][2]string{{"other", "s1"}, {"acc", "missing"}} {
+		if _, _, err := s.SetModelIfNewest(ctx, k[0], k[1], "claude-c", at(40)); !errors.Is(err, session.ErrNotFound) {
+			t.Errorf("session %s of %s: err = %v, want ErrNotFound", k[1], k[0], err)
+		}
 	}
 }
 

@@ -158,3 +158,43 @@ func TestAReplayWhoseSessionFails(t *testing.T) {
 		t.Error("nothing was logged")
 	}
 }
+
+// duringInsert is a store in which something happens while an event is stored.
+type duringInsert struct {
+	session.Store
+	do func(ev session.Doc)
+}
+
+func (d duringInsert) InsertHookEvent(ctx context.Context, ev session.Doc) error {
+	d.do(ev)
+	return d.Store.InsertHookEvent(ctx, ev)
+}
+
+// A hook that runs during the replay is newer than what waited: neither its
+// model nor its time goes back.
+func TestAHookDuringTheReplayKeepsItsState(t *testing.T) {
+	f := newFixture(t)
+	old := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	f.handle(t, session.Doc{"session_id": "s1", "hook_event_name": "SessionStart"})
+	if err := f.store.UpsertSession(context.Background(), session.Session{SessionID: "s1", AccountID: testAccount, LastSeen: old.Add(-time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	relayed(t, f.svc, "1-1", `{"session_id":"s1","hook_event_name":"`+session.LimitsEventName+`","model":{"id":"old-model"}}`, old)
+	hook := otherProcess(f.svc, f.store)
+	f.svc.Store = duringInsert{f.store, func(ev session.Doc) {
+		if modelOf(nil, ev) != "old-model" {
+			return
+		}
+		if _, err := hook.Handle(context.Background(), session.Doc{"session_id": "s1", "hook_event_name": session.LimitsEventName, "model": map[string]any{"id": "new-model"}}); err != nil {
+			t.Error(err)
+		}
+	}}
+	f.flush(t)
+	d := sessionDoc(f.store, "s1")
+	if d["model"] != "new-model" || time.Since(timeIn(d, "last_seen")) > time.Minute {
+		t.Errorf("model %v, last seen %v; want what the hook said", d["model"], d["last_seen"])
+	}
+	if n := stored(t, f.store)["s1"]; n < 3 {
+		t.Errorf("%d events are stored, want the old one too", n)
+	}
+}

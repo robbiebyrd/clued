@@ -11,7 +11,7 @@
 //	PUT  /sessions                       UpsertSession          body: session.Session
 //	POST /sessions/{id}/touch            TouchSession           body: {"at": RFC3339}
 //	POST /sessions/{id}/git              SetGitInfoIfMissing    body: {"origin", "branch"}
-//	POST /sessions/{id}/model            SetModel               body: {"model", "at"} → {"previous", "changed"}
+//	POST /sessions/{id}/model            SetModel, SetModelIfNewest  body: {"model", "at", "if_newest"} → {"previous", "changed"}
 //	POST /sessions/{id}/state            SetLiveState           body: {"state", "reason", "at"} → {"previous", "changed"}
 //	POST /sessions/{id}/meta             SetSessionMeta         body: {"fields": {…}}
 //	GET  /sessions/{id}                  GetSession
@@ -481,8 +481,9 @@ func (a *api) insertHookEvents(w http.ResponseWriter, r *http.Request, account s
 func (a *api) setModel(w http.ResponseWriter, r *http.Request, account string) {
 	id := r.PathValue("id")
 	var body struct {
-		Model string    `json:"model"`
-		At    time.Time `json:"at"`
+		Model    string    `json:"model"`
+		At       time.Time `json:"at"`
+		IfNewest bool      `json:"if_newest"`
 	}
 	if !idOrInvalid(w, "session id", id) || !a.decode(w, r, &body) {
 		return
@@ -494,7 +495,11 @@ func (a *api) setModel(w http.ResponseWriter, r *http.Request, account string) {
 	if body.At.IsZero() {
 		body.At = time.Now()
 	}
-	previous, changed, err := a.store.SetModel(writeCtx(r), account, id, body.Model, body.At)
+	set := a.store.SetModel
+	if body.IfNewest {
+		set = a.store.SetModelIfNewest
+	}
+	previous, changed, err := set(writeCtx(r), account, id, body.Model, body.At)
 	if err != nil {
 		storeError(w, err)
 		return

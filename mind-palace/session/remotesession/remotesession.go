@@ -261,6 +261,16 @@ func (s *Store) SetGitInfoIfMissing(ctx context.Context, _, sessionID, origin, b
 }
 
 func (s *Store) SetModel(ctx context.Context, _ string, sessionID, model string, at time.Time) (string, bool, error) {
+	return s.setModel(ctx, sessionID, model, map[string]any{"model": model, "at": at})
+}
+
+// SetModelIfNewest sends if_newest, which a server from before it ignores:
+// there it is SetModel, so that a caller has to judge the time itself too.
+func (s *Store) SetModelIfNewest(ctx context.Context, _ string, sessionID, model string, at time.Time) (string, bool, error) {
+	return s.setModel(ctx, sessionID, model, map[string]any{"model": model, "at": at, "if_newest": true})
+}
+
+func (s *Store) setModel(ctx context.Context, sessionID, model string, body map[string]any) (string, bool, error) {
 	if model == "" {
 		return "", false, nil
 	}
@@ -268,7 +278,7 @@ func (s *Store) SetModel(ctx context.Context, _ string, sessionID, model string,
 		Previous string `json:"previous"`
 		Changed  bool   `json:"changed"`
 	}
-	if err := s.do(ctx, "POST", sessionPath(sessionID, "/model"), map[string]any{"model": model, "at": at}, &out); err != nil {
+	if err := s.do(ctx, "POST", sessionPath(sessionID, "/model"), body, &out); err != nil {
 		return "", false, err
 	}
 	return out.Previous, out.Changed, nil

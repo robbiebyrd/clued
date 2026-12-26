@@ -531,9 +531,17 @@ func (s *Store) TouchSession(_ context.Context, accountID, sessionID string, at 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if d := s.ownedSession(accountID, sessionID); d != nil {
-		d["last_seen"] = at
+		if !after(d, "last_seen", at) {
+			d["last_seen"] = at
+		}
 	}
 	return nil
+}
+
+// after reports whether the record has a time under key that is after at.
+func after(d session.Doc, key string, at time.Time) bool {
+	t, _ := d[key].(time.Time)
+	return t.After(at)
 }
 
 func (s *Store) SetGitInfoIfMissing(_ context.Context, accountID, sessionID, origin, branch string) error {
@@ -557,6 +565,14 @@ func (s *Store) SetGitInfoIfMissing(_ context.Context, accountID, sessionID, ori
 }
 
 func (s *Store) SetModel(_ context.Context, accountID, sessionID, model string, at time.Time) (string, bool, error) {
+	return s.setModel(accountID, sessionID, model, at, false)
+}
+
+func (s *Store) SetModelIfNewest(_ context.Context, accountID, sessionID, model string, at time.Time) (string, bool, error) {
+	return s.setModel(accountID, sessionID, model, at, true)
+}
+
+func (s *Store) setModel(accountID, sessionID, model string, at time.Time, ifNewest bool) (string, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if model == "" {
@@ -567,7 +583,7 @@ func (s *Store) SetModel(_ context.Context, accountID, sessionID, model string, 
 		return "", false, session.ErrNotFound
 	}
 	previous := strOf(d, "model")
-	if previous == model {
+	if previous == model || ifNewest && previous != "" && (after(d, "last_seen", at) || after(d, "model_changed_at", at)) {
 		return previous, false, nil
 	}
 	d["model"], d["model_changed_at"] = model, at

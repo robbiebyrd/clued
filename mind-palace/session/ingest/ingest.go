@@ -336,7 +336,13 @@ func (s *Service) observeModel(ctx context.Context, sessionID, model string, at 
 	s.AwaitStored(ctx, sessionID)
 	sctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
-	if _, err := modeltrack.Observe(sctx, s.Store, s.AccountID, sessionID, model, -1, at, modeltrack.SourceLimits); err != nil && !errors.Is(err, session.ErrNotFound) && ctx.Err() == nil {
+	_, err := modeltrack.Observe(sctx, s.Store, s.AccountID, sessionID, model, -1, at, modeltrack.SourceLimits)
+	s.modelFailed(ctx, sessionID, err)
+}
+
+// modelFailed logs that a session's model could not be recorded.
+func (s *Service) modelFailed(ctx context.Context, sessionID string, err error) {
+	if err != nil && !errors.Is(err, session.ErrNotFound) && ctx.Err() == nil {
 		s.logger().Error("record session model failed", "session_id", sessionID, "err", err)
 	}
 }

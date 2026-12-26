@@ -194,6 +194,10 @@ func (h *harness) SetModel(ctx context.Context, accountID, sessionID, model stri
 	return h.as(accountID).SetModel(ctx, accountID, sessionID, model, at)
 }
 
+func (h *harness) SetModelIfNewest(ctx context.Context, accountID, sessionID, model string, at time.Time) (string, bool, error) {
+	return h.as(accountID).SetModelIfNewest(ctx, accountID, sessionID, model, at)
+}
+
 func (h *harness) SetSessionMeta(ctx context.Context, accountID, sessionID string, fields session.Doc) error {
 	return h.as(accountID).SetSessionMeta(ctx, accountID, sessionID, fields)
 }
