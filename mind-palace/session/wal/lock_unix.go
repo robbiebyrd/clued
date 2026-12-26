@@ -13,7 +13,7 @@ import (
 // a file open for reading: who can open it can hold it, and the folder may let
 // others in. A file that is there keeps its mode.
 func lockFile(path string) (release func(), err error) {
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0600)
+	f, err := openOrMake(path, os.O_RDWR|syscall.O_NOFOLLOW)
 	if err != nil {
 		return nil, err
 	}

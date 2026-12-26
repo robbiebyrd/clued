@@ -58,7 +58,7 @@ func existsLock(path string) (*lock, error) {
 	if info, err := os.Lstat(path); err == nil && time.Since(info.ModTime()) > staleAfter {
 		os.Remove(path)
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	f, err := openOrMake(path, os.O_EXCL|os.O_WRONLY)
 	if errors.Is(err, os.ErrExist) {
 		return nil, errHeld
 	}

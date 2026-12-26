@@ -1270,7 +1270,9 @@ Several processes write the log at once: the daemon, every `hook run
 also when a process ends at any point. All names below are beside the log (after a
 symlink is followed, also one to a file that is not there yet; but for the event
 files), each mode 0600: also the empty lock files, since whoever can open one can hold
-it. Without a path there is no log: an append is an error and a replay does nothing.
+it. A file that a process makes as root (a lock, the log, an event file) gets the owner
+and group of the folder, and a log that is written anew those of the old one, so that a
+run as root locks no user out. Without a path there is no log: an append is an error and a replay does nothing.
 
 | File | What it is |
 |---|---|
@@ -1282,8 +1284,9 @@ it. Without a path there is no log: an append is an error and a replay does noth
 
 - **Append** (the binary): takes `events.wal.lock`, ends a last line that has
   no newline, and adds its own. A writer that does not get the lock within a
-  second, or cannot open the lock or the log (one run as root made it, say), writes an event file
-  instead, so a hook never waits for a replay.
+  second, or cannot open the lock or the log, writes an event file
+  instead, so a hook never waits for a replay. An event file whose write fails (a full
+  disk) is removed, here and by `hooks/event-relay`.
 - **`hooks/event-relay`** has no lock on every system, so it never writes the
   log: each event is a new event file (`<pid>-<random>`), created only when the
   name is free.
@@ -1294,13 +1297,20 @@ it. Without a path there is no log: an append is an error and a replay does noth
   that never gets through in the 5 seconds of a hook holds back no other, and stays. The
   first byte of a line that is stored is replaced by `#` at once, and an
   event file is removed. At the end what is left of the log, with the lines added
-  meanwhile, is written to `events.wal.new` and renamed over the log. A replay
-  that stored nothing writes nothing. A log or an event file that cannot be read,
-  marked, shortened or removed is reported at the end and holds back no other.
+  meanwhile, is written to `events.wal.new` and renamed over the log; when nothing is
+  left, the log is emptied in place, so that a log that cannot be renamed over (a file
+  mounted by itself) is shortened too. A replay that stored nothing keeps the log and
+  its time. A log or an event file that cannot be read,
+  marked, shortened or removed is reported at the end and holds back no other; the event
+  files that cannot be read are one error, with their number and the first cause.
+  Before the first event the replay writes the first byte of the log again as it is.
+  When that fails (a full disk whose file system copies on write), or a mark does later, the
+  replay leaves the log alone and says so once: its events could not be marked, and every
+  replay would store them again.
   When `events.wal.replay.lock` itself cannot be opened, the replay says so once,
   leaves the log as it is and takes only the event files, under
-  `events.wal.replay.lock.held` (below); the log waits until that lock file is
-  the user's again or is removed. A process that ends between storing an
+  `events.wal.replay.lock.held` (below). The log then waits until its files are the
+  user's again: `chown <user> events.wal*` as root, in the folder of the log. A process that ends between storing an
   event and marking it leaves that one event to be stored twice.
 - **What a replayed event gets**: it is taken as section 4.2 takes an event
   that has just come, but at its own time. `account_id` and `host` are added
@@ -5016,7 +5026,7 @@ the environment:
 | `fileHistoryDir` | `CLUED_FILE_HISTORY_DIR` | `~/.claude/file-history` | file-history backups |
 | `enabledEnrichers`, `disabledEnrichers` | | `[]` | enricher names or groups to switch on or off |
 | `claudeAppConfigPath` | `CLUED_CLAUDE_APP_CONFIG_PATH` | `~/Library/Application Support/Claude/config.json` | where the account id is read |
-| `walPath` | `CLUED_WAL_PATH` | `<config dir>/events.wal` | the write-ahead log, where hooks buffer events the daemon or the server did not take: an absolute path or `~/…`. A relative key is ignored with a warning, for the default; a relative variable is refused by the daemon (section 4.1). On Windows an absolute path starts with a drive (`C:/…`) or a share (`//server/share/…`); Git Bash's `/c/…` counts as relative. Its folder must be the user's and not writable by everyone. Only the log moves: the other state stays in `<config dir>`. Restart the daemon after a change; events still in the old file are not moved |
+| `walPath` | `CLUED_WAL_PATH` | `<config dir>/events.wal` | the write-ahead log, where hooks buffer events the daemon or the server did not take: an absolute path or `~/…`. A relative key is ignored with a warning, for the default; a relative variable is refused by the daemon (section 4.1). On Windows an absolute path starts with a drive (`C:/…`) or a share (`//server/share/…`); Git Bash's `/c/…` counts as relative. Its folder must be the user's, writable for the user and not writable by everyone: beside the log clued makes its lock files and event files, and without them no event can wait. Only the log moves: the other state stays in `<config dir>`. Restart the daemon after a change; events still in the old file are not moved |
 | `serverUrl` | `CLUED_SERVER_URL` | | remote mode when set |
 | `serverToken` | `CLUED_SERVER_TOKEN` | | the bearer token |
 | `serverKey` | `CLUED_SERVER_KEY` | | an environment key: with no `serverToken`, the client exchanges it for a short-lived token (section 7.11), cached in `<config dir>/server-token.json` |

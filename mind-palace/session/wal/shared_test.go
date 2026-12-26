@@ -35,6 +35,18 @@ func TestMain(m *testing.M) {
 				err = errors.Join(err, wal.Flush(context.Background(), log, storeIn(store)))
 			}
 		}
+	case "full append":
+		fullDisk()
+		if wal.Append(log, event("lost")) == nil {
+			err = errors.New("Append said that it kept the event")
+		}
+	case "full replay":
+		fullDisk()
+		ferr := wal.Flush(context.Background(), log, func(_ context.Context, ev session.Doc) error {
+			fmt.Println("stored", ev["id"])
+			return nil
+		})
+		fmt.Println("error:", ferr)
 	case "crash":
 		put, left := storeIn(store), 2
 		err = wal.Flush(context.Background(), log, func(ctx context.Context, ev session.Doc) error {
@@ -49,6 +61,10 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 }
+
+// fullDisk lets this process write no byte to a file any more; nil where it
+// cannot be done.
+var fullDisk func()
 
 func event(id string) session.Doc {
 	return session.Doc{"id": id, "text": strings.Repeat("x", 3000)}
@@ -379,16 +395,23 @@ func TestLocksThatCannotBeOpened(t *testing.T) {
 	}
 }
 
-// A log that cannot be shortened, as on a full disk, holds back no event file.
+// A log that cannot be shortened holds back no event file, and is emptied in
+// place once nothing in it waits.
 func TestALogThatCannotBeShortened(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "events.wal")
-	write(t, log, "{\"id\":\"a\"}\n")
+	write(t, log, "{\"id\":\"a\"}\n{\"id\":\"kept\"}\n")
 	write(t, log+".1-1.event", "{\"id\":\"b\"}\n")
 	if err := os.MkdirAll(filepath.Join(log+".new", "in the way"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	var ids []string
-	insert := func(_ context.Context, ev session.Doc) error { ids = append(ids, fmt.Sprint(ev["id"])); return nil }
+	insert := func(_ context.Context, ev session.Doc) error {
+		if ev["id"] == "kept" {
+			return errors.New("refused")
+		}
+		ids = append(ids, fmt.Sprint(ev["id"]))
+		return nil
+	}
 	for range 2 { // the second time nothing is new
 		if err := wal.Flush(context.Background(), log, insert); err == nil {
 			t.Error("Flush did not say that the log could not be shortened")
@@ -396,6 +419,77 @@ func TestALogThatCannotBeShortened(t *testing.T) {
 	}
 	if got := strings.Join(ids, " "); got != "a b" {
 		t.Errorf("stored %q, want a b", got)
+	}
+	if got := replay(t, log); got != "kept" {
+		t.Errorf("stored %q, want kept", got)
+	}
+	if left := read(t, log); left != "" {
+		t.Errorf("the log holds %q", left)
+	}
+}
+
+// Event files that cannot be read are one error, however many they are.
+func TestEventFilesThatCannotBeRead(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "events.wal")
+	for i := range 3 {
+		p := fmt.Sprintf("%s.%d.event", log, i)
+		write(t, p, "{\"id\":\"locked\"}\n")
+		lockedOut(t, p)
+	}
+	write(t, log+".3.event", "{\"id\":\"a\"}\n")
+	n := 0
+	err := wal.Flush(context.Background(), log, func(context.Context, session.Doc) error { n++; return nil })
+	if n != 1 {
+		t.Errorf("stored %d events, want the one that can be read", n)
+	}
+	if !errors.Is(err, os.ErrPermission) || strings.Count(err.Error(), "permission denied") != 1 || !strings.Contains(err.Error(), "3 event files") {
+		t.Errorf("Flush = %v, want one error for the three", err)
+	}
+}
+
+// An event file that something else removed meanwhile is as good as removed.
+func TestAnEventFileRemovedMeanwhile(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "events.wal")
+	for _, id := range []string{"1", "2"} {
+		write(t, log+"."+id+".event", "{\"id\":\"a\"}\n")
+	}
+	if err := wal.Flush(context.Background(), log, func(context.Context, session.Doc) error {
+		return errors.Join(os.Remove(log+".1.event"), os.Remove(log+".2.event"))
+	}); err != nil {
+		t.Error(err)
+	}
+}
+
+// A full disk leaves no empty event file behind, and a log that cannot be
+// marked is not replayed: each replay would store its events again.
+func TestAFullDisk(t *testing.T) {
+	if fullDisk == nil {
+		t.Skip("no limit for the size of files here")
+	}
+	dir := t.TempDir()
+	log := filepath.Join(dir, "events.wal")
+	process(t, "WAL_ROLE=full append", "WAL_LOG="+log)
+	if files, _ := filepath.Glob(log + ".*.event"); len(files) != 0 {
+		t.Errorf("left behind: %v", files)
+	}
+	const content = "{\"id\":\"a\"}\n{\"id\":\"b\"}\n"
+	write(t, log, content)
+	write(t, log+".1.event", "{\"id\":\"c\"}\n")
+	at := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(log, at, at); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = append(os.Environ(), "WAL_ROLE=full replay", "WAL_LOG="+log)
+	out, err := cmd.CombinedOutput()
+	if got := string(out); err != nil || !strings.HasPrefix(got, "stored c\nerror: ") || strings.Count(got, "\n") != 2 || !strings.Contains(got, "mark") {
+		t.Errorf("%v: %s; want c stored and one error about the marks", err, got)
+	}
+	if got := read(t, log); got != content {
+		t.Errorf("the log holds %q", got)
+	}
+	if got := replay(t, log); got != "a b" {
+		t.Errorf("stored %q later, want a b", got)
 	}
 }
 

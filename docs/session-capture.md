@@ -260,7 +260,7 @@ clued keeps a memory of the project: notes, handoffs, a pinned note and the day,
 | `disabledEnrichers` | `[]` | | Enricher names to skip |
 | `enabledEnrichers` | `[]` | | Enricher names to switch on among those that ship disabled (`["privacy-redact"]`); `disabledEnrichers` wins when a name is in both |
 | `claudeAppConfigPath` | the Claude desktop app's `config.json` | `CLUED_CLAUDE_APP_CONFIG_PATH` | Where the account id is read from |
-| `walPath` | `events.wal` next to the config file | `CLUED_WAL_PATH` | Write-ahead log, where events wait while the daemon or the server cannot take them; an absolute path or `~/…` (a relative one is ignored, and on Windows so is `/c/…`: write `C:/…`) in a folder of yours that not everyone can write to. Restart the daemon after changing it; events still in the old file are not moved |
+| `walPath` | `events.wal` next to the config file | `CLUED_WAL_PATH` | Write-ahead log, where events wait while the daemon or the server cannot take them; an absolute path or `~/…` (a relative one is ignored, and on Windows so is `/c/…`: write `C:/…`) in a folder of yours that you can write to and not everyone can: clued makes lock files and event files beside the log, and without them no event can wait. Restart the daemon after changing it; events still in the old file are not moved |
 | `devRepoPath` | | | Source checkout that `scripts/clued` builds and runs instead of an installed binary (plugin developers) |
 | `serverUrl` | | `CLUED_SERVER_URL` | Switches to [remote mode](../README.md#remote-mode): the clued server everything is sent to; `mongoUrl` is then ignored |
 | `serverToken` | | `CLUED_SERVER_TOKEN` | The bearer token the server minted; the file is written `0600` because of it |

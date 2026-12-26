@@ -3,6 +3,7 @@ package wal
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -104,4 +105,90 @@ func count(t *testing.T, log string) int {
 		t.Fatal(err)
 	}
 	return n
+}
+
+// What root makes belongs to the owner of the folder, and the log that a
+// replay writes anew to the owner of the old one. A file that is there is
+// given to nobody: it can be a hard link to any other.
+func TestFilesThatRootMakes(t *testing.T) {
+	type owner struct{ uid, gid int }
+	folder, file := owner{1234, 56}, owner{77, 88}
+	given := map[string]owner{}
+	root := true
+	asRoot = func() bool { return root }
+	ownerOf = func(info os.FileInfo) (int, int, bool) {
+		if info.IsDir() {
+			return folder.uid, folder.gid, true
+		}
+		return file.uid, file.gid, true
+	}
+	chown = func(f *os.File, uid, gid int) error {
+		name := filepath.Base(f.Name())
+		if strings.HasSuffix(name, eventSuffix) {
+			name = eventSuffix
+		}
+		given[name] = owner{uid, gid}
+		return nil
+	}
+	t.Cleanup(func() {
+		asRoot, ownerOf, chown = func() bool { return os.Geteuid() == 0 }, fileOwner, (*os.File).Chown
+	})
+	log := filepath.Join(t.TempDir(), "events.wal")
+	add := func(id string) {
+		t.Helper()
+		if err := Append(log, session.Doc{"id": id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replay := func() {
+		t.Helper()
+		if err := Flush(context.Background(), log, func(_ context.Context, ev session.Doc) error {
+			if ev["id"] == "kept" {
+				return errors.New("refused")
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(what string, want map[string]owner) {
+		t.Helper()
+		if !maps.Equal(given, want) {
+			t.Errorf("%s: given %v, want %v", what, given, want)
+		}
+		clear(given)
+	}
+	add("kept")
+	check("the first event", map[string]owner{"events.wal": folder, "events.wal.lock": folder})
+	add("a")
+	check("the second event", map[string]owner{})
+	l, err := tryLock(log + writeLock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add("b")
+	l.release()
+	check("an event file", map[string]owner{eventSuffix: folder})
+	replay()
+	check("a replay", map[string]owner{"events.wal.replay.lock": folder, "events.wal.new": file})
+	root = false
+	add("c")
+	replay()
+	check("a user's replay", map[string]owner{"events.wal.new": file})
+
+	// A log that root cannot give back is left as it is.
+	root = true
+	add("d")
+	chown = func(*os.File, int, int) error { return errors.New("not here") }
+	if err := Flush(context.Background(), log, func(_ context.Context, ev session.Doc) error {
+		if ev["id"] == "kept" {
+			return errors.New("refused")
+		}
+		return nil
+	}); err == nil {
+		t.Error("the replay did not say that the log keeps its size")
+	}
+	if n := count(t, log); n != 1 {
+		t.Errorf("%d events are left, want the kept one", n)
+	}
 }

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -158,4 +159,22 @@ func TestARelayedEventIsFoundOnceTheDaemonRuns(t *testing.T) {
 	if seen, _ := found[0]["last_seen"].(time.Time); !seen.Equal(at) {
 		t.Errorf("last_seen = %v, want the time of the event, %v", seen, at)
 	}
+}
+
+// On a full disk the event is lost, but no empty file waits for a day.
+func TestEventRelayOnAFullDisk(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no limit for the size of files")
+	}
+	dir := t.TempDir()
+	walPath := filepath.Join(dir, "events.wal")
+	full := filepath.Join(dir, "full")
+	if err := os.WriteFile(full, []byte("#!/usr/bin/env bash\ntrap '' XFSZ\nulimit -f 0\nexec '"+hook(t, "event-relay")+"'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"HOME=" + t.TempDir(), "PATH=/usr/bin:/bin", "CLUED_PORT=" + closedPort(t), "CLUED_WAL_PATH=" + walPath, "CLUED_RELEASE_URL=off"}
+	if r := runScript(t, full, `{"session_id":"s1"}`, env); r.code != 0 || r.stdout != "" {
+		t.Errorf("got %+v", r)
+	}
+	mustNotBuffer(t, walPath)
 }

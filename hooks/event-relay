@@ -74,7 +74,15 @@ if ! printf '%s' "$BODY" | "${PLUGIN_ROOT}/scripts/clued" hook run --agent claud
   for _ in 1 2 3; do
     EVENT_FILE="${WAL_FILE}.$$-${RANDOM}${RANDOM}.event"
     if { : > "$EVENT_FILE"; } 2>/dev/null; then
-      printf '%s\n' "$BODY" >> "$EVENT_FILE"
+      # A full disk leaves an empty file, which would wait for a day. And a
+      # file that root made could be opened by no user: it goes to the owner of
+      # the folder.
+      if ! printf '%s\n' "$BODY" 2>/dev/null >> "$EVENT_FILE"; then
+        rm -f "$EVENT_FILE"
+      elif [[ "$EUID" == 0 ]]; then
+        read -r _ _ FOLDER_UID FOLDER_GID _ < <(ls -ldn "$(dirname "$WAL_FILE")")
+        chown -h "$FOLDER_UID:$FOLDER_GID" "$EVENT_FILE" 2>/dev/null
+      fi
       break
     fi
   done
