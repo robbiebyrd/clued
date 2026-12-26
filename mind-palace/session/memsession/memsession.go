@@ -19,6 +19,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/record"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/value"
+	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
 )
 
 const (
@@ -501,6 +502,7 @@ func copies(docs []session.Doc, drop ...string) []session.Doc {
 // --- sessions ---
 
 func (s *Store) UpsertSession(_ context.Context, in session.Session) error {
+	in.GitOrigin = gitinfo.WithoutLogin(in.GitOrigin)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	set := session.Doc{"session_id": in.SessionID, "last_seen": in.LastSeen}
@@ -535,6 +537,7 @@ func (s *Store) TouchSession(_ context.Context, accountID, sessionID string, at 
 }
 
 func (s *Store) SetGitInfoIfMissing(_ context.Context, accountID, sessionID, origin, branch string) error {
+	origin = gitinfo.WithoutLogin(origin)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d := s.find(sessions, func(d session.Doc) bool {

@@ -3,10 +3,11 @@ id: 0308-9eb
 title: TestSessionStartSeesTheDaemonOnItsSocket waits for the hook's background work
 purpose: The test sometimes fails because its temporary folder is still written to when it is removed.
 type: bugs
-status: ready
+status: in_progress
 priority: "4"
 created: "2026-12-24T01:55:41.842Z"
-updated: "2026-12-24T01:55:45.292Z"
+updated: "2026-12-26T05:20:54.638Z"
+started: "2026-12-26T05:20:53.977Z"
 tags:
   - tests
   - hooks
@@ -17,7 +18,7 @@ planned_end: ""
 order: 0
 progress:
   "1":
-    status: pending
+    status: in_progress
   "2":
     status: pending
 ---
@@ -44,3 +45,5 @@ A helper for the tests that run `session-start`: it waits until the processes th
 - [ ] VERIFY: `cd mind-palace && test -z "$(gofmt -l .)" && go vet ./... && go build ./... && go test -race ./...`
 
 ## Work Log
+
+### 2026-12-26T05:20:54.638Z - 2026-12-26: started, on a branch of its own.

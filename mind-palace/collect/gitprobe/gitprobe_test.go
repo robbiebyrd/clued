@@ -811,6 +811,14 @@ func TestOriginURLOnOlderGit(t *testing.T) {
 	}
 }
 
+func TestOriginURLIsWithoutALogin(t *testing.T) {
+	dir := newRepo(t)
+	runGit(t, dir, "remote", "add", "origin", "https://me:secret@example.com/x.git")
+	if got, err := (Probe{Root: dir}).OriginURL(context.Background()); err != nil || got != "https://example.com/x.git" {
+		t.Fatalf("OriginURL = %q, %v", got, err)
+	}
+}
+
 func TestOriginURLRewritesInsteadOf(t *testing.T) {
 	dir := newRepo(t)
 	runGit(t, dir, "config", "url.https://example.com/.insteadOf", "ex:")

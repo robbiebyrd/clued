@@ -90,6 +90,8 @@ type sessionState struct {
 	configPath string
 	cfg        *session.Config
 	store      session.Store
+	// cleanOrigins is the opened store's, when it has one (originCleaner).
+	cleanOrigins func(context.Context) error
 	// pub, when set before the store is opened, receives the session
 	// lifecycle events of what the store captures (the daemon's hub).
 	pub events.Publisher
@@ -119,9 +121,21 @@ func (a *App) sessionStore(ctx context.Context) (session.Store, error) {
 		if err != nil {
 			return nil, err
 		}
+		a.sess.cleanOrigins = originCleaner(store)
 		a.sess.store = capturing(store, a.sessionConfig(), a.sessionPublisher(a.sessionConfig()), redact.OnePerson())
 	}
 	return a.sess.store, nil
+}
+
+// originCleaner is the job of a start that takes the logins out of the
+// repository addresses an earlier version stored: the MongoDB store's, asked
+// for before capturing wraps it. A server cleans its own records, so the remote
+// store has none and the answer is nil.
+func originCleaner(store session.Store) func(context.Context) error {
+	if c, ok := store.(interface{ CleanOrigins(context.Context) error }); ok {
+		return c.CleanOrigins
+	}
+	return nil
 }
 
 // sessionPublisher is the publisher capturing gives a store the command
@@ -987,6 +1001,7 @@ func (a *App) sessionDaemonCmd() *cobra.Command {
 				Logger:          logger,
 				OTel:            otel.New(cfg),
 				Warm:            a.daemonWarm(logger),
+				CleanOrigins:    a.sess.cleanOrigins,
 				Events:          hub,
 				EventsTokenPath: eventsTokenPath(cfg),
 				Socket:          cfg.SocketPath,
