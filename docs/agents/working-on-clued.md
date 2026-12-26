@@ -102,7 +102,7 @@ read it before you change the adapter, and add what you learn there.
 | `mind-palace/agenthook/codex` | Reads and answers a hook call: `codec.go` (payload to neutral event and back), `capability.go` (what Codex honours per event), `patch.go` (the files of an `apply_patch`), `entry.go` (`EntryTimeout`), `trust.go` (`DefinitionHash`, the hash by which Codex trusts an entry) |
 | `mind-palace/agenthook/register` | `hook generate` for Claude Code; for Codex the entries in `hooks.json`, their trust rows in `config.toml`, and `hook install\|check\|uninstall` over both |
 | `mind-palace/session/daemon/codex.go`, `codexgate.go`, `mind-palace/session/daemonstart` | The daemon's watch over `codexSessionsDir`; what keeps the hook events of excluded sessions out (`ingest.Service.MayStore`); the daemon's start from a Codex session start |
-| `mind-palace/session/catchup/codex.go`, `codexstate.go` | Remote mode, where no daemon runs: each Codex hook sends the new lines of the rollouts within 3 s, and keeps on disk how far each file is (PROTOCOL.md section 4.4.2) |
+| `mind-palace/session/catchup/codex.go`, `codexstate.go`, `codexlong.go` | Remote mode, where no daemon runs: each Codex hook sends the new lines of the rollouts within 3 s, and keeps on disk how far each file is. What needs longer gets a try of up to 60 s at the end of a hook (`codexlong.go`) (PROTOCOL.md section 4.4.2) |
 | `mind-palace/session/backfill/codex.go` | `session backfill --codex`: every rollout under `codexSessionsDir`, as a replay |
 | `mind-palace/session/restore/codex.go`, `files.go` | `session restore` and `restore_session` for a Codex session: checks every line and file first, then writes all or nothing and never replaces a file (PROTOCOL.md section 9) |
 

@@ -1672,6 +1672,30 @@ func TestCodexALineThatNeedsLongerGetsALongTry(t *testing.T) {
 	}
 }
 
+// A long try goes on for a few seconds after the line. The hooks send what is
+// left then, also of a file that did not change for long.
+func TestCodexWhatALongTryLeavesIsForTheHooks(t *testing.T) {
+	f, path, text, more := blocked(t)
+	rest := codexLong("rest", 8, codexMinChunk)
+	appendTo(t, path, rest)
+	f.aged(path, time.Hour)
+	(&codexRun{Codex: f.c}).updateFolder(func(st *codexState) {
+		st.Slow[mustRel(t, f, path)].ModTime = time.Now().Add(-2 * time.Hour) // a file only gets newer
+	})
+	f.clean()
+	if since := f.folder().Since; time.Since(since) > time.Minute {
+		t.Fatalf("since = %v waits for the slow file", since)
+	}
+	f.tooSlow("", 700*time.Millisecond) // each line
+	f.long(20 * time.Second)
+	if n, _ := f.st.CountTranscriptLines(context.Background(), account, codexThread); n < 4 || n > 11 {
+		t.Fatalf("%d lines are stored after the long try, want some of the rest", n)
+	}
+	f.st.lines, f.c.Budget = nil, 20*time.Second
+	f.clean()
+	f.same(codexThread, "", text, more, rest)
+}
+
 // When the long try fails too, that is noted once, with the file and the line,
 // and the next one comes after ten minutes.
 func TestCodexALongTryThatFails(t *testing.T) {
@@ -1751,6 +1775,15 @@ func mustRel(t *testing.T, f *codexFixture, path string) string {
 // sessions send as always.
 func TestCodexNoHookWaitsForALongTry(t *testing.T) {
 	f, path, text, more := blocked(t)
+	const second = "01a2b000-0000-7000-8000-000000000009"
+	due := rollout(second, second, created, "/w", 1)
+	rel := mustRel(t, f, f.write(codexName("10-00-02", second), due))
+	(&codexRun{Codex: f.c}).updateFolder(func(st *codexState) {
+		for _, l := range st.Slow {
+			l.Tried = time.Now().Add(-2 * codexLongEvery) // its turn is first
+		}
+		st.Slow[rel] = &codexSlowFile{ModTime: time.Now(), Tried: time.Now().Add(-codexLongEvery)}
+	})
 	begun := make(chan bool)
 	once := sync.OnceFunc(func() { close(begun) })
 	f.tooSlow("HUGE", 3*time.Second)
@@ -1776,7 +1809,10 @@ func TestCodexNoHookWaitsForALongTry(t *testing.T) {
 	}
 	f.same(codexOther, "", other)
 	f.same(codexThread, "", text)
+	f.same(second, "", "")
 	<-done
+	f.long(20 * time.Second)
+	f.same(second, "", due)
 	f.clean(path, child)
 	f.same(codexThread, "", text, more)
 	f.same(codexThread, codexChild, sub)

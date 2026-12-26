@@ -636,6 +636,43 @@ func TestEachWayToNameAnExcludedFolderEndsACodexSession(t *testing.T) {
 	})
 }
 
+// afterUpsert calls then once, after the first write of lines.
+type afterUpsert struct {
+	session.Store
+	then func()
+}
+
+func (s *afterUpsert) UpsertTranscriptLines(ctx context.Context, lines []session.TranscriptLine) error {
+	err := s.Store.UpsertTranscriptLines(ctx, lines)
+	if then := s.then; then != nil {
+		s.then = nil
+		then()
+	}
+	return err
+}
+
+// The folder is listed once in a step, and again for a file that changed since:
+// what it says then can come from a file that was not there before.
+func TestCodexSeesAnExcludedFileThatCameDuringTheStep(t *testing.T) {
+	eachStore(t, func(t *testing.T) {
+		store := &afterUpsert{Store: linestore.Wrap(storeUnderTest)}
+		f := newCodexFixture(t, store, func(o *Options) { o.Config.ExcludePaths = []string{"/secret"} })
+		one, two := rolloutText(codexThread, codexThread, "2026-12-23T10:00:00Z", "/work", 2), rolloutText(codexThread, codexThread, "2026-12-23T11:00:00Z", "/work", 2)
+		second := rolloutName("11-00-00", codexThread+"_"+codexChild)
+		f.write(t, rolloutName("10-00-00", codexThread), one)
+		f.write(t, second, two)
+		store.then = func() {
+			f.write(t, rolloutName("12-00-00", codexChild), rolloutText(codexChild, codexThread, "2026-12-23T12:00:00Z", "/secret", 1))
+			f.write(t, second, two+rolloutLines("the answer", 1))
+		}
+		f.start()
+		eventually(t, "the end of the session", func() bool { return f.logs.String() != "" })
+		time.Sleep(100 * time.Millisecond)
+		f.holds(t, codexThread, "", one)
+		f.left(t, codexThread)
+	})
+}
+
 // left takes from the log that these sessions are not stored further, each once
 // and without the folder.
 func (f *codexFixture) left(t *testing.T, ids ...string) {
