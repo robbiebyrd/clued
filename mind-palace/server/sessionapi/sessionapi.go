@@ -66,7 +66,8 @@
 // client's write-ahead log keeps the event). A write of lines of which the
 // store finds some too large (session.LinesTooLarge) stores the others and
 // is 413 too_large too, with the numbers (seq) of the refused ones in the
-// error's problems, as strings.
+// error's problems, as strings. So are hook events that the store can never
+// hold (session.ErrTooLarge), with their places in the request, from 0.
 package sessionapi
 
 import (
@@ -456,11 +457,22 @@ func (a *api) insertHookEvents(w http.ResponseWriter, r *http.Request, account s
 		}
 	}
 	ctx := writeCtx(r)
+	var refused []any // the places of the events that can never be stored, as strings
 	for i, ev := range events {
-		if err := a.store.InsertHookEvent(ctx, ev); err != nil {
-			httpapi.WriteError(w, http.StatusBadGateway, KindStore, fmt.Sprintf("store: %v (inserted %d of %d hook events)", err, i, len(events)))
+		err := a.store.InsertHookEvent(ctx, ev)
+		if errors.Is(err, session.ErrTooLarge) {
+			refused = append(refused, strconv.Itoa(i))
+			continue
+		}
+		if err != nil {
+			httpapi.WriteError(w, http.StatusBadGateway, KindStore, fmt.Sprintf("store: %v (inserted %d of %d hook events)", err, i-len(refused), len(events)))
 			return
 		}
+	}
+	if len(refused) > 0 {
+		httpapi.WriteError(w, http.StatusRequestEntityTooLarge, KindTooLarge,
+			fmt.Sprintf("hook events no document can hold: %d, named by their place in the request; the others are stored", len(refused)), refused...)
+		return
 	}
 	ok(w, map[string]any{"inserted": len(events)})
 }

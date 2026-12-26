@@ -99,7 +99,8 @@ type Tracked struct {
 // Every event touches the session's last-seen time, is stamped with
 // account_id, host and created_at, and is inserted. When the insert fails
 // the stamped event is appended to the WAL and the error is returned wrapped
-// in ErrBuffered. Failures of the session bookkeeping are logged, not
+// in ErrBuffered, but an event that the store can never hold
+// (session.ErrTooLarge) is dropped with a line in the log. Failures of the session bookkeeping are logged, not
 // returned: the event itself is what must not be lost.
 func (s *Service) Handle(ctx context.Context, event session.Doc) (Tracked, error) {
 	sessionID, _ := event.String("session_id")
@@ -152,6 +153,10 @@ func (s *Service) Handle(ctx context.Context, event session.Doc) (Tracked, error
 		}
 		return tr, nil
 	}
+	if errors.Is(err, session.ErrTooLarge) {
+		s.logDropped(ev)
+		return tr, nil
+	}
 	s.logger().Warn("hook event insert failed; appending to WAL", "err", err)
 	ev["created_at"] = ev["created_at"].(time.Time).UTC().Format(time.RFC3339Nano)
 	if werr := s.AppendWAL(ev); werr != nil {
@@ -170,7 +175,8 @@ func (s *Service) AppendWAL(ev session.Doc) error {
 // FlushWAL replays the buffered events into the store in order and removes
 // the ones that were stored. A timed-out insert means the store is down, so
 // the replay stops there rather than waiting out a timeout per line. While
-// another process replays the WAL it does nothing.
+// another process replays the WAL it does nothing. An event that the store can
+// never hold is dropped, as Handle drops it.
 func (s *Service) FlushWAL(ctx context.Context) error {
 	return wal.Flush(ctx, s.WALPath, func(ctx context.Context, ev session.Doc) error {
 		// Entries written by the fallback carry created_at as text.
@@ -183,8 +189,22 @@ func (s *Service) FlushWAL(ctx context.Context) error {
 		}
 		ctx, cancel := context.WithTimeout(ctx, s.timeout())
 		defer cancel()
-		return s.Store.InsertHookEvent(ctx, ev)
+		err := s.Store.InsertHookEvent(ctx, ev)
+		if errors.Is(err, session.ErrTooLarge) {
+			s.logDropped(ev)
+			return nil
+		}
+		return err
 	})
+}
+
+// logDropped is the only word on an event that can never be stored. The
+// store's error is left out, because it can quote the event. It is an error
+// and no warning, so that hook.log has it too.
+func (s *Service) logDropped(ev session.Doc) {
+	sessionID, _ := ev.String("session_id")
+	name, _ := ev.String("hook_event_name")
+	s.logger().Error("hook event dropped: too large to store, nested too deep or with a key the store does not take", "session_id", sessionID, "event", name)
 }
 
 // track registers a session the first time it is seen and reports whether

@@ -552,7 +552,9 @@ type Store interface {
 	// started_at and last_seen, sorted by last_seen descending.
 	FindSessions(ctx context.Context, q SessionQuery) ([]Doc, error)
 	// InsertHookEvent stores one event as given. A MemorySaved event whose
-	// memory.hash the account already holds is dropped without error.
+	// memory.hash the account already holds is dropped without error. An
+	// event that the store can never hold is ErrTooLarge, and no other
+	// failure is: the caller drops the event on it.
 	InsertHookEvent(ctx context.Context, ev Doc) error
 	// HookEventsWithout returns hook events, with their _id, whose field
 	// holds no value yet (for "agent_event": no agent_event.v), in _id order

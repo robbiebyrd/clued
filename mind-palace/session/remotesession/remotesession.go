@@ -21,6 +21,7 @@ package remotesession
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -336,8 +337,22 @@ func (s *Store) FullSession(ctx context.Context, _ string, sessionID string) (se
 
 // --- hook events ---
 
+// InsertHookEvent is a session.ErrTooLarge only for an event that is refused
+// for good: the server names it, or the request for it would pass what any
+// server takes, and is then not sent. Any other 413 (a proxy's, a server's own
+// lower limit) says nothing of the event itself, so it is a plain error and
+// the event waits.
 func (s *Store) InsertHookEvent(ctx context.Context, ev session.Doc) error {
-	return s.do(ctx, "POST", prefix+"/hook-events", []session.Doc{ev}, nil)
+	body := []session.Doc{ev}
+	if raw, err := json.Marshal(body); err == nil && len(raw) > linebatch.MaxRequest {
+		return fmt.Errorf("%w: a hook event of %d bytes", session.ErrTooLarge, len(raw))
+	}
+	err := s.do(ctx, "POST", prefix+"/hook-events", body, nil)
+	var detail *remote.Error
+	if errors.Is(err, session.ErrTooLarge) && errors.As(err, &detail) && !slices.Equal(detail.Problems, []string{"0"}) {
+		return fmt.Errorf("%w: %w", remote.ErrTooLarge, detail)
+	}
+	return err
 }
 
 func (s *Store) HookEventIDsByToolUse(ctx context.Context, _, sessionID string, toolUseIDs []string) ([]string, error) {

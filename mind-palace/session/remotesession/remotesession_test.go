@@ -765,6 +765,47 @@ func TestTooLargeIsMapped(t *testing.T) {
 	}
 }
 
+// An event is refused for good only when the server says that of the event it
+// was sent, or when no server takes a request of that size. Any other answer,
+// an older server's and a proxy's 413 among them, may be another one tomorrow.
+func TestAnEventRefusedForGood(t *testing.T) {
+	ev := session.Doc{"session_id": "s1", "hook_event_name": "Stop"}
+	for name, c := range map[string]struct {
+		status  int
+		body    string
+		forGood bool
+	}{
+		"the event named":  {413, `{"ok":false,"error":{"kind":"too_large","message":"m","problems":["0"]}}`, true},
+		"another event":    {413, `{"ok":false,"error":{"kind":"too_large","message":"m","problems":["1"]}}`, false},
+		"the request":      {413, `{"ok":false,"error":{"kind":"too_large","message":"request body exceeds 10 bytes"}}`, false},
+		"a proxy":          {413, `<html>413</html>`, false},
+		"an older server":  {502, `{"ok":false,"error":{"kind":"store","message":"store: key cannot contain null bytes (inserted 0 of 1 hook events)"}}`, false},
+		"an invalid event": {400, `{"ok":false,"error":{"kind":"invalid","message":"m"}}`, false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(c.status)
+			_, _ = io.WriteString(w, c.body)
+		}))
+		t.Cleanup(srv.Close)
+		client, err := remote.New(session.Config{ServerURL: srv.URL, ServerToken: "t"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := remotesession.New(client).InsertHookEvent(ctx, ev); err == nil || errors.Is(err, session.ErrTooLarge) != c.forGood {
+			t.Errorf("%s: err = %v, want ErrTooLarge %v", name, err, c.forGood)
+		}
+	}
+
+	s := newServer(t, false, sessionapi.Options{})
+	big := session.Doc{"session_id": "s1", "tool_response": strings.Repeat("x", linebatch.MaxRequest)}
+	if err := s.client(t, "acc").InsertHookEvent(ctx, big); !errors.Is(err, session.ErrTooLarge) {
+		t.Errorf("an event above a server's limit: err = %v, want ErrTooLarge", err)
+	}
+	if n := s.count("POST", "/hook-events"); n != 0 {
+		t.Errorf("it was sent %d times, want none", n)
+	}
+}
+
 // overLimited is a server whose store refuses a line above limit bytes, and a
 // client of it as a capturing process has one: with the line records.
 func overLimited(t *testing.T, limit int) (s *server, st session.Store) {

@@ -1095,11 +1095,38 @@ func (s *Store) FindSessions(ctx context.Context, q session.SessionQuery) ([]ses
 // --- hook events ---
 
 func (s *Store) InsertHookEvent(ctx context.Context, ev session.Doc) error {
-	_, err := s.coll(hookEvents).InsertOne(ctx, ev)
+	doc, err := eventDocument(ev)
+	if err != nil {
+		return err
+	}
+	_, err = s.coll(hookEvents).InsertOne(ctx, doc)
 	if err != nil && mongo.IsDuplicateKeyError(err) && isMemoryEvent(ev) {
 		return nil
 	}
+	if refusesDocument(err) {
+		return fmt.Errorf("%w: %w", session.ErrTooLarge, err)
+	}
 	return err
+}
+
+// eventDocument is ev as its document, or a session.ErrTooLarge when no
+// document can hold it, as lineModel has it for a line.
+func eventDocument(ev session.Doc) (bson.Raw, error) {
+	doc, err := bson.Marshal(ev)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", session.ErrTooLarge, err)
+	}
+	size := len(doc)
+	if _, has := ev["_id"]; !has {
+		size += len("\x07_id\x00") + len(bson.ObjectID{}) // the driver adds it
+	}
+	if size > maxDocument {
+		return nil, session.ErrTooLarge
+	}
+	if deeper(doc, maxDepth) {
+		return nil, fmt.Errorf("%w: nested deeper than %d levels", session.ErrTooLarge, maxDepth)
+	}
+	return doc, nil
 }
 
 // isMemoryEvent reports whether ev is a MemorySaved event with a record hash.

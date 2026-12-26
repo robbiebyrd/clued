@@ -1182,6 +1182,13 @@ same rules (`session/ingest`):
   document is appended to the WAL (`events.wal`, one JSON object per line,
   mode 0600; section 4.2.1). The daemon flushes the WAL after binding and every minute;
   malformed lines are dropped, failed ones kept.
+- An event that no document can hold is dropped, by the first insert and by
+  the replay: a key with a NUL, more than 180 levels, more than 16 MiB, or in
+  remote mode a request of more than 16 MiB, which is not sent. One error line of
+  the log (`hook.log` in remote mode) has its session and its
+  `hook_event_name`, never its content. The server has to say so of that event
+  (section 7.3, `POST /hook-events`): every other failure keeps it, also
+  a 413 of a proxy and the 502 with which a server from before this rule answers.
 - A `session_id` that is not a single path element is stored but the
   session is not tracked.
 - An event that names a model (`model.id` of a `LimitsSampled` sample,
@@ -2707,7 +2714,7 @@ caller's own account events, so it needs no permission.
 | `POST /sessions/{id}/state` | `{"state", "reason", "at"}` (`at` defaults to now) | `{"previous", "changed"}`: the stored live state before the write (`""` when none) and whether `live_state`, `live_state_at` and `live_state_reason` were written; a write older than the latest one the server took is stale and answers `changed: false` with the stored state (section 4.6); 404 when the account has no such session |
 | `GET /sessions/{id}` | | the session, with `agent` and `rollout_files` when it has them |
 | `GET /sessions/{id}/full` | | the session joined with the lines, blobs and events the token's account stored for it; what another account stored under the same session id is left out |
-| `POST /hook-events` | an array of events, each with `session_id`; a string `created_at` is parsed as RFC 3339, and an `_id` is dropped: the store names the event | `{"inserted": n}` (a partial failure is 502 naming how many went in) |
+| `POST /hook-events` | an array of events, each with `session_id`; a string `created_at` is parsed as RFC 3339, and an `_id` is dropped: the store names the event | `{"inserted": n}` (a partial failure is 502 naming how many went in). Events that no document can hold are left out and the others stored: 413 `too_large`, with the places of the refused ones in the array, from 0, as strings in `problems` (`["0"]`). A 413 without `problems` is about the request, not an event |
 | `POST /hook-events/by-tool-use` | `{"session_id", "tool_use_ids": […]}` (an empty session id matches every session of the account) | ids of the token's account's events whose `agent_event.tool.call_id` is one of `tool_use_ids`; another account's events are never matched, and an account named in the body is ignored |
 | `POST /transcript-lines/last-model` | `{"session_id", "seq" (omitted or negative for any), "at" (omitted for any time)}` | the model of the newest of the token's account's lines of the session that names one (a line of another thread aside) below `seq` and not after `at`, as a string (`""` when none, also for another account's session); an account named in the body is ignored |
 | `PUT /transcript-lines` | up to 500 `TranscriptLine`s (`session_id`, `seq`, `line`, and for another agent than Claude Code `agent`, `cwd`, `original` and `original_bytes`; section 11.1, "Line documents"). A line that names another agent and has no `cwd` is 400 `invalid`, and nothing of the batch is stored. Lines too large to store are 413 `too_large` with their numbers, and the others are stored ("Large lines", above) | `{"upserted": n, "originals": m}`: `m` of the lines came with an `original`, as the server received them: also those it then drops by a policy or leaves out as another account's (above). So `m` says that the server knows the field, not that it stored each text, and is the same for every session. A server from before the field drops it, and `agent` with it, and gives no `originals`. For a batch that holds a line of another agent, or one with an `original`, `remotesession` therefore fails with `session.ErrOriginalsNotStored` when `originals` is absent, also when it sent none, or is not the number it sent, and the lines are to be sent again later. For Claude Code's lines alone it does not look |
