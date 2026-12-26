@@ -3,8 +3,9 @@
 This guide is for people who use Codex, with or without Claude Code beside
 it. clued gives Codex:
 
-- **Tools** to search past sessions, keep notes, and work with plans and
-  stories.
+- **Tools** to search past sessions, keep notes, and work with
+  [plans and stories](plans-and-stories.md), Markdown files in your repository
+  that say what is to be done.
 - **A report** at the start of each session: the branch, open plans, the last
   session, and the project's notes.
 - **Guards** that keep plan and story files valid, warn when another agent
@@ -144,7 +145,8 @@ it if it runs, now and after each later change of the file:
 kill "$(head -n1 ~/.claude/plugins/data/clued/daemon.pid)"
 ```
 
-The next session you start in Codex or Claude Code starts it again.
+If this prints an error, no daemon runs. The next session you start in Codex or
+Claude Code starts it again.
 
 clued reads Codex's session files from `~/.codex/sessions`, or
 `$CODEX_HOME/sessions`. Set `codexSessionsDir` in the config file if yours are
@@ -157,9 +159,16 @@ This stores the sessions of the last day and those to come. For the older ones, 
 ## 5. Check that it works
 
 The commands in this guide start with `mind-palace`. If you have only the plugin,
-write `~/.claude/plugins/data/clued/bin/clued-hook` in its place. If that prints
-nothing, the plugin folder it points to is gone: run the command of step 3 again,
-from the current folder.
+run this first in each new terminal, or put it in your shell's startup file:
+
+```bash
+alias mind-palace=~/.claude/plugins/data/clued/bin/clued-hook
+```
+
+If a command prints nothing, the plugin folder that this points to is gone: run the
+command of step 3 again, from the current folder. The line `account ID unavailable`
+means that the Claude desktop app is not used on this machine. On a machine of your
+own you can ignore it.
 
 Start a new Codex session, since an open one does not start the daemon. Send a
 prompt, wait a minute, then run:
@@ -222,7 +231,8 @@ An import has only what is in Codex's files. Nothing comes of what the hooks wou
 have sent (see [the table above](#what-is-recorded)), and old usage limits are not
 stored.
 
-The result counts the `files` and `sessions` found and the `lines` this run stored.
+The result counts the `files` and `sessions` found, and the `lines` and
+`subagent_lines` this run stored.
 These parts say what was left out:
 
 | In the result | What it means |
@@ -233,9 +243,10 @@ These parts say what was left out:
 | `too_large` | Lines that are too large to store. The rest of the session is stored |
 | `not_tried` | Files that were left when MongoDB or the clued server stopped answering. Run the command again |
 
-The import also works with a clued server, which gets no transcripts of Codex
-sessions [without it](#what-does-not-work-yet). A server that is too old to keep
-Codex's lines is refused before anything is sent: update it first.
+The import also works with a clued server, and is the only way to get Codex's
+transcripts there ([What does not work yet](#what-does-not-work-yet)). When the
+server is too old to keep them, the command says so and sends nothing: update the
+server first.
 
 Without `--codex` the command imports Claude Code's sessions, and none of Codex's.
 
@@ -283,6 +294,7 @@ the message says why:
 
 | The message has | What to do |
 |---|---|
+| `session not found` | The id is wrong, or the session belongs to [another account](#several-machines-one-mongodb) |
 | `is there already with other content` | Codex's file is still there, so you need no restore: run `codex resume <session>`. The stored text differs when it was masked or when the newest lines are not stored yet. To see it, use `--codex-sessions-dir` |
 | `no rollout file of it is stored` | clued has only what the hooks sent. [Import](#import-old-sessions) on the machine that has Codex's file |
 | `it was never captured, or it is a subagent of another session` | The session is a fork, and clued does not find what it was forked from. If that was a subagent, first restore the session that started the subagent, then the fork. If not, import on the machine that has the file |
@@ -333,6 +345,10 @@ order:
 An older clued takes Codex's lines for Claude Code's, so what it works out from them
 is wrong or missing. If you use a clued server, update the server before the
 machines.
+
+Without a server, each session belongs to the account of the Claude desktop app on
+the machine that stored it, or to the account `unknown` where the app is not used.
+A machine finds and restores only the sessions of its own account.
 
 ## What does not work yet
 
@@ -395,7 +411,9 @@ start a new Codex session.
 
 **A session is not in the list.** Check that `session status` shows
 `"capture": true` and `"running": true`, that you restarted the daemon after you
-changed the setting, and that `excludePaths` does not name the folder.
+changed the setting, and that `excludePaths` does not name the folder. If older
+sessions are gone too, the [account](#several-machines-one-mongodb) may have
+changed, as when you begin to use the Claude desktop app.
 
 **The report says `daemon: not running` at the first start.** The report is written
 while the daemon starts. Ask `session status` a few seconds later.
