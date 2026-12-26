@@ -128,6 +128,10 @@ func writeEventFile(path string, data []byte) error {
 // one it has not tried, rather than waiting out a timeout per event. Any other
 // insert error keeps only the failed event and moves on to the next. Malformed
 // lines are dropped. If nothing waits, it is a no-op.
+//
+// An event without created_at gets one, as text: the time its event file was
+// written, or for a line, which only an older version's relay left so, the
+// time of the last write to the log.
 func Flush(ctx context.Context, path string, insert func(context.Context, session.Doc) error) error {
 	log := resolve(path)
 	if info, err := os.Stat(log); err != nil && !os.IsNotExist(err) {
@@ -162,7 +166,7 @@ func unreachable(err error) bool {
 // flushLog replays the lines of the log; stopped says that the store is
 // unreachable.
 func flushLog(ctx context.Context, log string, l *lock, insert func(context.Context, session.Doc) error) (stopped bool, err error) {
-	data, err := readLog(log)
+	data, written, err := readLog(log)
 	if err != nil || len(data) == 0 {
 		return false, err
 	}
@@ -189,7 +193,7 @@ func flushLog(ctx context.Context, log string, l *lock, insert func(context.Cont
 			if !whole {
 				break // perhaps being written, by an older version's relay
 			}
-		} else if err := insert(ctx, doc); err != nil {
+		} else if err := insert(ctx, dated(doc, written)); err != nil {
 			stopped = unreachable(err)
 			continue
 		}
@@ -203,6 +207,14 @@ func flushLog(ctx context.Context, log string, l *lock, insert func(context.Cont
 	}
 	f.Close() // Windows renames over no open file
 	return stopped, shorten(log)
+}
+
+// dated is doc with a created_at.
+func dated(doc session.Doc, at time.Time) session.Doc {
+	if doc["created_at"] == nil {
+		doc["created_at"] = at.UTC().Format(time.RFC3339Nano)
+	}
+	return doc
 }
 
 // dropped reports whether a line is done with, or blank.
@@ -224,18 +236,25 @@ func markLine(f *os.File, offset int64, line []byte) error {
 	return nil
 }
 
-// readLog is the content of the log, with no line half written by Append.
-func readLog(log string) ([]byte, error) {
+// readLog is the content of the log, with no line half written by Append, and
+// the time of the last write to it.
+func readLog(log string) (data []byte, written time.Time, err error) {
 	l, err := waitLock(log+writeLock, lockWait)
 	if err != nil {
-		return nil, fmt.Errorf("lock: %w", err)
+		return nil, written, fmt.Errorf("lock: %w", err)
 	}
 	defer l.release()
-	data, err := os.ReadFile(log)
-	if err != nil && !os.IsNotExist(err) {
-		return nil, fmt.Errorf("read: %w", err)
+	info, err := os.Stat(log)
+	if os.IsNotExist(err) {
+		return nil, written, nil
 	}
-	return data, nil
+	if err == nil {
+		data, err = os.ReadFile(log)
+	}
+	if err != nil {
+		return nil, written, fmt.Errorf("read: %w", err)
+	}
+	return data, info.ModTime(), nil
 }
 
 // shorten takes the lines that are done with out of the log: the others, with
@@ -326,7 +345,7 @@ func flushEventFiles(ctx context.Context, path string, l *lock, insert func(cont
 			if time.Since(file.at) < tornAfter {
 				continue
 			}
-		} else if err := insert(ctx, doc); err != nil {
+		} else if err := insert(ctx, dated(doc, file.at)); err != nil {
 			if unreachable(err) {
 				break
 			}

@@ -4,13 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/adapters"
+	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"github.com/robbiebyrd/clued/mind-palace/session"
+	"github.com/robbiebyrd/clued/mind-palace/session/daemon"
+	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
 	"github.com/robbiebyrd/clued/mind-palace/session/wal"
 )
 
@@ -97,5 +103,59 @@ func TestEventRelaysAtOnceLoseNoEvent(t *testing.T) {
 	}
 	if left := buffered(t, walPath); left != "" {
 		t.Errorf("%d bytes are left", len(left))
+	}
+}
+
+// An event that the relay left while no daemon ran is found by a query for
+// the account once one runs, with its session and its own time.
+func TestARelayedEventIsFoundOnceTheDaemonRuns(t *testing.T) {
+	requireJq(t)
+	walPath := filepath.Join(t.TempDir(), "events.wal")
+	env := []string{"HOME=" + t.TempDir(), "PATH=/usr/bin:/bin", "CLUED_PORT=" + closedPort(t), "CLUED_WAL_PATH=" + walPath, "CLUED_RELEASE_URL=off"}
+	body := `{"session_id":"s-late","hook_event_name":"PreToolUse","tool_name":"Bash","tool_use_id":"call-1","tool_input":{"command":"ls"},"cwd":"/work"}`
+	if r := runScript(t, hook(t, "event-relay"), body, env); r.code != 0 {
+		t.Fatalf("got %+v", r)
+	}
+	files := walFiles(t, walPath)
+	if len(files) != 1 {
+		t.Fatalf("the relay left %v, want one file", files)
+	}
+	at := time.Now().Add(-time.Hour).Truncate(time.Millisecond) // it has waited for an hour
+	if err := os.Chtimes(files[0], at, at); err != nil {
+		t.Fatal(err)
+	}
+
+	st := memsession.New()
+	d := daemon.New(daemon.Options{
+		Config:    session.Config{WalPath: walPath, ProjectsDir: t.TempDir(), FileHistoryDir: t.TempDir()},
+		Store:     agentstore.Wrap(st, adapters.Default()),
+		AccountID: "acc",
+		Logger:    slog.New(slog.DiscardHandler),
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx, "127.0.0.1:"+closedPort(t)) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	var ids []string
+	for deadline := time.Now().Add(10 * time.Second); len(ids) == 0 && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		var err error
+		if ids, err = st.HookEventIDsByToolUse(ctx, "acc", "s-late", []string{"call-1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(ids) != 1 {
+		t.Fatalf("a query for the account finds %v, want the event", ids)
+	}
+	found, err := st.FindSessions(ctx, session.SessionQuery{AccountID: "acc"})
+	if err != nil || len(found) != 1 || found[0]["session_id"] != "s-late" {
+		t.Fatalf("sessions of the account: %v, %v", found, err)
+	}
+	if seen, _ := found[0]["last_seen"].(time.Time); !seen.Equal(at) {
+		t.Errorf("last_seen = %v, want the time of the event, %v", seen, at)
 	}
 }

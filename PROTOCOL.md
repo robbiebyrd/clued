@@ -1208,7 +1208,11 @@ captured in part under `unknown`, an empty id or an earlier account is read
 in part: what reads it for the current account
 (`get_full_session`, `get_lines`, `restore`, `export`, `otel-export`) leaves
 the earlier part out and does not say so. That part stays in the store, also
-after a `forget` for the current account.
+after a `forget` for the current account. This holds for the hook events that a
+version before section 4.2.1 replayed without an account, too: neither `session migrate
+agent-events` nor `session migrate session-agents` gives them one, and no other
+migration does, because an event does not say whose it was and a store can
+have had more than one account.
 
 #### 4.2.1 The write-ahead log
 
@@ -1240,6 +1244,19 @@ symlink is followed, but for the event files), each mode 0600.
   meanwhile, is written to `events.wal.new` and renamed over the log. A replay
   that stored nothing writes nothing. A process that ends between storing an
   event and marking it leaves that one event to be stored twice.
+- **What a replayed event gets**: it is taken as section 4.2 takes an event
+  that has just come, but at its own time. `account_id` and `host` are added
+  when it has none; an event stamped before it was buffered keeps its values.
+  Its session gets a record when the store has none, with the time of
+  the event as `last_seen`; a stored record keeps its `cwd` and the rest. The event sets
+  the live state (section 4.6), the memory flag and the model, and moves
+  `last_seen` forward, but what a newer event said stays: a live state or
+  `last_seen` that is newer, and a model when the session was seen after the event.
+- **Its time** (`created_at`) is the one it carries: the daemon, `hook run`
+  and `hook status` write it into the line. `hooks/event-relay` adds none,
+  since bash 3.2 has no clock without another process; the time of its event
+  file is the time of the event. A line without `created_at`, as the relay of an older version
+  wrote it, gets the time of the last write to the log.
 - An event file without a whole JSON object is still being written, and is
   removed only when it is older than a day.
 

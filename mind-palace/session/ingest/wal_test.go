@@ -34,11 +34,15 @@ func otherProcess(svc *Service, store session.Store) *Service {
 	return &Service{Store: store, AccountID: svc.AccountID, Host: svc.Host, Logger: svc.Logger, WALPath: svc.WALPath}
 }
 
-// stored counts the hook events of each session id.
+// stored counts the hook events of each session id, without the changes of
+// state that the service records itself.
 func stored(t *testing.T, st session.Store) map[string]int {
 	t.Helper()
 	n := map[string]int{}
 	for _, ev := range hookEvents(t, st) {
+		if ev["hook_event_name"] == session.StateChangedEventName {
+			continue
+		}
 		id, _ := ev.String("session_id")
 		n[id]++
 	}

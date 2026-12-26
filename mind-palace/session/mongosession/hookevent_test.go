@@ -142,3 +142,43 @@ func TestAReplayDropsWhatMongoCannotHold(t *testing.T) {
 		})
 	}
 }
+
+// A replayed event finds its account and session in MongoDB, and an old one
+// moves neither the live state nor last_seen of the session back.
+func TestAReplayIntoMongo(t *testing.T) {
+	ctx := context.Background()
+	s := connected(t, &bytes.Buffer{}, mongosession.WithRestamp())
+	svc := &ingest.Service{Store: s, AccountID: "acc", Logger: slog.New(slog.NewTextHandler(t.Output(), nil)), WALPath: filepath.Join(t.TempDir(), "events.wal")}
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	for _, step := range []struct {
+		event string
+		at    time.Time
+	}{{"Stop", now.Add(-time.Hour)}, {"PreToolUse", now.Add(-2 * time.Hour)}} {
+		p := svc.WALPath + ".1-1.event"
+		if err := os.WriteFile(p, []byte(`{"session_id":"s1","hook_event_name":"`+step.event+`"}`+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, step.at, step.at); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.FlushWAL(ctx); err != nil {
+			t.Fatal(err)
+		}
+		d, err := s.GetSession(ctx, "acc", "s1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if seen, _ := d["last_seen"].(time.Time); d["live_state"] != "waiting" || !seen.Equal(now.Add(-time.Hour)) {
+			t.Errorf("after %s: live_state %v, last_seen %v; want waiting at %v", step.event, d["live_state"], d["last_seen"], now.Add(-time.Hour))
+		}
+	}
+	evs, err := s.Unenriched(ctx, "hook_events", "none", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range evs {
+		if ev["account_id"] != "acc" {
+			t.Errorf("%v has the account %v", ev["hook_event_name"], ev["account_id"])
+		}
+	}
+}
