@@ -576,7 +576,7 @@ server who the token is:
 "${CLAUDE_PLUGIN_ROOT}/scripts/clued" session whoami
 ```
 
-On success it prints `{"ok": true, "result": {"name", "account_id", "projects", "version", "server"}}`.
+On success it prints `{"ok": true, "result": {"name", "account_id", "projects", "version", "server", "project"}}` (`project` is the one the plan and story tools use in this folder).
 Report the token's `name`, its `projects` (`*` means every project) and the server `version` to the user.
 
 If it fails, the message in the `error` envelope on stderr says why; do not retry blindly:

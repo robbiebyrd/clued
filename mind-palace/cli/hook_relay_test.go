@@ -372,6 +372,45 @@ func TestSessionWhoamiPrintsThePrincipal(t *testing.T) {
 	}
 }
 
+// The project is the one the plan and story tools use in the working
+// directory; hooks/check-setup compares the token's projects with it.
+func TestSessionWhoamiNamesTheProjectOfTheWorkingDirectory(t *testing.T) {
+	srv := newRelayServer(t, memsession.New())
+	configPath, _ := relayConfig(t, srv.srv.URL, relayToken)
+	dir := filepath.Join(t.TempDir(), "Scratch Pad")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	startIn(t, dir)
+	t.Setenv("MIND_PALACE_CONFIG", "")
+	t.Setenv("PLAN_CONFIG", "")
+
+	if res := sessionResult(t, runWhoami(t, configPath)).(map[string]any); res["project"] != "scratch-pad" {
+		t.Errorf("project = %v, want the name of the folder", res["project"])
+	}
+
+	file := filepath.Join(dir, "mind-palace.config.yaml")
+	if err := os.WriteFile(file, []byte("remote:\n  project: Team/Thing\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if res := sessionResult(t, runWhoami(t, configPath)).(map[string]any); res["project"] != "team__thing" {
+		t.Errorf("project = %v, want remote.project", res["project"])
+	}
+
+	// The tools open no project with a configuration that does not load, so
+	// whoami names none; the token's answer still comes.
+	if err := os.WriteFile(file, []byte("remote: ["), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := runWhoami(t, configPath)
+	if r.code != 0 || !strings.Contains(r.stdout, `"name": "test"`) || strings.Contains(r.stdout, `"project":`) {
+		t.Errorf("whoami = %+v, want the principal and no project", r)
+	}
+	if !strings.Contains(r.stderr, "mind-palace.config.yaml") || strings.Contains(r.stderr, relayToken) {
+		t.Errorf("stderr = %q, want the file that does not load", r.stderr)
+	}
+}
+
 func TestSessionWhoamiFailsOnARejectedToken(t *testing.T) {
 	srv := newRelayServer(t, memsession.New())
 	configPath, _ := relayConfig(t, srv.srv.URL, "wrong-token")

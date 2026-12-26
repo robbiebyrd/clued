@@ -46,56 +46,6 @@ if ! locate_err=$("$CLUED" --locate 2>&1 >/dev/null); then
   problems+=("clued: no mind-palace binary for $(uname -s)/$(uname -m)${reason:+ ($reason)}: the pinned release could not be downloaded and none is on PATH or in ~/.claude/plugins/data/clued/bin, so ${NEEDS_BINARY} cannot start. Install it with: ${INSTALL_CMD} (or download a release binary from github.com/robbiebyrd/clued/releases)")
 fi
 
-# project_slug prints the project slug of the repository in the current
-# directory, derived from its git origin the way the server's projects.Slug
-# does: host and path lower-cased, user info, port, the leading "/" and a
-# trailing ".git" removed, "/" encoded as "__", other characters replaced by
-# "-". It prints nothing (and fails) when there is no origin. The repository
-# is the folder's, whatever GIT_DIR and its like name: the variables unset are
-# those of gitinfo.FolderEnv.
-project_slug() {
-  local origin host path rest part parts slug
-  origin=$(unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG
-    git remote get-url origin 2>/dev/null) || return 1
-  origin=$(printf '%s' "$origin" | tr '[:upper:]' '[:lower:]' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')
-  [[ -n "$origin" ]] || return 1
-  if [[ "$origin" == *://* ]]; then
-    rest="${origin#*://}"
-    host="${rest%%/*}"
-    path=""
-    [[ "$rest" == */* ]] && path="/${rest#*/}"
-  elif [[ "$origin" == *:* && "${origin%%:*}" != */* ]]; then
-    # scp-like: [user@]host:path
-    host="${origin%%:*}"
-    path="${origin#*:}"
-  else
-    host=""
-    path="$origin"
-  fi
-  host="${host##*@}"
-  [[ "$host" == *"]"* ]] || host="${host%:*}"
-  host="${host#[}"
-  host="${host%]}"
-  path="${path//\\//}"
-  path="${path#"${path%%[!/]*}"}"
-  path="${path%"${path##*[!/]}"}"
-  path="${path%.git}"
-  path="${path#"${path%%[!/]*}"}"
-  path="${path%"${path##*[!/]}"}"
-  parts=()
-  IFS='/' read -ra parts <<< "$path"
-  slug="$host"
-  for part in "${parts[@]}"; do
-    [[ -n "$part" && "$part" != "." && "$part" != ".." ]] && slug+="${slug:+__}${part}"
-  done
-  # `s/\.+/./g` collapses runs of dots the way projects.Slug's ".." loop
-  # does. A `:a; …; ta` loop is GNU-only: BSD sed (macOS) takes the rest of
-  # the script as the label's name, so the collapse never ran there.
-  slug=$(printf '%s' "$slug" | sed -E 's/[^a-z0-9._-]+/-/g; s/^[._-]+//; s/[._-]+$//; s/\.+/./g' | cut -c1-200 | sed -E 's/[._-]+$//')
-  [[ -n "$slug" ]] || return 1
-  printf '%s' "$slug"
-}
-
 # In remote mode the connectivity probe is `session whoami`: it fails with
 # exit 10 (StorageError) both when the server cannot be reached and when it
 # rejects the token, and its error envelope on stderr tells which.
@@ -122,10 +72,15 @@ if [[ -n "$SERVER_URL" && "$have_binary" -eq 1 ]] && command -v jq &>/dev/null; 
         problems+=("clued: the connectivity probe of ${SERVER_URL} (mind-palace session whoami) failed with exit ${code}${detail}")
         ;;
     esac
-  elif slug=$(project_slug); then
+  else
     # The session routes are scoped by account alone, but plans and stories
     # live under the project, which the token must list ("*" covers all).
-    if ! jq -e --arg p "$slug" '(.result.projects // []) | any(. == "*" or . == $p)' "$WHOAMI_OUT" >/dev/null 2>&1; then
+    # whoami names the project the tools use in this folder. An older binary
+    # names none, and neither does one whose repository configuration does not
+    # load: then there is nothing to compare and no warning.
+    slug=$(jq -r '.result | (.project // empty) as $p
+      | select((.projects // []) | any(. == "*" or . == $p) | not) | $p' "$WHOAMI_OUT" 2>/dev/null)
+    if [[ -n "$slug" ]]; then
       token_name=$(jq -r '.result.name // empty' "$WHOAMI_OUT" 2>/dev/null)
       listed=$(jq -r '(.result.projects // []) | join(", ")' "$WHOAMI_OUT" 2>/dev/null)
       problems+=("clued: the token${token_name:+ \"$token_name\"} for ${SERVER_URL} does not cover this project (${slug}); it covers: ${listed:-no project}. Plans and stories stay unavailable here until the server operator runs: mind-palace server token grant ${token_name:-<name>} --project ${slug}")

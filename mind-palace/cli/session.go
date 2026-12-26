@@ -21,6 +21,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/adapters"
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/agentstore"
 	"github.com/robbiebyrd/clued/mind-palace/agenthook/register"
+	"github.com/robbiebyrd/clued/mind-palace/clientcfg"
 	"github.com/robbiebyrd/clued/mind-palace/collect/prime"
 	"github.com/robbiebyrd/clued/mind-palace/events"
 	"github.com/robbiebyrd/clued/mind-palace/mcprepo"
@@ -940,7 +941,10 @@ func (a *App) sessionWhoamiCmd() *cobra.Command {
 		Long: `Calls GET /api/v1/whoami on the server named by serverUrl (CLUED_SERVER_URL)
 with the configured token and prints the principal it resolves to, with
 the assignee (provider:handle) the server suggests for claims when it has
-one (a clued cloud). The
+one (a clued cloud). project is the one the plan and story tools use in
+the working directory: remote.project of mind-palace.config.yaml, else the
+git origin, else the name of the folder. It is left out, with a note on
+stderr, when that configuration does not load. The
 command fails when no server is configured (BadRequest), when the token is
 rejected or the server cannot be reached (StorageError), which is what
 check-setup and /clued-setup use as the connectivity probe.`,
@@ -963,6 +967,12 @@ check-setup and /clued-setup use as the connectivity probe.`,
 			}
 			if p.Assignee != "" {
 				res["assignee"] = p.Assignee
+			}
+			dir := workingDir()
+			if repo, err := a.loadConfigIn(dir); err != nil {
+				fmt.Fprintf(a.Stderr, "mind-palace: whoami names no project: %v\n", err)
+			} else {
+				res["project"] = clientcfg.ResolveProject(cmd.Context(), dir, repo.Remote.Project).Slug
 			}
 			a.print(a.Stdout, map[string]any{"ok": true, "result": res})
 			return nil
