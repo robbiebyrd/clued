@@ -4435,10 +4435,11 @@ apply). A zip keeps the session's `agent` and `rollout_files` and each line's
 says how capture goes on after that); a JSONL names no agent and is read as Claude
 Code's, so import a Codex session from a zip. A JSONL with a Codex
 `session_meta` line, or of a session stored for another agent than Claude
-Code, is an error, and nothing is written. So is a `session.json` that is
-above 4 GiB or has a line whose `seq` is not a whole number from 0 to
-2147483647; the sessions before it in the zip, by name, stay imported, and the
-ones after it are not read. A clued from before `original` reads a zip with Codex sessions
+Code, is an error, and nothing is written. A `session.json` that is
+above 4 GiB, is not JSON of the format `clued-session/1` or has a line whose
+`seq` is not a whole number from 0 to 2147483647 is not imported, and nothing
+of it is written; the other sessions of the zip are (see `failed` below).
+A clued from before `original` reads a zip with Codex sessions
 and reports success, but keeps only the decoded lines: it stores no
 `original`, no `original_bytes`, and no `agent` or `rollout_files` of the
 session. Upgrade before such an import. Lines and blobs are upserted, a
@@ -4451,6 +4452,39 @@ store (section 7.3, "Large lines"), which the other counts leave out. A
 session the store does not
 take, because it is excluded or, on a server, stored under another account
 (section 7.3), is left out of the counts and nothing of it is imported.
+
+A session of a zip that cannot be imported does not end `session import`: the
+sessions are read in the order of their names in the zip, and those after it
+are still imported. The command then prints the result on stdout with
+`"ok": false`, the error on stderr, and exits 10:
+
+```json
+{"ok": false, "result": {"sessions": ["a", "c"], "lines": 210, "subagent_lines": 0, "blobs": 3, "hook_events": 41,
+ "failed": [{"file": "b/session.json", "session_id": "b", "reason": "session b: a line has the seq -1, which is not a whole number from 0 to 2147483647"}]}}
+```
+
+```json
+{"ok": false, "error": {"kind": "StorageError", "message": "1 of 3 sessions are not imported, or not to their end; the first is b/session.json: session b: a line has the seq -1, which is not a whole number from 0 to 2147483647"}}
+```
+
+`failed` names each session that is not imported, or not to its end: `file` is
+its path in the zip, `session_id` is there only when the file could be read,
+and `reason` is the error. The counts leave such a session out, also when a
+part of it was stored before the store refused the rest. Import it again to
+add what is missing. Its hook events are the exception, because the store then
+holds the session: for those, `session forget` it first.
+
+A failure that every session would meet stops the import at once: the login is
+refused (401 or 403 from the server, code 13 or 18 from MongoDB), or the store
+does not answer. After any other error of the store, the command asks it for a
+session that does not exist, and goes on only when it answers that there is none. The output and the exit code are as above;
+the last entry of `failed` is the session at which the import stopped, the
+message starts with `the import stopped at <file>`, and `not_tried` is the
+number of sessions that were left. `failed` and `not_tried` are there only
+when they are not empty or zero. When no session could be tried (the file
+cannot be read, a zip holds no `session.json`, a JSONL is refused) or the one
+session of a JSONL fails, only the error is printed, with nothing on stdout.
+The exit code is 10 there too, and when the store cannot be opened.
 
 `session backfill` upserts every transcript under `projectsDir` and prints
 `{"sessions", "lines", "left_out"}`, and `too_large` as `session import`
