@@ -39,7 +39,7 @@ command that prints JSON answers in one shape (`server/httpapi/httpapi.go`,
 
 `problems` is omitted when empty. HTTP bodies are indented JSON with
 `Content-Type: application/json; charset=utf-8`. The hooks the binary serves
-are the exception: they print bare Claude Code hook JSON (section 2.6).
+are the exception: they print the agent's own hook JSON, bare (section 2.6).
 
 ### 1.2 Error kinds
 
@@ -553,6 +553,53 @@ envelope of section 1.1; any other `--agent` is a `bad_request` (exit 2).
   `{"ok":true,"result":{"uninstalled":true,"warning":"<file>: … : clued's trust
   rows were left in it"}}` (a field of `result`, distinct from the envelope's
   top-level `warning` of section 1.1).
+
+**The Codex payloads** (`agenthook/codex`, codex-cli 0.179.0; recorded ones are
+in `mind-palace/session/agents/codex/testdata/hooks/`). Codex sends one JSON
+object on stdin. `hook run --agent codex` reads these of its fields; the whole
+payload is stored whatever else it holds.
+
+| Codex event | Neutral kind | Fields read beside the common ones |
+|---|---|---|
+| `SessionStart` | `session.start` | `source` (`startup`, `resume`, `fork`, `compact`) |
+| `SessionEnd` | `session.end` | `reason` |
+| `UserPromptSubmit` | `prompt.submitted` | `prompt` |
+| `PreToolUse` | `tool.pre` | `tool_name`, `tool_input`, `tool_use_id` |
+| `PermissionRequest` | `permission.request` | `tool_name`, `tool_input` |
+| `PostToolUse` | `tool.post` | `tool_name`, `tool_input`, `tool_use_id`, `tool_response`, `tool_error` |
+| `Stop` | `agent.stop` | `stop_hook_active`, `last_assistant_message` |
+| `SubagentStart` | `subagent.start` | |
+| `SubagentStop` | `subagent.stop` | `stop_hook_active`, `last_assistant_message`; the daemon also reads `agent_transcript_path` (section 4.3.1) |
+| `PreCompact`, `PostCompact` | `compact.pre`, `compact.post` | `trigger` |
+| `Interrupt` | `agent.interrupt` | |
+| `PreModelRequest` | `model.request` | |
+| `PostModelRequest` | `model.response` | `token_usage` |
+
+Common fields: `session_id`, `turn_id`, `transcript_path`, `cwd`,
+`hook_event_name`, `permission_mode`, `model`, and in a subagent `agent_id` and
+`agent_type`. Any other event is `other`.
+
+Tools: `shell`, `local_shell`, `Bash`, `exec`, `exec_command` and
+`container.exec` are `shell` (`tool_input.command` is a string or an argv
+array), `apply_patch` is `file.edit`, `web_search` is `fetch`,
+`mcp__<server>__<tool>` is `mcp`, the rest `other`. The files of a patch come
+from its hunks, in `tool_input.command`, `input` or `patch`, or in a heredoc of a shell
+command that runs `apply_patch`. A call without `tool_use_id` gets
+`hook_synth_<16 hex>`, from a hash of session, turn, tool and input.
+
+The reply is empty when no listener has an opinion. Otherwise it is one object:
+
+| Event | Reply |
+|---|---|
+| `PreToolUse` | `{"hookSpecificOutput": {"hookEventName", "permissionDecision": "deny" or "allow", "permissionDecisionReason", "additionalContext"}}` |
+| `PermissionRequest` | `{"hookSpecificOutput": {"hookEventName", "decision": {"behavior": "allow"}}}`, or `{"behavior": "deny", "message"}` |
+| `UserPromptSubmit` | `{"decision": "block", "reason"}`, `hookSpecificOutput.additionalContext` |
+| `SessionStart`, `PostToolUse` | `hookSpecificOutput.additionalContext` |
+| `Stop`, `SubagentStop` | `{"decision": "block", "reason"}`, which makes the agent go on |
+
+`systemMessage` can stand beside these, except on `SessionStart`, and `"continue": false` with
+`stopReason` on the first three. The other events get no reply. Codex has no
+`ask`: one is lowered to `deny`.
 
 **Listener `write-guard`** (`PreToolUse`). Reads the tool call as Claude
 Code sends it: `tool_name`, `cwd` and `tool_input` (`file_path` or
@@ -1327,7 +1374,9 @@ the folder.
 **Forgetting.** `session forget` deletes a session but not Codex's file. The
 daemon stores the session again when the file changes, and after a restart when
 it changed in the last 24 hours, and `session backfill --codex` stores it whenever
-it runs. Exclude its folder, or delete the file, to keep it out.
+it runs. To keep it out, delete the file, or exclude its folder and stop the
+daemon, which reads `excludePaths` only when it starts, before the `session
+forget`.
 
 **Restored files.** `session restore` (section 9) writes a session's rollout files
 back under `codexSessionsDir`. The daemon and the backfill can meet such a file at
@@ -1631,7 +1680,7 @@ keeps the write's `at` in Unix nanoseconds as `live_state_seen_ns`, its
 ordering key, which is not returned with the session. A write at exactly
 the same time is taken, so of two events stored in the same instant the one
 written last wins. The check and the write are one atomic step (on MongoDB
-a conditional pipeline update, which needs MongoDB 4.2 or later). The daemon also writes one session's states one at a time, in the
+a conditional pipeline update; the driver accepts MongoDB 4.4 or later). The daemon also writes one session's states one at a time, in the
 order of their `at` (it handles hook events concurrently), so the
 store normally sees them in order; the rule guards against what still
 arrives late, such as two `hook run --background` processes of one session in remote
@@ -2266,7 +2315,7 @@ session tools' instructions when it carries them; the workflow and
 acceptance criteria rules are in the descriptions of `<kind>_setStatus`.
 Tool descriptions and server instructions are kept short because Codex
 caps a plugin's tools by their bytes (`mind-palace/plugin/codex_budget_test.go`,
-[docs/other-agents.md](docs/other-agents.md#codex)).
+[docs/agents/working-on-clued.md](docs/agents/working-on-clued.md#mcp-tool-text)).
 
 One more tool, `watch`, blocks until a document changes or a timeout
 passes and returns the events seen:
@@ -4193,7 +4242,7 @@ report [--day YYYY-MM-DD | --from d --to d] [--include kinds] [--format markdown
 digest [--day YYYY-MM-DD | --from d --to d] [--engine claude|none] [--model m] [--force] [--show] [--include kinds] [--project-path re] [--git-origin re] [--template-dir d]
 context <session>                         full <session>                         transcript <session> [--offset n] [--limit n]
 restore <session> [--project-path p] [--projects-dir d] [--codex-sessions-dir d]
-backfill [--codex]
+backfill [--codex]                        status
 migrate agent-events [--requeue-skipped]                                        migrate session-agents [--dry-run]
 memory-ingest …                            (retired: a hidden no-op that exits 0)
 login --server URL [--name NAME] [--ca-file PEM] [--insecure] [--wait 15m]      logout [--keep-config]      config-pull [--quiet]
@@ -4452,7 +4501,8 @@ session the store does not
 take, because it is excluded or, on a server, stored under another account
 (section 7.3), is left out of the counts and nothing of it is imported.
 
-`session backfill` upserts every transcript under `projectsDir` and prints
+`session backfill` upserts every transcript under `projectsDir` (Claude Code's
+only) and prints
 `{"sessions", "lines", "left_out"}`, and `too_large` as `session import`
 does. `left_out` counts the sessions the store
 does not take, for the same reasons as in `session import`; they are not in

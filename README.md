@@ -22,10 +22,10 @@ Cursor, Gemini CLI and VS Code with Copilot.
 
 - [Claude Code](https://claude.ai/code).
 - A MongoDB instance for session capture (local, Docker or remote; MongoDB
-  4.2 or later, as the live-state write is a conditional pipeline update),
-  or a clued server (`mind-palace server run`, see [Remote mode](#remote-mode))
-  and a token for it. The setup command walks you through installing a
-  MongoDB; plans and stories do not need either.
+  4.4 or later, the oldest that the Go driver accepts), or a clued server
+  (`mind-palace server run`, see [Remote mode](#remote-mode)) and a token for
+  it. The setup command walks you through installing a MongoDB; plans and
+  stories do not need either.
 - `jq` (optional but recommended): the bash hooks use it to read the config
   file and to mirror the hook entries into `settings.json`.
 - Nothing else: the `mind-palace` binary is downloaded on first use from the
@@ -105,7 +105,8 @@ then `/reload-plugins`.
 
 For an agent other than Claude Code (Codex, Cursor, Gemini CLI, VS Code with
 Copilot) the two MCP servers and the skills install by hand, without session
-capture: see [docs/other-agents.md](docs/other-agents.md). Codex can also
+capture except in Codex ([docs/codex.md](docs/codex.md)): see
+[docs/other-agents.md](docs/other-agents.md). Codex can also
 install the servers and the skills as a plugin from this repository's Codex
 marketplace (`codex plugin marketplace add robbiebyrd/clued`, then `codex
 plugin add clued@clued`): the servers then start in the plugin's folder and
@@ -214,6 +215,7 @@ summary and the page differ.
 | [docs/context.md](docs/context.md) | The context collector and the prime report |
 | [docs/context-templates.md](docs/context-templates.md) | Writing a context template of your own |
 | [docs/code-graph.md](docs/code-graph.md) | The code graph a clued server builds from collected code, and its six tools |
+| [docs/codex.md](docs/codex.md) | clued in Codex: the plugin, the hooks, recording, importing and restoring Codex sessions, what differs and what does not work yet |
 | [docs/other-agents.md](docs/other-agents.md) | Codex, Cursor, Gemini CLI and VS Code with Copilot |
 | [docs/agents/using-clued.md](docs/agents/using-clued.md) | Give this to your agent: every tool, skill and rule, in its terms |
 | **Running clued** | |
