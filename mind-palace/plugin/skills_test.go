@@ -2,6 +2,7 @@ package plugin_test
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -354,25 +355,132 @@ func TestSkillsSetupAsksAboutCodexTranscripts(t *testing.T) {
 	}
 }
 
+// Codex's hooks store whole payloads (PROTOCOL.md 2.6): the prompt, the last
+// reply of a turn and the output of tools. Setup must not offer them as a way
+// to keep those out of the store.
+func TestSkillsSetupSaysWhatTheCodexHooksStore(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(repoRoot(t), "skills", "clued-setup", "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := func(section, start string) string {
+		t.Helper()
+		for l := range strings.SplitSeq(skillSection(t, string(b), section), "\n") {
+			if strings.HasPrefix(l, start) {
+				return l
+			}
+		}
+		t.Fatalf("%sholds no line that starts with %q", section, start)
+		return ""
+	}
+	for name, l := range map[string]string{
+		"the list":     line("Step 8a ", "- **The hooks**"),
+		"the option":   line("Step 8a ", "> 2. **Hooks only**"),
+		"the summary":  line("Step 9 ", "- Codex, when"),
+		"the question": line("Step 8a ", `> "Codex is installed here.`),
+	} {
+		for _, want := range []string{"prompts", "last reply of each turn", "output of"} {
+			if !strings.Contains(l, want) {
+				t.Errorf("%s does not say that the hooks store %q: %s", name, want, l)
+			}
+		}
+	}
+}
+
 // codexSetupBlock is the bash block of the clued-setup skill's Step 8a that
 // holds text, as a script with the plugin root filled in.
 func codexSetupBlock(t *testing.T, text string) string {
+	t.Helper()
+	return setupBlock(t, "Step 8a ", text)
+}
+
+// setupBlock is codexSetupBlock for any section of the skill.
+func setupBlock(t *testing.T, section, text string) string {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join(repoRoot(t), "skills", "clued-setup", "SKILL.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range bashBlock.FindAllStringSubmatch(skillSection(t, string(b), "Step 8a "), -1) {
+	for _, m := range bashBlock.FindAllStringSubmatch(skillSection(t, string(b), section), -1) {
 		if strings.Contains(m[1], text) {
-			path := filepath.Join(t.TempDir(), "step8a.sh")
+			path := filepath.Join(t.TempDir(), "block.sh")
 			if err := os.WriteFile(path, []byte(strings.ReplaceAll(m[1], "${CLAUDE_PLUGIN_ROOT}", repoRoot(t))), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			return path
 		}
 	}
-	t.Fatalf("no bash block with %q in Step 8a", text)
+	t.Fatalf("no bash block with %q in %s", text, section)
 	return ""
+}
+
+// Step 6 writes the whole config file anew. What it does not ask about stays:
+// without codexCapture, Step 8a could not tell the user that the transcripts
+// were on, and without socketPath it would not find the daemon to restart.
+func TestSkillsSetupKeepsTheOtherKeysOfTheConfig(t *testing.T) {
+	requireJq(t)
+	kept := map[string]any{
+		"codexCapture": true, "codexSessionsDir": "~/codex/sessions", "excludePaths": []any{"~/work/client-*"},
+		"redactPatterns": []any{"a'b"}, "otelHeaders": map[string]any{"Authorization": "x"}, "statusLine": false,
+		"socketPath": "~/sock/d.sock", "walPath": "~/wal/events.wal", "retentionDays": 30.0,
+	}
+	for name, tc := range map[string]struct {
+		block string
+		want  map[string]any
+	}{
+		"local MongoDB": {"<chosen URL>", map[string]any{"mongoUrl": "<chosen URL>", "serverUrl": nil, "serverToken": nil}},
+		"clued server":  {"<server URL>", map[string]any{"serverUrl": "<server URL>", "serverToken": "<token>"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			cfg := filepath.Join(home, ".claude", "plugins", "data", "clued", "config.json")
+			env := []string{"HOME=" + home, "PATH=/usr/bin:/bin", "TMPDIR=" + t.TempDir()}
+			run := func(section, text string) map[string]any {
+				t.Helper()
+				r := runScript(t, setupBlock(t, section, text), "", env)
+				if r.code != 0 {
+					t.Fatalf("got %+v", r)
+				}
+				b, err := os.ReadFile(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var got map[string]any
+				if err := json.Unmarshal(b, &got); err != nil {
+					t.Fatalf("%v in %s", err, b)
+				}
+				return got
+			}
+			// A first setup has nothing to keep.
+			if got := run("Step 6 ", tc.block); got["codexCapture"] != nil || got["redactAtCapture"] != true {
+				t.Errorf("first config = %v", got)
+			}
+			old := map[string]any{"mongoUrl": "mongodb://old", "serverUrl": "https://old", "serverToken": "old", "redactAtCapture": false}
+			maps.Copy(old, kept)
+			b, err := json.Marshal(old)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(cfg, b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got := run("Step 6 ", tc.block)
+			want := map[string]any{"redactAtCapture": true}
+			maps.Copy(want, kept)
+			maps.Copy(want, tc.want)
+			for k, v := range want {
+				if !reflect.DeepEqual(got[k], v) {
+					t.Errorf("%s = %v, want %v", k, got[k], v)
+				}
+			}
+			if fi, err := os.Stat(cfg); err != nil || fi.Mode().Perm() != 0o600 {
+				t.Errorf("mode of the config file is not 0600: %v (%v)", fi, err)
+			}
+			if r := runScript(t, codexSetupBlock(t, "command -v codex"), "", env); !strings.Contains(r.stdout, `"codexCapture": true`) {
+				t.Errorf("Step 8a does not see that the transcripts are on: %+v", r)
+			}
+		})
+	}
 }
 
 // The command that turns the transcripts on keeps the other keys and leaves

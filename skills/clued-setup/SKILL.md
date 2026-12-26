@@ -365,9 +365,14 @@ chmod +x ~/.claude/plugins/data/clued/bin/mind-palace
 
 ### Local MongoDB
 
+The block writes the whole file anew. It keeps the settings of an earlier setup that this skill does not ask about here (`codexCapture`, `excludePaths`, `redactPatterns`, `socketPath` and the others in its list), so run it as one command:
+
 ```bash
 mkdir -p ~/.claude/plugins/data/clued
-cat > ~/.claude/plugins/data/clued/config.json << 'EOF'
+CFG=~/.claude/plugins/data/clued/config.json
+OLD=$(jq -c 'with_entries(select(.key | IN("codexCapture", "codexSessionsDir", "excludePaths", "modelPrices", "otelEndpoint", "otelHeaders",
+  "redactPatterns", "retentionDays", "socketPath", "statusLine", "walPath")))' "$CFG" 2>/dev/null)
+cat > "$CFG" << 'EOF'
 {
   "mongoUrl": "<chosen URL>",
   "dbName": "<chosen DB name>",
@@ -378,6 +383,8 @@ cat > ~/.claude/plugins/data/clued/config.json << 'EOF'
   "redactAtCapture": true
 }
 EOF
+[ -z "$OLD" ] || { TMP=$(mktemp) && printf '%s' "$OLD" | jq -s '.[0] + .[1]' "$CFG" - > "$TMP" && mv "$TMP" "$CFG"; }
+chmod 600 "$CFG"
 ```
 
 ### clued server
@@ -400,7 +407,7 @@ If it already names a `serverUrl` other than the one about to be written (a clue
 cp -p ~/.claude/plugins/data/clued/config.json ~/.claude/plugins/data/clued/config.json.bak-$(date +%Y%m%d%H%M%S)
 ```
 
-Keep any other keys the old file set that the heredoc below does not (`statusLine`, `redactPatterns`, `excludePaths`, `modelPrices`, `otelEndpoint`, `otelHeaders`, `retentionDays`): add them back to the new file.
+The block below keeps these keys of the old file: `codexCapture`, `codexSessionsDir`, `excludePaths`, `modelPrices`, `otelEndpoint`, `otelHeaders`, `redactPatterns`, `retentionDays`, `socketPath`, `statusLine` and `walPath`. Run it as one command. If the old file set any other key that the heredoc does not, add it back to the new file.
 
 **One machine, two servers.** A developer can run the clued server stack (8443) and a clued cloud (8080) side by side; they do not share ports, Compose projects, containers or MongoDB volumes. Only the client config is shared. To point one shell, or one test, at the other server without touching the file, set `CLUED_SERVER_URL` and `CLUED_SERVER_TOKEN` (and `CLUED_SERVER_CA_FILE`) in that shell; they override the file. To switch the plugin for good, restore the backup or rerun this step.
 
@@ -409,7 +416,10 @@ Write the file with the heredoc below so the token never appears in a command li
 ```bash
 mkdir -p ~/.claude/plugins/data/clued
 umask 077
-cat > ~/.claude/plugins/data/clued/config.json << 'EOF'
+CFG=~/.claude/plugins/data/clued/config.json
+OLD=$(jq -c 'with_entries(select(.key | IN("codexCapture", "codexSessionsDir", "excludePaths", "modelPrices", "otelEndpoint", "otelHeaders",
+  "redactPatterns", "retentionDays", "socketPath", "statusLine", "walPath")))' "$CFG" 2>/dev/null)
+cat > "$CFG" << 'EOF'
 {
   "mongoUrl": "mongodb://localhost:27018",
   "dbName": "claude_sessions",
@@ -422,7 +432,8 @@ cat > ~/.claude/plugins/data/clued/config.json << 'EOF'
   "serverToken": "<token>"
 }
 EOF
-chmod 600 ~/.claude/plugins/data/clued/config.json
+[ -z "$OLD" ] || { TMP=$(mktemp) && printf '%s' "$OLD" | jq -s '.[0] + .[1]' "$CFG" - > "$TMP" && mv "$TMP" "$CFG"; }
+chmod 600 "$CFG"
 ```
 
 When a CA file was given, add `"serverCaFile": "<path>"` next to `serverToken` (a leading `~/` is expanded).
@@ -638,18 +649,20 @@ jq '{codexCapture, redactAtCapture, linked: (.serverUrl != null)}' ~/.claude/plu
 
 On `codex: absent` skip the rest of this step and ask nothing.
 
-clued takes two things from Codex, and the hooks alone do not record the sessions:
+clued takes two things from Codex, and the hooks alone do not record the whole sessions:
 
-- **The hooks** give Codex the prime report and the guards for plans, stories and edits, and record events: the commands it ran, the files it changed, the state of the session.
-- **The transcripts** (`codexCapture`, off by default) are what Codex writes under `~/.codex/sessions` (`$CODEX_HOME/sessions`): prompts, replies, tool calls and their results, errors, tokens. Without them `search_transcripts`, `find_errors`, `usage` and the automatic notes have nothing of Codex.
+- **The hooks** give Codex the prime report and the guards for plans, stories and edits, and record events: the commands it ran, the files it changed, the state of the session. Each event is stored whole, so your prompts, the last reply of each turn and the output of its tools are stored with the hooks alone too.
+- **The transcripts** (`codexCapture`, off by default) are what Codex writes under `~/.codex/sessions` (`$CODEX_HOME/sessions`): the full record, with every reply, all tool calls and their results, errors, tokens. Without them `search_transcripts`, `find_errors`, `usage` and the automatic notes have nothing of Codex.
 
 Ask with AskUserQuestion, and say plainly what is stored and where it goes. Say the sentence about masking only when `redactAtCapture` is `true`; otherwise say that keys and tokens are stored as they are, and that `redactAtCapture` would mask them:
 
-> "Codex is installed here. Should clued work with it too? With the transcripts, **your prompts, Codex's replies and the output of its tools, in every folder, are stored in <the MongoDB URL without its login, the server URL or Clued Cloud>**: the sessions of the last day and all that follow. `redactAtCapture` masks keys and tokens first, and folders in `excludePaths` stay out. This is off by default. If other machines use the same store, update clued on all of them first, and the clued server before them: an older clued takes Codex's lines for Claude Code's, and an older server does not take them.
+> "Codex is installed here. Should clued work with it too? Both ways below store **your prompts, Codex's replies and the output of its tools, in every folder, in <the MongoDB URL without its login, the server URL or Clued Cloud>**. The hooks store the prompts, the last reply of each turn and the output of tools as you work; the transcripts store everything, for the sessions of the last day and all that follow. `redactAtCapture` masks keys and tokens first, and folders in `excludePaths` stay out. Both are off by default. For the transcripts, if other machines use the same store, update clued on all of them first, and the clued server before them: an older clued takes Codex's lines for Claude Code's, and an older server does not take them.
 >
 > 1. **Hooks and transcripts** — everything above
-> 2. **Hooks only** — the report, the guards and the events (commands, changed files); no transcripts
+> 2. **Hooks only** — the report, the guards and the events, which hold your prompts, the last reply of each turn and the output of tools; not the full transcripts
 > 3. **No** (default) — nothing is changed in Codex or in clued's config"
+
+A user who wants no prompts, replies or tool output of Codex in the store needs **No**: say so when they pick **Hooks only** for that reason.
 
 On **No** (or no answer) write nothing and go on with Step 8b. On **Hooks only** skip part 1 and do not touch the config file. When `codexCapture` was `true` already, say so before you ask; if the user then does not choose the transcripts, leave the file as it is and tell them that transcripts are stored until they take `codexCapture` out of it (and, with a local MongoDB, restart the daemon as in part 2).
 
@@ -735,7 +748,7 @@ If it is refused (exit 9), a start or end marker of clued's in that file has los
 - macOS tarball: launchd plist at `~/Library/LaunchAgents/org.mongodb.mongod.plist` auto-restarts mongod at login
 - Hooks registered once, by the plugin's `hooks/hooks.json` (Claude Code loads it from the installed plugin; `scripts/verify-prime.sh` checks the prime report arrives) — no settings edit needed: `register-hooks` keeps only the status line in `~/.claude/settings.json` and removes the mirror older clued versions wrote there, since a hook registered in both places runs twice ([anthropics/claude-code#16538](https://github.com/anthropics/claude-code/issues/16538) was why the mirror existed). `register-hooks --settings` mirrors them into settings through the launcher `~/.claude/plugins/data/clued/bin/clued-hook` only where the plugin's hooks are not loaded. One command serves the synchronous ones: `scripts/clued hook run --agent claude-code` on PreToolUse (the write guard: plans and stories change only through mind-palace; and for file edits the peer guard, a warning when another live agent edited the same file in the last 30 minutes), on Stop (the stop guard), on SessionStart (the status review and the prime report) and on UserPromptSubmit (the status review, at most every 30 minutes); in server mode `hooks/event-relay` runs `scripts/clued hook run --agent claude-code --background` for every other event
 - Native memory with the chosen engine (`memory.engine`): a note of each session at SessionEnd, a checkpoint at PreCompact, day, recent and monthly archive roll-ups, injected as the prime report's MEMORY section; the clued-remember skill writes a handoff for the next session, `search_memory` searches it all (with the records claude-remember wrote before, which stay searchable). If an older clued installed a listener into claude-remember, `session-start` removed it once; clued writes nothing into claude-remember
-- Codex, when it is installed: the hooks registered or not, the transcripts (`codexCapture`) on or off as chosen, and what was imported. With the hooks, remind the user to restart Codex and look once in `/hooks`. When the transcripts are off, say that prompts and replies of Codex sessions are not recorded, and that running the clued-setup skill again turns them on
+- Codex, when it is installed: the hooks registered or not, the transcripts (`codexCapture`) on or off as the config file now says, and what was imported. With the hooks, remind the user to restart Codex and look once in `/hooks`. When the transcripts are off, say that the full record of Codex sessions is not stored, and that running the clued-setup skill again turns it on; with the hooks, say too that their events still store the prompts, the last reply of each turn and the output of tools
 - The agent guide block: the file it was added to, or that it was not added; the clued-uninstall skill takes it out again
 - Code sync (server modes): on or off as chosen. When on, say again that the source of every git repository Claude works in on this machine is uploaded to the server (minus the deny list of secret files, `excludePaths` and `codeSyncExclude`, redacted, binaries and large files as name and size only), that `codeSync: false` in a repository's `mind-palace.config.yaml` keeps that repository out, that `scripts/clued session code-sync status` shows what was synced, and that removing `codeSync` from `config.json` (or `CLUED_CODE_SYNC`) turns it off
 - Capture-time redaction is on (`"redactAtCapture": true`): API keys, AWS access key ids, JWTs, GitHub and Slack tokens, PEM private keys, the login in an address (`https://user:password@host`) and `<private>…</private>` spans are masked before anything is written to MongoDB or sent to the server. Add regular expressions to `redactPatterns` to mask more (e-mail addresses, internal host names), and globs to `excludePaths` (`["~/work/client-*"]`) to keep whole directories out; `mind-palace session forget --session <id>` (or `--project <re>`, `--before <day>`) deletes what was captured, and `retentionDays` lets MongoDB expire it.

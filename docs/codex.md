@@ -205,7 +205,7 @@ for both.
 | Source | What it gives |
 |---|---|
 | Codex's session files (`codexCapture`) | Prompts, replies, tool calls and their results, errors, subagents, tokens and cost, usage limits, search over all of that |
-| The hooks | The commands and file changes for `search_commands` and `file_history`, whether the session is working, waiting or ended, and the start of the automatic notes |
+| The hooks | The commands and file changes for `search_commands` and `file_history`, whether the session is working, waiting or ended, and the start of the automatic notes. Each event is stored whole, with your prompt, the last reply of a turn or the output of a tool in it, also while `codexCapture` is off |
 
 An automatic note, a summary of the session, needs both, and a session with at
 least two prompts.
