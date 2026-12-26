@@ -173,8 +173,9 @@ is completed. The `version` job runs it first so the `binaries` matrix
 stamps that version into the binaries as `remote.Version`. The `release`
 job of `.github/workflows/mind-palace.yml` runs on every push to main
 after `lint`, `test`, `binaries` and `image` passed, on the latest main: it skips
-when main's code moved past the pushed commit (the later push's run
-releases it), otherwise bumps the
+when a path that `mind-palace.yml` watches changed on main after the pushed
+commit (the later push's run releases it; a later push of documents or stories
+does not count, `scripts/release-plan.sh --later`), otherwise bumps the
 patch version in `.claude-plugin/plugin.json`, the root `plugin.json` and `marketplace.json` (all must agree;
 `go test ./plugin/` checks it) and commits that to main as
 `Release v<next> [skip ci]`, collects the matrix's binaries

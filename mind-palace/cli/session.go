@@ -28,6 +28,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/service"
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/linestore"
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session/backfill"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemon"
 	"github.com/robbiebyrd/clued/mind-palace/session/daemonsock"
@@ -800,46 +801,104 @@ func (a *App) sessionTranscriptCmd() *cobra.Command {
 
 func (a *App) sessionRestoreCmd() *cobra.Command {
 	var args restore.Args
+	var codexDir string
 	c := &cobra.Command{
-		Use:   "restore <session> [--project-path p] [--projects-dir d]",
-		Short: "Rebuild a session's transcript, subagent and blob files for Claude Code",
-		Args:  cobra.ExactArgs(1),
+		Use:   "restore <session> [--project-path p] [--projects-dir d] [--codex-sessions-dir d]",
+		Short: "Rebuild a session's files for Claude Code, or a Codex session's rollout files",
+		Long: `Write a captured session back to this machine. The session's agent decides
+which files these are.
+
+For a Claude Code session: the transcript, the subagents' transcripts, the
+tool-result blobs and the file-history backups.
+
+For a Codex session: every rollout file of it and of its subagents, line by
+line as Codex wrote it, and each file it was forked from that is not on this
+machine. They go to codexSessionsDir, or the folder of --codex-sessions-dir;
+codexCapture need not be on. The result names the files and the command that
+opens the session, "codex resume <id>". An existing file is never replaced,
+and when one file cannot be restored as it was, none is written. Text that was
+masked at capture stays masked, and the result has a notice.`,
+		Args: cobra.ExactArgs(1),
 	}
 	run := a.sessionAction(func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
 		cfg := a.sessionConfig()
-		if args.ProjectsDir == "" {
-			args.ProjectsDir = cfg.ProjectsDir
+		args.DefaultProjectsDir, args.CodexSessionsDir = cfg.ProjectsDir, cfg.CodexSessionsDir
+		if codexDir != "" {
+			dir, err := filepath.Abs(codexDir)
+			if err != nil {
+				return nil, err
+			}
+			args.CodexSessionsDir = dir
 		}
 		return restore.Session(ctx, store, svc.AccountID, args, cfg.FileHistoryDir)
 	})
 	c.RunE = func(cmd *cobra.Command, positional []string) error {
+		// An interrupted restore of a Codex session takes back what it wrote.
+		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		cmd.SetContext(ctx)
 		args.SessionID = positional[0]
 		return run(cmd, positional)
 	}
 	f := c.Flags()
-	f.StringVar(&args.ProjectPath, "project-path", "", "project directory to restore into (default: the session's own)")
-	f.StringVar(&args.ProjectsDir, "projects-dir", "", "Claude projects directory (default from the config)")
+	f.StringVar(&args.ProjectPath, "project-path", "", "for a Claude Code session: the project directory to restore into (default: the session's own)")
+	f.StringVar(&args.ProjectsDir, "projects-dir", "", "for a Claude Code session: the projects directory (default from the config)")
+	f.StringVar(&codexDir, "codex-sessions-dir", "", "for a Codex session: the sessions folder (default codexSessionsDir from the config)")
 	return c
 }
 
 func (a *App) sessionBackfillCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "backfill",
-		Short: "Load the transcripts under the Claude projects directory into the store",
+	var fromCodex bool
+	c := &cobra.Command{
+		Use:   "backfill [--codex]",
+		Short: "Load the transcripts under the Claude projects directory, or with --codex Codex's, into the store",
 		Long: `Upserts every session under projectsDir with its transcript lines, under
 this machine's account, and prints the counts: sessions, lines and left_out.
 A session the store does not take, because it is excluded (excludePaths) or,
 on a server, stored under another account, is left out whole and counted in
 left_out. A line too large to store is skipped and counted in too_large,
-which is there only then.`,
+which is there only then.
+
+With --codex it loads Codex's rollout files under codexSessionsDir instead,
+and nothing of Claude Code: run both commands for both. It works with
+codexCapture off, and beside a daemon that captures the same folder. Lines
+that are stored already are not written again. It prints the folder
+(sessions_dir), the files found, the sessions, lines and subagent_lines it
+wrote, left_out, compressed (.jsonl.zst files, which are not read), and
+stopped, which names each file that is not stored, or not to its end, and
+each folder that cannot be read, with the reason. too_large, unfinished
+(files without a whole first line) and not_tried (files that were left when
+the store did not answer) are there only when they are not zero. A server that does not keep Codex's lines
+is refused before anything is sent.`,
 		Args: cobra.NoArgs,
 		RunE: a.sessionAction(func(ctx context.Context, store session.Store, svc *query.Service) (any, error) {
+			cfg := a.sessionConfig()
 			git := func(ctx context.Context, dir string) (string, string) {
 				return gitinfo.Origin(ctx, dir), gitinfo.Branch(ctx, dir)
 			}
 			// Failing files are reported at warning level; the counts are the result.
 			logger := slog.New(slog.NewTextHandler(a.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-			stats, err := backfill.Run(ctx, store, a.sessionConfig().ProjectsDir, svc.AccountID, git, logger)
+			if fromCodex {
+				if cfg.Remote() {
+					client, err := remote.FromConfigE(cfg)
+					if err == nil {
+						err = remotesession.RequireTranscriptLines(ctx, client, "importing Codex sessions")
+					}
+					if err != nil {
+						return nil, err
+					}
+				}
+				host := hostinfo.Read()
+				stats, err := backfill.RunCodex(ctx, &codex.Capture{
+					Store: store, AccountID: svc.AccountID, Host: &host, Root: codex.Root(cfg.CodexSessionsDir),
+					Git: git, Excluded: redact.ExcludedFolder(cfg.ExcludePaths),
+				}, logger)
+				return struct {
+					SessionsDir string `json:"sessions_dir"`
+					backfill.CodexStats
+				}{cfg.CodexSessionsDir, stats}, err
+			}
+			stats, err := backfill.Run(ctx, store, cfg.ProjectsDir, svc.AccountID, git, logger)
 			counts := map[string]int{"sessions": stats.Sessions, "lines": stats.Lines, "left_out": stats.LeftOut}
 			if stats.TooLarge > 0 {
 				counts["too_large"] = stats.TooLarge
@@ -847,6 +906,8 @@ which is there only then.`,
 			return counts, err
 		}),
 	}
+	c.Flags().BoolVar(&fromCodex, "codex", false, "load Codex's sessions (codexSessionsDir) instead of Claude Code's")
+	return c
 }
 
 func (a *App) sessionWhoamiCmd() *cobra.Command {

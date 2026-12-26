@@ -857,7 +857,9 @@ Nothing stays resident. In remote mode:
   client stays quiet for 24 hours.
 - Sessions that ran before remote mode was configured are loaded by `session
   backfill` on the next session start, which walks `projectsDir` and upserts
-  them through the server, exactly as it does for MongoDB.
+  them through the server, exactly as it does for MongoDB. Codex's sessions
+  are loaded by `session backfill --codex`, which you run yourself
+  ([Import past Codex sessions](session-capture.md#import-past-codex-sessions)).
 - `session find|context|full|search-commands|transcript|restore`, the `clued`
   MCP server's tools and `prime_context` work unchanged, reading through the
   server. `/clued-uninstall` removes the config directory with the catch-up

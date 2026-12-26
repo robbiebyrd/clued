@@ -47,7 +47,7 @@ func follow(st session.Store, root string) *follower {
 		Store: st, AccountID: account, Host: &session.HostInfo{Hostname: "h"}, Root: codex.Root(root)}}
 }
 
-func (f *follower) Files() ([]codex.File, error) { return f.Root.List() }
+func (f *follower) Files() (codex.Listing, error) { return f.Root.ListAll() }
 
 func (f *follower) End(ctx context.Context, rel string) (int, error) {
 	if err := f.pull(rel); err != nil {
@@ -327,7 +327,12 @@ func TestTheRepositoryIsStoredWithoutAPassword(t *testing.T) {
 		"https://example.com/a@b.git":            "https://example.com/a@b.git",
 		"git@example.com:a/b.git":                "git@example.com:a/b.git",
 		"/srv/a:b@c.git":                         "/srv/a:b@c.git",
-		// A "/" in the password, which should have been written as %2F.
+		"ssh://::1/srv/a@b.git":                  "ssh://::1/srv/a@b.git",
+		"file://C:/srv/a@b.git":                  "file://C:/srv/a@b.git",
+		"file:///srv/a@b.git":                    "file:///srv/a@b.git",
+		// A "/" in the password, which should have been written as %2F. One
+		// that has only digits before it cannot be told from a port.
+		"https://me:/cret@example.com/a.git":    "https://example.com/a.git",
 		"https://me:se/cr/et@example.com/a.git": "https://example.com/a.git",
 		"ssh://me:se/cret@example.com/a.git":    "ssh://me@example.com/a.git",
 		"https://example.com:8080/a@b.git":      "https://example.com:8080/a@b.git",
@@ -1030,9 +1035,36 @@ func TestNamesSayTheThread(t *testing.T) {
 		}
 	}
 	a, b := relOf("s-revert-first"), relOf("s-revert-second")
-	list := []codex.File{{Rel: b}, {Rel: relOf("a-plain")}, {Rel: a}}
+	list, err := codex.Root(rootWith(t, "s-revert-second", "a-plain", "s-revert-first")).List()
+	must(t, err)
 	if got := codex.OfThread(list, "01a2a34a-6bdd-7f51-95fc-a58e67e735c2"); !reflect.DeepEqual(got, []string{a, b}) {
 		t.Errorf("OfThread = %v", got)
+	}
+}
+
+// With Past a session was last seen at its last dated line. Otherwise the time
+// of the file says it, as it always did for the daemon.
+func TestPastFilesAreDatedByTheirLines(t *testing.T) {
+	at := time.Date(2026, 12, 23, 10, 0, 1, 0, time.UTC)
+	for text, want := range map[string]time.Time{
+		madeUp(thread, "2026-12-23T09:00:00Z", "/w", 1):                                               at,
+		madeUp(thread, "2026-12-23T09:00:00Z", "/w", 1) + "{}\nno JSON\n\n":                           at,
+		madeUp(thread, "2026-12-23T09:00:00Z", "/w", 1) + `{"timestamp":"2026-12-23T11:00:00Z","half`: at,
+	} {
+		for _, past := range []bool{true, false} {
+			root, st := t.TempDir(), linestore.Wrap(memsession.New())
+			rel := write(t, root, nameOf("09-00-00", thread), text)
+			f := follow(st, root)
+			f.Past = past
+			must(t, f.pull(rel))
+			d, err := st.GetSession(bg, account, thread)
+			must(t, err)
+			info, err := os.Stat(filepath.Join(root, rel))
+			must(t, err)
+			if want := map[bool]time.Time{true: want, false: info.ModTime()}[past]; !d["last_seen"].(time.Time).Equal(want) {
+				t.Errorf("past %v: last seen %v, want %v, after %q", past, d["last_seen"], want, text[len(text)-20:])
+			}
+		}
 	}
 }
 
@@ -1231,6 +1263,25 @@ func TestAnExcludedSubagentThatComesLaterIsFoundFirst(t *testing.T) {
 	must(t, f.pull(rel))
 	write(t, root, nameOf("10-00-05", child), fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"session_id":%q,"cwd":"/secret"}}`+"\n", child, thread))
 	appendTo(t, root, rel, messages("the helper's answer", 0, 1))
+	if err := f.pull(rel); !errors.Is(err, codex.ErrExcluded) {
+		t.Errorf("err = %v, want ErrExcluded", err)
+	}
+	same(t, "the thread", st, thread, "", text)
+}
+
+// A look for one session says nothing of the new lines of a file of another.
+func TestALookForAnotherSessionIsNoLook(t *testing.T) {
+	const other = "01a2b000-0000-7000-8000-000000000003"
+	root, st := t.TempDir(), linestore.Wrap(memsession.New())
+	f := follow(st, root)
+	f.Excluded = func(dir string) bool { return dir == "/secret" }
+	text := madeUp(thread, "2026-12-23T10:00:00Z", "/work", 1)
+	rel := write(t, root, nameOf("10-00-00", thread), text)
+	sub := write(t, root, nameOf("10-00-05", child), fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"session_id":%q,"cwd":"/work"}}`+"\n", child, thread))
+	must(t, errors.Join(f.pull(sub), f.pull(rel)))
+	appendTo(t, root, sub, turn("/secret", "m"))
+	must(t, f.pull(write(t, root, nameOf("10-00-01", other), madeUp(other, "2026-12-23T10:00:00Z", "/work", 1))))
+	appendTo(t, root, rel, messages("later", 0, 1))
 	if err := f.pull(rel); !errors.Is(err, codex.ErrExcluded) {
 		t.Errorf("err = %v, want ErrExcluded", err)
 	}

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -19,7 +20,9 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 	"github.com/robbiebyrd/clued/mind-palace/session/limits"
 	"github.com/robbiebyrd/clued/mind-palace/session/memsession"
+	"github.com/robbiebyrd/clued/mind-palace/session/redact"
 	"github.com/robbiebyrd/clued/mind-palace/session/remotesession"
+	"github.com/robbiebyrd/clued/mind-palace/session/restore"
 )
 
 const (
@@ -733,6 +736,65 @@ func TestCodexExcludedFolders(t *testing.T) {
 	g.same(codexThread, "", text)
 }
 
+// session restore writes files that the relay sent before, with their bytes or
+// with the marks of redaction. As with the daemon, nothing is sent twice or
+// noted, also when the relay's state is lost, and what Codex adds is sent.
+func TestCodexARestoredFileIsNoNews(t *testing.T) {
+	const secret = "sk-abcdefghijklmnopqrstuvwx"
+	for name, folder := range map[string]string{"as written": "/work", "masked": "/work/" + secret} {
+		for _, known := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, state %v", name, known), func(t *testing.T) {
+				f := newCodexFixture(t)
+				masks, _ := redact.New(nil)
+				f.st.Store = redact.Wrap(f.st.Store, masks, nil)
+				text := rollout(codexThread, codexThread, created, folder, 3)
+				stored := strings.ReplaceAll(text, secret, "[REDACTED:api-key]")
+				path := f.write(codexName("10-00-00", codexThread), text)
+				f.clean(path)
+				f.same(codexThread, "", stored)
+				before, err := f.st.GetSession(context.Background(), account, codexThread)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+				if !known {
+					if err := os.RemoveAll(f.stateDir); err != nil {
+						t.Fatal(err)
+					}
+				}
+				res, err := restore.Session(context.Background(), f.st, account, restore.Args{SessionID: codexThread, CodexSessionsDir: f.root}, "")
+				if err != nil || res.FilesWritten != 1 {
+					t.Fatalf("%+v, %v", res, err)
+				}
+				f.st.seqs = nil
+				f.clean(path)
+				f.clean()
+				if len(f.st.seqs) != 0 {
+					t.Errorf("the lines %v are sent again", f.st.seqs)
+				}
+				after, err := f.st.GetSession(context.Background(), account, codexThread)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, key := range []string{"last_seen", "rollout_files", "transcript_path", "cwd"} {
+					if !reflect.DeepEqual(before[key], after[key]) {
+						t.Errorf("%s = %v, was %v", key, after[key], before[key])
+					}
+				}
+				more := codexLines("resumed", 2)
+				appendTo(t, path, more)
+				f.clean(path)
+				f.same(codexThread, "", stored, more)
+				if !slices.Equal(f.st.seqs, []int{4, 5}) {
+					t.Errorf("the lines %v are sent, want the two new ones", f.st.seqs)
+				}
+			})
+		}
+	}
+}
+
 // secretFixture is a relay that excludes /secret, with a session that it sent.
 func secretFixture(t *testing.T) (f *codexFixture, path, text string) {
 	f = newCodexFixture(t)
@@ -805,6 +867,26 @@ func TestCodexNothingIsSentWhileAFileCannotBeChecked(t *testing.T) {
 	f.forgetTries(codexThread)
 	f.clean(path)
 	f.same(codexThread, "", text, more)
+
+	// The files of a folder that cannot be listed are not known. Those of a
+	// folder that did not change since the session began are older than it.
+	dir := filepath.Join(f.root, "2026", "12", "24")
+	mkdir(t, dir)
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	appendTo(t, path, more)
+	if rep := f.relay(path); len(rep.Notes) == 0 || !strings.Contains(rep.Notes[0], filepath.Join("12", "24")) {
+		t.Errorf("notes = %q, want one that names the folder", rep.Notes)
+	}
+	f.same(codexThread, "", text, more)
+	began, _ := time.Parse(time.RFC3339, created)
+	f.aged(dir, time.Since(began)+time.Hour)
+	f.forgetTries(codexThread)
+	f.clean(path)
+	f.same(codexThread, "", text, more, more)
+	text += more
 
 	// A first line that is being written says nothing yet.
 	other := f.write(codexName("10-00-06", codexOther), `{"type":"session_meta",`)

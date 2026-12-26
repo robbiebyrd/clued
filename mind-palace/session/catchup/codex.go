@@ -83,7 +83,7 @@ type codexRun struct {
 	rep      CodexReport
 	rules    string
 	deadline time.Time
-	files    []codex.File
+	all      codex.Listing
 	listed   time.Time
 	tooOld   bool // the server does not take lines of Codex
 	late     bool // the time was over in a file
@@ -208,16 +208,16 @@ func (r *codexRun) named() []string {
 
 // Files is a part of codex.Others. The root is listed once in a run, and again
 // for a file that changed since when folders are excluded.
-func (r *codexRun) Files() ([]codex.File, error) {
+func (r *codexRun) Files() (codex.Listing, error) {
 	if r.listed.IsZero() {
 		at := time.Now()
-		files, err := r.Root.List()
+		all, err := r.Root.ListAll()
 		if err != nil {
-			return nil, err
+			return all, err
 		}
-		r.files, r.listed = files, at
+		r.all, r.listed = all, at
 	}
-	return r.files, nil
+	return r.all, nil
 }
 
 // sweep sends what is new of the files that changed since the last run. One
@@ -233,7 +233,7 @@ func (r *codexRun) sweep(ctx context.Context) {
 		return
 	}
 	defer release()
-	files, err := r.Files()
+	all, err := r.Files()
 	if err != nil {
 		r.note("the Codex sessions folder cannot be read: %v", err)
 		return
@@ -255,11 +255,11 @@ func (r *codexRun) sweep(ctx context.Context) {
 	// A state names all files of its session, so it is read once, not for each.
 	states := map[string]codexSessionState{}
 	left, tried := false, false
-	for _, f := range files {
+	for _, f := range all.Files {
 		if f.ModTime.Before(folder.Since) {
 			continue
 		}
-		if _, ok := codex.ThreadOf(filepath.Base(f.Rel)); !ok {
+		if f.Thread == "" {
 			continue
 		}
 		if !r.goesOn(ctx) {
@@ -445,7 +445,7 @@ func (s *codexSession) save() {
 }
 
 // Files is a part of codex.Others.
-func (s *codexSession) Files() ([]codex.File, error) { return s.run.Files() }
+func (s *codexSession) Files() (codex.Listing, error) { return s.run.Files() }
 
 // End is a part of codex.Others.
 func (s *codexSession) End(ctx context.Context, rel string) (int, error) {

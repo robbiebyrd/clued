@@ -219,7 +219,7 @@ func (r *codexRun) loadLooked(id string) map[string]codex.Looked {
 		return nil
 	}
 	maps.DeleteFunc(st.Files, func(_ string, l codex.Looked) bool {
-		return l.LastStart < 0 || l.LastStart > l.Offset || (l.Offset == 0) != (l.LastHash == "")
+		return l.LastStart < 0 || l.LastStart > l.Offset || (l.Offset == 0) != (l.LastHash == "") || l.Offset == 0 && !l.Partial
 	})
 	return st.Files
 }
@@ -235,8 +235,8 @@ func (r *codexRun) saveLooked(id string, files map[string]codex.Looked, excluded
 		return
 	}
 	if !r.listed.IsZero() {
-		there := make(map[string]bool, len(r.files))
-		for _, f := range r.files {
+		there := make(map[string]bool, len(r.all.Files))
+		for _, f := range r.all.Files {
 			there[f.Rel] = true
 		}
 		maps.DeleteFunc(files, func(rel string, _ codex.Looked) bool { return !there[rel] })

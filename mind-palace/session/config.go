@@ -67,7 +67,7 @@ type Config struct {
 	// the lines of Codex's rollout files stored: by the daemon, or in remote
 	// mode by the hook relay. Codex's hook events are captured through `hook
 	// install --agent codex` whatever it says. While it is off nothing in
-	// CodexSessionsDir is opened or listed.
+	// CodexSessionsDir is opened or listed, but by `session backfill --codex`.
 	// CodexSessionsDir is where Codex keeps its rollouts (codexSessionsDir,
 	// CLUED_CODEX_SESSIONS_DIR; $CODEX_HOME/sessions, CODEX_HOME defaulting to
 	// ~/.codex). A leading ~ is expanded, and a relative path is below the home

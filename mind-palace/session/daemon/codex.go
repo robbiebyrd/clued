@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/robbiebyrd/clued/mind-palace/session"
@@ -57,7 +58,7 @@ type codexWatch struct {
 	// Only the goroutine uses these.
 	files     map[string]*codexFile
 	known     map[string]bool // every path a sweep has seen, nil before the first
-	listed    []codex.File
+	listed    codex.Listing
 	listedAt  time.Time
 	nextSweep time.Time
 	tick      time.Time
@@ -204,7 +205,7 @@ func (w *codexWatch) step(ctx context.Context) {
 		}
 		f := w.files[rel]
 		info, err := os.Lstat(filepath.Join(string(w.root), rel))
-		if errors.Is(err, fs.ErrNotExist) {
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			w.drop(rel)
 			continue
 		}
@@ -291,7 +292,7 @@ func (w *codexWatch) takeHints() {
 // look lists the folder and follows the files that changed lately and those
 // that were not there before.
 func (w *codexWatch) look() {
-	files, err := w.Files()
+	all, err := w.Files()
 	if err != nil {
 		if !w.refused[""] {
 			w.refused[""] = true
@@ -300,8 +301,8 @@ func (w *codexWatch) look() {
 		return
 	}
 	first := w.known == nil
-	known := make(map[string]bool, len(files))
-	for _, f := range files {
+	known := make(map[string]bool, len(all.Files))
+	for _, f := range all.Files {
 		known[f.Rel] = true
 		if w.tick.Sub(f.ModTime) <= codexRecent || !first && !w.known[f.Rel] {
 			w.follow(f.Rel)
@@ -311,13 +312,13 @@ func (w *codexWatch) look() {
 }
 
 // Files is a part of codex.Others. The root is listed at most once in a step.
-func (w *codexWatch) Files() ([]codex.File, error) {
+func (w *codexWatch) Files() (codex.Listing, error) {
 	if w.listedAt.Before(w.tick) {
-		files, err := w.root.List()
+		all, err := w.root.ListAll()
 		if err != nil {
-			return nil, err
+			return all, err
 		}
-		w.listed, w.listedAt = files, w.tick
+		w.listed, w.listedAt = all, w.tick
 	}
 	return w.listed, nil
 }
@@ -374,17 +375,8 @@ func (w *codexWatch) fail(f *codexFile, now time.Time, err error) {
 	f.delay = min(max(2*f.delay, w.retry), codexMaxRetry)
 	f.notBefore, f.again = now.Add(f.delay), now.Add(f.delay)
 	if now.Sub(f.failing) >= w.patience {
-		w.report(f, &codex.Stopped{Reason: failure(err)})
+		w.report(f, &codex.Stopped{Reason: codex.Failure(err)})
 	}
-}
-
-// failure is the reason to report for an error that lasts.
-func failure(err error) string {
-	var file *fs.PathError
-	if errors.As(err, &file) {
-		return codex.Unreadable
-	}
-	return codex.StoreError
 }
 
 // report keeps what is said of the file, and logs a new reason once.

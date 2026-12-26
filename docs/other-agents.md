@@ -214,7 +214,10 @@ Registering the MCP servers (above) and installing the hooks are independent.
 Without the hooks, no Codex event is captured. The transcripts of Codex sessions
 are captured when `codexCapture` is on: in local mode by the daemon, apart from the
 hooks; in remote mode by the hooks
-([Codex sessions](session-capture.md#codex-sessions)).
+([Codex sessions](session-capture.md#codex-sessions)). `mind-palace session backfill
+--codex` imports past ones, and `mind-palace session restore <session>` writes the
+files of one back for `codex resume`
+([Restore a Codex session](session-capture.md#restore-a-codex-session)).
 
 ### Cursor
 
