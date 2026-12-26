@@ -35,10 +35,12 @@ type codexServer struct {
 	tooOld bool
 	// put is called with the size of each write of lines before it is stored,
 	// and lost makes the answer to a write get lost after it.
-	put   func(ctx context.Context, bytes int) error
-	lost  func() error
-	calls map[string]int
-	seqs  []int // of all transcript lines sent
+	put  func(ctx context.Context, bytes int) error
+	lost func() error
+	// record sees each session record that is sent.
+	record func(session.Session)
+	calls  map[string]int
+	seqs   []int // of all transcript lines sent
 }
 
 func newCodexServer() *codexServer {
@@ -78,6 +80,9 @@ func (s *codexServer) GetSession(ctx context.Context, account, id string) (sessi
 func (s *codexServer) UpsertSession(ctx context.Context, in session.Session) error {
 	if err := s.count("record"); err != nil {
 		return err
+	}
+	if s.record != nil {
+		s.record(in)
 	}
 	return s.Store.UpsertSession(ctx, in)
 }
@@ -398,6 +403,88 @@ func TestCodexFilesNewerThanTheLastRunAreSent(t *testing.T) {
 	appendTo(t, path, codexLines("later", 1))
 	f.clean()
 	f.same(codexOther, "", recent, codexLines("later", 1))
+}
+
+// backlog is a session of n subagent files that changed one after the other,
+// the first one ago, and the state of a run that sent them all. Each has pad
+// bytes more in the state.
+func (f *codexFixture) backlog(n, pad int, ago time.Duration) {
+	f.t.Helper()
+	mkdir(f.t, f.stateDir)
+	r := &codexRun{Codex: f.c, rules: shortHash("")}
+	st := r.loadSession(codexThread)
+	for i := range n {
+		id := fmt.Sprintf("01a2b000-0000-7000-8000-1%011d", i)
+		path := f.write(codexName(fmt.Sprintf("10-%02d-%02d", i/60, i%60), id), rollout(id, codexThread, created, "/w", 1))
+		f.aged(path, ago-time.Duration(i)*time.Second)
+		rel, err := f.c.Root.Rel(path)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		file := &codexFile{Rollout: *codex.NewRollout(rel), Size: info.Size(), ModTime: info.ModTime(), Done: true, Tried: time.Now()}
+		file.Meta.Cwd = strings.Repeat("d", pad)
+		st.Files[rel] = file
+	}
+	r.saveSession(codexThread, st)
+}
+
+// The state of a session names all its files. A sweep that read it for each of
+// them would have no time left to send one.
+func TestCodexASessionOfManyFilesDoesNotHoldTheSweep(t *testing.T) {
+	f := newCodexFixture(t)
+	f.backlog(400, 12<<10, 2*time.Hour)
+	text := rollout(codexOther, codexOther, created, "/w", 1)
+	f.write(codexName("11-00-00", codexOther), text)
+	f.c.Budget = 3 * time.Second
+	f.clean()
+	f.same(codexOther, "", text)
+}
+
+// A sweep whose time is over before it tried a file says so, and leaves every
+// file that it did not look at for the next one.
+func TestCodexASweepWithoutTimeIsNoted(t *testing.T) {
+	f := newCodexFixture(t)
+	mkdir(t, f.stateDir)
+	path := f.write(codexName("10-00-00", codexThread), `{"no end`)
+	f.aged(path, 2*time.Hour)
+	r := &codexRun{Codex: f.c, rules: shortHash(""), deadline: time.Now()}
+	r.sweep(context.Background())
+	if len(r.rep.Notes) != 1 || !strings.Contains(r.rep.Notes[0], "before a changed file was tried") {
+		t.Errorf("notes = %q", r.rep.Notes)
+	}
+	if st, _ := r.loadFolder(); time.Since(st.Since) < 2*time.Hour {
+		t.Errorf("since = %v passes a file that was not looked at", st.Since)
+	}
+	f.clean()
+	r = &codexRun{Codex: f.c, rules: shortHash(""), deadline: time.Now()}
+	r.sweep(context.Background())
+	if len(r.rep.Notes) != 0 {
+		t.Errorf("notes = %q with nothing left to do", r.rep.Notes)
+	}
+}
+
+// A full state no longer names the files that changed first. They are looked
+// at after the others, not again before them in each run.
+func TestCodexFilesThatAFullStateDroppedComeLast(t *testing.T) {
+	f := newCodexFixture(t)
+	f.backlog(maxCodexFiles+20, 0, 3*time.Hour)
+	const recent = "01a2b000-0000-7000-8000-200000000000"
+	text := rollout(recent, codexThread, created, "/w", 1)
+	f.write(codexName("11-00-00", recent), text)
+	var first string
+	f.st.record = func(in session.Session) {
+		if n := len(in.RolloutFiles); first == "" && n > 0 {
+			first = in.RolloutFiles[n-1].ThreadID
+		}
+	}
+	f.clean()
+	if first != recent {
+		t.Errorf("the first file tried is of %q, want the one that is new", first)
+	}
 }
 
 // slowPut is a line that takes the bytes at a rate per second.
@@ -784,9 +871,11 @@ func TestCodexPathsOutsideTheRootAreNotRead(t *testing.T) {
 	if err := os.Symlink(outside, link); err != nil {
 		t.Skip(err)
 	}
+	dir := filepath.Join(f.root, codexName("10-00-02", codexThread))
+	mkdir(t, dir)
 	for _, path := range []string{
 		outside, link, filepath.Join(f.root, "..", filepath.Base(outside)), "sessions/" + filepath.Base(outside),
-		f.write("notes.jsonl", text), f.root,
+		f.write("notes.jsonl", text), f.root, dir,
 	} {
 		rep := f.relay(path)
 		if len(rep.Notes) != 1 || !strings.Contains(rep.Notes[0], "not a rollout file in the Codex sessions folder") {
@@ -794,9 +883,6 @@ func TestCodexPathsOutsideTheRootAreNotRead(t *testing.T) {
 		}
 		f.clean(path) // noted once
 	}
-	dir := filepath.Join(f.root, codexName("10-00-02", codexThread))
-	mkdir(t, dir)
-	f.relay(dir)
 	f.clean(filepath.Join(f.root, codexName("10-00-03", codexThread))) // it may come later
 	if f.st.calls["put"] != 0 {
 		t.Error("something was sent")

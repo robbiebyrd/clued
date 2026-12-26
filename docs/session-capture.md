@@ -86,7 +86,8 @@ In remote mode some things differ:
 
 - Each hook event sends what is new for at most 3 seconds, first of its own
   session, then of other files that changed since the last event (on the first
-  event, in the last 24 hours). A large transcript takes several events.
+  event, in the last 24 hours). A large transcript, or many of them, takes several
+  events.
 - Lines that Codex writes after the last hook event are sent with the next
   event of any session.
 - A server that is too old for Codex's lines gets none of them. That is noted once in

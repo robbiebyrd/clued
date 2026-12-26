@@ -195,6 +195,20 @@ func (r *codexRun) saveSession(id string, st codexSessionState) {
 	}
 }
 
+// dropped reports whether saveSession can have left the file out because the
+// state was full: it changed before every file that is there.
+func (st *codexSessionState) dropped(file codex.File) bool {
+	if len(st.Files) < maxCodexFiles {
+		return false
+	}
+	for _, f := range st.Files {
+		if !file.ModTime.Before(f.ModTime) {
+			return false
+		}
+	}
+	return true
+}
+
 // prune removes the states of sessions that ended long ago, and what a killed
 // run left of a state it was writing.
 func (r *codexRun) prune() {

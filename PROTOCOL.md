@@ -1543,7 +1543,8 @@ not stored further, excluded folders and lines that are too large are as in sect
 **Which files.** First those that the event names (`transcript_path` and
 `agent_transcript_path`), whatever their age. Then those that changed since the last
 run, on the first run those of the last 24 hours, found by listing the folder. Of
-these the ones that were tried longest ago come first. A path that leaves the folder,
+these the ones that were tried longest ago come first. Files that a session's full state
+(500 files, below) may have dropped come last. A path that leaves the folder,
 that is no regular file or whose name is no rollout's is not read, and noted once in
 `hook.log`.
 
@@ -1554,7 +1555,9 @@ session's event. A batch is at most 500 lines and about 512 KiB of the file at f
 becomes up to 2 MiB while the server is fast, and as little as 32 KiB after a batch that
 the time was too short for. After each batch the state is saved. A run that is killed
 before that sends the batch again, under the same numbers, so no line is lost or
-stored twice. When the time ended before a single line was sent, `hook.log` says so.
+stored twice. When the time ended before a single line was sent, `hook.log` says so. It
+also says so when the time ended before the first of the changed files that no event
+names was tried.
 
 **Runs at once.** A session is worked on by one run at a time. A run whose event names
 a file of a session that another run has waits for it, within its 3 seconds. The other

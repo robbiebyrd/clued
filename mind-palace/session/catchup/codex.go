@@ -179,6 +179,8 @@ func (r *codexRun) named() []string {
 		if err == nil {
 			if _, ok := codex.ThreadOf(filepath.Base(rel)); !ok {
 				err = errors.New("the name is not a rollout's")
+			} else if info, e := os.Lstat(filepath.Join(string(r.Root), rel)); e == nil && !info.Mode().IsRegular() {
+				err = errors.New("not a regular file")
 			}
 		}
 		if err == nil {
@@ -219,7 +221,8 @@ func (r *codexRun) Files() ([]codex.File, error) {
 
 // sweep sends what is new of the files that changed since the last run. One
 // run at a time does that. Those that were tried longest ago come first, so
-// that a large one does not hold the others.
+// that a large one does not hold the others, and last those that a full state
+// may have dropped: most are stored, and it cannot say so.
 func (r *codexRun) sweep(ctx context.Context) {
 	release, held, err := tryLock(filepath.Join(r.StateDir, "codex-sweep.lock"))
 	if err != nil {
@@ -237,7 +240,8 @@ func (r *codexRun) sweep(ctx context.Context) {
 	folder, _ := r.loadFolder()
 	type candidate struct {
 		codex.File
-		tried time.Time
+		tried   time.Time
+		dropped int // 1 for a file that a full state may have dropped
 	}
 	var todo []candidate
 	// Every file that changed before since is done, or need not be.
@@ -247,6 +251,9 @@ func (r *codexRun) sweep(ctx context.Context) {
 			since = f.ModTime
 		}
 	}
+	// A state names all files of its session, so it is read once, not for each.
+	states := map[string]codexSessionState{}
+	left, tried := false, false
 	for _, f := range files {
 		if f.ModTime.Before(folder.Since) {
 			continue
@@ -254,16 +261,27 @@ func (r *codexRun) sweep(ctx context.Context) {
 		if _, ok := codex.ThreadOf(filepath.Base(f.Rel)); !ok {
 			continue
 		}
+		if !r.goesOn(ctx) {
+			left = true
+			pending(f)
+			continue
+		}
 		id, ready := r.sessionOf(f.Rel)
 		if !ready {
 			continue // its first line comes, and is a change
 		}
-		st := r.loadSession(id)
+		st, known := states[id]
+		if !known {
+			st = r.loadSession(id)
+			states[id] = st
+		}
 		skip, done := st.skip(f, false)
 		if !skip {
 			c := candidate{File: f}
 			if known := st.Files[f.Rel]; known != nil {
 				c.tried = known.Tried
+			} else if st.dropped(f) {
+				c.dropped = 1
 			}
 			todo = append(todo, c)
 		} else if !done {
@@ -271,12 +289,21 @@ func (r *codexRun) sweep(ctx context.Context) {
 		}
 	}
 	slices.SortStableFunc(todo, func(a, b candidate) int {
-		return cmp.Or(a.tried.Compare(b.tried), a.ModTime.Compare(b.ModTime))
+		return cmp.Or(a.dropped-b.dropped, a.tried.Compare(b.tried), a.ModTime.Compare(b.ModTime))
 	})
 	for _, c := range todo {
-		if !r.goesOn(ctx) || !r.file(ctx, c.Rel, false) {
+		if !r.goesOn(ctx) {
+			left = true
+			pending(c.File)
+			continue
+		}
+		tried = true
+		if !r.file(ctx, c.Rel, false) {
 			pending(c.File)
 		}
+	}
+	if left && !tried && !r.tooOld {
+		r.note("the time was over before a changed file was tried; the next hook goes on")
 	}
 	prune := time.Since(folder.Pruned) > codexFirst
 	if prune {
