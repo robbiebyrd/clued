@@ -86,8 +86,8 @@ Use port `27017` for a local `mongod` (what CI's service container uses) or
 
 ## Evaluation and benchmarks
 
-Manual, behind a switch: paid `claude -p` sessions or a second binary, so CI
-never runs them and a plain `go test` skips them.
+Manual, behind a switch: paid `claude -p` sessions, the real Codex or a second
+binary, so CI never runs them and a plain `go test` skips them.
 
 - `scripts/eval-codesearch.sh` measures the code graph tools: every task of
   `mind-palace/eval/codesearch/tasks.yaml` in a headless session per arm
@@ -103,6 +103,19 @@ never runs them and a plain `go test` skips them.
   of registering the hooks (plugin, settings mirror, upgrade, resume), as
   does `CLUED_VERIFY_PRIME=1 go test ./plugin/ -run TestVerifyPrimeLive`.
   Both scripts exit 3 without Claude credentials.
+- `scripts/verify-codex.sh [--codex <bin>] [--mongo <uri>] [--keep]` checks
+  clued with the real Codex: the trust of the hooks, `codexCapture` off and on,
+  the prime report, the stored lines and usage, the write guard, restore and
+  `codex exec resume` (also of a masked session), a plugin upgrade and missing
+  trust. A stand-in on 127.0.0.1 answers for the model, so it needs no login
+  and costs nothing. It needs `codex`, `jq`, `git`, `go`, and docker or
+  `--mongo`, and takes two to three minutes; it works in a folder of its own under
+  `/tmp`, never in your home folder. `CLUED_VERIFY_CODEX=1 go test ./plugin/
+  -run VerifyCodex -v` runs it too, with `MIND_PALACE_TEST_MONGODB_URI` when
+  that is set. Run it when the installed Codex or clued's Codex code changes.
+  Its last check sees only requests that go through the proxy variables. To see
+  every connection, run it under `strace -f -e
+  trace=connect,sendto,sendmsg,sendmmsg`.
 - `CLUED_BENCH_HOOKS=1 go test ./plugin/ -run Benchmark` prints medians of 20
   runs: `TestHookRunBenchmark`, the old per-hook process pairs
   (`CLUED_BENCH_OLD_BIN`, a build from before `hook run`) against one `hook
