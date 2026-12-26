@@ -6,7 +6,7 @@ type: bugs
 status: in_progress
 priority: "2"
 created: "2026-12-24T01:55:30.938Z"
-updated: "2026-12-26T05:20:52.846Z"
+updated: "2026-12-26T05:58:09.413Z"
 started: "2026-12-26T05:20:51.464Z"
 tags:
   - capture
@@ -55,3 +55,5 @@ Say who may write the file, and how.
 ## Work Log
 
 ### 2026-12-26T05:20:52.846Z - 2026-12-26: started, on a branch of its own.
+
+### 2026-12-26T05:58:09.412Z - 2026-12-26: finished on the shared branch; the whole test suite and an independent review run before the pull request.
