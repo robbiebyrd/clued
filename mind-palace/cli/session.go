@@ -341,13 +341,13 @@ func (a *App) sessionMemoryIngestCmd() *cobra.Command {
 	}
 }
 
-// sessionLimitsCmd is `session limits`: the LimitsSampled events `hook status`
-// posted, newest first.
+// sessionLimitsCmd is `session limits`: the LimitsSampled events of Claude
+// Code's status line and Codex's session files, newest first.
 func (a *App) sessionLimitsCmd() *cobra.Command {
 	var args query.LimitsArgs
 	c := &cobra.Command{
 		Use:   "limits [--session id] [--git-origin re] [--project-path re] [--since t] [--limit n]",
-		Short: "Show the context-window and usage-limit samples the status line captured (LimitsSampled events), newest first",
+		Short: "Show the context-window and usage-limit samples from Claude Code's status line and Codex's session files (LimitsSampled events), newest first",
 		Args:  cobra.NoArgs,
 	}
 	run := a.sessionAction(func(ctx context.Context, _ session.Store, svc *query.Service) (any, error) {

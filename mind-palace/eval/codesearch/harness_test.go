@@ -16,6 +16,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
 )
 
 // repoRoot is this checkout's root (the clued repository).
@@ -543,11 +545,103 @@ func gitRepo(t *testing.T, files map[string]string) string {
 		{"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "init"},
 		{"remote", "add", "origin", "https://github.com/robbiebyrd/clued"},
 	} {
-		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = gitinfo.FolderEnv()
+		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
 	return dir
+}
+
+// Git sets GIT_DIR for its hooks, and some tools export it: the harness
+// works in the folder it was given, and leaves the repository those
+// variables name alone.
+func TestFolderNotEnvironment(t *testing.T) {
+	requireGit(t)
+	ctx := context.Background()
+	src := gitRepo(t, map[string]string{"src.txt": "src\n"})
+	head := gitOut(t, src, "rev-parse", "HEAD")
+	for name, vars := range map[string][]string{
+		"GIT_DIR":                   {"GIT_DIR"},
+		"GIT_DIR and GIT_WORK_TREE": {"GIT_DIR", "GIT_WORK_TREE"},
+		"all of a hook":             {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			other := gitRepo(t, map[string]string{"other.txt": "other\n"})
+			gitOut(t, other, "remote", "set-url", "origin", "https://git.invalid/o/other.git")
+			state := func() string {
+				b, err := os.ReadFile(filepath.Join(other, ".git", "HEAD"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(b) + gitOut(t, other, "for-each-ref") + "\n" +
+					gitOut(t, other, "config", "--local", "--list") + "\n" +
+					gitOut(t, other, "status", "--porcelain", "--untracked-files=all")
+			}
+			before := state()
+			for _, v := range vars {
+				t.Setenv(v, map[string]string{
+					"GIT_DIR":        filepath.Join(other, ".git"),
+					"GIT_WORK_TREE":  other,
+					"GIT_INDEX_FILE": filepath.Join(other, ".git", "index"),
+				}[v])
+			}
+
+			// A checkout of a local repository, and one of a corpus repository.
+			s := Sources{CluedDir: src, CacheDir: t.TempDir(), Corpus: Corpus{Repos: []Repo{{ID: "corp", URL: src, Commit: head}}}}
+			for repo, origin := range map[string]string{RepoClued: "https://github.com/robbiebyrd/clued", "corp": src} {
+				dest := filepath.Join(t.TempDir(), "checkout")
+				if err := s.Checkout(ctx, Task{Repo: repo}, dest); err != nil {
+					t.Errorf("Checkout(%s): %v", repo, err)
+					continue
+				}
+				if b, err := os.ReadFile(filepath.Join(dest, "src.txt")); err != nil || string(b) != "src\n" {
+					t.Errorf("%s: src.txt = %q, %v", repo, b, err)
+				}
+				if _, err := os.Stat(filepath.Join(dest, "other.txt")); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("%s: other.txt is in the checkout (%v)", repo, err)
+				}
+				if got := gitOut(t, dest, "rev-parse", "HEAD"); got != head {
+					t.Errorf("%s: HEAD = %s, want %s", repo, got, head)
+				}
+				if got := gitOut(t, dest, "remote", "get-url", "origin"); got != origin {
+					t.Errorf("%s: origin = %s, want %s", repo, got, origin)
+				}
+			}
+			if files, err := ChangedFiles(ctx, src); err != nil || len(files) != 0 {
+				t.Errorf("ChangedFiles of a clean folder = %v, %v", files, err)
+			}
+
+			// The check of an edit and the session run git in the checkout too.
+			if ok, out := RunCheck(ctx, src, "git ls-files", time.Minute); !ok || out != "src.txt\n" {
+				t.Errorf("RunCheck = %v, %q", ok, out)
+			}
+			claude := filepath.Join(t.TempDir(), "claude")
+			if err := os.WriteFile(claude, []byte("#!/usr/bin/env bash\nprintf '{\"result\":\"%s\"}' \"$(git ls-files)\"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if res, err := (ClaudeCLI{Bin: claude}).Run(ctx, AgentRequest{Dir: src}); err != nil || res.Answer != "src.txt" {
+				t.Errorf("ClaudeCLI.Run = %+v, %v", res, err)
+			}
+
+			if after := state(); after != before {
+				t.Errorf("the other repository changed:\n%s\nwas:\n%s", after, before)
+			}
+		})
+	}
+}
+
+// gitOut is what git prints in dir, whatever GIT_DIR names.
+func gitOut(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = gitinfo.FolderEnv()
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
 }
 
 func TestExecute(t *testing.T) {

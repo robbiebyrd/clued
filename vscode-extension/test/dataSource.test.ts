@@ -1,8 +1,10 @@
-import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CliDataSource } from '../src/cli/dataSource';
-import type { Runner } from '../src/cli/run';
+import { childEnv, type Runner } from '../src/cli/run';
 import { originPattern } from '../src/model/sessions';
 
 interface Call {
@@ -147,6 +149,42 @@ describe('CliDataSource', () => {
         'rev-parse --path-format=absolute --git-common-dir': new Error('spawn git ENOENT'),
       });
       expect(await new CliDataSource('/bin/mp', '/plain', f.runner).origin()).toEqual({ top: '/plain' });
+    });
+
+    describe('with the variables of another repository in the environment', () => {
+      afterEach(() => vi.unstubAllEnvs());
+
+      it.each([
+        ['GIT_DIR', ['GIT_DIR']],
+        ['GIT_DIR and GIT_WORK_TREE', ['GIT_DIR', 'GIT_WORK_TREE']],
+        ['GIT_DIR and GIT_COMMON_DIR', ['GIT_DIR', 'GIT_COMMON_DIR']],
+      ])('%s: still those of the folder', async (_, names) => {
+        const base = realpathSync(mkdtempSync(join(tmpdir(), 'clued-origin-')));
+        try {
+          const repo = (name: string) => {
+            const dir = join(base, name);
+            mkdirSync(dir);
+            const git = (...a: string[]) => execFileSync('git', ['-C', dir, ...a], { stdio: 'ignore', env: childEnv(process.env) });
+            git('init', '-q');
+            git('remote', 'add', 'origin', `https://example.com/o/${name}.git`);
+            return dir;
+          };
+          const mine = repo('mine');
+          const other = repo('other');
+          const values: Record<string, string> = {
+            GIT_DIR: join(other, '.git'),
+            GIT_WORK_TREE: other,
+            GIT_COMMON_DIR: join(other, '.git'),
+          };
+          for (const n of names) vi.stubEnv(n, values[n]);
+          expect(await new CliDataSource('/bin/mp', mine).origin()).toEqual({
+            gitOrigin: 'https://example.com/o/mine.git',
+            top: mine,
+          });
+        } finally {
+          rmSync(base, { recursive: true, force: true });
+        }
+      });
     });
   });
 });

@@ -51,9 +51,19 @@ describe('run', () => {
     }
   });
 
-  it('childEnv drops only the session id', () => {
-    const env = { CLAUDE_CODE_SESSION_ID: 'x', PATH: '/bin', CLAUDE_SESSION_ID: 'y' };
-    expect(childEnv(env)).toEqual({ PATH: '/bin', CLAUDE_SESSION_ID: 'y' });
+  it('childEnv drops only the session id and the variables that name another repository', () => {
+    const kept = { PATH: '/bin', CLAUDE_SESSION_ID: 'y', GIT_CONFIG_GLOBAL: '/cfg', GIT_CONFIG_COUNT: '0', GIT_SSH_COMMAND: 'ssh' };
+    const env = {
+      ...kept,
+      CLAUDE_CODE_SESSION_ID: 'x',
+      GIT_DIR: '/o/.git',
+      GIT_WORK_TREE: '/o',
+      GIT_COMMON_DIR: '/o/.git',
+      GIT_INDEX_FILE: '/o/.git/index',
+      GIT_CONFIG: '/o/.git/config',
+    };
+    expect(childEnv(env)).toEqual(kept);
     expect(env.CLAUDE_CODE_SESSION_ID).toBe('x');
+    expect(env.GIT_DIR).toBe('/o/.git');
   });
 });

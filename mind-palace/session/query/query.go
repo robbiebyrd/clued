@@ -120,8 +120,9 @@ type LimitsArgs struct {
 	Limit       int    `json:"limit,omitempty"`
 }
 
-// LimitSample is one LimitsSampled event (a status-line sample posted by
-// `hook status`) with the project and repository of its session.
+// LimitSample is one LimitsSampled event (a sample of Claude Code's status
+// line or of a Codex session file) with the project and repository of its
+// session.
 type LimitSample struct {
 	SessionID     string      `json:"session_id"`
 	ProjectPath   *string     `json:"project_path"`

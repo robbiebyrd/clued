@@ -228,9 +228,9 @@ type Forgotten struct {
 }
 
 // LimitQuery selects LimitsSampled events (the context-window and
-// usage-limit samples the status line posts), newest first. Empty
-// SessionIDs mean every session; a zero Since means no lower bound on
-// created_at.
+// usage-limit samples from Claude Code's status line and Codex's session
+// files), newest first. Empty SessionIDs mean every session; a zero Since
+// means no lower bound on created_at.
 type LimitQuery struct {
 	AccountID  string    `json:"-"`
 	SessionIDs []string  `json:"sessionIds"`

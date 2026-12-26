@@ -554,7 +554,7 @@ const toolSchemas = `{
     }
   },
   "get_limits": {
-    "description": "Context-window and usage-limit samples from Claude Code's status line, newest first, account-wide unless scoped: context use, five-hour and seven-day limits with resets, model, cost. Result cut to about 4000 tokens (max_tokens ≥ 200); to continue, pass its next as cursor with the same arguments.",
+    "description": "Context-window and usage-limit samples from Claude Code's status line and Codex's session files, newest first, account-wide unless scoped: context use, five-hour and seven-day limits with resets, model, cost. Result cut to about 4000 tokens (max_tokens ≥ 200); to continue, pass its next as cursor with the same arguments.",
     "inputSchema": {
       "properties": {
         "cursor": {

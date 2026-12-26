@@ -398,6 +398,84 @@ func TestRegisterHooksCodexSaysWhenAnEntryIsNotTrusted(t *testing.T) {
 	}
 }
 
+// On the run that downloads the binary the shim writes to stderr before the
+// result comes: that text reaches the user and not the parser, so the report
+// still names the file and an entry that is not trusted. Here the download
+// fails, and the shim goes on with the binary on PATH.
+func TestRegisterHooksCodexReportsRightWhenTheShimHasAMessage(t *testing.T) {
+	requireJq(t)
+	home := t.TempDir()
+	hooksFile := filepath.Join(home, "codex", "hooks.json")
+	script := filepath.Join(repoRoot(t), "hooks/register-hooks")
+	const message = "clued: could not download file://"
+	// After a failed download the shim is silent for ten minutes, so each run
+	// removes its note of it.
+	run := func(t *testing.T, args ...string) result {
+		t.Helper()
+		env := remoteEnv(t, home, closedPort(t), "CODEX_HOME="+filepath.Dir(hooksFile), "CLAUDE_CONFIG_DIR="+filepath.Join(home, ".claude"),
+			"CLUED_RELEASE_URL=file://"+filepath.Join(home, "no-release"))
+		os.Remove(filepath.Join(home, ".claude", "plugins", "data", "clued", "bin", "releases", "v"+pluginVersion(t), ".download-failed"))
+		r := runScript(t, script, "", env, append([]string{"--codex"}, args...)...)
+		if r.code != 0 {
+			t.Fatalf("register-hooks: %+v", r)
+		}
+		return r
+	}
+
+	r := run(t)
+	if !strings.Contains(r.stdout, "registered the Codex hooks as trusted in "+hooksFile+"\n") {
+		t.Errorf("all trusted: stdout = %q, want the file named", r.stdout)
+	}
+	if !strings.Contains(r.stderr, message) {
+		t.Errorf("the shim's message is not shown: stderr = %q", r.stderr)
+	}
+
+	b, err := os.ReadFile(hooksFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(string(b), `"timeout": 10`, `"timeout": 99`, 1)
+	if edited == string(b) {
+		t.Fatal("no entry with a timeout of 10 to edit")
+	}
+	if err := os.WriteFile(hooksFile, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r = run(t)
+	if strings.Contains(r.stdout, "as trusted in") || !strings.Contains(r.stdout, "registered the Codex hooks in "+hooksFile+"; 1 not trusted") {
+		t.Errorf("an edited entry: stdout = %q, want it reported as not trusted", r.stdout)
+	}
+	if !strings.Contains(r.stderr, message) {
+		t.Errorf("an edited entry: the shim's message is not shown: stderr = %q", r.stderr)
+	}
+
+	if r = run(t, "--quiet"); r.stdout != "" || r.stderr != "" {
+		t.Errorf("--quiet printed %q and %q", r.stdout, r.stderr)
+	}
+}
+
+// An error of the install is still shown, and --quiet hides it.
+func TestRegisterHooksCodexShowsTheErrorOfTheInstall(t *testing.T) {
+	requireJq(t)
+	home := t.TempDir()
+	codexHome := filepath.Join(home, "codex")
+	if err := os.MkdirAll(codexHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(codexHome, "config.toml"), []byte("not = = toml\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := remoteEnv(t, home, closedPort(t), "CODEX_HOME="+codexHome, "CLAUDE_CONFIG_DIR="+filepath.Join(home, ".claude"))
+	script := filepath.Join(repoRoot(t), "hooks/register-hooks")
+	r := runScript(t, script, "", env, "--codex")
+	if strings.Contains(r.stdout, "registered the Codex hooks") || !strings.Contains(r.stderr, "config.toml") || !strings.Contains(r.stderr, "could not install the Codex hooks") {
+		t.Errorf("got %+v, want the error of the install", r)
+	}
+	if r := runScript(t, script, "", env, "--codex", "--quiet"); r.stdout != "" || r.stderr != "" {
+		t.Errorf("--quiet printed %q and %q", r.stdout, r.stderr)
+	}
+}
+
 // The Codex entries run one launcher, in clued's own data folder, whatever
 // CLAUDE_PLUGIN_DATA says: /clued-setup installs them from its Bash tool
 // (CLAUDE_PLUGIN_DATA unset), while every session start refreshes the

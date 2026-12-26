@@ -30,6 +30,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/robbiebyrd/clued/mind-palace/session/gitinfo"
 )
 
 //go:embed tasks.yaml corpus.yaml
@@ -404,7 +406,8 @@ type Agent interface {
 }
 
 // ClaudeCLI runs `claude -p` (the prompt on stdin, JSON output). Env, when
-// set, replaces the environment; ExtraArgs (e.g. --plugin-dir) go before
+// set, replaces the environment, which is else gitinfo.FolderEnv, so git in
+// the session means the checkout; ExtraArgs (e.g. --plugin-dir) go before
 // the arm's flags.
 type ClaudeCLI struct {
 	Bin       string
@@ -443,8 +446,9 @@ func (c ClaudeCLI) Run(ctx context.Context, req AgentRequest) (AgentResult, erro
 	cmd := exec.CommandContext(ctx, bin, c.Args(req)...)
 	cmd.Dir = req.Dir
 	cmd.Stdin = strings.NewReader(req.Prompt)
-	if c.Env != nil {
-		cmd.Env = c.Env
+	cmd.Env = c.Env
+	if cmd.Env == nil {
+		cmd.Env = gitinfo.FolderEnv()
 	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -794,9 +798,11 @@ func ChangedFiles(ctx context.Context, dir string) ([]string, error) {
 	return files, nil
 }
 
+// git runs git in dir, on dir's repository whatever GIT_DIR names.
 func git(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
+	cmd.Env = gitinfo.FolderEnv()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -807,12 +813,14 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 }
 
 // RunCheck runs an edit's check with bash in dir and reports whether it
-// exited 0, with its combined output.
+// exited 0, with its combined output. Git in the check means dir's
+// repository, as in git.
 func RunCheck(ctx context.Context, dir, check string, timeout time.Duration) (bool, string) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "bash", "-c", check)
 	cmd.Dir = dir
+	cmd.Env = gitinfo.FolderEnv()
 	out, err := cmd.CombinedOutput()
 	return err == nil, string(out)
 }

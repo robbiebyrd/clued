@@ -35,9 +35,10 @@ in place of `mongoUrl`. No daemon runs then. The hooks of step 3 send everything
 Codex's transcripts too, so without them no session is recorded as you work. Where a
 step is different with a server, it says so.
 
-If you use Claude Code too, run `/clued-setup` there first. It writes the
-config file and offers to install the Codex hooks, which are steps 2 and 3
-below.
+If you use Claude Code too, run `/clued-setup` there first. It writes the config
+file (step 2). When it finds Codex, it asks whether to install the hooks (step 3),
+to turn the record on (step 4) and to import old sessions. What is left for you
+is step 1, the [look in `/hooks`](#look-once-in-hooks) and step 5.
 
 ## 1. Install the plugin
 
@@ -95,8 +96,9 @@ bash ~/.codex/plugins/cache/clued/clued/<version>/hooks/register-hooks --codex
 `~/.codex/config.toml`. When `CODEX_HOME` is set, both files, and the plugin's
 folder, are there.
 
-It worked when the first line says `registered the Codex hooks as trusted`. The
-line after it is about Claude Code's settings. Ignore it, also when it says
+It worked when a line says `registered the Codex hooks as trusted in` and names the
+file. A line before it can say that the program is downloaded. The line after it is
+about Claude Code's settings. Ignore it, also when it says
 `jq not found, skipping hook registration`. The command may create an empty
 `~/.claude/settings.json`.
 
@@ -126,6 +128,8 @@ An update of the plugin alone needs nothing. The entries run a small script,
 the first session after an update they may still do nothing.
 
 ## 4. Turn the record on
+
+Skip this step if you chose the transcripts in `/clued-setup`.
 
 Add `codexCapture` to the config file of step 2, with a comma after the line
 before it:
@@ -201,7 +205,7 @@ for both.
 | Source | What it gives |
 |---|---|
 | Codex's session files (`codexCapture`) | Prompts, replies, tool calls and their results, errors, subagents, tokens and cost, usage limits, search over all of that |
-| The hooks | The commands and file changes for `search_commands` and `file_history`, whether the session is working, waiting or ended, and the start of the automatic notes |
+| The hooks | The commands and file changes for `search_commands` and `file_history`, whether the session is working, waiting or ended, and the start of the automatic notes. Each event is stored whole, with your prompt, the last reply of a turn or the output of a tool in it, also while `codexCapture` is off |
 
 An automatic note, a summary of the session, needs both, and a session with at
 least two prompts.
