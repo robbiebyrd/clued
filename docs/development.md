@@ -13,6 +13,7 @@ itself; `mise.toml` pins it too):
 ```bash
 cd mind-palace
 test -z "$(gofmt -l .)" && go vet ./... && go build ./...
+GOOS=windows go vet ./...
 go test -race ./...
 MIND_PALACE_TEST_MONGODB_URI=mongodb://127.0.0.1:27017 go test -race ./...   # also the MongoDB suites
 ```
@@ -21,11 +22,11 @@ Use port `27017` for a local `mongod` (what CI's service container uses) or
 `27018` for the MongoDB that `docker-compose.transcripts.yml` starts.
 
 - CI runs exactly those commands with MongoDB and FalkorDB service
-  containers, so run them before pushing: the `lint` job (gofmt, vet,
-  build, licences) and `go test -race` in three `test` shards side by side
-  (the `plugin` package alone, every other package split in two by its
-  place in `go list`), each with its own build cache that pushes to main
-  refresh. Without the env var the Mongo-backed tests skip and everything
+  containers, so run them before pushing: the `lint` job (gofmt, vet
+  for Linux and for Windows, build, licences) and `go test -race` in three
+  `test` shards side by side (the `plugin` package alone, every other
+  package split in two by its place in `go list`), each with its own build
+  cache that pushes to main refresh. Without the env var the Mongo-backed tests skip and everything
   runs against the in-memory stores.
 - Nothing builds or releases for a change to Markdown or `docs/` alone: the
   mind-palace and extension workflows run only on their `paths`, and

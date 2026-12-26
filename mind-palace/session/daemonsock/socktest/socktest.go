@@ -14,7 +14,8 @@ import (
 
 // Dir is a new 0700 folder with a short path (a socket path must fit in
 // about 100 bytes, more than t.TempDir leaves for long test names),
-// removed when the test ends. It skips the test where no socket is used
+// removed when the test ends; a folder that cannot be removed fails the
+// test, as with t.TempDir. It skips the test where no socket is used
 // (Windows).
 func Dir(t testing.TB) string {
 	t.Helper()
@@ -25,7 +26,11 @@ func Dir(t testing.TB) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Errorf("socktest.Dir: %v", err)
+		}
+	})
 	return dir
 }
 
