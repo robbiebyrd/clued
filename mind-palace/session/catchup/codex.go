@@ -206,7 +206,8 @@ func (r *codexRun) named() []string {
 	return out
 }
 
-// Files is a part of codex.Others. The root is listed once in a run.
+// Files is a part of codex.Others. The root is listed once in a run, and again
+// for a file that changed since when folders are excluded.
 func (r *codexRun) Files() ([]codex.File, error) {
 	if r.listed.IsZero() {
 		at := time.Now()
@@ -393,12 +394,14 @@ func (r *codexRun) file(ctx context.Context, rel string, named bool) (done bool)
 		Store: r.Store, AccountID: r.AccountID, Host: r.Host, Root: r.Root, Excluded: r.Excluded, Git: r.Git,
 		Chunk:  min(max(cmp.Or(s.state.Chunk, codexFirstChunk), codexMinChunk), codexMaxChunk),
 		Stored: func(f *codex.Rollout, b codex.Batch) { s.stored(pullCtx, f, b) },
+		Looked: r.loadLooked(id),
 	}
 	_, err = s.pull(pullCtx, rel)
 	if s.timer != nil {
 		s.timer.Stop()
 	}
 	s.save()
+	r.saveLooked(id, s.capture.Looked, s.state.Excluded)
 	if s.sample != nil && r.Sample != nil {
 		r.Sample(ctx, s.sample.Input, s.sample.at)
 	}
@@ -466,6 +469,11 @@ func (s *codexSession) pull(ctx context.Context, rel string) (*codexFile, error)
 		f = &codexFile{Rollout: *codex.NewRollout(rel)}
 		s.state.Files[rel] = f
 	}
+	if s.run.Excluded != nil && !info.ModTime().Before(s.run.listed.Add(-codexSlack)) {
+		// Its new lines can be younger than the list, and so can a file that
+		// says that the session is in an excluded folder.
+		s.run.listed = time.Time{}
+	}
 	f.Size, f.ModTime, f.Done, f.Tried = info.Size(), info.ModTime(), false, time.Now()
 	s.began = f.Tried
 	placed := f.Placed()
@@ -488,7 +496,11 @@ func (s *codexSession) pull(ctx context.Context, rel string) (*codexFile, error)
 		f.Done, f.Stopped, f.Failures = true, "", 0
 	case stopped != nil || errors.As(err, &stopped):
 		if f.Stopped != stopped.Reason {
-			s.run.note("the Codex rollout file %s is not stored further: %s", rel, stopped.Reason)
+			why := stopped.Reason
+			if why == codex.Unreadable {
+				why = fmt.Sprintf("%s: %v", why, err) // it can be another file
+			}
+			s.run.note("the Codex rollout file %s is not stored further: %s", rel, why)
 		}
 		f.Done, f.Stopped, f.Failures = true, stopped.Reason, 0
 	case errors.Is(err, codex.ErrWait):

@@ -1220,6 +1220,59 @@ func TestAnExcludedSubagentIsFoundWithoutTheFirstFile(t *testing.T) {
 	}
 }
 
+// The other files are looked through before new lines of a file that has its
+// place already, too.
+func TestAnExcludedSubagentThatComesLaterIsFoundFirst(t *testing.T) {
+	root, st := t.TempDir(), linestore.Wrap(memsession.New())
+	text := madeUp(thread, "2026-12-23T10:00:00Z", "/work", 2)
+	rel := write(t, root, nameOf("10-00-00", thread), text)
+	f := follow(st, root)
+	f.Excluded = func(dir string) bool { return dir == "/secret" }
+	must(t, f.pull(rel))
+	write(t, root, nameOf("10-00-05", child), fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"session_id":%q,"cwd":"/secret"}}`+"\n", child, thread))
+	appendTo(t, root, rel, messages("the helper's answer", 0, 1))
+	if err := f.pull(rel); !errors.Is(err, codex.ErrExcluded) {
+		t.Errorf("err = %v, want ErrExcluded", err)
+	}
+	same(t, "the thread", st, thread, "", text)
+}
+
+// A look that runs out of time sends nothing, and the next one goes on where
+// it ended.
+func TestALookThatIsCutOffGoesOn(t *testing.T) {
+	root, st := t.TempDir(), linestore.Wrap(memsession.New())
+	text := madeUp(thread, "2026-12-23T10:00:00Z", "/work", 1)
+	rel := write(t, root, nameOf("10-00-00", thread), text)
+	f := follow(st, root)
+	f.Excluded = func(string) bool { return false }
+	must(t, f.pull(rel))
+	more := messages("later", 0, 1)
+	appendTo(t, root, rel, more)
+	write(t, root, nameOf("10-00-05", child), fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"session_id":%q,"cwd":"/first"}}`+"\n", child, thread)+
+		turn("/a", "m")+turn("/b", "m")+turn("/c", "m"))
+	ctx, cancel := context.WithCancel(bg)
+	defer cancel()
+	var seen []string
+	f.Excluded = func(dir string) bool {
+		if seen = append(seen, dir); dir == "/a" {
+			cancel()
+		}
+		return false
+	}
+	if err := f.Pull(ctx, f.files[rel], f); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want Canceled", err)
+	}
+	same(t, "the thread", st, thread, "", text)
+	next := follow(st, root) // another process, with what the first one kept
+	next.Excluded, next.Looked, next.files = f.Excluded, f.Looked, f.files
+	must(t, next.pull(rel))
+	must(t, next.pull(rel))
+	same(t, "the thread", st, thread, "", text, more)
+	if want := []string{"/first", "/a", "/b", "/c"}; !slices.Equal(seen, want) {
+		t.Errorf("the folders asked about = %v, want %v", seen, want)
+	}
+}
+
 // Two processes can store one file at a time, as the backfill beside the
 // daemon.
 func TestTwoCapturesOfOneFile(t *testing.T) {

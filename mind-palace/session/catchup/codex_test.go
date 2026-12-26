@@ -733,6 +733,118 @@ func TestCodexExcludedFolders(t *testing.T) {
 	g.same(codexThread, "", text)
 }
 
+// secretFixture is a relay that excludes /secret, with a session that it sent.
+func secretFixture(t *testing.T) (f *codexFixture, path, text string) {
+	f = newCodexFixture(t)
+	f.c.ExcludePaths = []string{"/secret"}
+	f.c.Excluded = func(dir string) bool { return dir == "/secret" }
+	text = rollout(codexThread, codexThread, created, "/w", 1)
+	path = f.write(codexName("10-00-00", codexThread), text)
+	f.clean(path)
+	return f, path, text
+}
+
+// A file that came after the last run can say that the session is in an
+// excluded folder. No new line of another file goes out before it was looked
+// at, whether the event names it or not.
+func TestCodexAnExcludedFileIsFoundBeforeNewLinesAreSent(t *testing.T) {
+	for name, hidden := range map[string]string{
+		"first line": rollout(codexChild, codexThread, "2026-12-23T10:00:05Z", "/secret", 1),
+		"later":      rollout(codexChild, codexThread, "2026-12-23T10:00:05Z", "/w", 1) + codexTurn("/secret", "m"),
+	} {
+		for _, named := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, named %v", name, named), func(t *testing.T) {
+				f, path, text := secretFixture(t)
+				appendTo(t, path, codexLines("the helper's answer", 1))
+				child := f.write(codexName("10-00-05", codexChild), hidden)
+				if named {
+					f.clean(path, child)
+				} else {
+					f.clean(path)
+				}
+				f.clean(path)
+				f.same(codexThread, "", text)
+				f.same(codexThread, codexChild, "")
+			})
+		}
+	}
+	t.Run("a file that was looked at before", func(t *testing.T) {
+		f, path, text := secretFixture(t)
+		sub := rollout(codexChild, codexThread, "2026-12-23T10:00:05Z", "/w", 3)
+		child := f.write(codexName("10-00-05", codexChild), sub)
+		f.clean(path, child)
+		// Written anew, and longer: the folder is before the part that was read.
+		write(t, child, rollout(codexChild, codexThread, "2026-12-23T10:00:05Z", "/secret", 9))
+		appendTo(t, path, codexLines("the helper's answer", 1))
+		f.clean(path)
+		f.same(codexThread, "", text)
+		f.same(codexThread, codexChild, sub)
+	})
+}
+
+// What cannot be looked at may be of the session and in an excluded folder.
+func TestCodexNothingIsSentWhileAFileCannotBeChecked(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	f, path, text := secretFixture(t)
+	more := codexLines("later", 1)
+	appendTo(t, path, more)
+	child := f.write(codexName("10-00-05", codexChild), rollout(codexChild, codexThread, "2026-12-23T10:00:05Z", "/w", 1))
+	if err := os.Chmod(child, 0); err != nil {
+		t.Skip(err)
+	}
+	if rep := f.relay(path); len(rep.Notes) == 0 || !strings.Contains(rep.Notes[0], filepath.Base(child)) {
+		t.Errorf("notes = %q, want one that names the file that cannot be read", rep.Notes)
+	}
+	f.clean(path) // noted once
+	f.same(codexThread, "", text)
+	if err := os.Chmod(child, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.forgetTries(codexThread)
+	f.clean(path)
+	f.same(codexThread, "", text, more)
+
+	// A first line that is being written says nothing yet.
+	other := f.write(codexName("10-00-06", codexOther), `{"type":"session_meta",`)
+	appendTo(t, path, more)
+	f.clean(path)
+	f.same(codexThread, "", text, more)
+	f.aged(other, 2*time.Minute) // it is left like that
+	f.clean(path)
+	f.same(codexThread, "", text, more, more)
+}
+
+// A file that was looked through and did not change is not opened again, also
+// not by a later process. One that cannot be read any more shows it.
+func TestCodexCheckedFilesAreNotReadAgain(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	f, path, text := secretFixture(t)
+	child := f.write(codexName("10-00-05", codexChild), rollout(codexChild, codexThread, "2026-12-23T10:00:05Z", "/w", 1))
+	other := f.write(codexName("10-00-06", codexOther), rollout(codexOther, codexOther, created, "/w", 1))
+	f.aged(child, time.Hour) // the sweep passes them
+	f.aged(other, time.Hour)
+	f.clean(path, child, other)
+	appendTo(t, path, codexLines("one", 1))
+	f.clean(path)
+	for _, p := range []string{child, other} {
+		if err := os.Chmod(p, 0); err != nil {
+			t.Skip(err)
+		}
+	}
+	appendTo(t, path, codexLines("two", 1))
+	f.clean(path)
+	f.same(codexThread, "", text, codexLines("one", 1), codexLines("two", 1))
+	for name, raw := range f.states() {
+		if strings.Contains(name, "looked") && strings.Contains(raw, `"/w"`) {
+			t.Errorf("%s names a folder: %s", name, raw)
+		}
+	}
+}
+
 // states is the content of the state files, by name.
 func (f *codexFixture) states() map[string]string {
 	f.t.Helper()

@@ -380,10 +380,28 @@ type Capture struct {
 	// Chunk is about how many bytes of a file make a batch, chunkBytes when it
 	// is 0. Stored may change it for the next one.
 	Chunk int64
+	// Looked is how far each file was looked through for an excluded folder, by
+	// its path. A caller that keeps it for the next process, which has to have
+	// the same Excluded, spares that one the reads.
+	Looked map[string]Looked
 
-	excluded map[string]bool   // sessions seen in an excluded folder
-	checked  map[string]Cursor // how far sessionExcluded read each file
-	metas    map[string]Meta   // the first lines sessionExcluded read, by file
+	excluded map[string]bool      // sessions seen in an excluded folder
+	began    map[string]time.Time // when sessions began, for sessionExcluded
+}
+
+// Looked says that a file has no excluded folder in the lines before Offset.
+type Looked struct {
+	// SessionID is the session that its first line names. A file of a session
+	// that was not asked about has no Offset.
+	SessionID string `json:"session_id"`
+	// Size and ModTime are those of the file at the last look that came to its
+	// end. While it has them, nothing in it is new.
+	Size    int64     `json:"size"`
+	ModTime time.Time `json:"mtime"`
+	Offset  int64     `json:"offset,omitempty"`
+	// LastStart and LastHash are as in Cursor.
+	LastStart int64  `json:"last_start,omitempty"`
+	LastHash  string `json:"last_hash,omitempty"`
 }
 
 // chunkBytes is about how much of a file is held at once.
@@ -424,6 +442,9 @@ func (c *Capture) Pull(ctx context.Context, r *Rollout, others Others) error {
 				if known, err = c.free(ctx, r, f, size); err != nil {
 					return err
 				}
+				if err := c.sessionExcluded(ctx, r, others); err != nil {
+					return err
+				}
 			}
 		}
 		if !known {
@@ -442,6 +463,7 @@ func (c *Capture) Pull(ctx context.Context, r *Rollout, others Others) error {
 	if err := c.store(ctx, r, f, size); err != nil {
 		return err
 	}
+	c.looked(r.Rel, r.SessionID, r.Cursor, info)
 	if seen, _ := doc["last_seen"].(time.Time); info.ModTime().After(seen) {
 		return c.Store.TouchSession(ctx, c.AccountID, r.SessionID, info.ModTime())
 	}
@@ -533,20 +555,25 @@ func (r *Rollout) unchanged(f *os.File, size int64) error {
 	if hash(first) != r.Head {
 		return &Stopped{Rewritten}
 	}
-	if r.LastHash == "" {
-		return nil
+	if same, err := r.lastLine(f); err != nil || same {
+		return err
+	}
+	return &Stopped{Rewritten}
+}
+
+// lastLine reports whether the last line before the cursor is still there.
+func (c *Cursor) lastLine(f io.ReaderAt) (same bool, err error) {
+	if c.LastHash == "" {
+		return true, nil
 	}
 	last := ""
-	err = eachLine(f, r.LastStart, r.Offset, func(l rawLine) error {
-		if l.end == r.Offset {
+	err = eachLine(f, c.LastStart, c.Offset, func(l rawLine) error {
+		if l.end == c.Offset {
 			last = l.hash()
 		}
 		return nil
 	})
-	if err == nil && last != r.LastHash {
-		err = &Stopped{Rewritten}
-	}
-	return err
+	return last == c.LastHash, err
 }
 
 // place finds the seq of the file's first line and how much of the file is
@@ -577,7 +604,7 @@ func (c *Capture) place(ctx context.Context, rel string, f *os.File, size int64,
 
 	marks, err := c.index(r, f, size)
 	if err == nil {
-		err = c.sessionExcluded(r, others)
+		err = c.sessionExcluded(ctx, r, others)
 	}
 	if err != nil {
 		return r, nil, err
@@ -613,6 +640,9 @@ func (c *Capture) index(r *Rollout, f *os.File, size int64) (marks []Cursor, err
 		}
 		return c.mayStore(r.SessionID, at.take(l, nil)...)
 	})
+	if err == nil {
+		c.looked(r.Rel, r.SessionID, at, nil) // for the other files of the session
+	}
 	return append(marks, at), err
 }
 
@@ -635,8 +665,10 @@ func (c *Capture) mayStore(sessionID string, folders ...string) error {
 
 // sessionExcluded looks for an excluded folder in the other files of r's
 // session, those of its own thread and those of its subagents. One is enough,
-// and it may not have been read yet, or not in this process.
-func (c *Capture) sessionExcluded(r *Rollout, others Others) error {
+// and it may not have been read yet, or not in this process. An error means
+// that a file could not be looked at. Nothing may be stored then, because it
+// can be the one.
+func (c *Capture) sessionExcluded(ctx context.Context, r *Rollout, others Others) error {
 	if c.Excluded == nil {
 		return nil
 	}
@@ -644,69 +676,130 @@ func (c *Capture) sessionExcluded(r *Rollout, others Others) error {
 	if err != nil {
 		return err
 	}
-	// A subagent's file is not older than its session, which spares the first
-	// lines of most files. The minute is for a file system's coarse times. Only
-	// the first file of the thread, the one without an id of its own, says when
-	// the session began.
-	var began time.Time
-	if own := OfThread(files, r.SessionID); len(own) > 0 && rolloutName.FindStringSubmatch(filepath.Base(own[0]))[2] == "" {
-		began, _ = time.Parse(time.RFC3339, c.metaOfFile(own[0]).Created)
-		began = began.Add(-time.Minute)
-	}
+	began := c.beginning(r.SessionID, files)
 	for _, f := range files {
-		if f.Rel == r.Rel || f.ModTime.Before(began) || c.metaOfFile(f.Rel).SessionID != r.SessionID {
+		if f.Rel == r.Rel || f.ModTime.Before(began) {
 			continue
 		}
-		if err := c.fileExcluded(r.SessionID, f.Rel); err != nil {
+		if err := c.fileExcluded(ctx, r.SessionID, f); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// metaOfFile is what the first line of the file at rel says, nothing for a
-// file without one. It is read once.
-func (c *Capture) metaOfFile(rel string) Meta {
-	m, known := c.metas[rel]
-	if known {
-		return m
+// beginning is when the session began, zero when that is not known. A
+// subagent's file is not older than its session, which spares the first lines
+// of most files. The minute is for a file system's coarse times. Only the first
+// file of the thread, the one without an id of its own, says it.
+func (c *Capture) beginning(sessionID string, files []File) time.Time {
+	at, known := c.began[sessionID]
+	if own := OfThread(files, sessionID); !known && len(own) > 0 && rolloutName.FindStringSubmatch(filepath.Base(own[0]))[2] == "" {
+		m, _ := c.Root.Meta(own[0])
+		created, err := time.Parse(time.RFC3339, m.Created)
+		if err != nil {
+			return time.Time{}
+		}
+		if c.began == nil {
+			c.began = map[string]time.Time{}
+		}
+		at = created.Add(-time.Minute)
+		c.began[sessionID] = at
 	}
-	m, err := c.Root.Meta(rel)
-	var stopped *Stopped
-	if err != nil && !errors.As(err, &stopped) {
-		return m
-	}
-	if c.metas == nil {
-		c.metas = map[string]Meta{}
-	}
-	c.metas[rel] = m
-	return m
+	return at
 }
 
-// fileExcluded looks for an excluded folder in what the file at rel has more
-// than at the last look.
-func (c *Capture) fileExcluded(sessionID, rel string) error {
-	f, err := c.Root.Open(rel)
+// fileExcluded looks for an excluded folder in what a file of the session has
+// more than at the last look. A file that did not change since is not opened.
+func (c *Capture) fileExcluded(ctx context.Context, sessionID string, file File) error {
+	if err := cmp.Or(ctx.Err(), c.mayStore(sessionID)); err != nil {
+		return err
+	}
+	last := c.Looked[file.Rel]
+	if last.Size == file.Size && last.ModTime.Equal(file.ModTime) && last.SessionID != "" && (last.SessionID != sessionID || last.Offset > 0) {
+		return nil
+	}
+	unchecked := func(err error) error {
+		return fmt.Errorf("a file that can be of the session cannot be looked through for an excluded folder: %w", err)
+	}
+	f, err := c.Root.Open(file.Rel)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // it went away
+	}
 	if err != nil {
-		return nil // it went away, and its own Pull reports the rest
+		return unchecked(err)
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return err
+		return unchecked(err)
 	}
-	at := c.checked[rel]
-	if info.Size() < at.Offset {
+	at := Cursor{Offset: last.Offset, LastStart: last.LastStart, LastHash: last.LastHash}
+	same := at.Offset > 0 && at.Offset <= info.Size()
+	if same {
+		if same, err = at.lastLine(f); err != nil {
+			return unchecked(err)
+		}
+	}
+	if !same {
 		at = Cursor{}
+		var stopped *Stopped
+		m, err := c.Root.Meta(file.Rel)
+		switch ago := time.Since(info.ModTime()); {
+		case errors.Is(err, fs.ErrNotExist):
+			return nil
+		case errors.Is(err, ErrUnfinished):
+			if ago.Abs() < firstLineTime {
+				return ErrWait
+			}
+			return nil // it was left like that, and its end is a change
+		case err != nil && !errors.As(err, &stopped):
+			return unchecked(err)
+		}
+		thread, _ := ThreadOf(filepath.Base(file.Rel))
+		last.SessionID = cmp.Or(m.SessionID, thread)
 	}
-	if err := eachLine(f, at.Offset, info.Size(), func(l rawLine) error { return c.mayStore(sessionID, at.take(l, nil)...) }); err != nil {
+	if last.SessionID != sessionID {
+		c.looked(file.Rel, last.SessionID, at, info)
+		return nil
+	}
+	err = eachLine(f, at.Offset, info.Size(), func(l rawLine) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return c.mayStore(sessionID, at.take(l, nil)...)
+	})
+	switch {
+	case errors.Is(err, ErrExcluded):
 		return err
+	case err != nil && ctx.Err() != nil:
+		c.looked(file.Rel, sessionID, at, nil) // the next look goes on there
+		return ctx.Err()
+	case err != nil:
+		return unchecked(err)
 	}
-	if c.checked == nil {
-		c.checked = map[string]Cursor{}
-	}
-	c.checked[rel] = at
+	c.looked(file.Rel, sessionID, at, info)
 	return nil
+}
+
+// firstLineTime is how long a file whose first line has no end may be one that
+// is being written.
+const firstLineTime = time.Minute
+
+// looked notes that a file has no excluded folder before the cursor. info is
+// that of the file before it was read to its end, nil when it was not.
+func (c *Capture) looked(rel, sessionID string, at Cursor, info fs.FileInfo) {
+	if c.Excluded == nil {
+		return
+	}
+	l := Looked{SessionID: sessionID, Size: -1, Offset: at.Offset, LastStart: at.LastStart, LastHash: at.LastHash}
+	if info != nil {
+		l.Size, l.ModTime = info.Size(), info.ModTime()
+	}
+	if c.Looked == nil {
+		c.Looked = map[string]Looked{}
+	}
+	c.Looked[rel] = l
 }
 
 // firstSeq is the seq of the file's first line.

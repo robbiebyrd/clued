@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,7 +19,7 @@ import (
 
 // The state of the Codex catch-up lies beside that of Claude Code's sessions:
 // codex.json for the whole folder, and codex-<hash of the id>.json for each
-// session. It holds paths, ids, numbers, hashes and times, and nothing of what
+// session, with codex-<hash>-looked.json when folders are excluded. It holds paths, ids, numbers, hashes and times, and nothing of what
 // a line says. What the server has is what counts: a state that is lost,
 // damaged or of another version costs time and no line.
 const (
@@ -31,6 +32,9 @@ const (
 	maxCodexEntry = 16 << 10
 	// maxCodexState is the largest state that is read.
 	maxCodexState = maxCodexFiles*maxCodexEntry + 1<<20
+	// maxCodexLooked bounds the files of which is kept how far they were
+	// looked through. The ones that changed last are kept.
+	maxCodexLooked = 10000
 	// maxCodexNoted bounds the paths that were noted.
 	maxCodexNoted = 32
 	// codexKeep is how long a session's state is kept after its last change.
@@ -189,6 +193,63 @@ func (r *codexRun) saveSession(id string, st codexSessionState) {
 	raw, err := json.Marshal(st)
 	if err == nil {
 		err = writeFile(r.sessionPath(id), raw)
+	}
+	if err != nil {
+		r.note("the state cannot be saved: %v", err)
+	}
+}
+
+// codexLooked is how far the files that can be of a session were looked
+// through for an excluded folder.
+type codexLooked struct {
+	Version int                     `json:"version"`
+	Rules   string                  `json:"rules"`
+	Files   map[string]codex.Looked `json:"files"` // by the path below the root
+}
+
+func (r *codexRun) lookedPath(id string) string {
+	return filepath.Join(r.StateDir, "codex-"+shortHash(id)+"-looked.json")
+}
+
+// loadLooked is what earlier runs looked through, nil when that was by other
+// excludePaths.
+func (r *codexRun) loadLooked(id string) map[string]codex.Looked {
+	var st codexLooked
+	if r.Excluded == nil || !readState(r.lookedPath(id), &st) || st.Version != codexStateVersion || st.Rules != r.rules {
+		return nil
+	}
+	maps.DeleteFunc(st.Files, func(_ string, l codex.Looked) bool {
+		return l.LastStart < 0 || l.LastStart > l.Offset || (l.Offset == 0) != (l.LastHash == "")
+	})
+	return st.Files
+}
+
+// saveLooked keeps what was looked through. An excluded session needs no look
+// any more.
+func (r *codexRun) saveLooked(id string, files map[string]codex.Looked, excluded bool) {
+	if excluded {
+		os.Remove(r.lookedPath(id))
+		return
+	}
+	if r.Excluded == nil || len(files) == 0 {
+		return
+	}
+	if !r.listed.IsZero() {
+		there := make(map[string]bool, len(r.files))
+		for _, f := range r.files {
+			there[f.Rel] = true
+		}
+		maps.DeleteFunc(files, func(rel string, _ codex.Looked) bool { return !there[rel] })
+	}
+	if len(files) > maxCodexLooked {
+		byTime := slices.SortedFunc(maps.Keys(files), func(a, b string) int { return files[a].ModTime.Compare(files[b].ModTime) })
+		for _, rel := range byTime[:len(files)-maxCodexLooked] {
+			delete(files, rel)
+		}
+	}
+	raw, err := json.Marshal(codexLooked{Version: codexStateVersion, Rules: r.rules, Files: files})
+	if err == nil {
+		err = writeFile(r.lookedPath(id), raw)
 	}
 	if err != nil {
 		r.note("the state cannot be saved: %v", err)

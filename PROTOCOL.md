@@ -1303,7 +1303,7 @@ a minute, and at one that does not every ten minutes.
 | `copy` | The same file is there under another name or in another folder, and that one is stored |
 | `not-taken` | The store did not keep the file's entry, as a server older than `rollout_files` |
 | `store-error` | The store has failed for this file for 3 minutes |
-| `unreadable` | The file, or its folder, could not be read for 3 minutes |
+| `unreadable` | The file, or its folder, could not be read for 3 minutes. With `excludePaths`, also when that is so of another file that can be of the session |
 
 The last two pass by themselves. The daemon logs the first failure and tries
 again after 2 seconds, doubled up to a minute, and it takes the file off the list
@@ -1320,9 +1320,12 @@ is one session with its subagents: a single file with such a folder, of the
 session's own thread or of a subagent, stops all of them. The folder can be a
 `file:` address; one that cannot be decoded counts as excluded. Before anything of
 a file is stored, that file and the others of its session are looked through for
-such a folder, however old they are, so a restart comes to the same answer. With
-`excludePaths` set, that reads the first line of the files that changed since the
-session began. When the folder changes later, what was stored before stays, and
+such a folder, however old they are, so a restart comes to the same answer. Before
+later lines of it are stored, the others are looked through again, as far as they are
+new or changed. With `excludePaths` set, that reads the first line of the files that
+changed since the session began, because each can be one of the session. When one of
+them cannot be read, nothing is stored until it can (`unreadable`). A file whose first
+line has no end yet is waited for until a minute after its last change. When the folder changes later, what was stored before stays, and
 nothing from the batch with the change on is stored, also after the session leaves
 the folder.
 
@@ -1601,6 +1604,17 @@ status` keeps under `limits/`, or else the server's newest one.
    "files": {"2026/12/23/rollout-….jsonl": {"rel": "…", "session_id": "…", "thread_id": "…", "subagent": true, "created": "…", "first_cwd": "…",
      "head": "<SHA-256 of the first line>", "first_seq": 0, "offset": 0, "lines": 0, "cwd": "…", "model": "…", "last_start": 0, "last_hash": "…", "next": 0,
      "size": 0, "mtime": "…", "done": true, "stopped": "<reason>", "tried": "…", "failures": 0, "session_model": "…"}}}
+  ```
+
+- `codex-<the same>-looked.json`, only with `excludePaths`: how far the files that can
+  be of the session were looked through for an excluded folder (section 4.3.1), at most
+  10,000 files. One that has the same size and time is not opened again. A file of
+  another session has no `offset`. A run that is cut off in it goes on there the next
+  time:
+
+  ```json
+  {"version": 1, "rules": "<hash of excludePaths>",
+   "files": {"2026/12/23/rollout-….jsonl": {"session_id": "…", "size": 0, "mtime": "…", "offset": 0, "last_start": 0, "last_hash": "…"}}}
   ```
 
 - `codex.lock`, `codex-sweep.lock` and `codex-00.lock` to `codex-63.lock`, which the

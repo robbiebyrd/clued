@@ -66,7 +66,8 @@ the transcripts to the server, so they must be installed and trusted
 
 - Every line is stored as Codex wrote it, with redaction and `excludePaths`
   applied. A session that enters an excluded folder, itself or by a subagent,
-  stores nothing more.
+  stores nothing more. While a file that
+  may be of the session cannot be read, nothing of the session is stored.
 - A subagent's lines go under the session that started it.
 - Hook events come from Codex's own hooks
   ([Codex hooks](other-agents.md#codex-hooks-opt-in)), which run only after you
