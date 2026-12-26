@@ -844,6 +844,68 @@ func TestCodexAnExcludedFileIsFoundBeforeNewLinesAreSent(t *testing.T) {
 	})
 }
 
+// secretLines are lines that name the folder /secret in each way that Codex
+// has for it.
+var secretLines = map[string]string{
+	"turn_context":        codexTurn("/secret", "m"),
+	"session_meta":        `{"type":"session_meta","payload":{"id":"x","cwd":"/secret"}}` + "\n",
+	"command end":         `{"type":"event_msg","payload":{"type":"exec_command_end","call_id":"c","command":["cat","x"],"cwd":"/secret","exit_code":0}}` + "\n",
+	"item":                `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"c","command":["cat","x"],"cwd":"/secret","status":"completed"}}}` + "\n",
+	"item, address":       `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"c","command":["cat","x"],"cwd":"file:///secret","status":"completed"}}}` + "\n",
+	"workdir":             `{"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"c","arguments":"{\"cmd\":\"cat x\",\"workdir\":\"/secret\"}"}}` + "\n",
+	"workdir, address":    `{"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"c","arguments":"{\"cmd\":\"cat x\",\"workdir\":\"file:///secret\"}"}}` + "\n",
+	"local shell":         `{"type":"response_item","payload":{"type":"local_shell_call","call_id":"c","status":"completed","action":{"type":"exec","command":["cat","x"],"working_directory":"/secret"}}}` + "\n",
+	"undecodable address": `{"type":"event_msg","payload":{"type":"exec_command_end","call_id":"c","command":["cat","x"],"cwd":"file://%zz"}}` + "\n",
+}
+
+// A command that ran in an excluded folder ends the session, as a turn there
+// does: each hook is a new process, so the state has to say it, and when the
+// state is lost the look through the file finds it again.
+func TestCodexACommandInAnExcludedFolderEndsTheSession(t *testing.T) {
+	for name, secret := range secretLines {
+		for _, sub := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, subagent %v", name, sub), func(t *testing.T) {
+				f := newCodexFixture(t)
+				f.c.ExcludePaths = []string{"/secret"}
+				f.c.Excluded = redact.ExcludedFolder(f.c.ExcludePaths)
+				run := func(paths ...string) {
+					t.Helper()
+					var err error
+					// A new process has a store of its own.
+					if f.c.Store, err = redact.FromConfig(f.st, session.Config{ExcludePaths: f.c.ExcludePaths}); err != nil {
+						t.Fatal(err)
+					}
+					f.clean(paths...)
+				}
+				text := rollout(codexThread, codexThread, created, "/w", 1)
+				path := f.write(codexName("10-00-00", codexThread), text)
+				in, subText := path, ""
+				if sub {
+					subText = rollout(codexChild, codexThread, "2026-12-23T10:00:05Z", "/w", 1)
+					in = f.write(codexName("10-00-05", codexChild), subText)
+				}
+				run(path, in)
+				f.same(codexThread, "", text)
+				appendTo(t, in, codexLines("before", 1)+secret)
+				run(in)
+				appendTo(t, in, codexLines("the answer quotes the file", 1))
+				run(in)
+				if !strings.Contains(f.states()["codex-"+shortHash(codexThread)+".json"], `"excluded":true`) {
+					t.Error("the state does not say that the session is excluded")
+				}
+				if err := os.RemoveAll(f.stateDir); err != nil {
+					t.Fatal(err)
+				}
+				appendTo(t, path, codexLines("more", 1))
+				run(path, in)
+				run(path, in)
+				f.same(codexThread, "", text)
+				f.same(codexThread, codexChild, subText)
+			})
+		}
+	}
+}
+
 // What cannot be looked at may be of the session and in an excluded folder.
 func TestCodexNothingIsSentWhileAFileCannotBeChecked(t *testing.T) {
 	if os.Getuid() == 0 {

@@ -735,7 +735,7 @@ func (c *Capture) index(r *Rollout, f *os.File, size int64) (marks []Cursor, err
 		if at.Lines%linebatch.MaxLines == 0 {
 			marks = append(marks, at)
 		}
-		return c.mayStore(r.SessionID, at.take(l, nil)...)
+		return c.mayStoreLine(r.SessionID, &at, l, nil)
 	})
 	if err == nil {
 		c.lookedThrough(r.Rel, r.SessionID, at, nil, false) // for the other files of the session
@@ -758,6 +758,17 @@ func (c *Capture) mayStore(sessionID string, folders ...string) error {
 		return ErrExcluded
 	}
 	return nil
+}
+
+// mayStoreLine moves the cursor behind a line of the session and is mayStore for
+// the folders that the line names. out, when it is not nil, becomes the line.
+func (c *Capture) mayStoreLine(sessionID string, at *Cursor, l rawLine, out *Line) error {
+	seq := at.Lines
+	line := at.take(l, out, c.Excluded != nil)
+	if c.Excluded == nil || line == nil {
+		return nil
+	}
+	return c.mayStore(sessionID, foldersOf(seq, line)...)
 }
 
 // sessionExcluded looks for an excluded folder in the other files of r's
@@ -869,7 +880,7 @@ func (c *Capture) fileExcluded(ctx context.Context, sessionID string, file File)
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		return c.mayStore(sessionID, at.take(l, nil)...)
+		return c.mayStoreLine(sessionID, &at, l, nil)
 	})
 	switch {
 	case errors.Is(err, ErrExcluded):
@@ -1194,7 +1205,7 @@ func (r *Rollout) resume(ctx context.Context, f *os.File, size int64, marks []Cu
 		if has && text != "" && !sameLine(text, string(l.text)) {
 			return &Stopped{Rewritten}
 		}
-		at.take(l, nil)
+		at.take(l, nil, false)
 		if hole = hole || !has && !l.blank(); !hole {
 			r.Cursor = at
 		}
@@ -1303,7 +1314,7 @@ func (c *Capture) store(ctx context.Context, r *Rollout, f *os.File, size int64)
 				return errFull
 			}
 			var line Line
-			if err := c.mayStore(r.SessionID, at.take(l, &line)...); err != nil {
+			if err := c.mayStoreLine(r.SessionID, &at, l, &line); err != nil {
 				return err
 			}
 			switch {
@@ -1424,7 +1435,7 @@ func (r Root) Folder(rel, sessionID string) (dir string, ok bool) {
 	at := Cursor{Cwd: m.Cwd}
 	// The first line of a part that begins in the middle does not decode.
 	err = eachLine(f, max(0, info.Size()-maxFolderTail), info.Size(), func(l rawLine) error {
-		at.take(l, nil)
+		at.take(l, nil, false)
 		return nil
 	})
 	return at.Cwd, err == nil
@@ -1527,23 +1538,22 @@ func firstLine(f io.ReaderAt, size int64) ([]byte, error) {
 	return first, nil
 }
 
-// take moves the cursor behind a line and returns the folders that the line
-// names. out, when it is not nil, becomes the line.
-func (c *Cursor) take(l rawLine, out *Line) (folders []string) {
+// take moves the cursor behind a line. out, when it is not nil, becomes the
+// line. It returns the decoded line when folders is set and the line can name
+// one, and nil otherwise.
+func (c *Cursor) take(l rawLine, out *Line, folders bool) session.Doc {
 	var value any
-	if !l.long && (out != nil || bytes.Contains(l.text, []byte("turn_context")) || bytes.Contains(l.text, []byte("session_meta"))) {
+	folders = folders && namesFolder(l.text)
+	if !l.long && (out != nil || folders || bytes.Contains(l.text, []byte("turn_context"))) {
 		value = decodeLine(string(l.text))
 	}
 	line, _ := value.(map[string]any)
-	payload := session.Doc(line).Map("payload")
-	if kind := line["type"]; kind == "turn_context" || kind == "session_meta" {
+	if line["type"] == "turn_context" {
+		payload := session.Doc(line).Map("payload")
 		if cwd, _ := payload.String("cwd"); cwd != "" {
-			folders = append(folders, cwd)
-			if kind == "turn_context" {
-				c.Cwd = cwd
-			}
+			c.Cwd = cwd
 		}
-		if model, _ := payload.String("model"); model != "" && kind == "turn_context" {
+		if model, _ := payload.String("model"); model != "" {
 			c.Model = model
 		}
 	}
@@ -1553,7 +1563,10 @@ func (c *Cursor) take(l rawLine, out *Line) (folders []string) {
 	c.LastStart, c.LastHash = l.start, l.hash()
 	c.Offset = l.end
 	c.Lines++
-	return folders
+	if !folders {
+		return nil
+	}
+	return line
 }
 
 // decodeLine is what a line decodes to, as capture stores it: one that is not

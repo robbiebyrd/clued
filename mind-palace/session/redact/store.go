@@ -14,6 +14,7 @@ import (
 	"github.com/robbiebyrd/clued/mind-palace/session"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline"
 	"github.com/robbiebyrd/clued/mind-palace/session/agentline/value"
+	"github.com/robbiebyrd/clued/mind-palace/session/agents/codex"
 )
 
 // Paths are the excludePaths globs (filepath.Match syntax, a leading ~
@@ -252,33 +253,16 @@ func isAddress(path string) bool {
 }
 
 // excludesLine is excludes for a transcript line: by the folder sent with it
-// and those the line itself names. A line of another agent than Claude Code
-// need not name one, so the folder sent with it is what a store that has seen
-// nothing else of the session, such as a server just started, goes by. The
-// folders the line has in its own fields count beside its record's, which has
-// none for an agent without an adapter, a line the adapter panicked on, the
-// history a Codex file copies from its parent and an address that cannot be
-// decoded.
+// and those the line itself names (codex.LineFolders, which goes for a line of
+// any agent). A line of another agent than Claude Code need not name one, so the
+// folder sent with it is what a store that has seen nothing else of the session,
+// such as a server just started, goes by.
 func (s *Store) excludesLine(accountID, sessionID, agent, cwd string, seq int, line any) bool {
 	if len(s.Exclude) == 0 || s.isExcluded(accountID, sessionID) {
 		return s.isExcluded(accountID, sessionID)
 	}
-	l := value.Object(line)
-	payload, r := value.Object(l["payload"]), agentline.Decode(agent, seq, line)
-	folders := []string{cwd, r.Cwd, value.Str(l, "cwd"), value.Str(payload, "cwd"),
-		value.Str(value.Object(payload["item"]), "cwd")}
-	for _, e := range r.Events {
-		if e.Action == nil || e.Action.Canonical == nil || e.Action.Canonical.ShellCommand == nil {
-			continue
-		}
-		// A plain path is the record's when it is a whole one.
-		for _, key := range []string{"workdir", "working_directory"} {
-			if dir := value.Str(e.Action.Arguments, key); isAddress(dir) {
-				folders = append(folders, dir)
-			}
-		}
-	}
-	return s.excludes(accountID, sessionID, folders...)
+	folders := codex.LineFolders(line, agentline.Decode(agent, seq, line))
+	return s.excludes(accountID, sessionID, append(folders, cwd)...)
 }
 
 func (s *Store) UpsertSession(ctx context.Context, in session.Session) error {
