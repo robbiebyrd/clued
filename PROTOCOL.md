@@ -1680,7 +1680,7 @@ keeps the write's `at` in Unix nanoseconds as `live_state_seen_ns`, its
 ordering key, which is not returned with the session. A write at exactly
 the same time is taken, so of two events stored in the same instant the one
 written last wins. The check and the write are one atomic step (on MongoDB
-a conditional pipeline update, which needs MongoDB 4.2 or later). The daemon also writes one session's states one at a time, in the
+a conditional pipeline update; the driver accepts MongoDB 4.4 or later). The daemon also writes one session's states one at a time, in the
 order of their `at` (it handles hook events concurrently), so the
 store normally sees them in order; the rule guards against what still
 arrives late, such as two `hook run --background` processes of one session in remote

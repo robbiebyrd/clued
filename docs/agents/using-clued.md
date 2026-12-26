@@ -113,12 +113,12 @@ tools behave the same unless this table says otherwise.
 |---|---|
 | `find_sessions` | Works; `agent: "codex"` keeps only Codex's sessions. They have no title |
 | `get_session_context`, `get_full_session`, `read_transcript`, `get_lines` | Work. A Codex line is Codex's own JSON, not Claude Code's; `agent_line` beside it has the same shape for both |
-| `search_transcripts`, `search_semantic`, `find_errors`, `get_activities`, `get_digest`, `usage` | Work. They find Codex sessions only when the user has turned `codexCapture` on |
+| `search_transcripts`, `search_semantic`, `find_errors`, `get_activities`, `get_digest`, `usage` | Work. They find Codex sessions only when the user has turned `codexCapture` on or has [imported](../codex.md#import-old-sessions) them |
 | `search_commands`, `file_history` | Work. They find Codex sessions only when clued's Codex hooks are installed; `file_history` gives no line spans for a Codex edit |
 | `get_limits` | Works. Codex samples come from its session files (`codexCapture`), without cost or version |
 | `search_memory`, `remember`, `forget_memory` | Work. Automatic notes of a Codex session need the hooks and `codexCapture` |
-| `restore_session` | **Not for a Codex session**: it writes Claude Code's layout, which `codex resume` does not read and clued later takes for a Claude Code session. Claude Code's sessions restore as usual |
-| `forget_session`, `export_session` | Work. A Codex session comes back after `forget_session` when Codex changes its file, and when the daemon restarts within 24 hours of the file's last change; [clued in Codex](../codex.md#what-is-recorded) says how to keep it out |
+| `restore_session` | Works for both. A Codex session goes back into Codex's sessions folder; leave out `project_path` and `projects_dir`, which are refused for it. Give the user the `resume_command` of the result and its `notice`, when it has one: text that was masked at capture stays masked. It never replaces a file. When it refuses, the error names the cause and [clued in Codex](../codex.md#when-it-refuses) says what to do |
+| `forget_session`, `export_session` | Work. A Codex session comes back after `forget_session` when Codex changes its file, when the daemon restarts within 24 hours of the file's last change, and with the next import; [clued in Codex](../codex.md#what-is-recorded) says how to keep it out |
 | `prime_context`, `render_context`, `list_context_templates` | Work on the repository of the call. "The current session" is the newest captured one of the directory, since Codex does not say which session calls |
 | `code_search`, `code_symbol`, `code_neighbors`, `code_outline`, `code_context`, `code_impact` | Work as in Claude Code: remote mode, project indexed |
 | `plan_*`, `story_*`, `getConfig`, `sync` | Work. A change made from Codex names no session in the document |

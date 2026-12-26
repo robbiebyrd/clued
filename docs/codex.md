@@ -10,7 +10,8 @@ it. clued gives Codex:
 - **Guards** that keep plan and story files valid, warn when another agent
   has just edited the same file, and make the agent go on when it stops early.
 - **A record** of your Codex sessions that both Codex and Claude Code can
-  search. This part is off until you turn it on.
+  search, and that can bring a lost session back for `codex resume`. This part is
+  off until you turn it on.
 
 It was checked with codex-cli 0.179.0 on Linux. It is built for macOS too. On
 Windows the hooks of step 3 do not work.
@@ -147,7 +148,11 @@ The next session you start in Codex or Claude Code starts it again.
 
 clued reads Codex's session files from `~/.codex/sessions`, or
 `$CODEX_HOME/sessions`. Set `codexSessionsDir` in the config file if yours are
-somewhere else. While `codexCapture` is off, clued opens nothing in that folder.
+somewhere else. While `codexCapture` is off, the daemon opens nothing in that
+folder.
+
+This stores the sessions of the last day and those to come. For the older ones, see
+[Import old sessions](#import-old-sessions).
 
 ## 5. Check that it works
 
@@ -184,7 +189,8 @@ least two prompts.
 - Each line is kept as Codex wrote it, except for what `redactAtCapture` masks.
 - A subagent's lines are stored with the session that started it.
 - The daemon follows files that changed in the last 24 hours. An older session is
-  stored, from its start, once you go on with it in Codex.
+  stored, from its start, once you go on with it in Codex or
+  [import it](#import-old-sessions).
 
 Not recorded:
 
@@ -194,10 +200,97 @@ Not recorded:
 - titles: a Codex session has none in clued.
 
 `mind-palace session forget --session <id>` deletes a session from clued but not
-Codex's own file. The session comes back when that file changes, and also when the
-daemon starts again within 24 hours of the last change. To keep it out, delete
-the file, or do this in order: add its folder to `excludePaths`, stop the daemon as
-in step 4, then run `session forget`.
+Codex's own file. The session comes back when that file changes, when the daemon
+starts again within 24 hours of the last change, and with the next import. To keep
+it out, delete the file, or do this in order: add its folder to `excludePaths`, stop
+the daemon as in step 4, then run `session forget`.
+
+## Import old sessions
+
+To store the sessions from before you turned the record on, run this once:
+
+```bash
+mind-palace session backfill --codex
+```
+
+It reads every file in Codex's sessions folder. `codexCapture` can be off, and
+the daemon can go on running. Old sessions keep their dates. You can run the
+command again at any time, also after you stopped it: a line that is stored is not
+stored twice.
+
+An import has only what is in Codex's files. Nothing comes of what the hooks would
+have sent (see [the table above](#what-is-recorded)), and old usage limits are not
+stored.
+
+The result counts the `files` and `sessions` found and the `lines` this run stored.
+These parts say what was left out:
+
+| In the result | What it means |
+|---|---|
+| `stopped` | The files that are not stored, or not to their end, and the folders that cannot be read, each with a `reason`. [When something is wrong](#when-something-is-wrong) says what to do |
+| `left_out` | Sessions in a folder that `excludePaths` names, or stored under another account |
+| `compressed` | Files that Codex has compressed (`.jsonl.zst`). clued does not read them |
+| `too_large` | Lines that are too large to store. The rest of the session is stored |
+| `not_tried` | Files that were left when MongoDB or the clued server stopped answering. Run the command again |
+
+The import also works with a clued server, which gets no transcripts of Codex
+sessions [without it](#what-does-not-work-yet). A server that is too old to keep
+Codex's lines is refused before anything is sent: update it first.
+
+Without `--codex` the command imports Claude Code's sessions, and none of Codex's.
+
+## Restore a session
+
+clued can write a stored session back to disk, when Codex's file is gone or
+when you want it on another machine that uses the same store:
+
+```bash
+mind-palace session restore <session>
+```
+
+`<session>` is the id that `mind-palace session find --agent codex` shows. An agent
+does the same with the tool `restore_session`. The result names the `files` and the
+command that opens the session:
+
+```json
+"resume_command": "codex resume <session>"
+```
+
+clued writes the files of the session, those of its subagents, and those of the
+sessions it was forked from when they are not there. They are what Codex wrote, byte
+for byte, as far as it was stored. A file with `"unchanged": true` was there
+already. `codexCapture` can be off. When it is on, nothing is stored twice, and what
+you add to the session is stored after the rest.
+
+To only look at the files, write them to another folder with
+`--codex-sessions-dir <folder>`.
+
+We have seen `codex resume` open a session whose file was gone and put back
+unchanged. We have not tried it yet with a masked session, or on a machine that
+never had the session.
+
+### A masked session
+
+What `redactAtCapture` masked stays masked, because clued never stored it. The
+result then has a `notice` that counts the lines with marks, such as
+`[REDACTED:<rule>]`. Codex reads the marks as text. When you go on with
+the restored session, or fork it, the result can be restored too.
+
+### When it refuses
+
+clued never replaces a file, and it writes all files or none. When it writes none,
+the message says why:
+
+| The message has | What to do |
+|---|---|
+| `is there already with other content` | Codex's file is still there, so you need no restore: run `codex resume <session>`. The stored text differs when it was masked or when the newest lines are not stored yet. To see it, use `--codex-sessions-dir` |
+| `no rollout file of it is stored` | clued has only what the hooks sent. [Import](#import-old-sessions) on the machine that has Codex's file |
+| `it was never captured, or it is a subagent of another session` | The session is a fork, and clued does not find what it was forked from. If that was a subagent, first restore the session that started the subagent, then the fork. If not, import on the machine that has the file |
+| `masking changed the length of` | Codex finds the start of a fork by its place in the older file, and masking moved that place. The fork can be restored only where the older file is still as Codex wrote it |
+| `it was too large for the store, or empty` | A line is missing, so the session cannot be restored. `mind-palace session export --session <session>` still writes a copy to read |
+| `needs a server from release` | The clued server is too old to keep Codex's lines. Update it |
+
+The other reasons are in [PROTOCOL.md](../PROTOCOL.md#9-the-command-line).
 
 ## Usage and limits
 
@@ -235,7 +328,7 @@ order:
 1. Update clued on every machine.
 2. Start a new session on each, so that its daemon is replaced. With only Codex on
    a machine, start a second one after it: the hooks of the first may do nothing.
-3. Only then set `codexCapture` on the first machine.
+3. Only then set `codexCapture`, or import old sessions, on the first machine.
 
 An older clued takes Codex's lines for Claude Code's, so what it works out from them
 is wrong or missing. If you use a clued server, update the server before the
@@ -243,19 +336,10 @@ machines.
 
 ## What does not work yet
 
-- **Past sessions.** There is no import of old Codex sessions. `session backfill`
-  reads only Claude Code's files. Going on with an old session in Codex is the only
-  way to store it.
 - **The full record with a clued server.** When the config file has a
   `serverUrl`, only the hooks' part is stored. The server gets no
   transcript, tokens or limits, and writes no automatic notes for Codex
   sessions. `codexCapture` then has no effect.
-- **Restoring a session for `codex resume`.** `session restore` and
-  `restore_session` write a Codex session as a Claude Code file, where Codex does
-  not find it. Do not use them on a Codex session. If you did, delete the files
-  it wrote under `~/.claude/projects` before you start Claude Code again.
-  Otherwise clued reads them back as a Claude Code session and damages the
-  stored one.
 
 The Codex extension for editors has not been tried. We do not know whether its
 sessions are recorded.
@@ -290,14 +374,16 @@ clued has heard nothing from its hooks. Codex most likely does not trust them:
 look in `/hooks`. A session that you started before you installed the hooks is
 listed too; restart it.
 
-**`session status` lists a file under `stopped`.** clued stores nothing more of
-that file and keeps what it has. The `reason` says why:
+**`session status` or an import lists a file under `stopped`.** clued stores nothing
+more of that file and keeps what it has. The `reason` says why:
 
 - `rewritten` or `shorter`: Codex wrote the file anew. Run
-  `mind-palace session forget --session <id>`; clued then stores the whole file again
-  within about ten minutes.
-- `store-error` or `unreadable`: MongoDB or the file cannot be reached. clued
-  keeps trying.
+  `mind-palace session forget --session <id>`, which also deletes what the hooks sent
+  for the session. The daemon then stores the whole file again within about ten
+  minutes, if it follows the file. For an old session, run the import again.
+- `store-error` or `unreadable`: MongoDB, or the file or folder, cannot be reached.
+  The daemon keeps trying. An import does not: run it again.
+- `changing`: the file changed while it was imported. Run the import again.
 - The other reasons are in
   [PROTOCOL.md](../PROTOCOL.md#431-codex-rollout-files).
 

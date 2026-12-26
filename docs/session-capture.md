@@ -57,71 +57,11 @@ clued server never moves a document from one account to another: see
 
 With `codexCapture` on, the local daemon also stores the transcripts of Codex
 sessions, from the files Codex keeps under `codexSessionsDir`, as Codex wrote
-them. It is off by default. [clued in Codex](codex.md) says how to turn it on,
-what is recorded, what does not work yet and what to do when a session or a
-hook is missing; [PROTOCOL.md](../PROTOCOL.md#431-codex-rollout-files) has the
-exact rules.
-
-#### Import past Codex sessions
-
-The daemon stores the files that changed in the last day and those that come. For
-all older sessions run:
-
-```bash
-mind-palace session backfill --codex
-```
-
-- It imports every file under `codexSessionsDir`, with the subagents under the
-  sessions that started them. It works with `codexCapture` off, beside a running
-  daemon, and against a clued server. A server that does not keep Codex's lines is
-  refused before anything is sent: upgrade it first.
-- It imports Codex's sessions only. `session backfill` without the flag imports
-  Claude Code's only.
-- You can run it again at any time, also after you stopped it. Lines that are
-  stored are not stored twice.
-- Old sessions keep their dates, and no live events, usage limits or hook events
-  come of them.
-- `stopped` in the result names each file that is not stored, with the reason.
-  When Codex wrote a file anew (`rewritten`), what was stored of it stays as it is.
-  To store the new file, run `session forget <session>` and then the import again.
-  That also deletes the session's hook events.
-- `stopped` also names each folder that could not be read (`unreadable`). Its files
-  are not imported. Make it readable and run the import again.
-- When the server or the database does not answer, the import ends early.
-  `not_tried` then counts the files that are left. Run it again for them.
-- Codex can compress old files (`.jsonl.zst`). These are not read. `compressed`
-  counts them.
-
-PROTOCOL.md, section 4.3.1, has the exact rules.
-
-#### Restore a Codex session
-
-`mind-palace session restore <session>`, or the tool `restore_session`, writes the
-files of a captured Codex session back under `codexSessionsDir`. The result names
-them and the command that opens the session, `codex resume <id>`.
-
-- It writes the files of the session, of its subagents, and of the sessions it was
-  forked from when they are not on this machine. `codexCapture` need not be on. It
-  works on another machine too, from the same store.
-- The files are what Codex wrote, byte for byte, as far as it was captured.
-- Text that was masked at capture stays masked: Codex then reads
-  `[REDACTED:<rule>]`. The result has a `notice` that says so.
-- A file that is there already is never replaced. With other content, the command
-  stops and names it.
-- When you restore a masked session, go on with it in Codex, and fork it or take
-  turns back, the result can be restored too. A fork that Codex made of the file
-  before it was masked cannot, when masking moved the place where it begins and
-  that file is no longer on this machine.
-- A fork of a subagent needs the subagent's file: restore the session of the
-  subagent first.
-- It is all or nothing. When a part is missing, such as a line that was too large
-  to store, nothing is written and the error names the part.
-- `--codex-sessions-dir` writes to another folder. Give it when you only want to
-  look at the files.
-- With `codexCapture` on, the daemon stores nothing twice when it meets a restored
-  file, and it stores what you add to the session after `codex resume`.
-
-PROTOCOL.md, section 9, has the exact rules.
+them. It is off by default. `session backfill --codex` imports old sessions, and
+`session restore` writes a session back for `codex resume`.
+[clued in Codex](codex.md) says how to do all three, what is recorded, what does
+not work yet and what to do when a session or a hook is missing;
+[PROTOCOL.md](../PROTOCOL.md#431-codex-rollout-files) has the exact rules.
 
 ## Data model
 
@@ -215,7 +155,7 @@ These read only Claude Code's lines and skip or find nothing in Codex's:
 | `get_digest` | The stored retro digest of a day or a range (what `session digest` wrote), with its engine, model and cost; null when none |
 | `read_transcript` | Transcript lines in order, paginated by offset and limit (default 200, max 500) |
 | `get_lines` | Whole transcript lines by their seq numbers: search first (`search_transcripts`, `find_errors`), then fetch only the lines needed |
-| `restore_session` | Rebuild the main JSONL, subagent files, tool-result blobs and file-history backups on this machine; for a Codex session its rollout files ([Restore a Codex session](#restore-a-codex-session)) |
+| `restore_session` | Rebuild the main JSONL, subagent files, tool-result blobs and file-history backups on this machine; for a Codex session [Codex's own files](codex.md#restore-a-session) |
 | `export_session` | Write one session to a redacted Markdown, HTML or JSONL file and return its path; not offered by the server's `/mcp` |
 | `forget_session` | Delete captured sessions (by id, project path or last seen before a day) with everything stored for them; not offered by the server's `/mcp` |
 | `prime_context` | The context collector's `prime` report for a `cwd` (see [Context collector](context.md)); `no_store`, `no_docs` and `no_snapshot` mirror the CLI flags; not offered by the server's `/mcp` |
@@ -264,9 +204,9 @@ prints JSON.
 | `session context <session>` | Metadata, recent commands, first and last transcript lines |
 | `session full <session>` | The session joined with its transcript, subagents, blobs and hook events |
 | `session transcript <session> [--offset n] [--limit n]` | Read transcript lines |
-| `session restore <session> [--project-path p] [--projects-dir d] [--codex-sessions-dir d]` | Rebuild the session's files for Claude Code; writes only under the projects and file-history directories. For a Codex session: its rollout files, only under `codexSessionsDir` ([Restore a Codex session](#restore-a-codex-session)) |
+| `session restore <session> [--project-path p] [--projects-dir d] [--codex-sessions-dir d]` | Rebuild the session's files for Claude Code; writes only under the projects and file-history directories. For a Codex session: [Codex's own files](codex.md#restore-a-session), only under `codexSessionsDir` or the folder given |
 | `session backfill` | Load every Claude Code transcript under `projectsDir` into the store (idempotent); a session that is excluded or that a server holds for another account is left out and counted as `left_out`, and a line too large to store is skipped and counted as `too_large` |
-| `session backfill --codex` | Load every Codex session under `codexSessionsDir` instead ([Import past Codex sessions](#import-past-codex-sessions)) |
+| `session backfill --codex` | Load every Codex session under `codexSessionsDir` instead ([Import old sessions](codex.md#import-old-sessions)) |
 | `session migrate agent-events [--requeue-skipped]` | One pass of the fill job: give the stored hook events their `agent_event` projection now; `--requeue-skipped` also requeues the events the Claude Code-only enrichers skipped |
 | `session daemon [--addr host:port]` | Run the capture daemon |
 | `session status` | How the daemon's capture of Codex sessions goes: sessions without hook events, and files that are not stored further with the reason |
