@@ -6,7 +6,7 @@ type: bugs
 status: complete
 priority: "3"
 created: "2026-12-26T16:57:00.343Z"
-updated: "2026-12-26T18:59:36.581Z"
+updated: "2026-12-26T20:09:27.181Z"
 started: "2026-12-26T16:57:13.235Z"
 completed: "2026-12-26T18:59:36.581Z"
 tags:
@@ -64,3 +64,5 @@ PROTOCOL.md, where it names the requests of an export.
 ### 2026-12-26T18:55:52.982Z - 2026-12-26: a review found that two long lines beside each other still ran out of time, and six smaller points; all corrected. The whole race suite with MongoDB passed (123 packages).
 
 ### 2026-12-26T18:59:35.693Z - 2026-12-26: merged (PR 189).
+
+### 2026-12-26T20:09:27.181Z - 2026-12-26: checked with release 1.2.82 against a clued server that has the new routes: a session of 840 MB was exported whole in 198 s, its lines in order and without a gap. It took 8 GB of memory on the client, which 0320-ww1 is about.
