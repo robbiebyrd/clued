@@ -1528,7 +1528,10 @@ func (s *Store) sortedBlobs(sessionID string, keep func(session.Doc) bool) []ses
 // FullSession is the session_full view scoped to the account: the session
 // joined with the account's transcript lines, subagent lines, blobs (without
 // content) and hook events of it.
-func (s *Store) FullSession(_ context.Context, accountID, sessionID string) (session.Doc, error) {
+func (s *Store) FullSession(_ context.Context, accountID, sessionID string, lists ...string) (session.Doc, error) {
+	if len(lists) == 0 {
+		lists = session.FullLists
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	base := s.ownedSession(accountID, sessionID)
@@ -1537,20 +1540,64 @@ func (s *Store) FullSession(_ context.Context, accountID, sessionID string) (ses
 	}
 	forSession := func(d session.Doc) bool { return d["session_id"] == sessionID && owned(d, accountID) }
 
-	lines := s.filter(transcriptLines, forSession)
-	sort.SliceStable(lines, func(i, j int) bool { return intOf(lines[i], "seq") < intOf(lines[j], "seq") })
-	agents := s.filter(subagentLines, forSession)
-	sortSubagentLines(agents)
-	events := s.filter(hookEvents, forSession)
-	sort.SliceStable(events, func(i, j int) bool { return timeOf(events[i], "created_at").Before(timeOf(events[j], "created_at")) })
-
 	full := without(base, "_id")
 	stripped := append([]string{"_id", "session_id", "account_id", "host"}, hiddenLineFields...)
-	full["transcript_lines"] = copies(lines, stripped...)
-	full["subagent_lines"] = copies(agents, stripped...)
-	full["blobs"] = copies(s.sortedBlobs(sessionID, func(d session.Doc) bool { return owned(d, accountID) }), "_id", "session_id", "account_id", "content")
-	full["hook_events"] = copies(events, "_id", "session_id", "account_id")
+	for _, list := range lists {
+		switch list {
+		case session.ListTranscript:
+			lines := s.filter(transcriptLines, forSession)
+			sort.SliceStable(lines, func(i, j int) bool { return intOf(lines[i], "seq") < intOf(lines[j], "seq") })
+			full[list] = copies(lines, stripped...)
+		case session.ListSubagents:
+			agents := s.filter(subagentLines, forSession)
+			sortSubagentLines(agents)
+			full[list] = copies(agents, stripped...)
+		case session.ListBlobs:
+			full[list] = copies(s.sortedBlobs(sessionID, func(d session.Doc) bool { return owned(d, accountID) }), "_id", "session_id", "account_id", "content")
+		case session.ListHookEvents:
+			full[list] = copies(s.eventsOf(accountID, sessionID), "_id", "session_id", "account_id")
+		}
+	}
 	return full, nil
+}
+
+// eventsOf are the account's hook events of the session by created_at, those
+// of the same time as they were stored.
+func (s *Store) eventsOf(accountID, sessionID string) []session.Doc {
+	events := s.filter(hookEvents, func(d session.Doc) bool { return d["session_id"] == sessionID && owned(d, accountID) })
+	sort.SliceStable(events, func(i, j int) bool { return timeOf(events[i], "created_at").Before(timeOf(events[j], "created_at")) })
+	return events
+}
+
+// HookEvents names a place in the order by the time of an event and the number
+// in its _id, which insert counts up.
+func (s *Store) HookEvents(_ context.Context, q session.HookEventQuery) (session.HookEventPage, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	events := s.eventsOf(q.AccountID, q.SessionID)
+	if q.After != "" {
+		stamp, number, ok := strings.Cut(q.After, "/")
+		at, err := time.Parse(time.RFC3339Nano, stamp)
+		if !ok || err != nil {
+			return session.HookEventPage{}, session.ErrBadAfter
+		}
+		events = events[sort.Search(len(events), func(i int) bool {
+			t := timeOf(events[i], "created_at")
+			return t.After(at) || t.Equal(at) && idNumber(events[i]["_id"]) > idNumber(number)
+		}):]
+	}
+	events = page(events, max(q.Offset, 0), 0)
+	kept, size := []session.Doc{}, 0
+	for _, d := range events {
+		raw, _ := json.Marshal(d)
+		if size += len(raw); len(kept) == q.Events() || len(kept) > 0 && size > session.MaxHookEventBytes {
+			last := kept[len(kept)-1]
+			next := timeOf(last, "created_at").Format(time.RFC3339Nano) + "/" + fmt.Sprint(last["_id"])
+			return session.HookEventPage{Events: copies(kept, "_id", "session_id", "account_id"), Next: next}, nil
+		}
+		kept = append(kept, d)
+	}
+	return session.HookEventPage{Events: copies(kept, "_id", "session_id", "account_id")}, nil
 }
 
 // --- enrichment ---

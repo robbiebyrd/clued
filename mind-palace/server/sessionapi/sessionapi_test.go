@@ -819,6 +819,56 @@ func TestFullSession(t *testing.T) {
 	mustFail(t, h, accountA, "GET", "/sessions/none/full", nil, http.StatusNotFound, KindNotFound)
 }
 
+func TestFullSessionLists(t *testing.T) {
+	h, _ := newHandler(t, Options{})
+	putSession(t, h, accountA, session.Session{SessionID: "s1", LastSeen: t0})
+	var full session.Doc
+	mustOK(t, h, accountA, "GET", "/sessions/s1/full?lists=blobs,hook_events", nil, &full)
+	for list, want := range map[string]bool{"transcript_lines": false, "subagent_lines": false, "blobs": true, "hook_events": true} {
+		if _, has := full[list]; has != want {
+			t.Errorf("%s is there: %v, want %v", list, has, want)
+		}
+	}
+	mustFail(t, h, accountA, "GET", "/sessions/s1/full?lists=blobs,lines", nil, http.StatusBadRequest, KindInvalid)
+}
+
+func TestHookEventPages(t *testing.T) {
+	h, _ := newHandler(t, Options{})
+	for _, account := range []string{accountA, accountB} {
+		var events []session.Doc
+		for i := range 3 {
+			events = append(events, session.Doc{"session_id": "s1", "hook_event_name": account, "n": i, "created_at": t0.Add(time.Duration(i) * time.Second)})
+		}
+		mustOK(t, h, account, "POST", "/hook-events", events, nil)
+	}
+	var got []any
+	q := map[string]any{"sessionId": "s1", "limit": 2, "accountId": accountB, "AccountID": accountB}
+	for {
+		var page session.HookEventPage
+		mustOK(t, h, accountA, "POST", "/hook-events/query", q, &page)
+		for _, ev := range page.Events {
+			if ev["hook_event_name"] != accountA || ev["_id"] != nil || ev["account_id"] != nil {
+				t.Errorf("event %v", ev)
+			}
+			got = append(got, ev["n"])
+		}
+		if page.Next == "" {
+			break
+		}
+		q["after"] = page.Next
+	}
+	if !reflect.DeepEqual(got, []any{0.0, 1.0, 2.0}) {
+		t.Errorf("events %v", got)
+	}
+	var none map[string]any
+	mustOK(t, h, accountA, "POST", "/hook-events/query", map[string]any{"sessionId": "none"}, &none)
+	if !reflect.DeepEqual(none, map[string]any{"events": []any{}}) {
+		t.Errorf("an unknown session: %v", none)
+	}
+	mustFail(t, h, accountA, "POST", "/hook-events/query", map[string]any{"sessionId": "../x"}, http.StatusBadRequest, KindInvalid)
+	mustFail(t, h, accountA, "POST", "/hook-events/query", map[string]any{"sessionId": "s1", "after": "x"}, http.StatusBadRequest, KindInvalid)
+}
+
 func TestBodyTooLarge(t *testing.T) {
 	h, _ := newHandler(t, Options{MaxBody: 1024})
 	big := session.Session{SessionID: "s1", Cwd: strings.Repeat("x", 2048), LastSeen: t0}

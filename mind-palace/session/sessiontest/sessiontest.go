@@ -137,6 +137,10 @@ func run(t *testing.T, open func(*testing.T) session.Store, only []string) {
 		{"full session joins only the account's documents", fullSessionPerAccount},
 		{"full session of a session with nothing else has empty arrays", fullSessionEmpty},
 		{"full session is not found for a missing or foreign session", fullSessionNotFound},
+		{"full session joins only the lists asked for", fullSessionLists},
+		{"hook event pages follow each other, whatever comes in or goes", hookEventPages},
+		{"hook event pages start at an offset", hookEventOffsets},
+		{"hook event pages end at a size", hookEventPageSize},
 		{"unenriched excludes documents that are enriched or failed", unenrichedSelection},
 		{"unenriched since bounds the queue by store time", unenrichedSince},
 		{"unenriched after pages through the queue in _id order", unenrichedAfter},
@@ -1381,6 +1385,138 @@ func fullSessionEmpty(t *testing.T, s session.Store) {
 			t.Errorf("%s = %#v, want empty", k, got)
 		}
 	}
+}
+
+func fullSessionLists(t *testing.T, s session.Store) {
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "acc", LastSeen: t0}))
+	must(t, s.UpsertTranscriptLines(ctx, []session.TranscriptLine{tl("s1", 0, "human", "acc")}))
+	must(t, s.UpsertSubagentLine(ctx, session.SubagentLine{SessionID: "s1", SubagentID: "a", Line: map[string]any{}, AccountID: "acc"}))
+	must(t, s.UpsertBlob(ctx, blob("s1", "tool-result", "b", "x", "acc")))
+	must(t, s.InsertHookEvent(ctx, session.Doc{"session_id": "s1", "hook_event_name": "Stop", "account_id": "acc", "created_at": t0}))
+	all := ok(s.FullSession(ctx, "acc", "s1"))
+	for _, lists := range [][]string{{session.ListTranscript}, {session.ListSubagents}, {session.ListBlobs}, {session.ListHookEvents}, {session.ListBlobs, session.ListTranscript}} {
+		want := session.Doc{}
+		for k, v := range all {
+			if !slices.Contains(session.FullLists, k) || slices.Contains(lists, k) {
+				want[k] = v
+			}
+		}
+		eq(t, fmt.Sprint("only ", lists), ok(s.FullSession(ctx, "acc", "s1", lists...)), want)
+	}
+	if _, err := s.FullSession(ctx, "acc", "missing", session.ListTranscript); !errors.Is(err, session.ErrNotFound) {
+		t.Errorf("missing session: err = %v, want ErrNotFound", err)
+	}
+}
+
+// numberedEvent stores an event of s1 with the number n, created at at.
+func numberedEvent(t *testing.T, s session.Store, n int, at any) {
+	t.Helper()
+	ev := session.Doc{"session_id": "s1", "account_id": "acc", "hook_event_name": "Stop", "n": n}
+	if at != nil {
+		ev["created_at"] = at
+	}
+	must(t, s.InsertHookEvent(ctx, ev))
+}
+
+func hookEventPages(t *testing.T, s session.Store) {
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "acc", LastSeen: t0}))
+	numberedEvent(t, s, 100, nil) // two without a time
+	numberedEvent(t, s, 101, nil)
+	for i := range 20 { // five of the same time each
+		numberedEvent(t, s, i, t0.Add(time.Duration(i/5)*time.Second))
+	}
+	must(t, s.InsertHookEvent(ctx, session.Doc{"session_id": "s1", "account_id": "other", "hook_event_name": "Stop", "n": 200, "created_at": t0}))
+	must(t, s.InsertHookEvent(ctx, session.Doc{"session_id": "s2", "account_id": "acc", "hook_event_name": "Stop", "n": 201, "created_at": t0}))
+	must(t, s.InsertHookEvent(ctx, session.Doc{"session_id": "s1", "account_id": "acc", "hook_event_name": session.MemoryEventName,
+		"n": 102, "memory": session.Doc{"id": "m1", "hash": "h1"}, "created_at": t0}))
+	want := docList(t, ok(s.FullSession(ctx, "acc", "s1", session.ListHookEvents)), "hook_events")
+	eq(t, "events", len(want), 23)
+	for _, limit := range []int{1, 2, 3, 7, 23, 0} {
+		var got []session.Doc
+		q := session.HookEventQuery{AccountID: "acc", SessionID: "s1", Limit: limit}
+		for {
+			page := ok(s.HookEvents(ctx, q))
+			got = append(got, page.Events...)
+			if q.After = page.Next; page.Next == "" || len(got) > len(want) {
+				break
+			}
+			if limit > 0 && len(page.Events) != limit {
+				t.Fatalf("limit %d: a page of %d events with a next one", limit, len(page.Events))
+			}
+		}
+		eq(t, fmt.Sprintf("the pages of %d", limit), got, want)
+	}
+
+	// Between the pages an event given is deleted, and others come in before
+	// and at the time the pages have reached, and after it.
+	seen := map[string]int{}
+	q := session.HookEventQuery{AccountID: "acc", SessionID: "s1", Limit: 9}
+	for i := range 10 {
+		page := ok(s.HookEvents(ctx, q))
+		for _, d := range page.Events {
+			seen[fmt.Sprint(d["n"])]++
+		}
+		if q.After = page.Next; page.Next == "" {
+			break
+		}
+		if i == 0 {
+			ok(s.DeleteMemory(ctx, session.MemoryDelete{AccountID: "acc", IDs: []string{"m1"}}))
+			numberedEvent(t, s, 300, t0.Add(-time.Hour))
+			numberedEvent(t, s, 301, t0.Add(time.Second))
+			numberedEvent(t, s, 302, t0.Add(time.Hour))
+		}
+	}
+	for n := range 20 {
+		eq(t, fmt.Sprintf("event %d is given", n), seen[fmt.Sprint(n)], 1)
+	}
+	eq(t, "a later event is given", seen["302"], 1)
+	for n, times := range seen {
+		eq(t, "event "+n+" is given once", times, 1)
+	}
+
+	eq(t, "a session of nobody", ok(s.HookEvents(ctx, session.HookEventQuery{AccountID: "acc", SessionID: "missing"})), session.HookEventPage{Events: []session.Doc{}})
+	if _, err := s.HookEvents(ctx, session.HookEventQuery{AccountID: "acc", SessionID: "s1", After: "no page's"}); err == nil {
+		t.Error("an After that no page gave is taken")
+	}
+}
+
+func hookEventOffsets(t *testing.T, s session.Store) {
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "acc", LastSeen: t0}))
+	numberedEvent(t, s, 100, nil)
+	for i := range 12 {
+		numberedEvent(t, s, i, t0.Add(time.Duration(i/4)*time.Second))
+	}
+	want := docList(t, ok(s.FullSession(ctx, "acc", "s1", session.ListHookEvents)), "hook_events")
+	for offset := range 14 {
+		got := []session.Doc{}
+		q := session.HookEventQuery{AccountID: "acc", SessionID: "s1", Offset: offset, Limit: 2}
+		for {
+			page := ok(s.HookEvents(ctx, q))
+			got = append(got, page.Events...)
+			if page.Next == "" || len(got) > len(want) {
+				break
+			}
+			q.After, q.Offset = page.Next, 0
+		}
+		eq(t, fmt.Sprintf("the pages from offset %d", offset), got, want[min(offset, len(want)):])
+	}
+}
+
+func hookEventPageSize(t *testing.T, s session.Store) {
+	must(t, s.UpsertSession(ctx, session.Session{SessionID: "s1", AccountID: "acc", LastSeen: t0}))
+	for i, size := range []int{session.MaxHookEventBytes + 1, session.MaxHookEventBytes / 2, session.MaxHookEventBytes / 3, session.MaxHookEventBytes / 3} {
+		must(t, s.InsertHookEvent(ctx, session.Doc{"session_id": "s1", "account_id": "acc", "n": i, "text": strings.Repeat("x", size), "created_at": t0.Add(time.Duration(i) * time.Second)}))
+	}
+	var sizes []int
+	q := session.HookEventQuery{AccountID: "acc", SessionID: "s1"}
+	for {
+		page := ok(s.HookEvents(ctx, q))
+		sizes = append(sizes, len(page.Events))
+		if q.After = page.Next; page.Next == "" || len(sizes) > 4 {
+			break
+		}
+	}
+	eq(t, "events of each page", sizes, []int{1, 2, 1})
 }
 
 func fullSessionNotFound(t *testing.T, s session.Store) {

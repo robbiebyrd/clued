@@ -3077,8 +3077,9 @@ caller's own account events, so it needs no permission.
 | `POST /sessions/{id}/meta` | `{"fields": {…}}` (only `title`, `title_kind`, `slug`, `permission_mode`, `pr_link`, `worktree`, `entrypoint`, `claude_version` and `memory`, the `"off"` mark the ingest sets when memory is off; another key is 400) | `{"session_id"}`; sets the fields (section 4.7); 404 when the account has no such session |
 | `POST /sessions/{id}/state` | `{"state", "reason", "at"}` (`at` defaults to now) | `{"previous", "changed"}`: the stored live state before the write (`""` when none) and whether `live_state`, `live_state_at` and `live_state_reason` were written; a write older than the latest one the server took is stale and answers `changed: false` with the stored state (section 4.6); 404 when the account has no such session |
 | `GET /sessions/{id}` | | the session, with `agent` and `rollout_files` when it has them |
-| `GET /sessions/{id}/full` | | the session joined with the lines, blobs and events the token's account stored for it; what another account stored under the same session id is left out |
+| `GET /sessions/{id}/full` | none; `?lists=` names the lists to join, with a comma between them: `transcript_lines`, `subagent_lines`, `blobs`, `hook_events` (another name is 400 `invalid`; without it, all four) | the session joined with the lines, blobs (without content) and events the token's account stored for it; what another account stored under the same session id is left out. A list that is not asked for has no key. A server from before `lists` ignores it and joins all four. The answer grows with the session: a client reads a session in parts ("A whole session", below) |
 | `POST /hook-events` | an array of events, each with `session_id`; a string `created_at` is parsed as RFC 3339, and an `_id` is dropped: the store names the event | `{"inserted": n}` (a partial failure is 502 naming how many went in). Events that no document can hold are left out and the others stored: 413 `too_large`, with the places of the refused ones in the array, from 0, as strings in `problems` (`["0"]`). A 413 without `problems` is about the request, not an event |
+| `POST /hook-events/query` | `{"sessionId", "after", "offset", "limit" (at most 500; 0 or less for 500)}`: the events that follow the page whose `next` is `after` (omitted for the first page), without the first `offset` of them; an `after` that no page gave is 400 `invalid` | `{"events": […], "next"}`: the hook events of the session that the token's account stored, as `/full` has them (without `_id`, `session_id` and `account_id`), by `created_at`. A page ends at `limit` events or before the one that would take it over 4 MiB, but has at least one while any is left; `next` is absent on the last page. Pages read by `next` from a first one without an `offset` name each event once, whatever is stored or deleted meanwhile; one stored with a time before the place they have reached is left out. For another account's session the page is empty, as for an unknown one. A server from before the route answers 404 |
 | `POST /hook-events/by-tool-use` | `{"session_id", "tool_use_ids": […]}` (an empty session id matches every session of the account) | ids of the token's account's events whose `agent_event.tool.call_id` is one of `tool_use_ids`; another account's events are never matched, and an account named in the body is ignored |
 | `POST /transcript-lines/last-model` | `{"session_id", "seq" (omitted or negative for any), "at" (omitted for any time)}` | the model of the newest of the token's account's lines of the session that names one (a line of another thread aside) below `seq` and not after `at`, as a string (`""` when none, also for another account's session); an account named in the body is ignored |
 | `PUT /transcript-lines` | up to 500 `TranscriptLine`s (`session_id`, `seq`, `line`, and for another agent than Claude Code `agent`, `cwd`, `original` and `original_bytes`; section 11.1, "Line documents"). A line that names another agent and has no `cwd` is 400 `invalid`, and nothing of the batch is stored. Lines too large to store are 413 `too_large` with their numbers, and the others are stored ("Large lines", above) | `{"upserted": n, "originals": m}`: `m` of the lines came with an `original`, as the server received them: also those it then drops by a policy or leaves out as another account's (above). So `m` says that the server knows the field, not that it stored each text, and is the same for every session. A server from before the field drops it, and `agent` with it, and gives no `originals`. For a batch that holds a line of another agent, or one with an `original`, `remotesession` therefore fails with `session.ErrOriginalsNotStored` when `originals` is absent, also when it sent none, or is not the number it sent, and the lines are to be sent again later. For Claude Code's lines alone it does not look |
@@ -3109,6 +3110,26 @@ The query bodies use the camel-case keys above. The server decodes keys
 case-insensitively, so the Go field names an older client sent
 (`ProjectPathRe`, `SessionID`, `PatternRe`, `SessionIDs`) still work, and an
 older server reads the new keys the same way. No query carries an account.
+
+**A whole session.** `session export`, `session full`, `session otel-export`
+and the trace sent at the end of a session read a session in requests that do
+not grow with it: `GET /sessions/{id}`, `/transcript-lines/query` in pages of
+500 lines, `/subagents` and one `/subagent-lines/query` for each subagent, and
+`/hook-events/query` page by page. A trace asks for no subagent lines and no
+blobs; `session full` gets the blobs' names with `/full?lists=blobs`, and an
+export their content with `/blobs/query`. Each page of lines starts with the
+last line of the one before. When it does not, lines came in or went away
+further up, and the client goes back to where both agree, so no line is missing
+or there twice; lines that arrive at the end meanwhile may be in the result. A
+page that does not come within the client's time limit for a request (10 s) is
+asked for again with half as many lines or events. The lines of one subagent,
+the blobs of a session and `/full` have no pages: such a request may take 5
+minutes. `/full` with all lists is asked for only when the hook events are
+wanted from a server without `/hook-events/query`, which gives them in no other
+way. `get_full_session` asks for the lines and events of its page, 50 at a
+time, the subagents up to its page, and the blobs' names (`/full?lists=blobs`;
+a server that lacks the pages sends the whole session for `blobs` and
+`hook_events`).
 
 The enrichment methods of the port (`Unenriched`, `SetEnrichment*`),
 the `agent_event` fill's `HookEventsWithout` and `SetHookEventFieldIfAbsent`

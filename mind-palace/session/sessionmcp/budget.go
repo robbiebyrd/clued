@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -187,12 +186,9 @@ func (t *Tools) sessionContext() mcp.ToolHandler {
 	})
 }
 
-// fullSections are the joined lists of get_full_session, in order.
-var fullSections = []string{"transcript_lines", "subagent_lines", "blobs", "hook_events"}
-
 // sectionNames maps the sections argument to the joined lists.
 var sectionNames = map[string]string{
-	"transcript": "transcript_lines", "subagents": "subagent_lines", "blobs": "blobs", "hook_events": "hook_events",
+	"transcript": session.ListTranscript, "subagents": session.ListSubagents, "blobs": session.ListBlobs, "hook_events": session.ListHookEvents,
 }
 
 type fullArgs struct {
@@ -210,7 +206,7 @@ func (t *Tools) fullSession() mcp.ToolHandler {
 		if err != nil {
 			return nil, err
 		}
-		wanted := fullSections
+		wanted := session.FullLists
 		if len(args.Sections) > 0 {
 			wanted = nil
 			for _, s := range args.Sections {
@@ -223,37 +219,29 @@ func (t *Tools) fullSession() mcp.ToolHandler {
 		}
 		if b.Cursor != "" {
 			wanted = nil
-			for _, s := range fullSections {
+			for _, s := range session.FullLists {
 				if _, ok := cur.Sections[s]; ok {
 					wanted = append(wanted, s)
 				}
 			}
 		}
-		doc, err := q.FullSession(ctx, args.SessionID)
+		doc, err := q.FullPage(ctx, args.SessionID, wanted)
 		if err != nil {
 			return nil, err
 		}
 		budget := query.Budget(b.MaxTokens, query.DefaultReadTokens)
-		meta := session.Doc{}
-		for k, v := range doc {
-			if !slices.Contains(fullSections, k) {
-				meta[k] = v
-			}
-		}
-		out, _ := query.Generic(meta).(map[string]any)
-		share := max((budget-query.Tokens(meta))/max(len(wanted), 1), query.MinTokens)
+		out, _ := query.Generic(doc.Session).(map[string]any)
+		share := max((budget-query.Tokens(doc.Session))/max(len(wanted), 1), query.MinTokens)
 		next, cut := map[string]int{}, false
 		for _, s := range wanted {
-			items, _ := query.Generic(doc[s]).([]any)
-			if items == nil {
-				items = []any{}
+			kept, truncated, more, err := doc.Section(ctx, s, cur.Sections[s], share)
+			if err != nil {
+				return nil, err
 			}
-			offset := min(cur.Sections[s], len(items))
-			kept, truncated := query.Fit(items[offset:], share)
 			out[s] = kept
 			cut = cut || truncated
-			if truncated && offset+len(kept) < len(items) {
-				next[s] = offset + len(kept)
+			if more {
+				next[s] = cur.Sections[s] + len(kept)
 			}
 		}
 		if cut {
