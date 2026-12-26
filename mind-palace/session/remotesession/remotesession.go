@@ -1,6 +1,7 @@
 // Package remotesession is the session.Store adapter over a clued server: one
 // HTTP call per port method to the routes server/sessionapi serves, through
-// the shared remote.Client. The query service, restore, backfill and the
+// the shared remote.Client; only FullSession makes several, so that none grows
+// with the session. The query service, restore, backfill and the
 // session MCP tools run unchanged on it, so a client needs no MongoDB.
 //
 // The server acts as the token's principal: it stamps every write with that
@@ -24,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -337,12 +339,213 @@ func (s *Store) FindSessions(ctx context.Context, q session.SessionQuery) ([]ses
 	return s.docs(ctx, "POST", prefix+"/sessions/find", q)
 }
 
-func (s *Store) FullSession(ctx context.Context, _ string, sessionID string) (session.Doc, error) {
-	var d session.Doc
-	if err := s.do(ctx, "GET", sessionPath(sessionID, "/full"), nil, &d); err != nil {
+// FullSession puts the document together from requests that do not grow with
+// the session: its lines, its hook events and each subagent's lines one after
+// the other. Only a server from before HookEvents is asked for all of it at
+// once, when the hook events are wanted, which it serves in no other way.
+func (s *Store) FullSession(ctx context.Context, accountID, sessionID string, lists ...string) (session.Doc, error) {
+	if len(lists) == 0 {
+		lists = session.FullLists
+	}
+	wants := func(list string) bool { return slices.Contains(lists, list) }
+	joined := session.Doc{}
+	if wants(session.ListHookEvents) {
+		events, err := s.allHookEvents(ctx, sessionID)
+		if errors.Is(err, session.ErrUnsupported) {
+			return s.inOneAnswer(ctx, sessionID, "", lists)
+		}
+		if err != nil {
+			return nil, err
+		}
+		joined[session.ListHookEvents] = events
+	}
+	var full session.Doc
+	var err error
+	if wants(session.ListBlobs) { // their own route sends the content too
+		full, err = s.inOneAnswer(ctx, sessionID, "?lists="+session.ListBlobs, []string{session.ListBlobs})
+	} else {
+		full, err = s.GetSession(ctx, accountID, sessionID)
+	}
+	if err != nil {
 		return nil, err
 	}
+	if wants(session.ListTranscript) {
+		if joined[session.ListTranscript], err = s.allTranscriptLines(ctx, sessionID); err != nil {
+			return nil, err
+		}
+	}
+	if wants(session.ListSubagents) {
+		if joined[session.ListSubagents], err = s.allSubagentLines(ctx, accountID, sessionID); err != nil {
+			return nil, err
+		}
+	}
+	maps.Copy(full, joined)
+	return full, nil
+}
+
+// inOneAnswer is the full session with lists as one answer. A server that does
+// not know the lists of a query sends every list; the others are dropped.
+func (s *Store) inOneAnswer(ctx context.Context, sessionID, query string, lists []string) (session.Doc, error) {
+	var d session.Doc
+	if err := s.do(remote.WithTimeout(ctx, wholeTimeout), "GET", sessionPath(sessionID, "/full")+query, nil, &d); err != nil {
+		return nil, err
+	}
+	for _, list := range session.FullLists {
+		if !slices.Contains(lists, list) {
+			delete(d, list)
+		}
+	}
 	return normalizeFull(d), nil
+}
+
+// wholeTimeout is the time a request may take whose answer has no parts: the
+// lines of one subagent, the blobs of a session, a full session, and a page of
+// a single line or hook event.
+const wholeTimeout = 5 * time.Minute
+
+// pageLines is the most lines or hook events one request asks for.
+const pageLines = 500
+
+// pager says how many lines or hook events the next request asks for. Lines
+// can be long and a connection slow: a page that does not come within the
+// client's time limit is asked for again smaller, and when pages come quickly
+// they grow again.
+type pager struct {
+	s         *Store
+	sessionID string
+	limit     int
+}
+
+// page asks for a page with get. The steps down are few, 500, 22 and 1,
+// because each costs a time limit. The last one has all the time it needs, so
+// first the session alone is asked for: a server that does not send that
+// either has stopped answering.
+func (p *pager) page(ctx context.Context, get func(ctx context.Context, limit int) error) error {
+	timeout := p.s.c.Timeout
+	if timeout <= 0 {
+		timeout = remote.DefaultTimeout
+	}
+	for {
+		start, within := time.Now(), ctx
+		if p.limit == 1 {
+			within = remote.WithTimeout(ctx, wholeTimeout)
+		}
+		err := get(within, p.limit)
+		if err == nil {
+			if time.Since(start) < timeout/4 { // twice as many come in time too
+				p.limit = min(p.limit*2, pageLines)
+			}
+			return nil
+		}
+		if p.limit == 1 || ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		if p.limit = max(p.limit/22, 1); p.limit == 1 {
+			if _, err := p.s.GetSession(ctx, "", p.sessionID); errors.Is(err, context.DeadlineExceeded) {
+				return err
+			}
+		}
+	}
+}
+
+// maxStepsBack is how often allTranscriptLines goes back before it asks for
+// all lines in one answer. One change far up in a very long transcript takes
+// four steps.
+const maxStepsBack = 10
+
+// allTranscriptLines reads the lines page by page. An offset counts the lines
+// the store has at that moment, so every page starts with the last line of the
+// one before. When it does not, lines came in or went away further up: the
+// last ones read are dropped, more each time, and read again.
+func (s *Store) allTranscriptLines(ctx context.Context, sessionID string) ([]session.Doc, error) {
+	lines := []session.Doc{}
+	p, drop := pager{s, sessionID, pageLines}, pageLines
+	for steps := 0; steps < maxStepsBack; {
+		q := session.LineQuery{SessionID: sessionID}
+		overlap := min(len(lines), 1)
+		q.Offset = len(lines) - overlap
+		var page []session.Doc
+		err := p.page(ctx, func(ctx context.Context, limit int) (err error) {
+			q.Limit = limit + overlap
+			page, err = s.TranscriptLines(ctx, q)
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+		if overlap > 0 && (len(page) == 0 || page[0]["seq"] != lines[q.Offset]["seq"]) {
+			lines = lines[:max(len(lines)-drop, 0)]
+			drop *= 8
+			steps++
+			continue
+		}
+		drop = pageLines
+		for _, l := range page {
+			session.JoinedLine(l)
+		}
+		lines = append(lines[:q.Offset], page...)
+		if len(page) < q.Limit {
+			return lines, nil
+		}
+	}
+	return s.oneList(ctx, sessionID, session.ListTranscript)
+}
+
+// oneList is a list of the full session, as one answer.
+func (s *Store) oneList(ctx context.Context, sessionID, list string) ([]session.Doc, error) {
+	full, err := s.inOneAnswer(ctx, sessionID, "?lists="+list, []string{list})
+	if err != nil {
+		return nil, err
+	}
+	return full.Docs(list), nil
+}
+
+// allSubagentLines reads the lines of one subagent after the other. A subagent
+// whose id the server takes from no client, which another program stored, is
+// only in the full session.
+func (s *Store) allSubagentLines(ctx context.Context, accountID, sessionID string) ([]session.Doc, error) {
+	ids, err := s.SubagentIDs(ctx, accountID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if slices.ContainsFunc(ids, func(id string) bool { return !session.SafeID(id) }) {
+		return s.oneList(ctx, sessionID, session.ListSubagents)
+	}
+	all := []session.Doc{}
+	for _, id := range ids {
+		lines, err := s.SubagentLines(ctx, accountID, sessionID, id)
+		if err != nil {
+			return nil, err
+		}
+		for _, l := range lines {
+			all = append(all, session.JoinedLine(l))
+		}
+	}
+	return all, nil
+}
+
+func (s *Store) allHookEvents(ctx context.Context, sessionID string) ([]session.Doc, error) {
+	all := []session.Doc{}
+	q, p := session.HookEventQuery{SessionID: sessionID}, pager{s, sessionID, pageLines}
+	for {
+		var page session.HookEventPage
+		err := p.page(ctx, func(ctx context.Context, limit int) (err error) {
+			q.Limit = limit
+			page, err = s.HookEvents(ctx, q)
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, page.Events...)
+		if page.Next == "" {
+			return all, nil
+		}
+		if page.Next == q.After {
+			return nil, fmt.Errorf("the clued server at %s gives the same page of hook events again", s.c.BaseURL())
+		}
+		q.After = page.Next
+	}
 }
 
 // --- hook events ---
@@ -363,6 +566,21 @@ func (s *Store) InsertHookEvent(ctx context.Context, ev session.Doc) error {
 		return fmt.Errorf("%w: %w", remote.ErrTooLarge, detail)
 	}
 	return err
+}
+
+// HookEvents is session.ErrUnsupported on a server from before the route, a
+// 404: an unknown session is an empty page.
+func (s *Store) HookEvents(ctx context.Context, q session.HookEventQuery) (session.HookEventPage, error) {
+	var page session.HookEventPage
+	err := s.do(ctx, "POST", prefix+"/hook-events/query", q, &page)
+	if isMissing(err) {
+		return session.HookEventPage{}, session.ErrUnsupported
+	}
+	if err != nil {
+		return session.HookEventPage{}, err
+	}
+	page.Events = normalizeDocs(page.Events)
+	return page, nil
 }
 
 func (s *Store) HookEventIDsByToolUse(ctx context.Context, _, sessionID string, toolUseIDs []string) ([]string, error) {
@@ -679,7 +897,7 @@ func (s *Store) SubagentIDs(ctx context.Context, _ string, sessionID string) ([]
 
 func (s *Store) SubagentLines(ctx context.Context, _ string, sessionID, subagentID string) ([]session.Doc, error) {
 	body := map[string]string{"session_id": sessionID, "subagent_id": subagentID}
-	return s.docs(ctx, "POST", prefix+"/subagent-lines/query", body)
+	return s.docs(remote.WithTimeout(ctx, wholeTimeout), "POST", prefix+"/subagent-lines/query", body)
 }
 
 func (s *Store) InsertOtelEvents(ctx context.Context, events []session.OtelEvent) (int, error) {
@@ -709,7 +927,7 @@ func (s *Store) UpsertBlob(ctx context.Context, b session.Blob) error {
 }
 
 func (s *Store) Blobs(ctx context.Context, _ string, sessionID string) ([]session.Doc, error) {
-	return s.docs(ctx, "POST", prefix+"/blobs/query", map[string]string{"session_id": sessionID})
+	return s.docs(remote.WithTimeout(ctx, wholeTimeout), "POST", prefix+"/blobs/query", map[string]string{"session_id": sessionID})
 }
 
 // BlobsOfType sends blob_type with the query. An older server ignores it and
@@ -839,9 +1057,6 @@ func (s *Store) strList(ctx context.Context, method, path string, in any) ([]str
 // timeKeys are the document fields the stores hold as times.
 var timeKeys = []string{"created_at", "last_seen", "started_at", "model_changed_at", "model_late_at", "live_state_at", "live_state_seen_at", "at"}
 
-// joinedLists are the sub-collections a full session carries.
-var joinedLists = []string{"transcript_lines", "subagent_lines", "blobs", "hook_events"}
-
 // normalizeDocs normalises a list in place; a nil list becomes an empty one.
 func normalizeDocs(docs []session.Doc) []session.Doc {
 	if docs == nil {
@@ -880,7 +1095,7 @@ func normalizeDoc(d session.Doc) session.Doc {
 // which become []session.Doc as the local stores return them.
 func normalizeFull(d session.Doc) session.Doc {
 	d = normalizeDoc(d)
-	for _, k := range joinedLists {
+	for _, k := range session.FullLists {
 		items, ok := d[k].([]any)
 		if !ok {
 			continue

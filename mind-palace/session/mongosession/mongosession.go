@@ -5,9 +5,12 @@ package mongosession
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"regexp"
 	"slices"
 	"sort"
@@ -1144,7 +1147,7 @@ func (s *Store) GetSession(ctx context.Context, accountID, sessionID string) (se
 // collection. It does not read the session_full view, whose result is a single
 // document and so fails past the 16 MB document limit on long sessions, and
 // which joins by session id alone: here only the account's documents join.
-func (s *Store) FullSession(ctx context.Context, accountID, sessionID string) (session.Doc, error) {
+func (s *Store) FullSession(ctx context.Context, accountID, sessionID string, lists ...string) (session.Doc, error) {
 	full, err := s.findOne(ctx, sessions, key("session_id", sessionID, "account_id", accountID))
 	if err != nil {
 		return nil, err
@@ -1159,6 +1162,9 @@ func (s *Store) FullSession(ctx context.Context, accountID, sessionID string) (s
 		{blobs, key("blob_type", 1, "name", 1), []string{"content"}},
 		{hookEvents, key("created_at", 1), nil},
 	} {
+		if len(lists) > 0 && !slices.Contains(lists, part.collection) {
+			continue
+		}
 		projection := leaveOut(key("_id", 0, "session_id", 0, "account_id", 0), part.stripped)
 		docs, err := s.find(ctx, part.collection, key("account_id", accountID, "session_id", sessionID), projection, part.sort, 0, 0)
 		if err != nil {
@@ -1171,6 +1177,81 @@ func (s *Store) FullSession(ctx context.Context, accountID, sessionID string) (s
 		full[part.collection] = list
 	}
 	return full, nil
+}
+
+// eventPlace is a place in the hook events of a session by created_at, whose
+// order leaves events of the same time open: the time of the last event given
+// and the ids of the events given that are not before it. An event stored
+// without a time sorts before all others and compares with none, so the ids of
+// all of those are kept. After an Offset, whose events are not read, the place
+// is a number of events after the others.
+type eventPlace struct {
+	At     *time.Time `json:"at,omitempty"`
+	IDs    []any      `json:"ids,omitempty"`
+	Offset int        `json:"offset,omitempty"`
+}
+
+// HookEvents sorts as FullSession does, so that the same index serves it. It
+// reads event by event, to stop at the size of a page.
+func (s *Store) HookEvents(ctx context.Context, q session.HookEventQuery) (session.HookEventPage, error) {
+	filter, place := key("account_id", q.AccountID, "session_id", q.SessionID), eventPlace{}
+	if q.After != "" {
+		raw, err := base64.RawURLEncoding.DecodeString(q.After)
+		if err != nil || json.Unmarshal(raw, &place) != nil || place.Offset < 0 {
+			return session.HookEventPage{}, session.ErrBadAfter
+		}
+		given := make(bson.A, len(place.IDs))
+		for i, id := range place.IDs {
+			switch id.(type) {
+			case string, float64:
+				given[i] = objectID(id)
+			default:
+				return session.HookEventPage{}, session.ErrBadAfter
+			}
+		}
+		filter = append(filter, bson.E{Key: "_id", Value: key("$nin", given)})
+		if place.At != nil {
+			filter = append(filter, bson.E{Key: "created_at", Value: key("$gte", *place.At)})
+		}
+	}
+	if place.Offset > math.MaxInt32 || q.Offset > math.MaxInt32 {
+		return session.HookEventPage{Events: []session.Doc{}}, nil // no session has as many
+	}
+	skip := int64(place.Offset) + int64(max(q.Offset, 0))
+	byOffset := skip > 0
+	// One more than the page holds tells whether there is a next one.
+	opts := options.Find().SetSort(key("created_at", 1)).SetSkip(skip).SetLimit(int64(q.Events()) + 1).
+		SetProjection(key("session_id", 0, "account_id", 0))
+	cur, err := s.coll(hookEvents).Find(ctx, filter, opts)
+	if err != nil {
+		return session.HookEventPage{}, err
+	}
+	defer cur.Close(ctx)
+	page, size := session.HookEventPage{Events: []session.Doc{}}, 0
+	for cur.Next(ctx) {
+		if size += len(cur.Current); len(page.Events) == q.Events() || len(page.Events) > 0 && size > session.MaxHookEventBytes {
+			if byOffset {
+				place.Offset = int(skip) + len(page.Events)
+			}
+			raw, err := json.Marshal(place)
+			page.Next = base64.RawURLEncoding.EncodeToString(raw)
+			return page, err
+		}
+		var raw bson.D
+		if err := cur.Decode(&raw); err != nil {
+			return session.HookEventPage{}, err
+		}
+		d := session.Doc(normalizeDoc(raw))
+		if !byOffset {
+			if at, ok := d["created_at"].(time.Time); ok && (place.At == nil || !at.Equal(*place.At)) {
+				place = eventPlace{At: &at}
+			}
+			place.IDs = append(place.IDs, d["_id"])
+		}
+		delete(d, "_id")
+		page.Events = append(page.Events, d)
+	}
+	return page, cur.Err()
 }
 
 func (s *Store) findOne(ctx context.Context, col string, filter bson.D) (session.Doc, error) {

@@ -17,6 +17,7 @@
 //	GET  /sessions/{id}                  GetSession
 //	POST /sessions/find                  FindSessions           body: session.SessionQuery
 //	POST /hook-events                    InsertHookEvent        body: [session.Doc, …], in order
+//	POST /hook-events/query              HookEvents             body: session.HookEventQuery → session.HookEventPage
 //	POST /hook-events/by-tool-use        HookEventIDsByToolUse  body: {"session_id", "tool_use_ids": []}
 //	POST /transcript-lines/last-model    LastModelBefore        body: {"session_id", "seq", "at"} → the model as a string
 //	PUT  /transcript-lines               UpsertTranscriptLines  body: [session.TranscriptLine, …] (≤ MaxLines)
@@ -42,7 +43,7 @@
 //	POST /activities                     Activities             body: session.ActivityQuery
 //	POST /state-changes                  StateChanges           body: session.ActivityQuery
 //	POST /rejected-tool-uses             RejectedToolUses       body: session.ActivityQuery
-//	GET  /sessions/{id}/full             FullSession
+//	GET  /sessions/{id}/full             FullSession            ?lists= (optional): the lists to join, with a comma between them
 //
 // The query structs (SessionQuery, LineQuery, CommandQuery, MemoryQuery) use
 // camel-case keys ("projectPathRe", "sessionId", "patternRe", "sessionIds",
@@ -78,6 +79,7 @@ import (
 	"net/http"
 	"path"
 	"regexp/syntax"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -162,6 +164,7 @@ func Handler(store session.Store, opts Options) http.Handler {
 	route("GET", "/sessions/{id}", a.getSession)
 	route("GET", "/sessions/{id}/full", a.fullSession)
 	route("POST", "/hook-events", a.insertHookEvents)
+	route("POST", "/hook-events/query", a.hookEvents)
 	route("POST", "/hook-events/by-tool-use", a.hookEventIDsByToolUse)
 	route("POST", "/transcript-lines/last-model", a.lastModelBefore)
 	route("PUT", "/transcript-lines", a.upsertTranscriptLines)
@@ -416,7 +419,17 @@ func (a *api) fullSession(w http.ResponseWriter, r *http.Request, account string
 	if !idOrInvalid(w, "session id", id) {
 		return
 	}
-	d, err := a.store.FullSession(r.Context(), account, id)
+	var lists []string
+	if asked := r.URL.Query().Get("lists"); asked != "" {
+		lists = strings.Split(asked, ",")
+	}
+	for _, list := range lists {
+		if !slices.Contains(session.FullLists, list) {
+			invalid(w, fmt.Sprintf("list %q is not one of %s", list, strings.Join(session.FullLists, ", ")))
+			return
+		}
+	}
+	d, err := a.store.FullSession(r.Context(), account, id, lists...)
 	if err != nil {
 		storeError(w, err)
 		return
@@ -614,6 +627,25 @@ func (a *api) lastModelBefore(w http.ResponseWriter, r *http.Request, account st
 		return
 	}
 	ok(w, model)
+}
+
+func (a *api) hookEvents(w http.ResponseWriter, r *http.Request, account string) {
+	var q session.HookEventQuery
+	if !a.decode(w, r, &q) || !idOrInvalid(w, "sessionId", q.SessionID) {
+		return
+	}
+	q.AccountID = account
+	page, err := a.store.HookEvents(r.Context(), q)
+	if errors.Is(err, session.ErrBadAfter) {
+		invalid(w, err.Error())
+		return
+	}
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	page.Events = docs(page.Events)
+	ok(w, page)
 }
 
 func (a *api) hookEventIDsByToolUse(w http.ResponseWriter, r *http.Request, account string) {

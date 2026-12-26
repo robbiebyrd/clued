@@ -49,6 +49,64 @@ type LineQuery struct {
 	Descending bool   `json:"descending"`
 }
 
+// The lists FullSession joins to a session, by the key each has in it.
+const (
+	ListTranscript = "transcript_lines"
+	ListSubagents  = "subagent_lines"
+	ListBlobs      = "blobs"
+	ListHookEvents = "hook_events"
+)
+
+// FullLists are the lists of a full session.
+var FullLists = []string{ListTranscript, ListSubagents, ListBlobs, ListHookEvents}
+
+// JoinedLine makes a line of TranscriptLines or SubagentLines what it is in a
+// list of FullSession: without the fields that the session has.
+func JoinedLine(l Doc) Doc {
+	for _, k := range []string{"session_id", "account_id", "host"} {
+		delete(l, k)
+	}
+	return l
+}
+
+// HookEventQuery selects a part of the hook events of a session: those that
+// come after the page whose Next is After (from the first one when it is
+// empty), without the first Offset of them. A reader that has no Next, only a
+// position, uses Offset, and what comes in before that position moves it. Limit
+// is capped at MaxHookEvents; 0 or less means the cap.
+type HookEventQuery struct {
+	AccountID string `json:"-"`
+	SessionID string `json:"sessionId"`
+	After     string `json:"after,omitempty"`
+	Offset    int    `json:"offset,omitempty"`
+	Limit     int    `json:"limit,omitempty"`
+}
+
+// MaxHookEvents and MaxHookEventBytes end one page of HookEvents: the events
+// it holds and their size together, as the store has them.
+const (
+	MaxHookEvents     = 500
+	MaxHookEventBytes = 4 << 20
+)
+
+// Events is the most events a page for q holds.
+func (q HookEventQuery) Events() int {
+	if q.Limit <= 0 {
+		return MaxHookEvents
+	}
+	return min(q.Limit, MaxHookEvents)
+}
+
+// HookEventPage is an answer of HookEvents. Next is the After of the page that
+// follows, and empty when there is none.
+type HookEventPage struct {
+	Events []Doc  `json:"events"`
+	Next   string `json:"next,omitempty"`
+}
+
+// ErrBadAfter is what HookEvents returns for an After that is no page's Next.
+var ErrBadAfter = errors.New("after is not the next of a page of hook events")
+
 // OriginalQuery selects the original text of the lines of a session's
 // transcript or, with a SubagentID, of one subagent's, whose seq is FromSeq
 // or above. An empty AccountID matches only lines stored without an account or
@@ -732,8 +790,20 @@ type Store interface {
 	LimitBuckets(ctx context.Context, q CountQuery) ([]LimitBucket, error)
 	// FullSession is the session joined with the account's lines, blobs and
 	// hook events of it, never what another account stored under its id;
-	// ErrNotFound when the account has no such session.
-	FullSession(ctx context.Context, accountID, sessionID string) (Doc, error)
+	// ErrNotFound when the account has no such session. lists (of FullLists)
+	// are the lists to join, none for all; a list that is not asked for is not
+	// read and has no key.
+	FullSession(ctx context.Context, accountID, sessionID string, lists ...string) (Doc, error)
+	// HookEvents is one page of the hook events FullSession joins, the same
+	// documents in the same order. It ends at the limit or before the event
+	// that would take it over MaxHookEventBytes, but has at least one event
+	// when any is left. The pages that follow a first one without Offset name
+	// each event once, whatever is stored or deleted meanwhile: an event that
+	// comes in before the place they have reached is left out. The session
+	// itself is not looked up: of one that another account has, or nobody, the
+	// page holds the events that this account stored under its id, if any. A
+	// remote store whose server has no such route returns ErrUnsupported.
+	HookEvents(ctx context.Context, q HookEventQuery) (HookEventPage, error)
 	// Unenriched returns documents (including _id) that have none of
 	// enrichments.<enricher>, enrichments.<enricher>_failed and
 	// enrichments.<enricher>_skipped. Like the two reads below it leaves the

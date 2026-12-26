@@ -268,8 +268,8 @@ func (s *fixedStore) UnenrichedSince(ctx context.Context, collection, enricher s
 	return s.fixed(s.Store.UnenrichedSince(ctx, collection, enricher, since, limit))
 }
 
-func (s *fixedStore) FullSession(ctx context.Context, accountID, sessionID string) (session.Doc, error) {
-	full, err := s.Store.FullSession(ctx, accountID, sessionID)
+func (s *fixedStore) FullSession(ctx context.Context, accountID, sessionID string, lists ...string) (session.Doc, error) {
+	full, err := s.Store.FullSession(ctx, accountID, sessionID, lists...)
 	for _, part := range []string{"transcript_lines", "subagent_lines", "blobs"} {
 		_, _ = s.fixed(full.Docs(part), nil)
 	}
